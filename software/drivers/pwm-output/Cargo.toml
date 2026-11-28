@@ -4,9 +4,8 @@ version.workspace = true
 edition = "2024"
 authors = ["Alex Batsuev <ab@elrobot.eu>"]
 description = "Generic Linux PWM output driver for NormaCore Station"
-repository = "https://github.com/norma_core/norma_core/"
+repository = "https://github.com/norma-core/norma-core/"
 license = "MIT OR Apache-2.0"
-readme = "README.md"
 keywords = ["pwm", "gpio", "robotics"]
 categories = ["hardware-support"]
 
