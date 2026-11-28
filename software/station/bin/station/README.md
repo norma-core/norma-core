@@ -10,8 +10,8 @@ Download pre-built binaries from the [latest release page](https://github.com/no
 
 - **macOS ARM64** (Apple Silicon): `station-macos-arm64.dmg` - Desktop app with bundled station binary
 - **macOS ARM64** (Apple Silicon): `station-macos-arm64.zip` - Command-line binaries archive
-- **Linux ARM64** (Raspberry Pi): `station-linux-aarch64.tar.gz`
-- **Linux AMD64** (Intel/AMD): `station-linux-x86_64.tar.gz`
+- **Linux ARM64** (Raspberry Pi): `station-linux-arm64.tar.gz`
+- **Linux AMD64** (Intel/AMD): `station-linux-amd64.tar.gz`
 
 **macOS Desktop App:**
 ```bash
@@ -157,10 +157,12 @@ asyncio.run(main())
 |  | [Arduino Nicla Sense ME](../../../drivers/arduino-nicla-sense-me) | ✅ Supported |
 |  | [INA226 power/current monitor](../../../drivers/ina226) | ✅ Linux supported |
 |  | [HIKMICRO thermal sensors](../../../drivers/hikmicro-thermal) | ✅ Linux supported |
+|  | [Kernel log (dmesg)](../../../drivers/dmesg) | ✅ Linux supported |
 | **Cameras & Devices** | [UVC USB cameras](../../../drivers/usbvideo) | ✅ Supported |
 |  | [Raspberry Pi OV5647 camera](../../../drivers/ov5647) | ✅ Supported |
 |  | [VESC Trampa motor controllers](../../../drivers/vesc-trampa) | ✅ Supported |
 |  | [Victron SmartSolar MPPT](../../../drivers/victron-smartsolar-mppt) | ✅ Supported |
+|  | [PWM output](../../../drivers/pwm-output) | ✅ Linux supported |
 |  | IP cameras | 🚧 Work in Progress |
 | **Client Libraries** | Golang | 🚧 Work in Progress ([examples available](../../shared/station/)) |
 |  | Python | 🚧 Work in Progress ([examples available](../../shared/station_py/)) |
@@ -188,14 +190,20 @@ Options:
           Maximum queue disk size, e.g. `2G`, `512M`, or a plain byte count [default: 2G]
       --max-memory-usage <MAX_MEMORY_USAGE>
           Maximum in-memory buffer size, e.g. `256M`, `1.5G`, or a plain byte count [default: 256M]
+      --normfs-file-size <NORMFS_FILE_SIZE>
+          Maximum NormFS WAL file size before rotation, e.g. `128M`, `1G`, or a plain byte count [default: 4M]
       --normfs-base-folder <NORMFS_BASE_FOLDER>
           Base folder for normfs storage [default: ./station_data]
+      --normfs-persistence-mode <NORMFS_PERSISTENCE_MODE>
+          NormFS persistence mode: durable writes WAL/store files (video and thermal store only); cloud-only sends every queue's pages straight to the configured bucket, or keeps them in memory without one; memory-only keeps every queue in memory (NormFS's own normfs/system aside) and ignores cloud-offload [default: durable] [possible values: durable, cloud-only, memory-only]
   -c, --config <CONFIG>
           Path to configuration file [default: station.yaml]
   -t, --tcp [<TCP>]
           Addr to listen for normfs TCP server. If provided without a value, it will listen on 0.0.0.0:8888
       --web [<WEB>]
           Addr to listen for websocket server. If provided without a value, it will listen on 0.0.0.0:8889
+      --static-path <STATIC_PATH>
+          Local filesystem directory whose contents are served in place of the matching path embedded into this binary at build time (e.g. an override at `<DIR>/devices/elrobot/elrobot_follower.urdf` replaces the baked-in ElRobot URDF). Useful for iterating on any robot's assets (URDFs, meshes, ...) without rebuilding station-viewer and station
   -h, --help
           Print help
   -V, --version
@@ -226,38 +234,71 @@ station \
 
 ## 📝 Configuration
 
-Station uses YAML configuration. On first run, a default `station.yaml` is created:
+Station uses YAML configuration. When the file named by `--config` does not
+exist, Station writes a default one on first run. This is that default as
+written on Linux; on macOS the inference shared-memory file is `/tmp/normvla`
+instead:
 
 ```yaml
 drivers:
-  # ST3215 servo bus
   st3215:
     enabled: true
-    current-threshold: 100     # Current limit for safety (mA)
-    deadband: 20               # Minimum movement threshold
-    motor-current-thresholds:  # Per-motor overrides
-      8: 40
-      5: 60
-
-  # System resource monitoring
+    current-threshold: 100
+    deadband: 20
+  vesc-trampa:
+    enabled: true
+    port-baud-rate: 115200
   system-info: true
-
-  # USB video capture
   usb-video:
     enabled: true
-    resolution: auto      # Capture format: "auto" or "<width>x<height>", e.g. "1280x720"
-    resize_target: 224    # Resize shortest dimension of stored frames to 224px
-    frame-skip: 0         # Drop N frames after each kept frame; 0 records every frame
-    codec: vp8            # How kept frames are stored: "vp8" or "jpeg"
-    keyframe-interval: 1s # vp8 only: longest gap between keyframes, up to 5s
+    resize_target: 224
+    formats: []
+    frame-skip: 0
+    codec: vp8
+    keyframe-interval: 1s
+inference:
+- queue-id: inference/normvla
+  shm: /dev/shm/normvla
+  shm-size-mb: 12
+  format: normvla
+  st3215-bus: auto
+  update-interval: 100ms
 ```
 
-`resolution` chooses which camera format to open. With `auto` the best available
-format is picked automatically. When an explicit `<width>x<height>` is requested,
-only formats at exactly that resolution are used — a camera that does not offer
-it logs a warning and is ignored rather than capturing at a different resolution.
-It is independent of `resize_target`, which controls the size of the stored
-frames: you can capture at `1280x720` and store at `224`.
+`st3215.current-threshold` (default `100`) and `deadband` (default `20`) apply
+to leader → follower mirroring: while a follower motor's current reading is at
+or above the threshold, mirroring holds it where it is instead of moving it
+further toward the leader. Per-motor values override the default:
+
+```yaml
+drivers:
+  st3215:
+    motor-current-thresholds:  # Per-motor overrides, by motor ID
+      8: 40
+      5: 60
+```
+
+`usb-video.formats` is an ordered list of complete capture preferences, each
+written `<resolution>@<fps>,<format>`, for example `1024x768@20fps,mjpeg` or
+`max@minfps,jpeg`. The resolution is `max` or an exact `<width>x<height>`; the
+frame rate is `minfps`, `maxfps` or an exact `<fps>fps`; the format is a pixel
+format such as `mjpeg`, `yuyv`, `i420`, `420v`, `rgb`, `bgr`, `rgba` or `bgra`.
+
+```yaml
+drivers:
+  usb-video:
+    formats:
+      - format: "1280x720@30fps,mjpeg"
+      - format: "max@minfps,mjpeg"
+```
+
+Preferences are tried in list order. Exact selectors are strict: a camera that
+offers none of the listed formats logs a warning and is ignored rather than
+captured in a format you did not ask for. Leave the list empty to pick the best
+available format automatically. A malformed entry disables the usb-video driver
+for every camera instead of falling back to automatic selection. `formats` is
+independent of `resize_target`, which controls the size of the stored frames:
+you can capture at `1280x720` and store at `224`.
 
 `frame-skip` thins the recorded stream — `frame-skip: 2` drops two frames after
 each frame it keeps, recording one of every three. Skipped frames are discarded
@@ -265,26 +306,17 @@ before any image conversion, so this reduces CPU load. Note that the live camera
 view in `station-viewer` reads the same queue as the recorder, so `frame-skip`
 also thins the live preview by the same factor.
 
-`codec` picks how each kept frame is stored. `jpeg` (the default) writes one
-JPEG per entry. `vp8` writes one VP8 frame per entry with a keyframe every
-`keyframe-interval` (default `1s`); each entry points at its keyframe, so a frame
-is read by id from that keyframe forward. VP8 entries take about a quarter of the
-space; normvla still gets JPEG, and station-viewer decodes them in the browser.
+`codec` picks how each kept frame is stored. `vp8` (the default) writes one
+VP8 frame per entry with a keyframe every `keyframe-interval` (default `1s`);
+each entry points at its keyframe, so a frame is read by id from that keyframe
+forward. `jpeg` writes one JPEG per entry.
+VP8 entries take about a quarter of the space; normvla still gets JPEG, and station-viewer decodes them in the browser.
 A longer `keyframe-interval` stores less, since a keyframe is several times the
 size of the frames after it, but a jump to a frame decodes more of its chain.
 Values above `5s` are taken as `5s`, so the viewer can still decode a chain in
 time. Each file still opens on a keyframe.
 
 ```yaml
-# ML inference integration
-inference:
-  - queue-id: "inference/normvla"
-    shm: "/tmp/normvla"
-    shm-size-mb: 12
-    format: "normvla"
-    st3215-bus: "auto"  # Auto-detect or specify bus ID
-    update-interval: "100ms"
-
 # Optional: S3-compatible cloud offload, on once a bucket is set here or in the
 # environment. Without a bucket station warns once and keeps queues on disk
 # (durable) or in memory only (cloud-only); a bucket without an endpoint is an
@@ -333,20 +365,30 @@ See [station-viewer](../../clients/station-viewer) for details.
 
 ## 🔧 Building
 
+The binary embeds the Web UI. Building it needs Rust (CI uses 1.99), a C
+compiler, Protocol Buffers' `protoc` on `PATH`, and Node 22 with npm for the Web
+UI. Run the following from `software/station/bin/station`:
+
 ```bash
-# Building for host OS/arch
+# Building for host OS/arch: builds the Web UI first, then station
 make build
 
 # Binary location
 {REPO_ROOT}/target/release/station
 
 # Cross-compile for Linux ARM64 (e.g., Raspberry Pi)
+make client                               # Web UI, needed once
 cargo zigbuild --target aarch64-unknown-linux-gnu --release -p station
 
 # Cross-compile for Linux AMD64 (on macOS, requires NASM)
 brew install nasm  # Required for turbojpeg on macOS
 cargo zigbuild --target x86_64-unknown-linux-gnu --release -p station
 ```
+
+`cargo zigbuild` comes from [cargo-zigbuild](https://github.com/rust-cross/cargo-zigbuild)
+and needs Zig. `make build-arm64` and `make build-amd64` wrap the same
+cross-compilation, including the Web UI; pass `FEATURES=ov5647` for the
+Raspberry Pi camera. See `make help`.
 
 ## 📖 License
 
