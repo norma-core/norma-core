@@ -2,7 +2,7 @@
 
 Go client library for connecting to and interacting with Station servers.
 
-> **Note:** This is the **Go** client library. Python and other language clients are planned.
+> **Note:** This is the **Go** client library. The Python client lives in [`station_py`](../station_py/).
 
 ## Overview
 

@@ -1,9 +1,8 @@
 # yahboom-dogzilla-lite image
 
-A prebuilt golden image ships in this repo at
-`images/yahboom-dogzilla-lite/golden-image.img`, so **stages 1–3 are optional** —
-if you just want a flashable card, skip straight to stage 4 (needs only Docker).
-Build your own golden image only when changing the station binary, drivers, or app.
+No prebuilt image is tracked in git. Build the golden image once (stages 1–3),
+then write credentials into a copy of it for each device (stage 4, which needs
+only Docker).
 
 Run all commands from the repository root.
 
@@ -22,7 +21,7 @@ device-support/image-maker/image-maker customize --image yahboom-dogzilla-lite  
    `target/aarch64-unknown-linux-gnu/release/station` (override with
    `YAHBOOM_DOGZILLA_LITE_STATION_BINARY`).
 3. **Golden image** — credential-free template written to
-   `images/yahboom-dogzilla-lite/golden-image.img`, overwriting the prebuilt one.
+   `device-support/image-maker/images/yahboom-dogzilla-lite/golden-image.img`.
 4. **Customize** — copies the golden image, prompts for Wi-Fi / SSH / Tailscale
    credentials, and writes the final `target/images/yahboom-dogzilla-lite.img`.
    Needs only Docker. Use `IMAGE_*` env vars + `--non-interactive` to automate.

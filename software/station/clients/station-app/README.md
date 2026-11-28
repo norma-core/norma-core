@@ -29,7 +29,6 @@ npm run build          # generate station version + tsc → dist/
 npm run build:viewer   # builds ../station-viewer → ../station-viewer/dist
 npm run build:station  # cargo build --release --package=station → build/station/<arch>/station
 npm run package:mac    # builds viewer + station (arm64 and x64) + app, then electron-builder → release/
-npm run package        # same, all configured platforms
 ```
 
 ## Architecture
@@ -71,6 +70,6 @@ Backend defaults to `ws://127.0.0.1:8889/api` and NormFS TCP to `127.0.0.1:8888`
 ## Stack
 
 - Electron 41
-- TypeScript 5.9
+- TypeScript (version pinned in `package.json`)
 - electron-builder
 - Rust station backend
