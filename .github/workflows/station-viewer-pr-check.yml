@@ -8,20 +8,38 @@ on:
     paths:
       - ".github/workflows/station-viewer-pr-check.yml"
       - "software/station/clients/station-viewer/**"
+      # The viewer's protobuf bindings are generated from these at build time.
+      - "protobufs/**"
+  # Direct pushes to the base branches get the same check as pull requests.
+  push:
+    branches: [dev, main]
+    paths:
+      - ".github/workflows/station-viewer-pr-check.yml"
+      - "software/station/clients/station-viewer/**"
+      - "protobufs/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: viewer-pr-check-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   lint-typecheck-and-build:
     name: Lint, Typecheck and Build
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     defaults:
       run:
         working-directory: software/station/clients/station-viewer
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
 
       - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: ${{ env.NODE_VERSION }}
           cache: "npm"
@@ -48,3 +66,14 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      # Station serves this directory in place of its embedded assets when it
+      # is started with --static-path, so a PR's UI can be tried on a robot
+      # without rebuilding the binary.
+      - name: Upload Web UI build
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: station-viewer-dist
+          path: software/station/clients/station-viewer/dist
+          retention-days: 14
+          if-no-files-found: error
