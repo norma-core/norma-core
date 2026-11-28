@@ -1,0 +1,85 @@
+name: Station Python PR Check
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/station-python-pr-check.yml"
+      - "**/*.py"
+      - "**/pyproject.toml"
+      - "**/uv.lock"
+      - "**/.python-version"
+      # The IK example generates its protobuf stubs and copies the robot model
+      # from these when its package is built.
+      - "protobufs/**"
+      - "hardware/elrobot/simulation/**"
+  # Direct pushes to the base branches get the same check as pull requests.
+  push:
+    branches: [dev, main]
+    paths:
+      - ".github/workflows/station-python-pr-check.yml"
+      - "**/*.py"
+      - "**/pyproject.toml"
+      - "**/uv.lock"
+      - "**/.python-version"
+      - "protobufs/**"
+      - "hardware/elrobot/simulation/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: python-pr-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # None of these suites has ever run in CI, so failures here are pre-existing.
+  # The jobs report them and stay green; remove continue-on-error from the last
+  # step to make them block.
+  checks:
+    name: Python (${{ matrix.project.name }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        project:
+          - name: gremlin_py
+            # 37 self-contained unittest modules, named by dotted path: their
+            # package directories have no consistent __init__.py, which
+            # `unittest discover` needs to walk them. The two modules in
+            # gremlin_py/tests need generated protobufs that are not in the repo.
+            run: |-
+              modules=$(cd shared && find gremlin_py \( -name '*_test.py' -o -name '*_tests.py' \) -not -path 'gremlin_py/tests/*' | sort | sed -E 's#/#.#g; s#\.py$##; s#^#shared.#')
+              # An empty list would pass without running anything.
+              if [ -z "$modules" ]; then
+                echo "::error::no gremlin_py test modules found"
+                exit 1
+              fi
+              python3 -m unittest $modules
+          - name: elrobot-ik-api
+            run: |-
+              cd software/station/examples/elrobot-ik-api
+              uv run --locked ruff check .
+              uv run --locked pytest -q
+          - name: yahboom-dogzilla-lite-monitor
+            # pytest is not one of the project's dev dependencies, so it is
+            # added for this run only. The tests import the generated protobufs
+            # from the repository root, so they are invoked from there.
+            run: |-
+              project=software/station/examples/yahboom-dogzilla-lite-monitor
+              uv run --locked --project "$project" ruff check "$project"
+              uv run --locked --project "$project" --with pytest python -m pytest -q "$project/tests"
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Setup uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+          cache-dependency-glob: software/station/examples/**/uv.lock
+
+      - name: Run checks
+        continue-on-error: true
+        run: ${{ matrix.project.run }}
