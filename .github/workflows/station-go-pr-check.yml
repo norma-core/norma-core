@@ -9,6 +9,10 @@ on:
       - "**/go.sum"
       - "go.work"
       - "go.work.sum"
+      - "protobufs/**"
+      - "shared/gremlin_go/example/proto/**"
+      - "Makefile"
+      - "shared/gremlin_go/example/Makefile"
   # Direct pushes to the base branches get the same check as pull requests.
   push:
     branches: [dev, main]
@@ -19,6 +23,10 @@ on:
       - "**/go.sum"
       - "go.work"
       - "go.work.sum"
+      - "protobufs/**"
+      - "shared/gremlin_go/example/proto/**"
+      - "Makefile"
+      - "shared/gremlin_go/example/Makefile"
   workflow_dispatch:
 
 permissions:
@@ -60,8 +68,8 @@ jobs:
         run: make deps
 
       # `make checks` and `make tests` only cover the root module; this walks
-      # every module go.work lists, and keeps going after a failure so that all
-      # of them are reported.
+      # every module go.work lists. Run every check even after a lint failure,
+      # and collect failures across checks and modules before exiting.
       - name: Vet, staticcheck and test every module in the workspace
         continue-on-error: true
         run: |
@@ -74,7 +82,14 @@ jobs:
           result=0
           while read -r module; do
             echo "::group::$module"
-            if (cd "$module" && go vet ./... && staticcheck ./... && go test ./...); then
+            if (
+              cd "$module" || exit 1
+              module_result=0
+              go vet ./... || module_result=1
+              staticcheck ./... || module_result=1
+              go test ./... || module_result=1
+              exit "$module_result"
+            ); then
               echo "::endgroup::"
             else
               echo "::endgroup::"

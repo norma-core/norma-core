@@ -35,7 +35,8 @@ concurrency:
 jobs:
   # None of these suites has ever run in CI, so failures here are pre-existing.
   # The jobs report them and stay green; remove continue-on-error from the last
-  # step to make them block.
+  # step to make them block. Aggregate lint and test failures so lint findings
+  # do not prevent the tests from running.
   checks:
     name: Python (${{ matrix.project.name }})
     runs-on: ubuntu-latest
@@ -60,16 +61,20 @@ jobs:
           - name: elrobot-ik-api
             run: |-
               cd software/station/examples/elrobot-ik-api
-              uv run --locked ruff check .
-              uv run --locked pytest -q
+              result=0
+              uv run --locked ruff check . || result=1
+              uv run --locked pytest -q || result=1
+              exit "$result"
           - name: yahboom-dogzilla-lite-monitor
             # pytest is not one of the project's dev dependencies, so it is
             # added for this run only. The tests import the generated protobufs
             # from the repository root, so they are invoked from there.
             run: |-
               project=software/station/examples/yahboom-dogzilla-lite-monitor
-              uv run --locked --project "$project" ruff check "$project"
-              uv run --locked --project "$project" --with pytest python -m pytest -q "$project/tests"
+              result=0
+              uv run --locked --project "$project" ruff check "$project" || result=1
+              uv run --locked --project "$project" --with pytest python -m pytest -q "$project/tests" || result=1
+              exit "$result"
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
