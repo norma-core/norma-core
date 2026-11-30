@@ -65,9 +65,9 @@ jobs:
         run: make deps
 
       # `make checks` and `make tests` only cover the root module; this walks
-      # every module go.work lists. Run every check even after a lint failure,
-      # and collect failures across checks and modules before exiting.
+      # every module go.work lists and stops at the first failed check.
       - name: Vet, staticcheck and test every module in the workspace
+        shell: bash
         run: |
           modules=$(go work edit -json | jq -r '.Use[] | (.DiskPath // .)')
           # An empty list would pass without checking anything.
@@ -75,22 +75,13 @@ jobs:
             echo "::error::go.work lists no modules"
             exit 1
           fi
-          result=0
           while read -r module; do
             echo "::group::$module"
-            if (
-              cd "$module" || exit 1
-              module_result=0
-              go vet ./... || module_result=1
-              staticcheck ./... || module_result=1
-              go test ./... || module_result=1
-              exit "$module_result"
-            ); then
-              echo "::endgroup::"
-            else
-              echo "::endgroup::"
-              echo "::error::$module failed go vet, staticcheck or go test"
-              result=1
-            fi
+            (
+              cd "$module"
+              go vet ./...
+              staticcheck ./...
+              go test ./...
+            )
+            echo "::endgroup::"
           done <<< "$modules"
-          exit "$result"

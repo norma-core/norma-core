@@ -33,8 +33,7 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # All lint and test failures block, but lint findings do not prevent the
-  # tests from running.
+  # Each job stops at the first lint or test failure.
   checks:
     name: Python (${{ matrix.project.name }})
     runs-on: ubuntu-latest
@@ -59,20 +58,16 @@ jobs:
           - name: elrobot-ik-api
             run: |-
               cd software/station/examples/elrobot-ik-api
-              result=0
-              uv run --locked ruff check . || result=1
-              uv run --locked pytest -q || result=1
-              exit "$result"
+              uv run --locked ruff check .
+              uv run --locked pytest -q
           - name: yahboom-dogzilla-lite-monitor
             # pytest is not one of the project's dev dependencies, so it is
             # added for this run only. The tests import the generated protobufs
             # from the repository root, so they are invoked from there.
             run: |-
               project=software/station/examples/yahboom-dogzilla-lite-monitor
-              result=0
-              uv run --locked --project "$project" ruff check "$project" || result=1
-              uv run --locked --project "$project" --with pytest python -m pytest -q "$project/tests" || result=1
-              exit "$result"
+              uv run --locked --project "$project" ruff check "$project"
+              uv run --locked --project "$project" --with pytest python -m pytest -q "$project/tests"
     steps:
       - name: Checkout repository
         uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
@@ -84,4 +79,5 @@ jobs:
           cache-dependency-glob: software/station/examples/**/uv.lock
 
       - name: Run checks
+        shell: bash
         run: ${{ matrix.project.run }}
