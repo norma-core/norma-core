@@ -18,7 +18,8 @@ zune-jpeg = "0.5.5"
 turbojpeg = { version = "1.3" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-norm-uvc-sys = "0.4.0-nc"
+norm-uvc-sys = { version = "0.4.0-nc", optional = true }
+v4l2r = { version = "0.0.8", optional = true }
 
 [build-dependencies]
 prost-build = { workspace = true }
@@ -26,6 +27,9 @@ cc = "1"
 pkg-config = "0.3"
 
 [features]
+default = ["libuvc", "v4l2"]
+libuvc = ["dep:norm-uvc-sys"]
+v4l2 = ["dep:v4l2r"]
 # Link an installed libvpx found with pkg-config instead of the vendored one.
 system-libvpx = []
 

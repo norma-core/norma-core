@@ -9,7 +9,10 @@ If you work from a fork, sync your `dev` with `norma-core/norma-core`'s `dev` be
 What you need depends on what you change:
 
 - **Station and its drivers (Rust):** Rust (CI builds with 1.99), a C compiler,
-  Protocol Buffers' `protoc` on `PATH`, and NASM on x86_64 and macOS.
+  CMake, Protocol Buffers' `protoc` on `PATH`, and NASM on x86_64 and macOS.
+  Linux targets also need libclang and Linux UAPI headers for the default
+  `v4l2` feature. See [Station's build instructions](software/station/bin/station/README.md)
+  for package installation, cross-compilation and backend feature selection.
 - **Web UI and desktop app:** Node 22 and npm.
 - **Go:** Go 1.25, Python 3 for `make protobuf`, and `make deps` once to install
   staticcheck.
@@ -17,6 +20,11 @@ What you need depends on what you change:
 
 Station embeds the Web UI, so build the Web UI before the binary. From
 `software/station/bin/station`, `make build` does both.
+
+Station enables both `libuvc` and `v4l2` by default on Linux. Its internal
+dependencies use `default-features = false` so only Station's selected features
+enable a camera backend; otherwise a dependency could re-enable a backend that
+was disabled with `--no-default-features`.
 
 ## Before opening a pull request
 

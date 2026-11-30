@@ -80,7 +80,13 @@ pub fn select_manual_camera_format(
 
     let selected = formats
         .iter()
-        .find(|format| same_camera_format(format, manual_format))
+        .filter(|format| same_camera_format(format, manual_format))
+        // Prefer the exact advertised rate before accepting nominal rounding.
+        .min_by(|a, b| {
+            (a.frames_per_second - manual_format.frames_per_second)
+                .abs()
+                .total_cmp(&(b.frames_per_second - manual_format.frames_per_second).abs())
+        })
         .cloned();
 
     let requested_formats_unavailable = selected.is_none();
@@ -175,10 +181,9 @@ pub fn filter_and_sort_cameras_formats(
     let mut selected_formats: Vec<usbvideo::CameraFormat> = Vec::new();
     for preference in format_preferences {
         for format in formats_matching_preference(&suitable_formats, *preference) {
-            if !selected_formats
-                .iter()
-                .any(|selected| same_camera_format(selected, &format))
-            {
+            // Distinct advertised rates remain distinct fallbacks, even when
+            // both are close enough to match the same nominal FPS preference.
+            if !selected_formats.contains(&format) {
                 selected_formats.push(format);
             }
         }
@@ -475,6 +480,25 @@ mod tests {
 
         assert!(!sel.requested_formats_unavailable);
         assert_eq!(dims(&sel), vec![(320, 240)]);
+    }
+
+    #[test]
+    fn manual_format_prefers_the_exact_rate_when_nearby_modes_have_no_guid() {
+        let formats = vec![fmt(b"MJPG", 640, 480, 29.97), fmt(b"MJPG", 640, 480, 30.0)];
+        let sel = select_manual_camera_format(&formats, &formats[1]);
+        assert_eq!(sel.formats, vec![formats[1].clone()]);
+    }
+
+    #[test]
+    fn configured_fallbacks_keep_distinct_nearby_rates_without_duplicate_modes() {
+        let formats = vec![fmt(b"MJPG", 640, 480, 29.97), fmt(b"MJPG", 640, 480, 30.0)];
+        let preference = CameraFormatPreference {
+            resolution: ResolutionPreference::Max,
+            fps: FpsPreference::Max,
+            format: FourCCFormat::Mjpeg,
+        };
+        let sel = filter_and_sort_cameras_formats(&formats, &[preference, preference]);
+        assert_eq!(modes(&sel), vec![(640, 480, 30.0), (640, 480, 29.97)]);
     }
 
     #[test]

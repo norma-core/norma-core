@@ -70,7 +70,7 @@ The Follower and Leader arms share a core architecture but differ in their motor
 ### USB Hub & Power Distribution
 * **Active USB Hub:** An externally powered hub is **required primarily for the cameras**. High-frame-rate video feeds draw significant current that can overwhelm a PC or SBC's (like Raspberry Pi) onboard ports.
 * **Driver Boards:** Note that the Serial Bus Servo Driver boards **do not consume USB power** for the motors; they only use the USB connection for data signals. The motors are powered directly via the external DC power supplies.
-* **Camera Compatibility:** The cameras listed in the BOM are **examples**. Any standard UVC-compatible USB camera will work with this system.
+* **Camera Compatibility:** The cameras listed in the BOM are **examples**. Use external UVC-compatible USB cameras with formats supported by [Station's camera backends](../../software/station/bin/station/README.md#linux-usb-cameras). Built-in cameras marked non-removable are excluded on Linux.
 
 ### Optimized Gear Ratios for the Leader Arm
 To ensure the Leader Arm provides a natural "feel," we utilize servos with lower gear reductions (**1:147 or 1:191**).

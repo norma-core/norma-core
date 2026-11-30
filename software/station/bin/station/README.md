@@ -34,13 +34,36 @@ unzip station-macos-arm64.zip
 
 ### Linux: USB Access Setup
 
-On Linux, you need to add your user to the `dialout` group to access USB devices (servos, cameras, etc.) without sudo:
+Linux permissions depend on which device interface the driver uses:
+
+- **Serial devices**, such as servo adapters on `/dev/ttyUSB*` or `/dev/ttyACM*`,
+  commonly use the `dialout` group.
+- **V4L2 cameras** need read/write access to `/dev/videoN`. An active desktop
+  session may already grant access through an ACL. Headless users and services
+  may need the device's group, commonly `video`, or a suitable udev rule.
+- **Direct USB capture** through libuvc, including the separate Hikmicro driver,
+  needs read/write access to `/dev/bus/usb/<bus>/<device>` through the system's
+  device permissions or udev rules. Serial group membership does not grant it.
+
+Rules vary by distribution; upstream examples are systemd's
+[device groups](https://github.com/systemd/systemd/blob/main/rules.d/50-udev-default.rules.in)
+and [desktop access tags](https://github.com/systemd/systemd/blob/main/rules.d/70-uaccess.rules.in).
+
+Check the device's ownership and existing access before changing groups. On a
+system using these groups, add the account that runs Station as needed:
 
 ```bash
-sudo usermod -a -G dialout $USER
+# For serial devices owned by dialout:
+sudo usermod -a -G dialout "$USER"
+
+# For video devices owned by video, when no session ACL already grants access:
+sudo usermod -a -G video "$USER"
 ```
 
-Then **log out and log back in** for the group change to take effect.
+Log out and back in after changing your account's groups; restart a service
+after updating its account or supplementary groups. With the default camera
+features, Station automatically uses V4L2 when direct USB access is unavailable.
+See [Linux USB cameras](#linux-usb-cameras) for backend behavior and filtering.
 
 ### Running Station
 
@@ -172,6 +195,45 @@ asyncio.run(main())
 
 Some supported integrations are optional Cargo features when building from source.
 
+### Linux USB cameras
+
+On Linux, the default `libuvc` and `v4l2` Cargo features enable direct USB and
+kernel-backed USB camera capture. The V4L2 backend uses `v4l2r`. Station checks
+access per camera: it uses libuvc when direct USB access is available, and V4L2
+through `/dev/video*` otherwise.
+If direct capture fails before producing frames, Station can retry an equivalent
+V4L2 mode. No camera-backend configuration option is needed. Other platforms do
+not build this backend or its dependency.
+
+Each Linux USB video backend can also be disabled at build time. With only
+`v4l2` enabled, USB video discovery and capture use `/dev/video*` exclusively,
+including when running as root. This does not disable libuvc in the separate
+Hikmicro driver. With neither feature enabled, Linux USB video discovers no
+cameras. macOS continues to use AVFoundation independently of these features.
+
+The initial V4L2 backend supports single-planar MJPEG, YUYV, RGB24 and BGR24
+with discrete resolutions and frame intervals. Both Linux backends skip
+non-removable (`fixed`) cameras by default, matching macOS's exclusion of
+built-in cameras. Cameras with unknown or missing removability information
+remain eligible. There is no runtime setting for this filter.
+Hikmicro cameras use their dedicated driver.
+Device permissions still apply; an active capture by another application may
+make a camera busy.
+It does not detach the kernel driver when using V4L2.
+
+V4L2 cameras use their device node path (for example, `/dev/video0`) as
+`camera.uniqueId`. Every format on that node shares the ID; additional capture
+nodes have their own IDs. The queue ID is `usbvideo/<md5(camera.uniqueId)>`.
+Node numbering can change after reconnect or reboot. USB vendor, product,
+serial, bus and device metadata remain available, and automatic backend
+matching uses the USB identity to avoid duplicate cameras. Cameras discovered
+only through libuvc retain their USB-based IDs.
+
+The active backend and device path are logged when capture starts. V4L2 leaves
+the format `guid` empty because the kernel API does not provide the UVC format
+GUID; exact frame intervals stay inside the driver. V4L2 metadata-node payloads
+are not captured.
+
 **Want integration for your robot, sensor, or device?** [Open an issue](https://github.com/norma-core/norma-core/issues) with your hardware details!
 
 ## 📖 Usage
@@ -300,6 +362,10 @@ for every camera instead of falling back to automatic selection. `formats` is
 independent of `resize_target`, which controls the size of the stored frames:
 you can capture at `1280x720` and store at `224`.
 
+A `format` such as `"320x240@maxfps,mjpeg"` selects MJPEG capture at exactly
+320×240 and prefers the highest frame rate available at that resolution. An
+empty list prefers MJPEG, then higher frame rates, then lower resolutions.
+
 `frame-skip` thins the recorded stream — `frame-skip: 2` drops two frames after
 each frame it keeps, recording one of every three. Skipped frames are discarded
 before any image conversion, so this reduces CPU load. Note that the live camera
@@ -366,8 +432,23 @@ See [station-viewer](../../clients/station-viewer) for details.
 ## 🔧 Building
 
 The binary embeds the Web UI. Building it needs Rust (CI uses 1.99), a C
-compiler, Protocol Buffers' `protoc` on `PATH`, and Node 22 with npm for the Web
-UI. Run the following from `software/station/bin/station`:
+compiler, CMake, Protocol Buffers' `protoc` on `PATH`, and Node 22 with npm for
+the Web UI. Install NASM for x86_64 and macOS builds. Linux targets also need
+libclang and Linux UAPI headers for the default V4L2 backend.
+
+On Debian/Ubuntu, install the native build dependencies with:
+
+```bash
+sudo apt-get install build-essential cmake nasm protobuf-compiler libclang-dev linux-libc-dev
+```
+
+On macOS, install CMake, NASM and Protobuf with `brew install cmake nasm protobuf`.
+Native macOS builds use AVFoundation. Cross-compiling to Linux also requires
+libclang and Linux headers, including their target-specific dependencies; build
+on a Linux host/container or provide a Linux sysroot. These build dependencies
+are not required when using a prebuilt Station binary.
+
+Run the following from `software/station/bin/station`:
 
 ```bash
 # Building for host OS/arch: builds the Web UI first, then station
@@ -380,8 +461,7 @@ make build
 make client                               # Web UI, needed once
 cargo zigbuild --target aarch64-unknown-linux-gnu --release -p station
 
-# Cross-compile for Linux AMD64 (on macOS, requires NASM)
-brew install nasm  # Required for turbojpeg on macOS
+# Cross-compile for Linux AMD64 with the Linux build dependencies above
 cargo zigbuild --target x86_64-unknown-linux-gnu --release -p station
 ```
 
@@ -389,6 +469,33 @@ cargo zigbuild --target x86_64-unknown-linux-gnu --release -p station
 and needs Zig. `make build-arm64` and `make build-amd64` wrap the same
 cross-compilation, including the Web UI; pass `FEATURES=ov5647` for the
 Raspberry Pi camera. See `make help`.
+The Makefile's `FEATURES=...` adds features to the default set; use Cargo's
+`--no-default-features` when selecting just one USB video backend.
+
+For a nonstandard header location, set `V4L2R_VIDEODEV2_H_PATH` to the directory
+containing `videodev2.h`; cross builds must supply headers usable for the target.
+To select one USB video backend while retaining the other default integrations:
+
+```bash
+# V4L2 only: no direct USB access by usbvideo (also useful for hardware tests).
+cargo build --release -p station --no-default-features --features arduino,ina226,v4l2
+
+# libuvc only: omit V4L2.
+cargo build --release -p station --no-default-features --features arduino,ina226,libuvc
+```
+
+The camera capture smoke test is opt-in and requires an explicitly selected
+device. Run it as the intended unprivileged user to check capture, decoding and
+reopening without direct USB access:
+
+```bash
+NORMA_V4L2_TEST_DEVICE=/dev/video0 cargo test -p usbvideo --no-default-features --features v4l2 \
+  linux::v4l2::tests::hardware_capture_and_reopen -- --ignored --nocapture
+```
+
+This test opens only the explicitly selected node and bypasses discovery,
+including the built-in camera filter. Normal Station discovery still excludes
+fixed cameras.
 
 ## 📖 License
 

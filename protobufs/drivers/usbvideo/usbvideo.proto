@@ -81,6 +81,10 @@ message Camera {
     uint32 bus_number    = 6;
     uint32 device_number = 7;
     string unique_id     = 8;
+
+    // Used by experimental recordings; do not reinterpret their metadata.
+    reserved 9, 10;
+    reserved "capture_source", "device_path";
 }
 
 message CameraFormat {
