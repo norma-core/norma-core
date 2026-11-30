@@ -1,5 +1,6 @@
 use crate::yahboom_dogzilla_lite_proto::{
-    self, YahboomDogzillaLiteDevice, YahboomDogzillaLiteSignalType, InferenceState, RxEnvelope, TxEnvelope,
+    self, InferenceState, RxEnvelope, TxEnvelope, YahboomDogzillaLiteDevice,
+    YahboomDogzillaLiteSignalType,
 };
 use bytes::{Bytes, BytesMut};
 use log::warn;
@@ -61,13 +62,19 @@ impl YahboomDogzillaLiteCommunicator {
         // Neither write waits, so the record and its inference state always go out as one
         // snapshot.
         let _hold = self.snapshot_gate.hold();
-        match self.normfs.try_enqueue(&self.rx_queue_id, Self::encode(envelope)?) {
+        match self
+            .normfs
+            .try_enqueue(&self.rx_queue_id, Self::encode(envelope)?)
+        {
             Ok(_) => {}
             Err(normfs::Error::WouldBlock) if policy == Backpressure::Skip => return Ok(()),
             Err(e) => return Err(e.into()),
         }
         if let Err(e) = self.update_state(envelope, policy) {
-            warn!("Failed to update YAHBOOM_DOGZILLA_LITE inference state: {}", e);
+            warn!(
+                "Failed to update YAHBOOM_DOGZILLA_LITE inference state: {}",
+                e
+            );
         }
         Ok(())
     }
@@ -153,11 +160,16 @@ impl YahboomDogzillaLiteCommunicator {
         };
 
         match YahboomDogzillaLiteSignalType::try_from(envelope.signal_type) {
-            Ok(YahboomDogzillaLiteSignalType::YahboomDogzillaLiteConnected) => self.add_device(device, envelope),
+            Ok(YahboomDogzillaLiteSignalType::YahboomDogzillaLiteConnected) => {
+                self.add_device(device, envelope)
+            }
             Ok(YahboomDogzillaLiteSignalType::YahboomDogzillaLiteDisconnected) => {
                 self.disconnect_device(device, envelope)
             }
-            Ok(YahboomDogzillaLiteSignalType::YahboomDogzillaLiteStatusUpdate | YahboomDogzillaLiteSignalType::YahboomDogzillaLiteError) => {
+            Ok(
+                YahboomDogzillaLiteSignalType::YahboomDogzillaLiteStatusUpdate
+                | YahboomDogzillaLiteSignalType::YahboomDogzillaLiteError,
+            ) => {
                 self.update_device_status(envelope);
             }
             _ => {}

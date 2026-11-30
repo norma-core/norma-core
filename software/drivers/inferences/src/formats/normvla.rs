@@ -1,11 +1,14 @@
-use std::sync::Arc;
-use std::sync::Mutex;
+use crate::proto::normvla;
+use bytes::Bytes;
 use normfs::NormFS;
 use normfs::UintN;
 use prost::Message;
-use bytes::Bytes;
-use st3215::protocol::{get_motor_position, get_motor_goal_position, get_motor_current, get_motor_velocity, normalize_motor_position, is_motor_error, is_torque_enabled, RamRegister, ServoError};
-use crate::proto::normvla;
+use st3215::protocol::{
+    RamRegister, ServoError, get_motor_current, get_motor_goal_position, get_motor_position,
+    get_motor_velocity, is_motor_error, is_torque_enabled, normalize_motor_position,
+};
+use std::sync::Arc;
+use std::sync::Mutex;
 
 // Skip frame if timestamp diff > 100ms
 const MAX_STAMP_DIFF_NS: u64 = 100_000_000; // 100ms
@@ -51,7 +54,8 @@ impl FrameSkipStats {
             return;
         }
 
-        let skip_rate = ((self.total_frames - self.processed_frames) as f64 / self.total_frames as f64) * 100.0;
+        let skip_rate =
+            ((self.total_frames - self.processed_frames) as f64 / self.total_frames as f64) * 100.0;
 
         log::info!(
             "Frame stats (last {} frames): processed={}, skipped={} ({:.1}%), reasons: bus_ahead={}, bus_diff={}, motor_error={}, video_ahead={}, video_diff={}, video_unavailable={}, no_images={}, no_torque={}, invalid_range={}, no_bus={}; max_diffs: bus={}ms, video={}ms",
@@ -112,18 +116,19 @@ pub async fn generate_frame(
     // Process each entry in the InferenceRx
     for entry in sorted_entries {
         // Filter: only process types we care about
-        let entry_type = match station_iface::iface_proto::drivers::QueueDataType::try_from(entry.r#type) {
-            Ok(t) => t,
-            Err(_) => {
-                log::debug!("Unknown entry type: {}", entry.r#type);
-                continue;
-            }
-        };
+        let entry_type =
+            match station_iface::iface_proto::drivers::QueueDataType::try_from(entry.r#type) {
+                Ok(t) => t,
+                Err(_) => {
+                    log::debug!("Unknown entry type: {}", entry.r#type);
+                    continue;
+                }
+            };
 
         // Only process ST3215 inference and USB video frames
         match entry_type {
-            station_iface::iface_proto::drivers::QueueDataType::QdtSt3215Inference |
-            station_iface::iface_proto::drivers::QueueDataType::QdtUsbVideoFrames => {}
+            station_iface::iface_proto::drivers::QueueDataType::QdtSt3215Inference
+            | station_iface::iface_proto::drivers::QueueDataType::QdtUsbVideoFrames => {}
             _ => {
                 // Skip all other types
                 continue;
@@ -142,8 +147,22 @@ pub async fn generate_frame(
         // Read the actual frame data from the queue at this pointer
         let (tx, mut rx) = tokio::sync::mpsc::channel(1);
         let entry_queue_id = normfs.resolve(&entry.queue);
-        if let Err(e) = normfs.read(&entry_queue_id, normfs::ReadPosition::Absolute(ptr.clone()), 1, 1, tx).await {
-            log::error!("Failed to read from queue {} at ptr {}: {}", entry.queue, ptr, e);
+        if let Err(e) = normfs
+            .read(
+                &entry_queue_id,
+                normfs::ReadPosition::Absolute(ptr.clone()),
+                1,
+                1,
+                tx,
+            )
+            .await
+        {
+            log::error!(
+                "Failed to read from queue {} at ptr {}: {}",
+                entry.queue,
+                ptr,
+                e
+            );
             continue;
         }
 
@@ -159,8 +178,14 @@ pub async fn generate_frame(
         match entry_type {
             station_iface::iface_proto::drivers::QueueDataType::QdtSt3215Inference => {
                 // Parse ST3215 inference state
-                if let Ok(inference_state) = st3215::st3215_proto::InferenceState::decode(frame_data.as_ref()) {
-                    match parse_joints(&inference_state, &config.st3215_bus, inference_rx.monotonic_stamp_ns) {
+                if let Ok(inference_state) =
+                    st3215::st3215_proto::InferenceState::decode(frame_data.as_ref())
+                {
+                    match parse_joints(
+                        &inference_state,
+                        &config.st3215_bus,
+                        inference_rx.monotonic_stamp_ns,
+                    ) {
                         Some(parsed_joints) => joints.extend(parsed_joints),
                         None => return Ok(()),
                     }
@@ -168,18 +193,21 @@ pub async fn generate_frame(
             }
             station_iface::iface_proto::drivers::QueueDataType::QdtUsbVideoFrames => {
                 // Parse USB video frames
-                if let Ok(rx_envelope) = usbvideo::usbvideo_proto::usbvideo::RxEnvelope::decode(frame_data.as_ref()) {
+                if let Ok(rx_envelope) =
+                    usbvideo::usbvideo_proto::usbvideo::RxEnvelope::decode(frame_data.as_ref())
+                {
                     // Before the VP8 decode, so a frame skipped for its stamp is not decoded.
                     if !video_stamp_in_sync(&rx_envelope, inference_rx.monotonic_stamp_ns) {
                         return Ok(());
                     }
-                    let rx_envelope = match vp8_as_jpeg(normfs, &entry_queue_id, &ptr, rx_envelope).await {
-                        Some(envelope) => envelope,
-                        None => {
-                            FRAME_STATS.lock().unwrap().skipped_video_unavailable += 1;
-                            return Ok(());
-                        }
-                    };
+                    let rx_envelope =
+                        match vp8_as_jpeg(normfs, &entry_queue_id, &ptr, rx_envelope).await {
+                            Some(envelope) => envelope,
+                            None => {
+                                FRAME_STATS.lock().unwrap().skipped_video_unavailable += 1;
+                                return Ok(());
+                            }
+                        };
                     if let Some(parsed_images) = parse_usb_video_frames(&rx_envelope) {
                         images.extend(parsed_images);
                     } else {
@@ -285,11 +313,19 @@ fn parse_joints(
             Some(bus) => bus,
             None => {
                 if !NO_BUS_WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-                    let bus_list: Vec<_> = inference_state.buses.iter().map(|b| {
-                        let serial = b.bus.as_ref().map(|x| x.serial_number.as_str()).unwrap_or("");
-                        let torque = bus_has_torque_enabled(b);
-                        format!("{}(torque={})", serial, torque)
-                    }).collect();
+                    let bus_list: Vec<_> = inference_state
+                        .buses
+                        .iter()
+                        .map(|b| {
+                            let serial = b
+                                .bus
+                                .as_ref()
+                                .map(|x| x.serial_number.as_str())
+                                .unwrap_or("");
+                            let torque = bus_has_torque_enabled(b);
+                            format!("{}(torque={})", serial, torque)
+                        })
+                        .collect();
                     log::warn!(
                         "Skip: no_bus (auto mode — zero or multiple buses with torque: [{}])",
                         bus_list.join(", ")
@@ -304,7 +340,11 @@ fn parse_joints(
     };
 
     for bus in &inference_state.buses {
-        let bus_serial = bus.bus.as_ref().map(|b| b.serial_number.as_str()).unwrap_or("");
+        let bus_serial = bus
+            .bus
+            .as_ref()
+            .map(|b| b.serial_number.as_str())
+            .unwrap_or("");
 
         // Only process the configured bus
         if bus_serial != resolved_bus {
@@ -360,7 +400,10 @@ fn parse_joints(
             if motor.range_min == motor.range_max {
                 log::info!(
                     "Skip: invalid_range (bus={} motor={} range_min={} range_max={})",
-                    bus_serial, motor.id, motor.range_min, motor.range_max
+                    bus_serial,
+                    motor.id,
+                    motor.range_min,
+                    motor.range_max
                 );
                 FRAME_STATS.lock().unwrap().skipped_invalid_range += 1;
                 return None;
@@ -373,7 +416,10 @@ fn parse_joints(
                 let errors = ServoError::from_bits(status);
                 log::info!(
                     "Skip: motor_error (bus={} motor={} status=0x{:02X} {:?})",
-                    bus_serial, motor.id, status, errors
+                    bus_serial,
+                    motor.id,
+                    status,
+                    errors
                 );
                 FRAME_STATS.lock().unwrap().skipped_motor_error += 1;
                 return None;
@@ -393,8 +439,10 @@ fn parse_joints(
             let current = get_motor_current(state_bytes);
             let velocity = get_motor_velocity(state_bytes);
 
-            let position_norm = normalize_motor_position(position, motor.range_min as u16, motor.range_max as u16);
-            let goal_norm = normalize_motor_position(goal, motor.range_min as u16, motor.range_max as u16);
+            let position_norm =
+                normalize_motor_position(position, motor.range_min as u16, motor.range_max as u16);
+            let goal_norm =
+                normalize_motor_position(goal, motor.range_min as u16, motor.range_max as u16);
 
             joints.push(normvla::Joint {
                 range_min: motor.range_min,
@@ -413,12 +461,16 @@ fn parse_joints(
     // Skip frame if no joints were found (target bus not present)
     if joints.is_empty() {
         if !NO_BUS_WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
-            let available: Vec<_> = inference_state.buses.iter()
+            let available: Vec<_> = inference_state
+                .buses
+                .iter()
                 .filter_map(|b| b.bus.as_ref().map(|x| x.serial_number.clone()))
                 .collect();
             log::warn!(
                 "Skip: no_bus (resolved_bus={} target_bus={} available=[{}])",
-                resolved_bus, target_bus, available.join(", ")
+                resolved_bus,
+                target_bus,
+                available.join(", ")
             );
         }
         FRAME_STATS.lock().unwrap().skipped_no_bus += 1;
@@ -503,7 +555,8 @@ fn video_stamp_in_sync(
     if frame_stamp_ns > inference_stamp_ns {
         log::info!(
             "Skip: video_ahead (frame_stamp_ns={} inference_stamp_ns={} ahead_by_ms={})",
-            frame_stamp_ns, inference_stamp_ns,
+            frame_stamp_ns,
+            inference_stamp_ns,
             (frame_stamp_ns - inference_stamp_ns) / 1_000_000
         );
         FRAME_STATS.lock().unwrap().skipped_video_ahead += 1;
@@ -525,8 +578,10 @@ fn video_stamp_in_sync(
     if stamp_diff > MAX_STAMP_DIFF_NS {
         log::info!(
             "Skip: video_diff (diff_ms={} limit_ms={} frame_stamp_ns={} inference_stamp_ns={})",
-            stamp_diff_ms, MAX_STAMP_DIFF_NS / 1_000_000,
-            frame_stamp_ns, inference_stamp_ns
+            stamp_diff_ms,
+            MAX_STAMP_DIFF_NS / 1_000_000,
+            frame_stamp_ns,
+            inference_stamp_ns
         );
         FRAME_STATS.lock().unwrap().skipped_video_large_diff += 1;
         return false;
@@ -573,7 +628,11 @@ fn parse_usb_video_frames(
 
 fn resize_jpeg_to_224x224(jpeg_data: &[u8], src_width: u32, src_height: u32) -> Option<Bytes> {
     // Decode JPEG to RGB
-    let rgb_data = match usbvideo::convert_mjpeg_to_rgb(src_width as u16, src_height as u16, &Bytes::copy_from_slice(jpeg_data)) {
+    let rgb_data = match usbvideo::convert_mjpeg_to_rgb(
+        src_width as u16,
+        src_height as u16,
+        &Bytes::copy_from_slice(jpeg_data),
+    ) {
         Ok(data) => Bytes::from(data),
         Err(e) => {
             log::error!("Failed to decode JPEG for resizing: {}", e);
@@ -582,13 +641,7 @@ fn resize_jpeg_to_224x224(jpeg_data: &[u8], src_width: u32, src_height: u32) -> 
     };
 
     // Resize RGB to 224x224
-    let resized_rgb = usbvideo::resize_rgb_bilinear(
-        &rgb_data,
-        src_width,
-        src_height,
-        224,
-        224,
-    );
+    let resized_rgb = usbvideo::resize_rgb_bilinear(&rgb_data, src_width, src_height, 224, 224);
 
     // Re-encode to JPEG
     match usbvideo::convert_rgb_to_jpeg(224, 224, resized_rgb, 90) {

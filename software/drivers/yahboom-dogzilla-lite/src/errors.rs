@@ -18,7 +18,9 @@ impl fmt::Display for YahboomDogzillaLiteError {
             YahboomDogzillaLiteError::InvalidFrame => write!(f, "Invalid frame"),
             YahboomDogzillaLiteError::Timeout => write!(f, "Operation timeout"),
             YahboomDogzillaLiteError::SerialError(s) => write!(f, "Serial error: {}", s),
-            YahboomDogzillaLiteError::UnsupportedCommand(s) => write!(f, "Unsupported command: {}", s),
+            YahboomDogzillaLiteError::UnsupportedCommand(s) => {
+                write!(f, "Unsupported command: {}", s)
+            }
         }
     }
 }

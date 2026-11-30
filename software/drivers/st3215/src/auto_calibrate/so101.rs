@@ -1,20 +1,22 @@
 /// SO101-specific auto-calibration using the generic ST3215Calibrator
-
 use super::calibrator::ST3215Calibrator;
-use crate::protocol::{RamRegister, EepromRegister};
+use crate::protocol::{EepromRegister, RamRegister};
 use crate::st3215_proto::InferenceState;
 use crate::state::ST3215BusCommunicator;
 use log::info;
 use prost::Message;
-use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 use tokio::sync::watch;
 
 pub async fn auto_calibrate(
     target_bus_serial: String,
     comm: Arc<ST3215BusCommunicator>,
 ) -> Result<Arc<AtomicBool>, Box<dyn std::error::Error>> {
-    info!("Starting SO101 auto-calibration for bus {}", target_bus_serial);
+    info!(
+        "Starting SO101 auto-calibration for bus {}",
+        target_bus_serial
+    );
 
     // Create watch channel with empty initial state
     let initial_state = InferenceState::default();
@@ -75,7 +77,12 @@ async fn run_so101_calibration(
     info!("Resetting calibration bounds for bus {}", target_bus_serial);
     comm.reset_bounds(&target_bus_serial);
 
-    let mut calibrator = ST3215Calibrator::new(target_bus_serial.clone(), comm.clone(), inference_rx, stop_requested);
+    let mut calibrator = ST3215Calibrator::new(
+        target_bus_serial.clone(),
+        comm.clone(),
+        inference_rx,
+        stop_requested,
+    );
 
     // Set active motors for stop handling
     calibrator.set_active_motors(vec![1, 2, 3, 4, 5, 6]);
@@ -126,7 +133,6 @@ async fn run_so101_calibration(
 async fn run_calibration_sequence(
     calibrator: &mut ST3215Calibrator,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-
     // Prepare all 6 motors
     calibrator.next_step("Preparing all motors").await?;
     for motor_id in 1..=6 {
@@ -135,37 +141,36 @@ async fn run_calibration_sequence(
     }
 
     // Set current limits for each motor
-    let current_limits: [(u8, u16); 6] = [
-        (1, 50),
-        (2, 500),
-        (3, 500),
-        (4, 50),
-        (5, 15),
-        (6, 10),
-    ];
+    let current_limits: [(u8, u16); 6] = [(1, 50), (2, 500), (3, 500), (4, 50), (5, 15), (6, 10)];
 
     for (motor_id, current_limit) in current_limits {
-        calibrator.send_eeprom_write_verified(
-            motor_id,
-            EepromRegister::ProtectionCurrent.address(),
-            current_limit.to_le_bytes().to_vec(),
-        ).await?;
+        calibrator
+            .send_eeprom_write_verified(
+                motor_id,
+                EepromRegister::ProtectionCurrent.address(),
+                current_limit.to_le_bytes().to_vec(),
+            )
+            .await?;
         info!("Motor {} current limit set to {}", motor_id, current_limit);
     }
 
     // Set motor 5 and 6 torque limits
-    calibrator.send_write_verified(
-        5,
-        RamRegister::TorqueLimit.address(),
-        100_i16.to_le_bytes().to_vec(),
-    ).await?;
+    calibrator
+        .send_write_verified(
+            5,
+            RamRegister::TorqueLimit.address(),
+            100_i16.to_le_bytes().to_vec(),
+        )
+        .await?;
     info!("Motor 5 torque limit set to 10");
 
-    calibrator.send_write_verified(
-        6,
-        RamRegister::TorqueLimit.address(),
-        100_i16.to_le_bytes().to_vec(),
-    ).await?;
+    calibrator
+        .send_write_verified(
+            6,
+            RamRegister::TorqueLimit.address(),
+            100_i16.to_le_bytes().to_vec(),
+        )
+        .await?;
     info!("Motor 6 torque limit set to 10");
 
     // SO101 calibration sequence
@@ -200,15 +205,20 @@ async fn run_calibration_sequence(
     calibrator.next_step("Motor 6: Find minimum").await?;
     calibrator.find_min(6, 0).await?;
 
-    calibrator.send_eeprom_write_verified(
-        3,
-        EepromRegister::MaxTorque.address(),
-        300u16.to_le_bytes().to_vec(),
-    ).await?;
-    calibrator.send_write_verified(3,
-        RamRegister::TorqueLimit.address(),
-         300_i16.to_le_bytes().to_vec(),
-    ).await?;
+    calibrator
+        .send_eeprom_write_verified(
+            3,
+            EepromRegister::MaxTorque.address(),
+            300u16.to_le_bytes().to_vec(),
+        )
+        .await?;
+    calibrator
+        .send_write_verified(
+            3,
+            RamRegister::TorqueLimit.address(),
+            300_i16.to_le_bytes().to_vec(),
+        )
+        .await?;
 
     calibrator.next_step("Motor 3: Find minimum").await?;
     calibrator.find_min(3, 1).await?;

@@ -1,8 +1,4 @@
 use crate::command_inbox::{CommandReceiver, command_inbox};
-use crate::yahboom_dogzilla_lite_proto::{
-    Acceleration, Command, YahboomDogzillaLiteDevice, YahboomDogzillaLiteSignalType, YahboomDogzillaLiteStatus, ImuOrientation,
-    TxEnvelope,
-};
 use crate::errors::YahboomDogzillaLiteError;
 use crate::protocol::{self, FeedbackPacket, Frame};
 use crate::shared::{
@@ -10,6 +6,10 @@ use crate::shared::{
     should_report_command_success, target_matches, unsupported_command_message,
 };
 use crate::state::YahboomDogzillaLiteCommunicator;
+use crate::yahboom_dogzilla_lite_proto::{
+    Acceleration, Command, ImuOrientation, TxEnvelope, YahboomDogzillaLiteDevice,
+    YahboomDogzillaLiteSignalType, YahboomDogzillaLiteStatus,
+};
 use log::{error, info, warn};
 use prost::Message;
 use std::sync::Arc;
@@ -517,7 +517,10 @@ impl YahboomDogzillaLitePort {
         );
     }
 
-    async fn write_frame(serial: &mut SerialStream, frame: &Frame) -> Result<(), YahboomDogzillaLiteError> {
+    async fn write_frame(
+        serial: &mut SerialStream,
+        frame: &Frame,
+    ) -> Result<(), YahboomDogzillaLiteError> {
         let data = frame.encode();
 
         match timeout(WRITE_TIMEOUT, serial.write_all(&data)).await {

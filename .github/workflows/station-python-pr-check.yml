@@ -33,10 +33,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # None of these suites has ever run in CI, so failures here are pre-existing.
-  # The jobs report them and stay green; remove continue-on-error from the last
-  # step to make them block. Aggregate lint and test failures so lint findings
-  # do not prevent the tests from running.
+  # The known gremlin_py test failures remain advisory. Example lint and test
+  # failures block, but lint findings do not prevent the tests from running.
   checks:
     name: Python (${{ matrix.project.name }})
     runs-on: ubuntu-latest
@@ -86,5 +84,5 @@ jobs:
           cache-dependency-glob: software/station/examples/**/uv.lock
 
       - name: Run checks
-        continue-on-error: true
+        continue-on-error: ${{ matrix.project.name == 'gremlin_py' }}
         run: ${{ matrix.project.run }}
