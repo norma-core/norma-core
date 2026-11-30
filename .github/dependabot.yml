@@ -27,3 +27,232 @@ updates:
         update-types:
           - "minor"
           - "patch"
+
+  # The Rust workspace has one lockfile, at the root.
+  - package-ecosystem: "cargo"
+    directory: "/"
+    target-branch: "dev"
+    schedule:
+      interval: "weekly"
+      timezone: "Europe/Madrid"
+    open-pull-requests-limit: 3
+    cooldown:
+      default-days: 14
+      semver-major-days: 30
+    commit-message:
+      prefix: "deps"
+      include: "scope"
+    labels:
+      - "dependencies"
+    groups:
+      minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
+
+  # One entry per module listed in go.work.
+  - package-ecosystem: "gomod"
+    directory: "/"
+    target-branch: "dev"
+    schedule:
+      interval: "weekly"
+      timezone: "Europe/Madrid"
+    open-pull-requests-limit: 3
+    cooldown:
+      default-days: 14
+      semver-major-days: 30
+    commit-message:
+      prefix: "deps"
+      include: "scope"
+    labels:
+      - "dependencies"
+    groups:
+      minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
+  - package-ecosystem: "gomod"
+    directory: "/shared/gremlin_go"
+    target-branch: "dev"
+    schedule:
+      interval: "weekly"
+      timezone: "Europe/Madrid"
+    open-pull-requests-limit: 3
+    cooldown:
+      default-days: 14
+      semver-major-days: 30
+    commit-message:
+      prefix: "deps"
+      include: "scope"
+    labels:
+      - "dependencies"
+    groups:
+      minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
+  - package-ecosystem: "gomod"
+    directory: "/shared/gremlin_go/bench"
+    target-branch: "dev"
+    schedule:
+      interval: "weekly"
+      timezone: "Europe/Madrid"
+    open-pull-requests-limit: 3
+    cooldown:
+      default-days: 14
+      semver-major-days: 30
+    commit-message:
+      prefix: "deps"
+      include: "scope"
+    labels:
+      - "dependencies"
+    groups:
+      minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
+  - package-ecosystem: "gomod"
+    directory: "/shared/gremlin_go/example"
+    target-branch: "dev"
+    schedule:
+      interval: "weekly"
+      timezone: "Europe/Madrid"
+    open-pull-requests-limit: 3
+    cooldown:
+      default-days: 14
+      semver-major-days: 30
+    commit-message:
+      prefix: "deps"
+      include: "scope"
+    labels:
+      - "dependencies"
+    groups:
+      minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
+  - package-ecosystem: "gomod"
+    directory: "/shared/gremlin_go/gremlinc"
+    target-branch: "dev"
+    schedule:
+      interval: "weekly"
+      timezone: "Europe/Madrid"
+    open-pull-requests-limit: 3
+    cooldown:
+      default-days: 14
+      semver-major-days: 30
+    commit-message:
+      prefix: "deps"
+      include: "scope"
+    labels:
+      - "dependencies"
+    groups:
+      minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
+
+  # The uv projects under the station examples, one entry per lockfile.
+  - package-ecosystem: "uv"
+    directory: "/software/station/examples/elrobot-ik-api"
+    target-branch: "dev"
+    schedule:
+      interval: "weekly"
+      timezone: "Europe/Madrid"
+    open-pull-requests-limit: 3
+    cooldown:
+      default-days: 14
+      semver-major-days: 30
+    commit-message:
+      prefix: "deps"
+      include: "scope"
+    labels:
+      - "dependencies"
+    groups:
+      minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
+  - package-ecosystem: "uv"
+    directory: "/software/station/examples/yahboom-dogzilla-lite-monitor"
+    target-branch: "dev"
+    schedule:
+      interval: "weekly"
+      timezone: "Europe/Madrid"
+    open-pull-requests-limit: 3
+    cooldown:
+      default-days: 14
+      semver-major-days: 30
+    commit-message:
+      prefix: "deps"
+      include: "scope"
+    labels:
+      - "dependencies"
+    groups:
+      minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
+  - package-ecosystem: "uv"
+    directory: "/software/station/examples/arm2dog-py"
+    target-branch: "dev"
+    schedule:
+      interval: "weekly"
+      timezone: "Europe/Madrid"
+    open-pull-requests-limit: 3
+    cooldown:
+      default-days: 14
+      semver-major-days: 30
+    commit-message:
+      prefix: "deps"
+      include: "scope"
+    labels:
+      - "dependencies"
+    groups:
+      minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
+  - package-ecosystem: "uv"
+    directory: "/software/station/examples/st3215-remote-teleop-py"
+    target-branch: "dev"
+    schedule:
+      interval: "weekly"
+      timezone: "Europe/Madrid"
+    open-pull-requests-limit: 3
+    cooldown:
+      default-days: 14
+      semver-major-days: 30
+    commit-message:
+      prefix: "deps"
+      include: "scope"
+    labels:
+      - "dependencies"
+    groups:
+      minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
+
+  # Workflow action references, including the commit SHA pins, which
+  # Dependabot updates together with the version comment beside each.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    target-branch: "dev"
+    schedule:
+      interval: "weekly"
+      timezone: "Europe/Madrid"
+    open-pull-requests-limit: 3
+    cooldown:
+      default-days: 14
+      semver-major-days: 30
+    commit-message:
+      prefix: "deps"
+      include: "scope"
+    labels:
+      - "dependencies"
+    groups:
+      minor-and-patch:
+        update-types:
+          - "minor"
+          - "patch"
