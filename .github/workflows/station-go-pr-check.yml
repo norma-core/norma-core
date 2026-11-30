@@ -9,6 +9,10 @@ on:
       - "**/go.sum"
       - "go.work"
       - "go.work.sum"
+      - "protobufs/**"
+      - "shared/gremlin_go/example/proto/**"
+      - "Makefile"
+      - "shared/gremlin_go/example/Makefile"
   # Direct pushes to the base branches get the same check as pull requests.
   push:
     branches: [dev, main]
@@ -19,6 +23,10 @@ on:
       - "**/go.sum"
       - "go.work"
       - "go.work.sum"
+      - "protobufs/**"
+      - "shared/gremlin_go/example/proto/**"
+      - "Makefile"
+      - "shared/gremlin_go/example/Makefile"
   workflow_dispatch:
 
 permissions:
@@ -29,9 +37,6 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # The Go suites have never run in CI, so failures here are pre-existing. The
-  # job reports them and stays green; remove continue-on-error from the last
-  # step to make them block.
   vet-and-test:
     name: Vet, staticcheck and test (every module in the workspace)
     runs-on: ubuntu-latest
@@ -60,10 +65,11 @@ jobs:
         run: make deps
 
       # `make checks` and `make tests` only cover the root module; this walks
-      # every module go.work lists, and keeps going after a failure so that all
-      # of them are reported.
+      # every module go.work lists and continues to the next module on failure.
+      # Failures are advisory and do not fail the job.
       - name: Vet, staticcheck and test every module in the workspace
         continue-on-error: true
+        shell: bash
         run: |
           modules=$(go work edit -json | jq -r '.Use[] | (.DiskPath // .)')
           # An empty list would pass without checking anything.

@@ -1,5 +1,5 @@
-pub mod protocol;
 pub mod presets;
+pub mod protocol;
 
 pub mod st3215_proto {
     include!("proto/st3215.rs");
@@ -9,9 +9,9 @@ mod driver;
 mod port;
 mod port_meta;
 
+mod auto_calibrate;
 mod calibrate;
 mod state;
-mod auto_calibrate;
 
 #[cfg(test)]
 mod calibrate_test;

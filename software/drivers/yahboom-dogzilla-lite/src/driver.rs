@@ -1,10 +1,11 @@
-use crate::yahboom_dogzilla_lite_proto::{
-    Command, YahboomDogzillaLiteDevice, YahboomDogzillaLiteModel, YahboomDogzillaLiteSignalType, RxEnvelope, TxEnvelope,
-};
 use crate::port::YahboomDogzillaLitePort;
 use crate::protocol::{BAUD_RATE, RPI_UART_PORT};
 use crate::sim::YahboomDogzillaLiteSimulator;
 use crate::state::YahboomDogzillaLiteCommunicator;
+use crate::yahboom_dogzilla_lite_proto::{
+    Command, RxEnvelope, TxEnvelope, YahboomDogzillaLiteDevice, YahboomDogzillaLiteModel,
+    YahboomDogzillaLiteSignalType,
+};
 use log::{error, info, warn};
 use normfs::NormFS;
 use prost::Message;
@@ -57,8 +58,16 @@ impl YahboomDogzillaLiteDriver {
             .await?,
         );
 
-        station_engine.register_queue(&rx_queue_id, QueueDataType::QdtYahboomDogzillaLiteSerialRx, vec![]);
-        station_engine.register_queue(&tx_queue_id, QueueDataType::QdtYahboomDogzillaLiteSerialTx, vec![]);
+        station_engine.register_queue(
+            &rx_queue_id,
+            QueueDataType::QdtYahboomDogzillaLiteSerialRx,
+            vec![],
+        );
+        station_engine.register_queue(
+            &tx_queue_id,
+            QueueDataType::QdtYahboomDogzillaLiteSerialTx,
+            vec![],
+        );
         station_engine.register_queue(
             &inference_queue_id,
             QueueDataType::QdtYahboomDogzillaLiteInference,
@@ -76,7 +85,9 @@ impl YahboomDogzillaLiteDriver {
                     };
 
                     for cmd in &pack.commands {
-                        if cmd.r#type() != drivers::StationCommandType::StcYahboomDogzillaLiteCommand {
+                        if cmd.r#type()
+                            != drivers::StationCommandType::StcYahboomDogzillaLiteCommand
+                        {
                             continue;
                         }
 
@@ -98,7 +109,10 @@ impl YahboomDogzillaLiteDriver {
                         };
 
                         if let Err(e) = com_for_commands.send_tx(&envelope) {
-                            error!("Failed to send YAHBOOM_DOGZILLA_LITE command to tx queue: {}", e);
+                            error!(
+                                "Failed to send YAHBOOM_DOGZILLA_LITE command to tx queue: {}",
+                                e
+                            );
                         }
                     }
                 }
@@ -225,8 +239,11 @@ impl YahboomDogzillaLiteDriver {
         }
 
         let mut device_info = Self::create_device_info(RPI_UART_PORT, rpi_serial);
-        let mut port =
-            YahboomDogzillaLitePort::new(RPI_UART_PORT.to_string(), device_info.clone(), com.clone());
+        let mut port = YahboomDogzillaLitePort::new(
+            RPI_UART_PORT.to_string(),
+            device_info.clone(),
+            com.clone(),
+        );
 
         if let Some(firmware_version) = port.detect_yahboom_dogzilla_lite().await {
             let model = Self::detect_model_from_firmware(&firmware_version);
@@ -283,7 +300,10 @@ impl YahboomDogzillaLiteDriver {
         }
     }
 
-    fn send_device_connect_signal(comm: &YahboomDogzillaLiteCommunicator, device_info: &YahboomDogzillaLiteDevice) {
+    fn send_device_connect_signal(
+        comm: &YahboomDogzillaLiteCommunicator,
+        device_info: &YahboomDogzillaLiteDevice,
+    ) {
         let envelope = RxEnvelope {
             monotonic_stamp_ns: normfs_time::monotonic_stamp_ns(),
             local_stamp_ns: normfs_time::local_stamp_ns(),
@@ -298,7 +318,10 @@ impl YahboomDogzillaLiteDriver {
         }
     }
 
-    fn send_device_disconnect_signal(comm: &YahboomDogzillaLiteCommunicator, device_info: &YahboomDogzillaLiteDevice) {
+    fn send_device_disconnect_signal(
+        comm: &YahboomDogzillaLiteCommunicator,
+        device_info: &YahboomDogzillaLiteDevice,
+    ) {
         let envelope = RxEnvelope {
             monotonic_stamp_ns: normfs_time::monotonic_stamp_ns(),
             local_stamp_ns: normfs_time::local_stamp_ns(),
@@ -309,7 +332,10 @@ impl YahboomDogzillaLiteDriver {
         };
 
         if let Err(e) = comm.send_rx(&envelope) {
-            error!("Failed to send YAHBOOM_DOGZILLA_LITE disconnect signal: {}", e);
+            error!(
+                "Failed to send YAHBOOM_DOGZILLA_LITE disconnect signal: {}",
+                e
+            );
         }
     }
 }

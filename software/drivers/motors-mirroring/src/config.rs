@@ -62,7 +62,10 @@ impl From<&station_iface::config::St3215Config> for MotorConfig {
         Self {
             current_threshold: config.current_threshold,
             deadband: config.deadband,
-            per_motor_current_threshold: config.motor_current_thresholds.clone().unwrap_or_default(),
+            per_motor_current_threshold: config
+                .motor_current_thresholds
+                .clone()
+                .unwrap_or_default(),
             ..Default::default()
         }
     }
