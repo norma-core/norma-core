@@ -17,10 +17,10 @@ REPO_ROOT = Path(__file__).resolve().parents[4]
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from target.gen_python.protobuf.drivers.inferences import normvla  # noqa: E402
-from target.gen_python.protobuf.drivers.usbvideo import frame as frame_pb  # noqa: E402
-from target.gen_python.protobuf.drivers.usbvideo import usbvideo  # noqa: E402
-from target.gen_python.protobuf.station import drivers, inference  # noqa: E402
+from target.gen_python.protobuf.drivers.inferences import normvla
+from target.gen_python.protobuf.drivers.usbvideo import frame as frame_pb
+from target.gen_python.protobuf.drivers.usbvideo import usbvideo
+from target.gen_python.protobuf.station import drivers, inference, inference_tags
 
 log = logging.getLogger(__name__)
 
@@ -50,7 +50,7 @@ async def read_entries(client, queue: str, start: int, limit: int, tail: bool = 
     while True:
         try:
             e = await asyncio.wait_for(qr.data.get(), READ_TIMEOUT_S)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             raise TimeoutError(f"read {queue}@{start}: no entry after {READ_TIMEOUT_S}s"
                                f" ({len(out)} read); evicted or not written yet?") from None
         if e is None:
@@ -63,64 +63,28 @@ async def read_entries(client, queue: str, start: int, limit: int, tail: bool = 
 
 # --- tags -------------------------------------------------------------------
 
-CT_ADD_TAG, CT_REMOVE_TAG = 0, 1
-
-
-def _varint(b: bytes, i: int):
-    r = s = 0
-    while True:
-        x = b[i]
-        i += 1
-        r |= (x & 0x7F) << s
-        s += 7
-        if x < 0x80:
-            return r, i
+CT_ADD_TAG = inference_tags.CommandType.CT_ADD_TAG
+CT_REMOVE_TAG = inference_tags.CommandType.CT_REMOVE_TAG
 
 
 def parse_tag_entry(data) -> tuple[int, int | None, str | None]:
-    """(type, inference_queue_ptr, tag) of an inference_tags.RxEnvelope.
-
-    Decoded by hand: inference_tags.proto has no generated Python module yet.
-    """
-    b = bytes(data)
-    i = 0
-    kind, ptr, tag = CT_ADD_TAG, None, None
-    while i < len(b):
-        key, i = _varint(b, i)
-        num, wire = key >> 3, key & 7
-        if wire == 0:
-            v, i = _varint(b, i)
-            if num == 10:
-                kind = v
-        elif wire == 2:
-            n, i = _varint(b, i)
-            v = b[i:i + n]
-            i += n
-            if num == 11:
-                ptr = from_le(v)
-            elif num == 12:
-                tag = v.decode("utf-8", "replace")
-        elif wire == 1:
-            i += 8
-        elif wire == 5:
-            i += 4
-        else:
-            raise ValueError(f"unexpected wire type {wire}")
-    return kind, ptr, tag
+    """(type, inference_queue_ptr, tag) of a generated inference_tags.RxEnvelope."""
+    envelope = inference_tags.RxEnvelopeReader(data)
+    ptr = envelope.get_inference_queue_ptr()
+    return envelope.get_type(), from_le(ptr) if ptr else None, envelope.get_tag() or None
 
 
 def replay_tags(events) -> list[tuple[str, int]]:
-    """Tags still present after replaying add/remove events, in the order added."""
-    tags: list[tuple[str, int]] = []
+    """Unique tags still present after add/remove events, in the order added."""
+    tags: dict[tuple[str, int], None] = {}
     for kind, ptr, tag in events:
         if tag is None or ptr is None:
             continue
         if kind == CT_REMOVE_TAG:
-            if (tag, ptr) in tags:
-                tags.remove((tag, ptr))
+            tags.pop((tag, ptr), None)
         else:
-            tags.append((tag, ptr))
-    return tags
+            tags[(tag, ptr)] = None
+    return list(tags)
 
 
 async def list_tags(client) -> list[tuple[str, int]]:
@@ -211,6 +175,10 @@ class FrameCollector:
         """Consume one entry; returns its last frame stamp, if it holds frames."""
         contiguous = self._prev_id is not None and entry_id == self._prev_id + 1
         self._prev_id = entry_id
+        # A non-frame event after a gap must not hide a missing VP8 reference.
+        if not contiguous and self._decoder is not None:
+            self.broken_vp8 += 1
+            self._decoder = self._chain = None
         env = usbvideo.RxEnvelopeReader(data)
         if env.get_type() != usbvideo.RxEnvelopeType.ET_FRAMES:
             return None
@@ -289,4 +257,3 @@ async def collect_frames(client, queue: str, start: int, wanted: set[int], jpeg_
         if len(col.found) == len(wanted) or (last is not None and last > stop_after) or len(batch) < READ_BATCH:
             break
     return col
-

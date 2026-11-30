@@ -7,37 +7,41 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
-import station_export as se  # noqa: E402
-from target.gen_python.protobuf.drivers.usbvideo import frame as frame_pb  # noqa: E402
-from target.gen_python.protobuf.drivers.usbvideo import usbvideo  # noqa: E402
-from to_lerobot import resample  # noqa: E402
+import station_export as se
 
+# station_export adds the repository root before the generated imports.
+# isort: split
+from target.gen_python.protobuf.drivers.usbvideo import frame as frame_pb
+from target.gen_python.protobuf.drivers.usbvideo import usbvideo
+
+from to_lerobot import resample
 
 # --- tags -------------------------------------------------------------------
 
-def _varint(n):
-    out = bytearray()
-    while True:
-        b = n & 0x7F
-        n >>= 7
-        out.append(b | (0x80 if n else 0))
-        if not n:
-            return bytes(out)
-
-
 def tag_entry(tag, ptr, kind=se.CT_ADD_TAG):
-    name = tag.encode()
-    out = _varint(1 << 3) + _varint(123)  # monotonic_stamp_ns
-    if kind:
-        out += _varint(10 << 3) + _varint(kind)
-    out += _varint(11 << 3 | 2) + _varint(8) + se.le(ptr)
-    out += _varint(12 << 3 | 2) + _varint(len(name)) + name
-    return out
+    return se.inference_tags.RxEnvelope(
+        monotonic_stamp_ns=123, type=kind, inference_queue_ptr=se.le(ptr), tag=tag,
+    ).encode()
 
 
 def test_parse_tag_entry():
     assert se.parse_tag_entry(tag_entry("green start", 5627957)) == (se.CT_ADD_TAG, 5627957, "green start")
     assert se.parse_tag_entry(tag_entry("x", 7, se.CT_REMOVE_TAG)) == (se.CT_REMOVE_TAG, 7, "x")
+
+
+def test_parse_tag_entry_requires_pointer_and_name():
+    events = [se.parse_tag_entry(envelope.encode()) for envelope in (
+        se.inference_tags.RxEnvelope(tag="start"),
+        se.inference_tags.RxEnvelope(inference_queue_ptr=se.le(10)),
+    )]
+    assert se.replay_tags(events) == []
+    assert se.parse_tag_entry(tag_entry("start", 0)) == (se.CT_ADD_TAG, 0, "start")
+
+
+def test_parse_tag_entry_with_utf8_name():
+    # Protobuf fields: inference_queue_ptr = 1, tag = "grün"; default ADD type.
+    data = bytes.fromhex("5a010162056772c3bc6e")
+    assert se.parse_tag_entry(data) == (se.CT_ADD_TAG, 1, "grün")
 
 
 def test_replay_drops_removed_tags():
@@ -47,6 +51,26 @@ def test_replay_drops_removed_tags():
     tags = se.replay_tags(events)
     assert tags == [("start", 10), ("end", 30)]
     assert se.resolve_tag(tags, "start", "last") == 10
+
+
+def test_replay_tag_add_is_idempotent():
+    events = [se.parse_tag_entry(e) for e in (
+        tag_entry("start", 10), tag_entry("end", 20), tag_entry("start", 10))]
+    assert se.replay_tags(events) == [("start", 10), ("end", 20)]
+
+
+def test_replay_removes_duplicate_tag():
+    events = [se.parse_tag_entry(e) for e in (
+        tag_entry("start", 10), tag_entry("start", 10), tag_entry("start", 20),
+        tag_entry("end", 10), tag_entry("start", 10, se.CT_REMOVE_TAG))]
+    assert se.replay_tags(events) == [("start", 20), ("end", 10)]
+
+
+def test_replay_can_add_removed_tag_again():
+    events = [se.parse_tag_entry(e) for e in (
+        tag_entry("start", 10), tag_entry("start", 10, se.CT_REMOVE_TAG),
+        tag_entry("start", 10))]
+    assert se.replay_tags(events) == [("start", 10)]
 
 
 def test_resolve_tag_picks_last_start_and_first_end():
@@ -128,6 +152,30 @@ def test_vp8_gap_never_decodes_against_the_wrong_reference():
         col.feed(eid, data)
     assert set(col.found) == {1005}  # 103 sits after the hole; 105 follows keyframe 104
     assert col.broken_vp8 >= 1
+
+
+@pytest.mark.parametrize("drop_frame", [False, True])
+def test_vp8_metadata_preserves_only_contiguous_chains(drop_frame):
+    col = se.FrameCollector(wanted={1003, 1006})
+    entry_id, key = 100, None
+    for i, (data, is_key) in enumerate(vp8_packets(8)):
+        if i == 3:
+            metadata = usbvideo.RxEnvelope(type=usbvideo.RxEnvelopeType.ET_CAPTURE_SESSION).encode()
+            col.feed(entry_id, metadata)
+            entry_id += 1
+        if is_key:
+            key = entry_id
+        if not (drop_frame and i == 2):
+            col.feed(entry_id, envelope(
+                frame_pb.FrameFormatKind.FF_VP8, 1000 + i, data,
+                keyframe=is_key, keyframe_ptr=None if is_key else key,
+            ))
+        entry_id += 1
+
+    # The delta after metadata is usable only if no reference frame was lost.
+    # A later keyframe must restore decoding in either case.
+    assert set(col.found) == ({1006} if drop_frame else {1003, 1006})
+    assert bool(col.broken_vp8) == drop_frame
 
 
 # --- resampling -------------------------------------------------------------

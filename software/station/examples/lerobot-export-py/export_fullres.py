@@ -1,16 +1,18 @@
-"""Export a tagged recording as a parquet dataset at full camera resolution.
+"""Export a tagged recording as a parquet dataset for LeRobot conversion.
 
-Runs the station's dataset-generator for episode segmentation (same rules,
-same schema), then swaps each 224x224 image for the camera frame it was made
-from, found in the raw usbvideo queue by its capture stamp.
+Uses the JPEGs recorded in inference/normvla by default (224x224). With
+--video-source usbvideo, replaces them with the original camera frames from
+the raw usbvideo queue, matched by capture stamp. Both modes use the station's
+dataset-generator for episode segmentation.
 
-Output: the dataset-generator schema with full-resolution JPEGs in `images`,
+Output: the dataset-generator schema with the selected camera's JPEGs in `images`,
 plus image_monotonic_stamp_ns, image_width and image_height columns.
 """
 from __future__ import annotations
 
 import argparse
 import asyncio
+import io
 import logging
 import os
 import re
@@ -20,8 +22,12 @@ import tempfile
 
 import pyarrow as pa
 import pyarrow.parquet as pq
+from PIL import Image
 
 import station_export as se
+
+# station_export adds the repository root before importing station_py.
+# isort: split
 from software.station.shared.station_py import new_station_client
 
 log = logging.getLogger("export_fullres")
@@ -47,12 +53,24 @@ async def run_generator(generator, station, frm, to, duration, min_commands, tas
     raw, _ = await p.communicate()
     text = re.sub(r"\x1b\[[0-9;]*m", "", raw.decode("utf-8", "replace"))
     for line in text.splitlines():
-        if re.search(r"saved|discarded", line, re.I):
+        if re.search(r"saved|discarded", line, re.IGNORECASE):
             log.info("dataset-generator: %s", line.strip())
     m = re.search(r"Target queue inference/normvla bounds: \[(\d+) -> (\d+)\]", text)
     if p.returncode != 0 or not m or not os.path.exists(out + ".parquet"):
         sys.exit("dataset-generator failed or saved no episodes:\n" + text[-3000:])
     return out + ".parquet", int(m.group(1)), int(m.group(2))
+
+
+def normvla_frames(table: pa.Table, camera: int) -> list[se.FoundFrame]:
+    """Keep the selected camera's recorded JPEGs without re-encoding them."""
+    frames = []
+    for index, images in enumerate(table.column("images").to_pylist()):
+        if not images or not 0 <= camera < len(images):
+            raise LookupError(f"exported frame {index} has no camera {camera} image")
+        jpeg = images[camera]["jpeg"]
+        with Image.open(io.BytesIO(jpeg)) as image:
+            frames.append(se.FoundFrame(jpeg, image.width, image.height))
+    return frames
 
 
 async def export(args):
@@ -68,33 +86,41 @@ async def export(args):
     if to <= frm:
         sys.exit(f"end pointer {to} is not after start pointer {frm}")
 
-    cams = await se.video_queues_at(client, frm)
-    if len(cams) <= args.camera:
-        sys.exit(f"camera {args.camera} not recorded at {frm}; cameras: {[q for q, _ in cams]}")
-    video_queue, video_start = cams[args.camera]
-    log.info("camera %d: %s from entry %d", args.camera, video_queue, video_start)
-    if not await se.read_entries(client, video_queue, video_start, 1):
-        sys.exit(f"{video_queue} no longer holds entry {video_start}: the raw video of this range"
-                 " was evicted (the queue keeps only the newest frames, up to the station's disk limit)")
+    if args.video_source == "usbvideo":
+        cams = await se.video_queues_at(client, frm)
+        if len(cams) <= args.camera:
+            sys.exit(f"camera {args.camera} not recorded at {frm}; cameras: {[q for q, _ in cams]}")
+        video_queue, video_start = cams[args.camera]
+        log.info("camera %d: %s from entry %d", args.camera, video_queue, video_start)
+        if not await se.read_entries(client, video_queue, video_start, 1):
+            sys.exit(f"{video_queue} no longer holds entry {video_start}: the raw video of this range"
+                     " was evicted (the queue keeps only the newest frames, up to the station's disk limit);"
+                     " use --video-source normvla to export the recorded inference images")
 
     with tempfile.TemporaryDirectory() as tmp:
         seg_path, first, last = await run_generator(find_generator(args.generator), args.station, frm, to,
                                               args.episode_duration, args.min_commands, args.task, tmp)
         seg = pq.read_table(seg_path)
+    if seg.num_rows == 0:
+        sys.exit("dataset-generator saved no frames for this range")
 
     stamp_of = await se.normvla_image_stamps(client, first, last, args.camera)
     want = [stamp_of.get(bytes(g)) for g in seg.column("global_frame_id").to_pylist()]
     if any(w is None for w in want):
         sys.exit(f"{sum(w is None for w in want)} exported frames have no camera {args.camera} image")
 
-    col = await se.collect_frames(client, video_queue, video_start, set(want), args.jpeg_quality)
-    missing = [w for w in want if w not in col.found]
-    if missing:
-        sys.exit(f"{len(missing)} of {len(want)} frames not found in {video_queue}"
-                 f" (VP8 chains broken: {col.broken_vp8}); the raw video may have been"
-                 f" evicted or recorded at 224 (resize_target)")
-    frames = [col.found[w] for w in want]
-    log.info("found all %d frames at %dx%d", len(frames), frames[0].width, frames[0].height)
+    if args.video_source == "normvla":
+        frames = normvla_frames(seg, args.camera)
+    else:
+        col = await se.collect_frames(client, video_queue, video_start, set(want), args.jpeg_quality)
+        missing = [w for w in want if w not in col.found]
+        if missing:
+            sys.exit(f"{len(missing)} of {len(want)} frames not found in {video_queue}"
+                     f" (VP8 chains broken: {col.broken_vp8}); the raw video may have been evicted;"
+                     " use --video-source normvla to export the recorded inference images")
+        frames = [col.found[w] for w in want]
+    log.info("%s: found all %d frames at %dx%d", args.video_source, len(frames),
+             frames[0].width, frames[0].height)
 
     cols = {n: seg.column(n) for n in seg.column_names if n != "images"}
     table = pa.table({
@@ -120,6 +146,8 @@ def main():
     p.add_argument("--task", required=True, help="task description stored with each frame")
     p.add_argument("--output", required=True, help="output .parquet path")
     p.add_argument("--station", default="127.0.0.1", help="station address (default 127.0.0.1)")
+    p.add_argument("--video-source", choices=("normvla", "usbvideo"), default="normvla",
+                   help="normvla: recorded inference JPEGs (default); usbvideo: original camera frames")
     p.add_argument("--camera", type=int, default=0, help="camera index, as in normvla images (default 0)")
     p.add_argument("--generator", help="dataset-generator binary (default: PATH, then ~/normacore/current)")
     p.add_argument("--episode-duration", type=int, default=300, help="dataset-generator -episode.duration")
@@ -128,6 +156,8 @@ def main():
     args = p.parse_args()
     if bool(args.from_tag) != bool(args.to_tag) or (args.from_ptr is None) != (args.to_ptr is None):
         p.error("use --from-tag with --to-tag, or --from with --to")
+    if args.camera < 0:
+        p.error("--camera must be non-negative")
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(message)s", datefmt="%H:%M:%S")
     logging.getLogger("station_py").setLevel(logging.WARNING)
     try:
