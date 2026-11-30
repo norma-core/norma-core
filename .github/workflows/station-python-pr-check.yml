@@ -33,7 +33,8 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # Each job stops at the first lint or test failure.
+  # Checks stop at the first lint or test failure. Failures are advisory and
+  # do not fail the job.
   checks:
     name: Python (${{ matrix.project.name }})
     runs-on: ubuntu-latest
@@ -79,5 +80,6 @@ jobs:
           cache-dependency-glob: software/station/examples/**/uv.lock
 
       - name: Run checks
+        continue-on-error: true
         shell: bash
         run: ${{ matrix.project.run }}

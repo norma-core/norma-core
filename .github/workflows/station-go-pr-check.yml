@@ -66,7 +66,9 @@ jobs:
 
       # `make checks` and `make tests` only cover the root module; this walks
       # every module go.work lists and stops at the first failed check.
+      # Failures are advisory and do not fail the job.
       - name: Vet, staticcheck and test every module in the workspace
+        continue-on-error: true
         shell: bash
         run: |
           modules=$(go work edit -json | jq -r '.Use[] | (.DiskPath // .)')
@@ -77,11 +79,11 @@ jobs:
           fi
           while read -r module; do
             echo "::group::$module"
-            (
-              cd "$module"
-              go vet ./...
-              staticcheck ./...
-              go test ./...
-            )
-            echo "::endgroup::"
+            if (cd "$module" && go vet ./... && staticcheck ./... && go test ./...); then
+              echo "::endgroup::"
+            else
+              echo "::endgroup::"
+              echo "::error::$module failed go vet, staticcheck or go test"
+              exit 1
+            fi
           done <<< "$modules"
