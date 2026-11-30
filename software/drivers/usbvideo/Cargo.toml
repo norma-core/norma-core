@@ -18,7 +18,7 @@ zune-jpeg = "0.5.5"
 turbojpeg = { version = "1.3" }
 
 [target.'cfg(target_os = "linux")'.dependencies]
-norm-uvc-sys = "0.3.0-nc"
+norm-uvc-sys = "0.4.0-nc"
 
 [build-dependencies]
 prost-build = { workspace = true }

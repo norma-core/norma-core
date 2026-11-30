@@ -1587,9 +1587,9 @@ dependencies = [
 
 [[package]]
 name = "norm-uvc-src"
-version = "0.3.0-nc"
+version = "0.4.0-nc"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b1a6f448c5f1b7dcce6912046ae1f1b882c3609a4ddd0604de0cba001a21be70"
+checksum = "e042c7aceb91db96ff27c98bef61442b9067ead6603ab7b75e85170959c982d9"
 dependencies = [
  "cc",
  "libusb1-sys",
@@ -1597,9 +1597,9 @@ dependencies = [
 
 [[package]]
 name = "norm-uvc-sys"
-version = "0.3.0-nc"
+version = "0.4.0-nc"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "30b9613350adb12df332766a9c427c2320fc2dbe4a02795452b26946246b2771"
+checksum = "361918355d89b39b8fa4ed4831c9c912d74620905d9473c01c7e50f52e6310a6"
 dependencies = [
  "bindgen",
  "norm-uvc-src",
