@@ -6,9 +6,11 @@ image_maker_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 usage() {
   cat >&2 <<EOF
 Usage:
-  image-maker build     --image <name> [options]   build a credential-free golden image
-  image-maker customize --input <img> --output <img> [options]
-                                                    write credentials into a golden image
+  image-maker build     --image <name> [options]
+                            build a credential-free golden image
+  image-maker customize --image <name> [options]
+  image-maker customize --input-image <golden.img> [--output-image <device.img>] [options]
+                            write credentials into a copy of a golden image
 
 Run a subcommand with --help for its options.
 EOF

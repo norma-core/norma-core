@@ -9,3 +9,14 @@ js-vendor/
 # shared/libcamera/Makefile and the build-libcamera job in
 # .github/workflows/station-release.yml.
 shared/libcamera/library/
+
+# Python virtual environments, wherever uv or python creates them.
+.venv/
+
+# Station's defaults when it is started from the repository root:
+# --config station.yaml and --normfs-base-folder ./station_data
+/station.yaml
+/station_data/
+
+# Output of `device-support/image-maker/image-maker build`.
+/device-support/image-maker/images/*/golden-image.img
