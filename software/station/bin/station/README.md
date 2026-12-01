@@ -201,9 +201,9 @@ On Linux, the default `libuvc` and `v4l2` Cargo features enable direct USB and
 kernel-backed USB camera capture. The V4L2 backend uses `v4l2r`. Station checks
 access per camera: it uses libuvc when direct USB access is available, and V4L2
 through `/dev/video*` otherwise.
-If direct capture fails before producing frames, Station can retry an equivalent
-V4L2 mode. No camera-backend configuration option is needed. Other platforms do
-not build this backend or its dependency.
+If direct capture fails before producing frames and V4L2 supports an equivalent
+mode, Station can fall back to V4L2 in a new queue. No camera-backend configuration
+option is needed. Other platforms do not build this backend or its dependency.
 
 Each Linux USB video backend can also be disabled at build time. With only
 `v4l2` enabled, USB video discovery and capture use `/dev/video*` exclusively,
@@ -222,13 +222,17 @@ Device permissions still apply; an active capture by another application may
 make a camera busy.
 It does not detach the kernel driver when using V4L2.
 
+Libuvc cameras retain their `vendorId:productId:busNumber:deviceNumber` IDs.
 V4L2 cameras use their device node path (for example, `/dev/video0`) as
 `camera.uniqueId`. Every format on that node shares the ID; additional capture
 nodes have their own IDs. The queue ID is `usbvideo/<md5(camera.uniqueId)>`.
 Node numbering can change after reconnect or reboot. USB vendor, product,
 serial, bus and device metadata remain available, and automatic backend
-matching uses the USB identity to avoid duplicate cameras. Cameras discovered
-only through libuvc retain their USB-based IDs.
+matching uses the USB identity to avoid duplicate cameras. A fallback closes
+the libuvc queue before publishing the V4L2 ID and queue. Manual format choices
+are mapped to the equivalent V4L2 format; disabled capture remains disabled.
+Once selected, the backend stays selected while the device is present, avoiding
+simultaneous capture if permissions change. Reconnection allows a fresh choice.
 
 The active backend and device path are logged when capture starts. V4L2 leaves
 the format `guid` empty because the kernel API does not provide the UVC format

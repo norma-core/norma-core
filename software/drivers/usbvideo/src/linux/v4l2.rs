@@ -221,6 +221,7 @@ impl USBCameraDriver for CameraV4l2Driver {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct CameraNode {
     path: PathBuf,
     pub(super) camera: Camera,
@@ -924,14 +925,14 @@ mod tests {
             })
             .collect();
         let mut discovery = super::super::CameraDiscovery::default();
-        let cameras = discovery.merge(nodes, direct);
+        let cameras = discovery.merge(nodes, direct, |_| true);
         assert_eq!(cameras.len(), 3);
         assert_eq!(
             cameras
                 .iter()
                 .map(|camera| camera.unique_id.as_str())
                 .collect::<HashSet<_>>(),
-            HashSet::from(["/dev/video9", "/dev/video0", "/dev/video4"])
+            HashSet::from(["4660:43981:1:2", "4660:43981:1:3", "/dev/video4"])
         );
         for camera in cameras {
             assert_eq!(
@@ -943,7 +944,7 @@ mod tests {
 
     #[cfg(feature = "libuvc")]
     #[test]
-    fn direct_capture_retains_node_id_while_kernel_driver_is_detached() {
+    fn direct_capture_retains_usb_id_while_kernel_driver_is_detached() {
         let sysfs = SysfsFixture::new();
         let path = sysfs.node("video0", (1, 2), 0, 0, "1234", "removable");
         let mut nodes = vec![usb_identity(&path).unwrap()];
@@ -953,17 +954,232 @@ mod tests {
             ..nodes[0].camera.clone()
         };
         let mut discovery = super::super::CameraDiscovery::default();
-        let initial = discovery.merge(nodes, vec![direct.clone()]);
+        let initial = discovery.merge(nodes, vec![direct.clone()], |_| true);
         assert_eq!(initial.len(), 1);
-        assert_eq!(initial[0].unique_id, "/dev/video0");
-        let detached = discovery.merge(Vec::new(), vec![direct.clone()]);
+        assert_eq!(initial[0].unique_id, "4660:43981:1:2");
+        let detached = discovery.merge(Vec::new(), vec![direct.clone()], |_| true);
         assert_eq!(detached.len(), 1);
-        assert_eq!(detached[0].unique_id, "/dev/video0");
+        assert_eq!(detached[0].unique_id, "4660:43981:1:2");
         assert!(discovery.allows_direct_capture(&detached[0]));
-        assert!(discovery.merge(Vec::new(), Vec::new()).is_empty());
-        let direct_only = discovery.merge(Vec::new(), vec![direct]);
+        assert!(discovery.merge(Vec::new(), Vec::new(), |_| true).is_empty());
+        let direct_only = discovery.merge(Vec::new(), vec![direct], |_| true);
         assert_eq!(direct_only[0].unique_id, "4660:43981:1:2");
         assert!(discovery.allows_direct_capture(&direct_only[0]));
+    }
+
+    #[cfg(feature = "libuvc")]
+    fn primary_pair(sysfs: &SysfsFixture, name: &str, address: u32) -> (CameraNode, Camera) {
+        let path = sysfs.node(name, (1, address), 0, 0, "1234", "removable");
+        let mut node = usb_identity(&path).unwrap();
+        node.primary = true;
+        let direct = Camera {
+            unique_id: format!("4660:43981:1:{address}"),
+            ..node.camera.clone()
+        };
+        (node, direct)
+    }
+
+    #[cfg(feature = "libuvc")]
+    #[test]
+    fn inaccessible_usb_uses_only_v4l2_until_disconnection() {
+        let sysfs = SysfsFixture::new();
+        let (node, direct) = primary_pair(&sysfs, "video0", 2);
+        let mut discovery = super::super::CameraDiscovery::default();
+        let cameras = discovery.merge(vec![node.clone()], vec![direct.clone()], |_| false);
+        assert_eq!(cameras.len(), 1);
+        assert_eq!(cameras[0].unique_id, "/dev/video0");
+        // A permission change must not start libuvc alongside active V4L2 capture.
+        let cameras = discovery.merge(vec![node.clone()], vec![direct.clone()], |_| true);
+        assert_eq!(cameras.len(), 1);
+        assert_eq!(cameras[0].unique_id, "/dev/video0");
+        assert!(discovery.merge(vec![], vec![], |_| true).is_empty());
+        let cameras = discovery.merge(vec![node], vec![direct.clone()], |_| true);
+        assert_eq!(cameras[0].unique_id, direct.unique_id);
+    }
+
+    #[cfg(feature = "libuvc")]
+    #[test]
+    fn fallback_publishes_node_id_only_after_old_camera_finishes() {
+        let sysfs = SysfsFixture::new();
+        let (node, direct) = primary_pair(&sysfs, "video0", 2);
+        let mut discovery = super::super::CameraDiscovery::default();
+        discovery.merge(vec![node.clone()], vec![direct.clone()], |_| true);
+        discovery.request_fallback(
+            &direct,
+            super::super::V4l2Fallback {
+                camera: node.camera.clone(),
+                formats: vec![],
+            },
+        );
+        assert!(discovery.needs_rediscovery(&direct));
+        let pending = discovery.merge(vec![node.clone()], vec![direct.clone()], |_| true);
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].unique_id, direct.unique_id);
+        discovery.finish_camera(&direct, |_| {});
+        assert!(!discovery.needs_rediscovery(&direct));
+        let ready = discovery.merge(vec![node], vec![direct], |_| true);
+        assert_eq!(ready.len(), 1);
+        assert_eq!(ready[0].unique_id, "/dev/video0");
+    }
+
+    #[cfg(feature = "libuvc")]
+    #[test]
+    fn reused_node_does_not_hide_an_active_direct_camera() {
+        let sysfs = SysfsFixture::new();
+        let (node_a, direct_a) = primary_pair(&sysfs, "video0", 2);
+        let (_, direct_b) = primary_pair(&sysfs, "video2", 3);
+        let mut discovery = super::super::CameraDiscovery::default();
+        discovery.merge(vec![node_a.clone()], vec![direct_a.clone()], |_| true);
+        // libuvc detaches A; B then gets A's old node number and uses V4L2.
+        let node_b = CameraNode {
+            camera: Camera {
+                unique_id: "/dev/video0".into(),
+                ..direct_b.clone()
+            },
+            ..node_a
+        };
+        let cameras = discovery.merge(vec![node_b], vec![direct_a.clone(), direct_b], |camera| {
+            camera.device_number == 2
+        });
+        assert_eq!(cameras.len(), 2);
+        assert_eq!(
+            cameras
+                .iter()
+                .map(|camera| camera.unique_id.as_str())
+                .collect::<HashSet<_>>(),
+            HashSet::from([direct_a.unique_id.as_str(), "/dev/video0"])
+        );
+    }
+
+    #[cfg(feature = "libuvc")]
+    #[test]
+    fn unavailable_primary_backend_can_be_reconsidered_after_permissions_change() {
+        let sysfs = SysfsFixture::new();
+        let (mut secondary, direct) = primary_pair(&sysfs, "video4", 2);
+        secondary.primary = false;
+        let mut discovery = super::super::CameraDiscovery::default();
+        assert!(
+            discovery
+                .merge(vec![], vec![direct.clone()], |_| false)
+                .is_empty()
+        );
+        let secondary_only =
+            discovery.merge(vec![secondary.clone()], vec![direct.clone()], |_| false);
+        assert_eq!(secondary_only.len(), 1);
+        assert_eq!(secondary_only[0].unique_id, secondary.camera.unique_id);
+        let accessible = discovery.merge(vec![secondary], vec![direct.clone()], |_| true);
+        assert_eq!(accessible.len(), 2);
+        assert!(
+            accessible
+                .iter()
+                .any(|camera| camera.unique_id == direct.unique_id)
+        );
+    }
+
+    #[cfg(feature = "libuvc")]
+    #[test]
+    fn lost_usb_descriptor_access_still_allows_fallback() {
+        let sysfs = SysfsFixture::new();
+        let (node, direct) = primary_pair(&sysfs, "video0", 2);
+        let mut discovery = super::super::CameraDiscovery::default();
+        discovery.merge(vec![node.clone()], vec![direct.clone()], |_| true);
+        let cameras = discovery.merge(vec![node], vec![], |_| false);
+        // Keep the old ID available for its worker to select and finish fallback.
+        assert_eq!(cameras.len(), 1);
+        assert_eq!(cameras[0].unique_id, direct.unique_id);
+    }
+
+    #[cfg(feature = "libuvc")]
+    #[tokio::test]
+    async fn fallback_preserves_controls_with_backend_specific_format_ids() {
+        struct Engine;
+        impl StationEngine for Engine {
+            fn register_queue(
+                &self,
+                _: &normfs::QueueId,
+                _: station_iface::iface_proto::drivers::QueueDataType,
+                _: Vec<station_iface::iface_proto::envelope::QueueOpt>,
+            ) {
+            }
+        }
+        let dir = std::env::temp_dir().join(format!(
+            "usbvideo-fallback-control-{}-{}",
+            std::process::id(),
+            normfs_time::local_stamp_ns()
+        ));
+        let normfs = Arc::new(
+            normfs::NormFS::new(
+                dir.clone(),
+                normfs::NormFsSettings {
+                    queue_settings: normfs::QueueSettings::default()
+                        .with_default_persist(normfs::Persist::MEMORY),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap(),
+        );
+        let tracker = StateTracker::new(normfs.clone(), Arc::new(Engine), Default::default());
+        let old_id = "4660:43981:1:2";
+        let new_id = "/dev/video0";
+        let old_format = CameraFormat {
+            fourcc: u32::from_be_bytes(*b"YUY2"),
+            index: 2,
+            frame_index: 1,
+            width: 640,
+            height: 480,
+            frames_per_second: 30.00003,
+            guid: Bytes::from_static(b"USB format GUID"),
+        };
+        let new_format = CameraFormat {
+            fourcc: u32::from_be_bytes(*b"YUYV"),
+            index: 1,
+            frame_index: 0,
+            guid: Bytes::new(),
+            frames_per_second: 30.0,
+            ..old_format.clone()
+        };
+        let fallback = super::super::V4l2Fallback {
+            camera: Camera {
+                unique_id: new_id.into(),
+                ..Default::default()
+            },
+            formats: vec![
+                CameraFormat {
+                    frames_per_second: 30.03,
+                    ..new_format.clone()
+                },
+                new_format.clone(),
+            ],
+        };
+        tracker.set_manual_format(old_id.into(), old_format.clone());
+        fallback.transfer_control(&tracker, old_id);
+        let (mode, revision) = tracker.format_control_snapshot(new_id);
+        let crate::state::FormatControlMode::Manual(manual) = mode else {
+            panic!("lost manual selection");
+        };
+        assert_eq!(manual, new_format);
+        assert_eq!(
+            crate::converters::select_manual_camera_format(&fallback.formats, &manual).formats,
+            vec![new_format]
+        );
+        assert!(matches!(tracker.format_control_snapshot(old_id).0,
+            crate::state::FormatControlMode::Manual(format) if format == old_format));
+        tracker.set_none_format(old_id.into());
+        fallback.transfer_control(&tracker, old_id);
+        assert!(matches!(
+            tracker.format_control_snapshot(new_id).0,
+            crate::state::FormatControlMode::None
+        ));
+        assert!(tracker.format_revision(new_id) > revision);
+        tracker.set_auto_format(old_id);
+        fallback.transfer_control(&tracker, old_id);
+        assert!(matches!(
+            tracker.format_control_snapshot(new_id).0,
+            crate::state::FormatControlMode::Auto
+        ));
+        normfs.close().await.unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

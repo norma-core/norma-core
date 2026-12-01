@@ -45,9 +45,41 @@ fn usb_device_key(camera: &usbvideo::Camera) -> UsbDeviceKey {
 }
 
 #[cfg(all(feature = "libuvc", feature = "v4l2"))]
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CaptureBackend {
+    Libuvc,
+    V4l2,
+}
+
+#[cfg(all(feature = "libuvc", feature = "v4l2"))]
+struct V4l2Fallback {
+    camera: usbvideo::Camera,
+    formats: Vec<usbvideo::CameraFormat>,
+}
+
+#[cfg(all(feature = "libuvc", feature = "v4l2"))]
+impl V4l2Fallback {
+    fn transfer_control<K: StationEngine>(&self, tracker: &StateTracker<K>, old_id: &str) {
+        tracker.transfer_format_control(old_id, &self.camera.unique_id, |manual| {
+            self.formats
+                .iter()
+                .filter(|candidate| v4l2::same_mode(candidate, &manual))
+                .min_by(|a, b| {
+                    (a.frames_per_second - manual.frames_per_second)
+                        .abs()
+                        .total_cmp(&(b.frames_per_second - manual.frames_per_second).abs())
+                })
+                .cloned()
+                .unwrap_or(manual)
+        });
+    }
+}
+
+#[cfg(all(feature = "libuvc", feature = "v4l2"))]
 #[derive(Default)]
 struct CameraDiscovery {
-    primary_ids: std::collections::HashMap<UsbDeviceKey, String>,
+    backends: std::collections::HashMap<UsbDeviceKey, CaptureBackend>,
+    pending_fallbacks: std::collections::HashMap<UsbDeviceKey, V4l2Fallback>,
 }
 
 #[cfg(all(feature = "libuvc", feature = "v4l2"))]
@@ -56,10 +88,11 @@ impl CameraDiscovery {
         &mut self,
         nodes: Vec<v4l2::CameraNode>,
         direct_cameras: Vec<usbvideo::Camera>,
+        direct_accessible: impl Fn(&usbvideo::Camera) -> bool,
     ) -> Vec<usbvideo::Camera> {
-        // libuvc can temporarily detach uvcvideo and remove its video nodes.
-        // Keep the published node ID while that USB device is still present.
-        self.primary_ids.retain(|identity, _| {
+        // Keep the selected backend while the physical device is present.
+        // libuvc can detach uvcvideo and remove its nodes during capture.
+        self.backends.retain(|identity, _| {
             nodes
                 .iter()
                 .any(|node| usb_device_key(&node.camera) == *identity)
@@ -67,40 +100,96 @@ impl CameraDiscovery {
                     .iter()
                     .any(|camera| usb_device_key(camera) == *identity)
         });
-        for node in &nodes {
-            if node.primary {
-                self.primary_ids
-                    .insert(usb_device_key(&node.camera), node.camera.unique_id.clone());
+        self.pending_fallbacks
+            .retain(|identity, _| self.backends.contains_key(identity));
+        for camera in &direct_cameras {
+            let identity = usb_device_key(camera);
+            if let std::collections::hash_map::Entry::Vacant(entry) = self.backends.entry(identity)
+            {
+                if direct_accessible(camera) {
+                    entry.insert(CaptureBackend::Libuvc);
+                } else if nodes
+                    .iter()
+                    .any(|node| node.primary && usb_device_key(&node.camera) == identity)
+                {
+                    entry.insert(CaptureBackend::V4l2);
+                }
+                // Leave inaccessible primaries undecided so a later permission
+                // change can make them available without a physical reconnect.
             }
         }
-        let mut cameras: Vec<_> = nodes.into_iter().map(|node| node.camera).collect();
-        for mut camera in direct_cameras {
-            if let Some(id) = self.primary_ids.get(&usb_device_key(&camera)) {
-                camera.unique_id.clone_from(id);
+        let mut cameras = Vec::new();
+        for node in nodes {
+            // Secondary streams have no separate libuvc identity and must not
+            // determine the backend used by the primary stream.
+            if !node.primary {
+                cameras.push(node.camera);
+                continue;
             }
-            if !cameras
+            let backend = self
+                .backends
+                .entry(usb_device_key(&node.camera))
+                .or_insert(CaptureBackend::V4l2);
+            if *backend == CaptureBackend::V4l2 {
+                cameras.push(node.camera);
+            } else if !direct_cameras
                 .iter()
-                .any(|other| other.unique_id == camera.unique_id)
+                .any(|camera| usb_device_key(camera) == usb_device_key(&node.camera))
             {
+                // USB permissions can disappear after discovery. Keep the
+                // current ID until its worker completes the fallback handoff.
+                let mut camera = node.camera;
+                camera.unique_id = format!(
+                    "{}:{}:{}:{}",
+                    camera.vendor_id, camera.product_id, camera.bus_number, camera.device_number
+                );
                 cameras.push(camera);
             }
         }
+        cameras.extend(direct_cameras.into_iter().filter(|camera| {
+            self.backends.get(&usb_device_key(camera)) == Some(&CaptureBackend::Libuvc)
+        }));
         cameras
     }
 
     fn allows_direct_capture(&self, camera: &usbvideo::Camera) -> bool {
-        // Additional video nodes have no distinct libuvc identity. Cameras
-        // discovered only by libuvc retain their original USB-based ID.
         !camera.unique_id.starts_with("/dev/")
-            || self.primary_ids.get(&usb_device_key(camera)) == Some(&camera.unique_id)
+    }
+
+    fn request_fallback(&mut self, camera: &usbvideo::Camera, fallback: V4l2Fallback) {
+        let identity = usb_device_key(camera);
+        if self.backends.get(&identity) == Some(&CaptureBackend::Libuvc)
+            && usb_device_key(&fallback.camera) == identity
+        {
+            self.pending_fallbacks.insert(identity, fallback);
+        }
+    }
+
+    fn needs_rediscovery(&self, camera: &usbvideo::Camera) -> bool {
+        self.allows_direct_capture(camera)
+            && self.pending_fallbacks.contains_key(&usb_device_key(camera))
+    }
+
+    fn finish_camera(
+        &mut self,
+        camera: &usbvideo::Camera,
+        before_switch: impl FnOnce(&V4l2Fallback),
+    ) {
+        if !self.allows_direct_capture(camera) {
+            return;
+        }
+        let identity = usb_device_key(camera);
+        if let Some(fallback) = self.pending_fallbacks.remove(&identity) {
+            // The old queue is closed before the new ID becomes discoverable.
+            before_switch(&fallback);
+            self.backends.insert(identity, CaptureBackend::V4l2);
+        }
     }
 }
 
 pub struct CameraLinuxDriver {
     #[cfg(feature = "v4l2")]
     v4l2: v4l2::CameraV4l2Driver,
-    #[cfg(all(feature = "libuvc", feature = "v4l2"))]
-    v4l2_routes: parking_lot::Mutex<std::collections::HashMap<String, bool>>,
     #[cfg(all(feature = "libuvc", feature = "v4l2"))]
     discovery: parking_lot::Mutex<CameraDiscovery>,
     #[cfg(all(feature = "libuvc", feature = "v4l2"))]
@@ -141,8 +230,6 @@ impl CameraLinuxDriver {
         Self {
             #[cfg(feature = "v4l2")]
             v4l2: v4l2::CameraV4l2Driver::new(),
-            #[cfg(all(feature = "libuvc", feature = "v4l2"))]
-            v4l2_routes: Default::default(),
             #[cfg(all(feature = "libuvc", feature = "v4l2"))]
             discovery: Default::default(),
             #[cfg(all(feature = "libuvc", feature = "v4l2"))]
@@ -194,11 +281,9 @@ impl USBCameraDriver for CameraLinuxDriver {
             // Kernel discovery fills that gap without raw USB permissions.
             let nodes = self.v4l2.discover_nodes().await;
             let direct_cameras = ffi::get_available_cameras(self.ctx);
-            let cameras = self.discovery.lock().merge(nodes, direct_cameras);
-            self.v4l2_routes
+            self.discovery
                 .lock()
-                .retain(|id, _| cameras.iter().any(|camera| &camera.unique_id == id));
-            cameras
+                .merge(nodes, direct_cameras, Self::direct_usb_accessible)
         }
         #[cfg(not(feature = "v4l2"))]
         ffi::get_available_cameras(self.ctx)
@@ -207,26 +292,24 @@ impl USBCameraDriver for CameraLinuxDriver {
     async fn get_camera_formats(&self, camera: &usbvideo::Camera) -> Vec<usbvideo::CameraFormat> {
         #[cfg(feature = "v4l2")]
         {
-            if !self.ctx.is_null() && self.direct_usb_accessible(camera) {
+            if !self.discovery.lock().allows_direct_capture(camera) {
+                return self.v4l2.get_camera_formats(camera).await;
+            }
+            if !self.ctx.is_null() && Self::direct_usb_accessible(camera) {
                 let formats = ffi::get_camera_formats(self.ctx, camera);
                 if !formats.is_empty() {
-                    self.v4l2_routes
-                        .lock()
-                        .insert(camera.unique_id.clone(), false);
                     return formats;
                 }
             }
-            let formats = self.v4l2.get_camera_formats(camera).await;
-            self.v4l2_routes
-                .lock()
-                .insert(camera.unique_id.clone(), true);
-            if !formats.is_empty() {
+            if let Some(fallback) = self.v4l2_fallback(camera).await {
                 log::info!(
-                    "Camera {}: using V4L2 because direct USB access is unavailable",
-                    camera.unique_id
+                    "Camera {}: direct USB unavailable; rediscovering as {} with V4L2",
+                    camera.unique_id,
+                    fallback.camera.unique_id
                 );
+                self.discovery.lock().request_fallback(camera, fallback);
             }
-            formats
+            Vec::new()
         }
         #[cfg(not(feature = "v4l2"))]
         ffi::get_camera_formats(self.ctx, camera)
@@ -242,13 +325,7 @@ impl USBCameraDriver for CameraLinuxDriver {
     ) -> CaptureResult {
         #[cfg(feature = "v4l2")]
         {
-            let use_v4l2 = self
-                .v4l2_routes
-                .lock()
-                .get(&camera.unique_id)
-                .copied()
-                .unwrap_or_else(|| !self.direct_usb_accessible(camera));
-            if use_v4l2 {
+            if !self.discovery.lock().allows_direct_capture(camera) {
                 return self
                     .v4l2
                     .run_capture(tracker, camera, format, format_revision, queue_id)
@@ -264,32 +341,41 @@ impl USBCameraDriver for CameraLinuxDriver {
                 && result.error_message.is_some()
                 && self.stop_generation.load(Ordering::Acquire) == generation
                 && tracker.format_revision(&camera.unique_id) == format_revision
-                && self
-                    .v4l2
-                    .get_camera_formats(camera)
-                    .await
+                && let Some(fallback) = self.v4l2_fallback(camera).await
+                && fallback
+                    .formats
                     .iter()
                     .any(|candidate| v4l2::same_mode(candidate, format))
                 && self.stop_generation.load(Ordering::Acquire) == generation
                 && tracker.format_revision(&camera.unique_id) == format_revision
             {
                 log::info!(
-                    "Camera {}: direct capture failed; retrying with V4L2",
-                    camera.unique_id
+                    "Camera {}: direct capture failed; rediscovering as {} with V4L2",
+                    camera.unique_id,
+                    fallback.camera.unique_id
                 );
-                self.v4l2_routes
-                    .lock()
-                    .insert(camera.unique_id.clone(), true);
-                return self
-                    .v4l2
-                    .run_capture(tracker, camera, format, format_revision, queue_id)
-                    .await;
+                self.discovery.lock().request_fallback(camera, fallback);
             }
             result
         }
         #[cfg(not(feature = "v4l2"))]
         self.run_direct_capture(tracker, camera, format, format_revision, queue_id)
             .await
+    }
+    #[cfg(feature = "v4l2")]
+    fn needs_rediscovery(&self, camera: &usbvideo::Camera) -> bool {
+        self.discovery.lock().needs_rediscovery(camera)
+    }
+
+    #[cfg(feature = "v4l2")]
+    fn finish_camera<K: StationEngine>(
+        &self,
+        camera: &usbvideo::Camera,
+        tracker: &StateTracker<K>,
+    ) {
+        self.discovery.lock().finish_camera(camera, |fallback| {
+            fallback.transfer_control(tracker, &camera.unique_id);
+        });
     }
 }
 
@@ -348,10 +434,19 @@ impl USBCameraDriver for CameraLinuxDriver {
 
 #[cfg(all(feature = "libuvc", feature = "v4l2"))]
 impl CameraLinuxDriver {
-    fn direct_usb_accessible(&self, camera: &usbvideo::Camera) -> bool {
-        if !self.discovery.lock().allows_direct_capture(camera) {
-            return false;
-        }
+    async fn v4l2_fallback(&self, camera: &usbvideo::Camera) -> Option<V4l2Fallback> {
+        let fallback =
+            self.v4l2.discover_nodes().await.into_iter().find(|node| {
+                node.primary && usb_device_key(&node.camera) == usb_device_key(camera)
+            })?;
+        let formats = self.v4l2.get_camera_formats(&fallback.camera).await;
+        (!formats.is_empty()).then_some(V4l2Fallback {
+            camera: fallback.camera,
+            formats,
+        })
+    }
+
+    fn direct_usb_accessible(camera: &usbvideo::Camera) -> bool {
         let path = format!(
             "/dev/bus/usb/{:03}/{:03}",
             camera.bus_number, camera.device_number
