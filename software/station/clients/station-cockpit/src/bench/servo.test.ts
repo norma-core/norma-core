@@ -48,13 +48,22 @@ describe('a servo\'s register table', () => {
   });
 
   it('reads a position that runs backwards from a full turn, and a velocity that is negative', () => {
-    const backwards = decodeServo(table({ [0x38]: 0x8000 | 100, [0x3a]: 0xfff0, [0x45]: 37, [0x2a]: 2048 }, { [0x28]: 1, [0x2e]: 1 }))!;
+    const backwards = decodeServo(table({ [0x38]: 0x8000 | 100, [0x3a]: 0xfff0, [0x45]: 37, [0x2a]: 2048 }, { [0x28]: 1, [0x42]: 1 }))!;
     expect(backwards.position).toBe(3996);
     expect(backwards.velocity).toBe(-16);
     expect(backwards.current).toBe(37);
     expect(backwards.goal).toBe(2048);
     expect(backwards.torque).toBe(true);
     expect(backwards.moving).toBe(true);
+  });
+
+  it('does not read the goal-speed byte for moving, nor the byte before status for the status', () => {
+    // 0x2E is goal speed's first byte; 0x42 is Moving.
+    expect(decodeServo(table({}, { [0x2e]: 1, [0x42]: 0 }))!.moving).toBe(false);
+    expect(decodeServo(table({}, { [0x42]: 1 }))!.moving).toBe(true);
+    // 0x40 is not Status; 0x41 is.
+    expect(decodeServo(table({}, { [0x40]: 9, [0x41]: 0 }))!.status).toBe(0);
+    expect(decodeServo(table({}, { [0x41]: 9 }))!.status).toBe(9);
   });
 
   it('is nothing for a table too short to hold the last register read', () => {

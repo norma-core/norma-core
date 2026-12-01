@@ -1,0 +1,180 @@
+import { describe, expect, it } from 'vitest';
+import type { StationFacts } from '../bench/facts.ts';
+import type { BenchWorld, SiteWorld, StationForAgent, ServoWorld, World } from './methods.ts';
+import { servoCall } from './servos.ts';
+
+const facts: StationFacts = {
+  frameId: '1',
+  timeMs: 0,
+  servoDevices: [
+    {
+      id: 'st3215',
+      buses: [
+        {
+          key: 'SER|/dev/ttyACM0',
+          device: 'st3215',
+          port: '/dev/ttyACM0',
+          adapter: 'SER',
+          vid: null,
+          pid: null,
+          baud: null,
+          product: null,
+          motors: [
+            {
+              id: 1,
+              range: { min: 1000, max: 3000, calibrated: true },
+              live: { position: 2000, velocity: 0, current: 10, voltageDecivolts: 120, temperatureC: 34, torque: false, moving: false, status: 0, goal: 2000 },
+              ageMs: 0,
+              error: null,
+            },
+          ],
+          listed: [1],
+          voltageDecivolts: 120,
+        },
+      ],
+    },
+  ],
+  jointQueues: [],
+  mirroring: [],
+  cameras: [],
+  queues: [{ id: '/ns/st3215/inference', type: 'QDT_ST3215_INFERENCE', state: 'read', error: null }],
+};
+
+/** A site's servos with a person's permission as given, and a note of what an agent did. */
+function servosFor(allowed: boolean): ServoWorld & { notes: string[] } {
+  const notes: string[] = [];
+  return {
+    notes,
+    allowed: () => allowed,
+    connected: () => true,
+    facts: () => facts,
+    robots: () => [{ key: 'bus:SER|/dev/ttyACM0', label: 'Lamp', jointMotors: [1] }],
+    enqueue: async () => [],
+    note: (text) => {
+      notes.push(text);
+    },
+  };
+}
+
+function worldWith(servos: ServoWorld): World {
+  const site: SiteWorld = {
+    id: 'arc',
+    label: 'bench-a.lan',
+    station: () => ({}) as StationForAgent,
+    bench: () => ({}) as BenchWorld,
+    servos: () => servos,
+  };
+  return {
+    sites: () => [site],
+    site: (id) => (id === undefined || id === 'arc' ? site : null),
+    addSite: () => ({ problem: 'not in this test' }),
+    removeSite: () => null,
+    window: () => ({ w: 100, h: 100 }),
+    seek: () => undefined,
+    live: () => undefined,
+    layout: () => ({
+      tree: null,
+      defaultTree: () => ({ kind: 'bench' }) as never,
+      set: () => undefined,
+      undo: () => false,
+      redo: () => false,
+      canUndo: () => false,
+      canRedo: () => false,
+    }),
+  };
+}
+
+const result = (answer: Awaited<ReturnType<typeof servoCall>>): Record<string, any> => {
+  expect(answer.ok, JSON.stringify(answer)).toBe(true);
+  return (answer as { result: Record<string, any> }).result;
+};
+
+describe('servos.list', () => {
+  it('tells each bus and motor, its state, and whether motion is allowed', async () => {
+    const said = result(await servoCall('servos.list', null, worldWith(servosFor(true))));
+    expect(said.words).toContain('motion allowed');
+    expect(said.words).toContain('1 servo');
+    expect(said.sites).toEqual([
+      expect.objectContaining({
+        id: 'arc',
+        label: 'bench-a.lan',
+        motion: 'allowed',
+        connected: true,
+        buses: [
+          expect.objectContaining({
+            serial: 'SER',
+            port: '/dev/ttyACM0',
+            key: 'SER|/dev/ttyACM0',
+            voltageV: 12,
+            motors: [
+              expect.objectContaining({
+                id: 1,
+                robot: 'bus:SER|/dev/ttyACM0',
+                joint: 1,
+                position: 2000,
+                goal: 2000,
+                range: { min: 1000, max: 3000, calibrated: true },
+                torque: false,
+                moving: false,
+                status: 0,
+                currentMa: 10,
+                voltageV: 12,
+                temperatureC: 34,
+              }),
+            ],
+          }),
+        ],
+      }),
+    ]);
+  });
+
+  it('says a site the console does not show', async () => {
+    const answer = await servoCall('servos.list', null, worldWith(servosFor(false)), 'nope');
+    expect(answer).toMatchObject({ ok: false, error: { message: expect.stringContaining('there is no site "nope"') } });
+  });
+});
+
+describe('servos.move and servos.release', () => {
+  it('are refused when motion is off, without touching the station', async () => {
+    const servos = servosFor(false);
+    const move = await servoCall('servos.move', { bus: 'SER', motor: 1, by: 10 }, worldWith(servos));
+    expect(move).toMatchObject({ ok: false, error: { message: expect.stringContaining('motion is not allowed') } });
+    const release = await servoCall('servos.release', { bus: 'SER' }, worldWith(servos));
+    expect(release).toMatchObject({ ok: false, error: { message: expect.stringContaining('motion is not allowed') } });
+    expect(servos.notes).toEqual([]);
+  });
+
+  it('checks the move parameters before touching the station', async () => {
+    const servos = servosFor(true);
+    const world = worldWith(servos);
+    expect(await servoCall('servos.move', { bus: 'SER', motor: 1, to: 2010, target: 1 }, world)).toMatchObject({
+      ok: false,
+      error: { message: expect.stringContaining('not "target"') },
+    });
+    expect(await servoCall('servos.move', { motor: 1, by: 10 }, world)).toMatchObject({
+      ok: false,
+      error: { message: expect.stringContaining('"bus"') },
+    });
+    expect(await servoCall('servos.move', { bus: 'SER', motor: '1', by: 10 }, world)).toMatchObject({
+      ok: false,
+      error: { message: expect.stringContaining('"motor"') },
+    });
+    expect(await servoCall('servos.move', { bus: 'SER', motor: 1, by: '10' }, world)).toMatchObject({
+      ok: false,
+      error: { message: expect.stringContaining('"by"') },
+    });
+    expect(await servoCall('servos.release', { bus: 'SER', motor: 1, all: true }, world)).toMatchObject({
+      ok: false,
+      error: { message: expect.stringContaining('not "all"') },
+    });
+    expect(servos.notes).toEqual([]);
+  });
+
+  it('answers a move to the pose the joint already holds without writing anything', async () => {
+    const servos = servosFor(true);
+    const said = result(await servoCall('servos.move', { bus: 'SER', motor: 1, to: 2000 }, worldWith(servos)));
+    expect(said).toMatchObject({ site: 'arc', bus: 'SER', motor: 1, from: 2000, settled: 2000, holding: false, nudges: 0 });
+    expect(said.words).toContain('already at 2000');
+    expect(servos.notes).toEqual(['agent moved bus SER motor 1: 2000 -> 2000; torque off']);
+  });
+});

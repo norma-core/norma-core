@@ -12,8 +12,8 @@ It is consumed from source by `station-cockpit` and is not published.
 
 | Export | Purpose |
 | --- | --- |
-| `StationClient` | One connection: version handshake, clock sync, the live feed, history, and reconnecting after a drop |
-| `parseStationAddress` | Accepts `robot.local`, `10.0.0.5:8889`, the station's web address, or a full `ws://` or `wss://` URL |
+| `StationClient` | One connection: version handshake, clock sync, the live feed, history, reconnecting after a drop, and appending packets to a station queue (`enqueue`) |
+| `parseStationAddress` | Accepts `robot.local`, `10.0.0.5:8889`, the station's web address, or a full `ws://` or `wss://` URL; a port typed there is kept even where it is the scheme's default |
 | `NormFsClient` | Reads and writes against the station's queues |
 | `LiveFeed` | Follows the newest inference state, reading only the queue entries whose pointer changed |
 | `History` | Samples recorded frames, finds the oldest one still stored, reads a signal across many frames |

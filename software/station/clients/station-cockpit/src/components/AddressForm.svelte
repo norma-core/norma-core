@@ -67,14 +67,12 @@
   <input
     bind:value={address}
     aria-label={label}
-    placeholder="robot.local, 10.0.0.5:8889, or the address you open the web interface at"
+    placeholder="robot.local, 10.0.0.5, or the web interface address"
     spellcheck="false"
     autocomplete="off"
   />
   <button type="submit" disabled={address.trim() === ''}>Connect</button>
 </form>
-<p class="hint">The default port is 8889. Use wss:// for a station behind TLS.</p>
-
 {#if error}
   <p class="error" role="alert">{error}</p>
 {/if}
@@ -151,11 +149,6 @@
     transform: translateY(-1px);
   }
 
-  .hint {
-    color: var(--ink-faint);
-    font-size: var(--text);
-  }
-
   .error {
     color: var(--danger);
     font-size: var(--text-l);
@@ -229,10 +222,6 @@
     flex: 1 1 260px;
     padding: 10px 14px;
     font-size: var(--text);
-  }
-
-  .compact + .hint {
-    margin-top: var(--space-2);
   }
 
   .compact ~ .recents {

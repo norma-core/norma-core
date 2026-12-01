@@ -15,13 +15,27 @@ interface CockpitAgent {
   event(name: string, detail: unknown): void;
 }
 
+/**
+ * Where the agent link is, as the page shows it. `guide` and `mcp` carry the
+ * token: the guide URL is what a person pastes into a coding agent's chat.
+ */
+interface AgentLinkInfo {
+  state: 'starting' | 'on' | 'off' | 'failed';
+  url?: string;
+  guide?: string;
+  mcp?: { type: 'http'; url: string; headers: { Authorization: string } };
+  problem?: string;
+}
+
 interface CockpitBridge {
-  version: 3;
+  version: 4;
   platform: string;
   chrome: string;
   electron: string;
   /** Tells the page of stations to open as sites, where the app is launched again with any; returns what stops listening. */
   openSites?(handler: (addresses: string[]) => void): () => void;
+  /** Tells the page where the agent link is, and when it changes; returns what stops listening. */
+  onAgentLink?(handler: (info: AgentLinkInfo) => void): () => void;
   /** Present only where the agent link is on: always, unless the app is started with `COCKPIT_AGENT=0`. */
   agent?: CockpitAgent;
 }

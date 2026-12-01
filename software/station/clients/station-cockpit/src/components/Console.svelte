@@ -2,7 +2,6 @@
   import type { ConsoleModel, SiteModel } from '../console/model.svelte.ts';
   import { Hud, SCENE_INTERVAL_MS } from '../hud/client.ts';
   import { buildScene, recordingsMoment, recordingsTrack, type Rect, type Regions, type SiteRegions } from '../hud/scene.ts';
-  import { agentWorld, attachAgentLink } from '../agent/link.ts';
   import type { StationEndpoint } from '@normacore/station-client';
   import { devicesAt, prefetchDescription } from '../robot/loader.ts';
   import { streamOf, type CameraStream } from '../bench/facts.ts';
@@ -10,6 +9,8 @@
   import { formatDuration } from '../lib/format.ts';
   import { WINDOW_SPANS_MS } from '../timeline/model.ts';
   import { qualified } from '../console/sites.ts';
+  import AgentLinkCard from './AgentLinkCard.svelte';
+  import MotionPanel from './MotionPanel.svelte';
   import SignalPanel from './SignalPanel.svelte';
   import AddressForm from './AddressForm.svelte';
 
@@ -26,10 +27,13 @@
   let {
     model,
     theme,
+    agentLink = null,
     onHud,
   }: {
     model: ConsoleModel;
     theme: HudTheme;
+    /** Where the agent link is, as the page tells it; null where nothing told it, as on a design board. */
+    agentLink?: AgentLinkInfo | null;
     /** Told which graphics path the canvas took, once it is known. */
     onHud?: (mode: 'worker' | 'main' | 'failed') => void;
   } = $props();
@@ -64,6 +68,8 @@
     }
     return said;
   });
+  /** How long a site's new descriptions are waited for together, so that its robots stand in as ghosts at once. */
+  const DESCRIPTIONS_AT_ONCE_MS = 1500;
   // The robots each site's console has asked for, by their qualified ids; a console that comes apart asks again.
   const robotsAsked = new Map<string, Set<string>>();
   /** The cameras whose streams were asked for, by their qualified key, with what each records: a thermal camera's stream is another stream. */
@@ -88,8 +94,36 @@
   const chrome = $derived(themeCss(theme));
   /** Whether the signal list is showing: it drops from the bar, and covers nothing that stays. */
   let signalsOpen = $state(false);
+  /** Whether the agent card is showing; it and the signal list are one panel at a time. */
+  let agentOpen = $state(false);
+  /** Whether the per-site motion switches are showing; the three drawers are one at a time. */
+  let motionOpen = $state(false);
   /** Whether the form that attaches another station is showing, under the bar. */
   let adding = $state(false);
+
+  function toggleSignals(): void {
+    signalsOpen = !signalsOpen;
+    if (signalsOpen) {
+      agentOpen = false;
+      motionOpen = false;
+    }
+  }
+
+  function toggleAgent(): void {
+    agentOpen = !agentOpen;
+    if (agentOpen) {
+      signalsOpen = false;
+      motionOpen = false;
+    }
+  }
+
+  function toggleMotion(): void {
+    motionOpen = !motionOpen;
+    if (motionOpen) {
+      signalsOpen = false;
+      agentOpen = false;
+    }
+  }
   // The numbers an operator glances at, as the bar shows them.
   const numbers = $derived({
     fps: status?.fps === null || status === undefined ? '—' : (status.fps ?? NaN).toFixed(1),
@@ -107,13 +141,15 @@
     let disposed = false;
     let frame = 0;
     let local: Hud | null = null;
-    let detachAgent = (): void => {};
 
     // The console is measured, not the window: on a board several share a page.
     const measure = (): void => {
       viewport.width = container.clientWidth;
       viewport.height = container.clientHeight;
       viewport.dpr = window.devicePixelRatio || 1;
+      // What an agent's layout calls see: the canvas, not the window.
+      model.viewport.w = viewport.width;
+      model.viewport.h = viewport.height;
       local?.resize(viewport.width, viewport.height, viewport.dpr);
     };
     const observer = new ResizeObserver(measure);
@@ -170,8 +206,6 @@
         local.onCamera = (id, said, info) => model.noteCamera(id, said, info);
         local.onThermal = (id, said, held) => model.noteThermal(id, said, held);
         local.onThermalReads = (id, picture) => model.noteThermalReads(id, picture);
-        // Where the agent link is on, its calls are answered from this console.
-        detachAgent = attachAgentLink(agentWorld(model, () => ({ w: viewport.width, h: viewport.height })));
         hudMode = created.hud.mode;
         backend = created.hud.backend ?? '';
         onHud?.(created.hud.mode);
@@ -188,7 +222,6 @@
 
     return () => {
       disposed = true;
-      detachAgent();
       cancelAnimationFrame(frame);
       observer.disconnect();
       local?.destroy();
@@ -247,14 +280,41 @@
       const fresh: Array<{ entry: ReturnType<SiteModel['robotEntry']>; sink: Parameters<SiteModel['loadRobot']>[2] }> = [];
       for (const [robot, sample] of site.session.robots) {
         const id = qualified(site.id, robot);
-        if (waiting.has(id)) {
+        const entry = site.robotEntry(robot, sample.joints.length);
+        // A robot whose description is not known yet is not asked for; when the bench says what it is, the entry changes.
+        if (entry.device === null) {
+          waiting.delete(id);
           continue;
         }
+        if (entry.status === 'failed') {
+          // A description that could not be read is tried again; one whose meshes failed is shown as far as it
+          // got. Retrying that one would take the robot apart and put it back together on every scene.
+          if (entry.retryAt === 0 || performance.now() < entry.retryAt) {
+            continue;
+          }
+          entry.status = 'loading';
+          entry.error = null;
+          entry.asked = false;
+          entry.pending = false;
+          entry.described = false;
+          entry.loaded = 0;
+          entry.total = -1;
+          entry.retryAt = 0;
+          waiting.delete(id);
+        }
+        if (waiting.has(id)) {
+          if (entry.pending || entry.asked) {
+            continue;
+          }
+          // The robot is known now where it was not when it was asked for.
+          waiting.delete(id);
+        }
         waiting.add(id);
+        entry.pending = true;
         // Robots stand on their site's bench where the layout has one, and in tiles of their own otherwise.
         const standIn = model.robotsStandIn(site);
         fresh.push({
-          entry: site.robotEntry(robot, sample.joints.length),
+          entry,
           sink: {
             description: (spec) => hud?.describeRobot(spec, standIn),
             // The buffer is shared between consoles; the worker takes ownership of a copy.
@@ -266,14 +326,23 @@
       if (fresh.length === 0) {
         continue;
       }
-      for (const { entry, sink } of fresh) {
-        // Every description is asked for first; each robot's meshes start when its own description is in, not
-        // when the slowest one is: a station answering one file late must not keep every robot off the bench.
-        // A description that could not be read is loaded all the same: the fetch is retried, and it says what failed.
-        const ready = entry.device ? prefetchDescription(entry.device, base) : Promise.resolve();
-        const load = (): void => site.loadRobot(entry, base, sink);
-        void ready.then(load, load);
-      }
+      // Every description is asked for first, and the robots stand in together: one ghost appearing after
+      // another made the bench look as if it were being rebuilt. A station answering one file late must not
+      // keep every robot off the bench for long, so after `DESCRIPTIONS_AT_ONCE_MS` what is in starts anyway.
+      const ready = fresh.map(({ entry }) => (entry.device ? prefetchDescription(entry.device, base).catch(() => undefined) : Promise.resolve()));
+      let started = false;
+      const start = (): void => {
+        if (started) {
+          return;
+        }
+        started = true;
+        clearTimeout(patience);
+        for (const { entry, sink } of fresh) {
+          site.loadRobot(entry, base, sink);
+        }
+      };
+      const patience = setTimeout(start, DESCRIPTIONS_AT_ONCE_MS);
+      void Promise.all(ready).then(start, start);
     }
   }
 
@@ -693,7 +762,17 @@
             {/each}
           </select>
         </label>
-        <button class="signals" aria-expanded={signalsOpen} aria-controls="signals" onclick={() => (signalsOpen = !signalsOpen)}>
+        {#if agentLink}
+          <button class="agent" aria-expanded={agentOpen} aria-controls="agent" onclick={toggleAgent}>Agent</button>
+        {/if}
+        <button
+          class="motion"
+          data-on={model.sites.some((site) => site.motionAllowed) ? 'true' : undefined}
+          aria-expanded={motionOpen}
+          aria-controls="motion"
+          title="Allow agents to move this console's servos"
+          onclick={toggleMotion}>Motion</button>
+        <button class="signals" aria-expanded={signalsOpen} aria-controls="signals" onclick={toggleSignals}>
           Signals
         </button>
         <button class="disconnect" onclick={() => current && model.removeSite(current.id)}>{model.sites.length > 1 ? 'Remove site' : 'Disconnect'}</button>
@@ -750,6 +829,16 @@
       </footer>
     </aside>
   {/if}
+
+  {#if agentLink}
+    <aside id="agent" class="drawer agent-drawer" class:open={agentOpen} aria-label="Agent link" inert={!agentOpen}>
+      <AgentLinkCard info={agentLink} compact />
+    </aside>
+  {/if}
+
+  <aside id="motion" class="drawer motion-drawer" class:open={motionOpen} aria-label="Agent motion" inert={!motionOpen}>
+    <MotionPanel sites={model.sites} />
+  </aside>
 </main>
 
 <style>
@@ -837,6 +926,17 @@
 
   .drawer.open {
     display: flex;
+  }
+
+  /* The agent card is a little wider than the signal list, and scrolls where it is taller than the window. */
+  .agent-drawer {
+    width: 600px;
+    overflow-y: auto;
+  }
+
+  .motion-drawer {
+    width: 560px;
+    overflow-y: auto;
   }
 
   .notices {
@@ -944,6 +1044,16 @@
   .disconnect:hover {
     border-color: var(--danger);
     color: var(--danger);
+  }
+
+  .controls .agent {
+    border-color: var(--pulse);
+    color: var(--pulse);
+  }
+
+  .controls .motion[data-on='true'] {
+    border-color: var(--warn);
+    color: var(--warn);
   }
 
   .problem {

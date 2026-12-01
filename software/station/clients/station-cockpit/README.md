@@ -17,9 +17,13 @@ one tree of station.
 
 ## What it does
 
-- **Connects to any station.** Type `robot.local`, `10.0.0.5:8889`, or the
-  address you open the station's web interface at. It reconnects by itself
-  when the link drops, and says so while it does.
+- **Connects to any station.** Type `robot.local`, `10.0.0.5`, or the address
+  you open the station's web interface at. With no port it tries the
+  station's default and the ports a proxy stands on, plain and TLS, all at
+  once; with a port it tries that port both ways. The console's log
+  (`View → Toggle Developer Tools`) says what it tried and which address
+  answered. It reconnects by itself when the link drops, and says so while it
+  does.
 - **Several stations at once.** Each station the console is attached to is a
   **site**: its own bench in 3D, its own signals and its own timeline, in the
   one window. The bar names each site and says how its station is doing; `+`
@@ -51,9 +55,9 @@ one tree of station.
 - **Shows the bench as a place.** The robots stand together in one 3D scene,
   on a lit floor, each at the place it was given, and cast shadows as they do
   on a table. Each arrives whole, rising from the floor once every part of it
-  is read, and the camera makes room for it smoothly. The camera walks an
-  orbit: three views of the bench by default, changing slowly so that nothing
-  stays hidden behind anything else.
+  is read, and the camera makes room for it smoothly. The camera holds one
+  still view of the bench by default; an orbit is something a person or an
+  agent asks for, so that what moves is the robot and not the view.
 - **Shows cameras live, and where they are.** Each camera the station records
   is a live picture beside the bench, decoded in the worker, so the main
   thread never carries a frame. Several cameras are each a stream of their
@@ -67,15 +71,28 @@ one tree of station.
   it is, what it draws and on what voltage: each is a signal like any other,
   in the list, pinnable as a lane, with its history. They are left out of
   the lanes that appear by themselves.
+- **Moves a servo, when a person allows it.** The bar's Motion panel allows
+  agents to move servos on a site, one joint at a time, at most 64 ticks a
+  call and slowly, inside the joint's calibrated range and under a torque
+  limit. Motion is off until a person allows it and off again when the
+  station disconnects. A move writes the measured pose first (on these
+  servos a goal write also enables torque), watches current, temperature,
+  voltage, status and direction, nudges out the servo's shortfall, and leaves
+  the joint holding until `servos.release` lets go. Other joints are free and
+  can move under gravity, and the answer names any that did. The console is
+  not a safety system: a person must watch.
 - **Components made on the way.** An agent can define a new kind of
   component from a few parts (a number, bars, a table) that show the
   signals it names, and place it in the tree like any other. One defined for
   a robot is placed once per arm, and finds that arm's readings itself.
-- **Is an MCP server.** Any MCP client on the machine (ZCode, Claude
-  Desktop) connects to the console over HTTP and works with the same
-  methods as tools: it reads the layout and the bench, arranges the screen,
-  says what the bench is, makes components on the way — and sees the screen
-  in a picture, before it begins and after each change.
+- **Is an MCP server, and tells you how to connect.** Any MCP client on the
+  machine (ZCode, Claude Desktop) connects to the console over HTTP and works
+  with the same methods as tools: it reads the layout and the bench, arranges
+  the screen, says what the bench is, attaches or removes stations, makes
+  components on the way — and sees the screen in a picture, before it begins
+  and after each change. The console shows the URL to give a coding agent on
+  its first screen and under Agent in the bar; the page it returns describes
+  the API and how to connect.
 - **One timeline for everything.** The whole recording on one strip, the
   visible window inside it, and a row per part of the station showing when its
   queues produced new data — however long the recording is: it is sampled a
@@ -126,7 +143,9 @@ so the console looks the same on every platform and offline.
 - Link sites to each other, or let what one station reports make another
   station act. A station mirrors its own motors within itself; from one site
   to another the console reads and shows, and sends nothing. Links between
-  sites, and acting, are designed for and not built.
+  sites, and acting, are designed for and not built. (The one command the
+  console can send is the guarded servo move above, on a site a person
+  allows.)
 - Let a person correct what a robot is taken to be, other than through the
   console's API. An agent, inside or outside the interface, is a later step.
 - Make a component of parts other than a number, bars and a table: a
@@ -135,10 +154,11 @@ so the console looks the same on every platform and offline.
 - Keep the kinds made on the way from one run to the next.
 - Draw the Dogzilla: the repository has no description of it.
 - Change a robot's description: it uses what the station serves.
-- Send commands, or anything else that changes the station's state.
+- Send commands, or anything else that changes the station's state. The one
+  exception is the guarded servo move above, on a site a person allows.
 - Find stations on the network; you type an address.
-- Authenticate or pair with a station. It connects with `wss://` when given
-  such an address, and has no credentials of its own.
+- Authenticate or pair with a station. It tries `ws://` and `wss://` alike,
+  and has no credentials of its own.
 - Update itself.
 - Package for Windows or Linux. The configuration is there; it has only been
   built for macOS on Apple silicon.
@@ -220,7 +240,10 @@ The bench's **camera orbit** is data too, in the bench's options: a list of
 viewpoints (a named one, or azimuth, elevation and distance, with what it looks
 at and its lens), how long to rest on each and how long the move takes. The
 camera walks it until another orbit arrives, then goes from where it is to the
-new one's first point. Its corner says which viewpoint it is at.
+new one's first point. Its corner says which viewpoint it is at. The default is
+the still `still` preset; `library.list` (or the `cockpit://library` resource)
+names the presets — `still`, `overview`, `close`, `overhead` — with their whole
+orbits, and `bench.orbit '{"preset":"overview"}'` selects one.
 
 A layout can be opened with: `?layout=<the tree as JSON>` in the renderer's
 address, with `?theme=` and `?station=`. Whichever way the tree changes, the
@@ -237,6 +260,44 @@ comment. The console listens on this machine whenever it runs (start it with
 that port is taken, and a token made once and kept, so that a client's
 configuration stays the same from one run to the next.
 
+### Give a coding agent the URL
+
+The console shows the link's guide URL on its first screen, and under
+**Agent** in the bar once it is open. It is
+`http://127.0.0.1:<port>/agent/<token>`; the same URL is in `agent.json` as
+`guide`, and `scripts/agent.mjs mcp-config` prints it too. The same page is
+at `/agent` with the token in the `Authorization` header. Paste the URL into
+a coding agent's chat: the page it returns is Markdown with the console's API,
+the ready MCP entry (token included), the resources to read first, and the
+first-screen flow for attaching a station. The URL carries the token and is
+the key to the console: it is reachable only from this machine, but anyone
+who holds it can arrange the screen and, on sites where Motion is allowed,
+move servos.
+
+The token is random, made on the first run and kept in `agent.token` (mode
+0600), so the URL and a client's configuration stay the same from one run to
+the next. A new profile gets a new token. The token is not written to the
+console's log.
+
+With no site yet, an agent asks the person for a station address and calls
+`sites.add`; `sites.remove` takes a site out and must name it. Neither sends
+anything to the station: the console only reads it, as it does when a person
+connects one.
+
+Agent motion is separate, and a person's to allow: the bar's **Motion**
+panel has a switch for each site, off by default and off again when the
+station disconnects. Where it is on, `servos.list` says what each bus and
+motor has, `servos.move` moves one servo a small bounded step inside its
+calibrated range and leaves it holding, and `servos.release` lets go. The
+same methods are `servos_list`, `servos_move` and `servos_release` over MCP;
+`servos.list` is read-only, the other two are not. A move is refused in words
+on a site where motion is not allowed.
+
+```bash
+node scripts/agent.mjs sites.add '{"address":"robot.local:8889"}'
+node scripts/agent.mjs --site bench-b-lan sites.remove
+```
+
 ### As an MCP server
 
 The console speaks the Model Context Protocol over Streamable HTTP: the
@@ -249,9 +310,9 @@ its entry:
 node scripts/agent.mjs mcp-config
 ```
 
-It prints a ready-made entry with the token in it, to paste as it is. In
-ZCode that entry goes under `mcp.servers` in `~/.zcode/cli/config.json` (or
-through Settings → MCP):
+It prints a ready-made entry with the token in it, to paste as it is, and the
+guide URL for an agent's chat. In ZCode that entry goes under `mcp.servers`
+in `~/.zcode/cli/config.json` (or through Settings → MCP):
 
 ```json
 {
@@ -269,7 +330,7 @@ talks to servers over their input and output reaches it through
 client that cannot show the token keeps working after the console restarts;
 it is told nothing when the console is not running.
 
-The server can **show the screen**. Its `screenshot` tool answers with a
+The screen, the layout, the library (the kinds of component and the camera's orbit presets), each site's bench and the console are resources to read before changing anything. The server can **show the screen**. Its `screenshot` tool answers with a
 picture of the console's window as it is now — the whole window, at its own
 size, as a png — and `cockpit://screen` is the same picture as a resource. An
 agent that arranges a screen takes one before it begins and another after
@@ -288,12 +349,13 @@ node scripts/agent.mjs console.describe                  # the console: every si
                                                          # and where they stand, cameras and what each shows, signals) and its timeline
                                                          # (following live or paused, its window, its cursor, how far its station's clock
                                                          # is from the console's); the window and the layout
-node scripts/agent.mjs library.list                      # the kinds of component, the options each takes, and the orbit's vocabulary
+node scripts/agent.mjs library.list                      # the kinds of component, the options each takes, and the orbit's viewpoints and presets
 node scripts/agent.mjs layout.get                        # the tree, and a line drawing of it with every size
 node scripts/agent.mjs layout.apply '{"op":"resize","kind":"bench","weight":2}'
 node scripts/agent.mjs layout.apply '{"op":"options","kind":"thermal","key":"camera:…","options":{"palette":"arctic"}}'
                                                          # what a kind makes of its component: here, a thermal camera's colours
 node scripts/agent.mjs layout.apply '{"op":"place","component":{"kind":"robot","key":"bus:…"},"beside":{"kind":"bench"},"side":"right"}'
+node scripts/agent.mjs bench.orbit '{"preset":"overview"}'  # still, overview, close or overhead; or the points themselves:
 node scripts/agent.mjs bench.orbit '{"points":["overhead",{"name":"the lamp","target":{"robot":"bus:…"},"distance":0.5}],"dwell":6}'
 node scripts/agent.mjs layout.undo                        # the last change, taken back
 node scripts/agent.mjs bench.describe                     # the bench: every robot and what it is taken to be, where it
@@ -310,6 +372,8 @@ node scripts/agent.mjs --site bench-b-lan bench.describe  # a call about one sit
 node scripts/agent.mjs sites.seek '{"atMs":1760000000000}'  # every site at one moment on the console's clock, each by its own station's;
                                                          # "sites": ["id", …] for some of them. Says each timeline after
 node scripts/agent.mjs sites.live '{"sites":["id"]}'        # those sites following their stations again
+node scripts/agent.mjs sites.add '{"address":"robot.local:8889"}'  # a station attached from the first screen; the console connects by itself
+node scripts/agent.mjs --site bench-b-lan sites.remove    # a site taken out; it must be named
 node scripts/agent.mjs component.define '{"name":"servo-panel","what":"One arm\'s servos: how warm each is, and what each draws","of":"robot","title":"Servos of $label","parts":{"column":[{"bars":{"bus":"$key","field":"temperature","min":20,"max":80}},{"table":{"bus":"$key","fields":["current","voltage"]}}]}}'
                                                          # a kind of component made on the way, from parts; "$key" is the
                                                          # key of the arm it is placed for. Then:
@@ -351,7 +415,8 @@ lab.local:8889`, or `COCKPIT_STATION=bench-a.local:8889,lab.local:8889`. It
 connects by itself, and its MCP server is on from then on; launching the app
 again with a `--station` while its window is open adds that station to it as
 another site. Without a station it opens on its form, with the sites it
-showed before.
+showed before, and with the coding-agent card: an agent can attach the first
+station from there.
 
 ## Develop
 

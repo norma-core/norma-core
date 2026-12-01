@@ -120,6 +120,38 @@ export function clipText(text: string, characters: number): string {
 /** The most characters of a size of text that fit a width, in a font where a character is about `perCharacter` of the size wide (0.62 for the console's mono, 0.56 for its display face in lower case). */
 export const charactersIn = (width: number, size: number, perCharacter = 0.62): number => Math.max(1, Math.floor(width / (size * perCharacter)));
 
+/**
+ * A line of text at the largest size that fits a width, cut with an ellipsis
+ * where even the least size would run past it. `size` is the most it may be
+ * set at, `least` the smallest; `perCharacter` is how much of its size a
+ * character of the face takes, as `charactersIn` says.
+ */
+export function fitText(text: string, width: number, size: number, least: number, perCharacter = 0.62): { text: string; size: number } {
+  if (!(width > 0) || text.length === 0) {
+    return { text: '', size: least };
+  }
+  const fitted = Math.max(least, Math.min(size, width / (text.length * perCharacter)));
+  const characters = charactersIn(width, fitted, perCharacter);
+  if (text.length <= characters) {
+    return { text, size: fitted };
+  }
+  // One character and an ellipsis take more room than one character; below that, nothing is said.
+  return { text: characters < 2 ? '' : clipText(text, characters), size: fitted };
+}
+
+/**
+ * A value kept whole, at the size at which it fits a width: a value is not
+ * cut, because an ellipsis is not the number. It may be set smaller than the
+ * text around it, down to whatever the width leaves; where there is no room
+ * for a character, nothing is said.
+ */
+export function fitValue(text: string, width: number, size: number, perCharacter = 0.62): { text: string; size: number } {
+  if (!(width > 0) || text.length === 0) {
+    return { text: '', size: 1 };
+  }
+  return { text, size: Math.max(0.1, Math.min(size, width / (text.length * perCharacter))) };
+}
+
 /** `data.cpu[3].usage` → `cpu[3].usage`; long middles are shortened, the ends are kept. */
 export function shortPath(path: string, maxLength = 30): string {
   const trimmed = path.replace(/^data\./, '');

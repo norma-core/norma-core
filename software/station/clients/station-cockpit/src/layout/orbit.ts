@@ -69,19 +69,47 @@ export const VIEWPOINTS = {
   behind: { azimuth: 180, elevation: 34, distance: 0.7 },
 } as const satisfies Record<string, ViewPoint>;
 
-/** What the bench is shown from before anyone says otherwise: three views of it, slowly, so that nothing on it stays hidden behind anything else. */
+/** The three views round the front of the bench, at a distance as a multiple of the fit. */
+function around(distance: number): ViewPoint[] {
+  return [
+    { ...VIEWPOINTS['front-right'], distance, name: 'front right' },
+    { ...VIEWPOINTS.front, distance, name: 'front' },
+    { ...VIEWPOINTS['front-left'], distance, name: 'front left' },
+  ];
+}
+
+/** The name the default view is selected by. */
+export const DEFAULT_ORBIT_PRESET = 'still';
+
+/**
+ * The orbits worth starting from, by name: one still view that holds the
+ * bench; the same still view from above; and the three views round the front
+ * of it, either standing back enough to hold every robot or close enough to
+ * read one. A person or an agent names one, or writes an orbit of their own.
+ */
+export const ORBIT_PRESETS = {
+  still: {
+    points: [{ ...VIEWPOINTS['front-right'], distance: 1.2, name: 'front right' }],
+    dwell: 0,
+    travel: 0,
+    loop: false,
+    repeat: 'once',
+  },
+  overview: { points: around(1.2), dwell: 9, travel: 2.4, loop: true, repeat: 'forever' },
+  close: { points: around(0.7), dwell: 9, travel: 2.4, loop: true, repeat: 'forever' },
+  overhead: {
+    points: [{ ...VIEWPOINTS.overhead, distance: 1.2, name: 'overhead' }],
+    dwell: 0,
+    travel: 0,
+    loop: false,
+    repeat: 'once',
+  },
+} satisfies Record<string, Orbit>;
+
+/** What the bench is shown from before anyone says otherwise: the still view that holds every robot on it. */
 export function defaultOrbit(): Orbit {
-  return {
-    points: [
-      { ...VIEWPOINTS['front-right'], name: 'front right' },
-      { ...VIEWPOINTS.front, name: 'front' },
-      { ...VIEWPOINTS['front-left'], name: 'front left' },
-    ],
-    dwell: 9,
-    travel: 2.4,
-    loop: true,
-    repeat: 'forever',
-  };
+  const still = ORBIT_PRESETS.still;
+  return { ...still, points: still.points.map((point) => ({ ...point })) };
 }
 
 function number(value: unknown, fallback: number, low: number, high: number, name: string, problems: string[]): number {
@@ -99,14 +127,35 @@ function number(value: unknown, fallback: number, low: number, high: number, nam
   return value;
 }
 
+/** An orbit as a new value, so that what is handed out is never the preset itself. */
+function copyOrbit(orbit: Orbit): Orbit {
+  return {
+    ...orbit,
+    points: orbit.points.map((point) => ({
+      ...point,
+      ...(point.target === undefined ? {} : { target: { ...point.target, ...(point.target.at === undefined ? {} : { at: { ...point.target.at } }) } }),
+    })),
+  };
+}
+
 /**
- * Reads an orbit from JSON, as an agent writes it. A point may be a
- * viewpoint's name ("overhead") in place of the angles. What is wrong is
- * replaced by its default and said; a point that cannot be read at all is
- * left out; an orbit with no point left is the default one.
+ * Reads an orbit from JSON, as an agent writes it: a preset by its name
+ * ("overview"), an object naming a preset ("{ "preset": "close" }"), or the
+ * orbit itself. A point may be a viewpoint's name ("overhead") in place of
+ * the angles. What is wrong is replaced by its default and said; a point that
+ * cannot be read at all is left out; an orbit with no point left is the
+ * default one.
  */
 export function parseOrbit(value: unknown, problems: string[] = []): Orbit {
   if (value === undefined || value === null) {
+    return defaultOrbit();
+  }
+  if (typeof value === 'string') {
+    const preset = ORBIT_PRESETS[value as keyof typeof ORBIT_PRESETS];
+    if (preset) {
+      return copyOrbit(preset);
+    }
+    problems.push(`"${value}" is not an orbit preset; the presets are ${Object.keys(ORBIT_PRESETS).join(', ')}`);
     return defaultOrbit();
   }
   if (typeof value !== 'object' || Array.isArray(value)) {
@@ -114,7 +163,21 @@ export function parseOrbit(value: unknown, problems: string[] = []): Orbit {
     return defaultOrbit();
   }
   const record = value as Record<string, unknown>;
-  const unknown = Object.keys(record).filter((field) => !['points', 'dwell', 'travel', 'loop', 'repeat'].includes(field));
+  if (record.preset !== undefined) {
+    if (typeof record.preset !== 'string') {
+      problems.push('"preset" is the name of a preset');
+      return defaultOrbit();
+    }
+    const preset = ORBIT_PRESETS[record.preset as keyof typeof ORBIT_PRESETS];
+    if (!preset) {
+      problems.push(`"${record.preset}" is not an orbit preset; the presets are ${Object.keys(ORBIT_PRESETS).join(', ')}`);
+      return defaultOrbit();
+    }
+    const rest = { ...record };
+    delete rest.preset;
+    return Object.keys(rest).length === 0 ? copyOrbit(preset) : parseOrbit({ ...copyOrbit(preset), ...rest }, problems);
+  }
+  const unknown = Object.keys(record).filter((field) => !['points', 'dwell', 'travel', 'loop', 'repeat', 'preset'].includes(field));
   if (unknown.length > 0) {
     problems.push(`an orbit has points, dwell, travel, loop and repeat; not ${unknown.map((field) => `"${field}"`).join(', ')}`);
   }

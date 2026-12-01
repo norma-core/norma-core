@@ -102,14 +102,21 @@ export interface Methods {
 
 const NOTHING: Schema = { type: 'object', properties: {}, additionalProperties: false };
 const item = (description: string): Record<string, unknown> => ({ type: 'object', description });
-/** The site a call about one is for: an argument of the tools whose method is about a site's bench. */
+/** The site a call about one is for: an argument of the tools whose method is about one site. */
 const SITE: Record<string, unknown> = { type: 'string', description: 'the id of the site, as `console_describe` tells of it; the first site where none is named' };
-/** The methods about one site's bench, whose tools take a site beside their parameters. */
-export const SITED: readonly string[] = ['bench.describe', 'bench.apply', 'bench.undo', 'bench.redo', 'bench.orbit'];
+/** The methods about one site, whose tools take that site beside their parameters. */
+export const SITED: readonly string[] = ['bench.describe', 'bench.apply', 'bench.undo', 'bench.redo', 'bench.orbit', 'sites.remove', 'servos.list', 'servos.move', 'servos.release'];
 /** Several sites by their id, where a tool acts on some of them and on every site where none is named. */
 const SITES: Record<string, unknown> = { type: 'array', items: { type: 'string' }, description: 'the sites, by their id as `console_describe` tells of it; every site where none is named' };
 /** A schema that takes a site and nothing else. */
 const SITE_ONLY: Schema = { type: 'object', properties: { site: SITE }, additionalProperties: false };
+/** A schema where the site has to be named: a call that takes a site out cannot mean the first by leaving it out. */
+const SITE_NAMED: Schema = {
+  type: 'object',
+  properties: { site: { type: 'string', description: 'the id of the site to take out, as `console_describe` tells of it; it must be named' } },
+  required: ['site'],
+  additionalProperties: false,
+};
 
 /**
  * What each tool takes. The methods say it in words (`params`), and the
@@ -129,6 +136,16 @@ function schemaOf(method: string, methods: Methods): Schema {
       };
     case 'layout.apply':
       return { type: 'object', description: said?.params ?? '', properties: { edits: { type: 'array', items: item('an edit, as the description says'), description: 'several edits, made in order' } } };
+    case 'sites.add':
+      return {
+        type: 'object',
+        description: said?.what ?? '',
+        properties: { address: { type: 'string', description: 'a station address, as a person types it: robot.local, 10.0.0.5:8889, or ws://robot.local:8889' } },
+        required: ['address'],
+        additionalProperties: false,
+      };
+    case 'sites.remove':
+      return { ...SITE_NAMED, description: said?.what ?? '' };
     case 'bench.apply':
       return {
         type: 'object',
@@ -141,6 +158,7 @@ function schemaOf(method: string, methods: Methods): Schema {
         description: said?.params ?? '',
         properties: {
           site: SITE,
+          preset: { type: 'string', description: 'a preset orbit, as `library_list` names it: still, overview, close or overhead' },
           points: { type: 'array', items: { anyOf: [{ type: 'string', description: 'a named viewpoint' }, { type: 'object', description: 'a viewpoint by azimuth, elevation, distance, target and lens' }] }, description: 'the viewpoints the camera walks' },
           dwell: { type: 'number', description: 'seconds to rest on each' },
           travel: { type: 'number', description: 'seconds a move takes' },
@@ -181,6 +199,37 @@ function schemaOf(method: string, methods: Methods): Schema {
       };
     case 'sites.live':
       return { type: 'object', description: said?.what ?? '', properties: { sites: SITES } };
+    case 'servos.list':
+      return { ...SITE_ONLY, description: said?.what ?? '' };
+    case 'servos.move':
+      return {
+        type: 'object',
+        description: said?.params ?? '',
+        properties: {
+          site: SITE,
+          bus: { type: 'string', description: 'the adapter serial (or the bus key or port) that `servos_list` shows' },
+          motor: { type: 'integer', minimum: 1, description: 'the servo id on that bus' },
+          to: { type: 'integer', minimum: 0, maximum: 4095, description: 'an absolute position in the servo\'s ticks; one of "to" and "by"' },
+          by: { type: 'integer', minimum: -64, maximum: 64, description: 'a signed step in ticks; one of "to" and "by", and not zero' },
+          speed: { type: 'integer', minimum: 10, maximum: 150, description: 'steps a second; 80 by default' },
+          acceleration: { type: 'integer', minimum: 1, maximum: 20, description: '1 to 20; 6 by default' },
+          torque: { type: 'integer', minimum: 50, maximum: 400, description: 'the torque limit of the servo\'s 1000; 300 by default' },
+        },
+        required: ['bus', 'motor'],
+        additionalProperties: false,
+      };
+    case 'servos.release':
+      return {
+        type: 'object',
+        description: said?.what ?? '',
+        properties: {
+          site: SITE,
+          bus: { type: 'string', description: 'the adapter serial (or the bus key or port) that `servos_list` shows' },
+          motor: { type: 'integer', minimum: 1, description: 'one motor; every motor on the bus where none is named' },
+        },
+        required: ['bus'],
+        additionalProperties: false,
+      };
     default:
       return NOTHING;
   }
@@ -273,6 +322,7 @@ export function resourcesOf(): Resource[] {
   return [
     { uri: SCREEN, name: 'Screen', description: 'The console\'s window as it is now, as a picture.', mimeType: 'image/png' },
     { uri: 'cockpit://layout', name: 'Layout', description: 'The tree of station as a line drawing with the size each component was given, and whether a change can be taken back.', mimeType: 'text/plain' },
+    { uri: 'cockpit://library', name: 'Library', description: 'The kinds of component that may be placed and the parts a new kind is made of, with the bench camera\'s named viewpoints, its preset orbits and their fields.', mimeType: 'application/json' },
     { uri: 'cockpit://bench', name: 'Bench', description: 'The bench in words: every robot and what it is taken to be, where each fact came from, the cameras and their mounts.', mimeType: 'text/plain' },
     { uri: 'cockpit://console', name: 'Console', description: 'The console as the agent sees it: its sites, each a station with its queues, robots, cameras, signals and servo buses, and the layout, as JSON.', mimeType: 'application/json' },
   ];
@@ -285,11 +335,13 @@ export function resourcesOf(): Resource[] {
 export const INSTRUCTIONS = [
   'This is a NormaCore console: the screen of one or more robotics benches, each a station of its own called a site, which an agent arranges while a person watches.',
   'Take a `screenshot` (or read `cockpit://screen`) to see the screen as it is, and another after each change you make: a description says where things are, a picture says how that looks.',
-  'Read the `cockpit://layout` resource and call `console_describe` to see what is on the screen and what each site has; `library_list` says what may be placed. Where there are several sites, a component says its site, and a call about one site\'s bench names it as `site`.',
+  'Read the `cockpit://layout` resource and call `console_describe` to see what is on the screen and what each site has; read `cockpit://library` or call `library_list` to see what may be placed, and the camera\'s preset orbits. Where there are several sites, a component says its site, and a call about one site\'s bench names it as `site`.',
   'Each site has its own timeline, read against its own station\'s clock. `sites_seek` puts several at one moment on the console\'s clock, as dragging the `recordings` band does, and `sites_live` has them follow their stations again.',
+  'If the console has no site yet, ask the person for a station address and call `sites_add` with it; `sites_remove` takes a site out, naming it. The console connects by itself, and attaching a station sends it nothing.',
   'Change the screen with `layout_apply`, one edit at a time, and read the line drawing in each answer; `layout_undo` takes a change back.',
   'The console assumes nothing about a bench beyond what it reads off the servo buses: which arms there are, where they stand, what each is called and where each camera is mounted are yours to say, through `bench_apply`; every fact says where it came from.',
   'A component the built-in kinds do not have can be made with `component_define`, from parts that show signals, and placed like any other.',
+  'Agent motion is off on every site until a person turns it on in the console\'s Motion panel. Where it is allowed, `servos_list` shows each servo bus and motor, and `servos_move` moves one motor a little, slowly, inside its calibrated range; it leaves the joint holding, and `servos_release` lets go. Read the guide\'s "Moving servos" section before the first move.',
 ].join('\n\n');
 
 function error(id: Json, code: number, message: string, data?: unknown): RpcError {
@@ -455,7 +507,7 @@ async function handle(request: RpcRequest, call: Call, server: ServerInfo, metho
           result: { sites: [{ id: head!.id, label: head!.label, bench: first.result }, ...rest.map((one) => ({ id: one.id, label: one.label, bench: one.answer.ok ? one.answer.result : null }))] },
         };
       };
-      const read = uri === 'cockpit://layout' ? () => answered('layout.get') : uri === 'cockpit://bench' ? benches : () => answered('console.describe');
+      const read = uri === 'cockpit://layout' ? () => answered('layout.get') : uri === 'cockpit://library' ? () => answered('library.list') : uri === 'cockpit://bench' ? benches : () => answered('console.describe');
       const answer = await read();
       if (!answer.ok) {
         return fail(ERROR.internal, answer.error.message);

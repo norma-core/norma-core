@@ -1,6 +1,6 @@
 import type { ThermalPalette } from '@normacore/station-client';
 import { TRACE_SAMPLES } from '../console/trace.ts';
-import { charactersIn, clipText, formatClock, formatDuration, formatStamp, shortPath } from '../lib/format.ts';
+import { charactersIn, clipText, fitText, fitValue, formatClock, formatDuration, formatStamp, shortPath } from '../lib/format.ts';
 import { windowTicks, type TimeWindow } from '../timeline/model.ts';
 import { defaultTree } from '../layout/default.ts';
 import { kindOf } from '../layout/kinds.ts';
@@ -701,11 +701,13 @@ export function buildScene(input: SceneInput): Scene {
     },
   );
   panels.push(status);
+  const word = fitText(said.word.toUpperCase(), Math.max(0, status.w - 48), wordSize, 24, 0.62);
   texts.push({
-    ...say(`${statusKey}.word`, said.word.toUpperCase(), status.x + 24, status.y + 12, wordSize, tone, 'display', text.word, 'left', text.wordTracking),
+    ...say(`${statusKey}.word`, word.text, status.x + 24, status.y + 12, word.size, tone, 'display', text.word, 'left', text.wordTracking),
     glow: { blur: wordGlow.blur, alpha: wordGlow.alpha },
   });
-  texts.push(say(`${statusKey}.label`, said.label, status.x + 26, status.y + 20 + wordSize, 21, colors.inkMuted, 'display', 500, 'left'));
+  const statusLabel = fitText(said.label, Math.max(0, status.w - 52), 21, 12, 0.56);
+  texts.push(say(`${statusKey}.label`, statusLabel.text, status.x + 26, status.y + 20 + word.size, statusLabel.size, colors.inkMuted, 'display', 500, 'left'));
   // A unit goes in the label: in the value it made a long round trip run over the next readout.
   const readouts: Array<{ key: string; label: string; value: string }> = [
     { key: 'fps', label: 'FRAMES / S', value: said.fps === null ? '—' : said.fps.toFixed(1) },
@@ -715,11 +717,13 @@ export function buildScene(input: SceneInput): Scene {
   const readoutWidth = (status.w - 48 - 96) / readouts.length;
   readouts.forEach((readout, column) => {
     const x = status.x + 24 + column * readoutWidth;
-    const size = readoutSize(readout.value.length);
+    const room = Math.max(0, readoutWidth - 8);
+    const value = fitValue(readout.value, room, readoutSize(readout.value.length));
+    const label = fitText(readout.label, room, 12, 9, 0.56);
     // Smaller type sits a little lower, so that the readouts share a line.
-    const y = status.y + status.h - 54 + (30 - size) * 0.8;
-    texts.push(say(`${statusKey}.readout.${readout.key}.value`, readout.value, x, y, size, colors.ink, 'mono', text.readout, 'left'));
-    texts.push(say(`${statusKey}.readout.${readout.key}.label`, readout.label, x, status.y + status.h - 54 + 36, 12, colors.inkMuted, 'display', text.label, 'left', text.labelTracking));
+    const y = status.y + status.h - 54 + (30 - value.size) * 0.8;
+    texts.push(say(`${statusKey}.readout.${readout.key}.value`, value.text, x, y, value.size, colors.ink, 'mono', text.readout, 'left'));
+    texts.push(say(`${statusKey}.readout.${readout.key}.label`, label.text, x, status.y + status.h - 54 + 36, label.size, colors.inkMuted, 'display', text.label, 'left', text.labelTracking));
   });
   const ring = { x: status.x + status.w - 56, y: status.y + 60, radius: 44, color: tone, progress: said.fps === null ? 0 : clamp(said.fps / 60, 0, 1) };
   rings.push({ key: `${statusKey}.ring`, ...ring, thickness: 6, alpha: 1 });
@@ -760,8 +764,10 @@ export function buildScene(input: SceneInput): Scene {
     };
     // In a lane of a wide panel's second column the name is set smaller, so that less of it is cut out of its middle.
     const nameSize = rect.w < 280 ? 14 : 17;
-    texts.push(say(`${key}.label`, shortPath(lane.label, charactersIn(rect.w - 44, nameSize, 0.56)), rect.x + 22, rect.y + 12 + (17 - nameSize), nameSize, colors.inkMuted, 'display', text.label, 'left'));
-    texts.push(say(`${key}.value`, lane.valueText, rect.x + 22, rect.y + 36, clamp(rect.h * 0.42, 26, 48), colors.ink, 'mono', text.value, 'left'));
+    const label = fitText(shortPath(lane.label, Math.max(1, charactersIn(rect.w - 44, nameSize, 0.56))), Math.max(0, rect.w - 44), nameSize, 10, 0.56);
+    const value = fitValue(lane.valueText, Math.min(Math.max(0, textWidth - 6), Math.max(0, rect.w - 34)), clamp(rect.h * 0.42, 26, 48));
+    texts.push(say(`${key}.label`, label.text, rect.x + 22, rect.y + 12 + (17 - nameSize), label.size, colors.inkMuted, 'display', text.label, 'left'));
+    texts.push(say(`${key}.value`, value.text, rect.x + 22, rect.y + 36, value.size, colors.ink, 'mono', text.value, 'left'));
     // In a narrow lane the range would run into the name; it is left out there.
     if (rect.w >= 620) {
       texts.push(say(`${key}.range`, lane.rangeText, rect.x + rect.w - 20, rect.y + 12, 15, colors.inkMuted, 'mono', 500, 'right'));

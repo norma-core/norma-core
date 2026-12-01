@@ -41,14 +41,16 @@ node scripts/agent.mjs console.describe | layout.get | layout.apply '<edit as JS
 node scripts/agent.mjs --site <id> bench.describe          # a call about one site's bench names its site; left out, the first site's
 node scripts/agent.mjs sites.seek '{"atMs":1760000000000}'  # every site at one moment on the console's clock, by its own station's; "sites": [id, …]
 node scripts/agent.mjs sites.live                           # every site following its station again
+node scripts/agent.mjs sites.add '{"address":"robot.local:8889"}'  # a station attached, even from the first screen; no command is sent
+node scripts/agent.mjs --site <id> sites.remove             # a site taken out; it must be named
 node scripts/agent.mjs bench.describe | bench.apply '{"op":"set","key":"bus:…","change":{…}}' | bench.undo
 node scripts/agent.mjs bench.apply '{"op":"setCamera","key":"camera:…","change":{"mountedOn":"bus:…","mount":{"link":"gripperframe"}}}'
 node scripts/agent.mjs component.define '{"name":"servo-panel","what":"One arm\'s servos","of":"robot","parts":{"bars":{"bus":"$key","field":"temperature"}}}'
                                                                  # then layout.apply '{"op":"place","component":{"kind":"servo-panel","key":"bus:…"},"side":"right"}'
 node scripts/agent.mjs --userData <dir>   # where the console keeps another profile (the tests do)
-node scripts/agent.mjs mcp-config          # the console as an MCP server, as a client's configuration has it
+node scripts/agent.mjs mcp-config          # the console as an MCP server, as a client's configuration has it, and the guide URL for an agent's chat
 node scripts/agent.mjs screenshot out.png   # a picture of the console's window, through the MCP server's screenshot tool
-                                          # (it carries the token: printed for whoever runs this to paste, by nothing else)
+                                          # (the entry and the guide URL carry the token; the console's Agent card shows the guide URL too)
 ```
 
 Two local-storage settings in the renderer force a fallback, to see it:
@@ -58,8 +60,9 @@ which is what a machine without WebGPU gets.
 
 ## What this is
 
-A desktop console for remote stations. It is a client and nothing more: it
-observes, it does not command. It is built from parts that must stay apart.
+A desktop console for remote stations. It observes, and commands only a
+small, guarded servo move that a person allows per site. It is built from
+parts that must stay apart.
 
 - **`station-client`** owns the protocol. This package imports it from source
   as `@normacore/station-client`, and its test doubles as
@@ -81,8 +84,8 @@ observes, it does not command. It is built from parts that must stay apart.
   by their voltage), keeps room for what a person or an agent says instead,
   and remembers where every fact came from. It is plain data and pure
   functions: no Svelte, no window, no PixiJS.
-- **The DOM** (`src/components`) carries text, controls and the signal list.
-  It is the only part Svelte renders.
+- **The DOM** (`src/components`) carries text, controls, the signal list and
+  the coding-agent card. It is the only part Svelte renders.
 - **The console's rules** (`src/console/model.svelte.ts`) turn its sites —
   each a `StationSession` with a `Timeline` of its own (`src/console/
   site.svelte.ts`) — into the input of one scene, one tree over all of them.
@@ -102,11 +105,13 @@ observes, it does not command. It is built from parts that must stay apart.
 
 ```
 electron/            main process; sandboxed window; no station is started here; the agent link (agent.ts), on unless COCKPIT_AGENT=0;
-                    mcp.ts is the MCP server the link carries: JSON-RPC, the methods as tools, the screen, the layout, the bench of each site and the console as resources
+                    mcp.ts is the MCP server the link carries: JSON-RPC, the methods as tools, the screen, the layout, the bench of each site and the console as resources;
+                    agent-guide.ts is the Markdown page at GET /agent/<token>: the API, the MCP entry and what to read first
   stations.ts       the stations asked for on the command line and in COCKPIT_STATION: several --station, or a comma-separated list
-shared/bridge.ts     what the preload exposes: platform and engine versions; the agent link's half where it is on
+shared/bridge.ts     what the preload exposes: platform and engine versions; the agent link's half where it is on; and where the link is
+                    (`onAgentLink`: starting, on, off or failed, with the guide URL and MCP entry)
 shared/agent-methods.ts the methods an agent may call and what each takes, said once for the renderer (agent.describe) and the MCP server
-                    (console.describe, and sites.seek / sites.live over several sites at once)
+                    (console.describe; sites.add / sites.remove for attaching a station; sites.seek / sites.live over several sites at once)
 scripts/agent.mjs    calls the agent link from a terminal
 src/console/         ConsoleModel: its sites and the one tree; each site's status, lanes, robots, history reads and the frames
                     its thermal pictures are held at while paused (site.svelte.ts); the ids sites are known by (sites.ts)
@@ -123,7 +128,8 @@ src/layout/parts.ts  the parts a kind made on the way is made of: read as a tree
 src/layout/custom.ts a kind made on the way, read from JSON and put in the library; what it is titled
 src/agent/           the agent link's half in the renderer: methods.ts answers calls from a World; link.ts binds it to the console;
                     bench.ts says the bench as an agent is told of it, every fact with its origin
-src/session/         StationSession: connection, catalogue of signals, live buffers, robots seen, the bench
+src/session/         StationSession: connection, catalogue of signals, live buffers, robots seen, the bench;
+                    probe.ts guesses the addresses worth opening and races them, saying what it tried and what answered
 src/session/readings.ts  how a queue's payload is read as signals: a servo bus by its motors and their registers, any other leaf by leaf
 src/bench/servo.ts       one servo's register table as the station reports it: position, speed, current, voltage, temperature
 src/bench/facts.ts       what one frame says about a station: its buses and motors, mirroring, cameras, what became of each queue
@@ -356,6 +362,26 @@ design/out/          captured boards; generated and not kept
   gives one site today's tree and several a column each. What is said about
   a bench is kept by a hash of its adapters and cameras, so two identical
   benches are told the same things: left as it is, and written here.
+  A site is attached by the bar's form, by `--station`, or by an agent through
+  `sites.add`; the console with no site shows the first screen, and its agent
+  link is still answered from `App.svelte`, so an agent can attach the first
+  one. `sites.remove` takes one out and must name it: silence never means the
+  first.
+- **A station address is tried, not merely parsed.** `stationCandidates`
+  (`src/session/probe.ts`) makes the addresses worth opening: an address with
+  no port gets the station default (`8889`) plain and secure, then the usual
+  proxy ports (`443`, `80`, `8443`); an address with a port gets that port
+  plain and secure only. `probeStation` opens them all at once, asks each for
+  the NormFS setup handshake, and resolves with the first that answers; a
+  station of another protocol version is kept as a fallback so the real client
+  can say why it will not speak. Each attempt and its outcome is logged as
+  `[station] trying …`, `[station] answered …`, `[station] using …` in the
+  renderer's console. `StationSession.connect` probes first and then connects
+  the `StationClient` to the winner; where nothing answers it falls back to the
+  first candidate, so the client's own reconnecting continues. A typed port
+  that the URL would drop as a scheme default (`:80`, `:443`) is kept by
+  `parseStationAddress`, and the form no longer prints the default-port or TLS
+  hint.
 - **The recordings band puts several recordings on one clock, and the clock
   is measured, never assumed.** `mergeRecordings` (`src/timeline/merge.ts`)
   is pure: each site's timeline input and its `clockOffsetMs` (its station's
@@ -424,11 +450,18 @@ design/out/          captured boards; generated and not kept
   the first frame. The ghost is never a description, a measurement or an
   identity: the station's URDF and meshes decide all three, and a ghost is
   put away when they are drawn.
-  - **Every description is read before any meshes.** `prefetchDescription`
-    is asked for each new robot first (`Console.svelte`), and each robot's
-    meshes start when its own description is in, not when the slowest is:
-    waiting for all of them kept every robot off the bench when one file was
-    slow. All the ghosts then appear together, from a few kilobytes a robot.
+  - **Every description is read before any meshes, and together.**
+    `Console.svelte` asks for all of a site's new descriptions at once and
+    starts the robots when they are in, or after 1.5 s where one is slow, so
+    the ghosts appear together. `RobotEntry.pending` holds the draw loop while
+    they are waited for; without it the loop read `asked: false` as "not
+    asked yet" on every scene and described every robot again, rebuilding the
+    benches under the arms.
+  - **A description that failed is tried again; a mesh that failed is not.**
+    `SiteModel.loadRobot` sets `described` when the description arrived. A
+    failure before that is retried after five seconds; a failure after it is
+    shown with the parts that did arrive, so the robot is not taken apart and
+    put back together every few seconds.
   - **A ghost is not stood or framed again as its meshes arrive.**
     `BenchView.settled` returns while a robot is ghosted and not whole: it
     used to re-stand and re-frame on every mesh, and with the ghost's floor
@@ -471,28 +504,56 @@ design/out/          captured boards; generated and not kept
   as `scripts/look-station.mjs` does, and crop and reduce afterwards.
 - **The agent link is HTTP on this machine, behind a token, and on unless the
   app is started with `COCKPIT_AGENT=0`.** `electron/agent.ts` answers
-  `POST /rpc` with `{ method, params }`, streams events on `GET /events`, and
-  speaks MCP on `POST /mcp`; without the token it says there is nothing there
-  (404), and a request that names a page (`Origin`) is refused: the link is
-  for programs, and a page that reached it would be a rebinding attack. The
-  token is random, made once and kept in `agent.token` in the user data (mode
-  0600), never printed by the console (`scripts/agent.mjs mcp-config` writes
-  it into a client's entry, for whoever runs that to paste); the port is
-  47632 where it is free, any free one otherwise. Both stay the same from one
-  run to the next because a client's configuration quotes them and cannot
-  read a file. A port taken as the link starts is waited for (`PORT_WAIT_MS`,
-  five seconds) before any other is taken: most often the last console, or a
-  test's, is still closing, and a console that at once stood elsewhere was
-  out of reach of its clients for that whole run. `agent.json` (mode 0600) is written afresh at every start and
-  removed at close: the address, the token, and the MCP entry. The link
-  decides nothing: it carries a call to the renderer over two IPC channels
-  and the answer back. The preload exposes `cockpit.agent` only where the
-  main process put `--cockpit-agent` in the page's arguments, and keeps calls
-  that arrive before the console listens. Calls are answered by
-  `src/agent/methods.ts`, which is pure: it reads a station, a window and a
-  layout with its history through `World`, and every call is answered, also
-  when answering throws (`src/agent/link.ts`). `scripts/agent.mjs` calls it
-  from a terminal; `e2e/electron.spec.ts` drives a rearrangement through it
+  `POST /rpc` with `{ method, params }`, streams events on `GET /events`,
+  speaks MCP on `POST /mcp`, and serves the guide at `GET /agent/<token>`
+  (or `/agent` with the Bearer header): Markdown written by `agent-guide.ts`
+  from `METHODS`, `INSTRUCTIONS` and `resourcesOf()`, so it says what the
+  console answers. Without the token it says there is nothing there (404), and
+  a request that names a page (`Origin`) is refused: the link is for programs,
+  and a page that reached it would be a rebinding attack. The token is random,
+  made once and kept in `agent.token` in the user data (mode 0600), never
+  written to the console's log; the console's own Agent card shows the guide
+  URL, which carries it, to the person at the screen to paste into a coding
+  agent (`scripts/agent.mjs mcp-config` writes it too). The port is 47632
+  where it is free, any free one otherwise. Both stay the same from one run to
+  the next because a client's configuration quotes them and cannot read a
+  file. A port taken as the link starts is waited for (`PORT_WAIT_MS`, five
+  seconds) before any other is taken: most often the last console, or a test's,
+  is still closing, and a console that at once stood elsewhere was out of
+  reach of its clients for that whole run. `agent.json` (mode 0600) is written
+  afresh at every start and removed at close: the address, the token, the
+  guide URL, and the MCP entry. The link decides nothing: it carries a call to
+  the renderer over two IPC channels and the answer back. The preload exposes
+  `cockpit.agent` only where the main process put `--cockpit-agent` in the
+  page's arguments, and keeps calls that arrive before the console listens;
+  it exposes `onAgentLink` always, replaying the last state, which the main
+  process sends as the link starts, comes up or fails. Calls are answered from
+  `App.svelte` (`attachAgentLink(agentWorld(model))`), not from the console
+  component, so a call that arrives while only the first screen is shown is
+  answered; `ConsoleModel.viewport` is the canvas size an agent's layout calls
+  see. They are answered by `src/agent/methods.ts`, which is pure: it reads a
+  station, a window and a layout with its history through `World`, and every
+  call is answered, also when answering throws (`src/agent/link.ts`).
+  `sites.add` and `sites.remove` are how an agent attaches a station or takes
+  a site out; neither sends a command to a station. Servo motion is the one
+  command the console sends: `src/bench/motion.ts` holds the bounds and the
+  move, `src/agent/servos.ts` parses `servos.list`, `servos.move` and
+  `servos.release` and checks the site's permission, and `src/agent/link.ts`
+  awaits those three because a move waits for a joint. The Motion drawer sets
+  `SiteModel.motionAllowed`; it is off at every start, off again whenever the
+  station leaves `connected`, and gates both move and release. A move writes
+  speed, acceleration and torque limit, then the measured pose as the goal
+  (on this firmware a goal write also arms the servo), checks the joint did
+  not jump, moves at most 64 ticks inside the calibrated range, watches
+  current, temperature, voltage, status and direction, nudges out the
+  shortfall, and leaves the joint holding; release writes the measured pose
+  and switches torque off. The station-client gained
+  `StationClient.enqueue` and exports `commands`; the console derives
+  `/commands` from the live `st3215/inference` queue. `bench/servo.ts` now
+  reads Moving at `0x42` and Status at `0x41`, as the driver's register map
+  does, not the goal-speed byte or the byte before. `scripts/agent.mjs` calls
+  the link from a terminal; `e2e/electron.spec.ts` drives a rearrangement
+  through it, attaches the first station from the empty screen through it,
   and samples the screen every frame to see it travel. A layout is not kept
   from one run to the next yet.
 - **The MCP server is written by hand, and the main process has no
@@ -505,11 +566,13 @@ design/out/          captured boards; generated and not kept
   `.ts` extensions. A tool is a method with its dot as an underscore; its
   arguments are the method's parameters, but for `layout_set`, which wraps
   the tree (`{ "tree": … }`), as MCP arguments have to be an object. A tool
-  about one site's bench (`SITED`: `bench.*`) takes `site` beside its
-  parameters, and `callOf` lifts it out to travel beside the call; a tool
-  over several sites (`sites_seek`, `sites_live`) takes their ids in its
-  parameters, as a list. A method's refusal is the tool's error (`isError`),
-  in words. `cockpit://bench` tells every site's bench, one call each. The server is
+  about one site (`SITED`: `bench.*`, `sites_remove`, `servos.list`,
+  `servos.move` and `servos.release`) takes `site` beside its parameters, and
+  `callOf` lifts it out to travel beside the call; a tool over several sites
+  (`sites_seek`, `sites_live`) takes their ids in its parameters, as a list;
+  `sites_add` takes the station's address as its one argument. A method's
+  refusal is the tool's error (`isError`), in words. `servos_list` is
+  read-only by the name heuristic; the move and the release are not. `cockpit://library` is `library.list`, with the kinds and the orbit presets; `cockpit://bench` tells every site's bench, one call each. The server is
   stateless: it sets no session, answers a POST with `application/json` (a
   batch with an array), answers 202 to what holds only notifications, and
   405 to `GET` and `DELETE`, which the official client expects of a server
@@ -582,7 +645,9 @@ design/out/          captured boards; generated and not kept
   path is seen end to end.
 - **The HUD's canvas is kept to the window's size, at the window's scale.**
   `Console.svelte` measures the console through a `ResizeObserver` and tells
-  the HUD; while the HUD is starting there is nothing to tell, and a window
+  the HUD; the same measurement is written to `ConsoleModel.viewport`, which
+  is the window an agent's layout calls see. While the HUD is starting there
+  is nothing to tell, and a window
   resized in that moment (a window manager restoring its size, a capture tool
   sizing it) left the HUD at the size it had had for good: the scene was laid
   out for the window and drawn into a smaller canvas, stretched to fit (seen
@@ -617,7 +682,13 @@ design/out/          captured boards; generated and not kept
   its weight. What cannot be done is said in words and the rest is made.
 - **The floor is one mesh, laid once and sized by scaling.** Built again, it
   is a material again, and with a material a pipeline.
-- **The bench camera walks an orbit that is data.** `layout/orbit.ts` is pure:
+- **The bench camera walks an orbit that is data, and by default stands still.**
+  `defaultOrbit` is the `still` preset: one front-right point at `distance: 1.2`,
+  so the bench does not move while its robots arrive. `ORBIT_PRESETS` also names
+  `overview` and `close` (three views round the front, at the fit and close up)
+  and `overhead`; `parseOrbit` takes a preset's name or `{ "preset": … }`, and
+  `library.list`/`cockpit://library` says them with their whole orbits. An orbit
+  is what a person or an agent asks for. `layout/orbit.ts` is pure:
   `orbitMoment` says which two points the camera is between and how far along,
   `poseAt` the azimuth, elevation, distance, lens and what it looks at. Azimuth
   0 is the operator's side of the bench (+z), 90 its right, 180 the far side;
@@ -951,7 +1022,13 @@ The end-to-end tests in `e2e/` drive the built app in Electron against a mock
 station over a real WebSocket on loopback. They assert on the DOM (`.state`,
 `data-signal-id`, `data-pinned`, `aria-valuetext`), never on pixels. A new
 scenario belongs there only if it crosses the process boundary: connecting,
-reconnecting, scrubbing, a protocol mismatch.
+reconnecting, scrubbing, a protocol mismatch. One starts on the first screen
+with no station, checks the Agent card's URL is the one in `agent.json`, reads
+the guide from it, attaches a mock station through `sites_add` with the
+official MCP client, then takes it out with `sites_remove` and sees the first
+screen return. Another types a bare host and reads the trace to see both the
+plain and secure address tried and which one was used; `src/session/probe.test.ts`
+has the same with in-memory stations and silent sockets.
 
 The two-station test starts two sample stations with `MOCK_STATION_ID`, so
 that their queue ids, hosts and bus serials differ as two real stations' do.

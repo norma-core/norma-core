@@ -8,13 +8,13 @@
 /** A whole register table, from address 0 to the last register read. */
 export const SERVO_TABLE_BYTES = 0x47;
 const TORQUE_ENABLE = 0x28;
-const MOVING = 0x2e;
+const MOVING = 0x42;
 const GOAL_POSITION = 0x2a;
 const PRESENT_POSITION = 0x38;
 const PRESENT_VELOCITY = 0x3a;
 const PRESENT_VOLTAGE = 0x3e;
 const PRESENT_TEMPERATURE = 0x3f;
-const STATUS = 0x40;
+const STATUS = 0x41;
 const PRESENT_CURRENT = 0x45;
 
 /** One turn of a servo, in its own ticks. */

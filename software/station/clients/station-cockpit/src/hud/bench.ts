@@ -32,10 +32,11 @@ import { sameRobotStyle, type RobotStyle } from './theme.ts';
  * servos report. One view lights them all, so five robots cost one scene and
  * one shadow map, and stand in one another's shadows as they do on a table.
  *
- * The camera walks an orbit (`layout/orbit.ts`): it stands where the orbit has
- * it at each moment, far enough back for what it looks at to fit the view from
- * there, until another orbit arrives. It never jumps: whatever moves it, from
- * a new orbit to a robot arriving, it goes there.
+ * The camera stands at a viewpoint (`layout/orbit.ts`); the default is one
+ * still point, and when a person or an agent gives an orbit it walks it. It
+ * stands far enough back for what it looks at to fit the view from there, and
+ * never jumps: whatever moves it, from a new orbit to a robot arriving, it
+ * goes there.
  *
  * A robot is shown whole. Its parts are held back as they arrive, and it rises
  * into its place once they are all in.
@@ -192,6 +193,8 @@ const LINE_ALPHA = 0.8;
  * second, and a long way no faster for it.
  */
 const REFRAME_MS = { base: 450, perMetre: 350, most: 1400 };
+/** How long the bench waits for the parts of an arrival to stop changing the sight before the camera goes to it. */
+const FRAME_HOLD_MS = 800;
 /** Quick at the start and settling at the end: a reframe begun again while one is under way keeps moving. */
 const settle = (along: number): number => 1 - (1 - along) * (1 - along);
 
@@ -225,6 +228,9 @@ export class BenchView {
   private started = 0;
   /** The camera's move from where it was to wherever it has to be; null once it has arrived. */
   private reframe: Reframe | null = null;
+  /** When the camera's next move to take in a changed bench is due, and how long that move takes. */
+  private frameAt = 0;
+  private frameOver = REFRAME_MS.base;
   /** The last stance put in the scene. */
   private placed: Placed | null = null;
   /** False until the camera is first put in the scene, and once the view's size has changed: it is put right before the view is next drawn. */
@@ -266,6 +272,7 @@ export class BenchView {
     this.orbitKey = key;
     this.orbit = orbit;
     this.started = now;
+    this.frameAt = 0;
     this.sizeFloor();
     this.go(now, orbit.travel * 1000, ease);
   }
@@ -291,6 +298,12 @@ export class BenchView {
         moved = true;
         this.raiseStand(fixed, now);
       }
+    }
+    if (this.frameAt !== 0 && now >= this.frameAt) {
+      // The bench has stopped changing: now the camera goes to take all of it in, once.
+      this.frameAt = 0;
+      this.go(now, this.frameOver, settle);
+      moved = true;
     }
     if (this.aimed && this.reframe === null && !orbitMoment(this.orbit, (now - this.started) / 1000).moving) {
       return moved;
@@ -459,12 +472,16 @@ export class BenchView {
     if (standing.model.ghosted && !standing.model.whole) {
       return;
     }
+    // A ghost was framed where it stood; the robot it becomes is within a cell of it, so the camera stays.
+    const framedAtItsGhost = standing.model.ghosted;
     this.stand(standing);
     if (standing.model.whole) {
       standing.complete = true;
     }
     this.show(standing, now);
-    this.frame();
+    if (!framedAtItsGhost) {
+      this.frame();
+    }
   }
 
   /** Nothing more of a robot will arrive, whether or not all of it did: what has is shown, as it is. */
@@ -473,9 +490,13 @@ export class BenchView {
     if (!standing) {
       return;
     }
+    // A ghost was framed where it stood; what arrived in its place does not move the camera.
+    const framedAtItsGhost = standing.model.ghosted;
     standing.complete = true;
     this.show(standing, now);
-    this.frame();
+    if (!framedAtItsGhost) {
+      this.frame();
+    }
   }
 
   removeRobot(id: string): void {
@@ -709,13 +730,16 @@ export class BenchView {
       sun.lookAt({ x: c[0], y: c[1], z: c[2] });
     }
     if (snap) {
+      this.frameAt = 0;
       this.reframe = null;
       this.aimed = false;
     } else if (!sameSight(before, this.sight)) {
       // By how far the camera has to go: the middle of the bench has moved, and it stands further back or nearer.
       const [x, y, z] = this.sight.centre;
       const travel = Math.hypot(x - before.centre[0], y - before.centre[1], z - before.centre[2]) + Math.abs(this.farthest() - farBefore);
-      this.go(performance.now(), Math.min(REFRAME_MS.most, REFRAME_MS.base + travel * REFRAME_MS.perMetre), settle);
+      this.frameOver = Math.min(REFRAME_MS.most, REFRAME_MS.base + travel * REFRAME_MS.perMetre);
+      // A robot arrives a part and a ghost at a time; the camera waits for the bench to stop changing before it goes.
+      this.frameAt = performance.now() + FRAME_HOLD_MS;
     }
   }
 

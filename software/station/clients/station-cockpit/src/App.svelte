@@ -3,6 +3,7 @@
   import { untrack } from 'svelte';
   import Console from './components/Console.svelte';
   import Connect from './components/Connect.svelte';
+  import { agentWorld, attachAgentLink } from './agent/link.ts';
   import { ConsoleModel } from './console/model.svelte.ts';
   import { themeFromParams } from './hud/themes.ts';
   import { parseTree } from './layout/tree.ts';
@@ -12,11 +13,29 @@
   const params = new URLSearchParams(location.search);
   const theme = themeFromParams(params);
   const model = new ConsoleModel();
+  // The agent's layout calls see the canvas; until a console measures one, the window's own is the best there is.
+  model.viewport.w = window.innerWidth;
+  model.viewport.h = window.innerHeight;
+  // Where the agent link is, as the page tells it: the first screen has it too, so an agent can attach the first station.
+  let agentLink = $state<AgentLinkInfo | null>(window.cockpit?.onAgentLink ? { state: 'starting' } : null);
 
   $effect(() => {
     // Starting the model touches reactive state; tracked, it would restart on every change.
     untrack(() => model.start());
     return () => model.stop();
+  });
+
+  // The link is answered from the console whether a station is shown or the first screen is; a site added by an agent is added to this model.
+  $effect(() => attachAgentLink(agentWorld(model)));
+
+  $effect(() => {
+    const subscribe = window.cockpit?.onAgentLink;
+    if (!subscribe) {
+      return;
+    }
+    return subscribe((info) => {
+      agentLink = info;
+    });
   });
 
   // `?layout=` opens with a tree of station, as an agent would set it: what is wrong with it is said here and the rest is kept.
@@ -59,7 +78,7 @@
 </script>
 
 {#if model.sites.length === 0}
-  <Connect initialAddress={asked[0] ?? ''} onConnect={(address) => model.addSite(address)} />
+  <Connect initialAddress={asked[0] ?? ''} onConnect={(address) => model.addSite(address)} {agentLink} />
 {:else}
-  <Console {model} {theme} />
+  <Console {model} {theme} {agentLink} />
 {/if}

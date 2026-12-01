@@ -200,12 +200,24 @@ describe('reading an orbit from JSON', () => {
     expect(problems).toEqual(['point 2: target is a robot or a place, not both; the robot was kept']);
   });
 
+  it('selects a default orbit by its name, or in a preset field', () => {
+    const overview = parseOrbit('overview');
+    expect(overview.points.map((point) => point.name)).toEqual(['front right', 'front', 'front left']);
+    expect(overview).toMatchObject({ dwell: 9, travel: 2.4, loop: true, repeat: 'forever' });
+    expect(overview.points[0]).toMatchObject({ distance: 1.2 });
+    const close = parseOrbit({ preset: 'close' });
+    expect(close.points[0]).toMatchObject({ distance: 0.7 });
+    const problems: string[] = [];
+    expect(parseOrbit({ preset: 'nowhere' }, problems).points).toEqual(defaultOrbit().points);
+    expect(problems).toEqual(['"nowhere" is not an orbit preset; the presets are still, overview, close, overhead']);
+  });
+
   it('is the default orbit where nothing can be read', () => {
     expect(parseOrbit(undefined, []).points).toEqual(defaultOrbit().points);
-    expect(parseOrbit('nonsense', []).points).toHaveLength(3);
+    expect(parseOrbit('nonsense', []).points).toHaveLength(1);
     expect(parseOrbit({ points: [] }).points).toEqual(defaultOrbit().points);
     expect(parseOrbit({ points: ['nowhere', 7, {}] }, []).points).toEqual(defaultOrbit().points);
-    expect(parseOrbit({ points: [{ azimuth: 10 }] }, []).points).toHaveLength(3);
+    expect(parseOrbit({ points: [{ azimuth: 10 }] }, []).points).toHaveLength(1);
   });
 
   it('reads back what it wrote', () => {
@@ -215,12 +227,13 @@ describe('reading an orbit from JSON', () => {
 });
 
 describe('the default orbit', () => {
-  it('shows the bench from three sides slowly, so that nothing stays hidden', () => {
+  it('holds one still view of the whole bench until an orbit is asked for', () => {
     const shown = defaultOrbit();
-    expect(shown.points.map((point) => point.name)).toEqual(['front right', 'front', 'front left']);
-    expect(shown).toMatchObject({ dwell: 9, travel: 2.4, loop: true, repeat: 'forever' });
-    // A round takes the better part of a minute: long enough to read, short enough to see all sides soon.
-    expect(shown.points.length * (shown.dwell + shown.travel)).toBeLessThan(45);
-    expect(shown.points.every((point) => point.elevation > 15 && point.elevation < 40)).toBe(true);
+    expect(shown.points.map((point) => point.name)).toEqual(['front right']);
+    expect(shown).toMatchObject({ dwell: 0, travel: 0, loop: false, repeat: 'once' });
+    expect(shown.points[0]).toMatchObject({ distance: 1.2 });
+    // Nothing moves: a camera that walks while robots arrive makes the robots look as if they are jumping.
+    expect(orbitMoment(shown, 0)).toMatchObject({ index: 0, moving: false });
+    expect(orbitMoment(shown, 500)).toMatchObject({ index: 0, moving: false });
   });
 });

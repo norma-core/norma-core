@@ -3,6 +3,7 @@ import { TimeAxis, windowAt, windowTicks } from '../timeline/model.ts';
 import { formatClock } from '../lib/format.ts';
 import { column, component, row } from '../layout/tree.ts';
 import { defaultTree } from '../layout/default.ts';
+import { drawComponent } from './components.ts';
 import {
   buildScene,
   laneCapacityIn,
@@ -291,6 +292,32 @@ describe('buildScene', () => {
     expect(sliver.texts.some((text) => text.key.endsWith('.empty'))).toBe(false);
     // Nothing of a trace is a line any more: the geometry is not built at all.
     expect(scene.lines.some((line) => line.key.startsWith('lane.arc.'))).toBe(false);
+  });
+
+  it('keeps a lane value inside its card, shrinking it where the card is narrow', () => {
+    // A lane in the side column is narrower than the value it would set at its height alone.
+    const narrow = sceneOf({
+      ...base,
+      lanes: [lane('a', { label: 'data.memory.usedBytes', valueText: '1.59G' })],
+      layout: column([row([component('bench', undefined, { weight: 1 }), component('signals', undefined, { weight: 0.2 })]), component('timeline')]),
+    });
+    const rect = narrow.regions.sites[0]!.lanes[0]!;
+    const value = narrow.texts.find((text) => text.key === 'lane.arc.a.value')!;
+    expect(value.text).toBe('1.59G');
+    expect(value.text).not.toContain('…');
+    expect(value.size).toBeLessThan(48);
+    expect(value.x + value.text.length * value.size * 0.62).toBeLessThanOrEqual(rect.x + rect.w - 12);
+    // A value too wide for the least readable size is set smaller, never cut: a number with an ellipsis is not a number.
+    const long = sceneOf({
+      ...base,
+      lanes: [lane('a', { valueText: '1234567890' }), lane('b'), lane('c'), lane('d')],
+      layout: column([row([component('bench', undefined, { weight: 50 }), component('signals', undefined, { min: 448 })]), component('timeline', undefined, { weight: 4 })]),
+    });
+    const longRect = long.regions.sites[0]!.lanes[0]!;
+    const longValue = long.texts.find((text) => text.key === 'lane.arc.a.value')!;
+    expect(longValue.text).toBe('1234567890');
+    expect(longValue.text).not.toContain('…');
+    expect(longValue.x + longValue.text.length * longValue.size * 0.62).toBeLessThanOrEqual(longRect.x + longRect.w - 12);
   });
 
   it("makes the direction's halo one soft light around the trace", () => {
@@ -719,6 +746,24 @@ describe('a component made on the way', () => {
     const items = [...scene.rects, ...scene.texts];
     expect(new Set(items.map((item) => item.key)).size).toBe(items.length);
     expect(items.every((item) => Number.isFinite(item.x) && Number.isFinite(item.y))).toBe(true);
+  });
+
+  it('keeps a long title and a readout value inside a narrow panel', () => {
+    const narrow: ComponentInput = {
+      kind: 'servo-panel',
+      key: 'bus:A|0',
+      title: 'Servos of the left arm, and everything else about them',
+      parts: component('readout', undefined, {}, { signal: 'q#buses[A|0].motors[2].temperature' }),
+      signals: [[servo(2, 'temperature', 47)]],
+    };
+    const into: Parameters<typeof drawComponent>[3] = { rects: [], texts: [] };
+    drawComponent(narrow, { x: 0, y: 0, w: 160, h: 130 }, DEFAULT_THEME, into, 'arc');
+    const title = into.texts.find((item) => item.key.endsWith('.title'))!;
+    const value = into.texts.find((item) => item.key.endsWith('.0.value'))!;
+    expect(title.text.endsWith('…')).toBe(true);
+    expect(title.x + title.text.length * title.size * 0.56).toBeLessThanOrEqual(148);
+    expect(value.text).toBe('47 °C');
+    expect(value.x + value.text.length * value.size * 0.62).toBeLessThanOrEqual(148);
   });
 
   it('draws only the rows that keep a readable height, says so where nothing is there to show, and nothing where there is no room', () => {

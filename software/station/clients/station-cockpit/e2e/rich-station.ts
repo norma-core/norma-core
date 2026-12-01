@@ -90,7 +90,7 @@ const BUS_INFO = { portName: '/dev/ttyUSB0', vid: 1027, pid: 24577, serialNumber
 type Phase = { kind: 'idle' } | { kind: 'take'; since: number } | { kind: 'down' };
 
 /** The addresses a servo's registers are read from (`bench/servo.ts` in the console reads the same). */
-const REGISTER = { torque: 0x28, goal: 0x2a, moving: 0x2e, position: 0x38, velocity: 0x3a, voltage: 0x3e, temperature: 0x3f, status: 0x40, current: 0x45 } as const;
+const REGISTER = { torque: 0x28, goal: 0x2a, moving: 0x42, position: 0x38, velocity: 0x3a, voltage: 0x3e, temperature: 0x3f, status: 0x41, current: 0x45 } as const;
 /** A whole register table, from address 0. */
 const TABLE_BYTES = 0x47;
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clipText, formatBytes, formatClock, formatDay, formatDuration, formatStamp, formatValue, shortPath } from './format.ts';
+import { clipText, fitText, fitValue, formatBytes, formatClock, formatDay, formatDuration, formatStamp, formatValue, shortPath } from './format.ts';
 import {
   MIN_WINDOW_MS,
   TimeAxis,
@@ -149,11 +149,40 @@ describe('time windows', () => {
   });
 });
 
+describe('fitValue', () => {
+  it('keeps a value whole, at whatever size fits its width, rather than cutting it', () => {
+    expect(fitValue('1.23', 200, 48)).toEqual({ text: '1.23', size: 48 });
+    const narrow = fitValue('41.6G', 33, 48);
+    expect(narrow.text).toBe('41.6G');
+    expect(narrow.size).toBeLessThan(18);
+    expect(narrow.text).not.toContain('…');
+    expect(narrow.text.length * narrow.size * 0.62).toBeLessThanOrEqual(33);
+    // Nothing is said where there is no room at all.
+    expect(fitValue('1.23', 0, 48)).toEqual({ text: '', size: 1 });
+  });
+});
+
 describe('clipText', () => {
   it('cuts text past so many characters, with an ellipsis in place of the rest, and leaves shorter text as it is', () => {
     expect(clipText('Thermal 1', 9)).toBe('Thermal 1');
     expect(clipText('Thermal 1: the picture is of raw values', 12)).toBe('Thermal 1:…');
     // At least one character stays, whatever the room.
     expect(clipText('anything', 1)).toBe('a…');
+  });
+});
+
+describe('fitText', () => {
+  it('sets short text at its size, shrinks what is too wide, and cuts what will not fit even then', () => {
+    expect(fitText('1.23', 200, 48, 18)).toEqual({ text: '1.23', size: 48 });
+    const shrunk = fitText('1.59G', 86, 48, 18);
+    expect(shrunk.text).toBe('1.59G');
+    expect(shrunk.size).toBeLessThan(48);
+    expect(shrunk.text.length * shrunk.size * 0.62).toBeLessThanOrEqual(86);
+    const cut = fitText('1234567890', 40, 20, 12);
+    expect(cut.size).toBe(12);
+    expect(cut.text.endsWith('…')).toBe(true);
+    expect(cut.text.length * cut.size * 0.62).toBeLessThanOrEqual(40);
+    // Nothing is said where there is no room for a character and an ellipsis.
+    expect(fitText('1.23', 0, 48, 12)).toEqual({ text: '', size: 12 });
   });
 });

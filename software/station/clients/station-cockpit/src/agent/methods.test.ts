@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { callAgent, servosOf, type AgentAnswer, type SiteWorld, type StationForAgent, type World } from './methods.ts';
+import { callAgent, servosOf, type AgentAnswer, type ServoWorld, type SiteWorld, type StationForAgent, type World } from './methods.ts';
 import { benchForAgent, type BenchForAgent } from './bench.ts';
 import { History } from '../layout/history.ts';
 import type { SignalInfo } from '../session/catalogue.ts';
@@ -130,6 +130,16 @@ function fakeBench() {
 
 const emptyBench = { robots: [], cameras: [], links: [], notes: [] } as const;
 
+/** A site's servos as these tests do not exercise them: no bus, motion off. */
+const fakeServos = (): ServoWorld => ({
+  allowed: () => false,
+  connected: () => true,
+  facts: () => ({ frameId: null, timeMs: null, servoDevices: [], jointQueues: [], mirroring: [], cameras: [], queues: [] }),
+  robots: () => [],
+  enqueue: async () => [],
+  note: () => undefined,
+});
+
 /** What the calls to seek and to return to live asked of the world, in their order. */
 const sought: { seek: [number, string[]] | null; live: string[] | null }[] = [];
 
@@ -138,21 +148,34 @@ const sought: { seek: [number, string[]] | null; live: string[] | null }[] = [];
  * the console keeps them: one site, or by `others` several, the rest being
  * the same station under other ids, their clocks read differently.
  */
-function world(others: string[] = []): World & { log: History<LayoutNode | null> } {
+function world(others: string[] = []): World & { log: History<LayoutNode | null>; added: string[]; removed: string[] } {
   const log = new History<LayoutNode | null>(null);
+  const added: string[] = [];
+  const removed: string[] = [];
   const bench = fakeBench();
-  const site: SiteWorld = { id: 'arc', label: 'bench-a.lan', station: () => station, bench: () => bench };
+  const site: SiteWorld = { id: 'arc', label: 'bench-a.lan', station: () => station, bench: () => bench, servos: fakeServos };
   const rest: SiteWorld[] = others.map((id, index) => ({
     id,
     label: `${id}.server`,
     station: () => ({ ...station, endpoint: `${id}-arm-01:8889`, recording: { ...station.recording, follow: false, cursorMs: 1_760_000_030_000 + index * 1000, clockOffsetMs: 12 + (index + 1) * 40 } }),
     bench: () => bench,
+    servos: fakeServos,
   }));
   const every = [site, ...rest];
   return {
     log,
+    added,
+    removed,
     sites: () => every,
     site: (id) => (id === undefined ? site : (every.find((one) => one.id === id) ?? null)),
+    addSite: (address) => {
+      added.push(address);
+      return address === 'nowhere' ? { problem: '"nowhere" is not a station address' } : { site: { id: 'new', label: 'new.server', address } };
+    },
+    removeSite: (id) => {
+      removed.push(id);
+      return id === 'nowhere' ? null : { id, label: `${id}.lan`, address: `${id}.local:8889` };
+    },
     window: () => ({ w: 1616, h: 1016 }),
     seek: (atMs, sites) => sought.push({ seek: [atMs, sites.map((one) => one.id)], live: null }),
     live: (sites) => sought.push({ seek: null, live: sites.map((one) => one.id) }),
@@ -186,6 +209,8 @@ describe('what an agent is told of the station and the library', () => {
       'layout.get',
       'layout.set',
       'layout.apply',
+      'sites.add',
+      'sites.remove',
       'sites.seek',
       'sites.live',
       'layout.undo',
@@ -196,6 +221,9 @@ describe('what an agent is told of the station and the library', () => {
       'bench.undo',
       'bench.redo',
       'bench.orbit',
+      'servos.list',
+      'servos.move',
+      'servos.release',
     ]);
     expect(said.find((entry: { method: string }) => entry.method === 'sites.seek').params).toContain('atMs');
     expect(said.find((entry: { method: string }) => entry.method === 'bench.orbit').params).toContain('azimuth');
@@ -203,7 +231,7 @@ describe('what an agent is told of the station and the library', () => {
       ok: false,
       error: {
         message:
-          'there is no method "station.fly"; the methods are agent.describe, console.describe, library.list, component.define, component.remove, layout.get, layout.set, layout.apply, sites.seek, sites.live, layout.undo, layout.redo, layout.reset, bench.describe, bench.apply, bench.undo, bench.redo, bench.orbit',
+          'there is no method "station.fly"; the methods are agent.describe, console.describe, library.list, component.define, component.remove, layout.get, layout.set, layout.apply, sites.add, sites.remove, sites.seek, sites.live, layout.undo, layout.redo, layout.reset, bench.describe, bench.apply, bench.undo, bench.redo, bench.orbit, servos.list, servos.move, servos.release',
       },
     });
   });
@@ -259,6 +287,10 @@ describe('what an agent is told of the station and the library', () => {
       { part: 'table', what: expect.any(String) },
     ]);
     expect(said.orbit.viewpoints).toContain('overhead');
+    expect(said.orbit.named.overhead).toEqual({ azimuth: 0, elevation: 78, distance: 0.7 });
+    expect(said.orbit.default).toBe('still');
+    expect(said.orbit.presets.still.points).toHaveLength(1);
+    expect(said.orbit.presets.overview.points.map((point: { name: string }) => point.name)).toEqual(['front right', 'front', 'front left']);
     expect(said.orbit.defaults).toEqual({ dwell: 8, travel: 2, loop: true, repeat: 'forever' });
   });
 });
@@ -428,6 +460,15 @@ describe('an agent changing the screen', () => {
     expect(mended.orbit.points).toHaveLength(1);
     expect(result(call('layout.undo', null, at)).orbit).toBeUndefined();
   });
+
+  it('gives the bench camera a default orbit by its preset name', () => {
+    const at = world();
+    const said = result(call('bench.orbit', { preset: 'overview' }, at));
+    expect(said.orbit.points.map((point: { name: string }) => point.name)).toEqual(['front right', 'front', 'front left']);
+    expect(said.orbit).toMatchObject({ dwell: 9, travel: 2.4, loop: true, repeat: 'forever' });
+    const close = result(call('bench.orbit', { preset: 'close' }, at));
+    expect(close.orbit.points[0]).toMatchObject({ distance: 0.7 });
+  });
 });
 
 describe('an agent saying what the bench is', () => {
@@ -547,7 +588,7 @@ describe('several sites', () => {
     const base = world();
     const arc = base.site()!;
     const otherBench = fakeBench();
-    const other: SiteWorld = { id: 'bench-b', label: 'bench-b.lan', station: () => lab, bench: () => otherBench };
+    const other: SiteWorld = { id: 'bench-b', label: 'bench-b.lan', station: () => lab, bench: () => otherBench, servos: fakeServos };
     return {
       ...base,
       sites: () => [arc, other],
@@ -692,7 +733,7 @@ describe('several sites', () => {
     const arc = base.site()!;
     // The lab's timeline stays where it is whatever is asked of the world, as a timeline does whose recording has not the stretch.
     const stuck: StationForAgent = { ...station, endpoint: 'bench-b.lan:8889', recording: { ...station.recording, follow: false, cursorMs: 1_760_000_050_000, window: { startMs: 1_760_000_050_000, endMs: 1_760_000_110_000 }, clockOffsetMs: 0 } };
-    const held: SiteWorld = { id: 'bench-b', label: 'bench-b.lan', station: () => stuck, bench: () => fakeBench() };
+    const held: SiteWorld = { id: 'bench-b', label: 'bench-b.lan', station: () => stuck, bench: () => fakeBench(), servos: fakeServos };
     const at = { ...base, sites: () => [arc, held], site: (id?: string) => (id === undefined || id === 'arc' ? arc : id === 'bench-b' ? held : null), seek: () => undefined };
     // Asked for a moment 50 s before the lab's window begins.
     const said = result(call('sites.seek', { atMs: 1_760_000_000_000 }, at));
@@ -715,6 +756,26 @@ describe('several sites', () => {
     expect(named.sites.map((one: { id: string }) => one.id)).toEqual(['field']);
     expect(call('sites.live', { sites: 'arc' }, at)).toEqual({ ok: false, error: { message: '"sites" is a list of the ids of sites' } });
     expect(call('sites.live', { sites: ['nowhere'] }, at)).toEqual({ ok: false, error: { message: 'there is no site to return to live; the console shows several: arc, bench-b, field' } });
+  });
+
+  it('attach a station by its address, and take a site out only when it is named', () => {
+    const at = world();
+    expect(call('sites.add', { address: ' robot.local:8889 ' }, at)).toEqual({
+      ok: true,
+      result: { site: { id: 'new', label: 'new.server', address: 'robot.local:8889' }, sites: [{ id: 'arc', label: 'bench-a.lan' }] },
+    });
+    expect(at.added).toEqual(['robot.local:8889']);
+    // What is not an address is said before the console tries it.
+    expect(call('sites.add', null, at)).toEqual({ ok: false, error: { message: '"address" is the address of a station, as a person types it: robot.local, 10.0.0.5:8889, or ws://robot.local:8889' } });
+    expect(call('sites.add', { address: 'nowhere' }, at)).toEqual({ ok: false, error: { message: '"nowhere" is not a station address' } });
+    // A site is not removed by leaving it out; the first is not meant by silence.
+    expect(call('sites.remove', null, at)).toEqual({ ok: false, error: { message: 'name the site to remove, as "site"; the console shows one: arc' } });
+    expect(call('sites.remove', null, at, ' arc ')).toEqual({
+      ok: true,
+      result: { removed: { id: 'arc', label: 'arc.lan', address: 'arc.local:8889' }, sites: [{ id: 'arc', label: 'bench-a.lan' }] },
+    });
+    expect(at.removed).toEqual(['arc']);
+    expect(call('sites.remove', null, at, 'nowhere')).toEqual({ ok: false, error: { message: 'there is no site "nowhere"; the console shows one: arc' } });
   });
 
   it('tell of each site\'s recording in console.describe: whether it follows, its window, its cursor, its extent and its clock\'s offset', () => {

@@ -113,6 +113,6 @@ export {
   type DecoderApi,
   type Picture,
 } from './camera.js';
-export { drivers, frame, inference, normfs, startups, usbvideo } from './proto/proto.js';
+export { commands, drivers, frame, inference, normfs, startups, usbvideo } from './proto/proto.js';
 // Payload messages, for anything that has to encode what a station records. The mock station does.
 export { hikmicro, ina226, normvla, st3215, sysinfo } from './proto/proto.js';

@@ -31,9 +31,26 @@ export interface CockpitAgent {
   event(name: string, detail: unknown): void;
 }
 
+/**
+ * Where the agent link is, as the page shows it. `guide` and `mcp` carry the
+ * token: the guide URL is what a person pastes into a coding agent's chat,
+ * and the MCP entry is what a client's configuration has.
+ */
+export interface AgentLinkInfo {
+  state: 'starting' | 'on' | 'off' | 'failed';
+  /** The link's address, without a path. */
+  url?: string;
+  /** The URL to paste into a coding agent's chat; it carries the token. */
+  guide?: string;
+  /** The MCP endpoint and the header a client needs; it carries the token. */
+  mcp?: { type: 'http'; url: string; headers: { Authorization: string } };
+  /** Why the link is off or could not start. */
+  problem?: string;
+}
+
 export interface CockpitBridge {
   /** Changes when a field is added, removed or changes meaning. */
-  version: 3;
+  version: 4;
   /** `darwin`, `win32` or `linux`. */
   platform: string;
   /** Chromium version the renderer runs on. */
@@ -41,6 +58,8 @@ export interface CockpitBridge {
   electron: string;
   /** Tells the page of stations to open as sites, where the app is launched again with any; returns what stops listening. */
   openSites?(handler: (addresses: string[]) => void): () => void;
+  /** Tells the page where the agent link is, and when it changes; returns what stops listening. */
+  onAgentLink?(handler: (info: AgentLinkInfo) => void): () => void;
   /** Present only where the link was started. */
   agent?: CockpitAgent;
 }

@@ -76,6 +76,21 @@ describe('StationClient', () => {
     client.disconnect();
   });
 
+  it('appends packets to a station queue, and refuses when it is not connected', async () => {
+    const station = new MockStation();
+    const { client } = create(station);
+    await expect(client.enqueue('commands', [Uint8Array.from([1])])).rejects.toMatchObject({ code: 'not-connected' });
+
+    client.connect('robot.local');
+    FakeSocket.latest().open();
+    await tick(30);
+    const ids = await client.enqueue('commands', [Uint8Array.from([1, 2, 3])]);
+    expect(ids).toHaveLength(1);
+    expect(station.count('commands')).toBe(1);
+    expect(station.lastId('commands')).toBe(0n);
+    client.disconnect();
+  });
+
   it('shows a station that has not recorded anything yet as waiting, not as failing', async () => {
     const { client, problems } = create(new MockStation());
     let waiting = 0;

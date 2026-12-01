@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { DEFAULT_PORT, startAgentLink, type AgentLink } from './agent';
-import type { AgentAnswer } from '../shared/bridge';
+import type { AgentAnswer, AgentLinkInfo } from '../shared/bridge';
 import type { Capture } from './mcp';
 import { stationsIn } from './stations';
 import { loadWindowState, saveWindowState, type WindowState } from './window-state';
@@ -40,6 +40,8 @@ const agentPort = Number(process.env[AGENT_PORT_ENV]) || DEFAULT_PORT;
 const pending = new Map<number, { window: BrowserWindow; answer: (answer: AgentAnswer) => void }>();
 let nextCall = 0;
 let agentLink: AgentLink | null = null;
+/** Where the link is, as the page shows it: starting when it is wanted, off when it is not. */
+let agentInfo: AgentLinkInfo = agentWanted ? { state: 'starting' } : { state: 'off', problem: 'the console was started with COCKPIT_AGENT=0' };
 
 function askConsole(window: BrowserWindow, method: string, params: unknown, site?: string): Promise<AgentAnswer> {
   return new Promise((resolve) => {
@@ -66,6 +68,19 @@ function forgetCallsOf(window: BrowserWindow): void {
       pending.delete(id);
       waiting.answer({ ok: false, error: { message: 'the console closed before it could answer' } });
     }
+  }
+}
+
+/** Tells one window where the link is; each load asks again, so a reload has it too. */
+function tellAgentLink(window: BrowserWindow): void {
+  if (!window.isDestroyed()) {
+    window.webContents.send('cockpit:agent-link', agentInfo);
+  }
+}
+
+function tellEveryWindow(): void {
+  for (const window of BrowserWindow.getAllWindows()) {
+    tellAgentLink(window);
   }
 }
 
@@ -126,10 +141,14 @@ function startTheAgentLink(): void {
   startAgentLink({ userData, call, port: agentPort, server: { name: 'station-cockpit', version: consoleVersion() }, capture: captureScreen })
     .then((link) => {
       agentLink = link;
-      // The token is never printed: it is in the file, for whoever runs this app to give to a client (`scripts/agent.mjs mcp-config` writes the entry).
-      console.info(`[agent] link on ${link.url}, MCP at ${link.mcp.url}; a client's entry is in ${path.join(userData, 'agent.json')}`);
+      agentInfo = { state: 'on', url: link.url, guide: link.guide, mcp: link.mcp };
+      tellEveryWindow();
+      // Neither the token nor the guide URL, which carries it, is printed: both are in the file, for whoever runs this app to give to a client or paste into an agent's chat (`scripts/agent.mjs mcp-config` writes the entry).
+      console.info(`[agent] link on ${link.url}, MCP at ${link.mcp.url}; a client's entry and the agent guide URL are in ${path.join(userData, 'agent.json')}`);
     })
     .catch((error: unknown) => {
+      agentInfo = { state: 'failed', problem: error instanceof Error ? error.message : String(error) };
+      tellEveryWindow();
       console.error('[agent] the link could not start:', error);
     });
 }
@@ -280,6 +299,11 @@ function createWindow(initial: WindowState, stations: string[] = stationsIn(proc
     forgetCallsOf(window);
   });
 
+  // Where the link is, to the page; told again at every load, so that a reload knows it too.
+  window.webContents.on('did-finish-load', () => {
+    tellAgentLink(window);
+  });
+
   // The app has no reason to navigate or open windows; links go to the browser.
   window.webContents.setWindowOpenHandler(({ url }) => {
     openExternally(url);
@@ -351,10 +375,15 @@ if (gotLock) {
   });
 
   app.on('window-all-closed', () => {
-    agentLink?.close();
+    // macOS keeps the app, and with it the link, after its last window: a new window finds it where it was.
     if (process.platform !== 'darwin') {
       app.quit();
     }
+  });
+
+  app.on('before-quit', () => {
+    agentLink?.close();
+    agentLink = null;
   });
 } else {
   app.quit();

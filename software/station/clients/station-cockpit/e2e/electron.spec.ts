@@ -71,6 +71,11 @@ async function shot(page: Page, name: string): Promise<void> {
   await page.screenshot({ path: path.join(shots, name) });
 }
 
+/** The console has drawn its first regions: what the tests read from `data-regions` is there before they read it. */
+async function regionsDrawn(page: Page): Promise<void> {
+  await expect.poll(() => page.evaluate(() => document.querySelector('.console')?.hasAttribute('data-regions') ?? false), { timeout: 10_000 }).toBe(true);
+}
+
 /** What a picture holds, read where Electron reads images: its size, the mean of each channel, how far its pixels spread about it (nothing, for a blank one), and the share of it that was never drawn. */
 function pictureOf(app: ElectronApplication, data: string): Promise<{ width: number; height: number; mean: number[]; spread: number; undrawn: number; bottom: number[] }> {
   return app.evaluate(async ({ nativeImage }, encoded) => {
@@ -197,6 +202,32 @@ test('connects to a remote station over the network and shows it live', async ()
     await page.getByRole('button', { name: 'Disconnect' }).click();
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Connect to a station');
     await expect(page.getByRole('button', { name: new URL(station.url).host, exact: true })).toBeVisible();
+  } finally {
+    await app.close();
+    station.stop();
+  }
+});
+
+test('guesses the addresses in parallel and says in the trace which one worked', async () => {
+  const station = await startStation();
+  const { app, page } = await launch();
+  const trace: string[] = [];
+  page.on('console', (message) => {
+    if (message.text().startsWith('[station]')) {
+      trace.push(message.text());
+    }
+  });
+  try {
+    // The form no longer asks the person to know the default port or the scheme.
+    await expect(page.getByText('The default port is 8889. Use wss:// for a station behind TLS.')).toHaveCount(0);
+    const at = new URL(station.url);
+    await page.getByLabel('Station address').fill(`${at.host}${at.pathname}`);
+    await page.getByRole('button', { name: 'Connect' }).click();
+    await expect(page.locator('.state')).toHaveText('live', { timeout: 20_000 });
+
+    await expect.poll(() => trace.includes(`[station] trying ws://${at.host}/api`)).toBe(true);
+    await expect.poll(() => trace.includes(`[station] trying wss://${at.host}/api`)).toBe(true);
+    await expect.poll(() => trace.includes(`[station] using ws://${at.host}/api`)).toBe(true);
   } finally {
     await app.close();
     station.stop();
@@ -335,6 +366,7 @@ test('an agent rearranges the screen through the link, and the screen goes there
         }
       }
     };
+    await regionsDrawn(page);
     const before = await still();
     const travelling = page.evaluate(
       () =>
@@ -638,10 +670,122 @@ test('the agent link is on by default, and off where the app is started with COC
   try {
     // The page knows of no link: the preload exposed none. And nothing listens for an agent.
     expect(await page.evaluate(() => 'agent' in ((window as unknown as { cockpit?: object }).cockpit ?? {}))).toBe(false);
+    // The card is still on the first screen, and says the link is off.
+    await expect(page.getByText('The agent link is off.')).toBeVisible();
     await expect.poll(() => fs.existsSync(path.join(userData, 'agent.json')), { timeout: 1500 }).toBe(false);
     await expect.poll(() => fs.existsSync(path.join(userData, 'agent.token')), { timeout: 1500 }).toBe(false);
   } finally {
     await app.close();
+  }
+});
+
+test('the first screen gives a coding agent the URL, and an agent attaches and removes a station', async () => {
+  const station = await startStation();
+  const { app, page, userData } = await launch({ COCKPIT_AGENT: '1' });
+  try {
+    // The first screen has the agent card before any station is attached, with the same URL the link wrote.
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Connect to a station');
+    const file = path.join(userData, 'agent.json');
+    await expect.poll(() => fs.existsSync(file), { timeout: 10_000 }).toBe(true);
+    const { guide, mcp } = JSON.parse(fs.readFileSync(file, 'utf8')) as { guide: string; mcp: { url: string; headers: Record<string, string> } };
+    await expect(page.getByLabel('Agent link URL')).toHaveValue(guide);
+    // The agent card is only the URL and its warning; what the agent can do and the MCP details wait.
+    await expect(page.getByText('Your agent can')).toHaveCount(0);
+    await expect(page.getByLabel('MCP endpoint')).toHaveCount(0);
+    await shot(page, '15-agent-first-screen.png');
+    await page.getByRole('button', { name: 'Show MCP info' }).click();
+    await expect(page.getByLabel('MCP endpoint')).toHaveValue(mcp.url);
+
+    // The URL is the key: fetching it returns the API description and how to connect, with no header.
+    const instruction = await fetch(guide);
+    expect(instruction.status).toBe(200);
+    const text = await instruction.text();
+    expect(text).toContain('sites_add');
+    expect(text).toContain(mcp.url);
+    expect(text).not.toContain('<!doctype html>');
+
+    // An MCP client uses the entry the page tells, and attaches a station from the empty console.
+    const client = new Client({ name: 'cockpit-e2e-first-screen', version: '0' }, { capabilities: {} });
+    await client.connect(new StreamableHTTPClientTransport(new URL(mcp.url), { requestInit: { headers: mcp.headers } }));
+    const added = (await client.callTool({ name: 'sites_add', arguments: { address: station.url } })) as { content: { type: string; text?: string }[]; isError?: boolean };
+    expect(added.isError).toBeUndefined();
+    expect(JSON.parse(added.content[0]!.text!).site.address).toBe(station.url);
+    await expect(page.locator('.state')).toHaveText('live', { timeout: 20_000 });
+
+    // The bar keeps the card, with the same URL.
+    await page.getByRole('button', { name: 'Agent' }).click();
+    await expect(page.getByLabel('Agent link URL')).toHaveValue(guide);
+    await shot(page, '16-agent-console.png');
+
+    // Taking the site out returns the console to the first screen; the link is still there.
+    const described = (await client.callTool({ name: 'console_describe' })) as { content: { text?: string }[] };
+    const site = JSON.parse(described.content[0]!.text!).sites[0] as { id: string };
+    const removed = (await client.callTool({ name: 'sites_remove', arguments: { site: site.id } })) as { isError?: boolean };
+    expect(removed.isError).toBeUndefined();
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Connect to a station', { timeout: 20_000 });
+  } finally {
+    await app.close();
+    station.stop();
+  }
+});
+
+test('a person allows agent motion for a site, and the agent lists its servos and is refused until then', async () => {
+  // The arm is reported through its servo bus, with every motor's registers, as a real station reports one.
+  const station = await startStation(1, 'rich', { MOCK_ARM_SOURCE: 'bus' });
+  const { app, page, userData } = await launch({ COCKPIT_AGENT: '1' });
+  try {
+    await page.getByLabel('Station address').fill(station.url);
+    await page.getByRole('button', { name: 'Connect' }).click();
+    await expect(page.locator('.state')).toHaveText('live', { timeout: 20_000 });
+
+    // The agent's entry is on, and its tools are the console's.
+    const file = path.join(userData, 'agent.json');
+    await expect.poll(() => fs.existsSync(file), { timeout: 10_000 }).toBe(true);
+    const { mcp } = JSON.parse(fs.readFileSync(file, 'utf8')) as { mcp: { url: string; headers: Record<string, string> } };
+    const client = new Client({ name: 'cockpit-e2e-motion', version: '0' }, { capabilities: {} });
+    await client.connect(new StreamableHTTPClientTransport(new URL(mcp.url), { requestInit: { headers: mcp.headers } }));
+    type Answer = { isError?: boolean; content: { type: string; text?: string }[] };
+    const call = async (name: string, args?: Record<string, unknown>): Promise<Answer> => (await client.callTool({ name, arguments: args })) as Answer;
+    const says = (answer: Answer): string => answer.content[0]?.text ?? '';
+    // A tool whose result has words puts them before the JSON; read the JSON from its first brace.
+    const jsonOf = (answer: Answer): Record<string, any> => JSON.parse(says(answer).slice(says(answer).indexOf('{')));
+    const described = await call('console_describe');
+    const site = jsonOf(described).sites[0] as { id: string };
+
+    // Motion is off, but every bus and motor is listed: the six servos of the arm on its adapter.
+    const listed = await call('servos_list');
+    const state = jsonOf(listed) as { sites: { motion: string; buses: { serial: string; motors: { id: number; position: number }[] }[] }[] };
+    expect(state.sites[0]!.motion).toBe('off');
+    expect(state.sites[0]!.buses[0]!.serial).toBe('usb-serial-A');
+    expect(state.sites[0]!.buses[0]!.motors.map((motor) => motor.id)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(typeof state.sites[0]!.buses[0]!.motors[0]!.position).toBe('number');
+
+    // A move is refused in words while the person has not allowed it.
+    const refused = await call('servos_move', { site: site.id, bus: 'usb-serial-A', motor: 1, by: 10 });
+    expect(refused.isError).toBe(true);
+    expect(says(refused)).toContain('motion is not allowed');
+
+    // Allowing it is two steps, so a stray click cannot arm anything.
+    await page.getByRole('button', { name: 'Motion' }).click();
+    await expect(page.getByRole('heading', { name: 'Allow agents to move servos' })).toBeVisible();
+    await page.locator(`[data-site="${site.id}"]`).getByRole('button', { name: 'Allow motion' }).click();
+    await page.locator(`[data-site="${site.id}"]`).getByRole('button', { name: 'Confirm allow motion' }).click();
+    await expect(page.locator(`[data-site="${site.id}"]`).getByRole('button', { name: 'Motion allowed, turn off' })).toBeVisible();
+
+    // The agent passes the permission gate now: a motor that is not on the bus is said so, and nothing is written.
+    const reached = await call('servos_move', { site: site.id, bus: 'usb-serial-A', motor: 99, by: 10 });
+    expect(reached.isError).toBe(true);
+    expect(says(reached)).toContain('has no motor 99');
+
+    // Turning it off refuses the next move again.
+    await page.locator(`[data-site="${site.id}"]`).getByRole('button', { name: 'Motion allowed, turn off' }).click();
+    const offAgain = await call('servos_move', { site: site.id, bus: 'usb-serial-A', motor: 1, by: 10 });
+    expect(offAgain.isError).toBe(true);
+    expect(says(offAgain)).toContain('motion is not allowed');
+    await shot(page, '17-agent-motion.png');
+  } finally {
+    await app.close();
+    station.stop();
   }
 });
 
@@ -687,6 +831,8 @@ test('the console is an MCP server: the official client connects, lists the tool
       'layout_get',
       'layout_set',
       'layout_apply',
+      'sites_add',
+      'sites_remove',
       'sites_seek',
       'sites_live',
       'layout_undo',
@@ -697,6 +843,9 @@ test('the console is an MCP server: the official client connects, lists the tool
       'bench_undo',
       'bench_redo',
       'bench_orbit',
+      'servos_list',
+      'servos_move',
+      'servos_release',
       'screenshot',
     ]);
     expect(tools.every((tool) => tool.inputSchema.type === 'object' && tool.description)).toBe(true);
@@ -704,7 +853,7 @@ test('the console is an MCP server: the official client connects, lists the tool
 
     // What to read first.
     const { resources } = await client.listResources();
-    expect(resources.map((resource) => resource.uri)).toEqual(['cockpit://screen', 'cockpit://layout', 'cockpit://bench', 'cockpit://console']);
+    expect(resources.map((resource) => resource.uri)).toEqual(['cockpit://screen', 'cockpit://layout', 'cockpit://library', 'cockpit://bench', 'cockpit://console']);
     // What a resource says: its text, where it has text and not a blob.
     const read = async (uri: string): Promise<string> => {
       const { contents } = await client.readResource({ uri });
@@ -714,6 +863,7 @@ test('the console is an MCP server: the official client connects, lists the tool
     said.push('cockpit://layout:\n' + (await read('cockpit://layout')));
     expect(await read('cockpit://layout')).toContain('bench');
     expect(await read('cockpit://screen')).toBe('');
+    expect(await read('cockpit://library')).toContain('still');
     expect(await read('cockpit://bench')).toContain('The station has');
 
     const consoleSaid = await call('console_describe');
@@ -736,6 +886,7 @@ test('the console is an MCP server: the official client connects, lists the tool
         }
       }
     };
+    await regionsDrawn(page);
     const before = await still();
     // An answer is a drawing first and the rest as JSON after it.
     const rest = (text: string): Record<string, any> => JSON.parse(text.slice(text.indexOf('\n\n') + 2));
@@ -1089,6 +1240,7 @@ test('two stations are two sites of one console: each with its own bench and its
     // The screen is divided by one tree: a bench for each site, over its own timeline.
     const regions = async (): Promise<{ recordings: { x: number; y: number; w: number; h: number } | null; sites: Array<{ site: string; bench: { x: number; y: number; w: number; h: number } | null; timeline: { x: number; y: number; w: number; h: number } | null }>; benches: unknown }> =>
       page.evaluate(() => JSON.parse(document.querySelector('.console')?.getAttribute('data-regions') ?? 'null'));
+    await regionsDrawn(page);
     await expect.poll(async () => (await regions()).sites.map((own) => own.bench !== null && own.timeline !== null), { timeout: 10_000 }).toEqual([true, true]);
     // The screen goes to the new arrangement rather than jumping: the two benches end up as wide as each other.
     // The screen goes to the new arrangement rather than jumping: wait until it has arrived, as a person would.

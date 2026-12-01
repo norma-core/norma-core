@@ -14,6 +14,14 @@ describe('station address', () => {
     expect(parseStationAddress('[fe80::1]:8889').label).toBe('[fe80::1]');
   });
 
+  it('keeps a port that is the scheme default where it was typed', () => {
+    // A URL drops `:80` and `:443`; the station still has to be reached where the person said.
+    expect(parseStationAddress('robot.local:80')).toMatchObject({ url: 'ws://robot.local/api', port: 80, label: 'robot.local:80' });
+    expect(parseStationAddress('ws://robot.local:80/api')).toMatchObject({ port: 80, label: 'robot.local:80' });
+    expect(parseStationAddress('wss://robot.example:443')).toMatchObject({ url: 'wss://robot.example/api', port: 443, label: 'robot.example', secure: true });
+    expect(parseStationAddress('[fe80::1]:80')).toMatchObject({ port: 80, label: '[fe80::1]:80' });
+  });
+
   it('accepts the web address the docs tell people to open', () => {
     expect(parseStationAddress('http://robot.local:8889').url).toBe('ws://robot.local:8889/api');
     expect(parseStationAddress('https://robot.example').url).toBe('wss://robot.example/api');

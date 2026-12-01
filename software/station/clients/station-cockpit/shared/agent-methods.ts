@@ -15,7 +15,7 @@ export const METHODS = {
   },
   'library.list': {
     params: 'nothing',
-    what: 'the kinds of component that may be placed, with the queues each needs, the least room each takes and the options each takes (a thermal camera\'s palette, among others), and for a kind defined on the way what it is made of; the parts such a kind is made of; and the camera orbit: its named viewpoints, its fields and their defaults',
+    what: 'the kinds of component that may be placed, with the queues each needs, the least room each takes and the options each takes (a thermal camera\'s palette, among others), and for a kind defined on the way what it is made of; the parts such a kind is made of; and the camera orbit: its named viewpoints, its selectable presets and their orbits, its fields and their defaults',
   },
   'component.define': {
     params:
@@ -35,6 +35,14 @@ export const METHODS = {
     params:
       'one edit, or { "edits": [edit, ...] }. An edit is { "op": "resize", "kind", "key"?, "site"?, "weight"?, "min"? } | { "op": "options", "kind", "key"?, "site"?, "options", "merge"? } | { "op": "replace", "kind", "key"?, "site"?, "with": component } | { "op": "remove", "kind", "key"?, "site"? } | { "op": "place", "component", "beside"?: component, "side": "left" | "right" | "above" | "below", "weight"? } | { "op": "move", "kind", "key"?, "site"?, "beside": component, "side", "weight"? } | { "op": "swap", "first": component, "second": component }. A component is { "kind": "...", "key": "...", "site": "..." } or its kind on its own; a site left out is the first site\'s',
     what: 'changes the tree by the edit or edits, in order, if what they make can be placed; without "beside", a component goes beside the whole screen',
+  },
+  'sites.add': {
+    params: '{ "address": "robot.local:8889" }',
+    what: 'attaches the console to another station, as a site of its own: the address is what a person types in the console\'s form. A port may be left out, and the console tries the station\'s default and the usual proxy ports, plain and secure, at once. It connects by itself, and console.describe says how it stands; no command is sent to the station',
+  },
+  'sites.remove': {
+    params: 'the site, by its id as "site": over MCP it is the tool\'s argument; on /rpc it travels beside the parameters. It must be named',
+    what: 'takes a site out of the console, letting its station go; what the tree placed in it is placed nowhere until the tree changes. The site must be named: the first is not removed by leaving it out',
   },
   'sites.seek': {
     params: '{ "atMs": a moment on the console\'s clock, in milliseconds since the epoch, "sites"?: [id, ...] }; every site where none is named',
@@ -60,7 +68,20 @@ export const METHODS = {
   'bench.redo': { params: 'nothing', what: 'puts back the last change to the bench taken back' },
   'bench.orbit': {
     params:
-      'the camera\'s orbit: { "points": [viewpoint, ...], "dwell"?: seconds, "travel"?: seconds, "loop"?: true | false, "repeat"?: "forever" | "once" }. A point is a named viewpoint ("front-right", "front", "front-left", "right", "overhead", "behind") or { "name"?, "azimuth": degrees, "elevation": degrees, "distance"?: multiple of the fit, "target"?: { "robot": key } | { "at": { "x", "y", "z" } }, "lens"?: degrees }',
+      'a preset by its name ("still", "overview", "close", "overhead") or as { "preset": "overview" }, or the camera\'s orbit itself: { "points": [viewpoint, ...], "dwell"?: seconds, "travel"?: seconds, "loop"?: true | false, "repeat"?: "forever" | "once" }. A point is a named viewpoint ("front-right", "front", "front-left", "right", "overhead", "behind") or { "name"?, "azimuth": degrees, "elevation": degrees, "distance"?: multiple of the fit, "target"?: { "robot": key } | { "at": { "x", "y", "z" } }, "lens"?: degrees }. library.list says the presets and their orbits',
     what: 'has the bench\'s camera walk that orbit from now, until another is given; a short way to say the same as an edit with "options" on the bench',
+  },
+  'servos.list': {
+    params: 'nothing; the site travels beside the call, and every site is listed where none is named',
+    what: 'every servo bus on the site, or on every site where none is named, by its adapter serial and port, and each motor\'s position, goal, calibrated range, torque, moving, status, current, voltage and temperature, the robot and joint it drives where the bench knows it, and whether a person has allowed agents to move this site\'s servos',
+  },
+  'servos.move': {
+    params:
+      '{ "bus": "5A00000001", "motor": 1, "to": 2047 } or { ..., "by": 10 }: "bus" is the adapter serial (or the bus key or port) servos.list shows; "to" is an absolute position in the servo\'s ticks (0..4095) and "by" a signed step, exactly one of them; "speed" is 10..150 steps a second (80), "acceleration" 1..20 (6), "torque" 50..400 of the servo\'s 1000 (300)',
+    what: 'moves one servo a little and slowly, inside its calibrated range: at most 64 ticks (about 5.6 degrees) a call. The measured pose is written first and checked for a jump; the move is watched for current, temperature, voltage, status and direction, and the shortfall a servo\'s control leaves is nudged out. The motor is left holding at the pose it reached with torque on; call servos.release to let it go. A joint outside its range may only be walked toward the range. Refused where a person has not allowed motion for the site, where the range is not calibrated, or where the servo reports a fault',
+  },
+  'servos.release': {
+    params: '{ "bus": "5A00000001", "motor"?: 1 }; every motor on the bus where none is named',
+    what: 'lets go of a servo: the measured pose is written as the goal, then torque is switched off; the joint may move under gravity after. A motor already free is left alone, since a goal write would arm it. Refused where a person has not allowed motion for the site',
   },
 } as const;

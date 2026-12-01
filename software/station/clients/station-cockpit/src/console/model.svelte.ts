@@ -59,6 +59,8 @@ export class ConsoleModel {
   recordingsShown: SiteModel[] = [];
   /** The stretch of time the recordings band is drawn over, on the console's clock; null where the tree places none. */
   recordingsAxis: { startMs: number; endMs: number } | null = null;
+  /** The canvas area the console last drew into, as an agent's layout calls see it; the window's own until a console measures it. */
+  readonly viewport = { w: 0, h: 0 };
 
   constructor(sites: SiteModel[] = []) {
     for (const site of sites) {
@@ -78,25 +80,31 @@ export class ConsoleModel {
 
   /**
    * Attaches the console to another station, as a site of its own; returns
-   * why it could not, or null once the site is connecting. The site goes by
-   * what its host is called, told from any other site of that name by a
-   * number after.
+   * the site it made, or why it could not. The site goes by what its host is
+   * called, told from any other site of that name by a number after.
    */
-  addSite(address: string): string | null {
+  connectSite(address: string): { site: SiteModel } | { problem: string } {
     let label: string;
     try {
       label = parseStationAddress(address).label;
     } catch (error) {
-      return error instanceof Error ? error.message : String(error);
+      return { problem: error instanceof Error ? error.message : String(error) };
     }
     const id = siteIdAmong(siteIdOf(label), this.sites.map((site) => site.id));
     const session = new StationSession();
     const refused = session.connect(address);
     if (refused !== null) {
-      return refused;
+      return { problem: refused };
     }
-    this.add(new SiteModel(id, label, address, session, new Timeline()), true);
-    return null;
+    const site = new SiteModel(id, label, address, session, new Timeline());
+    this.add(site, true);
+    return { site };
+  }
+
+  /** Attaches the console to another station; returns why it could not, or null once the site is connecting. */
+  addSite(address: string): string | null {
+    const made = this.connectSite(address);
+    return 'problem' in made ? made.problem : null;
   }
 
   /** Puts a site in the console, already made; connected and started where the console is started. */

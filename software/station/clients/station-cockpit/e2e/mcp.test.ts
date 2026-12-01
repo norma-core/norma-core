@@ -32,6 +32,7 @@ describe('the console as an MCP server', () => {
     expect(hellos[0]!.serverInfo).toEqual(server);
     expect(hellos[0]!.capabilities).toEqual({ tools: { listChanged: false }, resources: { listChanged: false } });
     expect(String(hellos[0]!.instructions)).toContain('layout_apply');
+    expect(String(hellos[0]!.instructions)).toContain('servos_move');
     const older = (await answerTo({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '1999-01-01' } }, call, server, METHODS)) as { result: { protocolVersion: string } };
     // A client that then sends the version it was given is understood: the fallback is one current clients speak.
     expect(older.result.protocolVersion).toBe('2025-06-18');
@@ -64,10 +65,31 @@ describe('the console as an MCP server', () => {
     expect(said.result.tools.find((tool) => tool.name === 'bench_undo')!.inputSchema).toMatchObject({ properties: { site }, additionalProperties: false });
     expect(said.result.tools.find((tool) => tool.name === 'bench_apply')!.inputSchema).toMatchObject({ properties: { site, operations: { type: 'array' } } });
     expect(said.result.tools.find((tool) => tool.name === 'bench_orbit')!.inputSchema!.properties).toHaveProperty('site');
+    expect(said.result.tools.find((tool) => tool.name === 'bench_orbit')!.inputSchema!.properties).toHaveProperty('preset');
+    // The servo tools are one site's too: they take its id beside their parameters.
+    expect(said.result.tools.find((tool) => tool.name === 'servos_list')).toMatchObject({
+      inputSchema: { type: 'object', properties: { site }, additionalProperties: false },
+      annotations: { readOnlyHint: true },
+    });
+    expect(said.result.tools.find((tool) => tool.name === 'servos_move')).toMatchObject({
+      inputSchema: {
+        type: 'object',
+        properties: { site, bus: { type: 'string' }, motor: { type: 'integer' }, to: { type: 'integer' }, by: { type: 'integer' }, speed: { type: 'integer' }, acceleration: { type: 'integer' }, torque: { type: 'integer' } },
+        required: ['bus', 'motor'],
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: false },
+    });
+    expect(said.result.tools.find((tool) => tool.name === 'servos_release')).toMatchObject({
+      inputSchema: { type: 'object', properties: { site, bus: { type: 'string' }, motor: { type: 'integer' } }, required: ['bus'], additionalProperties: false },
+      annotations: { readOnlyHint: false },
+    });
     // The tools over several sites take the sites by their id inside their parameters, as a list: they are no one site's.
     expect(said.result.tools.find((tool) => tool.name === 'sites_seek')!).toMatchObject({ inputSchema: { type: 'object', properties: { atMs: { type: 'number' }, sites: { type: 'array' } }, required: ['atMs'] }, annotations: { readOnlyHint: false } });
     expect(said.result.tools.find((tool) => tool.name === 'sites_live')!.inputSchema).toMatchObject({ properties: { sites: { type: 'array', items: { type: 'string' } } } });
-    for (const tool of said.result.tools.filter((one) => !one.name.startsWith('bench_'))) {
+    expect(said.result.tools.find((tool) => tool.name === 'sites_add')!).toMatchObject({ inputSchema: { type: 'object', properties: { address: { type: 'string' } }, required: ['address'], additionalProperties: false }, annotations: { readOnlyHint: false } });
+    expect(said.result.tools.find((tool) => tool.name === 'sites_remove')!).toMatchObject({ inputSchema: { type: 'object', properties: { site: { type: 'string' } }, required: ['site'], additionalProperties: false }, annotations: { readOnlyHint: false } });
+    for (const tool of said.result.tools.filter((one) => !one.name.startsWith('bench_') && one.name !== 'sites_remove' && !one.name.startsWith('servos_'))) {
       expect(tool.inputSchema.properties && 'site' in tool.inputSchema.properties, tool.name).toBe(false);
     }
     expect(said.result.tools.find((tool) => tool.name === 'bench_apply')!.inputSchema.description).toContain('"op": "setCamera"');
@@ -98,6 +120,18 @@ describe('the console as an MCP server', () => {
     expect(asked.at(-1)).toEqual({ method: 'sites.seek', params: { atMs: 1_760_000_000_000, sites: ['arc', 'bench-b-lan'] } });
     await callTool('sites_live');
     expect(asked.at(-1)).toEqual({ method: 'sites.live', params: null });
+    // A station is attached by the address alone; a site to remove travels beside the call, as a bench call's site does.
+    await callTool('sites_add', { address: 'robot.local:8889' });
+    expect(asked.at(-1)).toEqual({ method: 'sites.add', params: { address: 'robot.local:8889' } });
+    await callTool('sites_remove', { site: 'arc' });
+    expect(asked.at(-1)).toEqual({ method: 'sites.remove', params: null, site: 'arc' });
+    // The servo tools take the site out of their arguments too, and keep the bus and motor as parameters.
+    await callTool('servos_list', { site: 'arc' });
+    expect(asked.at(-1)).toEqual({ method: 'servos.list', params: null, site: 'arc' });
+    await callTool('servos_move', { site: 'arc', bus: 'SER', motor: 1, by: 10 });
+    expect(asked.at(-1)).toEqual({ method: 'servos.move', params: { bus: 'SER', motor: 1, by: 10 }, site: 'arc' });
+    await callTool('servos_release', { site: 'arc', bus: 'SER' });
+    expect(asked.at(-1)).toEqual({ method: 'servos.release', params: { bus: 'SER' }, site: 'arc' });
     // A tool that is about no site leaves a "site" where it is, with the arguments: the console says it was not expected.
     await callTool('layout_get', { site: 'bench-b-lan' });
     expect(asked.at(-1)).toEqual({ method: 'layout.get', params: { site: 'bench-b-lan' } });
@@ -188,6 +222,7 @@ describe('the console as an MCP server', () => {
     expect(listed.result.resources.map((resource) => [resource.uri, resource.name, resource.mimeType])).toEqual([
       ['cockpit://screen', 'Screen', 'image/png'],
       ['cockpit://layout', 'Layout', 'text/plain'],
+      ['cockpit://library', 'Library', 'application/json'],
       ['cockpit://bench', 'Bench', 'text/plain'],
       ['cockpit://console', 'Console', 'application/json'],
     ]);
@@ -196,8 +231,9 @@ describe('the console as an MCP server', () => {
     expect(layout.result.contents).toEqual([{ uri: 'cockpit://layout', mimeType: 'text/plain', text: 'column\n  bench  [1000 × 800]\n\n{\n  "canUndo": false\n}' }]);
     const bench = (await answerTo({ jsonrpc: '2.0', id: 8, method: 'resources/read', params: { uri: 'cockpit://bench' } }, call, server, METHODS)) as { result: { contents: { text: string }[] } };
     expect(bench.result.contents[0]!.text).toBe('The station has 1 bus.\n\n{\n  "robots": []\n}');
+    await answerTo({ jsonrpc: '2.0', id: 8, method: 'resources/read', params: { uri: 'cockpit://library' } }, call, server, METHODS);
     // The console is asked which sites it shows, so that the bench of each can be told; one is told as it is.
-    expect(asked.map((one) => one.method)).toEqual(['layout.get', 'bench.describe', 'console.describe']);
+    expect(asked.map((one) => one.method)).toEqual(['layout.get', 'bench.describe', 'console.describe', 'library.list']);
     const missing = (await answerTo({ jsonrpc: '2.0', id: 9, method: 'resources/read', params: { uri: 'cockpit://nowhere' } }, call, server, METHODS)) as { error: { code: number; data: { available: string[] } } };
     expect(missing.error.data.available).toEqual(resourcesOf().map((resource) => resource.uri));
   });
@@ -268,8 +304,9 @@ describe('the link as an HTTP endpoint', () => {
     expect(kept).toBe(first.token);
     expect(statSync(tokenFile(userData)).mode & 0o077).toBe(0);
     expect(statSync(agentFile(userData)).mode & 0o077).toBe(0);
-    expect(JSON.parse(readFileSync(agentFile(userData), 'utf8'))).toEqual({ url: first.url, token: first.token, mcp: first.mcp });
+    expect(JSON.parse(readFileSync(agentFile(userData), 'utf8'))).toEqual({ url: first.url, token: first.token, guide: first.guide, mcp: first.mcp });
     expect(first.mcp).toMatchObject({ type: 'http', url: `${first.url}/mcp`, headers: { Authorization: `Bearer ${first.token}` } });
+    expect(first.guide).toBe(`${first.url}/agent/${first.token}`);
     first.close();
     // Another run: the same token, so a client's configuration stays true; the address too where the port was said.
     const again = await start(userData, first.port);
@@ -280,6 +317,38 @@ describe('the link as an HTTP endpoint', () => {
     // Written afresh at every start, and taken away at every close: what is left behind opens nothing while nothing listens.
     expect(() => statSync(agentFile(userData))).toThrow();
     expect(readFileSync(tokenFile(userData), 'utf8').trim()).toBe(kept);
+  });
+
+  it('serves the guide to whoever holds the token, in the path or the header, and to no one else', async () => {
+    const link = await start(profile(), 0);
+    const guide = await fetch(link.guide);
+    expect(guide.status).toBe(200);
+    expect(guide.headers.get('content-type')).toContain('text/markdown');
+    expect(guide.headers.get('cache-control')).toBe('no-store');
+    const text = await guide.text();
+    // The page says what the console is, how to connect, and what the methods are.
+    expect(text).toContain('# NormaCore Cockpit: an agent guide');
+    expect(text).toContain(link.mcp.url);
+    expect(text).toContain(`Bearer ${link.token}`);
+    expect(text).toContain('sites_add');
+    expect(text).toContain('sites_remove');
+    expect(text).toContain('console_describe');
+    expect(text).toContain('cockpit://screen');
+    expect(text).toContain('mcp-remote');
+    expect(text).toContain('servos_list');
+    expect(text).toContain('servos_move');
+    expect(text).toContain('servos_release');
+    expect(text).toContain('Moving servos');
+    expect(text).toContain('goal write also enables torque');
+    // The same page at /agent for a client that has the token in the header.
+    const header = await fetch(`${link.url}/agent`, { headers: { authorization: `Bearer ${link.token}` } });
+    expect(header.status).toBe(200);
+    expect(await header.text()).toBe(text);
+    // Nothing without the token, and nothing to a page in a browser, even with it.
+    expect((await fetch(`${link.url}/agent`)).status).toBe(404);
+    expect((await fetch(`${link.url}/agent/${'0'.repeat(48)}`)).status).toBe(404);
+    expect((await fetch(link.guide, { headers: { origin: 'https://evil.example' } })).status).toBe(403);
+    expect((await fetch(link.guide, { method: 'POST' })).status).toBe(405);
   });
 
   it('stands on the port it is given, and on any free one where that is taken for good', async () => {

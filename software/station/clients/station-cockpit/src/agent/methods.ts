@@ -15,7 +15,7 @@
  * component in it.
  */
 
-import type { CameraStream } from '../bench/facts.ts';
+import type { CameraStream, StationFacts } from '../bench/facts.ts';
 import { componentsOf, duplicatesOf, parseTree, treeToJson, type LayoutNode } from '../layout/tree.ts';
 import { applyEdit } from '../layout/edits.ts';
 import { defineKind, kindSaid } from '../layout/custom.ts';
@@ -24,7 +24,7 @@ import { PARTS, PARTS_SAID } from '../layout/parts.ts';
 import type { SignalInfo } from '../session/catalogue.ts';
 import { onStationClock } from '../timeline/merge.ts';
 import { SERVO_FIELDS } from '../session/readings.ts';
-import { ORBIT_DEFAULTS, VIEWPOINTS, orbitToJson, parseOrbit } from '../layout/orbit.ts';
+import { DEFAULT_ORBIT_PRESET, ORBIT_DEFAULTS, ORBIT_PRESETS, VIEWPOINTS, orbitToJson, parseOrbit } from '../layout/orbit.ts';
 import { sketchLayout } from '../hud/scene.ts';
 import type { BenchForAgent } from './bench.ts';
 // The methods and what each takes are said once, where the MCP server in the main process reads them too.
@@ -94,6 +94,22 @@ export interface BenchWorld {
   redo(): boolean;
 }
 
+/** A site's servos as an agent may move them: what the station says, the person's permission, and the command queue. */
+export interface ServoWorld {
+  /** Whether a person currently allows agent motion for the site. */
+  allowed(): boolean;
+  /** True while the station is connected and its readings have arrived recently. */
+  connected(): boolean;
+  /** The station's latest frame as the bench read it: every bus and motor. */
+  facts(): StationFacts;
+  /** The robots the bench resolved, with the motors of each joint. */
+  robots(): { key: string; label: string; jointMotors: number[] }[];
+  /** Appends a command pack to the station's queue. */
+  enqueue(queueId: string, packets: readonly Uint8Array[]): Promise<Uint8Array[]>;
+  /** Leaves a line for the person watching, of what an agent just did. */
+  note(text: string): void;
+}
+
 /** One site as an agent works it: a station with its own bench and recording. */
 export interface SiteWorld {
   /** What a tree and a call name it by. */
@@ -101,6 +117,14 @@ export interface SiteWorld {
   label: string;
   station(): StationForAgent;
   bench(): BenchWorld;
+  servos(): ServoWorld;
+}
+
+/** A site the console has just attached or taken out, as a call says it. */
+export interface SiteAdded {
+  id: string;
+  label: string;
+  address: string;
 }
 
 /** What a call is answered from. */
@@ -109,6 +133,10 @@ export interface World {
   sites(): SiteWorld[];
   /** The site an id names; the first where none is named; null where the one named is not the console's. */
   site(id?: string): SiteWorld | null;
+  /** Attaches the console to a station by its address; returns the site it made, or why it could not. */
+  addSite(address: string): { site: SiteAdded } | { problem: string };
+  /** Takes a site out of the console, letting its station go; null where the console shows no such site. */
+  removeSite(id: string): SiteAdded | null;
   window(): { w: number; h: number };
   /**
    * Puts the cursor of each site named at one moment on the console's clock,
@@ -222,6 +250,10 @@ export function callAgent(method: string, params: unknown, world: World, site?: 
       state.set(after);
       return ok(describeLayout(world, problems));
     }
+    case 'sites.add':
+      return sitesAdd(params, world);
+    case 'sites.remove':
+      return sitesRemove(world, site);
     case 'sites.seek':
       return sitesSeek(params, world);
     case 'sites.live':
@@ -306,6 +338,31 @@ function sitesIn(raw: unknown, world: World): { sites: SiteWorld[]; unknown: str
 /** The sites' timelines after a call, for its answer. */
 function recordingsOf(sites: SiteWorld[]): { id: string; recording: StationForAgent['recording'] }[] {
   return sites.map((site) => ({ id: site.id, recording: site.station().recording }));
+}
+
+/** Attaches a station, by the address a person would type; the console connects by itself. */
+function sitesAdd(params: unknown, world: World): AgentAnswer {
+  const address = (params as { address?: unknown } | null)?.address;
+  if (typeof address !== 'string' || address.trim() === '') {
+    return fail('"address" is the address of a station, as a person types it: robot.local, 10.0.0.5:8889, or ws://robot.local:8889');
+  }
+  const made = world.addSite(address.trim());
+  if ('problem' in made) {
+    return fail(made.problem);
+  }
+  return ok({ site: made.site, sites: world.sites().map((site) => ({ id: site.id, label: site.label })) });
+}
+
+/** Takes a site out. It has to be named: a call that removes cannot mean the first by leaving it out. */
+function sitesRemove(world: World, site?: string): AgentAnswer {
+  if (typeof site !== 'string' || site.trim() === '') {
+    return fail(`name the site to remove, as "site"; the console shows ${sitesNamed(world)}`);
+  }
+  const removed = world.removeSite(site.trim());
+  if (!removed) {
+    return fail(`there is no site ${JSON.stringify(site)}; the console shows ${sitesNamed(world)}`);
+  }
+  return ok({ removed, sites: world.sites().map((shown) => ({ id: shown.id, label: shown.label })) });
 }
 
 function sitesSeek(params: unknown, world: World): AgentAnswer {
@@ -445,8 +502,11 @@ function describeLibrary(): Record<string, unknown> {
     parts: PARTS.map((part) => ({ part, what: PARTS_SAID[part] })),
     orbit: {
       viewpoints: Object.keys(VIEWPOINTS),
+      named: Object.fromEntries(Object.entries(VIEWPOINTS).map(([name, point]) => [name, { ...point }])),
+      presets: Object.fromEntries(Object.entries(ORBIT_PRESETS).map(([name, orbit]) => [name, orbitToJson(orbit)])),
+      default: DEFAULT_ORBIT_PRESET,
       defaults: ORBIT_DEFAULTS,
-      what: 'the bench camera\'s orbit, as "bench.orbit" takes it: viewpoints by name or by azimuth, elevation, distance, target and lens; how long to rest on each (dwell) and to travel between them (travel); whether the last leads back to the first (loop) and whether it goes on for good (repeat)',
+      what: 'the bench camera\'s orbit, as "bench.orbit" takes it: a preset by its name or as { "preset": "overview" }, or the orbit itself with viewpoints by name or by azimuth, elevation, distance, target and lens; how long to rest on each (dwell) and to travel between them (travel); whether the last leads back to the first (loop) and whether it goes on for good (repeat)',
     },
   };
 }

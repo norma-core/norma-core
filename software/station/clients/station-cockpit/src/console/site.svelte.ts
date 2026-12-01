@@ -22,6 +22,8 @@ const MAX_LANES = 8;
 const LOAD_DEBOUNCE_MS = 220;
 /** While following, an older window is refilled from history this often. */
 const FOLLOW_REFRESH_MS = 5_000;
+/** How long after a robot's description failed to read it is asked for again. */
+const ROBOT_RETRY_MS = 5_000;
 
 export type RobotStatus = 'loading' | 'ready' | 'failed' | 'unknown';
 
@@ -33,10 +35,16 @@ export class RobotEntry {
   status = $state<RobotStatus>('loading');
   /** Whether a console has asked for it: the first one's reading is the one shown. */
   asked = false;
+  /** Whether its description is being waited for, before any of it is asked for. */
+  pending = false;
+  /** Whether the station's description of it arrived: a mesh that fails after that cannot be fixed by reading it again. */
+  described = false;
   /** Meshes received, of those the description refers to. */
   loaded = $state(0);
   total = $state(0);
   error = $state<string | null>(null);
+  /** When a failed description may be asked for again; 0 until it fails. */
+  retryAt = 0;
 
   constructor(
     /** The robot as the console names it across sites: its site's id, and its key in that site. */
@@ -44,7 +52,7 @@ export class RobotEntry {
     /** The robot's key within its site: the queue that carries its joints, or its bus. */
     readonly key: string,
     /** The robot it is taken to be; null when no described robot has that many servos. */
-    readonly device: RobotDevice | null,
+    public device: RobotDevice | null,
     readonly label: string,
   ) {}
 }
@@ -85,6 +93,13 @@ export class SiteModel {
   private offStatus: (() => void) | null = null;
   /** True once history for a window has been read; only then are the traces whole. State, because boards wait on it. */
   windowLoaded = $state(false);
+  /**
+   * Whether a person has allowed agents to move this site's servos. Off until
+   * they say so, and off again whenever the station is not connected.
+   */
+  motionAllowed = $state(false);
+  /** What an agent's last move or release did, for the person watching. */
+  motionNote = $state<string | null>(null);
   // What a scene is made of, kept from one scene to the next: a scene builds
   // no lane, text or grid that the one before could hand it.
   private readonly lanes: LaneInput[] = [];
@@ -121,6 +136,8 @@ export class SiteModel {
       if (status !== 'connected') {
         this.loadedKey = '';
         this.wantedKey = '';
+        // A station that is not connected cannot be moved, and a new one must be allowed again.
+        this.motionAllowed = false;
       }
       this.connected = status === 'connected';
     });
@@ -138,6 +155,22 @@ export class SiteModel {
     this.offStatus?.();
     this.offStatus = null;
     this.timeline.detach();
+  }
+
+  /**
+   * Allows or refuses agent motion for this site. Turning it off refuses new
+   * moves and stops one already running; it does not release torque.
+   */
+  allowMotion(allowed: boolean): void {
+    this.motionAllowed = allowed;
+    if (!allowed) {
+      this.motionNote = null;
+    }
+  }
+
+  /** Notes what an agent just did, for the person at the screen. */
+  noteMotion(text: string): void {
+    this.motionNote = text;
   }
 
   /** Lets the station go, as when the site is taken out of the console. */
@@ -332,13 +365,24 @@ export class SiteModel {
    * got is the first console's to say.
    */
   robotEntry(key: string, servos: number): RobotEntry {
+    const onBench = this.session.bench.robot(key);
+    const device = onBench ? onBench.device : deviceFor(servos);
     let entry = this.robots.get(key);
     if (!entry) {
-      const onBench = this.session.bench.robot(key);
-      const device = onBench ? onBench.device : deviceFor(servos);
       entry = new RobotEntry(qualified(this.id, key), key, device, onBench?.label ?? device?.label ?? `${servos} servos`);
       this.robots.set(key, entry);
       entry.status = device ? 'loading' : 'unknown';
+    } else if (entry.device === null && device !== null) {
+      // The bench knew the robot before it knew what the robot was; now it does, and the description can be read.
+      entry.device = device;
+      entry.status = 'loading';
+      entry.error = null;
+      entry.asked = false;
+      entry.pending = false;
+      entry.described = false;
+      entry.loaded = 0;
+      entry.total = -1;
+      entry.retryAt = 0;
     }
     return entry;
   }
@@ -352,6 +396,7 @@ export class SiteModel {
     if (!entry.device) {
       return;
     }
+    entry.pending = false;
     const says = !entry.asked;
     entry.asked = true;
     if (says) {
@@ -359,6 +404,7 @@ export class SiteModel {
     }
     void loadRobot(entry.id, entry.device, base, {
       description: (spec) => {
+        entry.described = true;
         sink.description(spec);
         if (says) {
           entry.total = meshFiles(spec.description).length;
@@ -377,6 +423,10 @@ export class SiteModel {
       if (says) {
         entry.status = 'failed';
         entry.error = error instanceof Error ? error.message : String(error);
+        entry.pending = false;
+        // A description that never arrived is asked for again; a mesh that failed after it is not: showing the robot with what came is better than taking it apart again.
+        entry.retryAt = entry.described ? 0 : performance.now() + ROBOT_RETRY_MS;
+        console.warn(`[robot] ${entry.label} (${entry.id}): ${entry.error}${entry.retryAt === 0 ? '' : `; trying again in ${ROBOT_RETRY_MS / 1000} s`}`);
       }
     });
   }

@@ -9,7 +9,8 @@ import type { SiteModel } from '../console/site.svelte.ts';
 import { streamOf, typeName } from '../bench/facts.ts';
 import { defaultTree } from '../layout/default.ts';
 import { treeToJson } from '../layout/tree.ts';
-import { callAgent, servosOf, type AgentAnswer, type SiteWorld, type StationForAgent, type World } from './methods.ts';
+import { callAgent, servosOf, type AgentAnswer, type ServoWorld, type SiteWorld, type StationForAgent, type World } from './methods.ts';
+import { servoCall } from './servos.ts';
 import { benchForAgent } from './bench.ts';
 
 /** How many signals an agent is told of, the ones that move most first: the rest are in the console's list. */
@@ -20,7 +21,7 @@ const MOST_SIGNALS = 80;
  * world is made the first time it is asked for and kept: what it answers
  * from is that site's own session and bench.
  */
-export function agentWorld(model: ConsoleModel, window: () => { w: number; h: number }): World {
+export function agentWorld(model: ConsoleModel): World {
   const worlds = new Map<string, SiteWorld>();
   const worldOf = (site: SiteModel): SiteWorld => {
     const kept = worlds.get(site.id);
@@ -109,10 +110,20 @@ export function agentWorld(model: ConsoleModel, window: () => { w: number; h: nu
     };
   };
   const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+  // What an agent may do with the site's servos: the bench's latest facts, the person's permission, and the site's own connection.
+  const servoWorld: ServoWorld = {
+    allowed: () => site.motionAllowed,
+    connected: () => session.fresh(),
+    facts: () => session.bench.facts,
+    robots: () => session.bench.resolved.robots.map((robot) => ({ key: robot.key, label: robot.label, jointMotors: robot.jointMotors })),
+    enqueue: (queueId, packets) => session.client.enqueue(queueId, packets),
+    note: (text) => site.noteMotion(text),
+  };
   const world: SiteWorld = {
     id: site.id,
     label: site.label,
     station,
+    servos: () => servoWorld,
     bench: () => ({
       // What the station said, what the console assumed, and what someone said: each told apart, so that an
       // agent knows what is its place to change.
@@ -135,7 +146,23 @@ export function agentWorld(model: ConsoleModel, window: () => { w: number; h: nu
       const found = model.site(id);
       return found ? worldOf(found) : null;
     },
-    window,
+    addSite: (address) => {
+      const made = model.connectSite(address);
+      if ('problem' in made) {
+        return { problem: made.problem };
+      }
+      return { site: { id: made.site.id, label: made.site.label, address: made.site.address } };
+    },
+    removeSite: (id) => {
+      const found = model.site(id);
+      if (!found) {
+        return null;
+      }
+      model.removeSite(id);
+      worlds.delete(id);
+      return { id: found.id, label: found.label, address: found.address };
+    },
+    window: () => model.viewport,
     seek: (atMs, sites) => model.seek(atMs, sites.map((site) => model.site(site.id)!)),
     live: (sites) => model.followLive(sites.map((site) => model.site(site.id)!)),
     layout: () => {
@@ -159,25 +186,32 @@ export function attachAgentLink(world: World): () => void {
   if (!agent) {
     return () => {};
   }
-  const answerOf = (method: string, params: unknown, site?: string): AgentAnswer => {
+  const answerOf = async (method: string, params: unknown, site?: string): Promise<AgentAnswer> => {
     try {
-      return callAgent(method, params, world, site);
+      // A move talks to a station and waits for the joint; the rest answer at once.
+      return method.startsWith('servos.') ? await servoCall(method, params, world, site) : callAgent(method, params, world, site);
     } catch (error) {
       return { ok: false, error: { message: `the console could not answer ${method}: ${error instanceof Error ? error.message : String(error)}` } };
     }
   };
   return agent.onCall((call) => {
-    // Every call is answered, whatever happened in answering it: an agent left waiting learns nothing.
-    const answer = answerOf(call.method, call.params, call.site);
-    if (answer.ok && (call.method.startsWith('layout.') || call.method === 'bench.orbit')) {
-      // Whatever changed the tree is told to whoever waits on events, with what it is now.
-      const tree = world.layout().tree;
-      agent.event('layout', { by: call.method, tree: tree ? treeToJson(tree) : null });
-    }
-    if (answer.ok && call.method.startsWith('bench.') && call.method !== 'bench.describe') {
-      // The bench that changed is one site's: the one the call named, or the first.
-      agent.event('bench', { by: call.method, site: world.site(call.site)?.id });
-    }
-    agent.reply(call.id, answer);
+    void (async () => {
+      // Every call is answered, whatever happened in answering it: an agent left waiting learns nothing.
+      const answer = await answerOf(call.method, call.params, call.site);
+      if (answer.ok && (call.method.startsWith('layout.') || call.method === 'bench.orbit')) {
+        // Whatever changed the tree is told to whoever waits on events, with what it is now.
+        const tree = world.layout().tree;
+        agent.event('layout', { by: call.method, tree: tree ? treeToJson(tree) : null });
+      }
+      if (answer.ok && call.method.startsWith('bench.') && call.method !== 'bench.describe') {
+        // The bench that changed is one site's: the one the call named, or the first.
+        agent.event('bench', { by: call.method, site: world.site(call.site)?.id });
+      }
+      if (answer.ok && (call.method === 'sites.add' || call.method === 'sites.remove')) {
+        // A station was attached or let go: whoever waits on events is told which sites there are now.
+        agent.event('sites', { by: call.method, sites: world.sites().map((site) => site.id) });
+      }
+      agent.reply(call.id, answer);
+    })();
   });
 }

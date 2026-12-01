@@ -16,6 +16,7 @@ import { Bench, type BenchStorage } from '../bench/bench.ts';
 import { ROBOT_PREFIX } from '../bench/document.ts';
 import { SignalCatalogue, lanesByThemselves, stampToMs } from './catalogue.ts';
 import { SeriesBuffer } from './live-buffer.ts';
+import { probeStation, stationCandidates, type ProbeRun } from './probe.ts';
 import { pickReading } from './readings.ts';
 import type { ThermalHeld, ThermalPicture } from '../hud/protocol.ts';
 
@@ -90,6 +91,8 @@ export class StationSession {
   problem = $state<StationProblem | null>(null);
   endpoint = $state<StationEndpoint | null>(null);
   frame = $state<FrameInfo | null>(null);
+  /** When the newest frame arrived, on this machine's clock; zero before one has. */
+  private frameAt = 0;
   /** The connection is up, but the station has not recorded any state yet. */
   waiting = $state(false);
   /** Increases whenever the catalogue changes; read `catalogue` when it does. */
@@ -156,6 +159,9 @@ export class StationSession {
   }
 
   private framesSeen = 0;
+  /** The addresses being tried for the station, and the count that says whether an answer is still wanted. */
+  private probeRun: ProbeRun | null = null;
+  private probeGeneration = 0;
   private readonly buffers = new Map<string, SeriesBuffer>();
   private pinnedByQueue = new Map<string, Array<{ id: string; path: string }>>();
 
@@ -177,11 +183,11 @@ export class StationSession {
     });
   }
 
-  /** Connects to a station. Returns why it could not, or null once it is connecting. */
+  /** Connects to a station. Returns why it could not, or null once its addresses are being tried. */
   connect(address: string): string | null {
-    let endpoint: StationEndpoint;
+    let candidates: StationEndpoint[];
     try {
-      endpoint = this.client.connect(address);
+      candidates = stationCandidates(address);
     } catch (error) {
       if (error instanceof InvalidStationAddress) {
         this.problem = { kind: 'invalid-address', message: error.message, fatal: true };
@@ -189,14 +195,50 @@ export class StationSession {
       }
       throw error;
     }
-    this.endpoint = endpoint;
+    const primary = candidates[0]!;
+    this.probeGeneration += 1;
+    const generation = this.probeGeneration;
+    this.probeRun?.stop();
+    this.probeRun = null;
+    this.client.disconnect();
     this.reset();
+    this.endpoint = primary;
+    this.stats = null;
+    this.problem = null;
+    this.status = 'connecting';
+
+    // The addresses are tried at once; the one that answers is connected to, and the rest are let go.
+    const run = probeStation(candidates);
+    this.probeRun = run;
+    void run.result.then((found) => {
+      if (generation !== this.probeGeneration) {
+        return;
+      }
+      this.probeRun = null;
+      // Nothing answered: keep trying the first candidate, as the console did before it guessed.
+      const endpoint = found ?? primary;
+      this.endpoint = endpoint;
+      try {
+        this.client.connect(endpoint.url);
+      } catch (error) {
+        this.problem = { kind: 'invalid-address', message: error instanceof Error ? error.message : String(error), fatal: true };
+        this.status = 'disconnected';
+      }
+    });
     return null;
   }
 
   disconnect(): void {
+    this.probeGeneration += 1;
+    this.probeRun?.stop();
+    this.probeRun = null;
     this.client.disconnect();
     this.endpoint = null;
+  }
+
+  /** True while the station is connected and a frame arrived in the last three quarters of a second. */
+  fresh(): boolean {
+    return this.status === 'connected' && this.frame !== null && Date.now() - this.frameAt < 750;
   }
 
   /** Live samples of one signal, newest last. */
@@ -303,6 +345,7 @@ export class StationSession {
   }
 
   private onFrame(frame: Frame): void {
+    this.frameAt = Date.now();
     const timeMs = stampToMs(frame.localStampNs) ?? Date.now();
     if (this.catalogue.ingest(frame) > 0) {
       this.catalogueVersion += 1;
@@ -310,10 +353,10 @@ export class StationSession {
     this.waiting = false;
     if (this.bench.noteFrame(frame)) {
       this.benchVersion += 1;
-      this.followBench();
-    } else {
-      this.poseBench();
     }
+    // Every frame, not only one that changed the bench: what a robot is may become known after it was first seen,
+    // and what was said about the bench may change on its own.
+    this.followBench();
 
     let failed = 0;
     for (const entry of frame.entries) {

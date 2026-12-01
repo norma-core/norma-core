@@ -12,7 +12,7 @@
 
 import type { Part } from '../layout/parts.ts';
 import { resolveTree } from '../layout/tree.ts';
-import { charactersIn, formatValue as laneValue, shortPath } from '../lib/format.ts';
+import { charactersIn, fitText, fitValue, formatValue as laneValue, shortPath } from '../lib/format.ts';
 import type { ComponentInput, Rect, SceneRect, SceneText, SignalShown } from './scene.ts';
 import type { HudTheme } from './theme.ts';
 
@@ -76,6 +76,7 @@ function said(signal: SignalShown): string {
 export function drawComponent(component: ComponentInput, rect: Rect, theme: HudTheme, into: { rects: SceneRect[]; texts: SceneText[] }, site: string): void {
   const { colors, fonts, text, shape, panelAlpha } = theme;
   const id = `component.${site}.${component.kind}:${component.key ?? ''}`;
+  const title = fitText(component.title, Math.max(0, rect.w - 32), 15, 10, 0.56);
   into.rects.push({
     key: `${id}.panel`,
     ...rect,
@@ -88,10 +89,10 @@ export function drawComponent(component: ComponentInput, rect: Rect, theme: HudT
   });
   into.texts.push({
     key: `${id}.title`,
-    text: component.title,
+    text: title.text,
     x: rect.x + 16,
     y: rect.y + 12,
-    size: 15,
+    size: title.size,
     color: colors.inkMuted,
     font: fonts.display,
     weight: text.label,
@@ -142,16 +143,19 @@ function drawReadout(rect: Rect, signal: SignalShown | undefined, ownBus: string
     return;
   }
   const words = said(signal);
-  const width = rect.w - SIDE * 2 - (beside ? NAME_ROOM : 0);
+  const width = Math.max(0, rect.w - SIDE * 2 - (beside ? NAME_ROOM : 0));
   const size = clamp(Math.min(rect.h * (over ? 0.4 : 0.7), (width / words.length) * 1.5), 12, 56);
+  const value = fitValue(words, width, size);
   if (over || beside) {
     const name = signal.servo ? servoLabel(signal.servo, ownBus) : signal.label;
+    const nameRoom = over ? rect.w - SIDE * 2 : NAME_ROOM;
+    const fittedName = fitText(shortPath(name, Math.max(1, charactersIn(nameRoom, 14, 0.56))), Math.max(0, nameRoom), 14, 10, 0.56);
     into.texts.push({
       key: `${key}.name`,
-      text: shortPath(name, charactersIn(over ? rect.w - SIDE * 2 : NAME_ROOM, 14)),
+      text: fittedName.text,
       x: rect.x + SIDE,
       y: rect.y + (over ? 10 : Math.max(2, (rect.h - 18) / 2)),
-      size: 14,
+      size: fittedName.size,
       color: colors.inkMuted,
       font: fonts.display,
       weight: text.label,
@@ -162,10 +166,10 @@ function drawReadout(rect: Rect, signal: SignalShown | undefined, ownBus: string
   }
   into.texts.push({
     key: `${key}.value`,
-    text: words,
+    text: value.text,
     x: beside ? rect.x + rect.w - SIDE : rect.x + SIDE,
     y: rect.y + (over ? 34 : Math.max(2, (rect.h - size * 1.2) / 2)),
-    size,
+    size: value.size,
     color: colors.ink,
     font: fonts.mono,
     weight: text.value,
@@ -190,8 +194,10 @@ function drawBars(rect: Rect, signals: readonly SignalShown[], options: Record<s
     const signal = signals[index]!;
     const y = rect.y + index * BAR_PITCH;
     const row = `${key}.${index}`;
-    into.texts.push({ key: `${row}.name`, text: rowLabel(signal, signals, ownBus), x: rect.x + SIDE, y: y + 4, size: 14, color: colors.inkMuted, font: fonts.display, weight: text.label, align: 'left', alpha: 1, tracking: 0 });
-    into.texts.push({ key: `${row}.value`, text: said(signal), x: rect.x + rect.w - SIDE, y: y + 4, size: 14, color: colors.ink, font: fonts.mono, weight: text.readout, align: 'right', alpha: 1, tracking: 0 });
+    const label = fitText(rowLabel(signal, signals, ownBus), Math.max(0, nameW - 8), 14, 11, 0.56);
+    const reading = fitValue(said(signal), Math.max(0, VALUE_ROOM - 8), 14);
+    into.texts.push({ key: `${row}.name`, text: label.text, x: rect.x + SIDE, y: y + 4, size: label.size, color: colors.inkMuted, font: fonts.display, weight: text.label, align: 'left', alpha: 1, tracking: 0 });
+    into.texts.push({ key: `${row}.value`, text: reading.text, x: rect.x + rect.w - SIDE, y: y + 4, size: reading.size, color: colors.ink, font: fonts.mono, weight: text.readout, align: 'right', alpha: 1, tracking: 0 });
     const x = rect.x + SIDE + nameW + 8;
     const w = rect.x + rect.w - SIDE - VALUE_ROOM - 8 - x;
     if (w < 8) {
@@ -243,7 +249,8 @@ function drawTable(rect: Rect, signals: readonly SignalShown[], ownBus: string |
     const signal = signals[index]!;
     const y = rect.y + (heading ? ROW_PITCH : 0) + index * ROW_PITCH + 2;
     const row = `${key}.${index}`;
-    into.texts.push({ key: `${row}.name`, text: rowLabel(signal, signals, ownBus), x: rect.x + SIDE, y, size: 14, color: colors.inkMuted, font: fonts.display, weight: text.label, align: 'left', alpha: 1, tracking: 0 });
+    const name = fitText(rowLabel(signal, signals, ownBus), Math.max(0, now - rect.x - SIDE - 8), 14, 11, 0.56);
+    into.texts.push({ key: `${row}.name`, text: name.text, x: rect.x + SIDE, y, size: name.size, color: colors.inkMuted, font: fonts.display, weight: text.label, align: 'left', alpha: 1, tracking: 0 });
     column(`${index}.now`, formatValue(signal.value), now, y, 14, colors.ink, text.readout);
     if (roomForRange) {
       column(`${index}.min`, formatValue(signal.min), least, y, 14, colors.inkFaint, text.readout);
@@ -253,5 +260,6 @@ function drawTable(rect: Rect, signals: readonly SignalShown[], ownBus: string |
 }
 
 function nothingToShow(rect: Rect, key: string, theme: HudTheme, into: { texts: SceneText[] }): void {
-  into.texts.push({ key: `${key}.empty`, text: 'nothing to show yet', x: rect.x + SIDE, y: rect.y + 8, size: 14, color: theme.colors.inkFaint, font: theme.fonts.display, weight: theme.text.label, align: 'left', alpha: 1, tracking: 0 });
+  const note = fitText('nothing to show yet', Math.max(0, rect.w - SIDE * 2), 14, 10, 0.56);
+  into.texts.push({ key: `${key}.empty`, text: note.text, x: rect.x + SIDE, y: rect.y + 8, size: note.size, color: theme.colors.inkFaint, font: theme.fonts.display, weight: theme.text.label, align: 'left', alpha: 1, tracking: 0 });
 }

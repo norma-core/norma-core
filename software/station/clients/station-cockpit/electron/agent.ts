@@ -6,16 +6,21 @@
  *   - `POST /rpc` with `{ method, params }`, answered with JSON, and
  *     `GET /events`, which streams what changes: `scripts/agent.mjs` uses these;
  *   - `POST /mcp`: the methods as tools of the Model Context Protocol, over
- *     its Streamable HTTP transport (`mcp.ts`), for any MCP client.
+ *     its Streamable HTTP transport (`mcp.ts`), for any MCP client;
+ *   - `GET /agent/<token>`: a Markdown guide to the console, with its API,
+ *     its MCP entry and what to read first, for a coding agent's chat.
  *
  * It is on unless the app is started with `COCKPIT_AGENT=0`.
  *
  * Whoever holds the token may call. The token is random, made once and kept
- * in a file only its user may read (`agent.token`), and never printed by the
- * console: a client's configuration quotes it, and has to keep working from
- * one run to the next, as does the port. The address, the token and a
- * ready-made MCP entry are written to `agent.json` in the user data. An agent
- * finds them there, as it finds a door where the key was left.
+ * in a file only its user may read (`agent.token`), and never written to the
+ * console's log: a client's configuration quotes it, and has to keep working
+ * from one run to the next, as does the port. The console's own Agent card
+ * shows the guide URL, which carries the token, to the person at the screen
+ * to copy; that is the one place the console shows it. The address, the
+ * token, the guide URL and a ready-made MCP entry are written to `agent.json`
+ * in the user data. An agent finds them there, as it finds a door where the
+ * key was left.
  *
  * The link itself decides nothing about what a call does: it carries the call
  * to the console's renderer, which answers it, and carries the answer back.
@@ -26,6 +31,7 @@ import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from '
 import { join } from 'node:path';
 import type { AgentAnswer } from '../shared/bridge';
 import { METHODS } from '../shared/agent-methods';
+import { agentGuide } from './agent-guide';
 import { answerAll, parseError, PROTOCOL_VERSIONS, type Capture, type RpcResponse } from './mcp';
 
 /** The most a call's body may hold: a layout is a few kilobytes. */
@@ -46,6 +52,8 @@ export interface AgentLink {
   port: number;
   /** The MCP endpoint, for a client's configuration. */
   mcp: { type: 'http'; url: string; headers: { Authorization: string } };
+  /** The guide URL, for a coding agent's chat; it carries the token. */
+  guide: string;
   /** Tells whoever waits on events. */
   event(name: string, detail: unknown): void;
   close(): void;
@@ -145,6 +153,18 @@ function send(response: ServerResponse, status: number, body: unknown): void {
   response.end(text);
 }
 
+/** The guide as Markdown: text, never a page that runs anything, and never kept. */
+function sendGuide(response: ServerResponse, text: string): void {
+  response.writeHead(200, {
+    'content-type': 'text/markdown; charset=utf-8',
+    'content-length': Buffer.byteLength(text),
+    'cache-control': 'no-store',
+    'x-content-type-options': 'nosniff',
+    'referrer-policy': 'no-referrer',
+  });
+  response.end(text);
+}
+
 /** Reads one POST's body as MCP messages, as its content type says they are written. */
 async function readMcp(request: IncomingMessage): Promise<unknown> {
   const type = request.headers['content-type'] ?? '';
@@ -166,9 +186,31 @@ const versionOf = (request: IncomingMessage): string | undefined => {
 
 export function startAgentLink(options: AgentLinkOptions): Promise<AgentLink> {
   const token = tokenOf(options.userData);
+  /** The guide as it is served: made once the port is known. */
+  let guideText = '';
   const streams = new Set<ServerResponse>();
   const server: Server = createServer((request, response) => {
     const path = new URL(request.url ?? '/', 'http://localhost').pathname;
+    if (path === '/agent' || path.startsWith('/agent/')) {
+      // The guide carries the token, so a page in a browser that somehow named it is refused as the rest of the link is.
+      if (request.headers.origin !== undefined) {
+        send(response, 403, { ok: false, error: { message: 'the link is not for a page in a browser' } });
+        return;
+      }
+      // The token may be in the path, where the URL a person pastes carries it, or in the header, as the other routes take it.
+      const inPath = path.startsWith('/agent/') ? path.slice('/agent/'.length) : '';
+      if (!sameToken(inPath !== '' ? inPath : bearerOf(request))) {
+        send(response, 404, { ok: false, error: { message: 'not found' } });
+        return;
+      }
+      if (request.method !== 'GET') {
+        response.writeHead(405, { allow: 'GET', 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+        response.end(JSON.stringify({ ok: false, error: { message: 'the guide is read with GET' } }));
+        return;
+      }
+      sendGuide(response, guideText);
+      return;
+    }
     if (!allowed(request)) {
       // Nothing is said of what is here to whoever does not hold the token.
       send(response, 404, { ok: false, error: { message: 'not found' } });
@@ -205,14 +247,18 @@ export function startAgentLink(options: AgentLinkOptions): Promise<AgentLink> {
     void rpcCall(request, response);
   });
 
-  const allowed = (request: IncomingMessage): boolean => {
+  /** The token a request carries in its header, or nothing. */
+  const bearerOf = (request: IncomingMessage): string => {
     const said = request.headers.authorization ?? '';
-    const given = said.startsWith('Bearer ') ? said.slice(7) : '';
+    return said.startsWith('Bearer ') ? said.slice(7) : '';
+  };
+  // Compared in constant time, and only where both are as long as each other: the length is no secret either.
+  const sameToken = (given: string): boolean => {
     const a = Buffer.from(given);
     const b = Buffer.from(token);
-    // Compared in constant time, and only where both are as long as each other: the length is no secret either.
     return a.length === b.length && timingSafeEqual(a, b);
   };
+  const allowed = (request: IncomingMessage): boolean => sameToken(bearerOf(request));
 
   /** `POST /rpc`: one call, one answer. */
   async function rpcCall(request: IncomingMessage, response: ServerResponse): Promise<void> {
@@ -318,14 +364,19 @@ export function startAgentLink(options: AgentLinkOptions): Promise<AgentLink> {
     };
     const port = await stand(Date.now() + (options.portWaitMs ?? PORT_WAIT_MS));
     const url = `http://127.0.0.1:${port}`;
+    const guide = `${url}/agent/${token}`;
+    const mcp = { type: 'http' as const, url: `${url}/mcp`, headers: { Authorization: `Bearer ${token}` } };
+    // The guide says the same methods the server answers: made once the address is known, and served as it is.
+    guideText = agentGuide({ url, token, server: options.server ?? { name: 'station-cockpit', version: '' } });
     const file = agentFile(options.userData);
     mkdirSync(options.userData, { recursive: true });
-    writeFileSync(file, JSON.stringify({ url, token, mcp: { type: 'http', url: `${url}/mcp`, headers: { Authorization: `Bearer ${token}` } } }), { mode: 0o600 });
+    writeFileSync(file, JSON.stringify({ url, token, guide, mcp }), { mode: 0o600 });
     return {
       url,
       token,
       port,
-      mcp: { type: 'http' as const, url: `${url}/mcp`, headers: { Authorization: `Bearer ${token}` } },
+      mcp,
+      guide,
       event: (name: string, detail: unknown) => {
         const line = `event: ${name}\ndata: ${JSON.stringify(detail)}\n\n`;
         for (const stream of streams) {

@@ -1,13 +1,13 @@
 import { contextBridge, ipcRenderer } from 'electron';
 // Type only: a sandboxed preload cannot load other files, so nothing may be
 // imported here at run time. Keep the shape in step with shared/bridge.ts.
-import type { AgentAnswer, AgentCall, CockpitAgent, CockpitBridge } from '../shared/bridge';
+import type { AgentAnswer, AgentCall, AgentLinkInfo, CockpitAgent, CockpitBridge } from '../shared/bridge';
 
 /** The main process names the link in the renderer's arguments, where nothing else may tell the preload of it. */
 const AGENT_FLAG = '--cockpit-agent';
 
 const bridge: CockpitBridge = {
-  version: 3,
+  version: 4,
   platform: process.platform,
   chrome: process.versions.chrome ?? '',
   electron: process.versions.electron ?? '',
@@ -30,6 +30,23 @@ bridge.openSites = (handler) => {
   }
   return () => {
     opening = null;
+  };
+};
+
+// Where the agent link is: the page shows its guide URL and MCP entry. The info is kept for a page that asks after it arrived.
+let agentLinkHandler: ((info: AgentLinkInfo) => void) | null = null;
+let agentLinkInfo: AgentLinkInfo | null = null;
+ipcRenderer.on('cockpit:agent-link', (_event, info: AgentLinkInfo) => {
+  agentLinkInfo = info;
+  agentLinkHandler?.(info);
+});
+bridge.onAgentLink = (handler) => {
+  agentLinkHandler = handler;
+  if (agentLinkInfo) {
+    handler(agentLinkInfo);
+  }
+  return () => {
+    agentLinkHandler = null;
   };
 };
 

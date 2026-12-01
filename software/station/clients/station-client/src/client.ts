@@ -146,6 +146,16 @@ export class StationClient extends Emitter<StationEvents> {
     return this.live.latest;
   }
 
+  /**
+   * Appends packets to a queue on the station, as a client's command does: the
+   * queue is the full address (`/station/commands`) or the station-relative
+   * name (`commands`). Resolves with the entries' ids once the station has
+   * acknowledged the write; rejects when it is not connected or does not.
+   */
+  enqueue(queueId: string, packets: readonly Uint8Array[]): Promise<Uint8Array[]> {
+    return this.normfs.enqueue(queueId, packets);
+  }
+
   /** Connects to a station and keeps the connection up until `disconnect`. */
   connect(input: string): StationEndpoint {
     // Throws InvalidStationAddress before any state changes.
