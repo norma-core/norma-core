@@ -51,7 +51,7 @@ export default function SysinfoGrid({ data }: SysinfoGridProps) {
       <div className="bg-surface-primary rounded p-2 max-h-48 overflow-y-auto">
         <div className="text-xs text-text-label border-b border-border-default pb-1 mb-1">CPU ({data.data?.cpu?.length || 0})</div>
         {data.data?.cpu?.map((cpu, idx) => (
-          <div key={idx} className="flex justify-between text-xs">
+          <div key={cpu.name} className="flex justify-between text-xs">
             <span className="text-accent-danger">C{idx}</span>
             <span className="text-accent-data">{cpu.usage?.toFixed(1)}%</span>
             <span className="text-text-label">{cpu.frequency && Number(cpu.frequency) > 0 ? `${(Number(cpu.frequency) / 1000).toFixed(2)}GHz` : ''}</span>
@@ -91,8 +91,8 @@ export default function SysinfoGrid({ data }: SysinfoGridProps) {
 
       <div className="bg-surface-primary rounded p-2 max-h-48 overflow-y-auto">
         <div className="text-xs text-text-label border-b border-border-default pb-1 mb-1">Disks ({data.data?.disks?.length || 0})</div>
-        {data.data?.disks?.map((disk, idx) => (
-          <div key={idx} className="text-xs mb-1">
+        {data.data?.disks?.map((disk) => (
+          <div key={`${disk.name}:${disk.mountPoint}`} className="text-xs mb-1">
             <div className="flex justify-between">
               <span className="text-accent-secondary">{disk.mountPoint}</span>
               <span className="text-text-muted text-[10px]">{disk.fs}</span>
@@ -104,8 +104,8 @@ export default function SysinfoGrid({ data }: SysinfoGridProps) {
 
       <div className="bg-surface-primary rounded p-2 max-h-48 overflow-y-auto">
         <div className="text-xs text-text-label border-b border-border-default pb-1 mb-1">Network ({data.data?.networks?.length || 0})</div>
-        {data.data?.networks?.map((net, idx) => (
-          <div key={idx} className="text-xs mb-1">
+        {data.data?.networks?.map((net) => (
+          <div key={net.iface} className="text-xs mb-1">
             <div className="flex justify-between">
               <span className="text-accent-info">{net.iface}</span>
               <span className="text-accent-data text-[10px]">↓{(Number(net.bytesReceived || 0) / (1024 * 1024)).toFixed(1)} ↑{(Number(net.bytesTransmitted || 0) / (1024 * 1024)).toFixed(1)}MB</span>
@@ -117,8 +117,8 @@ export default function SysinfoGrid({ data }: SysinfoGridProps) {
 
       <div className="bg-surface-primary rounded p-2 max-h-48 overflow-y-auto">
         <div className="text-xs text-text-label border-b border-border-default pb-1 mb-1">Temp ({data.data?.temperatures?.length || 0})</div>
-        {data.data?.temperatures?.map((temp, idx) => (
-          <div key={idx} className="flex justify-between text-xs">
+        {data.data?.temperatures?.map((temp) => (
+          <div key={temp.id} className="flex justify-between text-xs">
             <span className="text-text-secondary">{temp.name || temp.id}</span>
             <span className={temp.value && temp.critical && temp.value > temp.critical ? "text-accent-critical" : "text-accent-danger"}>{temp.value?.toFixed(1)}°C</span>
           </div>
@@ -180,8 +180,8 @@ export default function SysinfoGrid({ data }: SysinfoGridProps) {
                 {signal.accessTech}: {signalMetrics(signal)}
               </div>
             ))}
-            {modem.errors?.map((error, errorIdx) => (
-              <div key={`${error.scope || 'error'}-${errorIdx}`} className="text-[10px] text-accent-critical truncate" title={error.message || ''}>
+            {modem.errors?.map((error) => (
+              <div key={`${error.appStartId}:${error.monotonicStampNs}:${error.scope}:${error.path}`} className="text-[10px] text-accent-critical truncate" title={error.message || ''}>
                 {error.scope}: {error.message}
               </div>
             ))}

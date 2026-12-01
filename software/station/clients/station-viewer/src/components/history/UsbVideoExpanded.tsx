@@ -63,7 +63,7 @@ export default function UsbVideoExpanded({ data, queueId, entryId, onImageClick 
           <div className="text-xs text-text-label mb-1">Frame Timestamps ({data.frames.stamps.length}):</div>
           <div className="bg-surface-primary p-2 rounded text-xs max-h-32 overflow-y-auto space-y-1">
             {data.frames.stamps.map((stamp, idx) => (
-              <div key={idx} className="text-accent-data font-mono">
+              <div key={`${stamp.appStartId}:${stamp.index}:${stamp.monotonicStampNs}`} className="text-accent-data font-mono">
                 Frame {idx + 1}: {formatTimestamp(stamp)}
                 {stamp.index && <span className="text-text-label ml-2">(idx: {stamp.index.toString()})</span>}
               </div>
