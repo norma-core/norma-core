@@ -749,7 +749,7 @@ fn send_tx(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::AtomicU8;
+    use std::sync::atomic::{AtomicU8, AtomicUsize};
 
     #[derive(Default)]
     struct QueueRegistry(Mutex<Vec<(String, bool)>>);
@@ -848,10 +848,13 @@ mod tests {
     }
 
     async fn check_fallback_handoff(fail_formats: bool) {
+        // Concurrent cases can read the same clock tick, especially on macOS.
+        static NEXT_DIR_ID: AtomicUsize = AtomicUsize::new(0);
         let dir = std::env::temp_dir().join(format!(
-            "usbvideo-queue-fallback-{}-{}",
+            "usbvideo-queue-fallback-{}-{}-{}",
             std::process::id(),
-            normfs_time::local_stamp_ns()
+            normfs_time::local_stamp_ns(),
+            NEXT_DIR_ID.fetch_add(1, Ordering::Relaxed)
         ));
         let normfs = Arc::new(
             NormFS::new(
