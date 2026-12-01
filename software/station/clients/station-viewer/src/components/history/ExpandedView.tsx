@@ -325,6 +325,7 @@ export default function ExpandedView({ data, type, rawData, queueId, entryId }: 
             <div className="bg-surface-primary p-2 rounded text-xs">
               <div className="text-accent-data mb-1">Board Commands:</div>
               {data.boardCommands?.map((command, index) => (
+                // eslint-disable-next-line react/no-array-index-key -- The protocol position identifies a command in this ordered snapshot; identical commands may repeat.
                 <div key={`${index}-${command.durationMs ?? 0}`} className="text-text-secondary">
                   #{index + 1}: Payload {command.payload?.length ?? 0} bytes, Duration {command.durationMs ?? 0}ms, Response {command.responseExpected ? 'yes' : 'no'}
                 </div>

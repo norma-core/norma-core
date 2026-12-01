@@ -1,4 +1,4 @@
-import { forwardRef, useEffect, useImperativeHandle, useLayoutEffect, useRef } from 'react';
+import { forwardRef, useEffect, useEffectEvent, useImperativeHandle, useLayoutEffect, useRef, type Ref } from 'react';
 import * as THREE from 'three';
 import { useTheme } from '@/hooks/useTheme';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
@@ -23,8 +23,9 @@ const BaseRobotRenderer = forwardRef<BaseRobotRendererRef, BaseRobotRendererProp
   <RobotScene key={props.urdfPath} {...props} ref={ref} />
 ));
 
-const RobotScene = forwardRef<BaseRobotRendererRef, BaseRobotRendererProps>((props, ref) => {
+function RobotScene(props: BaseRobotRendererProps & { ref?: Ref<BaseRobotRendererRef> }) {
   const {
+    ref,
     busSerialNumber,
     bus,
     urdfPath,
@@ -68,7 +69,7 @@ const RobotScene = forwardRef<BaseRobotRendererRef, BaseRobotRendererProps>((pro
     return new THREE.GridHelper(2, 20, colors.gridPrimary, colors.gridSecondary);
   };
 
-  const applySceneTheme = () => {
+  const applySceneTheme = useEffectEvent(() => {
     if (!sceneRef.current) return;
 
     const colors = getRendererThemeColors(theme);
@@ -81,17 +82,17 @@ const RobotScene = forwardRef<BaseRobotRendererRef, BaseRobotRendererProps>((pro
 
     sceneRef.current.gridHelper = createGridHelper();
     sceneRef.current.scene.add(sceneRef.current.gridHelper);
-  };
+  });
 
-  const applyMotorStates = () => {
+  const applyMotorStates = useEffectEvent(() => {
     const arm = sceneRef.current?.arm;
     if (!arm || !bus?.motors?.length) return;
     const { positions, statuses } = motorsToArmState(bus.motors);
     arm.setMotorPositions(positions);
     arm.setMotorStatuses(statuses);
-  };
+  });
 
-  const loadRobot = () => {
+  const loadRobot = useEffectEvent(() => {
     // The scene this load was started for; a result landing in another mount's scene is dropped.
     const target = sceneRef.current;
     const loader = new URDFLoader();
@@ -160,7 +161,7 @@ const RobotScene = forwardRef<BaseRobotRendererRef, BaseRobotRendererProps>((pro
         console.error('An error occurred loading the URDF:', error);
       }
     );
-  };
+  });
 
   useEffect(() => {
     if (!mountRef.current) return;
@@ -266,12 +267,12 @@ const RobotScene = forwardRef<BaseRobotRendererRef, BaseRobotRendererProps>((pro
     },
   }));
 
-  useEffect(applyMotorStates, [bus?.motors]);
+  useEffect(() => { applyMotorStates(); }, [bus?.motors]);
 
   return (
     <div ref={mountRef} className="w-full h-full" />
   );
-});
+}
 
 class Arm {
   id: string;
