@@ -212,10 +212,11 @@ Hikmicro driver. With neither feature enabled, Linux USB video discovers no
 cameras. macOS continues to use AVFoundation independently of these features.
 
 The initial V4L2 backend supports single-planar MJPEG, YUYV, RGB24 and BGR24
-with discrete resolutions and frame intervals. Both Linux backends skip
-non-removable (`fixed`) cameras by default, matching macOS's exclusion of
-built-in cameras. Cameras with unknown or missing removability information
-remain eligible. There is no runtime setting for this filter.
+with discrete resolutions and frame intervals. Both Linux backends exclude
+built-in cameras when every USB connection up to the root hub is known to be
+`fixed`. A fixed port inside an external composite camera, such as Orbbec RGB,
+does not establish that the camera is built into the host. A removable, unknown,
+or missing classification anywhere on the upstream path keeps it eligible.
 Hikmicro cameras use their dedicated driver.
 Device permissions still apply; an active capture by another application may
 make a camera busy.
@@ -494,8 +495,7 @@ NORMA_V4L2_TEST_DEVICE=/dev/video0 cargo test -p usbvideo --no-default-features 
 ```
 
 This test opens only the explicitly selected node and bypasses discovery,
-including the built-in camera filter. Normal Station discovery still excludes
-fixed cameras.
+including the built-in camera filter.
 
 ## 📖 License
 

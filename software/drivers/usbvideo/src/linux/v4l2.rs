@@ -240,9 +240,7 @@ fn usb_identity(video_path: &Path) -> Option<CameraNode> {
     let usb = device
         .ancestors()
         .find(|path| path.join("idVendor").is_file())?;
-    // Exclude built-in cameras as on macOS, but retain devices whose
-    // removability is unknown or unavailable.
-    if attribute(usb, "removable").as_deref() == Some("fixed") {
+    if super::removability::is_fixed_to_host(usb) {
         return None;
     }
     let vendor = u16::from_str_radix(&attribute(usb, "idVendor")?, 16).ok()?;
@@ -969,10 +967,25 @@ mod tests {
     }
 
     #[test]
-    fn discovery_excludes_fixed_and_hikmicro_cameras() {
+    fn discovery_excludes_camera_fixed_to_root_hub() {
         let sysfs = SysfsFixture::new();
-        let internal = sysfs.node("video0", (1, 2), 0, 0, "1234", "fixed");
-        assert!(usb_identity(&internal).is_none());
+        fs::write(sysfs.0.join("idVendor"), "1d6b").unwrap();
+        fs::write(sysfs.0.join("devpath"), "0").unwrap();
+        let camera = sysfs.node("video0", (1, 2), 0, 0, "1234", "fixed");
+        assert!(usb_identity(&camera).is_none());
+    }
+
+    #[test]
+    fn discovery_keeps_fixed_cameras_but_excludes_hikmicro() {
+        let sysfs = SysfsFixture::new();
+        // The Orbbec RGB camera reports a fixed port inside its external hub.
+        let orbbec = sysfs.node("video0", (3, 10), 0, 0, "2bc5", "fixed");
+        fs::write(sysfs.0.join("usb-3-10/idProduct"), "050f").unwrap();
+        let camera = usb_identity(&orbbec)
+            .expect("a fixed USB port must not hide an external camera")
+            .camera;
+        assert_eq!(camera.unique_id, "/dev/video0");
+        assert_eq!((camera.vendor_id, camera.product_id), (0x2bc5, 0x050f));
         let external = sysfs.node("video2", (1, 3), 0, 0, "1234", "removable");
         assert!(usb_identity(&external).is_some());
         let unknown = sysfs.node("video3", (1, 5), 0, 0, "1234", "unknown");

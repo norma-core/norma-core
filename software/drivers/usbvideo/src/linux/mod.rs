@@ -12,6 +12,8 @@ use tokio::sync::{Notify, broadcast};
 use tokio::time::Duration;
 #[cfg(feature = "libuvc")]
 mod ffi;
+#[cfg(any(feature = "libuvc", feature = "v4l2"))]
+mod removability;
 #[cfg(feature = "v4l2")]
 mod v4l2;
 

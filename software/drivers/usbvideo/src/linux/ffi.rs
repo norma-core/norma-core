@@ -76,12 +76,11 @@ fn fixed_usb_devices(usb_devices_path: &Path) -> HashSet<(u32, u32)> {
     let Ok(entries) = fs::read_dir(usb_devices_path) else {
         return HashSet::new();
     };
-
     entries
         .flatten()
         .filter_map(|entry| {
             let path = entry.path();
-            if fs::read_to_string(path.join("removable")).ok()?.trim() != "fixed" {
+            if !super::removability::is_fixed_to_host(&path) {
                 return None;
             }
             let bus = fs::read_to_string(path.join("busnum")).ok()?;
@@ -99,8 +98,6 @@ pub fn get_available_cameras(context: *mut uvc_context) -> Vec<usbvideo::Camera>
         return cameras;
     }
 
-    // Like macOS discovery, exclude built-in cameras. Unknown removability
-    // remains eligible because Linux cannot classify every USB port.
     let fixed_devices = fixed_usb_devices(Path::new("/sys/bus/usb/devices"));
 
     unsafe {
@@ -130,7 +127,6 @@ pub fn get_available_cameras(context: *mut uvc_context) -> Vec<usbvideo::Camera>
                 i += 1;
                 continue;
             }
-
             let mut desc = std::mem::MaybeUninit::<*mut uvc_device_descriptor>::uninit();
             let desc_err = uvc_get_device_descriptor(device_ptr, desc.as_mut_ptr());
 
@@ -623,32 +619,4 @@ pub fn get_last_frame(
     }
 
     Ok(latest_frame_info)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn only_fixed_devices_are_classified_as_fixed() {
-        let sysfs = std::env::temp_dir().join(format!("usbvideo-fixed-{}", std::process::id()));
-        for (name, bus, device, removable) in [
-            ("1-1", "1", "2", Some("fixed\n")),
-            ("2-1", "2", "2", Some("unknown\n")),
-            ("2-2", "2", "3", Some("removable\n")),
-            ("2-3", "2", "4", None),
-        ] {
-            let path = sysfs.join(name);
-            fs::create_dir_all(&path).unwrap();
-            fs::write(path.join("busnum"), bus).unwrap();
-            fs::write(path.join("devnum"), device).unwrap();
-            if let Some(removable) = removable {
-                fs::write(path.join("removable"), removable).unwrap();
-            }
-        }
-
-        let fixed = fixed_usb_devices(&sysfs);
-        fs::remove_dir_all(sysfs).unwrap();
-        assert_eq!(fixed, HashSet::from([(1, 2)]));
-    }
 }
