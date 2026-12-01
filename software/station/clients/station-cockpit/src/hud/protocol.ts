@@ -1,0 +1,68 @@
+import type { CameraInfo, CameraStatus, ThermalStatus } from '@normacore/station-client';
+import type { RobotSpec } from './robot.ts';
+import type { Scene } from './scene.ts';
+
+/**
+ * Main thread to worker. The canvas travels once, at start-up; so does each
+ * mesh of a robot, the first time it is sent.
+ */
+/**
+ * Scenes per second at most; the ticker keeps animating between them. The console
+ * builds no scene more often than this, since the HUD would drop it; and the HUD,
+ * in turn, shows a camera's frame with the next scene's draw rather than in one
+ * of its own.
+ */
+export const SCENE_INTERVAL_MS = 1000 / 30;
+
+export type HudCommand =
+  | { type: 'init'; canvas: OffscreenCanvas; width: number; height: number; dpr: number; backend: 'webgpu' | 'webgl' }
+  | { type: 'resize'; width: number; height: number; dpr: number }
+  | { type: 'scene'; scene: Scene }
+  /** A robot to draw, from its description; it appears with the next scene that names it. On the bench it stands with the others in one scene; on its own it fills a tile. */
+  | { type: 'robot'; spec: RobotSpec; standIn: 'bench' | 'tile' }
+  | { type: 'robot.mesh'; id: string; file: string; buffer: ArrayBuffer }
+  | { type: 'robot.settled'; id: string }
+  | { type: 'robot.forget'; id: string }
+  /** A camera to follow where it is drawn; its picture appears with the next scene that places it. The frames never leave the worker. */
+  | { type: 'camera'; id: string; queue: string; url: string }
+  | { type: 'camera.stop'; id: string }
+  /** A thermal camera to follow where it is drawn, as a camera is; what its frames measure goes with the scene. */
+  | { type: 'thermal'; id: string; queue: string; url: string }
+  /** A thermal camera held at an entry of its queue as it was recorded, in place of its live frames, until it is shown live again. */
+  | { type: 'thermal.at'; id: string; entry: bigint }
+  /** A thermal camera back to its live frames. */
+  | { type: 'thermal.live'; id: string }
+  | { type: 'thermal.stop'; id: string };
+
+/**
+ * What a thermal camera shows in place of its live frames: a frame as it was
+ * recorded, at a moment the timeline is paused on. It is read on the stream's
+ * connection, so it takes a moment to arrive.
+ */
+export type ThermalHeld = { state: 'reading' } | { state: 'shown'; atMs: number | null } | { state: 'failed'; error: string };
+
+/** A thermal camera's picture as last drawn: what it measures, and where its frame is from. */
+export interface ThermalPicture {
+  /** The sensor's size in pixels. */
+  width: number;
+  height: number;
+  /** Station wall-clock time of the frame, in milliseconds; null where its entry carries none. */
+  atMs: number | null;
+  /** A frame as it was recorded; false for the newest the stream handed over. */
+  recorded: boolean;
+  /** What the picture measures in degrees Celsius, where the camera is calibrated; nulls where it is of raw values. */
+  min: number | null;
+  max: number | null;
+  center: number | null;
+  average: number | null;
+}
+
+/** Worker to main thread. */
+export type HudEvent =
+  | { type: 'ready'; backend: string }
+  | { type: 'failed'; message: string }
+  | { type: 'camera.status'; id: string; status: CameraStatus; info: CameraInfo }
+  /** What a thermal camera's stream says of itself, and whether its picture is held at a frame as it was recorded. */
+  | { type: 'thermal.status'; id: string; status: ThermalStatus; held: ThermalHeld | null }
+  /** A thermal camera's picture as last drawn, with every picture that changes what it measures; null where none is. */
+  | { type: 'thermal.reads'; id: string; picture: ThermalPicture | null };

@@ -1,0 +1,361 @@
+import { app, BrowserWindow, ipcMain, Menu, session, shell } from 'electron';
+import { readFileSync } from 'node:fs';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { DEFAULT_PORT, startAgentLink, type AgentLink } from './agent';
+import type { AgentAnswer } from '../shared/bridge';
+import type { Capture } from './mcp';
+import { stationsIn } from './stations';
+import { loadWindowState, saveWindowState, type WindowState } from './window-state';
+
+const WEBSITE = 'https://normacore.dev/';
+const DEV_URL = process.env.COCKPIT_DEV_URL;
+const MIN_WIDTH = 960;
+const MIN_HEIGHT = 600;
+/** Where a station's web interface keeps the descriptions of its robots. */
+const ROBOTS_PATH = '/devices/';
+/** How long a window has to give its picture before the agent is told it did not. */
+const CAPTURE_MS = 5_000;
+/** What a picture is kept at where it is asked for as jpeg: small to carry, and soft enough to see by. */
+const JPEG_QUALITY = 85;
+
+// Lets tests and portable installs keep their settings apart from a normal install's.
+const userDataOverride = process.env.COCKPIT_USER_DATA;
+if (userDataOverride) {
+  app.setPath('userData', path.resolve(userDataOverride));
+}
+
+const gotLock = app.requestSingleInstanceLock();
+
+/**
+ * The agent link, on unless the app is started with `COCKPIT_AGENT=0`: it is
+ * how an MCP client on this machine reaches the console. Its calls reach the
+ * console's renderer through these channels and no others: a call goes one
+ * way, its answer the other, an event out.
+ */
+const AGENT_ENV = 'COCKPIT_AGENT';
+const AGENT_PORT_ENV = 'COCKPIT_AGENT_PORT';
+const agentWanted = process.env[AGENT_ENV] !== '0';
+const agentPort = Number(process.env[AGENT_PORT_ENV]) || DEFAULT_PORT;
+const pending = new Map<number, { window: BrowserWindow; answer: (answer: AgentAnswer) => void }>();
+let nextCall = 0;
+let agentLink: AgentLink | null = null;
+
+function askConsole(window: BrowserWindow, method: string, params: unknown, site?: string): Promise<AgentAnswer> {
+  return new Promise((resolve) => {
+    nextCall += 1;
+    pending.set(nextCall, { window, answer: resolve });
+    window.webContents.send('cockpit:agent-call', { id: nextCall, method, params, ...(site === undefined ? {} : { site }) });
+  });
+}
+
+ipcMain.on('cockpit:agent-reply', (_event, reply: { id: number; answer: AgentAnswer }) => {
+  const waiting = pending.get(reply.id);
+  pending.delete(reply.id);
+  waiting?.answer(reply.answer);
+});
+
+ipcMain.on('cockpit:agent-event', (_event, said: { name: string; detail: unknown }) => {
+  agentLink?.event(said.name, said.detail);
+});
+
+/** A console that cannot answer, because its window is gone, says so rather than leaving an agent waiting. */
+function forgetCallsOf(window: BrowserWindow): void {
+  for (const [id, waiting] of pending) {
+    if (waiting.window === window) {
+      pending.delete(id);
+      waiting.answer({ ok: false, error: { message: 'the console closed before it could answer' } });
+    }
+  }
+}
+
+/**
+ * The console's own version, as an MCP server tells of itself. Run from
+ * source, Electron answers with its own version where the package's should
+ * be; then the package's is read.
+ */
+function consoleVersion(): string {
+  const version = app.getVersion();
+  if (version !== process.versions.electron) {
+    return version;
+  }
+  try {
+    const read = (JSON.parse(readFileSync(path.join(__dirname, '..', '..', 'package.json'), 'utf8')) as { version?: unknown }).version;
+    return typeof read === 'string' ? read : version;
+  } catch {
+    return version;
+  }
+}
+
+/**
+ * A picture of the console's window for the agent link: the page as it
+ * stands, whole, taken by the compositor at the screen's own density, and
+ * only the copy is brought to the size asked for. Nothing about the window
+ * changes for it, so the picture is what whoever sits before the screen sees.
+ */
+const captureScreen: Capture = async (asked) => {
+  const window = BrowserWindow.getAllWindows().find((at) => !at.isDestroyed());
+  if (!window) {
+    throw new Error('the console has no window open');
+  }
+  // The content's size in the window's own pixels; the picture comes at the screen's density, and is brought to this times the scale asked for.
+  const [width] = window.getContentSize();
+  const picture = await Promise.race([
+    window.webContents.capturePage(),
+    new Promise<never>((_resolve, reject) => {
+      setTimeout(() => reject(new Error('the window did not give a picture in time')), CAPTURE_MS).unref();
+    }),
+  ]);
+  if (picture.isEmpty()) {
+    throw new Error('the window gave an empty picture');
+  }
+  const image = picture.resize({ width: Math.max(1, Math.round(width * asked.scale)) });
+  const { width: made, height: madeHeight } = image.getSize();
+  return asked.format === 'jpeg'
+    ? { data: image.toJPEG(JPEG_QUALITY).toString('base64'), mimeType: 'image/jpeg', width: made, height: madeHeight }
+    : { data: image.toPNG().toString('base64'), mimeType: 'image/png', width: made, height: madeHeight };
+};
+
+function startTheAgentLink(): void {
+  const userData = app.getPath('userData');
+  // Whoever's window is open answers: macOS keeps the app, and with it the link, after its last window is closed.
+  const call = (method: string, params: unknown, site?: string): Promise<AgentAnswer> => {
+    const window = BrowserWindow.getAllWindows().find((at) => !at.isDestroyed());
+    return window ? askConsole(window, method, params, site) : Promise.resolve({ ok: false, error: { message: 'the console has no window open' } });
+  };
+  startAgentLink({ userData, call, port: agentPort, server: { name: 'station-cockpit', version: consoleVersion() }, capture: captureScreen })
+    .then((link) => {
+      agentLink = link;
+      // The token is never printed: it is in the file, for whoever runs this app to give to a client (`scripts/agent.mjs mcp-config` writes the entry).
+      console.info(`[agent] link on ${link.url}, MCP at ${link.mcp.url}; a client's entry is in ${path.join(userData, 'agent.json')}`);
+    })
+    .catch((error: unknown) => {
+      console.error('[agent] the link could not start:', error);
+    });
+}
+
+function isWebUrl(url: string): boolean {
+  return /^https?:\/\//i.test(url);
+}
+
+function openExternally(url: string): void {
+  if (!isWebUrl(url)) {
+    return;
+  }
+  void shell.openExternal(url).catch((error: unknown) => {
+    console.error(`Could not open ${url}:`, error);
+  });
+}
+
+function setApplicationMenu(): void {
+  const website: Electron.MenuItemConstructorOptions = {
+    label: 'NormaCore Website',
+    click: () => openExternally(WEBSITE),
+  };
+  const macAppMenu: Electron.MenuItemConstructorOptions = {
+    label: app.name,
+    submenu: [
+      { role: 'about' },
+      website,
+      { type: 'separator' },
+      { role: 'services' },
+      { type: 'separator' },
+      { role: 'hide' },
+      { role: 'hideOthers' },
+      { role: 'unhide' },
+      { type: 'separator' },
+      { role: 'quit' },
+    ],
+  };
+  const windowExtras: Electron.MenuItemConstructorOptions[] =
+    process.platform === 'darwin' ? [{ type: 'separator' }, { role: 'front' }] : [];
+
+  const template: Electron.MenuItemConstructorOptions[] = [
+    ...(process.platform === 'darwin' ? [macAppMenu] : []),
+    {
+      label: 'Edit',
+      submenu: [
+        { role: 'undo' },
+        { role: 'redo' },
+        { type: 'separator' },
+        { role: 'cut' },
+        { role: 'copy' },
+        { role: 'paste' },
+        { role: 'selectAll' },
+      ],
+    },
+    {
+      label: 'View',
+      submenu: [
+        { role: 'reload' },
+        { role: 'toggleDevTools' },
+        { type: 'separator' },
+        { role: 'resetZoom' },
+        { role: 'zoomIn' },
+        { role: 'zoomOut' },
+        { type: 'separator' },
+        { role: 'togglefullscreen' },
+      ],
+    },
+    {
+      label: 'Window',
+      submenu: [{ role: 'minimize' }, { role: 'zoom' }, ...windowExtras],
+    },
+    { role: 'help', submenu: [website] },
+  ];
+  Menu.setApplicationMenu(Menu.buildFromTemplate(template));
+}
+
+/**
+ * A station serves the descriptions of its robots with its web interface, and
+ * sends no CORS headers: its own web viewer is always the same origin as the
+ * station, and this console never is. Those files are public descriptions of
+ * hardware, so they alone are let through to the renderer.
+ */
+function letRobotsDescriptionsThrough(): void {
+  session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
+    const responseHeaders: Record<string, string | string[]> = { ...details.responseHeaders };
+    let isDescription = false;
+    try {
+      isDescription = new URL(details.url).pathname.startsWith(ROBOTS_PATH);
+    } catch {
+      // Not an address with a path: not a robot's description.
+    }
+    if (isDescription) {
+      // Set, not added: a station that starts sending the header itself must not end up sending it twice.
+      for (const name of Object.keys(responseHeaders)) {
+        if (name.toLowerCase() === 'access-control-allow-origin') {
+          delete responseHeaders[name];
+        }
+      }
+      responseHeaders['Access-Control-Allow-Origin'] = ['*'];
+    }
+    callback({ responseHeaders });
+  });
+}
+
+function captureState(window: BrowserWindow): WindowState {
+  const bounds = window.getNormalBounds();
+  return { ...bounds, maximized: window.isMaximized() };
+}
+
+/**
+ * The stations to open on, where the app is started on any (`stationsIn`):
+ * each is a site of the console. The page connects to them by itself; where
+ * what was named is not an address, the page shows its form with it filled
+ * in, and says what is wrong, as it does when it is typed there.
+ */
+function createWindow(initial: WindowState, stations: string[] = stationsIn(process.argv)): BrowserWindow {
+  const window = new BrowserWindow({
+    width: initial.width,
+    height: initial.height,
+    x: initial.x,
+    y: initial.y,
+    minWidth: MIN_WIDTH,
+    minHeight: MIN_HEIGHT,
+    title: 'NormaCore Cockpit',
+    backgroundColor: '#05080f',
+    show: false,
+    // The renderer needs nothing from Node: it is a client of remote stations.
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      // Tells the preload, and nothing else in the page, whether to expose the agent link's half.
+      additionalArguments: agentWanted ? ['--cockpit-agent'] : [],
+    },
+  });
+
+  if (initial.maximized) {
+    window.maximize();
+  }
+  window.once('ready-to-show', () => {
+    window.show();
+  });
+  window.on('close', () => {
+    saveWindowState(captureState(window));
+  });
+  window.on('closed', () => {
+    forgetCallsOf(window);
+  });
+
+  // The app has no reason to navigate or open windows; links go to the browser.
+  window.webContents.setWindowOpenHandler(({ url }) => {
+    openExternally(url);
+    return { action: 'deny' };
+  });
+  window.webContents.on('will-navigate', (event, url) => {
+    event.preventDefault();
+    openExternally(url);
+  });
+
+  // The page opens on the stations the app was started on, where any were named: one `?station=` each.
+  if (DEV_URL) {
+    const url = new URL(DEV_URL);
+    for (const station of stations) {
+      url.searchParams.append('station', station);
+    }
+    void window.loadURL(url.href);
+  } else if (stations.length <= 1) {
+    void window.loadFile(path.join(__dirname, '..', '..', 'dist', 'index.html'), stations.length === 0 ? undefined : { query: { station: stations[0] } });
+  } else {
+    // Several: the query names each once, which `loadFile`'s options cannot say.
+    const url = pathToFileURL(path.join(__dirname, '..', '..', 'dist', 'index.html'));
+    for (const station of stations) {
+      url.searchParams.append('station', station);
+    }
+    void window.loadURL(url.href);
+  }
+  return window;
+}
+
+if (gotLock) {
+  // Launched again, the stations it names are sites of the console that is open: one console, not one window a station.
+  app.on('second-instance', (_event, argv: string[]) => {
+    const stations = stationsIn(argv);
+    const [window] = BrowserWindow.getAllWindows();
+    if (window) {
+      if (stations.length > 0) {
+        window.webContents.send('cockpit:open-sites', stations);
+      }
+      if (window.isMinimized()) {
+        window.restore();
+      }
+      window.focus();
+      return;
+    }
+    createWindow(loadWindowState(MIN_WIDTH, MIN_HEIGHT), stations);
+  });
+
+  app.whenReady().then(() => {
+    // The console does not use the camera, microphone, geolocation or notifications.
+    session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => {
+      callback(false);
+    });
+    letRobotsDescriptionsThrough();
+
+    setApplicationMenu();
+
+    createWindow(loadWindowState(MIN_WIDTH, MIN_HEIGHT));
+    if (agentWanted) {
+      startTheAgentLink();
+    }
+
+    // macOS keeps apps running without windows and reopens them from the Dock.
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) {
+        createWindow(loadWindowState(MIN_WIDTH, MIN_HEIGHT));
+      }
+    });
+  });
+
+  app.on('window-all-closed', () => {
+    agentLink?.close();
+    if (process.platform !== 'darwin') {
+      app.quit();
+    }
+  });
+} else {
+  app.quit();
+}

@@ -1,0 +1,183 @@
+/**
+ * The console's half of the agent link: the station and the layout as the
+ * console holds them, put where `methods.ts` can answer from, and the calls
+ * that arrive over the bridge answered one by one. The renderer only
+ * answers: who may ask is the main process's to decide (`electron/agent.ts`).
+ */
+import type { ConsoleModel } from '../console/model.svelte.ts';
+import type { SiteModel } from '../console/site.svelte.ts';
+import { streamOf, typeName } from '../bench/facts.ts';
+import { defaultTree } from '../layout/default.ts';
+import { treeToJson } from '../layout/tree.ts';
+import { callAgent, servosOf, type AgentAnswer, type SiteWorld, type StationForAgent, type World } from './methods.ts';
+import { benchForAgent } from './bench.ts';
+
+/** How many signals an agent is told of, the ones that move most first: the rest are in the console's list. */
+const MOST_SIGNALS = 80;
+
+/**
+ * The console's sites and the layout as the console holds them. A site's
+ * world is made the first time it is asked for and kept: what it answers
+ * from is that site's own session and bench.
+ */
+export function agentWorld(model: ConsoleModel, window: () => { w: number; h: number }): World {
+  const worlds = new Map<string, SiteWorld>();
+  const worldOf = (site: SiteModel): SiteWorld => {
+    const kept = worlds.get(site.id);
+    if (kept) {
+      return kept;
+    }
+    const session = site.session;
+  // The robots of the bench, as the bench knows them (a servo bus each, with what was said about it), and
+  // then any the console draws from a queue of joints, which the bench knows nothing of.
+  const robots = (): StationForAgent['robots'] => {
+    const list: StationForAgent['robots'] = session.bench.resolved.robots.map((robot) => ({
+      key: robot.key,
+      label: robot.label,
+      model: robot.model,
+      role: robot.role,
+      place: robot.place,
+      hidden: robot.hidden,
+    }));
+    for (const key of session.robots.keys()) {
+      if (!list.some((robot) => robot.key === key)) {
+        list.push({ key, label: key, model: 'unknown', role: null, place: { x: 0, z: 0, yaw: 0 }, hidden: false });
+      }
+    }
+    return list;
+  };
+  // A thermal camera's stream is another stream: what it is doing is asked of that. A camera whose stream no component shows is said so, and has no picture.
+  const cameras = (): StationForAgent['cameras'] =>
+    session.bench.resolved.cameras.map((camera) => {
+      const stream = streamOf(camera.camera);
+      // A video camera's picture is a bitmap the console measures nothing of.
+      const noPicture = { atMs: null, recorded: false, minC: null, maxC: null, centerC: null, avgC: null };
+      if (stream === null) {
+        return { key: camera.key, label: camera.label, stream: null, state: 'unshown', hidden: camera.hidden, showing: 'nothing', picture: null };
+      }
+      const state = stream === 'thermal' ? session.thermalStatus(camera.key)?.state : session.cameraStatus(camera.key)?.state;
+      // While the timeline is paused, a thermal camera's picture is a frame as it was recorded.
+      const showing = stream === 'thermal' && session.thermalHeld(camera.key) !== null ? 'recorded' : (state === 'live' ? 'live' : 'nothing');
+      const drawn = stream === 'thermal' ? session.thermalPicture(camera.key) : null;
+      const picture = drawn ? { atMs: drawn.atMs, recorded: drawn.recorded, minC: drawn.min, maxC: drawn.max, centerC: drawn.center, avgC: drawn.average } : stream === 'thermal' ? null : noPicture;
+      return { key: camera.key, label: camera.label, stream, state: state ?? 'unknown', hidden: camera.hidden, showing, picture };
+    });
+  const station = (): StationForAgent => {
+    // The station's own signals, the ones that move most first. A servo's readings are told apart, a bus at a time: they are many, and would leave no room for these.
+    const signals = session.catalogue.list().filter((signal) => signal.servo === undefined).slice(0, MOST_SIGNALS);
+    const servos = servosOf(
+      session.catalogue.find((signal) => signal.servo !== undefined),
+      session.bench.resolved.robots.map((robot) => ({ key: robot.key, bus: robot.bus.key })),
+    );
+    // Every queue the station showed in its latest frame, by type and with what became of its payload. Before the first frame
+    // there is only what the signals and the cameras name, as there was before the console had a frame to read.
+    const queues = new Map<string, { type: string; state: string }>();
+    for (const queue of session.bench.facts.queues) {
+      queues.set(queue.id, { type: queue.type, state: queue.state });
+    }
+    if (queues.size === 0) {
+      for (const signal of signals) {
+        queues.set(signal.queueId, { type: typeName(signal.queueType), state: 'read' });
+      }
+      for (const servo of servos) {
+        queues.set(servo.queueId, { type: 'QDT_ST3215_INFERENCE', state: 'read' });
+      }
+      for (const camera of session.bench.resolved.cameras) {
+        queues.set(camera.camera.id, { type: camera.camera.type, state: 'read' });
+      }
+    }
+    if (robots().some((robot) => robot.model !== 'unknown') && ![...queues.values()].some((queue) => queue.type === 'QDT_ST3215_INFERENCE')) {
+      // A servo bus is read from the inference queue, whose signals are bytes the catalogue skips.
+      queues.set('st3215/inference', { type: 'QDT_ST3215_INFERENCE', state: 'read' });
+    }
+    return {
+      endpoint: session.endpoint?.label ?? '',
+      queues: [...queues].map(([id, said]) => ({ id, ...said })),
+      robots: robots(),
+      cameras: cameras(),
+      signals: signals.map((signal) => ({ id: signal.id, path: signal.path, label: signal.label, unit: signal.unit, last: signal.last, min: signal.min, max: signal.max })),
+      servos,
+      notes: session.bench.resolved.notes.map((note) => ({ level: note.level, text: note.text })),
+      recording: {
+        follow: site.timeline.follow,
+        window: { startMs: site.timeline.window.startMs, endMs: site.timeline.window.endMs },
+        cursorMs: site.timeline.cursorMs,
+        extent: site.timeline.extent ? { startMs: site.timeline.extent.startMs, endMs: site.timeline.extent.endMs } : null,
+        sampling: site.timeline.overview === null,
+        clockOffsetMs: site.clockOffsetMs(),
+      },
+    };
+  };
+  const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+  const world: SiteWorld = {
+    id: site.id,
+    label: site.label,
+    station,
+    bench: () => ({
+      // What the station said, what the console assumed, and what someone said: each told apart, so that an
+      // agent knows what is its place to change.
+      describe: () => benchForAgent(session.bench.resolved, session.bench.describe(), session.bench.configProblems(), session.bench.canUndo, session.bench.canRedo),
+      apply: (operations: unknown[]) => {
+        const before = session.bench.config;
+        const problems = session.bench.apply(operations);
+        return { problems, changed: !same(before, session.bench.config) };
+      },
+      undo: () => session.bench.undo(),
+      redo: () => session.bench.redo(),
+    }),
+  };
+  worlds.set(site.id, world);
+  return world;
+  };
+  return {
+    sites: () => model.sites.map(worldOf),
+    site: (id) => {
+      const found = model.site(id);
+      return found ? worldOf(found) : null;
+    },
+    window,
+    seek: (atMs, sites) => model.seek(atMs, sites.map((site) => model.site(site.id)!)),
+    live: (sites) => model.followLive(sites.map((site) => model.site(site.id)!)),
+    layout: () => {
+      // As the console makes the default tree: from what each site has.
+      return {
+        tree: model.layout,
+        defaultTree: () => defaultTree(model.sites.map((site) => ({ id: site.id, ...site.devices() }))),
+        set: (tree) => model.setLayout(tree),
+        undo: () => model.undoLayout(),
+        redo: () => model.redoLayout(),
+        canUndo: () => model.layoutLog.canUndo,
+        canRedo: () => model.layoutLog.canRedo,
+      };
+    },
+  };
+}
+
+/** Answers the agent link's calls from the console until what it returns is called. */
+export function attachAgentLink(world: World): () => void {
+  const agent = window.cockpit?.agent;
+  if (!agent) {
+    return () => {};
+  }
+  const answerOf = (method: string, params: unknown, site?: string): AgentAnswer => {
+    try {
+      return callAgent(method, params, world, site);
+    } catch (error) {
+      return { ok: false, error: { message: `the console could not answer ${method}: ${error instanceof Error ? error.message : String(error)}` } };
+    }
+  };
+  return agent.onCall((call) => {
+    // Every call is answered, whatever happened in answering it: an agent left waiting learns nothing.
+    const answer = answerOf(call.method, call.params, call.site);
+    if (answer.ok && (call.method.startsWith('layout.') || call.method === 'bench.orbit')) {
+      // Whatever changed the tree is told to whoever waits on events, with what it is now.
+      const tree = world.layout().tree;
+      agent.event('layout', { by: call.method, tree: tree ? treeToJson(tree) : null });
+    }
+    if (answer.ok && call.method.startsWith('bench.') && call.method !== 'bench.describe') {
+      // The bench that changed is one site's: the one the call named, or the first.
+      agent.event('bench', { by: call.method, site: world.site(call.site)?.id });
+    }
+    agent.reply(call.id, answer);
+  });
+}

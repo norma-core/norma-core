@@ -1,0 +1,469 @@
+/**
+ * What an agent can ask of the console, and what it is answered. Every call
+ * is a method and JSON parameters; every answer is JSON: a result, or what
+ * was wrong in words. An agent works the way a person at the screen does:
+ * it reads what each site has, asks what it may place, changes the tree of
+ * station one edit at a time or whole, and can take a change back.
+ *
+ * Nothing here knows where a call came from (a link, a script, a panel in the
+ * console) or how it reaches the screen: it reads the console's sites and
+ * the layout through `World`, and says what became of each call.
+ *
+ * A site is a station with its own bench and its own recording. A call that
+ * is about one of them (the bench) names it by its id beside its parameters;
+ * where it names none, it is the first site's. A tree names the site of each
+ * component in it.
+ */
+
+import type { CameraStream } from '../bench/facts.ts';
+import { componentsOf, duplicatesOf, parseTree, treeToJson, type LayoutNode } from '../layout/tree.ts';
+import { applyEdit } from '../layout/edits.ts';
+import { defineKind, kindSaid } from '../layout/custom.ts';
+import { isBuiltIn, library, noSite, problemsPlacing, removeKind, type SiteDevices } from '../layout/kinds.ts';
+import { PARTS, PARTS_SAID } from '../layout/parts.ts';
+import type { SignalInfo } from '../session/catalogue.ts';
+import { onStationClock } from '../timeline/merge.ts';
+import { SERVO_FIELDS } from '../session/readings.ts';
+import { ORBIT_DEFAULTS, VIEWPOINTS, orbitToJson, parseOrbit } from '../layout/orbit.ts';
+import { sketchLayout } from '../hud/scene.ts';
+import type { BenchForAgent } from './bench.ts';
+// The methods and what each takes are said once, where the MCP server in the main process reads them too.
+export { METHODS } from '../../shared/agent-methods.ts';
+import { METHODS } from '../../shared/agent-methods.ts';
+
+/** The station as the console sees it, for an agent to decide with. */
+export interface StationForAgent {
+  endpoint: string;
+  /** Every queue the station showed in its latest frame, by the name of its type, and what became of its payload there. */
+  queues: { id: string; type: string; state: string }[];
+  robots: { key: string; label: string; model: string; role: string | null; place: { x: number; z: number; yaw: number }; hidden: boolean }[];
+  /**
+   * Its cameras and what each records; `stream` is null for one whose stream no
+   * component shows, which is placed as nothing. `showing` says whether its
+   * picture is of live frames or, the timeline being paused, of a recorded one;
+   * and a thermal camera's `picture` is what the picture on screen measures, in
+   * degrees Celsius where the camera is calibrated, with the moment of its frame.
+   */
+  cameras: {
+    key: string;
+    label: string;
+    stream: CameraStream | null;
+    state: string;
+    hidden: boolean;
+    showing: 'live' | 'recorded' | 'nothing';
+    picture: { atMs: number | null; recorded: boolean; minC: number | null; maxC: number | null; centerC: number | null; avgC: number | null } | null;
+  }[];
+  /**
+   * The signals there are, the ones that move most first; a servo's readings
+   * are not among them, but in `servos`, a bus at a time: there are many of
+   * them, and they would leave no room for the station's own.
+   */
+  signals: { id: string; path: string; label?: string; unit?: string; last: number | null; min: number | null; max: number | null }[];
+  /**
+   * What is read off each servo bus. A reading is a signal like any other,
+   * with the id `<queueId>#buses[<bus>].motors[<id>].<field>`; a part of a
+   * component made on the way names them by bus, motor and field instead
+   * (`component.define`).
+   */
+  servos: { bus: string; robot: string; queueId: string; motors: { id: number; fields: string[] }[] }[];
+  /** What the bench says of itself, in words. */
+  notes: { level: string; text: string }[];
+  /**
+   * The site's recording as its timeline shows it, in its station's own wall-clock time: whether it follows the
+   * station live, the window it shows, where its cursor is, and the whole stretch recorded. `clockOffsetMs` is the
+   * station's wall clock minus the console's, as the console has measured it: what `sites.seek` takes away.
+   */
+  recording: {
+    follow: boolean;
+    window: { startMs: number; endMs: number };
+    cursorMs: number | null;
+    /** The stretch of time recorded so far; null until the recording's shape has been sampled. */
+    extent: { startMs: number; endMs: number } | null;
+    /** Whether the shape is being sampled. */
+    sampling: boolean;
+    clockOffsetMs: number | null;
+  };
+}
+
+/** A site's bench, as a call works it: what was said about it, applied operation by operation, with what was said before kept to be taken back. */
+export interface BenchWorld {
+  describe(): BenchForAgent;
+  /** Makes the operations; returns what could not be made, and whether anything on the bench changed. */
+  apply(operations: unknown[]): { problems: string[]; changed: boolean };
+  undo(): boolean;
+  redo(): boolean;
+}
+
+/** One site as an agent works it: a station with its own bench and recording. */
+export interface SiteWorld {
+  /** What a tree and a call name it by. */
+  id: string;
+  label: string;
+  station(): StationForAgent;
+  bench(): BenchWorld;
+}
+
+/** What a call is answered from. */
+export interface World {
+  /** Every site the console shows, in its order; the first is the one a call or a component names by naming no site. */
+  sites(): SiteWorld[];
+  /** The site an id names; the first where none is named; null where the one named is not the console's. */
+  site(id?: string): SiteWorld | null;
+  window(): { w: number; h: number };
+  /**
+   * Puts the cursor of each site named at one moment on the console's clock,
+   * each by its own station's clock; every site where none is named. A moment
+   * outside a site's window moves the window to hold it. Returns each site's
+   * timeline as it stands after.
+   */
+  seek(atMs: number, sites: SiteWorld[]): void;
+  /** Has each site named follow its station live again; every site where none is named. */
+  live(sites: SiteWorld[]): void;
+  /** The tree shown, or null where the default is made from what is connected. */
+  layout(): {
+    tree: LayoutNode | null;
+    /** The default tree for what is connected now. */
+    defaultTree(): LayoutNode;
+    set(tree: LayoutNode | null): void;
+    undo(): boolean;
+    redo(): boolean;
+    canUndo(): boolean;
+    canRedo(): boolean;
+  };
+}
+
+export type AgentAnswer = { ok: true; result: unknown } | { ok: false; error: { message: string; problems?: string[] } };
+
+
+const ok = (result: unknown): AgentAnswer => ({ ok: true, result });
+const fail = (message: string, problems?: string[]): AgentAnswer => ({ ok: false, error: problems && problems.length > 0 ? { message, problems } : { message } });
+
+/**
+ * Every method's answer goes through this: a method that is not there is said
+ * so, with the ones that are. `site` is the id of the site a call about one
+ * is for; where none is named, the first site's.
+ */
+export function callAgent(method: string, params: unknown, world: World, site?: string): AgentAnswer {
+  if (typeof method !== 'string' || !(method in METHODS)) {
+    return fail(`there is no method ${JSON.stringify(method)}; the methods are ${Object.keys(METHODS).join(', ')}`);
+  }
+  if (method.startsWith('bench.')) {
+    const at = world.site(site);
+    if (!at) {
+      return fail(`there is no site ${site === undefined ? 'connected' : JSON.stringify(site)}; the console shows ${sitesNamed(world)}`);
+    }
+    return method === 'bench.orbit' ? benchOrbit(params, world, at) : benchCall(method, params, at);
+  }
+  switch (method) {
+    case 'agent.describe':
+      return ok(Object.entries(METHODS).map(([name, said]) => ({ method: name, params: said.params, what: said.what })));
+    case 'console.describe':
+      return ok(describeConsole(world));
+    case 'library.list':
+      return ok(describeLibrary());
+    case 'component.define': {
+      const problems: string[] = [];
+      const kind = defineKind(params, problems);
+      return kind ? ok({ ...kindSaid(kind), problems }) : fail('the component was not defined', problems);
+    }
+    case 'component.remove': {
+      const name = (params as { name?: unknown } | null)?.name;
+      if (typeof name !== 'string' || name.trim() === '') {
+        return fail('"name" is the name of a kind made on the way');
+      }
+      if (isBuiltIn(name)) {
+        return fail(`${name} is a kind the console was built with`);
+      }
+      const state = world.layout();
+      const tree = state.tree ?? state.defaultTree();
+      if (componentsOf(tree).some((found) => found.kind === name)) {
+        return fail(`a ${name} is on the screen: take it out of the tree first`);
+      }
+      if (!removeKind(name)) {
+        return fail(`no kind ${name} was made on the way`);
+      }
+      return ok(describeLibrary());
+    }
+    case 'layout.get':
+      return ok(describeLayout(world));
+    case 'layout.set': {
+      const problems: string[] = [];
+      const read = parseTree(params, problems);
+      if (!read.node) {
+        return fail('that is not a tree of station', problems);
+      }
+      const placing = problemsPlacingTree(read.node, world);
+      if (placing.length > 0) {
+        return fail('the tree was not shown: some of what it names cannot be placed', [...problems, ...placing]);
+      }
+      world.layout().set(read.node);
+      return ok(describeLayout(world, problems));
+    }
+    case 'layout.apply': {
+      const state = world.layout();
+      const tree = state.tree ?? state.defaultTree();
+      const problems: string[] = [];
+      const edits = Array.isArray((params as { edits?: unknown } | null)?.edits) ? (params as { edits: unknown[] }).edits : [params];
+      if (edits.length === 0) {
+        return fail('there is no edit in that');
+      }
+      let after: LayoutNode | null = tree;
+      for (const edit of edits) {
+        after = applyEdit(after, edit, problems, world.sites()[0]?.id);
+      }
+      if (!after || after === tree) {
+        return fail('nothing in the tree was changed', problems);
+      }
+      const placing = problemsPlacingTree(after, world);
+      if (placing.length > 0) {
+        return fail('the tree was not changed: some of what the edits name cannot be placed', [...problems, ...placing]);
+      }
+      // What the edits could not do is said beside the tree they made.
+      state.set(after);
+      return ok(describeLayout(world, problems));
+    }
+    case 'sites.seek':
+      return sitesSeek(params, world);
+    case 'sites.live':
+      return sitesLive(params, world);
+    case 'layout.undo':
+      return world.layout().undo() ? ok(describeLayout(world)) : fail('there is no change to take back');
+    case 'layout.redo':
+      return world.layout().redo() ? ok(describeLayout(world)) : fail('there is no change taken back to put again');
+    case 'layout.reset':
+      if (world.layout().tree === null) {
+        return fail('the screen already shows the tree made from what is connected');
+      }
+      world.layout().set(null);
+      return ok(describeLayout(world));
+    default:
+      return fail(`there is no method ${JSON.stringify(method)}`);
+  }
+}
+
+/**
+ * `bench.orbit`: has one site's bench camera walk an orbit from now. A short
+ * way to say the same as an edit with "options" on that site's bench.
+ */
+function benchOrbit(params: unknown, world: World, at: SiteWorld): AgentAnswer {
+  const problems: string[] = [];
+  const orbit = parseOrbit(params, problems);
+  const state = world.layout();
+  const tree = state.tree ?? state.defaultTree();
+  const after = applyEdit(tree, { op: 'options', kind: 'bench', site: at.id, options: { orbit: orbitToJson(orbit) } }, problems, world.sites()[0]?.id);
+  if (after === tree) {
+    return fail('there is no bench on the screen to look round', problems);
+  }
+  state.set(after);
+  return ok({ ...describeLayout(world, problems), orbit: orbitToJson(orbit), problems });
+}
+
+/** The calls about one site's bench, for the site the call named. */
+function benchCall(method: string, params: unknown, at: SiteWorld): AgentAnswer {
+  const bench = at.bench();
+  switch (method) {
+    case 'bench.describe':
+      return ok({ ...bench.describe(), site: at.id });
+    case 'bench.apply': {
+      const operations = Array.isArray((params as { operations?: unknown } | null)?.operations) ? (params as { operations: unknown[] }).operations : [params];
+      if (operations.length === 0) {
+        return fail('there is no operation in that');
+      }
+      const made = bench.apply(operations);
+      // What could not be made is said beside the bench as it stands; where nothing at all was made, it is refused.
+      return made.changed ? ok({ ...bench.describe(), site: at.id, problems: made.problems }) : fail('nothing on the bench was changed', made.problems);
+    }
+    case 'bench.undo':
+      return bench.undo() ? ok({ ...bench.describe(), site: at.id }) : fail('there is no change to the bench to take back');
+    default:
+      return bench.redo() ? ok({ ...bench.describe(), site: at.id }) : fail('there is no change to the bench taken back to put again');
+  }
+}
+
+/** The sites a call names, and those of them the console does not show; every site where the call names none. */
+function sitesIn(raw: unknown, world: World): { sites: SiteWorld[]; unknown: string[] } | { refused: AgentAnswer } {
+  if (raw === undefined || raw === null) {
+    return { sites: world.sites(), unknown: [] };
+  }
+  if (!Array.isArray(raw)) {
+    return { refused: fail('"sites" is a list of the ids of sites') };
+  }
+  const sites: SiteWorld[] = [];
+  const unknown: string[] = [];
+  for (const id of raw) {
+    const site = typeof id === 'string' ? world.site(id) : null;
+    if (site) {
+      if (!sites.includes(site)) {
+        sites.push(site);
+      }
+    } else {
+      unknown.push(JSON.stringify(id));
+    }
+  }
+  return { sites, unknown };
+}
+
+/** The sites' timelines after a call, for its answer. */
+function recordingsOf(sites: SiteWorld[]): { id: string; recording: StationForAgent['recording'] }[] {
+  return sites.map((site) => ({ id: site.id, recording: site.station().recording }));
+}
+
+function sitesSeek(params: unknown, world: World): AgentAnswer {
+  const asked = (params ?? {}) as { atMs?: unknown; sites?: unknown };
+  const atMs = asked.atMs;
+  if (typeof atMs !== 'number' || !Number.isFinite(atMs)) {
+    return fail('"atMs" is a moment on the console\'s clock, in milliseconds since the epoch');
+  }
+  const named = sitesIn(asked.sites, world);
+  if ('refused' in named) {
+    return named.refused;
+  }
+  if (named.sites.length === 0) {
+    return fail(`there is no site to seek; the console shows ${sitesNamed(world)}`);
+  }
+  world.seek(atMs, named.sites);
+  // A site the console does not show is said beside the sites that were sought, as a wrong edit is beside the tree it made.
+  const after = recordingsOf(named.sites);
+  const warnings = [
+    ...named.unknown.map((id) => `there is no site ${id}; the console shows ${sitesNamed(world)}`),
+    // A site whose window has not the moment asked for keeps its cursor where the window reaches, and says so.
+    ...after.flatMap(({ id, recording }) => {
+      const stationMs = onStationClock(atMs, recording.clockOffsetMs ?? 0);
+      return recording.cursorMs !== null && Math.abs(recording.cursorMs - stationMs) > 1
+        ? [`${id} could not go there: its window runs from ${Math.round(recording.window.startMs)} to ${Math.round(recording.window.endMs)} on its station's clock, and its cursor stands at ${Math.round(recording.cursorMs)}`]
+        : [];
+    }),
+  ];
+  return ok({ sites: after, ...(warnings.length > 0 ? { warnings } : {}) });
+}
+
+function sitesLive(params: unknown, world: World): AgentAnswer {
+  const named = sitesIn(((params ?? {}) as { sites?: unknown }).sites, world);
+  if ('refused' in named) {
+    return named.refused;
+  }
+  if (named.sites.length === 0) {
+    return fail(`there is no site to return to live; the console shows ${sitesNamed(world)}`);
+  }
+  world.live(named.sites);
+  const warnings = named.unknown.map((id) => `there is no site ${id}; the console shows ${sitesNamed(world)}`);
+  return ok({ sites: recordingsOf(named.sites), ...(warnings.length > 0 ? { warnings } : {}) });
+}
+
+/** The sites the console shows, in words, for saying which there are. */
+function sitesNamed(world: World): string {
+  const known = world.sites().map((site) => site.id);
+  return known.length === 0 ? 'no site' : known.length === 1 ? `one: ${known[0]}` : `several: ${known.join(', ')}`;
+}
+
+/**
+ * What stands in the way of a tree on the console's sites: a site it does
+ * not show, a kind not in the library, a key the component's site does not
+ * have, a queue it lacks, a component named twice.
+ */
+function problemsPlacingTree(tree: LayoutNode, world: World): string[] {
+  const known = world.sites().map((site) => site.id);
+  const devicesOf = (station: StationForAgent): SiteDevices => ({
+    queueTypes: [...new Set(station.queues.map((queue) => queue.type.replace(/^QDT_/, '')))],
+    cameras: station.cameras.filter((camera) => camera.stream !== null).map((camera) => camera.key),
+    thermals: station.cameras.filter((camera) => camera.stream === 'thermal').map((camera) => camera.key),
+    // A camera whose stream nothing shows: said by its type where a tree tries to place it.
+    unshown: station.cameras
+      .filter((camera) => camera.stream === null)
+      .map((camera) => ({ key: camera.key, type: station.queues.find((queue) => queue.id === camera.key.replace(/^camera:/, ''))?.type ?? 'a type the console knows not' })),
+    robots: station.robots.map((robot) => robot.key),
+  });
+  const said: string[] = [];
+  const walk = (node: LayoutNode): void => {
+    if ('component' in node) {
+      const at = world.site(node.component.site);
+      if (!at) {
+        said.push(noSite(node.component.site!, known));
+        return;
+      }
+      said.push(...problemsPlacing(node.component, devicesOf(at.station()), known));
+      return;
+    }
+    node.children.forEach(walk);
+  };
+  walk(tree);
+  // The second naming of a component is a problem of the tree's, said once for each.
+  const twice = [...new Set(duplicatesOf(tree).map((at) => `${at.site === undefined ? '' : `[${at.site}] `}${at.key === undefined ? at.kind : `${at.kind} ${at.key}`} is named twice; the first of them is the one shown`))];
+  return [...twice, ...said];
+}
+
+/** The console: its sites, each a station as the console sees it, the window and the layout. */
+function describeConsole(world: World): Record<string, unknown> {
+  const { w, h } = world.window();
+  return {
+    sites: world.sites().map((site) => ({ id: site.id, label: site.label, ...site.station() })),
+    window: { w, h },
+    layout: describeLayout(world),
+  };
+}
+
+/** The sites a tree places nothing in, where the console shows several: said, since a tree that forgets a site leaves it off the screen. */
+function sitesPlacedNowhere(tree: LayoutNode, world: World): string[] {
+  const sites = world.sites();
+  if (sites.length <= 1) {
+    return [];
+  }
+  const named = new Set(componentsOf(tree).map((found) => found.site));
+  if (named.has(undefined)) {
+    named.add(sites[0]!.id);
+  }
+  return sites.filter((site) => !named.has(site.id)).map((site) => `site ${JSON.stringify(site.id)} is placed nowhere: its components are placed with ${JSON.stringify({ site: site.id })}`);
+}
+
+/** The servo buses as their readings are known: each motor, and the registers read off it; a bus at a time, in the bench's order. */
+export function servosOf(readings: readonly SignalInfo[], robots: readonly { key: string; bus: string }[]): StationForAgent['servos'] {
+  const buses = new Map<string, { bus: string; robot: string; queueId: string; motors: Map<number, string[]> }>();
+  for (const reading of readings) {
+    const servo = reading.servo;
+    if (!servo) {
+      continue;
+    }
+    const bus = buses.get(servo.bus) ?? { bus: servo.bus, robot: robots.find((robot) => robot.bus === servo.bus)?.key ?? `bus:${servo.bus}`, queueId: reading.queueId, motors: new Map() };
+    const fields = bus.motors.get(servo.motor) ?? [];
+    if (!fields.includes(servo.field)) {
+      fields.push(servo.field);
+    }
+    bus.motors.set(servo.motor, fields);
+    buses.set(servo.bus, bus);
+  }
+  return [...buses.values()].map((bus) => ({
+    bus: bus.bus,
+    robot: bus.robot,
+    queueId: bus.queueId,
+    motors: [...bus.motors.keys()].sort((a, b) => a - b).map((id) => ({ id, fields: SERVO_FIELDS.filter((field) => bus.motors.get(id)!.includes(field)) })),
+  }));
+}
+
+function describeLibrary(): Record<string, unknown> {
+  return {
+    kinds: library().map(kindSaid),
+    parts: PARTS.map((part) => ({ part, what: PARTS_SAID[part] })),
+    orbit: {
+      viewpoints: Object.keys(VIEWPOINTS),
+      defaults: ORBIT_DEFAULTS,
+      what: 'the bench camera\'s orbit, as "bench.orbit" takes it: viewpoints by name or by azimuth, elevation, distance, target and lens; how long to rest on each (dwell) and to travel between them (travel); whether the last leads back to the first (loop) and whether it goes on for good (repeat)',
+    },
+  };
+}
+
+/** The tree, its line drawing, whether it can be taken back, and what is warned of it: what an edit could not do, and a site it places nowhere. */
+function describeLayout(world: World, warnings: string[] = []): Record<string, unknown> {
+  const state = world.layout();
+  const { w, h } = world.window();
+  const tree = state.tree ?? state.defaultTree();
+  const said = [...warnings, ...sitesPlacedNowhere(tree, world)];
+  return {
+    tree: treeToJson(tree),
+    default: state.tree === null,
+    sketch: sketchLayout(w, h, tree),
+    canUndo: state.canUndo(),
+    canRedo: state.canRedo(),
+    ...(said.length > 0 ? { warnings: said } : {}),
+  };
+}
+

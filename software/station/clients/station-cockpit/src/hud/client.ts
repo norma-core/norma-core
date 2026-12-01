@@ -1,0 +1,362 @@
+import type { CameraInfo, CameraStatus, ThermalStatus } from '@normacore/station-client';
+import { SCENE_INTERVAL_MS, type HudCommand, type HudEvent, type ThermalHeld, type ThermalPicture } from './protocol.ts';
+import type { RobotSpec } from './robot.ts';
+import type { Scene } from './scene.ts';
+
+const INIT_TIMEOUT_MS = 10_000;
+/** A local-storage setting of `main` forces drawing on the main thread; used to exercise the fallback. */
+const MODE_KEY = 'normacore-cockpit.hud';
+/** A local-storage setting of `webgl` forces the older graphics interface; for the same reason. */
+const BACKEND_KEY = 'normacore-cockpit.backend';
+
+export interface HudOptions {
+  width: number;
+  height: number;
+  dpr: number;
+  /** What to draw with. WebGPU is preferred, and WebGL is what a machine without it gets. */
+  backend: 'webgpu' | 'webgl';
+}
+
+function storedBackend(): 'webgpu' | 'webgl' {
+  return typeof localStorage !== 'undefined' && localStorage.getItem(BACKEND_KEY) === 'webgl' ? 'webgl' : 'webgpu';
+}
+export { SCENE_INTERVAL_MS };
+
+/**
+ * The main-thread half of the HUD. The canvas is handed to a Web Worker that
+ * draws it with PixiJS, so rendering never competes with input or the DOM.
+ * If the worker cannot start, drawing moves to the main thread instead.
+ */
+export class Hud {
+  readonly mode: 'worker' | 'main';
+  readonly backend: string | null = null;
+  /** What each camera's stream says of itself: its state at once, its frame rate and lag a few times a second. */
+  onCamera: ((id: string, status: CameraStatus, info: CameraInfo) => void) | null = null;
+  /** What each thermal camera's stream says of itself: its state at once, its frame rate and whether it is calibrated; and whether its picture is held at a frame as it was recorded. */
+  onThermal: ((id: string, status: ThermalStatus, held: ThermalHeld | null) => void) | null = null;
+  /** Each thermal camera's picture as last drawn, as often as what it measures changes: what it measures in degrees where the camera is calibrated, and where its frame is from. */
+  onThermalReads: ((id: string, picture: ThermalPicture | null) => void) | null = null;
+
+  private readonly worker: Worker | null = null;
+  private inline: {
+    update(scene: Scene): void;
+    resize(w: number, h: number, dpr: number): void;
+    robot(spec: RobotSpec, standIn: 'bench' | 'tile'): void;
+    robotMesh(id: string, file: string, buffer: ArrayBuffer): void;
+    robotSettled(id: string): void;
+    forgetRobot(id: string): void;
+    camera(id: string, queue: string, url: string): void;
+    cameraStop(id: string): void;
+    thermal(id: string, queue: string, url: string): void;
+    thermalAt(id: string, entry: bigint): void;
+    thermalLive(id: string): void;
+    thermalStop(id: string): void;
+    destroy(): void;
+  } | null = null;
+  private pending: Scene | null = null;
+  private timer: ReturnType<typeof setTimeout> | null = null;
+  private lastSceneAt = 0;
+  private disposed = false;
+
+  private constructor(mode: 'worker' | 'main', worker: Worker | null, backend: string | null) {
+    this.mode = mode;
+    this.worker = worker;
+    this.backend = backend;
+  }
+
+  /**
+   * Takes ownership of the canvas. On the fallback path the original canvas
+   * has already been transferred to the failed worker, so it is replaced by a
+   * fresh element in the same place; the caller should drop its old reference.
+   */
+  static async create(
+    canvas: HTMLCanvasElement,
+    size: { width: number; height: number; dpr: number },
+  ): Promise<{ hud: Hud; canvas: HTMLCanvasElement }> {
+    const options: HudOptions = { ...size, backend: storedBackend() };
+    const forcedInline = typeof localStorage !== 'undefined' && localStorage.getItem(MODE_KEY) === 'main';
+    const inWorker = !forcedInline && typeof Worker !== 'undefined' && 'transferControlToOffscreen' in canvas;
+    if (inWorker) {
+      try {
+        const hud = await Hud.inWorker(canvas, options);
+        return { hud, canvas };
+      } catch {
+        // Fall through to drawing on the main thread.
+      }
+    }
+    const fresh = canvas.isConnected ? canvas.cloneNode(false) as HTMLCanvasElement : canvas;
+    if (fresh !== canvas) {
+      canvas.replaceWith(fresh);
+    }
+    const hud = await Hud.onMainThread(fresh, options);
+    return { hud, canvas: fresh };
+  }
+
+  private static inWorker(canvas: HTMLCanvasElement, options: HudOptions): Promise<Hud> {
+    return new Promise<Hud>((resolve, reject) => {
+      const offscreen = canvas.transferControlToOffscreen();
+      const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
+      const fail = (reason: string): void => {
+        worker.terminate();
+        reject(new Error(`HUD worker: ${reason}`));
+      };
+      const timeout = setTimeout(() => fail('did not start in time'), INIT_TIMEOUT_MS);
+      // The HUD exists only once the worker is ready; a camera status that comes first is for the same console.
+      let ready: Hud | null = null;
+      const pendingHud: Hud | null = null;
+      worker.onerror = (event) => fail(event.message || 'error');
+      worker.onmessageerror = () => fail('message could not be read');
+      worker.onmessage = (event: MessageEvent<HudEvent>) => {
+        const message = event.data;
+        if (message?.type === 'camera.status') {
+          // Before the renderer is ready too: a stream's first words are that it is connecting.
+          const hud = ready ?? pendingHud;
+          hud?.onCamera?.(message.id, message.status, message.info);
+          return;
+        }
+        if (message?.type === 'thermal.status') {
+          (ready ?? pendingHud)?.onThermal?.(message.id, message.status, message.held);
+          return;
+        }
+        if (message?.type === 'thermal.reads') {
+          (ready ?? pendingHud)?.onThermalReads?.(message.id, message.picture);
+          return;
+        }
+        if (message?.type === 'ready') {
+          clearTimeout(timeout);
+          worker.onerror = null;
+          worker.onmessageerror = null;
+          // After start-up a failure is one command's, not the HUD's: it is reported and the HUD goes on.
+          worker.onmessage = (later: MessageEvent<HudEvent>) => {
+            if (later.data?.type === 'failed') {
+              console.error('The HUD could not carry out a command:', later.data.message);
+            } else if (later.data?.type === 'camera.status') {
+              ready?.onCamera?.(later.data.id, later.data.status, later.data.info);
+            } else if (later.data?.type === 'thermal.status') {
+              ready?.onThermal?.(later.data.id, later.data.status, later.data.held);
+            } else if (later.data?.type === 'thermal.reads') {
+              ready?.onThermalReads?.(later.data.id, later.data.picture);
+            }
+          };
+          worker.onerror = (failure) => console.error('The HUD worker failed:', failure.message);
+          ready = new Hud('worker', worker, message.backend);
+          resolve(ready);
+        } else if (message?.type === 'failed') {
+          clearTimeout(timeout);
+          fail(message.message);
+        }
+      };
+      const init: HudCommand = {
+        type: 'init',
+        canvas: offscreen,
+        width: options.width,
+        height: options.height,
+        dpr: options.dpr,
+        backend: options.backend,
+      };
+      worker.postMessage(init, [offscreen]);
+    });
+  }
+
+  private static async onMainThread(canvas: HTMLCanvasElement, options: HudOptions): Promise<Hud> {
+    const { HudRenderer } = await import('./renderer.ts');
+    const { loadFonts } = await import('./fonts.ts');
+    await loadFonts();
+    // The renderer reports cameras into the HUD, which exists once the renderer does.
+    let hud: Hud;
+    const renderer = await HudRenderer.create({ canvas, ...options });
+    hud = new Hud('main', null, renderer.backend);
+    renderer.onThermalReads = (id, temperatures) => hud.onThermalReads?.(id, temperatures);
+    hud.inline = {
+      update: (scene) => renderer.update(scene),
+      resize: (width, height, dpr) => renderer.resize(width, height, dpr),
+      robot: (spec, standIn) => renderer.describeRobot(spec, standIn),
+      robotMesh: (id, file, buffer) => renderer.robotMesh(id, file, buffer),
+      robotSettled: (id) => renderer.robotSettled(id),
+      forgetRobot: (id) => renderer.forgetRobot(id),
+      camera: (id, queue, url) => renderer.camera(id, queue, url, (status, info) => hud.onCamera?.(id, status, info)),
+      cameraStop: (id) => renderer.cameraStop(id),
+      thermal: (id, queue, url) => renderer.thermal(id, queue, url, (status, held) => hud.onThermal?.(id, status, held)),
+      thermalAt: (id, entry) => renderer.thermalAt(id, entry),
+      thermalLive: (id) => renderer.thermalLive(id),
+      thermalStop: (id) => renderer.thermalStop(id),
+      destroy: () => renderer.destroy(),
+    };
+    return hud;
+  }
+
+  resize(width: number, height: number, dpr: number): void {
+    if (width <= 0 || height <= 0) {
+      return;
+    }
+    if (this.worker) {
+      this.worker.postMessage({ type: 'resize', width, height, dpr } satisfies HudCommand);
+    } else {
+      this.inline?.resize(width, height, dpr);
+    }
+    if (this.pending) {
+      // The layout depends on the size; show the last scene again under the new one.
+      const scene = this.pending;
+      this.pending = null;
+      this.render(scene);
+    }
+  }
+
+  /**
+   * Shows a scene soon; calls that arrive before the previous one is sent
+   * collapse into the last. The renderer animates on its own between scenes.
+   */
+  render(scene: Scene): void {
+    if (this.disposed) {
+      return;
+    }
+    this.pending = scene;
+    if (this.timer !== null) {
+      return;
+    }
+    const wait = Math.max(0, SCENE_INTERVAL_MS - (performance.now() - this.lastSceneAt));
+    this.timer = setTimeout(() => {
+      this.timer = null;
+      this.flush();
+    }, wait);
+  }
+
+  private flush(): void {
+    const scene = this.pending;
+    if (!scene || this.disposed) {
+      return;
+    }
+    this.pending = null;
+    this.lastSceneAt = performance.now();
+    if (this.worker) {
+      this.worker.postMessage({ type: 'scene', scene } satisfies HudCommand);
+    } else {
+      this.inline?.update(scene);
+    }
+  }
+
+  /** Describes a robot to draw. It is sent once, and appears with the next scene that places it: on the bench, or in a tile of its own. */
+  describeRobot(spec: RobotSpec, standIn: 'bench' | 'tile'): void {
+    if (this.disposed) {
+      return;
+    }
+    if (this.worker) {
+      this.worker.postMessage({ type: 'robot', spec, standIn } satisfies HudCommand);
+    } else {
+      this.inline?.robot(spec, standIn);
+    }
+  }
+
+  /** One mesh of a robot, as the station serves it. The buffer is handed over, not copied. */
+  robotMesh(id: string, file: string, buffer: ArrayBuffer): void {
+    if (this.disposed) {
+      return;
+    }
+    if (this.worker) {
+      this.worker.postMessage({ type: 'robot.mesh', id, file, buffer } satisfies HudCommand, [buffer]);
+    } else {
+      this.inline?.robotMesh(id, file, buffer);
+    }
+  }
+
+  /** That nothing more of a robot will arrive: what has is all there is, and it can be shown whole. */
+  robotSettled(id: string): void {
+    if (this.disposed) {
+      return;
+    }
+    if (this.worker) {
+      this.worker.postMessage({ type: 'robot.settled', id } satisfies HudCommand);
+    } else {
+      this.inline?.robotSettled(id);
+    }
+  }
+
+  forgetRobot(id: string): void {
+    if (this.disposed) {
+      return;
+    }
+    if (this.worker) {
+      this.worker.postMessage({ type: 'robot.forget', id } satisfies HudCommand);
+    } else {
+      this.inline?.forgetRobot(id);
+    }
+  }
+
+  /** Has a camera followed where it is drawn. Its picture appears with the next scene that places it. */
+  camera(id: string, queue: string, url: string): void {
+    if (this.disposed) {
+      return;
+    }
+    if (this.worker) {
+      this.worker.postMessage({ type: 'camera', id, queue, url } satisfies HudCommand);
+    } else {
+      this.inline?.camera(id, queue, url);
+    }
+  }
+
+  cameraStop(id: string): void {
+    if (this.disposed) {
+      return;
+    }
+    if (this.worker) {
+      this.worker.postMessage({ type: 'camera.stop', id } satisfies HudCommand);
+    } else {
+      this.inline?.cameraStop(id);
+    }
+  }
+  /** A thermal camera to follow where it is drawn. Its picture appears with the next scene that places it; the frames never leave the worker. */
+  thermal(id: string, queue: string, url: string): void {
+    if (this.disposed) {
+      return;
+    }
+    if (this.worker) {
+      this.worker.postMessage({ type: 'thermal', id, queue, url } satisfies HudCommand);
+    } else {
+      this.inline?.thermal(id, queue, url);
+    }
+  }
+  /** Holds a thermal camera at an entry of its queue as it was recorded, in place of its live frames; `thermalLive` shows those again. */
+  thermalAt(id: string, entry: bigint): void {
+    if (this.disposed) {
+      return;
+    }
+    if (this.worker) {
+      this.worker.postMessage({ type: 'thermal.at', id, entry } satisfies HudCommand);
+    } else {
+      this.inline?.thermalAt(id, entry);
+    }
+  }
+
+  thermalLive(id: string): void {
+    if (this.disposed) {
+      return;
+    }
+    if (this.worker) {
+      this.worker.postMessage({ type: 'thermal.live', id } satisfies HudCommand);
+    } else {
+      this.inline?.thermalLive(id);
+    }
+  }
+
+  /** Has a thermal camera followed no more: it is read for nothing while nothing shows it. */
+  thermalStop(id: string): void {
+    if (this.disposed) {
+      return;
+    }
+    if (this.worker) {
+      this.worker.postMessage({ type: 'thermal.stop', id } satisfies HudCommand);
+    } else {
+      this.inline?.thermalStop(id);
+    }
+  }
+
+  destroy(): void {
+    this.disposed = true;
+    if (this.timer !== null) {
+      clearTimeout(this.timer);
+      this.timer = null;
+    }
+    this.worker?.terminate();
+    this.inline?.destroy();
+  }
+}

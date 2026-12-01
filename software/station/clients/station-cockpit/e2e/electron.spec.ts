@@ -1,0 +1,1246 @@
+import { expect, test, _electron as electron, type ElectronApplication, type Page } from '@playwright/test';
+// The official MCP client, to be sure the console's hand-written server is spoken to as the protocol says.
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
+import { execFileSync, spawn } from 'node:child_process';
+// The package's main export is the path of the binary; its type only describes the Electron module.
+import electronModule from 'electron';
+import fs from 'node:fs';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+
+const packageRoot = path.resolve(__dirname, '..');
+const mainJs = path.join(packageRoot, 'dist-electron', 'electron', 'main.js');
+const mockServer = path.join(packageRoot, 'test-support', 'mock-server.mjs');
+const electronPath = electronModule as unknown as string;
+const shots = path.join(packageRoot, 'test-results');
+
+/**
+ * A station listening on a real WebSocket, as a separate process. The rich
+ * profile has an arm, a servo bus and a camera; the plain one four signals.
+ * `MOCK_ARM_SOURCE=bus` has the rich one report its arm through its servo bus
+ * alone, every motor with its registers, as a real station reports one.
+ */
+async function startStation(version = 1, profile: 'plain' | 'rich' = 'plain', env: NodeJS.ProcessEnv = {}): Promise<{ url: string; stop: () => void }> {
+  const child = spawn(process.execPath, [mockServer, '0'], {
+    env: { ...process.env, MOCK_STATION_VERSION: String(version), MOCK_PROFILE: profile, ...env },
+    stdio: ['ignore', 'pipe', 'inherit'],
+  });
+  const url = await new Promise<string>((resolve, reject) => {
+    let output = '';
+    const timeout = setTimeout(
+      () => reject(new Error(`The mock station did not announce its address:\n${output}`)),
+      15_000,
+    );
+    child.stdout.on('data', (chunk: Buffer) => {
+      output += chunk.toString();
+      const match = output.match(/MOCK_STATION_URL=(\S+)/);
+      if (match) {
+        clearTimeout(timeout);
+        resolve(match[1]!);
+      }
+    });
+    child.on('exit', (code) => {
+      clearTimeout(timeout);
+      reject(new Error(`The mock station exited with code ${code}`));
+    });
+  });
+  return { url, stop: () => child.kill() };
+}
+
+/** The built app, with a profile of its own so the test leaves the developer's settings alone. `args` follow the app's main script, as a station to open on does. */
+async function launch(withEnv: NodeJS.ProcessEnv = {}, args: string[] = []): Promise<{ app: ElectronApplication; page: Page; userData: string }> {
+  const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'cockpit-e2e-'));
+  // On a CI machine there is no display sandbox to hand the renderer over to,
+  // and no GPU: software WebGL draws the HUD there instead.
+  const ci = process.env.CI === 'true';
+  const app = await electron.launch({
+    executablePath: electronPath,
+    args: [...(ci ? ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : []), mainJs, ...args],
+    env: { ...process.env, ...withEnv, COCKPIT_USER_DATA: userData },
+  });
+  const page = await app.firstWindow();
+  await app.evaluate(({ BrowserWindow }) => {
+    BrowserWindow.getAllWindows()[0]?.setSize(1600, 1000);
+  });
+  return { app, page, userData };
+}
+
+async function shot(page: Page, name: string): Promise<void> {
+  await page.screenshot({ path: path.join(shots, name) });
+}
+
+/** What a picture holds, read where Electron reads images: its size, the mean of each channel, how far its pixels spread about it (nothing, for a blank one), and the share of it that was never drawn. */
+function pictureOf(app: ElectronApplication, data: string): Promise<{ width: number; height: number; mean: number[]; spread: number; undrawn: number; bottom: number[] }> {
+  return app.evaluate(async ({ nativeImage }, encoded) => {
+    const image = nativeImage.createFromBuffer(Buffer.from(encoded, 'base64'));
+    const { width, height } = image.getSize();
+    const bitmap = image.toBitmap();
+    const mean = [0, 0, 0];
+    const bottom = [0, 0, 0];
+    let squares = 0;
+    let undrawn = 0;
+    let bottomPixels = 0;
+    for (let pixel = 0; pixel < width * height; pixel += 1) {
+      const at = pixel * 4;
+      if (bitmap[at + 3] === 0) {
+        undrawn += 1;
+        continue;
+      }
+      const luminance = (bitmap[at] + bitmap[at + 1] + bitmap[at + 2]) / 3;
+      squares += luminance * luminance;
+      const row = Math.floor(pixel / width);
+      const into = row >= height * 0.85 ? bottom : mean;
+      for (let channel = 0; channel < 3; channel += 1) {
+        into[channel] += bitmap[at + channel];
+      }
+      if (row >= height * 0.85) {
+        bottomPixels += 1;
+      }
+    }
+    const drawn = width * height - undrawn;
+    const share = (sums: number[], count: number): number[] => sums.map((sum) => sum / Math.max(1, count));
+    return {
+      width,
+      height,
+      mean: share(mean, drawn),
+      spread: Math.sqrt(Math.max(0, squares / Math.max(1, drawn) - (mean.reduce((a, b) => a + b, 0) / Math.max(1, drawn) / 3) ** 2)),
+      undrawn: undrawn / Math.max(1, width * height),
+      bottom: share(bottom, bottomPixels),
+    };
+  }, data);
+}
+
+test('connects to a remote station over the network and shows it live', async () => {
+  const station = await startStation();
+  const { app, page } = await launch();
+  try {
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Connect to a station');
+    await shot(page, '01-connect.png');
+
+    await page.getByLabel('Station address').fill(station.url);
+    await page.getByRole('button', { name: 'Connect' }).click();
+
+    // Connected, and recording: the console follows the station.
+    await expect(page.locator('.state')).toHaveText('live', { timeout: 20_000 });
+
+    // The signal list drops from the bar.
+    await page.getByRole('button', { name: 'Signals' }).click();
+    // The preload reached the renderer: it knows which build and engine it runs on.
+    await expect(page.getByTestId('about')).toHaveText(/^0\.1\.0-beta\.\d+ \([0-9a-f]{7}\) · Chromium \d+/);
+
+    // Signals were discovered from what the station reports, and lanes were chosen by themselves.
+    await expect(page.locator('[data-signal-id="system#data.cpu[0].usage"]')).toHaveAttribute('data-pinned', 'true', {
+      timeout: 15_000,
+    });
+    await expect(page.locator('[data-pinned="true"]')).toHaveCount(4);
+    await expect(page.locator('.signals li')).toHaveCount(4);
+
+    // The list reads as a table. The station's values differ in width (436M, 35.9, 1.07G), and
+    // every column still has one left edge and one right edge across the rows.
+    const columns = await page.evaluate(() =>
+      ['.value', '.min', '.max'].flatMap((cell) => {
+        const edges = new Set(
+          [...document.querySelectorAll<HTMLElement>(`.signal ${cell}`)].map((element) => {
+            const { left, right } = element.getBoundingClientRect();
+            return `${Math.round(left)}:${Math.round(right)}`;
+          }),
+        );
+        return [cell, edges.size];
+      }),
+    );
+    expect(columns).toEqual(['.value', 1, '.min', 1, '.max', 1]);
+
+    // Let the traces fill before taking the picture.
+    await page.waitForTimeout(3000);
+    await shot(page, '02-live.png');
+
+    // Dragging the timeline scrubs through the recorded history and pauses the follow.
+    const band = page.getByRole('slider', { name: /Timeline/ });
+    const box = await band.boundingBox();
+    if (!box) {
+      throw new Error('the timeline has no area on screen');
+    }
+    const y = box.y + box.height * 0.5;
+    await page.mouse.move(box.x + box.width * 0.3, y);
+    await page.mouse.down();
+    await page.mouse.move(box.x + box.width * 0.6, y, { steps: 10 });
+    await page.mouse.up();
+    await expect(page.locator('.state')).toHaveText('paused');
+    await expect(band).toHaveAttribute('aria-valuetext', /frame \d+/, { timeout: 15_000 });
+    await page.waitForTimeout(2000);
+    await shot(page, '03-paused.png');
+
+    // The wheel zooms the window in around the pointer.
+    const spanBefore =
+      Number(await band.getAttribute('aria-valuemax')) - Number(await band.getAttribute('aria-valuemin'));
+    await page.mouse.move(box.x + box.width * 0.5, y);
+    await page.mouse.wheel(0, -600);
+    await page.waitForTimeout(500);
+    const spanAfter =
+      Number(await band.getAttribute('aria-valuemax')) - Number(await band.getAttribute('aria-valuemin'));
+    expect(spanAfter).toBeLessThan(spanBefore);
+
+    // Space returns to live.
+    await page.keyboard.press('Space');
+    await expect(page.locator('.state')).toHaveText('live');
+
+    // Clicking a pinned signal removes its lane; clicking it again puts it back.
+    const constant = page.locator('[data-signal-id="system#data.memory.totalBytes"]');
+    await constant.click();
+    await expect(page.locator('[data-pinned="true"]')).toHaveCount(3);
+    await constant.click();
+    await expect(page.locator('[data-pinned="true"]')).toHaveCount(4);
+
+    // Leaving the station returns to the start, which remembers where we were.
+    await page.getByRole('button', { name: 'Disconnect' }).click();
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Connect to a station');
+    await expect(page.getByRole('button', { name: new URL(station.url).host, exact: true })).toBeVisible();
+  } finally {
+    await app.close();
+    station.stop();
+  }
+});
+
+test('says plainly when the station speaks another protocol version', async () => {
+  const station = await startStation(7);
+  const { app, page } = await launch();
+  try {
+    await page.getByLabel('Station address').fill(station.url);
+    await page.getByRole('button', { name: 'Connect' }).click();
+
+    await expect(page.locator('.state')).toHaveText('error', { timeout: 20_000 });
+    await expect(page.locator('.problem.fatal')).toContainText('version 7');
+    await shot(page, '04-version-mismatch.png');
+  } finally {
+    await app.close();
+    station.stop();
+  }
+});
+
+test('draws on the main thread when the background renderer is not used', async () => {
+  const station = await startStation();
+  const { app, page } = await launch();
+  try {
+    await page.addInitScript(() => {
+      localStorage.setItem('normacore-cockpit.hud', 'main');
+    });
+    await page.reload();
+    await page.getByLabel('Station address').fill(station.url);
+    await page.getByRole('button', { name: 'Connect' }).click();
+
+    await expect(page.locator('.state')).toHaveText('live', { timeout: 20_000 });
+    await expect(page.locator('[data-pinned="true"]')).toHaveCount(4, { timeout: 15_000 });
+    await expect(page.getByText('Drawing on the main thread')).toBeVisible();
+    await page.waitForTimeout(2500);
+    await shot(page, '06-main-thread.png');
+  } finally {
+    await app.close();
+    station.stop();
+  }
+});
+
+test('refuses an address that cannot be a station before touching the network', async () => {
+  const { app, page } = await launch();
+  try {
+    await page.getByLabel('Station address').fill('robot local');
+    await page.getByRole('button', { name: 'Connect' }).click();
+
+    await expect(page.getByRole('alert')).toHaveText('The station address contains a space.');
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Connect to a station');
+  } finally {
+    await app.close();
+  }
+});
+
+test('keeps trying, and says so, while the station is unreachable', async () => {
+  // A loopback port with nothing listening: reserved, then released.
+  const probe = net.createServer();
+  const port = await new Promise<number>((resolve) => {
+    probe.listen(0, '127.0.0.1', () => resolve((probe.address() as net.AddressInfo).port));
+  });
+  await new Promise<void>((resolve) => {
+    probe.close(() => resolve());
+  });
+
+  const { app, page } = await launch();
+  try {
+    await page.getByLabel('Station address').fill(`ws://127.0.0.1:${port}/api`);
+    await page.getByRole('button', { name: 'Connect' }).click();
+
+    await expect(page.locator('.state')).toHaveText('reconnecting', { timeout: 20_000 });
+    await shot(page, '05-reconnecting.png');
+  } finally {
+    await app.close();
+  }
+});
+
+test('an agent rearranges the screen through the link, and the screen goes there rather than jumping', async () => {
+  // The rich station, with a robot and a camera: there is a bench to arrange.
+  const station = await startStation(1, 'rich');
+  const { app, page, userData } = await launch({ COCKPIT_AGENT: '1' });
+  try {
+    await page.getByLabel('Station address').fill(station.url);
+    await page.getByRole('button', { name: 'Connect' }).click();
+    await expect(page.locator('.state')).toHaveText('live', { timeout: 20_000 });
+
+    // The link is on, and says where it is and its token in a file only its user may read.
+    const file = path.join(userData, 'agent.json');
+    await expect.poll(() => fs.existsSync(file), { timeout: 10_000 }).toBe(true);
+    expect(fs.statSync(file).mode & 0o077).toBe(0);
+    const { url, token } = JSON.parse(fs.readFileSync(file, 'utf8')) as { url: string; token: string };
+    expect(url).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+
+    // Whoever does not hold the token is told there is nothing here at all.
+    const stranger = await fetch(`${url}/rpc`, { method: 'POST', body: JSON.stringify({ method: 'agent.describe', params: null }) });
+    expect(stranger.status).toBe(404);
+    const call = (method: string, params: unknown = null): Promise<{ ok: boolean; result?: Record<string, any>; error?: { message: string } }> =>
+      fetch(`${url}/rpc`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ method, params }) }).then((response) => response.json());
+
+    // It is told the console, and what it may place: each site's robots and cameras as soon as the station has shown them.
+    const siteSaid = async (): Promise<Record<string, any>> => {
+      const said = await call('console.describe');
+      expect(said.ok, JSON.stringify(said)).toBe(true);
+      expect(said.result!.sites).toHaveLength(1);
+      return said.result!.sites[0];
+    };
+    const devicesKnown = async (): Promise<number> => {
+      const said = await siteSaid();
+      return (said.robots.length ?? 0) + (said.cameras.length ?? 0);
+    };
+    await expect.poll(devicesKnown, { timeout: 30_000 }).toBeGreaterThan(1);
+    const said = await siteSaid();
+    expect(said.robots.length).toBeGreaterThan(0);
+    expect(said.cameras.length).toBeGreaterThan(0);
+    expect(said.id).toMatch(/^[a-z0-9-]+$/);
+    expect(said.label).toMatch(/^127\.0\.0\.1/);
+    expect((await call('console.describe')).result!.layout.default).toBe(true);
+    expect((await call('library.list')).result!.kinds.map((kind: { kind: string }) => kind.kind)).toContain('bench');
+    expect((await call('station.fly')).ok).toBe(false);
+
+    // The tree is what the screen shows, and the screen is on its way to wherever the tree is put.
+    const timelineHeight = async (): Promise<number> => page.evaluate(() => JSON.parse(document.querySelector('.console')?.getAttribute('data-regions') ?? 'null').sites[0].timeline.h);
+    // The screen settles before it is measured: it was on its way as the station's devices arrived.
+    const still = async (): Promise<number> => {
+      // Read until two readings in a row agree: each is a question to the page, answered in its own time.
+      // oxlint-disable-next-line no-await-in-loop
+      for (let last = await timelineHeight(); ; last = await timelineHeight()) {
+        // oxlint-disable-next-line no-await-in-loop
+        await page.waitForTimeout(250);
+        // oxlint-disable-next-line no-await-in-loop
+        const now = await timelineHeight();
+        if (Math.abs(now - last) < 0.01) {
+          return now;
+        }
+      }
+    };
+    const before = await still();
+    const travelling = page.evaluate(
+      () =>
+        new Promise<number[]>((resolve) => {
+          // What the timeline's height is at every frame the display draws, for the next second.
+          const heights: number[] = [];
+          const began = performance.now();
+          const loop = (): void => {
+            const regions = JSON.parse(document.querySelector('.console')?.getAttribute('data-regions') ?? 'null');
+            if (regions?.sites[0]?.timeline) {
+              heights.push(regions.sites[0].timeline.h);
+            }
+            if (performance.now() - began > 1000) {
+              resolve(heights);
+              return;
+            }
+            requestAnimationFrame(loop);
+          };
+          requestAnimationFrame(loop);
+        }),
+    );
+    const taller = await call('layout.apply', { op: 'resize', kind: 'timeline', weight: 0.6 });
+    expect(taller.ok).toBe(true);
+    const heights = [...new Set(await travelling)];
+    const after = await timelineHeight();
+    expect(after).toBeGreaterThan(before + 40);
+    // Not one jump from one height to the other: the heights in between were on the screen too, and the
+    // first frame of it had gone less than a third of the way.
+    expect(heights.length).toBeGreaterThan(3);
+    expect(Math.max(...heights)).toBeCloseTo(after, 0);
+    expect(Math.min(...heights)).toBeGreaterThanOrEqual(before - 0.5);
+    expect(Math.min(...heights)).toBeLessThan(before + (after - before) / 3);
+    await shot(page, '06-agent-timeline-taller.png');
+
+    // What was changed can be taken back, and put again; and what cannot be done is said in words.
+    const back = await call('layout.undo');
+    expect(back.ok).toBe(true);
+    await expect.poll(timelineHeight, { timeout: 3000 }).toBeCloseTo(before, 0);
+    expect((await call('layout.redo')).ok).toBe(true);
+    await expect.poll(timelineHeight, { timeout: 3000 }).toBeCloseTo(after, 0);
+    const refused = await call('layout.apply', { op: 'place', component: { kind: 'camera', key: 'camera:none' }, side: 'left' });
+    expect(refused.ok).toBe(false);
+    expect(refused.error!.message).toContain('cannot be placed');
+
+    // The bench's camera is given an orbit, in the tree, where the bench's options are.
+    const orbited = await call('bench.orbit', { points: ['overhead', 'front'], dwell: 4 });
+    expect(orbited.ok).toBe(true);
+    expect(orbited.result!.orbit).toMatchObject({ points: [{ name: 'overhead' }, { name: 'front' }], dwell: 4 });
+    expect(JSON.stringify(orbited.result!.tree)).toContain('"orbit"');
+    // The screen shows the tree as it is now: the rectangles the page is given carry the orbit, so the bench's camera has it
+    // (the arrangement did not change, and the screen was built from its copy of the tree as it was).
+    const orbitOnScreen = async (): Promise<unknown> =>
+      page.evaluate(() => JSON.parse(document.querySelector('.console')?.getAttribute('data-regions') ?? 'null')?.placed?.find((at: { component: { kind: string } }) => at.component.kind === 'bench')?.component?.options?.orbit);
+    await expect.poll(orbitOnScreen, { timeout: 3000 }).toMatchObject({ points: [{ name: 'overhead' }, { name: 'front' }], dwell: 4 });
+
+    // The bench is the agent's to say: what a thing is called and where it stands, one operation at a time, and back.
+    const bench = await call('bench.describe');
+    expect(bench.ok).toBe(true);
+    expect(bench.result!.robots.length).toBeGreaterThan(0);
+    expect(bench.result!.origins ?? bench.result!.robots[0].origins).toBeDefined();
+    const arm = bench.result!.robots[0];
+    const armKey = arm.key as string;
+    expect(bench.result!.words).toContain(',');
+    const named = await call('bench.apply', { op: 'set', key: armKey, change: { label: 'The arm by the window', place: { x: 0.7, z: 0.1, yaw: 0.4 } } });
+    expect(named.ok, JSON.stringify(named)).toBe(true);
+    expect(named.result!.robots[0]).toMatchObject({ key: armKey, label: 'The arm by the window', place: { x: 0.7, z: 0.1, yaw: 0.4 }, origins: { label: 'config', place: 'config' } });
+    expect((await siteSaid()).robots[0]).toMatchObject({ key: armKey, label: 'The arm by the window' });
+    const refusedBench = await call('bench.apply', { op: 'spin' });
+    expect(refusedBench.ok).toBe(false);
+    expect(refusedBench.error!.message).toBe('nothing on the bench was changed');
+    const benchBack = await call('bench.undo');
+    expect(benchBack.ok).toBe(true);
+    expect(benchBack.result!.robots[0]).toMatchObject({ key: armKey, label: arm.label, origins: { label: arm.origins.label, place: arm.origins.place } });
+    expect((await call('bench.redo')).result!.robots[0].label).toBe('The arm by the window');
+    await expect.poll(timelineHeight, { timeout: 3000 }).toBeGreaterThan(0);
+
+    // Whoever waits on the link is told of each change.
+    const events = await fetch(`${url}/events`, { headers: { authorization: `Bearer ${token}` } });
+    expect(events.headers.get('content-type')).toContain('text/event-stream');
+    const reader = events.body!.getReader();
+    const first = new TextDecoder().decode((await reader.read()).value);
+    expect(first).toContain('connected');
+    void reader.cancel().catch(() => {});
+  } finally {
+    await app.close();
+    station.stop();
+  }
+});
+
+test('a camera is fixed to a link of an arm through the link, and the arm is read off its servo bus as a real one is', async () => {
+  // The arm comes from its bus, with every servo's registers: the bench reads it for what it is, poses it from its servos,
+  // and knows its links, so a mount naming another is refused. The HUD draws the camera on the bench without a fault.
+  const station = await startStation(1, 'rich', { MOCK_ARM_SOURCE: 'bus' });
+  const { app, page, userData } = await launch({ COCKPIT_AGENT: '1' });
+  const faults: string[] = [];
+  page.on('console', (message) => {
+    if (message.type() === 'error' && /HUD/.test(message.text())) {
+      faults.push(message.text());
+    }
+  });
+  page.on('pageerror', (error) => faults.push(`pageerror: ${String(error)}`));
+  try {
+    await page.getByLabel('Station address').fill(station.url);
+    await page.getByRole('button', { name: 'Connect' }).click();
+    // The window changes size as the console starts, while its HUD is still being made: a window manager restoring its size does the same.
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]?.setContentSize(1500, 950));
+    await expect(page.locator('.state')).toHaveText('live', { timeout: 20_000 });
+    // The HUD's canvas is the window's size at the window's scale. While it was starting there was nothing to tell of the
+    // resize, and it kept the size the window had had: the screen was laid out for the window and drawn stretched into it.
+    const canvasFits = async (): Promise<boolean> =>
+      page.evaluate(() => {
+        const canvas = document.querySelector<HTMLCanvasElement>('canvas.hud');
+        return canvas !== null && canvas.width === Math.round(innerWidth * devicePixelRatio) && canvas.height === Math.round(innerHeight * devicePixelRatio);
+      });
+    await expect.poll(canvasFits, { timeout: 10_000 }).toBe(true);
+    await shot(page, '07-camera-on-an-arm.png');
+    const file = path.join(userData, 'agent.json');
+    await expect.poll(() => fs.existsSync(file), { timeout: 10_000 }).toBe(true);
+    const { url, token } = JSON.parse(fs.readFileSync(file, 'utf8')) as { url: string; token: string };
+    const call = (method: string, params: unknown = null): Promise<{ ok: boolean; result?: Record<string, any>; error?: { message: string; problems?: string[] } }> =>
+      fetch(`${url}/rpc`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ method, params }) }).then((response) => response.json());
+
+    // The arm on its bus is a follower (12 V), with the links of its description.
+    const armKnown = async (): Promise<string[] | undefined> => (await call('bench.describe')).result?.robots[0]?.links;
+    await expect.poll(armKnown, { timeout: 20_000 }).toContain('gripperframe');
+    const said = (await call('bench.describe')).result!;
+    const arm = said.robots[0];
+    expect(arm).toMatchObject({ model: 'so101', role: 'follower' });
+    expect(said.cameras).toHaveLength(1);
+    expect(said.cameras[0]).toMatchObject({ mountedOn: null, place: null });
+    expect(said.notes.map((note: { text: string }) => note.text)).toContainEqual(expect.stringContaining('nothing says where Camera 1 is'));
+
+    const camera = said.cameras[0].key;
+    const refused = await call('bench.apply', { op: 'setCamera', key: camera, change: { mountedOn: arm.key, mount: { link: 'wristy' } } });
+    expect(refused.ok).toBe(false);
+    expect(refused.error!.problems![0]).toContain(`its links are base, baseframe, shoulder, upper_arm, lower_arm, wrist, gripper, gripperframe, moving_jaw_so101_v1`);
+    const mounted = await call('bench.apply', { op: 'setCamera', key: camera, change: { label: 'Wrist', mountedOn: arm.key, mount: { link: 'gripperframe', rpy: { roll: 0, pitch: 1, yaw: 0 } } } });
+    expect(mounted.ok, JSON.stringify(mounted)).toBe(true);
+    expect(mounted.result!.cameras[0]).toMatchObject({
+      label: 'Wrist',
+      mountedOn: arm.key,
+      mount: { link: 'gripperframe', at: { x: 0, y: 0, z: 0 }, rpy: { roll: 0, pitch: 1, yaw: 0 } },
+      place: null,
+      origins: { label: 'config', mountedOn: 'config', mount: 'config', place: 'default', height: 'default', pitch: 'default' },
+    });
+    // The bench is on the screen for the camera to be drawn in, with the camera's tile beside it.
+    await page.waitForTimeout(1500);
+    const regionsOn = async (): Promise<{ bench: unknown; cameras: unknown[] }> => {
+      const regions = JSON.parse((await page.locator('.console').getAttribute('data-regions')) ?? 'null');
+      return { bench: regions?.sites[0]?.bench, cameras: regions?.cameras };
+    };
+    const shown = await regionsOn();
+    expect(shown.bench).not.toBeNull();
+    expect(shown.cameras).toHaveLength(1);
+
+    const stood = await call('bench.apply', { op: 'setCamera', key: camera, change: { mountedOn: null, mount: null, place: { x: 1.1, z: 0.7, yaw: -2.4, y: 0.5, pitch: 0.45 } } });
+    expect(stood.ok, JSON.stringify(stood)).toBe(true);
+    expect(stood.result!.cameras[0]).toMatchObject({
+      mountedOn: null,
+      mount: { link: null },
+      place: { x: 1.1, z: 0.7, yaw: -2.4, y: 0.5, pitch: 0.45 },
+      origins: { mountedOn: 'config', mount: 'default', place: 'config', height: 'config', pitch: 'config' },
+    });
+    await page.waitForTimeout(1500);
+    expect((await regionsOn()).bench).not.toBeNull();
+    // Both taken back, to a camera nowhere.
+    expect((await call('bench.undo')).result!.cameras[0]).toMatchObject({ mountedOn: arm.key, mount: { link: 'gripperframe' } });
+    const undone = await call('bench.undo');
+    expect(undone.result!.cameras[0]).toMatchObject({ label: 'Camera 1', mountedOn: null, place: null, origins: { label: 'default', mountedOn: 'default', mount: 'default' } });
+    await page.waitForTimeout(1000);
+    // The HUD said nothing of a command it could not carry while the camera went on the bench and came off it.
+    expect(faults).toEqual([]);
+  } finally {
+    await app.close();
+    station.stop();
+  }
+});
+
+test('a servo\'s readings are signals, and an agent makes a component of them and places it', async () => {
+  // The arm comes from its bus with every servo's registers. They are read off as signals with names of their own, a motor's
+  // registers are told to an agent a bus at a time, and a component made on the way from parts that show them is placed like
+  // any kind. The HUD draws it without a fault.
+  const station = await startStation(1, 'rich', { MOCK_ARM_SOURCE: 'bus' });
+  const { app, page, userData } = await launch({ COCKPIT_AGENT: '1' });
+  const faults: string[] = [];
+  page.on('console', (message) => {
+    if (message.type() === 'error' && /HUD/.test(message.text())) {
+      faults.push(message.text());
+    }
+  });
+  page.on('pageerror', (error) => faults.push(`pageerror: ${String(error)}`));
+  try {
+    await page.getByLabel('Station address').fill(station.url);
+    await page.getByRole('button', { name: 'Connect' }).click();
+    await expect(page.locator('.state')).toHaveText('live', { timeout: 20_000 });
+    // Nothing in the frames is left unread, the bus's meta entry among them: a real station points at one in every frame.
+    // The notice comes with a frame, so some frames are waited for first.
+    const framesSeen = (): Promise<number> =>
+      page.locator('header .number:has(small:text-is("frames"))').innerText().then((text) => Number(text.replaceAll(/\D/g, '')));
+    await expect.poll(framesSeen, { timeout: 15_000 }).toBeGreaterThanOrEqual(20);
+    expect(await page.evaluate(() => document.querySelector('.notices')?.textContent ?? '')).not.toContain('could not be read');
+
+    // In the signal list, by its port, its motor and its register; and it can be pinned like any other.
+    await page.getByRole('button', { name: 'Signals' }).click();
+    const temperature = page.locator('[data-signal-id$=".motors[1].temperature"]');
+    await expect(temperature).toHaveCount(1, { timeout: 15_000 });
+    await expect(temperature).toContainText('ttyUSB0 · 1 · temperature');
+    await expect(page.locator('[data-signal-id$=".motors[1].voltage"]')).toContainText('ttyUSB0 · 1 · voltage');
+    // Named by what they are, not by their place in a list: one row for one reading, however the station orders its motors.
+    await expect(page.locator('[data-signal-id*="motors["][data-signal-id$=".temperature"]')).toHaveCount(6);
+    await temperature.click();
+    await expect(temperature).toHaveAttribute('data-pinned', 'true');
+    await page.getByRole('button', { name: 'Signals' }).click();
+
+    const file = path.join(userData, 'agent.json');
+    await expect.poll(() => fs.existsSync(file), { timeout: 10_000 }).toBe(true);
+    const { url, token } = JSON.parse(fs.readFileSync(file, 'utf8')) as { url: string; token: string };
+    const call = (method: string, params: unknown = null): Promise<{ ok: boolean; result?: Record<string, any>; error?: { message: string; problems?: string[] } }> =>
+      fetch(`${url}/rpc`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ method, params }) }).then((response) => response.json());
+
+    // Told of a bus at a time, apart from the station's own signals.
+    const siteSaid = async (): Promise<Record<string, any>> => {
+      const said = await call('console.describe');
+      return said.result!.sites[0];
+    };
+    const servosKnown = async (): Promise<number | undefined> => (await siteSaid()).servos?.[0]?.motors?.length;
+    await expect.poll(servosKnown, { timeout: 10_000 }).toBe(6);
+    const said = await siteSaid();
+    expect(said.signals.some((signal: { id: string }) => signal.id.includes('buses['))).toBe(false);
+    expect(said.servos).toHaveLength(1);
+    expect(said.servos[0].robot).toBe(said.robots[0].key);
+    expect(said.servos[0].motors.map((motor: { id: number }) => motor.id)).toEqual([1, 2, 3, 4, 5, 6]);
+    expect(said.servos[0].motors[0].fields).toEqual(['position', 'place', 'goal', 'speed', 'current', 'voltage', 'temperature']);
+
+    // Made on the way, and placed under the bench: it has the room its kind asks for.
+    const defined = await call('component.define', {
+      name: 'servo-panel',
+      what: "One arm's servos: how warm each is",
+      of: 'robot',
+      min: { w: 240, h: 220 },
+      parts: { row: [{ bars: { bus: '$key', field: 'temperature', min: 20, max: 80 } }, { table: { bus: '$key', fields: ['current', 'voltage'] } }] },
+    });
+    expect(defined.ok, JSON.stringify(defined)).toBe(true);
+    const arm = said.robots[0].key;
+    const placed = await call('layout.apply', { op: 'place', component: { kind: 'servo-panel', key: arm }, beside: { kind: 'bench' }, side: 'below' });
+    expect(placed.ok, JSON.stringify(placed)).toBe(true);
+    const panel = async (): Promise<{ w: number; h: number } | null> =>
+      page.evaluate(
+        (key) =>
+          JSON.parse(document.querySelector('.console')?.getAttribute('data-regions') ?? 'null')
+            ?.placed?.find((at: { component: { kind: string; key?: string } }) => at.component.kind === 'servo-panel' && at.component.key === key)
+            ?.rect ?? null,
+        arm,
+      );
+    // It grows into its place from its middle, as every component does: measured once it has arrived.
+    await expect
+      .poll(
+        async () => Math.round((await panel())?.h ?? 0),
+        { timeout: 5000 },
+      )
+      .toBeGreaterThanOrEqual(220);
+    await page.waitForTimeout(1000);
+    await shot(page, '08-servo-panel.png');
+    expect(faults).toEqual([]);
+
+    // Not while it is on the screen; then away, and nothing half-made left to place.
+    expect((await call('component.remove', { name: 'servo-panel' })).ok).toBe(false);
+    expect((await call('layout.reset')).ok).toBe(true);
+    const gone = await call('component.remove', { name: 'servo-panel' });
+    expect(gone.ok).toBe(true);
+    expect((await call('library.list')).result!.kinds.map((kind: { kind: string }) => kind.kind)).toEqual(['bench', 'robot', 'camera', 'thermal', 'recordings', 'signals', 'timeline']);
+  } finally {
+    await app.close();
+    station.stop();
+  }
+});
+
+test('opens straight onto the station it is started on, and says so where that is not an address', async () => {
+  // `COCKPIT_STATION` at start (or `--station <address>`) is how the console is launched on a station: no form in between.
+  const station = await startStation();
+  const { app, page } = await launch({ COCKPIT_STATION: station.url });
+  try {
+    await expect(page.locator('.state')).toHaveText('live', { timeout: 20_000 });
+    expect(await page.getByRole('heading', { level: 1 }).count()).toBe(0);
+  } finally {
+    await app.close();
+    station.stop();
+  }
+  // Not an address: the form is shown with it filled in, and says what is wrong.
+  const { app: second, page: form } = await launch({ COCKPIT_STATION: 'not a station' });
+  try {
+    await expect(form.getByRole('heading', { level: 1 })).toHaveText('Connect to a station');
+    await expect(form.getByLabel('Station address')).toHaveValue('not a station');
+  } finally {
+    await second.close();
+  }
+});
+
+test('the agent link is on by default, and off where the app is started with COCKPIT_AGENT=0', async () => {
+  const { app, page, userData } = await launch({ COCKPIT_AGENT: '0' });
+  try {
+    // The page knows of no link: the preload exposed none. And nothing listens for an agent.
+    expect(await page.evaluate(() => 'agent' in ((window as unknown as { cockpit?: object }).cockpit ?? {}))).toBe(false);
+    await expect.poll(() => fs.existsSync(path.join(userData, 'agent.json')), { timeout: 1500 }).toBe(false);
+    await expect.poll(() => fs.existsSync(path.join(userData, 'agent.token')), { timeout: 1500 }).toBe(false);
+  } finally {
+    await app.close();
+  }
+});
+
+test('the console is an MCP server: the official client connects, lists the tools, reads the layout, changes the screen and takes it back', async () => {
+  // The server is written by hand against the specification; this is the proof that a real client is answered as it expects.
+  const station = await startStation(1, 'rich');
+  const { app, page, userData } = await launch();
+  const said: string[] = [];
+  try {
+    await page.getByLabel('Station address').fill(station.url);
+    await page.getByRole('button', { name: 'Connect' }).click();
+    await expect(page.locator('.state')).toHaveText('live', { timeout: 20_000 });
+    // On by default: the link is there without being asked for.
+    const file = path.join(userData, 'agent.json');
+    await expect.poll(() => fs.existsSync(file), { timeout: 10_000 }).toBe(true);
+    const { mcp } = JSON.parse(fs.readFileSync(file, 'utf8')) as { mcp: { type: string; url: string; headers: Record<string, string> } };
+    expect(mcp.type).toBe('http');
+    expect(mcp.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/mcp$/);
+
+    // Whoever does not hold the token finds nothing.
+    const stranger = new Client({ name: 'cockpit-e2e-stranger', version: '0' }, { capabilities: {} });
+    await expect(stranger.connect(new StreamableHTTPClientTransport(new URL(mcp.url)))).rejects.toThrow(/404|Failed to open SSE stream|Error POSTing/);
+
+    const client = new Client({ name: 'cockpit-e2e', version: '0' }, { capabilities: {} });
+    const transport = new StreamableHTTPClientTransport(new URL(mcp.url), { requestInit: { headers: mcp.headers } });
+    await client.connect(transport);
+    // The console's own version, as the package has it: run from source, Electron would answer with its own.
+    const packageVersion = (JSON.parse(fs.readFileSync(path.join(packageRoot, 'package.json'), 'utf8')) as { version: string }).version;
+    expect(client.getServerVersion()).toEqual({ name: 'station-cockpit', version: packageVersion });
+    expect(packageVersion).not.toBe(process.versions.electron);
+    said.push(`protocol ${transport.protocolVersion}`);
+    // A tool's answer as the client gives it: what it says, and whether it is an error.
+    type Answer = { isError?: boolean; content: { type: string; text?: string }[] };
+    const call = async (name: string, args?: Record<string, unknown>): Promise<Answer> => (await client.callTool({ name, arguments: args })) as Answer;
+    const says = (answer: Answer): string => answer.content[0]!.text ?? '';
+
+    const { tools } = await client.listTools();
+    expect(tools.map((tool) => tool.name)).toEqual([
+      'console_describe',
+      'library_list',
+      'component_define',
+      'component_remove',
+      'layout_get',
+      'layout_set',
+      'layout_apply',
+      'sites_seek',
+      'sites_live',
+      'layout_undo',
+      'layout_redo',
+      'layout_reset',
+      'bench_describe',
+      'bench_apply',
+      'bench_undo',
+      'bench_redo',
+      'bench_orbit',
+      'screenshot',
+    ]);
+    expect(tools.every((tool) => tool.inputSchema.type === 'object' && tool.description)).toBe(true);
+    said.push(`${tools.length} tools: ${tools.map((tool) => tool.name).join(', ')}`);
+
+    // What to read first.
+    const { resources } = await client.listResources();
+    expect(resources.map((resource) => resource.uri)).toEqual(['cockpit://screen', 'cockpit://layout', 'cockpit://bench', 'cockpit://console']);
+    // What a resource says: its text, where it has text and not a blob.
+    const read = async (uri: string): Promise<string> => {
+      const { contents } = await client.readResource({ uri });
+      const first = contents[0]!;
+      return 'text' in first ? first.text : '';
+    };
+    said.push('cockpit://layout:\n' + (await read('cockpit://layout')));
+    expect(await read('cockpit://layout')).toContain('bench');
+    expect(await read('cockpit://screen')).toBe('');
+    expect(await read('cockpit://bench')).toContain('The station has');
+
+    const consoleSaid = await call('console_describe');
+    expect(consoleSaid.isError).toBeFalsy();
+    said.push('console_describe: ' + says(consoleSaid).slice(0, 400));
+    expect(JSON.parse(says(consoleSaid)).sites[0].robots.length).toBeGreaterThan(0);
+
+    // The height of the timeline on the screen, as the page is given it.
+    const timelineHeight = (): Promise<number> => page.evaluate(() => JSON.parse(document.querySelector('.console')?.getAttribute('data-regions') ?? 'null').sites[0].timeline.h);
+    const still = async (): Promise<number> => {
+      for (;;) {
+        // oxlint-disable-next-line no-await-in-loop
+        const last = await timelineHeight();
+        // oxlint-disable-next-line no-await-in-loop
+        await page.waitForTimeout(250);
+        // oxlint-disable-next-line no-await-in-loop
+        const now = await timelineHeight();
+        if (Math.abs(now - last) < 0.01) {
+          return now;
+        }
+      }
+    };
+    const before = await still();
+    // An answer is a drawing first and the rest as JSON after it.
+    const rest = (text: string): Record<string, any> => JSON.parse(text.slice(text.indexOf('\n\n') + 2));
+    const applied = await call('layout_apply', { op: 'resize', kind: 'timeline', weight: 0.6 });
+    expect(applied.isError).toBeFalsy();
+    said.push('layout_apply:\n' + says(applied));
+    expect(rest(says(applied)).canUndo).toBe(true);
+    await expect.poll(timelineHeight, { timeout: 5000 }).toBeGreaterThan(before + 40);
+
+    // What cannot be done comes back as the tool's error, in words.
+    const refused = await call('layout_apply', { op: 'place', component: { kind: 'camera', key: 'camera:none' }, side: 'left' });
+    expect(refused.isError).toBe(true);
+    said.push('refused: ' + says(refused));
+    expect(says(refused)).toContain('the station has no camera camera:none');
+
+    expect((await call('layout_undo')).isError).toBeFalsy();
+    await expect.poll(timelineHeight, { timeout: 5000 }).toBeCloseTo(before, 0);
+
+    // A kind made on the way through MCP, and taken away again.
+    const panel = { name: 'servo-panel', what: "One arm's servos", of: 'robot', parts: { bars: { bus: '$key', field: 'temperature' } } };
+    const defined = await call('component_define', panel);
+    expect(defined.isError, says(defined)).toBeFalsy();
+    const library = await call('library_list');
+    expect(JSON.parse(says(library)).kinds.map((kind: { kind: string }) => kind.kind)).toContain('servo-panel');
+    const bench = await call('bench_describe');
+    expect(says(bench)).toContain('robots');
+    said.push('bench_describe: ' + says(bench).split('\n\n')[0]);
+    expect((await call('component_remove', { name: 'servo-panel' })).isError).toBeFalsy();
+    await client.close();
+    fs.writeFileSync(path.join(shots, '09-mcp-dialogue.txt'), said.join('\n\n') + '\n');
+    await shot(page, '09-mcp.png');
+  } finally {
+    await app.close();
+    station.stop();
+  }
+});
+
+test('the MCP server gives a picture of the screen: the whole window as it is, without changing it, and showing what the link changed', async () => {
+  const station = await startStation(1, 'rich');
+  const { app, page, userData } = await launch();
+  const said: string[] = [];
+  try {
+    await page.getByLabel('Station address').fill(station.url);
+    await page.getByRole('button', { name: 'Connect' }).click();
+    await expect(page.locator('.state')).toHaveText('live', { timeout: 20_000 });
+    await page.waitForTimeout(2000);
+    const file = path.join(userData, 'agent.json');
+    await expect.poll(() => fs.existsSync(file), { timeout: 10_000 }).toBe(true);
+    const { mcp } = JSON.parse(fs.readFileSync(file, 'utf8')) as { mcp: { type: string; url: string; headers: Record<string, string> } };
+    const client = new Client({ name: 'cockpit-e2e-screen', version: '0' }, { capabilities: {} });
+    await client.connect(new StreamableHTTPClientTransport(new URL(mcp.url), { requestInit: { headers: mcp.headers } }));
+    const { tools } = await client.listTools();
+    expect(tools.find((tool) => tool.name === 'screenshot')).toMatchObject({ annotations: { readOnlyHint: true }, inputSchema: { additionalProperties: false, properties: { scale: { type: 'number' }, format: { enum: ['png', 'jpeg'] } } } });
+    const { resources } = await client.listResources();
+    expect(resources[0]).toMatchObject({ uri: 'cockpit://screen', mimeType: 'image/png' });
+
+    // The window as the page has it, and whether taking its picture changes any of that.
+    const windowAsPageHasIt = (): Promise<{ width: number; height: number; ratio: number; resizes: number }> =>
+      page.evaluate(() => ({ width: innerWidth, height: innerHeight, ratio: devicePixelRatio, resizes: (window as unknown as { resizes: number }).resizes }));
+    await page.evaluate(() => {
+      const noted = window as unknown as { resizes: number };
+      noted.resizes = 0;
+      window.addEventListener('resize', () => {
+        noted.resizes += 1;
+      });
+    });
+    const before = await windowAsPageHasIt();
+    const content = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.getContentSize());
+    expect(content).toEqual([before.width, before.height]);
+
+    type Picture = { isError?: boolean; content: Array<{ type: string; text?: string; data?: string; mimeType?: string }> };
+    const take = async (args?: Record<string, unknown>): Promise<{ answer: Picture; data: string; mimeType: string; bytes: number; picture: Awaited<ReturnType<typeof pictureOf>> }> => {
+      const answer = (await client.callTool({ name: 'screenshot', arguments: args })) as Picture;
+      const image = answer.content.find((part) => part.type === 'image');
+      if (answer.isError || !image?.data) {
+        throw new Error(`no picture: ${answer.content.map((part) => part.text ?? '').join('\n')}`);
+      }
+      return { answer, data: image.data, mimeType: image.mimeType ?? '', bytes: Buffer.from(image.data, 'base64').length, picture: await pictureOf(app, image.data) };
+    };
+
+    // The window's own size, a png, and a picture of the window: not blank, and of about the colours the window has (as Playwright, looking at the same window, sees them).
+    const own = await take();
+    expect(own.answer.content[0]).toMatchObject({ type: 'text', text: `The console's window as it is now, ${before.width} × ${before.height} pixels: its own size.` });
+    expect(own.mimeType).toBe('image/png');
+    expect([own.picture.width, own.picture.height]).toEqual([before.width, before.height]);
+    expect(own.picture.undrawn).toBe(0);
+    expect(own.picture.spread).toBeGreaterThan(8);
+    const seen = await pictureOf(app, (await page.screenshot()).toString('base64'));
+    // Catches a picture of something else, or of a frame half drawn: the two are taken moments apart, so they are not the same, only close.
+    expect(own.picture.mean.map((channel, at) => Math.abs(channel - seen.mean[at]!)).every((difference) => difference < 8)).toBe(true);
+    said.push(`own size: ${own.picture.width} × ${own.picture.height}, ${own.bytes} bytes; mean ${own.picture.mean.map(Math.round).join('/')}, spread ${own.picture.spread.toFixed(1)}; Playwright's mean ${seen.mean.map(Math.round).join('/')}, spread ${seen.spread.toFixed(1)}`);
+    fs.writeFileSync(path.join(shots, '10-screen.png'), Buffer.from(own.data, 'base64'));
+
+    // Smaller, and softer: each side half as long, and a fraction of the bytes.
+    const small = await take({ scale: 0.5, format: 'jpeg' });
+    expect(small.mimeType).toBe('image/jpeg');
+    expect([small.picture.width, small.picture.height]).toEqual([Math.round(before.width / 2), Math.round(before.height / 2)]);
+    expect(small.bytes).toBeLessThan(own.bytes / 2);
+    fs.writeFileSync(path.join(shots, '10-screen-half.jpg'), Buffer.from(small.data, 'base64'));
+    const large = await take({ scale: 2 });
+    expect([large.picture.width, large.picture.height]).toEqual([before.width * 2, before.height * 2]);
+    // The screen as a thing to read: the same picture, at the window's own size.
+    const { contents } = await client.readResource({ uri: 'cockpit://screen' });
+    expect(contents[0]).toMatchObject({ uri: 'cockpit://screen', mimeType: 'image/png' });
+    const read = await pictureOf(app, 'blob' in contents[0]! ? contents[0].blob : '');
+    expect([read.width, read.height]).toEqual([before.width, before.height]);
+    // Nothing of this moved the window, scaled the page, or told it it was shown or hidden.
+    expect(await windowAsPageHasIt()).toEqual(before);
+
+    // The picture is of the screen as the link leaves it: the timeline grows to take the bottom of the window, and the bottom of the picture is another colour.
+    const grew = await client.callTool({ name: 'layout_apply', arguments: { op: 'resize', kind: 'timeline', weight: 3 } });
+    expect((grew as Picture).isError).toBeFalsy();
+    await expect.poll(() => page.evaluate(() => JSON.parse(document.querySelector('.console')?.getAttribute('data-regions') ?? 'null').sites[0].timeline.h), { timeout: 5000 }).toBeGreaterThan(before.height * 0.4);
+    await page.waitForTimeout(800);
+    const after = await take();
+    const change = (a: number[], b: number[]): number => Math.max(...a.map((channel, at) => Math.abs(channel - b[at]!)));
+    said.push(`after the timeline grew: bottom ${own.picture.bottom.map(Math.round).join('/')} → ${after.picture.bottom.map(Math.round).join('/')} (change ${change(own.picture.bottom, after.picture.bottom).toFixed(1)}); whole ${change(own.picture.mean, after.picture.mean).toFixed(1)}`);
+    expect(change(own.picture.bottom, after.picture.bottom)).toBeGreaterThan(4);
+    fs.writeFileSync(path.join(shots, '10-screen-timeline.png'), Buffer.from(after.data, 'base64'));
+
+    // What is asked for wrongly comes back as the protocol's error, with why.
+    await expect(client.callTool({ name: 'screenshot', arguments: { scale: 3 } })).rejects.toThrow(/"scale" is a number from 0.25 to 2/);
+    await client.close();
+    fs.writeFileSync(path.join(shots, '10-screenshot.txt'), said.join('\n') + '\n');
+  } finally {
+    await app.close();
+    station.stop();
+  }
+});
+
+/** What one rectangle of a picture holds, read where Electron reads images: the mean of each channel, how far the pixels spread, how far the channels are from each other (which is what false colour is), and a hash of its pixels, which changes with any one of them. */
+function regionOf(app: ElectronApplication, data: string, region: { x: number; y: number; w: number; h: number }): Promise<{ mean: number[]; spread: number; colour: number; fingerprint: number }> {
+  return app.evaluate(async ({ nativeImage }, { encoded, area }) => {
+    const bitmap = nativeImage.createFromBuffer(Buffer.from(encoded, 'base64')).crop(area).toBitmap();
+    const mean = [0, 0, 0];
+    let squares = 0;
+    let colour = 0;
+    let fingerprint = 2166136261;
+    const pixels = area.width * area.height;
+    for (let pixel = 0; pixel < pixels; pixel += 1) {
+      const at = pixel * 4;
+      const blue = bitmap[at]!;
+      const green = bitmap[at + 1]!;
+      const red = bitmap[at + 2]!;
+      mean[0] += red;
+      mean[1] += green;
+      mean[2] += blue;
+      const luminance = (red + green + blue) / 3;
+      squares += luminance * luminance;
+      colour += Math.abs(red - blue);
+      // FNV over the three channels: two pictures agree in it only where every pixel of them is the same.
+      for (const channel of [red, green, blue]) {
+        fingerprint = Math.imul(fingerprint ^ channel, 16777619) >>> 0;
+      }
+    }
+    const shared = [mean.map((sum) => sum / pixels), colour / pixels];
+    return {
+      mean: shared[0] as number[],
+      spread: Math.sqrt(Math.max(0, squares / pixels - (shared[0] as number[]).reduce((sum, value) => sum + value, 0) ** 2 / 9)),
+      colour: shared[1] as number,
+      fingerprint,
+    };
+  }, { encoded: data, area: { x: Math.round(region.x), y: Math.round(region.y), width: Math.round(region.w), height: Math.round(region.h) } });
+}
+
+test('a thermal camera is a component of its own: followed, drawn in a palette an agent sets, held at a recorded frame while paused, and told to an agent as a camera that records heat', async () => {
+  // The sample station writes a HikMicro thermal queue as the driver does, with a device record that holds no calibration.
+  const station = await startStation(1, 'rich', { MOCK_ARM_SOURCE: 'bus', MOCK_THERMAL: '1' });
+  const { app, page, userData } = await launch({ COCKPIT_AGENT: '1' });
+  const faults: string[] = [];
+  page.on('console', (message) => {
+    if (message.type() === 'error' && /HUD/.test(message.text())) {
+      faults.push(message.text());
+    }
+  });
+  page.on('pageerror', (error) => faults.push(`pageerror: ${String(error)}`));
+  try {
+    await page.getByLabel('Station address').fill(station.url);
+    await page.getByRole('button', { name: 'Connect' }).click();
+    await expect(page.locator('.state')).toHaveText('live', { timeout: 20_000 });
+    await expect.poll(() => fs.existsSync(path.join(userData, 'agent.json')), { timeout: 10_000 }).toBe(true);
+    const { mcp } = JSON.parse(fs.readFileSync(path.join(userData, 'agent.json'), 'utf8')) as { mcp: { url: string; headers: Record<string, string> } };
+    const client = new Client({ name: 'cockpit-e2e-thermal', version: '0' }, { capabilities: {} });
+    await client.connect(new StreamableHTTPClientTransport(new URL(mcp.url), { requestInit: { headers: mcp.headers } }));
+    const call = async (name: string, args?: Record<string, unknown>) => (await client.callTool(args === undefined ? { name } : { name, arguments: args })) as { isError?: boolean; content: { type: string; text?: string; data?: string; mimeType?: string }[] };
+    // A drawing first, where there is one, and the JSON after it.
+    const json = (answer: Awaited<ReturnType<typeof call>>): any => {
+      const text = answer.content[0]!.text!;
+      return JSON.parse(text.includes('\n\n') ? text.slice(text.indexOf('\n\n') + 2) : text);
+    };
+
+    // The station has two cameras, and the agent is told which records light and which heat; the library has a kind for the second.
+    // The thermal camera is known once a live frame points at one of its entries, a few frames in.
+    await expect.poll(async () => json(await call('console_describe')).sites[0].cameras.length, { timeout: 10_000 }).toBe(2);
+    // And followed: its stream live, a few frames in more.
+    await expect.poll(async () => json(await call('console_describe')).sites[0].cameras[1]?.state, { timeout: 10_000 }).toBe('live');
+    const said = json(await call('console_describe')).sites[0];
+    expect(said.cameras.map((camera: { stream: string; label: string }) => [camera.label, camera.stream])).toEqual([
+      ['Camera 1', 'video'],
+      ['Thermal 1', 'thermal'],
+    ]);
+    const key = said.cameras[1].key as string;
+    // Every queue the station showed in its latest frame is told, with what became of its payload there: the cameras', the servo bus's, the station's own, and the rest.
+    const queueIds = said.queues.map((queue: { id: string }) => queue.id);
+    expect(queueIds).toEqual(expect.arrayContaining([key.replace(/^camera:/, ''), 'video/ov5647', 'st3215/inference', 'system-info', 'st3215/meta']));
+    expect(said.queues.filter((queue: { state: string }) => !['read', 'skipped', 'undecodable', 'failed'].includes(queue.state))).toEqual([]);
+    expect(said.cameras[1].showing).toBe('live');
+    expect(json(await call('library_list')).kinds.map((kind: { kind: string }) => kind.kind)).toContain('thermal');
+    // The library says what a thermal takes by way of options, and an edit that gives what it does not take is refused in words.
+    const kinds = json(await call('library_list')).kinds as Array<{ kind: string; options?: Record<string, { default: string; oneOf?: string[] }> }>;
+    expect(kinds.find((kind) => kind.kind === 'thermal')?.options?.palette).toMatchObject({ default: 'iron', oneOf: ['arctic', 'iron', 'silver', 'terminator'] });
+    const wrong = await call('layout_apply', { op: 'options', kind: 'thermal', key, options: { palette: 'lava' } });
+    expect(wrong.isError).toBe(true);
+    expect(wrong.content[0]!.text).toContain('"palette" is one of arctic, iron, silver, terminator; "lava" is not');
+    const untold = await call('layout_apply', { op: 'options', kind: 'thermal', key, options: { scale: 2 } });
+    expect(untold.isError).toBe(true);
+    expect(untold.content[0]!.text).toContain('a thermal takes "palette" by way of options; not "scale"');
+    // The default arrangement places each as its kind, the thermal camera in the column beside the bench.
+    const tree = json(await call('layout_get')).tree as { column: Array<{ row?: Array<{ column?: Array<{ kind: string }> }> }> };
+    expect(tree.column[0]!.row![1]!.column!.map((node) => node.kind)).toEqual(['camera', 'thermal', 'signals']);
+    // And a tree that places the thermal camera as a camera is refused, in words that say what to do.
+    const refused = await call('layout_apply', { op: 'replace', kind: 'thermal', key, with: { kind: 'camera', key } });
+    expect(refused.isError).toBe(true);
+    expect(refused.content[0]!.text).toContain('records heat, not light: it is placed as a thermal');
+
+    // Its tile is on the screen, with a picture: false colour, which is channels that differ.
+    const thermalRect = (): Promise<{ x: number; y: number; w: number; h: number } | undefined> =>
+      page.evaluate(() => JSON.parse(document.querySelector('.console')?.getAttribute('data-regions') ?? 'null')?.thermals?.[0]);
+    await expect.poll(thermalRect, { timeout: 10_000 }).toBeTruthy();
+    await page.waitForTimeout(4000);
+    const tile = (await thermalRect())!;
+    expect(tile.w).toBeGreaterThan(200);
+    // Once, as a thermal: the thermal camera is not placed as a camera too, which showed a second, empty tile.
+    const regions = await page.evaluate(() => JSON.parse(document.querySelector('.console')?.getAttribute('data-regions') ?? 'null'));
+    expect([regions.cameras.length, regions.thermals.length]).toEqual([1, 1]);
+    expect(regions.placed.filter((at: { component: { kind: string } }) => at.component.kind === 'camera' || at.component.kind === 'thermal').map((at: { component: { kind: string; key: string } }) => `${at.component.kind}:${at.component.key}`)).toEqual(['camera:camera:video/ov5647', `thermal:${key}`]);
+    // The picture, where it is inside the tile, under its label, as the console's own screenshot tool sees it.
+    const area = { x: tile.x + 20, y: tile.y + 46, w: tile.w - 40, h: tile.h - 56 };
+    const pictureNow = async (name?: string): Promise<{ mean: number[]; spread: number; colour: number; fingerprint: number }> => {
+      const taken = await call('screenshot');
+      const data = taken.content.find((part) => part.type === 'image')!.data!;
+      if (name) {
+        fs.writeFileSync(path.join(shots, name), Buffer.from(data, 'base64'));
+      }
+      return regionOf(app, data, area);
+    };
+    const iron = await pictureNow('11-thermal.png');
+    expect(iron.spread).toBeGreaterThan(12);
+    expect(iron.colour).toBeGreaterThan(6);
+    // Iron is black through red to white: almost no blue. Arctic is blue through green to yellow.
+    expect(iron.mean[2]).toBeLessThan(70);
+
+    // A palette set through the link is drawn at once: the picture on screen is drawn again in it, as it was.
+    await call('layout_apply', { op: 'options', kind: 'thermal', key, options: { palette: 'arctic' } });
+    await expect.poll(async () => (await pictureNow()).mean[2], { timeout: 5000 }).toBeGreaterThan(iron.mean[2] + 30);
+    const arctic = await pictureNow('11-thermal-arctic.png');
+    expect(json(await call('layout_get')).tree).toMatchObject({ column: [{ row: [{}, { column: [{}, { kind: 'thermal', key, options: { palette: 'arctic' } }, {}] }] }, {}] });
+    // And back again by an edit that replaces the options.
+    await call('layout_apply', { op: 'options', kind: 'thermal', key, options: {} });
+    await expect.poll(async () => (await pictureNow()).mean[2], { timeout: 5000 }).toBeLessThan(arctic.mean[2] - 30);
+
+    // Pausing the timeline holds the picture at the frame recorded at the moment shown: a click on the band, a moment
+    // the camera had recorded by. The tile says it is a recorded frame, an agent is told so, and the picture stands still.
+    const band = page.getByRole('slider', { name: /Timeline/ });
+    const box = (await band.boundingBox())!;
+    await page.mouse.click(box.x + box.width * 0.97, box.y + box.height * 0.5);
+    await expect(page.locator('.state')).toHaveText('paused');
+    const showing = async (): Promise<string> => json(await call('console_describe')).sites[0].cameras[1]!.showing as string;
+    await expect.poll(showing, { timeout: 10_000 }).toBe('recorded');
+    const held = await pictureNow('11-thermal-recorded.png');
+    await page.waitForTimeout(1500);
+    const still = await pictureNow();
+    // Held, it is the same to the pixel while the camera goes on recording: a moment earlier it changed with every frame.
+    expect(still.fingerprint).toBe(held.fingerprint);
+    expect(held.spread).toBeGreaterThan(12);
+
+    // Space returns to live, and the picture moves again: the next frame the camera records is drawn.
+    await page.keyboard.press('Space');
+    await expect(page.locator('.state')).toHaveText('live');
+    await expect.poll(showing, { timeout: 5000 }).toBe('live');
+    await expect.poll(async () => (await pictureNow()).fingerprint, { timeout: 5000 }).not.toBe(held.fingerprint);
+    await client.close();
+    // Nothing was left unread, and the HUD said nothing of a fault.
+    expect(faults).toEqual([]);
+    expect(await page.evaluate(() => document.querySelector('.notices')?.textContent ?? '')).not.toContain('could not be read');
+  } finally {
+    await app.close();
+    station.stop();
+  }
+});
+
+
+test('two stations are two sites of one console: each with its own bench and its own timeline, arranged by one tree and told to an agent', async () => {
+  // Two sample stations with instance ids, so that their queues and their adapters differ as two stations' do:
+  // an SO-101 arm on the first, an ElRobot arm and a thermal camera on the second.
+  const arc = await startStation(1, 'rich', { MOCK_ARM_SOURCE: 'bus', MOCK_STATION_ID: 'arc' });
+  const lab = await startStation(1, 'rich', { MOCK_ARM: 'elrobot', MOCK_ARM_SOURCE: 'bus', MOCK_THERMAL: '1', MOCK_STATION_ID: 'ab' });
+  const { app, page, userData } = await launch({ COCKPIT_AGENT: '1' }, ['--station', arc.url]);
+  const faults: string[] = [];
+  page.on('console', (message) => {
+    if (message.type() === 'error' && /HUD/.test(message.text())) {
+      faults.push(message.text());
+    }
+  });
+  page.on('pageerror', (error) => faults.push(`pageerror: ${String(error)}`));
+  try {
+    // Opened on the first by the command line, with no stop at the form; the second is attached from the bar.
+    await expect(page.locator('.state')).toHaveText('live', { timeout: 20_000 });
+    await expect(page.locator('h1')).toHaveCount(0);
+    await page.getByRole('button', { name: '+' }).click();
+    await page.getByLabel('Address of another station').fill(lab.url);
+    await page.getByRole('button', { name: 'Connect', exact: true }).click();
+    await expect(page.locator('.add-site')).toHaveCount(0);
+
+    // The bar names both sites, each saying how its station is doing, and the first is the one current.
+    const sites = page.locator('.sites .site:not(.add)');
+    const label = (url: string): string => new URL(url).host;
+    await expect(sites).toHaveText([`${label(arc.url)}live`, `${label(lab.url)}live`], { timeout: 20_000 });
+    await expect(sites.nth(0)).toHaveAttribute('aria-current', 'true');
+    // Each site's timeline is its own band, named for its site.
+    await expect(page.getByRole('slider', { name: /^Timeline of 127\.0\.0\.1:\d+\. / })).toHaveCount(2);
+
+    const file = path.join(userData, 'agent.json');
+    await expect.poll(() => fs.existsSync(file), { timeout: 10_000 }).toBe(true);
+    const { url, token } = JSON.parse(fs.readFileSync(file, 'utf8')) as { url: string; token: string };
+    const call = (method: string, params: unknown = null, site?: string): Promise<{ ok: boolean; result?: Record<string, any>; error?: { message: string } }> =>
+      fetch(`${url}/rpc`, {
+        method: 'POST',
+        headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' },
+        body: JSON.stringify({ method, params, ...(site === undefined ? {} : { site }) }),
+      }).then((response) => response.json());
+    const describe = async (): Promise<Array<Record<string, any>>> => {
+      const said = await call('console.describe');
+      expect(said.ok, JSON.stringify(said)).toBe(true);
+      return said.result!.sites;
+    };
+
+    // An agent is told both sites, in the console's order, each with what its own station has: the arms differ, and only the second has a thermal camera.
+    const [first, second] = await describe();
+    expect(first.id).toMatch(/^127-0-0-1-\d+$/);
+    expect([first.label, second.label]).toEqual([label(arc.url), label(lab.url)]);
+    expect(first.queues.every((queue: { id: string }) => queue.id.startsWith('/arc/'))).toBe(true);
+    expect(second.queues.every((queue: { id: string }) => queue.id.startsWith('/ab/'))).toBe(true);
+    await expect.poll(async () => describe().then((all) => all.map((site) => [site.robots[0]?.model, site.cameras.length])), { timeout: 10_000 }).toEqual([
+      ['so101', 1],
+      ['elrobot', 2],
+    ]);
+    // The same arm key means nothing across sites: a robot's key is its own site's.
+    expect(second.cameras.map((camera: { stream: string }) => camera.stream)).toEqual(expect.arrayContaining(['video', 'thermal']));
+
+    // The screen is divided by one tree: a bench for each site, over its own timeline.
+    const regions = async (): Promise<{ recordings: { x: number; y: number; w: number; h: number } | null; sites: Array<{ site: string; bench: { x: number; y: number; w: number; h: number } | null; timeline: { x: number; y: number; w: number; h: number } | null }>; benches: unknown }> =>
+      page.evaluate(() => JSON.parse(document.querySelector('.console')?.getAttribute('data-regions') ?? 'null'));
+    await expect.poll(async () => (await regions()).sites.map((own) => own.bench !== null && own.timeline !== null), { timeout: 10_000 }).toEqual([true, true]);
+    // The screen goes to the new arrangement rather than jumping: the two benches end up as wide as each other.
+    // The screen goes to the new arrangement rather than jumping: wait until it has arrived, as a person would.
+    const still = async (): Promise<void> => {
+      let was: string | null = null;
+      await expect.poll(async () => {
+        const now = JSON.stringify((await regions()).sites.map((own) => [own.bench, own.timeline]));
+        const same = now === was;
+        was = now;
+        return same;
+      }, { timeout: 10_000, intervals: [250] }).toBe(true);
+    };
+    await still();
+    const laid = await regions();
+    expect(Math.abs(laid.sites[0]!.bench!.w - laid.sites[1]!.bench!.w)).toBeLessThan(1);
+    expect(laid.sites[0]!.bench!.x).toBeLessThan(laid.sites[1]!.bench!.x);
+    expect(laid.sites[0]!.timeline!.x).toBeLessThan(laid.sites[1]!.timeline!.x);
+    expect(laid.sites.map((own) => own.site)).toEqual([first.id, second.id]);
+    await page.waitForTimeout(3000);
+    await shot(page, '12-two-sites.png');
+    // Both benches are drawn, in 3D: each has its floor under where its robots would stand.
+    const screen = (await page.screenshot()).toString('base64');
+    for (const own of laid.sites) {
+      // oxlint-disable-next-line no-await-in-loop
+      const bench = await regionOf(app, screen, { x: own.bench!.x + 8, y: own.bench!.y + 40, w: own.bench!.w - 16, h: own.bench!.h - 56 });
+      expect(bench.spread, own.site).toBeGreaterThan(3);
+    }
+
+    // A call about a bench names its site: the second's arm is said what it is, and the first's is left alone.
+    const arm = (await describe())[1]!.robots[0].key as string;
+    const named = await call('bench.apply', { op: 'set', key: arm, change: { label: 'The arm by the door' } }, second.id);
+    expect(named.ok, JSON.stringify(named)).toBe(true);
+    expect(named.result!.site).toBe(second.id);
+    const [afterFirst, afterSecond] = await describe();
+    expect(afterSecond.robots[0].label).toBe('The arm by the door');
+    expect(afterFirst.robots[0].label).not.toBe('The arm by the door');
+    // A site the console does not show is refused in words, and a call that names none is the first site's.
+    expect(await call('bench.undo', null, 'field')).toEqual({ ok: false, error: { message: `there is no site "field"; the console shows several: ${first.id}, ${second.id}` } });
+    expect((await call('bench.describe')).result!.site).toBe(first.id);
+    expect((await call('bench.undo', null, second.id)).result!.robots[0].label).not.toBe('The arm by the door');
+
+    // An agent places a component in a site by its id: the first site's bench gets a robot tile of its own arm.
+    const placed = await call('layout.apply', { op: 'place', component: { kind: 'robot', key: afterFirst.robots[0].key, site: first.id }, beside: { kind: 'bench', site: first.id }, side: 'right' });
+    expect(placed.ok, JSON.stringify(placed)).toBe(true);
+    // A row of the two sites' columns, each still its main area over its own timeline; the first's now holds the tile beside its bench.
+    const tree = placed?.result?.tree;
+    expect(tree.row).toHaveLength(2);
+    expect(tree.row[0].column[1].kind).toBe('timeline');
+    // Its row holds the bench, the new tile right beside it as asked, and the column of its camera and traces; every component says its site.
+    expect(tree.row[0].column[0].row.flatMap((node: { kind?: string; site?: string; column?: { kind: string; site: string }[] }) => (node.kind ? [[node.kind, node.site]] : (node.column ?? []).map((inner) => [inner.kind, inner.site])))).toEqual([
+      ['bench', first.id],
+      ['robot', first.id],
+      ['camera', first.id],
+      ['signals', first.id],
+    ]);
+    // The second site's column is as it was: its bench and cameras over its own timeline, every component in its site.
+    expect(tree.row[1].column[1].kind).toBe('timeline');
+    expect(tree.row[1].column[0].row[0]).toMatchObject({ kind: 'bench', site: second.id });
+    // A tree that forgets a site is warned of it.
+    const forgot = await call('layout.set', { row: [{ kind: 'bench', site: first.id }] });
+    expect(forgot.ok, JSON.stringify(forgot)).toBe(true);
+    expect(forgot.result!.warnings).toEqual([`site "${second.id}" is placed nowhere: its components are placed with {"site":"${second.id}"}`]);
+    await call('layout.reset');
+    // The screen travels back to the default arrangement; a click meanwhile lands on whatever is passing under it.
+    await still();
+
+    // The timelines are independent: scrubbing the first site's leaves the second following live.
+    const bands = page.getByRole('slider', { name: /Timeline of/ });
+    const box = (await bands.nth(0).boundingBox())!;
+    await page.mouse.click(box.x + box.width * 0.5, box.y + box.height * 0.5);
+    await expect(bands.nth(0)).toHaveAttribute('aria-valuetext', /frame \d+/, { timeout: 15_000 });
+    await expect(bands.nth(1)).toHaveAttribute('aria-valuetext', 'following live');
+    await expect(page.locator('.state')).toHaveText('paused');
+    // The bar acts on the site that is current: making the second current, the bar follows it.
+    await sites.nth(1).click();
+    await expect(page.locator('.state')).toHaveText('live');
+    await expect(bands.nth(0)).toHaveAttribute('aria-valuetext', /frame \d+/);
+    await page.waitForTimeout(1500);
+    await shot(page, '13-two-sites-scrubbed.png');
+
+    // An agent places the recordings band above both sites: every site's recording on one clock, the console's.
+    const bandPlaced = await call('layout.apply', { op: 'place', component: { kind: 'recordings' }, side: 'above', weight: 0.2 });
+    expect(bandPlaced.ok, JSON.stringify(bandPlaced)).toBe(true);
+    const merged = page.getByRole('slider', { name: /^Recordings of the sites on one clock/ });
+    await expect(merged).toBeVisible();
+    // The band grows into its place as the sites' columns make room; waited for, as before any other gesture.
+    await still();
+    const bandBox = (await merged.boundingBox())!;
+    expect(bandBox.height).toBeGreaterThan(90);
+    expect(bandBox.y + bandBox.height).toBeLessThanOrEqual((await regions()).sites[0]!.timeline!.y);
+    expect((await regions()).recordings).toMatchObject({ x: expect.any(Number), w: expect.any(Number) });
+    // A site's recording as the console tells it: the first paused from the scrub above, the second following live; each clock read.
+    expect((await describe()).map((site) => [site.recording.follow, typeof site.recording.clockOffsetMs])).toEqual([[false, 'number'], [true, 'number']]);
+
+    // One drag on the band puts both sites at one moment, each by its own station's clock. The sample stations share this machine's clock,
+    // so the two cursors, read on the console's clock, stand within a ping's noise of each other.
+    const onConsole = (recording: { cursorMs: number | null; clockOffsetMs: number | null }): number => recording.cursorMs! - recording.clockOffsetMs!;
+    const drag = async (from: number, to: number): Promise<void> => {
+      await page.mouse.move(bandBox.x + bandBox.width * from, bandBox.y + bandBox.height * 0.5);
+      await page.mouse.down();
+      await page.mouse.move(bandBox.x + bandBox.width * to, bandBox.y + bandBox.height * 0.5, { steps: 6 });
+      await page.mouse.up();
+    };
+    await drag(0.4, 0.45);
+    await expect(bands.nth(0)).toHaveAttribute('aria-valuetext', /frame \d+/, { timeout: 15_000 });
+    await expect(bands.nth(1)).toHaveAttribute('aria-valuetext', /frame \d+/, { timeout: 15_000 });
+    const [heldArc, heldLab] = (await describe()).map((site) => site.recording);
+    expect([heldArc.follow, heldLab.follow]).toEqual([false, false]);
+    expect(Math.abs(onConsole(heldArc) - onConsole(heldLab))).toBeLessThan(50);
+    expect(await merged.getAttribute('aria-valuetext')).toBe('2 of 2 sites paused');
+    await page.waitForTimeout(1500);
+    await shot(page, '14-two-sites-recordings.png');
+
+    // An agent seeks both to one moment ten seconds before, and each cursor stands within 50 ms of it; then Space on the band returns both to live.
+    const moment = onConsole(heldArc) - 10_000;
+    const sought = await call('sites.seek', { atMs: moment });
+    expect(sought.ok, JSON.stringify(sought)).toBe(true);
+    expect(sought.result!.sites.map((site: { id: string }) => site.id)).toEqual([first.id, second.id]);
+    expect(sought.result!.warnings).toBeUndefined();
+    for (const site of sought.result!.sites) {
+      expect(Math.abs(onConsole(site.recording) - moment)).toBeLessThan(50);
+    }
+    expect((await call('sites.seek', { atMs: moment, sites: ['nowhere'] })).ok).toBe(false);
+    await merged.focus();
+    await page.keyboard.press('Space');
+    await expect(bands.nth(0)).toHaveAttribute('aria-valuetext', 'following live');
+    await expect(bands.nth(1)).toHaveAttribute('aria-valuetext', 'following live');
+    expect((await describe()).map((site) => site.recording.follow)).toEqual([true, true]);
+
+    // The first site is paused again by its own band, as the rest of this test expects of it; an agent returning one site to live leaves the other.
+    await drag(0.5, 0.55);
+    await expect(bands.nth(1)).toHaveAttribute('aria-valuetext', /frame \d+/, { timeout: 15_000 });
+    const oneLive = await call('sites.live', { sites: [second.id] });
+    expect(oneLive.result!.sites.map((site: { id: string; recording: { follow: boolean } }) => [site.id, site.recording.follow])).toEqual([[second.id, true]]);
+    await expect(bands.nth(1)).toHaveAttribute('aria-valuetext', 'following live');
+    await expect(bands.nth(0)).toHaveAttribute('aria-valuetext', /frame \d+/);
+
+    // Launched again with a station, the running console takes it as a third site instead of opening another window.
+    const extra = await startStation(1, 'plain');
+    execFileSync(electronPath, [mainJs, `--station=${extra.url}`], { env: { ...process.env, COCKPIT_USER_DATA: userData }, stdio: 'ignore' });
+    await expect(sites).toHaveText([`${label(arc.url)}paused`, `${label(lab.url)}live`, `${label(extra.url)}live`], { timeout: 20_000 });
+    expect((await describe()).map((site) => site.label)).toEqual([label(arc.url), label(lab.url), label(extra.url)]);
+
+    // Taking the current site out leaves the others: the second is still the one the bar acts on, so it goes.
+    await expect(page.locator('.state')).toHaveText('live');
+    await page.getByRole('button', { name: 'Remove site' }).click();
+    await expect(sites).toHaveCount(2);
+    expect((await describe()).map((site) => site.label)).toEqual([label(arc.url), label(extra.url)]);
+    expect(faults).toEqual([]);
+  } finally {
+    await app.close();
+    arc.stop();
+    lab.stop();
+  }
+});

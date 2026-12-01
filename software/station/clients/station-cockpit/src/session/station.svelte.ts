@@ -1,0 +1,368 @@
+import {
+  InvalidStationAddress,
+  StationClient,
+  isNormvlaQueue,
+  type normvla,
+  type CameraInfo,
+  type CameraStatus,
+  type Frame,
+  type StationEndpoint,
+  type StationProblem,
+  type StationStats,
+  type StationStatus,
+  type ThermalStatus,
+} from '@normacore/station-client';
+import { Bench, type BenchStorage } from '../bench/bench.ts';
+import { ROBOT_PREFIX } from '../bench/document.ts';
+import { SignalCatalogue, lanesByThemselves, stampToMs } from './catalogue.ts';
+import { SeriesBuffer } from './live-buffer.ts';
+import { pickReading } from './readings.ts';
+import type { ThermalHeld, ThermalPicture } from '../hud/protocol.ts';
+
+export type { ThermalPicture };
+
+export const MAX_LANES = 8;
+/** Lanes are chosen automatically after this many frames, once activity has settled. */
+const AUTO_PIN_AFTER_FRAMES = 30;
+const AUTO_PIN_LANES = 4;
+/** Live samples kept per lane: two and a half minutes at 50 frames a second. */
+const BUFFER_CAPACITY = 7500;
+
+/** A robot as the station reports it: the servos of one inference frame. */
+export interface RobotSample {
+  readonly joints: ReadonlyArray<{ positionNorm: number; position: number; rangeMin: number; rangeMax: number }>;
+}
+
+/** The window's storage, where what was said about a bench is kept between runs; null where there is none or it refuses. */
+function windowStorage(): BenchStorage | null {
+  try {
+    const storage = globalThis.localStorage;
+    if (!storage) {
+      return null;
+    }
+    return {
+      get: (key) => storage.getItem(key),
+      set: (key, value) => {
+        try {
+          storage.setItem(key, value);
+        } catch {
+          // Full, or forbidden: what was said then lasts the session, which is something.
+        }
+      },
+    };
+  } catch {
+    return null;
+  }
+}
+
+/** A servo's place as a number from 0, at the bottom of its range, to 1 at the top. */
+function normalised(joint: normvla.IJoint): number {
+  if (joint.positionNorm !== undefined && joint.positionNorm !== null) {
+    return joint.positionNorm;
+  }
+  const low = joint.rangeMin ?? 0;
+  const span = (joint.rangeMax ?? 0) - low;
+  return span === 0 ? 0 : ((joint.position ?? 0) - low) / span;
+}
+
+
+export interface FrameInfo {
+  id: bigint;
+  /** Station wall-clock time, in milliseconds. */
+  timeMs: number;
+  entries: number;
+  /** Entries whose pointer changed but whose payload could not be read. */
+  failed: number;
+}
+
+/**
+ * The station this console is attached to, and everything learned from it.
+ * Reactive fields are Svelte 5 state; the catalogue and the live buffers are
+ * plain objects polled by the HUD loop, so fifty frames a second cost nothing
+ * in reactivity.
+ */
+export class StationSession {
+  readonly client = new StationClient();
+  readonly catalogue = new SignalCatalogue();
+
+  status = $state<StationStatus>('idle');
+  stats = $state<StationStats | null>(null);
+  problem = $state<StationProblem | null>(null);
+  endpoint = $state<StationEndpoint | null>(null);
+  frame = $state<FrameInfo | null>(null);
+  /** The connection is up, but the station has not recorded any state yet. */
+  waiting = $state(false);
+  /** Increases whenever the catalogue changes; read `catalogue` when it does. */
+  catalogueVersion = $state(0);
+  /** Signals shown as lanes, in pin order. */
+  pinned = $state<string[]>([]);
+
+  /** Robots seen in the latest frame, by the queue that carries their joints. The HUD loop reads this, so it is not reactive. */
+  readonly robots = new Map<string, RobotSample>();
+  /** Increases when a robot appears. */
+  robotVersion = $state(0);
+
+  /**
+   * The bench: what the station has on it and what each thing is taken to be,
+   * with room for what a person or an agent says instead. It is given every
+   * frame here and is not reactive, so it is read in the loop; `describe`,
+   * `facts`, `resolved`, `config` and `apply` are what an agent would use.
+   */
+  readonly bench = new Bench(windowStorage());
+  /** Increases when the bench changes: a bus, a camera, the mirroring, or what was said about it. */
+  benchVersion = $state(0);
+
+  /** What each camera's stream says of itself, by camera key. Written from the HUD, read by the loop; not reactive. */
+  private readonly cameraSaid = new Map<string, { status: CameraStatus; info: CameraInfo }>();
+  /** What each thermal camera's stream says of itself, whether its picture is held at a frame as it was recorded, and what its newest picture is, by camera key; the same way. */
+  private readonly thermalSaid = new Map<string, { status: ThermalStatus | null; held: ThermalHeld | null; picture: ThermalPicture | null }>();
+
+  /** Notes what a camera's stream said, as the HUD reports it. */
+  noteCamera(key: string, status: CameraStatus, info: CameraInfo): void {
+    this.cameraSaid.set(key, { status, info });
+  }
+
+  cameraStatus(key: string): CameraStatus | null {
+    return this.cameraSaid.get(key)?.status ?? null;
+  }
+
+  /** What a camera said of itself, where its stream has: its name, its frame size, the formats it can be set to. */
+  cameraInfo(key: string): CameraInfo | null {
+    return this.cameraSaid.get(key)?.info ?? null;
+  }
+
+  /** Notes what a thermal camera's stream said of itself, and whether its picture is held at a frame as it was recorded, as the HUD reports it. */
+  noteThermal(key: string, status: ThermalStatus, held: ThermalHeld | null = null): void {
+    this.thermalSaid.set(key, { picture: null, ...this.thermalSaid.get(key), status, held });
+  }
+
+  /** Notes a thermal camera's picture as last drawn: what it measures in degrees where the camera is calibrated, and where its frame is from. */
+  noteThermalReads(key: string, picture: ThermalPicture | null): void {
+    this.thermalSaid.set(key, { status: null, held: null, ...this.thermalSaid.get(key), picture });
+  }
+
+  thermalStatus(key: string): ThermalStatus | null {
+    return this.thermalSaid.get(key)?.status ?? null;
+  }
+
+  /** How a thermal camera's picture comes to be held at a frame as it was recorded: being read, shown, or not readable; null while it shows live frames. */
+  thermalHeld(key: string): ThermalHeld | null {
+    return this.thermalSaid.get(key)?.held ?? null;
+  }
+
+  /** A thermal camera's picture as last drawn; null until one is. */
+  thermalPicture(key: string): ThermalPicture | null {
+    return this.thermalSaid.get(key)?.picture ?? null;
+  }
+
+  private framesSeen = 0;
+  private readonly buffers = new Map<string, SeriesBuffer>();
+  private pinnedByQueue = new Map<string, Array<{ id: string; path: string }>>();
+
+  constructor() {
+    this.client.on('status', (status) => {
+      this.status = status;
+    });
+    this.client.on('stats', (stats) => {
+      this.stats = stats;
+    });
+    this.client.on('problem', (problem) => {
+      this.problem = problem;
+    });
+    this.client.on('waiting', () => {
+      this.waiting = true;
+    });
+    this.client.on('frame', (frame) => {
+      this.onFrame(frame);
+    });
+  }
+
+  /** Connects to a station. Returns why it could not, or null once it is connecting. */
+  connect(address: string): string | null {
+    let endpoint: StationEndpoint;
+    try {
+      endpoint = this.client.connect(address);
+    } catch (error) {
+      if (error instanceof InvalidStationAddress) {
+        this.problem = { kind: 'invalid-address', message: error.message, fatal: true };
+        return error.message;
+      }
+      throw error;
+    }
+    this.endpoint = endpoint;
+    this.reset();
+    return null;
+  }
+
+  disconnect(): void {
+    this.client.disconnect();
+    this.endpoint = null;
+  }
+
+  /** Live samples of one signal, newest last. */
+  buffer(id: string): SeriesBuffer {
+    let buffer = this.buffers.get(id);
+    if (!buffer) {
+      buffer = new SeriesBuffer(BUFFER_CAPACITY);
+      this.buffers.set(id, buffer);
+    }
+    return buffer;
+  }
+
+  pin(id: string): boolean {
+    if (this.pinned.includes(id) || this.pinned.length >= MAX_LANES || !this.catalogue.target(id)) {
+      return false;
+    }
+    this.pinned = [...this.pinned, id];
+    this.rebuildIndex();
+    return true;
+  }
+
+  unpin(id: string): void {
+    this.pinned = this.pinned.filter((pinned) => pinned !== id);
+    this.rebuildIndex();
+  }
+
+  togglePin(id: string): void {
+    if (this.pinned.includes(id)) {
+      this.unpin(id);
+    } else {
+      this.pin(id);
+    }
+  }
+
+  /** The lane colour of a pinned signal; it follows the pin order. */
+  colorOf(id: string, laneColors: readonly number[]): number {
+    const index = this.pinned.indexOf(id);
+    return laneColors[(index < 0 ? 0 : index) % laneColors.length]!;
+  }
+
+  private reset(): void {
+    this.catalogue.reset();
+    this.buffers.clear();
+    this.pinnedByQueue.clear();
+    this.pinned = [];
+    this.robots.clear();
+    this.robotVersion += 1;
+    this.bench.forgetStation();
+    this.benchVersion += 1;
+    this.cameraSaid.clear();
+    this.thermalSaid.clear();
+    this.frame = null;
+    this.waiting = false;
+    this.framesSeen = 0;
+    this.catalogueVersion += 1;
+  }
+
+  /** Puts the bench's robots among those drawn, and takes away the ones gone; each is posed by the servos of its bus. */
+  private followBench(): void {
+    const drawn = new Set(this.bench.resolved.robots.filter((robot) => robot.device && !robot.hidden).map((robot) => robot.key));
+    for (const key of [...this.robots.keys()]) {
+      if (key.startsWith(ROBOT_PREFIX) && !drawn.has(key)) {
+        this.robots.delete(key);
+        this.robotVersion += 1;
+      }
+    }
+    for (const key of drawn) {
+      if (!this.robots.has(key)) {
+        // In with an empty pose, which the next lines fill: a robot is known before its servos are read.
+        this.robots.set(key, { joints: [] });
+        this.robotVersion += 1;
+      }
+    }
+    this.poseBench();
+  }
+
+  private poseBench(): void {
+    for (const key of this.robots.keys()) {
+      const robot = key.startsWith(ROBOT_PREFIX) ? this.bench.robot(key) : null;
+      if (!robot) {
+        continue;
+      }
+      this.robots.set(key, {
+        joints: this.bench.poseOf(robot).map((positionNorm, joint) => {
+          const motor = robot.bus.motors.find((candidate) => candidate.id === robot.jointMotors[joint]);
+          return { positionNorm, position: motor?.live?.position ?? 0, rangeMin: motor?.range.min ?? 0, rangeMax: motor?.range.max ?? 0 };
+        }),
+      });
+    }
+  }
+
+  private rebuildIndex(): void {
+    const index = new Map<string, Array<{ id: string; path: string }>>();
+    for (const id of this.pinned) {
+      const target = this.catalogue.target(id);
+      if (!target) {
+        continue;
+      }
+      const group = index.get(target.queueId) ?? [];
+      group.push({ id, path: target.path });
+      index.set(target.queueId, group);
+    }
+    this.pinnedByQueue = index;
+  }
+
+  private onFrame(frame: Frame): void {
+    const timeMs = stampToMs(frame.localStampNs) ?? Date.now();
+    if (this.catalogue.ingest(frame) > 0) {
+      this.catalogueVersion += 1;
+    }
+    this.waiting = false;
+    if (this.bench.noteFrame(frame)) {
+      this.benchVersion += 1;
+      this.followBench();
+    } else {
+      this.poseBench();
+    }
+
+    let failed = 0;
+    for (const entry of frame.entries) {
+      if (entry.error) {
+        failed += 1;
+      }
+      if (!entry.data) {
+        continue;
+      }
+      if (isNormvlaQueue(entry.queueId)) {
+        const joints = (entry.data as normvla.Frame).joints;
+        if (!this.robots.has(entry.queueId) && joints.length > 0) {
+          this.robotVersion += 1;
+        }
+        this.robots.set(entry.queueId, {
+          joints: joints.map((joint) => ({
+            positionNorm: normalised(joint),
+            position: joint.position ?? 0,
+            rangeMin: joint.rangeMin ?? 0,
+            rangeMax: joint.rangeMax ?? 0,
+          })),
+        });
+      }
+      const signals = this.pinnedByQueue.get(entry.queueId);
+      if (!signals) {
+        continue;
+      }
+      for (const signal of signals) {
+        const value = pickReading(entry.queueId, entry.queueType, entry.data, signal.path);
+        if (value !== null) {
+          this.buffer(signal.id).push(timeMs, value);
+        }
+      }
+    }
+
+    this.frame = { id: frame.id, timeMs, entries: frame.entries.length, failed };
+    this.framesSeen += 1;
+    if (this.framesSeen === AUTO_PIN_AFTER_FRAMES && this.pinned.length === 0) {
+      this.pinTheBusiestSignals();
+    }
+  }
+
+  /** Lanes appear by themselves: the signals that moved the most go first (`lanesByThemselves`). */
+  private pinTheBusiestSignals(): void {
+    this.pinned = lanesByThemselves(this.catalogue.list(), AUTO_PIN_LANES).map((signal) => signal.id);
+    this.rebuildIndex();
+    // The lanes were chosen late enough for the catalogue to know their ranges;
+    // their traces fill from here on.
+  }
+}
+
+export const session = new StationSession();

@@ -1,0 +1,38 @@
+{
+  "name": "@normacore/station-client",
+  "version": "0.1.0-beta.11",
+  "description": "Headless TypeScript client for NormaCore station: NormFS transport, live frames and history reads",
+  "license": "MIT",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./testing": "./test/index.ts"
+  },
+  "scripts": {
+    "build": "npm run build:proto && tsc -p tsconfig.build.json && node scripts/copy-proto.mjs",
+    "build:proto": "sh scripts/protobuf.sh",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "type-check": "tsc --noEmit -p tsconfig.json",
+    "lint": "oxlint"
+  },
+  "dependencies": {
+    "fzstd": "0.1.1",
+    "long": "5.3.2",
+    "protobufjs": "7.6.6"
+  },
+  "devDependencies": {
+    "@types/node": "22.20.7",
+    "@types/ws": "8.18.2",
+    "oxlint": "1.95.0",
+    "protobufjs-cli": "1.3.3",
+    "typescript": "6.0.3",
+    "vitest": "5.1.2",
+    "ws": "8.23.1"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "packageManager": "npm@11"
+}

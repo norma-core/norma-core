@@ -1,0 +1,173 @@
+#!/usr/bin/env node
+// Calls the console's agent link from a terminal, as an agent does that has no tool for it yet.
+//
+//   node scripts/agent.mjs agent.describe
+//   node scripts/agent.mjs console.describe
+//   node scripts/agent.mjs bench.describe --site bench-b-lan       # another site's bench than the first
+//   node scripts/agent.mjs layout.apply '{"op":"resize","kind":"bench","weight":2}'
+//   node scripts/agent.mjs bench.orbit '{"points":["overhead","front"],"dwell":4}'
+//   node scripts/agent.mjs --events                      # what the link tells of, as it happens
+//
+// The console must be running. The link's address and token are read from agent.json in the console's
+// user data: where COCKPIT_USER_DATA says, or where Electron keeps this app's.
+//   --userData <dir>   another place to read agent.json from
+//   --site <id>        the site a call about one is for; the first where none is named
+//   --raw              the answer as it came, on one line, for a program to read
+//   node scripts/agent.mjs mcp-config
+//                      the console as an MCP server, as a client's configuration has it (ZCode, Claude
+//                      Desktop, anything that speaks MCP over HTTP with a header for the token)
+//   node scripts/agent.mjs screenshot [file] [--scale 0.5] [--format jpeg]
+//                      a picture of the console's window as it is now, through the MCP server (it is its
+//                      `screenshot` tool): the whole window at its own size unless --scale says, as a png
+//                      unless --format says; written to the file, cockpit-screen.png where none is named
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+const args = process.argv.slice(2);
+const flags = new Set();
+const rest = [];
+const said = {};
+// These take the word after them; every other flag stands on its own.
+const withAWord = new Set(['--userData', '--scale', '--format', '--site']);
+for (let index = 0; index < args.length; index += 1) {
+  if (withAWord.has(args[index])) {
+    said[args[index]] = args[index + 1];
+    index += 1;
+  } else if (String(args[index]).startsWith('--')) {
+    flags.add(args[index]);
+  } else {
+    rest.push(args[index]);
+  }
+}
+const at = said['--userData'] ?? null;
+const [method, paramsText] = rest;
+
+const name = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8')).name;
+const defaults = { darwin: path.join(os.homedir(), 'Library', 'Application Support', name), linux: path.join(os.homedir(), '.config', name), win32: path.join(process.env.APPDATA ?? path.join(os.homedir(), 'AppData', 'Roaming'), name) };
+const userData = at ?? process.env.COCKPIT_USER_DATA ?? defaults[process.platform];
+const file = path.join(userData, 'agent.json');
+
+if (!fs.existsSync(file)) {
+  console.error(`No agent link at ${file}.
+The console has to be running, and not started with COCKPIT_AGENT=0; it writes its link's address and token there.
+(Pass --userData <dir> where it keeps another profile.)`);
+  process.exit(2);
+}
+const { url, token, mcp } = JSON.parse(fs.readFileSync(file, 'utf8'));
+const headers = { authorization: `Bearer ${token}` };
+
+// The console as an MCP server, written as a client's configuration has it. It carries the token: it is
+// printed for whoever runs this, to paste into a client, and by nothing else.
+if (method === 'mcp-config') {
+  const server = 'station-cockpit';
+  const entry = { type: 'http', url: mcp.url, headers: mcp.headers };
+  console.log(JSON.stringify({ mcpServers: { [server]: entry } }, null, 2));
+  console.error(`
+Claude Desktop, or an .agents/mcp.json: the "mcpServers" object above, as it is.
+ZCode: the same entry under "mcp.servers" in ~/.zcode/cli/config.json (or Settings -> MCP):
+    "mcp": { "servers": { "${server}": ${JSON.stringify(entry)} } }
+A client that only speaks to a server over its input and output: npx -y mcp-remote ${mcp.url} --header "Authorization: ${mcp.headers.Authorization}"
+The console is speaking at ${mcp.url} while it runs; the address and the token stay the same from one run to the next.`);
+  process.exit(0);
+}
+
+// The picture of the window, as the MCP server gives it to any client: two messages over HTTP, with no SDK.
+if (method === 'screenshot') {
+  const format = said['--format'] ?? 'png';
+  if (!['png', 'jpeg'].includes(format)) {
+    console.error('--format is png or jpeg.');
+    process.exit(2);
+  }
+  const scale = Number(said['--scale'] ?? 1);
+  const picture = paramsText ?? `cockpit-screen.${format === 'jpeg' ? 'jpg' : 'png'}`;
+  const ask = async (message, protocol) => {
+    const response = await fetch(mcp.url, { method: 'POST', headers: { ...headers, authorization: mcp.headers.Authorization, 'content-type': 'application/json', ...(protocol === null ? {} : { 'mcp-protocol-version': protocol }) }, body: JSON.stringify(message) });
+    if (!response.ok) {
+      throw new Error(`the MCP server answered ${response.status}`);
+    }
+    return response.json();
+  };
+  let answer;
+  try {
+    const hello = await ask({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'agent.mjs', version: '0' } } }, null);
+    answer = await ask({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'screenshot', arguments: { scale, format } } }, hello.result.protocolVersion);
+  } catch (error) {
+    console.error(`No picture from ${mcp.url}: is the console running, and of a version that has the screenshot tool? (${error.cause?.code ?? error.message})`);
+    process.exit(2);
+  }
+  const result = answer.result ?? answer.error;
+  const image = result?.content?.find((part) => part.type === 'image');
+  if (answer.error || result.isError || !image) {
+    console.error(`No picture: ${answer.error?.message ?? result?.content?.map((part) => part.text ?? '').join('; ') ?? 'nothing was answered'}`);
+    process.exit(1);
+  }
+  const bytes = Buffer.from(image.data, 'base64');
+  fs.writeFileSync(picture, bytes);
+  console.log(`${result.content.find((part) => part.type === 'text')?.text ?? ''}  Written to ${path.resolve(picture)} (${Math.round(bytes.length / 1024)} KB, ${image.mimeType}).`);
+  process.exit(0);
+}
+
+if (flags.has('--events')) {
+  const response = await fetch(`${url}/events`, { headers });
+  if (!response.ok) {
+    console.error(`The link answered ${response.status}.`);
+    process.exit(1);
+  }
+  console.log(`Waiting on ${url} for events. Ctrl-C to stop.`);
+  const decoder = new TextDecoder();
+  let buffer = '';
+  // One line is read at a time: an event ends with an empty line.
+  for await (const chunk of response.body) {
+    buffer += decoder.decode(chunk, { stream: true });
+    let end = buffer.indexOf('\n\n');
+    while (end !== -1) {
+      const text = buffer.slice(0, end);
+      buffer = buffer.slice(end + 2);
+      const event = /^event: (.*)$/m.exec(text)?.[1] ?? 'event';
+      const data = /^data: (.*)$/m.exec(text)?.[1] ?? '{}';
+      console.log(`${new Date().toLocaleTimeString()}  ${event}  ${data}`);
+      end = buffer.indexOf('\n\n');
+    }
+  }
+  process.exit(0);
+}
+
+if (!method) {
+  console.error('usage: agent.mjs <method> [params as JSON] [--site <id>] [--userData <dir>] [--raw]   |   agent.mjs --events   |   agent.mjs mcp-config   |   agent.mjs screenshot [file] [--scale 0.5] [--format jpeg]');
+  process.exit(2);
+}
+let params = null;
+if (paramsText !== undefined) {
+  try {
+    params = JSON.parse(paramsText);
+  } catch (error) {
+    console.error(`The parameters are not JSON: ${error.message}`);
+    process.exit(2);
+  }
+}
+
+let response;
+try {
+  // The site a call about one is for travels beside the parameters; the console takes the first site's where none is named.
+  const site = said['--site'];
+  response = await fetch(`${url}/rpc`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ method, params, ...(site === undefined ? {} : { site }) }) });
+} catch (error) {
+  console.error(`Nothing answered at ${url}: is the console running? (${error.cause?.code ?? error.message})`);
+  process.exit(2);
+}
+const answer = await response.json();
+if (flags.has('--raw')) {
+  console.log(JSON.stringify(answer));
+} else {
+  console.log(JSON.stringify(answer, null, 2));
+  // The tree's drawing and what was wrong with it are the parts a person reads in dialogue.
+  const result = answer.result ?? {};
+  if (Array.isArray(result.sketch)) {
+    console.log('\n' + result.sketch.join('\n'));
+  }
+  for (const problem of answer.error?.problems ?? result.problems ?? result.warnings ?? []) {
+    console.log(`! ${problem}`);
+  }
+}
+process.exit(answer.ok ? 0 : 1);

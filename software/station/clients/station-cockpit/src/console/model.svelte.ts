@@ -1,0 +1,402 @@
+import { parseStationAddress, THERMAL_PALETTES, type CameraInfo, type CameraStatus, type ThermalPalette, type ThermalStatus } from '@normacore/station-client';
+import { titleOf } from '../layout/custom.ts';
+import { kindOf } from '../layout/kinds.ts';
+import { partsOf, selectorOf, signalsOf } from '../layout/parts.ts';
+import { componentsOf, isComponent, type LayoutNode } from '../layout/tree.ts';
+import { Assembly, sameArrangement } from '../layout/motion.ts';
+import { History } from '../layout/history.ts';
+import { defaultTree } from '../layout/default.ts';
+import { placeTree, type ComponentInput, type SceneInput, type SignalShown } from '../hud/scene.ts';
+import type { HudTheme } from '../hud/theme.ts';
+import type { ThermalHeld, ThermalPicture } from '../hud/protocol.ts';
+import { TRACE_SAMPLES } from './trace.ts';
+import { StationSession } from '../session/station.svelte.ts';
+import { Timeline } from '../timeline/store.svelte.ts';
+import { RobotEntry, SiteModel } from './site.svelte.ts';
+import type { RobotSink } from '../robot/loader.ts';
+import { siteIdAmong, siteIdOf, unqualified } from './sites.ts';
+import { mergeRecordings, onStationClock } from '../timeline/merge.ts';
+
+export type { RobotEntry, RobotStatus } from './site.svelte.ts';
+export { SiteModel } from './site.svelte.ts';
+
+/** Lanes to a site in the grid the GPU reads; a row each. */
+const LANES_A_SITE = 8;
+/** How many sites the grid has room for as it is first made; it grows where a console shows more. */
+const SITES_AT_FIRST = 4;
+
+export interface Viewport {
+  width: number;
+  height: number;
+}
+
+/**
+ * What a console shows: its sites, each a station with its own bench and its
+ * own recording (`SiteModel`), and the one tree of station that divides the
+ * screen among them. It is apart from the component that draws it, so several
+ * consoles can share one (the direction board does) and the rules can be read
+ * without Svelte. The sites are Svelte state, because the page lists them.
+ */
+export class ConsoleModel {
+  /** The sites the console shows, in their order. The first is the one a component or a call that names no site is for. */
+  readonly sites = $state<SiteModel[]>([]);
+  /** The site the bar's controls act on, by its id; where it is none, or names a site that is gone, the first site's. */
+  currentId = $state<string | null>(null);
+  /**
+   * Every site's lanes' values, the sites' grids one after another: what the
+   * scene hands the GPU. Grown, and every site re-handed its part, where a
+   * console shows more sites than it has room for.
+   */
+  private traceGrid = new Float32Array(LANES_A_SITE * TRACE_SAMPLES * SITES_AT_FIRST);
+  /** The tree of station as last drawn: null where it is left to the default made from what is connected. */
+  get layout(): LayoutNode | null {
+    return this.layoutLog.current;
+  }
+  /** Every tree shown in turn, so that a change can be taken back and put again. */
+  readonly layoutLog = new History<LayoutNode | null>(null);
+  private started = false;
+  /** The sites the recordings band shows, as the tree places one: those its options name, or every site; none where the tree places none. Read by the page as a drag is made. */
+  recordingsShown: SiteModel[] = [];
+  /** The stretch of time the recordings band is drawn over, on the console's clock; null where the tree places none. */
+  recordingsAxis: { startMs: number; endMs: number } | null = null;
+
+  constructor(sites: SiteModel[] = []) {
+    for (const site of sites) {
+      this.add(site);
+    }
+  }
+
+  /** The site an id names; the first where none is named; undefined where the one named is not the console's. */
+  site(id?: string): SiteModel | undefined {
+    return id === undefined ? this.sites[0] : this.sites.find((site) => site.id === id);
+  }
+
+  /** The site the bar's controls act on. */
+  get current(): SiteModel | undefined {
+    return this.site(this.currentId ?? undefined) ?? this.sites[0];
+  }
+
+  /**
+   * Attaches the console to another station, as a site of its own; returns
+   * why it could not, or null once the site is connecting. The site goes by
+   * what its host is called, told from any other site of that name by a
+   * number after.
+   */
+  addSite(address: string): string | null {
+    let label: string;
+    try {
+      label = parseStationAddress(address).label;
+    } catch (error) {
+      return error instanceof Error ? error.message : String(error);
+    }
+    const id = siteIdAmong(siteIdOf(label), this.sites.map((site) => site.id));
+    const session = new StationSession();
+    const refused = session.connect(address);
+    if (refused !== null) {
+      return refused;
+    }
+    this.add(new SiteModel(id, label, address, session, new Timeline()), true);
+    return null;
+  }
+
+  /** Puts a site in the console, already made; connected and started where the console is started. */
+  private add(site: SiteModel, start = false): void {
+    this.sites.push(site);
+    this.handOutGrids();
+    if (this.started || start) {
+      site.start();
+    }
+  }
+
+  /** Takes a site out of the console, letting its station go; what the tree placed in it is placed nowhere until the tree changes. */
+  removeSite(id: string): void {
+    const site = this.site(id);
+    if (!site) {
+      return;
+    }
+    site.close();
+    this.sites.splice(this.sites.indexOf(site), 1);
+    if (this.currentId === id) {
+      this.currentId = null;
+    }
+  }
+
+  /** Gives every site its part of the grid the GPU reads, making the grid bigger where there is not enough of it. */
+  private handOutGrids(): void {
+    const floats = LANES_A_SITE * TRACE_SAMPLES;
+    if (this.sites.length * floats > this.traceGrid.length) {
+      const grown = new Float32Array(floats * Math.max(this.sites.length, this.traceGrid.length / floats * 2));
+      grown.set(this.traceGrid);
+      this.traceGrid = grown;
+    }
+    this.sites.forEach((site, index) => site.setGrid(this.traceGrid.subarray(index * floats, (index + 1) * floats)));
+  }
+
+  /** Makes each site's timeline read its station's history and follow its connection. */
+  start(): void {
+    this.started = true;
+    for (const site of this.sites) {
+      site.start();
+    }
+  }
+
+  stop(): void {
+    this.started = false;
+    for (const site of this.sites) {
+      site.stop();
+    }
+  }
+
+  /** One frame of the console: each site notes its newest frame and reads history where its window needs it. */
+  step(): void {
+    for (const site of this.sites) {
+      site.step();
+    }
+  }
+
+  /** True once every site has read history for a window; only then are the traces whole. */
+  get windowLoaded(): boolean {
+    return this.sites.length > 0 && this.sites.every((site) => site.windowLoaded);
+  }
+
+  /** The state of the site the bar acts on, as one word and the numbers an operator glances at. */
+  statusInput() {
+    return this.current?.statusInput();
+  }
+
+  /** Where the cursor of the site the bar acts on is, for assistive technology. */
+  cursorText(): string {
+    return this.current?.cursorText() ?? '';
+  }
+
+  compose(viewport: Viewport, theme: HudTheme, layout?: LayoutNode, now = performance.now()): SceneInput {
+    // The tree drawn is the one given, or the one set for the screen; a default is made where there is none, from what the sites have.
+    if (layout !== undefined) {
+      this.layoutLog.set(layout);
+    }
+    const first = this.sites[0]?.id;
+    const tree: LayoutNode = this.layout ?? defaultTree(this.sites.map((site) => ({ id: site.id, ...site.devices() })));
+    const settled = placeTree(viewport.width, viewport.height, tree);
+    const resized = this.lastViewport.w > 0 && (this.lastViewport.w !== viewport.width || this.lastViewport.h !== viewport.height);
+    // The first arrangement of all grows into place, as every later one does. The screen goes from the arrangement it had to the one
+    // the tree gives now, and never jumps: only a window that changed size is followed at once, edge for edge.
+    if (resized) {
+      this.assembly.jump(settled);
+    } else if (!sameArrangement(settled, this.assembly.settled)) {
+      this.assembly.turn(settled, now);
+    } else {
+      // The same arrangement, with a component that may say something else now: the scene is built from what the tree says.
+      this.assembly.restate(settled);
+    }
+    this.lastViewport = { w: viewport.width, h: viewport.height };
+
+    // What each site shows, and what the tree says of it: the palette each thermal camera placed in it is drawn in, and the
+    // components made on the way that are placed in it.
+    const sites = this.sites.map((site) => {
+      const sight = site.sight(theme);
+      for (const thermal of sight.thermals) {
+        thermal.palette = paletteOf(optionsOf(tree, 'thermal', thermal.key, site.id, first));
+      }
+      return { id: site.id, label: site.label, ...sight, components: this.componentsIn(tree, site, first) };
+    });
+
+    // What the recordings band shows, where the tree places one: kept for the page, which maps a drag on the band to a moment on the console's clock.
+    const band = componentsOf(tree).find((found) => found.kind === 'recordings');
+    if (band) {
+      const said = band.options?.sites;
+      const named = Array.isArray(said) ? said.filter((id): id is string => typeof id === 'string') : [];
+      this.recordingsShown = named.length === 0 ? [...this.sites] : this.sites.filter((site) => named.includes(site.id));
+      const merged = mergeRecordings(sites.filter((site) => this.recordingsShown.some((shown) => shown.id === site.id)).map((site) => ({ id: site.id, label: site.label, timeline: site.timeline, clockOffsetMs: site.clockOffsetMs })), now);
+      this.recordingsAxis = { startMs: merged.startMs, endMs: merged.endMs };
+    } else {
+      this.recordingsShown = [];
+      this.recordingsAxis = null;
+    }
+
+    return {
+      width: viewport.width,
+      height: viewport.height,
+      layout: this.layout ?? undefined,
+      placement: { shown: this.assembly.at(now), settled },
+      theme,
+      sites,
+      traces: this.traceGrid,
+    };
+  }
+
+  /** The sites a call names, by id; every site where none is named; and which of them the console does not show. */
+  sitesNamed(ids?: readonly string[]): { sites: SiteModel[]; unknown: string[] } {
+    if (ids === undefined) {
+      return { sites: [...this.sites], unknown: [] };
+    }
+    const sites: SiteModel[] = [];
+    const unknown: string[] = [];
+    for (const id of ids) {
+      const site = this.site(id);
+      if (site) {
+        if (!sites.includes(site)) {
+          sites.push(site);
+        }
+      } else {
+        unknown.push(id);
+      }
+    }
+    return { sites, unknown };
+  }
+
+  /**
+   * Puts the cursor of each site at one moment, on the console's clock: each
+   * by its own station's clock, which the console has measured. A moment
+   * outside a site's window moves the window to hold it, as a drag on a
+   * timeline does; every site stops following live.
+   */
+  seek(atMs: number, sites: readonly SiteModel[] = this.recordingsShown.length > 0 ? this.recordingsShown : [...this.sites]): void {
+    for (const site of sites) {
+      const stationMs = onStationClock(atMs, site.clockOffsetMs() ?? 0);
+      const window = site.timeline.window;
+      if (stationMs < window.startMs || stationMs > window.endMs) {
+        site.timeline.moveTo(stationMs);
+      }
+      site.timeline.scrubTo(stationMs);
+    }
+  }
+
+  /** Has every site follow its station live again. */
+  followLive(sites: readonly SiteModel[] = this.recordingsShown.length > 0 ? this.recordingsShown : [...this.sites]): void {
+    for (const site of sites) {
+      site.timeline.followLive();
+    }
+  }
+
+  /** Zooms every site's window about one moment, on the console's clock; a factor above one zooms out. */
+  zoomRecordings(pivotMs: number, factor: number, sites: readonly SiteModel[] = this.recordingsShown): void {
+    for (const site of sites) {
+      site.timeline.zoom(onStationClock(pivotMs, site.clockOffsetMs() ?? 0), factor);
+    }
+  }
+
+  /** Slides every site's window in time. */
+  panRecordings(deltaMs: number, sites: readonly SiteModel[] = this.recordingsShown): void {
+    for (const site of sites) {
+      site.timeline.pan(deltaMs);
+    }
+  }
+
+  /** The components made on the way that the tree places in a site: each shows what its parts find on the site's station now. */
+  private componentsIn(tree: LayoutNode, site: SiteModel, first: string | undefined): ComponentInput[] {
+    const components: ComponentInput[] = [];
+    for (const found of componentsOf(tree)) {
+      const kind = kindOf(found.kind);
+      if (!kind?.parts || (found.site ?? first) !== site.id) {
+        continue;
+      }
+      // A component placed once for each robot is placed by the robot's key in the site.
+      const robot = found.key === undefined ? null : site.session.bench.robot(found.key);
+      components.push({
+        kind: kind.name,
+        ...(found.key === undefined ? {} : { key: found.key }),
+        title: titleOf(kind, robot?.label ?? found.key),
+        parts: kind.parts,
+        signals: partsOf(kind.parts).map((leaf) => signalsOf(selectorOf(leaf), found.key, site.session.catalogue).map(shownOf)),
+      });
+    }
+    return components;
+  }
+
+  /** Whether a site's robots stand on its bench in the layout as last drawn, or in tiles of their own. */
+  robotsStandIn(site: SiteModel): 'bench' | 'tile' {
+    const tree = this.layout;
+    if (!tree) {
+      return 'bench';
+    }
+    const first = this.sites[0]?.id;
+    return componentsOf(tree).some((found) => found.kind === 'bench' && (found.site ?? first) === site.id) ? 'bench' : 'tile';
+  }
+
+  /**
+   * Reads a robot's description and meshes for one console and hands each to
+   * its `sink` as it arrives. Every console asks: each has a renderer of its
+   * own. What each file holds is read from the station only once.
+   */
+  loadRobot(entry: RobotEntry, base: URL, sink: RobotSink): void {
+    this.site(unqualified(entry.id)?.site)?.loadRobot(entry, base, sink);
+  }
+
+  /** Notes what a camera's stream said of itself, as the HUD reports it, by the key the console knows the camera by. */
+  noteCamera(id: string, said: CameraStatus, info: CameraInfo): void {
+    const found = unqualified(id);
+    if (found) {
+      this.site(found.site)?.noteCamera(found.key, said, info);
+    }
+  }
+
+  noteThermal(id: string, said: ThermalStatus, held: ThermalHeld | null): void {
+    const found = unqualified(id);
+    if (found) {
+      this.site(found.site)?.noteThermal(found.key, said, held);
+    }
+  }
+
+  noteThermalReads(id: string, picture: ThermalPicture | null): void {
+    const found = unqualified(id);
+    if (found) {
+      this.site(found.site)?.noteThermalReads(found.key, picture);
+    }
+  }
+
+  /** The screen going from one arrangement of the tree to another, and the size of the window it last showed it in. */
+  readonly assembly = new Assembly();
+  private lastViewport = { w: 0, h: 0 };
+
+  /** Whether the screen is on its way from one arrangement to another: scenes are built as often as the display draws meanwhile. */
+  assembling(now: number = performance.now()): boolean {
+    return this.assembly.moving(now);
+  }
+
+  /** The tree of station the screen is divided by from now on, as an agent or a link sets it; null leaves it to the default made from what is connected. What was shown can be taken back. */
+  setLayout(tree: LayoutNode | null): void {
+    this.layoutLog.set(tree);
+  }
+
+  /** Takes the last change to the tree back; false where there is none. */
+  undoLayout(): boolean {
+    return this.layoutLog.undo();
+  }
+
+  redoLayout(): boolean {
+    return this.layoutLog.redo();
+  }
+}
+
+/** A signal as a part of a component shows it. */
+function shownOf(signal: { id: string; label?: string; unit?: string; last: number | null; min: number | null; max: number | null; servo?: { bus: string; motor: number; field: string } }): SignalShown {
+  return {
+    id: signal.id,
+    label: signal.label ?? signal.id,
+    ...(signal.unit === undefined ? {} : { unit: signal.unit }),
+    value: signal.last,
+    min: signal.min,
+    max: signal.max,
+    ...(signal.servo === undefined ? {} : { servo: { ...signal.servo } }),
+  };
+}
+
+/** The options the tree gives one component of one site, where it names them; undefined where it names it not, or says nothing of it. A component that names no site is the first site's. */
+function optionsOf(node: LayoutNode, kind: string, key: string, site: string, first: string | undefined): Record<string, unknown> | undefined {
+  if (isComponent(node)) {
+    return node.component.kind === kind && node.component.key === key && (node.component.site ?? first) === site ? node.component.options : undefined;
+  }
+  for (const child of node.children) {
+    const found = optionsOf(child, kind, key, site, first);
+    if (found !== undefined) {
+      return found;
+    }
+  }
+  return undefined;
+}
+
+/** The palette a tree says a thermal camera is drawn in: one of those there are, where it says one; iron where it says nothing. What is not one is refused before a tree that says it is shown. */
+function paletteOf(options: Record<string, unknown> | undefined): ThermalPalette {
+  const palette = options?.palette;
+  return typeof palette === 'string' && (THERMAL_PALETTES as readonly string[]).includes(palette) ? (palette as ThermalPalette) : 'iron';
+}

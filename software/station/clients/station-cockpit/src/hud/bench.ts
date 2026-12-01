@@ -1,0 +1,987 @@
+import {
+  AmbientLight,
+  ConeGeometry,
+  Container3D,
+  CubeGeometry,
+  CylinderGeometry,
+  DirectionalLight,
+  FlatMaterial,
+  Material3D,
+  Mesh3D,
+  PlaneGeometry,
+  Vector3,
+  View3D,
+  type BaseMaterial3D,
+  type Geometry3D,
+  type Pass3D,
+  type PointData3D,
+} from '@pixi/3d';
+import { BloomEffect, OutlinePass } from '@pixi/3d/extras';
+import { Matrix, Point, Texture } from 'pixi.js';
+import { fromRollPitchYaw, type Vec3 } from '../robot/kinematics.ts';
+import { BENCH_LENS, defaultOrbit, ease, orbitMoment, poseAt, type Orbit, type ViewPoint } from '../layout/orbit.ts';
+import { RobotModel, type RobotSpec, MeshGeometries } from './robot.ts';
+import { rise } from './reveal.ts';
+import { directionOf, fitDistance, holdingOf, sightOf, type Reach, type Sight } from './fit.ts';
+import type { Rect, SceneBenchCamera } from './scene.ts';
+import { sameRobotStyle, type RobotStyle } from './theme.ts';
+
+/**
+ * The bench in 3D: one view of the whole station, with a floor under it and
+ * every robot standing on that floor at the place it was given, moving as its
+ * servos report. One view lights them all, so five robots cost one scene and
+ * one shadow map, and stand in one another's shadows as they do on a table.
+ *
+ * The camera walks an orbit (`layout/orbit.ts`): it stands where the orbit has
+ * it at each moment, far enough back for what it looks at to fit the view from
+ * there, until another orbit arrives. It never jumps: whatever moves it, from
+ * a new orbit to a robot arriving, it goes there.
+ *
+ * A robot is shown whole. Its parts are held back as they arrive, and it rises
+ * into its place once they are all in.
+ *
+ * A camera is drawn where it was said to be: fixed to a link of a robot, a
+ * child of that link, so that it goes wherever the arm takes it; or standing
+ * on the bench at its place, on a post. Until someone says where a camera is,
+ * nothing is drawn for it. Each is drawn in the colour that is its own, the
+ * one of the dot before its name on its picture: that is how a picture and
+ * the camera it comes from are told for each other. Nothing is drawn between
+ * them: a line from a tile across the bench to a camera read as a stray line.
+ */
+
+/** How the scene looks besides its robots: the floor's colour and the grid drawn on it. */
+export interface BenchLook {
+  style: RobotStyle;
+  /** The sky the fog fades the far floor into. */
+  field: number;
+  /** The floor itself. */
+  floor: number;
+  /** The lines of the grid on the floor. */
+  line: number;
+  /** How far apart the lines are, in metres. */
+  step: number;
+}
+
+/** The ring drawn round a camera on the bench, at its lens, on the screen: it stays the same size however far the camera is. */
+export interface BenchRingStyle {
+  radius: number;
+  width: number;
+  alpha: number;
+}
+
+/** Where a robot stands on the floor: right and towards the operator, in metres, and how far round it faces. */
+export interface BenchPlace {
+  x: number;
+  z: number;
+  yaw: number;
+}
+
+/** The parts of the scene that are one robot's. */
+interface Standing {
+  model: RobotModel;
+  /** What stands the robot where it was put, and on the floor. */
+  at: Container3D;
+  place: BenchPlace;
+  /** Whether it has been given its place. */
+  placed: boolean;
+  /** Whether nothing more of it will arrive. */
+  complete: boolean;
+  /** Whether it has been shown: it stays out of sight until it can be shown whole. */
+  shown: boolean;
+  /** When it began to rise into its place; null until then, and again once it has. */
+  rising: number | null;
+  /** How far its lowest reach is below where the robot is put: the floor is there. */
+  floorY: number;
+}
+
+/**
+ * Where the camera is: what it looks at, the direction it stands in from
+ * there, its lens, and what the view has to hold for it, with how far back it
+ * stands as a multiple of the distance at which that fits.
+ */
+interface Stance {
+  look: Vec3;
+  direction: Vec3;
+  lens: number;
+  sight: Sight;
+  distance: number;
+  /** The name of the orbit's point it is at or leaving, where it has one. */
+  name?: string;
+}
+
+/**
+ * A stance put in the scene: how far back the camera stands is decided by
+ * where it is, and by how far it holds to what stands on the bench (`hold`,
+ * from nothing to wholly).
+ */
+type Placed = Stance & { back: number; hold: number };
+
+/** The shapes of a camera's parts. */
+interface CameraShapes {
+  body: CubeGeometry;
+  lens: CylinderGeometry;
+  gaze: CylinderGeometry;
+  head: ConeGeometry;
+  post: CylinderGeometry;
+  foot: CylinderGeometry;
+}
+
+/** How a camera is drawn, in one colour. */
+interface CameraPaint {
+  color: number;
+  body: FlatMaterial;
+  lens: FlatMaterial;
+}
+
+/** A camera on the bench, as the scene last said of it. */
+interface Fixed {
+  /** What was said, as text: compared before anything of it is built again. */
+  said: string;
+  /** The robot it is fixed to, by its key; null for one standing on the bench. */
+  on: string | null;
+  /** About where on that robot. */
+  mount: SceneBenchCamera['mount'];
+  /** Where it stands, for one on the bench. */
+  place: SceneBenchCamera['place'];
+  /** The colour that is this camera's own. */
+  color: number;
+  /** The camera as drawn, its lens at the node's origin; null where its robot has no link of that name, and until its robot is there. */
+  at: Container3D | null;
+  /** What a camera on the bench stands on, the camera at its top; null for one on a robot. */
+  stand: Container3D | null;
+  /** When its stand began to rise from the floor; null until then, and again once it has. */
+  rising: number | null;
+}
+
+/** A move of the camera from one stance to wherever the orbit has it, over `over` milliseconds. */
+interface Reframe {
+  from: Placed;
+  at: number;
+  over: number;
+  curve: (along: number) => number;
+}
+
+const ROOM = 1.12;
+/** The floor goes on this many times the farthest the camera stands, so that only the fog ends it. */
+const FLOOR_REACH = 5;
+/** The fog begins this far past the camera's place, as a share of the distance the bench fits in from there, and has swallowed the floor by the second. Nothing on the bench is touched: its far side is nearer the camera than its middle is. */
+const FOG_NEAR = 0.25;
+const FOG_FAR = 1.4;
+/** A place to look at, said as a point, has this much room about it, in metres: a viewpoint at distance 1 shows this much around it. */
+const PLACE_ROOM = 0.25;
+/** How far a robot's name hangs over the top of it, in metres. */
+const NAME_GAP = 0.03;
+/** A camera drawn where it is mounted, in metres. Its lens is where it is said to be: the mount's own point. */
+const CAMERA = { wide: 0.034, tall: 0.026, deep: 0.028, lens: 0.008, barrel: 0.012 } as const;
+/** The arrow from the lens that says which way the camera looks: a thin shaft, and a head at the end of it. */
+const GAZE = { shaft: 0.045, thickness: 0.0012, head: 0.016, spread: 0.005 } as const;
+/** The post a camera stands on where it stands on the bench, and the foot under it. */
+const POST = 0.005;
+const FOOT = 0.03;
+/** Room about a stand, in metres, for the bench's camera to keep in view. */
+const STAND_ROOM = 0.06;
+/** The bench's light beside a robot tile's: more sun, less fill and sky, for shadows that show on the floor. */
+const SUN = 1.8;
+const FILL = 0.5;
+const SKY = 0.3;
+/** How strong the lines of the grid are, beside the floor. */
+const LINE_ALPHA = 0.8;
+/**
+ * How long the camera takes to take in a bench that changed under it (a robot
+ * shown, moved or gone), by how far it has to go: a short way in half a
+ * second, and a long way no faster for it.
+ */
+const REFRAME_MS = { base: 450, perMetre: 350, most: 1400 };
+/** Quick at the start and settling at the end: a reframe begun again while one is under way keeps moving. */
+const settle = (along: number): number => 1 - (1 - along) * (1 - along);
+
+export class BenchView {
+  readonly view: View3D;
+  private readonly stage = new Container3D();
+  private readonly robots = new Map<string, Standing>();
+  /** The cameras fixed to the bench or to robots on it, by key. */
+  private readonly cameras = new Map<string, Fixed>();
+  /** The shapes of a camera's parts, each made the first time it is drawn and shared by every camera. */
+  private readonly cameraShape: Partial<CameraShapes> = {};
+  /** How a camera is drawn in each colour: made the first time a camera wants it, and shared by every camera in that colour. */
+  private readonly cameraPaints = new Map<number, CameraPaint>();
+  private readonly scratch = new Vector3();
+  /** The floor: laid once, and sized by scaling, so that a camera which moves never builds it again. */
+  private floor: Mesh3D | null = null;
+  private floorMaterial: Material3D | null = null;
+  private readonly floorTiles = new Matrix();
+  private floorTexture: Texture | null = null;
+  private lights: Container3D[] = [];
+  private passes: Pass3D[] = [];
+  private look: BenchLook | null = null;
+  private rect: Rect = { x: 0, y: 0, w: 0, h: 0 };
+  /** The box that holds every robot shown on the bench. */
+  private sight: Sight = { centre: [0, 0.2, 0], half: [0.6, 0.4, 0.6] };
+  /** The fog: kept, and moved with the camera. The view reads it every time it draws. */
+  private readonly haze = { type: 'linear' as const, color: 0, near: 0, far: 0 };
+  /** The orbit the camera walks, the one it has by its key, and when it began. */
+  private orbit: Orbit = defaultOrbit();
+  private orbitKey = '';
+  private started = 0;
+  /** The camera's move from where it was to wherever it has to be; null once it has arrived. */
+  private reframe: Reframe | null = null;
+  /** The last stance put in the scene. */
+  private placed: Placed | null = null;
+  /** False until the camera is first put in the scene, and once the view's size has changed: it is put right before the view is next drawn. */
+  private aimed = false;
+  /** The farthest any point of the orbit stands from what it looks at; the floor is sized by it. */
+  private floorFor = 3;
+
+  constructor(private readonly geometries: MeshGeometries) {
+    this.view = new View3D({ width: 1, height: 1, cull: 'off', toneMapping: 'aces', shadowQuality: 'medium', passes: [] });
+    // The HUD takes the pointer; the bench is only looked at.
+    this.view.eventMode = 'none';
+    this.view.root.addChild(this.stage);
+    this.view.fog = this.haze;
+  }
+
+  /** Where the scene goes on the HUD; the camera keeps everything in view at any size. */
+  setRect(rect: Rect): void {
+    this.rect = rect;
+    this.view.position.set(rect.x, rect.y);
+    if (this.view.width !== rect.w || this.view.height !== rect.h) {
+      this.view.width = Math.max(1, rect.w);
+      this.view.height = Math.max(1, rect.h);
+      // A window dragged larger has the camera follow it exactly, with nothing in between.
+      this.reframe = null;
+      this.frame(true);
+    }
+  }
+
+  /**
+   * The orbit the camera walks, from now. The one it is walking is not begun
+   * again; another takes its place at once, the camera going from where it is
+   * to the new one's first point in the time the new one gives a move.
+   */
+  setOrbit(orbit: Orbit, now: number = performance.now()): void {
+    const key = JSON.stringify(orbit);
+    if (key === this.orbitKey) {
+      return;
+    }
+    this.orbitKey = key;
+    this.orbit = orbit;
+    this.started = now;
+    this.sizeFloor();
+    this.go(now, orbit.travel * 1000, ease);
+  }
+
+  /**
+   * Walks the orbit and the robots' rise: puts each where it has got to.
+   * Called before each draw; says whether anything moved, since then the
+   * bench is not as it was last drawn.
+   */
+  tick(now: number): boolean {
+    let moved = false;
+    for (const standing of this.robots.values()) {
+      if (standing.model.tickGhost(now)) {
+        moved = true;
+      }
+      if (standing.rising !== null) {
+        moved = true;
+        this.raise(standing, now);
+      }
+    }
+    for (const fixed of this.cameras.values()) {
+      if (fixed.rising !== null) {
+        moved = true;
+        this.raiseStand(fixed, now);
+      }
+    }
+    if (this.aimed && this.reframe === null && !orbitMoment(this.orbit, (now - this.started) / 1000).moving) {
+      return moved;
+    }
+    this.aim(this.stanceAt(now));
+    return true;
+  }
+
+  /** The name of the viewpoint the camera is at or leaving, where it has one. */
+  get viewpoint(): string | undefined {
+    return this.placed?.name;
+  }
+
+  /**
+   * The cameras on the bench, from now. Each is drawn where it was said to
+   * be: on a robot's link, or on a stand at its place, rising from the floor
+   * as a robot does. Nothing is built again for a camera said to be where it
+   * was; scenes come thirty times a second.
+   */
+  setCameras(cameras: readonly SceneBenchCamera[], now: number = performance.now()): void {
+    const wanted = new Set<string>();
+    let changed = false;
+    for (const camera of cameras) {
+      wanted.add(camera.key);
+      const said = JSON.stringify([camera.mountedOn, camera.mount, camera.place, camera.color]);
+      if (this.cameras.get(camera.key)?.said === said) {
+        continue;
+      }
+      this.takeDown(this.cameras.get(camera.key));
+      const fixed: Fixed = { said, on: camera.mountedOn, mount: camera.mount, place: camera.place, color: camera.color, at: null, stand: null, rising: null };
+      this.cameras.set(camera.key, fixed);
+      this.putUp(fixed, now);
+      changed = true;
+    }
+    for (const [key, fixed] of this.cameras) {
+      if (!wanted.has(key)) {
+        this.takeDown(fixed);
+        this.cameras.delete(key);
+        changed = true;
+      }
+    }
+    // A stand is something else for the bench's camera to take in.
+    if (changed) {
+      this.frame();
+    }
+  }
+
+  /**
+   * Where a camera is on the HUD: its lens, or a point `above` it in metres,
+   * straight up in the scene, for its name. Null until the camera is on the
+   * bench, and while whatever it is fixed to is out of sight.
+   */
+  cameraPoint(key: string, out: Point, above = 0): Point | null {
+    const at = this.cameras.get(key)?.at;
+    if (!at || at.worldVisible === 0) {
+      return null;
+    }
+    at.toGlobal(ORIGIN, this.scratch);
+    this.scratch.y += above;
+    return this.view.worldToScreen(this.scratch, out);
+  }
+
+  /**
+   * The floor, the light and the robots' look, by the direction's style.
+   * Changed only when the look is. Scenes reach the worker as copies, so the
+   * look is compared by what it says and never by which object holds it: by
+   * object, every scene changed it, and the floor was laid again with every
+   * scene.
+   */
+  setLook(look: BenchLook): void {
+    if (this.look && sameLook(this.look, look)) {
+      return;
+    }
+    const first = this.look === null;
+    const relaid = this.look?.field !== look.field || this.look?.floor !== look.floor || this.look?.line !== look.line || this.look?.step !== look.step;
+    const styleChanged = !this.look || !sameRobotStyle(this.look.style, look.style);
+    this.look = look;
+    this.haze.color = look.field;
+    this.view.background = look.field;
+    if (relaid) {
+      this.floorTexture?.destroy(true);
+      this.floorTexture = null;
+    }
+    for (const standing of this.robots.values()) {
+      standing.model.setStyle(look.style);
+    }
+    if (styleChanged || first) {
+      for (const light of this.lights) {
+        light.removeFromParent();
+        light.destroy();
+      }
+      // The style's light and fill are set for a robot on its own, with nothing under it. A floor wants
+      // more of its light from the one side that casts shadows, and less from every side at once: the
+      // robots' shadows show on it, and the robots keep their lit and shaded sides.
+      const sun = new DirectionalLight({ intensity: look.style.light * SUN, castShadow: true });
+      this.lights = [sun, new AmbientLight({ intensity: look.style.fill * FILL })];
+      this.stage.addChild(sun, this.lights[1]!);
+      this.view.environment = { skyColor: look.style.sky, groundColor: look.style.ground, intensity: SKY };
+      for (const pass of this.passes) {
+        pass.destroy();
+      }
+      this.passes = passesForBench(look.style);
+      this.view.passes = this.passes;
+    }
+    this.layFloor();
+    this.sizeFloor();
+    this.frame(true);
+  }
+
+  /** A robot to stand on the bench. It stays out of sight until it is whole and has been given its place. */
+  addRobot(id: string, spec: RobotSpec): RobotModel {
+    this.removeRobot(id);
+    const at = new Container3D();
+    const model = new RobotModel(spec, this.look?.style ?? DEFAULT_STYLE, this.geometries);
+    at.addChild(model.root);
+    at.visible = false;
+    this.stage.addChild(at);
+    this.robots.set(id, { model, at, place: { x: 0, z: 0, yaw: 0 }, placed: false, complete: false, shown: false, rising: null, floorY: 0 });
+    // A camera said to be on this robot before the robot was there goes onto it now.
+    for (const fixed of this.cameras.values()) {
+      if (fixed.on === id) {
+        this.putUp(fixed, performance.now());
+      }
+    }
+    return model;
+  }
+
+  robot(id: string): RobotModel | undefined {
+    return this.robots.get(id)?.model;
+  }
+
+  /** Whether the robot is shown: its name is written plainly over it then, and faintly while it is still coming. */
+  revealed(id: string): boolean {
+    return this.robots.get(id)?.shown ?? false;
+  }
+
+  /** Stands a robot at its place on the floor: its lowest point, over every pose it can take, rests on y = 0. */
+  place(id: string, place: BenchPlace): void {
+    const standing = this.robots.get(id);
+    if (!standing) {
+      return;
+    }
+    standing.place = place;
+    standing.at.position.set(place.x, 0, place.z);
+    standing.at.rotation.y = place.yaw;
+    standing.placed = true;
+    // In sight from here, with only its ghost in it until it is whole: a robot is known by where it stands.
+    standing.at.visible = true;
+    this.stand(standing);
+    this.show(standing, performance.now());
+    this.frame();
+  }
+
+  /**
+   * A part of a robot has arrived. It is stood on the floor again, as its
+   * reach has grown; it is not shown a part at a time, but shown whole when
+   * the last of it is in.
+   */
+  settled(id: string, now: number = performance.now()): void {
+    const standing = this.robots.get(id);
+    if (!standing) {
+      return;
+    }
+    // A ghost is whole from the start and its place was measured when it was given one: a part arriving changes
+    // nothing of where it stands. A robot without a ghost is stood again as its reach grows, as it always was.
+    if (standing.model.ghosted && !standing.model.whole) {
+      return;
+    }
+    this.stand(standing);
+    if (standing.model.whole) {
+      standing.complete = true;
+    }
+    this.show(standing, now);
+    this.frame();
+  }
+
+  /** Nothing more of a robot will arrive, whether or not all of it did: what has is shown, as it is. */
+  complete(id: string, now: number = performance.now()): void {
+    const standing = this.robots.get(id);
+    if (!standing) {
+      return;
+    }
+    standing.complete = true;
+    this.show(standing, now);
+    this.frame();
+  }
+
+  removeRobot(id: string): void {
+    const standing = this.robots.get(id);
+    if (!standing) {
+      return;
+    }
+    const inSight = standing.placed && (standing.shown || standing.model.ghosted);
+    standing.at.destroy({ children: true });
+    standing.model.destroy();
+    this.robots.delete(id);
+    // What was fixed to the robot went with it; it comes back when the robot does.
+    for (const fixed of this.cameras.values()) {
+      if (fixed.on === id) {
+        fixed.at = null;
+      }
+    }
+    if (inSight) {
+      this.frame();
+    }
+  }
+
+  /**
+   * Where a robot's name goes on the HUD: over the top of what is drawn of
+   * it; while it is still coming, over the place it has been given on the
+   * floor. Null until it has a place, and while that is behind the camera.
+   */
+  anchorOf(id: string, out: Point): Point | null {
+    const standing = this.robots.get(id);
+    if (!standing || !standing.placed) {
+      return null;
+    }
+    if (!standing.shown) {
+      return this.view.worldToScreen({ x: standing.place.x, y: NAME_GAP, z: standing.place.z }, out);
+    }
+    const crown = standing.model.crown();
+    const over = crown ?? standing.model.centre.map((value, axis) => (axis === 1 ? value + standing.model.half[1] : value));
+    return this.view.worldToScreen({ x: over[0], y: over[1] + NAME_GAP, z: over[2] }, out);
+  }
+
+  destroy(): void {
+    this.view.passes = [];
+    for (const pass of this.passes) {
+      pass.destroy();
+    }
+    for (const id of [...this.robots.keys()]) {
+      this.removeRobot(id);
+    }
+    for (const key of [...this.cameras.keys()]) {
+      this.takeDown(this.cameras.get(key));
+      this.cameras.delete(key);
+    }
+    for (const geometry of Object.values(this.cameraShape)) {
+      geometry?.destroy();
+    }
+    for (const paint of this.cameraPaints.values()) {
+      paint.body.destroy();
+      paint.lens.destroy();
+    }
+    this.cameraPaints.clear();
+    this.floor?.destroy({ children: true });
+    this.floorTexture?.destroy(true);
+    this.view.destroy({ children: true });
+  }
+
+  /** Shows a robot from now, if it is whole and has its place: it rises from the floor into position. */
+  private show(standing: Standing, now: number): void {
+    if (standing.shown || !standing.placed || !standing.complete || standing.model.crown() === null) {
+      return;
+    }
+    standing.shown = true;
+    standing.at.visible = true;
+    standing.model.showParts();
+    // Measured again with every part of it in sight: a ghost's shape is within a cell of the robot's, not the robot's.
+    this.stand(standing);
+    if (standing.model.ghosted) {
+      // The ghost has stood in its place already: the robot fades into it there, rather than rising through it.
+      standing.model.fadeGhosts(now);
+      standing.rising = null;
+      standing.at.scale.set(1, 1, 1);
+      standing.at.position.y = -standing.floorY;
+      return;
+    }
+    standing.rising = now;
+    this.raise(standing, now);
+  }
+
+  /** Puts a rising robot where it has got to: growing from the floor and settling onto it. */
+  private raise(standing: Standing, now: number): void {
+    const at = rise(now - standing.rising!);
+    standing.at.scale.set(at.scale, at.scale, at.scale);
+    standing.at.position.y = -standing.floorY - at.below;
+    if (at.done) {
+      standing.rising = null;
+    }
+  }
+
+  /** Puts a rising stand where it has got to: growing from the floor and settling onto it. */
+  private raiseStand(fixed: Fixed, now: number): void {
+    const at = rise(now - fixed.rising!);
+    fixed.stand!.scale.set(at.scale, at.scale, at.scale);
+    fixed.stand!.position.y = -at.below;
+    if (at.done) {
+      fixed.rising = null;
+    }
+  }
+
+  /** Draws the camera where the scene says it is. Its robot may not be there yet: it goes on when the robot is. */
+  private putUp(fixed: Fixed, now: number): void {
+    const paint = this.paintFor(fixed.color);
+    const shape = this.cameraShapeOf();
+    if (fixed.on !== null) {
+      // A child of the link: it goes wherever the arm takes it, and is shown when the robot is.
+      const at = this.robots.get(fixed.on)?.model.mount(fixed.mount) ?? null;
+      if (at) {
+        this.drawCamera(at, paint, shape);
+        fixed.at = at;
+      }
+      return;
+    }
+    const place = fixed.place;
+    if (!place) {
+      return;
+    }
+    const stand = new Container3D({ parent: this.stage, position: { x: place.x, y: 0, z: place.z } });
+    part(stand, shape.post, paint.body, { position: { x: 0, y: place.y / 2, z: 0 }, scale: { x: 1, y: place.y, z: 1 } });
+    part(stand, shape.foot, paint.body, { position: { x: 0, y: 0.002, z: 0 } });
+    // Turned as its place says: tilted down, then turned about the upright.
+    const head = new Container3D({ parent: stand, position: { x: 0, y: place.y, z: 0 } });
+    const [x, y, z, w] = fromRollPitchYaw([place.pitch, 0, place.yaw]);
+    head.quaternion.set(x, y, z, w);
+    this.drawCamera(head, paint, shape);
+    fixed.stand = stand;
+    fixed.at = head;
+    fixed.rising = now;
+    this.raiseStand(fixed, now);
+  }
+
+  /** Takes a camera off the bench, with its stand if it had one. */
+  private takeDown(fixed: Fixed | undefined): void {
+    if (!fixed) {
+      return;
+    }
+    fixed.stand?.destroy({ children: true });
+    if (fixed.on !== null) {
+      // On a robot, only the camera is its own: the link it is fixed to stays.
+      fixed.at?.destroy({ children: true });
+    }
+    fixed.at = null;
+    fixed.stand = null;
+    fixed.rising = null;
+  }
+
+  /** A camera about the origin of `at`: its lens there, its body behind it, looking along +z, with an arrow for where it looks. */
+  private drawCamera(at: Container3D, paint: CameraPaint, shape: CameraShapes): void {
+    part(at, shape.body, paint.body, { position: { x: 0, y: 0, z: -(CAMERA.deep / 2) - 0.002 } });
+    // The barrel, the arrow's shaft and its head are turned from standing upright to lying along the gaze.
+    part(at, shape.lens, paint.lens, { position: { x: 0, y: 0, z: CAMERA.barrel / 2 - 0.004 }, rotation: LYING });
+    part(at, shape.gaze, paint.body, { position: { x: 0, y: 0, z: CAMERA.barrel - 0.004 + GAZE.shaft / 2 }, rotation: LYING });
+    part(at, shape.head, paint.body, { position: { x: 0, y: 0, z: CAMERA.barrel - 0.004 + GAZE.shaft + GAZE.head / 2 }, rotation: LYING });
+  }
+
+  /** The shapes of a camera's parts, made the first time one is drawn. */
+  private cameraShapeOf(): CameraShapes {
+    this.cameraShape.body ??= new CubeGeometry({ width: CAMERA.wide, height: CAMERA.tall, depth: CAMERA.deep });
+    this.cameraShape.lens ??= new CylinderGeometry({ radiusTop: CAMERA.lens, radiusBottom: CAMERA.lens, height: CAMERA.barrel, radialSegments: 16 });
+    this.cameraShape.gaze ??= new CylinderGeometry({ radiusTop: GAZE.thickness, radiusBottom: GAZE.thickness, height: GAZE.shaft, radialSegments: 6 });
+    this.cameraShape.head ??= new ConeGeometry({ radius: GAZE.spread, height: GAZE.head, radialSegments: 10 });
+    this.cameraShape.post ??= new CylinderGeometry({ radiusTop: POST, radiusBottom: POST, height: 1, radialSegments: 8 });
+    this.cameraShape.foot ??= new CylinderGeometry({ radiusTop: FOOT, radiusBottom: FOOT, height: 0.004, radialSegments: 16 });
+    return this.cameraShape as CameraShapes;
+  }
+
+  /** How a camera is drawn in `color`: its body, and its lens darker. Shared by every camera in that colour. */
+  private paintFor(color: number): CameraPaint {
+    let paint = this.cameraPaints.get(color);
+    if (!paint) {
+      paint = {
+        color,
+        body: new FlatMaterial({ baseColor: color }),
+        lens: new FlatMaterial({ baseColor: dimmed(color) }),
+      };
+      this.cameraPaints.set(color, paint);
+    }
+    return paint;
+  }
+
+  /**
+   * The box, about the middle of what the camera looks at, that holds every
+   * camera standing on the bench. They are things on it, and the view does
+   * not crop them as it crops what a robot might reach; null where none stands.
+   */
+  private held(): Sight | null {
+    const stands = this.stands();
+    return stands.length === 0 ? null : holdingOf(stands, this.sight.centre);
+  }
+
+  /** What the cameras standing on the bench take up, for the bench's camera to keep in view. */
+  private stands(): Reach[] {
+    return [...this.cameras.values()].flatMap((fixed) => {
+      const place = fixed.place;
+      return fixed.stand && place ? [{ centre: [place.x, place.y / 2, place.z], half: [STAND_ROOM, place.y / 2 + STAND_ROOM, STAND_ROOM] }] : [];
+    });
+  }
+
+  /** Puts a robot's lowest reach on the floor: measured where it stands, then lifted or sunk by how far off it was. */
+  private stand(standing: Standing): void {
+    standing.model.remeasure();
+    standing.floorY = standing.model.floorY;
+    standing.at.position.y = -standing.floorY;
+    standing.model.remeasure();
+  }
+
+  /**
+   * Measures the bench again, sizes the floor for the orbit and aims the sun.
+   * Where what is to be seen has changed, the camera goes to take it in
+   * (`snap` puts it there at once, for a window dragged larger); where nothing
+   * has, it is left where it is.
+   */
+  private frame(snap = false): void {
+    const before = this.sight;
+    const farBefore = this.farthest(before);
+    this.sight = sightOf([...this.standing().map((standing) => standing.model), ...this.stands()]);
+    this.sizeFloor();
+
+    // The sun stands over the bench and a little to the side, and shines on its centre.
+    const sun = this.lights[0] as DirectionalLight | undefined;
+    if (sun) {
+      const c = this.sight.centre;
+      sun.position.set(c[0] + 1.5, c[1] + 3, c[2] + 2.4);
+      sun.lookAt({ x: c[0], y: c[1], z: c[2] });
+    }
+    if (snap) {
+      this.reframe = null;
+      this.aimed = false;
+    } else if (!sameSight(before, this.sight)) {
+      // By how far the camera has to go: the middle of the bench has moved, and it stands further back or nearer.
+      const [x, y, z] = this.sight.centre;
+      const travel = Math.hypot(x - before.centre[0], y - before.centre[1], z - before.centre[2]) + Math.abs(this.farthest() - farBefore);
+      this.go(performance.now(), Math.min(REFRAME_MS.most, REFRAME_MS.base + travel * REFRAME_MS.perMetre), settle);
+    }
+  }
+
+  /**
+   * Has the camera go from where it is to wherever the orbit has it, over
+   * `over` milliseconds. The stance it leaves has its distance read again for
+   * its own direction, so that it keeps that as the view turns.
+   */
+  private go(now: number, over: number, curve: Reframe['curve']): void {
+    const was = this.placed;
+    this.reframe = was ? { from: { ...was, distance: was.back / (fitDistance(was.sight, was.direction, was.lens, this.rect.w, this.rect.h) * ROOM) }, at: now, over, curve } : null;
+    this.aimed = false;
+  }
+
+  /**
+   * What the bench's camera takes in: the robots shown on it, and those still standing in as ghosts where they
+   * are placed. A ghost is a robot the eye is waiting for; framing only the first one shown cropped the others.
+   */
+  private standing(): Standing[] {
+    return [...this.robots.values()].filter((standing) => standing.placed && (standing.shown || standing.model.ghosted));
+  }
+
+  /** The farthest the camera stands from what it looks at, over the orbit's points, with the bench as it is or as it was. */
+  private farthest(sight = this.sight): number {
+    let far = 0;
+    const held = this.held();
+    for (const point of this.orbit.points) {
+      const direction = directionOf(point.azimuth, point.elevation);
+      const lens = point.lens ?? BENCH_LENS;
+      far = Math.max(far, ROOM * point.distance * fitDistance(point.target ? this.sightFor(point.target) : sight, direction, lens, this.rect.w, this.rect.h));
+      if (held && !point.target) {
+        far = Math.max(far, ROOM * fitDistance(held, direction, lens, this.rect.w, this.rect.h));
+      }
+    }
+    return far;
+  }
+
+  /**
+   * Where the camera is at a moment: on the orbit, between its two points,
+   * and going from the stance it had towards that where the view has to take
+   * in something new. It stands far enough back for the box it looks at to
+   * fit the view from where it is.
+   */
+  private stanceAt(time: number): Placed {
+    const seconds = (time - this.started) / 1000;
+    const pose = poseAt(orbitMoment(this.orbit, seconds));
+    const lens = pose.lens ?? BENCH_LENS;
+    // What it looks at, and the box the view holds for it, go from the point it has left to the one it comes to.
+    const same = pose.comingTo === pose.target;
+    const lookFrom = this.lookPoint(pose.target);
+    const lookTo = same ? lookFrom : this.lookPoint(pose.comingTo);
+    const sightFrom = this.sightFor(pose.target);
+    const sightTo = same ? sightFrom : this.sightFor(pose.comingTo);
+    // What stands on the bench is held only while the view takes in the bench as a whole: a viewpoint on one robot, or on a place, is a close look.
+    const holdFrom = pose.target ? 0 : 1;
+    const holdTo = pose.comingTo ? 0 : 1;
+    let hold = holdFrom + (holdTo - holdFrom) * pose.along;
+    const fresh: Stance = {
+      look: between(lookFrom, lookTo, pose.along),
+      direction: directionOf(pose.azimuth, pose.elevation),
+      lens,
+      sight: { centre: between(sightFrom.centre, sightTo.centre, pose.along), half: between(sightFrom.half, sightTo.half, pose.along) },
+      distance: pose.distance,
+      name: pose.name,
+    };
+    let stance = fresh;
+    let was: Placed | null = null;
+    let along = 1;
+    const move = this.reframe;
+    if (move && time - move.at < move.over) {
+      // From where the camera was towards where the orbit has it now.
+      along = move.curve((time - move.at) / move.over);
+      was = move.from;
+      hold = was.hold + (hold - was.hold) * along;
+      const turned = between(was.direction, fresh.direction, along);
+      const size = Math.hypot(...turned);
+      stance = {
+        look: between(was.look, fresh.look, along),
+        direction: size > 1e-6 ? [turned[0] / size, turned[1] / size, turned[2] / size] : fresh.direction,
+        lens: was.lens + (fresh.lens - was.lens) * along,
+        sight: fresh.sight,
+        distance: fresh.distance,
+        name: along < 0.5 ? was.name : fresh.name,
+      };
+    } else if (move) {
+      this.reframe = null;
+    }
+    const { direction } = stance;
+    let back = ROOM * stance.distance * fitDistance(stance.sight, direction, stance.lens, this.rect.w, this.rect.h);
+    if (was && along < 1) {
+      // What the stance it left would need, from where the camera now is, is mixed in with what the new one does.
+      const needed = ROOM * was.distance * fitDistance(was.sight, direction, stance.lens, this.rect.w, this.rect.h);
+      back = needed + (back - needed) * along;
+    }
+    // A camera standing on the bench is a thing on it, not what a robot might reach: where the view crops the reach, it is held far enough back to keep it.
+    const held = this.held();
+    if (held) {
+      back = Math.max(back, hold * ROOM * fitDistance(held, direction, stance.lens, this.rect.w, this.rect.h));
+    }
+    return { ...stance, back, hold };
+  }
+
+  /** Puts the camera at a stance, and the fog where it hides the floor's far edge and nothing on the bench. */
+  private aim(at: Placed): void {
+    const camera = this.view.camera;
+    const { look, direction, back } = at;
+    camera.fov = at.lens;
+    camera.near = Math.max(0.005, back / 500);
+    camera.far = back * 40;
+    camera.position.set(look[0] + direction[0] * back, look[1] + direction[1] * back, look[2] + direction[2] * back);
+    camera.lookAt({ x: look[0], y: look[1], z: look[2] });
+    // The bench's own fit sets the scale, whether the camera looks at all of it or at one robot: the floor ends as far off either way.
+    const scale = fitDistance(this.sight, direction, at.lens, this.rect.w, this.rect.h);
+    this.haze.near = back + scale * FOG_NEAR;
+    this.haze.far = back + scale * FOG_FAR;
+    this.placed = at;
+    this.aimed = true;
+  }
+
+  /** The point a viewpoint looks at: a robot on the bench, a place on the floor, or the middle of the bench. */
+  private lookPoint(target: ViewPoint['target']): Vec3 {
+    const standing = target?.robot ? this.robots.get(target.robot) : undefined;
+    if (standing && (standing.shown || standing.model.ghosted)) {
+      return standing.model.centre;
+    }
+    if (target?.at) {
+      return [target.at.x, target.at.y, target.at.z];
+    }
+    return this.sight.centre;
+  }
+
+  /** What the view holds for a viewpoint: the robot it names, a little room about the place, or the whole bench. */
+  private sightFor(target: ViewPoint['target']): Sight {
+    const standing = target?.robot ? this.robots.get(target.robot) : undefined;
+    if (standing && (standing.shown || standing.model.ghosted)) {
+      return sightOf([standing.model]);
+    }
+    if (target?.at) {
+      return { centre: [target.at.x, target.at.y, target.at.z], half: [PLACE_ROOM, PLACE_ROOM, PLACE_ROOM] };
+    }
+    return this.sight;
+  }
+
+  /**
+   * Lays the floor, once: a plane of one metre, under everything. It is sized
+   * by scaling (`sizeFloor`), never built again, as a mesh built again is a
+   * shader compiled again, and the view stands still while it is.
+   */
+  private layFloor(): void {
+    if (this.floor || !this.look) {
+      return;
+    }
+    this.floorMaterial = new Material3D({ baseColorTexture: this.gridTexture(this.look) ?? Texture.WHITE, roughness: 0.96, metallic: 0, uvTransform: this.floorTiles });
+    this.floor = new Mesh3D({
+      geometry: new PlaneGeometry({ width: 1, height: 1 }),
+      material: this.floorMaterial,
+      rotation: { x: -Math.PI / 2, y: 0, z: 0 },
+      castShadow: false,
+      receiveShadow: true,
+    });
+    this.stage.addChild(this.floor);
+  }
+
+  /** Sizes the floor to go on past where the fog ends it from wherever the camera stands, with the grid keeping its step. */
+  private sizeFloor(): void {
+    const look = this.look;
+    if (!look || !this.floor || !this.floorMaterial) {
+      return;
+    }
+    const reach = this.standing().reduce((far, standing) => Math.max(far, Math.abs(standing.model.centre[0]) + standing.model.half[0], Math.abs(standing.model.centre[2]) + standing.model.half[2]), 0.6);
+    const far = Math.max(reach + 0.5, this.farthest() * FLOOR_REACH);
+    if (Math.abs(far - this.floorFor) > Math.max(0.01, this.floorFor * 0.002)) {
+      this.floorFor = far;
+      const size = far * 2;
+      this.floor.scale.set(size, size, 1);
+      // The grid keeps its step across the floor: as many tiles as the floor is steps wide.
+      this.floorTiles.identity().scale(Math.max(1, Math.round(size / look.step)), Math.max(1, Math.round(size / look.step)));
+      this.floorMaterial.uvTransform = this.floorTiles;
+    }
+    const texture = this.gridTexture(look);
+    if (texture && this.floorMaterial.textures.baseColor !== texture) {
+      this.floorMaterial.textures.baseColor = texture;
+    }
+  }
+
+  /** A tile of the grid: the floor's colour with a line along two edges, so that tiled it is a grid of the step's size. */
+  private gridTexture(look: BenchLook): Texture | null {
+    if (this.floorTexture) {
+      return this.floorTexture;
+    }
+    if (typeof OffscreenCanvas === 'undefined') {
+      return null;
+    }
+    // A tile of 128 pixels to a step of a quarter metre is half a millimetre to two: fine enough that
+    // the mips made of it let the grid thin out with distance instead of breaking into moiré, and
+    // coarse enough that a line is still a line where the camera stands.
+    const side = 128;
+    const canvas = new OffscreenCanvas(side, side);
+    const context = canvas.getContext('2d');
+    if (!context) {
+      return null;
+    }
+    context.fillStyle = colour(look.floor);
+    context.fillRect(0, 0, side, side);
+    context.fillStyle = colour(look.line);
+    context.globalAlpha = LINE_ALPHA;
+    context.fillRect(0, 0, side, 2);
+    context.fillRect(0, 0, 2, side);
+    const texture = Texture.from(canvas);
+    texture.source.style.addressMode = 'repeat';
+    texture.source.style.scaleMode = 'linear';
+    texture.source.style.maxAnisotropy = 4;
+    texture.source.autoGenerateMipmaps = true;
+    this.floorTexture = texture;
+    return texture;
+  }
+}
+
+/** The point `along` of the way from `from` to `to`. */
+function between(from: Vec3, to: Vec3, along: number): Vec3 {
+  return [from[0] + (to[0] - from[0]) * along, from[1] + (to[1] - from[1]) * along, from[2] + (to[2] - from[2]) * along];
+}
+
+function sameLook(a: BenchLook, b: BenchLook): boolean {
+  return (
+    sameRobotStyle(a.style, b.style) &&
+    a.field === b.field &&
+    a.floor === b.floor &&
+    a.line === b.line &&
+    a.step === b.step
+  );
+}
+
+function sameSight(a: Sight, b: Sight): boolean {
+  return a.centre.every((value, axis) => value === b.centre[axis]) && a.half.every((value, axis) => value === b.half[axis]);
+}
+
+/** The point a camera's lens is at, in the camera's own frame. */
+const ORIGIN = { x: 0, y: 0, z: 0 };
+/** A shape the library stands upright, laid along the gaze: its +y becomes the camera's +z. */
+const LYING = { x: Math.PI / 2, y: 0, z: 0 };
+/** One part of what the console puts on the bench: fixed to its node, and casting no shadow, as the bench casts none for it. */
+function part(parent: Container3D, geometry: Geometry3D, material: BaseMaterial3D, at: { position: PointData3D; rotation?: PointData3D; scale?: PointData3D | number }): Mesh3D {
+  return new Mesh3D({ geometry, material, castShadow: false, receiveShadow: false, ...at, parent });
+}
+
+/** A colour with each of its channels taken this share of the way to black. */
+function dimmed(value: number, share = 0.25): number {
+  const channel = (shift: number): number => Math.round(((value >> shift) & 255) * share);
+  return (channel(16) << 16) | (channel(8) << 8) | channel(0);
+}
+
+function colour(value: number): string {
+  return `#${value.toString(16).padStart(6, '0')}`;
+}
+
+/** What a robot is drawn with until a scene brings its direction's style. */
+const DEFAULT_STYLE: RobotStyle = { style: 'solid', body: 0x888888, servos: 0x222222, light: 3, fill: 0.6, sky: 0x9fb4c8, ground: 0x141a21, floor: 0x1a2232, floorLine: 0x4a6688, outline: 0, wire: 0, glow: 0 };
+
+export function passesForBench(style: RobotStyle): Pass3D[] {
+  if (style.style === 'toon') {
+    // A robot on a bench is seen from further off than one filling a tile, so its ink is thicker to read the same.
+    return [new OutlinePass({ width: 0.006, color: style.outline })];
+  }
+  if (style.style === 'hologram') {
+    return [new BloomEffect({ threshold: 0.7, intensity: 1.3, radius: 0.5 })];
+  }
+  return [];
+}

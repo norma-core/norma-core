@@ -1,0 +1,382 @@
+import { afterEach, describe, expect, it } from 'vitest';
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { answerAll, answerTo, parseError, readMessage, resourcesOf, toolResult, toolsOf, type Capture, type RpcResponse } from '../electron/mcp.ts';
+import { agentFile, DEFAULT_PORT, startAgentLink, tokenFile } from '../electron/agent.ts';
+import { createServer } from 'node:net';
+import { METHODS } from '../shared/agent-methods.ts';
+import type { AgentAnswer } from '../shared/bridge';
+
+const server = { name: 'station-cockpit', version: '0.0.0-test' };
+/** A console that notes what it is asked and answers from a table. */
+function consoleAnswering(answers: Record<string, AgentAnswer> = {}) {
+  const asked: { method: string; params: unknown; site?: string }[] = [];
+  const call = async (method: string, params: unknown, site?: string): Promise<AgentAnswer> => {
+    asked.push({ method, params, ...(site === undefined ? {} : { site }) });
+    return answers[method] ?? { ok: true, result: { method, params } };
+  };
+  return { asked, call };
+}
+const id = (response: RpcResponse | null): unknown => (response === null ? undefined : 'id' in response ? response.id : undefined);
+
+describe('the console as an MCP server', () => {
+  it('answers initialize with the version asked where it speaks it, and one it does speak otherwise', async () => {
+    const { call } = consoleAnswering();
+    const versions = ['2025-11-25', '2025-06-18', '2025-03-26'];
+    const hellos = (await Promise.all(versions.map((asked) => answerTo({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: asked } }, call, server, METHODS) as Promise<{ result: Record<string, unknown> }>))).map(
+      (said) => said.result,
+    );
+    // Answered with the version asked, where it is one this server speaks.
+    expect(hellos.map((result) => result.protocolVersion)).toEqual(versions);
+    expect(hellos[0]!.serverInfo).toEqual(server);
+    expect(hellos[0]!.capabilities).toEqual({ tools: { listChanged: false }, resources: { listChanged: false } });
+    expect(String(hellos[0]!.instructions)).toContain('layout_apply');
+    const older = (await answerTo({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '1999-01-01' } }, call, server, METHODS)) as { result: { protocolVersion: string } };
+    // A client that then sends the version it was given is understood: the fallback is one current clients speak.
+    expect(older.result.protocolVersion).toBe('2025-06-18');
+    expect((await answerTo({ jsonrpc: '2.0', id: 2, method: 'ping' }, call, server, METHODS)) as RpcResponse).toEqual({ jsonrpc: '2.0', id: 2, result: {} });
+  });
+
+  it('tells of a tool a method, with what it takes', async () => {
+    const { call } = consoleAnswering();
+    const said = (await answerTo({ jsonrpc: '2.0', id: 3, method: 'tools/list' }, call, server, METHODS)) as { result: { tools: ReturnType<typeof toolsOf> } };
+    // Every method but the one that tells of the methods, which MCP has its own way of; and the picture of the screen, which is no method's.
+    expect(said.result.tools.map((tool) => tool.name)).toEqual([...Object.keys(METHODS).filter((method) => method !== 'agent.describe').map((method) => method.replace('.', '_')), 'screenshot']);
+    expect(said.result.tools.find((tool) => tool.name === 'screenshot')).toEqual({
+      name: 'screenshot',
+      description: expect.stringContaining('picture'),
+      inputSchema: { type: 'object', properties: { scale: expect.objectContaining({ type: 'number', minimum: 0.25, maximum: 2 }), format: expect.objectContaining({ enum: ['png', 'jpeg'] }) }, additionalProperties: false },
+      annotations: { readOnlyHint: true },
+    });
+    for (const tool of said.result.tools) {
+      expect(tool.inputSchema.type, tool.name).toBe('object');
+      expect(tool.description, tool.name).not.toBe('');
+      expect(tool.name).toMatch(/^[a-z_]+$/);
+    }
+    expect(said.result.tools.find((tool) => tool.name === 'layout_set')).toMatchObject({ inputSchema: { required: ['tree'], additionalProperties: false }, annotations: { readOnlyHint: false } });
+    expect(said.result.tools.find((tool) => tool.name === 'layout_apply')!.inputSchema).toMatchObject({ properties: { edits: { type: 'array' } } });
+    expect(said.result.tools.find((tool) => tool.name === 'component_remove')!.inputSchema).toMatchObject({ required: ['name'], additionalProperties: false });
+    expect(said.result.tools.find((tool) => tool.name === 'console_describe')).toMatchObject({ inputSchema: { additionalProperties: false }, annotations: { readOnlyHint: true } });
+    // The tools about one site's bench take a site beside what the method takes; the rest take none.
+    const site = { type: 'string' };
+    expect(said.result.tools.find((tool) => tool.name === 'bench_describe')!.inputSchema).toMatchObject({ type: 'object', description: expect.stringContaining('bench'), properties: { site }, additionalProperties: false });
+    expect(said.result.tools.find((tool) => tool.name === 'bench_undo')!.inputSchema).toMatchObject({ properties: { site }, additionalProperties: false });
+    expect(said.result.tools.find((tool) => tool.name === 'bench_apply')!.inputSchema).toMatchObject({ properties: { site, operations: { type: 'array' } } });
+    expect(said.result.tools.find((tool) => tool.name === 'bench_orbit')!.inputSchema!.properties).toHaveProperty('site');
+    // The tools over several sites take the sites by their id inside their parameters, as a list: they are no one site's.
+    expect(said.result.tools.find((tool) => tool.name === 'sites_seek')!).toMatchObject({ inputSchema: { type: 'object', properties: { atMs: { type: 'number' }, sites: { type: 'array' } }, required: ['atMs'] }, annotations: { readOnlyHint: false } });
+    expect(said.result.tools.find((tool) => tool.name === 'sites_live')!.inputSchema).toMatchObject({ properties: { sites: { type: 'array', items: { type: 'string' } } } });
+    for (const tool of said.result.tools.filter((one) => !one.name.startsWith('bench_'))) {
+      expect(tool.inputSchema.properties && 'site' in tool.inputSchema.properties, tool.name).toBe(false);
+    }
+    expect(said.result.tools.find((tool) => tool.name === 'bench_apply')!.inputSchema.description).toContain('"op": "setCamera"');
+    expect(said.result.tools.find((tool) => tool.name === 'component_define')!.inputSchema.description).toContain('"parts"');
+  });
+
+  it('calls the method a tool names with the arguments it was given, and reads the result as a person would', async () => {
+    const { call, asked } = consoleAnswering({ 'layout.get': { ok: true, result: { tree: { kind: 'bench' }, default: true, canUndo: false, sketch: ['column', '  bench  [1000 × 800]'] } } });
+    const callTool = (name: string, args: unknown = null) => answerTo({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name, arguments: args } }, call, server, METHODS) as Promise<{ result: ReturnType<typeof toolResult> }>;
+    // The tree comes as the tool's one argument, wrapped so that it is an object, as MCP's arguments are.
+    const set = await callTool('layout_set', { tree: { row: [{ kind: 'bench' }] } });
+    expect(asked.at(-1)).toEqual({ method: 'layout.set', params: { row: [{ kind: 'bench' }] } });
+    expect(set.result.isError).toBeUndefined();
+    // An edit's fields are the arguments themselves, and several may come under "edits".
+    await callTool('layout_apply', { op: 'resize', kind: 'bench', weight: 2 });
+    expect(asked.at(-1)).toEqual({ method: 'layout.apply', params: { op: 'resize', kind: 'bench', weight: 2 } });
+    await callTool('bench_apply', { operations: [{ op: 'set', key: 'bus:a|1', change: { label: 'Left' } }] });
+    expect(asked.at(-1)).toEqual({ method: 'bench.apply', params: { operations: [{ op: 'set', key: 'bus:a|1', change: { label: 'Left' } }] } });
+    await callTool('bench_undo');
+    expect(asked.at(-1)).toEqual({ method: 'bench.undo', params: null });
+    // The site a call is for comes out of the arguments, to travel beside the rest; alone, it leaves no parameters.
+    await callTool('bench_undo', { site: 'bench-b-lan' });
+    expect(asked.at(-1)).toEqual({ method: 'bench.undo', params: null, site: 'bench-b-lan' });
+    await callTool('bench_apply', { site: 'bench-b-lan', operations: [{ op: 'set', key: 'bus:a|1', change: { label: 'Right' } }] });
+    expect(asked.at(-1)).toEqual({ method: 'bench.apply', params: { operations: [{ op: 'set', key: 'bus:a|1', change: { label: 'Right' } }] }, site: 'bench-b-lan' });
+    // A tool over several sites carries their ids in its parameters, like any other parameter.
+    await callTool('sites_seek', { atMs: 1_760_000_000_000, sites: ['arc', 'bench-b-lan'] });
+    expect(asked.at(-1)).toEqual({ method: 'sites.seek', params: { atMs: 1_760_000_000_000, sites: ['arc', 'bench-b-lan'] } });
+    await callTool('sites_live');
+    expect(asked.at(-1)).toEqual({ method: 'sites.live', params: null });
+    // A tool that is about no site leaves a "site" where it is, with the arguments: the console says it was not expected.
+    await callTool('layout_get', { site: 'bench-b-lan' });
+    expect(asked.at(-1)).toEqual({ method: 'layout.get', params: { site: 'bench-b-lan' } });
+    // A site that is not text reaches the console as it was written, to be refused there in words.
+    await callTool('bench_undo', { site: 4 });
+    expect(asked.at(-1)).toEqual({ method: 'bench.undo', params: null, site: '4' });
+    // A drawing comes first, as the words an agent reads, and the rest as JSON after it.
+    const got = await callTool('layout_get');
+    expect(got.result.content).toEqual([{ type: 'text', text: 'column\n  bench  [1000 × 800]\n\n{\n  "tree": {\n    "kind": "bench"\n  },\n  "default": true,\n  "canUndo": false\n}' }]);
+  });
+
+  it('has a method that refuses as the tool error, in words, so that an agent reads why and goes on', async () => {
+    const { call } = consoleAnswering({ 'layout.apply': { ok: false, error: { message: 'nothing in the tree was changed', problems: ['nothing on the screen is camera camera:9'] } } });
+    const said = (await answerTo({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'layout_apply', arguments: { op: 'resize', kind: 'camera', key: 'camera:9' } } }, call, server, METHODS)) as { result: ReturnType<typeof toolResult> };
+    expect(said.result).toEqual({ content: [{ type: 'text', text: 'nothing in the tree was changed\n- nothing on the screen is camera camera:9' }], isError: true });
+  });
+
+  it('says a tool that is not there as wrong parameters, with the ones there are', async () => {
+    const { call, asked } = consoleAnswering();
+    const said = (await answerTo({ jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'station_fly' } }, call, server, METHODS)) as { error: { code: number; message: string; data: { available: string[] } } };
+    expect(said.error.code).toBe(-32602);
+    expect(said.error.message).toBe('there is no tool "station_fly"');
+    expect(said.error.data.available).toContain('layout_apply');
+    expect((await answerTo({ jsonrpc: '2.0', id: 6, method: 'tools/call', params: {} }, call, server, METHODS)) as { error: { code: number } }).toMatchObject({ error: { code: -32602 } });
+    expect((await answerTo({ jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'layout_set', arguments: {} } }, call, server, METHODS)) as { error: { code: number; message: string } }).toMatchObject({ error: { code: -32602, message: expect.stringContaining('layout_set') } });
+    // The console was asked nothing by any of them.
+    expect(asked).toEqual([]);
+  });
+
+  it('gives a picture of the screen as a tool, taken by the console and asked for only in size and format', async () => {
+    const { call, asked } = consoleAnswering();
+    const taken: { scale: number; format: string }[] = [];
+    const capture: Capture = async (askedFor) => {
+      taken.push(askedFor);
+      return { data: Buffer.from('a picture').toString('base64'), mimeType: askedFor.format === 'jpeg' ? 'image/jpeg' : 'image/png', width: 1616 * askedFor.scale, height: 1016 * askedFor.scale };
+    };
+    const withScreen = { ...server, capture };
+    const shot = (args: unknown = undefined) => answerTo({ jsonrpc: '2.0', id: 10, method: 'tools/call', params: { name: 'screenshot', ...(args === undefined ? {} : { arguments: args }) } }, call, withScreen, METHODS) as Promise<{ result: { content: unknown[]; isError?: boolean } }>;
+    // The window's own size and a png, where nothing is asked for.
+    expect((await shot()).result).toEqual({ content: [{ type: 'text', text: "The console's window as it is now, 1616 × 1016 pixels: its own size." }, { type: 'image', data: Buffer.from('a picture').toString('base64'), mimeType: 'image/png' }] });
+    expect(taken).toEqual([{ scale: 1, format: 'png' }]);
+    expect((await shot({ scale: 0.5, format: 'jpeg' })).result).toEqual({ content: [{ type: 'text', text: "The console's window as it is now, 808 × 508 pixels: smaller than its own size." }, { type: 'image', data: Buffer.from('a picture').toString('base64'), mimeType: 'image/jpeg' }] });
+    expect(taken.at(-1)).toEqual({ scale: 0.5, format: 'jpeg' });
+    expect((await shot({ scale: 2 })).result.content[0]).toMatchObject({ text: expect.stringContaining('larger than its own size') });
+    // Nothing of it reaches the console: the picture is taken where the window is, not asked of the page.
+    expect(asked).toEqual([]);
+
+    // What is asked for wrongly is the protocol's error, said so that an agent corrects it; and nothing is taken for it.
+    const wrong = async (args: unknown, message: string) => {
+      const said = (await answerTo({ jsonrpc: '2.0', id: 11, method: 'tools/call', params: { name: 'screenshot', arguments: args } }, call, withScreen, METHODS)) as { error: { code: number; message: string } };
+      expect(said, JSON.stringify(args)).toEqual({ jsonrpc: '2.0', id: 11, error: { code: -32602, message: expect.stringContaining(message) } });
+    };
+    await wrong({ scale: 0 }, '"scale" is a number from 0.25 to 2');
+    await wrong({ scale: 'big' }, '"scale" is a number from 0.25 to 2');
+    await wrong({ format: 'gif' }, '"format" is "png" or "jpeg"');
+    await wrong({ rect: { x: 0, y: 0 } }, 'not "rect"');
+    expect(taken).toHaveLength(3);
+
+    // A window that cannot give a picture says so as the tool's error: an agent reads why and goes on.
+    const broken = (await answerTo({ jsonrpc: '2.0', id: 12, method: 'tools/call', params: { name: 'screenshot' } }, call, { ...server, capture: async () => { throw new Error('the window did not give a picture in time'); } }, METHODS)) as { result: ReturnType<typeof toolResult> };
+    expect(broken.result).toEqual({ content: [{ type: 'text', text: 'the window did not give a picture in time' }], isError: true });
+    const windowless = (await answerTo({ jsonrpc: '2.0', id: 13, method: 'tools/call', params: { name: 'screenshot' } }, call, server, METHODS)) as { result: ReturnType<typeof toolResult> };
+    expect(windowless.result).toEqual({ content: [{ type: 'text', text: 'the console cannot take a picture: it has no window' }], isError: true });
+    // The server says what it is, and nothing of how it takes a picture: that is not a thing to send.
+    const hello = (await answerTo({ jsonrpc: '2.0', id: 14, method: 'initialize', params: { protocolVersion: '2025-06-18' } }, call, withScreen, METHODS)) as { result: { serverInfo: unknown } };
+    expect(JSON.parse(JSON.stringify(hello.result.serverInfo))).toEqual(server);
+  });
+
+  it('has the screen as a thing to read, as the picture the tool takes at the window\'s own size', async () => {
+    const { call, asked } = consoleAnswering();
+    const taken: unknown[] = [];
+    const capture: Capture = async (askedFor) => {
+      taken.push(askedFor);
+      return { data: Buffer.from('the screen').toString('base64'), mimeType: 'image/png', width: 1616, height: 1016 };
+    };
+    const screen = (await answerTo({ jsonrpc: '2.0', id: 7, method: 'resources/read', params: { uri: 'cockpit://screen' } }, call, { ...server, capture }, METHODS)) as { result: { contents: unknown[] } };
+    expect(screen.result).toEqual({ contents: [{ uri: 'cockpit://screen', mimeType: 'image/png', blob: Buffer.from('the screen').toString('base64') }] });
+    expect(taken).toEqual([{ scale: 1, format: 'png' }]);
+    // Read without a window that can give it, the picture cannot be had: said as the server's error, for there is no picture to describe.
+    const windowless = (await answerTo({ jsonrpc: '2.0', id: 7, method: 'resources/read', params: { uri: 'cockpit://screen' } }, call, server, METHODS)) as { error: { code: number; message: string } };
+    expect(windowless).toEqual({ jsonrpc: '2.0', id: 7, error: { code: -32603, message: 'the console cannot take a picture: it has no window' } });
+    expect(asked).toEqual([]);
+  });
+
+  it('has the layout, the bench and the console as things to read before an agent changes anything', async () => {
+    const { call, asked } = consoleAnswering({ 'layout.get': { ok: true, result: { sketch: ['column', '  bench  [1000 × 800]'], canUndo: false } }, 'bench.describe': { ok: true, result: { words: 'The station has 1 bus.', robots: [] } } });
+    const listed = (await answerTo({ jsonrpc: '2.0', id: 7, method: 'resources/list' }, call, server, METHODS)) as { result: { resources: Array<{ uri: string; name: string; mimeType: string; description?: string }> } };
+    expect(listed.result.resources.map((resource) => [resource.uri, resource.name, resource.mimeType])).toEqual([
+      ['cockpit://screen', 'Screen', 'image/png'],
+      ['cockpit://layout', 'Layout', 'text/plain'],
+      ['cockpit://bench', 'Bench', 'text/plain'],
+      ['cockpit://console', 'Console', 'application/json'],
+    ]);
+    expect(listed.result.resources.every((resource) => resource.description !== undefined)).toBe(true);
+    const layout = (await answerTo({ jsonrpc: '2.0', id: 8, method: 'resources/read', params: { uri: 'cockpit://layout' } }, call, server, METHODS)) as { result: { contents: { uri: string; text: string; mimeType: string }[] } };
+    expect(layout.result.contents).toEqual([{ uri: 'cockpit://layout', mimeType: 'text/plain', text: 'column\n  bench  [1000 × 800]\n\n{\n  "canUndo": false\n}' }]);
+    const bench = (await answerTo({ jsonrpc: '2.0', id: 8, method: 'resources/read', params: { uri: 'cockpit://bench' } }, call, server, METHODS)) as { result: { contents: { text: string }[] } };
+    expect(bench.result.contents[0]!.text).toBe('The station has 1 bus.\n\n{\n  "robots": []\n}');
+    // The console is asked which sites it shows, so that the bench of each can be told; one is told as it is.
+    expect(asked.map((one) => one.method)).toEqual(['layout.get', 'bench.describe', 'console.describe']);
+    const missing = (await answerTo({ jsonrpc: '2.0', id: 9, method: 'resources/read', params: { uri: 'cockpit://nowhere' } }, call, server, METHODS)) as { error: { code: number; data: { available: string[] } } };
+    expect(missing.error.data.available).toEqual(resourcesOf().map((resource) => resource.uri));
+  });
+
+  it('tells the bench of every site where the console shows several, each asked for by its id', async () => {
+    const said = { words: 'The station has 1 bus.', robots: [] as unknown[] };
+    const { call, asked } = consoleAnswering({
+      'console.describe': { ok: true, result: { sites: [{ id: 'arc', label: 'bench-a.lan' }, { id: 'bench-b-lan', label: 'bench-b.lan' }] } },
+      'bench.describe': { ok: true, result: said },
+    });
+    const read = (await answerTo({ jsonrpc: '2.0', id: 8, method: 'resources/read', params: { uri: 'cockpit://bench' } }, call, server, METHODS)) as { result: { contents: { text: string }[] } };
+    expect(asked.filter((one) => one.method === 'bench.describe')).toEqual([
+      { method: 'bench.describe', params: null },
+      { method: 'bench.describe', params: null, site: 'bench-b-lan' },
+    ]);
+    expect(read.result.contents[0]!.text).toBe('{\n  "sites": [\n    {\n      "id": "arc",\n      "label": "bench-a.lan",\n      "bench": {\n        "words": "The station has 1 bus.",\n        "robots": []\n      }\n    },\n    {\n      "id": "bench-b-lan",\n      "label": "bench-b.lan",\n      "bench": {\n        "words": "The station has 1 bus.",\n        "robots": []\n      }\n    }\n  ]\n}');
+  });
+
+  it('answers nothing to a notification, an error to what is not a message or not a method, and keeps the id of what it answers', async () => {
+    const { call, asked } = consoleAnswering();
+    const quiet = await Promise.all([{ jsonrpc: '2.0', method: 'notifications/initialized' }, { jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: 1, reason: 'x' } }].map((notification) => answerTo(notification, call, server, METHODS)));
+    expect(quiet).toEqual([null, null]);
+    expect(asked).toEqual([]);
+    const unknown = (await answerTo({ jsonrpc: '2.0', id: 'a', method: 'resources/subscribe' }, call, server, METHODS)) as { error: { code: number; message: string } };
+    expect(unknown).toMatchObject({ jsonrpc: '2.0', id: 'a', error: { code: -32601, message: 'there is no method "resources/subscribe"' } });
+    const notObject = (await answerTo('initialize', call, server, METHODS)) as { error: { code: number; message: string } };
+    expect(notObject).toEqual({ jsonrpc: '2.0', id: null, error: { code: -32600, message: 'a message is an object' } });
+    const wrongVersion = (await answerTo({ jsonrpc: '1.0', id: 7, method: 'ping' }, call, server, METHODS)) as { id: unknown; error: { code: number } };
+    expect(wrongVersion).toMatchObject({ id: 7, error: { code: -32600, message: '"jsonrpc" is "2.0"' } });
+    expect(readMessage({ jsonrpc: '2.0', id: { an: 'object' }, method: 'ping' }).wrong).toBe('"id" is text, a number or null');
+    // A null id is a request with no id to answer to, as the protocol has it; it is answered with null.
+    expect(readMessage({ jsonrpc: '2.0', id: null, method: 'ping' }).request).toEqual({ jsonrpc: '2.0', id: null, method: 'ping' });
+    expect(parseError('Unexpected token')).toEqual({ jsonrpc: '2.0', id: null, error: { code: -32700, message: 'the body is not JSON: Unexpected token' } });
+  });
+
+  it('answers an array of messages in order, each by its id, and with nothing where nothing in it asks', async () => {
+    const { call } = consoleAnswering();
+    const answers = await answerAll([{ jsonrpc: '2.0', id: 1, method: 'ping' }, { jsonrpc: '2.0', method: 'notifications/initialized' }, { jsonrpc: '2.0', id: 2, method: 'no/such' }, 'nothing'], call, server, METHODS);
+    expect(answers!.map(id)).toEqual([1, 2, null]);
+    expect(answers!.map((answer) => ('error' in answer ? answer.error.code : 'result' in answer ? 'ok' : '?'))).toEqual(['ok', -32601, -32600]);
+    expect(await answerAll([{ jsonrpc: '2.0', method: 'notifications/initialized' }], call, server, METHODS)).toBeNull();
+    expect(await answerAll([], call, server, METHODS)).toMatchObject([{ error: { code: -32600 } }]);
+    expect((await answerAll({ jsonrpc: '2.0', id: 9, method: 'ping' }, call, server, METHODS))!.map(id)).toEqual([9]);
+  });
+});
+
+describe('the link as an HTTP endpoint', () => {
+  const profiles: string[] = [];
+  const profile = (): string => {
+    const dir = mkdtempSync(path.join(tmpdir(), 'cockpit-link-'));
+    profiles.push(dir);
+    return dir;
+  };
+  const links: Awaited<ReturnType<typeof startAgentLink>>[] = [];
+  const start = async (userData: string, port?: number, answers: Record<string, AgentAnswer> = {}, waitMs = 0, capture?: Capture) => {
+    const { call } = consoleAnswering(answers);
+    const link = await startAgentLink({ userData, call, port, server, portWaitMs: waitMs, capture });
+    links.push(link);
+    return link;
+  };
+  const post = (url: string, body: string, headers: Record<string, string> = {}) =>
+    fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body });
+
+  it('keeps its token from one start to the next, where only its user may read it, and writes what a client needs', async () => {
+    const userData = profile();
+    const first = await start(userData, 0);
+    const kept = readFileSync(tokenFile(userData), 'utf8').trim();
+    expect(kept).toBe(first.token);
+    expect(statSync(tokenFile(userData)).mode & 0o077).toBe(0);
+    expect(statSync(agentFile(userData)).mode & 0o077).toBe(0);
+    expect(JSON.parse(readFileSync(agentFile(userData), 'utf8'))).toEqual({ url: first.url, token: first.token, mcp: first.mcp });
+    expect(first.mcp).toMatchObject({ type: 'http', url: `${first.url}/mcp`, headers: { Authorization: `Bearer ${first.token}` } });
+    first.close();
+    // Another run: the same token, so a client's configuration stays true; the address too where the port was said.
+    const again = await start(userData, first.port);
+    expect(again.token).toBe(first.token);
+    expect(again.url).toBe(first.url);
+    again.close();
+    expect(agentFile(userData).startsWith(userData)).toBe(true);
+    // Written afresh at every start, and taken away at every close: what is left behind opens nothing while nothing listens.
+    expect(() => statSync(agentFile(userData))).toThrow();
+    expect(readFileSync(tokenFile(userData), 'utf8').trim()).toBe(kept);
+  });
+
+  it('stands on the port it is given, and on any free one where that is taken for good', async () => {
+    const taken = await start(profile(), 0);
+    const other = await start(profile(), taken.port);
+    expect(taken.port).not.toBe(DEFAULT_PORT);
+    expect(other.port).not.toBe(taken.port);
+    expect(other.port).toBeGreaterThan(0);
+    expect(DEFAULT_PORT).toBe(47632);
+  });
+
+  it('waits for its port where it is taken as it starts, and takes it when it is let go', async () => {
+    // Catches a console started the moment the last one closed standing on another port, and so out of reach of a client's configuration.
+    const held = createServer();
+    await new Promise<void>((resolve) => held.listen(0, '127.0.0.1', resolve));
+    const address = held.address();
+    if (address === null || typeof address === 'string') {
+      throw new Error('no port');
+    }
+    // Let go of it a moment into the wait.
+    setTimeout(() => held.close(), 400).unref();
+    const link = await start(profile(), address.port, {}, 3_000);
+    expect(link.port).toBe(address.port);
+  });
+
+  it('speaks MCP to whoever holds the token, and nothing to anyone else', async () => {
+    const link = await start(profile(), 0, { 'layout.get': { ok: true, result: { sketch: ['bench'], canUndo: false } }, 'layout.apply': { ok: false, error: { message: 'nothing in the tree was changed', problems: ['nothing on the screen is camera camera:9'] } } });
+    const { url, token } = link;
+    const auth = { authorization: `Bearer ${token}` };
+    const rpc = async (body: string, headers: Record<string, string> = {}) => {
+      const response = await post(`${url}/mcp`, body, { ...auth, ...headers });
+      const text = await response.text();
+      return { status: response.status, type: response.headers.get('content-type'), body: text === '' ? null : JSON.parse(text) };
+    };
+
+    // Without the token there is nothing here at all; a page in a browser is refused, and the body it could post unnoticed.
+    expect((await fetch(`${url}/mcp`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{}' })).status).toBe(404);
+    expect((await rpc('{}', { authorization: 'Bearer ' + '0'.repeat(48) })).status).toBe(404);
+    expect((await rpc('{}', { origin: 'https://evil.example' })).status).toBe(403);
+    expect((await rpc('{}', { 'content-type': 'text/plain' })).status).toBe(400);
+    expect((await fetch(`${url}/mcp`, { headers: auth })).status).toBe(405);
+    expect((await fetch(`${url}/mcp`, { method: 'DELETE', headers: auth })).status).toBe(405);
+
+    // The handshake: initialize answered with JSON, the notification with nothing to write back.
+    const hello = await rpc(JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'test', version: '0' } } }), { 'mcp-protocol-version': '2025-06-18' });
+    expect(hello).toMatchObject({ status: 200, type: 'application/json; charset=utf-8', body: { jsonrpc: '2.0', id: 0, result: { protocolVersion: '2025-06-18', serverInfo: server } } });
+    expect(await rpc(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }))).toMatchObject({ status: 202, body: null });
+    // A version this server does not speak is not answered, as the transport says.
+    expect((await rpc(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }), { 'mcp-protocol-version': '1999-01-01' })).status).toBe(400);
+    const tools = await rpc(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }));
+    expect(tools.body.result.tools.map((tool: { name: string }) => tool.name)).toContain('layout_apply');
+    const refused = await rpc(JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'layout_apply', arguments: { op: 'resize', kind: 'camera', key: 'camera:9' } } }));
+    expect(refused.body).toMatchObject({ id: 3, result: { isError: true, content: [{ type: 'text', text: 'nothing in the tree was changed\n- nothing on the screen is camera camera:9' }] } });
+    // What is not JSON, and an array of messages, answered as one.
+    expect((await rpc('{')).body).toMatchObject({ error: { code: -32700 } });
+    const batch = await rpc(JSON.stringify([{ jsonrpc: '2.0', id: 4, method: 'ping' }, { jsonrpc: '2.0', method: 'notifications/initialized' }]));
+    expect(batch.body).toEqual([{ jsonrpc: '2.0', id: 4, result: {} }]);
+    // A client may send its messages as events.
+    const events = await fetch(`${url}/mcp`, { method: 'POST', headers: { ...auth, 'content-type': 'text/event-stream' }, body: 'event: message\ndata: {"jsonrpc":"2.0","id":5,"method":"ping"}\n\n' });
+    expect(await events.json()).toEqual({ jsonrpc: '2.0', id: 5, result: {} });
+
+    // The other two ways in are as they were.
+    const answer = await post(`${url}/rpc`, JSON.stringify({ method: 'layout.get', params: null }), auth);
+    expect(await answer.json()).toMatchObject({ ok: true, result: { canUndo: false } });
+    const stream = await fetch(`${url}/events`, { headers: auth });
+    expect(stream.headers.get('content-type')).toContain('text/event-stream');
+    await stream.body!.cancel();
+  });
+
+  it('carries a picture of the screen to whoever holds the token, and says where there is none to carry', async () => {
+    const link = await start(profile(), 0, {}, 0, async (asked) => ({ data: Buffer.from('a picture').toString('base64'), mimeType: asked.format === 'jpeg' ? 'image/jpeg' : 'image/png', width: 808, height: 508 }));
+    const call = (arguments_: unknown) => post(`${link.url}/mcp`, JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'screenshot', arguments: arguments_ } }), { authorization: `Bearer ${link.token}` });
+    expect(await (await call({ scale: 0.5, format: 'jpeg' })).json()).toEqual({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: "The console's window as it is now, 808 × 508 pixels: smaller than its own size." }, { type: 'image', data: Buffer.from('a picture').toString('base64'), mimeType: 'image/jpeg' }] } });
+    const screen = await post(`${link.url}/mcp`, JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'resources/read', params: { uri: 'cockpit://screen' } }), { authorization: `Bearer ${link.token}` });
+    expect(await screen.json()).toEqual({ jsonrpc: '2.0', id: 2, result: { contents: [{ uri: 'cockpit://screen', mimeType: 'image/png', blob: Buffer.from('a picture').toString('base64') }] } });
+    // A console that cannot take a picture is not a different server: it says so, the one time it is asked.
+    const bare = await start(profile(), 0);
+    expect(await (await post(`${bare.url}/mcp`, JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'screenshot' } }), { authorization: `Bearer ${bare.token}` })).json()).toMatchObject({ result: { isError: true, content: [{ type: 'text', text: 'the console cannot take a picture: it has no window' }] } });
+    expect((await (await post(`${bare.url}/mcp`, JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'tools/list' }), { authorization: `Bearer ${bare.token}` })).json()).result.tools).toContainEqual(expect.objectContaining({ name: 'screenshot' }));
+  });
+
+  it('gives back a token that was kept for it, and makes one where none was', async () => {
+    const userData = profile();
+    writeFileSync(tokenFile(userData), `${'a'.repeat(48)}\n`, { mode: 0o600 });
+    expect((await start(userData, 0)).token).toBe('a'.repeat(48));
+    const fresh = profile();
+    writeFileSync(path.join(fresh, 'agent.token'), 'not a token');
+    expect((await start(fresh, 0)).token).toMatch(/^[0-9a-f]{48}$/);
+  });
+
+  // After each test the servers are closed and the profiles taken away: a link left open keeps the process up.
+  afterEach(() => {
+    for (const link of links.splice(0)) {
+      link.close();
+    }
+    for (const dir of profiles.splice(0)) {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

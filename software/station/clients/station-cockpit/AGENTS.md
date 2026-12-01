@@ -1,0 +1,1024 @@
+# NormaCore Cockpit
+
+Guidelines for AI coding agents working in `station-cockpit`.
+
+## Commands
+
+```bash
+npm ci
+npm run install:electron    # once: the repository's .npmrc does not run install scripts
+npm run dev                 # renderer with hot reload, opened in Electron
+npm run type-check          # svelte-check (renderer) and tsc (Electron, tooling)
+npm run lint
+npm test                    # logic that runs without a window, in src/ and e2e/
+npm run test:e2e            # builds, builds the mock station, drives the app in Electron
+npm run make:ghosts         # after a robot's meshes change: the low-poly ghosts, into src/robot/ghosts/
+npm run package:dir         # unsigned app bundle under release/, for a size check
+npm run board               # design boards, live: the sample station and the renderer; prints addresses
+npm run board -- --open     # the same, with the live board opened in Electron
+npm run board:capture       # the direction board, captured to design/out/directions;
+                            # and the robots board, every robot in one pose, to design/out/robots
+BOARD_ARM=elrobot npm run board   # the sample station reports the ElRobot instead of the SO-101
+MOCK_ARM_SOURCE=bus MOCK_PROFILE=rich node test-support/mock-server.mjs   # after build:e2e: the sample station reports its arm
+                                                                 # through its servo bus, every motor with its registers, as a real
+                                                                 # station does (give it MOCK_DEVICES_DIR to serve the robot's files)
+npm run profile              # ten seconds of live following, sampled on the main thread; what comes out on top
+npm run profile -- 20        # twenty seconds
+npm run profile -- 10 main   # with the HUD on the main thread, where the profiler can see the drawing too
+node scripts/look-station.mjs http://station:8889/ /tmp/look carbon cockpit
+                      # opens the built app against a real station, read-only, and saves a picture and
+                      # a report per direction; --at 13,20,25 takes one at each of those seconds instead,
+                      # --layout '<tree as JSON>' opens with that tree of station (an orbit to try, say),
+                      # --burst 25 takes the whole window as often as it can from the first moment, for
+                      # how robots arrive and whether the camera moves smoothly (see "A picture of a live window")
+npm start                 # opened on its form; `npm start -- --station host:8889` (or COCKPIT_STATION) opens on a station
+                          # (`electron/main.ts` passes it to the page as `?station=`, as the dev URL does; what is not
+                          # an address is left to the form to say)
+                          # the agent link and the MCP server are on; COCKPIT_AGENT=0 starts without them,
+                          # COCKPIT_AGENT_PORT=<n> stands the link on another port than 47632
+node scripts/agent.mjs agent.describe                    # every method, with what it takes
+node scripts/agent.mjs console.describe | layout.get | layout.apply '<edit as JSON>' | bench.orbit '<orbit as JSON>' | layout.undo
+node scripts/agent.mjs --site <id> bench.describe          # a call about one site's bench names its site; left out, the first site's
+node scripts/agent.mjs sites.seek '{"atMs":1760000000000}'  # every site at one moment on the console's clock, by its own station's; "sites": [id, …]
+node scripts/agent.mjs sites.live                           # every site following its station again
+node scripts/agent.mjs bench.describe | bench.apply '{"op":"set","key":"bus:…","change":{…}}' | bench.undo
+node scripts/agent.mjs bench.apply '{"op":"setCamera","key":"camera:…","change":{"mountedOn":"bus:…","mount":{"link":"gripperframe"}}}'
+node scripts/agent.mjs component.define '{"name":"servo-panel","what":"One arm\'s servos","of":"robot","parts":{"bars":{"bus":"$key","field":"temperature"}}}'
+                                                                 # then layout.apply '{"op":"place","component":{"kind":"servo-panel","key":"bus:…"},"side":"right"}'
+node scripts/agent.mjs --userData <dir>   # where the console keeps another profile (the tests do)
+node scripts/agent.mjs mcp-config          # the console as an MCP server, as a client's configuration has it
+node scripts/agent.mjs screenshot out.png   # a picture of the console's window, through the MCP server's screenshot tool
+                                          # (it carries the token: printed for whoever runs this to paste, by nothing else)
+```
+
+Two local-storage settings in the renderer force a fallback, to see it:
+`normacore-cockpit.hud = main` draws on the main thread instead of in the
+worker; `normacore-cockpit.backend = webgl` draws with WebGL instead of WebGPU,
+which is what a machine without WebGPU gets.
+
+## What this is
+
+A desktop console for remote stations. It is a client and nothing more: it
+observes, it does not command. It is built from parts that must stay apart.
+
+- **`station-client`** owns the protocol. This package imports it from source
+  as `@normacore/station-client`, and its test doubles as
+  `@normacore/station-client/testing`. Nothing in `src/` encodes or decodes a
+  protocol message by hand.
+- **The HUD** (`src/hud`) is described as plain data by `scene.ts` and drawn
+  by PixiJS somewhere else: normally in a Web Worker, on the main thread if
+  the worker cannot start. `scene.ts` must stay free of PixiJS so the layout
+  can be tested in Node and posted to a worker.
+- **Robots** (`src/robot`, `src/hud/robot.ts`) are drawn in 3D from their own
+  description: the URDF and meshes the station serves with its web interface,
+  posed by the servos the station reports. The joint maths is `robot/pose.ts`,
+  apart from the renderer so it can be tested; a test poses every robot. Until
+  the meshes arrive a robot stands in as a low-poly ghost, made from this
+  repository's meshes and never a description of the robot.
+- **The bench** (`src/bench`) is what a station has on it and what each
+  thing is taken to be. A station's servos come on buses; the bench reads
+  each bus mechanically (the robot by how many servos it has shown, the role
+  by their voltage), keeps room for what a person or an agent says instead,
+  and remembers where every fact came from. It is plain data and pure
+  functions: no Svelte, no window, no PixiJS.
+- **The DOM** (`src/components`) carries text, controls and the signal list.
+  It is the only part Svelte renders.
+- **The console's rules** (`src/console/model.svelte.ts`) turn its sites —
+  each a `StationSession` with a `Timeline` of its own (`src/console/
+  site.svelte.ts`) — into the input of one scene, one tree over all of them.
+  They are apart from the component that draws them, so several consoles can
+  share one, as the design board does.
+- **A site is a station with a bench and a recording.** The console assumes
+  nothing about how two sites stand to each other. The one cross-site thing
+  is the `recordings` band, which is pure maths over the sites' timelines and
+  their stations' clock offsets (`src/timeline/merge.ts`).
+- **The screen is a tree** (`src/layout`): rows and columns of components, as
+  plain data, that a person or an agent writes to arrange what is shown. The
+  library of kinds says what each component shows and needs; the default tree
+  is made from what is connected; the bench camera's orbit is data of the same
+  kind. No Svelte, no window, no PixiJS.
+
+## Layout
+
+```
+electron/            main process; sandboxed window; no station is started here; the agent link (agent.ts), on unless COCKPIT_AGENT=0;
+                    mcp.ts is the MCP server the link carries: JSON-RPC, the methods as tools, the screen, the layout, the bench of each site and the console as resources
+  stations.ts       the stations asked for on the command line and in COCKPIT_STATION: several --station, or a comma-separated list
+shared/bridge.ts     what the preload exposes: platform and engine versions; the agent link's half where it is on
+shared/agent-methods.ts the methods an agent may call and what each takes, said once for the renderer (agent.describe) and the MCP server
+                    (console.describe, and sites.seek / sites.live over several sites at once)
+scripts/agent.mjs    calls the agent link from a terminal
+src/console/         ConsoleModel: its sites and the one tree; each site's status, lanes, robots, history reads and the frames
+                    its thermal pictures are held at while paused (site.svelte.ts); the ids sites are known by (sites.ts)
+src/console/model.test.ts  the hold: which moment is read, one read at a time, and where a read on its way lands; a console of several sites
+src/console/trace.ts resamples a lane's history and live samples into the fixed grid the GPU draws
+src/layout/tree.ts   the tree of station: rows and columns by weight, components as leaves; read, resolved, written
+src/layout/kinds.ts  the library of kinds: what each shows, the queues it needs, the least room it takes, the options it takes
+src/layout/default.ts the tree a station gets before anyone says otherwise, made from its cameras and robots
+src/layout/orbit.ts  the bench camera's orbit: viewpoints, dwell and travel; where the camera is at any moment
+src/layout/motion.ts the screen going from one arrangement of the tree to another: every component between where it was and where it goes
+src/layout/edits.ts  the edits an agent makes to the tree, read from JSON: resize, options, replace, remove, place, move, swap
+src/layout/history.ts what the tree was, so that a change can be taken back and put again
+src/layout/parts.ts  the parts a kind made on the way is made of: read as a tree whose leaves are parts; what each shows, found
+src/layout/custom.ts a kind made on the way, read from JSON and put in the library; what it is titled
+src/agent/           the agent link's half in the renderer: methods.ts answers calls from a World; link.ts binds it to the console;
+                    bench.ts says the bench as an agent is told of it, every fact with its origin
+src/session/         StationSession: connection, catalogue of signals, live buffers, robots seen, the bench
+src/session/readings.ts  how a queue's payload is read as signals: a servo bus by its motors and their registers, any other leaf by leaf
+src/bench/servo.ts       one servo's register table as the station reports it: position, speed, current, voltage, temperature
+src/bench/facts.ts       what one frame says about a station: its buses and motors, mirroring, cameras, what became of each queue
+src/bench/models.ts      the robots the console knows and what tells one bus from another; the lamp's description
+src/bench/defaults.ts    what a bus is taken to be, and where things stand, before anyone says otherwise
+src/bench/document.ts    the configuration, the operations that change it, and the bench resolved with every fact's origin;
+                        where a camera is: fixed to a link of a robot (its mount), or standing on the bench (its place)
+src/bench/bench.ts       the bench of one station as its frames come in; keeps what was said about a bench with that bench
+src/bench/fixtures/      a frame recorded from a real station, masked, for the tests
+src/timeline/        TimeAxis, windows, reads from recorded history, the Timeline store; several sites' recordings on the
+                    console's clock (merge.ts)
+src/robot/           URDF, STL and rotation readers; which robot a frame is from; posing; loading from a station
+src/robot/pose.ts    how a servo's place becomes a joint's place: the maths the view uses
+src/robot/ghosts.ts  the low-poly shape a robot stands in as before its meshes, by model and mesh file
+src/robot/ghosts/    the shapes themselves: generated by scripts/make-ghosts.mjs, base64 positions and indices
+src/robot/ghost-simplify.ts  the simplifier the script uses: vertices snapped to a 12 mm grid, degenerate triangles dropped
+                    identify.ts also lists each robot's links, where a camera may be fixed to it
+src/hud/scene.ts     layout and scene: pure, structured-cloneable, no imports of PixiJS
+src/hud/components.ts a kind made on the way, drawn: its parts as rects and texts in the rectangle its tree of parts gives them
+src/hud/theme.ts     HudTheme: everything that decides how the interface looks
+src/hud/themes.ts    the visual directions: carbon (the default), daylight, cockpit
+src/hud/fonts.ts     the bundled fonts, one list for the canvas and the DOM
+src/hud/ubo.ts       completes PixiJS's stand-ins for eval for the 3D package
+src/hud/grid.ts      where the background grid is drawn: the field, and never under a panel
+src/hud/traces.ts    every signal trace, drawn by one shader from a texture of samples
+src/hud/half.ts      the grid as 16-bit floats, the form the trace texture takes
+src/hud/robot.ts     a robot in 3D: its joints, its meshes, the measure of its reach; one on a tile on a View3D
+src/hud/bench.ts     the bench: every robot in one 3D view, on a lit floor, the camera walking its orbit;
+                    each camera drawn where it was said to be, on a robot's link or on a stand
+src/hud/fit.ts       how far back a camera stands for a box to fill the view: pure maths, for tiles and the orbit
+src/hud/camera.ts    a camera's live picture: the stream's newest frame becomes its texture
+src/hud/thermal.ts   a thermal camera's picture: its newest frame, or a frame as it was recorded while the timeline is paused, drawn in false colour by station-client, becomes its texture
+src/hud/atlas.ts     lets go of what the 3D library's geometry stores replaced as they grew
+src/hud/renderer.ts  PixiJS: one object per scene key
+src/hud/worker.ts    the worker entry, and what PixiJS may ask of the worker
+src/hud/client.ts    main-thread half: owns the canvas, falls back to inline drawing
+src/boards/          design boards (directions, robots), served by boards.html and never built into the app
+e2e/                 Electron specs (electron.spec.ts); the sample station, its arms, and their own tests
+scripts/             development loop, design boards and their capture
+design/out/          captured boards; generated and not kept
+```
+
+## Rules that are easy to get wrong
+
+- **The preload cannot import anything at run time.** A sandboxed preload can
+  only require Electron's own modules. It imports the bridge type with
+  `import type` and repeats the version literal; keep it in step with
+  `shared/bridge.ts`.
+- **The content security policy has no `unsafe-eval`.** `renderer.ts` imports
+  `pixi.js/unsafe-eval` for that reason. Do not loosen the policy instead.
+  - PixiJS's stand-in copies each uniform by a table of the types PixiJS's
+    own shaders use. The 3D package needs more, so `ubo.ts` completes it
+    through the same override the stand-in itself uses. `ubo.ts` has to be
+    evaluated before anything adds uniform parsers, which is why
+    `renderer.ts` imports it ahead of `robot.ts`; it checks that it was.
+  - There are two such stand-ins: one for uniform buffers, which is what
+    WebGPU draws through, and one for WebGL's plain uniforms, which is what
+    every shader there goes through when it has no uniform block. `ubo.ts`
+    completes both. The WebGL one threw `functionMap[i] is not a function`
+    while WebGPU drew perfectly: the fallback has to be looked at on its own.
+  - The particle systems of `@pixi/3d` generate code with `new Function`.
+    Do not use them.
+- **The look is one object.** A `HudTheme` holds colours, fonts, shape and
+  the robot's style. The scene carries colours and font stacks in every item,
+  so the renderer decides nothing about appearance; the DOM gets the same
+  values as CSS variables through `themeCss`, set on the console's root.
+  `app.css` holds only the defaults for the connect screen, which are the
+  `carbon` direction's.
+- **Fonts come from one list**, `src/hud/fonts.ts`: it registers them for the
+  canvas, and `main.ts` injects the same faces for the DOM. Add a face there
+  and nowhere else. They are latin subsets under the SIL Open Font License,
+  with their licences in `src/assets/fonts/OFL`.
+- **A `$derived` that is gated by a plain variable never re-evaluates when
+  the variable flips**, because it read nothing reactive before stopping. Any
+  value a derived depends on must be `$state` (it has cost two boards their
+  readiness). The other way round, an `$effect` that reads reactive state
+  which it then changes runs again for every change: wrap what it starts in
+  `untrack`.
+- **PixiJS arcs join the path's current point**, which on a fresh path is the
+  local origin. `drawRing` starts with a `moveTo` onto the ring; an arc added
+  elsewhere needs the same.
+- **Scene keys are identities.** The renderer keeps one object per key and
+  destroys objects whose key disappeared. Keys must be stable across frames
+  where the object should persist and unique across all the lists.
+- **Coordinates are CSS pixels.** The renderer applies the device pixel ratio.
+- **The time axis is piecewise linear** between index samples, and the
+  overview is read again a minute after each read, never two at once.
+  `Timeline.extent` stretches it to the newest frame; use `extent`, not
+  `overview.axis`, wherever "now" must be inside the axis.
+- **A long recording is sampled a point at a time, and the overview is read
+  one at a time.** A station's ranged read costs it in proportion to the span
+  it walks, and it keeps walking after a client has stopped waiting: the
+  console once asked for the overview of a 49-million-frame recording every
+  ten seconds, each read timing out at thirty, the timeline staying blank and
+  the station left walking. Now `History.sampleIndex` (in `station-client`)
+  reads a wide range as points, 32 at a time, so the whole recording's
+  overview is about three seconds on that station; `Timeline` (`src/timeline/
+  store.svelte.ts`) reads one overview at a time, the next a minute after the
+  last, and after one that failed waits twice as long each time up to ten
+  minutes. A station that has recorded nothing is not a failure
+  (`entry-not-found`), nor one the client is between connections with.
+  `src/timeline/live.test.ts`, run with `COCKPIT_LIVE_STATION`, reads the
+  overview against a real station a read at a time and names the one that
+  fails.
+- **The timeline is drawn from the first frame.** Until the overview arrives
+  `timelineInput` (`src/console/model.svelte.ts`) gives the panel with an
+  empty strip, the window in it and `SAMPLING HISTORY…`, rather than nothing:
+  the bottom of the screen was blank for a minute on a station slow to answer.
+- **Lanes take columns where the panel is wide.** `laneColumnsIn`
+  (`src/hud/scene.ts`) keeps them in one column while they all keep a readable
+  height, and gives them as many columns as it takes for them all to go in
+  and the width allows (a lane is at least 200 wide, 64 high): a panel 438 by
+  172 shows four in two columns where one column showed two and dropped the
+  rest. They read down a column before the next; while the panel travels,
+  every lane is kept, in the columns it will have at rest. A lane's name is
+  shortened to its width (`charactersIn` in `src/lib/format.ts`), and set
+  smaller under 280 wide; its trace starts clear of its value.
+- **A tick is left out where it would fall on a row's name.** The timeline's
+  tick labels are centred on their ticks across the band, and the rows' names
+  sit at its left edge over the tracks; a tick near the edge wrote its time
+  over `MOTION`. A tick whose label or line would reach the names is not
+  drawn.
+- **While following, the window moves with every frame.** Anything keyed on
+  the window must quantise it, or it is postponed forever. The console reads
+  the window's history again every five seconds; every scene, each lane is
+  resampled from that read and the live buffers into the grid the GPU draws
+  (`sampleTrace` in `console/trace.ts`).
+- **A lane is scaled to what it shows**, the live range and the history in
+  the window together (the range `sampleTrace` returns), and its trace is
+  clipped to the lane in the shader. A lane scaled to the live range alone
+  drew scrubbed history across the lanes above it.
+- **Lanes that read the same queue share their reads.** `loadWindow` samples
+  the index once and reads each queue once.
+- **Signals are discovered, not declared.** `extractSignals` lists numeric
+  leaves of any payload. Fields ending in `StampNs` or `AppStartId` (either
+  case) are time, not signals.
+  - **A servo's reading is a signal, named by what it is.** A station lists
+    its buses in a changing order and a bus's motors in no order, so a leaf's
+    path (`buses[0].motors[3].state`) is no name. `session/readings.ts` reads
+    the servo queue by what it holds: `buses[<adapter>|<port>].motors[<id>].<field>`,
+    seven fields a motor (`SERVO_FIELDS`, each in the unit an operator reads
+    it in). Every place a signal is read goes through it: the catalogue
+    (`readingsOf`), live samples and history (`pickReading`; `loadWindow` takes
+    the reader as a parameter). Such a signal carries its `servo` origin, a
+    `label` (`ttyACM0 · 4 · temperature`) and a `unit`, and is not picked for
+    a lane by itself (`lanesByThemselves`): it is one device's detail. An
+    agent is told of the buses a bus at a time (`station.describe`'s
+    `servos`), or the station's own signals would have no room.
+  - **A kind made on the way is data, and its parts are a tree.**
+    `component.define` reads a definition (`layout/custom.ts`): a name, a
+    sentence, `"of": "robot"` to place it once for each robot by its key,
+    a title (`$label`), a least size, and `parts`: rows and columns as the
+    tree of station is written, whose leaves are parts (`readout`, `bars`,
+    `table`) with what each shows in their options (`layout/parts.ts`; a
+    signal by id, or a bus's readings with `$key` for the placed component's
+    own bus). The tree's reader takes its leaves from whoever reads them
+    (`parseWith`); a reader answers `false` for a leaf it has said is wrong,
+    so that the split is not looked for as well. A kind so made joins the
+    library (`addKind`) and is placed, edited and refused like any other;
+    `kind.keyed` says what its key names. It is drawn by `hud/components.ts`
+    as rects and texts with keys of their own, so the renderer has nothing of
+    its own to draw it; rows that would be too thin to read are left out, as
+    a lane's are, and a part with nothing to show says so. A reading of the
+    component's own bus is named by its motor alone. Nothing in a definition
+    is code, and a kind is not kept from one run to the next.
+- **The signal list is a table with fixed columns** (`grid-template-columns` in
+  `SignalPanel.svelte`, sized in `ch` of the row's own mono font). A column
+  that sizes itself to its content moves from row to row with what it holds;
+  the end-to-end test checks that every numeric column has one pair of edges.
+- **Reactive state is for the DOM only.** The HUD loop reads the catalogue and
+  the live buffers directly, thirty times a second at most; only counters the
+  DOM shows go through `$state`. The time window is a plain field of the
+  timeline for the same reason, with a `clockTick` counter at ten a second for
+  the DOM.
+- **Robots come from the station's files, not from this package.** A station
+  serves the web viewer, and with it `devices/<robot>/<robot>.urdf` and the
+  meshes it refers to (the lamp's too, under `devices/lamp/`). It sends no CORS headers, because its own viewer never
+  needs them, so `electron/main.ts` lets responses under `/devices/` through
+  to the renderer and nothing else. In development the sample station serves
+  the viewer's `public/` the same way.
+- **Robots come from the station's buses.** A station groups its servos by
+  serial port (`st3215/inference`: `buses[]`, each with `motors[]`) and lists
+  a bus's motors in the order it found them, which is no order: a joint is
+  bound to a motor by id, never by its place in the list. A bus is known by
+  its adapter and its port, not by its place among the buses, which changes
+  from one frame to the next. A motor's `state` is the servo's register
+  table read from address 0 (`bench/servo.ts`), bytes the client leaves
+  alone, so the signal list never showed a servo's position. The mechanical
+  reading is the web viewer's: six servos is a SO-101, eight an ElRobot, five
+  the lamp; under 9 V a bus is a leader, over it a follower. It is a starting
+  point that says how sure it is, not an identification. A bus that answers
+  for fewer servos is read from the motors it has shown, and everything the
+  bench says can be corrected through `session.bench.apply`, one operation at
+  a time. `src/robot/identify.ts` keeps the arms' descriptions, taken from the
+  viewer's device configurations through `devices.mjs` (their types are
+  written by hand in `devices.d.mts`, because the configurations are typed
+  against the viewer's own modules: keep the two in step); the lamp's is in
+  `bench/models.ts`.
+- **A queue of joints (`inference/normvla`) is the sample station's shape.**
+  It still makes a robot, told by how many servos report in it. No real
+  station has shown one; the sample station does, and its robots must keep
+  working (`e2e/`, the design boards).
+- **The raw serial traffic is left unread** (`st3215/rx`, in the client's
+  `BULK_QUEUE_TYPES` with the video queues). It is bytes under an envelope
+  that no signal is read from. Read on every frame it cost bandwidth for
+  nothing; left without a decoder it was reported as a queue that could not
+  be read, on every frame of every station with a servo bus.
+- **Every rectangle comes from the tree.** `scene.layout()` resolves the tree
+  of station (`layout/tree.ts`) and nothing places a component anywhere else;
+  the DOM takes the same `regions` (`Console.svelte` keeps them in step with
+  the canvas by value). A component named twice gets the first of its
+  rectangles; a kind not in the library gets none. A kind's least room comes
+  from the library and beats a smaller `min` in the tree. A component carries
+  `options` for its kind alone to read: the bench reads `orbit`, and takes the
+  default orbit where there is none. `?layout=` in the address opens with a
+  tree (`App.svelte`, `parseTree`, `model.setLayout`); the rest of the app
+  reads `model.layout`, and makes the default tree where it is null.
+- **A site is a station with its own bench and its own timeline.** Its id is
+  made from its address's host (`siteIdOf` in `src/console/sites.ts`; the
+  second of two hosts alike becomes `-2`, then `-3`), and is what a person
+  and an agent name it by; its label is the host as the console shows it. A
+  key is unique within a site only — two stations may have the same robot
+  key and the same queue ids, and the sample stations do — so the page hands
+  the scene, the agent and the tree a key qualified as `site:key` and
+  unqualifies it where the station or the tree names it (`qualified`,
+  `unqualified`). A component says its site with `site`; left out, it is the
+  first site's. `bench`, `signals` and `timeline` are a site's own, one of
+  each and no key; `problemsPlacing` resolves a key in the component's own
+  site and refuses a site the console does not show in words. `defaultTree`
+  gives one site today's tree and several a column each. What is said about
+  a bench is kept by a hash of its adapters and cameras, so two identical
+  benches are told the same things: left as it is, and written here.
+- **The recordings band puts several recordings on one clock, and the clock
+  is measured, never assumed.** `mergeRecordings` (`src/timeline/merge.ts`)
+  is pure: each site's timeline input and its `clockOffsetMs` (its station's
+  wall clock minus the console's, from `TimeSync`) go in, and each row comes
+  out on the console's clock (`onConsoleClock`) with its stretch, window,
+  cursor and whether its clock was read. A row whose clock is not read yet
+  stands on its raw time and says so, and one whose overview has not been
+  read yet (`activity.length === 0`) shows nothing and says "sampling…";
+  the window's `loading` is no reason to hide a row, since its shape is
+  known. The axis runs from the earliest start to the latest end, or a
+  minute ending now where nothing has a shape, and is at least a second.
+  `ConsoleModel.seek` puts one moment of the console's clock on each site's
+  station clock (`onStationClock`), moving a window that does not hold it;
+  `followLive` returns them. The page's drag, wheel and Shift-drag
+  (`seek`, `zoomRecordings`, `panRecordings`) are the same calls, and
+  `sites.seek` / `sites.live` are the agent's; a cursor that could not reach
+  the moment is said in the answer. The band's ticks are `windowTicks`, a
+  timeline's own, so a moment reads the same there as on a site's band.
+  The axis is drawn over `recordingsTrack(rect)`, clear of the sites' names
+  at the left, and the page reads a pointer with `recordingsMoment` against
+  that same rectangle: read over the whole band, a drag landed 160 pixels
+  from the tick under the pointer. The band spans the union of the sites'
+  recordings, so where two recordings overlap only a little, a drag has room
+  to put them at one moment only inside that overlap.
+- **A station's clock may stand behind the console's, and a difference of
+  two stamps is signed.** In `station-client`'s `TimeSync`, stamps are read
+  signed (`toSigned()`) before one is taken from another: `Long` subtracts
+  unsigned values unsigned, and when the station's clock stood behind the
+  console's the offset came out as 2^64 nanoseconds less — 1.8e13 ms — and
+  the recordings band drew that site hundreds of thousands of years off the
+  band. The chosen offset is still the quickest ping's of the last sixteen,
+  and `adjustmentNs` is signed by the same rule.
+- **A scene is a copy.** Everything a scene carries reaches the renderer
+  through `postMessage`, so nothing in it is the same object twice. Anything
+  that skips work when "unchanged" must compare by what it says: the bench's
+  look and the robot styles do, through `sameRobotStyle` and `sameLook`.
+  Compared by identity they changed with every scene, and with every scene
+  the lights, the environment, the passes and the floor (a mesh and a
+  material) were built again, thirty times a second, for as long as the app
+  ran. That was the console's stutter, and no single frame was slow enough to
+  see it in a profiler: look for work that repeats, not only for frames that
+  run long.
+- **The layout follows the robots.** Robots arrive frames after the first
+  scene, once their descriptions are read, and where they stand on the bench
+  comes later still: `regions` is replaced whenever the tree's rectangles
+  change, and the bench's camera takes in a robot when it is shown.
+- **A robot is shown whole.** Its parts are held back as they arrive, and it
+  is shown once every mesh is in (`RobotModel.whole`) or once the main thread
+  says nothing more will arrive (`robot.settled`, which `loadRobot` sends
+  after every file still on its way has been said, whatever became of the
+  others). It then rises into its place (`hud/reveal.ts`: up through the
+  floor and growing, so nothing pops into view). Shown a part at a time, a
+  robot arrived as a gripper, then a base, then the rest.
+- **A robot stands in as a ghost until it can be shown whole.** The console
+  keeps a low-poly copy of the meshes of the models it knows — SO-101,
+  ElRobot and the lamp — made from `station-viewer/public/devices` and
+  `hardware/lamp/simulation` by `scripts/make-ghosts.mjs` into
+  `src/robot/ghosts/*.json` (base64 positions and indices; 169 kB binary for
+  the three). `RobotModel.buildGhosts` hangs each copy on the same link node
+  and at the same visual origin as the real part, so it is posed and placed
+  as the robot is; a link with no ghost of it is a bone from its parent
+  frame, and a model with none at all is all bones. The real parts are
+  created out of sight; `showParts` reveals them and `fadeGhosts` fades the
+  ghost over `REVEAL_MS`. A ghosted robot **cross-fades in place**: the rise
+  scales the container the ghost is in, so it would collapse the ghost at
+  the first frame. The ghost is never a description, a measurement or an
+  identity: the station's URDF and meshes decide all three, and a ghost is
+  put away when they are drawn.
+  - **Every description is read before any meshes.** `prefetchDescription`
+    is asked for each new robot first (`Console.svelte`), and each robot's
+    meshes start when its own description is in, not when the slowest is:
+    waiting for all of them kept every robot off the bench when one file was
+    slow. All the ghosts then appear together, from a few kilobytes a robot.
+  - **A ghost is not stood or framed again as its meshes arrive.**
+    `BenchView.settled` returns while a robot is ghosted and not whole: it
+    used to re-stand and re-frame on every mesh, and with the ghost's floor
+    in the measurement that moved the ghost up and down as parts arrived.
+  - **The camera takes in the ghosts.** `BenchView.standing` includes a
+    placed robot that is ghosted as well as one shown; framing only the
+    first robot shown cropped every other ghost.
+  - **A tile has no ghost.** `RobotView` shows only once the robot is whole;
+    the ghost is on a bench.
+- **Measuring a robot's reach must not move it.** `RobotModel.measure()` puts
+  the robot through the poses of `REACH` to find the box a camera keeps in
+  view, and puts it back where it was before returning. Left in the last of
+  them, every arriving part showed the robot snapped into a stretch for a
+  frame or two.
+- **The bench's camera never jumps.** When what it has to take in changes (a
+  robot shown, moved or gone, a new orbit) `BenchView.frame()` starts a
+  reframe: the camera goes from where it is to where the orbit has it, over
+  a time set by how far that is, begun again from the current place if
+  something changes under way. Only the view's own rectangle changing puts
+  it there at once (a window being dragged must not lag).
+- **The screen goes from one arrangement of the tree to another; it never
+  jumps.** `layout/motion.ts` (`Assembly`) keeps every component between the
+  rectangle it had and the one it is going to; one that was not there grows
+  into its place from its middle, one that is gone is left out at once and the
+  rest take up its room as they travel. `ConsoleModel.compose` turns the
+  assembly when the tree's settled rectangles change, jumps when the window's
+  size changes (a window being dragged must follow edge for edge), and builds
+  the scene from `assembly.at(now)` through `SceneInput.placement`. The scene
+  draws the rectangles it is shown and decides how much fits (how many traces)
+  from where the component is going, so nothing is dropped and taken back on
+  the way. While the assembly moves, the console builds a scene at the
+  display's rate instead of thirty times a second (`model.assembling`).
+- **A picture of a live window is never clipped, and never scaled to CSS
+  pixels.** Playwright's `clip` and `scale: 'css'` make the browser draw each
+  picture under a temporary device emulation, and that frame flashes on the
+  real window: the page shrunk into the top-left quarter, as many times a
+  second as pictures are taken. Nothing in the page sees it (no resize, the
+  scale factor constant), so it cost an evening of looking for a redraw bug in
+  the HUD that was never there. Take the whole window at the display's scale,
+  as `scripts/look-station.mjs` does, and crop and reduce afterwards.
+- **The agent link is HTTP on this machine, behind a token, and on unless the
+  app is started with `COCKPIT_AGENT=0`.** `electron/agent.ts` answers
+  `POST /rpc` with `{ method, params }`, streams events on `GET /events`, and
+  speaks MCP on `POST /mcp`; without the token it says there is nothing there
+  (404), and a request that names a page (`Origin`) is refused: the link is
+  for programs, and a page that reached it would be a rebinding attack. The
+  token is random, made once and kept in `agent.token` in the user data (mode
+  0600), never printed by the console (`scripts/agent.mjs mcp-config` writes
+  it into a client's entry, for whoever runs that to paste); the port is
+  47632 where it is free, any free one otherwise. Both stay the same from one
+  run to the next because a client's configuration quotes them and cannot
+  read a file. A port taken as the link starts is waited for (`PORT_WAIT_MS`,
+  five seconds) before any other is taken: most often the last console, or a
+  test's, is still closing, and a console that at once stood elsewhere was
+  out of reach of its clients for that whole run. `agent.json` (mode 0600) is written afresh at every start and
+  removed at close: the address, the token, and the MCP entry. The link
+  decides nothing: it carries a call to the renderer over two IPC channels
+  and the answer back. The preload exposes `cockpit.agent` only where the
+  main process put `--cockpit-agent` in the page's arguments, and keeps calls
+  that arrive before the console listens. Calls are answered by
+  `src/agent/methods.ts`, which is pure: it reads a station, a window and a
+  layout with its history through `World`, and every call is answered, also
+  when answering throws (`src/agent/link.ts`). `scripts/agent.mjs` calls it
+  from a terminal; `e2e/electron.spec.ts` drives a rearrangement through it
+  and samples the screen every frame to see it travel. A layout is not kept
+  from one run to the next yet.
+- **The MCP server is written by hand, and the main process has no
+  dependencies.** `electron/mcp.ts` is JSON-RPC 2.0 and the MCP methods
+  `initialize`, `ping`, `tools/list`, `tools/call`, `resources/list` and
+  `resources/read`, over the Streamable HTTP transport: the official SDK
+  would bring a dozen packages into the app. The methods are said once in
+  `shared/agent-methods.ts`, which both the renderer and the main process
+  read: the main process cannot import `src/`, whose modules import with
+  `.ts` extensions. A tool is a method with its dot as an underscore; its
+  arguments are the method's parameters, but for `layout_set`, which wraps
+  the tree (`{ "tree": … }`), as MCP arguments have to be an object. A tool
+  about one site's bench (`SITED`: `bench.*`) takes `site` beside its
+  parameters, and `callOf` lifts it out to travel beside the call; a tool
+  over several sites (`sites_seek`, `sites_live`) takes their ids in its
+  parameters, as a list. A method's refusal is the tool's error (`isError`),
+  in words. `cockpit://bench` tells every site's bench, one call each. The server is
+  stateless: it sets no session, answers a POST with `application/json` (a
+  batch with an array), answers 202 to what holds only notifications, and
+  405 to `GET` and `DELETE`, which the official client expects of a server
+  without streams. `MCP-Protocol-Version` is checked after `initialize`; an
+  unknown version gets 400. `@modelcontextprotocol/sdk` is a dev dependency
+  only: `e2e/electron.spec.ts` connects the official client to the built app
+  and works through it, which is the proof that the hand-written server is
+  spoken to as the protocol says; `e2e/mcp.test.ts` has the protocol and the
+  transport on their own.
+- **The MCP server shows the screen.** `screenshot` is the one tool that is
+  no method of the renderer's, and `cockpit://screen` the same picture as a
+  resource: an agent that arranges a screen has to see it. The picture is
+  taken by the main process (`captureScreen` in `electron/main.ts`), with
+  `webContents.capturePage()` and no rectangle: whole, at the screen's
+  density, by the compositor, whatever state the window is in (minimised,
+  the app hidden, wider than the display). Only the copy is resized, to the
+  window's own size times the `scale` asked for (0.25 to 2); `jpeg` is the
+  other format. Nothing about the window is changed for it, which is why
+  Playwright's clipping and CSS scaling are never used on the live window
+  (they flash): the e2e checks that no `resize` reaches the page and that
+  `innerWidth`, `innerHeight` and `devicePixelRatio` stand. `mcp.ts` knows
+  only a `Capture` function (the image as base64, its type, its size): the
+  link is given one in `AgentLinkOptions.capture`, and without it the tool
+  and the resource say there is no window, as a tool's error. `serverInfo`
+  is sent as `{ name, version }`, never with the function in it.
+- **A camera is drawn where it was said to be, and nowhere until then.**
+  Nothing on a station says where a camera is, so the console draws nothing
+  for one nobody has placed (the bench says so in a note, per camera).
+  `bench.apply setCamera` places one either way: `mountedOn` a robot, with a
+  `mount` in the frame of one of its links (`link` by name, `at` in metres
+  from the link's origin, `rpy` in radians; a camera looks along the +z of
+  its own frame, with +y up); or standing on the bench, with a `place` whose
+  `y` is its height above the floor and `pitch` how far it is tilted down.
+  The defaults are the console's and `origins` says so: the base link at its
+  origin turned as the link is; 0.3 m up and level. `RobotModel.mount` makes a
+  node under the link, so the camera goes wherever the arm takes it; a stand
+  is a child of the stage and rises from the floor as a robot does, and
+  counts towards what the bench's camera looks at. The named viewpoints stand
+  at 0.7 of the fit and crop the corners of the reach, and a stand at the
+  edge of the bench fell in a cropped corner: a stand is a thing on the bench,
+  not a reach, so where the view takes in the whole bench the camera is held
+  far enough back to keep it (`BenchView.held`, the box about the look-at
+  point that holds every stand: `holdingOf` in `hud/fit.ts`); a viewpoint on
+  one robot or on a place is a close look, and holds nothing. `BenchView.setCameras`
+  compares what was said by value (scenes come thirty times a second) and
+  builds nothing again for a camera said to be where it was. Each camera is
+  drawn in the colour that is its own (`HudTheme.cameraColors`, in the
+  station's order): the marker and its name on the bench, and the dot before
+  its name on its picture (`SceneBenchCamera.color`; the dot is a scene's
+  `dots` item). **Nothing is drawn between a picture and its camera.** A line
+  from the tile across the bench was tried first and read as a stray line: it
+  crossed the whole view at an angle and ended at the tile's corner, far from
+  the picture. A camera's name and the ring at its lens follow it every frame
+  (`HudRenderer.follow`), and are hidden while it is carried out of the
+  bench's panel.
+- **A mount's link is checked against the robot's description.** Each
+  `RobotDevice` lists its links by hand, from its URDF, the root first
+  (`links` in `robot/identify.ts` and the lamp's in `bench/models.ts`);
+  `identify.test.ts` keeps them in step with the descriptions. A mount naming
+  another is refused in words with the links the robot has; where the console
+  has no description of the robot (its model or role not known), nothing can
+  say, and it is taken.
+- **The bench is resolved when what the bench is changes, and refreshed for
+  every reading.** `Bench.noteFrame` resolves on a change of structure only;
+  `Bench.refresh` then swaps each robot's bus and each camera for the latest
+  frame's. Left as it was, `resolved` held the first frame's registers, and
+  a robot posed from its bus (`poseOf`) stood in that pose for as long as the
+  station ran: every arm of a real station was still in the view. The sample
+  station reports its arm through its bus with `MOCK_ARM_SOURCE=bus`, so this
+  path is seen end to end.
+- **The HUD's canvas is kept to the window's size, at the window's scale.**
+  `Console.svelte` measures the console through a `ResizeObserver` and tells
+  the HUD; while the HUD is starting there is nothing to tell, and a window
+  resized in that moment (a window manager restoring its size, a capture tool
+  sizing it) left the HUD at the size it had had for good: the scene was laid
+  out for the window and drawn into a smaller canvas, stretched to fit (seen
+  as every panel gone but the bench, and that blown up). It is measured again
+  once the HUD exists, and with every scene the canvas's buffer is compared
+  with the window's size at its scale (`fit`).
+- **The assembly keeps copies of the components; it must be told when one
+  says something else.** `ConsoleModel.compose` turns the assembly when the
+  rectangles change and `restate`s it when they do not: the scene is built
+  from `assembly.at(now)`, so with the arrangement the same and only
+  `options` changed (an orbit given through `bench.orbit`) the scene read the
+  old copy and the camera never got the orbit. For the same reason
+  `Console.svelte` replaces its `regions` when a component in them says
+  something else, not only when a rectangle moves.
+- **The console assumes nothing about a bench beyond the mechanical reading of
+  its buses.** Which arms a station has and how many, whether there is a
+  lamp, where each thing stands, what it is called, which camera sits on
+  which arm: those are an agent's to say, through `bench.apply`, and the
+  defaults exist to be corrected and say so (`origins` on every fact). Do not
+  build a "typical setup" into the console, and do not take any one real
+  bench (a photograph, the mix of arms on the station in the next room) as
+  its model. The bench's own history (`Bench.undo`, `Bench.redo`) is what
+  makes a dialogue safe: a wrong placement is one call away from undone.
+  `src/agent/bench.ts` is how an agent is told of the bench. Nothing is
+  assumed about how two sites stand to each other either: the console shows
+  them side by side and merges their recordings by measured time, and sends
+  nothing from one to another.
+- **The edits** (`src/layout/edits.ts`) are the vocabulary `layout.apply`
+  takes: resize, options, replace, remove, place, move, swap. A component goes
+  beside another into the split that already divides that way, or round it in
+  a new split that takes the leaf's share; a leaf moved keeps its options and
+  its weight. What cannot be done is said in words and the rest is made.
+- **The floor is one mesh, laid once and sized by scaling.** Built again, it
+  is a material again, and with a material a pipeline.
+- **The bench camera walks an orbit that is data.** `layout/orbit.ts` is pure:
+  `orbitMoment` says which two points the camera is between and how far along,
+  `poseAt` the azimuth, elevation, distance, lens and what it looks at. Azimuth
+  0 is the operator's side of the bench (+z), 90 its right, 180 the far side;
+  elevation is degrees above the floor. `BenchView.setOrbit` begins an orbit
+  from `performance.now()`, and ignores the same orbit sent again (scenes come
+  thirty times a second); a different one replaces it at once, the camera going
+  from where it is to its first point in the new orbit's `travel` seconds.
+  `BenchView.tick` moves the camera before each draw, and does nothing while it
+  rests. The look at a robot or a place goes from the point left to the one
+  come to as the camera moves, never by a jump: `poseAt` names both.
+- **A camera is fitted to boxes, exactly** (`hud/fit.ts`). `RobotModel`
+  measures, in the scene's space, the box that holds a robot in every pose of
+  `REACH` (`centre` and `half`); `sightOf` is the one box round them all; and
+  `fitDistance` puts each of the box's eight corners in the camera's place and
+  lets the one that needs the most room decide. A viewpoint's `distance` is a
+  multiple of that fit, so `1` holds everything a robot could reach and `0.7`
+  crops the far corners of it. The reach box is much larger than a robot lying
+  down: fitted at `1` the robots looked lost, which is why the named viewpoints
+  stand at `0.7`. The bench is seen through a 30° lens (`BENCH_LENS`): with an
+  exact fit the lens changes the perspective, not the framing, and a long one
+  keeps the front row from looming over the back. The tiles keep `aimCamera`.
+- **The bench is lit for its floor** (`SUN`, `FILL`, `SKY` in `bench.ts`). The
+  style's light and fill are set for a robot on its own; a floor wants more
+  from the one side that casts shadows and less from every side at once, or
+  the robots' shadows do not show. The floor's colour is the theme's
+  (`robot.floor`, `robot.floorLine`), not the panel's.
+- **The floor's grid is mipmapped.** Its tile is 128 pixels to one step, with
+  a line of two; `autoGenerateMipmaps` and `maxAnisotropy: 4` on the source.
+  Without mips the far grid broke into moiré; a tile of 256 with a line of two
+  made the lines vanish where the camera stands. The floor is sized by the
+  farthest any point of the orbit stands (`farthest`), never per frame, so a
+  moving camera does not lay it again and again.
+- **The fog is one object, moved** (`BenchView.haze`). `View3D` keeps the
+  object it is given and reads its `near` and `far` every time it draws, so
+  they follow the camera without a new object. The fog is by depth from the
+  camera, not by distance along the ray, and both the background and the fog
+  are tone-mapped, so they meet without a seam where their colour is the same.
+- **A robot's name goes over what is drawn of it** (`RobotModel.crown()`),
+  not over its reach: robots lying down left their names in the air, over
+  their neighbours. Until a part is drawn, the name hangs over the reach, so
+  what is coming can be seen. The bench says a name, and why a description
+  could not be read; that a robot is still arriving is plain from its parts.
+- **A camera's picture never crosses to the main thread.** `CameraStream`
+  (in `station-client`) runs in the worker per camera: a tail read, then a
+  follow read (`limit: 0`, which arms no timeout), VP8 through WebCodecs, the
+  chain checked before each chunk, and the newest frame shown once it has
+  caught up. `CameraView.tick` swaps the bitmap into one `ImageSource` in
+  place. Only the stream's status is posted to the main thread, four times a
+  second at most.
+- **A thermal camera is a `thermal`, never a `camera`; a stream no component
+  shows is neither.** What a camera records is read off its queue's type
+  (`streamOf` in `bench/facts.ts`): `QDT_HIKMICRO_THERMAL` is heat,
+  `QDT_USB_VIDEO_FRAMES` is light, and anything else is null: no station
+  writes another type now (`QDT_FFMPEG_VIDEO_STREAM_RX` survives as a number
+  in `drivers.proto` only), and were one to, the console has no component
+  for it, so it is placed as nothing and said so, rather than placed as a
+  `camera` whose tile would stay empty. Such a camera stays on the bench. A
+  thermal camera is named `Thermal N` by default, placed as a `thermal` by
+  the default tree, mounted on the bench like any camera, and told to an
+  agent with `stream` in `station.describe` and `bench.describe`, with
+  `showing` (`live`, `recorded` or `nothing`) and, for a thermal one,
+  `picture`: what the picture on screen measures and the moment of its frame.
+  `problemsPlacing` refuses a camera as the other kind, saying which to use,
+  and a camera of an unshown stream by its type; a station's thermal cameras
+  are passed to it as `thermals` and its unshown ones as `unshown` wherever
+  the agent's world is asked (`agent/methods.ts`, `agent/link.ts`). The page
+  composes thermal cameras into `SceneInput.thermals` and keeps them out of
+  `cameras`: placed as both, the thermal camera had a second, empty tile.
+- **What a kind takes by way of options is said with the kind**
+  (`Kind.options`, a `Setting` each: what it changes, its default, and the
+  values where they are a fixed set). `kindSaid` tells it in `library.list`,
+  and `problemsPlacing` refuses a value outside `oneOf`, or a setting the
+  kind does not take, in words that say what is right. Only a kind that has
+  said what it takes is checked on that account: the bench reads its orbit,
+  and a kind made on the way its parts' own. The thermal kind takes
+  `palette`, one of the client's `THERMAL_PALETTES`. The page reads a
+  component's options off the tree it draws (`optionsOf` in
+  `console/model.svelte.ts`), the scene carries the palette beside the
+  picture, and `ThermalView.setPalette` draws the picture on screen again,
+  as it was, in the new colours.
+- **A thermal camera's stream is its own, and its picture is drawn where it is
+  shown.** `ThermalStream` (`station-client/src/thermal/stream.ts`) follows
+  the camera's queue on a connection of its own, as a camera's does, and
+  reads the device's record once: the entry each frame points at holds the
+  factory calibration the frames are turned into degrees with. It hands
+  frames over undrawn; `ThermalView.tick` (`hud/thermal.ts`) draws the
+  newest with `renderThermalFrame` into one `BufferImageSource` in place, so
+  that a frame nobody looks at is never drawn. The stream's state is posted
+  as `thermal.status`; what the picture measures as `thermal.reads`, with
+  each picture that changes it and four times a second at most, since the
+  words are made on the page. Without a calibration the picture is of raw
+  values and the tile says so. The decoder and the conversion are the web
+  viewer's, moved into `station-client`; the stand-in calibration in the unit
+  tests means its degrees are checked against a real camera in
+  `thermal/live.test.ts` there (`COCKPIT_LIVE_STATION`). What a picture
+  measures is drawn in the corner across from the name, the range at the
+  tile's edge and the centre's reading before it, each left out where it
+  would leave the name less than ten characters; a cross at the picture's
+  centre marks the point the centre reading is read at, dark under light so
+  that it reads over any colour. It is lines, not a ring: rings turn with the
+  ticker, and anything turning keeps the HUD drawing.
+- **A tile's name is cut at the tile's edge** (`named` in `hud/scene.ts`,
+  `clipText` in `lib/format.ts`), and short of what stands in the corner
+  across from it: a stream's reason can be a sentence, and it ran past the
+  tile onto its neighbours before.
+- **No name is written over another, and none leaves its panel.** The names
+  over robots on a bench are placed by `namesOnBench` (`hud/labels.ts`, pure
+  and tested): one that would fall on another is lifted just above it, one
+  near an edge is moved in, and one whose robot's crown is not over the
+  bench's panel is not drawn — a name was drawn past the panel and into
+  another site's timeline, and two SO-101s side by side had their names
+  written over each other. A lane's "waiting for samples" is cut to its
+  trace's width, and left out where not even "waiting…" fits (it ran over
+  the bench beside the signals panel). The timeline's and the recordings
+  band's tick labels are kept inside their track and left out where they
+  would meet the label before; the tick ladder goes on to weeks, months and
+  years, and a tick a day or more apart is `30 Nov` (the year across a
+  year): a band months wide drew a label a day, all of them crowded into one
+  another. A timeline's cursor time is in its header, where it takes the
+  place of the window's length while paused: drawn at the band's foot it was
+  written over the SYSTEM row, the rows now reaching the bottom.
+- **While the timeline is paused, a thermal camera's picture is the frame
+  recorded at the moment shown.** The moment is the cursor's, or the end of
+  the window where the cursor is nowhere (`ConsoleModel.heldAtMs`); live, it
+  is null and nothing is held. The station's index says of every frame each
+  queue's newest entry, so `holdPictures` reads the index entry of that
+  moment once for every thermal camera: one read at a time, and only the
+  moment shown last is read, so scrubbing costs the station what it can
+  answer; a read left behind lands nowhere. Until the recording's shape has
+  been read (`Timeline.extent`) no moment can be found in it, and nothing is
+  held. The page then asks the HUD for that entry (`thermal.at`), and
+  `ThermalStream.at` reads it over the stream's own connection, one read
+  more; the live frames go by unseen until `thermal.live`. What came of the
+  hold is posted with the stream's state (`thermal.status`, `held`), and what
+  the picture measures as `thermal.reads` with its size, its moment and
+  whether it was recorded. The tile is outlined as the paused timeline is,
+  and says when the frame was. A video camera's tile is not held: its frames
+  decode from a keyframe, which is another piece of work.
+- **The sample station has a thermal camera with `MOCK_THERMAL=1`**
+  (`e2e/rich-station.ts`): a raw frame every few live frames, each live frame
+  pointing at the newest as a station's index does, and a device record with
+  no calibration. Its frames are too large for the recorded history, so they
+  come live only; a console knows the camera once a live frame points at
+  one, which is what the end-to-end test waits for. Its picture is a warm
+  disc wandering slowly, so whether the picture moved is asked of a hash of
+  its pixels (`regionOf` in `e2e/electron.spec.ts`), not of its mean. A
+  follow is answered as its entries are written, to the connection that
+  asked: the sample station's socket once dropped that answer on the floor,
+  and every stream in every end-to-end test showed its first frame and no
+  more, for as long as it went unnoticed.
+- **A `toon` outline is the mesh's back faces drawn expanded** (the library's
+  `OutlinePass`), so it shows only where a mesh's triangles wind outward
+  consistently. The SO-101's do; the ElRobot's and the lamp's do not, and on
+  the bench only the SO-101s get ink. A wider outline does not change that;
+  the daylight floor is kept darker than the robots for the same reason.
+- **One servo can drive several joints, some of them backwards.** The
+  ElRobot's gripper is one servo for a gear and two jaws; the description ties
+  the jaws to the gear with mimic joints of opposite sign, which the viewer
+  writes as every joint running backwards but the first. `DrivenJoint` carries
+  that, `pose.ts` applies it, and a test checks that the jaws close together.
+  There is no Dogzilla description in the repository; only its OS image.
+- **Every console loads a robot for its own renderer** (`model.loadRobot`),
+  while what kind of robot it is, and how far the first console got reading
+  it, is shared (`model.robotEntry`). Loading it once for a shared model left
+  two consoles of the board with empty tiles.
+- **In `@pixi/3d` 0.1.0 the topology to draw is the material's to choose**
+  (`topology` on the material, not only the geometry), **the width of an
+  outline is in the mesh's own units** (these meshes are metres), and a mesh
+  drawn as lines (`line-list`) blanks the whole 3D view without an error. The
+  hologram style glows instead of being drawn as lines for that reason.
+- **A console outside the window only draws once it is in it.** A capture
+  has to scroll to it and wait before it takes the picture.
+
+## Performance
+
+The interface is judged on a machine weaker than the one it is built on, and
+the trace below is of ten seconds on one machine. `npm run profile` prints it
+again; run it before and after a change to the drawing, with `-- 10 main` so
+the drawing is on the thread the profiler sees.
+
+Measured on the real bench (five robots and a camera, a window of 1327 × 869,
+the normal build, after a minute of settling, for a minute), before and after
+the round of changes below: the renderer process went from 16.6 to 10.3 per
+cent of a core and the GPU process from 11.5 to 7.8; the page's heap, after a
+collection, from 125 MB to 10, the drawing worker's typed arrays from 276 MB
+to 148, and the renderer's resident memory from 905 MB to 622. The numbers to
+quote come without a profiler attached: the CPU and allocation samplers cost
+several times what the console itself does on a thread, and make a process
+look two to four times as busy. The worker is reached over DevTools only
+through the page's session (`Target.setAutoAttach` on it); a session attached
+from the browser's own never answers.
+
+- **Scenes are built at the HUD's rate and no faster** (`SCENE_INTERVAL_MS`,
+  thirty a second): the HUD would drop what arrives between two of its own
+  frames. They were built on every animation frame, four times as often.
+- **A frame is drawn only when there is one to draw.** The ticker goes on
+  ticking, but PixiJS's own render is taken off it (`HudRenderer.tick`), and
+  `app.render()` is called for a scene, for a movement (`BenchView.tick`,
+  `RobotView.tick` and `CameraView.tick` say whether they moved), for a
+  camera's frame once a scene's interval has passed since the last draw, or
+  for a turning ring or a breathing cursor at thirty a second when nothing
+  else asks. Sixty frames a second were drawn for some thirty that differed;
+  the frames presented went from fifty-nine to thirty-two a second, and the
+  GPU process is where it shows.
+- **The system entry is decoded without its lists of processes and users.**
+  On a real station the two are hundreds of messages with names and command
+  lines in every frame and in every sample of history, most of the entry's
+  bytes, and no signal of the console's is read from them: nine tenths of
+  the page's allocations were there, two megabytes a second, with seven
+  collector threads kept busy by them, and a read of the window's history
+  held seventy megabytes of them while it ran. `station-client` leaves them
+  out unless a client asks for them (`DecodeOptions.systemLists`); the
+  console does not.
+- **What the geometry stores replaced is let go of.** The 3D library's
+  geometry store doubles as meshes arrive and keeps every buffer it replaced
+  until the store is destroyed, since a draw recorded in the frame of the
+  growth may still read it: a hundred megabytes were left behind by loading
+  five robots. `releaseReplacedGeometry` (`hud/atlas.ts`) destroys them at
+  the start of each frame, when nothing reads them. It brings the 3D package
+  in, so it is imported after `ubo.ts`: imported before it, the package adds
+  its uniform parsers ahead of the stand-in for `eval`, and every frame of
+  the HUD failed in the upload of the camera.
+- **A mesh is one geometry for every robot of a model** (`MeshGeometries` in
+  `hud/robot.ts`), keyed by where the robot's description is on the station
+  and by the file's name there: a leader and its follower are described in
+  two files side by side, with the same meshes, and were each parsed, kept
+  and put into the geometry store. The geometry is destroyed with the last
+  robot using it; a mesh's destruction does not touch it.
+- **A robot's files are kept read for half a minute, not for good**
+  (`KEPT_MS` in `robot/loader.ts`): every console takes its copy of a mesh
+  as the robot appears, together, and after that the copies were only held,
+  five robots' meshes for as long as the console ran.
+- **What the worker still holds is the geometry store and its source.** The
+  store's capacity is a power of two the library chooses (eighty megabytes
+  for the vertex data of three models, with half of it spare), and the
+  meshes' own data is kept on the processor's side after it was uploaded;
+  both are the library's to change, or the meshes' to be smaller.
+- **Nothing is made per scene that can be kept.** The renderer keeps one
+  object per scene key and marks each with the scene's generation instead of
+  comparing sets; a label's look is compared field by field, never through a
+  key built for the purpose; a robot's style is compared by identity first; a
+  lane's text is made again only when its number changes; rings turn by their
+  transform, not by being drawn again.
+- **Every trace is one draw.** No polyline is built on the CPU. Each lane is
+  resampled into a fixed grid (`TRACE_SAMPLES`), posted as one typed array,
+  and `hud/traces.ts` draws one quad whose shader finds the stretch of line
+  near each pixel and measures its distance to it. The soft light around a
+  trace is the same distance. The quad covers the lanes and nothing else:
+  every pixel of it is the shader's work.
+  - The samples are 16-bit floats in an `r16float` `BufferImageSource`
+    (`hud/half.ts`). WebGPU takes a 32-bit float texture for "unfilterable"
+    unless the device has a feature PixiJS does not ask for, and Chromium's
+    shader compiler has no spelling for such a texture that it accepts; a
+    16-bit one is read as floats everywhere. Eleven bits place a lane to a
+    fiftieth of a pixel, and the converter is tested against the engine's own.
+  - **A gap is a value below every sample, never a NaN.** In a shader on this
+    device `x != x` is true at the top level and false inside a loop; the gaps
+    came out as lines down to the floor of the lane. `toHalf` writes `GAP`.
+  - **A sample is held for four points or three of its source's intervals,
+    whichever is longer.** A window's history is read as at most
+    `WINDOW_SAMPLES` samples, the further apart the longer the window; held
+    for four points alone, a recording that never stopped came out in dashes,
+    and over a long window as nothing at all.
+  - **The GLSL is 3.00 because its fragment says `#version 300 es`.** Without
+    those words PixiJS compiles every shader as 1.00, even on WebGL2: no
+    `texelFetch`, no loop but from a constant to a constant. `half` is a
+    reserved word in both.
+  - **A plain `TextureSource` is never uploaded.** It has no upload method,
+    so its texture is made and left at zero, and nothing is reported. Typed
+    arrays go through `BufferImageSource`.
+- **Text is bitmap glyphs** (`BitmapText`), rasterised once at the screen's
+  density; a number that changes thirty times a second is then only a
+  different set of quads. Only a glowing label is a canvas `Text`.
+- **The background grid is the field's.** It is the scene's own (`Scene.grid`),
+  in the layer at the very back, and it stops at the panels' edges instead of
+  running under them: the panels are glass, and a grid under them shows
+  through. The scene lists every panel for it (`SceneGrid.covered`), the
+  DOM's with them. It was kept among the data lines and the timeline's dots,
+  which are drawn over the panels, and ran across the robot's tile and the
+  status panel.
+- **The renderer takes its size when it is created**, not only when it is
+  resized. A canvas that never changes size is never resized, and the trace
+  quad stayed one pixel square.
+- **A robot's view is measured as its parts arrive**, and for the last time
+  when the last one is. Measured once, from a robot half loaded, the camera
+  stayed at the distance of one part of it and the finished arm filled its
+  tile as a close-up.
+- **PixiJS's adapter for workers imports an XML parser of 57 kB** for texture
+  formats the HUD never reads. `worker.ts` sets an adapter of its own that is
+  the same without it.
+
+## Testing
+
+Tests are regression guards, not a coverage target. Before adding one, name
+the plausible bug it catches. Unit tests live in `src/**/*.test.ts` and in
+`e2e/**/*.test.ts`: the pure modules, the layout, the robot description, and
+the sample station read through the real client. Anything that needs the
+protocol uses `MockStation` from the client's `testing` entry. Only
+`*.spec.ts` files are run by Playwright.
+
+The ghost data is generated from the repository's meshes: `scripts/make-ghosts.mjs` reads the URDFs of the
+three known models and simplifies the files they name (`src/robot/ghost-simplify.ts`, tested against
+synthetic meshes). `src/robot/ghosts.test.ts` keeps the data readable and a ghost smaller than the mesh
+it stands in for; `src/hud/robot-ghost.test.ts` builds a robot with and without a ghost and checks that it
+is put away when the robot is. The bench is tested against a frame recorded from a real station
+(`src/bench/fixtures/five-buses.json`: five buses, adapter serials and the
+device hash replaced, the system entry left out). The sample station speaks
+another shape, so it cannot stand in for it. When a real station can be
+reached, `COCKPIT_LIVE_STATION=host:8889 npm test -- bench/live` follows it
+for eight seconds, read-only, checks the wiring on real data and prints the
+bench in words. `npm test -- timeline/live` reads the overview the timeline is
+made of, a read at a time, and says how long each took against the client's
+timeout. It is the slow part of connecting to a station with a long
+recording: measured on one (a Raspberry Pi 5 with 153 million frames), the
+first frame's id took 10.6 s to find and the 480 samples of the overview
+19.7 s, so the timeline says it is sampling for half a minute, and nothing
+can be held at a moment of the past until it is done. One index entry read
+by id costs about 100 ms there, and a thermal frame read back over a
+stream's connection 460 ms. Both are skipped without the variable. The thermal camera's degrees
+are checked against a real camera by the client's own
+`npm test -- thermal/live`, in `station-client`.
+
+The sample station has a thermal camera with `MOCK_THERMAL=1`, and the
+end-to-end test of it takes pictures through the MCP server and reads the
+tile's pixels: false colour is channels that differ; a palette set through
+the link changes their balance; a picture held at a recorded frame while the
+timeline is paused keeps the same pixels while the camera goes on recording,
+and the next live frame changes them.
+
+The end-to-end tests in `e2e/` drive the built app in Electron against a mock
+station over a real WebSocket on loopback. They assert on the DOM (`.state`,
+`data-signal-id`, `data-pinned`, `aria-valuetext`), never on pixels. A new
+scenario belongs there only if it crosses the process boundary: connecting,
+reconnecting, scrubbing, a protocol mismatch.
+
+The two-station test starts two sample stations with `MOCK_STATION_ID`, so
+that their queue ids, hosts and bus serials differ as two real stations' do.
+It attaches the second from the bar, checks `console.describe` for both, a
+bench call by site, a component placed in a site, that scrubbing one band
+leaves the other live, then places the recordings band, drags it and checks
+both cursors stand within 50 ms of each other on the console's clock, seeks
+both with `sites.seek`, returns them with Space and `sites.live`, launches a
+third station into the window, and removes a site. Gestures on the band are
+taken only after the arrangement has settled (`still()`), since the screen
+travels and a click meanwhile lands on whatever passes under the pointer.
+
+Always look at the captures in `design/out/` after a change to the HUD or the
+robots. The unit tests cannot see a line drawn to the wrong place, a robot
+drawn sideways, or a tile left empty, and each of those was only visible
+there. The robots board (`design/out/robots/`) shows every registered robot
+in the same three poses, so one drawn wrongly shows against the others.
+
+Look at WebGL as well, with `normacore-cockpit.backend` set to `webgl`. It has
+a shader of its own and a uniform path of its own, and both were broken while
+WebGPU drew everything right. A line that is not where the samples are is the
+drawing; a line where the samples are wrong is the resampler: dump the grid
+(`ConsoleModel.compose`) before the shader is doubted.
+
+## Design boards
+
+`boards.html` is a second entry, served by the development server and never
+built into the app. `npm run board` starts the sample station (`MOCK_PROFILE=rich`:
+forty minutes of history, six queues from five parts of the station, an arm
+moving) and the renderer, and prints what to open. The sample station's arm
+is a real one: `e2e/robot-arm.ts` takes its joints and limits from the
+viewer's device configuration and URDF; `BOARD_ARM=elrobot` picks the other.
+
+Two boards: the direction board compares the three visual directions on one
+station, and the robots board draws every registered robot from its files in
+one pose, for a change to the drawing of robots to be judged on all of them.
+
+## Measurements to keep honest
+
+- App's own code: 3.55 MB (asar) before the ghost data, which adds about
+  0.23 MB of base64 to the drawing worker and its main-thread fallback (169 kB
+  of positions and indices for three models). Bundle: 254 MB unpacked, 129 MB
+  zipped with the Finder's compressor, nearly all Electron. If either grows, find out why
+  before accepting it; a build with source maps and the bytes of each source
+  counted from them says what grew.
+- The main bundle is 1.12 MB, of which 0.9 MB is the protocol bindings. The
+  HUD's worker is 0.80 MB, and the main-thread fallback is a chunk of 0.79 MB
+  with the same code in it: Vite builds the worker on its own, so the HUD is
+  on disk twice and only one of the two ever runs. About 0.3 MB of each is
+  `@pixi/3d` with both of its backends.
+- Ten seconds of following a station, window 1616 × 1016, on the machine the
+  boards are captured on. Script on all threads, HUD on the main thread as
+  the profiler needs it: 1155 ms before the work above, about 570 ms after.
+  In the worker, as it ships: the main thread is 94 % idle, under 300 ms of
+  its samples on script in ten seconds and as much again in the browser's own
+  work, no long task, no frame later than 9 ms, and 19 ms of garbage
+  collection.
+- Two sites in one window against one, the same machine, window 1616 × 1016
+  at 2×, the recordings band above them, after settling, for 45 s of
+  following, read from `app.getAppMetrics()` with no profiler attached:
+  renderer 1.3 % of a core against 0.7, GPU 0.6 against 0.4, browser 0.3
+  against 0.1, and the renderer's resident memory 812 MB against 740. The
+  stations were `bench-a.lan` (five robots, a camera, 18.6 h recorded) and
+  `bench-b.lan` (one arm, two cameras, 159 days recorded). The merged
+  band's axis is 159 days wide; the two recordings overlap for 18.6 h, 6.8
+  pixels of a 1240-pixel track, and a click on it inside that overlap put
+  both cursors at one console moment, 0 ms apart, as did `sites.seek` ten
+  minutes back. A drag of several pixels cannot stay inside so small an
+  overlap: the drag that puts both at one moment is exercised end to end on
+  two sample stations, whose recordings overlap entirely (within 50 ms).

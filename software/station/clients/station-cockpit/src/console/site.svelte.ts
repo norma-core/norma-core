@@ -1,0 +1,664 @@
+import { bytesToId, type CameraInfo, type CameraStatus, type IndexEntry, type ThermalStatus } from '@normacore/station-client';
+import { formatClock, formatTick, formatValue } from '../lib/format.ts';
+import { stampToMs } from '../session/catalogue.ts';
+import type { SignalTarget } from '../session/catalogue.ts';
+import { StationSession } from '../session/station.svelte.ts';
+import { Timeline } from '../timeline/store.svelte.ts';
+import { loadWindow, type SeriesSlice } from '../timeline/history.ts';
+import { streamOf } from '../bench/facts.ts';
+import { ROBOT_PREFIX } from '../bench/document.ts';
+import { deviceFor, type RobotDevice } from '../robot/identify.ts';
+import { loadRobot, type RobotSink } from '../robot/loader.ts';
+import { meshFiles } from '../robot/urdf.ts';
+import type { CameraInput, LaneInput, RobotInput, SiteSight, StatusInput, ThermalInput, TimelineInput } from '../hud/scene.ts';
+import type { HudTheme } from '../hud/theme.ts';
+import type { ThermalHeld, ThermalPicture } from '../hud/protocol.ts';
+import { BufferSource, SliceSource, sampleTrace, TRACE_SAMPLES } from './trace.ts';
+import { qualified } from './sites.ts';
+
+const WINDOW_SAMPLES = 240;
+/** Lanes the HUD has room for at most in one site; a row of the trace grid each. */
+const MAX_LANES = 8;
+const LOAD_DEBOUNCE_MS = 220;
+/** While following, an older window is refilled from history this often. */
+const FOLLOW_REFRESH_MS = 5_000;
+
+export type RobotStatus = 'loading' | 'ready' | 'failed' | 'unknown';
+
+/**
+ * A robot the console draws, and how far it has got reading it. State,
+ * because the panel shows it.
+ */
+export class RobotEntry {
+  status = $state<RobotStatus>('loading');
+  /** Whether a console has asked for it: the first one's reading is the one shown. */
+  asked = false;
+  /** Meshes received, of those the description refers to. */
+  loaded = $state(0);
+  total = $state(0);
+  error = $state<string | null>(null);
+
+  constructor(
+    /** The robot as the console names it across sites: its site's id, and its key in that site. */
+    readonly id: string,
+    /** The robot's key within its site: the queue that carries its joints, or its bus. */
+    readonly key: string,
+    /** The robot it is taken to be; null when no described robot has that many servos. */
+    readonly device: RobotDevice | null,
+    readonly label: string,
+  ) {}
+}
+
+/**
+ * One site: a station with its own bench and its own recording, and
+ * everything the console learned from it. A console shows several (`ConsoleModel`),
+ * one per station it is attached to; each keeps its own timeline, its own
+ * signal pins, its own robots and its own held thermal frames, and knows
+ * nothing of the others. What belongs to the site goes, across sites, by a
+ * key qualified with the site's id, since a robot's or a camera's key is
+ * unique within its station only.
+ */
+export class SiteModel {
+  /** What a tree can place in the site: the cameras the bench shows, and the robots the console draws. As the default tree is made from. */
+  devices(): { cameras: string[]; thermals: string[]; robots: string[] } {
+    const shown = this.session.bench.resolved.cameras.filter((camera) => !camera.hidden);
+    return {
+      cameras: shown.filter((camera) => streamOf(camera.camera) === 'video').map((camera) => camera.key),
+      thermals: shown.filter((camera) => streamOf(camera.camera) === 'thermal').map((camera) => camera.key),
+      robots: [...this.session.robots.keys()],
+    };
+  }
+
+  /** Gives the site its part of the grid the GPU reads, shared with the console's other sites; its lanes' values go in it, a row each. */
+  setGrid(grid: Float32Array): void {
+    this.grid = grid;
+    this.rows.length = 0;
+  }
+
+  /** History of the visible window, by signal id. The HUD loop reads it, so it is not reactive. */
+  private windowSeries = new Map<string, SeriesSlice>();
+  private loadedKey = '';
+  private wantedKey = '';
+  private loadAt = 0;
+  private loadGeneration = 0;
+  private connected = false;
+  private offStatus: (() => void) | null = null;
+  /** True once history for a window has been read; only then are the traces whole. State, because boards wait on it. */
+  windowLoaded = $state(false);
+  // What a scene is made of, kept from one scene to the next: a scene builds
+  // no lane, text or grid that the one before could hand it.
+  private readonly lanes: LaneInput[] = [];
+  /** The lanes' values across the window, one row of `TRACE_SAMPLES` per lane, in lane order: the site's part of the console's grid, until the console hands it one. */
+  private grid: Float32Array = new Float32Array(MAX_LANES * TRACE_SAMPLES);
+  private readonly rows: Float32Array[] = [];
+  private readonly historySource = new SliceSource();
+  private readonly liveSource = new BufferSource();
+  private readonly sources = [this.historySource, this.liveSource];
+  private readonly shown: Array<{ value: number | null; min: number; max: number; valueText: string; rangeText: string }> = [];
+  /** The robots being drawn, by the key that carries their joints. */
+  private readonly robots = new Map<string, RobotEntry>();
+
+  constructor(
+    readonly id: string,
+    readonly label: string,
+    /** The station's address, as it was given: what the console opens on again. */
+    readonly address: string,
+    readonly session = new StationSession(),
+    readonly timeline = new Timeline(),
+    /** One index entry of the station's recording, by frame id: the station's own, unless a test answers. */
+    private readonly readIndex: (frameId: bigint) => Promise<IndexEntry> = (frameId) => session.client.history.readIndex(frameId),
+  ) {}
+
+  /** Makes the timeline read this station's history and follow its connection. */
+  start(): void {
+    this.timeline.attach(this.session.client.history);
+    this.offStatus = this.session.client.on('status', (status) => {
+      // History can only be read once the connection is up.
+      if (status === 'connected' && !this.connected) {
+        void this.timeline.refreshOverview();
+      }
+      // A new connection means a new station or a new run: nothing learned before still applies.
+      if (status !== 'connected') {
+        this.loadedKey = '';
+        this.wantedKey = '';
+      }
+      this.connected = status === 'connected';
+    });
+    // The station may have been connected before this console existed. The
+    // client's own status is read, not the session's: `start` is called from an
+    // effect, which must not come to depend on the connection and run again
+    // each time it changes.
+    this.connected = this.session.client.status === 'connected';
+    if (this.connected) {
+      void this.timeline.refreshOverview();
+    }
+  }
+
+  stop(): void {
+    this.offStatus?.();
+    this.offStatus = null;
+    this.timeline.detach();
+  }
+
+  /** Lets the station go, as when the site is taken out of the console. */
+  close(): void {
+    this.stop();
+    this.session.disconnect();
+  }
+
+  /** One frame of the site: tell the timeline about the newest frame, and read history where the window needs it. */
+  step(): void {
+    if (this.session.frame) {
+      this.timeline.noteFrame(this.session.frame);
+    }
+    this.scheduleWindowLoad();
+    this.holdPictures();
+  }
+
+  /** The station's state as one word and the numbers an operator glances at. */
+  statusInput(): StatusInput {
+    const session = this.session;
+    const stats = session.stats;
+    const base = {
+      fps: stats?.fps ?? null,
+      rttMs: stats?.rttMs ?? null,
+      frames: stats?.framesReceived ?? 0,
+      label: session.endpoint?.label ?? '',
+    };
+    // A round trip that reads as a hair below zero is noise from the clock, not a negative time.
+    const measured = { ...base, rttMs: base.rttMs === null ? null : Math.max(0, base.rttMs) };
+    if (session.problem?.fatal) {
+      return { ...measured, word: 'error', tone: 'danger' };
+    }
+    switch (session.status) {
+      case 'connected':
+        if (session.waiting || !session.frame) {
+          return { ...measured, word: 'waiting', tone: 'connecting' };
+        }
+        return this.timeline.follow ? { ...measured, word: 'live', tone: 'live' } : { ...measured, word: 'paused', tone: 'paused' };
+      case 'connecting':
+        return { ...measured, word: 'connecting', tone: 'connecting' };
+      case 'reconnecting':
+        return { ...measured, word: 'reconnecting', tone: 'warn' };
+      default:
+        return { ...measured, word: 'offline', tone: 'idle' };
+    }
+  }
+
+  /** Where the cursor is, for assistive technology: the time and the frame under it. */
+  cursorText(): string {
+    const { timeline } = this;
+    if (timeline.cursorMs !== null) {
+      const frame = timeline.extent ? timeline.extent.timeToId(timeline.cursorMs) : null;
+      return `${formatClock(timeline.cursorMs)} · frame ${frame ?? '—'}`;
+    }
+    return timeline.follow ? 'following live' : formatClock(timeline.window.endMs);
+  }
+
+  /** The station's wall clock minus the console's, in milliseconds; null until the console has read it. It is what puts this site's recording beside another's on one band. */
+  clockOffsetMs(): number | null {
+    return this.session.stats?.clockOffsetMs ?? null;
+  }
+
+  /**
+   * What the site shows, as a scene needs it: its status, its lanes and their
+   * traces, its robots, its cameras and its timeline. Every key is the one
+   * the site's own station knows the thing by, which is what a tree names;
+   * the scene qualifies each with the site's id. What the tree says of the
+   * site (where each thing goes, and what a thermal camera is drawn in) is
+   * the console's to add (`ConsoleModel.compose`).
+   */
+  sight(theme: HudTheme): SiteSight {
+    const { session, timeline } = this;
+    const window = timeline.window;
+    const paused = !timeline.follow;
+    // Every pinned lane is composed; the scene shows as many as keep a readable height in the traces' rectangle.
+    const lanes = this.lanes;
+    lanes.length = 0;
+
+    for (const [row, id] of session.pinned.slice(0, MAX_LANES).entries()) {
+      const info = session.catalogue.get(id);
+      // History and live samples are read where they are, history first: the
+      // later of two samples at one time is the live one, as it should be.
+      this.historySource.set(this.windowSeries.get(id) ?? null);
+      this.liveSource.set(session.buffer(id), window.startMs);
+      const grid = (this.rows[row] ??= this.grid.subarray(row * TRACE_SAMPLES, (row + 1) * TRACE_SAMPLES));
+      grid.fill(Number.NaN);
+      const range = sampleTrace(grid, window, this.sources, { min: info?.min ?? Number.POSITIVE_INFINITY, max: info?.max ?? Number.NEGATIVE_INFINITY });
+      const min = Number.isFinite(range.min) ? range.min : 0;
+      const max = Number.isFinite(range.max) ? range.max : 1;
+      let hasTrace = false;
+      for (let point = 0; point < TRACE_SAMPLES; point += 1) {
+        if (grid[point] === grid[point]) {
+          hasTrace = true;
+          break;
+        }
+      }
+
+      // Text is made only for what changed: a number that reads the same as last scene keeps its words.
+      const shown = (this.shown[row] ??= { value: null, min: Number.NaN, max: Number.NaN, valueText: '', rangeText: '' });
+      const value = paused && timeline.cursorMs !== null ? this.valueAt(id, timeline.cursorMs) : (info?.last ?? null);
+      if (value !== shown.value) {
+        shown.value = value;
+        shown.valueText = formatValue(value);
+      }
+      if (min !== shown.min || max !== shown.max) {
+        shown.min = min;
+        shown.max = max;
+        shown.rangeText = `${formatValue(min)} … ${formatValue(max)}`;
+      }
+
+      const lane = (lanes[row] ??= { key: id, label: '', color: 0, valueText: '', rangeText: '', hasTrace: false });
+      lane.key = id;
+      lane.label = info?.label ?? info?.path ?? id;
+      lane.color = session.colorOf(id, theme.laneColors);
+      lane.valueText = shown.valueText;
+      lane.rangeText = shown.rangeText;
+      lane.hasTrace = hasTrace;
+    }
+
+    const robots: RobotInput[] = [];
+    for (const [key, sample] of session.robots) {
+      const entry = this.robots.get(key);
+      // A robot of the bench goes by what the bench says of it: its name, and where it stands.
+      const onBench = key.startsWith(ROBOT_PREFIX) ? session.bench.robot(key) : null;
+      robots.push({
+        id: key,
+        label: onBench?.label ?? entry?.label ?? key,
+        note: drawingNote(entry),
+        failed: entry?.status === 'failed',
+        pose: sample.joints.map((joint) => joint.positionNorm),
+        place: onBench ? { x: onBench.place.x, z: onBench.place.z, yaw: onBench.place.yaw } : undefined,
+      });
+    }
+
+    // Every camera on the bench is shown, by the key its stream is known by; what its stream is doing is said in its tile.
+    // A camera whose stream no component shows is placed as nothing: it is on the bench, and that is all.
+    const shown = session.bench.resolved.cameras.filter((camera) => !camera.hidden);
+    const cameras: CameraInput[] = [];
+    for (const camera of shown) {
+      // A thermal camera is placed as a thermal, below; never as a camera, whose tile would show no picture.
+      if (streamOf(camera.camera) !== 'video') {
+        continue;
+      }
+      // Where it is on the bench goes with it: on a robot, at its link, or standing at its place.
+      cameras.push({
+        key: camera.key,
+        label: camera.label,
+        note: cameraNote(session.cameraStatus(camera.key)),
+        mountedOn: camera.mountedOn,
+        mount: camera.mount,
+        place: camera.place,
+      });
+    }
+
+    // Every thermal camera on the bench is shown too, as a camera is: what its stream is doing is said in its tile,
+    // and, where the camera is calibrated, what its picture measures. While the timeline is paused its picture is held
+    // at a frame as it was recorded. A camera of another kind is not placed as one.
+    const thermals: ThermalInput[] = [];
+    for (const camera of shown) {
+      if (streamOf(camera.camera) !== 'thermal') {
+        continue;
+      }
+      thermals.push({
+        key: camera.key,
+        label: camera.label,
+        note: thermalNote(session.thermalStatus(camera.key), session.thermalHeld(camera.key)),
+        mountedOn: camera.mountedOn,
+        mount: camera.mount,
+        place: camera.place,
+        palette: 'iron',
+        held: session.thermalHeld(camera.key) !== null,
+        picture: session.thermalPicture(camera.key),
+      });
+    }
+
+    return {
+      status: this.statusInput(),
+      clockOffsetMs: this.clockOffsetMs(),
+      lanes,
+      traces: this.grid,
+      robots,
+      cameras,
+      thermals,
+      timeline: timelineInput(timeline),
+    };
+  }
+
+  /**
+   * The robot a queue or a bus carries: a bus's robot is what the bench says
+   * it is, and a queue of joints is told by how many servos report in it. The
+   * entry is shared by every console that shows the site; how far it has
+   * got is the first console's to say.
+   */
+  robotEntry(key: string, servos: number): RobotEntry {
+    let entry = this.robots.get(key);
+    if (!entry) {
+      const onBench = this.session.bench.robot(key);
+      const device = onBench ? onBench.device : deviceFor(servos);
+      entry = new RobotEntry(qualified(this.id, key), key, device, onBench?.label ?? device?.label ?? `${servos} servos`);
+      this.robots.set(key, entry);
+      entry.status = device ? 'loading' : 'unknown';
+    }
+    return entry;
+  }
+
+  /**
+   * Reads a robot's description and meshes for one console and hands each to
+   * its `sink` as it arrives. Every console asks: each has a renderer of its
+   * own. What each file holds is read from the station only once.
+   */
+  loadRobot(entry: RobotEntry, base: URL, sink: RobotSink): void {
+    if (!entry.device) {
+      return;
+    }
+    const says = !entry.asked;
+    entry.asked = true;
+    if (says) {
+      entry.total = -1;
+    }
+    void loadRobot(entry.id, entry.device, base, {
+      description: (spec) => {
+        sink.description(spec);
+        if (says) {
+          entry.total = meshFiles(spec.description).length;
+        }
+      },
+      mesh: (file, buffer) => {
+        sink.mesh(file, buffer);
+        if (says) {
+          entry.loaded += 1;
+          if (entry.loaded >= entry.total) {
+            entry.status = 'ready';
+          }
+        }
+      },
+    }).catch((error: unknown) => {
+      if (says) {
+        entry.status = 'failed';
+        entry.error = error instanceof Error ? error.message : String(error);
+      }
+    });
+  }
+
+  /** Notes what a camera's stream said of itself, as the HUD reports it. */
+  noteCamera(key: string, status: CameraStatus, info: CameraInfo): void {
+    this.session.noteCamera(key, status, info);
+  }
+
+  noteThermal(key: string, status: ThermalStatus, held: ThermalHeld | null): void {
+    this.session.noteThermal(key, status, held);
+  }
+
+  noteThermalReads(key: string, picture: ThermalPicture | null): void {
+    this.session.noteThermalReads(key, picture);
+  }
+
+  /**
+   * The moment the site is held at while its timeline is paused: where the
+   * cursor is, or the end of the window where it is nowhere; null while the
+   * timeline follows the station.
+   */
+  heldAtMs(): number | null {
+    const { timeline } = this;
+    return timeline.follow ? null : timeline.cursorMs ?? timeline.window.endMs;
+  }
+
+  /**
+   * For a thermal camera's queue, the entry recorded at the moment shown,
+   * where the station's index has been read for it: the picture is held at
+   * that frame while the timeline is paused. Null while live, and until the
+   * entry is known.
+   */
+  recordedFrame(queueId: string): { timeMs: number; entry: bigint } | null {
+    const found = this.recorded.get(queueId);
+    return found && found.entry !== null ? { timeMs: found.timeMs, entry: found.entry } : null;
+  }
+
+  /** The recorded frame each thermal camera is held at while the timeline is paused, by queue: the moment it is for, and the entry of the queue there, where that has been read. */
+  private readonly recorded = new Map<string, { timeMs: number; entry: bigint | null }>();
+  private recordedReading = false;
+  private recordedGeneration = 0;
+
+  /**
+   * Finds, for the moment the timeline is paused on, the frame each thermal
+   * camera had recorded by then: the station's index says, for every frame,
+   * each queue's newest entry, so one read of it names them all. One read at
+   * a time, and only the moment shown last is read: scrubbing costs the
+   * station what it can answer. Live, or with nothing to read from, the
+   * pictures are not held, and a read on its way lands nowhere.
+   */
+  private holdPictures(): void {
+    const { session, timeline } = this;
+    const atMs = this.heldAtMs();
+    const queues = session.bench.resolved.cameras.filter((camera) => !camera.hidden && streamOf(camera.camera) === 'thermal').map((camera) => camera.camera.id);
+    if (atMs === null || queues.length === 0 || timeline.extent === null || session.status !== 'connected') {
+      this.recordedGeneration += 1;
+      this.recordedReading = false;
+      this.recorded.clear();
+      return;
+    }
+    if (this.recordedReading || queues.every((queueId) => this.recorded.get(queueId)?.timeMs === atMs)) {
+      return;
+    }
+    const frameId = timeline.extent.timeToId(atMs);
+    const generation = ++this.recordedGeneration;
+    this.recordedReading = true;
+    // What each queue's entry at that moment is, once it is known; a read that was left behind lands nowhere.
+    const note = (entryOf: (queueId: string) => bigint | null): void => {
+      if (generation !== this.recordedGeneration) {
+        return;
+      }
+      for (const queueId of queues) {
+        this.recorded.set(queueId, { timeMs: atMs, entry: entryOf(queueId) });
+      }
+    };
+    void this.readIndex(frameId)
+      .then(
+        (index) =>
+          note((queueId) => {
+            const pointer = index.queues.find((queue) => queue.queueId === queueId)?.ptr;
+            return pointer && pointer.length > 0 ? bytesToId(pointer) : null;
+          }),
+        // Not readable: nothing is held, and the tile says what it would have. Read again where the moment moves on.
+        () => note(() => null),
+      )
+      .finally(() => {
+        if (generation !== this.recordedGeneration) {
+          return;
+        }
+        this.recordedReading = false;
+        // The moment moved on while this was read: the one shown now is read next.
+        const now = this.heldAtMs();
+        if (now !== null && now !== atMs) {
+          this.holdPictures();
+        }
+      });
+  }
+
+  /** Forgets the robots, as when the station changes. */
+  forgetRobots(): void {
+    this.robots.clear();
+  }
+
+  /** The value of a signal at a time: from history if it is loaded, else from the live samples. */
+  private valueAt(id: string, timeMs: number): number | null {
+    const { timeline } = this;
+    const series = this.windowSeries.get(id);
+    if (series) {
+      let nearest = -1;
+      for (let index = 0; index < series.times.length; index += 1) {
+        const time = series.times[index]!;
+        if (time <= timeMs && Number.isFinite(series.values[index]!)) {
+          nearest = index;
+        }
+      }
+      if (nearest >= 0) {
+        return series.values[nearest]!;
+      }
+    }
+    return this.session.buffer(id).valueAt(timeMs, (timeline.window.endMs - timeline.window.startMs) / 100);
+  }
+
+  /**
+   * Reads history when the live samples cannot fill the window: while
+   * scrubbing, or when the window reaches further back than the console has
+   * been watching. Debounced, and stale results are dropped.
+   */
+  private scheduleWindowLoad(): void {
+    const { session, timeline } = this;
+    const overview = timeline.overview;
+    const latest = session.frame;
+    if (!overview || !latest || session.status !== 'connected') {
+      return;
+    }
+    const targets = new Map<string, SignalTarget>();
+    for (const id of session.pinned) {
+      const target = session.catalogue.target(id);
+      if (target) {
+        targets.set(id, target);
+      }
+    }
+    if (targets.size === 0) {
+      return;
+    }
+    const earliestLive = Math.min(...session.pinned.map((id) => session.buffer(id).earliestMs ?? Infinity));
+    const liveCovers = timeline.follow && earliestLive <= timeline.window.startMs;
+    if (liveCovers) {
+      return;
+    }
+
+    const axis = timeline.extent;
+    if (!axis) {
+      return;
+    }
+    // While following, the window slides with every frame. Quantise it to
+    // whole refresh intervals, or the request would be postponed by each frame
+    // and never be sent.
+    const quantum = timeline.follow ? FOLLOW_REFRESH_MS : 1;
+    const firstBucket = Math.floor(timeline.window.startMs / quantum);
+    const lastBucket = Math.floor(timeline.window.endMs / quantum);
+    const requestKey = `${firstBucket}:${lastBucket}:${[...targets.keys()].join(',')}`;
+    const now = performance.now();
+    if (requestKey !== this.wantedKey) {
+      this.wantedKey = requestKey;
+      this.loadAt = now + LOAD_DEBOUNCE_MS;
+    }
+    if (requestKey === this.loadedKey || now < this.loadAt) {
+      return;
+    }
+    const from = axis.timeToId(timeline.window.startMs);
+    const to = axis.timeToId(Math.min((lastBucket + 1) * quantum, timeline.window.endMs, latest.timeMs));
+    const generation = ++this.loadGeneration;
+    this.loadedKey = requestKey;
+    timeline.loading = true;
+    void loadWindow(session.client.history, targets, from, to, WINDOW_SAMPLES)
+      .then((data) => {
+        if (generation !== this.loadGeneration) {
+          return;
+        }
+        this.windowSeries = data.series;
+        this.windowLoaded = true;
+        timeline.error = null;
+      })
+      .catch((error: unknown) => {
+        if (generation === this.loadGeneration) {
+          this.loadedKey = '';
+          timeline.error = error instanceof Error ? `history unavailable: ${error.message}` : String(error);
+        }
+      })
+      .finally(() => {
+        if (generation === this.loadGeneration) {
+          timeline.loading = false;
+        }
+      });
+  }
+}
+
+/** What a camera's stream is doing, in words; nothing once it is live, beyond its frame rate. */
+function cameraNote(said: CameraStatus | null): string | undefined {
+  if (!said) {
+    return 'connecting';
+  }
+  if (said.state === 'live') {
+    return said.framesPerSecond === null ? 'live' : `${said.framesPerSecond.toFixed(0)} frames/s`;
+  }
+  return said.reason ? `${said.state}: ${said.reason}` : said.state;
+}
+
+/**
+ * What a thermal camera's picture is, for its tile: while it is held at a
+ * frame as it was recorded, that, and when the frame was; else what its
+ * stream is doing, which is nothing while it is live and its picture is in
+ * degrees Celsius (the readings say it all), and the reason where it is not.
+ */
+function thermalNote(said: ThermalStatus | null, held: ThermalHeld | null): string | null {
+  if (held?.state === 'reading') {
+    return 'reading the frame recorded there';
+  }
+  if (held?.state === 'shown') {
+    return held.atMs === null ? 'a frame as it was recorded' : `recorded ${formatTick(held.atMs, false)}`;
+  }
+  if (held?.state === 'failed') {
+    return `the frame recorded there could not be read: ${held.error}`;
+  }
+  if (!said) {
+    return 'connecting';
+  }
+  if (said.reason) {
+    return said.state === 'live' ? said.reason : `${said.state}: ${said.reason}`;
+  }
+  return said.state === 'live' ? null : said.state;
+}
+
+/** How far the console has got drawing a robot, in words; nothing once it is drawn. */
+function drawingNote(entry: RobotEntry | undefined): string | undefined {
+  if (!entry || entry.status === 'unknown' || entry.status === 'ready') {
+    return undefined;
+  }
+  if (entry.status === 'failed') {
+    return 'its description could not be read';
+  }
+  return entry.total < 0 ? 'reading its description' : `${entry.loaded} of ${entry.total} parts`;
+}
+
+/**
+ * The timeline as the HUD draws it. Until the station's overview has arrived
+ * it is the panel with an empty strip and the window in it, saying that
+ * history is being sampled: the bottom of the screen is not left blank while
+ * the station is read, which on a long recording or a slow station is a while.
+ */
+function timelineInput(timeline: Timeline): TimelineInput {
+  const overview = timeline.overview;
+  const axis = timeline.extent;
+  if (!overview || !axis) {
+    const startMs = timeline.window.startMs;
+    return {
+      axis: { startMs, endMs: Math.max(timeline.window.endMs, startMs + 1) },
+      activity: new Uint8Array(0),
+      families: new Uint8Array(0),
+      startups: [],
+      window: timeline.window,
+      follow: timeline.follow,
+      cursorMs: timeline.cursorMs,
+      loading: true,
+    };
+  }
+  const startups: number[] = [];
+  for (const startup of overview.startups) {
+    const timeMs = stampToMs(startup.localStampNs);
+    if (timeMs !== null) {
+      startups.push(timeMs);
+    }
+  }
+  return {
+    axis: { startMs: axis.startMs, endMs: axis.endMs },
+    activity: overview.activity,
+    families: overview.families,
+    startups,
+    window: timeline.window,
+    follow: timeline.follow,
+    cursorMs: timeline.cursorMs,
+    loading: timeline.loading,
+  };
+}

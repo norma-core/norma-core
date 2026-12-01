@@ -1,0 +1,1009 @@
+// The app's content security policy forbids `unsafe-eval`; this gives PixiJS a way to work without it.
+// oxlint-disable-next-line import/no-unassigned-import
+import 'pixi.js/unsafe-eval';
+import { Application, BitmapFontManager, BitmapText, Container, Graphics, Point, Text, TextStyle, type TextStyleFontWeight } from 'pixi.js';
+import type { CameraInfo, CameraStatus, ThermalStatus } from '@normacore/station-client';
+import { parseStl } from '../robot/stl.ts';
+import type { BenchLabelStyle, Rect, Scene, SceneDots, SceneGrid, SceneLine, SceneRect, SceneRing, SceneText } from './scene.ts';
+import { unqualified } from '../console/sites.ts';
+import type { RobotStyle } from './theme.ts';
+// Ahead of robot.ts on purpose: ubo.ts has to be evaluated before the 3D package adds its uniform parsers.
+import { completeUniformUpload } from './ubo.ts';
+// It brings the 3D package in, so it stays after ubo.ts: see above.
+import { releaseReplacedGeometry } from './atlas.ts';
+import { RobotView, type RobotSpec, MeshGeometries } from './robot.ts';
+import { gridDots, gridLines } from './grid.ts';
+import { BenchView } from './bench.ts';
+import { CameraView } from './camera.ts';
+import { ThermalView } from './thermal.ts';
+import { SCENE_INTERVAL_MS, type ThermalHeld, type ThermalPicture } from './protocol.ts';
+import { Traces } from './traces.ts';
+import { namesOnBench, type NameSpot } from './labels.ts';
+
+type Item = SceneRect | SceneLine | SceneRing | SceneDots | SceneGridDrawn;
+/** A drawn shape: kept from scene to scene and redrawn only when what it shows changed. */
+type Drawing = { kind: 'rect' | 'line' | 'ring' | 'dots' | 'grid'; object: Graphics; item?: Item; generation: number };
+/** Everything about a label except where it is and what it says, as fields to compare: no key is built per scene. */
+type Look = { font: string; size: number; weight: number; color: number; align: SceneText['align']; tracking: number; glow: string | null };
+type Label = { kind: 'text'; object: Text | BitmapText; look: Look | null; text: string; generation: number };
+type Node = Drawing | Label;
+/**
+ * A camera on the bench, on the screen: its name over it and the ring at its
+ * lens, in the colour that is the camera's own. Both follow the camera as
+ * the arm carries it.
+ */
+type CameraTag = {
+  key: string;
+  /** The site whose bench the camera is on. */
+  site: string;
+  object: BitmapText;
+  style: string;
+  said: string;
+  ring: Graphics;
+  /** How the ring is drawn, as the scene last said: its colour, and its size and strength. */
+  ringLook: { color: number; radius: number; width: number; alpha: number };
+  /** Where the ring was last drawn, and how: it is drawn again only when that changes. */
+  drawn: string;
+  /** Whether the scene has this camera on the bench now; its name and ring follow it only while it has. */
+  onBench: boolean;
+};
+
+/**
+ * One site's bench on the screen: its 3D view; the shape it is seen through,
+ * its panel's rounded rectangle, drawn again only when the panel moves; and
+ * where that panel is, as the cameras on the bench are seen through it.
+ */
+type BenchOnScreen = {
+  view: BenchView;
+  mask: Graphics;
+  maskRect: (SceneRect & { radius: number }) | undefined;
+  panel: Rect | null;
+  /** The bench's corner, saying which viewpoint its camera is at: it moves without a scene saying so. */
+  corner: { object: BitmapText; style: string; said: string } | null;
+};
+
+export interface RendererOptions {
+  canvas: OffscreenCanvas | HTMLCanvasElement;
+  width: number;
+  height: number;
+  dpr: number;
+  /** What to draw with: WebGPU, or WebGL where a machine has no WebGPU, or it is forced to be seen. */
+  backend: 'webgpu' | 'webgl';
+}
+
+const DEFAULT_STROKE_WIDTH = 1.5;
+/** What a robot is drawn with until a scene brings its direction's style. */
+/** How plainly a robot's name is written over its place while the robot is still coming. */
+const NAME_COMING = 0.45;
+/** How far a camera's name hangs above the camera, in metres in the scene. */
+const CAMERA_NAME_GAP = 0.035;
+const DEFAULT_ROBOT_STYLE: RobotStyle = { style: 'solid', body: 0x888888, servos: 0x222222, light: 3, fill: 0.6, sky: 0x9fb4c8, ground: 0x141a21, floor: 0x1a2232, floorLine: 0x4a6688, outline: 0, wire: 0, glow: 0 };
+
+function drawRect(graphics: Graphics, rect: SceneRect): void {
+  graphics.clear();
+  if (rect.w <= 0 || rect.h <= 0) {
+    return;
+  }
+  if (rect.alpha > 0) {
+    graphics.roundRect(rect.x, rect.y, rect.w, rect.h, rect.radius ?? 0).fill({ color: rect.fill, alpha: rect.alpha });
+  }
+  if (rect.stroke !== undefined && (rect.strokeAlpha ?? 1) > 0) {
+    graphics
+      .roundRect(rect.x, rect.y, rect.w, rect.h, rect.radius ?? 0)
+      .stroke({ color: rect.stroke, alpha: rect.strokeAlpha ?? 1, width: rect.strokeWidth ?? DEFAULT_STROKE_WIDTH });
+  }
+}
+
+/** Whether a line is a cursor, which breathes while its timeline is paused: a timeline's (`timeline.<site>.cursor`) or the recordings band's (`recordings.<site>.cursor`). */
+function isCursor(key: string): boolean {
+  return (key.startsWith('timeline.') || key.startsWith('recordings.')) && key.endsWith('.cursor');
+}
+
+function drawLine(graphics: Graphics, line: SceneLine): void {
+  graphics.clear();
+  const points = line.points;
+  if (points.length < 4) {
+    return;
+  }
+  graphics.moveTo(points[0]!, points[1]!);
+  for (let index = 2; index < points.length; index += 2) {
+    graphics.lineTo(points[index]!, points[index + 1]!);
+  }
+  graphics.stroke({ color: line.color, alpha: line.alpha, width: line.width });
+}
+
+/** Every dot is part of one path, so a grid of hundreds costs one shape. */
+function drawDots(graphics: Graphics, dots: SceneDots): void {
+  graphics.clear();
+  const { points } = dots;
+  if (points.length === 0 || dots.alpha <= 0) {
+    return;
+  }
+  for (let index = 0; index < points.length; index += 2) {
+    graphics.circle(points[index]!, points[index + 1]!, dots.radius);
+  }
+  graphics.fill({ color: dots.color, alpha: dots.alpha });
+}
+
+/** The grid as it was last drawn: what the scene says of it, and over what size. */
+type SceneGridDrawn = SceneGrid & { width: number; height: number };
+
+/**
+ * The whole grid is one shape, whichever kind it is: drawn once, until the
+ * direction, the size or the panels change. It stops at the panels' edges
+ * (`grid.ts`), which are glass.
+ */
+function drawGrid(graphics: Graphics, grid: SceneGrid, width: number, height: number): void {
+  graphics.clear();
+  if (grid.alpha <= 0 || grid.step <= 0) {
+    return;
+  }
+  if (grid.style === 'lines') {
+    const lines = gridLines(grid, width, height);
+    for (let index = 0; index < lines.length; index += 4) {
+      graphics.moveTo(lines[index]!, lines[index + 1]!).lineTo(lines[index + 2]!, lines[index + 3]!);
+    }
+    graphics.stroke({ color: grid.color, alpha: grid.alpha, width: 1 });
+    return;
+  }
+  const dots = gridDots(grid, width, height);
+  for (let index = 0; index < dots.length; index += 2) {
+    graphics.circle(dots[index]!, dots[index + 1]!, grid.dot / 2);
+  }
+  graphics.fill({ color: grid.color, alpha: grid.alpha });
+}
+
+function samePanels(a: readonly Rect[], b: readonly Rect[]): boolean {
+  if (a.length !== b.length) {
+    return false;
+  }
+  for (let index = 0; index < a.length; index += 1) {
+    const first = a[index]!;
+    const second = b[index]!;
+    if (first.x !== second.x || first.y !== second.y || first.w !== second.w || first.h !== second.h) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function sameGrid(a: SceneGridDrawn | undefined, b: SceneGrid, width: number, height: number): boolean {
+  return (
+    a !== undefined &&
+    a.style === b.style &&
+    a.step === b.step &&
+    a.dot === b.dot &&
+    a.origin === b.origin &&
+    a.color === b.color &&
+    a.alpha === b.alpha &&
+    a.width === width &&
+    a.height === height &&
+    samePanels(a.covered, b.covered)
+  );
+}
+
+function drawRing(graphics: Graphics, ring: SceneRing): void {
+  graphics.clear();
+  graphics
+    .circle(ring.x, ring.y, ring.radius)
+    .stroke({ color: ring.color, alpha: 0.18 * ring.alpha, width: ring.thickness });
+  if (ring.progress > 0) {
+    // Like Canvas, an arc is joined to the path's current point, which on a
+    // fresh path is the local origin. Start the path on the ring first.
+    graphics.moveTo(ring.x, ring.y - ring.radius);
+    const end = -Math.PI / 2 + ring.progress * Math.PI * 2;
+    graphics
+      .arc(ring.x, ring.y, ring.radius, -Math.PI / 2, end)
+      .stroke({ color: ring.color, alpha: ring.alpha, width: ring.thickness });
+  }
+  // The ticker spins it around its own centre.
+  graphics.pivot.set(ring.x, ring.y);
+  graphics.position.set(ring.x, ring.y);
+}
+
+function textStyle(item: SceneText): TextStyle {
+  return new TextStyle({
+    fontFamily: item.font,
+    fontSize: item.size,
+    fontWeight: String(item.weight) as TextStyleFontWeight,
+    fill: item.color,
+    align: item.align,
+    letterSpacing: item.tracking,
+    // A glow is the one thing bitmap glyphs cannot do; the texts that have one stay canvas text.
+    ...(item.glow && item.glow.alpha > 0 ? { dropShadow: { color: item.color, alpha: item.glow.alpha, blur: item.glow.blur, distance: 0 } } : {}),
+  });
+}
+
+/** Everything about a label except where it is and what it says. */
+function lookOf(item: SceneText, into: Look): Look {
+  into.font = item.font;
+  into.size = item.size;
+  into.weight = item.weight;
+  into.color = item.color;
+  into.align = item.align;
+  into.tracking = item.tracking;
+  into.glow = item.glow && item.glow.alpha > 0 ? `${item.glow.blur}/${item.glow.alpha}` : null;
+  return into;
+}
+
+function sameLook(a: Look | null, b: Look): boolean {
+  return a !== null && a.font === b.font && a.size === b.size && a.weight === b.weight && a.color === b.color && a.align === b.align && a.tracking === b.tracking && a.glow === b.glow;
+}
+
+const scratchLook: Look = { font: '', size: 0, weight: 0, color: 0, align: 'left', tracking: 0, glow: null };
+
+function samePoints(a: Float32Array, b: Float32Array): boolean {
+  if (a === b) {
+    return true;
+  }
+  if (a.length !== b.length) {
+    return false;
+  }
+  for (let index = 0; index < a.length; index += 1) {
+    if (a[index] !== b[index]) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function sameBox(a: { x: number; y: number; w: number; h: number }, b: typeof a): boolean {
+  return a.x === b.x && a.y === b.y && a.w === b.w && a.h === b.h;
+}
+
+function sameRect(a: SceneRect | undefined, b: SceneRect): boolean {
+  return (
+    a !== undefined &&
+    sameBox(a, b) &&
+    a.fill === b.fill &&
+    a.alpha === b.alpha &&
+    a.radius === b.radius &&
+    a.stroke === b.stroke &&
+    a.strokeAlpha === b.strokeAlpha &&
+    a.strokeWidth === b.strokeWidth
+  );
+}
+
+function sameLine(a: SceneLine | undefined, b: SceneLine): boolean {
+  return a !== undefined && a.color === b.color && a.width === b.width && a.alpha === b.alpha && samePoints(a.points, b.points);
+}
+
+function sameDots(a: SceneDots | undefined, b: SceneDots): boolean {
+  return a !== undefined && a.radius === b.radius && a.color === b.color && a.alpha === b.alpha && samePoints(a.points, b.points);
+}
+
+function sameRing(a: SceneRing | undefined, b: SceneRing): boolean {
+  return (
+    a !== undefined && a.x === b.x && a.y === b.y && a.radius === b.radius && a.thickness === b.thickness && a.progress === b.progress && a.color === b.color && a.alpha === b.alpha
+  );
+}
+
+/**
+ * Draws a `Scene` with PixiJS. It keeps one object per scene key, so a label
+ * that did not change is not rasterised again, and a shape that did not change
+ * is not redrawn; graphics are redrawn in place. Rings and the cursor keep
+ * animating on the ticker between scenes.
+ */
+export class HudRenderer {
+  private readonly app: Application;
+  private readonly layers = {
+    /** The field's grid: the back of everything, under the panels as under the data. */
+    field: new Container(),
+    rects: new Container(),
+    /** The bench in 3D, over the panel under it; its corners are cut to the panel's by a mask. */
+    bench: new Container(),
+    /** The cameras' live pictures; over the panels under them, under everything drawn over them. */
+    pictures: new Container(),
+    /** 3D views of robots; between the panels under them and everything drawn over them. */
+    robots: new Container(),
+    dots: new Container(),
+    /** Every signal trace, in one shader; above the panels, under the lines and the text. */
+    traces: new Container(),
+    lines: new Container(),
+    texts: new Container(),
+    rings: new Container(),
+  };
+  private readonly nodes = new Map<string, Node>();
+  private readonly robots = new Map<string, RobotView>();
+  private readonly cameras = new Map<string, CameraView>();
+  private readonly thermals = new Map<string, ThermalView>();
+  /** The geometries of every robot's meshes, one per model and file. */
+  private readonly geometries = new MeshGeometries();
+  /** One 3D bench per site the tree places one in, by the site's id; made the first time a scene gives the site a bench. */
+  private readonly benches = new Map<string, BenchOnScreen>();
+  /** The labels over robots on a bench, by the robot's qualified id. */
+  private readonly benchLabels = new Map<string, { object: BitmapText; style: string; said: string; site: string }>();
+  private readonly cameraTags = new Map<string, CameraTag>();
+  /** Where each robot was last stood, as it was said: a robot is stood again only when that changes. */
+  private readonly lastPlaces = new Map<string, string>();
+  private readonly anchor = new Point();
+  private readonly lens = new Point();
+  /** For each robot described, whether it stands on its site's bench or in a tile of its own: said as it is described. */
+  private readonly robotsOn = new Map<string, 'bench' | 'tile'>();
+  private readonly traces = new Traces();
+  /** Raised with every scene; a node not stamped with the current one is gone from the scene. */
+  private generation = 0;
+  private width = 1;
+  private height = 1;
+  /** `WebGPU` or `WebGL`, as PixiJS reports it. */
+  readonly backend: string;
+  private pulse = 0;
+  /** Whether anything is on the scene, or moved on it, that is not drawn yet. */
+  private frameWanted = true;
+  /** A thermal camera's picture, each time a new one is drawn: the words are made on the page, the picture here. */
+  onThermalReads: ((id: string, picture: ThermalPicture | null) => void) | null = null;
+  /** When the last frame was drawn: the rings turn by the time since, not by the ticker's step, when frames are few. */
+  private drawnAt = -Infinity;
+  /** A camera's frame is waiting to be shown; it is, with the next draw a scene's interval allows. */
+  private pictured = false;
+  /** How many frames were drawn, and when the last scene came: for a test or a measurement to read. */
+  private drawn = 0;
+
+  /** How many frames have been drawn, and how many scenes have come: the two together say how much was drawn for nothing. */
+  get counts(): { drawn: number; scenes: number } {
+    return { drawn: this.drawn, scenes: this.generation };
+  }
+
+  /**
+   * How often a frame is drawn for a decoration's sake alone: rings turn and
+   * a cursor breathes with nothing else moving. The display's own rate would
+   * be spent on them for as long as the console stood still.
+   */
+  private static readonly DECORATION_MS = 1000 / 30;
+
+  private constructor(app: Application, width: number, height: number) {
+    this.app = app;
+    this.backend = app.renderer.name;
+    // The size is the canvas's from the first scene on: a canvas that never changes size is never resized.
+    this.width = Math.max(1, width);
+    this.height = Math.max(1, height);
+    // The robots are drawn as a group of their own, so that they land between the panels and everything drawn over them.
+    this.layers.robots.isRenderGroup = true;
+    this.layers.traces.addChild(this.traces.view);
+    app.stage.addChild(
+      this.layers.field,
+      this.layers.rects,
+      this.layers.bench,
+      this.layers.pictures,
+      this.layers.robots,
+      this.layers.dots,
+      this.layers.traces,
+      this.layers.lines,
+      this.layers.texts,
+      this.layers.rings,
+    );
+    app.ticker.maxFPS = 60;
+    // The ticker goes on ticking, but a frame is drawn only when there is one to draw (see `tick`).
+    app.ticker.remove(app.render, app);
+    app.ticker.add(() => this.tick());
+  }
+  static async create(options: RendererOptions): Promise<HudRenderer> {
+    // Before the first renderer: it changes how every one after uploads uniforms.
+    completeUniformUpload();
+    const app = new Application();
+    await app.init({
+      canvas: options.canvas,
+      width: options.width,
+      height: options.height,
+      resolution: options.dpr,
+      autoDensity: true,
+      antialias: true,
+      backgroundAlpha: 0,
+      preference: options.backend,
+      powerPreference: 'high-performance',
+    });
+    // Text is drawn from bitmap glyphs: a number that changes thirty times a second is then only
+    // a different set of quads, where canvas text was a picture drawn again each time. The glyphs
+    // are rasterised once, at the screen's own density.
+    BitmapFontManager.defaultOptions.resolution = Math.min(options.dpr, 2);
+    // What the graphics device rejects, it reports here and nowhere else: without this it passes in silence.
+    const device = (app.renderer as unknown as { device?: { gpu?: { device?: GPUDevice } } }).device?.gpu?.device;
+    device?.addEventListener('uncapturederror', (event: GPUUncapturedErrorEvent) => {
+      console.error('The graphics device rejected a command:', event.error.message.slice(0, 600));
+    });
+    return new HudRenderer(app, options.width, options.height);
+  }
+
+  resize(width: number, height: number, dpr: number): void {
+    if (this.app.renderer.resolution !== dpr) {
+      this.app.renderer.resolution = dpr;
+    }
+    this.width = Math.max(1, width);
+    this.height = Math.max(1, height);
+    this.app.renderer.resize(width, height);
+    // A canvas made another size is blank until drawn into.
+    this.frameWanted = true;
+  }
+
+  update(scene: Scene): void {
+    const generation = ++this.generation;
+    this.frameWanted = true;
+    this.traces.draw(scene.traces, this.width, this.height);
+
+    if (scene.grid) {
+      const node = this.node('grid', 'grid') as Drawing;
+      node.generation = generation;
+      // The grid is the size of the HUD itself; it is drawn again only when that or the direction changes.
+      if (!sameGrid(node.item as SceneGridDrawn | undefined, scene.grid, this.width, this.height)) {
+        drawGrid(node.object, scene.grid, this.width, this.height);
+        node.item = { ...scene.grid, width: this.width, height: this.height };
+      }
+    }
+
+    for (const rect of scene.rects) {
+      const node = this.node(rect.key, 'rect') as Drawing;
+      node.generation = generation;
+      if (!sameRect(node.item as SceneRect | undefined, rect)) {
+        drawRect(node.object, rect);
+        node.item = rect;
+      }
+    }
+    for (const robot of scene.robots) {
+      const view = this.robots.get(robot.id);
+      if (!view) {
+        continue;
+      }
+      // A tile shows its robot once it can be shown whole.
+      view.view.visible = view.arrived;
+      view.setRect(robot.rect);
+      view.setStyle(robot.style);
+      if (robot.pose) {
+        view.setPose(robot.pose);
+      }
+    }
+    for (const camera of scene.cameras) {
+      const view = this.cameras.get(camera.key);
+      if (!view) {
+        continue;
+      }
+      view.setRect(camera.rect);
+    }
+    for (const thermal of scene.thermals) {
+      const view = this.thermals.get(thermal.key);
+      if (!view) {
+        continue;
+      }
+      view.setRect(thermal.rect);
+      view.setPalette(thermal.palette);
+    }
+    // A bench for each site the tree gives one: its robots where they stand, its cameras where they are, and its corner.
+    // The cameras that are on a bench are kept apart, to take the others off it afterwards.
+    const onBench = new Set<string>();
+    const benched = new Set<string>();
+    for (const bench of scene.benches) {
+      benched.add(bench.site);
+      const at = this.benchFor(bench.site);
+      const { rect, radius } = bench;
+      at.view.setRect(rect);
+      at.view.setOrbit(bench.orbit);
+      if (!sameRect(at.maskRect, { ...rect, fill: 0, alpha: 0, key: '', radius })) {
+        at.mask.clear().roundRect(rect.x, rect.y, rect.w, rect.h, radius).fill(0xffffff);
+        at.maskRect = { key: '', ...rect, fill: 0, alpha: 0, radius };
+      }
+      at.view.setLook(bench.look);
+      at.panel = rect;
+      for (const robot of bench.robots) {
+        const model = at.view.robot(robot.id);
+        if (!model) {
+          continue;
+        }
+        const place = JSON.stringify(robot.place);
+        if (this.lastPlaces.get(robot.id) !== place) {
+          this.lastPlaces.set(robot.id, place);
+          at.view.place(robot.id, robot.place);
+        }
+        if (robot.pose) {
+          model.setPose(robot.pose);
+        }
+        // The bench says a robot's name, and why it is not there where it could not be read: that it is still
+        // arriving is plain from the parts of it that are, and the words would run into its neighbours'.
+        const text = robot.failed && robot.note ? `${robot.label}: ${robot.note}` : robot.label;
+        const label = this.benchLabel(robot.id, bench.label, bench.site);
+        if (label.said !== text) {
+          label.said = text;
+          label.object.text = text;
+        }
+        // Its name is plain over a robot that is there, and faint over the place of one that is still coming.
+        label.object.visible = true;
+        label.object.alpha = at.view.revealed(robot.id) ? 1 : NAME_COMING;
+      }
+      // Each camera on the bench is drawn where it is, in the colour that is its own, with its name over it in the same; the name follows it as the arm carries it.
+      at.view.setCameras(bench.cameras);
+      for (const camera of bench.cameras) {
+        onBench.add(camera.key);
+        const tag = this.cameraTag(camera.key, { ...bench.label, color: camera.color }, bench.site);
+        if (tag.said !== camera.label) {
+          tag.said = camera.label;
+          tag.object.text = camera.label;
+        }
+        tag.ringLook = { color: camera.color, ...bench.ring };
+        tag.onBench = true;
+      }
+      // The corner says which way the camera looks at the bench, for whoever wants to ask for that view by name.
+      const corner = this.benchCornerOf(bench.label, at);
+      corner.object.position.set(rect.x + 18, rect.y + rect.h - 18);
+      corner.object.visible = true;
+    }
+    // A bench the tree gives its site no more is off the screen, with the cameras that were on it.
+    this.layers.bench.visible = scene.benches.length > 0;
+    for (const [site, at] of this.benches) {
+      const shown = benched.has(site);
+      at.view.view.visible = shown;
+      at.mask.visible = shown;
+      if (!shown) {
+        at.panel = null;
+        if (at.corner) {
+          at.corner.object.visible = false;
+        }
+      }
+    }
+    for (const [key, tag] of this.cameraTags) {
+      if (!onBench.has(key)) {
+        tag.onBench = false;
+        tag.object.visible = false;
+        tag.ring.visible = false;
+      }
+    }
+    for (const [id, label] of this.benchLabels) {
+      if (!scene.benches.some((bench) => bench.robots.some((robot) => robot.id === id))) {
+        label.object.visible = false;
+      }
+    }
+
+    for (const dots of scene.dots) {
+      const node = this.node(dots.key, 'dots') as Drawing;
+      node.generation = generation;
+      if (!sameDots(node.item as SceneDots | undefined, dots)) {
+        drawDots(node.object, dots);
+        node.item = dots;
+      }
+    }
+    for (const line of scene.lines) {
+      const node = this.node(line.key, 'line') as Drawing;
+      node.generation = generation;
+      if (!sameLine(node.item as SceneLine | undefined, line)) {
+        drawLine(node.object, line);
+        node.item = line;
+      }
+    }
+    for (const ring of scene.rings) {
+      const node = this.node(ring.key, 'ring') as Drawing;
+      node.generation = generation;
+      // The ticker turns these by their transform, which is no reason to draw them again.
+      if (!sameRing(node.item as SceneRing | undefined, ring)) {
+        drawRing(node.object, ring);
+        node.item = ring;
+      }
+    }
+    for (const item of scene.texts) {
+      const node = this.node(item.key, 'text') as Label;
+      node.generation = generation;
+      if (!sameLook(node.look, lookOf(item, scratchLook))) {
+        // Only a glowing label is drawn on a canvas; every other is bitmap glyphs.
+        const glowing = scratchLook.glow !== null;
+        if ((node.object instanceof BitmapText) === glowing) {
+          node.object.destroy();
+          node.object = glowing ? new Text({ text: '', style: textStyle(item) }) : new BitmapText({ text: '', style: textStyle(item) });
+          this.layers.texts.addChild(node.object);
+          node.text = '';
+        } else {
+          node.object.style = textStyle(item);
+        }
+        node.look = { ...scratchLook };
+      }
+      // A label's text is laid out again only when what it says changed.
+      if (node.text !== item.text) {
+        node.text = item.text;
+        node.object.text = item.text;
+      }
+      node.object.anchor.set(item.align === 'center' ? 0.5 : item.align === 'right' ? 1 : 0, 0);
+      node.object.position.set(item.x, item.y);
+      node.object.alpha = item.alpha;
+    }
+
+    for (const [id, view] of this.robots) {
+      if (!scene.robots.some((robot) => robot.id === id)) {
+        view.view.visible = false;
+      }
+    }
+    for (const [id, view] of this.cameras) {
+      if (!scene.cameras.some((camera) => camera.key === id)) {
+        view.sprite.visible = false;
+      }
+    }
+    for (const [id, view] of this.thermals) {
+      if (!scene.thermals.some((thermal) => thermal.key === id)) {
+        view.sprite.visible = false;
+      }
+    }
+
+    for (const [key, node] of this.nodes) {
+      if (node.generation !== generation) {
+        node.object.destroy();
+        this.nodes.delete(key);
+      }
+    }
+  }
+
+  /** A robot to draw. It stays hidden until a scene gives it its place: on the bench of its site, or in a tile of its own. */
+  describeRobot(spec: RobotSpec, standIn: 'bench' | 'tile'): void {
+    this.forgetRobot(spec.id);
+    this.robotsOn.set(spec.id, standIn);
+    if (standIn === 'bench') {
+      // The robot's id says its site: the site's id, and its key in that site.
+      this.benchFor(unqualified(spec.id)?.site ?? '').view.addRobot(spec.id, spec);
+      return;
+    }
+    const view = new RobotView(spec, DEFAULT_ROBOT_STYLE, this.geometries);
+    view.view.visible = false;
+    this.layers.robots.addChild(view.view);
+    this.robots.set(spec.id, view);
+  }
+
+  robotMesh(id: string, file: string, buffer: ArrayBuffer): void {
+    if (this.robotsOn.get(id) === 'bench') {
+      const view = this.benches.get(unqualified(id)?.site ?? '')?.view;
+      const model = view?.robot(id);
+      if (view && model) {
+        model.addMesh(file, () => parseStl(buffer));
+        // The robot has grown under where it stands: it is stood on the floor again, and shown when it is whole.
+        view.settled(id, performance.now());
+      }
+      return;
+    }
+    this.robots.get(id)?.addMesh(file, () => parseStl(buffer), performance.now());
+  }
+
+  /** Nothing more of a robot will arrive: what has is all there is, and it is shown. */
+  robotSettled(id: string): void {
+    if (this.robotsOn.get(id) === 'bench') {
+      this.benches.get(unqualified(id)?.site ?? '')?.view.complete(id, performance.now());
+      return;
+    }
+    this.robots.get(id)?.settle(performance.now());
+  }
+
+  /** The bench of a site on the screen, made the first time it is wanted: its view, seen through the shape of its panel. */
+  private benchFor(site: string): BenchOnScreen {
+    let at = this.benches.get(site);
+    if (!at) {
+      const view = new BenchView(this.geometries);
+      const mask = new Graphics();
+      view.view.mask = mask;
+      this.layers.bench.addChild(view.view, mask);
+      at = { view, mask, maskRect: undefined, panel: null, corner: null };
+      this.benches.set(site, at);
+    }
+    return at;
+  }
+
+  /** A camera to show. Its stream runs here, and it stays invisible until a scene gives it its place. */
+  camera(id: string, queue: string, url: string, report: (status: CameraStatus, info: CameraInfo) => void): void {
+    this.cameraStop(id);
+    const view = new CameraView(report);
+    view.sprite.visible = false;
+    this.layers.pictures.addChild(view.sprite);
+    this.cameras.set(id, view);
+    view.follow(queue, url);
+  }
+
+  cameraStop(id: string): void {
+    const view = this.cameras.get(id);
+    if (view) {
+      view.destroy();
+      this.cameras.delete(id);
+      this.frameWanted = true;
+    }
+  }
+
+  /** A thermal camera to show. Its stream runs here, as a camera's does, and it stays invisible until a scene gives it its place. */
+  thermal(id: string, queue: string, url: string, report: (status: ThermalStatus, held: ThermalHeld | null) => void): void {
+    this.thermalStop(id);
+    const view = new ThermalView(report);
+    view.sprite.visible = false;
+    this.layers.pictures.addChild(view.sprite);
+    this.thermals.set(id, view);
+    view.follow(queue, url);
+  }
+
+  /** A thermal camera held at an entry of its queue as it was recorded, in place of its live frames. */
+  thermalAt(id: string, entry: bigint): void {
+    this.thermals.get(id)?.at(entry);
+  }
+
+  /** A thermal camera back to its live frames. */
+  thermalLive(id: string): void {
+    this.thermals.get(id)?.live();
+  }
+
+  thermalStop(id: string): void {
+    const view = this.thermals.get(id);
+    if (view) {
+      view.destroy();
+      this.thermals.delete(id);
+      this.frameWanted = true;
+    }
+  }
+
+  forgetRobot(id: string): void {
+    const site = unqualified(id)?.site ?? '';
+    this.benches.get(site)?.view.removeRobot(id);
+    this.lastPlaces.delete(id);
+    this.robotsOn.delete(id);
+    const label = this.benchLabels.get(id);
+    if (label) {
+      label.object.destroy();
+      this.benchLabels.delete(id);
+    }
+    const view = this.robots.get(id);
+    if (view) {
+      view.destroy();
+      this.robots.delete(id);
+    }
+  }
+
+  private node(key: string, kind: Node['kind']): Node {
+    let node = this.nodes.get(key);
+    if (!node) {
+      node =
+        kind === 'text'
+          ? { kind, object: new BitmapText({ text: '', style: new TextStyle() }), look: null, text: '', generation: 0 }
+          : { kind, object: new Graphics(), generation: 0 };
+      const layer = this.layerOf(kind);
+      layer.addChild(node.object);
+      this.nodes.set(key, node);
+    }
+    return node;
+  }
+
+  /** The order of the layers is the order things are drawn: the grid, panels, robots, dots, traces, lines, text, rings. */
+  private layerOf(kind: Node['kind']): Container {
+    switch (kind) {
+      case 'grid':
+        return this.layers.field;
+      case 'rect':
+        return this.layers.rects;
+      case 'dots':
+        return this.layers.dots;
+      case 'text':
+        return this.layers.texts;
+      case 'ring':
+        return this.layers.rings;
+      default:
+        return this.layers.lines;
+    }
+  }
+
+  /** The label over a robot on the bench; made the first time it is wanted, and set again when how it is written changes. */
+  private benchLabel(id: string, style: BenchLabelStyle, site: string): { object: BitmapText; style: string; said: string; site: string } {
+    const key = `${style.font}/${style.size}/${style.weight}/${style.color}/${style.tracking}`;
+    let label = this.benchLabels.get(id);
+    if (!label) {
+      const object = new BitmapText({ text: '', style: new TextStyle() });
+      // The name hangs from the top of the robot's reach.
+      object.anchor.set(0.5, 1);
+      this.layers.texts.addChild(object);
+      label = { object, style: '', said: '', site };
+      this.benchLabels.set(id, label);
+    }
+    if (label.style !== key) {
+      label.object.style = new TextStyle({ fontFamily: style.font, fontSize: style.size, fontWeight: String(style.weight) as TextStyleFontWeight, fill: style.color, letterSpacing: style.tracking });
+      label.style = key;
+    }
+    return label;
+  }
+
+  /** A camera's name over it on the bench, and the ring at its lens; made the first time they are wanted. */
+  private cameraTag(key: string, style: BenchLabelStyle, site: string): CameraTag {
+    const look = `${style.font}/${style.size}/${style.weight}/${style.color}/${style.tracking}`;
+    let tag = this.cameraTags.get(key);
+    if (!tag) {
+      const object = new BitmapText({ text: '', style: new TextStyle() });
+      // The name hangs from above the camera.
+      object.anchor.set(0.5, 1);
+      this.layers.texts.addChild(object);
+      const ring = new Graphics();
+      this.layers.lines.addChild(ring);
+      tag = { key, site, object, style: '', said: '', ring, ringLook: { color: 0, radius: 0, width: 0, alpha: 0 }, drawn: '', onBench: false };
+      this.cameraTags.set(key, tag);
+    }
+    if (tag.style !== look) {
+      tag.object.style = new TextStyle({ fontFamily: style.font, fontSize: style.size, fontWeight: String(style.weight) as TextStyleFontWeight, fill: style.color, letterSpacing: style.tracking });
+      tag.style = look;
+    }
+    return tag;
+  }
+
+  /**
+   * Puts a camera's name over it and draws the ring at its lens, from where
+   * the camera is now. The ring is drawn again only when it has moved.
+   */
+  private follow(tag: CameraTag): void {
+    const bench = this.benches.get(tag.site);
+    const lens = bench ? bench.view.cameraPoint(tag.key, this.lens) : null;
+    // The bench is seen through its panel: a camera carried out of it is not on the screen, and nor is its name.
+    const panel = bench?.panel ?? null;
+    const shown = lens !== null && panel !== null && lens.x >= panel.x && lens.x <= panel.x + panel.w && lens.y >= panel.y && lens.y <= panel.y + panel.h;
+    tag.object.visible = shown;
+    tag.ring.visible = shown;
+    if (!shown || !lens) {
+      tag.drawn = '';
+      return;
+    }
+    const name = bench!.view.cameraPoint(tag.key, this.anchor, CAMERA_NAME_GAP);
+    if (name) {
+      tag.object.position.set(name.x, name.y);
+    }
+    const { color, radius, width, alpha } = tag.ringLook;
+    const said = `${color} ${radius} ${width} ${alpha} ${lens.x.toFixed(1)} ${lens.y.toFixed(1)}`;
+    if (tag.drawn === said) {
+      return;
+    }
+    tag.drawn = said;
+    tag.ring.clear().circle(lens.x, lens.y, radius).stroke({ color, alpha, width });
+  }
+
+  /** A bench's corner, in the corner's own hand; set again only when how it is written changes. */
+  private benchCornerOf(style: BenchLabelStyle, at: BenchOnScreen): { object: BitmapText; style: string; said: string } {
+    const key = `${style.font}/${style.size}/${style.weight}/${style.color}/${style.tracking}`;
+    if (!at.corner) {
+      const object = new BitmapText({ text: '', style: new TextStyle() });
+      object.anchor.set(0, 1);
+      this.layers.texts.addChild(object);
+      at.corner = { object, style: '', said: '' };
+    }
+    const corner = at.corner;
+    if (corner.style !== key) {
+      corner.object.style = new TextStyle({ fontFamily: style.font, fontSize: style.size - 2, fontWeight: String(style.weight) as TextStyleFontWeight, fill: style.color, letterSpacing: style.tracking + 1.2 });
+      corner.style = key;
+    }
+    return corner;
+  }
+
+  /**
+   * Before each draw: the bench's camera goes on along its orbit, robots rise
+   * into their places, and each camera's newest frame becomes its picture.
+   * Then a frame is drawn if anything came of it, or if a scene did since the
+   * last one. The ticker runs at the display's rate, twice or four times the
+   * rate anything arrives: a frame drawn for each of them was twice or four
+   * times the work of the drawing, on the processor and on the device, for
+   * pictures that were the same.
+   */
+  private tick(): void {
+    // What the geometry stores replaced in the frames before is read by nothing now.
+    releaseReplacedGeometry();
+    const now = performance.now();
+    let moved = false;
+    for (const at of this.benches.values()) {
+      moved = at.view.tick(now) || moved;
+    }
+    for (const view of this.robots.values()) {
+      moved = view.tick(now) || moved;
+    }
+    let pictured = false;
+    for (const view of this.cameras.values()) {
+      pictured = view.tick() || pictured;
+    }
+    for (const [id, view] of this.thermals) {
+      if (view.tick()) {
+        pictured = true;
+        // The picture as drawn: what it measures where the camera's calibration gave degrees, and where its frame is from.
+        this.onThermalReads?.(id, view.picture);
+      }
+    }
+    this.pictured ||= pictured;
+    // Each bench's corner says the viewpoint its camera is at or leaving.
+    for (const at of this.benches.values()) {
+      if (at.corner?.object.visible) {
+        const said = (at.view.viewpoint ?? '').toUpperCase();
+        if (at.corner.said !== said) {
+          at.corner.said = said;
+          at.corner.object.text = said;
+        }
+      }
+    }
+    // A robot's name goes over the top of its reach, wherever on the bench that is from here; one that would be
+    // written over another is lifted just above it, and one whose robot is not over its bench's panel is left out
+    // (a name that leaked out of the panel landed in another site's timeline).
+    const namesBySite = new Map<string, Array<{ object: BitmapText; spot: NameSpot }>>();
+    for (const [id, label] of this.benchLabels) {
+      if (!label.object.visible) {
+        continue;
+      }
+      const at = this.benches.get(label.site);
+      const anchor = at?.view.anchorOf(id, this.anchor) ?? null;
+      const panel = at?.panel ?? null;
+      const over = anchor !== null && panel !== null && anchor.x >= panel.x && anchor.x <= panel.x + panel.w && anchor.y >= panel.y && anchor.y <= panel.y + panel.h;
+      if (!over || !anchor) {
+        label.object.visible = false;
+        continue;
+      }
+      const names = namesBySite.get(label.site) ?? [];
+      names.push({ object: label.object, spot: { x: anchor.x, y: anchor.y, width: label.object.width, height: label.object.height } });
+      namesBySite.set(label.site, names);
+    }
+    for (const [site, names] of namesBySite) {
+      const panel = this.benches.get(site)?.panel;
+      if (!panel) {
+        continue;
+      }
+      const places = namesOnBench(names.map((name) => name.spot), panel);
+      names.forEach((name, index) => {
+        const place = places[index] ?? null;
+        name.object.visible = place !== null;
+        if (place) {
+          name.object.position.set(place.x, place.y);
+        }
+      });
+    }
+    // A camera's name and its ring go where the camera has been carried.
+    for (const tag of this.cameraTags.values()) {
+      if (tag.onBench) {
+        this.follow(tag);
+      }
+    }
+    // A camera's frame is shown with the next draw a scene's interval allows, not in one of its own: scenes come
+    // thirty times a second, and a draw for the camera alone between them was one more draw for a picture a
+    // moment sooner. Rings turning and a cursor breathing, with nothing else moving, get a draw at a rate of their own.
+    const sinceDrawn = now - this.drawnAt;
+    if (!this.frameWanted && !moved) {
+      if (this.pictured && sinceDrawn >= SCENE_INTERVAL_MS) {
+        this.pictured = false;
+      } else {
+        let decorating = false;
+        for (const [key, node] of this.nodes) {
+          // A timeline's cursor breathes; a console shows one timeline to a site.
+          if ((node.kind === 'ring' || (node.kind === 'line' && isCursor(key))) && node.object.visible) {
+            decorating = true;
+            break;
+          }
+        }
+        if (!decorating || sinceDrawn < HudRenderer.DECORATION_MS) {
+          return;
+        }
+      }
+    }
+    this.frameWanted = false;
+    this.pictured = false;
+    this.pulse += sinceDrawn * 0.001;
+    this.drawnAt = now;
+    const breath = 0.7 + 0.3 * Math.sin(this.pulse * Math.PI);
+    for (const [key, node] of this.nodes) {
+      if (node.kind === 'ring') {
+        node.object.rotation = this.pulse * 0.9;
+      } else if (node.kind === 'line' && isCursor(key)) {
+        node.object.alpha = breath;
+      }
+    }
+    this.app.render();
+    this.drawn += 1;
+  }
+
+  destroy(): void {
+    for (const view of this.robots.values()) {
+      view.destroy();
+    }
+    this.robots.clear();
+    for (const view of this.cameras.values()) {
+      view.destroy();
+    }
+    this.cameras.clear();
+    for (const view of this.thermals.values()) {
+      view.destroy();
+    }
+    this.thermals.clear();
+    for (const at of this.benches.values()) {
+      at.view.destroy();
+      at.mask.destroy();
+      at.corner?.object.destroy();
+    }
+    this.benches.clear();
+    for (const tag of this.cameraTags.values()) {
+      tag.object.destroy();
+      tag.ring.destroy();
+    }
+    this.cameraTags.clear();
+    this.traces.destroy();
+    this.app.destroy(true);
+  }
+}

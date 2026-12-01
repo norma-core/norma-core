@@ -1,0 +1,460 @@
+# NormaCore Cockpit
+
+A desktop console for stations that are somewhere else: a robot on the bench,
+a machine on the shop floor, a Raspberry Pi on the other side of a bad Wi-Fi
+link. The console is only a client. Nothing is installed on the station, and
+it has no way to change what the station does: it observes.
+
+It is early. It shows what a station records, as it records it, draws the
+robots it reports in 3D from their own descriptions, and lets you scrub back
+through what was recorded before. Several stations can be open at once, each a
+**site** of its own with its own bench and its own timeline, in one window and
+one tree of station.
+
+![The console, following a station](docs/console-live.png)
+
+*Shown against a simulated station; its four signals are the test telemetry.*
+
+## What it does
+
+- **Connects to any station.** Type `robot.local`, `10.0.0.5:8889`, or the
+  address you open the station's web interface at. It reconnects by itself
+  when the link drops, and says so while it does.
+- **Several stations at once.** Each station the console is attached to is a
+  **site**: its own bench in 3D, its own signals and its own timeline, in the
+  one window. The bar names each site and says how its station is doing; `+`
+  attaches another, and launching the app again with a `--station` adds that
+  station to the window already open. One tree arranges every site, each
+  component saying which is its own. Nothing is assumed about how two sites
+  stand to each other: a site is a station with a bench and a recording.
+- **Shows what is moving.** Every number the station reports is discovered as
+  it appears, including from devices this console knows nothing about. The
+  four that move most become lanes on their own; pin others from the list.
+- **Reads the bench.** A station groups its servos by serial port. The
+  console reads each bus as the robot it is taken to be: six servos is a
+  SO-101, eight an ElRobot, five the lamp, and a leader from a follower by the
+  voltage its servos run on. Each robot is drawn in 3D from the URDF and
+  meshes the station serves, moving as its servos report, and follows the
+  same look as the rest of the interface. What was assumed rather than given
+  is said in words, with where each fact came from, and everything a bench
+  resolves to can be corrected one operation at a time. That is all the
+  console assumes: which arms a station has, how many, whether there is a
+  lamp, where things stand and what a camera is mounted on are an agent's to
+  say, through the link below. Nothing in the console is modelled on any one
+  real bench.
+- **Shows a robot from the moment it is known.** A station says which servos it has; its description is
+  a few kilobytes, and the console has a low-poly copy of the arms and the lamp this repository
+  describes. A robot therefore stands in as a translucent ghost — its own shape, at its place, moving
+  with its servos — until the station's meshes have all arrived, then fades into the robot itself. A
+  model the console has no copy of is drawn as its bones; a robot with no ghost at all rises into its
+  place as before. The copies are made from the meshes in the repository by `scripts/make-ghosts.mjs`.
+- **Shows the bench as a place.** The robots stand together in one 3D scene,
+  on a lit floor, each at the place it was given, and cast shadows as they do
+  on a table. Each arrives whole, rising from the floor once every part of it
+  is read, and the camera makes room for it smoothly. The camera walks an
+  orbit: three views of the bench by default, changing slowly so that nothing
+  stays hidden behind anything else.
+- **Shows cameras live, and where they are.** Each camera the station records
+  is a live picture beside the bench, decoded in the worker, so the main
+  thread never carries a frame. Several cameras are each a stream of their
+  own. Where each one is, an agent says: fixed to a link of an arm, it is
+  drawn there and goes wherever the arm takes it; standing on the bench, it
+  is drawn on a post at its place. Each camera has a colour of its own: the
+  marker and its name on the bench, and the dot before its name on its
+  picture, so with several cameras you can see which picture is which. Until
+  someone says where a camera is, nothing is drawn for it.
+- **Shows a servo's readings as signals.** Where each servo is, how warm
+  it is, what it draws and on what voltage: each is a signal like any other,
+  in the list, pinnable as a lane, with its history. They are left out of
+  the lanes that appear by themselves.
+- **Components made on the way.** An agent can define a new kind of
+  component from a few parts (a number, bars, a table) that show the
+  signals it names, and place it in the tree like any other. One defined for
+  a robot is placed once per arm, and finds that arm's readings itself.
+- **Is an MCP server.** Any MCP client on the machine (ZCode, Claude
+  Desktop) connects to the console over HTTP and works with the same
+  methods as tools: it reads the layout and the bench, arranges the screen,
+  says what the bench is, makes components on the way — and sees the screen
+  in a picture, before it begins and after each change.
+- **One timeline for everything.** The whole recording on one strip, the
+  visible window inside it, and a row per part of the station showing when its
+  queues produced new data — however long the recording is: it is sampled a
+  point at a time where it is too long to walk through, so a station that has
+  recorded for hours answers in seconds. The panel is there from the first
+  frame, saying that history is being sampled.
+- **Scrub, zoom, pan.** Drag the timeline to read any moment back, with the
+  frame number and the values under the cursor. Scroll to zoom. Hold Shift
+  and drag to pan. `Space` returns to live.
+- **The recordings of several sites on one clock.** A `recordings` component
+  puts each site's recording on one band, a row each, on the console's clock:
+  the console has measured each station's clock against its own (off the
+  pings), so two recordings stand beside each other as they happened. Drag
+  on it to put every site at one moment, each by its own station's clock;
+  scroll and Shift-drag zoom and pan them all; `Space` returns them all to
+  live. An agent does the same with `sites.seek` and `sites.live`.
+- **Tells you when it cannot.** A station that speaks another protocol
+  version, an address that is not one, a station that is unreachable: each is
+  stated in words, and nothing is retried that cannot succeed.
+
+The interface is drawn with PixiJS in a Web Worker, so the main thread is
+left to the station's frames, the input and the page around it. Every signal
+trace is one shader on the GPU, which reads the samples from a texture and
+measures each pixel's distance to the line, and text is bitmap glyphs; the
+main thread builds a scene thirty times a second at most and makes nothing
+in between that it can keep. Following a station, the main thread is idle 94%
+of the time; with two stations in one window it took 1.3% of a core against
+0.7 for one, measured over 45 seconds without a profiler. WebGPU is used
+where the machine has it, and WebGL otherwise.
+The robots are drawn with [PixiJS 3D](https://github.com/pixijs/3d) on the
+same canvas, between the panels and the text over them. Text, controls and
+the signal list are ordinary DOM. The fonts are bundled (Inter, JetBrains
+Mono, IBM Plex Sans and Mono, Barlow Semi Condensed; SIL Open Font Licence),
+so the console looks the same on every platform and offline.
+
+## What it does not do yet
+
+- Show a video camera's frames as they were recorded while the timeline is
+  paused. A thermal camera's are (below); a video camera's tile goes on
+  showing live frames.
+- Stand a robot in as a ghost on a tile: the low-poly shapes are drawn on a
+  bench; a robot a site has no bench for appears whole, in its tile.
+- Keep a layout from one run to the next, per set of connected devices or at
+  all (which sites were shown is kept); the kinds made on the way; and put
+  an agent inside the console. The link is there (below), as an MCP server
+  among other things: an agent outside rearranges the screen while you
+  watch, and every change can be taken back.
+- Link sites to each other, or let what one station reports make another
+  station act. A station mirrors its own motors within itself; from one site
+  to another the console reads and shows, and sends nothing. Links between
+  sites, and acting, are designed for and not built.
+- Let a person correct what a robot is taken to be, other than through the
+  console's API. An agent, inside or outside the interface, is a later step.
+- Make a component of parts other than a number, bars and a table: a
+  sparkline of its own, a camera's picture or a robot in 3D inside a
+  component made on the way.
+- Keep the kinds made on the way from one run to the next.
+- Draw the Dogzilla: the repository has no description of it.
+- Change a robot's description: it uses what the station serves.
+- Send commands, or anything else that changes the station's state.
+- Find stations on the network; you type an address.
+- Authenticate or pair with a station. It connects with `wss://` when given
+  such an address, and has no credentials of its own.
+- Update itself.
+- Package for Windows or Linux. The configuration is there; it has only been
+  built for macOS on Apple silicon.
+
+## The screen is a tree
+
+What is on the screen, and where, is one piece of data: a **tree of station**.
+Rows and columns share their space by weight; a component is a leaf. A tree
+cannot describe two things in one place, and it fits any window, so a person or
+an agent can arrange the screen by writing one down and change it with one
+number. Before anyone says otherwise, one is made from what is connected: the
+bench takes the main area, the cameras and the signal traces take a column
+beside it, and the timeline lies along the bottom.
+
+```json
+{
+  "column": [
+    { "row": [
+      { "kind": "bench", "weight": 3, "options": { "orbit": {
+        "points": ["front-right", "front", { "name": "the lamp", "azimuth": 40, "elevation": 20,
+                   "distance": 0.5, "target": { "robot": "bus:ADAPTER-A|/dev/ttyACM0" } }],
+        "dwell": 8, "travel": 2 } } },
+      { "column": [ { "kind": "camera", "key": "camera:…" }, { "kind": "signals" } ], "weight": 1 }
+    ] },
+    { "kind": "timeline", "min": 230, "weight": 0.15 }
+  ]
+}
+```
+
+The kinds built in are `bench` (the whole station in 3D), `robot` (one robot in
+3D, by key), `camera` (one camera live, by key), `thermal` (one thermal camera
+live, by key), `signals` (the signal traces), `timeline`, and `recordings`
+(the recordings of several sites on one band, one to a console). A tree names
+them; what each needs from a station, and the least room it takes, is in one
+library (`src/layout/kinds.ts`), where a kind defined on the way from shared
+parts will join them.
+
+With several sites, every component may say which is its own (`"site"`, by
+the id `console.describe` gives it); one left out is the first site's.
+`bench`, `signals` and `timeline` are a site's own — one of each in a site,
+with no key — and a robot's or a camera's key is looked up in its component's
+site alone, since two stations may well have the same keys. Before anyone says
+otherwise, several sites get a column each, side by side, every site its main
+area over its own timeline. A site the console does not have is refused in
+words, and a tree that forgets a site is warned of it.
+
+The **recordings** band is the one component that belongs to no site. It puts
+the recordings of the sites on one clock, the console's: a row a site, its
+stretch, what each moment recorded, the window its timeline shows and where
+its cursor is, over one axis with ticks. Each station keeps its own wall
+clock; the console measures each against its own off the pings (the quickest
+of the last sixteen) and takes the difference off. Until a station's clock has
+been read its row stands on its raw time and says so. Dragging on the band
+pauses every site it shows and puts each cursor at the same moment on its own
+station's clock; the wheel and Shift-drag zoom and pan them all; `Space`
+returns them all to live. It is placed like any other component, above the
+sites' row as `{"kind": "recordings", "weight": 0.2}`, and its `sites` option
+names which to show: every site where none is named.
+
+A camera is placed as the kind that shows what it records. The console reads
+it off the queue the camera records to: a HikMicro thermal camera is a
+`thermal`, and a tree that places it as a `camera` is refused, in words that
+say why. A camera whose stream no component shows (a queue of a type the
+console has no kind for) is placed as nothing: it is on the bench, and an
+agent is told so rather than given a tile that would stay empty. A thermal
+camera's tile shows its frames in false colour and, where the station kept
+the camera's calibration, what the picture measures in degrees Celsius: the
+least and the most of it, and the centre's own, with a cross marking the
+point it is read at. The palette is an option of the component, set in a tree
+or with an edit (`{"op":"options","kind":"thermal","options":{"palette":"arctic"}}`:
+`arctic`, `iron` (the default), `silver` or `terminator`); what a kind takes
+by way of options is in the library, and what it does not take is refused in
+words. While the timeline is paused, a thermal camera's picture is the frame
+recorded at the moment shown, found from the station's index, and the tile
+says it is a recorded frame and when. It can be mounted on a robot or stood
+on the bench like any camera.
+
+The bench's **camera orbit** is data too, in the bench's options: a list of
+viewpoints (a named one, or azimuth, elevation and distance, with what it looks
+at and its lens), how long to rest on each and how long the move takes. The
+camera walks it until another orbit arrives, then goes from where it is to the
+new one's first point. Its corner says which viewpoint it is at.
+
+A layout can be opened with: `?layout=<the tree as JSON>` in the renderer's
+address, with `?theme=` and `?station=`. Whichever way the tree changes, the
+screen goes to the new arrangement rather than jumping: every part travels
+from where it was to where it is going, a new one grows into its place, and
+the first arrangement grows into place when the console opens.
+
+## An agent says what the bench is, and arranges the screen
+
+The same tree can be set by an agent outside the console, while you watch and
+comment. The console listens on this machine whenever it runs (start it with
+`COCKPIT_AGENT=0` if it should not). The link is an HTTP endpoint on
+127.0.0.1 only, protected by a token: `http://127.0.0.1:47632/mcp` unless
+that port is taken, and a token made once and kept, so that a client's
+configuration stays the same from one run to the next.
+
+### As an MCP server
+
+The console speaks the Model Context Protocol over Streamable HTTP: the
+methods below are its tools (`layout_apply` is `layout.apply`), and the
+screen, the layout, the bench of each site and the console are resources to
+read before changing anything. To connect a client, have the console write
+its entry:
+
+```bash
+node scripts/agent.mjs mcp-config
+```
+
+It prints a ready-made entry with the token in it, to paste as it is. In
+ZCode that entry goes under `mcp.servers` in `~/.zcode/cli/config.json` (or
+through Settings → MCP):
+
+```json
+{
+  "mcp": {
+    "servers": {
+      "station-cockpit": { "type": "http", "url": "http://127.0.0.1:47632/mcp", "headers": { "Authorization": "Bearer …" } }
+    }
+  }
+}
+```
+
+Claude Desktop takes the same entry under `mcpServers`. A client that only
+talks to servers over their input and output reaches it through
+`mcp-remote` (`scripts/agent.mjs mcp-config` writes that command too). A
+client that cannot show the token keeps working after the console restarts;
+it is told nothing when the console is not running.
+
+The server can **show the screen**. Its `screenshot` tool answers with a
+picture of the console's window as it is now — the whole window, at its own
+size, as a png — and `cockpit://screen` is the same picture as a resource. An
+agent that arranges a screen takes one before it begins and another after
+each change, where a person at the screen would only look. `scale` (0.25 to
+2) makes the picture smaller or larger than the window, and `format: jpeg`
+makes it smaller to carry. The picture is taken by the compositor without
+changing the window: not its size, not its scale, and nothing flickers on
+the screen. It is taken the same with the window minimised or the app
+hidden.
+
+### From a terminal
+
+```bash
+node scripts/agent.mjs agent.describe                    # the methods, and what each takes
+node scripts/agent.mjs console.describe                  # the console: every site, with its station (every queue of its latest frame, robots
+                                                         # and where they stand, cameras and what each shows, signals) and its timeline
+                                                         # (following live or paused, its window, its cursor, how far its station's clock
+                                                         # is from the console's); the window and the layout
+node scripts/agent.mjs library.list                      # the kinds of component, the options each takes, and the orbit's vocabulary
+node scripts/agent.mjs layout.get                        # the tree, and a line drawing of it with every size
+node scripts/agent.mjs layout.apply '{"op":"resize","kind":"bench","weight":2}'
+node scripts/agent.mjs layout.apply '{"op":"options","kind":"thermal","key":"camera:…","options":{"palette":"arctic"}}'
+                                                         # what a kind makes of its component: here, a thermal camera's colours
+node scripts/agent.mjs layout.apply '{"op":"place","component":{"kind":"robot","key":"bus:…"},"beside":{"kind":"bench"},"side":"right"}'
+node scripts/agent.mjs bench.orbit '{"points":["overhead",{"name":"the lamp","target":{"robot":"bus:…"},"distance":0.5}],"dwell":6}'
+node scripts/agent.mjs layout.undo                        # the last change, taken back
+node scripts/agent.mjs bench.describe                     # the bench: every robot and what it is taken to be, where it
+                                                         # stands, where each fact came from; the cameras and their mounts
+node scripts/agent.mjs bench.apply '{"op":"set","key":"bus:…","change":{"label":"the left arm","place":{"x":-0.4,"z":0,"yaw":0}}}'
+node scripts/agent.mjs bench.apply '{"op":"setCamera","key":"camera:…","change":{"mountedOn":"bus:…","mount":{"link":"gripperframe"}}}'
+                                                         # the camera fixed to a link of that robot: it is drawn there,
+                                                         # and goes wherever the arm takes it
+node scripts/agent.mjs bench.apply '{"op":"setCamera","key":"camera:…","change":{"mountedOn":null,"mount":null,"place":{"x":1.1,"z":0.7,"yaw":-2.4,"y":0.5,"pitch":0.45}}}'
+                                                         # or standing on the bench: where, how high, how far tilted down
+node scripts/agent.mjs bench.undo                         # what was said about the bench, taken back
+node scripts/agent.mjs --site bench-b-lan bench.describe  # a call about one site's bench names its site beside its parameters;
+                                                         # left out, it is the first site's
+node scripts/agent.mjs sites.seek '{"atMs":1760000000000}'  # every site at one moment on the console's clock, each by its own station's;
+                                                         # "sites": ["id", …] for some of them. Says each timeline after
+node scripts/agent.mjs sites.live '{"sites":["id"]}'        # those sites following their stations again
+node scripts/agent.mjs component.define '{"name":"servo-panel","what":"One arm\'s servos: how warm each is, and what each draws","of":"robot","title":"Servos of $label","parts":{"column":[{"bars":{"bus":"$key","field":"temperature","min":20,"max":80}},{"table":{"bus":"$key","fields":["current","voltage"]}}]}}'
+                                                         # a kind of component made on the way, from parts; "$key" is the
+                                                         # key of the arm it is placed for. Then:
+node scripts/agent.mjs layout.apply '{"op":"place","component":{"kind":"servo-panel","key":"bus:…"},"beside":{"kind":"bench"},"side":"below"}'
+node scripts/agent.mjs component.remove '{"name":"servo-panel"}'
+node scripts/agent.mjs --events                           # told of each change as it happens
+node scripts/agent.mjs screenshot screen.png              # a picture of the console's window as it is now (the MCP
+                                                         # server's `screenshot` tool): [--scale 0.5] [--format jpeg]
+```
+
+What is said about a bench is kept for that bench between runs, and is that
+bench's own: two sites with the same adapters and cameras are told the same
+things.
+
+Where a camera is, nothing on a station says: until someone says, it is shown
+live and is not on the bench (`bench.describe` says so, in a note). A camera
+fixed to a robot is named by one of the links of the robot's description
+(`bench.describe` lists them); its mount says whereabouts on the link and
+which way it looks. On the bench it is drawn at that link, with its name over
+it and a line to its tile, and it moves with the arm. A camera standing on
+the bench is drawn on a post at its place. The height and tilt of a stand
+that nothing gives are the console's defaults, and `origins` says which facts
+were given and which assumed.
+
+Every answer is JSON: a result, or what was wrong in words (`"the station
+has no camera camera:9"`, `"side" is left, right, above, below; "up" is not`).
+A tree is shown only if every component in it can be placed; what cannot be is
+said, and the tree on the screen is left as it was. An agent inside the
+console would call the same methods.
+
+## Install and run
+
+There is no release yet. Build from source; see below.
+
+To open the console on a station, name it at start: `npm start -- --station
+robot.local:8889` (or `COCKPIT_STATION=robot.local:8889 npm start`). Name
+several to open on several: `--station bench-a.local:8889 --station
+lab.local:8889`, or `COCKPIT_STATION=bench-a.local:8889,lab.local:8889`. It
+connects by itself, and its MCP server is on from then on; launching the app
+again with a `--station` while its window is open adds that station to it as
+another site. Without a station it opens on its form, with the sites it
+showed before.
+
+## Develop
+
+```bash
+cd software/station/clients/station-cockpit
+npm ci
+npm run install:electron   # the repository's .npmrc does not run install scripts
+npm run dev                # renderer with hot reload, opened in Electron
+```
+
+`npm run dev` opens the console against any station you can reach. To develop
+against a station on this machine without hardware, run the mock station over
+a real socket and connect to the address it prints:
+
+```bash
+npm run build:e2e
+node test-support/mock-server.mjs     # prints MOCK_STATION_URL=ws://127.0.0.1:<port>/api
+npm run make:ghosts                   # after a robot's meshes change: the low-poly ghosts the arms stand in as,
+                                      # from station-viewer/public/devices and hardware/lamp
+```
+
+### Checks
+
+```bash
+npm run type-check         # svelte-check for the renderer, tsc for Electron and tooling
+npm run lint
+npm test                   # the logic that can run without a window
+npm run test:e2e           # builds, then drives the built app in Electron
+npm run profile            # ten seconds of following a station, sampled; run it before and after a change
+npm run profile -- 10 main # the same with the HUD on the main thread, where the profiler sees the drawing
+COCKPIT_LIVE_STATION=robot.local:8889 npm test -- bench/live
+                      # the bench against a real station, read-only; skipped without the variable
+COCKPIT_LIVE_STATION=robot.local:8889 npm test -- timeline/live
+                      # the timeline's overview against a real station, a read at a time, and how long each took
+                      # (in station-client: npm test -- thermal/live, a real thermal camera's frames as degrees Celsius)
+```
+
+Two settings in the renderer's local storage force a fallback, to look at it:
+`normacore-cockpit.hud` set to `main` draws on the main thread instead of in
+the worker, and `normacore-cockpit.backend` set to `webgl` draws with WebGL,
+as a machine without WebGPU does.
+
+### Design boards
+
+```bash
+npm run board                 # the sample station and the renderer; prints what to open
+npm run board -- --open       # the live direction board, in Electron
+npm run board:capture         # the direction board captured, under design/out/directions,
+                              # and every robot in one pose, under design/out/robots
+BOARD_ARM=elrobot npm run board  # the sample station reports the ElRobot
+```
+
+The boards compare three visual directions on the same station at the same
+moment: `carbon` (the default), `daylight` and `cockpit`. Any of them can be
+used on its own with `?theme=daylight` in the renderer's address.
+
+The end-to-end tests start a mock station on loopback, launch the built app
+with a profile of their own, and connect to it over the network. Screenshots
+from each run are left in `test-results/`.
+
+### Package
+
+```bash
+npm run package:dir        # an unsigned app bundle under release/, for a size check or a local run
+```
+
+Measured on macOS arm64, Electron 45.5: the app's own code is 3.55 MB, of
+which about 0.6 MB is the 3D renderer (it is on disk twice, once for the
+worker and once for the main-thread fallback; one of the two runs). The
+bundle is 254 MB unpacked and 129 MB zipped with the Finder's compressor,
+nearly all of it Electron.
+
+## How it is put together
+
+```
+electron/          the main process: a window, a menu, and nothing else
+  stations.ts       the stations asked for on the command line and in the environment
+  preload.ts        exposes the platform and engine versions; cannot import anything
+shared/bridge.ts    the shape of what the preload exposes
+src/
+  console/          what a console shows: its sites, each a station with its status, lanes, robots
+                    and timeline; the one tree; and when to read history
+  lib/sites.ts      which sites the console showed, kept from one run to the next
+  layout/           the tree of station: how the screen is divided, the library of kinds, the camera's orbit
+  session/          the station this console is attached to, and what it learned
+  bench/            what is on a station: its servo buses read mechanically, and what is said about them instead
+  timeline/         the time axis, windows, and reads from recorded history; several sites'
+                    recordings on one clock (merge.ts)
+  robot/            robot descriptions and meshes as data; which robot a frame is from; the low-poly ghosts
+                    a robot stands in as before its meshes (ghosts.ts, ghosts/)
+  hud/              the interface as data (scene.ts), the directions (themes.ts), PixiJS drawing it;
+                    the bench in 3D (bench.ts), every trace in one shader (traces.ts)
+e2e/                end-to-end tests, and the mock station entry
+```
+
+The console is sandboxed: the renderer has no Node, the preload is the only
+bridge and it carries no capabilities, and the content security policy allows
+no `eval`, which is why `pixi.js/unsafe-eval` is imported. Stations are
+reached over WebSocket directly from the renderer.
+
+The robots' files are read from the station's web interface, which sends no
+CORS headers; the app lets responses under `/devices/` through and nothing
+else.
+
+See [AGENTS.md](AGENTS.md) for the rules that are easy to get wrong, and
+[../station-client](../station-client/README.md) for the protocol.

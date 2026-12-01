@@ -1,0 +1,507 @@
+/**
+ * The console as an MCP server: the methods an agent has (`src/agent/methods.ts`)
+ * as tools, for any client that speaks the Model Context Protocol. The
+ * protocol is JSON-RPC 2.0 and this file is the whole of it: `initialize`,
+ * `ping`, `tools/list`, `tools/call`, `resources/list` and `resources/read`.
+ * Nothing is kept between requests, so nothing here knows a connection: the
+ * transport (`agent.ts`) carries a POST here and writes what comes back.
+ *
+ * One tool and one resource are no method of the renderer's: `screenshot` is
+ * a picture of the console's window, as the main process takes it. An agent
+ * that arranges a screen has to see it: it takes one before it begins and
+ * after each change, where a person at the screen would only look.
+ *
+ * It is written by hand, to the specification's Streamable HTTP transport,
+ * because the main process has no dependencies and the official SDK would
+ * bring a dozen. The official SDK's client is run against it in the tests.
+ *
+ * A tool is a method with its dots as underscores (`layout.apply` is
+ * `layout_apply`). What a tool may take is said in the method's own words,
+ * in the schema's description, and checked where it lands: the console
+ * answers what was wrong in words, as it does on the link.
+ */
+import type { AgentAnswer } from '../shared/bridge';
+
+/** The versions of the protocol this server speaks, the newest first. */
+export const PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26'] as const;
+
+/** What a client is answered where it asks for a version this server does not know. */
+const FALLBACK_VERSION: string = '2025-06-18';
+
+/** JSON-RPC error codes, as the protocol numbers them. */
+const ERROR = { parse: -32700, invalid: -32600, method: -32601, params: -32602, internal: -32603 } as const;
+
+type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
+
+export interface RpcRequest {
+  jsonrpc: '2.0';
+  id: Json;
+  method: string;
+  params?: unknown;
+}
+
+export interface RpcNotification {
+  jsonrpc: '2.0';
+  method: string;
+  params?: unknown;
+}
+
+export type RpcError = { jsonrpc: '2.0'; id: Json; error: { code: number; message: string; data?: unknown } };
+export type RpcResult = { jsonrpc: '2.0'; id: Json; result: unknown };
+/** A response is one of these, for a request; a notification has none. */
+export type RpcResponse = RpcResult | RpcError;
+
+/**
+ * A call to the console. The site a call about one is for travels beside its
+ * parameters (`site`, an id from `console_describe`): where none is named,
+ * it is the first site's. A site is a station with its own bench and its own
+ * recording.
+ */
+export type Call = (method: string, params: unknown, site?: string) => Promise<AgentAnswer>;
+
+/** A picture of the console's window, as the main process takes it: the image as base64, with its type and its size in pixels. */
+export interface Capture {
+  (asked: { scale: number; format: 'png' | 'jpeg' }): Promise<{ data: string; mimeType: string; width: number; height: number }>;
+}
+
+/** The server as it tells of itself. */
+export interface ServerInfo {
+  name: string;
+  version: string;
+  /** Takes a picture of the console's window; undefined where this console cannot. */
+  capture?: Capture;
+}
+
+/** A JSON Schema for a tool's arguments, as MCP carries it. */
+export interface Schema {
+  type: 'object';
+  description?: string;
+  properties?: Record<string, unknown>;
+  required?: string[];
+  additionalProperties?: boolean;
+}
+
+export interface Tool {
+  name: string;
+  description: string;
+  inputSchema: Schema;
+  annotations: { readOnlyHint: boolean };
+}
+
+export interface Resource {
+  uri: string;
+  name: string;
+  description?: string;
+  mimeType: string;
+}
+
+/** What every call is answered from: the methods, as `agent.describe` tells of them. */
+export interface Methods {
+  [method: string]: { params: string; what: string };
+}
+
+const NOTHING: Schema = { type: 'object', properties: {}, additionalProperties: false };
+const item = (description: string): Record<string, unknown> => ({ type: 'object', description });
+/** The site a call about one is for: an argument of the tools whose method is about a site's bench. */
+const SITE: Record<string, unknown> = { type: 'string', description: 'the id of the site, as `console_describe` tells of it; the first site where none is named' };
+/** The methods about one site's bench, whose tools take a site beside their parameters. */
+export const SITED: readonly string[] = ['bench.describe', 'bench.apply', 'bench.undo', 'bench.redo', 'bench.orbit'];
+/** Several sites by their id, where a tool acts on some of them and on every site where none is named. */
+const SITES: Record<string, unknown> = { type: 'array', items: { type: 'string' }, description: 'the sites, by their id as `console_describe` tells of it; every site where none is named' };
+/** A schema that takes a site and nothing else. */
+const SITE_ONLY: Schema = { type: 'object', properties: { site: SITE }, additionalProperties: false };
+
+/**
+ * What each tool takes. The methods say it in words (`params`), and the
+ * schema says which fields there are; the console checks the rest, and
+ * answers in words where it is wrong.
+ */
+function schemaOf(method: string, methods: Methods): Schema {
+  const said = methods[method];
+  switch (method) {
+    case 'layout.set':
+      return {
+        type: 'object',
+        description: said?.what ?? '',
+        properties: { tree: { type: 'object', description: said?.params ?? '' } },
+        required: ['tree'],
+        additionalProperties: false,
+      };
+    case 'layout.apply':
+      return { type: 'object', description: said?.params ?? '', properties: { edits: { type: 'array', items: item('an edit, as the description says'), description: 'several edits, made in order' } } };
+    case 'bench.apply':
+      return {
+        type: 'object',
+        description: said?.params ?? '',
+        properties: { site: SITE, operations: { type: 'array', items: item('an operation, as the description says'), description: 'several operations, made in order' } },
+      };
+    case 'bench.orbit':
+      return {
+        type: 'object',
+        description: said?.params ?? '',
+        properties: {
+          site: SITE,
+          points: { type: 'array', items: { anyOf: [{ type: 'string', description: 'a named viewpoint' }, { type: 'object', description: 'a viewpoint by azimuth, elevation, distance, target and lens' }] }, description: 'the viewpoints the camera walks' },
+          dwell: { type: 'number', description: 'seconds to rest on each' },
+          travel: { type: 'number', description: 'seconds a move takes' },
+          loop: { type: 'boolean', description: 'whether the last point leads back to the first' },
+          repeat: { type: 'string', enum: ['forever', 'once'] },
+        },
+      };
+    case 'component.define':
+      return {
+        type: 'object',
+        description: said?.params ?? '',
+        properties: {
+          name: { type: 'string', description: 'a word in lower case, with hyphens' },
+          what: { type: 'string', description: 'a sentence of what it shows' },
+          of: { type: 'string', enum: ['robot', 'nothing'], description: '"robot" places it once for each robot, by its key' },
+          title: { type: 'string', description: 'what its title says; "$label" is the name of what its key names' },
+          min: { type: 'object', properties: { w: { type: 'number' }, h: { type: 'number' } }, required: ['w', 'h'], additionalProperties: false, description: 'the least room it takes, in pixels' },
+          parts: { type: 'object', description: 'a part ({ "readout" | "bars" | "table": { ... } }), or a row or a column of them, as the tree of station is written' },
+        },
+        required: ['name', 'what', 'parts'],
+      };
+    case 'component.remove':
+      return { type: 'object', properties: { name: { type: 'string', description: 'the name of a kind made on the way' } }, required: ['name'], additionalProperties: false };
+    case 'bench.describe':
+    case 'bench.undo':
+    case 'bench.redo':
+      // Said of what the tool does; the parameters are the site alone.
+      return { ...SITE_ONLY, description: said?.what ?? '' };
+    case 'sites.seek':
+      return {
+        type: 'object',
+        description: said?.what ?? '',
+        properties: {
+          atMs: { type: 'number', description: "a moment on the console's clock, in milliseconds since the epoch" },
+          sites: SITES,
+        },
+        required: ['atMs'],
+      };
+    case 'sites.live':
+      return { type: 'object', description: said?.what ?? '', properties: { sites: SITES } };
+    default:
+      return NOTHING;
+  }
+}
+
+/** How big a picture may be asked for, as a multiple of the window's own pixels: a quarter of the window to twice it. */
+const SCALE = { least: 0.25, most: 2 } as const;
+
+/** A picture of the screen: the one tool that is no method of the renderer's. */
+export const SCREENSHOT: Tool = {
+  name: 'screenshot',
+  description:
+    "A picture of the console's window as it is now: what a person at the screen sees. Take one before arranging anything, to see how it is laid out, and after each change, to see what became of it. It changes nothing.",
+  inputSchema: {
+    type: 'object',
+    properties: {
+      scale: { type: 'number', minimum: SCALE.least, maximum: SCALE.most, description: "The picture's size as a multiple of the window's own pixels. 1 is the window's size, and the default; a larger one shows small text more plainly, and costs more to send." },
+      format: { type: 'string', enum: ['png', 'jpeg'], description: 'png by default; jpeg is smaller to carry, and softer.' },
+    },
+    additionalProperties: false,
+  },
+  annotations: { readOnlyHint: true },
+};
+
+/** What a screenshot was asked for; or what was wrong with the asking, in words. */
+function screenshotAsked(args: unknown): { scale: number; format: 'png' | 'jpeg' } | string {
+  const asked = (args ?? {}) as Record<string, unknown>;
+  const scale = asked.scale ?? 1;
+  if (typeof scale !== 'number' || !Number.isFinite(scale) || scale < SCALE.least || scale > SCALE.most) {
+    return `"scale" is a number from ${SCALE.least} to ${SCALE.most}: the picture's size as a multiple of the window's own`;
+  }
+  const format = asked.format ?? 'png';
+  if (format !== 'png' && format !== 'jpeg') {
+    return '"format" is "png" or "jpeg"';
+  }
+  const unknown = Object.keys(asked).filter((field) => !['scale', 'format'].includes(field));
+  if (unknown.length > 0) {
+    return `"screenshot" takes scale and format; not ${unknown.map((field) => `"${field}"`).join(', ')}`;
+  }
+  return { scale, format };
+}
+
+/** The tools: the methods, and the picture of the screen. The one method that tells of the methods is left out, as MCP has its own way of. */
+export function toolsOf(methods: Methods): Tool[] {
+  return [
+    ...Object.keys(methods)
+      .filter((method) => method !== 'agent.describe')
+      .map((method) => {
+        const { what } = methods[method]!;
+        const readOnly = ['describe', 'get', 'list'].some((word) => method.endsWith(word));
+        return {
+          name: method.replace('.', '_'),
+          description: what,
+          inputSchema: schemaOf(method, methods),
+          annotations: { readOnlyHint: readOnly },
+        };
+      }),
+    SCREENSHOT,
+  ];
+}
+
+/**
+ * The method a tool names, the parameters to call it with, and the site it is
+ * for. A tool's arguments are the method's, but for `layout_set`, which wraps
+ * the tree; and a tool about one site's bench takes its site out of its
+ * arguments, to travel beside the rest.
+ */
+export function callOf(name: string, args: unknown): { method: string; params: unknown; site?: string } | null {
+  const method = name.replace('_', '.');
+  if (method === 'layout.set') {
+    const tree = (args as { tree?: unknown } | null)?.tree;
+    return tree === undefined ? null : { method, params: tree };
+  }
+  if (!SITED.includes(method)) {
+    return { method, params: args ?? null };
+  }
+  const { site, ...rest } = (args ?? {}) as Record<string, unknown>;
+  const params = Object.keys(rest).length === 0 ? null : rest;
+  if (site === undefined || site === null) {
+    return { method, params };
+  }
+  return { method, params, site: typeof site === 'string' ? site : JSON.stringify(site) };
+}
+
+/** The screen, as a resource: the same picture the tool takes, at the window's own size. */
+export const SCREEN = 'cockpit://screen';
+
+/** The console's state as things to read: what an agent reads first, before it changes anything. */
+export function resourcesOf(): Resource[] {
+  return [
+    { uri: SCREEN, name: 'Screen', description: 'The console\'s window as it is now, as a picture.', mimeType: 'image/png' },
+    { uri: 'cockpit://layout', name: 'Layout', description: 'The tree of station as a line drawing with the size each component was given, and whether a change can be taken back.', mimeType: 'text/plain' },
+    { uri: 'cockpit://bench', name: 'Bench', description: 'The bench in words: every robot and what it is taken to be, where each fact came from, the cameras and their mounts.', mimeType: 'text/plain' },
+    { uri: 'cockpit://console', name: 'Console', description: 'The console as the agent sees it: its sites, each a station with its queues, robots, cameras, signals and servo buses, and the layout, as JSON.', mimeType: 'application/json' },
+  ];
+}
+
+/**
+ * What a client is told when it connects, in a few sentences: where to
+ * start, and what is whose to decide.
+ */
+export const INSTRUCTIONS = [
+  'This is a NormaCore console: the screen of one or more robotics benches, each a station of its own called a site, which an agent arranges while a person watches.',
+  'Take a `screenshot` (or read `cockpit://screen`) to see the screen as it is, and another after each change you make: a description says where things are, a picture says how that looks.',
+  'Read the `cockpit://layout` resource and call `console_describe` to see what is on the screen and what each site has; `library_list` says what may be placed. Where there are several sites, a component says its site, and a call about one site\'s bench names it as `site`.',
+  'Each site has its own timeline, read against its own station\'s clock. `sites_seek` puts several at one moment on the console\'s clock, as dragging the `recordings` band does, and `sites_live` has them follow their stations again.',
+  'Change the screen with `layout_apply`, one edit at a time, and read the line drawing in each answer; `layout_undo` takes a change back.',
+  'The console assumes nothing about a bench beyond what it reads off the servo buses: which arms there are, where they stand, what each is called and where each camera is mounted are yours to say, through `bench_apply`; every fact says where it came from.',
+  'A component the built-in kinds do not have can be made with `component_define`, from parts that show signals, and placed like any other.',
+].join('\n\n');
+
+function error(id: Json, code: number, message: string, data?: unknown): RpcError {
+  return { jsonrpc: '2.0', id, error: { code, message, ...(data === undefined ? {} : { data }) } };
+}
+
+/** A tool that did what it was asked, but could not: said in words, as the tool's error, so that an agent reads why and goes on. */
+function toolError(id: Json, message: string): RpcResult {
+  return { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: message }], isError: true } };
+}
+
+const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+
+/** The sites a `console.describe` answer names, in their order; none where it names none. */
+function sitesOf(described: unknown): { id: string; label: string }[] {
+  const sites = (described as { sites?: unknown } | null)?.sites;
+  if (!Array.isArray(sites)) {
+    return [];
+  }
+  return sites.flatMap((site) => (isObject(site) && typeof site.id === 'string' ? [{ id: site.id, label: typeof site.label === 'string' ? site.label : site.id }] : []));
+}
+
+/**
+ * Reads one JSON-RPC message off the wire: a request (it has an id), a
+ * notification (it has none), or no message at all, which is said. The id of
+ * what was wrong is kept where there is one, so that the answer finds its way back.
+ */
+export function readMessage(value: unknown): { request: RpcRequest | null; notification: RpcNotification | null; wrong: string | null; id: Json } {
+  if (!isObject(value)) {
+    return { request: null, notification: null, wrong: 'a message is an object', id: null };
+  }
+  const id = (Object.hasOwn(value, 'id') ? value.id : null) as Json;
+  if (value.jsonrpc !== '2.0') {
+    return { request: null, notification: null, wrong: '"jsonrpc" is "2.0"', id };
+  }
+  if (typeof value.method !== 'string') {
+    return { request: null, notification: null, wrong: '"method" is text', id };
+  }
+  if (Object.hasOwn(value, 'id')) {
+    if (id !== null && typeof id !== 'string' && typeof id !== 'number') {
+      return { request: null, notification: null, wrong: '"id" is text, a number or null', id: null };
+    }
+    return { request: { jsonrpc: '2.0', id, method: value.method, ...(value.params === undefined ? {} : { params: value.params }) }, notification: null, wrong: null, id };
+  }
+  return { request: null, notification: { jsonrpc: '2.0', method: value.method, ...(value.params === undefined ? {} : { params: value.params }) }, wrong: null, id: null };
+}
+
+/** The text an agent reads a result as: a drawing or a description first, where there is one, and the rest as JSON. */
+export function textOf(result: unknown): string {
+  if (!isObject(result)) {
+    return JSON.stringify(result, null, 2);
+  }
+  const { sketch, words, ...rest } = result as { sketch?: unknown; words?: unknown } & Record<string, unknown>;
+  if (Array.isArray(sketch)) {
+    return `${sketch.join('\n')}\n\n${JSON.stringify(rest, null, 2)}`;
+  }
+  if (typeof words === 'string') {
+    return `${words}\n\n${JSON.stringify(rest, null, 2)}`;
+  }
+  return JSON.stringify(result, null, 2);
+}
+
+/** A method's answer as a tool's result: what was wrong is the tool's error, in words, as it is on the link. */
+export function toolResult(answer: AgentAnswer): { content: { type: 'text'; text: string }[]; isError?: boolean } {
+  if (answer.ok) {
+    return { content: [{ type: 'text', text: textOf(answer.result) }] };
+  }
+  const { message, problems } = answer.error;
+  return { content: [{ type: 'text', text: [message, ...(problems ?? []).map((problem) => `- ${problem}`)].join('\n') }], isError: true };
+}
+
+async function handle(request: RpcRequest, call: Call, server: ServerInfo, methods: Methods): Promise<RpcResponse> {
+  const { id, method, params } = request;
+  const fail = (code: number, message: string, data?: unknown): RpcError => error(id, code, message, data);
+  switch (method) {
+    case 'initialize': {
+      const asked = (params as { protocolVersion?: unknown } | null)?.protocolVersion;
+      const protocolVersion = typeof asked === 'string' && (PROTOCOL_VERSIONS as readonly string[]).includes(asked) ? asked : FALLBACK_VERSION;
+      return {
+        jsonrpc: '2.0',
+        id,
+        result: {
+          protocolVersion,
+          // The tools and the resources are the methods there are: nothing changes them while the console runs.
+          capabilities: { tools: { listChanged: false }, resources: { listChanged: false } },
+          serverInfo: { name: server.name, version: server.version },
+          instructions: INSTRUCTIONS,
+        },
+      };
+    }
+    case 'ping':
+      return { jsonrpc: '2.0', id, result: {} };
+    case 'tools/list':
+      return { jsonrpc: '2.0', id, result: { tools: toolsOf(methods) } };
+    case 'tools/call': {
+      const args = (params as { name?: unknown; arguments?: unknown } | null) ?? {};
+      if (typeof args.name !== 'string') {
+        return fail(ERROR.params, '"name" is the name of a tool');
+      }
+      if (args.name === SCREENSHOT.name) {
+        const asked = screenshotAsked(args.arguments);
+        if (typeof asked === 'string') {
+          return fail(ERROR.params, asked);
+        }
+        if (!server.capture) {
+          return toolError(id, 'the console cannot take a picture: it has no window');
+        }
+        try {
+          const shot = await server.capture(asked);
+          // The size is said with how it stands to the window's own, so that an agent knows what it is looking at.
+          const size = asked.scale === 1 ? 'its own size' : asked.scale < 1 ? 'smaller than its own size' : 'larger than its own size';
+          return { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: `The console's window as it is now, ${shot.width} × ${shot.height} pixels: ${size}.` }, { type: 'image', data: shot.data, mimeType: shot.mimeType }] } };
+        } catch (caught) {
+          return toolError(id, caught instanceof Error ? caught.message : String(caught));
+        }
+      }
+      const made = callOf(args.name, args.arguments);
+      if (!made || !(made.method in methods)) {
+        return fail(ERROR.params, `there is no tool ${JSON.stringify(args.name)}`, { available: toolsOf(methods).map((tool) => tool.name) });
+      }
+      // A tool that exists but cannot do what was asked is the tool's error, not the protocol's: an agent reads it and goes on.
+      return { jsonrpc: '2.0', id, result: toolResult(await call(made.method, made.params, made.site)) };
+    }
+    case 'resources/list':
+      return { jsonrpc: '2.0', id, result: { resources: resourcesOf().map(({ uri, name, description, mimeType }) => ({ uri, name, ...(description === undefined ? {} : { description }), mimeType })) } };
+    case 'resources/read': {
+      const uri = (params as { uri?: unknown } | null)?.uri;
+      const resource = typeof uri === 'string' ? resourcesOf().find((candidate) => candidate.uri === uri) : undefined;
+      if (!resource) {
+        return fail(ERROR.params, `there is no resource ${JSON.stringify(uri)}`, { available: resourcesOf().map((one) => one.uri) });
+      }
+      if (uri === SCREEN) {
+        if (!server.capture) {
+          return fail(ERROR.internal, 'the console cannot take a picture: it has no window');
+        }
+        try {
+          const shot = await server.capture({ scale: 1, format: 'png' });
+          return { jsonrpc: '2.0', id, result: { contents: [{ uri, mimeType: shot.mimeType, blob: shot.data }] } };
+        } catch (caught) {
+          return fail(ERROR.internal, caught instanceof Error ? caught.message : String(caught));
+        }
+      }
+      const answered = (name: string, site?: string): Promise<AgentAnswer> => call(name, null, site);
+      // The bench in words: the first site's, as the method tells it; and where the console has several, each of the others' after it.
+      const benches = async (): Promise<AgentAnswer> => {
+        const first = await call('bench.describe', null);
+        if (!first.ok) {
+          return first;
+        }
+        const consoleSaid = await call('console.describe', null);
+        const named = consoleSaid.ok ? sitesOf(consoleSaid.result) : [];
+        if (named.length <= 1) {
+          return first;
+        }
+        const rest = await Promise.all(named.slice(1).map(async (site) => ({ id: site.id, label: site.label, answer: await call('bench.describe', null, site.id) })));
+        const failed = rest.find((one) => !one.answer.ok);
+        if (failed && !failed.answer.ok) {
+          return failed.answer;
+        }
+        const [head] = named;
+        return {
+          ok: true,
+          result: { sites: [{ id: head!.id, label: head!.label, bench: first.result }, ...rest.map((one) => ({ id: one.id, label: one.label, bench: one.answer.ok ? one.answer.result : null }))] },
+        };
+      };
+      const read = uri === 'cockpit://layout' ? () => answered('layout.get') : uri === 'cockpit://bench' ? benches : () => answered('console.describe');
+      const answer = await read();
+      if (!answer.ok) {
+        return fail(ERROR.internal, answer.error.message);
+      }
+      return { jsonrpc: '2.0', id, result: { contents: [{ uri, mimeType: resource.mimeType, text: textOf(answer.result) }] } };
+    }
+    default:
+      return fail(ERROR.method, `there is no method ${JSON.stringify(method)}`);
+  }
+}
+
+/**
+ * Answers one message. A request gets its response, a notification gets
+ * null (nothing is written back for it), and what is not a message gets the
+ * error that says so.
+ */
+export async function answerTo(value: unknown, call: Call, server: ServerInfo, methods: Methods): Promise<RpcResponse | null> {
+  const read = readMessage(value);
+  if (read.wrong) {
+    return error(read.id, ERROR.invalid, read.wrong);
+  }
+  if (read.notification) {
+    return null;
+  }
+  return handle(read.request!, call, server, methods);
+}
+
+/**
+ * Answers what one POST carried: one message or an array of them. Returns
+ * the responses, in the order of their requests, and null where there is
+ * nothing to write back (nothing but notifications came).
+ */
+export async function answerAll(value: unknown, call: Call, server: ServerInfo, methods: Methods): Promise<RpcResponse[] | null> {
+  if (Array.isArray(value)) {
+    if (value.length === 0) {
+      return [error(null, ERROR.invalid, 'an array of messages has at least one in it')];
+    }
+    const answers = await Promise.all(value.map((one) => answerTo(one, call, server, methods)));
+    const responses = answers.filter((answer): answer is RpcResponse => answer !== null);
+    return responses.length === 0 ? null : responses;
+  }
+  const one = await answerTo(value, call, server, methods);
+  return one === null ? null : [one];
+}
+
+/** What went wrong with a body that is not JSON: the one response there is to it. */
+export function parseError(detail: string): RpcError {
+  return error(null, ERROR.parse, `the body is not JSON: ${detail}`);
+}

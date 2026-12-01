@@ -1,0 +1,246 @@
+<script lang="ts">
+  import { InvalidStationAddress, parseStationAddress } from '@normacore/station-client';
+  import { forgetStation, loadRecents, rememberStation, type RecentStation } from '../lib/recents.ts';
+
+  /**
+   * Where a station's address is typed to attach the console to it: the
+   * first station, from the start screen, or another one, from the bar. What
+   * becomes of the address is the console's (`onConnect`); the form says what
+   * was wrong with it.
+   */
+  let {
+    initialAddress = '',
+    onConnect,
+    recents = false,
+    compact = false,
+    label = 'Station address',
+  }: {
+    /** An address to start with, from `?station=`; it is still the person's click that connects. */
+    initialAddress?: string;
+    /** Attaches the console to the address; returns what was wrong with it, or null once it is connecting. */
+    onConnect: (address: string) => string | null;
+    /** Whether to offer the stations connected to before, under the form. */
+    recents?: boolean;
+    /** Set smaller, for a place that is not a page of its own. */
+    compact?: boolean;
+    /** What the address field is called for assistive technology. */
+    label?: string;
+  } = $props();
+
+  // The form starts with the address and is the person's from then on: the initial value is all that is wanted.
+  // svelte-ignore state_referenced_locally
+  let address = $state(initialAddress);
+  let error = $state<string | null>(null);
+  // The recents are listed where the form asks for them at its start; the prop is not read again after.
+  // svelte-ignore state_referenced_locally
+  let shown = $state<RecentStation[]>(recents ? loadRecents() : []);
+
+  function connect(value: string): void {
+    // Say what is wrong with the address before any connection is attempted.
+    let said: string;
+    try {
+      said = parseStationAddress(value).label;
+    } catch (cause) {
+      error = cause instanceof InvalidStationAddress ? cause.message : String(cause);
+      return;
+    }
+    error = onConnect(value);
+    if (error === null) {
+      shown = rememberStation(value, said);
+    }
+  }
+
+  function submit(event: SubmitEvent): void {
+    event.preventDefault();
+    if (address.trim() !== '') {
+      connect(address);
+    }
+  }
+
+  function forget(event: MouseEvent, recent: RecentStation): void {
+    event.stopPropagation();
+    shown = forgetStation(recent.address);
+  }
+</script>
+
+<form class:compact onsubmit={submit}>
+  <input
+    bind:value={address}
+    aria-label={label}
+    placeholder="robot.local, 10.0.0.5:8889, or the address you open the web interface at"
+    spellcheck="false"
+    autocomplete="off"
+  />
+  <button type="submit" disabled={address.trim() === ''}>Connect</button>
+</form>
+<p class="hint">The default port is 8889. Use wss:// for a station behind TLS.</p>
+
+{#if error}
+  <p class="error" role="alert">{error}</p>
+{/if}
+
+{#if recents && shown.length > 0}
+  <section class="recents">
+    {#if !compact}
+      <h2>Recent</h2>
+    {/if}
+    <ul>
+      {#each shown as recent (recent.address)}
+        <li>
+          <button class="recent" onclick={() => connect(recent.address)}>{recent.label}</button>
+          <button class="forget" onclick={(event) => forget(event, recent)} aria-label="Forget {recent.label}">✕</button>
+        </li>
+      {/each}
+    </ul>
+  </section>
+{/if}
+
+<style>
+  form {
+    display: flex;
+    gap: var(--space-3);
+    margin-top: var(--space-4);
+    flex-wrap: wrap;
+  }
+
+  input {
+    flex: 1 1 420px;
+    min-width: 0;
+    background: var(--panel);
+    border: 1px solid var(--panel-edge);
+    border-radius: var(--radius);
+    padding: 18px 22px;
+    font: 500 var(--text-xl) / 1.2 var(--mono);
+    color: var(--ink);
+    outline: none;
+    transition: border-color 120ms ease, box-shadow 120ms ease;
+  }
+
+  input::placeholder {
+    color: var(--ink-faint);
+    font-family: var(--font);
+    font-size: var(--text);
+  }
+
+  input:focus {
+    border-color: var(--pulse);
+    box-shadow: 0 0 0 4px rgb(56 214 255 / 0.16);
+  }
+
+  button {
+    cursor: pointer;
+    border: 0;
+    border-radius: var(--radius);
+    transition: transform 100ms ease, background 120ms ease, opacity 120ms ease;
+  }
+
+  button:disabled {
+    cursor: default;
+    opacity: 0.55;
+  }
+
+  button[type='submit'] {
+    background: var(--live);
+    color: #04140c;
+    font-weight: 800;
+    font-size: var(--text-l);
+    padding: 18px 44px;
+  }
+
+  button[type='submit']:not(:disabled):hover {
+    transform: translateY(-1px);
+  }
+
+  .hint {
+    color: var(--ink-faint);
+    font-size: var(--text);
+  }
+
+  .error {
+    color: var(--danger);
+    font-size: var(--text-l);
+    font-weight: 600;
+  }
+
+  .recents {
+    margin-top: var(--space-6);
+  }
+
+  h2 {
+    color: var(--ink-muted);
+    font-size: var(--text);
+    text-transform: uppercase;
+    letter-spacing: 0.12em;
+    margin-bottom: var(--space-3);
+  }
+
+  ul {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
+
+  li {
+    display: flex;
+    align-items: stretch;
+    gap: var(--space-2);
+  }
+
+  .recent {
+    background: var(--panel);
+    border: 1px solid var(--panel-edge);
+    color: var(--ink);
+    font: 500 var(--text) / 1.2 var(--mono);
+    padding: 14px 20px;
+    min-width: 320px;
+    text-align: left;
+  }
+
+  .recent:hover {
+    background: rgb(56 214 255 / 0.12);
+    border-color: var(--pulse);
+  }
+
+  .forget {
+    background: transparent;
+    color: var(--ink-faint);
+    padding: 0 14px;
+  }
+
+  .forget:hover {
+    color: var(--danger);
+  }
+
+  .forget,
+  .recent {
+    user-select: none;
+  }
+
+  /* Smaller, for the bar's popover: the same form with less of a page about it. */
+  .compact {
+    margin-top: 0;
+    flex-wrap: nowrap;
+  }
+
+  .compact input {
+    flex: 1 1 260px;
+    padding: 10px 14px;
+    font-size: var(--text);
+  }
+
+  .compact + .hint {
+    margin-top: var(--space-2);
+  }
+
+  .compact ~ .recents {
+    margin-top: var(--space-4);
+  }
+
+  .compact ~ .recents .recent {
+    min-width: 0;
+    padding: 8px 14px;
+  }
+</style>

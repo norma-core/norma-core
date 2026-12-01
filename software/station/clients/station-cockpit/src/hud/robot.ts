@@ -1,0 +1,758 @@
+import { AmbientLight, Container3D, CubeGeometry, DirectionalLight, Geometry3D, Material3D, Mesh3D, Quaternion, View3D, type BaseMaterial3D, type Box, type Camera3D, type Pass3D } from '@pixi/3d';
+import { BloomEffect, OutlinePass, ToonMaterial } from '@pixi/3d/extras';
+import { fromRollPitchYaw, type Quat, type Vec3 } from '../robot/kinematics.ts';
+import type { ResolvedMount } from '../bench/document.ts';
+import type { MeshGeometry } from '../robot/stl.ts';
+import { meshFiles, rootLink, type Joint, type Pose, type RobotDescription, type Visual } from '../robot/urdf.ts';
+import type { Drives } from '../robot/identify.ts';
+import { driveOf, localFrame, type Drive } from '../robot/pose.ts';
+import { fitDistance, sightOf } from './fit.ts';
+import { REVEAL_MS, rise } from './reveal.ts';
+import { ghostOf, type GhostMesh } from '../robot/ghosts.ts';
+import { sameRobotStyle, type RobotStyle } from './theme.ts';
+
+/** How much of a ghost shows before it fades out: enough to be read as an arm, not as the robot itself. */
+const GHOST_ALPHA = 0.34;
+/** How thick a bone is, in metres: a link of a model the console has no ghost of. */
+const BONE = 0.012;
+
+/** A robot as the view needs it: its description, which servo moves which of its joints, and how it stands. */
+export interface RobotSpec {
+  id: string;
+  /** Where the robot's description is, on the station: robots described in one place have the same meshes. */
+  model?: string;
+  description: RobotDescription;
+  motors: Drives;
+  /** How the robot stands: the description's own frame is rarely upright. */
+  base: Pose;
+  /**
+   * What the camera keeps in view: the robot's whole reach, so that it never
+   * leaves the view as it moves (the default), or only the pose it is in.
+   */
+  framing?: 'reach' | 'pose';
+}
+
+/** A joint a servo drives, and the node it moves. The maths is `robot/pose.ts`, where it can be tested. */
+interface Moved {
+  drive: Drive;
+  node: Container3D;
+}
+
+/** The passes a style draws with: an ink outline for the toon style, bloom for the hologram. */
+function passesFor(style: RobotStyle): Pass3D[] {
+  if (style.style === 'toon') {
+    // The width is in the mesh's own units. These are metres, and the parts centimetres.
+    return [new OutlinePass({ width: 0.002, color: style.outline })];
+  }
+  if (style.style === 'hologram') {
+    return [new BloomEffect({ threshold: 0.7, intensity: 1.3, radius: 0.5 })];
+  }
+  return [];
+}
+
+/** Where the camera looks at the robot from: a three-quarter view from the front right, from above, so that an arm reaching out does not loom. */
+const VANTAGE: Vec3 = [0.9, 0.95, 1.15];
+/** A long lens: flatter than the default, as a technical illustration is. Vertical, in degrees. */
+const LENS = 38;
+/** Room left around the robot, as a share of its size. */
+const MARGIN = 1.12;
+/** The places each servo is put in, across its range, to measure the robot's reach: by servo. */
+type Reach = (servo: number) => number;
+const REACH: readonly Reach[] = [
+  () => 0.5,
+  () => 0,
+  () => 1,
+  (servo) => servo % 2,
+  (servo) => 1 - (servo % 2),
+];
+
+/**
+ * The geometry of a mesh file, shared by every robot of one model. A leader
+ * and its follower are the same meshes, and each robot's were parsed, kept on
+ * the processor's side and put into the drawing's geometry store separately:
+ * four arms were drawn with the data of four. A geometry is made once for a
+ * model and a file, and let go when the last robot using it is gone.
+ */
+export class MeshGeometries {
+  private readonly shared = new Map<string, { geometry: Geometry3D; users: number }>();
+
+  /** The geometry of one of a model's mesh files, made by `make` where there is none yet. */
+  take(model: string | undefined, file: string, make: () => Geometry3D): Geometry3D {
+    const key = `${model ?? ''}\n${file}`;
+    const held = this.shared.get(key);
+    if (held) {
+      held.users += 1;
+      return held.geometry;
+    }
+    const geometry = make();
+    this.shared.set(key, { geometry, users: 1 });
+    return geometry;
+  }
+
+  /** One robot using the geometry is gone; with the last of them the geometry goes. */
+  release(model: string | undefined, file: string): void {
+    const key = `${model ?? ''}\n${file}`;
+    const held = this.shared.get(key);
+    if (!held) {
+      return;
+    }
+    held.users -= 1;
+    if (held.users === 0) {
+      this.shared.delete(key);
+      held.geometry.destroy(true);
+    }
+  }
+}
+
+/**
+ * A robot as a scene needs it: its links and joints, posed by its servos,
+ * and the measure of its reach. It belongs in a scene that lights it, alone
+ * on a tile (`RobotView`) or among others on a bench (`BenchView`). Meshes
+ * arrive one at a time; each part appears as its mesh does.
+ */
+export class RobotModel {
+  /** The robot's own root: where it stands is this node's place in the scene. */
+  readonly root = new Container3D();
+  private readonly nodes = new Map<string, Container3D>();
+  /** By servo: the joints it drives. */
+  private readonly motors: Array<Moved[]> = [];
+  private readonly waiting: Array<{ node: Container3D; visual: Visual }> = [];
+  private readonly geometries = new Map<string, Geometry3D>();
+  private readonly bodyMeshes: Mesh3D[] = [];
+  private readonly servoMeshes: Mesh3D[] = [];
+  private materials: { printed: BaseMaterial3D; servos: BaseMaterial3D } | null = null;
+  /** The shape a robot comes in with, before its own meshes: a low-poly copy of each part, or its bones. */
+  private readonly ghostMeshes: Mesh3D[] = [];
+  private readonly ghostGeometries = new Map<string, Geometry3D>();
+  private ghostMaterial: Material3D | null = null;
+  private boneGeometry: Geometry3D | null = null;
+  /** When the ghost began to fade, over the robot's rise into its place; null while it stands in full. */
+  private ghostFading: number | null = null;
+  private ghostsGone = false;
+  /** Whether the station's own parts are seen: they are held out of sight until the robot can be shown whole. */
+  private partsShown = false;
+  private remaining = 0;
+  /** Whether the robot was last measured whole, with every part of it drawn. */
+  private measured = false;
+  /** The servo places it was last put in, to be put back in after its reach is measured. */
+  private pose: number[] | null = null;
+  /** The centre of the box that holds the robot in every pose, in the scene's space, and half of each of its sides: what a camera keeps in view. */
+  centre: Vec3 = [0, 0, 0];
+  half: Vec3 = [0.6, 0.4, 0.6];
+  /** The lowest point the robot reaches, in its scene: the floor is put there. */
+  floorY = 0;
+
+  constructor(
+    readonly spec: RobotSpec,
+    style: RobotStyle,
+    /** The geometries shared with every other robot of the model. */
+    private readonly shared: MeshGeometries,
+  ) {
+    const { base } = spec;
+    this.root.position.set(base.xyz[0], base.xyz[1], base.xyz[2]);
+    this.turn(this.root, fromRollPitchYaw(base.rpy));
+    this.nodes.set(rootLink(spec.description).name, this.root);
+    this.build(spec.description, spec.motors);
+    this.buildGhosts();
+    this.remaining = meshFiles(spec.description).length;
+    this.setStyle(style);
+    this.setPose(spec.motors.map(() => 0.5));
+  }
+
+  /** Whether every mesh of the robot has arrived: it can be shown whole. */
+  get whole(): boolean {
+    return this.measured && this.remaining <= 0;
+  }
+
+  /** Whether a ghost of it is still standing: its own shape, or its bones, before its meshes are drawn. */
+  get ghosted(): boolean {
+    return this.ghostMeshes.length > 0 && !this.ghostsGone;
+  }
+
+  /**
+   * Lets the station's own parts be seen, where they were held out of sight
+   * until the robot could be shown whole. The ghost stays until it is put
+   * away or fades.
+   */
+  showParts(): void {
+    if (this.partsShown) {
+      return;
+    }
+    this.partsShown = true;
+    for (const mesh of this.bodyMeshes) {
+      mesh.visible = true;
+    }
+    for (const mesh of this.servoMeshes) {
+      mesh.visible = true;
+    }
+  }
+
+  /** Begins the ghost's fade, over the robot's rise into its place. */
+  fadeGhosts(now: number): void {
+    if (this.ghostMeshes.length > 0) {
+      this.ghostFading = now;
+    }
+  }
+
+  /** Puts the ghost away at once, where the robot appears whole. */
+  hideGhosts(): void {
+    this.ghostsGone = true;
+    for (const mesh of this.ghostMeshes) {
+      mesh.visible = false;
+    }
+    if (this.ghostMaterial) {
+      this.ghostMaterial.alpha = 0;
+    }
+  }
+
+  /** Carries the fade on; says whether the ghost is still fading, since then the view is drawn again. */
+  tickGhost(now: number): boolean {
+    if (this.ghostsGone || this.ghostFading === null || !this.ghostMaterial) {
+      return false;
+    }
+    const along = Math.min(1, (now - this.ghostFading) / REVEAL_MS);
+    this.ghostMaterial.alpha = GHOST_ALPHA * (1 - along);
+    if (along >= 1) {
+      this.hideGhosts();
+      return false;
+    }
+    return true;
+  }
+
+  /** Puts the servos where the station says they are. Each value runs from 0, at its joint's lower limit, to 1 at its upper. */
+  setPose(pose: readonly number[]): void {
+    this.pose = [...pose];
+    this.motors.forEach((moved, servo) => {
+      for (const { drive: joint, node } of moved) {
+        const frame = localFrame(joint, pose[servo] ?? 0.5);
+        node.position.set(frame.position[0], frame.position[1], frame.position[2]);
+        this.turn(node, frame.rotation);
+      }
+    });
+  }
+
+  /**
+   * The top of the robot as it stands now, over the middle of what is drawn
+   * of it, in the scene's space: where a name goes. Null until a part of it is
+   * drawn; until then its reach stands in for it.
+   */
+  crown(): Vec3 | null {
+    if (this.bodyMeshes.length + this.servoMeshes.length === 0) {
+      return null;
+    }
+    const bounds = this.root.getLocalBounds().applyMatrix4(this.root.getGlobalTransform());
+    const middle = bounds.getCenter();
+    return [middle.x, bounds.max.y, middle.z];
+  }
+
+  /**
+   * A node fixed to one of the robot's links, moving with it: where something
+   * mounted on the robot goes. Its origin is `mount.at` in the link's frame,
+   * turned by `mount.rpy` from the link; with no link named, it is the root.
+   * Null where the description has no link of that name.
+   */
+  mount(mount: ResolvedMount): Container3D | null {
+    const node = mount.link === null ? this.root : this.nodes.get(mount.link);
+    if (!node) {
+      return null;
+    }
+    const fixed = new Container3D({ parent: node, position: { x: mount.at.x, y: mount.at.y, z: mount.at.z } });
+    const { roll, pitch, yaw } = mount.rpy;
+    this.turn(fixed, fromRollPitchYaw([roll, pitch, yaw]));
+    return fixed;
+  }
+
+  /** Measures the robot again, as after it was moved or stood on a floor: its reach is measured where it stands. */
+  remeasure(): void {
+    const whole = this.measured;
+    this.measured = false;
+    this.measure();
+    this.measured = whole;
+  }
+
+  /** Adds a mesh; every part of the robot drawn from it appears. Resolves once the robot was measured again. */
+  /** A mesh file of the robot: read where no robot of its model has brought it yet, and drawn from by every part made of it. */
+  addMesh(file: string, read: () => MeshGeometry): void {
+    let geometry = this.geometries.get(file);
+    if (!geometry) {
+      geometry = this.shared.take(this.spec.model, file, () => {
+        const mesh = read();
+        // An STL brings its triangles in order and no index buffer; one is added, vertex by vertex.
+        const indices = Uint32Array.from({ length: mesh.positions.length / 3 }, (_, vertex) => vertex);
+        return new Geometry3D({ positions: mesh.positions, normals: mesh.normals, indices });
+      });
+      this.geometries.set(file, geometry);
+    }
+    for (let index = this.waiting.length - 1; index >= 0; index -= 1) {
+      const part = this.waiting[index]!;
+      if (part.visual.mesh === file) {
+        this.waiting.splice(index, 1);
+        this.draw(part, geometry);
+      }
+    }
+    this.remaining -= 1;
+    // Framed again as it grows, and for the last time when the last part is in.
+    this.measure();
+  }
+
+  /** How the robot is coloured, by the direction's style. Changed only when the style is. */
+  setStyle(style: RobotStyle): void {
+    if (style === this.style) {
+      return;
+    }
+    const key = JSON.stringify(style);
+    if (key === this.styleKey) {
+      return;
+    }
+    this.styleKey = key;
+    const { body, servos } = materialsFor(style);
+    this.materials = { printed: body, servos };
+    for (const mesh of this.bodyMeshes) {
+      mesh.material = body;
+    }
+    for (const mesh of this.servoMeshes) {
+      mesh.material = servos;
+    }
+    if (this.ghostMaterial) {
+      this.ghostMaterial.baseColor = style.body;
+    }
+  }
+
+  /** The style drawn with now; the scene sends the same object until the direction changes. */
+  private style: RobotStyle | null = null;
+  private styleKey = '';
+
+  destroy(): void {
+    this.root.destroy({ children: true });
+    this.nodes.clear();
+    for (const file of this.geometries.keys()) {
+      this.shared.release(this.spec.model, file);
+    }
+    this.geometries.clear();
+    for (const geometry of this.ghostGeometries.values()) {
+      geometry.destroy(true);
+    }
+    this.ghostGeometries.clear();
+    this.boneGeometry?.destroy(true);
+    this.boneGeometry = null;
+    this.ghostMaterial?.destroy();
+    this.ghostMaterial = null;
+  }
+
+  /**
+   * The shape the robot comes in with, before its own meshes: a translucent
+   * low-poly copy of every part the console has a ghost of, hung from the same
+   * link nodes and at the same visual origins as the real parts, so it is
+   * posed and placed as the robot is. A link with no ghost of it is a bone
+   * from its parent's frame, and a model the console has no ghost of is all
+   * bones.
+   */
+  private buildGhosts(): void {
+    this.ghostMaterial = new Material3D({ baseColor: 0x8899aa, roughness: 0.85, metallic: 0, flatShading: true, alphaMode: 'blend', alpha: GHOST_ALPHA });
+    for (const link of this.spec.description.links) {
+      const node = this.nodes.get(link.name);
+      if (!node) {
+        continue;
+      }
+      for (const visual of link.visuals) {
+        if (visual.mesh === '') {
+          continue;
+        }
+        const ghost = ghostOf(this.spec.model, visual.mesh);
+        if (ghost) {
+          this.addGhost(node, visual, ghost);
+        }
+      }
+    }
+    for (const joint of this.spec.description.joints) {
+      const child = this.spec.description.links.find((link) => link.name === joint.child);
+      const hasGhost = child?.visuals.some((visual) => visual.mesh !== '' && ghostOf(this.spec.model, visual.mesh) !== null) ?? false;
+      const parent = this.nodes.get(joint.parent);
+      if (!hasGhost && parent) {
+        this.addBone(parent, joint);
+      }
+    }
+  }
+
+  private addGhost(node: Container3D, visual: Visual, ghost: GhostMesh): void {
+    const geometry = this.ghostGeometry(visual.mesh, ghost);
+    const turn = fromRollPitchYaw(visual.origin.rpy);
+    const mesh = new Mesh3D({
+      geometry,
+      material: this.ghostMaterial!,
+      position: { x: visual.origin.xyz[0], y: visual.origin.xyz[1], z: visual.origin.xyz[2] },
+      quaternion: { x: turn[0], y: turn[1], z: turn[2], w: turn[3] },
+      scale: { x: visual.scale[0], y: visual.scale[1], z: visual.scale[2] },
+      castShadow: false,
+      receiveShadow: false,
+      parent: node,
+    });
+    this.ghostMeshes.push(mesh);
+  }
+
+  private ghostGeometry(file: string, ghost: GhostMesh): Geometry3D {
+    let geometry = this.ghostGeometries.get(file);
+    if (!geometry) {
+      geometry = new Geometry3D({ positions: ghost.positions, normals: normalsOf(ghost.positions, ghost.indices), indices: ghost.indices });
+      this.ghostGeometries.set(file, geometry);
+    }
+    return geometry;
+  }
+
+  /** A link from its parent's frame to the joint that hangs it there, where there is no ghost of it. */
+  private addBone(parent: Container3D, joint: Joint): void {
+    const [dx, dy, dz] = joint.origin.xyz;
+    const length = Math.hypot(dx, dy, dz);
+    if (length < BONE * 2) {
+      return;
+    }
+    this.boneGeometry ??= new CubeGeometry({ width: 1, height: 1, depth: 1 });
+    const turn = new Quaternion().setFromUnitVectors({ x: 1, y: 0, z: 0 }, { x: dx / length, y: dy / length, z: dz / length });
+    const mesh = new Mesh3D({
+      geometry: this.boneGeometry,
+      material: this.ghostMaterial!,
+      position: { x: dx / 2, y: dy / 2, z: dz / 2 },
+      quaternion: { x: turn.x, y: turn.y, z: turn.z, w: turn.w },
+      scale: { x: length, y: BONE, z: BONE },
+      castShadow: false,
+      receiveShadow: false,
+      parent,
+    });
+    this.ghostMeshes.push(mesh);
+  }
+
+  private build(description: RobotDescription, motors: Drives): void {
+    // A joint is placed once its parent link is, whatever order the description lists them in.
+    let pending = description.joints;
+    while (pending.length > 0) {
+      const rest = pending.filter((joint) => !this.place(joint));
+      if (rest.length === pending.length) {
+        break;
+      }
+      pending = rest;
+    }
+    for (const link of description.links) {
+      const node = this.nodes.get(link.name);
+      for (const visual of link.visuals) {
+        if (node && visual.mesh !== '') {
+          this.waiting.push({ node, visual });
+        }
+      }
+    }
+    const byName = new Map(description.joints.map((joint) => [joint.name, joint]));
+    this.motors.length = motors.length;
+    motors.forEach((driven, index) => {
+      for (const joint of driven) {
+        const described = byName.get(joint.name);
+        const node = described ? this.nodes.get(described.child) : undefined;
+        if (!node) {
+          continue;
+        }
+        const moved = driveOf(described, joint);
+        if (moved) {
+          (this.motors[index] ??= []).push({ drive: moved, node });
+        }
+      }
+    });
+  }
+
+  /** Hangs a joint's child link under its parent, at the joint's origin. False while the parent is missing. */
+  private place(joint: Joint): boolean {
+    const parent = this.nodes.get(joint.parent);
+    if (!parent) {
+      return false;
+    }
+    const node = new Container3D({ parent, position: { x: joint.origin.xyz[0], y: joint.origin.xyz[1], z: joint.origin.xyz[2] } });
+    this.turn(node, fromRollPitchYaw(joint.origin.rpy));
+    this.nodes.set(joint.child, node);
+    return true;
+  }
+
+  private turn(node: Container3D, turn: Quat): void {
+    node.quaternion.set(turn[0], turn[1], turn[2], turn[3]);
+  }
+
+  private draw(part: { node: Container3D; visual: Visual }, geometry: Geometry3D): void {
+    const { visual, node } = part;
+    const turn = fromRollPitchYaw(visual.origin.rpy);
+    const [r, g, b] = visual.color;
+    // The descriptions paint their servos black and their printed parts anything else.
+    const servo = r + g + b < 0.2;
+    const mesh = new Mesh3D({
+      geometry,
+      material: (servo ? this.materials?.servos : this.materials?.printed) ?? new Material3D({ baseColor: 0x888888 }),
+      position: { x: visual.origin.xyz[0], y: visual.origin.xyz[1], z: visual.origin.xyz[2] },
+      quaternion: { x: turn[0], y: turn[1], z: turn[2], w: turn[3] },
+      scale: { x: visual.scale[0], y: visual.scale[1], z: visual.scale[2] },
+      castShadow: true,
+      receiveShadow: true,
+      visible: this.partsShown,
+      parent: node,
+    });
+    (servo ? this.servoMeshes : this.bodyMeshes).push(mesh);
+  }
+
+  /**
+   * Measures the robot's reach: the box that holds it in every pose of a few
+   * spread across its range, where it stands. A camera keeps that box in
+   * view, so the arm never leaves it as it moves.
+   */
+  private measure(): void {
+    // Measured for as long as parts are still arriving. Measured once, from a robot half loaded, the view
+    // would hold one part of it at the distance of the whole: the finished arm, as a close-up of its base.
+    // A ghost is measured as the parts are: it is the robot's shape, and it rests on the floor while it stands in.
+    if (this.measured || this.bodyMeshes.length + this.servoMeshes.length + this.ghostMeshes.length === 0) {
+      return;
+    }
+    const drawn = this.pose;
+    let box: Box | null = null;
+    // Only the pose it is in, where that is all the view has to hold: no pose is put on it.
+    const poses: readonly (Reach | null)[] = this.spec.framing === 'pose' ? [null] : REACH;
+    for (const reach of poses) {
+      if (reach) {
+        this.setPose(this.spec.motors.map((_, servo) => reach(servo)));
+      }
+      // In the scene's space, not the robot's own frame: the camera looks at the scene.
+      const bounds = this.root.getLocalBounds().applyMatrix4(this.root.getGlobalTransform());
+      box = box ? box.union(bounds) : bounds;
+    }
+    this.measured = this.remaining <= 0;
+    // Put back where it was: the stretch is the measure's, and to leave it there showed the robot
+    // snapped into a pose of full reach for a frame or two each time a part arrived.
+    if (drawn) {
+      this.setPose(drawn);
+    }
+    const centre = box!.getCenter();
+    const size = box!.getSize();
+    this.centre = [centre.x, centre.y, centre.z];
+    this.half = [size.x / 2 || 0.01, size.y / 2 || 0.01, size.z / 2 || 0.01];
+    this.floorY = box!.min.y;
+  }
+}
+
+/**
+ * One robot drawn in 3D from its description and posed by its servos, on a
+ * `View3D`: a 3D view that sits on the stage like a sprite, so it is drawn by
+ * the same renderer as the rest of the HUD and under the same 2D text. This
+ * is a robot on its own, filling a tile; the bench puts several in one view.
+ */
+export class RobotView {
+  readonly view: View3D;
+  private readonly model: RobotModel;
+  private lights: Container3D[] = [];
+  private passes: Pass3D[] = [];
+  /** The style drawn with now; the scene sends the same object until the direction changes. */
+  private style: RobotStyle | null = null;
+  /** When the robot began to be shown; null while its parts are held back for it to be shown whole, and again once it has risen. */
+  private showing: number | null = null;
+  /** Shown already, and so to be kept in sight: it rises once. */
+  private shown = false;
+  /** Where the robot's root stands when it has risen. */
+  private baseY = 0;
+
+  constructor(readonly spec: RobotSpec, style: RobotStyle, shared: MeshGeometries) {
+    // The passes are given at construction: the view builds its render graph around them.
+    this.passes = passesFor(style);
+    this.view = new View3D({ width: 1, height: 1, cull: 'off', toneMapping: 'aces', passes: this.passes });
+    this.view.camera.fov = LENS;
+    // The HUD takes the pointer; the robot is only looked at.
+    this.view.eventMode = 'none';
+    this.view.root.addChild((this.model = new RobotModel(spec, style, shared)).root);
+    this.setStyle(style);
+    this.frame();
+  }
+
+  /** Places the view in the HUD, and keeps the robot the same size in it. */
+  setRect(rect: { x: number; y: number; w: number; h: number }): void {
+    this.view.position.set(rect.x, rect.y);
+    if (this.view.width !== rect.w || this.view.height !== rect.h) {
+      this.view.width = rect.w;
+      this.view.height = rect.h;
+      this.frame();
+    }
+  }
+
+  /** Puts the servos where the station says they are. Each value runs from 0, at its joint's lower limit, to 1 at its upper. */
+  setPose(pose: readonly number[]): void {
+    this.model.setPose(pose);
+  }
+
+  /** Whether the robot is being shown: it stays out of sight, parts held back, until it can be shown whole. */
+  get arrived(): boolean {
+    return this.shown;
+  }
+
+  /** Adds a mesh; every part of the robot drawn from it appears, out of sight until the robot is whole. */
+  addMesh(file: string, read: () => MeshGeometry, now = performance.now()): void {
+    this.model.addMesh(file, read);
+    this.frame();
+    if (this.model.whole) {
+      this.show(now);
+    }
+  }
+
+  /** That nothing more of the robot will arrive: what has is shown, as it is. */
+  settle(now = performance.now()): void {
+    this.show(now);
+  }
+
+  /** Goes on with the robot's rise into its place, for as long as it takes; says whether it is rising, since then it is not as it was last drawn. */
+  tick(now: number): boolean {
+    if (this.showing === null) {
+      return false;
+    }
+    const at = rise(now - this.showing);
+    this.model.root.scale.set(at.scale, at.scale, at.scale);
+    this.model.root.y = this.baseY - at.below;
+    if (at.done) {
+      this.showing = null;
+    }
+    return true;
+  }
+
+  /** Shows the robot from now, if anything of it is there to show; it rises once. */
+  private show(now: number): void {
+    if (this.shown || this.model.crown() === null) {
+      return;
+    }
+    this.shown = true;
+    this.model.showParts();
+    this.model.hideGhosts();
+    this.baseY = this.model.root.position.y;
+    this.showing = now;
+    this.tick(now);
+  }
+
+  /** How the robot is lit and coloured, by the direction's style. Changed only when what the style says is. */
+  setStyle(style: RobotStyle): void {
+    // Scenes come thirty times a second, each a copy: the same style is never the same object, so it is read.
+    if (this.style && sameRobotStyle(this.style, style)) {
+      return;
+    }
+    this.style = style;
+    this.model.setStyle(style);
+
+    for (const light of this.lights) {
+      light.removeFromParent();
+      light.destroy();
+    }
+    const sun = new DirectionalLight({ intensity: style.light, position: { x: 1.5, y: 3, z: 2.4 } });
+    sun.lookAt({ x: 0, y: 0, z: 0 });
+    const fill = new AmbientLight({ intensity: style.fill });
+    this.view.root.addChild(sun, fill);
+    this.lights = [sun, fill];
+    this.view.environment = { skyColor: style.sky, groundColor: style.ground, intensity: 1 };
+
+    // The passes belong to the style, so they go with it.
+    if (this.view.passes.length !== this.passes.length || this.view.passes.some((pass) => !this.passes.includes(pass))) {
+      for (const pass of this.passes) {
+        pass.destroy();
+      }
+      this.passes = passesFor(style);
+      this.view.passes = this.passes;
+    }
+  }
+
+  destroy(): void {
+    this.view.passes = [];
+    for (const pass of this.passes) {
+      pass.destroy();
+    }
+    this.view.destroy({ children: true });
+    this.model.destroy();
+  }
+
+  /** Aims the camera so the whole robot fits the view, from every side it is seen. */
+  private frame(): void {
+    aimCamera(this.view.camera, [this.model], LENS, this.view.width, this.view.height);
+  }
+}
+
+/**
+ * Aims `camera` so that everything given fits the view, from a three-quarter
+ * vantage, and says how far back it put the camera. `room` widens what is
+ * fitted, for a floor that should show around it. The robots are measured
+ * where they stand, so the fit is in the scene's own space.
+ */
+export function aimCamera(camera: Camera3D, robots: readonly RobotModel[], lens: number, width: number, height: number, vantage: Vec3 = VANTAGE, room = MARGIN): number {
+  const sight = sightOf(robots);
+  const { centre } = sight;
+  const distance = room * fitDistance(sight, vantage, lens, width, height);
+  const length = Math.hypot(...vantage) || 1;
+  camera.near = Math.max(0.005, distance / 500);
+  camera.far = distance * 40;
+  camera.position.set(
+    centre[0] + (vantage[0] / length) * distance,
+    centre[1] + (vantage[1] / length) * distance,
+    centre[2] + (vantage[2] / length) * distance,
+  );
+  camera.lookAt({ x: centre[0], y: centre[1], z: centre[2] });
+  return distance;
+}
+
+/**
+ * The materials of a style. A hologram is a faceted body that glows from
+ * within, which bloom lifts: drawn as lines, a mesh took the whole 3D view
+ * down with it in `@pixi/3d` 0.1.0, with no error to show for it.
+ */
+/** The normals a ghost's triangles imply, averaged where a vertex is shared: the shape's own light. */
+function normalsOf(positions: Float32Array, indices: Uint32Array): Float32Array {
+  const normals = new Float32Array(positions.length);
+  for (let at = 0; at < indices.length; at += 3) {
+    const a = indices[at]! * 3;
+    const b = indices[at + 1]! * 3;
+    const c = indices[at + 2]! * 3;
+    const ux = positions[b]! - positions[a]!;
+    const uy = positions[b + 1]! - positions[a + 1]!;
+    const uz = positions[b + 2]! - positions[a + 2]!;
+    const vx = positions[c]! - positions[a]!;
+    const vy = positions[c + 1]! - positions[a + 1]!;
+    const vz = positions[c + 2]! - positions[a + 2]!;
+    const nx = uy * vz - uz * vy;
+    const ny = uz * vx - ux * vz;
+    const nz = ux * vy - uy * vx;
+    for (const vertex of [a, b, c]) {
+      normals[vertex]! += nx;
+      normals[vertex + 1]! += ny;
+      normals[vertex + 2]! += nz;
+    }
+  }
+  for (let at = 0; at < normals.length; at += 3) {
+    const length = Math.hypot(normals[at]!, normals[at + 1]!, normals[at + 2]!) || 1;
+    normals[at]! /= length;
+    normals[at + 1]! /= length;
+    normals[at + 2]! /= length;
+  }
+  return normals;
+}
+
+function materialsFor(style: RobotStyle): { body: BaseMaterial3D; servos: BaseMaterial3D } {
+  if (style.style === 'toon') {
+    return {
+      body: new ToonMaterial({ baseColor: style.body, bands: 2, rimIntensity: 0.15 }),
+      servos: new ToonMaterial({ baseColor: style.servos, bands: 2, rimIntensity: 0.1 }),
+    };
+  }
+  if (style.style === 'hologram') {
+    return {
+      body: new Material3D({
+        baseColor: style.body,
+        roughness: 0.4,
+        metallic: 0.3,
+        flatShading: true,
+        emissive: { color: style.wire, strength: style.glow * 0.26 },
+      }),
+      servos: new Material3D({
+        baseColor: style.servos,
+        roughness: 0.3,
+        metallic: 0.6,
+        flatShading: true,
+        emissive: { color: style.wire, strength: style.glow * 0.1 },
+      }),
+    };
+  }
+  return {
+    body: new Material3D({ baseColor: style.body, roughness: 0.5, metallic: 0.05 }),
+    servos: new Material3D({ baseColor: style.servos, roughness: 0.35, metallic: 0.6 }),
+  };
+}

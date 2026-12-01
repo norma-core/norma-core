@@ -1,0 +1,151 @@
+name: Station Cockpit PR Check
+
+env:
+  NODE_VERSION: "22"
+  CLIENT_DIR: software/station/clients/station-client
+  COCKPIT_DIR: software/station/clients/station-cockpit
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/station-cockpit-pr-check.yml"
+      # The console builds the client from source, and the client's bindings
+      # are generated from the protocol definitions.
+      - "software/station/clients/station-client/**"
+      - "software/station/clients/station-cockpit/**"
+      - "protobufs/**"
+  push:
+    branches: [dev, main]
+    paths:
+      - ".github/workflows/station-cockpit-pr-check.yml"
+      - "software/station/clients/station-client/**"
+      - "software/station/clients/station-cockpit/**"
+      - "protobufs/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: station-cockpit-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  client:
+    name: Client (type-check, lint, test, build)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: software/station/clients/station-client
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: "npm"
+          cache-dependency-path: ${{ env.CLIENT_DIR }}/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Verify dependency signatures
+        run: npm audit signatures
+
+      - name: Audit dependencies
+        run: npm audit --audit-level=moderate
+        continue-on-error: true
+
+      - name: Typecheck
+        run: npm run type-check
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Test
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
+      # The protocol bindings are committed. A change to a .proto file without
+      # regeneration would leave the client speaking last week's protocol.
+      - name: Protocol bindings match the .proto files
+        run: |
+          npm run build:proto
+          git diff --stat --exit-code src/proto
+
+  cockpit:
+    name: Console (type-check, lint, test, build, end-to-end)
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    defaults:
+      run:
+        working-directory: software/station/clients/station-cockpit
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Setup Node.js
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: "npm"
+          cache-dependency-path: |
+            ${{ env.CLIENT_DIR }}/package-lock.json
+            ${{ env.COCKPIT_DIR }}/package-lock.json
+
+      # The console consumes the client from source, so the client's own
+      # dependencies have to be installed beside it.
+      - name: Install the client's dependencies
+        run: npm ci
+        working-directory: ${{ env.CLIENT_DIR }}
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Verify dependency signatures
+        run: npm audit signatures
+
+      - name: Audit dependencies
+        run: npm audit --audit-level=moderate
+        continue-on-error: true
+
+      # The repository's npm settings do not run install scripts, so the
+      # Electron runtime is fetched explicitly; it is cached between runs.
+      - name: Cache the Electron runtime
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ~/.cache/electron
+          key: electron-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles(format('{0}/package-lock.json', env.COCKPIT_DIR)) }}
+
+      - name: Install the Electron runtime
+        run: npm run install:electron
+
+      - name: Typecheck
+        run: npm run type-check
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Test
+        run: npm test
+
+      - name: Build
+        run: npm run build
+
+      # Electron needs a display even to open a window nobody looks at.
+      - name: End-to-end
+        run: xvfb-run -a npx playwright test
+
+      - name: Screenshots from the end-to-end run
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: always()
+        with:
+          name: station-cockpit-screenshots
+          path: ${{ env.COCKPIT_DIR }}/test-results/*.png
+          retention-days: 14
+          if-no-files-found: warn
