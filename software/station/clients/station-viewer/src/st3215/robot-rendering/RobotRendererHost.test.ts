@@ -29,7 +29,7 @@ const motor = (decivolts: number): st3215.InferenceState.IMotorState => {
 const bus = (motors: st3215.InferenceState.IMotorState[]): st3215.InferenceState.IBusState => ({ motors });
 
 let root: Root | null = null;
-let container: HTMLDivElement;
+let mountNode: HTMLDivElement;
 
 afterEach(async () => {
   if (root) {
@@ -42,15 +42,15 @@ afterEach(async () => {
 async function render(motors: st3215.InferenceState.IMotorState[]) {
   const { default: RobotRendererHost } = await import('./RobotRendererHost');
   if (!root) {
-    container = document.createElement('div');
-    root = createRoot(container);
+    mountNode = document.createElement('div');
+    root = createRoot(mountNode);
   }
   await act(async () => {
     root!.render(createElement(RobotRendererHost, { busSerialNumber: 'bus-1', bus: bus(motors) }));
   });
   // Let the lazy renderer's import settle and Suspense commit it.
   await act(async () => {});
-  return container;
+  return mountNode;
 }
 
 describe('RobotRendererHost', () => {

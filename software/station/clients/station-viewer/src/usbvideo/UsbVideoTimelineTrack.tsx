@@ -12,6 +12,11 @@ import VideoPictureCanvas from './VideoPictureCanvas';
  */
 type Thumbnail = string | ImageBitmap | null;
 
+interface ThumbnailEntry {
+  id: string;
+  picture: Thumbnail;
+}
+
 export interface FrameRange {
   min: number;
   max: number;
@@ -43,9 +48,12 @@ const UsbVideoTimelineTrack: React.FC<UsbVideoTimelineTrackProps> = ({
 }) => {
   const trackRef = useRef<HTMLDivElement>(null);
   const totalFrames = maxFrame - minFrame + 1;
-  const [imageSrcs, setImageSrcs] = React.useState<Thumbnail[]>([]);
+  const [imageSrcs, setImageSrcs] = React.useState<ThumbnailEntry[]>([]);
   const [frameHeight, setFrameHeight] = React.useState(0);
   const [isLoading, setIsLoading] = React.useState(false);
+  const disabledWidth = disabledBeforeFrame && totalFrames > 1
+    ? (Math.max(0, disabledBeforeFrame - minFrame) / (totalFrames - 1)) * 100
+    : 0;
 
   useEffect(() => {
     if (trackRef.current) {
@@ -54,23 +62,20 @@ const UsbVideoTimelineTrack: React.FC<UsbVideoTimelineTrackProps> = ({
   }, []);
 
   useEffect(() => {
-    // Clean up old blob URLs
-    imageSrcs.forEach(releaseThumbnail);
+    // The previous effect owns and releases its thumbnails during cleanup.
     setImageSrcs([]);
+    setIsLoading(false);
 
-    if (!queueFirstId) {
-      queueFirstId = new Uint8Array([]);
-    }
+    const firstId = queueFirstId ?? new Uint8Array([]);
 
     console.log(`Loading frames for queue ${queueId} from ${queueFirstId ? Long.fromBytesLE(Array.from(queueFirstId)).toNumber() : 'N/A'} to ${queueLastId ? Long.fromBytesLE(Array.from(queueLastId)).toNumber() : 'N/A'}`);
 
-    if (trackRef.current && queueFirstId && queueLastId && frameHeight > 0) {
+    if (trackRef.current && queueLastId && frameHeight > 0) {
       const trackWidth = trackRef.current.offsetWidth;
-      const disabledPercent = disabledBeforeFrame ? frameToPercent(disabledBeforeFrame) : 0;
-      const availableWidth = trackWidth * (1 - disabledPercent / 100);
+      const availableWidth = trackWidth * (1 - disabledWidth / 100);
       const numFramesToDisplay = Math.floor(availableWidth / frameHeight);
 
-      const firstIdNum = Long.fromBytesLE(Array.from(queueFirstId)).toNumber();
+      const firstIdNum = Long.fromBytesLE(Array.from(firstId)).toNumber();
       const lastIdNum = Long.fromBytesLE(Array.from(queueLastId)).toNumber();
       const totalQueueFrames = lastIdNum - firstIdNum + 1;
       
@@ -78,8 +83,8 @@ const UsbVideoTimelineTrack: React.FC<UsbVideoTimelineTrackProps> = ({
         setIsLoading(true);
         const step = Math.max(1, Math.floor(totalQueueFrames / numFramesToDisplay));
 
-        const stream = webSocketManager.normFs.read(queueId, queueFirstId, normfs.OffsetType.OT_ABSOLUTE, numFramesToDisplay, step);
-        const newImageSrcs: Thumbnail[] = [];
+        const stream = webSocketManager.normFs.read(queueId, firstId, normfs.OffsetType.OT_ABSOLUTE, numFramesToDisplay, step);
+        const newImageSrcs: ThumbnailEntry[] = [];
 
         let cancelled = false;
         // VP8 thumbnails decode asynchronously; the chain keeps them in order.
@@ -108,8 +113,9 @@ const UsbVideoTimelineTrack: React.FC<UsbVideoTimelineTrackProps> = ({
                   picture.close();
                   return;
                 }
-                newImageSrcs[slot] = picture;
-                setImageSrcs(prev => prev.map((thumbnail, i) => (i === slot ? picture : thumbnail)));
+                const entry = { ...newImageSrcs[slot], picture };
+                newImageSrcs[slot] = entry;
+                setImageSrcs(prev => prev.map((thumbnail, i) => (i === slot ? entry : thumbnail)));
               });
             }
           }, Math.max(0, retryAt - Date.now()));
@@ -138,18 +144,20 @@ const UsbVideoTimelineTrack: React.FC<UsbVideoTimelineTrackProps> = ({
                 const frameData = new Uint8Array(raw.frames.framesData[0]);
                 thumbnail = URL.createObjectURL(new Blob([frameData], { type: 'image/jpeg' }));
               }
-              newImageSrcs.push(thumbnail);
               if (cancelled) {
                 releaseThumbnail(thumbnail);
                 return;
               }
-              setImageSrcs(prev => [...prev, thumbnail]);
+              const entry = { id: `${queueId}:${Array.from(entryId).join(',')}`, picture: thumbnail };
+              newImageSrcs.push(entry);
+              setImageSrcs(prev => [...prev, entry]);
             });
           }
         };
         
         const onEnd = () => {
             shown.finally(() => {
+              if (cancelled) return;
               setIsLoading(false);
               retryFailed();
             });
@@ -177,18 +185,11 @@ const UsbVideoTimelineTrack: React.FC<UsbVideoTimelineTrackProps> = ({
             clearTimeout(retryTimer);
             cleanup();
             // Thumbnails still decoding are released when they land.
-            newImageSrcs.forEach(releaseThumbnail);
+            newImageSrcs.forEach(({ picture }) => releaseThumbnail(picture));
         };
       }
     }
-  }, [queueId, queueFirstId, queueLastId, frameHeight, disabledBeforeFrame, minFrame, maxFrame]);
-
-  const frameToPercent = (frame: number) => {
-    if (totalFrames <= 1) return 0;
-    return (Math.max(0, frame - minFrame) / (totalFrames - 1)) * 100;
-  };
-
-  const disabledWidth = disabledBeforeFrame ? frameToPercent(disabledBeforeFrame) : 0;
+  }, [queueId, queueFirstId, queueLastId, frameHeight, disabledWidth, minFrame, maxFrame]);
 
   return (
     <div ref={trackRef} className={`w-full ${height} bg-surface-tertiary relative cursor-pointer ${isFirst ? 'rounded-t' : ''} ${isLast ? 'rounded-b' : ''}`}>
@@ -196,8 +197,8 @@ const UsbVideoTimelineTrack: React.FC<UsbVideoTimelineTrackProps> = ({
         {isLoading && <div className="text-text-primary">Loading frames...</div>}
       </div>
       <div className="absolute top-0 h-full flex overflow-hidden pointer-events-none" style={{ left: `${disabledWidth}%`, right: '0' }}>
-          {imageSrcs.map((src, index) => (
-              <ThumbnailImage key={index} thumbnail={src} size={frameHeight} />
+          {imageSrcs.map(({ id, picture }) => (
+              <ThumbnailImage key={id} thumbnail={picture} size={frameHeight} />
           ))}
       </div>
       {disabledWidth > 0 && (
