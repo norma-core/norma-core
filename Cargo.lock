@@ -48,7 +48,7 @@ dependencies = [
 
 [[package]]
 name = "airgradient-open-air-o-1pst"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.12"
 dependencies = [
  "bytes",
  "log",
@@ -128,7 +128,7 @@ dependencies = [
 
 [[package]]
 name = "arduino-nicla-sense-env"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.12"
 dependencies = [
  "bytes",
  "i2c-async",
@@ -143,7 +143,7 @@ dependencies = [
 
 [[package]]
 name = "arduino-nicla-sense-me"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.12"
 dependencies = [
  "bytes",
  "log",
@@ -583,7 +583,7 @@ dependencies = [
 
 [[package]]
 name = "dmesg"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.12"
 dependencies = [
  "bytes",
  "libc",
@@ -926,7 +926,7 @@ checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
 name = "hikmicro-thermal"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.12"
 dependencies = [
  "bytes",
  "libc",
@@ -1228,7 +1228,7 @@ dependencies = [
 
 [[package]]
 name = "ina226"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.12"
 dependencies = [
  "bytes",
  "i2c-async",
@@ -1253,7 +1253,7 @@ dependencies = [
 
 [[package]]
 name = "inferences"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.12"
 dependencies = [
  "bytes",
  "lazy_static",
@@ -1532,7 +1532,7 @@ dependencies = [
 
 [[package]]
 name = "motors-mirroring"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.12"
 dependencies = [
  "bytes",
  "log",
@@ -2025,7 +2025,7 @@ dependencies = [
 
 [[package]]
 name = "pwm-output"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.12"
 dependencies = [
  "bytes",
  "log",
@@ -2600,7 +2600,7 @@ dependencies = [
 
 [[package]]
 name = "st3215"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.12"
 dependencies = [
  "bytes",
  "log",
@@ -2628,7 +2628,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
 name = "station"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.12"
 dependencies = [
  "airgradient-open-air-o-1pst",
  "anyhow",
@@ -2670,7 +2670,7 @@ dependencies = [
 
 [[package]]
 name = "station_iface"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.12"
 dependencies = [
  "bytes",
  "humantime-serde",
@@ -2751,7 +2751,7 @@ dependencies = [
 
 [[package]]
 name = "sysinfod"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.12"
 dependencies = [
  "bytes",
  "i2c-async",
@@ -3156,7 +3156,7 @@ checksum = "daf8dba3b7eb870caf1ddeed7bc9d2a049f3cfdfae7cb521b087cc33ae4c49da"
 
 [[package]]
 name = "usbvideo"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.12"
 dependencies = [
  "bytes",
  "cc",
@@ -3208,7 +3208,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vesc-trampa"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.12"
 dependencies = [
  "bytes",
  "log",
@@ -3224,7 +3224,7 @@ dependencies = [
 
 [[package]]
 name = "victron-smartsolar-mppt"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.12"
 dependencies = [
  "bytes",
  "log",
