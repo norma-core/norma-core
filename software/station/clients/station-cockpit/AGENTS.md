@@ -184,6 +184,7 @@ src/hud/robot.ts     a robot in 3D: its joints, its meshes, the measure of its r
 src/hud/bench.ts     the bench: every robot in one 3D view, on a lit floor, the camera walking its orbit;
                     each robot and camera hung in the frame of what it is on, each robot on its plate;
                     the view's own pose, the frustums of other views, and what an orbit keeps in frame
+src/hud/glide.ts     how a robot given a new place goes there: eased in and out, the short way round, its time by how far
 src/hud/visibility.ts whether a robot's box is in a camera's frustum, and the fraction an orbit keeps in frame
 src/hud/fit.ts       how far back a camera stands for a box to fill the view: pure maths, for tiles and the orbit
 src/hud/camera.ts    a camera's live picture: the stream's newest frame becomes its texture
@@ -503,6 +504,13 @@ design/out/          captured boards; generated and not kept
   others). It then rises into its place (`hud/reveal.ts`: up through the
   floor and growing, so nothing pops into view). Shown a part at a time, a
   robot arrived as a gripper, then a base, then the rest.
+- **A robot glides to a new place.** Given a new place in the frame it is
+  in while it is in sight, it goes there over 0.6–1.6 s (`hud/glide.ts`:
+  eased in and out, along the straight line and about one axis), and the
+  bench's camera takes in the bench once it has arrived; `unsettled()` says
+  so meanwhile. It ends exactly on the place as said. A robot put on
+  something else, or not shown yet, is put there at once. Before, a robot
+  turned or hung from the ceiling jumped there in one frame.
 - **A robot stands in as a ghost until it can be shown whole.** The console
   keeps a low-poly copy of the meshes of the models it knows — SO-101,
   ElRobot and the lamp — made from `station-viewer/public/devices` and

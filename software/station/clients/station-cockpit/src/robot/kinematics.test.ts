@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { NO_ROTATION, aboutAxis, across, after, frameTurn, fromRollPitchYaw, send, turnBetween, unit, type Vec3 } from './kinematics.ts';
+import { NO_ROTATION, aboutAxis, across, after, frameTurn, fromRollPitchYaw, send, slerp, turnAngle, turnBetween, unit, type Quat, type Vec3 } from './kinematics.ts';
 
 // Rounded, with negative zero made into zero, so that results compare as numbers.
 const near = (vector: readonly number[]): number[] => vector.map((value) => Number(value.toFixed(6)) || 0);
@@ -74,5 +74,29 @@ describe('frames said by where their top and front point', () => {
     // Upside down, turned about z: it still faces the operator.
     expect(near(send(turnBetween([0, 1, 0], [0, -1, 0], [0, 0, 1]), [0, 0, 1]))).toEqual([0, 0, 1]);
     expect(near(turnBetween([0, 1, 0], [0, 1, 0], [0, 0, 1]))).toEqual([0, 0, 0, 1]);
+  });
+});
+
+describe('a turn part of the way to another', () => {
+  it('goes about one axis at an even rate, and ends on the turn it goes to', () => {
+    const quarter = aboutAxis([0, 1, 0], Math.PI / 2);
+    expect(near(slerp(NO_ROTATION, quarter, 0))).toEqual(near(NO_ROTATION));
+    expect(near(slerp(NO_ROTATION, quarter, 1))).toEqual(near(quarter));
+    expect(near(slerp(NO_ROTATION, quarter, 0.5))).toEqual(near(aboutAxis([0, 1, 0], Math.PI / 4)));
+    expect(turnAngle(NO_ROTATION, slerp(NO_ROTATION, quarter, 0.25))).toBeCloseTo(Math.PI / 8, 6);
+  });
+
+  it('goes the short way round, whichever sign the turn is written with', () => {
+    const quarter = aboutAxis([0, 1, 0], Math.PI / 2);
+    const negated: Quat = [-quarter[0], -quarter[1], -quarter[2], -quarter[3]];
+    expect(turnAngle(NO_ROTATION, slerp(NO_ROTATION, negated, 0.5))).toBeCloseTo(Math.PI / 4, 6);
+    expect(turnAngle(quarter, negated)).toBeCloseTo(0, 6);
+  });
+
+  it('stays a turn between turns nearly the same', () => {
+    const tiny = aboutAxis([1, 0, 0], 1e-4);
+    const half = slerp(NO_ROTATION, tiny, 0.5);
+    expect(Math.hypot(...half)).toBeCloseTo(1, 9);
+    expect(turnAngle(NO_ROTATION, half)).toBeCloseTo(5e-5, 7);
   });
 });

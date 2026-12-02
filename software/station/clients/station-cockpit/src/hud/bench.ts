@@ -24,6 +24,7 @@ import type { Materials } from '../bench/materials.ts';
 import { BENCH_LENS, defaultOrbit, ease, orbitMoment, poseAt, type Orbit, type ViewPoint } from '../layout/orbit.ts';
 import { AS_LIT, HALO, INK, RobotModel, SUN_FROM, lightingOf, type RobotSpec, MeshGeometries } from './robot.ts';
 import { rise } from './reveal.ts';
+import { glideAt, glideMs, samePose, type Pose } from './glide.ts';
 import { cameraBasis, directionOf, fitDistance, holdingOf, sightOf, type Reach, type Sight } from './fit.ts';
 import { visibilityReport, type VisibilityBox, type VisibilityPose, type ViewVisibilityReport } from './visibility.ts';
 import type { Rect, SceneBenchCamera } from './scene.ts';
@@ -42,7 +43,9 @@ import { sameRobotStyle, type RobotStyle } from './theme.ts';
  * goes there.
  *
  * A robot is shown whole. Its parts are held back as they arrive, and it rises
- * into its place once they are all in.
+ * into its place once they are all in. Nor does a robot jump: given a new
+ * place in the frame it is in, it glides there (`hud/glide.ts`), and the
+ * camera takes in the bench once it has arrived.
  *
  * A camera is drawn where it was said to be: fixed to a link of a robot, a
  * child of that link, so that it goes wherever the arm takes it; or standing
@@ -90,8 +93,18 @@ interface Standing {
   shown: boolean;
   /** When it began to rise into its place; null until then, and again once it has. */
   rising: number | null;
+  /** Its glide from where it stood to a new place in the same frame (`hud/glide.ts`); null while it stands still. */
+  glide: Glide | null;
   /** What its parts are made of: drawn over the style's colours, and kept when the style changes. */
   materials: Materials;
+}
+
+/** A robot going from one pose to another in the frame it is in, beginning at `at` and taking `over` milliseconds. */
+interface Glide {
+  from: Pose;
+  to: Pose;
+  at: number;
+  over: number;
 }
 
 /**
@@ -435,6 +448,10 @@ export class BenchView {
         moved = true;
         this.raise(standing, now);
       }
+      if (standing.glide !== null) {
+        moved = true;
+        this.glideOn(standing, now);
+      }
     }
     for (const fixed of this.cameras.values()) {
       if (fixed.rising !== null) {
@@ -471,6 +488,9 @@ export class BenchView {
         still.push(`robot ${id} fading in`);
       } else if (standing.placed && !standing.complete) {
         still.push(`robot ${id} still arriving`);
+      }
+      if (standing.glide !== null) {
+        still.push(`robot ${id} gliding to its new place`);
       }
     }
     for (const [key, fixed] of this.cameras) {
@@ -596,7 +616,7 @@ export class BenchView {
     lift.addChild(model.paint(new Mesh3D({ geometry: this.plateGeometry, material: model.material('plate'), castShadow: true, receiveShadow: true, position: { x: 0, y: -PLATE.under - PLATE.thick / 2, z: 0 } }), 'plate'));
     at.visible = false;
     this.stage.addChild(at);
-    const standing: Standing = { model, at, rise: lift, place: null, placed: false, complete: false, shown: false, rising: null, materials: {} };
+    const standing: Standing = { model, at, rise: lift, place: null, placed: false, complete: false, shown: false, rising: null, glide: null, materials: {} };
     this.robots.set(id, standing);
     // What was said to be on this robot before the robot was there goes onto it now: robots, and cameras.
     for (const other of this.robots.values()) {
@@ -670,6 +690,7 @@ export class BenchView {
     }
     if (!place || !frame || ring) {
       const was = standing.placed;
+      standing.glide = null;
       this.stage.addChild(standing.at);
       standing.at.visible = false;
       standing.placed = false;
@@ -678,10 +699,22 @@ export class BenchView {
       }
       return;
     }
+    const to: Pose = { at: [place.at.x, place.at.y, place.at.z], turn: frameTurn([place.up.x, place.up.y, place.up.z], [place.front.x, place.front.y, place.front.z]) };
+    // A robot standing in sight, said to be elsewhere in the same frame, glides there; the camera takes in the bench
+    // once it has arrived. One put on something else, or not shown yet, is put there at once.
+    if (standing.placed && standing.shown && standing.at.parent === frame) {
+      if (standing.glide && samePose(standing.glide.to, to)) {
+        return;
+      }
+      const from = this.poseOf(standing);
+      if (!samePose(from, to)) {
+        standing.glide = { from, to, at: performance.now(), over: glideMs(from, to) };
+        return;
+      }
+    }
+    standing.glide = null;
     frame.addChild(standing.at);
-    standing.at.position.set(place.at.x, place.at.y, place.at.z);
-    const [x, y, z, w] = frameTurn([place.up.x, place.up.y, place.up.z], [place.front.x, place.front.y, place.front.z]);
-    standing.at.quaternion.set(x, y, z, w);
+    this.pose(standing, to);
     standing.placed = true;
     // In sight from here, with only its ghost in it until it is whole: a robot is known by where it is.
     standing.at.visible = true;
@@ -828,6 +861,30 @@ export class BenchView {
     }
     standing.rising = now;
     this.raise(standing, now);
+  }
+
+  /** Where a robot stands now in the frame it is in. */
+  private poseOf(standing: Standing): Pose {
+    const { position: p, quaternion: q } = standing.at;
+    return { at: [p.x, p.y, p.z], turn: [q.x, q.y, q.z, q.w] };
+  }
+
+  /** Stands a robot at a pose in the frame it is in. */
+  private pose(standing: Standing, pose: Pose): void {
+    standing.at.position.set(pose.at[0], pose.at[1], pose.at[2]);
+    standing.at.quaternion.set(pose.turn[0], pose.turn[1], pose.turn[2], pose.turn[3]);
+  }
+
+  /** Puts a gliding robot where it has got to; once it is at its new place, it is measured there and the camera takes in the bench. */
+  private glideOn(standing: Standing, now: number): void {
+    const glide = standing.glide!;
+    const along = (now - glide.at) / glide.over;
+    this.pose(standing, glideAt(glide.from, glide.to, along));
+    if (along >= 1) {
+      standing.glide = null;
+      standing.model.remeasure();
+      this.frame();
+    }
   }
 
   /** Puts a rising robot where it has got to: growing from the floor and settling onto it. */

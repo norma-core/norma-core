@@ -65,6 +65,35 @@ export function undo(turn: Quat): Quat {
   return [-turn[0], -turn[1], -turn[2], turn[3]];
 }
 
+/** How far apart two turns are, in radians: the angle of the one turn that takes the first to the second. */
+export function turnAngle(from: Quat, to: Quat): number {
+  const cos = Math.abs(from[0] * to[0] + from[1] * to[1] + from[2] * to[2] + from[3] * to[3]);
+  return 2 * Math.acos(Math.min(1, cos));
+}
+
+/**
+ * The turn `along` of the way from one turn to another (0 the first, 1 the
+ * second), about one axis at an even rate, the short way round.
+ */
+export function slerp(from: Quat, to: Quat, along: number): Quat {
+  let cos = from[0] * to[0] + from[1] * to[1] + from[2] * to[2] + from[3] * to[3];
+  // q and -q are the same turn: the one nearer the first is the short way.
+  const sign = cos < 0 ? -1 : 1;
+  cos *= sign;
+  let a = 1 - along;
+  let b = along * sign;
+  if (cos < 0.9995) {
+    const angle = Math.acos(cos);
+    const sin = Math.sin(angle);
+    a = Math.sin((1 - along) * angle) / sin;
+    b = (Math.sin(along * angle) / sin) * sign;
+  }
+  const blend: Vec3 = [a * from[0] + b * to[0], a * from[1] + b * to[1], a * from[2] + b * to[2]];
+  const w = a * from[3] + b * to[3];
+  const length = Math.hypot(blend[0], blend[1], blend[2], w);
+  return [blend[0] / length, blend[1] / length, blend[2] / length, w / length];
+}
+
 export function dot(a: Vec3, b: Vec3): number {
   return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 }
