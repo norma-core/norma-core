@@ -35,6 +35,51 @@ export function formatValue(value: number | null | undefined, digits = 3): strin
   return `${value < 0 ? '-' : ''}${text}${suffix}`;
 }
 
+/** The SI prefixes, by their power of a thousand. */
+const PREFIX_POWERS: Readonly<Record<string, number>> = { p: -4, n: -3, µ: -2, m: -1, k: 1, M: 2, G: 3, T: 4 };
+/** The units a prefix is put before and can be told apart from: kHz is k and Hz, mA is m and A, but min is not m and in. */
+const PREFIXED_UNITS: readonly string[] = ['Hz', 'B', 's', 'A', 'V', 'W', 'Wh', 'g', 'm', 'Pa', 'bit'];
+
+/** A unit as its prefix's power of a thousand and the unit it prefixes; null for one that takes no prefix (°C, %, ticks). */
+function unitParts(unit: string): { power: number; base: string } | null {
+  if (PREFIXED_UNITS.includes(unit)) {
+    return { power: 0, base: unit };
+  }
+  const power = PREFIX_POWERS[unit.slice(0, 1)];
+  const base = unit.slice(1);
+  return power !== undefined && PREFIXED_UNITS.includes(base) ? { power, base } : null;
+}
+
+/**
+ * A value already written and the unit it is in, as SI writes them: one
+ * prefix, the number's and the unit's taken together. 1.50M of kHz is 1.50 of
+ * GHz, 1.20k of mA is 1.20 of A, 906M of B is 906 of MB; 600 kHz stays 600 of
+ * kHz. Where the unit takes no prefix (°C, ticks) the number is as it was
+ * written, and where there is no unit, the unit is ''. Written apart, a CPU's
+ * clock in kHz read 1.50MkHz, and a lane with no unit 1.50M.
+ */
+export function inUnit(value: string, unit: string | undefined): { number: string; unit: string } {
+  const written = /^(-?[\d.]+)([pnµmkMGT]?)$/.exec(value);
+  const parts = unit ? unitParts(unit) : null;
+  if (!unit || !written || !parts) {
+    return { number: value, unit: unit ?? '' };
+  }
+  const power = (PREFIX_POWERS[written[2]!] ?? 0) + parts.power;
+  const prefix = power === 0 ? '' : Object.keys(PREFIX_POWERS).find((key) => PREFIX_POWERS[key] === power);
+  return prefix === undefined ? { number: value, unit } : { number: written[1]!, unit: `${prefix}${parts.base}` };
+}
+
+/** A value already written, with its unit after a space (`inUnit`): `1.50 GHz`. Nothing follows a dash. */
+export function withUnit(value: string, unit: string | undefined): string {
+  const said = inUnit(value, unit);
+  return said.unit === '' || value === '—' ? value : `${said.number} ${said.unit}`;
+}
+
+/** A range already written, least and most alike, with its unit once, after the most: `1.50 … 2.40 GHz`. Written in one shape, the two have one prefix, so one unit. */
+export function rangeWithUnit(least: string, most: string, unit: string | undefined): string {
+  return `${inUnit(least, unit).number} … ${withUnit(most, unit)}`;
+}
+
 export function formatBytes(bytes: number): string {
   if (bytes < 1024) {
     return `${Math.round(bytes)} B`;

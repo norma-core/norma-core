@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { clipText, fitText, fitValue, formatBytes, formatClock, formatDay, formatDuration, formatStamp, formatValue, shortPath } from './format.ts';
+import { clipText, fitText, fitValue, formatBytes, formatClock, formatDay, formatDuration, formatStamp, formatValue, rangeWithUnit, shortPath, withUnit } from './format.ts';
 import {
   MIN_WINDOW_MS,
   TimeAxis,
@@ -184,5 +184,31 @@ describe('fitText', () => {
     expect(cut.text.length * cut.size * 0.62).toBeLessThanOrEqual(40);
     // Nothing is said where there is no room for a character and an ellipsis.
     expect(fitText('1.23', 0, 48, 12)).toEqual({ text: '', size: 12 });
+  });
+});
+
+describe('a number with its unit', () => {
+  // A CPU's clock is read in kHz and written 1.50M: shown without its unit it read as 1.50M, and with it as 1.50MkHz.
+  it('takes the number\'s prefix and the unit\'s together', () => {
+    expect(withUnit('1.50M', 'kHz')).toBe('1.50 GHz');
+    expect(withUnit('906M', 'B')).toBe('906 MB');
+    expect(withUnit('1.20k', 'mA')).toBe('1.20 A');
+    expect(withUnit('12.0µ', 'ms')).toBe('12.0 ns');
+    expect(withUnit('-3', 'mA')).toBe('-3 mA');
+    expect(withUnit('600', 'kHz')).toBe('600 kHz');
+  });
+
+  it('puts a unit it cannot scale after the number as it is', () => {
+    expect(withUnit('25', '°C')).toBe('25 °C');
+    expect(withUnit('4.10k', 'ticks')).toBe('4.10k ticks');
+    expect(withUnit('2.5', undefined)).toBe('2.5');
+    expect(withUnit('—', 'kHz')).toBe('—');
+  });
+
+  it('says a range\'s unit once, after its most', () => {
+    expect(rangeWithUnit('1.50M', '2.40M', 'kHz')).toBe('1.50 … 2.40 GHz');
+    expect(rangeWithUnit('24', '37', '°C')).toBe('24 … 37 °C');
+    expect(rangeWithUnit('1.2k', '3.4k', undefined)).toBe('1.2k … 3.4k');
+    expect(rangeWithUnit('1.2k', '3.4k', 'ticks')).toBe('1.2k … 3.4k ticks');
   });
 });

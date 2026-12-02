@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { drivers, inference } from '@normacore/station-client';
 import { SignalCatalogue, lanesByThemselves } from './catalogue.ts';
-import { SERVO_FIELDS, pickReading, readingsOf } from './readings.ts';
+import { SERVO_FIELDS, pickReading, readingsOf, unitInName } from './readings.ts';
 
 const SERVO = drivers.QueueDataType.QDT_ST3215_INFERENCE;
 /** Where a servo keeps what is read off it. */
@@ -136,5 +136,31 @@ describe('a servo bus read as signals', () => {
     // Where too few move, the ones that stand still are taken before a servo's reading.
     expect(lanesByThemselves([servo, cpu, idle], 2).map((signal) => signal.id)).toEqual([cpu.id, idle.id]);
     expect(lanesByThemselves([servo], 1)).toEqual([]);
+  });
+});
+
+describe('the unit a field\'s name says', () => {
+  // The station sends a CPU's clock as `scalingCurFreqKhz` and says no unit for it: read as a bare number, 1.5 million kHz was shown as 1.50M.
+  it('is read from the last word of the name, or the first where more follow', () => {
+    expect(unitInName('data.throttling.cpufreqPolicies[0].scalingCurFreqKhz')).toBe('kHz');
+    expect(unitInName('data.cpuKHz')).toBe('kHz');
+    expect(unitInName('data.memory.usedBytes')).toBe('B');
+    expect(unitInName('data.networks[2].bytesReceived')).toBe('B');
+    expect(unitInName('data.time.utcOffsetSeconds')).toBe('s');
+    expect(unitInName('data.processes[3].accumulatedCpuTimeMs')).toBe('ms');
+    expect(unitInName('data.modem.signalQualityPercent')).toBe('%');
+    expect(unitInName('data.power.currentMa')).toBe('mA');
+  });
+
+  it('is none where the name says none', () => {
+    expect(unitInName('data.cpu[0].frequency')).toBeUndefined();
+    expect(unitInName('data.temperatures[1].value')).toBeUndefined();
+    expect(unitInName('data.packetsReceived')).toBeUndefined();
+    expect(unitInName('data.bytes')).toBe('B');
+  });
+
+  it('is given to the signal read from that field', () => {
+    const [clock] = readingsOf('q', 'system', { data: { scalingCurFreqKhz: 1_500_000 } });
+    expect(clock).toMatchObject({ path: 'data.scalingCurFreqKhz', unit: 'kHz' });
   });
 });

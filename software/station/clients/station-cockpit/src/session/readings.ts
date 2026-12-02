@@ -150,7 +150,30 @@ function pickServo(data: unknown, queueId: string, path: string): number | null 
 
 /** Every number a queue's payload holds, as signals: a servo bus's by what each motor is, any other queue's leaf by leaf. */
 export function readingsOf(queueId: string, queueType: number | string, data: unknown): Reading[] {
-  return queueType === SERVO_QUEUE ? servoReadings(queueId, data) : extractSignals(data);
+  if (queueType === SERVO_QUEUE) {
+    return servoReadings(queueId, data);
+  }
+  return extractSignals(data).map((signal) => {
+    const unit = unitInName(signal.path);
+    return unit === undefined ? signal : { ...signal, unit };
+  });
+}
+
+/** The units a field's name may say, by the word that says it: those the station's messages end their names in (`protobufs/`). */
+const UNIT_WORDS: Readonly<Record<string, string>> = { hz: 'Hz', khz: 'kHz', mhz: 'MHz', ghz: 'GHz', bytes: 'B', seconds: 's', ms: 'ms', ma: 'mA', percent: '%' };
+
+/**
+ * The unit a leaf's own name says it is in, where it says one: its last word
+ * (`scalingCurFreqKhz`, `usedBytes`, `utcOffsetSeconds`), or its first where
+ * more follow (`bytesReceived`). Only what the name says: a frequency or a
+ * temperature whose name says no unit is given none, since the station's
+ * protocol does not say one either.
+ */
+export function unitInName(path: string): string | undefined {
+  const name = path.slice(path.lastIndexOf('.') + 1).replace(/\[[^\]]*\]/g, '');
+  // Its words, split where a small letter meets a capital: `cpuKHz` is cpu and KHz.
+  const words = name.split(/(?<=[a-z\d])(?=[A-Z])/).map((word) => word.toLowerCase());
+  return UNIT_WORDS[words.at(-1)!] ?? (words.length > 1 ? UNIT_WORDS[words[0]!] : undefined);
 }
 
 /** The value at a signal's path in a queue's payload; null where there is none there. */

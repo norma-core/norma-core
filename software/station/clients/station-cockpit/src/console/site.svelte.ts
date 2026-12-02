@@ -1,5 +1,5 @@
 import { bytesToId, type CameraInfo, type CameraStatus, type IndexEntry, type ThermalStatus } from '@normacore/station-client';
-import { formatClock, formatTick } from '../lib/format.ts';
+import { formatClock, formatTick, rangeWithUnit, withUnit } from '../lib/format.ts';
 import { stampToMs } from '../session/catalogue.ts';
 import type { SignalTarget } from '../session/catalogue.ts';
 import { StationSession } from '../session/station.svelte.ts';
@@ -299,14 +299,15 @@ export class SiteModel {
 
       // The value and its range are written alike, as the lane has written them over the last minute (`steady.ts`):
       // the shape may change as the minute moves on, with no new value, so it is written again with every scene.
+      // Each says its unit, the number's prefix and the unit's taken together: a clock read in kHz is 1.50 GHz, not 1.50M.
       const shown = (this.shown[row] ??= { value: null, min: Number.NaN, max: Number.NaN, valueText: '', rangeText: '' });
       const value = paused && timeline.cursorMs !== null ? this.valueAt(id, timeline.cursorMs) : (info?.last ?? null);
       const [valueText, leastText, mostText] = steady.numbers(`lane.${this.id}.${id}`, value, min, max);
       shown.value = value;
       shown.min = min;
       shown.max = max;
-      shown.valueText = valueText!;
-      shown.rangeText = `${leastText!} … ${mostText!}`;
+      shown.valueText = withUnit(valueText!, info?.unit);
+      shown.rangeText = rangeWithUnit(leastText!, mostText!, info?.unit);
 
       const lane = (lanes[row] ??= { key: id, label: '', color: 0, valueText: '', rangeText: '', hasTrace: false });
       lane.key = id;

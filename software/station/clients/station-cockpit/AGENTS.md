@@ -296,6 +296,15 @@ design/out/          captured boards; generated and not kept
 - **Signals are discovered, not declared.** `extractSignals` lists numeric
   leaves of any payload. Fields ending in `StampNs` or `AppStartId` (either
   case) are time, not signals.
+  - **A signal is in the unit its name says.** The station's protocol says
+    no units, so a leaf whose name ends in one, or begins with one where more
+    words follow, is given it (`unitInName` in `session/readings.ts`:
+    `scalingCurFreqKhz` is kHz, `usedBytes` and `bytesReceived` B); a name
+    that says none is given none, not a guess. Wherever a value is written
+    with its unit (a lane, a readout, the Signals list), the number's prefix
+    and the unit's are one (`inUnit` in `lib/format.ts`): 1.50M of kHz is
+    1.50 GHz. Without the unit, a CPU's clock read 1.50M on its lane, and with
+    the two written apart a readout said 1.50MkHz.
   - **A servo's reading is a signal, named by what it is.** A station lists
     its buses in a changing order and a bus's motors in no order, so a leaf's
     path (`buses[0].motors[3].state`) is no name. `session/readings.ts` reads

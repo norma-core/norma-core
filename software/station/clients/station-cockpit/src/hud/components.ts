@@ -12,7 +12,7 @@
 
 import type { Part } from '../layout/parts.ts';
 import { resolveTree } from '../layout/tree.ts';
-import { charactersIn, fitText, formatValue as laneValue, shortPath } from '../lib/format.ts';
+import { charactersIn, fitText, formatValue as laneValue, shortPath, withUnit } from '../lib/format.ts';
 import { steady } from './steady.ts';
 import type { ComponentInput, Rect, SceneRect, SceneText, SignalShown } from './scene.ts';
 import type { HudTheme } from './theme.ts';
@@ -70,21 +70,9 @@ function rowLabel(signal: SignalShown, rows: readonly SignalShown[], ownBus: str
   return oneField ? servoLabel({ ...servo, field: '' }, ownBus).replace(/ · $/, '') : servoLabel(servo, ownBus);
 }
 
-/**
- * A value with its unit, as a row or a readout shows it. A value scaled by a
- * prefix takes its unit straight after it, as the prefix is the unit's:
- * 906M and B are 906MB, not 906M B.
- */
+/** A value with its unit, as a row or a readout shows it: the number's prefix and the unit's taken together (`withUnit`), 906M of B as 906 MB. */
 export function said(signal: Pick<SignalShown, 'value' | 'unit'>): string {
   return withUnit(formatValue(signal.value), signal.unit);
-}
-
-/** A value already written, with its unit: straight after a prefix, after a space otherwise, and none after a dash. */
-export function withUnit(value: string, unit: string | undefined): string {
-  if (!unit || value === '—') {
-    return value;
-  }
-  return /[^\d.]$/.test(value) ? `${value}${unit}` : `${value} ${unit}`;
 }
 
 /** A signal's value now, with its unit, written as the label `key` has written it over the last minute (`steady.ts`). */

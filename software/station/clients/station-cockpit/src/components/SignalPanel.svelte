@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { StationSession } from '../session/station.svelte.ts';
   import type { SignalInfo } from '../session/catalogue.ts';
-  import { shortPath } from '../lib/format.ts';
+  import { inUnit, shortPath } from '../lib/format.ts';
   import { steady } from '../hud/steady.ts';
 
   let { session, laneColors }: { session: StationSession; laneColors: readonly number[] } = $props();
@@ -27,10 +27,14 @@
     return matched.slice(0, MAX_ROWS);
   });
 
-  /** A signal's value now and the least and most seen, written alike, as its row has been over the last minute. */
-  function written(signal: SignalInfo): { value: string; min: string; max: string } {
+  /**
+   * A signal's value now and the least and most seen, written alike, as its row has been over the last minute, and the
+   * unit they are in, the number's prefix taken into it (`inUnit`): a clock read in kHz is 1.50 GHz, not 1.50M.
+   */
+  function written(signal: SignalInfo): { value: string; unit: string; min: string; max: string } {
     const [value, min, max] = steady.numbers(`panel.${signal.id}`, signal.last, signal.min, signal.max);
-    return { value: value!, min: min!, max: max! };
+    const now = inUnit(value!, signal.unit);
+    return { value: now.number, unit: now.unit, min: inUnit(min!, signal.unit).number, max: inUnit(max!, signal.unit).number };
   }
 
   function colorCss(id: string): string {
@@ -62,7 +66,8 @@
           <span class="dot" style:background={pinned ? colorCss(signal.id) : 'transparent'}></span>
           <span class="path">{signal.label ?? shortPath(signal.path, 30)}</span>
           <span class="num value">{said.value}</span>
-          <span class="num range" title="{said.min} to {said.max}">
+          <span class="num unit">{said.unit}</span>
+          <span class="num range" title="{said.min} to {said.max} {said.unit}">
             <span class="min">{said.min}</span><span class="between">…</span><span class="max">{said.max}</span>
           </span>
         </button>
@@ -129,8 +134,8 @@
   .signal {
     width: 100%;
     display: grid;
-    /* A value is at most six characters (`-1.23m`), in the mono font this row is set in, which is what `ch` measures here. */
-    grid-template-columns: 14px minmax(0, 1fr) 6ch calc(6ch * 0.86) 1ch calc(6ch * 0.86);
+    /* A value is at most six characters (`-1.23m`), in the mono font this row is set in, which is what `ch` measures here; its unit at most five (`ticks`), set smaller. */
+    grid-template-columns: 14px minmax(0, 1fr) 6ch calc(5ch * 0.86) calc(6ch * 0.86) 1ch calc(6ch * 0.86);
     align-items: center;
     column-gap: 6px;
     padding: 9px 10px;
@@ -174,6 +179,13 @@
     color: var(--ink);
     text-align: right;
     white-space: nowrap;
+  }
+
+  .unit {
+    font-size: 12px;
+    color: var(--ink-muted);
+    white-space: nowrap;
+    overflow: hidden;
   }
 
   .range {

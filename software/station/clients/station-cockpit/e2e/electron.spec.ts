@@ -142,10 +142,10 @@ test('connects to a remote station over the network and shows it live', async ()
     await expect(page.locator('[data-pinned="true"]')).toHaveCount(4);
     await expect(page.locator('.signals li')).toHaveCount(4);
 
-    // The list reads as a table. The station's values differ in width (436M, 35.9, 1.07G), and
-    // every column still has one left edge and one right edge across the rows.
+    // The list reads as a table. The station's values differ in width (436, 35.9, 1.07) and so do
+    // their units (MB, GB, none), and every column still has one left edge and one right edge across the rows.
     const columns = await page.evaluate(() =>
-      ['.value', '.min', '.max'].flatMap((cell) => {
+      ['.value', '.unit', '.min', '.max'].flatMap((cell) => {
         const edges = new Set(
           [...document.querySelectorAll<HTMLElement>(`.signal ${cell}`)].map((element) => {
             const { left, right } = element.getBoundingClientRect();
@@ -155,7 +155,7 @@ test('connects to a remote station over the network and shows it live', async ()
         return [cell, edges.size];
       }),
     );
-    expect(columns).toEqual(['.value', 1, '.min', 1, '.max', 1]);
+    expect(columns).toEqual(['.value', 1, '.unit', 1, '.min', 1, '.max', 1]);
 
     // Let the traces fill before taking the picture.
     await page.waitForTimeout(3000);
