@@ -71,14 +71,22 @@ function unreadable(queueId: string, error: unknown): NormFsError {
   if (error instanceof NormFsError) {
     return error;
   }
-  const limit = Error.stackTraceLimit;
-  Error.stackTraceLimit = 0;
+  const errors = Error as V8Errors;
+  const limit = errors.stackTraceLimit;
+  errors.stackTraceLimit = 0;
   try {
     return new NormFsError('invalid-response', `queue ${queueId}: ${String(error)}`);
   } finally {
-    Error.stackTraceLimit = limit;
+    errors.stackTraceLimit = limit;
   }
 }
+
+/**
+ * Errors as V8 has them, Node's and Chromium's alike: with the number of
+ * frames a new one records. The standard library does not say so, and the
+ * package is built without Node's types.
+ */
+type V8Errors = ErrorConstructor & { stackTraceLimit: number };
 
 /**
  * Reads the queue entries an index entry points to. Reads run in parallel;

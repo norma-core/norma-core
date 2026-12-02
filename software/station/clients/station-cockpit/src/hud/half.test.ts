@@ -2,19 +2,37 @@ import { describe, expect, it } from 'vitest';
 import { GAP, halfOf, toHalf } from './half.ts';
 
 /**
- * The engine converts halves itself (the data view's `setFloat16`), so the
- * converter is checked against it rather than against hand-picked patterns:
- * a converter that rounds the other way is wrong by one unit in the last
- * place, which no example short of a tie would show.
+ * The converter is checked against one that works another way, rather than
+ * against hand-picked patterns: a converter that rounds the other way is
+ * wrong by one unit in the last place, which no example short of a tie would
+ * show. The other way is every half there is, in order, and the nearest of
+ * them, ties to the even one. (The engine converts halves too, with the data
+ * view's `setFloat16`, but only from Node 24, and the package runs on 22.)
  */
-const native = new DataView(new ArrayBuffer(2));
-
-/** The engine's own conversion, which the standard library this package compiles against does not describe. */
-type WithHalves = DataView<ArrayBuffer> & { setFloat16(byteOffset: number, value: number, littleEndian?: boolean): void };
+const halves = Float64Array.from({ length: 0x7c01 }, (_, half) => {
+  const exponent = half >> 10;
+  const mantissa = half & 0x3ff;
+  // The infinity is where the next half would be: a float halfway to it is a tie, and goes up, to even.
+  if (exponent === 31) return 65536;
+  return exponent === 0 ? mantissa * 2 ** -24 : (0x400 + mantissa) * 2 ** (exponent - 25);
+});
 
 function reference(value: number): number {
-  (native as WithHalves).setFloat16(0, value, true);
-  return native.getUint16(0, true);
+  if (Number.isNaN(value)) return 0x7e00;
+  const sign = value < 0 || Object.is(value, -0) ? 0x8000 : 0;
+  const size = Math.abs(value);
+  if (size >= halves[0x7c00]!) return sign | 0x7c00;
+  // The last half at or below the float; the one after it is above.
+  let below = 0;
+  let above = 0x7c00;
+  while (above - below > 1) {
+    const middle = (below + above) >> 1;
+    if (halves[middle]! <= size) below = middle;
+    else above = middle;
+  }
+  const under = size - halves[below]!;
+  const over = halves[above]! - size;
+  return sign | (under < over || (under === over && (below & 1) === 0) ? below : above);
 }
 
 /** A NaN against a NaN: the payload does not matter, only that it stays one. */
@@ -80,7 +98,7 @@ describe('half floats', () => {
     expect(halfOf(65519)).toBe(0x7bff);
   });
 
-  it('agrees with the engine around every exponent', () => {
+  it('takes the nearest half around every exponent', () => {
     const fractions = [0, 1, 0x0fff, 0x1000, 0x1001, 0x17ff, 0x1800, 0x1fff, 0x2000, 0x3fffff, 0x7fffff];
     for (let exponent = 0; exponent < 256; exponent += 1) {
       for (const fraction of fractions) {
@@ -91,7 +109,7 @@ describe('half floats', () => {
     }
   });
 
-  it('agrees with the engine on a million floats of random bits', () => {
+  it('takes the nearest half of a million floats of random bits', () => {
     let state = 0x9e3779b9;
     const next = (): number => {
       state = (Math.imul(state ^ (state >>> 15), 0x2c1b3c6d) + 0x9e3779b9) | 0;
