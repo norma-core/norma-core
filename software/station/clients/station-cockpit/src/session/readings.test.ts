@@ -144,6 +144,7 @@ describe('the unit a field\'s name says', () => {
   it('is read from the last word of the name, or the first where more follow', () => {
     expect(unitInName('data.throttling.cpufreqPolicies[0].scalingCurFreqKhz')).toBe('kHz');
     expect(unitInName('data.cpuKHz')).toBe('kHz');
+    expect(unitInName('data.cpu[0].frequencyMhz')).toBe('MHz');
     expect(unitInName('data.memory.usedBytes')).toBe('B');
     expect(unitInName('data.networks[2].bytesReceived')).toBe('B');
     expect(unitInName('data.time.utcOffsetSeconds')).toBe('s');
@@ -153,7 +154,7 @@ describe('the unit a field\'s name says', () => {
   });
 
   it('is none where the name says none', () => {
-    expect(unitInName('data.cpu[0].frequency')).toBeUndefined();
+    expect(unitInName('data.cpu[0].usage')).toBeUndefined();
     expect(unitInName('data.temperatures[1].value')).toBeUndefined();
     expect(unitInName('data.packetsReceived')).toBeUndefined();
     expect(unitInName('data.bytes')).toBe('B');

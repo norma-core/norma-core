@@ -10057,8 +10057,8 @@ export namespace sysinfo {
         /** CPU brand */
         brand?: (string|null);
 
-        /** CPU frequency */
-        frequency?: (Long|null);
+        /** CPU frequencyMhz */
+        frequencyMhz?: (Long|null);
 
         /** CPU usage */
         usage?: (number|null);
@@ -10082,8 +10082,8 @@ export namespace sysinfo {
         /** CPU brand. */
         public brand: string;
 
-        /** CPU frequency. */
-        public frequency: Long;
+        /** CPU frequencyMhz. */
+        public frequencyMhz: Long;
 
         /** CPU usage. */
         public usage: number;

@@ -13,7 +13,7 @@ const envelope = (): Uint8Array =>
           hostname: 'bench-a.lan',
           physicalCoreCount: 4,
           users: [{ name: 'vbmart', groups: ['vbmart', 'sudo'] }, { name: 'pipewire', groups: ['pipewire'] }],
-          cpu: [{ name: 'cpu0', vendorId: 'ARM', brand: 'Cortex-A76', frequency: '2300', usage: 35.5 }],
+          cpu: [{ name: 'cpu0', vendorId: 'ARM', brand: 'Cortex-A76', frequencyMhz: '2300', usage: 35.5 }],
           processes: [
             { pid: 1, name: 'systemd', cmd: ['/sbin/init'], status: 'Sleep', userName: 'root', startTimeEpochSeconds: '1795974818', memoryBytes: '16949248' },
             { pid: 22, name: 'station', cmd: ['/usr/bin/station'], status: 'Running', userName: 'vbmart', startTimeEpochSeconds: '1795974820', memoryBytes: '720352768' },
