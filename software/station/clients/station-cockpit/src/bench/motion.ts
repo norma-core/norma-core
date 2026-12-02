@@ -14,7 +14,11 @@
  * beyond the goal before it, less than the guard lets a joint pass its mark.
  * Read on every poll, one frame made a joint that had not begun to move look
  * as if it had stopped short, and the nudge asked for the whole step again: on
- * a real lamp each move went up to its own size past its mark. On success the
+ * a real lamp each move went up to its own size past its mark. A bus now and
+ * then misreads a register for one frame, so temperature and voltage, which
+ * change slowly, stop a move only when two fresh frames in a row say so, and a
+ * station a moment late is waited for (`quietMs`); current, status and
+ * position stop it at the first frame. On success the
  * joint is left holding at the pose it reached; on failure it is stopped where
  * it is and left holding, and what it saw is said. Letting go is a separate
  * call, because a free joint may move under gravity.
@@ -41,6 +45,19 @@ export const MOTION = {
   nudgeMostTicks: 6,
   /** How many frames in a row a joint must read the same, not moving, to be taken to be at rest. */
   stillFrames: 3,
+  /**
+   * How many fresh frames in a row a slow reading (temperature, voltage) must be past its guard before a move is
+   * stopped for it. A station's bus now and then misreads a register for one frame (a lamp servo at 34 C read 53, 57
+   * and 62 C, one frame each), and a motor neither heats nor sags and recovers between two frames. Current, status and
+   * position are acted on at the first frame.
+   */
+  confirmFrames: 2,
+  /**
+   * How long a move goes on through a station whose frames are late, in milliseconds, before it stops for want of
+   * them. A station that reports a few times a second is now and then a second and a half late; the joint goes on to
+   * the goal it was given meanwhile, a step of at most `mostTicks`.
+   */
+  quietMs: 3000,
   leastSpeed: 10,
   mostSpeed: 150,
   defaultSpeed: 80,
@@ -455,14 +472,14 @@ async function stopAt(
   }
 }
 
-/** What is wrong with the motor during a move, or null where it may go on. */
-function midMove(motor: MotorFacts, target: number, from: number, direction: number): string | null {
+/**
+ * What is wrong with a reading that changes slowly, temperature or voltage, or null. A move stops for it only once
+ * `confirmFrames` fresh frames in a row say so: one frame may be a misread.
+ */
+function slowlyWrong(motor: MotorFacts): string | null {
   const live = motor.live;
   if (!live) {
-    return `the station stopped showing motor ${motor.id}`;
-  }
-  if (live.current > MOTION.currentGuardMa) {
-    return `motor ${motor.id} draws ${live.current} mA at ${live.position}`;
+    return null;
   }
   if (live.temperatureC > MOTION.temperatureGuardC) {
     return `motor ${motor.id} is ${live.temperatureC} C`;
@@ -470,6 +487,18 @@ function midMove(motor: MotorFacts, target: number, from: number, direction: num
   const floor = voltageFloorDecivolts(live);
   if (live.voltageDecivolts < floor) {
     return `the motor reads ${(live.voltageDecivolts / 10).toFixed(1)} V, below its floor of ${(floor / 10).toFixed(1)} V`;
+  }
+  return null;
+}
+
+/** What is wrong with the motor during a move that is acted on at once (current, status, where it is), or null where it may go on. */
+function midMove(motor: MotorFacts, target: number, from: number, direction: number): string | null {
+  const live = motor.live;
+  if (!live) {
+    return `the station stopped showing motor ${motor.id}`;
+  }
+  if (live.current > MOTION.currentGuardMa) {
+    return `motor ${motor.id} draws ${live.current} mA at ${live.position}`;
   }
   if (live.status !== 0) {
     return `motor ${motor.id} reports status ${live.status}`;
@@ -508,15 +537,21 @@ async function settledAt(
   let restingAt = 0;
   let still = 0;
   let atMark = 0;
+  let wrongFor = 0;
   while (Date.now() < deadline) {
     // oxlint-disable-next-line no-await-in-loop
     await sleep(timing.pollMs);
     poll += 1;
-    if (!station.live()) {
-      return { problem: 'the station stopped answering', motor: current(station.facts(), serial, motorId) };
-    }
     if (!station.allowed()) {
       return { problem: 'motion was turned off', motor: current(station.facts(), serial, motorId) };
+    }
+    if (!station.live()) {
+      // Late for a moment is not gone: the joint goes on to its goal, and the move waits for the next frame.
+      const age = station.frameAgeMs();
+      if (age === null || age > MOTION.quietMs) {
+        return { problem: `the station stopped answering${age === null ? '' : `: no frame for ${Math.round(age)} ms`}`, motor: current(station.facts(), serial, motorId) };
+      }
+      continue;
     }
     const facts = station.facts();
     const motor = current(facts, serial, motorId);
@@ -533,6 +568,15 @@ async function settledAt(
       continue;
     }
     seen = frame;
+    const slow = slowlyWrong(motor);
+    wrongFor = slow ? wrongFor + 1 : 0;
+    if (slow && wrongFor >= MOTION.confirmFrames) {
+      return { problem: `${slow}, on ${wrongFor} frames in a row`, motor };
+    }
+    if (slow) {
+      // Nothing is concluded on a frame that may be a misread: the next one confirms it or clears it.
+      continue;
+    }
     const within = Math.abs(around(motor.live.position, target)) <= MOTION.toleranceTicks && !motor.live.moving && Math.abs(motor.live.velocity) <= 20;
     atMark = within ? atMark + 1 : 0;
     // Two frames at the mark: a single one can catch it on the way through.

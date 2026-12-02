@@ -631,7 +631,17 @@ design/out/          captured boards; generated and not kept
   not seen before, all after the step could have been travelled (`travelMs`,
   from the speed and acceleration asked for), and each nudge adds at most six
   ticks to the goal before it. The test double reports a frame every 20 ms
-  with a servo slow to start (`paced`), as a real one does. `servos.list` keeps the station's own connection
+  with a servo slow to start (`paced`), as a real one does. **A single
+  reading may be a misread.** The lamp's bus read a servo at 34 C as 53, 57
+  and 62 C, one frame each (the station's own recording has them too, so they
+  are not the console's), and a frame now and then came 1.5 s late: each
+  stopped a move. Temperature and voltage now stop a move only when
+  `confirmFrames` (2) fresh frames in a row say so, and nothing is concluded
+  on a frame that may be a misread; a station whose frames are late is
+  waited for up to `quietMs` (3 s). Current, status and position still stop
+  a move at the first frame, and motion turned off stops it at once. The
+  check before a move still refuses on one reading, which costs nothing but
+  asking again. `servos.list` keeps the station's own connection
   (`station`) apart from the freshness of its readings (`readings`, with
   `frameAgeMs` behind it), reports `goal: null` while torque is off because the
   goal register is stale then, and gives each motor the voltage floor the move

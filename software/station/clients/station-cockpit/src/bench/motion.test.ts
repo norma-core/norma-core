@@ -78,6 +78,16 @@ class FakeStation implements MotionStation {
    */
   paced: { frameMs: number; startMs: number; ticksPerFrame: number } | null = null;
   private frame = 0;
+  /** After the first goal past the arming one, the driven motor reads these values for this many frames, as a bus that misreads a register does. */
+  glitch: { temperatureC?: number; voltageDecivolts?: number; frames: number } | null = null;
+  private glitchLeft = 0;
+  private glitchMotor: number | null = null;
+  private glitchArmed = false;
+  /** After the first goal past the arming one, the station's frames are late by `ageMs` for this many reads. */
+  late: { ageMs: number; reads: number } | null = null;
+  private lateLeft = 0;
+  private lateNow = false;
+  private lateArmed = false;
   private shown: { facts: StationFacts; at: number } | null = null;
   private readonly starts = new Map<number, number>();
 
@@ -120,6 +130,10 @@ class FakeStation implements MotionStation {
   }
 
   private report(): StationFacts {
+    const misread = this.glitchLeft > 0 ? this.glitchMotor : null;
+    if (misread !== null) {
+      this.glitchLeft -= 1;
+    }
     const motors: MotorFacts[] = [...this.motors.values()].map((entry) => ({
       id: entry.id,
       range: { min: entry.rangeMin, max: entry.rangeMax, calibrated: entry.calibrated },
@@ -127,10 +141,10 @@ class FakeStation implements MotionStation {
         position: entry.position,
         velocity: 0,
         current: entry.current,
-        voltageDecivolts: entry.voltageDecivolts,
+        voltageDecivolts: entry.id === misread ? (this.glitch?.voltageDecivolts ?? entry.voltageDecivolts) : entry.voltageDecivolts,
         voltageMinDecivolts: entry.voltageMinDecivolts,
         voltageMaxDecivolts: entry.voltageMaxDecivolts,
-        temperatureC: entry.temperatureC,
+        temperatureC: entry.id === misread ? (this.glitch?.temperatureC ?? entry.temperatureC) : entry.temperatureC,
         torque: entry.torque,
         moving: entry.moving,
         status: entry.status,
@@ -170,11 +184,16 @@ class FakeStation implements MotionStation {
   }
 
   live(): boolean {
+    this.lateNow = this.lateLeft > 0;
+    if (this.lateNow) {
+      this.lateLeft -= 1;
+      return false;
+    }
     return this.connected;
   }
 
   frameAgeMs(): number | null {
-    return 0;
+    return this.lateNow && this.late ? this.late.ageMs : 0;
   }
 
   allowed(): boolean {
@@ -224,6 +243,15 @@ class FakeStation implements MotionStation {
         const arming = !target.torque;
         target.goal = goal;
         target.torque = true;
+        if (!arming && this.glitch && !this.glitchArmed) {
+          this.glitchArmed = true;
+          this.glitchLeft = this.glitch.frames;
+          this.glitchMotor = id;
+        }
+        if (!arming && this.late && !this.lateArmed) {
+          this.lateArmed = true;
+          this.lateLeft = this.late.reads;
+        }
         if (arming && this.jumpOnArm !== 0) {
           target.position = Math.max(0, Math.min(4095, target.position + this.jumpOnArm));
           this.jumpOnArm = 0;
@@ -310,6 +338,34 @@ describe('moving one servo', () => {
 
     expect(outcome).toMatchObject({ ok: true, result: { settled: 2020, nudges: 2 } });
     expect(goals(station)).toEqual([2000, 2020, 2026, 2032, 2020]);
+  });
+
+  it('goes on through a temperature or a voltage misread on one frame', async () => {
+    // A lamp servo at 34 C read 62 C for one frame, and the move was stopped for it.
+    const hot = new FakeStation([motor()]);
+    hot.glitch = { temperatureC: 62, frames: 1 };
+    expect(await moveMotor(hot, { bus: 'SER', motor: 1, by: 10 }, FAST)).toMatchObject({ ok: true, result: { settled: 2010 } });
+
+    const sagging = new FakeStation([motor()]);
+    sagging.glitch = { voltageDecivolts: 80, frames: 1 };
+    expect(await moveMotor(sagging, { bus: 'SER', motor: 1, by: 10 }, FAST)).toMatchObject({ ok: true, result: { settled: 2010 } });
+  });
+
+  it('stops for a temperature past the guard on two frames in a row, and holds where it is', async () => {
+    const station = new FakeStation([motor()]);
+    station.glitch = { temperatureC: 62, frames: 50 };
+    const outcome = await moveMotor(station, { bus: 'SER', motor: 1, by: 10 }, FAST);
+    expect(outcome).toMatchObject({ ok: false, problem: expect.stringContaining('62 C, on 2 frames in a row'), holding: { motor: 1 } });
+  });
+
+  it('waits for a station a moment late, and stops for one gone quiet', async () => {
+    const late = new FakeStation([motor()]);
+    late.late = { ageMs: 2000, reads: 5 };
+    expect(await moveMotor(late, { bus: 'SER', motor: 1, by: 10 }, FAST)).toMatchObject({ ok: true, result: { settled: 2010 } });
+
+    const quiet = new FakeStation([motor()]);
+    quiet.late = { ageMs: MOTION.quietMs + 1000, reads: 1000 };
+    expect(await moveMotor(quiet, { bus: 'SER', motor: 1, by: 10 }, FAST)).toMatchObject({ ok: false, problem: expect.stringContaining('stopped answering: no frame for 4000 ms') });
   });
 
   it('refuses a step beyond the bound, and one outside the calibrated range', async () => {
