@@ -750,6 +750,32 @@ describe('a component made on the way', () => {
     expect(items.every((item) => Number.isFinite(item.x) && Number.isFinite(item.y))).toBe(true);
   });
 
+  it('sets readouts side by side at one size: the one the readout with least room needs', () => {
+    // Catches readouts in one row of one panel set each to its own size: a long value small beside a short one large.
+    const health: ComponentInput = {
+      kind: 'health',
+      title: 'Health',
+      parts: row([
+        component('readout', undefined, {}, { signal: 'a', label: 'Temperature', unit: '°C' }),
+        component('readout', undefined, {}, { signal: 'b', label: 'Clock' }),
+        component('readout', undefined, {}, { signal: 'c', label: 'Fan' }),
+      ]),
+      signals: [
+        [{ id: 'row.a', label: 'Temperature', unit: '°C', value: 45.2, min: 40, max: 50, named: true }],
+        [{ id: 'row.b', label: 'Clock', value: 1_500_000, min: 0, max: 2_000_000, named: true }],
+        [{ id: 'row.c', label: 'Fan', value: 2, min: 0, max: 4, named: true }],
+      ],
+    };
+    const tree = row([component('bench', undefined, { weight: 3 }), component('health', undefined, { weight: 1 })]);
+    const scene = sceneOf({ ...base, lanes: [], components: [health], layout: tree });
+    const at = 'component.arc.health:';
+    const values = [0, 1, 2].map((index) => scene.texts.find((item) => item.key === `${at}.${index}.value`)!);
+    expect(values.map((value) => value.text)).toEqual(['45.2 °C', '1.50M', '2']);
+    // One size for the three, the one the longest needs; on its own the fan's 2 would be set far larger.
+    expect(new Set(values.map((value) => value.size)).size).toBe(1);
+    expect(values[0]!.size * values[0]!.text.length * 0.62).toBeLessThanOrEqual(scene.regions.placed.find((placed) => placed.component.kind === 'health')!.rect.w / 3);
+  });
+
   it('keeps a long title and a readout value inside a narrow panel', () => {
     const narrow: ComponentInput = {
       kind: 'servo-panel',

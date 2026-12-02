@@ -124,6 +124,20 @@ export function drawComponent(component: ComponentInput, rect: Rect, theme: HudT
   // The bus the component is for, where its key names a robot: its rows are named by motor alone.
   const ownBus = component.key?.startsWith('bus:') ? component.key.slice(4) : undefined;
   const leaves = resolveTree(component.parts, { x: rect.x + SIDE, y: rect.y + TITLE, w: Math.max(0, rect.w - SIDE * 2), h: Math.max(0, rect.h - TITLE - UNDER) });
+  // Readouts side by side are set at one size: the smallest any of them needs. Sized each on its own, a value of
+  // seven characters stood small beside one of five, in one row of one panel. A row is the readouts that share a
+  // top and a height.
+  const rowOf = (at: Rect): string => `${Math.round(at.y)}:${Math.round(at.h)}`;
+  const shared = new Map<string, number>();
+  leaves.forEach((leaf, index) => {
+    const signal = component.signals[index]?.[0];
+    if ((leaf.component.kind as Part) !== 'readout' || !signal || leaf.rect.w < LEAST_WIDTH || leaf.rect.h < LEAST_HEIGHT) {
+      return;
+    }
+    const { size } = readoutValue(leaf.rect, signal, `${id}.${index}`);
+    const row = rowOf(leaf.rect);
+    shared.set(row, Math.min(shared.get(row) ?? Number.POSITIVE_INFINITY, size));
+  });
   leaves.forEach((leaf, index) => {
     const at = leaf.rect;
     if (at.w < LEAST_WIDTH || at.h < LEAST_HEIGHT) {
@@ -134,7 +148,7 @@ export function drawComponent(component: ComponentInput, rect: Rect, theme: HudT
     const options = leaf.component.options ?? {};
     switch (leaf.component.kind as Part) {
       case 'readout':
-        drawReadout(at, signals[0], ownBus, key, theme, into);
+        drawReadout(at, signals[0], ownBus, key, theme, into, shared.get(rowOf(at)));
         break;
       case 'bars':
         drawBars(at, signals, options, ownBus, key, theme, into);
@@ -154,7 +168,15 @@ export function drawComponent(component: ComponentInput, rect: Rect, theme: HudT
  * where there is room for neither. The number is as large as the room
  * allows, and no larger than its digits fit the width.
  */
-function drawReadout(rect: Rect, signal: SignalShown | undefined, ownBus: string | undefined, key: string, theme: HudTheme, into: { rects: SceneRect[]; texts: SceneText[] }): void {
+function drawReadout(
+  rect: Rect,
+  signal: SignalShown | undefined,
+  ownBus: string | undefined,
+  key: string,
+  theme: HudTheme,
+  into: { rects: SceneRect[]; texts: SceneText[] },
+  rowSize?: number,
+): void {
   const { colors, fonts, text } = theme;
   const over = rect.h >= 64;
   const beside = !over && rect.w >= 200;
@@ -162,11 +184,9 @@ function drawReadout(rect: Rect, signal: SignalShown | undefined, ownBus: string
     nothingToShow(rect, key, theme, into);
     return;
   }
-  // Written, and set, as the readout has been over the last minute: its size follows the longest it said, not this.
-  const words = saidSteadily(`${key}.value`, signal);
-  const width = Math.max(0, rect.w - SIDE * 2 - (beside ? NAME_ROOM : 0));
-  const size = clamp(Math.min(rect.h * (over ? 0.4 : 0.7), (width / steady.length(`${key}.value`, words)) * 1.5), 12, 56);
-  const value = { text: words, size: steady.size(`${key}.value`, words, width, size) };
+  const own = readoutValue(rect, signal, key);
+  // No larger than the row's: every readout in it is set at the size the one with least room needs.
+  const value = { text: own.text, size: Math.min(own.size, rowSize ?? own.size) };
   if (over || beside) {
     const name = signal.named ? signal.label : signal.servo ? servoLabel(signal.servo, ownBus) : signal.label;
     const nameRoom = over ? rect.w - SIDE * 2 : NAME_ROOM;
@@ -189,7 +209,7 @@ function drawReadout(rect: Rect, signal: SignalShown | undefined, ownBus: string
     key: `${key}.value`,
     text: value.text,
     x: beside ? rect.x + rect.w - SIDE : rect.x + SIDE,
-    y: rect.y + (over ? 34 : Math.max(2, (rect.h - size * 1.2) / 2)),
+    y: rect.y + (over ? 34 : Math.max(2, (rect.h - value.size * 1.2) / 2)),
     size: value.size,
     color: colors.ink,
     font: fonts.mono,
@@ -198,6 +218,21 @@ function drawReadout(rect: Rect, signal: SignalShown | undefined, ownBus: string
     alpha: 1,
     tracking: 0,
   });
+}
+
+/**
+ * A readout's value and the size it would be set at on its own: written, and
+ * set, as the readout has been over the last minute, so its size follows the
+ * longest it said, not this. It is asked twice in a scene, for the row's size
+ * and to be drawn; the same text noted twice changes nothing it remembers.
+ */
+function readoutValue(rect: Rect, signal: SignalShown, key: string): { text: string; size: number } {
+  const over = rect.h >= 64;
+  const beside = !over && rect.w >= 200;
+  const words = saidSteadily(`${key}.value`, signal);
+  const width = Math.max(0, rect.w - SIDE * 2 - (beside ? NAME_ROOM : 0));
+  const size = clamp(Math.min(rect.h * (over ? 0.4 : 0.7), (width / steady.length(`${key}.value`, words)) * 1.5), 12, 56);
+  return { text: words, size: steady.size(`${key}.value`, words, width, size) };
 }
 
 /** Signals as bars: each across the range given, or from the least to the most it has shown. */
