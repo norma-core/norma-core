@@ -620,9 +620,9 @@ design/out/          captured boards; generated and not kept
   `sites.add` and `sites.remove` are how an agent attaches a station or takes
   a site out; neither sends a command to a station. Servo motion is the one
   command the console sends: `src/bench/motion.ts` holds the bounds and the
-  move, `src/agent/servos.ts` parses `servos.list`, `servos.move` and
-  `servos.release` and checks the site's permission, and `src/agent/link.ts`
-  awaits those three because a move waits for a joint. The Motion drawer sets
+  move, `src/agent/servos.ts` parses `servos.list`, `servos.move`,
+  `servos.pose` and `servos.release` and checks the site's permission, and
+  `src/agent/link.ts` awaits them because a move waits for a joint. The Motion drawer sets
   `SiteModel.motionAllowed`; it is off at every start, off again whenever the
   station leaves `connected`, and gates both move and release. A move writes
   speed, acceleration and torque limit, then the measured pose as the goal
@@ -630,7 +630,30 @@ design/out/          captured boards; generated and not kept
   not jump, moves at most 64 ticks inside the calibrated range, watches
   current, temperature, voltage, status and direction, nudges out the
   shortfall, and leaves the joint holding; release writes the measured pose
-  and switches torque off. **A joint is judged at rest on frames, not polls.**
+  and switches torque off. **Several joints move as one gesture.**
+  `servos.pose` (`movePoses`) takes joints of one bus through up to
+  `mostPoses` (12) poses, none more than `mostTicks` from the last for any
+  joint, arms them all at their measured poses, and gives each pose about the
+  time the chain's longest step takes at the speed asked (`paceOf`): poses
+  spaced closer at a gesture's ends go slower, and the gesture eases in and
+  out, where every pose at full speed started and stopped it at full speed.
+  In each pose the joint that goes furthest goes at the pose's speed and the
+  others a share, so that they arrive together. One step at a time a lamp moved like stop-motion: each
+  call armed, travelled, waited three frames to call the joint still and held
+  it, about four seconds a step. A joint going on the same way is handed its
+  next mark once within `throughTicks` (12) of this one, so the chain flows;
+  one that turns back waits until it is at rest, since a turn mid-stride at
+  speed 150 carries it past where it began and the wrong-way guard stops it.
+  So no joint is ever asked for more than `mostTicks` and `throughTicks`
+  beyond where it was last seen. Each joint is watched as one move's is, a
+  joint that stays in a pose may not be pushed off it, and whatever stops one
+  stops them all where they are; a joint still free is left free, since a
+  goal write would arm it. The console waits for a call's answer 15 s, for
+  `servos.move` 30 and for `servos.pose` 150 (`answerMsOf`, over HTTP and
+  MCP alike): six poses on the lamp ran past 15 s and the agent was told the
+  console had not answered while the joints went on, and twelve poses that
+  each wait out `settleMs` take some 125 s. **A joint is judged at rest on
+  frames, not polls.**
   A real station reports two to four times a second and the move polls ten:
   the same frame read four times was taken for a joint that had stopped,
   before it had begun to move, and the nudge asked for the whole step again
@@ -712,7 +735,7 @@ design/out/          captured boards; generated and not kept
   arguments are the method's parameters, but for `layout_set`, which wraps
   the tree (`{ "tree": … }`), as MCP arguments have to be an object. A tool
   about one site (`SITED`: `bench.*`, `sites_remove`, `servos.list`,
-  `servos.move`, `servos.release` and `signals.*`) takes `site` beside its parameters, and
+  `servos.move`, `servos.pose`, `servos.release` and `signals.*`) takes `site` beside its parameters, and
   `callOf` lifts it out to travel beside the call; a tool over several sites
   (`sites_seek`, `sites_live`) takes their ids in its parameters, as a list;
   `sites_add` takes the station's address as its one argument. A method's

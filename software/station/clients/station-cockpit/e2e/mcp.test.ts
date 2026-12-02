@@ -3,9 +3,9 @@ import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { answerAll, answerTo, parseError, readMessage, resourcesOf, toolResult, toolsOf, type Capture, type RpcResponse } from '../electron/mcp.ts';
-import { agentFile, DEFAULT_PORT, startAgentLink, tokenFile } from '../electron/agent.ts';
+import { agentFile, DEFAULT_PORT, mcpAnswerMs, startAgentLink, tokenFile } from '../electron/agent.ts';
 import { createServer } from 'node:net';
-import { METHODS } from '../shared/agent-methods.ts';
+import { ANSWER_MS, answerMsOf, METHODS } from '../shared/agent-methods.ts';
 import type { AgentAnswer } from '../shared/bridge';
 
 const server = { name: 'station-cockpit', version: '0.0.0-test' };
@@ -82,6 +82,15 @@ describe('the console as an MCP server', () => {
         type: 'object',
         properties: { site, bus: { type: 'string' }, motor: { type: 'integer' }, to: { type: 'integer' }, by: { type: 'integer' }, speed: { type: 'integer' }, acceleration: { type: 'integer' }, torque: { type: 'integer' } },
         required: ['bus', 'motor'],
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: false },
+    });
+    expect(said.result.tools.find((tool) => tool.name === 'servos_pose')).toMatchObject({
+      inputSchema: {
+        type: 'object',
+        properties: { site, bus: { type: 'string' }, poses: { type: 'array', maxItems: 12 }, speed: { type: 'integer' }, acceleration: { type: 'integer' }, torque: { type: 'integer' } },
+        required: ['bus', 'poses'],
         additionalProperties: false,
       },
       annotations: { readOnlyHint: false },
@@ -453,6 +462,7 @@ describe('the link as an HTTP endpoint', () => {
     expect(text).toContain('mcp-remote');
     expect(text).toContain('servos_list');
     expect(text).toContain('servos_move');
+    expect(text).toContain('servos_pose');
     expect(text).toContain('servos_release');
     expect(text).toContain('Moving servos');
     expect(text).toContain('goal write also enables torque');
@@ -551,6 +561,23 @@ describe('the link as an HTTP endpoint', () => {
     const bare = await start(profile(), 0);
     expect(await (await post(`${bare.url}/mcp`, JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'screenshot' } }), { authorization: `Bearer ${bare.token}` })).json()).toMatchObject({ result: { isError: true, content: [{ type: 'text', text: 'the console cannot take a picture: it has no window' }] } });
     expect((await (await post(`${bare.url}/mcp`, JSON.stringify({ jsonrpc: '2.0', id: 4, method: 'tools/list' }), { authorization: `Bearer ${bare.token}` })).json()).result.tools).toContainEqual(expect.objectContaining({ name: 'screenshot' }));
+  });
+
+  it('waits for a servo move as long as the motion guard may take, and for anything else the usual time', () => {
+    expect(answerMsOf('servos.list')).toBe(ANSWER_MS);
+    expect(answerMsOf('no.such')).toBe(ANSWER_MS);
+    // A chain of 12 poses may take some 125 s at worst: 2 s to arm, 8 s for each pose and each of 3 nudges, 1.5 s to hold.
+    expect(answerMsOf('servos.pose')).toBeGreaterThanOrEqual(2_000 + (12 + 3) * 8_000 + 1_500);
+    // One move: 2 s to arm, 8 s to settle with its nudges, 1.5 s to hold, and its stop.
+    expect(answerMsOf('servos.move')).toBeGreaterThan(ANSWER_MS);
+    const pose = { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'servos_pose', arguments: { site: 'arc', bus: '5A', poses: [{ 1: 2048 }] } } };
+    expect(mcpAnswerMs(pose)).toBe(answerMsOf('servos.pose'));
+    expect(mcpAnswerMs([{ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'servos_list', arguments: {} } }, pose])).toBe(answerMsOf('servos.pose'));
+    expect(mcpAnswerMs({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'servos_list', arguments: {} } })).toBe(ANSWER_MS);
+    expect(mcpAnswerMs({ jsonrpc: '2.0', id: 1, method: 'ping' })).toBe(ANSWER_MS);
+    expect(mcpAnswerMs({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'no_such' } })).toBe(ANSWER_MS);
+    expect(mcpAnswerMs('nothing')).toBe(ANSWER_MS);
+    expect(mcpAnswerMs(null)).toBe(ANSWER_MS);
   });
 
   it('gives back a token that was kept for it, and makes one where none was', async () => {

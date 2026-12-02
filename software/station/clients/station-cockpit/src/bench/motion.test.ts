@@ -4,6 +4,8 @@ import type { MotorFacts, StationFacts } from './facts.ts';
 import {
   MOTION,
   moveMotor,
+  movePoses,
+  paceOf,
   releaseMotors,
   type MotionStation,
   type MotionTiming,
@@ -63,6 +65,8 @@ function motor(overrides: Partial<SimMotor> = {}): SimMotor {
 /** A station with one bus and the motors given; it applies the writes it is sent as a servo would, and records them. */
 class FakeStation implements MotionStation {
   readonly writes: { motor: number; address: number; value: Uint8Array }[] = [];
+  /** Every goal written, with where its motor stood when it was. */
+  readonly goalsSeen: { motor: number; goal: number; position: number }[] = [];
   readonly motors: Map<number, SimMotor>;
   motion = true;
   connected = true;
@@ -241,6 +245,7 @@ class FakeStation implements MotionStation {
       case 0x2a: {
         const goal = word & 0xfff;
         const arming = !target.torque;
+        this.goalsSeen.push({ motor: id, goal, position: target.position });
         target.goal = goal;
         target.torque = true;
         if (!arming && this.glitch && !this.glitchArmed) {
@@ -499,5 +504,154 @@ describe('letting go', () => {
     station.motion = false;
     expect(await releaseMotors(station, { bus: 'SER' }, FAST)).toMatchObject({ ok: false, problem: expect.stringContaining('motion is not allowed') });
     expect(station.writes).toEqual([]);
+  });
+});
+
+describe('moving several joints through poses', () => {
+  const speeds = (station: FakeStation, id: number): number[] => at(station.writes.filter((write) => write.motor === id && write.address === 0x2e).map((write) => write.value));
+  const goalsOf = (station: FakeStation, id: number): number[] => station.goalsSeen.filter((seen) => seen.motor === id).map((seen) => seen.goal);
+
+  it('moves the joints together through every pose and leaves them holding where the last put them', async () => {
+    const station = new FakeStation([motor({ shortfall: 0 }), motor({ id: 3, shortfall: 0 })]);
+    const outcome = await movePoses(station, { bus: 'SER', poses: [{ 1: 2040, 3: 2020 }, { 1: 2080, 3: 2040 }, { 1: 2100 }], speed: 100 }, FAST);
+
+    expect(outcome.ok, JSON.stringify(outcome)).toBe(true);
+    if (!outcome.ok) {
+      return;
+    }
+    expect(outcome.result).toMatchObject({
+      poses: 3,
+      nudges: 0,
+      joints: [
+        { motor: 1, from: 2000, to: 2100, settled: 2100, holding: true },
+        { motor: 3, from: 2000, to: 2040, settled: 2040, holding: true },
+      ],
+    });
+    // Armed at the measured pose, then each pose; a pose that leaves a joint out writes it nothing; then held where it stopped.
+    expect(goalsOf(station, 1)).toEqual([2000, 2040, 2080, 2100, 2100]);
+    expect(goalsOf(station, 3)).toEqual([2000, 2020, 2040, 2040]);
+    // The joint that goes furthest goes at the pose's speed, the other at its share, so that they arrive together; the
+    // last pose asks half as much as the others (20 ticks, not 40), so it is taken at half the speed, in as long.
+    expect(speeds(station, 1)).toEqual([100, 100, 100, 50]);
+    expect(speeds(station, 3)).toEqual([100, 50, 50]);
+  });
+
+  it('takes every pose in about as long as its longest, so poses spaced closer ease a gesture in and out', () => {
+    // Eased: small steps at the ends, the largest in the middle.
+    const eased = [{ from: 2000, targets: [2010, 2040, 2090, 2140, 2170, 2180] }];
+    expect(paceOf(eased, 100)).toEqual([20, 60, 100, 100, 60, 20]);
+    // Evenly spaced: every pose at the speed asked.
+    expect(paceOf([{ from: 2000, targets: [2050, 2100, 2150] }], 80)).toEqual([80, 80, 80]);
+    // A pose's step is its joint that goes furthest from where the pose before left it; a joint left where it was counts nothing.
+    expect(paceOf([{ from: 2000, targets: [2060, 2060] }, { from: 1000, targets: [1000, 1030] }], 120)).toEqual([120, 60]);
+    // Never below the least a servo is given, nor above the speed asked.
+    expect(paceOf([{ from: 2000, targets: [2060, 2061] }], 150)).toEqual([150, MOTION.leastSpeed]);
+    expect(paceOf([], 100)).toEqual([]);
+  });
+
+  it('nudges out the shortfall of every joint at the last pose', async () => {
+    const station = new FakeStation([motor(), motor({ id: 2 })]);
+    const outcome = await movePoses(station, { bus: 'SER', poses: [{ 1: 2030, 2: 1970 }] }, FAST);
+    expect(outcome, JSON.stringify(outcome)).toMatchObject({ ok: true, result: { nudges: 1, joints: [{ settled: 2030 }, { settled: 1970 }] } });
+    expect(goalsOf(station, 1)).toEqual([2000, 2030, 2036, 2030]);
+    expect(goalsOf(station, 2)).toEqual([2000, 1970, 1964, 1970]);
+  });
+
+  it('hands a joint going on the same way its next mark on the way, and turns one back only at rest', async () => {
+    const onward = new FakeStation([motor({ shortfall: 0 })]);
+    onward.paced = { frameMs: 20, startMs: 20, ticksPerFrame: 4 };
+    const flowed = await movePoses(onward, { bus: 'SER', poses: [{ 1: 2048 }, { 1: 2096 }], speed: 150, acceleration: 20 }, PACED);
+    expect(flowed, JSON.stringify(flowed)).toMatchObject({ ok: true, result: { joints: [{ settled: 2096 }] } });
+    const next = onward.goalsSeen.find((seen) => seen.goal === 2096)!;
+    expect(2048 - next.position).toBeGreaterThan(MOTION.toleranceTicks);
+    expect(2048 - next.position).toBeLessThanOrEqual(MOTION.throughTicks);
+
+    const back = new FakeStation([motor({ shortfall: 0 })]);
+    back.paced = { frameMs: 20, startMs: 20, ticksPerFrame: 4 };
+    const turned = await movePoses(back, { bus: 'SER', poses: [{ 1: 2048 }, { 1: 2000 }], speed: 150, acceleration: 20 }, PACED);
+    expect(turned, JSON.stringify(turned)).toMatchObject({ ok: true, result: { joints: [{ settled: 2000 }] } });
+    expect(back.goalsSeen.find((seen) => seen.goal === 2000 && seen.position !== 2000)!.position).toBe(2048);
+  });
+
+  it('refuses a pose more than 64 ticks from the last, or from where the joint is, and writes nothing', async () => {
+    const station = new FakeStation([motor()]);
+    expect(await movePoses(station, { bus: 'SER', poses: [{ 1: 2060 }, { 1: 2130 }] }, FAST)).toMatchObject({
+      ok: false,
+      problem: 'pose 2 asks motor 1 to go 70 ticks from where pose 1 left it, 2060; a pose may be at most 64 ticks from the last',
+    });
+    expect(await movePoses(station, { bus: 'SER', poses: [{ 1: 2070 }] }, FAST)).toMatchObject({
+      ok: false,
+      problem: expect.stringContaining('pose 1 asks motor 1 to go 70 ticks from where it is, 2000'),
+    });
+    expect(station.writes).toEqual([]);
+  });
+
+  it('refuses what a chain may not ask, before writing anything', async () => {
+    const tooMany = Array.from({ length: MOTION.mostPoses + 1 }, (_, index) => ({ 1: 2000 + (index % 2) * 10 }));
+    const cases: [Partial<SimMotor>[], unknown, string][] = [
+      [[{}], [], 'at least one pose'],
+      [[{}], tooMany, `at most ${MOTION.mostPoses}`],
+      [[{}], [{}], 'names no motor'],
+      [[{}], [{ 7: 2010 }], 'names motor 7; bus SER has 1'],
+      [[{}], [{ x: 2010 }], 'a motor is named by its whole id'],
+      [[{}], [{ 1: 20.5 }], 'a whole position from 0 to 4095'],
+      [[{ position: 2990, goal: 2990 }], [{ 1: 2995 }], 'calibrated range 1000..3000 with a 8-tick margin'],
+      [[{ position: 3100, goal: 3100 }], [{ 1: 3050 }], 'walk it in with servos.move first'],
+      [[{ status: 4 }], [{ 1: 2010 }], 'status 4'],
+      [[{ temperatureC: 60 }], [{ 1: 2010 }], 'above 55 C'],
+    ];
+    for (const [motors, poses, words] of cases) {
+      const station = new FakeStation(motors.map((overrides) => motor(overrides)));
+      // oxlint-disable-next-line no-await-in-loop
+      const outcome = await movePoses(station, { bus: 'SER', poses: poses as Record<string, number>[] }, FAST);
+      expect(outcome, words).toMatchObject({ ok: false, problem: expect.stringContaining(words) });
+      expect(station.writes, words).toEqual([]);
+    }
+    const off = new FakeStation([motor()]);
+    off.motion = false;
+    expect(await movePoses(off, { bus: 'SER', poses: [{ 1: 2010 }] }, FAST)).toMatchObject({ ok: false, problem: expect.stringContaining('motion is not allowed') });
+    expect(off.writes).toEqual([]);
+  });
+
+  it('stops every joint where it is, holding, when one runs hot on two frames in a row; and goes on through one misread', async () => {
+    const hot = new FakeStation([motor({ shortfall: 0 }), motor({ id: 2, shortfall: 0 })]);
+    hot.glitch = { temperatureC: 70, frames: 50 };
+    const stopped = await movePoses(hot, { bus: 'SER', poses: [{ 1: 2040, 2: 2040 }, { 1: 2080, 2: 2080 }] }, FAST);
+    expect(stopped).toMatchObject({
+      ok: false,
+      problem: 'pose 1: motor 1 is 70 C, on 2 frames in a row',
+      holding: [{ motor: 1, position: 2040 }, { motor: 2, position: 2040 }],
+    });
+    expect(goalsOf(hot, 1)).not.toContain(2080);
+
+    const misread = new FakeStation([motor({ shortfall: 0 }), motor({ id: 2, shortfall: 0 })]);
+    misread.glitch = { temperatureC: 70, frames: 1 };
+    expect(await movePoses(misread, { bus: 'SER', poses: [{ 1: 2040, 2: 2040 }, { 1: 2080, 2: 2080 }] }, FAST)).toMatchObject({
+      ok: true,
+      result: { joints: [{ settled: 2080 }, { settled: 2080 }] },
+    });
+  });
+
+  it('stops them all when a person turns motion off mid-chain', async () => {
+    class TurnedOff extends FakeStation {
+      override allowed(): boolean {
+        // Off once the joints are armed and the first pose is asked: two goals each.
+        return this.goalsSeen.length < 4;
+      }
+    }
+    const station = new TurnedOff([motor({ shortfall: 0 }), motor({ id: 2, shortfall: 0 })]);
+    const outcome = await movePoses(station, { bus: 'SER', poses: [{ 1: 2040, 2: 2040 }, { 1: 2080, 2: 2080 }] }, FAST);
+    expect(outcome).toMatchObject({ ok: false, problem: 'pose 1: motion was turned off', holding: [{ motor: 1 }, { motor: 2 }] });
+    expect(goalsOf(station, 1)).not.toContain(2080);
+  });
+
+  it('names a free joint that moved while the others were driven', async () => {
+    const station = new FakeStation([motor({ shortfall: 0 }), motor({ id: 2, shortfall: 0 }), motor({ id: 3 })]);
+    station.companionDrift = { motor: 3, ticks: 40 };
+    const outcome = await movePoses(station, { bus: 'SER', poses: [{ 1: 2020, 2: 1980 }] }, FAST);
+    expect(outcome).toMatchObject({ ok: true, result: { otherMoved: [{ id: 3, from: 2000, to: 2040 }] } });
+    if (outcome.ok) {
+      expect(outcome.result.said).toContain('also moved: motor 3 2000 -> 2040');
+    }
   });
 });

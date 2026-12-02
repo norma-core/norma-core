@@ -1,5 +1,6 @@
 /**
- * A servo moved a little, and let go again, with the guards a person would
+ * A servo moved a little, several servos of one bus moved together through a
+ * short chain of small poses, and let go again, with the guards a person would
  * want between an agent and a bench.
  *
  * The station sends register writes, nothing more: a goal-position write also
@@ -33,8 +34,16 @@ import type { ServoState } from './servo.ts';
 
 /** The bound a person agreed to: small steps, low speeds, and a torque limit well under the servo's own. */
 export const MOTION = {
-  /** The most ticks one call may ask for: about 5.6 degrees of a servo's turn. */
+  /** The most ticks one call may ask for: about 5.6 degrees of a servo's turn. In a chain of poses, the most one pose may be from the last. */
   mostTicks: 64,
+  /** The most poses one call may take several joints through: a gesture, not a program. */
+  mostPoses: 12,
+  /**
+   * How near its mark a joint must be, in ticks, before the next pose is asked of it where it goes on the same way: it
+   * is given its next mark before it slows for this one, so a chain flows. A joint that turns back is asked only once
+   * it is at rest, as a turn mid-stride would carry it past where it began.
+   */
+  throughTicks: 12,
   /** How far inside a calibrated range a target must lie. */
   marginTicks: 8,
   /** How near the mark a joint must settle, in ticks. */
@@ -176,6 +185,52 @@ export type MoveOutcome =
   | { ok: false; problem: string; holding?: { motor: number; position: number } };
 
 export type ReleaseOutcome = { ok: true; result: ReleasedMotors } | { ok: false; problem: string };
+
+export interface PosesAsked {
+  /** The bus by its adapter serial, its key, or its port. */
+  bus: string;
+  /**
+   * The poses, in order: each an absolute target in ticks for some of the bus's motors, by id. A motor a pose leaves
+   * out stays where the pose before sent it; every motor any pose names is driven from the first.
+   */
+  poses: ReadonlyArray<Readonly<Record<string, number>>>;
+  /**
+   * Steps a second for the joint that goes furthest in the chain's longest step. Every pose is given about the time
+   * that step takes: a pose that asks less of its joints is taken slower, so that poses spaced closer at a gesture's
+   * ends ease it in and out. In each pose the others go slower than the one that goes furthest, so that they arrive
+   * together.
+   */
+  speed?: number;
+  acceleration?: number;
+  torque?: number;
+}
+
+export interface PosedJoint {
+  motor: number;
+  from: number;
+  /** The last pose's target. */
+  to: number;
+  settled: number;
+  holding: boolean;
+  peakCurrent: number;
+  temperatureC: number;
+  voltageDecivolts: number;
+  range: [number, number];
+}
+
+export interface MovedPoses {
+  bus: string;
+  poses: number;
+  joints: PosedJoint[];
+  nudges: number;
+  otherMoved: { id: number; from: number; to: number }[];
+  tookMs: number;
+  said: string;
+}
+
+export type PosesOutcome =
+  | { ok: true; result: MovedPoses }
+  | { ok: false; problem: string; holding?: { motor: number; position: number }[] };
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 const byte = (value: number): Uint8Array => Uint8Array.from([value & 0xff]);
@@ -799,6 +854,477 @@ export async function moveMotor(station: MotionStation, asked: MoveAsked, timing
       problem: `the command could not be sent: ${error instanceof Error ? error.message : String(error)}`,
       ...(stopped ? { holding: stopped } : {}),
     };
+  }
+}
+
+/** One joint of a chain of poses: the motor, where it was when the chain was asked, and its target in each pose. */
+interface ChainJoint {
+  id: number;
+  range: [number, number];
+  from: number;
+  targets: number[];
+}
+
+/**
+ * The joints a chain of poses drives and each one's target in every pose, checked: a pose names motors on the bus by
+ * id, each joint is one a move may take, inside its calibrated range, and no pose asks a joint for more than
+ * `mostTicks` from where the pose before left it (the first, from where it is).
+ */
+function chainOf(bus: BusFacts, poses: PosesAsked['poses']): ChainJoint[] | string {
+  if (!Array.isArray(poses) || poses.length === 0) {
+    return '"poses" is a list of at least one pose, each { "<motor id>": <target>, ... }';
+  }
+  if (poses.length > MOTION.mostPoses) {
+    return `"poses" has ${poses.length} poses; one call may go through at most ${MOTION.mostPoses}`;
+  }
+  const ids: number[] = [];
+  for (const [index, pose] of poses.entries()) {
+    if (typeof pose !== 'object' || pose === null || Array.isArray(pose)) {
+      return `pose ${index + 1} is not an object of motor ids and targets, as { "1": 2400, "3": 1900 }`;
+    }
+    const entries = Object.entries(pose);
+    if (entries.length === 0) {
+      return `pose ${index + 1} names no motor`;
+    }
+    for (const [key, value] of entries) {
+      if (!/^[1-9]\d*$/.test(key)) {
+        return `pose ${index + 1} names ${JSON.stringify(key)}; a motor is named by its whole id on the bus`;
+      }
+      const id = Number(key);
+      if (!motorNamed(bus, id)) {
+        return `pose ${index + 1} names motor ${id}; bus ${bus.adapter ?? bus.port} has ${bus.motors.map((entry) => entry.id).join(', ') || 'none'}`;
+      }
+      if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 4095) {
+        return `pose ${index + 1} asks motor ${id} for ${JSON.stringify(value)}; a target is a whole position from 0 to 4095`;
+      }
+      if (!ids.includes(id)) {
+        ids.push(id);
+      }
+    }
+  }
+  const joints: ChainJoint[] = [];
+  for (const id of ids.sort((a, b) => a - b)) {
+    const motor = motorNamed(bus, id)!;
+    const why = movable(motor);
+    if (why) {
+      return why;
+    }
+    const from = motor.live!.position;
+    const { min, max } = motor.range;
+    if (from < min || from > max) {
+      return `motor ${id} is outside its calibrated range ${min}..${max} at ${from}; walk it in with servos.move first`;
+    }
+    const targets: number[] = [];
+    let before = from;
+    for (const [index, pose] of poses.entries()) {
+      const target = pose[String(id)] ?? before;
+      const step = Math.abs(around(target, before));
+      if (step > MOTION.mostTicks) {
+        return (
+          `pose ${index + 1} asks motor ${id} to go ${step} ticks from ${index === 0 ? `where it is, ${from}` : `where pose ${index} left it, ${before}`}; ` +
+          `a pose may be at most ${MOTION.mostTicks} ticks from the last`
+        );
+      }
+      if (target < min + MOTION.marginTicks || target > max - MOTION.marginTicks) {
+        return `pose ${index + 1} asks motor ${id} for ${target}, outside its calibrated range ${min}..${max} with a ${MOTION.marginTicks}-tick margin`;
+      }
+      targets.push(target);
+      before = target;
+    }
+    joints.push({ id, range: [min, max], from, targets });
+  }
+  return joints;
+}
+
+/**
+ * One joint's part of one pose: where it was when the pose was asked, where it goes, and which way, 0 for a joint
+ * that stays. `rest` is a joint that must come to rest at this pose before the next is asked: the last pose, or one
+ * the joint turns back from.
+ */
+interface Leg {
+  id: number;
+  from: number;
+  target: number;
+  ticks: number;
+  direction: number;
+  rest: boolean;
+}
+
+/** What is wrong with a joint during a pose that is acted on at once, or null. A joint that stays may not be pushed off where it was. */
+function legWrong(motor: MotorFacts, leg: Leg): string | null {
+  if (leg.direction !== 0) {
+    return midMove(motor, leg.target, leg.from, leg.direction);
+  }
+  const live = motor.live;
+  if (!live) {
+    return `the station stopped showing motor ${motor.id}`;
+  }
+  if (live.current > MOTION.currentGuardMa) {
+    return `motor ${motor.id} draws ${live.current} mA at ${live.position}`;
+  }
+  if (live.status !== 0) {
+    return `motor ${motor.id} reports status ${live.status}`;
+  }
+  if (Math.abs(around(live.position, leg.from)) > MOTION.passTicks) {
+    return `motor ${motor.id} was pushed off its pose: ${live.position}, held at ${leg.from}`;
+  }
+  return null;
+}
+
+/**
+ * Watches every joint of a pose until each is through it: within `throughTicks` of its mark where it goes on the same
+ * way after, at rest at its mark (or where its P-control leaves it) where it must stop. Every joint is judged on every
+ * poll for current, status and where it is, and on fresh frames for temperature and voltage, as one joint's move is;
+ * a joint already through is still watched until the pose is done.
+ */
+async function throughLegs(
+  station: MotionStation,
+  serial: string,
+  legs: readonly Leg[],
+  timing: MotionTiming,
+  notBefore: number,
+  deadline: number,
+  peaks: Map<number, number>,
+): Promise<{ problem: string } | null> {
+  const state = new Map(legs.map((leg) => [leg.id, { atMark: 0, still: 0, restingAt: 0, wrongFor: 0, done: leg.direction === 0 }]));
+  let poll = 0;
+  let seen: string | null = null;
+  while (Date.now() < deadline) {
+    // oxlint-disable-next-line no-await-in-loop
+    await sleep(timing.pollMs);
+    poll += 1;
+    if (!station.allowed()) {
+      return { problem: 'motion was turned off' };
+    }
+    if (!station.live()) {
+      const age = station.frameAgeMs();
+      if (age === null || age > MOTION.quietMs) {
+        return { problem: `the station stopped answering${age === null ? '' : `: no frame for ${Math.round(age)} ms`}` };
+      }
+      continue;
+    }
+    const facts = station.facts();
+    const motors = new Map<number, MotorFacts>();
+    for (const leg of legs) {
+      const motor = current(facts, serial, leg.id);
+      if (!motor?.live) {
+        return { problem: `the station stopped showing motor ${leg.id}` };
+      }
+      peaks.set(leg.id, Math.max(peaks.get(leg.id) ?? 0, motor.live.current));
+      const problem = legWrong(motor, leg);
+      if (problem) {
+        return { problem };
+      }
+      motors.set(leg.id, motor);
+    }
+    const frame = frameOf(facts, poll);
+    if (frame === seen) {
+      continue;
+    }
+    seen = frame;
+    let doubtful = false;
+    for (const leg of legs) {
+      const mine = state.get(leg.id)!;
+      const slow = slowlyWrong(motors.get(leg.id)!);
+      mine.wrongFor = slow ? mine.wrongFor + 1 : 0;
+      if (slow && mine.wrongFor >= MOTION.confirmFrames) {
+        return { problem: `${slow}, on ${mine.wrongFor} frames in a row` };
+      }
+      doubtful ||= slow !== null;
+    }
+    if (doubtful) {
+      // Nothing is concluded on a frame that may be a misread: the next one confirms it or clears it.
+      continue;
+    }
+    const early = Date.now() < notBefore;
+    for (const leg of legs) {
+      const mine = state.get(leg.id)!;
+      if (mine.done) {
+        continue;
+      }
+      const live = motors.get(leg.id)!.live!;
+      const off = Math.abs(around(live.position, leg.target));
+      if (!leg.rest && off <= MOTION.throughTicks) {
+        mine.done = true;
+        continue;
+      }
+      const within = off <= MOTION.toleranceTicks && !live.moving && Math.abs(live.velocity) <= 20;
+      mine.atMark = within ? mine.atMark + 1 : 0;
+      // Two frames at the mark: a single one can catch it on the way through.
+      if (mine.atMark >= 2) {
+        mine.done = true;
+        continue;
+      }
+      if (early) {
+        mine.still = 0;
+        continue;
+      }
+      if (mine.still > 0 && Math.abs(around(live.position, mine.restingAt)) <= 1) {
+        mine.still += 1;
+      } else {
+        mine.still = 1;
+        mine.restingAt = live.position;
+      }
+      mine.done = mine.still >= MOTION.stillFrames;
+    }
+    if ([...state.values()].every((mine) => mine.done)) {
+      return null;
+    }
+  }
+  return { problem: 'it did not come through in time' };
+}
+
+/**
+ * The speed each pose of a chain is taken at: the speed asked for its longest step, and for each pose the share of
+ * it that its own longest step is of that one, so that every pose takes about as long as the longest. Poses spaced
+ * evenly go at the speed asked; poses spaced closer at a gesture's ends go slower there, and the gesture eases in
+ * and out. Never below the least speed a servo is given.
+ */
+export function paceOf(chain: readonly { from: number; targets: readonly number[] }[], speed: number): number[] {
+  const count = chain[0]?.targets.length ?? 0;
+  const steps: number[] = [];
+  for (let index = 0; index < count; index += 1) {
+    steps.push(Math.max(0, ...chain.map((joint) => Math.abs(around(joint.targets[index]!, index === 0 ? joint.from : joint.targets[index - 1]!)))));
+  }
+  const longest = Math.max(1, ...steps);
+  return steps.map((step) => clamp(Math.round((speed * step) / longest), MOTION.leastSpeed, speed));
+}
+
+/**
+ * Moves several joints of one bus together through a short chain of poses, and leaves them holding where the last
+ * one put them. Each pose is at most `mostTicks` from the last for every joint, and inside the joint's calibrated
+ * range. The joints are armed at their measured poses as one joint's move arms it. Every pose is given about the time
+ * the chain's longest step takes at the speed asked (`paceOf`), and in each the joint that goes furthest goes at the
+ * pose's speed and the others slower, so that they arrive together; a joint that goes on the same
+ * way is given its next mark as it nears this one, so the chain flows, and one that turns back is given it only at
+ * rest. A joint is so never asked for more than `mostTicks` and `throughTicks` beyond where it was last seen. Every
+ * joint is watched all the way as one joint's move is, and whatever stops one stops them all where they are, holding.
+ */
+export async function movePoses(station: MotionStation, asked: PosesAsked, timing: MotionTiming = TIMING): Promise<PosesOutcome> {
+  const began = Date.now();
+  if (!station.live()) {
+    const age = station.frameAgeMs();
+    return { ok: false, problem: `the station is not connected, or its readings have stopped${age === null ? ' (no frame yet)' : ` (the last frame was ${Math.round(age)} ms ago)`}` };
+  }
+  if (!station.allowed()) {
+    return { ok: false, problem: 'motion is not allowed for this site; a person must turn it on in the console' };
+  }
+  const facts = station.facts();
+  const queue = commandsQueueOf(facts);
+  if (!queue) {
+    return { ok: false, problem: 'the station shows no st3215 inference queue, so there is no servo bus to command' };
+  }
+  const found = busNamed(facts, asked.bus);
+  if ('problem' in found) {
+    return { ok: false, problem: found.problem };
+  }
+  const { bus } = found;
+  if (!bus.adapter) {
+    return { ok: false, problem: `the bus on ${bus.port} has no adapter serial, so the station cannot be told which bus to write` };
+  }
+  const serial = bus.adapter;
+  const speed = bounded(asked.speed, MOTION.leastSpeed, MOTION.mostSpeed, MOTION.defaultSpeed, 'speed');
+  if (typeof speed === 'string') {
+    return { ok: false, problem: speed };
+  }
+  const acceleration = bounded(asked.acceleration, MOTION.leastAcceleration, MOTION.mostAcceleration, MOTION.defaultAcceleration, 'acceleration');
+  if (typeof acceleration === 'string') {
+    return { ok: false, problem: acceleration };
+  }
+  const torqueLimit = bounded(asked.torque, MOTION.leastTorque, MOTION.mostTorque, MOTION.defaultTorque, 'torque');
+  if (typeof torqueLimit === 'string') {
+    return { ok: false, problem: torqueLimit };
+  }
+  const chain = chainOf(bus, asked.poses);
+  if (typeof chain === 'string') {
+    return { ok: false, problem: chain };
+  }
+  for (const joint of chain) {
+    const live = motorNamed(bus, joint.id)!.live!;
+    if (live.moving || Math.abs(live.velocity) > 10) {
+      return { ok: false, problem: `motor ${joint.id} is already moving at ${live.position}; wait for it to stop or release it` };
+    }
+  }
+  const ids = chain.map((joint) => joint.id);
+  const others = new Map(bus.motors.filter((entry) => entry.live && !ids.includes(entry.id)).map((entry) => [entry.id, entry.live!.position]));
+
+  // Whatever stops one joint stops them all where they are. A joint still free is left free: a goal write would arm it.
+  const failed = async (problem: string): Promise<PosesOutcome> => {
+    const holding: { motor: number; position: number }[] = [];
+    for (const id of ids) {
+      if (current(station.facts(), serial, id)?.live?.torque !== true) {
+        continue;
+      }
+      // oxlint-disable-next-line no-await-in-loop
+      const stopped = await stopAt(station, queue, serial, id, timing).catch(() => null);
+      if (stopped) {
+        holding.push(stopped);
+      }
+    }
+    return { ok: false, problem, ...(holding.length > 0 ? { holding } : {}) };
+  };
+
+  try {
+    // Speed, acceleration and torque limit first, for every joint: none of them arms a servo.
+    await station.enqueue(queue, [
+      writesFor(
+        serial,
+        chain.flatMap((joint) => [
+          { motor: joint.id, address: REGISTER.speed, value: le16(speed) },
+          { motor: joint.id, address: REGISTER.acceleration, value: byte(acceleration) },
+          { motor: joint.id, address: REGISTER.torqueLimit, value: le16(torqueLimit) },
+        ]),
+      ),
+    ]);
+    await sleep(timing.writeMs);
+    const fresh = station.facts();
+    for (const joint of chain) {
+      const now = current(fresh, serial, joint.id);
+      if (!now?.live) {
+        // oxlint-disable-next-line no-await-in-loop
+        return await failed(`the station stopped showing motor ${joint.id} before the goal was set`);
+      }
+      if (Math.abs(around(now.live.position, joint.from)) > MOTION.toleranceTicks) {
+        // oxlint-disable-next-line no-await-in-loop
+        return await failed(`motor ${joint.id} moved to ${now.live.position} before the goal was set; it may be too weak for the requested torque limit`);
+      }
+      joint.from = now.live.position;
+    }
+    // The goal at the measured pose, for every joint in one pack: on this servo firmware it is what arms torque.
+    await station.enqueue(queue, [writesFor(serial, chain.map((joint) => ({ motor: joint.id, address: REGISTER.goal, value: le16(joint.from) })))]);
+    const armed = Date.now() + timing.armMs;
+    for (const joint of chain) {
+      // oxlint-disable-next-line no-await-in-loop
+      const held = await waitFor(station, serial, joint.id, timing, armed, (sample) => sample.live?.torque === true);
+      if (!held?.live) {
+        // oxlint-disable-next-line no-await-in-loop
+        return await failed(`the station stopped showing motor ${joint.id} after torque came on`);
+      }
+      if (!held.live.torque) {
+        // oxlint-disable-next-line no-await-in-loop
+        return await failed(`motor ${joint.id} did not take torque`);
+      }
+      if (Math.abs(around(held.live.position, joint.from)) > MOTION.toleranceTicks) {
+        // oxlint-disable-next-line no-await-in-loop
+        return await failed(`motor ${joint.id} moved from ${joint.from} to ${held.live.position} when torque came on`);
+      }
+    }
+
+    const peaks = new Map(chain.map((joint) => [joint.id, 0]));
+    const goal = new Map(chain.map((joint) => [joint.id, joint.from]));
+    const count = asked.poses.length;
+    const paces = paceOf(chain, speed);
+    for (let index = 0; index < count; index += 1) {
+      const last = index === count - 1;
+      const now = station.facts();
+      const legs: Leg[] = chain.map((joint) => {
+        const at = current(now, serial, joint.id)?.live?.position ?? goal.get(joint.id)!;
+        const target = joint.targets[index]!;
+        const toGo = around(target, at);
+        const direction = Math.abs(toGo) <= MOTION.toleranceTicks ? 0 : Math.sign(toGo);
+        const after = last ? 0 : Math.sign(around(joint.targets[index + 1]!, target));
+        return { id: joint.id, from: at, target, ticks: Math.abs(toGo), direction, rest: last || (after !== 0 && after !== direction) };
+      });
+      const longest = Math.max(1, ...legs.map((leg) => leg.ticks));
+      const pace = paces[index]!;
+      const writes: { motor: number; address: number; value: Uint8Array }[] = [];
+      for (const leg of legs) {
+        if (leg.target === goal.get(leg.id)) {
+          // Its goal stands: it is on its way there, or there.
+          continue;
+        }
+        const share = clamp(Math.round((pace * leg.ticks) / longest), MOTION.leastSpeed, pace);
+        writes.push({ motor: leg.id, address: REGISTER.speed, value: le16(share) }, { motor: leg.id, address: REGISTER.goal, value: le16(leg.target) });
+        goal.set(leg.id, leg.target);
+      }
+      if (writes.length > 0) {
+        // oxlint-disable-next-line no-await-in-loop
+        await station.enqueue(queue, [writesFor(serial, writes)]);
+      }
+      const notBefore = Date.now() + timing.travelScale * travelMs(longest, pace, acceleration);
+      // oxlint-disable-next-line no-await-in-loop
+      const stopped = await throughLegs(station, serial, legs, timing, notBefore, Date.now() + timing.settleMs, peaks);
+      if (stopped) {
+        // oxlint-disable-next-line no-await-in-loop
+        return await failed(`pose ${index + 1}: ${stopped.problem}`);
+      }
+    }
+
+    // The last pose: the shortfall a servo's P-control leaves is nudged out, a few ticks at a time, as one joint's is.
+    const final = new Map(chain.map((joint) => [joint.id, joint.targets[count - 1]!]));
+    let nudges = 0;
+    for (let attempt = 0; attempt < timing.nudgeLimit; attempt += 1) {
+      const now = station.facts();
+      const legs: Leg[] = chain.map((joint) => {
+        const at = current(now, serial, joint.id)?.live?.position ?? goal.get(joint.id)!;
+        const target = final.get(joint.id)!;
+        const toGo = around(target, at);
+        const direction = Math.abs(toGo) <= MOTION.toleranceTicks ? 0 : Math.sign(toGo);
+        return { id: joint.id, from: at, target, ticks: Math.abs(toGo), direction, rest: true };
+      });
+      const short = legs.filter((leg) => leg.direction !== 0);
+      if (short.length === 0) {
+        break;
+      }
+      nudges += 1;
+      for (const leg of short) {
+        goal.set(leg.id, clamp(goal.get(leg.id)! + clamp(leg.target - leg.from, -MOTION.nudgeMostTicks, MOTION.nudgeMostTicks), 0, 4095));
+      }
+      // oxlint-disable-next-line no-await-in-loop
+      await station.enqueue(queue, [writesFor(serial, short.map((leg) => ({ motor: leg.id, address: REGISTER.goal, value: le16(goal.get(leg.id)!) })))]);
+      const notBefore = Date.now() + timing.travelScale * travelMs(MOTION.nudgeMostTicks, speed, acceleration);
+      // oxlint-disable-next-line no-await-in-loop
+      const stopped = await throughLegs(station, serial, legs, timing, notBefore, Date.now() + timing.settleMs, peaks);
+      if (stopped) {
+        // oxlint-disable-next-line no-await-in-loop
+        return await failed(`the last pose: ${stopped.problem}`);
+      }
+    }
+    const landed = station.facts();
+    const at = new Map(chain.map((joint) => [joint.id, current(landed, serial, joint.id)?.live?.position ?? goal.get(joint.id)!]));
+    const missed = chain.filter((joint) => Math.abs(around(at.get(joint.id)!, final.get(joint.id)!)) > MOTION.toleranceTicks);
+    if (missed.length > 0) {
+      return await failed(missed.map((joint) => `motor ${joint.id} stopped at ${at.get(joint.id)}, not ${final.get(joint.id)}`).join('; '));
+    }
+    // Hold exactly where each stopped, rather than asking past the mark.
+    await station.enqueue(queue, [writesFor(serial, chain.map((joint) => ({ motor: joint.id, address: REGISTER.goal, value: le16(at.get(joint.id)!) })))]);
+    const holdUntil = Date.now() + timing.holdMs;
+    for (const joint of chain) {
+      // oxlint-disable-next-line no-await-in-loop
+      await holdingAt(station, serial, joint.id, timing, at.get(joint.id)!, holdUntil);
+    }
+    const after = station.facts();
+    const joints: PosedJoint[] = chain.map((joint) => {
+      const live = current(after, serial, joint.id)?.live;
+      return {
+        motor: joint.id,
+        from: joint.from,
+        to: final.get(joint.id)!,
+        settled: live?.position ?? at.get(joint.id)!,
+        holding: live?.torque ?? true,
+        peakCurrent: peaks.get(joint.id) ?? 0,
+        temperatureC: live?.temperatureC ?? 0,
+        voltageDecivolts: live?.voltageDecivolts ?? 0,
+        range: joint.range,
+      };
+    });
+    const afterBus = busesOf(after).find((candidate) => candidate.adapter === serial);
+    const otherMoved = (afterBus?.motors ?? [])
+      .filter((entry) => others.has(entry.id) && entry.live)
+      .map((entry) => ({ id: entry.id, from: others.get(entry.id)!, to: entry.live!.position }))
+      .filter((entry) => Math.abs(around(entry.to, entry.from)) > MOTION.otherMovedTicks);
+    const tookMs = Date.now() - began;
+    const said =
+      `bus ${serial}, ${count} pose${count === 1 ? '' : 's'} in ${(tookMs / 1000).toFixed(1)} s: ` +
+      joints.map((joint) => `motor ${joint.motor} ${joint.from} -> ${joint.settled} (asked ${joint.to})`).join(', ') +
+      `; holding with torque on; peak ${Math.max(...joints.map((joint) => joint.peakCurrent))} mA, hottest ${Math.max(...joints.map((joint) => joint.temperatureC))} C` +
+      `${otherMoved.length > 0 ? `; also moved: ${otherMoved.map((entry) => `motor ${entry.id} ${entry.from} -> ${entry.to}`).join(', ')}` : ''}`;
+    return { ok: true, result: { bus: serial, poses: count, joints, nudges, otherMoved, tookMs, said } };
+  } catch (error) {
+    return await failed(`the command could not be sent: ${error instanceof Error ? error.message : String(error)}`).catch(() => ({
+      ok: false as const,
+      problem: `the command could not be sent: ${error instanceof Error ? error.message : String(error)}`,
+    }));
   }
 }
 

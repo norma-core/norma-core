@@ -280,6 +280,7 @@ describe('what an agent is told of the station and the library', () => {
       'bench.orbit',
       'servos.list',
       'servos.move',
+      'servos.pose',
       'servos.release',
       'views.list',
       'views.camera',
@@ -293,7 +294,7 @@ describe('what an agent is told of the station and the library', () => {
       ok: false,
       error: {
         message:
-          'there is no method "station.fly"; the methods are agent.describe, console.describe, console.settle, library.list, component.define, component.remove, layout.get, layout.set, layout.apply, sites.add, sites.remove, sites.seek, sites.live, signals.pin, signals.unpin, signals.history, layout.undo, layout.redo, layout.reset, bench.describe, bench.apply, bench.undo, bench.redo, bench.orbit, servos.list, servos.move, servos.release, views.list, views.camera, views.view, views.remove, views.visibility',
+          'there is no method "station.fly"; the methods are agent.describe, console.describe, console.settle, library.list, component.define, component.remove, layout.get, layout.set, layout.apply, sites.add, sites.remove, sites.seek, sites.live, signals.pin, signals.unpin, signals.history, layout.undo, layout.redo, layout.reset, bench.describe, bench.apply, bench.undo, bench.redo, bench.orbit, servos.list, servos.move, servos.pose, servos.release, views.list, views.camera, views.view, views.remove, views.visibility',
       },
     });
   });

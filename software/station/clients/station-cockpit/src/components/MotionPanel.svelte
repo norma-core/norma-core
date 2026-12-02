@@ -1,8 +1,9 @@
 <script lang="ts">
   /**
    * The person's side of agent motion: a switch for each site, off until they
-   * say so. Allowing motion moves nothing by itself; it lets an agent move one
-   * servo at a time through the console's guarded tool. Turning it off refuses
+   * say so. Allowing motion moves nothing by itself; it lets an agent move
+   * servos through the console's guarded tools: one at a time, or several of
+   * one bus together through a short chain of small poses. Turning it off refuses
    * new moves and stops one running; it does not release torque, because a
    * joint let go under gravity can fall.
    *
@@ -53,8 +54,9 @@
   <p class="eyebrow">Agent motion</p>
   <h2 id="motion-title">Allow agents to move servos</h2>
   <p class="lead">
-    Motion is off until you allow it for a site. An agent can then move one servo at a time, at most 64 ticks, slowly, inside its
-    calibrated range. Allowing it moves nothing by itself. Turning it off refuses new moves and stops one running; it does not
+    Motion is off until you allow it for a site. An agent can then move one servo at a time, or several of one bus together
+    through a chain of up to 12 poses, at most 64 ticks from one to the next, slowly, inside their calibrated ranges. Allowing it
+    moves nothing by itself. Turning it off refuses new moves and stops one running; it does not
     release torque.
   </p>
 

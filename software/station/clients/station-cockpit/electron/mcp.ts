@@ -114,6 +114,7 @@ export const SITED: readonly string[] = [
   'sites.remove',
   'servos.list',
   'servos.move',
+  'servos.pose',
   'servos.release',
   'views.list',
   'views.camera',
@@ -257,6 +258,31 @@ function schemaOf(method: string, methods: Methods): Schema {
           torque: { type: 'integer', minimum: 50, maximum: 400, description: 'the torque limit of the servo\'s 1000; 300 by default' },
         },
         required: ['bus', 'motor'],
+        additionalProperties: false,
+      };
+    case 'servos.pose':
+      return {
+        type: 'object',
+        description: said?.params ?? '',
+        properties: {
+          site: SITE,
+          bus: { type: 'string', description: 'the adapter serial (or the bus key or port) that `servos_list` shows' },
+          poses: {
+            type: 'array',
+            minItems: 1,
+            maxItems: 12,
+            description: 'the poses, in order; a motor a pose leaves out stays where the pose before sent it',
+            items: {
+              type: 'object',
+              description: 'a pose: motor ids on the bus to absolute targets in ticks, as { "1": 2400, "3": 1900 }; at most 64 ticks from the pose before',
+              additionalProperties: { type: 'integer', minimum: 0, maximum: 4095 },
+            },
+          },
+          speed: { type: 'integer', minimum: 10, maximum: 150, description: 'steps a second for the joint that goes furthest in the chain\'s longest step; every pose is given about the time that step takes, so poses spaced closer go slower and ease a gesture in and out, and in each the others go slower so they arrive together; 80 by default' },
+          acceleration: { type: 'integer', minimum: 1, maximum: 20, description: '1 to 20; 6 by default' },
+          torque: { type: 'integer', minimum: 50, maximum: 400, description: 'the torque limit of the servo\'s 1000; 300 by default' },
+        },
+        required: ['bus', 'poses'],
         additionalProperties: false,
       };
     case 'servos.release':
@@ -582,7 +608,7 @@ export const INSTRUCTIONS = [
   'Change the screen with `layout_apply`, one edit at a time, and read the line drawing in each answer; `layout_undo` takes a change back.',
   'The console assumes nothing about a bench beyond what it reads off the servo buses: which arms there are, what each is called, and where each robot and camera is (on the bench, a wall or a ceiling, or on another robot, turned any way) are yours to say, through `bench_apply` with a `place`, and so is what each is made of, with `materials` (an arm printed in orange, black servos); every fact says where it came from, and `bench_describe` says in words where each thing ended up and what it is made of.',
   'A component the built-in kinds do not have can be made with `component_define`, from parts that show signals, and placed like any other.',
-  'Agent motion is off on every site until a person turns it on in the console\'s Motion panel. Where it is allowed, `servos_list` shows each servo bus and motor, and `servos_move` moves one motor a little, slowly, inside its calibrated range; it leaves the joint holding, and `servos_release` lets go. Read the guide\'s "Moving servos" section before the first move.',
+  'Agent motion is off on every site until a person turns it on in the console\'s Motion panel. Where it is allowed, `servos_list` shows each servo bus and motor, and `servos_move` moves one motor a little, slowly, inside its calibrated range, and `servos_pose` moves several of one bus together through a short chain of small poses; both leave the joints holding, and `servos_release` lets go. Read the guide\'s "Moving servos" section before the first move.',
 ].join('\n\n');
 
 function error(id: Json, code: number, message: string, data?: unknown): RpcError {

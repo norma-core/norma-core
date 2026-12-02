@@ -188,3 +188,41 @@ describe('servos.move and servos.release', () => {
     expect(servos.notes).toEqual(['agent moved bus SER motor 1: 2000 -> 2000; torque off']);
   });
 });
+
+describe('servos.pose', () => {
+  it('is refused when motion is off, without touching the station', async () => {
+    const servos = servosFor(false);
+    const answer = await servoCall('servos.pose', { bus: 'SER', poses: [{ 1: 2010 }] }, worldWith(servos));
+    expect(answer).toMatchObject({ ok: false, error: { message: expect.stringContaining('motion is not allowed') } });
+    expect(servos.notes).toEqual([]);
+  });
+
+  it('checks its parameters before touching the station', async () => {
+    const servos = servosFor(true);
+    const world = worldWith(servos);
+    expect(await servoCall('servos.pose', { bus: 'SER', poses: [{ 1: 2010 }], motor: 1 }, world)).toMatchObject({
+      ok: false,
+      error: { message: expect.stringContaining('not "motor"') },
+    });
+    expect(await servoCall('servos.pose', { poses: [{ 1: 2010 }] }, world)).toMatchObject({ ok: false, error: { message: expect.stringContaining('"bus"') } });
+    expect(await servoCall('servos.pose', { bus: 'SER', poses: { 1: 2010 } }, world)).toMatchObject({
+      ok: false,
+      error: { message: expect.stringContaining('"poses" is a list') },
+    });
+    expect(await servoCall('servos.pose', { bus: 'SER', poses: [{ 1: 2010 }], speed: 'fast' }, world)).toMatchObject({
+      ok: false,
+      error: { message: expect.stringContaining('"speed" is a number') },
+    });
+    expect(servos.notes).toEqual([]);
+  });
+
+  it('says in words a pose that asks too much of a joint, and notes it', async () => {
+    const servos = servosFor(true);
+    const answer = await servoCall('servos.pose', { bus: 'SER', poses: [{ 1: 2040 }, { 1: 2110 }] }, worldWith(servos));
+    expect(answer).toMatchObject({
+      ok: false,
+      error: { message: 'pose 2 asks motor 1 to go 70 ticks from where pose 1 left it, 2040; a pose may be at most 64 ticks from the last.' },
+    });
+    expect(servos.notes).toEqual(['agent poses: pose 2 asks motor 1 to go 70 ticks from where pose 1 left it, 2040; a pose may be at most 64 ticks from the last']);
+  });
+});

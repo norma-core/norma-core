@@ -1,12 +1,23 @@
 /**
  * What an agent may ask of a site's servos: read every bus, move one joint a
- * little, or let go. The station facts and the command queue come through the
+ * little, move several of one bus together through a short chain of small
+ * poses, or let go. The station facts and the command queue come through the
  * site's `ServoWorld`; the guards and the move itself are the bench's
  * (`bench/motion.ts`). A move is refused unless a person has allowed motion
  * for the site, and only one move or release runs on a site at a time.
  */
 
-import { busesOf, moveMotor, releaseMotors, voltageFloorDecivolts, type MotionStation, type MoveAsked, type ReleaseAsked } from '../bench/motion.ts';
+import {
+  busesOf,
+  moveMotor,
+  movePoses,
+  releaseMotors,
+  voltageFloorDecivolts,
+  type MotionStation,
+  type MoveAsked,
+  type PosesAsked,
+  type ReleaseAsked,
+} from '../bench/motion.ts';
 import type { AgentAnswer, SiteWorld, World } from './methods.ts';
 
 /** Sites with a move or a release in flight: one at a time, so two agents cannot interleave writes on one bus. */
@@ -61,6 +72,37 @@ function moveAsked(params: unknown): MoveAsked | string {
     motor: asked.motor,
     ...(asked.to === undefined ? {} : { to: asked.to as number }),
     ...(asked.by === undefined ? {} : { by: asked.by as number }),
+    ...(asked.speed === undefined ? {} : { speed: asked.speed as number }),
+    ...(asked.acceleration === undefined ? {} : { acceleration: asked.acceleration as number }),
+    ...(asked.torque === undefined ? {} : { torque: asked.torque as number }),
+  };
+}
+
+/** The parameters of `servos.pose`, checked for their shape; or what is wrong with them, in words. What each pose asks is the move's to judge. */
+function posesAsked(params: unknown): PosesAsked | string {
+  if (typeof params !== 'object' || params === null || Array.isArray(params)) {
+    return 'servos.pose takes { "bus", "poses": [{ "<motor id>": <target>, ... }, ...] }, and optionally "speed", "acceleration" and "torque"';
+  }
+  const asked = params as Record<string, unknown>;
+  const known = ['bus', 'poses', 'speed', 'acceleration', 'torque'];
+  const unknown = Object.keys(asked).filter((field) => !known.includes(field));
+  if (unknown.length > 0) {
+    return `servos.pose takes ${known.join(', ')}; not ${unknown.map((field) => `"${field}"`).join(', ')}`;
+  }
+  if (typeof asked.bus !== 'string' || asked.bus.trim() === '') {
+    return '"bus" is the adapter serial (or the bus key or port) that servos.list shows';
+  }
+  if (!Array.isArray(asked.poses)) {
+    return '"poses" is a list of poses, each { "<motor id>": <target in ticks>, ... }';
+  }
+  for (const field of ['speed', 'acceleration', 'torque']) {
+    if (asked[field] !== undefined && (typeof asked[field] !== 'number' || !Number.isFinite(asked[field]))) {
+      return `"${field}" is a number`;
+    }
+  }
+  return {
+    bus: asked.bus,
+    poses: asked.poses as Record<string, number>[],
     ...(asked.speed === undefined ? {} : { speed: asked.speed as number }),
     ...(asked.acceleration === undefined ? {} : { acceleration: asked.acceleration as number }),
     ...(asked.torque === undefined ? {} : { torque: asked.torque as number }),
@@ -193,6 +235,42 @@ async function move(world: World, params: unknown, site?: string): Promise<Agent
   }
 }
 
+/** Moves several servos of one bus together through a short chain of poses, on a site whose motion a person has allowed. */
+async function pose(world: World, params: unknown, site?: string): Promise<AgentAnswer> {
+  const at = world.site(site);
+  if (!at) {
+    return fail(noSite(world, site));
+  }
+  const servos = at.servos();
+  if (!servos.allowed()) {
+    return fail(`motion is not allowed for site ${at.id}; a person must turn it on in the console's Motion panel`);
+  }
+  const asked = posesAsked(params);
+  if (typeof asked === 'string') {
+    return fail(asked);
+  }
+  if (busy.has(at.id)) {
+    return fail(`a servo move is already running on site ${at.id}; wait for it to finish or turn motion off`);
+  }
+  busy.add(at.id);
+  try {
+    const outcome = await movePoses(stationOf(servos), asked);
+    if (!outcome.ok) {
+      servos.note(`agent poses: ${outcome.problem}`);
+      const holding =
+        outcome.holding && outcome.holding.length > 0
+          ? ` Holding with torque on: ${outcome.holding.map((entry) => `motor ${entry.motor} at ${entry.position}`).join(', ')}; call servos.release to let them go.`
+          : '';
+      return fail(`${outcome.problem}.${holding}`);
+    }
+    const moved = outcome.result;
+    servos.note(`agent moved bus ${moved.bus} through ${moved.poses} pose${moved.poses === 1 ? '' : 's'}: ${moved.joints.map((joint) => `motor ${joint.motor} ${joint.from} -> ${joint.settled}`).join(', ')}; holding`);
+    return ok({ ...moved, site: at.id, words: moved.said });
+  } finally {
+    busy.delete(at.id);
+  }
+}
+
 /** Lets go of one servo or every servo on a bus, on a site whose motion a person has allowed. */
 async function release(world: World, params: unknown, site?: string): Promise<AgentAnswer> {
   const at = world.site(site);
@@ -232,6 +310,8 @@ export async function servoCall(method: string, params: unknown, world: World, s
       return listServos(world, site);
     case 'servos.move':
       return move(world, params, site);
+    case 'servos.pose':
+      return pose(world, params, site);
     case 'servos.release':
       return release(world, params, site);
     default:

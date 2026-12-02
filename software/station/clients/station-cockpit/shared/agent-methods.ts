@@ -113,6 +113,11 @@ export const METHODS = {
       '{ "bus": "5A00000001", "motor": 1, "to": 2047 } or { ..., "by": 10 }: "bus" is the adapter serial (or the bus key or port) servos.list shows; "to" is an absolute position in the servo\'s ticks (0..4095) and "by" a signed step, exactly one of them; "speed" is 10..150 steps a second (80), "acceleration" 1..20 (6), "torque" 50..400 of the servo\'s 1000 (300)',
     what: 'moves one servo a little and slowly, inside its calibrated range: at most 64 ticks (about 5.6 degrees) a call. The measured pose is written first and checked for a jump; the move is watched for current, temperature, voltage, status and direction, and the shortfall a servo\'s control leaves is nudged out. The voltage floor is the servo\'s own where it is higher, or 4.5 V on a 5 V (leader) bus and 11 V on a 12 V one; servos.list shows the floor it used. The motor is left holding at the pose it reached with torque on; call servos.release to let it go. A joint outside its range may only be walked toward the range. Refused where a person has not allowed motion for the site, where the range is not calibrated, where the servo reports a fault, or where its reading is older than 1.5 s',
   },
+  'servos.pose': {
+    params:
+      '{ "bus": "5A00000001", "poses": [{ "1": 2400, "3": 1900 }, { "1": 2440, "2": 2010 }] }: "bus" as for servos.move; "poses" is a list of 1..12 poses, each an absolute target in ticks for some of the bus\'s motors by id, taken in order. A motor a pose leaves out stays where the pose before sent it. "speed" is 10..150 steps a second (80) for the joint that goes furthest in the chain\'s longest step, "acceleration" 1..20 (6), "torque" 50..400 of the servo\'s 1000 (300)',
+    what: 'moves several servos of one bus together through a short chain of poses, and leaves them holding where the last pose put them. No pose may ask a joint for more than 64 ticks (about 5.6 degrees) from where the pose before left it, or from where it is for the first, and every target must lie inside the joint\'s calibrated range with an 8-tick margin. Every pose is given about the time the chain\'s longest step takes at the speed asked, so poses spaced closer go slower: spaced closer at a gesture\'s ends, they ease it in and out. In each pose the joint that goes furthest goes at the pose\'s speed and the others slower, so that they arrive together; a joint that goes on the same way is given its next mark as it nears this one, so the chain flows, and one that turns back is given it only at rest. Every joint is armed at its measured pose, checked for a jump, and watched all the way for current, temperature, voltage, status and direction, as servos.move watches one; whatever stops one joint stops them all where they are, holding. The last pose\'s shortfall is nudged out. A chain takes a few seconds, and may take a minute or two: the console waits up to 150 s for its answer, where other calls have 15. Refused where a person has not allowed motion for the site, and for anything servos.move refuses for one of its joints; a joint outside its range must be walked in with servos.move first',
+  },
   'servos.release': {
     params: '{ "bus": "5A00000001", "motor"?: 1 }; every motor on the bus where none is named',
     what: 'lets go of a servo: the measured pose is written as the goal, then torque is switched off; the joint may move under gravity after. A motor already free is left alone, since a goal write would arm it. Refused where a person has not allowed motion for the site',
@@ -139,3 +144,20 @@ export const METHODS = {
     what: 'what a view has in frame over its camera\'s orbit: each robot\'s box, sampled across the orbit, with `seen` (samples in which it was at least partly in frame) and `visible` (that as a fraction, 0..1), and the mean, least and most fraction of objects in frame over the samples. It is a framing aid, not a pixel measure: an object counts as seen when its centre or a corner is in frame, and occlusion is not considered',
   },
 } as const;
+
+/** How long the console has to answer a call before the agent is told it did not. */
+export const ANSWER_MS = 15_000;
+
+/**
+ * Calls that move servos are watched to their end, which may take longer than the console's answer: the motion
+ * guard gives a joint up to 2 s to arm, 8 s to settle (every pose of a chain, and every nudge after it, its own
+ * 8 s) and 1.5 s to hold. A chain of 12 poses may so take some 125 s at worst, though a few seconds is usual. An
+ * agent told the console was late while the joints still moved would not know how the move ended, so the console
+ * waits for these as long as the guard may take.
+ */
+const LONGER_ANSWER_MS: Partial<Record<keyof typeof METHODS, number>> = { 'servos.move': 30_000, 'servos.pose': 150_000 };
+
+/** How long the console has to answer a call of this method. */
+export function answerMsOf(method: string): number {
+  return (LONGER_ANSWER_MS as Record<string, number | undefined>)[method] ?? ANSWER_MS;
+}

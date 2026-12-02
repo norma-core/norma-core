@@ -30,14 +30,12 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AgentAnswer } from '../shared/bridge';
-import { METHODS } from '../shared/agent-methods';
+import { ANSWER_MS, answerMsOf, METHODS } from '../shared/agent-methods';
 import { agentGuide } from './agent-guide';
-import { answerAll, parseError, PROTOCOL_VERSIONS, type Capture, type RpcResponse } from './mcp';
+import { answerAll, callOf, parseError, PROTOCOL_VERSIONS, type Capture, type RpcResponse } from './mcp';
 
 /** The most a call's body may hold: a layout is a few kilobytes. */
 const MOST_BYTES = 1 << 20;
-/** How long the console has to answer a call before the agent is told it did not. */
-const ANSWER_MS = 15_000;
 /** The port the link stands on where it is free: the same from one run to the next, so that a client's configuration stays true. */
 export const DEFAULT_PORT = 47632;
 /** How long to wait for that port where it is taken as the link starts: most often the last console, or a test's, is still closing. */
@@ -45,6 +43,23 @@ export const PORT_WAIT_MS = 5_000;
 const PORT_TRY_EVERY_MS = 250;
 /** Where the token is kept, for whoever configures a client: `agent.json` is written afresh at every start, this stays. */
 export const tokenFile = (userData: string): string => join(userData, 'agent.token');
+
+/**
+ * How long the console has to answer an MCP message, or a batch of them: as long as the longest of the tools it
+ * calls may take (`answerMsOf`), and the usual time where it calls none.
+ */
+export function mcpAnswerMs(body: unknown): number {
+  const messages = Array.isArray(body) ? body : [body];
+  let most = ANSWER_MS;
+  for (const message of messages) {
+    const asked = message as { method?: unknown; params?: { name?: unknown; arguments?: unknown } | null } | null;
+    if (asked?.method === 'tools/call' && typeof asked.params?.name === 'string') {
+      const made = callOf(asked.params.name, asked.params.arguments);
+      most = Math.max(most, made ? answerMsOf(made.method) : ANSWER_MS);
+    }
+  }
+  return most;
+}
 
 export interface AgentLink {
   url: string;
@@ -278,7 +293,8 @@ export function startAgentLink(options: AgentLinkOptions): Promise<AgentLink> {
       send(response, 400, { ok: false, error: { message: error instanceof Error ? error.message : String(error) } });
       return;
     }
-    const answered = await Promise.race([options.call(call.method, call.params, call.site), late({ ok: false, error: { message: `the console did not answer in ${ANSWER_MS / 1000} seconds` } } as AgentAnswer)]);
+    const waitMs = answerMsOf(call.method);
+    const answered = await Promise.race([options.call(call.method, call.params, call.site), late({ ok: false, error: { message: `the console did not answer in ${waitMs / 1000} seconds` } } as AgentAnswer, waitMs)]);
     send(response, 200, answered);
   }
 
@@ -300,12 +316,13 @@ export function startAgentLink(options: AgentLinkOptions): Promise<AgentLink> {
     const batch = Array.isArray(body);
     // A console that has not answered in time says so to an agent; an MCP client is told the same, as the protocol's own error.
     const LATE = Symbol('late');
+    const waitMs = mcpAnswerMs(body);
     const answered: RpcResponse[] | null | typeof LATE | Error = await Promise.race([
       answerAll(body, options.call, { ...(options.server ?? { name: 'station-cockpit', version: '' }), capture: options.capture }, METHODS).catch((error: unknown) => (error instanceof Error ? error : new Error(String(error)))),
-      late(LATE),
+      late(LATE, waitMs),
     ]);
     if (answered === LATE || answered instanceof Error) {
-      send(response, 500, { jsonrpc: '2.0', id: null, error: { code: -32603, message: answered === LATE ? `the console did not answer in ${ANSWER_MS / 1000} seconds` : answered.message } });
+      send(response, 500, { jsonrpc: '2.0', id: null, error: { code: -32603, message: answered === LATE ? `the console did not answer in ${waitMs / 1000} seconds` : answered.message } });
       return;
     }
     const answers = answered;
@@ -318,12 +335,12 @@ export function startAgentLink(options: AgentLinkOptions): Promise<AgentLink> {
     send(response, 200, batch ? answers : (answers[0] as RpcResponse));
   }
 
-  /** Resolves with what an agent is told when the console has not answered in time (`what`); the timer must not keep the app alive for it. */
-  function late<T>(what: T): Promise<T> {
+  /** Resolves with what an agent is told when the console has not answered in `ms` (`what`); the timer must not keep the app alive for it. */
+  function late<T>(what: T, ms: number): Promise<T> {
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         resolve(what);
-      }, ANSWER_MS);
+      }, ms);
       timer.unref?.();
     });
   }
