@@ -1,10 +1,9 @@
 import { AmbientLight, Container3D, CubeGeometry, DirectionalLight, Geometry3D, Material3D, Mesh3D, Quaternion, View3D, type BaseMaterial3D, type Box, type Camera3D, type Pass3D } from '@pixi/3d';
 import { BloomEffect, OutlinePass, ToonMaterial } from '@pixi/3d/extras';
-import { fromRollPitchYaw, type Quat, type Vec3 } from '../robot/kinematics.ts';
-import type { ResolvedMount } from '../bench/document.ts';
+import { frameTurn, fromRollPitchYaw, send, undo, type Quat, type Vec3 } from '../robot/kinematics.ts';
 import type { MeshGeometry } from '../robot/stl.ts';
-import { meshFiles, rootLink, type Joint, type Pose, type RobotDescription, type Visual } from '../robot/urdf.ts';
-import type { Drives } from '../robot/identify.ts';
+import { meshFiles, rootLink, type Joint, type RobotDescription, type Visual } from '../robot/urdf.ts';
+import type { Drives, Stand } from '../robot/identify.ts';
 import { driveOf, localFrame, type Drive } from '../robot/pose.ts';
 import { fitDistance, sightOf } from './fit.ts';
 import { REVEAL_MS, rise } from './reveal.ts';
@@ -23,8 +22,8 @@ export interface RobotSpec {
   model?: string;
   description: RobotDescription;
   motors: Drives;
-  /** How the robot stands: the description's own frame is rarely upright. */
-  base: Pose;
+  /** How the robot stands in its description's frame: where its base is, which way is up, and which way it faces. */
+  stand: Stand;
   /**
    * What the camera keeps in view: the robot's whole reach, so that it never
    * leaves the view as it moves (the default), or only the pose it is in.
@@ -111,7 +110,11 @@ export class MeshGeometries {
  * arrive one at a time; each part appears as its mesh does.
  */
 export class RobotModel {
-  /** The robot's own root: where it stands is this node's place in the scene. */
+  /**
+   * The description's own frame, set in the robot's: its parent is the robot's
+   * own frame, with its origin at the base's underside, y up and z the way the
+   * robot faces. Where the robot is, is that parent's place in the scene.
+   */
   readonly root = new Container3D();
   private readonly nodes = new Map<string, Container3D>();
   /** By servo: the joints it drives. */
@@ -139,8 +142,6 @@ export class RobotModel {
   /** The centre of the box that holds the robot in every pose, in the scene's space, and half of each of its sides: what a camera keeps in view. */
   centre: Vec3 = [0, 0, 0];
   half: Vec3 = [0.6, 0.4, 0.6];
-  /** The lowest point the robot reaches, in its scene: the floor is put there. */
-  floorY = 0;
 
   constructor(
     readonly spec: RobotSpec,
@@ -148,9 +149,12 @@ export class RobotModel {
     /** The geometries shared with every other robot of the model. */
     private readonly shared: MeshGeometries,
   ) {
-    const { base } = spec;
-    this.root.position.set(base.xyz[0], base.xyz[1], base.xyz[2]);
-    this.turn(this.root, fromRollPitchYaw(base.rpy));
+    // The stand is the robot's own frame said in the description's; the description's frame in the robot's is the stand undone.
+    const { stand } = spec;
+    const turn = undo(frameTurn(stand.up, stand.front));
+    const at = send(turn, stand.at);
+    this.root.position.set(-at[0], -at[1], -at[2]);
+    this.turn(this.root, turn);
     this.nodes.set(rootLink(spec.description).name, this.root);
     this.build(spec.description, spec.motors);
     this.buildGhosts();
@@ -250,21 +254,9 @@ export class RobotModel {
     return [middle.x, bounds.max.y, middle.z];
   }
 
-  /**
-   * A node fixed to one of the robot's links, moving with it: where something
-   * mounted on the robot goes. Its origin is `mount.at` in the link's frame,
-   * turned by `mount.rpy` from the link; with no link named, it is the root.
-   * Null where the description has no link of that name.
-   */
-  mount(mount: ResolvedMount): Container3D | null {
-    const node = mount.link === null ? this.root : this.nodes.get(mount.link);
-    if (!node) {
-      return null;
-    }
-    const fixed = new Container3D({ parent: node, position: { x: mount.at.x, y: mount.at.y, z: mount.at.z } });
-    const { roll, pitch, yaw } = mount.rpy;
-    this.turn(fixed, fromRollPitchYaw([roll, pitch, yaw]));
-    return fixed;
+  /** The node of one of the robot's links, which moves with it: what something placed on that link hangs from. Undefined where the description has no link of that name. */
+  link(name: string): Container3D | undefined {
+    return this.nodes.get(name);
   }
 
   /** Measures the robot again, as after it was moved or stood on a floor: its reach is measured where it stands. */
@@ -531,7 +523,6 @@ export class RobotModel {
     const size = box!.getSize();
     this.centre = [centre.x, centre.y, centre.z];
     this.half = [size.x / 2 || 0.01, size.y / 2 || 0.01, size.z / 2 || 0.01];
-    this.floorY = box!.min.y;
   }
 }
 

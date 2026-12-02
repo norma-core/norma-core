@@ -82,7 +82,7 @@ export async function loadRobot(
   const description = parseUrdf(new TextDecoder().decode(await read_file(urdf)));
   // Where the description is tells robots of one model apart from another's: a leader and its follower are described
   // in two files side by side, with the same meshes.
-  sink.description({ id, model: new URL('.', urdf).pathname, description, motors: device.motors, base: device.base, framing: options.framing });
+  sink.description({ id, model: new URL('.', urdf).pathname, description, motors: device.motors, stand: device.stand, framing: options.framing });
 
   const queue = meshFiles(description);
   const hands = Array.from({ length: Math.min(AT_A_TIME, queue.length) }, async () => {

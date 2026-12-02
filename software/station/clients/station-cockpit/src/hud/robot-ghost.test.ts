@@ -15,7 +15,7 @@ import { REVEAL_MS } from './reveal.ts';
 const viewer = join(import.meta.dirname, '..', '..', '..', 'station-viewer', 'public', 'devices', 'so101', 'so101_robot_follower.urdf');
 
 function specOf(urdf: string, model = '/devices/so101/'): RobotSpec {
-  return { id: 'bus:A|0', model, description: parseUrdf(urdf), motors: [], base: { xyz: [0, 0, 0], rpy: [0, 0, 0] } };
+  return { id: 'bus:A|0', model, description: parseUrdf(urdf), motors: [], stand: { at: [0, 0, 0], up: [0, 0, 1], front: [1, 0, 0] } };
 }
 
 const style = DEFAULT_THEME.robot;

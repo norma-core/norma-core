@@ -328,7 +328,7 @@ export class SiteModel {
         note: drawingNote(entry),
         failed: entry?.status === 'failed',
         pose: sample.joints.map((joint) => joint.positionNorm),
-        place: onBench ? { x: onBench.place.x, z: onBench.place.z, yaw: onBench.place.yaw } : undefined,
+        place: onBench?.place,
       });
     }
 
@@ -341,13 +341,11 @@ export class SiteModel {
       if (streamOf(camera.camera) !== 'video') {
         continue;
       }
-      // Where it is on the bench goes with it: on a robot, at its link, or standing at its place.
+      // Where it is on the bench goes with it: on the bench, on a robot, or on one of a robot's links.
       cameras.push({
         key: camera.key,
         label: camera.label,
         note: cameraNote(session.cameraStatus(camera.key)),
-        mountedOn: camera.mountedOn,
-        mount: camera.mount,
         place: camera.place,
       });
     }
@@ -364,8 +362,6 @@ export class SiteModel {
         key: camera.key,
         label: camera.label,
         note: thermalNote(session.thermalStatus(camera.key), session.thermalHeld(camera.key)),
-        mountedOn: camera.mountedOn,
-        mount: camera.mount,
         place: camera.place,
         palette: 'iron',
         held: session.thermalHeld(camera.key) !== null,

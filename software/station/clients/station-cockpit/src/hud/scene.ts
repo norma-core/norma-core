@@ -12,8 +12,8 @@ import { steady } from './steady.ts';
 import type { ThermalPicture } from './protocol.ts';
 import { qualified } from '../console/sites.ts';
 import { mergeRecordings } from '../timeline/merge.ts';
-import type { CameraPlace, ResolvedMount } from '../bench/document.ts';
-import type { BenchLook, BenchPlace, BenchRingStyle } from './bench.ts';
+import { isRobotKey, placeOf, type Place } from '../bench/place.ts';
+import type { BenchLook, BenchRingStyle } from './bench.ts';
 import type { HudTheme, RobotStyle } from './theme.ts';
 
 /**
@@ -133,16 +133,13 @@ export interface SceneTrace {
   haloSpread: number;
 }
 
-/** Where a robot stands on the bench, when the layout has one. */
-export type { BenchPlace };
-
 /** A robot to draw in 3D: which one, and where its servos are. */
 export interface RobotInput {
   /** The queue or bus its joints come from, which is its name in its site, as a tree names it. */
   id: string;
   label: string;
-  /** Where it stands on the bench: given by what was said about it, or by default. */
-  place?: BenchPlace;
+  /** Where it is on the bench, and which way it is turned: given by what was said about it, or by default. */
+  place?: Place;
   /** How far the console has got drawing it, in words; shown where the tile is wide enough for it. */
   note?: string;
   /** Its description could not be read. */
@@ -157,12 +154,8 @@ export interface CameraInput {
   label: string;
   /** What its stream is doing, in words; shown where the tile is wide enough for it. */
   note?: string;
-  /** The robot it is fixed to, by its key on the bench; null where it stands on the bench, or nowhere. */
-  mountedOn?: string | null;
-  /** About where on that robot. */
-  mount?: ResolvedMount;
-  /** Where it stands on the bench, for one fixed to no robot; null where nothing places it. */
-  place?: CameraPlace | null;
+  /** Where it is, on the bench or on a robot, and which way it looks; null where nothing places it. */
+  place?: Place | null;
 }
 
 /** A thermal camera as the scene needs it: what to call it, where it is on the bench, what its stream is doing, the colours it is drawn in, and what its picture measures. */
@@ -171,9 +164,7 @@ export interface ThermalInput {
   label: string;
   /** What its stream is doing, in words, where it is not simply live: still connecting, or drawing raw values for want of a calibration; and, while the picture is held at a frame as it was recorded, that it is, and when that was. Null while it is live and calibrated. */
   note: string | null;
-  mountedOn?: string | null;
-  mount?: ResolvedMount;
-  place?: CameraPlace | null;
+  place?: Place | null;
   /** The false colours the picture is drawn in, as the tree says of it. */
   palette: ThermalPalette;
   /** True while the picture is held at a frame as it was recorded, with the timeline paused: the tile is marked as not live from before that frame arrives. */
@@ -333,17 +324,13 @@ export interface SceneBench {
   ring: BenchRingStyle;
 }
 
-/** A camera on the bench, as the scene says of it: fixed to a robot, at one of its links, or standing at its place. */
+/** A camera on the bench, as the scene says of it: on the bench, on a robot, or on one of a robot's links. */
 export interface SceneBenchCamera {
   /** The camera's key as the console uses it across sites. */
   key: string;
   label: string;
-  /** The robot it is fixed to, by its key; null for one standing on the bench. */
-  mountedOn: string | null;
-  /** About where on that robot. */
-  mount: ResolvedMount;
-  /** Where it stands; null for one on a robot. */
-  place: CameraPlace | null;
+  /** Where it is and which way it looks; a robot it is on is named by its id as the console uses it across sites. */
+  place: Place;
   /** The colour that is this camera's own, as the dot before its name on its picture is. */
   color: number;
 }
@@ -358,7 +345,8 @@ export interface SceneBenchRobot {
   note?: string;
   /** One value per servo; null until a frame has arrived. */
   pose: readonly number[] | null;
-  place: BenchPlace;
+  /** Where it is and which way it is turned; a robot it is on is named by its id as the console uses it across sites. */
+  place: Place;
 }
 
 /** What the scene says of one site's thing: the site it is in, and its key as the console uses it across sites. */
@@ -642,6 +630,11 @@ function verticalLine(key: string, x: number, y0: number, y1: number, color: num
  * orbit is copied, never changed: two views through one camera qualify it
  * alike.
  */
+/** A place as the bench views of the whole console know it: a robot it is on named by its id across sites. */
+function onSite(site: string, place: Place): Place {
+  return isRobotKey(place.on) ? { ...place, on: qualified(site, place.on) } : place;
+}
+
 function orbitOnBench(orbit: Orbit, site: string, robotKeys: readonly string[]): Orbit {
   return {
     ...orbit,
@@ -893,7 +886,7 @@ export function buildScene(input: SceneInput): Scene {
   // without a line drawn across the bench.
   const colorOf = (site: SiteInput, key: string): number =>
     input.theme.cameraColors[Math.max(0, [...site.cameras, ...site.thermals].findIndex((camera) => camera.key === key)) % input.theme.cameraColors.length]!;
-  const onBench = (camera: { mountedOn?: string | null; place?: CameraPlace | null }): boolean => Boolean(camera.mountedOn || camera.place);
+  const onBench = (camera: { place?: Place | null }): boolean => Boolean(camera.place);
   /** Where a camera's dot sits, and how far its name starts after the panel's edge, beside the dot. */
   const MARK = { x: 21, y: 20, radius: 5, name: 32 } as const;
   for (const { component, rect: tile } of regions.placed) {
@@ -1326,12 +1319,12 @@ export function buildScene(input: SceneInput): Scene {
         failed: robot.failed,
         note: robot.note,
         pose: robot.pose,
-        place: robot.place ?? { x: 0, z: 0, yaw: 0 },
+        place: onSite(site.id, robot.place ?? placeOf({})),
       })),
       // A camera nothing places is nowhere on the bench: it is shown live, and that is all. A thermal camera is one of them, where it is placed.
       cameras: [...site.cameras, ...site.thermals].flatMap((camera) =>
         onBench(camera)
-          ? [{ key: qualified(site.id, camera.key), label: camera.label, mountedOn: camera.mountedOn ?? null, mount: camera.mount ?? { link: null, at: { x: 0, y: 0, z: 0 }, rpy: { roll: 0, pitch: 0, yaw: 0 } }, place: camera.place ?? null, color: colorOf(site, camera.key) }]
+          ? [{ key: qualified(site.id, camera.key), label: camera.label, place: onSite(site.id, camera.place!), color: colorOf(site, camera.key) }]
           : [],
       ),
       ring: { radius: 9, width: 1, alpha: 0.7 },

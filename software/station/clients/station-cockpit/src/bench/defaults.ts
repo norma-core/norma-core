@@ -1,5 +1,6 @@
 import { modelByServos, MODELS, roleByVoltage, type RobotModel, type Role } from './models.ts';
 import type { BusFacts } from './facts.ts';
+import type { Point } from './place.ts';
 
 /**
  * What a station's buses are taken to be before anyone says otherwise: a
@@ -61,29 +62,24 @@ export function defaultLabel(guess: { model: Guess['model'] | 'none'; role: Role
   return ofKind > 1 ? `${base}${role} ${index + 1}` : `${base}${role}`;
 }
 
-/** Where things stand by default, in metres: x to the right, z towards the operator, and how far round they face. */
-export interface Placement {
-  x: number;
-  z: number;
-  yaw: number;
-}
-
 /** The default bench: two rows of arms with the leaders in front and the lamp behind. An arm reaches about 35 cm, so nothing stands closer than that to its neighbour. */
 export const BENCH = { pitch: 0.8, followers: -0.35, leaders: 0.35, behind: -0.8 } as const;
 
-function row(kind: Role, depth: number, robots: ReadonlyArray<{ key: string; role: Role | null }>, into: Map<string, Placement>): void {
+function row(kind: Role, depth: number, robots: ReadonlyArray<{ key: string; role: Role | null }>, into: Map<string, Point>): void {
   const inRow = robots.filter((robot) => (robot.role ?? 'follower') === kind);
-  inRow.forEach((robot, index) => into.set(robot.key, { x: (index - (inRow.length - 1) / 2) * BENCH.pitch, z: depth, yaw: 0 }));
+  inRow.forEach((robot, index) => into.set(robot.key, { x: (index - (inRow.length - 1) / 2) * BENCH.pitch, y: 0, z: depth }));
 }
 
 /**
- * Where each robot stands until someone places it: followers in a back row,
- * leaders in a front row in the same left-to-right order, so each leader faces
- * the follower it is taken to drive, and lamps behind everything. A robot whose
- * role is not known yet stands with the followers.
+ * Where each robot stands on the floor until someone places it: followers in
+ * a back row, leaders in a front row in the same left-to-right order, so each
+ * leader stands before the follower it is taken to drive, and lamps behind
+ * everything. A robot whose role is not known yet stands with the followers.
+ * Every one is upright and faces the operator, as any place does that says
+ * nothing of which way it faces.
  */
-export function defaultPlacements(robots: ReadonlyArray<{ key: string; role: Role | null }>): Map<string, Placement> {
-  const places = new Map<string, Placement>();
+export function defaultPlacements(robots: ReadonlyArray<{ key: string; role: Role | null }>): Map<string, Point> {
+  const places = new Map<string, Point>();
   row('standalone', BENCH.behind, robots, places);
   row('leader', BENCH.leaders, robots, places);
   row('follower', BENCH.followers, robots, places);

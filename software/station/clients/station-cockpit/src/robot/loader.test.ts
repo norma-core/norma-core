@@ -14,7 +14,7 @@ const URDF = `<?xml version="1.0"?>
   <joint name="shoulder" type="revolute"><parent link="base"/><child link="arm"/><origin xyz="0 0 0.05"/><axis xyz="0 1 0"/><limit lower="-1" upper="1" effort="1" velocity="1"/></joint>
 </robot>`;
 
-const device: RobotDevice = { id: 'two', label: 'Two', urdf: 'devices/two/two.urdf', motors: [[{ name: 'shoulder' }]], links: ['base', 'arm'], base: { xyz: [0, 0, 0], rpy: [0, 0, 0] }, frames: false };
+const device: RobotDevice = { id: 'two', label: 'Two', urdf: 'devices/two/two.urdf', motors: [[{ name: 'shoulder' }]], links: ['base', 'arm'], stand: { at: [0, 0, 0], up: [0, 0, 1], front: [1, 0, 0] }, frames: false };
 
 let served: Record<string, string | null> = {};
 /** What the test's fetch was asked for, in its order. */

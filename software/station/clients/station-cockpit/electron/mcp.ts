@@ -493,7 +493,7 @@ export function resourcesOf(): Resource[] {
     { uri: SCREEN, name: 'Screen', description: 'The console\'s window as it is now, as a picture.', mimeType: 'image/png' },
     { uri: 'cockpit://layout', name: 'Layout', description: 'The tree of station as a line drawing with the size each component was given, and whether a change can be taken back.', mimeType: 'text/plain' },
     { uri: 'cockpit://library', name: 'Library', description: 'The kinds of component that may be placed and the parts a new kind is made of, with the bench camera\'s named viewpoints, its preset orbits and their fields, and the cinematic shots a view camera may be given.', mimeType: 'application/json' },
-    { uri: 'cockpit://bench', name: 'Bench', description: 'The bench in words: every robot and what it is taken to be, where each fact came from, the cameras and their mounts.', mimeType: 'text/plain' },
+    { uri: 'cockpit://bench', name: 'Bench', description: 'The bench in words: every robot and what it is taken to be, where each fact came from, and where each robot and camera is.', mimeType: 'text/plain' },
     { uri: 'cockpit://console', name: 'Console', description: 'The console as the agent sees it: its sites, each a station with its queues, robots, cameras, signals and servo buses, and the layout, as JSON.', mimeType: 'application/json' },
   ];
 }
@@ -510,7 +510,7 @@ export const INSTRUCTIONS = [
   'Each site has its own timeline, read against its own station\'s clock. `sites_seek` puts several at one moment on the console\'s clock, as dragging the `recordings` band does, and `sites_live` has them follow their stations again.',
   'If the console has no site yet, ask the person for a station address and call `sites_add` with it; `sites_remove` takes a site out, naming it. The console connects by itself, and attaching a station sends it nothing.',
   'Change the screen with `layout_apply`, one edit at a time, and read the line drawing in each answer; `layout_undo` takes a change back.',
-  'The console assumes nothing about a bench beyond what it reads off the servo buses: which arms there are, where they stand, what each is called and where each camera is mounted are yours to say, through `bench_apply`; every fact says where it came from.',
+  'The console assumes nothing about a bench beyond what it reads off the servo buses: which arms there are, what each is called, and where each robot and camera is (on the bench, a wall or a ceiling, or on another robot, turned any way) are yours to say, through `bench_apply` with a `place`; every fact says where it came from, and `bench_describe` says in words where each thing ended up.',
   'A component the built-in kinds do not have can be made with `component_define`, from parts that show signals, and placed like any other.',
   'Agent motion is off on every site until a person turns it on in the console\'s Motion panel. Where it is allowed, `servos_list` shows each servo bus and motor, and `servos_move` moves one motor a little, slowly, inside its calibrated range; it leaves the joint holding, and `servos_release` lets go. Read the guide\'s "Moving servos" section before the first move.',
 ].join('\n\n');

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { NO_ROTATION, aboutAxis, fromRollPitchYaw, after, send } from './kinematics.ts';
+import { NO_ROTATION, aboutAxis, across, after, frameTurn, fromRollPitchYaw, send, turnBetween, unit, type Vec3 } from './kinematics.ts';
 
 // Rounded, with negative zero made into zero, so that results compare as numbers.
 const near = (vector: readonly number[]): number[] => vector.map((value) => Number(value.toFixed(6)) || 0);
@@ -26,5 +26,53 @@ describe('rotations', () => {
     expect(near(send(after(yaw, roll), [0, 1, 0]))).toEqual([-1, 0, 0]);
     expect(near(send(after(roll, NO_ROTATION), [0, 1, 0]))).toEqual([0, 0, 1]);
     expect(near(send(after(roll, aboutAxis([1, 0, 0], -Math.PI / 2)), [0, 1, 0]))).toEqual([0, 1, 0]);
+  });
+});
+
+describe('frames said by where their top and front point', () => {
+  const ways: Vec3[] = [
+    [1, 0, 0],
+    [-1, 0, 0],
+    [0, 1, 0],
+    [0, -1, 0],
+    [0, 0, 1],
+    [0, 0, -1],
+    [0.3, -0.8, 0.52],
+  ];
+
+  it('turns what is upright and faces +z so that its top and its front point where they are said to', () => {
+    // Catches a matrix read by rows for columns, or a branch of the conversion with a sign wrong: every pair of
+    // directions square to each other, along the axes and off them, comes back as it was said.
+    for (const up of ways) {
+      for (const front of ways) {
+        const u = unit(up);
+        const square = across(front, u);
+        // A front along the up says nothing of which way the thing faces.
+        if (Math.hypot(...square) < 0.5) {
+          continue;
+        }
+        const f = unit(square);
+        const turn = frameTurn(up, front);
+        expect(near(send(turn, [0, 1, 0]))).toEqual(near(u));
+        expect(near(send(turn, [0, 0, 1]))).toEqual(near(f));
+        expect(Math.hypot(...turn)).toBeCloseTo(1, 9);
+      }
+    }
+    expect(near(frameTurn([0, 1, 0], [0, 0, 1]))).toEqual([0, 0, 0, 1]);
+  });
+
+  it('keeps the up and squares the front to it', () => {
+    const turn = frameTurn([0, 2, 0], [1, 1, 0]);
+    expect(near(send(turn, [0, 1, 0]))).toEqual([0, 1, 0]);
+    expect(near(send(turn, [0, 0, 1]))).toEqual([1, 0, 0]);
+  });
+
+  it('takes one direction onto another the shortest way, and half round about the axis given where they are opposite', () => {
+    const tilted = turnBetween([0, 1, 0], [0, 0, 1], [0, 0, 1]);
+    // Tipped towards the operator, about x: what faced the operator faces down.
+    expect(near(send(tilted, [0, 0, 1]))).toEqual([0, -1, 0]);
+    // Upside down, turned about z: it still faces the operator.
+    expect(near(send(turnBetween([0, 1, 0], [0, -1, 0], [0, 0, 1]), [0, 0, 1]))).toEqual([0, 0, 1]);
+    expect(near(turnBetween([0, 1, 0], [0, 1, 0], [0, 0, 1]))).toEqual([0, 0, 0, 1]);
   });
 });

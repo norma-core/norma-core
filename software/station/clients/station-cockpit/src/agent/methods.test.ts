@@ -8,6 +8,8 @@ import { defaultTree } from '../layout/default.ts';
 import { treeToJson, type LayoutNode } from '../layout/tree.ts';
 import { defaultOrbit } from '../layout/orbit.ts';
 import type { ViewCamera } from '../layout/views.ts';
+import { applyOperations, EMPTY_BENCH, type BenchConfig } from '../bench/document.ts';
+import { placeOf } from '../bench/place.ts';
 
 const station: StationForAgent = {
   endpoint: 'bench-a.lan:8889',
@@ -17,8 +19,8 @@ const station: StationForAgent = {
     { id: 'system', type: 'QDT_SYSTEM', state: 'read' },
   ],
   robots: [
-    { key: 'bus:A|0', label: 'SO-101 follower', model: 'so101', role: 'follower', place: { x: 0.4, z: -0.35, yaw: 0 }, hidden: false },
-    { key: 'bus:A|1', label: 'SO-101 leader', model: 'so101', role: 'leader', place: { x: 0.4, z: 0.35, yaw: 0 }, hidden: false },
+    { key: 'bus:A|0', label: 'SO-101 follower', model: 'so101', role: 'follower', place: placeOf({ at: { x: 0.4, y: 0, z: -0.35 } }), hidden: false },
+    { key: 'bus:A|1', label: 'SO-101 leader', model: 'so101', role: 'leader', place: placeOf({ at: { x: 0.4, y: 0, z: 0.35 } }), hidden: false },
   ],
   cameras: [{ key: 'camera:1', label: 'Camera 1', stream: 'video', state: 'live', hidden: false, showing: 'live', picture: null }],
   signals: [{ id: 'system/rx.cpu[0].usage', path: 'system/rx.cpu[0].usage', last: 0.2, min: 0, max: 1 }],
@@ -37,58 +39,47 @@ const station: StationForAgent = {
 
 /** What the test's bench knows of a robot's description: the first arm's links. The second arm it has no description of. */
 const LINKS = new Map([['bus:A|0', ['base', 'wrist', 'gripperframe']]]);
-const noMount = (link: string | null, said: Mount | null | undefined = undefined) => ({ link: said?.link ?? link, at: said?.at ?? { x: 0, y: 0, z: 0 }, rpy: said?.rpy ?? { roll: 0, pitch: 0, yaw: 0 } });
-type Place = { x: number; z: number; yaw: number; y?: number; pitch?: number };
-type Mount = { link?: string; at?: { x: number; y: number; z: number }; rpy?: { roll: number; pitch: number; yaw: number } };
-type Said = { label?: string; place?: Place; mountedOn?: string | null; mount?: Mount | null };
+const linksOf = (robot: string): readonly string[] | null => LINKS.get(robot) ?? null;
 
 /**
- * The bench as the console keeps it: said configuration over what the
- * station has, with what was said before kept. It resolves as the real one
- * does, in short: a camera on the robot named, at its link, or standing where
- * placed; a mount may name none but the robot's own links.
+ * The bench as the console keeps it: what was said, changed by the console's
+ * own operations and kept with what was said before, over what the station
+ * has. A thing is where what was said puts it, or where the station's
+ * defaults do; a camera nothing places is nowhere.
  */
 function fakeBench() {
-  const said = new History<Record<string, Said>>({});
-  const describeIt = (): BenchForAgent =>
-    benchForAgent(
+  const said = new History<BenchConfig>(EMPTY_BENCH);
+  const describeIt = (): BenchForAgent => {
+    const { things, cameras } = said.current;
+    return benchForAgent(
       {
         ...emptyBench,
-        robots: station.robots.map((robot) => ({
-          key: robot.key,
-          bus: { motors: [] } as never,
-          model: 'so101' as const,
-          role: robot.role as 'follower' | 'leader',
-          confidence: 'low' as const,
-          label: said.current[robot.key]?.label ?? robot.label,
-          place: said.current[robot.key]?.place ?? robot.place,
-          jointMotors: [],
-          hidden: false,
-          device: LINKS.has(robot.key) ? ({ links: LINKS.get(robot.key) } as never) : null,
-          because: 'the defaults',
-          origins: { model: 'default' as const, role: 'default' as const, label: said.current[robot.key]?.label ? ('config' as const) : ('default' as const), place: said.current[robot.key]?.place ? ('config' as const) : ('default' as const) },
-        })),
+        robots: station.robots.map((robot) => {
+          const was = things[robot.key];
+          return {
+            key: robot.key,
+            bus: { motors: [] } as never,
+            model: 'so101' as const,
+            role: robot.role as 'follower' | 'leader',
+            confidence: 'low' as const,
+            label: was?.label ?? robot.label,
+            place: was?.place ? placeOf(was.place) : robot.place!,
+            jointMotors: [],
+            hidden: false,
+            device: LINKS.has(robot.key) ? ({ links: LINKS.get(robot.key) } as never) : null,
+            because: 'the defaults',
+            origins: { model: 'default' as const, role: 'default' as const, label: was?.label ? ('config' as const) : ('default' as const), place: was?.place ? ('config' as const) : ('default' as const) },
+          };
+        }),
         cameras: station.cameras.map((camera) => {
-          const was = said.current[camera.key];
-          const on = was?.mountedOn ?? null;
-          const links = on === null ? null : LINKS.get(on);
-          const placed = on === null && was?.place !== undefined;
+          const was = cameras[camera.key];
           return {
             key: camera.key,
             camera: {} as never,
             label: was?.label ?? camera.label,
-            mountedOn: on,
-            mount: noMount(links?.[0] ?? null, was?.mount),
-            place: placed && was?.place ? { x: was.place.x, z: was.place.z, yaw: was.place.yaw, y: was.place.y ?? 0.3, pitch: was.place.pitch ?? 0 } : null,
+            place: was?.place ? placeOf(was.place) : null,
             hidden: false,
-            origins: {
-              label: was?.label !== undefined ? ('config' as const) : ('default' as const),
-              mountedOn: was?.mountedOn !== undefined ? ('config' as const) : ('default' as const),
-              mount: was?.mount !== undefined && was.mount !== null ? ('config' as const) : ('default' as const),
-              place: placed ? ('config' as const) : ('default' as const),
-              height: placed && was?.place?.y !== undefined ? ('config' as const) : ('default' as const),
-              pitch: placed && was?.place?.pitch !== undefined ? ('config' as const) : ('default' as const),
-            },
+            origins: { label: was?.label !== undefined ? ('config' as const) : ('default' as const), place: was?.place ? ('config' as const) : ('default' as const) },
           };
         }),
         links: [],
@@ -99,33 +90,16 @@ function fakeBench() {
       said.canUndo,
       said.canRedo,
     );
+  };
   return {
     describe: describeIt,
     apply: (operations: unknown[]) => {
-      const before = JSON.stringify(said.current);
-      const problems: string[] = [];
-      for (const [index, raw] of operations.entries()) {
-        const change = (raw as { change?: Said; key?: string }).change;
-        const key = (raw as { key?: string }).key;
-        const op = raw && typeof raw === 'object' && 'op' in raw ? (raw as { op: string }).op : undefined;
-        if (op === 'setCamera' && typeof key === 'string' && change) {
-          const was = said.current[key];
-          const robot = change.mountedOn !== undefined ? change.mountedOn : (was?.mountedOn ?? null);
-          if (change.mount) {
-            const links = robot === null ? null : LINKS.get(robot);
-            if (robot === null || (change.mount.link !== undefined && links && !links.includes(change.mount.link))) {
-              problems.push(`operation ${index + 1}: ${robot === null ? 'a mount says where on a robot the camera is' : `${robot}'s description has no link "${change.mount.link}"; its links are ${links!.join(', ')}`}`);
-              continue;
-            }
-          }
-          said.set({ ...said.current, [key]: { ...was, ...change } });
-        } else if (op === 'set' && typeof key === 'string' && change) {
-          said.set({ ...said.current, [key]: { ...said.current[key], ...change } });
-        }
+      const made = applyOperations(said.current, operations, linksOf);
+      const changed = JSON.stringify(made.config) !== JSON.stringify(said.current);
+      if (changed) {
+        said.set(made.config);
       }
-      const changed = JSON.stringify(said.current) !== before;
-      problems.push(...operations.filter((raw) => !(raw && typeof raw === 'object' && 'op' in raw && ['set', 'setCamera'].includes((raw as { op: string }).op))).map(() => 'operation 1: "op" is set, setCamera, remove, removeCamera, link, unlink or reset'));
-      return { problems, changed };
+      return { problems: made.problems, changed };
     },
     undo: () => said.undo(),
     redo: () => said.redo(),
@@ -603,13 +577,18 @@ describe('an agent saying what the bench is', () => {
 
   it('says what a thing is or where it stands, one operation at a time, and takes it back', () => {
     const at = world();
-    const named = result(call('bench.apply', { op: 'set', key: 'bus:A|0', change: { label: 'the left arm', place: { x: -0.4, z: 0, yaw: 0.3 } } }, at));
+    const named = result(call('bench.apply', { op: 'set', key: 'bus:A|0', change: { label: 'the left arm', place: { at: { x: -0.4, y: 0, z: 0 }, front: { x: 1, y: 0, z: 0 } } } }, at));
     expect(named.problems).toEqual([]);
-    expect(named.robots[0]).toMatchObject({ key: 'bus:A|0', label: 'the left arm', place: { x: -0.4, z: 0, yaw: 0.3 }, origins: { label: 'config', place: 'config' } });
+    expect(named.robots[0]).toMatchObject({
+      key: 'bus:A|0',
+      label: 'the left arm',
+      place: { on: 'bench', link: null, at: { x: -0.4, y: 0, z: 0 }, up: { x: 0, y: 1, z: 0 }, front: { x: 1, y: 0, z: 0 } },
+      origins: { label: 'config', place: 'config' },
+    });
     expect(named.canUndo).toBe(true);
     // What cannot be made is said, and the rest stands.
     const mixed = result(call('bench.apply', { operations: [{ op: 'spin' }, { op: 'set', key: 'bus:A|1', change: { label: 'the right arm' } }] }, at));
-    expect(mixed.problems).toEqual(['operation 1: "op" is set, setCamera, remove, removeCamera, link, unlink or reset']);
+    expect(mixed.problems).toEqual(['operation 1: "spin" is not an operation']);
     expect(mixed.robots[1].label).toBe('the right arm');
     const back = result(call('bench.undo', null, at));
     expect(back.robots[1].label).toBe('SO-101 leader');
@@ -620,7 +599,7 @@ describe('an agent saying what the bench is', () => {
     expect(call('bench.undo', null, at)).toEqual({ ok: false, error: { message: 'there is no change to the bench to take back' } });
   });
 
-  it('is told where each camera is and where on a robot it may be fixed, says it, and is refused a link the robot has not', () => {
+  it('is told where each camera is and which links of a robot it may be on, says it, and is refused a link the robot has not', () => {
     const at = world();
     const said = result(call('bench.describe', null, at));
     expect(said.robots.map((robot: { key: string; links: string[] }) => [robot.key, robot.links])).toEqual([
@@ -628,45 +607,32 @@ describe('an agent saying what the bench is', () => {
       // The console has no description of the other arm: it cannot say what links it has.
       ['bus:A|1', []],
     ]);
-    expect(said.cameras).toEqual([
-      expect.objectContaining({
-        key: 'camera:1',
-        label: 'Camera 1',
-        mountedOn: null,
-        mount: noMount(null),
-        place: null,
-        origins: { label: 'default', mountedOn: 'default', mount: 'default', place: 'default', height: 'default', pitch: 'default' },
-      }),
-    ]);
+    expect(said.cameras).toEqual([expect.objectContaining({ key: 'camera:1', label: 'Camera 1', place: null, origins: { label: 'default', place: 'default' } })]);
     // A link the robot has not: refused, with the ones it has, and nothing changed.
-    expect(call('bench.apply', { op: 'setCamera', key: 'camera:1', change: { mountedOn: 'bus:A|0', mount: { link: 'wristy' } } }, at)).toEqual({
+    expect(call('bench.apply', { op: 'setCamera', key: 'camera:1', change: { place: { on: 'bus:A|0', link: 'wristy' } } }, at)).toEqual({
       ok: false,
       error: { message: 'nothing on the bench was changed', problems: ['operation 1: bus:A|0\'s description has no link "wristy"; its links are base, wrist, gripperframe'] },
     });
-    expect(call('bench.apply', { op: 'setCamera', key: 'camera:1', change: { mount: { link: 'wrist' } } }, at).ok).toBe(false);
-    const turn = { roll: 0, pitch: 1, yaw: 0 };
-    const mounted = result(call('bench.apply', { op: 'setCamera', key: 'camera:1', change: { label: 'Wrist', mountedOn: 'bus:A|0', mount: { link: 'gripperframe', rpy: turn } } }, at));
-    expect(mounted.cameras[0]).toMatchObject({
-      label: 'Wrist',
-      mountedOn: 'bus:A|0',
-      mount: noMount('gripperframe', { link: 'gripperframe', rpy: turn }),
-      place: null,
-      origins: { label: 'config', mountedOn: 'config', mount: 'config', place: 'default' },
-    });
-    const stood = result(call('bench.apply', { op: 'setCamera', key: 'camera:1', change: { mountedOn: null, mount: null, place: { x: 1.1, z: 0.7, yaw: -2.4, y: 0.5, pitch: 0.45 } } }, at));
-    expect(stood.cameras[0]).toMatchObject({
-      mountedOn: null,
-      place: { x: 1.1, z: 0.7, yaw: -2.4, y: 0.5, pitch: 0.45 },
-      origins: { mountedOn: 'config', mount: 'default', place: 'config', height: 'config', pitch: 'config' },
-    });
-    expect(result(call('bench.undo', null, at)).cameras[0]).toMatchObject({ mountedOn: 'bus:A|0', mount: { link: 'gripperframe' }, place: null });
+    // A link is one of the robot's the camera is on: on the bench, there is none.
+    expect(call('bench.apply', { op: 'setCamera', key: 'camera:1', change: { place: { link: 'wrist' } } }, at).ok).toBe(false);
+    const onWrist = { on: 'bus:A|0', link: 'gripperframe', up: { x: 0, y: 0, z: 1 }, front: { x: 0, y: -1, z: 0 } };
+    const mounted = result(call('bench.apply', { op: 'setCamera', key: 'camera:1', change: { label: 'Wrist', place: onWrist } }, at));
+    expect(mounted.cameras[0]).toMatchObject({ label: 'Wrist', place: { ...onWrist, at: { x: 0, y: 0, z: 0 } }, origins: { label: 'config', place: 'config' } });
+    // The way a camera was put on a robot before is refused, with the same place written as it is said now.
+    const old = call('bench.apply', { op: 'setCamera', key: 'camera:1', change: { mountedOn: 'bus:A|0', mount: { link: 'wrist', at: { x: 0, y: 0.02, z: 0 } } } }, at);
+    expect(old.ok === false && old.error.problems).toEqual([
+      'operation 1: a camera is placed as a robot is, with "place"; "mountedOn" and "mount" are no more: written so, this one is { "place": {"on":"bus:A|0","link":"wrist","at":{"x":0,"y":0.02,"z":0}} }',
+    ]);
+    const stood = result(call('bench.apply', { op: 'setCamera', key: 'camera:1', change: { place: { at: { x: 1.1, y: 0.5, z: 0.7 }, front: { x: -1, y: -0.5, z: -0.6 } } } }, at));
+    expect(stood.cameras[0].place).toMatchObject({ on: 'bench', link: null, at: { x: 1.1, y: 0.5, z: 0.7 } });
+    expect(result(call('bench.undo', null, at)).cameras[0]).toMatchObject({ place: { on: 'bus:A|0', link: 'gripperframe' } });
   });
 
   it('is refused where nothing on the bench changed, and told why', () => {
     const at = world();
     expect(call('bench.apply', { op: 'spin' }, at)).toEqual({
       ok: false,
-      error: { message: 'nothing on the bench was changed', problems: ['operation 1: "op" is set, setCamera, remove, removeCamera, link, unlink or reset'] },
+      error: { message: 'nothing on the bench was changed', problems: ['operation 1: "spin" is not an operation'] },
     });
     expect(call('bench.apply', { operations: [] }, at).ok).toBe(false);
     expect(call('bench.redo', null, at).ok).toBe(false);
@@ -700,7 +666,7 @@ describe('several sites', () => {
   const lab: StationForAgent = {
     ...station,
     endpoint: 'bench-b.lan:8889',
-    robots: [{ key: 'bus:A|0', label: 'ElRobot follower', model: 'elrobot', role: 'follower', place: { x: 0, z: 0, yaw: 0 }, hidden: false }],
+    robots: [{ key: 'bus:A|0', label: 'ElRobot follower', model: 'elrobot', role: 'follower', place: placeOf({}), hidden: false }],
   };
   /** The world with two sites, each with a bench of its own; `other` is the second one's. */
   function two() {

@@ -59,3 +59,77 @@ export function send(turn: Quat, vector: Vec3): Vec3 {
   const ccz = x * cy - y * cx;
   return [vx + 2 * (w * cx + ccx), vy + 2 * (w * cy + ccy), vz + 2 * (w * cz + ccz)];
 }
+
+/** The turn that undoes another. */
+export function undo(turn: Quat): Quat {
+  return [-turn[0], -turn[1], -turn[2], turn[3]];
+}
+
+export function dot(a: Vec3, b: Vec3): number {
+  return a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+}
+
+export function cross(a: Vec3, b: Vec3): Vec3 {
+  return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+}
+
+/** A vector a unit long, the way it points; nought where it points nowhere. */
+export function unit(vector: Vec3): Vec3 {
+  const length = Math.hypot(vector[0], vector[1], vector[2]);
+  return length > 0 ? [vector[0] / length, vector[1] / length, vector[2] / length] : [0, 0, 0];
+}
+
+/** What of `vector` is square to the unit `axis`: the rest of it, once what runs along the axis is taken out. */
+export function across(vector: Vec3, axis: Vec3): Vec3 {
+  const along = dot(vector, axis);
+  return [vector[0] - axis[0] * along, vector[1] - axis[1] * along, vector[2] - axis[2] * along];
+}
+
+/**
+ * The shortest turn that takes the unit direction `from` onto the unit
+ * direction `to`. Where they point opposite ways every axis square to them is
+ * as short as another, and the turn is half a turn about `aside`, which has to
+ * be square to `from`.
+ */
+export function turnBetween(from: Vec3, to: Vec3, aside: Vec3): Quat {
+  const cosine = Math.max(-1, Math.min(1, dot(from, to)));
+  if (cosine > 1 - 1e-12) {
+    return NO_ROTATION;
+  }
+  const axis = cross(from, to);
+  if (Math.hypot(axis[0], axis[1], axis[2]) < 1e-9) {
+    return aboutAxis(aside, Math.PI);
+  }
+  return aboutAxis(axis, Math.acos(cosine));
+}
+
+/**
+ * The turn of a frame whose y points along `up` and whose z points along
+ * `front`: what is upright and faces +z, turned so that its top points along
+ * `up` and its front along `front`. The front is made square to the up first;
+ * the two must not lie along one line. x is the third side, y × z.
+ */
+export function frameTurn(up: Vec3, front: Vec3): Quat {
+  const y = unit(up);
+  const z = unit(across(front, y));
+  const x = cross(y, z);
+  // From the turn's matrix, whose columns are x, y and z, by its largest diagonal for accuracy.
+  const [m00, m10, m20] = x;
+  const [m01, m11, m21] = y;
+  const [m02, m12, m22] = z;
+  const trace = m00 + m11 + m22;
+  if (trace > 0) {
+    const s = 0.5 / Math.sqrt(trace + 1);
+    return [(m21 - m12) * s, (m02 - m20) * s, (m10 - m01) * s, 0.25 / s];
+  }
+  if (m00 > m11 && m00 > m22) {
+    const s = 2 * Math.sqrt(1 + m00 - m11 - m22);
+    return [0.25 * s, (m01 + m10) / s, (m02 + m20) / s, (m21 - m12) / s];
+  }
+  if (m11 > m22) {
+    const s = 2 * Math.sqrt(1 + m11 - m00 - m22);
+    return [(m01 + m10) / s, 0.25 * s, (m12 + m21) / s, (m02 - m20) / s];
+  }
+  const s = 2 * Math.sqrt(1 + m22 - m00 - m11);
+  return [(m02 + m20) / s, (m12 + m21) / s, 0.25 * s, (m10 - m01) / s];
+}

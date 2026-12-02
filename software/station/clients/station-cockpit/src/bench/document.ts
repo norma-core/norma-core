@@ -1,7 +1,8 @@
-import { article, defaultLabel, defaultPlacements, guessBus, type Placement } from './defaults.ts';
+import { article, defaultLabel, defaultPlacements, guessBus } from './defaults.ts';
 import { streamOf, type BusFacts, type CameraFacts, type StationFacts } from './facts.ts';
 import { deviceForModel, MODELS, roleByVoltage, type Origin, type Role, type RobotModel } from './models.ts';
 import type { RobotDevice } from '../robot/identify.ts';
+import { isRobotKey, ON_BENCH, oldMount, placeFromOld, placeOf, placeWords, readPlace, type Place, type PlaceSaid } from './place.ts';
 
 /**
  * The bench: what is on it, and what a person or an agent has said about that.
@@ -17,38 +18,23 @@ export interface ThingConfig {
   model?: RobotModel | 'unknown' | 'none';
   role?: Role;
   label?: string;
-  place?: Placement;
+  /** Where it is, and which way it is turned; null, in a change, takes back what was said, and it stands where the console puts it. */
+  place?: PlaceSaid | null;
   /** Which motor drives each joint, in the order of the robot's description. Motor k drives joint k unless said otherwise. */
   jointMotors?: number[];
   hidden?: boolean;
 }
 
-/**
- * About where on a robot something is fixed: in the frame of one of the links
- * of its description. The frame is the link's own: x, y and z as the
- * description turns them, which turns with the joint that moves the link.
- */
-export interface MountConfig {
-  /** The link, by its name in the robot's description; the base link, which every other hangs from, where none is named. */
-  link?: string;
-  /** Where on the link, in metres: for a camera, its lens. */
-  at?: { x: number; y: number; z: number };
-  /** How it is turned from the link's frame, in radians. A camera looks along the +z of its own frame, with +y up. */
-  rpy?: { roll: number; pitch: number; yaw: number };
-}
-
 export interface CameraConfig {
   label?: string;
-  /** The robot a camera is fixed to, by its key; null for none. */
-  mountedOn?: string | null;
-  /** About where on that robot; null says nothing about it, which is the base link. */
-  mount?: MountConfig | null;
   /**
-   * Where it stands on the bench, for a camera fixed to no robot. Besides a
-   * robot's place it may say how high the camera is (`y`, in metres above the
-   * floor) and how far it is tilted down (`pitch`, in radians).
+   * Where it is and which way it looks, as a robot's place is said: on the
+   * bench, on a robot, or on one of a robot's links, which it moves with. Its
+   * lens is at `at`, its top points along `up` and it looks along `front`.
+   * Null, in a change, takes back what was said: a camera nothing places is
+   * nowhere on the bench, and shown live only.
    */
-  place?: Placement & { y?: number; pitch?: number };
+  place?: PlaceSaid | null;
   hidden?: boolean;
 }
 
@@ -59,13 +45,14 @@ export interface LinkConfig {
 }
 
 export interface BenchConfig {
-  version: 1;
+  /** 2 since a place said what a thing is on and which way it is turned; a configuration of version 1 is read and written anew. */
+  version: 2;
   things: Record<string, ThingConfig>;
   cameras: Record<string, CameraConfig>;
   links: LinkConfig[];
 }
 
-export const EMPTY_BENCH: BenchConfig = { version: 1, things: {}, cameras: {}, links: [] };
+export const EMPTY_BENCH: BenchConfig = { version: 2, things: {}, cameras: {}, links: [] };
 
 /** How a thing on the bench is named in the configuration: a robot by its bus, a camera by its queue. */
 export const ROBOT_PREFIX = 'bus:';
@@ -90,7 +77,8 @@ export interface ResolvedRobot {
   /** High where every servo of the model answers; low where the bus shows fewer, or no known model. */
   confidence: 'high' | 'low';
   label: string;
-  place: Placement;
+  /** Where it is, as it is drawn: what was said, or where the console stands it. */
+  place: Place;
   jointMotors: number[];
   hidden: boolean;
   /** The console's description of the robot, where it has one for this model and role. */
@@ -100,33 +88,14 @@ export interface ResolvedRobot {
   origins: { model: Origin; role: Origin; label: Origin; place: Origin };
 }
 
-export interface ResolvedMount {
-  /** Null where the console has no description of the robot, so does not know its links. */
-  link: string | null;
-  at: { x: number; y: number; z: number };
-  rpy: { roll: number; pitch: number; yaw: number };
-}
-
-/** Where a camera stands on the bench. */
-export interface CameraPlace extends Placement {
-  /** How high its lens is above the floor, in metres. */
-  y: number;
-  /** How far it is tilted down, in radians. */
-  pitch: number;
-}
-
 export interface ResolvedCamera {
   key: string;
   camera: CameraFacts;
   label: string;
-  /** The robot it is fixed to, by its key; null for one that stands on the bench, or nowhere. */
-  mountedOn: string | null;
-  /** About where on that robot: its base link's origin, turned as the link is, where nothing says. */
-  mount: ResolvedMount;
-  /** Where it stands on the bench; null for one on a robot, and for one nothing places. */
-  place: CameraPlace | null;
+  /** Where it is and which way it looks; null for a camera nothing places, which is shown live and is not on the bench. */
+  place: Place | null;
   hidden: boolean;
-  origins: { label: Origin; mountedOn: Origin; mount: Origin; place: Origin; height: Origin; pitch: Origin };
+  origins: { label: Origin; place: Origin };
 }
 
 export interface ResolvedLink {
@@ -150,16 +119,8 @@ export interface ResolvedBench {
 }
 
 const THING_FIELDS = new Set(['model', 'role', 'label', 'place', 'jointMotors', 'hidden']);
-const CAMERA_FIELDS = new Set(['label', 'mountedOn', 'mount', 'place', 'hidden']);
+const CAMERA_FIELDS = new Set(['label', 'place', 'hidden']);
 const MAX_LABEL = 64;
-/** Nothing on a bench is further from its middle than this, in metres. */
-const MAX_OFFSET = 20;
-/** Nothing is fixed this far from the link it is fixed to, in metres. */
-const MAX_AT = 5;
-/** No turn given in radians is further than this from no turn: a little more than a whole circle either way. */
-const MOST_ANGLE = 6.5;
-/** How high a camera stands where nothing says how high, in metres: on a small stand, on the table. */
-export const STAND_HEIGHT = 0.3;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -167,97 +128,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function keyOf(value: unknown, prefix: 'bus:' | 'camera:'): string | null {
   return typeof value === 'string' && value.startsWith(prefix) && value.length > prefix.length ? value : null;
-}
-
-function placementOf(value: unknown, problems: string[]): Placement | undefined {
-  if (!isRecord(value)) {
-    problems.push('a place needs x, z and yaw');
-    return undefined;
-  }
-  for (const axis of ['x', 'z', 'yaw']) {
-    const number = value[axis];
-    if (typeof number !== 'number' || !Number.isFinite(number)) {
-      problems.push(`a place's ${axis} is not a number`);
-      return undefined;
-    }
-    if (axis !== 'yaw' && Math.abs(number) > MAX_OFFSET) {
-      problems.push(`a place's ${axis} is further than ${MAX_OFFSET} m from the middle of the bench`);
-      return undefined;
-    }
-  }
-  return { x: value.x as number, z: value.z as number, yaw: value.yaw as number };
-}
-
-/** The numbers a mount is placed and turned by: each of `fields`, where each is a finite number no further from nought than `most`; one problem for the lot where any is not. */
-function numbersOf<F extends string>(value: unknown, fields: readonly F[], what: string, most: number, problems: string[]): Record<F, number> | undefined {
-  if (!isRecord(value)) {
-    problems.push(`a mount's "${what}" needs ${fields.join(', ')}`);
-    return undefined;
-  }
-  for (const field of fields) {
-    const number = value[field];
-    if (typeof number !== 'number' || !Number.isFinite(number) || Math.abs(number) > most) {
-      problems.push(`a mount's "${what}" needs ${fields.join(', ')}, each a number no further from zero than ${most}`);
-      return undefined;
-    }
-  }
-  return Object.fromEntries(fields.map((field) => [field, value[field]])) as Record<F, number>;
-}
-
-/**
- * Checks what is said about where on a robot something is fixed. Undefined
- * where nothing is said (not an object, or an empty one), null where what is
- * said is to say nothing.
- */
-function mountOf(value: unknown, problems: string[]): MountConfig | null | undefined {
-  if (value === null) {
-    return null;
-  }
-  if (!isRecord(value)) {
-    problems.push('a mount is described by an object: { "link", "at", "rpy" }');
-    return undefined;
-  }
-  const out: MountConfig = {};
-  for (const [field, content] of Object.entries(value)) {
-    if (field === 'link') {
-      if (typeof content === 'string' && content.trim().length > 0 && content.length <= MAX_LABEL) {
-        out.link = content.trim();
-      } else {
-        problems.push('a mount\'s "link" is the name of a link of the robot\'s description');
-      }
-    } else if (field === 'at') {
-      out.at = numbersOf(content, ['x', 'y', 'z'], 'at', MAX_AT, problems);
-    } else if (field === 'rpy') {
-      out.rpy = numbersOf(content, ['roll', 'pitch', 'yaw'], 'rpy', MOST_ANGLE, problems);
-    } else {
-      problems.push(`"${field}" is not something a mount is described by`);
-    }
-  }
-  // An object that says nothing is nothing said.
-  return Object.keys(out).length === 0 ? undefined : out;
-}
-
-/** Where a camera that is not on a robot stands: its place, with how high it is and how far it is tilted where anything says. */
-function cameraPlaceOf(value: unknown, problems: string[]): CameraConfig['place'] | undefined {
-  const place = placementOf(value, problems);
-  if (!place) {
-    return undefined;
-  }
-  const out: NonNullable<CameraConfig['place']> = { ...place };
-  for (const field of ['y', 'pitch'] as const) {
-    const number = isRecord(value) ? value[field] : undefined;
-    if (number === undefined) {
-      continue;
-    }
-    const least = field === 'y' ? 0 : -MOST_ANGLE;
-    const most = field === 'y' ? MAX_OFFSET : MOST_ANGLE;
-    if (typeof number !== 'number' || !Number.isFinite(number) || number < least || number > most) {
-      problems.push(field === 'y' ? `a camera's "y" is its height above the floor, in metres, from 0 to ${most}` : `a camera's "pitch" is how far it is tilted down, in radians, from ${least} to ${most}`);
-      return undefined;
-    }
-    out[field] = number;
-  }
-  return out;
 }
 
 function labelOf(value: unknown, problems: string[]): string | undefined {
@@ -301,7 +171,7 @@ export function thingProblems(value: unknown, problems: string[]): ThingConfig {
     } else if (field === 'label') {
       out.label = labelOf(content, problems);
     } else if (field === 'place') {
-      out.place = placementOf(content, problems);
+      out.place = content === null ? null : readPlace(content, problems);
     } else if (field === 'jointMotors') {
       const motors = Array.isArray(content) ? content : [];
       if (motors.length > 0 && motors.every((id) => Number.isInteger(id) && (id as number) > 0) && new Set(motors).size === motors.length) {
@@ -316,31 +186,30 @@ export function thingProblems(value: unknown, problems: string[]): ThingConfig {
   return out;
 }
 
-/** Checks what is said about a camera. Whether a mount names a link its robot has is for `applyOperations`, which knows the robot. */
+/** Checks what is said about a camera. Whether a place names a link its robot has is for `applyOperations`, which knows the robot. */
 export function cameraProblems(value: unknown, problems: string[]): CameraConfig {
   if (!isRecord(value)) {
     problems.push('a camera is described by an object');
     return {};
   }
   const out: CameraConfig = {};
+  // A camera on a robot was said with "mountedOn" and "mount": it is a place now, as anything's is, and is written so in the answer.
+  if ('mountedOn' in value || 'mount' in value) {
+    const now = oldMount(value.mountedOn, value.mount);
+    problems.push(
+      `a camera is placed as a robot is, with "place"; "mountedOn" and "mount" are no more` +
+        (now ? `: written so, this one is { "place": ${JSON.stringify(now)} }` : ': { "place": { "on": "bus:…", "link": …, "at": …, "up": …, "front": … } }, or "place": null for nowhere'),
+    );
+  }
   for (const [field, content] of Object.entries(value)) {
-    if (!CAMERA_FIELDS.has(field)) {
+    if (field === 'mountedOn' || field === 'mount') {
+      continue;
+    } else if (!CAMERA_FIELDS.has(field)) {
       problems.push(`"${field}" is not something a camera is described by`);
     } else if (field === 'label') {
       out.label = labelOf(content, problems);
-    } else if (field === 'mountedOn') {
-      if (content === null || keyOf(content, 'bus:') !== null) {
-        out.mountedOn = content as string | null;
-      } else {
-        problems.push('mountedOn is the key of a robot, or null');
-      }
-    } else if (field === 'mount') {
-      const mount = mountOf(content, problems);
-      if (mount !== undefined) {
-        out.mount = mount;
-      }
     } else if (field === 'place') {
-      out.place = cameraPlaceOf(content, problems);
+      out.place = content === null ? null : readPlace(content, problems, true);
     } else {
       out.hidden = flagOf(field, content, problems);
     }
@@ -356,11 +225,39 @@ function without(record: Record<string, unknown>, key: string): Record<string, u
 }
 
 /**
+ * What is wrong with putting the thing `key` at `place`, given what the bench
+ * says of the robots already: a link its robot does not have, a robot on
+ * itself, or a robot on another that is on it in turn. Null where nothing is.
+ */
+function placeProblem(key: string, place: PlaceSaid, things: Record<string, ThingConfig>, linksOf: (robot: string) => readonly string[] | null): string | null {
+  const on = place.on ?? ON_BENCH;
+  if (on === ON_BENCH) {
+    return null;
+  }
+  const known = linksOf(on);
+  if (place.link !== undefined && known && !known.includes(place.link)) {
+    return `${on}'s description has no link "${place.link}"; its links are ${known.join(', ')}`;
+  }
+  if (on === key) {
+    return 'a robot cannot be on itself';
+  }
+  // A robot on a robot on … has to come down to the bench: one that comes back to this one never does.
+  const chain = [key, on];
+  for (let next = things[on]?.place?.on; next !== undefined && isRobotKey(next) && chain.length <= Object.keys(things).length + 1; next = things[next]?.place?.on) {
+    chain.push(next);
+    if (next === key) {
+      return `${chain.join(' would be on ')}: nothing of that rests on the bench`;
+    }
+  }
+  return null;
+}
+
+/**
  * Makes the operations, one after the other, and says in words which could
  * not be made. One that could not is skipped whole; the rest stand.
  *
  * `linksOf` says which links the description of a robot has, where the
- * console knows it; a mount naming another is not made.
+ * console knows it; a place naming another is not made.
  */
 export function applyOperations(
   config: BenchConfig,
@@ -396,24 +293,20 @@ export function applyOperations(
           problems.push(`${at}: ${fields.length > 0 ? fields.join('; ') : 'nothing is said about it'}`);
           break;
         }
+        const wrong = change.place ? placeProblem(key, change.place, things, linksOf) : null;
+        if (wrong) {
+          problems.push(`${at}: ${wrong}`);
+          break;
+        }
+        // A place is said whole: what it leaves out is the default, not what was said before. Null takes it back.
+        const made: ThingConfig & CameraConfig = { ...(raw.op === 'set' ? things[key] : cameras[key]), ...change };
+        if (made.place === null) {
+          delete made.place;
+        }
         if (raw.op === 'set') {
-          things = { ...things, [key]: { ...things[key], ...change } };
+          things = { ...things, [key]: made as ThingConfig };
         } else {
-          const said = change as CameraConfig;
-          if (said.mount) {
-            // A mount says where on a robot the camera is: it has to be on one, and the link has to be one the robot has.
-            const robot = said.mountedOn !== undefined ? said.mountedOn : (cameras[key]?.mountedOn ?? null);
-            if (robot === null) {
-              problems.push(`${at}: a mount says where on a robot the camera is; say "mountedOn" with it, or before it`);
-              break;
-            }
-            const known = linksOf(robot);
-            if (said.mount.link !== undefined && known && !known.includes(said.mount.link)) {
-              problems.push(`${at}: ${robot}'s description has no link "${said.mount.link}"; its links are ${known.join(', ')}`);
-              break;
-            }
-          }
-          cameras = { ...cameras, [key]: { ...cameras[key], ...said } };
+          cameras = { ...cameras, [key]: made as CameraConfig };
         }
         break;
       }
@@ -447,15 +340,50 @@ export function applyOperations(
         problems.push(`${at}: "${String(raw.op)}" is not an operation`);
     }
   }
-  return { config: { version: 1, things, cameras, links }, problems };
+  return { config: { version: 2, things, cameras, links }, problems };
 }
 
-/** Reads a configuration from JSON, as kept or as written by hand. What is wrong in it is left out and said. */
-export function parseBench(value: unknown): { config: BenchConfig; problems: string[] } {
-  if (!isRecord(value)) {
+/**
+ * A configuration of version 1 written as version 2: a robot's place was x, z
+ * and a turn about the upright on the floor; a camera was on a robot by
+ * `mountedOn` and `mount`, or stood on the bench at such a place with a height
+ * and a tilt. Each is the same place said as a place is said now.
+ */
+function fromVersion1(value: Record<string, unknown>): Record<string, unknown> {
+  const things = Object.fromEntries(
+    Object.entries(isRecord(value.things) ? value.things : {}).map(([key, thing]) => {
+      if (!isRecord(thing)) {
+        return [key, thing];
+      }
+      const place = placeFromOld(thing.place, false);
+      return [key, place ? { ...thing, place } : thing];
+    }),
+  );
+  const cameras = Object.fromEntries(
+    Object.entries(isRecord(value.cameras) ? value.cameras : {}).map(([key, camera]) => {
+      if (!isRecord(camera)) {
+        return [key, camera];
+      }
+      const { mountedOn, mount, ...rest } = camera;
+      // On a robot where one was named, as before: what it said of a stand then was not drawn.
+      const place = oldMount(mountedOn, mount) ?? placeFromOld(camera.place, true);
+      if (place) {
+        return [key, { ...rest, place }];
+      }
+      delete rest.place;
+      return [key, rest];
+    }),
+  );
+  return { ...value, version: 2, things, cameras };
+}
+
+/** Reads a configuration from JSON, as kept or as written by hand. What is wrong in it is left out and said. One of version 1 is read as version 2. */
+export function parseBench(raw: unknown): { config: BenchConfig; problems: string[] } {
+  if (!isRecord(raw)) {
     return { config: EMPTY_BENCH, problems: ['the configuration is not an object'] };
   }
-  const problems: string[] = value.version === 1 ? [] : ['the configuration is not version 1'];
+  const value = raw.version === 1 ? fromVersion1(raw) : raw;
+  const problems: string[] = value.version === 2 ? [] : ['the configuration is not version 2'];
   const things: Record<string, ThingConfig> = {};
   if (isRecord(value.things)) {
     for (const [key, thing] of Object.entries(value.things)) {
@@ -491,7 +419,7 @@ export function parseBench(value: unknown): { config: BenchConfig; problems: str
     links.push(...made.config.links);
     problems.push(...made.problems);
   }
-  return { config: { version: 1, things, cameras, links }, problems };
+  return { config: { version: 2, things, cameras, links }, problems };
 }
 
 /** Whether the station's mirroring names a bus: by its port or by its adapter. */
@@ -535,7 +463,8 @@ export function resolveBench(facts: StationFacts, config: BenchConfig, seen: Rea
       role,
       confidence: guess.confidence,
       label: said.label ?? defaultLabel({ model, role }, counts.get(kind) ?? 1, index),
-      place: said.place ?? places.get(key) ?? { x: 0, z: 0, yaw: 0 },
+      // On the bench, a robot whose place does not say where stands where the console would stand it.
+      place: placeOf(said.place ?? {}, (said.place?.on ?? ON_BENCH) === ON_BENCH ? places.get(key) : undefined),
       jointMotors: said.jointMotors ?? (device ? device.motors.map((_, joint) => joint + 1) : bus.motors.map((motor) => motor.id)),
       hidden: said.hidden ?? false,
       device,
@@ -555,29 +484,16 @@ export function resolveBench(facts: StationFacts, config: BenchConfig, seen: Rea
     const said = config.cameras[cameraKey(camera)] ?? {};
     const index = cameraCounts.get(camera.type) ?? 0;
     cameraCounts.set(camera.type, index + 1);
-    // On the robot named, where one is; standing on the bench otherwise, where anything places it.
-    const mountedOn = said.mountedOn === undefined ? null : said.mountedOn;
-    const onBench = mountedOn === null && said.place !== undefined;
     return {
       key: cameraKey(camera),
       camera,
       label: said.label ?? `${streamOf(camera) === 'thermal' ? 'Thermal' : 'Camera'} ${index + 1}`,
-      mountedOn,
-      mount: {
-        link: said.mount?.link ?? robotByKey.get(mountedOn ?? '')?.device?.links[0] ?? null,
-        at: said.mount?.at ?? { x: 0, y: 0, z: 0 },
-        rpy: said.mount?.rpy ?? { roll: 0, pitch: 0, yaw: 0 },
-      },
-      // How high a camera stands, and how far it is tilted, nothing on a station says: the defaults are the console's, and say so.
-      place: onBench && said.place ? { x: said.place.x, z: said.place.z, yaw: said.place.yaw, y: said.place.y ?? STAND_HEIGHT, pitch: said.place.pitch ?? 0 } : null,
+      // Nothing on a station says where a camera is: one nothing places is nowhere on the bench.
+      place: said.place ? placeOf(said.place) : null,
       hidden: said.hidden ?? false,
       origins: {
         label: said.label !== undefined ? 'config' : 'default',
-        mountedOn: said.mountedOn !== undefined ? 'config' : 'default',
-        mount: said.mount !== undefined && said.mount !== null ? 'config' : 'default',
-        place: onBench ? 'config' : 'default',
-        height: onBench && said.place?.y !== undefined ? 'config' : 'default',
-        pitch: onBench && said.place?.pitch !== undefined ? 'config' : 'default',
+        place: said.place !== undefined ? 'config' : 'default',
       },
     };
   });
@@ -600,20 +516,31 @@ export function resolveBench(facts: StationFacts, config: BenchConfig, seen: Rea
       notes.push({ level: 'warn', about: key, text: 'the configuration describes a camera the station does not report; it is kept for when it does' });
     }
   }
+  // What a thing is on has to be on the bench, with the link named, and come down to the bench in the end. A place is checked
+  // when it is made; these are ones kept from before, or made before the robot was known for what it is.
+  const things: { key: string; label: string; place: Place | null }[] = [...robots, ...cameras];
+  for (const thing of things) {
+    const place = thing.place;
+    if (!place || place.on === ON_BENCH) {
+      continue;
+    }
+    const robot = robotByKey.get(place.on);
+    if (!robot) {
+      notes.push({ level: 'error', about: thing.key, text: `${thing.label} is said to be on ${place.on}, which is not a robot on the bench: it is drawn nowhere until it is` });
+    } else if (place.link !== null && robot.device && !robot.device.links.includes(place.link)) {
+      notes.push({ level: 'error', about: thing.key, text: `${thing.label} is said to be on ${robot.label}'s link "${place.link}", which its description does not have; its links are ${robot.device.links.join(', ')}` });
+    }
+    const chain = [thing.key];
+    for (let on: string | undefined = place.on; on !== undefined && on !== ON_BENCH; on = robotByKey.get(on)?.place.on) {
+      if (chain.includes(on)) {
+        notes.push({ level: 'error', about: thing.key, text: `${thing.label} is on ${chain.slice(1).concat(on).join(', on ')}, which comes back round and never rests on the bench: it is drawn nowhere` });
+        break;
+      }
+      chain.push(on);
+    }
+  }
   for (const camera of cameras) {
-    const said = config.cameras[camera.key];
-    const robot = camera.mountedOn === null ? null : (robotByKey.get(camera.mountedOn) ?? null);
-    if (camera.mountedOn !== null && !robot) {
-      notes.push({ level: 'error', about: camera.key, text: `${camera.label} is said to be mounted on ${camera.mountedOn}, which is not a robot on the bench` });
-    }
-    // A mount is checked when it is made; this is one kept from before, or made before the robot was known for what it is.
-    if (robot?.device && said?.mount?.link !== undefined && said.mount.link !== null && !robot.device.links.includes(said.mount.link)) {
-      notes.push({ level: 'error', about: camera.key, text: `${camera.label} is said to be mounted on ${robot.label}'s link "${said.mount.link}", which its description does not have; its links are ${robot.device.links.join(', ')}` });
-    }
-    if (robot && said?.place !== undefined) {
-      notes.push({ level: 'warn', about: camera.key, text: `${camera.label} is said to stand on the bench and to be mounted on ${robot.label}: it is taken to be on the robot` });
-    }
-    if (camera.mountedOn === null && camera.place === null) {
+    if (camera.place === null) {
       notes.push({ level: 'info', about: camera.key, text: `nothing says where ${camera.label} is: it is shown live, and is not on the bench` });
     }
   }
@@ -647,15 +574,16 @@ export function resolveBench(facts: StationFacts, config: BenchConfig, seen: Rea
 }
 
 const VOLTS = (decivolts: number | null): string => (decivolts === null ? 'no voltage reading' : `${(decivolts / 10).toFixed(1)} V`);
-const AT = (place: Placement | null): string => (place ? `at x ${place.x.toFixed(2)} m, z ${place.z.toFixed(2)} m, turned ${place.yaw.toFixed(2)} rad` : 'nowhere yet');
-const MOUNT_AT = (at: ResolvedMount['at']): string => (at.x === 0 && at.y === 0 && at.z === 0 ? "at the link's origin" : `x ${at.x.toFixed(3)} m, y ${at.y.toFixed(3)} m, z ${at.z.toFixed(3)} m from the link's origin`);
-const TURNED = (rpy: ResolvedMount['rpy']): string => (rpy.roll === 0 && rpy.pitch === 0 && rpy.yaw === 0 ? 'turned as the link is' : `turned ${rpy.roll.toFixed(2)}, ${rpy.pitch.toFixed(2)}, ${rpy.yaw.toFixed(2)} rad from the link`);
 const SAID_BY = (origin: Origin): string => (origin === 'config' ? 'as configured' : origin === 'station' ? 'as the station says' : 'by default');
 
 /** The bench in words, for a person or an agent to read before changing it. */
 export function describeBench(bench: ResolvedBench, facts: StationFacts): string {
   const many = (count: number, word: string) => `${count} ${word}${count === 1 ? '' : word.endsWith('s') ? 'es' : 's'}`;
   const lines: string[] = [];
+  const nameOf = (key: string): string => {
+    const robot = bench.robots.find((each) => each.key === key);
+    return robot ? `${robot.label} (${key})` : key;
+  };
   lines.push(
     `The station has ${many(facts.servoDevices.length, 'servo device')}, ${many(bench.robots.length, 'bus')}, ` +
       (facts.cameras.length > 0 ? many(facts.cameras.length, 'camera') : 'no cameras') +
@@ -673,22 +601,14 @@ export function describeBench(bench: ResolvedBench, facts: StationFacts): string
     );
     lines.push(
       `   bus ${robot.bus.port}${robot.bus.adapter ? ` on adapter ${robot.bus.adapter}` : ''}: ${motors.length} servos, ids ${motors.map((motor) => motor.id).join(' ')}, ` +
-        `${VOLTS(robot.bus.voltageDecivolts)}; read from ${robot.because}. ${AT(robot.place)}.`,
+        `${VOLTS(robot.bus.voltageDecivolts)}; read from ${robot.because}.`,
     );
+    lines.push(`   ${placeWords(robot.place, nameOf)}.`);
     lines.push(`   joints: ${robot.jointMotors.map((id, joint) => `${joint + 1} <- motor ${id}`).join(', ')}.`);
   });
   bench.cameras.forEach((camera, index) => {
     const named = `named ${SAID_BY(camera.origins.label)}${camera.hidden ? '; hidden' : ''}`;
-    const where =
-      camera.mountedOn !== null
-        ? `mounted on ${camera.mountedOn} (${SAID_BY(camera.origins.mountedOn)}), ` +
-          (camera.mount.link === null
-            ? 'about where on it nothing can say, the console having no description of that robot'
-            : `on its link ${camera.mount.link} (${SAID_BY(camera.origins.mount)}), ${MOUNT_AT(camera.mount.at)}, ${TURNED(camera.mount.rpy)}`)
-        : camera.place
-          ? `standing on the bench at x ${camera.place.x.toFixed(2)} m, z ${camera.place.z.toFixed(2)} m, turned ${camera.place.yaw.toFixed(2)} rad (${SAID_BY(camera.origins.place)}), ` +
-            `${camera.place.y.toFixed(2)} m up (${SAID_BY(camera.origins.height)}), tilted ${camera.place.pitch.toFixed(2)} rad down (${SAID_BY(camera.origins.pitch)})`
-          : 'nowhere anything says: shown live, and not on the bench';
+    const where = camera.place ? `${placeWords(camera.place, nameOf)} (${SAID_BY(camera.origins.place)})` : 'nowhere anything says: shown live, and not on the bench';
     lines.push(`${index + 1}. ${camera.label}: ${camera.camera.type} in ${camera.camera.id}; ${where}; ${named}.`);
   });
   for (const link of bench.links) {

@@ -1,16 +1,5 @@
-import {
-  ELROBOT_MOTOR_COUNT,
-  SO101_MOTOR_COUNT,
-  elrobotBasePos,
-  elrobotBaseRpy,
-  resolveElrobotJointNames,
-  resolveElrobotUrdfPath,
-  resolveSo101UrdfPath,
-  so101BasePos,
-  so101BaseRpy,
-  so101JointNames,
-} from './devices.mjs';
-import type { Pose } from './urdf.ts';
+import { ELROBOT_MOTOR_COUNT, SO101_MOTOR_COUNT, resolveElrobotJointNames, resolveElrobotUrdfPath, resolveSo101UrdfPath, so101JointNames } from './devices.mjs';
+import type { Vec3 } from './kinematics.ts';
 
 /** How a servo drives one joint of the description: straight across its range, or the other way about. */
 export interface DrivenJoint {
@@ -22,6 +11,27 @@ export interface DrivenJoint {
 /** The joints each servo drives, in servo order: one, or the several it moves together. */
 export type Drives = readonly (readonly DrivenJoint[])[];
 
+/**
+ * How a robot stands, in its description's own frame. The robot's own frame
+ * is this one: its origin where its base meets what it is fixed to, its y up
+ * and its z the way it faces. That is the frame it is placed by on a bench,
+ * and the frame of what is placed on it without a link.
+ *
+ * - `at`: on the axis of its first joint, the one that turns the rest of it
+ *   about its base, at the underside of its base.
+ * - `up`: along that axis, away from the base.
+ * - `front`: the way its arm reaches with every joint in the middle of its
+ *   range, made square to `up`.
+ *
+ * Measured from the description and its meshes; `stand.test.ts` measures
+ * them again and holds these to it.
+ */
+export interface Stand {
+  readonly at: Vec3;
+  readonly up: Vec3;
+  readonly front: Vec3;
+}
+
 /** A robot the console knows how to draw: where its description is, which joints each servo drives, and how it stands. */
 export interface RobotDevice {
   readonly id: string;
@@ -31,12 +41,11 @@ export interface RobotDevice {
   readonly motors: Drives;
   /**
    * The links of its description, from the base outwards along the arm; the
-   * first is the root, which every other hangs from. Something may be fixed
-   * to any of them (`hud/robot.ts`, `mount`): a camera, say.
+   * first is the root, which every other hangs from. Something may be placed
+   * on any of them (`place.link`): a camera, say, which then moves with it.
    */
   readonly links: readonly string[];
-  /** How the robot stands in its own scene: where its base is, and how the description's frame is turned upright. */
-  readonly base: Pose;
+  readonly stand: Stand;
   /**
    * The robot a frame with that many servos is taken to be. A frame says
    * nothing about the arm's role, and a policy acts on the follower, as the
@@ -64,6 +73,11 @@ const SO101_LINKS = ['base', 'baseframe', 'shoulder', 'upper_arm', 'lower_arm', 
 /** The ElRobot's links as far as the wrist: a motor and the joint it turns, six times over. */
 const ELROBOT_ARM = ['base_link', 'ST3215_1_v1_1', 'Joint_01_1', 'ST3215_2_v1_1', 'Joint_02_1', 'ST3215_3_v1_1', 'Joint_03_v1_1', 'ST3215_4_v1_1', 'Joint_04_v1_1', 'ST3215_5_v1_1', 'Joint_05_v1_1', 'ST3215_6_v1_1', 'Joint_06_v1_1', 'ST3215_7_v1_1'] as const;
 
+/** The SO-101 faces -x of its description: the arm leans that way at the middle of its joints. Its first joint's axis points down the description's z, and up is the other way. */
+const SO101_STAND: Stand = { at: [-0.124202, -0.168068, 0.030082], up: [0, 0, 1], front: [-1, 0, 0] };
+/** The ElRobot faces +y of its description, and its first joint leans half a degree off the description's z. */
+const ELROBOT_STAND: Stand = { at: [0, 0.042918, -0.000112], up: [0, -0.008727, 0.999962], front: [0, 1, 0] };
+
 /** Every robot the web viewer describes. */
 export const DEVICES: readonly RobotDevice[] = [
   {
@@ -72,7 +86,7 @@ export const DEVICES: readonly RobotDevice[] = [
     urdf: resolveSo101UrdfPath('follower'),
     motors: straight(so101JointNames),
     links: [...SO101_LINKS, 'moving_jaw_so101_v1'],
-    base: { xyz: so101BasePos, rpy: so101BaseRpy },
+    stand: SO101_STAND,
     frames: true,
   },
   {
@@ -81,7 +95,7 @@ export const DEVICES: readonly RobotDevice[] = [
     urdf: resolveSo101UrdfPath('leader'),
     motors: straight(so101JointNames),
     links: [...SO101_LINKS, 'leader_trigger_so101_scale_1_1000'],
-    base: { xyz: so101BasePos, rpy: so101BaseRpy },
+    stand: SO101_STAND,
     frames: false,
   },
   {
@@ -90,7 +104,7 @@ export const DEVICES: readonly RobotDevice[] = [
     urdf: resolveElrobotUrdfPath('follower'),
     motors: [...straight(resolveElrobotJointNames('follower').slice(0, 7) as readonly string[]), GRIPPER],
     links: [...ELROBOT_ARM, 'Gripper_Base_v1_1', 'ST3215_8_v1_1', 'Gripper_Gear_v1_1', 'Gripper_Jaw_01_v1_1', 'Gripper_Jaw_02_v1_1'],
-    base: { xyz: elrobotBasePos, rpy: elrobotBaseRpy },
+    stand: ELROBOT_STAND,
     frames: true,
   },
   {
@@ -100,7 +114,7 @@ export const DEVICES: readonly RobotDevice[] = [
     urdf: resolveElrobotUrdfPath('leader'),
     motors: straight(resolveElrobotJointNames('leader') as readonly string[]),
     links: [...ELROBOT_ARM, 'Wrist_Roll_SO101_1', 'Trigger_SO101_1'],
-    base: { xyz: elrobotBasePos, rpy: elrobotBaseRpy },
+    stand: ELROBOT_STAND,
     frames: false,
   },
 ];

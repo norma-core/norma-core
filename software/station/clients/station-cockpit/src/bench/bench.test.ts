@@ -5,6 +5,7 @@ import { defaultLabel, defaultPlacements, guessBus } from './defaults.ts';
 import { applyOperations, describeBench, EMPTY_BENCH, parseBench, resolveBench, robotKey, type ResolvedRobot } from './document.ts';
 import { readFacts, type BusFacts, type FrameLike, type StationFacts } from './facts.ts';
 import { servoNorm } from './servo.ts';
+import { placeOf } from './place.ts';
 
 /** One frame from a real station: five servo buses on one device, no mirroring, no camera. */
 const recorded = JSON.parse(readFileSync(new URL('./fixtures/five-buses.json', import.meta.url), 'utf8')) as {
@@ -25,6 +26,8 @@ const showing = (bus: BusFacts, ids: number[]): BusFacts => {
   return { ...bus, motors, listed: ids, voltageDecivolts: motors[0]?.live?.voltageDecivolts ?? null };
 };
 const ids = (...numbers: number[]) => new Set(numbers);
+/** A place on the floor of the bench, upright and facing the operator: where a robot stands by default. */
+const onFloor = (x: number, z: number) => ({ on: 'bench', link: null, at: { x, y: 0, z }, up: { x: 0, y: 1, z: 0 }, front: { x: 0, y: 0, z: 1 } });
 
 describe('what a bus is taken to be', () => {
   it('reads the five buses of the bench as what they are, each by its servos and its voltage', () => {
@@ -74,12 +77,12 @@ describe('where things stand by default', () => {
       { key: 'f', role: null },
     ]);
     expect(Object.fromEntries(places)).toEqual({
-      a: { x: -0.8, z: -0.35, yaw: 0 },
-      c: { x: 0, z: -0.35, yaw: 0 },
-      f: { x: 0.8, z: -0.35, yaw: 0 },
-      b: { x: -0.4, z: 0.35, yaw: 0 },
-      d: { x: 0.4, z: 0.35, yaw: 0 },
-      e: { x: 0, z: -0.8, yaw: 0 },
+      a: { x: -0.8, y: 0, z: -0.35 },
+      c: { x: 0, y: 0, z: -0.35 },
+      f: { x: 0.8, y: 0, z: -0.35 },
+      b: { x: -0.4, y: 0, z: 0.35 },
+      d: { x: 0.4, y: 0, z: 0.35 },
+      e: { x: 0, y: 0, z: -0.8 },
     });
   });
 });
@@ -106,10 +109,11 @@ describe('the bench put together', () => {
     });
     expect(byPort('/dev/ttyACM4').device?.id).toBe('elrobot-follower');
     expect(byPort('/dev/ttyACM1').device?.id).toBe('lamp');
-    expect(byPort('/dev/ttyACM4').place).toEqual({ x: -0.4, z: -0.35, yaw: 0 });
-    expect(byPort('/dev/ttyACM0').place).toEqual({ x: 0.4, z: -0.35, yaw: 0 });
-    expect(byPort('/dev/ttyACM2').place).toEqual({ x: -0.4, z: 0.35, yaw: 0 });
-    expect(byPort('/dev/ttyACM1').place).toEqual({ x: 0, z: -0.8, yaw: 0 });
+    // On the floor, upright, facing the operator.
+    expect(byPort('/dev/ttyACM4').place).toEqual(onFloor(-0.4, -0.35));
+    expect(byPort('/dev/ttyACM0').place).toEqual(onFloor(0.4, -0.35));
+    expect(byPort('/dev/ttyACM2').place).toEqual(onFloor(-0.4, 0.35));
+    expect(byPort('/dev/ttyACM1').place).toEqual(onFloor(0, -0.8));
     expect(bench.cameras).toEqual([]);
     expect(bench.links).toEqual([]);
   });
@@ -122,7 +126,7 @@ describe('the bench put together', () => {
     const text = describeBench(bench, facts);
     expect(text.split('\n')[0]).toBe('The station has 1 servo device, 5 buses, no cameras, no mirroring configured.');
     expect(text).toContain('1. ElRobot follower: ElRobot follower; model by default, role by default, named by default, placed by default');
-    expect(text).toContain('bus /dev/ttyACM4 on adapter ADAPTER-A: 8 servos, ids 1 2 3 4 5 6 7 8, 12.2 V; read from 8 servos on 12.2 V. at x -0.40 m, z -0.35 m, turned 0.00 rad.');
+    expect(text).toContain('bus /dev/ttyACM4 on adapter ADAPTER-A: 8 servos, ids 1 2 3 4 5 6 7 8, 12.2 V; read from 8 servos on 12.2 V.\n   on the bench at x -0.40 m, y 0.00 m, z -0.35 m, upright, facing towards the operator.');
     expect(text).toContain('joints: 1 <- motor 1, 2 <- motor 2, 3 <- motor 3, 4 <- motor 4, 5 <- motor 5, 6 <- motor 6, 7 <- motor 7, 8 <- motor 8.');
     expect(text).toContain('Assumed:\n- 33 servos report no range of their own; each is taken to run over its whole turn');
     expect(text).not.toContain('Worth a look');
@@ -130,10 +134,12 @@ describe('the bench put together', () => {
 
   it('lets the configuration win, and remembers that it did', () => {
     const key = robotKey(busAt('/dev/ttyACM4'));
-    const { config, problems } = applyOperations(EMPTY_BENCH, [{ op: 'set', key, change: { label: 'Bench arm', place: { x: 0.5, z: 0, yaw: 1.57 }, jointMotors: [1, 2, 3, 4, 5, 6, 7, 8] } }]);
+    const { config, problems } = applyOperations(EMPTY_BENCH, [
+      { op: 'set', key, change: { label: 'Bench arm', place: { at: { x: 0.5, y: 0, z: 0 }, front: { x: 1, y: 0, z: 0 } }, jointMotors: [1, 2, 3, 4, 5, 6, 7, 8] } },
+    ]);
     expect(problems).toEqual([]);
     const said = resolveBench(facts, config).robots.find((robot) => robot.key === key)!;
-    expect(said).toMatchObject({ label: 'Bench arm', place: { x: 0.5, z: 0, yaw: 1.57 }, origins: { model: 'default', role: 'default', label: 'config', place: 'config' } });
+    expect(said).toMatchObject({ label: 'Bench arm', place: { ...onFloor(0.5, 0), front: { x: 1, y: 0, z: 0 } }, origins: { model: 'default', role: 'default', label: 'config', place: 'config' } });
     expect(describeBench(resolveBench(facts, config), facts)).toContain('1. Bench arm: ElRobot follower; model by default, role by default, named as configured, placed as configured');
   });
 
@@ -150,29 +156,29 @@ describe('the bench put together', () => {
     const { config } = applyOperations(EMPTY_BENCH, [
       { op: 'set', key: 'bus:gone|/dev/ttyUSB9', change: { label: 'Old arm' } },
       { op: 'link', from: key, to: 'bus:nobody|/dev/x' },
-      { op: 'setCamera', key: 'camera:/d/usbvideo/1', change: { mountedOn: 'bus:nobody|/dev/x' } },
+      { op: 'setCamera', key: 'camera:/d/usbvideo/1', change: { place: { on: 'bus:nobody|/dev/x' } } },
     ]);
     const withCamera: StationFacts = { ...facts, cameras: [{ id: '/d/usbvideo/1', device: 'd', type: 'QDT_USB_VIDEO_FRAMES', pointer: null }] };
     const resolved = resolveBench(withCamera, config);
     expect(resolved.links).toEqual([]);
-    expect(resolved.cameras[0]).toMatchObject({ label: 'Camera 1', mountedOn: 'bus:nobody|/dev/x', place: null, mount: { link: null } });
+    expect(resolved.cameras[0]).toMatchObject({ label: 'Camera 1', place: { on: 'bus:nobody|/dev/x', link: null, at: { x: 0, y: 0, z: 0 } } });
     expect(resolved.notes.map((note) => [note.level, note.text])).toEqual([
       ['error', 'the link from bus:ADAPTER-A|/dev/ttyACM4 to bus:nobody|/dev/x names a robot that is not on the bench'],
       ['warn', 'the configuration describes a robot the station does not report; it is kept for when it does'],
-      ['error', 'Camera 1 is said to be mounted on bus:nobody|/dev/x, which is not a robot on the bench'],
+      ['error', 'Camera 1 is said to be on bus:nobody|/dev/x, which is not a robot on the bench: it is drawn nowhere until it is'],
       ['info', '33 servos report no range of their own; each is taken to run over its whole turn'],
     ]);
     const text = describeBench(resolved, withCamera);
     expect(text).toContain('Worth a look:\n- cannot be right: the link from');
     expect(text).toContain('- probably not right: the configuration describes a robot');
     expect(text).toContain(
-      "1. Camera 1: QDT_USB_VIDEO_FRAMES in /d/usbvideo/1; mounted on bus:nobody|/dev/x (as configured), about where on it nothing can say, the console having no description of that robot; named by default.",
+      "1. Camera 1: QDT_USB_VIDEO_FRAMES in /d/usbvideo/1; on bus:nobody|/dev/x at x 0.000 m, y 0.000 m, z 0.000 m, upright, facing the way the robot faces (as configured); named by default.",
     );
     void lamp;
     // A camera nothing places is said to be nowhere, each on its own, and is not on the bench.
     const { config: bare } = applyOperations(EMPTY_BENCH, []);
     const nowhere = resolveBench(withCamera, bare);
-    expect(nowhere.cameras[0]).toMatchObject({ mountedOn: null, place: null, origins: { mountedOn: 'default', mount: 'default', place: 'default', height: 'default', pitch: 'default' } });
+    expect(nowhere.cameras[0]).toMatchObject({ place: null, origins: { label: 'default', place: 'default' } });
     expect(nowhere.notes.map((note) => note.text)).toContain('nothing says where Camera 1 is: it is shown live, and is not on the bench');
     expect(describeBench(nowhere, withCamera)).toContain('1. Camera 1: QDT_USB_VIDEO_FRAMES in /d/usbvideo/1; nowhere anything says: shown live, and not on the bench; named by default.');
   });
@@ -213,8 +219,8 @@ describe('operations on the bench', () => {
       { op: 'set', key: 'bus:a|1', change: { label: 'Left arm' } },
       { op: 'set', key: 'bus:a|1', change: { colour: 'red' } },
       { op: 'set', key: 'bus:a|1', change: { model: 'so100' } },
-      { op: 'set', key: 'bus:a|1', change: { place: { x: Number.NaN, z: 0, yaw: 0 } } },
-      { op: 'set', key: 'bus:a|1', change: { place: { x: 0, z: 40, yaw: 0 } } },
+      { op: 'set', key: 'bus:a|1', change: { place: { x: 0.25, z: -0.1, yaw: Math.PI / 2 } } },
+      { op: 'set', key: 'bus:a|1', change: { place: { at: { x: 0, y: 0, z: 40 } } } },
       { op: 'set', key: 'bus:a|1', change: { jointMotors: [1, 1] } },
       { op: 'set', key: 'bus:a|1', change: { role: 'boss' } },
       { op: 'set', key: 'bus:a|1', change: {} },
@@ -232,8 +238,9 @@ describe('operations on the bench', () => {
     expect(made.problems).toEqual([
       'operation 2: "colour" is not something a robot is described by',
       'operation 3: "so100" is not a robot the console knows',
-      'operation 4: a place\'s x is not a number',
-      'operation 5: a place\'s z is further than 20 m from the middle of the bench',
+      // A place as it was said before is refused, with the same place said as it is now: turned a quarter round, it faces right.
+      'operation 4: a place says what it is on ("on"), where ("at") and which way it is turned ("up", "front"), each a point { "x", "y", "z" }; written so, this one is {"at":{"x":0.25,"y":0,"z":-0.1},"front":{"x":1,"y":0,"z":0}}',
+      'operation 5: "at" is { "x", "y", "z" } in metres from the origin of what the thing is on, each no further from 0 than 20',
       'operation 6: jointMotors is a list of motor ids, whole numbers above zero, none twice',
       'operation 7: "boss" is not a role: leader, follower or standalone',
       'operation 8: nothing is said about it',
@@ -244,112 +251,141 @@ describe('operations on the bench', () => {
     ]);
   });
 
-  it('mount a camera on a link of a robot, or stand it on the bench, and refuse what is not there', () => {
+  it('place a camera on a robot, on one of its links or on the bench, and refuse what is not there', () => {
     const camera = 'camera:/d/usbvideo/1';
     const lamp = robotKey(busAt('/dev/ttyACM1'));
     const LAMP_LINKS = ['base_link', 'turntable', 'upper_arm', 'forearm', 'neck', 'head'];
     const linksOf = (robot: string) => (robot === lamp ? LAMP_LINKS : null);
-    // What a mount is, field by field; one wrong field costs the operation.
+    // What a place is, field by field; one wrong field costs the operation.
     const refused = applyOperations(EMPTY_BENCH, [
-      { op: 'setCamera', key: camera, change: { mount: 'head' } },
-      { op: 'setCamera', key: camera, change: { mount: { link: 5 } } },
-      { op: 'setCamera', key: camera, change: { mount: { at: { x: 0, y: 0 } } } },
-      { op: 'setCamera', key: camera, change: { mount: { at: { x: 0, y: 0, z: 30 } } } },
-      { op: 'setCamera', key: camera, change: { mount: { rpy: { roll: 0, pitch: 0 } } } },
-      { op: 'setCamera', key: camera, change: { mount: { colour: 1 } } },
+      { op: 'setCamera', key: camera, change: { place: 'head' } },
+      { op: 'setCamera', key: camera, change: { place: { on: 'shelf' } } },
+      { op: 'setCamera', key: camera, change: { place: { on: lamp, link: 5 } } },
+      { op: 'setCamera', key: camera, change: { place: { at: { x: 0, y: 0 } } } },
+      { op: 'setCamera', key: camera, change: { place: { up: { x: 0, y: 0, z: 0 } } } },
+      { op: 'setCamera', key: camera, change: { place: { up: { x: 0, y: 1, z: 0 }, front: { x: 0, y: -2, z: 0 } } } },
+      { op: 'setCamera', key: camera, change: { place: { colour: 1 } } },
+      { op: 'setCamera', key: camera, change: { place: { link: 'head' } } },
     ]);
     expect(refused.config).toEqual(EMPTY_BENCH);
     expect(refused.problems).toEqual([
-      'operation 1: a mount is described by an object: { "link", "at", "rpy" }',
-      'operation 2: a mount\'s "link" is the name of a link of the robot\'s description',
-      'operation 3: a mount\'s "at" needs x, y, z, each a number no further from zero than 5',
-      'operation 4: a mount\'s "at" needs x, y, z, each a number no further from zero than 5',
-      'operation 5: a mount\'s "rpy" needs roll, pitch, yaw, each a number no further from zero than 6.5',
-      'operation 6: "colour" is not something a mount is described by',
+      'operation 1: a place is { "on", "link", "at", "up", "front" }, each of which may be left out',
+      'operation 2: "on" is "bench", or the key of a robot on the bench ("bus:…"): a thing is on the bench, or on a robot',
+      'operation 3: "link" is the name of a link of the robot the thing is on, as bench.describe lists its links',
+      'operation 4: "at" is { "x", "y", "z" } in metres from the origin of what the thing is on, each no further from 0 than 20',
+      'operation 5: "up" is a direction { "x", "y", "z" }, not all of them 0, in the frame of what the thing is on',
+      'operation 6: "up" and "front" lie along one line: the front has to point some way across the up',
+      'operation 7: "colour" is not something a place says; it says "on", "link", "at", "up", "front"',
+      'operation 8: "link" names a link of the robot the thing is on: say "on" with the robot\'s key',
     ]);
-    // A mount is about where on a robot a camera is: with no robot, it is nowhere; and the link has to be one the robot has.
-    expect(applyOperations(EMPTY_BENCH, [{ op: 'setCamera', key: camera, change: { mount: { link: 'head' } } }], linksOf)).toMatchObject({
-      config: EMPTY_BENCH,
-      problems: ['operation 1: a mount says where on a robot the camera is; say "mountedOn" with it, or before it'],
-    });
-    expect(applyOperations(EMPTY_BENCH, [{ op: 'setCamera', key: camera, change: { mountedOn: lamp, mount: { link: 'wrist', at: { x: 1, y: 1, z: 1 } } } }], linksOf)).toEqual({
+    // The link has to be one the robot has; where the console has no description of the robot, nothing can say, and it is taken.
+    expect(applyOperations(EMPTY_BENCH, [{ op: 'setCamera', key: camera, change: { place: { on: lamp, link: 'wrist', at: { x: 1, y: 1, z: 1 } } } }], linksOf)).toEqual({
       config: EMPTY_BENCH,
       problems: [`operation 1: ${lamp}'s description has no link "wrist"; its links are ${LAMP_LINKS.join(', ')}`],
     });
-    // Where the console has no description of the robot, nothing can say whether the link is one of its links.
     const arm = robotKey(busAt('/dev/ttyACM0'));
-    expect(applyOperations(EMPTY_BENCH, [{ op: 'setCamera', key: camera, change: { mountedOn: arm, mount: { link: 'anything' } } }]).problems).toEqual([]);
+    expect(applyOperations(EMPTY_BENCH, [{ op: 'setCamera', key: camera, change: { place: { on: arm, link: 'anything' } } }]).problems).toEqual([]);
+    // How a camera was put on a robot and stood on the bench before: refused, with the same place written as it is said now.
+    expect(
+      applyOperations(EMPTY_BENCH, [
+        { op: 'setCamera', key: camera, change: { mountedOn: lamp, mount: { link: 'head', rpy: { roll: 0, pitch: 0, yaw: Math.PI / 2 } } } },
+        { op: 'setCamera', key: camera, change: { place: { x: 1.1, z: 0.7, yaw: 0, pitch: Math.PI / 2 } } },
+      ]).problems,
+    ).toEqual([
+      `operation 1: a camera is placed as a robot is, with "place"; "mountedOn" and "mount" are no more: written so, this one is { "place": {"on":"${lamp}","link":"head","up":{"x":-1,"y":0,"z":0},"front":{"x":0,"y":0,"z":1}} }`,
+      // Tilted a quarter round, it looks straight down, its top towards the operator; 0.3 m up, where nothing said how high.
+      'operation 2: a place says what it is on ("on"), where ("at") and which way it is turned ("up", "front"), each a point { "x", "y", "z" }; written so, this one is {"at":{"x":1.1,"y":0.3,"z":0.7},"up":{"x":0,"y":0,"z":1},"front":{"x":0,"y":-1,"z":0}}',
+    ]);
 
-    // On the lamp's head, turned to look down at what is in front of it; the robot named in an operation before.
-    const { config, problems } = applyOperations(
-      EMPTY_BENCH,
-      [
-        { op: 'setCamera', key: camera, change: { label: 'Head camera', mountedOn: lamp } },
-        { op: 'setCamera', key: camera, change: { mount: { link: 'head', at: { x: 0.02, y: 0.03, z: -0.01 }, rpy: { roll: 0, pitch: 0.5, yaw: 1.5 } } } },
-      ],
-      linksOf,
-    );
+    // On the lamp's head, a little off its origin, looking along the link's +x: its top is the link's +y, the shortest turn there.
+    const onHead = { on: lamp, link: 'head', at: { x: 0.02, y: 0.03, z: -0.01 }, front: { x: 1, y: 0, z: 0 } };
+    const { config, problems } = applyOperations(EMPTY_BENCH, [{ op: 'setCamera', key: camera, change: { label: 'Head camera', place: onHead } }], linksOf);
     expect(problems).toEqual([]);
     const withCamera: StationFacts = { ...facts, cameras: [{ id: '/d/usbvideo/1', device: 'd', type: 'QDT_USB_VIDEO_FRAMES', pointer: null }] };
-    const onHead = resolveBench(withCamera, config).cameras[0];
-    expect(onHead).toMatchObject({
+    expect(resolveBench(withCamera, config).cameras[0]).toMatchObject({
       label: 'Head camera',
-      mountedOn: lamp,
-      mount: { link: 'head', at: { x: 0.02, y: 0.03, z: -0.01 }, rpy: { roll: 0, pitch: 0.5, yaw: 1.5 } },
-      place: null,
-      origins: { label: 'config', mountedOn: 'config', mount: 'config', place: 'default', height: 'default', pitch: 'default' },
+      place: { ...onHead, up: { x: 0, y: 1, z: 0 } },
+      origins: { label: 'config', place: 'config' },
     });
     // It survives being written down and read back.
     expect(parseBench(JSON.parse(JSON.stringify(config)))).toEqual({ config, problems: [] });
 
-    // Named for a robot alone, whereabouts nothing says: the base link, at its origin, turned as the link is, and said to be the console's default.
-    const { config: baseOnly } = applyOperations(EMPTY_BENCH, [{ op: 'setCamera', key: camera, change: { mountedOn: lamp } }], linksOf);
-    const onBase = resolveBench(withCamera, baseOnly).cameras[0];
-    expect(onBase).toMatchObject({ mount: { link: 'base_link', at: { x: 0, y: 0, z: 0 }, rpy: { roll: 0, pitch: 0, yaw: 0 } }, origins: { mountedOn: 'config', mount: 'default' } });
-    // And `null` takes back what was said about where on the robot.
-    const { config: unsaid } = applyOperations(config, [{ op: 'setCamera', key: camera, change: { mount: null } }], linksOf);
-    expect(resolveBench(withCamera, unsaid).cameras[0]).toMatchObject({ mount: { link: 'base_link' }, origins: { mount: 'default' } });
-
-    // Standing on the bench: how high, and how far tilted, are the console's defaults where nothing says.
-    const stand = applyOperations(EMPTY_BENCH, [{ op: 'setCamera', key: camera, change: { place: { x: 1.1, z: 0.7, yaw: -2.4 } } }]).config;
-    expect(resolveBench(withCamera, stand).cameras[0]).toMatchObject({
-      mountedOn: null,
-      place: { x: 1.1, z: 0.7, yaw: -2.4, y: 0.3, pitch: 0 },
-      origins: { mountedOn: 'default', mount: 'default', place: 'config', height: 'default', pitch: 'default' },
+    // On a robot, and nothing more: in the robot's own frame, at its origin, upright and facing as the robot does.
+    const { config: onRobot } = applyOperations(EMPTY_BENCH, [{ op: 'setCamera', key: camera, change: { place: { on: lamp } } }], linksOf);
+    expect(resolveBench(withCamera, onRobot).cameras[0]).toMatchObject({
+      place: { on: lamp, link: null, at: { x: 0, y: 0, z: 0 }, up: { x: 0, y: 1, z: 0 }, front: { x: 0, y: 0, z: 1 } },
+      origins: { place: 'config' },
     });
-    const said = applyOperations(EMPTY_BENCH, [{ op: 'setCamera', key: camera, change: { place: { x: 1.1, z: 0.7, yaw: -2.4, y: 0.5, pitch: 0.45 } } }]).config;
-    expect(resolveBench(withCamera, said).cameras[0]).toMatchObject({ place: { y: 0.5, pitch: 0.45 }, origins: { place: 'config', height: 'config', pitch: 'config' } });
-    expect(applyOperations(EMPTY_BENCH, [
-      { op: 'setCamera', key: camera, change: { place: { x: 0, z: 0, yaw: 0, y: -1 } } },
-      { op: 'setCamera', key: camera, change: { place: { x: 0, z: 0, yaw: 0, pitch: 'down' } } },
-    ]).problems).toEqual([
-      'operation 1: a camera\'s "y" is its height above the floor, in metres, from 0 to 20',
-      'operation 2: a camera\'s "pitch" is how far it is tilted down, in radians, from -6.5 to 6.5',
-    ]);
+    // A place is said whole: one said again leaves out what the last one said. And null takes it back.
+    const { config: again } = applyOperations(config, [{ op: 'setCamera', key: camera, change: { place: { on: lamp, link: 'neck' } } }], linksOf);
+    expect(resolveBench(withCamera, again).cameras[0]!.place).toMatchObject({ link: 'neck', at: { x: 0, y: 0, z: 0 }, front: { x: 0, y: 0, z: 1 } });
+    const { config: unsaid } = applyOperations(config, [{ op: 'setCamera', key: camera, change: { place: null } }], linksOf);
+    expect(unsaid.cameras[camera]).toEqual({ label: 'Head camera' });
+    expect(resolveBench(withCamera, unsaid).cameras[0]).toMatchObject({ place: null, origins: { place: 'default' } });
 
-    // Said to be on a robot and to stand on the bench: it is on the robot, and that is probably not what was meant.
-    const both = resolveBench(withCamera, applyOperations(EMPTY_BENCH, [{ op: 'setCamera', key: camera, change: { mountedOn: lamp, place: { x: 0, z: 0, yaw: 0 } } }], linksOf).config);
-    expect(both.cameras[0]).toMatchObject({ mountedOn: lamp, place: null });
-    expect(both.notes.map((note) => note.text)).toContain('Camera 1 is said to stand on the bench and to be mounted on Lamp: it is taken to be on the robot');
+    // On the bench, 0.5 m up, looking down towards the middle of the bench.
+    const looking = { at: { x: 1.1, y: 0.5, z: 0.7 }, front: { x: -1.1, y: -0.5, z: -0.7 } };
+    const stood = applyOperations(EMPTY_BENCH, [{ op: 'setCamera', key: camera, change: { place: looking } }]).config;
+    const standing = resolveBench(withCamera, stood).cameras[0]!;
+    expect(standing.place).toMatchObject({ on: 'bench', link: null, at: looking.at });
+    expect(Math.hypot(standing.place!.front.x, standing.place!.front.y, standing.place!.front.z)).toBeCloseTo(1, 5);
+    expect(standing.place!.front.x / standing.place!.front.z).toBeCloseTo(1.1 / 0.7, 5);
 
-    // A mount kept from before may name a link the robot turned out not to have.
-    const stray = applyOperations(EMPTY_BENCH, [{ op: 'setCamera', key: camera, change: { mountedOn: lamp, mount: { link: 'wrist' } } }]).config;
-    const strayNotes = resolveBench(withCamera, stray).notes.map((note) => [note.level, note.text]);
-    expect(strayNotes).toEqual(
-      expect.arrayContaining([['error', 'Camera 1 is said to be mounted on Lamp\'s link "wrist", which its description does not have; its links are base_link, turntable, upper_arm, forearm, neck, head']]),
+    // A place kept from before may name a link the robot turned out not to have.
+    const stray = applyOperations(EMPTY_BENCH, [{ op: 'setCamera', key: camera, change: { place: { on: lamp, link: 'wrist' } } }]).config;
+    expect(resolveBench(withCamera, stray).notes.map((note) => [note.level, note.text])).toEqual(
+      expect.arrayContaining([['error', 'Camera 1 is said to be on Lamp\'s link "wrist", which its description does not have; its links are base_link, turntable, upper_arm, forearm, neck, head']]),
     );
 
-    // In words.
-    const words = describeBench(both, withCamera);
-    expect(words).toContain(
-      `1. Camera 1: QDT_USB_VIDEO_FRAMES in /d/usbvideo/1; mounted on ${lamp} (as configured), on its link base_link (by default), at the link's origin, turned as the link is; named by default.`,
-    );
+    // In words, in the frame of what it is on.
     expect(describeBench(resolveBench(withCamera, config), withCamera)).toContain(
-      `1. Head camera: QDT_USB_VIDEO_FRAMES in /d/usbvideo/1; mounted on ${lamp} (as configured), on its link head (as configured), x 0.020 m, y 0.030 m, z -0.010 m from the link's origin, turned 0.00, 0.50, 1.50 rad from the link; named as configured.`,
+      `1. Head camera: QDT_USB_VIDEO_FRAMES in /d/usbvideo/1; on Lamp (${lamp})'s link head at x 0.020 m, y 0.030 m, z -0.010 m, its top along the link's +y, facing along the link's +x (as configured); named as configured.`,
     );
-    expect(describeBench(resolveBench(withCamera, said), withCamera)).toContain(
-      'standing on the bench at x 1.10 m, z 0.70 m, turned -2.40 rad (as configured), 0.50 m up (as configured), tilted 0.45 rad down (as configured); named by default.',
+    expect(describeBench(resolveBench(withCamera, onRobot), withCamera)).toContain(`on Lamp (${lamp}) at x 0.000 m, y 0.000 m, z 0.000 m, upright, facing the way the robot faces (as configured)`);
+    expect(describeBench(resolveBench(withCamera, stood), withCamera)).toMatch(/; on the bench at x 1\.10 m, y 0\.50 m, z 0\.70 m, its top \(-?[0-9.]+, [0-9.]+, -?[0-9.]+\), facing \(-0\.79, -0\.36, -0\.50\) \(as configured\); named by default\.$/m);
+  });
+
+  it('put a robot on a wall, on another robot or on one of its links, and refuse one on itself or round a ring', () => {
+    const lamp = robotKey(busAt('/dev/ttyACM1'));
+    const arm = robotKey(busAt('/dev/ttyACM0'));
+    const other = robotKey(busAt('/dev/ttyACM4'));
+    const linksOf = (robot: string) => resolveBench(facts, EMPTY_BENCH).robots.find((entry) => entry.key === robot)?.device?.links ?? null;
+    // On the far wall, 0.4 m up: its top points out of the wall, towards the operator, and it faces down.
+    const { config, problems } = applyOperations(
+      EMPTY_BENCH,
+      [
+        { op: 'set', key: arm, change: { place: { at: { x: 0, y: 0.4, z: -1 }, up: { x: 0, y: 0, z: 1 }, front: { x: 0, y: -1, z: 0 } } } },
+        { op: 'set', key: lamp, change: { place: { on: arm, link: 'gripperframe' } } },
+        { op: 'set', key: other, change: { place: { on: lamp, at: { x: 0, y: 0.1, z: 0 } } } },
+      ],
+      linksOf,
     );
+    expect(problems).toEqual([]);
+    const resolved = resolveBench(facts, config);
+    const placeOfRobot = (key: string) => resolved.robots.find((robot) => robot.key === key)!.place;
+    expect(placeOfRobot(arm)).toEqual({ on: 'bench', link: null, at: { x: 0, y: 0.4, z: -1 }, up: { x: 0, y: 0, z: 1 }, front: { x: 0, y: -1, z: 0 } });
+    expect(placeOfRobot(lamp)).toMatchObject({ on: arm, link: 'gripperframe', at: { x: 0, y: 0, z: 0 } });
+    // On a robot, a place left without "at" is the robot's origin, not a spot on the floor.
+    expect(placeOfRobot(other)).toMatchObject({ on: lamp, link: null, at: { x: 0, y: 0.1, z: 0 } });
+    expect(resolved.notes.filter((note) => note.level === 'error')).toEqual([]);
+    const words = describeBench(resolved, facts);
+    expect(words).toContain('   on the bench at x 0.00 m, y 0.40 m, z -1.00 m, its top towards the operator, facing down.');
+    expect(words).toContain(`   on SO-101 follower (${arm})'s link gripperframe at x 0.000 m, y 0.000 m, z 0.000 m, its top along the link's +y, facing along the link's +z.`);
+    // On itself, or on a robot that is on it in turn: refused, and nothing changed.
+    expect(applyOperations(config, [{ op: 'set', key: arm, change: { place: { on: arm } } }]).problems).toEqual(['operation 1: a robot cannot be on itself']);
+    expect(applyOperations(config, [{ op: 'set', key: arm, change: { place: { on: other } } }])).toEqual({
+      config,
+      problems: [`operation 1: ${arm} would be on ${other} would be on ${lamp} would be on ${arm}: nothing of that rests on the bench`],
+    });
+    expect(applyOperations(config, [{ op: 'set', key: lamp, change: { place: { on: arm, link: 'elbow' } } }], linksOf).problems[0]).toMatch(/has no link "elbow"/);
+    // A ring written by hand, or a robot on one the station does not report: said, and drawn nowhere.
+    const ring = parseBench({ ...config, things: { ...config.things, [arm]: { place: { on: other } } } });
+    expect(ring.problems).toEqual([]);
+    expect(resolveBench(facts, ring.config).notes.filter((note) => note.level === 'error').map((note) => note.text)).toContain(
+      `SO-101 follower is on ${other}, on ${lamp}, on ${arm}, which comes back round and never rests on the bench: it is drawn nowhere`,
+    );
+    const gone = applyOperations(EMPTY_BENCH, [{ op: 'set', key: arm, change: { place: { on: 'bus:gone|/dev/ttyUSB9' } } }]).config;
+    expect(resolveBench(facts, gone).notes.map((note) => note.text)).toContain('SO-101 follower is said to be on bus:gone|/dev/ttyUSB9, which is not a robot on the bench: it is drawn nowhere until it is');
   });
 
   it('take a link off, take a robot off, and start over', () => {
@@ -362,32 +398,64 @@ describe('operations on the bench', () => {
 
   it('survive being written down and read back, and lose what is wrong on the way', () => {
     const { config } = applyOperations(EMPTY_BENCH, [
-      { op: 'set', key: 'bus:a|1', change: { label: 'Left arm', place: { x: 0.25, z: -0.1, yaw: 3 } } },
+      { op: 'set', key: 'bus:a|1', change: { label: 'Left arm', place: { at: { x: 0.25, y: 0, z: -0.1 }, front: { x: -1, y: 0, z: 0 } } } },
       { op: 'link', from: 'bus:a|1', to: 'bus:b|2' },
-      { op: 'setCamera', key: 'camera:/d/usbvideo/1', change: { mountedOn: 'bus:a|1' } },
+      { op: 'setCamera', key: 'camera:/d/usbvideo/1', change: { place: { on: 'bus:a|1', link: 'wrist' } } },
     ]);
     expect(parseBench(JSON.parse(JSON.stringify(config)))).toEqual({ config, problems: [] });
     const handWritten = parseBench({
-      version: 2,
+      version: 3,
       things: { 'bus:a|1': { label: 'Left arm', model: 'so101', speed: 9 }, 'queue:x': { label: 'No' }, 'bus:b|2': 'nothing' },
-      cameras: { 'camera:/d/usbvideo/1': { label: 'Wrist', mountedOn: 5 } },
+      cameras: { 'camera:/d/usbvideo/1': { label: 'Wrist', place: { on: 5 } } },
       links: [{ from: 'bus:a|1', to: 'bus:b|2' }, { from: 'bus:a|1', to: 'bus:a|1' }],
     });
     expect(handWritten.config).toEqual({
-      version: 1,
+      version: 2,
       things: { 'bus:a|1': { label: 'Left arm', model: 'so101' } },
       cameras: { 'camera:/d/usbvideo/1': { label: 'Wrist' } },
       links: [{ from: 'bus:a|1', to: 'bus:b|2' }],
     });
     expect(handWritten.problems).toEqual([
-      'the configuration is not version 1',
+      'the configuration is not version 2',
       '"speed" is not something a robot is described by',
       '"queue:x" is not the key of a robot',
       'a robot is described by an object',
-      'mountedOn is the key of a robot, or null',
+      '"on" is "bench", or the key of a robot on the bench ("bus:…"): a thing is on the bench, or on a robot',
       'operation 2: a link goes from one robot\'s key to another\'s',
     ]);
     expect(parseBench(null)).toEqual({ config: EMPTY_BENCH, problems: ['the configuration is not an object'] });
+  });
+
+  it('read what was kept before places were said as they are now, as the same places', () => {
+    // Catches a bench kept by an older console that comes back empty, or turned: a robot's yaw, a camera on a link
+    // turned by roll, pitch and yaw, and a camera on a stand with a height and a tilt are each the same place now.
+    const { config, problems } = parseBench({
+      version: 1,
+      things: { 'bus:a|1': { label: 'Left arm', place: { x: 0.25, z: -0.1, yaw: Math.PI / 2 } }, 'bus:b|2': { place: { x: 0.4, z: 0.35, yaw: 0 } } },
+      cameras: {
+        'camera:/d/usbvideo/1': { label: 'Wrist', mountedOn: 'bus:a|1', mount: { link: 'wrist', at: { x: 0, y: 0.02, z: 0 }, rpy: { roll: 0, pitch: 0, yaw: 0 } } },
+        'camera:/d/usbvideo/2': { place: { x: 1, z: 0.5, yaw: Math.PI, y: 0.4, pitch: 0.3 } },
+        'camera:/d/usbvideo/3': { label: 'Loose', mountedOn: null, mount: null },
+      },
+      links: [{ from: 'bus:b|2', to: 'bus:a|1' }],
+    });
+    expect(problems).toEqual([]);
+    expect(config.version).toBe(2);
+    expect(config.things).toEqual({
+      'bus:a|1': { label: 'Left arm', place: { at: { x: 0.25, y: 0, z: -0.1 }, front: { x: 1, y: 0, z: 0 } } },
+      'bus:b|2': { place: { at: { x: 0.4, y: 0, z: 0.35 } } },
+    });
+    expect(config.cameras['camera:/d/usbvideo/1']).toEqual({ label: 'Wrist', place: { on: 'bus:a|1', link: 'wrist', at: { x: 0, y: 0.02, z: 0 } } });
+    // Turned half round and tilted 0.3 rad down: it looks away from the operator, and down.
+    const tilted = placeOf(config.cameras['camera:/d/usbvideo/2']!.place!);
+    expect(tilted.at).toEqual({ x: 1, y: 0.4, z: 0.5 });
+    // Directions are written to six places.
+    expect(tilted.front.x).toBeCloseTo(0, 5);
+    expect(tilted.front.y).toBeCloseTo(-Math.sin(0.3), 5);
+    expect(tilted.front.z).toBeCloseTo(-Math.cos(0.3), 5);
+    expect(tilted.up.y).toBeCloseTo(Math.cos(0.3), 5);
+    expect(config.cameras['camera:/d/usbvideo/3']).toEqual({ label: 'Loose' });
+    expect(config.links).toEqual([{ from: 'bus:b|2', to: 'bus:a|1' }]);
   });
 });
 
@@ -464,7 +532,7 @@ describe('a bench fed with frames', () => {
     bench.noteFrame(frame());
     expect(bench.apply([{ op: 'set', key: robotKey(busAt('/dev/ttyACM4')), change: { label: 'The red one' } }])).toEqual([]);
     expect([...storage.kept.keys()]).toEqual(['normacore-cockpit.bench.8759c2e6']);
-    expect(JSON.parse(storage.kept.get('normacore-cockpit.bench.8759c2e6')!)).toEqual({ version: 1, things: { 'bus:ADAPTER-A|/dev/ttyACM4': { label: 'The red one' } }, cameras: {}, links: [] });
+    expect(JSON.parse(storage.kept.get('normacore-cockpit.bench.8759c2e6')!)).toEqual({ version: 2, things: { 'bus:ADAPTER-A|/dev/ttyACM4': { label: 'The red one' } }, cameras: {}, links: [] });
     // Another day, another address: the same adapters, so the same words.
     const again = new Bench(storage);
     again.noteFrame(frame('1800000000000000000'));
@@ -503,7 +571,7 @@ describe('a bench fed with frames', () => {
     expect(bench.robot(key)?.label).toBe('Named');
   });
 
-  it('checks a mount against the links of the robot as the bench knows it', () => {
+  it('checks a place against the links of the robot as the bench knows it', () => {
     const bench = new Bench();
     // The recorded frame has no camera: one is listed alongside its buses.
     bench.noteFrame(frame());
@@ -511,16 +579,16 @@ describe('a bench fed with frames', () => {
     bench.noteFrame(withCamera);
     const lamp = robotKey(busAt('/dev/ttyACM1'));
     const camera = 'camera:/d/usbvideo/1';
-    // The lamp is known for what it is, so its links are known: a mount on one of them is made, and on another is not.
-    expect(bench.apply([{ op: 'setCamera', key: camera, change: { mountedOn: lamp, mount: { link: 'head' } } }])).toEqual([]);
+    // The lamp is known for what it is, so its links are known: a place on one of them is made, and on another is not.
+    expect(bench.apply([{ op: 'setCamera', key: camera, change: { place: { on: lamp, link: 'head' } } }])).toEqual([]);
     expect(bench.robot(lamp)!.device!.links).toContain('head');
-    expect(bench.apply([{ op: 'setCamera', key: camera, change: { mount: { link: 'wrist' } } }])).toEqual([
+    expect(bench.apply([{ op: 'setCamera', key: camera, change: { place: { on: lamp, link: 'wrist' } } }])).toEqual([
       `operation 1: ${lamp}'s description has no link "wrist"; its links are base_link, turntable, upper_arm, forearm, neck, head`,
     ]);
-    expect(bench.resolved.cameras[0].mount.link).toBe('head');
-    // Taken back, the camera is on no robot, and so on no link.
+    expect(bench.resolved.cameras[0]!.place).toMatchObject({ on: lamp, link: 'head' });
+    // Taken back, the camera is nowhere.
     expect(bench.undo()).toBe(true);
-    expect(bench.resolved.cameras[0]).toMatchObject({ mountedOn: null, mount: { link: null, at: { x: 0, y: 0, z: 0 } } });
+    expect(bench.resolved.cameras[0]).toMatchObject({ place: null });
   });
 
   it('counts the frames a camera records by how its queue moves', () => {
@@ -535,7 +603,7 @@ describe('a bench fed with frames', () => {
     expect(bench.noteFrame(cameraFrame('4000000000', 9))).toBe(false);
     expect(bench.cameraFlow('camera:/d/usbvideo/1')).toEqual({ frames: 2, seconds: 3, perSecond: (2 / 3) });
     expect(bench.cameraFlow('camera:/d/none')).toBeNull();
-    expect(bench.resolved.cameras[0]).toMatchObject({ label: 'Camera 1', mountedOn: null, place: null });
+    expect(bench.resolved.cameras[0]).toMatchObject({ label: 'Camera 1', place: null });
   });
 });
 
@@ -548,13 +616,13 @@ describe('what was said about a bench, over time', () => {
     const before = bench.robot(key)!.label;
     expect(bench.canUndo).toBe(false);
     expect(bench.undo()).toBe(false);
-    expect(bench.apply([{ op: 'set', key, change: { label: 'Bench arm', place: { x: 0.5, z: 0, yaw: 0 } } }])).toEqual([]);
+    expect(bench.apply([{ op: 'set', key, change: { label: 'Bench arm', place: { at: { x: 0.5, y: 0, z: 0 } } } }])).toEqual([]);
     expect(bench.apply([{ op: 'set', key, change: { role: 'standalone' } }])).toEqual([]);
-    expect(bench.robot(key)).toMatchObject({ label: 'Bench arm', role: 'standalone', place: { x: 0.5, z: 0, yaw: 0 } });
+    expect(bench.robot(key)).toMatchObject({ label: 'Bench arm', role: 'standalone', place: onFloor(0.5, 0) });
     // An operation that cannot be made changes nothing, and is nothing to take back.
     expect(bench.apply([{ op: 'spin' }])).toEqual(['operation 1: "spin" is not an operation']);
     expect(bench.undo()).toBe(true);
-    expect(bench.robot(key)).toMatchObject({ label: 'Bench arm', role: 'follower', place: { x: 0.5, z: 0, yaw: 0 } });
+    expect(bench.robot(key)).toMatchObject({ label: 'Bench arm', role: 'follower', place: onFloor(0.5, 0) });
     expect(bench.undo()).toBe(true);
     expect(bench.robot(key)!.label).toBe(before);
     expect(bench.canUndo).toBe(false);

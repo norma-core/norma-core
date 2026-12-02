@@ -16,6 +16,7 @@
  */
 
 import type { CameraStream, StationFacts } from '../bench/facts.ts';
+import type { Place } from '../bench/place.ts';
 import { componentsOf, duplicatesOf, parseTree, treeToJson, type LayoutNode } from '../layout/tree.ts';
 import { applyEdit } from '../layout/edits.ts';
 import { defineKind, kindSaid } from '../layout/custom.ts';
@@ -40,7 +41,8 @@ export interface StationForAgent {
   endpoint: string;
   /** Every queue the station showed in its latest frame, by the name of its type, and what became of its payload there. */
   queues: { id: string; type: string; state: string }[];
-  robots: { key: string; label: string; model: string; role: string | null; place: { x: number; z: number; yaw: number }; hidden: boolean }[];
+  /** A robot of a queue of joints, which no bench knows, has no place. */
+  robots: { key: string; label: string; model: string; role: string | null; place: Place | null; hidden: boolean }[];
   /**
    * Its cameras and what each records; `stream` is null for one whose stream no
    * component shows, which is placed as nothing. `showing` says whether its

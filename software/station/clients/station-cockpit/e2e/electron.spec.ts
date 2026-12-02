@@ -479,9 +479,11 @@ test('an agent rearranges the screen through the link, and the screen goes there
     const arm = bench.result!.robots[0];
     const armKey = arm.key as string;
     expect(bench.result!.words).toContain(',');
-    const named = await call('bench.apply', { op: 'set', key: armKey, change: { label: 'The arm by the window', place: { x: 0.7, z: 0.1, yaw: 0.4 } } });
+    // On the wall behind the bench, its top towards the operator, facing down.
+    const onWall = { at: { x: 0.7, y: 0.3, z: -0.6 }, up: { x: 0, y: 0, z: 1 }, front: { x: 0, y: -1, z: 0 } };
+    const named = await call('bench.apply', { op: 'set', key: armKey, change: { label: 'The arm by the window', place: onWall } });
     expect(named.ok, JSON.stringify(named)).toBe(true);
-    expect(named.result!.robots[0]).toMatchObject({ key: armKey, label: 'The arm by the window', place: { x: 0.7, z: 0.1, yaw: 0.4 }, origins: { label: 'config', place: 'config' } });
+    expect(named.result!.robots[0]).toMatchObject({ key: armKey, label: 'The arm by the window', place: { on: 'bench', link: null, ...onWall }, origins: { label: 'config', place: 'config' } });
     expect((await siteSaid()).robots[0]).toMatchObject({ key: armKey, label: 'The arm by the window' });
     const refusedBench = await call('bench.apply', { op: 'spin' });
     expect(refusedBench.ok).toBe(false);
@@ -545,21 +547,19 @@ test('a camera is fixed to a link of an arm through the link, and the arm is rea
     const arm = said.robots[0];
     expect(arm).toMatchObject({ model: 'so101', role: 'follower' });
     expect(said.cameras).toHaveLength(1);
-    expect(said.cameras[0]).toMatchObject({ mountedOn: null, place: null });
+    expect(said.cameras[0]).toMatchObject({ place: null });
     expect(said.notes.map((note: { text: string }) => note.text)).toContainEqual(expect.stringContaining('nothing says where Camera 1 is'));
 
     const camera = said.cameras[0].key;
-    const refused = await call('bench.apply', { op: 'setCamera', key: camera, change: { mountedOn: arm.key, mount: { link: 'wristy' } } });
+    const refused = await call('bench.apply', { op: 'setCamera', key: camera, change: { place: { on: arm.key, link: 'wristy' } } });
     expect(refused.ok).toBe(false);
     expect(refused.error!.problems![0]).toContain(`its links are base, baseframe, shoulder, upper_arm, lower_arm, wrist, gripper, gripperframe, moving_jaw_so101_v1`);
-    const mounted = await call('bench.apply', { op: 'setCamera', key: camera, change: { label: 'Wrist', mountedOn: arm.key, mount: { link: 'gripperframe', rpy: { roll: 0, pitch: 1, yaw: 0 } } } });
+    const mounted = await call('bench.apply', { op: 'setCamera', key: camera, change: { label: 'Wrist', place: { on: arm.key, link: 'gripperframe', front: { x: 0, y: -1, z: 0 } } } });
     expect(mounted.ok, JSON.stringify(mounted)).toBe(true);
     expect(mounted.result!.cameras[0]).toMatchObject({
       label: 'Wrist',
-      mountedOn: arm.key,
-      mount: { link: 'gripperframe', at: { x: 0, y: 0, z: 0 }, rpy: { roll: 0, pitch: 1, yaw: 0 } },
-      place: null,
-      origins: { label: 'config', mountedOn: 'config', mount: 'config', place: 'default', height: 'default', pitch: 'default' },
+      place: { on: arm.key, link: 'gripperframe', at: { x: 0, y: 0, z: 0 }, front: { x: 0, y: -1, z: 0 } },
+      origins: { label: 'config', place: 'config' },
     });
     // The bench is on the screen for the camera to be drawn in, with the camera's tile beside it.
     await page.waitForTimeout(1500);
@@ -571,20 +571,15 @@ test('a camera is fixed to a link of an arm through the link, and the arm is rea
     expect(shown.bench).not.toBeNull();
     expect(shown.cameras).toHaveLength(1);
 
-    const stood = await call('bench.apply', { op: 'setCamera', key: camera, change: { mountedOn: null, mount: null, place: { x: 1.1, z: 0.7, yaw: -2.4, y: 0.5, pitch: 0.45 } } });
+    const stood = await call('bench.apply', { op: 'setCamera', key: camera, change: { place: { at: { x: 1.1, y: 0.5, z: 0.7 }, front: { x: -1.1, y: -0.5, z: -0.7 } } } });
     expect(stood.ok, JSON.stringify(stood)).toBe(true);
-    expect(stood.result!.cameras[0]).toMatchObject({
-      mountedOn: null,
-      mount: { link: null },
-      place: { x: 1.1, z: 0.7, yaw: -2.4, y: 0.5, pitch: 0.45 },
-      origins: { mountedOn: 'config', mount: 'default', place: 'config', height: 'config', pitch: 'config' },
-    });
+    expect(stood.result!.cameras[0]).toMatchObject({ place: { on: 'bench', link: null, at: { x: 1.1, y: 0.5, z: 0.7 } }, origins: { place: 'config' } });
     await page.waitForTimeout(1500);
     expect((await regionsOn()).bench).not.toBeNull();
     // Both taken back, to a camera nowhere.
-    expect((await call('bench.undo')).result!.cameras[0]).toMatchObject({ mountedOn: arm.key, mount: { link: 'gripperframe' } });
+    expect((await call('bench.undo')).result!.cameras[0]).toMatchObject({ place: { on: arm.key, link: 'gripperframe' } });
     const undone = await call('bench.undo');
-    expect(undone.result!.cameras[0]).toMatchObject({ label: 'Camera 1', mountedOn: null, place: null, origins: { label: 'default', mountedOn: 'default', mount: 'default' } });
+    expect(undone.result!.cameras[0]).toMatchObject({ label: 'Camera 1', place: null, origins: { label: 'default', place: 'default' } });
     await page.waitForTimeout(1000);
     // The HUD said nothing of a command it could not carry while the camera went on the bench and came off it.
     expect(faults).toEqual([]);

@@ -47,8 +47,8 @@ export const LAMP: RobotDevice = {
   urdf: 'devices/lamp/nc_lamp.urdf',
   motors: ['base_yaw', 'shoulder', 'elbow', 'wrist', 'head_roll'].map((name) => [{ name }]),
   links: ['base_link', 'turntable', 'upper_arm', 'forearm', 'neck', 'head'],
-  // Its description stands it up the robotics way, z upwards; the view is upright along y.
-  base: { xyz: [0, 0, 0], rpy: [-Math.PI / 2, 0, 0] },
+  // Its description stands it the robotics way, z upwards, on its base's underside at the origin; its head reaches out along +x.
+  stand: { at: [0, 0, 0], up: [0, 0, 1], front: [1, 0, 0] },
   frames: false,
 };
 

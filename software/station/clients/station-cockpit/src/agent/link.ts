@@ -44,7 +44,7 @@ export function agentWorld(model: ConsoleModel): World {
     }));
     for (const key of session.robots.keys()) {
       if (!list.some((robot) => robot.key === key)) {
-        list.push({ key, label: key, model: 'unknown', role: null, place: { x: 0, z: 0, yaw: 0 }, hidden: false });
+        list.push({ key, label: key, model: 'unknown', role: null, place: null, hidden: false });
       }
     }
     return list;

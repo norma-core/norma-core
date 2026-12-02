@@ -28,6 +28,7 @@ import { themeCss, type HudTheme } from './theme.ts';
 import { DEFAULT_THEME, DIRECTIONS } from './themes.ts';
 import type { LayoutNode } from '../layout/tree.ts';
 import { TRACE_SAMPLES } from '../console/trace.ts';
+import { placeOf } from '../bench/place.ts';
 
 /** The one site most of these tests show, and how its keys are qualified in what the scene says of it. */
 const SITE = 'arc';
@@ -441,21 +442,24 @@ describe('camera tiles', () => {
     expect(scene.grid?.covered).toEqual([expect.objectContaining({ y: 528 }), ...scene.regions.cameras]);
   });
 
-  const origin = { x: 0, y: 0, z: 0 };
-  const untitled = { roll: 0, pitch: 0, yaw: 0 };
-
   it('puts each camera on the bench where it was said to be, in the colour of its picture; one nowhere said stays off it', () => {
-    // Catches a camera on a robot drawn where the robot's base is rather than on the link it was fixed to, a stand without
-    // the height and tilt said of it, a line to a tile that is not the camera's, or a camera nothing places drawn somewhere.
-    const arm: RobotInput = { id: 'bus:A|0', label: 'SO-101 follower', pose: [0.5], place: { x: 0.4, z: -0.35, yaw: 0 } };
+    // Catches a camera on a robot that names the robot by its key in the station, where the bench knows it by its key in the
+    // site (it was drawn nowhere), a line to a tile that is not the camera's, or a camera nothing places drawn somewhere.
+    const arm: RobotInput = { id: 'bus:A|0', label: 'SO-101 follower', pose: [0.5], place: placeOf({ at: { x: 0.4, y: 0, z: -0.35 } }) };
     const tree = defaultTree({ cameras: [a, b], robots: [arm.id] });
-    const onWrist: CameraInput = camera(a, { label: 'Wrist', mountedOn: arm.id, mount: { link: 'gripperframe', at: { x: 0.01, y: 0.02, z: 0 }, rpy: { roll: 0, pitch: 0.5, yaw: 0 } }, place: null });
-    const standing: CameraInput = camera(b, { label: 'Bench', mountedOn: null, mount: { link: 'base', at: origin, rpy: untitled }, place: { x: 1.1, z: 0.7, yaw: -2.4, y: 0.5, pitch: 0.45 } });
+    const onWrist: CameraInput = camera(a, { label: 'Wrist', place: placeOf({ on: arm.id, link: 'gripperframe', at: { x: 0.01, y: 0.02, z: 0 }, front: { x: 0, y: -1, z: 0.5 } }) });
+    const standing: CameraInput = camera(b, { label: 'Bench', place: placeOf({ at: { x: 1.1, y: 0.5, z: 0.7 }, front: { x: -1.1, y: -0.5, z: -0.7 } }) });
     const scene = sceneOf({ ...base, lanes: [], robots: [arm], cameras: [onWrist, standing], layout: tree });
     const tileOf = (key: string): Rect => scene.regions.placed.find((at) => at.component.kind === 'camera' && at.component.key === key)!.rect;
     expect(scene.benches[0]!.cameras).toEqual([
-      { key: q(a), label: 'Wrist', mountedOn: arm.id, mount: onWrist.mount, place: null, color: DEFAULT_THEME.cameraColors[0] },
-      { key: q(b), label: 'Bench', mountedOn: null, mount: standing.mount, place: standing.place, color: DEFAULT_THEME.cameraColors[1] },
+      { key: q(a), label: 'Wrist', place: { ...onWrist.place!, on: q(arm.id) }, color: DEFAULT_THEME.cameraColors[0] },
+      { key: q(b), label: 'Bench', place: standing.place, color: DEFAULT_THEME.cameraColors[1] },
+    ]);
+    // A robot on that robot is on it in the site, too; one on the bench is as it was said.
+    const onArm = sceneOf({ ...base, lanes: [], robots: [arm, { ...arm, id: 'bus:B|0', place: placeOf({ on: arm.id, link: 'gripperframe' }) }], layout: defaultTree({ cameras: [], robots: [arm.id, 'bus:B|0'] }) });
+    expect(onArm.benches[0]!.robots.map((robot) => [robot.id, robot.place.on])).toEqual([
+      [q(arm.id), 'bench'],
+      [q('bus:B|0'), q(arm.id)],
     ]);
     // Each picture carries the colour of the camera it comes from: a dot before its name, and the name set off to make room for it.
     const mark = (key: string) => scene.dots.find((dot) => dot.key === `camera.arc:${key}.mark`);
@@ -631,14 +635,14 @@ describe('robot tiles', () => {
     expect(tiles.robots[0]!.rect).toEqual({ x: 28, y: 108, w: 1544, h: 398 });
     expect(tiles.benches).toEqual([]);
     // On the bench: one scene, the robot stood where it was put, and no tile.
-    const bench = sceneOf({ ...base, lanes: [], robots: [robot('SO-101', { place: { x: 0.3, z: -0.1, yaw: 1 } })], layout: defaultTree({ cameras: [], robots: ['SO-101'] }) });
+    const bench = sceneOf({ ...base, lanes: [], robots: [robot('SO-101', { place: placeOf({ at: { x: 0.3, y: 0, z: -0.1 }, front: { x: 1, y: 0, z: 0 } }) })], layout: defaultTree({ cameras: [], robots: ['SO-101'] }) });
     expect(bench.robots).toEqual([]);
     expect(bench.benches[0]).toMatchObject({
       site: SITE,
       rect: { x: 28, y: 72, w: 1149, h: 658 },
       look: { style: expect.any(Object), field: DEFAULT_THEME.colors.field, floor: DEFAULT_THEME.robot.floor, line: DEFAULT_THEME.robot.floorLine, step: 0.25 },
       orbit: { points: expect.any(Array), dwell: expect.any(Number) },
-      robots: [{ id: q('SO-101'), label: 'SO-101', pose: [0.5, 0.5], place: { x: 0.3, z: -0.1, yaw: 1 } }],
+      robots: [{ id: q('SO-101'), label: 'SO-101', pose: [0.5, 0.5], place: placeOf({ at: { x: 0.3, y: 0, z: -0.1 }, front: { x: 1, y: 0, z: 0 } }) }],
     });
   });
 
@@ -961,13 +965,13 @@ describe('several sites', () => {
   });
 
   it('give each site its own bench, with its own robots and its own orbit', () => {
-    const arm = (place: { x: number; z: number; yaw: number }): RobotInput => ({ id: 'bus:A|0', label: 'Arm', pose: [0.5], place });
+    const arm = (x: number, z: number): RobotInput => ({ id: 'bus:A|0', label: 'Arm', pose: [0.5], place: placeOf({ at: { x, y: 0, z } }) });
     const tree = row([component('bench', undefined, { weight: 1 }, { orbit: { points: ['front'] } }, SITE), component('bench', undefined, { weight: 1 }, { orbit: { points: ['behind'] } }, LAB), column([component('timeline', undefined, {}, undefined, SITE), component('timeline', undefined, {}, undefined, LAB)])]);
-    const scene = buildScene(consoleOf([siteOf(SITE, { robots: [arm({ x: 0, z: 0, yaw: 0 })] }), siteOf(LAB, { robots: [arm({ x: 0.4, z: 0.2, yaw: 1 })] })], { layout: tree }));
+    const scene = buildScene(consoleOf([siteOf(SITE, { robots: [arm(0, 0)] }), siteOf(LAB, { robots: [arm(0.4, 0.2)] })], { layout: tree }));
     // The orbit is told as the tree gave it: a named viewpoint by its name.
     expect(scene.benches.map((bench) => [bench.site, bench.robots.map((robot) => robot.id), bench.robots[0]!.place, JSON.stringify(bench.orbit.points).includes('"name":"front"'), JSON.stringify(bench.orbit.points).includes('"name":"behind"')])).toEqual([
-      [SITE, [q('bus:A|0')], { x: 0, z: 0, yaw: 0 }, true, false],
-      [LAB, [`${LAB}:bus:A|0`], { x: 0.4, z: 0.2, yaw: 1 }, false, true],
+      [SITE, [q('bus:A|0')], placeOf({ at: { x: 0, y: 0, z: 0 } }), true, false],
+      [LAB, [`${LAB}:bus:A|0`], placeOf({ at: { x: 0.4, y: 0, z: 0.2 } }), false, true],
     ]);
     expect(scene.benches[0]!.rect.x).toBeLessThan(scene.benches[1]!.rect.x);
     // No robot in a tile of its own: both are on their benches.
@@ -976,7 +980,7 @@ describe('several sites', () => {
   });
 
   it('draw one bench per view of a site, each through its named camera, with robot targets made the scene\'s own', () => {
-    const arm = (): RobotInput => ({ id: 'bus:A|0', label: 'Arm', pose: [0.5], place: { x: 0, z: 0, yaw: 0 } });
+    const arm = (): RobotInput => ({ id: 'bus:A|0', label: 'Arm', pose: [0.5], place: placeOf({}) });
     const tree = row([
       component('bench', undefined, {}, { camera: 'main', frustums: 'all' }),
       component('bench', 'close', {}, { camera: 'close' }),

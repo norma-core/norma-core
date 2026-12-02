@@ -18,7 +18,8 @@ import {
 } from '@pixi/3d';
 import { BloomEffect, OutlinePass } from '@pixi/3d/extras';
 import { Matrix, Point, Texture } from 'pixi.js';
-import { fromRollPitchYaw, type Vec3 } from '../robot/kinematics.ts';
+import { frameTurn, type Vec3 } from '../robot/kinematics.ts';
+import { ON_BENCH, type Place } from '../bench/place.ts';
 import { BENCH_LENS, defaultOrbit, ease, orbitMoment, poseAt, type Orbit, type ViewPoint } from '../layout/orbit.ts';
 import { RobotModel, type RobotSpec, MeshGeometries } from './robot.ts';
 import { rise } from './reveal.ts';
@@ -71,20 +72,16 @@ export interface BenchRingStyle {
   alpha: number;
 }
 
-/** Where a robot stands on the floor: right and towards the operator, in metres, and how far round it faces. */
-export interface BenchPlace {
-  x: number;
-  z: number;
-  yaw: number;
-}
-
 /** The parts of the scene that are one robot's. */
 interface Standing {
   model: RobotModel;
-  /** What stands the robot where it was put, and on the floor. */
+  /** The robot's own frame, where it was put: on the bench, or on another robot. Its origin is the underside of the robot's base. */
   at: Container3D;
-  place: BenchPlace;
-  /** Whether it has been given its place. */
+  /** What the robot rises into its place by, inside its own frame; what is placed on the robot itself hangs from it. */
+  rise: Container3D;
+  /** Where it was said to be; null until it is said. */
+  place: Place | null;
+  /** Whether it is where it was said to be: given its place, and what that is on is there. */
   placed: boolean;
   /** Whether nothing more of it will arrive. */
   complete: boolean;
@@ -92,8 +89,6 @@ interface Standing {
   shown: boolean;
   /** When it began to rise into its place; null until then, and again once it has. */
   rising: number | null;
-  /** How far its lowest reach is below where the robot is put: the floor is there. */
-  floorY: number;
 }
 
 /**
@@ -163,12 +158,8 @@ interface CameraPaint {
 interface Fixed {
   /** What was said, as text: compared before anything of it is built again. */
   said: string;
-  /** The robot it is fixed to, by its key; null for one standing on the bench. */
-  on: string | null;
-  /** About where on that robot. */
-  mount: SceneBenchCamera['mount'];
-  /** Where it stands, for one on the bench. */
-  place: SceneBenchCamera['place'];
+  /** Where it is, and which way it looks. */
+  place: Place;
   /** The colour that is this camera's own. */
   color: number;
   /** The camera as drawn, its lens at the node's origin; null where its robot has no link of that name, and until its robot is there. */
@@ -201,9 +192,15 @@ const NAME_GAP = 0.03;
 const CAMERA = { wide: 0.034, tall: 0.026, deep: 0.028, lens: 0.008, barrel: 0.012 } as const;
 /** The arrow from the lens that says which way the camera looks: a thin shaft, and a head at the end of it. */
 const GAZE = { shaft: 0.045, thickness: 0.0012, head: 0.016, spread: 0.005 } as const;
-/** The post a camera stands on where it stands on the bench, and the foot under it. */
+/** The post a camera stands on where it stands on the bench above the floor, and the foot under it. */
 const POST = 0.005;
 const FOOT = 0.03;
+/**
+ * The plate under every robot's base, square to its up: what a robot on a
+ * wall, a ceiling or another robot is seen to be fixed to. Its face is a
+ * millimetre under the base, so on the floor the floor hides it.
+ */
+const PLATE = { radius: 0.075, thick: 0.006, under: 0.001 } as const;
 /** Room about a stand, in metres, for the bench's camera to keep in view. */
 const STAND_ROOM = 0.06;
 /** The bench's light beside a robot tile's: more sun, less fill and sky, for shadows that show on the floor. */
@@ -236,6 +233,9 @@ export class BenchView {
   /** How a camera is drawn in each colour: made the first time a camera wants it, and shared by every camera in that colour. */
   private readonly cameraPaints = new Map<number, CameraPaint>();
   private readonly scratch = new Vector3();
+  /** The plate under every robot: one shape, and one paint in the servos' colour, shared by them all. */
+  private plateGeometry: CylinderGeometry | null = null;
+  private readonly plateMaterial = new Material3D({ baseColor: DEFAULT_STYLE.servos, roughness: 0.35, metallic: 0.6 });
   /** The floor: laid once, and sized by scaling, so that a camera which moves never builds it again. */
   private floor: Mesh3D | null = null;
   private floorMaterial: Material3D | null = null;
@@ -502,12 +502,12 @@ export class BenchView {
     let changed = false;
     for (const camera of cameras) {
       wanted.add(camera.key);
-      const said = JSON.stringify([camera.mountedOn, camera.mount, camera.place, camera.color]);
+      const said = JSON.stringify([camera.place, camera.color]);
       if (this.cameras.get(camera.key)?.said === said) {
         continue;
       }
       this.takeDown(this.cameras.get(camera.key));
-      const fixed: Fixed = { said, on: camera.mountedOn, mount: camera.mount, place: camera.place, color: camera.color, at: null, stand: null, rising: null };
+      const fixed: Fixed = { said, place: camera.place, color: camera.color, at: null, stand: null, rising: null };
       this.cameras.set(camera.key, fixed);
       this.putUp(fixed, now);
       changed = true;
@@ -564,6 +564,7 @@ export class BenchView {
     for (const standing of this.robots.values()) {
       standing.model.setStyle(look.style);
     }
+    this.plateMaterial.baseColor = look.style.servos;
     if (styleChanged || first) {
       for (const light of this.lights) {
         light.removeFromParent();
@@ -591,14 +592,23 @@ export class BenchView {
   addRobot(id: string, spec: RobotSpec): RobotModel {
     this.removeRobot(id);
     const at = new Container3D();
+    const lift = new Container3D({ parent: at });
     const model = new RobotModel(spec, this.look?.style ?? DEFAULT_STYLE, this.geometries);
-    at.addChild(model.root);
+    lift.addChild(model.root);
+    this.plateGeometry ??= new CylinderGeometry({ radiusTop: PLATE.radius, radiusBottom: PLATE.radius, height: PLATE.thick, radialSegments: 32 });
+    lift.addChild(new Mesh3D({ geometry: this.plateGeometry, material: this.plateMaterial, castShadow: true, receiveShadow: true, position: { x: 0, y: -PLATE.under - PLATE.thick / 2, z: 0 } }));
     at.visible = false;
     this.stage.addChild(at);
-    this.robots.set(id, { model, at, place: { x: 0, z: 0, yaw: 0 }, placed: false, complete: false, shown: false, rising: null, floorY: 0 });
-    // A camera said to be on this robot before the robot was there goes onto it now.
+    const standing: Standing = { model, at, rise: lift, place: null, placed: false, complete: false, shown: false, rising: null };
+    this.robots.set(id, standing);
+    // What was said to be on this robot before the robot was there goes onto it now: robots, and cameras.
+    for (const other of this.robots.values()) {
+      if (other.place?.on === id) {
+        this.attach(other);
+      }
+    }
     for (const fixed of this.cameras.values()) {
-      if (fixed.on === id) {
+      if (fixed.place.on === id) {
         this.putUp(fixed, performance.now());
       }
     }
@@ -614,19 +624,61 @@ export class BenchView {
     return this.robots.get(id)?.shown ?? false;
   }
 
-  /** Stands a robot at its place on the floor: its lowest point, over every pose it can take, rests on y = 0. */
-  place(id: string, place: BenchPlace): void {
+  /** Puts a robot where it was said to be: its base's underside at `at` in the frame of what it is on, its up and its front as said. */
+  place(id: string, place: Place): void {
     const standing = this.robots.get(id);
     if (!standing) {
       return;
     }
     standing.place = place;
-    standing.at.position.set(place.x, 0, place.z);
-    standing.at.rotation.y = place.yaw;
+    this.attach(standing);
+  }
+
+  /**
+   * The frame a place is in: the bench's, a robot's own, or one of a robot's
+   * links. Null where what it is on is not here, or has no such link.
+   */
+  private frameOf(place: Place): Container3D | null {
+    if (place.on === ON_BENCH) {
+      return this.stage;
+    }
+    const robot = this.robots.get(place.on);
+    if (!robot) {
+      return null;
+    }
+    return place.link === null ? robot.rise : (robot.model.link(place.link) ?? null);
+  }
+
+  /**
+   * Hangs a robot in the frame of what it is on, where its place says. Where
+   * that is not here, the robot waits out of sight for it; one that would
+   * hang from itself, round a ring of robots each on the next, waits for good.
+   */
+  private attach(standing: Standing): void {
+    const place = standing.place;
+    const frame = place ? this.frameOf(place) : null;
+    let ring = false;
+    for (let node: Container3D | null = frame; node; node = node.parent as Container3D | null) {
+      ring ||= node === standing.at;
+    }
+    if (!place || !frame || ring) {
+      const was = standing.placed;
+      this.stage.addChild(standing.at);
+      standing.at.visible = false;
+      standing.placed = false;
+      if (was) {
+        this.frame();
+      }
+      return;
+    }
+    frame.addChild(standing.at);
+    standing.at.position.set(place.at.x, place.at.y, place.at.z);
+    const [x, y, z, w] = frameTurn([place.up.x, place.up.y, place.up.z], [place.front.x, place.front.y, place.front.z]);
+    standing.at.quaternion.set(x, y, z, w);
     standing.placed = true;
-    // In sight from here, with only its ghost in it until it is whole: a robot is known by where it stands.
+    // In sight from here, with only its ghost in it until it is whole: a robot is known by where it is.
     standing.at.visible = true;
-    this.stand(standing);
+    standing.model.remeasure();
     this.show(standing, performance.now());
     this.frame();
   }
@@ -648,7 +700,7 @@ export class BenchView {
     }
     // A ghost was framed where it stood; the robot it becomes is within a cell of it, so the camera stays.
     const framedAtItsGhost = standing.model.ghosted;
-    this.stand(standing);
+    standing.model.remeasure();
     if (standing.model.whole) {
       standing.complete = true;
     }
@@ -679,12 +731,17 @@ export class BenchView {
       return;
     }
     const inSight = standing.placed && (standing.shown || standing.model.ghosted);
+    this.robots.delete(id);
+    // A robot on this one waits on the bench, out of sight, for it to come back; a camera on it goes with it, and comes back with it.
+    for (const other of this.robots.values()) {
+      if (other.place?.on === id) {
+        this.attach(other);
+      }
+    }
     standing.at.destroy({ children: true });
     standing.model.destroy();
-    this.robots.delete(id);
-    // What was fixed to the robot went with it; it comes back when the robot does.
     for (const fixed of this.cameras.values()) {
-      if (fixed.on === id) {
+      if (fixed.place.on === id) {
         fixed.at = null;
       }
     }
@@ -704,7 +761,9 @@ export class BenchView {
       return null;
     }
     if (!standing.shown) {
-      return this.view.worldToScreen({ x: standing.place.x, y: NAME_GAP, z: standing.place.z }, out);
+      standing.at.toGlobal(ORIGIN, this.scratch);
+      this.scratch.y += NAME_GAP;
+      return this.view.worldToScreen(this.scratch, out);
     }
     const crown = standing.model.crown();
     const over = crown ?? standing.model.centre.map((value, axis) => (axis === 1 ? value + standing.model.half[1] : value));
@@ -731,6 +790,8 @@ export class BenchView {
     for (const geometry of Object.values(this.cameraShape)) {
       geometry?.destroy();
     }
+    this.plateGeometry?.destroy();
+    this.plateMaterial.destroy();
     for (const paint of this.cameraPaints.values()) {
       paint.body.destroy();
       paint.lens.destroy();
@@ -750,13 +811,13 @@ export class BenchView {
     standing.at.visible = true;
     standing.model.showParts();
     // Measured again with every part of it in sight: a ghost's shape is within a cell of the robot's, not the robot's.
-    this.stand(standing);
+    standing.model.remeasure();
     if (standing.model.ghosted) {
       // The ghost has stood in its place already: the robot fades into it there, rather than rising through it.
       standing.model.fadeGhosts(now);
       standing.rising = null;
-      standing.at.scale.set(1, 1, 1);
-      standing.at.position.y = -standing.floorY;
+      standing.rise.scale.set(1, 1, 1);
+      standing.rise.position.y = 0;
       return;
     }
     standing.rising = now;
@@ -766,8 +827,8 @@ export class BenchView {
   /** Puts a rising robot where it has got to: growing from the floor and settling onto it. */
   private raise(standing: Standing, now: number): void {
     const at = rise(now - standing.rising!);
-    standing.at.scale.set(at.scale, at.scale, at.scale);
-    standing.at.position.y = -standing.floorY - at.below;
+    standing.rise.scale.set(at.scale, at.scale, at.scale);
+    standing.rise.position.y = -at.below;
     if (at.done) {
       standing.rising = null;
     }
@@ -787,25 +848,27 @@ export class BenchView {
   private putUp(fixed: Fixed, now: number): void {
     const paint = this.paintFor(fixed.color);
     const shape = this.cameraShapeOf();
-    if (fixed.on !== null) {
-      // A child of the link: it goes wherever the arm takes it, and is shown when the robot is.
-      const at = this.robots.get(fixed.on)?.model.mount(fixed.mount) ?? null;
-      if (at) {
+    const place = fixed.place;
+    const [x, y, z, w] = frameTurn([place.up.x, place.up.y, place.up.z], [place.front.x, place.front.y, place.front.z]);
+    if (place.on !== ON_BENCH) {
+      // In the frame of the robot or its link: it goes wherever the arm takes it, and is shown when the robot is.
+      const frame = this.frameOf(place);
+      if (frame) {
+        const at = new Container3D({ parent: frame, position: place.at });
+        at.quaternion.set(x, y, z, w);
         this.drawCamera(at, paint, shape);
         fixed.at = at;
       }
       return;
     }
-    const place = fixed.place;
-    if (!place) {
-      return;
+    // On the bench, on a post from the floor up to its lens where its lens is above the floor.
+    const height = Math.max(0, place.at.y);
+    const stand = new Container3D({ parent: this.stage, position: { x: place.at.x, y: place.at.y - height, z: place.at.z } });
+    if (height > 0) {
+      part(stand, shape.post, paint.body, { position: { x: 0, y: height / 2, z: 0 }, scale: { x: 1, y: height, z: 1 } });
+      part(stand, shape.foot, paint.body, { position: { x: 0, y: 0.002, z: 0 } });
     }
-    const stand = new Container3D({ parent: this.stage, position: { x: place.x, y: 0, z: place.z } });
-    part(stand, shape.post, paint.body, { position: { x: 0, y: place.y / 2, z: 0 }, scale: { x: 1, y: place.y, z: 1 } });
-    part(stand, shape.foot, paint.body, { position: { x: 0, y: 0.002, z: 0 } });
-    // Turned as its place says: tilted down, then turned about the upright.
-    const head = new Container3D({ parent: stand, position: { x: 0, y: place.y, z: 0 } });
-    const [x, y, z, w] = fromRollPitchYaw([place.pitch, 0, place.yaw]);
+    const head = new Container3D({ parent: stand, position: { x: 0, y: height, z: 0 } });
     head.quaternion.set(x, y, z, w);
     this.drawCamera(head, paint, shape);
     fixed.stand = stand;
@@ -820,7 +883,7 @@ export class BenchView {
       return;
     }
     fixed.stand?.destroy({ children: true });
-    if (fixed.on !== null) {
+    if (fixed.place.on !== ON_BENCH) {
       // On a robot, only the camera is its own: the link it is fixed to stays.
       fixed.at?.destroy({ children: true });
     }
@@ -876,17 +939,10 @@ export class BenchView {
   /** What the cameras standing on the bench take up, for the bench's camera to keep in view. */
   private stands(): Reach[] {
     return [...this.cameras.values()].flatMap((fixed) => {
-      const place = fixed.place;
-      return fixed.stand && place ? [{ centre: [place.x, place.y / 2, place.z], half: [STAND_ROOM, place.y / 2 + STAND_ROOM, STAND_ROOM] }] : [];
+      const { x, y, z } = fixed.place.at;
+      const height = Math.max(0, y);
+      return fixed.stand ? [{ centre: [x, y - height / 2, z], half: [STAND_ROOM, height / 2 + STAND_ROOM, STAND_ROOM] }] : [];
     });
-  }
-
-  /** Puts a robot's lowest reach on the floor: measured where it stands, then lifted or sunk by how far off it was. */
-  private stand(standing: Standing): void {
-    standing.model.remeasure();
-    standing.floorY = standing.model.floorY;
-    standing.at.position.y = -standing.floorY;
-    standing.model.remeasure();
   }
 
   /**
