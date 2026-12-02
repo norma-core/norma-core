@@ -22,7 +22,7 @@ import { frameTurn, type Vec3 } from '../robot/kinematics.ts';
 import { ON_BENCH, type Place } from '../bench/place.ts';
 import type { Materials } from '../bench/materials.ts';
 import { BENCH_LENS, defaultOrbit, ease, orbitMoment, poseAt, type Orbit, type ViewPoint } from '../layout/orbit.ts';
-import { RobotModel, type RobotSpec, MeshGeometries } from './robot.ts';
+import { AS_LIT, HALO, INK, RobotModel, SUN_FROM, lightingOf, type RobotSpec, MeshGeometries } from './robot.ts';
 import { rise } from './reveal.ts';
 import { cameraBasis, directionOf, fitDistance, holdingOf, sightOf, type Reach, type Sight } from './fit.ts';
 import { visibilityReport, type VisibilityBox, type VisibilityPose, type ViewVisibilityReport } from './visibility.ts';
@@ -206,10 +206,6 @@ const FOOT = 0.03;
 const PLATE = { radius: 0.075, thick: 0.006, under: 0.001 } as const;
 /** Room about a stand, in metres, for the bench's camera to keep in view. */
 const STAND_ROOM = 0.06;
-/** The bench's light beside a robot tile's: more sun, less fill and sky, for shadows that show on the floor. */
-const SUN = 1.8;
-const FILL = 0.5;
-const SKY = 0.3;
 /** How strong the lines of the grid are, beside the floor. */
 const LINE_ALPHA = 0.8;
 /**
@@ -268,7 +264,7 @@ export class BenchView {
   private floorFor = 3;
 
   constructor(private readonly geometries: MeshGeometries) {
-    this.view = new View3D({ width: 1, height: 1, cull: 'off', toneMapping: 'aces', shadowQuality: 'medium', passes: [] });
+    this.view = new View3D({ width: 1, height: 1, cull: 'off', toneMapping: AS_LIT, shadowQuality: 'medium', passes: [] });
     // The HUD takes the pointer; the bench is only looked at.
     this.view.eventMode = 'none';
     this.view.root.addChild(this.stage);
@@ -571,13 +567,13 @@ export class BenchView {
         light.removeFromParent();
         light.destroy();
       }
-      // The style's light and fill are set for a robot on its own, with nothing under it. A floor wants
-      // more of its light from the one side that casts shadows, and less from every side at once: the
-      // robots' shadows show on it, and the robots keep their lit and shaded sides.
-      const sun = new DirectionalLight({ intensity: look.style.light * SUN, castShadow: true });
-      this.lights = [sun, new AmbientLight({ intensity: look.style.fill * FILL })];
+      // The bench's light is the style's as a floor wants it (`lightingOf`): more of it from the one side
+      // that casts shadows and less from every side at once, so the robots' shadows show on the floor.
+      const lit = lightingOf(look.style, 'bench');
+      const sun = new DirectionalLight({ intensity: lit.sun, castShadow: true });
+      this.lights = [sun, new AmbientLight({ intensity: lit.fill })];
       this.stage.addChild(sun, this.lights[1]!);
-      this.view.environment = { skyColor: look.style.sky, groundColor: look.style.ground, intensity: SKY };
+      this.view.environment = { skyColor: look.style.sky, groundColor: look.style.ground, intensity: lit.sky };
       for (const pass of this.passes) {
         pass.destroy();
       }
@@ -594,7 +590,7 @@ export class BenchView {
     this.removeRobot(id);
     const at = new Container3D();
     const lift = new Container3D({ parent: at });
-    const model = new RobotModel(spec, this.look?.style ?? DEFAULT_STYLE, this.geometries);
+    const model = new RobotModel(spec, this.look?.style ?? DEFAULT_STYLE, this.geometries, INK.bench);
     lift.addChild(model.root);
     this.plateGeometry ??= new CylinderGeometry({ radiusTop: PLATE.radius, radiusBottom: PLATE.radius, height: PLATE.thick, radialSegments: 32 });
     lift.addChild(model.paint(new Mesh3D({ geometry: this.plateGeometry, material: model.material('plate'), castShadow: true, receiveShadow: true, position: { x: 0, y: -PLATE.under - PLATE.thick / 2, z: 0 } }), 'plate'));
@@ -971,7 +967,7 @@ export class BenchView {
     const sun = this.lights[0] as DirectionalLight | undefined;
     if (sun) {
       const c = this.sight.centre;
-      sun.position.set(c[0] + 1.5, c[1] + 3, c[2] + 2.4);
+      sun.position.set(c[0] + SUN_FROM.x, c[1] + SUN_FROM.y, c[2] + SUN_FROM.z);
       sun.lookAt({ x: c[0], y: c[1], z: c[2] });
     }
     if (snap) {
@@ -1137,7 +1133,7 @@ export class BenchView {
     if (this.floor || !this.look) {
       return;
     }
-    this.floorMaterial = new Material3D({ baseColorTexture: this.gridTexture(this.look) ?? Texture.WHITE, roughness: 0.96, metallic: 0, uvTransform: this.floorTiles });
+    this.floorMaterial = new Material3D({ baseColorTexture: this.gridTexture(this.look) ?? Texture.WHITE, roughness: 0.96, metallic: 0, specular: { factor: 0 }, uvTransform: this.floorTiles });
     this.floor = new Mesh3D({
       geometry: new PlaneGeometry({ width: 1, height: 1 }),
       material: this.floorMaterial,
@@ -1242,15 +1238,15 @@ function colour(value: number): string {
 }
 
 /** What a robot is drawn with until a scene brings its direction's style. */
-const DEFAULT_STYLE: RobotStyle = { style: 'solid', body: 0x888888, servos: 0x222222, light: 3, fill: 0.6, sky: 0x9fb4c8, ground: 0x141a21, floor: 0x1a2232, floorLine: 0x4a6688, outline: 0, wire: 0, glow: 0 };
+const DEFAULT_STYLE: RobotStyle = { style: 'solid', body: 0x888888, servos: 0x222222, light: 1, fill: 0.6, sky: 0x9fb4c8, ground: 0x141a21, floor: 0x1a2232, floorLine: 0x4a6688, outline: 0, wire: 0, glow: 0 };
 
 export function passesForBench(style: RobotStyle): Pass3D[] {
   if (style.style === 'toon') {
-    // A robot on a bench is seen from further off than one filling a tile, so its ink is thicker to read the same.
-    return [new OutlinePass({ width: 0.006, color: style.outline })];
+    // Each part says its own outline (`materialFor`): the pass's is for anything drawn in a material that says none.
+    return [new OutlinePass({ width: INK.bench, color: style.outline })];
   }
   if (style.style === 'hologram') {
-    return [new BloomEffect({ threshold: 0.7, intensity: 1.3, radius: 0.5 })];
+    return [new BloomEffect(HALO)];
   }
   return [];
 }

@@ -17,18 +17,23 @@ export interface ThemeColors {
 /** How a robot is drawn in 3D, from its description. */
 export interface RobotStyle {
   /**
-   * `solid`: lit plastic and metal. `toon`: banded light and a hard outline,
-   * as a technical illustration. `hologram`: a lit wireframe over a dark body,
-   * with bloom.
+   * `solid`: lit plastic and metal. `toon`: one step of shade and a hard
+   * outline, as a technical illustration. `hologram`: a thing made of light,
+   * glowing on every side, with a halo.
    */
   style: 'solid' | 'toon' | 'hologram';
-  /** The printed parts, and the servos that move them. */
+  /** The printed parts, and the servos that move them, where nothing else is said of them. */
   body: number;
   servos: number;
-  /** Direct light from above, and the flat fill under it. */
+  /**
+   * How bright a face turned squarely to the light is drawn, as a multiple of
+   * its own colour: at 1 a part is the colour it is said to be. And the share
+   * of that which reaches every face, turned to the light or not; the light
+   * from above gives the rest (`lightingOf` in `robot.ts`).
+   */
   light: number;
   fill: number;
-  /** What the metal reflects: sky from above, ground from below. */
+  /** What the metal reflects: sky from above, ground from below. The sky is part of the fill. */
   sky: number;
   ground: number;
   /** The bench's floor under the robots, and the lines of the grid drawn on it. */
@@ -36,7 +41,11 @@ export interface RobotStyle {
   floorLine: number;
   /** The outline of the toon style. */
   outline: number;
-  /** The wireframe of the hologram style, and how much it glows. */
+  /**
+   * The hologram style: the theme's own light, which a part too dark to be
+   * seen as light is made up with, and the share of its colour a part gives
+   * off from every face (the light on it adds the rest where it is lit).
+   */
   wire: number;
   glow: number;
 }

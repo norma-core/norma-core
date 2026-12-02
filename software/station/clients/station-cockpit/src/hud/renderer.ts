@@ -93,7 +93,7 @@ const NAME_COMING = 0.45;
 const CAMERA_NAME_GAP = 0.035;
 /** The colours of the frustums a view draws of the others: one each, round again where there are more. */
 const FRUSTUM_COLORS = [0x4cc9f0, 0xf72585, 0xffd166, 0x80ed99, 0xb18cff] as const;
-const DEFAULT_ROBOT_STYLE: RobotStyle = { style: 'solid', body: 0x888888, servos: 0x222222, light: 3, fill: 0.6, sky: 0x9fb4c8, ground: 0x141a21, floor: 0x1a2232, floorLine: 0x4a6688, outline: 0, wire: 0, glow: 0 };
+const DEFAULT_ROBOT_STYLE: RobotStyle = { style: 'solid', body: 0x888888, servos: 0x222222, light: 1, fill: 0.6, sky: 0x9fb4c8, ground: 0x141a21, floor: 0x1a2232, floorLine: 0x4a6688, outline: 0, wire: 0, glow: 0 };
 
 function drawRect(graphics: Graphics, rect: SceneRect): void {
   graphics.clear();

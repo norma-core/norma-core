@@ -100,7 +100,7 @@ describe('a material in words for an agent', () => {
       expect(problems).toEqual([]);
     }
     expect(stylesWords()).toBe(
-      'solid shows all of it; toon shows baseColor, opacity, roughness as the size of its highlight, and not metallic or emissive; hologram shows metallic, roughness, opacity, baseColor as the tint under the wireframe, emissive in place of the glow of the wireframe',
+      'solid shows all of it; toon shows baseColor, opacity, roughness as the size of its highlight, and not metallic or emissive; hologram shows metallic, roughness, opacity, baseColor as the colour of its light, made up with the theme’s where it is too dark to be seen, emissive in place of its glow',
     );
   });
 });

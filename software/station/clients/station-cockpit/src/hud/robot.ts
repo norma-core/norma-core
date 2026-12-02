@@ -1,7 +1,8 @@
 import { AmbientLight, Container3D, CubeGeometry, DirectionalLight, Geometry3D, Material3D, Mesh3D, Quaternion, View3D, type BaseMaterial3D, type Box, type Camera3D, type Pass3D } from '@pixi/3d';
-import { BloomEffect, OutlinePass, ToonMaterial } from '@pixi/3d/extras';
+import { BloomEffect, OutlinePass, ToonMaterial, solidMeshDescriptor } from '@pixi/3d/extras';
 import { frameTurn, fromRollPitchYaw, send, undo, type Quat, type Vec3 } from '../robot/kinematics.ts';
 import type { MeshGeometry } from '../robot/stl.ts';
+import { smoothNormals } from '../robot/smooth.ts';
 import { meshFiles, rootLink, type Joint, type RobotDescription, type Visual } from '../robot/urdf.ts';
 import type { Drives, Stand } from '../robot/identify.ts';
 import { driveOf, localFrame, type Drive } from '../robot/pose.ts';
@@ -9,6 +10,7 @@ import { fitDistance, sightOf } from './fit.ts';
 import { REVEAL_MS, rise } from './reveal.ts';
 import { ghostOf, type GhostMesh } from '../robot/ghosts.ts';
 import { sameRobotStyle, type RobotStyle } from './theme.ts';
+import { colourOf, lightnessOf, lightnessOfLight, linearOf, luminanceOf, mixed, type Linear } from './colour.ts';
 import { partMaterial, type Material, type Materials, type Part } from '../bench/materials.ts';
 
 /** How much of a ghost shows before it fades out: enough to be read as an arm, not as the robot itself. */
@@ -38,14 +40,76 @@ interface Moved {
   node: Container3D;
 }
 
+/**
+ * How far a toon outline stands out from a part, in metres: on a tile, and on
+ * a bench. A pass's own width is in each mesh's own units, and the meshes are
+ * not all in the same ones (an SO-101's are metres, an ElRobot's millimetres),
+ * so every part says its own outline, the same on every robot (`materialFor`).
+ */
+export const INK = { tile: 0.002, bench: 0.002 } as const;
+
+/**
+ * Light is shown as it falls, with no film curve after it: a curve made for
+ * photographs pales a strong colour and turns its hue (an orange arm came out
+ * apricot), and a part is lit to be the colour it is said to be (`lightingOf`).
+ */
+export const AS_LIT = 'none' as const;
+
+/**
+ * Where the light comes from, from what it shines on: above, and to the right
+ * and the front, so that the faces turned up and the faces turned to someone
+ * looking from the front are both lit. Stood higher, it lit the tops a little
+ * more squarely and left the sides people look at in a toon part's shade.
+ */
+export const SUN_FROM = { x: 1.5, y: 3, z: 2.4 } as const;
+
+/** The toon shader takes the sun whole and this much of the flat fill; the lit one gives back a π-th of both. */
+const TOON_FILL = 0.4;
+
+/**
+ * Where a robot is lit: alone on a tile, or on the bench. The bench gives
+ * half of its fill to the sun instead, so that shadows show on its floor.
+ * `sky` is how strongly the sky is there, for metal to reflect: it tints what
+ * it lights, so it is kept to a part of the fill.
+ */
+export const LIT = { tile: { fill: 1, sky: 0.5 }, bench: { fill: 0.5, sky: 0.3 } } as const;
+
+/**
+ * The lights a style asks for, as the library's lights take them. A face
+ * turned squarely to the light is drawn `style.light` times its own colour:
+ * at 1, the colour it is said to be. `style.fill` of that reaches every face,
+ * turned to the light or not: the sky's light on a face turned up, and a flat
+ * fill for what the sky leaves short. The light from above gives the rest.
+ */
+export function lightingOf(style: RobotStyle, where: keyof typeof LIT): { sun: number; fill: number; sky: number } {
+  const share = Math.min(1, Math.max(0, style.fill * LIT[where].fill));
+  const fromAllRound = style.light * share;
+  const fromAbove = style.light * (1 - share);
+  if (style.style === 'toon') {
+    // A toon part takes nothing from the sky.
+    return { sun: fromAbove, fill: fromAllRound / TOON_FILL, sky: LIT[where].sky };
+  }
+  const above = luminanceOf(linearOf(style.sky));
+  const sky = above > 0 ? Math.min(LIT[where].sky, fromAllRound / above) : LIT[where].sky;
+  return { sun: fromAbove * Math.PI, fill: Math.max(0, fromAllRound - above * sky) * Math.PI, sky };
+}
+
+/**
+ * The halo round a hologram: what is bright spreads a little of its light
+ * about it. On the dark floor a little is plenty, and a soft edge of light is
+ * what makes a thing look lit from within; on the part itself the same light
+ * is added to what is already bright, and more of it would wash every face to
+ * one white. So it is weak and wide.
+ */
+export const HALO = { threshold: 0.7, intensity: 0.55, radius: 0.65 } as const;
+
 /** The passes a style draws with: an ink outline for the toon style, bloom for the hologram. */
 function passesFor(style: RobotStyle): Pass3D[] {
   if (style.style === 'toon') {
-    // The width is in the mesh's own units. These are metres, and the parts centimetres.
-    return [new OutlinePass({ width: 0.002, color: style.outline })];
+    return [new OutlinePass({ width: INK.tile, color: style.outline })];
   }
   if (style.style === 'hologram') {
-    return [new BloomEffect({ threshold: 0.7, intensity: 1.3, radius: 0.5 })];
+    return [new BloomEffect(HALO)];
   }
   return [];
 }
@@ -123,7 +187,7 @@ export class RobotModel {
   private readonly waiting: Array<{ node: Container3D; link: string; visual: Visual }> = [];
   private readonly geometries = new Map<string, Geometry3D>();
   /** The station's own parts as drawn: each mesh, the link it is on, and whether it is a printed part or a servo. */
-  private readonly parts: Array<{ mesh: Mesh3D; link: string; part: 'body' | 'servos' }> = [];
+  private readonly parts: Array<{ mesh: Mesh3D; link: string; part: 'body' | 'servos'; unit: number }> = [];
   /** Meshes that are not the robot's own but are drawn in one of its parts' materials: the plate a bench stands it on. */
   private readonly painted: Array<{ mesh: Mesh3D; part: Part }> = [];
   /** The style and the materials it is drawn in, and the materials made of them: one for each that differs, shared by every part drawn in it. */
@@ -154,6 +218,8 @@ export class RobotModel {
     style: RobotStyle,
     /** The geometries shared with every other robot of the model. */
     private readonly shared: MeshGeometries,
+    /** How far a toon outline stands out from its parts, in metres: a robot on a bench is seen from further off than one on a tile. */
+    private readonly ink: number = INK.tile,
   ) {
     // The stand is the robot's own frame said in the description's; the description's frame in the robot's is the stand undone.
     const { stand } = spec;
@@ -279,7 +345,8 @@ export class RobotModel {
         const mesh = read();
         // An STL brings its triangles in order and no index buffer; one is added, vertex by vertex.
         const indices = Uint32Array.from({ length: mesh.positions.length / 3 }, (_, vertex) => vertex);
-        return new Geometry3D({ positions: mesh.positions, normals: mesh.normals, indices });
+        // A curve saved as flat strips is one surface again: lit as one, and outlined by one line.
+        return new Geometry3D({ positions: mesh.positions, normals: smoothNormals(mesh.positions, mesh.normals), indices });
       });
       this.geometries.set(file, geometry);
     }
@@ -311,7 +378,7 @@ export class RobotModel {
     const before = [...this.made.values()];
     this.made.clear();
     for (const part of this.parts) {
-      part.mesh.material = this.material(part.part, part.link);
+      part.mesh.material = this.material(part.part, part.link, part.unit);
     }
     for (const { mesh, part } of this.painted) {
       mesh.material = this.material(part);
@@ -326,14 +393,21 @@ export class RobotModel {
 
   private styleKey = '';
 
-  /** What one of the robot's parts is drawn in, on a link or the robot as a whole: made the first time a part wants it, and shared by every part said alike. */
-  material(part: Part, link: string | null = null): BaseMaterial3D {
+  /**
+   * What one of the robot's parts is drawn in, on a link or the robot as a
+   * whole: made the first time a part wants it, and shared by every part said
+   * alike. `unit` is how many metres one of the mesh's own units is: a toon
+   * outline is drawn in those, so parts of meshes in other units are drawn in
+   * a material of their own, the same but for that.
+   */
+  material(part: Part, link: string | null = null, unit = 1): BaseMaterial3D {
     const said = partMaterial(this.materials, part, link);
     const kind = part === 'body' ? 'body' : 'servos';
-    const key = `${kind}:${JSON.stringify(said)}`;
+    const style = this.drawnStyle ?? FALLBACK_STYLE;
+    const key = `${kind}:${style.style === 'toon' ? unit : ''}:${JSON.stringify(said)}`;
     let material = this.made.get(key);
     if (!material) {
-      material = materialFor(this.drawnStyle ?? FALLBACK_STYLE, kind, said);
+      material = materialFor(style, kind, said, this.ink / unit);
       this.made.set(key, material);
     }
     return material;
@@ -506,9 +580,11 @@ export class RobotModel {
     const [r, g, b] = visual.color;
     // The descriptions paint their servos black and their printed parts anything else.
     const servo = r + g + b < 0.2;
+    // How many metres one of the mesh's own units is, as the description scales it.
+    const unit = Math.cbrt(Math.abs(visual.scale[0] * visual.scale[1] * visual.scale[2])) || 1;
     const mesh = new Mesh3D({
       geometry,
-      material: this.material(servo ? 'servos' : 'body', link),
+      material: this.material(servo ? 'servos' : 'body', link, unit),
       position: { x: visual.origin.xyz[0], y: visual.origin.xyz[1], z: visual.origin.xyz[2] },
       quaternion: { x: turn[0], y: turn[1], z: turn[2], w: turn[3] },
       scale: { x: visual.scale[0], y: visual.scale[1], z: visual.scale[2] },
@@ -517,7 +593,7 @@ export class RobotModel {
       visible: this.partsShown,
       parent: node,
     });
-    this.parts.push({ mesh, link, part: servo ? 'servos' : 'body' });
+    this.parts.push({ mesh, link, part: servo ? 'servos' : 'body', unit });
   }
 
   /**
@@ -582,7 +658,7 @@ export class RobotView {
   constructor(readonly spec: RobotSpec, style: RobotStyle, shared: MeshGeometries) {
     // The passes are given at construction: the view builds its render graph around them.
     this.passes = passesFor(style);
-    this.view = new View3D({ width: 1, height: 1, cull: 'off', toneMapping: 'aces', passes: this.passes });
+    this.view = new View3D({ width: 1, height: 1, cull: 'off', toneMapping: AS_LIT, passes: this.passes });
     this.view.camera.fov = LENS;
     // The HUD takes the pointer; the robot is only looked at.
     this.view.eventMode = 'none';
@@ -679,12 +755,13 @@ export class RobotView {
       light.removeFromParent();
       light.destroy();
     }
-    const sun = new DirectionalLight({ intensity: style.light, position: { x: 1.5, y: 3, z: 2.4 } });
+    const lit = lightingOf(style, 'tile');
+    const sun = new DirectionalLight({ intensity: lit.sun, position: { ...SUN_FROM } });
     sun.lookAt({ x: 0, y: 0, z: 0 });
-    const fill = new AmbientLight({ intensity: style.fill });
+    const fill = new AmbientLight({ intensity: lit.fill });
     this.view.root.addChild(sun, fill);
     this.lights = [sun, fill];
-    this.view.environment = { skyColor: style.sky, groundColor: style.ground, intensity: 1 };
+    this.view.environment = { skyColor: style.sky, groundColor: style.ground, intensity: lit.sky };
 
     // The passes belong to the style, so they go with it.
     if (this.view.passes.length !== this.passes.length || this.view.passes.some((pass) => !this.passes.includes(pass))) {
@@ -770,42 +847,126 @@ function normalsOf(positions: Float32Array, indices: Uint32Array): Float32Array 
 }
 
 /** What a robot is drawn with before any style is given: the bench gives one as soon as it has one. */
-const FALLBACK_STYLE: RobotStyle = { style: 'solid', body: 0x888888, servos: 0x222222, light: 3, fill: 0.6, sky: 0x9fb4c8, ground: 0x141a21, floor: 0x1a2232, floorLine: 0x4a6688, outline: 0, wire: 0, glow: 0 };
+const FALLBACK_STYLE: RobotStyle = { style: 'solid', body: 0x888888, servos: 0x222222, light: 1, fill: 0.6, sky: 0x9fb4c8, ground: 0x141a21, floor: 0x1a2232, floorLine: 0x4a6688, outline: 0, wire: 0, glow: 0 };
 
-/** The size of a toon highlight on a part said to be a mirror; one half rough has the library's own, 0.15, and a matte one none. */
-const TOON_HIGHLIGHT = 0.3;
+/**
+ * The size of a toon highlight on a part said to be a mirror, as the share of
+ * the way round from facing the light that still shines; a matte part has
+ * none. A highlight is how a drawing says gloss, and it says it by being
+ * there, small and sharp: one that covers a face is read as another colour.
+ */
+const TOON_HIGHLIGHT = 0.2;
+
+/**
+ * The light a toon part catches at its edge, added to its colour: little on a
+ * light part, which it would only pale, and more the darker the part, which
+ * has no shading to show its shape by and is seen by its edge instead.
+ */
+const TOON_RIM = { light: 0.06, dark: 0.3 } as const;
+
+/** A part darker than this is outlined in the lighter line: ink does not show on it. */
+const DARK_PART = 0.45;
 
 /** How each style draws a printed part and a servo where nothing is said of it: the style's own colour, and these. */
 const AS_DRAWN = {
   solid: { body: { roughness: 0.5, metallic: 0.05 }, servos: { roughness: 0.35, metallic: 0.6 } },
-  hologram: { body: { roughness: 0.4, metallic: 0.3, glow: 0.26 }, servos: { roughness: 0.3, metallic: 0.6, glow: 0.1 } },
-  toon: { body: { rim: 0.15 }, servos: { rim: 0.1 } },
+  hologram: { body: { roughness: 0.4, metallic: 0 }, servos: { roughness: 0.3, metallic: 0 } },
+  toon: { body: { roughness: 0.6 }, servos: { roughness: 0.4 } },
 } as const;
 
 /**
- * A part as the style draws it, made of what it is said to be made of. Each
- * style draws what it can (`shared/materials.ts` says what): the toon style
- * shows a part's colour, how much it hides and, as the size of its highlight,
- * how rough it is; the hologram's glow is the part's own light where one is
- * said. What is not said is the style's.
+ * A hologram is made of light. A part gives off a share of its colour from
+ * every face (the style's `glow`), and the light on it adds the rest where it
+ * faces the light: its lit side is the colour it is said to be, its far side
+ * that share of it, and no side of it is dark.
+ *
+ * A colour too dark to be seen as light (black gives none off) is made up
+ * with the theme's own light until it looks as light as `least`, by OKLab's
+ * lightness: dim, of the theme's hue, and still there. A full blue or red is
+ * lighter than that, and is left as it is said.
  */
-function materialFor(style: RobotStyle, kind: 'body' | 'servos', said: Material): BaseMaterial3D {
+const HOLOGRAM = { least: 0.45 } as const;
+
+/** The light a hologram part of a colour is seen in: its own, made up with the theme's where it is too dark to be seen. */
+function seenAs(colour: number, wire: number): Linear {
+  const own = linearOf(colour);
+  const theme = linearOf(wire);
+  const madeUp = (more: number): Linear => [own[0] + theme[0] * more, own[1] + theme[1] * more, own[2] + theme[2] * more];
+  if (lightnessOfLight(own) >= HOLOGRAM.least || lightnessOfLight(theme) <= HOLOGRAM.least) {
+    return own;
+  }
+  // How light it looks rises with every bit of the theme's light added, so the least that is enough is found by halving.
+  let low = 0;
+  let high = 1;
+  for (let step = 0; step < 16; step += 1) {
+    const middle = (low + high) / 2;
+    if (lightnessOfLight(madeUp(middle)) < HOLOGRAM.least) {
+      low = middle;
+    } else {
+      high = middle;
+    }
+  }
+  return madeUp(high);
+}
+
+/**
+ * The line a toon part is outlined in: the style's ink, and on a part too
+ * dark for ink to show on, a line half-way from the ink to the style's own
+ * body, so that dark parts side by side are still told apart.
+ */
+function lineOn(part: number, style: RobotStyle): number {
+  return lightnessOf(part) < DARK_PART ? mixed(style.outline, style.body, 0.5) : style.outline;
+}
+
+/**
+ * A part as the style draws it, made of what it is said to be made of. What
+ * is said is drawn as said; what is not is the style's, by a rule short
+ * enough to say (`shared/materials.ts` tells an agent what each style shows):
+ *
+ * - every style lights a part so that the side of it turned to the light is
+ *   the colour it is said to be (`lightingOf`);
+ * - `toon` steps from that to one darker band inside an ink line, with a
+ *   highlight the smaller the rougher the part, and on a dark part a lighter
+ *   line and more light at its edge, since shading does not show on it;
+ * - `hologram` gives off a share of the part's colour from every face, so
+ *   that no side of it is dark, and makes a colour too dark to be seen as
+ *   light up with the theme's.
+ */
+function materialFor(style: RobotStyle, kind: 'body' | 'servos', said: Material, ink: number = INK.tile): BaseMaterial3D {
   const baseColor = said.baseColor ?? style[kind];
-  const seen = said.opacity !== undefined && said.opacity < 1 ? { alphaMode: 'blend' as const, alpha: said.opacity } : {};
+  const seeThrough = said.opacity !== undefined && said.opacity < 1;
+  const seen = seeThrough ? { alphaMode: 'blend' as const, alpha: said.opacity } : {};
   if (style.style === 'toon') {
-    const highlight = said.roughness === undefined ? {} : { specularSize: TOON_HIGHLIGHT * (1 - said.roughness) };
-    return new ToonMaterial({ baseColor, bands: 2, rimIntensity: AS_DRAWN.toon[kind].rim, ...highlight, ...seen });
+    const dark = 1 - lightnessOf(baseColor);
+    // The ink outline is the part's back faces, grown and drawn solid before anything see-through is: a part
+    // that lets what is behind it show would show its own ink instead, and be drawn grey. It goes without.
+    // `ink` is in the mesh's own units, so that the line is as wide on every robot whatever its meshes are in.
+    const outline = seeThrough ? false : { shaderDescriptor: solidMeshDescriptor({ color: lineOn(baseColor, style), extrude: ink }) };
+    return new ToonMaterial({
+      baseColor,
+      bands: 2,
+      specularSize: TOON_HIGHLIGHT * (1 - (said.roughness ?? AS_DRAWN.toon[kind].roughness)),
+      rimIntensity: TOON_RIM.light + (TOON_RIM.dark - TOON_RIM.light) * dark * dark,
+      outline: !seeThrough,
+      passes: { outline },
+      ...seen,
+    });
   }
   const light = said.emissive === undefined ? null : { color: said.emissive, strength: 1 };
   if (style.style === 'hologram') {
     const drawn = AS_DRAWN.hologram[kind];
+    const surface = { roughness: said.roughness ?? drawn.roughness, metallic: said.metallic ?? drawn.metallic, flatShading: true, ...seen };
+    if (light) {
+      // A part said to give off a light of its own gives off that, and is otherwise as it is said to be.
+      return new Material3D({ baseColor, emissive: light, ...surface });
+    }
+    // What it gives off and what the light adds come to its colour (`HOLOGRAM`).
+    const shown = seenAs(baseColor, style.wire);
+    const share = Math.min(1, Math.max(0, style.glow));
     return new Material3D({
-      baseColor,
-      roughness: said.roughness ?? drawn.roughness,
-      metallic: said.metallic ?? drawn.metallic,
-      flatShading: true,
-      emissive: light ?? { color: style.wire, strength: style.glow * drawn.glow },
-      ...seen,
+      baseColor: colourOf([shown[0] * (1 - share), shown[1] * (1 - share), shown[2] * (1 - share)]),
+      emissive: { color: colourOf(shown), strength: share },
+      ...surface,
     });
   }
   const drawn = AS_DRAWN.solid[kind];

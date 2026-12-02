@@ -43,7 +43,7 @@ const carbon: HudTheme = {
   trace: { width: 2.5, halo: [] },
   wordGlow: { blur: 0, alpha: 0 },
   grid: { style: 'lines', step: 96, alpha: 1, dot: 0 },
-  robot: { style: 'solid', body: 0xdde2e8, servos: 0x272c33, light: 3.2, fill: 0.6, sky: 0x9fb4c8, ground: 0x141a21, floor: 0x1a2232, floorLine: 0x4a6688, outline: 0, wire: 0, glow: 0 },
+  robot: { style: 'solid', body: 0xdde2e8, servos: 0x272c33, light: 1, fill: 0.6, sky: 0x9fb4c8, ground: 0x141a21, floor: 0x2d3447, floorLine: 0x4a6688, outline: 0, wire: 0, glow: 0 },
   dom: {
     panelAlpha: 0.78,
     edgeAlpha: 0.18,
@@ -90,7 +90,9 @@ const daylight: HudTheme = {
   trace: { width: 2, halo: [] },
   wordGlow: { blur: 0, alpha: 0 },
   grid: { style: 'lines', step: 48, alpha: 1, dot: 0 },
-  robot: { style: 'toon', body: 0xece9e1, servos: 0x262a31, light: 2.2, fill: 1.0, sky: 0xffffff, ground: 0xcfcac0, floor: 0xc4bfb2, floorLine: 0x9d988b, outline: 0x16181d, wire: 0, glow: 0 },
+  // The floor is lit as a lit surface is, by lights measured for toon parts, and comes out about three quarters
+  // of what it is said to be: it is said lighter than it is to be seen.
+  robot: { style: 'toon', body: 0xece9e1, servos: 0x262a31, light: 1, fill: 0.6, sky: 0xffffff, ground: 0xcfcac0, floor: 0xf6f3ec, floorLine: 0xc6c0b3, outline: 0x16181d, wire: 0, glow: 0 },
   dom: {
     panelAlpha: 0.94,
     edgeAlpha: 0.9,
@@ -137,7 +139,7 @@ const cockpit: HudTheme = {
   trace: { width: 2.25, halo: [{ width: 9, alpha: 0.07 }, { width: 5, alpha: 0.12 }] },
   wordGlow: { blur: 18, alpha: 0.55 },
   grid: { style: 'dots', step: 48, alpha: 0.9, dot: 2 },
-  robot: { style: 'hologram', body: 0x24506b, servos: 0x18344a, light: 2.4, fill: 0.9, sky: 0x1c4c68, ground: 0x060c12, floor: 0x0b1c2b, floorLine: 0x2a86a8, outline: 0, wire: 0x5cf0ff, glow: 2.4 },
+  robot: { style: 'hologram', body: 0x50d3e1, servos: 0x2e8296, light: 1, fill: 0.6, sky: 0x1c4c68, ground: 0x060c12, floor: 0x0b1c2b, floorLine: 0x2a86a8, outline: 0, wire: 0x5cf0ff, glow: 0.5 },
   dom: {
     panelAlpha: 0.55,
     edgeAlpha: 0.55,

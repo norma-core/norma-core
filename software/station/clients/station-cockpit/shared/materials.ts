@@ -22,10 +22,10 @@ export interface MaterialField {
 }
 
 export const MATERIAL_FIELDS: readonly MaterialField[] = [
-  { name: 'baseColor', kind: 'colour', what: 'its colour', shown: { solid: 'as it is', toon: 'as it is', hologram: 'as the tint under the wireframe' } },
+  { name: 'baseColor', kind: 'colour', what: 'its colour', shown: { solid: 'as it is', toon: 'as it is', hologram: 'as the colour of its light, made up with the theme’s where it is too dark to be seen' } },
   { name: 'metallic', kind: 'fraction', what: 'how much of a metal it is: 0 plastic, 1 bare metal', shown: { solid: 'as it is', toon: null, hologram: 'as it is' } },
   { name: 'roughness', kind: 'fraction', what: 'how rough its surface is: 0 a mirror, 1 matte', shown: { solid: 'as it is', toon: 'as the size of its highlight', hologram: 'as it is' } },
-  { name: 'emissive', kind: 'colour', what: 'the light it gives off, "#000000" for none', shown: { solid: 'as it is', toon: null, hologram: 'in place of the glow of the wireframe' } },
+  { name: 'emissive', kind: 'colour', what: 'the light it gives off, "#000000" for none', shown: { solid: 'as it is', toon: null, hologram: 'in place of its glow' } },
   { name: 'opacity', kind: 'fraction', what: 'how much of what is behind it it hides: 1 all, 0 nothing', shown: { solid: 'as it is', toon: 'as it is', hologram: 'as it is' } },
 ];
 
