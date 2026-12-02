@@ -297,6 +297,15 @@ function schemaOf(method: string, methods: Methods): Schema {
         required: ['camera'],
         additionalProperties: false,
       };
+    case 'console.settle':
+      return {
+        type: 'object',
+        description: said?.what ?? '',
+        properties: {
+          timeout: { type: 'number', minimum: 0.1, maximum: 30, description: 'how long to wait at most, in seconds; 5 by default' },
+        },
+        additionalProperties: false,
+      };
     case 'views.visibility':
       return {
         type: 'object',
@@ -314,6 +323,34 @@ function schemaOf(method: string, methods: Methods): Schema {
   }
 }
 
+/** How long a picture waits for the screen to settle, in seconds: what does not arrive by then is said beside the picture. */
+const SETTLE_FOR_PICTURE_S = 3;
+/** Whether a picture waits for the screen to show what changed before it, as `console_settle` does. */
+const SETTLE: Record<string, unknown> = {
+  type: 'boolean',
+  description: `true by default: wait, ${SETTLE_FOR_PICTURE_S} seconds at most, until the screen shows every change made before the call (as console_settle does), so the picture is not of a change half drawn. false takes it at once.`,
+};
+
+/**
+ * Waits for the screen to settle before a picture, where asked; says, in a
+ * sentence to go beside it, what was still on its way where it did not. A
+ * console that cannot say is pictured as it is, and that is said.
+ */
+async function settleForPicture(call: Call, wanted: boolean): Promise<string> {
+  if (!wanted) {
+    return '';
+  }
+  const answer = await call('console.settle', { timeout: SETTLE_FOR_PICTURE_S });
+  if (!answer.ok) {
+    return ` It was taken without waiting for the screen to settle: ${answer.error.message}.`;
+  }
+  const report = answer.result as { settled?: boolean; still?: string[] } | null;
+  if (report?.settled !== false) {
+    return '';
+  }
+  return ` The screen had not settled after ${SETTLE_FOR_PICTURE_S} s; still on its way: ${(report.still ?? []).join('; ')}.`;
+}
+
 /** How big a picture may be asked for, as a multiple of the window's own pixels: a quarter of the window to twice it. */
 const SCALE = { least: 0.25, most: 2 } as const;
 
@@ -327,6 +364,7 @@ export const SCREENSHOT: Tool = {
     properties: {
       scale: { type: 'number', minimum: SCALE.least, maximum: SCALE.most, description: "The picture's size as a multiple of the window's own pixels. 1 is the window's size, and the default; a larger one shows small text more plainly, and costs more to send." },
       format: { type: 'string', enum: ['png', 'jpeg'], description: 'png by default; jpeg is smaller to carry, and softer.' },
+      settle: SETTLE,
     },
     additionalProperties: false,
   },
@@ -334,7 +372,7 @@ export const SCREENSHOT: Tool = {
 };
 
 /** What a screenshot was asked for; or what was wrong with the asking, in words. */
-function screenshotAsked(args: unknown): { scale: number; format: 'png' | 'jpeg' } | string {
+function screenshotAsked(args: unknown): { scale: number; format: 'png' | 'jpeg'; settle: boolean } | string {
   const asked = (args ?? {}) as Record<string, unknown>;
   const scale = asked.scale ?? 1;
   if (typeof scale !== 'number' || !Number.isFinite(scale) || scale < SCALE.least || scale > SCALE.most) {
@@ -344,11 +382,15 @@ function screenshotAsked(args: unknown): { scale: number; format: 'png' | 'jpeg'
   if (format !== 'png' && format !== 'jpeg') {
     return '"format" is "png" or "jpeg"';
   }
-  const unknown = Object.keys(asked).filter((field) => !['scale', 'format'].includes(field));
-  if (unknown.length > 0) {
-    return `"screenshot" takes scale and format; not ${unknown.map((field) => `"${field}"`).join(', ')}`;
+  const settle = asked.settle ?? true;
+  if (typeof settle !== 'boolean') {
+    return '"settle" is true or false: whether to wait for the screen to show what changed first';
   }
-  return { scale, format };
+  const unknown = Object.keys(asked).filter((field) => !['scale', 'format', 'settle'].includes(field));
+  if (unknown.length > 0) {
+    return `"screenshot" takes scale, format and settle; not ${unknown.map((field) => `"${field}"`).join(', ')}`;
+  }
+  return { scale, format, settle };
 }
 
 /** A picture of one bench view: the view's rectangle as the screen shows it, with its labels and any frustums it draws. */
@@ -363,6 +405,7 @@ export const VIEW_SNAPSHOT: Tool = {
       view: { type: 'string', description: 'the key of a bench view, or "default" for the unkeyed one' },
       scale: { type: 'number', minimum: SCALE.least, maximum: SCALE.most, description: "the picture's size as a multiple of the view's own pixels; 1 is its own size, and the default" },
       format: { type: 'string', enum: ['png', 'jpeg'], description: 'png by default; jpeg is smaller to carry, and softer.' },
+      settle: SETTLE,
     },
     required: ['view'],
     additionalProperties: false,
@@ -371,7 +414,7 @@ export const VIEW_SNAPSHOT: Tool = {
 };
 
 /** What a view snapshot was asked for; or what was wrong with the asking, in words. */
-function viewSnapshotAsked(args: unknown): { site?: string; view: string; scale: number; format: 'png' | 'jpeg' } | string {
+function viewSnapshotAsked(args: unknown): { site?: string; view: string; scale: number; format: 'png' | 'jpeg'; settle: boolean } | string {
   const asked = (args ?? {}) as Record<string, unknown>;
   if (typeof asked.view !== 'string' || asked.view.trim() === '') {
     return '"view" is the key of a bench view, or "default" for the unkeyed one';
@@ -387,11 +430,15 @@ function viewSnapshotAsked(args: unknown): { site?: string; view: string; scale:
   if (format !== 'png' && format !== 'jpeg') {
     return '"format" is "png" or "jpeg"';
   }
-  const unknown = Object.keys(asked).filter((field) => !['site', 'view', 'scale', 'format'].includes(field));
-  if (unknown.length > 0) {
-    return `"view_snapshot" takes site, view, scale and format; not ${unknown.map((field) => `"${field}"`).join(', ')}`;
+  const settle = asked.settle ?? true;
+  if (typeof settle !== 'boolean') {
+    return '"settle" is true or false: whether to wait for the screen to show what changed first';
   }
-  return { ...(typeof asked.site === 'string' && asked.site.trim() !== '' ? { site: asked.site.trim() } : {}), view: asked.view.trim(), scale, format };
+  const unknown = Object.keys(asked).filter((field) => !['site', 'view', 'scale', 'format', 'settle'].includes(field));
+  if (unknown.length > 0) {
+    return `"view_snapshot" takes site, view, scale, format and settle; not ${unknown.map((field) => `"${field}"`).join(', ')}`;
+  }
+  return { ...(typeof asked.site === 'string' && asked.site.trim() !== '' ? { site: asked.site.trim() } : {}), view: asked.view.trim(), scale, format, settle };
 }
 
 /** The tools: the methods, and the picture of the screen. The one method that tells of the methods is left out, as MCP has its own way of. */
@@ -401,7 +448,7 @@ export function toolsOf(methods: Methods): Tool[] {
       .filter((method) => method !== 'agent.describe')
       .map((method) => {
         const { what } = methods[method]!;
-        const readOnly = ['describe', 'get', 'list', 'visibility'].some((word) => method.endsWith(word));
+        const readOnly = ['describe', 'get', 'list', 'visibility', 'settle'].some((word) => method.endsWith(word));
         return {
           name: method.replace('.', '_'),
           description: what,
@@ -574,10 +621,11 @@ async function handle(request: RpcRequest, call: Call, server: ServerInfo, metho
           return toolError(id, 'the console cannot take a picture: it has no window');
         }
         try {
-          const shot = await server.capture(asked);
+          const unsettled = await settleForPicture(call, asked.settle);
+          const shot = await server.capture({ scale: asked.scale, format: asked.format });
           // The size is said with how it stands to the window's own, so that an agent knows what it is looking at.
           const size = asked.scale === 1 ? 'its own size' : asked.scale < 1 ? 'smaller than its own size' : 'larger than its own size';
-          return { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: `The console's window as it is now, ${shot.width} × ${shot.height} pixels: ${size}.` }, { type: 'image', data: shot.data, mimeType: shot.mimeType }] } };
+          return { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: `The console's window as it is now, ${shot.width} × ${shot.height} pixels: ${size}.${unsettled}` }, { type: 'image', data: shot.data, mimeType: shot.mimeType }] } };
         } catch (caught) {
           return toolError(id, caught instanceof Error ? caught.message : String(caught));
         }
@@ -590,6 +638,8 @@ async function handle(request: RpcRequest, call: Call, server: ServerInfo, metho
         if (!server.capture) {
           return toolError(id, 'the console cannot take a picture: it has no window');
         }
+        // Settled first: the view's rectangle may be what a change is moving.
+        const unsettled = await settleForPicture(call, asked.settle);
         // The view's rectangle is the renderer's, from the scene it last built; the picture is cropped to it.
         const listed = await call('views.list', null, asked.site);
         if (!listed.ok) {
@@ -608,7 +658,7 @@ async function handle(request: RpcRequest, call: Call, server: ServerInfo, metho
         try {
           const shot = await server.capture({ scale: asked.scale, format: asked.format, rect: view.rect });
           const size = asked.scale === 1 ? 'its own size' : asked.scale < 1 ? 'smaller than its own size' : 'larger than its own size';
-          return { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: `The view ${view.view} of ${site.site} as it is now, ${shot.width} × ${shot.height} pixels: ${size}.` }, { type: 'image', data: shot.data, mimeType: shot.mimeType }] } };
+          return { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: `The view ${view.view} of ${site.site} as it is now, ${shot.width} × ${shot.height} pixels: ${size}.${unsettled}` }, { type: 'image', data: shot.data, mimeType: shot.mimeType }] } };
         } catch (caught) {
           return toolError(id, caught instanceof Error ? caught.message : String(caught));
         }

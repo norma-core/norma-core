@@ -10,7 +10,7 @@ import { streamOf, typeName } from '../bench/facts.ts';
 import { defaultTree } from '../layout/default.ts';
 import { componentsOf, treeToJson } from '../layout/tree.ts';
 import { DEFAULT_VIEW, cameraNameFor } from '../layout/views.ts';
-import { callAgent, servosOf, type AgentAnswer, type ServoWorld, type SiteWorld, type StationForAgent, type ViewWorld, type World } from './methods.ts';
+import { callAgent, consoleSettle, servosOf, type AgentAnswer, type ServoWorld, type SiteWorld, type StationForAgent, type ViewWorld, type World } from './methods.ts';
 import { servoCall } from './servos.ts';
 import { viewsCall } from './views.ts';
 import { benchForAgent } from './bench.ts';
@@ -113,6 +113,13 @@ export function agentWorld(model: ConsoleModel): World {
     };
   };
   const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
+  /** Draws the bench at once where a change to it was taken back or put again; says whether one was. */
+  const edited = (changed: boolean): boolean => {
+    if (changed) {
+      session.benchEdited();
+    }
+    return changed;
+  };
   // What an agent may do with the site's servos: the bench's latest facts, the person's permission, and the site's own connection.
   const servoWorld: ServoWorld = {
     allowed: () => site.motionAllowed,
@@ -161,13 +168,18 @@ export function agentWorld(model: ConsoleModel): World {
       // What the station said, what the console assumed, and what someone said: each told apart, so that an
       // agent knows what is its place to change.
       describe: () => benchForAgent(session.bench.resolved, session.bench.describe(), session.bench.configProblems(), session.bench.canUndo, session.bench.canRedo),
+      // Each change is drawn at once, not with the station's next frame (`benchEdited`).
       apply: (operations: unknown[]) => {
         const before = session.bench.config;
         const problems = session.bench.apply(operations);
-        return { problems, changed: !same(before, session.bench.config) };
+        const changed = !same(before, session.bench.config);
+        if (changed) {
+          session.benchEdited();
+        }
+        return { problems, changed };
       },
-      undo: () => session.bench.undo(),
-      redo: () => session.bench.redo(),
+      undo: () => edited(session.bench.undo()),
+      redo: () => edited(session.bench.redo()),
     }),
   };
   worlds.set(site.id, world);
@@ -198,6 +210,7 @@ export function agentWorld(model: ConsoleModel): World {
     window: () => model.viewport,
     seek: (atMs, sites) => model.seek(atMs, sites.map((site) => model.site(site.id)!)),
     live: (sites) => model.followLive(sites.map((site) => model.site(site.id)!)),
+    settle: (timeoutMs) => (model.settle ? model.settle(timeoutMs) : Promise.reject(new Error('the console has no screen to look at yet'))),
     layout: () => {
       // As the console makes the default tree: from what each site has.
       return {
@@ -222,6 +235,9 @@ export function attachAgentLink(world: World): () => void {
   const answerOf = async (method: string, params: unknown, site?: string): Promise<AgentAnswer> => {
     try {
       // A move talks to a station and waits for the joint; a view camera is read or set here. The rest answer at once.
+      if (method === 'console.settle') {
+        return await consoleSettle(params, world);
+      }
       return method.startsWith('servos.')
         ? await servoCall(method, params, world, site)
         : method.startsWith('views.')

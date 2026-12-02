@@ -354,6 +354,8 @@ export class HudRenderer {
   private pulse = 0;
   /** Whether anything is on the scene, or moved on it, that is not drawn yet. */
   private frameWanted = true;
+  /** Who asked what is still moving, to be told after the next tick: once whatever scene came before the asking has been drawn. */
+  private settleWaiters: Array<(still: string[]) => void> = [];
   /** A thermal camera's picture, each time a new one is drawn: the words are made on the page, the picture here. */
   onThermalReads: ((id: string, picture: ThermalPicture | null) => void) | null = null;
   /** When the last frame was drawn: the rings turn by the time since, not by the ticker's step, when frames are few. */
@@ -399,7 +401,10 @@ export class HudRenderer {
     app.ticker.maxFPS = 60;
     // The ticker goes on ticking, but a frame is drawn only when there is one to draw (see `tick`).
     app.ticker.remove(app.render, app);
-    app.ticker.add(() => this.tick());
+    app.ticker.add(() => {
+      this.tick();
+      this.tellSettled();
+    });
   }
   static async create(options: RendererOptions): Promise<HudRenderer> {
     // Before the first renderer: it changes how every one after uploads uniforms.
@@ -677,6 +682,48 @@ export class HudRenderer {
   }
 
   /** What a bench view has in frame over its orbit, or null where no such view is on the screen. */
+  /**
+   * What on the screen is still on its way to where the last scene put it, in
+   * words, each named by the bench view it is in: empty once all of it has
+   * arrived. A camera walking its orbit, a picture streaming, a cursor
+   * breathing go on for good, and are not counted.
+   */
+  unsettled(): string[] {
+    const still: string[] = [];
+    for (const at of this.benches.values()) {
+      for (const what of at.view.unsettled()) {
+        still.push(`${at.site} view ${at.name}: ${what}`);
+      }
+    }
+    for (const [id, view] of this.robots) {
+      if (view.moving) {
+        still.push(`robot ${id} rising in its tile`);
+      }
+    }
+    return still;
+  }
+
+  /**
+   * Says what is still moving, after the next tick: by then every command
+   * that came before this one, the latest scene among them, has been taken,
+   * and drawn where it changed anything.
+   */
+  afterNextTick(tell: (still: string[]) => void): void {
+    this.settleWaiters.push(tell);
+  }
+
+  private tellSettled(): void {
+    if (this.settleWaiters.length === 0) {
+      return;
+    }
+    const waiting = this.settleWaiters;
+    this.settleWaiters = [];
+    const still = this.unsettled();
+    for (const tell of waiting) {
+      tell(still);
+    }
+  }
+
   viewVisibility(view: string, samples: number): ViewVisibilityReport | null {
     const at = this.benches.get(view);
     if (!at) {

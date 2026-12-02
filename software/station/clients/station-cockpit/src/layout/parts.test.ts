@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkParts, parseParts, partsOf, selectorOf, signalsOf, type Selector } from './parts.ts';
+import { checkParts, namedAs, parseParts, partsOf, selectorOf, signalsOf, type Selector } from './parts.ts';
 import { column, component } from './tree.ts';
 import type { SignalInfo } from '../session/catalogue.ts';
 
@@ -69,7 +69,7 @@ describe('the parts a component is made of', () => {
     expect(checkParts(parts)).toEqual([
       // Counted as read, the first leaf with both names being a "bars".
       'part 2: "readout" shows one signal: "signal", or "bus", "motor" and "field"',
-      'part 3: "bars" takes signal, bus, motor, field, fields, min, max; not "colour"',
+      'part 3: "bars" takes signal, bus, motor, field, fields, label, unit, min, max; not "colour"',
       'part 3: "field" is one of position, place, goal, speed, current, voltage, temperature; not "warmth"',
       'part 4: "table" shows a signal ("signal") or the servos of a bus ("bus")',
     ]);
@@ -106,5 +106,33 @@ describe('the parts a component is made of', () => {
     expect(signalsOf({ signal: 'q#buses[A|0].motors[2].current' }, undefined, catalogue).map((signal) => signal.path)).toEqual(['buses[A|0].motors[2].current']);
     expect(signalsOf({ signal: 'nope' }, undefined, catalogue)).toEqual([]);
     expect(selectorOf(partsOf(parseParts({ bars: { bus: ' $key ', motor: 3, fields: ['current', 'bogus', 'voltage'] } })!)![0])).toEqual({ bus: '$key', motor: 3, fields: ['current', 'voltage'] });
+  });
+
+  it('name their signals as a part says, and give them its unit', () => {
+    const leaf = (part: Record<string, unknown>) => partsOf(parseParts(part)!)[0]!;
+    const shown = (label: string): { label: string; unit?: string; servo: { bus: string; motor: number; field: string } } => ({ label, servo: { bus: 'A|0', motor: 2, field: 'temperature' } });
+    expect(namedAs(leaf({ readout: { signal: 'x', label: ' Gripper temperature ', unit: '°C' } }), [shown('q#raw.path')])).toEqual([
+      { label: 'Gripper temperature', servo: { bus: 'A|0', motor: 2, field: 'temperature' }, named: true, unit: '°C' },
+    ]);
+    // A list names rows in the order they are shown; a row beyond it keeps its own name, and takes the unit all the same.
+    const rows = namedAs(leaf({ table: { bus: '$key', label: ['Shoulder', 'Elbow'], unit: 'V' } }), [shown('a'), shown('b'), shown('c')]);
+    expect(rows.map((row) => [row.label, 'named' in row, row.unit])).toEqual([
+      ['Shoulder', true, 'V'],
+      ['Elbow', true, 'V'],
+      ['c', false, 'V'],
+    ]);
+    // A part that names nothing hands its signals on as they were.
+    const plain = [shown('a')];
+    expect(namedAs(leaf({ bars: { bus: '$key' } }), plain)).toBe(plain);
+  });
+
+  it('say what is wrong with a label or a unit', () => {
+    expect(checkParts(parseParts({ readout: { signal: 'x', label: 'Grip', unit: '°C' } })!)).toEqual([]);
+    expect(checkParts(parseParts({ table: { bus: '$key', label: ['A', 'B'] } })!)).toEqual([]);
+    expect(checkParts(parseParts({ readout: { signal: 'x', label: ['A', 'B'] } })!)).toEqual(['part 1: "readout" shows one signal, so its "label" is one name']);
+    expect(checkParts(parseParts({ bars: { bus: '$key', label: ['A', ''] } })!)).toEqual([
+      'part 1: "label" is what its signal is called on the screen, or a list of names, one to a row in the order the rows are shown',
+    ]);
+    expect(checkParts(parseParts({ bars: { bus: '$key', unit: 3 } })!)).toEqual(['part 1: "unit" is the unit its values are shown in, as words: "°C", "V", "ms"']);
   });
 });

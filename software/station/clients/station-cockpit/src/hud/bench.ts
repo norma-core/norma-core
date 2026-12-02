@@ -457,6 +457,35 @@ export class BenchView {
     return true;
   }
 
+  /**
+   * What on the bench is still on its way to where it was said to be, in
+   * words: robots rising or still arriving, ghosts fading, stands rising, and
+   * the camera moving to take in a changed bench. Empty once the bench is as
+   * it was last said to be. The camera walking its orbit is no such move: an
+   * orbit may walk for good.
+   */
+  unsettled(): string[] {
+    const still: string[] = [];
+    for (const [id, standing] of this.robots) {
+      if (standing.rising !== null) {
+        still.push(`robot ${id} rising`);
+      } else if (standing.model.fading) {
+        still.push(`robot ${id} fading in`);
+      } else if (standing.placed && !standing.complete) {
+        still.push(`robot ${id} still arriving`);
+      }
+    }
+    for (const [key, fixed] of this.cameras) {
+      if (fixed.rising !== null) {
+        still.push(`camera ${key} rising`);
+      }
+    }
+    if (this.frameAt !== 0 || this.reframe !== null) {
+      still.push('the camera moving to take in the bench');
+    }
+    return still;
+  }
+
   /** The name of the viewpoint the camera is at or leaving, where it has one. */
   get viewpoint(): string | undefined {
     return this.placed?.name;

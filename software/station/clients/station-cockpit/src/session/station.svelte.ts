@@ -306,6 +306,17 @@ export class StationSession {
     this.catalogueVersion += 1;
   }
 
+  /**
+   * Draws the bench as it was just said to be: a robot hidden or shown, put
+   * elsewhere or named otherwise. The bench is otherwise followed with each
+   * frame from the station, so a change made between frames, or while none
+   * come, would wait for the next one, or never be drawn.
+   */
+  benchEdited(): void {
+    this.benchVersion += 1;
+    this.followBench();
+  }
+
   /** Puts the bench's robots among those drawn, and takes away the ones gone; each is posed by the servos of its bus. */
   private followBench(): void {
     const drawn = new Set(this.bench.resolved.robots.filter((robot) => robot.device && !robot.hidden).map((robot) => robot.key));

@@ -20,7 +20,7 @@ import { componentsOf, duplicatesOf, parseTree, treeToJson, type LayoutNode } fr
 import { applyEdit } from '../layout/edits.ts';
 import { defineKind, kindSaid } from '../layout/custom.ts';
 import { isBuiltIn, library, noSite, problemsPlacing, removeKind, type SiteDevices } from '../layout/kinds.ts';
-import { PARTS, PARTS_SAID } from '../layout/parts.ts';
+import { NAMING_SAID, PARTS, PARTS_SAID } from '../layout/parts.ts';
 import type { SignalInfo } from '../session/catalogue.ts';
 import { onStationClock } from '../timeline/merge.ts';
 import { SERVO_FIELDS } from '../session/readings.ts';
@@ -28,6 +28,7 @@ import { DEFAULT_ORBIT_PRESET, ORBIT_DEFAULTS, ORBIT_PRESETS, VIEWPOINTS, orbitT
 import { FRAMINGS, SHOT_NAMES } from '../layout/shots.ts';
 import type { ViewCamera } from '../layout/views.ts';
 import type { ViewVisibilityReport } from '../hud/visibility.ts';
+import type { SettleReport } from '../hud/settle.ts';
 import { sketchLayout } from '../hud/scene.ts';
 import type { BenchForAgent } from './bench.ts';
 // The methods and what each takes are said once, where the MCP server in the main process reads them too.
@@ -185,6 +186,8 @@ export interface World {
   seek(atMs: number, sites: SiteWorld[]): void;
   /** Has each site named follow its station live again; every site where none is named. */
   live(sites: SiteWorld[]): void;
+  /** Waits for the screen to show what has changed, for at most `timeoutMs`. */
+  settle(timeoutMs: number): Promise<SettleReport>;
   /** The tree shown, or null where the default is made from what is connected. */
   layout(): {
     tree: LayoutNode | null;
@@ -203,6 +206,26 @@ export type AgentAnswer = { ok: true; result: unknown } | { ok: false; error: { 
 
 const ok = (result: unknown): AgentAnswer => ({ ok: true, result });
 const fail = (message: string, problems?: string[]): AgentAnswer => ({ ok: false, error: problems && problems.length > 0 ? { message, problems } : { message } });
+
+/** How long `console.settle` waits where nothing is said, and the longest it may be asked to, in seconds. */
+export const SETTLE_SECONDS = { default: 5, least: 0.1, most: 30 } as const;
+
+/**
+ * `console.settle`: waits until the screen shows every change made before
+ * the call, or until the time asked for runs out, and says which it was.
+ */
+export async function consoleSettle(params: unknown, world: World): Promise<AgentAnswer> {
+  const asked = (params ?? {}) as Record<string, unknown>;
+  const unknown = Object.keys(asked).filter((field) => field !== 'timeout');
+  if (unknown.length > 0) {
+    return fail(`"console.settle" takes "timeout"; not ${unknown.map((field) => `"${field}"`).join(', ')}`);
+  }
+  const seconds = asked.timeout ?? SETTLE_SECONDS.default;
+  if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < SETTLE_SECONDS.least || seconds > SETTLE_SECONDS.most) {
+    return fail(`"timeout" is how long to wait at most, in seconds: ${SETTLE_SECONDS.least} to ${SETTLE_SECONDS.most}`);
+  }
+  return ok(await world.settle(seconds * 1000));
+}
 
 /**
  * Every method's answer goes through this: a method that is not there is said
@@ -225,6 +248,9 @@ export function callAgent(method: string, params: unknown, world: World, site?: 
       return ok(Object.entries(METHODS).map(([name, said]) => ({ method: name, params: said.params, what: said.what })));
     case 'console.describe':
       return ok(describeConsole(world));
+    case 'console.settle':
+      // It waits on the screen, and so is answered where calls may wait (`consoleSettle`); never here.
+      return fail('"console.settle" waits on the screen, and is answered by the agent link');
     case 'library.list':
       return ok(describeLibrary());
     case 'component.define': {
@@ -543,6 +569,7 @@ function describeLibrary(): Record<string, unknown> {
   return {
     kinds: library().map(kindSaid),
     parts: PARTS.map((part) => ({ part, what: PARTS_SAID[part] })),
+    naming: NAMING_SAID,
     orbit: {
       viewpoints: Object.keys(VIEWPOINTS),
       named: Object.fromEntries(Object.entries(VIEWPOINTS).map(([name, point]) => [name, { ...point }])),

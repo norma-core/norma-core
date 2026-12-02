@@ -34,6 +34,10 @@ export const PARTS_SAID: Readonly<Record<Part, string>> = {
   table: 'signals as rows: the value now, and the least and most seen. A row is 24 px; where there is room for one more row, a 24 px heading goes above them, and the ranges are shown where the part is at least 280 px wide',
 };
 
+/** What every part takes, besides what it shows, in a sentence: how it names its signals, and their unit. */
+export const NAMING_SAID =
+  'every part also takes "label", what its signal is called on the screen ("Gripper temperature"), or a list of names, one to a row in the order the rows are shown; and "unit", the unit its values are shown in ("°C"). A signal not named goes by its motor and register, or its path';
+
 /** What a part says it shows, as a tree's leaf. */
 export const EXPECTS_PART = 'a part is { "<part>": { ... } } or a split ({ "row": [...] } or { "column": [...] })';
 
@@ -50,6 +54,8 @@ export interface Selector {
 }
 
 const FIELDS = ['signal', 'bus', 'motor', 'field', 'fields'] as const;
+/** What every part takes besides what it shows: what its signals are called on the screen, and in what unit. */
+const NAMING = ['label', 'unit'] as const;
 const isField = (value: unknown): value is ServoField => typeof value === 'string' && (SERVO_FIELDS as readonly string[]).includes(value);
 
 /** The part a leaf is, where its object names one; null where it names none. */
@@ -106,9 +112,30 @@ export function selectorOf(leaf: Leaf): Selector {
   return selector;
 }
 
+/**
+ * The signals a part shows, called as the part says: a `label` names them in
+ * the order they are shown (one name, for the first), and a `unit` is the
+ * unit of every one. A signal it names is shown by that name as it is,
+ * no longer by its motor and register, nor shortened as a path is.
+ */
+export function namedAs<Shown extends { label: string; unit?: string; named?: boolean }>(leaf: Leaf, signals: Shown[]): Shown[] {
+  const options = (leaf.component.options ?? {}) as Record<string, unknown>;
+  const given = typeof options.label === 'string' ? [options.label] : Array.isArray(options.label) ? options.label : [];
+  const labels = given.map((label) => (typeof label === 'string' ? label.trim() : '')).filter((label) => label !== '');
+  const unit = typeof options.unit === 'string' && options.unit.trim() !== '' ? options.unit.trim() : undefined;
+  if (labels.length === 0 && unit === undefined) {
+    return signals;
+  }
+  return signals.map((signal, index) => {
+    const label = labels[index];
+    const named = label === undefined ? signal : { ...signal, label, named: true };
+    return unit === undefined ? named : { ...named, unit };
+  });
+}
+
 /** Says what is wrong with the options of one part; nothing where they are right. */
 function checkOptions(part: Part, shown: Record<string, unknown>, problems: string[], where: string): void {
-  const allowed = part === 'bars' ? [...FIELDS, 'min', 'max'] : [...FIELDS];
+  const allowed = part === 'bars' ? [...FIELDS, ...NAMING, 'min', 'max'] : [...FIELDS, ...NAMING];
   const unknown = Object.keys(shown).filter((field) => !(allowed as readonly string[]).includes(field));
   if (unknown.length > 0) {
     problems.push(`${where}: "${part}" takes ${allowed.join(', ')}; not ${unknown.map((field) => `"${field}"`).join(', ')}`);
@@ -135,6 +162,17 @@ function checkOptions(part: Part, shown: Record<string, unknown>, problems: stri
   }
   if (shown.signal === undefined && shown.bus === undefined) {
     problems.push(`${where}: "${part}" shows a signal ("signal") or the servos of a bus ("bus")`);
+  }
+  if (shown.label !== undefined) {
+    const labels = Array.isArray(shown.label) ? shown.label : [shown.label];
+    if (labels.length === 0 || labels.some((label) => typeof label !== 'string' || label.trim() === '')) {
+      problems.push(`${where}: "label" is what its signal is called on the screen, or a list of names, one to a row in the order the rows are shown`);
+    } else if (part === 'readout' && labels.length > 1) {
+      problems.push(`${where}: "readout" shows one signal, so its "label" is one name`);
+    }
+  }
+  if (shown.unit !== undefined && (typeof shown.unit !== 'string' || shown.unit.trim() === '')) {
+    problems.push(`${where}: "unit" is the unit its values are shown in, as words: "°C", "V", "ms"`);
   }
   if (shown.field !== undefined && shown.fields !== undefined) {
     problems.push(`${where}: say "field" or "fields", not both`);

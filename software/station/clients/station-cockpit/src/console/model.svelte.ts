@@ -1,7 +1,7 @@
 import { parseStationAddress, THERMAL_PALETTES, type CameraInfo, type CameraStatus, type ThermalPalette, type ThermalStatus } from '@normacore/station-client';
 import { titleOf } from '../layout/custom.ts';
 import { kindOf } from '../layout/kinds.ts';
-import { partsOf, selectorOf, signalsOf } from '../layout/parts.ts';
+import { namedAs, partsOf, selectorOf, signalsOf } from '../layout/parts.ts';
 import { componentsOf, isComponent, type LayoutNode } from '../layout/tree.ts';
 import { Assembly, sameArrangement } from '../layout/motion.ts';
 import { History } from '../layout/history.ts';
@@ -11,6 +11,7 @@ import { DEFAULT_VIEW, cameraNameFor } from '../layout/views.ts';
 import { placeTree, type ComponentInput, type Regions, type SceneInput, type SignalShown } from '../hud/scene.ts';
 import type { HudTheme } from '../hud/theme.ts';
 import type { ViewVisibilityReport } from '../hud/visibility.ts';
+import type { SettleReport } from '../hud/settle.ts';
 import type { ThermalHeld, ThermalPicture } from '../hud/protocol.ts';
 import { TRACE_SAMPLES } from './trace.ts';
 import { StationSession } from '../session/station.svelte.ts';
@@ -309,7 +310,7 @@ export class ConsoleModel {
         ...(found.key === undefined ? {} : { key: found.key }),
         title: titleOf(kind, robot?.label ?? found.key),
         parts: kind.parts,
-        signals: partsOf(kind.parts).map((leaf) => signalsOf(selectorOf(leaf), found.key, site.session.catalogue).map(shownOf)),
+        signals: partsOf(kind.parts).map((leaf) => namedAs(leaf, signalsOf(selectorOf(leaf), found.key, site.session.catalogue).map(shownOf))),
       });
     }
     return components;
@@ -363,6 +364,8 @@ export class ConsoleModel {
   regions: Regions | null = null;
   /** Asks the HUD what a bench view has in frame; set by the console that draws it, and null while none does. */
   visibility: ((viewId: string, samples: number) => Promise<ViewVisibilityReport>) | null = null;
+  /** Waits for the screen to show what has changed; set by the console that draws it, and null while none does. */
+  settle: ((timeoutMs: number) => Promise<SettleReport>) | null = null;
 
   /** Whether the screen is on its way from one arrangement to another: scenes are built as often as the display draws meanwhile. */
   assembling(now: number = performance.now()): boolean {

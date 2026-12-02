@@ -35,7 +35,9 @@ export type HudCommand =
   | { type: 'thermal.live'; id: string }
   | { type: 'thermal.stop'; id: string }
   /** Asks a bench view what its camera has in frame over its orbit; the answer is a `view.visibility` event. */
-  | { type: 'view.visibility'; requestId: number; view: string; samples: number };
+  | { type: 'view.visibility'; requestId: number; view: string; samples: number }
+  /** Asks what is still moving on the screen, to be answered after the next tick. */
+  | { type: 'settle'; requestId: number };
 
 /**
  * What a thermal camera shows in place of its live frames: a frame as it was
@@ -70,4 +72,6 @@ export type HudEvent =
   /** A thermal camera's picture as last drawn, with every picture that changes what it measures; null where none is. */
   | { type: 'thermal.reads'; id: string; picture: ThermalPicture | null }
   /** What a bench view has in frame over its orbit; null where the view is not on the screen. */
-  | { type: 'view.visibility'; requestId: number; report: ViewVisibilityReport | null; problem?: string };
+  | { type: 'view.visibility'; requestId: number; report: ViewVisibilityReport | null; problem?: string }
+  /** What is still moving on the screen, in words: empty once everything the last scene said has arrived. */
+  | { type: 'settle'; requestId: number; still: string[] };

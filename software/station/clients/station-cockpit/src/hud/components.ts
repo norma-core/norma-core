@@ -58,6 +58,9 @@ function servoLabel(servo: NonNullable<SignalShown['servo']>, ownBus: string | u
 /** How a row names its signal: a servo's by its motor where every row is the same register of one bus, and by the register too where the rows differ in it. */
 function rowLabel(signal: SignalShown, rows: readonly SignalShown[], ownBus: string | undefined): string {
   const servo = signal.servo;
+  if (signal.named) {
+    return signal.label;
+  }
   if (!servo) {
     return shortPath(signal.label, 26);
   }
@@ -66,10 +69,17 @@ function rowLabel(signal: SignalShown, rows: readonly SignalShown[], ownBus: str
   return oneField ? servoLabel({ ...servo, field: '' }, ownBus).replace(/ · $/, '') : servoLabel(servo, ownBus);
 }
 
-/** A value with its unit, as a row or a readout shows it. */
-function said(signal: SignalShown): string {
+/**
+ * A value with its unit, as a row or a readout shows it. A value scaled by a
+ * prefix takes its unit straight after it, as the prefix is the unit's:
+ * 906M and B are 906MB, not 906M B.
+ */
+export function said(signal: Pick<SignalShown, 'value' | 'unit'>): string {
   const value = formatValue(signal.value);
-  return signal.unit && signal.value !== null ? `${value} ${signal.unit}` : value;
+  if (!signal.unit || signal.value === null) {
+    return value;
+  }
+  return /[^\d.]$/.test(value) ? `${value}${signal.unit}` : `${value} ${signal.unit}`;
 }
 
 /** Draws a component in the rectangle the tree gave it, in the site the tree put it in: the same kind and key may be placed in another site too. */
@@ -147,9 +157,9 @@ function drawReadout(rect: Rect, signal: SignalShown | undefined, ownBus: string
   const size = clamp(Math.min(rect.h * (over ? 0.4 : 0.7), (width / words.length) * 1.5), 12, 56);
   const value = fitValue(words, width, size);
   if (over || beside) {
-    const name = signal.servo ? servoLabel(signal.servo, ownBus) : signal.label;
+    const name = signal.named ? signal.label : signal.servo ? servoLabel(signal.servo, ownBus) : signal.label;
     const nameRoom = over ? rect.w - SIDE * 2 : NAME_ROOM;
-    const fittedName = fitText(shortPath(name, Math.max(1, charactersIn(nameRoom, 14, 0.56))), Math.max(0, nameRoom), 14, 10, 0.56);
+    const fittedName = fitText(signal.named ? name : shortPath(name, Math.max(1, charactersIn(nameRoom, 14, 0.56))), Math.max(0, nameRoom), 14, 10, 0.56);
     into.texts.push({
       key: `${key}.name`,
       text: fittedName.text,
@@ -239,7 +249,8 @@ function drawTable(rect: Rect, signals: readonly SignalShown[], ownBus: string |
     const units = new Set(signals.map((signal) => signal.unit ?? ''));
     const unit = units.size === 1 ? [...units][0] : undefined;
     const over = unit ? ` (${unit})` : '';
-    column('heading.now', roomForRange ? `now${over}` : '', now, y, 12, colors.inkFaint, text.label);
+    // Where there is no room for the ranges the column is only the value now, and its heading is the unit alone.
+    column('heading.now', roomForRange ? `now${over}` : (unit ?? ''), now, y, 12, colors.inkFaint, text.label);
     if (roomForRange) {
       column('heading.min', 'least', least, y, 12, colors.inkFaint, text.label);
       column('heading.max', 'most', most, y, 12, colors.inkFaint, text.label);

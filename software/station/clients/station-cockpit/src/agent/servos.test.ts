@@ -75,6 +75,7 @@ function worldWith(servos: ServoWorld): World {
     window: () => ({ w: 100, h: 100 }),
     seek: () => undefined,
     live: () => undefined,
+    settle: async () => ({ settled: true, waitedMs: 0, still: [] }),
     layout: () => ({
       tree: null,
       defaultTree: () => ({ kind: 'bench' }) as never,

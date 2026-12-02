@@ -191,6 +191,8 @@ export interface SignalShown {
   max: number | null;
   /** A servo's register, where it is one: the rows of a part then name it by its motor. */
   servo?: { bus: string; motor: number; field: string };
+  /** True where the part named it (its `label` option): the label is shown as it is, and not by motor and register, nor shortened as a path. */
+  named?: boolean;
 }
 
 /** A component defined on the way, as the console holds it: what it is made of, and what each of its parts shows. */

@@ -47,13 +47,13 @@ describe('the console as an MCP server', () => {
     expect(said.result.tools.find((tool) => tool.name === 'screenshot')).toEqual({
       name: 'screenshot',
       description: expect.stringContaining('picture'),
-      inputSchema: { type: 'object', properties: { scale: expect.objectContaining({ type: 'number', minimum: 0.25, maximum: 2 }), format: expect.objectContaining({ enum: ['png', 'jpeg'] }) }, additionalProperties: false },
+      inputSchema: { type: 'object', properties: { scale: expect.objectContaining({ type: 'number', minimum: 0.25, maximum: 2 }), format: expect.objectContaining({ enum: ['png', 'jpeg'] }), settle: expect.objectContaining({ type: 'boolean' }) }, additionalProperties: false },
       annotations: { readOnlyHint: true },
     });
     expect(said.result.tools.find((tool) => tool.name === 'view_snapshot')).toEqual({
       name: 'view_snapshot',
       description: expect.stringContaining('bench view'),
-      inputSchema: { type: 'object', properties: { site: expect.objectContaining({ type: 'string' }), view: expect.objectContaining({ type: 'string' }), scale: expect.objectContaining({ type: 'number', minimum: 0.25, maximum: 2 }), format: expect.objectContaining({ enum: ['png', 'jpeg'] }) }, required: ['view'], additionalProperties: false },
+      inputSchema: { type: 'object', properties: { site: expect.objectContaining({ type: 'string' }), view: expect.objectContaining({ type: 'string' }), scale: expect.objectContaining({ type: 'number', minimum: 0.25, maximum: 2 }), format: expect.objectContaining({ enum: ['png', 'jpeg'] }), settle: expect.objectContaining({ type: 'boolean' }) }, required: ['view'], additionalProperties: false },
       annotations: { readOnlyHint: true },
     });
     for (const tool of said.result.tools) {
@@ -214,8 +214,11 @@ describe('the console as an MCP server', () => {
     expect((await shot({ scale: 0.5, format: 'jpeg' })).result).toEqual({ content: [{ type: 'text', text: "The console's window as it is now, 808 × 508 pixels: smaller than its own size." }, { type: 'image', data: Buffer.from('a picture').toString('base64'), mimeType: 'image/jpeg' }] });
     expect(taken.at(-1)).toEqual({ scale: 0.5, format: 'jpeg' });
     expect((await shot({ scale: 2 })).result.content[0]).toMatchObject({ text: expect.stringContaining('larger than its own size') });
-    // Nothing of it reaches the console: the picture is taken where the window is, not asked of the page.
-    expect(asked).toEqual([]);
+    // The picture is taken where the window is, not asked of the page; the page is asked only to settle first.
+    expect(asked).toEqual([1, 2, 3].map(() => ({ method: 'console.settle', params: { timeout: 3 } })));
+    // Taken at once where asked not to wait: the console is asked nothing.
+    expect((await shot({ settle: false })).result.content[0]).toMatchObject({ text: "The console's window as it is now, 1616 × 1016 pixels: its own size." });
+    expect(asked).toHaveLength(3);
 
     // What is asked for wrongly is the protocol's error, said so that an agent corrects it; and nothing is taken for it.
     const wrong = async (args: unknown, message: string) => {
@@ -226,7 +229,13 @@ describe('the console as an MCP server', () => {
     await wrong({ scale: 'big' }, '"scale" is a number from 0.25 to 2');
     await wrong({ format: 'gif' }, '"format" is "png" or "jpeg"');
     await wrong({ rect: { x: 0, y: 0 } }, 'not "rect"');
-    expect(taken).toHaveLength(3);
+    await wrong({ settle: 'yes' }, '"settle" is true or false');
+    expect(taken).toHaveLength(4);
+
+    // A screen that had not settled in time is pictured all the same, with what was still moving said beside it.
+    const moving = consoleAnswering({ 'console.settle': { ok: true, result: { settled: false, waitedMs: 3000, still: ['arc view default: robot r still arriving'] } } });
+    const unsettled = (await answerTo({ jsonrpc: '2.0', id: 14, method: 'tools/call', params: { name: 'screenshot' } }, moving.call, withScreen, METHODS)) as { result: { content: { text?: string }[] } };
+    expect(unsettled.result.content[0]!.text).toBe("The console's window as it is now, 1616 × 1016 pixels: its own size. The screen had not settled after 3 s; still on its way: arc view default: robot r still arriving.");
 
     // A window that cannot give a picture says so as the tool's error: an agent reads why and goes on.
     const broken = (await answerTo({ jsonrpc: '2.0', id: 12, method: 'tools/call', params: { name: 'screenshot' } }, call, { ...server, capture: async () => { throw new Error('the window did not give a picture in time'); } }, METHODS)) as { result: ReturnType<typeof toolResult> };

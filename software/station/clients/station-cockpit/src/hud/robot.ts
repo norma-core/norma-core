@@ -205,6 +205,11 @@ export class RobotModel {
     }
   }
 
+  /** Whether the ghost is fading out as the robot comes into it. */
+  get fading(): boolean {
+    return !this.ghostsGone && this.ghostFading !== null && this.ghostMaterial !== null;
+  }
+
   /** Carries the fade on; says whether the ghost is still fading, since then the view is drawn again. */
   tickGhost(now: number): boolean {
     if (this.ghostsGone || this.ghostFading === null || !this.ghostMaterial) {
@@ -597,6 +602,11 @@ export class RobotView {
   }
 
   /** Goes on with the robot's rise into its place, for as long as it takes; says whether it is rising, since then it is not as it was last drawn. */
+  /** Whether it is rising into its tile, or waiting for more of itself to arrive before it can. */
+  get moving(): boolean {
+    return this.showing !== null;
+  }
+
   tick(now: number): boolean {
     if (this.showing === null) {
       return false;

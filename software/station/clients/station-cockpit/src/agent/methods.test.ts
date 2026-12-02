@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { callAgent, servosOf, type AgentAnswer, type ServoWorld, type SiteWorld, type StationForAgent, type ViewWorld, type World } from './methods.ts';
+import { callAgent, consoleSettle, servosOf, type AgentAnswer, type ServoWorld, type SiteWorld, type StationForAgent, type ViewWorld, type World } from './methods.ts';
 import { viewsCall } from './views.ts';
 import { benchForAgent, type BenchForAgent } from './bench.ts';
 import { History } from '../layout/history.ts';
@@ -168,6 +168,8 @@ const fakeViews = (): ViewWorld => {
 
 /** What the calls to seek and to return to live asked of the world, in their order. */
 const sought: { seek: [number, string[]] | null; live: string[] | null }[] = [];
+/** How long each wait for the screen was asked to last, in milliseconds. */
+const settledFor: number[] = [];
 
 /**
  * A world over the station above, with the layout and its history kept as
@@ -210,6 +212,10 @@ function world(others: string[] = []): World & { log: History<LayoutNode | null>
     window: () => ({ w: 1616, h: 1016 }),
     seek: (atMs, sites) => sought.push({ seek: [atMs, sites.map((one) => one.id)], live: null }),
     live: (sites) => sought.push({ seek: null, live: sites.map((one) => one.id) }),
+    settle: async (timeoutMs) => {
+      settledFor.push(timeoutMs);
+      return { settled: true, waitedMs: 12, still: [] };
+    },
     layout: () => ({
       tree: log.current,
       defaultTree: () => defaultTree({ cameras: ['camera:1'], robots: ['bus:A|0', 'bus:A|1'] }),
@@ -228,12 +234,28 @@ const result = (answer: AgentAnswer): Record<string, any> => {
   return (answer as { result: Record<string, any> }).result;
 };
 
+describe('waiting for the screen', () => {
+  it('waits as long as asked, five seconds where nothing is said, and answers what the screen was found doing', async () => {
+    settledFor.length = 0;
+    expect(await consoleSettle(null, world())).toEqual({ ok: true, result: { settled: true, waitedMs: 12, still: [] } });
+    expect(await consoleSettle({ timeout: 0.5 }, world())).toMatchObject({ ok: true });
+    expect(settledFor).toEqual([5000, 500]);
+  });
+
+  it('says what is wrong with what it was asked', async () => {
+    expect(await consoleSettle({ timeout: 0 }, world())).toEqual({ ok: false, error: { message: '"timeout" is how long to wait at most, in seconds: 0.1 to 30' } });
+    expect(await consoleSettle({ timeout: '5' }, world())).toMatchObject({ ok: false });
+    expect(await consoleSettle({ wait: 5 }, world())).toEqual({ ok: false, error: { message: '"console.settle" takes "timeout"; not "wait"' } });
+  });
+});
+
 describe('what an agent is told of the station and the library', () => {
   it('is told the methods there are, with what each takes', () => {
     const said = result(call('agent.describe'));
     expect(said.map((entry: { method: string }) => entry.method)).toEqual([
       'agent.describe',
       'console.describe',
+      'console.settle',
       'library.list',
       'component.define',
       'component.remove',
@@ -267,7 +289,7 @@ describe('what an agent is told of the station and the library', () => {
       ok: false,
       error: {
         message:
-          'there is no method "station.fly"; the methods are agent.describe, console.describe, library.list, component.define, component.remove, layout.get, layout.set, layout.apply, sites.add, sites.remove, sites.seek, sites.live, layout.undo, layout.redo, layout.reset, bench.describe, bench.apply, bench.undo, bench.redo, bench.orbit, servos.list, servos.move, servos.release, views.list, views.camera, views.view, views.remove, views.visibility',
+          'there is no method "station.fly"; the methods are agent.describe, console.describe, console.settle, library.list, component.define, component.remove, layout.get, layout.set, layout.apply, sites.add, sites.remove, sites.seek, sites.live, layout.undo, layout.redo, layout.reset, bench.describe, bench.apply, bench.undo, bench.redo, bench.orbit, servos.list, servos.move, servos.release, views.list, views.camera, views.view, views.remove, views.visibility',
       },
     });
   });

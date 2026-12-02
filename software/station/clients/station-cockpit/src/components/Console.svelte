@@ -2,6 +2,7 @@
   import type { ConsoleModel, SiteModel } from '../console/model.svelte.ts';
   import { Hud, SCENE_INTERVAL_MS } from '../hud/client.ts';
   import { buildScene, recordingsMoment, recordingsTrack, type Rect, type Regions, type SiteRegions } from '../hud/scene.ts';
+  import { settle } from '../hud/settle.ts';
   import type { StationEndpoint } from '@normacore/station-client';
   import { devicesAt, prefetchDescription } from '../robot/loader.ts';
   import { streamOf, type CameraStream } from '../bench/facts.ts';
@@ -201,6 +202,22 @@
         local = created.hud;
         hud = local;
         model.visibility = (viewId, samples) => local ? local.visibility(viewId, samples) : Promise.reject(new Error('the screen is not drawing yet'));
+        model.settle = (timeoutMs) => {
+          const drawing = local;
+          if (!drawing) {
+            return Promise.reject(new Error('the screen is not drawing yet'));
+          }
+          return settle(
+            {
+              sentSince: (at) => drawing.sentSince(at),
+              assembling: (now) => model.assembling(now),
+              stillMoving: () => drawing.stillMoving(),
+              now: () => performance.now(),
+              wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+            },
+            timeoutMs,
+          );
+        };
         // The window may have changed size while the HUD was starting, when there was nothing to tell: it is measured again now there is.
         measure();
         // What each camera's stream says of itself comes from where the stream runs, by the key the console knows the camera by.
@@ -228,6 +245,7 @@
       local?.destroy();
       hud = null;
       model.visibility = null;
+      model.settle = null;
     };
   });
 

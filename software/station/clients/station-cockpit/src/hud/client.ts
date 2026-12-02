@@ -53,9 +53,15 @@ export class Hud {
     thermalLive(id: string): void;
     thermalStop(id: string): void;
     viewVisibility(view: string, samples: number): ViewVisibilityReport | null;
+    afterNextTick(tell: (still: string[]) => void): void;
     destroy(): void;
   } | null = null;
   private pending: Scene | null = null;
+  /** When the scene waiting to be sent was built, and when the last one sent was. */
+  private pendingAt = 0;
+  private sentBuiltAt = -Infinity;
+  private nextSettle = 1;
+  private readonly settleWaiters = new Map<number, { resolve: (still: string[]) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>();
   private timer: ReturnType<typeof setTimeout> | null = null;
   private lastSceneAt = 0;
   private disposed = false;
@@ -142,6 +148,8 @@ export class Hud {
               ready?.onThermalReads?.(later.data.id, later.data.picture);
             } else if (later.data?.type === 'view.visibility') {
               ready?.settleVisibility(later.data);
+            } else if (later.data?.type === 'settle') {
+              ready?.answerSettle(later.data);
             }
           };
           worker.onerror = (failure) => console.error('The HUD worker failed:', failure.message);
@@ -187,6 +195,7 @@ export class Hud {
       thermalLive: (id) => renderer.thermalLive(id),
       thermalStop: (id) => renderer.thermalStop(id),
       viewVisibility: (view, samples) => renderer.viewVisibility(view, samples),
+      afterNextTick: (tell) => renderer.afterNextTick(tell),
       destroy: () => renderer.destroy(),
     };
     return hud;
@@ -218,6 +227,7 @@ export class Hud {
       return;
     }
     this.pending = scene;
+    this.pendingAt = performance.now();
     if (this.timer !== null) {
       return;
     }
@@ -235,6 +245,7 @@ export class Hud {
     }
     this.pending = null;
     this.lastSceneAt = performance.now();
+    this.sentBuiltAt = this.pendingAt;
     if (this.worker) {
       this.worker.postMessage({ type: 'scene', scene } satisfies HudCommand);
     } else {
@@ -381,6 +392,44 @@ export class Hud {
     });
   }
 
+  /** Whether a scene built at or after `at` has been sent to be drawn: one that holds whatever had changed by then. */
+  sentSince(at: number): boolean {
+    return this.sentBuiltAt >= at;
+  }
+
+  /**
+   * What is still moving on the screen, in words, as the renderer says after
+   * its next tick: by then it has taken every scene sent before this asking.
+   */
+  stillMoving(): Promise<string[]> {
+    if (this.disposed) {
+      return Promise.reject(new Error('the HUD is gone'));
+    }
+    if (!this.worker) {
+      const inline = this.inline;
+      return inline ? new Promise((resolve) => inline.afterNextTick(resolve)) : Promise.reject(new Error('the HUD is not drawing'));
+    }
+    const requestId = this.nextSettle++;
+    return new Promise<string[]>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.settleWaiters.delete(requestId);
+        reject(new Error('the HUD did not answer in time'));
+      }, 2000);
+      this.settleWaiters.set(requestId, { resolve, reject, timer });
+      this.worker!.postMessage({ type: 'settle', requestId } satisfies HudCommand);
+    });
+  }
+
+  private answerSettle(event: Extract<HudEvent, { type: 'settle' }>): void {
+    const waiter = this.settleWaiters.get(event.requestId);
+    if (!waiter) {
+      return;
+    }
+    clearTimeout(waiter.timer);
+    this.settleWaiters.delete(event.requestId);
+    waiter.resolve(event.still);
+  }
+
   private settleVisibility(event: Extract<HudEvent, { type: 'view.visibility' }>): void {
     const waiter = this.visibilityWaiters.get(event.requestId);
     if (!waiter) {
@@ -406,6 +455,11 @@ export class Hud {
       waiter.reject(new Error('the HUD is gone'));
     }
     this.visibilityWaiters.clear();
+    for (const waiter of this.settleWaiters.values()) {
+      clearTimeout(waiter.timer);
+      waiter.reject(new Error('the HUD is gone'));
+    }
+    this.settleWaiters.clear();
     this.worker?.terminate();
     this.inline?.destroy();
   }
