@@ -172,7 +172,7 @@ describe('the bench put together', () => {
     expect(text).toContain('Worth a look:\n- cannot be right: the link from');
     expect(text).toContain('- probably not right: the configuration describes a robot');
     expect(text).toContain(
-      "1. Camera 1: QDT_USB_VIDEO_FRAMES in /d/usbvideo/1; on bus:nobody|/dev/x at x 0.000 m, y 0.000 m, z 0.000 m, upright, facing the way the robot faces (as configured); named by default.",
+      "1. Camera 1: QDT_USB_VIDEO_FRAMES in /d/usbvideo/1; on bus:nobody|/dev/x at x 0.000 m, y 0.000 m, z 0.000 m, upright, facing the way the robot faces (as configured); named by default; materials: the theme's.",
     );
     void lamp;
     // A camera nothing places is said to be nowhere, each on its own, and is not on the bench.
@@ -180,7 +180,7 @@ describe('the bench put together', () => {
     const nowhere = resolveBench(withCamera, bare);
     expect(nowhere.cameras[0]).toMatchObject({ place: null, origins: { label: 'default', place: 'default' } });
     expect(nowhere.notes.map((note) => note.text)).toContain('nothing says where Camera 1 is: it is shown live, and is not on the bench');
-    expect(describeBench(nowhere, withCamera)).toContain('1. Camera 1: QDT_USB_VIDEO_FRAMES in /d/usbvideo/1; nowhere anything says: shown live, and not on the bench; named by default.');
+    expect(describeBench(nowhere, withCamera)).toContain('1. Camera 1: QDT_USB_VIDEO_FRAMES in /d/usbvideo/1; nowhere anything says: shown live, and not on the bench; named by default; materials: the theme\'s.');
   });
 
   it('reads a bus that falls short with less confidence, and says which joints hang still', () => {
@@ -236,7 +236,7 @@ describe('operations on the bench', () => {
     expect(made.config.things).toEqual({ 'bus:a|1': { label: 'Left arm', role: 'leader', hidden: true } });
     expect(made.config.links).toEqual([{ from: 'bus:a|1', to: 'bus:b|2' }]);
     expect(made.problems).toEqual([
-      'operation 2: "colour" is not something a robot is described by',
+      'operation 2: "colour" is not something a robot is described by; it is by "model", "role", "label", "place", "jointMotors", "hidden", "materials"',
       'operation 3: "so100" is not a robot the console knows',
       // A place as it was said before is refused, with the same place said as it is now: turned a quarter round, it faces right.
       'operation 4: a place says what it is on ("on"), where ("at") and which way it is turned ("up", "front"), each a point { "x", "y", "z" }; written so, this one is {"at":{"x":0.25,"y":0,"z":-0.1},"front":{"x":1,"y":0,"z":0}}',
@@ -339,10 +339,10 @@ describe('operations on the bench', () => {
 
     // In words, in the frame of what it is on.
     expect(describeBench(resolveBench(withCamera, config), withCamera)).toContain(
-      `1. Head camera: QDT_USB_VIDEO_FRAMES in /d/usbvideo/1; on Lamp (${lamp})'s link head at x 0.020 m, y 0.030 m, z -0.010 m, its top along the link's +y, facing along the link's +x (as configured); named as configured.`,
+      `1. Head camera: QDT_USB_VIDEO_FRAMES in /d/usbvideo/1; on Lamp (${lamp})'s link head at x 0.020 m, y 0.030 m, z -0.010 m, its top along the link's +y, facing along the link's +x (as configured); named as configured; materials: the theme's.`,
     );
     expect(describeBench(resolveBench(withCamera, onRobot), withCamera)).toContain(`on Lamp (${lamp}) at x 0.000 m, y 0.000 m, z 0.000 m, upright, facing the way the robot faces (as configured)`);
-    expect(describeBench(resolveBench(withCamera, stood), withCamera)).toMatch(/; on the bench at x 1\.10 m, y 0\.50 m, z 0\.70 m, its top \(-?[0-9.]+, [0-9.]+, -?[0-9.]+\), facing \(-0\.79, -0\.36, -0\.50\) \(as configured\); named by default\.$/m);
+    expect(describeBench(resolveBench(withCamera, stood), withCamera)).toMatch(/; on the bench at x 1\.10 m, y 0\.50 m, z 0\.70 m, its top \(-?[0-9.]+, [0-9.]+, -?[0-9.]+\), facing \(-0\.79, -0\.36, -0\.50\) \(as configured\); named by default; materials: the theme's\.$/m);
   });
 
   it('put a robot on a wall, on another robot or on one of its links, and refuse one on itself or round a ring', () => {
@@ -388,6 +388,58 @@ describe('operations on the bench', () => {
     expect(resolveBench(facts, gone).notes.map((note) => note.text)).toContain('SO-101 follower is said to be on bus:gone|/dev/ttyUSB9, which is not a robot on the bench: it is drawn nowhere until it is');
   });
 
+  it('say what a robot and a camera are made of, whole, refuse a link the robot has not, and keep it written down', () => {
+    // Catches materials merged into what was said before (a colour taken back stays), lost when the bench is kept,
+    // or naming a link the robot has not and drawn as nothing.
+    const arm = robotKey(busAt('/dev/ttyACM0'));
+    const camera = 'camera:/d/usbvideo/1';
+    const withCamera: StationFacts = { ...facts, cameras: [{ id: '/d/usbvideo/1', device: 'd', type: 'QDT_USB_VIDEO_FRAMES', pointer: null }] };
+    const linksOf = (robot: string) => resolveBench(facts, EMPTY_BENCH).robots.find((entry) => entry.key === robot)?.device?.links ?? null;
+    const orange = { body: '#f26b1d', servos: { baseColor: '#1b1b1b', metallic: 0.6 }, links: { gripper: { body: '#ffffff' } } };
+    const { config, problems } = applyOperations(
+      EMPTY_BENCH,
+      [
+        { op: 'set', key: arm, change: { materials: orange } },
+        { op: 'setCamera', key: camera, change: { materials: { body: 'warn' } } },
+      ],
+      linksOf,
+    );
+    expect(problems).toEqual([]);
+    const resolved = resolveBench(withCamera, config);
+    const robot = resolved.robots.find((each) => each.key === arm)!;
+    expect(robot).toMatchObject({ materials: orange, origins: { materials: 'config' } });
+    expect(resolved.robots.find((each) => each.key !== arm)).toMatchObject({ materials: {}, origins: { materials: 'default' } });
+    expect(resolved.cameras[0]).toMatchObject({ materials: { body: 'warn' }, origins: { materials: 'config' } });
+    const words = describeBench(resolved, withCamera);
+    expect(words).toContain("   materials: body #f26b1d; servos #1b1b1b, metallic 0.6; on link gripper, body #ffffff; the rest the theme's.");
+    expect(words).toContain("; named by default; materials: body warn; the rest the theme's.");
+
+    // Said whole: what a change leaves out is the theme's again, not what was said before. Null takes it all back.
+    const again = applyOperations(config, [{ op: 'set', key: arm, change: { materials: { servos: '#000000' } } }], linksOf).config;
+    expect(again.things[arm]).toEqual({ materials: { servos: '#000000' } });
+    const back = applyOperations(again, [{ op: 'set', key: arm, change: { materials: null } }], linksOf).config;
+    expect(back.things[arm]).toEqual({});
+    expect(resolveBench(facts, back).robots.find((each) => each.key === arm)).toMatchObject({ materials: {}, origins: { materials: 'default' } });
+
+    // A link the robot has not: refused with the ones it has, and nothing changed.
+    expect(applyOperations(config, [{ op: 'set', key: arm, change: { materials: { links: { claw: { body: '#ffffff' } } } } }], linksOf)).toEqual({
+      config,
+      problems: [`operation 1: materials.links names "claw", which ${arm}'s description has not; its links are base, baseframe, shoulder, upper_arm, lower_arm, wrist, gripper, gripperframe, moving_jaw_so101_v1`],
+    });
+    // A wrong material refuses the whole change: the label said with it is not made either.
+    expect(applyOperations(config, [{ op: 'set', key: arm, change: { label: 'Orange', materials: { body: 'orange' } } }], linksOf).config).toEqual(config);
+
+    // Written down and read back, as the bench is kept.
+    expect(parseBench(JSON.parse(JSON.stringify(config)))).toEqual({ config, problems: [] });
+    // Kept from before the robot was known for what it is, a link it has not is said, and its parts are drawn as the rest.
+    const stray = parseBench({ ...config, things: { [arm]: { materials: { links: { claw: { body: '#ffffff' } } } } } });
+    expect(stray.problems).toEqual([]);
+    expect(resolveBench(facts, stray.config).notes.map((note) => [note.level, note.text])).toContainEqual([
+      'warn',
+      'materials.links names "claw", which SO-101 follower\'s description has not; its links are base, baseframe, shoulder, upper_arm, lower_arm, wrist, gripper, gripperframe, moving_jaw_so101_v1: those parts are drawn as the rest of the robot',
+    ]);
+  });
+
   it('take a link off, take a robot off, and start over', () => {
     const linked = applyOperations(EMPTY_BENCH, [{ op: 'link', from: 'bus:a|1', to: 'bus:b|2' }, { op: 'set', key: 'bus:a|1', change: { label: 'A' } }]).config;
     const unlinked = applyOperations(linked, [{ op: 'unlink', from: 'bus:a|1', to: 'bus:b|2' }, { op: 'remove', key: 'bus:a|1' }]);
@@ -417,7 +469,7 @@ describe('operations on the bench', () => {
     });
     expect(handWritten.problems).toEqual([
       'the configuration is not version 2',
-      '"speed" is not something a robot is described by',
+      '"speed" is not something a robot is described by; it is by "model", "role", "label", "place", "jointMotors", "hidden", "materials"',
       '"queue:x" is not the key of a robot',
       'a robot is described by an object',
       '"on" is "bench", or the key of a robot on the bench ("bus:…"): a thing is on the bench, or on a robot',

@@ -442,6 +442,17 @@ describe('camera tiles', () => {
     expect(scene.grid?.covered).toEqual([expect.objectContaining({ y: 528 }), ...scene.regions.cameras]);
   });
 
+  it('draws a camera said to be made of a colour in that colour, its dot and its marker on the bench alike', () => {
+    // Catches the dot before a picture's name and the camera on the bench in two colours: the one tells the other apart by it.
+    // A bench is laid out where there is a robot to stand on it.
+    const tree = defaultTree({ cameras: [a, b], robots: ['bus:A|0'] });
+    const warned = camera(a, { place: placeOf({ at: { x: 0, y: 0.5, z: 0 } }), materials: { body: 'warn' } });
+    const orange = camera(b, { place: placeOf({ at: { x: 1, y: 0.5, z: 0 } }), materials: { body: { baseColor: '#f26b1d', roughness: 0.2 } } });
+    const scene = sceneOf({ ...base, lanes: [], robots: [{ id: 'bus:A|0', label: 'Arm', pose: [0.5] }], cameras: [warned, orange], layout: tree });
+    expect(scene.benches[0]!.cameras.map((placed) => placed.color)).toEqual([DEFAULT_THEME.colors.warn, 0xf26b1d]);
+    expect([a, b].map((key) => scene.dots.find((dot) => dot.key === `camera.arc:${key}.mark`)!.color)).toEqual([DEFAULT_THEME.colors.warn, 0xf26b1d]);
+  });
+
   it('puts each camera on the bench where it was said to be, in the colour of its picture; one nowhere said stays off it', () => {
     // Catches a camera on a robot that names the robot by its key in the station, where the bench knows it by its key in the
     // site (it was drawn nowhere), a line to a tile that is not the camera's, or a camera nothing places drawn somewhere.
@@ -644,6 +655,16 @@ describe('robot tiles', () => {
       orbit: { points: expect.any(Array), dwell: expect.any(Number) },
       robots: [{ id: q('SO-101'), label: 'SO-101', pose: [0.5, 0.5], place: placeOf({ at: { x: 0.3, y: 0, z: -0.1 }, front: { x: 1, y: 0, z: 0 } }) }],
     });
+  });
+
+  it('carry what a robot is made of to its tile and to the bench, a colour the theme names in the theme\'s', () => {
+    // Catches a robot painted on the bench and not in its tile, or a colour named by the theme left as a name the renderer cannot draw.
+    const materials = { body: 'live', servos: { baseColor: '#1b1b1b', metallic: 0.6 }, links: { gripper: { body: '#ffffff' } } };
+    const drawn = { body: { baseColor: DEFAULT_THEME.colors.live }, servos: { baseColor: 0x1b1b1b, metallic: 0.6 }, links: { gripper: { body: { baseColor: 0xffffff } } } };
+    const tiles = sceneOf({ ...base, lanes: [], robots: [robot('SO-101', { materials })], layout: alone });
+    expect(tiles.robots[0]!.materials).toEqual(drawn);
+    const bench = sceneOf({ ...base, lanes: [], robots: [robot('SO-101', { materials }), robot('Lamp')], layout: defaultTree({ cameras: [], robots: ['SO-101', 'Lamp'] }) });
+    expect(bench.benches[0]!.robots.map((each) => each.materials)).toEqual([drawn, {}]);
   });
 
   it('say how far drawing has got where the tile is wide enough, and the name alone where it is not', () => {

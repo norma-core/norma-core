@@ -340,6 +340,8 @@ export class HudRenderer {
   private readonly cameraTags = new Map<string, CameraTag>();
   /** Where each robot was last stood, as it was said: a robot is stood again only when that changes. */
   private readonly lastPlaces = new Map<string, string>();
+  /** What each robot was last said to be made of, as written: a robot is painted again only when that changes. */
+  private readonly lastMaterials = new Map<string, string>();
   private readonly anchor = new Point();
   private readonly lens = new Point();
   /** For each robot described, whether it stands on its site's bench or in a tile of its own: said as it is described. */
@@ -475,7 +477,7 @@ export class HudRenderer {
       // A tile shows its robot once it can be shown whole.
       view.view.visible = view.arrived;
       view.setRect(robot.rect);
-      view.setStyle(robot.style);
+      view.setStyle(robot.style, robot.materials);
       if (robot.pose) {
         view.setPose(robot.pose);
       }
@@ -546,6 +548,11 @@ export class HudRenderer {
         if (this.lastPlaces.get(placeKey) !== place) {
           this.lastPlaces.set(placeKey, place);
           at.view.place(robot.id, robot.place);
+        }
+        const materials = JSON.stringify(robot.materials);
+        if (this.lastMaterials.get(placeKey) !== materials) {
+          this.lastMaterials.set(placeKey, materials);
+          at.view.paint(robot.id, robot.materials);
         }
         if (robot.pose) {
           model.setPose(robot.pose);
@@ -892,6 +899,7 @@ export class HudRenderer {
     for (const key of [...this.lastPlaces.keys()]) {
       if (key.endsWith(`:${id}`)) {
         this.lastPlaces.delete(key);
+        this.lastMaterials.delete(key);
       }
     }
     for (const [key, label] of [...this.benchLabels]) {

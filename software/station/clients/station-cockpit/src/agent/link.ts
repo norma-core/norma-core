@@ -167,7 +167,7 @@ export function agentWorld(model: ConsoleModel): World {
     bench: () => ({
       // What the station said, what the console assumed, and what someone said: each told apart, so that an
       // agent knows what is its place to change.
-      describe: () => benchForAgent(session.bench.resolved, session.bench.describe(), session.bench.configProblems(), session.bench.canUndo, session.bench.canRedo),
+      describe: () => benchForAgent(session.bench.resolved, session.bench.describe(), session.bench.configProblems(), session.bench.canUndo, session.bench.canRedo, model.drawnStyle),
       // Each change is drawn at once, not with the station's next frame (`benchEdited`).
       apply: (operations: unknown[]) => {
         const before = session.bench.config;

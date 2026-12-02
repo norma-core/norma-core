@@ -9,6 +9,7 @@ import { fitDistance, sightOf } from './fit.ts';
 import { REVEAL_MS, rise } from './reveal.ts';
 import { ghostOf, type GhostMesh } from '../robot/ghosts.ts';
 import { sameRobotStyle, type RobotStyle } from './theme.ts';
+import { partMaterial, type Material, type Materials, type Part } from '../bench/materials.ts';
 
 /** How much of a ghost shows before it fades out: enough to be read as an arm, not as the robot itself. */
 const GHOST_ALPHA = 0.34;
@@ -119,11 +120,16 @@ export class RobotModel {
   private readonly nodes = new Map<string, Container3D>();
   /** By servo: the joints it drives. */
   private readonly motors: Array<Moved[]> = [];
-  private readonly waiting: Array<{ node: Container3D; visual: Visual }> = [];
+  private readonly waiting: Array<{ node: Container3D; link: string; visual: Visual }> = [];
   private readonly geometries = new Map<string, Geometry3D>();
-  private readonly bodyMeshes: Mesh3D[] = [];
-  private readonly servoMeshes: Mesh3D[] = [];
-  private materials: { printed: BaseMaterial3D; servos: BaseMaterial3D } | null = null;
+  /** The station's own parts as drawn: each mesh, the link it is on, and whether it is a printed part or a servo. */
+  private readonly parts: Array<{ mesh: Mesh3D; link: string; part: 'body' | 'servos' }> = [];
+  /** Meshes that are not the robot's own but are drawn in one of its parts' materials: the plate a bench stands it on. */
+  private readonly painted: Array<{ mesh: Mesh3D; part: Part }> = [];
+  /** The style and the materials it is drawn in, and the materials made of them: one for each that differs, shared by every part drawn in it. */
+  private drawnStyle: RobotStyle | null = null;
+  private materials: Materials = {};
+  private readonly made = new Map<string, BaseMaterial3D>();
   /** The shape a robot comes in with, before its own meshes: a low-poly copy of each part, or its bones. */
   private readonly ghostMeshes: Mesh3D[] = [];
   private readonly ghostGeometries = new Map<string, Geometry3D>();
@@ -183,10 +189,7 @@ export class RobotModel {
       return;
     }
     this.partsShown = true;
-    for (const mesh of this.bodyMeshes) {
-      mesh.visible = true;
-    }
-    for (const mesh of this.servoMeshes) {
+    for (const { mesh } of this.parts) {
       mesh.visible = true;
     }
   }
@@ -246,7 +249,7 @@ export class RobotModel {
    * drawn; until then its reach stands in for it.
    */
   crown(): Vec3 | null {
-    if (this.bodyMeshes.length + this.servoMeshes.length === 0) {
+    if (this.parts.length === 0) {
       return null;
     }
     const bounds = this.root.getLocalBounds().applyMatrix4(this.root.getGlobalTransform());
@@ -292,32 +295,56 @@ export class RobotModel {
     this.measure();
   }
 
-  /** How the robot is coloured, by the direction's style. Changed only when the style is. */
-  setStyle(style: RobotStyle): void {
-    if (style === this.style) {
-      return;
-    }
-    const key = JSON.stringify(style);
+  /**
+   * How the robot is drawn: in the direction's style, each part in what it is
+   * said to be made of, over the style's own colours. Changed only when one of
+   * them is; the materials it was drawn in before are let go of.
+   */
+  setStyle(style: RobotStyle, materials: Materials = this.materials): void {
+    const key = JSON.stringify([style, materials]);
     if (key === this.styleKey) {
       return;
     }
     this.styleKey = key;
-    const { body, servos } = materialsFor(style);
-    this.materials = { printed: body, servos };
-    for (const mesh of this.bodyMeshes) {
-      mesh.material = body;
+    this.drawnStyle = style;
+    this.materials = materials;
+    const before = [...this.made.values()];
+    this.made.clear();
+    for (const part of this.parts) {
+      part.mesh.material = this.material(part.part, part.link);
     }
-    for (const mesh of this.servoMeshes) {
-      mesh.material = servos;
+    for (const { mesh, part } of this.painted) {
+      mesh.material = this.material(part);
+    }
+    for (const material of before) {
+      material.destroy();
     }
     if (this.ghostMaterial) {
       this.ghostMaterial.baseColor = style.body;
     }
   }
 
-  /** The style drawn with now; the scene sends the same object until the direction changes. */
-  private style: RobotStyle | null = null;
   private styleKey = '';
+
+  /** What one of the robot's parts is drawn in, on a link or the robot as a whole: made the first time a part wants it, and shared by every part said alike. */
+  material(part: Part, link: string | null = null): BaseMaterial3D {
+    const said = partMaterial(this.materials, part, link);
+    const kind = part === 'body' ? 'body' : 'servos';
+    const key = `${kind}:${JSON.stringify(said)}`;
+    let material = this.made.get(key);
+    if (!material) {
+      material = materialFor(this.drawnStyle ?? FALLBACK_STYLE, kind, said);
+      this.made.set(key, material);
+    }
+    return material;
+  }
+
+  /** Keeps a mesh that is not the robot's own in one of its parts' materials, as the robot is drawn again: the plate a bench stands it on. */
+  paint(mesh: Mesh3D, part: Part): Mesh3D {
+    mesh.material = this.material(part);
+    this.painted.push({ mesh, part });
+    return mesh;
+  }
 
   destroy(): void {
     this.root.destroy({ children: true });
@@ -334,6 +361,10 @@ export class RobotModel {
     this.boneGeometry = null;
     this.ghostMaterial?.destroy();
     this.ghostMaterial = null;
+    for (const material of this.made.values()) {
+      material.destroy();
+    }
+    this.made.clear();
   }
 
   /**
@@ -432,7 +463,7 @@ export class RobotModel {
       const node = this.nodes.get(link.name);
       for (const visual of link.visuals) {
         if (node && visual.mesh !== '') {
-          this.waiting.push({ node, visual });
+          this.waiting.push({ node, link: link.name, visual });
         }
       }
     }
@@ -469,15 +500,15 @@ export class RobotModel {
     node.quaternion.set(turn[0], turn[1], turn[2], turn[3]);
   }
 
-  private draw(part: { node: Container3D; visual: Visual }, geometry: Geometry3D): void {
-    const { visual, node } = part;
+  private draw(part: { node: Container3D; link: string; visual: Visual }, geometry: Geometry3D): void {
+    const { visual, node, link } = part;
     const turn = fromRollPitchYaw(visual.origin.rpy);
     const [r, g, b] = visual.color;
     // The descriptions paint their servos black and their printed parts anything else.
     const servo = r + g + b < 0.2;
     const mesh = new Mesh3D({
       geometry,
-      material: (servo ? this.materials?.servos : this.materials?.printed) ?? new Material3D({ baseColor: 0x888888 }),
+      material: this.material(servo ? 'servos' : 'body', link),
       position: { x: visual.origin.xyz[0], y: visual.origin.xyz[1], z: visual.origin.xyz[2] },
       quaternion: { x: turn[0], y: turn[1], z: turn[2], w: turn[3] },
       scale: { x: visual.scale[0], y: visual.scale[1], z: visual.scale[2] },
@@ -486,7 +517,7 @@ export class RobotModel {
       visible: this.partsShown,
       parent: node,
     });
-    (servo ? this.servoMeshes : this.bodyMeshes).push(mesh);
+    this.parts.push({ mesh, link, part: servo ? 'servos' : 'body' });
   }
 
   /**
@@ -498,7 +529,7 @@ export class RobotModel {
     // Measured for as long as parts are still arriving. Measured once, from a robot half loaded, the view
     // would hold one part of it at the distance of the whole: the finished arm, as a close-up of its base.
     // A ghost is measured as the parts are: it is the robot's shape, and it rests on the floor while it stands in.
-    if (this.measured || this.bodyMeshes.length + this.servoMeshes.length + this.ghostMeshes.length === 0) {
+    if (this.measured || this.parts.length + this.ghostMeshes.length === 0) {
       return;
     }
     const drawn = this.pose;
@@ -539,6 +570,8 @@ export class RobotView {
   private passes: Pass3D[] = [];
   /** The style drawn with now; the scene sends the same object until the direction changes. */
   private style: RobotStyle | null = null;
+  /** What its parts were last said to be made of, as written, to be compared with what a scene says. */
+  private materialsSaid = '';
   /** When the robot began to be shown; null while its parts are held back for it to be shown whole, and again once it has risen. */
   private showing: number | null = null;
   /** Shown already, and so to be kept in sight: it rises once. */
@@ -624,14 +657,23 @@ export class RobotView {
     this.tick(now);
   }
 
-  /** How the robot is lit and coloured, by the direction's style. Changed only when what the style says is. */
-  setStyle(style: RobotStyle): void {
+  /**
+   * How the robot is lit and coloured, by the direction's style, and what its
+   * parts are made of. Changed only when what either says is.
+   */
+  setStyle(style: RobotStyle, materials: Materials = {}): void {
     // Scenes come thirty times a second, each a copy: the same style is never the same object, so it is read.
-    if (this.style && sameRobotStyle(this.style, style)) {
+    const said = JSON.stringify(materials);
+    const restyled = !this.style || !sameRobotStyle(this.style, style);
+    if (!restyled && said === this.materialsSaid) {
+      return;
+    }
+    this.materialsSaid = said;
+    this.model.setStyle(style, materials);
+    if (!restyled) {
       return;
     }
     this.style = style;
-    this.model.setStyle(style);
 
     for (const light of this.lights) {
       light.removeFromParent();
@@ -727,33 +769,45 @@ function normalsOf(positions: Float32Array, indices: Uint32Array): Float32Array 
   return normals;
 }
 
-function materialsFor(style: RobotStyle): { body: BaseMaterial3D; servos: BaseMaterial3D } {
+/** What a robot is drawn with before any style is given: the bench gives one as soon as it has one. */
+const FALLBACK_STYLE: RobotStyle = { style: 'solid', body: 0x888888, servos: 0x222222, light: 3, fill: 0.6, sky: 0x9fb4c8, ground: 0x141a21, floor: 0x1a2232, floorLine: 0x4a6688, outline: 0, wire: 0, glow: 0 };
+
+/** The size of a toon highlight on a part said to be a mirror; one half rough has the library's own, 0.15, and a matte one none. */
+const TOON_HIGHLIGHT = 0.3;
+
+/** How each style draws a printed part and a servo where nothing is said of it: the style's own colour, and these. */
+const AS_DRAWN = {
+  solid: { body: { roughness: 0.5, metallic: 0.05 }, servos: { roughness: 0.35, metallic: 0.6 } },
+  hologram: { body: { roughness: 0.4, metallic: 0.3, glow: 0.26 }, servos: { roughness: 0.3, metallic: 0.6, glow: 0.1 } },
+  toon: { body: { rim: 0.15 }, servos: { rim: 0.1 } },
+} as const;
+
+/**
+ * A part as the style draws it, made of what it is said to be made of. Each
+ * style draws what it can (`shared/materials.ts` says what): the toon style
+ * shows a part's colour, how much it hides and, as the size of its highlight,
+ * how rough it is; the hologram's glow is the part's own light where one is
+ * said. What is not said is the style's.
+ */
+function materialFor(style: RobotStyle, kind: 'body' | 'servos', said: Material): BaseMaterial3D {
+  const baseColor = said.baseColor ?? style[kind];
+  const seen = said.opacity !== undefined && said.opacity < 1 ? { alphaMode: 'blend' as const, alpha: said.opacity } : {};
   if (style.style === 'toon') {
-    return {
-      body: new ToonMaterial({ baseColor: style.body, bands: 2, rimIntensity: 0.15 }),
-      servos: new ToonMaterial({ baseColor: style.servos, bands: 2, rimIntensity: 0.1 }),
-    };
+    const highlight = said.roughness === undefined ? {} : { specularSize: TOON_HIGHLIGHT * (1 - said.roughness) };
+    return new ToonMaterial({ baseColor, bands: 2, rimIntensity: AS_DRAWN.toon[kind].rim, ...highlight, ...seen });
   }
+  const light = said.emissive === undefined ? null : { color: said.emissive, strength: 1 };
   if (style.style === 'hologram') {
-    return {
-      body: new Material3D({
-        baseColor: style.body,
-        roughness: 0.4,
-        metallic: 0.3,
-        flatShading: true,
-        emissive: { color: style.wire, strength: style.glow * 0.26 },
-      }),
-      servos: new Material3D({
-        baseColor: style.servos,
-        roughness: 0.3,
-        metallic: 0.6,
-        flatShading: true,
-        emissive: { color: style.wire, strength: style.glow * 0.1 },
-      }),
-    };
+    const drawn = AS_DRAWN.hologram[kind];
+    return new Material3D({
+      baseColor,
+      roughness: said.roughness ?? drawn.roughness,
+      metallic: said.metallic ?? drawn.metallic,
+      flatShading: true,
+      emissive: light ?? { color: style.wire, strength: style.glow * drawn.glow },
+      ...seen,
+    });
   }
-  return {
-    body: new Material3D({ baseColor: style.body, roughness: 0.5, metallic: 0.05 }),
-    servos: new Material3D({ baseColor: style.servos, roughness: 0.35, metallic: 0.6 }),
-  };
+  const drawn = AS_DRAWN.solid[kind];
+  return new Material3D({ baseColor, roughness: said.roughness ?? drawn.roughness, metallic: said.metallic ?? drawn.metallic, ...(light ? { emissive: light } : {}), ...seen });
 }

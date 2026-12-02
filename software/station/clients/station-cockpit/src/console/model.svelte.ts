@@ -65,6 +65,8 @@ export class ConsoleModel {
   recordingsAxis: { startMs: number; endMs: number } | null = null;
   /** The canvas area the console last drew into, as an agent's layout calls see it; the window's own until a console measures it. */
   readonly viewport = { w: 0, h: 0 };
+  /** The style robots were last drawn in, for an agent to be told what of a material it does not show; null until the console is drawn. */
+  drawnStyle: HudTheme['robot']['style'] | null = null;
 
   constructor(sites: SiteModel[] = []) {
     for (const site of sites) {
@@ -182,6 +184,7 @@ export class ConsoleModel {
   }
 
   compose(viewport: Viewport, theme: HudTheme, layout?: LayoutNode, now = performance.now()): SceneInput {
+    this.drawnStyle = theme.robot.style;
     // The tree drawn is the one given, or the one set for the screen; a default is made where there is none, from what the sites have.
     if (layout !== undefined) {
       this.layoutLog.set(layout);

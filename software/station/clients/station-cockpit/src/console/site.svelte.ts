@@ -329,6 +329,7 @@ export class SiteModel {
         failed: entry?.status === 'failed',
         pose: sample.joints.map((joint) => joint.positionNorm),
         place: onBench?.place,
+        materials: onBench?.materials,
       });
     }
 
@@ -347,6 +348,7 @@ export class SiteModel {
         label: camera.label,
         note: cameraNote(session.cameraStatus(camera.key)),
         place: camera.place,
+        materials: camera.materials,
       });
     }
 
@@ -363,6 +365,7 @@ export class SiteModel {
         label: camera.label,
         note: thermalNote(session.thermalStatus(camera.key), session.thermalHeld(camera.key)),
         place: camera.place,
+        materials: camera.materials,
         palette: 'iron',
         held: session.thermalHeld(camera.key) !== null,
         picture: session.thermalPicture(camera.key),

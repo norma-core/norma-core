@@ -49,6 +49,7 @@ node scripts/agent.mjs --site <id> sites.remove             # a site taken out; 
 node scripts/agent.mjs bench.describe | bench.apply '{"op":"set","key":"bus:…","change":{…}}' | bench.undo
 node scripts/agent.mjs bench.apply '{"op":"setCamera","key":"camera:…","change":{"place":{"on":"bus:…","link":"gripperframe"}}}'
 node scripts/agent.mjs bench.apply '{"op":"set","key":"bus:…","change":{"place":{"at":{"x":0,"y":0.4,"z":-0.6},"up":{"x":0,"y":0,"z":1}}}}'   # an arm on the far wall
+node scripts/agent.mjs bench.apply '{"op":"set","key":"bus:…","change":{"materials":{"body":"#f26b1d","servos":"#1b1b1b","links":{"gripper":{"body":"#ffffff"}}}}}'   # printed orange, a white gripper
 node scripts/agent.mjs component.define '{"name":"servo-panel","what":"One arm\'s servos","of":"robot","parts":{"bars":{"bus":"$key","field":"temperature"}}}'
                                                                  # then layout.apply '{"op":"place","component":{"kind":"servo-panel","key":"bus:…"},"side":"right"}'
 node scripts/agent.mjs --userData <dir>   # where the console keeps another profile (the tests do)
@@ -118,6 +119,8 @@ shared/bridge.ts     what the preload exposes: platform and engine versions; the
                     (`onAgentLink`: starting, on, off or failed, with the guide URL and MCP entry)
 shared/agent-methods.ts the methods an agent may call and what each takes, said once for the renderer (agent.describe) and the MCP server
                     (console.describe; sites.add / sites.remove for attaching a station; sites.seek / sites.live over several sites at once)
+shared/materials.ts  what a material says (baseColor, metallic, roughness, emissive, opacity), what each style shows of it, a thing's parts
+                    and the theme's colours a material may name: one table, read by the parser and by the words an agent is told
 scripts/agent.mjs    calls the agent link from a terminal
 src/console/         ConsoleModel: its sites and the one tree; each site's status, lanes, robots, history reads and the frames
                     its thermal pictures are held at while paused (site.svelte.ts); the ids sites are known by (sites.ts)
@@ -148,6 +151,8 @@ src/bench/document.ts    the configuration, the operations that change it, and t
                         a version-1 configuration read as version 2
 src/bench/place.ts       where a robot or a camera is: on the bench, a robot or one of its links, turned by its up and front;
                         read, defaulted and said in words
+src/bench/materials.ts   what a robot or a camera is made of: a material per part and per link's part; read, refused in words,
+                        made numbers against the theme, layered (link over robot over theme, plate over servos), said in words
 src/bench/bench.ts       the bench of one station as its frames come in; keeps what was said about a bench with that bench
 src/bench/fixtures/      a frame recorded from a real station, masked, for the tests
 src/timeline/        TimeAxis, windows, reads from recorded history, the Timeline store; several sites' recordings on the
@@ -684,6 +689,29 @@ design/out/          captured boards; generated and not kept
   as it does the robots (`onSite` in `hud/scene.ts`): before, a camera on a
   robot named it by its key in the station while the bench knew it by its
   key in the site, and it was drawn nowhere.
+- **A thing is made of what it was said to be made of; how it is drawn is the
+  person's.** A robot and a camera each have `materials` (`src/bench/materials.ts`):
+  a material for each part (a robot's `body`, `servos` and `plate`, a camera's
+  `body`) and, for a robot, for the `body` and `servos` of any link by name. A
+  material is a colour on its own, or `baseColor`, `metallic`, `roughness`,
+  `emissive` and `opacity`, the words glTF, Blender and Unreal use; a colour is
+  `#rrggbb` or one of the theme's colours by name, which the scene makes the
+  theme's own every scene, so it changes with the theme. What a link's part
+  leaves out is the robot's part, what the plate leaves out is the servos', and
+  the rest is the theme's (`partMaterial`). Materials are said whole, null takes
+  them back, a link the robot has not is refused, and `bench.describe` gives
+  them as said (writing back the colours as drawn would pin the theme's), with
+  the `parts` a material may be said for. The style is the direction's: each
+  draws what it can (`shared/materials.ts`, one table for the parser, the
+  method's text and the guide), and an agent is told what it said that the
+  style does not show, from the style the console last drew in
+  (`ConsoleModel.drawnStyle`), so that it is not left setting metal on a toon
+  arm and seeing nothing. `RobotModel` keeps each mesh with its link and part
+  and makes one material for each that differs (`material`, shared by every
+  part said alike), lets go of the ones drawn in before, and keeps the bench's
+  plate in its robot's plate material (`paint`). A camera is drawn flat: its
+  body's colour is the one it is told apart by, on the bench and as the dot
+  before its name on its picture, in place of the theme's camera colour.
 - **A camera is drawn where it was said to be, and nowhere until then.**
   Nothing on a station says where a camera is, so the console draws nothing
   for one nobody has placed (the bench says so in a note, per camera). A
@@ -699,8 +727,8 @@ design/out/          captured boards; generated and not kept
   viewpoint on one robot or on a place is a close look, and holds nothing.
   `BenchView.setCameras` compares what was said by value (scenes come thirty
   times a second) and builds nothing again for a camera said to be where it
-  was. Each camera is drawn in the colour that is its own
-  (`HudTheme.cameraColors`, in the station's order): the marker and its name
+  was. Each camera is drawn in the colour that is its own (its materials'
+  body colour, or `HudTheme.cameraColors` in the station's order): the marker and its name
   on the bench, and the dot before its name on its picture
   (`SceneBenchCamera.color`; the dot is a scene's `dots` item). **Nothing is
   drawn between a picture and its camera.** A line from the tile across the

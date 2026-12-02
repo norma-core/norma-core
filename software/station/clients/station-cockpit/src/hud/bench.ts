@@ -20,6 +20,7 @@ import { BloomEffect, OutlinePass } from '@pixi/3d/extras';
 import { Matrix, Point, Texture } from 'pixi.js';
 import { frameTurn, type Vec3 } from '../robot/kinematics.ts';
 import { ON_BENCH, type Place } from '../bench/place.ts';
+import type { Materials } from '../bench/materials.ts';
 import { BENCH_LENS, defaultOrbit, ease, orbitMoment, poseAt, type Orbit, type ViewPoint } from '../layout/orbit.ts';
 import { RobotModel, type RobotSpec, MeshGeometries } from './robot.ts';
 import { rise } from './reveal.ts';
@@ -89,6 +90,8 @@ interface Standing {
   shown: boolean;
   /** When it began to rise into its place; null until then, and again once it has. */
   rising: number | null;
+  /** What its parts are made of: drawn over the style's colours, and kept when the style changes. */
+  materials: Materials;
 }
 
 /**
@@ -233,9 +236,8 @@ export class BenchView {
   /** How a camera is drawn in each colour: made the first time a camera wants it, and shared by every camera in that colour. */
   private readonly cameraPaints = new Map<number, CameraPaint>();
   private readonly scratch = new Vector3();
-  /** The plate under every robot: one shape, and one paint in the servos' colour, shared by them all. */
+  /** The plate under every robot: one shape, shared by them all, each drawn in its own robot's plate material (the servos', unless said). */
   private plateGeometry: CylinderGeometry | null = null;
-  private readonly plateMaterial = new Material3D({ baseColor: DEFAULT_STYLE.servos, roughness: 0.35, metallic: 0.6 });
   /** The floor: laid once, and sized by scaling, so that a camera which moves never builds it again. */
   private floor: Mesh3D | null = null;
   private floorMaterial: Material3D | null = null;
@@ -562,9 +564,8 @@ export class BenchView {
       this.floorTexture = null;
     }
     for (const standing of this.robots.values()) {
-      standing.model.setStyle(look.style);
+      standing.model.setStyle(look.style, standing.materials);
     }
-    this.plateMaterial.baseColor = look.style.servos;
     if (styleChanged || first) {
       for (const light of this.lights) {
         light.removeFromParent();
@@ -596,10 +597,10 @@ export class BenchView {
     const model = new RobotModel(spec, this.look?.style ?? DEFAULT_STYLE, this.geometries);
     lift.addChild(model.root);
     this.plateGeometry ??= new CylinderGeometry({ radiusTop: PLATE.radius, radiusBottom: PLATE.radius, height: PLATE.thick, radialSegments: 32 });
-    lift.addChild(new Mesh3D({ geometry: this.plateGeometry, material: this.plateMaterial, castShadow: true, receiveShadow: true, position: { x: 0, y: -PLATE.under - PLATE.thick / 2, z: 0 } }));
+    lift.addChild(model.paint(new Mesh3D({ geometry: this.plateGeometry, material: model.material('plate'), castShadow: true, receiveShadow: true, position: { x: 0, y: -PLATE.under - PLATE.thick / 2, z: 0 } }), 'plate'));
     at.visible = false;
     this.stage.addChild(at);
-    const standing: Standing = { model, at, rise: lift, place: null, placed: false, complete: false, shown: false, rising: null };
+    const standing: Standing = { model, at, rise: lift, place: null, placed: false, complete: false, shown: false, rising: null, materials: {} };
     this.robots.set(id, standing);
     // What was said to be on this robot before the robot was there goes onto it now: robots, and cameras.
     for (const other of this.robots.values()) {
@@ -622,6 +623,16 @@ export class BenchView {
   /** Whether the robot is shown: its name is written plainly over it then, and faintly while it is still coming. */
   revealed(id: string): boolean {
     return this.robots.get(id)?.shown ?? false;
+  }
+
+  /** Draws a robot's parts in what they are said to be made of, over the style's colours. */
+  paint(id: string, materials: Materials): void {
+    const standing = this.robots.get(id);
+    if (!standing) {
+      return;
+    }
+    standing.materials = materials;
+    standing.model.setStyle(this.look?.style ?? DEFAULT_STYLE, materials);
   }
 
   /** Puts a robot where it was said to be: its base's underside at `at` in the frame of what it is on, its up and its front as said. */
@@ -791,7 +802,6 @@ export class BenchView {
       geometry?.destroy();
     }
     this.plateGeometry?.destroy();
-    this.plateMaterial.destroy();
     for (const paint of this.cameraPaints.values()) {
       paint.body.destroy();
       paint.lens.destroy();

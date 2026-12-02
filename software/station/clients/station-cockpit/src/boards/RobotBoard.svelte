@@ -108,6 +108,8 @@
         pose: device.motors.map(() => pose),
         rect: { x: tile.x, y: tile.y + LABEL, w: tile.w, h: tile.h - LABEL - 10 },
         style: theme.robot,
+        // Every robot in the direction's own colours, so that one drawn wrongly shows against the others.
+        materials: {},
       });
     });
     const nothing = { x: 0, y: 0, w: 0, h: 0 };

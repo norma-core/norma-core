@@ -13,6 +13,8 @@ import type { ThermalPicture } from './protocol.ts';
 import { qualified } from '../console/sites.ts';
 import { mergeRecordings } from '../timeline/merge.ts';
 import { isRobotKey, placeOf, type Place } from '../bench/place.ts';
+import { materialsOf, type Materials, type MaterialsSaid } from '../bench/materials.ts';
+import type { ThemeColourName } from '../../shared/materials.ts';
 import type { BenchLook, BenchRingStyle } from './bench.ts';
 import type { HudTheme, RobotStyle } from './theme.ts';
 
@@ -140,6 +142,8 @@ export interface RobotInput {
   label: string;
   /** Where it is on the bench, and which way it is turned: given by what was said about it, or by default. */
   place?: Place;
+  /** What its parts are made of, as said; left out, the theme's. */
+  materials?: MaterialsSaid;
   /** How far the console has got drawing it, in words; shown where the tile is wide enough for it. */
   note?: string;
   /** Its description could not be read. */
@@ -156,6 +160,8 @@ export interface CameraInput {
   note?: string;
   /** Where it is, on the bench or on a robot, and which way it looks; null where nothing places it. */
   place?: Place | null;
+  /** What it is made of, as said: its body's colour is its own, in place of the theme's camera colour. */
+  materials?: MaterialsSaid;
 }
 
 /** A thermal camera as the scene needs it: what to call it, where it is on the bench, what its stream is doing, the colours it is drawn in, and what its picture measures. */
@@ -165,6 +171,7 @@ export interface ThermalInput {
   /** What its stream is doing, in words, where it is not simply live: still connecting, or drawing raw values for want of a calibration; and, while the picture is held at a frame as it was recorded, that it is, and when that was. Null while it is live and calibrated. */
   note: string | null;
   place?: Place | null;
+  materials?: MaterialsSaid;
   /** The false colours the picture is drawn in, as the tree says of it. */
   palette: ThermalPalette;
   /** True while the picture is held at a frame as it was recorded, with the timeline paused: the tile is marked as not live from before that frame arrives. */
@@ -347,6 +354,8 @@ export interface SceneBenchRobot {
   pose: readonly number[] | null;
   /** Where it is and which way it is turned; a robot it is on is named by its id as the console uses it across sites. */
   place: Place;
+  /** What its parts are drawn in, the theme's colours by name made the theme's; what it leaves out is the theme's. */
+  materials: Materials;
 }
 
 /** What the scene says of one site's thing: the site it is in, and its key as the console uses it across sites. */
@@ -364,10 +373,12 @@ export interface SceneThermal extends ThermalInput, InSite {
   rect: Rect;
 }
 
-export interface SceneRobot extends RobotInput, InSite {
+export interface SceneRobot extends Omit<RobotInput, 'materials'>, InSite {
   /** Where the robot itself is drawn: inside its tile, under its label. */
   rect: Rect;
   style: RobotStyle;
+  /** What its parts are drawn in, over the style's own colours. */
+  materials: Materials;
 }
 
 /**
@@ -651,6 +662,8 @@ function orbitOnBench(orbit: Orbit, site: string, robotKeys: readonly string[]):
 
 export function buildScene(input: SceneInput): Scene {
   const { colors, fonts, text, shape, panelAlpha, trace, wordGlow, grid } = input.theme;
+  /** A colour a material names by the theme: the theme's own, so that it changes with the theme. */
+  const themeColour = (name: ThemeColourName): number => colors[name];
   const rects: SceneRect[] = [];
   const lines: SceneLine[] = [];
   const dots: SceneDots[] = [];
@@ -877,15 +890,20 @@ export function buildScene(input: SceneInput): Scene {
         text.labelTracking,
       ),
     );
-    robots.push({ ...robot, id, site: site.id, rect: { x: tile.x, y: tile.y + 36, w: tile.w, h: tile.h - 46 }, style: input.theme.robot });
+    const { materials, ...shown } = robot;
+    robots.push({ ...shown, id, site: site.id, rect: { x: tile.x, y: tile.y + 36, w: tile.w, h: tile.h - 46 }, style: input.theme.robot, materials: materialsOf(materials ?? {}, themeColour) });
   }
 
   // Cameras: a tile each, labelled, in the tree's order; the live picture is a stream of its own over the tile.
   // Each camera has a colour of its own, in its site's order, a thermal camera among them. Where it is on the bench is drawn in it, under its name;
   // the same colour is the dot before its name on its picture, so a picture and the camera it comes from are told for each other
   // without a line drawn across the bench.
-  const colorOf = (site: SiteInput, key: string): number =>
-    input.theme.cameraColors[Math.max(0, [...site.cameras, ...site.thermals].findIndex((camera) => camera.key === key)) % input.theme.cameraColors.length]!;
+  // A camera said to be made of a colour is drawn in that colour, here and on the bench.
+  const colorOf = (site: SiteInput, key: string): number => {
+    const all = [...site.cameras, ...site.thermals];
+    const index = Math.max(0, all.findIndex((camera) => camera.key === key));
+    return materialsOf(all[index]?.materials ?? {}, themeColour).body?.baseColor ?? input.theme.cameraColors[index % input.theme.cameraColors.length]!;
+  };
   const onBench = (camera: { place?: Place | null }): boolean => Boolean(camera.place);
   /** Where a camera's dot sits, and how far its name starts after the panel's edge, beside the dot. */
   const MARK = { x: 21, y: 20, radius: 5, name: 32 } as const;
@@ -1320,6 +1338,7 @@ export function buildScene(input: SceneInput): Scene {
         note: robot.note,
         pose: robot.pose,
         place: onSite(site.id, robot.place ?? placeOf({})),
+        materials: materialsOf(robot.materials ?? {}, themeColour),
       })),
       // A camera nothing places is nowhere on the bench: it is shown live, and that is all. A thermal camera is one of them, where it is placed.
       cameras: [...site.cameras, ...site.thermals].flatMap((camera) =>

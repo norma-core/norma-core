@@ -10,6 +10,7 @@ import { defaultOrbit } from '../layout/orbit.ts';
 import type { ViewCamera } from '../layout/views.ts';
 import { applyOperations, EMPTY_BENCH, type BenchConfig } from '../bench/document.ts';
 import { placeOf } from '../bench/place.ts';
+import type { DrawnStyle } from '../../shared/materials.ts';
 
 const station: StationForAgent = {
   endpoint: 'bench-a.lan:8889',
@@ -47,7 +48,7 @@ const linksOf = (robot: string): readonly string[] | null => LINKS.get(robot) ??
  * has. A thing is where what was said puts it, or where the station's
  * defaults do; a camera nothing places is nowhere.
  */
-function fakeBench() {
+function fakeBench(drawn: DrawnStyle | null = null) {
   const said = new History<BenchConfig>(EMPTY_BENCH);
   const describeIt = (): BenchForAgent => {
     const { things, cameras } = said.current;
@@ -66,9 +67,16 @@ function fakeBench() {
             place: was?.place ? placeOf(was.place) : robot.place!,
             jointMotors: [],
             hidden: false,
+            materials: was?.materials ?? {},
             device: LINKS.has(robot.key) ? ({ links: LINKS.get(robot.key) } as never) : null,
             because: 'the defaults',
-            origins: { model: 'default' as const, role: 'default' as const, label: was?.label ? ('config' as const) : ('default' as const), place: was?.place ? ('config' as const) : ('default' as const) },
+            origins: {
+              model: 'default' as const,
+              role: 'default' as const,
+              label: was?.label ? ('config' as const) : ('default' as const),
+              place: was?.place ? ('config' as const) : ('default' as const),
+              materials: was?.materials ? ('config' as const) : ('default' as const),
+            },
           };
         }),
         cameras: station.cameras.map((camera) => {
@@ -79,7 +87,12 @@ function fakeBench() {
             label: was?.label ?? camera.label,
             place: was?.place ? placeOf(was.place) : null,
             hidden: false,
-            origins: { label: was?.label !== undefined ? ('config' as const) : ('default' as const), place: was?.place ? ('config' as const) : ('default' as const) },
+            materials: was?.materials ?? {},
+            origins: {
+              label: was?.label !== undefined ? ('config' as const) : ('default' as const),
+              place: was?.place ? ('config' as const) : ('default' as const),
+              materials: was?.materials ? ('config' as const) : ('default' as const),
+            },
           };
         }),
         links: [],
@@ -89,6 +102,7 @@ function fakeBench() {
       [],
       said.canUndo,
       said.canRedo,
+      drawn,
     );
   };
   return {
@@ -607,7 +621,7 @@ describe('an agent saying what the bench is', () => {
       // The console has no description of the other arm: it cannot say what links it has.
       ['bus:A|1', []],
     ]);
-    expect(said.cameras).toEqual([expect.objectContaining({ key: 'camera:1', label: 'Camera 1', place: null, origins: { label: 'default', place: 'default' } })]);
+    expect(said.cameras).toEqual([expect.objectContaining({ key: 'camera:1', label: 'Camera 1', place: null, origins: { label: 'default', place: 'default', materials: 'default' } })]);
     // A link the robot has not: refused, with the ones it has, and nothing changed.
     expect(call('bench.apply', { op: 'setCamera', key: 'camera:1', change: { place: { on: 'bus:A|0', link: 'wristy' } } }, at)).toEqual({
       ok: false,
@@ -626,6 +640,32 @@ describe('an agent saying what the bench is', () => {
     const stood = result(call('bench.apply', { op: 'setCamera', key: 'camera:1', change: { place: { at: { x: 1.1, y: 0.5, z: 0.7 }, front: { x: -1, y: -0.5, z: -0.6 } } } }, at));
     expect(stood.cameras[0].place).toMatchObject({ on: 'bench', link: null, at: { x: 1.1, y: 0.5, z: 0.7 } });
     expect(result(call('bench.undo', null, at)).cameras[0]).toMatchObject({ place: { on: 'bus:A|0', link: 'gripperframe' } });
+  });
+
+  it('is told what each thing is made of and which parts it may say, and what of it the bench as drawn does not show', () => {
+    // Catches an agent that sets metal on an arm the bench draws toon: it sees nothing change, and is not told why.
+    const bench = fakeBench('toon');
+    const told = bench.describe();
+    expect(told.robots[0]).toMatchObject({ materials: {}, parts: ['body', 'servos', 'plate'], origins: { materials: 'default' } });
+    expect(told.cameras[0]).toMatchObject({ materials: {}, parts: ['body'] });
+    expect(
+      bench.apply([
+        { op: 'set', key: 'bus:A|0', change: { materials: { body: '#f26b1d', servos: { baseColor: '#1b1b1b', metallic: 0.6 }, links: { wrist: { body: { emissive: '#00ffcc' } } } } } },
+        { op: 'setCamera', key: 'camera:1', change: { materials: { body: { baseColor: 'warn', roughness: 0.2 } } } },
+      ]),
+    ).toEqual({ problems: [], changed: true });
+    const painted = bench.describe();
+    expect(painted.robots[0]).toMatchObject({ materials: { body: '#f26b1d' }, origins: { materials: 'config' } });
+    expect(painted.notes.filter((note) => note.level === 'info').map((note) => note.text)).toEqual([
+      "SO-101 follower's materials say metallic, emissive, which is not shown: the bench is drawn toon",
+      "Camera 1's materials say roughness, which is not shown: a camera is drawn flat, in its colour",
+    ]);
+    expect(painted.words).toContain("\n\nNot shown:\n- SO-101 follower's materials say metallic, emissive");
+    // A link the arm has not is refused; the arm the console has no description of may name any.
+    expect(bench.apply([{ op: 'set', key: 'bus:A|0', change: { materials: { links: { claw: { body: '#ffffff' } } } } }]).problems).toEqual([
+      'operation 1: materials.links names "claw", which bus:A|0\'s description has not; its links are base, wrist, gripperframe',
+    ]);
+    expect(bench.apply([{ op: 'set', key: 'bus:A|1', change: { materials: { links: { claw: { body: '#ffffff' } } } } }]).problems).toEqual([]);
   });
 
   it('is refused where nothing on the bench changed, and told why', () => {

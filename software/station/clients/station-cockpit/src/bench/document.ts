@@ -3,6 +3,7 @@ import { streamOf, type BusFacts, type CameraFacts, type StationFacts } from './
 import { deviceForModel, MODELS, roleByVoltage, type Origin, type Role, type RobotModel } from './models.ts';
 import type { RobotDevice } from '../robot/identify.ts';
 import { isRobotKey, ON_BENCH, oldMount, placeFromOld, placeOf, placeWords, readPlace, type Place, type PlaceSaid } from './place.ts';
+import { linkProblem, materialsWords, readMaterials, type MaterialsSaid } from './materials.ts';
 
 /**
  * The bench: what is on it, and what a person or an agent has said about that.
@@ -23,6 +24,8 @@ export interface ThingConfig {
   /** Which motor drives each joint, in the order of the robot's description. Motor k drives joint k unless said otherwise. */
   jointMotors?: number[];
   hidden?: boolean;
+  /** What its parts are made of: its printed parts, its servos, its plate, and those of any of its links. Null, in a change, takes it back to the theme's. */
+  materials?: MaterialsSaid | null;
 }
 
 export interface CameraConfig {
@@ -36,6 +39,8 @@ export interface CameraConfig {
    */
   place?: PlaceSaid | null;
   hidden?: boolean;
+  /** What it is made of: its body, drawn flat in its colour, which is also the dot before its name on its picture. Null takes it back to the theme's. */
+  materials?: MaterialsSaid | null;
 }
 
 /** One robot drives another, as a leader does the arm that follows it. */
@@ -81,11 +86,13 @@ export interface ResolvedRobot {
   place: Place;
   jointMotors: number[];
   hidden: boolean;
+  /** What its parts are made of, as said: empty where nothing is, and it is drawn in the theme's. */
+  materials: MaterialsSaid;
   /** The console's description of the robot, where it has one for this model and role. */
   device: RobotDevice | null;
   /** What the reading of the bus was made of. */
   because: string;
-  origins: { model: Origin; role: Origin; label: Origin; place: Origin };
+  origins: { model: Origin; role: Origin; label: Origin; place: Origin; materials: Origin };
 }
 
 export interface ResolvedCamera {
@@ -95,7 +102,9 @@ export interface ResolvedCamera {
   /** Where it is and which way it looks; null for a camera nothing places, which is shown live and is not on the bench. */
   place: Place | null;
   hidden: boolean;
-  origins: { label: Origin; place: Origin };
+  /** What it is made of, as said: empty where nothing is. */
+  materials: MaterialsSaid;
+  origins: { label: Origin; place: Origin; materials: Origin };
 }
 
 export interface ResolvedLink {
@@ -118,8 +127,9 @@ export interface ResolvedBench {
   notes: Note[];
 }
 
-const THING_FIELDS = new Set(['model', 'role', 'label', 'place', 'jointMotors', 'hidden']);
-const CAMERA_FIELDS = new Set(['label', 'place', 'hidden']);
+const THING_FIELDS = new Set(['model', 'role', 'label', 'place', 'jointMotors', 'hidden', 'materials']);
+const CAMERA_FIELDS = new Set(['label', 'place', 'hidden', 'materials']);
+const FIELDS_WORDS = (fields: ReadonlySet<string>): string => [...fields].map((field) => `"${field}"`).join(', ');
 const MAX_LABEL = 64;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -155,7 +165,7 @@ export function thingProblems(value: unknown, problems: string[]): ThingConfig {
   const out: ThingConfig = {};
   for (const [field, content] of Object.entries(value)) {
     if (!THING_FIELDS.has(field)) {
-      problems.push(`"${field}" is not something a robot is described by`);
+      problems.push(`"${field}" is not something a robot is described by; it is by ${FIELDS_WORDS(THING_FIELDS)}`);
     } else if (field === 'model') {
       if (content === 'unknown' || content === 'none' || (typeof content === 'string' && content in MODELS)) {
         out.model = content as ThingConfig['model'];
@@ -172,6 +182,8 @@ export function thingProblems(value: unknown, problems: string[]): ThingConfig {
       out.label = labelOf(content, problems);
     } else if (field === 'place') {
       out.place = content === null ? null : readPlace(content, problems);
+    } else if (field === 'materials') {
+      out.materials = content === null ? null : readMaterials(content, problems, 'robot');
     } else if (field === 'jointMotors') {
       const motors = Array.isArray(content) ? content : [];
       if (motors.length > 0 && motors.every((id) => Number.isInteger(id) && (id as number) > 0) && new Set(motors).size === motors.length) {
@@ -205,11 +217,13 @@ export function cameraProblems(value: unknown, problems: string[]): CameraConfig
     if (field === 'mountedOn' || field === 'mount') {
       continue;
     } else if (!CAMERA_FIELDS.has(field)) {
-      problems.push(`"${field}" is not something a camera is described by`);
+      problems.push(`"${field}" is not something a camera is described by; it is by ${FIELDS_WORDS(CAMERA_FIELDS)}`);
     } else if (field === 'label') {
       out.label = labelOf(content, problems);
     } else if (field === 'place') {
       out.place = content === null ? null : readPlace(content, problems, true);
+    } else if (field === 'materials') {
+      out.materials = content === null ? null : readMaterials(content, problems, 'camera');
     } else {
       out.hidden = flagOf(field, content, problems);
     }
@@ -293,15 +307,18 @@ export function applyOperations(
           problems.push(`${at}: ${fields.length > 0 ? fields.join('; ') : 'nothing is said about it'}`);
           break;
         }
-        const wrong = change.place ? placeProblem(key, change.place, things, linksOf) : null;
+        const wrong = (change.place ? placeProblem(key, change.place, things, linksOf) : null) ?? (change.materials ? linkProblem(key, change.materials, linksOf(key)) : null);
         if (wrong) {
           problems.push(`${at}: ${wrong}`);
           break;
         }
-        // A place is said whole: what it leaves out is the default, not what was said before. Null takes it back.
+        // A place, and what a thing is made of, are each said whole: what they leave out is the default, not what was said before. Null takes them back.
         const made: ThingConfig & CameraConfig = { ...(raw.op === 'set' ? things[key] : cameras[key]), ...change };
         if (made.place === null) {
           delete made.place;
+        }
+        if (made.materials === null) {
+          delete made.materials;
         }
         if (raw.op === 'set') {
           things = { ...things, [key]: made as ThingConfig };
@@ -467,6 +484,7 @@ export function resolveBench(facts: StationFacts, config: BenchConfig, seen: Rea
       place: placeOf(said.place ?? {}, (said.place?.on ?? ON_BENCH) === ON_BENCH ? places.get(key) : undefined),
       jointMotors: said.jointMotors ?? (device ? device.motors.map((_, joint) => joint + 1) : bus.motors.map((motor) => motor.id)),
       hidden: said.hidden ?? false,
+      materials: said.materials ?? {},
       device,
       because: guess.because,
       origins: {
@@ -474,6 +492,7 @@ export function resolveBench(facts: StationFacts, config: BenchConfig, seen: Rea
         role: said.role !== undefined ? 'config' : stationRole ? 'station' : 'default',
         label: said.label !== undefined ? 'config' : 'default',
         place: said.place !== undefined ? 'config' : 'default',
+        materials: said.materials ? 'config' : 'default',
       },
     };
   });
@@ -491,9 +510,11 @@ export function resolveBench(facts: StationFacts, config: BenchConfig, seen: Rea
       // Nothing on a station says where a camera is: one nothing places is nowhere on the bench.
       place: said.place ? placeOf(said.place) : null,
       hidden: said.hidden ?? false,
+      materials: said.materials ?? {},
       origins: {
         label: said.label !== undefined ? 'config' : 'default',
         place: said.place !== undefined ? 'config' : 'default',
+        materials: said.materials ? 'config' : 'default',
       },
     };
   });
@@ -537,6 +558,13 @@ export function resolveBench(facts: StationFacts, config: BenchConfig, seen: Rea
         break;
       }
       chain.push(on);
+    }
+  }
+  // Materials kept from before the robot was known for what it is may name links it has not: those are drawn as the robot's.
+  for (const robot of robots) {
+    const wrong = robot.device ? linkProblem(robot.label, robot.materials, robot.device.links) : null;
+    if (wrong) {
+      notes.push({ level: 'warn', about: robot.key, text: `${wrong}: those parts are drawn as the rest of the robot` });
     }
   }
   for (const camera of cameras) {
@@ -604,12 +632,13 @@ export function describeBench(bench: ResolvedBench, facts: StationFacts): string
         `${VOLTS(robot.bus.voltageDecivolts)}; read from ${robot.because}.`,
     );
     lines.push(`   ${placeWords(robot.place, nameOf)}.`);
+    lines.push(`   ${materialsWords(robot.materials)}.`);
     lines.push(`   joints: ${robot.jointMotors.map((id, joint) => `${joint + 1} <- motor ${id}`).join(', ')}.`);
   });
   bench.cameras.forEach((camera, index) => {
     const named = `named ${SAID_BY(camera.origins.label)}${camera.hidden ? '; hidden' : ''}`;
     const where = camera.place ? `${placeWords(camera.place, nameOf)} (${SAID_BY(camera.origins.place)})` : 'nowhere anything says: shown live, and not on the bench';
-    lines.push(`${index + 1}. ${camera.label}: ${camera.camera.type} in ${camera.camera.id}; ${where}; ${named}.`);
+    lines.push(`${index + 1}. ${camera.label}: ${camera.camera.type} in ${camera.camera.id}; ${where}; ${named}; ${materialsWords(camera.materials)}.`);
   });
   for (const link of bench.links) {
     lines.push(`${link.from} drives ${link.to}, as configured.`);

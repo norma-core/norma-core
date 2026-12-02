@@ -9,6 +9,7 @@
  * request that holds the token.
  */
 import { METHODS } from '../shared/agent-methods';
+import { COLOUR_WORDS, MATERIAL_FIELDS, stylesWords } from '../shared/materials';
 import { INSTRUCTIONS, resourcesOf } from './mcp';
 
 export interface GuideInput {
@@ -141,6 +142,28 @@ export function agentGuide({ url, token, server }: GuideInput): string {
     'Robots around a sphere: each one\'s `at` is a point on its surface and its `up` the way out from its middle; `front` picks which way round each faces. A robot on another robot\'s link moves as that link does.',
     '',
     '`bench_describe` says where each thing ended up, in the words of its frame ("on the bench at x 0.00 m, y 0.40 m, z -0.60 m, its top towards the operator, facing down"). Check it, and a `view_snapshot`, against the real bench. A link the robot has not, a robot on itself, and a ring of robots each on the next are refused in words.',
+    '',
+    '## Saying what things are made of',
+    '',
+    'What a thing is made of is said with `bench_apply` and `materials`, as its place is: a fact about the real bench. A robot has three parts, `body` (its printed parts), `servos` and `plate` (what it is fixed by), and `links` takes the same `body` and `servos` for any link by name, as `bench_describe` lists them; a camera has a `body`. Each part is a material: a colour on its own, or',
+    '',
+    ...MATERIAL_FIELDS.map((field) => `- \`${field.name}\`: ${field.kind === 'colour' ? 'a colour' : '0 to 1'}, ${field.what};`),
+    '',
+    `in the words glTF, Blender and Unreal use. A colour is ${COLOUR_WORDS}. What a link's part leaves out is the robot's part, what the plate leaves out is the servos', and the rest is the theme's. Materials are said whole, and \`null\` takes them back.`,
+    '',
+    'An arm printed in orange, with black servos, a white gripper, and a brushed aluminium plate:',
+    '',
+    '```json',
+    '{"op":"set","key":"bus:…","change":{"materials":{"body":"#f26b1d","servos":"#1b1b1b","plate":{"baseColor":"#c8ccd0","metallic":1,"roughness":0.35},"links":{"gripper":{"body":"#ffffff"}}}}}',
+    '```',
+    '',
+    'A camera in the theme\'s warning colour, which changes with the theme; it is drawn in it on the bench and as the dot before its name on its picture:',
+    '',
+    '```json',
+    '{"op":"setCamera","key":"camera:…","change":{"materials":{"body":"warn"}}}',
+    '```',
+    '',
+    `How the bench is drawn is the person's choice, and each style draws what it can: ${stylesWords()}. A camera is drawn flat, and shows its colour only. \`bench_describe\` says what each thing is said to be made of, and what of it the bench, as it is drawn, does not show.`,
     '',
     '## Moving servos',
     '',
