@@ -198,7 +198,15 @@ design/out/          captured boards; generated and not kept
   - There are two such stand-ins: one for uniform buffers, which is what
     WebGPU draws through, and one for WebGL's plain uniforms, which is what
     every shader there goes through when it has no uniform block. `ubo.ts`
-    completes both. The WebGL one threw `functionMap[i] is not a function`
+    completes both.
+  - **A copier reads the group it is called with.** PixiJS keeps one sync
+    function per layout and calls it for every group of that layout. The
+    copiers once kept the value they were made from, so on WebGPU every
+    bench view was drawn through the first view's camera (and the shadow
+    cameras through the first light's) while the robots' names, placed on
+    the CPU, followed each view's own: names on empty floor, models where
+    another view would have them. WebGL's copier read the uniform by name and
+    was right. `ubo.test.ts` calls one sync function with two groups. The WebGL one threw `functionMap[i] is not a function`
     while WebGPU drew perfectly: the fallback has to be looked at on its own.
   - The particle systems of `@pixi/3d` generate code with `new Function`.
     Do not use them.

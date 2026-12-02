@@ -50,50 +50,76 @@ function isRecord(value: unknown): value is Record<string, unknown> {
  * How to copy a uniform the stand-in has no function for, told by what its
  * value looks like: the four kinds the 3D package adds, and its integer
  * vectors. Null for anything else, which cannot be uploaded without `eval`.
+ *
+ * The kind is told from the value the layout was made from, but what is
+ * copied is read from the uniforms the copier is called with, by name, every
+ * time. PixiJS keeps one copier per layout (`_syncFunctionHash`, by the
+ * group's signature) and calls it for every group of that layout: a copier
+ * that kept the value it was made from copied the first group's into all of
+ * them. Every bench view's camera is such a group, so every view on WebGPU
+ * was drawn through the first view's camera, while its names, placed on the
+ * CPU from its own camera, stood where its robots would have been.
  */
 function copierFor(element: UboElement): Copier | null {
   const { data } = element;
   const at = element.offset / 4;
   const value: unknown = data.value;
+  const name = data.name;
+  if (name === undefined) {
+    return null;
+  }
   if (INTEGER_VECTOR.test(data.type)) {
-    return (_uniforms, _data, dataInt32, offset) => {
+    return (uniforms, _data, dataInt32, offset) => {
       if (!dataInt32) {
         throw new Error('The uniform buffer was not opened for integers, which its integer vectors need.');
       }
-      if (typeof value === 'number') {
-        dataInt32[offset + at] = value;
+      const now = uniforms[name];
+      if (typeof now === 'number') {
+        dataInt32[offset + at] = now;
       } else {
-        dataInt32.set(value as ArrayLike<number>, offset + at);
+        dataInt32.set(now as ArrayLike<number>, offset + at);
       }
     };
   }
   const single = data.size === 1;
   const fields = isRecord(value) ? (value.elements as ArrayLike<number> | undefined) : undefined;
+  /** The uniform's elements as the group being copied holds them now. */
+  const elementsOf = (uniforms: Record<string, unknown>): ArrayLike<number> => (uniforms[name] as { elements: ArrayLike<number> }).elements;
   // A 4 by 4 matrix as sixteen floats, column by column: 64 bytes, in either layout.
   if (single && data.type === 'mat4x4<f32>' && fields?.length === 16) {
-    return (_uniforms, buffer, _dataInt32, offset) => {
+    return (uniforms, buffer, _dataInt32, offset) => {
+      const now = elementsOf(uniforms);
       for (let i = 0; i < 16; i += 1) {
-        buffer[offset + at + i] = fields[i]!;
+        buffer[offset + at + i] = now[i]!;
       }
     };
   }
   // A 3 by 3 matrix as nine floats: each column padded to 16 bytes, in either layout.
   if (single && data.type === 'mat3x3<f32>' && fields?.length === 9) {
-    return (_uniforms, buffer, _dataInt32, offset) => {
+    return (uniforms, buffer, _dataInt32, offset) => {
+      const now = elementsOf(uniforms);
       for (let column = 0; column < 3; column += 1) {
         for (let row = 0; row < 3; row += 1) {
-          buffer[offset + at + column * 4 + row] = fields[column * 3 + row]!;
+          buffer[offset + at + column * 4 + row] = now[column * 3 + row]!;
         }
       }
     };
   }
   if (single && data.type === 'vec3<f32>' && isRecord(value) && typeof value.x === 'number') {
-    const { x, y, z } = value as { x: number; y: number; z: number };
-    return (_uniforms, buffer, _dataInt32, offset) => buffer.set([x, y, z], offset + at);
+    return (uniforms, buffer, _dataInt32, offset) => {
+      const { x, y, z } = uniforms[name] as { x: number; y: number; z: number };
+      buffer[offset + at] = x;
+      buffer[offset + at + 1] = y;
+      buffer[offset + at + 2] = z;
+    };
   }
   if (single && data.type === 'vec3<f32>' && isRecord(value) && typeof value.r === 'number') {
-    const { r, g, b } = value as { r: number; g: number; b: number };
-    return (_uniforms, buffer, _dataInt32, offset) => buffer.set([r, g, b], offset + at);
+    return (uniforms, buffer, _dataInt32, offset) => {
+      const { r, g, b } = uniforms[name] as { r: number; g: number; b: number };
+      buffer[offset + at] = r;
+      buffer[offset + at + 1] = g;
+      buffer[offset + at + 2] = b;
+    };
   }
   return null;
 }
