@@ -461,9 +461,9 @@ describe('an agent changing the screen', () => {
   it('applies edits one at a time, and a change can be taken back and put again', () => {
     const at = world();
     const moved = result(call('layout.apply', { op: 'resize', kind: 'bench', weight: 1 }, at));
-    expect(moved.tree.column[0].row[0]).toEqual({ kind: 'bench', weight: 1 });
+    expect(moved.tree.column[0].column[0].row[0]).toEqual({ kind: 'bench', weight: 1 });
     expect(result(call('layout.apply', { edits: [{ op: 'remove', kind: 'timeline' }, { op: 'place', component: { kind: 'timeline' }, side: 'below' }] }, at)).tree).toEqual({
-      column: [{ row: [{ kind: 'bench', weight: 1 }, { column: [{ kind: 'camera', key: 'camera:1' }, { kind: 'signals', weight: 1.5 }], weight: 1 }] }, { kind: 'timeline' }],
+      column: [{ column: [{ row: [{ kind: 'bench', weight: 1 }, { kind: 'camera', key: 'camera:1', weight: 1 }], weight: 3 }, { kind: 'signals', min: 142 }] }, { kind: 'timeline' }],
     });
     const back = result(call('layout.undo', null, at));
     expect(back.tree.column).toHaveLength(2);
@@ -492,7 +492,7 @@ describe('an agent changing the screen', () => {
     const at = world();
     const said = result(call('layout.apply', { op: 'resize', kind: 'bench', weight: 1, colour: 'red' }, at));
     expect(said.warnings).toEqual(['"resize" takes op, kind, key, site, weight, min; not "colour"']);
-    expect(JSON.parse(JSON.stringify(treeToJson(at.log.current!))).column[0].row[0]).toEqual({ kind: 'bench', weight: 1 });
+    expect(JSON.parse(JSON.stringify(treeToJson(at.log.current!))).column[0].column[0].row[0]).toEqual({ kind: 'bench', weight: 1 });
   });
 
   it('gives the bench camera an orbit, read from what the agent wrote, with what was wrong with it', () => {

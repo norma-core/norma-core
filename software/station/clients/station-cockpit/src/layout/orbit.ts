@@ -82,6 +82,13 @@ function around(distance: number): ViewPoint[] {
 export const DEFAULT_ORBIT_PRESET = 'still';
 
 /**
+ * How far back a view that holds the whole bench stands, as a multiple of the
+ * fit: exactly as far as everything every robot could reach needs. It was
+ * 1.2, a fifth of the view more floor round robots that seldom reach that far.
+ */
+const HOLDING = 1;
+
+/**
  * The orbits worth starting from, by name: one still view that holds the
  * bench; the same still view from above; and the three views round the front
  * of it, either standing back enough to hold every robot or close enough to
@@ -89,16 +96,16 @@ export const DEFAULT_ORBIT_PRESET = 'still';
  */
 export const ORBIT_PRESETS = {
   still: {
-    points: [{ ...VIEWPOINTS['front-right'], distance: 1.2, name: 'front right' }],
+    points: [{ ...VIEWPOINTS['front-right'], distance: HOLDING, name: 'front right' }],
     dwell: 0,
     travel: 0,
     loop: false,
     repeat: 'once',
   },
-  overview: { points: around(1.2), dwell: 9, travel: 2.4, loop: true, repeat: 'forever' },
+  overview: { points: around(HOLDING), dwell: 9, travel: 2.4, loop: true, repeat: 'forever' },
   close: { points: around(0.7), dwell: 9, travel: 2.4, loop: true, repeat: 'forever' },
   overhead: {
-    points: [{ ...VIEWPOINTS.overhead, distance: 1.2, name: 'overhead' }],
+    points: [{ ...VIEWPOINTS.overhead, distance: HOLDING, name: 'overhead' }],
     dwell: 0,
     travel: 0,
     loop: false,

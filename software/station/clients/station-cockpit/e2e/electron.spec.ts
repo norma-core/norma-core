@@ -869,6 +869,7 @@ test('the console is an MCP server: the official client connects, lists the tool
     const { tools } = await client.listTools();
     expect(tools.map((tool) => tool.name)).toEqual([
       'console_describe',
+      'console_settle',
       'library_list',
       'component_define',
       'component_remove',
@@ -1175,9 +1176,10 @@ test('a thermal camera is a component of its own: followed, drawn in a palette a
     const untold = await call('layout_apply', { op: 'options', kind: 'thermal', key, options: { scale: 2 } });
     expect(untold.isError).toBe(true);
     expect(untold.content[0]!.text).toContain('a thermal takes "palette" by way of options; not "scale"');
-    // The default arrangement places each as its kind, the thermal camera in the column beside the bench.
-    const tree = json(await call('layout_get')).tree as { column: Array<{ row?: Array<{ column?: Array<{ kind: string }> }> }> };
-    expect(tree.column[0]!.row![1]!.column!.map((node) => node.kind)).toEqual(['camera', 'thermal', 'signals']);
+    // The default arrangement places each as its kind, the thermal camera in the pictures' column beside the bench, the traces under both.
+    const tree = json(await call('layout_get')).tree as { column: Array<{ column?: Array<{ kind?: string; row?: Array<{ column?: Array<{ kind: string }> }> }> }> };
+    expect(tree.column[0]!.column![0]!.row![1]!.column!.map((node) => node.kind)).toEqual(['camera', 'thermal']);
+    expect(tree.column[0]!.column![1]!.kind).toBe('signals');
     // And a tree that places the thermal camera as a camera is refused, in words that say what to do.
     const refused = await call('layout_apply', { op: 'replace', kind: 'thermal', key, with: { kind: 'camera', key } });
     expect(refused.isError).toBe(true);
@@ -1214,7 +1216,7 @@ test('a thermal camera is a component of its own: followed, drawn in a palette a
     await call('layout_apply', { op: 'options', kind: 'thermal', key, options: { palette: 'arctic' } });
     await expect.poll(async () => (await pictureNow()).mean[2], { timeout: 5000 }).toBeGreaterThan(iron.mean[2] + 30);
     const arctic = await pictureNow('11-thermal-arctic.png');
-    expect(json(await call('layout_get')).tree).toMatchObject({ column: [{ row: [{}, { column: [{}, { kind: 'thermal', key, options: { palette: 'arctic' } }, {}] }] }, {}] });
+    expect(json(await call('layout_get')).tree).toMatchObject({ column: [{ column: [{ row: [{}, { column: [{}, { kind: 'thermal', key, options: { palette: 'arctic' } }] }] }, { kind: 'signals' }] }, {}] });
     // And back again by an edit that replaces the options.
     await call('layout_apply', { op: 'options', kind: 'thermal', key, options: {} });
     await expect.poll(async () => (await pictureNow()).mean[2], { timeout: 5000 }).toBeLessThan(arctic.mean[2] - 30);
@@ -1360,16 +1362,16 @@ test('two stations are two sites of one console: each with its own bench and its
     const tree = placed?.result?.tree;
     expect(tree.row).toHaveLength(2);
     expect(tree.row[0].column[1].kind).toBe('timeline');
-    // Its row holds the bench, the new tile right beside it as asked, and the column of its camera and traces; every component says its site.
-    expect(tree.row[0].column[0].row.flatMap((node: { kind?: string; site?: string; column?: { kind: string; site: string }[] }) => (node.kind ? [[node.kind, node.site]] : (node.column ?? []).map((inner) => [inner.kind, inner.site])))).toEqual([
+    // Its row holds the bench, the new tile right beside it as asked, and its camera, with the traces under them; every component says its site.
+    expect(tree.row[0].column[0].column[0].row.flatMap((node: { kind?: string; site?: string; column?: { kind: string; site: string }[] }) => (node.kind ? [[node.kind, node.site]] : (node.column ?? []).map((inner) => [inner.kind, inner.site])))).toEqual([
       ['bench', first.id],
       ['robot', first.id],
       ['camera', first.id],
-      ['signals', first.id],
     ]);
+    expect(tree.row[0].column[0].column[1]).toMatchObject({ kind: 'signals', site: first.id });
     // The second site's column is as it was: its bench and cameras over its own timeline, every component in its site.
     expect(tree.row[1].column[1].kind).toBe('timeline');
-    expect(tree.row[1].column[0].row[0]).toMatchObject({ kind: 'bench', site: second.id });
+    expect(tree.row[1].column[0].column[0].row[0]).toMatchObject({ kind: 'bench', site: second.id });
     // A tree that forgets a site is warned of it.
     const forgot = await call('layout.set', { row: [{ kind: 'bench', site: first.id }] });
     expect(forgot.ok, JSON.stringify(forgot)).toBe(true);

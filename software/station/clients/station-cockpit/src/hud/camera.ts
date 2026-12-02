@@ -98,7 +98,8 @@ export class CameraView {
     const width = bitmap.width * scale;
     const height = bitmap.height * scale;
     this.sprite.visible = true;
-    this.sprite.position.set(x + (w - width) / 2, y + (h - height) / 2);
+    // Right under the tile's name, across its middle: what the tile has to spare is below the picture, not around it.
+    this.sprite.position.set(x + (w - width) / 2, y);
     this.sprite.setSize(width, height);
   }
 

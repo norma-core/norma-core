@@ -204,7 +204,7 @@ describe('reading an orbit from JSON', () => {
     const overview = parseOrbit('overview');
     expect(overview.points.map((point) => point.name)).toEqual(['front right', 'front', 'front left']);
     expect(overview).toMatchObject({ dwell: 9, travel: 2.4, loop: true, repeat: 'forever' });
-    expect(overview.points[0]).toMatchObject({ distance: 1.2 });
+    expect(overview.points[0]).toMatchObject({ distance: 1 });
     const close = parseOrbit({ preset: 'close' });
     expect(close.points[0]).toMatchObject({ distance: 0.7 });
     const problems: string[] = [];
@@ -231,7 +231,8 @@ describe('the default orbit', () => {
     const shown = defaultOrbit();
     expect(shown.points.map((point) => point.name)).toEqual(['front right']);
     expect(shown).toMatchObject({ dwell: 0, travel: 0, loop: false, repeat: 'once' });
-    expect(shown.points[0]).toMatchObject({ distance: 1.2 });
+    // As far back as everything every robot could reach needs, and no further.
+    expect(shown.points[0]).toMatchObject({ distance: 1 });
     // Nothing moves: a camera that walks while robots arrive makes the robots look as if they are jumping.
     expect(orbitMoment(shown, 0)).toMatchObject({ index: 0, moving: false });
     expect(orbitMoment(shown, 500)).toMatchObject({ index: 0, moving: false });

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { defaultTree, TIMELINE_HEIGHT } from './default.ts';
+import { defaultTree, picturesShare, TIMELINE_HEIGHT } from './default.ts';
 import { KINDS, addKind, kindOf, library, problemsPlacing, removeKind } from './kinds.ts';
 import { kindSaid } from './custom.ts';
 import { applyEdit } from './edits.ts';
@@ -116,32 +116,44 @@ describe('the tree a station starts with', () => {
   const cameras = ['camera:/d/usbvideo/1', 'camera:/d/usbvideo/2'];
   const robots = ['bus:A|/dev/ttyACM0', 'bus:B|/dev/ttyACM1'];
 
-  it('puts the bench first, the cameras and the traces beside it, and the timeline along the bottom', () => {
+  it('puts the bench first with the pictures in a column of their own beside it, the traces under both, and the timeline along the bottom', () => {
+    // Catches the traces put back in the pictures' column: each picture was then a small one between two empty margins, and the traces a few lanes with their names cut.
     const tree = defaultTree({ cameras, robots });
     expect(rounded(resolveTree(tree, whole))).toEqual([
-      ['bench', 0, 0, 741, 558],
-      ['camera camera:/d/usbvideo/1', 753, 0, 247, 153],
-      ['camera camera:/d/usbvideo/2', 753, 165, 247, 153],
-      ['signals', 753, 329, 247, 229],
+      ['bench', 0, 0, 741, 404],
+      ['camera camera:/d/usbvideo/1', 753, 0, 247, 196],
+      ['camera camera:/d/usbvideo/2', 753, 208, 247, 196],
+      // Never less than two rows of lanes: one row was four narrow lanes, every name cut.
+      ['signals', 0, 416, 1000, 142],
       ['timeline', 0, 570, 1000, TIMELINE_HEIGHT],
     ]);
   });
 
-  it('gives the bench most of the main area where there are no cameras, the traces taking the rest', () => {
+  it('gives the bench the whole width where there are no cameras, the traces under it', () => {
     expect(rounded(resolveTree(defaultTree({ cameras: [], robots }), whole))).toEqual([
-      ['bench', 0, 0, 741, 558],
-      ['signals', 753, 0, 247, 558],
+      ['bench', 0, 0, 1000, 404],
+      ['signals', 0, 416, 1000, 142],
       ['timeline', 0, 570, 1000, TIMELINE_HEIGHT],
     ]);
   });
 
-  it('has no bench to show on a station without robots', () => {
-    expect(componentsOf(defaultTree({ cameras, robots: [] })).map(describeComponent)).toEqual([
-      'camera camera:/d/usbvideo/1',
-      'camera camera:/d/usbvideo/2',
-      'signals',
-      'timeline',
+  it('has no bench to show on a station without robots: its pictures stand side by side over its traces', () => {
+    // Catches pictures stacked in a column as wide as the window, each a small picture between two empty margins.
+    expect(rounded(resolveTree(defaultTree({ cameras, robots: [] }), whole))).toEqual([
+      ['camera camera:/d/usbvideo/1', 0, 0, 494, 404],
+      ['camera camera:/d/usbvideo/2', 506, 0, 494, 404],
+      ['signals', 0, 416, 1000, 142],
+      ['timeline', 0, 570, 1000, TIMELINE_HEIGHT],
     ]);
+    // The row is as tall as its pictures are at the site's width: shorter in a narrow column beside a bench's site, and for more of them.
+    // Catches one share for every site: small pictures in a short row in a wide window, and in tall tiles in a narrow column.
+    expect(picturesShare(2, 1)).toBeGreaterThan(picturesShare(2, 1 / 3));
+    expect(picturesShare(4, 1)).toBeLessThan(picturesShare(2, 1));
+    const narrow = rounded(resolveTree(defaultTree([{ id: 'yard', cameras, robots: [] }, { id: 'hall', cameras: [], robots }]), whole));
+    const [first, second] = narrow.filter(([name]) => String(name).includes('] camera '));
+    expect(first![3]).toBe(second![3]);
+    expect(first![4]!).toBeLessThan(first![3]! * 0.75 + 46 + 12);
+    expect(first![4]!).toBeGreaterThan(first![3]! * 0.75 + 36);
     expect(componentsOf(defaultTree({ cameras: [], robots: [] })).map(describeComponent)).toEqual(['signals', 'timeline']);
   });
 
@@ -222,11 +234,11 @@ describe('a tree as a line drawing', () => {
   it('says what each node asked for and what it was given', () => {
     expect(sketchTree(defaultTree({ cameras: ['a'], robots: ['r'] }), whole)).toEqual([
       'column',
-      '  row',
-      '    bench (3)  [741 × 558]',
-      '    column (1)',
-      '      camera a  [247 × 218]',
-      '      signals (1.5)  [247 × 328]',
+      '  column',
+      '    row (3)',
+      '      bench (3)  [741 × 404]',
+      '      camera a (1)  [247 × 404]',
+      '    signals at least 142  [1000 × 142]',
       '  timeline (0.15) at least 230  [1000 × 230]',
     ]);
   });
@@ -303,18 +315,21 @@ describe('sites', () => {
     expect(JSON.stringify(one)).not.toContain('"site"');
     expect(defaultTree([arc])).toEqual(one);
     expect(defaultTree([])).toEqual(defaultTree({ cameras: [], robots: [] }));
-    // Two: a row of columns of equal weight, each its main area over its own timeline.
+    // Two: a row of columns, each its main area over its own timeline.
     const both = defaultTree([arc, lab]);
     expect(treeToJson(both)).toMatchObject({
       row: [
-        { column: [{ row: [{ kind: 'bench', site: 'arc' }, { column: [{ kind: 'camera', key: 'camera:/arc/usbvideo/1', site: 'arc' }, { kind: 'signals', site: 'arc' }] }] }, { kind: 'timeline', site: 'arc' }] },
-        { column: [{ row: [{ kind: 'bench', site: 'bench-b' }, { column: [{ kind: 'thermal', key: 'camera:/ab/hikmicro-thermal/1', site: 'bench-b' }, { kind: 'signals', site: 'bench-b' }] }] }, { kind: 'timeline', site: 'bench-b' }] },
+        { column: [{ column: [{ row: [{ kind: 'bench', site: 'arc' }, { kind: 'camera', key: 'camera:/arc/usbvideo/1', site: 'arc' }] }, { kind: 'signals', site: 'arc' }] }, { kind: 'timeline', site: 'arc' }] },
+        { column: [{ column: [{ row: [{ kind: 'bench', site: 'bench-b' }, { kind: 'thermal', key: 'camera:/ab/hikmicro-thermal/1', site: 'bench-b' }] }, { kind: 'signals', site: 'bench-b' }] }, { kind: 'timeline', site: 'bench-b' }] },
       ],
     });
     expect(componentsOf(both).every((found) => found.site !== undefined)).toBe(true);
-    expect((both as Split).children.map((child) => child.weight)).toEqual([undefined, undefined]);
+    // A site with a bench is twice as wide as one without: the bench is a picture of a whole room. Two with benches are alike.
+    expect((both as Split).children.map((child) => child.weight)).toEqual([2, 2]);
+    const field = defaultTree([arc, { id: 'field', cameras: [], robots: [] }]) as Split;
+    expect(field.children.map((child) => child.weight)).toEqual([2, undefined]);
     // A site with nothing but signals has them as its main area, as one site with no robots and cameras has.
-    expect((defaultTree([arc, { id: 'field', cameras: [], robots: [] }]) as Split).children[1]).toEqual(column([inSite(component('signals'), 'field'), inSite(component('timeline', undefined, { min: 230, weight: 0.15 }), 'field')]));
+    expect(field.children[1]).toEqual(column([inSite(component('signals'), 'field'), inSite(component('timeline', undefined, { min: 230, weight: 0.15 }), 'field')]));
     // As many columns as sites.
     expect((defaultTree([arc, lab, { id: 'field', cameras: [], robots: [] }]) as Split).children).toHaveLength(3);
   });

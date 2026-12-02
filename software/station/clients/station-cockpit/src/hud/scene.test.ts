@@ -98,23 +98,26 @@ describe('layout', () => {
   const area = { x: 28, y: 72, w: 1544, h: 900 };
   const beside = defaultTree({ cameras: ['camera:/d/usbvideo/1'], robots: ['bus:A|0', 'bus:B|1'] });
 
-  it('gives the bench the main area, the camera and the traces a column beside it, and the timeline the bottom, without overlap', () => {
+  it('gives the bench the main area with the camera beside it, the traces under both and the timeline the bottom, without overlap', () => {
     const regions = layout(1600, 1000, beside, [{ id: SITE, lanes: 3 }]);
     expect(regions.sites[0]!.status).toBeNull();
-    // The bench weighs three against the column's one; in the column the camera weighs one against the traces' one and a half.
-    expect(regions.sites[0]!.bench).toEqual({ x: 28, y: 72, w: 1149, h: 658 });
+    // The bench and the camera weigh three against the traces' one; beside each other, the bench weighs three against the camera's one.
+    const above = ((658 - 12) * 3) / 4;
+    expect(regions.sites[0]!.bench).toEqual({ x: 28, y: 72, w: 1149, h: above });
     const traces = regions.placed.find((placed) => placed.component.kind === 'signals')?.rect;
-    expect(regions.cameras[0]).toMatchObject({ x: 1189, y: 72, w: 383 });
-    expect(regions.cameras[0]!.h).toBeCloseTo((658 - 12) / 2.5, 6);
-    expect(traces!.x).toBe(1189);
-    expect(traces!.y).toBeCloseTo(72 + (658 - 12) / 2.5 + 12, 6);
-    expect(traces!.h).toBeCloseTo((658 - 12) * 1.5 / 2.5, 6);
-    // Three traces share the traces' rectangle, with a gap between, inside it.
-    const heights = regions.sites[0]!.lanes.map((rect) => Math.round(rect.h));
-    expect(heights).toEqual([120, 120, 120]);
-    expect(regions.sites[0]!.lanes.map((rect) => Math.round(rect.y))).toEqual([342, 476, 610]);
-    expect(regions.sites[0]!.lanes.every((rect) => rect.x === traces!.x && rect.w === traces!.w)).toBe(true);
-    expect(regions.sites[0]!.lanes[2]!.y + regions.sites[0]!.lanes[2]!.h).toBeCloseTo(traces!.y + traces!.h, 6);
+    expect(regions.cameras[0]).toEqual({ x: 1189, y: 72, w: 383, h: above });
+    expect(traces).toEqual({ x: 28, y: 72 + above + 12, w: 1544, h: (658 - 12) / 4 });
+    // Three traces under the bench, across its width: as many columns as it takes for them all to keep a readable height.
+    const lanes = regions.sites[0]!.lanes;
+    expect(lanes).toHaveLength(3);
+    expect(new Set(lanes.map((rect) => Math.round(rect.x))).size).toBe(2);
+    for (const rect of lanes) {
+      expect(rect.x).toBeGreaterThanOrEqual(traces!.x);
+      expect(rect.y).toBeGreaterThanOrEqual(traces!.y);
+      expect(rect.x + rect.w).toBeLessThanOrEqual(traces!.x + traces!.w + 1e-6);
+      expect(rect.y + rect.h).toBeLessThanOrEqual(traces!.y + traces!.h + 1e-6);
+      expect(rect.h).toBeGreaterThanOrEqual(64);
+    }
     expect(regions.sites[0]!.timeline!).toEqual({ x: 28, y: 742, w: 1544, h: 230 });
     expect(regions.sites[0]!.overview!).toEqual({ x: 28, y: 776, w: 1544, h: 26 });
     // Nothing is above the bar, and everything is inside the window.
@@ -124,6 +127,13 @@ describe('layout', () => {
       expect(rect.x + rect.w).toBeLessThanOrEqual(1600 - 28);
     }
     void area;
+  });
+
+  it('keeps the traces under the bench to two rows of lanes at least, in a short window', () => {
+    // Catches the least height the default tree gives them falling out of step with a lane's: four lanes in one row, every name cut.
+    const short = layout(1100, 800, defaultTree({ cameras: ['camera:/d/usbvideo/1'], robots: ['bus:A|0'] }), [{ id: SITE, lanes: 4 }]);
+    expect(new Set(short.sites[0]!.lanes.map((rect) => Math.round(rect.y))).size).toBe(2);
+    expect(short.sites[0]!.lanes.every((rect) => rect.h >= 64)).toBe(true);
   });
 
   it('gives a status block its rectangle only where the tree puts one', () => {
@@ -650,7 +660,7 @@ describe('robot tiles', () => {
     expect(bench.robots).toEqual([]);
     expect(bench.benches[0]).toMatchObject({
       site: SITE,
-      rect: { x: 28, y: 72, w: 1149, h: 658 },
+      rect: { x: 28, y: 72, w: 1544, h: ((658 - 12) * 3) / 4 },
       look: { style: expect.any(Object), field: DEFAULT_THEME.colors.field, floor: DEFAULT_THEME.robot.floor, line: DEFAULT_THEME.robot.floorLine, step: 0.25 },
       orbit: { points: expect.any(Array), dwell: expect.any(Number) },
       robots: [{ id: q('SO-101'), label: 'SO-101', pose: [0.5, 0.5], place: placeOf({ at: { x: 0.3, y: 0, z: -0.1 }, front: { x: 1, y: 0, z: 0 } }) }],

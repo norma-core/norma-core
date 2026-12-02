@@ -761,15 +761,17 @@
           {site.label}<span class="site-word">{state?.word}</span>
         </button>
       {/each}
-      <button class="site add" aria-expanded={adding} aria-controls="add-site" title="Attach another station" onclick={() => (adding = !adding)}>+</button>
     </nav>
+    <button class="site add" aria-expanded={adding} aria-controls="add-site" title="Attach another station" onclick={() => (adding = !adding)}>+</button>
     {#if current}
-      <p class="state" data-state={status?.tone}>{status?.word}</p>
-      <p class="numbers num" aria-label="Frames a second, round trip in milliseconds, frames seen">
-        <span class="number">{numbers.fps}<small>frames/s</small></span>
-        <span class="number">{numbers.rtt}<small>ms</small></span>
-        <span class="number">{numbers.frames}<small>frames</small></span>
-      </p>
+      <div class="now">
+        <p class="state" data-state={status?.tone}>{status?.word}</p>
+        <p class="numbers num" aria-label="Frames a second, round trip in milliseconds, frames seen">
+          <span class="number">{numbers.fps}<small>frames/s</small></span>
+          <span class="number">{numbers.rtt}<small>ms</small></span>
+          <span class="number">{numbers.frames}<small>frames</small></span>
+        </p>
+      </div>
 
       <div class="controls">
         <button class="live" class:on={current.timeline.follow} onclick={() => current?.timeline.followLive()} disabled={current.timeline.follow}>● Live</button>
@@ -972,9 +974,22 @@
     z-index: 2;
   }
 
-  .numbers {
+  /* How the current site's station is doing is what gives where the bar is short, before a tab is cut: it goes from the end,
+     a whole item at a time (one that does not fit wraps onto a line that is not shown): the frames seen first, then the round
+     trip and the frame rate, and last the state, which its tab says as well. */
+  .now {
     display: flex;
-    gap: var(--space-4);
+    flex-wrap: wrap;
+    align-items: baseline;
+    column-gap: var(--space-4);
+    height: 20px;
+    overflow: hidden;
+    min-width: 0;
+    flex-shrink: 1000;
+  }
+
+  .numbers {
+    display: contents;
     color: var(--ink-muted);
   }
 
@@ -1108,15 +1123,19 @@
     gap: 4px;
   }
 
-  /* The sites, each a tab in the bar: its name and, smaller, how its station is doing. The current one is marked. */
+  /* The sites, each a tab in the bar: its name and, smaller, how its station is doing. The current one is marked. A tab is
+     never cut: where there are more than the bar holds, the row of them scrolls. */
   .sites {
     display: flex;
     align-items: center;
     gap: var(--space-1);
     min-width: 0;
+    overflow-x: auto;
+    scrollbar-width: none;
   }
 
   .site {
+    flex-shrink: 0;
     display: inline-flex;
     align-items: baseline;
     gap: 8px;
@@ -1157,7 +1176,9 @@
     color: var(--danger);
   }
 
+  /* Beside the tabs and not among them, so that it stays in the bar where the tabs have to scroll. */
   .site.add {
+    margin-left: calc(var(--space-1) - var(--space-4));
     padding: 6px 12px;
     font: 600 20px / 1 var(--font);
     color: var(--ink-faint);

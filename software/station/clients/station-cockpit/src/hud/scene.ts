@@ -1020,7 +1020,7 @@ export function buildScene(input: SceneInput): Scene {
       // The centre of the picture is the point its centre reading is of: a small cross marks it, dark under light, so that it reads over any colour.
       const fit = Math.min(rect.w / picture.width, rect.h / picture.height);
       const cx = rect.x + (rect.w - picture.width * fit) / 2 + (picture.width * fit) / 2;
-      const cy = rect.y + (rect.h - picture.height * fit) / 2 + (picture.height * fit) / 2;
+      const cy = rect.y + (picture.height * fit) / 2;
       const ARM = 7;
       const cross = [
         [cx, cy - ARM, cx, cy + ARM],

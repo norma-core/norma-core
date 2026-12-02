@@ -367,6 +367,24 @@ design/out/          captured boards; generated and not kept
   that no signal is read from. Read on every frame it cost bandwidth for
   nothing; left without a decoder it was reported as a queue that could not
   be read, on every frame of every station with a servo bus.
+- **The default tree gives a picture room to be as wide as its height
+  allows** (`layout/default.ts`). A camera's and a thermal camera's picture
+  keep their proportions, and what a tile has to spare is empty panel: in the
+  column beside the bench, shared with the traces, and stacked in a column as
+  wide as a site's, each was a small picture between two empty margins. So
+  the pictures beside the bench have that column to themselves, a site with no
+  bench has its pictures side by side over its traces, and the traces lie
+  under the bench across its width, where their lanes take columns instead of
+  having their names cut in a narrow one. A picture is drawn right under its
+  tile's name, across its middle (`CameraView`, `ThermalView`), so what is
+  spare is below it, not around it. The tree is in weights and knows no
+  window, so these are the shares that suit the common window; judge a change
+  by pictures of one site and of two, at 1100, 1361 and 1920 wide.
+- **No tab in the bar is cut.** The bar is one line; where it is short, what
+  gives is the current station's numbers, a whole one at a time from the end
+  (the frames seen first), and then its state word, which its tab says too
+  (`.now` wraps onto a line that is not shown). Only then do the tabs scroll,
+  and the button that attaches another station stays outside them.
 - **Every rectangle comes from the tree.** `scene.layout()` resolves the tree
   of station (`layout/tree.ts`) and nothing places a component anywhere else;
   the DOM takes the same `regions` (`Console.svelte` keeps them in step with
@@ -393,7 +411,7 @@ design/out/          captured boards; generated and not kept
   default view and further views named by `key`. `problemsPlacing` resolves a
   key in the component's own site and refuses a site the console does not show
   in words. `defaultTree` gives one site today's tree and several a column
-  each. What is said about a bench is kept by a hash of its adapters and
+  each, a site with a bench twice as wide as one without. What is said about a bench is kept by a hash of its adapters and
   cameras, so two identical benches are told the same things: left as it is,
   and written here. A view camera is the console's, per site, and not the
   station's: the same camera may be used by several views.
@@ -788,8 +806,10 @@ design/out/          captured boards; generated and not kept
 - **The floor is one mesh, laid once and sized by scaling.** Built again, it
   is a material again, and with a material a pipeline.
 - **The bench camera walks an orbit that is data, and by default stands still.**
-  `defaultOrbit` is the `still` preset: one front-right point at `distance: 1.2`,
-  so the bench does not move while its robots arrive. `ORBIT_PRESETS` also names
+  `defaultOrbit` is the `still` preset: one front-right point at `distance: 1`,
+  exactly as far back as everything every robot could reach needs (it was 1.2,
+  a fifth more floor round robots that seldom reach that far), so the bench
+  does not move while its robots arrive. `ORBIT_PRESETS` also names
   `overview` and `close` (three views round the front, at the fit and close up)
   and `overhead`; `parseOrbit` takes a preset's name or `{ "preset": … }`, and
   `library.list`/`cockpit://library` says them with their whole orbits. An orbit
