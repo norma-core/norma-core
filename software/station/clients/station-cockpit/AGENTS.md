@@ -44,6 +44,9 @@ node scripts/agent.mjs --site <id> views.visibility '{"view":"default","samples"
 node scripts/agent.mjs --site <id> bench.describe          # a call about one site's bench names its site; left out, the first site's
 node scripts/agent.mjs sites.seek '{"atMs":1760000000000}'  # every site at one moment on the console's clock, by its own station's; "sites": [id, …]
 node scripts/agent.mjs sites.live                           # every site following its station again
+node scripts/agent.mjs --site <id> signals.history '{"signal":{"robot":"bus:…","joint":3}}'   # a joint's position over the whole recording: its first change, between which frames
+node scripts/agent.mjs --site <id> signals.history '{"signal":{"robot":"bus:…","joint":3},"fromFrame":2363,"toFrame":2584}'   # those frames again, until "framesApart" is 1
+node scripts/agent.mjs --site <id> signals.pin '{"signals":[{"bus":"…","motor":3},{"bus":"…","motor":3,"field":"current"}],"only":true}'   # the lanes the site shows; signals.unpin takes one off
 node scripts/agent.mjs sites.add '{"address":"robot.local:8889"}'  # a station attached, even from the first screen; no command is sent
 node scripts/agent.mjs --site <id> sites.remove             # a site taken out; it must be named
 node scripts/agent.mjs bench.describe | bench.apply '{"op":"set","key":"bus:…","change":{…}}' | bench.undo
@@ -139,7 +142,8 @@ src/layout/parts.ts  the parts a kind made on the way is made of: read as a tree
 src/layout/custom.ts a kind made on the way, read from JSON and put in the library; what it is titled
 src/agent/           the agent link's half in the renderer: methods.ts answers calls from a World; link.ts binds it to the console;
                     bench.ts says the bench as an agent is told of it, every fact with its origin; views.ts reads and sets views and cameras;
-                    servos.ts reads the buses and runs the guarded moves
+                    servos.ts reads the buses and runs the guarded moves; signals.ts names a signal, pins lanes and reads
+                    what signals were over a stretch of the recording
 src/session/         StationSession: connection, catalogue of signals, live buffers, robots seen, the bench;
                     probe.ts guesses the addresses worth opening and races them, saying what it tried and what answered
 src/session/readings.ts  how a queue's payload is read as signals: a servo bus by its motors and their registers, any other leaf by leaf
@@ -292,7 +296,9 @@ design/out/          captured boards; generated and not kept
   clipped to the lane in the shader. A lane scaled to the live range alone
   drew scrubbed history across the lanes above it.
 - **Lanes that read the same queue share their reads.** `loadWindow` samples
-  the index once and reads each queue once.
+  the index once and reads each queue once. It gives the frames it sampled
+  (`WindowData.frames`) beside their moments, so a change seen between two
+  samples can be said by its frames and read again closer.
 - **Signals are discovered, not declared.** `extractSignals` lists numeric
   leaves of any payload. Fields ending in `StampNs` or `AppStartId` (either
   case) are time, not signals.
@@ -627,7 +633,25 @@ design/out/          captured boards; generated and not kept
   `StationClient.enqueue` and exports `commands`; the console derives
   `/commands` from the live `st3215/inference` queue. `bench/servo.ts` now
   reads Moving at `0x42` and Status at `0x41`, as the driver's register map
-  does, not the goal-speed byte or the byte before. `scripts/agent.mjs` calls
+  does, not the goal-speed byte or the byte before. History is read through
+  `src/agent/signals.ts`, so an agent finds when something happened without a
+  picture: `signals.history` reads what up to eight signals were over a stretch
+  of a site's recording (by moments on the console's clock, or by frames) and
+  says each one's first and last change and largest changes, each between two
+  moments and two frames; reading a change's frames again until they neighbour
+  (`framesApart` 1) finds it to a frame. `readPlan` sets a stretch's samples
+  exactly `step` frames apart, ending on its last frame where the recording
+  allows: `sampleIndex` alone stops short of `to` where the span is no multiple
+  of the count, and a moment's frame through `timeToId` is only near, so
+  narrowing by moments alone could step past a change. Reads go one at a time
+  per site (`oneAtATime`), and samples are at most 240 because an answer is
+  waited for 15 s: by the overview timed on the Raspberry Pi 5 (Testing), 240
+  points across a long recording are some ten seconds and the default 120 half
+  that (reckoned, not measured); a stretch of up to 160 000 frames is one
+  strided read. `signals.pin` and `signals.unpin` change the lanes of the
+  site's `signals` component (`session.pin`, at most `MAX_LANES`), and
+  `console.describe` lists them; a signal is named by its id, or a servo's
+  reading by bus and motor or by robot and joint. `scripts/agent.mjs` calls
   the link from a terminal; `e2e/electron.spec.ts` drives a rearrangement
   through it, attaches the first station from the empty screen through it,
   and samples the screen every frame to see it travel. A layout is not kept
@@ -643,12 +667,13 @@ design/out/          captured boards; generated and not kept
   arguments are the method's parameters, but for `layout_set`, which wraps
   the tree (`{ "tree": … }`), as MCP arguments have to be an object. A tool
   about one site (`SITED`: `bench.*`, `sites_remove`, `servos.list`,
-  `servos.move` and `servos.release`) takes `site` beside its parameters, and
+  `servos.move`, `servos.release` and `signals.*`) takes `site` beside its parameters, and
   `callOf` lifts it out to travel beside the call; a tool over several sites
   (`sites_seek`, `sites_live`) takes their ids in its parameters, as a list;
   `sites_add` takes the station's address as its one argument. A method's
-  refusal is the tool's error (`isError`), in words. `servos_list` is
-  read-only by the name heuristic; the move and the release are not. `cockpit://library` is `library.list`, with the kinds and the orbit presets; `cockpit://bench` tells every site's bench, one call each. The server is
+  refusal is the tool's error (`isError`), in words. `servos_list` and
+  `signals_history` are read-only by the name heuristic; the move, the release
+  and the pins are not. `cockpit://library` is `library.list`, with the kinds and the orbit presets; `cockpit://bench` tells every site's bench, one call each. The server is
   stateless: it sets no session, answers a POST with `application/json` (a
   batch with an array), answers 202 to what holds only notifications, and
   405 to `GET` and `DELETE`, which the official client expects of a server

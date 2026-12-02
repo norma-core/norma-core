@@ -1,5 +1,9 @@
 import { COLOUR_WORDS, materialWords, stylesWords } from './materials';
 
+/** How a call names a signal: said once, for every method that takes one. */
+const SIGNAL_WORDS =
+  'A signal is its id as console.describe gives it (a servo\'s reading is `<queueId>#buses[<bus>].motors[<id>].<field>`), or a servo\'s reading as { "bus", "motor", "field"? }, "bus" as servos.list shows it (its adapter serial, its key or its port) and "motor" the servo\'s id on it, or as { "robot": "bus:…", "joint": 1, "field"? }, the joint counted from 1 at the base as servos.list numbers them. "field" is position, place, goal, speed, current, voltage or temperature; position where none is said';
+
 /**
  * The methods the console answers, and what each takes and does. Said
  * here, between the renderer and the main process, because both tell of
@@ -13,7 +17,7 @@ export const METHODS = {
   },
   'console.describe': {
     params: 'nothing',
-    what: 'the console: its sites (each a station with its own bench and recording, by its id and label: its endpoint, every queue it showed in its latest frame, its robots and where they stand, its cameras and what each records (light, placed as a `camera`; heat, placed as a `thermal`; or a stream no component shows, placed as nothing), whether each shows live frames or, while the timeline is paused, a recorded one, and what a thermal camera\'s picture measures: the least, the most, the centre and the average of it in degrees Celsius where the camera is calibrated, with the moment of its frame, its signals, and what is read off each servo bus: position, place, goal, speed, current, voltage, temperature, a motor at a time), the window, and the layout as it is. A site\'s recording says whether its timeline follows live, the window and cursor, `extent` (the history the console knows) with `extentKnown`, `shapeSampling` (the console is still sampling the shape of that history; it says nothing of what the station writes), and the station\'s clock offset',
+    what: 'the console: its sites (each a station with its own bench and recording, by its id and label: its endpoint, every queue it showed in its latest frame, its robots and where they stand, its cameras and what each records (light, placed as a `camera`; heat, placed as a `thermal`; or a stream no component shows, placed as nothing), whether each shows live frames or, while the timeline is paused, a recorded one, and what a thermal camera\'s picture measures: the least, the most, the centre and the average of it in degrees Celsius where the camera is calibrated, with the moment of its frame, its signals, the lanes its `signals` component shows, and what is read off each servo bus: position, place, goal, speed, current, voltage, temperature, a motor at a time), the window, and the layout as it is. A site\'s recording says whether its timeline follows live, the window and cursor, `extent` (the history the console knows) with `extentKnown`, `shapeSampling` (the console is still sampling the shape of that history; it says nothing of what the station writes), and the station\'s clock offset',
   },
   'console.settle': {
     params: '{ "timeout"?: seconds }; 5 by default, 0.1 to 30',
@@ -57,6 +61,20 @@ export const METHODS = {
   'sites.live': {
     params: '{ "sites"?: [id, ...] }; every site where none is named',
     what: 'has each site follow its station live again',
+  },
+  'signals.pin': {
+    params:
+      `{ "signals": [signal, ...], "only"?: true }, or { "signal": signal } for one; the site travels beside the call. ${SIGNAL_WORDS}`,
+    what: 'shows each signal as a lane of the site\'s `signals` component, after the lanes there are, as a person pins one in the Signals list; a servo\'s reading is a signal here like any other. "only" takes every other lane away and leaves these, in the order named. A site has room for 8 lanes; what cannot be pinned is said, and the rest are. A lane\'s trace is the window\'s history and the live samples, so a moment sought with sites.seek shows on it. Says the lanes after',
+  },
+  'signals.unpin': {
+    params: '{ "signals": [signal, ...] } or { "signal": signal }, each named as signals.pin takes it; they must be named',
+    what: 'takes those lanes off the site\'s `signals` component; says the lanes after',
+  },
+  'signals.history': {
+    params:
+      '{ "signals": [signal, ...] (one to 8) or { "signal": signal }, each named as signals.pin takes it; the stretch as "fromMs" and "toMs", moments on the console\'s clock in milliseconds since the epoch as sites.seek takes them, or as "fromFrame" and "toFrame", frames of the recording as a step gives them; the whole recording where none is said; "samples"?: 2 to 240, 120 by default }',
+    what: 'what each signal was over a stretch of the site\'s recording, read back from the station; the screen does not change. Each signal comes with evenly spaced samples ([moment, value], the value null where none was recorded), the first and the last, the least and the most and when each was, its first and last change ("firstChange", "lastChange": when it began to move, and when it came to rest) and its largest changes ("steps"), each change with the two moments and the two frames it fell between. Every moment is on the console\'s clock, as sites.seek takes it. A change that came and went between two samples is not seen: to find when something happened, read the whole recording, then a change\'s frames ("fromFrame", "toFrame"), and so on until "framesApart" is 1 and the change is between two neighbouring frames; its "toMs" is then the moment to seek. One read at a time per site, each a sampled read of the station\'s index and of each queue once; across a long recording more samples take the station longer to read, and the default is enough to begin narrowing from',
   },
   'layout.undo': { params: 'nothing', what: 'takes the last change to the tree back' },
   'layout.redo': { params: 'nothing', what: 'puts back the last change taken back' },

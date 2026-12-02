@@ -105,7 +105,48 @@ const item = (description: string): Record<string, unknown> => ({ type: 'object'
 /** The site a call about one is for: an argument of the tools whose method is about one site. */
 const SITE: Record<string, unknown> = { type: 'string', description: 'the id of the site, as `console_describe` tells of it; the first site where none is named' };
 /** The methods about one site, whose tools take that site beside their parameters. */
-export const SITED: readonly string[] = ['bench.describe', 'bench.apply', 'bench.undo', 'bench.redo', 'bench.orbit', 'sites.remove', 'servos.list', 'servos.move', 'servos.release', 'views.list', 'views.camera', 'views.view', 'views.remove', 'views.visibility'];
+export const SITED: readonly string[] = [
+  'bench.describe',
+  'bench.apply',
+  'bench.undo',
+  'bench.redo',
+  'bench.orbit',
+  'sites.remove',
+  'servos.list',
+  'servos.move',
+  'servos.release',
+  'views.list',
+  'views.camera',
+  'views.view',
+  'views.remove',
+  'views.visibility',
+  'signals.pin',
+  'signals.unpin',
+  'signals.history',
+];
+/** A signal, as the tools that take one name it: its id, or a servo's reading. The console checks the rest, and says in words what is wrong. */
+const SIGNAL: Record<string, unknown> = {
+  anyOf: [
+    { type: 'string', description: "a signal's id, as `console_describe` gives it" },
+    {
+      type: 'object',
+      description: 'a servo\'s reading: { "bus", "motor", "field"? } or { "robot", "joint", "field"? }',
+      properties: {
+        bus: { type: 'string', description: 'the adapter serial (or the bus key or port) that `servos_list` shows' },
+        motor: { type: 'integer', minimum: 0, description: 'the servo id on that bus' },
+        robot: { type: 'string', description: 'a robot\'s key ("bus:…")' },
+        joint: { type: 'integer', minimum: 1, description: 'its joint, counted from 1 at the base, as `servos_list` numbers them' },
+        field: { type: 'string', description: 'position, place, goal, speed, current, voltage or temperature; position by default' },
+      },
+      additionalProperties: false,
+    },
+  ],
+};
+/** The signals a tool takes: several, or one. */
+const SIGNALS: Record<string, unknown> = {
+  signals: { type: 'array', items: SIGNAL, minItems: 1, description: 'the signals, each its id or a servo\'s reading' },
+  signal: { ...SIGNAL, description: 'one signal, in place of "signals"' },
+};
 /** Several sites by their id, where a tool acts on some of them and on every site where none is named. */
 const SITES: Record<string, unknown> = { type: 'array', items: { type: 'string' }, description: 'the sites, by their id as `console_describe` tells of it; every site where none is named' };
 /** A schema that takes a site and nothing else. */
@@ -297,6 +338,34 @@ function schemaOf(method: string, methods: Methods): Schema {
         required: ['camera'],
         additionalProperties: false,
       };
+    case 'signals.pin':
+      return {
+        type: 'object',
+        description: said?.params ?? '',
+        properties: {
+          site: SITE,
+          ...SIGNALS,
+          only: { type: 'boolean', description: 'true takes every other lane away and leaves these, in the order named' },
+        },
+        additionalProperties: false,
+      };
+    case 'signals.unpin':
+      return { type: 'object', description: said?.params ?? '', properties: { site: SITE, ...SIGNALS }, additionalProperties: false };
+    case 'signals.history':
+      return {
+        type: 'object',
+        description: said?.params ?? '',
+        properties: {
+          site: SITE,
+          ...SIGNALS,
+          fromMs: { type: 'number', description: "where to begin: a moment on the console's clock, in milliseconds since the epoch, as `sites_seek` takes it; the recording's start by default" },
+          toMs: { type: 'number', description: "where to end, on the console's clock; the recording's end by default" },
+          fromFrame: { type: 'integer', minimum: 0, description: 'where to begin, as a frame of the recording: a step\'s "fromFrame"; in place of "fromMs"' },
+          toFrame: { type: 'integer', minimum: 0, description: 'where to end, as a frame of the recording: a step\'s "toFrame"; in place of "toMs"' },
+          samples: { type: 'integer', minimum: 2, maximum: 240, description: 'how many evenly spaced moments to read; 120 by default' },
+        },
+        additionalProperties: false,
+      };
     case 'console.settle':
       return {
         type: 'object',
@@ -448,7 +517,7 @@ export function toolsOf(methods: Methods): Tool[] {
       .filter((method) => method !== 'agent.describe')
       .map((method) => {
         const { what } = methods[method]!;
-        const readOnly = ['describe', 'get', 'list', 'visibility', 'settle'].some((word) => method.endsWith(word));
+        const readOnly = ['describe', 'get', 'list', 'visibility', 'settle', 'history'].some((word) => method.endsWith(word));
         return {
           name: method.replace('.', '_'),
           description: what,
@@ -508,6 +577,7 @@ export const INSTRUCTIONS = [
   'Read the `cockpit://layout` resource and call `console_describe` to see what is on the screen and what each site has; read `cockpit://library` or call `library_list` to see what may be placed, the camera\'s preset orbits and the cinematic shots. Where there are several sites, a component says its site, and a call about one site\'s bench names it as `site`.',
   'A site\'s bench may have several views: each is a bench component with its own key, rectangle and named camera. `views_list` says the views and cameras; `views_camera` makes a camera or gives it an orbit or a cinematic shot, `views_view` points a view at a camera or has it draw other views\' frustums, and `view_snapshot` returns a picture of one view. `views_visibility` reports what fraction of each robot a view\'s orbit keeps in frame.',
   'Each site has its own timeline, read against its own station\'s clock. `sites_seek` puts several at one moment on the console\'s clock, as dragging the `recordings` band does, and `sites_live` has them follow their stations again.',
+  'To find when something happened, read it back rather than off a picture: `signals_history` returns what a signal (a servo\'s position, current or temperature among them) was over a stretch of a site\'s recording, with its largest changes and the moments and frames each fell between, on the console\'s clock; read a change\'s frames again until it is between two neighbouring frames, then `sites_seek` to it. `signals_pin` shows a signal as a lane of the site\'s `signals` component, so the person sees the trace too.',
   'If the console has no site yet, ask the person for a station address and call `sites_add` with it; `sites_remove` takes a site out, naming it. The console connects by itself, and attaching a station sends it nothing.',
   'Change the screen with `layout_apply`, one edit at a time, and read the line drawing in each answer; `layout_undo` takes a change back.',
   'The console assumes nothing about a bench beyond what it reads off the servo buses: which arms there are, what each is called, and where each robot and camera is (on the bench, a wall or a ceiling, or on another robot, turned any way) are yours to say, through `bench_apply` with a `place`, and so is what each is made of, with `materials` (an arm printed in orange, black servos); every fact says where it came from, and `bench_describe` says in words where each thing ended up and what it is made of.',

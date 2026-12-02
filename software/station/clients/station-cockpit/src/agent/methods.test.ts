@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { callAgent, consoleSettle, servosOf, type AgentAnswer, type ServoWorld, type SiteWorld, type StationForAgent, type ViewWorld, type World } from './methods.ts';
+import { callAgent, consoleSettle, servosOf, type AgentAnswer, type ServoWorld, type SignalWorld, type SiteWorld, type StationForAgent, type ViewWorld, type World } from './methods.ts';
 import { viewsCall } from './views.ts';
 import { benchForAgent, type BenchForAgent } from './bench.ts';
 import { History } from '../layout/history.ts';
@@ -26,6 +26,7 @@ const station: StationForAgent = {
   cameras: [{ key: 'camera:1', label: 'Camera 1', stream: 'video', state: 'live', hidden: false, showing: 'live', picture: null }],
   signals: [{ id: 'system/rx.cpu[0].usage', path: 'system/rx.cpu[0].usage', last: 0.2, min: 0, max: 1 }],
   servos: [],
+  lanes: [{ id: 'system/rx.cpu[0].usage' }],
   notes: [{ level: 'info', text: 'the bench is laid out by default' }],
   recording: {
     follow: true,
@@ -134,6 +135,17 @@ const fakeServos = (): ServoWorld => ({
   note: () => undefined,
 });
 
+/** A site's signals as these tests do not read them: none seen, no lane, no recording. */
+const fakeSignals = (): SignalWorld => ({
+  find: () => [],
+  lanes: () => [],
+  room: 8,
+  pin: () => false,
+  unpin: () => undefined,
+  extent: () => null,
+  read: async (_ids, from, to) => ({ first: from, last: to, frames: [], series: new Map() }),
+});
+
 /** A site's views and cameras as these tests do not lay out a bench: one default view through main. */
 const fakeViews = (): ViewWorld => {
   const cameras = new Map<string, ViewCamera>([['main', { name: 'main', orbit: defaultOrbit() }]]);
@@ -170,7 +182,7 @@ function world(others: string[] = []): World & { log: History<LayoutNode | null>
   const removed: string[] = [];
   const bench = fakeBench();
   const siteViews = fakeViews();
-  const site: SiteWorld = { id: 'arc', label: 'bench-a.lan', station: () => station, bench: () => bench, servos: fakeServos, views: () => siteViews };
+  const site: SiteWorld = { id: 'arc', label: 'bench-a.lan', station: () => station, bench: () => bench, servos: fakeServos, views: () => siteViews, signals: fakeSignals };
   const rest: SiteWorld[] = others.map((id, index) => {
     const views = fakeViews();
     return {
@@ -180,6 +192,7 @@ function world(others: string[] = []): World & { log: History<LayoutNode | null>
       bench: () => bench,
       servos: fakeServos,
       views: () => views,
+      signals: fakeSignals,
     };
   });
   const every = [site, ...rest];
@@ -254,6 +267,9 @@ describe('what an agent is told of the station and the library', () => {
       'sites.remove',
       'sites.seek',
       'sites.live',
+      'signals.pin',
+      'signals.unpin',
+      'signals.history',
       'layout.undo',
       'layout.redo',
       'layout.reset',
@@ -277,7 +293,7 @@ describe('what an agent is told of the station and the library', () => {
       ok: false,
       error: {
         message:
-          'there is no method "station.fly"; the methods are agent.describe, console.describe, console.settle, library.list, component.define, component.remove, layout.get, layout.set, layout.apply, sites.add, sites.remove, sites.seek, sites.live, layout.undo, layout.redo, layout.reset, bench.describe, bench.apply, bench.undo, bench.redo, bench.orbit, servos.list, servos.move, servos.release, views.list, views.camera, views.view, views.remove, views.visibility',
+          'there is no method "station.fly"; the methods are agent.describe, console.describe, console.settle, library.list, component.define, component.remove, layout.get, layout.set, layout.apply, sites.add, sites.remove, sites.seek, sites.live, signals.pin, signals.unpin, signals.history, layout.undo, layout.redo, layout.reset, bench.describe, bench.apply, bench.undo, bench.redo, bench.orbit, servos.list, servos.move, servos.release, views.list, views.camera, views.view, views.remove, views.visibility',
       },
     });
   });
@@ -714,7 +730,7 @@ describe('several sites', () => {
     const arc = base.site()!;
     const otherBench = fakeBench();
     const otherViews = fakeViews();
-    const other: SiteWorld = { id: 'bench-b', label: 'bench-b.lan', station: () => lab, bench: () => otherBench, servos: fakeServos, views: () => otherViews };
+    const other: SiteWorld = { id: 'bench-b', label: 'bench-b.lan', station: () => lab, bench: () => otherBench, servos: fakeServos, views: () => otherViews, signals: fakeSignals };
     return {
       ...base,
       sites: () => [arc, other],
@@ -860,7 +876,7 @@ describe('several sites', () => {
     // The lab's timeline stays where it is whatever is asked of the world, as a timeline does whose recording has not the stretch.
     const stuck: StationForAgent = { ...station, endpoint: 'bench-b.lan:8889', recording: { ...station.recording, follow: false, cursorMs: 1_760_000_050_000, window: { startMs: 1_760_000_050_000, endMs: 1_760_000_110_000 }, clockOffsetMs: 0 } };
     const heldViews = fakeViews();
-    const held: SiteWorld = { id: 'bench-b', label: 'bench-b.lan', station: () => stuck, bench: () => fakeBench(), servos: fakeServos, views: () => heldViews };
+    const held: SiteWorld = { id: 'bench-b', label: 'bench-b.lan', station: () => stuck, bench: () => fakeBench(), servos: fakeServos, views: () => heldViews, signals: fakeSignals };
     const at = { ...base, sites: () => [arc, held], site: (id?: string) => (id === undefined || id === 'arc' ? arc : id === 'bench-b' ? held : null), seek: () => undefined };
     // Asked for a moment 50 s before the lab's window begins.
     const said = result(call('sites.seek', { atMs: 1_760_000_000_000 }, at));

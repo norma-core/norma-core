@@ -1,0 +1,374 @@
+import { describe, expect, it } from 'vitest';
+import type { StationFacts } from '../bench/facts.ts';
+import type { SignalInfo } from '../session/catalogue.ts';
+import type { WindowData } from '../timeline/history.ts';
+import type { AgentAnswer, BenchWorld, ServoWorld, SignalWorld, SiteWorld, StationForAgent, ViewWorld, World } from './methods.ts';
+import { oneAtATime, readPlan, seriesSaid, signalsCall } from './signals.ts';
+
+/** The lamp's bus and an arm's: the lamp's motors are 11 to 15, so a joint's number is never its motor's. */
+const LAMP = '5A01|/dev/ttyACM2';
+const ARM = '5A02|/dev/ttyACM0';
+const QUEUE = 'st3215/inference';
+
+const reading = (bus: string, motor: number, field: string): SignalInfo => ({
+  id: `${QUEUE}#buses[${bus}].motors[${motor}].${field}`,
+  queueId: QUEUE,
+  path: `buses[${bus}].motors[${motor}].${field}`,
+  queueType: 0,
+  last: 2048,
+  min: 2048,
+  max: 2048,
+  updatedAt: null,
+  samples: 1,
+  activity: 0,
+  label: `${bus.split('/').at(-1)} · ${motor} · ${field}`,
+  unit: field === 'position' ? 'ticks' : field === 'current' ? 'mA' : undefined,
+  servo: { bus, motor, field },
+});
+
+const CPU: SignalInfo = { id: 'system#cpu[0].usage', queueId: 'system', path: 'cpu[0].usage', queueType: 0, last: 0.2, min: 0, max: 1, updatedAt: null, samples: 1, activity: 1 };
+
+const SEEN: SignalInfo[] = [
+  CPU,
+  ...[11, 12, 13, 14, 15].flatMap((motor) => [reading(LAMP, motor, 'position'), reading(LAMP, motor, 'current')]),
+  ...[1, 2, 3, 4, 5, 6].map((motor) => reading(ARM, motor, 'position')),
+];
+
+/** Where the recording begins on the station's clock, and how far the station's clock is ahead of the console's. */
+const START_MS = 1_760_000_000_000;
+const OFFSET_MS = 1500;
+/** Fifty frames a second, for ten minutes. */
+const FRAME_MS = 20;
+const FRAMES = 30_000n;
+/** The frame at which the lamp's third joint moved: its position goes from 2048 to 2300 there. */
+const MOVED_AT = 17_345n;
+
+const facts = {
+  frameId: null,
+  timeMs: null,
+  servoDevices: [
+    {
+      id: 'st3215',
+      buses: [
+        { key: LAMP, device: 'st3215', port: '/dev/ttyACM2', adapter: '5A01', motors: [], listed: [] },
+        { key: ARM, device: 'st3215', port: '/dev/ttyACM0', adapter: '5A02', motors: [], listed: [] },
+      ],
+    },
+  ],
+  jointQueues: [],
+  mirroring: [],
+  cameras: [],
+  queues: [],
+} as unknown as StationFacts;
+
+/** The frames `History.sampleIndex` reads from one frame to another, at most `samples` of them: a whole step of frames, stopping short where the span is not a multiple. */
+function sampleFrames(from: bigint, to: bigint, samples: number): bigint[] {
+  const span = to - from + 1n;
+  const step = span / BigInt(samples) < 1n ? 1n : span / BigInt(samples);
+  const count = Math.min(Number((span + step - 1n) / step), samples);
+  return Array.from({ length: count }, (_, index) => from + BigInt(index) * step);
+}
+
+/** A read as the station answers it: the index sampled as `History.sampleIndex` does, frames not recorded yet skipped, each signal's value at those frames. */
+function sampled(ids: readonly string[], from: bigint, to: bigint, samples: number): WindowData {
+  const frames = sampleFrames(from, to, samples).filter((frame) => frame < FRAMES);
+  const times = Float64Array.from(frames, (frame) => START_MS + Number(frame) * FRAME_MS);
+  const series = new Map<string, { times: Float64Array; values: Float32Array }>();
+  for (const id of ids) {
+    // The lamp's third joint moves once; the CPU is not in the recording at all here.
+    if (id === CPU.id) {
+      continue;
+    }
+    const moves = id.includes(`[${LAMP}].motors[13].position`);
+    series.set(id, { times, values: Float32Array.from(frames, (frame) => (moves && frame >= MOVED_AT ? 2300 : 2048)) });
+  }
+  return { first: frames[0]!, last: frames.at(-1)!, frames, series };
+}
+
+/** A site with the readings above, lanes kept as the session keeps them, and a recording read as the station reads it. */
+function site(options: { extent?: boolean; read?: SignalWorld['read'] } = {}) {
+  const lanes: string[] = [CPU.id];
+  const reads: { ids: string[]; from: bigint; to: bigint; samples: number }[] = [];
+  const signals: SignalWorld = {
+    find: (test) => SEEN.filter(test).sort((a, b) => (a.id < b.id ? -1 : 1)),
+    lanes: () => [...lanes],
+    room: 8,
+    pin: (id) => {
+      if (lanes.includes(id) || lanes.length >= 8 || !SEEN.some((signal) => signal.id === id)) {
+        return false;
+      }
+      lanes.push(id);
+      return true;
+    },
+    unpin: (id) => {
+      lanes.splice(lanes.indexOf(id), lanes.includes(id) ? 1 : 0);
+    },
+    extent: () =>
+      options.extent === false
+        ? null
+        : {
+            startMs: START_MS,
+            endMs: START_MS + Number(FRAMES - 1n) * FRAME_MS,
+            frameAt: (timeMs) => BigInt(Math.min(Number(FRAMES - 1n), Math.max(0, Math.round((timeMs - START_MS) / FRAME_MS)))),
+          },
+    read:
+      options.read ??
+      (async (ids, from, to, samples) => {
+        reads.push({ ids: [...ids], from, to, samples });
+        return sampled(ids, from, to, samples);
+      }),
+  };
+  const servos = {
+    facts: () => facts,
+    robots: () => [
+      { key: `bus:${LAMP}`, label: 'Lamp', jointMotors: [11, 12, 13, 14, 15] },
+      { key: `bus:${ARM}`, label: 'SO-101 follower', jointMotors: [1, 2, 3, 4, 5, 6] },
+    ],
+  } as unknown as ServoWorld;
+  const recording = { clockOffsetMs: OFFSET_MS } as StationForAgent['recording'];
+  const at: SiteWorld = {
+    id: 'arc',
+    label: 'bench-a.lan',
+    station: () => ({ recording }) as StationForAgent,
+    bench: () => ({}) as BenchWorld,
+    servos: () => servos,
+    views: () => ({}) as ViewWorld,
+    signals: () => signals,
+  };
+  const world = { sites: () => [at], site: (id?: string) => (id === undefined || id === 'arc' ? at : null) } as unknown as World;
+  return { world, lanes, reads, call: (method: string, params: unknown) => signalsCall(method, params, world) };
+}
+
+const result = (answer: AgentAnswer): Record<string, any> => {
+  expect(answer.ok, JSON.stringify(answer)).toBe(true);
+  return (answer as { result: Record<string, any> }).result;
+};
+const refusal = (answer: AgentAnswer): { message: string; problems?: string[] } => {
+  expect(answer.ok, JSON.stringify(answer)).toBe(false);
+  return (answer as { error: { message: string; problems?: string[] } }).error;
+};
+
+/** The console's clock, for a frame of the recording: what an agent is told and gives. */
+const consoleMsOf = (frame: bigint): number => START_MS + Number(frame) * FRAME_MS - OFFSET_MS;
+
+describe('an agent naming a signal', () => {
+  it('names a servo\'s reading by its robot and joint as the joint\'s own motor, not the motor of that number', async () => {
+    // The lamp's joint 3 is motor 13; read as motor 3 it would be nothing, or another bus's third servo.
+    const { call } = site();
+    const said = result(await call('signals.pin', { signal: { robot: `bus:${LAMP}`, joint: 3 } }));
+    expect(said.lanes.at(-1)).toEqual({ id: `${QUEUE}#buses[${LAMP}].motors[13].position`, label: 'ttyACM2 · 13 · position', unit: 'ticks', servo: { bus: LAMP, motor: 13, field: 'position', robot: `bus:${LAMP}`, joint: 3 } });
+    // By the robot's name on the bench, a field said; and by the bus's serial as servos.list shows it, with the motor's id.
+    expect(result(await call('signals.pin', { signal: { robot: 'Lamp', joint: 3, field: 'current' } })).lanes.at(-1).id).toBe(`${QUEUE}#buses[${LAMP}].motors[13].current`);
+    expect(result(await call('signals.pin', { signal: { bus: '5A02', motor: 4 } })).lanes.at(-1).id).toBe(`${QUEUE}#buses[${ARM}].motors[4].position`);
+    // A signal's id, or the name the Signals list shows it by.
+    expect(result(await call('signals.unpin', { signals: [CPU.id, 'ttyACM0 · 4 · position'] })).lanes.map((lane: { id: string }) => lane.id)).toEqual([
+      `${QUEUE}#buses[${LAMP}].motors[13].position`,
+      `${QUEUE}#buses[${LAMP}].motors[13].current`,
+    ]);
+  });
+
+  it('says in words what names no signal, and what it could have named', async () => {
+    const { call } = site();
+    expect(refusal(await call('signals.pin', { signal: { robot: 'Lamp', joint: 6 } })).problems).toEqual(['Lamp (bus:5A01|/dev/ttyACM2) has 5 joints, counted from 1 at the base']);
+    expect(refusal(await call('signals.pin', { signal: { bus: '5A01', motor: 3 } })).problems).toEqual(['the console has seen no position of motor 3 on bus 5A01|/dev/ttyACM2; the motors it has seen there are 11, 12, 13, 14, 15']);
+    expect(refusal(await call('signals.pin', { signal: { bus: '5A09', motor: 3 } })).problems).toEqual(['there is no servo bus "5A09"; the station has 5A01, 5A02']);
+    expect(refusal(await call('signals.pin', { signal: { robot: 'Lamp', joint: 3, field: 'torque' } })).problems).toEqual(['"field" is what is read off the servo: position, place, goal, speed, current, voltage, temperature']);
+    expect(refusal(await call('signals.pin', { signal: { bus: '5A01', motor: 13, robot: 'Lamp' } })).problems).toEqual(['a servo\'s reading is named by "bus" and "motor", or by "robot" and "joint"; not both']);
+    expect(refusal(await call('signals.pin', { signal: 'cpu.temperature' })).problems).toEqual(['the console has seen no signal "cpu.temperature" on site arc; console.describe lists its signals, and its servos a bus at a time']);
+    expect(refusal(await call('signals.pin', {})).message).toContain('signals.pin names its signals');
+    expect(refusal(await call('signals.pin', { signal: CPU.id, lane: 2 })).message).toBe('signals.pin takes "signals", "signal", "only"; not "lane"');
+  });
+});
+
+describe('an agent pinning lanes', () => {
+  it('adds lanes after the ones there are, and with "only" puts these in their place, in the order named', async () => {
+    const { call, lanes } = site();
+    const lamp3 = `${QUEUE}#buses[${LAMP}].motors[13].position`;
+    const arm1 = `${QUEUE}#buses[${ARM}].motors[1].position`;
+    await call('signals.pin', { signals: [{ robot: 'Lamp', joint: 3 }] });
+    expect(lanes).toEqual([CPU.id, lamp3]);
+    await call('signals.pin', { signals: [{ bus: '5A02', motor: 1 }, { robot: 'Lamp', joint: 3 }], only: true });
+    expect(lanes).toEqual([arm1, lamp3]);
+    // Asked again, nothing changes, and it is said so rather than taken for a change.
+    expect(refusal(await call('signals.pin', { signals: [{ bus: '5A02', motor: 1 }, { robot: 'Lamp', joint: 3 }], only: true })).message).toBe('no lane was changed: the site shows these lanes already');
+  });
+
+  it('leaves the lanes as they are where "only" names nothing it can find, rather than taking them all away', async () => {
+    // "only" with a misspelt signal once meant every lane gone and nothing in their place.
+    const { call, lanes } = site();
+    const answer = await call('signals.pin', { signals: ['cpu.temprature'], only: true });
+    expect(refusal(answer).message).toBe('no lane was changed');
+    expect(lanes).toEqual([CPU.id]);
+  });
+
+  it('pins what there is room for, and says which did not fit', async () => {
+    // A site has eight lanes; the session refuses a ninth without a word, and the agent must hear of it.
+    const { call, lanes } = site();
+    const said = result(await call('signals.pin', { signals: [1, 2, 3, 4, 5, 6].map((motor) => ({ bus: '5A02', motor })).concat([{ bus: '5A01', motor: 11 }, { bus: '5A01', motor: 12 }]) }));
+    expect(lanes).toHaveLength(8);
+    expect(said.problems).toEqual(['there is no room for ttyACM2 · 12 · position: a site shows 8 lanes at most; unpin one first']);
+    expect(said.room).toBe(8);
+  });
+
+  it('unpins only the lanes it names: naming none takes none away', async () => {
+    const { call, lanes } = site();
+    expect(refusal(await call('signals.unpin', null)).message).toContain('signals.unpin names its signals');
+    expect(lanes).toEqual([CPU.id]);
+    expect(refusal(await call('signals.unpin', { signal: { robot: 'Lamp', joint: 1 } })).problems).toEqual(['ttyACM2 · 11 · position is not a lane']);
+    expect(result(await call('signals.unpin', { signal: CPU.id })).lanes).toEqual([]);
+  });
+});
+
+describe('an agent reading a signal\'s history', () => {
+  it('takes and gives moments on the console\'s clock, so that a moment it is told of can be sought', async () => {
+    // Read on the station's clock and told on it, every moment was off by the clock's offset when passed to sites.seek.
+    const { call, reads } = site();
+    const said = result(await call('signals.history', { signal: { robot: 'Lamp', joint: 3 }, fromMs: consoleMsOf(10_000n), toMs: consoleMsOf(20_000n), samples: 11 }));
+    // Eleven samples a thousand frames apart, the eleventh on frame 20 000: `sampleIndex` steps by the span over the samples, so it is asked for eleven steps.
+    expect(reads).toEqual([{ ids: [`${QUEUE}#buses[${LAMP}].motors[13].position`], from: 10_000n, to: 20_999n, samples: 11 }]);
+    expect(said.clockOffsetMs).toBe(OFFSET_MS);
+    expect(said.fromMs).toBe(consoleMsOf(10_000n));
+    expect(said.signals[0].samples[0]).toEqual([consoleMsOf(10_000n), 2048]);
+    expect(said.signals[0].servo).toMatchObject({ robot: `bus:${LAMP}`, joint: 3 });
+  });
+
+  it('reads the whole recording where no stretch is said, and finds the frame a joint moved at by reading the frames of its largest change again', async () => {
+    // What the agent does to find "the moment lamp joint 3 moved": each read narrows to the two samples the step fell between.
+    const { call } = site();
+    let said = result(await call('signals.history', { signal: { robot: 'Lamp', joint: 3 } }));
+    // The samples end on the newest frame; the oldest few frames, fewer than a step, are left unread.
+    expect([said.fromMs, said.toMs, said.samples]).toEqual([consoleMsOf(145n), consoleMsOf(FRAMES - 1n), 119]);
+    const apart: number[] = [said.framesApart];
+    while (said.framesApart > 1) {
+      const step = said.signals[0].firstChange;
+      expect(step).toMatchObject({ from: 2048, to: 2300 });
+      // Each read is of the stretch the one before found.
+      // oxlint-disable-next-line no-await-in-loop
+      said = result(await call('signals.history', { signal: { robot: 'Lamp', joint: 3 }, fromFrame: step.fromFrame, toFrame: step.toFrame }));
+      apart.push(said.framesApart);
+    }
+    // Ten minutes at fifty frames a second, found to the frame in three reads.
+    expect(apart).toEqual([253, 3, 1]);
+    const step = said.signals[0].firstChange;
+    expect(step).toEqual({ fromMs: consoleMsOf(MOVED_AT - 1n), toMs: consoleMsOf(MOVED_AT), fromFrame: Number(MOVED_AT - 1n), toFrame: Number(MOVED_AT), from: 2048, to: 2300 });
+    expect(said.signals[0].lastChange).toEqual(step);
+    expect(said.words).toContain(
+      `it first changed 2048 to 2300 ticks, between ${consoleMsOf(MOVED_AT - 1n)} and ${consoleMsOf(MOVED_AT)} (neighbouring frames 17344 and 17345); sites.seek to a change's second moment shows it just after`,
+    );
+  });
+
+  it('lays a read to take in both frames of the stretch asked for, which sampleIndex alone stops short of', () => {
+    // Read as asked, a step's stretch was sampled to a few frames short of its second frame, and a change there was not seen again.
+    const recording = { first: 0n, last: 29_999n };
+    for (const samples of [2, 3, 10, 119, 120, 240]) {
+      for (const [first, last] of [[0n, 29_999n], [0n, 250n], [17_096n, 17_349n], [29_000n, 29_999n], [5n, 5n], [100n, 101n], [12_345n, 23_456n]] as const) {
+        const plan = readPlan(first, last, samples, recording);
+        const frames = sampleFrames(plan.from, plan.to, plan.samples);
+        const where = `${first}..${last} in ${samples}`;
+        expect(frames.length, where).toBe(plan.samples);
+        expect(plan.samples, where).toBeLessThanOrEqual(samples);
+        expect(frames[1] === undefined ? plan.step : frames[1] - frames[0]!, where).toBe(plan.step);
+        expect(frames[0]! >= recording.first && frames.at(-1)! <= recording.last, where).toBe(true);
+        // Both frames are taken in, but where the stretch is the whole recording: then its newest frame is, and fewer than a step of its oldest are not.
+        expect(frames.includes(last) || frames.at(-1)! > last, where).toBe(true);
+        expect(frames[0]! <= first || (first === recording.first && frames[0]! - first < plan.step), where).toBe(true);
+      }
+    }
+  });
+
+  it('says what a signal did in words, and that a signal that never changed may have changed between samples', async () => {
+    const { call } = site();
+    const said = result(await call('signals.history', { signals: [{ robot: 'Lamp', joint: 2 }, CPU.id], samples: 10 }));
+    expect(said.signals[0]).toMatchObject({ first: { value: 2048 }, last: { value: 2048 }, firstChange: null, lastChange: null, steps: [] });
+    expect(said.words.split('\n')).toEqual([
+      `site arc: 9 samples from ${consoleMsOf(3327n)} to ${consoleMsOf(FRAMES - 1n)}, 1m 7s (3334 frames) apart`,
+      'ttyACM2 · 12 · position: 2048 ticks in every sample; a change that came and went between two samples is not seen, so read a shorter stretch to look closer',
+      'cpu[0].usage: none of the samples recorded it',
+    ]);
+    expect(said.signals[1].samples).toEqual([]);
+  });
+
+  it('is refused while the recording\'s shape is unknown, past the recording, and for what it cannot read, in words', async () => {
+    // With no shape every moment maps to frame 0, and a read would come back as one frame and say nothing of it.
+    expect(refusal(await site({ extent: false }).call('signals.history', { signal: CPU.id })).message).toContain('still being sampled');
+    const { call, reads } = site();
+    expect(refusal(await call('signals.history', { signal: CPU.id, fromMs: consoleMsOf(0n) - 60_000, toMs: consoleMsOf(0n) - 1000 })).message).toBe(
+      `nothing was recorded between those moments: site arc's recording runs from ${consoleMsOf(0n)} to ${consoleMsOf(FRAMES - 1n)} on the console's clock, frames 0 to 29999`,
+    );
+    expect(refusal(await call('signals.history', { signal: CPU.id, fromMs: consoleMsOf(200n), toMs: consoleMsOf(100n) })).message).toBe('"toMs" is a moment at or after "fromMs"');
+    expect(refusal(await call('signals.history', { signal: CPU.id, fromMs: 2, toFrame: 1 })).message).toBe('a stretch is said by "fromMs" and "toMs", or by "fromFrame" and "toFrame"; not both');
+    expect(refusal(await call('signals.history', { signal: CPU.id, fromFrame: -1 })).message).toBe('"fromFrame" is a frame of the recording, a whole number, as a step of an earlier read gives it');
+    expect(refusal(await call('signals.history', { signal: CPU.id, fromFrame: 40_000 })).message).toBe(
+      `nothing was recorded in those frames: site arc's recording runs from ${consoleMsOf(0n)} to ${consoleMsOf(FRAMES - 1n)} on the console's clock, frames 0 to 29999`,
+    );
+    expect(refusal(await call('signals.history', { signal: CPU.id, samples: 1000 })).message).toBe('"samples" is how many moments to read, a whole number from 2 to 240');
+    expect(refusal(await call('signals.history', { signals: Array.from({ length: 9 }, () => CPU.id) })).message).toBe('one read takes 8 signals at most; ask for the rest in another');
+    expect(reads).toEqual([]);
+    // A stretch that reaches past the recording is read where it was recorded, and that is said.
+    const past = result(await call('signals.history', { signal: CPU.id, fromMs: consoleMsOf(FRAMES - 100n), toMs: consoleMsOf(FRAMES - 1n) + 60_000 }));
+    expect(past.problems).toEqual([`the stretch asked for reaches past the recording, and only what was recorded is read: site arc's recording runs from ${consoleMsOf(0n)} to ${consoleMsOf(FRAMES - 1n)} on the console's clock, frames 0 to 29999`]);
+    expect(reads.at(-1)).toMatchObject({ from: FRAMES - 100n, to: FRAMES - 1n });
+  });
+
+  it('says why the station could not be read', async () => {
+    const { call } = site({ read: async () => Promise.reject(new Error('the station did not answer in 30 s')) });
+    expect(refusal(await call('signals.history', { signal: CPU.id })).message).toBe("site arc's history could not be read: the station did not answer in 30 s");
+  });
+
+  it('brackets a change between the two recorded samples around it, across a gap where nothing was recorded', () => {
+    // Taken between neighbouring samples alone, a change across a gap was not seen at all.
+    const times = Float64Array.from([0, 1000, 2000, 3000, 4000], (time) => START_MS + time);
+    const said = seriesSaid({ times, values: Float32Array.from([1, 1, Number.NaN, 5, 5]) }, [10n, 20n, 30n, 40n, 50n], OFFSET_MS);
+    expect(said.samples[2]).toEqual([START_MS + 2000 - OFFSET_MS, null]);
+    expect(said.steps).toEqual([{ fromMs: START_MS + 1000 - OFFSET_MS, toMs: START_MS + 3000 - OFFSET_MS, fromFrame: 20, toFrame: 40, from: 1, to: 5 }]);
+    expect(said.least).toEqual({ atMs: START_MS - OFFSET_MS, value: 1 });
+    expect(said.most).toEqual({ atMs: START_MS + 3000 - OFFSET_MS, value: 5 });
+  });
+
+  it('keeps the largest changes, in the order they happened, and the first and last change apart from them', () => {
+    // A servo's position jitters by a tick: the first five changes would all be jitter, and the move left out; and the
+    // largest five need not hold the first, which is when it began to move.
+    const values = [0, 0, 1, 11, 12, 4, 4, 30, 31, 12, 31, 2, 2, 3, 3];
+    const said = seriesSaid({ times: Float64Array.from(values, (_, index) => START_MS + index * 1000), values: Float32Array.from(values) }, values.map((_, index) => BigInt(index)), 0);
+    expect(said.steps.map((step) => [step.from, step.to])).toEqual([
+      [1, 11],
+      [4, 30],
+      [31, 12],
+      [12, 31],
+      [31, 2],
+    ]);
+    expect(said.firstChange).toEqual({ fromMs: START_MS + 1000, toMs: START_MS + 2000, fromFrame: 1, toFrame: 2, from: 0, to: 1 });
+    expect(said.lastChange).toMatchObject({ fromFrame: 12, toFrame: 13, from: 2, to: 3 });
+  });
+});
+
+describe('a site\'s reads of history', () => {
+  it('go one at a time: a read asked for while another is on its way waits for it', async () => {
+    // An agent's tool calls made at once each started a ranged read, and the station walked them all at once.
+    const started: string[] = [];
+    const finish: Array<() => void> = [];
+    const work = (name: string) => () =>
+      new Promise<string>((resolve) => {
+        started.push(name);
+        finish.push(() => resolve(name));
+      });
+    const first = oneAtATime('arc', work('first'));
+    const second = oneAtATime('arc', work('second'));
+    const elsewhere = oneAtATime('lab', work('elsewhere'));
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(started).toEqual(['first', 'elsewhere']);
+    finish[0]!();
+    expect(await first).toBe('first');
+    await Promise.resolve();
+    expect(started).toEqual(['first', 'elsewhere', 'second']);
+    finish[1]!();
+    finish[2]!();
+    expect(await Promise.all([second, elsewhere])).toEqual(['second', 'elsewhere']);
+  });
+
+  it('go on after one that failed', async () => {
+    await expect(oneAtATime('arc', async () => Promise.reject(new Error('gone')))).rejects.toThrow('gone');
+    expect(await oneAtATime('arc', async () => 'next')).toBe('next');
+  });
+});

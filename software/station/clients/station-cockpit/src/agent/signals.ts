@@ -1,0 +1,584 @@
+/**
+ * What an agent may ask of a site's signals: which of them the site's
+ * `signals` component shows as lanes, and what each was over a stretch of
+ * the site's recording. A servo's reading is a signal here like any other,
+ * named by its id, or by its bus, motor and field, or by its robot and joint:
+ * the person at the screen names it by its row in the Signals list.
+ *
+ * The history is read back from the station as the window's own is: the
+ * index sampled once over the stretch, and each queue read once at those
+ * samples (`loadWindow`, through the site's `SignalWorld`). A station goes on
+ * walking a read after a client has stopped waiting, so a site's reads go one
+ * at a time. Every moment an agent gives or is given is on the console's
+ * clock, as `sites.seek` takes it, so a moment found here can be sought there.
+ */
+
+import { busNamed } from '../bench/motion.ts';
+import { formatDuration } from '../lib/format.ts';
+import type { SignalInfo } from '../session/catalogue.ts';
+import { SERVO_FIELDS, type ServoField } from '../session/readings.ts';
+import type { SeriesSlice, WindowData } from '../timeline/history.ts';
+import { onConsoleClock, onStationClock } from '../timeline/merge.ts';
+import type { AgentAnswer, SiteWorld, World } from './methods.ts';
+
+const ok = (result: unknown): AgentAnswer => ({ ok: true, result });
+const fail = (message: string, problems?: string[]): AgentAnswer => ({ ok: false, error: problems && problems.length > 0 ? { message, problems } : { message } });
+
+/** How many samples a read of history takes where nothing is said, and the fewest and most it may be asked for: the most is what the window's own read takes. */
+export const HISTORY_SAMPLES = { default: 120, least: 2, most: 240 } as const;
+/** The most signals one read of history takes: as many as a site has lanes. */
+const MOST_SIGNALS = 8;
+/** How many of a signal's largest changes an answer says. */
+const MOST_STEPS = 5;
+
+/** What a call is told a signal may be, where what it named is none of them. */
+const SIGNAL_FORM = 'a signal is its id, or a servo\'s reading as { "bus", "motor", "field"? } or { "robot", "joint", "field"? }';
+
+/** The words for a site a call names and the console does not show. */
+function noSite(world: World, site?: string): string {
+  const sites = world.sites().map((entry) => entry.id);
+  return site === undefined
+    ? 'the console has no site attached; attach a station first'
+    : `there is no site ${JSON.stringify(site)}; the console shows ${sites.join(', ') || 'none'}`;
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
+const isWhole = (value: unknown): value is number => typeof value === 'number' && Number.isInteger(value);
+
+/** What a call's fields are, where it has one it does not take: said, with those it does. */
+function unexpected(asked: Record<string, unknown>, method: string, takes: readonly string[]): string | null {
+  const unknown = Object.keys(asked).filter((field) => !takes.includes(field));
+  return unknown.length === 0 ? null : `${method} takes ${takes.map((field) => `"${field}"`).join(', ')}; not ${unknown.map((field) => `"${field}"`).join(', ')}`;
+}
+
+/** The signals a call names, as it names them: "signal" for one, "signals" for several. */
+function namesIn(asked: Record<string, unknown>, method: string): unknown[] | string {
+  if (asked.signal !== undefined && asked.signals !== undefined) {
+    return `${method} takes "signal" or "signals", not both`;
+  }
+  const named = asked.signals ?? asked.signal;
+  if (named === undefined || (Array.isArray(named) && named.length === 0)) {
+    return `${method} names its signals: "signals" is a list of them, "signal" one; ${SIGNAL_FORM}`;
+  }
+  return Array.isArray(named) ? named : [named];
+}
+
+/** A servo's reading on the site, by the bus it is read off (as the bench keys it), its motor and its field. */
+function servoReading(at: SiteWorld, bus: string, motor: number, field: ServoField): { id: string } | { problem: string } {
+  const found = at.signals().find((signal) => signal.servo?.bus === bus && signal.servo.motor === motor && signal.servo.field === field);
+  if (found.length > 0) {
+    return { id: found[0]!.id };
+  }
+  const motors = [...new Set(at.signals().find((signal) => signal.servo?.bus === bus).map((signal) => signal.servo!.motor))].sort((a, b) => a - b);
+  return {
+    problem: `the console has seen no ${field} of motor ${motor} on bus ${bus}; ${motors.length === 0 ? 'it has seen no motor report there' : `the motors it has seen there are ${motors.join(', ')}`}`,
+  };
+}
+
+/**
+ * The signal a call names: by its id (or, where one signal answers to it, by
+ * the path or the name the Signals list shows it by), or a servo's reading
+ * by its bus and motor, or by its robot and joint; the field is its position
+ * where none is said. What names none is said in words.
+ */
+export function signalNamed(raw: unknown, at: SiteWorld): { id: string } | { problem: string } {
+  const signals = at.signals();
+  if (typeof raw === 'string') {
+    const name = raw.trim();
+    const byId = signals.find((signal) => signal.id === name);
+    if (byId.length > 0) {
+      return { id: byId[0]!.id };
+    }
+    const byName = signals.find((signal) => signal.path === name || signal.label === name);
+    if (byName.length === 1) {
+      return { id: byName[0]!.id };
+    }
+    if (byName.length > 1) {
+      return { problem: `${JSON.stringify(name)} is the name of ${byName.length} signals on site ${at.id}; name one by its id: ${byName.map((signal) => signal.id).join(', ')}` };
+    }
+    return { problem: `the console has seen no signal ${JSON.stringify(name)} on site ${at.id}; console.describe lists its signals, and its servos a bus at a time` };
+  }
+  if (!isRecord(raw)) {
+    return { problem: `${JSON.stringify(raw)} is no signal: ${SIGNAL_FORM}` };
+  }
+  const wrong = unexpected(raw, 'a servo\'s reading', ['bus', 'motor', 'robot', 'joint', 'field']);
+  if (wrong) {
+    return { problem: wrong };
+  }
+  const field = raw.field ?? 'position';
+  if (typeof field !== 'string' || !(SERVO_FIELDS as readonly string[]).includes(field)) {
+    return { problem: `"field" is what is read off the servo: ${SERVO_FIELDS.join(', ')}` };
+  }
+  const byRobot = raw.robot !== undefined || raw.joint !== undefined;
+  if (byRobot && (raw.bus !== undefined || raw.motor !== undefined)) {
+    return { problem: 'a servo\'s reading is named by "bus" and "motor", or by "robot" and "joint"; not both' };
+  }
+  if (byRobot) {
+    if (typeof raw.robot !== 'string' || raw.robot.trim() === '' || !isWhole(raw.joint) || raw.joint < 1) {
+      return { problem: '"robot" is a robot\'s key ("bus:…") and "joint" its joint, counted from 1 at the base, as servos.list numbers them' };
+    }
+    const name = raw.robot.trim();
+    const robots = at.servos().robots();
+    const byKey = robots.filter((robot) => robot.key === name || robot.key === `bus:${name}`);
+    const found = byKey.length > 0 ? byKey : robots.filter((robot) => robot.label === name);
+    if (found.length !== 1) {
+      const there = robots.map((robot) => `${robot.key} (${robot.label})`).join(', ') || 'none';
+      return { problem: found.length === 0 ? `there is no robot ${JSON.stringify(name)} on site ${at.id}; its robots are ${there}` : `more than one robot is called ${JSON.stringify(name)}; name it by its key: ${found.map((robot) => robot.key).join(', ')}` };
+    }
+    const robot = found[0]!;
+    const motor = robot.jointMotors[raw.joint - 1];
+    if (motor === undefined) {
+      return { problem: `${robot.label} (${robot.key}) has ${robot.jointMotors.length} joint${robot.jointMotors.length === 1 ? '' : 's'}, counted from 1 at the base` };
+    }
+    return servoReading(at, robot.key.replace(/^bus:/, ''), motor, field as ServoField);
+  }
+  if (typeof raw.bus !== 'string' || raw.bus.trim() === '' || !isWhole(raw.motor) || raw.motor < 0) {
+    return { problem: '"bus" is the adapter serial (or the bus key or port) servos.list shows, and "motor" the servo\'s id on it, a whole number' };
+  }
+  const bus = busNamed(at.servos().facts(), raw.bus.trim());
+  if ('problem' in bus) {
+    return bus;
+  }
+  return servoReading(at, bus.bus.key, raw.motor, field as ServoField);
+}
+
+/** Every signal a call names, as ids, and what of it named none. */
+function idsNamed(names: unknown[], at: SiteWorld): { ids: string[]; problems: string[] } {
+  const ids: string[] = [];
+  const problems: string[] = [];
+  for (const raw of names) {
+    const named = signalNamed(raw, at);
+    if ('problem' in named) {
+      problems.push(named.problem);
+    } else if (!ids.includes(named.id)) {
+      ids.push(named.id);
+    }
+  }
+  return { ids, problems };
+}
+
+/** A signal as an agent is told of it: its id, its name and unit, and for a servo's reading the bus, motor and field, with the robot and joint where the bench knows them. */
+function signalSaid(info: SignalInfo | undefined, id: string, at: SiteWorld): Record<string, unknown> {
+  if (!info) {
+    return { id };
+  }
+  const servo = info.servo;
+  const robot = servo ? at.servos().robots().find((entry) => entry.key === `bus:${servo.bus}`) : undefined;
+  const joint = servo && robot ? robot.jointMotors.indexOf(servo.motor) : -1;
+  return {
+    id,
+    ...(info.label === undefined ? {} : { label: info.label }),
+    ...(info.unit === undefined ? {} : { unit: info.unit }),
+    ...(servo ? { servo: { bus: servo.bus, motor: servo.motor, field: servo.field, ...(robot && joint >= 0 ? { robot: robot.key, joint: joint + 1 } : {}) } } : {}),
+  };
+}
+
+/** One signal by its id, as the console has seen it on the site. */
+const infoOf = (at: SiteWorld, id: string): SignalInfo | undefined => at.signals().find((signal) => signal.id === id)[0];
+
+/** What a signal is called in words: its name on the screen, or its path. */
+const nameOf = (at: SiteWorld, id: string): string => {
+  const info = infoOf(at, id);
+  return info?.label ?? info?.path ?? id;
+};
+
+/** The site's lanes, as an answer tells them. */
+function lanesSaid(at: SiteWorld, problems: string[]): Record<string, unknown> {
+  const signals = at.signals();
+  return {
+    site: at.id,
+    lanes: signals.lanes().map((id) => signalSaid(infoOf(at, id), id, at)),
+    room: signals.room,
+    ...(problems.length > 0 ? { problems } : {}),
+  };
+}
+
+const sameList = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((id, index) => id === b[index]);
+
+/** Makes signals lanes of the site's `signals` component, after the ones there are; with "only", in their place. */
+function pin(params: unknown, at: SiteWorld): AgentAnswer {
+  const asked = isRecord(params) ? params : {};
+  const wrong = unexpected(asked, 'signals.pin', ['signals', 'signal', 'only']);
+  if (wrong) {
+    return fail(wrong);
+  }
+  if (asked.only !== undefined && typeof asked.only !== 'boolean') {
+    return fail('"only" is true to take every other lane away, or false');
+  }
+  const names = namesIn(asked, 'signals.pin');
+  if (typeof names === 'string') {
+    return fail(names);
+  }
+  const { ids, problems } = idsNamed(names, at);
+  // Nothing named a signal: the lanes stay as they are, even where "only" would have taken them away.
+  if (ids.length === 0) {
+    return fail('no lane was changed', problems);
+  }
+  const signals = at.signals();
+  const before = signals.lanes();
+  if (asked.only === true) {
+    for (const id of before) {
+      signals.unpin(id);
+    }
+  }
+  for (const id of ids) {
+    if (signals.lanes().includes(id)) {
+      problems.push(`${nameOf(at, id)} is a lane already`);
+    } else if (signals.lanes().length >= signals.room) {
+      problems.push(`there is no room for ${nameOf(at, id)}: a site shows ${signals.room} lanes at most; unpin one first`);
+    } else if (!signals.pin(id)) {
+      problems.push(`${nameOf(at, id)} could not be made a lane`);
+    }
+  }
+  if (sameList(before, signals.lanes())) {
+    return fail(asked.only === true ? 'no lane was changed: the site shows these lanes already' : 'no lane was changed', problems);
+  }
+  return ok(lanesSaid(at, problems));
+}
+
+/** Takes lanes off the site's `signals` component. They must be named: leaving them out does not mean all of them. */
+function unpin(params: unknown, at: SiteWorld): AgentAnswer {
+  const asked = isRecord(params) ? params : {};
+  const wrong = unexpected(asked, 'signals.unpin', ['signals', 'signal']);
+  if (wrong) {
+    return fail(wrong);
+  }
+  const names = namesIn(asked, 'signals.unpin');
+  if (typeof names === 'string') {
+    return fail(names);
+  }
+  const { ids, problems } = idsNamed(names, at);
+  const signals = at.signals();
+  const before = signals.lanes();
+  for (const id of ids) {
+    if (signals.lanes().includes(id)) {
+      signals.unpin(id);
+    } else {
+      problems.push(`${nameOf(at, id)} is not a lane`);
+    }
+  }
+  if (sameList(before, signals.lanes())) {
+    return fail('no lane was changed', problems);
+  }
+  return ok(lanesSaid(at, problems));
+}
+
+/** A site's reads of history on their way, the last of them by site: the next waits for it. */
+const reading = new Map<string, Promise<void>>();
+
+/**
+ * Runs a read of a site's history once the one before it is done: a station
+ * walks each read through, and goes on walking after a client has stopped
+ * waiting, so an agent's calls made at once are read one after another.
+ */
+export async function oneAtATime<T>(site: string, work: () => Promise<T>): Promise<T> {
+  const before = reading.get(site) ?? Promise.resolve();
+  const mine = before.then(work);
+  const done = mine.then(
+    () => undefined,
+    () => undefined,
+  );
+  reading.set(site, done);
+  try {
+    return await mine;
+  } finally {
+    if (reading.get(site) === done) {
+      reading.delete(site);
+    }
+  }
+}
+
+/** A value as it was recorded, as many digits as a lane's sample holds (a 32-bit float's). */
+const valueSaid = (value: number): number => Number(value.toPrecision(7));
+
+type Sample = [atMs: number, value: number | null];
+type Moment = { atMs: number; value: number };
+/** A change between two recorded samples: the moments and the frames it fell between, and the value either side. */
+type Step = { fromMs: number; toMs: number; fromFrame: number; toFrame: number; from: number; to: number };
+
+/** What one signal was over the samples read, as `seriesSaid` tells it. */
+export interface SeriesSaid {
+  /** Each sample on the console's clock, its value null where none was recorded. */
+  samples: Sample[];
+  first: Moment | null;
+  last: Moment | null;
+  least: Moment | null;
+  most: Moment | null;
+  /** The first change and the last: when it began to move, and when it came to rest. */
+  firstChange: Step | null;
+  lastChange: Step | null;
+  /** Its largest changes, in the order they happened. */
+  steps: Step[];
+}
+
+/**
+ * What one signal was over the samples read: each sample on the console's
+ * clock, the first and the last value, the least and the most and when
+ * each was, its first and last change, and its largest changes, each change
+ * with the two moments and the two frames it fell between.
+ */
+export function seriesSaid(slice: SeriesSlice | undefined, frames: readonly bigint[], offsetMs: number): SeriesSaid {
+  const samples: Sample[] = [];
+  const recorded: Array<Moment & { frame: number }> = [];
+  if (slice) {
+    for (let index = 0; index < slice.times.length; index += 1) {
+      const time = slice.times[index]!;
+      if (!Number.isFinite(time)) {
+        continue;
+      }
+      const atMs = Math.round(onConsoleClock(time, offsetMs));
+      const value = Number.isFinite(slice.values[index]!) ? valueSaid(slice.values[index]!) : null;
+      samples.push([atMs, value]);
+      if (value !== null) {
+        recorded.push({ atMs, value, frame: Number(frames[index] ?? -1n) });
+      }
+    }
+  }
+  const moment = (found: Moment | undefined): Moment | null => (found ? { atMs: found.atMs, value: found.value } : null);
+  let least: Moment | undefined;
+  let most: Moment | undefined;
+  for (const found of recorded) {
+    if (least === undefined || found.value < least.value) {
+      least = found;
+    }
+    if (most === undefined || found.value > most.value) {
+      most = found;
+    }
+  }
+  // A change is between two recorded samples, a gap between them or not: it happened somewhere between the two.
+  const changes: Step[] = [];
+  for (let index = 1; index < recorded.length; index += 1) {
+    const a = recorded[index - 1]!;
+    const b = recorded[index]!;
+    if (a.value !== b.value) {
+      changes.push({ fromMs: a.atMs, toMs: b.atMs, fromFrame: a.frame, toFrame: b.frame, from: a.value, to: b.value });
+    }
+  }
+  const steps = [...changes]
+    .sort((a, b) => Math.abs(b.to - b.from) - Math.abs(a.to - a.from) || a.fromMs - b.fromMs)
+    .slice(0, MOST_STEPS)
+    .sort((a, b) => a.fromMs - b.fromMs);
+  return {
+    samples,
+    first: moment(recorded[0]),
+    last: moment(recorded.at(-1)),
+    least: moment(least),
+    most: moment(most),
+    firstChange: changes[0] ?? null,
+    lastChange: changes.at(-1) ?? null,
+    steps,
+  };
+}
+
+/**
+ * The read that takes in both frames asked for, `samples` at most, evenly
+ * spaced. `History.sampleIndex` steps a whole number of frames and stops
+ * short of the last frame where the span is not a multiple of its samples, so
+ * a change found between two samples could fall outside the next read of
+ * that stretch. The samples are laid to end on the last frame, beginning at
+ * or before the first; where that would begin before the recording, to begin
+ * on the first, ending at or past the last; and where neither fits (the whole
+ * recording, near enough), to end on the newest frame, the oldest few frames,
+ * fewer than a step, left unread.
+ */
+export function readPlan(first: bigint, last: bigint, samples: number, recording: { first: bigint; last: bigint }): { from: bigint; to: bigint; samples: number; step: bigint } {
+  const across = last - first;
+  const step = across <= 0n ? 1n : (across + BigInt(samples - 2)) / BigInt(samples - 1);
+  let count = Number((across + step - 1n) / step) + 1;
+  const reach = step * BigInt(count - 1);
+  let from: bigint;
+  if (last - reach >= recording.first) {
+    from = last - reach;
+  } else if (first + reach <= recording.last) {
+    from = first;
+  } else {
+    from = last - step * ((last - recording.first) / step);
+    count = Number((last - from) / step) + 1;
+  }
+  // `sampleIndex` takes the span over the samples as its step: a span of `count` steps gives `count` samples, `step` apart.
+  return { from, to: from + step * BigInt(count) - 1n, samples: count, step };
+}
+
+/** A value with its unit, as a sentence says it. */
+const withUnit = (value: number, unit: string | undefined): string => (unit ? `${value} ${unit}` : String(value));
+
+/** A change in words: from what to what, between which moments and frames, and whether those are neighbours. */
+function changeWords(step: Step, unit: string | undefined): string {
+  const frames = step.toFrame - step.fromFrame <= 1 ? `neighbouring frames ${step.fromFrame} and ${step.toFrame}` : `frames ${step.fromFrame} and ${step.toFrame}`;
+  return `${step.from} to ${withUnit(step.to, unit)}, between ${step.fromMs} and ${step.toMs} (${frames})`;
+}
+
+/** What a signal's history says, in a sentence: what it did, and where to look next. */
+function historyWords(name: string, unit: string | undefined, said: SeriesSaid): string {
+  if (said.first === null || said.last === null || said.least === null || said.most === null) {
+    return `${name}: none of the samples recorded it`;
+  }
+  if (said.samples.length === 1) {
+    return `${name}: ${withUnit(said.first.value, unit)}`;
+  }
+  if (said.firstChange === null || said.lastChange === null || said.steps.length === 0) {
+    return `${name}: ${withUnit(said.first.value, unit)} in every sample; a change that came and went between two samples is not seen, so read a shorter stretch to look closer`;
+  }
+  const largest = said.steps.reduce((best, step) => (Math.abs(step.to - step.from) > Math.abs(best.to - best.from) ? step : best));
+  const told = [`it first changed ${changeWords(said.firstChange, unit)}`];
+  if (largest !== said.firstChange) {
+    told.push(`most ${changeWords(largest, unit)}`);
+  }
+  if (said.lastChange !== said.firstChange && said.lastChange !== largest) {
+    told.push(`last ${changeWords(said.lastChange, unit)}`);
+  }
+  const closer = [said.firstChange, largest, said.lastChange].some((step) => step.toFrame - step.fromFrame > 1)
+    ? 'read a change\'s frames again to find it closer'
+    : 'sites.seek to a change\'s second moment shows it just after';
+  return (
+    `${name}: ${withUnit(said.first.value, unit)} at first and ${withUnit(said.last.value, unit)} at last, ` +
+    `the least ${withUnit(said.least.value, unit)} at ${said.least.atMs} and the most ${withUnit(said.most.value, unit)} at ${said.most.atMs}; ` +
+    `${told.join('; ')}; ${closer}`
+  );
+}
+
+/** A frame as a call names it: a whole number, or its digits as text; null where it is neither. */
+function frameOf(value: unknown): bigint | null {
+  if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) {
+    return BigInt(value);
+  }
+  return typeof value === 'string' && /^\d+$/.test(value.trim()) ? BigInt(value.trim()) : null;
+}
+
+/** Reads back what signals were over a stretch of the site's recording, said by moments on the console's clock or by frames. */
+async function history(params: unknown, at: SiteWorld): Promise<AgentAnswer> {
+  const asked = isRecord(params) ? params : {};
+  const wrong = unexpected(asked, 'signals.history', ['signals', 'signal', 'fromMs', 'toMs', 'fromFrame', 'toFrame', 'samples']);
+  if (wrong) {
+    return fail(wrong);
+  }
+  const names = namesIn(asked, 'signals.history');
+  if (typeof names === 'string') {
+    return fail(names);
+  }
+  if (names.length > MOST_SIGNALS) {
+    return fail(`one read takes ${MOST_SIGNALS} signals at most; ask for the rest in another`);
+  }
+  const count = asked.samples ?? HISTORY_SAMPLES.default;
+  if (!isWhole(count) || count < HISTORY_SAMPLES.least || count > HISTORY_SAMPLES.most) {
+    return fail(`"samples" is how many moments to read, a whole number from ${HISTORY_SAMPLES.least} to ${HISTORY_SAMPLES.most}`);
+  }
+  const byFrame = asked.fromFrame !== undefined || asked.toFrame !== undefined;
+  if (byFrame && (asked.fromMs !== undefined || asked.toMs !== undefined)) {
+    return fail('a stretch is said by "fromMs" and "toMs", or by "fromFrame" and "toFrame"; not both');
+  }
+  for (const field of ['fromMs', 'toMs'] as const) {
+    if (asked[field] !== undefined && (typeof asked[field] !== 'number' || !Number.isFinite(asked[field]))) {
+      return fail(`"${field}" is a moment on the console's clock, in milliseconds since the epoch, as sites.seek takes it`);
+    }
+  }
+  for (const field of ['fromFrame', 'toFrame'] as const) {
+    if (asked[field] !== undefined && frameOf(asked[field]) === null) {
+      return fail(`"${field}" is a frame of the recording, a whole number, as a step of an earlier read gives it`);
+    }
+  }
+  const { ids, problems } = idsNamed(names, at);
+  if (ids.length === 0) {
+    return fail('nothing was read', problems);
+  }
+  const signals = at.signals();
+  const extent = signals.extent();
+  if (!extent) {
+    return fail(`the shape of site ${at.id}'s recording is still being sampled, and no moment can be found in it yet; console.describe says "extentKnown": true once it can`);
+  }
+  // The recording is on its station's clock; what an agent says and is told is on the console's, as sites.seek takes it.
+  const offsetMs = at.station().recording.clockOffsetMs;
+  const offset = offsetMs ?? 0;
+  const whole = { startMs: onConsoleClock(extent.startMs, offset), endMs: onConsoleClock(extent.endMs, offset) };
+  const recording = { first: extent.frameAt(extent.startMs), last: extent.frameAt(extent.endMs) };
+  const recordingSaid = `site ${at.id}'s recording runs from ${Math.round(whole.startMs)} to ${Math.round(whole.endMs)} on the console's clock, frames ${recording.first} to ${recording.last}`;
+  let first: bigint;
+  let last: bigint;
+  if (byFrame) {
+    const from = frameOf(asked.fromFrame) ?? recording.first;
+    const to = frameOf(asked.toFrame) ?? recording.last;
+    if (to < recording.first || from > recording.last) {
+      return fail(`nothing was recorded in those frames: ${recordingSaid}`, problems);
+    }
+    if (to < from) {
+      return fail('"toFrame" is a frame at or after "fromFrame"');
+    }
+    if (from < recording.first || to > recording.last) {
+      problems.push(`the stretch asked for reaches past the recording, and only what was recorded is read: ${recordingSaid}`);
+    }
+    first = from < recording.first ? recording.first : from;
+    last = to > recording.last ? recording.last : to;
+  } else {
+    const fromMs = (asked.fromMs as number | undefined) ?? whole.startMs;
+    const toMs = (asked.toMs as number | undefined) ?? whole.endMs;
+    if (toMs < whole.startMs || fromMs > whole.endMs) {
+      return fail(`nothing was recorded between those moments: ${recordingSaid}`, problems);
+    }
+    if (toMs < fromMs) {
+      return fail('"toMs" is a moment at or after "fromMs"');
+    }
+    if (fromMs < whole.startMs || toMs > whole.endMs) {
+      problems.push(`the stretch asked for reaches past the recording, and only what was recorded is read: ${recordingSaid}`);
+    }
+    // A moment is found in the recording by the timeline's own measure, which is close and not exact: a step's frames are.
+    first = extent.frameAt(onStationClock(Math.max(fromMs, whole.startMs), offset));
+    last = extent.frameAt(onStationClock(Math.min(toMs, whole.endMs), offset));
+  }
+  const plan = readPlan(first, last, count, recording);
+  let data: WindowData;
+  try {
+    data = await oneAtATime(at.id, () => signals.read(ids, plan.from, plan.to, plan.samples));
+  } catch (error) {
+    return fail(`site ${at.id}'s history could not be read: ${error instanceof Error ? error.message : String(error)}`, problems);
+  }
+  // Every series of one read has the same moments: those of the index samples.
+  const times = [...data.series.values()][0]?.times ?? new Float64Array(0);
+  const moments = [...times].filter((time) => Number.isFinite(time)).map((time) => Math.round(onConsoleClock(time, offset)));
+  const read = moments.length;
+  const stepMs = read > 1 ? Math.round((moments[read - 1]! - moments[0]!) / (read - 1)) : 0;
+  const framesApart = plan.samples > 1 ? Number(plan.step) : 0;
+  const words: string[] = [];
+  const told = ids.map((id) => {
+    const info = infoOf(at, id);
+    const said = seriesSaid(data.series.get(id), data.frames, offset);
+    words.push(historyWords(info?.label ?? info?.path ?? id, info?.unit, said));
+    return { ...signalSaid(info, id, at), ...said };
+  });
+  const span =
+    read > 1
+      ? `${read} samples from ${moments[0]} to ${moments[read - 1]}, ${formatDuration(stepMs)} (${framesApart} frame${framesApart === 1 ? '' : 's'}) apart`
+      : read === 1
+        ? `one sample, at ${moments[0]}`
+        : 'no sample: nothing of these was recorded there';
+  return ok({
+    site: at.id,
+    fromMs: moments[0] ?? null,
+    toMs: moments.at(-1) ?? null,
+    clockOffsetMs: offsetMs,
+    frames: { first: Number(data.first), last: Number(data.last) },
+    samples: read,
+    stepMs,
+    framesApart,
+    signals: told,
+    words: [`site ${at.id}: ${span}`, ...words].join('\n'),
+    ...(problems.length > 0 ? { problems } : {}),
+  });
+}
+
+/** The calls about a site's signals, for the site the call named or the first. */
+export async function signalsCall(method: string, params: unknown, world: World, site?: string): Promise<AgentAnswer> {
+  const at = world.site(site);
+  if (!at) {
+    return fail(noSite(world, site));
+  }
+  switch (method) {
+    case 'signals.pin':
+      return pin(params, at);
+    case 'signals.unpin':
+      return unpin(params, at);
+    case 'signals.history':
+      return history(params, at);
+    default:
+      return fail(`there is no method ${JSON.stringify(method)}`);
+  }
+}

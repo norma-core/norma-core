@@ -66,6 +66,7 @@ function worldWith(servos: ServoWorld): World {
     bench: () => ({}) as BenchWorld,
     servos: () => servos,
     views: () => ({ views: () => [], cameras: () => [], setCamera: () => undefined, removeCamera: () => false, visibility: async () => ({ view: '', samples: 0, objects: [], overall: 0, min: 0, max: 0 }) }),
+    signals: () => ({ find: () => [], lanes: () => [], room: 8, pin: () => false, unpin: () => undefined, extent: () => null, read: async (_ids, from, to) => ({ first: from, last: to, frames: [], series: new Map() }) }),
   };
   return {
     sites: () => [site],

@@ -10,8 +10,12 @@ import { streamOf, typeName } from '../bench/facts.ts';
 import { defaultTree } from '../layout/default.ts';
 import { componentsOf, treeToJson } from '../layout/tree.ts';
 import { DEFAULT_VIEW, cameraNameFor } from '../layout/views.ts';
-import { callAgent, consoleSettle, servosOf, type AgentAnswer, type ServoWorld, type SiteWorld, type StationForAgent, type ViewWorld, type World } from './methods.ts';
+import { MAX_LANES } from '../session/station.svelte.ts';
+import type { SignalTarget } from '../session/catalogue.ts';
+import { loadWindow } from '../timeline/history.ts';
+import { callAgent, consoleSettle, servosOf, type AgentAnswer, type ServoWorld, type SignalWorld, type SiteWorld, type StationForAgent, type ViewWorld, type World } from './methods.ts';
 import { servoCall } from './servos.ts';
+import { signalsCall } from './signals.ts';
 import { viewsCall } from './views.ts';
 import { benchForAgent } from './bench.ts';
 
@@ -100,6 +104,10 @@ export function agentWorld(model: ConsoleModel): World {
       cameras: cameras(),
       signals: signals.map((signal) => ({ id: signal.id, path: signal.path, label: signal.label, unit: signal.unit, last: signal.last, min: signal.min, max: signal.max })),
       servos,
+      lanes: session.pinned.map((id) => {
+        const info = session.catalogue.get(id);
+        return { id, ...(info?.label === undefined ? {} : { label: info.label }), ...(info?.unit === undefined ? {} : { unit: info.unit }) };
+      }),
       notes: session.bench.resolved.notes.map((note) => ({ level: note.level, text: note.text })),
       recording: {
         follow: site.timeline.follow,
@@ -158,12 +166,36 @@ export function agentWorld(model: ConsoleModel): World {
       return ask(`${site.id}:${view}`, samples ?? 16);
     },
   };
+  // The site's signals as the Signals list has them, its lanes as a person pins them there, and its recording read back
+  // as the window's own history is: the index sampled once, each queue read once, each signal read as its queue is.
+  const signalWorld: SignalWorld = {
+    find: (test) => session.catalogue.find(test),
+    lanes: () => [...session.pinned],
+    room: MAX_LANES,
+    pin: (id) => session.pin(id),
+    unpin: (id) => session.unpin(id),
+    extent: () => {
+      const axis = site.timeline.extent;
+      return axis ? { startMs: axis.startMs, endMs: axis.endMs, frameAt: (timeMs) => axis.timeToId(timeMs) } : null;
+    },
+    read: (ids, from, to, samples) => {
+      const targets = new Map<string, SignalTarget>();
+      for (const id of ids) {
+        const target = session.catalogue.target(id);
+        if (target) {
+          targets.set(id, target);
+        }
+      }
+      return loadWindow(session.client.history, targets, from, to, samples);
+    },
+  };
   const world: SiteWorld = {
     id: site.id,
     label: site.label,
     station,
     servos: () => servoWorld,
     views: () => viewWorld,
+    signals: () => signalWorld,
     bench: () => ({
       // What the station said, what the console assumed, and what someone said: each told apart, so that an
       // agent knows what is its place to change.
@@ -234,7 +266,8 @@ export function attachAgentLink(world: World): () => void {
   }
   const answerOf = async (method: string, params: unknown, site?: string): Promise<AgentAnswer> => {
     try {
-      // A move talks to a station and waits for the joint; a view camera is read or set here. The rest answer at once.
+      // A move talks to a station and waits for the joint; a read of history waits for the station; a view camera is
+      // read or set here. The rest answer at once.
       if (method === 'console.settle') {
         return await consoleSettle(params, world);
       }
@@ -242,7 +275,9 @@ export function attachAgentLink(world: World): () => void {
         ? await servoCall(method, params, world, site)
         : method.startsWith('views.')
           ? await viewsCall(method, params, world, site)
-          : callAgent(method, params, world, site);
+          : method.startsWith('signals.')
+            ? await signalsCall(method, params, world, site)
+            : callAgent(method, params, world, site);
     } catch (error) {
       return { ok: false, error: { message: `the console could not answer ${method}: ${error instanceof Error ? error.message : String(error)}` } };
     }
@@ -259,6 +294,11 @@ export function attachAgentLink(world: World): () => void {
       if (answer.ok && call.method.startsWith('bench.') && call.method !== 'bench.describe') {
         // The bench that changed is one site's: the one the call named, or the first.
         agent.event('bench', { by: call.method, site: world.site(call.site)?.id });
+      }
+      if (answer.ok && (call.method === 'signals.pin' || call.method === 'signals.unpin')) {
+        // The lanes of one site changed: whoever waits on events is told which they are now.
+        const lanes = (answer.result as { site?: string; lanes?: { id: string }[] }) ?? {};
+        agent.event('signals', { by: call.method, site: lanes.site, lanes: (lanes.lanes ?? []).map((lane) => lane.id) });
       }
       if (answer.ok && (call.method === 'sites.add' || call.method === 'sites.remove')) {
         // A station was attached or let go: whoever waits on events is told which sites there are now.

@@ -23,6 +23,7 @@ import { defineKind, kindSaid } from '../layout/custom.ts';
 import { isBuiltIn, library, noSite, problemsPlacing, removeKind, type SiteDevices } from '../layout/kinds.ts';
 import { NAMING_SAID, PARTS, PARTS_SAID } from '../layout/parts.ts';
 import type { SignalInfo } from '../session/catalogue.ts';
+import type { WindowData } from '../timeline/history.ts';
 import { onStationClock } from '../timeline/merge.ts';
 import { SERVO_FIELDS } from '../session/readings.ts';
 import { DEFAULT_ORBIT_PRESET, ORBIT_DEFAULTS, ORBIT_PRESETS, VIEWPOINTS, orbitToJson, parseOrbit } from '../layout/orbit.ts';
@@ -72,6 +73,8 @@ export interface StationForAgent {
    * (`component.define`).
    */
   servos: { bus: string; robot: string; queueId: string; motors: { id: number; fields: string[] }[] }[];
+  /** The signals the site's `signals` component shows as lanes, in their order: a person's pins, or an agent's (`signals.pin`). */
+  lanes: { id: string; label?: string; unit?: string }[];
   /** What the bench says of itself, in words. */
   notes: { level: string; text: string }[];
   /**
@@ -150,6 +153,37 @@ export interface ViewWorld {
   visibility(view: string, samples?: number): Promise<ViewVisibilityReport>;
 }
 
+/**
+ * A site's signals as an agent reads them: the ones the console has seen
+ * (a servo's readings among them), the lanes the site's `signals` component
+ * shows, and the site's recording read back.
+ */
+export interface SignalWorld {
+  /** The signals the console has seen on the site that pass a test, in the order of their ids. */
+  find(test: (signal: SignalInfo) => boolean): SignalInfo[];
+  /** The lanes shown, by signal id, in their order. */
+  lanes(): string[];
+  /** The most lanes the site has room for. */
+  readonly room: number;
+  /** Makes a signal a lane after the others; false where it is one already, there is no room, or the console has not seen it. */
+  pin(id: string): boolean;
+  unpin(id: string): void;
+  /**
+   * The recording as the site's timeline knows it, on its station's clock:
+   * from when to when, and the frame recorded at a moment. Null until the
+   * recording's shape has been sampled.
+   */
+  extent(): { startMs: number; endMs: number; frameAt(timeMs: number): bigint } | null;
+  /**
+   * The signals' samples from one frame to another, evenly spaced and at most
+   * `samples` of them: the index sampled once for them all and each queue read
+   * once (`loadWindow`). Times are on the station's clock; a value that was not
+   * recorded is NaN, and a signal whose queue the index never names there has
+   * no series.
+   */
+  read(ids: readonly string[], from: bigint, to: bigint, samples: number): Promise<WindowData>;
+}
+
 /** One site as an agent works it: a station with its own bench and recording. */
 export interface SiteWorld {
   /** What a tree and a call name it by. */
@@ -159,6 +193,7 @@ export interface SiteWorld {
   bench(): BenchWorld;
   servos(): ServoWorld;
   views(): ViewWorld;
+  signals(): SignalWorld;
 }
 
 /** A site the console has just attached or taken out, as a call says it. */

@@ -109,6 +109,8 @@ describe('loadWindow', () => {
     // Values travel as 32-bit floats, so allow for that precision.
     expect(Math.abs(memory.values[9]! - usedBytes(19)) / usedBytes(19)).toBeLessThan(1e-6);
     expect(cpu.times[3]).toBe(ms(13));
+    // The frame of each sample beside its moment: an agent narrowing on a change reads its frames again, which a moment only approximates.
+    expect(data.frames).toEqual([10n, 11n, 12n, 13n, 14n, 15n, 16n, 17n, 18n, 19n]);
     // Ten samples, so ten payload reads in total for both lanes.
     expect(reads.get('system')).toBe(10);
   });
@@ -139,7 +141,7 @@ describe('loadWindow', () => {
     const { history, reads } = await connect(station);
 
     const backwards = await loadWindow(history, targets, 5n, 1n, 10);
-    expect(backwards).toEqual({ first: 5n, last: 1n, series: new Map() });
+    expect(backwards).toEqual({ first: 5n, last: 1n, frames: [], series: new Map() });
     const unpinned = await loadWindow(history, new Map(), 0n, 1n, 10);
     expect(unpinned.series.size).toBe(0);
     expect(reads.has('inference-states')).toBe(false);

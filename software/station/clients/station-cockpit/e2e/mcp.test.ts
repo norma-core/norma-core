@@ -111,12 +111,27 @@ describe('the console as an MCP server', () => {
       inputSchema: { type: 'object', properties: { site, view: { type: 'string' }, samples: { type: 'integer' } }, required: ['view'], additionalProperties: false },
       annotations: { readOnlyHint: true },
     });
+    // The signal tools are one site's: pinning a lane changes its screen, reading its history changes nothing, and is said to.
+    const signal = { anyOf: [expect.objectContaining({ type: 'string' }), expect.objectContaining({ type: 'object', properties: expect.objectContaining({ bus: { type: 'string', description: expect.any(String) }, joint: expect.objectContaining({ type: 'integer' }) }) })] };
+    expect(said.result.tools.find((tool) => tool.name === 'signals_pin')).toMatchObject({
+      inputSchema: { type: 'object', properties: { site, signals: { type: 'array', items: signal }, signal, only: { type: 'boolean' } }, additionalProperties: false },
+      annotations: { readOnlyHint: false },
+    });
+    expect(said.result.tools.find((tool) => tool.name === 'signals_unpin')).toMatchObject({ inputSchema: { properties: { site, signals: { type: 'array' } }, additionalProperties: false }, annotations: { readOnlyHint: false } });
+    expect(said.result.tools.find((tool) => tool.name === 'signals_history')).toMatchObject({
+      inputSchema: {
+        type: 'object',
+        properties: { site, signals: { type: 'array' }, signal, fromMs: { type: 'number' }, toMs: { type: 'number' }, fromFrame: { type: 'integer' }, toFrame: { type: 'integer' }, samples: { type: 'integer', minimum: 2, maximum: 240 } },
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: true },
+    });
     // The tools over several sites take the sites by their id inside their parameters, as a list: they are no one site's.
     expect(said.result.tools.find((tool) => tool.name === 'sites_seek')!).toMatchObject({ inputSchema: { type: 'object', properties: { atMs: { type: 'number' }, sites: { type: 'array' } }, required: ['atMs'] }, annotations: { readOnlyHint: false } });
     expect(said.result.tools.find((tool) => tool.name === 'sites_live')!.inputSchema).toMatchObject({ properties: { sites: { type: 'array', items: { type: 'string' } } } });
     expect(said.result.tools.find((tool) => tool.name === 'sites_add')!).toMatchObject({ inputSchema: { type: 'object', properties: { address: { type: 'string' } }, required: ['address'], additionalProperties: false }, annotations: { readOnlyHint: false } });
     expect(said.result.tools.find((tool) => tool.name === 'sites_remove')!).toMatchObject({ inputSchema: { type: 'object', properties: { site: { type: 'string' } }, required: ['site'], additionalProperties: false }, annotations: { readOnlyHint: false } });
-    for (const tool of said.result.tools.filter((one) => !one.name.startsWith('bench_') && one.name !== 'sites_remove' && one.name !== 'view_snapshot' && !one.name.startsWith('servos_') && !one.name.startsWith('views_'))) {
+    for (const tool of said.result.tools.filter((one) => !one.name.startsWith('bench_') && one.name !== 'sites_remove' && one.name !== 'view_snapshot' && !one.name.startsWith('servos_') && !one.name.startsWith('views_') && !one.name.startsWith('signals_'))) {
       expect(tool.inputSchema.properties && 'site' in tool.inputSchema.properties, tool.name).toBe(false);
     }
     expect(said.result.tools.find((tool) => tool.name === 'bench_apply')!.inputSchema.description).toContain('"op": "setCamera"');
@@ -170,6 +185,11 @@ describe('the console as an MCP server', () => {
     expect(asked.at(-1)).toEqual({ method: 'views.remove', params: { camera: 'close' }, site: 'arc' });
     await callTool('views_visibility', { site: 'arc', view: 'default', samples: 8 });
     expect(asked.at(-1)).toEqual({ method: 'views.visibility', params: { view: 'default', samples: 8 }, site: 'arc' });
+    // The signal tools take the site out too; the signals and the stretch travel as parameters.
+    await callTool('signals_history', { site: 'arc', signal: { robot: 'bus:a|1', joint: 3 }, fromFrame: 10, toFrame: 20 });
+    expect(asked.at(-1)).toEqual({ method: 'signals.history', params: { signal: { robot: 'bus:a|1', joint: 3 }, fromFrame: 10, toFrame: 20 }, site: 'arc' });
+    await callTool('signals_pin', { site: 'arc', signals: ['system#cpu[0].usage'], only: true });
+    expect(asked.at(-1)).toEqual({ method: 'signals.pin', params: { signals: ['system#cpu[0].usage'], only: true }, site: 'arc' });
     // A tool that is about no site leaves a "site" where it is, with the arguments: the console says it was not expected.
     await callTool('layout_get', { site: 'bench-b-lan' });
     expect(asked.at(-1)).toEqual({ method: 'layout.get', params: { site: 'bench-b-lan' } });
@@ -440,6 +460,9 @@ describe('the link as an HTTP endpoint', () => {
     expect(text).toContain('views_camera');
     expect(text).toContain('views_view');
     expect(text).toContain('views_visibility');
+    expect(text).toContain('## Finding when something happened');
+    expect(text).toContain('### `signals_history`');
+    expect(text).toContain('### `signals_pin`');
     // The same page at /agent for a client that has the token in the header.
     const header = await fetch(`${link.url}/agent`, { headers: { authorization: `Bearer ${link.token}` } });
     expect(header.status).toBe(200);

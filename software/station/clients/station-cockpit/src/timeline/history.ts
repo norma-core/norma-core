@@ -141,6 +141,8 @@ export interface SeriesSlice {
 export interface WindowData {
   readonly first: bigint;
   readonly last: bigint;
+  /** The frame each sample was read at, in the order of a series' samples; none where nothing was read. */
+  readonly frames: readonly bigint[];
   /** By signal id; only for the targets that were found in the index. */
   readonly series: Map<string, SeriesSlice>;
 }
@@ -161,11 +163,11 @@ export async function loadWindow(
 ): Promise<WindowData> {
   const series = new Map<string, SeriesSlice>();
   if (to < from || targets.size === 0) {
-    return { first: from, last: to, series };
+    return { first: from, last: to, frames: [], series };
   }
   const samples = await history.sampleIndex(from, to, maxSamples);
   if (samples.length === 0) {
-    return { first: from, last: to, series };
+    return { first: from, last: to, frames: [], series };
   }
   const times = Float64Array.from(samples, (sample) => stampToMs(sample.localStampNs) ?? Number.NaN);
 
@@ -203,5 +205,5 @@ export async function loadWindow(
     }),
   );
 
-  return { first: samples[0]!.id, last: samples.at(-1)!.id, series };
+  return { first: samples[0]!.id, last: samples.at(-1)!.id, frames: samples.map((sample) => sample.id), series };
 }
