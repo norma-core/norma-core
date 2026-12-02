@@ -622,7 +622,16 @@ design/out/          captured boards; generated and not kept
   not jump, moves at most 64 ticks inside the calibrated range, watches
   current, temperature, voltage, status and direction, nudges out the
   shortfall, and leaves the joint holding; release writes the measured pose
-  and switches torque off. `servos.list` keeps the station's own connection
+  and switches torque off. **A joint is judged at rest on frames, not polls.**
+  A real station reports two to four times a second and the move polls ten:
+  the same frame read four times was taken for a joint that had stopped,
+  before it had begun to move, and the nudge asked for the whole step again
+  beyond the mark: on the lamp a move of 16 ticks was sent a goal 16 past its
+  mark, and one of 48 a goal 48 past it. Now a joint is at rest when it reads the same on three frames
+  not seen before, all after the step could have been travelled (`travelMs`,
+  from the speed and acceleration asked for), and each nudge adds at most six
+  ticks to the goal before it. The test double reports a frame every 20 ms
+  with a servo slow to start (`paced`), as a real one does. `servos.list` keeps the station's own connection
   (`station`) apart from the freshness of its readings (`readings`, with
   `frameAgeMs` behind it), reports `goal: null` while torque is off because the
   goal register is stale then, and gives each motor the voltage floor the move

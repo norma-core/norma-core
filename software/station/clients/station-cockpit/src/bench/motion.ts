@@ -8,10 +8,16 @@
  * new one. It keeps the move inside the servo's calibrated range, bounds the
  * step, speed, acceleration and torque limit, watches current, temperature,
  * voltage, status and direction while it moves, and nudges out the shortfall
- * the servo's P-control leaves. On success the joint is left holding at the
- * pose it reached; on failure it is stopped where it is and left holding, and
- * what it saw is said. Letting go is a separate call, because a free joint may
- * move under gravity.
+ * the servo's P-control leaves. A station may report only a few times a
+ * second, so a joint is taken to be at rest on frames not seen before, and no
+ * sooner than the step could have travelled; and each nudge asks a few ticks
+ * beyond the goal before it, less than the guard lets a joint pass its mark.
+ * Read on every poll, one frame made a joint that had not begun to move look
+ * as if it had stopped short, and the nudge asked for the whole step again: on
+ * a real lamp each move went up to its own size past its mark. On success the
+ * joint is left holding at the pose it reached; on failure it is stopped where
+ * it is and left holding, and what it saw is said. Letting go is a separate
+ * call, because a free joint may move under gravity.
  *
  * Nothing here knows a console, a site or an agent: it is given the station's
  * latest facts and a way to enqueue one command pack.
@@ -29,6 +35,12 @@ export const MOTION = {
   marginTicks: 8,
   /** How near the mark a joint must settle, in ticks. */
   toleranceTicks: 4,
+  /** How far a joint may pass its mark, or go back past where it began, before the move is stopped, in ticks. */
+  passTicks: 8,
+  /** The most one nudge adds to the goal before it, in ticks: what a P-control leaves is a few, and one nudge stays short of the guard. */
+  nudgeMostTicks: 6,
+  /** How many frames in a row a joint must read the same, not moving, to be taken to be at rest. */
+  stillFrames: 3,
   leastSpeed: 10,
   mostSpeed: 150,
   defaultSpeed: 80,
@@ -69,9 +81,14 @@ export interface MotionTiming {
   releaseMs: number;
   /** How many times to ask beyond the mark for the residual a servo leaves. */
   nudgeLimit: number;
+  /**
+   * How much of a step's travel time (`travelMs`) to wait before a joint that reads the same is taken to have stopped:
+   * 1 for a servo; 0 for a test double that moves the moment it is written to.
+   */
+  travelScale: number;
 }
 
-const TIMING: MotionTiming = { pollMs: 100, armMs: 2000, writeMs: 100, settleMs: 8000, holdMs: 1500, releaseMs: 2000, nudgeLimit: 3 };
+const TIMING: MotionTiming = { pollMs: 100, armMs: 2000, writeMs: 100, settleMs: 8000, holdMs: 1500, releaseMs: 2000, nudgeLimit: 3, travelScale: 1 };
 
 /** The station as a move needs it: its latest facts, that it is still live, the person's permission, and its command queue. */
 export interface MotionStation {
@@ -156,6 +173,32 @@ function around(a: number, b: number): number {
   return delta;
 }
 
+/**
+ * How long a servo takes to go a number of ticks at a speed (steps a second) and an acceleration (the Feetech unit, a
+ * hundred steps a second squared), ramping up and down: an upper bound, since a short step never reaches the speed.
+ * Until then a joint that has not moved may not have begun to.
+ */
+export function travelMs(ticks: number, speed: number, acceleration: number): number {
+  const cruise = (Math.abs(ticks) / Math.max(1, speed)) * 1000;
+  const ramps = ((2 * Math.max(1, speed)) / (Math.max(1, acceleration) * 100)) * 1000;
+  return cruise + ramps;
+}
+
+/**
+ * What tells one frame of the station's from the next: its id, or its time. A station that says neither is taken to
+ * send a new one every poll. A move judges a joint on frames it has not seen: a station may report a few times a
+ * second, and the same frame read ten times is one reading, not ten.
+ */
+function frameOf(facts: StationFacts, poll: number): string {
+  if (facts.frameId !== null) {
+    return `frame ${facts.frameId}`;
+  }
+  if (facts.timeMs !== null) {
+    return `at ${facts.timeMs}`;
+  }
+  return `poll ${poll}`;
+}
+
 /** The address of a register this file writes. */
 const REGISTER = { torque: 0x28, acceleration: 0x29, goal: 0x2a, speed: 0x2e, torqueLimit: 0x30 } as const;
 
@@ -218,7 +261,10 @@ function sampleOf(facts: StationFacts, serial: string, motorId: number): { bus: 
   return bus && motor ? { bus, motor } : null;
 }
 
-/** A motor at rest at a pose, seen twice: one frame can catch a servo in motion through the mark. */
+/**
+ * A motor at rest at a pose, seen on two frames: one frame can catch a servo in motion through the mark, and the same
+ * frame read twice is one sight of it.
+ */
 async function holdingAt(
   station: MotionStation,
   serial: string,
@@ -228,19 +274,28 @@ async function holdingAt(
   deadline: number,
 ): Promise<MotorFacts | null> {
   let count = 0;
-  let motor = current(station.facts(), serial, motorId);
+  let poll = 0;
+  let seen: string | null = null;
+  let facts = station.facts();
+  let motor = current(facts, serial, motorId);
   while (Date.now() < deadline) {
-    if (motor?.live && Math.abs(around(motor.live.position, pose)) <= 2) {
-      count += 1;
-      if (count >= 2) {
-        return motor;
+    const frame = frameOf(facts, poll);
+    if (frame !== seen) {
+      seen = frame;
+      if (motor?.live && Math.abs(around(motor.live.position, pose)) <= 2) {
+        count += 1;
+        if (count >= 2) {
+          return motor;
+        }
+      } else {
+        count = 0;
       }
-    } else {
-      count = 0;
     }
     // oxlint-disable-next-line no-await-in-loop
     await sleep(timing.pollMs);
-    motor = current(station.facts(), serial, motorId);
+    poll += 1;
+    facts = station.facts();
+    motor = current(facts, serial, motorId);
   }
   return motor;
 }
@@ -420,17 +475,22 @@ function midMove(motor: MotorFacts, target: number, from: number, direction: num
     return `motor ${motor.id} reports status ${live.status}`;
   }
   const past = direction > 0 ? around(live.position, target) : around(target, live.position);
-  if (past > 8) {
+  if (past > MOTION.passTicks) {
     return `motor ${motor.id} passed its mark: ${live.position} against ${target}`;
   }
   const behind = direction > 0 ? around(from, live.position) : around(live.position, from);
-  if (behind > 8) {
+  if (behind > MOTION.passTicks) {
     return `motor ${motor.id} went the wrong way: ${live.position}, from ${from}`;
   }
   return null;
 }
 
-/** Waits for a joint to reach its mark, and nudges it out of the shortfall a P-control leaves. */
+/**
+ * Waits for a joint to stop after a goal was written: at its mark, or short of it where a P-control leaves it. Only
+ * frames not seen before are judged. A joint is taken to have stopped short when it reads the same on `stillFrames`
+ * such frames all come after `notBefore`, the moment the step could have been travelled by: until then a joint that
+ * reads where it was may not have begun to move.
+ */
 async function settledAt(
   station: MotionStation,
   serial: string,
@@ -439,22 +499,27 @@ async function settledAt(
   from: number,
   direction: number,
   timing: MotionTiming,
+  notBefore: number,
   deadline: number,
 ): Promise<{ motor: MotorFacts; peakCurrent: number } | { problem: string; motor: MotorFacts | null }> {
   let peakCurrent = 0;
-  let last = from;
+  let poll = 0;
+  let seen: string | null = null;
+  let restingAt = 0;
   let still = 0;
   let atMark = 0;
   while (Date.now() < deadline) {
     // oxlint-disable-next-line no-await-in-loop
     await sleep(timing.pollMs);
+    poll += 1;
     if (!station.live()) {
       return { problem: 'the station stopped answering', motor: current(station.facts(), serial, motorId) };
     }
     if (!station.allowed()) {
       return { problem: 'motion was turned off', motor: current(station.facts(), serial, motorId) };
     }
-    const motor = current(station.facts(), serial, motorId);
+    const facts = station.facts();
+    const motor = current(facts, serial, motorId);
     if (!motor?.live) {
       return { problem: `the station stopped showing motor ${motorId}`, motor: motor ?? null };
     }
@@ -463,15 +528,28 @@ async function settledAt(
     if (problem) {
       return { problem, motor };
     }
+    const frame = frameOf(facts, poll);
+    if (frame === seen) {
+      continue;
+    }
+    seen = frame;
     const within = Math.abs(around(motor.live.position, target)) <= MOTION.toleranceTicks && !motor.live.moving && Math.abs(motor.live.velocity) <= 20;
     atMark = within ? atMark + 1 : 0;
     // Two frames at the mark: a single one can catch it on the way through.
     if (atMark >= 2) {
       return { motor, peakCurrent };
     }
-    still = motor.live.position === last ? still + 1 : 0;
-    last = motor.live.position;
-    if (still >= 4) {
+    if (Date.now() < notBefore) {
+      still = 0;
+      continue;
+    }
+    if (still > 0 && Math.abs(around(motor.live.position, restingAt)) <= 1) {
+      still += 1;
+    } else {
+      still = 1;
+      restingAt = motor.live.position;
+    }
+    if (still >= MOTION.stillFrames) {
       return { motor, peakCurrent };
     }
   }
@@ -598,6 +676,7 @@ export async function moveMotor(station: MotionStation, asked: MoveAsked, timing
     const direction = Math.sign(around(target, from));
     const deadline = Date.now() + timing.settleMs;
     let command = target;
+    let travelling = from;
     let nudges = 0;
     let peakCurrent = held.live.current;
     for (let attempt = 0; attempt <= timing.nudgeLimit; attempt += 1) {
@@ -608,8 +687,9 @@ export async function moveMotor(station: MotionStation, asked: MoveAsked, timing
       }
       // oxlint-disable-next-line no-await-in-loop
       await station.enqueue(queue, [writesFor(bus.adapter, [{ motor: motor.id, address: REGISTER.goal, value: le16(command) }])]);
+      const notBefore = Date.now() + timing.travelScale * travelMs(around(command, travelling), speed, acceleration);
       // oxlint-disable-next-line no-await-in-loop
-      const outcome = await settledAt(station, bus.adapter, motor.id, target, from, direction, timing, deadline);
+      const outcome = await settledAt(station, bus.adapter, motor.id, target, from, direction, timing, notBefore, deadline);
       peakCurrent = Math.max(peakCurrent, outcome.motor?.live?.current ?? 0, 'peakCurrent' in outcome ? outcome.peakCurrent : 0);
       if ('problem' in outcome) {
         // oxlint-disable-next-line no-await-in-loop
@@ -655,7 +735,12 @@ export async function moveMotor(station: MotionStation, asked: MoveAsked, timing
         };
       }
       nudges += 1;
-      command = clamp(target + (target - reached.live!.position), 0, 4095);
+      // Ask beyond the last goal by what the joint fell short, a few ticks at a time: a joint taken to have stopped
+      // that had not, asked for its whole step again, would go that far past its mark. A shortfall larger than one
+      // nudge is closed over several.
+      const shortfall = around(target, reached.live!.position);
+      command = clamp(command + clamp(shortfall, -MOTION.nudgeMostTicks, MOTION.nudgeMostTicks), 0, 4095);
+      travelling = reached.live!.position;
     }
     const stopped = await stopAt(station, queue, bus.adapter, motor.id, timing);
     return {

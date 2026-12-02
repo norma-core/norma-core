@@ -10,7 +10,10 @@ import {
 } from './motion.ts';
 
 /** Fast enough to test with; the real times are a person's. */
-const FAST: MotionTiming = { pollMs: 1, armMs: 50, writeMs: 1, settleMs: 500, holdMs: 50, releaseMs: 50, nudgeLimit: 3 };
+const FAST: MotionTiming = { pollMs: 1, armMs: 50, writeMs: 1, settleMs: 500, holdMs: 50, releaseMs: 50, nudgeLimit: 3, travelScale: 0 };
+
+/** For a station that reports as a real one does: a step is waited out as a servo's would be. */
+const PACED: MotionTiming = { ...FAST, armMs: 500, settleMs: 3000, holdMs: 200, travelScale: 1 };
 
 interface SimMotor {
   id: number;
@@ -30,6 +33,7 @@ interface SimMotor {
   voltageMinDecivolts: number | null;
   voltageMaxDecivolts: number | null;
   current: number;
+  moving: boolean;
 }
 
 function motor(overrides: Partial<SimMotor> = {}): SimMotor {
@@ -51,6 +55,7 @@ function motor(overrides: Partial<SimMotor> = {}): SimMotor {
     voltageMinDecivolts: null,
     voltageMaxDecivolts: null,
     current: 50,
+    moving: false,
     ...overrides,
   };
 }
@@ -66,12 +71,55 @@ class FakeStation implements MotionStation {
   private drifted = false;
   /** Jump this far when the arming goal is written, as a servo that cannot hold the pose at the limit would. */
   jumpOnArm = 0;
+  /**
+   * Where set, the station reports as a real one does: a new frame every `frameMs`, the same frame read until then,
+   * and a servo that begins to move `startMs` after its goal is written and goes `ticksPerFrame` a frame. Unset, every
+   * read is a new frame and a servo is where its goal sends it at once.
+   */
+  paced: { frameMs: number; startMs: number; ticksPerFrame: number } | null = null;
+  private frame = 0;
+  private shown: { facts: StationFacts; at: number } | null = null;
+  private readonly starts = new Map<number, number>();
 
   constructor(motors: SimMotor[]) {
     this.motors = new Map(motors.map((entry) => [entry.id, entry]));
   }
 
   facts(): StationFacts {
+    if (!this.paced) {
+      this.frame += 1;
+      return this.report();
+    }
+    const now = Date.now();
+    if (!this.shown || now - this.shown.at >= this.paced.frameMs) {
+      this.travel(now);
+      this.frame += 1;
+      this.shown = { facts: this.report(), at: now };
+    }
+    return this.shown.facts;
+  }
+
+  /** A paced servo's way to its goal, one frame of it: short of the goal by its shortfall, as a P-control leaves it. */
+  private travel(now: number): void {
+    for (const entry of this.motors.values()) {
+      entry.moving = false;
+      const start = this.starts.get(entry.id);
+      if (start === undefined || now < start) {
+        continue;
+      }
+      const direction = Math.sign(entry.goal - entry.position);
+      const aim = direction > 0 ? entry.goal - entry.shortfall : entry.goal + entry.shortfall;
+      const left = (aim - entry.position) * direction;
+      if (direction === 0 || left <= 0) {
+        this.starts.delete(entry.id);
+        continue;
+      }
+      entry.position += direction * Math.min(left, this.paced!.ticksPerFrame);
+      entry.moving = true;
+    }
+  }
+
+  private report(): StationFacts {
     const motors: MotorFacts[] = [...this.motors.values()].map((entry) => ({
       id: entry.id,
       range: { min: entry.rangeMin, max: entry.rangeMax, calibrated: entry.calibrated },
@@ -84,7 +132,7 @@ class FakeStation implements MotionStation {
         voltageMaxDecivolts: entry.voltageMaxDecivolts,
         temperatureC: entry.temperatureC,
         torque: entry.torque,
-        moving: false,
+        moving: entry.moving,
         status: entry.status,
         goal: entry.goal,
       },
@@ -92,7 +140,7 @@ class FakeStation implements MotionStation {
       error: null,
     }));
     return {
-      frameId: '1',
+      frameId: String(this.frame),
       timeMs: Date.now(),
       servoDevices: [
         {
@@ -179,6 +227,8 @@ class FakeStation implements MotionStation {
         if (arming && this.jumpOnArm !== 0) {
           target.position = Math.max(0, Math.min(4095, target.position + this.jumpOnArm));
           this.jumpOnArm = 0;
+        } else if (this.paced) {
+          this.starts.set(id, Date.now() + this.paced.startMs);
         } else if (goal !== target.position) {
           const direction = Math.sign(goal - target.position);
           target.position = direction > 0
@@ -201,6 +251,7 @@ class FakeStation implements MotionStation {
 }
 
 const at = (words: Uint8Array[]): number[] => words.map((value) => value[0]! | ((value[1] ?? 0) << 8));
+const goals = (station: FakeStation): number[] => at(station.writes.filter((write) => write.address === 0x2a).map((write) => write.value));
 
 describe('moving one servo', () => {
   it('moves a little, nudges the shortfall, and leaves the joint holding at the pose it reached', async () => {
@@ -219,6 +270,46 @@ describe('moving one servo', () => {
     expect(at(station.writes.filter((write) => write.address === 0x2e).map((write) => write.value))).toEqual([80]);
     expect(at(station.writes.filter((write) => write.address === 0x30).map((write) => write.value))).toEqual([300]);
     expect(station.motors.get(1)!.torque).toBe(true);
+  });
+
+  it('does not take a joint that has yet to start for one that stopped, on a station that reports a few times a second', async () => {
+    // A frame every 20 ms, read on every 1 ms poll; the servo begins 60 ms after its goal (three frames that still
+    // read where it was) and goes 2 ticks a frame. 16 ticks at 150 steps a second and an acceleration of 20 may take
+    // up to 257 ms (travelMs). Taken for stopped on the same frame read again, or on frames before the step could
+    // have been travelled, the joint was nudged a whole step past its mark.
+    const station = new FakeStation([motor({ shortfall: 0 })]);
+    station.paced = { frameMs: 20, startMs: 60, ticksPerFrame: 2 };
+    const outcome = await moveMotor(station, { bus: 'SER', motor: 1, by: 16, speed: 150, acceleration: 20, torque: 300 }, PACED);
+
+    expect(outcome.ok, JSON.stringify(outcome)).toBe(true);
+    if (!outcome.ok) {
+      return;
+    }
+    expect(outcome.result).toMatchObject({ from: 2000, to: 2016, settled: 2016, nudges: 0 });
+    expect(goals(station)).toEqual([2000, 2016, 2016]);
+  });
+
+  it('nudges a slow servo out of its shortfall without asking past the guard', async () => {
+    const station = new FakeStation([motor()]);
+    station.paced = { frameMs: 20, startMs: 60, ticksPerFrame: 2 };
+    const outcome = await moveMotor(station, { bus: 'SER', motor: 1, by: 16, speed: 150, acceleration: 20, torque: 300 }, PACED);
+
+    expect(outcome.ok, JSON.stringify(outcome)).toBe(true);
+    if (!outcome.ok) {
+      return;
+    }
+    expect(outcome.result).toMatchObject({ settled: 2016, nudges: 1 });
+    expect(goals(station)).toEqual([2000, 2016, 2022, 2016]);
+    expect(Math.max(...goals(station))).toBeLessThanOrEqual(2016 + MOTION.passTicks);
+  });
+
+  it('closes a shortfall larger than one nudge a few ticks at a time', async () => {
+    // A joint that stops 12 short under its load: each nudge asks at most 6 beyond the goal before it.
+    const station = new FakeStation([motor({ shortfall: 12 })]);
+    const outcome = await moveMotor(station, { bus: 'SER', motor: 1, by: 20 }, FAST);
+
+    expect(outcome).toMatchObject({ ok: true, result: { settled: 2020, nudges: 2 } });
+    expect(goals(station)).toEqual([2000, 2020, 2026, 2032, 2020]);
   });
 
   it('refuses a step beyond the bound, and one outside the calibrated range', async () => {
