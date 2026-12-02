@@ -43,11 +43,17 @@ describe('the console as an MCP server', () => {
     const { call } = consoleAnswering();
     const said = (await answerTo({ jsonrpc: '2.0', id: 3, method: 'tools/list' }, call, server, METHODS)) as { result: { tools: ReturnType<typeof toolsOf> } };
     // Every method but the one that tells of the methods, which MCP has its own way of; and the picture of the screen, which is no method's.
-    expect(said.result.tools.map((tool) => tool.name)).toEqual([...Object.keys(METHODS).filter((method) => method !== 'agent.describe').map((method) => method.replace('.', '_')), 'screenshot']);
+    expect(said.result.tools.map((tool) => tool.name)).toEqual([...Object.keys(METHODS).filter((method) => method !== 'agent.describe').map((method) => method.replace('.', '_')), 'screenshot', 'view_snapshot']);
     expect(said.result.tools.find((tool) => tool.name === 'screenshot')).toEqual({
       name: 'screenshot',
       description: expect.stringContaining('picture'),
       inputSchema: { type: 'object', properties: { scale: expect.objectContaining({ type: 'number', minimum: 0.25, maximum: 2 }), format: expect.objectContaining({ enum: ['png', 'jpeg'] }) }, additionalProperties: false },
+      annotations: { readOnlyHint: true },
+    });
+    expect(said.result.tools.find((tool) => tool.name === 'view_snapshot')).toEqual({
+      name: 'view_snapshot',
+      description: expect.stringContaining('bench view'),
+      inputSchema: { type: 'object', properties: { site: expect.objectContaining({ type: 'string' }), view: expect.objectContaining({ type: 'string' }), scale: expect.objectContaining({ type: 'number', minimum: 0.25, maximum: 2 }), format: expect.objectContaining({ enum: ['png', 'jpeg'] }) }, required: ['view'], additionalProperties: false },
       annotations: { readOnlyHint: true },
     });
     for (const tool of said.result.tools) {
@@ -84,12 +90,33 @@ describe('the console as an MCP server', () => {
       inputSchema: { type: 'object', properties: { site, bus: { type: 'string' }, motor: { type: 'integer' } }, required: ['bus'], additionalProperties: false },
       annotations: { readOnlyHint: false },
     });
+    // The view tools are one site's too; the list is read-only, the setters are not.
+    expect(said.result.tools.find((tool) => tool.name === 'views_list')).toMatchObject({
+      inputSchema: { type: 'object', properties: { site }, additionalProperties: false },
+      annotations: { readOnlyHint: true },
+    });
+    expect(said.result.tools.find((tool) => tool.name === 'views_camera')).toMatchObject({
+      inputSchema: { type: 'object', properties: { site, camera: { type: 'string' }, orbit: expect.anything(), shot: expect.anything() }, additionalProperties: false },
+      annotations: { readOnlyHint: false },
+    });
+    expect(said.result.tools.find((tool) => tool.name === 'views_view')).toMatchObject({
+      inputSchema: { type: 'object', properties: { site, view: { type: 'string' }, camera: { type: 'string' }, frustums: expect.anything() }, required: ['view'], additionalProperties: false },
+      annotations: { readOnlyHint: false },
+    });
+    expect(said.result.tools.find((tool) => tool.name === 'views_remove')).toMatchObject({
+      inputSchema: { type: 'object', properties: { site, camera: { type: 'string' } }, required: ['camera'], additionalProperties: false },
+      annotations: { readOnlyHint: false },
+    });
+    expect(said.result.tools.find((tool) => tool.name === 'views_visibility')).toMatchObject({
+      inputSchema: { type: 'object', properties: { site, view: { type: 'string' }, samples: { type: 'integer' } }, required: ['view'], additionalProperties: false },
+      annotations: { readOnlyHint: true },
+    });
     // The tools over several sites take the sites by their id inside their parameters, as a list: they are no one site's.
     expect(said.result.tools.find((tool) => tool.name === 'sites_seek')!).toMatchObject({ inputSchema: { type: 'object', properties: { atMs: { type: 'number' }, sites: { type: 'array' } }, required: ['atMs'] }, annotations: { readOnlyHint: false } });
     expect(said.result.tools.find((tool) => tool.name === 'sites_live')!.inputSchema).toMatchObject({ properties: { sites: { type: 'array', items: { type: 'string' } } } });
     expect(said.result.tools.find((tool) => tool.name === 'sites_add')!).toMatchObject({ inputSchema: { type: 'object', properties: { address: { type: 'string' } }, required: ['address'], additionalProperties: false }, annotations: { readOnlyHint: false } });
     expect(said.result.tools.find((tool) => tool.name === 'sites_remove')!).toMatchObject({ inputSchema: { type: 'object', properties: { site: { type: 'string' } }, required: ['site'], additionalProperties: false }, annotations: { readOnlyHint: false } });
-    for (const tool of said.result.tools.filter((one) => !one.name.startsWith('bench_') && one.name !== 'sites_remove' && !one.name.startsWith('servos_'))) {
+    for (const tool of said.result.tools.filter((one) => !one.name.startsWith('bench_') && one.name !== 'sites_remove' && one.name !== 'view_snapshot' && !one.name.startsWith('servos_') && !one.name.startsWith('views_'))) {
       expect(tool.inputSchema.properties && 'site' in tool.inputSchema.properties, tool.name).toBe(false);
     }
     expect(said.result.tools.find((tool) => tool.name === 'bench_apply')!.inputSchema.description).toContain('"op": "setCamera"');
@@ -132,6 +159,17 @@ describe('the console as an MCP server', () => {
     expect(asked.at(-1)).toEqual({ method: 'servos.move', params: { bus: 'SER', motor: 1, by: 10 }, site: 'arc' });
     await callTool('servos_release', { site: 'arc', bus: 'SER' });
     expect(asked.at(-1)).toEqual({ method: 'servos.release', params: { bus: 'SER' }, site: 'arc' });
+    // The view tools take the site out too; the camera and view travel as parameters.
+    await callTool('views_list', { site: 'arc' });
+    expect(asked.at(-1)).toEqual({ method: 'views.list', params: null, site: 'arc' });
+    await callTool('views_camera', { site: 'arc', camera: 'close', orbit: { preset: 'close' } });
+    expect(asked.at(-1)).toEqual({ method: 'views.camera', params: { camera: 'close', orbit: { preset: 'close' } }, site: 'arc' });
+    await callTool('views_view', { site: 'arc', view: 'default', camera: 'close' });
+    expect(asked.at(-1)).toEqual({ method: 'views.view', params: { view: 'default', camera: 'close' }, site: 'arc' });
+    await callTool('views_remove', { site: 'arc', camera: 'close' });
+    expect(asked.at(-1)).toEqual({ method: 'views.remove', params: { camera: 'close' }, site: 'arc' });
+    await callTool('views_visibility', { site: 'arc', view: 'default', samples: 8 });
+    expect(asked.at(-1)).toEqual({ method: 'views.visibility', params: { view: 'default', samples: 8 }, site: 'arc' });
     // A tool that is about no site leaves a "site" where it is, with the arguments: the console says it was not expected.
     await callTool('layout_get', { site: 'bench-b-lan' });
     expect(asked.at(-1)).toEqual({ method: 'layout.get', params: { site: 'bench-b-lan' } });
@@ -214,6 +252,55 @@ describe('the console as an MCP server', () => {
     const windowless = (await answerTo({ jsonrpc: '2.0', id: 7, method: 'resources/read', params: { uri: 'cockpit://screen' } }, call, server, METHODS)) as { error: { code: number; message: string } };
     expect(windowless).toEqual({ jsonrpc: '2.0', id: 7, error: { code: -32603, message: 'the console cannot take a picture: it has no window' } });
     expect(asked).toEqual([]);
+  });
+
+  it('gives a picture of one bench view, cropped to its rectangle, with the view and the site said', async () => {
+    const views = { sites: [{ site: 'arc', label: 'bench-a.lan', views: [{ view: 'default', camera: 'main', rect: { x: 10, y: 20, w: 300, h: 200 }, frustums: null }] }] };
+    const { call, asked } = consoleAnswering({ 'views.list': { ok: true, result: views } });
+    const taken: { scale: number; format: string; rect?: { x: number; y: number; w: number; h: number } }[] = [];
+    const capture: Capture = async (askedFor) => {
+      taken.push(askedFor);
+      return { data: Buffer.from('a view').toString('base64'), mimeType: askedFor.format === 'jpeg' ? 'image/jpeg' : 'image/png', width: 300 * askedFor.scale, height: 200 * askedFor.scale };
+    };
+    const withScreen = { ...server, capture };
+    const shot = (args: unknown) => answerTo({ jsonrpc: '2.0', id: 20, method: 'tools/call', params: { name: 'view_snapshot', arguments: args } }, call, withScreen, METHODS) as Promise<{ result: { content: unknown[]; isError?: boolean } }>;
+
+    expect((await shot({ view: 'default' })).result).toEqual({
+      content: [
+        { type: 'text', text: 'The view default of arc as it is now, 300 × 200 pixels: its own size.' },
+        { type: 'image', data: Buffer.from('a view').toString('base64'), mimeType: 'image/png' },
+      ],
+    });
+    expect(taken).toEqual([{ scale: 1, format: 'png', rect: { x: 10, y: 20, w: 300, h: 200 } }]);
+    expect(asked.at(-1)).toEqual({ method: 'views.list', params: null });
+
+    expect((await shot({ site: 'arc', view: 'default', scale: 0.5, format: 'jpeg' })).result).toEqual({
+      content: [
+        { type: 'text', text: 'The view default of arc as it is now, 150 × 100 pixels: smaller than its own size.' },
+        { type: 'image', data: Buffer.from('a view').toString('base64'), mimeType: 'image/jpeg' },
+      ],
+    });
+    expect(taken.at(-1)).toEqual({ scale: 0.5, format: 'jpeg', rect: { x: 10, y: 20, w: 300, h: 200 } });
+    expect(asked.at(-1)).toEqual({ method: 'views.list', params: null, site: 'arc' });
+
+    // What is asked for wrongly is the protocol's error, and nothing is taken for it.
+    const wrong = async (args: unknown, message: string) => {
+      const said = (await answerTo({ jsonrpc: '2.0', id: 21, method: 'tools/call', params: { name: 'view_snapshot', arguments: args } }, call, withScreen, METHODS)) as { error: { code: number; message: string } };
+      expect(said.error.code).toBe(-32602);
+      expect(said.error.message).toContain(message);
+    };
+    await wrong({}, '"view"');
+    await wrong({ view: 'default', rect: { x: 0, y: 0 } }, 'not "rect"');
+    expect(taken).toHaveLength(2);
+
+    // A view that is not there, and one the scene has not yet given a rectangle, are the tool's error in words.
+    const missing = (await shot({ view: 'close' })).result;
+    expect(missing).toMatchObject({ isError: true, content: [{ type: 'text', text: expect.stringContaining('there is no view "close"') }] });
+    const pending = consoleAnswering({ 'views.list': { ok: true, result: { sites: [{ site: 'arc', label: 'arc', views: [{ view: 'default', camera: 'main', rect: null, frustums: null }] }] } } });
+    const undrawn = (await answerTo({ jsonrpc: '2.0', id: 22, method: 'tools/call', params: { name: 'view_snapshot', arguments: { view: 'default' } } }, pending.call, withScreen, METHODS)) as { result: { content: unknown[]; isError?: boolean } };
+    expect(undrawn.result).toMatchObject({ isError: true, content: [{ type: 'text', text: expect.stringContaining('has no rectangle') }] });
+    const windowless = (await answerTo({ jsonrpc: '2.0', id: 23, method: 'tools/call', params: { name: 'view_snapshot', arguments: { view: 'default' } } }, call, server, METHODS)) as { result: { content: unknown[]; isError?: boolean } };
+    expect(windowless.result).toMatchObject({ isError: true, content: [{ type: 'text', text: 'the console cannot take a picture: it has no window' }] });
   });
 
   it('has the layout, the bench and the console as things to read before an agent changes anything', async () => {
@@ -340,6 +427,10 @@ describe('the link as an HTTP endpoint', () => {
     expect(text).toContain('servos_release');
     expect(text).toContain('Moving servos');
     expect(text).toContain('goal write also enables torque');
+    expect(text).toContain('views_list');
+    expect(text).toContain('views_camera');
+    expect(text).toContain('views_view');
+    expect(text).toContain('views_visibility');
     // The same page at /agent for a client that has the token in the header.
     const header = await fetch(`${link.url}/agent`, { headers: { authorization: `Bearer ${link.token}` } });
     expect(header.status).toBe(200);

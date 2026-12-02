@@ -69,6 +69,34 @@ export function directionOf(azimuth: number, elevation: number): Vec3 {
   return [Math.cos(up) * Math.sin(round), Math.sin(up), Math.cos(up) * Math.cos(round)];
 }
 
+/** The camera's own axes, from the direction it stands in: looking back along `back`, across `right`, up `up`. */
+export interface CameraBasis {
+  /** From the look point towards the camera. */
+  back: Vec3;
+  right: Vec3;
+  up: Vec3;
+}
+
+/**
+ * The axes of a camera looking back along the opposite of `direction`: its
+ * right and up stand square to the look, with the horizon level; from right
+ * above, where there is no horizon, the far side of the bench is the top.
+ */
+export function cameraBasis(direction: Vec3): CameraBasis {
+  const length = Math.hypot(...direction) || 1;
+  const d: Vec3 = [direction[0] / length, direction[1] / length, direction[2] / length];
+  const worldUp: Vec3 = Math.abs(d[1]) > 0.9999 ? [0, 0, -1] : [0, 1, 0];
+  const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const unit = (v: Vec3): Vec3 => {
+    const size = Math.hypot(...v) || 1;
+    return [v[0] / size, v[1] / size, v[2] / size];
+  };
+  const back: Vec3 = [-d[0], -d[1], -d[2]];
+  const right = unit(cross(back, worldUp));
+  const up = cross(right, back);
+  return { back, right, up };
+}
+
 /**
  * How far back a camera stands from the middle of a box, along `direction`,
  * for the whole of it to be inside the view: a lens of `lens` degrees across
@@ -78,19 +106,9 @@ export function directionOf(azimuth: number, elevation: number): Vec3 {
  * depth counts.
  */
 export function fitDistance(sight: Sight, direction: Vec3, lens: number, width: number, height: number): number {
-  const length = Math.hypot(...direction) || 1;
-  const d: Vec3 = [direction[0] / length, direction[1] / length, direction[2] / length];
-  // The camera looks back along `d`. Its right and up stand square to the look, with the horizon
-  // level; from right above, where there is no horizon, the far side of the bench is the top.
-  const worldUp: Vec3 = Math.abs(d[1]) > 0.9999 ? [0, 0, -1] : [0, 1, 0];
-  const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-  const unit = (v: Vec3): Vec3 => {
-    const size = Math.hypot(...v) || 1;
-    return [v[0] / size, v[1] / size, v[2] / size];
-  };
-  const back: Vec3 = [-d[0], -d[1], -d[2]];
-  const right = unit(cross(back, worldUp));
-  const upScreen = cross(right, back);
+  const { back, right, up: upScreen } = cameraBasis(direction);
+  // The direction the camera looks along, from the camera to the box.
+  const d: Vec3 = [-back[0], -back[1], -back[2]];
   // What a step of one towards the camera lets the view take in: up the view, and across it.
   const up = Math.tan((lens * Math.PI) / 360);
   const side = up * (Math.max(1, width) / Math.max(1, height));

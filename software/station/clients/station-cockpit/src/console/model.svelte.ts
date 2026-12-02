@@ -6,8 +6,11 @@ import { componentsOf, isComponent, type LayoutNode } from '../layout/tree.ts';
 import { Assembly, sameArrangement } from '../layout/motion.ts';
 import { History } from '../layout/history.ts';
 import { defaultTree } from '../layout/default.ts';
-import { placeTree, type ComponentInput, type SceneInput, type SignalShown } from '../hud/scene.ts';
+import { parseOrbit } from '../layout/orbit.ts';
+import { DEFAULT_VIEW, cameraNameFor } from '../layout/views.ts';
+import { placeTree, type ComponentInput, type Regions, type SceneInput, type SignalShown } from '../hud/scene.ts';
 import type { HudTheme } from '../hud/theme.ts';
+import type { ViewVisibilityReport } from '../hud/visibility.ts';
 import type { ThermalHeld, ThermalPicture } from '../hud/protocol.ts';
 import { TRACE_SAMPLES } from './trace.ts';
 import { StationSession } from '../session/station.svelte.ts';
@@ -228,6 +231,7 @@ export class ConsoleModel {
       placement: { shown: this.assembly.at(now), settled },
       theme,
       sites,
+      viewCameras: new Map(this.sites.map((site) => [site.id, site.viewCameras])),
       traces: this.traceGrid,
     };
   }
@@ -355,6 +359,10 @@ export class ConsoleModel {
   /** The screen going from one arrangement of the tree to another, and the size of the window it last showed it in. */
   readonly assembly = new Assembly();
   private lastViewport = { w: 0, h: 0 };
+  /** The regions the scene last gave each component, for the agent's view and snapshot calls. */
+  regions: Regions | null = null;
+  /** Asks the HUD what a bench view has in frame; set by the console that draws it, and null while none does. */
+  visibility: ((viewId: string, samples: number) => Promise<ViewVisibilityReport>) | null = null;
 
   /** Whether the screen is on its way from one arrangement to another: scenes are built as often as the display draws meanwhile. */
   assembling(now: number = performance.now()): boolean {
@@ -363,7 +371,45 @@ export class ConsoleModel {
 
   /** The tree of station the screen is divided by from now on, as an agent or a link sets it; null leaves it to the default made from what is connected. What was shown can be taken back. */
   setLayout(tree: LayoutNode | null): void {
-    this.layoutLog.set(tree);
+    this.layoutLog.set(tree === null ? null : this.normalizeLayout(tree));
+  }
+
+  /**
+   * Makes each bench leaf point at a named camera: an orbit written inline in
+   * the leaf becomes that view's camera, and a view whose camera the site has
+   * not got gets one, with the inline orbit or the default. The camera
+   * registry is the console's; the layout that comes out names cameras and no
+   * longer carries their orbits.
+   */
+  private normalizeLayout(tree: LayoutNode): LayoutNode {
+    const first = this.sites[0]?.id;
+    const walk = (node: LayoutNode): LayoutNode => {
+      if (isComponent(node)) {
+        const component = node.component;
+        if (component.kind !== 'bench') {
+          return node;
+        }
+        const site = this.sites.find((candidate) => candidate.id === (component.site ?? first));
+        if (!site) {
+          return node;
+        }
+        const view = component.key ?? DEFAULT_VIEW;
+        const options = { ...(component.options ?? {}) };
+        const camera = cameraNameFor(view, options);
+        const explicit = typeof options.camera === 'string' && options.camera.trim() !== '';
+        if (!explicit && options.orbit !== undefined) {
+          site.setViewCamera({ name: camera, orbit: parseOrbit(options.orbit) });
+        }
+        if (!site.viewCamera(camera)) {
+          site.setViewCamera({ name: camera, orbit: parseOrbit(options.orbit) });
+        }
+        delete options.orbit;
+        options.camera = camera;
+        return { ...node, component: { ...component, options } };
+      }
+      return { ...node, children: node.children.map(walk) };
+    };
+    return walk(tree);
   }
 
   /** Takes the last change to the tree back; false where there is none. */

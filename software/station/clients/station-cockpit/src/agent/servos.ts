@@ -6,7 +6,7 @@
  * for the site, and only one move or release runs on a site at a time.
  */
 
-import { busesOf, moveMotor, releaseMotors, type MotionStation, type MoveAsked, type ReleaseAsked } from '../bench/motion.ts';
+import { busesOf, moveMotor, releaseMotors, voltageFloorDecivolts, type MotionStation, type MoveAsked, type ReleaseAsked } from '../bench/motion.ts';
 import type { AgentAnswer, SiteWorld, World } from './methods.ts';
 
 /** Sites with a move or a release in flight: one at a time, so two agents cannot interleave writes on one bus. */
@@ -27,7 +27,8 @@ function noSite(world: World, site?: string): string {
 function stationOf(servos: ReturnType<SiteWorld['servos']>): MotionStation {
   return {
     facts: () => servos.facts(),
-    live: () => servos.connected(),
+    live: () => servos.fresh(),
+    frameAgeMs: () => servos.frameAgeMs(),
     allowed: () => servos.allowed(),
     enqueue: (queueId, packets) => servos.enqueue(queueId, packets),
   };
@@ -99,9 +100,17 @@ function listServos(world: World, site?: string): AgentAnswer {
     const robots = servos.robots();
     const buses = busesOf(facts);
     const motion = servos.allowed() ? 'motion allowed' : 'motion off';
-    const connected = servos.connected() ? '' : '; not connected';
+    const station = servos.station();
+    const ageMs = servos.frameAgeMs();
+    const fresh = servos.fresh();
+    // The station's connection and the age of its readings are told apart: a connected station can be quiet a moment,
+    // and a reading that is old is not a station that is away.
+    const readings =
+      ageMs === null
+        ? 'no frame yet'
+        : `readings ${Math.round(ageMs)} ms old${fresh ? '' : ', not fresh enough to move from'}`;
     said.push(
-      `site ${at.id} (${at.label}): ${motion}${connected}; ` +
+      `site ${at.id} (${at.label}): ${motion}; station ${station}; ${readings}; ` +
         (buses.length === 0
           ? 'no servo bus'
           : buses.map((bus) => `bus ${bus.adapter ?? bus.port} on ${bus.port}: ${bus.motors.length} servo${bus.motors.length === 1 ? '' : 's'}`).join('; ')),
@@ -110,7 +119,8 @@ function listServos(world: World, site?: string): AgentAnswer {
       id: at.id,
       label: at.label,
       motion: servos.allowed() ? ('allowed' as const) : ('off' as const),
-      connected: servos.connected(),
+      station,
+      readings: { fresh, ageMs },
       buses: buses.map((bus) => {
         const robot = robots.find((entry) => entry.key === `bus:${bus.key}`);
         return {
@@ -121,18 +131,24 @@ function listServos(world: World, site?: string): AgentAnswer {
           motors: bus.motors.map((motor) => {
             const live = motor.live;
             const joint = robot ? robot.jointMotors.indexOf(motor.id) : -1;
+            const floor = live ? voltageFloorDecivolts(live) : null;
             return {
               id: motor.id,
               ...(robot && joint >= 0 ? { robot: robot.key, joint: joint + 1 } : {}),
               position: live?.position ?? null,
-              goal: live?.goal ?? null,
+              // With torque off a goal register is stale: the servo is not holding what it last said.
+              goal: live && live.torque ? live.goal : null,
+              goalHeld: live?.torque ?? null,
               range: { min: motor.range.min, max: motor.range.max, calibrated: motor.range.calibrated },
               torque: live?.torque ?? null,
               moving: live?.moving ?? null,
               status: live?.status ?? null,
               currentMa: live?.current ?? null,
               voltageV: live ? live.voltageDecivolts / 10 : null,
+              voltageFloorV: floor === null ? null : floor / 10,
               temperatureC: live?.temperatureC ?? null,
+              ageMs: motor.ageMs,
+              error: motor.error,
             };
           }),
         };

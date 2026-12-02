@@ -2,6 +2,7 @@ import type { CameraInfo, CameraStatus, ThermalStatus } from '@normacore/station
 import { SCENE_INTERVAL_MS, type HudCommand, type HudEvent, type ThermalHeld, type ThermalPicture } from './protocol.ts';
 import type { RobotSpec } from './robot.ts';
 import type { Scene } from './scene.ts';
+import type { ViewVisibilityReport } from './visibility.ts';
 
 const INIT_TIMEOUT_MS = 10_000;
 /** A local-storage setting of `main` forces drawing on the main thread; used to exercise the fallback. */
@@ -51,12 +52,15 @@ export class Hud {
     thermalAt(id: string, entry: bigint): void;
     thermalLive(id: string): void;
     thermalStop(id: string): void;
+    viewVisibility(view: string, samples: number): ViewVisibilityReport | null;
     destroy(): void;
   } | null = null;
   private pending: Scene | null = null;
   private timer: ReturnType<typeof setTimeout> | null = null;
   private lastSceneAt = 0;
   private disposed = false;
+  private nextVisibility = 1;
+  private readonly visibilityWaiters = new Map<number, { resolve: (report: ViewVisibilityReport) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>();
 
   private constructor(mode: 'worker' | 'main', worker: Worker | null, backend: string | null) {
     this.mode = mode;
@@ -136,6 +140,8 @@ export class Hud {
               ready?.onThermal?.(later.data.id, later.data.status, later.data.held);
             } else if (later.data?.type === 'thermal.reads') {
               ready?.onThermalReads?.(later.data.id, later.data.picture);
+            } else if (later.data?.type === 'view.visibility') {
+              ready?.settleVisibility(later.data);
             }
           };
           worker.onerror = (failure) => console.error('The HUD worker failed:', failure.message);
@@ -180,6 +186,7 @@ export class Hud {
       thermalAt: (id, entry) => renderer.thermalAt(id, entry),
       thermalLive: (id) => renderer.thermalLive(id),
       thermalStop: (id) => renderer.thermalStop(id),
+      viewVisibility: (view, samples) => renderer.viewVisibility(view, samples),
       destroy: () => renderer.destroy(),
     };
     return hud;
@@ -350,12 +357,55 @@ export class Hud {
     }
   }
 
+  /**
+   * What a bench view has in frame over its orbit: each robot's box, sampled
+   * across the orbit, and the fraction of objects seen. It is computed where
+   * the robots' boxes are, in the worker, and answered by an event.
+   */
+  visibility(view: string, samples = 16): Promise<ViewVisibilityReport> {
+    if (this.disposed) {
+      return Promise.reject(new Error('the HUD is gone'));
+    }
+    if (!this.worker) {
+      const report = this.inline?.viewVisibility(view, samples) ?? null;
+      return report ? Promise.resolve(report) : Promise.reject(new Error(`there is no view ${JSON.stringify(view)} on the screen`));
+    }
+    const requestId = this.nextVisibility++;
+    return new Promise<ViewVisibilityReport>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.visibilityWaiters.delete(requestId);
+        reject(new Error('the HUD did not answer in time'));
+      }, 5000);
+      this.visibilityWaiters.set(requestId, { resolve, reject, timer });
+      this.worker!.postMessage({ type: 'view.visibility', requestId, view, samples } satisfies HudCommand);
+    });
+  }
+
+  private settleVisibility(event: Extract<HudEvent, { type: 'view.visibility' }>): void {
+    const waiter = this.visibilityWaiters.get(event.requestId);
+    if (!waiter) {
+      return;
+    }
+    clearTimeout(waiter.timer);
+    this.visibilityWaiters.delete(event.requestId);
+    if (event.report) {
+      waiter.resolve(event.report);
+    } else {
+      waiter.reject(new Error(event.problem ?? 'the view has no visibility report'));
+    }
+  }
+
   destroy(): void {
     this.disposed = true;
     if (this.timer !== null) {
       clearTimeout(this.timer);
       this.timer = null;
     }
+    for (const waiter of this.visibilityWaiters.values()) {
+      clearTimeout(waiter.timer);
+      waiter.reject(new Error('the HUD is gone'));
+    }
+    this.visibilityWaiters.clear();
     this.worker?.terminate();
     this.inline?.destroy();
   }

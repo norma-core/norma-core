@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { TimeAxis, windowAt, windowTicks } from '../timeline/model.ts';
 import { formatClock } from '../lib/format.ts';
 import { column, component, row } from '../layout/tree.ts';
+import { parseOrbit } from '../layout/orbit.ts';
 import { defaultTree } from '../layout/default.ts';
 import { drawComponent } from './components.ts';
 import {
@@ -883,7 +884,7 @@ describe('several sites', () => {
     timeline: timeline(),
     ...sight,
   });
-  const consoleOf = (sites: SiteInput[], more: Partial<Pick<SceneInput, 'layout'>> = {}): SceneInput => ({
+  const consoleOf = (sites: SiteInput[], more: Partial<Pick<SceneInput, 'layout' | 'viewCameras'>> = {}): SceneInput => ({
     width: 1600,
     height: 1000,
     theme: DEFAULT_THEME,
@@ -939,6 +940,32 @@ describe('several sites', () => {
     // No robot in a tile of its own: both are on their benches.
     expect(scene.robots).toEqual([]);
     expect(scene.regions.sites.map((own) => own.bench !== null)).toEqual([true, true]);
+  });
+
+  it('draw one bench per view of a site, each through its named camera, with robot targets made the scene\'s own', () => {
+    const arm = (): RobotInput => ({ id: 'bus:A|0', label: 'Arm', pose: [0.5], place: { x: 0, z: 0, yaw: 0 } });
+    const tree = row([
+      component('bench', undefined, {}, { camera: 'main', frustums: 'all' }),
+      component('bench', 'close', {}, { camera: 'close' }),
+    ]);
+    const viewCameras = new Map([
+      [
+        SITE,
+        new Map([
+          ['main', { name: 'main', orbit: parseOrbit('overhead') }],
+          ['close', { name: 'close', orbit: { points: [{ azimuth: 30, elevation: 20, distance: 0.5, target: { robot: 'bus:A|0' } }], dwell: 0, travel: 0, loop: false, repeat: 'once' as const } }],
+        ]),
+      ],
+    ]);
+    const scene = buildScene(consoleOf([siteOf(SITE, { robots: [arm()] })], { layout: tree, viewCameras }));
+    expect(scene.benches.map((bench) => [bench.id, bench.site, bench.view, bench.camera, bench.frustums])).toEqual([
+      [`${SITE}:default`, SITE, 'default', 'main', 'all'],
+      [`${SITE}:close`, SITE, 'close', 'close', null],
+    ]);
+    // The camera's orbit comes from the site's registry, not the tree, and a robot target is qualified as the scene keys robots.
+    expect(scene.benches[0]!.orbit.points[0]).toMatchObject({ name: 'overhead', elevation: 78 });
+    expect(scene.benches[1]!.orbit.points[0]!.target).toEqual({ robot: q('bus:A|0') });
+    expect(scene.regions.sites[0]!.benches).toHaveLength(2);
   });
 
   it('draw nothing of a component in a site the console does not show', () => {

@@ -1,6 +1,7 @@
 import type { CameraInfo, CameraStatus, ThermalStatus } from '@normacore/station-client';
 import type { RobotSpec } from './robot.ts';
 import type { Scene } from './scene.ts';
+import type { ViewVisibilityReport } from './visibility.ts';
 
 /**
  * Main thread to worker. The canvas travels once, at start-up; so does each
@@ -32,7 +33,9 @@ export type HudCommand =
   | { type: 'thermal.at'; id: string; entry: bigint }
   /** A thermal camera back to its live frames. */
   | { type: 'thermal.live'; id: string }
-  | { type: 'thermal.stop'; id: string };
+  | { type: 'thermal.stop'; id: string }
+  /** Asks a bench view what its camera has in frame over its orbit; the answer is a `view.visibility` event. */
+  | { type: 'view.visibility'; requestId: number; view: string; samples: number };
 
 /**
  * What a thermal camera shows in place of its live frames: a frame as it was
@@ -65,4 +68,6 @@ export type HudEvent =
   /** What a thermal camera's stream says of itself, and whether its picture is held at a frame as it was recorded. */
   | { type: 'thermal.status'; id: string; status: ThermalStatus; held: ThermalHeld | null }
   /** A thermal camera's picture as last drawn, with every picture that changes what it measures; null where none is. */
-  | { type: 'thermal.reads'; id: string; picture: ThermalPicture | null };
+  | { type: 'thermal.reads'; id: string; picture: ThermalPicture | null }
+  /** What a bench view has in frame over its orbit; null where the view is not on the screen. */
+  | { type: 'view.visibility'; requestId: number; report: ViewVisibilityReport | null; problem?: string };

@@ -38,6 +38,9 @@ npm start                 # opened on its form; `npm start -- --station host:888
                           # COCKPIT_AGENT_PORT=<n> stands the link on another port than 47632
 node scripts/agent.mjs agent.describe                    # every method, with what it takes
 node scripts/agent.mjs console.describe | layout.get | layout.apply '<edit as JSON>' | bench.orbit '<orbit as JSON>' | layout.undo
+node scripts/agent.mjs --site <id> views.camera '{"camera":"hero","shot":{"shot":"arc","arc":180}}'   # a named camera, or its orbit: views.list says them
+node scripts/agent.mjs --site <id> views.view '{"view":"inspect","camera":"main","frustums":"all"}'   # a view's camera, and whose frustums it draws
+node scripts/agent.mjs --site <id> views.visibility '{"view":"default","samples":16}'                  # what a view keeps in frame over its orbit; view_snapshot is the MCP tool for one view's picture
 node scripts/agent.mjs --site <id> bench.describe          # a call about one site's bench names its site; left out, the first site's
 node scripts/agent.mjs sites.seek '{"atMs":1760000000000}'  # every site at one moment on the console's clock, by its own station's; "sites": [id, …]
 node scripts/agent.mjs sites.live                           # every site following its station again
@@ -98,8 +101,10 @@ parts that must stay apart.
 - **The screen is a tree** (`src/layout`): rows and columns of components, as
   plain data, that a person or an agent writes to arrange what is shown. The
   library of kinds says what each component shows and needs; the default tree
-  is made from what is connected; the bench camera's orbit is data of the same
-  kind. No Svelte, no window, no PixiJS.
+  is made from what is connected; a view's named camera, its orbit and its
+  cinematic shots are data of the same kind. No Svelte, no window, no PixiJS.
+  A site's `bench` may stand several times, one view each; the cameras are the
+  console's, per site, and a view names the camera it looks through.
 
 ## Layout
 
@@ -121,13 +126,16 @@ src/layout/tree.ts   the tree of station: rows and columns by weight, components
 src/layout/kinds.ts  the library of kinds: what each shows, the queues it needs, the least room it takes, the options it takes
 src/layout/default.ts the tree a station gets before anyone says otherwise, made from its cameras and robots
 src/layout/orbit.ts  the bench camera's orbit: viewpoints, dwell and travel; where the camera is at any moment
+src/layout/views.ts  the named view cameras of a site: the default main, how a view's camera is named
+src/layout/shots.ts  the cinematic shots an agent may ask for, expanded into orbits around the bench or one robot
 src/layout/motion.ts the screen going from one arrangement of the tree to another: every component between where it was and where it goes
 src/layout/edits.ts  the edits an agent makes to the tree, read from JSON: resize, options, replace, remove, place, move, swap
 src/layout/history.ts what the tree was, so that a change can be taken back and put again
 src/layout/parts.ts  the parts a kind made on the way is made of: read as a tree whose leaves are parts; what each shows, found
 src/layout/custom.ts a kind made on the way, read from JSON and put in the library; what it is titled
 src/agent/           the agent link's half in the renderer: methods.ts answers calls from a World; link.ts binds it to the console;
-                    bench.ts says the bench as an agent is told of it, every fact with its origin
+                    bench.ts says the bench as an agent is told of it, every fact with its origin; views.ts reads and sets views and cameras;
+                    servos.ts reads the buses and runs the guarded moves
 src/session/         StationSession: connection, catalogue of signals, live buffers, robots seen, the bench;
                     probe.ts guesses the addresses worth opening and races them, saying what it tried and what answered
 src/session/readings.ts  how a queue's payload is read as signals: a servo bus by its motors and their registers, any other leaf by leaf
@@ -158,7 +166,9 @@ src/hud/traces.ts    every signal trace, drawn by one shader from a texture of s
 src/hud/half.ts      the grid as 16-bit floats, the form the trace texture takes
 src/hud/robot.ts     a robot in 3D: its joints, its meshes, the measure of its reach; one on a tile on a View3D
 src/hud/bench.ts     the bench: every robot in one 3D view, on a lit floor, the camera walking its orbit;
-                    each camera drawn where it was said to be, on a robot's link or on a stand
+                    each camera drawn where it was said to be, on a robot's link or on a stand;
+                    the view's own pose, the frustums of other views, and what an orbit keeps in frame
+src/hud/visibility.ts whether a robot's box is in a camera's frustum, and the fraction an orbit keeps in frame
 src/hud/fit.ts       how far back a camera stands for a box to fill the view: pure maths, for tiles and the orbit
 src/hud/camera.ts    a camera's live picture: the stream's newest frame becomes its texture
 src/hud/thermal.ts   a thermal camera's picture: its newest frame, or a frame as it was recorded while the timeline is paused, drawn in false colour by station-client, becomes its texture
@@ -343,8 +353,10 @@ design/out/          captured boards; generated and not kept
   the canvas by value). A component named twice gets the first of its
   rectangles; a kind not in the library gets none. A kind's least room comes
   from the library and beats a smaller `min` in the tree. A component carries
-  `options` for its kind alone to read: the bench reads `orbit`, and takes the
-  default orbit where there is none. `?layout=` in the address opens with a
+  `options` for its kind alone to read: a bench view reads `camera` (the named
+  camera it looks through, `main` where none is named) and `frustums` (whose
+  frustums it draws), and an older layout's inline `orbit` is migrated into a
+  named camera when the tree is set. `?layout=` in the address opens with a
   tree (`App.svelte`, `parseTree`, `model.setLayout`); the rest of the app
   reads `model.layout`, and makes the default tree where it is null.
 - **A site is a station with its own bench and its own timeline.** Its id is
@@ -356,12 +368,15 @@ design/out/          captured boards; generated and not kept
   the scene, the agent and the tree a key qualified as `site:key` and
   unqualifies it where the station or the tree names it (`qualified`,
   `unqualified`). A component says its site with `site`; left out, it is the
-  first site's. `bench`, `signals` and `timeline` are a site's own, one of
-  each and no key; `problemsPlacing` resolves a key in the component's own
-  site and refuses a site the console does not show in words. `defaultTree`
-  gives one site today's tree and several a column each. What is said about
-  a bench is kept by a hash of its adapters and cameras, so two identical
-  benches are told the same things: left as it is, and written here.
+  first site's. `signals` and `timeline` are a site's own, one of each and no
+  key; a `bench` may stand several times in a site, the unkeyed one its
+  default view and further views named by `key`. `problemsPlacing` resolves a
+  key in the component's own site and refuses a site the console does not show
+  in words. `defaultTree` gives one site today's tree and several a column
+  each. What is said about a bench is kept by a hash of its adapters and
+  cameras, so two identical benches are told the same things: left as it is,
+  and written here. A view camera is the console's, per site, and not the
+  station's: the same camera may be used by several views.
   A site is attached by the bar's form, by `--station`, or by an agent through
   `sites.add`; the console with no site shows the first screen, and its agent
   link is still answered from `App.svelte`, so an agent can attach the first
@@ -534,6 +549,13 @@ design/out/          captured boards; generated and not kept
   see. They are answered by `src/agent/methods.ts`, which is pure: it reads a
   station, a window and a layout with its history through `World`, and every
   call is answered, also when answering throws (`src/agent/link.ts`).
+  Views and cameras answer through `src/agent/views.ts`: `views.list`,
+  `views.camera`, `views.view` and `views.remove` arrange a site's named
+  cameras and which camera each bench view looks through, and
+  `views.visibility` asks the HUD (through `ConsoleModel.visibility`) what an
+  orbit keeps in frame. `bench.orbit` remains the shortcut for the first view's
+  camera. `view_snapshot` is MCP-only: the main process reads the view's
+  rectangle from the page's `data-regions` and crops `capturePage` to it.
   `sites.add` and `sites.remove` are how an agent attaches a station or takes
   a site out; neither sends a command to a station. Servo motion is the one
   command the console sends: `src/bench/motion.ts` holds the bounds and the
@@ -547,7 +569,14 @@ design/out/          captured boards; generated and not kept
   not jump, moves at most 64 ticks inside the calibrated range, watches
   current, temperature, voltage, status and direction, nudges out the
   shortfall, and leaves the joint holding; release writes the measured pose
-  and switches torque off. The station-client gained
+  and switches torque off. `servos.list` keeps the station's own connection
+  (`station`) apart from the freshness of its readings (`readings`, with
+  `frameAgeMs` behind it), reports `goal: null` while torque is off because the
+  goal register is stale then, and gives each motor the voltage floor the move
+  uses: its own configured minimum where that is higher, otherwise 4.5 V on a
+  5 V leader bus and 11 V on a 12 V one. A servo configured for 13 V or more
+  keeps the 12 V floor even if its bus has sagged below 9 V, so a dying 12 V
+  bus is not mistaken for a leader. The station-client gained
   `StationClient.enqueue` and exports `commands`; the console derives
   `/commands` from the live `st3215/inference` queue. `bench/servo.ts` now
   reads Moving at `0x42` and Status at `0x41`, as the driver's register map

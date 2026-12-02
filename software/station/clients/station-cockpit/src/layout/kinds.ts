@@ -47,9 +47,10 @@ export interface Kind {
   /**
    * What its key names, where a station has several of the kind: a camera's,
    * or a robot's. Such a kind is placed by its key, and a tree that places it
-   * has to name one the station has.
+   * has to name one the station has. `view` is a name of the console's own:
+   * a view of a site's bench, which the station knows nothing of.
    */
-  keyed?: 'camera' | 'robot';
+  keyed?: 'camera' | 'robot' | 'view';
   /**
    * What a camera-keyed kind shows a camera for: the light it records, or
    * the heat. A camera has one of the two, and is placed as the kind that
@@ -68,12 +69,18 @@ export interface Kind {
 export const KINDS: readonly Kind[] = [
   {
     name: 'bench',
-    what: 'The whole station in 3D: a floor, and every robot on it at the place it was given, moving as its servos report. One to a site.',
+    what: 'One 3D view of the whole station, from its own camera and orbit. One view of a site is unkeyed; further views are named by their key.',
     queues: ['ST3215_INFERENCE'],
-    several: false,
+    several: true,
     perSite: true,
+    keyed: 'view',
     min: { w: 320, h: 240 },
     fixedShape: false,
+    options: {
+      orbit: { what: 'the orbit this view walks where it names no camera', default: null },
+      camera: { what: 'the named camera this view looks through; "main" where none is named', default: 'main' },
+      frustums: { what: "the other views' frustums to draw in this one, as \"all\" or a list of view or camera names", default: null },
+    },
   },
   {
     name: 'robot',
@@ -231,6 +238,10 @@ export function problemsPlacing(found: { kind: string; key?: string; site?: stri
               : 'records heat, not light: it is placed as a thermal'
             : null;
       problems.push(other ? `the station's camera ${found.key} ${other}` : kind.keyed === 'robot' && kind.parts ? `the station has no robot ${found.key} for a ${found.kind}` : `the station has no ${found.kind} ${found.key}`);
+    }
+  } else if (kind.keyed === 'view') {
+    if (found.key !== undefined && found.key.trim() === '') {
+      problems.push(`a ${found.kind} view is named by its key: a word, not an empty one`);
     }
   } else if (found.key !== undefined) {
     problems.push(kind.perSite ? `there is one ${found.kind} in each site; it takes no key` : `there is one ${found.kind} in the console; it takes no key`);

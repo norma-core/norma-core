@@ -4,7 +4,7 @@ import 'pixi.js/unsafe-eval';
 import { Application, BitmapFontManager, BitmapText, Container, Graphics, Point, Text, TextStyle, type TextStyleFontWeight } from 'pixi.js';
 import type { CameraInfo, CameraStatus, ThermalStatus } from '@normacore/station-client';
 import { parseStl } from '../robot/stl.ts';
-import type { BenchLabelStyle, Rect, Scene, SceneDots, SceneGrid, SceneLine, SceneRect, SceneRing, SceneText } from './scene.ts';
+import type { BenchLabelStyle, Rect, Scene, SceneBench, SceneDots, SceneGrid, SceneLine, SceneRect, SceneRing, SceneText } from './scene.ts';
 import { unqualified } from '../console/sites.ts';
 import type { RobotStyle } from './theme.ts';
 // Ahead of robot.ts on purpose: ubo.ts has to be evaluated before the 3D package adds its uniform parsers.
@@ -13,7 +13,8 @@ import { completeUniformUpload } from './ubo.ts';
 import { releaseReplacedGeometry } from './atlas.ts';
 import { RobotView, type RobotSpec, MeshGeometries } from './robot.ts';
 import { gridDots, gridLines } from './grid.ts';
-import { BenchView } from './bench.ts';
+import { BenchView, type ViewFrustum } from './bench.ts';
+import type { ViewVisibilityReport } from './visibility.ts';
 import { CameraView } from './camera.ts';
 import { ThermalView } from './thermal.ts';
 import { SCENE_INTERVAL_MS, type ThermalHeld, type ThermalPicture } from './protocol.ts';
@@ -33,7 +34,12 @@ type Node = Drawing | Label;
  * the arm carries it.
  */
 type CameraTag = {
+  /** Its key in the renderer's own map: the bench view and the camera. */
   key: string;
+  /** The camera's key as the console uses it across sites. */
+  cameraKey: string;
+  /** The bench view whose panel the camera is on. */
+  benchId: string;
   /** The site whose bench the camera is on. */
   site: string;
   object: BitmapText;
@@ -54,6 +60,14 @@ type CameraTag = {
  * where that panel is, as the cameras on the bench are seen through it.
  */
 type BenchOnScreen = {
+  /** The view's id: its site and its view key. */
+  id: string;
+  /** The site whose bench it is. */
+  site: string;
+  /** The view's name, the camera it looks through, and whose frustums it draws. */
+  name: string;
+  camera: string;
+  frustums: unknown;
   view: BenchView;
   mask: Graphics;
   maskRect: (SceneRect & { radius: number }) | undefined;
@@ -77,6 +91,8 @@ const DEFAULT_STROKE_WIDTH = 1.5;
 const NAME_COMING = 0.45;
 /** How far a camera's name hangs above the camera, in metres in the scene. */
 const CAMERA_NAME_GAP = 0.035;
+/** The colours of the frustums a view draws of the others: one each, round again where there are more. */
+const FRUSTUM_COLORS = [0x4cc9f0, 0xf72585, 0xffd166, 0x80ed99, 0xb18cff] as const;
 const DEFAULT_ROBOT_STYLE: RobotStyle = { style: 'solid', body: 0x888888, servos: 0x222222, light: 3, fill: 0.6, sky: 0x9fb4c8, ground: 0x141a21, floor: 0x1a2232, floorLine: 0x4a6688, outline: 0, wire: 0, glow: 0 };
 
 function drawRect(graphics: Graphics, rect: SceneRect): void {
@@ -309,10 +325,18 @@ export class HudRenderer {
   private readonly thermals = new Map<string, ThermalView>();
   /** The geometries of every robot's meshes, one per model and file. */
   private readonly geometries = new MeshGeometries();
-  /** One 3D bench per site the tree places one in, by the site's id; made the first time a scene gives the site a bench. */
+  /** One 3D bench view per bench leaf the tree places, by the view's id (`site:view`); made the first time a scene gives it one. */
   private readonly benches = new Map<string, BenchOnScreen>();
-  /** The labels over robots on a bench, by the robot's qualified id. */
-  private readonly benchLabels = new Map<string, { object: BitmapText; style: string; said: string; site: string }>();
+  /** The views of each site, by site id: every one a robot of that site is added to. */
+  private readonly benchesBySite = new Map<string, Set<string>>();
+  /** The robots described for a bench, by qualified id, so a view made after them gets them too. */
+  private readonly benchRobotSpecs = new Map<string, RobotSpec>();
+  /** The meshes that have arrived for a bench robot, by qualified id and file, to replay into a later view. */
+  private readonly benchRobotMeshes = new Map<string, Map<string, ArrayBuffer>>();
+  /** Bench robots whose every mesh has arrived. */
+  private readonly benchRobotsSettled = new Set<string>();
+  /** The labels over robots on a bench, by the view's id and the robot's; a robot on two views has two. */
+  private readonly benchLabels = new Map<string, { object: BitmapText; style: string; said: string; benchId: string; robotId: string; site: string }>();
   private readonly cameraTags = new Map<string, CameraTag>();
   /** Where each robot was last stood, as it was said: a robot is stood again only when that changes. */
   private readonly lastPlaces = new Map<string, string>();
@@ -466,13 +490,14 @@ export class HudRenderer {
       view.setRect(thermal.rect);
       view.setPalette(thermal.palette);
     }
-    // A bench for each site the tree gives one: its robots where they stand, its cameras where they are, and its corner.
+    // A bench view for each bench leaf the tree places: its robots where they stand, its cameras where they are, and its corner.
     // The cameras that are on a bench are kept apart, to take the others off it afterwards.
     const onBench = new Set<string>();
+    const labelsOn = new Set<string>();
     const benched = new Set<string>();
     for (const bench of scene.benches) {
-      benched.add(bench.site);
-      const at = this.benchFor(bench.site);
+      benched.add(bench.id);
+      const at = this.benchFor(bench);
       const { rect, radius } = bench;
       at.view.setRect(rect);
       at.view.setOrbit(bench.orbit);
@@ -482,14 +507,39 @@ export class HudRenderer {
       }
       at.view.setLook(bench.look);
       at.panel = rect;
+      at.name = bench.view;
+      at.camera = bench.camera;
+      at.frustums = bench.frustums;
+      // The frustums another view asks to see: its site's other views, by name or all, in colours of their own.
+      const wanted = bench.frustums;
+      const peers: ViewFrustum[] = [];
+      if (wanted === 'all' || Array.isArray(wanted)) {
+        const named = wanted === 'all' ? null : (wanted as unknown[]).filter((entry): entry is string => typeof entry === 'string');
+        let colour = 0;
+        for (const peer of scene.benches) {
+          if (peer.site !== bench.site || peer.id === bench.id) {
+            continue;
+          }
+          if (named && !named.includes(peer.view) && !named.includes(peer.camera)) {
+            continue;
+          }
+          const pose = this.benches.get(peer.id)?.view.cameraPose();
+          if (pose) {
+            peers.push({ id: peer.id, label: peer.view, pose, color: FRUSTUM_COLORS[colour++ % FRUSTUM_COLORS.length]! });
+          }
+        }
+      }
+      at.view.setFrustums(peers);
       for (const robot of bench.robots) {
+        labelsOn.add(`${bench.id}:${robot.id}`);
         const model = at.view.robot(robot.id);
         if (!model) {
           continue;
         }
         const place = JSON.stringify(robot.place);
-        if (this.lastPlaces.get(robot.id) !== place) {
-          this.lastPlaces.set(robot.id, place);
+        const placeKey = `${bench.id}:${robot.id}`;
+        if (this.lastPlaces.get(placeKey) !== place) {
+          this.lastPlaces.set(placeKey, place);
           at.view.place(robot.id, robot.place);
         }
         if (robot.pose) {
@@ -498,7 +548,7 @@ export class HudRenderer {
         // The bench says a robot's name, and why it is not there where it could not be read: that it is still
         // arriving is plain from the parts of it that are, and the words would run into its neighbours'.
         const text = robot.failed && robot.note ? `${robot.label}: ${robot.note}` : robot.label;
-        const label = this.benchLabel(robot.id, bench.label, bench.site);
+        const label = this.benchLabel(bench.id, robot.id, bench.label, bench.site);
         if (label.said !== text) {
           label.said = text;
           label.object.text = text;
@@ -510,8 +560,9 @@ export class HudRenderer {
       // Each camera on the bench is drawn where it is, in the colour that is its own, with its name over it in the same; the name follows it as the arm carries it.
       at.view.setCameras(bench.cameras);
       for (const camera of bench.cameras) {
-        onBench.add(camera.key);
-        const tag = this.cameraTag(camera.key, { ...bench.label, color: camera.color }, bench.site);
+        const tagKey = `${bench.id}:${camera.key}`;
+        onBench.add(tagKey);
+        const tag = this.cameraTag(tagKey, bench.id, camera.key, { ...bench.label, color: camera.color }, bench.site);
         if (tag.said !== camera.label) {
           tag.said = camera.label;
           tag.object.text = camera.label;
@@ -524,10 +575,10 @@ export class HudRenderer {
       corner.object.position.set(rect.x + 18, rect.y + rect.h - 18);
       corner.object.visible = true;
     }
-    // A bench the tree gives its site no more is off the screen, with the cameras that were on it.
+    // A bench view the tree gives no more is off the screen, with the cameras that were on it.
     this.layers.bench.visible = scene.benches.length > 0;
-    for (const [site, at] of this.benches) {
-      const shown = benched.has(site);
+    for (const [id, at] of this.benches) {
+      const shown = benched.has(id);
       at.view.view.visible = shown;
       at.mask.visible = shown;
       if (!shown) {
@@ -544,8 +595,8 @@ export class HudRenderer {
         tag.ring.visible = false;
       }
     }
-    for (const [id, label] of this.benchLabels) {
-      if (!scene.benches.some((bench) => bench.robots.some((robot) => robot.id === id))) {
+    for (const [key, label] of this.benchLabels) {
+      if (!labelsOn.has(key)) {
         label.object.visible = false;
       }
     }
@@ -625,13 +676,32 @@ export class HudRenderer {
     }
   }
 
-  /** A robot to draw. It stays hidden until a scene gives it its place: on the bench of its site, or in a tile of its own. */
+  /** What a bench view has in frame over its orbit, or null where no such view is on the screen. */
+  viewVisibility(view: string, samples: number): ViewVisibilityReport | null {
+    const at = this.benches.get(view);
+    if (!at) {
+      return null;
+    }
+    // The report names the view as the tree does, not the console's site-qualified key, and each robot by the name
+    // the bench gives it, falling back to its key without the site.
+    const report = at.view.visibility(at.name, samples);
+    for (const object of report.objects) {
+      const named = this.benchLabels.get(`${at.id}:${object.id}`)?.said;
+      object.label = named !== undefined && named !== '' ? named : (unqualified(object.id)?.key ?? object.id);
+    }
+    return report;
+  }
+
+  /** A robot to draw. It stays hidden until a scene gives it its place: on every bench view of its site, or in a tile of its own. */
   describeRobot(spec: RobotSpec, standIn: 'bench' | 'tile'): void {
     this.forgetRobot(spec.id);
     this.robotsOn.set(spec.id, standIn);
     if (standIn === 'bench') {
-      // The robot's id says its site: the site's id, and its key in that site.
-      this.benchFor(unqualified(spec.id)?.site ?? '').view.addRobot(spec.id, spec);
+      // The robot's id says its site: the site's id, and its key in that site. Every view of the site gets it.
+      this.benchRobotSpecs.set(spec.id, spec);
+      for (const at of this.viewsOf(unqualified(spec.id)?.site ?? '')) {
+        at.view.addRobot(spec.id, spec);
+      }
       return;
     }
     const view = new RobotView(spec, DEFAULT_ROBOT_STYLE, this.geometries);
@@ -642,12 +712,17 @@ export class HudRenderer {
 
   robotMesh(id: string, file: string, buffer: ArrayBuffer): void {
     if (this.robotsOn.get(id) === 'bench') {
-      const view = this.benches.get(unqualified(id)?.site ?? '')?.view;
-      const model = view?.robot(id);
-      if (view && model) {
-        model.addMesh(file, () => parseStl(buffer));
-        // The robot has grown under where it stands: it is stood on the floor again, and shown when it is whole.
-        view.settled(id, performance.now());
+      // Kept for a view made after the mesh arrived, and given to every view now.
+      const meshes = this.benchRobotMeshes.get(id) ?? new Map<string, ArrayBuffer>();
+      meshes.set(file, buffer);
+      this.benchRobotMeshes.set(id, meshes);
+      for (const at of this.viewsOf(unqualified(id)?.site ?? '')) {
+        const model = at.view.robot(id);
+        if (model) {
+          model.addMesh(file, () => parseStl(buffer));
+          // The robot has grown under where it stands: it is stood on the floor again, and shown when it is whole.
+          at.view.settled(id, performance.now());
+        }
       }
       return;
     }
@@ -657,22 +732,59 @@ export class HudRenderer {
   /** Nothing more of a robot will arrive: what has is all there is, and it is shown. */
   robotSettled(id: string): void {
     if (this.robotsOn.get(id) === 'bench') {
-      this.benches.get(unqualified(id)?.site ?? '')?.view.complete(id, performance.now());
+      this.benchRobotsSettled.add(id);
+      for (const at of this.viewsOf(unqualified(id)?.site ?? '')) {
+        at.view.complete(id, performance.now());
+      }
       return;
     }
     this.robots.get(id)?.settle(performance.now());
   }
 
-  /** The bench of a site on the screen, made the first time it is wanted: its view, seen through the shape of its panel. */
-  private benchFor(site: string): BenchOnScreen {
-    let at = this.benches.get(site);
+  /** The views of one site, by its id: every bench view a robot of the site is added to. */
+  private viewsOf(site: string): BenchOnScreen[] {
+    const ids = this.benchesBySite.get(site);
+    if (!ids) {
+      return [];
+    }
+    return [...ids].flatMap((id) => {
+      const at = this.benches.get(id);
+      return at ? [at] : [];
+    });
+  }
+
+  /** Gives a bench view just made the robots its site already has, their meshes, and whether they are whole. */
+  private replayBenchRobots(at: BenchOnScreen): void {
+    for (const [id, spec] of this.benchRobotSpecs) {
+      if (unqualified(id)?.site !== at.site) {
+        continue;
+      }
+      at.view.addRobot(id, spec);
+      for (const [file, buffer] of this.benchRobotMeshes.get(id) ?? []) {
+        at.view.robot(id)?.addMesh(file, () => parseStl(buffer));
+      }
+      if (this.benchRobotsSettled.has(id)) {
+        at.view.complete(id, performance.now());
+      } else {
+        at.view.settled(id, performance.now());
+      }
+    }
+  }
+
+  /** The bench view of a bench leaf on the screen, made the first time it is wanted: its view, seen through the shape of its panel. */
+  private benchFor(bench: SceneBench): BenchOnScreen {
+    let at = this.benches.get(bench.id);
     if (!at) {
       const view = new BenchView(this.geometries);
       const mask = new Graphics();
       view.view.mask = mask;
       this.layers.bench.addChild(view.view, mask);
-      at = { view, mask, maskRect: undefined, panel: null, corner: null };
-      this.benches.set(site, at);
+      at = { id: bench.id, site: bench.site, name: bench.view, camera: bench.camera, frustums: bench.frustums, view, mask, maskRect: undefined, panel: null, corner: null };
+      this.benches.set(bench.id, at);
+      const views = this.benchesBySite.get(bench.site) ?? new Set<string>();
+      views.add(bench.id);
+      this.benchesBySite.set(bench.site, views);
+      this.replayBenchRobots(at);
     }
     return at;
   }
@@ -727,14 +839,24 @@ export class HudRenderer {
 
   forgetRobot(id: string): void {
     const site = unqualified(id)?.site ?? '';
-    this.benches.get(site)?.view.removeRobot(id);
-    this.lastPlaces.delete(id);
-    this.robotsOn.delete(id);
-    const label = this.benchLabels.get(id);
-    if (label) {
-      label.object.destroy();
-      this.benchLabels.delete(id);
+    for (const at of this.viewsOf(site)) {
+      at.view.removeRobot(id);
     }
+    for (const key of [...this.lastPlaces.keys()]) {
+      if (key.endsWith(`:${id}`)) {
+        this.lastPlaces.delete(key);
+      }
+    }
+    for (const [key, label] of [...this.benchLabels]) {
+      if (label.robotId === id) {
+        label.object.destroy();
+        this.benchLabels.delete(key);
+      }
+    }
+    this.benchRobotSpecs.delete(id);
+    this.benchRobotMeshes.delete(id);
+    this.benchRobotsSettled.delete(id);
+    this.robotsOn.delete(id);
     const view = this.robots.get(id);
     if (view) {
       view.destroy();
@@ -774,27 +896,28 @@ export class HudRenderer {
     }
   }
 
-  /** The label over a robot on the bench; made the first time it is wanted, and set again when how it is written changes. */
-  private benchLabel(id: string, style: BenchLabelStyle, site: string): { object: BitmapText; style: string; said: string; site: string } {
-    const key = `${style.font}/${style.size}/${style.weight}/${style.color}/${style.tracking}`;
-    let label = this.benchLabels.get(id);
+  /** The label over a robot on one bench view; made the first time it is wanted, and set again when how it is written changes. */
+  private benchLabel(benchId: string, robotId: string, style: BenchLabelStyle, site: string): { object: BitmapText; style: string; said: string; benchId: string; robotId: string; site: string } {
+    const look = `${style.font}/${style.size}/${style.weight}/${style.color}/${style.tracking}`;
+    const key = `${benchId}:${robotId}`;
+    let label = this.benchLabels.get(key);
     if (!label) {
       const object = new BitmapText({ text: '', style: new TextStyle() });
       // The name hangs from the top of the robot's reach.
       object.anchor.set(0.5, 1);
       this.layers.texts.addChild(object);
-      label = { object, style: '', said: '', site };
-      this.benchLabels.set(id, label);
+      label = { object, style: '', said: '', benchId, robotId, site };
+      this.benchLabels.set(key, label);
     }
-    if (label.style !== key) {
+    if (label.style !== look) {
       label.object.style = new TextStyle({ fontFamily: style.font, fontSize: style.size, fontWeight: String(style.weight) as TextStyleFontWeight, fill: style.color, letterSpacing: style.tracking });
-      label.style = key;
+      label.style = look;
     }
     return label;
   }
 
-  /** A camera's name over it on the bench, and the ring at its lens; made the first time they are wanted. */
-  private cameraTag(key: string, style: BenchLabelStyle, site: string): CameraTag {
+  /** A camera's name over it on one bench view, and the ring at its lens; made the first time they are wanted. */
+  private cameraTag(key: string, benchId: string, cameraKey: string, style: BenchLabelStyle, site: string): CameraTag {
     const look = `${style.font}/${style.size}/${style.weight}/${style.color}/${style.tracking}`;
     let tag = this.cameraTags.get(key);
     if (!tag) {
@@ -804,7 +927,7 @@ export class HudRenderer {
       this.layers.texts.addChild(object);
       const ring = new Graphics();
       this.layers.lines.addChild(ring);
-      tag = { key, site, object, style: '', said: '', ring, ringLook: { color: 0, radius: 0, width: 0, alpha: 0 }, drawn: '', onBench: false };
+      tag = { key, cameraKey, benchId, site, object, style: '', said: '', ring, ringLook: { color: 0, radius: 0, width: 0, alpha: 0 }, drawn: '', onBench: false };
       this.cameraTags.set(key, tag);
     }
     if (tag.style !== look) {
@@ -819,8 +942,8 @@ export class HudRenderer {
    * the camera is now. The ring is drawn again only when it has moved.
    */
   private follow(tag: CameraTag): void {
-    const bench = this.benches.get(tag.site);
-    const lens = bench ? bench.view.cameraPoint(tag.key, this.lens) : null;
+    const bench = this.benches.get(tag.benchId);
+    const lens = bench ? bench.view.cameraPoint(tag.cameraKey, this.lens) : null;
     // The bench is seen through its panel: a camera carried out of it is not on the screen, and nor is its name.
     const panel = bench?.panel ?? null;
     const shown = lens !== null && panel !== null && lens.x >= panel.x && lens.x <= panel.x + panel.w && lens.y >= panel.y && lens.y <= panel.y + panel.h;
@@ -830,7 +953,7 @@ export class HudRenderer {
       tag.drawn = '';
       return;
     }
-    const name = bench!.view.cameraPoint(tag.key, this.anchor, CAMERA_NAME_GAP);
+    const name = bench!.view.cameraPoint(tag.cameraKey, this.anchor, CAMERA_NAME_GAP);
     if (name) {
       tag.object.position.set(name.x, name.y);
     }
@@ -905,25 +1028,25 @@ export class HudRenderer {
     // A robot's name goes over the top of its reach, wherever on the bench that is from here; one that would be
     // written over another is lifted just above it, and one whose robot is not over its bench's panel is left out
     // (a name that leaked out of the panel landed in another site's timeline).
-    const namesBySite = new Map<string, Array<{ object: BitmapText; spot: NameSpot }>>();
-    for (const [id, label] of this.benchLabels) {
+    const namesByView = new Map<string, Array<{ object: BitmapText; spot: NameSpot }>>();
+    for (const label of this.benchLabels.values()) {
       if (!label.object.visible) {
         continue;
       }
-      const at = this.benches.get(label.site);
-      const anchor = at?.view.anchorOf(id, this.anchor) ?? null;
+      const at = this.benches.get(label.benchId);
+      const anchor = at?.view.anchorOf(label.robotId, this.anchor) ?? null;
       const panel = at?.panel ?? null;
       const over = anchor !== null && panel !== null && anchor.x >= panel.x && anchor.x <= panel.x + panel.w && anchor.y >= panel.y && anchor.y <= panel.y + panel.h;
       if (!over || !anchor) {
         label.object.visible = false;
         continue;
       }
-      const names = namesBySite.get(label.site) ?? [];
+      const names = namesByView.get(label.benchId) ?? [];
       names.push({ object: label.object, spot: { x: anchor.x, y: anchor.y, width: label.object.width, height: label.object.height } });
-      namesBySite.set(label.site, names);
+      namesByView.set(label.benchId, names);
     }
-    for (const [site, names] of namesBySite) {
-      const panel = this.benches.get(site)?.panel;
+    for (const [benchId, names] of namesByView) {
+      const panel = this.benches.get(benchId)?.panel;
       if (!panel) {
         continue;
       }

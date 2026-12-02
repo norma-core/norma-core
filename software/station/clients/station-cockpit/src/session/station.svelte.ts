@@ -236,9 +236,19 @@ export class StationSession {
     this.endpoint = null;
   }
 
-  /** True while the station is connected and a frame arrived in the last three quarters of a second. */
+  /**
+   * True while the station is connected and a frame arrived recently enough
+   * to act on. The window is generous: a busy station may report only a few
+   * times a second, and a stale frame is told apart from a lost station by
+   * `status` and `frameAgeMs`, not by this alone.
+   */
   fresh(): boolean {
-    return this.status === 'connected' && this.frame !== null && Date.now() - this.frameAt < 750;
+    return this.status === 'connected' && this.frame !== null && Date.now() - this.frameAt < 1500;
+  }
+
+  /** How long ago the newest frame arrived, in milliseconds; null before one has. */
+  frameAgeMs(): number | null {
+    return this.frame === null ? null : Math.max(0, Date.now() - this.frameAt);
   }
 
   /** Live samples of one signal, newest last. */

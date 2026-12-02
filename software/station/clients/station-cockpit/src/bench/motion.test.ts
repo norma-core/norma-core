@@ -27,6 +27,8 @@ interface SimMotor {
   status: number;
   temperatureC: number;
   voltageDecivolts: number;
+  voltageMinDecivolts: number | null;
+  voltageMaxDecivolts: number | null;
   current: number;
 }
 
@@ -46,6 +48,8 @@ function motor(overrides: Partial<SimMotor> = {}): SimMotor {
     status: 0,
     temperatureC: 34,
     voltageDecivolts: 120,
+    voltageMinDecivolts: null,
+    voltageMaxDecivolts: null,
     current: 50,
     ...overrides,
   };
@@ -76,6 +80,8 @@ class FakeStation implements MotionStation {
         velocity: 0,
         current: entry.current,
         voltageDecivolts: entry.voltageDecivolts,
+        voltageMinDecivolts: entry.voltageMinDecivolts,
+        voltageMaxDecivolts: entry.voltageMaxDecivolts,
         temperatureC: entry.temperatureC,
         torque: entry.torque,
         moving: false,
@@ -117,6 +123,10 @@ class FakeStation implements MotionStation {
 
   live(): boolean {
     return this.connected;
+  }
+
+  frameAgeMs(): number | null {
+    return 0;
   }
 
   allowed(): boolean {
@@ -242,6 +252,26 @@ describe('moving one servo', () => {
       expect(outcome.ok, JSON.stringify(entry)).toBe(false);
       expect(station.writes).toEqual([]);
     }
+  });
+
+  it('lets a 5 V leader bus move at its own floor, and refuses a sagging 12 V one', async () => {
+    // A leader reads 5.1 V and is configured for no more than 12 V: 4.5 V is its floor.
+    const leader = new FakeStation([motor({ voltageDecivolts: 51, voltageMinDecivolts: 40, voltageMaxDecivolts: 120 })]);
+    const there = await moveMotor(leader, { bus: 'SER', motor: 1, to: 2000 }, FAST);
+    expect(there.ok, JSON.stringify(there)).toBe(true);
+
+    // A 12 V servo configured for 14 V is not a leader because its bus has sagged below 9 V.
+    const sagging = new FakeStation([motor({ voltageDecivolts: 80, voltageMinDecivolts: 40, voltageMaxDecivolts: 140 })]);
+    const refused = await moveMotor(sagging, { bus: 'SER', motor: 1, by: 10 }, FAST);
+    expect(refused).toMatchObject({ ok: false, problem: expect.stringContaining('below its floor of 11.0 V') });
+    expect(sagging.writes).toEqual([]);
+
+    // A servo configured for a higher minimum than its class floor keeps its own.
+    const fussy = new FakeStation([motor({ voltageDecivolts: 51, voltageMinDecivolts: 60, voltageMaxDecivolts: 120 })]);
+    expect(await moveMotor(fussy, { bus: 'SER', motor: 1, by: 10 }, FAST)).toMatchObject({
+      ok: false,
+      problem: expect.stringContaining('below its floor of 6.0 V'),
+    });
   });
 
   it('walks a joint outside its range toward the range, and refuses to walk it further out', async () => {

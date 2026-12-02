@@ -61,6 +61,10 @@ const handled: { [K in HudCommand['type']]: Handler<K> } = {
   'thermal.at': (command) => renderer?.thermalAt(command.id, command.entry),
   'thermal.live': (command) => renderer?.thermalLive(command.id),
   'thermal.stop': (command) => renderer?.thermalStop(command.id),
+  'view.visibility': (command) => {
+    const report = renderer?.viewVisibility(command.view, command.samples) ?? null;
+    scope.postMessage({ type: 'view.visibility', requestId: command.requestId, report, ...(report ? {} : { problem: `there is no view ${JSON.stringify(command.view)} on the screen` }) });
+  },
 };
 
 /** What was last said of each thermal camera, and when: its numbers four times a second, its state at once, and a hold at once. */

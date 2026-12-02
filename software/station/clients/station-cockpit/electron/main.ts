@@ -115,8 +115,17 @@ const captureScreen: Capture = async (asked) => {
   }
   // The content's size in the window's own pixels; the picture comes at the screen's density, and is brought to this times the scale asked for.
   const [width] = window.getContentSize();
+  const rect =
+    asked.rect === undefined
+      ? undefined
+      : {
+          x: Math.round(asked.rect.x),
+          y: Math.round(asked.rect.y),
+          width: Math.max(1, Math.round(asked.rect.w)),
+          height: Math.max(1, Math.round(asked.rect.h)),
+        };
   const picture = await Promise.race([
-    window.webContents.capturePage(),
+    window.webContents.capturePage(rect),
     new Promise<never>((_resolve, reject) => {
       setTimeout(() => reject(new Error('the window did not give a picture in time')), CAPTURE_MS).unref();
     }),
@@ -124,7 +133,7 @@ const captureScreen: Capture = async (asked) => {
   if (picture.isEmpty()) {
     throw new Error('the window gave an empty picture');
   }
-  const image = picture.resize({ width: Math.max(1, Math.round(width * asked.scale)) });
+  const image = picture.resize({ width: Math.max(1, Math.round((rect?.width ?? width) * asked.scale)) });
   const { width: made, height: madeHeight } = image.getSize();
   return asked.format === 'jpeg'
     ? { data: image.toJPEG(JPEG_QUALITY).toString('base64'), mimeType: 'image/jpeg', width: made, height: madeHeight }

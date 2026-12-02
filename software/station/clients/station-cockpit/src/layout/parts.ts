@@ -31,7 +31,7 @@ export type Part = (typeof PARTS)[number];
 export const PARTS_SAID: Readonly<Record<Part, string>> = {
   readout: 'one signal, as a number',
   bars: 'signals as bars, each across the range given or the least and most it has shown',
-  table: 'signals as rows: the value now, and the least and most seen',
+  table: 'signals as rows: the value now, and the least and most seen. A row is 24 px; where there is room for one more row, a 24 px heading goes above them, and the ranges are shown where the part is at least 280 px wide',
 };
 
 /** What a part says it shows, as a tree's leaf. */

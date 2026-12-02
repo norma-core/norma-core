@@ -8,9 +8,11 @@ import type { ConsoleModel } from '../console/model.svelte.ts';
 import type { SiteModel } from '../console/site.svelte.ts';
 import { streamOf, typeName } from '../bench/facts.ts';
 import { defaultTree } from '../layout/default.ts';
-import { treeToJson } from '../layout/tree.ts';
-import { callAgent, servosOf, type AgentAnswer, type ServoWorld, type SiteWorld, type StationForAgent, type World } from './methods.ts';
+import { componentsOf, treeToJson } from '../layout/tree.ts';
+import { DEFAULT_VIEW, cameraNameFor } from '../layout/views.ts';
+import { callAgent, servosOf, type AgentAnswer, type ServoWorld, type SiteWorld, type StationForAgent, type ViewWorld, type World } from './methods.ts';
 import { servoCall } from './servos.ts';
+import { viewsCall } from './views.ts';
 import { benchForAgent } from './bench.ts';
 
 /** How many signals an agent is told of, the ones that move most first: the rest are in the console's list. */
@@ -104,7 +106,8 @@ export function agentWorld(model: ConsoleModel): World {
         window: { startMs: site.timeline.window.startMs, endMs: site.timeline.window.endMs },
         cursorMs: site.timeline.cursorMs,
         extent: site.timeline.extent ? { startMs: site.timeline.extent.startMs, endMs: site.timeline.extent.endMs } : null,
-        sampling: site.timeline.overview === null,
+        extentKnown: site.timeline.extent !== null,
+        shapeSampling: site.timeline.overview === null,
         clockOffsetMs: site.clockOffsetMs(),
       },
     };
@@ -113,17 +116,47 @@ export function agentWorld(model: ConsoleModel): World {
   // What an agent may do with the site's servos: the bench's latest facts, the person's permission, and the site's own connection.
   const servoWorld: ServoWorld = {
     allowed: () => site.motionAllowed,
-    connected: () => session.fresh(),
+    station: () => session.status,
+    frameAgeMs: () => session.frameAgeMs(),
+    fresh: () => session.fresh(),
     facts: () => session.bench.facts,
     robots: () => session.bench.resolved.robots.map((robot) => ({ key: robot.key, label: robot.label, jointMotors: robot.jointMotors })),
     enqueue: (queueId, packets) => session.client.enqueue(queueId, packets),
     note: (text) => site.noteMotion(text),
+  };
+  // The site's named view cameras, and the bench views the tree gives it: the cameras are the console's, the views the tree's.
+  const viewWorld: ViewWorld = {
+    views: () => {
+      const tree = model.layout ?? defaultTree(model.sites.map((shown) => ({ id: shown.id, ...shown.devices() })));
+      const first = model.sites[0]?.id;
+      return componentsOf(tree)
+        .filter((component) => component.kind === 'bench' && (component.site ?? first) === site.id)
+        .map((component) => {
+          const view = component.key ?? DEFAULT_VIEW;
+          const camera = cameraNameFor(view, component.options);
+          const placed = model.regions?.placed.find(
+            (entry) => entry.component.kind === 'bench' && (entry.component.site ?? first) === site.id && (entry.component.key ?? DEFAULT_VIEW) === view,
+          );
+          return { view, camera, rect: placed?.rect ?? null, frustums: component.options?.frustums ?? null };
+        });
+    },
+    cameras: () => [...site.viewCameras.values()],
+    setCamera: (camera) => site.setViewCamera(camera),
+    removeCamera: (name) => site.removeViewCamera(name),
+    visibility: (view, samples) => {
+      const ask = model.visibility;
+      if (!ask) {
+        return Promise.reject(new Error('the console has no screen to look through yet'));
+      }
+      return ask(`${site.id}:${view}`, samples ?? 16);
+    },
   };
   const world: SiteWorld = {
     id: site.id,
     label: site.label,
     station,
     servos: () => servoWorld,
+    views: () => viewWorld,
     bench: () => ({
       // What the station said, what the console assumed, and what someone said: each told apart, so that an
       // agent knows what is its place to change.
@@ -188,8 +221,12 @@ export function attachAgentLink(world: World): () => void {
   }
   const answerOf = async (method: string, params: unknown, site?: string): Promise<AgentAnswer> => {
     try {
-      // A move talks to a station and waits for the joint; the rest answer at once.
-      return method.startsWith('servos.') ? await servoCall(method, params, world, site) : callAgent(method, params, world, site);
+      // A move talks to a station and waits for the joint; a view camera is read or set here. The rest answer at once.
+      return method.startsWith('servos.')
+        ? await servoCall(method, params, world, site)
+        : method.startsWith('views.')
+          ? await viewsCall(method, params, world, site)
+          : callAgent(method, params, world, site);
     } catch (error) {
       return { ok: false, error: { message: `the console could not answer ${method}: ${error instanceof Error ? error.message : String(error)}` } };
     }

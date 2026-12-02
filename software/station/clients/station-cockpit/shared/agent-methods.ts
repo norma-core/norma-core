@@ -11,11 +11,11 @@ export const METHODS = {
   },
   'console.describe': {
     params: 'nothing',
-    what: 'the console: its sites (each a station with its own bench and recording, by its id and label: its endpoint, every queue it showed in its latest frame, its robots and where they stand, its cameras and what each records (light, placed as a `camera`; heat, placed as a `thermal`; or a stream no component shows, placed as nothing), whether each shows live frames or, while the timeline is paused, a recorded one, and what a thermal camera\'s picture measures: the least, the most, the centre and the average of it in degrees Celsius where the camera is calibrated, with the moment of its frame, its signals, and what is read off each servo bus: position, place, goal, speed, current, voltage, temperature, a motor at a time), the window, and the layout as it is',
+    what: 'the console: its sites (each a station with its own bench and recording, by its id and label: its endpoint, every queue it showed in its latest frame, its robots and where they stand, its cameras and what each records (light, placed as a `camera`; heat, placed as a `thermal`; or a stream no component shows, placed as nothing), whether each shows live frames or, while the timeline is paused, a recorded one, and what a thermal camera\'s picture measures: the least, the most, the centre and the average of it in degrees Celsius where the camera is calibrated, with the moment of its frame, its signals, and what is read off each servo bus: position, place, goal, speed, current, voltage, temperature, a motor at a time), the window, and the layout as it is. A site\'s recording says whether its timeline follows live, the window and cursor, `extent` (the history the console knows) with `extentKnown`, `shapeSampling` (the console is still sampling the shape of that history; it says nothing of what the station writes), and the station\'s clock offset',
   },
   'library.list': {
     params: 'nothing',
-    what: 'the kinds of component that may be placed, with the queues each needs, the least room each takes and the options each takes (a thermal camera\'s palette, among others), and for a kind defined on the way what it is made of; the parts such a kind is made of; and the camera orbit: its named viewpoints, its selectable presets and their orbits, its fields and their defaults',
+    what: 'the kinds of component that may be placed, with the queues each needs, the least room each takes and the options each takes (a thermal camera\'s palette, among others), and for a kind defined on the way what it is made of; the parts such a kind is made of; and the camera orbit: its named viewpoints, its selectable presets and their orbits, its fields and their defaults, and the cinematic shots a view camera may be given',
   },
   'component.define': {
     params:
@@ -29,7 +29,7 @@ export const METHODS = {
   'layout.get': { params: 'nothing', what: 'the tree of station as JSON, as a line drawing with the size each component was given, and whether a change can be taken back' },
   'layout.set': {
     params: 'a whole tree: { "row": [...] } or { "column": [...] } of components ({ "kind": "...", "key": "...", "site": "...", "options": { ... }, "weight": 2, "min": 200 }), with weight, min and gap on splits. A component\'s "site" is the id of the site it is in; left out, the first site\'s',
-    what: 'shows that tree from now on, if every component in it can be placed',
+    what: 'shows that tree from now on, if every component in it can be placed. The MCP tool `layout_set` takes the tree under "tree" ({ "tree": { "row": [...] } }); on /rpc the tree is the params itself, not wrapped',
   },
   'layout.apply': {
     params:
@@ -69,19 +69,40 @@ export const METHODS = {
   'bench.orbit': {
     params:
       'a preset by its name ("still", "overview", "close", "overhead") or as { "preset": "overview" }, or the camera\'s orbit itself: { "points": [viewpoint, ...], "dwell"?: seconds, "travel"?: seconds, "loop"?: true | false, "repeat"?: "forever" | "once" }. A point is a named viewpoint ("front-right", "front", "front-left", "right", "overhead", "behind") or { "name"?, "azimuth": degrees, "elevation": degrees, "distance"?: multiple of the fit, "target"?: { "robot": key } | { "at": { "x", "y", "z" } }, "lens"?: degrees }. library.list says the presets and their orbits',
-    what: 'has the bench\'s camera walk that orbit from now, until another is given; a short way to say the same as an edit with "options" on the bench',
+    what: 'has the site\'s first bench view walk that orbit from now, through the camera that view uses; a named view or camera is set with views.camera and views.view',
   },
   'servos.list': {
     params: 'nothing; the site travels beside the call, and every site is listed where none is named',
-    what: 'every servo bus on the site, or on every site where none is named, by its adapter serial and port, and each motor\'s position, goal, calibrated range, torque, moving, status, current, voltage and temperature, the robot and joint it drives where the bench knows it, and whether a person has allowed agents to move this site\'s servos',
+    what: 'every servo bus on the site, or on every site where none is named, by its adapter serial and port, and each motor\'s position, goal, calibrated range, torque, moving, status, current, voltage, its own voltage floor and temperature, the reading\'s age and any error, the robot and joint it drives where the bench knows it, and whether a person has allowed agents to move this site\'s servos. `station` is the station\'s own connection (idle, connecting, connected, reconnecting, disconnected); `readings` says whether its latest frame is fresh enough to move from and how old it is, which is not the same thing. A motor whose torque is off has `goal: null` and `goalHeld: false`: the goal register is stale then, not a command of zero',
   },
   'servos.move': {
     params:
       '{ "bus": "5A00000001", "motor": 1, "to": 2047 } or { ..., "by": 10 }: "bus" is the adapter serial (or the bus key or port) servos.list shows; "to" is an absolute position in the servo\'s ticks (0..4095) and "by" a signed step, exactly one of them; "speed" is 10..150 steps a second (80), "acceleration" 1..20 (6), "torque" 50..400 of the servo\'s 1000 (300)',
-    what: 'moves one servo a little and slowly, inside its calibrated range: at most 64 ticks (about 5.6 degrees) a call. The measured pose is written first and checked for a jump; the move is watched for current, temperature, voltage, status and direction, and the shortfall a servo\'s control leaves is nudged out. The motor is left holding at the pose it reached with torque on; call servos.release to let it go. A joint outside its range may only be walked toward the range. Refused where a person has not allowed motion for the site, where the range is not calibrated, or where the servo reports a fault',
+    what: 'moves one servo a little and slowly, inside its calibrated range: at most 64 ticks (about 5.6 degrees) a call. The measured pose is written first and checked for a jump; the move is watched for current, temperature, voltage, status and direction, and the shortfall a servo\'s control leaves is nudged out. The voltage floor is the servo\'s own where it is higher, or 4.5 V on a 5 V (leader) bus and 11 V on a 12 V one; servos.list shows the floor it used. The motor is left holding at the pose it reached with torque on; call servos.release to let it go. A joint outside its range may only be walked toward the range. Refused where a person has not allowed motion for the site, where the range is not calibrated, where the servo reports a fault, or where its reading is older than 1.5 s',
   },
   'servos.release': {
     params: '{ "bus": "5A00000001", "motor"?: 1 }; every motor on the bus where none is named',
     what: 'lets go of a servo: the measured pose is written as the goal, then torque is switched off; the joint may move under gravity after. A motor already free is left alone, since a goal write would arm it. Refused where a person has not allowed motion for the site',
+  },
+  'views.list': {
+    params: 'nothing; the site travels beside the call, and every site is listed where none is named',
+    what: 'the named view cameras of each site and the bench views that look through them: each view\'s name, camera, rectangle and frustum overlay, and each camera\'s orbit (or the cinematic shot it came from)',
+  },
+  'views.camera': {
+    params:
+      '{ "camera"?: "main", "orbit": a preset name, { "preset": "overview" }, or points with dwell and travel as bench.orbit takes them } or { "camera"?: "main", "shot": "arc" | { "shot": "arc", "subject"?: "bench" | robot key, "framing"?: "wide" | "medium" | "close", "arc"?: 10..360, "elevation"?: 0..89.5, "lens"?: 10..120, "dwell"?: seconds, "travel"?: seconds, "direction"?: "cw" | "ccw" } }; "camera" names it, and every view that uses that camera moves. library.list names the shots',
+    what: 'puts a named camera in the site, or changes its orbit or cinematic shot; a camera can be used by several views and switched between them. A shot is expanded into an orbit around the whole bench or one robot, fitted to what is actually on the bench. `bench.orbit` is the shortcut for the site\'s first view\'s camera. What is wrong with the orbit or shot is said, and the part that could be read is kept',
+  },
+  'views.view': {
+    params: '{ "view": "close", "camera"?: "main", "frustums"?: "all" | ["view", ...] | null }; "view" is the key of a bench component, or "default" for the unkeyed one',
+    what: 'points a view at another named camera, and chooses whose frustums it draws: the view\'s rectangle, aspect and framing stay its own, and a camera shared by two views moves both',
+  },
+  'views.remove': {
+    params: '{ "camera": "close" }',
+    what: 'takes a named camera out of the site, when no view uses it; the default "main" stays, and a view that uses another can be switched first',
+  },
+  'views.visibility': {
+    params: '{ "view": "close", "samples"?: 16 }; "samples" is 1 to 64; a still orbit has one moment, so it is sampled once and the report says `samples: 1`',
+    what: 'what a view has in frame over its camera\'s orbit: each robot\'s box, sampled across the orbit, with `seen` (samples in which it was at least partly in frame) and `visible` (that as a fraction, 0..1), and the mean, least and most fraction of objects in frame over the samples. It is a framing aid, not a pixel measure: an object counts as seen when its centre or a corner is in frame, and occlusion is not considered',
   },
 } as const;

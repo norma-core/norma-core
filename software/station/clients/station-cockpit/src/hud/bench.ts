@@ -6,13 +6,13 @@ import {
   CylinderGeometry,
   DirectionalLight,
   FlatMaterial,
+  Geometry3D,
   Material3D,
   Mesh3D,
   PlaneGeometry,
   Vector3,
   View3D,
   type BaseMaterial3D,
-  type Geometry3D,
   type Pass3D,
   type PointData3D,
 } from '@pixi/3d';
@@ -22,7 +22,8 @@ import { fromRollPitchYaw, type Vec3 } from '../robot/kinematics.ts';
 import { BENCH_LENS, defaultOrbit, ease, orbitMoment, poseAt, type Orbit, type ViewPoint } from '../layout/orbit.ts';
 import { RobotModel, type RobotSpec, MeshGeometries } from './robot.ts';
 import { rise } from './reveal.ts';
-import { directionOf, fitDistance, holdingOf, sightOf, type Reach, type Sight } from './fit.ts';
+import { cameraBasis, directionOf, fitDistance, holdingOf, sightOf, type Reach, type Sight } from './fit.ts';
+import { visibilityReport, type VisibilityBox, type VisibilityPose, type ViewVisibilityReport } from './visibility.ts';
 import type { Rect, SceneBenchCamera } from './scene.ts';
 import { sameRobotStyle, type RobotStyle } from './theme.ts';
 
@@ -117,6 +118,30 @@ interface Stance {
  */
 type Placed = Stance & { back: number; hold: number };
 
+/** Where a view's camera is, for drawing its frustum or asking what it sees. */
+export interface ViewCameraPose {
+  /** The eye: the look point carried back along the direction. */
+  position: Vec3;
+  look: Vec3;
+  /** From the look point towards the camera. */
+  direction: Vec3;
+  lens: number;
+  near: number;
+  far: number;
+  /** The width over the height of the view's rectangle. */
+  aspect: number;
+  /** How far the eye stands from the look point. */
+  back: number;
+}
+
+/** Another view's camera, as a frustum to draw in this one. */
+export interface ViewFrustum {
+  id: string;
+  label?: string;
+  pose: ViewCameraPose;
+  color: number;
+}
+
 /** The shapes of a camera's parts. */
 interface CameraShapes {
   body: CubeGeometry;
@@ -204,6 +229,8 @@ export class BenchView {
   private readonly robots = new Map<string, Standing>();
   /** The cameras fixed to the bench or to robots on it, by key. */
   private readonly cameras = new Map<string, Fixed>();
+  /** The other views' frustums drawn here, by their id: the volume and its edges. */
+  private readonly frustums = new Map<string, { key: string; volume: Mesh3D; edges: Mesh3D }>();
   /** The shapes of a camera's parts, each made the first time it is drawn and shared by every camera. */
   private readonly cameraShape: Partial<CameraShapes> = {};
   /** How a camera is drawn in each colour: made the first time a camera wants it, and shared by every camera in that colour. */
@@ -275,6 +302,124 @@ export class BenchView {
     this.frameAt = 0;
     this.sizeFloor();
     this.go(now, orbit.travel * 1000, ease);
+  }
+
+  /** Where this view's camera is now, or null before the camera has been placed. */
+  cameraPose(): ViewCameraPose | null {
+    const at = this.placed;
+    if (!at) {
+      return null;
+    }
+    const { look, direction, lens, back } = at;
+    return {
+      position: [look[0] + direction[0] * back, look[1] + direction[1] * back, look[2] + direction[2] * back],
+      look,
+      direction,
+      lens,
+      near: Math.max(0.005, back / 500),
+      far: back * 40,
+      aspect: this.rect.w / Math.max(1, this.rect.h),
+      back,
+    };
+  }
+
+  /** Draws the other views' frustums in this one; none takes them all away. */
+  setFrustums(frustums: readonly ViewFrustum[]): void {
+    const wanted = new Set<string>();
+    for (const frustum of frustums) {
+      wanted.add(frustum.id);
+      const key = JSON.stringify(frustum.pose);
+      const kept = this.frustums.get(frustum.id);
+      if (kept?.key === key) {
+        continue;
+      }
+      if (kept) {
+        kept.volume.destroy({ geometry: true, material: true });
+        kept.edges.destroy({ geometry: true, material: true });
+        this.frustums.delete(frustum.id);
+      }
+      this.frustums.set(frustum.id, { key, ...this.frustumMeshes(frustum) });
+    }
+    for (const [id, kept] of [...this.frustums]) {
+      if (!wanted.has(id)) {
+        kept.volume.destroy({ geometry: true, material: true });
+        kept.edges.destroy({ geometry: true, material: true });
+        this.frustums.delete(id);
+      }
+    }
+  }
+
+  /**
+   * What this view has in frame over its camera's orbit: every robot's box,
+   * sampled across one round, with no occlusion. A report is a framing aid,
+   * not a pixel measure: an object counts as seen when its centre or a corner
+   * is inside the frame.
+   */
+  visibility(viewId: string, samples = 16): ViewVisibilityReport {
+    const boxes: VisibilityBox[] = [...this.robots]
+      .filter(([, standing]) => standing.placed && (standing.shown || standing.model.ghosted))
+      .map(([id, standing]) => ({ id, label: id, sight: sightOf([standing.model]) }));
+    const points = this.orbit.points;
+    const still = points.length <= 1 || this.orbit.dwell <= 0;
+    const laps = this.orbit.loop && this.orbit.repeat === 'forever' ? points.length : Math.max(1, points.length - 1);
+    const cycle = still ? 0 : laps * (this.orbit.dwell + this.orbit.travel);
+    const count = still ? 1 : Math.max(2, Math.min(64, Math.trunc(samples)));
+    const poses: VisibilityPose[] = [];
+    for (let index = 0; index < count; index += 1) {
+      const at = this.stanceAt(this.started + (still ? 0 : (cycle * index) / count) * 1000);
+      poses.push({
+        position: [at.look[0] + at.direction[0] * at.back, at.look[1] + at.direction[1] * at.back, at.look[2] + at.direction[2] * at.back],
+        direction: at.direction,
+        lens: at.lens,
+        aspect: this.rect.w / Math.max(1, this.rect.h),
+        near: Math.max(0.005, at.back / 500),
+        far: at.back * 40,
+      });
+    }
+    return visibilityReport(viewId, boxes, poses);
+  }
+
+  /** A frustum to look at: a faint volume from the eye to beyond what it looks at, and its twelve edges. */
+  private frustumMeshes(frustum: ViewFrustum): { volume: Mesh3D; edges: Mesh3D } {
+    const { pose, color } = frustum;
+    const { right, up } = cameraBasis(pose.direction);
+    const forward: Vec3 = [-pose.direction[0], -pose.direction[1], -pose.direction[2]];
+    const far = Math.max(0.5, Math.min(pose.far, Math.max(0.5, pose.back * 1.6)));
+    const near = Math.max(0.01, far / 200);
+    const tanUp = Math.tan((pose.lens * Math.PI) / 360);
+    const tanSide = tanUp * Math.max(0.1, pose.aspect);
+    const corner = (depth: number, sx: number, sy: number): [number, number, number] => [
+      pose.position[0] + forward[0] * depth + right[0] * sx * depth * tanSide + up[0] * sy * depth * tanUp,
+      pose.position[1] + forward[1] * depth + right[1] * sx * depth * tanSide + up[1] * sy * depth * tanUp,
+      pose.position[2] + forward[2] * depth + right[2] * sx * depth * tanSide + up[2] * sy * depth * tanUp,
+    ];
+    const square = [
+      [-1, -1],
+      [1, -1],
+      [1, 1],
+      [-1, 1],
+    ] as const;
+    const nearPoints = square.map(([x, y]) => corner(near, x, y));
+    const farPoints = square.map(([x, y]) => corner(far, x, y));
+    const positions = new Float32Array([...nearPoints, ...farPoints].flat());
+    // 0..3 the near corners, 4..7 the far ones: the sides, the near face and the far one.
+    const volumeIndices = new Uint16Array([0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 0, 4, 5, 0, 5, 1, 1, 5, 6, 1, 6, 2, 2, 6, 7, 2, 7, 3, 3, 7, 4, 3, 4, 0]);
+    const edgeIndices = new Uint16Array([0, 1, 1, 2, 2, 3, 3, 0, 4, 5, 5, 6, 6, 7, 7, 4, 0, 4, 1, 5, 2, 6, 3, 7]);
+    const volume = new Mesh3D({
+      geometry: new Geometry3D({ positions, indices: volumeIndices, topology: 'triangle-list' }),
+      material: new FlatMaterial({ baseColor: color, alphaMode: 'blend', alpha: 0.08, doubleSided: true }),
+      castShadow: false,
+      receiveShadow: false,
+      parent: this.stage,
+    });
+    const edges = new Mesh3D({
+      geometry: new Geometry3D({ positions, indices: edgeIndices, topology: 'line-list' }),
+      material: new FlatMaterial({ baseColor: color, alphaMode: 'blend', alpha: 0.8 }),
+      castShadow: false,
+      receiveShadow: false,
+      parent: this.stage,
+    });
+    return { volume, edges };
   }
 
   /**
@@ -539,6 +684,11 @@ export class BenchView {
 
   destroy(): void {
     this.view.passes = [];
+    for (const kept of this.frustums.values()) {
+      kept.volume.destroy({ geometry: true, material: true });
+      kept.edges.destroy({ geometry: true, material: true });
+    }
+    this.frustums.clear();
     for (const pass of this.passes) {
       pass.destroy();
     }

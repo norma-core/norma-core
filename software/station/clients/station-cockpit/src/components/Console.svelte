@@ -200,6 +200,7 @@
         }
         local = created.hud;
         hud = local;
+        model.visibility = (viewId, samples) => local ? local.visibility(viewId, samples) : Promise.reject(new Error('the screen is not drawing yet'));
         // The window may have changed size while the HUD was starting, when there was nothing to tell: it is measured again now there is.
         measure();
         // What each camera's stream says of itself comes from where the stream runs, by the key the console knows the camera by.
@@ -226,6 +227,7 @@
       observer.disconnect();
       local?.destroy();
       hud = null;
+      model.visibility = null;
     };
   });
 
@@ -242,6 +244,7 @@
     // the regions are the tree as the screen shows it, and are read as that.
     if (!regions || !sameRegions(regions, scene.regions)) {
       regions = scene.regions;
+      model.regions = scene.regions;
     }
   }
 
@@ -428,6 +431,8 @@
   function sameSite(a: SiteRegions, b: SiteRegions): boolean {
     return (
       sameNullable(a.bench, b.bench) &&
+      a.benches.length === b.benches.length &&
+      a.benches.every((rect, index) => sameRect(rect, b.benches[index]!)) &&
       sameNullable(a.status, b.status) &&
       sameNullable(a.signals, b.signals) &&
       sameNullable(a.timeline, b.timeline) &&

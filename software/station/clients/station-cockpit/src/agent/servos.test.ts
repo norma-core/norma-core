@@ -23,7 +23,7 @@ const facts: StationFacts = {
             {
               id: 1,
               range: { min: 1000, max: 3000, calibrated: true },
-              live: { position: 2000, velocity: 0, current: 10, voltageDecivolts: 120, temperatureC: 34, torque: false, moving: false, status: 0, goal: 2000 },
+              live: { position: 2000, velocity: 0, current: 10, voltageDecivolts: 120, voltageMinDecivolts: 110, voltageMaxDecivolts: 140, temperatureC: 34, torque: false, moving: false, status: 0, goal: 2000 },
               ageMs: 0,
               error: null,
             },
@@ -46,7 +46,9 @@ function servosFor(allowed: boolean): ServoWorld & { notes: string[] } {
   return {
     notes,
     allowed: () => allowed,
-    connected: () => true,
+    station: () => 'connected',
+    frameAgeMs: () => 0,
+    fresh: () => true,
     facts: () => facts,
     robots: () => [{ key: 'bus:SER|/dev/ttyACM0', label: 'Lamp', jointMotors: [1] }],
     enqueue: async () => [],
@@ -63,6 +65,7 @@ function worldWith(servos: ServoWorld): World {
     station: () => ({}) as StationForAgent,
     bench: () => ({}) as BenchWorld,
     servos: () => servos,
+    views: () => ({ views: () => [], cameras: () => [], setCamera: () => undefined, removeCamera: () => false, visibility: async () => ({ view: '', samples: 0, objects: [], overall: 0, min: 0, max: 0 }) }),
   };
   return {
     sites: () => [site],
@@ -99,7 +102,8 @@ describe('servos.list', () => {
         id: 'arc',
         label: 'bench-a.lan',
         motion: 'allowed',
-        connected: true,
+        station: 'connected',
+        readings: { fresh: true, ageMs: 0 },
         buses: [
           expect.objectContaining({
             serial: 'SER',
@@ -112,14 +116,18 @@ describe('servos.list', () => {
                 robot: 'bus:SER|/dev/ttyACM0',
                 joint: 1,
                 position: 2000,
-                goal: 2000,
+                goal: null,
+                goalHeld: false,
                 range: { min: 1000, max: 3000, calibrated: true },
                 torque: false,
                 moving: false,
                 status: 0,
                 currentMa: 10,
                 voltageV: 12,
+                voltageFloorV: 11,
                 temperatureC: 34,
+                ageMs: 0,
+                error: null,
               }),
             ],
           }),

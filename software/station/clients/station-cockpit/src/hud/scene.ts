@@ -5,6 +5,7 @@ import { windowTicks, type TimeWindow } from '../timeline/model.ts';
 import { defaultTree } from '../layout/default.ts';
 import { kindOf } from '../layout/kinds.ts';
 import { parseOrbit, type Orbit } from '../layout/orbit.ts';
+import { DEFAULT_VIEW, cameraNameFor, type ViewCamera } from '../layout/views.ts';
 import { isComponent, resolveTree, sketchTree, type ComponentRef, type LayoutNode, type Placed } from '../layout/tree.ts';
 import { drawComponent } from './components.ts';
 import type { ThermalPicture } from './protocol.ts';
@@ -252,6 +253,8 @@ export interface SceneInput {
   traces: Float32Array;
   /** The tree of station: how the screen is divided. Where none is given, one is made from what the sites have. */
   layout?: LayoutNode;
+  /** The named view cameras of each site, by site id and camera name: what the tree's bench views look through. */
+  viewCameras?: ReadonlyMap<string, ReadonlyMap<string, ViewCamera>>;
   /**
    * The arrangement to show while the screen goes from one to another, and
    * the one it is going to. Where none is given, the tree is shown settled.
@@ -263,8 +266,10 @@ export interface SceneInput {
 export interface SiteRegions {
   /** The site's id, as the scene's input lists it. */
   site: string;
-  /** The bench in 3D, where the tree places it. */
+  /** The bench in 3D, where the tree places it: the first, for what still asks for one. */
   bench: Rect | null;
+  /** Every bench view the tree places in the site, in the tree's order. */
+  benches: Rect[];
   /** The status block, where the tree places one; the bar across the top says it otherwise. */
   status: Rect | null;
   /** The traces' rectangle, where the tree places them. */
@@ -299,16 +304,24 @@ export interface BenchLabelStyle {
   tracking: number;
 }
 
-/** The bench of one site in 3D, with every robot of that site on it. */
+/** The bench of one site in 3D, as one view sees it, with every robot of that site on it. */
 export interface SceneBench {
+  /** The view's own id: its site and its key, or `default`. */
+  id: string;
   /** The site whose bench it is. */
   site: string;
+  /** The view's name: its key in the tree, or `default` for the unkeyed one. */
+  view: string;
+  /** The named camera the view looks through. */
+  camera: string;
+  /** The other views whose frustums it draws, as "all" or a list of view or camera names. */
+  frustums: unknown;
   rect: Rect;
   /** Its corners, as round as a panel's. */
   radius: number;
   look: BenchLook;
   label: BenchLabelStyle;
-  /** The orbit its camera walks: read from what the tree says of it in the bench's options, or the default where the tree says nothing. */
+  /** The orbit its camera walks: the named camera's, or what the tree says in the bench's options. */
   orbit: Orbit;
   robots: SceneBenchRobot[];
   /** The cameras on the bench: each drawn where it is, fixed to a robot or standing on the bench, in the colour that is its own. */
@@ -478,7 +491,7 @@ export function layout(width: number, height: number, tree: LayoutNode, sites: r
   const laid = shown ?? placeTree(width, height, tree);
   const regions: Regions = {
     recordings: null,
-    sites: sites.map((site) => ({ site: site.id, bench: null, status: null, signals: null, lanes: [], timeline: null, overview: null })),
+    sites: sites.map((site) => ({ site: site.id, bench: null, benches: [], status: null, signals: null, lanes: [], timeline: null, overview: null })),
     robots: [],
     cameras: [],
     thermals: [],
@@ -497,6 +510,7 @@ export function layout(width: number, height: number, tree: LayoutNode, sites: r
     // The first of a kind in a site is the one shown: a tree that names a kind twice there has said one thing too many.
     switch (component.kind) {
       case 'bench':
+        at.benches.push(rect);
         at.bench ??= rect;
         break;
       case 'camera':
@@ -616,6 +630,27 @@ export function laneCapacityIn(width: number, height: number, wanted: number): n
 
 function verticalLine(key: string, x: number, y0: number, y1: number, color: number, alpha: number, width = 1): SceneLine {
   return { key, points: new Float32Array([x, y0, x, y1]), color, width, alpha };
+}
+
+/**
+ * An orbit whose robot targets name the robots as the scene keys them: on its
+ * bench a site's robot is `${site}:${key}`. A target that already names the
+ * site's robot, or names no robot of it, is left as it is. The camera's own
+ * orbit is copied, never changed: two views through one camera qualify it
+ * alike.
+ */
+function orbitOnBench(orbit: Orbit, site: string, robotKeys: readonly string[]): Orbit {
+  return {
+    ...orbit,
+    points: orbit.points.map((point) => {
+      const robot = point.target?.robot;
+      if (robot === undefined) {
+        return { ...point };
+      }
+      const key = robotKeys.includes(robot) ? qualified(site, robot) : robot;
+      return { ...point, target: { ...point.target, robot: key } };
+    }),
+  };
 }
 
 export function buildScene(input: SceneInput): Scene {
@@ -1251,22 +1286,31 @@ export function buildScene(input: SceneInput): Scene {
     }
   }
 
-  // The bench: one 3D scene for each site the tree gives one, with every robot of that site on it, at the place each was given,
-  // its camera on the orbit the tree gives it.
+  // The bench: one 3D scene for each bench view the tree gives, with every robot of that site on it, at the place each was
+  // given, its own camera on the orbit that camera walks. Two views of one site are two scenes of the same robots.
   const benches: SceneBench[] = [];
-  for (const [index, site] of sites.entries()) {
-    const rect = regions.sites[index]?.bench;
-    if (!rect) {
+  for (const { component, rect } of regions.placed) {
+    if (component.kind !== 'bench') {
       continue;
     }
-    const said = regions.placed.find((placed) => placed.component.kind === 'bench' && siteOf(placed.component) === site)?.component.options;
+    const site = siteOf(component);
+    if (!site) {
+      continue;
+    }
+    const view = component.key ?? DEFAULT_VIEW;
+    const cameraName = cameraNameFor(view, component.options);
+    const orbit = orbitOnBench(input.viewCameras?.get(site.id)?.get(cameraName)?.orbit ?? parseOrbit(component.options?.orbit), site.id, site.robots.map((robot) => robot.id));
     benches.push({
+      id: `${site.id}:${view}`,
       site: site.id,
+      view,
+      camera: cameraName,
+      frustums: component.options?.frustums ?? null,
       rect,
       radius: shape.lane,
       look: { style: input.theme.robot, field: colors.field, floor: input.theme.robot.floor, line: input.theme.robot.floorLine, step: BENCH_GRID_METRES },
       label: { font: fonts.display, size: 15, color: colors.inkMuted, weight: text.label, tracking: text.labelTracking },
-      orbit: parseOrbit(said?.orbit),
+      orbit,
       robots: site.robots.map((robot) => ({
         id: qualified(site.id, robot.id),
         label: robot.label,

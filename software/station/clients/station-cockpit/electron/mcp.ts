@@ -59,9 +59,9 @@ export type RpcResponse = RpcResult | RpcError;
  */
 export type Call = (method: string, params: unknown, site?: string) => Promise<AgentAnswer>;
 
-/** A picture of the console's window, as the main process takes it: the image as base64, with its type and its size in pixels. */
+/** A picture of the console's window, as the main process takes it: the image as base64, with its type and its size in pixels. A rectangle takes just that part of the page. */
 export interface Capture {
-  (asked: { scale: number; format: 'png' | 'jpeg' }): Promise<{ data: string; mimeType: string; width: number; height: number }>;
+  (asked: { scale: number; format: 'png' | 'jpeg'; rect?: { x: number; y: number; w: number; h: number } }): Promise<{ data: string; mimeType: string; width: number; height: number }>;
 }
 
 /** The server as it tells of itself. */
@@ -105,7 +105,7 @@ const item = (description: string): Record<string, unknown> => ({ type: 'object'
 /** The site a call about one is for: an argument of the tools whose method is about one site. */
 const SITE: Record<string, unknown> = { type: 'string', description: 'the id of the site, as `console_describe` tells of it; the first site where none is named' };
 /** The methods about one site, whose tools take that site beside their parameters. */
-export const SITED: readonly string[] = ['bench.describe', 'bench.apply', 'bench.undo', 'bench.redo', 'bench.orbit', 'sites.remove', 'servos.list', 'servos.move', 'servos.release'];
+export const SITED: readonly string[] = ['bench.describe', 'bench.apply', 'bench.undo', 'bench.redo', 'bench.orbit', 'sites.remove', 'servos.list', 'servos.move', 'servos.release', 'views.list', 'views.camera', 'views.view', 'views.remove', 'views.visibility'];
 /** Several sites by their id, where a tool acts on some of them and on every site where none is named. */
 const SITES: Record<string, unknown> = { type: 'array', items: { type: 'string' }, description: 'the sites, by their id as `console_describe` tells of it; every site where none is named' };
 /** A schema that takes a site and nothing else. */
@@ -230,6 +230,85 @@ function schemaOf(method: string, methods: Methods): Schema {
         required: ['bus'],
         additionalProperties: false,
       };
+    case 'views.list':
+      return { ...SITE_ONLY, description: said?.what ?? '' };
+    case 'views.camera':
+      return {
+        type: 'object',
+        description: said?.params ?? '',
+        properties: {
+          site: SITE,
+          camera: { type: 'string', description: 'the name of the camera; "main" where none is named' },
+          orbit: { anyOf: [{ type: 'string' }, { type: 'object' }], description: 'a preset name, { "preset": ... }, or the orbit itself with points, dwell and travel' },
+          shot: {
+            anyOf: [
+              { type: 'string', description: 'a cinematic shot by its name' },
+              {
+                type: 'object',
+                description: 'a cinematic shot with its subject, framing, arc, elevation, lens, dwell, travel and direction',
+                properties: {
+                  shot: { type: 'string' },
+                  subject: { type: 'string', description: '"bench" or the key of a robot on the bench' },
+                  framing: { type: 'string', enum: ['wide', 'medium', 'close'] },
+                  arc: { type: 'number', minimum: 10, maximum: 360 },
+                  elevation: { type: 'number', minimum: 0, maximum: 89.5 },
+                  lens: { type: 'number', minimum: 10, maximum: 120 },
+                  dwell: { type: 'number', minimum: 0, maximum: 3600 },
+                  travel: { type: 'number', minimum: 0, maximum: 120 },
+                  direction: { type: 'string', enum: ['cw', 'ccw'] },
+                },
+                required: ['shot'],
+                additionalProperties: false,
+              },
+            ],
+            description: 'a cinematic shot, in place of an orbit; library_list names the shots',
+          },
+        },
+        additionalProperties: false,
+      };
+    case 'views.view':
+      return {
+        type: 'object',
+        description: said?.what ?? '',
+        properties: {
+          site: SITE,
+          view: { type: 'string', description: 'the key of a bench component, or "default" for the unkeyed view' },
+          camera: { type: 'string', description: 'the named camera the view looks through' },
+          frustums: {
+            anyOf: [
+              { type: 'string', enum: ['all'] },
+              { type: 'array', items: { type: 'string' } },
+              { type: 'null' },
+            ],
+            description: 'whose frustums the view draws: "all", a list of view or camera names, or null',
+          },
+        },
+        required: ['view'],
+        additionalProperties: false,
+      };
+    case 'views.remove':
+      return {
+        type: 'object',
+        description: said?.what ?? '',
+        properties: {
+          site: SITE,
+          camera: { type: 'string', description: 'the name of the camera to take out' },
+        },
+        required: ['camera'],
+        additionalProperties: false,
+      };
+    case 'views.visibility':
+      return {
+        type: 'object',
+        description: said?.what ?? '',
+        properties: {
+          site: SITE,
+          view: { type: 'string', description: 'the key of a bench view, or "default" for the unkeyed one' },
+          samples: { type: 'integer', minimum: 1, maximum: 64, description: 'how many moments of the orbit to test; 16 by default' },
+        },
+        required: ['view'],
+        additionalProperties: false,
+      };
     default:
       return NOTHING;
   }
@@ -272,6 +351,49 @@ function screenshotAsked(args: unknown): { scale: number; format: 'png' | 'jpeg'
   return { scale, format };
 }
 
+/** A picture of one bench view: the view's rectangle as the screen shows it, with its labels and any frustums it draws. */
+export const VIEW_SNAPSHOT: Tool = {
+  name: 'view_snapshot',
+  description:
+    "A picture of one bench view as it is now, cropped from the console's window: the view's rectangle, its labels and any frustums it draws. `views_list` says which views a site has. It changes nothing.",
+  inputSchema: {
+    type: 'object',
+    properties: {
+      site: SITE,
+      view: { type: 'string', description: 'the key of a bench view, or "default" for the unkeyed one' },
+      scale: { type: 'number', minimum: SCALE.least, maximum: SCALE.most, description: "the picture's size as a multiple of the view's own pixels; 1 is its own size, and the default" },
+      format: { type: 'string', enum: ['png', 'jpeg'], description: 'png by default; jpeg is smaller to carry, and softer.' },
+    },
+    required: ['view'],
+    additionalProperties: false,
+  },
+  annotations: { readOnlyHint: true },
+};
+
+/** What a view snapshot was asked for; or what was wrong with the asking, in words. */
+function viewSnapshotAsked(args: unknown): { site?: string; view: string; scale: number; format: 'png' | 'jpeg' } | string {
+  const asked = (args ?? {}) as Record<string, unknown>;
+  if (typeof asked.view !== 'string' || asked.view.trim() === '') {
+    return '"view" is the key of a bench view, or "default" for the unkeyed one';
+  }
+  if (asked.site !== undefined && asked.site !== null && typeof asked.site !== 'string') {
+    return '"site" is the id of a site, as console_describe tells of it';
+  }
+  const scale = asked.scale ?? 1;
+  if (typeof scale !== 'number' || !Number.isFinite(scale) || scale < SCALE.least || scale > SCALE.most) {
+    return `"scale" is a number from ${SCALE.least} to ${SCALE.most}: the picture's size as a multiple of the view's own`;
+  }
+  const format = asked.format ?? 'png';
+  if (format !== 'png' && format !== 'jpeg') {
+    return '"format" is "png" or "jpeg"';
+  }
+  const unknown = Object.keys(asked).filter((field) => !['site', 'view', 'scale', 'format'].includes(field));
+  if (unknown.length > 0) {
+    return `"view_snapshot" takes site, view, scale and format; not ${unknown.map((field) => `"${field}"`).join(', ')}`;
+  }
+  return { ...(typeof asked.site === 'string' && asked.site.trim() !== '' ? { site: asked.site.trim() } : {}), view: asked.view.trim(), scale, format };
+}
+
 /** The tools: the methods, and the picture of the screen. The one method that tells of the methods is left out, as MCP has its own way of. */
 export function toolsOf(methods: Methods): Tool[] {
   return [
@@ -279,7 +401,7 @@ export function toolsOf(methods: Methods): Tool[] {
       .filter((method) => method !== 'agent.describe')
       .map((method) => {
         const { what } = methods[method]!;
-        const readOnly = ['describe', 'get', 'list'].some((word) => method.endsWith(word));
+        const readOnly = ['describe', 'get', 'list', 'visibility'].some((word) => method.endsWith(word));
         return {
           name: method.replace('.', '_'),
           description: what,
@@ -288,6 +410,7 @@ export function toolsOf(methods: Methods): Tool[] {
         };
       }),
     SCREENSHOT,
+    VIEW_SNAPSHOT,
   ];
 }
 
@@ -322,7 +445,7 @@ export function resourcesOf(): Resource[] {
   return [
     { uri: SCREEN, name: 'Screen', description: 'The console\'s window as it is now, as a picture.', mimeType: 'image/png' },
     { uri: 'cockpit://layout', name: 'Layout', description: 'The tree of station as a line drawing with the size each component was given, and whether a change can be taken back.', mimeType: 'text/plain' },
-    { uri: 'cockpit://library', name: 'Library', description: 'The kinds of component that may be placed and the parts a new kind is made of, with the bench camera\'s named viewpoints, its preset orbits and their fields.', mimeType: 'application/json' },
+    { uri: 'cockpit://library', name: 'Library', description: 'The kinds of component that may be placed and the parts a new kind is made of, with the bench camera\'s named viewpoints, its preset orbits and their fields, and the cinematic shots a view camera may be given.', mimeType: 'application/json' },
     { uri: 'cockpit://bench', name: 'Bench', description: 'The bench in words: every robot and what it is taken to be, where each fact came from, the cameras and their mounts.', mimeType: 'text/plain' },
     { uri: 'cockpit://console', name: 'Console', description: 'The console as the agent sees it: its sites, each a station with its queues, robots, cameras, signals and servo buses, and the layout, as JSON.', mimeType: 'application/json' },
   ];
@@ -335,7 +458,8 @@ export function resourcesOf(): Resource[] {
 export const INSTRUCTIONS = [
   'This is a NormaCore console: the screen of one or more robotics benches, each a station of its own called a site, which an agent arranges while a person watches.',
   'Take a `screenshot` (or read `cockpit://screen`) to see the screen as it is, and another after each change you make: a description says where things are, a picture says how that looks.',
-  'Read the `cockpit://layout` resource and call `console_describe` to see what is on the screen and what each site has; read `cockpit://library` or call `library_list` to see what may be placed, and the camera\'s preset orbits. Where there are several sites, a component says its site, and a call about one site\'s bench names it as `site`.',
+  'Read the `cockpit://layout` resource and call `console_describe` to see what is on the screen and what each site has; read `cockpit://library` or call `library_list` to see what may be placed, the camera\'s preset orbits and the cinematic shots. Where there are several sites, a component says its site, and a call about one site\'s bench names it as `site`.',
+  'A site\'s bench may have several views: each is a bench component with its own key, rectangle and named camera. `views_list` says the views and cameras; `views_camera` makes a camera or gives it an orbit or a cinematic shot, `views_view` points a view at a camera or has it draw other views\' frustums, and `view_snapshot` returns a picture of one view. `views_visibility` reports what fraction of each robot a view\'s orbit keeps in frame.',
   'Each site has its own timeline, read against its own station\'s clock. `sites_seek` puts several at one moment on the console\'s clock, as dragging the `recordings` band does, and `sites_live` has them follow their stations again.',
   'If the console has no site yet, ask the person for a station address and call `sites_add` with it; `sites_remove` takes a site out, naming it. The console connects by itself, and attaching a station sends it nothing.',
   'Change the screen with `layout_apply`, one edit at a time, and read the line drawing in each answer; `layout_undo` takes a change back.',
@@ -454,6 +578,37 @@ async function handle(request: RpcRequest, call: Call, server: ServerInfo, metho
           // The size is said with how it stands to the window's own, so that an agent knows what it is looking at.
           const size = asked.scale === 1 ? 'its own size' : asked.scale < 1 ? 'smaller than its own size' : 'larger than its own size';
           return { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: `The console's window as it is now, ${shot.width} × ${shot.height} pixels: ${size}.` }, { type: 'image', data: shot.data, mimeType: shot.mimeType }] } };
+        } catch (caught) {
+          return toolError(id, caught instanceof Error ? caught.message : String(caught));
+        }
+      }
+      if (args.name === VIEW_SNAPSHOT.name) {
+        const asked = viewSnapshotAsked(args.arguments);
+        if (typeof asked === 'string') {
+          return fail(ERROR.params, asked);
+        }
+        if (!server.capture) {
+          return toolError(id, 'the console cannot take a picture: it has no window');
+        }
+        // The view's rectangle is the renderer's, from the scene it last built; the picture is cropped to it.
+        const listed = await call('views.list', null, asked.site);
+        if (!listed.ok) {
+          return toolError(id, listed.error.message);
+        }
+        type SiteViews = { site: string; views: { view: string; rect: { x: number; y: number; w: number; h: number } | null }[] };
+        const sites = ((listed.result as { sites?: SiteViews[] } | null)?.sites ?? []);
+        const site = asked.site === undefined ? sites.find((one) => one.views.some((view) => view.view === asked.view)) : sites.find((one) => one.site === asked.site);
+        const view = site?.views.find((one) => one.view === asked.view);
+        if (!site || !view) {
+          return toolError(id, `there is no view ${JSON.stringify(asked.view)}${asked.site === undefined ? '' : ` on site ${JSON.stringify(asked.site)}`}; views_list says ${sites.map((one) => `${one.site}: ${one.views.map((entry) => entry.view).join(', ') || 'none'}`).join('; ') || 'there are no sites'}`);
+        }
+        if (!view.rect) {
+          return toolError(id, `the view ${JSON.stringify(view.view)} of ${site.site} has no rectangle on the screen yet; wait for the console to draw it`);
+        }
+        try {
+          const shot = await server.capture({ scale: asked.scale, format: asked.format, rect: view.rect });
+          const size = asked.scale === 1 ? 'its own size' : asked.scale < 1 ? 'smaller than its own size' : 'larger than its own size';
+          return { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: `The view ${view.view} of ${site.site} as it is now, ${shot.width} × ${shot.height} pixels: ${size}.` }, { type: 'image', data: shot.data, mimeType: shot.mimeType }] } };
         } catch (caught) {
           return toolError(id, caught instanceof Error ? caught.message : String(caught));
         }

@@ -6,6 +6,9 @@
 //   node scripts/agent.mjs bench.describe --site bench-b-lan       # another site's bench than the first
 //   node scripts/agent.mjs layout.apply '{"op":"resize","kind":"bench","weight":2}'
 //   node scripts/agent.mjs bench.orbit '{"points":["overhead","front"],"dwell":4}'
+//   node scripts/agent.mjs --site arc views.list
+//   node scripts/agent.mjs --site arc views.camera '{"camera":"hero","shot":{"shot":"arc","arc":180}}'
+//   node scripts/agent.mjs --site arc views.visibility '{"view":"default","samples":16}'
 //   node scripts/agent.mjs --events                      # what the link tells of, as it happens
 //
 // The console must be running. The link's address and token are read from agent.json in the console's

@@ -123,7 +123,7 @@
       dots: [],
       texts,
       rings: [],
-      regions: { recordings: null, sites: [{ site: BOARD, bench: null, status: nothing, signals: null, lanes: [], timeline: nothing, overview: nothing }], robots: tiles(), cameras: [], thermals: [], placed: [] },
+      regions: { recordings: null, sites: [{ site: BOARD, bench: null, benches: [], status: nothing, signals: null, lanes: [], timeline: nothing, overview: nothing }], robots: tiles(), cameras: [], thermals: [], placed: [] },
       tree: row(DEVICES.map((device) => component('robot', device.id))),
     };
   }

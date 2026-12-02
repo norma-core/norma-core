@@ -19,6 +19,7 @@
 
 import { commands, drivers, st3215 } from '@normacore/station-client';
 import type { BusFacts, MotorFacts, StationFacts } from './facts.ts';
+import type { ServoState } from './servo.ts';
 
 /** The bound a person agreed to: small steps, low speeds, and a torque limit well under the servo's own. */
 export const MOTION = {
@@ -37,12 +38,18 @@ export const MOTION = {
   leastTorque: 50,
   mostTorque: 400,
   defaultTorque: 300,
-  /** Abort a move when the motor draws more than this, gets hotter than this, or its bus falls below this. */
+  /** Abort a move when the motor draws more than this, gets hotter than this, or its bus falls below what it needs. */
   currentGuardMa: 800,
   temperatureGuardC: 55,
-  voltageFloorDecivolts: 110,
-  /** A servo reading older than this is not acted on. */
-  oldestReadingMs: 500,
+  /** The lowest a 12 V bus may read, and the lowest a 5 V (leader) bus may. */
+  voltageFloor12Decivolts: 110,
+  voltageFloor5Decivolts: 45,
+  /** A bus below this reads as 5 V; one at or above it, 12 V. */
+  voltageClassDecivolts: 90,
+  /** A servo configured for at least this maximum voltage is a 12 V one, whatever a sagging bus reads. */
+  voltageConfigured12Decivolts: 130,
+  /** A servo reading older than this is not acted on; a busy station may report but a few times a second. */
+  oldestReadingMs: 1500,
   /** A motor that moved this far while another was driven is named in the answer. */
   otherMovedTicks: 25,
 } as const;
@@ -71,6 +78,8 @@ export interface MotionStation {
   facts(): StationFacts;
   /** True while the station is connected and its readings have arrived recently. */
   live(): boolean;
+  /** How old the station's newest frame is, in milliseconds; null before one has. */
+  frameAgeMs(): number | null;
   /** Whether a person currently allows agent motion for the site. */
   allowed(): boolean;
   enqueue(queueId: string, packets: readonly Uint8Array[]): Promise<Uint8Array[]>;
@@ -236,6 +245,20 @@ async function holdingAt(
   return motor;
 }
 
+/**
+ * The lowest voltage this motor may run at. A 5 V (leader) bus may run down
+ * to 4.5 V and a 12 V one down to 11 V; a servo whose own configured minimum
+ * is higher than that floor keeps its own. The class is the live reading,
+ * where it is clear, or a maximum the servo is configured for of 13 V or
+ * more, which a 5 V leader bus does not carry: a 12 V bus that has sagged
+ * below 9 V is still refused.
+ */
+export function voltageFloorDecivolts(live: ServoState): number {
+  const twelve = live.voltageDecivolts >= MOTION.voltageClassDecivolts || (live.voltageMaxDecivolts ?? 0) >= MOTION.voltageConfigured12Decivolts;
+  const floor = twelve ? MOTION.voltageFloor12Decivolts : MOTION.voltageFloor5Decivolts;
+  return Math.max(floor, live.voltageMinDecivolts ?? 0);
+}
+
 /** Why a motor may not be moved or read for a move, or null where it may. */
 function movable(motor: MotorFacts): string | null {
   if (!motor.live) {
@@ -250,8 +273,9 @@ function movable(motor: MotorFacts): string | null {
   if (motor.live.status !== 0) {
     return `motor ${motor.id} has status ${motor.live.status}; clear the fault before moving it`;
   }
-  if (motor.live.voltageDecivolts < MOTION.voltageFloorDecivolts) {
-    return `the bus reads ${(motor.live.voltageDecivolts / 10).toFixed(1)} V, below 11 V`;
+  const floor = voltageFloorDecivolts(motor.live);
+  if (motor.live.voltageDecivolts < floor) {
+    return `the motor reads ${(motor.live.voltageDecivolts / 10).toFixed(1)} V, below its floor of ${(floor / 10).toFixed(1)} V`;
   }
   if (motor.live.temperatureC > MOTION.temperatureGuardC) {
     return `motor ${motor.id} is ${motor.live.temperatureC} C, above ${MOTION.temperatureGuardC} C`;
@@ -388,8 +412,9 @@ function midMove(motor: MotorFacts, target: number, from: number, direction: num
   if (live.temperatureC > MOTION.temperatureGuardC) {
     return `motor ${motor.id} is ${live.temperatureC} C`;
   }
-  if (live.voltageDecivolts < MOTION.voltageFloorDecivolts) {
-    return `the bus reads ${(live.voltageDecivolts / 10).toFixed(1)} V`;
+  const floor = voltageFloorDecivolts(live);
+  if (live.voltageDecivolts < floor) {
+    return `the motor reads ${(live.voltageDecivolts / 10).toFixed(1)} V, below its floor of ${(floor / 10).toFixed(1)} V`;
   }
   if (live.status !== 0) {
     return `motor ${motor.id} reports status ${live.status}`;
@@ -456,7 +481,8 @@ async function settledAt(
 /** Moves one servo a little, inside its calibrated range, and leaves it holding at the pose it reached. */
 export async function moveMotor(station: MotionStation, asked: MoveAsked, timing: MotionTiming = TIMING): Promise<MoveOutcome> {
   if (!station.live()) {
-    return { ok: false, problem: 'the station is not connected, or its readings have stopped' };
+    const age = station.frameAgeMs();
+    return { ok: false, problem: `the station is not connected, or its readings have stopped${age === null ? ' (no frame yet)' : ` (the last frame was ${Math.round(age)} ms ago)`}` };
   }
   if (!station.allowed()) {
     return { ok: false, problem: 'motion is not allowed for this site; a person must turn it on in the console' };
@@ -650,7 +676,8 @@ export async function moveMotor(station: MotionStation, asked: MoveAsked, timing
 /** Lets go of one motor, or every motor on a bus: the measured pose is made the goal, then torque is switched off. */
 export async function releaseMotors(station: MotionStation, asked: ReleaseAsked, timing: MotionTiming = TIMING): Promise<ReleaseOutcome> {
   if (!station.live()) {
-    return { ok: false, problem: 'the station is not connected, or its readings have stopped' };
+    const age = station.frameAgeMs();
+    return { ok: false, problem: `the station is not connected, or its readings have stopped${age === null ? ' (no frame yet)' : ` (the last frame was ${Math.round(age)} ms ago)`}` };
   }
   if (!station.allowed()) {
     return { ok: false, problem: 'motion is not allowed for this site; a person must turn it on in the console' };

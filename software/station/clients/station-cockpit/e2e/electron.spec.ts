@@ -308,8 +308,8 @@ test('keeps trying, and says so, while the station is unreachable', async () => 
 });
 
 test('an agent rearranges the screen through the link, and the screen goes there rather than jumping', async () => {
-  // The rich station, with a robot and a camera: there is a bench to arrange.
-  const station = await startStation(1, 'rich');
+  // The rich station, with an arm reported through its servo bus and its files served, and a camera: there is a bench to arrange.
+  const station = await startStation(1, 'rich', { MOCK_ARM_SOURCE: 'bus', MOCK_DEVICES_DIR: path.join(packageRoot, '..', 'station-viewer', 'public') });
   const { app, page, userData } = await launch({ COCKPIT_AGENT: '1' });
   try {
     await page.getByLabel('Station address').fill(station.url);
@@ -341,11 +341,11 @@ test('an agent rearranges the screen through the link, and the screen goes there
       return (said.robots.length ?? 0) + (said.cameras.length ?? 0);
     };
     await expect.poll(devicesKnown, { timeout: 30_000 }).toBeGreaterThan(1);
-    const said = await siteSaid();
-    expect(said.robots.length).toBeGreaterThan(0);
-    expect(said.cameras.length).toBeGreaterThan(0);
-    expect(said.id).toMatch(/^[a-z0-9-]+$/);
-    expect(said.label).toMatch(/^127\.0\.0\.1/);
+    const shown = await siteSaid();
+    expect(shown.robots.length).toBeGreaterThan(0);
+    expect(shown.cameras.length).toBeGreaterThan(0);
+    expect(shown.id).toMatch(/^[a-z0-9-]+$/);
+    expect(shown.label).toMatch(/^127\.0\.0\.1/);
     expect((await call('console.describe')).result!.layout.default).toBe(true);
     expect((await call('library.list')).result!.kinds.map((kind: { kind: string }) => kind.kind)).toContain('bench');
     expect((await call('station.fly')).ok).toBe(false);
@@ -411,16 +411,65 @@ test('an agent rearranges the screen through the link, and the screen goes there
     expect(refused.ok).toBe(false);
     expect(refused.error!.message).toContain('cannot be placed');
 
-    // The bench's camera is given an orbit, in the tree, where the bench's options are.
+    // The bench's camera is given an orbit: it is a named camera of the site, and the first view looks through it.
     const orbited = await call('bench.orbit', { points: ['overhead', 'front'], dwell: 4 });
     expect(orbited.ok).toBe(true);
     expect(orbited.result!.orbit).toMatchObject({ points: [{ name: 'overhead' }, { name: 'front' }], dwell: 4 });
-    expect(JSON.stringify(orbited.result!.tree)).toContain('"orbit"');
-    // The screen shows the tree as it is now: the rectangles the page is given carry the orbit, so the bench's camera has it
-    // (the arrangement did not change, and the screen was built from its copy of the tree as it was).
-    const orbitOnScreen = async (): Promise<unknown> =>
-      page.evaluate(() => JSON.parse(document.querySelector('.console')?.getAttribute('data-regions') ?? 'null')?.placed?.find((at: { component: { kind: string } }) => at.component.kind === 'bench')?.component?.options?.orbit);
+    expect(orbited.result!.camera).toBe('main');
+    expect(orbited.result!.view).toBe('default');
+    // The console's view registry has it, which is what the bench's camera walks.
+    const orbitOnScreen = async (): Promise<unknown> => {
+      const said = await call('views.list');
+      const sites = (said.result as { sites?: Array<{ cameras?: Array<{ name: string; orbit: unknown }> }> } | undefined)?.sites;
+      return sites?.[0]?.cameras?.find((camera) => camera.name === 'main')?.orbit;
+    };
     await expect.poll(orbitOnScreen, { timeout: 3000 }).toMatchObject({ points: [{ name: 'overhead' }, { name: 'front' }], dwell: 4 });
+
+    // A second named camera with a cinematic shot, and a second view of the same bench that draws every view's frustums.
+    const cinematic = await call('views.camera', { camera: 'inspect', shot: { shot: 'arc', subject: 'bench', arc: 180, framing: 'wide' } });
+    expect(cinematic.ok, JSON.stringify(cinematic)).toBe(true);
+    expect(cinematic.result!.camera).toMatchObject({ name: 'inspect', shot: { shot: 'arc', subject: 'bench', arc: 180, framing: 'wide' } });
+    expect(cinematic.result!.camera.orbit.points).toHaveLength(3);
+    const placedView = await call('layout.apply', { op: 'place', component: { kind: 'bench', key: 'inspect', options: { camera: 'inspect', frustums: 'all' } }, side: 'right', weight: 1 });
+    expect(placedView.ok, JSON.stringify(placedView)).toBe(true);
+    const viewsOnScreen = async (): Promise<Array<Record<string, any>>> => {
+      const said = await call('views.list');
+      return (said.result as { sites?: Array<{ views: Array<Record<string, any>> }> } | undefined)?.sites?.[0]?.views ?? [];
+    };
+    await expect.poll(viewsOnScreen, { timeout: 5000 }).toEqual([
+      expect.objectContaining({ view: 'default', camera: 'main' }),
+      expect.objectContaining({ view: 'inspect', camera: 'inspect', frustums: 'all' }),
+    ]);
+    // The same camera can be used by both: switching the first view moves it, and the camera keeps one orbit for both.
+    expect((await call('views.view', { view: 'default', camera: 'inspect' })).ok).toBe(true);
+    await expect.poll(viewsOnScreen, { timeout: 3000 }).toEqual([
+      expect.objectContaining({ view: 'default', camera: 'inspect' }),
+      expect.objectContaining({ view: 'inspect', camera: 'inspect', frustums: 'all' }),
+    ]);
+    // The shortcut acts on the first view's camera, now `inspect`.
+    const shortcut = await call('bench.orbit', { preset: 'close' });
+    expect(shortcut.ok, JSON.stringify(shortcut)).toBe(true);
+    expect(shortcut.result!.camera).toBe('inspect');
+    await expect.poll(async () => {
+      const said = await call('views.list');
+      const cameras = (said.result as { sites?: Array<{ cameras: Array<{ name: string; orbit: { points: Array<{ distance?: number }> } }> }> } | undefined)?.sites?.[0]?.cameras ?? [];
+      return cameras.find((camera) => camera.name === 'inspect')?.orbit.points[0]?.distance;
+    }, { timeout: 3000 }).toBe(0.7);
+    // What the views keep in frame: the second is a view of the same bench, so it has robots to report on.
+    const visibilityOf = async (): Promise<{ ok: boolean; result?: Record<string, any> }> => call('views.visibility', { view: 'default', samples: 8 }) as Promise<{ ok: boolean; result?: Record<string, any> }>;
+    await expect.poll(async () => (await visibilityOf()).result?.objects?.length ?? -1, { timeout: 10_000 }).toBeGreaterThan(0);
+    // The close orbit has three points; once the view walks it, the eight samples are eight moments.
+    await expect.poll(async () => (await visibilityOf()).result?.samples, { timeout: 5000 }).toBe(8);
+    const seen = await visibilityOf();
+    expect(seen.ok, JSON.stringify(seen)).toBe(true);
+    expect(seen.result).toMatchObject({ view: 'default', samples: 8 });
+    const objects = seen.result!.objects as Array<{ id: string; seen: number; visible: number }>;
+    expect(objects[0]!.seen).toBeGreaterThan(0);
+    expect(objects[0]!.seen).toBeLessThanOrEqual(8);
+    expect(objects[0]!.visible).toBeGreaterThan(0);
+    expect(objects[0]!.visible).toBeLessThanOrEqual(1);
+    expect(seen.result!.overall).toBeGreaterThan(0);
+    expect(seen.result!.overall).toBeLessThanOrEqual(1);
 
     // The bench is the agent's to say: what a thing is called and where it stands, one operation at a time, and back.
     const bench = await call('bench.describe');
@@ -846,7 +895,13 @@ test('the console is an MCP server: the official client connects, lists the tool
       'servos_list',
       'servos_move',
       'servos_release',
+      'views_list',
+      'views_camera',
+      'views_view',
+      'views_remove',
+      'views_visibility',
       'screenshot',
+      'view_snapshot',
     ]);
     expect(tools.every((tool) => tool.inputSchema.type === 'object' && tool.description)).toBe(true);
     said.push(`${tools.length} tools: ${tools.map((tool) => tool.name).join(', ')}`);
@@ -1006,6 +1061,27 @@ test('the MCP server gives a picture of the screen: the whole window as it is, w
     said.push(`after the timeline grew: bottom ${own.picture.bottom.map(Math.round).join('/')} → ${after.picture.bottom.map(Math.round).join('/')} (change ${change(own.picture.bottom, after.picture.bottom).toFixed(1)}); whole ${change(own.picture.mean, after.picture.mean).toFixed(1)}`);
     expect(change(own.picture.bottom, after.picture.bottom)).toBeGreaterThan(4);
     fs.writeFileSync(path.join(shots, '10-screen-timeline.png'), Buffer.from(after.data, 'base64'));
+
+    // One view's picture: cropped to its rectangle, at the view's own size or half of it, labels and all.
+    type Answered = { isError?: boolean; content: Array<{ type: string; text?: string; data?: string; mimeType?: string }> };
+    const viewsAnswer = (await client.callTool({ name: 'views_list', arguments: {} })) as Answered;
+    const viewsText = viewsAnswer.content[0]!.text ?? '';
+    const listedViews = (JSON.parse(viewsText.slice(viewsText.indexOf('\n\n') + 2)) as { sites: Array<{ site: string; views: Array<{ view: string; rect: { x: number; y: number; w: number; h: number } | null }> }> }).sites[0]!;
+    const views = listedViews.views;
+    const defaultRect = views.find((view) => view.view === 'default')!.rect!;
+    const viewSnapshot = (await client.callTool({ name: 'view_snapshot', arguments: { view: 'default', scale: 0.5 } })) as Answered;
+    expect(viewSnapshot.isError).toBeFalsy();
+    expect(viewSnapshot.content[0]!.text).toContain(`The view default of ${listedViews.site} as it is now`);
+    const viewImage = viewSnapshot.content.find((part) => part.type === 'image')!;
+    const viewPicture = await pictureOf(app, viewImage.data!);
+    expect(Math.abs(viewPicture.width - defaultRect.w * 0.5)).toBeLessThanOrEqual(1);
+    expect(Math.abs(viewPicture.height - defaultRect.h * 0.5)).toBeLessThanOrEqual(2);
+    expect(viewPicture.undrawn).toBe(0);
+    fs.writeFileSync(path.join(shots, '10-view.png'), Buffer.from(viewImage.data!, 'base64'));
+    said.push(`view snapshot: ${viewPicture.width} × ${viewPicture.height} for a ${defaultRect.w} × ${defaultRect.h} view at half size`);
+    const noView = (await client.callTool({ name: 'view_snapshot', arguments: { view: 'nope' } })) as Answered;
+    expect(noView.isError).toBe(true);
+    expect(noView.content[0]!.text).toContain('there is no view "nope"');
 
     // What is asked for wrongly comes back as the protocol's error, with why.
     await expect(client.callTool({ name: 'screenshot', arguments: { scale: 3 } })).rejects.toThrow(/"scale" is a number from 0.25 to 2/);

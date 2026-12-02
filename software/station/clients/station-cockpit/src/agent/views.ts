@@ -1,0 +1,252 @@
+/**
+ * What an agent may ask of a site's view cameras: what the views are, which
+ * camera each looks through, a named camera's orbit, and switching a view to
+ * another camera. The cameras are the console's, not the station's, and a
+ * camera used by two views moves both. `bench.orbit` stays as the shortcut
+ * for the site's first view.
+ */
+
+import { applyEdit } from '../layout/edits.ts';
+import { orbitToJson, parseOrbit } from '../layout/orbit.ts';
+import { parseShot, shotToJson } from '../layout/shots.ts';
+import { DEFAULT_CAMERA, type ViewCamera } from '../layout/views.ts';
+import type { AgentAnswer, SiteWorld, World } from './methods.ts';
+
+const ok = (result: unknown): AgentAnswer => ({ ok: true, result });
+const fail = (message: string, problems?: string[]): AgentAnswer => ({ ok: false, error: problems && problems.length > 0 ? { message, problems } : { message } });
+
+const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+/** The words for a site a call names and the console does not show. */
+function noSite(world: World, site?: string): string {
+  const sites = world.sites().map((entry) => entry.id);
+  return site === undefined
+    ? 'the console has no site attached; attach a station first'
+    : `there is no site ${JSON.stringify(site)}; the console shows ${sites.join(', ') || 'none'}`;
+}
+
+/** A camera as an agent is told of it. */
+function cameraForAgent(camera: ViewCamera): Record<string, unknown> {
+  return { name: camera.name, orbit: orbitToJson(camera.orbit), ...(camera.shot === undefined ? {} : { shot: camera.shot }) };
+}
+
+/** A site's views and cameras as an agent is told of them. */
+function siteForAgent(at: SiteWorld): Record<string, unknown> {
+  const views = at.views();
+  return {
+    site: at.id,
+    label: at.label,
+    views: views.views(),
+    cameras: views.cameras().map(cameraForAgent),
+  };
+}
+
+/** Every site's views and cameras, or one site's. */
+function list(world: World, site?: string): AgentAnswer {
+  const sites = site === undefined ? world.sites() : [world.site(site)].filter((entry): entry is SiteWorld => entry !== null);
+  if (sites.length === 0) {
+    return fail(noSite(world, site));
+  }
+  const said = sites.map((at) => {
+    const views = at.views().views();
+    const cameras = at.views().cameras();
+    return (
+      `site ${at.id} (${at.label}): ${views.length} view${views.length === 1 ? '' : 's'}` +
+      (views.length === 0 ? '' : ` — ${views.map((view) => `${view.view} through ${view.camera}`).join(', ')}`) +
+      `; cameras ${cameras.map((camera) => camera.name).join(', ') || 'none'}`
+    );
+  });
+  return ok({ words: said.join('\n'), sites: sites.map(siteForAgent) });
+}
+
+/** The camera name a call asks for, or what is wrong with it. */
+function cameraNamed(value: unknown): string | string {
+  if (value === undefined || value === null) {
+    return DEFAULT_CAMERA;
+  }
+  if (typeof value !== 'string' || !NAME.test(value.trim())) {
+    return '"camera" is a name: letters, digits, dots, dashes and underscores, starting with a letter or digit';
+  }
+  return value.trim();
+}
+
+/** The view name a call asks for, or what is wrong with it. */
+function viewNamed(value: unknown): string | string {
+  if (typeof value !== 'string' || value.trim() === '' || !NAME.test(value.trim())) {
+    return '"view" is the name of a view: the key of a bench component, or "default" for the unkeyed one';
+  }
+  return value.trim();
+}
+
+/** `views.camera`: a named camera's orbit. */
+function setCamera(world: World, params: unknown, site?: string): AgentAnswer {
+  const at = world.site(site);
+  if (!at) {
+    return fail(noSite(world, site));
+  }
+  if (typeof params !== 'object' || params === null || Array.isArray(params)) {
+    return fail('views.camera takes { "camera"?: "main", "orbit": ... } or { "camera"?: "main", "shot": ... }');
+  }
+  const asked = params as Record<string, unknown>;
+  const name = cameraNamed(asked.camera);
+  if (typeof name !== 'string') {
+    return fail(name);
+  }
+  if (asked.shot !== undefined) {
+    if (asked.orbit !== undefined) {
+      return fail('a camera takes a cinematic shot or an orbit, not both');
+    }
+    const unknown = Object.keys(asked).filter((field) => field !== 'camera' && field !== 'shot');
+    if (unknown.length > 0) {
+      return fail(`with a shot, views.camera takes "camera" and "shot"; not ${unknown.map((field) => `"${field}"`).join(', ')}`);
+    }
+    const problems: string[] = [];
+    const read = parseShot(asked.shot, problems);
+    if (!read) {
+      return fail('the camera\'s shot could not be read', problems);
+    }
+    const camera: ViewCamera = { name, orbit: read.orbit, shot: shotToJson(read.shot) };
+    at.views().setCamera(camera);
+    return ok({ ...siteForAgent(at), camera: cameraForAgent(camera), problems });
+  }
+  const orbitAsked =
+    asked.orbit !== undefined
+      ? asked.orbit
+      : Object.fromEntries(Object.entries(asked).filter(([field]) => field !== 'camera' && field !== 'shot'));
+  if (asked.orbit === undefined && Object.keys(orbitAsked as Record<string, unknown>).length === 0) {
+    return fail('"orbit" is the orbit the camera walks: a preset name, { "preset": ... }, or points with dwell and travel');
+  }
+  const problems: string[] = [];
+  const orbit = parseOrbit(orbitAsked, problems);
+  at.views().setCamera({ name, orbit });
+  return ok({ ...siteForAgent(at), camera: cameraForAgent({ name, orbit }), problems });
+}
+
+/** `views.view`: which camera a view looks through, and whose frustums it draws. */
+function setView(world: World, params: unknown, site?: string): AgentAnswer {
+  const at = world.site(site);
+  if (!at) {
+    return fail(noSite(world, site));
+  }
+  if (typeof params !== 'object' || params === null || Array.isArray(params)) {
+    return fail('views.view takes { "view": "close", "camera"?: "main", "frustums"?: "all" | ["view", ...] }');
+  }
+  const asked = params as Record<string, unknown>;
+  const view = viewNamed(asked.view);
+  if (typeof view !== 'string') {
+    return fail(view);
+  }
+  const views = at.views().views();
+  if (!views.some((entry) => entry.view === view)) {
+    return fail(`there is no view ${JSON.stringify(view)} on site ${at.id}; the views are ${views.map((entry) => entry.view).join(', ') || 'none'}`);
+  }
+  let camera: string | undefined;
+  if (asked.camera !== undefined) {
+    const named = cameraNamed(asked.camera);
+    if (typeof named !== 'string') {
+      return fail(named);
+    }
+    if (!at.views().cameras().some((entry) => entry.name === named)) {
+      return fail(`there is no camera ${JSON.stringify(named)} on site ${at.id}; views.camera makes one`);
+    }
+    camera = named;
+  }
+  let frustums: unknown;
+  if (asked.frustums !== undefined) {
+    if (asked.frustums === null || asked.frustums === 'all') {
+      frustums = asked.frustums;
+    } else if (Array.isArray(asked.frustums) && asked.frustums.every((entry) => typeof entry === 'string' && entry.trim() !== '')) {
+      frustums = asked.frustums.map((entry) => (entry as string).trim());
+    } else {
+      return fail('"frustums" is "all", a list of view or camera names, or null');
+    }
+  }
+  if (camera === undefined && asked.frustums === undefined) {
+    return fail('views.view changes a view: name a "camera", "frustums", or both');
+  }
+  const state = world.layout();
+  const tree = state.tree ?? state.defaultTree();
+  const options = {
+    ...(camera === undefined ? {} : { camera }),
+    ...(asked.frustums === undefined ? {} : { frustums }),
+  };
+  const problems: string[] = [];
+  const after = applyEdit(
+    tree,
+    { op: 'options', kind: 'bench', key: view === 'default' ? undefined : view, site: at.id, options, merge: true },
+    problems,
+    world.sites()[0]?.id,
+  );
+  if (after === tree) {
+    return fail('the view was not changed', problems);
+  }
+  state.set(after);
+  return ok({ ...siteForAgent(at), problems });
+}
+
+/** `views.remove`: take a named camera out of a site, when no view uses it. */
+function removeCamera(world: World, params: unknown, site?: string): AgentAnswer {
+  const at = world.site(site);
+  if (!at) {
+    return fail(noSite(world, site));
+  }
+  const asked = typeof params === 'object' && params !== null && !Array.isArray(params) ? (params as Record<string, unknown>) : {};
+  const name = cameraNamed(asked.camera);
+  if (typeof name !== 'string') {
+    return fail(name);
+  }
+  if (name === DEFAULT_CAMERA) {
+    return fail('the main camera stays: a view can be switched to another');
+  }
+  const used = at.views().views().filter((entry) => entry.camera === name);
+  if (used.length > 0) {
+    return fail(`the camera ${JSON.stringify(name)} is used by ${used.map((entry) => entry.view).join(', ')}; switch those views first`);
+  }
+  if (!at.views().removeCamera(name)) {
+    return fail(`there is no camera ${JSON.stringify(name)} on site ${at.id}`);
+  }
+  return ok(siteForAgent(at));
+}
+
+/** `views.visibility`: what a view has in frame over its orbit. */
+async function visibility(world: World, params: unknown, site?: string): Promise<AgentAnswer> {
+  const at = world.site(site);
+  if (!at) {
+    return fail(noSite(world, site));
+  }
+  const asked = typeof params === 'object' && params !== null && !Array.isArray(params) ? (params as Record<string, unknown>) : {};
+  const view = viewNamed(asked.view);
+  if (typeof view !== 'string') {
+    return fail(view);
+  }
+  const samples = asked.samples === undefined ? 16 : asked.samples;
+  if (typeof samples !== 'number' || !Number.isInteger(samples) || samples < 1 || samples > 64) {
+    return fail('"samples" is a whole number from 1 to 64');
+  }
+  if (!at.views().views().some((entry) => entry.view === view)) {
+    return fail(`there is no view ${JSON.stringify(view)} on site ${at.id}; the views are ${at.views().views().map((entry) => entry.view).join(', ') || 'none'}`);
+  }
+  try {
+    return ok({ ...(await at.views().visibility(view, samples)), site: at.id });
+  } catch (error) {
+    return fail(error instanceof Error ? error.message : String(error));
+  }
+}
+
+/** The methods that read and set view cameras and views. The link sends these here. */
+export async function viewsCall(method: string, params: unknown, world: World, site?: string): Promise<AgentAnswer> {
+  switch (method) {
+    case 'views.list':
+      return list(world, site);
+    case 'views.camera':
+      return setCamera(world, params, site);
+    case 'views.view':
+      return setView(world, params, site);
+    case 'views.remove':
+      return removeCamera(world, params, site);
+    case 'views.visibility':
+      return visibility(world, params, site);
+    default:
+      return fail(`there is no method ${JSON.stringify(method)}`);
+  }
+}

@@ -7,7 +7,7 @@ import { DEFAULT_THEME } from '../hud/themes.ts';
 import type { HudTheme } from '../hud/theme.ts';
 import { TRACE_SAMPLES } from './trace.ts';
 import { buildScene } from '../hud/scene.ts';
-import { component, row } from '../layout/tree.ts';
+import { component, componentsOf, row } from '../layout/tree.ts';
 import { Timeline } from '../timeline/store.svelte.ts';
 import { TimeAxis } from '../timeline/model.ts';
 import { onConsoleClock } from '../timeline/merge.ts';
@@ -234,6 +234,36 @@ describe('a console of several sites', () => {
     model.setLayout(row([component('bench', undefined, {}, undefined, 'lab')]));
     expect(model.robotsStandIn(model.sites[0]!)).toBe('tile');
     expect(model.robotsStandIn(model.sites[1]!)).toBe('bench');
+  });
+
+  it('gives each bench view a named camera, migrating an inline orbit into it', () => {
+    const arc = site('arc');
+    const model = new ConsoleModel([arc]);
+    expect(arc.viewCamera('main')).not.toBeNull();
+    model.setLayout(
+      row([
+        component('bench', undefined, {}, { orbit: 'overhead' }),
+        component('bench', 'inspect', {}, { orbit: { preset: 'close' }, camera: 'inspect', frustums: 'all' }),
+      ]),
+    );
+    // The unkeyed view's inline orbit became the main camera; the keyed view's became its own camera.
+    expect(arc.viewCamera('main')!.orbit.points[0]).toMatchObject({ name: 'overhead', elevation: 78 });
+    expect(arc.viewCamera('inspect')!.orbit.points).toHaveLength(3);
+    // The tree no longer carries an orbit: each view names its camera.
+    expect(componentsOf(model.layout!).map((found) => [found.key, found.options])).toEqual([
+      [undefined, { camera: 'main' }],
+      ['inspect', { camera: 'inspect', frustums: 'all' }],
+    ]);
+    // The same camera may be used by another view, and one camera's orbit belongs to the site, not the view.
+    model.setLayout(
+      row([
+        component('bench', undefined, {}, { camera: 'inspect' }),
+        component('bench', 'second', {}, { camera: 'inspect' }),
+      ]),
+    );
+    expect(arc.viewCameras.size).toBe(2);
+    const input = model.compose(viewport, DEFAULT_THEME as HudTheme);
+    expect([...input.viewCameras!.get('arc')!.keys()]).toEqual(['main', 'inspect']);
   });
 
   it('seek every site to one moment of the console\'s clock, each by its own station\'s clock, and return them all to live', () => {

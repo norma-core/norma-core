@@ -25,6 +25,9 @@ import type { SignalInfo } from '../session/catalogue.ts';
 import { onStationClock } from '../timeline/merge.ts';
 import { SERVO_FIELDS } from '../session/readings.ts';
 import { DEFAULT_ORBIT_PRESET, ORBIT_DEFAULTS, ORBIT_PRESETS, VIEWPOINTS, orbitToJson, parseOrbit } from '../layout/orbit.ts';
+import { FRAMINGS, SHOT_NAMES } from '../layout/shots.ts';
+import type { ViewCamera } from '../layout/views.ts';
+import type { ViewVisibilityReport } from '../hud/visibility.ts';
 import { sketchLayout } from '../hud/scene.ts';
 import type { BenchForAgent } from './bench.ts';
 // The methods and what each takes are said once, where the MCP server in the main process reads them too.
@@ -79,8 +82,14 @@ export interface StationForAgent {
     cursorMs: number | null;
     /** The stretch of time recorded so far; null until the recording's shape has been sampled. */
     extent: { startMs: number; endMs: number } | null;
-    /** Whether the shape is being sampled. */
-    sampling: boolean;
+    /** Whether the extent is known; `extent` is null where it is not. */
+    extentKnown: boolean;
+    /**
+     * Whether the console is still sampling the recording's shape. It says
+     * nothing of what the station writes: a station may record while this is
+     * false, and `extent` is the history it holds.
+     */
+    shapeSampling: boolean;
     clockOffsetMs: number | null;
   };
 }
@@ -98,8 +107,12 @@ export interface BenchWorld {
 export interface ServoWorld {
   /** Whether a person currently allows agent motion for the site. */
   allowed(): boolean;
-  /** True while the station is connected and its readings have arrived recently. */
-  connected(): boolean;
+  /** The station's own connection, as the console sees it. It is not the freshness of its readings. */
+  station(): 'idle' | 'connecting' | 'connected' | 'reconnecting' | 'disconnected';
+  /** How long ago the station's newest frame arrived, in milliseconds; null before one has. */
+  frameAgeMs(): number | null;
+  /** True while the station is connected and its readings have arrived recently enough to move a joint from. */
+  fresh(): boolean;
   /** The station's latest frame as the bench read it: every bus and motor. */
   facts(): StationFacts;
   /** The robots the bench resolved, with the motors of each joint. */
@@ -110,6 +123,30 @@ export interface ServoWorld {
   note(text: string): void;
 }
 
+/** A view of a site's bench, as an agent sees it: its name, the camera it looks through, and where its rectangle is. */
+export interface ViewForAgent {
+  view: string;
+  camera: string;
+  /** Where the view is on the screen, where a scene has given it a rectangle. */
+  rect: { x: number; y: number; w: number; h: number } | null;
+  /** The other views whose frustums this view draws, as `"all"` or a list of view or camera names. */
+  frustums: unknown;
+}
+
+/** A site's view cameras, and the views that look through them. */
+export interface ViewWorld {
+  /** The views of the site's bench in the tree, in its order. */
+  views(): ViewForAgent[];
+  /** The named cameras of the site. */
+  cameras(): ViewCamera[];
+  /** Puts a camera in the site's registry, or replaces the one of that name. */
+  setCamera(camera: ViewCamera): void;
+  /** Takes a camera out; false for `main`, or one a view uses. */
+  removeCamera(name: string): boolean;
+  /** What the view has in frame over its orbit: each robot's box, sampled, with no occlusion. */
+  visibility(view: string, samples?: number): Promise<ViewVisibilityReport>;
+}
+
 /** One site as an agent works it: a station with its own bench and recording. */
 export interface SiteWorld {
   /** What a tree and a call name it by. */
@@ -118,6 +155,7 @@ export interface SiteWorld {
   station(): StationForAgent;
   bench(): BenchWorld;
   servos(): ServoWorld;
+  views(): ViewWorld;
 }
 
 /** A site the console has just attached or taken out, as a call says it. */
@@ -215,6 +253,10 @@ export function callAgent(method: string, params: unknown, world: World, site?: 
     case 'layout.get':
       return ok(describeLayout(world));
     case 'layout.set': {
+      // MCP's tool takes its one argument wrapped so that it is an object; the RPC method takes the tree itself.
+      if (typeof params === 'object' && params !== null && !Array.isArray(params) && 'tree' in params) {
+        return fail('layout.set takes the tree itself, not { "tree": ... }: over MCP layout_set wraps its argument under "tree", on /rpc it does not');
+      }
       const problems: string[] = [];
       const read = parseTree(params, problems);
       if (!read.node) {
@@ -280,14 +322,15 @@ export function callAgent(method: string, params: unknown, world: World, site?: 
 function benchOrbit(params: unknown, world: World, at: SiteWorld): AgentAnswer {
   const problems: string[] = [];
   const orbit = parseOrbit(params, problems);
-  const state = world.layout();
-  const tree = state.tree ?? state.defaultTree();
-  const after = applyEdit(tree, { op: 'options', kind: 'bench', site: at.id, options: { orbit: orbitToJson(orbit) } }, problems, world.sites()[0]?.id);
-  if (after === tree) {
+  // The shortcut writes the camera of the site's first bench view: `main` in the default tree. A named view or
+  // camera is set with `views.camera`/`views.view`.
+  const views = at.views();
+  const first = views.views()[0];
+  if (!first) {
     return fail('there is no bench on the screen to look round', problems);
   }
-  state.set(after);
-  return ok({ ...describeLayout(world, problems), orbit: orbitToJson(orbit), problems });
+  views.setCamera({ name: first.camera, orbit });
+  return ok({ ...describeLayout(world, problems), orbit: orbitToJson(orbit), camera: first.camera, view: first.view, problems });
 }
 
 /** The calls about one site's bench, for the site the call named. */
@@ -507,6 +550,11 @@ function describeLibrary(): Record<string, unknown> {
       default: DEFAULT_ORBIT_PRESET,
       defaults: ORBIT_DEFAULTS,
       what: 'the bench camera\'s orbit, as "bench.orbit" takes it: a preset by its name or as { "preset": "overview" }, or the orbit itself with viewpoints by name or by azimuth, elevation, distance, target and lens; how long to rest on each (dwell) and to travel between them (travel); whether the last leads back to the first (loop) and whether it goes on for good (repeat)',
+    },
+    shots: {
+      names: SHOT_NAMES,
+      framings: FRAMINGS,
+      what: 'a cinematic shot, as "views.camera" takes it: its name ("hero"), or { "shot": "arc", "subject"?: "bench" | robot key, "framing"?: "wide" | "medium" | "close", "arc"?: degrees 10..360, "elevation"?: degrees 0..89.5, "lens"?: 10..120, "dwell"?: seconds, "travel"?: seconds, "direction"?: "cw" | "ccw" }. The shot is expanded into an orbit; its distance is a multiple of what the subject, the bench or the robot, actually needs in the view, so it is fitted as the bench changes',
     },
   };
 }

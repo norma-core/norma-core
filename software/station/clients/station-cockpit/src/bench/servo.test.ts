@@ -32,6 +32,8 @@ describe('a servo\'s register table', () => {
       velocity: 0,
       current: 0,
       voltageDecivolts: 121,
+      voltageMinDecivolts: 40,
+      voltageMaxDecivolts: 140,
       temperatureC: 29,
       torque: false,
       moving: false,

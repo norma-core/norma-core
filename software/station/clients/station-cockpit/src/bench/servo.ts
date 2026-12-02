@@ -16,6 +16,10 @@ const PRESENT_VOLTAGE = 0x3e;
 const PRESENT_TEMPERATURE = 0x3f;
 const STATUS = 0x41;
 const PRESENT_CURRENT = 0x45;
+// The voltage the servo is configured for, in its EEPROM: the servo's own
+// low and high limits, in tenths of a volt. A zero is a limit never set.
+const MAX_VOLTAGE = 0x0e;
+const MIN_VOLTAGE = 0x0f;
 
 /** One turn of a servo, in its own ticks. */
 export const FULL_RANGE = { min: 0, max: 4095 } as const;
@@ -36,6 +40,10 @@ export interface ServoState {
   current: number;
   /** The voltage on the bus, in tenths of a volt. */
   voltageDecivolts: number;
+  /** The lowest voltage the servo is configured for, in tenths of a volt; null where it was never set. */
+  voltageMinDecivolts: number | null;
+  /** The highest voltage the servo is configured for, in tenths of a volt; null where it was never set. */
+  voltageMaxDecivolts: number | null;
   temperatureC: number;
   /** Whether the servo holds its place. Off, a hand can move it, and its position still reads. */
   torque: boolean;
@@ -61,6 +69,8 @@ export function decodeServo(table: Uint8Array): ServoState | null {
     velocity: turning > 0x7fff ? turning - 0x10000 : turning,
     current: word(PRESENT_CURRENT),
     voltageDecivolts: table[PRESENT_VOLTAGE]!,
+    voltageMinDecivolts: table[MIN_VOLTAGE] === 0 ? null : table[MIN_VOLTAGE]!,
+    voltageMaxDecivolts: table[MAX_VOLTAGE] === 0 ? null : table[MAX_VOLTAGE]!,
     temperatureC: table[PRESENT_TEMPERATURE]!,
     torque: table[TORQUE_ENABLE] !== 0,
     moving: table[MOVING] !== 0,

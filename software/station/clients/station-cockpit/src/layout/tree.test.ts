@@ -204,7 +204,9 @@ describe('the library of kinds', () => {
     expect(problemsPlacing({ kind: 'thermal', key: 'camera:/d/usbvideo/1' }, { ...station, queueTypes: [...station.queueTypes, 'HIKMICRO_THERMAL'] })).toEqual([]);
     // And a thermal camera needs the queue it shows, as any kind does.
     expect(problemsPlacing({ kind: 'thermal', key: 'camera:/d/hikmicro-thermal/EA64' }, { ...both, queueTypes: station.queueTypes })).toEqual(['the station has no queue of type HIKMICRO_THERMAL for thermal to show']);
-    expect(problemsPlacing({ kind: 'bench', key: 'x' }, station)).toEqual(['there is one bench in each site; it takes no key']);
+    // A bench is a view of a site: the unkeyed one is the default, and further views are named by their key.
+    expect(problemsPlacing({ kind: 'bench', key: 'x' }, station)).toEqual([]);
+    expect(problemsPlacing({ kind: 'bench', key: ' ' }, station)).toEqual(['a bench view is named by its key: a word, not an empty one']);
     expect(problemsPlacing({ kind: 'camera', key: 'camera:/d/usbvideo/1' }, { ...station, queueTypes: [] })).toEqual(['the station has no queue of type USB_VIDEO_FRAMES for camera to show']);
     expect(problemsPlacing({ kind: 'holodeck' }, station)).toEqual(['"holodeck" is not a kind in the library']);
     // A camera whose stream no component shows is placed as nothing, and said so by its type where a tree tries.

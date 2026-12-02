@@ -7,6 +7,7 @@ import { Timeline } from '../timeline/store.svelte.ts';
 import { loadWindow, type SeriesSlice } from '../timeline/history.ts';
 import { streamOf } from '../bench/facts.ts';
 import { ROBOT_PREFIX } from '../bench/document.ts';
+import { DEFAULT_CAMERA, defaultViewCamera, type ViewCamera } from '../layout/views.ts';
 import { deviceFor, type RobotDevice } from '../robot/identify.ts';
 import { loadRobot, type RobotSink } from '../robot/loader.ts';
 import { meshFiles } from '../robot/urdf.ts';
@@ -100,6 +101,12 @@ export class SiteModel {
   motionAllowed = $state(false);
   /** What an agent's last move or release did, for the person watching. */
   motionNote = $state<string | null>(null);
+  /**
+   * The named view cameras of this site: what its bench views look through.
+   * A camera is the console's, not the station's; a camera used by two views
+   * moves both. The default `main` is the still view.
+   */
+  viewCameras = $state<Map<string, ViewCamera>>(new Map([[DEFAULT_CAMERA, defaultViewCamera()]]));
   // What a scene is made of, kept from one scene to the next: a scene builds
   // no lane, text or grid that the one before could hand it.
   private readonly lanes: LaneInput[] = [];
@@ -171,6 +178,27 @@ export class SiteModel {
   /** Notes what an agent just did, for the person at the screen. */
   noteMotion(text: string): void {
     this.motionNote = text;
+  }
+
+  /** One of the site's view cameras, by name; `main` where none is named. */
+  viewCamera(name = DEFAULT_CAMERA): ViewCamera | null {
+    return this.viewCameras.get(name) ?? null;
+  }
+
+  /** Puts a camera in the site's registry, or replaces the one of that name. */
+  setViewCamera(camera: ViewCamera): void {
+    this.viewCameras = new Map(this.viewCameras).set(camera.name, camera);
+  }
+
+  /** Takes a camera out of the registry; the default `main` stays. */
+  removeViewCamera(name: string): boolean {
+    if (name === DEFAULT_CAMERA || !this.viewCameras.has(name)) {
+      return false;
+    }
+    const next = new Map(this.viewCameras);
+    next.delete(name);
+    this.viewCameras = next;
+    return true;
   }
 
   /** Lets the station go, as when the site is taken out of the console. */

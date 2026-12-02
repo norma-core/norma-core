@@ -52,12 +52,14 @@ one tree of station.
   with its servos — until the station's meshes have all arrived, then fades into the robot itself. A
   model the console has no copy of is drawn as its bones; a robot with no ghost at all rises into its
   place as before. The copies are made from the meshes in the repository by `scripts/make-ghosts.mjs`.
-- **Shows the bench as a place.** The robots stand together in one 3D scene,
+- **Shows the bench as a place, as often as you like.** The robots stand together in one 3D scene,
   on a lit floor, each at the place it was given, and cast shadows as they do
   on a table. Each arrives whole, rising from the floor once every part of it
-  is read, and the camera makes room for it smoothly. The camera holds one
-  still view of the bench by default; an orbit is something a person or an
-  agent asks for, so that what moves is the robot and not the view.
+  is read, and the camera makes room for it smoothly. A site's bench may be
+  shown more than once: each view has its own rectangle and named camera, and
+  one camera may be used by several views. The camera holds one still view of
+  the bench by default; an orbit or a cinematic shot is something a person or
+  an agent asks for, so that what moves is the robot and not the view.
 - **Shows cameras live, and where they are.** Each camera the station records
   is a live picture beside the bench, decoded in the worker, so the main
   thread never carries a frame. Several cameras are each a stream of their
@@ -78,9 +80,11 @@ one tree of station.
   station disconnects. A move writes the measured pose first (on these
   servos a goal write also enables torque), watches current, temperature,
   voltage, status and direction, nudges out the servo's shortfall, and leaves
-  the joint holding until `servos.release` lets go. Other joints are free and
-  can move under gravity, and the answer names any that did. The console is
-  not a safety system: a person must watch.
+  the joint holding until `servos.release` lets go. The voltage floor is the
+  servo's own where it is higher, otherwise 4.5 V on a 5 V leader bus and
+  11 V on a 12 V one, so a leader is not blocked by a follower's floor.
+  Other joints are free and can move under gravity, and the answer names any
+  that did. The console is not a safety system: a person must watch.
 - **Components made on the way.** An agent can define a new kind of
   component from a few parts (a number, bars, a table) that show the
   signals it names, and place it in the tree like any other. One defined for
@@ -177,33 +181,41 @@ beside it, and the timeline lies along the bottom.
 {
   "column": [
     { "row": [
-      { "kind": "bench", "weight": 3, "options": { "orbit": {
-        "points": ["front-right", "front", { "name": "the lamp", "azimuth": 40, "elevation": 20,
-                   "distance": 0.5, "target": { "robot": "bus:ADAPTER-A|/dev/ttyACM0" } }],
-        "dwell": 8, "travel": 2 } } },
-      { "column": [ { "kind": "camera", "key": "camera:…" }, { "kind": "signals" } ], "weight": 1 }
+      { "kind": "bench", "weight": 3, "options": { "camera": "main" } },
+      { "column": [
+        { "kind": "bench", "key": "inspect", "weight": 1, "options": { "camera": "overhead", "frustums": "all" } },
+        { "kind": "camera", "key": "camera:…" }
+      ], "weight": 1 }
     ] },
     { "kind": "timeline", "min": 230, "weight": 0.15 }
   ]
 }
 ```
 
-The kinds built in are `bench` (the whole station in 3D), `robot` (one robot in
-3D, by key), `camera` (one camera live, by key), `thermal` (one thermal camera
-live, by key), `signals` (the signal traces), `timeline`, and `recordings`
-(the recordings of several sites on one band, one to a console). A tree names
-them; what each needs from a station, and the least room it takes, is in one
-library (`src/layout/kinds.ts`), where a kind defined on the way from shared
-parts will join them.
+The kinds built in are `bench` (a view of the whole station in 3D; a site may
+have several, each keyed and looking through its own named camera), `robot`
+(one robot in 3D, by key), `camera` (one camera live, by key), `thermal` (one
+thermal camera live, by key), `signals` (the signal traces), `timeline`, and
+`recordings` (the recordings of several sites on one band, one to a console). A
+tree names them; what each needs from a station, and the least room it takes,
+is in one library (`src/layout/kinds.ts`), where a kind defined on the way
+from shared parts will join them.
+
+A `robot` tile is for a site whose robots are not on its bench: where the tree
+gives the site a `bench`, its robots stand there, and a `robot` tile would stay
+empty. A close-up of one robot is a bench view whose camera targets the robot
+(`"target": { "robot": "bus:…" }`, or a `close-up` shot with that subject).
 
 With several sites, every component may say which is its own (`"site"`, by
 the id `console.describe` gives it); one left out is the first site's.
-`bench`, `signals` and `timeline` are a site's own — one of each in a site,
-with no key — and a robot's or a camera's key is looked up in its component's
-site alone, since two stations may well have the same keys. Before anyone says
-otherwise, several sites get a column each, side by side, every site its main
-area over its own timeline. A site the console does not have is refused in
-words, and a tree that forgets a site is warned of it.
+`signals` and `timeline` are a site's own — one of each in a site, with no key
+— and a robot's or a camera's key is looked up in its component's site alone,
+since two stations may well have the same keys. A `bench` may stand several
+times in a site: the unkeyed one is its default view, and further views are
+named by their `key`. Before anyone says otherwise, several sites get a
+column each, side by side, every site its main area over its own timeline. A
+site the console does not have is refused in words, and a tree that forgets a
+site is warned of it.
 
 The **recordings** band is the one component that belongs to no site. It puts
 the recordings of the sites on one clock, the console's: a row a site, its
@@ -236,14 +248,42 @@ recorded at the moment shown, found from the station's index, and the tile
 says it is a recorded frame and when. It can be mounted on a robot or stood
 on the bench like any camera.
 
-The bench's **camera orbit** is data too, in the bench's options: a list of
-viewpoints (a named one, or azimuth, elevation and distance, with what it looks
-at and its lens), how long to rest on each and how long the move takes. The
-camera walks it until another orbit arrives, then goes from where it is to the
-new one's first point. Its corner says which viewpoint it is at. The default is
-the still `still` preset; `library.list` (or the `cockpit://library` resource)
-names the presets — `still`, `overview`, `close`, `overhead` — with their whole
-orbits, and `bench.orbit '{"preset":"overview"}'` selects one.
+A site's **view cameras** are the console's, not the station's. Each is a named
+camera with an orbit, or a cinematic shot expanded into one; a bench view names
+the camera it looks through in its options (`"camera": "main"` where none is
+named), and any number of views may use the same camera. Changing a camera
+moves every view that uses it, while each view keeps its own rectangle and
+aspect. `views.list` says the views and cameras; `views.camera` makes or
+changes one; `views.view` switches a view to another camera and chooses whose
+frustums it draws (`"frustums": "all"`, or a list of view or camera names);
+`views.remove` takes a camera out when no view uses it. An overhead inspector
+view with `frustums: "all"` draws every other view's camera as a wireframe and
+a faint volume, so you can see where each stands and what it covers.
+`view_snapshot` returns a picture of one view, cropped to its rectangle;
+`views.visibility` samples a view's orbit and reports the fraction of each
+robot's box that is in frame (frustum-only, not a pixel measure).
+
+An **orbit** is a list of viewpoints (a named one, or azimuth, elevation and
+distance, with what it looks at and its lens), how long to rest on each and how
+long the move takes. The camera walks it until another orbit arrives, then
+goes from where it is to the new one's first point. Its corner says which
+viewpoint it is at. The default is the still `still` preset; `library.list`
+(or the `cockpit://library` resource) names the presets — `still`, `overview`,
+`close`, `overhead` — with their whole orbits, and `bench.orbit
+'{"preset":"overview"}'` selects one for the site's first view's camera.
+
+A **cinematic shot** is a smaller vocabulary expanded into an orbit: its name
+(`establishing`, `arc`, `orbit`, `close-up`, `hero`, `top-down`, `dolly-in`,
+`dolly-out`, `crane`, `profile`), a subject (`bench`, the default, or a robot's
+key), a framing (`wide`, `medium` or `close`), how far round (`arc`), how high
+(`elevation`), the lens, the times and the direction. Its distance stays a
+multiple of the fit computed from what is actually on the bench, so a shot
+keeps its subject as robots arrive or move. `views.camera
+'{"camera":"hero","shot":{"shot":"arc","subject":"bench","arc":180}}'` is one.
+
+A layout written before named cameras, with `options.orbit` inline, still
+works: the orbit becomes the camera the view names, or the view's own name
+where it has none.
 
 A layout can be opened with: `?layout=<the tree as JSON>` in the renderer's
 address, with `?theme=` and `?station=`. Whichever way the tree changes, the
@@ -287,15 +327,26 @@ connects one.
 Agent motion is separate, and a person's to allow: the bar's **Motion**
 panel has a switch for each site, off by default and off again when the
 station disconnects. Where it is on, `servos.list` says what each bus and
-motor has, `servos.move` moves one servo a small bounded step inside its
-calibrated range and leaves it holding, and `servos.release` lets go. The
-same methods are `servos_list`, `servos_move` and `servos_release` over MCP;
-`servos.list` is read-only, the other two are not. A move is refused in words
-on a site where motion is not allowed.
+motor has — including the station's own connection, kept apart from the
+freshness of its readings — `servos.move` moves one servo a small bounded
+step inside its calibrated range and leaves it holding, and `servos.release`
+lets go. A motor with torque off reports `goal: null`: its goal register is
+stale then, not a command of zero. The same methods are `servos_list`,
+`servos_move` and `servos_release` over MCP; `servos.list` is read-only, the
+other two are not. A move is refused in words on a site where motion is not
+allowed.
+
+The screen's views and cameras are the agent's too: `views.list`,
+`views.camera`, `views.view` and `views.remove` arrange them, `view_snapshot`
+returns a picture of one view, and `views.visibility` says what its orbit
+keeps in frame. An overhead view with `frustums: "all"` is the quickest way to
+see where every camera stands and what it covers.
 
 ```bash
 node scripts/agent.mjs sites.add '{"address":"robot.local:8889"}'
 node scripts/agent.mjs --site bench-b-lan sites.remove
+node scripts/agent.mjs --site arc views.camera '{"camera":"hero","shot":{"shot":"arc","arc":180}}'
+node scripts/agent.mjs --site arc views.visibility '{"view":"default","samples":16}'
 ```
 
 ### As an MCP server
