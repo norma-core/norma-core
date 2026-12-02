@@ -362,7 +362,7 @@ function schemaOf(method: string, methods: Methods): Schema {
           toMs: { type: 'number', description: "where to end, on the console's clock; the recording's end by default" },
           fromFrame: { type: 'integer', minimum: 0, description: 'where to begin, as a frame of the recording: a step\'s "fromFrame"; in place of "fromMs"' },
           toFrame: { type: 'integer', minimum: 0, description: 'where to end, as a frame of the recording: a step\'s "toFrame"; in place of "toMs"' },
-          samples: { type: 'integer', minimum: 2, maximum: 240, description: 'how many evenly spaced moments to read; 120 by default' },
+          samples: { type: 'integer', minimum: 2, maximum: 60, description: 'how many evenly spaced moments to read; 30 by default' },
         },
         additionalProperties: false,
       };

@@ -121,7 +121,7 @@ describe('the console as an MCP server', () => {
     expect(said.result.tools.find((tool) => tool.name === 'signals_history')).toMatchObject({
       inputSchema: {
         type: 'object',
-        properties: { site, signals: { type: 'array' }, signal, fromMs: { type: 'number' }, toMs: { type: 'number' }, fromFrame: { type: 'integer' }, toFrame: { type: 'integer' }, samples: { type: 'integer', minimum: 2, maximum: 240 } },
+        properties: { site, signals: { type: 'array' }, signal, fromMs: { type: 'number' }, toMs: { type: 'number' }, fromFrame: { type: 'integer' }, toFrame: { type: 'integer' }, samples: { type: 'integer', minimum: 2, maximum: 60 } },
         additionalProperties: false,
       },
       annotations: { readOnlyHint: true },

@@ -1,9 +1,9 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { StationFacts } from '../bench/facts.ts';
 import type { SignalInfo } from '../session/catalogue.ts';
 import type { WindowData } from '../timeline/history.ts';
 import type { AgentAnswer, BenchWorld, ServoWorld, SignalWorld, SiteWorld, StationForAgent, ViewWorld, World } from './methods.ts';
-import { oneAtATime, readPlan, seriesSaid, signalsCall } from './signals.ts';
+import { KEPT_READ_MS, oneAtATime, readPlan, seriesSaid, signalsCall } from './signals.ts';
 
 /** The lamp's bus and an arm's: the lamp's motors are 11 to 15, so a joint's number is never its motor's. */
 const LAMP = '5A01|/dev/ttyACM2';
@@ -237,7 +237,7 @@ describe('an agent reading a signal\'s history', () => {
     const { call } = site();
     let said = result(await call('signals.history', { signal: { robot: 'Lamp', joint: 3 } }));
     // The samples end on the newest frame; the oldest few frames, fewer than a step, are left unread.
-    expect([said.fromMs, said.toMs, said.samples]).toEqual([consoleMsOf(145n), consoleMsOf(FRAMES - 1n), 119]);
+    expect([said.fromMs, said.toMs, said.samples]).toEqual([consoleMsOf(1019n), consoleMsOf(FRAMES - 1n), 29]);
     const apart: number[] = [said.framesApart];
     while (said.framesApart > 1) {
       const step = said.signals[0].firstChange;
@@ -247,8 +247,8 @@ describe('an agent reading a signal\'s history', () => {
       said = result(await call('signals.history', { signal: { robot: 'Lamp', joint: 3 }, fromFrame: step.fromFrame, toFrame: step.toFrame }));
       apart.push(said.framesApart);
     }
-    // Ten minutes at fifty frames a second, found to the frame in three reads.
-    expect(apart).toEqual([253, 3, 1]);
+    // Ten minutes at fifty frames a second, found to the frame in four reads.
+    expect(apart).toEqual([1035, 36, 2, 1]);
     const step = said.signals[0].firstChange;
     expect(step).toEqual({ fromMs: consoleMsOf(MOVED_AT - 1n), toMs: consoleMsOf(MOVED_AT), fromFrame: Number(MOVED_AT - 1n), toFrame: Number(MOVED_AT), from: 2048, to: 2300 });
     expect(said.signals[0].lastChange).toEqual(step);
@@ -288,6 +288,48 @@ describe('an agent reading a signal\'s history', () => {
     expect(said.signals[1].samples).toEqual([]);
   });
 
+  it('says how few samples hold a signal the station kept for less time than its recording, not "in every sample"', async () => {
+    // A real bench kept its servo buses for the last six minutes of a day's recording: a read of the day said
+    // "2023 ticks in every sample" of the one sample in 119 that held it, and nothing of where the record began, so
+    // the agent read on from that one sample, which was one frame.
+    const keptFrom = (from: bigint) => async (ids: readonly string[], first: bigint, last: bigint, samples: number) => {
+      const data = sampled(ids, first, last, samples);
+      for (const slice of data.series.values()) {
+        for (let index = 0; index < data.frames.length; index += 1) {
+          if (data.frames[index]! < from) {
+            slice.values[index] = Number.NaN;
+          }
+        }
+      }
+      return data;
+    };
+    const joint = { robot: 'Lamp', joint: 2 };
+    // The whole recording, 29 samples 1035 frames apart from frame 1019: the last two are kept.
+    const some = result(await site({ read: keptFrom(28_000n) }).call('signals.history', { signal: joint }));
+    expect(some.signals[0].recorded).toEqual({
+      samples: 2,
+      fromMs: consoleMsOf(28_964n),
+      toMs: consoleMsOf(29_999n),
+      fromFrame: 28_964,
+      toFrame: 29_999,
+      beganAfter: { atMs: consoleMsOf(27_929n), frame: 27_929 },
+    });
+    expect(some.words.split('\n')[1]).toBe(
+      `ttyACM2 · 12 · position: recorded in 2 of 29 samples, from ${consoleMsOf(28_964n)} to ${consoleMsOf(29_999n)} (frames 28964 to 29999), none at or before ${consoleMsOf(27_929n)} (frame 27929): read from frame 27929 on to see where its record begins; 2048 ticks in each of them; a change that came and went between two samples is not seen, so read a shorter stretch to look closer`,
+    );
+    const one = result(await site({ read: keptFrom(29_500n) }).call('signals.history', { signal: joint }));
+    expect(one.words.split('\n')[1]).toBe(
+      `ttyACM2 · 12 · position: recorded in 1 of 29 samples, at ${consoleMsOf(29_999n)} (frame 29999), none at or before ${consoleMsOf(28_964n)} (frame 28964): read from frame 28964 on to see where its record begins; 2048 ticks`,
+    );
+    // Read from there, the record's beginning is found as a change is: between two samples, the first that holds it.
+    const closer = result(await site({ read: keptFrom(29_500n) }).call('signals.history', { signal: joint, fromFrame: one.signals[0].recorded.beganAfter.frame, toFrame: 29_999 }));
+    expect(closer.signals[0].recorded.beganAfter.frame).toBeLessThan(29_500);
+    expect(closer.signals[0].recorded.fromFrame - closer.signals[0].recorded.beganAfter.frame).toBe(closer.framesApart);
+    const none = result(await site({ read: keptFrom(FRAMES) }).call('signals.history', { signal: joint }));
+    expect(none.signals[0].recorded).toBeNull();
+    expect(none.words.split('\n')[1]).toBe('ttyACM2 · 12 · position: none of the 29 samples recorded it');
+  });
+
   it('is refused while the recording\'s shape is unknown, past the recording, and for what it cannot read, in words', async () => {
     // With no shape every moment maps to frame 0, and a read would come back as one frame and say nothing of it.
     expect(refusal(await site({ extent: false }).call('signals.history', { signal: CPU.id })).message).toContain('still being sampled');
@@ -301,13 +343,71 @@ describe('an agent reading a signal\'s history', () => {
     expect(refusal(await call('signals.history', { signal: CPU.id, fromFrame: 40_000 })).message).toBe(
       `nothing was recorded in those frames: site arc's recording runs from ${consoleMsOf(0n)} to ${consoleMsOf(FRAMES - 1n)} on the console's clock, frames 0 to 29999`,
     );
-    expect(refusal(await call('signals.history', { signal: CPU.id, samples: 1000 })).message).toBe('"samples" is how many moments to read, a whole number from 2 to 240');
+    expect(refusal(await call('signals.history', { signal: CPU.id, samples: 1000 })).message).toBe('"samples" is how many moments to read, a whole number from 2 to 60');
     expect(refusal(await call('signals.history', { signals: Array.from({ length: 9 }, () => CPU.id) })).message).toBe('one read takes 8 signals at most; ask for the rest in another');
     expect(reads).toEqual([]);
     // A stretch that reaches past the recording is read where it was recorded, and that is said.
-    const past = result(await call('signals.history', { signal: CPU.id, fromMs: consoleMsOf(FRAMES - 100n), toMs: consoleMsOf(FRAMES - 1n) + 60_000 }));
+    const past = result(await call('signals.history', { signal: CPU.id, fromMs: consoleMsOf(FRAMES - 30n), toMs: consoleMsOf(FRAMES - 1n) + 60_000 }));
     expect(past.problems).toEqual([`the stretch asked for reaches past the recording, and only what was recorded is read: site arc's recording runs from ${consoleMsOf(0n)} to ${consoleMsOf(FRAMES - 1n)} on the console's clock, frames 0 to 29999`]);
-    expect(reads.at(-1)).toMatchObject({ from: FRAMES - 100n, to: FRAMES - 1n });
+    expect(reads.at(-1)).toMatchObject({ from: FRAMES - 30n, to: FRAMES - 1n });
+  });
+
+  it('answers the same call asked again from the read on its way, rather than reading it twice', async () => {
+    // On a real bench a read took longer than an answer is waited for and went on; the agent asked again, and the
+    // same read queued behind itself: twice the station's work, and the answer later still.
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const reads: bigint[] = [];
+    const { call } = site({
+      read: async (ids, from, to, samples) => {
+        reads.push(from);
+        await gate;
+        return sampled(ids, from, to, samples);
+      },
+    });
+    const asked = { signal: { robot: 'Lamp', joint: 3 }, fromFrame: 17_000, toFrame: 17_500 };
+    const first = call('signals.history', asked);
+    const again = call('signals.history', asked);
+    release();
+    const [one, other] = await Promise.all([first, again]);
+    expect(reads).toHaveLength(1);
+    expect(result(other)).toEqual(result(one));
+    // Another call is read on its own.
+    result(await call('signals.history', { ...asked, samples: 10 }));
+    expect(reads).toHaveLength(2);
+  });
+
+  it('reads a call again once its read is a minute old, and where its read failed', async () => {
+    // Kept for good, "the whole recording" would be the recording as it was when first asked; a failure kept would be
+    // said again however often the station was asked.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      let failing = true;
+      let reads = 0;
+      const { call } = site({
+        read: async (ids, from, to, samples) => {
+          reads += 1;
+          if (failing) {
+            failing = false;
+            throw new Error('the station did not answer in 30 s');
+          }
+          return sampled(ids, from, to, samples);
+        },
+      });
+      const asked = { signal: { robot: 'Lamp', joint: 3 } };
+      expect(refusal(await call('signals.history', asked)).message).toContain('could not be read');
+      result(await call('signals.history', asked));
+      expect(reads).toBe(2);
+      result(await call('signals.history', asked));
+      expect(reads).toBe(2);
+      vi.setSystemTime(Date.now() + KEPT_READ_MS + 1);
+      result(await call('signals.history', asked));
+      expect(reads).toBe(3);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('says why the station could not be read', async () => {

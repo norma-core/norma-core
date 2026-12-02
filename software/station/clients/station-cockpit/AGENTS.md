@@ -44,8 +44,8 @@ node scripts/agent.mjs --site <id> views.visibility '{"view":"default","samples"
 node scripts/agent.mjs --site <id> bench.describe          # a call about one site's bench names its site; left out, the first site's
 node scripts/agent.mjs sites.seek '{"atMs":1760000000000}'  # every site at one moment on the console's clock, by its own station's; "sites": [id, …]
 node scripts/agent.mjs sites.live                           # every site following its station again
-node scripts/agent.mjs --site <id> signals.history '{"signal":{"robot":"bus:…","joint":3}}'   # a joint's position over the whole recording: its first change, between which frames
-node scripts/agent.mjs --site <id> signals.history '{"signal":{"robot":"bus:…","joint":3},"fromFrame":2363,"toFrame":2584}'   # those frames again, until "framesApart" is 1
+node scripts/agent.mjs --site <id> signals.history '{"signal":{"robot":"bus:…","joint":3}}'   # a joint's position over the whole recording: where its record is kept ("recorded"), its first change
+node scripts/agent.mjs --site <id> signals.history '{"signal":{"robot":"bus:…","joint":3},"fromFrame":2363,"toFrame":2584}'   # a change's frames (or from "beganAfter" on) again, until "framesApart" is 1
 node scripts/agent.mjs --site <id> signals.pin '{"signals":[{"bus":"…","motor":3},{"bus":"…","motor":3,"field":"current"}],"only":true}'   # the lanes the site shows; signals.unpin takes one off
 node scripts/agent.mjs sites.add '{"address":"robot.local:8889"}'  # a station attached, even from the first screen; no command is sent
 node scripts/agent.mjs --site <id> sites.remove             # a site taken out; it must be named
@@ -643,12 +643,30 @@ design/out/          captured boards; generated and not kept
   exactly `step` frames apart, ending on its last frame where the recording
   allows: `sampleIndex` alone stops short of `to` where the span is no multiple
   of the count, and a moment's frame through `timeToId` is only near, so
-  narrowing by moments alone could step past a change. Reads go one at a time
-  per site (`oneAtATime`), and samples are at most 240 because an answer is
-  waited for 15 s: by the overview timed on the Raspberry Pi 5 (Testing), 240
-  points across a long recording are some ten seconds and the default 120 half
-  that (reckoned, not measured); a stretch of up to 160 000 frames is one
-  strided read. `signals.pin` and `signals.unpin` change the lanes of the
+  narrowing by moments alone could step past a change; and the console
+  measures the station's clock again as it runs, so on the real bench two
+  reads a few seconds apart told the same frame some 115 ms apart: frames are
+  the record, moments only say it. Reads go one at a time per site
+  (`oneAtATime`). Samples are 30 by default and 60 at most, measured on the
+  bench at `arc` (a day recorded, some 1 100 frames a second): the index
+  sampled is the cheap half (0.3 to 1.9 s for 30 to 120 samples, strided or
+  by points), each queue's payloads the dear one (30 close together some
+  1.5 s, 120 spread over six minutes 12 s, and one the station no longer
+  keeps 200 ms to be refused), so through the console 30 samples took 1 to
+  6 s and 60 took 7 to 9 s, against the 15 s an
+  answer is waited for; 120 took 13 s and a first try at 240 ran past it.
+  Even so a read now and then took past 15 s, for no cause found (the
+  timeline's own minute-by-minute read was ruled out by sixty reads in a
+  row): it goes on, as the station walks it through whoever waits, and the
+  same call asked again within a minute is answered from it (`keptRead`)
+  rather than read twice. **A station keeps a queue for less time than its
+  index:** the bench kept `st3215/inference` for its last five or six minutes
+  while its index ran the whole day, so a servo's history is minutes deep
+  there, and a read of the day held it in one sample of 29. A sample is null
+  where its entry is gone, and `recorded` says how many samples hold a signal
+  and the empty one before the first (`beganAfter`), from whose frame the
+  agent reads on; said as "in every sample", one sample in 119 was told as a
+  day. `signals.pin` and `signals.unpin` change the lanes of the
   site's `signals` component (`session.pin`, at most `MAX_LANES`), and
   `console.describe` lists them; a signal is named by its id, or a servo's
   reading by bus and motor or by robot and joint. `scripts/agent.mjs` calls

@@ -19,13 +19,21 @@ import type { SignalInfo } from '../session/catalogue.ts';
 import { SERVO_FIELDS, type ServoField } from '../session/readings.ts';
 import type { SeriesSlice, WindowData } from '../timeline/history.ts';
 import { onConsoleClock, onStationClock } from '../timeline/merge.ts';
-import type { AgentAnswer, SiteWorld, World } from './methods.ts';
+import type { AgentAnswer, SignalWorld, SiteWorld, World } from './methods.ts';
 
 const ok = (result: unknown): AgentAnswer => ({ ok: true, result });
 const fail = (message: string, problems?: string[]): AgentAnswer => ({ ok: false, error: problems && problems.length > 0 ? { message, problems } : { message } });
 
-/** How many samples a read of history takes where nothing is said, and the fewest and most it may be asked for: the most is what the window's own read takes. */
-export const HISTORY_SAMPLES = { default: 120, least: 2, most: 240 } as const;
+/**
+ * How many samples a read of history takes where nothing is said, and the
+ * fewest and most it may be asked for. Each sample is a read of the index and
+ * of each queue, and the queue's are the dear ones: on a real bench, through
+ * the console, 30 samples of its servo record took 4 to 6 s and 60 took 7 to
+ * 9 s, once more than 15 s where it met the timeline's own read of the
+ * overview, and an answer is waited for 15 s. At 240, the first limit, a read
+ * of minutes of servo record ran past that and was left running on the station.
+ */
+export const HISTORY_SAMPLES = { default: 30, least: 2, most: 60 } as const;
 /** The most signals one read of history takes: as many as a site has lanes. */
 const MOST_SIGNALS = 8;
 /** How many of a signal's largest changes an answer says. */
@@ -266,6 +274,48 @@ function unpin(params: unknown, at: SiteWorld): AgentAnswer {
 /** A site's reads of history on their way, the last of them by site: the next waits for it. */
 const reading = new Map<string, Promise<void>>();
 
+/** How long a read is kept, once it is in, for the same call asked again. */
+export const KEPT_READ_MS = 60_000;
+type KeptRead = { plan: ReturnType<typeof readPlan>; data: Promise<WindowData>; inAt: number | null };
+/**
+ * Each site's reads by the call that asked for them. On a real bench a read
+ * now and then took longer than an answer is waited for (15 s); it went on,
+ * as the station walks a read through whoever waits, and the agent asked
+ * again: the same read queued behind itself, twice the station's work, and
+ * the answer later still. The same call asked again while its read is on its
+ * way, or within `KEPT_READ_MS` of its coming in, is answered from that read.
+ */
+const keptReads = new WeakMap<SignalWorld, Map<string, KeptRead>>();
+
+function keptRead(signals: SignalWorld, key: string, read: () => KeptRead): KeptRead {
+  const reads = keptReads.get(signals) ?? new Map<string, KeptRead>();
+  keptReads.set(signals, reads);
+  const now = Date.now();
+  for (const [asked, kept] of reads) {
+    if (kept.inAt !== null && now - kept.inAt > KEPT_READ_MS) {
+      reads.delete(asked);
+    }
+  }
+  const kept = reads.get(key);
+  if (kept) {
+    return kept;
+  }
+  const fresh = read();
+  reads.set(key, fresh);
+  // A read that failed is not kept: asked again, it is read again.
+  fresh.data.then(
+    () => {
+      fresh.inAt = Date.now();
+    },
+    () => {
+      if (reads.get(key) === fresh) {
+        reads.delete(key);
+      }
+    },
+  );
+  return fresh;
+}
+
 /**
  * Runs a read of a site's history once the one before it is done: a station
  * walks each read through, and goes on walking after a client has stopped
@@ -300,6 +350,14 @@ type Step = { fromMs: number; toMs: number; fromFrame: number; toFrame: number; 
 export interface SeriesSaid {
   /** Each sample on the console's clock, its value null where none was recorded. */
   samples: Sample[];
+  /**
+   * How many samples hold a value, the first and last of them, and the sample
+   * before the first, which held nothing (`beganAfter`; null where the first
+   * sample held one): a station may keep a queue for less time than its index,
+   * so a long stretch can hold a signal only at its end, and its record began
+   * between those two.
+   */
+  recorded: { samples: number; fromMs: number; toMs: number; fromFrame: number; toFrame: number; beganAfter: { atMs: number; frame: number } | null } | null;
   first: Moment | null;
   last: Moment | null;
   least: Moment | null;
@@ -320,6 +378,8 @@ export interface SeriesSaid {
 export function seriesSaid(slice: SeriesSlice | undefined, frames: readonly bigint[], offsetMs: number): SeriesSaid {
   const samples: Sample[] = [];
   const recorded: Array<Moment & { frame: number }> = [];
+  // The last sample that held nothing before the first that held something.
+  let empty: { atMs: number; frame: number } | null = null;
   if (slice) {
     for (let index = 0; index < slice.times.length; index += 1) {
       const time = slice.times[index]!;
@@ -328,9 +388,12 @@ export function seriesSaid(slice: SeriesSlice | undefined, frames: readonly bigi
       }
       const atMs = Math.round(onConsoleClock(time, offsetMs));
       const value = Number.isFinite(slice.values[index]!) ? valueSaid(slice.values[index]!) : null;
+      const frame = Number(frames[index] ?? -1n);
       samples.push([atMs, value]);
       if (value !== null) {
-        recorded.push({ atMs, value, frame: Number(frames[index] ?? -1n) });
+        recorded.push({ atMs, value, frame });
+      } else if (recorded.length === 0) {
+        empty = { atMs, frame };
       }
     }
   }
@@ -358,8 +421,14 @@ export function seriesSaid(slice: SeriesSlice | undefined, frames: readonly bigi
     .sort((a, b) => Math.abs(b.to - b.from) - Math.abs(a.to - a.from) || a.fromMs - b.fromMs)
     .slice(0, MOST_STEPS)
     .sort((a, b) => a.fromMs - b.fromMs);
+  const earliest = recorded[0];
+  const latest = recorded.at(-1);
   return {
     samples,
+    recorded:
+      earliest && latest
+        ? { samples: recorded.length, fromMs: earliest.atMs, toMs: latest.atMs, fromFrame: earliest.frame, toFrame: latest.frame, beganAfter: empty }
+        : null,
     first: moment(recorded[0]),
     last: moment(recorded.at(-1)),
     least: moment(least),
@@ -410,14 +479,26 @@ function changeWords(step: Step, unit: string | undefined): string {
 
 /** What a signal's history says, in a sentence: what it did, and where to look next. */
 function historyWords(name: string, unit: string | undefined, said: SeriesSaid): string {
-  if (said.first === null || said.last === null || said.least === null || said.most === null) {
-    return `${name}: none of the samples recorded it`;
+  const recorded = said.recorded;
+  if (recorded === null || said.first === null || said.last === null || said.least === null || said.most === null) {
+    return said.samples.length === 0 ? `${name}: none of the samples recorded it` : `${name}: none of the ${said.samples.length} samples recorded it`;
   }
-  if (said.samples.length === 1) {
-    return `${name}: ${withUnit(said.first.value, unit)}`;
+  // Said first where some samples hold nothing: "in every sample" of a signal kept for the last minutes of a day was one value said of a day.
+  // And where its record began, which the agent reads next: from the first frame that held something there was one frame.
+  const partly = recorded.samples < said.samples.length;
+  const began = recorded.beganAfter
+    ? `, none at or before ${recorded.beganAfter.atMs} (frame ${recorded.beganAfter.frame}): read from frame ${recorded.beganAfter.frame} on to see where its record begins`
+    : '';
+  const coverage = !partly
+    ? ''
+    : recorded.samples === 1
+      ? `recorded in 1 of ${said.samples.length} samples, at ${recorded.fromMs} (frame ${recorded.fromFrame})${began}; `
+      : `recorded in ${recorded.samples} of ${said.samples.length} samples, from ${recorded.fromMs} to ${recorded.toMs} (frames ${recorded.fromFrame} to ${recorded.toFrame})${began}; `;
+  if (recorded.samples === 1) {
+    return `${name}: ${coverage}${withUnit(said.first.value, unit)}`;
   }
   if (said.firstChange === null || said.lastChange === null || said.steps.length === 0) {
-    return `${name}: ${withUnit(said.first.value, unit)} in every sample; a change that came and went between two samples is not seen, so read a shorter stretch to look closer`;
+    return `${name}: ${coverage}${withUnit(said.first.value, unit)} in ${partly ? 'each of them' : 'every sample'}; a change that came and went between two samples is not seen, so read a shorter stretch to look closer`;
   }
   const largest = said.steps.reduce((best, step) => (Math.abs(step.to - step.from) > Math.abs(best.to - best.from) ? step : best));
   const told = [`it first changed ${changeWords(said.firstChange, unit)}`];
@@ -431,7 +512,7 @@ function historyWords(name: string, unit: string | undefined, said: SeriesSaid):
     ? 'read a change\'s frames again to find it closer'
     : 'sites.seek to a change\'s second moment shows it just after';
   return (
-    `${name}: ${withUnit(said.first.value, unit)} at first and ${withUnit(said.last.value, unit)} at last, ` +
+    `${name}: ${coverage}${withUnit(said.first.value, unit)} at first and ${withUnit(said.last.value, unit)} at last, ` +
     `the least ${withUnit(said.least.value, unit)} at ${said.least.atMs} and the most ${withUnit(said.most.value, unit)} at ${said.most.atMs}; ` +
     `${told.join('; ')}; ${closer}`
   );
@@ -524,10 +605,16 @@ async function history(params: unknown, at: SiteWorld): Promise<AgentAnswer> {
     first = extent.frameAt(onStationClock(Math.max(fromMs, whole.startMs), offset));
     last = extent.frameAt(onStationClock(Math.min(toMs, whole.endMs), offset));
   }
-  const plan = readPlan(first, last, count, recording);
+  // The call as it was asked: the same call asked again is answered from the same read (`keptRead`).
+  const askedAs = JSON.stringify([ids, asked.fromMs ?? null, asked.toMs ?? null, asked.fromFrame ?? null, asked.toFrame ?? null, count]);
+  const kept = keptRead(signals, askedAs, () => {
+    const planned = readPlan(first, last, count, recording);
+    return { plan: planned, data: oneAtATime(at.id, () => signals.read(ids, planned.from, planned.to, planned.samples)), inAt: null };
+  });
+  const plan = kept.plan;
   let data: WindowData;
   try {
-    data = await oneAtATime(at.id, () => signals.read(ids, plan.from, plan.to, plan.samples));
+    data = await kept.data;
   } catch (error) {
     return fail(`site ${at.id}'s history could not be read: ${error instanceof Error ? error.message : String(error)}`, problems);
   }
@@ -544,9 +631,10 @@ async function history(params: unknown, at: SiteWorld): Promise<AgentAnswer> {
     words.push(historyWords(info?.label ?? info?.path ?? id, info?.unit, said));
     return { ...signalSaid(info, id, at), ...said };
   });
+  // A real station records a frame a millisecond or more often: neighbouring frames were said to be "0ms" apart.
   const span =
     read > 1
-      ? `${read} samples from ${moments[0]} to ${moments[read - 1]}, ${formatDuration(stepMs)} (${framesApart} frame${framesApart === 1 ? '' : 's'}) apart`
+      ? `${read} samples from ${moments[0]} to ${moments[read - 1]}, ${stepMs < 1 ? 'under a millisecond' : formatDuration(stepMs)} (${framesApart} frame${framesApart === 1 ? '' : 's'}) apart`
       : read === 1
         ? `one sample, at ${moments[0]}`
         : 'no sample: nothing of these was recorded there';
