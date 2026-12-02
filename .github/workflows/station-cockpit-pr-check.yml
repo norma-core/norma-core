@@ -137,6 +137,11 @@ jobs:
       - name: Build
         run: npm run build
 
+      # The end-to-end tests start mock stations from test-support/, which is
+      # built, not committed.
+      - name: Build the mock stations
+        run: npm run build:e2e
+
       # Electron needs a display even to open a window nobody looks at.
       - name: End-to-end
         run: xvfb-run -a npx playwright test
