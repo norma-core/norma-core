@@ -124,19 +124,24 @@ export function drawComponent(component: ComponentInput, rect: Rect, theme: HudT
   // The bus the component is for, where its key names a robot: its rows are named by motor alone.
   const ownBus = component.key?.startsWith('bus:') ? component.key.slice(4) : undefined;
   const leaves = resolveTree(component.parts, { x: rect.x + SIDE, y: rect.y + TITLE, w: Math.max(0, rect.w - SIDE * 2), h: Math.max(0, rect.h - TITLE - UNDER) });
-  // Readouts side by side are set at one size: the smallest any of them needs. Sized each on its own, a value of
-  // seven characters stood small beside one of five, in one row of one panel. A row is the readouts that share a
-  // top and a height.
+  // Readouts side by side are set at one size, and their names at one size: the smallest any of them needs. Sized
+  // each on its own, a value of seven characters stood small beside one of five, and a long name small beside a
+  // short one, in one row of one panel. A row is the readouts that share a top and a height.
   const rowOf = (at: Rect): string => `${Math.round(at.y)}:${Math.round(at.h)}`;
-  const shared = new Map<string, number>();
+  const shared = new Map<string, RowSizes>();
   leaves.forEach((leaf, index) => {
     const signal = component.signals[index]?.[0];
     if ((leaf.component.kind as Part) !== 'readout' || !signal || leaf.rect.w < LEAST_WIDTH || leaf.rect.h < LEAST_HEIGHT) {
       return;
     }
-    const { size } = readoutValue(leaf.rect, signal, `${id}.${index}`);
     const row = rowOf(leaf.rect);
-    shared.set(row, Math.min(shared.get(row) ?? Number.POSITIVE_INFINITY, size));
+    const sizes = shared.get(row) ?? { value: Number.POSITIVE_INFINITY, name: Number.POSITIVE_INFINITY };
+    sizes.value = Math.min(sizes.value, readoutValue(leaf.rect, signal, `${id}.${index}`).size);
+    const name = readoutName(leaf.rect, signal, ownBus);
+    if (name) {
+      sizes.name = Math.min(sizes.name, name.size);
+    }
+    shared.set(row, sizes);
   });
   leaves.forEach((leaf, index) => {
     const at = leaf.rect;
@@ -175,7 +180,7 @@ function drawReadout(
   key: string,
   theme: HudTheme,
   into: { rects: SceneRect[]; texts: SceneText[] },
-  rowSize?: number,
+  row?: RowSizes,
 ): void {
   const { colors, fonts, text } = theme;
   const over = rect.h >= 64;
@@ -186,11 +191,11 @@ function drawReadout(
   }
   const own = readoutValue(rect, signal, key);
   // No larger than the row's: every readout in it is set at the size the one with least room needs.
-  const value = { text: own.text, size: Math.min(own.size, rowSize ?? own.size) };
-  if (over || beside) {
-    const name = signal.named ? signal.label : signal.servo ? servoLabel(signal.servo, ownBus) : signal.label;
-    const nameRoom = over ? rect.w - SIDE * 2 : NAME_ROOM;
-    const fittedName = fitText(signal.named ? name : shortPath(name, Math.max(1, charactersIn(nameRoom, 14, 0.56))), Math.max(0, nameRoom), 14, 10, 0.56);
+  const value = { text: own.text, size: Math.min(own.size, row?.value ?? own.size) };
+  const name = readoutName(rect, signal, ownBus);
+  if (name) {
+    // At the row's size for names, where that is smaller than its own: the longest name sets them all.
+    const fittedName = fitText(name.words, name.room, Math.min(name.size, row?.name ?? name.size), READOUT_NAME_LEAST, NAME_CHARACTER);
     into.texts.push({
       key: `${key}.name`,
       text: fittedName.text,
@@ -218,6 +223,34 @@ function drawReadout(
     alpha: 1,
     tracking: 0,
   });
+}
+
+/** The sizes the readouts of one row are set at: the least any of them needs, for the values and for the names. */
+interface RowSizes {
+  value: number;
+  name: number;
+}
+
+/** How large a readout's name is set at most and at least, and how wide a character of it is to its size. */
+const READOUT_NAME_MOST = 14;
+const READOUT_NAME_LEAST = 10;
+const NAME_CHARACTER = 0.56;
+
+/**
+ * A readout's name as it is said, the room it has, and the size it would be
+ * set at on its own; null where the part has room for no name: too short to
+ * have it over the value, and too narrow to have it beside.
+ */
+function readoutName(rect: Rect, signal: SignalShown, ownBus: string | undefined): { words: string; room: number; size: number } | null {
+  const over = rect.h >= 64;
+  const beside = !over && rect.w >= 200;
+  if (!over && !beside) {
+    return null;
+  }
+  const name = signal.named ? signal.label : signal.servo ? servoLabel(signal.servo, ownBus) : signal.label;
+  const room = Math.max(0, over ? rect.w - SIDE * 2 : NAME_ROOM);
+  const words = signal.named ? name : shortPath(name, Math.max(1, charactersIn(room, READOUT_NAME_MOST, NAME_CHARACTER)));
+  return { words, room, size: fitText(words, room, READOUT_NAME_MOST, READOUT_NAME_LEAST, NAME_CHARACTER).size };
 }
 
 /**

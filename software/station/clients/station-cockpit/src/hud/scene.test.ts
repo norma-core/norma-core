@@ -750,18 +750,19 @@ describe('a component made on the way', () => {
     expect(items.every((item) => Number.isFinite(item.x) && Number.isFinite(item.y))).toBe(true);
   });
 
-  it('sets readouts side by side at one size: the one the readout with least room needs', () => {
-    // Catches readouts in one row of one panel set each to its own size: a long value small beside a short one large.
+  it('sets readouts side by side at one size, and their names at one size: the ones the readout with least room needs', () => {
+    // Catches readouts in one row of one panel set each to its own size: a long value small beside a short one large,
+    // a long name small beside a short one.
     const health: ComponentInput = {
       kind: 'health',
       title: 'Health',
       parts: row([
-        component('readout', undefined, {}, { signal: 'a', label: 'Temperature', unit: '°C' }),
+        component('readout', undefined, {}, { signal: 'a', label: 'Temperature of the processor', unit: '°C' }),
         component('readout', undefined, {}, { signal: 'b', label: 'Clock' }),
         component('readout', undefined, {}, { signal: 'c', label: 'Fan' }),
       ]),
       signals: [
-        [{ id: 'row.a', label: 'Temperature', unit: '°C', value: 45.2, min: 40, max: 50, named: true }],
+        [{ id: 'row.a', label: 'Temperature of the processor', unit: '°C', value: 45.2, min: 40, max: 50, named: true }],
         [{ id: 'row.b', label: 'Clock', value: 1_500_000, min: 0, max: 2_000_000, named: true }],
         [{ id: 'row.c', label: 'Fan', value: 2, min: 0, max: 4, named: true }],
       ],
@@ -774,6 +775,11 @@ describe('a component made on the way', () => {
     // One size for the three, the one the longest needs; on its own the fan's 2 would be set far larger.
     expect(new Set(values.map((value) => value.size)).size).toBe(1);
     expect(values[0]!.size * values[0]!.text.length * 0.62).toBeLessThanOrEqual(scene.regions.placed.find((placed) => placed.component.kind === 'health')!.rect.w / 3);
+    // The names too: the long one is set smaller than the most a name is, and the short ones with it.
+    const names = [0, 1, 2].map((index) => scene.texts.find((item) => item.key === `${at}.${index}.name`)!);
+    expect(names.map((name) => name.text).slice(1)).toEqual(['Clock', 'Fan']);
+    expect(names[0]!.size).toBeLessThan(14);
+    expect(new Set(names.map((name) => name.size)).size).toBe(1);
   });
 
   it('keeps a long title and a readout value inside a narrow panel', () => {
