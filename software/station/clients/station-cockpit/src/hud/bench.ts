@@ -444,6 +444,10 @@ export class BenchView {
       if (standing.model.tickGhost(now)) {
         moved = true;
       }
+      // Its joints on their way to the station's newest reading.
+      if (standing.model.tickPose(now)) {
+        moved = true;
+      }
       if (standing.rising !== null) {
         moved = true;
         this.raise(standing, now);

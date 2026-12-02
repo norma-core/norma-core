@@ -677,6 +677,13 @@ describe('robot tiles', () => {
     expect(bench.benches[0]!.robots.map((each) => each.materials)).toEqual([drawn, {}]);
   });
 
+  it('carry whether a robot\'s pose is followed live to its tile and to the bench, and say nothing of it while it is held', () => {
+    const tiles = sceneOf({ ...base, lanes: [], robots: [robot('SO-101', { live: true })], layout: alone });
+    expect(tiles.robots[0]!.live).toBe(true);
+    const bench = sceneOf({ ...base, lanes: [], robots: [robot('SO-101', { live: true }), robot('Lamp')], layout: defaultTree({ cameras: [], robots: ['SO-101', 'Lamp'] }) });
+    expect(bench.benches[0]!.robots.map((each) => each.live)).toEqual([true, undefined]);
+  });
+
   it('say how far drawing has got where the tile is wide enough, and the name alone where it is not', () => {
     // A tile to itself: the name, then how far the console has got.
     const tiles = sceneOf({ ...base, lanes: [], robots: [robot('SO-101', { note: 'reading its description' })], layout: alone });

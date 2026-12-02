@@ -150,6 +150,12 @@ export interface RobotInput {
   failed?: boolean;
   /** One value per servo, 0 at its joint's lower limit and 1 at its upper; null until a frame has arrived. */
   pose: readonly number[] | null;
+  /**
+   * Whether the pose is the station's newest reading, as it comes: the joints are then drawn going smoothly from one
+   * reading to the next (`robot/follow.ts`). Left out while the site's timeline is held at a moment, when the pose is
+   * that moment's and is drawn at once.
+   */
+  live?: boolean;
 }
 
 /** A camera to show live: which one, by the key its stream is known by in its site, and where it is on the bench. */
@@ -352,6 +358,8 @@ export interface SceneBenchRobot {
   note?: string;
   /** One value per servo; null until a frame has arrived. */
   pose: readonly number[] | null;
+  /** Whether the pose is the newest reading, followed as it comes (`RobotInput.live`). */
+  live?: boolean;
   /** Where it is and which way it is turned; a robot it is on is named by its id as the console uses it across sites. */
   place: Place;
   /** What its parts are drawn in, the theme's colours by name made the theme's; what it leaves out is the theme's. */
@@ -1337,6 +1345,7 @@ export function buildScene(input: SceneInput): Scene {
         failed: robot.failed,
         note: robot.note,
         pose: robot.pose,
+        ...(robot.live ? { live: true } : {}),
         place: onSite(site.id, robot.place ?? placeOf({})),
         materials: materialsOf(robot.materials ?? {}, themeColour),
       })),

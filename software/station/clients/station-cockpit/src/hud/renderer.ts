@@ -479,7 +479,7 @@ export class HudRenderer {
       view.setRect(robot.rect);
       view.setStyle(robot.style, robot.materials);
       if (robot.pose) {
-        view.setPose(robot.pose);
+        view.setPose(robot.pose, robot.live === true);
       }
     }
     for (const camera of scene.cameras) {
@@ -555,7 +555,7 @@ export class HudRenderer {
           at.view.paint(robot.id, robot.materials);
         }
         if (robot.pose) {
-          model.setPose(robot.pose);
+          model.setPose(robot.pose, robot.live === true);
         }
         // The bench says a robot's name, and why it is not there where it could not be read: that it is still
         // arriving is plain from the parts of it that are, and the words would run into its neighbours'.

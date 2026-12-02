@@ -5,6 +5,7 @@ import type { MeshGeometry } from '../robot/stl.ts';
 import { smoothNormals } from '../robot/smooth.ts';
 import { meshFiles, rootLink, type Joint, type RobotDescription, type Visual } from '../robot/urdf.ts';
 import type { Drives, Stand } from '../robot/identify.ts';
+import { Follow } from '../robot/follow.ts';
 import { driveOf, localFrame, type Drive } from '../robot/pose.ts';
 import { fitDistance, sightOf } from './fit.ts';
 import { REVEAL_MS, rise } from './reveal.ts';
@@ -207,8 +208,12 @@ export class RobotModel {
   private remaining = 0;
   /** Whether the robot was last measured whole, with every part of it drawn. */
   private measured = false;
-  /** The servo places it was last put in, to be put back in after its reach is measured. */
+  /** The servo places it was last drawn in, to be put back in after its reach is measured. */
   private pose: number[] | null = null;
+  /** Its joints as drawn, following the station's readings from one to the next (`robot/follow.ts`). */
+  private readonly follow = new Follow();
+  /** Whether the joints are on their way to the newest reading, to be drawn again on each tick. */
+  private following = false;
   /** The centre of the box that holds the robot in every pose, in the scene's space, and half of each of its sides: what a camera keeps in view. */
   centre: Vec3 = [0, 0, 0];
   half: Vec3 = [0.6, 0.4, 0.6];
@@ -232,7 +237,7 @@ export class RobotModel {
     this.buildGhosts();
     this.remaining = meshFiles(spec.description).length;
     this.setStyle(style);
-    this.setPose(spec.motors.map(() => 0.5));
+    this.drawPose(spec.motors.map(() => 0.5));
   }
 
   /** Whether every mesh of the robot has arrived: it can be shown whole. */
@@ -297,8 +302,33 @@ export class RobotModel {
     return true;
   }
 
-  /** Puts the servos where the station says they are. Each value runs from 0, at its joint's lower limit, to 1 at its upper. */
-  setPose(pose: readonly number[]): void {
+  /**
+   * Puts the servos where the station says they are. Each value runs from 0,
+   * at its joint's lower limit, to 1 at its upper. A reading `live` is
+   * followed: the joints go to it from where they are drawn, over about as
+   * long as the readings come apart, on the ticks that follow (`tickPose`).
+   * Any other is drawn at once: the first, and one the paused timeline is
+   * held at.
+   */
+  setPose(pose: readonly number[], live = false, now: number = performance.now()): void {
+    this.follow.aim(pose, now, live);
+    this.following = this.follow.moving(now);
+    this.drawPose(this.follow.at(now)!);
+  }
+
+  /** Draws the joints where they have got to on their way to the newest reading; says whether they moved. */
+  tickPose(now: number): boolean {
+    if (!this.following) {
+      return false;
+    }
+    // The last tick of a step draws the reading itself.
+    this.following = this.follow.moving(now);
+    this.drawPose(this.follow.at(now)!);
+    return true;
+  }
+
+  /** Puts the servos in a pose at once: each value from 0, at its joint's lower limit, to 1 at its upper. */
+  private drawPose(pose: readonly number[]): void {
     this.pose = [...pose];
     this.motors.forEach((moved, servo) => {
       for (const { drive: joint, node } of moved) {
@@ -614,7 +644,7 @@ export class RobotModel {
     const poses: readonly (Reach | null)[] = this.spec.framing === 'pose' ? [null] : REACH;
     for (const reach of poses) {
       if (reach) {
-        this.setPose(this.spec.motors.map((_, servo) => reach(servo)));
+        this.drawPose(this.spec.motors.map((_, servo) => reach(servo)));
       }
       // In the scene's space, not the robot's own frame: the camera looks at the scene.
       const bounds = this.root.getLocalBounds().applyMatrix4(this.root.getGlobalTransform());
@@ -624,7 +654,7 @@ export class RobotModel {
     // Put back where it was: the stretch is the measure's, and to leave it there showed the robot
     // snapped into a pose of full reach for a frame or two each time a part arrived.
     if (drawn) {
-      this.setPose(drawn);
+      this.drawPose(drawn);
     }
     const centre = box!.getCenter();
     const size = box!.getSize();
@@ -677,9 +707,9 @@ export class RobotView {
     }
   }
 
-  /** Puts the servos where the station says they are. Each value runs from 0, at its joint's lower limit, to 1 at its upper. */
-  setPose(pose: readonly number[]): void {
-    this.model.setPose(pose);
+  /** Puts the servos where the station says they are, following a `live` reading from where they are drawn (`RobotModel.setPose`). */
+  setPose(pose: readonly number[], live = false): void {
+    this.model.setPose(pose, live);
   }
 
   /** Whether the robot is being shown: it stays out of sight, parts held back, until it can be shown whole. */
@@ -701,15 +731,19 @@ export class RobotView {
     this.show(now);
   }
 
-  /** Goes on with the robot's rise into its place, for as long as it takes; says whether it is rising, since then it is not as it was last drawn. */
   /** Whether it is rising into its tile, or waiting for more of itself to arrive before it can. */
   get moving(): boolean {
     return this.showing !== null;
   }
 
+  /**
+   * Goes on with the robot's rise into its place, for as long as it takes, and with its joints' way to the newest
+   * reading; says whether either moved it, since then it is not as it was last drawn.
+   */
   tick(now: number): boolean {
+    const posed = this.model.tickPose(now);
     if (this.showing === null) {
-      return false;
+      return posed;
     }
     const at = rise(now - this.showing);
     this.model.root.scale.set(at.scale, at.scale, at.scale);

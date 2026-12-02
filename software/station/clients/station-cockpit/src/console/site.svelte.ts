@@ -329,6 +329,8 @@ export class SiteModel {
         note: drawingNote(entry),
         failed: entry?.status === 'failed',
         pose: sample.joints.map((joint) => joint.positionNorm),
+        // Followed as it comes while the timeline is live; while it is paused, the robot is drawn at the moment it is held at.
+        ...(paused ? {} : { live: true }),
         place: onBench?.place,
         materials: onBench?.materials,
       });
