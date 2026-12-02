@@ -1,7 +1,8 @@
 <script lang="ts">
   import type { StationSession } from '../session/station.svelte.ts';
   import type { SignalInfo } from '../session/catalogue.ts';
-  import { formatValue, shortPath } from '../lib/format.ts';
+  import { shortPath } from '../lib/format.ts';
+  import { steady } from '../hud/steady.ts';
 
   let { session, laneColors }: { session: StationSession; laneColors: readonly number[] } = $props();
 
@@ -26,6 +27,12 @@
     return matched.slice(0, MAX_ROWS);
   });
 
+  /** A signal's value now and the least and most seen, written alike, as its row has been over the last minute. */
+  function written(signal: SignalInfo): { value: string; min: string; max: string } {
+    const [value, min, max] = steady.numbers(`panel.${signal.id}`, signal.last, signal.min, signal.max);
+    return { value: value!, min: min!, max: max! };
+  }
+
   function colorCss(id: string): string {
     return `#${session.colorOf(id, laneColors).toString(16).padStart(6, '0')}`;
   }
@@ -42,6 +49,7 @@
   <ul>
     {#each shown as signal (signal.id)}
       {@const pinned = session.pinned.includes(signal.id)}
+      {@const said = written(signal)}
       <li>
         <button
           class="signal"
@@ -53,9 +61,9 @@
         >
           <span class="dot" style:background={pinned ? colorCss(signal.id) : 'transparent'}></span>
           <span class="path">{signal.label ?? shortPath(signal.path, 30)}</span>
-          <span class="num value">{formatValue(signal.last)}</span>
-          <span class="num range" title="{formatValue(signal.min)} to {formatValue(signal.max)}">
-            <span class="min">{formatValue(signal.min)}</span><span class="between">…</span><span class="max">{formatValue(signal.max)}</span>
+          <span class="num value">{said.value}</span>
+          <span class="num range" title="{said.min} to {said.max}">
+            <span class="min">{said.min}</span><span class="between">…</span><span class="max">{said.max}</span>
           </span>
         </button>
       </li>

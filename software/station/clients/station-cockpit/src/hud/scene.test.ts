@@ -740,7 +740,8 @@ describe('a component made on the way', () => {
     const readout = scene.texts.find((item) => item.key === `${key}.0.value`)!;
     expect(readout.size * readout.text.length * 0.62).toBeLessThanOrEqual(scene.regions.placed.find((placed) => placed.component.kind === 'servo-panel')!.rect.w / 4 - 24);
     expect([text('2.0.now'), text('2.0.min'), text('2.0.max')]).toEqual(['120', '0', '600']);
-    expect([text('2.2.now'), text('2.2.min'), text('2.2.max')]).toEqual(['12.1', '0', '14']);
+    // The least and most are written as the value now is: one decimal each, not 0 and 14 beside 12.1.
+    expect([text('2.2.now'), text('2.2.min'), text('2.2.max')]).toEqual(['12.1', '0.0', '14.0']);
     // The unit is said once, over the columns, where every row is in the same one; these are not.
     expect([text('2.heading.now'), text('2.heading.min'), text('2.heading.max')]).toEqual(['now', 'least', 'most']);
     // Only finite coordinates, and every key one of a kind.

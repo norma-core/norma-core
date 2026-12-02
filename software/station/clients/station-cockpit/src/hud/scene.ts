@@ -1,6 +1,6 @@
 import type { ThermalPalette } from '@normacore/station-client';
 import { TRACE_SAMPLES } from '../console/trace.ts';
-import { charactersIn, clipText, fitText, fitValue, formatClock, formatDuration, formatStamp, shortPath } from '../lib/format.ts';
+import { charactersIn, clipText, fitText, formatClock, formatDuration, formatStamp, shortPath } from '../lib/format.ts';
 import { windowTicks, type TimeWindow } from '../timeline/model.ts';
 import { defaultTree } from '../layout/default.ts';
 import { kindOf } from '../layout/kinds.ts';
@@ -8,6 +8,7 @@ import { parseOrbit, type Orbit } from '../layout/orbit.ts';
 import { DEFAULT_VIEW, cameraNameFor, type ViewCamera } from '../layout/views.ts';
 import { isComponent, resolveTree, sketchTree, type ComponentRef, type LayoutNode, type Placed } from '../layout/tree.ts';
 import { drawComponent } from './components.ts';
+import { steady } from './steady.ts';
 import type { ThermalPicture } from './protocol.ts';
 import { qualified } from '../console/sites.ts';
 import { mergeRecordings } from '../timeline/merge.ts';
@@ -755,7 +756,9 @@ export function buildScene(input: SceneInput): Scene {
   readouts.forEach((readout, column) => {
     const x = status.x + 24 + column * readoutWidth;
     const room = Math.max(0, readoutWidth - 8);
-    const value = fitValue(readout.value, room, readoutSize(readout.value.length));
+    // Set as the readout has been over the last minute: a round trip that crosses 100 ms does not shrink it for a moment.
+    const valueKey = `${statusKey}.readout.${readout.key}.value`;
+    const value = { text: readout.value, size: steady.size(valueKey, readout.value, room, readoutSize(steady.length(valueKey, readout.value))) };
     const label = fitText(readout.label, room, 12, 9, 0.56);
     // Smaller type sits a little lower, so that the readouts share a line.
     const y = status.y + status.h - 54 + (30 - value.size) * 0.8;
@@ -802,7 +805,8 @@ export function buildScene(input: SceneInput): Scene {
     // In a lane of a wide panel's second column the name is set smaller, so that less of it is cut out of its middle.
     const nameSize = rect.w < 280 ? 14 : 17;
     const label = fitText(shortPath(lane.label, Math.max(1, charactersIn(rect.w - 44, nameSize, 0.56))), Math.max(0, rect.w - 44), nameSize, 10, 0.56);
-    const value = fitValue(lane.valueText, Math.min(Math.max(0, textWidth - 6), Math.max(0, rect.w - 34)), clamp(rect.h * 0.42, 26, 48));
+    // Set as the lane's value has been over the last minute, not to fit what it says just now.
+    const value = { text: lane.valueText, size: steady.size(`${key}.value`, lane.valueText, Math.min(Math.max(0, textWidth - 6), Math.max(0, rect.w - 34)), clamp(rect.h * 0.42, 26, 48)) };
     texts.push(say(`${key}.label`, label.text, rect.x + 22, rect.y + 12 + (17 - nameSize), label.size, colors.inkMuted, 'display', text.label, 'left'));
     texts.push(say(`${key}.value`, value.text, rect.x + 22, rect.y + 36, value.size, colors.ink, 'mono', text.value, 'left'));
     // In a narrow lane the range would run into the name; it is left out there.
@@ -965,8 +969,11 @@ export function buildScene(input: SceneInput): Scene {
     const { picture } = thermal;
     // The readings go in the corner across from the name, where the camera is calibrated: what the colours run between, and the centre's own
     // before it. Each is left out where it would leave the name less than ten characters: the name is what the tile is for.
-    const measured = picture && picture.min !== null && picture.max !== null ? `${picture.min.toFixed(1)} … ${picture.max.toFixed(1)} °C` : null;
-    const spot = measured && picture?.center != null ? `centre ${picture.center.toFixed(1)} °C` : null;
+    // Each is held as wide as it has been over the last minute, padded on the left: it is set from the corner, so a reading
+    // that loses a digit does not let the name in and out, nor move the one beside it.
+    const held = (part: string, words: string): string => words.padStart(steady.length(`thermal.${key}.${part}`, words));
+    const measured = picture && picture.min !== null && picture.max !== null ? held('range', `${picture.min.toFixed(1)} … ${picture.max.toFixed(1)} °C`) : null;
+    const spot = measured && picture?.center != null ? held('center', `centre ${picture.center.toFixed(1)} °C`) : null;
     const name = tile.x + (onBench(thermal) ? MARK.name : 16);
     /** The room the name keeps under readings in the corner: a gap before them and between them, and the tile's margin beyond. */
     const roomUnder = (...readings: string[]): number => tile.x + tile.w - 16 - name - (readings.length === 0 ? 0 : 12 + readings.reduce((sum, reading) => sum + reading.length * READING_CHARACTER, 0) + 14 * (readings.length - 1));

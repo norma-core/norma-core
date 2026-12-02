@@ -12,7 +12,8 @@
 
 import type { Part } from '../layout/parts.ts';
 import { resolveTree } from '../layout/tree.ts';
-import { charactersIn, fitText, fitValue, formatValue as laneValue, shortPath } from '../lib/format.ts';
+import { charactersIn, fitText, formatValue as laneValue, shortPath } from '../lib/format.ts';
+import { steady } from './steady.ts';
 import type { ComponentInput, Rect, SceneRect, SceneText, SignalShown } from './scene.ts';
 import type { HudTheme } from './theme.ts';
 
@@ -75,11 +76,20 @@ function rowLabel(signal: SignalShown, rows: readonly SignalShown[], ownBus: str
  * 906M and B are 906MB, not 906M B.
  */
 export function said(signal: Pick<SignalShown, 'value' | 'unit'>): string {
-  const value = formatValue(signal.value);
-  if (!signal.unit || signal.value === null) {
+  return withUnit(formatValue(signal.value), signal.unit);
+}
+
+/** A value already written, with its unit: straight after a prefix, after a space otherwise, and none after a dash. */
+export function withUnit(value: string, unit: string | undefined): string {
+  if (!unit || value === '—') {
     return value;
   }
-  return /[^\d.]$/.test(value) ? `${value}${signal.unit}` : `${value} ${signal.unit}`;
+  return /[^\d.]$/.test(value) ? `${value}${unit}` : `${value} ${unit}`;
+}
+
+/** A signal's value now, with its unit, written as the label `key` has written it over the last minute (`steady.ts`). */
+function saidSteadily(key: string, signal: SignalShown): string {
+  return withUnit(steady.number(key, signal.value), signal.unit);
 }
 
 /** Draws a component in the rectangle the tree gave it, in the site the tree put it in: the same kind and key may be placed in another site too. */
@@ -152,10 +162,11 @@ function drawReadout(rect: Rect, signal: SignalShown | undefined, ownBus: string
     nothingToShow(rect, key, theme, into);
     return;
   }
-  const words = said(signal);
+  // Written, and set, as the readout has been over the last minute: its size follows the longest it said, not this.
+  const words = saidSteadily(`${key}.value`, signal);
   const width = Math.max(0, rect.w - SIDE * 2 - (beside ? NAME_ROOM : 0));
-  const size = clamp(Math.min(rect.h * (over ? 0.4 : 0.7), (width / words.length) * 1.5), 12, 56);
-  const value = fitValue(words, width, size);
+  const size = clamp(Math.min(rect.h * (over ? 0.4 : 0.7), (width / steady.length(`${key}.value`, words)) * 1.5), 12, 56);
+  const value = { text: words, size: steady.size(`${key}.value`, words, width, size) };
   if (over || beside) {
     const name = signal.named ? signal.label : signal.servo ? servoLabel(signal.servo, ownBus) : signal.label;
     const nameRoom = over ? rect.w - SIDE * 2 : NAME_ROOM;
@@ -205,7 +216,8 @@ function drawBars(rect: Rect, signals: readonly SignalShown[], options: Record<s
     const y = rect.y + index * BAR_PITCH;
     const row = `${key}.${index}`;
     const label = fitText(rowLabel(signal, signals, ownBus), Math.max(0, nameW - 8), 14, 11, 0.56);
-    const reading = fitValue(said(signal), Math.max(0, VALUE_ROOM - 8), 14);
+    const words = saidSteadily(`${row}.value`, signal);
+    const reading = { text: words, size: steady.size(`${row}.value`, words, Math.max(0, VALUE_ROOM - 8), 14) };
     into.texts.push({ key: `${row}.name`, text: label.text, x: rect.x + SIDE, y: y + 4, size: label.size, color: colors.inkMuted, font: fonts.display, weight: text.label, align: 'left', alpha: 1, tracking: 0 });
     into.texts.push({ key: `${row}.value`, text: reading.text, x: rect.x + rect.w - SIDE, y: y + 4, size: reading.size, color: colors.ink, font: fonts.mono, weight: text.readout, align: 'right', alpha: 1, tracking: 0 });
     const x = rect.x + SIDE + nameW + 8;
@@ -262,10 +274,12 @@ function drawTable(rect: Rect, signals: readonly SignalShown[], ownBus: string |
     const row = `${key}.${index}`;
     const name = fitText(rowLabel(signal, signals, ownBus), Math.max(0, now - rect.x - SIDE - 8), 14, 11, 0.56);
     into.texts.push({ key: `${row}.name`, text: name.text, x: rect.x + SIDE, y, size: name.size, color: colors.inkMuted, font: fonts.display, weight: text.label, align: 'left', alpha: 1, tracking: 0 });
-    column(`${index}.now`, formatValue(signal.value), now, y, 14, colors.ink, text.readout);
+    // The value now and the least and most seen are written alike, as the row has been over the last minute.
+    const [nowText, leastText, mostText] = steady.numbers(row, signal.value, signal.min, signal.max);
+    column(`${index}.now`, nowText!, now, y, 14, colors.ink, text.readout);
     if (roomForRange) {
-      column(`${index}.min`, formatValue(signal.min), least, y, 14, colors.inkFaint, text.readout);
-      column(`${index}.max`, formatValue(signal.max), most, y, 14, colors.inkFaint, text.readout);
+      column(`${index}.min`, leastText!, least, y, 14, colors.inkFaint, text.readout);
+      column(`${index}.max`, mostText!, most, y, 14, colors.inkFaint, text.readout);
     }
   }
 }
