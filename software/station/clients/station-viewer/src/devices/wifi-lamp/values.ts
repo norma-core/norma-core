@@ -1,4 +1,5 @@
 import { wifi_lamp } from '@/api/proto.js';
+import { WIFI_LAMP_JOINTS } from './command-builders';
 
 // Pure formatting for the lamp card.
 
@@ -82,13 +83,13 @@ export function formatWifiLampCommand(command: wifi_lamp.ICommand | null | undef
     const parts = ['light'];
     if (light.mode) parts.push(light.mode);
     if (light.color) parts.push(light.color);
-    if (light.hasBri) parts.push(`bri ${light.bri ?? 0}`);
+    if (light.bri !== null && light.bri !== undefined) parts.push(`bri ${light.bri}`);
     if (light.spd) parts.push(`spd ${light.spd}`);
     return parts.join(' ');
   }
   if (command.pose) {
     const p = command.pose;
-    const parts = (['yaw', 'shoulder', 'elbow', 'wrist', 'roll'] as const)
+    const parts = WIFI_LAMP_JOINTS
       .filter((name) => p[name] !== null && p[name] !== undefined)
       .map((name) => `${name} ${Math.round(p[name] ?? 0)}`);
     if (p.speed) parts.push(`speed ${p.speed}`);

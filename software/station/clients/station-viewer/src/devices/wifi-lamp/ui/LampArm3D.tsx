@@ -9,8 +9,7 @@ import { appendHash } from '@/utils/asset-hashes';
 import { getRendererThemeColors } from '@/utils/theme-colors';
 import { LAMP_PRINT_LOOK, ringGlow, urdfJointAngles } from '../arm';
 
-// Copy of hardware/lamp/simulation/nc_lamp.urdf and its meshes (shared with the
-// USB servo-bus Lamp model).
+// Copy of hardware/lamp/simulation/nc_lamp.urdf and its meshes.
 const LAMP_URDF = 'devices/lamp/nc_lamp.urdf';
 
 interface Scene {
@@ -22,7 +21,10 @@ interface Scene {
   robot: URDFRobot | null;
   /** The window disc's material, lit with the ring's colour. */
   disc: THREE.MeshStandardMaterial | null;
+  /** Pending animation frame, 0 when none. */
   frame: number;
+  /** Draws the scene on the next frame; the view only redraws when something changes. */
+  requestRender: () => void;
 }
 
 function disposeTree(root: THREE.Object3D) {
@@ -35,12 +37,6 @@ function disposeTree(root: THREE.Object3D) {
   });
 }
 
-/**
- * The lamp arm drawn from its URDF at the joint angles the lamp reports. The
- * firmware's degrees follow the URDF convention (shoulder 90 = pointing up), so
- * they go in unchanged; limits are ignored so the drawing shows what the lamp
- * says even where the firmware's limits are wider than the URDF's.
- */
 /** Swaps the URDF's plain colours for the printed lamp's; returns the disc material. */
 function applyPrintLook(robot: URDFRobot): THREE.MeshStandardMaterial | null {
   const made = new Map<string, THREE.MeshStandardMaterial>();
@@ -68,6 +64,12 @@ function applyPrintLook(robot: URDFRobot): THREE.MeshStandardMaterial | null {
   return made.get('clear') ?? null;
 }
 
+/**
+ * The lamp arm drawn from its URDF at the joint angles the lamp reports. The
+ * firmware's degrees follow the URDF convention (shoulder 90 = pointing up), so
+ * they go in unchanged; limits are ignored so the drawing shows what the lamp
+ * says even where the firmware's limits are wider than the URDF's.
+ */
 export default function LampArm3D({ joints, pixels }: { joints: wifi_lamp.IJoint[]; pixels?: Uint8Array | null }) {
   const { theme } = useTheme();
   const mountRef = useRef<HTMLDivElement>(null);
@@ -83,6 +85,7 @@ export default function LampArm3D({ joints, pixels }: { joints: wifi_lamp.IJoint
     const glow = ringGlow(pixelsRef.current);
     disc.emissive.setRGB(...(glow ?? [0, 0, 0]));
     disc.emissiveIntensity = glow ? 0.9 : 0;
+    sceneRef.current?.requestRender();
   };
 
   const applyJoints = () => {
@@ -91,6 +94,7 @@ export default function LampArm3D({ joints, pixels }: { joints: wifi_lamp.IJoint
     for (const [name, angle] of Object.entries(urdfJointAngles(jointsRef.current))) {
       robot.joints[name]?.setJointValue(angle);
     }
+    sceneRef.current?.requestRender();
   };
 
   useEffect(() => {
@@ -117,7 +121,26 @@ export default function LampArm3D({ joints, pixels }: { joints: wifi_lamp.IJoint
     controls.maxDistance = 2;
     controls.update();
 
-    const current: Scene = { renderer, scene, camera, controls, grid: null, robot: null, disc: null, frame: 0 };
+    const current: Scene = {
+      renderer,
+      scene,
+      camera,
+      controls,
+      grid: null,
+      robot: null,
+      disc: null,
+      frame: 0,
+      requestRender: () => {
+        if (current.frame === 0) current.frame = requestAnimationFrame(render);
+      },
+    };
+    // Damping keeps sending 'change' from update() until the camera settles.
+    const render = () => {
+      current.frame = 0;
+      controls.update();
+      renderer.render(scene, camera);
+    };
+    controls.addEventListener('change', current.requestRender);
     sceneRef.current = current;
 
     // urdf-loader puts the URDF's material on each mesh as it arrives, after the
@@ -129,15 +152,22 @@ export default function LampArm3D({ joints, pixels }: { joints: wifi_lamp.IJoint
       applyGlow();
     };
     const loader = new URDFLoader(manager);
-    loader.loadMeshCb = (path, manager, done) => {
-      new STLLoader(manager).load(
+    loader.loadMeshCb = (path, meshManager, done) => {
+      new STLLoader(meshManager).load(
         appendHash(path),
         // The URDF's own material replaces this one once the mesh is in place.
-        (geometry) => done(new THREE.Mesh(geometry, new THREE.MeshPhongMaterial({ color: 0x888888 }))),
+        (geometry) => {
+          if (sceneRef.current !== current) {
+            geometry.dispose();
+            done(new THREE.Object3D());
+            return;
+          }
+          done(new THREE.Mesh(geometry, new THREE.MeshPhongMaterial({ color: 0x888888 })));
+        },
         undefined,
         (error) => {
           console.error('Failed to load lamp mesh', path, error);
-          done(null as unknown as THREE.Object3D, error as Error);
+          done(new THREE.Object3D(), error instanceof Error ? error : new Error(String(error)));
         },
       );
     };
@@ -156,24 +186,21 @@ export default function LampArm3D({ joints, pixels }: { joints: wifi_lamp.IJoint
       applyJoints();
     });
 
-    const animate = () => {
-      current.frame = requestAnimationFrame(animate);
-      controls.update();
-      renderer.render(scene, camera);
-    };
-    animate();
+    current.requestRender();
 
     const resize = new ResizeObserver(() => {
       const { clientWidth, clientHeight } = mount;
       renderer.setSize(clientWidth, clientHeight);
       camera.aspect = clientWidth / Math.max(1, clientHeight);
       camera.updateProjectionMatrix();
+      current.requestRender();
     });
     resize.observe(mount);
 
     return () => {
       resize.disconnect();
       cancelAnimationFrame(current.frame);
+      controls.removeEventListener('change', current.requestRender);
       disposeTree(scene);
       scene.clear();
       controls.dispose();
@@ -195,6 +222,7 @@ export default function LampArm3D({ joints, pixels }: { joints: wifi_lamp.IJoint
     }
     current.grid = new THREE.GridHelper(1, 20, colors.gridPrimary, colors.gridSecondary);
     current.scene.add(current.grid);
+    current.requestRender();
   }, [theme]);
 
   useEffect(applyJoints, [joints]);

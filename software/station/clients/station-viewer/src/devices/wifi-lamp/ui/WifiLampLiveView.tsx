@@ -3,19 +3,19 @@ import { wifi_lamp } from '@/api/proto.js';
 import DeviceMetricPill from '@/components/DeviceMetricPill';
 import DeviceStatusBadge from '@/components/DeviceStatusBadge';
 import DeviceWidgetShell from '@/components/DeviceWidgetShell';
-import Ring from './Ring';
 import LampArm3D from './LampArm3D';
+import Ring from './Ring';
 import {
   WIFI_LAMP_BRI_MAX,
+  isWifiLampJointName,
   sendWifiLampCommand,
   wifiLampActionCommand,
   wifiLampBrightnessCommand,
   wifiLampColorCommand,
+  wifiLampJointCommand,
   wifiLampModeCommand,
   wifiLampStopCommand,
   wifiLampTorqueCommand,
-  isWifiLampJointName,
-  wifiLampJointCommand,
 } from '../commands';
 import {
   formatUptime,
@@ -38,16 +38,34 @@ function send(command: wifi_lamp.ICommand) {
   });
 }
 
+/** How long a sent value holds the slider while the lamp has not reported it. */
+const SENT_HOLD_MS = 6000;
+
+/**
+ * A slider's local value while it is dragged and until the lamp reports it.
+ * `commit` sends each value once, so a release followed by a blur does not
+ * send it twice, and a poll in between does not snap the slider back.
+ */
+function useSliderDraft(reported: number, stateKey: string, onSend: (value: number) => void) {
+  const [draft, setDraft] = useState<number | null>(null);
+  const sent = useRef<{ value: number; at: number } | null>(null);
+  useEffect(() => {
+    const pending = sent.current;
+    if (pending && pending.value !== reported && Date.now() - pending.at < SENT_HOLD_MS) return;
+    sent.current = null;
+    setDraft(null);
+  }, [stateKey, reported]);
+  const commit = () => {
+    if (draft === null || draft === reported || draft === sent.current?.value) return;
+    sent.current = { value: draft, at: Date.now() };
+    onSend(draft);
+  };
+  return { shown: draft ?? reported, setDraft, commit };
+}
+
 function BrightnessSlider({ value, stateKey, disabled }: { value: number; stateKey: string; disabled: boolean }) {
   const id = useId();
-  const [draft, setDraft] = useState<number | null>(null);
-  useEffect(() => setDraft(null), [stateKey]);
-  const shown = draft ?? value;
-  const commit = () => {
-    if (draft !== null && draft !== value) {
-      send(wifiLampBrightnessCommand(draft));
-    }
-  };
+  const { shown, setDraft, commit } = useSliderDraft(value, stateKey, (bri) => send(wifiLampBrightnessCommand(bri)));
   return (
     <div className="min-w-0 flex-1">
       <div className="mb-0.5 flex items-center justify-between text-[10px] uppercase text-text-label">
@@ -78,14 +96,9 @@ function JointSlider({ joint, stateKey, disabled }: { joint: wifi_lamp.IJoint; s
   const min = Math.round(joint.min ?? -90);
   const max = Math.round(joint.max ?? 90);
   const target = Math.round(joint.target ?? 0);
-  const [draft, setDraft] = useState<number | null>(null);
-  useEffect(() => setDraft(null), [stateKey]);
-  const shown = draft ?? target;
-  const commit = () => {
-    if (draft !== null && draft !== target && isWifiLampJointName(name)) {
-      send(wifiLampJointCommand(name, draft));
-    }
-  };
+  const { shown, setDraft, commit } = useSliderDraft(target, stateKey, (deg) => {
+    if (isWifiLampJointName(name)) send(wifiLampJointCommand(name, deg));
+  });
   return (
     <div className={`min-w-0 ${joint.ok ? '' : 'text-accent-critical'}`}>
       <div className="mb-0.5 flex items-center justify-between gap-2 text-[10px] uppercase text-text-label">
@@ -188,7 +201,7 @@ function WifiLampLiveView({ rx }: WifiLampLiveViewProps) {
                   disabled={disabled}
                   aria-label="Light colour"
                   onBlur={(event) => {
-                    if (event.currentTarget.value !== light?.color) {
+                    if (event.currentTarget.value !== light?.color?.toLowerCase()) {
                       send(wifiLampColorCommand(event.currentTarget.value));
                     }
                   }}

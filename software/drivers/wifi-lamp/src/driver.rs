@@ -29,9 +29,11 @@ use tokio::time::{Instant, sleep_until};
 
 pub const RX_QUEUE_ID: &str = "wifi-lamp/rx";
 pub const TX_QUEUE_ID: &str = "wifi-lamp/tx";
-pub const DEFAULT_UPDATE_INTERVAL: Duration = Duration::from_secs(15);
-pub const FOLLOW_UP_DELAY: Duration = Duration::from_secs(1);
-pub const FOLLOW_UP_MAX: Duration = Duration::from_secs(30);
+const FOLLOW_UP_DELAY: Duration = Duration::from_secs(1);
+const FOLLOW_UP_MAX: Duration = Duration::from_secs(30);
+/// A command that waited longer than this for an unreachable lamp is dropped,
+/// so old slider moves do not replay once the lamp answers again.
+const COMMAND_MAX_AGE: Duration = Duration::from_secs(3);
 
 /// Command limits (the lamp clamps further to its own joint limits).
 const BRI_MAX: u32 = 255;
@@ -194,13 +196,17 @@ fn validate_command(command: &Command) -> Result<Request, String> {
             if !light.color.is_empty() && !is_valid_color(&light.color) {
                 return Err(format!("colour '{}' is not #rrggbb", light.color));
             }
-            if light.bri > BRI_MAX {
-                return Err(format!("brightness {} is outside 0-{BRI_MAX}", light.bri));
+            if let Some(bri) = light.bri.filter(|bri| *bri > BRI_MAX) {
+                return Err(format!("brightness {bri} is above {BRI_MAX}"));
             }
             if light.spd > SPD_MAX {
-                return Err(format!("speed {} is outside 1-{SPD_MAX}", light.spd));
+                return Err(format!("speed {} is above {SPD_MAX}", light.spd));
             }
-            if light.mode.is_empty() && light.color.is_empty() && !light.has_bri && light.spd == 0 {
+            if light.mode.is_empty()
+                && light.color.is_empty()
+                && light.bri.is_none()
+                && light.spd == 0
+            {
                 return Err("light command changes nothing".to_string());
             }
             Ok(Request::Light(light.clone()))
@@ -276,7 +282,7 @@ fn subscribe_commands(
     normfs: Arc<NormFS>,
     recorder: Arc<Recorder>,
     known: Arc<Mutex<Known>>,
-    worker: mpsc::UnboundedSender<(TxEnvelope, Request)>,
+    worker: mpsc::UnboundedSender<(TxEnvelope, Request, Instant)>,
     snapshot_gate: SnapshotGate,
 ) -> Result<(), normfs::Error> {
     let commands_queue_id = normfs.resolve(station_iface::COMMANDS_QUEUE_ID);
@@ -325,7 +331,7 @@ fn subscribe_commands(
 
                     match validate_command(&decoded) {
                         Ok(action) => {
-                            if worker.send((envelope, action)).is_err() {
+                            if worker.send((envelope, action, Instant::now())).is_err() {
                                 warn!("Wifi lamp worker stopped; command dropped");
                             }
                         }
@@ -363,7 +369,7 @@ async fn run_worker(
     client: LampClient,
     recorder: Arc<Recorder>,
     known: Arc<Mutex<Known>>,
-    mut commands: mpsc::UnboundedReceiver<(TxEnvelope, Request)>,
+    mut commands: mpsc::UnboundedReceiver<(TxEnvelope, Request, Instant)>,
     update_interval: Duration,
 ) {
     let mut first = true;
@@ -373,10 +379,10 @@ async fn run_worker(
         tokio::select! {
             biased;
             command = commands.recv() => {
-                let Some((envelope, action)) = command else {
+                let Some((envelope, action, queued_at)) = command else {
                     break;
                 };
-                run_command(&client, &recorder, &known, envelope, action).await;
+                run_command(&client, &recorder, &known, envelope, action, queued_at).await;
                 last_command = Some(Instant::now());
                 next_poll = Instant::now() + FOLLOW_UP_DELAY;
             }
@@ -428,12 +434,21 @@ async fn run_command(
     known: &Mutex<Known>,
     envelope: TxEnvelope,
     action: Request,
+    queued_at: Instant,
 ) {
-    let result = match &action {
-        Request::Gesture(name) => client.action(name).await,
-        Request::Torque(on) => client.torque(*on).await,
-        Request::Light(light) => client.light(light).await,
-        Request::Pose(pose) => client.pose(pose).await.and_then(refused_pose),
+    let waited = queued_at.elapsed();
+    let result = if waited > COMMAND_MAX_AGE {
+        Err(format!(
+            "expired after {:.1} s waiting for the lamp",
+            waited.as_secs_f32()
+        ))
+    } else {
+        match &action {
+            Request::Gesture(name) => client.action(name).await,
+            Request::Torque(on) => client.torque(*on).await,
+            Request::Light(light) => client.light(light).await,
+            Request::Pose(pose) => client.pose(pose).await.and_then(refused_pose),
+        }
     };
 
     let mut known = known.lock();
@@ -545,8 +560,7 @@ mod tests {
             validate_command(&cmd(Kind::Light(SetLight {
                 mode: "breathe".into(),
                 color: "#FFb15c".into(),
-                has_bri: true,
-                bri: 0,
+                bri: Some(0),
                 spd: 40,
             })))
             .is_ok()
@@ -589,8 +603,7 @@ mod tests {
         );
         assert!(
             light(SetLight {
-                has_bri: true,
-                bri: 256,
+                bri: Some(256),
                 ..Default::default()
             })
             .is_err()

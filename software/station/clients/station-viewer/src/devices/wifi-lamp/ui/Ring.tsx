@@ -15,8 +15,8 @@ export default function Ring({ pixels }: { pixels: Uint8Array | null | undefined
         const a = (led / colors.length) * 2 * Math.PI - Math.PI / 2;
         return (
           <circle
-            // The LED number is the pixel's identity on the ring.
-            key={`led-${led}`}
+            // oxlint-disable-next-line react/no-array-index-key -- The LED number is the pixel's identity on the ring.
+            key={led}
             cx={size / 2 + radius * Math.cos(a)}
             cy={size / 2 + radius * Math.sin(a)}
             r={1.9}

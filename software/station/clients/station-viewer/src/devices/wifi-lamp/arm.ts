@@ -1,7 +1,8 @@
 import type { wifi_lamp } from '@/api/proto.js';
+import type { WifiLampJointName } from './command-builders';
 
 /** Lamp joint name (firmware, /api/lamp) -> URDF joint in nc_lamp.urdf. */
-export const LAMP_URDF_JOINTS: Readonly<Record<string, string>> = {
+const LAMP_URDF_JOINTS: Readonly<Record<WifiLampJointName, string>> = {
   yaw: 'base_yaw',
   shoulder: 'shoulder',
   elbow: 'elbow',
@@ -17,7 +18,7 @@ export const LAMP_URDF_JOINTS: Readonly<Record<string, string>> = {
 export function urdfJointAngles(joints: readonly wifi_lamp.IJoint[] | null | undefined): Record<string, number> {
   const angles: Record<string, number> = {};
   for (const joint of joints ?? []) {
-    const urdf = LAMP_URDF_JOINTS[joint.name ?? ''];
+    const urdf = (LAMP_URDF_JOINTS as Readonly<Record<string, string>>)[joint.name ?? ''];
     if (urdf && joint.ok && Number.isFinite(joint.deg)) {
       angles[urdf] = ((joint.deg ?? 0) * Math.PI) / 180;
     }

@@ -294,8 +294,8 @@ pub fn light_body(light: &SetLight) -> Value {
     if !light.color.is_empty() {
         body.insert("color".into(), json!(light.color));
     }
-    if light.has_bri {
-        body.insert("bri".into(), json!(light.bri));
+    if let Some(bri) = light.bri {
+        body.insert("bri".into(), json!(bri));
     }
     if light.spd != 0 {
         body.insert("spd".into(), json!(light.spd));
@@ -446,8 +446,8 @@ mod tests {
     use super::*;
 
     /// Trimmed copy of a real `/api/lamp` reply from the lamp (firmware 1.0).
-    pub const LAMP: &str = r##"{"torque":true,"speed":900,"acc":40,"action":"","floorBlocked":false,"joints":[{"name":"yaw","id":1,"ok":true,"target":0,"deg":0.6,"ticks":2041,"load":-64,"temp":31,"v":12.100000381469727,"mA":13,"min":-90,"max":90},{"name":"shoulder","id":2,"ok":true,"target":110,"deg":109.8,"ticks":2274,"load":-24,"temp":31,"v":12.1,"mA":0,"min":35,"max":135}],"hold":{"result":"none","ms":0,"maxDeg":0},"led":{"ok":true,"mode":"mood","color":"#ffb15c","color2":"#000000","bri":100,"spd":40,"w":6,"aim":90,"eye":1,"ct":6500,"n":2,"clock":"20:54:32","leds":"000a09ff0010","modes":["off","solid","breathe"],"idle":{"set":"random","now":"mood","choices":["aurora","random"]}},"actions":["desk","rest","wake"],"safePoses":[{"name":"desk","q":[0,110,-40,-30,0]}],"inSafePose":true,"search":{"on":false,"state":"off","target":"","cls":-1,"score":0,"seen":"","stop":0}}"##;
-    pub const STATUS: &str = r#"{"up":623,"heap":126911,"temp":59.1,"wifi":{"ap":false,"ssid":"IKT","ip":"192.168.0.56","rssi":-65},"cam":{"present":true,"ok":false},"boot":{"reason":"power on","lastStage":-1},"app":{"version":"1.0","slot":"ota_1","updating":false}}"#;
+    const LAMP: &str = r##"{"torque":true,"speed":900,"acc":40,"action":"","floorBlocked":false,"joints":[{"name":"yaw","id":1,"ok":true,"target":0,"deg":0.6,"ticks":2041,"load":-64,"temp":31,"v":12.100000381469727,"mA":13,"min":-90,"max":90},{"name":"shoulder","id":2,"ok":true,"target":110,"deg":109.8,"ticks":2274,"load":-24,"temp":31,"v":12.1,"mA":0,"min":35,"max":135}],"hold":{"result":"none","ms":0,"maxDeg":0},"led":{"ok":true,"mode":"mood","color":"#ffb15c","color2":"#000000","bri":100,"spd":40,"w":6,"aim":90,"eye":1,"ct":6500,"n":2,"clock":"20:54:32","leds":"000a09ff0010","modes":["off","solid","breathe"],"idle":{"set":"random","now":"mood","choices":["aurora","random"]}},"actions":["desk","rest","wake"],"safePoses":[{"name":"desk","q":[0,110,-40,-30,0]}],"inSafePose":true,"search":{"on":false,"state":"off","target":"","cls":-1,"score":0,"seen":"","stop":0}}"##;
+    const STATUS: &str = r#"{"up":623,"heap":126911,"temp":59.1,"wifi":{"ap":false,"ssid":"IKT","ip":"192.168.0.56","rssi":-65},"cam":{"present":true,"ok":false},"boot":{"reason":"power on","lastStage":-1},"app":{"version":"1.0","slot":"ota_1","updating":false}}"#;
 
     #[test]
     fn address_from_ip() {
@@ -510,8 +510,7 @@ mod tests {
     fn bodies_have_only_the_changed_fields() {
         let light = SetLight {
             mode: "solid".into(),
-            has_bri: true,
-            bri: 0,
+            bri: Some(0),
             ..Default::default()
         };
         assert_eq!(light_body(&light), json!({"mode": "solid", "bri": 0}));

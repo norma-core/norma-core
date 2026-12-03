@@ -80,12 +80,10 @@ message LampState {
 }
 
 message SetLight {
-    string mode  = 1; // "" = keep
-    string color = 2; // "#rrggbb", "" = keep
-    // Brightness 0-255; has_bri distinguishes 0 (dark) from keep.
-    bool   has_bri = 3;
-    uint32 bri     = 4;
-    uint32 spd     = 5; // 0 = keep
+    string mode         = 1; // "" = keep
+    string color        = 2; // "#rrggbb", "" = keep
+    optional uint32 bri = 3; // 0-255, unset = keep
+    uint32 spd          = 4; // 0 = keep
 }
 
 // Joint targets in degrees; a joint left out keeps its target. The lamp clamps
