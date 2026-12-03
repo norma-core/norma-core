@@ -30,12 +30,12 @@ describe('wifi lamp values', () => {
   it('formats commands, round-tripping through protobuf', () => {
     const roundTrip = (command: wifi_lamp.ICommand) =>
       wifi_lamp.Command.decode(wifi_lamp.Command.encode(command).finish());
-    expect(formatWifiLampCommand(roundTrip({ action: 'wake' }))).toBe('action wake');
+    expect(formatWifiLampCommand(roundTrip({ action: { name: 'wake' } }))).toBe('action wake');
     expect(formatWifiLampCommand(roundTrip(wifiLampStopCommand()))).toBe('stop');
-    expect(formatWifiLampCommand(roundTrip({ torque: false }))).toBe('torque off');
+    expect(formatWifiLampCommand(roundTrip({ torque: { on: false } }))).toBe('torque off');
     expect(formatWifiLampCommand(roundTrip(wifiLampBrightnessCommand(0)))).toBe('light bri 0');
     expect(formatWifiLampCommand(roundTrip(wifiLampColorCommand('#FFB15C')))).toBe('light #ffb15c');
-    expect(formatWifiLampCommand(roundTrip({ pose: { shoulder: 110, elbow: -40.4 } }))).toBe('pose shoulder 110 elbow -40');
+    expect(formatWifiLampCommand(roundTrip({ pose: { joints: [{ name: 'shoulder', deg: 110 }, { name: 'elbow', deg: -40.4 }] } }))).toBe('pose shoulder 110 elbow -40');
     expect(formatWifiLampCommand(roundTrip(wifiLampJointCommand('yaw', 0)))).toBe('pose yaw 0');
     expect(formatWifiLampCommand(roundTrip(wifiLampJointCommand('roll', 300.6)))).toBe('pose roll 180');
   });

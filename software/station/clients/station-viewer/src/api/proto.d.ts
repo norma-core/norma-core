@@ -16473,6 +16473,200 @@ export namespace wifi_lamp {
         public static getTypeUrl(typeUrlPrefix?: string): string;
     }
 
+    /** Properties of a SetAction. */
+    interface ISetAction {
+
+        /** SetAction name */
+        name?: (string|null);
+    }
+
+    /** Represents a SetAction. */
+    class SetAction implements ISetAction {
+
+        /**
+         * Constructs a new SetAction.
+         * @param [properties] Properties to set
+         */
+        constructor(properties?: wifi_lamp.ISetAction);
+
+        /** SetAction name. */
+        public name: string;
+
+        /**
+         * Creates a new SetAction instance using the specified properties.
+         * @param [properties] Properties to set
+         * @returns SetAction instance
+         */
+        public static create(properties?: wifi_lamp.ISetAction): wifi_lamp.SetAction;
+
+        /**
+         * Encodes the specified SetAction message. Does not implicitly {@link wifi_lamp.SetAction.verify|verify} messages.
+         * @param message SetAction message or plain object to encode
+         * @param [writer] Writer to encode to
+         * @returns Writer
+         */
+        public static encode(message: wifi_lamp.ISetAction, writer?: $protobuf.Writer): $protobuf.Writer;
+
+        /**
+         * Encodes the specified SetAction message, length delimited. Does not implicitly {@link wifi_lamp.SetAction.verify|verify} messages.
+         * @param message SetAction message or plain object to encode
+         * @param [writer] Writer to encode to
+         * @returns Writer
+         */
+        public static encodeDelimited(message: wifi_lamp.ISetAction, writer?: $protobuf.Writer): $protobuf.Writer;
+
+        /**
+         * Decodes a SetAction message from the specified reader or buffer.
+         * @param reader Reader or buffer to decode from
+         * @param [length] Message length if known beforehand
+         * @returns SetAction
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        public static decode(reader: ($protobuf.Reader|Uint8Array), length?: number): wifi_lamp.SetAction;
+
+        /**
+         * Decodes a SetAction message from the specified reader or buffer, length delimited.
+         * @param reader Reader or buffer to decode from
+         * @returns SetAction
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        public static decodeDelimited(reader: ($protobuf.Reader|Uint8Array)): wifi_lamp.SetAction;
+
+        /**
+         * Verifies a SetAction message.
+         * @param message Plain object to verify
+         * @returns `null` if valid, otherwise the reason why it is not
+         */
+        public static verify(message: { [k: string]: any }): (string|null);
+
+        /**
+         * Creates a SetAction message from a plain object. Also converts values to their respective internal types.
+         * @param object Plain object
+         * @returns SetAction
+         */
+        public static fromObject(object: { [k: string]: any }): wifi_lamp.SetAction;
+
+        /**
+         * Creates a plain object from a SetAction message. Also converts values to other types if specified.
+         * @param message SetAction
+         * @param [options] Conversion options
+         * @returns Plain object
+         */
+        public static toObject(message: wifi_lamp.SetAction, options?: $protobuf.IConversionOptions): { [k: string]: any };
+
+        /**
+         * Converts this SetAction to JSON.
+         * @returns JSON object
+         */
+        public toJSON(): { [k: string]: any };
+
+        /**
+         * Gets the default type url for SetAction
+         * @param [typeUrlPrefix] your custom typeUrlPrefix(default "type.googleapis.com")
+         * @returns The default type url
+         */
+        public static getTypeUrl(typeUrlPrefix?: string): string;
+    }
+
+    /** Properties of a SetTorque. */
+    interface ISetTorque {
+
+        /** SetTorque on */
+        on?: (boolean|null);
+    }
+
+    /** Represents a SetTorque. */
+    class SetTorque implements ISetTorque {
+
+        /**
+         * Constructs a new SetTorque.
+         * @param [properties] Properties to set
+         */
+        constructor(properties?: wifi_lamp.ISetTorque);
+
+        /** SetTorque on. */
+        public on: boolean;
+
+        /**
+         * Creates a new SetTorque instance using the specified properties.
+         * @param [properties] Properties to set
+         * @returns SetTorque instance
+         */
+        public static create(properties?: wifi_lamp.ISetTorque): wifi_lamp.SetTorque;
+
+        /**
+         * Encodes the specified SetTorque message. Does not implicitly {@link wifi_lamp.SetTorque.verify|verify} messages.
+         * @param message SetTorque message or plain object to encode
+         * @param [writer] Writer to encode to
+         * @returns Writer
+         */
+        public static encode(message: wifi_lamp.ISetTorque, writer?: $protobuf.Writer): $protobuf.Writer;
+
+        /**
+         * Encodes the specified SetTorque message, length delimited. Does not implicitly {@link wifi_lamp.SetTorque.verify|verify} messages.
+         * @param message SetTorque message or plain object to encode
+         * @param [writer] Writer to encode to
+         * @returns Writer
+         */
+        public static encodeDelimited(message: wifi_lamp.ISetTorque, writer?: $protobuf.Writer): $protobuf.Writer;
+
+        /**
+         * Decodes a SetTorque message from the specified reader or buffer.
+         * @param reader Reader or buffer to decode from
+         * @param [length] Message length if known beforehand
+         * @returns SetTorque
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        public static decode(reader: ($protobuf.Reader|Uint8Array), length?: number): wifi_lamp.SetTorque;
+
+        /**
+         * Decodes a SetTorque message from the specified reader or buffer, length delimited.
+         * @param reader Reader or buffer to decode from
+         * @returns SetTorque
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        public static decodeDelimited(reader: ($protobuf.Reader|Uint8Array)): wifi_lamp.SetTorque;
+
+        /**
+         * Verifies a SetTorque message.
+         * @param message Plain object to verify
+         * @returns `null` if valid, otherwise the reason why it is not
+         */
+        public static verify(message: { [k: string]: any }): (string|null);
+
+        /**
+         * Creates a SetTorque message from a plain object. Also converts values to their respective internal types.
+         * @param object Plain object
+         * @returns SetTorque
+         */
+        public static fromObject(object: { [k: string]: any }): wifi_lamp.SetTorque;
+
+        /**
+         * Creates a plain object from a SetTorque message. Also converts values to other types if specified.
+         * @param message SetTorque
+         * @param [options] Conversion options
+         * @returns Plain object
+         */
+        public static toObject(message: wifi_lamp.SetTorque, options?: $protobuf.IConversionOptions): { [k: string]: any };
+
+        /**
+         * Converts this SetTorque to JSON.
+         * @returns JSON object
+         */
+        public toJSON(): { [k: string]: any };
+
+        /**
+         * Gets the default type url for SetTorque
+         * @param [typeUrlPrefix] your custom typeUrlPrefix(default "type.googleapis.com")
+         * @returns The default type url
+         */
+        public static getTypeUrl(typeUrlPrefix?: string): string;
+    }
+
     /** Properties of a SetLight. */
     interface ISetLight {
 
@@ -16481,6 +16675,9 @@ export namespace wifi_lamp {
 
         /** SetLight color */
         color?: (string|null);
+
+        /** SetLight setBri */
+        setBri?: (boolean|null);
 
         /** SetLight bri */
         bri?: (number|null);
@@ -16504,8 +16701,11 @@ export namespace wifi_lamp {
         /** SetLight color. */
         public color: string;
 
+        /** SetLight setBri. */
+        public setBri: boolean;
+
         /** SetLight bri. */
-        public bri?: (number|null);
+        public bri: number;
 
         /** SetLight spd. */
         public spd: number;
@@ -16588,23 +16788,114 @@ export namespace wifi_lamp {
         public static getTypeUrl(typeUrlPrefix?: string): string;
     }
 
+    /** Properties of a JointTarget. */
+    interface IJointTarget {
+
+        /** JointTarget name */
+        name?: (string|null);
+
+        /** JointTarget deg */
+        deg?: (number|null);
+    }
+
+    /** Represents a JointTarget. */
+    class JointTarget implements IJointTarget {
+
+        /**
+         * Constructs a new JointTarget.
+         * @param [properties] Properties to set
+         */
+        constructor(properties?: wifi_lamp.IJointTarget);
+
+        /** JointTarget name. */
+        public name: string;
+
+        /** JointTarget deg. */
+        public deg: number;
+
+        /**
+         * Creates a new JointTarget instance using the specified properties.
+         * @param [properties] Properties to set
+         * @returns JointTarget instance
+         */
+        public static create(properties?: wifi_lamp.IJointTarget): wifi_lamp.JointTarget;
+
+        /**
+         * Encodes the specified JointTarget message. Does not implicitly {@link wifi_lamp.JointTarget.verify|verify} messages.
+         * @param message JointTarget message or plain object to encode
+         * @param [writer] Writer to encode to
+         * @returns Writer
+         */
+        public static encode(message: wifi_lamp.IJointTarget, writer?: $protobuf.Writer): $protobuf.Writer;
+
+        /**
+         * Encodes the specified JointTarget message, length delimited. Does not implicitly {@link wifi_lamp.JointTarget.verify|verify} messages.
+         * @param message JointTarget message or plain object to encode
+         * @param [writer] Writer to encode to
+         * @returns Writer
+         */
+        public static encodeDelimited(message: wifi_lamp.IJointTarget, writer?: $protobuf.Writer): $protobuf.Writer;
+
+        /**
+         * Decodes a JointTarget message from the specified reader or buffer.
+         * @param reader Reader or buffer to decode from
+         * @param [length] Message length if known beforehand
+         * @returns JointTarget
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        public static decode(reader: ($protobuf.Reader|Uint8Array), length?: number): wifi_lamp.JointTarget;
+
+        /**
+         * Decodes a JointTarget message from the specified reader or buffer, length delimited.
+         * @param reader Reader or buffer to decode from
+         * @returns JointTarget
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        public static decodeDelimited(reader: ($protobuf.Reader|Uint8Array)): wifi_lamp.JointTarget;
+
+        /**
+         * Verifies a JointTarget message.
+         * @param message Plain object to verify
+         * @returns `null` if valid, otherwise the reason why it is not
+         */
+        public static verify(message: { [k: string]: any }): (string|null);
+
+        /**
+         * Creates a JointTarget message from a plain object. Also converts values to their respective internal types.
+         * @param object Plain object
+         * @returns JointTarget
+         */
+        public static fromObject(object: { [k: string]: any }): wifi_lamp.JointTarget;
+
+        /**
+         * Creates a plain object from a JointTarget message. Also converts values to other types if specified.
+         * @param message JointTarget
+         * @param [options] Conversion options
+         * @returns Plain object
+         */
+        public static toObject(message: wifi_lamp.JointTarget, options?: $protobuf.IConversionOptions): { [k: string]: any };
+
+        /**
+         * Converts this JointTarget to JSON.
+         * @returns JSON object
+         */
+        public toJSON(): { [k: string]: any };
+
+        /**
+         * Gets the default type url for JointTarget
+         * @param [typeUrlPrefix] your custom typeUrlPrefix(default "type.googleapis.com")
+         * @returns The default type url
+         */
+        public static getTypeUrl(typeUrlPrefix?: string): string;
+    }
+
     /** Properties of a SetPose. */
     interface ISetPose {
 
-        /** SetPose yaw */
-        yaw?: (number|null);
-
-        /** SetPose shoulder */
-        shoulder?: (number|null);
-
-        /** SetPose elbow */
-        elbow?: (number|null);
-
-        /** SetPose wrist */
-        wrist?: (number|null);
-
-        /** SetPose roll */
-        roll?: (number|null);
+        /** SetPose joints */
+        joints?: (wifi_lamp.IJointTarget[]|null);
 
         /** SetPose speed */
         speed?: (number|null);
@@ -16619,20 +16910,8 @@ export namespace wifi_lamp {
          */
         constructor(properties?: wifi_lamp.ISetPose);
 
-        /** SetPose yaw. */
-        public yaw?: (number|null);
-
-        /** SetPose shoulder. */
-        public shoulder?: (number|null);
-
-        /** SetPose elbow. */
-        public elbow?: (number|null);
-
-        /** SetPose wrist. */
-        public wrist?: (number|null);
-
-        /** SetPose roll. */
-        public roll?: (number|null);
+        /** SetPose joints. */
+        public joints: wifi_lamp.IJointTarget[];
 
         /** SetPose speed. */
         public speed: number;
@@ -16719,10 +16998,10 @@ export namespace wifi_lamp {
     interface ICommand {
 
         /** Command action */
-        action?: (string|null);
+        action?: (wifi_lamp.ISetAction|null);
 
         /** Command torque */
-        torque?: (boolean|null);
+        torque?: (wifi_lamp.ISetTorque|null);
 
         /** Command light */
         light?: (wifi_lamp.ISetLight|null);
@@ -16741,19 +17020,16 @@ export namespace wifi_lamp {
         constructor(properties?: wifi_lamp.ICommand);
 
         /** Command action. */
-        public action?: (string|null);
+        public action?: (wifi_lamp.ISetAction|null);
 
         /** Command torque. */
-        public torque?: (boolean|null);
+        public torque?: (wifi_lamp.ISetTorque|null);
 
         /** Command light. */
         public light?: (wifi_lamp.ISetLight|null);
 
         /** Command pose. */
         public pose?: (wifi_lamp.ISetPose|null);
-
-        /** Command kind. */
-        public kind?: ("action"|"torque"|"light"|"pose");
 
         /**
          * Creates a new Command instance using the specified properties.

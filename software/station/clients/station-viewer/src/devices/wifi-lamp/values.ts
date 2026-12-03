@@ -1,5 +1,4 @@
 import { wifi_lamp } from '@/api/proto.js';
-import { WIFI_LAMP_JOINTS } from './command-builders';
 
 export function wifiLampSignalLabel(signalType: wifi_lamp.WifiLampSignalType | null | undefined): string {
   switch (signalType) {
@@ -65,31 +64,29 @@ export function splitActions(state: wifi_lamp.ILampState | null | undefined): { 
   };
 }
 
-/** One line for a command: "action wake", "torque off", "light breathe #ffb15c 100", "pose 0/110/-40/-30/0". */
+/** One line for a command: "action wake", "torque off", "light breathe #ffb15c bri 100", "pose yaw 0 shoulder 110". */
 export function formatWifiLampCommand(command: wifi_lamp.ICommand | null | undefined): string {
   if (!command) {
     return '--';
   }
-  if (command.action !== null && command.action !== undefined) {
-    return command.action ? `action ${command.action}` : 'stop';
+  if (command.action) {
+    return command.action.name ? `action ${command.action.name}` : 'stop';
   }
-  if (command.torque !== null && command.torque !== undefined) {
-    return `torque ${command.torque ? 'on' : 'off'}`;
+  if (command.torque) {
+    return `torque ${command.torque.on ? 'on' : 'off'}`;
   }
   if (command.light) {
     const light = command.light;
     const parts = ['light'];
     if (light.mode) parts.push(light.mode);
     if (light.color) parts.push(light.color);
-    if (light.bri !== null && light.bri !== undefined) parts.push(`bri ${light.bri}`);
+    if (light.setBri) parts.push(`bri ${light.bri ?? 0}`);
     if (light.spd) parts.push(`spd ${light.spd}`);
     return parts.join(' ');
   }
   if (command.pose) {
     const p = command.pose;
-    const parts = WIFI_LAMP_JOINTS
-      .filter((name) => p[name] !== null && p[name] !== undefined)
-      .map((name) => `${name} ${Math.round(p[name] ?? 0)}`);
+    const parts = (p.joints ?? []).map((joint) => `${joint.name || '?'} ${Math.round(joint.deg ?? 0)}`);
     if (p.speed) parts.push(`speed ${p.speed}`);
     return parts.length > 0 ? `pose ${parts.join(' ')}` : 'pose (empty)';
   }

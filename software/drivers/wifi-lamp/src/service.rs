@@ -3,6 +3,9 @@
 //! with the same object as `GET /api/lamp`.
 
 use crate::wifi_lamp_proto::{Joint, LampState, Light, SafePose, SetLight, SetPose};
+
+/// The lamp's joint names, base to head, as `/api/pose` takes them.
+pub const JOINT_NAMES: [&str; 5] = ["yaw", "shoulder", "elbow", "wrist", "roll"];
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
 use hyper::{Method, Request, StatusCode, Uri, header};
@@ -286,8 +289,8 @@ pub fn light_body(light: &SetLight) -> Value {
     if !light.color.is_empty() {
         body.insert("color".into(), json!(light.color));
     }
-    if let Some(bri) = light.bri {
-        body.insert("bri".into(), json!(bri));
+    if light.set_bri {
+        body.insert("bri".into(), json!(light.bri));
     }
     if light.spd != 0 {
         body.insert("spd".into(), json!(light.spd));
@@ -295,24 +298,11 @@ pub fn light_body(light: &SetLight) -> Value {
     Value::Object(body)
 }
 
-/// The joints a pose sets, in the lamp's order and with its names.
-pub fn pose_joints(pose: &SetPose) -> [(&'static str, Option<f32>); 5] {
-    [
-        ("yaw", pose.yaw),
-        ("shoulder", pose.shoulder),
-        ("elbow", pose.elbow),
-        ("wrist", pose.wrist),
-        ("roll", pose.roll),
-    ]
-}
-
 /// Only the joints that are set: the lamp keeps the others at their target.
 pub fn pose_body(pose: &SetPose) -> Value {
     let mut body = Map::new();
-    for (name, value) in pose_joints(pose) {
-        if let Some(value) = value {
-            body.insert(name.into(), json!(value));
-        }
+    for joint in &pose.joints {
+        body.insert(joint.name.clone(), json!(joint.deg));
     }
     if pose.speed != 0 {
         body.insert("speed".into(), json!(pose.speed));
@@ -436,6 +426,7 @@ impl LampClient {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::wifi_lamp_proto::JointTarget;
 
     /// Trimmed copy of a real `/api/lamp` reply from the lamp (firmware 1.0).
     const LAMP: &str = r##"{"torque":true,"speed":900,"acc":40,"action":"","floorBlocked":false,"joints":[{"name":"yaw","id":1,"ok":true,"target":0,"deg":0.6,"ticks":2041,"load":-64,"temp":31,"v":12.100000381469727,"mA":13,"min":-90,"max":90},{"name":"shoulder","id":2,"ok":true,"target":110,"deg":109.8,"ticks":2274,"load":-24,"temp":31,"v":12.1,"mA":0,"min":35,"max":135}],"hold":{"result":"none","ms":0,"maxDeg":0},"led":{"ok":true,"mode":"mood","color":"#ffb15c","color2":"#000000","bri":100,"spd":40,"w":6,"aim":90,"eye":1,"ct":6500,"n":2,"clock":"20:54:32","leds":"000a09ff0010","modes":["off","solid","breathe"],"idle":{"set":"random","now":"mood","choices":["aurora","random"]}},"actions":["desk","rest","wake"],"safePoses":[{"name":"desk","q":[0,110,-40,-30,0]}],"inSafePose":true,"search":{"on":false,"state":"off","target":"","cls":-1,"score":0,"seen":"","stop":0}}"##;
@@ -498,11 +489,19 @@ mod tests {
         assert!(parse_lamp(b"no such action").is_err());
     }
 
+    fn joint(name: &str, deg: f32) -> JointTarget {
+        JointTarget {
+            name: name.into(),
+            deg,
+        }
+    }
+
     #[test]
     fn bodies_have_only_the_changed_fields() {
         let light = SetLight {
             mode: "solid".into(),
-            bri: Some(0),
+            set_bri: true,
+            bri: 0,
             ..Default::default()
         };
         assert_eq!(light_body(&light), json!({"mode": "solid", "bri": 0}));
@@ -514,15 +513,13 @@ mod tests {
         assert_eq!(light_body(&light), json!({"color": "#ff0000", "spd": 20}));
 
         let pose = SetPose {
-            shoulder: Some(90.0),
+            joints: vec![joint("shoulder", 90.0)],
             ..Default::default()
         };
         assert_eq!(pose_body(&pose), json!({"shoulder": 90.0}));
         let pose = SetPose {
-            yaw: Some(-30.0),
-            roll: Some(0.0),
+            joints: vec![joint("yaw", -30.0), joint("roll", 0.0)],
             speed: 600,
-            ..Default::default()
         };
         assert_eq!(
             pose_body(&pose),

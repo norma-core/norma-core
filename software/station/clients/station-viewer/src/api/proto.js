@@ -48031,6 +48031,440 @@ export const wifi_lamp = $root.wifi_lamp = (() => {
         return LampState;
     })();
 
+    wifi_lamp.SetAction = (function() {
+
+        /**
+         * Properties of a SetAction.
+         * @memberof wifi_lamp
+         * @interface ISetAction
+         * @property {string|null} [name] SetAction name
+         */
+
+        /**
+         * Constructs a new SetAction.
+         * @memberof wifi_lamp
+         * @classdesc Represents a SetAction.
+         * @implements ISetAction
+         * @constructor
+         * @param {wifi_lamp.ISetAction=} [properties] Properties to set
+         */
+        function SetAction(properties) {
+            if (properties)
+                for (let keys = Object.keys(properties), i = 0; i < keys.length; ++i)
+                    if (properties[keys[i]] != null && keys[i] !== "__proto__")
+                        this[keys[i]] = properties[keys[i]];
+        }
+
+        /**
+         * SetAction name.
+         * @member {string} name
+         * @memberof wifi_lamp.SetAction
+         * @instance
+         */
+        SetAction.prototype.name = "";
+
+        /**
+         * Creates a new SetAction instance using the specified properties.
+         * @function create
+         * @memberof wifi_lamp.SetAction
+         * @static
+         * @param {wifi_lamp.ISetAction=} [properties] Properties to set
+         * @returns {wifi_lamp.SetAction} SetAction instance
+         */
+        SetAction.create = function create(properties) {
+            return new SetAction(properties);
+        };
+
+        /**
+         * Encodes the specified SetAction message. Does not implicitly {@link wifi_lamp.SetAction.verify|verify} messages.
+         * @function encode
+         * @memberof wifi_lamp.SetAction
+         * @static
+         * @param {wifi_lamp.ISetAction} message SetAction message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        SetAction.encode = function encode(message, writer) {
+            if (!writer)
+                writer = $Writer.create();
+            if (message.name != null && Object.hasOwnProperty.call(message, "name"))
+                writer.uint32(/* id 1, wireType 2 =*/10).string(message.name);
+            return writer;
+        };
+
+        /**
+         * Encodes the specified SetAction message, length delimited. Does not implicitly {@link wifi_lamp.SetAction.verify|verify} messages.
+         * @function encodeDelimited
+         * @memberof wifi_lamp.SetAction
+         * @static
+         * @param {wifi_lamp.ISetAction} message SetAction message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        SetAction.encodeDelimited = function encodeDelimited(message, writer) {
+            return this.encode(message, writer).ldelim();
+        };
+
+        /**
+         * Decodes a SetAction message from the specified reader or buffer.
+         * @function decode
+         * @memberof wifi_lamp.SetAction
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @param {number} [length] Message length if known beforehand
+         * @returns {wifi_lamp.SetAction} SetAction
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        SetAction.decode = function decode(reader, length, error, long) {
+            if (!(reader instanceof $Reader))
+                reader = $Reader.create(reader);
+            if (long === undefined)
+                long = 0;
+            if (long > $Reader.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            let end = length === undefined ? reader.len : reader.pos + length, message = new $root.wifi_lamp.SetAction();
+            while (reader.pos < end) {
+                let tag = reader.uint32();
+                if (tag === error)
+                    break;
+                switch (tag >>> 3) {
+                case 1: {
+                        message.name = reader.string();
+                        break;
+                    }
+                default:
+                    reader.skipType(tag & 7, long);
+                    break;
+                }
+            }
+            return message;
+        };
+
+        /**
+         * Decodes a SetAction message from the specified reader or buffer, length delimited.
+         * @function decodeDelimited
+         * @memberof wifi_lamp.SetAction
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @returns {wifi_lamp.SetAction} SetAction
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        SetAction.decodeDelimited = function decodeDelimited(reader) {
+            if (!(reader instanceof $Reader))
+                reader = new $Reader(reader);
+            return this.decode(reader, reader.uint32());
+        };
+
+        /**
+         * Verifies a SetAction message.
+         * @function verify
+         * @memberof wifi_lamp.SetAction
+         * @static
+         * @param {Object.<string,*>} message Plain object to verify
+         * @returns {string|null} `null` if valid, otherwise the reason why it is not
+         */
+        SetAction.verify = function verify(message, long) {
+            if (typeof message !== "object" || message === null)
+                return "object expected";
+            if (long === undefined)
+                long = 0;
+            if (long > $util.recursionLimit)
+                return "maximum nesting depth exceeded";
+            if (message.name != null && message.hasOwnProperty("name"))
+                if (!$util.isString(message.name))
+                    return "name: string expected";
+            return null;
+        };
+
+        /**
+         * Creates a SetAction message from a plain object. Also converts values to their respective internal types.
+         * @function fromObject
+         * @memberof wifi_lamp.SetAction
+         * @static
+         * @param {Object.<string,*>} object Plain object
+         * @returns {wifi_lamp.SetAction} SetAction
+         */
+        SetAction.fromObject = function fromObject(object, long) {
+            if (object instanceof $root.wifi_lamp.SetAction)
+                return object;
+            if (long === undefined)
+                long = 0;
+            if (long > $util.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            let message = new $root.wifi_lamp.SetAction();
+            if (object.name != null)
+                message.name = String(object.name);
+            return message;
+        };
+
+        /**
+         * Creates a plain object from a SetAction message. Also converts values to other types if specified.
+         * @function toObject
+         * @memberof wifi_lamp.SetAction
+         * @static
+         * @param {wifi_lamp.SetAction} message SetAction
+         * @param {$protobuf.IConversionOptions} [options] Conversion options
+         * @returns {Object.<string,*>} Plain object
+         */
+        SetAction.toObject = function toObject(message, options) {
+            if (!options)
+                options = {};
+            let object = {};
+            if (options.defaults)
+                object.name = "";
+            if (message.name != null && message.hasOwnProperty("name"))
+                object.name = message.name;
+            return object;
+        };
+
+        /**
+         * Converts this SetAction to JSON.
+         * @function toJSON
+         * @memberof wifi_lamp.SetAction
+         * @instance
+         * @returns {Object.<string,*>} JSON object
+         */
+        SetAction.prototype.toJSON = function toJSON() {
+            return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+        };
+
+        /**
+         * Gets the default type url for SetAction
+         * @function getTypeUrl
+         * @memberof wifi_lamp.SetAction
+         * @static
+         * @param {string} [typeUrlPrefix] your custom typeUrlPrefix(default "type.googleapis.com")
+         * @returns {string} The default type url
+         */
+        SetAction.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+            if (typeUrlPrefix === undefined) {
+                typeUrlPrefix = "type.googleapis.com";
+            }
+            return typeUrlPrefix + "/wifi_lamp.SetAction";
+        };
+
+        return SetAction;
+    })();
+
+    wifi_lamp.SetTorque = (function() {
+
+        /**
+         * Properties of a SetTorque.
+         * @memberof wifi_lamp
+         * @interface ISetTorque
+         * @property {boolean|null} [on] SetTorque on
+         */
+
+        /**
+         * Constructs a new SetTorque.
+         * @memberof wifi_lamp
+         * @classdesc Represents a SetTorque.
+         * @implements ISetTorque
+         * @constructor
+         * @param {wifi_lamp.ISetTorque=} [properties] Properties to set
+         */
+        function SetTorque(properties) {
+            if (properties)
+                for (let keys = Object.keys(properties), i = 0; i < keys.length; ++i)
+                    if (properties[keys[i]] != null && keys[i] !== "__proto__")
+                        this[keys[i]] = properties[keys[i]];
+        }
+
+        /**
+         * SetTorque on.
+         * @member {boolean} on
+         * @memberof wifi_lamp.SetTorque
+         * @instance
+         */
+        SetTorque.prototype.on = false;
+
+        /**
+         * Creates a new SetTorque instance using the specified properties.
+         * @function create
+         * @memberof wifi_lamp.SetTorque
+         * @static
+         * @param {wifi_lamp.ISetTorque=} [properties] Properties to set
+         * @returns {wifi_lamp.SetTorque} SetTorque instance
+         */
+        SetTorque.create = function create(properties) {
+            return new SetTorque(properties);
+        };
+
+        /**
+         * Encodes the specified SetTorque message. Does not implicitly {@link wifi_lamp.SetTorque.verify|verify} messages.
+         * @function encode
+         * @memberof wifi_lamp.SetTorque
+         * @static
+         * @param {wifi_lamp.ISetTorque} message SetTorque message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        SetTorque.encode = function encode(message, writer) {
+            if (!writer)
+                writer = $Writer.create();
+            if (message.on != null && Object.hasOwnProperty.call(message, "on"))
+                writer.uint32(/* id 1, wireType 0 =*/8).bool(message.on);
+            return writer;
+        };
+
+        /**
+         * Encodes the specified SetTorque message, length delimited. Does not implicitly {@link wifi_lamp.SetTorque.verify|verify} messages.
+         * @function encodeDelimited
+         * @memberof wifi_lamp.SetTorque
+         * @static
+         * @param {wifi_lamp.ISetTorque} message SetTorque message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        SetTorque.encodeDelimited = function encodeDelimited(message, writer) {
+            return this.encode(message, writer).ldelim();
+        };
+
+        /**
+         * Decodes a SetTorque message from the specified reader or buffer.
+         * @function decode
+         * @memberof wifi_lamp.SetTorque
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @param {number} [length] Message length if known beforehand
+         * @returns {wifi_lamp.SetTorque} SetTorque
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        SetTorque.decode = function decode(reader, length, error, long) {
+            if (!(reader instanceof $Reader))
+                reader = $Reader.create(reader);
+            if (long === undefined)
+                long = 0;
+            if (long > $Reader.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            let end = length === undefined ? reader.len : reader.pos + length, message = new $root.wifi_lamp.SetTorque();
+            while (reader.pos < end) {
+                let tag = reader.uint32();
+                if (tag === error)
+                    break;
+                switch (tag >>> 3) {
+                case 1: {
+                        message.on = reader.bool();
+                        break;
+                    }
+                default:
+                    reader.skipType(tag & 7, long);
+                    break;
+                }
+            }
+            return message;
+        };
+
+        /**
+         * Decodes a SetTorque message from the specified reader or buffer, length delimited.
+         * @function decodeDelimited
+         * @memberof wifi_lamp.SetTorque
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @returns {wifi_lamp.SetTorque} SetTorque
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        SetTorque.decodeDelimited = function decodeDelimited(reader) {
+            if (!(reader instanceof $Reader))
+                reader = new $Reader(reader);
+            return this.decode(reader, reader.uint32());
+        };
+
+        /**
+         * Verifies a SetTorque message.
+         * @function verify
+         * @memberof wifi_lamp.SetTorque
+         * @static
+         * @param {Object.<string,*>} message Plain object to verify
+         * @returns {string|null} `null` if valid, otherwise the reason why it is not
+         */
+        SetTorque.verify = function verify(message, long) {
+            if (typeof message !== "object" || message === null)
+                return "object expected";
+            if (long === undefined)
+                long = 0;
+            if (long > $util.recursionLimit)
+                return "maximum nesting depth exceeded";
+            if (message.on != null && message.hasOwnProperty("on"))
+                if (typeof message.on !== "boolean")
+                    return "on: boolean expected";
+            return null;
+        };
+
+        /**
+         * Creates a SetTorque message from a plain object. Also converts values to their respective internal types.
+         * @function fromObject
+         * @memberof wifi_lamp.SetTorque
+         * @static
+         * @param {Object.<string,*>} object Plain object
+         * @returns {wifi_lamp.SetTorque} SetTorque
+         */
+        SetTorque.fromObject = function fromObject(object, long) {
+            if (object instanceof $root.wifi_lamp.SetTorque)
+                return object;
+            if (long === undefined)
+                long = 0;
+            if (long > $util.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            let message = new $root.wifi_lamp.SetTorque();
+            if (object.on != null)
+                message.on = Boolean(object.on);
+            return message;
+        };
+
+        /**
+         * Creates a plain object from a SetTorque message. Also converts values to other types if specified.
+         * @function toObject
+         * @memberof wifi_lamp.SetTorque
+         * @static
+         * @param {wifi_lamp.SetTorque} message SetTorque
+         * @param {$protobuf.IConversionOptions} [options] Conversion options
+         * @returns {Object.<string,*>} Plain object
+         */
+        SetTorque.toObject = function toObject(message, options) {
+            if (!options)
+                options = {};
+            let object = {};
+            if (options.defaults)
+                object.on = false;
+            if (message.on != null && message.hasOwnProperty("on"))
+                object.on = message.on;
+            return object;
+        };
+
+        /**
+         * Converts this SetTorque to JSON.
+         * @function toJSON
+         * @memberof wifi_lamp.SetTorque
+         * @instance
+         * @returns {Object.<string,*>} JSON object
+         */
+        SetTorque.prototype.toJSON = function toJSON() {
+            return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+        };
+
+        /**
+         * Gets the default type url for SetTorque
+         * @function getTypeUrl
+         * @memberof wifi_lamp.SetTorque
+         * @static
+         * @param {string} [typeUrlPrefix] your custom typeUrlPrefix(default "type.googleapis.com")
+         * @returns {string} The default type url
+         */
+        SetTorque.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+            if (typeUrlPrefix === undefined) {
+                typeUrlPrefix = "type.googleapis.com";
+            }
+            return typeUrlPrefix + "/wifi_lamp.SetTorque";
+        };
+
+        return SetTorque;
+    })();
+
     wifi_lamp.SetLight = (function() {
 
         /**
@@ -48039,6 +48473,7 @@ export const wifi_lamp = $root.wifi_lamp = (() => {
          * @interface ISetLight
          * @property {string|null} [mode] SetLight mode
          * @property {string|null} [color] SetLight color
+         * @property {boolean|null} [setBri] SetLight setBri
          * @property {number|null} [bri] SetLight bri
          * @property {number|null} [spd] SetLight spd
          */
@@ -48075,12 +48510,20 @@ export const wifi_lamp = $root.wifi_lamp = (() => {
         SetLight.prototype.color = "";
 
         /**
-         * SetLight bri.
-         * @member {number|null|undefined} bri
+         * SetLight setBri.
+         * @member {boolean} setBri
          * @memberof wifi_lamp.SetLight
          * @instance
          */
-        SetLight.prototype.bri = null;
+        SetLight.prototype.setBri = false;
+
+        /**
+         * SetLight bri.
+         * @member {number} bri
+         * @memberof wifi_lamp.SetLight
+         * @instance
+         */
+        SetLight.prototype.bri = 0;
 
         /**
          * SetLight spd.
@@ -48089,15 +48532,6 @@ export const wifi_lamp = $root.wifi_lamp = (() => {
          * @instance
          */
         SetLight.prototype.spd = 0;
-
-        // OneOf field names bound to virtual getters and setters
-        let $oneOfFields;
-
-        // Virtual OneOf for proto3 optional field
-        Object.defineProperty(SetLight.prototype, "_bri", {
-            get: $util.oneOfGetter($oneOfFields = ["bri"]),
-            set: $util.oneOfSetter($oneOfFields)
-        });
 
         /**
          * Creates a new SetLight instance using the specified properties.
@@ -48127,10 +48561,12 @@ export const wifi_lamp = $root.wifi_lamp = (() => {
                 writer.uint32(/* id 1, wireType 2 =*/10).string(message.mode);
             if (message.color != null && Object.hasOwnProperty.call(message, "color"))
                 writer.uint32(/* id 2, wireType 2 =*/18).string(message.color);
+            if (message.setBri != null && Object.hasOwnProperty.call(message, "setBri"))
+                writer.uint32(/* id 3, wireType 0 =*/24).bool(message.setBri);
             if (message.bri != null && Object.hasOwnProperty.call(message, "bri"))
-                writer.uint32(/* id 3, wireType 0 =*/24).uint32(message.bri);
+                writer.uint32(/* id 4, wireType 0 =*/32).uint32(message.bri);
             if (message.spd != null && Object.hasOwnProperty.call(message, "spd"))
-                writer.uint32(/* id 4, wireType 0 =*/32).uint32(message.spd);
+                writer.uint32(/* id 5, wireType 0 =*/40).uint32(message.spd);
             return writer;
         };
 
@@ -48180,10 +48616,14 @@ export const wifi_lamp = $root.wifi_lamp = (() => {
                         break;
                     }
                 case 3: {
-                        message.bri = reader.uint32();
+                        message.setBri = reader.bool();
                         break;
                     }
                 case 4: {
+                        message.bri = reader.uint32();
+                        break;
+                    }
+                case 5: {
                         message.spd = reader.uint32();
                         break;
                     }
@@ -48226,18 +48666,18 @@ export const wifi_lamp = $root.wifi_lamp = (() => {
                 long = 0;
             if (long > $util.recursionLimit)
                 return "maximum nesting depth exceeded";
-            let properties = {};
             if (message.mode != null && message.hasOwnProperty("mode"))
                 if (!$util.isString(message.mode))
                     return "mode: string expected";
             if (message.color != null && message.hasOwnProperty("color"))
                 if (!$util.isString(message.color))
                     return "color: string expected";
-            if (message.bri != null && message.hasOwnProperty("bri")) {
-                properties._bri = 1;
+            if (message.setBri != null && message.hasOwnProperty("setBri"))
+                if (typeof message.setBri !== "boolean")
+                    return "setBri: boolean expected";
+            if (message.bri != null && message.hasOwnProperty("bri"))
                 if (!$util.isInteger(message.bri))
                     return "bri: integer expected";
-            }
             if (message.spd != null && message.hasOwnProperty("spd"))
                 if (!$util.isInteger(message.spd))
                     return "spd: integer expected";
@@ -48264,6 +48704,8 @@ export const wifi_lamp = $root.wifi_lamp = (() => {
                 message.mode = String(object.mode);
             if (object.color != null)
                 message.color = String(object.color);
+            if (object.setBri != null)
+                message.setBri = Boolean(object.setBri);
             if (object.bri != null)
                 message.bri = object.bri >>> 0;
             if (object.spd != null)
@@ -48287,17 +48729,18 @@ export const wifi_lamp = $root.wifi_lamp = (() => {
             if (options.defaults) {
                 object.mode = "";
                 object.color = "";
+                object.setBri = false;
+                object.bri = 0;
                 object.spd = 0;
             }
             if (message.mode != null && message.hasOwnProperty("mode"))
                 object.mode = message.mode;
             if (message.color != null && message.hasOwnProperty("color"))
                 object.color = message.color;
-            if (message.bri != null && message.hasOwnProperty("bri")) {
+            if (message.setBri != null && message.hasOwnProperty("setBri"))
+                object.setBri = message.setBri;
+            if (message.bri != null && message.hasOwnProperty("bri"))
                 object.bri = message.bri;
-                if (options.oneofs)
-                    object._bri = "bri";
-            }
             if (message.spd != null && message.hasOwnProperty("spd"))
                 object.spd = message.spd;
             return object;
@@ -48332,17 +48775,254 @@ export const wifi_lamp = $root.wifi_lamp = (() => {
         return SetLight;
     })();
 
+    wifi_lamp.JointTarget = (function() {
+
+        /**
+         * Properties of a JointTarget.
+         * @memberof wifi_lamp
+         * @interface IJointTarget
+         * @property {string|null} [name] JointTarget name
+         * @property {number|null} [deg] JointTarget deg
+         */
+
+        /**
+         * Constructs a new JointTarget.
+         * @memberof wifi_lamp
+         * @classdesc Represents a JointTarget.
+         * @implements IJointTarget
+         * @constructor
+         * @param {wifi_lamp.IJointTarget=} [properties] Properties to set
+         */
+        function JointTarget(properties) {
+            if (properties)
+                for (let keys = Object.keys(properties), i = 0; i < keys.length; ++i)
+                    if (properties[keys[i]] != null && keys[i] !== "__proto__")
+                        this[keys[i]] = properties[keys[i]];
+        }
+
+        /**
+         * JointTarget name.
+         * @member {string} name
+         * @memberof wifi_lamp.JointTarget
+         * @instance
+         */
+        JointTarget.prototype.name = "";
+
+        /**
+         * JointTarget deg.
+         * @member {number} deg
+         * @memberof wifi_lamp.JointTarget
+         * @instance
+         */
+        JointTarget.prototype.deg = 0;
+
+        /**
+         * Creates a new JointTarget instance using the specified properties.
+         * @function create
+         * @memberof wifi_lamp.JointTarget
+         * @static
+         * @param {wifi_lamp.IJointTarget=} [properties] Properties to set
+         * @returns {wifi_lamp.JointTarget} JointTarget instance
+         */
+        JointTarget.create = function create(properties) {
+            return new JointTarget(properties);
+        };
+
+        /**
+         * Encodes the specified JointTarget message. Does not implicitly {@link wifi_lamp.JointTarget.verify|verify} messages.
+         * @function encode
+         * @memberof wifi_lamp.JointTarget
+         * @static
+         * @param {wifi_lamp.IJointTarget} message JointTarget message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        JointTarget.encode = function encode(message, writer) {
+            if (!writer)
+                writer = $Writer.create();
+            if (message.name != null && Object.hasOwnProperty.call(message, "name"))
+                writer.uint32(/* id 1, wireType 2 =*/10).string(message.name);
+            if (message.deg != null && Object.hasOwnProperty.call(message, "deg"))
+                writer.uint32(/* id 2, wireType 5 =*/21).float(message.deg);
+            return writer;
+        };
+
+        /**
+         * Encodes the specified JointTarget message, length delimited. Does not implicitly {@link wifi_lamp.JointTarget.verify|verify} messages.
+         * @function encodeDelimited
+         * @memberof wifi_lamp.JointTarget
+         * @static
+         * @param {wifi_lamp.IJointTarget} message JointTarget message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        JointTarget.encodeDelimited = function encodeDelimited(message, writer) {
+            return this.encode(message, writer).ldelim();
+        };
+
+        /**
+         * Decodes a JointTarget message from the specified reader or buffer.
+         * @function decode
+         * @memberof wifi_lamp.JointTarget
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @param {number} [length] Message length if known beforehand
+         * @returns {wifi_lamp.JointTarget} JointTarget
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        JointTarget.decode = function decode(reader, length, error, long) {
+            if (!(reader instanceof $Reader))
+                reader = $Reader.create(reader);
+            if (long === undefined)
+                long = 0;
+            if (long > $Reader.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            let end = length === undefined ? reader.len : reader.pos + length, message = new $root.wifi_lamp.JointTarget();
+            while (reader.pos < end) {
+                let tag = reader.uint32();
+                if (tag === error)
+                    break;
+                switch (tag >>> 3) {
+                case 1: {
+                        message.name = reader.string();
+                        break;
+                    }
+                case 2: {
+                        message.deg = reader.float();
+                        break;
+                    }
+                default:
+                    reader.skipType(tag & 7, long);
+                    break;
+                }
+            }
+            return message;
+        };
+
+        /**
+         * Decodes a JointTarget message from the specified reader or buffer, length delimited.
+         * @function decodeDelimited
+         * @memberof wifi_lamp.JointTarget
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @returns {wifi_lamp.JointTarget} JointTarget
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        JointTarget.decodeDelimited = function decodeDelimited(reader) {
+            if (!(reader instanceof $Reader))
+                reader = new $Reader(reader);
+            return this.decode(reader, reader.uint32());
+        };
+
+        /**
+         * Verifies a JointTarget message.
+         * @function verify
+         * @memberof wifi_lamp.JointTarget
+         * @static
+         * @param {Object.<string,*>} message Plain object to verify
+         * @returns {string|null} `null` if valid, otherwise the reason why it is not
+         */
+        JointTarget.verify = function verify(message, long) {
+            if (typeof message !== "object" || message === null)
+                return "object expected";
+            if (long === undefined)
+                long = 0;
+            if (long > $util.recursionLimit)
+                return "maximum nesting depth exceeded";
+            if (message.name != null && message.hasOwnProperty("name"))
+                if (!$util.isString(message.name))
+                    return "name: string expected";
+            if (message.deg != null && message.hasOwnProperty("deg"))
+                if (typeof message.deg !== "number")
+                    return "deg: number expected";
+            return null;
+        };
+
+        /**
+         * Creates a JointTarget message from a plain object. Also converts values to their respective internal types.
+         * @function fromObject
+         * @memberof wifi_lamp.JointTarget
+         * @static
+         * @param {Object.<string,*>} object Plain object
+         * @returns {wifi_lamp.JointTarget} JointTarget
+         */
+        JointTarget.fromObject = function fromObject(object, long) {
+            if (object instanceof $root.wifi_lamp.JointTarget)
+                return object;
+            if (long === undefined)
+                long = 0;
+            if (long > $util.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            let message = new $root.wifi_lamp.JointTarget();
+            if (object.name != null)
+                message.name = String(object.name);
+            if (object.deg != null)
+                message.deg = Number(object.deg);
+            return message;
+        };
+
+        /**
+         * Creates a plain object from a JointTarget message. Also converts values to other types if specified.
+         * @function toObject
+         * @memberof wifi_lamp.JointTarget
+         * @static
+         * @param {wifi_lamp.JointTarget} message JointTarget
+         * @param {$protobuf.IConversionOptions} [options] Conversion options
+         * @returns {Object.<string,*>} Plain object
+         */
+        JointTarget.toObject = function toObject(message, options) {
+            if (!options)
+                options = {};
+            let object = {};
+            if (options.defaults) {
+                object.name = "";
+                object.deg = 0;
+            }
+            if (message.name != null && message.hasOwnProperty("name"))
+                object.name = message.name;
+            if (message.deg != null && message.hasOwnProperty("deg"))
+                object.deg = options.json && !isFinite(message.deg) ? String(message.deg) : message.deg;
+            return object;
+        };
+
+        /**
+         * Converts this JointTarget to JSON.
+         * @function toJSON
+         * @memberof wifi_lamp.JointTarget
+         * @instance
+         * @returns {Object.<string,*>} JSON object
+         */
+        JointTarget.prototype.toJSON = function toJSON() {
+            return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+        };
+
+        /**
+         * Gets the default type url for JointTarget
+         * @function getTypeUrl
+         * @memberof wifi_lamp.JointTarget
+         * @static
+         * @param {string} [typeUrlPrefix] your custom typeUrlPrefix(default "type.googleapis.com")
+         * @returns {string} The default type url
+         */
+        JointTarget.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+            if (typeUrlPrefix === undefined) {
+                typeUrlPrefix = "type.googleapis.com";
+            }
+            return typeUrlPrefix + "/wifi_lamp.JointTarget";
+        };
+
+        return JointTarget;
+    })();
+
     wifi_lamp.SetPose = (function() {
 
         /**
          * Properties of a SetPose.
          * @memberof wifi_lamp
          * @interface ISetPose
-         * @property {number|null} [yaw] SetPose yaw
-         * @property {number|null} [shoulder] SetPose shoulder
-         * @property {number|null} [elbow] SetPose elbow
-         * @property {number|null} [wrist] SetPose wrist
-         * @property {number|null} [roll] SetPose roll
+         * @property {Array.<wifi_lamp.IJointTarget>|null} [joints] SetPose joints
          * @property {number|null} [speed] SetPose speed
          */
 
@@ -48355,6 +49035,7 @@ export const wifi_lamp = $root.wifi_lamp = (() => {
          * @param {wifi_lamp.ISetPose=} [properties] Properties to set
          */
         function SetPose(properties) {
+            this.joints = [];
             if (properties)
                 for (let keys = Object.keys(properties), i = 0; i < keys.length; ++i)
                     if (properties[keys[i]] != null && keys[i] !== "__proto__")
@@ -48362,44 +49043,12 @@ export const wifi_lamp = $root.wifi_lamp = (() => {
         }
 
         /**
-         * SetPose yaw.
-         * @member {number|null|undefined} yaw
+         * SetPose joints.
+         * @member {Array.<wifi_lamp.IJointTarget>} joints
          * @memberof wifi_lamp.SetPose
          * @instance
          */
-        SetPose.prototype.yaw = null;
-
-        /**
-         * SetPose shoulder.
-         * @member {number|null|undefined} shoulder
-         * @memberof wifi_lamp.SetPose
-         * @instance
-         */
-        SetPose.prototype.shoulder = null;
-
-        /**
-         * SetPose elbow.
-         * @member {number|null|undefined} elbow
-         * @memberof wifi_lamp.SetPose
-         * @instance
-         */
-        SetPose.prototype.elbow = null;
-
-        /**
-         * SetPose wrist.
-         * @member {number|null|undefined} wrist
-         * @memberof wifi_lamp.SetPose
-         * @instance
-         */
-        SetPose.prototype.wrist = null;
-
-        /**
-         * SetPose roll.
-         * @member {number|null|undefined} roll
-         * @memberof wifi_lamp.SetPose
-         * @instance
-         */
-        SetPose.prototype.roll = null;
+        SetPose.prototype.joints = $util.emptyArray;
 
         /**
          * SetPose speed.
@@ -48408,39 +49057,6 @@ export const wifi_lamp = $root.wifi_lamp = (() => {
          * @instance
          */
         SetPose.prototype.speed = 0;
-
-        // OneOf field names bound to virtual getters and setters
-        let $oneOfFields;
-
-        // Virtual OneOf for proto3 optional field
-        Object.defineProperty(SetPose.prototype, "_yaw", {
-            get: $util.oneOfGetter($oneOfFields = ["yaw"]),
-            set: $util.oneOfSetter($oneOfFields)
-        });
-
-        // Virtual OneOf for proto3 optional field
-        Object.defineProperty(SetPose.prototype, "_shoulder", {
-            get: $util.oneOfGetter($oneOfFields = ["shoulder"]),
-            set: $util.oneOfSetter($oneOfFields)
-        });
-
-        // Virtual OneOf for proto3 optional field
-        Object.defineProperty(SetPose.prototype, "_elbow", {
-            get: $util.oneOfGetter($oneOfFields = ["elbow"]),
-            set: $util.oneOfSetter($oneOfFields)
-        });
-
-        // Virtual OneOf for proto3 optional field
-        Object.defineProperty(SetPose.prototype, "_wrist", {
-            get: $util.oneOfGetter($oneOfFields = ["wrist"]),
-            set: $util.oneOfSetter($oneOfFields)
-        });
-
-        // Virtual OneOf for proto3 optional field
-        Object.defineProperty(SetPose.prototype, "_roll", {
-            get: $util.oneOfGetter($oneOfFields = ["roll"]),
-            set: $util.oneOfSetter($oneOfFields)
-        });
 
         /**
          * Creates a new SetPose instance using the specified properties.
@@ -48466,18 +49082,11 @@ export const wifi_lamp = $root.wifi_lamp = (() => {
         SetPose.encode = function encode(message, writer) {
             if (!writer)
                 writer = $Writer.create();
-            if (message.yaw != null && Object.hasOwnProperty.call(message, "yaw"))
-                writer.uint32(/* id 1, wireType 5 =*/13).float(message.yaw);
-            if (message.shoulder != null && Object.hasOwnProperty.call(message, "shoulder"))
-                writer.uint32(/* id 2, wireType 5 =*/21).float(message.shoulder);
-            if (message.elbow != null && Object.hasOwnProperty.call(message, "elbow"))
-                writer.uint32(/* id 3, wireType 5 =*/29).float(message.elbow);
-            if (message.wrist != null && Object.hasOwnProperty.call(message, "wrist"))
-                writer.uint32(/* id 4, wireType 5 =*/37).float(message.wrist);
-            if (message.roll != null && Object.hasOwnProperty.call(message, "roll"))
-                writer.uint32(/* id 5, wireType 5 =*/45).float(message.roll);
+            if (message.joints != null && message.joints.length)
+                for (let i = 0; i < message.joints.length; ++i)
+                    $root.wifi_lamp.JointTarget.encode(message.joints[i], writer.uint32(/* id 1, wireType 2 =*/10).fork()).ldelim();
             if (message.speed != null && Object.hasOwnProperty.call(message, "speed"))
-                writer.uint32(/* id 6, wireType 0 =*/48).uint32(message.speed);
+                writer.uint32(/* id 2, wireType 0 =*/16).uint32(message.speed);
             return writer;
         };
 
@@ -48519,26 +49128,12 @@ export const wifi_lamp = $root.wifi_lamp = (() => {
                     break;
                 switch (tag >>> 3) {
                 case 1: {
-                        message.yaw = reader.float();
+                        if (!(message.joints && message.joints.length))
+                            message.joints = [];
+                        message.joints.push($root.wifi_lamp.JointTarget.decode(reader, reader.uint32(), undefined, long + 1));
                         break;
                     }
                 case 2: {
-                        message.shoulder = reader.float();
-                        break;
-                    }
-                case 3: {
-                        message.elbow = reader.float();
-                        break;
-                    }
-                case 4: {
-                        message.wrist = reader.float();
-                        break;
-                    }
-                case 5: {
-                        message.roll = reader.float();
-                        break;
-                    }
-                case 6: {
                         message.speed = reader.uint32();
                         break;
                     }
@@ -48581,31 +49176,14 @@ export const wifi_lamp = $root.wifi_lamp = (() => {
                 long = 0;
             if (long > $util.recursionLimit)
                 return "maximum nesting depth exceeded";
-            let properties = {};
-            if (message.yaw != null && message.hasOwnProperty("yaw")) {
-                properties._yaw = 1;
-                if (typeof message.yaw !== "number")
-                    return "yaw: number expected";
-            }
-            if (message.shoulder != null && message.hasOwnProperty("shoulder")) {
-                properties._shoulder = 1;
-                if (typeof message.shoulder !== "number")
-                    return "shoulder: number expected";
-            }
-            if (message.elbow != null && message.hasOwnProperty("elbow")) {
-                properties._elbow = 1;
-                if (typeof message.elbow !== "number")
-                    return "elbow: number expected";
-            }
-            if (message.wrist != null && message.hasOwnProperty("wrist")) {
-                properties._wrist = 1;
-                if (typeof message.wrist !== "number")
-                    return "wrist: number expected";
-            }
-            if (message.roll != null && message.hasOwnProperty("roll")) {
-                properties._roll = 1;
-                if (typeof message.roll !== "number")
-                    return "roll: number expected";
+            if (message.joints != null && message.hasOwnProperty("joints")) {
+                if (!Array.isArray(message.joints))
+                    return "joints: array expected";
+                for (let i = 0; i < message.joints.length; ++i) {
+                    let error = $root.wifi_lamp.JointTarget.verify(message.joints[i], long + 1);
+                    if (error)
+                        return "joints." + error;
+                }
             }
             if (message.speed != null && message.hasOwnProperty("speed"))
                 if (!$util.isInteger(message.speed))
@@ -48629,16 +49207,16 @@ export const wifi_lamp = $root.wifi_lamp = (() => {
             if (long > $util.recursionLimit)
                 throw Error("maximum nesting depth exceeded");
             let message = new $root.wifi_lamp.SetPose();
-            if (object.yaw != null)
-                message.yaw = Number(object.yaw);
-            if (object.shoulder != null)
-                message.shoulder = Number(object.shoulder);
-            if (object.elbow != null)
-                message.elbow = Number(object.elbow);
-            if (object.wrist != null)
-                message.wrist = Number(object.wrist);
-            if (object.roll != null)
-                message.roll = Number(object.roll);
+            if (object.joints) {
+                if (!Array.isArray(object.joints))
+                    throw TypeError(".wifi_lamp.SetPose.joints: array expected");
+                message.joints = [];
+                for (let i = 0; i < object.joints.length; ++i) {
+                    if (typeof object.joints[i] !== "object")
+                        throw TypeError(".wifi_lamp.SetPose.joints: object expected");
+                    message.joints[i] = $root.wifi_lamp.JointTarget.fromObject(object.joints[i], long + 1);
+                }
+            }
             if (object.speed != null)
                 message.speed = object.speed >>> 0;
             return message;
@@ -48657,32 +49235,14 @@ export const wifi_lamp = $root.wifi_lamp = (() => {
             if (!options)
                 options = {};
             let object = {};
+            if (options.arrays || options.defaults)
+                object.joints = [];
             if (options.defaults)
                 object.speed = 0;
-            if (message.yaw != null && message.hasOwnProperty("yaw")) {
-                object.yaw = options.json && !isFinite(message.yaw) ? String(message.yaw) : message.yaw;
-                if (options.oneofs)
-                    object._yaw = "yaw";
-            }
-            if (message.shoulder != null && message.hasOwnProperty("shoulder")) {
-                object.shoulder = options.json && !isFinite(message.shoulder) ? String(message.shoulder) : message.shoulder;
-                if (options.oneofs)
-                    object._shoulder = "shoulder";
-            }
-            if (message.elbow != null && message.hasOwnProperty("elbow")) {
-                object.elbow = options.json && !isFinite(message.elbow) ? String(message.elbow) : message.elbow;
-                if (options.oneofs)
-                    object._elbow = "elbow";
-            }
-            if (message.wrist != null && message.hasOwnProperty("wrist")) {
-                object.wrist = options.json && !isFinite(message.wrist) ? String(message.wrist) : message.wrist;
-                if (options.oneofs)
-                    object._wrist = "wrist";
-            }
-            if (message.roll != null && message.hasOwnProperty("roll")) {
-                object.roll = options.json && !isFinite(message.roll) ? String(message.roll) : message.roll;
-                if (options.oneofs)
-                    object._roll = "roll";
+            if (message.joints && message.joints.length) {
+                object.joints = [];
+                for (let j = 0; j < message.joints.length; ++j)
+                    object.joints[j] = $root.wifi_lamp.JointTarget.toObject(message.joints[j], options);
             }
             if (message.speed != null && message.hasOwnProperty("speed"))
                 object.speed = message.speed;
@@ -48724,8 +49284,8 @@ export const wifi_lamp = $root.wifi_lamp = (() => {
          * Properties of a Command.
          * @memberof wifi_lamp
          * @interface ICommand
-         * @property {string|null} [action] Command action
-         * @property {boolean|null} [torque] Command torque
+         * @property {wifi_lamp.ISetAction|null} [action] Command action
+         * @property {wifi_lamp.ISetTorque|null} [torque] Command torque
          * @property {wifi_lamp.ISetLight|null} [light] Command light
          * @property {wifi_lamp.ISetPose|null} [pose] Command pose
          */
@@ -48747,7 +49307,7 @@ export const wifi_lamp = $root.wifi_lamp = (() => {
 
         /**
          * Command action.
-         * @member {string|null|undefined} action
+         * @member {wifi_lamp.ISetAction|null|undefined} action
          * @memberof wifi_lamp.Command
          * @instance
          */
@@ -48755,7 +49315,7 @@ export const wifi_lamp = $root.wifi_lamp = (() => {
 
         /**
          * Command torque.
-         * @member {boolean|null|undefined} torque
+         * @member {wifi_lamp.ISetTorque|null|undefined} torque
          * @memberof wifi_lamp.Command
          * @instance
          */
@@ -48776,20 +49336,6 @@ export const wifi_lamp = $root.wifi_lamp = (() => {
          * @instance
          */
         Command.prototype.pose = null;
-
-        // OneOf field names bound to virtual getters and setters
-        let $oneOfFields;
-
-        /**
-         * Command kind.
-         * @member {"action"|"torque"|"light"|"pose"|undefined} kind
-         * @memberof wifi_lamp.Command
-         * @instance
-         */
-        Object.defineProperty(Command.prototype, "kind", {
-            get: $util.oneOfGetter($oneOfFields = ["action", "torque", "light", "pose"]),
-            set: $util.oneOfSetter($oneOfFields)
-        });
 
         /**
          * Creates a new Command instance using the specified properties.
@@ -48816,9 +49362,9 @@ export const wifi_lamp = $root.wifi_lamp = (() => {
             if (!writer)
                 writer = $Writer.create();
             if (message.action != null && Object.hasOwnProperty.call(message, "action"))
-                writer.uint32(/* id 1, wireType 2 =*/10).string(message.action);
+                $root.wifi_lamp.SetAction.encode(message.action, writer.uint32(/* id 1, wireType 2 =*/10).fork()).ldelim();
             if (message.torque != null && Object.hasOwnProperty.call(message, "torque"))
-                writer.uint32(/* id 2, wireType 0 =*/16).bool(message.torque);
+                $root.wifi_lamp.SetTorque.encode(message.torque, writer.uint32(/* id 2, wireType 2 =*/18).fork()).ldelim();
             if (message.light != null && Object.hasOwnProperty.call(message, "light"))
                 $root.wifi_lamp.SetLight.encode(message.light, writer.uint32(/* id 3, wireType 2 =*/26).fork()).ldelim();
             if (message.pose != null && Object.hasOwnProperty.call(message, "pose"))
@@ -48864,11 +49410,11 @@ export const wifi_lamp = $root.wifi_lamp = (() => {
                     break;
                 switch (tag >>> 3) {
                 case 1: {
-                        message.action = reader.string();
+                        message.action = $root.wifi_lamp.SetAction.decode(reader, reader.uint32(), undefined, long + 1);
                         break;
                     }
                 case 2: {
-                        message.torque = reader.bool();
+                        message.torque = $root.wifi_lamp.SetTorque.decode(reader, reader.uint32(), undefined, long + 1);
                         break;
                     }
                 case 3: {
@@ -48918,38 +49464,25 @@ export const wifi_lamp = $root.wifi_lamp = (() => {
                 long = 0;
             if (long > $util.recursionLimit)
                 return "maximum nesting depth exceeded";
-            let properties = {};
             if (message.action != null && message.hasOwnProperty("action")) {
-                properties.kind = 1;
-                if (!$util.isString(message.action))
-                    return "action: string expected";
+                let error = $root.wifi_lamp.SetAction.verify(message.action, long + 1);
+                if (error)
+                    return "action." + error;
             }
             if (message.torque != null && message.hasOwnProperty("torque")) {
-                if (properties.kind === 1)
-                    return "kind: multiple values";
-                properties.kind = 1;
-                if (typeof message.torque !== "boolean")
-                    return "torque: boolean expected";
+                let error = $root.wifi_lamp.SetTorque.verify(message.torque, long + 1);
+                if (error)
+                    return "torque." + error;
             }
             if (message.light != null && message.hasOwnProperty("light")) {
-                if (properties.kind === 1)
-                    return "kind: multiple values";
-                properties.kind = 1;
-                {
-                    let error = $root.wifi_lamp.SetLight.verify(message.light, long + 1);
-                    if (error)
-                        return "light." + error;
-                }
+                let error = $root.wifi_lamp.SetLight.verify(message.light, long + 1);
+                if (error)
+                    return "light." + error;
             }
             if (message.pose != null && message.hasOwnProperty("pose")) {
-                if (properties.kind === 1)
-                    return "kind: multiple values";
-                properties.kind = 1;
-                {
-                    let error = $root.wifi_lamp.SetPose.verify(message.pose, long + 1);
-                    if (error)
-                        return "pose." + error;
-                }
+                let error = $root.wifi_lamp.SetPose.verify(message.pose, long + 1);
+                if (error)
+                    return "pose." + error;
             }
             return null;
         };
@@ -48970,10 +49503,16 @@ export const wifi_lamp = $root.wifi_lamp = (() => {
             if (long > $util.recursionLimit)
                 throw Error("maximum nesting depth exceeded");
             let message = new $root.wifi_lamp.Command();
-            if (object.action != null)
-                message.action = String(object.action);
-            if (object.torque != null)
-                message.torque = Boolean(object.torque);
+            if (object.action != null) {
+                if (typeof object.action !== "object")
+                    throw TypeError(".wifi_lamp.Command.action: object expected");
+                message.action = $root.wifi_lamp.SetAction.fromObject(object.action, long + 1);
+            }
+            if (object.torque != null) {
+                if (typeof object.torque !== "object")
+                    throw TypeError(".wifi_lamp.Command.torque: object expected");
+                message.torque = $root.wifi_lamp.SetTorque.fromObject(object.torque, long + 1);
+            }
             if (object.light != null) {
                 if (typeof object.light !== "object")
                     throw TypeError(".wifi_lamp.Command.light: object expected");
@@ -49000,26 +49539,20 @@ export const wifi_lamp = $root.wifi_lamp = (() => {
             if (!options)
                 options = {};
             let object = {};
-            if (message.action != null && message.hasOwnProperty("action")) {
-                object.action = message.action;
-                if (options.oneofs)
-                    object.kind = "action";
+            if (options.defaults) {
+                object.action = null;
+                object.torque = null;
+                object.light = null;
+                object.pose = null;
             }
-            if (message.torque != null && message.hasOwnProperty("torque")) {
-                object.torque = message.torque;
-                if (options.oneofs)
-                    object.kind = "torque";
-            }
-            if (message.light != null && message.hasOwnProperty("light")) {
+            if (message.action != null && message.hasOwnProperty("action"))
+                object.action = $root.wifi_lamp.SetAction.toObject(message.action, options);
+            if (message.torque != null && message.hasOwnProperty("torque"))
+                object.torque = $root.wifi_lamp.SetTorque.toObject(message.torque, options);
+            if (message.light != null && message.hasOwnProperty("light"))
                 object.light = $root.wifi_lamp.SetLight.toObject(message.light, options);
-                if (options.oneofs)
-                    object.kind = "light";
-            }
-            if (message.pose != null && message.hasOwnProperty("pose")) {
+            if (message.pose != null && message.hasOwnProperty("pose"))
                 object.pose = $root.wifi_lamp.SetPose.toObject(message.pose, options);
-                if (options.oneofs)
-                    object.kind = "pose";
-            }
             return object;
         };
 

@@ -79,31 +79,40 @@ message LampState {
     string search_state = 30;
 }
 
+message SetAction {
+    string name = 1; // gesture or safe pose name; "" stops
+}
+
+message SetTorque {
+    bool on = 1;
+}
+
 message SetLight {
-    string mode         = 1; // "" = keep
-    string color        = 2; // "#rrggbb", "" = keep
-    optional uint32 bri = 3; // 0-255, unset = keep
-    uint32 spd          = 4; // 0 = keep
+    string mode    = 1; // "" = keep
+    string color   = 2; // "#rrggbb", "" = keep
+    bool   set_bri = 3; // false = keep the brightness
+    uint32 bri     = 4; // 0-255
+    uint32 spd     = 5; // 0 = keep
 }
 
-// Joint targets in degrees; a joint left out keeps its target. The lamp clamps
-// each to its limits and refuses a pose that would put the shade into the desk.
+message JointTarget {
+    string name = 1; // yaw, shoulder, elbow, wrist, roll
+    float  deg  = 2;
+}
+
+// Joints left out keep their target. The lamp clamps each to its limits and
+// refuses a pose that would put the shade into the desk.
 message SetPose {
-    optional float yaw      = 1;
-    optional float shoulder = 2;
-    optional float elbow    = 3;
-    optional float wrist    = 4;
-    optional float roll     = 5;
-    uint32 speed            = 6; // 0 = keep the lamp's speed
+    repeated JointTarget joints = 1;
+    uint32 speed = 2; // 0 = keep the lamp's speed
 }
 
+// Exactly one field is set.
 message Command {
-    oneof kind {
-        string   action = 1; // gesture or safe pose name; "" stops
-        bool     torque = 2;
-        SetLight light  = 3;
-        SetPose  pose   = 4;
-    }
+    SetAction action = 1;
+    SetTorque torque = 2;
+    SetLight  light  = 3;
+    SetPose   pose   = 4;
 }
 
 message TxEnvelope {

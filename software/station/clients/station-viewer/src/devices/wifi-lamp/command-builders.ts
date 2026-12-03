@@ -8,15 +8,15 @@ function clamp(value: number, min: number, max: number): number {
 }
 
 export function wifiLampActionCommand(name: string): wifi_lamp.ICommand {
-  return { action: name };
+  return { action: { name } };
 }
 
 export function wifiLampStopCommand(): wifi_lamp.ICommand {
-  return { action: '' };
+  return { action: { name: '' } };
 }
 
 export function wifiLampTorqueCommand(on: boolean): wifi_lamp.ICommand {
-  return { torque: on };
+  return { torque: { on } };
 }
 
 export function wifiLampModeCommand(mode: string): wifi_lamp.ICommand {
@@ -29,7 +29,7 @@ export function wifiLampColorCommand(color: string): wifi_lamp.ICommand {
 
 export function wifiLampBrightnessCommand(bri: number): wifi_lamp.ICommand {
   const value = Number.isFinite(bri) ? clamp(bri, 0, WIFI_LAMP_BRI_MAX) : 0;
-  return { light: { bri: value } };
+  return { light: { setBri: true, bri: value } };
 }
 
 /** The lamp's joint names, base to head, as /api/pose takes them. */
@@ -43,5 +43,5 @@ export function isWifiLampJointName(name: string | null | undefined): name is Wi
 /** Moves one joint; the lamp keeps the others at their target. */
 export function wifiLampJointCommand(joint: WifiLampJointName, deg: number): wifi_lamp.ICommand {
   const value = Number.isFinite(deg) ? Math.round(Math.min(180, Math.max(-180, deg))) : 0;
-  return { pose: { [joint]: value } };
+  return { pose: { joints: [{ name: joint, deg: value }] } };
 }

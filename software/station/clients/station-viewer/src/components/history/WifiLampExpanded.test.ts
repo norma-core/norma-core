@@ -35,7 +35,7 @@ describe('WifiLampExpanded', () => {
       address: 'http://192.168.0.56',
       online: true,
       state: STATE,
-      command: { commandId: Uint8Array.of(0, 7), command: { action: 'wake' } },
+      command: { commandId: Uint8Array.of(0, 7), command: { action: { name: 'wake' } } },
     }) }));
 
     expect(html).toContain('Lamp online');
@@ -64,7 +64,7 @@ describe('WifiLampExpanded', () => {
   });
 
   it('shows a TX entry as its command', () => {
-    const tx = wifi_lamp.TxEnvelope.decode(wifi_lamp.TxEnvelope.encode({ command: { torque: false } }).finish());
+    const tx = wifi_lamp.TxEnvelope.decode(wifi_lamp.TxEnvelope.encode({ command: { torque: { on: false } } }).finish());
     const html = renderToStaticMarkup(createElement(WifiLampExpanded, { data: tx }));
     expect(html).toContain('torque off');
   });

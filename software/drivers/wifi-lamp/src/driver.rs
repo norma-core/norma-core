@@ -4,10 +4,9 @@
 //! After a command the lamp is read every [`FOLLOW_UP_DELAY`] while a gesture
 //! runs (at most [`FOLLOW_UP_MAX`]), then the update interval starts over.
 
-use crate::service::{LampAddress, LampClient, carry_status, pose_joints};
+use crate::service::{JOINT_NAMES, LampAddress, LampClient, carry_status};
 use crate::wifi_lamp_proto::{
     Command, LampState, RxEnvelope, SetLight, SetPose, TxEnvelope, WifiLampSignalType,
-    command::Kind,
 };
 use bytes::Bytes;
 use log::{error, info, warn};
@@ -175,46 +174,59 @@ fn is_valid_color(color: &str) -> bool {
 }
 
 fn validate_command(command: &Command) -> Result<Request, String> {
-    match &command.kind {
-        None => Err("empty command".to_string()),
-        Some(Kind::Action(name)) => {
-            if !is_valid_name(name) {
-                return Err(format!("invalid action name '{name}'"));
-            }
-            Ok(Request::Gesture(name.clone()))
+    let set = [
+        command.action.is_some(),
+        command.torque.is_some(),
+        command.light.is_some(),
+        command.pose.is_some(),
+    ];
+    match set.iter().filter(|set| **set).count() {
+        0 => return Err("empty command".to_string()),
+        1 => {}
+        _ => return Err("command sets more than one of action, torque, light, pose".to_string()),
+    }
+    if let Some(action) = &command.action {
+        if !is_valid_name(&action.name) {
+            return Err(format!("invalid action name '{}'", action.name));
         }
-        Some(Kind::Torque(on)) => Ok(Request::Torque(*on)),
-        Some(Kind::Light(light)) => {
+        return Ok(Request::Gesture(action.name.clone()));
+    }
+    if let Some(torque) = &command.torque {
+        return Ok(Request::Torque(torque.on));
+    }
+    match (&command.light, &command.pose) {
+        (Some(light), _) => {
             if !is_valid_name(&light.mode) {
                 return Err(format!("invalid light mode '{}'", light.mode));
             }
             if !light.color.is_empty() && !is_valid_color(&light.color) {
                 return Err(format!("colour '{}' is not #rrggbb", light.color));
             }
-            if let Some(bri) = light.bri.filter(|bri| *bri > BRI_MAX) {
-                return Err(format!("brightness {bri} is above {BRI_MAX}"));
+            if light.set_bri && light.bri > BRI_MAX {
+                return Err(format!("brightness {} is above {BRI_MAX}", light.bri));
             }
             if light.spd > SPD_MAX {
                 return Err(format!("speed {} is above {SPD_MAX}", light.spd));
             }
-            if light.mode.is_empty()
-                && light.color.is_empty()
-                && light.bri.is_none()
-                && light.spd == 0
-            {
+            if light.mode.is_empty() && light.color.is_empty() && !light.set_bri && light.spd == 0 {
                 return Err("light command changes nothing".to_string());
             }
             Ok(Request::Light(light.clone()))
         }
-        Some(Kind::Pose(pose)) => {
-            let joints = pose_joints(pose);
-            if joints.iter().all(|(_, value)| value.is_none()) {
+        (None, Some(pose)) => {
+            if pose.joints.is_empty() {
                 return Err("pose sets no joint".to_string());
             }
-            for (name, value) in joints {
-                let Some(value) = value else { continue };
-                if !value.is_finite() || value.abs() > POSE_DEG_MAX {
-                    return Err(format!("{name} {value} is outside ±{POSE_DEG_MAX}°"));
+            for (i, joint) in pose.joints.iter().enumerate() {
+                let (name, deg) = (&joint.name, joint.deg);
+                if !JOINT_NAMES.contains(&name.as_str()) {
+                    return Err(format!("unknown joint '{name}'"));
+                }
+                if pose.joints[..i].iter().any(|other| other.name == *name) {
+                    return Err(format!("joint {name} is set twice"));
+                }
+                if !deg.is_finite() || deg.abs() > POSE_DEG_MAX {
+                    return Err(format!("{name} {deg} is outside ±{POSE_DEG_MAX}°"));
                 }
             }
             if pose.speed > POSE_SPEED_MAX {
@@ -225,6 +237,7 @@ fn validate_command(command: &Command) -> Result<Request, String> {
             }
             Ok(Request::Pose(pose.clone()))
         }
+        (None, None) => Err("empty command".to_string()),
     }
 }
 
@@ -471,6 +484,7 @@ async fn run_command(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::wifi_lamp_proto::{JointTarget, SetAction, SetTorque};
 
     fn state(action: &str) -> LampState {
         LampState {
@@ -482,8 +496,32 @@ mod tests {
         }
     }
 
-    fn cmd(kind: Kind) -> Command {
-        Command { kind: Some(kind) }
+    fn action(name: &str) -> Command {
+        Command {
+            action: Some(SetAction { name: name.into() }),
+            ..Default::default()
+        }
+    }
+
+    fn light(light: SetLight) -> Command {
+        Command {
+            light: Some(light),
+            ..Default::default()
+        }
+    }
+
+    fn pose(joints: &[(&str, f32)], speed: u32) -> Command {
+        let joints = joints
+            .iter()
+            .map(|(name, deg)| JointTarget {
+                name: (*name).into(),
+                deg: *deg,
+            })
+            .collect();
+        Command {
+            pose: Some(SetPose { joints, speed }),
+            ..Default::default()
+        }
     }
 
     #[test]
@@ -544,29 +582,26 @@ mod tests {
     #[test]
     fn accepts_valid_commands() {
         assert_eq!(
-            validate_command(&cmd(Kind::Action("wake".into()))),
+            validate_command(&action("wake")),
             Ok(Request::Gesture("wake".into()))
         );
-        assert!(validate_command(&cmd(Kind::Action(String::new()))).is_ok());
-        assert!(validate_command(&cmd(Kind::Torque(false))).is_ok());
+        assert!(validate_command(&action("")).is_ok());
+        let torque_off = Command {
+            torque: Some(SetTorque { on: false }),
+            ..Default::default()
+        };
+        assert_eq!(validate_command(&torque_off), Ok(Request::Torque(false)));
         assert!(
-            validate_command(&cmd(Kind::Light(SetLight {
+            validate_command(&light(SetLight {
                 mode: "breathe".into(),
                 color: "#FFb15c".into(),
-                bri: Some(0),
+                set_bri: true,
+                bri: 0,
                 spd: 40,
-            })))
+            }))
             .is_ok()
         );
-        assert!(
-            validate_command(&cmd(Kind::Pose(SetPose {
-                shoulder: Some(110.0),
-                elbow: Some(-40.0),
-                speed: 900,
-                ..Default::default()
-            })))
-            .is_ok()
-        );
+        assert!(validate_command(&pose(&[("shoulder", 110.0), ("elbow", -40.0)], 900)).is_ok());
     }
 
     #[test]
@@ -581,11 +616,18 @@ mod tests {
 
     #[test]
     fn rejects_bad_commands() {
-        assert!(validate_command(&cmd(Kind::Pose(SetPose::default()))).is_err());
-        assert!(validate_command(&Command { kind: None }).is_err());
-        assert!(validate_command(&cmd(Kind::Action("../x".into()))).is_err());
-        assert!(validate_command(&cmd(Kind::Action("a".repeat(40)))).is_err());
-        let light = |l: SetLight| validate_command(&cmd(Kind::Light(l)));
+        assert!(validate_command(&Command::default()).is_err());
+        let two = Command {
+            light: Some(SetLight {
+                mode: "solid".into(),
+                ..Default::default()
+            }),
+            ..action("wake")
+        };
+        assert!(validate_command(&two).is_err());
+        assert!(validate_command(&action("../x")).is_err());
+        assert!(validate_command(&action(&"a".repeat(40))).is_err());
+        let light = |l: SetLight| validate_command(&light(l));
         assert!(light(SetLight::default()).is_err());
         assert!(
             light(SetLight {
@@ -596,7 +638,8 @@ mod tests {
         );
         assert!(
             light(SetLight {
-                bri: Some(256),
+                set_bri: true,
+                bri: 256,
                 ..Default::default()
             })
             .is_err()
@@ -608,28 +651,12 @@ mod tests {
             })
             .is_err()
         );
-        let pose = |p: SetPose| validate_command(&cmd(Kind::Pose(p)));
-        assert!(
-            pose(SetPose {
-                yaw: Some(f32::NAN),
-                ..Default::default()
-            })
-            .is_err()
-        );
-        assert!(
-            pose(SetPose {
-                elbow: Some(200.0),
-                ..Default::default()
-            })
-            .is_err()
-        );
-        assert!(
-            pose(SetPose {
-                yaw: Some(0.0),
-                speed: 5000,
-                ..Default::default()
-            })
-            .is_err()
-        );
+        let pose = |joints: &[(&str, f32)], speed| validate_command(&pose(joints, speed));
+        assert!(pose(&[], 0).is_err());
+        assert!(pose(&[("yaw", f32::NAN)], 0).is_err());
+        assert!(pose(&[("elbow", 200.0)], 0).is_err());
+        assert!(pose(&[("knee", 0.0)], 0).is_err());
+        assert!(pose(&[("yaw", 0.0), ("yaw", 10.0)], 0).is_err());
+        assert!(pose(&[("yaw", 0.0)], 5000).is_err());
     }
 }
