@@ -7,7 +7,7 @@ import { wifi_lamp } from '@/api/proto.js';
 import { useTheme } from '@/hooks/useTheme';
 import { appendHash } from '@/utils/asset-hashes';
 import { getRendererThemeColors } from '@/utils/theme-colors';
-import { urdfJointAngles } from '../arm';
+import { LAMP_PRINT_LOOK, ringGlow, urdfJointAngles } from '../arm';
 
 // Copy of hardware/lamp/simulation/nc_lamp.urdf and its meshes (shared with the
 // USB servo-bus Lamp model).
@@ -20,6 +20,8 @@ interface Scene {
   controls: OrbitControls;
   grid: THREE.GridHelper | null;
   robot: URDFRobot | null;
+  /** The window disc's material, lit with the ring's colour. */
+  disc: THREE.MeshStandardMaterial | null;
   frame: number;
 }
 
@@ -39,12 +41,49 @@ function disposeTree(root: THREE.Object3D) {
  * they go in unchanged; limits are ignored so the drawing shows what the lamp
  * says even where the firmware's limits are wider than the URDF's.
  */
-export default function LampArm3D({ joints }: { joints: wifi_lamp.IJoint[] }) {
+/** Swaps the URDF's plain colours for the printed lamp's; returns the disc material. */
+function applyPrintLook(robot: URDFRobot): THREE.MeshStandardMaterial | null {
+  const made = new Map<string, THREE.MeshStandardMaterial>();
+  robot.traverse((child) => {
+    const mesh = child as THREE.Mesh;
+    if (!mesh.isMesh || Array.isArray(mesh.material)) return;
+    const name = mesh.material?.name ?? '';
+    const look = LAMP_PRINT_LOOK[name];
+    if (!look) return;
+    let material = made.get(name);
+    if (!material) {
+      material = new THREE.MeshStandardMaterial({
+        name,
+        color: look.color,
+        metalness: look.metalness,
+        roughness: look.roughness,
+        transparent: look.opacity !== undefined,
+        opacity: look.opacity ?? 1,
+      });
+      made.set(name, material);
+    }
+    mesh.material.dispose();
+    mesh.material = material;
+  });
+  return made.get('clear') ?? null;
+}
+
+export default function LampArm3D({ joints, pixels }: { joints: wifi_lamp.IJoint[]; pixels?: Uint8Array | null }) {
   const { theme } = useTheme();
   const mountRef = useRef<HTMLDivElement>(null);
   const sceneRef = useRef<Scene | null>(null);
   const jointsRef = useRef(joints);
   jointsRef.current = joints;
+  const pixelsRef = useRef(pixels);
+  pixelsRef.current = pixels;
+
+  const applyGlow = () => {
+    const disc = sceneRef.current?.disc;
+    if (!disc) return;
+    const glow = ringGlow(pixelsRef.current);
+    disc.emissive.setRGB(...(glow ?? [0, 0, 0]));
+    disc.emissiveIntensity = glow ? 0.9 : 0;
+  };
 
   const applyJoints = () => {
     const robot = sceneRef.current?.robot;
@@ -66,8 +105,8 @@ export default function LampArm3D({ joints }: { joints: wifi_lamp.IJoint[] }) {
     renderer.setSize(mount.clientWidth, mount.clientHeight);
     mount.appendChild(renderer.domElement);
 
-    scene.add(new THREE.AmbientLight(0xffffff, 0.7));
-    const sun = new THREE.DirectionalLight(0xffffff, 0.9);
+    scene.add(new THREE.HemisphereLight(0xffffff, 0x404040, 1.4));
+    const sun = new THREE.DirectionalLight(0xffffff, 1.6);
     sun.position.set(1, 2, 1.5);
     scene.add(sun);
 
@@ -78,10 +117,18 @@ export default function LampArm3D({ joints }: { joints: wifi_lamp.IJoint[] }) {
     controls.maxDistance = 2;
     controls.update();
 
-    const current: Scene = { renderer, scene, camera, controls, grid: null, robot: null, frame: 0 };
+    const current: Scene = { renderer, scene, camera, controls, grid: null, robot: null, disc: null, frame: 0 };
     sceneRef.current = current;
 
-    const loader = new URDFLoader();
+    // urdf-loader puts the URDF's material on each mesh as it arrives, after the
+    // robot itself is handed over, so the print look goes on once all are in.
+    const manager = new THREE.LoadingManager();
+    manager.onLoad = () => {
+      if (sceneRef.current !== current || !current.robot) return;
+      current.disc = applyPrintLook(current.robot);
+      applyGlow();
+    };
+    const loader = new URDFLoader(manager);
     loader.loadMeshCb = (path, manager, done) => {
       new STLLoader(manager).load(
         appendHash(path),
@@ -151,6 +198,7 @@ export default function LampArm3D({ joints }: { joints: wifi_lamp.IJoint[] }) {
   }, [theme]);
 
   useEffect(applyJoints, [joints]);
+  useEffect(applyGlow, [pixels]);
 
   return <div ref={mountRef} className="h-56 w-full overflow-hidden rounded" aria-label="Lamp arm 3D view" />;
 }

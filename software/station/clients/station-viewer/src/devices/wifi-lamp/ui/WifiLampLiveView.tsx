@@ -250,7 +250,7 @@ function WifiLampLiveView({ rx }: WifiLampLiveViewProps) {
           </div>
 
           <div className="rounded bg-surface-primary/70 px-2 py-1.5">
-            <LampArm3D joints={state.joints ?? []} />
+            <LampArm3D joints={state.joints ?? []} pixels={light?.pixels} />
             <div className="mt-1.5 mb-1 text-[10px] uppercase text-text-label">
               Joints{!state.torque && <span className="normal-case text-text-muted"> · turn torque on to move</span>}
             </div>

@@ -141,7 +141,7 @@ export default function WifiLampExpanded({ data }: WifiLampExpandedProps) {
 
           {(state.joints ?? []).length > 0 && (
             <div className="grid grid-cols-1 gap-2 lg:grid-cols-[minmax(0,20rem)_1fr]">
-              <LampArm3D joints={state.joints ?? []} />
+              <LampArm3D joints={state.joints ?? []} pixels={light?.pixels} />
               <JointsTable joints={state.joints ?? []} />
             </div>
           )}
