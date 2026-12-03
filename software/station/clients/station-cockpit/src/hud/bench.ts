@@ -10,6 +10,7 @@ import {
   Material3D,
   Mesh3D,
   PlaneGeometry,
+  Ray,
   Vector3,
   View3D,
   type BaseMaterial3D,
@@ -27,6 +28,8 @@ import { rise } from './reveal.ts';
 import { glideAt, glideMs, samePose, type Pose } from './glide.ts';
 import { cameraBasis, directionOf, fitDistance, holdingOf, sightOf, type Reach, type Sight } from './fit.ts';
 import { visibilityReport, type VisibilityBox, type VisibilityPose, type ViewVisibilityReport } from './visibility.ts';
+import { NAME_RAYS, namePoints, shareHidden, type Solid } from './behind.ts';
+import type { NameSpot } from './labels.ts';
 import type { Rect, SceneBenchCamera } from './scene.ts';
 import { sameRobotStyle, type RobotStyle } from './theme.ts';
 
@@ -245,6 +248,9 @@ export class BenchView {
   /** How a camera is drawn in each colour: made the first time a camera wants it, and shared by every camera in that colour. */
   private readonly cameraPaints = new Map<number, CameraPaint>();
   private readonly scratch = new Vector3();
+  /** The rays through a name and the parts it may be behind, kept from one ask to the next (`nameHidden`). */
+  private readonly nameRays = Array.from({ length: NAME_RAYS }, () => new Ray());
+  private readonly nameSolids: Solid[] = [];
   /** The plate under every robot: one shape, shared by them all, each drawn in its own robot's plate material (the servos', unless said). */
   private plateGeometry: CylinderGeometry | null = null;
   /** The floor: laid once, and sized by scaling, so that a camera which moves never builds it again. */
@@ -804,14 +810,65 @@ export class BenchView {
     if (!standing || !standing.placed) {
       return null;
     }
+    return this.view.worldToScreen(this.nameAt(standing), out);
+  }
+
+  /**
+   * How much of a robot's name, written at `spot` on the HUD, is behind
+   * another robot on this view: the share of the rays through it that meet a
+   * part of one before they reach the name (`hud/behind.ts`). The name is
+   * written on the picture, not in the scene, so without this a robot nearer
+   * the camera did not hide it.
+   */
+  nameHidden(id: string, spot: NameSpot): number {
+    const standing = this.robots.get(id);
+    if (!standing || !standing.placed) {
+      return 0;
+    }
+    return this.hiddenAt(this.nameAt(standing), id, spot);
+  }
+
+  /**
+   * The same for a camera's name, hung `above` its lens: behind any robot
+   * but the one that carries it, whose gripper holds the camera and would
+   * otherwise stand in front of its own camera's name.
+   */
+  cameraNameHidden(key: string, spot: NameSpot, above: number): number {
+    const fixed = this.cameras.get(key);
+    if (!fixed?.at || fixed.at.worldVisible === 0) {
+      return 0;
+    }
+    fixed.at.toGlobal(ORIGIN, this.scratch);
+    this.scratch.y += above;
+    return this.hiddenAt(this.scratch, fixed.place.on, spot);
+  }
+
+  /** The share of the rays through a name written at `spot` that meet a part of a robot other than `except` before `point`, where the name hangs in the scene. */
+  private hiddenAt(point: Vector3, except: string, spot: NameSpot): number {
+    let count = 0;
+    for (const [other, there] of this.robots) {
+      if (other !== except && there.placed && there.at.visible && (there.shown || there.model.ghosted)) {
+        count = there.model.solids(this.nameSolids, count);
+      }
+    }
+    if (count === 0) {
+      return 0;
+    }
+    const points = namePoints(spot.x, spot.y, spot.width, spot.height, NAME_RAYS);
+    points.forEach((at, index) => this.view.screenToRay(at, this.nameRays[index]));
+    return shareHidden(this.nameRays, this.nameRays[0]!.origin.distanceTo(point), this.nameSolids, count);
+  }
+
+  /** The point in the scene a robot's name hangs from: over the top of what is drawn of it, or over its place on the floor while it is still coming. */
+  private nameAt(standing: Standing): Vector3 {
     if (!standing.shown) {
       standing.at.toGlobal(ORIGIN, this.scratch);
       this.scratch.y += NAME_GAP;
-      return this.view.worldToScreen(this.scratch, out);
+      return this.scratch;
     }
     const crown = standing.model.crown();
     const over = crown ?? standing.model.centre.map((value, axis) => (axis === 1 ? value + standing.model.half[1] : value));
-    return this.view.worldToScreen({ x: over[0], y: over[1] + NAME_GAP, z: over[2] }, out);
+    return this.scratch.set(over[0]!, over[1]! + NAME_GAP, over[2]!);
   }
 
   destroy(): void {

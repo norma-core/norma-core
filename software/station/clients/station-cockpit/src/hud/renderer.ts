@@ -20,6 +20,7 @@ import { ThermalView } from './thermal.ts';
 import { SCENE_INTERVAL_MS, type ThermalHeld, type ThermalPicture } from './protocol.ts';
 import { Traces } from './traces.ts';
 import { namesOnBench, type NameSpot } from './labels.ts';
+import { faded, stillHidden } from './behind.ts';
 
 type Item = SceneRect | SceneLine | SceneRing | SceneDots | SceneGridDrawn;
 /** A drawn shape: kept from scene to scene and redrawn only when what it shows changed. */
@@ -52,6 +53,9 @@ type CameraTag = {
   drawn: string;
   /** Whether the scene has this camera on the bench now; its name and ring follow it only while it has. */
   onBench: boolean;
+  /** Whether its name is behind a robot nearer the camera, and how far its fade out or back has gone, as a robot's name's. */
+  hidden: boolean;
+  seen: number;
 };
 
 /**
@@ -86,6 +90,24 @@ export interface RendererOptions {
 }
 
 const DEFAULT_STROKE_WIDTH = 1.5;
+
+/**
+ * A robot's name over one bench view: how it is written and what it says; whether the scene has it on the bench; how
+ * plainly it is written there (`base`: faint while the robot is still coming); and whether it is behind a robot nearer
+ * the camera, with how far its fade out or back has gone (`hud/behind.ts`).
+ */
+interface BenchName {
+  object: BitmapText;
+  style: string;
+  said: string;
+  benchId: string;
+  robotId: string;
+  site: string;
+  on: boolean;
+  base: number;
+  hidden: boolean;
+  seen: number;
+}
 /** What a robot is drawn with until a scene brings its direction's style. */
 /** How plainly a robot's name is written over its place while the robot is still coming. */
 const NAME_COMING = 0.45;
@@ -336,7 +358,9 @@ export class HudRenderer {
   /** Bench robots whose every mesh has arrived. */
   private readonly benchRobotsSettled = new Set<string>();
   /** The labels over robots on a bench, by the view's id and the robot's; a robot on two views has two. */
-  private readonly benchLabels = new Map<string, { object: BitmapText; style: string; said: string; benchId: string; robotId: string; site: string }>();
+  private readonly benchLabels = new Map<string, BenchName>();
+  /** When the names were last placed: a name's fade goes on by the time since. */
+  private namesAt = 0;
   private readonly cameraTags = new Map<string, CameraTag>();
   /** Where each robot was last stood, as it was said: a robot is stood again only when that changes. */
   private readonly lastPlaces = new Map<string, string>();
@@ -566,8 +590,10 @@ export class HudRenderer {
           label.object.text = text;
         }
         // Its name is plain over a robot that is there, and faint over the place of one that is still coming.
+        label.on = true;
         label.object.visible = true;
-        label.object.alpha = at.view.revealed(robot.id) ? 1 : NAME_COMING;
+        label.base = at.view.revealed(robot.id) ? 1 : NAME_COMING;
+        label.object.alpha = label.base * label.seen;
       }
       // Each camera on the bench is drawn where it is, in the colour that is its own, with its name over it in the same; the name follows it as the arm carries it.
       at.view.setCameras(bench.cameras);
@@ -609,6 +635,7 @@ export class HudRenderer {
     }
     for (const [key, label] of this.benchLabels) {
       if (!labelsOn.has(key)) {
+        label.on = false;
         label.object.visible = false;
       }
     }
@@ -952,7 +979,7 @@ export class HudRenderer {
   }
 
   /** The label over a robot on one bench view; made the first time it is wanted, and set again when how it is written changes. */
-  private benchLabel(benchId: string, robotId: string, style: BenchLabelStyle, site: string): { object: BitmapText; style: string; said: string; benchId: string; robotId: string; site: string } {
+  private benchLabel(benchId: string, robotId: string, style: BenchLabelStyle, site: string): BenchName {
     const look = `${style.font}/${style.size}/${style.weight}/${style.color}/${style.tracking}`;
     const key = `${benchId}:${robotId}`;
     let label = this.benchLabels.get(key);
@@ -961,7 +988,7 @@ export class HudRenderer {
       // The name hangs from the top of the robot's reach.
       object.anchor.set(0.5, 1);
       this.layers.texts.addChild(object);
-      label = { object, style: '', said: '', benchId, robotId, site };
+      label = { object, style: '', said: '', benchId, robotId, site, on: false, base: 1, hidden: false, seen: 1 };
       this.benchLabels.set(key, label);
     }
     if (label.style !== look) {
@@ -982,7 +1009,7 @@ export class HudRenderer {
       this.layers.texts.addChild(object);
       const ring = new Graphics();
       this.layers.lines.addChild(ring);
-      tag = { key, cameraKey, benchId, site, object, style: '', said: '', ring, ringLook: { color: 0, radius: 0, width: 0, alpha: 0 }, drawn: '', onBench: false };
+      tag = { key, cameraKey, benchId, site, object, style: '', said: '', ring, ringLook: { color: 0, radius: 0, width: 0, alpha: 0 }, drawn: '', onBench: false, hidden: false, seen: 1 };
       this.cameraTags.set(key, tag);
     }
     if (tag.style !== look) {
@@ -993,32 +1020,34 @@ export class HudRenderer {
   }
 
   /**
-   * Puts a camera's name over it and draws the ring at its lens, from where
-   * the camera is now. The ring is drawn again only when it has moved.
+   * Draws the ring at a camera's lens, from where the camera is now, and
+   * says where its name hangs: the names are placed together, the robots'
+   * and the cameras', so that none is written over another. The ring is
+   * drawn again only when it has moved.
    */
-  private follow(tag: CameraTag): void {
+  private follow(tag: CameraTag): Point | null {
     const bench = this.benches.get(tag.benchId);
     const lens = bench ? bench.view.cameraPoint(tag.cameraKey, this.lens) : null;
     // The bench is seen through its panel: a camera carried out of it is not on the screen, and nor is its name.
     const panel = bench?.panel ?? null;
     const shown = lens !== null && panel !== null && lens.x >= panel.x && lens.x <= panel.x + panel.w && lens.y >= panel.y && lens.y <= panel.y + panel.h;
-    tag.object.visible = shown;
     tag.ring.visible = shown;
     if (!shown || !lens) {
       tag.drawn = '';
-      return;
-    }
-    const name = bench!.view.cameraPoint(tag.cameraKey, this.anchor, CAMERA_NAME_GAP);
-    if (name) {
-      tag.object.position.set(name.x, name.y);
+      return null;
     }
     const { color, radius, width, alpha } = tag.ringLook;
     const said = `${color} ${radius} ${width} ${alpha} ${lens.x.toFixed(1)} ${lens.y.toFixed(1)}`;
-    if (tag.drawn === said) {
-      return;
+    if (tag.drawn !== said) {
+      tag.drawn = said;
+      tag.ring.clear().circle(lens.x, lens.y, radius).stroke({ color, alpha, width });
     }
-    tag.drawn = said;
-    tag.ring.clear().circle(lens.x, lens.y, radius).stroke({ color, alpha, width });
+    return bench!.view.cameraPoint(tag.cameraKey, this.anchor, CAMERA_NAME_GAP);
+  }
+
+  /** How much of a name written at `spot` is behind a robot nearer the camera than what it names (`hud/behind.ts`). */
+  private behind(view: BenchView, name: BenchName | CameraTag, spot: NameSpot): number {
+    return 'robotId' in name ? view.nameHidden(name.robotId, spot) : view.cameraNameHidden(name.cameraKey, spot, CAMERA_NAME_GAP);
   }
 
   /** A bench's corner, in the corner's own hand; set again only when how it is written changes. */
@@ -1080,46 +1109,82 @@ export class HudRenderer {
         }
       }
     }
-    // A robot's name goes over the top of its reach, wherever on the bench that is from here; one that would be
-    // written over another is lifted just above it, and one whose robot is not over its bench's panel is left out
-    // (a name that leaked out of the panel landed in another site's timeline).
-    const namesByView = new Map<string, Array<{ object: BitmapText; spot: NameSpot }>>();
+    // A robot's name goes over the top of its reach, and a camera's over its lens, wherever on the bench that is from
+    // here; one that would be written over another is lifted just above it, and one not over its bench's panel is left
+    // out (a name that leaked out of the panel landed in another site's timeline). The robots' names and the cameras'
+    // are placed together: a camera's name was written over the robot's that carried it.
+    // A name behind a robot nearer the camera fades out where it hangs, as that robot would hide it, and makes no other
+    // name move for it; it fades back once it is clear (`hud/behind.ts`). Written on the picture, a name hung across
+    // the lamp in front of its robot.
+    const sinceNames = this.namesAt === 0 ? 0 : Math.min(100, now - this.namesAt);
+    this.namesAt = now;
+    const hung: Array<{ name: BenchName | CameraTag; x: number; y: number }> = [];
     for (const label of this.benchLabels.values()) {
-      if (!label.object.visible) {
-        continue;
-      }
-      const at = this.benches.get(label.benchId);
-      const anchor = at?.view.anchorOf(label.robotId, this.anchor) ?? null;
-      const panel = at?.panel ?? null;
-      const over = anchor !== null && panel !== null && anchor.x >= panel.x && anchor.x <= panel.x + panel.w && anchor.y >= panel.y && anchor.y <= panel.y + panel.h;
-      if (!over || !anchor) {
+      const anchor = label.on ? (this.benches.get(label.benchId)?.view.anchorOf(label.robotId, this.anchor) ?? null) : null;
+      if (anchor) {
+        hung.push({ name: label, x: anchor.x, y: anchor.y });
+      } else if (label.on) {
         label.object.visible = false;
+      }
+    }
+    // A camera's ring goes where the camera has been carried, and its name with it.
+    for (const tag of this.cameraTags.values()) {
+      const anchor = tag.onBench ? this.follow(tag) : null;
+      if (anchor) {
+        hung.push({ name: tag, x: anchor.x, y: anchor.y });
+      } else {
+        tag.object.visible = false;
+      }
+    }
+    const namesByView = new Map<string, Array<{ name: BenchName | CameraTag; spot: NameSpot }>>();
+    const shown: Array<BenchName | CameraTag> = [];
+    for (const { name, x, y } of hung) {
+      const at = this.benches.get(name.benchId);
+      const panel = at?.panel ?? null;
+      if (!at || !panel || x < panel.x || x > panel.x + panel.w || y < panel.y || y > panel.y + panel.h) {
+        name.object.visible = false;
         continue;
       }
-      const names = namesByView.get(label.benchId) ?? [];
-      names.push({ object: label.object, spot: { x: anchor.x, y: anchor.y, width: label.object.width, height: label.object.height } });
-      namesByView.set(label.benchId, names);
+      const spot = { x, y, width: name.object.width, height: name.object.height };
+      name.hidden = stillHidden(name.hidden, this.behind(at.view, name, spot));
+      if (name.hidden) {
+        name.object.position.set(Math.min(Math.max(spot.x, panel.x + spot.width / 2), panel.x + panel.w - spot.width / 2), spot.y);
+        shown.push(name);
+        continue;
+      }
+      const names = namesByView.get(name.benchId) ?? [];
+      names.push({ name, spot });
+      namesByView.set(name.benchId, names);
     }
     for (const [benchId, names] of namesByView) {
-      const panel = this.benches.get(benchId)?.panel;
-      if (!panel) {
+      const at = this.benches.get(benchId);
+      const panel = at?.panel;
+      if (!at || !panel) {
         continue;
       }
-      const places = namesOnBench(names.map((name) => name.spot), panel);
-      names.forEach((name, index) => {
+      const places = namesOnBench(names.map((one) => one.spot), panel);
+      names.forEach(({ name, spot }, index) => {
         const place = places[index] ?? null;
-        name.object.visible = place !== null;
-        if (place) {
-          name.object.position.set(place.x, place.y);
+        if (!place) {
+          name.object.visible = false;
+          return;
         }
+        name.object.position.set(place.x, place.y);
+        // Lifted over another name, or moved in from the panel's edge, it may now be over a nearer robot.
+        if (place.x !== spot.x || place.y !== spot.y) {
+          name.hidden = stillHidden(false, this.behind(at.view, name, { ...spot, x: place.x, y: place.y }));
+        }
+        shown.push(name);
       });
     }
-    // A camera's name and its ring go where the camera has been carried.
-    for (const tag of this.cameraTags.values()) {
-      if (tag.onBench) {
-        this.follow(tag);
-      }
+    let fading = false;
+    for (const name of shown) {
+      name.seen = faded(name.seen, name.hidden, sinceNames);
+      name.object.alpha = ('base' in name ? name.base : 1) * name.seen;
+      name.object.visible = name.seen > 0;
+      fading ||= name.seen > 0 && name.seen < 1;
     }
+    moved ||= fading;
     // A camera's frame is shown with the next draw a scene's interval allows, not in one of its own: scenes come
     // thirty times a second, and a draw for the camera alone between them was one more draw for a picture a
     // moment sooner. Rings turning and a cursor breathing, with nothing else moving, get a draw at a rate of their own.

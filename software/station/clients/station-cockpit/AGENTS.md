@@ -185,6 +185,7 @@ src/hud/robot.ts     a robot in 3D: its joints, its meshes, the measure of its r
 src/hud/bench.ts     the bench: every robot in one 3D view, on a lit floor, the camera walking its orbit;
                     each robot and camera hung in the frame of what it is on, each robot on its plate;
                     the view's own pose, the frustums of other views, and what an orbit keeps in frame
+src/hud/behind.ts    whether a name over the bench is behind a nearer robot: rays through the name against that robot's part boxes; its fade
 src/hud/glide.ts     how a robot given a new place goes there: eased in and out, the short way round, its time by how far
 src/hud/visibility.ts whether a robot's box is in a camera's frustum, and the fraction an orbit keeps in frame
 src/hud/fit.ts       how far back a camera stands for a box to fill the view: pure maths, for tiles and the orbit
@@ -1078,7 +1079,17 @@ design/out/          captured boards; generated and not kept
   near an edge is moved in, and one whose robot's crown is not over the
   bench's panel is not drawn — a name was drawn past the panel and into
   another site's timeline, and two SO-101s side by side had their names
-  written over each other. A lane's "waiting for samples" is cut to its
+  written over each other. A camera's name is placed with the robots'
+  (it was written over the name of the robot that carried it). A name
+  behind a robot nearer the camera fades out where it hangs, and back once
+  clear (`hud/behind.ts`, pure and tested): five rays through the middle of
+  it are tested against the boxes of the other robots' parts, each in that
+  part's own frame, and two of the five meeting one before the name hide
+  it, none clear it. A camera's name is never hidden by the robot that
+  carries it. A hidden name makes no other name move for it. The names are
+  written on the picture, not in the scene, so the SO-101 follower's name,
+  and its gripper camera's, were written across the lamp hung from the
+  ceiling in front of them. A lane's "waiting for samples" is cut to its
   trace's width, and left out where not even "waiting…" fits (it ran over
   the bench beside the signals panel). The timeline's and the recordings
   band's tick labels are kept inside their track and left out where they

@@ -1,4 +1,4 @@
-import { AmbientLight, Container3D, CubeGeometry, DirectionalLight, Geometry3D, Material3D, Mesh3D, Quaternion, View3D, type BaseMaterial3D, type Box, type Camera3D, type Pass3D } from '@pixi/3d';
+import { AmbientLight, Container3D, CubeGeometry, DirectionalLight, Geometry3D, Material3D, Matrix4, Mesh3D, Quaternion, View3D, type BaseMaterial3D, type Box, type Camera3D, type Pass3D } from '@pixi/3d';
 import { BloomEffect, OutlinePass, ToonMaterial, solidMeshDescriptor } from '@pixi/3d/extras';
 import { frameTurn, fromRollPitchYaw, send, undo, type Quat, type Vec3 } from '../robot/kinematics.ts';
 import type { MeshGeometry } from '../robot/stl.ts';
@@ -6,6 +6,7 @@ import { smoothNormals } from '../robot/smooth.ts';
 import { meshFiles, rootLink, type Joint, type RobotDescription, type Visual } from '../robot/urdf.ts';
 import type { Drives, Stand } from '../robot/identify.ts';
 import { Follow } from '../robot/follow.ts';
+import type { Solid } from './behind.ts';
 import { driveOf, localFrame, type Drive } from '../robot/pose.ts';
 import { fitDistance, sightOf } from './fit.ts';
 import { REVEAL_MS, rise } from './reveal.ts';
@@ -189,6 +190,8 @@ export class RobotModel {
   private readonly geometries = new Map<string, Geometry3D>();
   /** The station's own parts as drawn: each mesh, the link it is on, and whether it is a printed part or a servo. */
   private readonly parts: Array<{ mesh: Mesh3D; link: string; part: 'body' | 'servos'; unit: number }> = [];
+  /** Each part's box in its own frame, measured the first time a name asks what it is behind (`solids`). */
+  private readonly partBoxes = new WeakMap<Mesh3D, Box>();
   /** Meshes that are not the robot's own but are drawn in one of its parts' materials: the plate a bench stands it on. */
   private readonly painted: Array<{ mesh: Mesh3D; part: Part }> = [];
   /** The style and the materials it is drawn in, and the materials made of them: one for each that differs, shared by every part drawn in it. */
@@ -351,6 +354,44 @@ export class RobotModel {
     const bounds = this.root.getLocalBounds().applyMatrix4(this.root.getGlobalTransform());
     const middle = bounds.getCenter();
     return [middle.x, bounds.max.y, middle.z];
+  }
+
+  /**
+   * The parts drawn now, each as its box in its own frame and that frame in the
+   * scene's space: what a name behind the robot is hidden by (`hud/behind.ts`).
+   * The station's own parts once they are seen, and the ghost while it stands
+   * in. Written into `out` from `from` on, reusing what is there; says where
+   * they end.
+   */
+  solids(out: Solid[], from = 0): number {
+    let count = from;
+    const add = (mesh: Mesh3D): void => {
+      if (!mesh.visible) {
+        return;
+      }
+      // A part's shape does not change, only where it is: its box is measured once.
+      let box = this.partBoxes.get(mesh);
+      if (!box) {
+        box = mesh.getLocalBounds();
+        this.partBoxes.set(mesh, box);
+      }
+      const solid = (out[count] ??= { box, world: new Matrix4(), inverse: new Matrix4() });
+      solid.box = box;
+      mesh.getGlobalTransform(solid.world);
+      solid.inverse.getInverse(solid.world);
+      count += 1;
+    };
+    if (this.partsShown) {
+      for (const { mesh } of this.parts) {
+        add(mesh);
+      }
+    }
+    if (this.ghosted) {
+      for (const mesh of this.ghostMeshes) {
+        add(mesh);
+      }
+    }
+    return count;
   }
 
   /** The node of one of the robot's links, which moves with it: what something placed on that link hangs from. Undefined where the description has no link of that name. */
