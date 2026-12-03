@@ -225,17 +225,6 @@ describe('a console of several sites', () => {
     expect(regions.sites.every((own) => own.bench === null && own.signals !== null)).toBe(true);
   });
 
-  it('says of each site for itself whether its robots stand on its bench or in tiles', () => {
-    const model = new ConsoleModel([site('arc'), site('lab')]);
-    // No tree set: the default gives every site a bench where it has robots.
-    expect(model.robotsStandIn(model.sites[0]!)).toBe('bench');
-    expect(model.robotsStandIn(model.sites[1]!)).toBe('bench');
-    // A tree with a bench in one site only: the other's robots go in tiles.
-    model.setLayout(row([component('bench', undefined, {}, undefined, 'lab')]));
-    expect(model.robotsStandIn(model.sites[0]!)).toBe('tile');
-    expect(model.robotsStandIn(model.sites[1]!)).toBe('bench');
-  });
-
   it('gives each bench view a named camera, migrating an inline orbit into it', () => {
     const arc = site('arc');
     const model = new ConsoleModel([arc]);

@@ -600,6 +600,62 @@ for (const backend of ['webgpu', 'webgl'] as const) {
   });
 }
 
+// Where a robot stood, on its bench or in a tile of its own, was decided once, as it was described, from the layout of
+// that moment: a robot described with its bench on the screen had an empty tile, and one described without stayed out
+// of the bench added later.
+test('a robot stands wherever the tree places it now: in a tile after the bench, and on a bench added after it was described', async () => {
+  const station = await startStation(1, 'rich', { MOCK_ARM_SOURCE: 'bus', MOCK_DEVICES_DIR: path.join(packageRoot, '..', 'station-viewer', 'public') });
+  const { app, page, userData } = await launch({ COCKPIT_AGENT: '1' });
+  try {
+    await page.getByLabel('Station address').fill(station.url);
+    await page.getByRole('button', { name: 'Connect' }).click();
+    await expect(page.locator('.state')).toHaveText('live', { timeout: 20_000 });
+    const file = path.join(userData, 'agent.json');
+    await expect.poll(() => fs.existsSync(file), { timeout: 10_000 }).toBe(true);
+    const { url, token } = JSON.parse(fs.readFileSync(file, 'utf8')) as { url: string; token: string };
+    const call = (method: string, params: unknown = null): Promise<{ ok: boolean; result?: Record<string, any>; error?: { message: string } }> =>
+      fetch(`${url}/rpc`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ method, params }) }).then((response) => response.json());
+    const site = async (): Promise<Record<string, any>> => (await call('console.describe')).result!.sites[0];
+    await expect.poll(async () => (await site()).robots.length, { timeout: 30_000 }).toBeGreaterThan(0);
+    const { id: siteId, robots } = await site();
+    const key = robots[0].key as string;
+    const settled = async (when: string): Promise<void> => {
+      const answer = await call('console.settle', { timeout: 10 });
+      expect(answer.result, `${when}: ${JSON.stringify(answer)}`).toMatchObject({ settled: true, still: [] });
+    };
+    // Described with the default tree's bench on the screen, it stands there; then the tree puts it in a tile alone.
+    await settled('on the bench');
+    const tiled = await call('layout.set', { column: [{ kind: 'robot', key }, { kind: 'timeline' }] });
+    expect(tiled.ok, JSON.stringify(tiled)).toBe(true);
+    await settled('in a tile');
+    const regions = JSON.parse((await page.locator('.console').getAttribute('data-regions'))!) as { robots: Array<{ x: number; y: number; w: number; h: number }> };
+    expect(regions.robots).toHaveLength(1);
+    const tile = regions.robots[0]!;
+    // The robot is drawn in the middle of its tile; an empty tile there is the dark floor alone.
+    const middle = await regionOf(app, (await page.screenshot({ scale: 'css' })).toString('base64'), { x: tile.x + tile.w * 0.4, y: tile.y + tile.h * 0.15, w: tile.w * 0.2, h: tile.h * 0.7 });
+    expect(middle.spread, 'the tile shows its robot').toBeGreaterThan(3);
+
+    // Hidden on the bench and shown again, it is forgotten and described afresh, now with no bench on the screen.
+    expect((await call('bench.apply', { op: 'set', key, change: { hidden: true } })).ok).toBe(true);
+    await expect.poll(async () => (await site()).robots[0].hidden, { timeout: 10_000 }).toBe(true);
+    await settled('hidden');
+    expect((await call('bench.apply', { op: 'set', key, change: { hidden: false } })).ok).toBe(true);
+    await expect.poll(async () => (await site()).robots[0].hidden, { timeout: 10_000 }).toBe(false);
+    await settled('described again, in its tile');
+    // A bench put on the screen after it: the robot is on it.
+    const benched = await call('layout.set', { column: [{ kind: 'bench' }, { kind: 'timeline' }] });
+    expect(benched.ok, JSON.stringify(benched)).toBe(true);
+    await settled('on a bench added later');
+    const seen = await call('views.visibility', { view: 'default', samples: 4 });
+    expect(seen.ok, JSON.stringify(seen)).toBe(true);
+    expect((seen.result!.objects as Array<{ id: string }>).map((object) => object.id), JSON.stringify(seen)).toContain(`${siteId}:${key}`);
+    await expect(page.locator('.console')).not.toHaveAttribute('data-hud-errors');
+  } finally {
+    await app.close();
+    station.stop();
+  }
+});
+
 test('a camera is fixed to a link of an arm through the link, and the arm is read off its servo bus as a real one is', async () => {
   // The arm comes from its bus, with every servo's registers: the bench reads it for what it is, poses it from its servos,
   // and knows its links, so a mount naming another is refused. The HUD draws the camera on the bench without a fault.

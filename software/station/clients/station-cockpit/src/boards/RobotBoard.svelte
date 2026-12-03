@@ -150,7 +150,7 @@
         progress[device.id] = { loaded: 0, total: 0, failed: null };
         void loadRobot(device.id, device, base, {
           description: (spec) => {
-            target.describeRobot(spec, 'tile');
+            target.describeRobot(spec);
             progress[device.id]!.total = meshFiles(spec.description).length;
           },
           mesh: (file, buffer) => {

@@ -511,6 +511,19 @@ design/out/          captured boards; generated and not kept
   scene, once their descriptions are read, and where they stand on the bench
   comes later still: `regions` is replaced whenever the tree's rectangles
   change, and the bench's camera takes in a robot when it is shown.
+- **Where a robot stands is the scene's to say, every time.** The renderer
+  keeps every robot's description, meshes and whether it has all arrived;
+  every bench view of its site has it, one made later too, and a tile's view
+  is made the first time a scene places the robot in one (`hud/standing.ts`),
+  parked when the tile goes as a bench view is. It was decided once, as the
+  robot was described, from the layout of that moment: described with its
+  bench on the screen, its `robot` tile was empty; described without, it
+  stayed out of the bench put there later. A robot the scene places with
+  nothing here to draw (not described yet, and not failed) is in the settle
+  answer as "has no model here yet". `Console.svelte` forgets a robot on its
+  own once its site no longer has it (gone, or hidden on the bench), and asks
+  for it afresh when it comes back; a robot hidden on its own stood on the
+  bench for good.
 - **A robot is shown whole.** Its parts are held back as they arrive, and it
   is shown once every mesh is in (`RobotModel.whole`) or once the main thread
   says nothing more will arrive (`robot.settled`, which `loadRobot` sends

@@ -20,8 +20,8 @@ export type HudCommand =
   | { type: 'init'; canvas: OffscreenCanvas; width: number; height: number; dpr: number; backend: 'webgpu' | 'webgl'; collector?: Collector }
   | { type: 'resize'; width: number; height: number; dpr: number }
   | { type: 'scene'; scene: Scene }
-  /** A robot to draw, from its description; it appears with the next scene that names it. On the bench it stands with the others in one scene; on its own it fills a tile. */
-  | { type: 'robot'; spec: RobotSpec; standIn: 'bench' | 'tile' }
+  /** A robot to draw, from its description; it appears with the next scene that names it: on its site's bench views, with the others in one scene, and in a tile of its own, filling it, wherever a scene places it. */
+  | { type: 'robot'; spec: RobotSpec }
   | { type: 'robot.mesh'; id: string; file: string; buffer: ArrayBuffer }
   | { type: 'robot.settled'; id: string }
   | { type: 'robot.forget'; id: string }

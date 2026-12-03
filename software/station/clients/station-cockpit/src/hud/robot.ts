@@ -725,6 +725,8 @@ export class RobotView {
   private shown = false;
   /** Where the robot's root stands when it has risen. */
   private baseY = 0;
+  /** Out of its tile, its GPU state freed until a scene places it again (`hud/parking.ts`); not ticked meanwhile. */
+  parked = false;
 
   constructor(readonly spec: RobotSpec, style: RobotStyle, shared: MeshGeometries) {
     // The passes are given at construction: the view builds its render graph around them.
@@ -736,6 +738,12 @@ export class RobotView {
     this.view.root.addChild((this.model = new RobotModel(spec, style, shared)).root);
     this.setStyle(style);
     this.frame();
+  }
+
+  /** Frees the view's GPU state while it is out of its tile; the next frame that draws it builds it again. */
+  park(): void {
+    this.parked = true;
+    this.view.unload();
   }
 
   /** Places the view in the HUD, and keeps the robot the same size in it. */

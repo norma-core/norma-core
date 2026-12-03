@@ -305,14 +305,17 @@
       if (!endpoint) {
         continue;
       }
+      // A robot gone from the station, or hidden on its bench, is forgotten, each on its own; another station, or the
+      // same one started afresh, has all of them go. Back again, a robot is asked for afresh. Forgotten only with all of
+      // its site's, a robot hidden on its own stood on the bench for good.
       const asked = robotsAsked.get(site.id);
-      if (site.session.robots.size === 0 && asked && asked.size > 0) {
-        // Another station, or the same one started afresh.
-        for (const id of asked) {
+      for (const id of [...(asked ?? [])]) {
+        const robotKey = unqualified(id)?.key;
+        if (robotKey === undefined || !site.session.robots.has(robotKey)) {
           hud?.forgetRobot(id);
+          asked!.delete(id);
+          site.forgetRobot(robotKey ?? id);
         }
-        asked.clear();
-        site.forgetRobots();
       }
       let base = filesAt.get(endpoint);
       if (!base) {
@@ -357,12 +360,10 @@
         }
         waiting.add(id);
         entry.pending = true;
-        // Robots stand on their site's bench where the layout has one, and in tiles of their own otherwise.
-        const standIn = model.robotsStandIn(site);
         fresh.push({
           entry,
           sink: {
-            description: (spec) => hud?.describeRobot(spec, standIn),
+            description: (spec) => hud?.describeRobot(spec),
             // The buffer is shared between consoles; the worker takes ownership of a copy.
             mesh: (file, buffer) => hud?.robotMesh(id, file, buffer.slice(0)),
             settled: () => hud?.robotSettled(id),

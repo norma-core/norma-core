@@ -319,16 +319,6 @@ export class ConsoleModel {
     return components;
   }
 
-  /** Whether a site's robots stand on its bench in the layout as last drawn, or in tiles of their own. */
-  robotsStandIn(site: SiteModel): 'bench' | 'tile' {
-    const tree = this.layout;
-    if (!tree) {
-      return 'bench';
-    }
-    const first = this.sites[0]?.id;
-    return componentsOf(tree).some((found) => found.kind === 'bench' && (found.site ?? first) === site.id) ? 'bench' : 'tile';
-  }
-
   /**
    * Reads a robot's description and meshes for one console and hands each to
    * its `sink` as it arrives. Every console asks: each has a renderer of its

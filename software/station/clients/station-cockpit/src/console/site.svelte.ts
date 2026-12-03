@@ -555,9 +555,9 @@ export class SiteModel {
       });
   }
 
-  /** Forgets the robots, as when the station changes. */
-  forgetRobots(): void {
-    this.robots.clear();
+  /** Forgets how far one robot got being drawn: it is read afresh when it comes back. */
+  forgetRobot(key: string): void {
+    this.robots.delete(key);
   }
 
   /** The value of a signal at a time: from history if it is loaded, else from the live samples. */

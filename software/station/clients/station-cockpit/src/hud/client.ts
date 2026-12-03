@@ -66,7 +66,7 @@ export class Hud {
   private inline: {
     update(scene: Scene): void;
     resize(w: number, h: number, dpr: number): void;
-    robot(spec: RobotSpec, standIn: 'bench' | 'tile'): void;
+    robot(spec: RobotSpec): void;
     robotMesh(id: string, file: string, buffer: ArrayBuffer): void;
     robotSettled(id: string): void;
     forgetRobot(id: string): void;
@@ -217,7 +217,7 @@ export class Hud {
     hud.inline = {
       update: (scene) => renderer.update(scene),
       resize: (width, height, dpr) => renderer.resize(width, height, dpr),
-      robot: (spec, standIn) => renderer.describeRobot(spec, standIn),
+      robot: (spec) => renderer.describeRobot(spec),
       robotMesh: (id, file, buffer) => renderer.robotMesh(id, file, buffer),
       robotSettled: (id) => renderer.robotSettled(id),
       forgetRobot: (id) => renderer.forgetRobot(id),
@@ -287,15 +287,15 @@ export class Hud {
     }
   }
 
-  /** Describes a robot to draw. It is sent once, and appears with the next scene that places it: on the bench, or in a tile of its own. */
-  describeRobot(spec: RobotSpec, standIn: 'bench' | 'tile'): void {
+  /** Describes a robot to draw. It is sent once, and appears with each scene that places it: on its site's bench, in a tile of its own, or both. */
+  describeRobot(spec: RobotSpec): void {
     if (this.disposed) {
       return;
     }
     if (this.worker) {
-      this.worker.postMessage({ type: 'robot', spec, standIn } satisfies HudCommand);
+      this.worker.postMessage({ type: 'robot', spec } satisfies HudCommand);
     } else {
-      this.inline?.robot(spec, standIn);
+      this.inline?.robot(spec);
     }
   }
 

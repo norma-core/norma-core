@@ -23,6 +23,7 @@ import { namesOnBench, type NameSpot } from './labels.ts';
 import { faded, stillHidden } from './behind.ts';
 import { TroubleLog, type Trouble, type TroubleKind } from './trouble.ts';
 import { viewChanges } from './parking.ts';
+import { standingFor } from './standing.ts';
 
 type Item = SceneRect | SceneLine | SceneRing | SceneDots | SceneGridDrawn;
 /** A drawn shape: kept from scene to scene and redrawn only when what it shows changed. */
@@ -359,12 +360,17 @@ export class HudRenderer {
   private readonly benches = new Map<string, BenchOnScreen>();
   /** The views of each site, by site id: every one a robot of that site is added to. */
   private readonly benchesBySite = new Map<string, Set<string>>();
-  /** The robots described for a bench, by qualified id, so a view made after them gets them too. */
-  private readonly benchRobotSpecs = new Map<string, RobotSpec>();
-  /** The meshes that have arrived for a bench robot, by qualified id and file, to replay into a later view. */
-  private readonly benchRobotMeshes = new Map<string, Map<string, ArrayBuffer>>();
-  /** Bench robots whose every mesh has arrived. */
-  private readonly benchRobotsSettled = new Set<string>();
+  /**
+   * Every robot described, by qualified id. Each is on every bench view of its site, a view made later too, and has
+   * a view of its own in a tile once a scene places it in one (`hud/standing.ts`).
+   */
+  private readonly robotSpecs = new Map<string, RobotSpec>();
+  /** The meshes that have arrived for each robot, by qualified id and file, to replay into a view made later. */
+  private readonly robotMeshes = new Map<string, Map<string, ArrayBuffer>>();
+  /** Robots of which nothing more will arrive. */
+  private readonly robotsSettled = new Set<string>();
+  /** The robots the last scene placed, on a bench or in a tile, with nothing of them here to draw yet. */
+  private robotsMissing: string[] = [];
   /** The labels over robots on a bench, by the view's id and the robot's; a robot on two views has two. */
   private readonly benchLabels = new Map<string, BenchName>();
   /** When the names were last placed: a name's fade goes on by the time since. */
@@ -376,8 +382,6 @@ export class HudRenderer {
   private readonly lastMaterials = new Map<string, string>();
   private readonly anchor = new Point();
   private readonly lens = new Point();
-  /** For each robot described, whether it stands on its site's bench or in a tile of its own: said as it is described. */
-  private readonly robotsOn = new Map<string, 'bench' | 'tile'>();
   private readonly traces = new Traces();
   /** Raised with every scene; a node not stamped with the current one is gone from the scene. */
   private generation = 0;
@@ -568,6 +572,13 @@ export class HudRenderer {
         drawRect(node.object, rect);
         node.item = rect;
       }
+    }
+    // Where each robot stands is the scene's to say, every time: on its site's bench views, which have every robot
+    // described, and in a tile of its own, whose view is made the first time a scene places it there.
+    const standing = standingFor(scene, this.robotSpecs);
+    this.robotsMissing = standing.missing;
+    for (const id of standing.tiles) {
+      this.tileFor(id);
     }
     for (const robot of scene.robots) {
       const view = this.robots.get(robot.id);
@@ -777,8 +788,17 @@ export class HudRenderer {
       node.object.alpha = item.alpha;
     }
 
+    // A tile's view the scene places no more is hidden, and parked as a bench view is (`hud/parking.ts`).
+    const tiled = new Set(scene.robots.map((robot) => robot.id));
+    const tiles = viewChanges(this.robots, tiled);
+    for (const id of tiles.wake) {
+      this.robots.get(id)!.parked = false;
+    }
+    for (const id of tiles.park) {
+      this.robots.get(id)!.park();
+    }
     for (const [id, view] of this.robots) {
-      if (!scene.robots.some((robot) => robot.id === id)) {
+      if (!tiled.has(id)) {
         view.view.visible = false;
       }
     }
@@ -819,9 +839,12 @@ export class HudRenderer {
       }
     }
     for (const [id, view] of this.robots) {
-      if (view.moving) {
+      if (view.moving && !view.parked) {
         still.push(`robot ${id} rising in its tile`);
       }
+    }
+    for (const id of this.robotsMissing) {
+      still.push(`robot ${id} has no model here yet`);
     }
     return still;
   }
@@ -864,53 +887,74 @@ export class HudRenderer {
     return report;
   }
 
-  /** A robot to draw. It stays hidden until a scene gives it its place: on every bench view of its site, or in a tile of its own. */
-  describeRobot(spec: RobotSpec, standIn: 'bench' | 'tile'): void {
+  /**
+   * A robot to draw: on every bench view of its site, now and made later, and in a tile of its own wherever a scene
+   * places it in one. It stays out of sight until a scene gives it its place.
+   */
+  describeRobot(spec: RobotSpec): void {
     this.forgetRobot(spec.id);
-    this.robotsOn.set(spec.id, standIn);
-    if (standIn === 'bench') {
-      // The robot's id says its site: the site's id, and its key in that site. Every view of the site gets it.
-      this.benchRobotSpecs.set(spec.id, spec);
-      for (const at of this.viewsOf(unqualified(spec.id)?.site ?? '')) {
-        at.view.addRobot(spec.id, spec);
-      }
-      return;
+    this.robotSpecs.set(spec.id, spec);
+    // The robot's id says its site: the site's id, and its key in that site.
+    for (const at of this.viewsOf(unqualified(spec.id)?.site ?? '')) {
+      at.view.addRobot(spec.id, spec);
     }
-    const view = new RobotView(spec, DEFAULT_ROBOT_STYLE, this.geometries);
-    view.view.visible = false;
-    this.layers.robots.addChild(view.view);
-    this.robots.set(spec.id, view);
   }
 
   robotMesh(id: string, file: string, buffer: ArrayBuffer): void {
-    if (this.robotsOn.get(id) === 'bench') {
-      // Kept for a view made after the mesh arrived, and given to every view now.
-      const meshes = this.benchRobotMeshes.get(id) ?? new Map<string, ArrayBuffer>();
-      meshes.set(file, buffer);
-      this.benchRobotMeshes.set(id, meshes);
-      for (const at of this.viewsOf(unqualified(id)?.site ?? '')) {
-        const model = at.view.robot(id);
-        if (model) {
-          model.addMesh(file, () => parseStl(buffer));
-          // The robot has grown under where it stands: it is stood on the floor again, and shown when it is whole.
-          at.view.settled(id, performance.now());
-        }
-      }
+    if (!this.robotSpecs.has(id)) {
       return;
     }
-    this.robots.get(id)?.addMesh(file, () => parseStl(buffer), performance.now());
+    // Kept for a view made after the mesh arrived, and given to every view now.
+    const meshes = this.robotMeshes.get(id) ?? new Map<string, ArrayBuffer>();
+    meshes.set(file, buffer);
+    this.robotMeshes.set(id, meshes);
+    const now = performance.now();
+    for (const at of this.viewsOf(unqualified(id)?.site ?? '')) {
+      const model = at.view.robot(id);
+      if (model) {
+        model.addMesh(file, () => parseStl(buffer));
+        // The robot has grown under where it stands: it is stood on the floor again, and shown when it is whole.
+        at.view.settled(id, now);
+      }
+    }
+    this.robots.get(id)?.addMesh(file, () => parseStl(buffer), now);
   }
 
   /** Nothing more of a robot will arrive: what has is all there is, and it is shown. */
   robotSettled(id: string): void {
-    if (this.robotsOn.get(id) === 'bench') {
-      this.benchRobotsSettled.add(id);
-      for (const at of this.viewsOf(unqualified(id)?.site ?? '')) {
-        at.view.complete(id, performance.now());
-      }
+    if (!this.robotSpecs.has(id)) {
       return;
     }
-    this.robots.get(id)?.settle(performance.now());
+    this.robotsSettled.add(id);
+    const now = performance.now();
+    for (const at of this.viewsOf(unqualified(id)?.site ?? '')) {
+      at.view.complete(id, now);
+    }
+    this.robots.get(id)?.settle(now);
+  }
+
+  /** The view of a robot in a tile of its own, made the first time a scene places it in one, with what of it has arrived. */
+  private tileFor(id: string): RobotView | null {
+    const made = this.robots.get(id);
+    if (made) {
+      return made;
+    }
+    const spec = this.robotSpecs.get(id);
+    if (!spec) {
+      return null;
+    }
+    const view = new RobotView(spec, DEFAULT_ROBOT_STYLE, this.geometries);
+    view.view.visible = false;
+    this.layers.robots.addChild(view.view);
+    this.robots.set(id, view);
+    const now = performance.now();
+    for (const [file, buffer] of this.robotMeshes.get(id) ?? []) {
+      view.addMesh(file, () => parseStl(buffer), now);
+    }
+    if (this.robotsSettled.has(id)) {
+      view.settle(now);
+    }
+    return view;
   }
 
   /** The views of one site, by its id: every bench view a robot of the site is added to. */
@@ -927,15 +971,15 @@ export class HudRenderer {
 
   /** Gives a bench view just made the robots its site already has, their meshes, and whether they are whole. */
   private replayBenchRobots(at: BenchOnScreen): void {
-    for (const [id, spec] of this.benchRobotSpecs) {
+    for (const [id, spec] of this.robotSpecs) {
       if (unqualified(id)?.site !== at.site) {
         continue;
       }
       at.view.addRobot(id, spec);
-      for (const [file, buffer] of this.benchRobotMeshes.get(id) ?? []) {
+      for (const [file, buffer] of this.robotMeshes.get(id) ?? []) {
         at.view.robot(id)?.addMesh(file, () => parseStl(buffer));
       }
-      if (this.benchRobotsSettled.has(id)) {
+      if (this.robotsSettled.has(id)) {
         at.view.complete(id, performance.now());
       } else {
         at.view.settled(id, performance.now());
@@ -1026,10 +1070,9 @@ export class HudRenderer {
         this.benchLabels.delete(key);
       }
     }
-    this.benchRobotSpecs.delete(id);
-    this.benchRobotMeshes.delete(id);
-    this.benchRobotsSettled.delete(id);
-    this.robotsOn.delete(id);
+    this.robotSpecs.delete(id);
+    this.robotMeshes.delete(id);
+    this.robotsSettled.delete(id);
     const view = this.robots.get(id);
     if (view) {
       view.destroy();
@@ -1044,7 +1087,7 @@ export class HudRenderer {
    */
   forgetSite(site: string): void {
     const ofSite = (id: string): boolean => unqualified(id)?.site === site;
-    for (const id of new Set([...this.benchRobotSpecs.keys(), ...this.robots.keys(), ...this.robotsOn.keys()])) {
+    for (const id of new Set([...this.robotSpecs.keys(), ...this.robots.keys()])) {
       if (ofSite(id)) {
         this.forgetRobot(id);
       }
@@ -1233,7 +1276,9 @@ export class HudRenderer {
       }
     }
     for (const view of this.robots.values()) {
-      moved = view.tick(now) || moved;
+      if (!view.parked) {
+        moved = view.tick(now) || moved;
+      }
     }
     let pictured = false;
     for (const view of this.cameras.values()) {
