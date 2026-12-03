@@ -9,6 +9,7 @@ on:
   pull_request:
     paths:
       - ".github/workflows/station-cockpit-pr-check.yml"
+      - ".github/scripts/npm-audit-signatures.sh"
       # The console builds the client from source, and the client's bindings
       # are generated from the protocol definitions.
       - "software/station/clients/station-client/**"
@@ -18,6 +19,7 @@ on:
     branches: [dev, main]
     paths:
       - ".github/workflows/station-cockpit-pr-check.yml"
+      - ".github/scripts/npm-audit-signatures.sh"
       - "software/station/clients/station-client/**"
       - "software/station/clients/station-cockpit/**"
       - "protobufs/**"
@@ -52,8 +54,21 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # npm's own check, which asks the registry and Sigstore live; where it
+      # fails, the script prints what came back, and npm's debug log, with
+      # every request and its status, is kept as an artifact.
       - name: Verify dependency signatures
-        run: npm audit signatures
+        id: signatures
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/npm-audit-signatures.sh"
+
+      - name: npm's log of the signature check
+        if: failure() && steps.signatures.outcome == 'failure'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: npm-signatures-client
+          path: ${{ runner.temp }}/npm-signatures-logs
+          retention-days: 14
+          if-no-files-found: warn
 
       - name: Audit dependencies
         run: npm audit --audit-level=moderate
@@ -107,8 +122,21 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # npm's own check, which asks the registry and Sigstore live; where it
+      # fails, the script prints what came back, and npm's debug log, with
+      # every request and its status, is kept as an artifact.
       - name: Verify dependency signatures
-        run: npm audit signatures
+        id: signatures
+        run: bash "$GITHUB_WORKSPACE/.github/scripts/npm-audit-signatures.sh"
+
+      - name: npm's log of the signature check
+        if: failure() && steps.signatures.outcome == 'failure'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: npm-signatures-console
+          path: ${{ runner.temp }}/npm-signatures-logs
+          retention-days: 14
+          if-no-files-found: warn
 
       - name: Audit dependencies
         run: npm audit --audit-level=moderate
