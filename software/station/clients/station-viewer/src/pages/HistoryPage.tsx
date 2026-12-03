@@ -70,6 +70,8 @@ function HistoryPage() {
   const yahboomDogzillaLiteCount = parsedFrame?.yahboom_dogzilla_lite ? 1 : 0;
   const normvlaCount = parsedFrame?.normvla ? 1 : 0;
   const st3215TxCount = parsedFrame?.st3215Tx ? 1 : 0;
+  const wifiLampRxCount = parsedFrame?.wifiLampRx ? 1 : 0;
+  const wifiLampTxCount = parsedFrame?.wifiLampTx ? 1 : 0;
   const vescTrampaIndex = st3215Count;
   const vescTrampaRxIndex = vescTrampaIndex + vescTrampaCount;
   const vescTrampaTxIndex = vescTrampaRxIndex + vescTrampaRxCount;
@@ -87,7 +89,9 @@ function HistoryPage() {
   const yahboomDogzillaLiteIndex = dmesgIndex + dmesgCount;
   const normvlaIndex = yahboomDogzillaLiteIndex + yahboomDogzillaLiteCount;
   const st3215TxIndex = normvlaIndex + normvlaCount;
-  const otherEntriesIndex = st3215TxIndex + st3215TxCount;
+  const wifiLampRxIndex = st3215TxIndex + st3215TxCount;
+  const wifiLampTxIndex = wifiLampRxIndex + wifiLampRxCount;
+  const otherEntriesIndex = wifiLampTxIndex + wifiLampTxCount;
 
   return (
     <div className="w-full h-full flex flex-col">
@@ -345,6 +349,28 @@ function HistoryPage() {
                             </div>
                             <div className="text-text-label font-mono">
                               {formatPtrBytes(parsedFrame.yahboom_dogzilla_lite.ptr)}
+                            </div>
+                          </div>
+                        )}
+                        {parsedFrame.wifiLampRx && (
+                          <div className="flex items-center justify-between">
+                            <div className="flex items-center gap-3">
+                              <span className="text-accent-warning font-mono">{parsedFrame.wifiLampRx.queueId}</span>
+                              <span className="text-accent-warning text-xs px-1 py-0.5 bg-accent-warning/10 rounded">LAMP</span>
+                            </div>
+                            <div className="text-text-label font-mono">
+                              {formatPtrBytes(parsedFrame.wifiLampRx.ptr)}
+                            </div>
+                          </div>
+                        )}
+                        {parsedFrame.wifiLampTx && (
+                          <div className="flex items-center justify-between">
+                            <div className="flex items-center gap-3">
+                              <span className="text-accent-warning font-mono">{parsedFrame.wifiLampTx.queueId}</span>
+                              <span className="text-accent-warning text-xs px-1 py-0.5 bg-accent-warning/10 rounded">LAMP</span>
+                            </div>
+                            <div className="text-text-label font-mono">
+                              {formatPtrBytes(parsedFrame.wifiLampTx.ptr)}
                             </div>
                           </div>
                         )}
@@ -650,6 +676,36 @@ function HistoryPage() {
                       index={st3215TxIndex}
                       dataQueueType="st3215tx"
                       dataQueueId={parsedFrame.st3215Tx.queueId}
+                    />
+                  )}
+                  {parsedFrame.wifiLampRx && (
+                    <HistoryElement
+                      element={{
+                        queueId: parsedFrame.wifiLampRx.queueId,
+                        entryId: parsedFrame.wifiLampRx.ptr,
+                        data: parsedFrame.wifiLampRx.data,
+                        rawData: parsedFrame.wifiLampRx.rawData ?? null,
+                        type: getQueueType(parsedFrame.wifiLampRx.queueType),
+                        queueType: parsedFrame.wifiLampRx.queueType,
+                      }}
+                      index={wifiLampRxIndex}
+                      dataQueueType="wifi-lamp"
+                      dataQueueId={parsedFrame.wifiLampRx.queueId}
+                    />
+                  )}
+                  {parsedFrame.wifiLampTx && (
+                    <HistoryElement
+                      element={{
+                        queueId: parsedFrame.wifiLampTx.queueId,
+                        entryId: parsedFrame.wifiLampTx.ptr,
+                        data: parsedFrame.wifiLampTx.data,
+                        rawData: parsedFrame.wifiLampTx.rawData ?? null,
+                        type: getQueueType(parsedFrame.wifiLampTx.queueType),
+                        queueType: parsedFrame.wifiLampTx.queueType,
+                      }}
+                      index={wifiLampTxIndex}
+                      dataQueueType="wifi-lamp-tx"
+                      dataQueueId={parsedFrame.wifiLampTx.queueId}
                     />
                   )}
                   {parsedFrame.otherEntries && Object.entries(parsedFrame.otherEntries).map(([queueId, entry], idx) => (

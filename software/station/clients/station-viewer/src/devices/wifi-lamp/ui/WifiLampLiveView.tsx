@@ -3,6 +3,7 @@ import { wifi_lamp } from '@/api/proto.js';
 import DeviceMetricPill from '@/components/DeviceMetricPill';
 import DeviceStatusBadge from '@/components/DeviceStatusBadge';
 import DeviceWidgetShell from '@/components/DeviceWidgetShell';
+import Ring from './Ring';
 import {
   WIFI_LAMP_BRI_MAX,
   sendWifiLampCommand,
@@ -16,7 +17,6 @@ import {
 import {
   formatUptime,
   isWifiLampFailure,
-  ringColors,
   splitActions,
   wifiLampSignalLabel,
 } from '../values';
@@ -33,33 +33,6 @@ function send(command: wifi_lamp.ICommand) {
   sendWifiLampCommand(command).catch((error: unknown) => {
     console.error('Failed to send lamp command:', error);
   });
-}
-
-function Ring({ pixels }: { pixels: Uint8Array | null | undefined }) {
-  const colors = ringColors(pixels);
-  if (colors.length === 0) {
-    return null;
-  }
-  const size = 64;
-  const radius = 26;
-  return (
-    <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="shrink-0" aria-label="LED ring">
-      <circle cx={size / 2} cy={size / 2} r={radius + 4} fill="#111" />
-      {colors.map((color, led) => {
-        const a = (led / colors.length) * 2 * Math.PI - Math.PI / 2;
-        return (
-          <circle
-            // The LED number is the pixel's identity on the ring.
-            key={`led-${led}`}
-            cx={size / 2 + radius * Math.cos(a)}
-            cy={size / 2 + radius * Math.sin(a)}
-            r={1.9}
-            fill={color}
-          />
-        );
-      })}
-    </svg>
-  );
 }
 
 function BrightnessSlider({ value, stateKey, disabled }: { value: number; stateKey: string; disabled: boolean }) {

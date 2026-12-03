@@ -93,3 +93,26 @@ export function formatWifiLampCommand(command: wifi_lamp.ICommand | null | undef
   }
   return 'empty command';
 }
+
+/** One line for a recorded state: "torque on · wake · mood 100". */
+export function formatWifiLampSummary(state: wifi_lamp.ILampState | null | undefined): string {
+  if (!state) {
+    return 'no state';
+  }
+  const parts = [`torque ${state.torque ? 'on' : 'off'}`];
+  if (state.action) {
+    parts.push(state.action);
+  } else if (state.inSafePose) {
+    parts.push('safe pose');
+  }
+  const light = state.light;
+  if (light?.mode) {
+    parts.push(`${light.mode} ${light.bri ?? 0}`);
+  }
+  return parts.join(' · ');
+}
+
+/** "0.6 / 109.8 / -40.0 / -29.8 / 0.0" in joint order. */
+export function formatJointAngles(joints: wifi_lamp.IJoint[] | null | undefined): string {
+  return (joints ?? []).map((joint) => (joint.deg ?? 0).toFixed(1)).join(' / ');
+}
