@@ -56,13 +56,15 @@ jobs:
 
       # npm's own check, which asks the registry and Sigstore live; where it
       # fails, the script prints what came back, and npm's debug log, with
-      # every request and its status, is kept as an artifact.
+      # every request and its status, is kept as an artifact. Where npm's CDN
+      # gave a bad copy of a package's attestations, the check is run again
+      # against the registry uncached (see the script), and the log is kept too.
       - name: Verify dependency signatures
         id: signatures
         run: bash "$GITHUB_WORKSPACE/.github/scripts/npm-audit-signatures.sh"
 
       - name: npm's log of the signature check
-        if: failure() && steps.signatures.outcome == 'failure'
+        if: always() && (steps.signatures.outcome == 'failure' || steps.signatures.outputs.again != '')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: npm-signatures-client
@@ -124,13 +126,15 @@ jobs:
 
       # npm's own check, which asks the registry and Sigstore live; where it
       # fails, the script prints what came back, and npm's debug log, with
-      # every request and its status, is kept as an artifact.
+      # every request and its status, is kept as an artifact. Where npm's CDN
+      # gave a bad copy of a package's attestations, the check is run again
+      # against the registry uncached (see the script), and the log is kept too.
       - name: Verify dependency signatures
         id: signatures
         run: bash "$GITHUB_WORKSPACE/.github/scripts/npm-audit-signatures.sh"
 
       - name: npm's log of the signature check
-        if: failure() && steps.signatures.outcome == 'failure'
+        if: always() && (steps.signatures.outcome == 'failure' || steps.signatures.outputs.again != '')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: npm-signatures-console
