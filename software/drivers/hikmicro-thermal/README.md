@@ -5,6 +5,10 @@ station. The Linux driver discovers USB `2bdf:0102` and publishes
 `hikmicro-thermal/<serial>`, with device information in
 `hikmicro-thermal/device-info/<serial>`. The generic USB video driver excludes vendor `2bdf`.
 
+Station's `libuvc` and `v4l2` Cargo features control the generic USB video driver.
+Disabling `libuvc` there does not disable this dedicated thermal driver or its
+direct USB access requirements; it does not use the generic V4L2 fallback.
+
 ## Production flow
 
 1. Discover through libuvc and register the thermal queue.

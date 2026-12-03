@@ -54,6 +54,19 @@ pub trait USBCameraDriver: Send + Sync + 'static {
     ) -> impl Future<Output = CaptureResult> + Send;
 
     fn stop(&self) -> impl Future<Output = ()> + Send;
+
+    /// Stop trying formats when discovery must publish a different camera ID.
+    fn needs_rediscovery(&self, _camera: &usbvideo::Camera) -> bool {
+        false
+    }
+
+    /// Runs after the old queue closes, before a replacement can be discovered.
+    fn finish_camera<T: StationEngine>(
+        &self,
+        _camera: &usbvideo::Camera,
+        _tracker: &StateTracker<T>,
+    ) {
+    }
 }
 
 pub struct USBVideoManager<K: USBCameraDriver> {
@@ -500,6 +513,9 @@ impl<K: USBCameraDriver> USBVideoManager<K> {
                         }
 
                         let src_formats = cam_driver.get_camera_formats(&camera).await;
+                        if cam_driver.needs_rediscovery(&camera) {
+                            break;
+                        }
                         cam_tracker
                             .set_camera_formats(camera.unique_id.clone(), src_formats.clone());
 
@@ -667,7 +683,7 @@ impl<K: USBCameraDriver> USBVideoManager<K> {
                                 .await;
                             }
 
-                            if result.has_frames {
+                            if result.has_frames || cam_driver.needs_rediscovery(&camera) {
                                 break;
                             }
                         }
@@ -681,6 +697,7 @@ impl<K: USBCameraDriver> USBVideoManager<K> {
                         Self::send_device_disconnected(&queue_id, &cam_tracker, &camera).await;
                         cam_tracker.handle_queue_end(&queue_id).await;
                     }
+                    cam_driver.finish_camera(&camera, &cam_tracker);
                     cam_known.write().await.remove(&camera.unique_id);
                 });
             }
@@ -727,4 +744,171 @@ fn send_tx(
     envelope.encode(&mut buf).unwrap();
     try_enqueue_with(normfs, tx_queue_id, buf.freeze(), Backpressure::Keep)?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::atomic::{AtomicU8, AtomicUsize};
+
+    #[derive(Default)]
+    struct QueueRegistry(Mutex<Vec<(String, bool)>>);
+
+    impl StationEngine for QueueRegistry {
+        fn register_queue(
+            &self,
+            id: &normfs::QueueId,
+            _: drivers::QueueDataType,
+            _: Vec<station_iface::iface_proto::envelope::QueueOpt>,
+        ) {
+            self.0.lock().push((id.to_string(), true));
+        }
+        fn unregister_queue(&self, id: &normfs::QueueId) {
+            self.0.lock().push((id.to_string(), false));
+        }
+    }
+
+    struct FallbackDriver {
+        fail_formats: bool,
+        phase: AtomicU8,
+        stopped: Arc<AtomicBool>,
+    }
+
+    impl USBCameraDriver for FallbackDriver {
+        async fn get_available_cameras(&self) -> Vec<usbvideo::Camera> {
+            vec![usbvideo::Camera {
+                unique_id: if self.phase.load(Ordering::Acquire) < 2 {
+                    "4660:43981:1:2"
+                } else {
+                    "/dev/video0"
+                }
+                .into(),
+                ..Default::default()
+            }]
+        }
+        async fn get_camera_formats(&self, _: &usbvideo::Camera) -> Vec<usbvideo::CameraFormat> {
+            if self.fail_formats && self.phase.load(Ordering::Acquire) == 0 {
+                self.phase.store(1, Ordering::Release);
+                return Vec::new();
+            }
+            [640, 320]
+                .into_iter()
+                .map(|width| usbvideo::CameraFormat {
+                    fourcc: u32::from_be_bytes(*b"MJPG"),
+                    width,
+                    height: 480,
+                    frames_per_second: 30.0,
+                    ..Default::default()
+                })
+                .collect()
+        }
+        async fn run_capture<T: StationEngine + Send + Sync>(
+            &self,
+            _: Arc<StateTracker<T>>,
+            camera: &usbvideo::Camera,
+            _: &usbvideo::CameraFormat,
+            _: u64,
+            _: &normfs::QueueId,
+        ) -> CaptureResult {
+            if camera.unique_id.starts_with("/dev/") {
+                self.stopped.store(true, Ordering::Release);
+                CaptureResult {
+                    has_frames: true,
+                    error_message: None,
+                }
+            } else {
+                assert_eq!(
+                    self.phase.swap(1, Ordering::AcqRel),
+                    0,
+                    "pending fallback must stop trying libuvc formats"
+                );
+                CaptureResult {
+                    has_frames: false,
+                    error_message: Some("direct open failed".into()),
+                }
+            }
+        }
+        fn needs_rediscovery(&self, _: &usbvideo::Camera) -> bool {
+            self.phase.load(Ordering::Acquire) == 1
+        }
+        fn finish_camera<T: StationEngine>(&self, _: &usbvideo::Camera, _: &StateTracker<T>) {
+            self.phase.store(2, Ordering::Release);
+        }
+        async fn stop(&self) {}
+    }
+
+    #[tokio::test]
+    async fn fallback_closes_old_queue_before_registering_new_identity() {
+        check_fallback_handoff(false).await;
+    }
+
+    #[tokio::test]
+    async fn fallback_before_formats_publishes_only_the_replacement_queue() {
+        check_fallback_handoff(true).await;
+    }
+
+    async fn check_fallback_handoff(fail_formats: bool) {
+        // Concurrent cases can read the same clock tick, especially on macOS.
+        static NEXT_DIR_ID: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "usbvideo-queue-fallback-{}-{}-{}",
+            std::process::id(),
+            normfs_time::local_stamp_ns(),
+            NEXT_DIR_ID.fetch_add(1, Ordering::Relaxed)
+        ));
+        let normfs = Arc::new(
+            NormFS::new(
+                dir.clone(),
+                normfs::NormFsSettings {
+                    queue_settings: normfs::QueueSettings::default()
+                        .with_default_persist(normfs::Persist::MEMORY),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap(),
+        );
+        let registry = Arc::new(QueueRegistry::default());
+        let tracker = Arc::new(StateTracker::new(
+            normfs.clone(),
+            registry.clone(),
+            Default::default(),
+        ));
+        let stopped = Arc::new(AtomicBool::new(false));
+        let driver = Arc::new(FallbackDriver {
+            fail_formats,
+            phase: AtomicU8::new(0),
+            stopped: stopped.clone(),
+        });
+        let tasks = Arc::new(Mutex::new(JoinSet::new()));
+        tokio::time::timeout(
+            std::time::Duration::from_secs(5),
+            USBVideoManager::watch_cameras(stopped, driver, tracker, tasks.clone()),
+        )
+        .await
+        .unwrap();
+        let mut tasks = std::mem::take(&mut *tasks.lock());
+        while let Some(result) = tasks.join_next().await {
+            result.unwrap();
+        }
+        let old = normfs
+            .resolve(&USBVideoManager::<FallbackDriver>::generate_queue_id(
+                "4660:43981:1:2",
+            ))
+            .to_string();
+        let new = normfs
+            .resolve(&USBVideoManager::<FallbackDriver>::generate_queue_id(
+                "/dev/video0",
+            ))
+            .to_string();
+        assert_ne!(old, new);
+        let mut expected = Vec::new();
+        if !fail_formats {
+            expected.extend([(old.clone(), true), (old, false)]);
+        }
+        expected.extend([(new.clone(), true), (new, false)]);
+        assert_eq!(*registry.0.lock(), expected);
+        normfs.close().await.unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

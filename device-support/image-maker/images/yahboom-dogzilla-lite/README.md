@@ -35,6 +35,11 @@ Flash the final image with Raspberry Pi Imager, balenaEtcher, or `dd`.
 - **Go** + **Python 3** for `make protobuf`.
 - **Rust** with `cargo-zigbuild` (needs Zig) and the arm64 target:
   `rustup target add aarch64-unknown-linux-gnu`.
+- **Station's native build dependencies**, including libclang and Linux UAPI
+  headers for its default V4L2 backend. See the
+  [Station build instructions](../../../../software/station/bin/station/README.md).
+  `FEATURES=yahboom-dogzilla-lite` adds drivers while retaining the default
+  `libuvc` and `v4l2` camera features.
 
 ## Customization step (stage 4)
 

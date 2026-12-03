@@ -113,8 +113,8 @@ jobs:
         with:
           components: clippy
 
-      - name: Install nasm (required by turbojpeg-sys)
-        run: sudo apt-get update && sudo apt-get install -y nasm
+      - name: Install native build dependencies
+        run: sudo apt-get update && sudo apt-get install -y nasm libclang-dev linux-libc-dev
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
@@ -172,8 +172,8 @@ jobs:
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@1.99.0
 
-      - name: Install nasm (required by turbojpeg-sys)
-        run: sudo apt-get update && sudo apt-get install -y nasm
+      - name: Install native build dependencies
+        run: sudo apt-get update && sudo apt-get install -y nasm libclang-dev linux-libc-dev
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
@@ -195,6 +195,8 @@ jobs:
           cargo check -p station --no-default-features --locked
           cargo check -p station --no-default-features --features arduino --locked
           cargo check -p station --no-default-features --features ina226 --locked
+          cargo check -p station --no-default-features --features libuvc --locked
+          cargo check -p station --no-default-features --features v4l2 --locked
           cargo check -p station --no-default-features --features yahboom-dogzilla-lite --locked
 
   # GitHub hosts arm64 runners, so the suite runs on the architecture the
@@ -225,6 +227,9 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: linux-arm64
+
+      - name: Install native build dependencies
+        run: sudo apt-get update && sudo apt-get install -y nasm libclang-dev linux-libc-dev
 
       - name: Test
         run: cargo test --workspace $CARGO_EXCLUDE_LIBCAMERA --locked --no-fail-fast
@@ -342,8 +347,8 @@ jobs:
           tar xf /tmp/zig.tar.xz -C /tmp
           echo "/tmp/zig-x86_64-linux-${ZIG_VERSION}" >> "$GITHUB_PATH"
 
-      - name: Install nasm (required by turbojpeg-sys)
-        run: sudo apt-get update && sudo apt-get install -y nasm
+      - name: Install native build dependencies
+        run: sudo apt-get update && sudo apt-get install -y nasm libclang-dev linux-libc-dev
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
