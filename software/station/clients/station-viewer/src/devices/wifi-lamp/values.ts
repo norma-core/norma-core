@@ -1,0 +1,95 @@
+import { wifi_lamp } from '@/api/proto.js';
+
+// Pure formatting for the lamp card.
+
+export function wifiLampSignalLabel(signalType: wifi_lamp.WifiLampSignalType | null | undefined): string {
+  switch (signalType) {
+    case wifi_lamp.WifiLampSignalType.WIFI_LAMP_STATE:
+      return 'polled';
+    case wifi_lamp.WifiLampSignalType.WIFI_LAMP_COMMAND:
+      return 'sending';
+    case wifi_lamp.WifiLampSignalType.WIFI_LAMP_COMMAND_SUCCESS:
+      return 'done';
+    case wifi_lamp.WifiLampSignalType.WIFI_LAMP_COMMAND_REJECTED:
+      return 'rejected';
+    case wifi_lamp.WifiLampSignalType.WIFI_LAMP_COMMAND_FAILED:
+      return 'failed';
+    case wifi_lamp.WifiLampSignalType.WIFI_LAMP_UNREACHABLE:
+      return 'unreachable';
+    default:
+      return '--';
+  }
+}
+
+export function isWifiLampFailure(signalType: wifi_lamp.WifiLampSignalType | null | undefined): boolean {
+  return signalType === wifi_lamp.WifiLampSignalType.WIFI_LAMP_COMMAND_FAILED
+    || signalType === wifi_lamp.WifiLampSignalType.WIFI_LAMP_COMMAND_REJECTED
+    || signalType === wifi_lamp.WifiLampSignalType.WIFI_LAMP_UNREACHABLE;
+}
+
+/** CSS colours of the ring pixels, 3 bytes (RGB) per LED. */
+export function ringColors(pixels: Uint8Array | null | undefined): string[] {
+  if (!pixels) {
+    return [];
+  }
+  const colors: string[] = [];
+  for (let i = 0; i + 2 < pixels.length; i += 3) {
+    colors.push(`rgb(${pixels[i]}, ${pixels[i + 1]}, ${pixels[i + 2]})`);
+  }
+  return colors;
+}
+
+/** "1 h 23 min", "5 min", "42 s". */
+export function formatUptime(seconds: number | null | undefined): string {
+  const s = Math.max(0, Math.floor(seconds ?? 0));
+  if (s < 60) {
+    return `${s} s`;
+  }
+  const minutes = Math.floor(s / 60);
+  if (minutes < 60) {
+    return `${minutes} min`;
+  }
+  const hours = Math.floor(minutes / 60);
+  if (hours < 48) {
+    return `${hours} h ${minutes % 60} min`;
+  }
+  return `${Math.floor(hours / 24)} d ${hours % 24} h`;
+}
+
+/** Gestures are the actions that are not safe poses. */
+export function splitActions(state: wifi_lamp.ILampState | null | undefined): { poses: string[]; gestures: string[] } {
+  const poseNames = new Set((state?.safePoses ?? []).map((pose) => pose.name ?? ''));
+  const actions = state?.actions ?? [];
+  return {
+    poses: actions.filter((name) => poseNames.has(name)),
+    gestures: actions.filter((name) => !poseNames.has(name)),
+  };
+}
+
+/** One line for a command: "action wake", "torque off", "light breathe #ffb15c 100", "pose 0/110/-40/-30/0". */
+export function formatWifiLampCommand(command: wifi_lamp.ICommand | null | undefined): string {
+  if (!command) {
+    return '--';
+  }
+  if (command.action !== null && command.action !== undefined) {
+    return command.action ? `action ${command.action}` : 'stop';
+  }
+  if (command.torque !== null && command.torque !== undefined) {
+    return `torque ${command.torque ? 'on' : 'off'}`;
+  }
+  if (command.light) {
+    const light = command.light;
+    const parts = ['light'];
+    if (light.mode) parts.push(light.mode);
+    if (light.color) parts.push(light.color);
+    if (light.hasBri) parts.push(`bri ${light.bri ?? 0}`);
+    if (light.spd) parts.push(`spd ${light.spd}`);
+    return parts.join(' ');
+  }
+  if (command.pose) {
+    const p = command.pose;
+    const q = [p.yaw, p.shoulder, p.elbow, p.wrist, p.roll].map((v) => Math.round(v ?? 0));
+    return `pose ${q.join('/')}`;
+  }
+  return 'empty command';
+}

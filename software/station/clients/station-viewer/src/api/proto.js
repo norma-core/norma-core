@@ -202,6 +202,7 @@ export const commands = $root.commands = (() => {
                 case 5:
                 case 6:
                 case 7:
+                case 9:
                     break;
                 }
             if (message.body != null && message.hasOwnProperty("body"))
@@ -269,6 +270,10 @@ export const commands = $root.commands = (() => {
             case "STC_USB_VIDEO_COMMAND":
             case 7:
                 message.type = 7;
+                break;
+            case "STC_WIFI_LAMP_COMMAND":
+            case 9:
+                message.type = 9;
                 break;
             }
             if (object.body != null)
@@ -737,6 +742,8 @@ export const drivers = $root.drivers = (() => {
      * @property {number} QDT_PWM_OUTPUT_RX=56 QDT_PWM_OUTPUT_RX value
      * @property {number} QDT_DMESG_RX=57 QDT_DMESG_RX value
      * @property {number} QDT_ARDUINO_NICLA_SENSE_ME_RX=59 QDT_ARDUINO_NICLA_SENSE_ME_RX value
+     * @property {number} QDT_WIFI_LAMP_TX=62 QDT_WIFI_LAMP_TX value
+     * @property {number} QDT_WIFI_LAMP_RX=63 QDT_WIFI_LAMP_RX value
      */
     drivers.QueueDataType = (function() {
         const valuesById = {}, values = Object.create(valuesById);
@@ -770,6 +777,8 @@ export const drivers = $root.drivers = (() => {
         values[valuesById[56] = "QDT_PWM_OUTPUT_RX"] = 56;
         values[valuesById[57] = "QDT_DMESG_RX"] = 57;
         values[valuesById[59] = "QDT_ARDUINO_NICLA_SENSE_ME_RX"] = 59;
+        values[valuesById[62] = "QDT_WIFI_LAMP_TX"] = 62;
+        values[valuesById[63] = "QDT_WIFI_LAMP_RX"] = 63;
         return values;
     })();
 
@@ -785,6 +794,7 @@ export const drivers = $root.drivers = (() => {
      * @property {number} STC_ARDUINO_NICLA_SENSE_ENV_COMMAND=5 STC_ARDUINO_NICLA_SENSE_ENV_COMMAND value
      * @property {number} STC_PWM_OUTPUT_COMMAND=6 STC_PWM_OUTPUT_COMMAND value
      * @property {number} STC_USB_VIDEO_COMMAND=7 STC_USB_VIDEO_COMMAND value
+     * @property {number} STC_WIFI_LAMP_COMMAND=9 STC_WIFI_LAMP_COMMAND value
      */
     drivers.StationCommandType = (function() {
         const valuesById = {}, values = Object.create(valuesById);
@@ -796,6 +806,7 @@ export const drivers = $root.drivers = (() => {
         values[valuesById[5] = "STC_ARDUINO_NICLA_SENSE_ENV_COMMAND"] = 5;
         values[valuesById[6] = "STC_PWM_OUTPUT_COMMAND"] = 6;
         values[valuesById[7] = "STC_USB_VIDEO_COMMAND"] = 7;
+        values[valuesById[9] = "STC_WIFI_LAMP_COMMAND"] = 9;
         return values;
     })();
 
@@ -1370,6 +1381,8 @@ export const inference = $root.inference = (() => {
                     case 56:
                     case 57:
                     case 59:
+                    case 62:
+                    case 63:
                         break;
                     }
                 return null;
@@ -1524,6 +1537,14 @@ export const inference = $root.inference = (() => {
                 case "QDT_ARDUINO_NICLA_SENSE_ME_RX":
                 case 59:
                     message.type = 59;
+                    break;
+                case "QDT_WIFI_LAMP_TX":
+                case 62:
+                    message.type = 62;
+                    break;
+                case "QDT_WIFI_LAMP_RX":
+                case 63:
+                    message.type = 63;
                     break;
                 }
                 return message;
@@ -46022,6 +46043,3836 @@ export const pwm_output = $root.pwm_output = (() => {
     })();
 
     return pwm_output;
+})();
+
+export const wifi_lamp = $root.wifi_lamp = (() => {
+
+    /**
+     * Namespace wifi_lamp.
+     * @exports wifi_lamp
+     * @namespace
+     */
+    const wifi_lamp = {};
+
+    /**
+     * WifiLampSignalType enum.
+     * @name wifi_lamp.WifiLampSignalType
+     * @enum {number}
+     * @property {number} WIFI_LAMP_SIGNAL_TYPE_UNSPECIFIED=0 WIFI_LAMP_SIGNAL_TYPE_UNSPECIFIED value
+     * @property {number} WIFI_LAMP_STATE=1 WIFI_LAMP_STATE value
+     * @property {number} WIFI_LAMP_COMMAND=2 WIFI_LAMP_COMMAND value
+     * @property {number} WIFI_LAMP_COMMAND_SUCCESS=3 WIFI_LAMP_COMMAND_SUCCESS value
+     * @property {number} WIFI_LAMP_COMMAND_REJECTED=4 WIFI_LAMP_COMMAND_REJECTED value
+     * @property {number} WIFI_LAMP_COMMAND_FAILED=5 WIFI_LAMP_COMMAND_FAILED value
+     * @property {number} WIFI_LAMP_UNREACHABLE=6 WIFI_LAMP_UNREACHABLE value
+     */
+    wifi_lamp.WifiLampSignalType = (function() {
+        const valuesById = {}, values = Object.create(valuesById);
+        values[valuesById[0] = "WIFI_LAMP_SIGNAL_TYPE_UNSPECIFIED"] = 0;
+        values[valuesById[1] = "WIFI_LAMP_STATE"] = 1;
+        values[valuesById[2] = "WIFI_LAMP_COMMAND"] = 2;
+        values[valuesById[3] = "WIFI_LAMP_COMMAND_SUCCESS"] = 3;
+        values[valuesById[4] = "WIFI_LAMP_COMMAND_REJECTED"] = 4;
+        values[valuesById[5] = "WIFI_LAMP_COMMAND_FAILED"] = 5;
+        values[valuesById[6] = "WIFI_LAMP_UNREACHABLE"] = 6;
+        return values;
+    })();
+
+    wifi_lamp.Joint = (function() {
+
+        /**
+         * Properties of a Joint.
+         * @memberof wifi_lamp
+         * @interface IJoint
+         * @property {string|null} [name] Joint name
+         * @property {number|null} [id] Joint id
+         * @property {boolean|null} [ok] Joint ok
+         * @property {number|null} [target] Joint target
+         * @property {number|null} [deg] Joint deg
+         * @property {number|null} [ticks] Joint ticks
+         * @property {number|null} [load] Joint load
+         * @property {number|null} [temp] Joint temp
+         * @property {number|null} [volts] Joint volts
+         * @property {number|null} [ma] Joint ma
+         * @property {number|null} [min] Joint min
+         * @property {number|null} [max] Joint max
+         */
+
+        /**
+         * Constructs a new Joint.
+         * @memberof wifi_lamp
+         * @classdesc Represents a Joint.
+         * @implements IJoint
+         * @constructor
+         * @param {wifi_lamp.IJoint=} [properties] Properties to set
+         */
+        function Joint(properties) {
+            if (properties)
+                for (let keys = Object.keys(properties), i = 0; i < keys.length; ++i)
+                    if (properties[keys[i]] != null && keys[i] !== "__proto__")
+                        this[keys[i]] = properties[keys[i]];
+        }
+
+        /**
+         * Joint name.
+         * @member {string} name
+         * @memberof wifi_lamp.Joint
+         * @instance
+         */
+        Joint.prototype.name = "";
+
+        /**
+         * Joint id.
+         * @member {number} id
+         * @memberof wifi_lamp.Joint
+         * @instance
+         */
+        Joint.prototype.id = 0;
+
+        /**
+         * Joint ok.
+         * @member {boolean} ok
+         * @memberof wifi_lamp.Joint
+         * @instance
+         */
+        Joint.prototype.ok = false;
+
+        /**
+         * Joint target.
+         * @member {number} target
+         * @memberof wifi_lamp.Joint
+         * @instance
+         */
+        Joint.prototype.target = 0;
+
+        /**
+         * Joint deg.
+         * @member {number} deg
+         * @memberof wifi_lamp.Joint
+         * @instance
+         */
+        Joint.prototype.deg = 0;
+
+        /**
+         * Joint ticks.
+         * @member {number} ticks
+         * @memberof wifi_lamp.Joint
+         * @instance
+         */
+        Joint.prototype.ticks = 0;
+
+        /**
+         * Joint load.
+         * @member {number} load
+         * @memberof wifi_lamp.Joint
+         * @instance
+         */
+        Joint.prototype.load = 0;
+
+        /**
+         * Joint temp.
+         * @member {number} temp
+         * @memberof wifi_lamp.Joint
+         * @instance
+         */
+        Joint.prototype.temp = 0;
+
+        /**
+         * Joint volts.
+         * @member {number} volts
+         * @memberof wifi_lamp.Joint
+         * @instance
+         */
+        Joint.prototype.volts = 0;
+
+        /**
+         * Joint ma.
+         * @member {number} ma
+         * @memberof wifi_lamp.Joint
+         * @instance
+         */
+        Joint.prototype.ma = 0;
+
+        /**
+         * Joint min.
+         * @member {number} min
+         * @memberof wifi_lamp.Joint
+         * @instance
+         */
+        Joint.prototype.min = 0;
+
+        /**
+         * Joint max.
+         * @member {number} max
+         * @memberof wifi_lamp.Joint
+         * @instance
+         */
+        Joint.prototype.max = 0;
+
+        /**
+         * Creates a new Joint instance using the specified properties.
+         * @function create
+         * @memberof wifi_lamp.Joint
+         * @static
+         * @param {wifi_lamp.IJoint=} [properties] Properties to set
+         * @returns {wifi_lamp.Joint} Joint instance
+         */
+        Joint.create = function create(properties) {
+            return new Joint(properties);
+        };
+
+        /**
+         * Encodes the specified Joint message. Does not implicitly {@link wifi_lamp.Joint.verify|verify} messages.
+         * @function encode
+         * @memberof wifi_lamp.Joint
+         * @static
+         * @param {wifi_lamp.IJoint} message Joint message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        Joint.encode = function encode(message, writer) {
+            if (!writer)
+                writer = $Writer.create();
+            if (message.name != null && Object.hasOwnProperty.call(message, "name"))
+                writer.uint32(/* id 1, wireType 2 =*/10).string(message.name);
+            if (message.id != null && Object.hasOwnProperty.call(message, "id"))
+                writer.uint32(/* id 2, wireType 0 =*/16).uint32(message.id);
+            if (message.ok != null && Object.hasOwnProperty.call(message, "ok"))
+                writer.uint32(/* id 3, wireType 0 =*/24).bool(message.ok);
+            if (message.target != null && Object.hasOwnProperty.call(message, "target"))
+                writer.uint32(/* id 4, wireType 5 =*/37).float(message.target);
+            if (message.deg != null && Object.hasOwnProperty.call(message, "deg"))
+                writer.uint32(/* id 5, wireType 5 =*/45).float(message.deg);
+            if (message.ticks != null && Object.hasOwnProperty.call(message, "ticks"))
+                writer.uint32(/* id 6, wireType 0 =*/48).uint32(message.ticks);
+            if (message.load != null && Object.hasOwnProperty.call(message, "load"))
+                writer.uint32(/* id 7, wireType 0 =*/56).sint32(message.load);
+            if (message.temp != null && Object.hasOwnProperty.call(message, "temp"))
+                writer.uint32(/* id 8, wireType 0 =*/64).sint32(message.temp);
+            if (message.volts != null && Object.hasOwnProperty.call(message, "volts"))
+                writer.uint32(/* id 9, wireType 5 =*/77).float(message.volts);
+            if (message.ma != null && Object.hasOwnProperty.call(message, "ma"))
+                writer.uint32(/* id 10, wireType 0 =*/80).sint32(message.ma);
+            if (message.min != null && Object.hasOwnProperty.call(message, "min"))
+                writer.uint32(/* id 11, wireType 5 =*/93).float(message.min);
+            if (message.max != null && Object.hasOwnProperty.call(message, "max"))
+                writer.uint32(/* id 12, wireType 5 =*/101).float(message.max);
+            return writer;
+        };
+
+        /**
+         * Encodes the specified Joint message, length delimited. Does not implicitly {@link wifi_lamp.Joint.verify|verify} messages.
+         * @function encodeDelimited
+         * @memberof wifi_lamp.Joint
+         * @static
+         * @param {wifi_lamp.IJoint} message Joint message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        Joint.encodeDelimited = function encodeDelimited(message, writer) {
+            return this.encode(message, writer).ldelim();
+        };
+
+        /**
+         * Decodes a Joint message from the specified reader or buffer.
+         * @function decode
+         * @memberof wifi_lamp.Joint
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @param {number} [length] Message length if known beforehand
+         * @returns {wifi_lamp.Joint} Joint
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        Joint.decode = function decode(reader, length, error, long) {
+            if (!(reader instanceof $Reader))
+                reader = $Reader.create(reader);
+            if (long === undefined)
+                long = 0;
+            if (long > $Reader.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            let end = length === undefined ? reader.len : reader.pos + length, message = new $root.wifi_lamp.Joint();
+            while (reader.pos < end) {
+                let tag = reader.uint32();
+                if (tag === error)
+                    break;
+                switch (tag >>> 3) {
+                case 1: {
+                        message.name = reader.string();
+                        break;
+                    }
+                case 2: {
+                        message.id = reader.uint32();
+                        break;
+                    }
+                case 3: {
+                        message.ok = reader.bool();
+                        break;
+                    }
+                case 4: {
+                        message.target = reader.float();
+                        break;
+                    }
+                case 5: {
+                        message.deg = reader.float();
+                        break;
+                    }
+                case 6: {
+                        message.ticks = reader.uint32();
+                        break;
+                    }
+                case 7: {
+                        message.load = reader.sint32();
+                        break;
+                    }
+                case 8: {
+                        message.temp = reader.sint32();
+                        break;
+                    }
+                case 9: {
+                        message.volts = reader.float();
+                        break;
+                    }
+                case 10: {
+                        message.ma = reader.sint32();
+                        break;
+                    }
+                case 11: {
+                        message.min = reader.float();
+                        break;
+                    }
+                case 12: {
+                        message.max = reader.float();
+                        break;
+                    }
+                default:
+                    reader.skipType(tag & 7, long);
+                    break;
+                }
+            }
+            return message;
+        };
+
+        /**
+         * Decodes a Joint message from the specified reader or buffer, length delimited.
+         * @function decodeDelimited
+         * @memberof wifi_lamp.Joint
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @returns {wifi_lamp.Joint} Joint
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        Joint.decodeDelimited = function decodeDelimited(reader) {
+            if (!(reader instanceof $Reader))
+                reader = new $Reader(reader);
+            return this.decode(reader, reader.uint32());
+        };
+
+        /**
+         * Verifies a Joint message.
+         * @function verify
+         * @memberof wifi_lamp.Joint
+         * @static
+         * @param {Object.<string,*>} message Plain object to verify
+         * @returns {string|null} `null` if valid, otherwise the reason why it is not
+         */
+        Joint.verify = function verify(message, long) {
+            if (typeof message !== "object" || message === null)
+                return "object expected";
+            if (long === undefined)
+                long = 0;
+            if (long > $util.recursionLimit)
+                return "maximum nesting depth exceeded";
+            if (message.name != null && message.hasOwnProperty("name"))
+                if (!$util.isString(message.name))
+                    return "name: string expected";
+            if (message.id != null && message.hasOwnProperty("id"))
+                if (!$util.isInteger(message.id))
+                    return "id: integer expected";
+            if (message.ok != null && message.hasOwnProperty("ok"))
+                if (typeof message.ok !== "boolean")
+                    return "ok: boolean expected";
+            if (message.target != null && message.hasOwnProperty("target"))
+                if (typeof message.target !== "number")
+                    return "target: number expected";
+            if (message.deg != null && message.hasOwnProperty("deg"))
+                if (typeof message.deg !== "number")
+                    return "deg: number expected";
+            if (message.ticks != null && message.hasOwnProperty("ticks"))
+                if (!$util.isInteger(message.ticks))
+                    return "ticks: integer expected";
+            if (message.load != null && message.hasOwnProperty("load"))
+                if (!$util.isInteger(message.load))
+                    return "load: integer expected";
+            if (message.temp != null && message.hasOwnProperty("temp"))
+                if (!$util.isInteger(message.temp))
+                    return "temp: integer expected";
+            if (message.volts != null && message.hasOwnProperty("volts"))
+                if (typeof message.volts !== "number")
+                    return "volts: number expected";
+            if (message.ma != null && message.hasOwnProperty("ma"))
+                if (!$util.isInteger(message.ma))
+                    return "ma: integer expected";
+            if (message.min != null && message.hasOwnProperty("min"))
+                if (typeof message.min !== "number")
+                    return "min: number expected";
+            if (message.max != null && message.hasOwnProperty("max"))
+                if (typeof message.max !== "number")
+                    return "max: number expected";
+            return null;
+        };
+
+        /**
+         * Creates a Joint message from a plain object. Also converts values to their respective internal types.
+         * @function fromObject
+         * @memberof wifi_lamp.Joint
+         * @static
+         * @param {Object.<string,*>} object Plain object
+         * @returns {wifi_lamp.Joint} Joint
+         */
+        Joint.fromObject = function fromObject(object, long) {
+            if (object instanceof $root.wifi_lamp.Joint)
+                return object;
+            if (long === undefined)
+                long = 0;
+            if (long > $util.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            let message = new $root.wifi_lamp.Joint();
+            if (object.name != null)
+                message.name = String(object.name);
+            if (object.id != null)
+                message.id = object.id >>> 0;
+            if (object.ok != null)
+                message.ok = Boolean(object.ok);
+            if (object.target != null)
+                message.target = Number(object.target);
+            if (object.deg != null)
+                message.deg = Number(object.deg);
+            if (object.ticks != null)
+                message.ticks = object.ticks >>> 0;
+            if (object.load != null)
+                message.load = object.load | 0;
+            if (object.temp != null)
+                message.temp = object.temp | 0;
+            if (object.volts != null)
+                message.volts = Number(object.volts);
+            if (object.ma != null)
+                message.ma = object.ma | 0;
+            if (object.min != null)
+                message.min = Number(object.min);
+            if (object.max != null)
+                message.max = Number(object.max);
+            return message;
+        };
+
+        /**
+         * Creates a plain object from a Joint message. Also converts values to other types if specified.
+         * @function toObject
+         * @memberof wifi_lamp.Joint
+         * @static
+         * @param {wifi_lamp.Joint} message Joint
+         * @param {$protobuf.IConversionOptions} [options] Conversion options
+         * @returns {Object.<string,*>} Plain object
+         */
+        Joint.toObject = function toObject(message, options) {
+            if (!options)
+                options = {};
+            let object = {};
+            if (options.defaults) {
+                object.name = "";
+                object.id = 0;
+                object.ok = false;
+                object.target = 0;
+                object.deg = 0;
+                object.ticks = 0;
+                object.load = 0;
+                object.temp = 0;
+                object.volts = 0;
+                object.ma = 0;
+                object.min = 0;
+                object.max = 0;
+            }
+            if (message.name != null && message.hasOwnProperty("name"))
+                object.name = message.name;
+            if (message.id != null && message.hasOwnProperty("id"))
+                object.id = message.id;
+            if (message.ok != null && message.hasOwnProperty("ok"))
+                object.ok = message.ok;
+            if (message.target != null && message.hasOwnProperty("target"))
+                object.target = options.json && !isFinite(message.target) ? String(message.target) : message.target;
+            if (message.deg != null && message.hasOwnProperty("deg"))
+                object.deg = options.json && !isFinite(message.deg) ? String(message.deg) : message.deg;
+            if (message.ticks != null && message.hasOwnProperty("ticks"))
+                object.ticks = message.ticks;
+            if (message.load != null && message.hasOwnProperty("load"))
+                object.load = message.load;
+            if (message.temp != null && message.hasOwnProperty("temp"))
+                object.temp = message.temp;
+            if (message.volts != null && message.hasOwnProperty("volts"))
+                object.volts = options.json && !isFinite(message.volts) ? String(message.volts) : message.volts;
+            if (message.ma != null && message.hasOwnProperty("ma"))
+                object.ma = message.ma;
+            if (message.min != null && message.hasOwnProperty("min"))
+                object.min = options.json && !isFinite(message.min) ? String(message.min) : message.min;
+            if (message.max != null && message.hasOwnProperty("max"))
+                object.max = options.json && !isFinite(message.max) ? String(message.max) : message.max;
+            return object;
+        };
+
+        /**
+         * Converts this Joint to JSON.
+         * @function toJSON
+         * @memberof wifi_lamp.Joint
+         * @instance
+         * @returns {Object.<string,*>} JSON object
+         */
+        Joint.prototype.toJSON = function toJSON() {
+            return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+        };
+
+        /**
+         * Gets the default type url for Joint
+         * @function getTypeUrl
+         * @memberof wifi_lamp.Joint
+         * @static
+         * @param {string} [typeUrlPrefix] your custom typeUrlPrefix(default "type.googleapis.com")
+         * @returns {string} The default type url
+         */
+        Joint.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+            if (typeUrlPrefix === undefined) {
+                typeUrlPrefix = "type.googleapis.com";
+            }
+            return typeUrlPrefix + "/wifi_lamp.Joint";
+        };
+
+        return Joint;
+    })();
+
+    wifi_lamp.Light = (function() {
+
+        /**
+         * Properties of a Light.
+         * @memberof wifi_lamp
+         * @interface ILight
+         * @property {boolean|null} [ok] Light ok
+         * @property {string|null} [mode] Light mode
+         * @property {string|null} [color] Light color
+         * @property {string|null} [color2] Light color2
+         * @property {number|null} [bri] Light bri
+         * @property {number|null} [spd] Light spd
+         * @property {number|null} [ct] Light ct
+         * @property {Uint8Array|null} [pixels] Light pixels
+         * @property {Array.<string>|null} [modes] Light modes
+         * @property {string|null} [idleSet] Light idleSet
+         * @property {string|null} [idleNow] Light idleNow
+         */
+
+        /**
+         * Constructs a new Light.
+         * @memberof wifi_lamp
+         * @classdesc Represents a Light.
+         * @implements ILight
+         * @constructor
+         * @param {wifi_lamp.ILight=} [properties] Properties to set
+         */
+        function Light(properties) {
+            this.modes = [];
+            if (properties)
+                for (let keys = Object.keys(properties), i = 0; i < keys.length; ++i)
+                    if (properties[keys[i]] != null && keys[i] !== "__proto__")
+                        this[keys[i]] = properties[keys[i]];
+        }
+
+        /**
+         * Light ok.
+         * @member {boolean} ok
+         * @memberof wifi_lamp.Light
+         * @instance
+         */
+        Light.prototype.ok = false;
+
+        /**
+         * Light mode.
+         * @member {string} mode
+         * @memberof wifi_lamp.Light
+         * @instance
+         */
+        Light.prototype.mode = "";
+
+        /**
+         * Light color.
+         * @member {string} color
+         * @memberof wifi_lamp.Light
+         * @instance
+         */
+        Light.prototype.color = "";
+
+        /**
+         * Light color2.
+         * @member {string} color2
+         * @memberof wifi_lamp.Light
+         * @instance
+         */
+        Light.prototype.color2 = "";
+
+        /**
+         * Light bri.
+         * @member {number} bri
+         * @memberof wifi_lamp.Light
+         * @instance
+         */
+        Light.prototype.bri = 0;
+
+        /**
+         * Light spd.
+         * @member {number} spd
+         * @memberof wifi_lamp.Light
+         * @instance
+         */
+        Light.prototype.spd = 0;
+
+        /**
+         * Light ct.
+         * @member {number} ct
+         * @memberof wifi_lamp.Light
+         * @instance
+         */
+        Light.prototype.ct = 0;
+
+        /**
+         * Light pixels.
+         * @member {Uint8Array} pixels
+         * @memberof wifi_lamp.Light
+         * @instance
+         */
+        Light.prototype.pixels = $util.newBuffer([]);
+
+        /**
+         * Light modes.
+         * @member {Array.<string>} modes
+         * @memberof wifi_lamp.Light
+         * @instance
+         */
+        Light.prototype.modes = $util.emptyArray;
+
+        /**
+         * Light idleSet.
+         * @member {string} idleSet
+         * @memberof wifi_lamp.Light
+         * @instance
+         */
+        Light.prototype.idleSet = "";
+
+        /**
+         * Light idleNow.
+         * @member {string} idleNow
+         * @memberof wifi_lamp.Light
+         * @instance
+         */
+        Light.prototype.idleNow = "";
+
+        /**
+         * Creates a new Light instance using the specified properties.
+         * @function create
+         * @memberof wifi_lamp.Light
+         * @static
+         * @param {wifi_lamp.ILight=} [properties] Properties to set
+         * @returns {wifi_lamp.Light} Light instance
+         */
+        Light.create = function create(properties) {
+            return new Light(properties);
+        };
+
+        /**
+         * Encodes the specified Light message. Does not implicitly {@link wifi_lamp.Light.verify|verify} messages.
+         * @function encode
+         * @memberof wifi_lamp.Light
+         * @static
+         * @param {wifi_lamp.ILight} message Light message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        Light.encode = function encode(message, writer) {
+            if (!writer)
+                writer = $Writer.create();
+            if (message.ok != null && Object.hasOwnProperty.call(message, "ok"))
+                writer.uint32(/* id 1, wireType 0 =*/8).bool(message.ok);
+            if (message.mode != null && Object.hasOwnProperty.call(message, "mode"))
+                writer.uint32(/* id 2, wireType 2 =*/18).string(message.mode);
+            if (message.color != null && Object.hasOwnProperty.call(message, "color"))
+                writer.uint32(/* id 3, wireType 2 =*/26).string(message.color);
+            if (message.color2 != null && Object.hasOwnProperty.call(message, "color2"))
+                writer.uint32(/* id 4, wireType 2 =*/34).string(message.color2);
+            if (message.bri != null && Object.hasOwnProperty.call(message, "bri"))
+                writer.uint32(/* id 5, wireType 0 =*/40).uint32(message.bri);
+            if (message.spd != null && Object.hasOwnProperty.call(message, "spd"))
+                writer.uint32(/* id 6, wireType 0 =*/48).uint32(message.spd);
+            if (message.ct != null && Object.hasOwnProperty.call(message, "ct"))
+                writer.uint32(/* id 7, wireType 0 =*/56).uint32(message.ct);
+            if (message.pixels != null && Object.hasOwnProperty.call(message, "pixels"))
+                writer.uint32(/* id 8, wireType 2 =*/66).bytes(message.pixels);
+            if (message.modes != null && message.modes.length)
+                for (let i = 0; i < message.modes.length; ++i)
+                    writer.uint32(/* id 9, wireType 2 =*/74).string(message.modes[i]);
+            if (message.idleSet != null && Object.hasOwnProperty.call(message, "idleSet"))
+                writer.uint32(/* id 10, wireType 2 =*/82).string(message.idleSet);
+            if (message.idleNow != null && Object.hasOwnProperty.call(message, "idleNow"))
+                writer.uint32(/* id 11, wireType 2 =*/90).string(message.idleNow);
+            return writer;
+        };
+
+        /**
+         * Encodes the specified Light message, length delimited. Does not implicitly {@link wifi_lamp.Light.verify|verify} messages.
+         * @function encodeDelimited
+         * @memberof wifi_lamp.Light
+         * @static
+         * @param {wifi_lamp.ILight} message Light message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        Light.encodeDelimited = function encodeDelimited(message, writer) {
+            return this.encode(message, writer).ldelim();
+        };
+
+        /**
+         * Decodes a Light message from the specified reader or buffer.
+         * @function decode
+         * @memberof wifi_lamp.Light
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @param {number} [length] Message length if known beforehand
+         * @returns {wifi_lamp.Light} Light
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        Light.decode = function decode(reader, length, error, long) {
+            if (!(reader instanceof $Reader))
+                reader = $Reader.create(reader);
+            if (long === undefined)
+                long = 0;
+            if (long > $Reader.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            let end = length === undefined ? reader.len : reader.pos + length, message = new $root.wifi_lamp.Light();
+            while (reader.pos < end) {
+                let tag = reader.uint32();
+                if (tag === error)
+                    break;
+                switch (tag >>> 3) {
+                case 1: {
+                        message.ok = reader.bool();
+                        break;
+                    }
+                case 2: {
+                        message.mode = reader.string();
+                        break;
+                    }
+                case 3: {
+                        message.color = reader.string();
+                        break;
+                    }
+                case 4: {
+                        message.color2 = reader.string();
+                        break;
+                    }
+                case 5: {
+                        message.bri = reader.uint32();
+                        break;
+                    }
+                case 6: {
+                        message.spd = reader.uint32();
+                        break;
+                    }
+                case 7: {
+                        message.ct = reader.uint32();
+                        break;
+                    }
+                case 8: {
+                        message.pixels = reader.bytes();
+                        break;
+                    }
+                case 9: {
+                        if (!(message.modes && message.modes.length))
+                            message.modes = [];
+                        message.modes.push(reader.string());
+                        break;
+                    }
+                case 10: {
+                        message.idleSet = reader.string();
+                        break;
+                    }
+                case 11: {
+                        message.idleNow = reader.string();
+                        break;
+                    }
+                default:
+                    reader.skipType(tag & 7, long);
+                    break;
+                }
+            }
+            return message;
+        };
+
+        /**
+         * Decodes a Light message from the specified reader or buffer, length delimited.
+         * @function decodeDelimited
+         * @memberof wifi_lamp.Light
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @returns {wifi_lamp.Light} Light
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        Light.decodeDelimited = function decodeDelimited(reader) {
+            if (!(reader instanceof $Reader))
+                reader = new $Reader(reader);
+            return this.decode(reader, reader.uint32());
+        };
+
+        /**
+         * Verifies a Light message.
+         * @function verify
+         * @memberof wifi_lamp.Light
+         * @static
+         * @param {Object.<string,*>} message Plain object to verify
+         * @returns {string|null} `null` if valid, otherwise the reason why it is not
+         */
+        Light.verify = function verify(message, long) {
+            if (typeof message !== "object" || message === null)
+                return "object expected";
+            if (long === undefined)
+                long = 0;
+            if (long > $util.recursionLimit)
+                return "maximum nesting depth exceeded";
+            if (message.ok != null && message.hasOwnProperty("ok"))
+                if (typeof message.ok !== "boolean")
+                    return "ok: boolean expected";
+            if (message.mode != null && message.hasOwnProperty("mode"))
+                if (!$util.isString(message.mode))
+                    return "mode: string expected";
+            if (message.color != null && message.hasOwnProperty("color"))
+                if (!$util.isString(message.color))
+                    return "color: string expected";
+            if (message.color2 != null && message.hasOwnProperty("color2"))
+                if (!$util.isString(message.color2))
+                    return "color2: string expected";
+            if (message.bri != null && message.hasOwnProperty("bri"))
+                if (!$util.isInteger(message.bri))
+                    return "bri: integer expected";
+            if (message.spd != null && message.hasOwnProperty("spd"))
+                if (!$util.isInteger(message.spd))
+                    return "spd: integer expected";
+            if (message.ct != null && message.hasOwnProperty("ct"))
+                if (!$util.isInteger(message.ct))
+                    return "ct: integer expected";
+            if (message.pixels != null && message.hasOwnProperty("pixels"))
+                if (!(message.pixels && typeof message.pixels.length === "number" || $util.isString(message.pixels)))
+                    return "pixels: buffer expected";
+            if (message.modes != null && message.hasOwnProperty("modes")) {
+                if (!Array.isArray(message.modes))
+                    return "modes: array expected";
+                for (let i = 0; i < message.modes.length; ++i)
+                    if (!$util.isString(message.modes[i]))
+                        return "modes: string[] expected";
+            }
+            if (message.idleSet != null && message.hasOwnProperty("idleSet"))
+                if (!$util.isString(message.idleSet))
+                    return "idleSet: string expected";
+            if (message.idleNow != null && message.hasOwnProperty("idleNow"))
+                if (!$util.isString(message.idleNow))
+                    return "idleNow: string expected";
+            return null;
+        };
+
+        /**
+         * Creates a Light message from a plain object. Also converts values to their respective internal types.
+         * @function fromObject
+         * @memberof wifi_lamp.Light
+         * @static
+         * @param {Object.<string,*>} object Plain object
+         * @returns {wifi_lamp.Light} Light
+         */
+        Light.fromObject = function fromObject(object, long) {
+            if (object instanceof $root.wifi_lamp.Light)
+                return object;
+            if (long === undefined)
+                long = 0;
+            if (long > $util.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            let message = new $root.wifi_lamp.Light();
+            if (object.ok != null)
+                message.ok = Boolean(object.ok);
+            if (object.mode != null)
+                message.mode = String(object.mode);
+            if (object.color != null)
+                message.color = String(object.color);
+            if (object.color2 != null)
+                message.color2 = String(object.color2);
+            if (object.bri != null)
+                message.bri = object.bri >>> 0;
+            if (object.spd != null)
+                message.spd = object.spd >>> 0;
+            if (object.ct != null)
+                message.ct = object.ct >>> 0;
+            if (object.pixels != null)
+                if (typeof object.pixels === "string")
+                    $util.base64.decode(object.pixels, message.pixels = $util.newBuffer($util.base64.length(object.pixels)), 0);
+                else if (object.pixels.length >= 0)
+                    message.pixels = object.pixels;
+            if (object.modes) {
+                if (!Array.isArray(object.modes))
+                    throw TypeError(".wifi_lamp.Light.modes: array expected");
+                message.modes = [];
+                for (let i = 0; i < object.modes.length; ++i)
+                    message.modes[i] = String(object.modes[i]);
+            }
+            if (object.idleSet != null)
+                message.idleSet = String(object.idleSet);
+            if (object.idleNow != null)
+                message.idleNow = String(object.idleNow);
+            return message;
+        };
+
+        /**
+         * Creates a plain object from a Light message. Also converts values to other types if specified.
+         * @function toObject
+         * @memberof wifi_lamp.Light
+         * @static
+         * @param {wifi_lamp.Light} message Light
+         * @param {$protobuf.IConversionOptions} [options] Conversion options
+         * @returns {Object.<string,*>} Plain object
+         */
+        Light.toObject = function toObject(message, options) {
+            if (!options)
+                options = {};
+            let object = {};
+            if (options.arrays || options.defaults)
+                object.modes = [];
+            if (options.defaults) {
+                object.ok = false;
+                object.mode = "";
+                object.color = "";
+                object.color2 = "";
+                object.bri = 0;
+                object.spd = 0;
+                object.ct = 0;
+                if (options.bytes === String)
+                    object.pixels = "";
+                else {
+                    object.pixels = [];
+                    if (options.bytes !== Array)
+                        object.pixels = $util.newBuffer(object.pixels);
+                }
+                object.idleSet = "";
+                object.idleNow = "";
+            }
+            if (message.ok != null && message.hasOwnProperty("ok"))
+                object.ok = message.ok;
+            if (message.mode != null && message.hasOwnProperty("mode"))
+                object.mode = message.mode;
+            if (message.color != null && message.hasOwnProperty("color"))
+                object.color = message.color;
+            if (message.color2 != null && message.hasOwnProperty("color2"))
+                object.color2 = message.color2;
+            if (message.bri != null && message.hasOwnProperty("bri"))
+                object.bri = message.bri;
+            if (message.spd != null && message.hasOwnProperty("spd"))
+                object.spd = message.spd;
+            if (message.ct != null && message.hasOwnProperty("ct"))
+                object.ct = message.ct;
+            if (message.pixels != null && message.hasOwnProperty("pixels"))
+                object.pixels = options.bytes === String ? $util.base64.encode(message.pixels, 0, message.pixels.length) : options.bytes === Array ? Array.prototype.slice.call(message.pixels) : message.pixels;
+            if (message.modes && message.modes.length) {
+                object.modes = [];
+                for (let j = 0; j < message.modes.length; ++j)
+                    object.modes[j] = message.modes[j];
+            }
+            if (message.idleSet != null && message.hasOwnProperty("idleSet"))
+                object.idleSet = message.idleSet;
+            if (message.idleNow != null && message.hasOwnProperty("idleNow"))
+                object.idleNow = message.idleNow;
+            return object;
+        };
+
+        /**
+         * Converts this Light to JSON.
+         * @function toJSON
+         * @memberof wifi_lamp.Light
+         * @instance
+         * @returns {Object.<string,*>} JSON object
+         */
+        Light.prototype.toJSON = function toJSON() {
+            return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+        };
+
+        /**
+         * Gets the default type url for Light
+         * @function getTypeUrl
+         * @memberof wifi_lamp.Light
+         * @static
+         * @param {string} [typeUrlPrefix] your custom typeUrlPrefix(default "type.googleapis.com")
+         * @returns {string} The default type url
+         */
+        Light.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+            if (typeUrlPrefix === undefined) {
+                typeUrlPrefix = "type.googleapis.com";
+            }
+            return typeUrlPrefix + "/wifi_lamp.Light";
+        };
+
+        return Light;
+    })();
+
+    wifi_lamp.SafePose = (function() {
+
+        /**
+         * Properties of a SafePose.
+         * @memberof wifi_lamp
+         * @interface ISafePose
+         * @property {string|null} [name] SafePose name
+         * @property {Array.<number>|null} [q] SafePose q
+         */
+
+        /**
+         * Constructs a new SafePose.
+         * @memberof wifi_lamp
+         * @classdesc Represents a SafePose.
+         * @implements ISafePose
+         * @constructor
+         * @param {wifi_lamp.ISafePose=} [properties] Properties to set
+         */
+        function SafePose(properties) {
+            this.q = [];
+            if (properties)
+                for (let keys = Object.keys(properties), i = 0; i < keys.length; ++i)
+                    if (properties[keys[i]] != null && keys[i] !== "__proto__")
+                        this[keys[i]] = properties[keys[i]];
+        }
+
+        /**
+         * SafePose name.
+         * @member {string} name
+         * @memberof wifi_lamp.SafePose
+         * @instance
+         */
+        SafePose.prototype.name = "";
+
+        /**
+         * SafePose q.
+         * @member {Array.<number>} q
+         * @memberof wifi_lamp.SafePose
+         * @instance
+         */
+        SafePose.prototype.q = $util.emptyArray;
+
+        /**
+         * Creates a new SafePose instance using the specified properties.
+         * @function create
+         * @memberof wifi_lamp.SafePose
+         * @static
+         * @param {wifi_lamp.ISafePose=} [properties] Properties to set
+         * @returns {wifi_lamp.SafePose} SafePose instance
+         */
+        SafePose.create = function create(properties) {
+            return new SafePose(properties);
+        };
+
+        /**
+         * Encodes the specified SafePose message. Does not implicitly {@link wifi_lamp.SafePose.verify|verify} messages.
+         * @function encode
+         * @memberof wifi_lamp.SafePose
+         * @static
+         * @param {wifi_lamp.ISafePose} message SafePose message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        SafePose.encode = function encode(message, writer) {
+            if (!writer)
+                writer = $Writer.create();
+            if (message.name != null && Object.hasOwnProperty.call(message, "name"))
+                writer.uint32(/* id 1, wireType 2 =*/10).string(message.name);
+            if (message.q != null && message.q.length) {
+                writer.uint32(/* id 2, wireType 2 =*/18).fork();
+                for (let i = 0; i < message.q.length; ++i)
+                    writer.float(message.q[i]);
+                writer.ldelim();
+            }
+            return writer;
+        };
+
+        /**
+         * Encodes the specified SafePose message, length delimited. Does not implicitly {@link wifi_lamp.SafePose.verify|verify} messages.
+         * @function encodeDelimited
+         * @memberof wifi_lamp.SafePose
+         * @static
+         * @param {wifi_lamp.ISafePose} message SafePose message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        SafePose.encodeDelimited = function encodeDelimited(message, writer) {
+            return this.encode(message, writer).ldelim();
+        };
+
+        /**
+         * Decodes a SafePose message from the specified reader or buffer.
+         * @function decode
+         * @memberof wifi_lamp.SafePose
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @param {number} [length] Message length if known beforehand
+         * @returns {wifi_lamp.SafePose} SafePose
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        SafePose.decode = function decode(reader, length, error, long) {
+            if (!(reader instanceof $Reader))
+                reader = $Reader.create(reader);
+            if (long === undefined)
+                long = 0;
+            if (long > $Reader.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            let end = length === undefined ? reader.len : reader.pos + length, message = new $root.wifi_lamp.SafePose();
+            while (reader.pos < end) {
+                let tag = reader.uint32();
+                if (tag === error)
+                    break;
+                switch (tag >>> 3) {
+                case 1: {
+                        message.name = reader.string();
+                        break;
+                    }
+                case 2: {
+                        if (!(message.q && message.q.length))
+                            message.q = [];
+                        if ((tag & 7) === 2) {
+                            let end2 = reader.uint32() + reader.pos;
+                            while (reader.pos < end2)
+                                message.q.push(reader.float());
+                        } else
+                            message.q.push(reader.float());
+                        break;
+                    }
+                default:
+                    reader.skipType(tag & 7, long);
+                    break;
+                }
+            }
+            return message;
+        };
+
+        /**
+         * Decodes a SafePose message from the specified reader or buffer, length delimited.
+         * @function decodeDelimited
+         * @memberof wifi_lamp.SafePose
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @returns {wifi_lamp.SafePose} SafePose
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        SafePose.decodeDelimited = function decodeDelimited(reader) {
+            if (!(reader instanceof $Reader))
+                reader = new $Reader(reader);
+            return this.decode(reader, reader.uint32());
+        };
+
+        /**
+         * Verifies a SafePose message.
+         * @function verify
+         * @memberof wifi_lamp.SafePose
+         * @static
+         * @param {Object.<string,*>} message Plain object to verify
+         * @returns {string|null} `null` if valid, otherwise the reason why it is not
+         */
+        SafePose.verify = function verify(message, long) {
+            if (typeof message !== "object" || message === null)
+                return "object expected";
+            if (long === undefined)
+                long = 0;
+            if (long > $util.recursionLimit)
+                return "maximum nesting depth exceeded";
+            if (message.name != null && message.hasOwnProperty("name"))
+                if (!$util.isString(message.name))
+                    return "name: string expected";
+            if (message.q != null && message.hasOwnProperty("q")) {
+                if (!Array.isArray(message.q))
+                    return "q: array expected";
+                for (let i = 0; i < message.q.length; ++i)
+                    if (typeof message.q[i] !== "number")
+                        return "q: number[] expected";
+            }
+            return null;
+        };
+
+        /**
+         * Creates a SafePose message from a plain object. Also converts values to their respective internal types.
+         * @function fromObject
+         * @memberof wifi_lamp.SafePose
+         * @static
+         * @param {Object.<string,*>} object Plain object
+         * @returns {wifi_lamp.SafePose} SafePose
+         */
+        SafePose.fromObject = function fromObject(object, long) {
+            if (object instanceof $root.wifi_lamp.SafePose)
+                return object;
+            if (long === undefined)
+                long = 0;
+            if (long > $util.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            let message = new $root.wifi_lamp.SafePose();
+            if (object.name != null)
+                message.name = String(object.name);
+            if (object.q) {
+                if (!Array.isArray(object.q))
+                    throw TypeError(".wifi_lamp.SafePose.q: array expected");
+                message.q = [];
+                for (let i = 0; i < object.q.length; ++i)
+                    message.q[i] = Number(object.q[i]);
+            }
+            return message;
+        };
+
+        /**
+         * Creates a plain object from a SafePose message. Also converts values to other types if specified.
+         * @function toObject
+         * @memberof wifi_lamp.SafePose
+         * @static
+         * @param {wifi_lamp.SafePose} message SafePose
+         * @param {$protobuf.IConversionOptions} [options] Conversion options
+         * @returns {Object.<string,*>} Plain object
+         */
+        SafePose.toObject = function toObject(message, options) {
+            if (!options)
+                options = {};
+            let object = {};
+            if (options.arrays || options.defaults)
+                object.q = [];
+            if (options.defaults)
+                object.name = "";
+            if (message.name != null && message.hasOwnProperty("name"))
+                object.name = message.name;
+            if (message.q && message.q.length) {
+                object.q = [];
+                for (let j = 0; j < message.q.length; ++j)
+                    object.q[j] = options.json && !isFinite(message.q[j]) ? String(message.q[j]) : message.q[j];
+            }
+            return object;
+        };
+
+        /**
+         * Converts this SafePose to JSON.
+         * @function toJSON
+         * @memberof wifi_lamp.SafePose
+         * @instance
+         * @returns {Object.<string,*>} JSON object
+         */
+        SafePose.prototype.toJSON = function toJSON() {
+            return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+        };
+
+        /**
+         * Gets the default type url for SafePose
+         * @function getTypeUrl
+         * @memberof wifi_lamp.SafePose
+         * @static
+         * @param {string} [typeUrlPrefix] your custom typeUrlPrefix(default "type.googleapis.com")
+         * @returns {string} The default type url
+         */
+        SafePose.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+            if (typeUrlPrefix === undefined) {
+                typeUrlPrefix = "type.googleapis.com";
+            }
+            return typeUrlPrefix + "/wifi_lamp.SafePose";
+        };
+
+        return SafePose;
+    })();
+
+    wifi_lamp.LampState = (function() {
+
+        /**
+         * Properties of a LampState.
+         * @memberof wifi_lamp
+         * @interface ILampState
+         * @property {boolean|null} [torque] LampState torque
+         * @property {number|null} [speed] LampState speed
+         * @property {number|null} [acc] LampState acc
+         * @property {string|null} [action] LampState action
+         * @property {boolean|null} [inSafePose] LampState inSafePose
+         * @property {boolean|null} [floorBlocked] LampState floorBlocked
+         * @property {Array.<wifi_lamp.IJoint>|null} [joints] LampState joints
+         * @property {wifi_lamp.ILight|null} [light] LampState light
+         * @property {Array.<string>|null} [actions] LampState actions
+         * @property {Array.<wifi_lamp.ISafePose>|null} [safePoses] LampState safePoses
+         * @property {number|null} [uptimeS] LampState uptimeS
+         * @property {number|null} [heapFree] LampState heapFree
+         * @property {number|null} [chipTemp] LampState chipTemp
+         * @property {string|null} [wifiSsid] LampState wifiSsid
+         * @property {number|null} [wifiRssi] LampState wifiRssi
+         * @property {string|null} [appVersion] LampState appVersion
+         * @property {string|null} [appSlot] LampState appSlot
+         * @property {string|null} [bootReason] LampState bootReason
+         * @property {boolean|null} [camPresent] LampState camPresent
+         * @property {boolean|null} [searchOn] LampState searchOn
+         * @property {string|null} [searchState] LampState searchState
+         */
+
+        /**
+         * Constructs a new LampState.
+         * @memberof wifi_lamp
+         * @classdesc Represents a LampState.
+         * @implements ILampState
+         * @constructor
+         * @param {wifi_lamp.ILampState=} [properties] Properties to set
+         */
+        function LampState(properties) {
+            this.joints = [];
+            this.actions = [];
+            this.safePoses = [];
+            if (properties)
+                for (let keys = Object.keys(properties), i = 0; i < keys.length; ++i)
+                    if (properties[keys[i]] != null && keys[i] !== "__proto__")
+                        this[keys[i]] = properties[keys[i]];
+        }
+
+        /**
+         * LampState torque.
+         * @member {boolean} torque
+         * @memberof wifi_lamp.LampState
+         * @instance
+         */
+        LampState.prototype.torque = false;
+
+        /**
+         * LampState speed.
+         * @member {number} speed
+         * @memberof wifi_lamp.LampState
+         * @instance
+         */
+        LampState.prototype.speed = 0;
+
+        /**
+         * LampState acc.
+         * @member {number} acc
+         * @memberof wifi_lamp.LampState
+         * @instance
+         */
+        LampState.prototype.acc = 0;
+
+        /**
+         * LampState action.
+         * @member {string} action
+         * @memberof wifi_lamp.LampState
+         * @instance
+         */
+        LampState.prototype.action = "";
+
+        /**
+         * LampState inSafePose.
+         * @member {boolean} inSafePose
+         * @memberof wifi_lamp.LampState
+         * @instance
+         */
+        LampState.prototype.inSafePose = false;
+
+        /**
+         * LampState floorBlocked.
+         * @member {boolean} floorBlocked
+         * @memberof wifi_lamp.LampState
+         * @instance
+         */
+        LampState.prototype.floorBlocked = false;
+
+        /**
+         * LampState joints.
+         * @member {Array.<wifi_lamp.IJoint>} joints
+         * @memberof wifi_lamp.LampState
+         * @instance
+         */
+        LampState.prototype.joints = $util.emptyArray;
+
+        /**
+         * LampState light.
+         * @member {wifi_lamp.ILight|null|undefined} light
+         * @memberof wifi_lamp.LampState
+         * @instance
+         */
+        LampState.prototype.light = null;
+
+        /**
+         * LampState actions.
+         * @member {Array.<string>} actions
+         * @memberof wifi_lamp.LampState
+         * @instance
+         */
+        LampState.prototype.actions = $util.emptyArray;
+
+        /**
+         * LampState safePoses.
+         * @member {Array.<wifi_lamp.ISafePose>} safePoses
+         * @memberof wifi_lamp.LampState
+         * @instance
+         */
+        LampState.prototype.safePoses = $util.emptyArray;
+
+        /**
+         * LampState uptimeS.
+         * @member {number} uptimeS
+         * @memberof wifi_lamp.LampState
+         * @instance
+         */
+        LampState.prototype.uptimeS = 0;
+
+        /**
+         * LampState heapFree.
+         * @member {number} heapFree
+         * @memberof wifi_lamp.LampState
+         * @instance
+         */
+        LampState.prototype.heapFree = 0;
+
+        /**
+         * LampState chipTemp.
+         * @member {number} chipTemp
+         * @memberof wifi_lamp.LampState
+         * @instance
+         */
+        LampState.prototype.chipTemp = 0;
+
+        /**
+         * LampState wifiSsid.
+         * @member {string} wifiSsid
+         * @memberof wifi_lamp.LampState
+         * @instance
+         */
+        LampState.prototype.wifiSsid = "";
+
+        /**
+         * LampState wifiRssi.
+         * @member {number} wifiRssi
+         * @memberof wifi_lamp.LampState
+         * @instance
+         */
+        LampState.prototype.wifiRssi = 0;
+
+        /**
+         * LampState appVersion.
+         * @member {string} appVersion
+         * @memberof wifi_lamp.LampState
+         * @instance
+         */
+        LampState.prototype.appVersion = "";
+
+        /**
+         * LampState appSlot.
+         * @member {string} appSlot
+         * @memberof wifi_lamp.LampState
+         * @instance
+         */
+        LampState.prototype.appSlot = "";
+
+        /**
+         * LampState bootReason.
+         * @member {string} bootReason
+         * @memberof wifi_lamp.LampState
+         * @instance
+         */
+        LampState.prototype.bootReason = "";
+
+        /**
+         * LampState camPresent.
+         * @member {boolean} camPresent
+         * @memberof wifi_lamp.LampState
+         * @instance
+         */
+        LampState.prototype.camPresent = false;
+
+        /**
+         * LampState searchOn.
+         * @member {boolean} searchOn
+         * @memberof wifi_lamp.LampState
+         * @instance
+         */
+        LampState.prototype.searchOn = false;
+
+        /**
+         * LampState searchState.
+         * @member {string} searchState
+         * @memberof wifi_lamp.LampState
+         * @instance
+         */
+        LampState.prototype.searchState = "";
+
+        /**
+         * Creates a new LampState instance using the specified properties.
+         * @function create
+         * @memberof wifi_lamp.LampState
+         * @static
+         * @param {wifi_lamp.ILampState=} [properties] Properties to set
+         * @returns {wifi_lamp.LampState} LampState instance
+         */
+        LampState.create = function create(properties) {
+            return new LampState(properties);
+        };
+
+        /**
+         * Encodes the specified LampState message. Does not implicitly {@link wifi_lamp.LampState.verify|verify} messages.
+         * @function encode
+         * @memberof wifi_lamp.LampState
+         * @static
+         * @param {wifi_lamp.ILampState} message LampState message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        LampState.encode = function encode(message, writer) {
+            if (!writer)
+                writer = $Writer.create();
+            if (message.torque != null && Object.hasOwnProperty.call(message, "torque"))
+                writer.uint32(/* id 1, wireType 0 =*/8).bool(message.torque);
+            if (message.speed != null && Object.hasOwnProperty.call(message, "speed"))
+                writer.uint32(/* id 2, wireType 0 =*/16).uint32(message.speed);
+            if (message.acc != null && Object.hasOwnProperty.call(message, "acc"))
+                writer.uint32(/* id 3, wireType 0 =*/24).uint32(message.acc);
+            if (message.action != null && Object.hasOwnProperty.call(message, "action"))
+                writer.uint32(/* id 4, wireType 2 =*/34).string(message.action);
+            if (message.inSafePose != null && Object.hasOwnProperty.call(message, "inSafePose"))
+                writer.uint32(/* id 5, wireType 0 =*/40).bool(message.inSafePose);
+            if (message.floorBlocked != null && Object.hasOwnProperty.call(message, "floorBlocked"))
+                writer.uint32(/* id 6, wireType 0 =*/48).bool(message.floorBlocked);
+            if (message.joints != null && message.joints.length)
+                for (let i = 0; i < message.joints.length; ++i)
+                    $root.wifi_lamp.Joint.encode(message.joints[i], writer.uint32(/* id 7, wireType 2 =*/58).fork()).ldelim();
+            if (message.light != null && Object.hasOwnProperty.call(message, "light"))
+                $root.wifi_lamp.Light.encode(message.light, writer.uint32(/* id 8, wireType 2 =*/66).fork()).ldelim();
+            if (message.actions != null && message.actions.length)
+                for (let i = 0; i < message.actions.length; ++i)
+                    writer.uint32(/* id 9, wireType 2 =*/74).string(message.actions[i]);
+            if (message.safePoses != null && message.safePoses.length)
+                for (let i = 0; i < message.safePoses.length; ++i)
+                    $root.wifi_lamp.SafePose.encode(message.safePoses[i], writer.uint32(/* id 10, wireType 2 =*/82).fork()).ldelim();
+            if (message.uptimeS != null && Object.hasOwnProperty.call(message, "uptimeS"))
+                writer.uint32(/* id 20, wireType 0 =*/160).uint32(message.uptimeS);
+            if (message.heapFree != null && Object.hasOwnProperty.call(message, "heapFree"))
+                writer.uint32(/* id 21, wireType 0 =*/168).uint32(message.heapFree);
+            if (message.chipTemp != null && Object.hasOwnProperty.call(message, "chipTemp"))
+                writer.uint32(/* id 22, wireType 5 =*/181).float(message.chipTemp);
+            if (message.wifiSsid != null && Object.hasOwnProperty.call(message, "wifiSsid"))
+                writer.uint32(/* id 23, wireType 2 =*/186).string(message.wifiSsid);
+            if (message.wifiRssi != null && Object.hasOwnProperty.call(message, "wifiRssi"))
+                writer.uint32(/* id 24, wireType 0 =*/192).sint32(message.wifiRssi);
+            if (message.appVersion != null && Object.hasOwnProperty.call(message, "appVersion"))
+                writer.uint32(/* id 25, wireType 2 =*/202).string(message.appVersion);
+            if (message.appSlot != null && Object.hasOwnProperty.call(message, "appSlot"))
+                writer.uint32(/* id 26, wireType 2 =*/210).string(message.appSlot);
+            if (message.bootReason != null && Object.hasOwnProperty.call(message, "bootReason"))
+                writer.uint32(/* id 27, wireType 2 =*/218).string(message.bootReason);
+            if (message.camPresent != null && Object.hasOwnProperty.call(message, "camPresent"))
+                writer.uint32(/* id 28, wireType 0 =*/224).bool(message.camPresent);
+            if (message.searchOn != null && Object.hasOwnProperty.call(message, "searchOn"))
+                writer.uint32(/* id 29, wireType 0 =*/232).bool(message.searchOn);
+            if (message.searchState != null && Object.hasOwnProperty.call(message, "searchState"))
+                writer.uint32(/* id 30, wireType 2 =*/242).string(message.searchState);
+            return writer;
+        };
+
+        /**
+         * Encodes the specified LampState message, length delimited. Does not implicitly {@link wifi_lamp.LampState.verify|verify} messages.
+         * @function encodeDelimited
+         * @memberof wifi_lamp.LampState
+         * @static
+         * @param {wifi_lamp.ILampState} message LampState message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        LampState.encodeDelimited = function encodeDelimited(message, writer) {
+            return this.encode(message, writer).ldelim();
+        };
+
+        /**
+         * Decodes a LampState message from the specified reader or buffer.
+         * @function decode
+         * @memberof wifi_lamp.LampState
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @param {number} [length] Message length if known beforehand
+         * @returns {wifi_lamp.LampState} LampState
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        LampState.decode = function decode(reader, length, error, long) {
+            if (!(reader instanceof $Reader))
+                reader = $Reader.create(reader);
+            if (long === undefined)
+                long = 0;
+            if (long > $Reader.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            let end = length === undefined ? reader.len : reader.pos + length, message = new $root.wifi_lamp.LampState();
+            while (reader.pos < end) {
+                let tag = reader.uint32();
+                if (tag === error)
+                    break;
+                switch (tag >>> 3) {
+                case 1: {
+                        message.torque = reader.bool();
+                        break;
+                    }
+                case 2: {
+                        message.speed = reader.uint32();
+                        break;
+                    }
+                case 3: {
+                        message.acc = reader.uint32();
+                        break;
+                    }
+                case 4: {
+                        message.action = reader.string();
+                        break;
+                    }
+                case 5: {
+                        message.inSafePose = reader.bool();
+                        break;
+                    }
+                case 6: {
+                        message.floorBlocked = reader.bool();
+                        break;
+                    }
+                case 7: {
+                        if (!(message.joints && message.joints.length))
+                            message.joints = [];
+                        message.joints.push($root.wifi_lamp.Joint.decode(reader, reader.uint32(), undefined, long + 1));
+                        break;
+                    }
+                case 8: {
+                        message.light = $root.wifi_lamp.Light.decode(reader, reader.uint32(), undefined, long + 1);
+                        break;
+                    }
+                case 9: {
+                        if (!(message.actions && message.actions.length))
+                            message.actions = [];
+                        message.actions.push(reader.string());
+                        break;
+                    }
+                case 10: {
+                        if (!(message.safePoses && message.safePoses.length))
+                            message.safePoses = [];
+                        message.safePoses.push($root.wifi_lamp.SafePose.decode(reader, reader.uint32(), undefined, long + 1));
+                        break;
+                    }
+                case 20: {
+                        message.uptimeS = reader.uint32();
+                        break;
+                    }
+                case 21: {
+                        message.heapFree = reader.uint32();
+                        break;
+                    }
+                case 22: {
+                        message.chipTemp = reader.float();
+                        break;
+                    }
+                case 23: {
+                        message.wifiSsid = reader.string();
+                        break;
+                    }
+                case 24: {
+                        message.wifiRssi = reader.sint32();
+                        break;
+                    }
+                case 25: {
+                        message.appVersion = reader.string();
+                        break;
+                    }
+                case 26: {
+                        message.appSlot = reader.string();
+                        break;
+                    }
+                case 27: {
+                        message.bootReason = reader.string();
+                        break;
+                    }
+                case 28: {
+                        message.camPresent = reader.bool();
+                        break;
+                    }
+                case 29: {
+                        message.searchOn = reader.bool();
+                        break;
+                    }
+                case 30: {
+                        message.searchState = reader.string();
+                        break;
+                    }
+                default:
+                    reader.skipType(tag & 7, long);
+                    break;
+                }
+            }
+            return message;
+        };
+
+        /**
+         * Decodes a LampState message from the specified reader or buffer, length delimited.
+         * @function decodeDelimited
+         * @memberof wifi_lamp.LampState
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @returns {wifi_lamp.LampState} LampState
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        LampState.decodeDelimited = function decodeDelimited(reader) {
+            if (!(reader instanceof $Reader))
+                reader = new $Reader(reader);
+            return this.decode(reader, reader.uint32());
+        };
+
+        /**
+         * Verifies a LampState message.
+         * @function verify
+         * @memberof wifi_lamp.LampState
+         * @static
+         * @param {Object.<string,*>} message Plain object to verify
+         * @returns {string|null} `null` if valid, otherwise the reason why it is not
+         */
+        LampState.verify = function verify(message, long) {
+            if (typeof message !== "object" || message === null)
+                return "object expected";
+            if (long === undefined)
+                long = 0;
+            if (long > $util.recursionLimit)
+                return "maximum nesting depth exceeded";
+            if (message.torque != null && message.hasOwnProperty("torque"))
+                if (typeof message.torque !== "boolean")
+                    return "torque: boolean expected";
+            if (message.speed != null && message.hasOwnProperty("speed"))
+                if (!$util.isInteger(message.speed))
+                    return "speed: integer expected";
+            if (message.acc != null && message.hasOwnProperty("acc"))
+                if (!$util.isInteger(message.acc))
+                    return "acc: integer expected";
+            if (message.action != null && message.hasOwnProperty("action"))
+                if (!$util.isString(message.action))
+                    return "action: string expected";
+            if (message.inSafePose != null && message.hasOwnProperty("inSafePose"))
+                if (typeof message.inSafePose !== "boolean")
+                    return "inSafePose: boolean expected";
+            if (message.floorBlocked != null && message.hasOwnProperty("floorBlocked"))
+                if (typeof message.floorBlocked !== "boolean")
+                    return "floorBlocked: boolean expected";
+            if (message.joints != null && message.hasOwnProperty("joints")) {
+                if (!Array.isArray(message.joints))
+                    return "joints: array expected";
+                for (let i = 0; i < message.joints.length; ++i) {
+                    let error = $root.wifi_lamp.Joint.verify(message.joints[i], long + 1);
+                    if (error)
+                        return "joints." + error;
+                }
+            }
+            if (message.light != null && message.hasOwnProperty("light")) {
+                let error = $root.wifi_lamp.Light.verify(message.light, long + 1);
+                if (error)
+                    return "light." + error;
+            }
+            if (message.actions != null && message.hasOwnProperty("actions")) {
+                if (!Array.isArray(message.actions))
+                    return "actions: array expected";
+                for (let i = 0; i < message.actions.length; ++i)
+                    if (!$util.isString(message.actions[i]))
+                        return "actions: string[] expected";
+            }
+            if (message.safePoses != null && message.hasOwnProperty("safePoses")) {
+                if (!Array.isArray(message.safePoses))
+                    return "safePoses: array expected";
+                for (let i = 0; i < message.safePoses.length; ++i) {
+                    let error = $root.wifi_lamp.SafePose.verify(message.safePoses[i], long + 1);
+                    if (error)
+                        return "safePoses." + error;
+                }
+            }
+            if (message.uptimeS != null && message.hasOwnProperty("uptimeS"))
+                if (!$util.isInteger(message.uptimeS))
+                    return "uptimeS: integer expected";
+            if (message.heapFree != null && message.hasOwnProperty("heapFree"))
+                if (!$util.isInteger(message.heapFree))
+                    return "heapFree: integer expected";
+            if (message.chipTemp != null && message.hasOwnProperty("chipTemp"))
+                if (typeof message.chipTemp !== "number")
+                    return "chipTemp: number expected";
+            if (message.wifiSsid != null && message.hasOwnProperty("wifiSsid"))
+                if (!$util.isString(message.wifiSsid))
+                    return "wifiSsid: string expected";
+            if (message.wifiRssi != null && message.hasOwnProperty("wifiRssi"))
+                if (!$util.isInteger(message.wifiRssi))
+                    return "wifiRssi: integer expected";
+            if (message.appVersion != null && message.hasOwnProperty("appVersion"))
+                if (!$util.isString(message.appVersion))
+                    return "appVersion: string expected";
+            if (message.appSlot != null && message.hasOwnProperty("appSlot"))
+                if (!$util.isString(message.appSlot))
+                    return "appSlot: string expected";
+            if (message.bootReason != null && message.hasOwnProperty("bootReason"))
+                if (!$util.isString(message.bootReason))
+                    return "bootReason: string expected";
+            if (message.camPresent != null && message.hasOwnProperty("camPresent"))
+                if (typeof message.camPresent !== "boolean")
+                    return "camPresent: boolean expected";
+            if (message.searchOn != null && message.hasOwnProperty("searchOn"))
+                if (typeof message.searchOn !== "boolean")
+                    return "searchOn: boolean expected";
+            if (message.searchState != null && message.hasOwnProperty("searchState"))
+                if (!$util.isString(message.searchState))
+                    return "searchState: string expected";
+            return null;
+        };
+
+        /**
+         * Creates a LampState message from a plain object. Also converts values to their respective internal types.
+         * @function fromObject
+         * @memberof wifi_lamp.LampState
+         * @static
+         * @param {Object.<string,*>} object Plain object
+         * @returns {wifi_lamp.LampState} LampState
+         */
+        LampState.fromObject = function fromObject(object, long) {
+            if (object instanceof $root.wifi_lamp.LampState)
+                return object;
+            if (long === undefined)
+                long = 0;
+            if (long > $util.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            let message = new $root.wifi_lamp.LampState();
+            if (object.torque != null)
+                message.torque = Boolean(object.torque);
+            if (object.speed != null)
+                message.speed = object.speed >>> 0;
+            if (object.acc != null)
+                message.acc = object.acc >>> 0;
+            if (object.action != null)
+                message.action = String(object.action);
+            if (object.inSafePose != null)
+                message.inSafePose = Boolean(object.inSafePose);
+            if (object.floorBlocked != null)
+                message.floorBlocked = Boolean(object.floorBlocked);
+            if (object.joints) {
+                if (!Array.isArray(object.joints))
+                    throw TypeError(".wifi_lamp.LampState.joints: array expected");
+                message.joints = [];
+                for (let i = 0; i < object.joints.length; ++i) {
+                    if (typeof object.joints[i] !== "object")
+                        throw TypeError(".wifi_lamp.LampState.joints: object expected");
+                    message.joints[i] = $root.wifi_lamp.Joint.fromObject(object.joints[i], long + 1);
+                }
+            }
+            if (object.light != null) {
+                if (typeof object.light !== "object")
+                    throw TypeError(".wifi_lamp.LampState.light: object expected");
+                message.light = $root.wifi_lamp.Light.fromObject(object.light, long + 1);
+            }
+            if (object.actions) {
+                if (!Array.isArray(object.actions))
+                    throw TypeError(".wifi_lamp.LampState.actions: array expected");
+                message.actions = [];
+                for (let i = 0; i < object.actions.length; ++i)
+                    message.actions[i] = String(object.actions[i]);
+            }
+            if (object.safePoses) {
+                if (!Array.isArray(object.safePoses))
+                    throw TypeError(".wifi_lamp.LampState.safePoses: array expected");
+                message.safePoses = [];
+                for (let i = 0; i < object.safePoses.length; ++i) {
+                    if (typeof object.safePoses[i] !== "object")
+                        throw TypeError(".wifi_lamp.LampState.safePoses: object expected");
+                    message.safePoses[i] = $root.wifi_lamp.SafePose.fromObject(object.safePoses[i], long + 1);
+                }
+            }
+            if (object.uptimeS != null)
+                message.uptimeS = object.uptimeS >>> 0;
+            if (object.heapFree != null)
+                message.heapFree = object.heapFree >>> 0;
+            if (object.chipTemp != null)
+                message.chipTemp = Number(object.chipTemp);
+            if (object.wifiSsid != null)
+                message.wifiSsid = String(object.wifiSsid);
+            if (object.wifiRssi != null)
+                message.wifiRssi = object.wifiRssi | 0;
+            if (object.appVersion != null)
+                message.appVersion = String(object.appVersion);
+            if (object.appSlot != null)
+                message.appSlot = String(object.appSlot);
+            if (object.bootReason != null)
+                message.bootReason = String(object.bootReason);
+            if (object.camPresent != null)
+                message.camPresent = Boolean(object.camPresent);
+            if (object.searchOn != null)
+                message.searchOn = Boolean(object.searchOn);
+            if (object.searchState != null)
+                message.searchState = String(object.searchState);
+            return message;
+        };
+
+        /**
+         * Creates a plain object from a LampState message. Also converts values to other types if specified.
+         * @function toObject
+         * @memberof wifi_lamp.LampState
+         * @static
+         * @param {wifi_lamp.LampState} message LampState
+         * @param {$protobuf.IConversionOptions} [options] Conversion options
+         * @returns {Object.<string,*>} Plain object
+         */
+        LampState.toObject = function toObject(message, options) {
+            if (!options)
+                options = {};
+            let object = {};
+            if (options.arrays || options.defaults) {
+                object.joints = [];
+                object.actions = [];
+                object.safePoses = [];
+            }
+            if (options.defaults) {
+                object.torque = false;
+                object.speed = 0;
+                object.acc = 0;
+                object.action = "";
+                object.inSafePose = false;
+                object.floorBlocked = false;
+                object.light = null;
+                object.uptimeS = 0;
+                object.heapFree = 0;
+                object.chipTemp = 0;
+                object.wifiSsid = "";
+                object.wifiRssi = 0;
+                object.appVersion = "";
+                object.appSlot = "";
+                object.bootReason = "";
+                object.camPresent = false;
+                object.searchOn = false;
+                object.searchState = "";
+            }
+            if (message.torque != null && message.hasOwnProperty("torque"))
+                object.torque = message.torque;
+            if (message.speed != null && message.hasOwnProperty("speed"))
+                object.speed = message.speed;
+            if (message.acc != null && message.hasOwnProperty("acc"))
+                object.acc = message.acc;
+            if (message.action != null && message.hasOwnProperty("action"))
+                object.action = message.action;
+            if (message.inSafePose != null && message.hasOwnProperty("inSafePose"))
+                object.inSafePose = message.inSafePose;
+            if (message.floorBlocked != null && message.hasOwnProperty("floorBlocked"))
+                object.floorBlocked = message.floorBlocked;
+            if (message.joints && message.joints.length) {
+                object.joints = [];
+                for (let j = 0; j < message.joints.length; ++j)
+                    object.joints[j] = $root.wifi_lamp.Joint.toObject(message.joints[j], options);
+            }
+            if (message.light != null && message.hasOwnProperty("light"))
+                object.light = $root.wifi_lamp.Light.toObject(message.light, options);
+            if (message.actions && message.actions.length) {
+                object.actions = [];
+                for (let j = 0; j < message.actions.length; ++j)
+                    object.actions[j] = message.actions[j];
+            }
+            if (message.safePoses && message.safePoses.length) {
+                object.safePoses = [];
+                for (let j = 0; j < message.safePoses.length; ++j)
+                    object.safePoses[j] = $root.wifi_lamp.SafePose.toObject(message.safePoses[j], options);
+            }
+            if (message.uptimeS != null && message.hasOwnProperty("uptimeS"))
+                object.uptimeS = message.uptimeS;
+            if (message.heapFree != null && message.hasOwnProperty("heapFree"))
+                object.heapFree = message.heapFree;
+            if (message.chipTemp != null && message.hasOwnProperty("chipTemp"))
+                object.chipTemp = options.json && !isFinite(message.chipTemp) ? String(message.chipTemp) : message.chipTemp;
+            if (message.wifiSsid != null && message.hasOwnProperty("wifiSsid"))
+                object.wifiSsid = message.wifiSsid;
+            if (message.wifiRssi != null && message.hasOwnProperty("wifiRssi"))
+                object.wifiRssi = message.wifiRssi;
+            if (message.appVersion != null && message.hasOwnProperty("appVersion"))
+                object.appVersion = message.appVersion;
+            if (message.appSlot != null && message.hasOwnProperty("appSlot"))
+                object.appSlot = message.appSlot;
+            if (message.bootReason != null && message.hasOwnProperty("bootReason"))
+                object.bootReason = message.bootReason;
+            if (message.camPresent != null && message.hasOwnProperty("camPresent"))
+                object.camPresent = message.camPresent;
+            if (message.searchOn != null && message.hasOwnProperty("searchOn"))
+                object.searchOn = message.searchOn;
+            if (message.searchState != null && message.hasOwnProperty("searchState"))
+                object.searchState = message.searchState;
+            return object;
+        };
+
+        /**
+         * Converts this LampState to JSON.
+         * @function toJSON
+         * @memberof wifi_lamp.LampState
+         * @instance
+         * @returns {Object.<string,*>} JSON object
+         */
+        LampState.prototype.toJSON = function toJSON() {
+            return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+        };
+
+        /**
+         * Gets the default type url for LampState
+         * @function getTypeUrl
+         * @memberof wifi_lamp.LampState
+         * @static
+         * @param {string} [typeUrlPrefix] your custom typeUrlPrefix(default "type.googleapis.com")
+         * @returns {string} The default type url
+         */
+        LampState.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+            if (typeUrlPrefix === undefined) {
+                typeUrlPrefix = "type.googleapis.com";
+            }
+            return typeUrlPrefix + "/wifi_lamp.LampState";
+        };
+
+        return LampState;
+    })();
+
+    wifi_lamp.SetLight = (function() {
+
+        /**
+         * Properties of a SetLight.
+         * @memberof wifi_lamp
+         * @interface ISetLight
+         * @property {string|null} [mode] SetLight mode
+         * @property {string|null} [color] SetLight color
+         * @property {boolean|null} [hasBri] SetLight hasBri
+         * @property {number|null} [bri] SetLight bri
+         * @property {number|null} [spd] SetLight spd
+         */
+
+        /**
+         * Constructs a new SetLight.
+         * @memberof wifi_lamp
+         * @classdesc Represents a SetLight.
+         * @implements ISetLight
+         * @constructor
+         * @param {wifi_lamp.ISetLight=} [properties] Properties to set
+         */
+        function SetLight(properties) {
+            if (properties)
+                for (let keys = Object.keys(properties), i = 0; i < keys.length; ++i)
+                    if (properties[keys[i]] != null && keys[i] !== "__proto__")
+                        this[keys[i]] = properties[keys[i]];
+        }
+
+        /**
+         * SetLight mode.
+         * @member {string} mode
+         * @memberof wifi_lamp.SetLight
+         * @instance
+         */
+        SetLight.prototype.mode = "";
+
+        /**
+         * SetLight color.
+         * @member {string} color
+         * @memberof wifi_lamp.SetLight
+         * @instance
+         */
+        SetLight.prototype.color = "";
+
+        /**
+         * SetLight hasBri.
+         * @member {boolean} hasBri
+         * @memberof wifi_lamp.SetLight
+         * @instance
+         */
+        SetLight.prototype.hasBri = false;
+
+        /**
+         * SetLight bri.
+         * @member {number} bri
+         * @memberof wifi_lamp.SetLight
+         * @instance
+         */
+        SetLight.prototype.bri = 0;
+
+        /**
+         * SetLight spd.
+         * @member {number} spd
+         * @memberof wifi_lamp.SetLight
+         * @instance
+         */
+        SetLight.prototype.spd = 0;
+
+        /**
+         * Creates a new SetLight instance using the specified properties.
+         * @function create
+         * @memberof wifi_lamp.SetLight
+         * @static
+         * @param {wifi_lamp.ISetLight=} [properties] Properties to set
+         * @returns {wifi_lamp.SetLight} SetLight instance
+         */
+        SetLight.create = function create(properties) {
+            return new SetLight(properties);
+        };
+
+        /**
+         * Encodes the specified SetLight message. Does not implicitly {@link wifi_lamp.SetLight.verify|verify} messages.
+         * @function encode
+         * @memberof wifi_lamp.SetLight
+         * @static
+         * @param {wifi_lamp.ISetLight} message SetLight message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        SetLight.encode = function encode(message, writer) {
+            if (!writer)
+                writer = $Writer.create();
+            if (message.mode != null && Object.hasOwnProperty.call(message, "mode"))
+                writer.uint32(/* id 1, wireType 2 =*/10).string(message.mode);
+            if (message.color != null && Object.hasOwnProperty.call(message, "color"))
+                writer.uint32(/* id 2, wireType 2 =*/18).string(message.color);
+            if (message.hasBri != null && Object.hasOwnProperty.call(message, "hasBri"))
+                writer.uint32(/* id 3, wireType 0 =*/24).bool(message.hasBri);
+            if (message.bri != null && Object.hasOwnProperty.call(message, "bri"))
+                writer.uint32(/* id 4, wireType 0 =*/32).uint32(message.bri);
+            if (message.spd != null && Object.hasOwnProperty.call(message, "spd"))
+                writer.uint32(/* id 5, wireType 0 =*/40).uint32(message.spd);
+            return writer;
+        };
+
+        /**
+         * Encodes the specified SetLight message, length delimited. Does not implicitly {@link wifi_lamp.SetLight.verify|verify} messages.
+         * @function encodeDelimited
+         * @memberof wifi_lamp.SetLight
+         * @static
+         * @param {wifi_lamp.ISetLight} message SetLight message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        SetLight.encodeDelimited = function encodeDelimited(message, writer) {
+            return this.encode(message, writer).ldelim();
+        };
+
+        /**
+         * Decodes a SetLight message from the specified reader or buffer.
+         * @function decode
+         * @memberof wifi_lamp.SetLight
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @param {number} [length] Message length if known beforehand
+         * @returns {wifi_lamp.SetLight} SetLight
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        SetLight.decode = function decode(reader, length, error, long) {
+            if (!(reader instanceof $Reader))
+                reader = $Reader.create(reader);
+            if (long === undefined)
+                long = 0;
+            if (long > $Reader.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            let end = length === undefined ? reader.len : reader.pos + length, message = new $root.wifi_lamp.SetLight();
+            while (reader.pos < end) {
+                let tag = reader.uint32();
+                if (tag === error)
+                    break;
+                switch (tag >>> 3) {
+                case 1: {
+                        message.mode = reader.string();
+                        break;
+                    }
+                case 2: {
+                        message.color = reader.string();
+                        break;
+                    }
+                case 3: {
+                        message.hasBri = reader.bool();
+                        break;
+                    }
+                case 4: {
+                        message.bri = reader.uint32();
+                        break;
+                    }
+                case 5: {
+                        message.spd = reader.uint32();
+                        break;
+                    }
+                default:
+                    reader.skipType(tag & 7, long);
+                    break;
+                }
+            }
+            return message;
+        };
+
+        /**
+         * Decodes a SetLight message from the specified reader or buffer, length delimited.
+         * @function decodeDelimited
+         * @memberof wifi_lamp.SetLight
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @returns {wifi_lamp.SetLight} SetLight
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        SetLight.decodeDelimited = function decodeDelimited(reader) {
+            if (!(reader instanceof $Reader))
+                reader = new $Reader(reader);
+            return this.decode(reader, reader.uint32());
+        };
+
+        /**
+         * Verifies a SetLight message.
+         * @function verify
+         * @memberof wifi_lamp.SetLight
+         * @static
+         * @param {Object.<string,*>} message Plain object to verify
+         * @returns {string|null} `null` if valid, otherwise the reason why it is not
+         */
+        SetLight.verify = function verify(message, long) {
+            if (typeof message !== "object" || message === null)
+                return "object expected";
+            if (long === undefined)
+                long = 0;
+            if (long > $util.recursionLimit)
+                return "maximum nesting depth exceeded";
+            if (message.mode != null && message.hasOwnProperty("mode"))
+                if (!$util.isString(message.mode))
+                    return "mode: string expected";
+            if (message.color != null && message.hasOwnProperty("color"))
+                if (!$util.isString(message.color))
+                    return "color: string expected";
+            if (message.hasBri != null && message.hasOwnProperty("hasBri"))
+                if (typeof message.hasBri !== "boolean")
+                    return "hasBri: boolean expected";
+            if (message.bri != null && message.hasOwnProperty("bri"))
+                if (!$util.isInteger(message.bri))
+                    return "bri: integer expected";
+            if (message.spd != null && message.hasOwnProperty("spd"))
+                if (!$util.isInteger(message.spd))
+                    return "spd: integer expected";
+            return null;
+        };
+
+        /**
+         * Creates a SetLight message from a plain object. Also converts values to their respective internal types.
+         * @function fromObject
+         * @memberof wifi_lamp.SetLight
+         * @static
+         * @param {Object.<string,*>} object Plain object
+         * @returns {wifi_lamp.SetLight} SetLight
+         */
+        SetLight.fromObject = function fromObject(object, long) {
+            if (object instanceof $root.wifi_lamp.SetLight)
+                return object;
+            if (long === undefined)
+                long = 0;
+            if (long > $util.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            let message = new $root.wifi_lamp.SetLight();
+            if (object.mode != null)
+                message.mode = String(object.mode);
+            if (object.color != null)
+                message.color = String(object.color);
+            if (object.hasBri != null)
+                message.hasBri = Boolean(object.hasBri);
+            if (object.bri != null)
+                message.bri = object.bri >>> 0;
+            if (object.spd != null)
+                message.spd = object.spd >>> 0;
+            return message;
+        };
+
+        /**
+         * Creates a plain object from a SetLight message. Also converts values to other types if specified.
+         * @function toObject
+         * @memberof wifi_lamp.SetLight
+         * @static
+         * @param {wifi_lamp.SetLight} message SetLight
+         * @param {$protobuf.IConversionOptions} [options] Conversion options
+         * @returns {Object.<string,*>} Plain object
+         */
+        SetLight.toObject = function toObject(message, options) {
+            if (!options)
+                options = {};
+            let object = {};
+            if (options.defaults) {
+                object.mode = "";
+                object.color = "";
+                object.hasBri = false;
+                object.bri = 0;
+                object.spd = 0;
+            }
+            if (message.mode != null && message.hasOwnProperty("mode"))
+                object.mode = message.mode;
+            if (message.color != null && message.hasOwnProperty("color"))
+                object.color = message.color;
+            if (message.hasBri != null && message.hasOwnProperty("hasBri"))
+                object.hasBri = message.hasBri;
+            if (message.bri != null && message.hasOwnProperty("bri"))
+                object.bri = message.bri;
+            if (message.spd != null && message.hasOwnProperty("spd"))
+                object.spd = message.spd;
+            return object;
+        };
+
+        /**
+         * Converts this SetLight to JSON.
+         * @function toJSON
+         * @memberof wifi_lamp.SetLight
+         * @instance
+         * @returns {Object.<string,*>} JSON object
+         */
+        SetLight.prototype.toJSON = function toJSON() {
+            return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+        };
+
+        /**
+         * Gets the default type url for SetLight
+         * @function getTypeUrl
+         * @memberof wifi_lamp.SetLight
+         * @static
+         * @param {string} [typeUrlPrefix] your custom typeUrlPrefix(default "type.googleapis.com")
+         * @returns {string} The default type url
+         */
+        SetLight.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+            if (typeUrlPrefix === undefined) {
+                typeUrlPrefix = "type.googleapis.com";
+            }
+            return typeUrlPrefix + "/wifi_lamp.SetLight";
+        };
+
+        return SetLight;
+    })();
+
+    wifi_lamp.SetPose = (function() {
+
+        /**
+         * Properties of a SetPose.
+         * @memberof wifi_lamp
+         * @interface ISetPose
+         * @property {number|null} [yaw] SetPose yaw
+         * @property {number|null} [shoulder] SetPose shoulder
+         * @property {number|null} [elbow] SetPose elbow
+         * @property {number|null} [wrist] SetPose wrist
+         * @property {number|null} [roll] SetPose roll
+         * @property {number|null} [speed] SetPose speed
+         */
+
+        /**
+         * Constructs a new SetPose.
+         * @memberof wifi_lamp
+         * @classdesc Represents a SetPose.
+         * @implements ISetPose
+         * @constructor
+         * @param {wifi_lamp.ISetPose=} [properties] Properties to set
+         */
+        function SetPose(properties) {
+            if (properties)
+                for (let keys = Object.keys(properties), i = 0; i < keys.length; ++i)
+                    if (properties[keys[i]] != null && keys[i] !== "__proto__")
+                        this[keys[i]] = properties[keys[i]];
+        }
+
+        /**
+         * SetPose yaw.
+         * @member {number} yaw
+         * @memberof wifi_lamp.SetPose
+         * @instance
+         */
+        SetPose.prototype.yaw = 0;
+
+        /**
+         * SetPose shoulder.
+         * @member {number} shoulder
+         * @memberof wifi_lamp.SetPose
+         * @instance
+         */
+        SetPose.prototype.shoulder = 0;
+
+        /**
+         * SetPose elbow.
+         * @member {number} elbow
+         * @memberof wifi_lamp.SetPose
+         * @instance
+         */
+        SetPose.prototype.elbow = 0;
+
+        /**
+         * SetPose wrist.
+         * @member {number} wrist
+         * @memberof wifi_lamp.SetPose
+         * @instance
+         */
+        SetPose.prototype.wrist = 0;
+
+        /**
+         * SetPose roll.
+         * @member {number} roll
+         * @memberof wifi_lamp.SetPose
+         * @instance
+         */
+        SetPose.prototype.roll = 0;
+
+        /**
+         * SetPose speed.
+         * @member {number} speed
+         * @memberof wifi_lamp.SetPose
+         * @instance
+         */
+        SetPose.prototype.speed = 0;
+
+        /**
+         * Creates a new SetPose instance using the specified properties.
+         * @function create
+         * @memberof wifi_lamp.SetPose
+         * @static
+         * @param {wifi_lamp.ISetPose=} [properties] Properties to set
+         * @returns {wifi_lamp.SetPose} SetPose instance
+         */
+        SetPose.create = function create(properties) {
+            return new SetPose(properties);
+        };
+
+        /**
+         * Encodes the specified SetPose message. Does not implicitly {@link wifi_lamp.SetPose.verify|verify} messages.
+         * @function encode
+         * @memberof wifi_lamp.SetPose
+         * @static
+         * @param {wifi_lamp.ISetPose} message SetPose message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        SetPose.encode = function encode(message, writer) {
+            if (!writer)
+                writer = $Writer.create();
+            if (message.yaw != null && Object.hasOwnProperty.call(message, "yaw"))
+                writer.uint32(/* id 1, wireType 5 =*/13).float(message.yaw);
+            if (message.shoulder != null && Object.hasOwnProperty.call(message, "shoulder"))
+                writer.uint32(/* id 2, wireType 5 =*/21).float(message.shoulder);
+            if (message.elbow != null && Object.hasOwnProperty.call(message, "elbow"))
+                writer.uint32(/* id 3, wireType 5 =*/29).float(message.elbow);
+            if (message.wrist != null && Object.hasOwnProperty.call(message, "wrist"))
+                writer.uint32(/* id 4, wireType 5 =*/37).float(message.wrist);
+            if (message.roll != null && Object.hasOwnProperty.call(message, "roll"))
+                writer.uint32(/* id 5, wireType 5 =*/45).float(message.roll);
+            if (message.speed != null && Object.hasOwnProperty.call(message, "speed"))
+                writer.uint32(/* id 6, wireType 0 =*/48).uint32(message.speed);
+            return writer;
+        };
+
+        /**
+         * Encodes the specified SetPose message, length delimited. Does not implicitly {@link wifi_lamp.SetPose.verify|verify} messages.
+         * @function encodeDelimited
+         * @memberof wifi_lamp.SetPose
+         * @static
+         * @param {wifi_lamp.ISetPose} message SetPose message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        SetPose.encodeDelimited = function encodeDelimited(message, writer) {
+            return this.encode(message, writer).ldelim();
+        };
+
+        /**
+         * Decodes a SetPose message from the specified reader or buffer.
+         * @function decode
+         * @memberof wifi_lamp.SetPose
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @param {number} [length] Message length if known beforehand
+         * @returns {wifi_lamp.SetPose} SetPose
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        SetPose.decode = function decode(reader, length, error, long) {
+            if (!(reader instanceof $Reader))
+                reader = $Reader.create(reader);
+            if (long === undefined)
+                long = 0;
+            if (long > $Reader.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            let end = length === undefined ? reader.len : reader.pos + length, message = new $root.wifi_lamp.SetPose();
+            while (reader.pos < end) {
+                let tag = reader.uint32();
+                if (tag === error)
+                    break;
+                switch (tag >>> 3) {
+                case 1: {
+                        message.yaw = reader.float();
+                        break;
+                    }
+                case 2: {
+                        message.shoulder = reader.float();
+                        break;
+                    }
+                case 3: {
+                        message.elbow = reader.float();
+                        break;
+                    }
+                case 4: {
+                        message.wrist = reader.float();
+                        break;
+                    }
+                case 5: {
+                        message.roll = reader.float();
+                        break;
+                    }
+                case 6: {
+                        message.speed = reader.uint32();
+                        break;
+                    }
+                default:
+                    reader.skipType(tag & 7, long);
+                    break;
+                }
+            }
+            return message;
+        };
+
+        /**
+         * Decodes a SetPose message from the specified reader or buffer, length delimited.
+         * @function decodeDelimited
+         * @memberof wifi_lamp.SetPose
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @returns {wifi_lamp.SetPose} SetPose
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        SetPose.decodeDelimited = function decodeDelimited(reader) {
+            if (!(reader instanceof $Reader))
+                reader = new $Reader(reader);
+            return this.decode(reader, reader.uint32());
+        };
+
+        /**
+         * Verifies a SetPose message.
+         * @function verify
+         * @memberof wifi_lamp.SetPose
+         * @static
+         * @param {Object.<string,*>} message Plain object to verify
+         * @returns {string|null} `null` if valid, otherwise the reason why it is not
+         */
+        SetPose.verify = function verify(message, long) {
+            if (typeof message !== "object" || message === null)
+                return "object expected";
+            if (long === undefined)
+                long = 0;
+            if (long > $util.recursionLimit)
+                return "maximum nesting depth exceeded";
+            if (message.yaw != null && message.hasOwnProperty("yaw"))
+                if (typeof message.yaw !== "number")
+                    return "yaw: number expected";
+            if (message.shoulder != null && message.hasOwnProperty("shoulder"))
+                if (typeof message.shoulder !== "number")
+                    return "shoulder: number expected";
+            if (message.elbow != null && message.hasOwnProperty("elbow"))
+                if (typeof message.elbow !== "number")
+                    return "elbow: number expected";
+            if (message.wrist != null && message.hasOwnProperty("wrist"))
+                if (typeof message.wrist !== "number")
+                    return "wrist: number expected";
+            if (message.roll != null && message.hasOwnProperty("roll"))
+                if (typeof message.roll !== "number")
+                    return "roll: number expected";
+            if (message.speed != null && message.hasOwnProperty("speed"))
+                if (!$util.isInteger(message.speed))
+                    return "speed: integer expected";
+            return null;
+        };
+
+        /**
+         * Creates a SetPose message from a plain object. Also converts values to their respective internal types.
+         * @function fromObject
+         * @memberof wifi_lamp.SetPose
+         * @static
+         * @param {Object.<string,*>} object Plain object
+         * @returns {wifi_lamp.SetPose} SetPose
+         */
+        SetPose.fromObject = function fromObject(object, long) {
+            if (object instanceof $root.wifi_lamp.SetPose)
+                return object;
+            if (long === undefined)
+                long = 0;
+            if (long > $util.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            let message = new $root.wifi_lamp.SetPose();
+            if (object.yaw != null)
+                message.yaw = Number(object.yaw);
+            if (object.shoulder != null)
+                message.shoulder = Number(object.shoulder);
+            if (object.elbow != null)
+                message.elbow = Number(object.elbow);
+            if (object.wrist != null)
+                message.wrist = Number(object.wrist);
+            if (object.roll != null)
+                message.roll = Number(object.roll);
+            if (object.speed != null)
+                message.speed = object.speed >>> 0;
+            return message;
+        };
+
+        /**
+         * Creates a plain object from a SetPose message. Also converts values to other types if specified.
+         * @function toObject
+         * @memberof wifi_lamp.SetPose
+         * @static
+         * @param {wifi_lamp.SetPose} message SetPose
+         * @param {$protobuf.IConversionOptions} [options] Conversion options
+         * @returns {Object.<string,*>} Plain object
+         */
+        SetPose.toObject = function toObject(message, options) {
+            if (!options)
+                options = {};
+            let object = {};
+            if (options.defaults) {
+                object.yaw = 0;
+                object.shoulder = 0;
+                object.elbow = 0;
+                object.wrist = 0;
+                object.roll = 0;
+                object.speed = 0;
+            }
+            if (message.yaw != null && message.hasOwnProperty("yaw"))
+                object.yaw = options.json && !isFinite(message.yaw) ? String(message.yaw) : message.yaw;
+            if (message.shoulder != null && message.hasOwnProperty("shoulder"))
+                object.shoulder = options.json && !isFinite(message.shoulder) ? String(message.shoulder) : message.shoulder;
+            if (message.elbow != null && message.hasOwnProperty("elbow"))
+                object.elbow = options.json && !isFinite(message.elbow) ? String(message.elbow) : message.elbow;
+            if (message.wrist != null && message.hasOwnProperty("wrist"))
+                object.wrist = options.json && !isFinite(message.wrist) ? String(message.wrist) : message.wrist;
+            if (message.roll != null && message.hasOwnProperty("roll"))
+                object.roll = options.json && !isFinite(message.roll) ? String(message.roll) : message.roll;
+            if (message.speed != null && message.hasOwnProperty("speed"))
+                object.speed = message.speed;
+            return object;
+        };
+
+        /**
+         * Converts this SetPose to JSON.
+         * @function toJSON
+         * @memberof wifi_lamp.SetPose
+         * @instance
+         * @returns {Object.<string,*>} JSON object
+         */
+        SetPose.prototype.toJSON = function toJSON() {
+            return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+        };
+
+        /**
+         * Gets the default type url for SetPose
+         * @function getTypeUrl
+         * @memberof wifi_lamp.SetPose
+         * @static
+         * @param {string} [typeUrlPrefix] your custom typeUrlPrefix(default "type.googleapis.com")
+         * @returns {string} The default type url
+         */
+        SetPose.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+            if (typeUrlPrefix === undefined) {
+                typeUrlPrefix = "type.googleapis.com";
+            }
+            return typeUrlPrefix + "/wifi_lamp.SetPose";
+        };
+
+        return SetPose;
+    })();
+
+    wifi_lamp.Command = (function() {
+
+        /**
+         * Properties of a Command.
+         * @memberof wifi_lamp
+         * @interface ICommand
+         * @property {string|null} [action] Command action
+         * @property {boolean|null} [torque] Command torque
+         * @property {wifi_lamp.ISetLight|null} [light] Command light
+         * @property {wifi_lamp.ISetPose|null} [pose] Command pose
+         */
+
+        /**
+         * Constructs a new Command.
+         * @memberof wifi_lamp
+         * @classdesc Represents a Command.
+         * @implements ICommand
+         * @constructor
+         * @param {wifi_lamp.ICommand=} [properties] Properties to set
+         */
+        function Command(properties) {
+            if (properties)
+                for (let keys = Object.keys(properties), i = 0; i < keys.length; ++i)
+                    if (properties[keys[i]] != null && keys[i] !== "__proto__")
+                        this[keys[i]] = properties[keys[i]];
+        }
+
+        /**
+         * Command action.
+         * @member {string|null|undefined} action
+         * @memberof wifi_lamp.Command
+         * @instance
+         */
+        Command.prototype.action = null;
+
+        /**
+         * Command torque.
+         * @member {boolean|null|undefined} torque
+         * @memberof wifi_lamp.Command
+         * @instance
+         */
+        Command.prototype.torque = null;
+
+        /**
+         * Command light.
+         * @member {wifi_lamp.ISetLight|null|undefined} light
+         * @memberof wifi_lamp.Command
+         * @instance
+         */
+        Command.prototype.light = null;
+
+        /**
+         * Command pose.
+         * @member {wifi_lamp.ISetPose|null|undefined} pose
+         * @memberof wifi_lamp.Command
+         * @instance
+         */
+        Command.prototype.pose = null;
+
+        // OneOf field names bound to virtual getters and setters
+        let $oneOfFields;
+
+        /**
+         * Command kind.
+         * @member {"action"|"torque"|"light"|"pose"|undefined} kind
+         * @memberof wifi_lamp.Command
+         * @instance
+         */
+        Object.defineProperty(Command.prototype, "kind", {
+            get: $util.oneOfGetter($oneOfFields = ["action", "torque", "light", "pose"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        /**
+         * Creates a new Command instance using the specified properties.
+         * @function create
+         * @memberof wifi_lamp.Command
+         * @static
+         * @param {wifi_lamp.ICommand=} [properties] Properties to set
+         * @returns {wifi_lamp.Command} Command instance
+         */
+        Command.create = function create(properties) {
+            return new Command(properties);
+        };
+
+        /**
+         * Encodes the specified Command message. Does not implicitly {@link wifi_lamp.Command.verify|verify} messages.
+         * @function encode
+         * @memberof wifi_lamp.Command
+         * @static
+         * @param {wifi_lamp.ICommand} message Command message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        Command.encode = function encode(message, writer) {
+            if (!writer)
+                writer = $Writer.create();
+            if (message.action != null && Object.hasOwnProperty.call(message, "action"))
+                writer.uint32(/* id 1, wireType 2 =*/10).string(message.action);
+            if (message.torque != null && Object.hasOwnProperty.call(message, "torque"))
+                writer.uint32(/* id 2, wireType 0 =*/16).bool(message.torque);
+            if (message.light != null && Object.hasOwnProperty.call(message, "light"))
+                $root.wifi_lamp.SetLight.encode(message.light, writer.uint32(/* id 3, wireType 2 =*/26).fork()).ldelim();
+            if (message.pose != null && Object.hasOwnProperty.call(message, "pose"))
+                $root.wifi_lamp.SetPose.encode(message.pose, writer.uint32(/* id 4, wireType 2 =*/34).fork()).ldelim();
+            return writer;
+        };
+
+        /**
+         * Encodes the specified Command message, length delimited. Does not implicitly {@link wifi_lamp.Command.verify|verify} messages.
+         * @function encodeDelimited
+         * @memberof wifi_lamp.Command
+         * @static
+         * @param {wifi_lamp.ICommand} message Command message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        Command.encodeDelimited = function encodeDelimited(message, writer) {
+            return this.encode(message, writer).ldelim();
+        };
+
+        /**
+         * Decodes a Command message from the specified reader or buffer.
+         * @function decode
+         * @memberof wifi_lamp.Command
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @param {number} [length] Message length if known beforehand
+         * @returns {wifi_lamp.Command} Command
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        Command.decode = function decode(reader, length, error, long) {
+            if (!(reader instanceof $Reader))
+                reader = $Reader.create(reader);
+            if (long === undefined)
+                long = 0;
+            if (long > $Reader.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            let end = length === undefined ? reader.len : reader.pos + length, message = new $root.wifi_lamp.Command();
+            while (reader.pos < end) {
+                let tag = reader.uint32();
+                if (tag === error)
+                    break;
+                switch (tag >>> 3) {
+                case 1: {
+                        message.action = reader.string();
+                        break;
+                    }
+                case 2: {
+                        message.torque = reader.bool();
+                        break;
+                    }
+                case 3: {
+                        message.light = $root.wifi_lamp.SetLight.decode(reader, reader.uint32(), undefined, long + 1);
+                        break;
+                    }
+                case 4: {
+                        message.pose = $root.wifi_lamp.SetPose.decode(reader, reader.uint32(), undefined, long + 1);
+                        break;
+                    }
+                default:
+                    reader.skipType(tag & 7, long);
+                    break;
+                }
+            }
+            return message;
+        };
+
+        /**
+         * Decodes a Command message from the specified reader or buffer, length delimited.
+         * @function decodeDelimited
+         * @memberof wifi_lamp.Command
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @returns {wifi_lamp.Command} Command
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        Command.decodeDelimited = function decodeDelimited(reader) {
+            if (!(reader instanceof $Reader))
+                reader = new $Reader(reader);
+            return this.decode(reader, reader.uint32());
+        };
+
+        /**
+         * Verifies a Command message.
+         * @function verify
+         * @memberof wifi_lamp.Command
+         * @static
+         * @param {Object.<string,*>} message Plain object to verify
+         * @returns {string|null} `null` if valid, otherwise the reason why it is not
+         */
+        Command.verify = function verify(message, long) {
+            if (typeof message !== "object" || message === null)
+                return "object expected";
+            if (long === undefined)
+                long = 0;
+            if (long > $util.recursionLimit)
+                return "maximum nesting depth exceeded";
+            let properties = {};
+            if (message.action != null && message.hasOwnProperty("action")) {
+                properties.kind = 1;
+                if (!$util.isString(message.action))
+                    return "action: string expected";
+            }
+            if (message.torque != null && message.hasOwnProperty("torque")) {
+                if (properties.kind === 1)
+                    return "kind: multiple values";
+                properties.kind = 1;
+                if (typeof message.torque !== "boolean")
+                    return "torque: boolean expected";
+            }
+            if (message.light != null && message.hasOwnProperty("light")) {
+                if (properties.kind === 1)
+                    return "kind: multiple values";
+                properties.kind = 1;
+                {
+                    let error = $root.wifi_lamp.SetLight.verify(message.light, long + 1);
+                    if (error)
+                        return "light." + error;
+                }
+            }
+            if (message.pose != null && message.hasOwnProperty("pose")) {
+                if (properties.kind === 1)
+                    return "kind: multiple values";
+                properties.kind = 1;
+                {
+                    let error = $root.wifi_lamp.SetPose.verify(message.pose, long + 1);
+                    if (error)
+                        return "pose." + error;
+                }
+            }
+            return null;
+        };
+
+        /**
+         * Creates a Command message from a plain object. Also converts values to their respective internal types.
+         * @function fromObject
+         * @memberof wifi_lamp.Command
+         * @static
+         * @param {Object.<string,*>} object Plain object
+         * @returns {wifi_lamp.Command} Command
+         */
+        Command.fromObject = function fromObject(object, long) {
+            if (object instanceof $root.wifi_lamp.Command)
+                return object;
+            if (long === undefined)
+                long = 0;
+            if (long > $util.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            let message = new $root.wifi_lamp.Command();
+            if (object.action != null)
+                message.action = String(object.action);
+            if (object.torque != null)
+                message.torque = Boolean(object.torque);
+            if (object.light != null) {
+                if (typeof object.light !== "object")
+                    throw TypeError(".wifi_lamp.Command.light: object expected");
+                message.light = $root.wifi_lamp.SetLight.fromObject(object.light, long + 1);
+            }
+            if (object.pose != null) {
+                if (typeof object.pose !== "object")
+                    throw TypeError(".wifi_lamp.Command.pose: object expected");
+                message.pose = $root.wifi_lamp.SetPose.fromObject(object.pose, long + 1);
+            }
+            return message;
+        };
+
+        /**
+         * Creates a plain object from a Command message. Also converts values to other types if specified.
+         * @function toObject
+         * @memberof wifi_lamp.Command
+         * @static
+         * @param {wifi_lamp.Command} message Command
+         * @param {$protobuf.IConversionOptions} [options] Conversion options
+         * @returns {Object.<string,*>} Plain object
+         */
+        Command.toObject = function toObject(message, options) {
+            if (!options)
+                options = {};
+            let object = {};
+            if (message.action != null && message.hasOwnProperty("action")) {
+                object.action = message.action;
+                if (options.oneofs)
+                    object.kind = "action";
+            }
+            if (message.torque != null && message.hasOwnProperty("torque")) {
+                object.torque = message.torque;
+                if (options.oneofs)
+                    object.kind = "torque";
+            }
+            if (message.light != null && message.hasOwnProperty("light")) {
+                object.light = $root.wifi_lamp.SetLight.toObject(message.light, options);
+                if (options.oneofs)
+                    object.kind = "light";
+            }
+            if (message.pose != null && message.hasOwnProperty("pose")) {
+                object.pose = $root.wifi_lamp.SetPose.toObject(message.pose, options);
+                if (options.oneofs)
+                    object.kind = "pose";
+            }
+            return object;
+        };
+
+        /**
+         * Converts this Command to JSON.
+         * @function toJSON
+         * @memberof wifi_lamp.Command
+         * @instance
+         * @returns {Object.<string,*>} JSON object
+         */
+        Command.prototype.toJSON = function toJSON() {
+            return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+        };
+
+        /**
+         * Gets the default type url for Command
+         * @function getTypeUrl
+         * @memberof wifi_lamp.Command
+         * @static
+         * @param {string} [typeUrlPrefix] your custom typeUrlPrefix(default "type.googleapis.com")
+         * @returns {string} The default type url
+         */
+        Command.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+            if (typeUrlPrefix === undefined) {
+                typeUrlPrefix = "type.googleapis.com";
+            }
+            return typeUrlPrefix + "/wifi_lamp.Command";
+        };
+
+        return Command;
+    })();
+
+    wifi_lamp.TxEnvelope = (function() {
+
+        /**
+         * Properties of a TxEnvelope.
+         * @memberof wifi_lamp
+         * @interface ITxEnvelope
+         * @property {Long|null} [monotonicStampNs] TxEnvelope monotonicStampNs
+         * @property {Long|null} [localStampNs] TxEnvelope localStampNs
+         * @property {Long|null} [appStartId] TxEnvelope appStartId
+         * @property {Uint8Array|null} [commandId] TxEnvelope commandId
+         * @property {wifi_lamp.ICommand|null} [command] TxEnvelope command
+         */
+
+        /**
+         * Constructs a new TxEnvelope.
+         * @memberof wifi_lamp
+         * @classdesc Represents a TxEnvelope.
+         * @implements ITxEnvelope
+         * @constructor
+         * @param {wifi_lamp.ITxEnvelope=} [properties] Properties to set
+         */
+        function TxEnvelope(properties) {
+            if (properties)
+                for (let keys = Object.keys(properties), i = 0; i < keys.length; ++i)
+                    if (properties[keys[i]] != null && keys[i] !== "__proto__")
+                        this[keys[i]] = properties[keys[i]];
+        }
+
+        /**
+         * TxEnvelope monotonicStampNs.
+         * @member {Long} monotonicStampNs
+         * @memberof wifi_lamp.TxEnvelope
+         * @instance
+         */
+        TxEnvelope.prototype.monotonicStampNs = $util.Long ? $util.Long.fromBits(0,0,true) : 0;
+
+        /**
+         * TxEnvelope localStampNs.
+         * @member {Long} localStampNs
+         * @memberof wifi_lamp.TxEnvelope
+         * @instance
+         */
+        TxEnvelope.prototype.localStampNs = $util.Long ? $util.Long.fromBits(0,0,true) : 0;
+
+        /**
+         * TxEnvelope appStartId.
+         * @member {Long} appStartId
+         * @memberof wifi_lamp.TxEnvelope
+         * @instance
+         */
+        TxEnvelope.prototype.appStartId = $util.Long ? $util.Long.fromBits(0,0,true) : 0;
+
+        /**
+         * TxEnvelope commandId.
+         * @member {Uint8Array} commandId
+         * @memberof wifi_lamp.TxEnvelope
+         * @instance
+         */
+        TxEnvelope.prototype.commandId = $util.newBuffer([]);
+
+        /**
+         * TxEnvelope command.
+         * @member {wifi_lamp.ICommand|null|undefined} command
+         * @memberof wifi_lamp.TxEnvelope
+         * @instance
+         */
+        TxEnvelope.prototype.command = null;
+
+        /**
+         * Creates a new TxEnvelope instance using the specified properties.
+         * @function create
+         * @memberof wifi_lamp.TxEnvelope
+         * @static
+         * @param {wifi_lamp.ITxEnvelope=} [properties] Properties to set
+         * @returns {wifi_lamp.TxEnvelope} TxEnvelope instance
+         */
+        TxEnvelope.create = function create(properties) {
+            return new TxEnvelope(properties);
+        };
+
+        /**
+         * Encodes the specified TxEnvelope message. Does not implicitly {@link wifi_lamp.TxEnvelope.verify|verify} messages.
+         * @function encode
+         * @memberof wifi_lamp.TxEnvelope
+         * @static
+         * @param {wifi_lamp.ITxEnvelope} message TxEnvelope message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        TxEnvelope.encode = function encode(message, writer) {
+            if (!writer)
+                writer = $Writer.create();
+            if (message.monotonicStampNs != null && Object.hasOwnProperty.call(message, "monotonicStampNs"))
+                writer.uint32(/* id 1, wireType 0 =*/8).uint64(message.monotonicStampNs);
+            if (message.localStampNs != null && Object.hasOwnProperty.call(message, "localStampNs"))
+                writer.uint32(/* id 2, wireType 0 =*/16).uint64(message.localStampNs);
+            if (message.appStartId != null && Object.hasOwnProperty.call(message, "appStartId"))
+                writer.uint32(/* id 3, wireType 0 =*/24).uint64(message.appStartId);
+            if (message.commandId != null && Object.hasOwnProperty.call(message, "commandId"))
+                writer.uint32(/* id 4, wireType 2 =*/34).bytes(message.commandId);
+            if (message.command != null && Object.hasOwnProperty.call(message, "command"))
+                $root.wifi_lamp.Command.encode(message.command, writer.uint32(/* id 10, wireType 2 =*/82).fork()).ldelim();
+            return writer;
+        };
+
+        /**
+         * Encodes the specified TxEnvelope message, length delimited. Does not implicitly {@link wifi_lamp.TxEnvelope.verify|verify} messages.
+         * @function encodeDelimited
+         * @memberof wifi_lamp.TxEnvelope
+         * @static
+         * @param {wifi_lamp.ITxEnvelope} message TxEnvelope message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        TxEnvelope.encodeDelimited = function encodeDelimited(message, writer) {
+            return this.encode(message, writer).ldelim();
+        };
+
+        /**
+         * Decodes a TxEnvelope message from the specified reader or buffer.
+         * @function decode
+         * @memberof wifi_lamp.TxEnvelope
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @param {number} [length] Message length if known beforehand
+         * @returns {wifi_lamp.TxEnvelope} TxEnvelope
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        TxEnvelope.decode = function decode(reader, length, error, long) {
+            if (!(reader instanceof $Reader))
+                reader = $Reader.create(reader);
+            if (long === undefined)
+                long = 0;
+            if (long > $Reader.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            let end = length === undefined ? reader.len : reader.pos + length, message = new $root.wifi_lamp.TxEnvelope();
+            while (reader.pos < end) {
+                let tag = reader.uint32();
+                if (tag === error)
+                    break;
+                switch (tag >>> 3) {
+                case 1: {
+                        message.monotonicStampNs = reader.uint64();
+                        break;
+                    }
+                case 2: {
+                        message.localStampNs = reader.uint64();
+                        break;
+                    }
+                case 3: {
+                        message.appStartId = reader.uint64();
+                        break;
+                    }
+                case 4: {
+                        message.commandId = reader.bytes();
+                        break;
+                    }
+                case 10: {
+                        message.command = $root.wifi_lamp.Command.decode(reader, reader.uint32(), undefined, long + 1);
+                        break;
+                    }
+                default:
+                    reader.skipType(tag & 7, long);
+                    break;
+                }
+            }
+            return message;
+        };
+
+        /**
+         * Decodes a TxEnvelope message from the specified reader or buffer, length delimited.
+         * @function decodeDelimited
+         * @memberof wifi_lamp.TxEnvelope
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @returns {wifi_lamp.TxEnvelope} TxEnvelope
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        TxEnvelope.decodeDelimited = function decodeDelimited(reader) {
+            if (!(reader instanceof $Reader))
+                reader = new $Reader(reader);
+            return this.decode(reader, reader.uint32());
+        };
+
+        /**
+         * Verifies a TxEnvelope message.
+         * @function verify
+         * @memberof wifi_lamp.TxEnvelope
+         * @static
+         * @param {Object.<string,*>} message Plain object to verify
+         * @returns {string|null} `null` if valid, otherwise the reason why it is not
+         */
+        TxEnvelope.verify = function verify(message, long) {
+            if (typeof message !== "object" || message === null)
+                return "object expected";
+            if (long === undefined)
+                long = 0;
+            if (long > $util.recursionLimit)
+                return "maximum nesting depth exceeded";
+            if (message.monotonicStampNs != null && message.hasOwnProperty("monotonicStampNs"))
+                if (!$util.isInteger(message.monotonicStampNs) && !(message.monotonicStampNs && $util.isInteger(message.monotonicStampNs.low) && $util.isInteger(message.monotonicStampNs.high)))
+                    return "monotonicStampNs: integer|Long expected";
+            if (message.localStampNs != null && message.hasOwnProperty("localStampNs"))
+                if (!$util.isInteger(message.localStampNs) && !(message.localStampNs && $util.isInteger(message.localStampNs.low) && $util.isInteger(message.localStampNs.high)))
+                    return "localStampNs: integer|Long expected";
+            if (message.appStartId != null && message.hasOwnProperty("appStartId"))
+                if (!$util.isInteger(message.appStartId) && !(message.appStartId && $util.isInteger(message.appStartId.low) && $util.isInteger(message.appStartId.high)))
+                    return "appStartId: integer|Long expected";
+            if (message.commandId != null && message.hasOwnProperty("commandId"))
+                if (!(message.commandId && typeof message.commandId.length === "number" || $util.isString(message.commandId)))
+                    return "commandId: buffer expected";
+            if (message.command != null && message.hasOwnProperty("command")) {
+                let error = $root.wifi_lamp.Command.verify(message.command, long + 1);
+                if (error)
+                    return "command." + error;
+            }
+            return null;
+        };
+
+        /**
+         * Creates a TxEnvelope message from a plain object. Also converts values to their respective internal types.
+         * @function fromObject
+         * @memberof wifi_lamp.TxEnvelope
+         * @static
+         * @param {Object.<string,*>} object Plain object
+         * @returns {wifi_lamp.TxEnvelope} TxEnvelope
+         */
+        TxEnvelope.fromObject = function fromObject(object, long) {
+            if (object instanceof $root.wifi_lamp.TxEnvelope)
+                return object;
+            if (long === undefined)
+                long = 0;
+            if (long > $util.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            let message = new $root.wifi_lamp.TxEnvelope();
+            if (object.monotonicStampNs != null)
+                if ($util.Long)
+                    (message.monotonicStampNs = $util.Long.fromValue(object.monotonicStampNs)).unsigned = true;
+                else if (typeof object.monotonicStampNs === "string")
+                    message.monotonicStampNs = parseInt(object.monotonicStampNs, 10);
+                else if (typeof object.monotonicStampNs === "number")
+                    message.monotonicStampNs = object.monotonicStampNs;
+                else if (typeof object.monotonicStampNs === "object")
+                    message.monotonicStampNs = new $util.LongBits(object.monotonicStampNs.low >>> 0, object.monotonicStampNs.high >>> 0).toNumber(true);
+            if (object.localStampNs != null)
+                if ($util.Long)
+                    (message.localStampNs = $util.Long.fromValue(object.localStampNs)).unsigned = true;
+                else if (typeof object.localStampNs === "string")
+                    message.localStampNs = parseInt(object.localStampNs, 10);
+                else if (typeof object.localStampNs === "number")
+                    message.localStampNs = object.localStampNs;
+                else if (typeof object.localStampNs === "object")
+                    message.localStampNs = new $util.LongBits(object.localStampNs.low >>> 0, object.localStampNs.high >>> 0).toNumber(true);
+            if (object.appStartId != null)
+                if ($util.Long)
+                    (message.appStartId = $util.Long.fromValue(object.appStartId)).unsigned = true;
+                else if (typeof object.appStartId === "string")
+                    message.appStartId = parseInt(object.appStartId, 10);
+                else if (typeof object.appStartId === "number")
+                    message.appStartId = object.appStartId;
+                else if (typeof object.appStartId === "object")
+                    message.appStartId = new $util.LongBits(object.appStartId.low >>> 0, object.appStartId.high >>> 0).toNumber(true);
+            if (object.commandId != null)
+                if (typeof object.commandId === "string")
+                    $util.base64.decode(object.commandId, message.commandId = $util.newBuffer($util.base64.length(object.commandId)), 0);
+                else if (object.commandId.length >= 0)
+                    message.commandId = object.commandId;
+            if (object.command != null) {
+                if (typeof object.command !== "object")
+                    throw TypeError(".wifi_lamp.TxEnvelope.command: object expected");
+                message.command = $root.wifi_lamp.Command.fromObject(object.command, long + 1);
+            }
+            return message;
+        };
+
+        /**
+         * Creates a plain object from a TxEnvelope message. Also converts values to other types if specified.
+         * @function toObject
+         * @memberof wifi_lamp.TxEnvelope
+         * @static
+         * @param {wifi_lamp.TxEnvelope} message TxEnvelope
+         * @param {$protobuf.IConversionOptions} [options] Conversion options
+         * @returns {Object.<string,*>} Plain object
+         */
+        TxEnvelope.toObject = function toObject(message, options) {
+            if (!options)
+                options = {};
+            let object = {};
+            if (options.defaults) {
+                if ($util.Long) {
+                    let long = new $util.Long(0, 0, true);
+                    object.monotonicStampNs = options.longs === String ? long.toString() : options.longs === Number ? long.toNumber() : long;
+                } else
+                    object.monotonicStampNs = options.longs === String ? "0" : 0;
+                if ($util.Long) {
+                    let long = new $util.Long(0, 0, true);
+                    object.localStampNs = options.longs === String ? long.toString() : options.longs === Number ? long.toNumber() : long;
+                } else
+                    object.localStampNs = options.longs === String ? "0" : 0;
+                if ($util.Long) {
+                    let long = new $util.Long(0, 0, true);
+                    object.appStartId = options.longs === String ? long.toString() : options.longs === Number ? long.toNumber() : long;
+                } else
+                    object.appStartId = options.longs === String ? "0" : 0;
+                if (options.bytes === String)
+                    object.commandId = "";
+                else {
+                    object.commandId = [];
+                    if (options.bytes !== Array)
+                        object.commandId = $util.newBuffer(object.commandId);
+                }
+                object.command = null;
+            }
+            if (message.monotonicStampNs != null && message.hasOwnProperty("monotonicStampNs"))
+                if (typeof message.monotonicStampNs === "number")
+                    object.monotonicStampNs = options.longs === String ? String(message.monotonicStampNs) : message.monotonicStampNs;
+                else
+                    object.monotonicStampNs = options.longs === String ? $util.Long.prototype.toString.call(message.monotonicStampNs) : options.longs === Number ? new $util.LongBits(message.monotonicStampNs.low >>> 0, message.monotonicStampNs.high >>> 0).toNumber(true) : message.monotonicStampNs;
+            if (message.localStampNs != null && message.hasOwnProperty("localStampNs"))
+                if (typeof message.localStampNs === "number")
+                    object.localStampNs = options.longs === String ? String(message.localStampNs) : message.localStampNs;
+                else
+                    object.localStampNs = options.longs === String ? $util.Long.prototype.toString.call(message.localStampNs) : options.longs === Number ? new $util.LongBits(message.localStampNs.low >>> 0, message.localStampNs.high >>> 0).toNumber(true) : message.localStampNs;
+            if (message.appStartId != null && message.hasOwnProperty("appStartId"))
+                if (typeof message.appStartId === "number")
+                    object.appStartId = options.longs === String ? String(message.appStartId) : message.appStartId;
+                else
+                    object.appStartId = options.longs === String ? $util.Long.prototype.toString.call(message.appStartId) : options.longs === Number ? new $util.LongBits(message.appStartId.low >>> 0, message.appStartId.high >>> 0).toNumber(true) : message.appStartId;
+            if (message.commandId != null && message.hasOwnProperty("commandId"))
+                object.commandId = options.bytes === String ? $util.base64.encode(message.commandId, 0, message.commandId.length) : options.bytes === Array ? Array.prototype.slice.call(message.commandId) : message.commandId;
+            if (message.command != null && message.hasOwnProperty("command"))
+                object.command = $root.wifi_lamp.Command.toObject(message.command, options);
+            return object;
+        };
+
+        /**
+         * Converts this TxEnvelope to JSON.
+         * @function toJSON
+         * @memberof wifi_lamp.TxEnvelope
+         * @instance
+         * @returns {Object.<string,*>} JSON object
+         */
+        TxEnvelope.prototype.toJSON = function toJSON() {
+            return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+        };
+
+        /**
+         * Gets the default type url for TxEnvelope
+         * @function getTypeUrl
+         * @memberof wifi_lamp.TxEnvelope
+         * @static
+         * @param {string} [typeUrlPrefix] your custom typeUrlPrefix(default "type.googleapis.com")
+         * @returns {string} The default type url
+         */
+        TxEnvelope.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+            if (typeUrlPrefix === undefined) {
+                typeUrlPrefix = "type.googleapis.com";
+            }
+            return typeUrlPrefix + "/wifi_lamp.TxEnvelope";
+        };
+
+        return TxEnvelope;
+    })();
+
+    wifi_lamp.RxEnvelope = (function() {
+
+        /**
+         * Properties of a RxEnvelope.
+         * @memberof wifi_lamp
+         * @interface IRxEnvelope
+         * @property {Long|null} [monotonicStampNs] RxEnvelope monotonicStampNs
+         * @property {Long|null} [localStampNs] RxEnvelope localStampNs
+         * @property {Long|null} [appStartId] RxEnvelope appStartId
+         * @property {wifi_lamp.WifiLampSignalType|null} [signalType] RxEnvelope signalType
+         * @property {string|null} [address] RxEnvelope address
+         * @property {boolean|null} [online] RxEnvelope online
+         * @property {wifi_lamp.ILampState|null} [state] RxEnvelope state
+         * @property {wifi_lamp.ITxEnvelope|null} [command] RxEnvelope command
+         * @property {string|null} [error] RxEnvelope error
+         */
+
+        /**
+         * Constructs a new RxEnvelope.
+         * @memberof wifi_lamp
+         * @classdesc Represents a RxEnvelope.
+         * @implements IRxEnvelope
+         * @constructor
+         * @param {wifi_lamp.IRxEnvelope=} [properties] Properties to set
+         */
+        function RxEnvelope(properties) {
+            if (properties)
+                for (let keys = Object.keys(properties), i = 0; i < keys.length; ++i)
+                    if (properties[keys[i]] != null && keys[i] !== "__proto__")
+                        this[keys[i]] = properties[keys[i]];
+        }
+
+        /**
+         * RxEnvelope monotonicStampNs.
+         * @member {Long} monotonicStampNs
+         * @memberof wifi_lamp.RxEnvelope
+         * @instance
+         */
+        RxEnvelope.prototype.monotonicStampNs = $util.Long ? $util.Long.fromBits(0,0,true) : 0;
+
+        /**
+         * RxEnvelope localStampNs.
+         * @member {Long} localStampNs
+         * @memberof wifi_lamp.RxEnvelope
+         * @instance
+         */
+        RxEnvelope.prototype.localStampNs = $util.Long ? $util.Long.fromBits(0,0,true) : 0;
+
+        /**
+         * RxEnvelope appStartId.
+         * @member {Long} appStartId
+         * @memberof wifi_lamp.RxEnvelope
+         * @instance
+         */
+        RxEnvelope.prototype.appStartId = $util.Long ? $util.Long.fromBits(0,0,true) : 0;
+
+        /**
+         * RxEnvelope signalType.
+         * @member {wifi_lamp.WifiLampSignalType} signalType
+         * @memberof wifi_lamp.RxEnvelope
+         * @instance
+         */
+        RxEnvelope.prototype.signalType = 0;
+
+        /**
+         * RxEnvelope address.
+         * @member {string} address
+         * @memberof wifi_lamp.RxEnvelope
+         * @instance
+         */
+        RxEnvelope.prototype.address = "";
+
+        /**
+         * RxEnvelope online.
+         * @member {boolean} online
+         * @memberof wifi_lamp.RxEnvelope
+         * @instance
+         */
+        RxEnvelope.prototype.online = false;
+
+        /**
+         * RxEnvelope state.
+         * @member {wifi_lamp.ILampState|null|undefined} state
+         * @memberof wifi_lamp.RxEnvelope
+         * @instance
+         */
+        RxEnvelope.prototype.state = null;
+
+        /**
+         * RxEnvelope command.
+         * @member {wifi_lamp.ITxEnvelope|null|undefined} command
+         * @memberof wifi_lamp.RxEnvelope
+         * @instance
+         */
+        RxEnvelope.prototype.command = null;
+
+        /**
+         * RxEnvelope error.
+         * @member {string} error
+         * @memberof wifi_lamp.RxEnvelope
+         * @instance
+         */
+        RxEnvelope.prototype.error = "";
+
+        /**
+         * Creates a new RxEnvelope instance using the specified properties.
+         * @function create
+         * @memberof wifi_lamp.RxEnvelope
+         * @static
+         * @param {wifi_lamp.IRxEnvelope=} [properties] Properties to set
+         * @returns {wifi_lamp.RxEnvelope} RxEnvelope instance
+         */
+        RxEnvelope.create = function create(properties) {
+            return new RxEnvelope(properties);
+        };
+
+        /**
+         * Encodes the specified RxEnvelope message. Does not implicitly {@link wifi_lamp.RxEnvelope.verify|verify} messages.
+         * @function encode
+         * @memberof wifi_lamp.RxEnvelope
+         * @static
+         * @param {wifi_lamp.IRxEnvelope} message RxEnvelope message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        RxEnvelope.encode = function encode(message, writer) {
+            if (!writer)
+                writer = $Writer.create();
+            if (message.monotonicStampNs != null && Object.hasOwnProperty.call(message, "monotonicStampNs"))
+                writer.uint32(/* id 1, wireType 0 =*/8).uint64(message.monotonicStampNs);
+            if (message.localStampNs != null && Object.hasOwnProperty.call(message, "localStampNs"))
+                writer.uint32(/* id 2, wireType 0 =*/16).uint64(message.localStampNs);
+            if (message.appStartId != null && Object.hasOwnProperty.call(message, "appStartId"))
+                writer.uint32(/* id 3, wireType 0 =*/24).uint64(message.appStartId);
+            if (message.signalType != null && Object.hasOwnProperty.call(message, "signalType"))
+                writer.uint32(/* id 10, wireType 0 =*/80).int32(message.signalType);
+            if (message.address != null && Object.hasOwnProperty.call(message, "address"))
+                writer.uint32(/* id 11, wireType 2 =*/90).string(message.address);
+            if (message.online != null && Object.hasOwnProperty.call(message, "online"))
+                writer.uint32(/* id 12, wireType 0 =*/96).bool(message.online);
+            if (message.state != null && Object.hasOwnProperty.call(message, "state"))
+                $root.wifi_lamp.LampState.encode(message.state, writer.uint32(/* id 13, wireType 2 =*/106).fork()).ldelim();
+            if (message.command != null && Object.hasOwnProperty.call(message, "command"))
+                $root.wifi_lamp.TxEnvelope.encode(message.command, writer.uint32(/* id 20, wireType 2 =*/162).fork()).ldelim();
+            if (message.error != null && Object.hasOwnProperty.call(message, "error"))
+                writer.uint32(/* id 50, wireType 2 =*/402).string(message.error);
+            return writer;
+        };
+
+        /**
+         * Encodes the specified RxEnvelope message, length delimited. Does not implicitly {@link wifi_lamp.RxEnvelope.verify|verify} messages.
+         * @function encodeDelimited
+         * @memberof wifi_lamp.RxEnvelope
+         * @static
+         * @param {wifi_lamp.IRxEnvelope} message RxEnvelope message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        RxEnvelope.encodeDelimited = function encodeDelimited(message, writer) {
+            return this.encode(message, writer).ldelim();
+        };
+
+        /**
+         * Decodes a RxEnvelope message from the specified reader or buffer.
+         * @function decode
+         * @memberof wifi_lamp.RxEnvelope
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @param {number} [length] Message length if known beforehand
+         * @returns {wifi_lamp.RxEnvelope} RxEnvelope
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        RxEnvelope.decode = function decode(reader, length, error, long) {
+            if (!(reader instanceof $Reader))
+                reader = $Reader.create(reader);
+            if (long === undefined)
+                long = 0;
+            if (long > $Reader.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            let end = length === undefined ? reader.len : reader.pos + length, message = new $root.wifi_lamp.RxEnvelope();
+            while (reader.pos < end) {
+                let tag = reader.uint32();
+                if (tag === error)
+                    break;
+                switch (tag >>> 3) {
+                case 1: {
+                        message.monotonicStampNs = reader.uint64();
+                        break;
+                    }
+                case 2: {
+                        message.localStampNs = reader.uint64();
+                        break;
+                    }
+                case 3: {
+                        message.appStartId = reader.uint64();
+                        break;
+                    }
+                case 10: {
+                        message.signalType = reader.int32();
+                        break;
+                    }
+                case 11: {
+                        message.address = reader.string();
+                        break;
+                    }
+                case 12: {
+                        message.online = reader.bool();
+                        break;
+                    }
+                case 13: {
+                        message.state = $root.wifi_lamp.LampState.decode(reader, reader.uint32(), undefined, long + 1);
+                        break;
+                    }
+                case 20: {
+                        message.command = $root.wifi_lamp.TxEnvelope.decode(reader, reader.uint32(), undefined, long + 1);
+                        break;
+                    }
+                case 50: {
+                        message.error = reader.string();
+                        break;
+                    }
+                default:
+                    reader.skipType(tag & 7, long);
+                    break;
+                }
+            }
+            return message;
+        };
+
+        /**
+         * Decodes a RxEnvelope message from the specified reader or buffer, length delimited.
+         * @function decodeDelimited
+         * @memberof wifi_lamp.RxEnvelope
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @returns {wifi_lamp.RxEnvelope} RxEnvelope
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        RxEnvelope.decodeDelimited = function decodeDelimited(reader) {
+            if (!(reader instanceof $Reader))
+                reader = new $Reader(reader);
+            return this.decode(reader, reader.uint32());
+        };
+
+        /**
+         * Verifies a RxEnvelope message.
+         * @function verify
+         * @memberof wifi_lamp.RxEnvelope
+         * @static
+         * @param {Object.<string,*>} message Plain object to verify
+         * @returns {string|null} `null` if valid, otherwise the reason why it is not
+         */
+        RxEnvelope.verify = function verify(message, long) {
+            if (typeof message !== "object" || message === null)
+                return "object expected";
+            if (long === undefined)
+                long = 0;
+            if (long > $util.recursionLimit)
+                return "maximum nesting depth exceeded";
+            if (message.monotonicStampNs != null && message.hasOwnProperty("monotonicStampNs"))
+                if (!$util.isInteger(message.monotonicStampNs) && !(message.monotonicStampNs && $util.isInteger(message.monotonicStampNs.low) && $util.isInteger(message.monotonicStampNs.high)))
+                    return "monotonicStampNs: integer|Long expected";
+            if (message.localStampNs != null && message.hasOwnProperty("localStampNs"))
+                if (!$util.isInteger(message.localStampNs) && !(message.localStampNs && $util.isInteger(message.localStampNs.low) && $util.isInteger(message.localStampNs.high)))
+                    return "localStampNs: integer|Long expected";
+            if (message.appStartId != null && message.hasOwnProperty("appStartId"))
+                if (!$util.isInteger(message.appStartId) && !(message.appStartId && $util.isInteger(message.appStartId.low) && $util.isInteger(message.appStartId.high)))
+                    return "appStartId: integer|Long expected";
+            if (message.signalType != null && message.hasOwnProperty("signalType"))
+                switch (message.signalType) {
+                default:
+                    return "signalType: enum value expected";
+                case 0:
+                case 1:
+                case 2:
+                case 3:
+                case 4:
+                case 5:
+                case 6:
+                    break;
+                }
+            if (message.address != null && message.hasOwnProperty("address"))
+                if (!$util.isString(message.address))
+                    return "address: string expected";
+            if (message.online != null && message.hasOwnProperty("online"))
+                if (typeof message.online !== "boolean")
+                    return "online: boolean expected";
+            if (message.state != null && message.hasOwnProperty("state")) {
+                let error = $root.wifi_lamp.LampState.verify(message.state, long + 1);
+                if (error)
+                    return "state." + error;
+            }
+            if (message.command != null && message.hasOwnProperty("command")) {
+                let error = $root.wifi_lamp.TxEnvelope.verify(message.command, long + 1);
+                if (error)
+                    return "command." + error;
+            }
+            if (message.error != null && message.hasOwnProperty("error"))
+                if (!$util.isString(message.error))
+                    return "error: string expected";
+            return null;
+        };
+
+        /**
+         * Creates a RxEnvelope message from a plain object. Also converts values to their respective internal types.
+         * @function fromObject
+         * @memberof wifi_lamp.RxEnvelope
+         * @static
+         * @param {Object.<string,*>} object Plain object
+         * @returns {wifi_lamp.RxEnvelope} RxEnvelope
+         */
+        RxEnvelope.fromObject = function fromObject(object, long) {
+            if (object instanceof $root.wifi_lamp.RxEnvelope)
+                return object;
+            if (long === undefined)
+                long = 0;
+            if (long > $util.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            let message = new $root.wifi_lamp.RxEnvelope();
+            if (object.monotonicStampNs != null)
+                if ($util.Long)
+                    (message.monotonicStampNs = $util.Long.fromValue(object.monotonicStampNs)).unsigned = true;
+                else if (typeof object.monotonicStampNs === "string")
+                    message.monotonicStampNs = parseInt(object.monotonicStampNs, 10);
+                else if (typeof object.monotonicStampNs === "number")
+                    message.monotonicStampNs = object.monotonicStampNs;
+                else if (typeof object.monotonicStampNs === "object")
+                    message.monotonicStampNs = new $util.LongBits(object.monotonicStampNs.low >>> 0, object.monotonicStampNs.high >>> 0).toNumber(true);
+            if (object.localStampNs != null)
+                if ($util.Long)
+                    (message.localStampNs = $util.Long.fromValue(object.localStampNs)).unsigned = true;
+                else if (typeof object.localStampNs === "string")
+                    message.localStampNs = parseInt(object.localStampNs, 10);
+                else if (typeof object.localStampNs === "number")
+                    message.localStampNs = object.localStampNs;
+                else if (typeof object.localStampNs === "object")
+                    message.localStampNs = new $util.LongBits(object.localStampNs.low >>> 0, object.localStampNs.high >>> 0).toNumber(true);
+            if (object.appStartId != null)
+                if ($util.Long)
+                    (message.appStartId = $util.Long.fromValue(object.appStartId)).unsigned = true;
+                else if (typeof object.appStartId === "string")
+                    message.appStartId = parseInt(object.appStartId, 10);
+                else if (typeof object.appStartId === "number")
+                    message.appStartId = object.appStartId;
+                else if (typeof object.appStartId === "object")
+                    message.appStartId = new $util.LongBits(object.appStartId.low >>> 0, object.appStartId.high >>> 0).toNumber(true);
+            switch (object.signalType) {
+            default:
+                if (typeof object.signalType === "number") {
+                    message.signalType = object.signalType;
+                    break;
+                }
+                break;
+            case "WIFI_LAMP_SIGNAL_TYPE_UNSPECIFIED":
+            case 0:
+                message.signalType = 0;
+                break;
+            case "WIFI_LAMP_STATE":
+            case 1:
+                message.signalType = 1;
+                break;
+            case "WIFI_LAMP_COMMAND":
+            case 2:
+                message.signalType = 2;
+                break;
+            case "WIFI_LAMP_COMMAND_SUCCESS":
+            case 3:
+                message.signalType = 3;
+                break;
+            case "WIFI_LAMP_COMMAND_REJECTED":
+            case 4:
+                message.signalType = 4;
+                break;
+            case "WIFI_LAMP_COMMAND_FAILED":
+            case 5:
+                message.signalType = 5;
+                break;
+            case "WIFI_LAMP_UNREACHABLE":
+            case 6:
+                message.signalType = 6;
+                break;
+            }
+            if (object.address != null)
+                message.address = String(object.address);
+            if (object.online != null)
+                message.online = Boolean(object.online);
+            if (object.state != null) {
+                if (typeof object.state !== "object")
+                    throw TypeError(".wifi_lamp.RxEnvelope.state: object expected");
+                message.state = $root.wifi_lamp.LampState.fromObject(object.state, long + 1);
+            }
+            if (object.command != null) {
+                if (typeof object.command !== "object")
+                    throw TypeError(".wifi_lamp.RxEnvelope.command: object expected");
+                message.command = $root.wifi_lamp.TxEnvelope.fromObject(object.command, long + 1);
+            }
+            if (object.error != null)
+                message.error = String(object.error);
+            return message;
+        };
+
+        /**
+         * Creates a plain object from a RxEnvelope message. Also converts values to other types if specified.
+         * @function toObject
+         * @memberof wifi_lamp.RxEnvelope
+         * @static
+         * @param {wifi_lamp.RxEnvelope} message RxEnvelope
+         * @param {$protobuf.IConversionOptions} [options] Conversion options
+         * @returns {Object.<string,*>} Plain object
+         */
+        RxEnvelope.toObject = function toObject(message, options) {
+            if (!options)
+                options = {};
+            let object = {};
+            if (options.defaults) {
+                if ($util.Long) {
+                    let long = new $util.Long(0, 0, true);
+                    object.monotonicStampNs = options.longs === String ? long.toString() : options.longs === Number ? long.toNumber() : long;
+                } else
+                    object.monotonicStampNs = options.longs === String ? "0" : 0;
+                if ($util.Long) {
+                    let long = new $util.Long(0, 0, true);
+                    object.localStampNs = options.longs === String ? long.toString() : options.longs === Number ? long.toNumber() : long;
+                } else
+                    object.localStampNs = options.longs === String ? "0" : 0;
+                if ($util.Long) {
+                    let long = new $util.Long(0, 0, true);
+                    object.appStartId = options.longs === String ? long.toString() : options.longs === Number ? long.toNumber() : long;
+                } else
+                    object.appStartId = options.longs === String ? "0" : 0;
+                object.signalType = options.enums === String ? "WIFI_LAMP_SIGNAL_TYPE_UNSPECIFIED" : 0;
+                object.address = "";
+                object.online = false;
+                object.state = null;
+                object.command = null;
+                object.error = "";
+            }
+            if (message.monotonicStampNs != null && message.hasOwnProperty("monotonicStampNs"))
+                if (typeof message.monotonicStampNs === "number")
+                    object.monotonicStampNs = options.longs === String ? String(message.monotonicStampNs) : message.monotonicStampNs;
+                else
+                    object.monotonicStampNs = options.longs === String ? $util.Long.prototype.toString.call(message.monotonicStampNs) : options.longs === Number ? new $util.LongBits(message.monotonicStampNs.low >>> 0, message.monotonicStampNs.high >>> 0).toNumber(true) : message.monotonicStampNs;
+            if (message.localStampNs != null && message.hasOwnProperty("localStampNs"))
+                if (typeof message.localStampNs === "number")
+                    object.localStampNs = options.longs === String ? String(message.localStampNs) : message.localStampNs;
+                else
+                    object.localStampNs = options.longs === String ? $util.Long.prototype.toString.call(message.localStampNs) : options.longs === Number ? new $util.LongBits(message.localStampNs.low >>> 0, message.localStampNs.high >>> 0).toNumber(true) : message.localStampNs;
+            if (message.appStartId != null && message.hasOwnProperty("appStartId"))
+                if (typeof message.appStartId === "number")
+                    object.appStartId = options.longs === String ? String(message.appStartId) : message.appStartId;
+                else
+                    object.appStartId = options.longs === String ? $util.Long.prototype.toString.call(message.appStartId) : options.longs === Number ? new $util.LongBits(message.appStartId.low >>> 0, message.appStartId.high >>> 0).toNumber(true) : message.appStartId;
+            if (message.signalType != null && message.hasOwnProperty("signalType"))
+                object.signalType = options.enums === String ? $root.wifi_lamp.WifiLampSignalType[message.signalType] === undefined ? message.signalType : $root.wifi_lamp.WifiLampSignalType[message.signalType] : message.signalType;
+            if (message.address != null && message.hasOwnProperty("address"))
+                object.address = message.address;
+            if (message.online != null && message.hasOwnProperty("online"))
+                object.online = message.online;
+            if (message.state != null && message.hasOwnProperty("state"))
+                object.state = $root.wifi_lamp.LampState.toObject(message.state, options);
+            if (message.command != null && message.hasOwnProperty("command"))
+                object.command = $root.wifi_lamp.TxEnvelope.toObject(message.command, options);
+            if (message.error != null && message.hasOwnProperty("error"))
+                object.error = message.error;
+            return object;
+        };
+
+        /**
+         * Converts this RxEnvelope to JSON.
+         * @function toJSON
+         * @memberof wifi_lamp.RxEnvelope
+         * @instance
+         * @returns {Object.<string,*>} JSON object
+         */
+        RxEnvelope.prototype.toJSON = function toJSON() {
+            return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+        };
+
+        /**
+         * Gets the default type url for RxEnvelope
+         * @function getTypeUrl
+         * @memberof wifi_lamp.RxEnvelope
+         * @static
+         * @param {string} [typeUrlPrefix] your custom typeUrlPrefix(default "type.googleapis.com")
+         * @returns {string} The default type url
+         */
+        RxEnvelope.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+            if (typeUrlPrefix === undefined) {
+                typeUrlPrefix = "type.googleapis.com";
+            }
+            return typeUrlPrefix + "/wifi_lamp.RxEnvelope";
+        };
+
+        return RxEnvelope;
+    })();
+
+    return wifi_lamp;
 })();
 
 export const dmesg = $root.dmesg = (() => {

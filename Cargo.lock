@@ -2700,6 +2700,7 @@ dependencies = [
  "usbvideo",
  "vesc-trampa",
  "victron-smartsolar-mppt",
+ "wifi-lamp",
  "yahboom-dogzilla-lite",
 ]
 
@@ -3444,6 +3445,26 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "22cfaf3c063993ff62e73cb4311efde4db1efb31ab78a3e5c457939ad5cc0bed"
 dependencies = [
  "rustls-pki-types",
+]
+
+[[package]]
+name = "wifi-lamp"
+version = "0.1.0-beta.12"
+dependencies = [
+ "bytes",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "log",
+ "normfs",
+ "normfs-time",
+ "parking_lot",
+ "prost",
+ "prost-build",
+ "serde",
+ "serde_json",
+ "station_iface",
+ "tokio",
 ]
 
 [[package]]

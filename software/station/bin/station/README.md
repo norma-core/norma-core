@@ -195,6 +195,20 @@ asyncio.run(main())
 
 Some supported integrations are optional Cargo features when building from source.
 
+### WiFi lamp
+
+The robot desk lamp with the XIAO ESP32-S3 head is read and driven over WiFi:
+
+```yaml
+drivers:
+  wifi-lamp:
+    enabled: true
+    ip: 192.168.0.56
+    update-interval: 15s   # default
+```
+
+See [software/drivers/wifi-lamp](../../../drivers/wifi-lamp/README.md).
+
 ### Linux USB cameras
 
 On Linux, the default `libuvc` and `v4l2` Cargo features enable direct USB and

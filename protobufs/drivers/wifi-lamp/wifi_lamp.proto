@@ -1,0 +1,133 @@
+syntax = "proto3";
+
+package wifi_lamp;
+
+// The robot desk lamp with the XIAO ESP32-S3 head (hardware/lamp, LED version),
+// read and driven over its WiFi REST API (`GET /api/lamp`, `GET /api/status`,
+// `POST /api/action`, `/api/led`, `/api/torque`, `/api/pose`).
+//
+// Every RxEnvelope carries the whole known state, so the latest entry alone is
+// enough to draw the lamp at any point in a recording.
+enum WifiLampSignalType {
+    WIFI_LAMP_SIGNAL_TYPE_UNSPECIFIED = 0;
+    WIFI_LAMP_STATE                   = 1; // poll result
+    WIFI_LAMP_COMMAND                 = 2; // command received from the commands queue
+    WIFI_LAMP_COMMAND_SUCCESS         = 3; // the lamp accepted it; state is the lamp's reply
+    WIFI_LAMP_COMMAND_REJECTED        = 4; // invalid command, nothing sent to the lamp
+    WIFI_LAMP_COMMAND_FAILED          = 5; // the lamp refused or could not be reached
+    WIFI_LAMP_UNREACHABLE             = 6; // a poll failed; state is the last known one
+}
+
+message Joint {
+    string name   = 1;
+    uint32 id     = 2;
+    bool   ok     = 3;
+    float  target = 4; // degrees
+    float  deg    = 5;
+    uint32 ticks  = 6;
+    sint32 load   = 7; // servo load, 0.1 % units
+    sint32 temp   = 8; // deg C
+    float  volts  = 9;
+    sint32 ma     = 10;
+    float  min    = 11; // software limits, degrees
+    float  max    = 12;
+}
+
+message Light {
+    bool   ok     = 1;
+    string mode   = 2;
+    string color  = 3; // "#rrggbb"
+    string color2 = 4;
+    uint32 bri    = 5; // 0-255
+    uint32 spd    = 6;
+    uint32 ct     = 7; // Kelvin
+    // Current ring pixels, 3 bytes (RGB) per LED.
+    bytes  pixels = 8;
+    repeated string modes = 9;
+    string idle_set = 10; // the look at power-on
+    string idle_now = 11;
+}
+
+message SafePose {
+    string name = 1;
+    repeated float q = 2; // yaw, shoulder, elbow, wrist, roll, degrees
+}
+
+message LampState {
+    bool   torque        = 1;
+    uint32 speed         = 2;
+    uint32 acc           = 3;
+    string action        = 4; // running gesture or pose move, "" when idle
+    bool   in_safe_pose  = 5;
+    bool   floor_blocked = 6;
+    repeated Joint joints = 7;
+    Light  light = 8;
+    repeated string actions = 9;
+    repeated SafePose safe_poses = 10;
+
+    // From GET /api/status.
+    uint32 uptime_s     = 20;
+    uint32 heap_free    = 21;
+    float  chip_temp    = 22; // deg C
+    string wifi_ssid    = 23;
+    sint32 wifi_rssi    = 24;
+    string app_version  = 25;
+    string app_slot     = 26;
+    string boot_reason  = 27;
+    bool   cam_present  = 28;
+    bool   search_on    = 29;
+    string search_state = 30;
+}
+
+message SetLight {
+    string mode  = 1; // "" = keep
+    string color = 2; // "#rrggbb", "" = keep
+    // Brightness 0-255; has_bri distinguishes 0 (dark) from keep.
+    bool   has_bri = 3;
+    uint32 bri     = 4;
+    uint32 spd     = 5; // 0 = keep
+}
+
+message SetPose {
+    float yaw      = 1;
+    float shoulder = 2;
+    float elbow    = 3;
+    float wrist    = 4;
+    float roll     = 5;
+    uint32 speed   = 6; // 0 = the lamp's default
+}
+
+message Command {
+    oneof kind {
+        string   action = 1; // gesture or safe pose name; "" stops
+        bool     torque = 2;
+        SetLight light  = 3;
+        SetPose  pose   = 4;
+    }
+}
+
+message TxEnvelope {
+    uint64 monotonic_stamp_ns = 1;
+    uint64 local_stamp_ns     = 2;
+    uint64 app_start_id       = 3;
+
+    bytes command_id = 4;
+
+    Command command = 10;
+}
+
+message RxEnvelope {
+    uint64 monotonic_stamp_ns = 1;
+    uint64 local_stamp_ns     = 2;
+    uint64 app_start_id       = 3;
+
+    WifiLampSignalType signal_type = 10;
+
+    string    address = 11; // http://<ip>
+    bool      online  = 12;
+    LampState state   = 13; // last known; absent until the first good poll
+
+    TxEnvelope command = 20;
+
+    string error = 50;
+}

@@ -1,0 +1,609 @@
+//! Polls the lamp over WiFi and records its state; sends lamp commands from the
+//! station commands queue to the lamp.
+//!
+//! Every successful poll is recorded (joint angles, temperatures and the ring
+//! pixels change all the time). An unreachable lamp is recorded once per distinct
+//! error. After a command the lamp is read again [`FOLLOW_UP_DELAY`] later and then
+//! every [`FOLLOW_UP_DELAY`] while a gesture is still running (at most
+//! [`FOLLOW_UP_MAX`]), so a gesture is seen to its end; then the regular update
+//! interval starts over.
+
+use crate::service::{LampAddress, LampClient, carry_status};
+use crate::wifi_lamp_proto::{
+    Command, LampState, RxEnvelope, SetLight, SetPose, TxEnvelope, WifiLampSignalType,
+    command::Kind,
+};
+use bytes::Bytes;
+use log::{error, info, warn};
+use normfs::{NormFS, QueueId};
+use parking_lot::Mutex;
+use prost::Message;
+use station_iface::StationEngine;
+use station_iface::iface_proto::{commands, drivers};
+use station_iface::{Backpressure, SnapshotGate, try_enqueue_with};
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
+use tokio::time::{Instant, sleep_until};
+
+pub const RX_QUEUE_ID: &str = "wifi-lamp/rx";
+pub const TX_QUEUE_ID: &str = "wifi-lamp/tx";
+pub const DEFAULT_UPDATE_INTERVAL: Duration = Duration::from_secs(15);
+pub const FOLLOW_UP_DELAY: Duration = Duration::from_secs(1);
+pub const FOLLOW_UP_MAX: Duration = Duration::from_secs(30);
+
+/// Command limits (the lamp clamps further to its own joint limits).
+const BRI_MAX: u32 = 255;
+const SPD_MAX: u32 = 255;
+const POSE_DEG_MAX: f32 = 180.0;
+const POSE_SPEED_MAX: u32 = 4000;
+const NAME_MAX: usize = 32;
+
+type DriverResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
+
+#[derive(Debug, Clone)]
+pub struct WifiLampDriverConfig {
+    /// Lamp address, e.g. `192.168.0.56`.
+    pub ip: String,
+    pub update_interval: Duration,
+}
+
+pub struct WifiLampDriver {
+    _worker: JoinHandle<()>,
+}
+
+pub async fn start_wifi_lamp_driver<T: StationEngine>(
+    normfs: Arc<NormFS>,
+    station_engine: Arc<T>,
+    config: WifiLampDriverConfig,
+) -> DriverResult<Arc<WifiLampDriver>> {
+    let address = LampAddress::parse(&config.ip)?;
+    if config.update_interval < FOLLOW_UP_DELAY {
+        return Err(format!(
+            "wifi-lamp update-interval must be at least {} s",
+            FOLLOW_UP_DELAY.as_secs()
+        )
+        .into());
+    }
+
+    let rx_queue_id = normfs.resolve(RX_QUEUE_ID);
+    let tx_queue_id = normfs.resolve(TX_QUEUE_ID);
+    normfs.ensure_queue_exists_for_write(&rx_queue_id).await?;
+    normfs.ensure_queue_exists_for_write(&tx_queue_id).await?;
+    station_engine.register_queue(&rx_queue_id, drivers::QueueDataType::QdtWifiLampRx, vec![]);
+    station_engine.register_queue(&tx_queue_id, drivers::QueueDataType::QdtWifiLampTx, vec![]);
+
+    let recorder = Arc::new(Recorder {
+        normfs: normfs.clone(),
+        rx_queue_id,
+        tx_queue_id,
+        address: address.as_str().to_string(),
+    });
+    let known = Arc::new(Mutex::new(Known::default()));
+    let (command_tx, command_rx) = mpsc::unbounded_channel();
+
+    subscribe_commands(
+        normfs,
+        recorder.clone(),
+        known.clone(),
+        command_tx,
+        station_engine.snapshot_gate(),
+    )?;
+
+    info!(
+        "Started wifi lamp driver for {} (update every {} s)",
+        address.as_str(),
+        config.update_interval.as_secs_f32()
+    );
+    let worker = tokio::spawn(run_worker(
+        LampClient::new(address),
+        recorder,
+        known,
+        command_rx,
+        config.update_interval,
+    ));
+    Ok(Arc::new(WifiLampDriver { _worker: worker }))
+}
+
+/// What the station last learned from the lamp.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Known {
+    online: bool,
+    state: Option<LampState>,
+    /// Last poll error, empty while the lamp answers.
+    error: String,
+}
+
+impl Known {
+    /// Takes in a poll result; returns what to record, if anything.
+    fn apply_poll(
+        &mut self,
+        result: Result<LampState, String>,
+        first: bool,
+    ) -> Option<(WifiLampSignalType, Option<String>)> {
+        match result {
+            Ok(state) => {
+                self.online = true;
+                self.state = Some(state);
+                self.error.clear();
+                Some((WifiLampSignalType::WifiLampState, None))
+            }
+            Err(message) => {
+                // The state stays the last known one; the same error is recorded once.
+                let changed = first || self.online || self.error != message;
+                self.online = false;
+                self.error = message.clone();
+                changed.then_some((WifiLampSignalType::WifiLampUnreachable, Some(message)))
+            }
+        }
+    }
+
+    /// A POST reply carries the lamp object without the `/api/status` part.
+    fn apply_reply(&mut self, mut state: LampState) {
+        if let Some(previous) = &self.state {
+            carry_status(&mut state, previous);
+        }
+        self.online = true;
+        self.error.clear();
+        self.state = Some(state);
+    }
+
+    fn moving(&self) -> bool {
+        self.online
+            && self
+                .state
+                .as_ref()
+                .is_some_and(|state| !state.action.is_empty())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Request {
+    Gesture(String),
+    Torque(bool),
+    Light(SetLight),
+    Pose(SetPose),
+}
+
+fn is_valid_name(name: &str) -> bool {
+    name.len() <= NAME_MAX
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+}
+
+fn is_valid_color(color: &str) -> bool {
+    color.len() == 7 && color.starts_with('#') && color[1..].bytes().all(|b| b.is_ascii_hexdigit())
+}
+
+fn validate_command(command: &Command) -> Result<Request, String> {
+    match &command.kind {
+        None => Err("empty command".to_string()),
+        Some(Kind::Action(name)) => {
+            if !is_valid_name(name) {
+                return Err(format!("invalid action name '{name}'"));
+            }
+            Ok(Request::Gesture(name.clone()))
+        }
+        Some(Kind::Torque(on)) => Ok(Request::Torque(*on)),
+        Some(Kind::Light(light)) => {
+            if !is_valid_name(&light.mode) {
+                return Err(format!("invalid light mode '{}'", light.mode));
+            }
+            if !light.color.is_empty() && !is_valid_color(&light.color) {
+                return Err(format!("colour '{}' is not #rrggbb", light.color));
+            }
+            if light.bri > BRI_MAX {
+                return Err(format!("brightness {} is outside 0-{BRI_MAX}", light.bri));
+            }
+            if light.spd > SPD_MAX {
+                return Err(format!("speed {} is outside 1-{SPD_MAX}", light.spd));
+            }
+            if light.mode.is_empty() && light.color.is_empty() && !light.has_bri && light.spd == 0 {
+                return Err("light command changes nothing".to_string());
+            }
+            Ok(Request::Light(light.clone()))
+        }
+        Some(Kind::Pose(pose)) => {
+            for (name, value) in [
+                ("yaw", pose.yaw),
+                ("shoulder", pose.shoulder),
+                ("elbow", pose.elbow),
+                ("wrist", pose.wrist),
+                ("roll", pose.roll),
+            ] {
+                if !value.is_finite() || value.abs() > POSE_DEG_MAX {
+                    return Err(format!("{name} {value} is outside ±{POSE_DEG_MAX}°"));
+                }
+            }
+            if pose.speed > POSE_SPEED_MAX {
+                return Err(format!(
+                    "pose speed {} is above {POSE_SPEED_MAX}",
+                    pose.speed
+                ));
+            }
+            Ok(Request::Pose(pose.clone()))
+        }
+    }
+}
+
+struct Recorder {
+    normfs: Arc<NormFS>,
+    rx_queue_id: QueueId,
+    tx_queue_id: QueueId,
+    address: String,
+}
+
+impl Recorder {
+    // Runs inside the commands subscriber callback too, so it must not block.
+    fn tx(&self, envelope: &TxEnvelope) {
+        let data = Bytes::from(envelope.encode_to_vec());
+        if let Err(error) =
+            try_enqueue_with(&self.normfs, &self.tx_queue_id, data, Backpressure::Keep)
+        {
+            error!("Failed to publish wifi lamp TX envelope: {}", error);
+        }
+    }
+
+    fn rx(
+        &self,
+        signal_type: WifiLampSignalType,
+        known: &Known,
+        command: Option<TxEnvelope>,
+        error_message: Option<String>,
+    ) {
+        let envelope = RxEnvelope {
+            monotonic_stamp_ns: normfs_time::monotonic_stamp_ns(),
+            local_stamp_ns: normfs_time::local_stamp_ns(),
+            app_start_id: normfs_time::app_start_id(),
+            signal_type: signal_type as i32,
+            address: self.address.clone(),
+            online: known.online,
+            state: known.state.clone(),
+            command,
+            error: error_message.unwrap_or_default(),
+        };
+        let data = Bytes::from(envelope.encode_to_vec());
+        if let Err(error) =
+            try_enqueue_with(&self.normfs, &self.rx_queue_id, data, Backpressure::Keep)
+        {
+            error!("Failed to publish wifi lamp RX envelope: {}", error);
+        }
+    }
+}
+
+fn subscribe_commands(
+    normfs: Arc<NormFS>,
+    recorder: Arc<Recorder>,
+    known: Arc<Mutex<Known>>,
+    worker: mpsc::UnboundedSender<(TxEnvelope, Request)>,
+    snapshot_gate: SnapshotGate,
+) -> Result<(), normfs::Error> {
+    let commands_queue_id = normfs.resolve(station_iface::COMMANDS_QUEUE_ID);
+    normfs.subscribe(
+        &commands_queue_id,
+        Box::new(move |entries: &[(normfs::UintN, Bytes)]| {
+            for (_, data) in entries {
+                let pack = match commands::StationCommandsPack::decode(data.as_ref()) {
+                    Ok(pack) => pack,
+                    Err(error) => {
+                        error!("Failed to decode StationCommandsPack: {}", error);
+                        continue;
+                    }
+                };
+
+                for command in &pack.commands {
+                    if command.r#type() != drivers::StationCommandType::StcWifiLampCommand {
+                        continue;
+                    }
+                    let decoded = match Command::decode(command.body.as_ref()) {
+                        Ok(command) => command,
+                        Err(error) => {
+                            error!("Failed to decode wifi lamp command: {}", error);
+                            continue;
+                        }
+                    };
+
+                    // The TX record and its echo go out as one snapshot.
+                    let hold = snapshot_gate.hold();
+                    let envelope = TxEnvelope {
+                        monotonic_stamp_ns: normfs_time::monotonic_stamp_ns(),
+                        local_stamp_ns: normfs_time::local_stamp_ns(),
+                        app_start_id: normfs_time::app_start_id(),
+                        command_id: command.command_id.clone(),
+                        command: Some(decoded.clone()),
+                    };
+                    recorder.tx(&envelope);
+                    let snapshot = known.lock().clone();
+                    recorder.rx(
+                        WifiLampSignalType::WifiLampCommand,
+                        &snapshot,
+                        Some(envelope.clone()),
+                        None,
+                    );
+                    drop(hold);
+
+                    match validate_command(&decoded) {
+                        Ok(action) => {
+                            if worker.send((envelope, action)).is_err() {
+                                warn!("Wifi lamp worker stopped; command dropped");
+                            }
+                        }
+                        Err(message) => {
+                            warn!("Rejected wifi lamp command: {}", message);
+                            recorder.rx(
+                                WifiLampSignalType::WifiLampCommandRejected,
+                                &snapshot,
+                                Some(envelope),
+                                Some(message),
+                            );
+                        }
+                    }
+                }
+            }
+            true
+        }),
+    )?;
+    Ok(())
+}
+
+/// When to read the lamp next after a poll.
+fn next_poll_delay(
+    moving: bool,
+    since_command: Option<Duration>,
+    update_interval: Duration,
+) -> Duration {
+    match since_command {
+        Some(elapsed) if moving && elapsed < FOLLOW_UP_MAX => FOLLOW_UP_DELAY,
+        _ => update_interval,
+    }
+}
+
+async fn run_worker(
+    client: LampClient,
+    recorder: Arc<Recorder>,
+    known: Arc<Mutex<Known>>,
+    mut commands: mpsc::UnboundedReceiver<(TxEnvelope, Request)>,
+    update_interval: Duration,
+) {
+    let mut first = true;
+    let mut next_poll = Instant::now();
+    let mut last_command: Option<Instant> = None;
+    loop {
+        tokio::select! {
+            biased;
+            command = commands.recv() => {
+                let Some((envelope, action)) = command else {
+                    break;
+                };
+                run_command(&client, &recorder, &known, envelope, action).await;
+                last_command = Some(Instant::now());
+                next_poll = Instant::now() + FOLLOW_UP_DELAY;
+            }
+            _ = sleep_until(next_poll) => {
+                let moving = poll(&client, &recorder, &known, first).await;
+                first = false;
+                let delay = next_poll_delay(
+                    moving,
+                    last_command.map(|at| at.elapsed()),
+                    update_interval,
+                );
+                next_poll = Instant::now() + delay;
+            }
+        }
+    }
+}
+
+/// Returns whether a gesture is still running.
+async fn poll(client: &LampClient, recorder: &Recorder, known: &Mutex<Known>, first: bool) -> bool {
+    let result = client.state().await;
+    if let Err(message) = &result {
+        warn!(
+            "Wifi lamp poll of {} failed: {}",
+            client.address().as_str(),
+            message
+        );
+    }
+
+    let mut known = known.lock();
+    if let Some((signal, message)) = known.apply_poll(result, first) {
+        recorder.rx(signal, &known, None, message);
+    }
+    known.moving()
+}
+
+async fn run_command(
+    client: &LampClient,
+    recorder: &Recorder,
+    known: &Mutex<Known>,
+    envelope: TxEnvelope,
+    action: Request,
+) {
+    let result = match &action {
+        Request::Gesture(name) => client.action(name).await,
+        Request::Torque(on) => client.torque(*on).await,
+        Request::Light(light) => client.light(light).await,
+        Request::Pose(pose) => client.pose(pose).await,
+    };
+
+    let mut known = known.lock();
+    match result {
+        Ok(state) => {
+            known.apply_reply(state);
+            recorder.rx(
+                WifiLampSignalType::WifiLampCommandSuccess,
+                &known,
+                Some(envelope),
+                None,
+            );
+        }
+        Err(message) => {
+            warn!("Wifi lamp command {:?} failed: {}", action, message);
+            recorder.rx(
+                WifiLampSignalType::WifiLampCommandFailed,
+                &known,
+                Some(envelope),
+                Some(message),
+            );
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn state(action: &str) -> LampState {
+        LampState {
+            torque: true,
+            action: action.into(),
+            uptime_s: 10,
+            wifi_rssi: -60,
+            ..Default::default()
+        }
+    }
+
+    fn cmd(kind: Kind) -> Command {
+        Command { kind: Some(kind) }
+    }
+
+    #[test]
+    fn every_good_poll_is_recorded() {
+        let mut known = Known::default();
+        let recorded = Some((WifiLampSignalType::WifiLampState, None));
+        assert_eq!(known.apply_poll(Ok(state("")), true), recorded);
+        assert_eq!(known.apply_poll(Ok(state("")), false), recorded);
+        assert!(known.online);
+    }
+
+    #[test]
+    fn the_same_error_is_recorded_once_and_state_is_kept() {
+        let mut known = Known::default();
+        known.apply_poll(Ok(state("")), true);
+        let error = || Err::<LampState, _>("down".to_string());
+        assert_eq!(
+            known.apply_poll(error(), false),
+            Some((
+                WifiLampSignalType::WifiLampUnreachable,
+                Some("down".to_string())
+            ))
+        );
+        assert_eq!(known.apply_poll(error(), false), None);
+        assert!(!known.online);
+        assert_eq!(known.state, Some(state("")));
+        assert!(known.apply_poll(Err("other".to_string()), false).is_some());
+        // Unreachable at start-up is recorded too.
+        let mut fresh = Known::default();
+        assert!(fresh.apply_poll(error(), true).is_some());
+    }
+
+    #[test]
+    fn a_reply_keeps_the_status_fields() {
+        let mut known = Known::default();
+        known.apply_poll(Ok(state("")), true);
+        known.apply_reply(LampState {
+            torque: false,
+            action: "wake".into(),
+            ..Default::default()
+        });
+        let now = known.state.clone().unwrap();
+        assert!(!now.torque);
+        assert_eq!(now.uptime_s, 10);
+        assert_eq!(now.wifi_rssi, -60);
+        assert!(known.moving());
+    }
+
+    #[test]
+    fn polls_fast_only_while_a_commanded_gesture_runs() {
+        let interval = Duration::from_secs(15);
+        let s = Duration::from_secs;
+        assert_eq!(next_poll_delay(true, Some(s(3)), interval), FOLLOW_UP_DELAY);
+        assert_eq!(next_poll_delay(false, Some(s(3)), interval), interval);
+        assert_eq!(next_poll_delay(true, Some(s(31)), interval), interval);
+        assert_eq!(next_poll_delay(true, None, interval), interval);
+    }
+
+    #[test]
+    fn accepts_valid_commands() {
+        assert_eq!(
+            validate_command(&cmd(Kind::Action("wake".into()))),
+            Ok(Request::Gesture("wake".into()))
+        );
+        assert!(validate_command(&cmd(Kind::Action(String::new()))).is_ok());
+        assert!(validate_command(&cmd(Kind::Torque(false))).is_ok());
+        assert!(
+            validate_command(&cmd(Kind::Light(SetLight {
+                mode: "breathe".into(),
+                color: "#FFb15c".into(),
+                has_bri: true,
+                bri: 0,
+                spd: 40,
+            })))
+            .is_ok()
+        );
+        assert!(
+            validate_command(&cmd(Kind::Pose(SetPose {
+                shoulder: 110.0,
+                elbow: -40.0,
+                wrist: -30.0,
+                speed: 900,
+                ..Default::default()
+            })))
+            .is_ok()
+        );
+    }
+
+    #[test]
+    fn rejects_bad_commands() {
+        assert!(validate_command(&Command { kind: None }).is_err());
+        assert!(validate_command(&cmd(Kind::Action("../x".into()))).is_err());
+        assert!(validate_command(&cmd(Kind::Action("a".repeat(40)))).is_err());
+        let light = |l: SetLight| validate_command(&cmd(Kind::Light(l)));
+        assert!(light(SetLight::default()).is_err());
+        assert!(
+            light(SetLight {
+                color: "red".into(),
+                ..Default::default()
+            })
+            .is_err()
+        );
+        assert!(
+            light(SetLight {
+                has_bri: true,
+                bri: 256,
+                ..Default::default()
+            })
+            .is_err()
+        );
+        assert!(
+            light(SetLight {
+                mode: "a b".into(),
+                ..Default::default()
+            })
+            .is_err()
+        );
+        let pose = |p: SetPose| validate_command(&cmd(Kind::Pose(p)));
+        assert!(
+            pose(SetPose {
+                yaw: f32::NAN,
+                ..Default::default()
+            })
+            .is_err()
+        );
+        assert!(
+            pose(SetPose {
+                elbow: 200.0,
+                ..Default::default()
+            })
+            .is_err()
+        );
+        assert!(
+            pose(SetPose {
+                speed: 5000,
+                ..Default::default()
+            })
+            .is_err()
+        );
+    }
+}

@@ -357,6 +357,8 @@ fn queue_settings(
         ("*/startups", Passive, Zstd, true, false),
         ("*/inference-tags/rx", Passive, Zstd, true, false),
         ("*/motors_mirroring/modes", Passive, Zstd, true, false),
+        ("*/wifi-lamp/rx", Passive, Zstd, true, false),
+        ("*/wifi-lamp/tx", Passive, Zstd, true, false),
     ];
 
     if let Some(glob) = exclude
@@ -721,6 +723,27 @@ impl Station {
                 }
             } else {
                 log::info!("PWM output driver disabled by configuration");
+            }
+        }
+
+        if let Some(wifi_lamp_config) = &self.config.drivers.wifi_lamp {
+            if wifi_lamp_config.enabled {
+                let config = wifi_lamp::WifiLampDriverConfig {
+                    ip: wifi_lamp_config.ip.clone(),
+                    update_interval: wifi_lamp_config.update_interval,
+                };
+
+                if let Err(e) = wifi_lamp::start_wifi_lamp_driver(
+                    self.normfs.clone(),
+                    self.engine.clone(),
+                    config,
+                )
+                .await
+                {
+                    log::error!("Failed to start wifi lamp driver: {}", e);
+                }
+            } else {
+                log::info!("Wifi lamp driver disabled by configuration");
             }
         }
 
@@ -1514,6 +1537,8 @@ mod tests {
             "/inst123/startups",
             "/inst123/inference-tags/rx",
             "/inst123/motors_mirroring/modes",
+            "/inst123/wifi-lamp/rx",
+            "/inst123/wifi-lamp/tx",
             "/inst123/usbvideo/tx",
             "/inst123/hikmicro-thermal/device-info/E12345",
         ] {
