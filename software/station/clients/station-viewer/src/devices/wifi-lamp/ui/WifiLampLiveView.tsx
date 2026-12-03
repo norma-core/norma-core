@@ -20,8 +20,10 @@ import {
 import {
   formatUptime,
   isWifiLampFailure,
+  sliderKeepsOwnValue,
   splitActions,
   wifiLampSignalLabel,
+  type SentSliderValue,
 } from '../values';
 
 export interface WifiLampLiveViewProps {
@@ -38,34 +40,85 @@ function send(command: wifi_lamp.ICommand) {
   });
 }
 
-/** How long a sent value holds the slider while the lamp has not reported it. */
-const SENT_HOLD_MS = 6000;
+/** What the sliders need to know about the newest lamp entry. */
+interface LampEntry {
+  /** Changes with every entry that carries a new state (not a command echo). */
+  key: string;
+  /** That entry says a command failed or was rejected. */
+  failed: boolean;
+}
 
 /**
  * A slider's local value while it is dragged and until the lamp reports it.
- * `commit` sends each value once, so a release followed by a blur does not
- * send it twice, and a poll in between does not snap the slider back.
+ * A lamp entry that arrives during the drag does not move the slider, and a
+ * failed command lets it go back to what the lamp reports. `commit` sends each
+ * value once, so a release followed by a blur does not send it twice.
  */
-function useSliderDraft(reported: number, stateKey: string, onSend: (value: number) => void) {
+function useSliderDraft(reported: number, entry: LampEntry, disabled: boolean, onSend: (value: number) => void) {
   const [draft, setDraft] = useState<number | null>(null);
-  const sent = useRef<{ value: number; at: number } | null>(null);
+  const sent = useRef<SentSliderValue | null>(null);
+  const dragging = useRef(false);
+  const { key, failed } = entry;
   useEffect(() => {
-    const pending = sent.current;
-    if (pending && pending.value !== reported && Date.now() - pending.at < SENT_HOLD_MS) return;
+    // A slider that got disabled under the finger never sees the release.
+    if (disabled) dragging.current = false;
+    if (sliderKeepsOwnValue({ dragging: dragging.current, sent: sent.current, reported, failed, now: Date.now() })) return;
     sent.current = null;
     setDraft(null);
-  }, [stateKey, reported]);
+  }, [key, failed, reported, disabled]);
+  const drag = (value: number) => {
+    dragging.current = true;
+    setDraft(value);
+  };
   const commit = () => {
+    dragging.current = false;
     if (draft === null || draft === reported || draft === sent.current?.value) return;
     sent.current = { value: draft, at: Date.now() };
     onSend(draft);
   };
-  return { shown: draft ?? reported, setDraft, commit };
+  return { shown: draft ?? reported, drag, commit };
 }
 
-function BrightnessSlider({ value, stateKey, disabled }: { value: number; stateKey: string; disabled: boolean }) {
+/**
+ * The colour swatch. The pick is sent once, when the browser's picker closes
+ * (the native `change` event; React's onChange fires on every drag inside the
+ * picker) or, failing that, when the swatch loses focus. Mount it with the
+ * lamp's colour as `key`, so a new lamp colour starts it afresh.
+ */
+function ColorSwatch({ color, disabled }: { color: string; disabled: boolean }) {
+  const inputRef = useRef<HTMLInputElement>(null);
+  const shown = /^#[0-9a-f]{6}$/i.test(color) ? color.toLowerCase() : '#000000';
+  const lastRef = useRef(shown);
+  useEffect(() => {
+    const input = inputRef.current;
+    if (!input) return undefined;
+    const pick = () => {
+      if (input.value === lastRef.current) return;
+      lastRef.current = input.value;
+      send(wifiLampColorCommand(input.value));
+    };
+    input.addEventListener('change', pick);
+    input.addEventListener('blur', pick);
+    return () => {
+      input.removeEventListener('change', pick);
+      input.removeEventListener('blur', pick);
+    };
+  }, []);
+  return (
+    <input
+      ref={inputRef}
+      type="color"
+      className="h-6 w-8 shrink-0 cursor-pointer rounded border border-border-subtle bg-transparent"
+      defaultValue={shown}
+      disabled={disabled}
+      aria-label="Light colour"
+    />
+  );
+}
+
+function BrightnessSlider({ value, entry, disabled }: { value: number; entry: LampEntry; disabled: boolean }) {
   const id = useId();
-  const { shown, setDraft, commit } = useSliderDraft(value, stateKey, (bri) => send(wifiLampBrightnessCommand(bri)));
+  const { shown, drag, commit } = useSliderDraft(value, entry, disabled, (bri) => send(wifiLampBrightnessCommand(bri)));
   return (
     <div className="min-w-0 flex-1">
       <div className="mb-0.5 flex items-center justify-between text-[10px] uppercase text-text-label">
@@ -81,7 +134,7 @@ function BrightnessSlider({ value, stateKey, disabled }: { value: number; stateK
         step={1}
         value={shown}
         disabled={disabled}
-        onChange={(event) => setDraft(event.currentTarget.valueAsNumber)}
+        onChange={(event) => drag(event.currentTarget.valueAsNumber)}
         onPointerUp={commit}
         onKeyUp={commit}
         onBlur={commit}
@@ -90,13 +143,13 @@ function BrightnessSlider({ value, stateKey, disabled }: { value: number; stateK
   );
 }
 
-function JointSlider({ joint, stateKey, disabled }: { joint: wifi_lamp.IJoint; stateKey: string; disabled: boolean }) {
+function JointSlider({ joint, entry, disabled }: { joint: wifi_lamp.IJoint; entry: LampEntry; disabled: boolean }) {
   const id = useId();
   const name = joint.name ?? '';
   const min = Math.round(joint.min ?? -90);
   const max = Math.round(joint.max ?? 90);
   const target = Math.round(joint.target ?? 0);
-  const { shown, setDraft, commit } = useSliderDraft(target, stateKey, (deg) => {
+  const { shown, drag, commit } = useSliderDraft(target, entry, disabled, (deg) => {
     if (isWifiLampJointName(name)) send(wifiLampJointCommand(name, deg));
   });
   return (
@@ -117,7 +170,7 @@ function JointSlider({ joint, stateKey, disabled }: { joint: wifi_lamp.IJoint; s
         step={1}
         value={Math.min(max, Math.max(min, shown))}
         disabled={disabled || !isWifiLampJointName(name)}
-        onChange={(event) => setDraft(event.currentTarget.valueAsNumber)}
+        onChange={(event) => drag(event.currentTarget.valueAsNumber)}
         onPointerUp={commit}
         onKeyUp={commit}
         onBlur={commit}
@@ -126,14 +179,14 @@ function JointSlider({ joint, stateKey, disabled }: { joint: wifi_lamp.IJoint; s
   );
 }
 
-function Joints({ joints, stateKey, disabled }: { joints: wifi_lamp.IJoint[]; stateKey: string; disabled: boolean }) {
+function Joints({ joints, entry, disabled }: { joints: wifi_lamp.IJoint[]; entry: LampEntry; disabled: boolean }) {
   if (joints.length === 0) {
     return null;
   }
   return (
     <div className="grid grid-cols-1 gap-1">
       {joints.map((joint) => (
-        <JointSlider key={joint.id ?? joint.name} joint={joint} stateKey={stateKey} disabled={disabled} />
+        <JointSlider key={joint.id ?? joint.name} joint={joint} entry={entry} disabled={disabled} />
       ))}
     </div>
   );
@@ -147,10 +200,25 @@ function WifiLampLiveView({ rx }: WifiLampLiveViewProps) {
   const disabled = !online;
   // A command echo still carries the old state: keep a released slider where it
   // was until the reply (or a poll) arrives.
-  const stateKeyRef = useRef('');
+  const entryRef = useRef<LampEntry>({ key: '', failed: false });
   if (signal !== wifi_lamp.WifiLampSignalType.WIFI_LAMP_COMMAND) {
-    stateKeyRef.current = `${rx?.monotonicStampNs?.toString() ?? ''}:${signal ?? ''}`;
+    const key = `${rx?.monotonicStampNs?.toString() ?? ''}:${signal ?? ''}`;
+    if (key !== entryRef.current.key) {
+      entryRef.current = { key, failed: isWifiLampFailure(signal) };
+    }
   }
+  const entry = entryRef.current;
+  // Outside a safe pose the arm does not stand by itself: with the motors off it drops.
+  const toggleTorque = () => {
+    if (
+      state?.torque
+      && !state.inSafePose
+      && !window.confirm('The lamp is not in a safe pose: with the motors off the arm will drop. Turn the motors off?')
+    ) {
+      return;
+    }
+    send(wifiLampTorqueCommand(!state?.torque));
+  };
   const { poses, gestures } = splitActions(state);
   const moving = !!state?.action;
 
@@ -191,23 +259,9 @@ function WifiLampLiveView({ rx }: WifiLampLiveViewProps) {
                     <option key={mode} value={mode}>{mode}</option>
                   ))}
                 </select>
-                <input
-                  type="color"
-                  className="h-6 w-8 shrink-0 cursor-pointer rounded border border-border-subtle bg-transparent"
-                  // Uncontrolled: React's onChange fires on every drag in the picker; the
-                  // pick is sent once on blur, and a new lamp colour re-mounts the input.
-                  key={light?.color ?? ''}
-                  defaultValue={/^#[0-9a-f]{6}$/i.test(light?.color ?? '') ? light?.color ?? '#000000' : '#000000'}
-                  disabled={disabled}
-                  aria-label="Light colour"
-                  onBlur={(event) => {
-                    if (event.currentTarget.value !== light?.color?.toLowerCase()) {
-                      send(wifiLampColorCommand(event.currentTarget.value));
-                    }
-                  }}
-                />
+                <ColorSwatch key={light?.color ?? ''} color={light?.color ?? ''} disabled={disabled} />
               </div>
-              <BrightnessSlider value={light?.bri ?? 0} stateKey={stateKeyRef.current} disabled={disabled} />
+              <BrightnessSlider value={light?.bri ?? 0} entry={entry} disabled={disabled} />
             </div>
           </div>
 
@@ -227,7 +281,7 @@ function WifiLampLiveView({ rx }: WifiLampLiveViewProps) {
                   disabled={disabled}
                   aria-pressed={!!state.torque}
                   title={state.torque ? 'Motors hold the pose' : 'Motors off'}
-                  onClick={() => send(wifiLampTorqueCommand(!state.torque))}
+                  onClick={toggleTorque}
                   className={`${BUTTON} min-w-16 ${state.torque
                     ? 'border-accent-warning bg-accent-warning/20 text-accent-warning hover:bg-accent-warning/30'
                     : 'border-border-subtle text-text-muted hover:bg-surface-tertiary'}`}
@@ -267,7 +321,7 @@ function WifiLampLiveView({ rx }: WifiLampLiveViewProps) {
             <div className="mt-1.5 mb-1 text-[10px] uppercase text-text-label">
               Joints{!state.torque && <span className="normal-case text-text-muted"> · turn torque on to move</span>}
             </div>
-            <Joints joints={state.joints ?? []} stateKey={stateKeyRef.current} disabled={disabled || !state.torque} />
+            <Joints joints={state.joints ?? []} entry={entry} disabled={disabled || !state.torque} />
           </div>
         </div>
       )}

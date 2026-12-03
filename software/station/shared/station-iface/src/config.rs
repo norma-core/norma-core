@@ -589,6 +589,8 @@ pub struct WifiLampConfig {
     pub enabled: bool,
 
     /// Lamp address, e.g. `192.168.0.56` (optionally `host:port`; plain http).
+    /// Needed only when the driver is enabled.
+    #[serde(default)]
     pub ip: String,
 
     /// How often the lamp state is read and recorded. Default 15s, at least 1s.
@@ -787,6 +789,17 @@ mod config_tests {
             cfg.drivers.wifi_lamp.unwrap().update_interval,
             std::time::Duration::from_secs(5)
         );
+    }
+
+    #[test]
+    fn a_disabled_wifi_lamp_needs_no_address() {
+        let cfg: Config = serde_yaml::from_str(
+            "drivers:\n  system-info: true\n  wifi-lamp:\n    enabled: false\n",
+        )
+        .unwrap();
+        let lamp = cfg.drivers.wifi_lamp.unwrap();
+        assert!(!lamp.enabled);
+        assert!(lamp.ip.is_empty());
     }
 
     #[test]

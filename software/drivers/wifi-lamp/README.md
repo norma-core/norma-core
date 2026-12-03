@@ -20,7 +20,8 @@ drivers:
   (angle, target, temperature, current, load), torque, running action, light
   (mode, colour, brightness, the ring's pixels), WiFi, uptime, firmware.
   A failed read writes `WIFI_LAMP_UNREACHABLE` once per distinct error and keeps
-  the last known state.
+  the last known state. If only `/api/status` fails, the lamp reading is still
+  recorded, with the previous status fields.
 - Commands arrive on the station `commands` queue as `STC_WIFI_LAMP_COMMAND`
   (`wifi_lamp.Command`): `action` (gesture or safe pose, `""` stops), `torque`,
   `light` (mode, colour, brightness, speed) or `pose` (any of the five joints
@@ -30,6 +31,11 @@ drivers:
   `..._REJECTED` with the reason).
 - A pose the lamp refuses because the shade would hit the desk (`floorBlocked`
   in its reply) is recorded as `WIFI_LAMP_COMMAND_FAILED`.
+- A `light` or `pose` command that waited more than 3 s for a slow lamp is
+  dropped (`..._FAILED`, "expired"), so old slider moves do not replay. `action`
+  (stop included) and `torque` are always sent.
+- When the lamp does not take a command it is read at once, so a lamp that went
+  away is recorded as `WIFI_LAMP_UNREACHABLE` even while commands keep coming.
 - After a command the lamp is read again 1 s later, and every second while a
   gesture is running (up to 30 s); then the update interval starts over.
 - Every `RxEnvelope` carries the whole state, so the newest entry is enough to

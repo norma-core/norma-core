@@ -1,13 +1,22 @@
 import { describe, expect, it } from 'vitest';
 import { wifi_lamp } from '@/api/proto.js';
 import { wifiLampBrightnessCommand, wifiLampColorCommand, wifiLampJointCommand, wifiLampStopCommand } from './command-builders';
-import { formatUptime, formatWifiLampCommand, ringColors, splitActions, wifiLampSignalLabel } from './values';
+import { SLIDER_SENT_HOLD_MS, formatUptime, formatWifiLampCommand, ringColors, sliderKeepsOwnValue, splitActions } from './values';
 
 describe('wifi lamp values', () => {
-  it('labels signals', () => {
-    expect(wifiLampSignalLabel(wifi_lamp.WifiLampSignalType.WIFI_LAMP_STATE)).toBe('polled');
-    expect(wifiLampSignalLabel(wifi_lamp.WifiLampSignalType.WIFI_LAMP_UNREACHABLE)).toBe('unreachable');
-    expect(wifiLampSignalLabel(null)).toBe('--');
+  it('keeps a slider where the user put it until the lamp agrees or the command fails', () => {
+    const now = 100_000;
+    const idle = { dragging: false, sent: null, reported: 30, failed: false, now };
+    const sent = { value: 50, at: now - 1000 };
+    // A poll in the middle of a drag must not take the thumb away.
+    expect(sliderKeepsOwnValue({ ...idle, dragging: true })).toBe(true);
+    expect(sliderKeepsOwnValue(idle)).toBe(false);
+    // Released: held while the lamp still reports the old target.
+    expect(sliderKeepsOwnValue({ ...idle, sent })).toBe(true);
+    expect(sliderKeepsOwnValue({ ...idle, sent, reported: 50 })).toBe(false);
+    // A refused move goes back at once, a lost reply after the hold.
+    expect(sliderKeepsOwnValue({ ...idle, sent, failed: true })).toBe(false);
+    expect(sliderKeepsOwnValue({ ...idle, sent: { value: 50, at: now - SLIDER_SENT_HOLD_MS } })).toBe(false);
   });
 
   it('turns ring bytes into colours', () => {

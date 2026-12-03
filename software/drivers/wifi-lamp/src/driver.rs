@@ -26,8 +26,9 @@ pub const RX_QUEUE_ID: &str = "wifi-lamp/rx";
 pub const TX_QUEUE_ID: &str = "wifi-lamp/tx";
 const FOLLOW_UP_DELAY: Duration = Duration::from_secs(1);
 const FOLLOW_UP_MAX: Duration = Duration::from_secs(30);
-/// A command that waited longer than this for an unreachable lamp is dropped,
-/// so old slider moves do not replay once the lamp answers again.
+/// A pose or light command that waited longer than this for a slow or
+/// unreachable lamp is dropped, so old slider moves do not replay once the lamp
+/// answers again. Stop, gestures and torque are always sent.
 const COMMAND_MAX_AGE: Duration = Duration::from_secs(3);
 
 /// Command limits (the lamp clamps further to its own joint limits).
@@ -160,6 +161,14 @@ enum Request {
     Torque(bool),
     Light(SetLight),
     Pose(SetPose),
+}
+
+impl Request {
+    /// Slider-like commands are replaced by newer ones; a stop or a torque
+    /// change must reach the lamp however late.
+    fn expires(&self) -> bool {
+        matches!(self, Request::Light(_) | Request::Pose(_))
+    }
 }
 
 fn is_valid_name(name: &str) -> bool {
@@ -389,7 +398,14 @@ async fn run_worker(
                 let Some((envelope, action, queued_at)) = command else {
                     break;
                 };
-                run_command(&client, &recorder, &known, envelope, action, queued_at).await;
+                let outcome =
+                    run_command(&client, &recorder, &known, envelope, action, queued_at).await;
+                // A lamp that did not take a command is read at once, even while
+                // more commands wait: a dead lamp must not stay "online".
+                if outcome == Outcome::Failed && known.lock().online {
+                    poll(&client, &recorder, &known, first).await;
+                    first = false;
+                }
                 last_command = Some(Instant::now());
                 next_poll = Instant::now() + FOLLOW_UP_DELAY;
             }
@@ -409,7 +425,8 @@ async fn run_worker(
 
 /// Returns whether a gesture is still running.
 async fn poll(client: &LampClient, recorder: &Recorder, known: &Mutex<Known>, first: bool) -> bool {
-    let result = client.state().await;
+    let previous = known.lock().state.clone();
+    let result = client.state(previous.as_ref()).await;
     if let Err(message) = &result {
         warn!(
             "Wifi lamp poll of {} failed: {}",
@@ -435,6 +452,19 @@ fn refused_pose(state: LampState) -> Result<LampState, String> {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Outcome {
+    Done,
+    /// Dropped unsent: says nothing about the lamp.
+    Expired,
+    /// The lamp refused it or could not be reached.
+    Failed,
+}
+
+fn expired(action: &Request, waited: Duration) -> bool {
+    action.expires() && waited > COMMAND_MAX_AGE
+}
+
 async fn run_command(
     client: &LampClient,
     recorder: &Recorder,
@@ -442,9 +472,10 @@ async fn run_command(
     envelope: TxEnvelope,
     action: Request,
     queued_at: Instant,
-) {
+) -> Outcome {
     let waited = queued_at.elapsed();
-    let result = if waited > COMMAND_MAX_AGE {
+    let dropped = expired(&action, waited);
+    let result = if dropped {
         Err(format!(
             "expired after {:.1} s waiting for the lamp",
             waited.as_secs_f32()
@@ -468,6 +499,7 @@ async fn run_command(
                 Some(envelope),
                 None,
             );
+            Outcome::Done
         }
         Err(message) => {
             warn!("Wifi lamp command {:?} failed: {}", action, message);
@@ -477,6 +509,11 @@ async fn run_command(
                 Some(envelope),
                 Some(message),
             );
+            if dropped {
+                Outcome::Expired
+            } else {
+                Outcome::Failed
+            }
         }
     }
 }
@@ -612,6 +649,19 @@ mod tests {
             ..Default::default()
         };
         assert!(refused_pose(blocked).unwrap_err().contains("desk"));
+    }
+
+    #[test]
+    fn only_slider_like_commands_expire() {
+        let late = COMMAND_MAX_AGE + Duration::from_secs(1);
+        let request = |command: &Command| validate_command(command).unwrap();
+        assert!(expired(&request(&pose(&[("yaw", 0.0)], 0)), late));
+        assert!(!expired(
+            &request(&pose(&[("yaw", 0.0)], 0)),
+            COMMAND_MAX_AGE
+        ));
+        assert!(!expired(&request(&action("")), late));
+        assert!(!expired(&Request::Torque(false), late));
     }
 
     #[test]

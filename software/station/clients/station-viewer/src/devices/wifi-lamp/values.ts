@@ -25,6 +25,37 @@ export function isWifiLampFailure(signalType: wifi_lamp.WifiLampSignalType | nul
     || signalType === wifi_lamp.WifiLampSignalType.WIFI_LAMP_UNREACHABLE;
 }
 
+/** A slider value that was sent and that the lamp has not reported yet. */
+export interface SentSliderValue {
+  value: number;
+  /** Date.now() when it was sent. */
+  at: number;
+}
+
+/** How long a sent value holds the slider while the lamp has not reported it. */
+export const SLIDER_SENT_HOLD_MS = 6000;
+
+/**
+ * Whether a slider keeps its own value when a new lamp entry arrives, instead
+ * of going back to the reported one: always while it is being dragged, and
+ * after the release until the lamp reports the sent value, the command fails
+ * or the hold runs out.
+ */
+export function sliderKeepsOwnValue(slider: {
+  dragging: boolean;
+  sent: SentSliderValue | null;
+  reported: number;
+  /** The new entry says a command failed or was rejected. */
+  failed: boolean;
+  now: number;
+}): boolean {
+  if (slider.dragging) {
+    return true;
+  }
+  const { sent } = slider;
+  return !!sent && !slider.failed && sent.value !== slider.reported && slider.now - sent.at < SLIDER_SENT_HOLD_MS;
+}
+
 /** CSS colours of the ring pixels, 3 bytes (RGB) per LED. */
 export function ringColors(pixels: Uint8Array | null | undefined): string[] {
   if (!pixels) {

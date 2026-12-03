@@ -4,7 +4,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
 import URDFLoader, { type URDFRobot } from 'urdf-loader';
 import { wifi_lamp } from '@/api/proto.js';
-import { useTheme } from '@/hooks/useTheme';
+import { useTheme } from '@/hooks';
 import { appendHash } from '@/utils/asset-hashes';
 import { getRendererThemeColors } from '@/utils/theme-colors';
 import { LAMP_PRINT_LOOK, ringGlow, urdfJointAngles } from '../arm';

@@ -3,18 +3,19 @@
 //! with the same object as `GET /api/lamp`.
 
 use crate::wifi_lamp_proto::{Joint, LampState, Light, SafePose, SetLight, SetPose};
-
-/// The lamp's joint names, base to head, as `/api/pose` takes them.
-pub const JOINT_NAMES: [&str; 5] = ["yaw", "shoulder", "elbow", "wrist", "roll"];
 use bytes::Bytes;
 use http_body_util::{BodyExt, Full};
 use hyper::{Method, Request, StatusCode, Uri, header};
 use hyper_util::client::legacy::Client;
 use hyper_util::client::legacy::connect::HttpConnector;
 use hyper_util::rt::TokioExecutor;
-use serde::Deserialize;
+use log::warn;
+use serde::{Deserialize, Deserializer};
 use serde_json::{Map, Value, json};
 use std::time::Duration;
+
+/// The lamp's joint names, base to head, as `/api/pose` takes them.
+pub const JOINT_NAMES: [&str; 5] = ["yaw", "shoulder", "elbow", "wrist", "roll"];
 
 /// The lamp answers in ~50 ms; a pose move can hold the reply a little longer.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
@@ -66,21 +67,48 @@ impl LampAddress {
     }
 }
 
+// One odd number (a null, a fraction, -1 for a servo that did not answer) must
+// not cost the whole reading: numbers are read loosely and saturate.
+fn loose_number<'de, D: Deserializer<'de>>(deserializer: D) -> Result<f64, D::Error> {
+    Ok(Option::<f64>::deserialize(deserializer)?.unwrap_or(0.0))
+}
+
+fn loose_u32<'de, D: Deserializer<'de>>(deserializer: D) -> Result<u32, D::Error> {
+    Ok(loose_number(deserializer)?.round() as u32)
+}
+
+fn loose_i32<'de, D: Deserializer<'de>>(deserializer: D) -> Result<i32, D::Error> {
+    Ok(loose_number(deserializer)?.round() as i32)
+}
+
+fn loose_f32<'de, D: Deserializer<'de>>(deserializer: D) -> Result<f32, D::Error> {
+    Ok(loose_number(deserializer)? as f32)
+}
+
 #[derive(Debug, Deserialize, Default)]
 #[serde(default)]
 struct JointJson {
     name: String,
+    #[serde(deserialize_with = "loose_u32")]
     id: u32,
     ok: bool,
+    #[serde(deserialize_with = "loose_f32")]
     target: f32,
+    #[serde(deserialize_with = "loose_f32")]
     deg: f32,
+    #[serde(deserialize_with = "loose_u32")]
     ticks: u32,
+    #[serde(deserialize_with = "loose_i32")]
     load: i32,
+    #[serde(deserialize_with = "loose_i32")]
     temp: i32,
+    #[serde(deserialize_with = "loose_f32")]
     v: f32,
-    #[serde(rename = "mA")]
+    #[serde(rename = "mA", deserialize_with = "loose_i32")]
     ma: i32,
+    #[serde(deserialize_with = "loose_f32")]
     min: f32,
+    #[serde(deserialize_with = "loose_f32")]
     max: f32,
 }
 
@@ -98,8 +126,11 @@ struct LedJson {
     mode: String,
     color: String,
     color2: String,
+    #[serde(deserialize_with = "loose_u32")]
     bri: u32,
+    #[serde(deserialize_with = "loose_u32")]
     spd: u32,
+    #[serde(deserialize_with = "loose_u32")]
     ct: u32,
     leds: String,
     modes: Vec<String>,
@@ -218,6 +249,7 @@ pub fn parse_lamp(body: &[u8]) -> Result<LampState, String> {
 #[serde(default)]
 struct WifiJson {
     ssid: String,
+    #[serde(deserialize_with = "loose_i32")]
     rssi: i32,
 }
 
@@ -243,8 +275,11 @@ struct CamJson {
 #[derive(Debug, Deserialize, Default)]
 #[serde(default)]
 struct StatusJson {
-    up: u64,
-    heap: u64,
+    #[serde(deserialize_with = "loose_u32")]
+    up: u32,
+    #[serde(deserialize_with = "loose_u32")]
+    heap: u32,
+    #[serde(deserialize_with = "loose_f32")]
     temp: f32,
     wifi: WifiJson,
     app: AppJson,
@@ -255,8 +290,8 @@ struct StatusJson {
 pub fn apply_status(state: &mut LampState, body: &[u8]) -> Result<(), String> {
     let status: StatusJson =
         serde_json::from_slice(body).map_err(|e| format!("bad status reply: {e}"))?;
-    state.uptime_s = status.up.min(u32::MAX as u64) as u32;
-    state.heap_free = status.heap.min(u32::MAX as u64) as u32;
+    state.uptime_s = status.up;
+    state.heap_free = status.heap;
     state.chip_temp = status.temp;
     state.wifi_ssid = status.wifi.ssid;
     state.wifi_rssi = status.wifi.rssi;
@@ -344,13 +379,24 @@ impl LampClient {
         &self.address
     }
 
-    /// `/api/lamp` plus `/api/status`.
-    pub async fn state(&self) -> Result<LampState, String> {
+    /// `/api/lamp` plus `/api/status`. The lamp object alone is a good reading:
+    /// when only the status call fails, the status fields of `previous` are kept.
+    pub async fn state(&self, previous: Option<&LampState>) -> Result<LampState, String> {
         let mut state = parse_lamp(&self.send(Method::GET, "/api/lamp", None).await?)?;
-        apply_status(
-            &mut state,
-            &self.send(Method::GET, "/api/status", None).await?,
-        )?;
+        let status = match self.send(Method::GET, "/api/status", None).await {
+            Ok(body) => apply_status(&mut state, &body),
+            Err(message) => Err(message),
+        };
+        if let Err(message) = status {
+            warn!(
+                "Wifi lamp status of {} failed: {}",
+                self.address.as_str(),
+                message
+            );
+            if let Some(previous) = previous {
+                carry_status(&mut state, previous);
+            }
+        }
         Ok(state)
     }
 
@@ -484,6 +530,38 @@ mod tests {
     }
 
     #[test]
+    fn odd_numbers_do_not_cost_the_reading() {
+        let odd = LAMP
+            .replace(r#""ticks":2041"#, r#""ticks":-1"#)
+            .replace(r#""temp":31,"v":12.1,"#, r#""temp":31.6,"v":null,"#)
+            .replace(r#""mA":13"#, r#""mA":null"#);
+        assert_ne!(odd, LAMP);
+        let state = parse_lamp(odd.as_bytes()).unwrap();
+        assert_eq!(state.joints[0].ticks, 0);
+        assert_eq!(state.joints[0].ma, 0);
+        assert_eq!(state.joints[1].temp, 32);
+        assert_eq!(state.joints[1].volts, 0.0);
+        assert_eq!(state.joints[1].deg, 109.8);
+    }
+
+    #[tokio::test]
+    async fn a_failed_status_keeps_the_lamp_reading() {
+        let (client, server) = fake_lamp(vec![
+            ("200 OK", LAMP.to_string()),
+            ("500 Internal Server Error", "busy".to_string()),
+        ])
+        .await;
+        let mut previous = parse_lamp(LAMP.as_bytes()).unwrap();
+        apply_status(&mut previous, STATUS.as_bytes()).unwrap();
+
+        let state = client.state(Some(&previous)).await.unwrap();
+        assert!(state.torque);
+        assert_eq!(state.uptime_s, 623);
+        assert_eq!(state.wifi_rssi, -65);
+        server.await.unwrap();
+    }
+
+    #[test]
     fn not_a_lamp_is_an_error() {
         assert!(parse_lamp(br#"{"ok":true}"#).is_err());
         assert!(parse_lamp(b"no such action").is_err());
@@ -600,7 +678,7 @@ mod tests {
         ])
         .await;
 
-        let state = client.state().await.unwrap();
+        let state = client.state(None).await.unwrap();
         assert_eq!(state.uptime_s, 623);
         assert_eq!(client.action("wake").await.unwrap().action, "wake");
         assert_eq!(
@@ -624,6 +702,12 @@ mod tests {
         let ip = listener.local_addr().unwrap().to_string();
         drop(listener);
         let client = LampClient::new(LampAddress::parse(&ip).unwrap());
-        assert!(client.state().await.unwrap_err().contains("unreachable"));
+        assert!(
+            client
+                .state(None)
+                .await
+                .unwrap_err()
+                .contains("unreachable")
+        );
     }
 }
