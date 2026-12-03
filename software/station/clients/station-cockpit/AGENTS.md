@@ -243,10 +243,13 @@ design/out/          captured boards; generated and not kept
   once answered `settled: true`. `electron/main.ts` logs `child-process-gone`.
 - **Settle waits for a slow screen, and does not fail on it.** Where software
   draws (CI's SwiftShader), the HUD takes seconds to start and a frame can take
-  longer than the 2 s the client gives the worker to answer. Both are
-  something still on its way: `settleOnceDrawing` waits for a screen not yet
-  drawing, and a late answer is `HUD_BUSY` in `still`, asked again, within the
-  caller's timeout. Both once failed the call, early in a test, on CI only.
+  several seconds. `settleOnceDrawing` waits for a screen not yet drawing;
+  each frame request gets the caller's remaining timeout, including time
+  already spent waiting for the scene. The client once discarded every reply
+  after 2 s and asked again: a renderer taking longer could keep drawing but
+  never settle. `hud/client.test.ts` checks a slow reply, a silent worker and
+  a frame that failed. A renderer still silent at the deadline is `HUD_BUSY`
+  in `still`; drawing failures remain failures.
 - **The look is one object.** A `HudTheme` holds colours, fonts, shape and
   the robot's style. The scene carries colours and font stacks in every item,
   so the renderer decides nothing about appearance; the DOM gets the same

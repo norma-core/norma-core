@@ -2,7 +2,7 @@ import type { CameraInfo, CameraStatus, ThermalStatus } from '@normacore/station
 import { SCENE_INTERVAL_MS, type Collector, type HudCommand, type HudEvent, type ThermalHeld, type ThermalPicture } from './protocol.ts';
 import type { RobotSpec } from './robot.ts';
 import type { Scene } from './scene.ts';
-import { HUD_ANSWER_MS, HUD_BUSY, type FrameReport } from './settle.ts';
+import { HUD_BUSY, type FrameReport } from './settle.ts';
 import type { TroubleKind } from './trouble.ts';
 import type { ViewVisibilityReport } from './visibility.ts';
 
@@ -446,28 +446,30 @@ export class Hud {
   /**
    * What is still moving on the screen, and what is going wrong with the
    * drawing, in words, as the renderer says after its next tick: by then it
-   * has taken every scene sent before this asking.
+   * has taken every scene sent before this asking. The caller's remaining
+   * time is the deadline: discarding each slow reply and asking again can
+   * otherwise leave a screen that is drawing forever reported as busy.
    */
-  afterNextFrame(): Promise<FrameReport> {
+  afterNextFrame(timeoutMs: number): Promise<FrameReport> {
     if (this.disposed) {
       return Promise.reject(new Error('the HUD is gone'));
     }
-    if (!this.worker) {
-      const inline = this.inline;
-      return inline
-        ? new Promise((resolve) => inline.afterNextTick((still, failing) => resolve({ still, failing })))
-        : Promise.reject(new Error('the HUD is not drawing'));
+    if (!this.worker && !this.inline) {
+      return Promise.reject(new Error('the HUD is not drawing'));
     }
     const requestId = this.nextSettle++;
     return new Promise<FrameReport>((resolve, reject) => {
-      // A HUD that has not answered by now is still busy: a frame slow to draw, where software draws the screen, or
-      // models still being read. That is something still on its way, asked about again, and not a failure of the asking.
+      // Keep this request alive for the remaining settle budget, even when one software-rendered frame takes seconds.
       const timer = setTimeout(() => {
         this.settleWaiters.delete(requestId);
         resolve({ still: [HUD_BUSY], failing: [] });
-      }, HUD_ANSWER_MS);
+      }, timeoutMs);
       this.settleWaiters.set(requestId, { resolve, reject, timer });
-      this.worker!.postMessage({ type: 'settle', requestId } satisfies HudCommand);
+      if (this.worker) {
+        this.worker.postMessage({ type: 'settle', requestId } satisfies HudCommand);
+      } else {
+        this.inline!.afterNextTick((still, failing) => this.answerSettle({ type: 'settle', requestId, still, failing }));
+      }
     });
   }
 

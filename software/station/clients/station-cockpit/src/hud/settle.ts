@@ -34,8 +34,8 @@ export interface Screen {
   sentSince(at: number): boolean;
   /** Whether the layout is moving from one arrangement to another. */
   assembling(now: number): boolean;
-  /** What the renderer says once it has drawn what it was sent. */
-  afterNextFrame(): Promise<FrameReport>;
+  /** What the renderer says once it has drawn what it was sent, within the remaining time. */
+  afterNextFrame(timeoutMs: number): Promise<FrameReport>;
   now(): number;
   wait(ms: number): Promise<void>;
 }
@@ -43,11 +43,8 @@ export interface Screen {
 /** How often the screen is looked at again while it is not yet settled. */
 export const SETTLE_POLL_MS = 50;
 
-/** How long the renderer is given to answer after its next frame; past it, the asking counts as the renderer still busy. */
-export const HUD_ANSWER_MS = 2000;
-
-/** What is still on its way where the renderer has not answered in time. */
-export const HUD_BUSY = `the HUD busy for over ${HUD_ANSWER_MS / 1000} s: a frame slow to draw, or models still being read`;
+/** What is still on its way where the renderer has not answered within the caller's timeout. */
+export const HUD_BUSY = 'the HUD did not answer before the timeout: a frame slow to draw, or models still being read';
 
 /** What is still on its way where the console has no screen drawing yet. */
 export const NOT_DRAWING_YET = 'the screen is not drawing yet';
@@ -75,7 +72,7 @@ export async function settleOnceDrawing(drawing: () => Settling | null, timeoutM
       return { settled: false, waitedMs, still: [NOT_DRAWING_YET] };
     }
     // oxlint-disable-next-line no-await-in-loop
-    await clock.wait(SETTLE_POLL_MS);
+    await clock.wait(Math.min(SETTLE_POLL_MS, timeoutMs - waitedMs));
   }
 }
 
@@ -92,7 +89,7 @@ export async function settle(screen: Screen, timeoutMs: number): Promise<SettleR
         still.push('the layout moving to its new arrangement');
       }
       // oxlint-disable-next-line no-await-in-loop
-      const frame = await screen.afterNextFrame();
+      const frame = await screen.afterNextFrame(Math.max(0, timeoutMs - (screen.now() - start)));
       still.push(...frame.still);
       failing = frame.failing;
     }
@@ -108,6 +105,6 @@ export async function settle(screen: Screen, timeoutMs: number): Promise<SettleR
       return { settled: false, waitedMs, still };
     }
     // oxlint-disable-next-line no-await-in-loop
-    await screen.wait(SETTLE_POLL_MS);
+    await screen.wait(Math.min(SETTLE_POLL_MS, timeoutMs - waitedMs));
   }
 }

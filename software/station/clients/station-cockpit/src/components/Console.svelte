@@ -215,7 +215,7 @@
             {
               sentSince: (at) => drawing.sentSince(at),
               assembling: (now) => model.assembling(now),
-              afterNextFrame: () => drawing.afterNextFrame(),
+              afterNextFrame: (remainingMs) => drawing.afterNextFrame(remainingMs),
               now: () => performance.now(),
               wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
             },
