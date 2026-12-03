@@ -23,10 +23,13 @@ drivers:
   the last known state.
 - Commands arrive on the station `commands` queue as `STC_WIFI_LAMP_COMMAND`
   (`wifi_lamp.Command`): `action` (gesture or safe pose, `""` stops), `torque`,
-  `light` (mode, colour, brightness, speed) or `pose`. Each is recorded in
+  `light` (mode, colour, brightness, speed) or `pose` (any of the five joints
+  in degrees; joints left out keep their target). Each is recorded in
   `wifi-lamp/tx`, echoed as `WIFI_LAMP_COMMAND`, sent to the lamp, and the
   lamp's reply is written as `WIFI_LAMP_COMMAND_SUCCESS` (or `..._FAILED` /
   `..._REJECTED` with the reason).
+- A pose the lamp refuses because the shade would hit the desk (`floorBlocked`
+  in its reply) is recorded as `WIFI_LAMP_COMMAND_FAILED`.
 - After a command the lamp is read again 1 s later, and every second while a
   gesture is running (up to 30 s); then the update interval starts over.
 - Every `RxEnvelope` carries the whole state, so the newest entry is enough to

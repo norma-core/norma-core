@@ -31,3 +31,17 @@ export function wifiLampBrightnessCommand(bri: number): wifi_lamp.ICommand {
   const value = Number.isFinite(bri) ? clamp(bri, 0, WIFI_LAMP_BRI_MAX) : 0;
   return { light: { hasBri: true, bri: value } };
 }
+
+/** The lamp's joint names, base to head, as /api/pose takes them. */
+export const WIFI_LAMP_JOINTS = ['yaw', 'shoulder', 'elbow', 'wrist', 'roll'] as const;
+export type WifiLampJointName = (typeof WIFI_LAMP_JOINTS)[number];
+
+export function isWifiLampJointName(name: string | null | undefined): name is WifiLampJointName {
+  return (WIFI_LAMP_JOINTS as readonly string[]).includes(name ?? '');
+}
+
+/** Moves one joint; the lamp keeps the others at their target. */
+export function wifiLampJointCommand(joint: WifiLampJointName, deg: number): wifi_lamp.ICommand {
+  const value = Number.isFinite(deg) ? Math.round(Math.min(180, Math.max(-180, deg))) : 0;
+  return { pose: { [joint]: value } };
+}

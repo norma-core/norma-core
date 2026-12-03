@@ -4,6 +4,7 @@ import DeviceMetricPill from '@/components/DeviceMetricPill';
 import DeviceStatusBadge from '@/components/DeviceStatusBadge';
 import DeviceWidgetShell from '@/components/DeviceWidgetShell';
 import Ring from './Ring';
+import LampArm3D from './LampArm3D';
 import {
   WIFI_LAMP_BRI_MAX,
   sendWifiLampCommand,
@@ -13,6 +14,8 @@ import {
   wifiLampModeCommand,
   wifiLampStopCommand,
   wifiLampTorqueCommand,
+  isWifiLampJointName,
+  wifiLampJointCommand,
 } from '../commands';
 import {
   formatUptime,
@@ -69,33 +72,57 @@ function BrightnessSlider({ value, stateKey, disabled }: { value: number; stateK
   );
 }
 
-function Joints({ joints }: { joints: wifi_lamp.IJoint[] }) {
+function JointSlider({ joint, stateKey, disabled }: { joint: wifi_lamp.IJoint; stateKey: string; disabled: boolean }) {
+  const id = useId();
+  const name = joint.name ?? '';
+  const min = Math.round(joint.min ?? -90);
+  const max = Math.round(joint.max ?? 90);
+  const target = Math.round(joint.target ?? 0);
+  const [draft, setDraft] = useState<number | null>(null);
+  useEffect(() => setDraft(null), [stateKey]);
+  const shown = draft ?? target;
+  const commit = () => {
+    if (draft !== null && draft !== target && isWifiLampJointName(name)) {
+      send(wifiLampJointCommand(name, draft));
+    }
+  };
+  return (
+    <div className={`min-w-0 ${joint.ok ? '' : 'text-accent-critical'}`}>
+      <div className="mb-0.5 flex items-center justify-between gap-2 text-[10px] uppercase text-text-label">
+        <label htmlFor={id}>{name || `#${joint.id ?? '?'}`}{joint.ok ? '' : ' · no reply'}</label>
+        <span className="font-mono text-xs normal-case text-text-primary" title="target → measured">
+          {shown}° <span className="text-text-muted">→ {(joint.deg ?? 0).toFixed(1)}°</span>
+          <span className="ml-1.5 text-text-muted">{joint.temp ?? 0}°C {joint.ma ?? 0} mA</span>
+        </span>
+      </div>
+      <input
+        id={id}
+        type="range"
+        className="w-full"
+        min={min}
+        max={max}
+        step={1}
+        value={Math.min(max, Math.max(min, shown))}
+        disabled={disabled || !isWifiLampJointName(name)}
+        onChange={(event) => setDraft(event.currentTarget.valueAsNumber)}
+        onPointerUp={commit}
+        onKeyUp={commit}
+        onBlur={commit}
+      />
+    </div>
+  );
+}
+
+function Joints({ joints, stateKey, disabled }: { joints: wifi_lamp.IJoint[]; stateKey: string; disabled: boolean }) {
   if (joints.length === 0) {
     return null;
   }
   return (
-    <table className="w-full text-[11px]">
-      <thead>
-        <tr className="text-[10px] uppercase text-text-label">
-          <th className="text-left font-normal">Joint</th>
-          <th className="text-right font-normal">Deg</th>
-          <th className="text-right font-normal">Target</th>
-          <th className="text-right font-normal">°C</th>
-          <th className="text-right font-normal">mA</th>
-        </tr>
-      </thead>
-      <tbody className="font-mono text-text-primary">
-        {joints.map((joint) => (
-          <tr key={joint.id ?? joint.name} className={joint.ok ? '' : 'text-accent-critical'}>
-            <td className="font-sans">{joint.name || `#${joint.id ?? '?'}`}</td>
-            <td className="text-right">{(joint.deg ?? 0).toFixed(1)}</td>
-            <td className="text-right text-text-muted">{(joint.target ?? 0).toFixed(0)}</td>
-            <td className="text-right">{joint.temp ?? 0}</td>
-            <td className="text-right">{joint.ma ?? 0}</td>
-          </tr>
-        ))}
-      </tbody>
-    </table>
+    <div className="grid grid-cols-1 gap-1">
+      {joints.map((joint) => (
+        <JointSlider key={joint.id ?? joint.name} joint={joint} stateKey={stateKey} disabled={disabled} />
+      ))}
+    </div>
   );
 }
 
@@ -223,7 +250,11 @@ function WifiLampLiveView({ rx }: WifiLampLiveViewProps) {
           </div>
 
           <div className="rounded bg-surface-primary/70 px-2 py-1.5">
-            <Joints joints={state.joints ?? []} />
+            <LampArm3D joints={state.joints ?? []} />
+            <div className="mt-1.5 mb-1 text-[10px] uppercase text-text-label">
+              Joints{!state.torque && <span className="normal-case text-text-muted"> · turn torque on to move</span>}
+            </div>
+            <Joints joints={state.joints ?? []} stateKey={stateKeyRef.current} disabled={disabled || !state.torque} />
           </div>
         </div>
       )}

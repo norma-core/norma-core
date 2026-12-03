@@ -8,7 +8,7 @@
 //! [`FOLLOW_UP_MAX`]), so a gesture is seen to its end; then the regular update
 //! interval starts over.
 
-use crate::service::{LampAddress, LampClient, carry_status};
+use crate::service::{LampAddress, LampClient, carry_status, pose_joints};
 use crate::wifi_lamp_proto::{
     Command, LampState, RxEnvelope, SetLight, SetPose, TxEnvelope, WifiLampSignalType,
     command::Kind,
@@ -206,13 +206,12 @@ fn validate_command(command: &Command) -> Result<Request, String> {
             Ok(Request::Light(light.clone()))
         }
         Some(Kind::Pose(pose)) => {
-            for (name, value) in [
-                ("yaw", pose.yaw),
-                ("shoulder", pose.shoulder),
-                ("elbow", pose.elbow),
-                ("wrist", pose.wrist),
-                ("roll", pose.roll),
-            ] {
+            let joints = pose_joints(pose);
+            if joints.iter().all(|(_, value)| value.is_none()) {
+                return Err("pose sets no joint".to_string());
+            }
+            for (name, value) in joints {
+                let Some(value) = value else { continue };
                 if !value.is_finite() || value.abs() > POSE_DEG_MAX {
                     return Err(format!("{name} {value} is outside ±{POSE_DEG_MAX}°"));
                 }
@@ -413,6 +412,16 @@ async fn poll(client: &LampClient, recorder: &Recorder, known: &Mutex<Known>, fi
     known.moving()
 }
 
+/// The lamp answers a pose that would put the shade into the desk with its state
+/// and `floorBlocked`, without moving.
+fn refused_pose(state: LampState) -> Result<LampState, String> {
+    if state.floor_blocked {
+        Err("refused by the lamp: the shade would hit the desk".to_string())
+    } else {
+        Ok(state)
+    }
+}
+
 async fn run_command(
     client: &LampClient,
     recorder: &Recorder,
@@ -424,7 +433,7 @@ async fn run_command(
         Request::Gesture(name) => client.action(name).await,
         Request::Torque(on) => client.torque(*on).await,
         Request::Light(light) => client.light(light).await,
-        Request::Pose(pose) => client.pose(pose).await,
+        Request::Pose(pose) => client.pose(pose).await.and_then(refused_pose),
     };
 
     let mut known = known.lock();
@@ -544,9 +553,8 @@ mod tests {
         );
         assert!(
             validate_command(&cmd(Kind::Pose(SetPose {
-                shoulder: 110.0,
-                elbow: -40.0,
-                wrist: -30.0,
+                shoulder: Some(110.0),
+                elbow: Some(-40.0),
                 speed: 900,
                 ..Default::default()
             })))
@@ -555,7 +563,18 @@ mod tests {
     }
 
     #[test]
+    fn a_pose_into_the_desk_is_a_failure() {
+        assert!(refused_pose(state("")).is_ok());
+        let blocked = LampState {
+            floor_blocked: true,
+            ..Default::default()
+        };
+        assert!(refused_pose(blocked).unwrap_err().contains("desk"));
+    }
+
+    #[test]
     fn rejects_bad_commands() {
+        assert!(validate_command(&cmd(Kind::Pose(SetPose::default()))).is_err());
         assert!(validate_command(&Command { kind: None }).is_err());
         assert!(validate_command(&cmd(Kind::Action("../x".into()))).is_err());
         assert!(validate_command(&cmd(Kind::Action("a".repeat(40)))).is_err());
@@ -586,20 +605,21 @@ mod tests {
         let pose = |p: SetPose| validate_command(&cmd(Kind::Pose(p)));
         assert!(
             pose(SetPose {
-                yaw: f32::NAN,
+                yaw: Some(f32::NAN),
                 ..Default::default()
             })
             .is_err()
         );
         assert!(
             pose(SetPose {
-                elbow: 200.0,
+                elbow: Some(200.0),
                 ..Default::default()
             })
             .is_err()
         );
         assert!(
             pose(SetPose {
+                yaw: Some(0.0),
                 speed: 5000,
                 ..Default::default()
             })

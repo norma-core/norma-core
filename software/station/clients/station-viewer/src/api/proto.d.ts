@@ -16626,19 +16626,19 @@ export namespace wifi_lamp {
         constructor(properties?: wifi_lamp.ISetPose);
 
         /** SetPose yaw. */
-        public yaw: number;
+        public yaw?: (number|null);
 
         /** SetPose shoulder. */
-        public shoulder: number;
+        public shoulder?: (number|null);
 
         /** SetPose elbow. */
-        public elbow: number;
+        public elbow?: (number|null);
 
         /** SetPose wrist. */
-        public wrist: number;
+        public wrist?: (number|null);
 
         /** SetPose roll. */
-        public roll: number;
+        public roll?: (number|null);
 
         /** SetPose speed. */
         public speed: number;

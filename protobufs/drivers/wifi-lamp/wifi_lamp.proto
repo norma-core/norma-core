@@ -88,13 +88,15 @@ message SetLight {
     uint32 spd     = 5; // 0 = keep
 }
 
+// Joint targets in degrees; a joint left out keeps its target. The lamp clamps
+// each to its limits and refuses a pose that would put the shade into the desk.
 message SetPose {
-    float yaw      = 1;
-    float shoulder = 2;
-    float elbow    = 3;
-    float wrist    = 4;
-    float roll     = 5;
-    uint32 speed   = 6; // 0 = the lamp's default
+    optional float yaw      = 1;
+    optional float shoulder = 2;
+    optional float elbow    = 3;
+    optional float wrist    = 4;
+    optional float roll     = 5;
+    uint32 speed            = 6; // 0 = keep the lamp's speed
 }
 
 message Command {

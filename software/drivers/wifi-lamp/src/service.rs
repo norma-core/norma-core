@@ -303,18 +303,29 @@ pub fn light_body(light: &SetLight) -> Value {
     Value::Object(body)
 }
 
+/// The joints a pose sets, in the lamp's order and with its names.
+pub fn pose_joints(pose: &SetPose) -> [(&'static str, Option<f32>); 5] {
+    [
+        ("yaw", pose.yaw),
+        ("shoulder", pose.shoulder),
+        ("elbow", pose.elbow),
+        ("wrist", pose.wrist),
+        ("roll", pose.roll),
+    ]
+}
+
+/// Only the joints that are set: the lamp keeps the others at their target.
 pub fn pose_body(pose: &SetPose) -> Value {
-    let mut body = json!({
-        "yaw": pose.yaw,
-        "shoulder": pose.shoulder,
-        "elbow": pose.elbow,
-        "wrist": pose.wrist,
-        "roll": pose.roll,
-    });
-    if pose.speed != 0 {
-        body["speed"] = json!(pose.speed);
+    let mut body = Map::new();
+    for (name, value) in pose_joints(pose) {
+        if let Some(value) = value {
+            body.insert(name.into(), json!(value));
+        }
     }
-    body
+    if pose.speed != 0 {
+        body.insert("speed".into(), json!(pose.speed));
+    }
+    Value::Object(body)
 }
 
 /// The text to show for a refused request: the lamp sends plain text.
@@ -512,12 +523,19 @@ mod tests {
         assert_eq!(light_body(&light), json!({"color": "#ff0000", "spd": 20}));
 
         let pose = SetPose {
-            shoulder: 90.0,
+            shoulder: Some(90.0),
+            ..Default::default()
+        };
+        assert_eq!(pose_body(&pose), json!({"shoulder": 90.0}));
+        let pose = SetPose {
+            yaw: Some(-30.0),
+            roll: Some(0.0),
+            speed: 600,
             ..Default::default()
         };
         assert_eq!(
             pose_body(&pose),
-            json!({"yaw": 0.0, "shoulder": 90.0, "elbow": 0.0, "wrist": 0.0, "roll": 0.0})
+            json!({"yaw": -30.0, "roll": 0.0, "speed": 600})
         );
     }
 

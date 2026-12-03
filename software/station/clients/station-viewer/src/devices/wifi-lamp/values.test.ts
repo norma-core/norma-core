@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { wifi_lamp } from '@/api/proto.js';
-import { wifiLampBrightnessCommand, wifiLampColorCommand, wifiLampStopCommand } from './command-builders';
+import { wifiLampBrightnessCommand, wifiLampColorCommand, wifiLampJointCommand, wifiLampStopCommand } from './command-builders';
 import { formatUptime, formatWifiLampCommand, ringColors, splitActions, wifiLampSignalLabel } from './values';
 
 describe('wifi lamp values', () => {
@@ -35,7 +35,9 @@ describe('wifi lamp values', () => {
     expect(formatWifiLampCommand(roundTrip({ torque: false }))).toBe('torque off');
     expect(formatWifiLampCommand(roundTrip(wifiLampBrightnessCommand(0)))).toBe('light bri 0');
     expect(formatWifiLampCommand(roundTrip(wifiLampColorCommand('#FFB15C')))).toBe('light #ffb15c');
-    expect(formatWifiLampCommand(roundTrip({ pose: { shoulder: 110, elbow: -40.4 } }))).toBe('pose 0/110/-40/0/0');
+    expect(formatWifiLampCommand(roundTrip({ pose: { shoulder: 110, elbow: -40.4 } }))).toBe('pose shoulder 110 elbow -40');
+    expect(formatWifiLampCommand(roundTrip(wifiLampJointCommand('yaw', 0)))).toBe('pose yaw 0');
+    expect(formatWifiLampCommand(roundTrip(wifiLampJointCommand('roll', 300.6)))).toBe('pose roll 180');
   });
 
   it('clamps brightness', () => {

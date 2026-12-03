@@ -1,8 +1,11 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { wifi_lamp } from '@/api/proto.js';
 import WifiLampExpanded from './WifiLampExpanded';
+
+// WebGL does not run here; the 3D view has its own mapping test (arm.test.ts).
+vi.mock('@/devices/wifi-lamp/ui/LampArm3D', () => ({ default: () => null }));
 import { formatJointAngles, formatWifiLampSummary } from '@/devices/wifi-lamp/values';
 
 const Signal = wifi_lamp.WifiLampSignalType;

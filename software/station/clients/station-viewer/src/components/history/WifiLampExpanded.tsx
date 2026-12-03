@@ -1,5 +1,6 @@
 import { wifi_lamp } from '@/api/proto.js';
 import Ring from '@/devices/wifi-lamp/ui/Ring';
+import LampArm3D from '@/devices/wifi-lamp/ui/LampArm3D';
 import {
   formatUptime,
   formatWifiLampCommand,
@@ -138,7 +139,12 @@ export default function WifiLampExpanded({ data }: WifiLampExpandedProps) {
             </div>
           </div>
 
-          {(state.joints ?? []).length > 0 && <JointsTable joints={state.joints ?? []} />}
+          {(state.joints ?? []).length > 0 && (
+            <div className="grid grid-cols-1 gap-2 lg:grid-cols-[minmax(0,20rem)_1fr]">
+              <LampArm3D joints={state.joints ?? []} />
+              <JointsTable joints={state.joints ?? []} />
+            </div>
+          )}
 
           <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-text-muted">
             <Field label="WiFi" value={`${state.wifiSsid || '--'} ${state.wifiRssi ?? 0} dBm`} />

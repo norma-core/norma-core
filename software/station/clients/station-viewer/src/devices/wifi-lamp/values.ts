@@ -88,8 +88,11 @@ export function formatWifiLampCommand(command: wifi_lamp.ICommand | null | undef
   }
   if (command.pose) {
     const p = command.pose;
-    const q = [p.yaw, p.shoulder, p.elbow, p.wrist, p.roll].map((v) => Math.round(v ?? 0));
-    return `pose ${q.join('/')}`;
+    const parts = (['yaw', 'shoulder', 'elbow', 'wrist', 'roll'] as const)
+      .filter((name) => p[name] !== null && p[name] !== undefined)
+      .map((name) => `${name} ${Math.round(p[name] ?? 0)}`);
+    if (p.speed) parts.push(`speed ${p.speed}`);
+    return parts.length > 0 ? `pose ${parts.join(' ')}` : 'pose (empty)';
   }
   return 'empty command';
 }

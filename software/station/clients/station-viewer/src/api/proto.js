@@ -48372,43 +48372,43 @@ export const wifi_lamp = $root.wifi_lamp = (() => {
 
         /**
          * SetPose yaw.
-         * @member {number} yaw
+         * @member {number|null|undefined} yaw
          * @memberof wifi_lamp.SetPose
          * @instance
          */
-        SetPose.prototype.yaw = 0;
+        SetPose.prototype.yaw = null;
 
         /**
          * SetPose shoulder.
-         * @member {number} shoulder
+         * @member {number|null|undefined} shoulder
          * @memberof wifi_lamp.SetPose
          * @instance
          */
-        SetPose.prototype.shoulder = 0;
+        SetPose.prototype.shoulder = null;
 
         /**
          * SetPose elbow.
-         * @member {number} elbow
+         * @member {number|null|undefined} elbow
          * @memberof wifi_lamp.SetPose
          * @instance
          */
-        SetPose.prototype.elbow = 0;
+        SetPose.prototype.elbow = null;
 
         /**
          * SetPose wrist.
-         * @member {number} wrist
+         * @member {number|null|undefined} wrist
          * @memberof wifi_lamp.SetPose
          * @instance
          */
-        SetPose.prototype.wrist = 0;
+        SetPose.prototype.wrist = null;
 
         /**
          * SetPose roll.
-         * @member {number} roll
+         * @member {number|null|undefined} roll
          * @memberof wifi_lamp.SetPose
          * @instance
          */
-        SetPose.prototype.roll = 0;
+        SetPose.prototype.roll = null;
 
         /**
          * SetPose speed.
@@ -48417,6 +48417,39 @@ export const wifi_lamp = $root.wifi_lamp = (() => {
          * @instance
          */
         SetPose.prototype.speed = 0;
+
+        // OneOf field names bound to virtual getters and setters
+        let $oneOfFields;
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(SetPose.prototype, "_yaw", {
+            get: $util.oneOfGetter($oneOfFields = ["yaw"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(SetPose.prototype, "_shoulder", {
+            get: $util.oneOfGetter($oneOfFields = ["shoulder"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(SetPose.prototype, "_elbow", {
+            get: $util.oneOfGetter($oneOfFields = ["elbow"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(SetPose.prototype, "_wrist", {
+            get: $util.oneOfGetter($oneOfFields = ["wrist"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(SetPose.prototype, "_roll", {
+            get: $util.oneOfGetter($oneOfFields = ["roll"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
 
         /**
          * Creates a new SetPose instance using the specified properties.
@@ -48557,21 +48590,32 @@ export const wifi_lamp = $root.wifi_lamp = (() => {
                 long = 0;
             if (long > $util.recursionLimit)
                 return "maximum nesting depth exceeded";
-            if (message.yaw != null && message.hasOwnProperty("yaw"))
+            let properties = {};
+            if (message.yaw != null && message.hasOwnProperty("yaw")) {
+                properties._yaw = 1;
                 if (typeof message.yaw !== "number")
                     return "yaw: number expected";
-            if (message.shoulder != null && message.hasOwnProperty("shoulder"))
+            }
+            if (message.shoulder != null && message.hasOwnProperty("shoulder")) {
+                properties._shoulder = 1;
                 if (typeof message.shoulder !== "number")
                     return "shoulder: number expected";
-            if (message.elbow != null && message.hasOwnProperty("elbow"))
+            }
+            if (message.elbow != null && message.hasOwnProperty("elbow")) {
+                properties._elbow = 1;
                 if (typeof message.elbow !== "number")
                     return "elbow: number expected";
-            if (message.wrist != null && message.hasOwnProperty("wrist"))
+            }
+            if (message.wrist != null && message.hasOwnProperty("wrist")) {
+                properties._wrist = 1;
                 if (typeof message.wrist !== "number")
                     return "wrist: number expected";
-            if (message.roll != null && message.hasOwnProperty("roll"))
+            }
+            if (message.roll != null && message.hasOwnProperty("roll")) {
+                properties._roll = 1;
                 if (typeof message.roll !== "number")
                     return "roll: number expected";
+            }
             if (message.speed != null && message.hasOwnProperty("speed"))
                 if (!$util.isInteger(message.speed))
                     return "speed: integer expected";
@@ -48622,24 +48666,33 @@ export const wifi_lamp = $root.wifi_lamp = (() => {
             if (!options)
                 options = {};
             let object = {};
-            if (options.defaults) {
-                object.yaw = 0;
-                object.shoulder = 0;
-                object.elbow = 0;
-                object.wrist = 0;
-                object.roll = 0;
+            if (options.defaults)
                 object.speed = 0;
-            }
-            if (message.yaw != null && message.hasOwnProperty("yaw"))
+            if (message.yaw != null && message.hasOwnProperty("yaw")) {
                 object.yaw = options.json && !isFinite(message.yaw) ? String(message.yaw) : message.yaw;
-            if (message.shoulder != null && message.hasOwnProperty("shoulder"))
+                if (options.oneofs)
+                    object._yaw = "yaw";
+            }
+            if (message.shoulder != null && message.hasOwnProperty("shoulder")) {
                 object.shoulder = options.json && !isFinite(message.shoulder) ? String(message.shoulder) : message.shoulder;
-            if (message.elbow != null && message.hasOwnProperty("elbow"))
+                if (options.oneofs)
+                    object._shoulder = "shoulder";
+            }
+            if (message.elbow != null && message.hasOwnProperty("elbow")) {
                 object.elbow = options.json && !isFinite(message.elbow) ? String(message.elbow) : message.elbow;
-            if (message.wrist != null && message.hasOwnProperty("wrist"))
+                if (options.oneofs)
+                    object._elbow = "elbow";
+            }
+            if (message.wrist != null && message.hasOwnProperty("wrist")) {
                 object.wrist = options.json && !isFinite(message.wrist) ? String(message.wrist) : message.wrist;
-            if (message.roll != null && message.hasOwnProperty("roll"))
+                if (options.oneofs)
+                    object._wrist = "wrist";
+            }
+            if (message.roll != null && message.hasOwnProperty("roll")) {
                 object.roll = options.json && !isFinite(message.roll) ? String(message.roll) : message.roll;
+                if (options.oneofs)
+                    object._roll = "roll";
+            }
             if (message.speed != null && message.hasOwnProperty("speed"))
                 object.speed = message.speed;
             return object;
