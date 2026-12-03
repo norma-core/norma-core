@@ -1485,6 +1485,10 @@ test('two stations are two sites of one console: each with its own bench and its
     // The screen goes to the new arrangement rather than jumping: the two benches end up as wide as each other.
     // The screen goes to the new arrangement rather than jumping: wait until it has arrived, as a person would.
     const still = async (): Promise<void> => {
+      // Two readings alike are not enough alone: where software draws the screen, a frame can take longer than the wait
+      // between them, and on CI the recordings band was read on its way into place, 60 high of the more than 90 it settles at.
+      const settled = await call('console.settle', { timeout: 30 });
+      expect(settled.result?.settled, JSON.stringify(settled)).toBe(true);
       let was: string | null = null;
       await expect.poll(async () => {
         const now = JSON.stringify((await regions()).sites.map((own) => [own.bench, own.timeline]));
