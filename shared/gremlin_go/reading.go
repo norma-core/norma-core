@@ -11,13 +11,19 @@ func (p *Reader) ReadTagAt(offset int) (ProtoWireNumber, ProtoWireType, int, err
 		return 0, 0, 0, fmt.Errorf("invalid tag")
 	}
 
-	if tagData>>3 > uint64(math.MaxInt32) {
+	if tagData>>3 == 0 || tagData>>3 > (1<<29)-1 {
 		return 0, 0, 0, fmt.Errorf("tag number out of range")
 	}
 	return ProtoWireNumber(tagData >> 3), ProtoWireType(tagData & 7), tagSize, nil
 }
 
+// SkipData validates and skips the wire value at offset. On success, the
+// returned offset is within the source buffer. Length-delimited contents
+// remain opaque: this does not validate embedded messages or packed values.
 func (p *Reader) SkipData(offset int, protoType ProtoWireType) (int, error) {
+	if uint(offset) > uint(len(p.buf)) {
+		return 0, fmt.Errorf("field offset out of range")
+	}
 	switch protoType {
 	case VarIntType:
 		varIntSize, err := p.getVarIntSize(offset)
@@ -26,37 +32,57 @@ func (p *Reader) SkipData(offset int, protoType ProtoWireType) (int, error) {
 		}
 		return offset + varIntSize, nil
 	case Fixed32Type:
+		if len(p.buf)-offset < 4 {
+			return 0, fmt.Errorf("truncated fixed32")
+		}
 		return offset + 4, nil
 	case Fixed64Type:
+		if len(p.buf)-offset < 8 {
+			return 0, fmt.Errorf("truncated fixed64")
+		}
 		return offset + 8, nil
 	case BytesType:
 		size, sizeSize := p.readVarIntAt(offset)
 		if sizeSize < 0 {
 			return 0, fmt.Errorf("invalid varint")
 		}
-		return offset + sizeSize + int(size), nil
+		offset += sizeSize
+		// Compare before converting the uint64 length or adding it to the
+		// offset: both operations could otherwise overflow int.
+		if size > uint64(len(p.buf)-offset) {
+			return 0, fmt.Errorf("truncated bytes")
+		}
+		return offset + int(size), nil
 	case StartGroupType: // deprecated, but need to skip
-		for {
+		// Track nesting iteratively so untrusted groups cannot grow the
+		// call stack. Length-delimited contents remain opaque and lazy.
+		depth := 1
+		for depth > 0 {
 			_, cType, tagSize, err := p.ReadTagAt(offset)
 			if err != nil {
 				return 0, err
 			}
 			offset += tagSize
-			if cType == EndGroupType {
-				return offset, nil
-			}
-			offset, err = p.SkipData(offset, cType)
-			if err != nil {
-				return 0, err
+			switch cType {
+			case StartGroupType:
+				depth++
+			case EndGroupType:
+				depth--
+			default:
+				offset, err = p.SkipData(offset, cType)
+				if err != nil {
+					return 0, err
+				}
 			}
 		}
+		return offset, nil
 	}
 
 	return 0, fmt.Errorf("invalid wire type while skipping data: %v", protoType)
 }
 
 func (p *Reader) HasNext(offset int, size int) bool {
-	return offset+size < len(p.buf)
+	return uint(offset) < uint(len(p.buf)) && uint(size) < uint(len(p.buf)-offset)
 }
 
 func (p *Reader) getVarIntSize(offset int) (int, error) {
@@ -64,7 +90,11 @@ func (p *Reader) getVarIntSize(offset int) (int, error) {
 		if !p.HasNext(offset, i) {
 			return 0, fmt.Errorf("invalid varint, not enough bytes")
 		}
-		if p.buf[offset+i] < 0x80 {
+		b := p.buf[offset+i]
+		if i == 9 && b > 1 {
+			return 0, fmt.Errorf("varint overflow")
+		}
+		if b < 0x80 {
 			return i + 1, nil
 		}
 	}
