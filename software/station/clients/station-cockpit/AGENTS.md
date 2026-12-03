@@ -65,8 +65,13 @@ Two local-storage settings in the renderer force a fallback, to see it:
 `normacore-cockpit.hud = main` draws on the main thread instead of in the
 worker; `normacore-cockpit.backend = webgl` draws with WebGL instead of WebGPU,
 which is what a machine without WebGPU gets. A third is for tests:
-`normacore-cockpit.gc = "500 250"` has PixiJS's collector free what was not
-drawn for 500 ms, looking every 250 ms, in place of a minute and half a minute.
+`normacore-cockpit.gc = "10000 1000"` has PixiJS's collector free what was not
+drawn for 10 s, looking every second, in place of a minute and half a minute.
+Keep the time unused above the slowest frame the machine draws: PixiJS marks
+what a frame uses with the time the frame began and looks once it has ended,
+so a slower frame has what it just drew freed under it. At half a second the
+e2e case's HUD stopped answering on CI, where software draws; with frames
+slowed to 0.6 s, WebGPU's recorded draws pointed at freed buffers.
 
 ## What this is
 

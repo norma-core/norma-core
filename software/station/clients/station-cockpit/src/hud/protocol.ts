@@ -65,7 +65,11 @@ export interface ThermalPicture {
   average: number | null;
 }
 
-/** When PixiJS's collector frees what was not drawn, and how often it looks, in milliseconds. */
+/**
+ * When PixiJS's collector frees what was not drawn, and how often it looks, in milliseconds. `unusedMs` must be
+ * above the slowest frame: PixiJS marks what a frame uses with the time the frame began and looks once it has
+ * ended, so a slower frame has what it just drew freed under it.
+ */
 export interface Collector {
   unusedMs: number;
   everyMs: number;

@@ -550,12 +550,19 @@ for (const backend of ['webgpu', 'webgl'] as const) {
         faults.push(message.text());
       }
     });
+    // How long the screen is given to settle, in seconds: and so how long any one frame may take.
+    const settleS = 10;
+    // The collector frees what was not drawn for as long, and looks every second: in place of a minute and half a
+    // minute. PixiJS marks what a frame uses with the time the frame began, and looks once it has ended, so a frame
+    // slower than the time unused has what it just drew freed under it. Where software draws, as on CI, a frame takes
+    // up to seconds: at half a second the HUD stopped answering there, and on WebGPU the views' recorded draws pointed
+    // at freed buffers. A frame slower than this fails the settling anyway.
+    const collector = { unusedMs: settleS * 1000, everyMs: 1000 };
     try {
-      // The collector frees what was not drawn for half a second, and looks four times a second: in place of a minute and half a minute.
-      await page.addInitScript((asked) => {
-        localStorage.setItem('normacore-cockpit.gc', '500 250');
+      await page.addInitScript(([asked, gc]) => {
+        localStorage.setItem('normacore-cockpit.gc', gc);
         localStorage.setItem('normacore-cockpit.backend', asked);
-      }, backend);
+      }, [backend, `${collector.unusedMs} ${collector.everyMs}`] as const);
       await page.reload();
       await page.getByLabel('Station address').fill(station.url);
       await page.getByRole('button', { name: 'Connect' }).click();
@@ -575,7 +582,7 @@ for (const backend of ['webgpu', 'webgl'] as const) {
       const placed = await call('layout.apply', { op: 'place', component: { kind: 'bench', key: 'beside', options: { frustums: 'all' } }, side: 'right', weight: 1 });
       expect(placed.ok, JSON.stringify(placed)).toBe(true);
       const drawnCleanly = async (when: string): Promise<void> => {
-        const answer = await call('console.settle', { timeout: 10 });
+        const answer = await call('console.settle', { timeout: settleS });
         expect(answer.ok, `${when}: ${JSON.stringify(answer)}`).toBe(true);
         expect(answer.result!.failing, `${when}: ${JSON.stringify(answer)}`).toBeUndefined();
         expect(answer.result!.settled, `${when}: ${JSON.stringify(answer)}`).toBe(true);
@@ -583,11 +590,12 @@ for (const backend of ['webgpu', 'webgl'] as const) {
       await drawnCleanly('two views placed');
       const tree = (await call('layout.get')).result!.tree as unknown;
 
-      // Both views off the screen while the collector runs several times over; the timeline is still drawn meanwhile.
+      // Both views off the screen until what they left is past the time unused and the collector has looked twice since;
+      // the timeline is still drawn meanwhile.
       const without = await call('layout.set', { kind: 'timeline' });
       expect(without.ok, JSON.stringify(without)).toBe(true);
       await drawnCleanly('benches off the screen');
-      await page.waitForTimeout(2000);
+      await page.waitForTimeout(collector.unusedMs + 2 * collector.everyMs);
 
       // Back as they were: both drawn, and nothing the device refused.
       const back = await call('layout.set', tree);
