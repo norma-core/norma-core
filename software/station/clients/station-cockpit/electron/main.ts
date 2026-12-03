@@ -114,7 +114,7 @@ const captureScreen: Capture = async (asked) => {
     throw new Error('the console has no window open');
   }
   // The content's size in the window's own pixels; the picture comes at the screen's density, and is brought to this times the scale asked for.
-  const [width] = window.getContentSize();
+  const [width, height] = window.getContentSize();
   const rect =
     asked.rect === undefined
       ? undefined
@@ -133,7 +133,11 @@ const captureScreen: Capture = async (asked) => {
   if (picture.isEmpty()) {
     throw new Error('the window gave an empty picture');
   }
-  const image = picture.resize({ width: Math.max(1, Math.round((rect?.width ?? width) * asked.scale)) });
+  // Both sides are given: from the width alone the height is cut down, not rounded, so half of a window 973 high came out 486.
+  const image = picture.resize({
+    width: Math.max(1, Math.round((rect?.width ?? width) * asked.scale)),
+    height: Math.max(1, Math.round((rect?.height ?? height) * asked.scale)),
+  });
   const { width: made, height: madeHeight } = image.getSize();
   return asked.format === 'jpeg'
     ? { data: image.toJPEG(JPEG_QUALITY).toString('base64'), mimeType: 'image/jpeg', width: made, height: madeHeight }
