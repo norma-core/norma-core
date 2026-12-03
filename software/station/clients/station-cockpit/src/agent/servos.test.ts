@@ -210,14 +210,21 @@ describe('servos.move and servos.release', () => {
     };
     const said = result(await servoCall('servos.release', { bus: 'SER', motor: 1 }, worldWith(servos, changes)));
     expect(said.words).toContain('motor 1 released at 2000');
+    // The call keeps what it answered, and gains the change's receipt.
+    expect(said).toMatchObject({ site: 'arc', bus: 'SER', motors: [{ id: 1, torque: false }], receipt: { change: 1, by: 'agent' } });
     expect(changes.since().changes).toEqual([
       { change: 1, by: 'agent', atMs: 5000, doneAtMs: clock.now, changed: [{ site: 'arc', robot: 'bus:SER|/dev/ttyACM0', said: 'motor 1 released at 2000' }] },
     ]);
     expect(clock.now).toBeGreaterThanOrEqual(5300);
     // Free already: nothing is written, and nothing is logged. Nor for a move to where the joint is.
-    await servoCall('servos.release', { bus: 'SER' }, worldWith(servosFor(true), changes));
-    await servoCall('servos.move', { bus: 'SER', motor: 1, to: 2000 }, worldWith(servosFor(true), changes));
+    const free = result(await servoCall('servos.release', { bus: 'SER' }, worldWith(servosFor(true), changes)));
+    const there = result(await servoCall('servos.move', { bus: 'SER', motor: 1, to: 2000 }, worldWith(servosFor(true), changes)));
     expect(changes.latest).toBe(1);
+    // A call that changed nothing has no receipt, and its words say that nothing moved.
+    expect(free).not.toHaveProperty('receipt');
+    expect(free.words).toContain('was already free');
+    expect(there).not.toHaveProperty('receipt');
+    expect(there.words).toContain('already at 2000');
   });
 });
 

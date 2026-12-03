@@ -277,20 +277,15 @@ export function attachAgentLink(world: World): () => void {
       if (method === 'console.settle') {
         return await consoleSettle(params, world);
       }
-      // What a call alters is the agent's change, and one change: every call alters what it does before it first
-      // waits, which is as far as the log gathers. A servo's move ends after a wait, and is noted as the agent's then.
-      const { made } = world.changes().together(
-        () =>
-          method.startsWith('servos.')
-            ? servoCall(method, params, world, site)
-            : method.startsWith('views.')
-              ? viewsCall(method, params, world, site)
-              : method.startsWith('signals.')
-                ? signalsCall(method, params, world, site)
-                : callAgent(method, params, world, site),
-        'agent',
-      );
-      return await made;
+      // What a call alters is the agent's change: each method that alters something makes it so where it does (`asAgent`),
+      // and answers with the change's receipt.
+      return method.startsWith('servos.')
+        ? await servoCall(method, params, world, site)
+        : method.startsWith('views.')
+          ? await viewsCall(method, params, world, site)
+          : method.startsWith('signals.')
+            ? await signalsCall(method, params, world, site)
+            : callAgent(method, params, world, site);
     } catch (error) {
       return { ok: false, error: { message: `the console could not answer ${method}: ${error instanceof Error ? error.message : String(error)}` } };
     }
@@ -310,8 +305,8 @@ export function attachAgentLink(world: World): () => void {
       }
       if (answer.ok && (call.method === 'signals.pin' || call.method === 'signals.unpin')) {
         // The lanes of one site changed: whoever waits on events is told which they are now.
-        const lanes = (answer.result as { site?: string; lanes?: { id: string }[] }) ?? {};
-        agent.event('signals', { by: call.method, site: lanes.site, lanes: (lanes.lanes ?? []).map((lane) => lane.id) });
+        const at = world.site(call.site);
+        agent.event('signals', { by: call.method, site: at?.id, lanes: at?.signals().lanes() ?? [] });
       }
       if (answer.ok && (call.method === 'sites.add' || call.method === 'sites.remove')) {
         // A station was attached or let go: whoever waits on events is told which sites there are now.

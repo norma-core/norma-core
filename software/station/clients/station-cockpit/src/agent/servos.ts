@@ -20,6 +20,7 @@ import {
   type ReleaseAsked,
 } from '../bench/motion.ts';
 import { robotKey } from '../bench/document.ts';
+import type { Change } from '../console/changes.ts';
 import type { AgentAnswer, SiteWorld, World } from './methods.ts';
 
 /** Sites with a move or a release in flight: one at a time, so two agents cannot interleave writes on one bus. */
@@ -41,10 +42,10 @@ function noSite(world: World, site?: string): string {
  * made when the call began, and at rest the moment the move ended, which is
  * now. The robot is the one of the bus asked for, where the bench has it.
  */
-function noteMotion(world: World, at: SiteWorld, bus: string, startedMs: number, said: string): void {
+function noteMotion(world: World, at: SiteWorld, bus: string, startedMs: number, said: string): Change | null {
   const found = busNamed(at.servos().facts(), bus);
   const changes = world.changes();
-  changes.record({ site: at.id, ...('bus' in found ? { robot: robotKey(found.bus) } : {}), said }, { by: 'agent', atMs: startedMs, doneAtMs: changes.now() });
+  return changes.record({ site: at.id, ...('bus' in found ? { robot: robotKey(found.bus) } : {}), said }, { by: 'agent', atMs: startedMs, doneAtMs: changes.now() });
 }
 
 /** The facts and the command queue a motion needs, from the site's world. */
@@ -246,12 +247,10 @@ async function move(world: World, params: unknown, site?: string): Promise<Agent
       return fail(`${outcome.problem}.${holding}`);
     }
     const moved = outcome.result;
-    // A move to where the joint already is writes nothing to the servo, and is no change.
-    if (moved.to !== moved.from || moved.settled !== moved.from) {
-      noteMotion(world, at, asked.bus, startedMs, moved.said);
-    }
+    // A move to where the joint already is writes nothing to the servo, and is no change: it has no receipt, and its words say the joint was there.
+    const receipt = moved.to !== moved.from || moved.settled !== moved.from ? noteMotion(world, at, asked.bus, startedMs, moved.said) : null;
     servos.note(`agent moved bus ${moved.bus} motor ${moved.motor}: ${moved.from} -> ${moved.settled}; ${moved.holding ? 'holding' : 'torque off'}`);
-    return ok({ ...moved, site: at.id, words: moved.said });
+    return ok({ ...moved, site: at.id, words: moved.said, ...(receipt ? { receipt } : {}) });
   } finally {
     busy.delete(at.id);
   }
@@ -288,9 +287,9 @@ async function pose(world: World, params: unknown, site?: string): Promise<Agent
       return fail(`${outcome.problem}.${holding}`);
     }
     const moved = outcome.result;
-    noteMotion(world, at, asked.bus, startedMs, moved.said);
+    const receipt = noteMotion(world, at, asked.bus, startedMs, moved.said);
     servos.note(`agent moved bus ${moved.bus} through ${moved.poses} pose${moved.poses === 1 ? '' : 's'}: ${moved.joints.map((joint) => `motor ${joint.motor} ${joint.from} -> ${joint.settled}`).join(', ')}; holding`);
-    return ok({ ...moved, site: at.id, words: moved.said });
+    return ok({ ...moved, site: at.id, words: moved.said, ...(receipt ? { receipt } : {}) });
   } finally {
     busy.delete(at.id);
   }
@@ -323,11 +322,9 @@ async function release(world: World, params: unknown, site?: string): Promise<Ag
     }
     const released = outcome.result;
     // A motor that was free already, or gives no reading, is left alone: only one written to is a change.
-    if (released.motors.some((motor) => motor.torque || motor.said.includes('released at'))) {
-      noteMotion(world, at, asked.bus, startedMs, released.said);
-    }
+    const receipt = released.motors.some((motor) => motor.torque || motor.said.includes('released at')) ? noteMotion(world, at, asked.bus, startedMs, released.said) : null;
     servos.note(`agent released bus ${released.bus}: ${released.said}`);
-    return ok({ ...released, site: at.id, words: released.said });
+    return ok({ ...released, site: at.id, words: released.said, ...(receipt ? { receipt } : {}) });
   } finally {
     busy.delete(at.id);
   }

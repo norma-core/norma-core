@@ -10,7 +10,7 @@ import { applyEdit } from '../layout/edits.ts';
 import { orbitToJson, parseOrbit, targetsOffBench } from '../layout/orbit.ts';
 import { parseShot, shotToJson } from '../layout/shots.ts';
 import { DEFAULT_CAMERA, type ViewCamera } from '../layout/views.ts';
-import type { AgentAnswer, SiteWorld, World } from './methods.ts';
+import { asAgent, receiptAnswer, type AgentAnswer, type SiteWorld, type World } from './methods.ts';
 
 const ok = (result: unknown): AgentAnswer => ({ ok: true, result });
 const fail = (message: string, problems?: string[]): AgentAnswer => ({ ok: false, error: problems && problems.length > 0 ? { message, problems } : { message } });
@@ -107,8 +107,8 @@ function setCamera(world: World, params: unknown, site?: string): AgentAnswer {
     }
     problems.push(...targetsOffBench(read.orbit, at.station().robots, at.id));
     const camera: ViewCamera = { name, orbit: read.orbit, shot: shotToJson(read.shot) };
-    at.views().setCamera(camera);
-    return ok({ ...siteForAgent(at), camera: cameraForAgent(camera), problems });
+    // The camera as the console took it, and the views that look through it, are read with `views.list`.
+    return receiptAnswer(asAgent(world, () => at.views().setCamera(camera)).receipt, { problems });
   }
   const orbitAsked =
     asked.orbit !== undefined
@@ -120,8 +120,7 @@ function setCamera(world: World, params: unknown, site?: string): AgentAnswer {
   const problems: string[] = [];
   const orbit = parseOrbit(orbitAsked, problems);
   problems.push(...targetsOffBench(orbit, at.station().robots, at.id));
-  at.views().setCamera({ name, orbit });
-  return ok({ ...siteForAgent(at), camera: cameraForAgent({ name, orbit }), problems });
+  return receiptAnswer(asAgent(world, () => at.views().setCamera({ name, orbit })).receipt, { problems });
 }
 
 /** `views.view`: which camera a view looks through, and whose frustums it draws. */
@@ -182,8 +181,7 @@ function setView(world: World, params: unknown, site?: string): AgentAnswer {
   if (after === tree) {
     return fail('the view was not changed', problems);
   }
-  state.set(after);
-  return ok({ ...siteForAgent(at), problems });
+  return receiptAnswer(asAgent(world, () => state.set(after)).receipt, { problems });
 }
 
 /** `views.remove`: take a named camera out of a site, when no view uses it. */
@@ -204,10 +202,8 @@ function removeCamera(world: World, params: unknown, site?: string): AgentAnswer
   if (used.length > 0) {
     return fail(`the camera ${JSON.stringify(name)} is used by ${used.map((entry) => entry.view).join(', ')}; switch those views first`);
   }
-  if (!at.views().removeCamera(name)) {
-    return fail(`there is no camera ${JSON.stringify(name)} on site ${at.id}`);
-  }
-  return ok(siteForAgent(at));
+  const { made: removed, receipt } = asAgent(world, () => at.views().removeCamera(name));
+  return removed ? receiptAnswer(receipt) : fail(`there is no camera ${JSON.stringify(name)} on site ${at.id}`);
 }
 
 /** `views.visibility`: what a view has in frame over its orbit. */

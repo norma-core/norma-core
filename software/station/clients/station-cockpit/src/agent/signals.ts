@@ -19,7 +19,7 @@ import type { SignalInfo } from '../session/catalogue.ts';
 import { SERVO_FIELDS, type ServoField } from '../session/readings.ts';
 import type { SeriesSlice, WindowData } from '../timeline/history.ts';
 import { onConsoleClock, onStationClock } from '../timeline/merge.ts';
-import type { AgentAnswer, SignalWorld, SiteWorld, World } from './methods.ts';
+import { asAgent, receiptAnswer, type AgentAnswer, type SignalWorld, type SiteWorld, type World } from './methods.ts';
 
 const ok = (result: unknown): AgentAnswer => ({ ok: true, result });
 const fail = (message: string, problems?: string[]): AgentAnswer => ({ ok: false, error: problems && problems.length > 0 ? { message, problems } : { message } });
@@ -190,21 +190,10 @@ const nameOf = (at: SiteWorld, id: string): string => {
   return info?.label ?? info?.path ?? id;
 };
 
-/** The site's lanes, as an answer tells them. */
-function lanesSaid(at: SiteWorld, problems: string[]): Record<string, unknown> {
-  const signals = at.signals();
-  return {
-    site: at.id,
-    lanes: signals.lanes().map((id) => signalSaid(infoOf(at, id), id, at)),
-    room: signals.room,
-    ...(problems.length > 0 ? { problems } : {}),
-  };
-}
-
 const sameList = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((id, index) => id === b[index]);
 
 /** Makes signals lanes of the site's `signals` component, after the ones there are; with "only", in their place. */
-function pin(params: unknown, at: SiteWorld): AgentAnswer {
+function pin(params: unknown, world: World, at: SiteWorld): AgentAnswer {
   const asked = isRecord(params) ? params : {};
   const wrong = unexpected(asked, 'signals.pin', ['signals', 'signal', 'only']);
   if (wrong) {
@@ -224,28 +213,32 @@ function pin(params: unknown, at: SiteWorld): AgentAnswer {
   }
   const signals = at.signals();
   const before = signals.lanes();
-  if (asked.only === true) {
-    for (const id of before) {
-      signals.unpin(id);
+  // The lanes taken away and the ones made are one change.
+  const { receipt } = asAgent(world, () => {
+    if (asked.only === true) {
+      for (const id of before) {
+        signals.unpin(id);
+      }
     }
-  }
-  for (const id of ids) {
-    if (signals.lanes().includes(id)) {
-      problems.push(`${nameOf(at, id)} is a lane already`);
-    } else if (signals.lanes().length >= signals.room) {
-      problems.push(`there is no room for ${nameOf(at, id)}: a site shows ${signals.room} lanes at most; unpin one first`);
-    } else if (!signals.pin(id)) {
-      problems.push(`${nameOf(at, id)} could not be made a lane`);
+    for (const id of ids) {
+      if (signals.lanes().includes(id)) {
+        problems.push(`${nameOf(at, id)} is a lane already`);
+      } else if (signals.lanes().length >= signals.room) {
+        problems.push(`there is no room for ${nameOf(at, id)}: a site shows ${signals.room} lanes at most; unpin one first`);
+      } else if (!signals.pin(id)) {
+        problems.push(`${nameOf(at, id)} could not be made a lane`);
+      }
     }
-  }
+  });
   if (sameList(before, signals.lanes())) {
     return fail(asked.only === true ? 'no lane was changed: the site shows these lanes already' : 'no lane was changed', problems);
   }
-  return ok(lanesSaid(at, problems));
+  // The lanes as they stand are read with `console.describe`.
+  return receiptAnswer(receipt, problems.length > 0 ? { problems } : {});
 }
 
 /** Takes lanes off the site's `signals` component. They must be named: leaving them out does not mean all of them. */
-function unpin(params: unknown, at: SiteWorld): AgentAnswer {
+function unpin(params: unknown, world: World, at: SiteWorld): AgentAnswer {
   const asked = isRecord(params) ? params : {};
   const wrong = unexpected(asked, 'signals.unpin', ['signals', 'signal']);
   if (wrong) {
@@ -258,17 +251,19 @@ function unpin(params: unknown, at: SiteWorld): AgentAnswer {
   const { ids, problems } = idsNamed(names, at);
   const signals = at.signals();
   const before = signals.lanes();
-  for (const id of ids) {
-    if (signals.lanes().includes(id)) {
-      signals.unpin(id);
-    } else {
-      problems.push(`${nameOf(at, id)} is not a lane`);
+  const { receipt } = asAgent(world, () => {
+    for (const id of ids) {
+      if (signals.lanes().includes(id)) {
+        signals.unpin(id);
+      } else {
+        problems.push(`${nameOf(at, id)} is not a lane`);
+      }
     }
-  }
+  });
   if (sameList(before, signals.lanes())) {
     return fail('no lane was changed', problems);
   }
-  return ok(lanesSaid(at, problems));
+  return receiptAnswer(receipt, problems.length > 0 ? { problems } : {});
 }
 
 /** A site's reads of history on their way, the last of them by site: the next waits for it. */
@@ -661,9 +656,9 @@ export async function signalsCall(method: string, params: unknown, world: World,
   }
   switch (method) {
     case 'signals.pin':
-      return pin(params, at);
+      return pin(params, world, at);
     case 'signals.unpin':
-      return unpin(params, at);
+      return unpin(params, world, at);
     case 'signals.history':
       return history(params, at);
     default:

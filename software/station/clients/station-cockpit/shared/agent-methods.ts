@@ -13,7 +13,7 @@ const SIGNAL_WORDS =
 export const METHODS = {
   'agent.describe': {
     params: 'nothing',
-    what: 'the methods there are, with what each takes and does. A site is a station with its own bench and recording; the site a call about one is for travels beside its parameters as "site" (an id from console.describe), and where none is named it is the first site\'s',
+    what: 'the methods there are, with what each takes and does. A site is a station with its own bench and recording; the site a call about one is for travels beside its parameters as "site" (an id from console.describe), and where none is named it is the first site\'s. A call that changes what the console shows answers with the change\'s receipt, and with nothing of the state after: { "receipt": { "change": its number, "by": "agent", "atMs": when it was made, "doneAtMs": when the screen shows it at rest, "changed": [each thing it altered, named as a read names it, with what became of it] }, "words": the same in a sentence }, and what it could not do in "problems" or "warnings"; what the console is now is read with a read. A call that changed nothing answers no receipt, and says so. Every answer, a refusal too, says beside its result when it is and what state the screen shows: "console": { "nowMs": the console\'s clock, "change": the number of the latest change, "drawn": the number of the change the screen has drawn }',
   },
   'console.describe': {
     params: 'nothing',
@@ -36,7 +36,7 @@ export const METHODS = {
     params: '{ "name": "servo-panel" }',
     what: 'takes a kind made on the way out of the library; not while a component of it is on the screen, and not a kind the console was built with',
   },
-  'layout.get': { params: 'nothing', what: 'the tree of station as JSON, as a line drawing with the size each component was given, and whether a change can be taken back' },
+  'layout.get': { params: 'nothing', what: 'the tree of station as JSON, as a line drawing with the size each component was given, and whether a change can be taken back. A change to the tree answers its receipt; this is where the tree after it is read' },
   'layout.set': {
     params: 'a whole tree: { "row": [...] } or { "column": [...] } of components ({ "kind": "...", "key": "...", "site": "...", "options": { ... }, "weight": 2, "min": 200 }), with weight, min and gap on splits. A component\'s "site" is the id of the site it is in; left out, the first site\'s',
     what: 'shows that tree from now on, if every component in it can be placed. The MCP tool `layout_set` takes the tree under "tree" ({ "tree": { "row": [...] } }); on /rpc the tree is the params itself, not wrapped',
@@ -56,7 +56,7 @@ export const METHODS = {
   },
   'sites.seek': {
     params: '{ "atMs": a moment on the console\'s clock, in milliseconds since the epoch, "sites"?: [id, ...] }; every site where none is named',
-    what: 'puts the cursor of each site at that moment, each by its own station\'s clock as the console has measured it, pausing what followed live; a moment outside a site\'s window moves the window to hold it. The same as a drag on the recordings band. Says each site\'s timeline after',
+    what: 'puts the cursor of each site at that moment, each by its own station\'s clock as the console has measured it, pausing what followed live; a moment outside a site\'s window moves the window to hold it. The same as a drag on the recordings band. A site that could not be sought is said in `warnings`',
   },
   'sites.live': {
     params: '{ "sites"?: [id, ...] }; every site where none is named',
@@ -65,11 +65,11 @@ export const METHODS = {
   'signals.pin': {
     params:
       `{ "signals": [signal, ...], "only"?: true }, or { "signal": signal } for one; the site travels beside the call. ${SIGNAL_WORDS}`,
-    what: 'shows each signal as a lane of the site\'s `signals` component, after the lanes there are, as a person pins one in the Signals list; a servo\'s reading is a signal here like any other. "only" takes every other lane away and leaves these, in the order named. A site has room for 8 lanes; what cannot be pinned is said, and the rest are. A lane\'s trace is the window\'s history and the live samples, so a moment sought with sites.seek shows on it. Says the lanes after',
+    what: 'shows each signal as a lane of the site\'s `signals` component, after the lanes there are, as a person pins one in the Signals list; a servo\'s reading is a signal here like any other. "only" takes every other lane away and leaves these, in the order named. A site has room for 8 lanes; what cannot be pinned is said, and the rest are. A lane\'s trace is the window\'s history and the live samples, so a moment sought with sites.seek shows on it. console.describe says the lanes there are',
   },
   'signals.unpin': {
     params: '{ "signals": [signal, ...] } or { "signal": signal }, each named as signals.pin takes it; they must be named',
-    what: 'takes those lanes off the site\'s `signals` component; says the lanes after',
+    what: 'takes those lanes off the site\'s `signals` component',
   },
   'signals.history': {
     params:
@@ -95,7 +95,7 @@ export const METHODS = {
       materialWords() +
       `. A colour is ${COLOUR_WORDS}. Materials are said whole, and null takes them back: what a link's part leaves out is the robot's part, what the plate leaves out is the servos', and the rest is the theme's. ` +
       `How the bench is drawn is the person's choice, and each style draws what it can: ${stylesWords()}. A camera is drawn flat and shows its colour only, which is also the dot before its name on its picture`,
-    what: 'says what a thing on the bench is, where it is, or what it is made of: a robot or a camera on the bench, on a robot or on one of its links, turned any way, printed in any colour, as the bench really is; one operation at a time. What cannot be made is said in words and the rest stand: a link the robot has not, a robot on itself, or on a ring of robots each on the next. What the bench was is kept, per bench, and can be taken back. A thing on a link moves with it, and every robot is drawn on a plate, so one on a wall or another robot is seen to be fixed there; bench.describe says in words where each thing ended up, to check against the bench',
+    what: 'says what a thing on the bench is, where it is, or what it is made of: a robot or a camera on the bench, on a robot or on one of its links, turned any way, printed in any colour, as the bench really is; one operation at a time. What cannot be made is said in words and the rest stand: a link the robot has not, a robot on itself, or on a ring of robots each on the next. What the bench was is kept, per bench, and can be taken back. A thing on a link moves with it, and every robot is drawn on a plate, so one on a wall or another robot is seen to be fixed there; bench.describe says in words where each thing ended up, to check against the bench: the answer is the change\'s receipt, which names each robot and camera it altered',
   },
   'bench.undo': { params: 'nothing', what: 'takes the last change to the bench back' },
   'bench.redo': { params: 'nothing', what: 'puts back the last change to the bench taken back' },

@@ -1,3 +1,4 @@
+import { ChangeLog } from '../console/changes.ts';
 import { describe, expect, it, vi } from 'vitest';
 import type { StationFacts } from '../bench/facts.ts';
 import type { SignalInfo } from '../session/catalogue.ts';
@@ -88,6 +89,8 @@ function sampled(ids: readonly string[], from: bigint, to: bigint, samples: numb
 /** A site with the readings above, lanes kept as the session keeps them, and a recording read as the station reads it. */
 function site(options: { extent?: boolean; read?: SignalWorld['read'] } = {}) {
   const lanes: string[] = [CPU.id];
+  // The lanes note their changes in the console's log, as the session's do.
+  const changes = new ChangeLog();
   const reads: { ids: string[]; from: bigint; to: bigint; samples: number }[] = [];
   const signals: SignalWorld = {
     find: (test) => SEEN.filter(test).sort((a, b) => (a.id < b.id ? -1 : 1)),
@@ -98,10 +101,14 @@ function site(options: { extent?: boolean; read?: SignalWorld['read'] } = {}) {
         return false;
       }
       lanes.push(id);
+      changes.record({ site: 'arc', lanes: [id], said: 'pinned as a lane' });
       return true;
     },
     unpin: (id) => {
-      lanes.splice(lanes.indexOf(id), lanes.includes(id) ? 1 : 0);
+      if (lanes.includes(id)) {
+        lanes.splice(lanes.indexOf(id), 1);
+        changes.record({ site: 'arc', lanes: [id], said: 'no longer a lane' });
+      }
     },
     extent: () =>
       options.extent === false
@@ -135,8 +142,8 @@ function site(options: { extent?: boolean; read?: SignalWorld['read'] } = {}) {
     views: () => ({}) as ViewWorld,
     signals: () => signals,
   };
-  const world = { sites: () => [at], site: (id?: string) => (id === undefined || id === 'arc' ? at : null) } as unknown as World;
-  return { world, lanes, reads, call: (method: string, params: unknown) => signalsCall(method, params, world) };
+  const world = { sites: () => [at], site: (id?: string) => (id === undefined || id === 'arc' ? at : null), changes: () => changes } as unknown as World;
+  return { world, lanes, reads, changes, call: (method: string, params: unknown) => signalsCall(method, params, world) };
 }
 
 const result = (answer: AgentAnswer): Record<string, any> => {
@@ -154,17 +161,18 @@ const consoleMsOf = (frame: bigint): number => START_MS + Number(frame) * FRAME_
 describe('an agent naming a signal', () => {
   it('names a servo\'s reading by its robot and joint as the joint\'s own motor, not the motor of that number', async () => {
     // The lamp's joint 3 is motor 13; read as motor 3 it would be nothing, or another bus's third servo.
-    const { call } = site();
+    const { call, lanes } = site();
+    // The receipt names the lane by the id of the signal it found: the reading of motor 13.
     const said = result(await call('signals.pin', { signal: { robot: `bus:${LAMP}`, joint: 3 } }));
-    expect(said.lanes.at(-1)).toEqual({ id: `${QUEUE}#buses[${LAMP}].motors[13].position`, label: 'ttyACM2 · 13 · position', unit: 'ticks', servo: { bus: LAMP, motor: 13, field: 'position', robot: `bus:${LAMP}`, joint: 3 } });
+    expect(said.receipt.changed).toEqual([{ site: 'arc', lanes: [`${QUEUE}#buses[${LAMP}].motors[13].position`], said: 'pinned as a lane' }]);
     // By the robot's name on the bench, a field said; and by the bus's serial as servos.list shows it, with the motor's id.
-    expect(result(await call('signals.pin', { signal: { robot: 'Lamp', joint: 3, field: 'current' } })).lanes.at(-1).id).toBe(`${QUEUE}#buses[${LAMP}].motors[13].current`);
-    expect(result(await call('signals.pin', { signal: { bus: '5A02', motor: 4 } })).lanes.at(-1).id).toBe(`${QUEUE}#buses[${ARM}].motors[4].position`);
+    result(await call('signals.pin', { signal: { robot: 'Lamp', joint: 3, field: 'current' } }));
+    expect(lanes.at(-1)).toBe(`${QUEUE}#buses[${LAMP}].motors[13].current`);
+    result(await call('signals.pin', { signal: { bus: '5A02', motor: 4 } }));
+    expect(lanes.at(-1)).toBe(`${QUEUE}#buses[${ARM}].motors[4].position`);
     // A signal's id, or the name the Signals list shows it by.
-    expect(result(await call('signals.unpin', { signals: [CPU.id, 'ttyACM0 · 4 · position'] })).lanes.map((lane: { id: string }) => lane.id)).toEqual([
-      `${QUEUE}#buses[${LAMP}].motors[13].position`,
-      `${QUEUE}#buses[${LAMP}].motors[13].current`,
-    ]);
+    expect(result(await call('signals.unpin', { signals: [CPU.id, 'ttyACM0 · 4 · position'] })).receipt.changed.map((one: { lanes: string[] }) => one.lanes[0])).toEqual([CPU.id, `${QUEUE}#buses[${ARM}].motors[4].position`]);
+    expect(lanes).toEqual([`${QUEUE}#buses[${LAMP}].motors[13].position`, `${QUEUE}#buses[${LAMP}].motors[13].current`]);
   });
 
   it('says in words what names no signal, and what it could have named', async () => {
@@ -182,13 +190,26 @@ describe('an agent naming a signal', () => {
 
 describe('an agent pinning lanes', () => {
   it('adds lanes after the ones there are, and with "only" puts these in their place, in the order named', async () => {
-    const { call, lanes } = site();
+    const { call, lanes, changes } = site();
     const lamp3 = `${QUEUE}#buses[${LAMP}].motors[13].position`;
     const arm1 = `${QUEUE}#buses[${ARM}].motors[1].position`;
-    await call('signals.pin', { signals: [{ robot: 'Lamp', joint: 3 }] });
+    // The answer is the change's receipt, and not the lanes after: those are read with console.describe.
+    expect(result(await call('signals.pin', { signals: [{ robot: 'Lamp', joint: 3 }] }))).toEqual({
+      receipt: { change: 1, by: 'agent', atMs: expect.any(Number), doneAtMs: expect.any(Number), changed: [{ site: 'arc', lanes: [lamp3], said: 'pinned as a lane' }] },
+      words: `Change 1: arc, lane ${lamp3}: pinned as a lane.`,
+    });
     expect(lanes).toEqual([CPU.id, lamp3]);
-    await call('signals.pin', { signals: [{ bus: '5A02', motor: 1 }, { robot: 'Lamp', joint: 3 }], only: true });
+    // The lanes taken away and the ones put in their place are one change, with each said.
+    const only = result(await call('signals.pin', { signals: [{ bus: '5A02', motor: 1 }, { robot: 'Lamp', joint: 3 }], only: true }));
     expect(lanes).toEqual([arm1, lamp3]);
+    expect(only.receipt).toMatchObject({ change: 2, by: 'agent' });
+    expect(only.receipt.changed.map((one: { lanes: string[]; said: string }) => [one.lanes[0], one.said])).toEqual([
+      [CPU.id, 'no longer a lane'],
+      [lamp3, 'no longer a lane'],
+      [arm1, 'pinned as a lane'],
+      [lamp3, 'pinned as a lane'],
+    ]);
+    expect(changes.latest).toBe(2);
     // Asked again, nothing changes, and it is said so rather than taken for a change.
     expect(refusal(await call('signals.pin', { signals: [{ bus: '5A02', motor: 1 }, { robot: 'Lamp', joint: 3 }], only: true })).message).toBe('no lane was changed: the site shows these lanes already');
   });
@@ -207,7 +228,8 @@ describe('an agent pinning lanes', () => {
     const said = result(await call('signals.pin', { signals: [1, 2, 3, 4, 5, 6].map((motor) => ({ bus: '5A02', motor })).concat([{ bus: '5A01', motor: 11 }, { bus: '5A01', motor: 12 }]) }));
     expect(lanes).toHaveLength(8);
     expect(said.problems).toEqual(['there is no room for ttyACM2 · 12 · position: a site shows 8 lanes at most; unpin one first']);
-    expect(said.room).toBe(8);
+    expect(said.receipt.changed).toHaveLength(7);
+    expect(said.words).toContain('Not everything asked for was done: there is no room for ttyACM2 · 12 · position');
   });
 
   it('unpins only the lanes it names: naming none takes none away', async () => {
@@ -215,7 +237,8 @@ describe('an agent pinning lanes', () => {
     expect(refusal(await call('signals.unpin', null)).message).toContain('signals.unpin names its signals');
     expect(lanes).toEqual([CPU.id]);
     expect(refusal(await call('signals.unpin', { signal: { robot: 'Lamp', joint: 1 } })).problems).toEqual(['ttyACM2 · 11 · position is not a lane']);
-    expect(result(await call('signals.unpin', { signal: CPU.id })).lanes).toEqual([]);
+    expect(result(await call('signals.unpin', { signal: CPU.id })).receipt.changed).toEqual([{ site: 'arc', lanes: [CPU.id], said: 'no longer a lane' }]);
+    expect(lanes).toEqual([]);
   });
 });
 

@@ -21,7 +21,7 @@ import { componentsOf, duplicatesOf, parseTree, treeToJson, type LayoutNode } fr
 import { applyEdit } from '../layout/edits.ts';
 import { kindSaid } from '../layout/custom.ts';
 import { isBuiltIn, library, noSite, problemsPlacing, type Kind, type SiteDevices } from '../layout/kinds.ts';
-import type { ChangeLog } from '../console/changes.ts';
+import { changeSaid, type Change, type ChangeLog } from '../console/changes.ts';
 import type { AgentAnswer } from '../../shared/bridge.ts';
 import { behindSaid, type ConsoleStamp } from '../../shared/console-stamp.ts';
 import { NAMING_SAID, PARTS, PARTS_SAID } from '../layout/parts.ts';
@@ -279,6 +279,34 @@ export function stamped(answer: AgentAnswer, stamp: ConsoleStamp): AgentAnswer {
 const ok = (result: unknown): AgentAnswer => ({ ok: true, result });
 const fail = (message: string, problems?: string[]): AgentAnswer => ({ ok: false, error: problems && problems.length > 0 ? { message, problems } : { message } });
 
+/**
+ * Makes what a call alters, as the agent's and as one change: whatever the
+ * console's own mutators note while `work` runs is gathered into it, what
+ * was asked for and what followed from it alike. Gives what `work` returned
+ * and the change as logged; null where nothing was altered.
+ */
+export function asAgent<T>(world: World, work: () => T): { made: T; receipt: Change | null } {
+  const { made, change } = world.changes().together(work, 'agent');
+  return { made, receipt: change };
+}
+
+/**
+ * What a call that changes something is answered: the change as logged, its
+ * receipt, said in a sentence or two, and nothing of the state after, which
+ * a read gives. `kept` is what is not the state after and no read has: what
+ * could not be done, in `problems` or `warnings`. A call that altered
+ * nothing has no receipt, and is told that nothing changed.
+ */
+export function receiptAnswer(receipt: Change | null, kept: { problems?: string[]; warnings?: string[] } = {}): AgentAnswer {
+  const untold = [...(kept.problems ?? []), ...(kept.warnings ?? [])];
+  const short = untold.length > 0 ? ` Not everything asked for was done: ${untold.join('; ')}.` : '';
+  const more = { ...(kept.problems ? { problems: kept.problems } : {}), ...(kept.warnings && kept.warnings.length > 0 ? { warnings: kept.warnings } : {}) };
+  if (!receipt) {
+    return ok({ words: `Nothing changed: the console was already as asked.${short}`, ...more });
+  }
+  return ok({ receipt, words: `Change ${receipt.change}: ${changeSaid(receipt)}${short}`, ...more });
+}
+
 /** How long `console.settle` waits where nothing is said, and the longest it may be asked to, in seconds. */
 export const SETTLE_SECONDS = { default: 5, least: 0.1, most: 30 } as const;
 
@@ -313,7 +341,7 @@ export function callAgent(method: string, params: unknown, world: World, site?: 
     if (!at) {
       return fail(`there is no site ${site === undefined ? 'connected' : JSON.stringify(site)}; the console shows ${sitesNamed(world)}`);
     }
-    return method === 'bench.orbit' ? benchOrbit(params, world, at) : benchCall(method, params, at);
+    return method === 'bench.orbit' ? benchOrbit(params, world, at) : benchCall(method, params, world, at);
   }
   switch (method) {
     case 'agent.describe':
@@ -327,8 +355,9 @@ export function callAgent(method: string, params: unknown, world: World, site?: 
       return ok(describeLibrary());
     case 'component.define': {
       const problems: string[] = [];
-      const kind = world.library().define(params, problems);
-      return kind ? ok({ ...kindSaid(kind), problems }) : fail('the component was not defined', problems);
+      const { made: kind, receipt } = asAgent(world, () => world.library().define(params, problems));
+      // The kind as the library tells of it is read with `library.list`.
+      return kind ? receiptAnswer(receipt, { problems }) : fail('the component was not defined', problems);
     }
     case 'component.remove': {
       const name = (params as { name?: unknown } | null)?.name;
@@ -343,10 +372,8 @@ export function callAgent(method: string, params: unknown, world: World, site?: 
       if (componentsOf(tree).some((found) => found.kind === name)) {
         return fail(`a ${name} is on the screen: take it out of the tree first`);
       }
-      if (!world.library().remove(name)) {
-        return fail(`no kind ${name} was made on the way`);
-      }
-      return ok(describeLibrary());
+      const { made: removed, receipt } = asAgent(world, () => world.library().remove(name));
+      return removed ? receiptAnswer(receipt) : fail(`no kind ${name} was made on the way`);
     }
     case 'layout.get':
       return ok(describeLayout(world));
@@ -364,8 +391,9 @@ export function callAgent(method: string, params: unknown, world: World, site?: 
       if (placing.length > 0) {
         return fail('the tree was not shown: some of what it names cannot be placed', [...problems, ...placing]);
       }
-      world.layout().set(read.node);
-      return ok(describeLayout(world, problems));
+      const tree = read.node;
+      const { receipt } = asAgent(world, () => world.layout().set(tree));
+      return receiptAnswer(receipt, { warnings: [...problems, ...sitesPlacedNowhere(tree, world)] });
     }
     case 'layout.apply': {
       const state = world.layout();
@@ -386,9 +414,10 @@ export function callAgent(method: string, params: unknown, world: World, site?: 
       if (placing.length > 0) {
         return fail('the tree was not changed: some of what the edits name cannot be placed', [...problems, ...placing]);
       }
-      // What the edits could not do is said beside the tree they made.
-      state.set(after);
-      return ok(describeLayout(world, problems));
+      // What the edits could not do is said beside the change they made.
+      const made = after;
+      const { receipt } = asAgent(world, () => state.set(made));
+      return receiptAnswer(receipt, { warnings: [...problems, ...sitesPlacedNowhere(made, world)] });
     }
     case 'sites.add':
       return sitesAdd(params, world);
@@ -398,16 +427,19 @@ export function callAgent(method: string, params: unknown, world: World, site?: 
       return sitesSeek(params, world);
     case 'sites.live':
       return sitesLive(params, world);
-    case 'layout.undo':
-      return world.layout().undo() ? ok(describeLayout(world)) : fail('there is no change to take back');
-    case 'layout.redo':
-      return world.layout().redo() ? ok(describeLayout(world)) : fail('there is no change taken back to put again');
+    case 'layout.undo': {
+      const { made: undone, receipt } = asAgent(world, () => world.layout().undo());
+      return undone ? receiptAnswer(receipt) : fail('there is no change to take back');
+    }
+    case 'layout.redo': {
+      const { made: redone, receipt } = asAgent(world, () => world.layout().redo());
+      return redone ? receiptAnswer(receipt) : fail('there is no change taken back to put again');
+    }
     case 'layout.reset':
       if (world.layout().tree === null) {
         return fail('the screen already shows the tree made from what is connected');
       }
-      world.layout().set(null);
-      return ok(describeLayout(world));
+      return receiptAnswer(asAgent(world, () => world.layout().set(null)).receipt);
     default:
       return fail(`there is no method ${JSON.stringify(method)}`);
   }
@@ -428,12 +460,12 @@ function benchOrbit(params: unknown, world: World, at: SiteWorld): AgentAnswer {
   if (!first) {
     return fail('there is no bench on the screen to look round', problems);
   }
-  views.setCamera({ name: first.camera, orbit });
-  return ok({ ...describeLayout(world, problems), orbit: orbitToJson(orbit), camera: first.camera, view: first.view, problems });
+  // The orbit as the console took it is read with `views.list`; the receipt says which view and camera it went to.
+  return receiptAnswer(asAgent(world, () => views.setCamera({ name: first.camera, orbit })).receipt, { problems });
 }
 
 /** The calls about one site's bench, for the site the call named. */
-function benchCall(method: string, params: unknown, at: SiteWorld): AgentAnswer {
+function benchCall(method: string, params: unknown, world: World, at: SiteWorld): AgentAnswer {
   const bench = at.bench();
   switch (method) {
     case 'bench.describe':
@@ -443,14 +475,18 @@ function benchCall(method: string, params: unknown, at: SiteWorld): AgentAnswer 
       if (operations.length === 0) {
         return fail('there is no operation in that');
       }
-      const made = bench.apply(operations);
-      // What could not be made is said beside the bench as it stands; where nothing at all was made, it is refused.
-      return made.changed ? ok({ ...bench.describe(), site: at.id, problems: made.problems }) : fail('nothing on the bench was changed', made.problems);
+      const { made, receipt } = asAgent(world, () => bench.apply(operations));
+      // What could not be made is said beside the change; where nothing at all was made, it is refused. The bench as it stands is read with `bench.describe`.
+      return made.changed ? receiptAnswer(receipt, { problems: made.problems }) : fail('nothing on the bench was changed', made.problems);
     }
-    case 'bench.undo':
-      return bench.undo() ? ok({ ...bench.describe(), site: at.id }) : fail('there is no change to the bench to take back');
-    default:
-      return bench.redo() ? ok({ ...bench.describe(), site: at.id }) : fail('there is no change to the bench taken back to put again');
+    case 'bench.undo': {
+      const { made: undone, receipt } = asAgent(world, () => bench.undo());
+      return undone ? receiptAnswer(receipt) : fail('there is no change to the bench to take back');
+    }
+    default: {
+      const { made: redone, receipt } = asAgent(world, () => bench.redo());
+      return redone ? receiptAnswer(receipt) : fail('there is no change to the bench taken back to put again');
+    }
   }
 }
 
@@ -488,11 +524,9 @@ function sitesAdd(params: unknown, world: World): AgentAnswer {
   if (typeof address !== 'string' || address.trim() === '') {
     return fail('"address" is the address of a station, as a person types it: robot.local, 10.0.0.5:8889, or ws://robot.local:8889');
   }
-  const made = world.addSite(address.trim());
-  if ('problem' in made) {
-    return fail(made.problem);
-  }
-  return ok({ site: made.site, sites: world.sites().map((site) => ({ id: site.id, label: site.label })) });
+  const { made, receipt } = asAgent(world, () => world.addSite(address.trim()));
+  // The receipt names the site by the id it was given; what it shows is read with `console.describe`.
+  return 'problem' in made ? fail(made.problem) : receiptAnswer(receipt);
 }
 
 /** Takes a site out. It has to be named: a call that removes cannot mean the first by leaving it out. */
@@ -500,11 +534,8 @@ function sitesRemove(world: World, site?: string): AgentAnswer {
   if (typeof site !== 'string' || site.trim() === '') {
     return fail(`name the site to remove, as "site"; the console shows ${sitesNamed(world)}`);
   }
-  const removed = world.removeSite(site.trim());
-  if (!removed) {
-    return fail(`there is no site ${JSON.stringify(site)}; the console shows ${sitesNamed(world)}`);
-  }
-  return ok({ removed, sites: world.sites().map((shown) => ({ id: shown.id, label: shown.label })) });
+  const { made: removed, receipt } = asAgent(world, () => world.removeSite(site.trim()));
+  return removed ? receiptAnswer(receipt) : fail(`there is no site ${JSON.stringify(site)}; the console shows ${sitesNamed(world)}`);
 }
 
 function sitesSeek(params: unknown, world: World): AgentAnswer {
@@ -520,8 +551,8 @@ function sitesSeek(params: unknown, world: World): AgentAnswer {
   if (named.sites.length === 0) {
     return fail(`there is no site to seek; the console shows ${sitesNamed(world)}`);
   }
-  world.seek(atMs, named.sites);
-  // A site the console does not show is said beside the sites that were sought, as a wrong edit is beside the tree it made.
+  const { receipt } = asAgent(world, () => world.seek(atMs, named.sites));
+  // A site the console does not show is said beside the change, as a wrong edit is beside the one it made.
   const after = recordingsOf(named.sites);
   const warnings = [
     ...named.unknown.map((id) => `there is no site ${id}; the console shows ${sitesNamed(world)}`),
@@ -533,7 +564,8 @@ function sitesSeek(params: unknown, world: World): AgentAnswer {
         : [];
     }),
   ];
-  return ok({ sites: after, ...(warnings.length > 0 ? { warnings } : {}) });
+  // Each site's timeline as it stands is read with `console.describe`.
+  return receiptAnswer(receipt, { warnings });
 }
 
 function sitesLive(params: unknown, world: World): AgentAnswer {
@@ -544,9 +576,9 @@ function sitesLive(params: unknown, world: World): AgentAnswer {
   if (named.sites.length === 0) {
     return fail(`there is no site to return to live; the console shows ${sitesNamed(world)}`);
   }
-  world.live(named.sites);
+  const { receipt } = asAgent(world, () => world.live(named.sites));
   const warnings = named.unknown.map((id) => `there is no site ${id}; the console shows ${sitesNamed(world)}`);
-  return ok({ sites: recordingsOf(named.sites), ...(warnings.length > 0 ? { warnings } : {}) });
+  return receiptAnswer(receipt, { warnings });
 }
 
 /** The sites the console shows, in words, for saying which there are. */
