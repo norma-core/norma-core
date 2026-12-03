@@ -401,8 +401,9 @@ test('an agent rearranges the screen through the link, and the screen goes there
     const after = await timelineHeight();
     expect(after).toBeGreaterThan(before + 40);
     // Not one jump from one height to the other: the heights in between were on the screen too, and the
-    // first frame of it had gone less than a third of the way.
-    expect(heights.length).toBeGreaterThan(3);
+    // first frame of it had gone less than a third of the way. The heights sampled hold the one before and the one
+    // after, so a jump is two of them; how many come between is the frame rate's, a few where software draws.
+    expect(heights.length).toBeGreaterThan(2);
     expect(Math.max(...heights)).toBeCloseTo(after, 0);
     expect(Math.min(...heights)).toBeGreaterThanOrEqual(before - 0.5);
     expect(Math.min(...heights)).toBeLessThan(before + (after - before) / 3);
