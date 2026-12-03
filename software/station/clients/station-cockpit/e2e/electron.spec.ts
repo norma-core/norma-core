@@ -484,6 +484,17 @@ test('an agent rearranges the screen through the link, and the screen goes there
     expect(objects[0]!.visible).toBeLessThanOrEqual(1);
     expect(seen.result!.overall).toBeGreaterThan(0);
     expect(seen.result!.overall).toBeLessThanOrEqual(1);
+    // An orbit with a long travel glides to its first point for ten seconds. The glide is the walk's, and the screen is
+    // settled at once: it kept every picture waiting for the whole of it. A target that names no robot is said.
+    const long = await call('bench.orbit', { points: ['front', 'overhead'], dwell: 2, travel: 10 });
+    expect(long.ok, JSON.stringify(long)).toBe(true);
+    expect(long.result!.problems).toEqual([]);
+    const began = Date.now();
+    const gliding = await call('console.settle', { timeout: 15 });
+    expect(gliding.result, JSON.stringify(gliding)).toMatchObject({ settled: true });
+    expect(Date.now() - began).toBeLessThan(1000);
+    const off = await call('bench.orbit', { points: [{ azimuth: 0, elevation: 20, target: 'bus:nothing' }] });
+    expect(off.result!.problems, JSON.stringify(off)).toEqual([expect.stringContaining('the target "bus:nothing" names no robot on the bench')]);
 
     // The bench is the agent's to say: what a thing is called and where it stands, one operation at a time, and back.
     const bench = await call('bench.describe');

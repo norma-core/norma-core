@@ -306,6 +306,33 @@ function parseTarget(raw: unknown, name: string, problems: string[]): ViewPoint[
   return Object.keys(out).length > 0 ? out : undefined;
 }
 
+/**
+ * What an orbit's robot targets name that is not on the bench, in words, one
+ * line a point: the camera looks at the middle of the bench in its place, and
+ * nothing said so. `robots` are the site's robots by their keys; a target may
+ * name one with its site's id before it, as the scene does.
+ */
+export function targetsOffBench(orbit: Orbit, robots: ReadonlyArray<{ key: string; hidden?: boolean }>, site: string): string[] {
+  const problems: string[] = [];
+  orbit.points.forEach((point, index) => {
+    const robot = point.target?.robot;
+    if (robot === undefined) {
+      return;
+    }
+    const found = robots.find((one) => one.key === robot || `${site}:${one.key}` === robot);
+    const which = `point ${index}${point.name ? ` (${point.name})` : ''}`;
+    if (!found) {
+      const keys = robots.filter((one) => !one.hidden).map((one) => one.key);
+      problems.push(
+        `${which}: the target ${JSON.stringify(robot)} names no robot on the bench of site ${site}, so the camera looks at the middle of the bench there; its robots are ${keys.join(', ') || 'none'}`,
+      );
+    } else if (found.hidden) {
+      problems.push(`${which}: the target ${JSON.stringify(robot)} is hidden on the bench, so the camera looks at the middle of the bench there`);
+    }
+  });
+  return problems;
+}
+
 /** Where the camera is at a moment: a viewpoint between two of the orbit's, with how far it has got from the first towards the second. */
 export interface CameraMoment {
   from: ViewPoint;
@@ -327,15 +354,20 @@ export const ease = (t: number): number => t * t * (3 - 2 * t);
  * hold, rests on its first point for good.
  */
 export function orbitMoment(orbit: Orbit, seconds: number): CameraMoment {
-  const { points, dwell, travel } = orbit;
+  const { points } = orbit;
+  const dwell = Math.max(0, orbit.dwell);
+  const travel = Math.max(0, orbit.travel);
   const count = points.length;
-  if (count === 1 || dwell <= 0) {
+  // One point is held; so is an orbit that neither rests nor moves. A `dwell` of 0 with points to go to is no rest at
+  // all: it once held the first point for good, though 0 was taken and nothing said so. The time before the orbit
+  // begins, while the camera glides in to it (`BenchView.setOrbit`), is at the first point too.
+  if (count === 1 || (dwell === 0 && travel === 0) || seconds < 0) {
     return { from: points[0]!, to: points[0]!, along: 0, index: 0, moving: false };
   }
   const forever = orbit.loop && orbit.repeat === 'forever';
   const laps = forever ? count : count - 1;
   const lap = dwell + travel;
-  const whole = Math.max(0, seconds);
+  const whole = seconds;
   const step = Math.floor(whole / lap);
   if (!forever && step >= laps) {
     const last = points[Math.min(laps, count - 1)]!;

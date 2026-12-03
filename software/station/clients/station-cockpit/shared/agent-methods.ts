@@ -21,7 +21,7 @@ export const METHODS = {
   },
   'console.settle': {
     params: '{ "timeout"?: seconds }; 5 by default, 0.1 to 30',
-    what: 'waits until the screen shows every change made before it was called: the change drawn, the layout done moving, robots and camera stands risen into place or still arriving, ghosts faded, and each bench camera done moving to take in a changed bench. A camera walking its orbit is not waited for: an orbit may walk for good. Says `settled`, how long it waited (`waitedMs`), and what was still on its way where the time ran out first (`still`). Where the drawing is failing (the graphics device rejecting what it is sent, or lost; a frame that throws), it answers at once, `settled: false`, with what is wrong (`failing`): the screen then shows less than it was sent, or nothing. `screenshot` and `view_snapshot` settle first by themselves',
+    what: 'waits until the screen shows every change made before it was called: the change drawn, the layout done moving, robots and camera stands risen into place or still arriving, ghosts faded, and each bench camera done moving to take in a changed bench. A camera walking its orbit is not waited for (an orbit may walk for good), nor its glide into an orbit just set. Says `settled`, how long it waited (`waitedMs`), and what was still on its way where the time ran out first (`still`). Where the drawing is failing (the graphics device rejecting what it is sent, or lost; a frame that throws), it answers at once, `settled: false`, with what is wrong (`failing`): the screen then shows less than it was sent, or nothing. `screenshot` and `view_snapshot` settle first by themselves',
   },
   'library.list': {
     params: 'nothing',
@@ -101,8 +101,8 @@ export const METHODS = {
   'bench.redo': { params: 'nothing', what: 'puts back the last change to the bench taken back' },
   'bench.orbit': {
     params:
-      'a preset by its name ("still", "overview", "close", "overhead") or as { "preset": "overview" }, or the camera\'s orbit itself: { "points": [viewpoint, ...], "dwell"?: seconds, "travel"?: seconds, "loop"?: true | false, "repeat"?: "forever" | "once" }. A point is a named viewpoint ("front-right", "front", "front-left", "right", "overhead", "behind") or { "name"?, "azimuth": degrees, "elevation": degrees, "distance"?: multiple of the fit, "target"?: { "robot": key } | { "at": { "x", "y", "z" } }, "lens"?: degrees }. library.list says the presets and their orbits',
-    what: 'has the site\'s first bench view walk that orbit from now, through the camera that view uses; a named view or camera is set with views.camera and views.view',
+      'a preset by its name ("still", "overview", "close", "overhead") or as { "preset": "overview" }, or the camera\'s orbit itself: { "points": [viewpoint, ...], "dwell"?: seconds it rests at each point, 0 for no rest, "travel"?: seconds from one point to the next, "loop"?: true | false, "repeat"?: "forever" | "once" }; with "dwell" and "travel" both 0 it holds its first point. A point is a named viewpoint ("front-right", "front", "front-left", "right", "overhead", "behind") or { "name"?, "azimuth": degrees, "elevation": degrees, "distance"?: multiple of the fit, "target"?: { "robot": key } | { "at": { "x", "y", "z" } }, "lens"?: degrees }. library.list says the presets and their orbits',
+    what: 'has the site\'s first bench view walk that orbit, through the camera that view uses: the camera glides to its first point over "travel", and its first rest starts there. A target that names no robot on the bench is said in `problems` (the camera looks at the middle of the bench there). A named view or camera is set with views.camera and views.view',
   },
   'servos.list': {
     params: 'nothing; the site travels beside the call, and every site is listed where none is named',
@@ -129,7 +129,7 @@ export const METHODS = {
   'views.camera': {
     params:
       '{ "camera"?: "main", "orbit": a preset name, { "preset": "overview" }, or points with dwell and travel as bench.orbit takes them } or { "camera"?: "main", "shot": "arc" | { "shot": "arc", "subject"?: "bench" | robot key, "framing"?: "wide" | "medium" | "close", "arc"?: 10..360, "elevation"?: 0..89.5, "lens"?: 10..120, "dwell"?: seconds, "travel"?: seconds, "direction"?: "cw" | "ccw" } }; "camera" names it, and every view that uses that camera moves. library.list names the shots',
-    what: 'puts a named camera in the site, or changes its orbit or cinematic shot; a camera can be used by several views and switched between them. A shot is expanded into an orbit around the whole bench or one robot, fitted to what is actually on the bench. `bench.orbit` is the shortcut for the site\'s first view\'s camera. What is wrong with the orbit or shot is said, and the part that could be read is kept',
+    what: 'puts a named camera in the site, or changes its orbit or cinematic shot; a camera can be used by several views and switched between them. A shot is expanded into an orbit around the whole bench or one robot, fitted to what is actually on the bench. `bench.orbit` is the shortcut for the site\'s first view\'s camera. What is wrong with the orbit or shot is said, a target naming no robot on the bench among it, and the part that could be read is kept',
   },
   'views.view': {
     params: '{ "view": "close", "camera"?: "main", "frustums"?: "all" | ["view", ...] | null }; "view" is the key of a bench component, or "default" for the unkeyed one',

@@ -26,7 +26,7 @@ import type { SignalInfo } from '../session/catalogue.ts';
 import type { WindowData } from '../timeline/history.ts';
 import { onStationClock } from '../timeline/merge.ts';
 import { SERVO_FIELDS } from '../session/readings.ts';
-import { DEFAULT_ORBIT_PRESET, ORBIT_DEFAULTS, ORBIT_PRESETS, VIEWPOINTS, orbitToJson, parseOrbit } from '../layout/orbit.ts';
+import { DEFAULT_ORBIT_PRESET, ORBIT_DEFAULTS, ORBIT_PRESETS, VIEWPOINTS, orbitToJson, parseOrbit, targetsOffBench } from '../layout/orbit.ts';
 import { FRAMINGS, SHOT_NAMES } from '../layout/shots.ts';
 import type { ViewCamera } from '../layout/views.ts';
 import type { ViewVisibilityReport } from '../hud/visibility.ts';
@@ -385,6 +385,7 @@ export function callAgent(method: string, params: unknown, world: World, site?: 
 function benchOrbit(params: unknown, world: World, at: SiteWorld): AgentAnswer {
   const problems: string[] = [];
   const orbit = parseOrbit(params, problems);
+  problems.push(...targetsOffBench(orbit, at.station().robots, at.id));
   // The shortcut writes the camera of the site's first bench view: `main` in the default tree. A named view or
   // camera is set with `views.camera`/`views.view`.
   const views = at.views();

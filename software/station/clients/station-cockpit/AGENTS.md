@@ -957,12 +957,19 @@ design/out/          captured boards; generated and not kept
   `orbitMoment` says which two points the camera is between and how far along,
   `poseAt` the azimuth, elevation, distance, lens and what it looks at. Azimuth
   0 is the operator's side of the bench (+z), 90 its right, 180 the far side;
-  elevation is degrees above the floor. `BenchView.setOrbit` begins an orbit
-  from `performance.now()`, and ignores the same orbit sent again (scenes come
-  thirty times a second); a different one replaces it at once, the camera going
-  from where it is to its first point in the new orbit's `travel` seconds.
-  `BenchView.tick` moves the camera before each draw, and does nothing while it
-  rests. The look at a robot or a place goes from the point left to the one
+  elevation is degrees above the floor. `BenchView.setOrbit` ignores the same
+  orbit sent again (scenes come thirty times a second); a different one
+  replaces it at once, the camera going from where it is to its first point in
+  the new orbit's `travel` seconds, and the orbit's clock starts where that
+  glide ends (started with it, the first rest was shorter by the glide; a time
+  before the start is the first point, at rest). The glide is the walk's, and
+  `unsettled()` does not wait for it: with `travel: 10` a picture waited
+  10 s. A `dwell` of 0 with several points is no rest at all; only `dwell`
+  and `travel` both 0 hold the first point (0 held it for good before, in
+  silence). A target that names no robot on the bench is looked at as the
+  middle of the bench, and `views.camera` and `bench.orbit` say so in
+  `problems` (`targetsOffBench`). `BenchView.tick` moves the camera before
+  each draw, and does nothing while it rests. The look at a robot or a place goes from the point left to the one
   come to as the camera moves, never by a jump: `poseAt` names both.
 - **A camera is fitted to boxes, exactly** (`hud/fit.ts`). `RobotModel`
   measures, in the scene's space, the box that holds a robot in every pose of

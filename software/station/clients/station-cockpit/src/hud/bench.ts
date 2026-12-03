@@ -195,6 +195,8 @@ interface Reframe {
   at: number;
   over: number;
   curve: (along: number) => number;
+  /** The glide into a new orbit: a walk the camera was asked for, not the bench taken in again, so not waited for. */
+  entry?: boolean;
 }
 
 const ROOM = 1.12;
@@ -315,10 +317,13 @@ export class BenchView {
     }
     this.orbitKey = key;
     this.orbit = orbit;
-    this.started = now;
+    // The orbit's clock starts where the glide into it ends: started with the glide, the first point's rest was
+    // shorter by the glide, and gone where the glide was the longer. A view placed for the first time has no glide.
+    const glide = this.placed ? orbit.travel * 1000 : 0;
+    this.started = now + glide;
     this.frameAt = 0;
     this.sizeFloor();
-    this.go(now, orbit.travel * 1000, ease);
+    this.go(now, glide, ease, true);
   }
 
   /** Where this view's camera is now, or null before the camera has been placed. */
@@ -377,9 +382,9 @@ export class BenchView {
       .filter(([, standing]) => standing.placed && (standing.shown || standing.model.ghosted))
       .map(([id, standing]) => ({ id, label: id, sight: sightOf([standing.model]) }));
     const points = this.orbit.points;
-    const still = points.length <= 1 || this.orbit.dwell <= 0;
+    const still = points.length <= 1 || (this.orbit.dwell <= 0 && this.orbit.travel <= 0);
     const laps = this.orbit.loop && this.orbit.repeat === 'forever' ? points.length : Math.max(1, points.length - 1);
-    const cycle = still ? 0 : laps * (this.orbit.dwell + this.orbit.travel);
+    const cycle = still ? 0 : laps * (Math.max(0, this.orbit.dwell) + Math.max(0, this.orbit.travel));
     const count = still ? 1 : Math.max(2, Math.min(64, Math.trunc(samples)));
     const poses: VisibilityPose[] = [];
     for (let index = 0; index < count; index += 1) {
@@ -508,7 +513,9 @@ export class BenchView {
         still.push(`camera ${key} rising`);
       }
     }
-    if (this.frameAt !== 0 || this.reframe !== null) {
+    // The glide into an orbit just asked for is the walk's, as the walk itself is: an orbit with a long travel kept a
+    // picture waiting for the whole of it. The bench taken in again, after it changed, is waited for.
+    if (this.frameAt !== 0 || (this.reframe !== null && this.reframe.entry !== true)) {
       still.push('the camera moving to take in the bench');
     }
     return still;
@@ -1116,9 +1123,9 @@ export class BenchView {
    * `over` milliseconds. The stance it leaves has its distance read again for
    * its own direction, so that it keeps that as the view turns.
    */
-  private go(now: number, over: number, curve: Reframe['curve']): void {
+  private go(now: number, over: number, curve: Reframe['curve'], entry = false): void {
     const was = this.placed;
-    this.reframe = was ? { from: { ...was, distance: was.back / (fitDistance(was.sight, was.direction, was.lens, this.rect.w, this.rect.h) * ROOM) }, at: now, over, curve } : null;
+    this.reframe = was ? { from: { ...was, distance: was.back / (fitDistance(was.sight, was.direction, was.lens, this.rect.w, this.rect.h) * ROOM) }, at: now, over, curve, ...(entry ? { entry } : {}) } : null;
     this.aimed = false;
   }
 

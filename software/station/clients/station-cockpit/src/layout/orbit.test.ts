@@ -7,6 +7,7 @@ import {
   orbitToJson,
   parseOrbit,
   poseAt,
+  targetsOffBench,
   turnBy,
   type Orbit,
 } from './orbit.ts';
@@ -59,16 +60,50 @@ describe('an orbit in time', () => {
     expect(orbitMoment(open, 500)).toMatchObject({ index: 2, moving: false });
   });
 
-  it('holds its first point for good when told to hold, or when it has one point only', () => {
-    const held = orbit(three.points, { dwell: 0 });
+  it('holds its first point for good where it neither rests nor moves, or has one point only', () => {
+    const held = orbit(three.points, { dwell: 0, travel: 0 });
     expect(orbitMoment(held, 0)).toMatchObject({ index: 0, moving: false });
     expect(orbitMoment(held, 999)).toMatchObject({ index: 0, along: 0, moving: false });
     const one = orbit([{ azimuth: 45, elevation: 50, distance: 1 }]);
     expect(orbitMoment(one, 999)).toMatchObject({ index: 0, along: 0, moving: false });
   });
 
-  it('reads a time before the orbit began as its start', () => {
-    expect(orbitMoment(three, -5)).toMatchObject({ index: 0, along: 0 });
+  // The bug it guards: 0 was taken for dwell, and an orbit of several points then held its first for good.
+  it('rests nowhere with a dwell of 0: it moves on every leg, and rests on the last point of an orbit walked once', () => {
+    const walk = orbit(three.points, { dwell: 0, travel: 2, loop: false, repeat: 'once' });
+    expect(orbitMoment(walk, 0)).toMatchObject({ index: 0, moving: true });
+    expect(orbitMoment(walk, 1).along).toBeGreaterThan(0);
+    expect(orbitMoment(walk, 1)).toMatchObject({ index: 0, moving: true });
+    expect(orbitMoment(walk, 2)).toMatchObject({ index: 1, moving: true });
+    expect(orbitMoment(walk, 3.9)).toMatchObject({ index: 1, moving: true });
+    expect(orbitMoment(walk, 4)).toMatchObject({ index: 2, moving: false });
+    expect(orbitMoment(walk, 100)).toMatchObject({ index: 2, moving: false });
+  });
+
+  it('names the robot targets that are not on the bench, and the ones hidden on it', () => {
+    const looks = orbit([
+      { azimuth: 0, elevation: 20, distance: 1, target: { robot: 'bus:A|0' } },
+      { name: 'side', azimuth: 90, elevation: 20, distance: 1, target: { robot: 'arc:bus:A|1' } },
+      { azimuth: 180, elevation: 20, distance: 1, target: { robot: 'bus:Z|9' } },
+      { azimuth: 270, elevation: 20, distance: 1, target: { at: { x: 0, y: 0, z: 0 } } },
+    ]);
+    const robots = [{ key: 'bus:A|0' }, { key: 'bus:A|1', hidden: true }];
+    expect(targetsOffBench(looks, robots, 'arc')).toEqual([
+      'point 1 (side): the target "arc:bus:A|1" is hidden on the bench, so the camera looks at the middle of the bench there',
+      'point 2: the target "bus:Z|9" names no robot on the bench of site arc, so the camera looks at the middle of the bench there; its robots are bus:A|0',
+    ]);
+  });
+
+  it('is at its first point, resting, before it begins: while the camera glides in to it', () => {
+    expect(orbitMoment(three, -5)).toMatchObject({ index: 0, along: 0, moving: false });
+    expect(orbitMoment(orbit(three.points, { dwell: 0, travel: 2 }), -1)).toMatchObject({ index: 0, along: 0, moving: false });
+  });
+
+  // The other half: the orbit's clock started with the glide into it, and the first rest was shorter by the glide.
+  it('rests at its first point for the whole dwell once the clock starts where the glide ends', () => {
+    const walk = orbit(three.points, { dwell: 4, travel: 2, loop: false, repeat: 'once' });
+    expect(orbitMoment(walk, 3.99)).toMatchObject({ index: 0, moving: false });
+    expect(orbitMoment(walk, 4.01)).toMatchObject({ index: 0, moving: true });
   });
 });
 

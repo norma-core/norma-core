@@ -7,7 +7,7 @@
  */
 
 import { applyEdit } from '../layout/edits.ts';
-import { orbitToJson, parseOrbit } from '../layout/orbit.ts';
+import { orbitToJson, parseOrbit, targetsOffBench } from '../layout/orbit.ts';
 import { parseShot, shotToJson } from '../layout/shots.ts';
 import { DEFAULT_CAMERA, type ViewCamera } from '../layout/views.ts';
 import type { AgentAnswer, SiteWorld, World } from './methods.ts';
@@ -105,6 +105,7 @@ function setCamera(world: World, params: unknown, site?: string): AgentAnswer {
     if (!read) {
       return fail('the camera\'s shot could not be read', problems);
     }
+    problems.push(...targetsOffBench(read.orbit, at.station().robots, at.id));
     const camera: ViewCamera = { name, orbit: read.orbit, shot: shotToJson(read.shot) };
     at.views().setCamera(camera);
     return ok({ ...siteForAgent(at), camera: cameraForAgent(camera), problems });
@@ -118,6 +119,7 @@ function setCamera(world: World, params: unknown, site?: string): AgentAnswer {
   }
   const problems: string[] = [];
   const orbit = parseOrbit(orbitAsked, problems);
+  problems.push(...targetsOffBench(orbit, at.station().robots, at.id));
   at.views().setCamera({ name, orbit });
   return ok({ ...siteForAgent(at), camera: cameraForAgent({ name, orbit }), problems });
 }

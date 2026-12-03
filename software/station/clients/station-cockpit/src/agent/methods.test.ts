@@ -570,6 +570,7 @@ describe('an agent changing the screen', () => {
     expect(hero.orbit.points).toHaveLength(3);
     expect(hero.orbit.points[0]).toMatchObject({ azimuth: 30, elevation: 30, distance: 1.3, target: { robot: 'bus:A|0' } });
     expect(hero.orbit.points[2]).toMatchObject({ azimuth: 210, target: { robot: 'bus:A|0' } });
+    expect(shot.problems).toEqual([]);
     expect(await viewsCall('views.camera', { camera: 'hero', shot: 'nope', orbit: 'still' }, at)).toMatchObject({
       ok: false,
       error: { message: expect.stringContaining('a cinematic shot or an orbit, not both') },
@@ -578,6 +579,24 @@ describe('an agent changing the screen', () => {
       ok: false,
       error: { message: expect.stringContaining('the camera\'s shot could not be read') },
     });
+  });
+
+  // The bug it guards: a target naming no robot became the middle of the bench, and nothing said so.
+  it('says where an orbit or a shot looks at a robot that is not on the bench, and sets it all the same', async () => {
+    const at = world();
+    const set = result(await viewsCall('views.camera', { camera: 'close', orbit: { points: [{ azimuth: 0, elevation: 20, target: 'bus:A|0' }, { name: 'gone', azimuth: 90, elevation: 20, target: 'bus:Z|9' }] } }, at));
+    expect(set.problems).toEqual([
+      'point 1 (gone): the target "bus:Z|9" names no robot on the bench of site arc, so the camera looks at the middle of the bench there; its robots are bus:A|0, bus:A|1',
+    ]);
+    expect(set.cameras.map((camera: { name: string }) => camera.name)).toContain('close');
+    // A target may name the robot with its site, as the scene does.
+    expect(result(await viewsCall('views.camera', { camera: 'close', orbit: { points: [{ azimuth: 0, elevation: 20, target: 'arc:bus:A|1' }] } }, at)).problems).toEqual([]);
+    const shot = result(await viewsCall('views.camera', { camera: 'hero', shot: { shot: 'arc', subject: 'bus:Q|1' } }, at));
+    // One line for each of its points, every one of which looks at the subject.
+    expect(shot.problems.length).toBeGreaterThan(1);
+    expect(shot.problems.every((line: string) => line.includes('the target "bus:Q|1" names no robot'))).toBe(true);
+    const orbit = result(call('bench.orbit', { points: [{ azimuth: 0, elevation: 20, target: 'bus:Z|9' }] }, at));
+    expect(orbit.problems).toEqual([expect.stringContaining('point 0: the target "bus:Z|9" names no robot')]);
   });
 
   it('reports what a view has in frame, and refuses a view it does not show', async () => {
