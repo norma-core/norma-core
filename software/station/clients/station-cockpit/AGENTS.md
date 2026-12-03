@@ -241,6 +241,12 @@ design/out/          captured boards; generated and not kept
   `console.settle` answers `settled: false` at once with `failing` while any is
   recent (2 s; a lost device until PixiJS has made it again). A blank bench
   once answered `settled: true`. `electron/main.ts` logs `child-process-gone`.
+- **Settle waits for a slow screen, and does not fail on it.** Where software
+  draws (CI's SwiftShader), the HUD takes seconds to start and a frame can take
+  longer than the 2 s the client gives the worker to answer. Both are
+  something still on its way: `settleOnceDrawing` waits for a screen not yet
+  drawing, and a late answer is `HUD_BUSY` in `still`, asked again, within the
+  caller's timeout. Both once failed the call, early in a test, on CI only.
 - **The look is one object.** A `HudTheme` holds colours, fonts, shape and
   the robot's style. The scene carries colours and font stacks in every item,
   so the renderer decides nothing about appearance; the DOM gets the same

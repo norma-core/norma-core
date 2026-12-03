@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { settle, SETTLE_POLL_MS, type Screen } from './settle.ts';
+import { HUD_BUSY, NOT_DRAWING_YET, settle, settleOnceDrawing, SETTLE_POLL_MS, type Screen, type Settling } from './settle.ts';
 
 /**
  * A screen on a clock of its own: the scene holding the change is sent at
@@ -65,5 +65,54 @@ describe('waiting for the screen to show a change', () => {
     const failing = ['drawing a frame failed 1 time in the last 2 s: boom'];
     const report = await settle(screenOf({ sentAt: 1000, moving: [['robot r rising']], failingFrom: 1000 + SETTLE_POLL_MS, failing }), 3000);
     expect(report).toEqual({ settled: false, waitedMs: SETTLE_POLL_MS, still: ['robot r rising'], failing });
+  });
+
+  // The bug it guards: on CI, where software draws, a frame took longer than the HUD was given to answer, and the agent
+  // was told the asking had failed instead of what was still on its way.
+  it('waits through a renderer busy past its answer, as through anything else on its way', async () => {
+    const report = await settle(screenOf({ sentAt: 1000, moving: [[HUD_BUSY], [HUD_BUSY], []] }), 3000);
+    expect(report).toEqual({ settled: true, waitedMs: 2 * SETTLE_POLL_MS, still: [] });
+  });
+});
+
+/** A clock of its own, on which waiting takes no time, and a screen that starts drawing at `drawingAt`. */
+function startingScreen(drawingAt: number, settling: Settling): { clock: Pick<Screen, 'now' | 'wait'>; drawing: () => Settling | null; asked: number[] } {
+  let now = 1000;
+  const asked: number[] = [];
+  return {
+    clock: {
+      now: () => now,
+      wait: async (ms: number) => {
+        now += ms;
+      },
+    },
+    drawing: () =>
+      now >= drawingAt
+        ? (timeoutMs) => {
+            asked.push(timeoutMs);
+            return settling(timeoutMs);
+          }
+        : null,
+    asked,
+  };
+}
+
+describe('waiting for a screen still starting', () => {
+  // The bug it guards: asked straight after the console opened, on CI, the agent was told there was no screen to look at.
+  it('waits for the screen to start, then for it to settle, in the time given, and counts the whole wait', async () => {
+    const screen = startingScreen(1000 + 3 * SETTLE_POLL_MS, async () => ({ settled: true, waitedMs: 40, still: [] }));
+    expect(await settleOnceDrawing(screen.drawing, 3000, screen.clock)).toEqual({ settled: true, waitedMs: 3 * SETTLE_POLL_MS + 40, still: [] });
+    expect(screen.asked).toEqual([3000 - 3 * SETTLE_POLL_MS]);
+  });
+
+  it('asks a screen already drawing at once, for all the time given', async () => {
+    const screen = startingScreen(0, async (timeoutMs) => ({ settled: false, waitedMs: timeoutMs, still: ['robot r rising'] }));
+    expect(await settleOnceDrawing(screen.drawing, 500, screen.clock)).toEqual({ settled: false, waitedMs: 500, still: ['robot r rising'] });
+  });
+
+  it('says the screen is not drawing yet where the time runs out first', async () => {
+    const screen = startingScreen(Number.POSITIVE_INFINITY, async () => ({ settled: true, waitedMs: 0, still: [] }));
+    expect(await settleOnceDrawing(screen.drawing, 4 * SETTLE_POLL_MS, screen.clock)).toEqual({ settled: false, waitedMs: 4 * SETTLE_POLL_MS, still: [NOT_DRAWING_YET] });
+    expect(screen.asked).toEqual([]);
   });
 });

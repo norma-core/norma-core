@@ -10,6 +10,7 @@ import { streamOf, typeName } from '../bench/facts.ts';
 import { defaultTree } from '../layout/default.ts';
 import { componentsOf, treeToJson } from '../layout/tree.ts';
 import { DEFAULT_VIEW, cameraNameFor } from '../layout/views.ts';
+import { settleOnceDrawing } from '../hud/settle.ts';
 import { MAX_LANES } from '../session/station.svelte.ts';
 import type { SignalTarget } from '../session/catalogue.ts';
 import { loadWindow } from '../timeline/history.ts';
@@ -242,7 +243,8 @@ export function agentWorld(model: ConsoleModel): World {
     window: () => model.viewport,
     seek: (atMs, sites) => model.seek(atMs, sites.map((site) => model.site(site.id)!)),
     live: (sites) => model.followLive(sites.map((site) => model.site(site.id)!)),
-    settle: (timeoutMs) => (model.settle ? model.settle(timeoutMs) : Promise.reject(new Error('the console has no screen to look at yet'))),
+    settle: (timeoutMs) =>
+      settleOnceDrawing(() => model.settle, timeoutMs, { now: () => performance.now(), wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }),
     layout: () => {
       // As the console makes the default tree: from what each site has.
       return {

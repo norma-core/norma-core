@@ -2,7 +2,7 @@ import type { CameraInfo, CameraStatus, ThermalStatus } from '@normacore/station
 import { SCENE_INTERVAL_MS, type Collector, type HudCommand, type HudEvent, type ThermalHeld, type ThermalPicture } from './protocol.ts';
 import type { RobotSpec } from './robot.ts';
 import type { Scene } from './scene.ts';
-import type { FrameReport } from './settle.ts';
+import { HUD_ANSWER_MS, HUD_BUSY, type FrameReport } from './settle.ts';
 import type { TroubleKind } from './trouble.ts';
 import type { ViewVisibilityReport } from './visibility.ts';
 
@@ -460,10 +460,12 @@ export class Hud {
     }
     const requestId = this.nextSettle++;
     return new Promise<FrameReport>((resolve, reject) => {
+      // A HUD that has not answered by now is still busy: a frame slow to draw, where software draws the screen, or
+      // models still being read. That is something still on its way, asked about again, and not a failure of the asking.
       const timer = setTimeout(() => {
         this.settleWaiters.delete(requestId);
-        reject(new Error('the HUD did not answer in time'));
-      }, 2000);
+        resolve({ still: [HUD_BUSY], failing: [] });
+      }, HUD_ANSWER_MS);
       this.settleWaiters.set(requestId, { resolve, reject, timer });
       this.worker!.postMessage({ type: 'settle', requestId } satisfies HudCommand);
     });

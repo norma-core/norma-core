@@ -43,6 +43,42 @@ export interface Screen {
 /** How often the screen is looked at again while it is not yet settled. */
 export const SETTLE_POLL_MS = 50;
 
+/** How long the renderer is given to answer after its next frame; past it, the asking counts as the renderer still busy. */
+export const HUD_ANSWER_MS = 2000;
+
+/** What is still on its way where the renderer has not answered in time. */
+export const HUD_BUSY = `the HUD busy for over ${HUD_ANSWER_MS / 1000} s: a frame slow to draw, or models still being read`;
+
+/** What is still on its way where the console has no screen drawing yet. */
+export const NOT_DRAWING_YET = 'the screen is not drawing yet';
+
+/** How one screen settles: `settle` over it, for at most the time given. */
+export type Settling = (timeoutMs: number) => Promise<SettleReport>;
+
+/**
+ * Waits for a screen still starting, then for it to settle, all within
+ * `timeoutMs`. An agent that asks straight after the console opens, where
+ * software draws and the renderer takes seconds to start, is told what is on
+ * its way rather than refused.
+ */
+export async function settleOnceDrawing(drawing: () => Settling | null, timeoutMs: number, clock: Pick<Screen, 'now' | 'wait'>): Promise<SettleReport> {
+  const start = clock.now();
+  for (;;) {
+    const settleNow = drawing();
+    const waitedMs = Math.round(clock.now() - start);
+    if (settleNow) {
+      // oxlint-disable-next-line no-await-in-loop
+      const report = await settleNow(Math.max(0, timeoutMs - waitedMs));
+      return { ...report, waitedMs: report.waitedMs + waitedMs };
+    }
+    if (waitedMs >= timeoutMs) {
+      return { settled: false, waitedMs, still: [NOT_DRAWING_YET] };
+    }
+    // oxlint-disable-next-line no-await-in-loop
+    await clock.wait(SETTLE_POLL_MS);
+  }
+}
+
 /** Waits until the screen shows what had changed when it was asked, or for `timeoutMs`, whichever is sooner. */
 export async function settle(screen: Screen, timeoutMs: number): Promise<SettleReport> {
   const start = screen.now();
