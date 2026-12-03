@@ -9,6 +9,8 @@
  * its answer goes back, and an event goes out to whoever is waiting for one.
  * The main process decides who may call; the renderer only answers.
  */
+import type { ConsoleStamp } from './console-stamp.ts';
+
 export interface AgentCall {
   id: number;
   method: string;
@@ -21,7 +23,14 @@ export interface AgentCall {
   site?: string;
 }
 
-export type AgentAnswer = { ok: true; result: unknown } | { ok: false; error: { message: string; problems?: string[] } };
+/**
+ * What a call is answered: a result, or what was wrong in words. `console`
+ * says when the answer is and what state it shows; it is there with every
+ * answer the console itself gave, a refusal too, and absent only where the
+ * main process answered for a console that could not (no window, no answer
+ * in time).
+ */
+export type AgentAnswer = ({ ok: true; result: unknown } | { ok: false; error: { message: string; problems?: string[] } }) & { console?: ConsoleStamp };
 
 export interface CockpitAgent {
   /** A call from an agent, for the renderer to answer with `reply`. Returns what stops listening. */

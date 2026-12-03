@@ -210,6 +210,26 @@ describe('the console as an MCP server', () => {
     expect(got.result.content).toEqual([{ type: 'text', text: 'column\n  bench  [1000 × 800]\n\n{\n  "tree": {\n    "kind": "bench"\n  },\n  "default": true,\n  "canUndo": false\n}' }]);
   });
 
+  it('says with every answer when it is and what state it shows, and in words where the screen is behind the latest change', () => {
+    const text = (answer: AgentAnswer): string => toolResult(answer).content[0]!.text;
+    const shown = { nowMs: 1_760_000_000_000, change: 4, drawn: 4 };
+    const behind = { nowMs: 1_760_000_000_000, change: 5, drawn: 4 };
+    // In the JSON an agent reads, after whatever the answer says.
+    expect(text({ ok: true, result: { site: 'arc', lanes: [] }, console: shown })).toBe(JSON.stringify({ site: 'arc', lanes: [], console: shown }, null, 2));
+    expect(text({ ok: true, result: { words: 'One lane.', site: 'arc' }, console: shown })).toBe(`One lane.\n\n${JSON.stringify({ site: 'arc', console: shown }, null, 2)}`);
+    // A list has no place for it: it follows the list.
+    expect(text({ ok: true, result: [1, 2], console: shown })).toBe(`${JSON.stringify([1, 2], null, 2)}\n\n${JSON.stringify({ console: shown })}`);
+    // A refusal the console gave carries it too; one the console never answered has none to carry.
+    expect(toolResult({ ok: false, error: { message: 'nothing in the tree was changed', problems: ['no such panel'] }, console: shown })).toEqual({
+      content: [{ type: 'text', text: `nothing in the tree was changed\n- no such panel\n${JSON.stringify({ console: shown })}` }],
+      isError: true,
+    });
+    expect(text({ ok: false, error: { message: 'the console has no window' } })).toBe('the console has no window');
+    // Behind the latest change, an answer without words of its own is told so first; a drawing, after it.
+    expect(text({ ok: true, result: { site: 'arc' }, console: behind })).toBe(`The screen shows change 4: change 5 is not drawn yet.\n\n${JSON.stringify({ site: 'arc', console: behind }, null, 2)}`);
+    expect(text({ ok: true, result: { sketch: ['bench  [10 × 10]'], default: true }, console: behind })).toBe(`bench  [10 × 10]\n\nThe screen shows change 4: change 5 is not drawn yet.\n\n${JSON.stringify({ default: true, console: behind }, null, 2)}`);
+  });
+
   it('has a method that refuses as the tool error, in words, so that an agent reads why and goes on', async () => {
     const { call } = consoleAnswering({ 'layout.apply': { ok: false, error: { message: 'nothing in the tree was changed', problems: ['nothing on the screen is camera camera:9'] } } });
     const said = (await answerTo({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'layout_apply', arguments: { op: 'resize', kind: 'camera', key: 'camera:9' } } }, call, server, METHODS)) as { result: ReturnType<typeof toolResult> };
@@ -245,9 +265,9 @@ describe('the console as an MCP server', () => {
     expect((await shot({ scale: 2 })).result.content[0]).toMatchObject({ text: expect.stringContaining('larger than its own size') });
     // The picture is taken where the window is, not asked of the page; the page is asked only to settle first.
     expect(asked).toEqual([1, 2, 3].map(() => ({ method: 'console.settle', params: { timeout: 3 } })));
-    // Taken at once where asked not to wait: the console is asked nothing.
+    // Taken at once where asked not to wait: the console is asked only what its screen shows, which every answer says.
     expect((await shot({ settle: false })).result.content[0]).toMatchObject({ text: "The console's window as it is now, 1616 × 1016 pixels: its own size." });
-    expect(asked).toHaveLength(3);
+    expect(asked.slice(3)).toEqual([{ method: 'agent.describe', params: null }]);
 
     // What is asked for wrongly is the protocol's error, said so that an agent corrects it; and nothing is taken for it.
     const wrong = async (args: unknown, message: string) => {
@@ -265,6 +285,24 @@ describe('the console as an MCP server', () => {
     const moving = consoleAnswering({ 'console.settle': { ok: true, result: { settled: false, waitedMs: 3000, still: ['arc view default: robot r still arriving'] } } });
     const unsettled = (await answerTo({ jsonrpc: '2.0', id: 14, method: 'tools/call', params: { name: 'screenshot' } }, moving.call, withScreen, METHODS)) as { result: { content: { text?: string }[] } };
     expect(unsettled.result.content[0]!.text).toBe("The console's window as it is now, 1616 × 1016 pixels: its own size. The screen had not settled after 3 s; still on its way: arc view default: robot r still arriving.");
+
+    // The caption says which change the picture shows and when its frame was drawn, as the console said in answering.
+    const at = new Date(2026, 0, 5, 14, 2, 43).getTime();
+    const shown = consoleAnswering({ 'console.settle': { ok: true, result: { settled: true, waitedMs: 40, still: [], frameAtMs: at }, console: { nowMs: at + 20, change: 41, drawn: 41 } } });
+    const captioned = (await answerTo({ jsonrpc: '2.0', id: 15, method: 'tools/call', params: { name: 'screenshot' } }, shown.call, withScreen, METHODS)) as { result: { content: { text?: string }[] } };
+    expect(captioned.result.content[0]!.text).toBe("The console's window as it is now, 1616 × 1016 pixels: its own size. It shows change 41, frame drawn at 14:02:43.");
+    // A screen that has not drawn the latest change gives a picture that is behind it, and the caption says so plainly.
+    const behind = consoleAnswering({
+      'console.settle': { ok: true, result: { settled: false, waitedMs: 3000, still: ['the latest change is not yet sent to be drawn'], frameAtMs: at - 60_000 }, console: { nowMs: at, change: 41, drawn: 38 } },
+      'agent.describe': { ok: true, result: [], console: { nowMs: at, change: 41, drawn: 38 } },
+    });
+    const stale = (await answerTo({ jsonrpc: '2.0', id: 16, method: 'tools/call', params: { name: 'screenshot' } }, behind.call, withScreen, METHODS)) as { result: { content: { text?: string }[] } };
+    expect(stale.result.content[0]!.text).toBe(
+      "The console's window as it is now, 1616 × 1016 pixels: its own size. It shows change 38, frame drawn at 14:01:43: the picture is behind the latest change, 41, which is not drawn yet. The screen had not settled after 3 s; still on its way: the latest change is not yet sent to be drawn.",
+    );
+    // Taken at once, it says when it was taken: nobody was asked when the frame was drawn.
+    const atOnce = (await answerTo({ jsonrpc: '2.0', id: 17, method: 'tools/call', params: { name: 'screenshot', arguments: { settle: false } } }, behind.call, withScreen, METHODS)) as { result: { content: { text?: string }[] } };
+    expect(atOnce.result.content[0]!.text).toBe("The console's window as it is now, 1616 × 1016 pixels: its own size. It shows change 38, taken at 14:02:43: the picture is behind the latest change, 41, which is not drawn yet.");
 
     // A window that cannot give a picture says so as the tool's error: an agent reads why and goes on.
     const broken = (await answerTo({ jsonrpc: '2.0', id: 12, method: 'tools/call', params: { name: 'screenshot' } }, call, { ...server, capture: async () => { throw new Error('the window did not give a picture in time'); } }, METHODS)) as { result: ReturnType<typeof toolResult> };
@@ -311,7 +349,6 @@ describe('the console as an MCP server', () => {
     });
     expect(taken).toEqual([{ scale: 1, format: 'png', rect: { x: 10, y: 20, w: 300, h: 200 } }]);
     expect(asked.at(-1)).toEqual({ method: 'views.list', params: null });
-
     expect((await shot({ site: 'arc', view: 'default', scale: 0.5, format: 'jpeg' })).result).toEqual({
       content: [
         { type: 'text', text: 'The view default of arc as it is now, 150 × 100 pixels: smaller than its own size.' },
@@ -339,6 +376,15 @@ describe('the console as an MCP server', () => {
     expect(undrawn.result).toMatchObject({ isError: true, content: [{ type: 'text', text: expect.stringContaining('has no rectangle') }] });
     const windowless = (await answerTo({ jsonrpc: '2.0', id: 23, method: 'tools/call', params: { name: 'view_snapshot', arguments: { view: 'default' } } }, call, server, METHODS)) as { result: { content: unknown[]; isError?: boolean } };
     expect(windowless.result).toMatchObject({ isError: true, content: [{ type: 'text', text: 'the console cannot take a picture: it has no window' }] });
+
+    // The caption says which change the view's picture shows: what the console said with the view's rectangle, the answer nearest the picture.
+    const at = new Date(2026, 0, 5, 14, 2, 43).getTime();
+    const stamped = consoleAnswering({
+      'console.settle': { ok: true, result: { settled: true, waitedMs: 40, still: [], frameAtMs: at }, console: { nowMs: at, change: 7, drawn: 6 } },
+      'views.list': { ok: true, result: views, console: { nowMs: at + 30, change: 7, drawn: 7 } },
+    });
+    const captioned = (await answerTo({ jsonrpc: '2.0', id: 24, method: 'tools/call', params: { name: 'view_snapshot', arguments: { view: 'default' } } }, stamped.call, withScreen, METHODS)) as { result: { content: { text?: string }[] } };
+    expect(captioned.result.content[0]!.text).toBe('The view default of arc as it is now, 300 × 200 pixels: its own size. It shows change 7, frame drawn at 14:02:43.');
   });
 
   it('has the layout, the bench and the console as things to read before an agent changes anything', async () => {

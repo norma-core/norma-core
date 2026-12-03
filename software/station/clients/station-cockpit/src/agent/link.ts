@@ -14,7 +14,7 @@ import { settleOnceDrawing } from '../hud/settle.ts';
 import { MAX_LANES } from '../session/station.svelte.ts';
 import type { SignalTarget } from '../session/catalogue.ts';
 import { loadWindow } from '../timeline/history.ts';
-import { callAgent, consoleSettle, servosOf, type AgentAnswer, type ServoWorld, type SignalWorld, type SiteWorld, type StationForAgent, type ViewWorld, type World } from './methods.ts';
+import { callAgent, consoleSettle, servosOf, stamped, type AgentAnswer, type ServoWorld, type SignalWorld, type SiteWorld, type StationForAgent, type ViewWorld, type World } from './methods.ts';
 import { servoCall } from './servos.ts';
 import { signalsCall } from './signals.ts';
 import { viewsCall } from './views.ts';
@@ -246,6 +246,8 @@ export function agentWorld(model: ConsoleModel): World {
     settle: (timeoutMs) =>
       settleOnceDrawing(() => model.settle, timeoutMs, { now: () => performance.now(), wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }),
     changes: () => model.changes,
+    // The change drawn is the renderer's word, never ahead of the log's: a scene is built at a change that has been made.
+    stamp: () => ({ nowMs: model.changes.now(), change: model.changes.latest, drawn: Math.min(model.drawn.change, model.changes.latest) }),
     library: () => ({ define: (value, problems) => model.defineKind(value, problems), remove: (name) => model.removeKind(name) }),
     layout: () => {
       // As the console makes the default tree: from what each site has.
@@ -315,7 +317,8 @@ export function attachAgentLink(world: World): () => void {
         // A station was attached or let go: whoever waits on events is told which sites there are now.
         agent.event('sites', { by: call.method, sites: world.sites().map((site) => site.id) });
       }
-      agent.reply(call.id, answer);
+      // Every answer says when it is and what state it shows, as it stands once the call is answered.
+      agent.reply(call.id, stamped(answer, world.stamp()));
     })();
   });
 }

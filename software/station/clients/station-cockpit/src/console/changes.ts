@@ -17,6 +17,8 @@
  * asked for it.
  */
 
+import { clockOf } from '../../shared/console-stamp.ts';
+
 /** Who made a change: an agent over the link, a person at the screen, or the station by what its connection did. */
 export type Maker = 'agent' | 'person' | 'station';
 
@@ -230,13 +232,8 @@ export class ChangeLog {
   }
 }
 
-const pad = (value: number): string => String(value).padStart(2, '0');
-
-/** A moment on the console's clock as a person reads it off the wall: `14:02:11`, in the console's own time zone. */
-export function clockOf(ms: number): string {
-  const date = new Date(ms);
-  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
-}
+// A moment as a person reads it off the wall is said the same way under a picture, in the main process.
+export { clockOf };
 
 const MAKERS: Record<Maker, string> = { agent: 'the agent', person: 'a person', station: 'the station' };
 

@@ -79,6 +79,7 @@ function worldWith(servos: ServoWorld, changes = new ChangeLog()): World {
     live: () => undefined,
     settle: async () => ({ settled: true, waitedMs: 0, still: [] }),
     changes: () => changes,
+    stamp: () => ({ nowMs: changes.now(), change: changes.latest, drawn: changes.latest }),
     library: () => ({ define: () => null, remove: () => false }),
     layout: () => ({
       tree: null,

@@ -421,6 +421,20 @@ export class ConsoleModel {
   visibility: ((viewId: string, samples: number) => Promise<ViewVisibilityReport>) | null = null;
   /** Waits for the screen to show what has changed; set by the console that draws it, and null while none does. */
   settle: ((timeoutMs: number) => Promise<SettleReport>) | null = null;
+  /**
+   * The latest change a frame drawn shows, and when that frame was drawn: the
+   * console that draws tags each scene with the latest change it was built
+   * at, and its renderer says which it has drawn (`noteDrawn`). Behind the
+   * log's latest until that scene is drawn, and while no console draws.
+   */
+  drawn: { change: number; atMs: number | null } = { change: 0, atMs: null };
+
+  /** Notes that the screen shows a change, as the renderer that drew it says. */
+  noteDrawn(change: number, atMs: number): void {
+    if (change > this.drawn.change) {
+      this.drawn = { change, atMs };
+    }
+  }
 
   /** Whether the screen is on its way from one arrangement to another: scenes are built as often as the display draws meanwhile. */
   assembling(now: number = performance.now()): boolean {

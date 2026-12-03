@@ -393,7 +393,7 @@ export class HudRenderer {
   /** Whether anything is on the scene, or moved on it, that is not drawn yet. */
   private frameWanted = true;
   /** Who asked what is still moving, to be told after the next tick: once whatever scene came before the asking has been drawn. */
-  private settleWaiters: Array<(still: string[], failing: string[]) => void> = [];
+  private settleWaiters: Array<(still: string[], failing: string[], frameAtMs: number | null) => void> = [];
   /** What went wrong in the drawing: commands the graphics device refused, the device lost, frames that threw. */
   readonly trouble = new TroubleLog();
   /** Told what went wrong in the drawing, and how many times since the start: the first at once, then at most once a second. */
@@ -410,6 +410,13 @@ export class HudRenderer {
   private pictured = false;
   /** How many frames were drawn, and when the last scene came: for a test or a measurement to read. */
   private drawn = 0;
+  /** The latest change a scene taken was built at, and the latest a frame drawn shows: the second is behind the first until that scene is drawn. */
+  private sceneChange = 0;
+  private drawnChange = 0;
+  /** When the last frame was drawn, on the clock every moment of the console is told on; null before the first. */
+  private frameAtMs: number | null = null;
+  /** Told each time a frame is drawn of a scene built at a later change than any before it: which change, and when. */
+  onDrawn: ((change: number, atMs: number) => void) | null = null;
 
   /** How many frames have been drawn, and how many scenes have come: the two together say how much was drawn for nothing. */
   get counts(): { drawn: number; scenes: number } {
@@ -550,9 +557,10 @@ export class HudRenderer {
     this.frameWanted = true;
   }
 
-  update(scene: Scene): void {
+  update(scene: Scene, change = 0): void {
     const generation = ++this.generation;
     this.frameWanted = true;
+    this.sceneChange = Math.max(this.sceneChange, change);
     this.traces.draw(scene.traces, this.width, this.height);
 
     if (scene.grid) {
@@ -855,7 +863,7 @@ export class HudRenderer {
    * and drawn where it changed anything. And what is going wrong with the
    * drawing: a frame the device dropped shows nothing of what it was sent.
    */
-  afterNextTick(tell: (still: string[], failing: string[]) => void): void {
+  afterNextTick(tell: (still: string[], failing: string[], frameAtMs: number | null) => void): void {
     this.settleWaiters.push(tell);
   }
 
@@ -868,7 +876,7 @@ export class HudRenderer {
     const still = this.unsettled();
     const failing = this.trouble.words(performance.now());
     for (const tell of waiting) {
-      tell(still, failing);
+      tell(still, failing, this.frameAtMs);
     }
   }
 
@@ -1413,6 +1421,12 @@ export class HudRenderer {
     }
     this.app.render();
     this.drawn += 1;
+    // What the screen shows is the scene this frame was drawn of, and so the changes that scene was built at.
+    this.frameAtMs = Date.now();
+    if (this.sceneChange > this.drawnChange) {
+      this.drawnChange = this.sceneChange;
+      this.onDrawn?.(this.drawnChange, this.frameAtMs);
+    }
   }
 
   destroy(): void {

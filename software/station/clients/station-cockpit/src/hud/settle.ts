@@ -20,12 +20,15 @@ export interface SettleReport {
    * still the screen is: the answer is then not settled, at once.
    */
   failing?: string[];
+  /** When the newest frame was drawn, on the console's clock, where the renderer said: what a picture taken now is of. */
+  frameAtMs?: number;
 }
 
-/** What the renderer says once it has drawn what it was sent: what is still on its way, and what is going wrong with the drawing. */
+/** What the renderer says once it has drawn what it was sent: what is still on its way, what is going wrong with the drawing, and when its newest frame was drawn. */
 export interface FrameReport {
   still: string[];
   failing: string[];
+  frameAtMs?: number | null;
 }
 
 /** The screen as the waiting sees it. */
@@ -82,6 +85,7 @@ export async function settle(screen: Screen, timeoutMs: number): Promise<SettleR
   for (;;) {
     const still: string[] = [];
     let failing: string[] = [];
+    let frame: { frameAtMs?: number } = {};
     if (!screen.sentSince(start)) {
       still.push('the latest change is not yet sent to be drawn');
     } else {
@@ -89,20 +93,21 @@ export async function settle(screen: Screen, timeoutMs: number): Promise<SettleR
         still.push('the layout moving to its new arrangement');
       }
       // oxlint-disable-next-line no-await-in-loop
-      const frame = await screen.afterNextFrame(Math.max(0, timeoutMs - (screen.now() - start)));
-      still.push(...frame.still);
-      failing = frame.failing;
+      const drawn = await screen.afterNextFrame(Math.max(0, timeoutMs - (screen.now() - start)));
+      still.push(...drawn.still);
+      failing = drawn.failing;
+      frame = typeof drawn.frameAtMs === 'number' ? { frameAtMs: drawn.frameAtMs } : {};
     }
     const waitedMs = Math.round(screen.now() - start);
     if (failing.length > 0) {
       // Waiting longer would show nothing more: the frames are not drawn.
-      return { settled: false, waitedMs, still, failing };
+      return { settled: false, waitedMs, still, failing, ...frame };
     }
     if (still.length === 0) {
-      return { settled: true, waitedMs, still };
+      return { settled: true, waitedMs, still, ...frame };
     }
     if (waitedMs >= timeoutMs) {
-      return { settled: false, waitedMs, still };
+      return { settled: false, waitedMs, still, ...frame };
     }
     // oxlint-disable-next-line no-await-in-loop
     await screen.wait(Math.min(SETTLE_POLL_MS, timeoutMs - waitedMs));

@@ -22,6 +22,8 @@ import { applyEdit } from '../layout/edits.ts';
 import { kindSaid } from '../layout/custom.ts';
 import { isBuiltIn, library, noSite, problemsPlacing, type Kind, type SiteDevices } from '../layout/kinds.ts';
 import type { ChangeLog } from '../console/changes.ts';
+import type { AgentAnswer } from '../../shared/bridge.ts';
+import { behindSaid, type ConsoleStamp } from '../../shared/console-stamp.ts';
 import { NAMING_SAID, PARTS, PARTS_SAID } from '../layout/parts.ts';
 import type { SignalInfo } from '../session/catalogue.ts';
 import type { WindowData } from '../timeline/history.ts';
@@ -232,6 +234,8 @@ export interface World {
    * into one change, made by the agent.
    */
   changes(): ChangeLog;
+  /** When it is, the latest change made, and the latest a frame drawn shows: what every answer says of itself. */
+  stamp(): ConsoleStamp;
   /** The library's kinds defined on the way, as a call makes and removes them: each is a change, noted where it is made. */
   library(): {
     /** Defines a kind, or defines again one of that name; null where anything was wrong, which is said. */
@@ -252,7 +256,24 @@ export interface World {
   };
 }
 
-export type AgentAnswer = { ok: true; result: unknown } | { ok: false; error: { message: string; problems?: string[] } };
+/** What a call is answered, as the bridge carries it: a result, or what was wrong in words, and when it is and what state it shows. */
+export type { AgentAnswer };
+
+/**
+ * An answer with when it is and what state it shows, as every answer of the
+ * link carries it, a refusal too. Where the screen is behind the latest
+ * change, an answer that says itself in words says that as well.
+ */
+export function stamped(answer: AgentAnswer, stamp: ConsoleStamp): AgentAnswer {
+  const behind = behindSaid(stamp);
+  if (answer.ok && behind !== null && typeof answer.result === 'object' && answer.result !== null && !Array.isArray(answer.result)) {
+    const words = (answer.result as { words?: unknown }).words;
+    if (typeof words === 'string') {
+      return { ok: true, result: { ...answer.result, words: `${words}\n${behind}` }, console: stamp };
+    }
+  }
+  return { ...answer, console: stamp };
+}
 
 
 const ok = (result: unknown): AgentAnswer => ({ ok: true, result });

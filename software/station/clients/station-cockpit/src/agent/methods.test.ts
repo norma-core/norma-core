@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { callAgent, consoleSettle, servosOf, type AgentAnswer, type ServoWorld, type SignalWorld, type SiteWorld, type StationForAgent, type ViewWorld, type World } from './methods.ts';
+import { callAgent, consoleSettle, servosOf, stamped, type AgentAnswer, type ServoWorld, type SignalWorld, type SiteWorld, type StationForAgent, type ViewWorld, type World } from './methods.ts';
 import { viewsCall } from './views.ts';
 import { benchForAgent, type BenchForAgent } from './bench.ts';
 import { History } from '../layout/history.ts';
@@ -222,6 +222,7 @@ function world(others: string[] = []): World & { log: History<LayoutNode | null>
       return { settled: true, waitedMs: 12, still: [] };
     },
     changes: () => changes,
+    stamp: () => ({ nowMs: changes.now(), change: changes.latest, drawn: changes.latest }),
     library: () => ({
       define: (value, problems) => {
         const kind = defineKind(value, problems);
@@ -966,5 +967,26 @@ describe('several sites', () => {
     const said = result(call('console.describe', null, two()));
     expect(said.sites.map((one: { recording: unknown }) => one.recording)).toEqual([station.recording, lab.recording]);
     expect(said.sites[0].recording.clockOffsetMs).toBe(12);
+  });
+});
+
+describe('when an answer is, and what state it shows', () => {
+  const shown = { nowMs: 1_760_000_000_000, change: 3, drawn: 3 };
+  const behind = { nowMs: 1_760_000_000_000, change: 3, drawn: 1 };
+
+  it('is carried by every answer, a read, a change and a refusal alike', () => {
+    expect(stamped({ ok: true, result: { site: 'arc' } }, shown)).toEqual({ ok: true, result: { site: 'arc' }, console: shown });
+    expect(stamped({ ok: true, result: [1, 2] }, shown)).toEqual({ ok: true, result: [1, 2], console: shown });
+    expect(stamped({ ok: false, error: { message: 'there is no change to take back' } }, behind)).toEqual({ ok: false, error: { message: 'there is no change to take back' }, console: behind });
+  });
+
+  it('is said in the words of an answer that has words, where the screen has not drawn the latest change', () => {
+    expect(stamped({ ok: true, result: { words: 'One lane.', site: 'arc' } }, behind)).toEqual({
+      ok: true,
+      result: { words: 'One lane.\nThe screen shows change 1: change 3 is not drawn yet.', site: 'arc' },
+      console: behind,
+    });
+    // Where the screen shows the latest change there is nothing to add.
+    expect(stamped({ ok: true, result: { words: 'One lane.' } }, shown)).toEqual({ ok: true, result: { words: 'One lane.' }, console: shown });
   });
 });

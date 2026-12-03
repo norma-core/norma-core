@@ -63,8 +63,17 @@ export class Hud {
   onFailures: ((count: number) => void) | null = null;
 
   private readonly worker: Worker | null = null;
+  /**
+   * The latest change a frame drawn shows, and when that frame was drawn: the
+   * renderer says which change each scene it draws was built at. Change 0,
+   * the console as found, until a later one is drawn.
+   */
+  drawn: { change: number; atMs: number | null } = { change: 0, atMs: null };
+  /** Told each time the screen shows a later change than it did. */
+  onDrawn: ((change: number, atMs: number) => void) | null = null;
+
   private inline: {
-    update(scene: Scene): void;
+    update(scene: Scene, change: number): void;
     resize(w: number, h: number, dpr: number): void;
     robot(spec: RobotSpec): void;
     robotMesh(id: string, file: string, buffer: ArrayBuffer): void;
@@ -78,12 +87,13 @@ export class Hud {
     thermalLive(id: string): void;
     thermalStop(id: string): void;
     viewVisibility(view: string, samples: number): ViewVisibilityReport | null;
-    afterNextTick(tell: (still: string[], failing: string[]) => void): void;
+    afterNextTick(tell: (still: string[], failing: string[], frameAtMs: number | null) => void): void;
     destroy(): void;
   } | null = null;
   private pending: Scene | null = null;
   /** When the scene waiting to be sent was built, and when the last one sent was. */
   private pendingAt = 0;
+  private pendingChange = 0;
   private sentBuiltAt = -Infinity;
   private nextSettle = 1;
   private readonly settleWaiters = new Map<number, { resolve: (frame: FrameReport) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>();
@@ -179,6 +189,8 @@ export class Hud {
               ready?.settleVisibility(later.data);
             } else if (later.data?.type === 'settle') {
               ready?.answerSettle(later.data);
+            } else if (later.data?.type === 'drawn') {
+              ready?.noteDrawn(later.data.change, later.data.atMs);
             }
           };
           worker.onerror = (failure) => console.error('The HUD worker failed:', failure.message);
@@ -214,8 +226,9 @@ export class Hud {
     hud = new Hud('main', null, renderer.backend);
     renderer.onThermalReads = (id, temperatures) => hud.onThermalReads?.(id, temperatures);
     renderer.onTrouble = (trouble, total) => hud.failed({ type: 'failed', kind: trouble.kind, message: trouble.message, total });
+    renderer.onDrawn = (change, atMs) => hud.noteDrawn(change, atMs);
     hud.inline = {
-      update: (scene) => renderer.update(scene),
+      update: (scene, change) => renderer.update(scene, change),
       resize: (width, height, dpr) => renderer.resize(width, height, dpr),
       robot: (spec) => renderer.describeRobot(spec),
       robotMesh: (id, file, buffer) => renderer.robotMesh(id, file, buffer),
@@ -256,12 +269,13 @@ export class Hud {
    * Shows a scene soon; calls that arrive before the previous one is sent
    * collapse into the last. The renderer animates on its own between scenes.
    */
-  render(scene: Scene): void {
+  render(scene: Scene, change = this.pendingChange): void {
     if (this.disposed) {
       return;
     }
     this.pending = scene;
     this.pendingAt = performance.now();
+    this.pendingChange = change;
     if (this.timer !== null) {
       return;
     }
@@ -281,9 +295,17 @@ export class Hud {
     this.lastSceneAt = performance.now();
     this.sentBuiltAt = this.pendingAt;
     if (this.worker) {
-      this.worker.postMessage({ type: 'scene', scene } satisfies HudCommand);
+      this.worker.postMessage({ type: 'scene', scene, change: this.pendingChange } satisfies HudCommand);
     } else {
-      this.inline?.update(scene);
+      this.inline?.update(scene, this.pendingChange);
+    }
+  }
+
+  /** The renderer drew a frame of a scene built at a later change than any before. */
+  private noteDrawn(change: number, atMs: number): void {
+    if (change > this.drawn.change) {
+      this.drawn = { change, atMs };
+      this.onDrawn?.(change, atMs);
     }
   }
 
@@ -468,7 +490,7 @@ export class Hud {
       if (this.worker) {
         this.worker.postMessage({ type: 'settle', requestId } satisfies HudCommand);
       } else {
-        this.inline!.afterNextTick((still, failing) => this.answerSettle({ type: 'settle', requestId, still, failing }));
+        this.inline!.afterNextTick((still, failing, frameAtMs) => this.answerSettle({ type: 'settle', requestId, still, failing, frameAtMs }));
       }
     });
   }
@@ -480,7 +502,7 @@ export class Hud {
     }
     clearTimeout(waiter.timer);
     this.settleWaiters.delete(event.requestId);
-    waiter.resolve({ still: event.still, failing: event.failing });
+    waiter.resolve({ still: event.still, failing: event.failing, frameAtMs: event.frameAtMs });
   }
 
   /** Something went wrong after the HUD started: a command it could not carry out, or the drawing. It is said, and counted. */

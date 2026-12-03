@@ -231,6 +231,7 @@
         local.onFailures = (count) => {
           hudFailures = count;
         };
+        local.onDrawn = (change, atMs) => model.noteDrawn(change, atMs);
         hudMode = created.hud.mode;
         backend = created.hud.backend ?? '';
         onHud?.(created.hud.mode);
@@ -265,7 +266,8 @@
     drawRobots();
     drawCameras();
     const scene = buildScene(model.compose(viewport, theme));
-    hud.render(scene);
+    // The scene is of the console as it stands now: whoever draws it says so, and the screen is known to show the latest change it was built at.
+    hud.render(scene, model.changes.latest);
     // The rectangles, and what each component in them says: an orbit given to the bench changes nothing on the DOM, but
     // the regions are the tree as the screen shows it, and are read as that.
     if (!regions || !sameRegions(regions, scene.regions)) {

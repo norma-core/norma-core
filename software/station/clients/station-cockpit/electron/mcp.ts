@@ -21,6 +21,7 @@
  * answers what was wrong in words, as it does on the link.
  */
 import type { AgentAnswer } from '../shared/bridge';
+import { behindSaid, clockOf, type ConsoleStamp } from '../shared/console-stamp';
 
 /** The versions of the protocol this server speaks, the newest first. */
 export const PROTOCOL_VERSIONS = ['2025-11-25', '2025-06-18', '2025-03-26'] as const;
@@ -426,27 +427,58 @@ const SETTLE: Record<string, unknown> = {
   description: `true by default: wait, ${SETTLE_FOR_PICTURE_S} seconds at most, until the screen shows every change made before the call (as console_settle does), so the picture is not of a change half drawn. false takes it at once.`,
 };
 
+/** What is said under a picture of the screen as it was found: what was still on its way, and what the picture shows. */
+interface PictureOf {
+  /** A sentence of what was still on its way where the screen had not settled, or why it was not waited for; empty where it had. */
+  unsettled: string;
+  /** When the picture is and what state it shows, as the console said; absent where it did not answer. */
+  stamp?: ConsoleStamp;
+  /** When the frame the picture is of was drawn, where the console said. */
+  frameAtMs?: number;
+}
+
 /**
  * Waits for the screen to settle before a picture, where asked; says, in a
  * sentence to go beside it, what was still on its way where it did not. A
- * console that cannot say is pictured as it is, and that is said.
+ * console that cannot say is pictured as it is, and that is said. Asked or
+ * not, the console is asked which change its screen shows: a picture taken
+ * at once is of whatever was drawn, and says which change that is.
  */
-async function settleForPicture(call: Call, wanted: boolean): Promise<string> {
+async function settleForPicture(call: Call, wanted: boolean): Promise<PictureOf> {
   if (!wanted) {
-    return '';
+    // The lightest call there is: it reads nothing of the console, and its answer says when it is and what is drawn.
+    const asked = await call('agent.describe', null);
+    return { unsettled: '', ...(asked.console ? { stamp: asked.console } : {}) };
   }
   const answer = await call('console.settle', { timeout: SETTLE_FOR_PICTURE_S });
+  const stamp = answer.console ? { stamp: answer.console } : {};
   if (!answer.ok) {
-    return ` It was taken without waiting for the screen to settle: ${answer.error.message}.`;
+    return { unsettled: ` It was taken without waiting for the screen to settle: ${answer.error.message}.`, ...stamp };
   }
-  const report = answer.result as { settled?: boolean; still?: string[]; failing?: string[] } | null;
+  const report = answer.result as { settled?: boolean; still?: string[]; failing?: string[]; frameAtMs?: number } | null;
+  const frame = typeof report?.frameAtMs === 'number' ? { frameAtMs: report.frameAtMs } : {};
   if (report?.settled !== false) {
-    return '';
+    return { unsettled: '', ...stamp, ...frame };
   }
   if (report.failing && report.failing.length > 0) {
-    return ` The screen is not drawing what it was sent, so the picture may be missing parts of it or be blank: ${report.failing.join('; ')}.`;
+    return { unsettled: ` The screen is not drawing what it was sent, so the picture may be missing parts of it or be blank: ${report.failing.join('; ')}.`, ...stamp, ...frame };
   }
-  return ` The screen had not settled after ${SETTLE_FOR_PICTURE_S} s; still on its way: ${(report.still ?? []).join('; ')}.`;
+  return { unsettled: ` The screen had not settled after ${SETTLE_FOR_PICTURE_S} s; still on its way: ${(report.still ?? []).join('; ')}.`, ...stamp, ...frame };
+}
+
+/**
+ * Which change a picture shows and when its frame was drawn, as a sentence
+ * of its caption; and, plainly, that the picture is behind the latest change
+ * where the screen has not drawn it. Nothing where the console did not say.
+ */
+export function pictureSaid(found: Pick<PictureOf, 'stamp' | 'frameAtMs'>): string {
+  const stamp = found.stamp;
+  if (!stamp) {
+    return '';
+  }
+  const frame = found.frameAtMs === undefined ? `taken at ${clockOf(stamp.nowMs)}` : `frame drawn at ${clockOf(found.frameAtMs)}`;
+  const behind = stamp.drawn < stamp.change ? `: the picture is behind the latest change, ${stamp.change}, which is not drawn yet` : '';
+  return ` It shows change ${stamp.drawn}, ${frame}${behind}.`;
 }
 
 /** How big a picture may be asked for, as a multiple of the window's own pixels: a quarter of the window to twice it. */
@@ -659,28 +691,38 @@ export function readMessage(value: unknown): { request: RpcRequest | null; notif
   return { request: null, notification: { jsonrpc: '2.0', method: value.method, ...(value.params === undefined ? {} : { params: value.params }) }, wrong: null, id: null };
 }
 
-/** The text an agent reads a result as: a drawing or a description first, where there is one, and the rest as JSON. */
-export function textOf(result: unknown): string {
+/**
+ * The text an agent reads a result as: a drawing or a description first,
+ * where there is one, and the rest as JSON. `console`, where the console
+ * said it, is in the JSON: when the answer is and what state it shows. Where
+ * the screen is behind the latest change that is said in words too: an
+ * answer with words of its own says it there already, as the console put it.
+ */
+export function textOf(result: unknown, stamp?: ConsoleStamp): string {
+  const behind = stamp ? behindSaid(stamp) : null;
   if (!isObject(result)) {
-    return JSON.stringify(result, null, 2);
+    // A list has no place for it: it follows, on a line of its own.
+    return [...(behind === null ? [] : [behind]), JSON.stringify(result, null, 2), ...(stamp ? [JSON.stringify({ console: stamp })] : [])].join('\n\n');
   }
   const { sketch, words, ...rest } = result as { sketch?: unknown; words?: unknown } & Record<string, unknown>;
+  const json = (value: Record<string, unknown>): string => JSON.stringify(stamp ? { ...value, console: stamp } : value, null, 2);
   if (Array.isArray(sketch)) {
-    return `${sketch.join('\n')}\n\n${JSON.stringify(rest, null, 2)}`;
+    return [sketch.join('\n'), ...(behind === null ? [] : [behind]), json(rest)].join('\n\n');
   }
   if (typeof words === 'string') {
-    return `${words}\n\n${JSON.stringify(rest, null, 2)}`;
+    return `${words}\n\n${json(rest)}`;
   }
-  return JSON.stringify(result, null, 2);
+  return [...(behind === null ? [] : [behind]), json(result)].join('\n\n');
 }
 
-/** A method's answer as a tool's result: what was wrong is the tool's error, in words, as it is on the link. */
+/** A method's answer as a tool's result: what was wrong is the tool's error, in words, as it is on the link; and when the answer is and what state it shows, as the console said. */
 export function toolResult(answer: AgentAnswer): { content: { type: 'text'; text: string }[]; isError?: boolean } {
   if (answer.ok) {
-    return { content: [{ type: 'text', text: textOf(answer.result) }] };
+    return { content: [{ type: 'text', text: textOf(answer.result, answer.console) }] };
   }
   const { message, problems } = answer.error;
-  return { content: [{ type: 'text', text: [message, ...(problems ?? []).map((problem) => `- ${problem}`)].join('\n') }], isError: true };
+  const stamp = answer.console ? [JSON.stringify({ console: answer.console })] : [];
+  return { content: [{ type: 'text', text: [message, ...(problems ?? []).map((problem) => `- ${problem}`), ...stamp].join('\n') }], isError: true };
 }
 
 async function handle(request: RpcRequest, call: Call, server: ServerInfo, methods: Methods): Promise<RpcResponse> {
@@ -720,11 +762,11 @@ async function handle(request: RpcRequest, call: Call, server: ServerInfo, metho
           return toolError(id, 'the console cannot take a picture: it has no window');
         }
         try {
-          const unsettled = await settleForPicture(call, asked.settle);
+          const found = await settleForPicture(call, asked.settle);
           const shot = await server.capture({ scale: asked.scale, format: asked.format });
           // The size is said with how it stands to the window's own, so that an agent knows what it is looking at.
           const size = asked.scale === 1 ? 'its own size' : asked.scale < 1 ? 'smaller than its own size' : 'larger than its own size';
-          return { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: `The console's window as it is now, ${shot.width} × ${shot.height} pixels: ${size}.${unsettled}` }, { type: 'image', data: shot.data, mimeType: shot.mimeType }] } };
+          return { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: `The console's window as it is now, ${shot.width} × ${shot.height} pixels: ${size}.${pictureSaid(found)}${found.unsettled}` }, { type: 'image', data: shot.data, mimeType: shot.mimeType }] } };
         } catch (caught) {
           return toolError(id, caught instanceof Error ? caught.message : String(caught));
         }
@@ -738,12 +780,14 @@ async function handle(request: RpcRequest, call: Call, server: ServerInfo, metho
           return toolError(id, 'the console cannot take a picture: it has no window');
         }
         // Settled first: the view's rectangle may be what a change is moving.
-        const unsettled = await settleForPicture(call, asked.settle);
+        const settled = await settleForPicture(call, asked.settle);
         // The view's rectangle is the renderer's, from the scene it last built; the picture is cropped to it.
         const listed = await call('views.list', null, asked.site);
         if (!listed.ok) {
           return toolError(id, listed.error.message);
         }
+        // The later answer says what the screen shows nearest the picture.
+        const found = { ...settled, ...(listed.console ? { stamp: listed.console } : {}) };
         type SiteViews = { site: string; views: { view: string; rect: { x: number; y: number; w: number; h: number } | null }[] };
         const sites = ((listed.result as { sites?: SiteViews[] } | null)?.sites ?? []);
         const site = asked.site === undefined ? sites.find((one) => one.views.some((view) => view.view === asked.view)) : sites.find((one) => one.site === asked.site);
@@ -757,7 +801,7 @@ async function handle(request: RpcRequest, call: Call, server: ServerInfo, metho
         try {
           const shot = await server.capture({ scale: asked.scale, format: asked.format, rect: view.rect });
           const size = asked.scale === 1 ? 'its own size' : asked.scale < 1 ? 'smaller than its own size' : 'larger than its own size';
-          return { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: `The view ${view.view} of ${site.site} as it is now, ${shot.width} × ${shot.height} pixels: ${size}.${unsettled}` }, { type: 'image', data: shot.data, mimeType: shot.mimeType }] } };
+          return { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: `The view ${view.view} of ${site.site} as it is now, ${shot.width} × ${shot.height} pixels: ${size}.${pictureSaid(found)}${found.unsettled}` }, { type: 'image', data: shot.data, mimeType: shot.mimeType }] } };
         } catch (caught) {
           return toolError(id, caught instanceof Error ? caught.message : String(caught));
         }
@@ -816,7 +860,7 @@ async function handle(request: RpcRequest, call: Call, server: ServerInfo, metho
       if (!answer.ok) {
         return fail(ERROR.internal, answer.error.message);
       }
-      return { jsonrpc: '2.0', id, result: { contents: [{ uri, mimeType: resource.mimeType, text: textOf(answer.result) }] } };
+      return { jsonrpc: '2.0', id, result: { contents: [{ uri, mimeType: resource.mimeType, text: textOf(answer.result, answer.console) }] } };
     }
     default:
       return fail(ERROR.method, `there is no method ${JSON.stringify(method)}`);

@@ -19,7 +19,8 @@ export const SCENE_INTERVAL_MS = 1000 / 30;
 export type HudCommand =
   | { type: 'init'; canvas: OffscreenCanvas; width: number; height: number; dpr: number; backend: 'webgpu' | 'webgl'; collector?: Collector }
   | { type: 'resize'; width: number; height: number; dpr: number }
-  | { type: 'scene'; scene: Scene }
+  /** A scene to draw, and the number of the latest change it was built at: what the frame drawn of it shows. */
+  | { type: 'scene'; scene: Scene; change: number }
   /** A robot to draw, from its description; it appears with the next scene that names it: on its site's bench views, with the others in one scene, and in a tile of its own, filling it, wherever a scene places it. */
   | { type: 'robot'; spec: RobotSpec }
   | { type: 'robot.mesh'; id: string; file: string; buffer: ArrayBuffer }
@@ -92,4 +93,6 @@ export type HudEvent =
   /** What a bench view has in frame over its orbit; null where the view is not on the screen. */
   | { type: 'view.visibility'; requestId: number; report: ViewVisibilityReport | null; problem?: string }
   /** What is still moving on the screen, in words: empty once everything the last scene said has arrived; and what is going wrong with the drawing, empty where nothing is. */
-  | { type: 'settle'; requestId: number; still: string[]; failing: string[] };
+  | { type: 'settle'; requestId: number; still: string[]; failing: string[]; frameAtMs: number | null }
+  /** A frame was drawn of a scene built at a later change than any drawn before: the screen shows that change from `atMs`, on the page's clock. */
+  | { type: 'drawn'; change: number; atMs: number };
