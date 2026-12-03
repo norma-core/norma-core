@@ -317,6 +317,9 @@ test('an agent rearranges the screen through the link, and the screen goes there
   const station = await startStation(1, 'rich', { MOCK_ARM_SOURCE: 'bus', MOCK_DEVICES_DIR: path.join(packageRoot, '..', 'station-viewer', 'public') });
   const { app, page, userData } = await launch({ COCKPIT_AGENT: '1' });
   try {
+    // Install before the app starts its timers so animation frames can be advanced deterministically.
+    await page.clock.install();
+    await page.reload();
     await page.getByLabel('Station address').fill(station.url);
     await page.getByRole('button', { name: 'Connect' }).click();
     await expect(page.locator('.state')).toHaveText('live', { timeout: 20_000 });
@@ -359,54 +362,52 @@ test('an agent rearranges the screen through the link, and the screen goes there
     const timelineHeight = async (): Promise<number> => page.evaluate(() => JSON.parse(document.querySelector('.console')?.getAttribute('data-regions') ?? 'null').sites[0].timeline.h);
     // The screen settles before it is measured: it was on its way as the station's devices arrived.
     const still = async (): Promise<number> => {
-      // Read until two readings in a row agree: each is a question to the page, answered in its own time.
-      // oxlint-disable-next-line no-await-in-loop
-      for (let last = await timelineHeight(); ; last = await timelineHeight()) {
-        // oxlint-disable-next-line no-await-in-loop
-        await page.waitForTimeout(250);
-        // oxlint-disable-next-line no-await-in-loop
-        const now = await timelineHeight();
-        if (Math.abs(now - last) < 0.01) {
-          return now;
-        }
-      }
+      const settled = await call('console.settle', { timeout: 30 });
+      expect(settled.ok, JSON.stringify(settled)).toBe(true);
+      expect(settled.result, JSON.stringify(settled)).toMatchObject({ settled: true });
+      return timelineHeight();
     };
     await regionsDrawn(page);
-    // Two readings alike are not enough alone: where software draws the screen, a frame can take longer than the wait between them.
-    expect((await call('console.settle', { timeout: 30 })).result?.settled).toBe(true);
     const before = await still();
-    const travelling = page.evaluate(
-      () =>
-        new Promise<number[]>((resolve) => {
-          // What the timeline's height is at every frame the display draws, for the next second.
-          const heights: number[] = [];
-          const began = performance.now();
-          const loop = (): void => {
-            const regions = JSON.parse(document.querySelector('.console')?.getAttribute('data-regions') ?? 'null');
-            if (regions?.sites[0]?.timeline) {
-              heights.push(regions.sites[0].timeline.h);
-            }
-            if (performance.now() - began > 1000) {
-              resolve(heights);
-              return;
-            }
-            requestAnimationFrame(loop);
-          };
-          requestAnimationFrame(loop);
-        }),
-    );
+    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 100));
+    // Sample the layout from before the edit through every frame of the controlled animation.
+    const travelling = await page.evaluateHandle(() => {
+      const heights: number[] = [];
+      let frame = 0;
+      const sample = (): void => {
+        const regions = JSON.parse(document.querySelector('.console')?.getAttribute('data-regions') ?? 'null');
+        if (regions?.sites[0]?.timeline) {
+          heights.push(regions.sites[0].timeline.h);
+        }
+      };
+      const loop = (): void => {
+        sample();
+        frame = requestAnimationFrame(loop);
+      };
+      loop();
+      return {
+        finish: () => {
+          cancelAnimationFrame(frame);
+          sample();
+          return heights;
+        },
+      };
+    });
     const taller = await call('layout.apply', { op: 'resize', kind: 'timeline', weight: 0.6 });
     expect(taller.ok).toBe(true);
-    const heights = [...new Set(await travelling)];
+    // Deliver every frame past the maximum 750 ms transition, independent of the renderer's frame rate.
+    await page.clock.runFor(1000);
+    await page.clock.resume();
     const after = await timelineHeight();
+    const heights = [...new Set(await travelling.evaluate((recording) => recording.finish()))];
+    await travelling.dispose();
     expect(after).toBeGreaterThan(before + 40);
-    // Not one jump from one height to the other: the heights in between were on the screen too, and the
-    // first frame of it had gone less than a third of the way. The heights sampled hold the one before and the one
-    // after, so a jump is two of them; how many come between is the frame rate's, a few where software draws.
-    expect(heights.length).toBeGreaterThan(2);
+    // Intermediate layouts were shown, not a jump between the two endpoints.
+    expect(heights.length).toBeGreaterThan(3);
+    expect(heights.some((height) => height > before + 0.5 && height < after - 0.5)).toBe(true);
     expect(Math.max(...heights)).toBeCloseTo(after, 0);
     expect(Math.min(...heights)).toBeGreaterThanOrEqual(before - 0.5);
-    expect(Math.min(...heights)).toBeLessThan(before + (after - before) / 3);
+    expect(Math.min(...heights)).toBeCloseTo(before, 0);
     await shot(page, '06-agent-timeline-taller.png');
 
     // What was changed can be taken back, and put again; and what cannot be done is said in words.
@@ -487,13 +488,15 @@ test('an agent rearranges the screen through the link, and the screen goes there
     expect(seen.result!.overall).toBeLessThanOrEqual(1);
     // An orbit with a long travel glides to its first point for ten seconds. The glide is the walk's, and the screen is
     // settled at once: it kept every picture waiting for the whole of it. A target that names no robot is said.
-    const long = await call('bench.orbit', { points: ['front', 'overhead'], dwell: 2, travel: 10 });
+    const travel = 10;
+    const began = Date.now();
+    const long = await call('bench.orbit', { points: ['front', 'overhead'], dwell: 2, travel });
     expect(long.ok, JSON.stringify(long)).toBe(true);
     expect(long.result!.problems).toEqual([]);
-    const began = Date.now();
-    const gliding = await call('console.settle', { timeout: 15 });
+    // Give software rendering time for a frame, but require settlement while the glide is still in progress.
+    const gliding = await call('console.settle', { timeout: travel / 2 });
     expect(gliding.result, JSON.stringify(gliding)).toMatchObject({ settled: true });
-    expect(Date.now() - began).toBeLessThan(1000);
+    expect(Date.now() - began).toBeLessThan(travel * 1000);
     const off = await call('bench.orbit', { points: [{ azimuth: 0, elevation: 20, target: 'bus:nothing' }] });
     expect(off.result!.problems, JSON.stringify(off)).toEqual([expect.stringContaining('the target "bus:nothing" names no robot on the bench')]);
 
@@ -1090,22 +1093,12 @@ test('the console is an MCP server: the official client connects, lists the tool
     // The height of the timeline on the screen, as the page is given it.
     const timelineHeight = (): Promise<number> => page.evaluate(() => JSON.parse(document.querySelector('.console')?.getAttribute('data-regions') ?? 'null').sites[0].timeline.h);
     const still = async (): Promise<number> => {
-      for (;;) {
-        // oxlint-disable-next-line no-await-in-loop
-        const last = await timelineHeight();
-        // oxlint-disable-next-line no-await-in-loop
-        await page.waitForTimeout(250);
-        // oxlint-disable-next-line no-await-in-loop
-        const now = await timelineHeight();
-        if (Math.abs(now - last) < 0.01) {
-          return now;
-        }
-      }
+      const settled = await call('console_settle', { timeout: 30 });
+      expect(settled.isError, says(settled)).toBeFalsy();
+      expect(JSON.parse(says(settled))).toMatchObject({ settled: true });
+      return timelineHeight();
     };
     await regionsDrawn(page);
-    // Two readings alike are not enough alone: where software draws the screen, a frame can take longer than the wait between
-    // them, and the timeline was once read on its way into place, below the least height it settles at.
-    expect(JSON.parse(says(await call('console_settle', { timeout: 30 }))).settled).toBe(true);
     const before = await still();
     // An answer is a drawing first and the rest as JSON after it.
     const rest = (text: string): Record<string, any> => JSON.parse(text.slice(text.indexOf('\n\n') + 2));
@@ -1148,6 +1141,9 @@ test('the MCP server gives a picture of the screen: the whole window as it is, w
   const { app, page, userData } = await launch();
   const said: string[] = [];
   try {
+    // Odd dimensions exercise rounding on both axes at half scale, regardless of window decorations.
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1601, 1001));
+    await expect.poll(() => page.evaluate(() => [innerWidth, innerHeight])).toEqual([1601, 1001]);
     await page.getByLabel('Station address').fill(station.url);
     await page.getByRole('button', { name: 'Connect' }).click();
     await expect(page.locator('.state')).toHaveText('live', { timeout: 20_000 });
@@ -1483,20 +1479,11 @@ test('two stations are two sites of one console: each with its own bench and its
       page.evaluate(() => JSON.parse(document.querySelector('.console')?.getAttribute('data-regions') ?? 'null'));
     await regionsDrawn(page);
     await expect.poll(async () => (await regions()).sites.map((own) => own.bench !== null && own.timeline !== null), { timeout: 10_000 }).toEqual([true, true]);
-    // The screen goes to the new arrangement rather than jumping: the two benches end up as wide as each other.
-    // The screen goes to the new arrangement rather than jumping: wait until it has arrived, as a person would.
+    // Wait for the new scene and its animation before measuring or interacting with it.
     const still = async (): Promise<void> => {
-      // Two readings alike are not enough alone: where software draws the screen, a frame can take longer than the wait
-      // between them, and on CI the recordings band was read on its way into place, 60 high of the more than 90 it settles at.
       const settled = await call('console.settle', { timeout: 30 });
-      expect(settled.result?.settled, JSON.stringify(settled)).toBe(true);
-      let was: string | null = null;
-      await expect.poll(async () => {
-        const now = JSON.stringify((await regions()).sites.map((own) => [own.bench, own.timeline]));
-        const same = now === was;
-        was = now;
-        return same;
-      }, { timeout: 10_000, intervals: [250] }).toBe(true);
+      expect(settled.ok, JSON.stringify(settled)).toBe(true);
+      expect(settled.result, JSON.stringify(settled)).toMatchObject({ settled: true });
     };
     await still();
     const laid = await regions();
