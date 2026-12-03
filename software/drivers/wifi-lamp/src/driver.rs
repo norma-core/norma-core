@@ -1,12 +1,8 @@
-//! Polls the lamp over WiFi and records its state; sends lamp commands from the
-//! station commands queue to the lamp.
+//! Polls the lamp and records its state; forwards station commands to it.
 //!
-//! Every successful poll is recorded (joint angles, temperatures and the ring
-//! pixels change all the time). An unreachable lamp is recorded once per distinct
-//! error. After a command the lamp is read again [`FOLLOW_UP_DELAY`] later and then
-//! every [`FOLLOW_UP_DELAY`] while a gesture is still running (at most
-//! [`FOLLOW_UP_MAX`]), so a gesture is seen to its end; then the regular update
-//! interval starts over.
+//! Every good poll is recorded; an unreachable lamp once per distinct error.
+//! After a command the lamp is read every [`FOLLOW_UP_DELAY`] while a gesture
+//! runs (at most [`FOLLOW_UP_MAX`]), then the update interval starts over.
 
 use crate::service::{LampAddress, LampClient, carry_status, pose_joints};
 use crate::wifi_lamp_proto::{
@@ -108,7 +104,6 @@ pub async fn start_wifi_lamp_driver<T: StationEngine>(
     Ok(Arc::new(WifiLampDriver { _worker: worker }))
 }
 
-/// What the station last learned from the lamp.
 #[derive(Debug, Clone, Default, PartialEq)]
 struct Known {
     online: bool,
@@ -353,7 +348,6 @@ fn subscribe_commands(
     Ok(())
 }
 
-/// When to read the lamp next after a poll.
 fn next_poll_delay(
     moving: bool,
     since_command: Option<Duration>,
@@ -517,7 +511,6 @@ mod tests {
         assert!(!known.online);
         assert_eq!(known.state, Some(state("")));
         assert!(known.apply_poll(Err("other".to_string()), false).is_some());
-        // Unreachable at start-up is recorded too.
         let mut fresh = Known::default();
         assert!(fresh.apply_poll(error(), true).is_some());
     }

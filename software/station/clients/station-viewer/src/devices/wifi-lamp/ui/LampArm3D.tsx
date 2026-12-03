@@ -19,11 +19,10 @@ interface Scene {
   controls: OrbitControls;
   grid: THREE.GridHelper | null;
   robot: URDFRobot | null;
-  /** The window disc's material, lit with the ring's colour. */
   disc: THREE.MeshStandardMaterial | null;
   /** Pending animation frame, 0 when none. */
   frame: number;
-  /** Draws the scene on the next frame; the view only redraws when something changes. */
+  /** Draws on the next frame; nothing redraws on its own. */
   requestRender: () => void;
 }
 
@@ -155,7 +154,6 @@ export default function LampArm3D({ joints, pixels }: { joints: wifi_lamp.IJoint
     loader.loadMeshCb = (path, meshManager, done) => {
       new STLLoader(meshManager).load(
         appendHash(path),
-        // The URDF's own material replaces this one once the mesh is in place.
         (geometry) => {
           if (sceneRef.current !== current) {
             geometry.dispose();

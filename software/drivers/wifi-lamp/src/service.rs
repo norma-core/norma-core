@@ -16,7 +16,6 @@ use std::time::Duration;
 /// The lamp answers in ~50 ms; a pose move can hold the reply a little longer.
 pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 
-/// Longest error text kept from a lamp reply.
 const MAX_ERROR_LEN: usize = 200;
 
 /// `http://<host>[:port]` built from the configured `ip`.
@@ -63,8 +62,6 @@ impl LampAddress {
             .map_err(|e| format!("bad request URL: {e}"))
     }
 }
-
-// ---- GET /api/lamp ----
 
 #[derive(Debug, Deserialize, Default)]
 #[serde(default)]
@@ -214,8 +211,6 @@ pub fn parse_lamp(body: &[u8]) -> Result<LampState, String> {
     })
 }
 
-// ---- GET /api/status ----
-
 #[derive(Debug, Deserialize, Default)]
 #[serde(default)]
 struct WifiJson {
@@ -254,7 +249,6 @@ struct StatusJson {
     cam: CamJson,
 }
 
-/// Copies the `/api/status` fields into the state.
 pub fn apply_status(state: &mut LampState, body: &[u8]) -> Result<(), String> {
     let status: StatusJson =
         serde_json::from_slice(body).map_err(|e| format!("bad status reply: {e}"))?;
@@ -283,8 +277,6 @@ pub fn carry_status(state: &mut LampState, previous: &LampState) {
     state.boot_reason = previous.boot_reason.clone();
     state.cam_present = previous.cam_present;
 }
-
-// ---- POST bodies ----
 
 pub fn light_body(light: &SetLight) -> Value {
     let mut body = Map::new();

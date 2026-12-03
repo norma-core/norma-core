@@ -1,8 +1,6 @@
 import { wifi_lamp } from '@/api/proto.js';
 import { WIFI_LAMP_JOINTS } from './command-builders';
 
-// Pure formatting for the lamp card.
-
 export function wifiLampSignalLabel(signalType: wifi_lamp.WifiLampSignalType | null | undefined): string {
   switch (signalType) {
     case wifi_lamp.WifiLampSignalType.WIFI_LAMP_STATE:
