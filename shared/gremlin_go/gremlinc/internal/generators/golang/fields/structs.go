@@ -54,23 +54,19 @@ func (t *goStructValueType) EntryReader(tabs string, localVarName string) string
 var %v *%vReader
 if wOffset > 0 {
 	var %vData = m.buf.ReadBytes(wOffset)
-	if len(%vData) > 0 {
-		%v = New%vReader()
-		%v.Unmarshal(%vData)
-	}
+	%v = New%vReader()
+	%v.Unmarshal(%vData)
 }
-`, localVarName, t.StructName, localVarName, localVarName, localVarName, t.StructName, localVarName, localVarName)
+`, localVarName, t.StructName, localVarName, localVarName, t.StructName, localVarName, localVarName)
 	} else {
 		res = fmt.Sprintf(`
 var %v *%v.%vReader
 if wOffset > 0 {
 	var %vData = m.buf.ReadBytes(wOffset)
-	if len(%vData) > 0 {
-		%v = %v.New%vReader()
-		%v.Unmarshal(%vData)
-	}
+	%v = %v.New%vReader()
+	%v.Unmarshal(%vData)
 }
-`, localVarName, t.StructPackage, t.StructName, localVarName, localVarName, localVarName, t.StructPackage, t.StructName, localVarName, localVarName)
+`, localVarName, t.StructPackage, t.StructName, localVarName, localVarName, t.StructPackage, t.StructName, localVarName, localVarName)
 	}
 
 	return formatting.AddTabs(res, tabs)
@@ -84,26 +80,22 @@ var %v *%vReader
 var %vSize int
 if wOffset > 0 {
 	var %vData, %vDataSize = m.buf.SizedReadBytes(wOffset)
-	if len(%vData) > 0 {
-		%v = New%vReader()
-		%v.Unmarshal(%vData)
-	}
+	%v = New%vReader()
+	%v.Unmarshal(%vData)
 	%vSize = %vDataSize
 }
-`, localVarName, t.StructName, localVarName, localVarName, localVarName, localVarName, localVarName, t.StructName, localVarName, localVarName, localVarName, localVarName)
+`, localVarName, t.StructName, localVarName, localVarName, localVarName, localVarName, t.StructName, localVarName, localVarName, localVarName, localVarName)
 	} else {
 		res = fmt.Sprintf(`
 var %v *%v.%vReader
 var %vSize int
 if wOffset > 0 {
 	var %vData, %vDataSize = m.buf.SizedReadBytes(wOffset)
-	if len(%vData) > 0 {
-		%v = %v.New%vReader()
-		%v.Unmarshal(%vData)
-	}
+	%v = %v.New%vReader()
+	%v.Unmarshal(%vData)
 	%vSize = %vDataSize
 }
-`, localVarName, t.StructPackage, t.StructName, localVarName, localVarName, localVarName, localVarName, localVarName, t.StructPackage, t.StructName, localVarName, localVarName, localVarName, localVarName)
+`, localVarName, t.StructPackage, t.StructName, localVarName, localVarName, localVarName, localVarName, t.StructPackage, t.StructName, localVarName, localVarName, localVarName, localVarName)
 	}
 	return formatting.AddTabs(res, tabs)
 }

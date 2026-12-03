@@ -1,0 +1,11 @@
+syntax = "proto3";
+package message_presence;
+import "unittest_import.proto";
+
+message Empty {}
+message Envelope {
+  Empty local = 1;
+  protobuf_unittest_import.ImportMessage imported = 2;
+  repeated Empty entries = 3;
+  map<string, Empty> mapped = 4;
+}
