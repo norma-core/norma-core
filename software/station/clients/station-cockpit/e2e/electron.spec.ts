@@ -49,15 +49,20 @@ async function startStation(version = 1, profile: 'plain' | 'rich' = 'plain', en
   return { url, stop: () => child.kill() };
 }
 
+/**
+ * What Electron is started with on a CI machine, wherever a test starts it:
+ * there is no display sandbox to hand the renderer over to, and no GPU, so
+ * software WebGL draws the HUD instead. Without the first, Electron does not
+ * start at all.
+ */
+const ciFlags = process.env.CI === 'true' ? ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : [];
+
 /** The built app, with a profile of its own so the test leaves the developer's settings alone. `args` follow the app's main script, as a station to open on does. */
 async function launch(withEnv: NodeJS.ProcessEnv = {}, args: string[] = []): Promise<{ app: ElectronApplication; page: Page; userData: string }> {
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'cockpit-e2e-'));
-  // On a CI machine there is no display sandbox to hand the renderer over to,
-  // and no GPU: software WebGL draws the HUD there instead.
-  const ci = process.env.CI === 'true';
   const app = await electron.launch({
     executablePath: electronPath,
-    args: [...(ci ? ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : []), mainJs, ...args],
+    args: [...ciFlags, mainJs, ...args],
     env: { ...process.env, ...withEnv, COCKPIT_USER_DATA: userData },
   });
   const page = await app.firstWindow();
@@ -367,6 +372,8 @@ test('an agent rearranges the screen through the link, and the screen goes there
       }
     };
     await regionsDrawn(page);
+    // Two readings alike are not enough alone: where software draws the screen, a frame can take longer than the wait between them.
+    expect((await call('console.settle', { timeout: 30 })).result?.settled).toBe(true);
     const before = await still();
     const travelling = page.evaluate(
       () =>
@@ -880,6 +887,9 @@ test('the console is an MCP server: the official client connects, lists the tool
       'sites_remove',
       'sites_seek',
       'sites_live',
+      'signals_pin',
+      'signals_unpin',
+      'signals_history',
       'layout_undo',
       'layout_redo',
       'layout_reset',
@@ -890,6 +900,7 @@ test('the console is an MCP server: the official client connects, lists the tool
       'bench_orbit',
       'servos_list',
       'servos_move',
+      'servos_pose',
       'servos_release',
       'views_list',
       'views_camera',
@@ -938,6 +949,9 @@ test('the console is an MCP server: the official client connects, lists the tool
       }
     };
     await regionsDrawn(page);
+    // Two readings alike are not enough alone: where software draws the screen, a frame can take longer than the wait between
+    // them, and the timeline was once read on its way into place, below the least height it settles at.
+    expect(JSON.parse(says(await call('console_settle', { timeout: 30 }))).settled).toBe(true);
     const before = await still();
     // An answer is a drawing first and the rest as JSON after it.
     const rest = (text: string): Record<string, any> => JSON.parse(text.slice(text.indexOf('\n\n') + 2));
@@ -1453,7 +1467,8 @@ test('two stations are two sites of one console: each with its own bench and its
 
     // Launched again with a station, the running console takes it as a third site instead of opening another window.
     const extra = await startStation(1, 'plain');
-    execFileSync(electronPath, [mainJs, `--station=${extra.url}`], { env: { ...process.env, COCKPIT_USER_DATA: userData }, stdio: 'ignore' });
+    // What it says on its way out is kept, so that a launch that fails says why.
+    execFileSync(electronPath, [...ciFlags, mainJs, `--station=${extra.url}`], { env: { ...process.env, COCKPIT_USER_DATA: userData }, stdio: ['ignore', 'ignore', 'pipe'] });
     await expect(sites).toHaveText([`${label(arc.url)}paused`, `${label(lab.url)}live`, `${label(extra.url)}live`], { timeout: 20_000 });
     expect((await describe()).map((site) => site.label)).toEqual([label(arc.url), label(lab.url), label(extra.url)]);
 
