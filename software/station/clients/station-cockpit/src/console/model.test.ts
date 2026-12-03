@@ -6,11 +6,14 @@ import { StationSession } from '../session/station.svelte.ts';
 import { DEFAULT_THEME } from '../hud/themes.ts';
 import type { HudTheme } from '../hud/theme.ts';
 import { TRACE_SAMPLES } from './trace.ts';
-import { buildScene } from '../hud/scene.ts';
+import { buildScene, placeTree } from '../hud/scene.ts';
+import { turnMs } from '../layout/motion.ts';
 import { component, componentsOf, row } from '../layout/tree.ts';
 import { Timeline } from '../timeline/store.svelte.ts';
 import { TimeAxis } from '../timeline/model.ts';
 import { onConsoleClock } from '../timeline/merge.ts';
+import { ChangeLog } from './changes.ts';
+import { kindOf } from '../layout/kinds.ts';
 
 /**
  * What a site holds the pictures at while its timeline is paused: the frame
@@ -314,5 +317,177 @@ describe('a console of several sites', () => {
     model.compose(viewport, DEFAULT_THEME as HudTheme);
     expect(model.recordingsShown).toEqual([arc, lab]);
     expect(model.recordingsAxis).toEqual({ startMs: base - 12, endMs: base + 200_040 });
+  });
+});
+
+describe('every change to what the console shows is logged where it is made', () => {
+  const viewport = { width: 1600, height: 1000 };
+  const site = (id: string): SiteModel => new SiteModel(id, id, `ws://${id}`, new StationSession(), new Timeline(vi.fn()));
+  /** A console of one site, or two, with its log on a clock the test moves. */
+  const consoleOf = (...ids: string[]) => {
+    const clock = { now: 1_760_000_000_000 };
+    const sites = ids.map(site);
+    const model = new ConsoleModel(sites, new ChangeLog(() => clock.now));
+    return { model, clock, sites, changes: () => model.changes.since().changes };
+  };
+
+  it('logs a tree set at the screen as one change of a person, with each panel and the camera it made', () => {
+    const { model, changes } = consoleOf('bench-a');
+    model.setLayout(row([component('bench', undefined, {}, { orbit: 'overhead' }), component('signals')]));
+    expect(changes()).toHaveLength(1);
+    const [made] = changes();
+    expect(made).toMatchObject({ change: 1, by: 'person' });
+    expect(made!.changed).toEqual(
+      expect.arrayContaining([
+        { site: 'bench-a', camera: 'main', said: 'now holds one viewpoint (overhead)' },
+        { site: 'bench-a', view: 'default', panel: 'bench', said: 'placed on the screen' },
+      ]),
+    );
+    // The same tree again is no change; nor is going back where there is nothing to go back to, once it has been.
+    model.setLayout(row([component('bench', undefined, {}, { orbit: 'overhead' }), component('signals')]));
+    expect(model.changes.latest).toBe(1);
+    expect(model.undoLayout()).toBe(true);
+    expect(changes()[1]).toMatchObject({ change: 2, by: 'person' });
+    expect(changes()[1]!.changed).toContainEqual({ site: 'bench-a', view: 'default', panel: 'bench', said: 'taken back: taken off the screen' });
+    expect(model.undoLayout()).toBe(false);
+    expect(model.changes.latest).toBe(2);
+    expect(model.redoLayout()).toBe(true);
+    expect(changes()[2]!.changed).toContainEqual({ site: 'bench-a', view: 'default', panel: 'bench', said: 'put again: placed on the screen' });
+  });
+
+  it('says a tree is at rest once its panels have travelled, where the screen has been drawn', () => {
+    const { model, clock, changes } = consoleOf('bench-a');
+    // Before a scene is drawn nothing is on its way anywhere.
+    model.setLayout(row([component('signals'), component('timeline')]));
+    expect(changes()[0]).toMatchObject({ atMs: clock.now, doneAtMs: clock.now });
+    model.compose(viewport, DEFAULT_THEME as HudTheme, undefined, 0);
+    // Long after, the panels changing places take as long as the farthest of them travels.
+    model.compose(viewport, DEFAULT_THEME as HudTheme, undefined, 60_000);
+    clock.now += 5000;
+    vi.spyOn(performance, 'now').mockReturnValue(60_000);
+    try {
+      model.setLayout(row([component('timeline'), component('signals')]));
+    } finally {
+      vi.restoreAllMocks();
+    }
+    const glide = turnMs(placeTree(1600, 1000, row([component('signals'), component('timeline')])), placeTree(1600, 1000, row([component('timeline'), component('signals')])));
+    expect(glide).toBeGreaterThan(300);
+    expect(changes()[1]).toMatchObject({ atMs: clock.now, doneAtMs: clock.now + glide });
+  });
+
+  it('says a camera set walking is at rest when it reaches its first point, where a view looks through it', () => {
+    const { model, clock, sites, changes } = consoleOf('bench-a');
+    model.setLayout(row([component('bench'), component('signals')]));
+    const walk = { name: 'main', orbit: { ...sites[0]!.viewCamera('main')!.orbit, travel: 3 } };
+    sites[0]!.setViewCamera(walk);
+    expect(changes()[1]).toMatchObject({ by: 'person', atMs: clock.now, doneAtMs: clock.now + 3000 });
+    expect(changes()[1]!.changed).toEqual([{ site: 'bench-a', view: 'default', camera: 'main', said: expect.stringMatching(/^looks through main, which holds one viewpoint/) }]);
+    // The same camera said again is no change; one no view looks through moves nothing on the screen.
+    sites[0]!.setViewCamera(walk);
+    expect(model.changes.latest).toBe(2);
+    sites[0]!.setViewCamera({ name: 'spare', orbit: walk.orbit });
+    expect(changes()[2]).toMatchObject({ doneAtMs: clock.now, changed: [{ site: 'bench-a', camera: 'spare' }] });
+    expect(sites[0]!.removeViewCamera('spare')).toBe(true);
+    expect(changes()[3]!.changed).toEqual([{ site: 'bench-a', camera: 'spare', said: "taken out of the site's cameras" }]);
+    // A tree that gives a view already shown another orbit sets its camera gliding too.
+    model.setLayout(row([component('bench', undefined, {}, { orbit: { points: ['front', 'right'], travel: 4 } }), component('signals')]));
+    expect(changes()[4]).toMatchObject({ change: 5, doneAtMs: clock.now + 4000 });
+  });
+
+  it('says who made a change: a person at the screen, the agent for what its call alters, the station for what its connection does', () => {
+    const { model, sites, changes } = consoleOf('bench-a');
+    const [arc] = sites;
+    arc!.start();
+    arc!.allowMotion(true);
+    arc!.allowMotion(true);
+    expect(changes()).toMatchObject([{ change: 1, by: 'person', changed: [{ site: 'bench-a', said: 'Motion is allowed: an agent may move its servos' }] }]);
+    // The station leaving takes Motion away, and that is the station's doing; once is once.
+    const client = arc!.session.client as unknown as { emit(event: 'status', status: string): void };
+    client.emit('status', 'reconnecting');
+    client.emit('status', 'disconnected');
+    expect(arc!.motionAllowed).toBe(false);
+    expect(changes()[1]).toMatchObject({ change: 2, by: 'station', changed: [{ site: 'bench-a', said: 'Motion is withdrawn: the station is reconnecting' }] });
+    expect(model.changes.latest).toBe(2);
+    // What a call alters through the model's own mutators is the agent's, the cameras a tree made with it.
+    const { change } = model.changes.together(() => model.setLayout(row([component('bench', 'close', {}, { orbit: 'overhead' })])), 'agent');
+    expect(change).toMatchObject({ change: 3, by: 'agent' });
+    expect(change!.changed.map((changed) => changed.camera ?? changed.panel)).toEqual(expect.arrayContaining(['close', 'bench close']));
+    arc!.stop();
+  });
+
+  it('logs lanes, the bench and the library where each is changed', () => {
+    const { model, sites, changes } = consoleOf('bench-a');
+    const session = sites[0]!.session;
+    session.bench.apply([{ op: 'set', key: 'bus:5A00000001', change: { label: 'Lamp' } }]);
+    expect(changes()[0]).toMatchObject({ by: 'person', changed: [{ site: 'bench-a', robot: 'bus:5A00000001', said: 'label is now "Lamp"' }] });
+    // Operations that change nothing are no change.
+    session.bench.apply([{ op: 'set', key: 'bus:5A00000001', change: { label: 'Lamp' } }]);
+    expect(model.changes.latest).toBe(1);
+    expect(session.bench.undo()).toBe(true);
+    expect(changes()[1]!.changed).toEqual([{ site: 'bench-a', robot: 'bus:5A00000001', said: 'taken back: what was said of it is taken back' }]);
+    // Lanes the session chose by itself are the station's; an unpin of what is no lane is nothing.
+    session.onLanes!(['system/cpu'], 'chosen');
+    session.unpin('system/none');
+    expect(changes()[2]).toMatchObject({ by: 'station', changed: [{ site: 'bench-a', lanes: ['system/cpu'] }] });
+    expect(model.changes.latest).toBe(3);
+    // A kind defined, defined again, and removed.
+    const gauge = { name: 'test-gauge', what: 'how warm the servos of one arm are', of: 'robot', parts: { bars: { bus: '$key', field: 'temperature', max: 80 } } };
+    const problems: string[] = [];
+    const defined = model.defineKind(gauge, problems);
+    if (defined) {
+      model.defineKind(gauge);
+      expect(model.removeKind('test-gauge')).toBe(true);
+      expect(changes().slice(3).map((made) => made.changed[0])).toEqual([
+        { kind: 'test-gauge', said: 'defined: a tree may place it' },
+        { kind: 'test-gauge', said: 'defined again' },
+        { kind: 'test-gauge', said: 'taken out of the library' },
+      ]);
+    }
+    expect(defined, problems.join('; ')).not.toBeNull();
+    expect(kindOf('test-gauge')).toBeNull();
+    expect(model.removeKind('test-gauge')).toBe(false);
+    expect(model.removeKind('bench')).toBe(false);
+  });
+
+  it('logs the timelines of several sites moved as one change, and a drag as what it came to', () => {
+    const { model, clock, sites, changes } = consoleOf('bench-a', 'bench-b');
+    const base = 1_760_000_000_000;
+    const recorded = new TimeAxis(Array.from({ length: 21 }, (_, id) => ({ id: BigInt(id), timeMs: base + id * 10_000 })));
+    for (const at of sites) {
+      at.timeline.overview = { first: 0n, last: 20n, axis: recorded, buckets: 2, activity: new Uint8Array(2), families: new Uint8Array(2), startups: [] };
+      at.timeline.noteFrame({ id: 20n, timeMs: base + 200_000 });
+    }
+    // The station's frames arriving move a window that follows it, and are no change.
+    expect(model.changes.latest).toBe(0);
+    model.seek(base + 50_000);
+    expect(changes()).toHaveLength(1);
+    // The window moved to hold the moment and the cursor put there are said once for each site, as they came to be.
+    expect(changes()[0]!.changed.map((changed) => changed.site)).toEqual(['bench-a', 'bench-b']);
+    expect(changes()[0]!.changed[0]!.said).toContain(`(${base + 50_000} on the station's clock)`);
+    // A drag: a change at every move, of which the log keeps the last.
+    for (let move = 1; move <= 20; move += 1) {
+      clock.now += 16;
+      model.seek(base + 50_000 + move * 100);
+    }
+    expect(model.changes.latest).toBe(21);
+    expect(changes().map((made) => made.change)).toEqual([21]);
+    // Back to live is a change; again, with every site live already, it is none.
+    clock.now += 5000;
+    model.followLive();
+    model.followLive();
+    expect(changes().map((made) => made.change)).toEqual([21, 22]);
+    expect(changes()[1]!.changed.map((changed) => changed.said)).toEqual([expect.stringContaining('follows the station live'), expect.stringContaining('follows the station live')]);
+    // One site's own timeline, at the screen.
+    sites[1]!.timeline.setSpan(300_000);
+    expect(changes()[2]).toMatchObject({ change: 23, by: 'person', changed: [{ site: 'bench-b' }] });
+  });
+
+  it('logs a site taken out, and nothing of the console as it is found', () => {
+    const { model, changes } = consoleOf('bench-a', 'bench-b');
+    model.changes.asFound(() => model.setLayout(row([component('signals')])));
+    expect(model.changes.latest).toBe(0);
+    model.removeSite('bench-b');
+    model.removeSite('nowhere');
+    expect(changes()).toMatchObject([{ change: 1, by: 'person', changed: [{ site: 'bench-b', said: 'taken out of the console, its station let go' }] }]);
   });
 });

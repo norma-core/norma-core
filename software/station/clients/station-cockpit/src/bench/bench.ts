@@ -137,12 +137,24 @@ export class Bench {
     if (made.problems.length > 0 && made.config === this.configValue) {
       return made.problems;
     }
+    const before = { config: this.configValue, resolved: this.resolvedValue };
     this.configValue = made.config;
     this.history.set(made.config);
     this.resolve();
     this.save();
+    if (JSON.stringify(before.config) !== JSON.stringify(made.config)) {
+      this.onChange?.('said', before);
+    }
     return made.problems;
   }
+
+  /**
+   * Told of each change to what was said about the bench, once it is made,
+   * with the bench as it was before: by operations, by taking one back, or by
+   * putting one again. Set by whoever keeps an account of changes; what the
+   * station says of itself is not one.
+   */
+  onChange: ((how: 'said' | 'taken back' | 'put again', before: { config: BenchConfig; resolved: ResolvedBench }) => void) | null = null;
 
   /** Whether what was said about the bench can be taken back, or put again. */
   get canUndo(): boolean {
@@ -155,23 +167,27 @@ export class Bench {
 
   /** Takes the last change to the bench back; false where there is none. */
   undo(): boolean {
+    const before = { config: this.configValue, resolved: this.resolvedValue };
     if (!this.history.undo()) {
       return false;
     }
     this.configValue = this.history.current;
     this.resolve();
     this.save();
+    this.onChange?.('taken back', before);
     return true;
   }
 
   /** Puts back the last change taken back; false where there is none. */
   redo(): boolean {
+    const before = { config: this.configValue, resolved: this.resolvedValue };
     if (!this.history.redo()) {
       return false;
     }
     this.configValue = this.history.current;
     this.resolve();
     this.save();
+    this.onChange?.('put again', before);
     return true;
   }
 

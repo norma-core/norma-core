@@ -41,6 +41,26 @@ function byId(placed: readonly Placed[]): Map<string, Placed> {
   return new Map(placed.map((at) => [idOf(at.component), at]));
 }
 
+/** How far a component travels from one rectangle to another: how far its corner goes, and how much its size changes. */
+const travelled = (from: Rect, to: Rect): number => Math.hypot(to.x - from.x, to.y - from.y) + Math.abs(to.w - from.w) + Math.abs(to.h - from.h);
+
+/** How long a change takes by the farthest any component travels, in milliseconds: none where nothing does. */
+const msFor = (farthest: number): number => (farthest > 0.5 ? Math.min(MS.most, MS.base + farthest * MS.perPixel) : 0);
+
+/**
+ * How long the screen takes to go from the arrangement it shows to another,
+ * in milliseconds, as `Assembly.turn` makes it: said before the change is
+ * drawn, for whoever tells when the screen will be at rest.
+ */
+export function turnMs(shown: readonly Placed[], target: readonly Placed[]): number {
+  const from = new Map(shown.map((at) => [idOf(at.component), at.rect]));
+  let farthest = 0;
+  for (const at of target) {
+    farthest = Math.max(farthest, travelled(from.get(idOf(at.component)) ?? shrunk(at.rect, START), at.rect));
+  }
+  return msFor(farthest);
+}
+
 /** Whether two arrangements are the same, component by component and edge by edge. */
 export function sameArrangement(a: readonly Placed[], b: readonly Placed[]): boolean {
   if (a.length !== b.length) {
@@ -105,10 +125,7 @@ export class Assembly {
     for (const [id, at] of going) {
       const from = leaving.get(id) ?? shrunk(at.rect, START);
       leaving.set(id, from);
-      farthest = Math.max(
-        farthest,
-        Math.hypot(at.rect.x - from.x, at.rect.y - from.y) + Math.abs(at.rect.w - from.w) + Math.abs(at.rect.h - from.h),
-      );
+      farthest = Math.max(farthest, travelled(from, at.rect));
     }
     for (const id of [...leaving.keys()]) {
       if (!going.has(id)) {
@@ -118,7 +135,7 @@ export class Assembly {
     this.leaving = leaving;
     this.going = going;
     this.began = now;
-    this.over = farthest > 0.5 ? Math.min(MS.most, MS.base + farthest * MS.perPixel) : 0;
+    this.over = msFor(farthest);
   }
 
   /** The arrangement to show now: each component between where it was and where it is going. */

@@ -19,8 +19,9 @@ import type { CameraStream, StationFacts } from '../bench/facts.ts';
 import type { Place } from '../bench/place.ts';
 import { componentsOf, duplicatesOf, parseTree, treeToJson, type LayoutNode } from '../layout/tree.ts';
 import { applyEdit } from '../layout/edits.ts';
-import { defineKind, kindSaid } from '../layout/custom.ts';
-import { isBuiltIn, library, noSite, problemsPlacing, removeKind, type SiteDevices } from '../layout/kinds.ts';
+import { kindSaid } from '../layout/custom.ts';
+import { isBuiltIn, library, noSite, problemsPlacing, type Kind, type SiteDevices } from '../layout/kinds.ts';
+import type { ChangeLog } from '../console/changes.ts';
 import { NAMING_SAID, PARTS, PARTS_SAID } from '../layout/parts.ts';
 import type { SignalInfo } from '../session/catalogue.ts';
 import type { WindowData } from '../timeline/history.ts';
@@ -225,6 +226,19 @@ export interface World {
   live(sites: SiteWorld[]): void;
   /** Waits for the screen to show what has changed, for at most `timeoutMs`. */
   settle(timeoutMs: number): Promise<SettleReport>;
+  /**
+   * The console's log of changes: every change to what the console shows is
+   * noted there where it is made, whoever made it. A call's own are gathered
+   * into one change, made by the agent.
+   */
+  changes(): ChangeLog;
+  /** The library's kinds defined on the way, as a call makes and removes them: each is a change, noted where it is made. */
+  library(): {
+    /** Defines a kind, or defines again one of that name; null where anything was wrong, which is said. */
+    define(value: unknown, problems: string[]): Kind | null;
+    /** Takes a kind defined on the way out; false where there is none of that name, or it is built in. */
+    remove(name: string): boolean;
+  };
   /** The tree shown, or null where the default is made from what is connected. */
   layout(): {
     tree: LayoutNode | null;
@@ -292,7 +306,7 @@ export function callAgent(method: string, params: unknown, world: World, site?: 
       return ok(describeLibrary());
     case 'component.define': {
       const problems: string[] = [];
-      const kind = defineKind(params, problems);
+      const kind = world.library().define(params, problems);
       return kind ? ok({ ...kindSaid(kind), problems }) : fail('the component was not defined', problems);
     }
     case 'component.remove': {
@@ -308,7 +322,7 @@ export function callAgent(method: string, params: unknown, world: World, site?: 
       if (componentsOf(tree).some((found) => found.kind === name)) {
         return fail(`a ${name} is on the screen: take it out of the tree first`);
       }
-      if (!removeKind(name)) {
+      if (!world.library().remove(name)) {
         return fail(`no kind ${name} was made on the way`);
       }
       return ok(describeLibrary());

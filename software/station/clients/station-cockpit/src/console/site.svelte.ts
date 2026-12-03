@@ -17,6 +17,8 @@ import type { ThermalHeld, ThermalPicture } from '../hud/protocol.ts';
 import { BufferSource, SliceSource, sampleTrace, TRACE_SAMPLES } from './trace.ts';
 import { steady } from '../hud/steady.ts';
 import { qualified } from './sites.ts';
+import type { ChangeLog } from './changes.ts';
+import { benchChanged, benchGlideMs, orbitSaid } from './changed.ts';
 
 const WINDOW_SAMPLES = 240;
 /** Lanes the HUD has room for at most in one site; a row of the trace grid each. */
@@ -132,6 +134,49 @@ export class SiteModel {
     private readonly readIndex: (frameId: bigint) => Promise<IndexEntry> = (frameId) => session.client.history.readIndex(frameId),
   ) {}
 
+  /** The console's log of changes, once the site is in a console: what is done to the site is noted there. */
+  private changes: ChangeLog | null = null;
+  /** The views of the site's bench that look through a camera, by name, as the console's tree has them. */
+  private viewsThrough: (camera: string) => string[] = () => [];
+
+  /**
+   * Has every change to the site noted in a console's log, from where it is
+   * made: its bench, its lanes and its timeline tell of theirs, and Motion
+   * and the view cameras are the site's own. `viewsThrough` says which of
+   * its bench's views look through a camera: the tree is the console's.
+   */
+  logTo(changes: ChangeLog, viewsThrough: (camera: string) => string[]): void {
+    this.changes = changes;
+    this.viewsThrough = viewsThrough;
+    const bench = this.session.bench;
+    bench.onChange = (how, before) => {
+      const taken = how === 'taken back' ? 'taken back: ' : how === 'put again' ? 'put again: ' : '';
+      changes.record(
+        benchChanged(before.config, bench.config).map((changed) => ({ site: this.id, ...changed, said: `${taken}${changed.said}` })),
+        { glideMs: benchGlideMs(before.resolved, bench.resolved) },
+      );
+    };
+    this.session.onLanes = (ids, how) => {
+      // Lanes that appear by themselves follow from the station's frames: nobody asked for them.
+      const said = how === 'pinned' ? 'pinned as a lane' : how === 'unpinned' ? 'no longer a lane' : 'pinned by the console: the signals that moved the most';
+      changes.record({ site: this.id, lanes: ids, said }, how === 'chosen' ? { by: 'station' } : {});
+    };
+    // A drag on the timeline is a change at every move of the pointer: a run, of which the log keeps what it came to.
+    this.timeline.onChange = () => changes.record({ site: this.id, said: this.timelineSaid() }, { run: `timeline:${this.id}` });
+  }
+
+  /** What the site's timeline shows, as a change says it: live, or the cursor and the window, on the station's clock. */
+  private timelineSaid(): string {
+    const timeline = this.timeline;
+    if (timeline.follow) {
+      return `its timeline follows the station live, over ${Math.round(timeline.spanMs / 1000)} s`;
+    }
+    const window = `shows ${formatClock(timeline.window.startMs)} to ${formatClock(timeline.window.endMs)}`;
+    return timeline.cursorMs === null
+      ? `its timeline ${window} on the station's clock`
+      : `its timeline is held at ${formatClock(timeline.cursorMs)} (${Math.round(timeline.cursorMs)} on the station's clock) and ${window}`;
+  }
+
   /** Makes the timeline read this station's history and follow its connection. */
   start(): void {
     this.timeline.attach(this.session.client.history);
@@ -145,6 +190,9 @@ export class SiteModel {
         this.loadedKey = '';
         this.wantedKey = '';
         // A station that is not connected cannot be moved, and a new one must be allowed again.
+        if (this.motionAllowed) {
+          this.changes?.record({ site: this.id, said: `Motion is withdrawn: the station is ${status}` }, { by: 'station' });
+        }
         this.motionAllowed = false;
       }
       this.connected = status === 'connected';
@@ -170,6 +218,9 @@ export class SiteModel {
    * moves and stops one already running; it does not release torque.
    */
   allowMotion(allowed: boolean): void {
+    if (allowed !== this.motionAllowed) {
+      this.changes?.record({ site: this.id, said: allowed ? 'Motion is allowed: an agent may move its servos' : 'Motion is withdrawn: an agent may not move its servos' });
+    }
     this.motionAllowed = allowed;
     if (!allowed) {
       this.motionNote = null;
@@ -186,9 +237,26 @@ export class SiteModel {
     return this.viewCameras.get(name) ?? null;
   }
 
-  /** Puts a camera in the site's registry, or replaces the one of that name. */
+  /**
+   * Puts a camera in the site's registry, or replaces the one of that name.
+   * A view that looks through it goes from where its camera is to the new
+   * orbit's first point in the time the orbit gives a move: that is when
+   * the change is at rest, whatever the walk does after.
+   */
   setViewCamera(camera: ViewCamera): void {
+    const was = this.viewCameras.get(camera.name);
     this.viewCameras = new Map(this.viewCameras).set(camera.name, camera);
+    if (was && JSON.stringify(was) === JSON.stringify(camera)) {
+      return;
+    }
+    const views = this.viewsThrough(camera.name);
+    const walk = orbitSaid(camera.orbit);
+    this.changes?.record(
+      views.length > 0
+        ? views.map((view) => ({ site: this.id, view, camera: camera.name, said: `looks through ${camera.name}, which ${walk}` }))
+        : [{ site: this.id, camera: camera.name, said: `${was ? 'now' : 'made: it'} ${walk}` }],
+      { glideMs: views.length > 0 && was ? camera.orbit.travel * 1000 : 0 },
+    );
   }
 
   /** Takes a camera out of the registry; the default `main` stays. */
@@ -199,6 +267,7 @@ export class SiteModel {
     const next = new Map(this.viewCameras);
     next.delete(name);
     this.viewCameras = next;
+    this.changes?.record({ site: this.id, camera: name, said: "taken out of the site's cameras" });
     return true;
   }
 

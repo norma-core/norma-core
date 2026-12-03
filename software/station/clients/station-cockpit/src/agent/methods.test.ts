@@ -11,6 +11,9 @@ import type { ViewCamera } from '../layout/views.ts';
 import { applyOperations, EMPTY_BENCH, type BenchConfig } from '../bench/document.ts';
 import { placeOf } from '../bench/place.ts';
 import type { DrawnStyle } from '../../shared/materials.ts';
+import { ChangeLog } from '../console/changes.ts';
+import { defineKind } from '../layout/custom.ts';
+import { removeKind } from '../layout/kinds.ts';
 
 const station: StationForAgent = {
   endpoint: 'bench-a.lan:8889',
@@ -178,6 +181,7 @@ const settledFor: number[] = [];
  */
 function world(others: string[] = []): World & { log: History<LayoutNode | null>; added: string[]; removed: string[] } {
   const log = new History<LayoutNode | null>(null);
+  const changes = new ChangeLog();
   const added: string[] = [];
   const removed: string[] = [];
   const bench = fakeBench();
@@ -217,6 +221,23 @@ function world(others: string[] = []): World & { log: History<LayoutNode | null>
       settledFor.push(timeoutMs);
       return { settled: true, waitedMs: 12, still: [] };
     },
+    changes: () => changes,
+    library: () => ({
+      define: (value, problems) => {
+        const kind = defineKind(value, problems);
+        if (kind) {
+          changes.record({ kind: kind.name, said: 'defined' });
+        }
+        return kind;
+      },
+      remove: (name) => {
+        const gone = removeKind(name);
+        if (gone) {
+          changes.record({ kind: name, said: 'taken out of the library' });
+        }
+        return gone;
+      },
+    }),
     layout: () => ({
       tree: log.current,
       defaultTree: () => defaultTree({ cameras: ['camera:1'], robots: ['bus:A|0', 'bus:A|1'] }),

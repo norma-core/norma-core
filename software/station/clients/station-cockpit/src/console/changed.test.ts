@@ -1,0 +1,54 @@
+import { describe, expect, it } from 'vitest';
+import { benchChanged, benchGlideMs, orbitSaid, treeChanged } from './changed.ts';
+import { column, component, row } from '../layout/tree.ts';
+import { EMPTY_BENCH, type BenchConfig, type ResolvedBench } from '../bench/document.ts';
+import { placeOf } from '../bench/place.ts';
+import { GLIDE_MS } from '../hud/glide.ts';
+import { defaultOrbit, parseOrbit } from '../layout/orbit.ts';
+
+describe('what a change altered, thing by thing', () => {
+  it('says which panels a tree placed, took off and gave other options, each in its site and a bench by its view', () => {
+    const before = row([component('bench'), component('signals'), component('camera', 'camera:top')]);
+    const after = column([component('bench', undefined, {}, { camera: 'inspect' }), component('bench', 'close'), component('signals', undefined, {}, undefined, 'bench-b')]);
+    expect(treeChanged(before, after, 'bench-a')).toEqual([
+      { site: 'bench-a', view: 'default', panel: 'bench', said: 'its options are now {"camera":"inspect"}' },
+      { site: 'bench-a', view: 'close', panel: 'bench close', said: 'placed on the screen' },
+      { site: 'bench-b', panel: 'signals', said: 'placed on the screen' },
+      { site: 'bench-a', panel: 'signals', said: 'taken off the screen' },
+      { site: 'bench-a', panel: 'camera camera:top', said: 'taken off the screen' },
+    ]);
+    // A component that names no site is the first site's: naming it changes nothing.
+    expect(treeChanged(row([component('bench'), component('signals')]), column([component('signals', undefined, {}, undefined, 'bench-a'), component('bench')]), 'bench-a')).toEqual([{ said: 'the panels are arranged anew' }]);
+  });
+
+  it('says what was said anew of a bench: each robot and camera, field by field, and the links', () => {
+    const before: BenchConfig = { ...EMPTY_BENCH, things: { 'bus:5A00000001': { label: 'Arm', hidden: true } }, cameras: { 'camera:top': { label: 'Top' } } };
+    const after: BenchConfig = { ...EMPTY_BENCH, things: { 'bus:5A00000001': { label: 'Lamp' }, 'bus:5A00000002': { role: 'leader' } }, cameras: {}, links: [{ from: 'bus:5A00000002', to: 'bus:5A00000001' }] };
+    expect(benchChanged(before, after)).toEqual([
+      { robot: 'bus:5A00000001', said: 'label is now "Lamp", hidden no longer said' },
+      { robot: 'bus:5A00000002', said: 'role is now "leader"' },
+      { camera: 'camera:top', said: 'what was said of it is taken back' },
+      { said: 'the links are now bus:5A00000002 to bus:5A00000001' },
+    ]);
+    expect(benchChanged(after, after)).toEqual([]);
+  });
+
+  it('knows how long the robots glide to where they were put: the longest of them, and none for one put on something else or hidden', () => {
+    const robot = (key: string, x: number, more: Record<string, unknown> = {}) => ({ key, hidden: false, place: placeOf({ at: { x, y: 0, z: 0 } }), ...more });
+    const bench = (...robots: unknown[]): ResolvedBench => ({ robots }) as unknown as ResolvedBench;
+    // A metre along the bench: the least a glide takes, and half a second more.
+    expect(benchGlideMs(bench(robot('a', 0)), bench(robot('a', 1)))).toBe(GLIDE_MS.least + GLIDE_MS.perMetre);
+    expect(benchGlideMs(bench(robot('a', 0), robot('b', 0)), bench(robot('a', 0.2), robot('b', 1)))).toBe(GLIDE_MS.least + GLIDE_MS.perMetre);
+    expect(benchGlideMs(bench(robot('a', 0)), bench(robot('a', 0)))).toBe(0);
+    expect(benchGlideMs(bench(robot('a', 0)), bench(robot('a', 1, { hidden: true })))).toBe(0);
+    expect(benchGlideMs(bench(robot('a', 0)), bench({ ...robot('a', 1), place: placeOf({ on: 'bus:5A00000002', at: { x: 1, y: 0, z: 0 } }) }))).toBe(0);
+    // One the bench did not have before is stood there at once.
+    expect(benchGlideMs(bench(), bench(robot('a', 1)))).toBe(0);
+  });
+
+  it('says an orbit in a few words', () => {
+    expect(orbitSaid(defaultOrbit())).toMatch(/^holds one viewpoint/);
+    const walk = parseOrbit({ points: ['front', 'right'], dwell: 4, travel: 3, repeat: 'once' });
+    expect(orbitSaid(walk)).toBe('walks 2 viewpoints (front, right), 3 s between them and 4 s on each, once');
+  });
+});

@@ -1,12 +1,12 @@
 import { parseStationAddress, THERMAL_PALETTES, type CameraInfo, type CameraStatus, type ThermalPalette, type ThermalStatus } from '@normacore/station-client';
-import { titleOf } from '../layout/custom.ts';
-import { kindOf } from '../layout/kinds.ts';
+import { defineKind, titleOf } from '../layout/custom.ts';
+import { kindOf, removeKind, type Kind } from '../layout/kinds.ts';
 import { namedAs, partsOf, selectorOf, signalsOf } from '../layout/parts.ts';
 import { componentsOf, isComponent, type LayoutNode } from '../layout/tree.ts';
-import { Assembly, sameArrangement } from '../layout/motion.ts';
+import { Assembly, sameArrangement, turnMs } from '../layout/motion.ts';
 import { History } from '../layout/history.ts';
 import { defaultTree } from '../layout/default.ts';
-import { parseOrbit } from '../layout/orbit.ts';
+import { parseOrbit, type Orbit } from '../layout/orbit.ts';
 import { DEFAULT_VIEW, cameraNameFor } from '../layout/views.ts';
 import { placeTree, type ComponentInput, type Regions, type SceneInput, type SignalShown } from '../hud/scene.ts';
 import type { HudTheme } from '../hud/theme.ts';
@@ -20,6 +20,8 @@ import { RobotEntry, SiteModel } from './site.svelte.ts';
 import type { RobotSink } from '../robot/loader.ts';
 import { siteIdAmong, siteIdOf, unqualified } from './sites.ts';
 import { mergeRecordings, onStationClock } from '../timeline/merge.ts';
+import { ChangeLog } from './changes.ts';
+import { treeChanged } from './changed.ts';
 
 export type { RobotEntry, RobotStatus } from './site.svelte.ts';
 export { SiteModel } from './site.svelte.ts';
@@ -68,7 +70,12 @@ export class ConsoleModel {
   /** The style robots were last drawn in, for an agent to be told what of a material it does not show; null until the console is drawn. */
   drawnStyle: HudTheme['robot']['style'] | null = null;
 
-  constructor(sites: SiteModel[] = []) {
+  /**
+   * `changes` is the log every change to what the console shows is noted in,
+   * whoever made it: the model's own mutators note theirs, and each site is
+   * given it for what is done to the site.
+   */
+  constructor(sites: SiteModel[] = [], readonly changes = new ChangeLog()) {
     for (const site of sites) {
       this.add(site);
     }
@@ -104,6 +111,7 @@ export class ConsoleModel {
     }
     const site = new SiteModel(id, label, address, session, new Timeline());
     this.add(site, true);
+    this.changes.record({ site: id, said: `attached, at ${address}` });
     return { site };
   }
 
@@ -116,6 +124,7 @@ export class ConsoleModel {
   /** Puts a site in the console, already made; connected and started where the console is started. */
   private add(site: SiteModel, start = false): void {
     this.sites.push(site);
+    site.logTo(this.changes, (camera) => this.benchViews(this.treeShown()).filter((view) => view.site === site.id && view.camera === camera).map((view) => view.view));
     this.handOutGrids();
     if (this.started || start) {
       site.start();
@@ -133,6 +142,50 @@ export class ConsoleModel {
     if (this.currentId === id) {
       this.currentId = null;
     }
+    this.changes.record({ site: id, said: 'taken out of the console, its station let go' });
+  }
+
+  /** The tree the screen is divided by: the one set, or the default made from what the sites have. */
+  private treeShown(): LayoutNode {
+    return this.layout ?? defaultTree(this.sites.map((site) => ({ id: site.id, ...site.devices() })));
+  }
+
+  /** The views of the sites' benches a tree places, each with its site and the camera it looks through. */
+  private benchViews(tree: LayoutNode): { site: string; view: string; camera: string }[] {
+    const first = this.sites[0]?.id;
+    const views: { site: string; view: string; camera: string }[] = [];
+    for (const found of componentsOf(tree)) {
+      const site = found.site ?? first;
+      if (found.kind === 'bench' && site !== undefined) {
+        const view = found.key ?? DEFAULT_VIEW;
+        views.push({ site, view, camera: cameraNameFor(view, found.options) });
+      }
+    }
+    return views;
+  }
+
+  /**
+   * Defines a kind of the library, or defines again one of that name, and
+   * notes it; null where anything was wrong, which is said. The library is
+   * the console's own, whichever of its sites a tree places the kind in.
+   */
+  defineKind(value: unknown, problems: string[] = []): Kind | null {
+    const name = typeof (value as { name?: unknown } | null)?.name === 'string' ? (value as { name: string }).name : null;
+    const was = name === null ? null : kindOf(name);
+    const kind = defineKind(value, problems);
+    if (kind) {
+      this.changes.record({ kind: kind.name, said: was ? 'defined again' : 'defined: a tree may place it' });
+    }
+    return kind;
+  }
+
+  /** Takes a kind defined on the way out of the library, and notes it; false where there is none of that name, or it is built in. */
+  removeKind(name: string): boolean {
+    const removed = removeKind(name);
+    if (removed) {
+      this.changes.record({ kind: name, said: 'taken out of the library' });
+    }
+    return removed;
   }
 
   /** Gives every site its part of the grid the GPU reads, making the grid bigger where there is not enough of it. */
@@ -267,35 +320,44 @@ export class ConsoleModel {
    * timeline does; every site stops following live.
    */
   seek(atMs: number, sites: readonly SiteModel[] = this.recordingsShown.length > 0 ? this.recordingsShown : [...this.sites]): void {
-    for (const site of sites) {
-      const stationMs = onStationClock(atMs, site.clockOffsetMs() ?? 0);
-      const window = site.timeline.window;
-      if (stationMs < window.startMs || stationMs > window.endMs) {
-        site.timeline.moveTo(stationMs);
+    // The sites' timelines moved as one are one change.
+    this.changes.together(() => {
+      for (const site of sites) {
+        const stationMs = onStationClock(atMs, site.clockOffsetMs() ?? 0);
+        const window = site.timeline.window;
+        if (stationMs < window.startMs || stationMs > window.endMs) {
+          site.timeline.moveTo(stationMs);
+        }
+        site.timeline.scrubTo(stationMs);
       }
-      site.timeline.scrubTo(stationMs);
-    }
+    });
   }
 
   /** Has every site follow its station live again. */
   followLive(sites: readonly SiteModel[] = this.recordingsShown.length > 0 ? this.recordingsShown : [...this.sites]): void {
-    for (const site of sites) {
-      site.timeline.followLive();
-    }
+    this.changes.together(() => {
+      for (const site of sites) {
+        site.timeline.followLive();
+      }
+    });
   }
 
   /** Zooms every site's window about one moment, on the console's clock; a factor above one zooms out. */
   zoomRecordings(pivotMs: number, factor: number, sites: readonly SiteModel[] = this.recordingsShown): void {
-    for (const site of sites) {
-      site.timeline.zoom(onStationClock(pivotMs, site.clockOffsetMs() ?? 0), factor);
-    }
+    this.changes.together(() => {
+      for (const site of sites) {
+        site.timeline.zoom(onStationClock(pivotMs, site.clockOffsetMs() ?? 0), factor);
+      }
+    });
   }
 
   /** Slides every site's window in time. */
   panRecordings(deltaMs: number, sites: readonly SiteModel[] = this.recordingsShown): void {
-    for (const site of sites) {
-      site.timeline.pan(deltaMs);
-    }
+    this.changes.together(() => {
+      for (const site of sites) {
+        site.timeline.pan(deltaMs);
+      }
+    });
   }
 
   /** The components made on the way that the tree places in a site: each shows what its parts find on the site's station now. */
@@ -367,7 +429,47 @@ export class ConsoleModel {
 
   /** The tree of station the screen is divided by from now on, as an agent or a link sets it; null leaves it to the default made from what is connected. What was shown can be taken back. */
   setLayout(tree: LayoutNode | null): void {
-    this.layoutLog.set(tree === null ? null : this.normalizeLayout(tree));
+    this.changing('', () => this.layoutLog.set(tree === null ? null : this.normalizeLayout(tree)));
+  }
+
+  /**
+   * Makes a change to the tree and notes it as one change, with the cameras
+   * it made on the way: what became of each panel, and when the screen is at
+   * rest in the new arrangement. That is the time the panels take to travel
+   * there (`turnMs`), or the time a view already shown takes to go to a
+   * camera's new orbit, whichever is the longer.
+   */
+  private changing(how: string, change: () => void): void {
+    this.changes.together(() => {
+      const before = this.treeShown();
+      const orbits = this.orbitsShown(before);
+      change();
+      const after = this.treeShown();
+      if (JSON.stringify(before) === JSON.stringify(after)) {
+        return;
+      }
+      let glide = this.lastViewport.w > 0 ? turnMs(this.assembly.at(performance.now()), placeTree(this.lastViewport.w, this.lastViewport.h, after)) : 0;
+      for (const [view, orbit] of this.orbitsShown(after)) {
+        const was = orbits.get(view);
+        if (was !== undefined && JSON.stringify(was) !== JSON.stringify(orbit)) {
+          glide = Math.max(glide, orbit.travel * 1000);
+        }
+      }
+      const changed = treeChanged(before, after, this.sites[0]?.id);
+      this.changes.record(how === '' ? changed : changed.map((entry) => ({ ...entry, said: `${how}: ${entry.said}` })), { glideMs: glide });
+    });
+  }
+
+  /** The orbit each bench view of a tree walks, by its site and its name: that of the camera it looks through. */
+  private orbitsShown(tree: LayoutNode): Map<string, Orbit> {
+    const orbits = new Map<string, Orbit>();
+    for (const view of this.benchViews(tree)) {
+      const orbit = this.site(view.site)?.viewCamera(view.camera)?.orbit;
+      if (orbit) {
+        orbits.set(`${view.site}:${view.view}`, orbit);
+      }
+    }
+    return orbits;
   }
 
   /**
@@ -410,11 +512,19 @@ export class ConsoleModel {
 
   /** Takes the last change to the tree back; false where there is none. */
   undoLayout(): boolean {
-    return this.layoutLog.undo();
+    let undone = false;
+    this.changing('taken back', () => {
+      undone = this.layoutLog.undo();
+    });
+    return undone;
   }
 
   redoLayout(): boolean {
-    return this.layoutLog.redo();
+    let redone = false;
+    this.changing('put again', () => {
+      redone = this.layoutLog.redo();
+    });
+    return redone;
   }
 }
 

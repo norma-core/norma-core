@@ -1,0 +1,269 @@
+/**
+ * The changes made to what the console shows, numbered in the order they were
+ * made. A change is anything that alters the console's own state: the tree of
+ * station, a site's bench, its lanes, its timeline, a view's camera, the
+ * library, the sites themselves, Motion being allowed, a servo moved. Whoever
+ * made it is said with it (an agent over the link, a person at the screen, or
+ * the station by what its connection did), and so is the moment the screen
+ * will show it at rest.
+ *
+ * It is the one account of what happened that a person and an agent share:
+ * an agent's answer is a change's receipt, a picture says which change it
+ * shows, and an agent that looks away reads what it missed by number. What
+ * is not a change is not here: a read, or the station's frames arriving.
+ *
+ * Nothing here knows what a change is of: whoever makes one says it, where
+ * it is made (the model's own mutators), so that a change is logged whoever
+ * asked for it.
+ */
+
+/** Who made a change: an agent over the link, a person at the screen, or the station by what its connection did. */
+export type Maker = 'agent' | 'person' | 'station';
+
+/**
+ * One thing a change altered, named in the words a read names it by, and one
+ * plain sentence of what became of it. Only the fields that name the thing
+ * are there: a robot's key as the bench has it, a view and a camera by name,
+ * a panel as the tree's line drawing has it (its kind and key), the lanes by
+ * their signals' ids, a kind of the library by its name.
+ */
+export interface Changed {
+  site?: string;
+  robot?: string;
+  view?: string;
+  camera?: string;
+  panel?: string;
+  lanes?: string[];
+  kind?: string;
+  said: string;
+}
+
+export interface Change {
+  /** Its number: 1 for the first change made, and one more for each after. 0 is the console as found when it started. */
+  change: number;
+  by: Maker;
+  /** When it was made, on the console's clock. */
+  atMs: number;
+  /**
+   * When the screen will show it at rest, on the console's clock: `atMs`
+   * where nothing glides, later by the glides whose length is known as the
+   * change is made. For a camera set walking it is the moment the camera
+   * reaches its first point, whatever the walk does after.
+   */
+  doneAtMs: number;
+  /** Each thing the change altered, asked for or not. */
+  changed: Changed[];
+}
+
+/** How many changes are kept: the latest, and no more. */
+export const CHANGES_KEPT = 500;
+
+/**
+ * How soon one change of a run follows another to take its place, in
+ * milliseconds. A drag on a timeline is a change at every move of the
+ * pointer: kept one by one, a few seconds of it would be all the log held.
+ */
+export const RUN_MS = 1000;
+
+/** How a change was made, where it is not as the log would take it. */
+export interface How {
+  /** Who made it, where it is not whoever the log is gathering for: the station, for what its connection did. */
+  by?: Maker;
+  /** When it was made, where that was not now: a servo's move is logged once it has ended. */
+  atMs?: number;
+  /** When the screen shows it at rest, where that is known as a moment. */
+  doneAtMs?: number;
+  /** How long what it set gliding takes, in milliseconds, where that is known as a length. */
+  glideMs?: number;
+  /**
+   * The run it belongs to, by a name: a continuous gesture on one thing. A
+   * change of a run that follows another of the same run by the same maker
+   * within `RUN_MS`, with no other change between, takes its place: the one
+   * before is no longer kept, and the numbers go on counting.
+   */
+  run?: string;
+}
+
+/** The changes after one, as `since` gives them. */
+export interface ChangesSince {
+  /** The changes kept that were made after the one asked from, in order. */
+  changes: Change[];
+  /** The numbers of the changes after the one asked from that are no longer kept, from and to; null where every one of them is there. */
+  dropped: { from: number; to: number } | null;
+}
+
+/** The changes being gathered into one, while `together` runs. */
+interface Gathering {
+  by: Maker;
+  atMs: number | null;
+  doneAtMs: number;
+  entries: { changed: Changed; run: string | undefined }[];
+}
+
+export class ChangeLog {
+  private kept: Change[] = [];
+  private count = 0;
+  /** The number of the newest change dropped for there being more than are kept; 0 while none has been. */
+  private droppedThrough = 0;
+  /** The run the latest change belongs to, where it belongs to one. */
+  private latestRun: string | null = null;
+  private gathering: Gathering | null = null;
+  private asFoundDepth = 0;
+
+  /** `clock` is the console's clock, in milliseconds since the epoch: the renderer's own, unless a test answers. */
+  constructor(private readonly clock: () => number = Date.now) {}
+
+  /** The number of the latest change; 0 where none has been made. */
+  get latest(): number {
+    return this.count;
+  }
+
+  /** The console's clock now. */
+  now(): number {
+    return this.clock();
+  }
+
+  /** A change by its number; null for 0, for one not made yet, and for one no longer kept. */
+  get(change: number): Change | null {
+    return this.kept.find((kept) => kept.change === change) ?? null;
+  }
+
+  /**
+   * Notes a change: what it altered, and how where that is not plain. Made
+   * by a person unless `how` says who, or the log is gathering for someone
+   * (`together`), whose change it then becomes a part of. Returns the change
+   * as logged; null where it was gathered into one not yet made, where
+   * nothing was altered, and where the console is being found (`asFound`).
+   */
+  record(changed: Changed | readonly Changed[], how: How = {}): Change | null {
+    const list = Array.isArray(changed) ? (changed as readonly Changed[]) : [changed as Changed];
+    if (list.length === 0 || this.asFoundDepth > 0) {
+      return null;
+    }
+    const atMs = how.atMs ?? this.clock();
+    const doneAtMs = Math.max(atMs, how.doneAtMs ?? atMs + Math.max(0, how.glideMs ?? 0));
+    const gathering = this.gathering;
+    if (gathering) {
+      if (how.run !== undefined) {
+        // The same thing said again in the one change: what it came to is what is kept.
+        gathering.entries = gathering.entries.filter((entry) => entry.run !== how.run);
+      }
+      gathering.entries.push(...list.map((entry) => ({ changed: entry, run: how.run })));
+      gathering.atMs = Math.min(gathering.atMs ?? atMs, atMs);
+      gathering.doneAtMs = Math.max(gathering.doneAtMs, doneAtMs);
+      return null;
+    }
+    return this.write(how.by ?? 'person', atMs, doneAtMs, [...list], how.run);
+  }
+
+  /**
+   * Runs `work` and makes one change of everything it alters, by `by`: what
+   * a call set off besides what it asked for is a part of the same change.
+   * Only what `work` alters before it returns is gathered; what it leaves to
+   * happen later is whoever's it is then. Inside another `together` it joins
+   * that one, whose maker stands. Returns what `work` returned and the change
+   * made; null where nothing was altered, or the change is the outer one's.
+   */
+  together<T>(work: () => T, by: Maker = 'person'): { made: T; change: Change | null } {
+    if (this.gathering) {
+      return { made: work(), change: null };
+    }
+    const gathering: Gathering = { by, atMs: null, doneAtMs: 0, entries: [] };
+    this.gathering = gathering;
+    let change: Change | null = null;
+    let made: T;
+    try {
+      made = work();
+    } finally {
+      this.gathering = null;
+      if (gathering.entries.length > 0) {
+        const runs = [...new Set(gathering.entries.map((entry) => entry.run))];
+        // A run of gathered changes is one only where everything gathered belongs to a run.
+        const run = runs.includes(undefined) ? undefined : runs.sort().join('|');
+        change = this.write(gathering.by, gathering.atMs!, gathering.doneAtMs, gathering.entries.map((entry) => entry.changed), run);
+      }
+    }
+    return { made, change };
+  }
+
+  /**
+   * Runs `work` with nothing it alters logged: the console being put as it
+   * is found when it starts (the stations it opens on, a tree given with its
+   * address), which is change 0.
+   */
+  asFound<T>(work: () => T): T {
+    this.asFoundDepth += 1;
+    try {
+      return work();
+    } finally {
+      this.asFoundDepth -= 1;
+    }
+  }
+
+  /**
+   * The changes made after one, by its number: every change kept, from 0.
+   * Where some of them are no longer kept, their numbers are said. A change
+   * a later one of its run took the place of is not counted as dropped: the
+   * later one says what the run came to.
+   */
+  since(change = 0): ChangesSince {
+    const from = Math.max(0, Math.floor(change));
+    return {
+      changes: this.kept.filter((kept) => kept.change > from),
+      dropped: from < this.droppedThrough ? { from: from + 1, to: this.droppedThrough } : null,
+    };
+  }
+
+  private write(by: Maker, atMs: number, doneAtMs: number, changed: Changed[], run: string | undefined): Change {
+    const before = this.kept[this.kept.length - 1];
+    if (run !== undefined && before && before.change === this.count && this.latestRun === run && before.by === by && atMs - before.atMs <= RUN_MS) {
+      this.kept.pop();
+    }
+    this.count += 1;
+    const change: Change = { change: this.count, by, atMs, doneAtMs: Math.max(atMs, doneAtMs), changed };
+    this.kept.push(change);
+    this.latestRun = run ?? null;
+    while (this.kept.length > CHANGES_KEPT) {
+      this.droppedThrough = this.kept.shift()!.change;
+    }
+    return change;
+  }
+}
+
+const pad = (value: number): string => String(value).padStart(2, '0');
+
+/** A moment on the console's clock as a person reads it off the wall: `14:02:11`, in the console's own time zone. */
+export function clockOf(ms: number): string {
+  const date = new Date(ms);
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
+const MAKERS: Record<Maker, string> = { agent: 'the agent', person: 'a person', station: 'the station' };
+
+/** One thing a change altered, as a few words: where it is, what it is, and what became of it. */
+export function thingSaid(changed: Changed): string {
+  const named = [
+    changed.site,
+    changed.robot === undefined ? undefined : `robot ${changed.robot}`,
+    changed.view === undefined ? undefined : `view ${changed.view}`,
+    changed.camera === undefined ? undefined : `camera ${changed.camera}`,
+    // A bench's panel is its view, which is said already.
+    changed.panel === undefined || changed.view !== undefined ? undefined : `panel ${changed.panel}`,
+    changed.lanes === undefined ? undefined : changed.lanes.length === 1 ? `lane ${changed.lanes[0]}` : `lanes ${changed.lanes.join(', ')}`,
+    changed.kind === undefined ? undefined : `kind ${changed.kind}`,
+  ].filter((part): part is string => part !== undefined);
+  return named.length === 0 ? changed.said : `${named.join(', ')}: ${changed.said}`;
+}
+
+/** What a change altered, as a sentence or two: each thing in turn, and when the screen shows it at rest where that is later than it was made. */
+export function changeSaid(change: Change): string {
+  const things = change.changed.map(thingSaid).join('; ');
+  const rest = change.doneAtMs > change.atMs ? ` The screen shows it at rest at ${clockOf(change.doneAtMs)}.` : '';
+  return `${things}.${rest}`;
+}
+
+/** A change as one line of a list: its number, when and by whom, and what it altered. */
+export function changeLine(change: Change): string {
+  const rest = change.doneAtMs > change.atMs ? ` (at rest at ${clockOf(change.doneAtMs)})` : '';
+  return `${change.change}. ${clockOf(change.atMs)}, ${MAKERS[change.by]}: ${change.changed.map(thingSaid).join('; ')}${rest}`;
+}

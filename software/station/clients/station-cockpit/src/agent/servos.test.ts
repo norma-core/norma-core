@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { StationFacts } from '../bench/facts.ts';
 import type { BenchWorld, SiteWorld, StationForAgent, ServoWorld, World } from './methods.ts';
 import { servoCall } from './servos.ts';
+import { ChangeLog } from '../console/changes.ts';
 
 const facts: StationFacts = {
   frameId: '1',
@@ -58,7 +59,7 @@ function servosFor(allowed: boolean): ServoWorld & { notes: string[] } {
   };
 }
 
-function worldWith(servos: ServoWorld): World {
+function worldWith(servos: ServoWorld, changes = new ChangeLog()): World {
   const site: SiteWorld = {
     id: 'arc',
     label: 'bench-a.lan',
@@ -77,6 +78,8 @@ function worldWith(servos: ServoWorld): World {
     seek: () => undefined,
     live: () => undefined,
     settle: async () => ({ settled: true, waitedMs: 0, still: [] }),
+    changes: () => changes,
+    library: () => ({ define: () => null, remove: () => false }),
     layout: () => ({
       tree: null,
       defaultTree: () => ({ kind: 'bench' }) as never,
@@ -186,6 +189,34 @@ describe('servos.move and servos.release', () => {
     expect(said).toMatchObject({ site: 'arc', bus: 'SER', motor: 1, from: 2000, settled: 2000, holding: false, nudges: 0 });
     expect(said.words).toContain('already at 2000');
     expect(servos.notes).toEqual(['agent moved bus SER motor 1: 2000 -> 2000; torque off']);
+  });
+
+  it('logs a servo written to as the agent\'s change, made when the call began and at rest when it ended; and nothing where none was written to', async () => {
+    const clock = { now: 5000 };
+    const changes = new ChangeLog(() => clock.now);
+    // Motor 1 holds with torque on: letting it go writes to it, and the station answers a moment later.
+    const held = structuredClone(facts);
+    held.servoDevices[0]!.buses[0]!.motors[0]!.live!.torque = true;
+    let reading = held;
+    const servos: ServoWorld = {
+      ...servosFor(true),
+      facts: () => reading,
+      enqueue: async () => {
+        clock.now += 300;
+        reading = facts;
+        return [];
+      },
+    };
+    const said = result(await servoCall('servos.release', { bus: 'SER', motor: 1 }, worldWith(servos, changes)));
+    expect(said.words).toContain('motor 1 released at 2000');
+    expect(changes.since().changes).toEqual([
+      { change: 1, by: 'agent', atMs: 5000, doneAtMs: clock.now, changed: [{ site: 'arc', robot: 'bus:SER|/dev/ttyACM0', said: 'motor 1 released at 2000' }] },
+    ]);
+    expect(clock.now).toBeGreaterThanOrEqual(5300);
+    // Free already: nothing is written, and nothing is logged. Nor for a move to where the joint is.
+    await servoCall('servos.release', { bus: 'SER' }, worldWith(servosFor(true), changes));
+    await servoCall('servos.move', { bus: 'SER', motor: 1, to: 2000 }, worldWith(servosFor(true), changes));
+    expect(changes.latest).toBe(1);
   });
 });
 

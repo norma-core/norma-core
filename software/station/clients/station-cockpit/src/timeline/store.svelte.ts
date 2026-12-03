@@ -176,9 +176,31 @@ export class Timeline {
     }
   }
 
+  /**
+   * Told once what the timeline shows has been changed by whoever looks at
+   * it: its span, its window, its cursor, or whether it follows the station.
+   * Not of the window following the station by itself. Set by whoever keeps
+   * an account of changes.
+   */
+  onChange: (() => void) | null = null;
+
+  /** What a change is told by: everything of the timeline that whoever looks at it can set. */
+  private shown(): string {
+    return `${this.follow}:${this.spanMs}:${this.cursorMs}:${this.follow ? '' : `${this.window.startMs}:${this.window.endMs}`}`;
+  }
+
+  /** Tells of a change where what the timeline shows is not what it was. */
+  private tell(before: string): void {
+    if (this.onChange && this.shown() !== before) {
+      this.onChange();
+    }
+  }
+
   setSpan(spanMs: number): void {
+    const before = this.shown();
     this.spanMs = spanMs;
     this.clockTick += 1;
+    this.tell(before);
   }
 
   zoom(pivotMs: number, factor: number): void {
@@ -186,12 +208,14 @@ export class Timeline {
     if (!axis) {
       return;
     }
+    const before = this.shown();
     this.follow = false;
     this.window = zoomWindow(this.window, axis, pivotMs, factor);
     this.clockTick += 1;
     if (this.cursorMs !== null) {
       this.cursorMs = Math.min(Math.max(this.cursorMs, this.window.startMs), this.window.endMs);
     }
+    this.tell(before);
   }
 
   pan(deltaMs: number): void {
@@ -199,12 +223,14 @@ export class Timeline {
     if (!axis) {
       return;
     }
+    const before = this.shown();
     this.follow = false;
     this.window = panWindow(this.window, axis, deltaMs);
     this.clockTick += 1;
     if (this.cursorMs !== null) {
       this.cursorMs = Math.min(Math.max(this.cursorMs, this.window.startMs), this.window.endMs);
     }
+    this.tell(before);
   }
 
   /** Stops following and moves the window so that `timeMs` sits in its middle. */
@@ -213,6 +239,7 @@ export class Timeline {
     if (!axis) {
       return;
     }
+    const before = this.shown();
     this.follow = false;
     const span = this.window.endMs - this.window.startMs;
     this.window = clampWindow({ startMs: timeMs - span / 2, endMs: timeMs + span / 2 }, axis);
@@ -220,21 +247,26 @@ export class Timeline {
     if (this.cursorMs !== null) {
       this.cursorMs = Math.min(Math.max(this.cursorMs, this.window.startMs), this.window.endMs);
     }
+    this.tell(before);
   }
 
   /** Stops following and puts the cursor at a time in the window. */
   scrubTo(timeMs: number): void {
+    const before = this.shown();
     this.follow = false;
     this.cursorMs = Math.min(Math.max(timeMs, this.window.startMs), this.window.endMs);
     this.clockTick += 1;
+    this.tell(before);
   }
 
   /** Back to the newest frame. */
   followLive(): void {
+    const before = this.shown();
     this.follow = true;
     this.cursorMs = null;
     this.window = this.followWindow(this.newestFrame?.timeMs ?? this.extent?.endMs ?? this.window.endMs);
     this.clockTick += 1;
+    this.tell(before);
   }
 
   private followWindow(endMs: number): TimeWindow {

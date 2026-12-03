@@ -39,11 +39,12 @@
   });
 
   // `?layout=` opens with a tree of station, as an agent would set it: what is wrong with it is said here and the rest is kept.
+  // The tree and the stations the console opens on are the console as found, which the log of changes counts from: none of it is a change.
   const layout = params.get('layout');
   if (layout !== null) {
     try {
       const read = parseTree(JSON.parse(layout));
-      model.setLayout(read.node);
+      model.changes.asFound(() => model.setLayout(read.node));
       for (const problem of read.problems) {
         console.warn(`layout: ${problem}`);
       }
@@ -61,7 +62,7 @@
       // Not an address: the form is shown with the first of them filled in, and says what is wrong.
       continue;
     }
-    model.addSite(address);
+    model.changes.asFound(() => model.addSite(address));
   }
 
   // The console's sites are kept from one run to the next, in their order.

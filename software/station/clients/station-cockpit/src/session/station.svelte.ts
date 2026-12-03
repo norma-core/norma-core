@@ -261,18 +261,31 @@ export class StationSession {
     return buffer;
   }
 
+  /**
+   * Told of each change to the lanes, once it is made: the signals, and
+   * whether they were pinned, unpinned, or chosen by the session itself as
+   * the station's first frames came in. Set by whoever keeps an account of
+   * changes.
+   */
+  onLanes: ((ids: string[], how: 'pinned' | 'unpinned' | 'chosen') => void) | null = null;
+
   pin(id: string): boolean {
     if (this.pinned.includes(id) || this.pinned.length >= MAX_LANES || !this.catalogue.target(id)) {
       return false;
     }
     this.pinned = [...this.pinned, id];
     this.rebuildIndex();
+    this.onLanes?.([id], 'pinned');
     return true;
   }
 
   unpin(id: string): void {
+    if (!this.pinned.includes(id)) {
+      return;
+    }
     this.pinned = this.pinned.filter((pinned) => pinned !== id);
     this.rebuildIndex();
+    this.onLanes?.([id], 'unpinned');
   }
 
   togglePin(id: string): void {
@@ -424,6 +437,9 @@ export class StationSession {
   private pinTheBusiestSignals(): void {
     this.pinned = lanesByThemselves(this.catalogue.list(), AUTO_PIN_LANES).map((signal) => signal.id);
     this.rebuildIndex();
+    if (this.pinned.length > 0) {
+      this.onLanes?.([...this.pinned], 'chosen');
+    }
     // The lanes were chosen late enough for the catalogue to know their ranges;
     // their traces fill from here on.
   }

@@ -8,6 +8,7 @@
  */
 
 import {
+  busNamed,
   busesOf,
   moveMotor,
   movePoses,
@@ -18,6 +19,7 @@ import {
   type PosesAsked,
   type ReleaseAsked,
 } from '../bench/motion.ts';
+import { robotKey } from '../bench/document.ts';
 import type { AgentAnswer, SiteWorld, World } from './methods.ts';
 
 /** Sites with a move or a release in flight: one at a time, so two agents cannot interleave writes on one bus. */
@@ -32,6 +34,17 @@ function noSite(world: World, site?: string): string {
   return site === undefined
     ? 'the console has no site attached; attach a station first'
     : `there is no site ${JSON.stringify(site)}; the console shows ${sites.join(', ') || 'none'}`;
+}
+
+/**
+ * Notes a servo's motion in the console's log of changes, as the agent's:
+ * made when the call began, and at rest the moment the move ended, which is
+ * now. The robot is the one of the bus asked for, where the bench has it.
+ */
+function noteMotion(world: World, at: SiteWorld, bus: string, startedMs: number, said: string): void {
+  const found = busNamed(at.servos().facts(), bus);
+  const changes = world.changes();
+  changes.record({ site: at.id, ...('bus' in found ? { robot: robotKey(found.bus) } : {}), said }, { by: 'agent', atMs: startedMs, doneAtMs: changes.now() });
 }
 
 /** The facts and the command queue a motion needs, from the site's world. */
@@ -218,6 +231,7 @@ async function move(world: World, params: unknown, site?: string): Promise<Agent
     return fail(`a servo move is already running on site ${at.id}; wait for it to finish or turn motion off`);
   }
   busy.add(at.id);
+  const startedMs = world.changes().now();
   try {
     const outcome = await moveMotor(stationOf(servos), asked);
     if (!outcome.ok) {
@@ -225,9 +239,17 @@ async function move(world: World, params: unknown, site?: string): Promise<Agent
       const holding = outcome.holding
         ? ` Motor ${outcome.holding.motor} is holding at ${outcome.holding.position} with torque on; call servos.release to let it go.`
         : '';
+      if (outcome.holding) {
+        // A move that stopped part way left the joint somewhere else, held: that is a change, though the call is refused.
+        noteMotion(world, at, asked.bus, startedMs, `a move stopped: motor ${outcome.holding.motor} is holding at ${outcome.holding.position} with torque on`);
+      }
       return fail(`${outcome.problem}.${holding}`);
     }
     const moved = outcome.result;
+    // A move to where the joint already is writes nothing to the servo, and is no change.
+    if (moved.to !== moved.from || moved.settled !== moved.from) {
+      noteMotion(world, at, asked.bus, startedMs, moved.said);
+    }
     servos.note(`agent moved bus ${moved.bus} motor ${moved.motor}: ${moved.from} -> ${moved.settled}; ${moved.holding ? 'holding' : 'torque off'}`);
     return ok({ ...moved, site: at.id, words: moved.said });
   } finally {
@@ -253,17 +275,20 @@ async function pose(world: World, params: unknown, site?: string): Promise<Agent
     return fail(`a servo move is already running on site ${at.id}; wait for it to finish or turn motion off`);
   }
   busy.add(at.id);
+  const startedMs = world.changes().now();
   try {
     const outcome = await movePoses(stationOf(servos), asked);
     if (!outcome.ok) {
       servos.note(`agent poses: ${outcome.problem}`);
-      const holding =
-        outcome.holding && outcome.holding.length > 0
-          ? ` Holding with torque on: ${outcome.holding.map((entry) => `motor ${entry.motor} at ${entry.position}`).join(', ')}; call servos.release to let them go.`
-          : '';
+      const held = outcome.holding && outcome.holding.length > 0 ? outcome.holding.map((entry) => `motor ${entry.motor} at ${entry.position}`).join(', ') : '';
+      const holding = held === '' ? '' : ` Holding with torque on: ${held}; call servos.release to let them go.`;
+      if (held !== '') {
+        noteMotion(world, at, asked.bus, startedMs, `a chain of poses stopped: holding with torque on, ${held}`);
+      }
       return fail(`${outcome.problem}.${holding}`);
     }
     const moved = outcome.result;
+    noteMotion(world, at, asked.bus, startedMs, moved.said);
     servos.note(`agent moved bus ${moved.bus} through ${moved.poses} pose${moved.poses === 1 ? '' : 's'}: ${moved.joints.map((joint) => `motor ${joint.motor} ${joint.from} -> ${joint.settled}`).join(', ')}; holding`);
     return ok({ ...moved, site: at.id, words: moved.said });
   } finally {
@@ -289,6 +314,7 @@ async function release(world: World, params: unknown, site?: string): Promise<Ag
     return fail(`a servo move is already running on site ${at.id}; wait for it to finish or turn motion off`);
   }
   busy.add(at.id);
+  const startedMs = world.changes().now();
   try {
     const outcome = await releaseMotors(stationOf(servos), asked);
     if (!outcome.ok) {
@@ -296,6 +322,10 @@ async function release(world: World, params: unknown, site?: string): Promise<Ag
       return fail(outcome.problem);
     }
     const released = outcome.result;
+    // A motor that was free already, or gives no reading, is left alone: only one written to is a change.
+    if (released.motors.some((motor) => motor.torque || motor.said.includes('released at'))) {
+      noteMotion(world, at, asked.bus, startedMs, released.said);
+    }
     servos.note(`agent released bus ${released.bus}: ${released.said}`);
     return ok({ ...released, site: at.id, words: released.said });
   } finally {

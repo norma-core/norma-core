@@ -245,6 +245,8 @@ export function agentWorld(model: ConsoleModel): World {
     live: (sites) => model.followLive(sites.map((site) => model.site(site.id)!)),
     settle: (timeoutMs) =>
       settleOnceDrawing(() => model.settle, timeoutMs, { now: () => performance.now(), wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }),
+    changes: () => model.changes,
+    library: () => ({ define: (value, problems) => model.defineKind(value, problems), remove: (name) => model.removeKind(name) }),
     layout: () => {
       // As the console makes the default tree: from what each site has.
       return {
@@ -273,13 +275,20 @@ export function attachAgentLink(world: World): () => void {
       if (method === 'console.settle') {
         return await consoleSettle(params, world);
       }
-      return method.startsWith('servos.')
-        ? await servoCall(method, params, world, site)
-        : method.startsWith('views.')
-          ? await viewsCall(method, params, world, site)
-          : method.startsWith('signals.')
-            ? await signalsCall(method, params, world, site)
-            : callAgent(method, params, world, site);
+      // What a call alters is the agent's change, and one change: every call alters what it does before it first
+      // waits, which is as far as the log gathers. A servo's move ends after a wait, and is noted as the agent's then.
+      const { made } = world.changes().together(
+        () =>
+          method.startsWith('servos.')
+            ? servoCall(method, params, world, site)
+            : method.startsWith('views.')
+              ? viewsCall(method, params, world, site)
+              : method.startsWith('signals.')
+                ? signalsCall(method, params, world, site)
+                : callAgent(method, params, world, site),
+        'agent',
+      );
+      return await made;
     } catch (error) {
       return { ok: false, error: { message: `the console could not answer ${method}: ${error instanceof Error ? error.message : String(error)}` } };
     }
