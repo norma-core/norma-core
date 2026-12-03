@@ -14,6 +14,18 @@ export interface SettleReport {
   waitedMs: number;
   /** What was still on its way, in words, when the waiting ended: empty where it settled. */
   still: string[];
+  /**
+   * What is going wrong with the drawing, in words; there only where something
+   * is. A frame the graphics device dropped shows nothing it was sent, however
+   * still the screen is: the answer is then not settled, at once.
+   */
+  failing?: string[];
+}
+
+/** What the renderer says once it has drawn what it was sent: what is still on its way, and what is going wrong with the drawing. */
+export interface FrameReport {
+  still: string[];
+  failing: string[];
 }
 
 /** The screen as the waiting sees it. */
@@ -22,8 +34,8 @@ export interface Screen {
   sentSince(at: number): boolean;
   /** Whether the layout is moving from one arrangement to another. */
   assembling(now: number): boolean;
-  /** What the renderer says is still moving, once it has drawn what it was sent. */
-  stillMoving(): Promise<string[]>;
+  /** What the renderer says once it has drawn what it was sent. */
+  afterNextFrame(): Promise<FrameReport>;
   now(): number;
   wait(ms: number): Promise<void>;
 }
@@ -36,6 +48,7 @@ export async function settle(screen: Screen, timeoutMs: number): Promise<SettleR
   const start = screen.now();
   for (;;) {
     const still: string[] = [];
+    let failing: string[] = [];
     if (!screen.sentSince(start)) {
       still.push('the latest change is not yet sent to be drawn');
     } else {
@@ -43,9 +56,15 @@ export async function settle(screen: Screen, timeoutMs: number): Promise<SettleR
         still.push('the layout moving to its new arrangement');
       }
       // oxlint-disable-next-line no-await-in-loop
-      still.push(...(await screen.stillMoving()));
+      const frame = await screen.afterNextFrame();
+      still.push(...frame.still);
+      failing = frame.failing;
     }
     const waitedMs = Math.round(screen.now() - start);
+    if (failing.length > 0) {
+      // Waiting longer would show nothing more: the frames are not drawn.
+      return { settled: false, waitedMs, still, failing };
+    }
     if (still.length === 0) {
       return { settled: true, waitedMs, still };
     }

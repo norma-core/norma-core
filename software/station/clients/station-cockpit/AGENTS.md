@@ -229,6 +229,16 @@ design/out/          captured boards; generated and not kept
     while WebGPU drew perfectly: the fallback has to be looked at on its own.
   - The particle systems of `@pixi/3d` generate code with `new Function`.
     Do not use them.
+- **A frame that fails says so.** The graphics device reports what it
+  rejects only to an `uncapturederror` listener, and drops the whole frame the
+  command was in; a lost device, and a frame that throws, were silent too, and
+  a throwing frame stopped the ticker for good (PixiJS asks for the next frame
+  only once the listener returns). `hud/trouble.ts` keeps all three; the
+  renderer tells them through `failed` (the first at once, then once a second),
+  the page counts them in `data-hud-errors` beside `data-backend`, and
+  `console.settle` answers `settled: false` at once with `failing` while any is
+  recent (2 s; a lost device until PixiJS has made it again). A blank bench
+  once answered `settled: true`. `electron/main.ts` logs `child-process-gone`.
 - **The look is one object.** A `HudTheme` holds colours, fonts, shape and
   the robot's style. The scene carries colours and font stacks in every item,
   so the renderer decides nothing about appearance; the DOM gets the same

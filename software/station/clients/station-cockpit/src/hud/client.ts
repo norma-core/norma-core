@@ -2,6 +2,8 @@ import type { CameraInfo, CameraStatus, ThermalStatus } from '@normacore/station
 import { SCENE_INTERVAL_MS, type HudCommand, type HudEvent, type ThermalHeld, type ThermalPicture } from './protocol.ts';
 import type { RobotSpec } from './robot.ts';
 import type { Scene } from './scene.ts';
+import type { FrameReport } from './settle.ts';
+import type { TroubleKind } from './trouble.ts';
 import type { ViewVisibilityReport } from './visibility.ts';
 
 const INIT_TIMEOUT_MS = 10_000;
@@ -17,6 +19,13 @@ export interface HudOptions {
   /** What to draw with. WebGPU is preferred, and WebGL is what a machine without it gets. */
   backend: 'webgpu' | 'webgl';
 }
+
+/** How the drawing's trouble is said in the console's log. */
+const TROUBLE_SAID: Record<TroubleKind, string> = {
+  rejected: 'The graphics device rejected a command, and the frame it was in was not drawn',
+  lost: 'The graphics device was lost',
+  frame: 'Drawing a frame failed',
+};
 
 function storedBackend(): 'webgpu' | 'webgl' {
   return typeof localStorage !== 'undefined' && localStorage.getItem(BACKEND_KEY) === 'webgl' ? 'webgl' : 'webgpu';
@@ -37,6 +46,8 @@ export class Hud {
   onThermal: ((id: string, status: ThermalStatus, held: ThermalHeld | null) => void) | null = null;
   /** Each thermal camera's picture as last drawn, as often as what it measures changes: what it measures in degrees where the camera is calibrated, and where its frame is from. */
   onThermalReads: ((id: string, picture: ThermalPicture | null) => void) | null = null;
+  /** How many things have gone wrong since the start, each time one does: commands the HUD could not carry out, and trouble in the drawing. */
+  onFailures: ((count: number) => void) | null = null;
 
   private readonly worker: Worker | null = null;
   private inline: {
@@ -53,7 +64,7 @@ export class Hud {
     thermalLive(id: string): void;
     thermalStop(id: string): void;
     viewVisibility(view: string, samples: number): ViewVisibilityReport | null;
-    afterNextTick(tell: (still: string[]) => void): void;
+    afterNextTick(tell: (still: string[], failing: string[]) => void): void;
     destroy(): void;
   } | null = null;
   private pending: Scene | null = null;
@@ -61,12 +72,15 @@ export class Hud {
   private pendingAt = 0;
   private sentBuiltAt = -Infinity;
   private nextSettle = 1;
-  private readonly settleWaiters = new Map<number, { resolve: (still: string[]) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>();
+  private readonly settleWaiters = new Map<number, { resolve: (frame: FrameReport) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>();
   private timer: ReturnType<typeof setTimeout> | null = null;
   private lastSceneAt = 0;
   private disposed = false;
   private nextVisibility = 1;
   private readonly visibilityWaiters = new Map<number, { resolve: (report: ViewVisibilityReport) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>();
+  /** Commands the HUD could not carry out, and the drawing's trouble as the renderer last counted it. */
+  private commandFailures = 0;
+  private drawingTroubles = 0;
 
   private constructor(mode: 'worker' | 'main', worker: Worker | null, backend: string | null) {
     this.mode = mode;
@@ -136,10 +150,10 @@ export class Hud {
           clearTimeout(timeout);
           worker.onerror = null;
           worker.onmessageerror = null;
-          // After start-up a failure is one command's, not the HUD's: it is reported and the HUD goes on.
+          // After start-up a failure is one command's, or the drawing's, not the HUD's: it is reported and the HUD goes on.
           worker.onmessage = (later: MessageEvent<HudEvent>) => {
             if (later.data?.type === 'failed') {
-              console.error('The HUD could not carry out a command:', later.data.message);
+              ready?.failed(later.data);
             } else if (later.data?.type === 'camera.status') {
               ready?.onCamera?.(later.data.id, later.data.status, later.data.info);
             } else if (later.data?.type === 'thermal.status') {
@@ -155,6 +169,8 @@ export class Hud {
           worker.onerror = (failure) => console.error('The HUD worker failed:', failure.message);
           ready = new Hud('worker', worker, message.backend);
           resolve(ready);
+        } else if (message?.type === 'failed' && message.kind) {
+          console.error(`${TROUBLE_SAID[message.kind]}:`, message.message);
         } else if (message?.type === 'failed') {
           clearTimeout(timeout);
           fail(message.message);
@@ -181,6 +197,7 @@ export class Hud {
     const renderer = await HudRenderer.create({ canvas, ...options });
     hud = new Hud('main', null, renderer.backend);
     renderer.onThermalReads = (id, temperatures) => hud.onThermalReads?.(id, temperatures);
+    renderer.onTrouble = (trouble, total) => hud.failed({ type: 'failed', kind: trouble.kind, message: trouble.message, total });
     hud.inline = {
       update: (scene) => renderer.update(scene),
       resize: (width, height, dpr) => renderer.resize(width, height, dpr),
@@ -398,19 +415,22 @@ export class Hud {
   }
 
   /**
-   * What is still moving on the screen, in words, as the renderer says after
-   * its next tick: by then it has taken every scene sent before this asking.
+   * What is still moving on the screen, and what is going wrong with the
+   * drawing, in words, as the renderer says after its next tick: by then it
+   * has taken every scene sent before this asking.
    */
-  stillMoving(): Promise<string[]> {
+  afterNextFrame(): Promise<FrameReport> {
     if (this.disposed) {
       return Promise.reject(new Error('the HUD is gone'));
     }
     if (!this.worker) {
       const inline = this.inline;
-      return inline ? new Promise((resolve) => inline.afterNextTick(resolve)) : Promise.reject(new Error('the HUD is not drawing'));
+      return inline
+        ? new Promise((resolve) => inline.afterNextTick((still, failing) => resolve({ still, failing })))
+        : Promise.reject(new Error('the HUD is not drawing'));
     }
     const requestId = this.nextSettle++;
-    return new Promise<string[]>((resolve, reject) => {
+    return new Promise<FrameReport>((resolve, reject) => {
       const timer = setTimeout(() => {
         this.settleWaiters.delete(requestId);
         reject(new Error('the HUD did not answer in time'));
@@ -427,7 +447,19 @@ export class Hud {
     }
     clearTimeout(waiter.timer);
     this.settleWaiters.delete(event.requestId);
-    waiter.resolve(event.still);
+    waiter.resolve({ still: event.still, failing: event.failing });
+  }
+
+  /** Something went wrong after the HUD started: a command it could not carry out, or the drawing. It is said, and counted. */
+  private failed(event: Extract<HudEvent, { type: 'failed' }>): void {
+    if (event.kind) {
+      this.drawingTroubles = event.total ?? this.drawingTroubles + 1;
+      console.error(`${TROUBLE_SAID[event.kind]} (${this.drawingTroubles} since the start):`, event.message);
+    } else {
+      this.commandFailures += 1;
+      console.error('The HUD could not carry out a command:', event.message);
+    }
+    this.onFailures?.(this.commandFailures + this.drawingTroubles);
   }
 
   private settleVisibility(event: Extract<HudEvent, { type: 'view.visibility' }>): void {

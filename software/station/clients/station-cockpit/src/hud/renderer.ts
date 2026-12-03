@@ -21,6 +21,7 @@ import { SCENE_INTERVAL_MS, type ThermalHeld, type ThermalPicture } from './prot
 import { Traces } from './traces.ts';
 import { namesOnBench, type NameSpot } from './labels.ts';
 import { faded, stillHidden } from './behind.ts';
+import { TroubleLog, type Trouble, type TroubleKind } from './trouble.ts';
 
 type Item = SceneRect | SceneLine | SceneRing | SceneDots | SceneGridDrawn;
 /** A drawn shape: kept from scene to scene and redrawn only when what it shows changed. */
@@ -90,6 +91,8 @@ export interface RendererOptions {
 }
 
 const DEFAULT_STROKE_WIDTH = 1.5;
+/** How often what goes wrong in the drawing is told, after the first time: a device that rejects every frame says so sixty times a second. */
+const TROUBLE_TOLD_EVERY_MS = 1000;
 
 /**
  * A robot's name over one bench view: how it is written and what it says; whether the scene has it on the bench; how
@@ -381,7 +384,15 @@ export class HudRenderer {
   /** Whether anything is on the scene, or moved on it, that is not drawn yet. */
   private frameWanted = true;
   /** Who asked what is still moving, to be told after the next tick: once whatever scene came before the asking has been drawn. */
-  private settleWaiters: Array<(still: string[]) => void> = [];
+  private settleWaiters: Array<(still: string[], failing: string[]) => void> = [];
+  /** What went wrong in the drawing: commands the graphics device refused, the device lost, frames that threw. */
+  readonly trouble = new TroubleLog();
+  /** Told what went wrong in the drawing, and how many times since the start: the first at once, then at most once a second. */
+  onTrouble: ((trouble: Trouble, total: number) => void) | null = null;
+  /** The latest trouble not yet told, and when one last was. */
+  private troubleUntold: Trouble | null = null;
+  private troubleToldAt = -Infinity;
+  private destroyed = false;
   /** A thermal camera's picture, each time a new one is drawn: the words are made on the page, the picture here. */
   onThermalReads: ((id: string, picture: ThermalPicture | null) => void) | null = null;
   /** When the last frame was drawn: the rings turn by the time since, not by the ticker's step, when frames are few. */
@@ -428,7 +439,15 @@ export class HudRenderer {
     // The ticker goes on ticking, but a frame is drawn only when there is one to draw (see `tick`).
     app.ticker.remove(app.render, app);
     app.ticker.add(() => {
-      this.tick();
+      // PixiJS asks for the next frame only once this one returns: a frame that threw stopped the drawing for good, in silence.
+      try {
+        this.tick();
+      } catch (error) {
+        // The frame that failed is still wanted.
+        this.frameWanted = true;
+        this.noteTrouble('frame', error instanceof Error ? error.message : String(error));
+      }
+      this.tellTrouble(performance.now());
       this.tellSettled();
     });
   }
@@ -451,12 +470,63 @@ export class HudRenderer {
     // a different set of quads, where canvas text was a picture drawn again each time. The glyphs
     // are rasterised once, at the screen's own density.
     BitmapFontManager.defaultOptions.resolution = Math.min(options.dpr, 2);
-    // What the graphics device rejects, it reports here and nowhere else: without this it passes in silence.
-    const device = (app.renderer as unknown as { device?: { gpu?: { device?: GPUDevice } } }).device?.gpu?.device;
-    device?.addEventListener('uncapturederror', (event: GPUUncapturedErrorEvent) => {
-      console.error('The graphics device rejected a command:', event.error.message.slice(0, 600));
+    const renderer = new HudRenderer(app, options.width, options.height);
+    renderer.watchDevice(options.canvas);
+    return renderer;
+  }
+
+  /**
+   * Listens to what the graphics device says only to whoever listens: the
+   * commands it rejects (each drops the frame it was in) and its loss. Without
+   * this the only sign of either was a picture that was gone. PixiJS makes a
+   * lost device again where it can, and says so through `contextChange`; the
+   * new device is listened to in its turn.
+   */
+  private watchDevice(canvas: OffscreenCanvas | HTMLCanvasElement): void {
+    const watch = (): void => {
+      const device = (this.app.renderer as unknown as { gpu?: { device?: GPUDevice } }).gpu?.device;
+      if (!device) {
+        return;
+      }
+      device.addEventListener('uncapturederror', (event: GPUUncapturedErrorEvent) => this.noteTrouble('rejected', event.error.message.slice(0, 600)));
+      void device.lost.then((info) => {
+        // Destroyed is the renderer's own doing, at its end.
+        if (info.reason !== 'destroyed' && !this.destroyed) {
+          this.noteTrouble('lost', `${info.reason}: ${info.message}`.slice(0, 600));
+        }
+      });
+    };
+    watch();
+    // WebGL loses its context on the canvas; PixiJS asks for it back.
+    canvas.addEventListener('webglcontextlost', () => {
+      if (!this.destroyed) {
+        this.noteTrouble('lost', 'the WebGL context was lost');
+      }
     });
-    return new HudRenderer(app, options.width, options.height);
+    this.app.renderer.runners.contextChange.add({
+      contextChange: () => {
+        this.trouble.madeAgain(performance.now());
+        watch();
+        this.frameWanted = true;
+      },
+    });
+  }
+
+  /** Notes something that went wrong in the drawing, and tells of it: the first at once, a lost device at once, others at most once a second. */
+  private noteTrouble(kind: TroubleKind, message: string): void {
+    const now = performance.now();
+    this.troubleUntold = this.trouble.note(kind, message, now);
+    this.tellTrouble(now, kind === 'lost');
+  }
+
+  private tellTrouble(now: number, atOnce = false): void {
+    const trouble = this.troubleUntold;
+    if (!trouble || (!atOnce && now - this.troubleToldAt < TROUBLE_TOLD_EVERY_MS)) {
+      return;
+    }
+    this.troubleUntold = null;
+    this.troubleToldAt = now;
+    this.onTrouble?.(trouble, this.trouble.total);
   }
 
   resize(width: number, height: number, dpr: number): void {
@@ -740,9 +810,10 @@ export class HudRenderer {
   /**
    * Says what is still moving, after the next tick: by then every command
    * that came before this one, the latest scene among them, has been taken,
-   * and drawn where it changed anything.
+   * and drawn where it changed anything. And what is going wrong with the
+   * drawing: a frame the device dropped shows nothing of what it was sent.
    */
-  afterNextTick(tell: (still: string[]) => void): void {
+  afterNextTick(tell: (still: string[], failing: string[]) => void): void {
     this.settleWaiters.push(tell);
   }
 
@@ -753,8 +824,9 @@ export class HudRenderer {
     const waiting = this.settleWaiters;
     this.settleWaiters = [];
     const still = this.unsettled();
+    const failing = this.trouble.words(performance.now());
     for (const tell of waiting) {
-      tell(still);
+      tell(still, failing);
     }
   }
 
@@ -1223,6 +1295,7 @@ export class HudRenderer {
   }
 
   destroy(): void {
+    this.destroyed = true;
     for (const view of this.robots.values()) {
       view.destroy();
     }

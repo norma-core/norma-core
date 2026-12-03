@@ -42,6 +42,7 @@ const handled: { [K in HudCommand['type']]: Handler<K> } = {
     await loadFonts();
     renderer = await HudRenderer.create(command);
     renderer.onThermalReads = reportReads;
+    renderer.onTrouble = (trouble, total) => scope.postMessage({ type: 'failed', kind: trouble.kind, message: trouble.message, total });
     scope.postMessage({ type: 'ready', backend: renderer.backend });
     for (const waiting of early.splice(0)) {
       // In the order it came: a mesh before the robot it belongs to would be dropped.
@@ -62,7 +63,7 @@ const handled: { [K in HudCommand['type']]: Handler<K> } = {
   'thermal.live': (command) => renderer?.thermalLive(command.id),
   'thermal.stop': (command) => renderer?.thermalStop(command.id),
   settle: (command) => {
-    renderer?.afterNextTick((still) => scope.postMessage({ type: 'settle', requestId: command.requestId, still }));
+    renderer?.afterNextTick((still, failing) => scope.postMessage({ type: 'settle', requestId: command.requestId, still, failing }));
   },
   'view.visibility': (command) => {
     const report = renderer?.viewVisibility(command.view, command.samples) ?? null;

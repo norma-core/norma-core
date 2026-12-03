@@ -1,6 +1,7 @@
 import type { CameraInfo, CameraStatus, ThermalStatus } from '@normacore/station-client';
 import type { RobotSpec } from './robot.ts';
 import type { Scene } from './scene.ts';
+import type { TroubleKind } from './trouble.ts';
 import type { ViewVisibilityReport } from './visibility.ts';
 
 /**
@@ -65,7 +66,12 @@ export interface ThermalPicture {
 /** Worker to main thread. */
 export type HudEvent =
   | { type: 'ready'; backend: string }
-  | { type: 'failed'; message: string }
+  /**
+   * Something went wrong: a command that threw (`kind` absent; before `ready`, the HUD's start), or the drawing
+   * (`kind` says how, `total` how many times since the start). The drawing's are said at once the first time, then
+   * at most once a second.
+   */
+  | { type: 'failed'; message: string; kind?: TroubleKind; total?: number }
   | { type: 'camera.status'; id: string; status: CameraStatus; info: CameraInfo }
   /** What a thermal camera's stream says of itself, and whether its picture is held at a frame as it was recorded. */
   | { type: 'thermal.status'; id: string; status: ThermalStatus; held: ThermalHeld | null }
@@ -73,5 +79,5 @@ export type HudEvent =
   | { type: 'thermal.reads'; id: string; picture: ThermalPicture | null }
   /** What a bench view has in frame over its orbit; null where the view is not on the screen. */
   | { type: 'view.visibility'; requestId: number; report: ViewVisibilityReport | null; problem?: string }
-  /** What is still moving on the screen, in words: empty once everything the last scene said has arrived. */
-  | { type: 'settle'; requestId: number; still: string[] };
+  /** What is still moving on the screen, in words: empty once everything the last scene said has arrived; and what is going wrong with the drawing, empty where nothing is. */
+  | { type: 'settle'; requestId: number; still: string[]; failing: string[] };

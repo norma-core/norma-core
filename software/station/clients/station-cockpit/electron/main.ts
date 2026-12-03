@@ -387,6 +387,11 @@ if (gotLock) {
     });
   });
 
+  // The GPU process going is the likeliest end of a picture that a reload does not bring back: it is said where it can be read afterwards.
+  app.on('child-process-gone', (_event, details) => {
+    console.error(`[cockpit] the ${details.name ?? details.type} process went (${details.reason}, exit code ${details.exitCode})`);
+  });
+
   app.on('window-all-closed', () => {
     // macOS keeps the app, and with it the link, after its last window: a new window finds it where it was.
     if (process.platform !== 'darwin') {

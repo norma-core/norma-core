@@ -439,9 +439,12 @@ async function settleForPicture(call: Call, wanted: boolean): Promise<string> {
   if (!answer.ok) {
     return ` It was taken without waiting for the screen to settle: ${answer.error.message}.`;
   }
-  const report = answer.result as { settled?: boolean; still?: string[] } | null;
+  const report = answer.result as { settled?: boolean; still?: string[]; failing?: string[] } | null;
   if (report?.settled !== false) {
     return '';
+  }
+  if (report.failing && report.failing.length > 0) {
+    return ` The screen is not drawing what it was sent, so the picture may be missing parts of it or be blank: ${report.failing.join('; ')}.`;
   }
   return ` The screen had not settled after ${SETTLE_FOR_PICTURE_S} s; still on its way: ${(report.still ?? []).join('; ')}.`;
 }

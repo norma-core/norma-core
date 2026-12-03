@@ -21,7 +21,7 @@ export const METHODS = {
   },
   'console.settle': {
     params: '{ "timeout"?: seconds }; 5 by default, 0.1 to 30',
-    what: 'waits until the screen shows every change made before it was called: the change drawn, the layout done moving, robots and camera stands risen into place or still arriving, ghosts faded, and each bench camera done moving to take in a changed bench. A camera walking its orbit is not waited for: an orbit may walk for good. Says `settled`, how long it waited (`waitedMs`), and what was still on its way where the time ran out first (`still`). `screenshot` and `view_snapshot` settle first by themselves',
+    what: 'waits until the screen shows every change made before it was called: the change drawn, the layout done moving, robots and camera stands risen into place or still arriving, ghosts faded, and each bench camera done moving to take in a changed bench. A camera walking its orbit is not waited for: an orbit may walk for good. Says `settled`, how long it waited (`waitedMs`), and what was still on its way where the time ran out first (`still`). Where the drawing is failing (the graphics device rejecting what it is sent, or lost; a frame that throws), it answers at once, `settled: false`, with what is wrong (`failing`): the screen then shows less than it was sent, or nothing. `screenshot` and `view_snapshot` settle first by themselves',
   },
   'library.list': {
     params: 'nothing',

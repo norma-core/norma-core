@@ -87,6 +87,8 @@
   let hudMode = $state<'starting' | 'worker' | 'main' | 'failed'>('starting');
   /** Which graphics API drew the HUD, as the renderer reports it: `WebGPU` or `WebGL`. */
   let backend = $state('');
+  /** How many things went wrong in the HUD since it started: commands it could not carry out, and frames the drawing lost. */
+  let hudFailures = $state(0);
   let regions = $state<Regions | null>(null);
   // Not reactive either: only the loop reads it, outside any effect.
   const viewport = { width: 0, height: 0, dpr: 1 };
@@ -211,7 +213,7 @@
             {
               sentSince: (at) => drawing.sentSince(at),
               assembling: (now) => model.assembling(now),
-              stillMoving: () => drawing.stillMoving(),
+              afterNextFrame: () => drawing.afterNextFrame(),
               now: () => performance.now(),
               wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
             },
@@ -224,6 +226,9 @@
         local.onCamera = (id, said, info) => model.noteCamera(id, said, info);
         local.onThermal = (id, said, held) => model.noteThermal(id, said, held);
         local.onThermalReads = (id, picture) => model.noteThermalReads(id, picture);
+        local.onFailures = (count) => {
+          hudFailures = count;
+        };
         hudMode = created.hud.mode;
         backend = created.hud.backend ?? '';
         onHud?.(created.hud.mode);
@@ -683,6 +688,7 @@
   style={chrome}
   data-hud={hudMode}
   data-backend={backend || undefined}
+  data-hud-errors={hudFailures || undefined}
   data-regions={regions ? JSON.stringify(regions) : undefined}
   data-sites={model.sites.map((site) => site.id).join(' ')}
 >

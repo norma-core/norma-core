@@ -447,6 +447,13 @@ test('an agent rearranges the screen through the link, and the screen goes there
       expect.objectContaining({ view: 'default', camera: 'main' }),
       expect.objectContaining({ view: 'inspect', camera: 'inspect', frustums: 'all' }),
     ]);
+    // Two views and their frustums are drawn without a word from the graphics device: the settle answer would say what
+    // is failing, and the page would count it. A view that blanked the canvas once answered `settled: true`.
+    const drawn = await call('console.settle', { timeout: 5 });
+    expect(drawn.ok, JSON.stringify(drawn)).toBe(true);
+    expect(drawn.result!.failing, JSON.stringify(drawn)).toBeUndefined();
+    await expect(page.locator('.console')).toHaveAttribute('data-backend', /^(webgpu|webgl)$/);
+    await expect(page.locator('.console')).not.toHaveAttribute('data-hud-errors');
     // The same camera can be used by both: switching the first view moves it, and the camera keeps one orbit for both.
     expect((await call('views.view', { view: 'default', camera: 'inspect' })).ok).toBe(true);
     await expect.poll(viewsOnScreen, { timeout: 3000 }).toEqual([
