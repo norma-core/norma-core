@@ -1,6 +1,6 @@
 {
   "name": "@normacore/station-client",
-  "version": "0.1.0-beta.11",
+  "version": "0.1.0-beta.12",
   "description": "Headless TypeScript client for NormaCore station: NormFS transport, live frames and history reads",
   "license": "MIT",
   "private": true,
