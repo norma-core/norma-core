@@ -9,7 +9,7 @@
   import { themeCss, type HudTheme } from '../hud/theme.ts';
   import { formatDuration } from '../lib/format.ts';
   import { WINDOW_SPANS_MS } from '../timeline/model.ts';
-  import { qualified } from '../console/sites.ts';
+  import { qualified, SitesTold, unqualified } from '../console/sites.ts';
   import AgentLinkCard from './AgentLinkCard.svelte';
   import MotionPanel from './MotionPanel.svelte';
   import SignalPanel from './SignalPanel.svelte';
@@ -75,6 +75,8 @@
   const robotsAsked = new Map<string, Set<string>>();
   /** The cameras whose streams were asked for, by their qualified key, with what each records: a thermal camera's stream is another stream. */
   const camerasAsked = new Map<string, CameraStream>();
+  /** The sites the HUD has been told of, to tell it of the ones taken out. */
+  const sitesTold = new SitesTold();
   /** What each thermal camera is asked to show by its qualified key: `live`, or an entry of its queue to hold at, as it was recorded. */
   const thermalsShowing = new Map<string, bigint | null>();
   // Where each station serves its files, worked out once per station: it was once per scene.
@@ -259,6 +261,7 @@
       return;
     }
     model.step();
+    forgetGoneSites();
     drawRobots();
     drawCameras();
     const scene = buildScene(model.compose(viewport, theme));
@@ -268,6 +271,23 @@
     if (!regions || !sameRegions(regions, scene.regions)) {
       regions = scene.regions;
       model.regions = scene.regions;
+    }
+  }
+
+  /**
+   * Tells the HUD of each site taken out of the console, and forgets what was
+   * asked for it: added again, its robots and cameras are asked for afresh.
+   */
+  function forgetGoneSites(): void {
+    for (const site of sitesTold.gone(model.sites.map((one) => one.id))) {
+      hud?.forgetSite(site);
+      robotsAsked.delete(site);
+      for (const asked of [...camerasAsked.keys()]) {
+        if (unqualified(asked)?.site === site) {
+          camerasAsked.delete(asked);
+          thermalsShowing.delete(asked);
+        }
+      }
     }
   }
 

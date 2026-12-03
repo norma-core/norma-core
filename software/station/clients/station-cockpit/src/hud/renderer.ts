@@ -17,11 +17,12 @@ import { BenchView, type ViewFrustum } from './bench.ts';
 import type { ViewVisibilityReport } from './visibility.ts';
 import { CameraView } from './camera.ts';
 import { ThermalView } from './thermal.ts';
-import { SCENE_INTERVAL_MS, type ThermalHeld, type ThermalPicture } from './protocol.ts';
+import { SCENE_INTERVAL_MS, type Collector, type ThermalHeld, type ThermalPicture } from './protocol.ts';
 import { Traces } from './traces.ts';
 import { namesOnBench, type NameSpot } from './labels.ts';
 import { faded, stillHidden } from './behind.ts';
 import { TroubleLog, type Trouble, type TroubleKind } from './trouble.ts';
+import { viewChanges } from './parking.ts';
 
 type Item = SceneRect | SceneLine | SceneRing | SceneDots | SceneGridDrawn;
 /** A drawn shape: kept from scene to scene and redrawn only when what it shows changed. */
@@ -77,6 +78,8 @@ type BenchOnScreen = {
   mask: Graphics;
   maskRect: (SceneRect & { radius: number }) | undefined;
   panel: Rect | null;
+  /** Hidden, its GPU state freed until a scene shows it again (`hud/parking.ts`); not ticked meanwhile. */
+  parked: boolean;
   /** The bench's corner, saying which viewpoint its camera is at: it moves without a scene saying so. */
   corner: { object: BitmapText; style: string; said: string } | null;
 };
@@ -88,6 +91,8 @@ export interface RendererOptions {
   dpr: number;
   /** What to draw with: WebGPU, or WebGL where a machine has no WebGPU, or it is forced to be seen. */
   backend: 'webgpu' | 'webgl';
+  /** How soon PixiJS's collector frees what is not drawn, where a test says so; a minute, looked at every half minute, otherwise. */
+  collector?: Collector;
 }
 
 const DEFAULT_STROKE_WIDTH = 1.5;
@@ -465,6 +470,7 @@ export class HudRenderer {
       backgroundAlpha: 0,
       preference: options.backend,
       powerPreference: 'high-performance',
+      ...(options.collector ? { gcMaxUnusedTime: options.collector.unusedMs, gcFrequency: options.collector.everyMs } : {}),
     });
     // Text is drawn from bitmap glyphs: a number that changes thirty times a second is then only
     // a different set of quads, where canvas text was a picture drawn again each time. The glyphs
@@ -683,8 +689,18 @@ export class HudRenderer {
       corner.object.position.set(rect.x + 18, rect.y + rect.h - 18);
       corner.object.visible = true;
     }
-    // A bench view the tree gives no more is off the screen, with the cameras that were on it.
+    // A bench view the tree gives no more is off the screen, with the cameras that were on it; and parked, so that it
+    // comes back drawn rather than with what PixiJS's collector freed meanwhile.
     this.layers.bench.visible = scene.benches.length > 0;
+    const { park, wake } = viewChanges(this.benches, benched);
+    for (const id of wake) {
+      this.benches.get(id)!.parked = false;
+    }
+    for (const id of park) {
+      const at = this.benches.get(id)!;
+      at.parked = true;
+      at.view.park();
+    }
     for (const [id, at] of this.benches) {
       const shown = benched.has(id);
       at.view.view.visible = shown;
@@ -795,6 +811,9 @@ export class HudRenderer {
   unsettled(): string[] {
     const still: string[] = [];
     for (const at of this.benches.values()) {
+      if (at.parked) {
+        continue;
+      }
       for (const what of at.view.unsettled()) {
         still.push(`${at.site} view ${at.name}: ${what}`);
       }
@@ -932,7 +951,7 @@ export class HudRenderer {
       const mask = new Graphics();
       view.view.mask = mask;
       this.layers.bench.addChild(view.view, mask);
-      at = { id: bench.id, site: bench.site, name: bench.view, camera: bench.camera, frustums: bench.frustums, view, mask, maskRect: undefined, panel: null, corner: null };
+      at = { id: bench.id, site: bench.site, name: bench.view, camera: bench.camera, frustums: bench.frustums, view, mask, maskRect: undefined, panel: null, parked: false, corner: null };
       this.benches.set(bench.id, at);
       const views = this.benchesBySite.get(bench.site) ?? new Set<string>();
       views.add(bench.id);
@@ -1016,6 +1035,61 @@ export class HudRenderer {
       view.destroy();
       this.robots.delete(id);
     }
+  }
+
+  /**
+   * Takes a site out: its bench views, its robots and its cameras' streams.
+   * A site taken out of the console told the HUD nothing, and all of it
+   * stayed: the streams read for nothing, the rest kept for good.
+   */
+  forgetSite(site: string): void {
+    const ofSite = (id: string): boolean => unqualified(id)?.site === site;
+    for (const id of new Set([...this.benchRobotSpecs.keys(), ...this.robots.keys(), ...this.robotsOn.keys()])) {
+      if (ofSite(id)) {
+        this.forgetRobot(id);
+      }
+    }
+    for (const id of this.benchesBySite.get(site) ?? []) {
+      const at = this.benches.get(id);
+      if (!at) {
+        continue;
+      }
+      for (const [key, label] of [...this.benchLabels]) {
+        if (label.benchId === id) {
+          label.object.destroy();
+          this.benchLabels.delete(key);
+        }
+      }
+      for (const [key, tag] of [...this.cameraTags]) {
+        if (tag.benchId === id) {
+          tag.object.destroy();
+          tag.ring.destroy();
+          this.cameraTags.delete(key);
+        }
+      }
+      for (const key of [...this.lastPlaces.keys()]) {
+        if (key.startsWith(`${id}:`)) {
+          this.lastPlaces.delete(key);
+          this.lastMaterials.delete(key);
+        }
+      }
+      at.view.destroy();
+      at.mask.destroy();
+      at.corner?.object.destroy();
+      this.benches.delete(id);
+    }
+    this.benchesBySite.delete(site);
+    for (const id of [...this.cameras.keys()]) {
+      if (ofSite(id)) {
+        this.cameraStop(id);
+      }
+    }
+    for (const id of [...this.thermals.keys()]) {
+      if (ofSite(id)) {
+        this.thermalStop(id);
+      }
+    }
+    this.frameWanted = true;
   }
 
   private node(key: string, kind: Node['kind']): Node {
@@ -1154,7 +1228,9 @@ export class HudRenderer {
     const now = performance.now();
     let moved = false;
     for (const at of this.benches.values()) {
-      moved = at.view.tick(now) || moved;
+      if (!at.parked) {
+        moved = at.view.tick(now) || moved;
+      }
     }
     for (const view of this.robots.values()) {
       moved = view.tick(now) || moved;

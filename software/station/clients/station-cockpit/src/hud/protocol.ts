@@ -17,7 +17,7 @@ import type { ViewVisibilityReport } from './visibility.ts';
 export const SCENE_INTERVAL_MS = 1000 / 30;
 
 export type HudCommand =
-  | { type: 'init'; canvas: OffscreenCanvas; width: number; height: number; dpr: number; backend: 'webgpu' | 'webgl' }
+  | { type: 'init'; canvas: OffscreenCanvas; width: number; height: number; dpr: number; backend: 'webgpu' | 'webgl'; collector?: Collector }
   | { type: 'resize'; width: number; height: number; dpr: number }
   | { type: 'scene'; scene: Scene }
   /** A robot to draw, from its description; it appears with the next scene that names it. On the bench it stands with the others in one scene; on its own it fills a tile. */
@@ -25,6 +25,8 @@ export type HudCommand =
   | { type: 'robot.mesh'; id: string; file: string; buffer: ArrayBuffer }
   | { type: 'robot.settled'; id: string }
   | { type: 'robot.forget'; id: string }
+  /** A site taken out of the console: its bench views, robots and camera streams go with it. */
+  | { type: 'site.forget'; site: string }
   /** A camera to follow where it is drawn; its picture appears with the next scene that places it. The frames never leave the worker. */
   | { type: 'camera'; id: string; queue: string; url: string }
   | { type: 'camera.stop'; id: string }
@@ -61,6 +63,12 @@ export interface ThermalPicture {
   max: number | null;
   center: number | null;
   average: number | null;
+}
+
+/** When PixiJS's collector frees what was not drawn, and how often it looks, in milliseconds. */
+export interface Collector {
+  unusedMs: number;
+  everyMs: number;
 }
 
 /** Worker to main thread. */

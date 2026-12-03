@@ -56,6 +56,7 @@ const handled: { [K in HudCommand['type']]: Handler<K> } = {
   'robot.mesh': (command) => renderer?.robotMesh(command.id, command.file, command.buffer),
   'robot.settled': (command) => renderer?.robotSettled(command.id),
   'robot.forget': (command) => renderer?.forgetRobot(command.id),
+  'site.forget': (command) => renderer?.forgetSite(command.site),
   camera: (command) => renderer?.camera(command.id, command.queue, command.url, reportCamera(command.id)),
   'camera.stop': (command) => renderer?.cameraStop(command.id),
   thermal: (command) => renderer?.thermal(command.id, command.queue, command.url, reportThermal(command.id)),

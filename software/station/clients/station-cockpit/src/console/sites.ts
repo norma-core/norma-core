@@ -36,6 +36,26 @@ export function qualified(site: string, key: string): string {
 }
 
 /**
+ * The sites something has been told of, to tell it of the ones that go. The
+ * HUD was told nothing when a site left the console: its bench views, robots
+ * and camera streams stayed, drawn or streamed for nothing.
+ */
+export class SitesTold {
+  private readonly told = new Set<string>();
+
+  /** The sites told before and not among `present`, which are told from now on in their place. */
+  gone(present: readonly string[]): string[] {
+    const now = new Set(present);
+    const gone = [...this.told].filter((site) => !now.has(site));
+    this.told.clear();
+    for (const site of now) {
+      this.told.add(site);
+    }
+    return gone;
+  }
+}
+
+/**
  * The site and the key a qualified key was made of. Only for a key the console
  * qualified: a robot's own key has a colon in it too (`bus:…`), so one that
  * was never qualified would read as if it had been.

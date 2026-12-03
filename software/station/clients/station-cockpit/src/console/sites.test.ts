@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { qualified, siteIdAmong, siteIdOf, unqualified } from './sites.ts';
+import { qualified, siteIdAmong, siteIdOf, SitesTold, unqualified } from './sites.ts';
 
 describe('sites', () => {
   it('take an id from what their station is called, as a word an agent can write', () => {
@@ -24,5 +24,15 @@ describe('sites', () => {
     expect(unqualified('lab:camera:/lab/usbvideo/1')).toEqual({ site: 'lab', key: 'camera:/lab/usbvideo/1' });
     expect(unqualified('arc:bus:A|0')).toEqual({ site: 'arc', key: 'bus:A|0' });
     expect(unqualified(':key')).toBeNull();
+  });
+
+  // The bug it guards: a site taken out of the console left its views, robots and streams in the HUD.
+  it('say which have gone since they were last told, once each, and a site added again is told again', () => {
+    const told = new SitesTold();
+    expect(told.gone(['arc', 'lab'])).toEqual([]);
+    expect(told.gone(['arc'])).toEqual(['lab']);
+    expect(told.gone(['arc'])).toEqual([]);
+    expect(told.gone(['arc', 'lab'])).toEqual([]);
+    expect(told.gone([])).toEqual(['arc', 'lab']);
   });
 });

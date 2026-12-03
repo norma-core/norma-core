@@ -871,6 +871,15 @@ export class BenchView {
     return this.scratch.set(over[0]!, over[1]! + NAME_GAP, over[2]!);
   }
 
+  /**
+   * Frees the view's GPU state while it is off the screen: its recorded draws,
+   * its uniforms and buffers, its shadow map. The next frame that draws it
+   * builds them again; its scene and robots stay as they are.
+   */
+  park(): void {
+    this.view.unload();
+  }
+
   destroy(): void {
     this.view.passes = [];
     for (const kept of this.frustums.values()) {

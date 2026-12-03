@@ -64,7 +64,9 @@ node scripts/agent.mjs screenshot out.png   # a picture of the console's window,
 Two local-storage settings in the renderer force a fallback, to see it:
 `normacore-cockpit.hud = main` draws on the main thread instead of in the
 worker; `normacore-cockpit.backend = webgl` draws with WebGL instead of WebGPU,
-which is what a machine without WebGPU gets.
+which is what a machine without WebGPU gets. A third is for tests:
+`normacore-cockpit.gc = "500 250"` has PixiJS's collector free what was not
+drawn for 500 ms, looking every 250 ms, in place of a minute and half a minute.
 
 ## What this is
 
@@ -1165,6 +1167,22 @@ design/out/          captured boards; generated and not kept
   outline is in the mesh's own units** (which differ from robot to robot), and a mesh
   drawn as lines (`line-list`) blanks the whole 3D view without an error. The
   hologram style glows instead of being drawn as lines for that reason.
+- **A bench view off the screen is parked.** Views are made once for their key
+  and kept; one the tree no longer places is hidden, and a hidden view is not
+  drawn. On WebGPU, PixiJS's collector then freed its camera's uniform buffer
+  (the 3D package exempts its other baked buffers, not that one) while the
+  draws the view had recorded still pointed at it: shown again, the device
+  dropped every frame, and nothing was drawn under the top bar until a
+  restart. On the edge from shown to hidden the renderer now calls
+  `View3D.unload()` (`BenchView.park`, `hud/parking.ts`), which the next frame
+  that draws it builds again from; a parked view is neither ticked nor counted
+  by `unsettled()`. The e2e case shows a bench again past a collector shortened
+  through `normacore-cockpit.gc`, on both backends; on WebGL it never bit.
+- **A site taken out of the console is taken out of the HUD.** `site.forget`
+  destroys its bench views and their names and camera rings, forgets its
+  robots and stops its cameras' streams; `Console.svelte` sends it for each
+  site gone since the last frame (`SitesTold`) and forgets what it had asked
+  for it, so a site added again is asked for afresh.
 - **A console outside the window only draws once it is in it.** A capture
   has to scroll to it and wait before it takes the picture.
 

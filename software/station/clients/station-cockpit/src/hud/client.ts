@@ -1,5 +1,5 @@
 import type { CameraInfo, CameraStatus, ThermalStatus } from '@normacore/station-client';
-import { SCENE_INTERVAL_MS, type HudCommand, type HudEvent, type ThermalHeld, type ThermalPicture } from './protocol.ts';
+import { SCENE_INTERVAL_MS, type Collector, type HudCommand, type HudEvent, type ThermalHeld, type ThermalPicture } from './protocol.ts';
 import type { RobotSpec } from './robot.ts';
 import type { Scene } from './scene.ts';
 import type { FrameReport } from './settle.ts';
@@ -11,6 +11,11 @@ const INIT_TIMEOUT_MS = 10_000;
 const MODE_KEY = 'normacore-cockpit.hud';
 /** A local-storage setting of `webgl` forces the older graphics interface; for the same reason. */
 const BACKEND_KEY = 'normacore-cockpit.backend';
+/**
+ * A local-storage setting of two numbers, `unused every` in milliseconds, makes PixiJS's collector free what was not
+ * drawn for `unused` and look every `every`, in place of a minute and half a minute: for a test that needs it to run.
+ */
+const COLLECTOR_KEY = 'normacore-cockpit.gc';
 
 export interface HudOptions {
   width: number;
@@ -18,6 +23,14 @@ export interface HudOptions {
   dpr: number;
   /** What to draw with. WebGPU is preferred, and WebGL is what a machine without it gets. */
   backend: 'webgpu' | 'webgl';
+  /** How soon PixiJS's collector frees what is not drawn, where a test says; its own times otherwise. */
+  collector?: Collector;
+}
+
+function storedCollector(): Collector | undefined {
+  const said = typeof localStorage !== 'undefined' ? localStorage.getItem(COLLECTOR_KEY) : null;
+  const [unusedMs, everyMs] = (said ?? '').trim().split(/\s+/).map(Number);
+  return unusedMs !== undefined && everyMs !== undefined && unusedMs > 0 && everyMs > 0 ? { unusedMs, everyMs } : undefined;
 }
 
 /** How the drawing's trouble is said in the console's log. */
@@ -57,6 +70,7 @@ export class Hud {
     robotMesh(id: string, file: string, buffer: ArrayBuffer): void;
     robotSettled(id: string): void;
     forgetRobot(id: string): void;
+    forgetSite(site: string): void;
     camera(id: string, queue: string, url: string): void;
     cameraStop(id: string): void;
     thermal(id: string, queue: string, url: string): void;
@@ -97,7 +111,8 @@ export class Hud {
     canvas: HTMLCanvasElement,
     size: { width: number; height: number; dpr: number },
   ): Promise<{ hud: Hud; canvas: HTMLCanvasElement }> {
-    const options: HudOptions = { ...size, backend: storedBackend() };
+    const collector = storedCollector();
+    const options: HudOptions = { ...size, backend: storedBackend(), ...(collector ? { collector } : {}) };
     const forcedInline = typeof localStorage !== 'undefined' && localStorage.getItem(MODE_KEY) === 'main';
     const inWorker = !forcedInline && typeof Worker !== 'undefined' && 'transferControlToOffscreen' in canvas;
     if (inWorker) {
@@ -183,6 +198,7 @@ export class Hud {
         height: options.height,
         dpr: options.dpr,
         backend: options.backend,
+        ...(options.collector ? { collector: options.collector } : {}),
       };
       worker.postMessage(init, [offscreen]);
     });
@@ -205,6 +221,7 @@ export class Hud {
       robotMesh: (id, file, buffer) => renderer.robotMesh(id, file, buffer),
       robotSettled: (id) => renderer.robotSettled(id),
       forgetRobot: (id) => renderer.forgetRobot(id),
+      forgetSite: (site) => renderer.forgetSite(site),
       camera: (id, queue, url) => renderer.camera(id, queue, url, (status, info) => hud.onCamera?.(id, status, info)),
       cameraStop: (id) => renderer.cameraStop(id),
       thermal: (id, queue, url) => renderer.thermal(id, queue, url, (status, held) => hud.onThermal?.(id, status, held)),
@@ -314,6 +331,18 @@ export class Hud {
       this.worker.postMessage({ type: 'robot.forget', id } satisfies HudCommand);
     } else {
       this.inline?.forgetRobot(id);
+    }
+  }
+
+  /** A site taken out of the console: its bench views, robots and camera streams go with it. */
+  forgetSite(site: string): void {
+    if (this.disposed) {
+      return;
+    }
+    if (this.worker) {
+      this.worker.postMessage({ type: 'site.forget', site } satisfies HudCommand);
+    } else {
+      this.inline?.forgetSite(site);
     }
   }
 

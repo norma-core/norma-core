@@ -521,6 +521,85 @@ test('an agent rearranges the screen through the link, and the screen goes there
   }
 });
 
+// On WebGPU, a bench view kept hidden past PixiJS's collector lost its camera's uniform buffer while its recorded draws
+// still pointed at it, and once shown again the device dropped every frame: nothing under the top bar, and
+// `console.settle` said `settled: true`. CI draws with WebGL, where it never bit: this guards it on a machine with WebGPU,
+// and the WebGL path, which parks views the same way, everywhere.
+for (const backend of ['webgpu', 'webgl'] as const) {
+  test(`a bench view taken off the screen and shown again after the collector has run is drawn, and nothing fails (${backend})`, async () => {
+    const station = await startStation(1, 'rich', { MOCK_ARM_SOURCE: 'bus', MOCK_DEVICES_DIR: path.join(packageRoot, '..', 'station-viewer', 'public') });
+    const { app, page, userData } = await launch({ COCKPIT_AGENT: '1' });
+    const faults: string[] = [];
+    page.on('console', (message) => {
+      if (message.type() === 'error' && /HUD|graphics device|frame/.test(message.text())) {
+        faults.push(message.text());
+      }
+    });
+    try {
+      // The collector frees what was not drawn for half a second, and looks four times a second: in place of a minute and half a minute.
+      await page.addInitScript((asked) => {
+        localStorage.setItem('normacore-cockpit.gc', '500 250');
+        localStorage.setItem('normacore-cockpit.backend', asked);
+      }, backend);
+      await page.reload();
+      await page.getByLabel('Station address').fill(station.url);
+      await page.getByRole('button', { name: 'Connect' }).click();
+      await expect(page.locator('.state')).toHaveText('live', { timeout: 20_000 });
+      const file = path.join(userData, 'agent.json');
+      await expect.poll(() => fs.existsSync(file), { timeout: 10_000 }).toBe(true);
+      const { url, token } = JSON.parse(fs.readFileSync(file, 'utf8')) as { url: string; token: string };
+      const call = (method: string, params: unknown = null): Promise<{ ok: boolean; result?: Record<string, any>; error?: { message: string } }> =>
+        fetch(`${url}/rpc`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ method, params }) }).then((response) => response.json());
+      await expect.poll(async () => (await call('console.describe')).result?.sites?.[0]?.robots?.length ?? 0, { timeout: 30_000 }).toBeGreaterThan(0);
+      // WebGL is drawn with wherever it is asked for; WebGPU only where the machine has it.
+      if (backend === 'webgl') {
+        await expect(page.locator('.console')).toHaveAttribute('data-backend', 'webgl');
+      }
+
+      // A second view of the bench beside the first, drawing the first's frustum: two views, each with its own camera.
+      const placed = await call('layout.apply', { op: 'place', component: { kind: 'bench', key: 'beside', options: { frustums: 'all' } }, side: 'right', weight: 1 });
+      expect(placed.ok, JSON.stringify(placed)).toBe(true);
+      const drawnCleanly = async (when: string): Promise<void> => {
+        const answer = await call('console.settle', { timeout: 10 });
+        expect(answer.ok, `${when}: ${JSON.stringify(answer)}`).toBe(true);
+        expect(answer.result!.failing, `${when}: ${JSON.stringify(answer)}`).toBeUndefined();
+        expect(answer.result!.settled, `${when}: ${JSON.stringify(answer)}`).toBe(true);
+      };
+      await drawnCleanly('two views placed');
+      const tree = (await call('layout.get')).result!.tree as unknown;
+
+      // Both views off the screen while the collector runs several times over; the timeline is still drawn meanwhile.
+      const without = await call('layout.set', { kind: 'timeline' });
+      expect(without.ok, JSON.stringify(without)).toBe(true);
+      await drawnCleanly('benches off the screen');
+      await page.waitForTimeout(2000);
+
+      // Back as they were: both drawn, and nothing the device refused.
+      const back = await call('layout.set', tree);
+      expect(back.ok, JSON.stringify(back)).toBe(true);
+      await drawnCleanly('benches shown again');
+      // A frame the device drops is dropped whole: give it some frames to do so, then look again.
+      await page.waitForTimeout(1000);
+      await drawnCleanly('a second after');
+      await expect(page.locator('.console')).not.toHaveAttribute('data-hud-errors');
+      expect(faults).toEqual([]);
+      const regions = JSON.parse((await page.locator('.console').getAttribute('data-regions'))!) as { sites: Array<{ benches: Array<{ x: number; y: number; w: number; h: number }> }> };
+      expect(regions.sites[0]!.benches).toHaveLength(2);
+      // At the page's own scale: the rectangles are in its pixels, and a display at twice its density gives twice as many.
+      const screen = (await page.screenshot({ scale: 'css' })).toString('base64');
+      await shot(page, `05-bench-shown-again-${backend}.png`);
+      for (const bench of regions.sites[0]!.benches) {
+        // oxlint-disable-next-line no-await-in-loop
+        const drawn = await regionOf(app, screen, { x: bench.x + 8, y: bench.y + 40, w: bench.w - 16, h: bench.h - 56 });
+        expect(drawn.spread, JSON.stringify(bench)).toBeGreaterThan(3);
+      }
+    } finally {
+      await app.close();
+      station.stop();
+    }
+  });
+}
+
 test('a camera is fixed to a link of an arm through the link, and the arm is read off its servo bus as a real one is', async () => {
   // The arm comes from its bus, with every servo's registers: the bench reads it for what it is, poses it from its servos,
   // and knows its links, so a mount naming another is refused. The HUD draws the camera on the bench without a fault.
@@ -1484,6 +1563,10 @@ test('two stations are two sites of one console: each with its own bench and its
     await page.getByRole('button', { name: 'Remove site' }).click();
     await expect(sites).toHaveCount(2);
     expect((await describe()).map((site) => site.label)).toEqual([label(arc.url), label(extra.url)]);
+    // Its bench, robots and thermal camera are taken out of the HUD with it, and the drawing goes on without a word.
+    const after = await call('console.settle', { timeout: 5 });
+    expect(after.result?.failing, JSON.stringify(after)).toBeUndefined();
+    await expect(page.locator('.console')).not.toHaveAttribute('data-hud-errors');
     expect(faults).toEqual([]);
   } finally {
     await app.close();
