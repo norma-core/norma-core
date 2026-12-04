@@ -1902,8 +1902,8 @@ test('a thermal camera is a component of its own: followed, drawn in a palette a
     expect([Math.round(tile.w), Math.round(tile.h)]).not.toEqual([256, 192]);
     expect(frame.picture!.undrawn).toBe(0);
     expect(frame.picture!.spread).toBeGreaterThan(8);
-    // In iron, as the panel is: almost no blue.
-    expect(frame.picture!.mean[2]).toBeLessThan(70);
+    // In iron, as the panel is: almost no blue. Read as a region is read, with the channels in their order.
+    expect(frame.whole!.mean[2]).toBeLessThan(70);
     fs.writeFileSync(path.join(shots, '11-thermal-frame.png'), Buffer.from((await call('screenshot', { panel: 'Thermal 1' })).content.find((part) => part.type === 'image')!.data!, 'base64'));
     // By its kind, which the site has one of; twice the frame's size, as a JPEG.
     const twice = await framed({ site: said.id, panel: 'thermal', scale: 2, format: 'jpeg' });
@@ -1922,7 +1922,7 @@ test('a thermal camera is a component of its own: followed, drawn in a palette a
     await call('layout_apply', { op: 'options', kind: 'thermal', key, options: { palette: 'arctic' } });
     await expect.poll(async () => (await pictureNow()).mean[2], { timeout: 5000 }).toBeGreaterThan(iron.mean[2] + 30);
     // And the frame handed back is the frame as it is drawn: in the palette just set.
-    await expect.poll(async () => (await framed({ panel: 'Thermal 1' })).picture!.mean[2], { timeout: 5000 }).toBeGreaterThan(frame.picture!.mean[2] + 30);
+    await expect.poll(async () => (await framed({ panel: 'Thermal 1' })).whole!.mean[2], { timeout: 5000 }).toBeGreaterThan(frame.whole!.mean[2] + 30);
     const arctic = await pictureNow('11-thermal-arctic.png');
     expect(json(await call('layout_get')).tree).toMatchObject({ column: [{ column: [{ row: [{}, { column: [{}, { kind: 'thermal', key, options: { palette: 'arctic' } }] }] }, { kind: 'signals' }] }, {}] });
     // And back again by an edit that replaces the options.
