@@ -48031,13 +48031,63 @@ export const wifi_lamp = $root.wifi_lamp = (() => {
         return LampState;
     })();
 
+    /**
+     * LampAction enum.
+     * @name wifi_lamp.LampAction
+     * @enum {number}
+     * @property {number} LAMP_ACTION_STOP=0 LAMP_ACTION_STOP value
+     * @property {number} LAMP_ACTION_DESK=1 LAMP_ACTION_DESK value
+     * @property {number} LAMP_ACTION_REST=2 LAMP_ACTION_REST value
+     * @property {number} LAMP_ACTION_CLOSE=3 LAMP_ACTION_CLOSE value
+     * @property {number} LAMP_ACTION_FAR=4 LAMP_ACTION_FAR value
+     * @property {number} LAMP_ACTION_DOWN=5 LAMP_ACTION_DOWN value
+     * @property {number} LAMP_ACTION_AHEAD=6 LAMP_ACTION_AHEAD value
+     * @property {number} LAMP_ACTION_CEILING=7 LAMP_ACTION_CEILING value
+     * @property {number} LAMP_ACTION_UP=20 LAMP_ACTION_UP value
+     * @property {number} LAMP_ACTION_LOOKDOWN=21 LAMP_ACTION_LOOKDOWN value
+     * @property {number} LAMP_ACTION_REACH=22 LAMP_ACTION_REACH value
+     * @property {number} LAMP_ACTION_WAKE=40 LAMP_ACTION_WAKE value
+     * @property {number} LAMP_ACTION_SCAN=41 LAMP_ACTION_SCAN value
+     * @property {number} LAMP_ACTION_SPIN=42 LAMP_ACTION_SPIN value
+     * @property {number} LAMP_ACTION_BOUNCE=43 LAMP_ACTION_BOUNCE value
+     * @property {number} LAMP_ACTION_NO=44 LAMP_ACTION_NO value
+     * @property {number} LAMP_ACTION_YES=45 LAMP_ACTION_YES value
+     * @property {number} LAMP_ACTION_PEEK=46 LAMP_ACTION_PEEK value
+     * @property {number} LAMP_ACTION_WARNING=47 LAMP_ACTION_WARNING value
+     * @property {number} LAMP_ACTION_RESOLVED=48 LAMP_ACTION_RESOLVED value
+     */
+    wifi_lamp.LampAction = (function() {
+        const valuesById = {}, values = Object.create(valuesById);
+        values[valuesById[0] = "LAMP_ACTION_STOP"] = 0;
+        values[valuesById[1] = "LAMP_ACTION_DESK"] = 1;
+        values[valuesById[2] = "LAMP_ACTION_REST"] = 2;
+        values[valuesById[3] = "LAMP_ACTION_CLOSE"] = 3;
+        values[valuesById[4] = "LAMP_ACTION_FAR"] = 4;
+        values[valuesById[5] = "LAMP_ACTION_DOWN"] = 5;
+        values[valuesById[6] = "LAMP_ACTION_AHEAD"] = 6;
+        values[valuesById[7] = "LAMP_ACTION_CEILING"] = 7;
+        values[valuesById[20] = "LAMP_ACTION_UP"] = 20;
+        values[valuesById[21] = "LAMP_ACTION_LOOKDOWN"] = 21;
+        values[valuesById[22] = "LAMP_ACTION_REACH"] = 22;
+        values[valuesById[40] = "LAMP_ACTION_WAKE"] = 40;
+        values[valuesById[41] = "LAMP_ACTION_SCAN"] = 41;
+        values[valuesById[42] = "LAMP_ACTION_SPIN"] = 42;
+        values[valuesById[43] = "LAMP_ACTION_BOUNCE"] = 43;
+        values[valuesById[44] = "LAMP_ACTION_NO"] = 44;
+        values[valuesById[45] = "LAMP_ACTION_YES"] = 45;
+        values[valuesById[46] = "LAMP_ACTION_PEEK"] = 46;
+        values[valuesById[47] = "LAMP_ACTION_WARNING"] = 47;
+        values[valuesById[48] = "LAMP_ACTION_RESOLVED"] = 48;
+        return values;
+    })();
+
     wifi_lamp.SetAction = (function() {
 
         /**
          * Properties of a SetAction.
          * @memberof wifi_lamp
          * @interface ISetAction
-         * @property {string|null} [name] SetAction name
+         * @property {wifi_lamp.LampAction|null} [action] SetAction action
          */
 
         /**
@@ -48056,12 +48106,12 @@ export const wifi_lamp = $root.wifi_lamp = (() => {
         }
 
         /**
-         * SetAction name.
-         * @member {string} name
+         * SetAction action.
+         * @member {wifi_lamp.LampAction} action
          * @memberof wifi_lamp.SetAction
          * @instance
          */
-        SetAction.prototype.name = "";
+        SetAction.prototype.action = 0;
 
         /**
          * Creates a new SetAction instance using the specified properties.
@@ -48087,8 +48137,8 @@ export const wifi_lamp = $root.wifi_lamp = (() => {
         SetAction.encode = function encode(message, writer) {
             if (!writer)
                 writer = $Writer.create();
-            if (message.name != null && Object.hasOwnProperty.call(message, "name"))
-                writer.uint32(/* id 1, wireType 2 =*/10).string(message.name);
+            if (message.action != null && Object.hasOwnProperty.call(message, "action"))
+                writer.uint32(/* id 2, wireType 0 =*/16).int32(message.action);
             return writer;
         };
 
@@ -48129,8 +48179,8 @@ export const wifi_lamp = $root.wifi_lamp = (() => {
                 if (tag === error)
                     break;
                 switch (tag >>> 3) {
-                case 1: {
-                        message.name = reader.string();
+                case 2: {
+                        message.action = reader.int32();
                         break;
                     }
                 default:
@@ -48172,9 +48222,32 @@ export const wifi_lamp = $root.wifi_lamp = (() => {
                 long = 0;
             if (long > $util.recursionLimit)
                 return "maximum nesting depth exceeded";
-            if (message.name != null && message.hasOwnProperty("name"))
-                if (!$util.isString(message.name))
-                    return "name: string expected";
+            if (message.action != null && message.hasOwnProperty("action"))
+                switch (message.action) {
+                default:
+                    return "action: enum value expected";
+                case 0:
+                case 1:
+                case 2:
+                case 3:
+                case 4:
+                case 5:
+                case 6:
+                case 7:
+                case 20:
+                case 21:
+                case 22:
+                case 40:
+                case 41:
+                case 42:
+                case 43:
+                case 44:
+                case 45:
+                case 46:
+                case 47:
+                case 48:
+                    break;
+                }
             return null;
         };
 
@@ -48194,8 +48267,94 @@ export const wifi_lamp = $root.wifi_lamp = (() => {
             if (long > $util.recursionLimit)
                 throw Error("maximum nesting depth exceeded");
             let message = new $root.wifi_lamp.SetAction();
-            if (object.name != null)
-                message.name = String(object.name);
+            switch (object.action) {
+            default:
+                if (typeof object.action === "number") {
+                    message.action = object.action;
+                    break;
+                }
+                break;
+            case "LAMP_ACTION_STOP":
+            case 0:
+                message.action = 0;
+                break;
+            case "LAMP_ACTION_DESK":
+            case 1:
+                message.action = 1;
+                break;
+            case "LAMP_ACTION_REST":
+            case 2:
+                message.action = 2;
+                break;
+            case "LAMP_ACTION_CLOSE":
+            case 3:
+                message.action = 3;
+                break;
+            case "LAMP_ACTION_FAR":
+            case 4:
+                message.action = 4;
+                break;
+            case "LAMP_ACTION_DOWN":
+            case 5:
+                message.action = 5;
+                break;
+            case "LAMP_ACTION_AHEAD":
+            case 6:
+                message.action = 6;
+                break;
+            case "LAMP_ACTION_CEILING":
+            case 7:
+                message.action = 7;
+                break;
+            case "LAMP_ACTION_UP":
+            case 20:
+                message.action = 20;
+                break;
+            case "LAMP_ACTION_LOOKDOWN":
+            case 21:
+                message.action = 21;
+                break;
+            case "LAMP_ACTION_REACH":
+            case 22:
+                message.action = 22;
+                break;
+            case "LAMP_ACTION_WAKE":
+            case 40:
+                message.action = 40;
+                break;
+            case "LAMP_ACTION_SCAN":
+            case 41:
+                message.action = 41;
+                break;
+            case "LAMP_ACTION_SPIN":
+            case 42:
+                message.action = 42;
+                break;
+            case "LAMP_ACTION_BOUNCE":
+            case 43:
+                message.action = 43;
+                break;
+            case "LAMP_ACTION_NO":
+            case 44:
+                message.action = 44;
+                break;
+            case "LAMP_ACTION_YES":
+            case 45:
+                message.action = 45;
+                break;
+            case "LAMP_ACTION_PEEK":
+            case 46:
+                message.action = 46;
+                break;
+            case "LAMP_ACTION_WARNING":
+            case 47:
+                message.action = 47;
+                break;
+            case "LAMP_ACTION_RESOLVED":
+            case 48:
+                message.action = 48;
+                break;
+            }
             return message;
         };
 
@@ -48213,9 +48372,9 @@ export const wifi_lamp = $root.wifi_lamp = (() => {
                 options = {};
             let object = {};
             if (options.defaults)
-                object.name = "";
-            if (message.name != null && message.hasOwnProperty("name"))
-                object.name = message.name;
+                object.action = options.enums === String ? "LAMP_ACTION_STOP" : 0;
+            if (message.action != null && message.hasOwnProperty("action"))
+                object.action = options.enums === String ? $root.wifi_lamp.LampAction[message.action] === undefined ? message.action : $root.wifi_lamp.LampAction[message.action] : message.action;
             return object;
         };
 

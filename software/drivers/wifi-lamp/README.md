@@ -23,7 +23,8 @@ drivers:
   the last known state. If only `/api/status` fails, the lamp reading is still
   recorded, with the previous status fields.
 - Commands arrive on the station `commands` queue as `STC_WIFI_LAMP_COMMAND`
-  (`wifi_lamp.Command`): `action` (gesture or safe pose, `""` stops), `torque`,
+  (`wifi_lamp.Command`): `action` (one of the `LampAction` values: a safe pose, a gesture or
+  `LAMP_ACTION_STOP`; an unknown number is rejected), `torque`,
   `light` (mode, colour, brightness, speed) or `pose` (any of the five joints
   in degrees; joints left out keep their target). Each is recorded in
   `wifi-lamp/tx`, echoed as `WIFI_LAMP_COMMAND`, sent to the lamp, and the

@@ -79,8 +79,42 @@ message LampState {
     string search_state = 30;
 }
 
+// The actions the lamp firmware knows (hardware/lamp/firmware/esp32-s3,
+// ACTIONS in main/servo.cpp). The lamp takes them by name: the value name
+// without LAMP_ACTION_, in lower case.
+enum LampAction {
+    LAMP_ACTION_STOP = 0; // stops the running action
+
+    // Safe poses: the arm stands by itself there with the motors off.
+    LAMP_ACTION_DESK    = 1; // the default pose
+    LAMP_ACTION_REST    = 2;
+    LAMP_ACTION_CLOSE   = 3;
+    LAMP_ACTION_FAR     = 4;
+    LAMP_ACTION_DOWN    = 5;
+    LAMP_ACTION_AHEAD   = 6;
+    LAMP_ACTION_CEILING = 7;
+
+    // Poses that need the motors on.
+    LAMP_ACTION_UP       = 20;
+    LAMP_ACTION_LOOKDOWN = 21;
+    LAMP_ACTION_REACH    = 22;
+
+    // Gestures: they play and end in the desk pose.
+    LAMP_ACTION_WAKE     = 40;
+    LAMP_ACTION_SCAN     = 41;
+    LAMP_ACTION_SPIN     = 42;
+    LAMP_ACTION_BOUNCE   = 43;
+    LAMP_ACTION_NO       = 44;
+    LAMP_ACTION_YES      = 45;
+    LAMP_ACTION_PEEK     = 46;
+    LAMP_ACTION_WARNING  = 47;
+    LAMP_ACTION_RESOLVED = 48;
+}
+
 message SetAction {
-    string name = 1; // gesture or safe pose name; "" stops
+    reserved 1; // was: string name
+    reserved "name";
+    LampAction action = 2;
 }
 
 message SetTorque {

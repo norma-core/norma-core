@@ -292,8 +292,8 @@ function WifiLampLiveView({ rx }: WifiLampLiveViewProps) {
             </div>
             {poses.length > 0 && (
               <div className="mb-1 flex flex-wrap gap-1" aria-label="Safe poses">
-                {poses.map((name) => (
-                  <button key={name} type="button" disabled={disabled} className={PLAIN} onClick={() => send(wifiLampActionCommand(name))}>
+                {poses.map(({ name, action }) => (
+                  <button key={name} type="button" disabled={disabled} className={PLAIN} onClick={() => send(wifiLampActionCommand(action))}>
                     {name}
                   </button>
                 ))}
@@ -301,13 +301,13 @@ function WifiLampLiveView({ rx }: WifiLampLiveViewProps) {
             )}
             {gestures.length > 0 && (
               <div className="flex flex-wrap gap-1" aria-label="Gestures">
-                {gestures.map((name) => (
+                {gestures.map(({ name, action }) => (
                   <button
                     key={name}
                     type="button"
                     disabled={disabled}
                     className={`${BUTTON} border-border-subtle text-accent-data hover:bg-surface-tertiary`}
-                    onClick={() => send(wifiLampActionCommand(name))}
+                    onClick={() => send(wifiLampActionCommand(action))}
                   >
                     {name}
                   </button>

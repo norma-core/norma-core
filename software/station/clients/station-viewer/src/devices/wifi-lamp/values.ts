@@ -1,4 +1,5 @@
 import { wifi_lamp } from '@/api/proto.js';
+import { wifiLampActionByName, wifiLampActionName } from './command-builders';
 
 export function wifiLampSignalLabel(signalType: wifi_lamp.WifiLampSignalType | null | undefined): string {
   switch (signalType) {
@@ -85,13 +86,27 @@ export function formatUptime(seconds: number | null | undefined): string {
   return `${Math.floor(hours / 24)} d ${hours % 24} h`;
 }
 
-/** Gestures are the actions that are not safe poses. */
-export function splitActions(state: wifi_lamp.ILampState | null | undefined): { poses: string[]; gestures: string[] } {
+export interface LampActionButton {
+  name: string;
+  action: wifi_lamp.LampAction;
+}
+
+/**
+ * Gestures are the actions that are not safe poses. An action the lamp reports
+ * but the proto does not know is left out: it could not be sent.
+ */
+export function splitActions(state: wifi_lamp.ILampState | null | undefined): { poses: LampActionButton[]; gestures: LampActionButton[] } {
   const poseNames = new Set((state?.safePoses ?? []).map((pose) => pose.name ?? ''));
-  const actions = state?.actions ?? [];
+  const known: LampActionButton[] = [];
+  for (const name of state?.actions ?? []) {
+    const action = wifiLampActionByName(name);
+    if (action !== null) {
+      known.push({ name, action });
+    }
+  }
   return {
-    poses: actions.filter((name) => poseNames.has(name)),
-    gestures: actions.filter((name) => !poseNames.has(name)),
+    poses: known.filter(({ name }) => poseNames.has(name)),
+    gestures: known.filter(({ name }) => !poseNames.has(name)),
   };
 }
 
@@ -101,7 +116,8 @@ export function formatWifiLampCommand(command: wifi_lamp.ICommand | null | undef
     return '--';
   }
   if (command.action) {
-    return command.action.name ? `action ${command.action.name}` : 'stop';
+    const name = wifiLampActionName(command.action.action);
+    return name ? `action ${name}` : 'stop';
   }
   if (command.torque) {
     return `torque ${command.torque.on ? 'on' : 'off'}`;

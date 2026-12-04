@@ -16473,11 +16473,35 @@ export namespace wifi_lamp {
         public static getTypeUrl(typeUrlPrefix?: string): string;
     }
 
+    /** LampAction enum. */
+    enum LampAction {
+        LAMP_ACTION_STOP = 0,
+        LAMP_ACTION_DESK = 1,
+        LAMP_ACTION_REST = 2,
+        LAMP_ACTION_CLOSE = 3,
+        LAMP_ACTION_FAR = 4,
+        LAMP_ACTION_DOWN = 5,
+        LAMP_ACTION_AHEAD = 6,
+        LAMP_ACTION_CEILING = 7,
+        LAMP_ACTION_UP = 20,
+        LAMP_ACTION_LOOKDOWN = 21,
+        LAMP_ACTION_REACH = 22,
+        LAMP_ACTION_WAKE = 40,
+        LAMP_ACTION_SCAN = 41,
+        LAMP_ACTION_SPIN = 42,
+        LAMP_ACTION_BOUNCE = 43,
+        LAMP_ACTION_NO = 44,
+        LAMP_ACTION_YES = 45,
+        LAMP_ACTION_PEEK = 46,
+        LAMP_ACTION_WARNING = 47,
+        LAMP_ACTION_RESOLVED = 48
+    }
+
     /** Properties of a SetAction. */
     interface ISetAction {
 
-        /** SetAction name */
-        name?: (string|null);
+        /** SetAction action */
+        action?: (wifi_lamp.LampAction|null);
     }
 
     /** Represents a SetAction. */
@@ -16489,8 +16513,8 @@ export namespace wifi_lamp {
          */
         constructor(properties?: wifi_lamp.ISetAction);
 
-        /** SetAction name. */
-        public name: string;
+        /** SetAction action. */
+        public action: wifi_lamp.LampAction;
 
         /**
          * Creates a new SetAction instance using the specified properties.

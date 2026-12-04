@@ -35,7 +35,7 @@ describe('WifiLampExpanded', () => {
       address: 'http://192.168.0.56',
       online: true,
       state: STATE,
-      command: { commandId: Uint8Array.of(0, 7), command: { action: { name: 'wake' } } },
+      command: { commandId: Uint8Array.of(0, 7), command: { action: { action: wifi_lamp.LampAction.LAMP_ACTION_WAKE } } },
     }) }));
 
     expect(html).toContain('Lamp online');

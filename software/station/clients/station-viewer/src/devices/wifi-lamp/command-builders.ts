@@ -7,12 +7,29 @@ function clamp(value: number, min: number, max: number): number {
   return Math.round(Math.min(max, Math.max(min, value)));
 }
 
-export function wifiLampActionCommand(name: string): wifi_lamp.ICommand {
-  return { action: { name } };
+const ACTION_PREFIX = 'LAMP_ACTION_';
+
+/** The action behind a name the lamp reports ("wake"), or null when the proto does not know it. */
+export function wifiLampActionByName(name: string | null | undefined): wifi_lamp.LampAction | null {
+  const action = (wifi_lamp.LampAction as Record<string, unknown>)[ACTION_PREFIX + (name ?? '').toUpperCase()];
+  return typeof action === 'number' && action !== wifi_lamp.LampAction.LAMP_ACTION_STOP ? action : null;
+}
+
+/** The lamp's own name for an action: "wake"; "" for stop or an unknown number. */
+export function wifiLampActionName(action: wifi_lamp.LampAction | null | undefined): string {
+  const key = wifi_lamp.LampAction[action ?? wifi_lamp.LampAction.LAMP_ACTION_STOP];
+  if (typeof key !== 'string' || action === wifi_lamp.LampAction.LAMP_ACTION_STOP) {
+    return '';
+  }
+  return key.slice(ACTION_PREFIX.length).toLowerCase();
+}
+
+export function wifiLampActionCommand(action: wifi_lamp.LampAction): wifi_lamp.ICommand {
+  return { action: { action } };
 }
 
 export function wifiLampStopCommand(): wifi_lamp.ICommand {
-  return { action: { name: '' } };
+  return { action: { action: wifi_lamp.LampAction.LAMP_ACTION_STOP } };
 }
 
 export function wifiLampTorqueCommand(on: boolean): wifi_lamp.ICommand {

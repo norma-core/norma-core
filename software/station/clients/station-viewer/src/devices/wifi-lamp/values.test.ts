@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { wifi_lamp } from '@/api/proto.js';
-import { wifiLampBrightnessCommand, wifiLampColorCommand, wifiLampJointCommand, wifiLampStopCommand } from './command-builders';
+import { wifiLampActionCommand, wifiLampBrightnessCommand, wifiLampColorCommand, wifiLampJointCommand, wifiLampStopCommand } from './command-builders';
 import { SLIDER_SENT_HOLD_MS, formatUptime, formatWifiLampCommand, ringColors, sliderKeepsOwnValue, splitActions } from './values';
 
 describe('wifi lamp values', () => {
@@ -31,15 +31,19 @@ describe('wifi lamp values', () => {
     expect(formatUptime(50 * 3600)).toBe('2 d 2 h');
   });
 
-  it('splits safe poses from gestures', () => {
-    const state = { actions: ['desk', 'rest', 'wake', 'yes'], safePoses: [{ name: 'desk' }, { name: 'rest' }] };
-    expect(splitActions(state)).toEqual({ poses: ['desk', 'rest'], gestures: ['wake', 'yes'] });
+  it('splits safe poses from gestures and drops actions the proto does not know', () => {
+    const state = { actions: ['desk', 'rest', 'wake', 'dance', 'stop', 'yes'], safePoses: [{ name: 'desk' }, { name: 'rest' }] };
+    const Action = wifi_lamp.LampAction;
+    expect(splitActions(state)).toEqual({
+      poses: [{ name: 'desk', action: Action.LAMP_ACTION_DESK }, { name: 'rest', action: Action.LAMP_ACTION_REST }],
+      gestures: [{ name: 'wake', action: Action.LAMP_ACTION_WAKE }, { name: 'yes', action: Action.LAMP_ACTION_YES }],
+    });
   });
 
   it('formats commands, round-tripping through protobuf', () => {
     const roundTrip = (command: wifi_lamp.ICommand) =>
       wifi_lamp.Command.decode(wifi_lamp.Command.encode(command).finish());
-    expect(formatWifiLampCommand(roundTrip({ action: { name: 'wake' } }))).toBe('action wake');
+    expect(formatWifiLampCommand(roundTrip(wifiLampActionCommand(wifi_lamp.LampAction.LAMP_ACTION_WAKE)))).toBe('action wake');
     expect(formatWifiLampCommand(roundTrip(wifiLampStopCommand()))).toBe('stop');
     expect(formatWifiLampCommand(roundTrip({ torque: { on: false } }))).toBe('torque off');
     expect(formatWifiLampCommand(roundTrip(wifiLampBrightnessCommand(0)))).toBe('light bri 0');

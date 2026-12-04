@@ -6,7 +6,7 @@
 
 use crate::service::{JOINT_NAMES, LampAddress, LampClient, carry_status};
 use crate::wifi_lamp_proto::{
-    Command, LampState, RxEnvelope, SetLight, SetPose, TxEnvelope, WifiLampSignalType,
+    Command, LampAction, LampState, RxEnvelope, SetLight, SetPose, TxEnvelope, WifiLampSignalType,
 };
 use bytes::Bytes;
 use log::{error, info, warn};
@@ -171,6 +171,18 @@ impl Request {
     }
 }
 
+/// The name `POST /api/action` takes: the enum value name without its prefix,
+/// in lower case; "" stops.
+fn action_name(action: LampAction) -> String {
+    match action {
+        LampAction::Stop => String::new(),
+        other => other
+            .as_str_name()
+            .trim_start_matches("LAMP_ACTION_")
+            .to_ascii_lowercase(),
+    }
+}
+
 fn is_valid_name(name: &str) -> bool {
     name.len() <= NAME_MAX
         && name
@@ -195,10 +207,9 @@ fn validate_command(command: &Command) -> Result<Request, String> {
         _ => return Err("command sets more than one of action, torque, light, pose".to_string()),
     }
     if let Some(action) = &command.action {
-        if !is_valid_name(&action.name) {
-            return Err(format!("invalid action name '{}'", action.name));
-        }
-        return Ok(Request::Gesture(action.name.clone()));
+        let known = LampAction::try_from(action.action)
+            .map_err(|_| format!("unknown action {}", action.action))?;
+        return Ok(Request::Gesture(action_name(known)));
     }
     if let Some(torque) = &command.torque {
         return Ok(Request::Torque(torque.on));
@@ -533,9 +544,13 @@ mod tests {
         }
     }
 
-    fn action(name: &str) -> Command {
+    fn action(action: LampAction) -> Command {
+        raw_action(action as i32)
+    }
+
+    fn raw_action(action: i32) -> Command {
         Command {
-            action: Some(SetAction { name: name.into() }),
+            action: Some(SetAction { action }),
             ..Default::default()
         }
     }
@@ -619,10 +634,13 @@ mod tests {
     #[test]
     fn accepts_valid_commands() {
         assert_eq!(
-            validate_command(&action("wake")),
+            validate_command(&action(LampAction::Wake)),
             Ok(Request::Gesture("wake".into()))
         );
-        assert!(validate_command(&action("")).is_ok());
+        assert_eq!(
+            validate_command(&action(LampAction::Stop)),
+            Ok(Request::Gesture(String::new()))
+        );
         let torque_off = Command {
             torque: Some(SetTorque { on: false }),
             ..Default::default()
@@ -639,6 +657,20 @@ mod tests {
             .is_ok()
         );
         assert!(validate_command(&pose(&[("shoulder", 110.0), ("elbow", -40.0)], 900)).is_ok());
+    }
+
+    // The names in the firmware's ACTIONS table (main/servo.cpp).
+    #[test]
+    fn every_action_goes_out_under_the_firmware_name() {
+        let firmware = [
+            "desk", "rest", "close", "far", "down", "ahead", "ceiling", "up", "lookdown", "reach",
+            "wake", "scan", "spin", "bounce", "no", "yes", "peek", "warning", "resolved",
+        ];
+        let sent: Vec<String> = (1..=64)
+            .filter_map(|number| LampAction::try_from(number).ok())
+            .map(action_name)
+            .collect();
+        assert_eq!(sent, firmware);
     }
 
     #[test]
@@ -660,7 +692,7 @@ mod tests {
             &request(&pose(&[("yaw", 0.0)], 0)),
             COMMAND_MAX_AGE
         ));
-        assert!(!expired(&request(&action("")), late));
+        assert!(!expired(&request(&action(LampAction::Stop)), late));
         assert!(!expired(&Request::Torque(false), late));
     }
 
@@ -672,11 +704,11 @@ mod tests {
                 mode: "solid".into(),
                 ..Default::default()
             }),
-            ..action("wake")
+            ..action(LampAction::Wake)
         };
         assert!(validate_command(&two).is_err());
-        assert!(validate_command(&action("../x")).is_err());
-        assert!(validate_command(&action(&"a".repeat(40))).is_err());
+        assert!(validate_command(&raw_action(8)).is_err());
+        assert!(validate_command(&raw_action(-1)).is_err());
         let light = |l: SetLight| validate_command(&light(l));
         assert!(light(SetLight::default()).is_err());
         assert!(
