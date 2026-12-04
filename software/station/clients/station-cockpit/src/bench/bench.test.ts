@@ -418,7 +418,9 @@ describe('operations on the bench', () => {
     const again = applyOperations(config, [{ op: 'set', key: arm, change: { materials: { servos: '#000000' } } }], linksOf).config;
     expect(again.things[arm]).toEqual({ materials: { servos: '#000000' } });
     const back = applyOperations(again, [{ op: 'set', key: arm, change: { materials: null } }], linksOf).config;
-    expect(back.things[arm]).toEqual({});
+    // Nothing is left said of the arm, and so it is not kept: an entry that says nothing would be a change to the bench that changed nothing.
+    expect(back.things[arm]).toBeUndefined();
+    expect(applyOperations(EMPTY_BENCH, [{ op: 'set', key: arm, change: { place: null } }], linksOf).config).toEqual(EMPTY_BENCH);
     expect(resolveBench(facts, back).robots.find((each) => each.key === arm)).toMatchObject({ materials: {}, origins: { materials: 'default' } });
 
     // A link the robot has not: refused with the ones it has, and nothing changed.

@@ -71,13 +71,27 @@ export function component(kind: string, key?: string, share: Share = {}, options
 }
 
 /**
- * Whether a leaf is the one a target names: of the kind, the key where the
- * target names one, and of the site. A site left out, on either side, is the
- * first site's where the first is known (`first`); where none is known, a
- * site left out is no site at all, as it is in a tree for one site.
+ * A component as it is named to be found in a tree: by its kind, its key and
+ * its site. A key left out names any component of the kind; a key of null
+ * names the one that has no key, as a site's unkeyed bench view is told from
+ * its keyed ones.
  */
-export function targeted(at: ComponentRef, target: { kind: string; key?: string; site?: string }, first?: string): boolean {
-  return at.kind === target.kind && (target.key === undefined || at.key === target.key) && (target.site ?? first) === (at.site ?? first);
+export interface Named {
+  kind: string;
+  key?: string | null;
+  site?: string;
+}
+
+/**
+ * Whether a leaf is the one a target names: of the kind, of the key where the
+ * target names one (null for the leaf that has none), and of the site. A site
+ * left out, on either side, is the first site's where the first is known
+ * (`first`); where none is known, a site left out is no site at all, as it is
+ * in a tree for one site.
+ */
+export function targeted(at: ComponentRef, target: Named, first?: string): boolean {
+  const keyed = target.key === undefined || (target.key === null ? at.key === undefined : at.key === target.key);
+  return at.kind === target.kind && keyed && (target.site ?? first) === (at.site ?? first);
 }
 
 /** A component's identity in the tree: its site, its kind and its key, each where it has one. Two components with one identity are placed once. */
@@ -375,7 +389,7 @@ export function treeToJson(node: LayoutNode): Record<string, unknown> {
 }
 
 /** The same tree with one node's share changed; nothing else in it moves. */
-export function withShare(node: LayoutNode, found: ComponentRef, share: Share, first?: string): LayoutNode {
+export function withShare(node: LayoutNode, found: Named, share: Share, first?: string): LayoutNode {
   if (isComponent(node)) {
     return targeted(node.component, found, first) ? { ...node, ...share } : node;
   }
@@ -383,7 +397,7 @@ export function withShare(node: LayoutNode, found: ComponentRef, share: Share, f
 }
 
 /** The tree without one component. A split left with one child gives way to it, which takes the split's share where it had none of its own; one left with none is nothing. */
-export function without(node: LayoutNode, found: ComponentRef, first?: string): LayoutNode | null {
+export function without(node: LayoutNode, found: Named, first?: string): LayoutNode | null {
   if (isComponent(node)) {
     return targeted(node.component, found, first) ? null : node;
   }

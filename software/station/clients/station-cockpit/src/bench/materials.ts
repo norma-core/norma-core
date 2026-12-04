@@ -208,6 +208,32 @@ export function linkProblem(robot: string, said: MaterialsSaid, known: readonly 
   return unknown.length === 0 ? null : `materials.links names ${quoted(unknown)}, which ${robot}'s description has not; its links are ${known!.join(', ')}`;
 }
 
+/**
+ * What a thing is said to be made of once the parts of one thing are said
+ * anew: the robot's or the camera's own (`link` null), or those of one of a
+ * robot's links. The parts are said whole: what `parts` leaves out of them is
+ * as it would be without it, and what is said of the other links, and with
+ * a link named of the robot itself, stays. With no part named they are taken
+ * back: the one link's, or the robot's with every link's. Null where nothing
+ * is left said. `parts` is as a call wrote it, and is read where the bench
+ * reads what a thing is made of (`readMaterials`).
+ */
+export function painted(was: MaterialsSaid, link: string | null, parts: Readonly<Record<string, unknown>>): Record<string, unknown> | null {
+  const none = Object.keys(parts).length === 0;
+  if (link === null) {
+    return none ? null : { ...parts, ...(was.links && Object.keys(was.links).length > 0 ? { links: was.links } : {}) };
+  }
+  const links: Record<string, unknown> = { ...was.links };
+  if (none) {
+    delete links[link];
+  } else {
+    links[link] = parts;
+  }
+  const { links: _before, ...own } = was;
+  const now = { ...own, ...(Object.keys(links).length > 0 ? { links } : {}) };
+  return Object.keys(now).length > 0 ? now : null;
+}
+
 /** What a thing is made of, as it is drawn: each colour named by the theme made the theme's `colour`. */
 export function materialsOf(said: MaterialsSaid, colour: (name: ThemeColourName) => number): Materials {
   const colourOf = (value: string): number => (value.startsWith('#') ? Number.parseInt(value.slice(1), 16) : colour(value as ThemeColourName));

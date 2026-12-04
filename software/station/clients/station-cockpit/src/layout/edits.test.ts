@@ -74,10 +74,36 @@ describe('the edits an agent makes to the tree', () => {
     expect(problems).toEqual([]);
     // Out of the row, which gives way to the bench that is left in it; above the timeline, in the column that already divides that way.
     expect(tree).toEqual(parseTree({ column: [{ kind: 'bench', options: { orbit: { dwell: 3 } } }, { kind: 'camera', key: 'a', options: { still: true } }, { kind: 'timeline' }] }).node);
-    // Going beside itself is going nowhere.
-    expect(edit(withOptions, { op: 'move', kind: 'camera', key: 'a', beside: { kind: 'camera', key: 'a' }, side: 'left' }).problems).toEqual([
-      'nothing on the screen is camera a to go beside',
-    ]);
+    // Going beside itself is going nowhere, and it stays where it was.
+    expect(edit(withOptions, { op: 'move', kind: 'camera', key: 'a', beside: { kind: 'camera', key: 'a' }, side: 'left' })).toEqual({
+      tree: withOptions,
+      problems: ['nothing on the screen is camera a to go beside'],
+    });
+    // So does one sent to a side there is not.
+    expect(edit(withOptions, { op: 'move', kind: 'camera', key: 'a', beside: { kind: 'timeline' }, side: 'up' }).tree).toBe(withOptions);
+  });
+
+  it('moves a component beside the whole screen where nothing is said to go beside', () => {
+    const { tree, problems } = edit(start, { op: 'move', kind: 'signals', side: 'left', weight: 2 });
+    expect(problems).toEqual([]);
+    // Out of its column, which gives way to the camera left in it; and to the left of everything else.
+    expect(tree).toEqual(row([component('signals', undefined, { weight: 2 }), column([row([bench, component('camera', 'a', { weight: 1 })]), component('timeline', undefined, { min: 230 })])]));
+    // The only component there is has nowhere else to go.
+    expect(edit(component('bench'), { op: 'move', kind: 'bench', side: 'left' })).toEqual({ tree: component('bench'), problems: [] });
+  });
+
+  it('tells the component with no key from the keyed ones of its kind by a key of null', () => {
+    const views = row([component('bench', 'close'), component('bench'), component('timeline')]);
+    // A key left out is any of the kind: the first in the tree's order, which here is the keyed one.
+    expect(componentsOf(edit(views, { op: 'options', kind: 'bench', options: { camera: 'top' } }).tree!)[0]).toEqual({ kind: 'bench', key: 'close', options: { camera: 'top' } });
+    // A key of null is the one without a key, wherever it stands.
+    const named = edit(views, { op: 'options', kind: 'bench', key: null, options: { camera: 'top' } });
+    expect(named.problems).toEqual([]);
+    expect(componentsOf(named.tree!)).toEqual([{ kind: 'bench', key: 'close' }, { kind: 'bench', options: { camera: 'top' } }, { kind: 'timeline' }]);
+    expect(componentsOf(edit(views, { op: 'remove', kind: 'bench', key: null }).tree!)).toEqual([{ kind: 'bench', key: 'close' }, { kind: 'timeline' }]);
+    expect(componentsOf(edit(views, { op: 'swap', first: { kind: 'bench', key: null }, second: { kind: 'timeline' } }).tree!)).toEqual([{ kind: 'bench', key: 'close' }, { kind: 'timeline' }, { kind: 'bench' }]);
+    // Where every one of the kind has a key, there is none to name so.
+    expect(edit(row([component('bench', 'close'), component('timeline')]), { op: 'resize', kind: 'bench', key: null, weight: 2 }).problems).toEqual(['nothing on the screen is bench']);
   });
 
   it('swaps two components where they stand', () => {

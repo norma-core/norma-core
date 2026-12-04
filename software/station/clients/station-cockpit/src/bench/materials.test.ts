@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { linkProblem, materialsOf, materialsWords, partMaterial, readMaterials, unshown } from './materials.ts';
+import { linkProblem, materialsOf, materialsWords, painted, partMaterial, readMaterials, unshown } from './materials.ts';
 import { MATERIAL_FIELDS, materialWords, stylesWords } from '../../shared/materials.ts';
 
 const THEME = { ink: 0x111111, inkMuted: 0x222222, inkFaint: 0x333333, live: 0x00ff00, pulse: 0x0000ff, warn: 0xffaa00, danger: 0xff0000, idle: 0x888888 };
@@ -19,6 +19,22 @@ describe('what a thing is said to be made of', () => {
     expect(readMaterials({}, problems)).toEqual({});
     expect(readMaterials({ body: 'live' }, problems, 'camera')).toEqual({ body: 'live' });
     expect(problems).toEqual([]);
+  });
+
+  it('is said anew a thing at a time: the robot\'s own parts whole, or one link\'s, and the rest stays', () => {
+    const was = { body: '#f26b1d', servos: '#1b1b1b', links: { gripper: { body: 'warn' }, wrist: { servos: 'live' } } };
+    // The robot's own parts are said whole: the servos it leaves out are the theme's again, and its links keep theirs.
+    expect(painted(was, null, { body: '#ffffff' })).toEqual({ body: '#ffffff', links: was.links });
+    // One link's parts whole, and nothing else touched.
+    expect(painted(was, 'gripper', { servos: 'danger' })).toEqual({ ...was, links: { gripper: { servos: 'danger' }, wrist: { servos: 'live' } } });
+    expect(painted(was, 'base', { body: 'ink' })).toEqual({ ...was, links: { ...was.links, base: { body: 'ink' } } });
+    // No part named takes them back: the one link's, or the robot's with every link's.
+    expect(painted(was, 'gripper', {})).toEqual({ body: '#f26b1d', servos: '#1b1b1b', links: { wrist: { servos: 'live' } } });
+    expect(painted(was, null, {})).toBeNull();
+    // Where nothing is left said, nothing is: the bench takes that as the theme's.
+    expect(painted({ links: { gripper: { body: 'warn' } } }, 'gripper', {})).toBeNull();
+    expect(painted({}, 'gripper', {})).toBeNull();
+    expect(painted({}, null, { body: 'warn' })).toEqual({ body: 'warn' });
   });
 
   it('is refused where it is wrong, in words that say what is right', () => {

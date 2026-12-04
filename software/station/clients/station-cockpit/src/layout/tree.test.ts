@@ -367,6 +367,10 @@ describe('sites', () => {
     expect(targeted(unnamed.component, { kind: 'bench', site: 'arc' }, 'arc')).toBe(true);
     // A key still has to be the one named.
     expect(targeted({ kind: 'camera', key: 'camera:1', site: 'arc' }, { kind: 'camera', key: 'camera:2' }, 'arc')).toBe(false);
+    // A key left out is any of the kind; a key of null is the one that has none.
+    expect(targeted({ kind: 'bench', key: 'close' }, { kind: 'bench' })).toBe(true);
+    expect(targeted({ kind: 'bench', key: 'close' }, { kind: 'bench', key: null })).toBe(false);
+    expect(targeted(unnamed.component, { kind: 'bench', key: null })).toBe(true);
   });
 
   it('refuse a site the console does not show, in words that say which it does', () => {

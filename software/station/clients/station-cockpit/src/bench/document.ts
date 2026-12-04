@@ -320,10 +320,12 @@ export function applyOperations(
         if (made.materials === null) {
           delete made.materials;
         }
+        // A thing left with nothing said of it is not kept: taking back the one thing said is saying nothing.
+        const kept = Object.keys(made).length > 0;
         if (raw.op === 'set') {
-          things = { ...things, [key]: made as ThingConfig };
+          things = kept ? { ...things, [key]: made as ThingConfig } : (without(things, key) as Record<string, ThingConfig>);
         } else {
-          cameras = { ...cameras, [key]: made as CameraConfig };
+          cameras = kept ? { ...cameras, [key]: made as CameraConfig } : (without(cameras, key) as Record<string, CameraConfig>);
         }
         break;
       }

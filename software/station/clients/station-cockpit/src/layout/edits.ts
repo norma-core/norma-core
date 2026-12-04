@@ -1,35 +1,45 @@
 /**
- * The edits an agent, a script or a person makes to the tree of station, one
- * at a time: what goes beside what, what is taken away, what is made wider,
- * what a component is given by way of options. Each is read from JSON, said
- * in words where it cannot be done, and changes the tree by as much as it
- * says and no more.
+ * The edits made to the tree of station, one at a time: what goes beside
+ * what, what is taken away, what is made wider, what a component is given by
+ * way of options. Each is read from JSON, said in words where it cannot be
+ * done, and changes the tree by as much as it says and no more. It is the
+ * one engine behind every verb that changes the tree: a call of the agent
+ * link names a panel in its own words (`agent/layout.ts`) and makes its one
+ * edit here.
  */
 
-import { isComponent, parseTree, targeted, withShare, without, column, component, row, type LayoutNode, type Leaf, type Share } from './tree.ts';
+import { isComponent, panelName, parseTree, targeted, withShare, without, column, component, row, type LayoutNode, type Leaf, type Share } from './tree.ts';
 
 /** Which way of something a component goes. */
 export type Side = 'left' | 'right' | 'above' | 'below';
+export const SIDES: readonly Side[] = ['left', 'right', 'above', 'below'];
 
-/** A component as an edit names it: by kind, by key where the kind has several, and by site where the console shows several. */
+/**
+ * A component as an edit names it: by kind, by key where the kind has
+ * several, and by site where the console shows several. A key left out names
+ * a component of the kind whatever its key; a key of null names the one that
+ * has no key.
+ */
 export interface Target {
   kind: string;
-  key?: string;
+  key?: string | null;
   /** The site it is in; the first site's where none is named. */
   site?: string;
 }
 
 export type Edit =
-  | { op: 'resize'; kind: string; key?: string; weight?: number; min?: number }
-  | { op: 'options'; kind: string; key?: string; options: Record<string, unknown>; merge?: boolean }
-  | { op: 'replace'; kind: string; key?: string; with: unknown }
-  | { op: 'remove'; kind: string; key?: string }
+  | { op: 'resize'; kind: string; key?: string | null; site?: string; weight?: number; min?: number }
+  | { op: 'options'; kind: string; key?: string | null; site?: string; options: Record<string, unknown>; merge?: boolean }
+  | { op: 'replace'; kind: string; key?: string | null; site?: string; with: unknown }
+  | { op: 'remove'; kind: string; key?: string | null; site?: string }
   | { op: 'place'; component: unknown; beside?: Target | null; side: Side; weight?: number }
-  | { op: 'move'; kind: string; key?: string; beside: Target; side: Side; weight?: number }
+  | { op: 'move'; kind: string; key?: string | null; site?: string; beside?: Target | null; side: Side; weight?: number }
   | { op: 'swap'; first: Target; second: Target };
 
 const OPS = ['resize', 'options', 'replace', 'remove', 'place', 'move', 'swap'];
-const SIDES: Side[] = ['left', 'right', 'above', 'below'];
+
+/** A target in a sentence, as a panel is named: its kind, and its key where it names one. */
+const said = (target: Target): string => panelName({ kind: target.kind, ...(typeof target.key === 'string' ? { key: target.key } : {}) });
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -141,7 +151,8 @@ function targetOf(raw: unknown, name: string, problems: string[]): Target | null
     problems.push(`"${name}" names a component: { "kind": "...", "key": "...", "site": "..." }`);
     return null;
   }
-  const key = raw.key === undefined || raw.key === null ? undefined : typeof raw.key === 'string' && raw.key !== '' ? raw.key.trim() : undefined;
+  // A key of null is said on purpose: the component of the kind that has no key, and no other.
+  const key = raw.key === undefined ? undefined : raw.key === null ? null : typeof raw.key === 'string' && raw.key !== '' ? raw.key.trim() : undefined;
   if (raw.key !== undefined && raw.key !== null && key === undefined) {
     problems.push(`"${name}": "key" is text, where there is one`);
   }
@@ -184,7 +195,7 @@ export function applyEdit(node: LayoutNode | null, raw: unknown, problems: strin
         return node;
       }
       if (!leafOf(node, target, first)) {
-        problems.push(`nothing on the screen is ${target.key === undefined ? target.kind : `${target.kind} ${target.key}`}`);
+        problems.push(`nothing on the screen is ${said(target)}`);
         return node;
       }
       return withShare(
@@ -202,7 +213,7 @@ export function applyEdit(node: LayoutNode | null, raw: unknown, problems: strin
         return node;
       }
       if (!leafOf(node, target, first)) {
-        problems.push(`nothing on the screen is ${target.key === undefined ? target.kind : `${target.kind} ${target.key}`}`);
+        problems.push(`nothing on the screen is ${said(target)}`);
         return node;
       }
       if (!isRecord(raw.options)) {
@@ -219,7 +230,7 @@ export function applyEdit(node: LayoutNode | null, raw: unknown, problems: strin
       }
       const was = leafOf(node, target, first);
       if (!was) {
-        problems.push(`nothing on the screen is ${target.key === undefined ? target.kind : `${target.kind} ${target.key}`}`);
+        problems.push(`nothing on the screen is ${said(target)}`);
         return node;
       }
       const next = brought(raw.with, undefined, problems);
@@ -230,7 +241,7 @@ export function applyEdit(node: LayoutNode | null, raw: unknown, problems: strin
         return node;
       }
       if (!leafOf(node, target, first)) {
-        problems.push(`nothing on the screen is ${target.key === undefined ? target.kind : `${target.kind} ${target.key}`}`);
+        problems.push(`nothing on the screen is ${said(target)}`);
         return node;
       }
       return without(node, target, first);
@@ -256,7 +267,7 @@ export function applyEdit(node: LayoutNode | null, raw: unknown, problems: strin
         return isComponent(node) ? wrap(node, side, fresh) : { axis: side === 'left' || side === 'right' ? 'row' : 'column', children: side === 'left' || side === 'above' ? [fresh, node] : [node, fresh] };
       }
       if (!leafOf(node, at, first)) {
-        problems.push(`nothing on the screen is ${at.key === undefined ? at.kind : `${at.kind} ${at.key}`} to go beside`);
+        problems.push(`nothing on the screen is ${said(at)} to go beside`);
         return node;
       }
       return beside(node, at, side, fresh, first);
@@ -265,19 +276,22 @@ export function applyEdit(node: LayoutNode | null, raw: unknown, problems: strin
       if (!node) {
         return node;
       }
-      const at = targetOf(raw.beside, 'beside', problems);
-      if (!target || !at) {
+      // Beside nothing is beside the whole screen, as a component placed is.
+      const nowhere = raw.beside === undefined || raw.beside === null;
+      if (!target || (!nowhere && !targetOf(raw.beside, 'beside', problems))) {
         return node;
       }
       const was = leafOf(node, target, first);
       if (!was) {
-        problems.push(`nothing on the screen is ${target.key === undefined ? target.kind : `${target.kind} ${target.key}`}`);
+        problems.push(`nothing on the screen is ${said(target)}`);
         return node;
       }
       // Out of where it is, with the share it had there left to the rest, and into its new place with the share it is given.
       const rest = without(node, target, first);
       const fresh = component(was.component.kind, was.component.key, {}, was.component.options, was.component.site);
-      return applyEdit(rest, { op: 'place', component: treeToJsonOf(fresh), beside: raw.beside, side: raw.side, weight: raw.weight ?? was.weight }, problems, first);
+      const placed = applyEdit(rest, { op: 'place', component: treeToJsonOf(fresh), beside: raw.beside, side: raw.side, weight: raw.weight ?? was.weight }, problems, first);
+      // One that could not be put where it was sent stays where it was: taken out and placed nowhere, it would be gone.
+      return placed === rest ? node : placed;
     }
     case 'swap': {
       if (!node) {
@@ -291,7 +305,7 @@ export function applyEdit(node: LayoutNode | null, raw: unknown, problems: strin
       const one = leafOf(node, firstTarget, first);
       const two = leafOf(node, second, first);
       if (!one || !two) {
-        problems.push(`nothing on the screen is ${[!one ? firstTarget : second].map((t) => (t.key === undefined ? t.kind : `${t.kind} ${t.key}`)).join(' or ')}`);
+        problems.push(`nothing on the screen is ${said(!one ? firstTarget : second)}`);
         return node;
       }
       // In one pass, by the leaves themselves: changed one at a time by kind, the second change would find the first again.
@@ -311,7 +325,7 @@ export function applyEdit(node: LayoutNode | null, raw: unknown, problems: strin
 }
 
 function readSide(raw: unknown, problems: string[]): Side | null {
-  if (typeof raw === 'string' && (SIDES as string[]).includes(raw)) {
+  if (typeof raw === 'string' && (SIDES as readonly string[]).includes(raw)) {
     return raw as Side;
   }
   problems.push(`"side" is ${SIDES.join(', ')}; ${JSON.stringify(raw)} is not`);
