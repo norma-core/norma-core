@@ -44,10 +44,14 @@ export type ThemeColourName = (typeof THEME_COLOURS)[number];
 /** A colour, in words. */
 export const COLOUR_WORDS = `"#rrggbb", or one of the theme's colours by name (${THEME_COLOURS.map((name) => `"${name}"`).join(', ')}), which changes with the theme`;
 
-/** A material, in words: what it says, each field with what it takes. */
+/** A material's fields, in words: each by its name, with what it takes. */
+export function fieldsWords(): string {
+  return MATERIAL_FIELDS.map((field) => `"${field.name}": ${field.kind === 'colour' ? 'a colour' : '0 to 1'}, ${field.what}`).join('; ');
+}
+
+/** A material as it is kept, in words: a colour on its own, or its fields. */
 export function materialWords(): string {
-  const fields = MATERIAL_FIELDS.map((field) => `"${field.name}": ${field.kind === 'colour' ? 'a colour' : '0 to 1'}, ${field.what}`).join('; ');
-  return `a colour on its own, or { ${fields} }, each of which may be left out`;
+  return `a colour on its own, or { ${fieldsWords()} }, each of which may be left out`;
 }
 
 /** How each style shows a material, in words. */

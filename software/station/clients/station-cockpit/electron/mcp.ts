@@ -20,13 +20,14 @@
  * `layout_place`), and is one verb: its arguments are names and numbers,
  * each said in the schema, and none of them an operation by name or a list
  * of operations. What the console had a shape for before keeps it: a point,
- * a material, a kind's options, a camera's orbit, a signal. What a tool may
+ * a kind's options, a camera's orbit, a signal. A material has none: its
+ * fields are arguments of the tool that paints a part. What a tool may
  * take is said in the method's own words too, in the schema's description,
  * and checked where it lands: the console answers what was wrong in words,
  * as it does on the link.
  */
 import { MOST_AHEAD_MS, MOST_HELD, PANEL_ASK, WAIT_SECONDS, goneSaid, isTimed, type PanelFrame, type PanelOnScreen } from '../shared/agent-methods';
-import { COLOUR_WORDS, MATERIAL_FIELDS } from '../shared/materials';
+import { COLOUR_WORDS, MATERIAL_FIELDS, ROBOT_PARTS } from '../shared/materials';
 import type { AgentAnswer } from '../shared/bridge';
 import { behindSaid, clockOf, type ConsoleStamp } from '../shared/console-stamp';
 
@@ -220,21 +221,10 @@ const xyz = (what: string): Record<string, unknown> => ({
   required: ['x', 'y', 'z'],
   additionalProperties: false,
 });
-/** A material of one part: a colour on its own, or its fields. */
-const material = (what: string): Record<string, unknown> => ({
-  description: what,
-  anyOf: [
-    { type: 'string', description: `a colour: ${COLOUR_WORDS}` },
-    {
-      type: 'object',
-      description: 'a material by its fields, each of which may be left out',
-      properties: Object.fromEntries(
-        MATERIAL_FIELDS.map((field) => [field.name, field.kind === 'colour' ? { type: 'string', description: `${field.what}, as a colour` } : { type: 'number', minimum: 0, maximum: 1, description: field.what }]),
-      ),
-      additionalProperties: false,
-    },
-  ],
-});
+/** A material's fields, each an argument of its own by its name: a colour is a word, the rest a fraction. */
+const MATERIAL: Record<string, Record<string, unknown>> = Object.fromEntries(
+  MATERIAL_FIELDS.map((field) => [field.name, field.kind === 'colour' ? { type: 'string', description: `${field.what}, as a colour: ${COLOUR_WORDS}` } : { type: 'number', minimum: 0, maximum: 1, description: field.what }]),
+);
 /** The robots the console knows a description of, and the two it takes a bus for where it knows none: what `bench_set` takes as "model". */
 export const MODEL_NAMES = ['so101', 'elrobot', 'lamp', 'unknown', 'none'] as const;
 
@@ -386,12 +376,12 @@ function schemaOf(method: string, methods: Methods): Schema {
         properties: {
           site: SITE,
           thing: THING,
-          link: { type: 'string', description: 'one of a robot\'s links, by its name as `bench_describe` lists them: the parts said are then that link\'s' },
-          body: material('its printed parts; a station camera\'s one part'),
-          servos: material('its servos'),
-          plate: material('what a robot is fixed by, under its base; a link has none'),
+          link: { type: 'string', description: 'one of a robot\'s links, by its name as `bench_describe` lists them: the part painted is then that link\'s' },
+          part: { type: 'string', enum: [...ROBOT_PARTS], description: 'the one part painted: "body", its printed parts, and a station camera\'s one part; "servos"; "plate", what a robot is fixed by, under its base, which a link has none of' },
+          // The part's material, a field an argument: none of them takes the part back.
+          ...MATERIAL,
         },
-        required: ['thing'],
+        required: ['thing', 'part'],
         additionalProperties: false,
       };
     case 'bench.remove':
@@ -864,7 +854,7 @@ export const INSTRUCTIONS = [
   'Change the screen a verb a call: `layout_place` brings a component beside a panel, `layout_move` and `layout_swap` rearrange, `layout_resize` gives a panel more or less room, `layout_options` its options, `layout_replace` another component in its place, and `layout_remove` takes it away; `layout_set` shows a whole tree at once. A panel is named as `screenshot` takes it, in the site the call names. One call is one change: `console_restore` with the number before a change takes it back, whatever it changed. A tool that changes something answers with the change\'s receipt and nothing of the state after: its number, each thing it altered, and when the screen shows it at rest. What the console is now is read: the line drawing with `layout_get`, a bench with `bench_describe`, the cameras with `views_list`.',
   'Every change to what the console shows has a number, whoever made it: you, a person at the screen, or the station. A receipt gives the number of yours and `doneAtMs`, the moment the screen shows it at rest; `console_wait` with that number answers when it is done, or what is still on its way and until when. `console_changes` with the last number you read lists what was changed since, a person\'s changes among them. `console_restore` with a number puts the screen\'s arrangement back as it stood after that change (0: as the console was found) and says in its receipt whose changes it put back, a person\'s among them; it is itself a change, so restoring to the number before it undoes it. Every answer carries `console`: the console\'s clock (`nowMs`), the number of the latest change (`change`) and the number of the change the screen has drawn (`drawn`); a picture\'s caption says which change it shows.',
   `A tool that changes the screen may say when: \`atMs\`, a moment on the console's clock (\`console.nowMs\` in every answer), beside its own arguments. You are slow between calls, so to land several changes on a beat, ask for each ahead of time. The call answers at once with what is waiting; the console makes the change at its moment as a call made then would be, and \`console_changes\` lists what is still held and says what became of each: the change it made and how late, or why it could not be made. \`console_wait\` with no change named waits for what is held, and \`console_restore\` drops it. At most ${MOST_HELD} are held, ${MOST_AHEAD_MS / 60_000} minutes ahead at most, and none outlives the console reloading or restarting; a moment already past is made at once, and says so. Motion is never set for a later moment: the servo tools refuse \`atMs\`.`,
-  'The console assumes nothing about a bench beyond what it reads off the servo buses: which arms there are, what each is called, and where each robot and camera is (on the bench, a wall or a ceiling, or on another robot, turned any way) are yours to say, a verb a call: `bench_set` says what a thing is and what it is called, `bench_place` where it is, and `bench_paint` what it is made of (an arm printed in orange, black servos), each naming the robot or the station camera as `thing`; `bench_remove` takes back what was said of one. Every fact says where it came from, and `bench_describe` says in words where each thing ended up and what it is made of.',
+  'The console assumes nothing about a bench beyond what it reads off the servo buses: which arms there are, what each is called, and where each robot and camera is (on the bench, a wall or a ceiling, or on another robot, turned any way) are yours to say, a verb a call: `bench_set` says what a thing is and what it is called, `bench_place` where it is, and `bench_paint` what one part of it is made of, a part a call and its material by its fields (an arm\'s body printed in orange, its servos black), each naming the robot or the station camera as `thing`; `bench_remove` takes back what was said of one. Every fact says where it came from, and `bench_describe` says in words where each thing ended up and what it is made of.',
   'A component the built-in kinds do not have can be made with `component_define`, from parts that show signals, and placed like any other.',
   'Name things as the screen does: a robot by its label ("Lamp"), a joint by its name in the robot\'s description ("shoulder"), a station camera by its label, a servo\'s reading by its robot, joint and field. The keys and numbers a read gives go on working (a robot\'s "bus:…", a joint\'s number counted from 1 at the base, a camera\'s "camera:…"), and a label two things of a site share is refused with their keys. Answers give ticks and degrees together: a step\'s degrees are the servo\'s own, and an angle is "by the description", the angle the joint is drawn at and never a measurement.',
   'Agent motion is off on every site until a person turns it on in the console\'s Motion panel. Where it is allowed, `servos_list` shows each servo bus and motor, and `servos_move` moves one motor a little, slowly, inside its calibrated range, and `servos_pose` moves several of one bus together through a short chain of small poses; both leave the joints holding, and `servos_release` lets go. Read the guide\'s "Moving servos" section before the first move.',

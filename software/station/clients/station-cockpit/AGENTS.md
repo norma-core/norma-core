@@ -67,8 +67,8 @@ node scripts/agent.mjs bench.set '{"thing":"bus:…","label":"Left arm"}'   # a 
                                                          # a thing is a robot or a station camera, by its label or its key
 node scripts/agent.mjs bench.place '{"thing":"Camera 1","on":"Left arm","link":"gripperframe"}'
 node scripts/agent.mjs bench.place '{"thing":"Left arm","at":{"x":0,"y":0.4,"z":-0.6},"up":{"x":0,"y":0,"z":1}}'   # an arm on the far wall
-node scripts/agent.mjs bench.paint '{"thing":"Left arm","body":"#f26b1d","servos":"#1b1b1b"}'   # printed orange
-node scripts/agent.mjs bench.paint '{"thing":"Left arm","link":"gripper","body":"#ffffff"}'     # a white gripper: one link's parts
+node scripts/agent.mjs bench.paint '{"thing":"Left arm","part":"body","baseColor":"#f26b1d"}'   # printed orange: one part a call, its material by its fields
+node scripts/agent.mjs bench.paint '{"thing":"Left arm","link":"gripper","part":"body","baseColor":"#ffffff","roughness":0.4}'   # a white gripper: one link's part
 node scripts/agent.mjs component.define '{"name":"servo-panel","what":"One arm\'s servos","of":"robot","parts":{"bars":{"bus":"$key","field":"temperature"}}}'
                                                                  # then layout.place '{"kind":"servo-panel","key":"bus:…","side":"right"}'
 node scripts/agent.mjs --userData <dir>   # where the console keeps another profile (the tests do)
@@ -1283,9 +1283,11 @@ design/out/          captured boards; generated and not kept
   `#rrggbb` or one of the theme's colours by name, which the scene makes the
   theme's own every scene, so it changes with the theme. What a link's part
   leaves out is the robot's part, what the plate leaves out is the servos', and
-  the rest is the theme's (`partMaterial`). Materials are said whole, null takes
-  them back, a link the robot has not is refused, and `bench.describe` gives
-  them as said (writing back the colours as drawn would pin the theme's), with
+  the rest is the theme's (`partMaterial`). The bench's engine takes a thing's
+  materials whole, and null takes them back; an agent says them a part a call
+  with `bench.paint`, a material's fields flat (the rule on verbs), which
+  comes to that one operation. A link the robot has not is refused, and
+  `bench.describe` gives them as said (writing back the colours as drawn would pin the theme's), with
   the `parts` a material may be said for. The style is the direction's: each
   draws what it can (`shared/materials.ts`, one table for the parser, the
   method's text and the guide), and an agent is told what it said that the
@@ -1389,13 +1391,23 @@ design/out/          captured boards; generated and not kept
   brought a second time (`onScreen`): `layout.place` says to move it, and
   `layout.replace` to swap. A thing of the bench is a robot or a station
   camera by its label or its key, as `thing`. A place is said whole, and so
-  are the parts of the one thing `bench.paint` names: the robot's or the
-  camera's own, or with `link` one link's, what was said of the other links
-  staying (`painted` in `bench/materials.ts`); a call that names no part
-  takes them back. What still has a shape of its own is data the bench and
-  the library already had, not a grammar of the call: a point (`at`, `up`,
-  `front`), a material (a colour, or its fields), a kind's `options`, and
-  the orbit and shot of `views.camera`. Each verb changes the screen, so
+  is the one part `bench.paint` names (`part`): the robot's or the camera's
+  own, or with `link` one link's, what was said of every other part and of
+  the other links staying (`painted` in `bench/materials.ts`). Its material
+  is no argument: the verb takes a material's fields flat, each by the name
+  in `MATERIAL_FIELDS` (`baseColor`, `metallic`, `roughness`, `emissive`,
+  `opacity`), which are the names `bench.describe` gives a material's fields
+  by, so what is read of a part is said of another field by field. The bench
+  keeps a material as it did, a colour on its own or its fields: a call
+  that says `baseColor` alone is kept as the colour, and one that says no
+  field takes the part back, a link's to the robot's and the robot's to
+  the theme's. A field that is wrong is refused by its own name
+  (`fieldProblems`), not by where the bench keeps it. A field added to
+  `MATERIAL_FIELDS` is an argument of the verb and of its tool by that
+  alone. What still has a shape of its own is data the bench and the
+  library already had, not a grammar of the call: a point (`at`, `up`,
+  `front`), a kind's `options`, and the orbit and shot of `views.camera`.
+  Each verb changes the screen, so
   each is in `TIMED` and may say `atMs` beside its parameters (the rule on
   a change asked for a later moment): the fourteen are, and `layout.get`
   and `bench.describe`, which read, are not. The moment is none of a verb's
@@ -1886,7 +1898,9 @@ take, a component already on the screen, a second panel in another site,
 the unkeyed bench view told from a keyed one, and the names that are no
 methods any more; it pins the list of methods too. `src/agent/link.test.ts`
 holds the verbs over a real console (the tree and the bench it keeps, a
-link's parts painted through what the bench holds), and the `layout` and
+part painted a call through what the bench holds and what `bench.describe`
+gives of one said of another field by field), a verb of each held for a
+moment and made at it, and the `layout` and
 `bench` events for each verb through `attachAgentLink` over a bridge of
 its own. `e2e/mcp.test.ts` holds each verb's schema, the site lifted out
 of a verb's arguments, and a tool that is gone refused with what took its

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { linkProblem, materialsOf, materialsWords, painted, partMaterial, readMaterials, unshown } from './materials.ts';
+import { fieldProblems, linkProblem, materialsOf, materialsWords, painted, partMaterial, readMaterials, unshown } from './materials.ts';
 import { MATERIAL_FIELDS, materialWords, stylesWords } from '../../shared/materials.ts';
 
 const THEME = { ink: 0x111111, inkMuted: 0x222222, inkFaint: 0x333333, live: 0x00ff00, pulse: 0x0000ff, warn: 0xffaa00, danger: 0xff0000, idle: 0x888888 };
@@ -21,20 +21,46 @@ describe('what a thing is said to be made of', () => {
     expect(problems).toEqual([]);
   });
 
-  it('is said anew a thing at a time: the robot\'s own parts whole, or one link\'s, and the rest stays', () => {
-    const was = { body: '#f26b1d', servos: '#1b1b1b', links: { gripper: { body: 'warn' }, wrist: { servos: 'live' } } };
-    // The robot's own parts are said whole: the servos it leaves out are the theme's again, and its links keep theirs.
-    expect(painted(was, null, { body: '#ffffff' })).toEqual({ body: '#ffffff', links: was.links });
-    // One link's parts whole, and nothing else touched.
-    expect(painted(was, 'gripper', { servos: 'danger' })).toEqual({ ...was, links: { gripper: { servos: 'danger' }, wrist: { servos: 'live' } } });
-    expect(painted(was, 'base', { body: 'ink' })).toEqual({ ...was, links: { ...was.links, base: { body: 'ink' } } });
-    // No part named takes them back: the one link's, or the robot's with every link's.
-    expect(painted(was, 'gripper', {})).toEqual({ body: '#f26b1d', servos: '#1b1b1b', links: { wrist: { servos: 'live' } } });
-    expect(painted(was, null, {})).toBeNull();
+  it('is said anew a part at a time: the part whole, the robot\'s own or one link\'s, and every other stays', () => {
+    const was = { body: '#f26b1d', servos: '#1b1b1b', links: { gripper: { body: 'warn', servos: 'ink' }, wrist: { servos: 'live' } } };
+    // Its colour alone is kept as a colour on its own, as a material always could be said; any other field makes it its fields.
+    expect(painted(was, null, 'body', { baseColor: '#ffffff' })).toEqual({ ...was, body: '#ffffff' });
+    expect(painted(was, null, 'plate', { baseColor: 'ink', metallic: 1 })).toEqual({ ...was, plate: { baseColor: 'ink', metallic: 1 } });
+    expect(painted(was, null, 'servos', { metallic: 0.6 })).toEqual({ ...was, servos: { metallic: 0.6 } });
+    // The part is said whole: what the call leaves out of it is not kept from before.
+    expect(painted({ body: { baseColor: '#ffffff', emissive: '#ffd080' } }, null, 'body', { roughness: 0.4 })).toEqual({ body: { roughness: 0.4 } });
+    // One link's part, and nothing else touched: its other part, the other links and the robot's own.
+    expect(painted(was, 'gripper', 'servos', { baseColor: 'danger' })).toEqual({ ...was, links: { gripper: { body: 'warn', servos: 'danger' }, wrist: { servos: 'live' } } });
+    expect(painted(was, 'base', 'body', { baseColor: 'ink' })).toEqual({ ...was, links: { ...was.links, base: { body: 'ink' } } });
+    // No field takes the part back, and only it: a link with no part left is no longer said of, nor are links with none.
+    expect(painted(was, null, 'servos', {})).toEqual({ body: '#f26b1d', links: was.links });
+    expect(painted(was, 'gripper', 'body', {})).toEqual({ ...was, links: { gripper: { servos: 'ink' }, wrist: { servos: 'live' } } });
+    expect(painted(was, 'wrist', 'servos', {})).toEqual({ ...was, links: { gripper: was.links.gripper } });
+    expect(painted({ body: 'ink', links: { gripper: { body: 'warn' } } }, 'gripper', 'body', {})).toEqual({ body: 'ink' });
+    // A part that was not said of is taken back to no effect.
+    expect(painted(was, null, 'plate', {})).toEqual(was);
+    expect(painted(was, 'base', 'body', {})).toEqual(was);
     // Where nothing is left said, nothing is: the bench takes that as the theme's.
-    expect(painted({ links: { gripper: { body: 'warn' } } }, 'gripper', {})).toBeNull();
-    expect(painted({}, 'gripper', {})).toBeNull();
-    expect(painted({}, null, { body: 'warn' })).toEqual({ body: 'warn' });
+    expect(painted({ links: { gripper: { body: 'warn' } } }, 'gripper', 'body', {})).toBeNull();
+    expect(painted({ body: 'warn' }, null, 'body', {})).toBeNull();
+    expect(painted({}, 'gripper', 'servos', {})).toBeNull();
+    expect(painted({}, null, 'body', { baseColor: 'warn' })).toEqual({ body: 'warn' });
+    // What it gives is what the bench reads a thing's materials from.
+    const problems: string[] = [];
+    expect(readMaterials(painted(was, 'gripper', 'servos', { opacity: 0.5, emissive: '#00FFCC' }), problems)).toEqual({ ...was, links: { gripper: { body: 'warn', servos: { opacity: 0.5, emissive: '#00ffcc' } }, wrist: { servos: 'live' } } });
+    expect(problems).toEqual([]);
+  });
+
+  it('says what is wrong with a material\'s fields said flat, each by its own name', () => {
+    // Catches a refusal that names where the bench keeps a material ("materials.body.metallic"), which the call that said "metallic" never wrote.
+    expect(fieldProblems({})).toEqual([]);
+    expect(fieldProblems({ baseColor: '#F26B1D', metallic: 0, roughness: 1, emissive: 'warn', opacity: 0.5 })).toEqual([]);
+    expect(fieldProblems({ metallic: 2 })).toEqual(['"metallic" is a number from 0 to 1: how much of a metal it is: 0 plastic, 1 bare metal']);
+    expect(fieldProblems({ opacity: '1' })).toEqual(['"opacity" is a number from 0 to 1: how much of what is behind it it hides: 1 all, 0 nothing']);
+    expect(fieldProblems({ baseColor: 'orange', emissive: 12 })).toEqual([
+      expect.stringMatching(/^"baseColor" is its colour, as a colour: "#rrggbb", or one of the theme's colours by name \("ink", .*"warn"/),
+      expect.stringMatching(/^"emissive" is the light it gives off, "#000000" for none, as a colour: "#rrggbb"/),
+    ]);
   });
 
   it('is refused where it is wrong, in words that say what is right', () => {

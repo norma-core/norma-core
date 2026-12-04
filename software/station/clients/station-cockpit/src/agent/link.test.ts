@@ -179,28 +179,37 @@ describe('the verbs, over a console itself', () => {
     expect(said()).toEqual({ label: 'Desk lamp' });
     expect(call('bench.place', { thing: 'Desk lamp', at: { x: 0.2, y: 0, z: 0.1 } }).ok).toBe(true);
     expect(said()!.place).toMatchObject({ at: { x: 0.2, y: 0, z: 0.1 } });
-    // The parts of a link are said whole, and what was said of the robot's own and of its other links stays: the bench holds both.
-    expect(call('bench.paint', { thing: 'Desk lamp', body: '#202020' }).ok).toBe(true);
-    expect(call('bench.paint', { thing: 'Desk lamp', link: 'head', body: { baseColor: '#ffffff', emissive: '#ffd080' } }).ok).toBe(true);
-    expect(call('bench.paint', { thing: 'Desk lamp', link: 'neck', servos: { baseColor: '#ff0000', roughness: 0.4 } }).ok).toBe(true);
-    // The robot's own parts said anew: the body it had is not said again and is gone, and its links keep theirs.
-    expect(call('bench.paint', { thing: 'Desk lamp', plate: 'ink' }).ok).toBe(true);
+    // A part a call: what was said of the robot's other parts and of its links stays, and the bench holds each as a material was always kept.
+    expect(call('bench.paint', { thing: 'Desk lamp', part: 'body', baseColor: '#202020' }).ok).toBe(true);
+    expect(call('bench.paint', { thing: 'Desk lamp', link: 'head', part: 'body', baseColor: '#FFFFFF', emissive: '#ffd080' }).ok).toBe(true);
+    expect(call('bench.paint', { thing: 'Desk lamp', link: 'neck', part: 'servos', baseColor: '#ff0000', roughness: 0.4 }).ok).toBe(true);
+    expect(call('bench.paint', { thing: 'Desk lamp', part: 'plate', baseColor: 'ink' }).ok).toBe(true);
     expect(said()!.materials).toEqual({
+      body: '#202020',
       plate: 'ink',
       links: { head: { body: { baseColor: '#ffffff', emissive: '#ffd080' } }, neck: { servos: { baseColor: '#ff0000', roughness: 0.4 } } },
     });
-    // A link the robot's description has not is refused by the links it has; what is no material by what the bench says of one, the call being one operation and so not numbered. Nothing is changed.
-    expect(call('bench.paint', { thing: 'Desk lamp', link: 'elbow', body: '#000000' })).toEqual({
+    // The fields bench.describe gives of a part are the ones the verb takes, so what is read of one part paints another.
+    const described = call('bench.describe', null) as { ok: true; result: { robots: Array<{ key: string; materials: { links: Record<string, Record<string, Record<string, unknown>>> } }> } };
+    const told = described.result.robots.find((one) => one.key === robot.key)!;
+    expect(call('bench.paint', { thing: 'Desk lamp', link: 'forearm', part: 'body', ...told.materials.links.head!.body }).ok).toBe(true);
+    expect(said()!.materials!.links!.forearm).toEqual({ body: { baseColor: '#ffffff', emissive: '#ffd080' } });
+    expect(call('bench.paint', { thing: 'Desk lamp', link: 'forearm', part: 'body' }).ok).toBe(true);
+    // A link the robot's description has not is refused by the links it has, and a field that is no colour by its own name. Nothing is changed.
+    expect(call('bench.paint', { thing: 'Desk lamp', link: 'elbow', part: 'body', baseColor: '#000000' })).toEqual({
       ok: false,
       error: { message: '"link": Desk lamp\'s description has no link "elbow"; its links are base_link, turntable, upper_arm, forearm, neck, head' },
     });
-    const refused = call('bench.paint', { thing: 'Desk lamp', link: 'head', body: 'bright' });
-    expect(refused).toMatchObject({ ok: false, error: { message: 'nothing on the bench was changed', problems: [expect.stringContaining('"bright" is not a colour')] } });
-    expect(JSON.stringify(refused)).not.toContain('operation 1');
-    // One link's parts are taken back alone; then the robot's, with every link's.
-    expect(call('bench.paint', { thing: 'Desk lamp', link: 'neck' }).ok).toBe(true);
-    expect(said()!.materials).toEqual({ plate: 'ink', links: { head: { body: { baseColor: '#ffffff', emissive: '#ffd080' } } } });
-    expect(call('bench.paint', { thing: 'Desk lamp' }).ok).toBe(true);
+    const refused = call('bench.paint', { thing: 'Desk lamp', link: 'head', part: 'body', baseColor: 'bright' });
+    expect(refused).toMatchObject({ ok: false, error: { message: expect.stringMatching(/^"baseColor" is its colour, as a colour: "#rrggbb"/) } });
+    expect(JSON.stringify(refused)).not.toMatch(/operation 1|materials\./);
+    // A part is taken back alone: a link's, which leaves the link unsaid of, and each of the robot's own.
+    expect(call('bench.paint', { thing: 'Desk lamp', link: 'neck', part: 'servos' }).ok).toBe(true);
+    expect(said()!.materials).toEqual({ body: '#202020', plate: 'ink', links: { head: { body: { baseColor: '#ffffff', emissive: '#ffd080' } } } });
+    expect(call('bench.paint', { thing: 'Desk lamp', part: 'body' }).ok).toBe(true);
+    expect(call('bench.paint', { thing: 'Desk lamp', part: 'plate' }).ok).toBe(true);
+    expect(said()!.materials).toEqual({ links: { head: { body: { baseColor: '#ffffff', emissive: '#ffd080' } } } });
+    expect(call('bench.paint', { thing: 'Desk lamp', link: 'head', part: 'body' }).ok).toBe(true);
     expect(said()!.materials).toBeUndefined();
     // Nothing said of it is left once each is taken back, and the bench is as it was found.
     expect(call('bench.place', { thing: 'Desk lamp' }).ok).toBe(true);
@@ -265,7 +274,7 @@ describe('what the link tells whoever waits on events', () => {
       expect((await ask('bench.set', { thing: 'Lamp', label: 'Desk lamp' })).ok).toBe(true);
       expect(events).toEqual([{ name: 'bench', detail: { by: 'bench.set', site: 'bench-a' } }]);
       expect((await ask('bench.place', { thing: 'Desk lamp', at: { x: 0.2, y: 0, z: 0.1 } }, 'bench-a')).ok).toBe(true);
-      expect((await ask('bench.paint', { thing: 'Desk lamp', body: '#202020' })).ok).toBe(true);
+      expect((await ask('bench.paint', { thing: 'Desk lamp', part: 'body', baseColor: '#202020' })).ok).toBe(true);
       expect((await ask('bench.remove', { thing: 'Desk lamp' })).ok).toBe(true);
       expect((await ask('bench.reset', {})).ok).toBe(true);
       expect(named()).toEqual(['bench.set', 'bench.place', 'bench.paint', 'bench.remove', 'bench.reset'].map((by) => `bench by ${by}`));

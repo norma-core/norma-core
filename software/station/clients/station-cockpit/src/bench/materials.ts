@@ -8,6 +8,7 @@ import {
   THEME_COLOURS,
   materialWords,
   type DrawnStyle,
+  type MaterialField,
   type ThemeColourName,
 } from '../../shared/materials.ts';
 
@@ -95,6 +96,14 @@ function colourSaid(value: unknown): string | undefined {
   return (THEME_COLOURS as readonly string[]).includes(value) ? value : undefined;
 }
 
+/** What is wrong with one field of a material as it was said, in words that go after its name; null where nothing is. */
+function fieldProblem(field: MaterialField, content: unknown): string | null {
+  if (field.kind === 'colour') {
+    return colourSaid(content) === undefined ? `is ${field.what}, as a colour: ${COLOUR_WORDS}` : null;
+  }
+  return typeof content === 'number' && Number.isFinite(content) && content >= 0 && content <= 1 ? null : `is a number from 0 to 1: ${field.what}`;
+}
+
 /** One material as it is said; `where` names it in what is said of anything wrong with it. */
 function readMaterial(value: unknown, where: string, problems: string[]): MaterialValue | undefined {
   if (typeof value === 'string') {
@@ -114,20 +123,33 @@ function readMaterial(value: unknown, where: string, problems: string[]): Materi
     const field = MATERIAL_FIELDS.find((each) => each.name === name);
     if (!field) {
       problems.push(`${where}: "${name}" is not something a material says; it says ${quoted(MATERIAL_FIELDS.map((each) => each.name))}`);
-    } else if (field.kind === 'colour') {
-      const colour = colourSaid(content);
-      if (colour === undefined) {
-        problems.push(`${where}.${name} is ${field.what}, as a colour: ${COLOUR_WORDS}`);
-      } else {
-        said[name] = colour;
-      }
-    } else if (typeof content === 'number' && Number.isFinite(content) && content >= 0 && content <= 1) {
-      said[name] = content;
+      continue;
+    }
+    const problem = fieldProblem(field, content);
+    if (problem !== null) {
+      problems.push(`${where}.${name} ${problem}`);
     } else {
-      problems.push(`${where}.${name} is a number from 0 to 1: ${field.what}`);
+      said[name] = field.kind === 'colour' ? colourSaid(content)! : (content as number);
     }
   }
   return problems.length > before ? undefined : (said as MaterialSaid);
+}
+
+/**
+ * What is wrong with a material's fields said flat, each by its own name as
+ * a verb takes them (`bench.paint`): said of the field as the call named it,
+ * and nothing of where the bench keeps it. A name that is no field of a
+ * material is none of this function's: the verb says which fields it takes.
+ */
+export function fieldProblems(fields: Readonly<Record<string, unknown>>): string[] {
+  const problems: string[] = [];
+  for (const field of MATERIAL_FIELDS) {
+    const problem = field.name in fields ? fieldProblem(field, fields[field.name]) : null;
+    if (problem !== null) {
+      problems.push(`"${field.name}" ${problem}`);
+    }
+  }
+  return problems;
 }
 
 /** The parts a thing has, by name, for a material each. */
@@ -209,28 +231,42 @@ export function linkProblem(robot: string, said: MaterialsSaid, known: readonly 
 }
 
 /**
- * What a thing is said to be made of once the parts of one thing are said
- * anew: the robot's or the camera's own (`link` null), or those of one of a
- * robot's links. The parts are said whole: what `parts` leaves out of them is
- * as it would be without it, and what is said of the other links, and with
- * a link named of the robot itself, stays. With no part named they are taken
- * back: the one link's, or the robot's with every link's. Null where nothing
- * is left said. `parts` is as a call wrote it, and is read where the bench
- * reads what a thing is made of (`readMaterials`).
+ * What a thing is said to be made of once one part of it is said anew: a
+ * part of the robot or the camera itself (`link` null), or of one of a
+ * robot's links. The part is said whole: `fields` are a material's fields as
+ * a call wrote them, each by its name, and all that is said of the part from
+ * now on. Its colour alone is kept as a colour on its own, as a material
+ * always could be said. With no field the part is taken back, to what it is
+ * without it: a link's to the robot's, the robot's to the theme's. What is
+ * said of every other part, and of the other links, stays. Null where
+ * nothing is left said. The fields are read where the bench reads what a
+ * thing is made of (`readMaterials`).
  */
-export function painted(was: MaterialsSaid, link: string | null, parts: Readonly<Record<string, unknown>>): Record<string, unknown> | null {
-  const none = Object.keys(parts).length === 0;
+export function painted(was: MaterialsSaid, link: string | null, part: string, fields: Readonly<Record<string, unknown>>): Record<string, unknown> | null {
+  const names = Object.keys(fields);
+  const material = names.length === 1 && names[0] === 'baseColor' ? fields.baseColor : { ...fields };
+  /** The parts of the thing, or of the link, with this one said anew or taken back. */
+  const repainted = (parts: Readonly<Record<string, unknown>>): Record<string, unknown> => {
+    const { [part]: _before, ...others } = parts;
+    return names.length === 0 ? others : { ...parts, [part]: material };
+  };
+  const { links: linksWere, ...own } = was;
+  const links: Record<string, unknown> = { ...linksWere };
+  let now: Record<string, unknown>;
   if (link === null) {
-    return none ? null : { ...parts, ...(was.links && Object.keys(was.links).length > 0 ? { links: was.links } : {}) };
-  }
-  const links: Record<string, unknown> = { ...was.links };
-  if (none) {
-    delete links[link];
+    now = repainted(own);
   } else {
-    links[link] = parts;
+    const parts = repainted({ ...linksWere?.[link] });
+    if (Object.keys(parts).length > 0) {
+      links[link] = parts;
+    } else {
+      delete links[link];
+    }
+    now = { ...own };
   }
-  const { links: _before, ...own } = was;
-  const now = { ...own, ...(Object.keys(links).length > 0 ? { links } : {}) };
+  if (Object.keys(links).length > 0) {
+    now.links = links;
+  }
   return Object.keys(now).length > 0 ? now : null;
 }
 

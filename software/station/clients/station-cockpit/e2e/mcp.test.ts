@@ -145,11 +145,20 @@ describe('the console as an MCP server', () => {
       role: { type: 'string', enum: ['leader', 'follower', 'standalone'] },
       jointMotors: { type: 'array', items: { type: 'integer', minimum: 1 } },
     });
-    expect(taken('bench_paint')).toEqual({ takes: ['site', 'thing', 'link', 'body', 'servos', 'plate', 'atMs'], needs: ['thing'], closed: true });
-    // A part's material is a colour, or its fields by name: what the bench keeps of one, and gives back in `bench_describe`.
-    expect(schemaOf('bench_paint').properties.body).toMatchObject({
-      anyOf: [{ type: 'string' }, { type: 'object', properties: { baseColor: { type: 'string' }, metallic: { type: 'number', minimum: 0, maximum: 1 }, roughness: { type: 'number' }, emissive: { type: 'string' }, opacity: { type: 'number' } }, additionalProperties: false }],
+    // One part a call, and its material beside it, a field an argument by the name the bench keeps it under: no argument is a material.
+    expect(taken('bench_paint')).toEqual({ takes: ['site', 'thing', 'link', 'part', 'baseColor', 'metallic', 'roughness', 'emissive', 'opacity', 'atMs'], needs: ['thing', 'part'], closed: true });
+    expect(schemaOf('bench_paint').properties).toMatchObject({
+      part: { type: 'string', enum: ['body', 'servos', 'plate'] },
+      baseColor: { type: 'string', description: expect.stringContaining('"#rrggbb"') },
+      metallic: { type: 'number', minimum: 0, maximum: 1 },
+      roughness: { type: 'number', minimum: 0, maximum: 1 },
+      emissive: { type: 'string', description: expect.stringContaining('"#rrggbb"') },
+      opacity: { type: 'number', minimum: 0, maximum: 1 },
     });
+    // No argument of any verb is one shape or another: a schema that offers a choice of shapes is none of theirs.
+    for (const tool of said.result.tools.filter((one) => /^(layout|bench)_/.test(one.name) && one.name !== 'layout_set')) {
+      expect(JSON.stringify(tool.inputSchema), tool.name).not.toMatch(/"(anyOf|oneOf)"/);
+    }
     expect(taken('bench_remove')).toEqual({ takes: ['site', 'thing', 'atMs'], needs: ['thing'], closed: true });
     expect(taken('bench_link')).toEqual({ takes: ['site', 'from', 'to', 'atMs'], needs: ['from', 'to'], closed: true });
     expect(taken('bench_unlink')).toEqual({ takes: ['site', 'from', 'to', 'atMs'], needs: ['from', 'to'], closed: true });
@@ -356,8 +365,8 @@ describe('the console as an MCP server', () => {
     expect(asked.at(-1)).toEqual({ method: 'console.restore', params: { to: 3 } });
     await callTool('bench_set', { site: 'bench-b-lan', thing: 'bus:a|1', label: 'Right' });
     expect(asked.at(-1)).toEqual({ method: 'bench.set', params: { thing: 'bus:a|1', label: 'Right' }, site: 'bench-b-lan' });
-    await callTool('bench_paint', { site: 'bench-b-lan', thing: 'Left', link: 'wrist', body: '#ff7a00', servos: { baseColor: '#111111', roughness: 0.4 } });
-    expect(asked.at(-1)).toEqual({ method: 'bench.paint', params: { thing: 'Left', link: 'wrist', body: '#ff7a00', servos: { baseColor: '#111111', roughness: 0.4 } }, site: 'bench-b-lan' });
+    await callTool('bench_paint', { site: 'bench-b-lan', thing: 'Left', link: 'wrist', part: 'servos', baseColor: '#111111', roughness: 0.4 });
+    expect(asked.at(-1)).toEqual({ method: 'bench.paint', params: { thing: 'Left', link: 'wrist', part: 'servos', baseColor: '#111111', roughness: 0.4 }, site: 'bench-b-lan' });
     // A tool over several sites carries their ids in its parameters, like any other parameter.
     await callTool('sites_seek', { toMs: 1_760_000_000_000, sites: ['arc', 'bench-b-lan'] });
     expect(asked.at(-1)).toEqual({ method: 'sites.seek', params: { toMs: 1_760_000_000_000, sites: ['arc', 'bench-b-lan'] } });
@@ -881,7 +890,9 @@ describe('the link as an HTTP endpoint', () => {
       expect(text, verb).toContain(`### \`${verb}\``);
       expect(text.split('## Methods')[0], verb).toContain(`\`${verb}\``);
     }
-    expect(text).toContain('{"name":"bench_paint","arguments":{"thing":"Left arm","link":"gripper","body":"#ffffff"}}');
+    expect(text).toContain('{"name":"bench_paint","arguments":{"thing":"Left arm","link":"gripper","part":"body","baseColor":"#ffffff"}}');
+    // A part is painted a call, by a material's fields: nowhere is a part an argument with its material inside.
+    expect(text).not.toMatch(/"(body|servos|plate)":/);
     expect(text).not.toMatch(/layout_apply|bench_apply|bench_orbit|"op":|"operations"/);
     // The same page at /agent for a client that has the token in the header.
     const header = await fetch(`${link.url}/agent`, { headers: { authorization: `Bearer ${link.token}` } });

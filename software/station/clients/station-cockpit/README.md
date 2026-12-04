@@ -487,9 +487,10 @@ node scripts/agent.mjs bench.place '{"thing":"Camera 1","on":"the left arm","lin
 node scripts/agent.mjs bench.place '{"thing":"Camera 1","at":{"x":1.1,"y":0.5,"z":0.7},"front":{"x":-1.1,"y":-0.5,"z":-0.7}}'
                                                          # or standing on the bench: where its lens is, and where it looks.
                                                          # A place is said whole; the thing alone takes it back
-node scripts/agent.mjs bench.paint '{"thing":"the left arm","body":"#f26b1d","servos":"#1b1b1b"}'
-node scripts/agent.mjs bench.paint '{"thing":"the left arm","link":"gripper","body":"#ffffff"}'
-                                                         # what it is made of: the robot's own parts, or one link's, said whole
+node scripts/agent.mjs bench.paint '{"thing":"the left arm","part":"body","baseColor":"#f26b1d"}'
+node scripts/agent.mjs bench.paint '{"thing":"the left arm","link":"gripper","part":"servos","baseColor":"#1b1b1b","metallic":0.6}'
+                                                         # what it is made of, a part a call: the robot's own or one link's, its
+                                                         # material said whole by its fields; none of them takes the part back
 node scripts/agent.mjs bench.link '{"from":"the leader","to":"the left arm"}'   # which robot drives which; bench.unlink takes it back
 node scripts/agent.mjs bench.remove '{"thing":"the left arm"}'   # everything said of one thing taken back; bench.reset, of the whole bench
 node scripts/agent.mjs servos.list                        # every servo bus and motor, and each joint by its name, in ticks and

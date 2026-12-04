@@ -13,8 +13,8 @@
 import { ROBOT_PREFIX, type ResolvedBench, type ResolvedCamera, type ResolvedRobot } from '../bench/document.ts';
 import { streamOf, type CameraStream } from '../bench/facts.ts';
 import { ON_BENCH, type Place } from '../bench/place.ts';
-import { painted, partsOf, unshown, type MaterialsSaid } from '../bench/materials.ts';
-import { LINK_PARTS, ROBOT_PARTS, type DrawnStyle } from '../../shared/materials.ts';
+import { fieldProblems, painted, partsOf, unshown, type MaterialsSaid } from '../bench/materials.ts';
+import { LINK_PARTS, MATERIAL_FIELDS, ROBOT_PARTS, type DrawnStyle } from '../../shared/materials.ts';
 import { besideSaid } from '../../shared/agent-methods.ts';
 import { linkNamed, robotNamed, thingNamed } from './names.ts';
 
@@ -158,12 +158,26 @@ const writtenAsKey = (said: unknown): said is string => typeof said === 'string'
 export const BENCH_VERBS: Readonly<Record<string, readonly string[]>> = {
   'bench.place': ['thing', 'on', 'link', 'at', 'up', 'front'],
   'bench.set': ['thing', 'label', 'hidden', 'model', 'role', 'jointMotors'],
-  'bench.paint': ['thing', 'link', 'body', 'servos', 'plate'],
+  // One part a call, and a material's fields beside it, each by its own name.
+  'bench.paint': ['thing', 'link', 'part', ...MATERIAL_FIELDS.map((field) => field.name)],
   'bench.remove': ['thing'],
   'bench.link': ['from', 'to'],
   'bench.unlink': ['from', 'to'],
   'bench.reset': [],
 };
+
+/**
+ * What `bench.paint` adds to its refusal of a field it does not take, where
+ * the field is how a material was said before or is easily said: a part as
+ * a field of its own, with its material inside, and the colour by another
+ * name than a material's own.
+ */
+function paintedAs(unknown: readonly string[]): string {
+  if (unknown.some((field) => (ROBOT_PARTS as readonly string[]).includes(field))) {
+    return ': a part is named as "part", one a call, and its material by the fields beside it';
+  }
+  return unknown.some((field) => field === 'colour' || field === 'color') ? ': a part\'s colour is its "baseColor"' : '';
+}
 
 /** What `bench.set` says of a robot alone: a station camera has none of them. */
 const OF_A_ROBOT = ['model', 'role', 'jointMotors'] as const;
@@ -179,8 +193,9 @@ export type OperationRead = { operation: Record<string, unknown> } | { problem: 
  * the console has a description of as the description writes it. What is
  * written as a key is left as it is, since a thing may be said of before
  * its station shows it. `materials` gives what a thing was said to be made
- * of, by its key: `bench.paint` says the parts of one thing anew and keeps
- * the rest. Whether a place can be, and whether a material is one, is the
+ * of, by its key: `bench.paint` says one part of one thing anew and keeps
+ * the rest. A material's fields are the verb's own arguments, so what is
+ * wrong with one is said here, by its name; whether a place can be is the
  * engine's to say.
  */
 export function operationOf(method: string, params: unknown, bench: Pick<BenchForAgent, 'robots' | 'cameras'>, site: string, materials: (key: string) => MaterialsSaid): OperationRead {
@@ -195,7 +210,7 @@ export function operationOf(method: string, params: unknown, bench: Pick<BenchFo
   const unknown = Object.keys(asked).filter((field) => !fields.includes(field));
   if (unknown.length > 0) {
     // On /rpc the site and the moment are none of the parameters, and are easily written among them.
-    const beside = besideSaid(unknown);
+    const beside = besideSaid(unknown) || (method === 'bench.paint' ? paintedAs(unknown) : '');
     return { problem: `${JSON.stringify(method)} takes ${fields.length === 0 ? 'nothing' : quoted(fields)}; not ${quoted(unknown)}${beside}` };
   }
   /** The robot a field names, by its key. */
@@ -281,8 +296,7 @@ export function operationOf(method: string, params: unknown, bench: Pick<BenchFo
       return { operation: { op: set, key, change: { place } } };
     }
     default: {
-      // `bench.paint`: the parts of the thing itself, or of one of a robot's links.
-      const parts = Object.fromEntries(ROBOT_PARTS.filter((part) => given(asked[part])).map((part) => [part, asked[part]]));
+      // `bench.paint`: one part of the thing itself, or of one of a robot's links.
       let link: string | null = null;
       if (given(asked.link)) {
         if (thing === 'camera') {
@@ -297,14 +311,25 @@ export function operationOf(method: string, params: unknown, bench: Pick<BenchFo
         }
         link = named.link.trim();
       }
-      // The parts a thing has are said here, in the verb's own words; what a material is, is the engine's to say.
+      // The parts a thing has are said here, in the verb's own words.
       const has: readonly string[] = thing === 'camera' ? partsOf('camera') : link === null ? ROBOT_PARTS : LINK_PARTS;
-      const wrong = Object.keys(parts).filter((part) => !has.includes(part));
-      if (wrong.length > 0) {
-        const whose = thing === 'camera' ? `${label} is a station camera, which has ${quoted(has)} and no other part: it is drawn flat, in its colour` : `a link has ${quoted(has)}: the plate is the robot's, under its base`;
-        return { problem: `${quoted(wrong)} ${wrong.length === 1 ? 'is' : 'are'} no part of it; ${whose}` };
+      const { part } = asked;
+      if (typeof part !== 'string' || !has.includes(part)) {
+        const whose =
+          thing === 'camera'
+            ? `${label} is a station camera, which has ${quoted(has)} and no other part: it is drawn flat, in its colour`
+            : link === null
+              ? `a robot has ${quoted(has)}`
+              : `a link has ${quoted(has)}: the plate is the robot's, under its base`;
+        return { problem: `"part" is the one part the call paints${given(part) ? `, and ${JSON.stringify(part)} is none` : ''}: ${whose}` };
       }
-      return { operation: { op: set, key, change: { materials: painted(materials(key), link, parts) } } };
+      // What the call says of the part: a material's fields, each by its name. None of them takes the part back.
+      const said = Object.fromEntries(MATERIAL_FIELDS.filter((field) => given(asked[field.name])).map((field) => [field.name, asked[field.name]]));
+      const wrong = fieldProblems(said);
+      if (wrong.length > 0) {
+        return { problem: wrong.join('; ') };
+      }
+      return { operation: { op: set, key, change: { materials: painted(materials(key), link, part, said) } } };
     }
   }
 }

@@ -1,4 +1,4 @@
-import { COLOUR_WORDS, materialWords, stylesWords } from './materials';
+import { COLOUR_WORDS, MATERIAL_FIELDS, ROBOT_PARTS, fieldsWords, stylesWords } from './materials';
 
 /** How a call names a robot and a joint of it: said once, for every method that takes them. */
 const ROBOT_WORDS =
@@ -157,9 +157,9 @@ export const METHODS = {
   },
   'bench.paint': {
     params:
-      `{ "thing", "link"?: one of a robot's links by its name, as bench.describe lists them, "body"?: a material, "servos"?: a material, "plate"?: a material }. A robot has "body" (its printed parts), "servos" and "plate" (what it is fixed by); a link has "body" and "servos"; a station camera has "body". A material is ${materialWords()}. A colour is ${COLOUR_WORDS}. ${THING_WORDS}`,
+      `{ "thing", "link"?: one of a robot's links by its name, as bench.describe lists them, "part": ${ROBOT_PARTS.map((part) => `"${part}"`).join(' | ')}, ${MATERIAL_FIELDS.map((field) => `"${field.name}"?`).join(', ')} }. A robot has "body" (its printed parts), "servos" and "plate" (what it is fixed by); a link has "body" and "servos"; a station camera has "body". The part's material is said by its fields, each by its name: ${fieldsWords()}. They are the names bench.describe gives a material's fields by, and a material it gives as a colour on its own is its "baseColor". A colour is ${COLOUR_WORDS}. ${THING_WORDS}`,
     what:
-      'says what a thing is made of, as the bench really is: an arm printed in orange, with black servos. A call says the parts of the one thing it names whole: the robot\'s or the camera\'s own, or with "link" that link\'s, and what is said of the robot\'s other links stays. A part it leaves out is as it would be without it (a link\'s part the robot\'s, the plate the servos\', the rest the theme\'s), and a call that names no part takes them back: the one link\'s, or the robot\'s with those of all its links. ' +
+      'says what one part of a thing is made of, as the bench really is: an arm printed in orange, with black servos. A call names the one part it paints, the robot\'s or the camera\'s own or with "link" that link\'s, and says its material whole: a field it leaves out is as it would be without it (a link\'s part takes it from the robot\'s, the plate from the servos\', the rest from the theme), and a call that says no field takes the part back, a link\'s to the robot\'s and the robot\'s to the theme\'s. What is said of every other part stays. ' +
       `How the bench is drawn is the person's choice, and each style draws what it can: ${stylesWords()}. A camera is drawn flat and shows its colour only, which is also the dot before its name on its picture; bench.describe says what a thing is said to be made of that the style does not show`,
   },
   'bench.remove': {

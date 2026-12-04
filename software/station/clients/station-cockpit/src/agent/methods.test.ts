@@ -1600,58 +1600,81 @@ describe('an agent saying what the bench is', () => {
     expect(result(call('bench.reset', {}, at))).toEqual({ words: 'Nothing changed: the console was already as asked.' });
   });
 
-  it('paints a thing a call: the robot\'s own parts or one link\'s, each said whole, and takes them back', () => {
+  it('paints a part a call: the robot\'s own or one link\'s, its material said whole by its fields, and takes it back', () => {
     // Catches a part said that wiped the others: materials were said whole for the robot with all its links, so one link painted meant saying every link again.
     const at = world();
     const arm = () => benchOf(at).robots[0];
-    changed(call('bench.paint', { thing: 'SO-101 follower', body: '#F26B1D', servos: { baseColor: '#1b1b1b', metallic: 0.6 } }, at));
+    // A part's colour alone is kept as a colour on its own; with any other field it is kept as its fields.
+    changed(call('bench.paint', { thing: 'SO-101 follower', part: 'body', baseColor: '#F26B1D' }, at));
+    changed(call('bench.paint', { thing: 'SO-101 follower', part: 'servos', baseColor: '#1b1b1b', metallic: 0.6 }, at));
     expect(arm()).toMatchObject({ materials: { body: '#f26b1d', servos: { baseColor: '#1b1b1b', metallic: 0.6 } }, origins: { materials: 'config' } });
-    // One link's parts, the link named as a person writes it: the robot's own stay.
-    changed(call('bench.paint', { thing: 'SO-101 follower', link: 'Wrist', body: { emissive: '#00ffcc' } }, at));
+    // One link's part, the link named as a person writes it: the robot's own stay.
+    changed(call('bench.paint', { thing: 'SO-101 follower', link: 'Wrist', part: 'body', emissive: '#00ffcc' }, at));
     expect(arm().materials).toEqual({ body: '#f26b1d', servos: { baseColor: '#1b1b1b', metallic: 0.6 }, links: { wrist: { body: { emissive: '#00ffcc' } } } });
-    // The robot's own parts said again are said whole: the servos it leaves out are the theme's again, and its link keeps what was said of it.
-    changed(call('bench.paint', { thing: 'SO-101 follower', body: 'warn' }, at));
-    expect(arm().materials).toEqual({ body: 'warn', links: { wrist: { body: { emissive: '#00ffcc' } } } });
-    // With no part named they are taken back: the one link's.
-    changed(call('bench.paint', { thing: 'SO-101 follower', link: 'wrist' }, at));
-    expect(arm().materials).toEqual({ body: 'warn' });
-    // Or the robot's, with those of all its links.
-    changed(call('bench.paint', { thing: 'SO-101 follower', link: 'base', servos: 'ink' }, at));
-    changed(call('bench.paint', { thing: 'SO-101 follower' }, at));
+    // A part said again is said whole: the metal its servos were is not kept, and every other part is.
+    changed(call('bench.paint', { thing: 'SO-101 follower', part: 'servos', roughness: 0.3 }, at));
+    expect(arm().materials).toEqual({ body: '#f26b1d', servos: { roughness: 0.3 }, links: { wrist: { body: { emissive: '#00ffcc' } } } });
+    // What bench.describe gives of a part goes back field by field: the fields are named alike, and a colour on its own is its "baseColor".
+    const read = arm().materials!.servos as Record<string, unknown>;
+    changed(call('bench.paint', { thing: 'SO-101 follower', link: 'wrist', part: 'servos', ...read }, at));
+    changed(call('bench.paint', { thing: 'SO-101 follower', part: 'plate', baseColor: arm().materials!.body }, at));
+    expect(arm().materials).toEqual({ body: '#f26b1d', servos: { roughness: 0.3 }, plate: '#f26b1d', links: { wrist: { body: { emissive: '#00ffcc' }, servos: { roughness: 0.3 } } } });
+    // With no field said the part is taken back, and only it: a link's to the robot's, the robot's to the theme's.
+    changed(call('bench.paint', { thing: 'SO-101 follower', link: 'wrist', part: 'body' }, at));
+    expect(arm().materials).toEqual({ body: '#f26b1d', servos: { roughness: 0.3 }, plate: '#f26b1d', links: { wrist: { servos: { roughness: 0.3 } } } });
+    changed(call('bench.paint', { thing: 'SO-101 follower', link: 'wrist', part: 'servos' }, at));
+    changed(call('bench.paint', { thing: 'SO-101 follower', part: 'servos' }, at));
+    changed(call('bench.paint', { thing: 'SO-101 follower', part: 'plate' }, at));
+    expect(arm().materials).toEqual({ body: '#f26b1d' });
+    changed(call('bench.paint', { thing: 'SO-101 follower', part: 'body' }, at));
     expect(arm()).toMatchObject({ materials: {}, origins: { materials: 'default' } });
-    expect(result(call('bench.paint', { thing: 'SO-101 follower' }, at))).toEqual({ words: 'Nothing changed: the console was already as asked.' });
+    // A part taken back that was not said of changes nothing, and says so.
+    expect(result(call('bench.paint', { thing: 'SO-101 follower', part: 'body' }, at))).toEqual({ words: 'Nothing changed: the console was already as asked.' });
+    // A field written as null is not said.
+    expect(result(call('bench.paint', { thing: 'SO-101 follower', part: 'servos', baseColor: null, metallic: null }, at))).toEqual({ words: 'Nothing changed: the console was already as asked.' });
     // A station camera is painted the same way, and has the one part.
-    changed(call('bench.paint', { thing: 'Camera 1', body: { baseColor: 'warn', roughness: 0.2 } }, at));
+    changed(call('bench.paint', { thing: 'Camera 1', part: 'body', baseColor: 'warn', roughness: 0.2 }, at));
     expect(benchOf(at).cameras[0].materials).toEqual({ body: { baseColor: 'warn', roughness: 0.2 } });
-    expect(call('bench.paint', { thing: 'Camera 1', servos: '#000000' }, at)).toEqual({
+    expect(call('bench.paint', { thing: 'Camera 1', part: 'servos', baseColor: '#000000' }, at)).toEqual({
       ok: false,
-      error: { message: '"servos" is no part of it; Camera 1 is a station camera, which has "body" and no other part: it is drawn flat, in its colour' },
+      error: { message: '"part" is the one part the call paints, and "servos" is none: Camera 1 is a station camera, which has "body" and no other part: it is drawn flat, in its colour' },
     });
-    expect(call('bench.paint', { thing: 'Camera 1', link: 'wrist', body: 'ink' }, at)).toEqual({ ok: false, error: { message: 'Camera 1 is a station camera, which has no links: "link" names one of a robot\'s' } });
+    expect(call('bench.paint', { thing: 'Camera 1', link: 'wrist', part: 'body', baseColor: 'ink' }, at)).toEqual({ ok: false, error: { message: 'Camera 1 is a station camera, which has no links: "link" names one of a robot\'s' } });
     // A link is a name: a number names none, of a robot the console has a description of or not.
-    expect(call('bench.paint', { thing: 'SO-101 follower', link: 2, body: 'ink' }, at)).toEqual({ ok: false, error: { message: '"link" is the name of one of the robot\'s links, as bench.describe lists them' } });
-    expect(call('bench.paint', { thing: 'SO-101 leader', link: ' ', body: 'ink' }, at)).toEqual({ ok: false, error: { message: '"link" is the name of one of the robot\'s links, as bench.describe lists them' } });
-    // A link has no plate, and a robot has the links its description names; the arm the console has no description of may name any.
-    expect(call('bench.paint', { thing: 'SO-101 follower', link: 'wrist', plate: 'ink' }, at)).toEqual({
+    expect(call('bench.paint', { thing: 'SO-101 follower', link: 2, part: 'body', baseColor: 'ink' }, at)).toEqual({ ok: false, error: { message: '"link" is the name of one of the robot\'s links, as bench.describe lists them' } });
+    expect(call('bench.paint', { thing: 'SO-101 leader', link: ' ', part: 'body', baseColor: 'ink' }, at)).toEqual({ ok: false, error: { message: '"link" is the name of one of the robot\'s links, as bench.describe lists them' } });
+    // The part is one, and one the thing has: a robot's three, a link's two.
+    expect(call('bench.paint', { thing: 'SO-101 follower', baseColor: 'ink' }, at)).toEqual({ ok: false, error: { message: '"part" is the one part the call paints: a robot has "body", "servos", "plate"' } });
+    expect(call('bench.paint', { thing: 'SO-101 follower', part: 'wheels', baseColor: 'ink' }, at)).toEqual({ ok: false, error: { message: '"part" is the one part the call paints, and "wheels" is none: a robot has "body", "servos", "plate"' } });
+    expect(call('bench.paint', { thing: 'SO-101 follower', part: ['body', 'servos'], baseColor: 'ink' }, at)).toEqual({
       ok: false,
-      error: { message: '"plate" is no part of it; a link has "body", "servos": the plate is the robot\'s, under its base' },
+      error: { message: '"part" is the one part the call paints, and ["body","servos"] is none: a robot has "body", "servos", "plate"' },
     });
-    expect(call('bench.paint', { thing: 'SO-101 follower', link: 'claw', body: 'ink' }, at)).toEqual({
+    expect(call('bench.paint', { thing: 'SO-101 follower', link: 'wrist', part: 'plate', baseColor: 'ink' }, at)).toEqual({
+      ok: false,
+      error: { message: '"part" is the one part the call paints, and "plate" is none: a link has "body", "servos": the plate is the robot\'s, under its base' },
+    });
+    // A robot has the links its description names; the arm the console has no description of may name any.
+    expect(call('bench.paint', { thing: 'SO-101 follower', link: 'claw', part: 'body', baseColor: 'ink' }, at)).toEqual({
       ok: false,
       error: { message: '"link": SO-101 follower\'s description has no link "claw"; its links are base, wrist, gripperframe' },
     });
-    changed(call('bench.paint', { thing: 'SO-101 leader', link: 'claw', body: '#ffffff' }, at));
-    // What is no material is the bench's to say, and nothing of the call is made.
-    expect(call('bench.paint', { thing: 'SO-101 follower', body: 'orange', servos: 'ink' }, at)).toEqual({
+    changed(call('bench.paint', { thing: 'SO-101 leader', link: 'claw', part: 'body', baseColor: '#ffffff' }, at));
+    // A field that is no colour or no fraction is refused by its own name, with every one that is wrong, and nothing of the call is made.
+    expect(call('bench.paint', { thing: 'SO-101 follower', part: 'body', baseColor: 'orange', metallic: 2, roughness: 0.5 }, at)).toEqual({
       ok: false,
-      error: { message: 'nothing on the bench was changed', problems: [expect.stringContaining('materials.body: "orange" is not a colour; a colour is "#rrggbb"')] },
+      error: { message: expect.stringMatching(/^"baseColor" is its colour, as a colour: "#rrggbb", or one of the theme's colours by name .*; "metallic" is a number from 0 to 1: how much of a metal it is: 0 plastic, 1 bare metal$/) },
     });
     expect(arm().materials).toEqual({});
-    // The materials as a nested map are no argument of the verb.
-    expect(call('bench.paint', { thing: 'SO-101 follower', materials: { body: 'ink' } }, at)).toEqual({
+    // A material is no argument: not as a map of the parts, not as a part with its material inside, and its colour has the one name.
+    const takes = '"bench.paint" takes "thing", "link", "part", "baseColor", "metallic", "roughness", "emissive", "opacity"';
+    expect(call('bench.paint', { thing: 'SO-101 follower', materials: { body: 'ink' } }, at)).toEqual({ ok: false, error: { message: `${takes}; not "materials"` } });
+    expect(call('bench.paint', { thing: 'SO-101 follower', body: '#f26b1d', servos: { baseColor: '#1b1b1b' } }, at)).toEqual({
       ok: false,
-      error: { message: '"bench.paint" takes "thing", "link", "body", "servos", "plate"; not "materials"' },
+      error: { message: `${takes}; not "body", "servos": a part is named as "part", one a call, and its material by the fields beside it` },
     });
+    expect(call('bench.paint', { thing: 'SO-101 follower', part: 'body', colour: '#f26b1d' }, at)).toEqual({ ok: false, error: { message: `${takes}; not "colour": a part's colour is its "baseColor"` } });
+    expect(arm().materials).toEqual({});
   });
 
   it('is told what each thing is made of and which parts it may say, and what of it the bench as drawn does not show', () => {
