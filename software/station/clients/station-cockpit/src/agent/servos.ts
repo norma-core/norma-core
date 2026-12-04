@@ -32,6 +32,7 @@ import {
   type ReleaseAsked,
 } from '../bench/motion.ts';
 import { robotKey } from '../bench/document.ts';
+import { jointTurnings, type Turning } from '../bench/frames.ts';
 import { TICKS_A_TURN } from '../bench/servo.ts';
 import type { Change } from '../console/changes.ts';
 import type { AgentAnswer, SiteWorld, World } from './methods.ts';
@@ -87,25 +88,45 @@ function noteMotion(world: World, at: SiteWorld, bus: string, startedMs: number,
 }
 
 /**
- * A joint in the bench's words beside its motor in a list: its name, its
- * angle by the description where its servo reads, and which way more ticks
- * turn it. Nothing for a joint the console has no description of, which is
- * said once of its robot.
+ * Which way a few more ticks move each joint of a site's robots, from where
+ * each stands now, as the bench draws them (`jointTurnings`), by the robot's
+ * key; a robot the bench does not draw is said so.
  */
-function jointListed(joint: NamedJoint, position: number | null): Record<string, unknown> {
+function turningsOn(at: SiteWorld): (robot: NamedRobot, joint: NamedJoint) => Turning {
+  const turnings = jointTurnings(at.bench().drawn().robots);
+  return (robot, joint) => {
+    const found = turnings.get(robot.key);
+    if (!found) {
+      return { why: `the bench does not draw ${robot.label}` };
+    }
+    return 'why' in found ? found : (found.joints[joint.number - 1] ?? { why: `the console's description of ${robot.label} has no joint ${joint.number}` });
+  };
+}
+
+/**
+ * A joint in the bench's words beside its motor in a list: its name, its
+ * angle by the description where its servo reads and the angles at either
+ * end of its servo's range, and which way a few more ticks move it on the
+ * bench from where it stands now. Nothing for a joint the console has no
+ * description of, which is said once of its robot.
+ */
+function jointListed(joint: NamedJoint, position: number | null, turning: Turning): Record<string, unknown> {
   if (joint.name === null) {
     return {};
   }
-  return { name: joint.name, ...(position === null ? {} : { byDescription: anglesBeside({ angle: position }, joint) }), turns: turnsSaid(joint) };
+  const positions: Record<string, number> = { ...(position === null ? {} : { angle: position }), ...(joint.range === null ? {} : { bottom: joint.range.min, top: joint.range.max }) };
+  return { name: joint.name, ...(Object.keys(positions).length === 0 ? {} : { byDescription: anglesBeside(positions, joint) }), turns: turnsSaid(joint, turning) };
 }
 
 /**
  * The lines of a list of servos that say a robot's joints in the bench's
  * words, one a joint, or the one joint a read named; one line for a robot
  * the console has no description of. `brief` is a summary's: each line
- * shorter, and what its angles are by said once at the robot's head.
+ * shorter, and said once at the robot's head what its angles are by, what
+ * its ways are, and, where every joint listed holds or every one is free,
+ * that.
  */
-function robotLines(robot: NamedRobot, bus: ReturnType<typeof busesOf>[number], only: NamedJoint | null = null, brief = false): string[] {
+function robotLines(robot: NamedRobot, bus: ReturnType<typeof busesOf>[number], turning: (robot: NamedRobot, joint: NamedJoint) => Turning, only: NamedJoint | null = null, brief = false): string[] {
   const joints = jointsOf(robot).filter((joint) => only === null || joint.motor === only.motor);
   // A summary's site line does not list the buses, so a robot's header says how many servos its bus has.
   const where = brief ? `  ${robot.label}, bus ${bus.adapter ?? bus.port}, ${servosSaid(bus.motors.length)}` : `  ${robot.label}, on bus ${bus.adapter ?? bus.port}`;
@@ -115,11 +136,14 @@ function robotLines(robot: NamedRobot, bus: ReturnType<typeof busesOf>[number], 
     // In full the motors' ticks are beside the words; a summary has them here, each joint by the number a call takes it by.
     return brief ? [`${where}; ${undescribed}:`, ...joints.map((joint) => bareLine(`joint ${joint.number} (motor ${joint.motor})`, liveOf(joint)))] : [`${where}: ${undescribed}; they are told by motor, in ticks`];
   }
+  // Said once where it is the same for every joint: a summary of a bench is held under 2,000 characters.
+  const torques = new Set(joints.map((joint) => liveOf(joint)?.torque ?? null));
+  const alike = brief && joints.length > 1 && torques.size === 1 && !torques.has(null) ? (torques.has(true) ? 'holding' : 'free') : null;
   return [
-    `${where}${brief ? '; angles by the description' : ''}:`,
+    `${where}${alike === null ? '' : `, all ${alike}`}${brief ? "; angles by the description, ways the robot's as it stands now" : ''}:`,
     ...joints.map((joint) => {
       const live = liveOf(joint);
-      return `    ${servoLine(joint, live ? { position: live.position, torque: live.torque } : null, brief)}`;
+      return `    ${servoLine(joint, live ? { position: live.position, torque: alike === null ? live.torque : null } : null, turning(robot, joint), brief)}`;
     }),
   ];
 }
@@ -307,13 +331,13 @@ function posesInTicks(written: unknown[], named: ServoNamed): { poses: Record<st
   }
   const poses: Record<string, number>[] = [];
   const said: Record<string, number>[] = [];
-  for (const [index, pose] of written.entries()) {
-    if (typeof pose !== 'object' || pose === null || Array.isArray(pose)) {
+  for (const [index, angles] of written.entries()) {
+    if (typeof angles !== 'object' || angles === null || Array.isArray(angles)) {
       return `pose ${index + 1} of "posesDeg" is no pose: each is { "<joint name>": <degrees by the description>, ... }, as { "shoulder": 80 }`;
     }
     const byId: Record<string, number> = {};
     const byName: Record<string, number> = {};
-    for (const [key, degrees] of Object.entries(pose as Record<string, unknown>)) {
+    for (const [key, degrees] of Object.entries(angles as Record<string, unknown>)) {
       if (typeof degrees !== 'number' || !Number.isFinite(degrees)) {
         return `pose ${index + 1} asks ${JSON.stringify(key)} for ${JSON.stringify(degrees)}; an angle is a number of degrees by the description`;
       }
@@ -455,6 +479,7 @@ function listServos(world: World, params: unknown, site?: string): AgentAnswer {
     const servos = at.servos();
     const facts = servos.facts();
     const robots = servos.robots();
+    const turning = turningsOn(at);
     // A read of one robot is of its bus alone, and of one joint, of its servo alone.
     const buses = busesOf(facts).filter((bus) => scope.robot === null || robotOfBus(bus.key, robots)?.key === scope.robot.key);
     const motion = servos.allowed() ? 'motion allowed' : 'motion off';
@@ -471,7 +496,7 @@ function listServos(world: World, params: unknown, site?: string): AgentAnswer {
       ...buses.flatMap((bus) => {
         const robot = robotOfBus(bus.key, robots);
         if (robot) {
-          return robotLines(robot, bus, scope.joint, brief);
+          return robotLines(robot, bus, turning, scope.joint, brief);
         }
         // A bus that is no robot of the bench has its motors beside the words in full; a summary has a line a motor.
         return brief ? [`  bus ${bus.adapter ?? bus.port}, ${servosSaid(bus.motors.length)}, no robot of the bench:`, ...bus.motors.map((motor) => bareLine(`motor ${motor.id}`, motor.live))] : [];
@@ -498,7 +523,7 @@ function listServos(world: World, params: unknown, site?: string): AgentAnswer {
             const floor = live ? voltageFloorDecivolts(live) : null;
             return {
               id: motor.id,
-              ...(robot && joint ? { robot: robot.key, joint: joint.number, ...jointListed(joint, live?.position ?? null) } : {}),
+              ...(robot && joint ? { robot: robot.key, joint: joint.number, ...jointListed(joint, live?.position ?? null, turning(robot, joint)) } : {}),
               position: live?.position ?? null,
               // With torque off a goal register is stale: the servo is not holding what it last said.
               goal: live && live.torque ? live.goal : null,

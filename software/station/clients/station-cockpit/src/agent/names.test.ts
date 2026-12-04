@@ -4,6 +4,9 @@ import so101Follower from '../../../station-viewer/public/devices/so101/so101_ro
 import lampUrdf from '../../../../../../hardware/lamp/simulation/nc_lamp.urdf?raw';
 import { EMPTY_BENCH, resolveBench } from '../bench/document.ts';
 import type { BusFacts, StationFacts } from '../bench/facts.ts';
+import { jointTurnings, type PosedRobot, type Turning } from '../bench/frames.ts';
+import { placeOf } from '../bench/place.ts';
+import { servoNorm } from '../bench/servo.ts';
 import type { Orbit } from '../layout/orbit.ts';
 import { driveOf } from '../robot/pose.ts';
 import { parseUrdf } from '../robot/urdf.ts';
@@ -106,6 +109,9 @@ const robots = [lamp, arm, elrobot, unknown];
 
 /** No model the console knows has two joints or two links that differ in case only: a robot made up to have them. */
 const twin: NamedRobot = { key: 'bus:5A00000005|/dev/ttyACM4', label: 'Twin', jointMotors: [1, 2], device: { motors: [[{ name: 'Elbow' }], [{ name: 'elbow' }]], links: ['Arm', 'arm'] } };
+
+/** Which way more ticks move a joint, as the bench finds it for a robot drawn: what a line is given to say, and a summary's line. */
+const BACK: Turning = { said: 'tip the head back', brief: 'tip the head back' };
 
 const jointOf = (said: unknown, robot: NamedRobot): NamedJoint => {
   const found = jointNamed(said, robot);
@@ -471,15 +477,19 @@ describe('degrees beside ticks', () => {
     const jaw = { name: 'rev_motor_08_1' };
     const sliding = { ...gripper, name: jaw.name, mirror: false, drive: driveOf(elrobot.joints!.find((joint) => joint.name === jaw.name), jaw) };
     expect(said(angleOf(2000, sliding))).toBe('ElRobot follower\'s rev_motor_08_1 has no angle by the description: it slides, and has a distance in place of an angle');
-    expect(turnsSaid(sliding)).toBe('more ticks slide rev_motor_08_1 toward its upper limit, by the description');
+    // Its line says which way it slides, and no angles it goes between.
+    expect(servoLine(sliding, { position: 2000, torque: false }, { said: 'slide the jaw to the robot\'s left', brief: 'slide it left' })).toBe(
+      "rev_motor_08_1: 2000 ticks, no angle by the description (it slides, and has a distance in place of an angle); free; more ticks slide the jaw to the robot's left, from where it stands now",
+    );
   });
 
-  it('says which way more ticks turn a joint, by the description', () => {
-    expect(turnsSaid(shoulder)).toBe('more ticks turn shoulder toward its upper limit, 105.0°, by the description');
-    expect(turnsSaid(gripper)).toBe('more ticks turn rev_motor_08 toward its lower limit, 0.0°, by the description');
-    expect(turnsSaid(jointOf(3, arm))).toBe('more ticks turn joint 3 toward its upper limit, 90.0°, by the description');
-    expect(turnsSaid(jointOf('shoulder', lampUnread))).toBe('more ticks turn shoulder toward its upper limit, by the description');
-    expect(turnsSaid(jointOf(2, unknown))).toBe('which way more ticks turn motor 2 is not known: the console has no description of Arm 1\'s joint 2');
+  it('says which way more ticks move a joint on the bench, as the bench found it from where the robot stands, or why that is not known', () => {
+    // Catches "toward its upper limit", which an agent had to turn into a direction on the bench by itself, and got wrong.
+    expect(turnsSaid(shoulder, BACK)).toBe('more ticks tip the head back, from where it stands now');
+    expect(turnsSaid(shoulder, { why: "the console has not read Lamp's description yet" })).toBe(
+      "which way more ticks move it on the bench is not known: the console has not read Lamp's description yet",
+    );
+    expect(turnsSaid(jointOf(2, unknown), BACK)).toBe('which way more ticks move it is not known: the console has no description of Arm 1\'s joint 2');
   });
 
   it('writes degrees to a tenth, and never a negative nothing', () => {
@@ -541,42 +551,59 @@ describe('degrees beside ticks, as an answer gives them', () => {
 });
 
 describe('a joint\'s line in a summary of servos', () => {
-  it('says its name, ticks, degrees by the description, whether it holds, and which way it turns', () => {
-    expect(servoLine(shoulder, { position: 2000, torque: true })).toBe('shoulder: 2000 ticks, 70.0° by the description; holding; more ticks turn it toward its upper limit, 105.0°, by the description');
-    expect(servoLine(gripper, { position: 1500, torque: false })).toBe('rev_motor_08: 1500 ticks, 94.7° by the description; free; more ticks turn it toward its lower limit, 0.0°, by the description');
-    expect(servoLine(shoulder, null)).toBe('shoulder: no reading; more ticks turn it toward its upper limit, 105.0°, by the description');
+  it('says its name, ticks, degrees by the description, whether it holds, which way more ticks move it on the bench, and the angles it goes between', () => {
+    expect(servoLine(shoulder, { position: 2000, torque: true }, BACK)).toBe(
+      'shoulder: 2000 ticks, 70.0° by the description; holding; more ticks tip the head back, from where it stands now; it goes from 35.0° to 105.0° by the description',
+    );
+    // A mirrored joint's angles are the lesser first all the same.
+    expect(servoLine(gripper, { position: 1500, torque: false }, { said: 'tip the jaw down', brief: 'tip the jaw down' })).toBe(
+      'rev_motor_08: 1500 ticks, 94.7° by the description; free; more ticks tip the jaw down, from where it stands now; it goes from 0.0° to 126.2° by the description',
+    );
+    expect(servoLine(shoulder, null, BACK)).toBe('shoulder: no reading; more ticks tip the head back, from where it stands now; it goes from 35.0° to 105.0° by the description');
   });
 
   it('says what it cannot, and why', () => {
-    expect(servoLine(jointOf('shoulder', lampUnread), { position: 2000, torque: false })).toBe(
-      'shoulder: 2000 ticks, no angle by the description (the console has not read where the description has it begin and end); free; more ticks turn it toward its upper limit, by the description',
+    expect(servoLine(jointOf('shoulder', lampUnread), { position: 2000, torque: false }, { why: "the console has not read Lamp's description yet" })).toBe(
+      "shoulder: 2000 ticks, no angle by the description (the console has not read where the description has it begin and end); free; which way more ticks move it on the bench is not known: the console has not read Lamp's description yet",
     );
-    expect(servoLine(jointOf(2, unknown), { position: 2000, torque: false })).toBe('motor 2: 2000 ticks; free; no name, angle or direction: the console has no description of Arm 1\'s joint 2');
-    expect(servoLine(jointOf(2, unknown), null)).toBe('motor 2: no reading; no name, angle or direction: the console has no description of Arm 1\'s joint 2');
+    expect(servoLine(jointOf(2, unknown), { position: 2000, torque: false }, BACK)).toBe('motor 2: 2000 ticks; free; no name, angle or direction: the console has no description of Arm 1\'s joint 2');
+    expect(servoLine(jointOf(2, unknown), null, BACK)).toBe('motor 2: no reading; no name, angle or direction: the console has no description of Arm 1\'s joint 2');
   });
 
-  it('is a third shorter in a summary, with the same ticks, angle, hold and direction', () => {
-    // Catches the short line losing what the long one tells: the angle, whether the joint holds, and the limit more ticks turn it toward.
-    expect(servoLine(shoulder, { position: 2000, torque: true }, true)).toBe('shoulder: 2000 ticks, 70.0°; holding; more ticks toward its upper limit, 105.0°');
-    expect(servoLine(gripper, { position: 1500, torque: false }, true)).toBe('rev_motor_08: 1500 ticks, 94.7°; free; more ticks toward its lower limit, 0.0°');
-    expect(servoLine(shoulder, null, true)).toBe('shoulder: no reading; more ticks toward its upper limit, 105.0°');
+  it('is shorter in a summary, with the same ticks, angle, hold and direction, and no range', () => {
+    // Catches the short line losing what the long one tells: the angle, whether the joint holds, and which way more ticks move it.
+    const turn: Turning = { said: "turn the turntable and all it carries to the robot's left (counterclockwise seen from above)", brief: 'turn it counterclockwise' };
+    expect(servoLine(shoulder, { position: 2000, torque: true }, turn, true)).toBe('shoulder: 2000 ticks, 70.0°; holding; more ticks turn it counterclockwise');
+    expect(servoLine(shoulder, null, BACK, true)).toBe('shoulder: no reading; more ticks tip the head back');
+    // Where its list says once that every joint holds, the line does not.
+    expect(servoLine(shoulder, { position: 2000, torque: null }, BACK, true)).toBe('shoulder: 2000 ticks, 70.0°; more ticks tip the head back');
     // What it cannot say it says with why, as the long line does.
-    expect(servoLine(jointOf('shoulder', lampUnread), { position: 2000, torque: false }, true)).toBe(
-      'shoulder: 2000 ticks, no angle (the console has not read where the description has it begin and end); free; more ticks toward its upper limit',
+    expect(servoLine(jointOf('shoulder', lampUnread), { position: 2000, torque: false }, { why: "the console has not read Lamp's description yet" }, true)).toBe(
+      "shoulder: 2000 ticks, no angle (the console has not read where the description has it begin and end); free; which way more ticks move it on the bench is not known: the console has not read Lamp's description yet",
     );
-    expect(servoLine(jointOf(2, unknown), { position: 2000, torque: false }, true)).toBe('motor 2: 2000 ticks; free; no name, angle or direction: the console has no description of Arm 1\'s joint 2');
+    expect(servoLine(jointOf(2, unknown), { position: 2000, torque: false }, BACK, true)).toBe('motor 2: 2000 ticks; free; no name, angle or direction: the console has no description of Arm 1\'s joint 2');
   });
 
-  it('is made for every motor of a bus from what the bench holds of it', () => {
-    // A robot as the bench resolved it is all a caller hands over: its bus's motors give each line its reading.
+  it('is made for every motor of a bus from what the bench holds of it, each turning as the bench finds it', () => {
+    // A robot as the bench resolved it is all a caller hands over: its bus's motors give each line its reading, and the robot drawn at those readings which way each joint goes.
     const onBench = bench.robots[0]!;
     const described: NamedRobot = { ...onBench, joints: lamp.joints };
-    expect(onBench.bus.motors.map((motor) => servoLine(jointOfMotor(motor.id, described)!, motor.live))).toEqual([
-      'base_yaw: 2000 ticks, 0.0° by the description; free; more ticks turn it toward its upper limit, 90.0°, by the description',
-      'shoulder: 2000 ticks, 70.0° by the description; free; more ticks turn it toward its upper limit, 105.0°, by the description',
-      'elbow: 2000 ticks, -20.0° by the description; free; more ticks turn it toward its upper limit, 40.0°, by the description',
-      'wrist: 2000 ticks, 35.0° by the description; free; more ticks turn it toward its upper limit, 100.0°, by the description',
-      'head_roll: 2000 ticks, 0.0° by the description; free; more ticks turn it toward its upper limit, 80.0°, by the description',
+    const drawn: PosedRobot = {
+      key: onBench.key,
+      label: onBench.label,
+      place: placeOf({}),
+      device: onBench.device,
+      joints: lamp.joints!,
+      pose: onBench.bus.motors.map((motor) => servoNorm(motor.live!.position, motor.range)),
+    };
+    const turnings = (jointTurnings([drawn]).get(drawn.key) as { joints: Turning[] }).joints;
+    // Every servo at the middle of its range: the shoulder at 70° leans the Lamp forward, the elbow at -20° and the wrist at 35° bend it on.
+    expect(onBench.bus.motors.map((motor, index) => servoLine(jointOfMotor(motor.id, described)!, motor.live, turnings[index]!))).toEqual([
+      "base_yaw: 2000 ticks, 0.0° by the description; free; more ticks turn the turntable and all it carries to the robot's left (counterclockwise seen from above), from where it stands now; it goes from -90.0° to 90.0° by the description",
+      'shoulder: 2000 ticks, 70.0° by the description; free; more ticks tip the head back and a little up, from where it stands now; it goes from 35.0° to 105.0° by the description',
+      'elbow: 2000 ticks, -20.0° by the description; free; more ticks tip the head back and a little up, from where it stands now; it goes from -80.0° to 40.0° by the description',
+      'wrist: 2000 ticks, 35.0° by the description; free; more ticks tip the head back, from where it stands now; it goes from -30.0° to 100.0° by the description',
+      "head_roll: 2000 ticks, 0.0° by the description; free; more ticks turn the head to the robot's left (counterclockwise seen from above), from where it stands now; it goes from -80.0° to 80.0° by the description",
     ]);
   });
 });

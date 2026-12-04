@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { commands, st3215 } from '@normacore/station-client';
 import type { StationFacts } from '../bench/facts.ts';
+import type { RobotDrawn } from './bench.ts';
+import { placeOf } from '../bench/place.ts';
 import type { MotionTiming } from '../bench/motion.ts';
 import type { BenchWorld, SiteWorld, StationForAgent, ServoWorld, World } from './methods.ts';
 import type { NamedRobot } from './names.ts';
@@ -68,8 +70,8 @@ function worldWith(servos: ServoWorld, changes = new ChangeLog()): World {
     id: 'arc',
     label: 'bench-a.lan',
     station: () => ({}) as StationForAgent,
-    // A bench with nothing placed on it and nothing drawn: what is wrong here is the servos' own.
-    bench: () => ({ describe: () => ({ robots: [], cameras: [], links: [], notes: [], problems: [] }), drawn: () => ({ robots: [], streams: [] }) }) as unknown as BenchWorld,
+    // A bench with nothing placed on it, which draws the Lamp: what is wrong here is the servos' own.
+    bench: () => ({ describe: () => ({ robots: [], cameras: [], links: [], notes: [], problems: [] }), drawn: () => ({ robots: [LAMP_DRAWN], streams: [] }) }) as unknown as BenchWorld,
     servos: () => servos,
     views: () => ({ views: () => [], cameras: () => [], setCamera: () => undefined, removeCamera: () => false, visibility: async () => ({ view: '', samples: 0, objects: [], overall: 0, min: 0, max: 0 }) }),
     signals: () => ({ find: () => [], lanes: () => [], room: 8, automatic: () => true, pin: () => false, unpin: () => undefined, leaveToConsole: () => false, extent: () => null, read: async (_ids, from, to) => ({ first: from, last: to, frames: [], series: new Map() }) }),
@@ -148,17 +150,30 @@ describe('servos.list', () => {
     ]);
   });
 
-  it('gives each joint its name, its angle by the description and which way more ticks turn it', async () => {
+  it('gives each joint its name, its angle by the description and which way more ticks move it on the bench', async () => {
     // Catches a list that told a joint by its motor and ticks alone: an agent could not say which was the shoulder, or which way was up.
+    // And one that said "toward its upper limit", which an agent had to turn into a way on the bench by itself.
     const said = result(await servoCall('servos.list', { detail: 'full' }, worldWith(obeying())));
     const motor = said.sites[0].buses[0].motors[0];
     // What it had stays: the robot's key and the joint's number.
     expect(motor).toMatchObject({ id: 1, robot: 'bus:SER|/dev/ttyACM0', joint: 1, position: 2000 });
-    expect(motor).toMatchObject({ name: 'shoulder', byDescription: { angleDeg: 50 }, turns: 'more ticks turn shoulder toward its upper limit, 100.0°, by the description' });
+    // The angles at the ends of its servo's range are beside its range in ticks.
+    expect(motor).toMatchObject({
+      name: 'shoulder',
+      range: { min: 1000, max: 3000 },
+      byDescription: { angleDeg: 50, bottomDeg: 0, topDeg: 100 },
+      turns: 'more ticks tip the head down and back, from where it stands now',
+    });
     expect(said.words.split('\n').slice(1)).toEqual([
       '  Lamp, on bus SER:',
-      '    shoulder: 2000 ticks, 50.0° by the description; free; more ticks turn it toward its upper limit, 100.0°, by the description',
+      '    shoulder: 2000 ticks, 50.0° by the description; free; more ticks tip the head down and back, from where it stands now; it goes from 0.0° to 100.0° by the description',
     ]);
+    // A robot the bench does not draw has no way on the bench, and says why.
+    const undrawn = worldWith(obeying());
+    const site = undrawn.site()!;
+    const bare = { ...site, bench: () => ({ ...site.bench(), drawn: () => ({ robots: [], streams: [] }) }) };
+    const away = result(await servoCall('servos.list', { detail: 'full' }, { ...undrawn, site: () => bare, sites: () => [bare] }));
+    expect(away.sites[0].buses[0].motors[0].turns).toBe('which way more ticks move it on the bench is not known: the bench does not draw Lamp');
     // A servo with no calibrated range has no angle, and the answer says why in its place.
     const loose = obeying();
     const uncalibrated: ServoWorld = { ...loose, robots: () => [{ ...LAMP, bus: { motors: [{ id: 1, range: { min: 0, max: 4095, calibrated: false } }] } }] };
@@ -215,8 +230,8 @@ describe('servos.list, narrowed', () => {
     const said = await list(null);
     expect(said.words.split('\n')).toEqual([
       site,
-      '  Lamp, bus SER, 1 servo; angles by the description:',
-      '    shoulder: 2000 ticks, 50.0°; free; more ticks toward its upper limit, 100.0°',
+      "  Lamp, bus SER, 1 servo; angles by the description, ways the robot's as it stands now:",
+      '    shoulder: 2000 ticks, 50.0°; free; more ticks tip the head down and back',
       '  Arm, bus SER2, 2 servos; the console has no description of it, so its joints have no names, angles or directions:',
       '    joint 1 (motor 1): 2000 ticks; free',
       '    joint 2 (motor 2): 2000 ticks; free',
@@ -244,8 +259,8 @@ describe('servos.list, narrowed', () => {
     const lamp = await list({ robot: 'Lamp' });
     expect(lamp.words.split('\n')).toEqual([
       site,
-      '  Lamp, bus SER, 1 servo; angles by the description:',
-      '    shoulder: 2000 ticks, 50.0°; free; more ticks toward its upper limit, 100.0°',
+      "  Lamp, bus SER, 1 servo; angles by the description, ways the robot's as it stands now:",
+      '    shoulder: 2000 ticks, 50.0°; free; more ticks tip the head down and back',
       'Nothing is wrong with Lamp on site arc. 1 more thing is wrong elsewhere: console.describe with "detail": "problems" lists it.',
     ]);
     expect(lamp.wrong).toEqual([]);
@@ -374,9 +389,29 @@ const LAMP: NamedRobot = {
   key: 'bus:SER|/dev/ttyACM0',
   label: 'Lamp',
   jointMotors: [1],
-  device: { motors: [[{ name: 'shoulder' }]], links: ['base', 'arm'] },
+  device: { motors: [[{ name: 'shoulder' }]], links: ['base', 'arm', 'head'] },
   bus: { motors: [{ id: 1, range: { min: 1000, max: 3000, calibrated: true } }] },
-  joints: [{ name: 'shoulder', type: 'revolute', parent: 'base', child: 'arm', origin: { xyz: [0, 0, 0], rpy: [0, 0, 0] }, axis: [0, 0, 1], lower: 0, upper: (100 * Math.PI) / 180 }],
+  // Its shoulder hinges about the description's -y, the robot's right, and carries an arm with a head 30 cm along it, upright at 0°.
+  joints: [
+    { name: 'shoulder', type: 'revolute', parent: 'base', child: 'arm', origin: { xyz: [0, 0, 0], rpy: [0, 0, 0] }, axis: [0, -1, 0], lower: 0, upper: (100 * Math.PI) / 180 },
+    { name: 'neck', type: 'fixed', parent: 'arm', child: 'head', origin: { xyz: [0, 0, 0.3], rpy: [0, 0, 0] }, axis: [1, 0, 0], lower: null, upper: null },
+  ],
+};
+
+/**
+ * The Lamp as the bench draws it, its servo at 2000 ticks, the middle of its
+ * range: stood the robotics way, z up and facing its +x. At 50° its head
+ * leans back, and a few more ticks take it on, down and back.
+ */
+const LAMP_DRAWN: RobotDrawn = {
+  key: LAMP.key,
+  label: LAMP.label,
+  place: placeOf({}),
+  device: { motors: LAMP.device!.motors, links: LAMP.device!.links, stand: { at: [0, 0, 0], up: [0, 0, 1], front: [1, 0, 0] } },
+  joints: LAMP.joints!,
+  pose: [0.5],
+  hidden: false,
+  waiting: null,
 };
 
 /** A site's servos whose one servo obeys: a goal written is where it is at once, held; torque written off lets it go. Every read is a new frame. */

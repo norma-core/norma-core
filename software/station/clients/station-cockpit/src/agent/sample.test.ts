@@ -187,7 +187,7 @@ describe('the reads on the sample bench', () => {
     expect((await read('console.describe', { detail: 'problems' })).length).toBeLessThan(1000);
     // What a problem is about is what the next read names: that joint's servo, and nothing of its neighbours.
     const joint = await read('servos.list', { robot: 'ElRobot follower', joint: 'rev_motor_07' }, 'ab');
-    expect(joint).toContain('    rev_motor_07: 674 ticks, no angle (its servo has no calibrated range); holding; more ticks toward its upper limit, 156.6°');
+    expect(joint).toContain('    rev_motor_07: 674 ticks, no angle (its servo has no calibrated range); holding; more ticks turn it counterclockwise\n');
     expect(joint).not.toContain('rev_motor_06:');
     expect(joint).toContain("What is wrong with ElRobot follower's rev_motor_07 on site ab:\n- ElRobot follower's rev_motor_07: motor 7 has no calibrated range");
     expect(joint.length).toBeLessThan(800);
@@ -195,8 +195,9 @@ describe('the reads on the sample bench', () => {
     const arm = await read('servos.list', { robot: 'SO-101 follower' });
     expect(arm.split('\n').slice(0, 3)).toEqual([
       expect.stringMatching(/^site arc \(arc\.lan\): motion off; station connected; readings \d+ ms old$/),
-      '  SO-101 follower, bus usb-serial-A, 6 servos; angles by the description:',
-      expect.stringMatching(/^ {4}joint 1: \d+ ticks, -?\d+\.\d°; holding; more ticks toward its upper limit, 110\.0°$/),
+      // Every joint holds: said once at the robot's head, as what its angles are by and its ways.
+      "  SO-101 follower, bus usb-serial-A, 6 servos, all holding; angles by the description, ways the robot's as it stands now:",
+      expect.stringMatching(/^ {4}joint 1: \d+ ticks, -?\d+\.\d°; more ticks turn it (counter)?clockwise$/),
     ]);
     expect(arm).toContain('Nothing is wrong with SO-101 follower on site arc. 4 more things are wrong elsewhere: console.describe with "detail": "problems" lists them.');
     expect(arm.length).toBeLessThan(1000);
@@ -270,7 +271,7 @@ describe('the reads on the sample bench', () => {
     expect(said.signals).toHaveLength(1);
     expect(Object.keys(said.signals[0])).toEqual(['id', 'label', 'unit', 'first', 'last', 'least', 'most', 'firstChange', 'lastChange']);
     expect(said.signals[0].label).toBe('SO-101 follower joint 2');
-    expect(said.words.split('\n')[1]).toMatch(/^SO-101 follower joint 2: /);
+    expect(said.words.split('\n')[1]).toMatch(/^SO-101 follower joint 2 \(angles by the description\): \d+ ticks \(-?\d+\.\d°\) at first/);
     expect(said.words).toContain("Nothing is wrong with SO-101 follower's joint 2 on site arc.");
   });
 });

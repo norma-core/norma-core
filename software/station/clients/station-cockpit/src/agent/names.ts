@@ -20,6 +20,7 @@
 
 import { angleAt, angleEnds, positionAt, stepDegrees, stepTicks } from '../bench/degrees.ts';
 import { ROBOT_PREFIX } from '../bench/document.ts';
+import type { Turning } from '../bench/frames.ts';
 import { TICKS_A_TURN, type ServoRange } from '../bench/servo.ts';
 import type { Orbit } from '../layout/orbit.ts';
 import type { RobotDevice } from '../robot/identify.ts';
@@ -595,48 +596,67 @@ export function pathSaid(joint: NamedJoint, from: number, settled: number, least
   return `${ends}; on the way it was read from ${spanSaid(joint, least, most)}`;
 }
 
-/** The limit more ticks take a joint toward, and where that is once the description has been read: "its upper limit, 110.0°". Null where the console has no description of the joint. */
-function limitToward(joint: NamedJoint): string | null {
-  if (joint.mirror === null) {
+/** Where a joint goes from and to by the description, the lesser angle first: "35.0° to 105.0°". Null where it has no angle to say that by: no description, one not read yet, or a joint that slides. */
+function rangeSaid(joint: NamedJoint): string | null {
+  if (joint.mirror === null || joint.drive === null || joint.drive.prismatic) {
     return null;
   }
-  const limit = `its ${joint.mirror ? 'lower' : 'upper'} limit`;
-  return joint.drive === null || joint.drive.prismatic ? limit : `${limit}, ${degreesSaid(angleEnds(joint.drive).top)}`;
+  const { bottom, top } = angleEnds(joint.drive);
+  return `${degreesSaid(Math.min(bottom, top))} to ${degreesSaid(Math.max(bottom, top))}`;
 }
 
-/** Which way more ticks turn a joint, said of `subject`: toward which limit of its description, and where that is once the description has been read. */
-function turnsWords(joint: NamedJoint, subject: string): string {
-  const toward = limitToward(joint);
-  if (toward === null) {
-    return `which way more ticks turn ${subject} is not known: ${undescribed(joint)}`;
+/**
+ * Which way a few more ticks move a joint on the bench, as a list says it:
+ * in the robot's own directions, as `jointTurnings` found them for the pose
+ * the robot is drawn in, from where the robot stands now; or why that is not
+ * known. `brief` is a summary's fewer words, whose list says once above its
+ * lines that they are from where the robot stands now, and that left and
+ * right are the robot's own.
+ */
+function turnsWords(joint: NamedJoint, turning: Turning, brief = false): string {
+  if (joint.mirror === null) {
+    return `which way more ticks move it is not known: ${undescribed(joint)}`;
   }
-  return `more ticks ${joint.drive?.prismatic ? 'slide' : 'turn'} ${subject} toward ${toward}, by the description`;
+  if ('why' in turning) {
+    return `which way more ticks move it on the bench is not known: ${turning.why}`;
+  }
+  return brief ? `more ticks ${turning.brief}` : `more ticks ${turning.said}, from where it stands now`;
 }
 
-/** One sentence of which way more ticks turn a joint: toward its upper limit, or its lower where it is mirrored, by the description. */
-export function turnsSaid(joint: NamedJoint): string {
-  return turnsWords(joint, jointSaid(joint));
+/**
+ * One sentence of which way a few more ticks move a joint on the bench,
+ * from where its robot stands now, in the robot's own directions: "more ticks
+ * tip the head back, from where it stands now". `turning` is what
+ * `jointTurnings` found for the joint, or why it found nothing.
+ */
+export function turnsSaid(joint: NamedJoint, turning: Turning): string {
+  return turnsWords(joint, turning);
 }
 
 /**
  * One line for a joint in a list of servos: its name, where its servo is in
  * ticks and in degrees by the description, whether it is free or holding,
- * and which way more ticks turn it. `reading` is the servo's latest, null
- * where the station has none; a servo with torque on is holding. `brief` is
- * the line as a summary has it, a third shorter: its angles are by the
- * description all the same, which whoever lists the lines says once above
- * them.
+ * which way a few more ticks move it on the bench from where it stands now
+ * (`turning`, as `jointTurnings` found it), and the angles it goes between by
+ * the description. `reading` is the servo's latest, null where the station
+ * has none; a servo with torque on is holding, and one whose torque is null
+ * is said neither, where the list says it once for all its joints. `brief` is the line as a
+ * summary has it, shorter: its turning in fewer words and without the angles
+ * it goes between. Its angles are by the description, its turning from where
+ * it stands now and its left and right the robot's all the same, which
+ * whoever lists the lines says once above them.
  */
-export function servoLine(joint: NamedJoint, reading: { position: number; torque: boolean } | null, brief = false): string {
-  const held = reading === null ? [] : [reading.torque ? 'holding' : 'free'];
-  const toward = limitToward(joint);
-  if (toward === null) {
+export function servoLine(joint: NamedJoint, reading: { position: number; torque: boolean | null } | null, turning: Turning, brief = false): string {
+  const held = reading === null || reading.torque === null ? [] : [reading.torque ? 'holding' : 'free'];
+  if (joint.mirror === null) {
     return [`${jointSaid(joint)}: ${reading === null ? 'no reading' : `${reading.position} ticks`}`, ...held, `no name, angle or direction: ${undescribed(joint)}`].join('; ');
   }
+  const range = rangeSaid(joint);
   if (!brief) {
-    return [`${jointSaid(joint)}: ${reading === null ? 'no reading' : placeSaid(joint, reading.position)}`, ...held, turnsWords(joint, 'it')].join('; ');
+    return [`${jointSaid(joint)}: ${reading === null ? 'no reading' : placeSaid(joint, reading.position)}`, ...held, turnsWords(joint, turning), ...(range === null ? [] : [`it goes from ${range} by the description`])].join('; ');
   }
   const lay = layOf(joint);
   const at = reading === null ? 'no reading' : `${reading.position} ticks, ${'why' in lay ? `no angle (${lay.why})` : degreesSaid(angleAt(reading.position, lay.drive, lay.range))}`;
-  return [`${jointSaid(joint)}: ${at}`, ...held, `more ticks toward ${toward}`].join('; ');
+  // A summary's line leaves out the angles the joint goes between, which full says: a summary of a bench is held under 2,000 characters.
+  return [`${jointSaid(joint)}: ${at}`, ...held, turnsWords(joint, turning, true)].join('; ');
 }

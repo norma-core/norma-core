@@ -1,10 +1,14 @@
 import { describe, expect, it } from 'vitest';
+import lampUrdf from '../../../../../../hardware/lamp/simulation/nc_lamp.urdf?raw';
 import so101Follower from '../../../station-viewer/public/devices/so101/so101_robot_follower.urdf?raw';
 import { deviceById } from '../robot/identify.ts';
+import { unit, type Vec3 } from '../robot/kinematics.ts';
 import type { Joint } from '../robot/urdf.ts';
 import { parseUrdf } from '../robot/urdf.ts';
-import { directionSaid, linkFrames, type LinkFrame, type PosedRobot } from './frames.ts';
+import { directionSaid, jointTurnings, linkFrames, robotDirectionSaid, type LinkFrame, type PosedRobot } from './frames.ts';
+import { LAMP } from './models.ts';
 import { placeOf } from './place.ts';
+import { servoNorm } from './servo.ts';
 
 const QUARTER = Math.PI / 2;
 
@@ -148,5 +152,169 @@ describe('a direction in the bench\'s words', () => {
     expect(directionSaid([0, 0.94, 0.342])).toBe('up and a little towards the operator');
     expect(directionSaid([0.707, 0, -0.707])).toBe('right and away from the operator');
     expect(directionSaid([0.3, -0.9, -0.316])).toBe('down, a little away from the operator and a little right');
+  });
+});
+
+/** The Lamp's servos at its home, and the range each is calibrated over, from the base outwards: base 0°, shoulder 90°, elbow, wrist and head 0°, standing straight up. */
+const LAMP_HOME = [2048, 3071, 2048, 2047, 2048];
+const LAMP_RANGES = [
+  [1024, 3071],
+  [2446, 3242],
+  [1138, 2503],
+  [1706, 3185],
+  [1138, 2957],
+] as const;
+
+/** The Lamp at its home, placed nowhere in particular: at the bench's middle facing the operator, so its own frame is the bench's (its left is the bench's x). */
+const lampAtHome = (): PosedRobot => ({
+  key: 'bus:5A00000001|/dev/ttyACM0',
+  label: 'Lamp',
+  place: placeOf({}),
+  device: LAMP,
+  joints: parseUrdf(lampUrdf).joints,
+  pose: LAMP_HOME.map((ticks, servo) => servoNorm(ticks, { min: LAMP_RANGES[servo]![0], max: LAMP_RANGES[servo]![1], calibrated: true })),
+});
+
+/** The SO-101 follower with every servo at the middle of its range, as the bench draws one it has no reading of. */
+const so101AtMiddle = (): PosedRobot => {
+  const device = deviceById('so101-follower')!;
+  return { key: 'bus:5A00000002|/dev/ttyACM1', label: 'SO-101', place: placeOf({}), device, joints: parseUrdf(so101Follower).joints, pose: device.motors.map(() => 0.5) };
+};
+
+const turningsOf = (posed: PosedRobot): string[] => {
+  const found = jointTurnings([posed]).get(posed.key)!;
+  expect('joints' in found, JSON.stringify(found)).toBe(true);
+  return (found as { joints: { said?: string; why?: string }[] }).joints.map((joint) => joint.said ?? `why: ${joint.why}`);
+};
+
+const vecOf = (point: { x: number; y: number; z: number }): Vec3 => [point.x, point.y, point.z];
+
+/**
+ * What a few more ticks of one servo do, found apart from the words: the
+ * robot drawn with that servo a little before where it is and a little
+ * after, and which way each link went between the two and how its axes
+ * turned, in the bench's frame (the robot's own, where it is placed nowhere
+ * in particular). Taken from either side, the bend of a link's path does not
+ * lean the way it went, as a step from where it is alone would.
+ */
+function nudged(posed: PosedRobot, servo: number): Map<string, { went: Vec3; up: Vec3; before: LinkFrame; after: LinkFrame }> {
+  const at = (step: number): LinkFrame[] => linksOf([{ ...posed, pose: posed.pose.map((along, index) => (index === servo ? along + step : along)) }], posed.key);
+  const now = at(0);
+  const before = at(-0.01);
+  const after = at(0.01);
+  // The side of a link that faces up now, as the link's own: carried with it either way, and which way it went between.
+  const carried = (frame: LinkFrame, side: readonly [number, number, number]): Vec3 => [0, 1, 2].map((part) => side[0] * vecOf(frame.x)[part]! + side[1] * vecOf(frame.y)[part]! + side[2] * vecOf(frame.z)[part]!) as unknown as Vec3;
+  return new Map(
+    now.map((link, index) => {
+      const side = [link.x.y, link.y.y, link.z.y] as const;
+      const [from, to] = [carried(before[index]!, side), carried(after[index]!, side)];
+      return [
+        link.link,
+        {
+          went: unit([after[index]!.at.x - before[index]!.at.x, after[index]!.at.y - before[index]!.at.y, after[index]!.at.z - before[index]!.at.z]),
+          up: unit([to[0] - from[0], to[1] - from[1], to[2] - from[2]]),
+          before: before[index]!,
+          after: after[index]!,
+        },
+      ];
+    }),
+  );
+}
+
+/** Which way a horizontal axis of a link turned, seen from above: positive is counterclockwise, toward the robot's left. */
+const turnedFromAbove = (from: Vec3, to: Vec3): number => from[2] * to[0] - from[0] * to[2];
+
+describe('which way more ticks move each joint, in the robot\'s own words', () => {
+  it('says the Lamp at its home as a few more ticks of each servo move it', () => {
+    // Catches "more ticks turn it toward its upper limit", which said nothing of the bench: an agent sent the Lamp's
+    // shoulder the wrong way, having taken the upper limit for forward.
+    const lamp = lampAtHome();
+    expect(turningsOf(lamp)).toEqual([
+      "turn the turntable and all it carries to the robot's left (counterclockwise seen from above)",
+      'tip the head back',
+      'tip the head back',
+      'tip the head back',
+      "turn the head to the robot's left (counterclockwise seen from above)",
+    ]);
+    // A summary's fewer words: its list says once that left and right are the robot's, and a turn about the upright is clockwise or not.
+    expect((jointTurnings([lamp]).get(lamp.key) as { joints: { brief: string }[] }).joints.map((joint) => joint.brief)).toEqual([
+      'turn it counterclockwise',
+      'tip the head back',
+      'tip the head back',
+      'tip the head back',
+      'turn it counterclockwise',
+    ]);
+    // The truth, apart from the words: the shoulder, the elbow and the wrist each send the head away from the operator, which the Lamp faces.
+    for (const servo of [1, 2, 3]) {
+      const head = nudged(lamp, servo).get('head')!;
+      expect(robotDirectionSaid(head.went), `servo ${servo}`).toBe('back');
+    }
+    // The base and the head turn about the upright: a level axis of the link each moves turns counterclockwise seen from above.
+    for (const [servo, link] of [[0, 'turntable'], [4, 'head']] as const) {
+      const moved = nudged(lamp, servo).get(link)!;
+      const level = (['x', 'y', 'z'] as const).find((axis) => Math.abs(moved.before[axis].y) < 0.1)!;
+      expect(turnedFromAbove(vecOf(moved.before[level]), vecOf(moved.after[level])), `servo ${servo}`).toBeGreaterThan(0);
+    }
+  });
+
+  it('says the SO-101 at the middle of its ranges, the gripper turned about itself where what it carries ends on its axis', () => {
+    const arm = so101AtMiddle();
+    expect(turningsOf(arm)).toEqual([
+      "turn the shoulder and all it carries to the robot's right (clockwise seen from above)",
+      'tip the gripperframe down and a little back',
+      'tip the gripperframe down',
+      'tip the gripperframe down',
+      "turn the gripper and all it carries about the joint's axis, the side of it that faces up going to the robot's right",
+      "turn the moving_jaw_so101_v1 about the joint's axis, the side of it that faces up going forward",
+    ]);
+    expect((jointTurnings([arm]).get(arm.key) as { joints: { brief: string }[] }).joints.map((joint) => joint.brief)).toEqual([
+      'turn it clockwise',
+      'tip the gripperframe down',
+      'tip the gripperframe down',
+      'tip the gripperframe down',
+      'roll its top right',
+      'roll its top forward',
+    ]);
+    for (const servo of [1, 2, 3]) {
+      const end = nudged(arm, servo).get('gripperframe')!;
+      expect(robotDirectionSaid(end.went), `servo ${servo}`).toBe(turningsOf(arm)[servo]!.replace('tip the gripperframe ', ''));
+    }
+    const pan = nudged(arm, 0).get('shoulder')!;
+    const level = (['x', 'y', 'z'] as const).find((axis) => Math.abs(pan.before[axis].y) < 0.1)!;
+    expect(turnedFromAbove(vecOf(pan.before[level]), vecOf(pan.after[level]))).toBeLessThan(0);
+    // The side of the gripper that faces up goes to the robot's right as it rolls, and the jaw's goes forward.
+    expect(robotDirectionSaid(nudged(arm, 4).get('gripper')!.up)).toBe("to the robot's right");
+    expect(robotDirectionSaid(nudged(arm, 5).get('moving_jaw_so101_v1')!.up)).toBe('forward');
+  });
+
+  it('says them in the robot\'s own directions wherever it stands, and the other way for a servo mirrored to its joint', () => {
+    // Catches the bench's directions said for the robot's: a Lamp turned to face away from the operator tips its head back all the same.
+    const lamp = lampAtHome();
+    const turned = { ...lamp, place: placeOf({ at: { x: 0.3, y: 0, z: -0.2 }, front: { x: 0, y: 0, z: -1 } }) };
+    expect(turningsOf(turned)).toEqual(turningsOf(lamp));
+    // A servo mirrored to its joint lays its range over the joint's the other way (`jointValue`): the shoulder mirrored at a fifth of its servo's range
+    // stands where it does plain at three tenths of it, and there more ticks tip the head the other way.
+    const shoulderAt = (posed: PosedRobot, along: number): PosedRobot => ({ ...posed, pose: posed.pose.map((at, servo) => (servo === 1 ? along : at)) });
+    const plain = shoulderAt(lamp, 0.3);
+    const mirrored = shoulderAt({ ...lamp, device: { ...LAMP, motors: LAMP.motors.map((drives, servo) => (servo === 1 ? [{ ...drives[0]!, mirror: true }] : drives)) } }, 0.2);
+    const head = (posed: PosedRobot): LinkFrame => linksOf([posed], posed.key).find((link) => link.link === 'head')!;
+    expect(head(mirrored).at.y).toBeCloseTo(head(plain).at.y, 3);
+    expect(head(mirrored).at.z).toBeCloseTo(head(plain).at.z, 3);
+    expect([turningsOf(plain)[1], turningsOf(mirrored)[1]]).toEqual(['tip the head back and up', 'tip the head forward and down']);
+  });
+
+  it('says why where it cannot say where a robot is, and for a servo that drives no joint that moves', () => {
+    expect(jointTurnings([robot('r', CHAIN, { device: null })]).get('r')).toEqual({ why: 'the console has no description of R' });
+    expect(jointTurnings([robot('r', null)]).get('r')).toEqual({ why: "the console has not read R's description yet" });
+    const drivesFixed = robot('r', CHAIN, { device: { motors: [[{ name: 'j1' }], []], links: ['a', 'b', 'c'], stand: { at: [0, 0, 0], up: [0, 0, 1], front: [1, 0, 0] } } });
+    expect(jointTurnings([drivesFixed]).get('r')).toEqual({ joints: [{ why: 'the description has no joint "j1" that moves' }, { why: 'its servo drives no joint of the description' }] });
+  });
+});
+
+describe('a direction in the robot\'s own words', () => {
+  it('says left, up and forward as the robot has them', () => {
+    expect(robotDirectionSaid([1, 0, 0])).toBe("to the robot's left");
+    expect(robotDirectionSaid([0, 0, -1])).toBe('back');
+    expect(robotDirectionSaid([0, -0.94, 0.342])).toBe('down and a little forward');
   });
 });

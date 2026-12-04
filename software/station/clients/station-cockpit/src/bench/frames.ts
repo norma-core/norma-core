@@ -2,7 +2,10 @@
  * Where each link of a robot is on the bench and which way its axes point,
  * at the pose the robot is drawn in: what an agent needs to place a thing on
  * a link, or to aim a camera along one, without guessing which way the
- * link's own x, y and z run.
+ * link's own x, y and z run. And, from the same frames, which way a few more
+ * ticks move each joint, in the robot's own directions: what an agent needs
+ * to know which way to send a joint, without guessing what a description's
+ * upper limit means on the bench.
  *
  * Everything is said in the bench's frame (`place.ts`): its origin the middle
  * of the floor, x to the operator's right, y up, z towards the operator. A
@@ -20,7 +23,7 @@
  */
 
 import type { DrivenJoint, Drives, Stand } from '../robot/identify.ts';
-import { after, frameTurn, fromRollPitchYaw, send, undo, type Vec3 } from '../robot/kinematics.ts';
+import { across, after, cross, frameTurn, fromRollPitchYaw, send, undo, unit, type Vec3 } from '../robot/kinematics.ts';
 import { driveOf, localFrame, type Drive, type Frame } from '../robot/pose.ts';
 import type { Joint } from '../robot/urdf.ts';
 import { ON_BENCH, type Place, type Point } from './place.ts';
@@ -68,12 +71,28 @@ const vec = (point: Point): Vec3 => [point.x, point.y, point.z];
 const tidy = (value: number): number => Math.round(value * 1e4) / 1e4 + 0;
 const pointOf = (vector: Vec3): Point => ({ x: tidy(vector[0]), y: tidy(vector[1]), z: tidy(vector[2]) });
 
-/** The bench's six directions, a pair an axis: what a positive part of a direction points along, and a negative one. */
-const BENCH_WAYS = [
+/** Six directions, a pair an axis: what a positive part of a direction points along, and a negative one. */
+type Ways = readonly (readonly [string, string])[];
+
+/** The bench's six directions. */
+const BENCH_WAYS: Ways = [
   ['right', 'left'],
   ['up', 'down'],
   ['towards the operator', 'away from the operator'],
-] as const;
+];
+
+/** A robot's own six directions, in its own frame: x its left, y its up, z the way it faces, which is forward. */
+const ROBOT_WAYS: Ways = [
+  ["to the robot's left", "to the robot's right"],
+  ['up', 'down'],
+  ['forward', 'back'],
+];
+/** The same in fewer words, for a list that says once above its lines that left and right are the robot's own: only the parts of a direction of thirty degrees or more are said. */
+const ROBOT_WAYS_BRIEF: Ways = [
+  ['left', 'right'],
+  ['up', 'down'],
+  ['forward', 'back'],
+];
 
 /**
  * How a direction is said in a few words. A part of it under `SLIGHT` is
@@ -85,16 +104,20 @@ const BENCH_WAYS = [
 const SLIGHT = 0.1;
 const MUCH = 0.5;
 
-/** A unit direction in the bench's own words, the way it mostly points first: "up", "up and a little towards the operator". */
-export function directionSaid(direction: Vec3): string {
-  const parts = direction
-    .map((part, axis) => ({ size: Math.abs(part), way: BENCH_WAYS[axis]![part >= 0 ? 0 : 1] }))
-    .sort((a, b) => b.size - a.size);
+/** A unit direction in a frame's own words, the way it mostly points first; `least` is the smallest part said, a little that way where it is under `MUCH`. */
+function waySaid(direction: Vec3, ways: Ways, least = SLIGHT): string {
+  const parts = direction.map((part, axis) => ({ size: Math.abs(part), way: ways[axis]![part >= 0 ? 0 : 1] })).sort((a, b) => b.size - a.size);
   const [most, ...rest] = parts;
-  const others = rest.filter((part) => part.size >= SLIGHT).map((part) => (part.size >= MUCH ? part.way : `a little ${part.way}`));
+  const others = rest.filter((part) => part.size >= least).map((part) => (part.size >= MUCH ? part.way : `a little ${part.way}`));
   const all = [most!.way, ...others];
   return all.length === 1 ? all[0]! : `${all.slice(0, -1).join(', ')} and ${all.at(-1)}`;
 }
+
+/** A unit direction in the bench's own words, the way it mostly points first: "up", "up and a little towards the operator". */
+export const directionSaid = (direction: Vec3): string => waySaid(direction, BENCH_WAYS);
+
+/** A unit direction in a robot's own words, said in its own frame: "forward and a little down", "to the robot's left". */
+export const robotDirectionSaid = (direction: Vec3): string => waySaid(direction, ROBOT_WAYS);
 
 /**
  * Every link's frame in the description's own frame, for servos at `pose`,
@@ -142,11 +165,12 @@ function describedFrames(joints: readonly Joint[], motors: Drives, pose: readonl
 type Standing = { own: Frame; links: Map<string, Frame> } | { why: string };
 
 /**
- * Where every link of every robot is on the bench, by the robot's key. A
- * robot the console has no description of, or has not read the description
- * of yet, or that is on something that is not there, is answered with why.
+ * Where every robot stands on the bench, by its key: its own frame and its
+ * links'. A robot the console has no description of, or has not read the
+ * description of yet, or that is on something that is not there, is answered
+ * with why.
  */
-export function linkFrames(robots: readonly PosedRobot[]): Map<string, RobotFrames> {
+function standings(robots: readonly PosedRobot[]): Map<string, Standing> {
   const standing = new Map<string, Standing>();
   const stand = (robot: PosedRobot, under: readonly string[]): Standing => {
     // What a robot answered while another waited on it is kept only where it stands: asked from inside a ring it is told as part of the ring.
@@ -197,9 +221,22 @@ export function linkFrames(robots: readonly PosedRobot[]): Map<string, RobotFram
     }
     return found;
   };
+  for (const robot of robots) {
+    stand(robot, []);
+  }
+  return standing;
+}
+
+/**
+ * Where every link of every robot is on the bench, by the robot's key. A
+ * robot the console has no description of, or has not read the description
+ * of yet, or that is on something that is not there, is answered with why.
+ */
+export function linkFrames(robots: readonly PosedRobot[]): Map<string, RobotFrames> {
+  const standing = standings(robots);
   const frames = new Map<string, RobotFrames>();
   for (const robot of robots) {
-    const found = stand(robot, []);
+    const found = standing.get(robot.key)!;
     if ('why' in found) {
       frames.set(robot.key, found);
       continue;
@@ -222,4 +259,114 @@ export function linkFrames(robots: readonly PosedRobot[]): Map<string, RobotFram
     });
   }
   return frames;
+}
+
+/**
+ * Which way a few more ticks move one joint, in a few words that follow
+ * "more ticks": "tip the head back"; and the same in fewer words, for a list
+ * that says once that left and right are the robot's own; or why the console
+ * cannot say.
+ */
+export type Turning = { said: string; brief: string } | { why: string };
+
+/** Which way more ticks move each joint of a robot, one a servo in the order of its description; or why none of it can be said. */
+export type RobotTurnings = { joints: Turning[] } | { why: string };
+
+/** How near the robot's up a joint's axis lies for the joint to be said to turn what it carries to the robot's left or right: within about 25 degrees. */
+const UPRIGHT = 0.9;
+/** How near a joint's axis the last link it carries may lie and still be said to be tipped one way: a centimetre. Nearer, the joint turns it about itself. */
+const ON_AXIS = 0.01;
+
+const minus = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+
+/**
+ * The links a joint carries, from the one it moves outwards, and the last of
+ * them: the one most joints out, the first the console lists of those as far.
+ */
+function carriedBy(child: string, joints: readonly Joint[], order: readonly string[]): { links: string[]; last: string } {
+  const depth = new Map<string, number>([[child, 0]]);
+  const links = [child];
+  for (let index = 0; index < links.length; index += 1) {
+    const link = links[index]!;
+    for (const joint of joints) {
+      if (joint.parent === link && !depth.has(joint.child)) {
+        depth.set(joint.child, depth.get(link)! + 1);
+        links.push(joint.child);
+      }
+    }
+  }
+  const listed = (link: string): number => (order.includes(link) ? order.indexOf(link) : order.length);
+  const last = links.reduce((best, link) => (depth.get(link)! > depth.get(best)! || (depth.get(link) === depth.get(best) && listed(link) < listed(best)) ? link : best));
+  return { links, last };
+}
+
+/**
+ * Which way a few more ticks move the joint a servo drives first, said in
+ * the robot's own directions; `toRobot` turns the bench's directions into the
+ * robot's. More ticks raise the joint's value about or along its axis, or
+ * lower it where the servo is mirrored to it.
+ */
+function turningOf(driven: DrivenJoint | undefined, joints: readonly Joint[], order: readonly string[], links: Map<string, Frame>, toRobot: Frame['rotation']): Turning {
+  if (!driven) {
+    return { why: 'its servo drives no joint of the description' };
+  }
+  const joint = joints.find((one) => one.name === driven.name);
+  const drive = driveOf(joint, driven);
+  const moved = joint ? links.get(joint.child) : undefined;
+  if (!joint || !drive || !moved) {
+    return { why: `the description has no joint "${driven.name}" that moves` };
+  }
+  const sign = drive.mirror ? -1 : 1;
+  // The axis turns with the link the joint moves, so it is said in that link's frame on the bench; then in the robot's.
+  const axis = unit(send(toRobot, send(moved.rotation, drive.axis)));
+  const way: Vec3 = [axis[0] * sign, axis[1] * sign, axis[2] * sign];
+  const carried = carriedBy(joint.child, joints, order);
+  const what = carried.links.length === 1 ? `the ${joint.child}` : `the ${joint.child} and all it carries`;
+  const brief = (direction: Vec3): string => waySaid(direction, ROBOT_WAYS_BRIEF, MUCH);
+  if (drive.prismatic) {
+    return { said: `slide ${what} ${robotDirectionSaid(way)}`, brief: `slide it ${brief(way)}` };
+  }
+  if (Math.abs(way[1]) >= UPRIGHT) {
+    // Turned about +y, the way a robot faces goes to its left (+x): counterclockwise seen from above. Which way is said both ways, since a link behind the axis goes the other way.
+    const [side, clock] = way[1] > 0 ? ['left', 'counterclockwise'] : ['right', 'clockwise'];
+    return { said: `turn ${what} to the robot's ${side} (${clock} seen from above)`, brief: `turn it ${clock}` };
+  }
+  const arm = send(toRobot, minus(links.get(carried.last)!.position, moved.position));
+  const off = across(arm, way);
+  if (Math.hypot(off[0], off[1], off[2]) >= ON_AXIS) {
+    const went = unit(cross(way, arm));
+    return { said: `tip the ${carried.last} ${robotDirectionSaid(went)}`, brief: `tip the ${carried.last} ${brief(went)}` };
+  }
+  // What it carries ends on its axis: it turns about itself, and the side of it that faces up says which way.
+  const top = unit(cross(way, unit(across([0, 1, 0], way))));
+  return { said: `turn ${what} about the joint's axis, the side of it that faces up going ${robotDirectionSaid(top)}`, brief: `roll its top ${brief(top)}` };
+}
+
+/**
+ * Which way a few more ticks move each joint of each robot, by the robot's
+ * key, from where it is drawn now, in the robot's own directions: x its left,
+ * y its up, z the way it faces, which is forward. A joint whose axis is near
+ * the robot's up turns what it carries to the robot's left or right, what is
+ * in front of the axis going that way, and says too which way that is seen
+ * from above; one that slides slides it one way; any other tips the last link
+ * it carries, and the words say which way that link goes, the largest parts
+ * of its motion first. Where that link lies on the joint's axis, the joint
+ * turns it about itself, and the words say which way the side of it that
+ * faces up goes. A robot that stands nowhere the console can say is answered
+ * with why, as `linkFrames` answers it.
+ */
+export function jointTurnings(robots: readonly PosedRobot[]): Map<string, RobotTurnings> {
+  const standing = standings(robots);
+  const turnings = new Map<string, RobotTurnings>();
+  for (const robot of robots) {
+    const found = standing.get(robot.key)!;
+    if ('why' in found || !robot.device || !robot.joints) {
+      turnings.set(robot.key, 'why' in found ? found : { why: `the console has no description of ${robot.label}` });
+      continue;
+    }
+    const { device, joints } = robot;
+    const toRobot = undo(found.own.rotation);
+    turnings.set(robot.key, { joints: device.motors.map((drives) => turningOf(drives[0], joints, device.links, found.links, toRobot)) });
+  }
+  return turnings;
 }
