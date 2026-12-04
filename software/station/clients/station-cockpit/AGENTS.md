@@ -36,6 +36,8 @@ npm start                 # opened on its form; `npm start -- --station host:888
                           # an address is left to the form to say)
                           # the agent link and the MCP server are on; COCKPIT_AGENT=0 starts without them,
                           # COCKPIT_AGENT_PORT=<n> stands the link on another port than 47632
+                          # (with the link the console draws on while its window is hidden, minimised or covered;
+                          # without it the page rests there)
 node scripts/agent.mjs agent.describe                    # every method, with what it takes
 node scripts/agent.mjs console.describe | layout.get | layout.apply '<edit as JSON>' | bench.orbit '<orbit as JSON>' | layout.undo
 node scripts/agent.mjs console.wait '{"change":41}'      # until that change is done (its receipt gave the number); the latest where none is named
@@ -281,7 +283,11 @@ design/out/          captured boards; generated and not kept
   after 2 s and asked again: a renderer taking longer could keep drawing but
   never settle. `hud/client.test.ts` checks a slow reply, a silent worker and
   a frame that failed. A renderer still silent at the deadline is `HUD_BUSY`
-  in `still`; drawing failures remain failures.
+  in `still`; drawing failures remain failures. A window nobody can see is
+  no such screen: with a link the page keeps its frames and its timers there
+  ("The console draws on where nobody can see its window"); without them
+  nothing was sent to be drawn at all, and settle's own deadline came a second
+  late.
 - **The look is one object.** A `HudTheme` holds colours, fonts, shape and
   the robot's style. The scene carries colours and font stacks in every item,
   so the renderer decides nothing about appearance; the DOM gets the same
@@ -885,7 +891,9 @@ design/out/          captured boards; generated and not kept
   taken by the main process (`captureScreen` in `electron/main.ts`), with
   `webContents.capturePage()` and no rectangle: whole, at the screen's
   density, by the compositor, whatever state the window is in (minimised,
-  the app hidden, wider than the display). Only the copy is resized, to the
+  the app hidden, behind other windows, wider than the display). That holds
+  for the taking of the picture; that the page has drawn what was last
+  changed while nobody can see it is the next rule's doing. Only the copy is resized, to the
   window's own size times the `scale` asked for (0.25 to 2); `jpeg` is the
   other format. Nothing about the window is changed for it, which is why
   Playwright's clipping and CSS scaling are never used on the live window
@@ -895,6 +903,44 @@ design/out/          captured boards; generated and not kept
   link is given one in `AgentLinkOptions.capture`, and without it the tool
   and the resource say there is no window, as a tool's error. `serverInfo`
   is sent as `{ name, version }`, never with the function in it.
+- **The console draws on where nobody can see its window, while there is a
+  link.** An agent is the one user who works while nobody looks. Chromium
+  gives the page of a window that is hidden, minimised or, on macOS, wholly
+  behind other windows no frames, and lets its timers go once a second. The
+  scene loop is `requestAnimationFrame`, so a change made through the link
+  was never sent to be drawn: `console.settle` answered `settled: false` with
+  `the latest change is not yet sent to be drawn`, a second after its time
+  was up; `capturePage` still answered, with the screen as it had been, and
+  taking a picture let one frame through, so each picture showed what the one
+  before it had caused. `electron/main.ts` therefore makes the window with
+  `webPreferences.backgroundThrottling: false` while the link is on or
+  starting (`drawsUnseen`), and gives the throttling back if the link fails
+  to start; with `COCKPIT_AGENT=0` the page rests as any page does. That one
+  preference is enough, for the three states and for frames and timers both;
+  the page is also told it is visible all the while (`document.visibilityState`).
+  The Chromium switches often named beside it are not set, because each was
+  tried alone and none does it: `disable-backgrounding-occluded-windows` keeps
+  a covered window drawing and not a hidden or minimised one,
+  `disable-background-timer-throttling` keeps the timers and no frames,
+  `disable-renderer-backgrounding` changes neither. Unseen, the console then
+  costs what it costs seen, where a resting page cost a seventh of that: the
+  numbers are under "Measurements to keep honest".
+  - **Playwright hides this.** It emulates focus on every page it drives
+    (`Emulation.setFocusEmulationEnabled`), and Chromium keeps such a page
+    drawing as if it were seen: launched through `launch`, a console whose
+    window is hidden, minimised or covered never stops, with or without the
+    preference. A DevTools session alone does not do that. The e2e for this
+    rule starts Electron by hand (`launchUnwatched`), reaches only its main
+    process, over Node's inspector, and asks the console through its link.
+  - **A window of the app's own covers the console's where it holds a page.**
+    On macOS a `BaseWindow` holding a `WebContentsView`, placed over the
+    console's window, has its page told it is hidden about a second later; a
+    `BaseWindow` holding nothing, or a plain `View`, does not. A
+    `BrowserWindow` would as well, but the link asks the first window
+    `BrowserWindow.getAllWindows()` gives, which may then be the cover. A
+    cover made in the moment a hidden window is shown again may end up under
+    it. A window behind another application's is nothing a test can arrange
+    without scripting the desktop: that one is checked by hand.
 - **A thing is where it was said to be, said the same way whatever it is.**
   A robot and a camera each have a `place` (`src/bench/place.ts`): what it is
   on (`"bench"`, or a robot's key), a link of that robot or none, `at`, `up`
@@ -1477,6 +1523,21 @@ screen return. Another types a bare host and reads the trace to see both the
 plain and secure address tried and which one was used; `src/session/probe.test.ts`
 has the same with in-memory stations and silent sockets.
 
+One test has no Playwright page at all, because Playwright keeps the page of
+a window it drives drawing while the window cannot be seen, which is the
+very thing the test is about. `launchUnwatched` starts the built app on a
+sample station as a person would, and gives `main`, which runs a function in
+the main process over Node's inspector as `app.evaluate` does. The test is
+an agent's: it covers the console's window with another (on macOS), then
+hides it, and each time makes a change through the link, expects
+`console_settle` to answer `settled: true`, a picture taken at once to show
+the change, a picture that waits to say nothing of waiting, and twenty
+timers of 50 ms in the page to take about a second and not twenty. Its
+settle is given twelve seconds: the link gives the console fifteen to answer
+any call but a servo's in, so a settle asked to wait longer that does not
+settle comes back as the link's error and not as `settled: false`. It has
+run on macOS only; elsewhere it hides the window and does not cover it.
+
 The two-station test starts two sample stations with `MOCK_STATION_ID`, so
 that their queue ids, hosts and bus serials differ as two real stations' do.
 It attaches the second from the bar, checks `console.describe` for both, a
@@ -1546,3 +1607,16 @@ one pose, for a change to the drawing of robots to be judged on all of them.
   minutes back. A drag of several pixels cannot stay inside so small an
   overlap: the drag that puts both at one moment is exercised end to end on
   two sample stations, whose recordings overlap entirely (within 50 ms).
+- The console where nobody sees it, a minute each on the sample station
+  (`MOCK_PROFILE=rich`, its arm read off its servo bus with its meshes, a
+  camera), window 960 × 572 at 2× on a 120 Hz display, sixteen cores, no
+  profiler: the processor time of all the console's processes, from
+  `cumulativeCPUUsage` in `app.getAppMetrics()`. Seen, 33 % of one core
+  (renderer 19, GPU 12, network 2). Hidden and drawing on, as it is with a
+  link, 30 % (17, 11, 1.5). Hidden and resting, as it was before and still is
+  with `COCKPIT_AGENT=0`, 4 % (2.4, 1.4, 0.3). Drawing unseen is a quarter of
+  a core here that a resting page did not take, for as long as the console
+  runs with nobody looking, and on a battery it is paid from that.
+  Half a minute each, again: 29, 31 and 5 %. `percentCPUUsage` from the same
+  call read 1.1 % for the renderer over a half minute in which this says 18:
+  it is a share of all the machine's cores, not of one.

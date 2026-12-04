@@ -72,6 +72,90 @@ async function launch(withEnv: NodeJS.ProcessEnv = {}, args: string[] = []): Pro
   return { app, page, userData };
 }
 
+/** Runs a function in an app's main process, with Electron's module and one argument that JSON carries, as Playwright's `app.evaluate` does. */
+type InMain = <Result, Argument = undefined>(run: (electron: typeof import('electron'), argument: Argument) => Result | Promise<Result>, argument?: Argument) => Promise<Result>;
+
+/**
+ * The built app as an agent finds it: started on a station, with nothing of
+ * Playwright's on its page. Playwright emulates focus on every page it
+ * drives, and Chromium keeps a page so emulated drawing as if it were seen:
+ * launched through `launch`, a console whose window is hidden, minimised or
+ * covered draws on, and what an agent meets behind such a window cannot be
+ * seen to fail. So Electron is started here by hand and only its main process
+ * is reached, over Node's inspector (`main`); the page is left alone, and the
+ * console is asked what an agent asks it, through its link.
+ */
+async function launchUnwatched(station: string): Promise<{ userData: string; main: InMain; close: () => Promise<void> }> {
+  const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'cockpit-e2e-'));
+  const child = spawn(electronPath, [...ciFlags, '--inspect=0', mainJs, '--station', station], {
+    env: { ...process.env, COCKPIT_USER_DATA: userData },
+    stdio: ['ignore', 'ignore', 'pipe'],
+  });
+  const gone = new Promise<void>((resolve) => {
+    child.once('exit', () => resolve());
+  });
+  try {
+    const address = await new Promise<string>((resolve, reject) => {
+      let output = '';
+      const timeout = setTimeout(() => reject(new Error(`Electron did not say where its inspector listens:\n${output}`)), 15_000);
+      // Read to the end, also once the address is found: a pipe nobody reads fills, and the app waits on it.
+      child.stderr.on('data', (chunk: Buffer) => {
+        output += chunk.toString();
+        const match = output.match(/Debugger listening on (ws:\/\/\S+)/);
+        if (match) {
+          clearTimeout(timeout);
+          resolve(match[1]!);
+        }
+      });
+      child.once('exit', (code) => {
+        clearTimeout(timeout);
+        reject(new Error(`Electron exited with code ${code}:\n${output}`));
+      });
+    });
+    const socket = new WebSocket(address);
+    await new Promise<void>((resolve, reject) => {
+      socket.addEventListener('open', () => resolve(), { once: true });
+      socket.addEventListener('error', () => reject(new Error(`the inspector at ${address} could not be reached`)), { once: true });
+    });
+    type Answered = { id: number; error?: { message: string }; result?: { result: { value?: unknown }; exceptionDetails?: { text: string; exception?: { description?: string } } } };
+    const waiting = new Map<number, (answer: Answered) => void>();
+    socket.addEventListener('message', (event) => {
+      const answer = JSON.parse(String(event.data)) as Answered;
+      waiting.get(answer.id)?.(answer);
+      waiting.delete(answer.id);
+    });
+    let asked = 0;
+    const main: InMain = async <Result, Argument>(run: (electron: typeof import('electron'), argument: Argument) => Result | Promise<Result>, argument?: Argument): Promise<Result> => {
+      asked += 1;
+      const id = asked;
+      const answer = await new Promise<Answered>((resolve) => {
+        waiting.set(id, resolve);
+        // The command line API is what gives the expression `require`; the function is sent as its source, so it reads nothing around it.
+        const expression = `(${run.toString()})(require('electron'), ${JSON.stringify(argument ?? null)})`;
+        socket.send(JSON.stringify({ id, method: 'Runtime.evaluate', params: { expression, includeCommandLineAPI: true, awaitPromise: true, returnByValue: true } }));
+      });
+      const thrown = answer.result?.exceptionDetails;
+      if (answer.error || thrown) {
+        throw new Error(`the main process could not run it: ${answer.error?.message ?? thrown?.exception?.description ?? thrown?.text}`);
+      }
+      return answer.result?.result.value as Result;
+    };
+    const close = async (): Promise<void> => {
+      // Asked to quit as its menu asks, so that it closes its link behind it; and left by the inspector's client, which Node waits for before it goes.
+      socket.send(JSON.stringify({ id: 0, method: 'Runtime.evaluate', params: { expression: `require('electron').app.quit()`, includeCommandLineAPI: true } }));
+      socket.close();
+      const patience = setTimeout(() => child.kill('SIGKILL'), 10_000);
+      await gone;
+      clearTimeout(patience);
+    };
+    return { userData, main, close };
+  } catch (error) {
+    child.kill('SIGKILL');
+    await gone;
+    throw error;
+  }
+}
+
 async function shot(page: Page, name: string): Promise<void> {
   await page.screenshot({ path: path.join(shots, name) });
 }
@@ -81,45 +165,51 @@ async function regionsDrawn(page: Page): Promise<void> {
   await expect.poll(() => page.evaluate(() => document.querySelector('.console')?.hasAttribute('data-regions') ?? false), { timeout: 10_000 }).toBe(true);
 }
 
-/** What a picture holds, read where Electron reads images: its size, the mean of each channel, how far its pixels spread about it (nothing, for a blank one), and the share of it that was never drawn. */
-function pictureOf(app: ElectronApplication, data: string): Promise<{ width: number; height: number; mean: number[]; spread: number; undrawn: number; bottom: number[] }> {
-  return app.evaluate(async ({ nativeImage }, encoded) => {
-    const image = nativeImage.createFromBuffer(Buffer.from(encoded, 'base64'));
-    const { width, height } = image.getSize();
-    const bitmap = image.toBitmap();
-    const mean = [0, 0, 0];
-    const bottom = [0, 0, 0];
-    let squares = 0;
-    let undrawn = 0;
-    let bottomPixels = 0;
-    for (let pixel = 0; pixel < width * height; pixel += 1) {
-      const at = pixel * 4;
-      if (bitmap[at + 3] === 0) {
-        undrawn += 1;
-        continue;
-      }
-      const luminance = (bitmap[at] + bitmap[at + 1] + bitmap[at + 2]) / 3;
-      squares += luminance * luminance;
-      const row = Math.floor(pixel / width);
-      const into = row >= height * 0.85 ? bottom : mean;
-      for (let channel = 0; channel < 3; channel += 1) {
-        into[channel] += bitmap[at + channel];
-      }
-      if (row >= height * 0.85) {
-        bottomPixels += 1;
-      }
+/** What a picture holds: its size, the mean of each channel, how far its pixels spread about it (nothing, for a blank one), the share of it that was never drawn, and the mean of each channel over its bottom. */
+type PictureRead = { width: number; height: number; mean: number[]; spread: number; undrawn: number; bottom: number[] };
+
+/** Reads a picture where Electron reads images, in an app's main process: run there by `pictureOf`, or by `main` of an app Playwright did not launch. */
+function readPicture({ nativeImage }: typeof import('electron'), encoded: string): PictureRead {
+  const image = nativeImage.createFromBuffer(Buffer.from(encoded, 'base64'));
+  const { width, height } = image.getSize();
+  const bitmap = image.toBitmap();
+  const mean = [0, 0, 0];
+  const bottom = [0, 0, 0];
+  let squares = 0;
+  let undrawn = 0;
+  let bottomPixels = 0;
+  for (let pixel = 0; pixel < width * height; pixel += 1) {
+    const at = pixel * 4;
+    if (bitmap[at + 3] === 0) {
+      undrawn += 1;
+      continue;
     }
-    const drawn = width * height - undrawn;
-    const share = (sums: number[], count: number): number[] => sums.map((sum) => sum / Math.max(1, count));
-    return {
-      width,
-      height,
-      mean: share(mean, drawn),
-      spread: Math.sqrt(Math.max(0, squares / Math.max(1, drawn) - (mean.reduce((a, b) => a + b, 0) / Math.max(1, drawn) / 3) ** 2)),
-      undrawn: undrawn / Math.max(1, width * height),
-      bottom: share(bottom, bottomPixels),
-    };
-  }, data);
+    const luminance = (bitmap[at] + bitmap[at + 1] + bitmap[at + 2]) / 3;
+    squares += luminance * luminance;
+    const row = Math.floor(pixel / width);
+    const into = row >= height * 0.85 ? bottom : mean;
+    for (let channel = 0; channel < 3; channel += 1) {
+      into[channel] += bitmap[at + channel];
+    }
+    if (row >= height * 0.85) {
+      bottomPixels += 1;
+    }
+  }
+  const drawn = width * height - undrawn;
+  const share = (sums: number[], count: number): number[] => sums.map((sum) => sum / Math.max(1, count));
+  return {
+    width,
+    height,
+    mean: share(mean, drawn),
+    spread: Math.sqrt(Math.max(0, squares / Math.max(1, drawn) - (mean.reduce((a, b) => a + b, 0) / Math.max(1, drawn) / 3) ** 2)),
+    undrawn: undrawn / Math.max(1, width * height),
+    bottom: share(bottom, bottomPixels),
+  };
+}
+
+/** What a picture holds, as an app Playwright launched reads it. */
+function pictureOf(app: ElectronApplication, data: string): Promise<PictureRead> {
+  return app.evaluate(readPicture, data);
 }
 
 test('connects to a remote station over the network and shows it live', async () => {
@@ -935,6 +1025,8 @@ test('the agent link is on by default, and off where the app is started with COC
     await expect(page.getByText('The agent link is off.')).toBeVisible();
     await expect.poll(() => fs.existsSync(path.join(userData, 'agent.json')), { timeout: 1500 }).toBe(false);
     await expect.poll(() => fs.existsSync(path.join(userData, 'agent.token')), { timeout: 1500 }).toBe(false);
+    // With no agent to work while nobody looks, the page rests where its window cannot be seen, as any page does: only with the link does it draw on.
+    expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.backgroundThrottling)).toBe(true);
   } finally {
     await app.close();
   }
@@ -1323,6 +1415,96 @@ test('the MCP server gives a picture of the screen: the whole window as it is, w
     fs.writeFileSync(path.join(shots, '10-screenshot.txt'), said.join('\n') + '\n');
   } finally {
     await app.close();
+    station.stop();
+  }
+});
+
+test('an agent works where nobody sees the window: behind another window, or hidden, the console draws on, settles and gives a picture of what the link changed', async () => {
+  // An agent is the one user who works while nobody looks at the window. A page that cannot be seen is otherwise given no frames and one timer
+  // a second: a change made through the link was never sent to be drawn, settle answered `settled: false`, and each picture was of the screen as it had been.
+  const station = await startStation(1, 'rich');
+  const unseen = await launchUnwatched(station.url);
+  try {
+    const file = path.join(unseen.userData, 'agent.json');
+    await expect.poll(() => fs.existsSync(file), { timeout: 10_000 }).toBe(true);
+    const { mcp } = JSON.parse(fs.readFileSync(file, 'utf8')) as { mcp: { url: string; headers: Record<string, string> } };
+    const client = new Client({ name: 'cockpit-e2e-unseen', version: '0' }, { capabilities: {} });
+    await client.connect(new StreamableHTTPClientTransport(new URL(mcp.url), { requestInit: { headers: mcp.headers } }));
+    type Answer = { isError?: boolean; content: Array<{ type: string; text?: string; data?: string }> };
+    const call = async (name: string, args?: Record<string, unknown>): Promise<Answer> => (await client.callTool({ name, arguments: args })) as Answer;
+    const says = (answer: Answer): string => answer.content[0]!.text ?? '';
+    /** A picture through the link: what was said beside it, and what it holds. */
+    const take = async (args?: Record<string, unknown>): Promise<{ said: string; picture: PictureRead }> => {
+      const answer = await call('screenshot', args);
+      const image = answer.content.find((part) => part.type === 'image');
+      if (answer.isError || !image?.data) {
+        throw new Error(`no picture: ${says(answer)}`);
+      }
+      return { said: says(answer), picture: await unseen.main(readPicture, image.data) };
+    };
+    // Twelve seconds, under the fifteen the link gives the console to answer in: a screen that does not settle then says what is still on its way.
+    const settle = async (): Promise<string> => says(await call('console_settle', { timeout: 12 }));
+
+    // Nothing drives the page here: the console is on its station once it tells an agent of the station's arm, and has
+    // started once it settles, which where software draws may take more than one asking.
+    await expect.poll(async () => (JSON.parse(says(await call('console_describe'))) as { sites: Array<{ robots: unknown[] }> }).sites[0]?.robots.length ?? 0, { timeout: 20_000 }).toBeGreaterThan(0);
+    await expect.poll(settle, { timeout: 40_000 }).toContain('"settled": true');
+    const seen = await take();
+
+    /**
+     * With the window out of sight, the next change through the link is drawn, settled and in the picture: the
+     * timeline grows to take the bottom of the window, then gives it back, and each time the bottom of the picture
+     * is another colour than in the picture before. The timers keep time too.
+     */
+    const changes: Array<[tool: string, args: Record<string, unknown>]> = [['layout_apply', { op: 'resize', kind: 'timeline', weight: 3 }], ['layout_undo', {}]];
+    const change = (a: number[], b: number[]): number => Math.max(...a.map((channel, at) => Math.abs(channel - b[at]!)));
+    let last = seen.picture;
+    const worksUnseen = async (how: string): Promise<void> => {
+      const [tool, args] = changes.shift()!;
+      const made = await call(tool, args);
+      expect(made.isError, says(made)).toBeFalsy();
+      const settled = await settle();
+      expect(JSON.parse(settled), `${how}: ${settled}`).toMatchObject({ settled: true, still: [] });
+      // Taken at once: the frame is there already, not drawn by the taking of this picture and seen in the next.
+      const now = await take({ settle: false });
+      expect(change(last.bottom, now.picture.bottom), `${how}: the bottom of the picture after ${tool}`).toBeGreaterThan(4);
+      last = now.picture;
+      // A picture that waits for the screen first has nothing to say of what did not arrive.
+      expect((await take()).said, how).toMatch(/^The console's window as it is now, \d+ × \d+ pixels: its own size\.$/);
+      // Twenty timers of 50 ms, one after another, take about a second. A hidden page's are let go once a second: a settle's
+      // deadline, and a picture's wait, then came a second late, and these would take twenty.
+      const tookMs = (await unseen.main(({ BrowserWindow }) =>
+        BrowserWindow.getAllWindows()[0]!.webContents.executeJavaScript(
+          `new Promise((resolve) => { const began = performance.now(); let left = 20; const next = () => { left -= 1; if (left === 0) { resolve(performance.now() - began); } else { setTimeout(next, 50); } }; setTimeout(next, 50); })`,
+        ),
+      )) as number;
+      expect(tookMs, `${how}: twenty timers of 50 ms`).toBeLessThan(5000);
+    };
+
+    // Behind another window, which is where an agent's console most often is: only on macOS, where it was met and where
+    // this cover was tried. A window of the app's own counts as cover where it holds a page, and not where it holds
+    // none. It is no BrowserWindow, so the console's stays the one the link asks. The page is told about a second
+    // later, and nothing tells the test when: on a console that draws on, nothing changes. This comes before the
+    // hiding because a window shown again may come up over a cover made in the same moment.
+    if (process.platform === 'darwin') {
+      await unseen.main(({ BaseWindow, BrowserWindow, WebContentsView }) => {
+        const cover = new BaseWindow({ ...BrowserWindow.getAllWindows()[0]!.getBounds(), title: 'cover' });
+        cover.setContentView(new WebContentsView());
+        // Kept, so that it is not collected and closed while the test goes on.
+        (globalThis as unknown as { cover: Electron.BaseWindow }).cover = cover;
+      });
+      await new Promise((resolve) => setTimeout(resolve, 2500));
+      await worksUnseen('covered');
+      await unseen.main(() => (globalThis as unknown as { cover: Electron.BaseWindow }).cover.destroy());
+    }
+
+    // Hidden, as it is when the app is: the page is told at once.
+    await unseen.main(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.hide());
+    await expect.poll(() => unseen.main(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.isVisible())).toBe(false);
+    await worksUnseen('hidden');
+    await client.close();
+  } finally {
+    await unseen.close();
     station.stop();
   }
 });

@@ -389,8 +389,10 @@ each change, where a person at the screen would only look. `scale` (0.25 to
 2) makes the picture smaller or larger than the window, and `format: jpeg`
 makes it smaller to carry. The picture is taken by the compositor without
 changing the window: not its size, not its scale, and nothing flickers on
-the screen. It is taken the same with the window minimised or the app
-hidden.
+the screen. It is taken the same with the window minimised, the app hidden
+or the window behind others, and shows what was last changed there too:
+while the link is on, the console goes on drawing where nobody can see it,
+which costs what drawing where somebody can costs.
 
 ### From a terminal
 

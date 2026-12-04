@@ -43,6 +43,19 @@ let agentLink: AgentLink | null = null;
 /** Where the link is, as the page shows it: starting when it is wanted, off when it is not. */
 let agentInfo: AgentLinkInfo = agentWanted ? { state: 'starting' } : { state: 'off', problem: 'the console was started with COCKPIT_AGENT=0' };
 
+/**
+ * Whether the console draws on while its window cannot be seen: hidden,
+ * minimised, or wholly behind other windows. An agent is the one user who
+ * works while nobody looks at the window. Chromium gives the page of such a
+ * window no frames and lets its timers go once a second: a change made
+ * through the link was then never sent to be drawn, `console.settle` said so
+ * a second after its time was up, and each picture showed the one frame that
+ * taking the picture before it had let through. So the page is not throttled
+ * while there is a link to call it through, or one starting, and draws unseen
+ * at the cost of drawing seen; with no link it rests as any page does.
+ */
+const drawsUnseen = (): boolean => agentInfo.state === 'starting' || agentInfo.state === 'on';
+
 function askConsole(window: BrowserWindow, method: string, params: unknown, site?: string): Promise<AgentAnswer> {
   return new Promise((resolve) => {
     nextCall += 1;
@@ -162,6 +175,12 @@ function startTheAgentLink(): void {
     .catch((error: unknown) => {
       agentInfo = { state: 'failed', problem: error instanceof Error ? error.message : String(error) };
       tellEveryWindow();
+      // No agent reaches a console whose link did not start: its windows rest again while they cannot be seen.
+      for (const window of BrowserWindow.getAllWindows()) {
+        if (!window.isDestroyed()) {
+          window.webContents.setBackgroundThrottling(!drawsUnseen());
+        }
+      }
       console.error('[agent] the link could not start:', error);
     });
 }
@@ -296,6 +315,8 @@ function createWindow(initial: WindowState, stations: string[] = stationsIn(proc
       sandbox: true,
       // Tells the preload, and nothing else in the page, whether to expose the agent link's half.
       additionalArguments: agentWanted ? ['--cockpit-agent'] : [],
+      // With a link the page keeps its frames and its timers whether or not the window can be seen. This alone does it: no Chromium switch is needed beside it.
+      backgroundThrottling: !drawsUnseen(),
     },
   });
 
