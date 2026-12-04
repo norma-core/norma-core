@@ -65,6 +65,12 @@ describe('the console as an MCP server', () => {
     expect(said.result.tools.find((tool) => tool.name === 'layout_apply')!.inputSchema).toMatchObject({ properties: { edits: { type: 'array' } } });
     expect(said.result.tools.find((tool) => tool.name === 'component_remove')!.inputSchema).toMatchObject({ required: ['name'], additionalProperties: false });
     expect(said.result.tools.find((tool) => tool.name === 'console_describe')).toMatchObject({ inputSchema: { additionalProperties: false }, annotations: { readOnlyHint: true } });
+    // The one way to wait: for a change by its number, at most a time; it changes nothing.
+    expect(said.result.tools.find((tool) => tool.name === 'console_wait')).toMatchObject({
+      inputSchema: { properties: { change: { type: 'integer', minimum: 0 }, timeout: { type: 'number', minimum: 0.1, maximum: 30 } }, additionalProperties: false },
+      annotations: { readOnlyHint: true },
+    });
+    expect(said.result.tools.map((tool) => tool.name)).not.toContain('console_settle');
     // The tools about one site's bench take a site beside what the method takes; the rest take none.
     const site = { type: 'string' };
     expect(said.result.tools.find((tool) => tool.name === 'bench_describe')!.inputSchema).toMatchObject({ type: 'object', description: expect.stringContaining('bench'), properties: { site }, additionalProperties: false });
@@ -264,7 +270,7 @@ describe('the console as an MCP server', () => {
     expect(taken.at(-1)).toEqual({ scale: 0.5, format: 'jpeg' });
     expect((await shot({ scale: 2 })).result.content[0]).toMatchObject({ text: expect.stringContaining('larger than its own size') });
     // The picture is taken where the window is, not asked of the page; the page is asked only to settle first.
-    expect(asked).toEqual([1, 2, 3].map(() => ({ method: 'console.settle', params: { timeout: 3 } })));
+    expect(asked).toEqual([1, 2, 3].map(() => ({ method: 'console.wait', params: { timeout: 3 } })));
     // Taken at once where asked not to wait: the console is asked only what its screen shows, which every answer says.
     expect((await shot({ settle: false })).result.content[0]).toMatchObject({ text: "The console's window as it is now, 1616 × 1016 pixels: its own size." });
     expect(asked.slice(3)).toEqual([{ method: 'agent.describe', params: null }]);
@@ -282,18 +288,18 @@ describe('the console as an MCP server', () => {
     expect(taken).toHaveLength(4);
 
     // A screen that had not settled in time is pictured all the same, with what was still moving said beside it.
-    const moving = consoleAnswering({ 'console.settle': { ok: true, result: { settled: false, waitedMs: 3000, still: ['arc view default: robot r still arriving'] } } });
+    const moving = consoleAnswering({ 'console.wait': { ok: true, result: { done: false, change: 41, waitedMs: 3000, doneAtMs: null, still: ['arc view default: robot r still arriving'] } } });
     const unsettled = (await answerTo({ jsonrpc: '2.0', id: 14, method: 'tools/call', params: { name: 'screenshot' } }, moving.call, withScreen, METHODS)) as { result: { content: { text?: string }[] } };
     expect(unsettled.result.content[0]!.text).toBe("The console's window as it is now, 1616 × 1016 pixels: its own size. The screen had not settled after 3 s; still on its way: arc view default: robot r still arriving.");
 
     // The caption says which change the picture shows and when its frame was drawn, as the console said in answering.
     const at = new Date(2026, 0, 5, 14, 2, 43).getTime();
-    const shown = consoleAnswering({ 'console.settle': { ok: true, result: { settled: true, waitedMs: 40, still: [], frameAtMs: at }, console: { nowMs: at + 20, change: 41, drawn: 41 } } });
+    const shown = consoleAnswering({ 'console.wait': { ok: true, result: { done: true, change: 41, waitedMs: 40, doneAtMs: null, still: [], frameAtMs: at }, console: { nowMs: at + 20, change: 41, drawn: 41 } } });
     const captioned = (await answerTo({ jsonrpc: '2.0', id: 15, method: 'tools/call', params: { name: 'screenshot' } }, shown.call, withScreen, METHODS)) as { result: { content: { text?: string }[] } };
     expect(captioned.result.content[0]!.text).toBe("The console's window as it is now, 1616 × 1016 pixels: its own size. It shows change 41, frame drawn at 14:02:43.");
     // A screen that has not drawn the latest change gives a picture that is behind it, and the caption says so plainly.
     const behind = consoleAnswering({
-      'console.settle': { ok: true, result: { settled: false, waitedMs: 3000, still: ['the latest change is not yet sent to be drawn'], frameAtMs: at - 60_000 }, console: { nowMs: at, change: 41, drawn: 38 } },
+      'console.wait': { ok: true, result: { done: false, change: 41, waitedMs: 3000, doneAtMs: null, still: ['the latest change is not yet sent to be drawn'], frameAtMs: at - 60_000 }, console: { nowMs: at, change: 41, drawn: 38 } },
       'agent.describe': { ok: true, result: [], console: { nowMs: at, change: 41, drawn: 38 } },
     });
     const stale = (await answerTo({ jsonrpc: '2.0', id: 16, method: 'tools/call', params: { name: 'screenshot' } }, behind.call, withScreen, METHODS)) as { result: { content: { text?: string }[] } };
@@ -380,7 +386,7 @@ describe('the console as an MCP server', () => {
     // The caption says which change the view's picture shows: what the console said with the view's rectangle, the answer nearest the picture.
     const at = new Date(2026, 0, 5, 14, 2, 43).getTime();
     const stamped = consoleAnswering({
-      'console.settle': { ok: true, result: { settled: true, waitedMs: 40, still: [], frameAtMs: at }, console: { nowMs: at, change: 7, drawn: 6 } },
+      'console.wait': { ok: true, result: { done: true, change: 41, waitedMs: 40, doneAtMs: null, still: [], frameAtMs: at }, console: { nowMs: at, change: 7, drawn: 6 } },
       'views.list': { ok: true, result: views, console: { nowMs: at + 30, change: 7, drawn: 7 } },
     });
     const captioned = (await answerTo({ jsonrpc: '2.0', id: 24, method: 'tools/call', params: { name: 'view_snapshot', arguments: { view: 'default' } } }, stamped.call, withScreen, METHODS)) as { result: { content: { text?: string }[] } };
@@ -616,6 +622,8 @@ describe('the link as an HTTP endpoint', () => {
     expect(answerMsOf('servos.pose')).toBeGreaterThanOrEqual(2_000 + (12 + 3) * 8_000 + 1_500);
     // One move: 2 s to arm, 8 s to settle with its nudges, 1.5 s to hold, and its stop.
     expect(answerMsOf('servos.move')).toBeGreaterThan(ANSWER_MS);
+    // A wait may be asked to last 30 s: the console is given that, and the time to say how it ended.
+    expect(answerMsOf('console.wait')).toBeGreaterThan(30_000);
     const pose = { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'servos_pose', arguments: { site: 'arc', bus: '5A', poses: [{ 1: 2048 }] } } };
     expect(mcpAnswerMs(pose)).toBe(answerMsOf('servos.pose'));
     expect(mcpAnswerMs([{ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'servos_list', arguments: {} } }, pose])).toBe(answerMsOf('servos.pose'));

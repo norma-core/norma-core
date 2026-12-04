@@ -393,11 +393,12 @@ function schemaOf(method: string, methods: Methods): Schema {
         },
         additionalProperties: false,
       };
-    case 'console.settle':
+    case 'console.wait':
       return {
         type: 'object',
         description: said?.what ?? '',
         properties: {
+          change: { type: 'integer', minimum: 0, description: 'the number of the change to wait for, as its receipt gives it; the latest where none is named' },
           timeout: { type: 'number', minimum: 0.1, maximum: 30, description: 'how long to wait at most, in seconds; 5 by default' },
         },
         additionalProperties: false,
@@ -419,17 +420,17 @@ function schemaOf(method: string, methods: Methods): Schema {
   }
 }
 
-/** How long a picture waits for the screen to settle, in seconds: what does not arrive by then is said beside the picture. */
-const SETTLE_FOR_PICTURE_S = 3;
-/** Whether a picture waits for the screen to show what changed before it, as `console_settle` does. */
+/** How long a picture waits for the latest change to be done, in seconds: what does not arrive by then is said beside the picture. */
+const WAIT_FOR_PICTURE_S = 3;
+/** Whether a picture waits for the screen to show the latest change at rest, as `console_wait` does. */
 const SETTLE: Record<string, unknown> = {
   type: 'boolean',
-  description: `true by default: wait, ${SETTLE_FOR_PICTURE_S} seconds at most, until the screen shows every change made before the call (as console_settle does), so the picture is not of a change half drawn. false takes it at once.`,
+  description: `true by default: wait, ${WAIT_FOR_PICTURE_S} seconds at most, until the latest change is done (as console_wait does), so the picture is not of a change half drawn. false takes it at once.`,
 };
 
 /** What is said under a picture of the screen as it was found: what was still on its way, and what the picture shows. */
 interface PictureOf {
-  /** A sentence of what was still on its way where the screen had not settled, or why it was not waited for; empty where it had. */
+  /** A sentence of what was still on its way where the latest change was not done, or why it was not waited for; empty where it was. */
   unsettled: string;
   /** When the picture is and what state it shows, as the console said; absent where it did not answer. */
   stamp?: ConsoleStamp;
@@ -438,11 +439,12 @@ interface PictureOf {
 }
 
 /**
- * Waits for the screen to settle before a picture, where asked; says, in a
- * sentence to go beside it, what was still on its way where it did not. A
- * console that cannot say is pictured as it is, and that is said. Asked or
- * not, the console is asked which change its screen shows: a picture taken
- * at once is of whatever was drawn, and says which change that is.
+ * Waits for the latest change to be done before a picture, where asked (the
+ * one way to wait there is, `console.wait`); says, in a sentence to go
+ * beside it, what was still on its way where it was not. A console that
+ * cannot say is pictured as it is, and that is said. Asked or not, the
+ * console is asked which change its screen shows: a picture taken at once
+ * is of whatever was drawn, and says which change that is.
  */
 async function settleForPicture(call: Call, wanted: boolean): Promise<PictureOf> {
   if (!wanted) {
@@ -450,20 +452,20 @@ async function settleForPicture(call: Call, wanted: boolean): Promise<PictureOf>
     const asked = await call('agent.describe', null);
     return { unsettled: '', ...(asked.console ? { stamp: asked.console } : {}) };
   }
-  const answer = await call('console.settle', { timeout: SETTLE_FOR_PICTURE_S });
+  const answer = await call('console.wait', { timeout: WAIT_FOR_PICTURE_S });
   const stamp = answer.console ? { stamp: answer.console } : {};
   if (!answer.ok) {
     return { unsettled: ` It was taken without waiting for the screen to settle: ${answer.error.message}.`, ...stamp };
   }
-  const report = answer.result as { settled?: boolean; still?: string[]; failing?: string[]; frameAtMs?: number } | null;
+  const report = answer.result as { done?: boolean; still?: string[]; failing?: string[]; frameAtMs?: number } | null;
   const frame = typeof report?.frameAtMs === 'number' ? { frameAtMs: report.frameAtMs } : {};
-  if (report?.settled !== false) {
+  if (report?.done !== false) {
     return { unsettled: '', ...stamp, ...frame };
   }
   if (report.failing && report.failing.length > 0) {
     return { unsettled: ` The screen is not drawing what it was sent, so the picture may be missing parts of it or be blank: ${report.failing.join('; ')}.`, ...stamp, ...frame };
   }
-  return { unsettled: ` The screen had not settled after ${SETTLE_FOR_PICTURE_S} s; still on its way: ${(report.still ?? []).join('; ')}.`, ...stamp, ...frame };
+  return { unsettled: ` The screen had not settled after ${WAIT_FOR_PICTURE_S} s; still on its way: ${(report.still ?? []).join('; ')}.`, ...stamp, ...frame };
 }
 
 /**
@@ -578,7 +580,7 @@ export function toolsOf(methods: Methods): Tool[] {
       .filter((method) => method !== 'agent.describe')
       .map((method) => {
         const { what } = methods[method]!;
-        const readOnly = ['describe', 'get', 'list', 'visibility', 'settle', 'history'].some((word) => method.endsWith(word));
+        const readOnly = ['describe', 'get', 'list', 'visibility', 'wait', 'history'].some((word) => method.endsWith(word));
         return {
           name: method.replace('.', '_'),
           description: what,
@@ -779,7 +781,7 @@ async function handle(request: RpcRequest, call: Call, server: ServerInfo, metho
         if (!server.capture) {
           return toolError(id, 'the console cannot take a picture: it has no window');
         }
-        // Settled first: the view's rectangle may be what a change is moving.
+        // Waited for first: the view's rectangle may be what a change is moving.
         const settled = await settleForPicture(call, asked.settle);
         // The view's rectangle is the renderer's, from the scene it last built; the picture is cropped to it.
         const listed = await call('views.list', null, asked.site);

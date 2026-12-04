@@ -21,7 +21,7 @@ import { componentsOf, duplicatesOf, parseTree, treeToJson, type LayoutNode } fr
 import { applyEdit } from '../layout/edits.ts';
 import { kindSaid } from '../layout/custom.ts';
 import { isBuiltIn, library, noSite, problemsPlacing, type Kind, type SiteDevices } from '../layout/kinds.ts';
-import { changeSaid, type Change, type ChangeLog } from '../console/changes.ts';
+import { changeSaid, clockOf, type Change, type ChangeLog } from '../console/changes.ts';
 import type { AgentAnswer } from '../../shared/bridge.ts';
 import { behindSaid, type ConsoleStamp } from '../../shared/console-stamp.ts';
 import { NAMING_SAID, PARTS, PARTS_SAID } from '../layout/parts.ts';
@@ -307,24 +307,74 @@ export function receiptAnswer(receipt: Change | null, kept: { problems?: string[
   return ok({ receipt, words: `Change ${receipt.change}: ${changeSaid(receipt)}${short}`, ...more });
 }
 
-/** How long `console.settle` waits where nothing is said, and the longest it may be asked to, in seconds. */
-export const SETTLE_SECONDS = { default: 5, least: 0.1, most: 30 } as const;
+/** How long `console.wait` waits where nothing is said, and the longest it may be asked to, in seconds. */
+export const WAIT_SECONDS = { default: 5, least: 0.1, most: 30 } as const;
+
+/** How often a change not yet drawn is looked for again, in milliseconds. */
+const WAIT_POLL_MS = 50;
+
+/** How the waiting lets time pass: the page's own timer, unless a test answers with a clock of its own. */
+export type Sleep = (ms: number) => Promise<void>;
 
 /**
- * `console.settle`: waits until the screen shows every change made before
- * the call, or until the time asked for runs out, and says which it was.
+ * `console.wait`: waits until a change is done, the latest where none is
+ * named, or until the time asked for runs out, and says which it was. A
+ * change is done once the moment the screen shows it at rest has passed
+ * (its `doneAtMs`: a camera's glide to the first point of an orbit just set
+ * is in it), the screen has drawn it, and nothing on the screen is still on
+ * its way as the screen itself judges (`world.settle`). A drawing that is
+ * failing is answered at once: waiting would show nothing more.
  */
-export async function consoleSettle(params: unknown, world: World): Promise<AgentAnswer> {
+export async function consoleWait(params: unknown, world: World, sleep: Sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))): Promise<AgentAnswer> {
   const asked = (params ?? {}) as Record<string, unknown>;
-  const unknown = Object.keys(asked).filter((field) => field !== 'timeout');
+  const unknown = Object.keys(asked).filter((field) => field !== 'change' && field !== 'timeout');
   if (unknown.length > 0) {
-    return fail(`"console.settle" takes "timeout"; not ${unknown.map((field) => `"${field}"`).join(', ')}`);
+    return fail(`"console.wait" takes "change" and "timeout"; not ${unknown.map((field) => `"${field}"`).join(', ')}`);
   }
-  const seconds = asked.timeout ?? SETTLE_SECONDS.default;
-  if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < SETTLE_SECONDS.least || seconds > SETTLE_SECONDS.most) {
-    return fail(`"timeout" is how long to wait at most, in seconds: ${SETTLE_SECONDS.least} to ${SETTLE_SECONDS.most}`);
+  const seconds = asked.timeout ?? WAIT_SECONDS.default;
+  if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds < WAIT_SECONDS.least || seconds > WAIT_SECONDS.most) {
+    return fail(`"timeout" is how long to wait at most, in seconds: ${WAIT_SECONDS.least} to ${WAIT_SECONDS.most}`);
   }
-  return ok(await world.settle(seconds * 1000));
+  const log = world.changes();
+  const change = asked.change ?? log.latest;
+  if (typeof change !== 'number' || !Number.isInteger(change) || change < 0) {
+    return fail('"change" is the number of a change, as its receipt gives it: 0 for the console as it was found, or more');
+  }
+  if (change > log.latest) {
+    return fail(`there is no change ${change} yet: the latest is ${log.latest}`);
+  }
+  // Null for the console as found, and for a change no longer kept: nothing is known to glide, and the screen's own word is waited for.
+  const doneAtMs = log.get(change)?.doneAtMs ?? null;
+  const timeoutMs = seconds * 1000;
+  const start = log.now();
+  for (;;) {
+    // oxlint-disable-next-line no-await-in-loop
+    const report = await world.settle(Math.max(0, timeoutMs - (log.now() - start)));
+    const now = log.now();
+    const waitedMs = Math.round(now - start);
+    const gliding = doneAtMs !== null && now < doneAtMs;
+    const still = [
+      ...(world.stamp().drawn < change ? [`change ${change} is not drawn yet`] : []),
+      ...(gliding ? [`change ${change} is on its way until ${clockOf(doneAtMs)}`] : []),
+      ...report.still,
+    ];
+    const frame = typeof report.frameAtMs === 'number' ? { frameAtMs: report.frameAtMs } : {};
+    const said = { change, waitedMs, still, doneAtMs, ...frame };
+    if (report.failing && report.failing.length > 0) {
+      return ok({ done: false, ...said, failing: report.failing, words: `The screen is not drawing what it was sent, so change ${change} cannot be waited for: ${report.failing.join('; ')}.` });
+    }
+    if (still.length === 0) {
+      return ok({ done: true, ...said, words: `Change ${change} is done: the screen has drawn it and is at rest.` });
+    }
+    // The screen's own waiting ends unsettled only where its time ran out.
+    if (!report.settled || waitedMs >= timeoutMs) {
+      return ok({ done: false, ...said, words: `Change ${change} is not done after ${(waitedMs / 1000).toFixed(1)} s; still on its way: ${still.join('; ')}.` });
+    }
+    // The screen is at rest and the change is not done: its glide is slept through to its end, and a change not yet drawn is looked for again soon.
+    const left = timeoutMs - waitedMs;
+    // oxlint-disable-next-line no-await-in-loop
+    await sleep(Math.max(1, Math.min(left, gliding ? doneAtMs - now : WAIT_POLL_MS)));
+  }
 }
 
 /**
@@ -348,9 +398,9 @@ export function callAgent(method: string, params: unknown, world: World, site?: 
       return ok(Object.entries(METHODS).map(([name, said]) => ({ method: name, params: said.params, what: said.what })));
     case 'console.describe':
       return ok(describeConsole(world));
-    case 'console.settle':
-      // It waits on the screen, and so is answered where calls may wait (`consoleSettle`); never here.
-      return fail('"console.settle" waits on the screen, and is answered by the agent link');
+    case 'console.wait':
+      // It waits on the screen, and so is answered where calls may wait (`consoleWait`); never here.
+      return fail('"console.wait" waits on the screen, and is answered by the agent link');
     case 'library.list':
       return ok(describeLibrary());
     case 'component.define': {

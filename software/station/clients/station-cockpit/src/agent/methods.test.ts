@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { callAgent, consoleSettle, servosOf, stamped, type AgentAnswer, type ServoWorld, type SignalWorld, type SiteWorld, type StationForAgent, type ViewWorld, type World } from './methods.ts';
+import { callAgent, consoleWait, servosOf, stamped, type AgentAnswer, type ServoWorld, type SignalWorld, type SiteWorld, type StationForAgent, type ViewWorld, type World } from './methods.ts';
 import { viewsCall } from './views.ts';
 import { benchForAgent, type BenchForAgent } from './bench.ts';
 import { History } from '../layout/history.ts';
@@ -11,7 +11,8 @@ import type { ViewCamera } from '../layout/views.ts';
 import { applyOperations, EMPTY_BENCH, type BenchConfig } from '../bench/document.ts';
 import { placeOf } from '../bench/place.ts';
 import type { DrawnStyle } from '../../shared/materials.ts';
-import { ChangeLog, type Change, type Changed, type How } from '../console/changes.ts';
+import { ChangeLog, clockOf, type Change, type Changed, type How } from '../console/changes.ts';
+import type { SettleReport } from '../hud/settle.ts';
 import { defineKind } from '../layout/custom.ts';
 import { removeKind } from '../layout/kinds.ts';
 
@@ -187,8 +188,6 @@ const fakeViews = (note: Note = () => undefined, site = 'arc'): ViewWorld => {
 
 /** What the calls to seek and to return to live asked of the world, in their order. */
 const sought: { seek: [number, string[]] | null; live: string[] | null }[] = [];
-/** How long each wait for the screen was asked to last, in milliseconds. */
-const settledFor: number[] = [];
 
 /**
  * A world over the station above, with the layout and its history kept as
@@ -254,10 +253,7 @@ function world(others: string[] = []): World & { log: History<LayoutNode | null>
       sought.push({ seek: null, live: sites.map((one) => one.id) });
       sites.forEach((one) => note({ site: one.id, said: 'its timeline follows the station live' }));
     },
-    settle: async (timeoutMs) => {
-      settledFor.push(timeoutMs);
-      return { settled: true, waitedMs: 12, still: [] };
-    },
+    settle: async () => ({ settled: true, waitedMs: 12, still: [] }),
     changes: () => changes,
     stamp: () => ({ nowMs: changes.now(), change: changes.latest, drawn: changes.latest }),
     library: () => ({
@@ -318,18 +314,131 @@ const benchOf = (at: World, site?: string): Record<string, any> => result(call('
 /** A site's cameras as a read gives them, by name. */
 const camerasOf = async (at: World): Promise<Array<Record<string, any>>> => result(await viewsCall('views.list', null, at)).sites[0].cameras;
 
-describe('waiting for the screen', () => {
-  it('waits as long as asked, five seconds where nothing is said, and answers what the screen was found doing', async () => {
-    settledFor.length = 0;
-    expect(await consoleSettle(null, world())).toEqual({ ok: true, result: { settled: true, waitedMs: 12, still: [] } });
-    expect(await consoleSettle({ timeout: 0.5 }, world())).toMatchObject({ ok: true });
-    expect(settledFor).toEqual([5000, 500]);
+/** The console's clock where a test of waiting begins. */
+const T0 = 1_760_000_000_000;
+
+/**
+ * A world whose clock, drawn change and screen a test moves by hand: what
+ * `console.wait` waits on. The screen is at rest unless `screen` answers
+ * otherwise; time passes only where the waiting sleeps, or `screen` moves it.
+ */
+function waiting(screen: (timeoutMs: number, at: { now: number; drawn: number }) => SettleReport = () => ({ settled: true, waitedMs: 0, still: [] })) {
+  const at = { now: T0, drawn: 0 };
+  const changes = new ChangeLog(() => at.now);
+  const asked: number[] = [];
+  const slept: number[] = [];
+  const made: World = {
+    ...world(),
+    changes: () => changes,
+    stamp: () => ({ nowMs: at.now, change: changes.latest, drawn: Math.min(at.drawn, changes.latest) }),
+    settle: async (timeoutMs) => {
+      asked.push(timeoutMs);
+      return screen(timeoutMs, at);
+    },
+  };
+  const sleep = async (ms: number): Promise<void> => {
+    slept.push(ms);
+    at.now += ms;
+  };
+  return { world: made, changes, at, asked, slept, wait: (params: unknown = null) => consoleWait(params, made, sleep) };
+}
+
+describe('waiting for a change', () => {
+  it('waits as long as asked, five seconds where nothing is said, and answers at once where the screen shows the latest change at rest', async () => {
+    const found = waiting();
+    expect(await found.wait()).toEqual({
+      ok: true,
+      result: { done: true, change: 0, waitedMs: 0, still: [], doneAtMs: null, words: 'Change 0 is done: the screen has drawn it and is at rest.' },
+    });
+    expect(await found.wait({ timeout: 0.5 })).toMatchObject({ ok: true, result: { done: true } });
+    expect(found.asked).toEqual([5000, 500]);
+    expect(found.slept).toEqual([]);
+  });
+
+  // The bug it guards: the screen calls itself at rest while a camera glides to the first point of an orbit just set,
+  // so a wait that asked only the screen answered with the camera half way.
+  it('waits for a camera gliding to the first point of an orbit just set, which the screen itself does not count as on its way', async () => {
+    const found = waiting();
+    const set = found.changes.record({ site: 'arc', view: 'default', said: 'looks through main, which walks 3 viewpoints' }, { by: 'agent', glideMs: 2000 })!;
+    found.at.drawn = 1;
+    found.at.now += 300;
+    const said = result(await found.wait({ change: set.change }));
+    expect(said).toEqual({ done: true, change: 1, waitedMs: 1700, still: [], doneAtMs: T0 + 2000, words: 'Change 1 is done: the screen has drawn it and is at rest.' });
+    // Slept to the moment the receipt gave, then the screen asked again with what was left of the five seconds.
+    expect(found.slept).toEqual([1700]);
+    expect(found.asked).toEqual([5000, 3300]);
+  });
+
+  it('says until when a change is on its way where the time asked for ends first', async () => {
+    const found = waiting();
+    found.changes.record({ site: 'arc', view: 'default', said: 'looks through main, which walks 3 viewpoints' }, { by: 'agent', glideMs: 8000 });
+    found.at.drawn = 1;
+    const said = result(await found.wait({ timeout: 1 }));
+    expect(said).toMatchObject({ done: false, change: 1, waitedMs: 1000, doneAtMs: T0 + 8000, still: [`change 1 is on its way until ${clockOf(T0 + 8000)}`] });
+    expect(said.words).toBe(`Change 1 is not done after 1.0 s; still on its way: change 1 is on its way until ${clockOf(T0 + 8000)}.`);
+    expect(found.slept).toEqual([1000]);
+  });
+
+  it('waits until the screen has drawn the change, however still the screen is', async () => {
+    // The screen draws the change on the third time it is asked.
+    let times = 0;
+    const found = waiting((_, at) => {
+      times += 1;
+      at.drawn = times >= 3 ? 1 : 0;
+      return { settled: true, waitedMs: 0, still: [], frameAtMs: at.now };
+    });
+    found.changes.record({ site: 'arc', robot: 'bus:A|0', said: 'label is now "Lamp"' }, { by: 'agent' });
+    const said = result(await found.wait());
+    expect(said).toMatchObject({ done: true, change: 1, waitedMs: 100, still: [], doneAtMs: T0, frameAtMs: T0 + 100 });
+    expect(found.slept).toEqual([50, 50]);
+
+    // One that is never drawn is said so when the time runs out.
+    const never = waiting();
+    never.changes.record({ site: 'arc', robot: 'bus:A|0', said: 'label is now "Lamp"' }, { by: 'agent' });
+    expect(result(await never.wait({ timeout: 0.1 }))).toMatchObject({ done: false, waitedMs: 100, still: ['change 1 is not drawn yet'] });
+  });
+
+  it('waits for what the screen says is still on its way, and says it where the time ran out', async () => {
+    const found = waiting((timeoutMs, at) => {
+      at.now += timeoutMs;
+      return { settled: false, waitedMs: timeoutMs, still: ['arc view default: robot r still arriving'] };
+    });
+    expect(result(await found.wait({ timeout: 2 }))).toMatchObject({ done: false, change: 0, waitedMs: 2000, still: ['arc view default: robot r still arriving'], doneAtMs: null });
+    expect(found.slept).toEqual([]);
+  });
+
+  it('answers at once where the drawing is failing, whatever is still on its way', async () => {
+    const failing = ['the graphics device was lost'];
+    const found = waiting(() => ({ settled: false, waitedMs: 0, still: [], failing }));
+    found.changes.record({ site: 'arc', view: 'default', said: 'looks through main' }, { by: 'agent', glideMs: 8000 });
+    const said = result(await found.wait());
+    expect(said).toMatchObject({ done: false, change: 1, waitedMs: 0, failing, doneAtMs: T0 + 8000 });
+    expect(said.still).toEqual(['change 1 is not drawn yet', `change 1 is on its way until ${clockOf(T0 + 8000)}`]);
+    expect(said.words).toContain('the graphics device was lost');
+    expect(found.slept).toEqual([]);
+  });
+
+  it('waits for the change named, not for one made after it; and not for one not made yet', async () => {
+    const found = waiting();
+    found.changes.record({ site: 'arc', robot: 'bus:A|0', said: 'label is now "Lamp"' }, { by: 'agent' });
+    found.at.now += 1000;
+    found.changes.record({ site: 'arc', view: 'default', said: 'looks through main' }, { by: 'person', glideMs: 8000 });
+    found.at.drawn = 2;
+    expect(result(await found.wait({ change: 1 }))).toMatchObject({ done: true, change: 1, waitedMs: 0, doneAtMs: T0 });
+    expect(found.slept).toEqual([]);
+    expect(await found.wait({ change: 3 })).toEqual({ ok: false, error: { message: 'there is no change 3 yet: the latest is 2' } });
   });
 
   it('says what is wrong with what it was asked', async () => {
-    expect(await consoleSettle({ timeout: 0 }, world())).toEqual({ ok: false, error: { message: '"timeout" is how long to wait at most, in seconds: 0.1 to 30' } });
-    expect(await consoleSettle({ timeout: '5' }, world())).toMatchObject({ ok: false });
-    expect(await consoleSettle({ wait: 5 }, world())).toEqual({ ok: false, error: { message: '"console.settle" takes "timeout"; not "wait"' } });
+    const found = waiting();
+    expect(await found.wait({ timeout: 0 })).toEqual({ ok: false, error: { message: '"timeout" is how long to wait at most, in seconds: 0.1 to 30' } });
+    expect(await found.wait({ timeout: '5' })).toMatchObject({ ok: false });
+    expect(await found.wait({ wait: 5 })).toEqual({ ok: false, error: { message: '"console.wait" takes "change" and "timeout"; not "wait"' } });
+    expect(await found.wait({ change: -1 })).toMatchObject({ ok: false });
+    expect(await found.wait({ change: 1.5 })).toMatchObject({ ok: false });
+    expect(found.asked).toEqual([]);
+    // It waits on the screen, so the link answers it, where a call may wait.
+    expect(call('console.wait', null, found.world)).toMatchObject({ ok: false });
   });
 });
 
@@ -339,7 +448,7 @@ describe('what an agent is told of the station and the library', () => {
     expect(said.map((entry: { method: string }) => entry.method)).toEqual([
       'agent.describe',
       'console.describe',
-      'console.settle',
+      'console.wait',
       'library.list',
       'component.define',
       'component.remove',
@@ -377,7 +486,7 @@ describe('what an agent is told of the station and the library', () => {
       ok: false,
       error: {
         message:
-          'there is no method "station.fly"; the methods are agent.describe, console.describe, console.settle, library.list, component.define, component.remove, layout.get, layout.set, layout.apply, sites.add, sites.remove, sites.seek, sites.live, signals.pin, signals.unpin, signals.history, layout.undo, layout.redo, layout.reset, bench.describe, bench.apply, bench.undo, bench.redo, bench.orbit, servos.list, servos.move, servos.pose, servos.release, views.list, views.camera, views.view, views.remove, views.visibility',
+          'there is no method "station.fly"; the methods are agent.describe, console.describe, console.wait, library.list, component.define, component.remove, layout.get, layout.set, layout.apply, sites.add, sites.remove, sites.seek, sites.live, signals.pin, signals.unpin, signals.history, layout.undo, layout.redo, layout.reset, bench.describe, bench.apply, bench.undo, bench.redo, bench.orbit, servos.list, servos.move, servos.pose, servos.release, views.list, views.camera, views.view, views.remove, views.visibility',
       },
     });
   });

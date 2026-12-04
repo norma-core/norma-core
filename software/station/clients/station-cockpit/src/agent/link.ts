@@ -14,7 +14,7 @@ import { settleOnceDrawing } from '../hud/settle.ts';
 import { MAX_LANES } from '../session/station.svelte.ts';
 import type { SignalTarget } from '../session/catalogue.ts';
 import { loadWindow } from '../timeline/history.ts';
-import { callAgent, consoleSettle, servosOf, stamped, type AgentAnswer, type ServoWorld, type SignalWorld, type SiteWorld, type StationForAgent, type ViewWorld, type World } from './methods.ts';
+import { callAgent, consoleWait, servosOf, stamped, type AgentAnswer, type ServoWorld, type SignalWorld, type SiteWorld, type StationForAgent, type ViewWorld, type World } from './methods.ts';
 import { servoCall } from './servos.ts';
 import { signalsCall } from './signals.ts';
 import { viewsCall } from './views.ts';
@@ -274,8 +274,8 @@ export function attachAgentLink(world: World): () => void {
     try {
       // A move talks to a station and waits for the joint; a read of history waits for the station; a view camera is
       // read or set here. The rest answer at once.
-      if (method === 'console.settle') {
-        return await consoleSettle(params, world);
+      if (method === 'console.wait') {
+        return await consoleWait(params, world);
       }
       // What a call alters is the agent's change: each method that alters something makes it so where it does (`asAgent`),
       // and answers with the change's receipt.

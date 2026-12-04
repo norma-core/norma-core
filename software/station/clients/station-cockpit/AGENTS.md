@@ -243,10 +243,23 @@ design/out/          captured boards; generated and not kept
   only once the listener returns). `hud/trouble.ts` keeps all three; the
   renderer tells them through `failed` (the first at once, then once a second),
   the page counts them in `data-hud-errors` beside `data-backend`, and
-  `console.settle` answers `settled: false` at once with `failing` while any is
+  `console.wait` answers `done: false` at once with `failing` while any is
   recent (2 s; a lost device until PixiJS has made it again). A blank bench
-  once answered `settled: true`. `electron/main.ts` logs `child-process-gone`.
-- **Settle waits for a slow screen, and does not fail on it.** Where software
+  was once answered as settled. `electron/main.ts` logs `child-process-gone`.
+- **There is one way to wait, and it waits for a change.** `console.wait`
+  (`consoleWait` in `agent/methods.ts`) takes a change's number, the latest
+  where none is named, and answers once that change is done: its `doneAtMs`
+  has passed, the screen has drawn it (`drawn` of the stamp), and the screen
+  is at rest as `settle` in `hud/settle.ts` judges it. The screen's own
+  judgement leaves out a camera gliding to the first point of an orbit just
+  set (see the orbit rule); the change's `doneAtMs` has that glide in it, so
+  the wait covers it, and sleeps to that moment rather than asking the
+  screen again and again. It is bounded by its timeout (0.1 to 30 s, 5 where
+  none is said; `answerMsOf` gives the call 35 s), and then says what is
+  still on its way and until when. A picture waits the same way for the
+  latest change, 3 s at most. There is no `console.settle` any more, and no
+  alias for it.
+- **The screen waits for a slow frame, and does not fail on it.** Where software
   draws (CI's SwiftShader), the HUD takes seconds to start and a frame can take
   several seconds. `settleOnceDrawing` waits for a screen not yet drawing;
   each frame request gets the caller's remaining timeout, including time
@@ -977,8 +990,10 @@ design/out/          captured boards; generated and not kept
   the new orbit's `travel` seconds, and the orbit's clock starts where that
   glide ends (started with it, the first rest was shorter by the glide; a time
   before the start is the first point, at rest). The glide is the walk's, and
-  `unsettled()` does not wait for it: with `travel: 10` a picture waited
-  10 s. A `dwell` of 0 with several points is no rest at all; only `dwell`
+  `unsettled()` does not count it; `console.wait` waits for it by the
+  change's `doneAtMs`, at most its timeout, so a picture after an orbit with
+  `travel: 10` waits its 3 s and says until when the camera is on its way.
+  A `dwell` of 0 with several points is no rest at all; only `dwell`
   and `travel` both 0 hold the first point (0 held it for good before, in
   silence). A target that names no robot on the bench is looked at as the
   middle of the bench, and `views.camera` and `bench.orbit` say so in
