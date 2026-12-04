@@ -317,12 +317,16 @@ const camerasOf = async (at: World): Promise<Array<Record<string, any>>> => resu
 /** The console's clock where a test of waiting begins. */
 const T0 = 1_760_000_000_000;
 
+/** The screen at rest, as the real one answers: asked with no time to answer in, it can only say that nothing was sent to be drawn since. */
+const atRest = (timeoutMs: number): SettleReport =>
+  timeoutMs > 0 ? { settled: true, waitedMs: 0, still: [] } : { settled: false, waitedMs: 0, still: ['the latest change is not yet sent to be drawn'] };
+
 /**
  * A world whose clock, drawn change and screen a test moves by hand: what
  * `console.wait` waits on. The screen is at rest unless `screen` answers
  * otherwise; time passes only where the waiting sleeps, or `screen` moves it.
  */
-function waiting(screen: (timeoutMs: number, at: { now: number; drawn: number }) => SettleReport = () => ({ settled: true, waitedMs: 0, still: [] })) {
+function waiting(screen: (timeoutMs: number, at: { now: number; drawn: number }) => SettleReport = atRest) {
   const at = { now: T0, drawn: 0 };
   const changes = new ChangeLog(() => at.now);
   const asked: number[] = [];
@@ -377,6 +381,8 @@ describe('waiting for a change', () => {
     expect(said).toMatchObject({ done: false, change: 1, waitedMs: 1000, doneAtMs: T0 + 8000, still: [`change 1 is on its way until ${clockOf(T0 + 8000)}`] });
     expect(said.words).toBe(`Change 1 is not done after 1.0 s; still on its way: change 1 is on its way until ${clockOf(T0 + 8000)}.`);
     expect(found.slept).toEqual([1000]);
+    // The bug it guards: asked again with no time left, the screen said it had been sent nothing, and that was told as still on its way.
+    expect(found.asked).toEqual([1000]);
   });
 
   it('waits until the screen has drawn the change, however still the screen is', async () => {

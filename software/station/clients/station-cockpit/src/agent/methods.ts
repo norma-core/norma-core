@@ -347,33 +347,37 @@ export async function consoleWait(params: unknown, world: World, sleep: Sleep = 
   const doneAtMs = log.get(change)?.doneAtMs ?? null;
   const timeoutMs = seconds * 1000;
   const start = log.now();
+  let screen = await world.settle(timeoutMs);
   for (;;) {
-    // oxlint-disable-next-line no-await-in-loop
-    const report = await world.settle(Math.max(0, timeoutMs - (log.now() - start)));
     const now = log.now();
     const waitedMs = Math.round(now - start);
     const gliding = doneAtMs !== null && now < doneAtMs;
     const still = [
       ...(world.stamp().drawn < change ? [`change ${change} is not drawn yet`] : []),
       ...(gliding ? [`change ${change} is on its way until ${clockOf(doneAtMs)}`] : []),
-      ...report.still,
+      ...screen.still,
     ];
-    const frame = typeof report.frameAtMs === 'number' ? { frameAtMs: report.frameAtMs } : {};
+    const frame = typeof screen.frameAtMs === 'number' ? { frameAtMs: screen.frameAtMs } : {};
     const said = { change, waitedMs, still, doneAtMs, ...frame };
-    if (report.failing && report.failing.length > 0) {
-      return ok({ done: false, ...said, failing: report.failing, words: `The screen is not drawing what it was sent, so change ${change} cannot be waited for: ${report.failing.join('; ')}.` });
+    if (screen.failing && screen.failing.length > 0) {
+      return ok({ done: false, ...said, failing: screen.failing, words: `The screen is not drawing what it was sent, so change ${change} cannot be waited for: ${screen.failing.join('; ')}.` });
     }
     if (still.length === 0) {
       return ok({ done: true, ...said, words: `Change ${change} is done: the screen has drawn it and is at rest.` });
     }
     // The screen's own waiting ends unsettled only where its time ran out.
-    if (!report.settled || waitedMs >= timeoutMs) {
+    if (!screen.settled || waitedMs >= timeoutMs) {
       return ok({ done: false, ...said, words: `Change ${change} is not done after ${(waitedMs / 1000).toFixed(1)} s; still on its way: ${still.join('; ')}.` });
     }
     // The screen is at rest and the change is not done: its glide is slept through to its end, and a change not yet drawn is looked for again soon.
-    const left = timeoutMs - waitedMs;
     // oxlint-disable-next-line no-await-in-loop
-    await sleep(Math.max(1, Math.min(left, gliding ? doneAtMs - now : WAIT_POLL_MS)));
+    await sleep(Math.max(1, Math.min(timeoutMs - waitedMs, gliding ? doneAtMs - now : WAIT_POLL_MS)));
+    const left = timeoutMs - (log.now() - start);
+    // With no time left the screen is not asked again: it could only say it had no time to answer in, and it was at rest when last asked.
+    if (left > 0) {
+      // oxlint-disable-next-line no-await-in-loop
+      screen = await world.settle(left);
+    }
   }
 }
 
