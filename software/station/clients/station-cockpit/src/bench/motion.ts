@@ -386,34 +386,56 @@ export function voltageFloorDecivolts(live: ServoState): number {
   return Math.max(floor, live.voltageMinDecivolts ?? 0);
 }
 
-/** Why a motor may not be moved or read for a move, or null where it may. */
-function movable(motor: MotorFacts): string | null {
+/** What a judgement of a motor is about: which of the things that keep it from being moved. */
+export type MotorTroubleKind = 'no reading' | 'error' | 'no range' | 'fault' | 'voltage' | 'temperature' | 'current' | 'old reading';
+
+/** One thing that keeps a motor from being moved: which it is, and in words. */
+export interface MotorTrouble {
+  kind: MotorTroubleKind;
+  said: string;
+}
+
+/**
+ * Everything that keeps a motor from being moved, in the order a move checks
+ * them: no reading, an error the bus reports, no calibrated range, a fault in
+ * its status, a voltage under its floor, heat or current past the guards, a
+ * reading too old. A motor with no reading has nothing else to judge. These
+ * are the console's judgements of a servo; whoever says what is wrong with
+ * one says these (`agent/problems.ts`), so that no second threshold is kept.
+ */
+export function motorTroubles(motor: MotorFacts): MotorTrouble[] {
   if (!motor.live) {
-    return `the station has no reading for motor ${motor.id}`;
+    return [{ kind: 'no reading', said: `the station has no reading for motor ${motor.id}` }];
   }
+  const troubles: MotorTrouble[] = [];
   if (motor.error) {
-    return `motor ${motor.id} reports ${motor.error}`;
+    troubles.push({ kind: 'error', said: `motor ${motor.id} reports ${motor.error}` });
   }
   if (!motor.range.calibrated) {
-    return `motor ${motor.id} has no calibrated range; the console will not guess where it may go`;
+    troubles.push({ kind: 'no range', said: `motor ${motor.id} has no calibrated range; the console will not guess where it may go` });
   }
   if (motor.live.status !== 0) {
-    return `motor ${motor.id} has status ${motor.live.status}; clear the fault before moving it`;
+    troubles.push({ kind: 'fault', said: `motor ${motor.id} has status ${motor.live.status}; clear the fault before moving it` });
   }
   const floor = voltageFloorDecivolts(motor.live);
   if (motor.live.voltageDecivolts < floor) {
-    return `the motor reads ${(motor.live.voltageDecivolts / 10).toFixed(1)} V, below its floor of ${(floor / 10).toFixed(1)} V`;
+    troubles.push({ kind: 'voltage', said: `the motor reads ${(motor.live.voltageDecivolts / 10).toFixed(1)} V, below its floor of ${(floor / 10).toFixed(1)} V` });
   }
   if (motor.live.temperatureC > MOTION.temperatureGuardC) {
-    return `motor ${motor.id} is ${motor.live.temperatureC} C, above ${MOTION.temperatureGuardC} C`;
+    troubles.push({ kind: 'temperature', said: `motor ${motor.id} is ${motor.live.temperatureC} C, above ${MOTION.temperatureGuardC} C` });
   }
   if (motor.live.current > MOTION.currentGuardMa) {
-    return `motor ${motor.id} draws ${motor.live.current} mA at rest`;
+    troubles.push({ kind: 'current', said: `motor ${motor.id} draws ${motor.live.current} mA at rest` });
   }
   if (motor.ageMs !== null && motor.ageMs > MOTION.oldestReadingMs) {
-    return `the reading of motor ${motor.id} is ${Math.round(motor.ageMs)} ms old`;
+    troubles.push({ kind: 'old reading', said: `the reading of motor ${motor.id} is ${Math.round(motor.ageMs)} ms old` });
   }
-  return null;
+  return troubles;
+}
+
+/** Why a motor may not be moved or read for a move, the first reason there is; or null where it may. */
+function movable(motor: MotorFacts): string | null {
+  return motorTroubles(motor)[0]?.said ?? null;
 }
 
 /** The target a ask makes, checked against the step bound and the calibrated range. */
