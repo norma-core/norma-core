@@ -82,3 +82,9 @@ Where:
 | joints                           | list<struct{<br/>range_min: u32, <br/>range_max: u32, <br/>position: u32, <br/>position_norm: f32, <br/>goal: u32, <br/>goal_norm: f32, <br/>current_ma: u32, <br/>velocity: u32<br/>}> | per-servo telemetry, raw + normalized           |
 | images                           | list<struct{jpeg:binary}>                                                                                                                                                               | one JPEG blob per camera, embedded              |
 | task                             | string                                                                                                                                                                                  | natural-language task                           |
+
+The images are 224x224, the size normvla records. For LeRobot export using these
+images by default, or original camera frames with `--video-source usbvideo`, see
+[`lerobot-export-py`](../../../software/station/examples/lerobot-export-py/).
+Its `to_lerobot.py` command also converts existing `dataset-generator` Parquet
+files directly, without connecting to a station or requiring extra metadata columns.
