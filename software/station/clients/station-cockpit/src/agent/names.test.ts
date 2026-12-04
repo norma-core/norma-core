@@ -1,0 +1,442 @@
+import { describe, expect, it } from 'vitest';
+import elrobotFollower from '../../../station-viewer/public/devices/elrobot/elrobot_follower.urdf?raw';
+import so101Follower from '../../../station-viewer/public/devices/so101/so101_robot_follower.urdf?raw';
+import lampUrdf from '../../../../../../hardware/lamp/simulation/nc_lamp.urdf?raw';
+import { EMPTY_BENCH, resolveBench } from '../bench/document.ts';
+import type { BusFacts, StationFacts } from '../bench/facts.ts';
+import { driveOf } from '../robot/pose.ts';
+import { parseUrdf } from '../robot/urdf.ts';
+import {
+  angleOf,
+  degreesOfStep,
+  degreesSaid,
+  jointNamed,
+  jointOfMotor,
+  jointsOf,
+  linkNamed,
+  positionOf,
+  readingNamed,
+  readingOf,
+  robotNamed,
+  robotOfBus,
+  servoLine,
+  signalLabel,
+  stationCameraNamed,
+  ticksOfStep,
+  turnsSaid,
+  type NamedJoint,
+  type NamedRobot,
+  type SeenSignal,
+} from './names.ts';
+
+const SITE = 'bench-a';
+const QUEUE = 'st3215/inference';
+
+/** A servo bus as a frame reports it: every motor in the middle of a calibrated range of 2,000 ticks, free. */
+function bus(adapter: string, port: string, ids: readonly number[]): BusFacts {
+  return {
+    key: `${adapter}|${port}`,
+    device: 'st3215',
+    port,
+    adapter,
+    vid: null,
+    pid: null,
+    baud: null,
+    product: null,
+    motors: ids.map((id) => ({
+      id,
+      range: { min: 1000, max: 3000, calibrated: true },
+      live: { position: 2000, velocity: 0, current: 0, voltageDecivolts: 120, voltageMinDecivolts: null, voltageMaxDecivolts: null, temperatureC: 30, torque: false, moving: false, status: 0, goal: 2000 },
+      ageMs: 0,
+      error: null,
+    })),
+    listed: [...ids],
+    voltageDecivolts: 120,
+  };
+}
+
+/** The lamp's motors are 11 to 15, so a joint's number is never its motor's; three servos match no model the console knows. */
+const LAMP = '5A00000001|/dev/ttyACM0';
+const ARM = '5A00000002|/dev/ttyACM1';
+const ELROBOT = '5A00000003|/dev/ttyACM2';
+const UNKNOWN = '5A00000004|/dev/ttyACM3';
+const CAMERA = 'camera:usbvideo/EA0000001/frames';
+const THERMAL = 'camera:hikmicro-thermal/EA0000002';
+
+const facts: StationFacts = {
+  frameId: '1',
+  timeMs: 0,
+  servoDevices: [
+    {
+      id: 'st3215',
+      buses: [
+        bus('5A00000001', '/dev/ttyACM0', [11, 12, 13, 14, 15]),
+        bus('5A00000002', '/dev/ttyACM1', [1, 2, 3, 4, 5, 6]),
+        bus('5A00000003', '/dev/ttyACM2', [1, 2, 3, 4, 5, 6, 7, 8]),
+        bus('5A00000004', '/dev/ttyACM3', [1, 2, 3]),
+      ],
+    },
+  ],
+  jointQueues: [],
+  mirroring: [],
+  cameras: [
+    { id: 'usbvideo/EA0000001/frames', device: 'usbvideo', type: 'QDT_USB_VIDEO_FRAMES', pointer: null },
+    { id: 'hikmicro-thermal/EA0000002', device: 'hikmicro-thermal', type: 'QDT_HIKMICRO_THERMAL', pointer: null },
+  ],
+  queues: [],
+};
+
+/** The bench as the console resolves it: a Lamp, an SO-101 follower, an ElRobot follower and an arm of no known model, each as the bench labels it. */
+const bench = resolveBench(facts, { ...EMPTY_BENCH, things: { [`bus:${LAMP}`]: { jointMotors: [11, 12, 13, 14, 15] } } });
+const resolved: readonly NamedRobot[] = bench.robots;
+const [lampUnread, armUnread, elrobotUnread, unknown] = [resolved[0]!, resolved[1]!, resolved[2]!, resolved[3]!];
+/** The same robots once the description the station serves has been read. */
+const lamp: NamedRobot = { ...lampUnread, joints: parseUrdf(lampUrdf).joints };
+const arm: NamedRobot = { ...armUnread, joints: parseUrdf(so101Follower).joints };
+const elrobot: NamedRobot = { ...elrobotUnread, joints: parseUrdf(elrobotFollower).joints };
+const robots = [lamp, arm, elrobot, unknown];
+
+/** No model the console knows has two joints or two links that differ in case only: a robot made up to have them. */
+const twin: NamedRobot = { key: 'bus:5A00000005|/dev/ttyACM4', label: 'Twin', jointMotors: [1, 2], device: { motors: [[{ name: 'Elbow' }], [{ name: 'elbow' }]], links: ['Arm', 'arm'] } };
+
+const jointOf = (said: unknown, robot: NamedRobot): NamedJoint => {
+  const found = jointNamed(said, robot);
+  if ('problem' in found) {
+    throw new Error(found.problem);
+  }
+  return found.joint;
+};
+const shoulder = jointOf('shoulder', lamp);
+const gripper = jointOf('rev_motor_08', elrobot);
+
+/** A servo's reading as the catalogue has it. */
+const reading = (onBus: string, motor: number, field: string): SeenSignal => ({
+  id: `${QUEUE}#buses[${onBus}].motors[${motor}].${field}`,
+  path: `buses[${onBus}].motors[${motor}].${field}`,
+  label: `${onBus.split('/').at(-1)} · ${motor} · ${field}`,
+  servo: { bus: onBus, motor, field },
+});
+const CPU: SeenSignal = { id: 'system#cpu[0].usage', path: 'cpu[0].usage' };
+const seen: SeenSignal[] = [
+  CPU,
+  ...[11, 12, 13, 14, 15].flatMap((motor) => [reading(LAMP, motor, 'position'), reading(LAMP, motor, 'current')]),
+  ...[1, 2, 3, 4, 5, 6].map((motor) => reading(ARM, motor, 'position')),
+  ...[1, 2, 3].map((motor) => reading(UNKNOWN, motor, 'position')),
+];
+
+describe('a robot by what was said', () => {
+  /** The key of the robot found, or the refusal. */
+  const named = (said: unknown, among: readonly NamedRobot[] = robots): string => {
+    const found = robotNamed(said, among, SITE);
+    return 'robot' in found ? found.robot.key : found.problem;
+  };
+
+  it('is the bench\'s own: each robot is named as the bench labels it', () => {
+    // The rest of this file stands on these labels.
+    expect(robots.map((robot) => robot.label)).toEqual(['Lamp', 'SO-101 follower', 'ElRobot follower', 'Arm 1']);
+  });
+
+  it('finds it by its label, exactly and then without regard to case', () => {
+    expect(named('Lamp')).toBe(`bus:${LAMP}`);
+    expect(named(' lamp ')).toBe(`bus:${LAMP}`);
+    expect(named('so-101 FOLLOWER')).toBe(`bus:${ARM}`);
+    // Catches the wrong one of two robots that differ in case only: said exactly, it is the one so written.
+    const twins = [lamp, { ...arm, label: 'lamp' }];
+    expect(named('Lamp', twins)).toBe(`bus:${LAMP}`);
+    expect(named('lamp', twins)).toBe(`bus:${ARM}`);
+  });
+
+  it('goes on finding it by its key, as calls name it today', () => {
+    // Catches a call that worked yesterday refused today: the key whole, with "bus:" left off, and qualified with its site.
+    expect(named(`bus:${LAMP}`)).toBe(`bus:${LAMP}`);
+    expect(named(LAMP)).toBe(`bus:${LAMP}`);
+    expect(named(`${SITE}:bus:${LAMP}`)).toBe(`bus:${LAMP}`);
+    // A key is its robot's even where another robot is labelled with it.
+    expect(named(`bus:${LAMP}`, [lamp, { ...arm, label: `bus:${LAMP}` }])).toBe(`bus:${LAMP}`);
+  });
+
+  it('refuses a label two robots share, with the key of each', () => {
+    // Catches the first of two Lamps answered, or moved, where the other was meant.
+    const twins = [lamp, { ...arm, label: 'Lamp' }, elrobot];
+    expect(named('Lamp', twins)).toBe(`more than one robot on site bench-a is called "Lamp"; name it by its key: bus:${LAMP} (Lamp), bus:${ARM} (Lamp)`);
+    // Without regard to case two robots may be meant where neither is written so.
+    expect(named('LAMP', [lamp, { ...arm, label: 'lamp' }])).toBe(`more than one robot on site bench-a is called "LAMP"; name it by its key: bus:${LAMP} (Lamp), bus:${ARM} (lamp)`);
+  });
+
+  it('refuses what names none, with the labels there are', () => {
+    expect(named('Lmap')).toBe('there is no robot "Lmap" on site bench-a; its robots are Lamp, SO-101 follower, ElRobot follower, Arm 1');
+    expect(named('Lamp', [])).toBe('there is no robot "Lamp" on site bench-a; its robots are none');
+    expect(named(42)).toBe('42 is no robot: a robot is its label on the screen ("Lamp"), or its key ("bus:…")');
+    expect(named('  ')).toBe('"  " is no robot: a robot is its label on the screen ("Lamp"), or its key ("bus:…")');
+  });
+
+  it('is found again by its bus', () => {
+    expect(robotOfBus(LAMP, robots)).toBe(lamp);
+    expect(robotOfBus('5A00000009|/dev/ttyACM9', robots)).toBeNull();
+  });
+});
+
+describe('a joint by what was said', () => {
+  const named = (said: unknown, robot: NamedRobot): string => {
+    const found = jointNamed(said, robot);
+    return 'joint' in found ? `${found.joint.name} (joint ${found.joint.number}, motor ${found.joint.motor})` : found.problem;
+  };
+
+  it('finds it by its name in the description, with its motor and what degrees need', () => {
+    // Catches a joint's number taken for its motor: the lamp's shoulder is joint 2 and motor 12.
+    expect(shoulder).toEqual({
+      robot: 'Lamp',
+      key: `bus:${LAMP}`,
+      name: 'shoulder',
+      number: 2,
+      bus: LAMP,
+      motor: 12,
+      mirror: false,
+      drive: expect.objectContaining({ lower: 0.610865, upper: 1.832596, prismatic: false }),
+      range: { min: 1000, max: 3000, calibrated: true },
+    });
+    expect(named('Shoulder', lamp)).toBe('shoulder (joint 2, motor 12)');
+    expect(named('rev_motor_03', elrobot)).toBe('rev_motor_03 (joint 3, motor 3)');
+  });
+
+  it('goes on finding it by its number, counted from 1 at the base', () => {
+    expect(jointOf(2, lamp)).toEqual(shoulder);
+    // The SO-101's joints are named by numbers in its description: the name and the number are the same joint.
+    expect(jointOf('3', arm)).toEqual(jointOf(3, arm));
+    expect(named('3', arm)).toBe('3 (joint 3, motor 3)');
+  });
+
+  it('names a servo that drives several joints by the first, which the others follow', () => {
+    // Catches the ElRobot's jaws being taken for joints of their own: one servo closes both and turns the gear, mirrored.
+    expect(gripper).toMatchObject({ name: 'rev_motor_08', number: 8, motor: 8, mirror: true });
+    expect(jointOf('rev_motor_08_2', elrobot)).toEqual(gripper);
+    expect(jointsOf(elrobot).map((joint) => joint.name)).toEqual(['rev_motor_01', 'rev_motor_02', 'rev_motor_03', 'rev_motor_04', 'rev_motor_05', 'rev_motor_06', 'rev_motor_07', 'rev_motor_08']);
+  });
+
+  it('refuses a name the description has not, with the names there are', () => {
+    expect(named('sholder', lamp)).toBe('Lamp\'s description has no joint "sholder"; its joints are base_yaw, shoulder, elbow, wrist, head_roll');
+    // Text is a name and never a number: the lamp has no joint called "2".
+    expect(named('2', lamp)).toBe('Lamp\'s description has no joint "2"; its joints are base_yaw, shoulder, elbow, wrist, head_roll');
+    for (const number of [0, 6, 1.5]) {
+      expect(named(number, lamp)).toBe(`Lamp (bus:${LAMP}) has 5 joints, counted from 1 at the base: base_yaw, shoulder, elbow, wrist, head_roll`);
+    }
+    expect(named(null, lamp)).toBe('null is no joint: a joint is its name in its robot\'s description ("shoulder"), or its number counted from 1 at the base');
+  });
+
+  it('takes numbers only for a robot the console has no description of, and says why', () => {
+    // Three servos match no model: its joints have no names, and a number or a motor still finds one.
+    expect(named('shoulder', unknown)).toBe(
+      `the console has no description of Arm 1 (bus:${UNKNOWN}), so its joints have no names; name one by its number, counted from 1 at the base, or its servo by "bus" and "motor"`,
+    );
+    expect(jointOf(2, unknown)).toEqual({ robot: 'Arm 1', key: `bus:${UNKNOWN}`, name: null, number: 2, bus: UNKNOWN, motor: 2, mirror: null, drive: null, range: { min: 1000, max: 3000, calibrated: true } });
+    expect(named(4, unknown)).toBe(`Arm 1 (bus:${UNKNOWN}) has 3 joints, counted from 1 at the base`);
+    // The little a call has of a robot today is such a robot.
+    expect(named(1, { key: `bus:${LAMP}`, label: 'Lamp', jointMotors: [11, 12] })).toBe('null (joint 1, motor 11)');
+  });
+
+  it('has a name before the description is read, and its limits after', () => {
+    expect(jointOf('shoulder', lampUnread)).toEqual({ ...shoulder, drive: null });
+  });
+
+  it('is found again by its motor', () => {
+    expect(jointOfMotor(12, lamp)).toEqual(shoulder);
+    expect(jointOfMotor(2, lamp)).toBeNull();
+  });
+
+  it('is the one written so where two differ in case only, and neither where it is written as neither', () => {
+    expect(named('elbow', twin)).toBe('elbow (joint 2, motor 2)');
+    expect(named('ELBOW', twin)).toBe('more than one joint of Twin is called "ELBOW"; name it as its description writes it: Elbow, elbow');
+  });
+});
+
+describe('a link by what was said', () => {
+  const named = (said: unknown, robot: NamedRobot): string => {
+    const found = linkNamed(said, robot);
+    return 'link' in found ? found.link : found.problem;
+  };
+
+  it('finds it by its name in the description, as the description writes it', () => {
+    // Catches a place given a link as it was typed, which the bench then has no frame for.
+    expect(named('head', lamp)).toBe('head');
+    expect(named('HEAD', lamp)).toBe('head');
+    expect(named('joint_01_1', elrobot)).toBe('Joint_01_1');
+  });
+
+  it('refuses a name the description has not, with the links there are', () => {
+    expect(named('hed', lamp)).toBe('Lamp\'s description has no link "hed"; its links are base_link, turntable, upper_arm, forearm, neck, head');
+    expect(named('head', unknown)).toBe(`the console has no description of Arm 1 (bus:${UNKNOWN}), so it knows no link of it`);
+    expect(named(3, lamp)).toBe('3 is no link: a link is its name in its robot\'s description ("head")');
+    expect(named('arm', twin)).toBe('arm');
+    expect(named('ARM', twin)).toBe('more than one link of Twin is called "ARM"; name it as its description writes it: Arm, arm');
+  });
+});
+
+describe('a station camera by what was said', () => {
+  const named = (said: unknown, among = bench.cameras): string => {
+    const found = stationCameraNamed(said, among, SITE);
+    return 'camera' in found ? found.camera.key : found.problem;
+  };
+
+  it('finds it by its label, exactly and then without regard to case, and by its key', () => {
+    // Catches a camera's key, which a call names it by today, refused once its label is taken too.
+    expect(named('Camera 1')).toBe(CAMERA);
+    expect(named('thermal 1')).toBe(THERMAL);
+    expect(named(CAMERA)).toBe(CAMERA);
+  });
+
+  it('refuses a label two cameras share, and what names none', () => {
+    const twins = [bench.cameras[0]!, { ...bench.cameras[1]!, label: 'Camera 1' }];
+    expect(named('Camera 1', twins)).toBe(`more than one station camera on site bench-a is called "Camera 1"; name it by its key: ${CAMERA} (Camera 1), ${THERMAL} (Camera 1)`);
+    expect(named('Camera 9')).toBe('there is no station camera "Camera 9" on site bench-a; its station cameras are Camera 1, Thermal 1');
+    expect(named(undefined)).toBe('undefined is no station camera: a station camera is its label on the screen ("Camera 1"), or its key ("camera:…")');
+  });
+});
+
+describe('a servo\'s reading by robot, joint and field', () => {
+  const named = (said: { robot?: unknown; joint?: unknown; field?: unknown }): string => {
+    const found = readingNamed(said, robots, seen, SITE);
+    return 'id' in found ? found.id : found.problem;
+  };
+
+  it('is the id calls take a signal by today', () => {
+    // Catches a reading named in the bench's words that is another signal than the one a lane and a read take by id.
+    expect(named({ robot: 'Lamp', joint: 'shoulder' })).toBe(`${QUEUE}#buses[${LAMP}].motors[12].position`);
+    expect(named({ robot: 'lamp', joint: 'Shoulder', field: 'current' })).toBe(`${QUEUE}#buses[${LAMP}].motors[12].current`);
+    expect(readingNamed({ robot: 'Lamp', joint: 'shoulder', field: 'current' }, robots, seen, SITE)).toMatchObject({ joint: shoulder, field: 'current' });
+  });
+
+  it('goes on taking a robot\'s key and a joint\'s number, and a bus and a motor', () => {
+    // Catches today's two forms of a servo's reading landing on another signal than they did.
+    expect(named({ robot: `bus:${LAMP}`, joint: 2 })).toBe(`${QUEUE}#buses[${LAMP}].motors[12].position`);
+    expect(named({ robot: LAMP, joint: 2 })).toBe(`${QUEUE}#buses[${LAMP}].motors[12].position`);
+    expect(readingOf(LAMP, 12, 'position', seen)).toEqual({ id: `${QUEUE}#buses[${LAMP}].motors[12].position` });
+    expect(named({ robot: 'Arm 1', joint: 3 })).toBe(`${QUEUE}#buses[${UNKNOWN}].motors[3].position`);
+  });
+
+  it('refuses in the words of what was wrong', () => {
+    expect(named({ robot: 'Lamp', joint: 'shoulder', field: 'torque' })).toBe('"field" is what is read off the servo: position, place, goal, speed, current, voltage, temperature');
+    expect(named({ robot: 'Lmap', joint: 'shoulder' })).toBe('there is no robot "Lmap" on site bench-a; its robots are Lamp, SO-101 follower, ElRobot follower, Arm 1');
+    expect(named({ robot: 'Lamp', joint: 'knee' })).toBe('Lamp\'s description has no joint "knee"; its joints are base_yaw, shoulder, elbow, wrist, head_roll');
+    expect(named({ robot: 'SO-101 follower', joint: 3, field: 'current' })).toBe(`the console has seen no current of motor 3 on bus ${ARM}; the motors it has seen there are 1, 2, 3, 4, 5, 6`);
+    expect(named({ robot: 'ElRobot follower', joint: 'rev_motor_01' })).toBe(`the console has seen no position of motor 1 on bus ${ELROBOT}; it has seen no motor report there`);
+  });
+
+  it('is shown on a lane in the bench\'s words', () => {
+    expect(signalLabel(reading(LAMP, 12, 'position'), robots)).toBe('Lamp shoulder');
+    expect(signalLabel(reading(LAMP, 12, 'current'), robots)).toBe('Lamp shoulder · current');
+    // A joint the description names by a number is said as one, or it would read as the third follower.
+    expect(signalLabel(reading(ARM, 3, 'position'), robots)).toBe('SO-101 follower joint 3');
+    // Without a description, and for a motor that drives no joint, the motor is what there is to say.
+    expect(signalLabel(reading(UNKNOWN, 2, 'temperature'), robots)).toBe('Arm 1 motor 2 · temperature');
+    expect(signalLabel(reading(LAMP, 2, 'position'), robots)).toBe('Lamp motor 2');
+  });
+
+  it('leaves any other signal the name it has', () => {
+    expect(signalLabel(CPU, robots)).toBe('cpu[0].usage');
+    expect(signalLabel({ id: 'system#load' }, robots)).toBe('system#load');
+    expect(signalLabel(reading('5A00000009|/dev/ttyACM9', 1, 'position'), robots)).toBe('ttyACM9 · 1 · position');
+  });
+});
+
+describe('degrees beside ticks', () => {
+  /** What a function answered, or its refusal. */
+  const said = (answer: object): unknown => ('problem' in answer ? answer.problem : Object.values(answer)[0]);
+
+  it('makes a step in degrees the servo\'s ticks, signed by the description', () => {
+    expect(ticksOfStep(10, shoulder)).toEqual({ ticks: 114 });
+    expect(degreesOfStep(64, shoulder)).toEqual({ degrees: 5.625 });
+    // The ElRobot's gripper is mirrored: more degrees by its description are fewer ticks.
+    expect(ticksOfStep(10, gripper)).toEqual({ ticks: -114 });
+    expect(degreesOfStep(64, gripper)).toEqual({ degrees: -5.625 });
+    // The sign is the description's alone, and is known before the description's limits are read.
+    expect(ticksOfStep(10, jointOf('shoulder', lampUnread))).toEqual({ ticks: 114 });
+  });
+
+  it('brings a step of ticks back as the ticks it was', () => {
+    for (const joint of [shoulder, gripper]) {
+      for (let ticks = -64; ticks <= 64; ticks += 1) {
+        expect(said(ticksOfStep(said(degreesOfStep(ticks, joint)) as number, joint))).toBe(ticks);
+      }
+    }
+  });
+
+  it('gives a position its angle by the description, and the angle its position', () => {
+    // Every motor of the bench sits in the middle of its range: the shoulder half way from 35 to 105 degrees.
+    expect(said(angleOf(2000, shoulder))).toBeCloseTo(70, 3);
+    expect(positionOf(70, shoulder)).toEqual({ position: 2000 });
+    expect(said(angleOf(1000, gripper))).toBeCloseTo(126.211, 2);
+    expect(positionOf(0, gripper)).toEqual({ position: 3000 });
+    for (const joint of [shoulder, gripper]) {
+      for (let position = 1000; position <= 3000; position += 37) {
+        expect(positionOf(said(angleOf(position, joint)) as number, joint)).toEqual({ position });
+      }
+    }
+  });
+
+  it('refuses an angle outside the joint\'s range, with the range', () => {
+    // Catches a joint sent to its limit in silence when asked for an angle it has not.
+    expect(said(positionOf(120, shoulder))).toBe('Lamp\'s shoulder goes from 35.0° to 105.0° by the description; 120.0° is outside that');
+    expect(said(positionOf(130, gripper))).toBe('ElRobot follower\'s rev_motor_08 goes from 0.0° to 126.2° by the description; 130.0° is outside that');
+    // An end as an answer writes it is that end.
+    expect(positionOf(105, shoulder)).toEqual({ position: 3000 });
+    expect(positionOf(35, shoulder)).toEqual({ position: 1000 });
+  });
+
+  it('says why a joint has no angle or no direction', () => {
+    const second = jointOf(2, unknown);
+    expect(said(ticksOfStep(10, second))).toBe('the console has no description of Arm 1\'s joint 2, so it does not know which way more ticks turn it; say a step there in ticks');
+    expect(said(degreesOfStep(64, second))).toBe('the console has no description of Arm 1\'s joint 2, so it does not know which way more ticks turn it; a step there is said in ticks');
+    expect(said(angleOf(2000, second))).toBe('Arm 1\'s motor 2 has no angle by the description: the console has no description of Arm 1\'s joint 2');
+    expect(said(positionOf(70, jointOf('shoulder', lampUnread)))).toBe('Lamp\'s shoulder has no angle by the description: the console has not read where the description has it begin and end');
+    expect(said(angleOf(2000, { ...shoulder, range: { min: 0, max: 4095, calibrated: false } }))).toBe('Lamp\'s shoulder has no angle by the description: its servo has no calibrated range');
+    expect(said(angleOf(2000, { ...shoulder, range: null }))).toBe('Lamp\'s shoulder has no angle by the description: the station shows no motor 12 on its bus');
+    // A jaw of the ElRobot slides: laid out by its own joint of the description, it has a distance.
+    const jaw = { name: 'rev_motor_08_1' };
+    const sliding = { ...gripper, name: jaw.name, mirror: false, drive: driveOf(elrobot.joints!.find((joint) => joint.name === jaw.name), jaw) };
+    expect(said(angleOf(2000, sliding))).toBe('ElRobot follower\'s rev_motor_08_1 has no angle by the description: it slides, and has a distance in place of an angle');
+    expect(turnsSaid(sliding)).toBe('more ticks slide rev_motor_08_1 toward its upper limit, by the description');
+  });
+
+  it('says which way more ticks turn a joint, by the description', () => {
+    expect(turnsSaid(shoulder)).toBe('more ticks turn shoulder toward its upper limit, 105.0°, by the description');
+    expect(turnsSaid(gripper)).toBe('more ticks turn rev_motor_08 toward its lower limit, 0.0°, by the description');
+    expect(turnsSaid(jointOf(3, arm))).toBe('more ticks turn joint 3 toward its upper limit, 90.0°, by the description');
+    expect(turnsSaid(jointOf('shoulder', lampUnread))).toBe('more ticks turn shoulder toward its upper limit, by the description');
+    expect(turnsSaid(jointOf(2, unknown))).toBe('which way more ticks turn motor 2 is not known: the console has no description of Arm 1\'s joint 2');
+  });
+
+  it('writes degrees to a tenth, and never a negative nothing', () => {
+    expect(degreesSaid(61.25)).toBe('61.3°');
+    expect(degreesSaid(-12)).toBe('-12.0°');
+    expect(degreesSaid(-0.04)).toBe('0.0°');
+  });
+});
+
+describe('a joint\'s line in a summary of servos', () => {
+  it('says its name, ticks, degrees by the description, whether it holds, and which way it turns', () => {
+    expect(servoLine(shoulder, { position: 2000, torque: true })).toBe('shoulder: 2000 ticks, 70.0° by the description; holding; more ticks turn it toward its upper limit, 105.0°, by the description');
+    expect(servoLine(gripper, { position: 1500, torque: false })).toBe('rev_motor_08: 1500 ticks, 94.7° by the description; free; more ticks turn it toward its lower limit, 0.0°, by the description');
+    expect(servoLine(shoulder, null)).toBe('shoulder: no reading; more ticks turn it toward its upper limit, 105.0°, by the description');
+  });
+
+  it('says what it cannot, and why', () => {
+    expect(servoLine(jointOf('shoulder', lampUnread), { position: 2000, torque: false })).toBe(
+      'shoulder: 2000 ticks, no angle by the description (the console has not read where the description has it begin and end); free; more ticks turn it toward its upper limit, by the description',
+    );
+    expect(servoLine(jointOf(2, unknown), { position: 2000, torque: false })).toBe('motor 2: 2000 ticks; free; no name, angle or direction: the console has no description of Arm 1\'s joint 2');
+    expect(servoLine(jointOf(2, unknown), null)).toBe('motor 2: no reading; no name, angle or direction: the console has no description of Arm 1\'s joint 2');
+  });
+
+  it('is made for every motor of a bus from what the bench holds of it', () => {
+    // A robot as the bench resolved it is all a caller hands over: its bus's motors give each line its reading.
+    const onBench = bench.robots[0]!;
+    const described: NamedRobot = { ...onBench, joints: lamp.joints };
+    expect(onBench.bus.motors.map((motor) => servoLine(jointOfMotor(motor.id, described)!, motor.live))).toEqual([
+      'base_yaw: 2000 ticks, 0.0° by the description; free; more ticks turn it toward its upper limit, 90.0°, by the description',
+      'shoulder: 2000 ticks, 70.0° by the description; free; more ticks turn it toward its upper limit, 105.0°, by the description',
+      'elbow: 2000 ticks, -20.0° by the description; free; more ticks turn it toward its upper limit, 40.0°, by the description',
+      'wrist: 2000 ticks, 35.0° by the description; free; more ticks turn it toward its upper limit, 100.0°, by the description',
+      'head_roll: 2000 ticks, 0.0° by the description; free; more ticks turn it toward its upper limit, 80.0°, by the description',
+    ]);
+  });
+});

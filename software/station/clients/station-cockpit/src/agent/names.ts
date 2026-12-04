@@ -1,0 +1,429 @@
+/**
+ * The bench's own words for what an agent names, and what the console works
+ * with behind them. A person at the screen says "the Lamp's shoulder"; the
+ * console keeps a key (`bus:<adapter>|<port>`), a motor's id, a signal's id
+ * and a position in ticks. This turns the one into the other and back: a
+ * robot by its label, a joint and a link by their names in the robot's
+ * description, a station camera by its label, a servo's reading by robot,
+ * joint and field, and degrees beside ticks.
+ *
+ * Every form a call names these by today goes on resolving: a robot's key, a
+ * joint's number counted from 1 at the base, a camera's key. What cannot be
+ * resolved is answered as a problem, in words that say what there is to name
+ * instead. Nothing here reads the console: each function takes plain data
+ * its caller holds, a robot as the bench resolved it among them.
+ *
+ * An angle is the description's and never a measurement (`bench/degrees.ts`),
+ * so everything here that says one says "by the description".
+ */
+
+import { angleAt, angleEnds, positionAt, stepDegrees, stepTicks } from '../bench/degrees.ts';
+import { ROBOT_PREFIX } from '../bench/document.ts';
+import type { ServoRange } from '../bench/servo.ts';
+import type { RobotDevice } from '../robot/identify.ts';
+import { driveOf, type Drive } from '../robot/pose.ts';
+import type { Joint } from '../robot/urdf.ts';
+import { SERVO_FIELDS, type ServoField } from '../session/readings.ts';
+
+/** A robot or a station camera, as far as naming one needs it: `console.describe` and the bench list them so. */
+export interface Labelled {
+  /** What the console knows it by within its site: `bus:<adapter>|<port>` for a robot, `camera:<queue>` for a camera. */
+  key: string;
+  /** Its label on the screen, as the bench has it. */
+  label: string;
+}
+
+/**
+ * A robot as its joints and links are named. A robot as the bench resolved
+ * it (`ResolvedRobot`) is one as it stands, and so is the little a call has
+ * of a robot today (its key, its label and `jointMotors`): what is left out
+ * is what cannot be said of it.
+ */
+export interface NamedRobot extends Labelled {
+  /** Which motor drives each joint, in the order of the robot's description. */
+  jointMotors: readonly number[];
+  /** The console's description of the robot: the joints each servo drives, and its links. Null, or left out, where it has none. */
+  device?: Pick<RobotDevice, 'motors' | 'links'> | null;
+  /** The robot's bus as the station's latest frame reads it: each motor's range, in ticks. */
+  bus?: { motors: readonly { id: number; range: ServoRange }[] };
+  /** The joints of the description the station serves (`RobotDescription.joints`), once it has been read: where each begins and ends. */
+  joints?: readonly Joint[] | null;
+}
+
+/** A joint of a robot: what an agent names it by, what the console works it by, and what degrees need. */
+export interface NamedJoint {
+  /** Its robot's label. */
+  robot: string;
+  /** Its robot's key. */
+  key: string;
+  /** Its name in the robot's description: the first of the joints its servo drives, which the others follow. Null where the console has no description of it. */
+  name: string | null;
+  /** Its number, counted from 1 at the base, as servos.list numbers them. */
+  number: number;
+  /** The bus its servo is on, as the bench keys it: `<adapter>|<port>`. */
+  bus: string;
+  /** Its servo's id on that bus. */
+  motor: number;
+  /** True where more ticks take it toward its lower limit, false toward its upper; null where the console has no description of it. */
+  mirror: boolean | null;
+  /** How the description lays it out, with where it begins and ends (`driveOf`); null until the description has been read. */
+  drive: Drive | null;
+  /** Its servo's range, in ticks; null where the station shows no such motor on the bus. */
+  range: ServoRange | null;
+}
+
+/** A signal as the console has seen it (`SignalInfo`), as far as naming one needs it. */
+export interface SeenSignal {
+  id: string;
+  path?: string;
+  label?: string;
+  servo?: { bus: string; motor: number; field: string };
+}
+
+/** What a call is told a thing may be named by, where what it said is no name at all. */
+const ROBOT_FORM = 'a robot is its label on the screen ("Lamp"), or its key ("bus:…")';
+const JOINT_FORM = 'a joint is its name in its robot\'s description ("shoulder"), or its number counted from 1 at the base';
+const LINK_FORM = 'a link is its name in its robot\'s description ("head")';
+const CAMERA_FORM = 'a station camera is its label on the screen ("Camera 1"), or its key ("camera:…")';
+
+/** What was said, where it is text with something in it; null otherwise. */
+const textOf = (said: unknown): string | null => (typeof said === 'string' && said.trim() !== '' ? said.trim() : null);
+
+/** The things a name names: those called exactly that, or where none is, those called that without regard to case. */
+function called<T>(name: string, things: readonly T[], nameOf: (thing: T) => string): T[] {
+  const exactly = things.filter((thing) => nameOf(thing) === name);
+  if (exactly.length > 0) {
+    return exactly;
+  }
+  const folded = name.toLowerCase();
+  return things.filter((thing) => nameOf(thing).toLowerCase() === folded);
+}
+
+/** Things in a refusal, each with the key that tells it from another of the same label. */
+const withKeys = (things: readonly Labelled[]): string => things.map((thing) => `${thing.key} (${thing.label})`).join(', ');
+
+/**
+ * The robot a call names: by its label on the screen, exactly or failing that
+ * without regard to case, or by its key as calls name it today: whole, with
+ * "bus:" left off, or qualified with its site as an orbit's target may be.
+ * `site` is the id of the site the robots are of.
+ */
+export function robotNamed<T extends Labelled>(said: unknown, robots: readonly T[], site: string): { robot: T } | { problem: string } {
+  const name = textOf(said);
+  if (name === null) {
+    return { problem: `${JSON.stringify(said)} is no robot: ${ROBOT_FORM}` };
+  }
+  // A key is one robot's own, so it is looked for before any label.
+  const byKey = robots.filter((robot) => robot.key === name || robot.key === `${ROBOT_PREFIX}${name}` || `${site}:${robot.key}` === name);
+  const found = byKey.length > 0 ? byKey : called(name, robots, (robot) => robot.label);
+  if (found.length === 1) {
+    return { robot: found[0]! };
+  }
+  if (found.length === 0) {
+    return { problem: `there is no robot ${JSON.stringify(name)} on site ${site}; its robots are ${robots.map((robot) => robot.label).join(', ') || 'none'}` };
+  }
+  return { problem: `more than one robot on site ${site} is called ${JSON.stringify(name)}; name it by its key: ${withKeys(found)}` };
+}
+
+/** The robot a servo bus is, by the bus as the bench keys it (`<adapter>|<port>`); null where the bench has none on it. */
+export function robotOfBus<T extends Labelled>(bus: string, robots: readonly T[]): T | null {
+  return robots.find((robot) => robot.key === `${ROBOT_PREFIX}${bus}`) ?? null;
+}
+
+/**
+ * Every joint of a robot, from its base outwards: one for each motor the
+ * bench has driving a joint, with the joint's name where the console has a
+ * description of it.
+ */
+export function jointsOf(robot: NamedRobot): NamedJoint[] {
+  const bus = robot.key.startsWith(ROBOT_PREFIX) ? robot.key.slice(ROBOT_PREFIX.length) : robot.key;
+  return robot.jointMotors.map((motor, index) => {
+    // A servo may drive several joints, the rest following the first: the first is the one it is named by.
+    const driven = robot.device?.motors[index]?.[0];
+    const described = driven ? robot.joints?.find((joint) => joint.name === driven.name) : undefined;
+    return {
+      robot: robot.label,
+      key: robot.key,
+      name: driven?.name ?? null,
+      number: index + 1,
+      bus,
+      motor,
+      mirror: driven ? driven.mirror === true : null,
+      drive: driven ? driveOf(described, driven) : null,
+      range: robot.bus?.motors.find((entry) => entry.id === motor)?.range ?? null,
+    };
+  });
+}
+
+/**
+ * The joint of a robot a call names: by its name in the robot's description,
+ * exactly or failing that without regard to case, or as calls name it today,
+ * by its number counted from 1 at the base. A robot the console has no
+ * description of has no names for its joints, and is said so.
+ */
+export function jointNamed(said: unknown, robot: NamedRobot): { joint: NamedJoint } | { problem: string } {
+  const joints = jointsOf(robot);
+  const names = joints.flatMap((joint) => (joint.name === null ? [] : [joint.name]));
+  if (typeof said === 'number') {
+    const joint = Number.isInteger(said) ? joints[said - 1] : undefined;
+    return joint
+      ? { joint }
+      : { problem: `${robot.label} (${robot.key}) has ${joints.length} joint${joints.length === 1 ? '' : 's'}, counted from 1 at the base${names.length > 0 ? `: ${names.join(', ')}` : ''}` };
+  }
+  const name = textOf(said);
+  if (name === null) {
+    return { problem: `${JSON.stringify(said)} is no joint: ${JOINT_FORM}` };
+  }
+  const device = robot.device;
+  if (!device) {
+    return {
+      problem: `the console has no description of ${robot.label} (${robot.key}), so its joints have no names; name one by its number, counted from 1 at the base, or its servo by "bus" and "motor"`,
+    };
+  }
+  // Every joint a servo drives names that servo's joint: the ElRobot's jaws follow its gear.
+  const driven = joints.flatMap((joint, index) => (device.motors[index] ?? []).map((each) => ({ joint, name: each.name })));
+  const found = [...new Set(called(name, driven, (each) => each.name).map((each) => each.joint))];
+  if (found.length === 1) {
+    return { joint: found[0]! };
+  }
+  if (found.length === 0) {
+    return { problem: `${robot.label}'s description has no joint ${JSON.stringify(name)}; its joints are ${names.join(', ') || 'none'}` };
+  }
+  return { problem: `more than one joint of ${robot.label} is called ${JSON.stringify(name)}; name it as its description writes it: ${found.map((joint) => joint.name).join(', ')}` };
+}
+
+/** The joint of a robot a motor drives, by the motor's id on the robot's bus; null where it drives none. */
+export function jointOfMotor(motor: number, robot: NamedRobot): NamedJoint | null {
+  return jointsOf(robot).find((joint) => joint.motor === motor) ?? null;
+}
+
+/** The link of a robot a call names, by its name in the robot's description, exactly or failing that without regard to case. */
+export function linkNamed(said: unknown, robot: NamedRobot): { link: string } | { problem: string } {
+  const name = textOf(said);
+  if (name === null) {
+    return { problem: `${JSON.stringify(said)} is no link: ${LINK_FORM}` };
+  }
+  if (!robot.device) {
+    return { problem: `the console has no description of ${robot.label} (${robot.key}), so it knows no link of it` };
+  }
+  const found = called(name, robot.device.links, (link) => link);
+  if (found.length === 1) {
+    return { link: found[0]! };
+  }
+  if (found.length === 0) {
+    return { problem: `${robot.label}'s description has no link ${JSON.stringify(name)}; its links are ${robot.device.links.join(', ') || 'none'}` };
+  }
+  return { problem: `more than one link of ${robot.label} is called ${JSON.stringify(name)}; name it as its description writes it: ${found.join(', ')}` };
+}
+
+/**
+ * The station camera a call names: by its label on the screen, exactly or
+ * failing that without regard to case, or by its key. It is one of the
+ * station's own, which the bench lists; a view's camera is another thing,
+ * and is named by `views.camera`.
+ */
+export function stationCameraNamed<T extends Labelled>(said: unknown, cameras: readonly T[], site: string): { camera: T } | { problem: string } {
+  const name = textOf(said);
+  if (name === null) {
+    return { problem: `${JSON.stringify(said)} is no station camera: ${CAMERA_FORM}` };
+  }
+  const byKey = cameras.filter((camera) => camera.key === name);
+  const found = byKey.length > 0 ? byKey : called(name, cameras, (camera) => camera.label);
+  if (found.length === 1) {
+    return { camera: found[0]! };
+  }
+  if (found.length === 0) {
+    return { problem: `there is no station camera ${JSON.stringify(name)} on site ${site}; its station cameras are ${cameras.map((camera) => camera.label).join(', ') || 'none'}` };
+  }
+  return { problem: `more than one station camera on site ${site} is called ${JSON.stringify(name)}; name it by its key: ${withKeys(found)}` };
+}
+
+/**
+ * A servo's reading among the signals the console has seen, by the bus it
+ * is read off (as the bench keys it), its motor and its field: its id, as
+ * every call takes a signal today.
+ */
+export function readingOf(bus: string, motor: number, field: ServoField, signals: readonly SeenSignal[]): { id: string } | { problem: string } {
+  const onBus = signals.filter((signal) => signal.servo?.bus === bus);
+  const found = onBus.find((signal) => signal.servo!.motor === motor && signal.servo!.field === field);
+  if (found) {
+    return { id: found.id };
+  }
+  const motors = [...new Set(onBus.map((signal) => signal.servo!.motor))].sort((a, b) => a - b);
+  return {
+    problem: `the console has seen no ${field} of motor ${motor} on bus ${bus}; ${motors.length === 0 ? 'it has seen no motor report there' : `the motors it has seen there are ${motors.join(', ')}`}`,
+  };
+}
+
+/**
+ * The servo's reading a call names by robot, joint and field, each as
+ * `robotNamed` and `jointNamed` take them; the field is the position where
+ * none is said. Answers its id, with the joint and the field it is of.
+ */
+export function readingNamed(
+  said: { robot?: unknown; joint?: unknown; field?: unknown },
+  robots: readonly NamedRobot[],
+  signals: readonly SeenSignal[],
+  site: string,
+): { id: string; joint: NamedJoint; field: ServoField } | { problem: string } {
+  const field = said.field ?? 'position';
+  if (typeof field !== 'string' || !(SERVO_FIELDS as readonly string[]).includes(field)) {
+    return { problem: `"field" is what is read off the servo: ${SERVO_FIELDS.join(', ')}` };
+  }
+  const robot = robotNamed(said.robot, robots, site);
+  if ('problem' in robot) {
+    return robot;
+  }
+  const named = jointNamed(said.joint, robot.robot);
+  if ('problem' in named) {
+    return named;
+  }
+  const reading = readingOf(named.joint.bus, named.joint.motor, field as ServoField, signals);
+  return 'problem' in reading ? reading : { id: reading.id, joint: named.joint, field: field as ServoField };
+}
+
+/** A joint as a sentence names it: by its name; as "joint 3" where its name is a number, as the SO-101's are; by its motor where it has none. */
+function jointSaid(joint: Pick<NamedJoint, 'name' | 'motor'>): string {
+  if (joint.name === null) {
+    return `motor ${joint.motor}`;
+  }
+  return /^\d+$/.test(joint.name) ? `joint ${joint.name}` : joint.name;
+}
+
+/**
+ * What a lane shows a signal by, in the bench's words: a servo's reading by
+ * its robot and joint ("Lamp shoulder"), and by its field too where that is
+ * not the position ("Lamp shoulder · current"). Any other signal, and a
+ * reading off a bus the bench has no robot on, keeps the name it has.
+ */
+export function signalLabel(signal: SeenSignal, robots: readonly NamedRobot[]): string {
+  const servo = signal.servo;
+  const robot = servo ? robotOfBus(servo.bus, robots) : null;
+  if (!servo || !robot) {
+    return signal.label ?? signal.path ?? signal.id;
+  }
+  // A lane is named with every scene, so only the joint's name is looked up: the first joint its servo drives, as `jointsOf` names it.
+  const joint = robot.device?.motors[robot.jointMotors.indexOf(servo.motor)]?.[0]?.name ?? null;
+  const name = `${robot.label} ${jointSaid({ name: joint, motor: servo.motor })}`;
+  return servo.field === 'position' ? name : `${name} · ${servo.field}`;
+}
+
+/** An angle or a step as it is written: to a tenth of a degree, about what one tick of a servo is. */
+export function degreesSaid(degrees: number): string {
+  // Adding zero keeps a small negative angle from being written as -0.0.
+  return `${(Math.round(degrees * 10) / 10 + 0).toFixed(1)}°`;
+}
+
+/** A joint as the subject of a sentence, with its robot: "Lamp's shoulder". */
+const ofRobot = (joint: NamedJoint): string => `${joint.robot}'s ${jointSaid(joint)}`;
+
+/** What is said of a joint the console has no description of: without one it has no name, no angle and no direction. */
+const undescribed = (joint: NamedJoint): string => `the console has no description of ${joint.robot}'s joint ${joint.number}`;
+
+/**
+ * The ticks of a step said in degrees: as many as the servo counts for
+ * them, signed by the description, more degrees being toward the joint's
+ * upper limit. Refused for a joint the console has no description of, where
+ * degrees have no direction.
+ */
+export function ticksOfStep(degrees: number, joint: NamedJoint): { ticks: number } | { problem: string } {
+  return joint.mirror === null
+    ? { problem: `${undescribed(joint)}, so it does not know which way more ticks turn it; say a step there in ticks` }
+    : { ticks: stepTicks(degrees, { mirror: joint.mirror }) };
+}
+
+/** The degrees of a step in ticks, signed by the description: what an answer gives beside the ticks. */
+export function degreesOfStep(ticks: number, joint: NamedJoint): { degrees: number } | { problem: string } {
+  return joint.mirror === null
+    ? { problem: `${undescribed(joint)}, so it does not know which way more ticks turn it; a step there is said in ticks` }
+    : { degrees: stepDegrees(ticks, { mirror: joint.mirror }) };
+}
+
+/** What laying an angle over a joint needs: how the description has it run, and its servo's own range; or why it has no angle, in words. */
+function layOf(joint: NamedJoint): { drive: Drive; range: ServoRange } | { why: string } {
+  if (joint.mirror === null) {
+    return { why: undescribed(joint) };
+  }
+  if (joint.drive === null) {
+    return { why: 'the console has not read where the description has it begin and end' };
+  }
+  if (joint.drive.prismatic) {
+    return { why: 'it slides, and has a distance in place of an angle' };
+  }
+  if (joint.range === null) {
+    return { why: `the station shows no motor ${joint.motor} on its bus` };
+  }
+  if (!joint.range.calibrated) {
+    return { why: 'its servo has no calibrated range' };
+  }
+  return { drive: joint.drive, range: joint.range };
+}
+
+/**
+ * The angle a joint is at for a position of its servo, in degrees by the
+ * description: the angle it is drawn at. Whoever says it says "by the
+ * description".
+ */
+export function angleOf(position: number, joint: NamedJoint): { degrees: number } | { problem: string } {
+  const lay = layOf(joint);
+  return 'why' in lay ? { problem: `${ofRobot(joint)} has no angle by the description: ${lay.why}` } : { degrees: angleAt(position, lay.drive, lay.range) };
+}
+
+/**
+ * The position of a joint's servo for an angle said by the description, in
+ * ticks. An angle outside the joint's range is refused, with the range: taken
+ * to the nearer end, a joint asked for an angle it has not would be sent to
+ * its limit in silence.
+ */
+export function positionOf(degrees: number, joint: NamedJoint): { position: number } | { problem: string } {
+  const lay = layOf(joint);
+  if ('why' in lay) {
+    return { problem: `${ofRobot(joint)} has no angle by the description: ${lay.why}` };
+  }
+  const position = positionAt(degrees, lay.drive, lay.range);
+  if (position === null) {
+    const { bottom, top } = angleEnds(lay.drive);
+    return { problem: `${ofRobot(joint)} goes from ${degreesSaid(Math.min(bottom, top))} to ${degreesSaid(Math.max(bottom, top))} by the description; ${degreesSaid(degrees)} is outside that` };
+  }
+  return { position };
+}
+
+/** Which way more ticks turn a joint, said of `subject`: toward which limit of its description, and where that is once the description has been read. */
+function turnsWords(joint: NamedJoint, subject: string): string {
+  if (joint.mirror === null) {
+    return `which way more ticks turn ${subject} is not known: ${undescribed(joint)}`;
+  }
+  const limit = joint.mirror ? 'lower' : 'upper';
+  if (joint.drive === null) {
+    return `more ticks turn ${subject} toward its ${limit} limit, by the description`;
+  }
+  if (joint.drive.prismatic) {
+    return `more ticks slide ${subject} toward its ${limit} limit, by the description`;
+  }
+  return `more ticks turn ${subject} toward its ${limit} limit, ${degreesSaid(angleEnds(joint.drive).top)}, by the description`;
+}
+
+/** One sentence of which way more ticks turn a joint: toward its upper limit, or its lower where it is mirrored, by the description. */
+export function turnsSaid(joint: NamedJoint): string {
+  return turnsWords(joint, jointSaid(joint));
+}
+
+/**
+ * One line for a joint in a summary of servos: its name, where its servo is
+ * in ticks and in degrees by the description, whether it is free or holding,
+ * and which way more ticks turn it. `reading` is the servo's latest, null
+ * where the station has none; a servo with torque on is holding.
+ */
+export function servoLine(joint: NamedJoint, reading: { position: number; torque: boolean } | null): string {
+  const held = reading === null ? [] : [reading.torque ? 'holding' : 'free'];
+  if (joint.mirror === null) {
+    return [`${jointSaid(joint)}: ${reading === null ? 'no reading' : `${reading.position} ticks`}`, ...held, `no name, angle or direction: ${undescribed(joint)}`].join('; ');
+  }
+  let place = 'no reading';
+  if (reading !== null) {
+    const lay = layOf(joint);
+    const angle = 'why' in lay ? `no angle by the description (${lay.why})` : `${degreesSaid(angleAt(reading.position, lay.drive, lay.range))} by the description`;
+    place = `${reading.position} ticks, ${angle}`;
+  }
+  return [`${jointSaid(joint)}: ${place}`, ...held, turnsWords(joint, 'it')].join('; ');
+}
