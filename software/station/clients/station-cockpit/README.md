@@ -43,7 +43,7 @@ one tree of station.
   meshes the station serves, moving as its servos report, and follows the
   same look as the rest of the interface. What was assumed rather than given
   is said in words, with where each fact came from, and everything a bench
-  resolves to can be corrected one operation at a time. That is all the
+  resolves to can be corrected a verb a call. That is all the
   console assumes: which arms a station has, how many, whether there is a
   lamp, where things stand and what a camera is mounted on are an agent's to
   say, through the link below. Nothing in the console is modelled on any one
@@ -249,7 +249,7 @@ camera's tile shows its frames in false colour and, where the station kept
 the camera's calibration, what the picture measures in degrees Celsius: the
 least and the most of it, and the centre's own, with a cross marking the
 point it is read at. The palette is an option of the component, set in a tree
-or with an edit (`{"op":"options","kind":"thermal","options":{"palette":"arctic"}}`:
+or on its panel (`layout.options '{"panel":"thermal","options":{"palette":"arctic"}}'`:
 `arctic`, `iron` (the default), `silver` or `terminator`); what a kind takes
 by way of options is in the library, and what it does not take is refused in
 words. While the timeline is paused, a thermal camera's picture is the frame
@@ -279,8 +279,9 @@ long the move takes. The camera walks it until another orbit arrives, then
 goes from where it is to the new one's first point. Its corner says which
 viewpoint it is at. The default is the still `still` preset; `library.list`
 (or the `cockpit://library` resource) names the presets — `still`, `overview`,
-`close`, `overhead` — with their whole orbits, and `bench.orbit
-'{"preset":"overview"}'` selects one for the site's first view's camera.
+`close`, `overhead` — with their whole orbits, and `views.camera
+'{"orbit":"overview"}'` selects one for the site's first view's camera, which
+is the camera a call means where it names none.
 
 A **cinematic shot** is a smaller vocabulary expanded into an orbit: its name
 (`establishing`, `arc`, `orbit`, `close-up`, `hero`, `top-down`, `dolly-in`,
@@ -375,7 +376,7 @@ node scripts/agent.mjs --site arc views.visibility '{"view":"default","samples":
 ### As an MCP server
 
 The console speaks the Model Context Protocol over Streamable HTTP: the
-methods below are its tools (`layout_apply` is `layout.apply`), and the
+methods below are its tools (`layout_place` is `layout.place`), and the
 screen, the layout, the bench of each site and the console are resources to
 read before changing anything. To connect a client, have the console write
 its entry:
@@ -450,26 +451,47 @@ node scripts/agent.mjs console.describe                  # the console: every si
                                                          # is from the console's); the window and the layout
 node scripts/agent.mjs library.list                      # the kinds of component, the options each takes, and the orbit's viewpoints and presets
 node scripts/agent.mjs layout.get                        # the tree, and a line drawing of it with every size
-node scripts/agent.mjs layout.apply '{"op":"resize","kind":"bench","weight":2}'
-node scripts/agent.mjs layout.apply '{"op":"options","kind":"thermal","key":"camera:…","options":{"palette":"arctic"}}'
-                                                         # what a kind makes of its component: here, a thermal camera's colours
-node scripts/agent.mjs layout.apply '{"op":"place","component":{"kind":"robot","key":"bus:…"},"beside":{"kind":"bench"},"side":"right"}'
-node scripts/agent.mjs bench.orbit '{"preset":"overview"}'  # still, overview, close or overhead; or the points themselves:
-node scripts/agent.mjs bench.orbit '{"points":["overhead",{"name":"the lamp","target":{"robot":"Lamp","link":"head"},"distance":0.5}],"dwell":6}'
+node scripts/agent.mjs layout.resize '{"panel":"bench","weight":2}'
+                                                         # the tree is changed a verb a call. A panel is named as screenshot takes
+                                                         # it: by its kind and key ("bench close", "camera camera:top"), by the
+                                                         # title it shows ("Lamp"), or by its kind alone where its site has one
+node scripts/agent.mjs layout.options '{"panel":"Thermal 1","options":{"palette":"arctic"}}'
+                                                         # what a kind makes of its component: here, a thermal camera's colours;
+                                                         # "merge": true adds them to the options the panel has
+node scripts/agent.mjs layout.place '{"kind":"robot","key":"Lamp","beside":"bench","side":"right"}'
+                                                         # a component that is not on the screen, beside a panel that is; without
+                                                         # "beside", beside the whole screen. A robot or a camera by its label or key
+node scripts/agent.mjs layout.move '{"panel":"Lamp","beside":"timeline","side":"above","weight":0.5}'
+node scripts/agent.mjs layout.swap '{"panel":"bench","with":"signals"}'
+node scripts/agent.mjs layout.replace '{"panel":"signals","withKind":"bench","withKey":"close","withOptions":{"camera":"close"}}'
+node scripts/agent.mjs layout.remove '{"panel":"bench close"}'
+                                                         # each is one change with one receipt, made whole or refused in words;
+                                                         # layout.set shows a whole tree at once, and layout.reset the default
+node scripts/agent.mjs views.camera '{"orbit":"overview"}'  # the first bench view's camera: still, overview, close or overhead; or the points themselves:
+node scripts/agent.mjs views.camera '{"orbit":{"points":["overhead",{"name":"the lamp","target":{"robot":"Lamp","link":"head"},"distance":0.5}],"dwell":6}}'
                                                          # a point may look at a robot, by its label or its key, or at one of its links
 node scripts/agent.mjs console.restore '{"to":40}'        # the screen as it stood after change 40: whatever was changed since is
                                                          # put back, the panels, the benches, the cameras, the lanes, the timelines;
                                                          # to take change 41 back, restore to 40; 0 is the console as it was found
 node scripts/agent.mjs bench.describe                     # the bench: every robot and what it is taken to be, where it
                                                          # stands, where each fact came from; the cameras and their mounts
-node scripts/agent.mjs bench.apply '{"op":"set","key":"bus:…","change":{"label":"the left arm","place":{"x":-0.4,"z":0,"yaw":0}}}'
-node scripts/agent.mjs bench.apply '{"op":"setCamera","key":"camera:…","change":{"mountedOn":"bus:…","mount":{"link":"gripperframe"}}}'
+node scripts/agent.mjs bench.set '{"thing":"bus:…","label":"the left arm","role":"follower"}'
+                                                         # what a thing of the bench is: a robot or a station camera, by its
+                                                         # label on the screen or its key. What the call does not name stays
+node scripts/agent.mjs bench.place '{"thing":"the left arm","at":{"x":-0.4,"y":0,"z":0}}'
+                                                         # where it is, in metres from the middle of the bench's floor (x to the
+                                                         # right, y up, z towards the operator); "up" and "front" turn it
+node scripts/agent.mjs bench.place '{"thing":"Camera 1","on":"the left arm","link":"gripperframe"}'
                                                          # the camera fixed to a link of that robot: it is drawn there,
                                                          # and goes wherever the arm takes it
-node scripts/agent.mjs bench.apply '{"op":"setCamera","key":"camera:…","change":{"mountedOn":null,"mount":null,"place":{"x":1.1,"z":0.7,"yaw":-2.4,"y":0.5,"pitch":0.45}}}'
-                                                         # or standing on the bench: where, how high, how far tilted down
-node scripts/agent.mjs bench.apply '{"op":"set","key":"Lamp","change":{"label":"the desk lamp"}}'
-                                                         # a robot or a camera by its label on the screen, where its key was taken
+node scripts/agent.mjs bench.place '{"thing":"Camera 1","at":{"x":1.1,"y":0.5,"z":0.7},"front":{"x":-1.1,"y":-0.5,"z":-0.7}}'
+                                                         # or standing on the bench: where its lens is, and where it looks.
+                                                         # A place is said whole; the thing alone takes it back
+node scripts/agent.mjs bench.paint '{"thing":"the left arm","body":"#f26b1d","servos":"#1b1b1b"}'
+node scripts/agent.mjs bench.paint '{"thing":"the left arm","link":"gripper","body":"#ffffff"}'
+                                                         # what it is made of: the robot's own parts, or one link's, said whole
+node scripts/agent.mjs bench.link '{"from":"the leader","to":"the left arm"}'   # which robot drives which; bench.unlink takes it back
+node scripts/agent.mjs bench.remove '{"thing":"the left arm"}'   # everything said of one thing taken back; bench.reset, of the whole bench
 node scripts/agent.mjs servos.list                        # every servo bus and motor, and each joint by its name, in ticks and
                                                          # in degrees by the description, with which way more ticks turn it
 node scripts/agent.mjs servos.move '{"robot":"Lamp","joint":"shoulder","byDeg":5}'
@@ -482,7 +504,7 @@ node scripts/agent.mjs --site bench-b-lan bench.describe  # a call about one sit
 node scripts/agent.mjs sites.seek '{"toMs":1760000000000}'  # every site at one moment on the console's clock, each by its own station's;
                                                          # "sites": ["id", …] for some of them
 node scripts/agent.mjs sites.seek '{"ago":30}'              # the same, the moment said as seconds before now
-node scripts/agent.mjs bench.orbit '{"preset":"overhead"}' --in 20  # a change asked ahead: held, and made twenty seconds from now
+node scripts/agent.mjs views.camera '{"orbit":"overhead"}' --in 20  # a change asked ahead: held, and made twenty seconds from now
 node scripts/agent.mjs layout.reset --at 1760000005000    # the same, at a moment on the console's clock (`atMs` beside the parameters)
 node scripts/agent.mjs sites.live '{"sites":["id"]}'        # those sites following their stations again
 node scripts/agent.mjs sites.add '{"address":"robot.local:8889"}'  # a station attached from the first screen; the console connects by itself
@@ -490,7 +512,7 @@ node scripts/agent.mjs --site bench-b-lan sites.remove    # a site taken out; it
 node scripts/agent.mjs component.define '{"name":"servo-panel","what":"One arm\'s servos: how warm each is, and what each draws","of":"robot","title":"Servos of $label","parts":{"column":[{"bars":{"bus":"$key","field":"temperature","min":20,"max":80}},{"table":{"bus":"$key","fields":["current","voltage"]}}]}}'
                                                          # a kind of component made on the way, from parts; "$key" is the
                                                          # key of the arm it is placed for. Then:
-node scripts/agent.mjs layout.apply '{"op":"place","component":{"kind":"servo-panel","key":"bus:…"},"beside":{"kind":"bench"},"side":"below"}'
+node scripts/agent.mjs layout.place '{"kind":"servo-panel","key":"bus:…","beside":"bench","side":"below"}'
 node scripts/agent.mjs component.remove '{"name":"servo-panel"}'
 node scripts/agent.mjs --events                           # told of each change as it happens
 node scripts/agent.mjs screenshot screen.png              # a picture of the console's window as it is now (the MCP
@@ -506,18 +528,23 @@ things.
 Where a camera is, nothing on a station says: until someone says, it is shown
 live and is not on the bench (`bench.describe` says so, in a note). A camera
 fixed to a robot is named by one of the links of the robot's description
-(`bench.describe` lists them); its mount says whereabouts on the link and
+(`bench.describe` lists them); its place says whereabouts on the link and
 which way it looks. On the bench it is drawn at that link, with its name over
 it and a line to its tile, and it moves with the arm. A camera standing on
-the bench is drawn on a post at its place. The height and tilt of a stand
-that nothing gives are the console's defaults, and `origins` says which facts
-were given and which assumed.
+the bench is drawn on a post at its place. What a place leaves out is the
+console's default, and `origins` says which facts were given and which
+assumed.
 
 Every answer is JSON: a result, or what was wrong in words (`"the station
 has no camera camera:9"`, `"side" is left, right, above, below; "up" is not`).
 A tree is shown only if every component in it can be placed; what cannot be is
-said, and the tree on the screen is left as it was. An agent inside the
-console would call the same methods.
+said, and the tree on the screen is left as it was. A method is one verb, and
+its arguments are names and numbers: the tree and a bench are changed a verb a
+call (`layout.place`, `layout.move`, `layout.swap`, `layout.remove`,
+`layout.resize`, `layout.options`, `layout.replace`; `bench.place`,
+`bench.set`, `bench.paint`, `bench.remove`, `bench.link`, `bench.unlink`,
+`bench.reset`), each made whole or refused whole, and no method takes a list of
+operations. An agent inside the console would call the same methods.
 
 Everything that alters what the console shows is a numbered change, whoever
 made it: an agent, a person at the screen, or the station. A call that

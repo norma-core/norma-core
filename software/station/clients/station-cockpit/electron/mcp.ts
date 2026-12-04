@@ -18,10 +18,12 @@
  *
  * A tool is a method with its dot as an underscore (`layout.place` is
  * `layout_place`), and is one verb: its arguments are names and numbers,
- * each said in the schema, and none of them a list of operations or a
- * choice between shapes. What a tool may take is said in the method's own
- * words too, in the schema's description, and checked where it lands: the
- * console answers what was wrong in words, as it does on the link.
+ * each said in the schema, and none of them an operation by name or a list
+ * of operations. What the console had a shape for before keeps it: a point,
+ * a material, a kind's options, a camera's orbit, a signal. What a tool may
+ * take is said in the method's own words too, in the schema's description,
+ * and checked where it lands: the console answers what was wrong in words,
+ * as it does on the link.
  */
 import { MOST_AHEAD_MS, MOST_HELD, PANEL_ASK, WAIT_SECONDS, goneSaid, isTimed, type PanelFrame, type PanelOnScreen } from '../shared/agent-methods';
 import { COLOUR_WORDS, MATERIAL_FIELDS } from '../shared/materials';

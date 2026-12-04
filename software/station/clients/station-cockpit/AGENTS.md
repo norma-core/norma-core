@@ -39,7 +39,11 @@ npm start                 # opened on its form; `npm start -- --station host:888
                           # (with the link the console draws on while its window is hidden, minimised or covered;
                           # without it the page rests there)
 node scripts/agent.mjs agent.describe                    # every method, with what it takes
-node scripts/agent.mjs console.describe | layout.get | layout.apply '<edit as JSON>' | bench.orbit '<orbit as JSON>'
+node scripts/agent.mjs console.describe | layout.get
+node scripts/agent.mjs layout.resize '{"panel":"timeline","weight":0.6}'   # the tree is changed a verb a call: layout.place, .move, .swap, .remove, .resize, .options, .replace;
+                                                         # a panel is named as screenshot takes it, in the site beside the call
+node scripts/agent.mjs layout.place '{"kind":"camera","key":"Camera 1","beside":"bench","side":"right"}'
+node scripts/agent.mjs views.camera '{"orbit":"overview"}'   # an orbit for the camera the first bench view looks through, where none is named
 node scripts/agent.mjs console.wait '{"change":41}'      # until that change is done (its receipt gave the number); the latest where none is named
 node scripts/agent.mjs console.changes '{"since":41}'    # the changes made after it, whoever made them, a line each; all that are kept where none is named
 node scripts/agent.mjs console.restore '{"to":40}'       # the screen's arrangement back as it stood after that change, as a change of its own; 0 for the console as found
@@ -51,19 +55,22 @@ node scripts/agent.mjs --site <id> bench.describe          # a call about one si
 node scripts/agent.mjs sites.seek '{"toMs":1760000000000}'  # every site at one moment on the console's clock, by its own station's; "sites": [id, …]
 node scripts/agent.mjs sites.seek '{"ago":30}'              # the same, the moment said as seconds before now
 node scripts/agent.mjs sites.live                           # every site following its station again
-node scripts/agent.mjs bench.orbit '{"preset":"overhead"}' --in 20   # a change asked ahead: held, and made twenty seconds from now
+node scripts/agent.mjs views.camera '{"orbit":"overhead"}' --in 20   # a change asked ahead: held, and made twenty seconds from now
 node scripts/agent.mjs layout.reset --at 1760000005000      # the same, at a moment on the console's clock (`atMs` beside the parameters)
 node scripts/agent.mjs --site <id> signals.history '{"signal":{"robot":"bus:…","joint":3}}'   # a joint's position over the whole recording: where its record is kept ("recorded"), its first change
 node scripts/agent.mjs --site <id> signals.history '{"signal":{"robot":"bus:…","joint":3},"fromFrame":2363,"toFrame":2584}'   # a change's frames (or from "beganAfter" on) again, until "framesApart" is 1
 node scripts/agent.mjs --site <id> signals.pin '{"signals":[{"bus":"…","motor":3},{"bus":"…","motor":3,"field":"current"}],"only":true}'   # the lanes the site shows; signals.unpin takes one off, or with none named leaves them to the console again
 node scripts/agent.mjs sites.add '{"address":"robot.local:8889"}'  # a station attached, even from the first screen; no command is sent
 node scripts/agent.mjs --site <id> sites.remove             # a site taken out; it must be named
-node scripts/agent.mjs bench.describe | bench.apply '{"op":"set","key":"bus:…","change":{…}}'
-node scripts/agent.mjs bench.apply '{"op":"setCamera","key":"camera:…","change":{"place":{"on":"bus:…","link":"gripperframe"}}}'
-node scripts/agent.mjs bench.apply '{"op":"set","key":"bus:…","change":{"place":{"at":{"x":0,"y":0.4,"z":-0.6},"up":{"x":0,"y":0,"z":1}}}}'   # an arm on the far wall
-node scripts/agent.mjs bench.apply '{"op":"set","key":"bus:…","change":{"materials":{"body":"#f26b1d","servos":"#1b1b1b","links":{"gripper":{"body":"#ffffff"}}}}}'   # printed orange, a white gripper
+node scripts/agent.mjs bench.describe
+node scripts/agent.mjs bench.set '{"thing":"bus:…","label":"Left arm"}'   # a bench is changed a verb a call: bench.place, .set, .paint, .remove, .link, .unlink, .reset;
+                                                         # a thing is a robot or a station camera, by its label or its key
+node scripts/agent.mjs bench.place '{"thing":"Camera 1","on":"Left arm","link":"gripperframe"}'
+node scripts/agent.mjs bench.place '{"thing":"Left arm","at":{"x":0,"y":0.4,"z":-0.6},"up":{"x":0,"y":0,"z":1}}'   # an arm on the far wall
+node scripts/agent.mjs bench.paint '{"thing":"Left arm","body":"#f26b1d","servos":"#1b1b1b"}'   # printed orange
+node scripts/agent.mjs bench.paint '{"thing":"Left arm","link":"gripper","body":"#ffffff"}'     # a white gripper: one link's parts
 node scripts/agent.mjs component.define '{"name":"servo-panel","what":"One arm\'s servos","of":"robot","parts":{"bars":{"bus":"$key","field":"temperature"}}}'
-                                                                 # then layout.apply '{"op":"place","component":{"kind":"servo-panel","key":"bus:…"},"side":"right"}'
+                                                                 # then layout.place '{"kind":"servo-panel","key":"bus:…","side":"right"}'
 node scripts/agent.mjs --userData <dir>   # where the console keeps another profile (the tests do)
 node scripts/agent.mjs mcp-config          # the console as an MCP server, as a client's configuration has it, and the guide URL for an agent's chat
 node scripts/agent.mjs screenshot out.png   # a picture of the console's window, through the MCP server's screenshot tool
@@ -166,16 +173,20 @@ src/layout/orbit.ts  the bench camera's orbit: viewpoints, dwell and travel; whe
 src/layout/views.ts  the named view cameras of a site: the default main, how a view's camera is named
 src/layout/shots.ts  the cinematic shots an agent may ask for, expanded into orbits around the bench or one robot
 src/layout/motion.ts the screen going from one arrangement of the tree to another: every component between where it was and where it goes
-src/layout/edits.ts  the edits an agent makes to the tree, read from JSON: resize, options, replace, remove, place, move, swap
+src/layout/edits.ts  the edits that change the tree, read from JSON: resize, options, replace, remove, place, move, swap; the engine
+                    behind the verbs of the tree, each of which comes to one edit
 src/layout/parts.ts  the parts a kind made on the way is made of: read as a tree whose leaves are parts; what each shows, found
 src/layout/custom.ts a kind made on the way, read from JSON and put in the library; what it is titled
 src/agent/           the agent link's half in the renderer: methods.ts answers calls from a World; link.ts binds it to the console;
-                    bench.ts says the bench as an agent is told of it, every fact with its origin; views.ts reads and sets views and cameras;
+                    bench.ts says the bench as an agent is told of it, every fact with its origin, and reads a verb of the bench into
+                    the one operation it comes to; layout.ts reads a verb of the tree into the one edit it comes to, its panels
+                    found as a picture's are; views.ts reads and sets views and cameras;
                     servos.ts reads the buses and runs the guarded moves; signals.ts names a signal, pins lanes and reads
                     what signals were over a stretch of the recording; held.ts holds the changes asked for a later moment
                     until it comes, on a clock and a timer it is given
-src/agent/names.ts   the bench's words for what an agent names (a robot's label, a joint, a link, a station camera, a reading,
-                    what an orbit looks at), turned into keys, motor ids, signal ids and ticks, and back for what an answer says
+src/agent/names.ts   the bench's words for what an agent names (a robot's label, a joint, a link, a station camera, a thing of the
+                    bench that is either, a reading, what an orbit looks at), turned into keys, motor ids, signal ids and ticks,
+                    and back for what an answer says
 src/session/         StationSession: connection, catalogue of signals, live buffers, robots seen, the bench;
                     probe.ts guesses the addresses worth opening and races them, saying what it tried and what answered
 src/session/readings.ts  how a queue's payload is read as signals: a servo bus by its motors and their registers, any other leaf by leaf
@@ -493,7 +504,7 @@ design/out/          captured boards; generated and not kept
   point that says how sure it is, not an identification. A bus that answers
   for fewer servos is read from the motors it has shown, and everything the
   bench says can be corrected through `session.bench.apply`, one operation at
-  a time. `src/robot/identify.ts` keeps the arms' descriptions, taken from the
+  a time, which is what each verb of the bench an agent calls comes to. `src/robot/identify.ts` keeps the arms' descriptions, taken from the
   viewer's device configurations through `devices.mjs` (their types are
   written by hand in `devices.d.mts`, because the configurations are typed
   against the viewer's own modules: keep the two in step); the lamp's is in
@@ -767,8 +778,10 @@ design/out/          captured boards; generated and not kept
   `views.camera`, `views.view` and `views.remove` arrange a site's named
   cameras and which camera each bench view looks through, and
   `views.visibility` asks the HUD (through `ConsoleModel.visibility`) what an
-  orbit keeps in frame. `bench.orbit` remains the shortcut for the first view's
-  camera. A picture of one view is the picture of its panel, as of any
+  orbit keeps in frame. `views.camera` with no camera named gives its orbit to
+  the camera the site's first bench view looks through (`main`, unless that
+  view was pointed at another); `bench.orbit`, which was a second way to say
+  that, is gone. A picture of one view is the picture of its panel, as of any
   panel: `screenshot` with a `panel`, which is MCP-only (the rule on the
   MCP server showing the screen says how).
   `sites.add` and `sites.remove` are how an agent attaches a station or takes
@@ -907,11 +920,14 @@ design/out/          captured boards; generated and not kept
   call.** `servos.move`, `servos.pose` and `servos.release` find their servo
   in `servoNamed` (`agent/servos.ts`); `signals.pin`, `signals.unpin` and
   `signals.history` in `signalNamed`, one servo's reading also among the
-  call's own fields (`namesIn`); `views.camera` and `bench.orbit` through
-  `targetsNamed`; `bench.apply` through `operationsNamed` (`agent/bench.ts`),
-  against the bench as it stood before the call; `layout.set` and
-  `layout.apply` through `componentsNamed` (`agent/methods.ts`), for the key
-  of a component placed by a robot or a station camera. The bench, the tree
+  call's own fields (`namesIn`); `views.camera` through `targetsNamed`; the
+  verbs of the bench through `operationOf` (`agent/bench.ts`), which finds
+  a thing, robot or station camera alike, with `thingNamed`, against the
+  bench as it stood before the call; the verbs of the tree through `editOf`
+  (`agent/layout.ts`), which finds a panel with `panelCalled` as a picture
+  does; and `layout.set` and what a verb of the tree brings through
+  `componentsNamed` (`agent/methods.ts`), for the key of a component placed
+  by a robot or a station camera. The bench, the tree
   and the motion go on taking keys, motor ids and ticks: nothing below
   `src/agent` was taught a label. What a call names is found before Motion
   is asked for, so a joint that is not there is said so whether or not a
@@ -1091,9 +1107,12 @@ design/out/          captured boards; generated and not kept
   read: the main process cannot import `src/`, whose modules import with
   `.ts` extensions. A tool is a method with its dot as an underscore; its
   arguments are the method's parameters, but for `layout_set`, which wraps
-  the tree (`{ "tree": … }`), as MCP arguments have to be an object. A tool
-  about one site (`SITED`: `bench.*`, `sites_remove`, `servos.list`,
-  `servos.move`, `servos.pose`, `servos.release` and `signals.*`) takes `site` beside its parameters, and
+  the tree (`{ "tree": … }`), as MCP arguments have to be an object. Each
+  verb of the tree and of the bench has a schema of its own, flat, with the
+  fields it must have required and no others allowed; a tool the console
+  has no more is refused with the verbs that took its place. A tool
+  about one site (`SITED`: the verbs of the tree, `bench.*`, `sites_remove`, `servos.list`,
+  `servos.move`, `servos.pose`, `servos.release`, `views.*` and `signals.*`) takes `site` beside its parameters, and
   `callOf` lifts it out to travel beside the call; a tool over several sites
   (`sites_seek`, `sites_live`) takes their ids in its parameters, as a list;
   `sites_add` takes the station's address as its one argument. A method's
@@ -1326,14 +1345,15 @@ design/out/          captured boards; generated and not kept
   says something else.** `ConsoleModel.compose` turns the assembly when the
   rectangles change and `restate`s it when they do not: the scene is built
   from `assembly.at(now)`, so with the arrangement the same and only
-  `options` changed (an orbit given through `bench.orbit`) the scene read the
+  `options` changed (an orbit given through `views.camera`) the scene read the
   old copy and the camera never got the orbit. For the same reason
   `Console.svelte` replaces its `regions` when a component in them says
   something else, not only when a rectangle moves.
 - **The console assumes nothing about a bench beyond the mechanical reading of
   its buses.** Which arms a station has and how many, whether there is a
   lamp, where each thing stands, what it is called, which camera sits on
-  which arm: those are an agent's to say, through `bench.apply`, and the
+  which arm: those are an agent's to say, through the verbs of the bench
+  (`bench.set`, `bench.place`, `bench.paint`, `bench.link`), and the
   defaults exist to be corrected and say so (`origins` on every fact). Do not
   build a "typical setup" into the console, and do not take any one real
   bench (a photograph, the mix of arms on the station in the next room) as
@@ -1346,11 +1366,49 @@ design/out/          captured boards; generated and not kept
   assumed about how two sites stand to each other either: the console shows
   them side by side and merges their recordings by measured time, and sends
   nothing from one to another.
-- **The edits** (`src/layout/edits.ts`) are the vocabulary `layout.apply`
-  takes: resize, options, replace, remove, place, move, swap. A component goes
+- **A method is one verb, and its arguments are names and numbers.** No
+  argument is a list of operations, an operation by name, or a choice
+  between shapes: `layout.apply` and `bench.apply` took edits and operations
+  as data, and `bench.orbit` was a second way to say `views.camera`, and
+  the three are gone. A call that names one is refused with the verbs that
+  took its place (`goneSaid` in `shared/agent-methods.ts`), on `/rpc` and as
+  a tool. The tree is changed with `layout.place`, `layout.move`,
+  `layout.swap`, `layout.remove`, `layout.resize`, `layout.options` and
+  `layout.replace`; a bench with `bench.place`, `bench.set`, `bench.paint`,
+  `bench.remove`, `bench.link`, `bench.unlink` and `bench.reset`. One call
+  is one change with one receipt, and the whole tree at once is
+  `layout.set`: there is no batch. A verb is made whole or refused whole: a
+  field it does not take refuses it with the fields it has (`LAYOUT_VERBS`,
+  `BENCH_VERBS`), and so does anything the engine finds wrong, where a list
+  was mostly made and said the rest. A panel is named as `screenshot` takes
+  one (`panelCalled`), in the site beside the call or the first, and a
+  second panel of the same call has a site of its own (`besideSite`,
+  `withSite`), the call's where none is said; a component a verb brings is
+  written with the site the call names, and with none where it names none,
+  which is the first's. A component that is on the screen is not
+  brought a second time (`onScreen`): `layout.place` says to move it, and
+  `layout.replace` to swap. A thing of the bench is a robot or a station
+  camera by its label or its key, as `thing`. A place is said whole, and so
+  are the parts of the one thing `bench.paint` names: the robot's or the
+  camera's own, or with `link` one link's, what was said of the other links
+  staying (`painted` in `bench/materials.ts`); a call that names no part
+  takes them back. What still has a shape of its own is data the bench and
+  the library already had, not a grammar of the call: a point (`at`, `up`,
+  `front`), a material (a colour, or its fields), a kind's `options`, and
+  the orbit and shot of `views.camera`. A new verb gets a line in
+  `shared/agent-methods.ts`, a flat schema in `electron/mcp.ts` with its
+  required fields and `additionalProperties: false`, and where it is about
+  one site, a place in `SITED`.
+- **The edits** (`src/layout/edits.ts`) are the engine under the verbs of
+  the tree: resize, options, replace, remove, place, move, swap, each verb
+  coming to one of them (`editOf`, then `applyEdit`). A component goes
   beside another into the split that already divides that way, or round it in
-  a new split that takes the leaf's share; a leaf moved keeps its options and
-  its weight. What cannot be done is said in words and the rest is made.
+  a new split that takes the leaf's share; without `beside` it goes beside
+  the whole screen. A leaf moved keeps its options and its weight, and not
+  its least size, which was a size along the split it left; one that could
+  not be put where it was sent stays where it was. An edit names a component
+  by its kind, its key and its site, and a key of null is the component that
+  has none: a site's unkeyed bench view is told from its keyed ones.
 - **The floor is one mesh, laid once and sized by scaling.** Built again, it
   is a material again, and with a material a pipeline.
 - **The bench camera walks an orbit that is data, and by default stands still.**
@@ -1377,7 +1435,7 @@ design/out/          captured boards; generated and not kept
   A `dwell` of 0 with several points is no rest at all; only `dwell`
   and `travel` both 0 hold the first point (0 held it for good before, in
   silence). A target names its robot by its label or its key, and may name
-  one of its links: `views.camera` and `bench.orbit` find both on the bench
+  one of its links: `views.camera` finds both on the bench
   (`targetsNamed`, in `agent/names.ts`) and keep the robot's key, which the
   scene finds it by, and the link as the description spells it. A target
   whose robot is not on the bench, or is hidden on it, is looked at as the
@@ -1811,6 +1869,22 @@ changes no longer kept, and `doneAtMs` over a glide.
 `src/agent/restore.test.ts` calls `console.restore` through the link's own
 world over a real model and reads the state back with the reads an agent
 has; `src/agent/methods.test.ts` holds what the method takes and refuses.
+
+The verbs of the tree and of the bench are tested where each part is made.
+`src/layout/edits.test.ts` and `src/bench/bench.test.ts` hold the engines,
+and `src/bench/materials.test.ts` the parts of one thing said anew.
+`src/agent/methods.test.ts` holds each verb through `callAgent` over a fake
+world: what it makes, each refusal in its own words, a field it does not
+take, a component already on the screen, a second panel in another site,
+the unkeyed bench view told from a keyed one, and the names that are no
+methods any more; it pins the list of methods too. `src/agent/link.test.ts`
+holds the verbs over a real console (the tree and the bench it keeps, a
+link's parts painted through what the bench holds), and the `layout` and
+`bench` events for each verb through `attachAgentLink` over a bridge of
+its own. `e2e/mcp.test.ts` holds each verb's schema, the site lifted out
+of a verb's arguments, and a tool that is gone refused with what took its
+place. `e2e/electron.spec.ts` calls the verbs on the built app, on `/rpc`
+and through the official client.
 
 Names and degrees are tested where each is made. `src/bench/degrees.test.ts`
 holds the laying of a servo's range over a joint's, both ways and at the

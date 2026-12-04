@@ -864,6 +864,15 @@ describe('the link as an HTTP endpoint', () => {
     expect(text).toContain('"atMs": 1760000005000');
     expect(text).toContain('At most 32 changes are held, each at most 10 minutes ahead');
     expect(text).toContain('Motion is never set for a later moment');
+    // The tree and the bench are changed a verb a call: each verb has its heading, the guide shows each at work, and no tool
+    // that is gone is named as one to call.
+    expect(text).toContain('## Arranging the screen');
+    for (const verb of ['layout_place', 'layout_move', 'layout_swap', 'layout_remove', 'layout_resize', 'layout_options', 'layout_replace', 'bench_place', 'bench_set', 'bench_paint', 'bench_remove', 'bench_link', 'bench_unlink', 'bench_reset']) {
+      expect(text, verb).toContain(`### \`${verb}\``);
+      expect(text.split('## Methods')[0], verb).toContain(`\`${verb}\``);
+    }
+    expect(text).toContain('{"name":"bench_paint","arguments":{"thing":"Left arm","link":"gripper","body":"#ffffff"}}');
+    expect(text).not.toMatch(/layout_apply|bench_apply|bench_orbit|"op":|"operations"/);
     // The same page at /agent for a client that has the token in the header.
     const header = await fetch(`${link.url}/agent`, { headers: { authorization: `Bearer ${link.token}` } });
     expect(header.status).toBe(200);

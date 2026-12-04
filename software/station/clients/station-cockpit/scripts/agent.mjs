@@ -4,8 +4,11 @@
 //   node scripts/agent.mjs agent.describe
 //   node scripts/agent.mjs console.describe
 //   node scripts/agent.mjs bench.describe --site bench-b-lan       # another site's bench than the first
-//   node scripts/agent.mjs layout.apply '{"op":"resize","kind":"bench","weight":2}'
-//   node scripts/agent.mjs bench.orbit '{"points":["overhead","front"],"dwell":4}'
+//   node scripts/agent.mjs layout.resize '{"panel":"bench","weight":2}'                 # a panel by its name, as screenshot takes it
+//   node scripts/agent.mjs layout.place '{"kind":"camera","key":"Camera 1","beside":"bench","side":"right"}'
+//   node scripts/agent.mjs bench.set '{"thing":"bus:5A00000001","label":"Lamp"}'       # what a thing of the bench is called
+//   node scripts/agent.mjs bench.place '{"thing":"Lamp","at":{"x":0,"y":0,"z":-0.3}}'   # where it stands, said whole
+//   node scripts/agent.mjs views.camera '{"orbit":{"points":["overhead","front"],"dwell":4}}'   # the first bench view's camera
 //   node scripts/agent.mjs --site arc views.list
 //   node scripts/agent.mjs --site arc views.camera '{"camera":"hero","shot":{"shot":"arc","arc":180}}'
 //   node scripts/agent.mjs --site arc views.visibility '{"view":"default","samples":16}'
@@ -15,7 +18,7 @@
 //   node scripts/agent.mjs console.wait '{"change":41}'      # until that change is done; the latest where none is named
 //   node scripts/agent.mjs console.changes '{"since":41}'    # what was changed after it, by whom, a line each
 //   node scripts/agent.mjs console.restore '{"to":40}'       # the screen's arrangement back as it stood after that change; 0 for as found
-//   node scripts/agent.mjs bench.orbit '{"preset":"overhead"}' --in 20   # held, and made twenty seconds from now
+//   node scripts/agent.mjs views.camera '{"orbit":"overhead"}' --in 20   # held, and made twenty seconds from now
 //   node scripts/agent.mjs layout.reset --at 1760000005000   # held until that moment on the console's clock
 //   node scripts/agent.mjs --events                      # what the link tells of, as it happens
 //
