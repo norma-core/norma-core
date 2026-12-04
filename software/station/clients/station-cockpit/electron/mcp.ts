@@ -245,10 +245,10 @@ function schemaOf(method: string, methods: Methods): Schema {
         type: 'object',
         description: said?.what ?? '',
         properties: {
-          atMs: { type: 'number', description: "a moment on the console's clock, in milliseconds since the epoch" },
+          toMs: { type: 'number', description: 'the moment to show: a moment on the console\'s clock, in milliseconds since the epoch; one of "toMs" and "ago"' },
+          ago: { type: 'number', minimum: 0, description: 'the moment to show, as seconds before now on the console\'s clock, counted as the seek is made; one of "toMs" and "ago"' },
           sites: SITES,
         },
-        required: ['atMs'],
       };
     case 'sites.live':
       return { type: 'object', description: said?.what ?? '', properties: { sites: SITES } };

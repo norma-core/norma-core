@@ -190,7 +190,9 @@ describe('the console as an MCP server', () => {
       annotations: { readOnlyHint: true },
     });
     // The tools over several sites take the sites by their id inside their parameters, as a list: they are no one site's.
-    expect(said.result.tools.find((tool) => tool.name === 'sites_seek')!).toMatchObject({ inputSchema: { type: 'object', properties: { atMs: { type: 'number' }, sites: { type: 'array' } }, required: ['atMs'] }, annotations: { readOnlyHint: false } });
+    // The moment to show is one of two, so neither is required: the console says which is missing.
+    expect(said.result.tools.find((tool) => tool.name === 'sites_seek')!).toMatchObject({ inputSchema: { type: 'object', properties: { toMs: { type: 'number' }, ago: { type: 'number', minimum: 0 }, sites: { type: 'array' } } }, annotations: { readOnlyHint: false } });
+    expect(said.result.tools.find((tool) => tool.name === 'sites_seek')!.inputSchema).not.toHaveProperty('required');
     expect(said.result.tools.find((tool) => tool.name === 'sites_live')!.inputSchema).toMatchObject({ properties: { sites: { type: 'array', items: { type: 'string' } } } });
     expect(said.result.tools.find((tool) => tool.name === 'sites_add')!).toMatchObject({ inputSchema: { type: 'object', properties: { address: { type: 'string' } }, required: ['address'], additionalProperties: false }, annotations: { readOnlyHint: false } });
     expect(said.result.tools.find((tool) => tool.name === 'sites_remove')!).toMatchObject({ inputSchema: { type: 'object', properties: { site: { type: 'string' } }, required: ['site'], additionalProperties: false }, annotations: { readOnlyHint: false } });
@@ -224,8 +226,8 @@ describe('the console as an MCP server', () => {
     await callTool('bench_apply', { site: 'bench-b-lan', operations: [{ op: 'set', key: 'bus:a|1', change: { label: 'Right' } }] });
     expect(asked.at(-1)).toEqual({ method: 'bench.apply', params: { operations: [{ op: 'set', key: 'bus:a|1', change: { label: 'Right' } }] }, site: 'bench-b-lan' });
     // A tool over several sites carries their ids in its parameters, like any other parameter.
-    await callTool('sites_seek', { atMs: 1_760_000_000_000, sites: ['arc', 'bench-b-lan'] });
-    expect(asked.at(-1)).toEqual({ method: 'sites.seek', params: { atMs: 1_760_000_000_000, sites: ['arc', 'bench-b-lan'] } });
+    await callTool('sites_seek', { toMs: 1_760_000_000_000, sites: ['arc', 'bench-b-lan'] });
+    expect(asked.at(-1)).toEqual({ method: 'sites.seek', params: { toMs: 1_760_000_000_000, sites: ['arc', 'bench-b-lan'] } });
     await callTool('sites_live');
     expect(asked.at(-1)).toEqual({ method: 'sites.live', params: null });
     // A station is attached by the address alone; a site to remove travels beside the call, as a bench call's site does.

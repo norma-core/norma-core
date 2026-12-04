@@ -48,7 +48,8 @@ node scripts/agent.mjs --site <id> views.camera '{"camera":"hero","shot":{"shot"
 node scripts/agent.mjs --site <id> views.view '{"view":"inspect","camera":"main","frustums":"all"}'   # a view's camera, and whose frustums it draws
 node scripts/agent.mjs --site <id> views.visibility '{"view":"default","samples":16}'                  # what a view keeps in frame over its orbit; one view's picture is the MCP screenshot tool with the view's panel
 node scripts/agent.mjs --site <id> bench.describe          # a call about one site's bench names its site; left out, the first site's
-node scripts/agent.mjs sites.seek '{"atMs":1760000000000}'  # every site at one moment on the console's clock, by its own station's; "sites": [id, …]
+node scripts/agent.mjs sites.seek '{"toMs":1760000000000}'  # every site at one moment on the console's clock, by its own station's; "sites": [id, …]
+node scripts/agent.mjs sites.seek '{"ago":30}'              # the same, the moment said as seconds before now
 node scripts/agent.mjs sites.live                           # every site following its station again
 node scripts/agent.mjs --site <id> signals.history '{"signal":{"robot":"bus:…","joint":3}}'   # a joint's position over the whole recording: where its record is kept ("recorded"), its first change
 node scripts/agent.mjs --site <id> signals.history '{"signal":{"robot":"bus:…","joint":3},"fromFrame":2363,"toFrame":2584}'   # a change's frames (or from "beganAfter" on) again, until "framesApart" is 1
@@ -540,7 +541,12 @@ design/out/          captured boards; generated and not kept
   `followLive` returns them. The page's drag, wheel and Shift-drag
   (`seek`, `zoomRecordings`, `panRecordings`) are the same calls, and
   `sites.seek` / `sites.live` are the agent's; a cursor that could not reach
-  the moment is said in the answer. The band's ticks are `windowTicks`, a
+  the moment is said in the answer. A seek says the moment to show as `toMs`,
+  or as `ago`, seconds before now on the console's clock, exactly one of
+  them (`sitesSeek` in `agent/methods.ts`). It was `atMs`, which now says
+  when a change is to be made, beside any call's parameters: a seek that
+  says neither, or says `atMs` among its parameters, is refused in words
+  that tell the two apart. The band's ticks are `windowTicks`, a
   timeline's own, so a moment reads the same there as on a site's band.
   The axis is drawn over `recordingsTrack(rect)`, clear of the sites' names
   at the left, and the page reads a pointer with `recordingsMoment` against

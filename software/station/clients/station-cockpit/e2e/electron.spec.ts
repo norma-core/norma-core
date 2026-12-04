@@ -2194,7 +2194,7 @@ test('two stations are two sites of one console: each with its own bench and its
 
     // An agent seeks both to one moment ten seconds before, and each cursor stands within 50 ms of it; then Space on the band returns both to live.
     const moment = onConsole(heldArc) - 10_000;
-    const sought = await call('sites.seek', { atMs: moment });
+    const sought = await call('sites.seek', { toMs: moment });
     expect(sought.ok, JSON.stringify(sought)).toBe(true);
     // The receipt names each site whose timeline it moved; where each cursor stands is read.
     expect((sought.result!.receipt.changed as Array<{ site: string }>).map((one) => one.site), JSON.stringify(sought)).toEqual([first.id, second.id]);
@@ -2202,7 +2202,7 @@ test('two stations are two sites of one console: each with its own bench and its
     for (const site of await describe()) {
       expect(Math.abs(onConsole(site.recording) - moment)).toBeLessThan(50);
     }
-    expect((await call('sites.seek', { atMs: moment, sites: ['nowhere'] })).ok).toBe(false);
+    expect((await call('sites.seek', { toMs: moment, sites: ['nowhere'] })).ok).toBe(false);
     await merged.focus();
     await page.keyboard.press('Space');
     await expect(bands.nth(0)).toHaveAttribute('aria-valuetext', 'following live');

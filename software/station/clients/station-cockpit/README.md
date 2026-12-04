@@ -479,8 +479,9 @@ node scripts/agent.mjs signals.pin '{"robot":"Lamp","joint":"shoulder","field":"
                                                          # a servo's reading as a lane, which shows it as "Lamp shoulder · current"
 node scripts/agent.mjs --site bench-b-lan bench.describe  # a call about one site's bench names its site beside its parameters;
                                                          # left out, it is the first site's
-node scripts/agent.mjs sites.seek '{"atMs":1760000000000}'  # every site at one moment on the console's clock, each by its own station's;
-                                                         # "sites": ["id", …] for some of them. Says each timeline after
+node scripts/agent.mjs sites.seek '{"toMs":1760000000000}'  # every site at one moment on the console's clock, each by its own station's;
+                                                         # "sites": ["id", …] for some of them
+node scripts/agent.mjs sites.seek '{"ago":30}'              # the same, the moment said as seconds before now
 node scripts/agent.mjs sites.live '{"sites":["id"]}'        # those sites following their stations again
 node scripts/agent.mjs sites.add '{"address":"robot.local:8889"}'  # a station attached from the first screen; the console connects by itself
 node scripts/agent.mjs --site bench-b-lan sites.remove    # a site taken out; it must be named

@@ -652,7 +652,10 @@ describe('what an agent is told of the station and the library', () => {
       'views.remove',
       'views.visibility',
     ]);
-    expect(said.find((entry: { method: string }) => entry.method === 'sites.seek').params).toContain('atMs');
+    // The moment a seek shows is "toMs" or "ago": "atMs" says when a change is to be made, and is no parameter of any method.
+    expect(said.find((entry: { method: string }) => entry.method === 'sites.seek').params).toContain('"toMs"');
+    expect(said.find((entry: { method: string }) => entry.method === 'sites.seek').params).toContain('"ago"');
+    expect(said.filter((entry: { params: string }) => entry.params.includes('atMs'))).toEqual([]);
     expect(said.find((entry: { method: string }) => entry.method === 'bench.orbit').params).toContain('azimuth');
     expect(call('station.fly')).toEqual({
       ok: false,
@@ -1335,7 +1338,7 @@ describe('several sites', () => {
   it('seek the sites to one moment of the console\'s clock, every site where none is named, and say each timeline after', () => {
     sought.length = 0;
     const both = world(['bench-b']);
-    const said = changed(call('sites.seek', { atMs: 1_760_000_030_000 - 52 }, both));
+    const said = changed(call('sites.seek', { toMs: 1_760_000_030_000 - 52 }, both));
     expect(sought).toEqual([{ seek: [1_760_000_030_000 - 52, ['arc', 'bench-b']], live: null }]);
     // One change of both sites' timelines; each timeline after is read with console.describe.
     expect(said.receipt.changed.map((one) => one.site)).toEqual(['arc', 'bench-b']);
@@ -1344,7 +1347,7 @@ describe('several sites', () => {
     // Named sites: in the order named, once each; a site there is not is said beside the answer, and the rest are sought all the same.
     sought.length = 0;
     const at = world(['bench-b', 'field']);
-    const named = changed(call('sites.seek', { atMs: 5, sites: ['arc', 'field', 'arc', 'nowhere', 4] }, at));
+    const named = changed(call('sites.seek', { toMs: 5, sites: ['arc', 'field', 'arc', 'nowhere', 4] }, at));
     expect(sought).toEqual([{ seek: [5, ['arc', 'field']], live: null }]);
     expect(named.receipt.changed.map((one) => one.site)).toEqual(['arc', 'field']);
     expect(named.warnings).toEqual([
@@ -1354,15 +1357,50 @@ describe('several sites', () => {
     ]);
     // What is wrong is said in words, and nothing is sought.
     sought.length = 0;
-    expect(call('sites.seek', null, at)).toEqual({ ok: false, error: { message: '"atMs" is a moment on the console\'s clock, in milliseconds since the epoch' } });
-    expect(call('sites.seek', { atMs: 'soon' }, at)).toEqual({ ok: false, error: { message: '"atMs" is a moment on the console\'s clock, in milliseconds since the epoch' } });
-    expect(call('sites.seek', { atMs: Number.POSITIVE_INFINITY }, at).ok).toBe(false);
-    expect(call('sites.seek', { atMs: 5, sites: 'arc' }, at)).toEqual({ ok: false, error: { message: '"sites" is a list of the ids of sites' } });
+    expect(call('sites.seek', { toMs: 'soon' }, at)).toEqual({ ok: false, error: { message: '"toMs" is a moment on the console\'s clock, in milliseconds since the epoch' } });
+    expect(call('sites.seek', { toMs: Number.POSITIVE_INFINITY }, at).ok).toBe(false);
+    expect(call('sites.seek', { toMs: 5, sites: 'arc' }, at)).toEqual({ ok: false, error: { message: '"sites" is a list of the ids of sites' } });
     const empty = { ...at, sites: () => [], site: () => null };
-    expect(call('sites.seek', { atMs: 5 }, empty)).toEqual({ ok: false, error: { message: 'there is no site to seek; the console shows no site' } });
+    expect(call('sites.seek', { toMs: 5 }, empty)).toEqual({ ok: false, error: { message: 'there is no site to seek; the console shows no site' } });
     expect(sought).toEqual([]);
     // A site the console has not: nothing of it is sought, and only it is refused.
-    expect(call('sites.seek', { atMs: 5, sites: ['nowhere'] }, at)).toEqual({ ok: false, error: { message: 'there is no site to seek; the console shows several: arc, bench-b, field' } });
+    expect(call('sites.seek', { toMs: 5, sites: ['nowhere'] }, at)).toEqual({ ok: false, error: { message: 'there is no site to seek; the console shows several: arc, bench-b, field' } });
+    expect(sought).toEqual([]);
+  });
+
+  it('seek to a moment said as seconds ago, counted on the console\'s clock as the seek is made', () => {
+    sought.length = 0;
+    const at = { ...world(['bench-b']), changes: () => new ChangeLog(() => T0) };
+    expect(call('sites.seek', { ago: 30 }, at).ok).toBe(true);
+    expect(call('sites.seek', { ago: 0.25, sites: ['bench-b'] }, at).ok).toBe(true);
+    expect(sought).toEqual([
+      { seek: [T0 - 30_000, ['arc', 'bench-b']], live: null },
+      { seek: [T0 - 250, ['bench-b']], live: null },
+    ]);
+    sought.length = 0;
+    expect(call('sites.seek', { ago: -1 }, at)).toEqual({ ok: false, error: { message: '"ago" is how long before now the moment to show is, in seconds: 0 or more' } });
+    expect(call('sites.seek', { ago: '30' }, at).ok).toBe(false);
+    expect(sought).toEqual([]);
+  });
+
+  // The bug it guards: the moment to show was "atMs", which now says when a change is to be made. A call written by the old
+  // habit must be told the two apart at once, not shown nothing or held for a moment long past.
+  it('refuse a seek that says the moment to show as neither, as both, or as "atMs", telling it from when a change is made', () => {
+    sought.length = 0;
+    const at = world();
+    const refused = {
+      ok: false,
+      error: {
+        message:
+          'sites.seek shows the moment said as "toMs", a moment on the console\'s clock in milliseconds since the epoch, or as "ago", seconds before now: exactly one of the two. "atMs" is not it: beside a call\'s parameters it says when a change is to be made',
+      },
+    };
+    expect(call('sites.seek', null, at)).toEqual(refused);
+    expect(call('sites.seek', {}, at)).toEqual(refused);
+    expect(call('sites.seek', { sites: ['arc'] }, at)).toEqual(refused);
+    expect(call('sites.seek', { toMs: 5, ago: 5 }, at)).toEqual(refused);
+    expect(call('sites.seek', { atMs: 1_760_000_000_000 }, at)).toEqual(refused);
+    expect(call('sites.seek', { atMs: 1_760_000_000_000, toMs: 5 }, at)).toEqual(refused);
     expect(sought).toEqual([]);
   });
 
@@ -1375,10 +1413,10 @@ describe('several sites', () => {
     const held: SiteWorld = { id: 'bench-b', label: 'bench-b.lan', station: () => stuck, bench: () => fakeBench(), servos: fakeServos, views: () => heldViews, signals: fakeSignals };
     const at = { ...base, sites: () => [arc, held], site: (id?: string) => (id === undefined || id === 'arc' ? arc : id === 'bench-b' ? held : null), seek: () => undefined };
     // Asked for a moment 50 s before the lab's window begins.
-    const said = result(call('sites.seek', { atMs: 1_760_000_000_000 }, at));
+    const said = result(call('sites.seek', { toMs: 1_760_000_000_000 }, at));
     expect(said.warnings).toEqual(['bench-b could not go there: its window runs from 1760000050000 to 1760000110000 on its station\'s clock, and its cursor stands at 1760000050000']);
     // Where the moment is reached, within a millisecond, nothing is said.
-    const reached = result(call('sites.seek', { atMs: 1_760_000_050_001 }, at));
+    const reached = result(call('sites.seek', { toMs: 1_760_000_050_001 }, at));
     expect(reached).not.toHaveProperty('warnings');
   });
 

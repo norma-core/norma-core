@@ -241,7 +241,7 @@ export function agentWorld(model: ConsoleModel): World {
       return { id: found.id, label: found.label, address: found.address };
     },
     window: () => model.viewport,
-    seek: (atMs, sites) => model.seek(atMs, sites.map((site) => model.site(site.id)!)),
+    seek: (toMs, sites) => model.seek(toMs, sites.map((site) => model.site(site.id)!)),
     live: (sites) => model.followLive(sites.map((site) => model.site(site.id)!)),
     settle: (timeoutMs) =>
       settleOnceDrawing(() => model.settle, timeoutMs, { now: () => performance.now(), wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }),

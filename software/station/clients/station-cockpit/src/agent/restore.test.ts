@@ -98,7 +98,7 @@ describe('the one way back, as an agent goes it', () => {
     expect(result(await call('bench.apply', { operations: [{ op: 'set', key: 'bus:5A00000001', change: { label: 'Lamp' } }] })).receipt.change).toBe(2);
     expect(result(await call('views.camera', { camera: 'top', orbit: 'overhead' })).receipt.change).toBe(3);
     expect(result(await call('signals.pin', { signal: CPU, only: true })).receipt.change).toBe(4);
-    expect(result(await call('sites.seek', { atMs: BASE + 50_000 })).receipt.change).toBe(5);
+    expect(result(await call('sites.seek', { toMs: BASE + 50_000 })).receipt.change).toBe(5);
     expect(result(await call('component.define', GAUGE)).receipt.change).toBe(6);
     // A person at the screen, meanwhile.
     session.unpin(CPU);
@@ -172,8 +172,8 @@ describe('the one way back, as an agent goes it', () => {
     expect(await call('console.restore', { to: 3 })).toEqual({ ok: false, error: { message: 'there is no change 3 yet: the latest is 0' } });
     // Two seeks within a second are one gesture: the log keeps what it came to.
     result(await call('layout.set', TREE));
-    result(await call('sites.seek', { atMs: BASE + 50_000 }));
-    const second = result(await call('sites.seek', { atMs: BASE + 60_000 })).receipt;
+    result(await call('sites.seek', { toMs: BASE + 50_000 }));
+    const second = result(await call('sites.seek', { toMs: BASE + 60_000 })).receipt;
     expect(second.change).toBe(3);
     expect(await call('console.restore', { to: 2 })).toEqual({ ok: false, error: { message: 'change 2 is no longer kept: change 3, of the same gesture, took its place; the one kept before it is 1' } });
     expect(result(await call('console.restore', { to: 1 })).receipt.changed).toEqual([{ site: 'bench-a', said: 'its timeline is back as after change 1; altered since by change 3 (the agent)' }]);

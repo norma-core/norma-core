@@ -71,8 +71,8 @@ export const METHODS = {
     what: 'takes a site out of the console, letting its station go; what the tree placed in it is placed nowhere until the tree changes. The site must be named: the first is not removed by leaving it out',
   },
   'sites.seek': {
-    params: '{ "atMs": a moment on the console\'s clock, in milliseconds since the epoch, "sites"?: [id, ...] }; every site where none is named',
-    what: 'puts the cursor of each site at that moment, each by its own station\'s clock as the console has measured it, pausing what followed live; a moment outside a site\'s window moves the window to hold it. The same as a drag on the recordings band. A site that could not be sought is said in `warnings`',
+    params: '{ "toMs": a moment on the console\'s clock, in milliseconds since the epoch, or "ago": seconds before now, counted on the console\'s clock as the seek is made; exactly one of the two, "sites"?: [id, ...] }; every site where none is named',
+    what: 'puts the cursor of each site at that moment, each by its own station\'s clock as the console has measured it, pausing what followed live; a moment outside a site\'s window moves the window to hold it. The same as a drag on the recordings band. The moment to show is "toMs" or "ago", and never "atMs", which says when a change is to be made. The receipt says the moment each site shows as a time of day and in milliseconds on its station\'s clock. A site that could not be sought is said in `warnings`',
   },
   'sites.live': {
     params: '{ "sites"?: [id, ...] }; every site where none is named',

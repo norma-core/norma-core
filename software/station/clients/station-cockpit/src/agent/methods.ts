@@ -237,10 +237,9 @@ export interface World {
   /**
    * Puts the cursor of each site named at one moment on the console's clock,
    * each by its own station's clock; every site where none is named. A moment
-   * outside a site's window moves the window to hold it. Returns each site's
-   * timeline as it stands after.
+   * outside a site's window moves the window to hold it.
    */
-  seek(atMs: number, sites: SiteWorld[]): void;
+  seek(toMs: number, sites: SiteWorld[]): void;
   /** Has each site named follow its station live again; every site where none is named. */
   live(sites: SiteWorld[]): void;
   /** Waits for the screen to show what has changed, for at most `timeoutMs`. */
@@ -660,12 +659,34 @@ function sitesRemove(world: World, site?: string): AgentAnswer {
   return removed ? receiptAnswer(receipt) : fail(`there is no site ${JSON.stringify(site)}; the console shows ${sitesNamed(world)}`);
 }
 
+/**
+ * What a seek is told where the moment to show is not said as it is taken.
+ * The moment was "atMs" once, and that word now says when a change is to be
+ * made, beside any call's parameters: a call written by that habit is told
+ * the two apart at once, in place of being held for a moment long past.
+ */
+const SEEK_MOMENT =
+  'sites.seek shows the moment said as "toMs", a moment on the console\'s clock in milliseconds since the epoch, or as "ago", seconds before now: exactly one of the two. "atMs" is not it: beside a call\'s parameters it says when a change is to be made';
+
+/**
+ * `sites.seek`: puts the cursor of each site at one moment on the console's
+ * clock. The moment is said as itself (`toMs`) or as seconds before now
+ * (`ago`), now being the console's clock as the seek is made: a seek held
+ * for a later moment counts back from that one.
+ */
 function sitesSeek(params: unknown, world: World): AgentAnswer {
-  const asked = (params ?? {}) as { atMs?: unknown; sites?: unknown };
-  const atMs = asked.atMs;
-  if (typeof atMs !== 'number' || !Number.isFinite(atMs)) {
-    return fail('"atMs" is a moment on the console\'s clock, in milliseconds since the epoch');
+  const asked = (params ?? {}) as { toMs?: unknown; ago?: unknown; atMs?: unknown; sites?: unknown };
+  const said = (value: unknown): boolean => value !== undefined && value !== null;
+  if (said(asked.atMs) || said(asked.toMs) === said(asked.ago)) {
+    return fail(SEEK_MOMENT);
   }
+  if (said(asked.toMs) && (typeof asked.toMs !== 'number' || !Number.isFinite(asked.toMs))) {
+    return fail('"toMs" is a moment on the console\'s clock, in milliseconds since the epoch');
+  }
+  if (said(asked.ago) && (typeof asked.ago !== 'number' || !Number.isFinite(asked.ago) || asked.ago < 0)) {
+    return fail('"ago" is how long before now the moment to show is, in seconds: 0 or more');
+  }
+  const toMs = said(asked.toMs) ? (asked.toMs as number) : world.changes().now() - (asked.ago as number) * 1000;
   const named = sitesIn(asked.sites, world);
   if ('refused' in named) {
     return named.refused;
@@ -673,20 +694,20 @@ function sitesSeek(params: unknown, world: World): AgentAnswer {
   if (named.sites.length === 0) {
     return fail(`there is no site to seek; the console shows ${sitesNamed(world)}`);
   }
-  const { receipt } = asAgent(world, () => world.seek(atMs, named.sites));
+  const { receipt } = asAgent(world, () => world.seek(toMs, named.sites));
   // A site the console does not show is said beside the change, as a wrong edit is beside the one it made.
   const after = recordingsOf(named.sites);
   const warnings = [
     ...named.unknown.map((id) => `there is no site ${id}; the console shows ${sitesNamed(world)}`),
     // A site whose window has not the moment asked for keeps its cursor where the window reaches, and says so.
     ...after.flatMap(({ id, recording }) => {
-      const stationMs = onStationClock(atMs, recording.clockOffsetMs ?? 0);
+      const stationMs = onStationClock(toMs, recording.clockOffsetMs ?? 0);
       return recording.cursorMs !== null && Math.abs(recording.cursorMs - stationMs) > 1
         ? [`${id} could not go there: its window runs from ${Math.round(recording.window.startMs)} to ${Math.round(recording.window.endMs)} on its station's clock, and its cursor stands at ${Math.round(recording.cursorMs)}`]
         : [];
     }),
   ];
-  // Each site's timeline as it stands is read with `console.describe`.
+  // Each site's timeline as it stands is read with `console.describe`: the receipt says the moment shown as its station's clock reads it.
   return receiptAnswer(receipt, { warnings });
 }
 
