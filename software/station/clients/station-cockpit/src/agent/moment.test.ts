@@ -294,6 +294,19 @@ describe('a change asked for a later moment, as an agent asks it', () => {
     expect(site.timeline.cursorMs).toBe(NOW + 2000 - 30_000);
   });
 
+  // The bug it guards: a timeline's changes are a run in the log, and of two seeks asked for half a second apart only the
+  // later was kept, so the earlier beat could not be checked.
+  it('keeps each of two seeks asked for half a second apart as an entry of its own', async () => {
+    const { call, pass, log } = await linked();
+    result(await call('sites.seek', { ago: 60 }, { atMs: NOW + 1000 }));
+    result(await call('sites.seek', { ago: 30 }, { atMs: NOW + 1500 }));
+    await pass(1500);
+    expect(log.since().changes.map((change) => [change.by, change.forMs, change.atMs])).toEqual([
+      ['agent', NOW + 1000, NOW + 1000],
+      ['agent', NOW + 1500, NOW + 1500],
+    ]);
+  });
+
   it('lets go of what is held when the link is taken off', async () => {
     const { call, pass, stop, log } = await linked();
     await call('views.camera', { camera: 'top', orbit: 'overhead' }, { atMs: NOW + 1000 });

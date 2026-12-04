@@ -320,9 +320,12 @@ design/out/          captured boards; generated and not kept
   `lateSaid`); refused then, or with nothing to change, it is an entry of
   its own with `changed: []` and `problem` (`ChangeLog.unmade`), which the
   model keeps an arrangement for like any change. A held change is never
-  gone without a word. A moment already past is made at once with a
-  warning; more than `MOST_AHEAD_MS` (10 minutes) ahead, or one more than
-  `MOST_HELD` (32), is refused. **Motion is never held**: the methods in
+  gone without a word: its entry is the one kind a later change of its run
+  does not take the place of (`ChangeLog.write`), or of two seeks asked for
+  half a second apart only the later could be checked. A moment already
+  past is made at once with a warning; more than `MOST_AHEAD_MS` (10
+  minutes) ahead, or one more than `MOST_HELD` (32), is refused. **Motion
+  is never held**: the methods in
   `MOTION` refuse `atMs` in words, and a read does too. **A method that
   changes the screen goes into `TIMED`**, or it cannot be asked ahead;
   `held.test.ts` fails where a method is in none of the three lists.
@@ -988,7 +991,8 @@ design/out/          captured boards; generated and not kept
   wrote nothing is no change. A continuous gesture is a run (`how.run`: a
   drag along a timeline): each change of it within a second takes the place
   of the one before, the numbers still counting, or 500 would hold a few
-  seconds of dragging. A read is never a change. A new mutator records its
+  seconds of dragging; one asked for a moment ahead keeps its place. A read
+  is never a change. A new mutator records its
   change where it mutates, or the log, the receipts and `drawn` are wrong
   together.
 - **The arrangement is kept as it stood after each change.** What a person
@@ -1786,7 +1790,7 @@ a time, the limits, what is refused, and what the log says of each.
 model, with the bridge stood in for and vitest's timers: three changes a
 second apart each made on its moment with its events, a past moment,
 motion refused, a restore that drops what is held (asked at once and asked
-ahead), and a seek by `ago`. `src/agent/methods.test.ts` holds
+ahead), a seek by `ago`, and two seeks half a second apart each kept. `src/agent/methods.test.ts` holds
 `console.wait`, `console.changes` and `console.restore` with something
 held, and `e2e/mcp.test.ts` the moment taken out of a tool's arguments and
 `/rpc`'s body, and which tools take it. `e2e/electron.spec.ts` asks the

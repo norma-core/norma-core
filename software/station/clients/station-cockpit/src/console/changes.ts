@@ -102,7 +102,9 @@ export interface How {
    * The run it belongs to, by a name: a continuous gesture on one thing. A
    * change of a run that follows another of the same run by the same maker
    * within `RUN_MS`, with no other change between, takes its place: the one
-   * before is no longer kept, and the numbers go on counting.
+   * before is no longer kept, and the numbers go on counting. A change asked
+   * for a moment ahead (`forMs`) is the one kind whose place is never taken:
+   * its entry is where what became of it is read, by whoever asked.
    */
   run?: string;
 }
@@ -312,7 +314,8 @@ export class ChangeLog {
   private write(by: Maker, atMs: number, doneAtMs: number, changed: Changed[], run: string | undefined, held: Pick<Change, 'forMs' | 'problem'> = {}): Change {
     const before = this.kept[this.kept.length - 1];
     const gone: { replaced: number | null; dropped: number[] } = { replaced: null, dropped: [] };
-    if (run !== undefined && before && before.change === this.count && this.latestRun === run && before.by === by && atMs - before.atMs <= RUN_MS) {
+    // A change that was asked for a moment keeps its entry whatever follows: two seeks asked for half a second apart are two beats, and each is looked for in the log.
+    if (run !== undefined && before && before.change === this.count && this.latestRun === run && before.by === by && before.forMs === undefined && atMs - before.atMs <= RUN_MS) {
       gone.replaced = this.kept.pop()!.change;
     }
     this.count += 1;

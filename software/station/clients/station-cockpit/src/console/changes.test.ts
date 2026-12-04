@@ -253,10 +253,32 @@ describe('the log of changes', () => {
     expect(changeSaid(unmade)).toBe('nothing was altered: layout.apply was refused: nothing in the tree was changed.');
     // A change no longer kept cannot be said anything of, and nothing breaks for it.
     log.heldFor(7, asked);
+    expect(log.latest).toBe(2);
     // A change nobody asked for ahead of time says nothing of a moment.
     const plain: Change = { change: 3, by: 'person', atMs: asked, doneAtMs: asked, changed: [{ said: 'the panels are arranged anew' }] };
     expect(changeLine(plain)).toBe('3. 14:02:09, a person: the panels are arranged anew');
     // To the millisecond under a second, where a beat is judged; a timer never fires early enough to count.
     expect([lateSaid(0), lateSaid(0.4), lateSaid(12.3), lateSaid(999), lateSaid(1000), lateSaid(2449)]).toEqual(['on the moment', 'on the moment', '12 ms late', '999 ms late', '1.0 s late', '2.4 s late']);
+  });
+
+  // The bug it guards: a timeline's changes are a run, so of two seeks an agent asked for half a second apart the later took the
+  // place of the earlier, and the earlier beat was nowhere in the log to be checked.
+  it('never lets a later change of its run take the place of one that was asked for a moment', () => {
+    const { log, clock } = logAt();
+    const seek = (said: string) => log.together(() => log.record({ site: 'bench-a', said }, { run: 'timeline:bench-a' }), 'agent').change!;
+    const first = seek('its timeline is held at the first beat');
+    log.heldFor(first.change, clock.now);
+    clock.now += 500;
+    const second = seek('its timeline is held at the second beat');
+    log.heldFor(second.change, clock.now);
+    clock.now += 500;
+    // One made at once after them, by the same maker and of the same run, leaves both where they are.
+    const after = seek('its timeline is held where a call put it');
+    expect(log.since().changes.map((change) => [change.change, change.forMs])).toEqual([[1, first.atMs], [2, second.atMs], [3, undefined]]);
+    // And is itself a change of a run as any other: the next of it within the second takes its place.
+    clock.now += 500;
+    seek('its timeline is held where the next call put it');
+    expect(log.since().changes.map((change) => change.change)).toEqual([1, 2, 4]);
+    expect(after.change).toBe(3);
   });
 });
