@@ -641,6 +641,12 @@ export function laneCapacityIn(width: number, height: number, wanted: number): n
   return wanted <= 0 ? 0 : Math.max(1, Math.min(wanted, rows * laneColumnsIn(width, height, wanted)));
 }
 
+/** The least height in which `wanted` lanes all keep a readable height, at a width: in as many columns as the width has room for. */
+export function laneHeightFor(width: number, wanted: number): number {
+  const room = Math.max(1, Math.floor((width + GAP) / (LANE_MIN_WIDTH + GAP)));
+  return wanted <= 0 ? 0 : Math.ceil(wanted / room) * (LANE_MIN_HEIGHT + GAP) - GAP;
+}
+
 function verticalLine(key: string, x: number, y0: number, y1: number, color: number, alpha: number, width = 1): SceneLine {
   return { key, points: new Float32Array([x, y0, x, y1]), color, width, alpha };
 }

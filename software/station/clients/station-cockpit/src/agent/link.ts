@@ -13,7 +13,7 @@ import { defaultTree } from '../layout/default.ts';
 import { componentsOf, treeToJson } from '../layout/tree.ts';
 import { DEFAULT_VIEW, cameraNameFor } from '../layout/views.ts';
 import { settleOnceDrawing } from '../hud/settle.ts';
-import { MAX_LANES } from '../session/station.svelte.ts';
+import { MAX_LANES, type StationSession } from '../session/station.svelte.ts';
 import type { SignalTarget } from '../session/catalogue.ts';
 import { loadWindow } from '../timeline/history.ts';
 import { callAgent, consoleWait, servosOf, stamped, type AgentAnswer, type ServoWorld, type SignalWorld, type SiteWorld, type StationForAgent, type ViewWorld, type World } from './methods.ts';
@@ -36,7 +36,22 @@ import { PANEL_ASK } from '../../shared/agent-methods.ts';
 function panelsOn(model: ConsoleModel): Panel[] {
   // As the scene makes the default tree: from what each site has.
   const tree = model.layout ?? defaultTree(model.sites.map((site) => ({ id: site.id, ...site.devices() })));
-  return panelsOf(tree, model.screen?.placed ?? [], model.screen?.sites ?? [], model.sites.map((site) => site.id));
+  // Each panel is judged where the arrangement comes to rest in the console's own size, with the lanes each site has now.
+  const room = {
+    width: model.viewport.w,
+    height: model.viewport.h,
+    lanes: (id: string): string[] => {
+      const session = model.site(id)?.session;
+      return session ? session.pinned.map((lane) => laneName(session, lane)) : [];
+    },
+  };
+  return panelsOf(tree, model.screen?.placed ?? [], model.screen?.sites ?? [], model.sites.map((site) => site.id), room);
+}
+
+/** A lane as a sentence names it: by what it shows on the screen, or by its signal's path, which is its id after its queue. */
+function laneName(session: StationSession, id: string): string {
+  const info = session.catalogue.get(id);
+  return info?.label === undefined ? id.slice(id.indexOf('#') + 1) : session.labelOf(info);
 }
 
 /** How many signals an agent is told of, the ones that move most first: the rest are in the console's list. */

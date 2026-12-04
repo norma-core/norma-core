@@ -220,10 +220,19 @@ export function sitesPlacedNowhere(tree: LayoutNode, sites: readonly string[]): 
   return sites.filter((site) => !named.has(site));
 }
 
-/** What is wrong on the screen: each panel the scene draws nothing in, with why, and each site the tree places nowhere. */
+/** The sentence of a panel that shows less than it holds, as what is wrong says it and a receipt does. */
+export const shortSaid = (panel: Panel): string => `panel ${panelSaid(panel)} shows less than it holds: ${panel.short}`;
+
+/**
+ * What is wrong on the screen: each panel the scene draws nothing in, with
+ * why; each that shows less than it holds (`Panel.short`: too small for its
+ * kind, or lanes it does not draw), with both sizes; and each site the tree
+ * places nowhere.
+ */
 export function screenProblems(panels: readonly Panel[], tree: LayoutNode, sites: readonly string[]): Problem[] {
   return [
     ...panels.filter((panel) => panel.empty !== null).map((panel) => ({ site: panel.site, panel: panel.name, said: `panel ${panelSaid(panel)} shows nothing: ${panel.empty}` })),
+    ...panels.filter((panel) => panel.short !== undefined).map((panel) => ({ site: panel.site, panel: panel.name, said: shortSaid(panel) })),
     ...sitesPlacedNowhere(tree, sites).map((site) => ({ site, said: `the tree places none of its components: they are placed with ${JSON.stringify({ site })}` })),
   ];
 }

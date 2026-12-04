@@ -256,6 +256,25 @@ export class ChangeLog {
   }
 
   /**
+   * Runs `work` and, where it altered something, adds to it what `after`
+   * says followed from it that no mutator notes: a panel the screen shows
+   * less in now. `after` is asked once `work` is done, and only where it
+   * altered something. Gathered as `saidAs` is.
+   */
+  followedBy<T>(work: () => T, after: () => readonly Changed[]): T {
+    const gathering = this.gathering;
+    if (!gathering) {
+      return this.together(() => this.followedBy(work, after)).made;
+    }
+    const before = gathering.entries.length;
+    const made = work();
+    if (gathering.entries.length > before) {
+      gathering.entries = [...gathering.entries, ...after().map((changed) => ({ changed, run: undefined }))];
+    }
+    return made;
+  }
+
+  /**
    * Runs `work` and has what it altered said as `say` says it, where the
    * mutators it calls would each say their own: a thing put back as it
    * stood is said once, as that, whatever its mutator told of on the way.

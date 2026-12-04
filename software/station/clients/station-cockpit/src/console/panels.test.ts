@@ -70,6 +70,34 @@ describe('the panels of the screen, as a call names one', () => {
     expect(panelsOf(tree, placed, [], [])).toEqual([]);
   });
 
+  it('says what a panel holds and does not show where the arrangement comes to rest: lanes it does not draw, or a size under its kind\'s least', () => {
+    // Catches what three agents met on the real bench: a pinned lane hidden (7 lanes, 6 drawn), and a panel landed too small to show anything; no read said so.
+    const lanes = ['cpu 0', 'cpu 1', 'cpu 2', 'cpu 3', 'cpu 4', 'cpu 5', 'cpu 6'];
+    const room = { width: 1600, height: 1000, lanes: () => lanes };
+    // The traces in a narrow column: two lanes stacked, and no room across for a second column.
+    const narrow = row([component('bench', undefined, { weight: 3 }), column([component('signals'), component('timeline', undefined, { weight: 4 })])]);
+    const traces = panelsOf(narrow, [], [sight('bench-a')], ['bench-a'], room);
+    expect(traces.map((panel) => [panel.name, panel.short])).toEqual([
+      ['bench', undefined],
+      ['signals', 'it draws 2 of its 7 lanes, so "cpu 2", "cpu 3", "cpu 4", "cpu 5", "cpu 6" are not shown; all 7 need 532 px of height at its width, and it has 178'],
+      ['timeline', undefined],
+    ]);
+    // A row given little height: the layout keeps a kind's least along the way a split divides, not across it.
+    const squeezed = column([component('bench', undefined, { weight: 20 }), row([component('camera', 'camera:top'), component('timeline')])]);
+    const small = panelsOf(squeezed, [], [sight('bench-a', { cameras: [{ key: 'camera:top', label: 'Top camera' }] })], ['bench-a'], room);
+    expect(small.map((panel) => [panel.name, panel.short])).toEqual([
+      ['bench', undefined],
+      ['camera camera:top', 'it is 766 × 42 px, under the 160 × 120 a camera panel needs'],
+      ['timeline', 'it is 766 × 42 px, under the 320 × 150 a timeline panel needs'],
+    ]);
+    // It is judged where the screen comes to rest, whatever the scene last placed; a panel that draws nothing is said to, and no more.
+    expect(panelsOf(squeezed, placeTree(1600, 1000, narrow), [sight('bench-a')], ['bench-a'], room).find((panel) => panel.kind === 'camera')).toMatchObject({ empty: 'the site shows no camera camera:top' });
+    expect(panelsOf(squeezed, [], [sight('bench-a')], ['bench-a'], room).find((panel) => panel.kind === 'camera')!.short).toBeUndefined();
+    // With no size to judge at, nothing is said.
+    expect(panelsOf(squeezed, [], [], ['bench-a'], { ...room, width: 0, height: 0 }).every((panel) => panel.short === undefined)).toBe(true);
+    expect(panels.every((panel) => panel.short === undefined)).toBe(true);
+  });
+
   it('says why a panel shows nothing, where the scene draws nothing in it', () => {
     const bare = panelsOf(tree, placed, [sight('bench-a', { lanes: [], timeline: null })], ['bench-a']);
     expect(Object.fromEntries(bare.map((panel) => [panel.name, panel.empty]))).toEqual({

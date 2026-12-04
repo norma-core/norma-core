@@ -352,6 +352,21 @@ describe('an agent pinning lanes', () => {
     result(await call('signals.unpin', { signal: CPU.id }));
     expect(world.site()!.signals().automatic()).toBe(false);
   });
+
+  it('says plainly where the lanes the console chose stay beside the ones pinned', async () => {
+    // Catches an agent that pinned one joint and read the console's own lanes beside it as its own: nothing said they stayed.
+    const { call, lanes, world } = site();
+    result(await call('signals.unpin', null));
+    expect(world.site()!.signals().automatic()).toBe(true);
+    const lamp = `${QUEUE}#buses[${LAMP}].motors[13].position`;
+    const said = result(await call('signals.pin', { signal: lamp }));
+    expect(said.receipt.changed.at(-1)).toEqual({ site: 'bench-a', said: 'the lane the console chose stays beside them, as said from now on: cpu[0].usage; "only": true shows the ones named alone' });
+    expect(lanes).toEqual([CPU.id, lamp]);
+    // Lanes as said already, or "only": nothing stays that was the console's choice, and nothing is said of it.
+    expect(result(await call('signals.pin', { signal: `${QUEUE}#buses[${LAMP}].motors[12].position` })).receipt.changed).toHaveLength(1);
+    result(await call('signals.unpin', null));
+    expect(result(await call('signals.pin', { signal: lamp, only: true })).receipt.changed.map((one: { said: string }) => one.said)).not.toContainEqual(expect.stringContaining('the console chose'));
+  });
 });
 
 describe('an agent reading a signal\'s history', () => {

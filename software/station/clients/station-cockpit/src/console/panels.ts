@@ -17,8 +17,8 @@
  * Nothing here reads the console: each function takes the tree, the
  * rectangles and the sites' sight as its caller holds them.
  */
-import { RECORDINGS_TITLE, type Rect, type SiteInput } from '../hud/scene.ts';
-import { noSite } from '../layout/kinds.ts';
+import { RECORDINGS_TITLE, laneCapacityIn, laneHeightFor, placeTree, type Rect, type SiteInput } from '../hud/scene.ts';
+import { kindOf, noSite } from '../layout/kinds.ts';
 import { componentsOf, panelName, type ComponentRef, type LayoutNode, type Placed } from '../layout/tree.ts';
 
 /** A panel of the screen: a component the tree places in a site the console shows. */
@@ -35,6 +35,47 @@ export interface Panel {
   rect: Rect | null;
   /** Why the scene draws nothing in it, where it draws nothing; null where it draws, and where no scene has been built to say. */
   empty: string | null;
+  /**
+   * What it holds and does not show, where the screen's arrangement comes to
+   * rest: smaller than the least its kind shows anything in, or a `signals`
+   * panel with more lanes than it draws. Absent where it shows all it holds,
+   * and where the console has not been given a size to judge it at.
+   */
+  short?: string;
+}
+
+/** What the panels are judged at: the window's size, and each site's lanes by the names they show, in their order. */
+export interface Room {
+  width: number;
+  height: number;
+  lanes(site: string): readonly string[];
+}
+
+/**
+ * What a panel at a rectangle holds and does not show: its kind's least
+ * size, which is what the layout gives it along the way its split divides
+ * but not across, and which a split too small for its children's least
+ * shares out evenly below; and for the traces, the lanes it does not draw,
+ * which are the last of them, and the height that would draw them all at
+ * its width. Undefined where it shows all it holds.
+ */
+function shortIn(kind: string, rect: Rect, lanes: readonly string[]): string | undefined {
+  const said: string[] = [];
+  const least = kindOf(kind)?.min;
+  // Half a pixel is the layout's rounding, not a panel too small.
+  if (least && (rect.w + 0.5 < least.w || rect.h + 0.5 < least.h)) {
+    said.push(`it is ${Math.round(rect.w)} × ${Math.round(rect.h)} px, under the ${least.w} × ${least.h} a ${kind} panel needs`);
+  }
+  if (kind === 'signals' && lanes.length > 0) {
+    const drawn = laneCapacityIn(rect.w, rect.h, lanes.length);
+    if (drawn < lanes.length) {
+      const hidden = lanes.slice(drawn).map((lane) => JSON.stringify(lane));
+      said.push(
+        `it draws ${drawn} of its ${lanes.length} lanes, so ${hidden.join(', ')} ${hidden.length === 1 ? 'is' : 'are'} not shown; all ${lanes.length} need ${laneHeightFor(rect.w, lanes.length)} px of height at its width, and it has ${Math.round(rect.h)}`,
+      );
+    }
+  }
+  return said.length === 0 ? undefined : said.join('; ');
 }
 
 /** The panel a call named, or why what it said names none. */
@@ -86,10 +127,14 @@ function shownIn(found: ComponentRef, site: SiteInput): { title?: string; empty:
  * and `shown` what each site showed in it; where there is no scene yet both
  * are empty, and a panel has no rectangle, no title and nothing said of what
  * it draws. `sites` are the console's sites by id, in its order: the first is
- * the site of a component that names none.
+ * the site of a component that names none. With `room`, each panel that
+ * draws is judged where the arrangement comes to rest in a window of that
+ * size, which the screen may still be on its way to, and says what it holds
+ * and does not show (`short`).
  */
-export function panelsOf(tree: LayoutNode, placed: readonly Placed[], shown: readonly SiteInput[], sites: readonly string[]): Panel[] {
+export function panelsOf(tree: LayoutNode, placed: readonly Placed[], shown: readonly SiteInput[], sites: readonly string[], room?: Room): Panel[] {
   const first = sites[0];
+  const settled = room && room.width > 0 && room.height > 0 ? placeTree(room.width, room.height, tree) : [];
   const siteOf = (found: ComponentRef): string | undefined => found.site ?? first;
   const same = (a: ComponentRef, b: ComponentRef): boolean => a.kind === b.kind && a.key === b.key && siteOf(a) === siteOf(b);
   const panels: Panel[] = [];
@@ -99,13 +144,17 @@ export function panelsOf(tree: LayoutNode, placed: readonly Placed[], shown: rea
       continue;
     }
     const sight = shown.find((one) => one.id === site);
+    const shows = sight ? shownIn(found, sight) : { empty: null };
+    const resting = shows.empty === null && room ? settled.find((one) => same(one.component, found))?.rect : undefined;
+    const short = resting ? shortIn(found.kind, resting, room!.lanes(site)) : undefined;
     panels.push({
       site,
       kind: found.kind,
       ...(found.key === undefined ? {} : { key: found.key }),
       name: panelName(found),
       rect: placed.find((one) => same(one.component, found))?.rect ?? null,
-      ...(sight ? shownIn(found, sight) : { empty: null }),
+      ...shows,
+      ...(short === undefined ? {} : { short }),
     });
   }
   return panels;

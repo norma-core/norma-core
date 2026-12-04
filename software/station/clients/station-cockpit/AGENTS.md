@@ -926,7 +926,11 @@ design/out/          captured boards; generated and not kept
   where they are left to it (`lanesToConsole`, which `signals.unpin` with
   no signal named calls): it chooses anew at once where it has seen
   `AUTO_PIN_AFTER_FRAMES` frames, and otherwise at the frame it has.
-  `console.describe` in full says which, as `lanesAutomatic`. They were automatic
+  `console.describe` in full says which, as `lanesAutomatic`. A lane pinned
+  where they were the console's leaves its lanes beside the new one, as
+  said; `signals.pin` says so in its receipt (`only` shows the named alone),
+  since an agent that pins one lane would otherwise not know the others stay.
+  They were automatic
   once only, at the 30th frame of a station nobody had pinned a lane of,
   and nothing led back. `scripts/agent.mjs` calls
   the link from a terminal; `e2e/electron.spec.ts` drives a rearrangement
@@ -1202,6 +1206,15 @@ design/out/          captured boards; generated and not kept
   call could not do), and a narrower read answers the same list narrowed
   (`narrowed`) with how many more things are wrong outside it. A new read
   takes its narrowing from `scopeAsked` and its last words from `wrongIn`.
+  A panel that shows less than it holds is one of those problems
+  (`Panel.short`, judged in `src/console/panels.ts` with the tree placed at
+  rest in the window): one smaller than its kind's least size, said with
+  both sizes, since a row given to many panels squeezes one past what its
+  kind is drawn at; and a `signals` panel too low to draw all its lanes,
+  said with the lanes left out and the height they need at its width
+  (`laneHeightFor`). A change that leaves a panel so names it in its
+  receipt (`ChangeLog.followedBy` in `asAgent`), so the agent that made it
+  learns at once rather than at its next read.
   One fact is never only in a full read: the agents on the real bench read
   30,000 characters for a thermal camera's hottest reading and 19,500 for a
   gripper's frame, and cut the answers short. So `console.describe` takes

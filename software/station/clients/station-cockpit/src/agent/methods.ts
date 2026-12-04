@@ -326,10 +326,22 @@ const fail = (message: string, problems?: string[]): AgentAnswer => ({ ok: false
  * Makes what a call alters, as the agent's and as one change: whatever the
  * console's own mutators note while `work` runs is gathered into it, what
  * was asked for and what followed from it alike. Gives what `work` returned
- * and the change as logged; null where nothing was altered.
+ * and the change as logged; null where nothing was altered. A panel the
+ * change leaves showing less than it holds, or less than it did, is said in
+ * it too (`Panel.short`): a pinned lane was hidden and a panel landed too
+ * small to show anything, and no receipt said so.
  */
 export function asAgent<T>(world: World, work: () => T): { made: T; receipt: Change | null } {
-  const { made, change } = world.changes().together(work, 'agent');
+  const log = world.changes();
+  const { made, change } = log.together(() => {
+    const before = new Map(world.panels().map((panel) => [`${panel.site}\n${panel.name}`, panel.short]));
+    return log.followedBy(work, () =>
+      world
+        .panels()
+        .filter((panel) => panel.short !== undefined && before.get(`${panel.site}\n${panel.name}`) !== panel.short)
+        .map((panel) => ({ site: panel.site, panel: panel.name, said: `shows less than it holds: ${panel.short}` })),
+    );
+  }, 'agent');
   return { made, receipt: change };
 }
 

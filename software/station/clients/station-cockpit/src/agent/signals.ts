@@ -233,6 +233,7 @@ function pin(params: unknown, world: World, at: SiteWorld): AgentAnswer {
   }
   const signals = at.signals();
   const before = signals.lanes();
+  const chosen = signals.automatic();
   // The lanes taken away and the ones made are one change.
   const { receipt } = asAgent(world, () => {
     if (asked.only === true) {
@@ -248,6 +249,14 @@ function pin(params: unknown, world: World, at: SiteWorld): AgentAnswer {
       } else if (!signals.pin(id)) {
         problems.push(`${nameOf(at, id)} could not be made a lane`);
       }
+    }
+    // The console's own lanes stay beside the ones pinned, kept from now on as if said: an agent that meant these alone was not told.
+    const kept = before.filter((id) => signals.lanes().includes(id));
+    if (chosen && asked.only !== true && kept.length > 0 && !sameList(before, signals.lanes())) {
+      world.changes().record({
+        site: at.id,
+        said: `the ${kept.length === 1 ? 'lane' : `${kept.length} lanes`} the console chose stay${kept.length === 1 ? 's' : ''} beside them, as said from now on: ${kept.map((id) => nameOf(at, id)).join(', ')}; "only": true shows the ones named alone`,
+      });
     }
   });
   if (sameList(before, signals.lanes())) {

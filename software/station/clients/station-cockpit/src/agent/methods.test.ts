@@ -1042,6 +1042,42 @@ describe('an agent making a kind of component on the way', () => {
 });
 
 describe('an agent changing the screen', () => {
+  it('is told, in the receipt and in what is wrong, of a panel the change leaves showing less than it holds', () => {
+    // Catches a panel landed 55 px wide and a pinned lane hidden, which no receipt said: three agents on the real bench met them.
+    const base = world();
+    const lanes = ['cpu 0', 'cpu 1', 'cpu 2', 'cpu 3', 'cpu 4', 'cpu 5', 'cpu 6'];
+    // The panels as the console judges them, where its arrangement comes to rest in its own size.
+    const at: World = {
+      ...base,
+      panels: () => {
+        const state = base.layout();
+        return panelsOf(state.tree ?? state.defaultTree(), [], [], ['bench-a'], { width: base.window().w, height: base.window().h, lanes: () => lanes });
+      },
+    };
+    // A row given little height: the camera and the timeline in it are under their kinds' least.
+    const squeezed = changed(call('layout.set', { column: [{ kind: 'bench', weight: 20 }, { row: [{ kind: 'camera', key: 'camera:1' }, { kind: 'timeline' }] }] }, at));
+    expect(squeezed.receipt.changed.slice(-2)).toEqual([
+      { site: 'bench-a', panel: 'camera camera:1', said: 'shows less than it holds: it is 774 × 43 px, under the 160 × 120 a camera panel needs' },
+      { site: 'bench-a', panel: 'timeline', said: 'shows less than it holds: it is 774 × 43 px, under the 320 × 150 a timeline panel needs' },
+    ]);
+    expect(squeezed.words).toContain('bench-a, panel camera camera:1: shows less than it holds: it is 774 × 43 px, under the 160 × 120 a camera panel needs');
+    const wrong = result(call('layout.get', { detail: 'problems' }, at));
+    expect(wrong.wrong).toContainEqual({ site: 'bench-a', panel: 'camera camera:1', said: 'panel camera camera:1 shows less than it holds: it is 774 × 43 px, under the 160 × 120 a camera panel needs' });
+    expect(result(call('layout.get', null, at)).words).toContain('camera camera:1 at least 160  [774 × 43]  shows less than it holds: it is 774 × 43 px, under the 160 × 120 a camera panel needs');
+    // A change that leaves it as it was does not say it again; one that gives it room says nothing of it.
+    expect(changed(call('bench.place', { thing: 'Camera 1', at: { x: 0, y: 0.5, z: 0 } }, at)).receipt.changed).toHaveLength(1);
+    const roomy = changed(call('layout.resize', { panel: 'bench', weight: 2 }, at));
+    expect(roomy.receipt.changed.map((one) => one.said)).not.toContainEqual(expect.stringContaining('shows less'));
+    expect(result(call('layout.get', { detail: 'problems' }, at)).wrong).toEqual([]);
+    // The traces in a narrow column: the lanes they do not draw are named, with the height that would draw them all.
+    const narrow = changed(call('layout.set', { row: [{ kind: 'bench', weight: 3 }, { column: [{ kind: 'signals' }, { kind: 'timeline', weight: 4 }] }] }, at));
+    expect(narrow.receipt.changed.at(-1)).toEqual({
+      site: 'bench-a',
+      panel: 'signals',
+      said: 'shows less than it holds: it draws 2 of its 7 lanes, so "cpu 2", "cpu 3", "cpu 4", "cpu 5", "cpu 6" are not shown; all 7 need 532 px of height at its width, and it has 181',
+    });
+  });
+
   it('sets a whole tree when every component in it can be placed, and says so with a drawing of it', () => {
     const at = world();
     // The answer is the receipt of the change, and no tree: the tree after is a read's.

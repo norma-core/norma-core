@@ -333,7 +333,8 @@ const panelOf = (panels: readonly Panel[], site: string | undefined, found: { ki
 
 /**
  * The tree's line drawing with each panel told beside its line: the title
- * it shows, and why it shows nothing where it shows nothing. A component the
+ * it shows, why it shows nothing where it shows nothing, and what it holds
+ * and does not show. A component the
  * tree names a second time is said to be, since the first is the one shown.
  * With a site, only that site's panels and the splits they are in.
  */
@@ -366,7 +367,8 @@ function sketchSaid(world: World, panels: readonly Panel[], site: string | null)
       return { line: `${line}  named twice: the first is the one shown`, site: at };
     }
     told.add(panel);
-    return { line: `${line}${panel.title === undefined ? '' : `  "${panel.title}"`}${panel.empty === null ? '' : `  shows nothing: ${panel.empty}`}`, site: at };
+    const less = panel.short === undefined ? '' : `  shows less than it holds: ${panel.short}`;
+    return { line: `${line}${panel.title === undefined ? '' : `  "${panel.title}"`}${panel.empty === null ? '' : `  shows nothing: ${panel.empty}`}${less}`, site: at };
   });
   if (site === null) {
     return lines.map((each) => each.line);
