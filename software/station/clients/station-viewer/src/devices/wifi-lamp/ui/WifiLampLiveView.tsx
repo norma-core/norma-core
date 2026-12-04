@@ -21,6 +21,7 @@ import {
   formatUptime,
   isWifiLampFailure,
   sliderKeepsOwnValue,
+  sliderShouldSend,
   splitActions,
   wifiLampSignalLabel,
   type SentSliderValue,
@@ -72,7 +73,7 @@ function useSliderDraft(reported: number, entry: LampEntry, disabled: boolean, o
   };
   const commit = () => {
     dragging.current = false;
-    if (draft === null || draft === reported || draft === sent.current?.value) return;
+    if (draft === null || !sliderShouldSend({ draft, sent: sent.current, reported })) return;
     sent.current = { value: draft, at: Date.now() };
     onSend(draft);
   };

@@ -57,6 +57,21 @@ export function sliderKeepsOwnValue(slider: {
   return !!sent && !slider.failed && sent.value !== slider.reported && slider.now - sent.at < SLIDER_SENT_HOLD_MS;
 }
 
+/**
+ * Whether a released slider value is sent. It is compared with the newest
+ * command while one is on its way, and with the reported value otherwise: a
+ * return to what the lamp still reports must follow the command sent before it.
+ */
+export function sliderShouldSend(slider: {
+  /** The slider's own value, null when it has none. */
+  draft: number | null;
+  sent: SentSliderValue | null;
+  reported: number;
+}): boolean {
+  const { draft, sent, reported } = slider;
+  return draft !== null && draft !== (sent ? sent.value : reported);
+}
+
 /** CSS colours of the ring pixels, 3 bytes (RGB) per LED. */
 export function ringColors(pixels: Uint8Array | null | undefined): string[] {
   if (!pixels) {

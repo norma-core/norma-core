@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { wifi_lamp } from '@/api/proto.js';
 import { wifiLampActionCommand, wifiLampBrightnessCommand, wifiLampColorCommand, wifiLampJointCommand, wifiLampStopCommand } from './command-builders';
-import { SLIDER_SENT_HOLD_MS, formatUptime, formatWifiLampCommand, ringColors, sliderKeepsOwnValue, splitActions } from './values';
+import { SLIDER_SENT_HOLD_MS, formatUptime, formatWifiLampCommand, ringColors, sliderKeepsOwnValue, sliderShouldSend, splitActions } from './values';
 
 describe('wifi lamp values', () => {
   it('keeps a slider where the user put it until the lamp agrees or the command fails', () => {
@@ -17,6 +17,18 @@ describe('wifi lamp values', () => {
     // A refused move goes back at once, a lost reply after the hold.
     expect(sliderKeepsOwnValue({ ...idle, sent, failed: true })).toBe(false);
     expect(sliderKeepsOwnValue({ ...idle, sent: { value: 50, at: now - SLIDER_SENT_HOLD_MS } })).toBe(false);
+  });
+
+  it('sends a released slider value unless it repeats the newest command', () => {
+    const pending = { value: 30, at: 100_000 };
+    expect(sliderShouldSend({ draft: null, sent: null, reported: 0 })).toBe(false);
+    expect(sliderShouldSend({ draft: 30, sent: null, reported: 0 })).toBe(true);
+    // Nothing pending: the lamp already has this value.
+    expect(sliderShouldSend({ draft: 0, sent: null, reported: 0 })).toBe(false);
+    // A release followed by a blur must not send the value twice.
+    expect(sliderShouldSend({ draft: 30, sent: pending, reported: 0 })).toBe(false);
+    // Back to what the lamp still reports while 30 is on its way: 0 must follow it.
+    expect(sliderShouldSend({ draft: 0, sent: pending, reported: 0 })).toBe(true);
   });
 
   it('turns ring bytes into colours', () => {
