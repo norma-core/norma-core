@@ -847,7 +847,7 @@
   {/if}
 
   {#each model.sites as site (site.id)}
-    {#if site.session.problem || site.timeline.error || site.session.frame?.failed}
+    {#if site.session.problem || site.timeline.error || site.session.frame?.failed || site.session.frame?.undecodable}
       <div class="notices" data-site={site.id}>
         {#if site.session.problem}
           <p class="problem" class:fatal={site.session.problem.fatal} role="status">
@@ -860,6 +860,11 @@
         {#if site.session.frame?.failed}
           <p class="notice" role="status">
             {model.sites.length > 1 ? `${site.label}: ` : ''}{site.session.frame.failed} queue{site.session.frame.failed === 1 ? '' : 's'} could not be read in the latest frame.
+          </p>
+        {/if}
+        {#if site.session.frame?.undecodable}
+          <p class="notice" role="status">
+            {model.sites.length > 1 ? `${site.label}: ` : ''}{site.session.frame.undecodable} queue{site.session.frame.undecodable === 1 ? ' is' : 's are'} of a kind this console cannot decode: what {site.session.frame.undecodable === 1 ? 'it carries' : 'they carry'} is not shown.
           </p>
         {/if}
       </div>

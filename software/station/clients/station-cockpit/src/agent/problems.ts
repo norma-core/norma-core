@@ -159,6 +159,16 @@ export function siteProblems(seen: SiteSeen, shows: (camera: string) => boolean 
       problems.push({ site, said: `the station's queue ${queue.id} (${queue.type}) could not be read${queue.error ? `: ${queue.error}` : ''}` });
     }
   }
+  // The screen says these too: a station may send queues of a kind no decoder here knows, and what they carry is not
+  // shown anywhere. One line for them all, as the screen has.
+  const undecodable = seen.queues.filter((queue) => queue.state === 'undecodable');
+  if (undecodable.length > 0) {
+    const kinds = [...new Set(undecodable.map((queue) => queue.type))].join(', ');
+    problems.push({
+      site,
+      said: `${undecodable.length} of the station's queues ${undecodable.length === 1 ? 'is' : 'are'} of a kind this console cannot decode (${kinds}): what ${undecodable.length === 1 ? 'it carries' : 'they carry'} is not shown`,
+    });
+  }
   for (const problem of seen.configProblems) {
     problems.push({ site, said: `the configuration kept for the bench: ${problem}` });
   }

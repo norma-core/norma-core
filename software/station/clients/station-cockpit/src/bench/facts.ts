@@ -175,7 +175,8 @@ export function deviceOf(queueId: string): string {
 
 const CAMERA_TYPES = /VIDEO_FRAMES|VIDEO_STREAM_RX|THERMAL$/;
 
-function queueState(entry: FrameLike['entries'][number]): QueueState {
+/** What became of one entry's payload: read, skipped, of a type this console has no decoder for, or failed. The screen and the reads both judge an entry by this. */
+export function queueState(entry: Pick<FrameLike['entries'][number], 'skipped' | 'error'>): QueueState {
   if (entry.skipped) {
     return 'skipped';
   }

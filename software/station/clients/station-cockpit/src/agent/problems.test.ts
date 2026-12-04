@@ -64,6 +64,23 @@ describe('what is wrong on a site', () => {
     ]);
   });
 
+  it('says the queues of a kind the console cannot decode, as the screen does, in one line', () => {
+    // Catches the screen saying "4 queues could not be read" while what is wrong said nothing: a real station sends
+    // queues of types no decoder here knows, and the two judged them apart.
+    const problems = siteProblems(
+      site({
+        queues: [
+          { id: 'home/lights-a', type: '60', state: 'undecodable', error: 'no decoder for queue type 60' },
+          { id: 'home/lights-b', type: '61', state: 'undecodable', error: 'no decoder for queue type 61' },
+          { id: 'home/lights-c', type: '60', state: 'undecodable', error: 'no decoder for queue type 60' },
+          { id: 'usbvideo/EA0000001', type: 'QDT_USB_VIDEO_FRAMES', state: 'read', error: null },
+        ],
+      }),
+    );
+    expect(said(problems)).toEqual(["3 of the station's queues are of a kind this console cannot decode (60, 61): what they carry is not shown"]);
+    expect(problems[0]).toEqual({ site: 'bench-a', said: expect.any(String) });
+  });
+
   it('says the bench\'s notes that cannot be right or probably are not, about the thing each is about, and none it only assumed', () => {
     // Catches an assumption told as a problem (every default bench would have one), and a warning told without what it is about.
     const problems = siteProblems(

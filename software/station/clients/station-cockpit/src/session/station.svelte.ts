@@ -18,6 +18,7 @@ import { SignalCatalogue, lanesByThemselves, stampToMs, type SignalInfo } from '
 import { SeriesBuffer } from './live-buffer.ts';
 import { probeStation, stationCandidates, type ProbeRun } from './probe.ts';
 import { pickReading } from './readings.ts';
+import { queueState } from '../bench/facts.ts';
 import { signalLabel } from '../agent/names.ts';
 import type { ThermalHeld, ThermalPicture } from '../hud/protocol.ts';
 
@@ -77,6 +78,8 @@ export interface FrameInfo {
   entries: number;
   /** Entries whose pointer changed but whose payload could not be read. */
   failed: number;
+  /** Entries of a type this console has no decoder for: what they carry is not shown, and nothing failed. */
+  undecodable: number;
 }
 
 /**
@@ -461,9 +464,14 @@ export class StationSession {
     this.followBench();
 
     let failed = 0;
+    let undecodable = 0;
     for (const entry of frame.entries) {
-      if (entry.error) {
+      // Judged as the agent's reads judge it (`queueState`), so the screen and what is wrong say the same.
+      const state = queueState(entry);
+      if (state === 'failed') {
         failed += 1;
+      } else if (state === 'undecodable') {
+        undecodable += 1;
       }
       if (!entry.data) {
         continue;
@@ -494,7 +502,7 @@ export class StationSession {
       }
     }
 
-    this.frame = { id: frame.id, timeMs, entries: frame.entries.length, failed };
+    this.frame = { id: frame.id, timeMs, entries: frame.entries.length, failed, undecodable };
     this.framesSeen += 1;
     // The console chooses once it has seen enough, where the lanes are its to choose: nobody has said them, or they were left to it again.
     if (this.framesSeen === AUTO_PIN_AFTER_FRAMES && this.lanesAutomatic) {
