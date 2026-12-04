@@ -3,7 +3,7 @@
   import { untrack } from 'svelte';
   import Console from './components/Console.svelte';
   import Connect from './components/Connect.svelte';
-  import { agentWorld, attachAgentLink } from './agent/link.ts';
+  import { agentScreen, agentWorld, attachAgentLink } from './agent/link.ts';
   import { ConsoleModel } from './console/model.svelte.ts';
   import { themeFromParams } from './hud/themes.ts';
   import { parseTree } from './layout/tree.ts';
@@ -26,7 +26,7 @@
   });
 
   // The link is answered from the console whether a station is shown or the first screen is; a site added by an agent is added to this model.
-  $effect(() => attachAgentLink(agentWorld(model)));
+  $effect(() => attachAgentLink(agentWorld(model), agentScreen(model)));
 
   $effect(() => {
     const subscribe = window.cockpit?.onAgentLink;

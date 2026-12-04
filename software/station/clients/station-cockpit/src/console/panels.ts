@@ -111,8 +111,11 @@ export function panelsOf(tree: LayoutNode, placed: readonly Placed[], shown: rea
   return panels;
 }
 
-/** A panel in a list of them: its name, and its title beside it where it shows one that says more. */
-const listed = (panels: readonly Panel[]): string => panels.map((panel) => (panel.title === undefined || panel.title === panel.name ? panel.name : `${panel.name} (${panel.title})`)).join(', ');
+/** A panel in a sentence: what it is called, and the title it shows beside it where that says more. */
+export const panelSaid = (panel: Pick<Panel, 'name' | 'title'>): string => (panel.title === undefined || panel.title === panel.name ? panel.name : `${panel.name} (${panel.title})`);
+
+/** Panels in a list of them, each as it is said in a sentence. */
+const listed = (panels: readonly Panel[]): string => panels.map(panelSaid).join(', ');
 
 /** The panels a title names: those titled exactly that, or where none is, those titled that without regard to case. */
 function titled(title: string, panels: readonly Panel[]): Panel[] {

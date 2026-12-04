@@ -254,6 +254,7 @@
       hud = null;
       model.visibility = null;
       model.settle = null;
+      model.screen = null;
     };
   });
 
@@ -265,9 +266,12 @@
     forgetGoneSites();
     drawRobots();
     drawCameras();
-    const scene = buildScene(model.compose(viewport, theme));
+    const composed = model.compose(viewport, theme);
+    const scene = buildScene(composed);
     // The scene is of the console as it stands now: whoever draws it says so, and the screen is known to show the latest change it was built at.
     hud.render(scene, model.changes.latest);
+    // Every panel's rectangle in this scene, and what each site showed in it: what a picture of one panel is found by.
+    model.screen = { placed: scene.regions.placed, sites: composed.sites };
     // The rectangles, and what each component in them says: an orbit given to the bench changes nothing on the DOM, but
     // the regions are the tree as the screen shows it, and are read as that.
     if (!regions || !sameRegions(regions, scene.regions)) {

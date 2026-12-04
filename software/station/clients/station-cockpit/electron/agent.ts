@@ -30,7 +30,7 @@ import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { AgentAnswer } from '../shared/bridge';
-import { ANSWER_MS, answerMsOf, METHODS } from '../shared/agent-methods';
+import { ANSWER_MS, answerMsOf, METHODS, PANEL_ASK } from '../shared/agent-methods';
 import { agentGuide } from './agent-guide';
 import { answerAll, callOf, parseError, PROTOCOL_VERSIONS, type Capture, type RpcResponse } from './mcp';
 
@@ -292,6 +292,12 @@ export function startAgentLink(options: AgentLinkOptions): Promise<AgentLink> {
       }
     } catch (error) {
       send(response, 400, { ok: false, error: { message: error instanceof Error ? error.message : String(error) } });
+      return;
+    }
+    // What the main process asks the page for itself before a picture of one panel is no method of the link's, and is not
+    // carried from here: named on the link, it is refused in the words any name that is no method is.
+    if (call.method === PANEL_ASK) {
+      send(response, 200, { ok: false, error: { message: `there is no method ${JSON.stringify(call.method)}; the methods are ${Object.keys(METHODS).join(', ')}` } });
       return;
     }
     const waitMs = answerMsOf(call.method, call.params);

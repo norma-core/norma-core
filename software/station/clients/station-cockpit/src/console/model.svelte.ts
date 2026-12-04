@@ -2,12 +2,12 @@ import { parseStationAddress, THERMAL_PALETTES, type CameraInfo, type CameraStat
 import { parseDefinition, titleOf } from '../layout/custom.ts';
 import { addKind, kindOf, library, removeKind, type Kind } from '../layout/kinds.ts';
 import { namedAs, partsOf, selectorOf, signalsOf } from '../layout/parts.ts';
-import { componentsOf, isComponent, type LayoutNode } from '../layout/tree.ts';
+import { componentsOf, isComponent, type LayoutNode, type Placed } from '../layout/tree.ts';
 import { Assembly, sameArrangement, turnMs } from '../layout/motion.ts';
 import { defaultTree } from '../layout/default.ts';
 import { parseOrbit, type Orbit } from '../layout/orbit.ts';
 import { DEFAULT_VIEW, cameraNameFor } from '../layout/views.ts';
-import { placeTree, type ComponentInput, type Regions, type SceneInput, type SignalShown } from '../hud/scene.ts';
+import { placeTree, type ComponentInput, type Regions, type SceneInput, type SignalShown, type SiteInput } from '../hud/scene.ts';
 import type { HudTheme } from '../hud/theme.ts';
 import type { ViewVisibilityReport } from '../hud/visibility.ts';
 import type { SettleReport } from '../hud/settle.ts';
@@ -638,6 +638,14 @@ export class ConsoleModel {
   private lastViewport = { w: 0, h: 0 };
   /** The regions the scene last gave each component, for the agent's view and snapshot calls. */
   regions: Regions | null = null;
+  /**
+   * The screen as the scene last built showed it, for a picture of one panel:
+   * the rectangle that scene gave every component, and what each site showed
+   * in it. The sites are the scene's own input, so that a panel's title is
+   * read off what was drawn. Set with every scene by the console that draws
+   * it; null until one is built.
+   */
+  screen: { placed: readonly Placed[]; sites: readonly SiteInput[] } | null = null;
   /** Asks the HUD what a bench view has in frame; set by the console that draws it, and null while none does. */
   visibility: ((viewId: string, samples: number) => Promise<ViewVisibilityReport>) | null = null;
   /** Waits for the screen to show what has changed; set by the console that draws it, and null while none does. */

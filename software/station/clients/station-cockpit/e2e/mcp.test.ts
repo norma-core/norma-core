@@ -52,7 +52,18 @@ describe('the console as an MCP server', () => {
     expect(said.result.tools.find((tool) => tool.name === 'screenshot')).toEqual({
       name: 'screenshot',
       description: expect.stringContaining('picture'),
-      inputSchema: { type: 'object', properties: { scale: expect.objectContaining({ type: 'number', minimum: 0.25, maximum: 2 }), format: expect.objectContaining({ enum: ['png', 'jpeg'] }), settle: expect.objectContaining({ type: 'boolean' }) }, additionalProperties: false },
+      // A picture is narrowed as a read is: by its site, and by the one panel it is of. Each argument is a name or a number.
+      inputSchema: {
+        type: 'object',
+        properties: {
+          site: expect.objectContaining({ type: 'string' }),
+          panel: expect.objectContaining({ type: 'string', description: expect.stringContaining('camera camera:top') }),
+          scale: expect.objectContaining({ type: 'number', minimum: 0.25, maximum: 2 }),
+          format: expect.objectContaining({ enum: ['png', 'jpeg'] }),
+          settle: expect.objectContaining({ type: 'boolean' }),
+        },
+        additionalProperties: false,
+      },
       annotations: { readOnlyHint: true },
     });
     expect(said.result.tools.find((tool) => tool.name === 'view_snapshot')).toEqual({
@@ -188,7 +199,7 @@ describe('the console as an MCP server', () => {
     expect(said.result.tools.find((tool) => tool.name === 'sites_live')!.inputSchema).toMatchObject({ properties: { sites: { type: 'array', items: { type: 'string' } } } });
     expect(said.result.tools.find((tool) => tool.name === 'sites_add')!).toMatchObject({ inputSchema: { type: 'object', properties: { address: { type: 'string' } }, required: ['address'], additionalProperties: false }, annotations: { readOnlyHint: false } });
     expect(said.result.tools.find((tool) => tool.name === 'sites_remove')!).toMatchObject({ inputSchema: { type: 'object', properties: { site: { type: 'string' } }, required: ['site'], additionalProperties: false }, annotations: { readOnlyHint: false } });
-    for (const tool of said.result.tools.filter((one) => !one.name.startsWith('bench_') && one.name !== 'sites_remove' && one.name !== 'view_snapshot' && !one.name.startsWith('servos_') && !one.name.startsWith('views_') && !one.name.startsWith('signals_'))) {
+    for (const tool of said.result.tools.filter((one) => !one.name.startsWith('bench_') && one.name !== 'sites_remove' && one.name !== 'screenshot' && one.name !== 'view_snapshot' && !one.name.startsWith('servos_') && !one.name.startsWith('views_') && !one.name.startsWith('signals_'))) {
       expect(tool.inputSchema.properties && 'site' in tool.inputSchema.properties, tool.name).toBe(false);
     }
     expect(said.result.tools.find((tool) => tool.name === 'bench_apply')!.inputSchema.description).toContain('"op": "setCamera"');
@@ -389,6 +400,94 @@ describe('the console as an MCP server', () => {
     const windowless = (await answerTo({ jsonrpc: '2.0', id: 7, method: 'resources/read', params: { uri: 'cockpit://screen' } }, call, server, METHODS)) as { error: { code: number; message: string } };
     expect(windowless).toEqual({ jsonrpc: '2.0', id: 7, error: { code: -32603, message: 'the console cannot take a picture: it has no window' } });
     expect(asked).toEqual([]);
+  });
+
+  it('gives a picture of one panel, cropped to the rectangle the page says it has, with the panel and the site said', async () => {
+    const top = { site: 'arc', panel: 'camera camera:top', kind: 'camera', key: 'camera:top', title: 'Top camera', rect: { x: 10, y: 20, w: 300, h: 200 } };
+    const { call, asked } = consoleAnswering({ 'screen.panel': { ok: true, result: top } });
+    const taken: { scale: number; format: string; rect?: { x: number; y: number; w: number; h: number } }[] = [];
+    const capture: Capture = async (askedFor) => {
+      taken.push(askedFor);
+      return { data: Buffer.from('a panel').toString('base64'), mimeType: askedFor.format === 'jpeg' ? 'image/jpeg' : 'image/png', width: 300 * askedFor.scale, height: 200 * askedFor.scale };
+    };
+    const withScreen = { ...server, capture };
+    const shot = (args: unknown, console_ = call) => answerTo({ jsonrpc: '2.0', id: 30, method: 'tools/call', params: { name: 'screenshot', arguments: args } }, console_, withScreen, METHODS) as Promise<{ result: { content: { text?: string }[]; isError?: boolean } }>;
+
+    // The page is asked which panel that is and where the screen has it, after the wait; the picture is the window's, cropped to it.
+    expect((await shot({ panel: 'Top camera' })).result).toEqual({
+      content: [
+        { type: 'text', text: "The panel camera camera:top (Top camera) of arc as it is now, cropped from the console's window, 300 × 200 pixels: its own size." },
+        { type: 'image', data: Buffer.from('a panel').toString('base64'), mimeType: 'image/png' },
+      ],
+    });
+    expect(asked).toEqual([
+      { method: 'console.wait', params: { timeout: 3 } },
+      { method: 'screen.panel', params: { panel: 'Top camera' } },
+    ]);
+    expect(taken).toEqual([{ scale: 1, format: 'png', rect: { x: 10, y: 20, w: 300, h: 200 } }]);
+    // The site travels beside what is asked, as it does for every call about one site; the size and the format are the picture's.
+    expect((await shot({ site: 'arc', panel: ' camera camera:top ', scale: 0.5, format: 'jpeg', settle: false })).result).toEqual({
+      content: [
+        { type: 'text', text: "The panel camera camera:top (Top camera) of arc as it is now, cropped from the console's window, 150 × 100 pixels: smaller than its own size." },
+        { type: 'image', data: Buffer.from('a panel').toString('base64'), mimeType: 'image/jpeg' },
+      ],
+    });
+    expect(asked.slice(2)).toEqual([
+      { method: 'agent.describe', params: null },
+      { method: 'screen.panel', params: { panel: 'camera camera:top' }, site: 'arc' },
+    ]);
+    expect(taken.at(-1)).toEqual({ scale: 0.5, format: 'jpeg', rect: { x: 10, y: 20, w: 300, h: 200 } });
+    // A panel that shows no title is said by what it is called alone: a bench view is one.
+    const view = consoleAnswering({ 'screen.panel': { ok: true, result: { site: 'arc', panel: 'bench close', kind: 'bench', key: 'close', rect: { x: 0, y: 0, w: 300, h: 200 } } } });
+    expect((await shot({ panel: 'bench close' }, view.call)).result.content[0]!.text).toBe("The panel bench close of arc as it is now, cropped from the console's window, 300 × 200 pixels: its own size.");
+
+    // What is asked for wrongly is the protocol's error, said so that an agent corrects it; the page is asked nothing and nothing is taken.
+    const before = { asked: asked.length, taken: taken.length };
+    const wrong = async (args: unknown, message: string) => {
+      const said = (await answerTo({ jsonrpc: '2.0', id: 31, method: 'tools/call', params: { name: 'screenshot', arguments: args } }, call, withScreen, METHODS)) as { error: { code: number; message: string } };
+      expect(said, JSON.stringify(args)).toEqual({ jsonrpc: '2.0', id: 31, error: { code: -32602, message: expect.stringContaining(message) } });
+    };
+    await wrong({ panel: '' }, '"panel" is the one panel to picture');
+    await wrong({ panel: 7 }, '"panel" is the one panel to picture');
+    // A panel is a name: not a kind and a key apart, and not a rectangle.
+    await wrong({ panel: { kind: 'camera', key: 'camera:top' } }, 'by its kind and its key ("bench", "bench close", "camera camera:top")');
+    await wrong({ panel: 'bench', site: 3 }, '"site" is the id of the site the panel is in');
+    await wrong({ site: 'arc' }, '"site" is the site of the panel a picture is of, and goes with "panel"');
+    await wrong({ panel: 'bench', view: 'close' }, '"screenshot" takes site, panel, scale, format and settle; not "view"');
+    await wrong({ panel: 'bench', scale: 3 }, "the picture's size as a multiple of the window's own, or of the panel's");
+    expect({ asked: asked.length, taken: taken.length }).toEqual(before);
+
+    // What the page refuses is the tool's error, in the page's words, and no picture is taken: a name that fits no panel
+    // is answered with what the panels are called, and a panel with nothing to picture with why.
+    for (const message of [
+      'there is no panel "close" on site arc; its panels are bench, bench close, camera camera:top (Top camera), signals, timeline',
+      'the panel timeline of arc shows nothing: the site has no recording to show yet',
+      'the panel bench of arc has no rectangle on the screen yet: no scene has placed it; wait for the console to draw it',
+    ]) {
+      const refusing = consoleAnswering({ 'screen.panel': { ok: false, error: { message } } });
+      // oxlint-disable-next-line no-await-in-loop
+      expect((await shot({ panel: 'close' }, refusing.call)).result, message).toEqual({ content: [{ type: 'text', text: message }], isError: true });
+    }
+    expect(taken).toHaveLength(before.taken);
+    const windowless = (await answerTo({ jsonrpc: '2.0', id: 32, method: 'tools/call', params: { name: 'screenshot', arguments: { panel: 'bench' } } }, call, server, METHODS)) as { result: unknown };
+    expect(windowless.result).toEqual({ content: [{ type: 'text', text: 'the console cannot take a picture: it has no window' }], isError: true });
+    const broken = (await answerTo({ jsonrpc: '2.0', id: 33, method: 'tools/call', params: { name: 'screenshot', arguments: { panel: 'bench' } } }, call, { ...server, capture: async () => { throw new Error('the window gave an empty picture'); } }, METHODS)) as { result: unknown };
+    expect(broken.result).toEqual({ content: [{ type: 'text', text: 'the window gave an empty picture' }], isError: true });
+
+    // The caption says which change the panel's picture shows: what the page said with the panel's rectangle, the answer
+    // nearest the picture; and what was still on its way where the wait ran out.
+    const at = new Date(2026, 0, 5, 14, 2, 43).getTime();
+    const stamped = consoleAnswering({
+      'console.wait': { ok: true, result: { done: false, change: 7, waitedMs: 3000, doneAtMs: null, still: ['a change still gliding'], frameAtMs: at }, console: { nowMs: at, change: 7, drawn: 6 } },
+      'screen.panel': { ok: true, result: top, console: { nowMs: at + 30, change: 7, drawn: 7 } },
+    });
+    expect((await shot({ panel: 'Top camera' }, stamped.call)).result.content[0]!.text).toBe(
+      "The panel camera camera:top (Top camera) of arc as it is now, cropped from the console's window, 300 × 200 pixels: its own size. It shows change 7, frame drawn at 14:02:43. The screen had not settled after 3 s; still on its way: a change still gliding.",
+    );
+
+    // What the main process asks the page is no tool: named as one, it is refused as any name that is none.
+    const noTool = (await answerTo({ jsonrpc: '2.0', id: 34, method: 'tools/call', params: { name: 'screen_panel', arguments: { panel: 'bench' } } }, call, withScreen, METHODS)) as { error: { code: number; message: string } };
+    expect(noTool.error).toMatchObject({ code: -32602, message: 'there is no tool "screen_panel"' });
   });
 
   it('gives a picture of one bench view, cropped to its rectangle, with the view and the site said', async () => {
@@ -664,6 +763,11 @@ describe('the link as an HTTP endpoint', () => {
     expect(await (await call({ scale: 0.5, format: 'jpeg' })).json()).toEqual({ jsonrpc: '2.0', id: 1, result: { content: [{ type: 'text', text: "The console's window as it is now, 808 × 508 pixels: smaller than its own size." }, { type: 'image', data: Buffer.from('a picture').toString('base64'), mimeType: 'image/jpeg' }] } });
     const screen = await post(`${link.url}/mcp`, JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'resources/read', params: { uri: 'cockpit://screen' } }), { authorization: `Bearer ${link.token}` });
     expect(await screen.json()).toEqual({ jsonrpc: '2.0', id: 2, result: { contents: [{ uri: 'cockpit://screen', mimeType: 'image/png', blob: Buffer.from('a picture').toString('base64') }] } });
+    // What the main process asks the page before a picture of one panel is no method of the link's: named there, it is
+    // refused as any name that is none, and never carried to the console, which would answer it.
+    const internal = await (await post(`${link.url}/rpc`, JSON.stringify({ method: 'screen.panel', params: { panel: 'bench' } }), { authorization: `Bearer ${link.token}` })).json();
+    expect(internal).toEqual({ ok: false, error: { message: expect.stringMatching(/^there is no method "screen\.panel"; the methods are agent\.describe, /) } });
+    expect(Object.keys(METHODS)).not.toContain('screen.panel');
     // A console that cannot take a picture is not a different server: it says so, the one time it is asked.
     const bare = await start(profile(), 0);
     expect(await (await post(`${bare.url}/mcp`, JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'screenshot' } }), { authorization: `Bearer ${bare.token}` })).json()).toMatchObject({ result: { isError: true, content: [{ type: 'text', text: 'the console cannot take a picture: it has no window' }] } });

@@ -197,3 +197,28 @@ export function answerMsOf(method: string, params?: unknown): number {
   }
   return (LONGER_ANSWER_MS as Record<string, number | undefined>)[method] ?? ANSWER_MS;
 }
+
+/**
+ * What the main process asks the page before it takes a picture of one panel
+ * (`screenshot` with a `panel`): which panel of the screen was named, and
+ * where the screen has it. It is no method of the link's and no tool: a
+ * panel is named in the page's words (`src/console/panels.ts`), which the
+ * main process has no reading of, so it asks. It is carried only from the
+ * main process itself (`electron/mcp.ts`); named on the link it is refused
+ * as any name that is no method (`electron/agent.ts`).
+ */
+export const PANEL_ASK = 'screen.panel';
+
+/** What the page answers `PANEL_ASK`: the panel that was named, as the screen has it. What names no panel, and a panel the screen shows nothing of, is refused in words. */
+export interface PanelOnScreen {
+  /** The site it is in, by its id. */
+  site: string;
+  /** What it is called: its kind, and its key where it has one, as a change's receipt names a panel. */
+  panel: string;
+  kind: string;
+  key?: string;
+  /** The title it shows on the screen, where it shows one. */
+  title?: string;
+  /** Where the screen has it, in the window's own pixels. */
+  rect: { x: number; y: number; w: number; h: number };
+}

@@ -19,6 +19,9 @@ import { servoCall } from './servos.ts';
 import { signalsCall } from './signals.ts';
 import { viewsCall } from './views.ts';
 import { benchForAgent } from './bench.ts';
+import { panelAsked, type Screen } from './picture.ts';
+import { panelsOf } from '../console/panels.ts';
+import { PANEL_ASK } from '../../shared/agent-methods.ts';
 
 /** How many signals an agent is told of, the ones that move most first: the rest are in the console's list. */
 const MOST_SIGNALS = 80;
@@ -257,8 +260,24 @@ export function agentWorld(model: ConsoleModel): World {
   };
 }
 
+/**
+ * The screen as the console last drew it, for a picture of one panel: the
+ * tree's components, each with the rectangle and the title the scene last
+ * built gave it.
+ */
+export function agentScreen(model: ConsoleModel): Screen {
+  return {
+    sites: () => model.sites.map((site) => site.id),
+    panels: () => {
+      // As the scene makes the default tree: from what each site has.
+      const tree = model.layout ?? defaultTree(model.sites.map((site) => ({ id: site.id, ...site.devices() })));
+      return panelsOf(tree, model.screen?.placed ?? [], model.screen?.sites ?? [], model.sites.map((site) => site.id));
+    },
+  };
+}
+
 /** Answers the agent link's calls from the console until what it returns is called. */
-export function attachAgentLink(world: World): () => void {
+export function attachAgentLink(world: World, screen: Screen): () => void {
   const agent = window.cockpit?.agent;
   if (!agent) {
     return () => {};
@@ -269,6 +288,10 @@ export function attachAgentLink(world: World): () => void {
       // read or set here. The rest answer at once.
       if (method === 'console.wait') {
         return await consoleWait(params, world);
+      }
+      // What the main process asks before a picture of one panel: no method of the link's, and answered from the screen.
+      if (method === PANEL_ASK) {
+        return panelAsked(params, screen, site);
       }
       // What a call alters is the agent's change: each method that alters something makes it so where it does (`asAgent`),
       // and answers with the change's receipt.

@@ -7,9 +7,10 @@
  * transport (`agent.ts`) carries a POST here and writes what comes back.
  *
  * One tool and one resource are no method of the renderer's: `screenshot` is
- * a picture of the console's window, as the main process takes it. An agent
- * that arranges a screen has to see it: it takes one before it begins and
- * after each change, where a person at the screen would only look.
+ * a picture of the console's window, or of one panel of it, as the main
+ * process takes it. An agent that arranges a screen has to see it: it takes
+ * one before it begins and after each change, where a person at the screen
+ * would only look.
  *
  * It is written by hand, to the specification's Streamable HTTP transport,
  * because the main process has no dependencies and the official SDK would
@@ -20,7 +21,7 @@
  * in the schema's description, and checked where it lands: the console
  * answers what was wrong in words, as it does on the link.
  */
-import { WAIT_SECONDS } from '../shared/agent-methods';
+import { PANEL_ASK, WAIT_SECONDS, type PanelOnScreen } from '../shared/agent-methods';
 import type { AgentAnswer } from '../shared/bridge';
 import { behindSaid, clockOf, type ConsoleStamp } from '../shared/console-stamp';
 
@@ -521,15 +522,21 @@ export function pictureSaid(found: Pick<PictureOf, 'stamp' | 'frameAtMs'>): stri
 /** How big a picture may be asked for, as a multiple of the window's own pixels: a quarter of the window to twice it. */
 const SCALE = { least: 0.25, most: 2 } as const;
 
-/** A picture of the screen: the one tool that is no method of the renderer's. */
+/** How a call names the panel a picture is of: said once, for the tool's schema and for what was wrong with the asking. */
+const PANEL_WORDS =
+  'as a change\'s receipt and the line drawing of `layout_get` name it, by its kind and its key ("bench", "bench close", "camera camera:top"); or by the title it shows on the screen; or by its kind alone where its site has one of that kind ("timeline")';
+
+/** A picture of the screen, or of one panel of it: the one tool that is no method of the renderer's. */
 export const SCREENSHOT: Tool = {
   name: 'screenshot',
   description:
-    "A picture of the console's window as it is now: what a person at the screen sees. Take one before arranging anything, to see how it is laid out, and after each change, to see what became of it. It changes nothing.",
+    "A picture of the console's window as it is now: what a person at the screen sees. Take one before arranging anything, to see how it is laid out, and after each change, to see what became of it. With `panel`, the picture is of that one panel, cropped from the window: any panel of the screen can be pictured, a bench view among them. A name that fits no panel is answered with what the site's panels are called. It changes nothing.",
   inputSchema: {
     type: 'object',
     properties: {
-      scale: { type: 'number', minimum: SCALE.least, maximum: SCALE.most, description: "The picture's size as a multiple of the window's own pixels. 1 is the window's size, and the default; a larger one shows small text more plainly, and costs more to send." },
+      site: { type: 'string', description: 'the id of the site the panel is in, as `console_describe` tells of it; the first site where none is named. It goes with `panel`.' },
+      panel: { type: 'string', description: `The one panel to picture, in place of the whole window: ${PANEL_WORDS}.` },
+      scale: { type: 'number', minimum: SCALE.least, maximum: SCALE.most, description: "The picture's size as a multiple of the window's own pixels, or of the panel's. 1 is its own size, and the default; a larger one shows small text more plainly, and costs more to send." },
       format: { type: 'string', enum: ['png', 'jpeg'], description: 'png by default; jpeg is smaller to carry, and softer.' },
       settle: SETTLE,
     },
@@ -539,11 +546,21 @@ export const SCREENSHOT: Tool = {
 };
 
 /** What a screenshot was asked for; or what was wrong with the asking, in words. */
-function screenshotAsked(args: unknown): { scale: number; format: 'png' | 'jpeg'; settle: boolean } | string {
+function screenshotAsked(args: unknown): { site?: string; panel?: string; scale: number; format: 'png' | 'jpeg'; settle: boolean } | string {
   const asked = (args ?? {}) as Record<string, unknown>;
+  const named = (value: unknown): value is string => typeof value === 'string' && value.trim() !== '';
+  if (asked.panel !== undefined && !named(asked.panel)) {
+    return `"panel" is the one panel to picture, ${PANEL_WORDS}`;
+  }
+  if (asked.site !== undefined && !named(asked.site)) {
+    return '"site" is the id of the site the panel is in, as console_describe tells of it';
+  }
+  if (asked.site !== undefined && asked.panel === undefined) {
+    return '"site" is the site of the panel a picture is of, and goes with "panel": without a panel the picture is of the whole window, every site in it';
+  }
   const scale = asked.scale ?? 1;
   if (typeof scale !== 'number' || !Number.isFinite(scale) || scale < SCALE.least || scale > SCALE.most) {
-    return `"scale" is a number from ${SCALE.least} to ${SCALE.most}: the picture's size as a multiple of the window's own`;
+    return `"scale" is a number from ${SCALE.least} to ${SCALE.most}: the picture's size as a multiple of the window's own, or of the panel's`;
   }
   const format = asked.format ?? 'png';
   if (format !== 'png' && format !== 'jpeg') {
@@ -553,11 +570,11 @@ function screenshotAsked(args: unknown): { scale: number; format: 'png' | 'jpeg'
   if (typeof settle !== 'boolean') {
     return '"settle" is true or false: whether to wait for the screen to show what changed first';
   }
-  const unknown = Object.keys(asked).filter((field) => !['scale', 'format', 'settle'].includes(field));
+  const unknown = Object.keys(asked).filter((field) => !['site', 'panel', 'scale', 'format', 'settle'].includes(field));
   if (unknown.length > 0) {
-    return `"screenshot" takes scale, format and settle; not ${unknown.map((field) => `"${field}"`).join(', ')}`;
+    return `"screenshot" takes site, panel, scale, format and settle; not ${unknown.map((field) => `"${field}"`).join(', ')}`;
   }
-  return { scale, format, settle };
+  return { ...(named(asked.site) ? { site: asked.site.trim() } : {}), ...(named(asked.panel) ? { panel: asked.panel.trim() } : {}), scale, format, settle };
 }
 
 /** A picture of one bench view: the view's rectangle as the screen shows it, with its labels and any frustums it draws. */
@@ -801,11 +818,25 @@ async function handle(request: RpcRequest, call: Call, server: ServerInfo, metho
           return toolError(id, 'the console cannot take a picture: it has no window');
         }
         try {
-          const found = await settleForPicture(call, asked.settle);
-          const shot = await server.capture({ scale: asked.scale, format: asked.format });
-          // The size is said with how it stands to the window's own, so that an agent knows what it is looking at.
+          // Waited for first: a panel's rectangle may be what a change is moving.
+          const settled = await settleForPicture(call, asked.settle);
+          // The size is said with how it stands to the window's own, or the panel's, so that an agent knows what it is looking at.
           const size = asked.scale === 1 ? 'its own size' : asked.scale < 1 ? 'smaller than its own size' : 'larger than its own size';
-          return { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: `The console's window as it is now, ${shot.width} × ${shot.height} pixels: ${size}.${pictureSaid(found)}${found.unsettled}` }, { type: 'image', data: shot.data, mimeType: shot.mimeType }] } };
+          if (asked.panel === undefined) {
+            const shot = await server.capture({ scale: asked.scale, format: asked.format });
+            return { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: `The console's window as it is now, ${shot.width} × ${shot.height} pixels: ${size}.${pictureSaid(settled)}${settled.unsettled}` }, { type: 'image', data: shot.data, mimeType: shot.mimeType }] } };
+          }
+          // Which panel was named, and where the screen has it, is the page's to say, from the scene it last built; the picture is cropped to that.
+          const answer = await call(PANEL_ASK, { panel: asked.panel }, asked.site);
+          if (!answer.ok) {
+            return toolError(id, answer.error.message);
+          }
+          const panel = answer.result as PanelOnScreen;
+          // The later answer says what the screen shows nearest the picture.
+          const found = { ...settled, ...(answer.console ? { stamp: answer.console } : {}) };
+          const shot = await server.capture({ scale: asked.scale, format: asked.format, rect: panel.rect });
+          const called = panel.title === undefined || panel.title === panel.panel ? panel.panel : `${panel.panel} (${panel.title})`;
+          return { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: `The panel ${called} of ${panel.site} as it is now, cropped from the console's window, ${shot.width} × ${shot.height} pixels: ${size}.${pictureSaid(found)}${found.unsettled}` }, { type: 'image', data: shot.data, mimeType: shot.mimeType }] } };
         } catch (caught) {
           return toolError(id, caught instanceof Error ? caught.message : String(caught));
         }
