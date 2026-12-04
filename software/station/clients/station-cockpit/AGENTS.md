@@ -161,8 +161,8 @@ src/console/model.test.ts  the hold: which moment is read, one read at a time, a
 src/console/changes.ts the numbered log of changes to what the console shows: who made each, when, and when the screen shows it
                     at rest; the latest 500; a change as a receipt's sentence and as one line of a list; for a change asked
                     for a later moment, the moment asked for, and an entry that altered nothing where it could not be made
-src/console/changed.ts what a change altered, said thing by thing: the panels of a tree, a bench's robots and cameras, an orbit;
-                    how long the robots it set gliding take
+src/console/changed.ts what a change altered, said thing by thing: the panels of a tree (placed, taken off, moved, given another
+                    share), a bench's robots and cameras, an orbit; how long the robots it set gliding take
 src/console/panels.ts the panels of the screen as a call names one: what each is called, the title it shows, where the screen has it,
                     why it draws nothing; the one function that finds a panel from what a call said. src/agent/picture.ts answers
                     the main process's ask for the panel a picture is of with it, and with the frame a camera's panel shows
@@ -201,7 +201,8 @@ src/session/         StationSession: connection, catalogue of signals, live buff
 src/session/readings.ts  how a queue's payload is read as signals: a servo bus by its motors and their registers, any other leaf by leaf
 src/bench/servo.ts       one servo's register table as the station reports it: position, speed, current, voltage, temperature
 src/bench/degrees.ts     a joint's place and a servo's step in degrees: a step by the servo's ticks a turn, an angle by the description
-src/bench/frames.ts      where each link of a robot is on the bench and which way its axes point, at the pose the robot is drawn in
+src/bench/frames.ts      where each link of a robot is on the bench and which way its axes point, at the pose the robot is drawn in;
+                         which way more ticks move each joint, and which way a placed camera looks, in the bench's and the robot's words
 src/bench/facts.ts       what one frame says about a station: its buses and motors, mirroring, cameras, what became of each queue
 src/bench/models.ts      the robots the console knows and what tells one bus from another; the lamp's description
 src/bench/defaults.ts    what a bus is taken to be, and where things stand, before anyone says otherwise
@@ -791,7 +792,12 @@ design/out/          captured boards; generated and not kept
   orbit keeps in frame. `views.camera` with no camera named gives its orbit to
   the camera the site's first bench view looks through (`main`, unless that
   view was pointed at another); `bench.orbit`, which was a second way to say
-  that, is gone. A picture of one view is the picture of its panel, as of any
+  that, is gone. `views.view` refuses a frustum that is no view and no view
+  camera of the site (`frustumWrong`), with the ones there are: a station
+  camera's label was taken and nothing came of it. A station camera has no
+  frustum: the renderer draws a placed one in every bench view of its site
+  as a body, a lens and an arrow along its front, and the refusal says so.
+  `layout.options` and `layout.place` still take any name. A picture of one view is the picture of its panel, as of any
   panel: `screenshot` with a `panel`, which is MCP-only (the rule on the
   MCP server showing the screen says how).
   `sites.add` and `sites.remove` are how an agent attaches a station or takes
@@ -825,7 +831,12 @@ design/out/          captured boards; generated and not kept
   beyond where it was last seen. Each joint is watched as one move's is, a
   joint that stays in a pose may not be pushed off it, and whatever stops one
   stops them all where they are; a joint still free is left free, since a
-  goal write would arm it. The console waits for a call's answer 15 s, for
+  goal write would arm it. As it watches, the chain keeps the fewest and the
+  most ticks each joint was read at (`PosedJoint.least` and `most`, beside
+  `from` and `settled`), and the answer and its receipt say them in ticks and
+  degrees: a twelve-pose chain whose base went 15 degrees and came back was
+  answered by its ends alone, "stayed at 2048 ticks". A joint stayed only
+  where it was never read anywhere else. The console waits for a call's answer 15 s, for
   `servos.move` 30, for `servos.pose` 150 and for `console.wait` the time it
   was asked to last and 5 s more (`answerMsOf`, over HTTP and MCP alike): six poses on the lamp ran past 15 s and the agent was told the
   console had not answered while the joints went on, and twelve poses that
@@ -979,13 +990,35 @@ design/out/          captured boards; generated and not kept
   step of ten degrees need not move the said angle by ten. An angle outside
   the joint's range is refused, never taken to the nearer end; a servo with
   no calibrated range, a joint that slides and a description not yet read
-  have no angle. Degrees are made ticks in `moveAsked`, before the motion
-  sees the call: `bench/motion.ts` takes a bus, a motor and ticks, and its
+  have no angle. Degrees are made ticks in `moveAsked` and, for a chain said
+  in `posesDeg`, in `posesInTicks`, before the motion sees the call: `bench/motion.ts` takes a bus, a motor and ticks, and its
   caps and its guard see nothing of how the call was said. In an answer a
   number of degrees is given to a thousandth, which is finer than a tick, so
   that said back it is the same ticks; in words it is to a tenth. Do not add
   a second way to turn ticks into degrees, and do not say a bound of the
-  motion in degrees.
+  motion in degrees. `signals.history` gives a joint's position in degrees
+  beside its ticks by the same laying (`anglesFor`), every value and sample.
+  **Which way a joint goes is said on the bench.** `jointTurnings`
+  (`bench/frames.ts`) takes each joint's axis from the frames `linkFrames`
+  walks at the pose the robot is drawn in, turned the other way where the
+  joint is mirrored, and the reach from the joint to the last link it
+  carries; the axis crossed with that reach is the way that link starts to
+  go with more ticks (`frames.test.ts` checks it by nudging each joint both
+  ways and walking the frames again). It is said in the robot's own
+  directions (x its left, y its up, z the way it faces): a joint whose axis
+  is about the robot's up turns what it carries to its left or right,
+  counterclockwise or clockwise seen from above; any other tips the last
+  link it carries the way that link's end goes, by its largest parts ("tip
+  the head back and a little up"), or, where the end is on the axis, turns
+  it with the side that faces up going one way. It is said for the pose the
+  robot is drawn in now, and so in `servos.list` with "from where it stands
+  now". "Toward its upper limit" told an agent nothing of the bench: it read
+  two full bench descriptions, worked the frames by hand, probed each joint
+  by two degrees and still guessed which way was left. A summary says it in
+  fewer words (`brief`: "turn it clockwise"), without the range, and says
+  once at a robot's head that every joint holds or is free, to stay under
+  2,000 characters. `placedFacing` says which way a placed camera looks, in
+  the bench's words and in a robot's, by the same frames.
 - **Every change to what the console shows is numbered, where it is made.**
   `ChangeLog` (`src/console/changes.ts`, a plain module) counts changes from
   1, 0 being the console as found, and keeps the latest 500 (`since` says
@@ -996,9 +1029,24 @@ design/out/          captured boards; generated and not kept
   an orbit). A tree is compared as the screen takes it (`treeTaken`): a bench
   view that names no camera looks through its own, and a tree an agent sets
   comes back with that camera named, so naming it is no change, and two
-  trees that show the same screen are none at all. Compared as written, the
+  trees that show the same screen are none at all: a weight of one, no least
+  size and the default gap are what is left unsaid, and a node alone in its
+  split, or the whole screen, has no share. Compared as written, the
   first rearrangement of a default screen said of every bench view that its
-  options had changed. It is recorded by the model's own mutators, never by the agent
+  options had changed. A panel on both screens is said once, with its
+  options said anew, where it moved, and its share and least size with what
+  they were. It moved where it stands elsewhere among the others
+  (`movedOf`): the panels' order in rows and columns is compared without
+  their room (`shapeOf`, a split of one is its child and one inside a split
+  of its own way is part of it), and the moved are the fewest that, taken
+  out of both, leave the rest alike, every panel of each smallest set that
+  does (two that swapped both moved). A panel beside one placed or taken off
+  did not move. Where that search passes `MOST_TRIED` sets, a panel moved
+  whose neighbours changed. The words say what it now stands beside in its
+  own row or column, and the site whose part of the screen it is in where
+  that is another's: "the panels are arranged anew" answered a tree that put
+  a site's thermal panel into another site's row. Only a change to a split's
+  own room is still said so. It is recorded by the model's own mutators, never by the agent
   link, so a person's drag is logged as an agent's call is: `setLayout`,
   `putKind` (which `defineKind` ends in), `removeKind`, `connectSite` and
   `removeSite` in `model.svelte.ts`; the bench (`Bench.onChange`), the lanes

@@ -485,7 +485,7 @@ function schemaOf(method: string, methods: Methods): Schema {
             type: 'array',
             minItems: 1,
             maxItems: 12,
-            description: 'the poses, in order; a joint a pose leaves out stays where the pose before sent it',
+            description: 'the poses in ticks, in order; a joint a pose leaves out stays where the pose before sent it; exactly one of "poses" and "posesDeg"',
             items: {
               type: 'object',
               description:
@@ -493,11 +493,21 @@ function schemaOf(method: string, methods: Methods): Schema {
               additionalProperties: { type: 'integer', minimum: 0, maximum: 4095 },
             },
           },
+          posesDeg: {
+            type: 'array',
+            minItems: 1,
+            maxItems: 12,
+            description: 'the poses in degrees by the description, in order, in place of "poses"; made ticks before the motion sees them, so every bound is of the ticks they came to',
+            items: {
+              type: 'object',
+              description: 'a pose: joints, each by its name in the robot\'s description, to angles in degrees by the description inside each joint\'s range there, as { "shoulder": 80, "elbow": -20 }',
+              additionalProperties: { type: 'number' },
+            },
+          },
           speed: { type: 'integer', minimum: 10, maximum: 150, description: 'steps a second for the joint that goes furthest in the chain\'s longest step; every pose is given about the time that step takes, so poses spaced closer go slower and ease a gesture in and out, and in each the others go slower so they arrive together; 80 by default' },
           acceleration: { type: 'integer', minimum: 1, maximum: 20, description: '1 to 20; 6 by default' },
           torque: { type: 'integer', minimum: 50, maximum: 400, description: 'the torque limit of the servo\'s 1000; 300 by default' },
         },
-        required: ['poses'],
         additionalProperties: false,
       };
     case 'servos.release':
@@ -563,7 +573,7 @@ function schemaOf(method: string, methods: Methods): Schema {
               { type: 'array', items: { type: 'string' } },
               { type: 'null' },
             ],
-            description: 'whose frustums the view draws: "all", a list of view or camera names, or null',
+            description: 'whose frustums the view draws: "all", a list of the site\'s views and view cameras by name, or null; a station camera has none, and a name that is no view or view camera is refused',
           },
         },
         required: ['view'],

@@ -213,12 +213,22 @@ describe('the console as an MCP server', () => {
     expect(said.result.tools.find((tool) => tool.name === 'servos_pose')).toMatchObject({
       inputSchema: {
         type: 'object',
-        properties: { site, robot, bus: { type: 'string' }, poses: { type: 'array', maxItems: 12 }, speed: { type: 'integer' }, acceleration: { type: 'integer' }, torque: { type: 'integer' } },
-        required: ['poses'],
+        properties: {
+          site,
+          robot,
+          bus: { type: 'string' },
+          poses: { type: 'array', maxItems: 12 },
+          posesDeg: { type: 'array', maxItems: 12, items: { type: 'object', additionalProperties: { type: 'number' } } },
+          speed: { type: 'integer' },
+          acceleration: { type: 'integer' },
+          torque: { type: 'integer' },
+        },
         additionalProperties: false,
       },
       annotations: { readOnlyHint: false },
     });
+    // The poses are said in ticks or in degrees, exactly one of them: which is said in words, and the console says what is missing.
+    expect(said.result.tools.find((tool) => tool.name === 'servos_pose')!.inputSchema).not.toHaveProperty('required');
     expect(said.result.tools.find((tool) => tool.name === 'servos_release')).toMatchObject({
       inputSchema: { type: 'object', properties: { site, robot, joint, bus: { type: 'string' }, motor: { type: 'integer' } }, additionalProperties: false },
       annotations: { readOnlyHint: false },

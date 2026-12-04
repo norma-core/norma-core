@@ -264,10 +264,14 @@ named), and any number of views may use the same camera. Changing a camera
 moves every view that uses it, while each view keeps its own rectangle and
 aspect. `views.list` says the views and cameras; `views.camera` makes or
 changes one; `views.view` switches a view to another camera and chooses whose
-frustums it draws (`"frustums": "all"`, or a list of view or camera names);
+frustums it draws (`"frustums": "all"`, or a list of view or camera names; any
+other name is refused with the ones there are);
 `views.remove` takes a camera out when no view uses it. An overhead inspector
 view with `frustums: "all"` draws every other view's camera as a wireframe and
-a faint volume, so you can see where each stands and what it covers.
+a faint volume, so you can see where each stands and what it covers. A station
+camera has no frustum: the bench draws a placed one where it is, in every view
+of its site, as a small camera body with a lens and an arrow along where it
+looks.
 `screenshot` with the view's panel (`"panel": "bench close"`, or `"bench"` for
 the unkeyed view) returns a picture of one view, cropped to its rectangle;
 `views.visibility` samples a view's orbit and reports the fraction of each
@@ -362,8 +366,10 @@ showing no frame, a panel that shows nothing, a site the tree places
 nowhere); each problem names what it is about, so the next read is of exactly
 that. In full, `bench.describe` gives for every link of a robot the console
 has drawn where its frame's origin is and where its x, y and z axes point on
-the bench, as unit vectors and in words, and `signals.history` a signal's
-samples; `signals.history` takes `"ago"`, seconds before now on the console's
+the bench, as unit vectors and in words, and every placed station camera which
+way it looks, on the bench and to a robot it is on (the summary says it too),
+and `signals.history` a signal's samples, a joint's position in ticks and in
+degrees by the description; `signals.history` takes `"ago"`, seconds before now on the console's
 clock as `sites.seek` counts them, and reads from then until now.
 
 A call names things as the screen does. A robot is its label (`Lamp`) or its
@@ -374,10 +380,15 @@ gives go on working, and a label two things of a site share is refused with
 their keys. Answers say the same names back: `servos.list` gives each joint
 its name, and a change names a robot by its label where no other of its site
 has the same. Ticks and degrees go together: `servos.move` takes `to` and
-`by` in ticks or `toDeg` and `byDeg` in degrees, and the servo answers give
-both. A step's degrees are the servo's own; an angle is "by the description",
-the limits of the robot's description laid over the servo's calibrated range,
-which is the angle the joint is drawn at and never a measurement.
+`by` in ticks or `toDeg` and `byDeg` in degrees, `servos.pose` takes `poses`
+in ticks or `posesDeg` in degrees, and the servo answers and the history of a
+joint's position give both. A step's degrees are the servo's own; an angle is
+"by the description", the limits of the robot's description laid over the
+servo's calibrated range, which is the angle the joint is drawn at and never a
+measurement. Which way a joint goes is said on the bench: `servos.list` says
+what a few more ticks do to each joint of a drawn robot, in the robot's own
+directions from the pose it stands in now ("more ticks tip the head back and a
+little up").
 
 The screen's views and cameras are the agent's too: `views.list`,
 `views.camera`, `views.view` and `views.remove` arrange them, `screenshot`
@@ -520,14 +531,16 @@ node scripts/agent.mjs bench.paint '{"thing":"the left arm","link":"gripper","pa
 node scripts/agent.mjs bench.link '{"from":"the leader","to":"the left arm"}'   # which robot drives which; bench.unlink takes it back
 node scripts/agent.mjs bench.remove '{"thing":"the left arm"}'   # everything said of one thing taken back; bench.reset, of the whole bench
 node scripts/agent.mjs servos.list                        # a line a joint: its name, ticks, degrees by the description, free or
-                                                         # holding, which way more ticks turn it; in full, every register
+                                                         # holding, which way more ticks move it on the bench; in full, every register
 node scripts/agent.mjs servos.list '{"robot":"Lamp","joint":"shoulder"}'
                                                          # one joint's servo, and what is wrong with it
 node scripts/agent.mjs signals.history '{"robot":"Lamp","joint":"shoulder","ago":20}'
-                                                         # what the joint did in the last 20 seconds, in a sentence
+                                                         # what the joint did in the last 20 seconds, in a sentence, in ticks and degrees
 node scripts/agent.mjs servos.move '{"robot":"Lamp","joint":"shoulder","byDeg":5}'
                                                          # a robot by its label, a joint by its name, a step in degrees: where
                                                          # a person has allowed Motion; "bus" and "motor", "to" and "by" as before
+node scripts/agent.mjs servos.pose '{"robot":"Lamp","posesDeg":[{"shoulder":72},{"shoulder":70}]}'
+                                                         # a short chain of poses, in degrees by the description or in ticks ("poses")
 node scripts/agent.mjs signals.pin '{"robot":"Lamp","joint":"shoulder","field":"current"}'
                                                          # a servo's reading as a lane, which shows it as "Lamp shoulder · current"
 node scripts/agent.mjs --site bench-b-lan bench.describe  # a call about one site's bench names its site beside its parameters;
@@ -582,7 +595,9 @@ Everything that alters what the console shows is a numbered change, whoever
 made it: an agent, a person at the screen, or the station. A call that
 changes something answers with the change's receipt, not with the state
 after: its number, who made it, when, when the screen shows it at rest
-(`doneAtMs`), and each thing it altered; what the console is now is read
+(`doneAtMs`), and each thing it altered (a tree's, each panel placed, taken
+off, moved among the others or given another share, one entry a panel); what
+the console is now is read
 (`layout.get`, `bench.describe`, `views.list`). `console.wait '{"change":41}'`
 answers when that change is done, and `console.changes '{"since":41}'` lists
 what was changed after it, a person's changes among them.
