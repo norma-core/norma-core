@@ -21,7 +21,7 @@
  * in the schema's description, and checked where it lands: the console
  * answers what was wrong in words, as it does on the link.
  */
-import { PANEL_ASK, WAIT_SECONDS, type PanelOnScreen } from '../shared/agent-methods';
+import { PANEL_ASK, WAIT_SECONDS, type PanelFrame, type PanelOnScreen } from '../shared/agent-methods';
 import type { AgentAnswer } from '../shared/bridge';
 import { behindSaid, clockOf, type ConsoleStamp } from '../shared/console-stamp';
 
@@ -519,6 +519,23 @@ export function pictureSaid(found: Pick<PictureOf, 'stamp' | 'frameAtMs'>): stri
   return ` It shows change ${stamp.drawn}, ${frame}${behind}.`;
 }
 
+/**
+ * What a picture of a station camera's panel is, in the sentences of its
+ * caption: the camera's own frame and not the screen, its size and how that
+ * stands to the frame's own, and when the frame is from: whether it is the
+ * newest the camera's stream gave or the one recorded at the moment the
+ * timeline is paused on, and the station's moment of it where the stream
+ * gave one, as a time of day and in milliseconds.
+ */
+export function frameSaid(frame: PanelFrame, scale: number): string {
+  const what = frame.stream === 'thermal' ? "the thermal camera's own frame as the panel draws it, in its palette, and not the screen" : "the camera's own frame as the panel shows it, and not the screen";
+  const own = `${frame.frameWidth} × ${frame.frameHeight}`;
+  const size = scale === 1 ? "the frame's own size" : `${scale < 1 ? 'smaller' : 'larger'} than the frame's own ${own}`;
+  const which = frame.recorded ? 'It is the frame recorded at the moment the timeline is paused on' : "It is live: the newest frame the camera's stream gave";
+  const when = frame.atMs === null ? "; the stream gave no moment for it" : `, from ${clockOf(frame.atMs)} by the station's clock (${Math.round(frame.atMs)} ms)`;
+  return `${what}, ${frame.width} × ${frame.height} pixels: ${size}. ${which}${when}.`;
+}
+
 /** How big a picture may be asked for, as a multiple of the window's own pixels: a quarter of the window to twice it. */
 const SCALE = { least: 0.25, most: 2 } as const;
 
@@ -530,13 +547,13 @@ const PANEL_WORDS =
 export const SCREENSHOT: Tool = {
   name: 'screenshot',
   description:
-    "A picture of the console's window as it is now: what a person at the screen sees. Take one before arranging anything, to see how it is laid out, and after each change, to see what became of it. With `panel`, the picture is of that one panel, cropped from the window: any panel of the screen can be pictured, a bench view among them. A name that fits no panel is answered with what the site's panels are called. It changes nothing.",
+    "A picture of the console's window as it is now: what a person at the screen sees. Take one before arranging anything, to see how it is laid out, and after each change, to see what became of it. With `panel`, the picture is of that one panel, cropped from the window: any panel of the screen can be pictured, a bench view among them. A station camera's panel (a `camera` or a `thermal`) is pictured as the frame it is showing, at the frame's own size and not the panel's: what the camera recorded, a thermal camera's in its palette, with when the frame is from. A name that fits no panel is answered with what the site's panels are called. It changes nothing.",
   inputSchema: {
     type: 'object',
     properties: {
       site: { type: 'string', description: 'the id of the site the panel is in, as `console_describe` tells of it; the first site where none is named. It goes with `panel`.' },
       panel: { type: 'string', description: `The one panel to picture, in place of the whole window: ${PANEL_WORDS}.` },
-      scale: { type: 'number', minimum: SCALE.least, maximum: SCALE.most, description: "The picture's size as a multiple of the window's own pixels, or of the panel's. 1 is its own size, and the default; a larger one shows small text more plainly, and costs more to send." },
+      scale: { type: 'number', minimum: SCALE.least, maximum: SCALE.most, description: "The picture's size as a multiple of the window's own pixels, of the panel's, or of a camera's frame's. 1 is its own size, and the default; a larger one shows small text more plainly, and costs more to send." },
       format: { type: 'string', enum: ['png', 'jpeg'], description: 'png by default; jpeg is smaller to carry, and softer.' },
       settle: SETTLE,
     },
@@ -827,15 +844,21 @@ async function handle(request: RpcRequest, call: Call, server: ServerInfo, metho
             return { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: `The console's window as it is now, ${shot.width} × ${shot.height} pixels: ${size}.${pictureSaid(settled)}${settled.unsettled}` }, { type: 'image', data: shot.data, mimeType: shot.mimeType }] } };
           }
           // Which panel was named, and where the screen has it, is the page's to say, from the scene it last built; the picture is cropped to that.
-          const answer = await call(PANEL_ASK, { panel: asked.panel }, asked.site);
+          // A station camera's panel comes with the frame it shows, in the size and the format asked for: that is its picture.
+          const answer = await call(PANEL_ASK, { panel: asked.panel, scale: asked.scale, format: asked.format }, asked.site);
           if (!answer.ok) {
             return toolError(id, answer.error.message);
           }
           const panel = answer.result as PanelOnScreen;
+          const called = panel.title === undefined || panel.title === panel.panel ? panel.panel : `${panel.panel} (${panel.title})`;
+          if (panel.frame) {
+            // The frame is not a picture of the screen, so nothing says when the screen's frame was drawn: only which change the screen showed as it was taken.
+            const shown = pictureSaid(answer.console ? { stamp: answer.console } : {});
+            return { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: `The panel ${called} of ${panel.site}: ${frameSaid(panel.frame, asked.scale)}${shown}${settled.unsettled}` }, { type: 'image', data: panel.frame.data, mimeType: panel.frame.mimeType }] } };
+          }
           // The later answer says what the screen shows nearest the picture.
           const found = { ...settled, ...(answer.console ? { stamp: answer.console } : {}) };
           const shot = await server.capture({ scale: asked.scale, format: asked.format, rect: panel.rect });
-          const called = panel.title === undefined || panel.title === panel.panel ? panel.panel : `${panel.panel} (${panel.title})`;
           return { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: `The panel ${called} of ${panel.site} as it is now, cropped from the console's window, ${shot.width} × ${shot.height} pixels: ${size}.${pictureSaid(found)}${found.unsettled}` }, { type: 'image', data: shot.data, mimeType: shot.mimeType }] } };
         } catch (caught) {
           return toolError(id, caught instanceof Error ? caught.message : String(caught));

@@ -1,5 +1,6 @@
 import type { CameraInfo, CameraStatus, ThermalStatus } from '@normacore/station-client';
 import { SCENE_INTERVAL_MS, type Collector, type HudCommand, type HudEvent, type ThermalHeld, type ThermalPicture } from './protocol.ts';
+import type { FrameImage, NoFrame } from './frame.ts';
 import type { RobotSpec } from './robot.ts';
 import type { Scene } from './scene.ts';
 import { HUD_BUSY, type FrameReport } from './settle.ts';
@@ -87,6 +88,7 @@ export class Hud {
     thermalLive(id: string): void;
     thermalStop(id: string): void;
     viewVisibility(view: string, samples: number): ViewVisibilityReport | null;
+    shownFrame(id: string, scale: number, format: 'png' | 'jpeg'): Promise<FrameImage | NoFrame>;
     afterNextTick(tell: (still: string[], failing: string[], frameAtMs: number | null) => void): void;
     destroy(): void;
   } | null = null;
@@ -102,6 +104,8 @@ export class Hud {
   private disposed = false;
   private nextVisibility = 1;
   private readonly visibilityWaiters = new Map<number, { resolve: (report: ViewVisibilityReport) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>();
+  private nextFrame = 1;
+  private readonly frameWaiters = new Map<number, { resolve: (frame: FrameImage) => void; reject: (error: Error) => void; timer: ReturnType<typeof setTimeout> }>();
   /** Commands the HUD could not carry out, and the drawing's trouble as the renderer last counted it. */
   private commandFailures = 0;
   private drawingTroubles = 0;
@@ -187,6 +191,8 @@ export class Hud {
               ready?.onThermalReads?.(later.data.id, later.data.picture);
             } else if (later.data?.type === 'view.visibility') {
               ready?.settleVisibility(later.data);
+            } else if (later.data?.type === 'frame') {
+              ready?.settleFrame(later.data);
             } else if (later.data?.type === 'settle') {
               ready?.answerSettle(later.data);
             } else if (later.data?.type === 'drawn') {
@@ -242,6 +248,7 @@ export class Hud {
       thermalLive: (id) => renderer.thermalLive(id),
       thermalStop: (id) => renderer.thermalStop(id),
       viewVisibility: (view, samples) => renderer.viewVisibility(view, samples),
+      shownFrame: (id, scale, format) => renderer.shownFrame(id, scale, format),
       afterNextTick: (tell) => renderer.afterNextTick(tell),
       destroy: () => renderer.destroy(),
     };
@@ -460,6 +467,45 @@ export class Hud {
     });
   }
 
+  /**
+   * The frame a camera or a thermal camera is showing, as an image at the
+   * frame's own size times `scale`: copied and encoded where the frames are,
+   * in the worker, and answered by an event with the image's bytes handed
+   * over. Rejects, with why, where there is no frame to hand back.
+   */
+  frame(id: string, scale: number, format: 'png' | 'jpeg'): Promise<FrameImage> {
+    if (this.disposed) {
+      return Promise.reject(new Error('the HUD is gone'));
+    }
+    if (!this.worker) {
+      const asked = this.inline?.shownFrame(id, scale, format) ?? Promise.resolve<NoFrame>({ problem: 'the screen is not drawing' });
+      return asked.then((found) => ('problem' in found ? Promise.reject(new Error(found.problem)) : found));
+    }
+    const requestId = this.nextFrame++;
+    return new Promise<FrameImage>((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.frameWaiters.delete(requestId);
+        reject(new Error('the HUD did not answer in time'));
+      }, 5000);
+      this.frameWaiters.set(requestId, { resolve, reject, timer });
+      this.worker!.postMessage({ type: 'frame', requestId, id, scale, format } satisfies HudCommand);
+    });
+  }
+
+  private settleFrame(event: Extract<HudEvent, { type: 'frame' }>): void {
+    const waiter = this.frameWaiters.get(event.requestId);
+    if (!waiter) {
+      return;
+    }
+    clearTimeout(waiter.timer);
+    this.frameWaiters.delete(event.requestId);
+    if (event.frame) {
+      waiter.resolve(event.frame);
+    } else {
+      waiter.reject(new Error(event.problem ?? 'the camera has no frame to hand back'));
+    }
+  }
+
   /** Whether a scene built at or after `at` has been sent to be drawn: one that holds whatever had changed by then. */
   sentSince(at: number): boolean {
     return this.sentBuiltAt >= at;
@@ -542,6 +588,11 @@ export class Hud {
       waiter.reject(new Error('the HUD is gone'));
     }
     this.visibilityWaiters.clear();
+    for (const waiter of this.frameWaiters.values()) {
+      clearTimeout(waiter.timer);
+      waiter.reject(new Error('the HUD is gone'));
+    }
+    this.frameWaiters.clear();
     for (const waiter of this.settleWaiters.values()) {
       clearTimeout(waiter.timer);
       waiter.reject(new Error('the HUD is gone'));

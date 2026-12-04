@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Hud } from './client.ts';
+import type { FrameImage } from './frame.ts';
 import type { HudCommand, HudEvent } from './protocol.ts';
 import { HUD_BUSY, settle, type Screen } from './settle.ts';
 
@@ -11,6 +12,9 @@ class DrawingWorker {
   /** The change each scene sent was built at, and whether the worker draws what it is sent. */
   static scenes: number[] = [];
   static draws = true;
+  /** The frame each camera is showing, by its key; a camera with none says why, and one named `slow` never answers. */
+  static frames: Record<string, Omit<FrameImage, 'bytes' | 'mimeType' | 'width' | 'height'>> = {};
+  static frameAsks: Extract<HudCommand, { type: 'frame' }>[] = [];
   onmessage: ((event: MessageEvent<HudEvent>) => void) | null = null;
 
   postMessage(command: HudCommand): void {
@@ -24,6 +28,22 @@ class DrawingWorker {
       if (DrawingWorker.draws) {
         this.answer({ type: 'drawn', change: command.change, atMs: 1_760_000_000_000 + command.change });
       }
+    } else if (command.type === 'frame') {
+      DrawingWorker.frameAsks.push(command);
+      const shown = DrawingWorker.frames[command.id];
+      if (command.id.endsWith('slow')) {
+        return;
+      }
+      // Answered a moment later, as an encoder does; and out of the order asked, the later asked first.
+      setTimeout(
+        () =>
+          this.answer(
+            shown
+              ? { type: 'frame', requestId: command.requestId, frame: { ...shown, bytes: Uint8Array.from([command.requestId]).buffer, mimeType: command.format === 'jpeg' ? 'image/jpeg' : 'image/png', width: shown.frameWidth * command.scale, height: shown.frameHeight * command.scale } }
+              : { type: 'frame', requestId: command.requestId, frame: null, problem: 'the camera has shown no frame yet' },
+          ),
+        100 / command.requestId,
+      );
     }
   }
 
@@ -57,6 +77,8 @@ beforeEach(() => {
   DrawingWorker.frameAtMs = null;
   DrawingWorker.scenes = [];
   DrawingWorker.draws = true;
+  DrawingWorker.frames = {};
+  DrawingWorker.frameAsks = [];
 });
 
 afterEach(() => {
@@ -132,5 +154,40 @@ describe('which change the screen shows', () => {
     hud!.render(scene, 6);
     await vi.advanceTimersByTimeAsync(100);
     expect(hud!.drawn.change).toBe(6);
+  });
+});
+
+describe('the frame a camera is showing, asked of the worker', () => {
+  it('asks by the camera\'s key with the size and the format, and gives each asking its own answer', async () => {
+    await screenDrawing();
+    DrawingWorker.frames = { 'bench-a:camera:top': { frameWidth: 1280, frameHeight: 720, atMs: 1_767_621_763_120, recorded: false }, 'bench-a:camera:heat': { frameWidth: 256, frameHeight: 192, atMs: null, recorded: true } };
+    const top = hud!.frame('bench-a:camera:top', 1, 'png');
+    const heat = hud!.frame('bench-a:camera:heat', 0.5, 'jpeg');
+    await vi.advanceTimersByTimeAsync(200);
+    expect(DrawingWorker.frameAsks).toEqual([
+      { type: 'frame', requestId: 1, id: 'bench-a:camera:top', scale: 1, format: 'png' },
+      { type: 'frame', requestId: 2, id: 'bench-a:camera:heat', scale: 0.5, format: 'jpeg' },
+    ]);
+    // The second was answered first: each answer goes to the asking it is for.
+    expect(await top).toEqual({ bytes: Uint8Array.from([1]).buffer, mimeType: 'image/png', width: 1280, height: 720, frameWidth: 1280, frameHeight: 720, atMs: 1_767_621_763_120, recorded: false });
+    expect(await heat).toEqual({ bytes: Uint8Array.from([2]).buffer, mimeType: 'image/jpeg', width: 128, height: 96, frameWidth: 256, frameHeight: 192, atMs: null, recorded: true });
+  });
+
+  it('says why a camera has no frame to hand back, and that the worker did not answer where it did not', async () => {
+    await screenDrawing();
+    const none = hud!.frame('bench-a:camera:side', 1, 'png');
+    const told = expect(none).rejects.toThrow('the camera has shown no frame yet');
+    await vi.advanceTimersByTimeAsync(200);
+    await told;
+    const slow = hud!.frame('bench-a:camera:slow', 1, 'png');
+    const late = expect(slow).rejects.toThrow('the HUD did not answer in time');
+    await vi.advanceTimersByTimeAsync(5000);
+    await late;
+    // A HUD that is gone answers so, and whoever was still waiting is told.
+    const waiting = hud!.frame('bench-a:camera:slow', 1, 'png');
+    const gone = expect(waiting).rejects.toThrow('the HUD is gone');
+    hud!.destroy();
+    await gone;
+    await expect(hud!.frame('bench-a:camera:top', 1, 'png')).rejects.toThrow('the HUD is gone');
   });
 });

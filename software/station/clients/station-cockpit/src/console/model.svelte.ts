@@ -12,6 +12,7 @@ import type { HudTheme } from '../hud/theme.ts';
 import type { ViewVisibilityReport } from '../hud/visibility.ts';
 import type { SettleReport } from '../hud/settle.ts';
 import type { ThermalHeld, ThermalPicture } from '../hud/protocol.ts';
+import type { FrameImage } from '../hud/frame.ts';
 import { TRACE_SAMPLES } from './trace.ts';
 import { StationSession } from '../session/station.svelte.ts';
 import { Timeline } from '../timeline/store.svelte.ts';
@@ -646,6 +647,12 @@ export class ConsoleModel {
    * it; null until one is built.
    */
   screen: { placed: readonly Placed[]; sites: readonly SiteInput[] } | null = null;
+  /**
+   * Asks the HUD for the frame a camera is showing, by the camera's qualified key, as an image at the frame's own
+   * size times a scale; set by the console that draws it, and null while none does. Rejects, with why, where the
+   * camera has no frame to hand back.
+   */
+  frame: ((id: string, scale: number, format: 'png' | 'jpeg') => Promise<FrameImage>) | null = null;
   /** Asks the HUD what a bench view has in frame; set by the console that draws it, and null while none does. */
   visibility: ((viewId: string, samples: number) => Promise<ViewVisibilityReport>) | null = null;
   /** Waits for the screen to show what has changed; set by the console that draws it, and null while none does. */

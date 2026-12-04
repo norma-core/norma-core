@@ -4,6 +4,7 @@ import { MockStation } from '../test/mock-station.js';
 import { CameraStream, fourccToString, keyframeOf, webCodecsVp8, type DecoderApi, type Picture } from './camera.js';
 import { bytesToId, idToUintN } from './ids.js';
 import { frame, normfs, usbvideo } from './proto/proto.js';
+import Long from 'long';
 
 const QUEUE = '/dev/usbvideo/cam1';
 const ADDRESS = 'ws://station.local:8889/api';
@@ -255,6 +256,28 @@ describe('a camera stream', () => {
     await show(4000);
     expect(frames.map((frame_) => frame_.id)).toEqual([3n, 4n]);
     expect(stream.framesShown).toBe(2);
+    stream.close();
+  });
+
+  it('hands a frame over with the station\'s moment of it, where its entry carries one', async () => {
+    const station = new MockStation();
+    // The station's wall clock at the frame, in nanoseconds: past what a number keeps exactly, so it travels as a Long.
+    const still = (stamps: object): Uint8Array =>
+      entry({ type: usbvideo.RxEnvelopeType.ET_FRAMES, camera: { product: 'Still cam', uniqueId: 'cam-2' }, frames: { format: { width: 320, height: 240, kind: frame.FrameFormatKind.FF_JPEG }, framesData: [Uint8Array.of(0xff, 0xd8)], stamps: [stamps] } });
+    station.append(QUEUE, still({ monotonicStampNs: NS, localStampNs: Long.fromString('1700000000123456789', true) }));
+    const { stream, connect } = harness(station);
+    const moments: Array<{ stampNs: number | null; localStampMs: number | null }> = [];
+    stream.on('frame', (frame_) => moments.push({ stampNs: frame_.stampNs, localStampMs: frame_.localStampMs }));
+    stream.start(ADDRESS);
+    await connect();
+    // A camera that stamps only its own clock has no moment on the station's.
+    station.append(QUEUE, still({ monotonicStampNs: 2 * NS }));
+    await flush();
+    expect(moments).toEqual([
+      // In milliseconds, with what is finer than one as its fraction.
+      { stampNs: NS, localStampMs: 1_700_000_000_123 + 456_789 / 1_000_000 },
+      { stampNs: 2 * NS, localStampMs: null },
+    ]);
     stream.close();
   });
 

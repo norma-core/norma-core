@@ -71,6 +71,15 @@ const handled: { [K in HudCommand['type']]: Handler<K> } = {
     const report = renderer?.viewVisibility(command.view, command.samples) ?? null;
     scope.postMessage({ type: 'view.visibility', requestId: command.requestId, report, ...(report ? {} : { problem: `there is no view ${JSON.stringify(command.view)} on the screen` }) });
   },
+  frame: async (command) => {
+    const found = (await renderer?.shownFrame(command.id, command.scale, command.format)) ?? { problem: 'the screen is not drawing' };
+    if ('problem' in found) {
+      scope.postMessage({ type: 'frame', requestId: command.requestId, frame: null, problem: found.problem });
+    } else {
+      // The image's bytes are handed over, not copied.
+      scope.postMessage({ type: 'frame', requestId: command.requestId, frame: found }, [found.bytes]);
+    }
+  },
 };
 
 /** What was last said of each thermal camera, and when: its numbers four times a second, its state at once, and a hold at once. */

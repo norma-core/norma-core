@@ -1,4 +1,5 @@
 import type { CameraInfo, CameraStatus, ThermalStatus } from '@normacore/station-client';
+import type { FrameImage } from './frame.ts';
 import type { RobotSpec } from './robot.ts';
 import type { Scene } from './scene.ts';
 import type { TroubleKind } from './trouble.ts';
@@ -41,7 +42,12 @@ export type HudCommand =
   /** Asks a bench view what its camera has in frame over its orbit; the answer is a `view.visibility` event. */
   | { type: 'view.visibility'; requestId: number; view: string; samples: number }
   /** Asks what is still moving on the screen, to be answered after the next tick. */
-  | { type: 'settle'; requestId: number };
+  | { type: 'settle'; requestId: number }
+  /**
+   * Asks for the frame a camera or a thermal camera is showing, as an image at the frame's own size times `scale`;
+   * the answer is a `frame` event. The one time a frame leaves the worker, and as an encoded copy: for a picture of it.
+   */
+  | { type: 'frame'; requestId: number; id: string; scale: number; format: 'png' | 'jpeg' };
 
 /**
  * What a thermal camera shows in place of its live frames: a frame as it was
@@ -95,4 +101,6 @@ export type HudEvent =
   /** What is still moving on the screen, in words: empty once everything the last scene said has arrived; and what is going wrong with the drawing, empty where nothing is. */
   | { type: 'settle'; requestId: number; still: string[]; failing: string[]; frameAtMs: number | null }
   /** A frame was drawn of a scene built at a later change than any drawn before: the screen shows that change from `atMs`, on the page's clock. */
-  | { type: 'drawn'; change: number; atMs: number };
+  | { type: 'drawn'; change: number; atMs: number }
+  /** The frame a camera is showing, encoded; null, with why, where there is none to hand back. */
+  | { type: 'frame'; requestId: number; frame: FrameImage | null; problem?: string };

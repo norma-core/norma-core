@@ -1,5 +1,6 @@
 import { BufferImageSource, Sprite, Texture } from 'pixi.js';
 import { renderThermalFrame, ThermalStream, type ThermalFrameEvent, type ThermalPalette, type ThermalRenderResult, type ThermalStatus } from '@normacore/station-client';
+import type { FrameShown } from './frame.ts';
 import type { Rect } from './scene.ts';
 import type { ThermalHeld, ThermalPicture } from './protocol.ts';
 
@@ -72,6 +73,17 @@ export class ThermalView {
   /** The picture as last drawn; null until one is. */
   get picture(): ThermalPicture | null {
     return this.drawn;
+  }
+
+  /**
+   * The frame the picture is of, for a picture of it at its own size
+   * (`frame.ts`): the pixels drawn into the texture, in the palette, at the
+   * sensor's size, with the moment of the frame and whether it is one as it
+   * was recorded. Null until a picture is drawn.
+   */
+  get frame(): FrameShown | null {
+    const { shown, drawn } = this;
+    return shown && drawn ? { rgba: shown.rgba, width: shown.width, height: shown.height, atMs: drawn.atMs, recorded: drawn.recorded } : null;
   }
 
   /** The false colours to draw the picture in. The one on screen is drawn again in them, as it was. */

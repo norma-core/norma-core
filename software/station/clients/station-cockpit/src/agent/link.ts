@@ -21,6 +21,7 @@ import { viewsCall } from './views.ts';
 import { benchForAgent } from './bench.ts';
 import { panelAsked, type Screen } from './picture.ts';
 import { panelsOf } from '../console/panels.ts';
+import { qualified } from '../console/sites.ts';
 import { PANEL_ASK } from '../../shared/agent-methods.ts';
 
 /** How many signals an agent is told of, the ones that move most first: the rest are in the console's list. */
@@ -273,6 +274,22 @@ export function agentScreen(model: ConsoleModel): Screen {
       const tree = model.layout ?? defaultTree(model.sites.map((site) => ({ id: site.id, ...site.devices() })));
       return panelsOf(tree, model.screen?.placed ?? [], model.screen?.sites ?? [], model.sites.map((site) => site.id));
     },
+    frame: async (site, key, scale, format) => {
+      const ask = model.frame;
+      if (!ask) {
+        throw new Error('the console has no screen drawing it yet');
+      }
+      try {
+        // A camera's stream runs where it is drawn, under its key qualified by its site.
+        return await ask(qualified(site, key), scale, format);
+      } catch (error) {
+        // Why there is none is most often the stream's to say: it is still connecting, or it stopped.
+        const session = model.site(site)?.session;
+        const said = session?.cameraStatus(key) ?? session?.thermalStatus(key) ?? null;
+        const stream = said === null ? '' : `; its stream is ${said.state}${said.reason ? ` (${said.reason})` : ''}`;
+        throw new Error(`${error instanceof Error ? error.message : String(error)}${stream}`, { cause: error });
+      }
+    },
   };
 }
 
@@ -291,7 +308,7 @@ export function attachAgentLink(world: World, screen: Screen): () => void {
       }
       // What the main process asks before a picture of one panel: no method of the link's, and answered from the screen.
       if (method === PANEL_ASK) {
-        return panelAsked(params, screen, site);
+        return await panelAsked(params, screen, site);
       }
       // What a call alters is the agent's change: each method that alters something makes it so where it does (`asAgent`),
       // and answers with the change's receipt.

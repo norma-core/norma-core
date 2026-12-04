@@ -403,38 +403,38 @@ describe('the console as an MCP server', () => {
   });
 
   it('gives a picture of one panel, cropped to the rectangle the page says it has, with the panel and the site said', async () => {
-    const top = { site: 'arc', panel: 'camera camera:top', kind: 'camera', key: 'camera:top', title: 'Top camera', rect: { x: 10, y: 20, w: 300, h: 200 } };
-    const { call, asked } = consoleAnswering({ 'screen.panel': { ok: true, result: top } });
+    const lamp = { site: 'arc', panel: 'servo-panel bus:5A00000001', kind: 'servo-panel', key: 'bus:5A00000001', title: 'Lamp', rect: { x: 10, y: 20, w: 300, h: 200 } };
+    const { call, asked } = consoleAnswering({ 'screen.panel': { ok: true, result: lamp } });
     const taken: { scale: number; format: string; rect?: { x: number; y: number; w: number; h: number } }[] = [];
     const capture: Capture = async (askedFor) => {
       taken.push(askedFor);
       return { data: Buffer.from('a panel').toString('base64'), mimeType: askedFor.format === 'jpeg' ? 'image/jpeg' : 'image/png', width: 300 * askedFor.scale, height: 200 * askedFor.scale };
     };
     const withScreen = { ...server, capture };
-    const shot = (args: unknown, console_ = call) => answerTo({ jsonrpc: '2.0', id: 30, method: 'tools/call', params: { name: 'screenshot', arguments: args } }, console_, withScreen, METHODS) as Promise<{ result: { content: { text?: string }[]; isError?: boolean } }>;
+    const shot = (args: unknown, page = call) => answerTo({ jsonrpc: '2.0', id: 30, method: 'tools/call', params: { name: 'screenshot', arguments: args } }, page, withScreen, METHODS) as Promise<{ result: { content: { text?: string }[]; isError?: boolean } }>;
 
     // The page is asked which panel that is and where the screen has it, after the wait; the picture is the window's, cropped to it.
-    expect((await shot({ panel: 'Top camera' })).result).toEqual({
+    expect((await shot({ panel: 'Lamp' })).result).toEqual({
       content: [
-        { type: 'text', text: "The panel camera camera:top (Top camera) of arc as it is now, cropped from the console's window, 300 × 200 pixels: its own size." },
+        { type: 'text', text: "The panel servo-panel bus:5A00000001 (Lamp) of arc as it is now, cropped from the console's window, 300 × 200 pixels: its own size." },
         { type: 'image', data: Buffer.from('a panel').toString('base64'), mimeType: 'image/png' },
       ],
     });
     expect(asked).toEqual([
       { method: 'console.wait', params: { timeout: 3 } },
-      { method: 'screen.panel', params: { panel: 'Top camera' } },
+      { method: 'screen.panel', params: { panel: 'Lamp', scale: 1, format: 'png' } },
     ]);
     expect(taken).toEqual([{ scale: 1, format: 'png', rect: { x: 10, y: 20, w: 300, h: 200 } }]);
     // The site travels beside what is asked, as it does for every call about one site; the size and the format are the picture's.
-    expect((await shot({ site: 'arc', panel: ' camera camera:top ', scale: 0.5, format: 'jpeg', settle: false })).result).toEqual({
+    expect((await shot({ site: 'arc', panel: ' servo-panel bus:5A00000001 ', scale: 0.5, format: 'jpeg', settle: false })).result).toEqual({
       content: [
-        { type: 'text', text: "The panel camera camera:top (Top camera) of arc as it is now, cropped from the console's window, 150 × 100 pixels: smaller than its own size." },
+        { type: 'text', text: "The panel servo-panel bus:5A00000001 (Lamp) of arc as it is now, cropped from the console's window, 150 × 100 pixels: smaller than its own size." },
         { type: 'image', data: Buffer.from('a panel').toString('base64'), mimeType: 'image/jpeg' },
       ],
     });
     expect(asked.slice(2)).toEqual([
       { method: 'agent.describe', params: null },
-      { method: 'screen.panel', params: { panel: 'camera camera:top' }, site: 'arc' },
+      { method: 'screen.panel', params: { panel: 'servo-panel bus:5A00000001', scale: 0.5, format: 'jpeg' }, site: 'arc' },
     ]);
     expect(taken.at(-1)).toEqual({ scale: 0.5, format: 'jpeg', rect: { x: 10, y: 20, w: 300, h: 200 } });
     // A panel that shows no title is said by what it is called alone: a bench view is one.
@@ -479,15 +479,96 @@ describe('the console as an MCP server', () => {
     const at = new Date(2026, 0, 5, 14, 2, 43).getTime();
     const stamped = consoleAnswering({
       'console.wait': { ok: true, result: { done: false, change: 7, waitedMs: 3000, doneAtMs: null, still: ['a change still gliding'], frameAtMs: at }, console: { nowMs: at, change: 7, drawn: 6 } },
-      'screen.panel': { ok: true, result: top, console: { nowMs: at + 30, change: 7, drawn: 7 } },
+      'screen.panel': { ok: true, result: lamp, console: { nowMs: at + 30, change: 7, drawn: 7 } },
     });
-    expect((await shot({ panel: 'Top camera' }, stamped.call)).result.content[0]!.text).toBe(
-      "The panel camera camera:top (Top camera) of arc as it is now, cropped from the console's window, 300 × 200 pixels: its own size. It shows change 7, frame drawn at 14:02:43. The screen had not settled after 3 s; still on its way: a change still gliding.",
+    expect((await shot({ panel: 'Lamp' }, stamped.call)).result.content[0]!.text).toBe(
+      "The panel servo-panel bus:5A00000001 (Lamp) of arc as it is now, cropped from the console's window, 300 × 200 pixels: its own size. It shows change 7, frame drawn at 14:02:43. The screen had not settled after 3 s; still on its way: a change still gliding.",
     );
 
     // What the main process asks the page is no tool: named as one, it is refused as any name that is none.
     const noTool = (await answerTo({ jsonrpc: '2.0', id: 34, method: 'tools/call', params: { name: 'screen_panel', arguments: { panel: 'bench' } } }, call, withScreen, METHODS)) as { error: { code: number; message: string } };
     expect(noTool.error).toMatchObject({ code: -32602, message: 'there is no tool "screen_panel"' });
+  });
+
+  it('gives a station camera\'s panel as the frame it is showing, at the frame\'s own size, and says what the frame is', async () => {
+    const at = new Date(2026, 0, 5, 14, 2, 43).getTime();
+    const data = Buffer.from('a frame').toString('base64');
+    const top = {
+      site: 'arc',
+      panel: 'camera camera:top',
+      kind: 'camera',
+      key: 'camera:top',
+      title: 'Top camera',
+      // The panel is a small rectangle of the screen; the picture is not of it.
+      rect: { x: 10, y: 20, w: 176, h: 180 },
+      frame: { data, mimeType: 'image/png', width: 1280, height: 720, frameWidth: 1280, frameHeight: 720, stream: 'video', atMs: at - 1000 + 0.4, recorded: false },
+    };
+    const heat = {
+      site: 'arc',
+      panel: 'thermal camera:heat',
+      kind: 'thermal',
+      key: 'camera:heat',
+      title: 'Heat',
+      rect: { x: 200, y: 20, w: 176, h: 180 },
+      frame: { data, mimeType: 'image/jpeg', width: 128, height: 96, frameWidth: 256, frameHeight: 192, stream: 'thermal', atMs: at - 60_000, recorded: true },
+    };
+    const taken: unknown[] = [];
+    const capture: Capture = async (askedFor) => {
+      taken.push(askedFor);
+      return { data: 'the window', mimeType: 'image/png', width: 1, height: 1 };
+    };
+    const shot = (args: unknown, answers: Record<string, AgentAnswer>) => {
+      const page = consoleAnswering(answers);
+      return { asked: page.asked, said: answerTo({ jsonrpc: '2.0', id: 40, method: 'tools/call', params: { name: 'screenshot', arguments: args } }, page.call, { ...server, capture }, METHODS) as Promise<{ result: { content: { type: string; text?: string; data?: string; mimeType?: string }[]; isError?: boolean } }> };
+    };
+
+    // The picture is the frame the page handed back, as it is: the window is not pictured, and nothing is cropped or scaled here.
+    const live = shot({ panel: 'Top camera' }, { 'screen.panel': { ok: true, result: top, console: { nowMs: at, change: 7, drawn: 7 } } });
+    expect((await live.said).result).toEqual({
+      content: [
+        {
+          type: 'text',
+          text: `The panel camera camera:top (Top camera) of arc: the camera's own frame as the panel shows it, and not the screen, 1280 × 720 pixels: the frame's own size. It is live: the newest frame the camera's stream gave, from 14:02:42 by the station's clock (${at - 1000} ms). It shows change 7, taken at 14:02:43.`,
+        },
+        { type: 'image', data, mimeType: 'image/png' },
+      ],
+    });
+    expect(taken).toEqual([]);
+    // The size and the format asked for go to the page, which has the frame: they are the frame's to take.
+    expect(live.asked).toEqual([
+      { method: 'console.wait', params: { timeout: 3 } },
+      { method: 'screen.panel', params: { panel: 'Top camera', scale: 1, format: 'png' } },
+    ]);
+
+    // A thermal camera's, smaller and as a JPEG, held at a recorded frame while the timeline is paused: said so, with the
+    // moment of that frame; and what was still on its way where the wait ran out, and that the screen is behind.
+    const held = shot(
+      { site: 'arc', panel: 'thermal', scale: 0.5, format: 'jpeg' },
+      {
+        'console.wait': { ok: true, result: { done: false, change: 9, waitedMs: 3000, doneAtMs: null, still: ['a change still gliding'], frameAtMs: at - 5 }, console: { nowMs: at, change: 9, drawn: 8 } },
+        'screen.panel': { ok: true, result: heat, console: { nowMs: at, change: 9, drawn: 8 } },
+      },
+    );
+    expect((await held.said).result).toEqual({
+      content: [
+        {
+          type: 'text',
+          text: `The panel thermal camera:heat (Heat) of arc: the thermal camera's own frame as the panel draws it, in its palette, and not the screen, 128 × 96 pixels: smaller than the frame's own 256 × 192. It is the frame recorded at the moment the timeline is paused on, from 14:01:43 by the station's clock (${at - 60_000} ms). It shows change 8, taken at 14:02:43: the picture is behind the latest change, 9, which is not drawn yet. The screen had not settled after 3 s; still on its way: a change still gliding.`,
+        },
+        { type: 'image', data, mimeType: 'image/jpeg' },
+      ],
+    });
+    expect(held.asked.at(-1)).toEqual({ method: 'screen.panel', params: { panel: 'thermal', scale: 0.5, format: 'jpeg' }, site: 'arc' });
+
+    // A frame whose entry carried no moment says so; one asked larger says how it stands to the frame's own size.
+    const unstamped = shot({ panel: 'Top camera', scale: 2 }, { 'screen.panel': { ok: true, result: { ...top, frame: { ...top.frame, width: 2560, height: 1440, atMs: null } } } });
+    expect((await unstamped.said).result.content[0]!.text).toBe(
+      "The panel camera camera:top (Top camera) of arc: the camera's own frame as the panel shows it, and not the screen, 2560 × 1440 pixels: larger than the frame's own 1280 × 720. It is live: the newest frame the camera's stream gave; the stream gave no moment for it.",
+    );
+    // A camera that has shown no frame is the tool's error, in the page's words: no picture, and not the window's in its place.
+    const none = shot({ panel: 'Top camera' }, { 'screen.panel': { ok: false, error: { message: 'the panel camera camera:top (Top camera) of arc has no frame to picture: the camera has shown no frame yet; its stream is connecting' } } });
+    expect((await none.said).result).toEqual({ content: [{ type: 'text', text: 'the panel camera camera:top (Top camera) of arc has no frame to picture: the camera has shown no frame yet; its stream is connecting' }], isError: true });
+    expect(taken).toEqual([]);
   });
 
   it('gives a picture of one bench view, cropped to its rectangle, with the view and the site said', async () => {

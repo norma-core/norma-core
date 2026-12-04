@@ -201,11 +201,15 @@ export function answerMsOf(method: string, params?: unknown): number {
 /**
  * What the main process asks the page before it takes a picture of one panel
  * (`screenshot` with a `panel`): which panel of the screen was named, and
- * where the screen has it. It is no method of the link's and no tool: a
+ * where the screen has it; and, for a station camera's panel, the frame the
+ * panel is showing. It is asked as `{ "panel", "scale"?, "format"? }`, the
+ * site beside it; the scale and the format are the picture's, and are a
+ * camera's frame's to take. It is no method of the link's and no tool: a
  * panel is named in the page's words (`src/console/panels.ts`), which the
- * main process has no reading of, so it asks. It is carried only from the
- * main process itself (`electron/mcp.ts`); named on the link it is refused
- * as any name that is no method (`electron/agent.ts`).
+ * main process has no reading of, and a camera's frames are the page's, so
+ * it asks. It is carried only from the main process itself
+ * (`electron/mcp.ts`); named on the link it is refused as any name that is
+ * no method (`electron/agent.ts`).
  */
 export const PANEL_ASK = 'screen.panel';
 
@@ -221,4 +225,29 @@ export interface PanelOnScreen {
   title?: string;
   /** Where the screen has it, in the window's own pixels. */
   rect: { x: number; y: number; w: number; h: number };
+  /** For a station camera's panel: the frame it is showing, which is the picture in place of the panel's rectangle. */
+  frame?: PanelFrame;
+}
+
+/**
+ * The frame a station camera's panel is showing, as the picture of that
+ * panel: at the frame's own size, where the panel has it scaled into its
+ * rectangle. A thermal camera's is as the panel draws it, in its palette.
+ */
+export interface PanelFrame {
+  /** The image as base64, in the format asked for. */
+  data: string;
+  mimeType: string;
+  /** The image's size in pixels: the frame's own times the scale asked for. */
+  width: number;
+  height: number;
+  /** The frame's own size in pixels, as the camera recorded it. */
+  frameWidth: number;
+  frameHeight: number;
+  /** What the camera records: light, or heat drawn in false colour. */
+  stream: 'video' | 'thermal';
+  /** The station's wall-clock time of the frame, in milliseconds; null where the stream gave none. */
+  atMs: number | null;
+  /** True for the frame recorded at the moment the site's timeline is paused on; false for the newest the camera's stream gave. */
+  recorded: boolean;
 }

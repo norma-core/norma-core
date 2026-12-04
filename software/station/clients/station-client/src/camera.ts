@@ -50,6 +50,8 @@ export interface CameraFrame {
   height: number;
   /** Station monotonic time of the frame, in nanoseconds; null where the entry carries none. */
   stampNs: number | null;
+  /** Station wall-clock time of the frame, in milliseconds; null where the entry carries none. */
+  localStampMs: number | null;
   /**
    * The picture, ready to draw. Whoever listens for frames owns it and closes
    * it when done; with nobody listening, the stream closes it at once.
@@ -209,6 +211,13 @@ function stampOf(envelope: usbvideo.IRxEnvelope): number | null {
   const stamp = envelope.frames?.stamps?.[0]?.monotonicStampNs;
   const nanos = longToBigint(stamp);
   return nanos === null ? null : Number(nanos);
+}
+
+/** The frame's station wall-clock time, in milliseconds; null where its entry carries none, which an entry says by leaving it at zero too. */
+function wallOf(envelope: usbvideo.IRxEnvelope): number | null {
+  const wall = longToBigint(envelope.frames?.stamps?.[0]?.localStampNs);
+  // In whole milliseconds and the fraction apart: the count of nanoseconds since the epoch is past what a number keeps exactly.
+  return wall === null || wall <= 0n ? null : Number(wall / 1_000_000n) + Number(wall % 1_000_000n) / 1_000_000;
 }
 
 function formatOf(format: frame.IFrameFormat | null | undefined): CameraFormat | null {
@@ -636,7 +645,7 @@ export class CameraStream extends Emitter<CameraEvents> {
     this.framesShown += 1;
     this.shownAt = now;
     this.shownStampNs = stampNs;
-    this.emit('frame', { id, kind, width: bitmap.width, height: bitmap.height, stampNs, bitmap });
+    this.emit('frame', { id, kind, width: bitmap.width, height: bitmap.height, stampNs, localStampMs: wallOf(envelope), bitmap });
     this.emit('status', this.status);
   }
 

@@ -206,6 +206,7 @@
         local = created.hud;
         hud = local;
         model.visibility = (viewId, samples) => local ? local.visibility(viewId, samples) : Promise.reject(new Error('the screen is not drawing yet'));
+        model.frame = (id, scale, format) => local ? local.frame(id, scale, format) : Promise.reject(new Error('the screen is not drawing yet'));
         model.settle = (timeoutMs) => {
           const drawing = local;
           if (!drawing) {
@@ -253,6 +254,7 @@
       local?.destroy();
       hud = null;
       model.visibility = null;
+      model.frame = null;
       model.settle = null;
       model.screen = null;
     };

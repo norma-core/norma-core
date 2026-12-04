@@ -17,6 +17,7 @@ import { BenchView, type ViewFrustum } from './bench.ts';
 import type { ViewVisibilityReport } from './visibility.ts';
 import { CameraView } from './camera.ts';
 import { ThermalView } from './thermal.ts';
+import { frameOf, type FrameImage, type NoFrame } from './frame.ts';
 import { SCENE_INTERVAL_MS, type Collector, type ThermalHeld, type ThermalPicture } from './protocol.ts';
 import { Traces } from './traces.ts';
 import { namesOnBench, type NameSpot } from './labels.ts';
@@ -1030,6 +1031,15 @@ export class HudRenderer {
       this.cameras.delete(id);
       this.frameWanted = true;
     }
+  }
+
+  /**
+   * The frame a camera or a thermal camera is showing, encoded as an image at
+   * the frame's own size times `scale`; or why there is none. It is copied
+   * here, where the frames are, and only when asked (`frame.ts`).
+   */
+  shownFrame(id: string, scale: number, format: 'png' | 'jpeg'): Promise<FrameImage | NoFrame> {
+    return frameOf(this.cameras.get(id) ?? this.thermals.get(id) ?? null, scale, format);
   }
 
   /** A thermal camera to show. Its stream runs here, as a camera's does, and it stays invisible until a scene gives it its place. */
