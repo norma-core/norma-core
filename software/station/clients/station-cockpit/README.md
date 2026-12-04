@@ -268,7 +268,8 @@ frustums it draws (`"frustums": "all"`, or a list of view or camera names);
 `views.remove` takes a camera out when no view uses it. An overhead inspector
 view with `frustums: "all"` draws every other view's camera as a wireframe and
 a faint volume, so you can see where each stands and what it covers.
-`view_snapshot` returns a picture of one view, cropped to its rectangle;
+`screenshot` with the view's panel (`"panel": "bench close"`, or `"bench"` for
+the unkeyed view) returns a picture of one view, cropped to its rectangle;
 `views.visibility` samples a view's orbit and reports the fraction of each
 robot's box that is in frame (frustum-only, not a pixel measure).
 
@@ -359,9 +360,9 @@ the limits of the robot's description laid over the servo's calibrated range,
 which is the angle the joint is drawn at and never a measurement.
 
 The screen's views and cameras are the agent's too: `views.list`,
-`views.camera`, `views.view` and `views.remove` arrange them, `view_snapshot`
-returns a picture of one view, and `views.visibility` says what its orbit
-keeps in frame. An overhead view with `frustums: "all"` is the quickest way to
+`views.camera`, `views.view` and `views.remove` arrange them, `screenshot`
+with a view's panel returns a picture of one view, and `views.visibility` says
+what its orbit keeps in frame. An overhead view with `frustums: "all"` is the quickest way to
 see where every camera stands and what it covers.
 
 ```bash

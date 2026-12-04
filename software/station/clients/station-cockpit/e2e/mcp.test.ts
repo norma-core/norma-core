@@ -43,10 +43,11 @@ describe('the console as an MCP server', () => {
     const { call } = consoleAnswering();
     const said = (await answerTo({ jsonrpc: '2.0', id: 3, method: 'tools/list' }, call, server, METHODS)) as { result: { tools: ReturnType<typeof toolsOf> } };
     // Every method but the one that tells of the methods, which MCP has its own way of; and the picture of the screen, which is no method's.
-    expect(said.result.tools.map((tool) => tool.name)).toEqual([...Object.keys(METHODS).filter((method) => method !== 'agent.describe').map((method) => method.replace('.', '_')), 'screenshot', 'view_snapshot']);
-    // Thirty-two in all. There is one way back, `console_restore`: no tool takes a tree's or a bench's last change back, under any name.
-    expect(said.result.tools).toHaveLength(32);
-    for (const gone of ['layout_undo', 'layout_redo', 'bench_undo', 'bench_redo']) {
+    expect(said.result.tools.map((tool) => tool.name)).toEqual([...Object.keys(METHODS).filter((method) => method !== 'agent.describe').map((method) => method.replace('.', '_')), 'screenshot']);
+    // Thirty-one in all. There is one way back, `console_restore`: no tool takes a tree's or a bench's last change back, under any name.
+    // And one picture, `screenshot`: a view's picture is that with the view's panel, and no tool of its own.
+    expect(said.result.tools).toHaveLength(31);
+    for (const gone of ['layout_undo', 'layout_redo', 'bench_undo', 'bench_redo', 'view_snapshot']) {
       expect(said.result.tools.map((tool) => tool.name), gone).not.toContain(gone);
     }
     expect(said.result.tools.find((tool) => tool.name === 'screenshot')).toEqual({
@@ -64,12 +65,6 @@ describe('the console as an MCP server', () => {
         },
         additionalProperties: false,
       },
-      annotations: { readOnlyHint: true },
-    });
-    expect(said.result.tools.find((tool) => tool.name === 'view_snapshot')).toEqual({
-      name: 'view_snapshot',
-      description: expect.stringContaining('bench view'),
-      inputSchema: { type: 'object', properties: { site: expect.objectContaining({ type: 'string' }), view: expect.objectContaining({ type: 'string' }), scale: expect.objectContaining({ type: 'number', minimum: 0.25, maximum: 2 }), format: expect.objectContaining({ enum: ['png', 'jpeg'] }), settle: expect.objectContaining({ type: 'boolean' }) }, required: ['view'], additionalProperties: false },
       annotations: { readOnlyHint: true },
     });
     for (const tool of said.result.tools) {
@@ -199,7 +194,7 @@ describe('the console as an MCP server', () => {
     expect(said.result.tools.find((tool) => tool.name === 'sites_live')!.inputSchema).toMatchObject({ properties: { sites: { type: 'array', items: { type: 'string' } } } });
     expect(said.result.tools.find((tool) => tool.name === 'sites_add')!).toMatchObject({ inputSchema: { type: 'object', properties: { address: { type: 'string' } }, required: ['address'], additionalProperties: false }, annotations: { readOnlyHint: false } });
     expect(said.result.tools.find((tool) => tool.name === 'sites_remove')!).toMatchObject({ inputSchema: { type: 'object', properties: { site: { type: 'string' } }, required: ['site'], additionalProperties: false }, annotations: { readOnlyHint: false } });
-    for (const tool of said.result.tools.filter((one) => !one.name.startsWith('bench_') && one.name !== 'sites_remove' && one.name !== 'screenshot' && one.name !== 'view_snapshot' && !one.name.startsWith('servos_') && !one.name.startsWith('views_') && !one.name.startsWith('signals_'))) {
+    for (const tool of said.result.tools.filter((one) => !one.name.startsWith('bench_') && one.name !== 'sites_remove' && one.name !== 'screenshot' && !one.name.startsWith('servos_') && !one.name.startsWith('views_') && !one.name.startsWith('signals_'))) {
       expect(tool.inputSchema.properties && 'site' in tool.inputSchema.properties, tool.name).toBe(false);
     }
     expect(said.result.tools.find((tool) => tool.name === 'bench_apply')!.inputSchema.description).toContain('"op": "setCamera"');
@@ -488,6 +483,10 @@ describe('the console as an MCP server', () => {
     // What the main process asks the page is no tool: named as one, it is refused as any name that is none.
     const noTool = (await answerTo({ jsonrpc: '2.0', id: 34, method: 'tools/call', params: { name: 'screen_panel', arguments: { panel: 'bench' } } }, call, withScreen, METHODS)) as { error: { code: number; message: string } };
     expect(noTool.error).toMatchObject({ code: -32602, message: 'there is no tool "screen_panel"' });
+    // Nor is there a tool for one view's picture any more, under its old name: the tools there are are listed, `screenshot` among them.
+    const noView = (await answerTo({ jsonrpc: '2.0', id: 35, method: 'tools/call', params: { name: 'view_snapshot', arguments: { view: 'close' } } }, call, withScreen, METHODS)) as { error: { code: number; message: string; data: { available: string[] } } };
+    expect(noView.error).toMatchObject({ code: -32602, message: 'there is no tool "view_snapshot"' });
+    expect(noView.error.data.available).toContain('screenshot');
   });
 
   it('gives a station camera\'s panel as the frame it is showing, at the frame\'s own size, and says what the frame is', async () => {
@@ -569,63 +568,6 @@ describe('the console as an MCP server', () => {
     const none = shot({ panel: 'Top camera' }, { 'screen.panel': { ok: false, error: { message: 'the panel camera camera:top (Top camera) of arc has no frame to picture: the camera has shown no frame yet; its stream is connecting' } } });
     expect((await none.said).result).toEqual({ content: [{ type: 'text', text: 'the panel camera camera:top (Top camera) of arc has no frame to picture: the camera has shown no frame yet; its stream is connecting' }], isError: true });
     expect(taken).toEqual([]);
-  });
-
-  it('gives a picture of one bench view, cropped to its rectangle, with the view and the site said', async () => {
-    const views = { sites: [{ site: 'arc', label: 'bench-a.lan', views: [{ view: 'default', camera: 'main', rect: { x: 10, y: 20, w: 300, h: 200 }, frustums: null }] }] };
-    const { call, asked } = consoleAnswering({ 'views.list': { ok: true, result: views } });
-    const taken: { scale: number; format: string; rect?: { x: number; y: number; w: number; h: number } }[] = [];
-    const capture: Capture = async (askedFor) => {
-      taken.push(askedFor);
-      return { data: Buffer.from('a view').toString('base64'), mimeType: askedFor.format === 'jpeg' ? 'image/jpeg' : 'image/png', width: 300 * askedFor.scale, height: 200 * askedFor.scale };
-    };
-    const withScreen = { ...server, capture };
-    const shot = (args: unknown) => answerTo({ jsonrpc: '2.0', id: 20, method: 'tools/call', params: { name: 'view_snapshot', arguments: args } }, call, withScreen, METHODS) as Promise<{ result: { content: unknown[]; isError?: boolean } }>;
-
-    expect((await shot({ view: 'default' })).result).toEqual({
-      content: [
-        { type: 'text', text: 'The view default of arc as it is now, 300 × 200 pixels: its own size.' },
-        { type: 'image', data: Buffer.from('a view').toString('base64'), mimeType: 'image/png' },
-      ],
-    });
-    expect(taken).toEqual([{ scale: 1, format: 'png', rect: { x: 10, y: 20, w: 300, h: 200 } }]);
-    expect(asked.at(-1)).toEqual({ method: 'views.list', params: null });
-    expect((await shot({ site: 'arc', view: 'default', scale: 0.5, format: 'jpeg' })).result).toEqual({
-      content: [
-        { type: 'text', text: 'The view default of arc as it is now, 150 × 100 pixels: smaller than its own size.' },
-        { type: 'image', data: Buffer.from('a view').toString('base64'), mimeType: 'image/jpeg' },
-      ],
-    });
-    expect(taken.at(-1)).toEqual({ scale: 0.5, format: 'jpeg', rect: { x: 10, y: 20, w: 300, h: 200 } });
-    expect(asked.at(-1)).toEqual({ method: 'views.list', params: null, site: 'arc' });
-
-    // What is asked for wrongly is the protocol's error, and nothing is taken for it.
-    const wrong = async (args: unknown, message: string) => {
-      const said = (await answerTo({ jsonrpc: '2.0', id: 21, method: 'tools/call', params: { name: 'view_snapshot', arguments: args } }, call, withScreen, METHODS)) as { error: { code: number; message: string } };
-      expect(said.error.code).toBe(-32602);
-      expect(said.error.message).toContain(message);
-    };
-    await wrong({}, '"view"');
-    await wrong({ view: 'default', rect: { x: 0, y: 0 } }, 'not "rect"');
-    expect(taken).toHaveLength(2);
-
-    // A view that is not there, and one the scene has not yet given a rectangle, are the tool's error in words.
-    const missing = (await shot({ view: 'close' })).result;
-    expect(missing).toMatchObject({ isError: true, content: [{ type: 'text', text: expect.stringContaining('there is no view "close"') }] });
-    const pending = consoleAnswering({ 'views.list': { ok: true, result: { sites: [{ site: 'arc', label: 'arc', views: [{ view: 'default', camera: 'main', rect: null, frustums: null }] }] } } });
-    const undrawn = (await answerTo({ jsonrpc: '2.0', id: 22, method: 'tools/call', params: { name: 'view_snapshot', arguments: { view: 'default' } } }, pending.call, withScreen, METHODS)) as { result: { content: unknown[]; isError?: boolean } };
-    expect(undrawn.result).toMatchObject({ isError: true, content: [{ type: 'text', text: expect.stringContaining('has no rectangle') }] });
-    const windowless = (await answerTo({ jsonrpc: '2.0', id: 23, method: 'tools/call', params: { name: 'view_snapshot', arguments: { view: 'default' } } }, call, server, METHODS)) as { result: { content: unknown[]; isError?: boolean } };
-    expect(windowless.result).toMatchObject({ isError: true, content: [{ type: 'text', text: 'the console cannot take a picture: it has no window' }] });
-
-    // The caption says which change the view's picture shows: what the console said with the view's rectangle, the answer nearest the picture.
-    const at = new Date(2026, 0, 5, 14, 2, 43).getTime();
-    const stamped = consoleAnswering({
-      'console.wait': { ok: true, result: { done: true, change: 41, waitedMs: 40, doneAtMs: null, still: [], frameAtMs: at }, console: { nowMs: at, change: 7, drawn: 6 } },
-      'views.list': { ok: true, result: views, console: { nowMs: at + 30, change: 7, drawn: 7 } },
-    });
-    const captioned = (await answerTo({ jsonrpc: '2.0', id: 24, method: 'tools/call', params: { name: 'view_snapshot', arguments: { view: 'default' } } }, stamped.call, withScreen, METHODS)) as { result: { content: { text?: string }[] } };
-    expect(captioned.result.content[0]!.text).toBe('The view default of arc as it is now, 300 × 200 pixels: its own size. It shows change 7, frame drawn at 14:02:43.');
   });
 
   it('has the layout, the bench and the console as things to read before an agent changes anything', async () => {

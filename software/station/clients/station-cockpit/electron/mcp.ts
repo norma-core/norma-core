@@ -594,54 +594,6 @@ function screenshotAsked(args: unknown): { site?: string; panel?: string; scale:
   return { ...(named(asked.site) ? { site: asked.site.trim() } : {}), ...(named(asked.panel) ? { panel: asked.panel.trim() } : {}), scale, format, settle };
 }
 
-/** A picture of one bench view: the view's rectangle as the screen shows it, with its labels and any frustums it draws. */
-export const VIEW_SNAPSHOT: Tool = {
-  name: 'view_snapshot',
-  description:
-    "A picture of one bench view as it is now, cropped from the console's window: the view's rectangle, its labels and any frustums it draws. `views_list` says which views a site has. It changes nothing.",
-  inputSchema: {
-    type: 'object',
-    properties: {
-      site: SITE,
-      view: { type: 'string', description: 'the key of a bench view, or "default" for the unkeyed one' },
-      scale: { type: 'number', minimum: SCALE.least, maximum: SCALE.most, description: "the picture's size as a multiple of the view's own pixels; 1 is its own size, and the default" },
-      format: { type: 'string', enum: ['png', 'jpeg'], description: 'png by default; jpeg is smaller to carry, and softer.' },
-      settle: SETTLE,
-    },
-    required: ['view'],
-    additionalProperties: false,
-  },
-  annotations: { readOnlyHint: true },
-};
-
-/** What a view snapshot was asked for; or what was wrong with the asking, in words. */
-function viewSnapshotAsked(args: unknown): { site?: string; view: string; scale: number; format: 'png' | 'jpeg'; settle: boolean } | string {
-  const asked = (args ?? {}) as Record<string, unknown>;
-  if (typeof asked.view !== 'string' || asked.view.trim() === '') {
-    return '"view" is the key of a bench view, or "default" for the unkeyed one';
-  }
-  if (asked.site !== undefined && asked.site !== null && typeof asked.site !== 'string') {
-    return '"site" is the id of a site, as console_describe tells of it';
-  }
-  const scale = asked.scale ?? 1;
-  if (typeof scale !== 'number' || !Number.isFinite(scale) || scale < SCALE.least || scale > SCALE.most) {
-    return `"scale" is a number from ${SCALE.least} to ${SCALE.most}: the picture's size as a multiple of the view's own`;
-  }
-  const format = asked.format ?? 'png';
-  if (format !== 'png' && format !== 'jpeg') {
-    return '"format" is "png" or "jpeg"';
-  }
-  const settle = asked.settle ?? true;
-  if (typeof settle !== 'boolean') {
-    return '"settle" is true or false: whether to wait for the screen to show what changed first';
-  }
-  const unknown = Object.keys(asked).filter((field) => !['site', 'view', 'scale', 'format', 'settle'].includes(field));
-  if (unknown.length > 0) {
-    return `"view_snapshot" takes site, view, scale, format and settle; not ${unknown.map((field) => `"${field}"`).join(', ')}`;
-  }
-  return { ...(typeof asked.site === 'string' && asked.site.trim() !== '' ? { site: asked.site.trim() } : {}), view: asked.view.trim(), scale, format, settle };
-}
-
 /** The tools: the methods, and the picture of the screen. The one method that tells of the methods is left out, as MCP has its own way of. */
 export function toolsOf(methods: Methods): Tool[] {
   return [
@@ -658,7 +610,6 @@ export function toolsOf(methods: Methods): Tool[] {
         };
       }),
     SCREENSHOT,
-    VIEW_SNAPSHOT,
   ];
 }
 
@@ -707,7 +658,7 @@ export const INSTRUCTIONS = [
   'This is a NormaCore console: the screen of one or more robotics benches, each a station of its own called a site, which an agent arranges while a person watches.',
   'Take a `screenshot` (or read `cockpit://screen`) to see the screen as it is, and another after each change you make: a description says where things are, a picture says how that looks.',
   'Read the `cockpit://layout` resource and call `console_describe` to see what is on the screen and what each site has; read `cockpit://library` or call `library_list` to see what may be placed, the camera\'s preset orbits and the cinematic shots. Where there are several sites, a component says its site, and a call about one site\'s bench names it as `site`.',
-  'A site\'s bench may have several views: each is a bench component with its own key, rectangle and named camera. `views_list` says the views and cameras; `views_camera` makes a camera or gives it an orbit or a cinematic shot, `views_view` points a view at a camera or has it draw other views\' frustums, and `view_snapshot` returns a picture of one view. `views_visibility` reports what fraction of each robot a view\'s orbit keeps in frame.',
+  'A site\'s bench may have several views: each is a bench component with its own key, rectangle and named camera. `views_list` says the views and cameras; `views_camera` makes a camera or gives it an orbit or a cinematic shot, `views_view` points a view at a camera or has it draw other views\' frustums, and `screenshot` with the view\'s panel (`bench`, or `bench <key>`) returns a picture of one view. `views_visibility` reports what fraction of each robot a view\'s orbit keeps in frame.',
   'Each site has its own timeline, read against its own station\'s clock. `sites_seek` puts several at one moment on the console\'s clock, as dragging the `recordings` band does, and `sites_live` has them follow their stations again.',
   'To find when something happened, read it back rather than off a picture: `signals_history` returns what a signal (a servo\'s position, current or temperature among them) was over a stretch of a site\'s recording, with its largest changes and the moments and frames each fell between, on the console\'s clock; read a change\'s frames again until it is between two neighbouring frames, then `sites_seek` to it. `signals_pin` shows a signal as a lane of the site\'s `signals` component, so the person sees the trace too.',
   'If the console has no site yet, ask the person for a station address and call `sites_add` with it; `sites_remove` takes a site out, naming it. The console connects by itself, and attaching a station sends it nothing.',
@@ -860,41 +811,6 @@ async function handle(request: RpcRequest, call: Call, server: ServerInfo, metho
           const found = { ...settled, ...(answer.console ? { stamp: answer.console } : {}) };
           const shot = await server.capture({ scale: asked.scale, format: asked.format, rect: panel.rect });
           return { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: `The panel ${called} of ${panel.site} as it is now, cropped from the console's window, ${shot.width} × ${shot.height} pixels: ${size}.${pictureSaid(found)}${found.unsettled}` }, { type: 'image', data: shot.data, mimeType: shot.mimeType }] } };
-        } catch (caught) {
-          return toolError(id, caught instanceof Error ? caught.message : String(caught));
-        }
-      }
-      if (args.name === VIEW_SNAPSHOT.name) {
-        const asked = viewSnapshotAsked(args.arguments);
-        if (typeof asked === 'string') {
-          return fail(ERROR.params, asked);
-        }
-        if (!server.capture) {
-          return toolError(id, 'the console cannot take a picture: it has no window');
-        }
-        // Waited for first: the view's rectangle may be what a change is moving.
-        const settled = await settleForPicture(call, asked.settle);
-        // The view's rectangle is the renderer's, from the scene it last built; the picture is cropped to it.
-        const listed = await call('views.list', null, asked.site);
-        if (!listed.ok) {
-          return toolError(id, listed.error.message);
-        }
-        // The later answer says what the screen shows nearest the picture.
-        const found = { ...settled, ...(listed.console ? { stamp: listed.console } : {}) };
-        type SiteViews = { site: string; views: { view: string; rect: { x: number; y: number; w: number; h: number } | null }[] };
-        const sites = ((listed.result as { sites?: SiteViews[] } | null)?.sites ?? []);
-        const site = asked.site === undefined ? sites.find((one) => one.views.some((view) => view.view === asked.view)) : sites.find((one) => one.site === asked.site);
-        const view = site?.views.find((one) => one.view === asked.view);
-        if (!site || !view) {
-          return toolError(id, `there is no view ${JSON.stringify(asked.view)}${asked.site === undefined ? '' : ` on site ${JSON.stringify(asked.site)}`}; views_list says ${sites.map((one) => `${one.site}: ${one.views.map((entry) => entry.view).join(', ') || 'none'}`).join('; ') || 'there are no sites'}`);
-        }
-        if (!view.rect) {
-          return toolError(id, `the view ${JSON.stringify(view.view)} of ${site.site} has no rectangle on the screen yet; wait for the console to draw it`);
-        }
-        try {
-          const shot = await server.capture({ scale: asked.scale, format: asked.format, rect: view.rect });
-          const size = asked.scale === 1 ? 'its own size' : asked.scale < 1 ? 'smaller than its own size' : 'larger than its own size';
-          return { jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: `The view ${view.view} of ${site.site} as it is now, ${shot.width} × ${shot.height} pixels: ${size}.${pictureSaid(found)}${found.unsettled}` }, { type: 'image', data: shot.data, mimeType: shot.mimeType }] } };
         } catch (caught) {
           return toolError(id, caught instanceof Error ? caught.message : String(caught));
         }

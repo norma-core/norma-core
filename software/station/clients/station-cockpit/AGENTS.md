@@ -46,7 +46,7 @@ node scripts/agent.mjs console.restore '{"to":40}'       # the screen's arrangem
                                                          # (the one way back: a tree's or a bench's change is taken back by restoring to the number before it)
 node scripts/agent.mjs --site <id> views.camera '{"camera":"hero","shot":{"shot":"arc","arc":180}}'   # a named camera, or its orbit: views.list says them
 node scripts/agent.mjs --site <id> views.view '{"view":"inspect","camera":"main","frustums":"all"}'   # a view's camera, and whose frustums it draws
-node scripts/agent.mjs --site <id> views.visibility '{"view":"default","samples":16}'                  # what a view keeps in frame over its orbit; view_snapshot is the MCP tool for one view's picture
+node scripts/agent.mjs --site <id> views.visibility '{"view":"default","samples":16}'                  # what a view keeps in frame over its orbit; one view's picture is the MCP screenshot tool with the view's panel
 node scripts/agent.mjs --site <id> bench.describe          # a call about one site's bench names its site; left out, the first site's
 node scripts/agent.mjs sites.seek '{"atMs":1760000000000}'  # every site at one moment on the console's clock, by its own station's; "sites": [id, …]
 node scripts/agent.mjs sites.live                           # every site following its station again
@@ -707,8 +707,9 @@ design/out/          captured boards; generated and not kept
   cameras and which camera each bench view looks through, and
   `views.visibility` asks the HUD (through `ConsoleModel.visibility`) what an
   orbit keeps in frame. `bench.orbit` remains the shortcut for the first view's
-  camera. `view_snapshot` is MCP-only: the main process reads the view's
-  rectangle from the page's `data-regions` and crops `capturePage` to it.
+  camera. A picture of one view is the picture of its panel, as of any
+  panel: `screenshot` with a `panel`, which is MCP-only (the rule on the
+  MCP server showing the screen says how).
   `sites.add` and `sites.remove` are how an agent attaches a station or takes
   a site out; neither sends a command to a station. Servo motion is the one
   command the console sends: `src/bench/motion.ts` holds the bounds and the

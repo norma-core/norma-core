@@ -637,7 +637,7 @@ export class ConsoleModel {
   /** The screen going from one arrangement of the tree to another, and the size of the window it last showed it in. */
   readonly assembly = new Assembly();
   private lastViewport = { w: 0, h: 0 };
-  /** The regions the scene last gave each component, for the agent's view and snapshot calls. */
+  /** The regions the scene last gave each component, for the agent's view calls. */
   regions: Regions | null = null;
   /**
    * The screen as the scene last built showed it, for a picture of one panel:

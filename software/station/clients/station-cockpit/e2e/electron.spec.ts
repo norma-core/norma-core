@@ -1320,10 +1320,9 @@ test('the console is an MCP server: the official client connects, lists the tool
       'views_remove',
       'views_visibility',
       'screenshot',
-      'view_snapshot',
     ]);
-    // Thirty-two, and one way back among them: it takes the number of a change and nothing else.
-    expect(tools).toHaveLength(32);
+    // Thirty-one, and one way back among them: it takes the number of a change and nothing else. One picture too: a view's is `screenshot` with the view's panel.
+    expect(tools).toHaveLength(31);
     expect(tools.find((tool) => tool.name === 'console_restore')!.inputSchema).toMatchObject({ properties: { to: { type: 'integer', minimum: 0 } }, required: ['to'], additionalProperties: false });
     expect(tools.every((tool) => tool.inputSchema.type === 'object' && tool.description)).toBe(true);
     said.push(`${tools.length} tools: ${tools.map((tool) => tool.name).join(', ')}`);
@@ -1590,26 +1589,27 @@ test('the MCP server gives a picture of the screen: the whole window as it is, w
     expect(change(own.picture.bottom, after.picture.bottom)).toBeGreaterThan(4);
     fs.writeFileSync(path.join(shots, '10-screen-timeline.png'), Buffer.from(after.data, 'base64'));
 
-    // One view's picture: cropped to its rectangle, at the view's own size or half of it, labels and all.
+    // One view's picture is the picture of its panel: cropped to the view's rectangle, at the view's own size or half of it, labels and all.
+    // The unkeyed view's panel is `bench`, as the line drawing and a receipt name it.
     type Answered = { isError?: boolean; content: Array<{ type: string; text?: string; data?: string; mimeType?: string }> };
     const viewsAnswer = (await client.callTool({ name: 'views_list', arguments: {} })) as Answered;
     const viewsText = viewsAnswer.content[0]!.text ?? '';
     const listedViews = (jsonIn(viewsText) as { sites: Array<{ site: string; views: Array<{ view: string; rect: { x: number; y: number; w: number; h: number } | null }> }> }).sites[0]!;
     const views = listedViews.views;
     const defaultRect = views.find((view) => view.view === 'default')!.rect!;
-    const viewSnapshot = (await client.callTool({ name: 'view_snapshot', arguments: { view: 'default', scale: 0.5 } })) as Answered;
-    expect(viewSnapshot.isError).toBeFalsy();
-    expect(viewSnapshot.content[0]!.text).toContain(`The view default of ${listedViews.site} as it is now`);
-    const viewImage = viewSnapshot.content.find((part) => part.type === 'image')!;
+    const viewShot = (await client.callTool({ name: 'screenshot', arguments: { panel: 'bench', scale: 0.5 } })) as Answered;
+    expect(viewShot.isError, viewShot.content[0]!.text).toBeFalsy();
+    expect(viewShot.content[0]!.text).toContain(`The panel bench of ${listedViews.site} as it is now, cropped from the console's window`);
+    expect(viewShot.content[0]!.text).toMatch(/smaller than its own size\. It shows change \d+, frame drawn at \d\d:\d\d:\d\d/);
+    const viewImage = viewShot.content.find((part) => part.type === 'image')!;
     const viewPicture = await pictureOf(app, viewImage.data!);
     expect(Math.abs(viewPicture.width - defaultRect.w * 0.5)).toBeLessThanOrEqual(1);
     expect(Math.abs(viewPicture.height - defaultRect.h * 0.5)).toBeLessThanOrEqual(2);
     expect(viewPicture.undrawn).toBe(0);
     fs.writeFileSync(path.join(shots, '10-view.png'), Buffer.from(viewImage.data!, 'base64'));
-    said.push(`view snapshot: ${viewPicture.width} × ${viewPicture.height} for a ${defaultRect.w} × ${defaultRect.h} view at half size`);
-    const noView = (await client.callTool({ name: 'view_snapshot', arguments: { view: 'nope' } })) as Answered;
-    expect(noView.isError).toBe(true);
-    expect(noView.content[0]!.text).toContain('there is no view "nope"');
+    said.push(`the bench view's panel: ${viewPicture.width} × ${viewPicture.height} for a ${defaultRect.w} × ${defaultRect.h} view at half size`);
+    // The tool there was for it is gone, with no other name for it.
+    await expect(client.callTool({ name: 'view_snapshot', arguments: { view: 'default' } })).rejects.toThrow(/there is no tool "view_snapshot"/);
 
     // What is asked for wrongly comes back as the protocol's error, with why.
     await expect(client.callTool({ name: 'screenshot', arguments: { scale: 3 } })).rejects.toThrow(/"scale" is a number from 0.25 to 2/);
