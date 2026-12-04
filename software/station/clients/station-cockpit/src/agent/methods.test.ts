@@ -1619,6 +1619,9 @@ describe('an agent saying what the bench is', () => {
       error: { message: '"servos" is no part of it; Camera 1 is a station camera, which has "body" and no other part: it is drawn flat, in its colour' },
     });
     expect(call('bench.paint', { thing: 'Camera 1', link: 'wrist', body: 'ink' }, at)).toEqual({ ok: false, error: { message: 'Camera 1 is a station camera, which has no links: "link" names one of a robot\'s' } });
+    // A link is a name: a number names none, of a robot the console has a description of or not.
+    expect(call('bench.paint', { thing: 'SO-101 follower', link: 2, body: 'ink' }, at)).toEqual({ ok: false, error: { message: '"link" is the name of one of the robot\'s links, as bench.describe lists them' } });
+    expect(call('bench.paint', { thing: 'SO-101 leader', link: ' ', body: 'ink' }, at)).toEqual({ ok: false, error: { message: '"link" is the name of one of the robot\'s links, as bench.describe lists them' } });
     // A link has no plate, and a robot has the links its description names; the arm the console has no description of may name any.
     expect(call('bench.paint', { thing: 'SO-101 follower', link: 'wrist', plate: 'ink' }, at)).toEqual({
       ok: false,
@@ -1878,6 +1881,18 @@ describe('several sites', () => {
     // The site of a second panel goes with that panel, and is the id of a site.
     expect(call('layout.move', { panel: 'bench', besideSite: 'bench-b', side: 'left' }, at)).toEqual({ ok: false, error: { message: '"besideSite" is the site of the panel "beside" names, and goes with it' } });
     expect(call('layout.swap', { panel: 'bench', with: 'bench', withSite: 'field' }, at)).toEqual({ ok: false, error: { message: '"with": there is no site "field"; the console shows several: arc, bench-b' } });
+    expect(call('layout.swap', { panel: 'bench', with: 'bench', withSite: 2 }, at)).toEqual({ ok: false, error: { message: '"withSite" is the id of a site, as console.describe gives it' } });
+    expect(call('layout.move', { panel: 'bench', beside: 'timeline', besideSite: ['bench-b'], side: 'left' }, at)).toEqual({ ok: false, error: { message: '"besideSite" is the id of a site, as console.describe gives it' } });
+    expect(call('layout.replace', { panel: 'bench', withKind: 'signals', withSite: 2 }, at)).toEqual({ ok: false, error: { message: '"withSite" is the id of a site, as console.describe gives it' } });
+    expect(call('layout.replace', { panel: 'bench', withKind: 'signals', withSite: 'field' }, at)).toEqual({
+      ok: false,
+      error: { message: 'the tree was not changed: what the call names cannot be placed', problems: ['there is no site "field"; the console shows several: arc, bench-b'] },
+    });
+    // The site is no parameter of a verb: written among them on /rpc, it is said where it goes.
+    expect(call('layout.remove', { panel: 'bench', site: 'bench-b' }, at)).toEqual({ ok: false, error: { message: '"layout.remove" takes "panel"; not "site": the site travels beside the parameters, not among them' } });
+    // And what a verb is given is its fields by name, not a list and not a word.
+    expect(call('layout.remove', ['bench'], at)).toEqual({ ok: false, error: { message: '"layout.remove" takes its arguments by name: "panel"' } });
+    expect(call('layout.resize', 'bench', at)).toEqual({ ok: false, error: { message: '"layout.resize" takes its arguments by name: "panel", "weight", "min"' } });
     // A panel named in no site and found in another is said so.
     changed(call('layout.set', { row: [{ kind: 'bench', site: 'arc' }, { kind: 'timeline', site: 'bench-b' }] }, at));
     expect(call('layout.remove', { panel: 'timeline' }, at)).toEqual({
