@@ -48138,7 +48138,7 @@ export const wifi_lamp = $root.wifi_lamp = (() => {
             if (!writer)
                 writer = $Writer.create();
             if (message.action != null && Object.hasOwnProperty.call(message, "action"))
-                writer.uint32(/* id 2, wireType 0 =*/16).int32(message.action);
+                writer.uint32(/* id 1, wireType 0 =*/8).int32(message.action);
             return writer;
         };
 
@@ -48179,7 +48179,7 @@ export const wifi_lamp = $root.wifi_lamp = (() => {
                 if (tag === error)
                     break;
                 switch (tag >>> 3) {
-                case 2: {
+                case 1: {
                         message.action = reader.int32();
                         break;
                     }

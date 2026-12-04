@@ -112,9 +112,7 @@ enum LampAction {
 }
 
 message SetAction {
-    reserved 1; // was: string name
-    reserved "name";
-    LampAction action = 2;
+    LampAction action = 1;
 }
 
 message SetTorque {
