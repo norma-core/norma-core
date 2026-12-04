@@ -11,7 +11,7 @@ describe('what a change altered, thing by thing', () => {
     const before = row([component('bench'), component('signals'), component('camera', 'camera:top')]);
     const after = column([component('bench', undefined, {}, { camera: 'inspect' }), component('bench', 'close'), component('signals', undefined, {}, undefined, 'bench-b')]);
     expect(treeChanged(before, after, 'bench-a')).toEqual([
-      { site: 'bench-a', view: 'default', panel: 'bench', said: 'its options are now {"camera":"inspect"}' },
+      { site: 'bench-a', view: 'default', panel: 'bench', said: 'camera is now "inspect"' },
       { site: 'bench-a', view: 'close', panel: 'bench close', said: 'placed on the screen' },
       { site: 'bench-b', panel: 'signals', said: 'placed on the screen' },
       { site: 'bench-a', panel: 'signals', said: 'taken off the screen' },
@@ -19,6 +19,14 @@ describe('what a change altered, thing by thing', () => {
     ]);
     // A component that names no site is the first site's: naming it changes nothing.
     expect(treeChanged(row([component('bench'), component('signals')]), column([component('signals', undefined, {}, undefined, 'bench-a'), component('bench')]), 'bench-a')).toEqual([{ said: 'the panels are arranged anew' }]);
+    // A bench view that names no camera looks through its own, and a tree that is set comes back with it named: that alone is no change to the view.
+    const named = column([component('signals'), component('bench', undefined, {}, { camera: 'main' }), component('bench', 'close', {}, { camera: 'close' })]);
+    expect(treeChanged(row([component('bench'), component('bench', 'close'), component('signals')]), named, 'bench-a')).toEqual([{ said: 'the panels are arranged anew' }]);
+    // The same tree with the cameras left unsaid shows the same screen: nothing changed. A view given another camera than its own did.
+    expect(treeChanged(named, column([component('signals'), component('bench'), component('bench', 'close')]), 'bench-a')).toEqual([]);
+    expect(treeChanged(named, column([component('signals'), component('bench', undefined, {}, { camera: 'main' }), component('bench', 'close', {}, { camera: 'main' })]), 'bench-a')).toEqual([
+      { site: 'bench-a', view: 'close', panel: 'bench close', said: 'camera is now "main"' },
+    ]);
   });
 
   it('says what was said anew of a bench: each robot and camera, field by field, and the links', () => {

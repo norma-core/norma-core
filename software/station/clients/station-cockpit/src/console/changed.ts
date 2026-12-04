@@ -6,9 +6,9 @@
  * Nothing here holds state: each reads what was before and what is after.
  */
 import type { BenchConfig, ResolvedBench } from '../bench/document.ts';
-import { componentsOf, identityOf, type ComponentRef, type LayoutNode } from '../layout/tree.ts';
+import { componentsOf, identityOf, isComponent, type ComponentRef, type LayoutNode } from '../layout/tree.ts';
 import type { Orbit } from '../layout/orbit.ts';
-import { DEFAULT_VIEW } from '../layout/views.ts';
+import { cameraNameFor, DEFAULT_VIEW } from '../layout/views.ts';
 import { glideMs, type Pose } from '../hud/glide.ts';
 import { frameTurn } from '../robot/kinematics.ts';
 import type { Place } from '../bench/place.ts';
@@ -27,13 +27,53 @@ function panelNamed(found: ComponentRef, first: string | undefined, said: string
   };
 }
 
+/** What was said anew of one thing: each field that changed with what it is now, and each no longer said. */
+function fieldsSaid(before: Record<string, unknown> | undefined, after: Record<string, unknown> | undefined): string {
+  if (after === undefined) {
+    return 'what was said of it is taken back';
+  }
+  const fields = [...new Set([...Object.keys(before ?? {}), ...Object.keys(after)])].filter((field) => !same(before?.[field], after[field]));
+  return fields.map((field) => (after[field] === undefined ? `${field} no longer said` : `${field} is now ${JSON.stringify(after[field])}`)).join(', ');
+}
+
+/**
+ * A panel's options as the screen takes them. A bench view that names no
+ * camera looks through its own (`cameraNameFor`), and a tree an agent sets
+ * comes back with that camera named: naming the one a view looked through
+ * already alters nothing, and is not said as a change.
+ */
+function optionsTaken(found: ComponentRef): Record<string, unknown> {
+  const options = { ...(found.options ?? {}) };
+  if (found.kind !== 'bench') {
+    return options;
+  }
+  // The camera first, said or not, so that two that say the same are the same written out.
+  delete options.camera;
+  return { camera: cameraNameFor(found.key ?? DEFAULT_VIEW, found.options), ...options };
+}
+
+/** A tree as the screen takes it: every panel in its site, with its options as taken. Two trees that are the same so show the same screen. */
+function treeTaken(node: LayoutNode, first: string | undefined): LayoutNode {
+  if (isComponent(node)) {
+    const { kind, key, site = first } = node.component;
+    // Said in one order, so that two that say the same are the same written out.
+    return { ...node, component: { kind, ...(key === undefined ? {} : { key }), ...(site === undefined ? {} : { site }), options: optionsTaken(node.component) } };
+  }
+  return { ...node, children: node.children.map((child) => treeTaken(child, first)) };
+}
+
 /**
  * What became of each panel between one tree and another: placed, taken off,
- * or given other options. Where the same panels stand with the same options,
- * the one thing altered is how they are arranged. `first` is the site of a
- * component that names none.
+ * or given other options, each option that changed said with what it is now.
+ * Where the same panels stand with the same options, the one thing altered
+ * is how they are arranged; and where the two trees show the same screen
+ * (one names what the other leaves to the default), nothing is. `first` is
+ * the site of a component that names none.
  */
 export function treeChanged(before: LayoutNode, after: LayoutNode, first: string | undefined): Changed[] {
+  if (same(treeTaken(before, first), treeTaken(after, first))) {
+    return [];
+  }
   const byIdentity = (tree: LayoutNode): Map<string, ComponentRef> => new Map(componentsOf(tree).map((found) => [identityOf({ ...found, site: found.site ?? first }), found]));
   const was = byIdentity(before);
   const is = byIdentity(after);
@@ -42,8 +82,8 @@ export function treeChanged(before: LayoutNode, after: LayoutNode, first: string
     const old = was.get(id);
     if (!old) {
       changed.push(panelNamed(found, first, 'placed on the screen'));
-    } else if (!same(old.options ?? {}, found.options ?? {})) {
-      changed.push(panelNamed(found, first, `its options are now ${JSON.stringify(found.options ?? {})}`));
+    } else if (!same(optionsTaken(old), optionsTaken(found))) {
+      changed.push(panelNamed(found, first, fieldsSaid(optionsTaken(old), optionsTaken(found))));
     }
   }
   for (const [id, found] of was) {
@@ -52,15 +92,6 @@ export function treeChanged(before: LayoutNode, after: LayoutNode, first: string
     }
   }
   return changed.length > 0 ? changed : [{ said: 'the panels are arranged anew' }];
-}
-
-/** What was said anew of one thing: each field that changed with what it is now, and each no longer said. */
-function fieldsSaid(before: Record<string, unknown> | undefined, after: Record<string, unknown> | undefined): string {
-  if (after === undefined) {
-    return 'what was said of it is taken back';
-  }
-  const fields = [...new Set([...Object.keys(before ?? {}), ...Object.keys(after)])].filter((field) => !same(before?.[field], after[field]));
-  return fields.map((field) => (after[field] === undefined ? `${field} no longer said` : `${field} is now ${JSON.stringify(after[field])}`)).join(', ');
 }
 
 /** What became of each robot and each camera of a bench between what was said about it and what is said now, and of its links. */
