@@ -582,8 +582,9 @@ function wrongWhere(asked: Record<string, unknown>, at: SiteWorld, world: World)
 
 /**
  * Reads back what signals were over a stretch of the site's recording, said
- * by moments on the console's clock, by frames, or as the last so many
- * seconds until now (`ago`). The summary is the sentence of each signal,
+ * by moments on the console's clock, by frames, or as seconds before now
+ * (`ago`, counted on the console's clock as the call is made, as
+ * `sites.seek` counts them, and read from then until now). The summary is the sentence of each signal,
  * and beside it the signal's first, last, least and most value and its
  * first and last change; in full, its samples too, its largest changes and
  * where in the stretch it was recorded. The problems are only what is wrong
@@ -621,7 +622,7 @@ async function history(params: unknown, at: SiteWorld, world: World): Promise<Ag
     return fail('a stretch is said by "ago", or by "fromMs" and "toMs", or by "fromFrame" and "toFrame"; not by two of them');
   }
   if (ago !== undefined && (typeof ago !== 'number' || !Number.isFinite(ago) || ago <= 0)) {
-    return fail('"ago" is how far back from now the stretch begins, in seconds, more than 0: it is read from then until now on the console\'s clock');
+    return fail('"ago" is how long before now the stretch begins, in seconds: more than 0; it is read from then until now');
   }
   for (const field of ['fromMs', 'toMs'] as const) {
     if (asked[field] !== undefined && (typeof asked[field] !== 'number' || !Number.isFinite(asked[field]))) {
@@ -665,8 +666,8 @@ async function history(params: unknown, at: SiteWorld, world: World): Promise<Ag
     first = from < recording.first ? recording.first : from;
     last = to > recording.last ? recording.last : to;
   } else {
-    // The last so many seconds begin that long before now on the console's clock, and end where the recording does, which is now while its station is heard.
-    const fromMs = ago === undefined ? ((asked.fromMs as number | undefined) ?? whole.startMs) : world.stamp().nowMs - ago * 1000;
+    // Seconds before now are counted on the console's clock as the call is made, as sites.seek counts them; the stretch ends where the recording does, which is now while its station is heard.
+    const fromMs = ago === undefined ? ((asked.fromMs as number | undefined) ?? whole.startMs) : world.changes().now() - ago * 1000;
     const toMs = ago === undefined ? ((asked.toMs as number | undefined) ?? whole.endMs) : Math.max(fromMs, whole.endMs);
     if (toMs < whole.startMs || fromMs > whole.endMs) {
       return fail(`nothing was recorded ${ago === undefined ? 'between those moments' : `in the last ${ago} s`}: ${recordingSaid}`, problems);

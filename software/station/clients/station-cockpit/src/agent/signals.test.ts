@@ -100,7 +100,8 @@ function site(options: { extent?: boolean; read?: SignalWorld['read']; described
     { key: `bus:${ARM}`, label: 'SO-101 follower', jointMotors: [1, 2, 3, 4, 5, 6] },
   ];
   // The lanes note their changes in the console's log, as the session's do: by their ids, in a sentence that names them as the lanes show them.
-  const changes = new ChangeLog();
+  // The log keeps the console's clock, which every answer says and "ago" is counted back from.
+  const changes = new ChangeLog(() => nowMs);
   const noted = (ids: string[], how: 'pinned' | 'unpinned' | 'automatic'): void => {
     changes.record({ site: 'arc', lanes: ids, said: lanesSaid(ids.map((id) => signalLabel(SEEN.find((signal) => signal.id === id)!, robots)), how) });
   };
@@ -683,8 +684,8 @@ describe('a signal\'s history, narrowed', () => {
   it('refuses "ago" that is no stretch, one said beside another stretch, and one the recording does not reach', async () => {
     // Catches two stretches taken with one silently winning, and a stretch after the recording's end read as its last frame.
     const { call, reads } = site();
-    expect(refusal(await call('signals.history', { signal: CPU.id, ago: 0 })).message).toBe('"ago" is how far back from now the stretch begins, in seconds, more than 0: it is read from then until now on the console\'s clock');
-    expect(refusal(await call('signals.history', { signal: CPU.id, ago: '20' })).message).toContain('"ago" is how far back from now');
+    expect(refusal(await call('signals.history', { signal: CPU.id, ago: 0 })).message).toBe('"ago" is how long before now the stretch begins, in seconds: more than 0; it is read from then until now');
+    expect(refusal(await call('signals.history', { signal: CPU.id, ago: '20' })).message).toContain('"ago" is how long before now the stretch begins');
     expect(refusal(await call('signals.history', { signal: CPU.id, ago: 5, fromMs: 1 })).message).toBe('a stretch is said by "ago", or by "fromMs" and "toMs", or by "fromFrame" and "toFrame"; not by two of them');
     expect(refusal(await call('signals.history', { signal: CPU.id, ago: 5, toFrame: 9 })).message).toContain('not by two of them');
     // The recording ended a second before now: half a second back there is nothing.

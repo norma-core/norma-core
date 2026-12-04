@@ -110,6 +110,17 @@ describe('the console as an MCP server', () => {
     }
     expect(said.result.tools.find((tool) => tool.name === 'component_remove')!.inputSchema).toMatchObject({ required: ['name'], additionalProperties: false });
     expect(said.result.tools.find((tool) => tool.name === 'console_describe')).toMatchObject({ inputSchema: { additionalProperties: false }, annotations: { readOnlyHint: true } });
+    // Every read is narrowed the same way: by its site, a robot of it, a joint of the robot, and how much to answer. Each argument is a name.
+    const detail = { type: 'string', enum: ['problems', 'summary', 'full'] };
+    const narrowing = (name: string): string[] => Object.keys(said.result.tools.find((tool) => tool.name === name)!.inputSchema.properties!);
+    expect(narrowing('console_describe')).toEqual(['site', 'robot', 'detail']);
+    expect(narrowing('layout_get')).toEqual(['site', 'detail']);
+    expect(narrowing('library_list')).toEqual(['detail']);
+    expect(narrowing('servos_list')).toEqual(['site', 'robot', 'joint', 'detail']);
+    for (const name of ['console_describe', 'layout_get', 'library_list', 'bench_describe', 'servos_list', 'signals_history']) {
+      expect(said.result.tools.find((tool) => tool.name === name), name).toMatchObject({ inputSchema: { properties: { detail }, additionalProperties: false }, annotations: { readOnlyHint: true } });
+      expect(said.result.tools.find((tool) => tool.name === name)!.inputSchema.description, name).toContain('"detail"?: "summary"');
+    }
     // The one way to wait: for a change by its number, at most a time; it changes nothing.
     expect(said.result.tools.find((tool) => tool.name === 'console_wait')).toMatchObject({
       inputSchema: { properties: { change: { type: 'integer', minimum: 0 }, timeout: { type: 'number', minimum: 0.1, maximum: 30 } }, additionalProperties: false },
@@ -131,8 +142,9 @@ describe('the console as an MCP server', () => {
     expect(Object.keys(said.result.tools.find((tool) => tool.name === 'console_restore')!.inputSchema.properties!)).toEqual(['to', 'atMs']);
     // The tools about one site's bench take a site beside what the method takes; the rest take none.
     const site = { type: 'string' };
-    expect(said.result.tools.find((tool) => tool.name === 'bench_describe')!.inputSchema).toMatchObject({ type: 'object', description: expect.stringContaining('bench'), properties: { site }, additionalProperties: false });
-    expect(Object.keys(said.result.tools.find((tool) => tool.name === 'bench_describe')!.inputSchema.properties!)).toEqual(['site']);
+    expect(said.result.tools.find((tool) => tool.name === 'bench_describe')!.inputSchema).toMatchObject({ type: 'object', properties: { site, robot: { type: 'string' } }, additionalProperties: false });
+    expect(said.result.tools.find((tool) => tool.name === 'bench_describe')!.description).toContain('link frames');
+    expect(Object.keys(said.result.tools.find((tool) => tool.name === 'bench_describe')!.inputSchema.properties!)).toEqual(['site', 'robot', 'detail']);
     // The verbs of the bench: a thing by its name, and what is said of it by name beside it.
     const xyz = { type: 'object', properties: { x: { type: 'number' }, y: { type: 'number' }, z: { type: 'number' } }, required: ['x', 'y', 'z'], additionalProperties: false };
     expect(taken('bench_place')).toEqual({ takes: ['site', 'thing', 'on', 'link', 'at', 'up', 'front', 'atMs'], needs: ['thing'], closed: true });
@@ -169,7 +181,7 @@ describe('the console as an MCP server', () => {
     expect(String(schemaOf('views_camera').properties.camera!.description)).toContain('first bench view');
     // The servo tools are one site's too: they take its id beside their parameters.
     expect(said.result.tools.find((tool) => tool.name === 'servos_list')).toMatchObject({
-      inputSchema: { type: 'object', properties: { site }, additionalProperties: false },
+      inputSchema: { type: 'object', properties: { site, robot: { type: 'string' }, joint: { type: ['string', 'integer'] } }, additionalProperties: false },
       annotations: { readOnlyHint: true },
     });
     // A servo is named in the bench's words or by its bus and motor, and goes in ticks or in degrees: every argument is a name or a number,
@@ -250,7 +262,19 @@ describe('the console as an MCP server', () => {
     expect(said.result.tools.find((tool) => tool.name === 'signals_history')).toMatchObject({
       inputSchema: {
         type: 'object',
-        properties: { site, signals: { type: 'array' }, signal, ...reading, fromMs: { type: 'number' }, toMs: { type: 'number' }, fromFrame: { type: 'integer' }, toFrame: { type: 'integer' }, samples: { type: 'integer', minimum: 2, maximum: 60 } },
+        properties: {
+          site,
+          signals: { type: 'array' },
+          signal,
+          ...reading,
+          // The last so many seconds until now, in place of two moments or two frames.
+          ago: { type: 'number', exclusiveMinimum: 0 },
+          fromMs: { type: 'number' },
+          toMs: { type: 'number' },
+          fromFrame: { type: 'integer' },
+          toFrame: { type: 'integer' },
+          samples: { type: 'integer', minimum: 2, maximum: 60 },
+        },
         additionalProperties: false,
       },
       annotations: { readOnlyHint: true },
@@ -267,7 +291,7 @@ describe('the console as an MCP server', () => {
       expect(tool.inputSchema.properties !== undefined && 'site' in tool.inputSchema.properties, tool.name).toBe(SITED.includes(tool.name.replace('_', '.')));
     }
     expect(SITED.filter((method) => /^(layout|bench)\./.test(method))).toEqual([
-      'layout.place', 'layout.move', 'layout.swap', 'layout.remove', 'layout.resize', 'layout.options', 'layout.replace',
+      'layout.get', 'layout.place', 'layout.move', 'layout.swap', 'layout.remove', 'layout.resize', 'layout.options', 'layout.replace',
       'bench.describe', 'bench.place', 'bench.set', 'bench.paint', 'bench.remove', 'bench.link', 'bench.unlink', 'bench.reset',
     ]);
     expect(said.result.tools.find((tool) => tool.name === 'bench_paint')!.inputSchema.description).toContain('"baseColor"');
@@ -405,9 +429,18 @@ describe('the console as an MCP server', () => {
     expect(asked.at(-1)).toEqual({ method: 'signals.pin', params: { signals: ['system#cpu[0].usage'], only: true }, site: 'arc' });
     await callTool('signals_pin', { site: 'arc', robot: 'Lamp', joint: 'shoulder', field: 'current' });
     expect(asked.at(-1)).toEqual({ method: 'signals.pin', params: { robot: 'Lamp', joint: 'shoulder', field: 'current' }, site: 'arc' });
-    // A tool that is about no site leaves a "site" where it is, with the arguments: the console says it was not expected.
+    // A read's narrowing travels as it was written, its site beside the rest: the console finds what it names, and says what is not there.
+    await callTool('console_describe', { site: 'arc', robot: 'Lamp', detail: 'problems' });
+    expect(asked.at(-1)).toEqual({ method: 'console.describe', params: { robot: 'Lamp', detail: 'problems' }, site: 'arc' });
+    await callTool('servos_list', { site: 'arc', robot: 'Lamp', joint: 'shoulder', detail: 'full' });
+    expect(asked.at(-1)).toEqual({ method: 'servos.list', params: { robot: 'Lamp', joint: 'shoulder', detail: 'full' }, site: 'arc' });
+    await callTool('signals_history', { site: 'arc', robot: 'Lamp', joint: 'shoulder', ago: 20 });
+    expect(asked.at(-1)).toEqual({ method: 'signals.history', params: { robot: 'Lamp', joint: 'shoulder', ago: 20 }, site: 'arc' });
     await callTool('layout_get', { site: 'bench-b-lan' });
-    expect(asked.at(-1)).toEqual({ method: 'layout.get', params: { site: 'bench-b-lan' } });
+    expect(asked.at(-1)).toEqual({ method: 'layout.get', params: null, site: 'bench-b-lan' });
+    // A tool that is about no site leaves a "site" where it is, with the arguments: the console says it was not expected.
+    await callTool('library_list', { site: 'bench-b-lan' });
+    expect(asked.at(-1)).toEqual({ method: 'library.list', params: { site: 'bench-b-lan' } });
     // A site that is not text reaches the console as it was written, to be refused there in words.
     await callTool('bench_describe', { site: 4 });
     expect(asked.at(-1)).toEqual({ method: 'bench.describe', params: null, site: '4' });
@@ -439,6 +472,20 @@ describe('the console as an MCP server', () => {
     // Behind the latest change, an answer without words of its own is told so first; a drawing, after it.
     expect(text({ ok: true, result: { site: 'arc' }, console: behind })).toBe(`The screen shows change 4: change 5 is not drawn yet.\n\n${JSON.stringify({ site: 'arc', console: behind }, null, 2)}`);
     expect(text({ ok: true, result: { sketch: ['bench  [10 × 10]'], default: true }, console: behind })).toBe(`bench  [10 × 10]\n\nThe screen shows change 4: change 5 is not drawn yet.\n\n${JSON.stringify({ default: true, console: behind }, null, 2)}`);
+  });
+
+  it('says what is wrong once: a line each in the words, and beside them what each is about', () => {
+    // Catches every problem said twice, in the words and again in the JSON beside them: it doubled what the cheapest read costs.
+    const text = (answer: AgentAnswer): string => toolResult(answer).content[0]!.text;
+    const wrong = [
+      { site: 'arc', robot: 'Lamp', joint: 'shoulder', said: "Lamp's shoulder: motor 12 has status 8; clear the fault before moving it" },
+      { site: 'arc', said: 'the station is not connected (reconnecting)' },
+    ];
+    const words = `What is wrong on the console:\n- ${wrong[0]!.said}\n- ${wrong[1]!.said}`;
+    expect(text({ ok: true, result: { words, wrong } })).toBe(`${words}\n\n${JSON.stringify({ wrong: [{ site: 'arc', robot: 'Lamp', joint: 'shoulder' }, { site: 'arc' }] }, null, 2)}`);
+    expect(text({ ok: true, result: { words: 'Nothing is wrong on the console.', wrong: [] } })).toBe('Nothing is wrong on the console.\n\n{\n  "wrong": []\n}');
+    // An answer with no words of its own has nowhere else to say them, and keeps each whole.
+    expect(text({ ok: true, result: { wrong } })).toBe(JSON.stringify({ wrong }, null, 2));
   });
 
   it('has a method that refuses as the tool error, in words, so that an agent reads why and goes on', async () => {
@@ -763,6 +810,10 @@ describe('the console as an MCP server', () => {
     await answerTo({ jsonrpc: '2.0', id: 8, method: 'resources/read', params: { uri: 'cockpit://library' } }, call, server, METHODS);
     // The console is asked which sites it shows, so that the bench of each can be told; one is told as it is.
     expect(asked.map((one) => one.method)).toEqual(['layout.get', 'bench.describe', 'console.describe', 'library.list']);
+    // A resource is the whole of what it names, as it was before a read answered a summary; which sites there are, the summary says.
+    expect(asked.map((one) => one.params)).toEqual([{ detail: 'full' }, { detail: 'full' }, null, { detail: 'full' }]);
+    await answerTo({ jsonrpc: '2.0', id: 8, method: 'resources/read', params: { uri: 'cockpit://console' } }, call, server, METHODS);
+    expect(asked.at(-1)).toEqual({ method: 'console.describe', params: { detail: 'full' } });
     const missing = (await answerTo({ jsonrpc: '2.0', id: 9, method: 'resources/read', params: { uri: 'cockpit://nowhere' } }, call, server, METHODS)) as { error: { code: number; data: { available: string[] } } };
     expect(missing.error.data.available).toEqual(resourcesOf().map((resource) => resource.uri));
   });
@@ -775,8 +826,8 @@ describe('the console as an MCP server', () => {
     });
     const read = (await answerTo({ jsonrpc: '2.0', id: 8, method: 'resources/read', params: { uri: 'cockpit://bench' } }, call, server, METHODS)) as { result: { contents: { text: string }[] } };
     expect(asked.filter((one) => one.method === 'bench.describe')).toEqual([
-      { method: 'bench.describe', params: null },
-      { method: 'bench.describe', params: null, site: 'bench-b-lan' },
+      { method: 'bench.describe', params: { detail: 'full' } },
+      { method: 'bench.describe', params: { detail: 'full' }, site: 'bench-b-lan' },
     ]);
     expect(read.result.contents[0]!.text).toBe('{\n  "sites": [\n    {\n      "id": "arc",\n      "label": "bench-a.lan",\n      "bench": {\n        "words": "The station has 1 bus.",\n        "robots": []\n      }\n    },\n    {\n      "id": "bench-b-lan",\n      "label": "bench-b.lan",\n      "bench": {\n        "words": "The station has 1 bus.",\n        "robots": []\n      }\n    }\n  ]\n}');
   });

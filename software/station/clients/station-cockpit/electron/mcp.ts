@@ -125,6 +125,8 @@ const AT: Record<string, unknown> = {
 };
 /** The methods about one site, whose tools take that site beside their parameters. */
 export const SITED: readonly string[] = [
+  'console.describe',
+  'layout.get',
   'layout.place',
   'layout.move',
   'layout.swap',
@@ -191,6 +193,16 @@ const SIGNALS: Record<string, unknown> = {
 };
 /** Several sites by their id, where a tool acts on some of them and on every site where none is named. */
 const SITES: Record<string, unknown> = { type: 'array', items: { type: 'string' }, description: 'the sites, by their id as `console_describe` tells of it; every site where none is named' };
+/** How much a read answers: an argument of every read that can be narrowed. */
+const DETAIL: Record<string, unknown> = {
+  type: 'string',
+  enum: ['problems', 'summary', 'full'],
+  description: 'how much to answer: "summary" where none is said (a few lines that end with what is wrong in what was read), "problems" (only what is wrong there, or that nothing is), or "full" (everything)',
+};
+/** The site of a read that is of every site where none is named. */
+const SITE_OR_EVERY: Record<string, unknown> = { type: 'string', description: 'the id of one site, as `console_describe` tells of it; every site where none is named' };
+/** A robot a read is narrowed to. */
+const ROBOT_READ: Record<string, unknown> = { ...ROBOT, description: `to read of one robot: ${ROBOT.description as string}; of the site named, or the first` };
 /** A schema that takes a site and nothing else. */
 const SITE_ONLY: Schema = { type: 'object', properties: { site: SITE }, additionalProperties: false };
 /** A schema where the site has to be named: a call that takes a site out cannot mean the first by leaving it out. */
@@ -413,9 +425,14 @@ function schemaOf(method: string, methods: Methods): Schema {
       };
     case 'component.remove':
       return { type: 'object', properties: { name: { type: 'string', description: 'the name of a kind made on the way' } }, required: ['name'], additionalProperties: false };
+    case 'console.describe':
+      return { type: 'object', description: said?.params ?? '', properties: { site: SITE_OR_EVERY, robot: ROBOT_READ, detail: DETAIL }, additionalProperties: false };
+    case 'layout.get':
+      return { type: 'object', description: said?.params ?? '', properties: { site: { ...SITE_OR_EVERY, description: 'the id of one site, to read of its panels alone; every site\'s where none is named' }, detail: DETAIL }, additionalProperties: false };
+    case 'library.list':
+      return { type: 'object', description: said?.params ?? '', properties: { detail: DETAIL }, additionalProperties: false };
     case 'bench.describe':
-      // Said of what the tool does; the parameters are the site alone.
-      return { ...SITE_ONLY, description: said?.what ?? '' };
+      return { type: 'object', description: said?.params ?? '', properties: { site: SITE, robot: ROBOT_READ, detail: DETAIL }, additionalProperties: false };
     case 'sites.seek':
       return {
         type: 'object',
@@ -429,7 +446,12 @@ function schemaOf(method: string, methods: Methods): Schema {
     case 'sites.live':
       return { type: 'object', description: said?.what ?? '', properties: { sites: SITES } };
     case 'servos.list':
-      return { ...SITE_ONLY, description: said?.what ?? '' };
+      return {
+        type: 'object',
+        description: said?.params ?? '',
+        properties: { site: SITE_OR_EVERY, robot: ROBOT_READ, joint: { ...JOINT, description: `with "robot", to read of one joint: ${JOINT.description as string}` }, detail: DETAIL },
+        additionalProperties: false,
+      };
     case 'servos.move':
       return {
         type: 'object',
@@ -578,11 +600,13 @@ function schemaOf(method: string, methods: Methods): Schema {
         properties: {
           site: SITE,
           ...SIGNALS,
+          ago: { type: 'number', exclusiveMinimum: 0, description: 'where the stretch begins, as seconds before now on the console\'s clock, counted as the read is made; it is read from then until now; in place of "fromMs" and "toMs", and of "fromFrame" and "toFrame"' },
           fromMs: { type: 'number', description: "where to begin: a moment on the console's clock, in milliseconds since the epoch, as `sites_seek` takes it; the recording's start by default" },
           toMs: { type: 'number', description: "where to end, on the console's clock; the recording's end by default" },
           fromFrame: { type: 'integer', minimum: 0, description: 'where to begin, as a frame of the recording: a step\'s "fromFrame"; in place of "fromMs"' },
           toFrame: { type: 'integer', minimum: 0, description: 'where to end, as a frame of the recording: a step\'s "toFrame"; in place of "toMs"' },
           samples: { type: 'integer', minimum: 2, maximum: 60, description: 'how many evenly spaced moments to read; 30 by default' },
+          detail: DETAIL,
         },
         additionalProperties: false,
       };
@@ -832,9 +856,9 @@ export const SCREEN = 'cockpit://screen';
 export function resourcesOf(): Resource[] {
   return [
     { uri: SCREEN, name: 'Screen', description: 'The console\'s window as it is now, as a picture.', mimeType: 'image/png' },
-    { uri: 'cockpit://layout', name: 'Layout', description: 'The tree of station as a line drawing with the size each component was given.', mimeType: 'text/plain' },
+    { uri: 'cockpit://layout', name: 'Layout', description: 'The tree of station as a line drawing with the size each component was given, with the tree and each panel by its name as JSON.', mimeType: 'text/plain' },
     { uri: 'cockpit://library', name: 'Library', description: 'The kinds of component that may be placed and the parts a new kind is made of, with the bench camera\'s named viewpoints, its preset orbits and their fields, and the cinematic shots a view camera may be given.', mimeType: 'application/json' },
-    { uri: 'cockpit://bench', name: 'Bench', description: 'The bench in words: every robot and what it is taken to be, where each fact came from, where each robot and camera is, and what each is made of.', mimeType: 'text/plain' },
+    { uri: 'cockpit://bench', name: 'Bench', description: 'The bench in words: every robot and what it is taken to be, where each fact came from, where each robot and camera is, what each is made of, and where each link of a drawn robot is.', mimeType: 'text/plain' },
     { uri: 'cockpit://console', name: 'Console', description: 'The console as the agent sees it: its sites, each a station with its queues, robots, cameras, signals and servo buses, and the layout, as JSON.', mimeType: 'application/json' },
   ];
 }
@@ -846,15 +870,15 @@ export function resourcesOf(): Resource[] {
 export const INSTRUCTIONS = [
   'This is a NormaCore console: the screen of one or more robotics benches, each a station of its own called a site, which an agent arranges while a person watches.',
   'Take a `screenshot` (or read `cockpit://screen`) to see the screen as it is, and another after each change you make: a description says where things are, a picture says how that looks. With `panel`, a `screenshot` is of one panel, named as `layout_get` draws it (`bench`, `camera camera:top`), by the title it shows, or by its kind; a station camera\'s panel is pictured as the frame it shows, at the frame\'s own size, which is how to see what a camera sees.',
-  'Read the `cockpit://layout` resource and call `console_describe` to see what is on the screen and what each site has; read `cockpit://library` or call `library_list` to see what may be placed, the camera\'s preset orbits and the cinematic shots. Where there are several sites, a component says its site, and a call about one site\'s bench names it as `site`.',
+  'Call `console_describe` first: it answers a few lines a site and what is wrong on the console, each problem with what it is about, which is what to read next. Every read (`console_describe`, `servos_list`, `bench_describe`, `signals_history`, `library_list`, `layout_get`) answers such a summary where nothing is said, and takes the same narrowing: `site`, `robot`, `joint`, and `detail`: "problems" for only what is wrong, "full" for everything. Read narrowly, one robot or one joint, and ask for "full" where a summary does not have what you need: a servo\'s registers, where a link of a robot is on the bench and which way its axes point, a signal\'s samples, a kind\'s options. `layout_get` draws the tree with each panel by its name, and `library_list` says what may be placed, the camera\'s preset orbits and the cinematic shots; the resources (`cockpit://layout`, `cockpit://library`, `cockpit://bench`, `cockpit://console`) are the full answers. Where there are several sites, a component says its site, and a call about one site names it as `site`.',
   'A site\'s bench may have several views: each is a bench component with its own key, rectangle and named camera. `views_list` says the views and cameras; `views_camera` makes a camera or gives it an orbit or a cinematic shot, `views_view` points a view at a camera or has it draw other views\' frustums, and `screenshot` with the view\'s panel (`bench`, or `bench <key>`) returns a picture of one view. `views_visibility` reports what fraction of each robot a view\'s orbit keeps in frame.',
   'Each site has its own timeline, read against its own station\'s clock. `sites_seek` puts several at one moment on the console\'s clock, as dragging the `recordings` band does, and `sites_live` has them follow their stations again.',
-  'To find when something happened, read it back rather than off a picture: `signals_history` returns what a signal (a servo\'s position, current or temperature among them) was over a stretch of a site\'s recording, with its largest changes and the moments and frames each fell between, on the console\'s clock; read a change\'s frames again until it is between two neighbouring frames, then `sites_seek` to it. `signals_pin` shows a signal as a lane of the site\'s `signals` component, so the person sees the trace too.',
+  'To find when something happened, read it back rather than off a picture: `signals_history` returns what a signal (a servo\'s position, current or temperature among them) was over a stretch of a site\'s recording (the last seconds until now with `ago`), with when it changed and the moments and frames each change fell between, on the console\'s clock; read a change\'s frames again until it is between two neighbouring frames, then `sites_seek` to it. `signals_pin` shows a signal as a lane of the site\'s `signals` component, so the person sees the trace too.',
   'If the console has no site yet, ask the person for a station address and call `sites_add` with it; `sites_remove` takes a site out, naming it. The console connects by itself, and attaching a station sends it nothing.',
   'Change the screen a verb a call: `layout_place` brings a component beside a panel, `layout_move` and `layout_swap` rearrange, `layout_resize` gives a panel more or less room, `layout_options` its options, `layout_replace` another component in its place, and `layout_remove` takes it away; `layout_set` shows a whole tree at once. A panel is named as `screenshot` takes it, in the site the call names. One call is one change: `console_restore` with the number before a change takes it back, whatever it changed. A tool that changes something answers with the change\'s receipt and nothing of the state after: its number, each thing it altered, and when the screen shows it at rest. What the console is now is read: the line drawing with `layout_get`, a bench with `bench_describe`, the cameras with `views_list`.',
   'Every change to what the console shows has a number, whoever made it: you, a person at the screen, or the station. A receipt gives the number of yours and `doneAtMs`, the moment the screen shows it at rest; `console_wait` with that number answers when it is done, or what is still on its way and until when. `console_changes` with the last number you read lists what was changed since, a person\'s changes among them. `console_restore` with a number puts the screen\'s arrangement back as it stood after that change (0: as the console was found) and says in its receipt whose changes it put back, a person\'s among them; it is itself a change, so restoring to the number before it undoes it. Every answer carries `console`: the console\'s clock (`nowMs`), the number of the latest change (`change`) and the number of the change the screen has drawn (`drawn`); a picture\'s caption says which change it shows.',
   `A tool that changes the screen may say when: \`atMs\`, a moment on the console's clock (\`console.nowMs\` in every answer), beside its own arguments. You are slow between calls, so to land several changes on a beat, ask for each ahead of time. The call answers at once with what is waiting; the console makes the change at its moment as a call made then would be, and \`console_changes\` lists what is still held and says what became of each: the change it made and how late, or why it could not be made. \`console_wait\` with no change named waits for what is held, and \`console_restore\` drops it. At most ${MOST_HELD} are held, ${MOST_AHEAD_MS / 60_000} minutes ahead at most, and none outlives the console reloading or restarting; a moment already past is made at once, and says so. Motion is never set for a later moment: the servo tools refuse \`atMs\`.`,
-  'The console assumes nothing about a bench beyond what it reads off the servo buses: which arms there are, what each is called, and where each robot and camera is (on the bench, a wall or a ceiling, or on another robot, turned any way) are yours to say, a verb a call: `bench_set` says what a thing is and what it is called, `bench_place` where it is, and `bench_paint` what one part of it is made of, a part a call and its material by its fields (an arm\'s body printed in orange, its servos black), each naming the robot or the station camera as `thing`; `bench_remove` takes back what was said of one. Every fact says where it came from, and `bench_describe` says in words where each thing ended up and what it is made of.',
+  'The console assumes nothing about a bench beyond what it reads off the servo buses: which arms there are, what each is called, and where each robot and camera is (on the bench, a wall or a ceiling, or on another robot, turned any way) are yours to say, a verb a call: `bench_set` says what a thing is and what it is called, `bench_place` where it is, and `bench_paint` what one part of it is made of, a part a call and its material by its fields (an arm\'s body printed in orange, its servos black), each naming the robot or the station camera as `thing`; `bench_remove` takes back what was said of one. Every fact says where it came from, and `bench_describe` says in words where each thing ended up, and in full what it is made of and where each link of a drawn robot is, with the way its x, y and z axes point on the bench.',
   'A component the built-in kinds do not have can be made with `component_define`, from parts that show signals, and placed like any other.',
   'Name things as the screen does: a robot by its label ("Lamp"), a joint by its name in the robot\'s description ("shoulder"), a station camera by its label, a servo\'s reading by its robot, joint and field. The keys and numbers a read gives go on working (a robot\'s "bus:…", a joint\'s number counted from 1 at the base, a camera\'s "camera:…"), and a label two things of a site share is refused with their keys. Answers give ticks and degrees together: a step\'s degrees are the servo\'s own, and an angle is "by the description", the angle the joint is drawn at and never a measurement.',
   'Agent motion is off on every site until a person turns it on in the console\'s Motion panel. Where it is allowed, `servos_list` shows each servo bus and motor, and `servos_move` moves one motor a little, slowly, inside its calibrated range, and `servos_pose` moves several of one bus together through a short chain of small poses; both leave the joints holding, and `servos_release` lets go. Read the guide\'s "Moving servos" section before the first move.',
@@ -1041,19 +1065,22 @@ async function handle(request: RpcRequest, call: Call, server: ServerInfo, metho
           return fail(ERROR.internal, caught instanceof Error ? caught.message : String(caught));
         }
       }
-      const answered = (name: string, site?: string): Promise<AgentAnswer> => call(name, null, site);
+      // A resource is the whole of what it names, as it always was: a tool's read is narrowed, and answers a summary where nothing is said.
+      const full = { detail: 'full' };
+      const answered = (name: string, site?: string): Promise<AgentAnswer> => call(name, full, site);
       // The bench in words: the first site's, as the method tells it; and where the console has several, each of the others' after it.
       const benches = async (): Promise<AgentAnswer> => {
-        const first = await call('bench.describe', null);
+        const first = await call('bench.describe', full);
         if (!first.ok) {
           return first;
         }
+        // The console's summary names each site by its id and its label, which is all that is asked of it here.
         const consoleSaid = await call('console.describe', null);
         const named = consoleSaid.ok ? sitesOf(consoleSaid.result) : [];
         if (named.length <= 1) {
           return first;
         }
-        const rest = await Promise.all(named.slice(1).map(async (site) => ({ id: site.id, label: site.label, answer: await call('bench.describe', null, site.id) })));
+        const rest = await Promise.all(named.slice(1).map(async (site) => ({ id: site.id, label: site.label, answer: await call('bench.describe', full, site.id) })));
         const failed = rest.find((one) => !one.answer.ok);
         if (failed && !failed.answer.ok) {
           return failed.answer;
