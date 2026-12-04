@@ -1,6 +1,6 @@
 import { FakeSocket } from '@normacore/station-client/testing';
-import { StationClient, extractSignals, normvla, st3215, wifi_lamp } from '@normacore/station-client';
-import { describe, expect, it } from 'vitest';
+import { StationClient, commands, drivers, extractSignals, normfs, normvla, st3215, wifi_lamp } from '@normacore/station-client';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readFacts } from '../src/bench/facts.ts';
 import { lampCommandsQueue, lightPack } from '../src/bench/lamp.ts';
 import { decodeServo, servoNorm, servoRange } from '../src/bench/servo.ts';
@@ -24,6 +24,10 @@ async function firstFrameOf(rich: RichStation): Promise<NonNullable<StationClien
 
 /** The rich sample station is what the design boards are judged on: it has to read through the real client without a fault, and its arm has to be a real one. */
 describe('the rich sample station', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   it('records payloads the client reads without a single failed queue', async () => {
     // Catches a sample payload drifting from its decoder: every board would then say a queue "could not be read".
     const rich = new RichStation();
@@ -75,6 +79,59 @@ describe('the rich sample station', () => {
       expect(state.goal).toBeGreaterThan(0);
       expect(state.goal & 0xfff).toBe(state.goal);
     }
+  });
+
+  it('has an arm that does what its servos are told, where it is asked to: free until a goal arms it, there at the speed given, free again when torque is written off', async () => {
+    // Catches the sample arm no longer taking commands as a station's servo driver does: moving an arm from the
+    // console could then be tried on a real arm only.
+    vi.useFakeTimers();
+    const rich = new RichStation(undefined, true, false, false, true);
+    rich.recordHistory(Date.now(), 5);
+    const stop = rich.follow();
+    const servos = async (): Promise<Array<NonNullable<ReturnType<typeof decodeServo>>>> => {
+      const frame = await firstFrameOf(rich);
+      const bus = (frame.entries.find((entry) => entry.queueId === 'st3215/inference')!.data as st3215.InferenceState).buses![0]!;
+      return bus.motors!.map((motor) => decodeServo(motor.state as Uint8Array)!);
+    };
+    /** Register writes to motor 5, as the console packs them for the station's commands queue. */
+    const write = (...writes: Array<[address: number, ...value: number[]]>): void => {
+      const pack = commands.StationCommandsPack.encode({
+        commands: writes.map(([address, ...value]) => ({
+          type: drivers.StationCommandType.STC_ST3215_COMMAND,
+          body: st3215.Command.encode({ targetBusSerial: 'usb-serial-A', write: { motorId: 5, address, value: Uint8Array.from(value) } }).finish(),
+        })),
+      }).finish();
+      rich.command(Uint8Array.from(normfs.ClientRequest.encode(normfs.ClientRequest.fromObject({ write: { writeId: 1, queueId: 'commands', packets: [Uint8Array.from(pack)] } })).finish()));
+    };
+
+    vi.advanceTimersByTime(200);
+    const rest = await servos();
+    expect(rest.map((servo) => servo.torque)).toEqual([false, false, false, false, false, false]);
+    expect(rest.map((servo) => servo.moving)).toEqual([false, false, false, false, false, false]);
+    const from = rest[4]!.position;
+
+    // Speed and acceleration arm nothing; the goal does. A hundred ticks at a hundred a second take about a second.
+    const goal = from + 100;
+    write([0x2e, 100, 0], [0x29, 6]);
+    vi.advanceTimersByTime(200);
+    expect((await servos())[4]).toMatchObject({ torque: false, position: from });
+    write([0x2a, goal & 0xff, goal >> 8]);
+    vi.advanceTimersByTime(500);
+    const under = (await servos())[4]!;
+    expect(under).toMatchObject({ torque: true, moving: true, goal });
+    expect(under.position).toBeGreaterThan(from + 20);
+    expect(under.position).toBeLessThan(goal - 20);
+    expect(under.velocity).toBeGreaterThan(80);
+    vi.advanceTimersByTime(1500);
+    const there = await servos();
+    expect(there[4]).toMatchObject({ torque: true, moving: false, velocity: 0, position: goal });
+    // No other servo was armed or moved.
+    expect(there.filter((_, index) => index !== 4).map((servo) => [servo.torque, servo.position])).toEqual(rest.filter((_, index) => index !== 4).map((servo) => [false, servo.position]));
+
+    write([0x28, 0]);
+    vi.advanceTimersByTime(200);
+    expect((await servos())[4]).toMatchObject({ torque: false, moving: false, position: goal });
+    stop();
   });
 
   it("takes its arm from the robot's own description", () => {

@@ -147,3 +147,101 @@ export class ArmMotion {
     return 0.5 + 0.32 * Math.cos((2 * Math.PI * since) / CYCLE_SECONDS - index * 0.9);
   }
 }
+
+/** The registers of a servo an obedient arm takes writes to (the console's `bench/motion.ts` writes the same). */
+const WRITTEN = { torque: 0x28, acceleration: 0x29, goal: 0x2a, speed: 0x2e } as const;
+/** How fast a servo turns when it was told no speed, in ticks a second. */
+const FREE_SPEED = 3000;
+
+interface Obedient {
+  /** Ticks, kept finer than a servo reports them, so a slow move is not lost between two frames. */
+  position: number;
+  goal: number;
+  torque: boolean;
+  /** Ticks a second; zero is as fast as the servo goes. */
+  speed: number;
+  /** In the servo's units: hundreds of ticks a second, each second. */
+  acceleration: number;
+  /** Ticks a second, signed. */
+  velocity: number;
+}
+
+/**
+ * An arm that does what its servos are told and nothing else, so that what moves one can be tried without a real one:
+ * it rests where it is, free, until a goal is written; a goal arms the servo, which then turns to it at the speed and
+ * acceleration it was given and holds there; torque written off frees it where it stands. There is no gravity and no
+ * load: a freed joint stays put, and a held one reaches its mark exactly.
+ */
+export class ObedientArm {
+  private readonly servo: Obedient[];
+
+  /** `at` is where every servo starts, in ticks, in the arm's motor order. */
+  constructor(
+    readonly arm: Arm,
+    at: readonly number[],
+  ) {
+    this.servo = arm.motors.map((motor, index) => {
+      const position = at[index] ?? Math.round((motor.rangeMin + motor.rangeMax) / 2);
+      return { position, goal: position, torque: false, speed: 0, acceleration: 0, velocity: 0 };
+    });
+  }
+
+  /** One register write to motor `id` (counted from one), as a station's bus driver makes it. Others are taken and forgotten. */
+  write(id: number, address: number, value: Uint8Array): void {
+    const servo = this.servo[id - 1];
+    if (!servo) {
+      return;
+    }
+    const word = (value[0] ?? 0) | ((value[1] ?? 0) << 8);
+    if (address === WRITTEN.torque) {
+      servo.torque = (value[0] ?? 0) !== 0;
+      if (!servo.torque) {
+        servo.velocity = 0;
+      }
+    } else if (address === WRITTEN.acceleration) {
+      servo.acceleration = value[0] ?? 0;
+    } else if (address === WRITTEN.speed) {
+      servo.speed = word;
+    } else if (address === WRITTEN.goal) {
+      // On this servo's firmware a goal is what arms it.
+      servo.goal = word & 0xfff;
+      servo.torque = true;
+    }
+  }
+
+  /** The servos `dt` seconds on, and whether each holds. */
+  servos(dt: number, noise: () => number): Array<ServoState & { torque: boolean }> {
+    return this.arm.motors.map((motor, index) => {
+      const servo = this.servo[index]!;
+      if (servo.torque) {
+        const left = servo.goal - servo.position;
+        const ramp = Math.max(1, servo.acceleration) * 100;
+        const top = servo.speed > 0 ? servo.speed : FREE_SPEED;
+        // As fast as it may go and still stop on its mark.
+        const wanted = Math.sign(left) * Math.min(top, Math.sqrt(2 * ramp * Math.abs(left)));
+        const change = Math.max(-ramp * dt, Math.min(ramp * dt, wanted - servo.velocity));
+        servo.velocity += change;
+        if (Math.abs(left) <= Math.max(0.5, Math.abs(servo.velocity) * dt)) {
+          servo.position = servo.goal;
+          servo.velocity = 0;
+        } else {
+          servo.position += servo.velocity * dt;
+        }
+      }
+      const span = motor.rangeMax - motor.rangeMin;
+      const turning = Math.abs(servo.velocity);
+      return {
+        rangeMin: motor.rangeMin,
+        rangeMax: motor.rangeMax,
+        position: Math.round(servo.position),
+        positionNorm: (servo.position - motor.rangeMin) / span,
+        goal: servo.goal,
+        goalNorm: Math.round(((servo.goal - motor.rangeMin) / span) * 100) / 100,
+        velocity: Math.round(servo.velocity),
+        // A free servo draws next to nothing, a holding one a little, a turning one more with its speed.
+        currentMa: Math.round(Math.max(0, servo.torque ? 28 + 0.9 * Math.min(turning, 200) + 4 * noise() : 3 + 2 * noise())),
+        torque: servo.torque,
+      };
+    });
+  }
+}

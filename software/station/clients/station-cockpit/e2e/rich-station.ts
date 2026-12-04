@@ -3,9 +3,9 @@ import { readFile } from 'node:fs/promises';
 import { createServer, type RequestListener } from 'node:http';
 import path from 'node:path';
 import { WebSocketServer } from 'ws';
-import { commands, drivers, hikmicro, idToUintN, ina226, normvla, st3215, startups, sysinfo, wifi_lamp } from '@normacore/station-client';
+import { commands, drivers, hikmicro, idToUintN, ina226, normfs, normvla, st3215, startups, sysinfo, wifi_lamp } from '@normacore/station-client';
 import { MockStation, indexFrame } from '@normacore/station-client/testing';
-import { ARMS, ArmMotion, type Arm, type ArmId, type ServoState } from './robot-arm.js';
+import { ARMS, ArmMotion, ObedientArm, type Arm, type ArmId, type ServoState } from './robot-arm.js';
 
 /** Encodes a message from plain values: 64-bit fields may be strings, bytes may be byte arrays. */
 function pack<M extends { fromObject(object: Record<string, unknown>): T; encode(message: T): { finish(): Uint8Array } }, T>(
@@ -49,6 +49,13 @@ function pack<M extends { fromObject(object: Record<string, unknown>): T; encode
  * reports one: through its servo bus, every motor with its register table,
  * and not as a queue of joints. The console then reads it off the bench, and
  * poses it from its servos, as it does a real one's.
+ *
+ * With `MOCK_ARM_OBEYS=1` the arm stops moving by itself once the station is
+ * live and does what its servos are told: it rests free where the history
+ * left it, a goal written to the station's commands queue arms a servo and
+ * turns it there, and torque written off frees it (see `ObedientArm`). This is
+ * what moving an arm from the console is tried against, there being no gravity
+ * and no load to go wrong.
  */
 const Q = drivers.QueueDataType;
 
@@ -112,13 +119,13 @@ const REGISTER = { torque: 0x28, goal: 0x2a, moving: 0x42, position: 0x38, veloc
 const TABLE_BYTES = 0x47;
 
 /** One servo's register table, as a station reads it off the servo: where it is, where it was told to go, and what it runs on. */
-function registers(servo: ServoState): Uint8Array {
+function registers(servo: ServoState & { torque?: boolean }): Uint8Array {
   const table = new Uint8Array(TABLE_BYTES);
   const word = (address: number, value: number): void => {
     table[address] = value & 0xff;
     table[address + 1] = (value >> 8) & 0xff;
   };
-  table[REGISTER.torque] = 1;
+  table[REGISTER.torque] = servo.torque === false ? 0 : 1;
   table[REGISTER.moving] = servo.velocity === 0 ? 0 : 1;
   // A follower's servos run from 12 V; the console reads an arm's role from that.
   table[REGISTER.voltage] = 120;
@@ -179,8 +186,48 @@ export class RichStation {
     readonly thermal = false,
     /** Whether a Wi-Fi lamp records too, and takes light commands. */
     readonly lamp = false,
+    /** Whether the arm, once live, does what its servos are told and no longer moves by itself. */
+    readonly obeys = false,
   ) {
     this.motion = new ArmMotion(arm);
+  }
+
+  /** The arm that does as it is told, from where the one that moves by itself now stands. */
+  private obedient: ObedientArm | null = null;
+
+  private obedientArm(): ObedientArm {
+    this.obedient ??= new ObedientArm(
+      this.arm,
+      this.motion.servos(null, 1 / LIVE_FPS, () => 0).map((servo) => servo.position),
+    );
+    return this.obedient;
+  }
+
+  /**
+   * Takes a client's message as the station's servo driver would: the register writes of a pack written to the
+   * commands queue, for this station's bus, go to the arm. Anything else is left alone, as is every message where the
+   * arm does not obey.
+   */
+  command(message: Uint8Array): void {
+    if (!this.obeys) {
+      return;
+    }
+    const write = normfs.ClientRequest.decode(message).write;
+    // A client names the queue in full, or by its name within the station.
+    if (!write || (write.queueId !== COMMANDS && write.queueId !== 'commands')) {
+      return;
+    }
+    for (const packet of write.packets ?? []) {
+      for (const command of commands.StationCommandsPack.decode(packet).commands ?? []) {
+        if (command.type !== drivers.StationCommandType.STC_ST3215_COMMAND || !command.body) {
+          continue;
+        }
+        const servo = st3215.Command.decode(command.body);
+        if (servo.targetBusSerial === BUS_INFO.serialNumber && servo.write) {
+          this.obedientArm().write(servo.write.motorId ?? 0, servo.write.address ?? 0, servo.write.value ?? new Uint8Array(0));
+        }
+      }
+    }
   }
 
   /** Whether frames are being recorded live, as against the history recorded before. */
@@ -353,7 +400,8 @@ export class RichStation {
     );
     pointers.push({ queueId: SYSTEM, queueType: Q.QDT_SYSTEM, ptr: system });
 
-    const servos = this.motion.servos(moving ? phase.since : null, dt, () => this.noise());
+    const servos: Array<ServoState & { torque?: boolean }> =
+      this.obeys && this.live ? this.obedientArm().servos(dt, () => this.noise()) : this.motion.servos(moving ? phase.since : null, dt, () => this.noise());
 
     // The arm as a queue of joints: one servo per joint of its description, with position, goal, current and speed.
     if (!this.armOnBus) {
@@ -482,12 +530,19 @@ export class RichStation {
     }
   }
 
-  /** Keeps recording one long take, so a capture at any moment shows the arm moving. Returns what stops it. */
+  /** Keeps recording: one long take, so a capture at any moment shows the arm moving, or, where the arm obeys, what it is told to do. Returns what stops it. */
   follow(nowMs = Date.now()): () => void {
     this.live = true;
+    let before = Date.now();
     const timer = setInterval(() => {
-      const seconds = HISTORY_SECONDS + (Date.now() - nowMs) / 1000;
-      this.frame(seconds, 1 / LIVE_FPS, { kind: 'take', since: seconds - HISTORY_SECONDS }, BigInt(Date.now()) * 1_000_000n);
+      const now = Date.now();
+      const seconds = HISTORY_SECONDS + (now - nowMs) / 1000;
+      // An arm that obeys rests until it is told to move, and the station with it. Its servos turn by the clock, not
+      // by the frame, so that a late frame does not make a move take longer than its speed says.
+      const phase: Phase = this.obeys ? { kind: 'idle' } : { kind: 'take', since: seconds - HISTORY_SECONDS };
+      const dt = this.obeys ? Math.min(0.5, Math.max(0.001, (now - before) / 1000)) : 1 / LIVE_FPS;
+      before = now;
+      this.frame(seconds, dt, phase, BigInt(now) * 1_000_000n);
     }, 1000 / LIVE_FPS);
     return () => {
       this.live = false;
@@ -542,7 +597,13 @@ export async function serveRichStation(port = 0): Promise<() => Promise<void>> {
   if (!(requested in ARMS)) {
     throw new Error(`MOCK_ARM=${process.env.MOCK_ARM} is not a robot the viewer describes; one of: ${Object.keys(ARMS).join(', ')}`);
   }
-  const rich = new RichStation(ARMS[requested], process.env.MOCK_ARM_SOURCE === 'bus', process.env.MOCK_THERMAL === '1', process.env.MOCK_LAMP === '1');
+  const rich = new RichStation(
+    ARMS[requested],
+    process.env.MOCK_ARM_SOURCE === 'bus',
+    process.env.MOCK_THERMAL === '1',
+    process.env.MOCK_LAMP === '1',
+    process.env.MOCK_ARM_OBEYS === '1',
+  );
   rich.recordHistory();
 
   const files = process.env.MOCK_DEVICES_DIR ? createServer(serveViewerFiles(path.resolve(process.env.MOCK_DEVICES_DIR))) : undefined;
@@ -551,7 +612,9 @@ export async function serveRichStation(port = 0): Promise<() => Promise<void>> {
     socket.binaryType = 'arraybuffer';
     socket.on('message', (data) => {
       // A follow is answered as its entries are written, to the connection that asked: as a station answers one.
-      for (const reply of rich.station.handle(new Uint8Array(data as ArrayBuffer), (bytes) => socket.send(bytes), socket)) {
+      const message = new Uint8Array(data as ArrayBuffer);
+      rich.command(message);
+      for (const reply of rich.station.handle(message, (bytes) => socket.send(bytes), socket)) {
         socket.send(reply);
       }
     });
