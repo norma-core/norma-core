@@ -266,6 +266,10 @@ interface Obedient {
  */
 export class ObedientArm {
   private readonly servo: Obedient[];
+  /** The Lamp's pitch joints by their index, where a box stands in its way (`MOCK_LAMP_BOX`); null for any other arm, or no box. */
+  private readonly box: { top: number; near: number; pitch: readonly number[] } | null;
+  /** The pitch joints held back by the box on the last step, so that they draw the current of a servo pushing. */
+  private pressing = new Set<number>();
 
   /** `at` is where every servo starts, in ticks, in the arm's motor order. */
   constructor(
@@ -276,6 +280,28 @@ export class ObedientArm {
       const position = at[index] ?? Math.round((motor.rangeMin + motor.rangeMax) / 2);
       return { position, goal: position, torque: false, speed: 0, acceleration: 0, velocity: 0 };
     });
+    this.box = lampBox(arm);
+  }
+
+  /** The Lamp's head (the end of its neck) where its servos stand at `positions`: how far ahead of its base's axis, and how high over its underside, in metres. */
+  private head(positions: readonly number[]): { reach: number; height: number } {
+    const [shoulder, elbow, wrist] = this.box!.pitch.map((index) => {
+      const motor = this.arm.motors[index]!;
+      return motor.lower + ((positions[index]! - motor.rangeMin) / (motor.rangeMax - motor.rangeMin)) * (motor.upper - motor.lower);
+    });
+    // Each pitch joint turns about the arm's -y: a link at angle a from level runs (cos a, sin a) in (ahead, up).
+    const a1 = shoulder!;
+    const a2 = a1 + elbow!;
+    const a3 = a2 + wrist!;
+    return {
+      reach: LAMP_SHOULDER.ahead + LAMP_LINKS[0] * Math.cos(a1) + LAMP_LINKS[1] * Math.cos(a2) + LAMP_LINKS[2] * Math.cos(a3),
+      height: LAMP_SHOULDER.up + LAMP_LINKS[0] * Math.sin(a1) + LAMP_LINKS[1] * Math.sin(a2) + LAMP_LINKS[2] * Math.sin(a3),
+    };
+  }
+
+  private inBox(positions: readonly number[]): number {
+    const head = this.head(positions);
+    return head.reach >= this.box!.near ? Math.max(0, this.box!.top - head.height) : 0;
   }
 
   /** One register write to motor `id` (counted from one), as a station's bus driver makes it. Others are taken and forgotten. */
@@ -303,23 +329,25 @@ export class ObedientArm {
 
   /** The servos `dt` seconds on, and whether each holds. */
   servos(dt: number, noise: () => number): Array<ServoState & { torque: boolean }> {
-    return this.arm.motors.map((motor, index) => {
-      const servo = this.servo[index]!;
-      if (servo.torque) {
-        const left = servo.goal - servo.position;
-        const ramp = Math.max(1, servo.acceleration) * 100;
-        const top = servo.speed > 0 ? servo.speed : FREE_SPEED;
-        // As fast as it may go and still stop on its mark.
-        const wanted = Math.sign(left) * Math.min(top, Math.sqrt(2 * ramp * Math.abs(left)));
-        const change = Math.max(-ramp * dt, Math.min(ramp * dt, wanted - servo.velocity));
-        servo.velocity += change;
-        if (Math.abs(left) <= Math.max(0.5, Math.abs(servo.velocity) * dt)) {
-          servo.position = servo.goal;
+    const before = this.servo.map((servo) => servo.position);
+    this.arm.motors.forEach((_, index) => this.turn(this.servo[index]!, dt));
+    this.pressing = new Set();
+    if (this.box) {
+      // The head may not go into the box, nor deeper where it is in: the pitch joints stay where they were, pushing
+      // for as long as their goals lie the other side of it.
+      if (this.inBox(this.servo.map((servo) => servo.position)) > this.inBox(before) + 1e-9) {
+        for (const index of this.box.pitch) {
+          const servo = this.servo[index]!;
+          if (servo.position !== before[index]) {
+            this.pressing.add(index);
+          }
+          servo.position = before[index]!;
           servo.velocity = 0;
-        } else {
-          servo.position += servo.velocity * dt;
         }
       }
+    }
+    return this.arm.motors.map((motor, index) => {
+      const servo = this.servo[index]!;
       const span = motor.rangeMax - motor.rangeMin;
       const turning = Math.abs(servo.velocity);
       return {
@@ -330,10 +358,56 @@ export class ObedientArm {
         goal: servo.goal,
         goalNorm: Math.round(((servo.goal - motor.rangeMin) / span) * 100) / 100,
         velocity: Math.round(servo.velocity),
-        // A free servo draws next to nothing, a holding one a little, a turning one more with its speed.
-        currentMa: Math.round(Math.max(0, servo.torque ? 28 + 0.9 * Math.min(turning, 200) + 4 * noise() : 3 + 2 * noise())),
+        // A free servo draws next to nothing, a holding one a little, a turning one more with its speed, and one
+        // pushing against the box a lot (under the console's guard, as a servo at its torque limit would).
+        currentMa: Math.round(
+          Math.max(0, this.pressing.has(index) ? 430 + 25 * noise() : servo.torque ? 28 + 0.9 * Math.min(turning, 200) + 4 * noise() : 3 + 2 * noise()),
+        ),
         torque: servo.torque,
       };
     });
   }
+
+  /** One servo `dt` seconds on: toward its goal where it holds, at the speed and acceleration it was given. */
+  private turn(servo: Obedient, dt: number): void {
+    if (!servo.torque) {
+      return;
+    }
+    const left = servo.goal - servo.position;
+    const ramp = Math.max(1, servo.acceleration) * 100;
+    const top = servo.speed > 0 ? servo.speed : FREE_SPEED;
+    // As fast as it may go and still stop on its mark.
+    const wanted = Math.sign(left) * Math.min(top, Math.sqrt(2 * ramp * Math.abs(left)));
+    const change = Math.max(-ramp * dt, Math.min(ramp * dt, wanted - servo.velocity));
+    servo.velocity += change;
+    if (Math.abs(left) <= Math.max(0.5, Math.abs(servo.velocity) * dt)) {
+      servo.position = servo.goal;
+      servo.velocity = 0;
+    } else {
+      servo.position += servo.velocity * dt;
+    }
+  }
+}
+
+/** Where the Lamp's shoulder axis is from its base (ahead of the base's axis, up from its underside) and how long its upper arm, forearm and neck are, in metres, by its description. */
+const LAMP_SHOULDER = { ahead: -0.031, up: 0.10826 } as const;
+const LAMP_LINKS = [0.13, 0.13, 0.0753] as const;
+
+/**
+ * A box in the Lamp's way, for trying a move that stops where it touches something: `MOCK_LAMP_BOX=<top>,<near>` puts
+ * the top of a wide box `top` metres over the Lamp's underside, from `near` metres ahead of its base's axis outwards,
+ * whichever way the base is turned. The head (the end of the neck) does not go into it: the shoulder, elbow and wrist
+ * stop where they touch it, and draw the current of a servo pushing for as long as they are told to go on.
+ */
+function lampBox(arm: Arm): { top: number; near: number; pitch: readonly number[] } | null {
+  const said = process.env.MOCK_LAMP_BOX;
+  if (!said || arm.id !== 'lamp') {
+    return null;
+  }
+  const [top, near] = said.split(',').map(Number);
+  const pitch = ['shoulder', 'elbow', 'wrist'].map((joint) => arm.motors.findIndex((motor) => motor.joint === joint));
+  if (!Number.isFinite(top) || !Number.isFinite(near) || pitch.some((index) => index < 0)) {
+    throw new Error(`MOCK_LAMP_BOX=${said}: give "<top>,<near>" in metres, for an arm with a shoulder, elbow and wrist`);
+  }
+  return { top: top!, near: near!, pitch };
 }
