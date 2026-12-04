@@ -1494,6 +1494,178 @@ test('the console is an MCP server: the official client connects, lists the tool
   }
 });
 
+test('an agent lands changes on a beat: asked ahead a second apart, each is made at its moment, in order, and the log says how late', async () => {
+  // An agent is slow between calls, so it asks for each change ahead of time and says when. Here the timer that makes them is the page's own.
+  const station = await startStation(1, 'rich');
+  const { app, page, userData } = await launch();
+  const said: string[] = [];
+  try {
+    await page.getByLabel('Station address').fill(station.url);
+    await page.getByRole('button', { name: 'Connect' }).click();
+    await expect(page.locator('.state')).toHaveText('live', { timeout: 20_000 });
+    const file = path.join(userData, 'agent.json');
+    await expect.poll(() => fs.existsSync(file), { timeout: 10_000 }).toBe(true);
+    const { mcp } = JSON.parse(fs.readFileSync(file, 'utf8')) as { mcp: { url: string; headers: Record<string, string> } };
+    const client = new Client({ name: 'cockpit-e2e-ahead', version: '0' }, { capabilities: {} });
+    await client.connect(new StreamableHTTPClientTransport(new URL(mcp.url), { requestInit: { headers: mcp.headers } }));
+    type Answer = { isError?: boolean; content: { type: string; text?: string }[] };
+    const call = async (name: string, args?: Record<string, unknown>): Promise<Answer> => {
+      const answer = (await client.callTool({ name, arguments: args })) as Answer;
+      // The dialogue is kept beside the picture; the console told whole is too long for it.
+      if (name !== 'console_describe') {
+        said.push(`${name} ${JSON.stringify(args ?? {})}:\n${answer.content[0]?.text ?? ''}`);
+      }
+      return answer;
+    };
+    const says = (answer: Answer): string => answer.content[0]?.text ?? '';
+    // An answer is its words first, and the rest as JSON after them.
+    const jsonOf = (answer: Answer): Record<string, any> => jsonIn(says(answer));
+    /** A tool's answer that is no error, as JSON. */
+    const good = async (name: string, args?: Record<string, unknown>): Promise<Record<string, any>> => {
+      const answer = await call(name, args);
+      expect(answer.isError, `${name}: ${says(answer)}`).toBeFalsy();
+      return jsonOf(answer);
+    };
+    const timelineHeight = (): Promise<number> => page.evaluate(() => JSON.parse(document.querySelector('.console')?.getAttribute('data-regions') ?? 'null').sites[0].timeline.h);
+    await regionsDrawn(page);
+    expect(await good('console_wait', { timeout: 30 })).toMatchObject({ done: true });
+    const before = await timelineHeight();
+
+    // Every tool that changes the screen may say when, the way back among them; the servo tools, the reads and the pictures may not.
+    const { tools } = await client.listTools();
+    const takesAtMs = (name: string): boolean => 'atMs' in ((tools.find((tool) => tool.name === name)!.inputSchema.properties ?? {}) as Record<string, unknown>);
+    expect(['views_camera', 'layout_apply', 'bench_orbit', 'console_restore', 'sites_seek'].filter((name) => !takesAtMs(name))).toEqual([]);
+    expect(['servos_move', 'servos_pose', 'servos_release', 'console_wait', 'console_changes', 'screenshot', 'view_snapshot'].filter(takesAtMs)).toEqual([]);
+
+    // The console's clock and the number of its latest change, as every answer says them; nothing is held.
+    const found = (await good('layout_get')).console as { nowMs: number; change: number; waiting?: number };
+    expect(found).not.toHaveProperty('waiting');
+    const startAt = found.change;
+
+    // Three changes a second apart, the first five seconds from now: time for the calls to arrive ahead of their moments.
+    const asked: Array<[tool: string, args: Record<string, unknown>, method: string]> = [
+      ['views_camera', { camera: 'beat', orbit: { preset: 'overhead' } }, 'views.camera'],
+      ['layout_apply', { op: 'resize', kind: 'timeline', weight: 0.6 }, 'layout.apply'],
+      ['bench_orbit', { preset: 'overview' }, 'bench.orbit'],
+    ];
+    const moments = asked.map((_, index) => found.nowMs + 5000 + index * 1000);
+    for (const [index, [tool, args, method]] of asked.entries()) {
+      // oxlint-disable-next-line no-await-in-loop
+      const answer = await call(tool, { ...args, atMs: moments[index] });
+      expect(answer.isError, says(answer)).toBeFalsy();
+      // Answered at once with what is waiting, and with no receipt: the change has no number until it is made.
+      expect(says(answer)).toMatch(new RegExp(`^Held: ${method.replace('.', '\\.')} will be made at \\d\\d:\\d\\d:\\d\\d, in \\d+\\.\\d s\\.`));
+      const held = jsonOf(answer);
+      expect(held.waiting, says(answer)).toEqual({ atMs: moments[index], method });
+      expect(held).not.toHaveProperty('receipt');
+      // Every answer counts what is held.
+      expect(held.console, says(answer)).toMatchObject({ waiting: index + 1 });
+      expect(held.console.nowMs, 'the call arrived after the moment it asked for').toBeLessThan(moments[index]!);
+    }
+    // What is held is listed in the order of the moments, and none of it is made yet.
+    const listed = await good('console_changes', { since: startAt });
+    expect(listed.console.nowMs, 'the calls took longer than the five seconds left for them').toBeLessThan(moments[0]!);
+    expect(listed.waiting).toEqual(asked.map(([, , method], index) => ({ atMs: moments[index], method })));
+    expect((listed.changes as Array<{ forMs?: number }>).filter((one) => one.forMs !== undefined)).toEqual([]);
+
+    // With no change named, the wait is for all of them: done once nothing is held and the last one made is drawn and at rest.
+    const waitedFor = await call('console_wait', { timeout: 30 });
+    expect(waitedFor.isError, says(waitedFor)).toBeFalsy();
+    const waited = jsonOf(waitedFor);
+    expect(waited, says(waitedFor)).toMatchObject({ done: true, still: [] });
+    expect(says(waitedFor)).toContain('Nothing is held any more');
+    expect(waited.console).not.toHaveProperty('waiting');
+    expect(waited.console.nowMs).toBeGreaterThanOrEqual(moments[2]!);
+
+    // The log says what became of each: made in the order asked, as the agent's, each within a quarter of a second of its moment.
+    const loggedAnswer = await call('console_changes', { since: startAt });
+    const logged = jsonOf(loggedAnswer);
+    const made = (logged.changes as Array<{ change: number; by: string; atMs: number; forMs?: number; changed: unknown[] }>).filter((one) => one.forMs !== undefined);
+    expect(made.map((one) => one.forMs), says(loggedAnswer)).toEqual(moments);
+    expect(made.map((one) => one.change)).toEqual([...made.map((one) => one.change)].sort((a, b) => a - b));
+    for (const one of made) {
+      expect(one.by, JSON.stringify(one)).toBe('agent');
+      // It altered something: it was made, not refused at its moment.
+      expect(one.changed.length, JSON.stringify(one)).toBeGreaterThan(0);
+      expect(one.atMs - one.forMs!, JSON.stringify(one)).toBeGreaterThanOrEqual(0);
+      expect(one.atMs - one.forMs!, JSON.stringify(one)).toBeLessThan(250);
+    }
+    expect(logged.waiting).toEqual([]);
+    // Each one's line says the moment asked for and how late it was made.
+    const lines = says(loggedAnswer).split('\n').filter((line) => line.includes('asked for'));
+    expect(lines, says(loggedAnswer)).toHaveLength(3);
+    for (const line of lines) {
+      expect(line).toMatch(/asked for \d\d:\d\d:\d\d, (on the moment|\d+ ms late)\)$/);
+    }
+    // They were made on the screen: the timeline is taller, and the camera asked for is there.
+    await expect.poll(timelineHeight, { timeout: 5000 }).toBeGreaterThan(before + 40);
+    const camerasNow = async (): Promise<string[]> => ((await good('views_list')).sites[0].cameras as Array<{ name: string }>).map((camera) => camera.name);
+    expect(await camerasNow()).toContain('beat');
+    await shot(page, '18-asked-ahead.png');
+
+    // A moment already past is made at once, as if none were said, and the answer warns how long ago it was.
+    const pastAnswer = await call('layout_apply', { op: 'resize', kind: 'timeline', weight: 0.9, atMs: logged.console.nowMs - 5000 });
+    expect(pastAnswer.isError, says(pastAnswer)).toBeFalsy();
+    const past = jsonOf(pastAnswer);
+    expect(past.receipt, says(pastAnswer)).toMatchObject({ change: expect.any(Number), by: 'agent' });
+    expect(past.receipt).not.toHaveProperty('forMs');
+    expect(past).not.toHaveProperty('waiting');
+    expect(past.warnings, says(pastAnswer)).toEqual([expect.stringMatching(/^the moment asked for, \d\d:\d\d:\d\d, was \d+\.\d s ago: this was made at once$/)]);
+    expect(says(pastAnswer)).toMatch(/^Change \d+: the panels are arranged anew\./);
+    expect(says(pastAnswer)).toContain('this was made at once.');
+
+    // Motion is never set for a later moment, and a read has nothing to make at one: both are refused in words.
+    const moved = await call('servos_move', { bus: 'usb-serial-A', motor: 1, by: 10, atMs: past.console.nowMs + 5000 });
+    expect(moved.isError).toBe(true);
+    expect(says(moved)).toContain('servos.move takes no "atMs": motion is made at once, and is never set for a later moment');
+    const readAhead = await call('console_changes', { atMs: past.console.nowMs + 5000 });
+    expect(readAhead.isError).toBe(true);
+    expect(says(readAhead)).toContain('console.changes takes no "atMs"');
+    expect((await good('console_changes', { since: past.receipt.change })).waiting).toEqual([]);
+
+    // Going back drops what is held, unmade, and says it: in the receipt, in its words and as a list.
+    const never = ((await good('layout_get')).console.nowMs as number) + 4000;
+    expect((await good('views_camera', { camera: 'never', orbit: { preset: 'close' }, atMs: never })).waiting).toEqual({ atMs: never, method: 'views.camera' });
+    const backAnswer = await call('console_restore', { to: startAt });
+    expect(backAnswer.isError, says(backAnswer)).toBeFalsy();
+    const back = jsonOf(backAnswer);
+    expect(back.console.nowMs, 'the restore arrived after the moment of the change it was to drop').toBeLessThan(never);
+    expect(back.dropped, says(backAnswer)).toEqual([{ atMs: never, method: 'views.camera' }]);
+    expect((back.receipt.changed as Array<{ said: string }>).at(-1)!.said).toMatch(/^the change held for a later moment is dropped, unmade: views\.camera at \d\d:\d\d:\d\d$/);
+    expect(says(backAnswer)).toContain('the change held for a later moment is dropped, unmade: views.camera at ');
+    expect(back.console).not.toHaveProperty('waiting');
+    // Its moment passes and it is not made: nothing in the log was asked for a moment, and there is no such camera.
+    await page.waitForTimeout(5000);
+    const later = await good('console_changes', { since: back.receipt.change });
+    expect(later.console.nowMs).toBeGreaterThan(never);
+    expect((later.changes as Array<{ forMs?: number }>).filter((one) => one.forMs !== undefined)).toEqual([]);
+    expect(later.waiting).toEqual([]);
+    // The restore put back what the three made and the one made at once: the default tree, and no camera but the first.
+    const cameras = await camerasNow();
+    expect(cameras).not.toContain('never');
+    expect(cameras).not.toContain('beat');
+    expect((await good('layout_get')).default).toBe(true);
+
+    // A seek says the moment to show as seconds ago, counted when it is made: the cursor stands two seconds before the seek.
+    const recordingOf = async (): Promise<{ follow: boolean; cursorMs: number | null; clockOffsetMs: number | null }> => (await good('console_describe')).sites[0].recording;
+    await expect.poll(async () => typeof (await recordingOf()).clockOffsetMs, { timeout: 15_000 }).toBe('number');
+    const sought = await good('sites_seek', { ago: 2 });
+    const recording = await recordingOf();
+    expect(recording.follow).toBe(false);
+    expect(Math.abs(recording.cursorMs! - recording.clockOffsetMs! - ((sought.receipt.atMs as number) - 2000)), JSON.stringify({ recording, sought })).toBeLessThan(250);
+    // Said with neither moment, the refusal tells the moment to show from the moment a change is made at.
+    const neither = await call('sites_seek', {});
+    expect(neither.isError).toBe(true);
+    expect(says(neither)).toContain('"atMs" is not it');
+    expect((await good('sites_live')).receipt).toMatchObject({ by: 'agent' });
+    await client.close();
+    fs.writeFileSync(path.join(shots, '18-asked-ahead.txt'), said.join('\n\n') + '\n');
+  } finally {
+    await app.close();
+    station.stop();
+  }
+});
+
 test('the MCP server gives a picture of the screen: the whole window as it is, without changing it, and showing what the link changed', async () => {
   const station = await startStation(1, 'rich');
   const { app, page, userData } = await launch();
