@@ -38,6 +38,8 @@ npm start                 # opened on its form; `npm start -- --station host:888
                           # COCKPIT_AGENT_PORT=<n> stands the link on another port than 47632
 node scripts/agent.mjs agent.describe                    # every method, with what it takes
 node scripts/agent.mjs console.describe | layout.get | layout.apply '<edit as JSON>' | bench.orbit '<orbit as JSON>' | layout.undo
+node scripts/agent.mjs console.wait '{"change":41}'      # until that change is done (its receipt gave the number); the latest where none is named
+node scripts/agent.mjs console.changes '{"since":41}'    # the changes made after it, whoever made them, a line each; all that are kept where none is named
 node scripts/agent.mjs --site <id> views.camera '{"camera":"hero","shot":{"shot":"arc","arc":180}}'   # a named camera, or its orbit: views.list says them
 node scripts/agent.mjs --site <id> views.view '{"view":"inspect","camera":"main","frustums":"all"}'   # a view's camera, and whose frustums it draws
 node scripts/agent.mjs --site <id> views.visibility '{"view":"default","samples":16}'                  # what a view keeps in frame over its orbit; view_snapshot is the MCP tool for one view's picture
@@ -129,12 +131,18 @@ shared/bridge.ts     what the preload exposes: platform and engine versions; the
                     (`onAgentLink`: starting, on, off or failed, with the guide URL and MCP entry)
 shared/agent-methods.ts the methods an agent may call and what each takes, said once for the renderer (agent.describe) and the MCP server
                     (console.describe; sites.add / sites.remove for attaching a station; sites.seek / sites.live over several sites at once)
+shared/console-stamp.ts when an answer is and what state it shows ({ nowMs, change, drawn }); a moment as a clock reads it;
+                    the sentence said where the screen is behind the latest change
 shared/materials.ts  what a material says (baseColor, metallic, roughness, emissive, opacity), what each style shows of it, a thing's parts
                     and the theme's colours a material may name: one table, read by the parser and by the words an agent is told
 scripts/agent.mjs    calls the agent link from a terminal
 src/console/         ConsoleModel: its sites and the one tree; each site's status, lanes, robots, history reads and the frames
                     its thermal pictures are held at while paused (site.svelte.ts); the ids sites are known by (sites.ts)
 src/console/model.test.ts  the hold: which moment is read, one read at a time, and where a read on its way lands; a console of several sites
+src/console/changes.ts the numbered log of changes to what the console shows: who made each, when, and when the screen shows it
+                    at rest; the latest 500; a change as a receipt's sentence and as one line of a list
+src/console/changed.ts what a change altered, said thing by thing: the panels of a tree, a bench's robots and cameras, an orbit;
+                    how long the robots it set gliding take
 src/console/trace.ts resamples a lane's history and live samples into the fixed grid the GPU draws
 src/layout/tree.ts   the tree of station: rows and columns by weight, components as leaves; read, resolved, written
 src/layout/kinds.ts  the library of kinds: what each shows, the queues it needs, the least room it takes, the options it takes
@@ -714,8 +722,8 @@ design/out/          captured boards; generated and not kept
   joint that stays in a pose may not be pushed off it, and whatever stops one
   stops them all where they are; a joint still free is left free, since a
   goal write would arm it. The console waits for a call's answer 15 s, for
-  `servos.move` 30 and for `servos.pose` 150 (`answerMsOf`, over HTTP and
-  MCP alike): six poses on the lamp ran past 15 s and the agent was told the
+  `servos.move` 30, for `servos.pose` 150 and for `console.wait` 35
+  (`answerMsOf`, over HTTP and MCP alike): six poses on the lamp ran past 15 s and the agent was told the
   console had not answered while the joints went on, and twelve poses that
   each wait out `settleMs` take some 125 s. **A joint is judged at rest on
   frames, not polls.**
@@ -789,6 +797,55 @@ design/out/          captured boards; generated and not kept
   through it, attaches the first station from the empty screen through it,
   and samples the screen every frame to see it travel. A layout is not kept
   from one run to the next yet.
+- **Every change to what the console shows is numbered, where it is made.**
+  `ChangeLog` (`src/console/changes.ts`, a plain module) counts changes from
+  1, 0 being the console as found, and keeps the latest 500 (`since` says
+  which older ones are gone). A change is `{ change, by, atMs, doneAtMs,
+  changed }`: `by` is `agent`, `person` or `station`, and `changed` names
+  each thing altered in the words a read names it by, with one sentence of
+  what became of it (`changed.ts` writes them for a tree, a bench and an
+  orbit). It is recorded by the model's own mutators, never by the agent
+  link, so a person's drag is logged as an agent's call is: `setLayout`,
+  `undoLayout`, `redoLayout`, `defineKind`, `removeKind`, `connectSite` and
+  `removeSite` in `model.svelte.ts`; the bench (`Bench.onChange`), the lanes
+  (`StationSession.onLanes`), the timeline (`Timeline.onChange`), the view
+  cameras and Motion in `site.svelte.ts` (`logTo`). A change is a person's
+  unless said otherwise; what a station's connection did says
+  `by: 'station'` (Motion withdrawn as it drops, the lanes pinned from its
+  first frames); an agent's method runs inside `asAgent`, which gathers
+  everything it altered into one change (`together`). What the console
+  opens on (`?layout=`, `?station=`) is change 0 (`asFound`). `doneAtMs` is
+  `atMs` plus the glides whose length is known as the change is made: the
+  panels' travel (`turnMs`), the robots' glide (`benchGlideMs`), a camera's
+  `travel` to the first point of an orbit set on a view already shown. The
+  bench camera taking in a changed bench is not in it: how far it goes is
+  known only once the robots stand, and `console.wait` waits for it by the
+  screen's own word. A servo move by an agent is logged as it ends
+  (`noteMotion` in `agent/servos.ts`), with `atMs` when it began; one that
+  wrote nothing is no change. A continuous gesture is a run (`how.run`: a
+  drag along a timeline): each change of it within a second takes the place
+  of the one before, the numbers still counting, or 500 would hold a few
+  seconds of dragging. A read is never a change. A new mutator records its
+  change where it mutates, or the log, the receipts and `drawn` are wrong
+  together.
+- **A change answers with its receipt, and every answer says when it is.**
+  A method that changes something answers `{ receipt, words }`
+  (`receiptAnswer`): the change as logged, and nothing of the state after,
+  which is read with a read; `problems` and `warnings` stay, since no read
+  gives them. A call that changed nothing answers no receipt and says so.
+  Servo calls keep their fields and gain `receipt`. Every answer, a refusal
+  too, carries `console: { nowMs, change, drawn }` on its envelope, beside
+  `result` or `error` (`ConsoleStamp` in `shared/console-stamp.ts`,
+  `stamped` in `agent/methods.ts`); the MCP server puts it in the JSON of
+  the tool's text (`textOf`). `drawn` is the renderer's word, not a guess:
+  `Console.svelte` sends each scene with the number of the latest change
+  (`hud.render(scene, model.changes.latest)`), the renderer says which
+  change the scene it has just drawn was built at (`onDrawn`, the `drawn`
+  event), and the model keeps it (`noteDrawn`). Where `drawn` is behind
+  `change` the answer's words say so (`behindSaid`), and a picture's caption
+  says which change it shows and when its frame was drawn (`pictureSaid` in
+  `electron/mcp.ts`). `console.changes` lists the changes after one, a line
+  each (`changeLine`).
 - **The MCP server is written by hand, and the main process has no
   dependencies.** `electron/mcp.ts` is JSON-RPC 2.0 and the MCP methods
   `initialize`, `ping`, `tools/list`, `tools/call`, `resources/list` and
@@ -804,9 +861,9 @@ design/out/          captured boards; generated and not kept
   `callOf` lifts it out to travel beside the call; a tool over several sites
   (`sites_seek`, `sites_live`) takes their ids in its parameters, as a list;
   `sites_add` takes the station's address as its one argument. A method's
-  refusal is the tool's error (`isError`), in words. `servos_list` and
-  `signals_history` are read-only by the name heuristic; the move, the release
-  and the pins are not. `cockpit://library` is `library.list`, with the kinds and the orbit presets; `cockpit://bench` tells every site's bench, one call each. The server is
+  refusal is the tool's error (`isError`), in words. `servos_list`,
+  `signals_history`, `console_wait` and `console_changes` are read-only by the
+  name heuristic; the move, the release and the pins are not. `cockpit://library` is `library.list`, with the kinds and the orbit presets; `cockpit://bench` tells every site's bench, one call each. The server is
   stateless: it sets no session, answers a POST with `application/json` (a
   batch with an array), answers 202 to what holds only notifications, and
   405 to `GET` and `DELETE`, which the official client expects of a server
@@ -1383,6 +1440,17 @@ by id costs about 100 ms there, and a thermal frame read back over a
 stream's connection 460 ms. Both are skipped without the variable. The thermal camera's degrees
 are checked against a real camera by the client's own
 `npm test -- thermal/live`, in `station-client`.
+
+The log of changes is tested where it is plain (`src/console/changes.test.ts`:
+the numbering, the 500 kept and what `since` says of the rest, a run taking
+its own place, many alterations gathered into one change, who made it) and
+where it is made (`src/console/model.test.ts`: each mutator of the model logs
+its change, a person's as an agent's, with `doneAtMs` for a glide).
+`src/agent/methods.test.ts` holds a change answered by its receipt and read
+back with a read, `console.wait` against a clock moved by hand (a glide the
+screen does not count, a change not yet drawn, a drawing that fails) and
+`console.changes`; `src/hud/client.test.ts` holds `drawn` staying behind
+until the renderer says otherwise, and `e2e/mcp.test.ts` the captions.
 
 The sample station has a thermal camera with `MOCK_THERMAL=1`, and the
 end-to-end test of it takes pictures through the MCP server and reads the

@@ -393,6 +393,15 @@ function schemaOf(method: string, methods: Methods): Schema {
         },
         additionalProperties: false,
       };
+    case 'console.changes':
+      return {
+        type: 'object',
+        description: said?.what ?? '',
+        properties: {
+          since: { type: 'integer', minimum: 0, description: 'the number of a change: the changes made after it are answered; every change kept where none is named' },
+        },
+        additionalProperties: false,
+      };
     case 'console.wait':
       return {
         type: 'object',
@@ -580,7 +589,7 @@ export function toolsOf(methods: Methods): Tool[] {
       .filter((method) => method !== 'agent.describe')
       .map((method) => {
         const { what } = methods[method]!;
-        const readOnly = ['describe', 'get', 'list', 'visibility', 'wait', 'history'].some((word) => method.endsWith(word));
+        const readOnly = ['describe', 'get', 'list', 'visibility', 'wait', 'changes', 'history'].some((word) => method.endsWith(word));
         return {
           name: method.replace('.', '_'),
           description: what,
@@ -643,6 +652,7 @@ export const INSTRUCTIONS = [
   'To find when something happened, read it back rather than off a picture: `signals_history` returns what a signal (a servo\'s position, current or temperature among them) was over a stretch of a site\'s recording, with its largest changes and the moments and frames each fell between, on the console\'s clock; read a change\'s frames again until it is between two neighbouring frames, then `sites_seek` to it. `signals_pin` shows a signal as a lane of the site\'s `signals` component, so the person sees the trace too.',
   'If the console has no site yet, ask the person for a station address and call `sites_add` with it; `sites_remove` takes a site out, naming it. The console connects by itself, and attaching a station sends it nothing.',
   'Change the screen with `layout_apply`, one edit at a time; `layout_undo` takes a change back. A tool that changes something answers with the change\'s receipt and nothing of the state after: its number, each thing it altered, and when the screen shows it at rest. What the console is now is read: the line drawing with `layout_get`, a bench with `bench_describe`, the cameras with `views_list`.',
+  'Every change to what the console shows has a number, whoever made it: you, a person at the screen, or the station. A receipt gives the number of yours and `doneAtMs`, the moment the screen shows it at rest; `console_wait` with that number answers when it is done, or what is still on its way and until when. `console_changes` with the last number you read lists what was changed since, a person\'s changes among them. Every answer carries `console`: the console\'s clock (`nowMs`), the number of the latest change (`change`) and the number of the change the screen has drawn (`drawn`); a picture\'s caption says which change it shows.',
   'The console assumes nothing about a bench beyond what it reads off the servo buses: which arms there are, what each is called, and where each robot and camera is (on the bench, a wall or a ceiling, or on another robot, turned any way) are yours to say, through `bench_apply` with a `place`, and so is what each is made of, with `materials` (an arm printed in orange, black servos); every fact says where it came from, and `bench_describe` says in words where each thing ended up and what it is made of.',
   'A component the built-in kinds do not have can be made with `component_define`, from parts that show signals, and placed like any other.',
   'Agent motion is off on every site until a person turns it on in the console\'s Motion panel. Where it is allowed, `servos_list` shows each servo bus and motor, and `servos_move` moves one motor a little, slowly, inside its calibrated range, and `servos_pose` moves several of one bus together through a short chain of small poses; both leave the joints holding, and `servos_release` lets go. Read the guide\'s "Moving servos" section before the first move.',

@@ -21,7 +21,7 @@ import { componentsOf, duplicatesOf, parseTree, treeToJson, type LayoutNode } fr
 import { applyEdit } from '../layout/edits.ts';
 import { kindSaid } from '../layout/custom.ts';
 import { isBuiltIn, library, noSite, problemsPlacing, type Kind, type SiteDevices } from '../layout/kinds.ts';
-import { changeSaid, clockOf, type Change, type ChangeLog } from '../console/changes.ts';
+import { changeLine, changeSaid, clockOf, type Change, type ChangeLog } from '../console/changes.ts';
 import type { AgentAnswer } from '../../shared/bridge.ts';
 import { behindSaid, type ConsoleStamp } from '../../shared/console-stamp.ts';
 import { NAMING_SAID, PARTS, PARTS_SAID } from '../layout/parts.ts';
@@ -378,6 +378,36 @@ export async function consoleWait(params: unknown, world: World, sleep: Sleep = 
 }
 
 /**
+ * `console.changes`: the changes made after one, in the order they were
+ * made, each as the log has it and as one line; every change kept where
+ * none is named. It is how an agent that looked away reads what a person
+ * did meanwhile: the number to ask from is in every answer it was given.
+ */
+function consoleChanges(params: unknown, world: World): AgentAnswer {
+  const asked = (params ?? {}) as Record<string, unknown>;
+  const unknown = Object.keys(asked).filter((field) => field !== 'since');
+  if (unknown.length > 0) {
+    return fail(`"console.changes" takes "since"; not ${unknown.map((field) => `"${field}"`).join(', ')}`);
+  }
+  const since = asked.since ?? 0;
+  if (typeof since !== 'number' || !Number.isInteger(since) || since < 0) {
+    return fail('"since" is the number of a change, and the changes made after it are answered: 0, or left out, for every change kept');
+  }
+  const log = world.changes();
+  if (since > log.latest) {
+    // A number from another run of the console, which counts from 1 again: an empty list would say nothing had happened.
+    return fail(`there is no change ${since} yet: the latest is ${log.latest}`);
+  }
+  const { changes, dropped } = log.since(since);
+  const lines = [
+    ...(dropped ? [dropped.from === dropped.to ? `Change ${dropped.from} is no longer kept.` : `Changes ${dropped.from} to ${dropped.to} are no longer kept.`] : []),
+    ...changes.map(changeLine),
+  ];
+  const none = log.latest === 0 ? 'No change has been made: the console is as it was found.' : `No change has been made since change ${since}.`;
+  return ok({ changes, ...(dropped ? { dropped } : {}), words: lines.length > 0 ? lines.join('\n') : none });
+}
+
+/**
  * Every method's answer goes through this: a method that is not there is said
  * so, with the ones that are. `site` is the id of the site a call about one
  * is for; where none is named, the first site's.
@@ -398,6 +428,8 @@ export function callAgent(method: string, params: unknown, world: World, site?: 
       return ok(Object.entries(METHODS).map(([name, said]) => ({ method: name, params: said.params, what: said.what })));
     case 'console.describe':
       return ok(describeConsole(world));
+    case 'console.changes':
+      return consoleChanges(params, world);
     case 'console.wait':
       // It waits on the screen, and so is answered where calls may wait (`consoleWait`); never here.
       return fail('"console.wait" waits on the screen, and is answered by the agent link');

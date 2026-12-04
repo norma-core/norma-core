@@ -9,6 +9,8 @@
 //   node scripts/agent.mjs --site arc views.list
 //   node scripts/agent.mjs --site arc views.camera '{"camera":"hero","shot":{"shot":"arc","arc":180}}'
 //   node scripts/agent.mjs --site arc views.visibility '{"view":"default","samples":16}'
+//   node scripts/agent.mjs console.wait '{"change":41}'      # until that change is done; the latest where none is named
+//   node scripts/agent.mjs console.changes '{"since":41}'    # what was changed after it, by whom, a line each
 //   node scripts/agent.mjs --events                      # what the link tells of, as it happens
 //
 // The console must be running. The link's address and token are read from agent.json in the console's
@@ -165,10 +167,13 @@ if (flags.has('--raw')) {
   console.log(JSON.stringify(answer));
 } else {
   console.log(JSON.stringify(answer, null, 2));
-  // The tree's drawing and what was wrong with it are the parts a person reads in dialogue.
+  // The tree's drawing, a change's receipt in a sentence and what was wrong are the parts a person reads in dialogue.
   const result = answer.result ?? {};
   if (Array.isArray(result.sketch)) {
     console.log('\n' + result.sketch.join('\n'));
+  }
+  if (typeof result.words === 'string') {
+    console.log('\n' + result.words);
   }
   for (const problem of answer.error?.problems ?? result.problems ?? result.warnings ?? []) {
     console.log(`! ${problem}`);

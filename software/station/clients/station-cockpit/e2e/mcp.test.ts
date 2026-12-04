@@ -71,6 +71,11 @@ describe('the console as an MCP server', () => {
       annotations: { readOnlyHint: true },
     });
     expect(said.result.tools.map((tool) => tool.name)).not.toContain('console_settle');
+    // The list of changes is read, from a change by its number.
+    expect(said.result.tools.find((tool) => tool.name === 'console_changes')).toMatchObject({
+      inputSchema: { properties: { since: { type: 'integer', minimum: 0 } }, additionalProperties: false },
+      annotations: { readOnlyHint: true },
+    });
     // The tools about one site's bench take a site beside what the method takes; the rest take none.
     const site = { type: 'string' };
     expect(said.result.tools.find((tool) => tool.name === 'bench_describe')!.inputSchema).toMatchObject({ type: 'object', description: expect.stringContaining('bench'), properties: { site }, additionalProperties: false });
@@ -223,6 +228,11 @@ describe('the console as an MCP server', () => {
     // In the JSON an agent reads, after whatever the answer says.
     expect(text({ ok: true, result: { site: 'arc', lanes: [] }, console: shown })).toBe(JSON.stringify({ site: 'arc', lanes: [], console: shown }, null, 2));
     expect(text({ ok: true, result: { words: 'One lane.', site: 'arc' }, console: shown })).toBe(`One lane.\n\n${JSON.stringify({ site: 'arc', console: shown }, null, 2)}`);
+    // A change's receipt reads the same way: its sentence, then the receipt and the stamp, and nothing of the state after.
+    const receipt = { change: 4, by: 'agent', atMs: 1_760_000_000_000, doneAtMs: 1_760_000_000_000, changed: [{ site: 'arc', robot: 'bus:5A00000001', said: 'label is now "Lamp"' }] };
+    expect(text({ ok: true, result: { receipt, words: 'Change 4: arc, robot bus:5A00000001: label is now "Lamp".' }, console: shown })).toBe(
+      `Change 4: arc, robot bus:5A00000001: label is now "Lamp".\n\n${JSON.stringify({ receipt, console: shown }, null, 2)}`,
+    );
     // A list has no place for it: it follows the list.
     expect(text({ ok: true, result: [1, 2], console: shown })).toBe(`${JSON.stringify([1, 2], null, 2)}\n\n${JSON.stringify({ console: shown })}`);
     // A refusal the console gave carries it too; one the console never answered has none to carry.

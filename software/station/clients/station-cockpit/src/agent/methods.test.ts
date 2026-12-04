@@ -442,6 +442,77 @@ describe('waiting for a change', () => {
   });
 });
 
+describe('the list of changes', () => {
+  it('lists the changes made after one, in order, each as logged and as one line, whoever made it', () => {
+    const found = waiting();
+    const lamp = found.changes.record({ site: 'arc', robot: 'bus:A|0', said: 'label is now "Lamp"' }, { by: 'agent' })!;
+    found.at.now += 2000;
+    const lanes = found.changes.record({ site: 'arc', lanes: ['system/rx.cpu[0].usage'], said: 'pinned as a lane' })!;
+    found.at.now += 3000;
+    const orbit = found.changes.record({ site: 'arc', view: 'default', said: 'looks through main, which holds one viewpoint (front)' }, { by: 'agent', glideMs: 1500 })!;
+    const off = found.changes.record({ site: 'arc', said: 'Motion is withdrawn: the station is reconnecting' }, { by: 'station' })!;
+
+    // Every change kept, where none is named.
+    expect(result(call('console.changes', null, found.world))).toEqual({
+      changes: [lamp, lanes, orbit, off],
+      words: [
+        `1. ${clockOf(T0)}, the agent: arc, robot bus:A|0: label is now "Lamp"`,
+        `2. ${clockOf(T0 + 2000)}, a person: arc, lane system/rx.cpu[0].usage: pinned as a lane`,
+        `3. ${clockOf(T0 + 5000)}, the agent: arc, view default: looks through main, which holds one viewpoint (front) (at rest at ${clockOf(T0 + 6500)})`,
+        `4. ${clockOf(T0 + 5000)}, the station: arc: Motion is withdrawn: the station is reconnecting`,
+      ].join('\n'),
+    });
+    // What an agent that looked away missed: the changes after the last one it read.
+    const missed = result(call('console.changes', { since: lamp.change }, found.world));
+    expect(missed.changes).toEqual([lanes, orbit, off]);
+    expect(missed.words.split('\n')).toHaveLength(3);
+    expect(lanes).toMatchObject({ change: 2, by: 'person', atMs: T0 + 2000, doneAtMs: T0 + 2000 });
+    expect(orbit).toMatchObject({ change: 3, by: 'agent', doneAtMs: T0 + 6500 });
+  });
+
+  it('says so where nothing has changed since', () => {
+    const found = waiting();
+    expect(result(call('console.changes', null, found.world))).toEqual({ changes: [], words: 'No change has been made: the console is as it was found.' });
+    found.changes.record({ site: 'arc', robot: 'bus:A|0', said: 'label is now "Lamp"' }, { by: 'agent' });
+    expect(result(call('console.changes', { since: 1 }, found.world))).toEqual({ changes: [], words: 'No change has been made since change 1.' });
+  });
+
+  it('says which changes are no longer kept, where more were made than it keeps', () => {
+    const found = waiting();
+    for (let made = 0; made < 503; made += 1) {
+      found.changes.record({ site: 'arc', robot: 'bus:A|0', said: `label is now "Lamp ${made}"` }, { by: 'agent' });
+    }
+    const all = result(call('console.changes', null, found.world));
+    expect(all.dropped).toEqual({ from: 1, to: 3 });
+    expect(all.changes).toHaveLength(500);
+    expect(all.changes[0].change).toBe(4);
+    expect(all.words.split('\n').slice(0, 2)).toEqual(['Changes 1 to 3 are no longer kept.', `4. ${clockOf(T0)}, the agent: arc, robot bus:A|0: label is now "Lamp 3"`]);
+    // Asked from a change still kept, nothing asked for is gone.
+    expect(result(call('console.changes', { since: 500 }, found.world))).toMatchObject({ changes: [{ change: 501 }, { change: 502 }, { change: 503 }] });
+    expect(result(call('console.changes', { since: 500 }, found.world))).not.toHaveProperty('dropped');
+  });
+
+  it('says what is wrong with what it was asked', () => {
+    const found = waiting();
+    found.changes.record({ site: 'arc', robot: 'bus:A|0', said: 'label is now "Lamp"' }, { by: 'agent' });
+    expect(call('console.changes', { since: -1 }, found.world)).toMatchObject({ ok: false });
+    expect(call('console.changes', { since: '1' }, found.world)).toMatchObject({ ok: false });
+    expect(call('console.changes', { after: 1 }, found.world)).toEqual({ ok: false, error: { message: '"console.changes" takes "since"; not "after"' } });
+    // A number kept from another run of the console: an empty list would say nothing had happened.
+    expect(call('console.changes', { since: 41 }, found.world)).toEqual({ ok: false, error: { message: 'there is no change 41 yet: the latest is 1' } });
+  });
+
+  it('reads what a call just changed by the number its receipt gave', () => {
+    const at = world();
+    const { receipt } = changed(call('layout.apply', { op: 'remove', kind: 'signals' }, at));
+    expect(result(call('console.changes', { since: receipt.change - 1 }, at)).changes).toEqual([receipt]);
+    // A read is no change.
+    call('console.describe', null, at);
+    call('console.changes', null, at);
+    expect(at.changes().latest).toBe(receipt.change);
+  });
+});
+
 describe('what an agent is told of the station and the library', () => {
   it('is told the methods there are, with what each takes', () => {
     const said = result(call('agent.describe'));
@@ -449,6 +520,7 @@ describe('what an agent is told of the station and the library', () => {
       'agent.describe',
       'console.describe',
       'console.wait',
+      'console.changes',
       'library.list',
       'component.define',
       'component.remove',
@@ -486,7 +558,7 @@ describe('what an agent is told of the station and the library', () => {
       ok: false,
       error: {
         message:
-          'there is no method "station.fly"; the methods are agent.describe, console.describe, console.wait, library.list, component.define, component.remove, layout.get, layout.set, layout.apply, sites.add, sites.remove, sites.seek, sites.live, signals.pin, signals.unpin, signals.history, layout.undo, layout.redo, layout.reset, bench.describe, bench.apply, bench.undo, bench.redo, bench.orbit, servos.list, servos.move, servos.pose, servos.release, views.list, views.camera, views.view, views.remove, views.visibility',
+          'there is no method "station.fly"; the methods are agent.describe, console.describe, console.wait, console.changes, library.list, component.define, component.remove, layout.get, layout.set, layout.apply, sites.add, sites.remove, sites.seek, sites.live, signals.pin, signals.unpin, signals.history, layout.undo, layout.redo, layout.reset, bench.describe, bench.apply, bench.undo, bench.redo, bench.orbit, servos.list, servos.move, servos.pose, servos.release, views.list, views.camera, views.view, views.remove, views.visibility',
       },
     });
   });
