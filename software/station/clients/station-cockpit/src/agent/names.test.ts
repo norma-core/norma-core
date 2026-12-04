@@ -572,8 +572,8 @@ describe('a joint\'s line in a summary of servos', () => {
 
   it('is shorter in a summary, with the same ticks, angle, hold and direction, and no range', () => {
     // Catches the short line losing what the long one tells: the angle, whether the joint holds, and which way more ticks move it.
-    const turn: Turning = { said: "turn the turntable and all it carries to the robot's left (counterclockwise seen from above)", brief: 'turn it counterclockwise' };
-    expect(servoLine(shoulder, { position: 2000, torque: true }, turn, true)).toBe('shoulder: 2000 ticks, 70.0°; holding; more ticks turn it counterclockwise');
+    const turn: Turning = { said: "turn the turntable and all it carries to the robot's left (counterclockwise seen from above)", brief: 'turn it left' };
+    expect(servoLine(shoulder, { position: 2000, torque: true }, turn, true)).toBe('shoulder: 2000 ticks, 70.0°; holding; more ticks turn it left');
     expect(servoLine(shoulder, null, BACK, true)).toBe('shoulder: no reading; more ticks tip the head back');
     // Where its list says once that every joint holds, the line does not.
     expect(servoLine(shoulder, { position: 2000, torque: null }, BACK, true)).toBe('shoulder: 2000 ticks, 70.0°; more ticks tip the head back');

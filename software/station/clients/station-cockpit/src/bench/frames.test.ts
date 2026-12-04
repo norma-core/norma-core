@@ -236,13 +236,13 @@ describe('which way more ticks move each joint, in the robot\'s own words', () =
       'tip the head back',
       "turn the head to the robot's left (counterclockwise seen from above)",
     ]);
-    // A summary's fewer words: its list says once that left and right are the robot's, and a turn about the upright is clockwise or not.
+    // A summary's fewer words: its list says once that left and right are the robot's, and a turn about the upright is to its left or right.
     expect((jointTurnings([lamp]).get(lamp.key) as { joints: { brief: string }[] }).joints.map((joint) => joint.brief)).toEqual([
-      'turn it counterclockwise',
+      'turn it left',
       'tip the head back',
       'tip the head back',
       'tip the head back',
-      'turn it counterclockwise',
+      'turn it left',
     ]);
     // The truth, apart from the words: the shoulder, the elbow and the wrist each send the head away from the operator, which the Lamp faces.
     for (const servo of [1, 2, 3]) {
@@ -268,7 +268,7 @@ describe('which way more ticks move each joint, in the robot\'s own words', () =
       "turn the moving_jaw_so101_v1 about the joint's axis, the side of it that faces up going forward",
     ]);
     expect((jointTurnings([arm]).get(arm.key) as { joints: { brief: string }[] }).joints.map((joint) => joint.brief)).toEqual([
-      'turn it clockwise',
+      'turn it right',
       'tip the gripperframe down',
       'tip the gripperframe down',
       'tip the gripperframe down',

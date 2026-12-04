@@ -1290,7 +1290,7 @@ test('a person allows agent motion for a site, and the agent lists its servos an
       [1, 2, 3, 4, 5, 6].map((joint) => expect.stringMatching(new RegExp(`^ {4}joint ${joint}: \\d+ ticks, -?\\d+\\.\\d°${alike ? '' : '; (holding|free)'}; more ticks (turn|tip|roll) \\S.*$`))),
     );
     // The first joint's line says its turning in a few words.
-    expect(armLines[2], ofArm).toMatch(/; more ticks turn it clockwise$/);
+    expect(armLines[2], ofArm).toMatch(/; more ticks turn it right$/);
     expect(armLines[8], ofArm).toContain(` with ${arm.label} on site ${site.id}`);
     expect(Object.keys(jsonIn(ofArm)).sort(), ofArm).toEqual(['console', 'wrong']);
     expect(ofArm.length, ofArm).toBeLessThan(2000);
@@ -1298,7 +1298,7 @@ test('a person allows agent motion for a site, and the agent lists its servos an
     const ofJoint = says(await call('servos_list', { site: site.id, robot: arm.label, joint: first.name }));
     expect(ofJoint.split('\n').slice(1, 3), ofJoint).toEqual([
       `  ${arm.label}, bus usb-serial-A, 6 servos; angles by the description, ways the robot's as it stands now:`,
-      expect.stringMatching(/^ {4}joint 1: \d+ ticks, -?\d+\.\d°; (holding|free); more ticks turn it clockwise$/),
+      expect.stringMatching(/^ {4}joint 1: \d+ ticks, -?\d+\.\d°; (holding|free); more ticks turn it right$/),
     ]);
     expect(ofJoint).not.toContain('joint 2:');
     expect(ofJoint).toContain(` with ${arm.label}'s joint 1 on site ${site.id}`);

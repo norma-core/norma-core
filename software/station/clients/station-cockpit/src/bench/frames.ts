@@ -328,8 +328,9 @@ function turningOf(driven: DrivenJoint | undefined, joints: readonly Joint[], or
   }
   if (Math.abs(way[1]) >= UPRIGHT) {
     // Turned about +y, the way a robot faces goes to its left (+x): counterclockwise seen from above. Which way is said both ways, since a link behind the axis goes the other way.
+    // In fewer words, the way it faces: "look left" is what an agent is asked, and the list says once that left is the robot's.
     const [side, clock] = way[1] > 0 ? ['left', 'counterclockwise'] : ['right', 'clockwise'];
-    return { said: `turn ${what} to the robot's ${side} (${clock} seen from above)`, brief: `turn it ${clock}` };
+    return { said: `turn ${what} to the robot's ${side} (${clock} seen from above)`, brief: `turn it ${side}` };
   }
   const arm = send(toRobot, minus(links.get(carried.last)!.position, moved.position));
   const off = across(arm, way);

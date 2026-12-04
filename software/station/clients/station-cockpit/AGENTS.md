@@ -1015,7 +1015,7 @@ design/out/          captured boards; generated and not kept
   now". "Toward its upper limit" told an agent nothing of the bench: it read
   two full bench descriptions, worked the frames by hand, probed each joint
   by two degrees and still guessed which way was left. A summary says it in
-  fewer words (`brief`: "turn it clockwise"), without the range, and says
+  fewer words (`brief`: "turn it right"), without the range, and says
   once at a robot's head that every joint holds or is free, to stay under
   2,000 characters. `placedFacing` says which way a placed camera looks, in
   the bench's words and in a robot's, by the same frames.
