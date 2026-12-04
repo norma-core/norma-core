@@ -40,6 +40,7 @@ import { SERVO_FIELDS } from '../session/readings.ts';
 import { DEFAULT_ORBIT_PRESET, ORBIT_DEFAULTS, ORBIT_PRESETS, VIEWPOINTS, orbitToJson } from '../layout/orbit.ts';
 import { FRAMINGS, SHOT_NAMES } from '../layout/shots.ts';
 import type { ViewCamera } from '../layout/views.ts';
+import type { FieldOfView } from '../bench/field.ts';
 import type { ViewVisibilityReport } from '../hud/visibility.ts';
 import type { SettleReport } from '../hud/settle.ts';
 import { sketchLayout } from '../hud/scene.ts';
@@ -181,6 +182,8 @@ export interface ViewWorld {
   setCamera(camera: ViewCamera): void;
   /** Takes a camera out; false for `main`, or one a view uses. */
   removeCamera(name: string): boolean;
+  /** What a station camera of the site takes in, by its key: its frustum is drawn with it, and a camera that stands at it sees with it. */
+  fieldOf(key: string): FieldOfView;
   /** What the view has in frame over its orbit: each robot's box, sampled, with no occlusion. */
   visibility(view: string, samples?: number): Promise<ViewVisibilityReport>;
 }

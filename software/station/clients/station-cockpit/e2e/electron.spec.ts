@@ -913,6 +913,47 @@ test('a robot stands wherever the tree places it now: in a tile after the bench,
     expect(closeUp.result!.problems, JSON.stringify(closeUp)).toEqual([]);
     await settled('looking at a link');
     await expect(page.locator('.console')).not.toHaveAttribute('data-hud-errors');
+
+    // A station camera on the arm's gripper: its frustum is drawn from where it is, with the field of view it was drawn
+    // with said, and what was assumed of it; and the view stands at it and looks through it, as the arm carries it. The
+    // screen settles with neither, and without a word from the graphics device.
+    // First on a stand at the bench's front right corner, looking down at the arm, its top up: the cone is plain from the
+    // bench's own view, and the picture through it level. (A place that says only its front is turned from facing +z the
+    // shortest way, which rolls a camera looking down a diagonal; the view through it shows that roll, as the camera would.)
+    const camera = (await call('bench.describe', FULL)).result!.cameras[0] as { key: string; label: string };
+    const stood = await call('bench.place', { thing: camera.label, at: { x: 0.45, y: 0.4, z: 0.45 }, front: { x: -0.45, y: -0.25, z: -0.45 }, up: { x: -0.24, y: 0.87, z: -0.24 } });
+    expect(stood.ok, JSON.stringify(stood)).toBe(true);
+    await settled('a camera on a stand');
+    const coned = await call('views.view', { view: 'default', frustums: [camera.label] });
+    expect(coned.ok, JSON.stringify(coned)).toBe(true);
+    expect(coned.result!.receipt.changed, JSON.stringify(coned)).toContainEqual({
+      site: siteId,
+      view: 'default',
+      said: expect.stringMatching(new RegExp(`^draws station camera ${camera.label}'s frustum 60° across and [\\d.]+° down \\((the shape of its \\d+ × \\d+ frames|4:3, as it has shown no frame yet)\\); the 60° across is assumed: `)),
+    });
+    await settled('the camera\'s frustum drawn');
+    await call('views.camera', { orbit: 'overview' });
+    await settled('the bench taken in whole');
+    await shot(page, '10-a-station-camera-frustum.png');
+    const through = await call('views.camera', { through: camera.label });
+    expect(through.ok, JSON.stringify(through)).toBe(true);
+    expect(through.result!.receipt, JSON.stringify(through)).toMatchObject({
+      doneAtMs: through.result!.receipt.atMs,
+      changed: [{ site: siteId, view: 'default', camera: 'main', said: expect.stringContaining(`looks through main, which stands at station camera ${camera.label} and looks the way it looks, seeing 60° across and `) }],
+    });
+    await settled('looking through the camera');
+    // What the view has in frame is from the camera's lens, once, and it says so: a view whose camera's robot was not drawn
+    // would walk its orbit, and say nothing of the station camera.
+    const sees = await call('views.visibility', { view: 'default', samples: 8 });
+    expect(sees.result, JSON.stringify(sees)).toMatchObject({ samples: 1, through: camera.key });
+    await shot(page, '10-through-a-station-camera.png');
+    // On the gripper, it goes where the arm takes it, and the view with it.
+    const mounted = await call('bench.place', { thing: camera.label, on: robots[0].label, link: 'gripperframe', front: { x: 0, y: -1, z: 0 } });
+    expect(mounted.ok, JSON.stringify(mounted)).toBe(true);
+    await settled('looking through the camera on the gripper');
+    expect((await call('views.visibility', { view: 'default' })).result, 'through the gripper').toMatchObject({ samples: 1, through: camera.key });
+    await shot(page, '10-through-the-gripper.png');
+    await expect(page.locator('.console')).not.toHaveAttribute('data-hud-errors');
   } finally {
     await app.close();
     station.stop();

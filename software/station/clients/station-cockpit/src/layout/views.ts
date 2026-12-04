@@ -20,6 +20,13 @@ export interface ViewCamera {
   orbit: Orbit;
   /** The cinematic shot it was made from, where it was; `orbit` is that shot's expansion. */
   shot?: Record<string, unknown>;
+  /**
+   * A station camera of the site, by its key, that this camera stands at: it
+   * looks the way that camera looks, with its field of view, and goes where
+   * an arm carries it. Its orbit is not walked meanwhile; an orbit or a shot
+   * said of it again takes it back to walking.
+   */
+  through?: string;
 }
 
 /** The camera every site starts with: the still view that holds the bench. */

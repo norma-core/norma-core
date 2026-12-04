@@ -14,6 +14,7 @@ import { qualified } from '../console/sites.ts';
 import { mergeRecordings } from '../timeline/merge.ts';
 import { isRobotKey, placeOf, type Place } from '../bench/place.ts';
 import { materialsOf, type Materials, type MaterialsSaid } from '../bench/materials.ts';
+import { fieldOf, type FieldOfView } from '../bench/field.ts';
 import type { ThemeColourName } from '../../shared/materials.ts';
 import type { BenchLook, BenchRingStyle } from './bench.ts';
 import type { HudTheme, RobotStyle } from './theme.ts';
@@ -168,6 +169,8 @@ export interface CameraInput {
   place?: Place | null;
   /** What it is made of, as said: its body's colour is its own, in place of the theme's camera colour. */
   materials?: MaterialsSaid;
+  /** What it takes in, as its frustum is drawn and a view through it sees; assumed where not said. */
+  field?: FieldOfView;
 }
 
 /** A thermal camera as the scene needs it: what to call it, where it is on the bench, what its stream is doing, the colours it is drawn in, and what its picture measures. */
@@ -184,6 +187,8 @@ export interface ThermalInput {
   held: boolean;
   /** The picture as last drawn: null until one is. */
   picture: ThermalPicture | null;
+  /** What it takes in, as its frustum is drawn and a view through it sees; assumed where not said. */
+  field?: FieldOfView;
 }
 
 /** A signal as a part of a component shows it: what it is called, its value now, and the least and most it has shown. */
@@ -330,6 +335,8 @@ export interface SceneBench {
   label: BenchLabelStyle;
   /** The orbit its camera walks: the named camera's, or what the tree says in the bench's options. */
   orbit: Orbit;
+  /** The station camera on this bench its camera stands at and looks through, by its key in `cameras`; null where it walks its orbit. */
+  through: string | null;
   robots: SceneBenchRobot[];
   /** The cameras on the bench: each drawn where it is, fixed to a robot or standing on the bench, in the colour that is its own. */
   cameras: SceneBenchCamera[];
@@ -346,6 +353,8 @@ export interface SceneBenchCamera {
   place: Place;
   /** The colour that is this camera's own, as the dot before its name on its picture is. */
   color: number;
+  /** What it takes in: its frustum is drawn with it, and a view that looks through it sees with it. */
+  field: FieldOfView;
 }
 
 /** A robot on the bench: its pose, and where it stands. */
@@ -1336,7 +1345,15 @@ export function buildScene(input: SceneInput): Scene {
     }
     const view = component.key ?? DEFAULT_VIEW;
     const cameraName = cameraNameFor(view, component.options);
-    const orbit = orbitOnBench(input.viewCameras?.get(site.id)?.get(cameraName)?.orbit ?? parseOrbit(component.options?.orbit), site.id, site.robots.map((robot) => robot.id));
+    const viewCamera = input.viewCameras?.get(site.id)?.get(cameraName);
+    const orbit = orbitOnBench(viewCamera?.orbit ?? parseOrbit(component.options?.orbit), site.id, site.robots.map((robot) => robot.id));
+    // A camera that stands at a station camera does so only where that camera is on the bench: placed, and shown.
+    const onThisBench: SceneBenchCamera[] = [...site.cameras, ...site.thermals].flatMap((camera) =>
+      onBench(camera)
+        ? [{ key: qualified(site.id, camera.key), label: camera.label, place: onSite(site.id, camera.place!), color: colorOf(site, camera.key), field: camera.field ?? fieldOf(null) }]
+        : [],
+    );
+    const through = viewCamera?.through === undefined ? null : qualified(site.id, viewCamera.through);
     benches.push({
       id: `${site.id}:${view}`,
       site: site.id,
@@ -1348,6 +1365,7 @@ export function buildScene(input: SceneInput): Scene {
       look: { style: input.theme.robot, field: colors.field, floor: input.theme.robot.floor, line: input.theme.robot.floorLine, step: BENCH_GRID_METRES },
       label: { font: fonts.display, size: 15, color: colors.inkMuted, weight: text.label, tracking: text.labelTracking },
       orbit,
+      through: through !== null && onThisBench.some((camera) => camera.key === through) ? through : null,
       robots: site.robots.map((robot) => ({
         id: qualified(site.id, robot.id),
         label: robot.label,
@@ -1359,11 +1377,7 @@ export function buildScene(input: SceneInput): Scene {
         materials: materialsOf(robot.materials ?? {}, themeColour),
       })),
       // A camera nothing places is nowhere on the bench: it is shown live, and that is all. A thermal camera is one of them, where it is placed.
-      cameras: [...site.cameras, ...site.thermals].flatMap((camera) =>
-        onBench(camera)
-          ? [{ key: qualified(site.id, camera.key), label: camera.label, place: onSite(site.id, camera.place!), color: colorOf(site, camera.key) }]
-          : [],
-      ),
+      cameras: onThisBench,
       ring: { radius: 9, width: 1, alpha: 0.7 },
     });
   }

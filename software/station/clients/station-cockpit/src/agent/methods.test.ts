@@ -9,6 +9,7 @@ import { treeToJson, type LayoutNode } from '../layout/tree.ts';
 import { defaultOrbit, orbitToJson } from '../layout/orbit.ts';
 import type { ViewCamera } from '../layout/views.ts';
 import { applyOperations, EMPTY_BENCH, type BenchConfig } from '../bench/document.ts';
+import { fieldOf } from '../bench/field.ts';
 import { placeOf } from '../bench/place.ts';
 import type { DrawnStyle } from '../../shared/materials.ts';
 import { ChangeLog, clockOf, type Change, type Changed, type How } from '../console/changes.ts';
@@ -98,10 +99,11 @@ function fakeBench(drawn: DrawnStyle | null = null, note: Note = () => undefined
           const was = cameras[camera.key];
           return {
             key: camera.key,
-            camera: {} as never,
+            // What it records is its queue's: the station above records light, on a queue of video frames.
+            camera: { type: camera.stream === 'video' ? 'QDT_USB_VIDEO_FRAMES' : camera.stream === 'thermal' ? 'QDT_THERMAL' : '' } as never,
             label: was?.label ?? camera.label,
             place: was?.place ? placeOf(was.place) : null,
-            hidden: false,
+            hidden: was?.hidden ?? false,
             materials: was?.materials ?? {},
             origins: {
               label: was?.label !== undefined ? ('config' as const) : ('default' as const),
@@ -185,6 +187,8 @@ const fakeViews = (note: Note = () => undefined, site = 'bench-a'): ViewWorld =>
   return {
     views: () => [{ view: 'default', camera: 'main', rect: null, frustums: null }],
     cameras: () => [...cameras.values()],
+    // The station's one camera has shown frames 1280 × 720; any other none yet.
+    fieldOf: (key) => fieldOf(key === 'camera:1' ? { width: 1280, height: 720 } : null),
     setCamera: (camera) => {
       // As the console notes it: by the view that looks through it, and nothing where the camera is as it was.
       if (JSON.stringify(cameras.get(camera.name)) !== JSON.stringify(camera)) {
@@ -200,7 +204,13 @@ const fakeViews = (note: Note = () => undefined, site = 'bench-a'): ViewWorld =>
       note({ site, camera: name, said: 'taken out' });
       return true;
     },
-    visibility: async (view, samples) => ({ view, samples: samples ?? 16, objects: [], overall: 0, min: 0, max: 0 }),
+    // As the screen samples it: once, from the lens of the station camera main stands at, named by its key in the scene.
+    visibility: async (view, samples) => {
+      const through = cameras.get('main')?.through;
+      return through === undefined
+        ? { view, samples: samples ?? 16, objects: [], overall: 0, min: 0, max: 0 }
+        : { view, samples: 1, objects: [], overall: 0, min: 0, max: 0, through: `${site}:${through}` };
+    },
   };
 };
 
@@ -1459,22 +1469,24 @@ describe('an agent changing the screen', () => {
     expect((await camerasOf(at)).map((camera) => camera.name)).toEqual(['main', 'close.up_2']);
   });
 
-  it('refuses a frustum of what is no view and no view camera of the site, and says how the bench shows a station camera', async () => {
+  it('draws a placed station camera\'s frustum, says the field of view it was drawn with and what was assumed, and refuses one the bench does not draw', async () => {
     // Catches a frustum asked of a name that draws nothing, in silence: an agent asked for a station camera's frustum and was told it was done.
     const at = world();
-    const there = "a frustum is of one of the site's views (default) or of a camera they may look through (main)";
+    const there = "a frustum is of one of the site's views (default), of a camera they may look through (main), or of a station camera on the bench";
     expect(await viewsCall('views.view', { view: 'default', frustums: ['close'] }, at)).toEqual({ ok: false, error: { message: `site bench-a has no view or view camera "close"; ${there}` } });
+    // A station camera placed nowhere has nowhere for its frustum to stand, and is refused with why.
     expect(await viewsCall('views.view', { view: 'default', frustums: ['Camera 1'] }, at)).toEqual({
       ok: false,
-      error: {
-        message: `"Camera 1" is a station camera, and the bench draws no frustum for one: it is placed nowhere, so the bench does not draw it (bench.place places it; there it is a small camera body with a lens and an arrow along where it looks); ${there}`,
-      },
+      error: { message: 'the bench draws no frustum of station camera "Camera 1": it is placed nowhere, so the bench does not draw it (bench.place places it)' },
     });
     changed(call('bench.place', { thing: 'Camera 1', at: { x: 0, y: 0.5, z: 0.5 } }, at));
+    // Hidden, it is not drawn either.
+    changed(call('bench.set', { thing: 'Camera 1', hidden: true }, at));
     expect(await viewsCall('views.view', { view: 'default', frustums: ['camera:1'] }, at)).toEqual({
       ok: false,
-      error: { message: `"camera:1" is a station camera, and the bench draws no frustum for one: the bench draws it where it is placed, in every view of the site, as a small camera body with a lens and an arrow along where it looks; ${there}` },
+      error: { message: 'the bench draws no frustum of station camera "camera:1": it is hidden, so the bench does not draw it (bench.set with "hidden": false shows it)' },
     });
+    changed(call('bench.set', { thing: 'Camera 1', hidden: false }, at));
     // Several wrong are each said; nothing is changed for any of them.
     const latest = at.changes().latest;
     expect(await viewsCall('views.view', { view: 'default', frustums: ['main', 'close', 'top'] }, at)).toEqual({
@@ -1484,6 +1496,43 @@ describe('an agent changing the screen', () => {
     expect(at.changes().latest).toBe(latest);
     // A view camera of the site is a frustum the bench draws.
     expect(changed(await viewsCall('views.view', { view: 'default', frustums: ['main'] }, at)).receipt.change).toBe(latest + 1);
+    // And a placed station camera, by its label or its key: drawn as wide as its frames are, 60° across where nothing says its own, and said so.
+    const drawn = changed(await viewsCall('views.view', { view: 'default', frustums: ['main', 'Camera 1'] }, at));
+    expect(drawn.receipt.changed).toContainEqual({
+      site: 'bench-a',
+      view: 'default',
+      said: "draws station camera Camera 1's frustum 60° across and 36° down (the shape of its 1280 × 720 frames); the 60° across is assumed: nothing the console reads says this camera's own",
+    });
+    expect(drawn.words).toContain('60° across is assumed');
+    // The tree keeps what was said, as it keeps a view's name.
+    expect(JSON.stringify(layoutOf(at).tree)).toContain('"options":{"frustums":["main","Camera 1"]}');
+  });
+
+  it('stands a view camera at a placed station camera, looking through it, and says so in its receipt', async () => {
+    // Catches a view that could only be aimed near a station camera by azimuth and elevation, never through it.
+    const at = world();
+    expect(await viewsCall('views.camera', { through: 'Camera 9' }, at)).toEqual({ ok: false, error: { message: 'there is no station camera "Camera 9" on site bench-a; its station cameras are Camera 1' } });
+    expect(await viewsCall('views.camera', { through: 'Camera 1' }, at)).toEqual({
+      ok: false,
+      error: { message: 'camera main cannot stand at station camera Camera 1: it is placed nowhere, so the bench does not draw it (bench.place places it)' },
+    });
+    changed(call('bench.place', { thing: 'Camera 1', at: { x: 0, y: 0.5, z: 0.5 } }, at));
+    expect(await viewsCall('views.camera', { through: 'Camera 1', orbit: 'overview' }, at)).toEqual({
+      ok: false,
+      error: { message: 'with "through", views.camera takes "camera" and "through"; not "orbit"' },
+    });
+    // The camera the first view looks through, where none is named; its orbit is kept, unwalked, and the station camera is held by its key.
+    const before = (await camerasOf(at))[0]!;
+    const stood = changed(await viewsCall('views.camera', { through: 'Camera 1' }, at));
+    expect(stood.receipt.changed).toEqual([{ site: 'bench-a', view: 'default', camera: 'main', said: 'looks through main' }]);
+    const after = (await camerasOf(at))[0]!;
+    expect(after).toEqual({ ...before, through: 'camera:1' });
+    expect(result(await viewsCall('views.list', null, at)).words).toContain('cameras main (at station camera Camera 1)');
+    // What the view has in frame is from the camera's lens, and says which camera, by its key as views.list gives it.
+    expect(result(await viewsCall('views.visibility', { view: 'default' }, at))).toMatchObject({ samples: 1, through: 'camera:1', site: 'bench-a' });
+    // An orbit said again takes it back to walking.
+    changed(await viewsCall('views.camera', { orbit: 'overview' }, at));
+    expect((await camerasOf(at))[0]!.through).toBeUndefined();
   });
 
   it('lists a site\'s views and cameras, defines a named camera, and keeps main', async () => {
@@ -1691,10 +1740,10 @@ describe('an agent saying what the bench is', () => {
     // Which way it looks is said beside where it is, and why not where the arm it is on stands nowhere the console can say.
     expect(benchOf(at).cameras[0].faces).toEqual({ why: "the console has not read SO-101 follower's description yet" });
     expect(result(call('bench.describe', {}, at)).words).toContain(
-      "  Wrist: a stream no component shows; on SO-101 follower's link gripperframe at x 0.000 m, y 0.000 m, z 0.000 m, its top along the link's +z, facing along the link's -y; which way it looks on the bench is not known: the console has not read SO-101 follower's description yet",
+      "  Wrist: video; on SO-101 follower's link gripperframe at x 0.000 m, y 0.000 m, z 0.000 m, its top along the link's +z, facing along the link's -y; which way it looks on the bench is not known: the console has not read SO-101 follower's description yet",
     );
     // A read of the arm says the camera on it; one on the bench, the bench's words alone, where its place does not say them already.
-    expect(result(call('bench.describe', { robot: 'SO-101 follower' }, at)).words).toContain("  Wrist: a stream no component shows; on SO-101 follower's link gripperframe");
+    expect(result(call('bench.describe', { robot: 'SO-101 follower' }, at)).words).toContain("  Wrist: video; on SO-101 follower's link gripperframe");
     changed(call('bench.place', { thing: 'Wrist', on: 'bench', at: { x: 0, y: 0.5, z: 0.5 }, front: { x: 0, y: -0.6, z: -0.8 } }, at));
     expect(result(call('bench.describe', {}, at)).words).toContain('facing (0.00, -0.60, -0.80); it looks away from the operator and down\n');
     expect(benchOf(at).cameras[0].faces).toEqual({ bench: { x: 0, y: -0.6, z: -0.8 }, said: 'away from the operator and down', robot: null });
@@ -2449,7 +2498,7 @@ describe('a read, narrowed', () => {
       "The bench of site bench-a, in its own frame (x to the operator's right, y up, z towards the operator):",
       '  SO-101 follower: on the bench at x 0.40 m, y 0.00 m, z -0.35 m, upright, facing towards the operator',
       '  SO-101 leader: on the bench at x 0.40 m, y 0.00 m, z 0.35 m, upright, facing towards the operator',
-      '  Camera 1: a stream no component shows; nowhere anything says: shown live, and not on the bench',
+      '  Camera 1: video; nowhere anything says: shown live, and not on the bench',
       'What is wrong on the bench of site bench-a:',
       '- nothing says where Camera 1 is: it is shown live, and is not on the bench',
     ]);

@@ -53,6 +53,7 @@ node scripts/agent.mjs console.restore '{"to":40}'       # the screen's arrangem
                                                          # (the one way back: a tree's or a bench's change is taken back by restoring to the number before it)
 node scripts/agent.mjs --site <id> views.camera '{"camera":"hero","shot":{"shot":"arc","arc":180}}'   # a named camera, or its orbit: views.list says them
 node scripts/agent.mjs --site <id> views.view '{"view":"inspect","camera":"main","frustums":"all"}'   # a view's camera, and whose frustums it draws
+node scripts/agent.mjs views.camera '{"through":"Camera 1"}'   # the first view's camera stands at a placed station camera and looks through it
 node scripts/agent.mjs --site <id> views.visibility '{"view":"default","samples":16}'                  # what a view keeps in frame over its orbit; one view's picture is the MCP screenshot tool with the view's panel
 node scripts/agent.mjs --site <id> bench.describe          # a call about one site's bench names its site; left out, the first site's
 node scripts/agent.mjs sites.seek '{"toMs":1760000000000}'  # every site at one moment on the console's clock, by its own station's; "sites": [id, …]
@@ -793,11 +794,24 @@ design/out/          captured boards; generated and not kept
   orbit keeps in frame. `views.camera` with no camera named gives its orbit to
   the camera the site's first bench view looks through (`main`, unless that
   view was pointed at another); `bench.orbit`, which was a second way to say
-  that, is gone. `views.view` refuses a frustum that is no view and no view
-  camera of the site (`frustumWrong`), with the ones there are: a station
-  camera's label was taken and nothing came of it. A station camera has no
-  frustum: the renderer draws a placed one in every bench view of its site
-  as a body, a lens and an arrow along its front, and the refusal says so.
+  that, is gone. `views.view` refuses a frustum that is no view, no view
+  camera and no station camera the bench draws (`frustumWrong`), with why: a
+  station camera's label was taken and nothing came of it. A station camera
+  the bench draws has a frustum (`BenchView.stationFrustum`), from where it
+  is drawn, turned as it is, in its own colour. What it takes in is
+  `src/bench/field.ts`: nothing a station sends says a camera's angle, so it
+  is 60° across, assumed, and the shape of its frames (4:3 before it has
+  shown one); the receipt says it, and that it was assumed, since a cone
+  drawn to a guessed angle looks no less sure than a measured one.
+  `views.camera` with `through` stands a view camera at a station camera
+  (`ViewCamera.through`, by its key): the scene passes it on only where the
+  camera is on the bench, and `BenchView` puts its camera at the station
+  camera's lens every frame, turned as it is, wide enough to show all of
+  its picture, with the station camera's own body left undrawn. Its orbit
+  is kept unwalked; an orbit or a shot said again walks it, and so does
+  the view while the camera's robot is not drawn yet. `views.visibility`
+  says `through` only where the view did stand at the camera, so that the
+  one is told from the other.
   `layout.options` and `layout.place` still take any name. A picture of one view is the picture of its panel, as of any
   panel: `screenshot` with a `panel`, which is MCP-only (the rule on the
   MCP server showing the screen says how).

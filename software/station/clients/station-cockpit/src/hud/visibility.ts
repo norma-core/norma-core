@@ -40,6 +40,8 @@ export interface ViewVisibilityReport {
   /** The least and the most fraction of objects in frame at one sample. */
   min: number;
   max: number;
+  /** The station camera the view stood at and looked through, by its key on the bench, where it did: the report is then of that one moment. */
+  through?: string;
 }
 
 /** An object the camera may see, as a box about it. */

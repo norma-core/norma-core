@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { commands, st3215 } from '@normacore/station-client';
 import type { StationFacts } from '../bench/facts.ts';
 import type { RobotDrawn } from './bench.ts';
+import { fieldOf } from '../bench/field.ts';
 import { placeOf } from '../bench/place.ts';
 import type { MotionTiming } from '../bench/motion.ts';
 import type { BenchWorld, SiteWorld, StationForAgent, ServoWorld, World } from './methods.ts';
@@ -73,7 +74,7 @@ function worldWith(servos: ServoWorld, changes = new ChangeLog()): World {
     // A bench with nothing placed on it, which draws the Lamp: what is wrong here is the servos' own.
     bench: () => ({ describe: () => ({ robots: [], cameras: [], links: [], notes: [], problems: [] }), drawn: () => ({ robots: [LAMP_DRAWN], streams: [] }) }) as unknown as BenchWorld,
     servos: () => servos,
-    views: () => ({ views: () => [], cameras: () => [], setCamera: () => undefined, removeCamera: () => false, visibility: async () => ({ view: '', samples: 0, objects: [], overall: 0, min: 0, max: 0 }) }),
+    views: () => ({ views: () => [], cameras: () => [], setCamera: () => undefined, removeCamera: () => false, fieldOf: () => fieldOf(null), visibility: async () => ({ view: '', samples: 0, objects: [], overall: 0, min: 0, max: 0 }) }),
     signals: () => ({ find: () => [], lanes: () => [], room: 8, automatic: () => true, pin: () => false, unpin: () => undefined, leaveToConsole: () => false, extent: () => null, read: async (_ids, from, to) => ({ first: from, last: to, frames: [], series: new Map() }) }),
   };
   return {

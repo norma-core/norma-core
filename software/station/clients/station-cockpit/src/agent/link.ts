@@ -193,6 +193,7 @@ export function agentWorld(model: ConsoleModel): World {
     cameras: () => [...site.viewCameras.values()],
     setCamera: (camera) => site.setViewCamera(camera),
     removeCamera: (name) => site.removeViewCamera(name),
+    fieldOf: (key) => site.fieldOf(key),
     visibility: (view, samples) => {
       const ask = model.visibility;
       if (!ask) {

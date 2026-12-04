@@ -11,9 +11,12 @@
 import { applyEdit } from '../layout/edits.ts';
 import { orbitToJson, parseOrbit } from '../layout/orbit.ts';
 import { parseShot, shotToJson } from '../layout/shots.ts';
-import { DEFAULT_CAMERA, type ViewCamera } from '../layout/views.ts';
+import { DEFAULT_CAMERA, defaultViewCamera, type ViewCamera } from '../layout/views.ts';
+import { fieldSaid } from '../bench/field.ts';
 import { asAgent, receiptAnswer, type AgentAnswer, type SiteWorld, type World } from './methods.ts';
+import type { CameraForAgent } from './bench.ts';
 import { stationCameraNamed, targetsNamed } from './names.ts';
+import { unqualified } from '../console/sites.ts';
 
 const ok = (result: unknown): AgentAnswer => ({ ok: true, result });
 const fail = (message: string, problems?: string[]): AgentAnswer => ({ ok: false, error: problems && problems.length > 0 ? { message, problems } : { message } });
@@ -28,9 +31,33 @@ function noSite(world: World, site?: string): string {
     : `there is no site ${JSON.stringify(site)}; the console shows ${sites.join(', ') || 'none'}`;
 }
 
-/** A camera as an agent is told of it. */
+/** A camera as an agent is told of it: where it stands at a station camera, that one by its key, and its orbit is not walked. */
 function cameraForAgent(camera: ViewCamera): Record<string, unknown> {
-  return { name: camera.name, orbit: orbitToJson(camera.orbit), ...(camera.shot === undefined ? {} : { shot: camera.shot }) };
+  return {
+    name: camera.name,
+    ...(camera.through === undefined ? {} : { through: camera.through }),
+    orbit: orbitToJson(camera.orbit),
+    ...(camera.shot === undefined ? {} : { shot: camera.shot }),
+  };
+}
+
+/**
+ * Why the bench does not draw a station camera, where it does not: placed
+ * nowhere, hidden, or of a stream no component shows. A frustum is drawn
+ * from where it is drawn, and a view stands where it is, so neither can be
+ * of one the bench does not draw.
+ */
+function undrawn(camera: CameraForAgent): string | null {
+  if (!camera.place) {
+    return 'it is placed nowhere, so the bench does not draw it (bench.place places it)';
+  }
+  if (camera.hidden) {
+    return 'it is hidden, so the bench does not draw it (bench.set with "hidden": false shows it)';
+  }
+  if (camera.stream === null) {
+    return 'its stream is of a kind no component shows, so the bench does not draw it';
+  }
+  return null;
 }
 
 /** A site's views and cameras as an agent is told of them. */
@@ -53,10 +80,13 @@ function list(world: World, site?: string): AgentAnswer {
   const said = sites.map((at) => {
     const views = at.views().views();
     const cameras = at.views().cameras();
+    const stations = cameras.some((camera) => camera.through !== undefined) ? at.bench().describe().cameras : [];
+    const standing = (camera: ViewCamera): string =>
+      camera.through === undefined ? camera.name : `${camera.name} (at station camera ${stations.find((station) => station.key === camera.through)?.label ?? camera.through})`;
     return (
       `site ${at.id} (${at.label}): ${views.length} view${views.length === 1 ? '' : 's'}` +
       (views.length === 0 ? '' : ` — ${views.map((view) => `${view.view} through ${view.camera}`).join(', ')}`) +
-      `; cameras ${cameras.map((camera) => camera.name).join(', ') || 'none'}`
+      `; cameras ${cameras.map(standing).join(', ') || 'none'}`
     );
   });
   return ok({ words: said.join('\n'), sites: sites.map(siteForAgent) });
@@ -95,7 +125,7 @@ function setCamera(world: World, params: unknown, site?: string): AgentAnswer {
     return fail(noSite(world, site));
   }
   if (typeof params !== 'object' || params === null || Array.isArray(params)) {
-    return fail('views.camera takes { "camera"?: "main", "orbit": ... } or { "camera"?: "main", "shot": ... }');
+    return fail('views.camera takes { "camera"?: "main", "orbit": ... }, { "camera"?: "main", "shot": ... } or { "camera"?: "main", "through": "Camera 1" }');
   }
   const asked = params as Record<string, unknown>;
   // Where none is named, the camera of the site's first bench view: `main`, unless that view was pointed at another, and where no view is on the screen.
@@ -104,6 +134,9 @@ function setCamera(world: World, params: unknown, site?: string): AgentAnswer {
     return fail(cameraAsked.problem);
   }
   const { name } = cameraAsked;
+  if (asked.through !== undefined) {
+    return standAt(world, at, name, asked);
+  }
   if (asked.shot !== undefined) {
     if (asked.orbit !== undefined) {
       return fail('a camera takes a cinematic shot or an orbit, not both');
@@ -151,15 +184,50 @@ function frustumWrong(name: string, at: SiteWorld): string | null {
   if (views.some((entry) => entry.view === name) || cameras.some((entry) => entry.name === name)) {
     return null;
   }
-  const there = `a frustum is of one of the site's views (${views.map((entry) => entry.view).join(', ') || 'none'}) or of a camera they may look through (${cameras.map((entry) => entry.name).join(', ') || 'none'})`;
   const station = stationCameraNamed(name, at.bench().describe().cameras, at.id);
   if ('camera' in station) {
-    const shown = station.camera.place
-      ? 'the bench draws it where it is placed, in every view of the site, as a small camera body with a lens and an arrow along where it looks'
-      : 'it is placed nowhere, so the bench does not draw it (bench.place places it; there it is a small camera body with a lens and an arrow along where it looks)';
-    return `${JSON.stringify(name)} is a station camera, and the bench draws no frustum for one: ${shown}; ${there}`;
+    const why = undrawn(station.camera);
+    return why === null ? null : `the bench draws no frustum of station camera ${JSON.stringify(name)}: ${why}`;
   }
+  const there = `a frustum is of one of the site's views (${views.map((entry) => entry.view).join(', ') || 'none'}), of a camera they may look through (${cameras.map((entry) => entry.name).join(', ') || 'none'}), or of a station camera on the bench`;
   return `site ${at.id} has no view or view camera ${JSON.stringify(name)}; ${there}`;
+}
+
+/**
+ * `views.camera` with `through`: the camera stands at a station camera on
+ * the bench and looks the way it looks, with its field of view, going
+ * where an arm carries it. Its orbit is kept, unwalked, for the next views.camera
+ * that gives one; the receipt says the field of view and what was assumed.
+ */
+function standAt(world: World, at: SiteWorld, name: string, asked: Record<string, unknown>): AgentAnswer {
+  const unknown = Object.keys(asked).filter((field) => field !== 'camera' && field !== 'through');
+  if (unknown.length > 0) {
+    return fail(`with "through", views.camera takes "camera" and "through"; not ${unknown.map((field) => `"${field}"`).join(', ')}`);
+  }
+  const station = stationCameraNamed(asked.through, at.bench().describe().cameras, at.id);
+  if ('problem' in station) {
+    return fail(station.problem);
+  }
+  const why = undrawn(station.camera);
+  if (why !== null) {
+    return fail(`camera ${name} cannot stand at station camera ${station.camera.label}: ${why}`);
+  }
+  const was = at.views().cameras().find((camera) => camera.name === name) ?? { ...defaultViewCamera(), name };
+  const camera: ViewCamera = { name, orbit: was.orbit, ...(was.shot === undefined ? {} : { shot: was.shot }), through: station.camera.key };
+  return receiptAnswer(asAgent(world, () => at.views().setCamera(camera)).receipt);
+}
+
+/** The station cameras among the frustums a view is asked to draw, by their labels, with what each takes in, in words. */
+function stationFrustums(names: readonly string[], at: SiteWorld): { label: string; field: string }[] {
+  const views = at.views();
+  const stations = at.bench().describe().cameras;
+  return names.flatMap((name) => {
+    if (views.views().some((entry) => entry.view === name) || views.cameras().some((entry) => entry.name === name)) {
+      return [];
+    }
+    const station = stationCameraNamed(name, stations, at.id);
+    return 'camera' in station ? [{ label: station.camera.label, field: fieldSaid(views.fieldOf(station.camera.key)) }] : [];
+  });
 }
 
 /** `views.view`: which camera a view looks through, and whose frustums it draws. */
@@ -228,7 +296,17 @@ function setView(world: World, params: unknown, site?: string): AgentAnswer {
   if (after === tree) {
     return fail('the view was not changed', problems);
   }
-  return receiptAnswer(asAgent(world, () => state.set(after)).receipt, { problems });
+  // A station camera's frustum is drawn as wide as it takes in, which is said, with what was assumed of it.
+  const stations = Array.isArray(frustums) ? stationFrustums(frustums as string[], at) : [];
+  return receiptAnswer(
+    asAgent(world, () => {
+      state.set(after);
+      for (const station of stations) {
+        world.changes().record({ site: at.id, view, said: `draws station camera ${station.label}'s frustum ${station.field}` });
+      }
+    }).receipt,
+    { problems },
+  );
 }
 
 /** `views.remove`: take a named camera out of a site, when no view uses it. */
@@ -274,7 +352,9 @@ async function visibility(world: World, params: unknown, site?: string): Promise
     return fail(`there is no view ${JSON.stringify(view)} on site ${at.id}; the views are ${at.views().views().map((entry) => entry.view).join(', ') || 'none'}`);
   }
   try {
-    return ok({ ...(await at.views().visibility(view, samples)), site: at.id });
+    // A view that stands at a station camera is said to: the station camera by its key in its site, as views.list gives it.
+    const report = await at.views().visibility(view, samples);
+    return ok({ ...report, ...(report.through === undefined ? {} : { through: unqualified(report.through)?.key ?? report.through }), site: at.id });
   } catch (error) {
     return fail(error instanceof Error ? error.message : String(error));
   }

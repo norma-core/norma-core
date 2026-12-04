@@ -6,6 +6,7 @@ import { StationSession } from '../session/station.svelte.ts';
 import { Timeline } from '../timeline/store.svelte.ts';
 import { loadWindow, type SeriesSlice } from '../timeline/history.ts';
 import { streamOf } from '../bench/facts.ts';
+import { fieldOf, fieldSaid, type FieldOfView } from '../bench/field.ts';
 import { ROBOT_PREFIX } from '../bench/document.ts';
 import { DEFAULT_CAMERA, defaultViewCamera, type ViewCamera } from '../layout/views.ts';
 import { deviceFor, type RobotDevice } from '../robot/identify.ts';
@@ -243,6 +244,19 @@ export class SiteModel {
     this.motionNote = text;
   }
 
+  /**
+   * What a station camera of the site takes in (`bench/field.ts`): its
+   * frames' shape where it has shown one, a thermal camera's picture's
+   * where one is drawn.
+   */
+  fieldOf(key: string): FieldOfView {
+    const session = this.session;
+    const status = session.cameraStatus(key);
+    const current = session.cameraInfo(key)?.current ?? null;
+    const picture = session.thermalPicture(key);
+    return fieldOf(picture ?? (status?.width ? status : null) ?? current);
+  }
+
   /** One of the site's view cameras, by name; `main` where none is named. */
   viewCamera(name = DEFAULT_CAMERA): ViewCamera | null {
     return this.viewCameras.get(name) ?? null;
@@ -261,12 +275,15 @@ export class SiteModel {
       return;
     }
     const views = this.viewsThrough(camera.name);
-    const walk = orbitSaid(camera.orbit);
+    // A camera that stands at a station camera walks nothing, and is there at once.
+    const station = camera.through === undefined ? null : this.session.bench.resolved.cameras.find((one) => one.key === camera.through);
+    const walk =
+      camera.through === undefined ? orbitSaid(camera.orbit) : `stands at station camera ${station?.label ?? camera.through} and looks the way it looks, seeing ${fieldSaid(this.fieldOf(camera.through))}`;
     this.changes?.record(
       views.length > 0
         ? views.map((view) => ({ site: this.id, view, camera: camera.name, said: `looks through ${camera.name}, which ${walk}` }))
         : [{ site: this.id, camera: camera.name, said: `${was ? 'now' : 'made: it'} ${walk}` }],
-      { glideMs: views.length > 0 && was ? camera.orbit.travel * 1000 : 0 },
+      { glideMs: views.length > 0 && was && camera.through === undefined ? camera.orbit.travel * 1000 : 0 },
     );
   }
 
@@ -432,6 +449,7 @@ export class SiteModel {
         note: cameraNote(session.cameraStatus(camera.key)),
         place: camera.place,
         materials: camera.materials,
+        field: this.fieldOf(camera.key),
       });
     }
 
@@ -452,6 +470,7 @@ export class SiteModel {
         palette: 'iron',
         held: session.thermalHeld(camera.key) !== null,
         picture: session.thermalPicture(camera.key),
+        field: this.fieldOf(camera.key),
       });
     }
 

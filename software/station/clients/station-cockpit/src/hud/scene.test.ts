@@ -28,6 +28,7 @@ import { themeCss, type HudTheme } from './theme.ts';
 import { DEFAULT_THEME, DIRECTIONS } from './themes.ts';
 import type { LayoutNode } from '../layout/tree.ts';
 import { TRACE_SAMPLES } from '../console/trace.ts';
+import { fieldOf } from '../bench/field.ts';
 import { placeOf } from '../bench/place.ts';
 
 /** The one site most of these tests show, and how its keys are qualified in what the scene says of it. */
@@ -472,9 +473,10 @@ describe('camera tiles', () => {
     const standing: CameraInput = camera(b, { label: 'Bench', place: placeOf({ at: { x: 1.1, y: 0.5, z: 0.7 }, front: { x: -1.1, y: -0.5, z: -0.7 } }) });
     const scene = sceneOf({ ...base, lanes: [], robots: [arm], cameras: [onWrist, standing], layout: tree });
     const tileOf = (key: string): Rect => scene.regions.placed.find((at) => at.component.kind === 'camera' && at.component.key === key)!.rect;
+    // Each with what it takes in, as its frustum is drawn: assumed, where the camera has said nothing of it.
     expect(scene.benches[0]!.cameras).toEqual([
-      { key: q(a), label: 'Wrist', place: { ...onWrist.place!, on: q(arm.id) }, color: DEFAULT_THEME.cameraColors[0] },
-      { key: q(b), label: 'Bench', place: standing.place, color: DEFAULT_THEME.cameraColors[1] },
+      { key: q(a), label: 'Wrist', place: { ...onWrist.place!, on: q(arm.id) }, color: DEFAULT_THEME.cameraColors[0], field: fieldOf(null) },
+      { key: q(b), label: 'Bench', place: standing.place, color: DEFAULT_THEME.cameraColors[1], field: fieldOf(null) },
     ]);
     // A robot on that robot is on it in the site, too; one on the bench is as it was said.
     const onArm = sceneOf({ ...base, lanes: [], robots: [arm, { ...arm, id: 'bus:B|0', place: placeOf({ on: arm.id, link: 'gripperframe' }) }], layout: defaultTree({ cameras: [], robots: [arm.id, 'bus:B|0'] }) });
@@ -1041,6 +1043,30 @@ describe('several sites', () => {
     expect(scene.benches[0]!.orbit.points[0]).toMatchObject({ name: 'overhead', elevation: 78 });
     expect(scene.benches[1]!.orbit.points[0]!.target).toEqual({ robot: q('bus:A|0') });
     expect(scene.regions.sites[0]!.benches).toHaveLength(2);
+  });
+
+  it('stand a view at a station camera its camera looks through, where that camera is on the bench, with what it takes in', () => {
+    // Catches a view sent to stand at a camera the bench does not draw: it would have nowhere to stand, and should walk its orbit.
+    const arm: RobotInput = { id: 'bus:A|0', label: 'Arm', pose: [0.5], place: placeOf({}) };
+    const top: CameraInput = { key: 'camera:top', label: 'Top', place: placeOf({ at: { x: 0, y: 0.8, z: 0.3 }, front: { x: 0, y: -1, z: -0.3 } }), field: fieldOf({ width: 1280, height: 720 }) };
+    const loose: CameraInput = { key: 'camera:loose', label: 'Loose' };
+    const tree = row([component('bench', undefined, {}, { camera: 'main' }), component('bench', 'close', {}, { camera: 'close' })]);
+    const viewCameras = new Map([
+      [
+        SITE,
+        new Map([
+          ['main', { name: 'main', orbit: parseOrbit('overhead'), through: 'camera:top' }],
+          ['close', { name: 'close', orbit: parseOrbit('overhead'), through: 'camera:loose' }],
+        ]),
+      ],
+    ]);
+    const scene = buildScene(consoleOf([siteOf(SITE, { robots: [arm], cameras: [top, loose] })], { layout: tree, viewCameras }));
+    expect(scene.benches.map((bench) => [bench.view, bench.through])).toEqual([
+      ['default', q('camera:top')],
+      ['close', null],
+    ]);
+    // What the camera takes in goes with it: its frames' shape, and the angle across assumed.
+    expect(scene.benches[0]!.cameras.map((camera) => [camera.key, camera.field])).toEqual([[q('camera:top'), { across: 60, down: expect.closeTo(35.98, 2), aspect: 1280 / 720, assumed: true, frames: { width: 1280, height: 720 } }]]);
   });
 
   it('draw nothing of a component in a site the console does not show', () => {

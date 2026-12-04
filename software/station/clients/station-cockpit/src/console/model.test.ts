@@ -406,6 +406,17 @@ describe('every change to what the console shows is logged where it is made', ()
     // A tree that gives a view already shown another orbit sets its camera gliding too.
     model.setLayout(row([component('bench', undefined, {}, { orbit: { points: ['front', 'right'], travel: 4 } }), component('signals')]));
     expect(changes()[4]).toMatchObject({ change: 5, doneAtMs: clock.now + 4000 });
+    // A camera that stands at a station camera walks nothing and is there at once; its receipt says what it sees with, and what was assumed.
+    sites[0]!.setViewCamera({ ...walk, through: 'camera:top' });
+    expect(changes()[5]).toMatchObject({ change: 6, doneAtMs: clock.now });
+    expect(changes()[5]!.changed).toEqual([
+      {
+        site: 'bench-a',
+        view: 'default',
+        camera: 'main',
+        said: "looks through main, which stands at station camera camera:top and looks the way it looks, seeing 60° across and 46.8° down (4:3, as it has shown no frame yet); the 60° across is assumed: nothing the console reads says this camera's own",
+      },
+    ]);
   });
 
   it('says who made a change: a person at the screen, the agent for what its call alters, the station for what its connection does', () => {

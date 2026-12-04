@@ -31,6 +31,7 @@ import { visibilityReport, type VisibilityBox, type VisibilityPose, type ViewVis
 import { NAME_RAYS, namePoints, shareHidden, type Solid } from './behind.ts';
 import type { NameSpot } from './labels.ts';
 import type { Rect, SceneBenchCamera } from './scene.ts';
+import type { FieldOfView } from '../bench/field.ts';
 import { sameRobotStyle, type RobotStyle } from './theme.ts';
 
 /**
@@ -154,6 +155,16 @@ export interface ViewFrustum {
   label?: string;
   pose: ViewCameraPose;
   color: number;
+  /** The camera's own up, where it has one: a station camera may be turned about where it looks. The world's up where not said. */
+  up?: Vec3;
+}
+
+/** Where a station camera on the bench is, as drawn: its lens, the way it looks and its up, all in the bench's frame, with what it takes in. */
+export interface StationPose {
+  position: Vec3;
+  forward: Vec3;
+  up: Vec3;
+  field: FieldOfView;
 }
 
 /** The shapes of a camera's parts. */
@@ -181,6 +192,8 @@ interface Fixed {
   place: Place;
   /** The colour that is this camera's own. */
   color: number;
+  /** What it takes in: its frustum is drawn with it, and a view through it sees with it. */
+  field: FieldOfView;
   /** The camera as drawn, its lens at the node's origin; null where its robot has no link of that name, and until its robot is there. */
   at: Container3D | null;
   /** What a camera on the bench stands on, the camera at its top; null for one on a robot. */
@@ -283,6 +296,10 @@ export class BenchView {
   private aimed = false;
   /** The farthest any point of the orbit stands from what it looks at; the floor is sized by it. */
   private floorFor = 3;
+  /** The station camera this view's camera stands at and looks through, by its key; null while it walks its orbit. */
+  private through: string | null = null;
+  /** The up the camera was last turned to looking through a station camera. */
+  private throughUp: Vec3 = [0, 1, 0];
 
   constructor(private readonly geometries: MeshGeometries) {
     this.view = new View3D({ width: 1, height: 1, cull: 'off', toneMapping: AS_LIT, shadowQuality: 'medium', passes: [] });
@@ -326,6 +343,82 @@ export class BenchView {
     this.go(now, glide, ease, true);
   }
 
+  /**
+   * Has the view's camera stand at a station camera on the bench and look
+   * the way it looks, with its field of view, going wherever an arm carries
+   * it; or, with null, walk its orbit again, going back to it from where it
+   * stood in the time the orbit gives a move. The station camera's own body
+   * is not drawn meanwhile: it would stand in the way.
+   */
+  setThrough(key: string | null, now: number = performance.now()): void {
+    if (key === this.through) {
+      return;
+    }
+    const was = this.through;
+    this.through = key;
+    if (was !== null) {
+      this.showBody(was, true);
+      if (key === null) {
+        this.go(now, this.orbit.travel * 1000, ease, true);
+      }
+    }
+    this.aimed = false;
+  }
+
+  /** Where a station camera on the bench is now, which way it looks and its up, with what it takes in; null until it is drawn there. */
+  stationPose(key: string): StationPose | null {
+    const fixed = this.cameras.get(key);
+    const at = fixed?.at;
+    if (!fixed || !at || at.parent?.worldVisible === 0) {
+      return null;
+    }
+    const eye = at.toGlobal(ORIGIN, new Vector3());
+    const ahead = at.toGlobal(AHEAD, new Vector3());
+    const top = at.toGlobal(TOP, new Vector3());
+    const forward: Vec3 = [ahead.x - eye.x, ahead.y - eye.y, ahead.z - eye.z];
+    const up: Vec3 = [top.x - eye.x, top.y - eye.y, top.z - eye.z];
+    const along = Math.hypot(...forward);
+    const upward = Math.hypot(...up);
+    // A stand still rising from nothing has no size yet, and so no way it looks.
+    if (along < 1e-9 || upward < 1e-9) {
+      return null;
+    }
+    return {
+      position: [eye.x, eye.y, eye.z],
+      forward: [forward[0] / along, forward[1] / along, forward[2] / along],
+      up: [up[0] / upward, up[1] / upward, up[2] / upward],
+      field: fixed.field,
+    };
+  }
+
+  /**
+   * A station camera's frustum to draw: from its lens, the way it looks, as
+   * wide as it takes in, out to as far as the middle of what stands on the
+   * bench and no nearer than half a metre.
+   */
+  stationFrustum(key: string): { pose: ViewCameraPose; up: Vec3 } | null {
+    const at = this.stationPose(key);
+    if (!at) {
+      return null;
+    }
+    const { position, forward, up, field } = at;
+    const reach = Math.max(STATION_REACH, Math.hypot(this.sight.centre[0] - position[0], this.sight.centre[1] - position[1], this.sight.centre[2] - position[2]));
+    const back = reach / 1.6;
+    return {
+      pose: {
+        position,
+        look: [position[0] + forward[0] * back, position[1] + forward[1] * back, position[2] + forward[2] * back],
+        direction: [-forward[0], -forward[1], -forward[2]],
+        lens: field.down,
+        near: 0.005,
+        far: reach,
+        aspect: field.aspect,
+        back,
+      },
+      up,
+    };
+  }
+
   /** Where this view's camera is now, or null before the camera has been placed. */
   cameraPose(): ViewCameraPose | null {
     const at = this.placed;
@@ -350,7 +443,8 @@ export class BenchView {
     const wanted = new Set<string>();
     for (const frustum of frustums) {
       wanted.add(frustum.id);
-      const key = JSON.stringify(frustum.pose);
+      // A station camera turned about where it looks has the same pose and another up.
+      const key = JSON.stringify([frustum.pose, frustum.up ?? null]);
       const kept = this.frustums.get(frustum.id);
       if (kept?.key === key) {
         continue;
@@ -386,6 +480,18 @@ export class BenchView {
     const laps = this.orbit.loop && this.orbit.repeat === 'forever' ? points.length : Math.max(1, points.length - 1);
     const cycle = still ? 0 : laps * (Math.max(0, this.orbit.dwell) + Math.max(0, this.orbit.travel));
     const count = still ? 1 : Math.max(2, Math.min(64, Math.trunc(samples)));
+    // A view that looks through a station camera sees from there alone, as it stands now.
+    const standing = this.through === null ? null : this.stationPose(this.through);
+    if (standing && this.placed) {
+      const { position, forward } = standing;
+      const at = this.placed;
+      return {
+        ...visibilityReport(viewId, boxes, [
+          { position, direction: [-forward[0], -forward[1], -forward[2]], lens: at.lens, aspect: this.rect.w / Math.max(1, this.rect.h), near: 0.005, far: at.back * 40 },
+        ]),
+        through: this.through!,
+      };
+    }
     const poses: VisibilityPose[] = [];
     for (let index = 0; index < count; index += 1) {
       const at = this.stanceAt(this.started + (still ? 0 : (cycle * index) / count) * 1000);
@@ -404,8 +510,8 @@ export class BenchView {
   /** A frustum to look at: a faint volume from the eye to beyond what it looks at, and its twelve edges. */
   private frustumMeshes(frustum: ViewFrustum): { volume: Mesh3D; edges: Mesh3D } {
     const { pose, color } = frustum;
-    const { right, up } = cameraBasis(pose.direction);
     const forward: Vec3 = [-pose.direction[0], -pose.direction[1], -pose.direction[2]];
+    const { right, up } = frustum.up ? basisWith(forward, frustum.up) : cameraBasis(pose.direction);
     const far = Math.max(0.5, Math.min(pose.far, Math.max(0.5, pose.back * 1.6)));
     const near = Math.max(0.01, far / 200);
     const tanUp = Math.tan((pose.lens * Math.PI) / 360);
@@ -474,6 +580,13 @@ export class BenchView {
         this.raiseStand(fixed, now);
       }
     }
+    // A view that looks through a station camera stands where it is, as an arm carries it: there is no orbit to walk, and no bench to take in.
+    const standing = this.through === null ? null : this.stationPose(this.through);
+    if (standing) {
+      this.frameAt = 0;
+      this.reframe = null;
+      return this.lookThrough(this.through!, standing) || moved;
+    }
     if (this.frameAt !== 0 && now >= this.frameAt) {
       // The bench has stopped changing: now the camera goes to take all of it in, once.
       this.frameAt = 0;
@@ -538,11 +651,13 @@ export class BenchView {
     for (const camera of cameras) {
       wanted.add(camera.key);
       const said = JSON.stringify([camera.place, camera.color]);
-      if (this.cameras.get(camera.key)?.said === said) {
+      const kept = this.cameras.get(camera.key);
+      if (kept?.said === said) {
+        kept.field = camera.field;
         continue;
       }
-      this.takeDown(this.cameras.get(camera.key));
-      const fixed: Fixed = { said, place: camera.place, color: camera.color, at: null, stand: null, rising: null };
+      this.takeDown(kept);
+      const fixed: Fixed = { said, place: camera.place, color: camera.color, field: camera.field, at: null, stand: null, rising: null };
       this.cameras.set(camera.key, fixed);
       this.putUp(fixed, now);
       changed = true;
@@ -567,7 +682,8 @@ export class BenchView {
    */
   cameraPoint(key: string, out: Point, above = 0): Point | null {
     const at = this.cameras.get(key)?.at;
-    if (!at || at.worldVisible === 0) {
+    // The camera this view looks through is where the eye is: its name would be written over everything.
+    if (!at || at.worldVisible === 0 || key === this.through) {
       return null;
     }
     at.toGlobal(ORIGIN, this.scratch);
@@ -1235,6 +1351,50 @@ export class BenchView {
   }
 
   /**
+   * Puts the camera at a station camera, looking the way it looks and turned
+   * as it is, seeing at least all it takes in: its height, or its width where
+   * the view is narrower than its picture. The fog is set as `aim` sets it,
+   * from the middle of the bench. Says whether the camera moved.
+   */
+  private lookThrough(key: string, at: StationPose): boolean {
+    this.showBody(key, false);
+    const aspect = this.rect.w / Math.max(1, this.rect.h);
+    const tanDown = Math.max(Math.tan((at.field.down * Math.PI) / 360), Math.tan((at.field.across * Math.PI) / 360) / aspect);
+    const lens = (2 * Math.atan(tanDown) * 180) / Math.PI;
+    const { position, forward, up } = at;
+    const c = this.sight.centre;
+    const back = Math.max(STATION_REACH, Math.hypot(c[0] - position[0], c[1] - position[1], c[2] - position[2]));
+    const look: Vec3 = [position[0] + forward[0] * back, position[1] + forward[1] * back, position[2] + forward[2] * back];
+    const direction: Vec3 = [-forward[0], -forward[1], -forward[2]];
+    const was = this.placed;
+    if (this.aimed && was && was.lens === lens && sameVec(was.look, look) && sameVec(was.direction, direction) && sameVec(this.throughUp, up)) {
+      return false;
+    }
+    const camera = this.view.camera;
+    camera.fov = lens;
+    camera.near = 0.005;
+    camera.far = back * 40;
+    camera.position.set(position[0], position[1], position[2]);
+    camera.lookAt({ x: look[0], y: look[1], z: look[2] }, { x: up[0], y: up[1], z: up[2] });
+    const scale = fitDistance(this.sight, direction, lens, this.rect.w, this.rect.h);
+    this.haze.near = back + scale * FOG_NEAR;
+    this.haze.far = back + scale * FOG_FAR;
+    this.placed = { look, direction, lens, sight: this.sight, distance: 1, back, hold: 0 };
+    this.throughUp = up;
+    this.aimed = true;
+    return true;
+  }
+
+  /** Shows a station camera's body, or leaves it undrawn while a view looks through it. */
+  private showBody(key: string, shown: boolean): void {
+    for (const piece of this.cameras.get(key)?.at?.children ?? []) {
+      if (piece.visible !== shown) {
+        piece.visible = shown;
+      }
+    }
+  }
+
+  /**
    * Where the link a viewpoint names is in the scene: the origin of the
    * link's own frame, which the robot's joints carry. Null where it names
    * none, or the robot as it is drawn has no link of that name.
@@ -1369,6 +1529,25 @@ function sameSight(a: Sight, b: Sight): boolean {
 
 /** The point a camera's lens is at, in the camera's own frame. */
 const ORIGIN = { x: 0, y: 0, z: 0 };
+/** A point ahead of a camera's lens, and one above it, in its own frame: it looks along +z, its top +y. */
+const AHEAD = { x: 0, y: 0, z: 1 };
+const TOP = { x: 0, y: 1, z: 0 };
+/** The least distance a station camera's frustum reaches, and a view through one keeps its fog beyond, in metres. */
+const STATION_REACH = 0.5;
+
+/** Two vectors alike to well under what can be seen. */
+function sameVec(a: Vec3, b: Vec3): boolean {
+  return Math.abs(a[0] - b[0]) < 1e-7 && Math.abs(a[1] - b[1]) < 1e-7 && Math.abs(a[2] - b[2]) < 1e-7;
+}
+
+/** The right and the up of a camera looking along `forward` and turned so that its top is towards `top`. */
+function basisWith(forward: Vec3, top: Vec3): { right: Vec3; up: Vec3 } {
+  const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+  const side = cross(forward, top);
+  const size = Math.hypot(...side) || 1;
+  const right: Vec3 = [side[0] / size, side[1] / size, side[2] / size];
+  return { right, up: cross(right, forward) };
+}
 /** A shape the library stands upright, laid along the gaze: its +y becomes the camera's +z. */
 const LYING = { x: Math.PI / 2, y: 0, z: 0 };
 /** One part of what the console puts on the bench: fixed to its node, and casting no shadow, as the bench casts none for it. */

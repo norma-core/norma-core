@@ -640,8 +640,8 @@ export class HudRenderer {
       // The frustums another view asks to see: its site's other views, by name or all, in colours of their own.
       const wanted = bench.frustums;
       const peers: ViewFrustum[] = [];
-      if (wanted === 'all' || Array.isArray(wanted)) {
-        const named = wanted === 'all' ? null : (wanted as unknown[]).filter((entry): entry is string => typeof entry === 'string');
+      const named = Array.isArray(wanted) ? (wanted as unknown[]).filter((entry): entry is string => typeof entry === 'string') : null;
+      if (wanted === 'all' || named) {
         let colour = 0;
         for (const peer of scene.benches) {
           if (peer.site !== bench.site || peer.id === bench.id) {
@@ -656,7 +656,6 @@ export class HudRenderer {
           }
         }
       }
-      at.view.setFrustums(peers);
       for (const robot of bench.robots) {
         labelsOn.add(`${bench.id}:${robot.id}`);
         const model = at.view.robot(robot.id);
@@ -693,6 +692,19 @@ export class HudRenderer {
       }
       // Each camera on the bench is drawn where it is, in the colour that is its own, with its name over it in the same; the name follows it as the arm carries it.
       at.view.setCameras(bench.cameras);
+      // A view may stand at a station camera and look through it; and draw a station camera's frustum, named, in that camera's own colour,
+      // from where the camera is drawn. Not the one it looks through: that frustum is the whole of the view.
+      at.view.setThrough(bench.through);
+      for (const camera of bench.cameras) {
+        if (!named || camera.key === bench.through || !(named.includes(camera.label) || named.includes(unqualified(camera.key)?.key ?? camera.key))) {
+          continue;
+        }
+        const frustum = at.view.stationFrustum(camera.key);
+        if (frustum) {
+          peers.push({ id: camera.key, label: camera.label, pose: frustum.pose, up: frustum.up, color: camera.color });
+        }
+      }
+      at.view.setFrustums(peers);
       for (const camera of bench.cameras) {
         const tagKey = `${bench.id}:${camera.key}`;
         onBench.add(tagKey);
