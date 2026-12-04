@@ -39,10 +39,11 @@ npm start                 # opened on its form; `npm start -- --station host:888
                           # (with the link the console draws on while its window is hidden, minimised or covered;
                           # without it the page rests there)
 node scripts/agent.mjs agent.describe                    # every method, with what it takes
-node scripts/agent.mjs console.describe | layout.get | layout.apply '<edit as JSON>' | bench.orbit '<orbit as JSON>' | layout.undo
+node scripts/agent.mjs console.describe | layout.get | layout.apply '<edit as JSON>' | bench.orbit '<orbit as JSON>'
 node scripts/agent.mjs console.wait '{"change":41}'      # until that change is done (its receipt gave the number); the latest where none is named
 node scripts/agent.mjs console.changes '{"since":41}'    # the changes made after it, whoever made them, a line each; all that are kept where none is named
 node scripts/agent.mjs console.restore '{"to":40}'       # the screen's arrangement back as it stood after that change, as a change of its own; 0 for the console as found
+                                                         # (the one way back: a tree's or a bench's change is taken back by restoring to the number before it)
 node scripts/agent.mjs --site <id> views.camera '{"camera":"hero","shot":{"shot":"arc","arc":180}}'   # a named camera, or its orbit: views.list says them
 node scripts/agent.mjs --site <id> views.view '{"view":"inspect","camera":"main","frustums":"all"}'   # a view's camera, and whose frustums it draws
 node scripts/agent.mjs --site <id> views.visibility '{"view":"default","samples":16}'                  # what a view keeps in frame over its orbit; view_snapshot is the MCP tool for one view's picture
@@ -54,7 +55,7 @@ node scripts/agent.mjs --site <id> signals.history '{"signal":{"robot":"bus:…"
 node scripts/agent.mjs --site <id> signals.pin '{"signals":[{"bus":"…","motor":3},{"bus":"…","motor":3,"field":"current"}],"only":true}'   # the lanes the site shows; signals.unpin takes one off, or with none named leaves them to the console again
 node scripts/agent.mjs sites.add '{"address":"robot.local:8889"}'  # a station attached, even from the first screen; no command is sent
 node scripts/agent.mjs --site <id> sites.remove             # a site taken out; it must be named
-node scripts/agent.mjs bench.describe | bench.apply '{"op":"set","key":"bus:…","change":{…}}' | bench.undo
+node scripts/agent.mjs bench.describe | bench.apply '{"op":"set","key":"bus:…","change":{…}}'
 node scripts/agent.mjs bench.apply '{"op":"setCamera","key":"camera:…","change":{"place":{"on":"bus:…","link":"gripperframe"}}}'
 node scripts/agent.mjs bench.apply '{"op":"set","key":"bus:…","change":{"place":{"at":{"x":0,"y":0.4,"z":-0.6},"up":{"x":0,"y":0,"z":1}}}}'   # an arm on the far wall
 node scripts/agent.mjs bench.apply '{"op":"set","key":"bus:…","change":{"materials":{"body":"#f26b1d","servos":"#1b1b1b","links":{"gripper":{"body":"#ffffff"}}}}}'   # printed orange, a white gripper
@@ -158,7 +159,6 @@ src/layout/views.ts  the named view cameras of a site: the default main, how a v
 src/layout/shots.ts  the cinematic shots an agent may ask for, expanded into orbits around the bench or one robot
 src/layout/motion.ts the screen going from one arrangement of the tree to another: every component between where it was and where it goes
 src/layout/edits.ts  the edits an agent makes to the tree, read from JSON: resize, options, replace, remove, place, move, swap
-src/layout/history.ts what the tree was, so that a change can be taken back and put again
 src/layout/parts.ts  the parts a kind made on the way is made of: read as a tree whose leaves are parts; what each shows, found
 src/layout/custom.ts a kind made on the way, read from JSON and put in the library; what it is titled
 src/agent/           the agent link's half in the renderer: methods.ts answers calls from a World; link.ts binds it to the console;
@@ -697,7 +697,7 @@ design/out/          captured boards; generated and not kept
   component, so a call that arrives while only the first screen is shown is
   answered; `ConsoleModel.viewport` is the canvas size an agent's layout calls
   see. They are answered by `src/agent/methods.ts`, which is pure: it reads a
-  station, a window and a layout with its history through `World`, and every
+  station, a window, a layout and the way back (`restore`) through `World`, and every
   call is answered, also when answering throws (`src/agent/link.ts`).
   Views and cameras answer through `src/agent/views.ts`: `views.list`,
   `views.camera`, `views.view` and `views.remove` arrange a site's named
@@ -836,8 +836,8 @@ design/out/          captured boards; generated and not kept
   first rearrangement of a default screen said of every bench view that its
   options had changed. It is recorded by the model's own mutators, never by the agent
   link, so a person's drag is logged as an agent's call is: `setLayout`,
-  `undoLayout`, `redoLayout`, `putKind` (which `defineKind` ends in),
-  `removeKind`, `connectSite` and `removeSite` in `model.svelte.ts`; the bench (`Bench.onChange`), the lanes
+  `putKind` (which `defineKind` ends in), `removeKind`, `connectSite` and
+  `removeSite` in `model.svelte.ts`; the bench (`Bench.onChange`), the lanes
   (`StationSession.onLanes`), the timeline (`Timeline.onChange`), the view
   cameras and Motion in `site.svelte.ts` (`logTo`). A change is a person's
   unless said otherwise; what a station's connection did says
@@ -915,6 +915,12 @@ design/out/          captured boards; generated and not kept
   (`sitesLeftSaid`). **A new thing a person or an agent can arrange goes
   into `Arrangement`, `Part`, `partIn`, `partsBetween`, `putBack` and
   `putBackSaid`**, or going back leaves it where it is and says nothing.
+  There is no undo beside it, for an agent or a person: the link had
+  `layout.undo`, `layout.redo`, `bench.undo` and `bench.redo`, nothing on
+  the screen ever called them, and they went with what only they needed
+  (`History`, `ConsoleModel.undoLayout`, `Bench.undo`). The Edit menu's
+  Undo and Redo (`electron/main.ts`) are Electron's own, for a text field.
+  If a person at the screen is given a way back, it is `restore` too.
 - **A change answers with its receipt, and every answer says when it is.**
   A method that changes something answers `{ receipt, words }`
   (`receiptAnswer`): the change as logged, and nothing of the state after,
@@ -1148,8 +1154,11 @@ design/out/          captured boards; generated and not kept
   defaults exist to be corrected and say so (`origins` on every fact). Do not
   build a "typical setup" into the console, and do not take any one real
   bench (a photograph, the mix of arms on the station in the next room) as
-  its model. The bench's own history (`Bench.undo`, `Bench.redo`) is what
-  makes a dialogue safe: a wrong placement is one call away from undone.
+  its model. What makes a dialogue safe is that the console keeps what was
+  said of each bench after every change, with the rest of the arrangement:
+  a wrong placement is one `console.restore` away from undone. The bench
+  keeps no history of its own; `Bench.put` says the whole of it at once, as
+  it was said before.
   `src/agent/bench.ts` is how an agent is told of the bench. Nothing is
   assumed about how two sites stand to each other either: the console shows
   them side by side and merges their recordings by measured time, and sends

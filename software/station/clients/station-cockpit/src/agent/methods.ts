@@ -3,7 +3,8 @@
  * is a method and JSON parameters; every answer is JSON: a result, or what
  * was wrong in words. An agent works the way a person at the screen does:
  * it reads what each site has, asks what it may place, changes the tree of
- * station one edit at a time or whole, and can take a change back.
+ * station one edit at a time or whole, and can put the screen back as it
+ * stood after any change (`console.restore`), which is the one way back.
  *
  * Nothing here knows where a call came from (a link, a script, a panel in the
  * console) or how it reaches the screen: it reads the console's sites and
@@ -111,13 +112,11 @@ export interface StationForAgent {
   };
 }
 
-/** A site's bench, as a call works it: what was said about it, applied operation by operation, with what was said before kept to be taken back. */
+/** A site's bench, as a call works it: what was said about it, applied operation by operation. */
 export interface BenchWorld {
   describe(): BenchForAgent;
   /** Makes the operations; returns what could not be made, and whether anything on the bench changed. */
   apply(operations: unknown[]): { problems: string[]; changed: boolean };
-  undo(): boolean;
-  redo(): boolean;
 }
 
 /** A site's servos as an agent may move them: what the station says, the person's permission, and the command queue. */
@@ -268,10 +267,6 @@ export interface World {
     /** The default tree for what is connected now. */
     defaultTree(): LayoutNode;
     set(tree: LayoutNode | null): void;
-    undo(): boolean;
-    redo(): boolean;
-    canUndo(): boolean;
-    canRedo(): boolean;
   };
 }
 
@@ -558,14 +553,6 @@ export function callAgent(method: string, params: unknown, world: World, site?: 
       return sitesSeek(params, world);
     case 'sites.live':
       return sitesLive(params, world);
-    case 'layout.undo': {
-      const { made: undone, receipt } = asAgent(world, () => world.layout().undo());
-      return undone ? receiptAnswer(receipt) : fail('there is no change to take back');
-    }
-    case 'layout.redo': {
-      const { made: redone, receipt } = asAgent(world, () => world.layout().redo());
-      return redone ? receiptAnswer(receipt) : fail('there is no change taken back to put again');
-    }
     case 'layout.reset':
       if (world.layout().tree === null) {
         return fail('the screen already shows the tree made from what is connected');
@@ -595,30 +582,20 @@ function benchOrbit(params: unknown, world: World, at: SiteWorld): AgentAnswer {
   return receiptAnswer(asAgent(world, () => views.setCamera({ name: first.camera, orbit })).receipt, { problems });
 }
 
-/** The calls about one site's bench, for the site the call named. */
+/** The calls about one site's bench, for the site the call named: what it is taken to be, and operations on what is said of it. */
 function benchCall(method: string, params: unknown, world: World, at: SiteWorld): AgentAnswer {
   const bench = at.bench();
-  switch (method) {
-    case 'bench.describe':
-      return ok({ ...bench.describe(), site: at.id });
-    case 'bench.apply': {
-      const operations = Array.isArray((params as { operations?: unknown } | null)?.operations) ? (params as { operations: unknown[] }).operations : [params];
-      if (operations.length === 0) {
-        return fail('there is no operation in that');
-      }
-      const { made, receipt } = asAgent(world, () => bench.apply(operations));
-      // What could not be made is said beside the change; where nothing at all was made, it is refused. The bench as it stands is read with `bench.describe`.
-      return made.changed ? receiptAnswer(receipt, { problems: made.problems }) : fail('nothing on the bench was changed', made.problems);
-    }
-    case 'bench.undo': {
-      const { made: undone, receipt } = asAgent(world, () => bench.undo());
-      return undone ? receiptAnswer(receipt) : fail('there is no change to the bench to take back');
-    }
-    default: {
-      const { made: redone, receipt } = asAgent(world, () => bench.redo());
-      return redone ? receiptAnswer(receipt) : fail('there is no change to the bench taken back to put again');
-    }
+  if (method === 'bench.describe') {
+    return ok({ ...bench.describe(), site: at.id });
   }
+  // `bench.apply`: what it changed is taken back as any change is, with `console.restore` to the number before it.
+  const operations = Array.isArray((params as { operations?: unknown } | null)?.operations) ? (params as { operations: unknown[] }).operations : [params];
+  if (operations.length === 0) {
+    return fail('there is no operation in that');
+  }
+  const { made, receipt } = asAgent(world, () => bench.apply(operations));
+  // What could not be made is said beside the change; where nothing at all was made, it is refused. The bench as it stands is read with `bench.describe`.
+  return made.changed ? receiptAnswer(receipt, { problems: made.problems }) : fail('nothing on the bench was changed', made.problems);
 }
 
 /** The sites a call names, and those of them the console does not show; every site where the call names none. */
@@ -822,7 +799,7 @@ function describeLibrary(): Record<string, unknown> {
   };
 }
 
-/** The tree, its line drawing, whether it can be taken back, and what is warned of it: what an edit could not do, and a site it places nowhere. */
+/** The tree, its line drawing, and what is warned of it: what an edit could not do, and a site it places nowhere. */
 function describeLayout(world: World, warnings: string[] = []): Record<string, unknown> {
   const state = world.layout();
   const { w, h } = world.window();
@@ -832,8 +809,6 @@ function describeLayout(world: World, warnings: string[] = []): Record<string, u
     tree: treeToJson(tree),
     default: state.tree === null,
     sketch: sketchLayout(w, h, tree),
-    canUndo: state.canUndo(),
-    canRedo: state.canRedo(),
     ...(said.length > 0 ? { warnings: said } : {}),
   };
 }

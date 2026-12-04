@@ -149,10 +149,9 @@ export class SiteModel {
     this.changes = changes;
     this.viewsThrough = viewsThrough;
     const bench = this.session.bench;
-    bench.onChange = (how, before) => {
-      const taken = how === 'taken back' ? 'taken back: ' : how === 'put again' ? 'put again: ' : '';
+    bench.onChange = (before) => {
       changes.record(
-        benchChanged(before.config, bench.config).map((changed) => ({ site: this.id, ...changed, said: `${taken}${changed.said}` })),
+        benchChanged(before.config, bench.config).map((changed) => ({ site: this.id, ...changed })),
         { glideMs: benchGlideMs(before.resolved, bench.resolved) },
       );
     };

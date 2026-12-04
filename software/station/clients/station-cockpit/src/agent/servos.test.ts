@@ -86,10 +86,6 @@ function worldWith(servos: ServoWorld, changes = new ChangeLog()): World {
       tree: null,
       defaultTree: () => ({ kind: 'bench' }) as never,
       set: () => undefined,
-      undo: () => false,
-      redo: () => false,
-      canUndo: () => false,
-      canRedo: () => false,
     }),
   };
 }

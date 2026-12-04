@@ -79,8 +79,6 @@ export interface BenchForAgent {
   notes: { level: string; about: string; text: string }[];
   /** What was wrong in the configuration kept for this bench, where any of it was. */
   problems: string[];
-  canUndo: boolean;
-  canRedo: boolean;
 }
 
 /**
@@ -89,7 +87,7 @@ export interface BenchForAgent {
  * that the style does not show is said, in the notes and the words, so that
  * an agent which sees no change knows why.
  */
-export function benchForAgent(resolved: ResolvedBench, words: string, problems: readonly string[], canUndo: boolean, canRedo: boolean, drawn: DrawnStyle | null = null): BenchForAgent {
+export function benchForAgent(resolved: ResolvedBench, words: string, problems: readonly string[], drawn: DrawnStyle | null = null): BenchForAgent {
   const hidden: { level: string; about: string; text: string }[] = [];
   if (drawn) {
     for (const [thing, all] of [
@@ -141,7 +139,5 @@ export function benchForAgent(resolved: ResolvedBench, words: string, problems: 
     links: resolved.links.map((link) => ({ from: link.from, to: link.to })),
     notes: [...resolved.notes.map((note) => ({ level: note.level, about: note.about, text: note.text })), ...hidden],
     problems: [...problems],
-    canUndo,
-    canRedo,
   };
 }

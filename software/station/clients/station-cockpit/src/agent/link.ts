@@ -123,13 +123,6 @@ export function agentWorld(model: ConsoleModel): World {
     };
   };
   const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
-  /** Draws the bench at once where a change to it was taken back or put again; says whether one was. */
-  const edited = (changed: boolean): boolean => {
-    if (changed) {
-      session.benchEdited();
-    }
-    return changed;
-  };
   // What an agent may do with the site's servos: the bench's latest facts, the person's permission, and the site's own connection.
   const servoWorld: ServoWorld = {
     allowed: () => site.motionAllowed,
@@ -203,7 +196,7 @@ export function agentWorld(model: ConsoleModel): World {
     bench: () => ({
       // What the station said, what the console assumed, and what someone said: each told apart, so that an
       // agent knows what is its place to change.
-      describe: () => benchForAgent(session.bench.resolved, session.bench.describe(), session.bench.configProblems(), session.bench.canUndo, session.bench.canRedo, model.drawnStyle),
+      describe: () => benchForAgent(session.bench.resolved, session.bench.describe(), session.bench.configProblems(), model.drawnStyle),
       // Each change is drawn at once, not with the station's next frame (`benchEdited`).
       apply: (operations: unknown[]) => {
         const before = session.bench.config;
@@ -214,8 +207,6 @@ export function agentWorld(model: ConsoleModel): World {
         }
         return { problems, changed };
       },
-      undo: () => edited(session.bench.undo()),
-      redo: () => edited(session.bench.redo()),
     }),
   };
   worlds.set(site.id, world);
@@ -259,10 +250,6 @@ export function agentWorld(model: ConsoleModel): World {
         tree: model.layout,
         defaultTree: () => defaultTree(model.sites.map((site) => ({ id: site.id, ...site.devices() }))),
         set: (tree) => model.setLayout(tree),
-        undo: () => model.undoLayout(),
-        redo: () => model.redoLayout(),
-        canUndo: () => model.layoutLog.canUndo,
-        canRedo: () => model.layoutLog.canRedo,
       };
     },
   };

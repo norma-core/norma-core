@@ -631,6 +631,7 @@ describe('a bench fed with frames', () => {
     bench.noteFrame(withCamera);
     const lamp = robotKey(busAt('/dev/ttyACM1'));
     const camera = 'camera:/d/usbvideo/1';
+    const unsaid = bench.config;
     // The lamp is known for what it is, so its links are known: a place on one of them is made, and on another is not.
     expect(bench.apply([{ op: 'setCamera', key: camera, change: { place: { on: lamp, link: 'head' } } }])).toEqual([]);
     expect(bench.robot(lamp)!.device!.links).toContain('head');
@@ -638,8 +639,8 @@ describe('a bench fed with frames', () => {
       `operation 1: ${lamp}'s description has no link "wrist"; its links are base_link, turntable, upper_arm, forearm, neck, head`,
     ]);
     expect(bench.resolved.cameras[0]!.place).toMatchObject({ on: lamp, link: 'head' });
-    // Taken back, the camera is nowhere.
-    expect(bench.undo()).toBe(true);
+    // Put back as it was before anything was said, the camera is nowhere.
+    expect(bench.put(unsaid)).toBe(true);
     expect(bench.resolved.cameras[0]).toMatchObject({ place: null });
   });
 
@@ -671,7 +672,7 @@ describe('what was said about a bench, put back whole', () => {
     const said = bench.config;
     expect(bench.apply([{ op: 'set', key, change: { role: 'standalone' } }])).toEqual([]);
     const told: string[] = [];
-    bench.onChange = (how, before) => told.push(`${how}: ${JSON.stringify(before.config) === JSON.stringify(bench.config) ? 'the same' : 'another'}`);
+    bench.onChange = (before) => told.push(JSON.stringify(before.config) === JSON.stringify(bench.config) ? 'the same' : 'another');
     // The one before: the bench is as it was said then, by the very value that was kept, and what is kept for it follows.
     expect(bench.put(said)).toBe(true);
     expect(bench.config).toBe(said);
@@ -683,39 +684,48 @@ describe('what was said about a bench, put back whole', () => {
     // As found: nothing said.
     expect(bench.put(found)).toBe(true);
     expect(bench.robot(key)!.label).toBe(label);
-    expect(told).toEqual(['said: another', 'said: another']);
+    expect(told).toEqual(['another', 'another']);
   });
 });
 
 describe('what was said about a bench, over time', () => {
-  it('keeps what the bench was, so that what was said can be taken back and put again', () => {
+  it('is another value after each change and never the one before altered, so that what it was can be kept and put back', () => {
     const storage = memoryStorage();
     const bench = new Bench(storage);
     bench.noteFrame(frame());
     const key = robotKey(busAt('/dev/ttyACM4'));
     const before = bench.robot(key)!.label;
-    expect(bench.canUndo).toBe(false);
-    expect(bench.undo()).toBe(false);
+    // Each configuration the bench has in turn, kept by whoever wants to go back to it, with what it said written out as it was kept.
+    const kept: { config: typeof bench.config; said: string }[] = [];
+    const keep = (): void => {
+      kept.push({ config: bench.config, said: JSON.stringify(bench.config) });
+    };
+    keep();
     expect(bench.apply([{ op: 'set', key, change: { label: 'Bench arm', place: { at: { x: 0.5, y: 0, z: 0 } } } }])).toEqual([]);
+    keep();
     expect(bench.apply([{ op: 'set', key, change: { role: 'standalone' } }])).toEqual([]);
+    keep();
     expect(bench.robot(key)).toMatchObject({ label: 'Bench arm', role: 'standalone', place: onFloor(0.5, 0) });
-    // An operation that cannot be made changes nothing, and is nothing to take back.
+    // An operation that cannot be made changes nothing: the bench says what it said.
     expect(bench.apply([{ op: 'spin' }])).toEqual(['operation 1: "spin" is not an operation']);
-    expect(bench.undo()).toBe(true);
+    expect(bench.config).toEqual(kept[2]!.config);
+    // Three values, each its own, and none of them reached into by the changes made after it.
+    expect(new Set(kept.map((one) => one.config)).size).toBe(3);
+    expect(kept.map((one) => JSON.stringify(one.config))).toEqual(kept.map((one) => one.said));
+    // Back one, and back to the first: the bench is as it was said then.
+    expect(bench.put(kept[1]!.config)).toBe(true);
     expect(bench.robot(key)).toMatchObject({ label: 'Bench arm', role: 'follower', place: onFloor(0.5, 0) });
-    expect(bench.undo()).toBe(true);
+    expect(bench.put(kept[0]!.config)).toBe(true);
     expect(bench.robot(key)!.label).toBe(before);
-    expect(bench.canUndo).toBe(false);
-    expect(bench.redo()).toBe(true);
+    // Forward again is the same: the one that was said after it, put.
+    expect(bench.put(kept[1]!.config)).toBe(true);
     expect(bench.robot(key)!.label).toBe('Bench arm');
-    // A new way forward closes the old one.
-    bench.undo();
+    // A change made from there leaves what was kept as it was, the one gone back from too.
     expect(bench.apply([{ op: 'set', key, change: { label: 'Other' } }])).toEqual([]);
-    expect(bench.canRedo).toBe(false);
-    expect(bench.redo()).toBe(false);
-    // What is kept for the bench follows what is shown.
+    expect(kept.map((one) => JSON.stringify(one.config))).toEqual(kept.map((one) => one.said));
+    // What is kept for the bench in its store follows what is shown.
     expect([...storage.kept.values()].join()).toContain('Other');
-    bench.undo();
+    bench.put(kept[1]!.config);
     expect([...storage.kept.values()].join()).not.toContain('Other');
   });
 });

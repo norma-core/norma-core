@@ -44,6 +44,11 @@ describe('the console as an MCP server', () => {
     const said = (await answerTo({ jsonrpc: '2.0', id: 3, method: 'tools/list' }, call, server, METHODS)) as { result: { tools: ReturnType<typeof toolsOf> } };
     // Every method but the one that tells of the methods, which MCP has its own way of; and the picture of the screen, which is no method's.
     expect(said.result.tools.map((tool) => tool.name)).toEqual([...Object.keys(METHODS).filter((method) => method !== 'agent.describe').map((method) => method.replace('.', '_')), 'screenshot', 'view_snapshot']);
+    // Thirty-two in all. There is one way back, `console_restore`: no tool takes a tree's or a bench's last change back, under any name.
+    expect(said.result.tools).toHaveLength(32);
+    for (const gone of ['layout_undo', 'layout_redo', 'bench_undo', 'bench_redo']) {
+      expect(said.result.tools.map((tool) => tool.name), gone).not.toContain(gone);
+    }
     expect(said.result.tools.find((tool) => tool.name === 'screenshot')).toEqual({
       name: 'screenshot',
       description: expect.stringContaining('picture'),
@@ -86,7 +91,7 @@ describe('the console as an MCP server', () => {
     // The tools about one site's bench take a site beside what the method takes; the rest take none.
     const site = { type: 'string' };
     expect(said.result.tools.find((tool) => tool.name === 'bench_describe')!.inputSchema).toMatchObject({ type: 'object', description: expect.stringContaining('bench'), properties: { site }, additionalProperties: false });
-    expect(said.result.tools.find((tool) => tool.name === 'bench_undo')!.inputSchema).toMatchObject({ properties: { site }, additionalProperties: false });
+    expect(Object.keys(said.result.tools.find((tool) => tool.name === 'bench_describe')!.inputSchema.properties!)).toEqual(['site']);
     expect(said.result.tools.find((tool) => tool.name === 'bench_apply')!.inputSchema).toMatchObject({ properties: { site, operations: { type: 'array' } } });
     expect(said.result.tools.find((tool) => tool.name === 'bench_orbit')!.inputSchema!.properties).toHaveProperty('site');
     expect(said.result.tools.find((tool) => tool.name === 'bench_orbit')!.inputSchema!.properties).toHaveProperty('preset');
@@ -166,7 +171,7 @@ describe('the console as an MCP server', () => {
   });
 
   it('calls the method a tool names with the arguments it was given, and reads the result as a person would', async () => {
-    const { call, asked } = consoleAnswering({ 'layout.get': { ok: true, result: { tree: { kind: 'bench' }, default: true, canUndo: false, sketch: ['column', '  bench  [1000 × 800]'] } } });
+    const { call, asked } = consoleAnswering({ 'layout.get': { ok: true, result: { tree: { kind: 'bench' }, default: true, sketch: ['column', '  bench  [1000 × 800]'] } } });
     const callTool = (name: string, args: unknown = null) => answerTo({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name, arguments: args } }, call, server, METHODS) as Promise<{ result: ReturnType<typeof toolResult> }>;
     // The tree comes as the tool's one argument, wrapped so that it is an object, as MCP's arguments are.
     const set = await callTool('layout_set', { tree: { row: [{ kind: 'bench' }] } });
@@ -177,11 +182,14 @@ describe('the console as an MCP server', () => {
     expect(asked.at(-1)).toEqual({ method: 'layout.apply', params: { op: 'resize', kind: 'bench', weight: 2 } });
     await callTool('bench_apply', { operations: [{ op: 'set', key: 'bus:a|1', change: { label: 'Left' } }] });
     expect(asked.at(-1)).toEqual({ method: 'bench.apply', params: { operations: [{ op: 'set', key: 'bus:a|1', change: { label: 'Left' } }] } });
-    await callTool('bench_undo');
-    expect(asked.at(-1)).toEqual({ method: 'bench.undo', params: null });
+    await callTool('bench_describe');
+    expect(asked.at(-1)).toEqual({ method: 'bench.describe', params: null });
     // The site a call is for comes out of the arguments, to travel beside the rest; alone, it leaves no parameters.
-    await callTool('bench_undo', { site: 'bench-b-lan' });
-    expect(asked.at(-1)).toEqual({ method: 'bench.undo', params: null, site: 'bench-b-lan' });
+    await callTool('bench_describe', { site: 'bench-b-lan' });
+    expect(asked.at(-1)).toEqual({ method: 'bench.describe', params: null, site: 'bench-b-lan' });
+    // Going back takes the number of a change, and it travels as it was given: it is about no one site.
+    await callTool('console_restore', { to: 3 });
+    expect(asked.at(-1)).toEqual({ method: 'console.restore', params: { to: 3 } });
     await callTool('bench_apply', { site: 'bench-b-lan', operations: [{ op: 'set', key: 'bus:a|1', change: { label: 'Right' } }] });
     expect(asked.at(-1)).toEqual({ method: 'bench.apply', params: { operations: [{ op: 'set', key: 'bus:a|1', change: { label: 'Right' } }] }, site: 'bench-b-lan' });
     // A tool over several sites carries their ids in its parameters, like any other parameter.
@@ -221,11 +229,11 @@ describe('the console as an MCP server', () => {
     await callTool('layout_get', { site: 'bench-b-lan' });
     expect(asked.at(-1)).toEqual({ method: 'layout.get', params: { site: 'bench-b-lan' } });
     // A site that is not text reaches the console as it was written, to be refused there in words.
-    await callTool('bench_undo', { site: 4 });
-    expect(asked.at(-1)).toEqual({ method: 'bench.undo', params: null, site: '4' });
+    await callTool('bench_describe', { site: 4 });
+    expect(asked.at(-1)).toEqual({ method: 'bench.describe', params: null, site: '4' });
     // A drawing comes first, as the words an agent reads, and the rest as JSON after it.
     const got = await callTool('layout_get');
-    expect(got.result.content).toEqual([{ type: 'text', text: 'column\n  bench  [1000 × 800]\n\n{\n  "tree": {\n    "kind": "bench"\n  },\n  "default": true,\n  "canUndo": false\n}' }]);
+    expect(got.result.content).toEqual([{ type: 'text', text: 'column\n  bench  [1000 × 800]\n\n{\n  "tree": {\n    "kind": "bench"\n  },\n  "default": true\n}' }]);
   });
 
   it('says with every answer when it is and what state it shows, and in words where the screen is behind the latest change', () => {
@@ -411,7 +419,7 @@ describe('the console as an MCP server', () => {
   });
 
   it('has the layout, the bench and the console as things to read before an agent changes anything', async () => {
-    const { call, asked } = consoleAnswering({ 'layout.get': { ok: true, result: { sketch: ['column', '  bench  [1000 × 800]'], canUndo: false } }, 'bench.describe': { ok: true, result: { words: 'The station has 1 bus.', robots: [] } } });
+    const { call, asked } = consoleAnswering({ 'layout.get': { ok: true, result: { sketch: ['column', '  bench  [1000 × 800]'], default: true } }, 'bench.describe': { ok: true, result: { words: 'The station has 1 bus.', robots: [] } } });
     const listed = (await answerTo({ jsonrpc: '2.0', id: 7, method: 'resources/list' }, call, server, METHODS)) as { result: { resources: Array<{ uri: string; name: string; mimeType: string; description?: string }> } };
     expect(listed.result.resources.map((resource) => [resource.uri, resource.name, resource.mimeType])).toEqual([
       ['cockpit://screen', 'Screen', 'image/png'],
@@ -422,7 +430,7 @@ describe('the console as an MCP server', () => {
     ]);
     expect(listed.result.resources.every((resource) => resource.description !== undefined)).toBe(true);
     const layout = (await answerTo({ jsonrpc: '2.0', id: 8, method: 'resources/read', params: { uri: 'cockpit://layout' } }, call, server, METHODS)) as { result: { contents: { uri: string; text: string; mimeType: string }[] } };
-    expect(layout.result.contents).toEqual([{ uri: 'cockpit://layout', mimeType: 'text/plain', text: 'column\n  bench  [1000 × 800]\n\n{\n  "canUndo": false\n}' }]);
+    expect(layout.result.contents).toEqual([{ uri: 'cockpit://layout', mimeType: 'text/plain', text: 'column\n  bench  [1000 × 800]\n\n{\n  "default": true\n}' }]);
     const bench = (await answerTo({ jsonrpc: '2.0', id: 8, method: 'resources/read', params: { uri: 'cockpit://bench' } }, call, server, METHODS)) as { result: { contents: { text: string }[] } };
     expect(bench.result.contents[0]!.text).toBe('The station has 1 bus.\n\n{\n  "robots": []\n}');
     await answerTo({ jsonrpc: '2.0', id: 8, method: 'resources/read', params: { uri: 'cockpit://library' } }, call, server, METHODS);
@@ -577,7 +585,7 @@ describe('the link as an HTTP endpoint', () => {
   });
 
   it('speaks MCP to whoever holds the token, and nothing to anyone else', async () => {
-    const link = await start(profile(), 0, { 'layout.get': { ok: true, result: { sketch: ['bench'], canUndo: false } }, 'layout.apply': { ok: false, error: { message: 'nothing in the tree was changed', problems: ['nothing on the screen is camera camera:9'] } } });
+    const link = await start(profile(), 0, { 'layout.get': { ok: true, result: { sketch: ['bench'], default: true } }, 'layout.apply': { ok: false, error: { message: 'nothing in the tree was changed', problems: ['nothing on the screen is camera camera:9'] } } });
     const { url, token } = link;
     const auth = { authorization: `Bearer ${token}` };
     const rpc = async (body: string, headers: Record<string, string> = {}) => {
@@ -614,7 +622,7 @@ describe('the link as an HTTP endpoint', () => {
 
     // The other two ways in are as they were.
     const answer = await post(`${url}/rpc`, JSON.stringify({ method: 'layout.get', params: null }), auth);
-    expect(await answer.json()).toMatchObject({ ok: true, result: { canUndo: false } });
+    expect(await answer.json()).toMatchObject({ ok: true, result: { default: true } });
     const stream = await fetch(`${url}/events`, { headers: auth });
     expect(stream.headers.get('content-type')).toContain('text/event-stream');
     await stream.body!.cancel();

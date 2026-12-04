@@ -145,7 +145,7 @@ so the console looks the same on every platform and offline.
   all (which sites were shown is kept); the kinds made on the way; and put
   an agent inside the console. The link is there (below), as an MCP server
   among other things: an agent outside rearranges the screen while you
-  watch, and every change can be taken back.
+  watch, and the screen can be put back as it stood after any change.
 - Link sites to each other, or let what one station reports make another
   station act. A station mirrors its own motors within itself; from one site
   to another the console reads and shows, and sends nothing. Links between
@@ -412,7 +412,9 @@ node scripts/agent.mjs layout.apply '{"op":"options","kind":"thermal","key":"cam
 node scripts/agent.mjs layout.apply '{"op":"place","component":{"kind":"robot","key":"bus:…"},"beside":{"kind":"bench"},"side":"right"}'
 node scripts/agent.mjs bench.orbit '{"preset":"overview"}'  # still, overview, close or overhead; or the points themselves:
 node scripts/agent.mjs bench.orbit '{"points":["overhead",{"name":"the lamp","target":{"robot":"bus:…"},"distance":0.5}],"dwell":6}'
-node scripts/agent.mjs layout.undo                        # the last change, taken back
+node scripts/agent.mjs console.restore '{"to":40}'        # the screen as it stood after change 40: whatever was changed since is
+                                                         # put back, the panels, the benches, the cameras, the lanes, the timelines;
+                                                         # to take change 41 back, restore to 40; 0 is the console as it was found
 node scripts/agent.mjs bench.describe                     # the bench: every robot and what it is taken to be, where it
                                                          # stands, where each fact came from; the cameras and their mounts
 node scripts/agent.mjs bench.apply '{"op":"set","key":"bus:…","change":{"label":"the left arm","place":{"x":-0.4,"z":0,"yaw":0}}}'
@@ -421,7 +423,6 @@ node scripts/agent.mjs bench.apply '{"op":"setCamera","key":"camera:…","change
                                                          # and goes wherever the arm takes it
 node scripts/agent.mjs bench.apply '{"op":"setCamera","key":"camera:…","change":{"mountedOn":null,"mount":null,"place":{"x":1.1,"z":0.7,"yaw":-2.4,"y":0.5,"pitch":0.45}}}'
                                                          # or standing on the bench: where, how high, how far tilted down
-node scripts/agent.mjs bench.undo                         # what was said about the bench, taken back
 node scripts/agent.mjs --site bench-b-lan bench.describe  # a call about one site's bench names its site beside its parameters;
                                                          # left out, it is the first site's
 node scripts/agent.mjs sites.seek '{"atMs":1760000000000}'  # every site at one moment on the console's clock, each by its own station's;

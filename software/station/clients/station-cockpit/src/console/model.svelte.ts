@@ -4,7 +4,6 @@ import { addKind, kindOf, library, removeKind, type Kind } from '../layout/kinds
 import { namedAs, partsOf, selectorOf, signalsOf } from '../layout/parts.ts';
 import { componentsOf, isComponent, type LayoutNode } from '../layout/tree.ts';
 import { Assembly, sameArrangement, turnMs } from '../layout/motion.ts';
-import { History } from '../layout/history.ts';
 import { defaultTree } from '../layout/default.ts';
 import { parseOrbit, type Orbit } from '../layout/orbit.ts';
 import { DEFAULT_VIEW, cameraNameFor } from '../layout/views.ts';
@@ -58,10 +57,10 @@ export class ConsoleModel {
   private traceGrid = new Float32Array(LANES_A_SITE * TRACE_SAMPLES * SITES_AT_FIRST);
   /** The tree of station as last drawn: null where it is left to the default made from what is connected. */
   get layout(): LayoutNode | null {
-    return this.layoutLog.current;
+    return this.tree;
   }
-  /** Every tree shown in turn, so that a change can be taken back and put again. */
-  readonly layoutLog = new History<LayoutNode | null>(null);
+  /** The tree as it was last said. What it was before is kept with the rest of the arrangement, after each change (`stood`). */
+  private tree: LayoutNode | null = null;
   private started = false;
   /** The sites the recordings band shows, as the tree places one: those its options name, or every site; none where the tree places none. Read by the page as a drag is made. */
   recordingsShown: SiteModel[] = [];
@@ -226,7 +225,7 @@ export class ConsoleModel {
   private putBack(part: Part, then: Arrangement): void {
     if (part.part === 'tree') {
       // The tree as it was said then, as it is kept: its cameras are put back beside it, and it names them already.
-      this.changing('', () => this.layoutLog.set(then.tree));
+      this.changing(() => this.show(then.tree));
       return;
     }
     if (part.part === 'kind') {
@@ -458,7 +457,7 @@ export class ConsoleModel {
     this.drawnStyle = theme.robot.style;
     // The tree drawn is the one given, or the one set for the screen; a default is made where there is none, from what the sites have.
     if (layout !== undefined) {
-      this.layoutLog.set(layout);
+      this.show(layout);
     }
     const first = this.sites[0]?.id;
     const tree: LayoutNode = this.layout ?? defaultTree(this.sites.map((site) => ({ id: site.id, ...site.devices() })));
@@ -659,9 +658,16 @@ export class ConsoleModel {
     return this.assembly.moving(now);
   }
 
-  /** The tree of station the screen is divided by from now on, as an agent or a link sets it; null leaves it to the default made from what is connected. What was shown can be taken back. */
+  /** The tree of station the screen is divided by from now on, as an agent or a link sets it; null leaves it to the default made from what is connected. */
   setLayout(tree: LayoutNode | null): void {
-    this.changing('', () => this.layoutLog.set(tree === null ? null : this.normalizeLayout(tree)));
+    this.changing(() => this.show(tree === null ? null : this.normalizeLayout(tree)));
+  }
+
+  /** Takes a tree as the one said; one that says what the last said is left, and the value kept stays the one it was. */
+  private show(tree: LayoutNode | null): void {
+    if (JSON.stringify(tree) !== JSON.stringify(this.tree)) {
+      this.tree = tree;
+    }
   }
 
   /**
@@ -671,7 +677,7 @@ export class ConsoleModel {
    * there (`turnMs`), or the time a view already shown takes to go to a
    * camera's new orbit, whichever is the longer.
    */
-  private changing(how: string, change: () => void): void {
+  private changing(change: () => void): void {
     this.changes.together(() => {
       const before = this.treeShown();
       const orbits = this.orbitsShown(before);
@@ -687,8 +693,7 @@ export class ConsoleModel {
           glide = Math.max(glide, orbit.travel * 1000);
         }
       }
-      const changed = treeChanged(before, after, this.sites[0]?.id);
-      this.changes.record(how === '' ? changed : changed.map((entry) => ({ ...entry, said: `${how}: ${entry.said}` })), { glideMs: glide });
+      this.changes.record(treeChanged(before, after, this.sites[0]?.id), { glideMs: glide });
     });
   }
 
@@ -740,23 +745,6 @@ export class ConsoleModel {
       return { ...node, children: node.children.map(walk) };
     };
     return walk(tree);
-  }
-
-  /** Takes the last change to the tree back; false where there is none. */
-  undoLayout(): boolean {
-    let undone = false;
-    this.changing('taken back', () => {
-      undone = this.layoutLog.undo();
-    });
-    return undone;
-  }
-
-  redoLayout(): boolean {
-    let redone = false;
-    this.changing('put again', () => {
-      redone = this.layoutLog.redo();
-    });
-    return redone;
   }
 }
 

@@ -1,7 +1,6 @@
 import { readFacts, NO_FACTS, structureOf, type FrameLike, type StationFacts } from './facts.ts';
 import { applyOperations, describeBench, EMPTY_BENCH, parseBench, resolveBench, type BenchConfig, type ResolvedBench, type ResolvedRobot } from './document.ts';
 import { servoNorm } from './servo.ts';
-import { History } from '../layout/history.ts';
 
 /**
  * The bench of one station as its frames come in: what the station has, what
@@ -58,8 +57,6 @@ export class Bench {
   private storedAs: string | null = null;
   /** Why the kept configuration could not be used, if it could not. */
   private loadedProblems: string[] = [];
-  /** Every configuration the bench had in turn, so that what was said can be taken back. */
-  private history = new History<BenchConfig>(EMPTY_BENCH);
 
   constructor(private readonly storage: BenchStorage | null = null) {}
 
@@ -128,7 +125,9 @@ export class Bench {
 
   /**
    * Makes the operations. Returns what could not be made, in words; those are
-   * skipped and the rest stand. What the bench was is kept, to be taken back.
+   * skipped and the rest stand. What the bench was is not kept here: the
+   * console keeps it, with the rest of what the screen shows, after each
+   * change (`console/arrangement.ts`), and puts it back with `put`.
    * A mount may name a link of its robot's description: it is checked against
    * the links the console knows of the robot as it stands.
    */
@@ -139,11 +138,10 @@ export class Bench {
     }
     const before = { config: this.configValue, resolved: this.resolvedValue };
     this.configValue = made.config;
-    this.history.set(made.config);
     this.resolve();
     this.save();
     if (JSON.stringify(before.config) !== JSON.stringify(made.config)) {
-      this.onChange?.('said', before);
+      this.onChange?.(before);
     }
     return made.problems;
   }
@@ -159,55 +157,19 @@ export class Bench {
     }
     const before = { config: this.configValue, resolved: this.resolvedValue };
     this.configValue = config;
-    this.history.set(config);
     this.resolve();
     this.save();
-    this.onChange?.('said', before);
+    this.onChange?.(before);
     return true;
   }
 
   /**
    * Told of each change to what was said about the bench, once it is made,
-   * with the bench as it was before: by operations, by taking one back, or by
-   * putting one again. Set by whoever keeps an account of changes; what the
-   * station says of itself is not one.
+   * with the bench as it was before: by operations, or by the whole of it
+   * put as it was said before. Set by whoever keeps an account of changes;
+   * what the station says of itself is not one.
    */
-  onChange: ((how: 'said' | 'taken back' | 'put again', before: { config: BenchConfig; resolved: ResolvedBench }) => void) | null = null;
-
-  /** Whether what was said about the bench can be taken back, or put again. */
-  get canUndo(): boolean {
-    return this.history.canUndo;
-  }
-
-  get canRedo(): boolean {
-    return this.history.canRedo;
-  }
-
-  /** Takes the last change to the bench back; false where there is none. */
-  undo(): boolean {
-    const before = { config: this.configValue, resolved: this.resolvedValue };
-    if (!this.history.undo()) {
-      return false;
-    }
-    this.configValue = this.history.current;
-    this.resolve();
-    this.save();
-    this.onChange?.('taken back', before);
-    return true;
-  }
-
-  /** Puts back the last change taken back; false where there is none. */
-  redo(): boolean {
-    const before = { config: this.configValue, resolved: this.resolvedValue };
-    if (!this.history.redo()) {
-      return false;
-    }
-    this.configValue = this.history.current;
-    this.resolve();
-    this.save();
-    this.onChange?.('put again', before);
-    return true;
-  }
+  onChange: ((before: { config: BenchConfig; resolved: ResolvedBench }) => void) | null = null;
 
   /** The configuration as it came out, and what was wrong in the one that was kept. */
   configProblems(): readonly string[] {
@@ -224,7 +186,6 @@ export class Bench {
     this.flows.clear();
     this.storedAs = null;
     this.loadedProblems = [];
-    this.history = new History(this.configValue);
     this.resolve();
   }
 
@@ -306,7 +267,6 @@ export class Bench {
     const { config, problems } = parseBench(read);
     const before = this.configValue;
     this.configValue = config;
-    this.history = new History(config);
     this.loadedProblems = problems;
     this.onLoaded?.(before);
   }

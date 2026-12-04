@@ -141,6 +141,32 @@ describe('the one way back, as an agent goes it', () => {
     expect(world.changes().latest).toBe(4);
   });
 
+  it('goes back and forward by number, and a change made after going back closes nothing: what was gone back from is still there to go to', async () => {
+    const { world, call } = await consoleOf();
+    const EVEN = { row: [{ kind: 'timeline' }, { kind: 'signals' }] };
+    const STACKED = { column: [{ kind: 'signals' }, { kind: 'timeline' }] };
+    const treeNow = async (): Promise<unknown> => (await read(world, call)).tree;
+    const first = result(await call('layout.set', TREE)).receipt.change;
+    const second = result(await call('layout.set', EVEN)).receipt.change;
+    expect([first, second]).toEqual([1, 2]);
+    // Back one, and forward again: each a change, by the number of the arrangement gone to.
+    result(await call('console.restore', { to: first }));
+    expect(await treeNow()).toEqual(TREE);
+    result(await call('console.restore', { to: second }));
+    expect(await treeNow()).toEqual(EVEN);
+    // Back, and another way on from there. Where changes were taken back and put again one by one, the tree gone back from would be out of reach now.
+    result(await call('console.restore', { to: first }));
+    expect(result(await call('layout.set', STACKED)).receipt.change).toBe(6);
+    // It is not: every arrangement the log keeps is one to go to, whatever was done after it; and the receipt says all that was done to the tree since.
+    expect(result(await call('console.restore', { to: second })).receipt.changed).toEqual([
+      { said: 'the panels are back as after change 2; altered since by change 3 (the agent), change 4 (the agent), change 5 (the agent) and change 6 (the agent)' },
+    ]);
+    expect(await treeNow()).toEqual(EVEN);
+    // Setting what is shown already changes nothing, and is nothing to go back from.
+    expect(result(await call('layout.set', EVEN))).toEqual({ words: 'Nothing changed: the console was already as asked.' });
+    expect(world.changes().latest).toBe(7);
+  });
+
   it('refuses a change not made yet, and one a later change of its run took the place of, saying which is kept', async () => {
     const { world, call } = await consoleOf();
     expect(await call('console.restore', { to: 3 })).toEqual({ ok: false, error: { message: 'there is no change 3 yet: the latest is 0' } });

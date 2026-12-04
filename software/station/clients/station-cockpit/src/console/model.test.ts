@@ -347,16 +347,26 @@ describe('every change to what the console shows is logged where it is made', ()
         { site: 'bench-a', view: 'default', panel: 'bench', said: 'placed on the screen' },
       ]),
     );
-    // The same tree again is no change; nor is going back where there is nothing to go back to, once it has been.
+    // The same tree again is no change.
     model.setLayout(row([component('bench', undefined, {}, { orbit: 'overhead' }), component('signals')]));
     expect(model.changes.latest).toBe(1);
-    expect(model.undoLayout()).toBe(true);
+    // Going back is a change like another, a person's here, and says what it put back; where the console is as it stood then already, it is none.
+    model.restore(0);
     expect(changes()[1]).toMatchObject({ change: 2, by: 'person' });
-    expect(changes()[1]!.changed).toContainEqual({ site: 'bench-a', view: 'default', panel: 'bench', said: 'taken back: taken off the screen' });
-    expect(model.undoLayout()).toBe(false);
+    // The camera the tree named is the site's own from the start: the orbit the tree gave it goes, and the camera stays.
+    expect(changes()[1]!.changed).toEqual([
+      { site: 'bench-a', camera: 'main', said: 'back as found; altered since by change 1 (a person)' },
+      { said: 'the panels are back as found; altered since by change 1 (a person)' },
+    ]);
+    model.restore(0);
     expect(model.changes.latest).toBe(2);
-    expect(model.redoLayout()).toBe(true);
-    expect(changes()[2]!.changed).toContainEqual({ site: 'bench-a', view: 'default', panel: 'bench', said: 'put again: placed on the screen' });
+    // Forward again is going back to the change before the restore: the tree, and the orbit it gave the camera.
+    model.restore(1);
+    expect(changes()[2]!.changed).toEqual([
+      { site: 'bench-a', camera: 'main', said: 'back as after change 1; altered since by change 2 (a person)' },
+      { said: 'the panels are back as after change 1; altered since by change 2 (a person)' },
+    ]);
+    expect(model.layout).toEqual(model.arrangementAfter(1)!.tree);
   });
 
   it('says a tree is at rest once its panels have travelled, where the screen has been drawn', () => {
@@ -422,13 +432,15 @@ describe('every change to what the console shows is logged where it is made', ()
   it('logs lanes, the bench and the library where each is changed', () => {
     const { model, sites, changes } = consoleOf('bench-a');
     const session = sites[0]!.session;
+    const unsaid = session.bench.config;
     session.bench.apply([{ op: 'set', key: 'bus:5A00000001', change: { label: 'Lamp' } }]);
     expect(changes()[0]).toMatchObject({ by: 'person', changed: [{ site: 'bench-a', robot: 'bus:5A00000001', said: 'label is now "Lamp"' }] });
     // Operations that change nothing are no change.
     session.bench.apply([{ op: 'set', key: 'bus:5A00000001', change: { label: 'Lamp' } }]);
     expect(model.changes.latest).toBe(1);
-    expect(session.bench.undo()).toBe(true);
-    expect(changes()[1]!.changed).toEqual([{ site: 'bench-a', robot: 'bus:5A00000001', said: 'taken back: what was said of it is taken back' }]);
+    // The whole of what was said of it, put as it was before: a change, told by what became of each thing.
+    expect(session.bench.put(unsaid)).toBe(true);
+    expect(changes()[1]!.changed).toEqual([{ site: 'bench-a', robot: 'bus:5A00000001', said: 'what was said of it is taken back' }]);
     // Lanes the session chose by itself are the station's; an unpin of what is no lane is nothing.
     session.onLanes!(['system/cpu'], 'chosen');
     session.unpin('system/none');

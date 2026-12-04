@@ -29,6 +29,7 @@ describe('the robots a session draws', () => {
     const drawn = [...session.robots.keys()];
     expect(drawn.length).toBeGreaterThan(0);
     const hidden = drawn[0]!;
+    const unsaid = session.bench.config;
     session.bench.apply([{ op: 'set', key: hidden, change: { hidden: true } }]);
     // Still drawn until the session is told: the bench is otherwise followed frame by frame.
     expect(session.robots.has(hidden)).toBe(true);
@@ -36,8 +37,8 @@ describe('the robots a session draws', () => {
     session.benchEdited();
     expect(session.robots.has(hidden)).toBe(false);
     expect(session.benchVersion).toBe(version + 1);
-    // And back, where the change is taken back.
-    session.bench.undo();
+    // And back, where the bench is put as it was before that was said.
+    session.bench.put(unsaid);
     session.benchEdited();
     expect(session.robots.has(hidden)).toBe(true);
   });
