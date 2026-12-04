@@ -763,6 +763,11 @@ describe('the link as an HTTP endpoint', () => {
     expect(text).toContain('## Finding when something happened');
     expect(text).toContain('### `signals_history`');
     expect(text).toContain('### `signals_pin`');
+    // How to land changes on a beat: when a call says its change is to be made, and what is never set for later.
+    expect(text).toContain('## Landing changes on a beat');
+    expect(text).toContain('"atMs": 1760000005000');
+    expect(text).toContain('At most 32 changes are held, each at most 10 minutes ahead');
+    expect(text).toContain('Motion is never set for a later moment');
     // The same page at /agent for a client that has the token in the header.
     const header = await fetch(`${link.url}/agent`, { headers: { authorization: `Bearer ${link.token}` } });
     expect(header.status).toBe(200);

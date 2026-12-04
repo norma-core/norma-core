@@ -482,6 +482,8 @@ node scripts/agent.mjs --site bench-b-lan bench.describe  # a call about one sit
 node scripts/agent.mjs sites.seek '{"toMs":1760000000000}'  # every site at one moment on the console's clock, each by its own station's;
                                                          # "sites": ["id", …] for some of them
 node scripts/agent.mjs sites.seek '{"ago":30}'              # the same, the moment said as seconds before now
+node scripts/agent.mjs bench.orbit '{"preset":"overhead"}' --in 20  # a change asked ahead: held, and made twenty seconds from now
+node scripts/agent.mjs layout.reset --at 1760000005000    # the same, at a moment on the console's clock (`atMs` beside the parameters)
 node scripts/agent.mjs sites.live '{"sites":["id"]}'        # those sites following their stations again
 node scripts/agent.mjs sites.add '{"address":"robot.local:8889"}'  # a station attached from the first screen; the console connects by itself
 node scripts/agent.mjs --site bench-b-lan sites.remove    # a site taken out; it must be named
@@ -535,6 +537,19 @@ whether Motion is allowed and where a servo is are never put back. Every
 answer says, beside its result, when it is and which change the screen has
 drawn: `"console": { "nowMs", "change", "drawn" }`; a picture's caption says
 which change it shows.
+
+An agent is slow between calls, so it lands changes on a beat by asking for
+each ahead of time. A call that changes what the console shows may say when,
+beside its parameters as it says its site: `"atMs"`, a moment on the
+console's clock, on `/rpc` and as an argument of the MCP tool. It is answered
+at once with what is waiting, and the console makes the change at that
+moment as a call made then would be. The log says what became of it: the
+change, the moment asked for and how late it was made, or why it could not
+be made. `console.changes` lists what is still held, `console.wait` with no
+change named waits for it, and `console.restore` drops it. At most 32 changes
+are held, each at most 10 minutes ahead, and none outlives a reload of the
+page or a restart of the console; a moment already past is made at once.
+Motion is never set for a later moment: the servo methods refuse `atMs`.
 
 ## Install and run
 

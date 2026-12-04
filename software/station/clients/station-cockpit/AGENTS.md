@@ -51,6 +51,8 @@ node scripts/agent.mjs --site <id> bench.describe          # a call about one si
 node scripts/agent.mjs sites.seek '{"toMs":1760000000000}'  # every site at one moment on the console's clock, by its own station's; "sites": [id, …]
 node scripts/agent.mjs sites.seek '{"ago":30}'              # the same, the moment said as seconds before now
 node scripts/agent.mjs sites.live                           # every site following its station again
+node scripts/agent.mjs bench.orbit '{"preset":"overhead"}' --in 20   # a change asked ahead: held, and made twenty seconds from now
+node scripts/agent.mjs layout.reset --at 1760000005000      # the same, at a moment on the console's clock (`atMs` beside the parameters)
 node scripts/agent.mjs --site <id> signals.history '{"signal":{"robot":"bus:…","joint":3}}'   # a joint's position over the whole recording: where its record is kept ("recorded"), its first change
 node scripts/agent.mjs --site <id> signals.history '{"signal":{"robot":"bus:…","joint":3},"fromFrame":2363,"toFrame":2584}'   # a change's frames (or from "beganAfter" on) again, until "framesApart" is 1
 node scripts/agent.mjs --site <id> signals.pin '{"signals":[{"bus":"…","motor":3},{"bus":"…","motor":3,"field":"current"}],"only":true}'   # the lanes the site shows; signals.unpin takes one off, or with none named leaves them to the console again
@@ -146,7 +148,8 @@ src/console/         ConsoleModel: its sites and the one tree; each site's statu
                     its thermal pictures are held at while paused (site.svelte.ts); the ids sites are known by (sites.ts)
 src/console/model.test.ts  the hold: which moment is read, one read at a time, and where a read on its way lands; a console of several sites
 src/console/changes.ts the numbered log of changes to what the console shows: who made each, when, and when the screen shows it
-                    at rest; the latest 500; a change as a receipt's sentence and as one line of a list
+                    at rest; the latest 500; a change as a receipt's sentence and as one line of a list; for a change asked
+                    for a later moment, the moment asked for, and an entry that altered nothing where it could not be made
 src/console/changed.ts what a change altered, said thing by thing: the panels of a tree, a bench's robots and cameras, an orbit;
                     how long the robots it set gliding take
 src/console/panels.ts the panels of the screen as a call names one: what each is called, the title it shows, where the screen has it,
@@ -169,7 +172,8 @@ src/layout/custom.ts a kind made on the way, read from JSON and put in the libra
 src/agent/           the agent link's half in the renderer: methods.ts answers calls from a World; link.ts binds it to the console;
                     bench.ts says the bench as an agent is told of it, every fact with its origin; views.ts reads and sets views and cameras;
                     servos.ts reads the buses and runs the guarded moves; signals.ts names a signal, pins lanes and reads
-                    what signals were over a stretch of the recording
+                    what signals were over a stretch of the recording; held.ts holds the changes asked for a later moment
+                    until it comes, on a clock and a timer it is given
 src/agent/names.ts   the bench's words for what an agent names (a robot's label, a joint, a link, a station camera, a reading,
                     what an orbit looks at), turned into keys, motor ids, signal ids and ticks, and back for what an answer says
 src/session/         StationSession: connection, catalogue of signals, live buffers, robots seen, the bench;
@@ -285,9 +289,52 @@ design/out/          captured boards; generated and not kept
   every call, a wait of 20 s that could not finish was answered by the link
   as late (over MCP an HTTP 500) and the agent never read what was still on
   its way; `e2e/mcp.test.ts` asks the real link for such a wait with the
-  timers moved by hand. A picture waits the same way for the
-  latest change, 3 s at most. There is no `console.settle` any more, and no
-  alias for it.
+  timers moved by hand. A wait that names no change waits for the changes
+  held for a later moment too (the rule below), and its change is whichever
+  is the latest by then; one that names its change waits for that alone. A
+  picture waits the same way for the latest change, 3 s at most, and names
+  it (`settleForPicture` asks the console which it is first): a picture is
+  of the screen as it is, not as it will be once what is held is made, and
+  its caption says how many changes are held. There is no `console.settle`
+  any more, and no alias for it.
+- **A change may be asked for a later moment, and the page holds it until
+  then.** An agent is slow between calls, twenty seconds to a minute and
+  more, so it lands several changes on a beat only by asking for each
+  ahead. A call says when beside its parameters, as it says its site:
+  `atMs`, a moment on the console's clock as `console.nowMs` gives it, in
+  `/rpc`'s body and as an argument of every MCP tool whose method is in
+  `TIMED` (`shared/agent-methods.ts`). `callOf` takes it out of any tool's
+  arguments, and it reaches the page in the call (`AgentCall.atMs`), so no
+  method finds it among its parameters; `sites.seek`'s own moment is
+  `toMs` or `ago`. `attachAgentLink` hands a call that says `atMs` to
+  `Holding` (`src/agent/held.ts`) with the way to make it, which is the way
+  every call is made: at its moment it runs the same checks, sets off the
+  same events and is the agent's change. Nothing is checked ahead. The
+  holding is plain: its clock is the log's and its timer is given, so
+  `held.test.ts` moves time by hand. It keeps the calls in the order of
+  their moments, equal moments in the order asked, sets one timer for the
+  earliest, never fires before the moment, and makes one at a time. The
+  call answers at once with `{ waiting, words }` and no receipt, since the
+  change has no number yet. What became of it is in the log: made, its
+  entry has `forMs` and its line says how late (`ChangeLog.heldFor`,
+  `lateSaid`); refused then, or with nothing to change, it is an entry of
+  its own with `changed: []` and `problem` (`ChangeLog.unmade`), which the
+  model keeps an arrangement for like any change. A held change is never
+  gone without a word. A moment already past is made at once with a
+  warning; more than `MOST_AHEAD_MS` (10 minutes) ahead, or one more than
+  `MOST_HELD` (32), is refused. **Motion is never held**: the methods in
+  `MOTION` refuse `atMs` in words, and a read does too. **A method that
+  changes the screen goes into `TIMED`**, or it cannot be asked ahead;
+  `held.test.ts` fails where a method is in none of the three lists.
+  `console.restore` drops what is held, unmade, as a part of its own change
+  (`droppedSaid`), so it is in the receipt, in `dropped` and in the log, and
+  a restore to the latest change is a change for it. The stamp counts what
+  is held (`console.waiting`, absent at 0) and `console.changes` lists it.
+  Held changes are the page's: they do not outlive a reload or a restart,
+  and taking the link off lets them go. They land on the moment only while
+  the page's timers keep time unseen, which is `drawsUnseen` in
+  `electron/main.ts` ("The console draws on where nobody can see its
+  window"): a throttled page makes them up to a second late.
 - **The screen waits for a slow frame, and does not fail on it.** Where software
   draws (CI's SwiftShader), the HUD takes seconds to start and a frame can take
   several seconds. `settleOnceDrawing` waits for a screen not yet drawing;
@@ -683,7 +730,7 @@ design/out/          captured boards; generated and not kept
   as `scripts/look-station.mjs` does, and crop and reduce afterwards.
 - **The agent link is HTTP on this machine, behind a token, and on unless the
   app is started with `COCKPIT_AGENT=0`.** `electron/agent.ts` answers
-  `POST /rpc` with `{ method, params }`, streams events on `GET /events`,
+  `POST /rpc` with `{ method, params, site?, atMs? }`, streams events on `GET /events`,
   speaks MCP on `POST /mcp`, and serves the guide at `GET /agent/<token>`
   (or `/agent` with the Bearer header): Markdown written by `agent-guide.ts`
   from `METHODS`, `INSTRUCTIONS` and `resourcesOf()`, so it says what the
@@ -1730,6 +1777,21 @@ back with a read, `console.wait` against a clock moved by hand (a glide the
 screen does not count, a change not yet drawn, a drawing that fails) and
 `console.changes`; `src/hud/client.test.ts` holds `drawn` staying behind
 until the renderer says otherwise, and `e2e/mcp.test.ts` the captions.
+
+A change asked for a later moment is tested in four places.
+`src/agent/held.test.ts` holds the holding alone, on a clock and a timer
+moved by hand: the order, the one timer, a timer early or late, one made at
+a time, the limits, what is refused, and what the log says of each.
+`src/agent/moment.test.ts` calls through `attachAgentLink` over a real
+model, with the bridge stood in for and vitest's timers: three changes a
+second apart each made on its moment with its events, a past moment,
+motion refused, a restore that drops what is held (asked at once and asked
+ahead), and a seek by `ago`. `src/agent/methods.test.ts` holds
+`console.wait`, `console.changes` and `console.restore` with something
+held, and `e2e/mcp.test.ts` the moment taken out of a tool's arguments and
+`/rpc`'s body, and which tools take it. `e2e/electron.spec.ts` asks the
+built app the same over MCP, where the timer is the page's own: each change
+within 250 ms of its moment by the log.
 
 The arrangement and going back are tested in three places.
 `src/console/arrangement.test.ts` compares arrangements written out by hand:

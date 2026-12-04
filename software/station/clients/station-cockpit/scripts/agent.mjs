@@ -15,12 +15,17 @@
 //   node scripts/agent.mjs console.wait '{"change":41}'      # until that change is done; the latest where none is named
 //   node scripts/agent.mjs console.changes '{"since":41}'    # what was changed after it, by whom, a line each
 //   node scripts/agent.mjs console.restore '{"to":40}'       # the screen's arrangement back as it stood after that change; 0 for as found
+//   node scripts/agent.mjs bench.orbit '{"preset":"overhead"}' --in 20   # held, and made twenty seconds from now
+//   node scripts/agent.mjs layout.reset --at 1760000005000   # held until that moment on the console's clock
 //   node scripts/agent.mjs --events                      # what the link tells of, as it happens
 //
 // The console must be running. The link's address and token are read from agent.json in the console's
 // user data: where COCKPIT_USER_DATA says, or where Electron keeps this app's.
 //   --userData <dir>   another place to read agent.json from
 //   --site <id>        the site a call about one is for; the first where none is named
+//   --at <ms>          when a change is to be made: a moment on the console's clock, in milliseconds since the
+//                      epoch, as "console.nowMs" in every answer gives it; the call is held until then
+//   --in <seconds>     the same, said as seconds from now
 //   --raw              the answer as it came, on one line, for a program to read
 //   node scripts/agent.mjs mcp-config
 //                      the console as an MCP server, as a client's configuration has it (ZCode, Claude
@@ -42,7 +47,7 @@ const flags = new Set();
 const rest = [];
 const said = {};
 // These take the word after them; every other flag stands on its own.
-const withAWord = new Set(['--userData', '--scale', '--format', '--site', '--panel']);
+const withAWord = new Set(['--userData', '--scale', '--format', '--site', '--panel', '--at', '--in']);
 for (let index = 0; index < args.length; index += 1) {
   if (withAWord.has(args[index])) {
     said[args[index]] = args[index + 1];
@@ -151,9 +156,21 @@ if (flags.has('--events')) {
 }
 
 if (!method) {
-  console.error('usage: agent.mjs <method> [params as JSON] [--site <id>] [--userData <dir>] [--raw]   |   agent.mjs --events   |   agent.mjs mcp-config   |   agent.mjs screenshot [file] [--panel <name>] [--site <id>] [--scale 0.5] [--format jpeg]');
+  console.error('usage: agent.mjs <method> [params as JSON] [--site <id>] [--at <ms> | --in <seconds>] [--userData <dir>] [--raw]   |   agent.mjs --events   |   agent.mjs mcp-config   |   agent.mjs screenshot [file] [--panel <name>] [--site <id>] [--scale 0.5] [--format jpeg]');
   process.exit(2);
 }
+if (said['--at'] !== undefined && said['--in'] !== undefined) {
+  console.error('--at and --in both say when: one of them.');
+  process.exit(2);
+}
+if (said['--in'] !== undefined && !Number.isFinite(Number(said['--in']))) {
+  console.error('--in is seconds from now, as a number.');
+  process.exit(2);
+}
+// When the change is to be made, beside the parameters. A moment is sent as it was written, for the console to
+// say what is wrong with it. Seconds from now are counted on this machine's clock, which is the console's: the
+// link answers on this machine only.
+const atMs = said['--at'] !== undefined ? (Number.isFinite(Number(said['--at'])) ? Number(said['--at']) : said['--at']) : said['--in'] !== undefined ? Date.now() + Number(said['--in']) * 1000 : undefined;
 let params = null;
 if (paramsText !== undefined) {
   try {
@@ -168,7 +185,7 @@ let response;
 try {
   // The site a call about one is for travels beside the parameters; the console takes the first site's where none is named.
   const site = said['--site'];
-  response = await fetch(`${url}/rpc`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ method, params, ...(site === undefined ? {} : { site }) }) });
+  response = await fetch(`${url}/rpc`, { method: 'POST', headers: { ...headers, 'content-type': 'application/json' }, body: JSON.stringify({ method, params, ...(site === undefined ? {} : { site }), ...(atMs === undefined ? {} : { atMs }) }) });
 } catch (error) {
   console.error(`Nothing answered at ${url}: is the console running? (${error.cause?.code ?? error.message})`);
   process.exit(2);
