@@ -145,6 +145,8 @@ src/console/changes.ts the numbered log of changes to what the console shows: wh
                     at rest; the latest 500; a change as a receipt's sentence and as one line of a list
 src/console/changed.ts what a change altered, said thing by thing: the panels of a tree, a bench's robots and cameras, an orbit;
                     how long the robots it set gliding take
+src/console/arrangement.ts the arrangement of the screen as data: the tree, the library's own kinds, and each site's bench, view
+                    cameras, lanes and timeline; compared part by part, and which changes altered a part
 src/console/trace.ts resamples a lane's history and live samples into the fixed grid the GPU draws
 src/layout/tree.ts   the tree of station: rows and columns by weight, components as leaves; read, resolved, written
 src/layout/kinds.ts  the library of kinds: what each shows, the queues it needs, the least room it takes, the options it takes
@@ -854,6 +856,31 @@ design/out/          captured boards; generated and not kept
   seconds of dragging. A read is never a change. A new mutator records its
   change where it mutates, or the log, the receipts and `drawn` are wrong
   together.
+- **The arrangement is kept as it stood after each change.** What a person
+  or an agent arranges is one value (`Arrangement` in
+  `console/arrangement.ts`): the tree as said (null for the default), the
+  kinds defined on the way, and for each site what was said of its bench
+  (`BenchConfig`), its view cameras, its lanes (automatic, or the ids in
+  order) and its timeline (following, or its window and cursor). The model
+  takes one as each change is logged (`ChangeLog.onMade`) and keeps it by
+  the change's number for as long as the log keeps the change
+  (`arrangementAfter`); 0 is the console as found and is kept for the run.
+  Keeping one is keeping references: a tree, a kind, a bench's
+  configuration, a camera and the map of a site's cameras are each replaced
+  whole when they change and never altered in place, so no later change
+  reaches into one kept. The lanes are copied out of the session's state
+  and the timeline's numbers read into a value of their own. **Alter one of
+  those values in place and every arrangement kept is wrong at once.** Not
+  in it, and never put back: which sites are attached, Motion, where a
+  servo is, the window's size. Two things alter the arrangement without
+  being a change, and both are told to the model: the console put as it
+  opens (`asFound` ends in `onFound`, and the arrangement at the latest
+  change is taken again), and a bench reading the configuration kept for it
+  when its station first shows what is on it (`Bench.onLoaded`: every
+  arrangement kept of that site that holds what the bench had until then
+  holds what it read instead, or going back to "as found" would unsay what
+  was said of the bench in another run). A site is told from one of the
+  same id attached later by `attach`, the count of its attaching.
 - **A change answers with its receipt, and every answer says when it is.**
   A method that changes something answers `{ receipt, words }`
   (`receiptAnswer`): the change as logged, and nothing of the state after,

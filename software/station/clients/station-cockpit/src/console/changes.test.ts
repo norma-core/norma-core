@@ -136,6 +136,37 @@ describe('the log of changes', () => {
     expect(log.record({ said: 'the first change' })).toMatchObject({ change: 1 });
   });
 
+  it('tells of each change as it is logged, with the changes no longer kept for it, and of the console having been put as found', () => {
+    const { log, clock } = logAt();
+    const told: [number, readonly number[]][] = [];
+    let found = 0;
+    log.onMade = (change, gone) => told.push([change.change, gone]);
+    log.onFound = () => {
+      found += 1;
+    };
+    // One change of a gathering is told once, when it is logged: not as each part of it is noted.
+    log.together(() => {
+      log.record({ site: 'bench-a', said: 'Motion is allowed' });
+      log.record({ site: 'bench-b', said: 'Motion is allowed' });
+      expect(told).toEqual([]);
+    });
+    // A run: the change before it of the same gesture is gone as this one is logged.
+    log.record({ site: 'bench-a', said: 'its timeline is held' }, { run: 'timeline:bench-a' });
+    clock.now += 16;
+    log.record({ site: 'bench-a', said: 'its timeline is held' }, { run: 'timeline:bench-a' });
+    expect(told).toEqual([[1, []], [2, []], [3, [2]]]);
+    // More than are kept: the oldest is gone as the newest is logged.
+    clock.now += RUN_MS * 2;
+    for (let made = 0; made < CHANGES_KEPT - 1; made += 1) {
+      log.record({ said: 'another' });
+    }
+    expect(told.at(-1)).toEqual([CHANGES_KEPT + 2, [1]]);
+    // Putting the console as found is told once it is done, the outermost of it; nothing of it is a change.
+    log.asFound(() => log.asFound(() => log.record({ said: 'as it opens' })));
+    expect(found).toBe(1);
+    expect(log.latest).toBe(CHANGES_KEPT + 2);
+  });
+
   it('says a change in words: each thing by what a read names it, and when it is at rest', () => {
     const at = new Date(2026, 0, 5, 14, 2, 9).getTime();
     expect(clockOf(at)).toBe('14:02:09');

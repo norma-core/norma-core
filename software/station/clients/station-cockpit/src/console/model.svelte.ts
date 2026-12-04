@@ -1,6 +1,6 @@
 import { parseStationAddress, THERMAL_PALETTES, type CameraInfo, type CameraStatus, type ThermalPalette, type ThermalStatus } from '@normacore/station-client';
 import { defineKind, titleOf } from '../layout/custom.ts';
-import { kindOf, removeKind, type Kind } from '../layout/kinds.ts';
+import { kindOf, library, removeKind, type Kind } from '../layout/kinds.ts';
 import { namedAs, partsOf, selectorOf, signalsOf } from '../layout/parts.ts';
 import { componentsOf, isComponent, type LayoutNode } from '../layout/tree.ts';
 import { Assembly, sameArrangement, turnMs } from '../layout/motion.ts';
@@ -22,6 +22,8 @@ import { siteIdAmong, siteIdOf, unqualified } from './sites.ts';
 import { mergeRecordings, onStationClock } from '../timeline/merge.ts';
 import { ChangeLog } from './changes.ts';
 import { treeChanged } from './changed.ts';
+import type { Arrangement, SiteArrangement } from './arrangement.ts';
+import type { BenchConfig } from '../bench/document.ts';
 
 export type { RobotEntry, RobotStatus } from './site.svelte.ts';
 export { SiteModel } from './site.svelte.ts';
@@ -79,6 +81,77 @@ export class ConsoleModel {
     for (const site of sites) {
       this.add(site);
     }
+    // The console as it stands is how it was found, until it is put as it opens (`asFound`), which is no change either;
+    // from here on the arrangement is kept as it stands after each change, for as long as the log keeps the change.
+    this.stood.set(0, this.arrangement());
+    changes.onMade = (change, gone) => {
+      for (const number of gone) {
+        this.stood.delete(number);
+      }
+      this.stood.set(change.change, this.arrangement());
+    };
+    changes.onFound = () => this.stood.set(changes.latest, this.arrangement());
+  }
+
+  /**
+   * The arrangement as it stood after each change the log keeps, by the
+   * change's number, and at 0 as the console was found: that one is kept for
+   * as long as the console runs, whatever the log drops. One history of the
+   * whole arrangement: the tree, the library, and each site's bench, view
+   * cameras, lanes and timeline (`arrangement.ts`).
+   */
+  private readonly stood = new Map<number, Arrangement>();
+  /** Which attaching of a station each site is, by its id: counted from 1 as sites are put in the console, so that a site taken out and attached again is told from the one that was there. */
+  private readonly attachings = new Map<string, number>();
+  private attached = 0;
+
+  /** The arrangement of the screen as it stands, as data: what a person or an agent has arranged, each value as the console holds it. */
+  arrangement(): Arrangement {
+    return {
+      tree: this.layout,
+      kinds: library().filter((kind) => kind.parts !== undefined),
+      sites: new Map(this.sites.map((site) => [site.id, this.siteArrangement(site)] as const)),
+    };
+  }
+
+  /** The arrangement as it stood after a change, by its number; 0 for the console as found. Null for a change not made yet, and for one the log no longer keeps. */
+  arrangementAfter(change: number): Arrangement | null {
+    return this.stood.get(change) ?? null;
+  }
+
+  /**
+   * One site's part of the arrangement. The bench's configuration, the map
+   * of cameras and each camera in it are kept as they are: each is replaced
+   * whole when it changes. The lanes are copied out of the session's state,
+   * and the timeline's few numbers are read into a value of their own.
+   */
+  private siteArrangement(site: SiteModel): SiteArrangement {
+    return {
+      attach: this.attachings.get(site.id) ?? 0,
+      bench: site.session.bench.config,
+      cameras: site.viewCameras,
+      lanes: site.session.lanesAutomatic ? 'automatic' : [...site.session.pinned],
+      timeline: site.timeline.showing(),
+    };
+  }
+
+  /**
+   * A site's bench has read the configuration kept for it, which nobody
+   * said now and is no change: the station has shown what is on the bench,
+   * and what was said of that bench in another run takes the place of what
+   * the bench had until it knew which it was. Every arrangement kept of the
+   * site that holds what the bench had until then holds what it read
+   * instead: that is what the bench was said to be all along, and putting
+   * the console back as found must not unsay it.
+   */
+  private benchLoaded(site: SiteModel, attach: number, before: BenchConfig): void {
+    const bench = site.session.bench.config;
+    for (const [change, arrangement] of this.stood) {
+      const at = arrangement.sites.get(site.id);
+      if (at && at.attach === attach && at.bench === before) {
+        this.stood.set(change, { ...arrangement, sites: new Map(arrangement.sites).set(site.id, { ...at, bench }) });
+      }
+    }
   }
 
   /** The site an id names; the first where none is named; undefined where the one named is not the console's. */
@@ -124,6 +197,10 @@ export class ConsoleModel {
   /** Puts a site in the console, already made; connected and started where the console is started. */
   private add(site: SiteModel, start = false): void {
     this.sites.push(site);
+    this.attached += 1;
+    const attach = this.attached;
+    this.attachings.set(site.id, attach);
+    site.session.bench.onLoaded = (before) => this.benchLoaded(site, attach, before);
     site.logTo(this.changes, (camera) => this.benchViews(this.treeShown()).filter((view) => view.site === site.id && view.camera === camera).map((view) => view.view));
     this.handOutGrids();
     if (this.started || start) {
@@ -139,6 +216,7 @@ export class ConsoleModel {
     }
     site.close();
     this.sites.splice(this.sites.indexOf(site), 1);
+    this.attachings.delete(id);
     if (this.currentId === id) {
       this.currentId = null;
     }

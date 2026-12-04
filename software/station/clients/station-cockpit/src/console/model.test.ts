@@ -12,8 +12,11 @@ import { component, componentsOf, row } from '../layout/tree.ts';
 import { Timeline } from '../timeline/store.svelte.ts';
 import { TimeAxis } from '../timeline/model.ts';
 import { onConsoleClock } from '../timeline/merge.ts';
-import { ChangeLog } from './changes.ts';
+import { CHANGES_KEPT, ChangeLog } from './changes.ts';
 import { kindOf } from '../layout/kinds.ts';
+import { parseOrbit } from '../layout/orbit.ts';
+import { EMPTY_BENCH } from '../bench/document.ts';
+import type { Arrangement } from './arrangement.ts';
 
 /**
  * What a site holds the pictures at while its timeline is paused: the frame
@@ -511,5 +514,155 @@ describe('every change to what the console shows is logged where it is made', ()
     model.removeSite('bench-b');
     model.removeSite('nowhere');
     expect(changes()).toMatchObject([{ change: 1, by: 'person', changed: [{ site: 'bench-b', said: 'taken out of the console, its station let go' }] }]);
+  });
+});
+
+describe('the arrangement of the screen is kept as it stood after each change', () => {
+  const site = (id: string, session = new StationSession()): SiteModel => new SiteModel(id, id, `ws://${id}`, session, new Timeline(vi.fn()));
+  const consoleOf = (...sites: SiteModel[]) => {
+    const clock = { now: 1_760_000_000_000 };
+    const model = new ConsoleModel(sites, new ChangeLog(() => clock.now));
+    return { model, clock };
+  };
+  /** An arrangement written out, its maps as lists: what it said when it was taken, to hold against what it says later. */
+  const written = (arrangement: Arrangement | null): string =>
+    JSON.stringify(arrangement && { ...arrangement, sites: [...arrangement.sites].map(([id, at]) => [id, { ...at, cameras: [...at.cameras] }]) });
+  const GAUGE = { name: 'kept-gauge', what: 'how warm the servos of one arm are', of: 'robot', parts: { bars: { bus: '$key', field: 'temperature', max: 80 } } };
+
+  it('keeps every part by the change it stood after, and as found at 0: none is altered by what comes later', () => {
+    const arc = site('bench-a');
+    const session = arc.session;
+    const { model } = consoleOf(arc);
+    expect(model.arrangementAfter(0)).toEqual({
+      tree: null,
+      kinds: [],
+      sites: new Map([['bench-a', { attach: 1, bench: EMPTY_BENCH, cameras: arc.viewCameras, lanes: 'automatic', timeline: { follow: true, spanMs: 60_000, window: null, cursorMs: null } }]]),
+    });
+    const stood: string[] = [written(model.arrangementAfter(0))];
+    const made = (change: () => void): Arrangement => {
+      change();
+      const after = model.arrangementAfter(model.changes.latest)!;
+      expect(model.changes.latest).toBe(stood.length);
+      stood.push(written(after));
+      return after;
+    };
+    const at = (arrangement: Arrangement) => arrangement.sites.get('bench-a')!;
+
+    // The tree, and the camera it made on the way.
+    const tree = made(() => model.setLayout(row([component('bench', undefined, {}, { orbit: 'overhead' }), component('signals')])));
+    expect(tree.tree).toBe(model.layout);
+    expect(at(tree).cameras.get('main')!.orbit).toEqual(parseOrbit('overhead'));
+    // What is said of the bench.
+    const bench = made(() => session.bench.apply([{ op: 'set', key: 'bus:5A00000001', change: { label: 'Lamp' } }]));
+    expect(at(bench).bench).toBe(session.bench.config);
+    expect(at(tree).bench).toBe(EMPTY_BENCH);
+    // A view camera.
+    const camera = made(() => arc.setViewCamera({ name: 'top', orbit: parseOrbit('overhead') }));
+    expect(at(camera).cameras).toBe(arc.viewCameras);
+    expect([...at(camera).cameras.keys()]).toEqual(['main', 'top']);
+    expect([...at(bench).cameras.keys()]).toEqual(['main']);
+    // The lanes. The session has seen nothing of a station here, so they are put by hand and told as the session tells of them.
+    const lanes = made(() => {
+      session.pinned = ['system/cpu'];
+      session.lanesAutomatic = false;
+      session.onLanes!(['system/cpu'], 'said');
+    });
+    expect(at(lanes).lanes).toEqual(['system/cpu']);
+    expect(at(camera).lanes).toBe('automatic');
+    // The timeline.
+    const timeline = made(() => arc.timeline.setSpan(300_000));
+    expect(at(timeline).timeline).toEqual({ follow: true, spanMs: 300_000, window: null, cursorMs: null });
+    expect(at(lanes).timeline.spanMs).toBe(60_000);
+    // The library.
+    const library = made(() => expect(model.defineKind(GAUGE)).not.toBeNull());
+    expect(library.kinds.map((kind) => kind.name)).toEqual(['kept-gauge']);
+    expect(library.kinds[0]).toBe(kindOf('kept-gauge'));
+    expect(timeline.kinds).toEqual([]);
+    const removed = made(() => model.removeKind('kept-gauge'));
+    expect(removed.kinds).toEqual([]);
+
+    // The latest is the console as it stands; a change not made yet has none.
+    expect(written(model.arrangementAfter(7))).toBe(written(model.arrangement()));
+    expect(model.arrangementAfter(8)).toBeNull();
+    // Every one says what it said when it was taken: what came later altered none of them.
+    expect(stood.map((_, change) => written(model.arrangementAfter(change)))).toEqual(stood);
+    // Each change altered something of it; the kind taken out again left it as it stood before the kind was defined.
+    expect(new Set(stood.slice(0, 7)).size).toBe(7);
+    expect(stood[7]).toBe(stood[5]);
+    // Motion is not of the arrangement, though it is a change: the arrangement stands as it stood.
+    arc.allowMotion(true);
+    expect(model.changes.latest).toBe(8);
+    expect(written(model.arrangementAfter(8))).toBe(stood[7]);
+  });
+
+  it('keeps none for a change the log no longer keeps; as found stays for as long as the console runs', () => {
+    const arc = site('bench-a');
+    const { model, clock } = consoleOf(arc);
+    // A run: a later change of the same gesture takes the place of the one before.
+    arc.timeline.setSpan(5_000);
+    clock.now += 16;
+    arc.timeline.setSpan(15_000);
+    expect(model.changes.since().changes.map((change) => change.change)).toEqual([2]);
+    expect(model.arrangementAfter(1)).toBeNull();
+    expect(model.arrangementAfter(2)!.sites.get('bench-a')!.timeline.spanMs).toBe(15_000);
+    // More changes than are kept: the oldest go, and their arrangements with them.
+    clock.now += 5_000;
+    for (let change = 0; change < CHANGES_KEPT + 3; change += 1) {
+      arc.allowMotion(change % 2 === 0);
+    }
+    const kept = model.changes.since().changes.map((change) => change.change);
+    expect(kept).toHaveLength(CHANGES_KEPT);
+    expect(kept[0]).toBe(6);
+    expect([2, 3, 4, 5].map((change) => model.arrangementAfter(change))).toEqual([null, null, null, null]);
+    expect(kept.every((change) => model.arrangementAfter(change) !== null)).toBe(true);
+    expect(model.arrangementAfter(0)!.sites.get('bench-a')!.timeline.spanMs).toBe(60_000);
+  });
+
+  it('takes the console as it opens for as found: a tree and a station given with its address are no change', () => {
+    const { model } = consoleOf(site('bench-a'));
+    model.changes.asFound(() => model.setLayout(row([component('signals')])));
+    expect(model.changes.latest).toBe(0);
+    expect(model.arrangementAfter(0)!.tree).toBe(model.layout);
+    expect(model.layout).not.toBeNull();
+  });
+
+  it('takes the configuration kept for a bench as what the bench was said to be all along, once its station shows what is on it', () => {
+    // What was said of this bench in another run, kept where the window keeps it.
+    const keptConfig = { version: 2, things: {}, cameras: { [`camera:${THERMAL}`]: { label: 'Heat' } }, links: [] };
+    vi.stubGlobal('localStorage', { getItem: (key: string) => (key.startsWith('normacore-cockpit.bench.') ? JSON.stringify(keptConfig) : null), setItem: () => undefined });
+    try {
+      const arc = site('bench-a');
+      const session = arc.session;
+      const { model } = consoleOf(arc);
+      // A change made before the station has shown anything: the bench is not yet known for the one it is.
+      model.setLayout(row([component('signals')]));
+      expect(model.arrangementAfter(1)!.sites.get('bench-a')!.bench).toBe(EMPTY_BENCH);
+      session.bench.noteFrame({ id: 10n, localStampNs: '200000000', entries: [{ queueId: THERMAL, queueType: 'QDT_HIKMICRO_THERMAL', data: {} }] });
+      expect(session.bench.config).toEqual(keptConfig);
+      // No change was made; the console as found, and as it stood after the change made meanwhile, has the bench as it was kept.
+      expect(model.changes.latest).toBe(1);
+      expect(model.arrangementAfter(0)!.sites.get('bench-a')!.bench).toBe(session.bench.config);
+      expect(model.arrangementAfter(1)!.sites.get('bench-a')!.bench).toBe(session.bench.config);
+      // What is said of it from here on is a change like any other, and alters none before it.
+      const loaded = session.bench.config;
+      session.bench.apply([{ op: 'setCamera', key: `camera:${THERMAL}`, change: { label: 'Warmth' } }]);
+      expect(model.arrangementAfter(2)!.sites.get('bench-a')!.bench).toBe(session.bench.config);
+      expect(model.arrangementAfter(1)!.sites.get('bench-a')!.bench).toBe(loaded);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('tells a site taken out and attached again from the one that was there', () => {
+    const { model } = consoleOf(site('bench-a'), site('bench-b'));
+    const attachOf = (change: number, id: string): number | undefined => model.arrangementAfter(change)!.sites.get(id)?.attach;
+    expect([attachOf(0, 'bench-a'), attachOf(0, 'bench-b')]).toEqual([1, 2]);
+    model.removeSite('bench-b');
+    expect(attachOf(1, 'bench-b')).toBeUndefined();
+    // Attached again, as the console attaches a station: here without one to connect to.
+    (model as unknown as { add(site: SiteModel): void }).add(site('bench-b'));
+    model.changes.record({ site: 'bench-b', said: 'attached, at ws://bench-b' });
+    expect(attachOf(2, 'bench-b')).toBe(3);
+    expect(attachOf(0, 'bench-b')).toBe(2);
   });
 });

@@ -8,6 +8,7 @@ import {
   windowAt,
   zoomWindow,
   type TimeWindow,
+  type TimelineShown,
 } from './model.ts';
 
 const OVERVIEW_BUCKETS = 240;
@@ -194,6 +195,11 @@ export class Timeline {
     if (this.onChange && this.shown() !== before) {
       this.onChange();
     }
+  }
+
+  /** What the timeline shows, as data: what `onChange` tells a change of, and nothing of a window that follows the station by itself. */
+  showing(): TimelineShown {
+    return { follow: this.follow, spanMs: this.spanMs, window: this.follow ? null : { startMs: this.window.startMs, endMs: this.window.endMs }, cursorMs: this.cursorMs };
   }
 
   setSpan(spanMs: number): void {

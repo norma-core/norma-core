@@ -286,10 +286,21 @@ export class Bench {
       return;
     }
     const { config, problems } = parseBench(read);
+    const before = this.configValue;
     this.configValue = config;
     this.history = new History(config);
     this.loadedProblems = problems;
+    this.onLoaded?.(before);
   }
+
+  /**
+   * Told once the bench has read the configuration that was kept for it,
+   * with the one it had until then: the station has shown what is on it, and
+   * what was said of this bench in another run takes the place of whatever
+   * the bench had before it knew which it was. No change: nobody said it
+   * now. Set by whoever keeps what the bench was said to be.
+   */
+  onLoaded: ((before: BenchConfig) => void) | null = null;
 
   private save(): void {
     if (!this.storage || this.storedAs === null) {

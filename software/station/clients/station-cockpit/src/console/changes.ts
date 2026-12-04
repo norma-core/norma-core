@@ -115,6 +115,21 @@ export class ChangeLog {
   /** `clock` is the console's clock, in milliseconds since the epoch: the renderer's own, unless a test answers. */
   constructor(private readonly clock: () => number = Date.now) {}
 
+  /**
+   * Told of each change once it is logged, with the numbers of the changes
+   * no longer kept for it: the one of its run it took the place of, and the
+   * oldest where there are more than are kept. Set by whoever keeps
+   * something by change: the model, the arrangement as it stood after each.
+   */
+  onMade: ((change: Change, gone: readonly number[]) => void) | null = null;
+
+  /**
+   * Told once the console has been put as it is found (`asFound`): what that
+   * altered is no change, and is how the console stood at the latest change
+   * there is, which is 0 as it starts.
+   */
+  onFound: (() => void) | null = null;
+
   /** The number of the latest change; 0 where none has been made. */
   get latest(): number {
     return this.count;
@@ -199,6 +214,9 @@ export class ChangeLog {
       return work();
     } finally {
       this.asFoundDepth -= 1;
+      if (this.asFoundDepth === 0) {
+        this.onFound?.();
+      }
     }
   }
 
@@ -218,8 +236,9 @@ export class ChangeLog {
 
   private write(by: Maker, atMs: number, doneAtMs: number, changed: Changed[], run: string | undefined): Change {
     const before = this.kept[this.kept.length - 1];
+    const gone: number[] = [];
     if (run !== undefined && before && before.change === this.count && this.latestRun === run && before.by === by && atMs - before.atMs <= RUN_MS) {
-      this.kept.pop();
+      gone.push(this.kept.pop()!.change);
     }
     this.count += 1;
     const change: Change = { change: this.count, by, atMs, doneAtMs: Math.max(atMs, doneAtMs), changed };
@@ -227,7 +246,9 @@ export class ChangeLog {
     this.latestRun = run ?? null;
     while (this.kept.length > CHANGES_KEPT) {
       this.droppedThrough = this.kept.shift()!.change;
+      gone.push(this.droppedThrough);
     }
+    this.onMade?.(change, gone);
     return change;
   }
 }
@@ -236,6 +257,9 @@ export class ChangeLog {
 export { clockOf };
 
 const MAKERS: Record<Maker, string> = { agent: 'the agent', person: 'a person', station: 'the station' };
+
+/** Who made a change, as a few words. */
+export const makerSaid = (by: Maker): string => MAKERS[by];
 
 /** One thing a change altered, as a few words: where it is, what it is, and what became of it. */
 export function thingSaid(changed: Changed): string {

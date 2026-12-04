@@ -12,6 +12,20 @@ export interface TimeWindow {
   endMs: number;
 }
 
+/**
+ * What a timeline shows, as whoever looks at it set it: whether it follows
+ * the station live and over how long a stretch; and where it does not, the
+ * window it shows and where its cursor is.
+ */
+export interface TimelineShown {
+  follow: boolean;
+  /** The stretch it shows while it follows the station, in milliseconds. */
+  spanMs: number;
+  /** The window it shows where it does not follow; null while it does, since the window then moves with every frame of the station's. */
+  window: TimeWindow | null;
+  cursorMs: number | null;
+}
+
 export interface Tick {
   timeMs: number;
   label: string;
