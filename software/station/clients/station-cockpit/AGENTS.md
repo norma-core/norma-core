@@ -1143,7 +1143,12 @@ design/out/          captured boards; generated and not kept
   before its parent's, which holds only one turned joint deep. The sizes are
   held by `src/agent/sample.test.ts` on two rich mock stations: a summary
   under 2,000 characters as an agent reads it over MCP, and the problems of
-  a bench that is well under 200.
+  a bench that is well under 200. A summary of history is of one signal at
+  that size: each further signal adds its sentence and its values beside it,
+  about 1,200 characters. `e2e/electron.spec.ts` reads the narrowed reads
+  from the built app: the console at its three levels, one robot's and one
+  joint's servos, an arm's link frames, the last seconds of a joint, a tile
+  that shows nothing, and the two-site bench's own problems.
 - **The MCP server is written by hand, and the main process has no
   dependencies.** `electron/mcp.ts` is JSON-RPC 2.0 and the MCP methods
   `initialize`, `ping`, `tools/list`, `tools/call`, `resources/list` and
