@@ -197,12 +197,14 @@ const sought: { seek: [number, string[]] | null; live: string[] | null }[] = [];
  * the console keeps them: one site, or by `others` several, the rest being
  * the same station under other ids, their clocks read differently.
  */
-function world(others: string[] = []): World & { log: History<LayoutNode | null>; added: string[]; removed: string[] } {
+function world(others: string[] = []): World & { log: History<LayoutNode | null>; added: string[]; removed: string[]; left: { attachedSince: string[]; takenOutSince: string[] } } {
   const log = new History<LayoutNode | null>(null);
   const changes = new ChangeLog();
   const note: Note = (changed, how) => void changes.record(changed, how);
   const added: string[] = [];
   const removed: string[] = [];
+  // The sites a restore finds are not the ones there were then, as a test says them.
+  const left = { attachedSince: [] as string[], takenOutSince: [] as string[] };
   const bench = fakeBench(null, note);
   const noted = (done: boolean, changed: Changed): boolean => {
     if (done) {
@@ -229,6 +231,20 @@ function world(others: string[] = []): World & { log: History<LayoutNode | null>
     log,
     added,
     removed,
+    left,
+    // What the console puts back and how is tried on a console (`restore.test.ts`). This one puts the tree back as it was
+    // found, and says so as the console does; a change not made yet it refuses in the console's words.
+    restore: (to) => {
+      if (to > changes.latest) {
+        return { problem: `there is no change ${to} yet: the latest is ${changes.latest}` };
+      }
+      const putBack = to === 0 && log.current !== null ? [{ part: { part: 'tree' as const }, altered: [{ change: 1, by: 'agent' as const }] }] : [];
+      if (putBack.length > 0) {
+        log.set(null);
+        note({ said: 'the panels are back as found; altered since by change 1 (the agent)' }, { glideMs: 400 });
+      }
+      return { putBack, ...left };
+    },
     sites: () => every,
     site: (id) => (id === undefined ? site : (every.find((one) => one.id === id) ?? null)),
     addSite: (address) => {
@@ -530,6 +546,62 @@ describe('the list of changes', () => {
   });
 });
 
+describe('going back to how the screen stood', () => {
+  const TREE = { row: [{ kind: 'bench', weight: 2 }, { kind: 'camera', key: 'camera:1' }] };
+
+  it('takes the number of a change and nothing else', () => {
+    const at = world();
+    const number = '"to" is the number of a change, as its receipt gives it: the arrangement is put back as it stood after that change; 0 for the console as it was found';
+    for (const params of [null, {}, { to: '0' }, { to: 1.5 }, { to: -1 }, { to: null }, [0], 0]) {
+      expect(call('console.restore', params, at), JSON.stringify(params)).toEqual({ ok: false, error: { message: number } });
+    }
+    expect(call('console.restore', { to: 0, sites: ['arc'] }, at)).toEqual({ ok: false, error: { message: '"console.restore" takes "to" and nothing else; not "sites"' } });
+    expect(call('console.restore', { change: 0 }, at)).toEqual({ ok: false, error: { message: '"console.restore" takes "to" and nothing else; not "change"' } });
+    expect(at.changes().latest).toBe(0);
+  });
+
+  it('answers the receipt of the one change it made, the agent\'s, and that nothing changed where the screen stood so already', () => {
+    const at = world();
+    changed(call('layout.set', TREE, at));
+    const back = changed(call('console.restore', { to: 0 }, at));
+    expect(back).toEqual({
+      receipt: { change: 2, by: 'agent', atMs: expect.any(Number), doneAtMs: back.receipt.atMs + 400, changed: [{ said: 'the panels are back as found; altered since by change 1 (the agent)' }] },
+      words: expect.stringMatching(/^Change 2: the panels are back as found; altered since by change 1 \(the agent\)\. The screen shows it at rest at \d\d:\d\d:\d\d\.$/),
+    });
+    expect(layoutOf(at).default).toBe(true);
+    // The console is as it was found: there is nothing to put back, and no change is made.
+    expect(result(call('console.restore', { to: 0 }, at))).toEqual({ words: 'Nothing changed: the console was already as asked.' });
+    expect(at.changes().latest).toBe(2);
+  });
+
+  it('refuses a change not made yet in the words console.wait refuses it in', () => {
+    const at = world();
+    changed(call('layout.set', TREE, at));
+    expect(call('console.restore', { to: 7 }, at)).toEqual({ ok: false, error: { message: 'there is no change 7 yet: the latest is 1' } });
+    expect(layoutOf(at).default).toBe(false);
+  });
+
+  it('says the sites it left for not being the ones there were then, in its words and in warnings, by id', () => {
+    const at = world();
+    at.left.attachedSince.push('field', 'lab');
+    at.left.takenOutSince.push('yard', 'lab');
+    const warnings = [
+      'site "yard" has been taken out since the console was found: it is not attached again',
+      'site "lab" has been taken out and attached again since the console was found: it is left as it is',
+      'site "field" was attached after the console was found: it is left as it is',
+    ];
+    expect(result(call('console.restore', { to: 0 }, at))).toEqual({ words: `Nothing changed: the console was already as asked. Not put back: ${warnings.join('; ')}.`, warnings });
+    changed(call('layout.set', TREE, at));
+    const back = changed(call('console.restore', { to: 0 }, at));
+    expect(back.warnings).toEqual(warnings);
+    expect(back.words).toContain(`Change 2: the panels are back as found; altered since by change 1 (the agent).`);
+    expect(back.words.endsWith(` Not put back: ${warnings.join('; ')}.`)).toBe(true);
+    // After a change, the sites are told from that change.
+    changed(call('layout.set', TREE, at));
+    expect(result(call('console.restore', { to: 3 }, at)).warnings[0]).toBe('site "yard" has been taken out since change 3: it is not attached again');
+  });
+});
+
 describe('what an agent is told of the station and the library', () => {
   it('is told the methods there are, with what each takes', () => {
     const said = result(call('agent.describe'));
@@ -538,6 +610,7 @@ describe('what an agent is told of the station and the library', () => {
       'console.describe',
       'console.wait',
       'console.changes',
+      'console.restore',
       'library.list',
       'component.define',
       'component.remove',
@@ -575,7 +648,7 @@ describe('what an agent is told of the station and the library', () => {
       ok: false,
       error: {
         message:
-          'there is no method "station.fly"; the methods are agent.describe, console.describe, console.wait, console.changes, library.list, component.define, component.remove, layout.get, layout.set, layout.apply, sites.add, sites.remove, sites.seek, sites.live, signals.pin, signals.unpin, signals.history, layout.undo, layout.redo, layout.reset, bench.describe, bench.apply, bench.undo, bench.redo, bench.orbit, servos.list, servos.move, servos.pose, servos.release, views.list, views.camera, views.view, views.remove, views.visibility',
+          'there is no method "station.fly"; the methods are agent.describe, console.describe, console.wait, console.changes, console.restore, library.list, component.define, component.remove, layout.get, layout.set, layout.apply, sites.add, sites.remove, sites.seek, sites.live, signals.pin, signals.unpin, signals.history, layout.undo, layout.redo, layout.reset, bench.describe, bench.apply, bench.undo, bench.redo, bench.orbit, servos.list, servos.move, servos.pose, servos.release, views.list, views.camera, views.view, views.remove, views.visibility',
       },
     });
   });

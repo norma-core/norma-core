@@ -249,6 +249,7 @@ export function agentWorld(model: ConsoleModel): World {
     settle: (timeoutMs) =>
       settleOnceDrawing(() => model.settle, timeoutMs, { now: () => performance.now(), wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }),
     changes: () => model.changes,
+    restore: (to) => model.restore(to),
     // The change drawn is the renderer's word, never ahead of the log's: a scene is built at a change that has been made.
     stamp: () => ({ nowMs: model.changes.now(), change: model.changes.latest, drawn: Math.min(model.drawn.change, model.changes.latest) }),
     library: () => ({ define: (value, problems) => model.defineKind(value, problems), remove: (name) => model.removeKind(name) }),
@@ -297,7 +298,7 @@ export function attachAgentLink(world: World): () => void {
     void (async () => {
       // Every call is answered, whatever happened in answering it: an agent left waiting learns nothing.
       const answer = await answerOf(call.method, call.params, call.site);
-      if (answer.ok && (call.method.startsWith('layout.') || call.method === 'bench.orbit')) {
+      if (answer.ok && (call.method.startsWith('layout.') || call.method === 'bench.orbit' || call.method === 'console.restore')) {
         // Whatever changed the tree is told to whoever waits on events, with what it is now.
         const tree = world.layout().tree;
         agent.event('layout', { by: call.method, tree: tree ? treeToJson(tree) : null });

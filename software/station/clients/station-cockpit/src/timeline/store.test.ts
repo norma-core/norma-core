@@ -18,6 +18,58 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+describe('what a timeline shows, as data', () => {
+  /** A timeline over a recording of a hundred seconds, its newest frame at the end. */
+  const timelineOf = () => {
+    const timeline = new Timeline(vi.fn());
+    timeline.overview = overviewOf(0n, 1000n);
+    timeline.noteFrame({ id: 1000n, timeMs: 100_000 });
+    const told: string[] = [];
+    timeline.onChange = () => told.push(JSON.stringify(timeline.showing()));
+    return { timeline, told };
+  };
+
+  it('says whether it follows the station and over how long; and held, its window and its cursor', () => {
+    const { timeline } = timelineOf();
+    expect(timeline.showing()).toEqual({ follow: true, spanMs: 60_000, window: null, cursorMs: null });
+    timeline.setSpan(15_000);
+    expect(timeline.showing()).toEqual({ follow: true, spanMs: 15_000, window: null, cursorMs: null });
+    // The window takes the new stretch with the station's next frame, and is held at that length.
+    timeline.noteFrame({ id: 1000n, timeMs: 100_000 });
+    timeline.moveTo(50_000);
+    timeline.scrubTo(52_000);
+    expect(timeline.showing()).toEqual({ follow: false, spanMs: 15_000, window: { startMs: 42_500, endMs: 57_500 }, cursorMs: 52_000 });
+    // The window is a value of its own: what was read is not what the timeline goes on to alter.
+    const read = timeline.showing();
+    timeline.pan(1_000);
+    expect(read.window).toEqual({ startMs: 42_500, endMs: 57_500 });
+  });
+
+  it('shows again what it showed before, as one change: held where it was held, live where it followed', () => {
+    const { timeline, told } = timelineOf();
+    const live = timeline.showing();
+    timeline.moveTo(50_000);
+    timeline.scrubTo(52_000);
+    const held = timeline.showing();
+    timeline.followLive();
+    timeline.setSpan(300_000);
+    told.length = 0;
+    timeline.show(held);
+    expect(timeline.showing()).toEqual(held);
+    expect(timeline.follow).toBe(false);
+    expect(timeline.window).toEqual({ startMs: 20_000, endMs: 80_000 });
+    expect(told).toEqual([JSON.stringify(held)]);
+    // The same again is no change.
+    timeline.show(held);
+    expect(told).toHaveLength(1);
+    // Live again, over the stretch it followed then: the window ends at the newest frame.
+    timeline.show(live);
+    expect(timeline.showing()).toEqual(live);
+    expect(timeline.window).toEqual({ startMs: 40_000, endMs: 100_000 });
+    expect(told).toHaveLength(2);
+  });
+});
+
 describe('the timeline', () => {
   it('reads one overview at a time, the next a minute after each, and longer after one that failed', async () => {
     vi.useFakeTimers();

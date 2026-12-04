@@ -138,9 +138,9 @@ describe('the log of changes', () => {
 
   it('tells of each change as it is logged, with the changes no longer kept for it, and of the console having been put as found', () => {
     const { log, clock } = logAt();
-    const told: [number, readonly number[]][] = [];
+    const told: [number, number | null, readonly number[]][] = [];
     let found = 0;
-    log.onMade = (change, gone) => told.push([change.change, gone]);
+    log.onMade = (change, gone) => told.push([change.change, gone.replaced, gone.dropped]);
     log.onFound = () => {
       found += 1;
     };
@@ -154,17 +154,56 @@ describe('the log of changes', () => {
     log.record({ site: 'bench-a', said: 'its timeline is held' }, { run: 'timeline:bench-a' });
     clock.now += 16;
     log.record({ site: 'bench-a', said: 'its timeline is held' }, { run: 'timeline:bench-a' });
-    expect(told).toEqual([[1, []], [2, []], [3, [2]]]);
+    expect(told).toEqual([[1, null, []], [2, null, []], [3, 2, []]]);
     // More than are kept: the oldest is gone as the newest is logged.
     clock.now += RUN_MS * 2;
     for (let made = 0; made < CHANGES_KEPT - 1; made += 1) {
       log.record({ said: 'another' });
     }
-    expect(told.at(-1)).toEqual([CHANGES_KEPT + 2, [1]]);
+    expect(told.at(-1)).toEqual([CHANGES_KEPT + 2, null, [1]]);
     // Putting the console as found is told once it is done, the outermost of it; nothing of it is a change.
     log.asFound(() => log.asFound(() => log.record({ said: 'as it opens' })));
     expect(found).toBe(1);
     expect(log.latest).toBe(CHANGES_KEPT + 2);
+  });
+
+  it('has what a mutator altered said otherwise where a thing is put back as it stood, and keeps when the screen shows it at rest', () => {
+    const { log, clock } = logAt();
+    const { change } = log.together(() => {
+      log.record({ site: 'bench-a', said: 'Motion is allowed' });
+      // A mutator says what became of each thing, and what it set gliding; one of them is a change of a run.
+      log.saidAs(
+        () => {
+          log.record([{ site: 'bench-a', robot: 'bus:5A00000001', said: 'hidden' }, { site: 'bench-a', robot: 'bus:5A00000002', said: 'hidden' }], { glideMs: 800 });
+          log.record({ site: 'bench-a', said: 'its timeline is held' }, { run: 'timeline:bench-a' });
+        },
+        () => ({ site: 'bench-a', said: 'back as it stood' }),
+      );
+      // What altered nothing is not said, and is not asked how it would be.
+      log.saidAs(
+        () => undefined,
+        () => {
+          throw new Error('nothing was altered, so nothing is said');
+        },
+      );
+    }, 'agent');
+    expect(change).toEqual({
+      change: 1,
+      by: 'agent',
+      atMs: clock.now,
+      doneAtMs: clock.now + 800,
+      changed: [{ site: 'bench-a', said: 'Motion is allowed' }, { site: 'bench-a', said: 'back as it stood' }],
+    });
+    // What was said otherwise is no part of a run: the change that follows within the second does not take its place.
+    log.record({ site: 'bench-a', said: 'its timeline is held' }, { run: 'timeline:bench-a', by: 'agent' });
+    expect(log.since().changes.map((kept) => kept.change)).toEqual([1, 2]);
+    // Inside nothing, it is a change of its own, a person's, and may say several things.
+    clock.now += RUN_MS * 2;
+    log.saidAs(
+      () => log.record({ said: 'one thing' }),
+      () => [{ said: 'a thing put back' }, { said: 'another' }],
+    );
+    expect(log.get(3)).toMatchObject({ by: 'person', changed: [{ said: 'a thing put back' }, { said: 'another' }] });
   });
 
   it('says a change in words: each thing by what a read names it, and when it is at rest', () => {

@@ -22,6 +22,7 @@ import { applyEdit } from '../layout/edits.ts';
 import { kindSaid } from '../layout/custom.ts';
 import { isBuiltIn, library, noSite, problemsPlacing, type Kind, type SiteDevices } from '../layout/kinds.ts';
 import { changeLine, changeSaid, clockOf, type Change, type ChangeLog } from '../console/changes.ts';
+import { sitesLeftSaid, type Restored } from '../console/arrangement.ts';
 import type { AgentAnswer } from '../../shared/bridge.ts';
 import { behindSaid, type ConsoleStamp } from '../../shared/console-stamp.ts';
 import { NAMING_SAID, PARTS, PARTS_SAID } from '../layout/parts.ts';
@@ -247,6 +248,13 @@ export interface World {
   changes(): ChangeLog;
   /** When it is, the latest change made, and the latest a frame drawn shows: what every answer says of itself. */
   stamp(): ConsoleStamp;
+  /**
+   * Puts the screen's arrangement back as it stood after a change, 0 being
+   * the console as found: every part that is not as it stood then, as one
+   * change. Returns why it could not, or what it put back and the sites it
+   * left for not being the ones there were then.
+   */
+  restore(to: number): Restored;
   /** The library's kinds defined on the way, as a call makes and removes them: each is a change, noted where it is made. */
   library(): {
     /** Defines a kind, or defines again one of that name; null where anything was wrong, which is said. */
@@ -305,11 +313,13 @@ export function asAgent<T>(world: World, work: () => T): { made: T; receipt: Cha
  * receipt, said in a sentence or two, and nothing of the state after, which
  * a read gives. `kept` is what is not the state after and no read has: what
  * could not be done, in `problems` or `warnings`. A call that altered
- * nothing has no receipt, and is told that nothing changed.
+ * nothing has no receipt, and is told that nothing changed. `untoldAs` is
+ * what the words call what was not done, where a call has a better name
+ * for it.
  */
-export function receiptAnswer(receipt: Change | null, kept: { problems?: string[]; warnings?: string[] } = {}): AgentAnswer {
+export function receiptAnswer(receipt: Change | null, kept: { problems?: string[]; warnings?: string[] } = {}, untoldAs = 'Not everything asked for was done'): AgentAnswer {
   const untold = [...(kept.problems ?? []), ...(kept.warnings ?? [])];
-  const short = untold.length > 0 ? ` Not everything asked for was done: ${untold.join('; ')}.` : '';
+  const short = untold.length > 0 ? ` ${untoldAs}: ${untold.join('; ')}.` : '';
   const more = { ...(kept.problems ? { problems: kept.problems } : {}), ...(kept.warnings && kept.warnings.length > 0 ? { warnings: kept.warnings } : {}) };
   if (!receipt) {
     return ok({ words: `Nothing changed: the console was already as asked.${short}`, ...more });
@@ -419,6 +429,32 @@ function consoleChanges(params: unknown, world: World): AgentAnswer {
 }
 
 /**
+ * `console.restore`: puts the screen's arrangement back as it stood after a
+ * change, as one change by the agent, and answers its receipt: everything
+ * it put back, each with the changes that altered it since and who made
+ * them. It takes the number and nothing else. It is the one way back: a
+ * change is taken back by restoring to the number before it, and a restore
+ * by restoring to the number before the restore.
+ */
+function consoleRestore(params: unknown, world: World): AgentAnswer {
+  const asked = (typeof params === 'object' && params !== null && !Array.isArray(params) ? params : {}) as Record<string, unknown>;
+  const unknown = Object.keys(asked).filter((field) => field !== 'to');
+  if (unknown.length > 0) {
+    return fail(`"console.restore" takes "to" and nothing else; not ${unknown.map((field) => `"${field}"`).join(', ')}`);
+  }
+  const to = asked.to;
+  if (typeof to !== 'number' || !Number.isInteger(to) || to < 0) {
+    return fail('"to" is the number of a change, as its receipt gives it: the arrangement is put back as it stood after that change; 0 for the console as it was found');
+  }
+  const { made, receipt } = asAgent(world, () => world.restore(to));
+  if ('problem' in made) {
+    return fail(made.problem);
+  }
+  // A site that is not the one there was then is left, and said: in the words, and in `warnings` by its id.
+  return receiptAnswer(receipt, { warnings: sitesLeftSaid(made, to) }, 'Not put back');
+}
+
+/**
  * Every method's answer goes through this: a method that is not there is said
  * so, with the ones that are. `site` is the id of the site a call about one
  * is for; where none is named, the first site's.
@@ -441,6 +477,8 @@ export function callAgent(method: string, params: unknown, world: World, site?: 
       return ok(describeConsole(world));
     case 'console.changes':
       return consoleChanges(params, world);
+    case 'console.restore':
+      return consoleRestore(params, world);
     case 'console.wait':
       // It waits on the screen, and so is answered where calls may wait (`consoleWait`); never here.
       return fail('"console.wait" waits on the screen, and is answered by the agent link');

@@ -149,6 +149,24 @@ export class Bench {
   }
 
   /**
+   * Says the whole of what is said about the bench at once, as it was said
+   * before: how a bench is put back as it stood. False where that is what
+   * is said of it already.
+   */
+  put(config: BenchConfig): boolean {
+    if (JSON.stringify(config) === JSON.stringify(this.configValue)) {
+      return false;
+    }
+    const before = { config: this.configValue, resolved: this.resolvedValue };
+    this.configValue = config;
+    this.history.set(config);
+    this.resolve();
+    this.save();
+    this.onChange?.('said', before);
+    return true;
+  }
+
+  /**
    * Told of each change to what was said about the bench, once it is made,
    * with the bench as it was before: by operations, by taking one back, or by
    * putting one again. Set by whoever keeps an account of changes; what the

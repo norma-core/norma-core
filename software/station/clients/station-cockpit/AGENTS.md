@@ -42,6 +42,7 @@ node scripts/agent.mjs agent.describe                    # every method, with wh
 node scripts/agent.mjs console.describe | layout.get | layout.apply '<edit as JSON>' | bench.orbit '<orbit as JSON>' | layout.undo
 node scripts/agent.mjs console.wait '{"change":41}'      # until that change is done (its receipt gave the number); the latest where none is named
 node scripts/agent.mjs console.changes '{"since":41}'    # the changes made after it, whoever made them, a line each; all that are kept where none is named
+node scripts/agent.mjs console.restore '{"to":40}'       # the screen's arrangement back as it stood after that change, as a change of its own; 0 for the console as found
 node scripts/agent.mjs --site <id> views.camera '{"camera":"hero","shot":{"shot":"arc","arc":180}}'   # a named camera, or its orbit: views.list says them
 node scripts/agent.mjs --site <id> views.view '{"view":"inspect","camera":"main","frustums":"all"}'   # a view's camera, and whose frustums it draws
 node scripts/agent.mjs --site <id> views.visibility '{"view":"default","samples":16}'                  # what a view keeps in frame over its orbit; view_snapshot is the MCP tool for one view's picture
@@ -146,7 +147,8 @@ src/console/changes.ts the numbered log of changes to what the console shows: wh
 src/console/changed.ts what a change altered, said thing by thing: the panels of a tree, a bench's robots and cameras, an orbit;
                     how long the robots it set gliding take
 src/console/arrangement.ts the arrangement of the screen as data: the tree, the library's own kinds, and each site's bench, view
-                    cameras, lanes and timeline; compared part by part, and which changes altered a part
+                    cameras, lanes and timeline; compared part by part, and which changes altered a part; a part put back,
+                    as a change says it, with whose change that was; where a refusal to go back would be
 src/console/trace.ts resamples a lane's history and live samples into the fixed grid the GPU draws
 src/layout/tree.ts   the tree of station: rows and columns by weight, components as leaves; read, resolved, written
 src/layout/kinds.ts  the library of kinds: what each shows, the queues it needs, the least room it takes, the options it takes
@@ -834,8 +836,8 @@ design/out/          captured boards; generated and not kept
   first rearrangement of a default screen said of every bench view that its
   options had changed. It is recorded by the model's own mutators, never by the agent
   link, so a person's drag is logged as an agent's call is: `setLayout`,
-  `undoLayout`, `redoLayout`, `defineKind`, `removeKind`, `connectSite` and
-  `removeSite` in `model.svelte.ts`; the bench (`Bench.onChange`), the lanes
+  `undoLayout`, `redoLayout`, `putKind` (which `defineKind` ends in),
+  `removeKind`, `connectSite` and `removeSite` in `model.svelte.ts`; the bench (`Bench.onChange`), the lanes
   (`StationSession.onLanes`), the timeline (`Timeline.onChange`), the view
   cameras and Motion in `site.svelte.ts` (`logTo`). A change is a person's
   unless said otherwise; what a station's connection did says
@@ -881,6 +883,38 @@ design/out/          captured boards; generated and not kept
   holds what it read instead, or going back to "as found" would unsay what
   was said of the bench in another run). A site is told from one of the
   same id attached later by `attach`, the count of its attaching.
+- **Going back is `ConsoleModel.restore(to)`, and it is a change.**
+  `console.restore { to }` is the one way back the link has. It compares
+  the arrangement now with the one kept after change `to`, part by part
+  (`differing`: the tree, each kind, and of each site both have its bench,
+  each camera, its lanes and its timeline), and puts each part that differs
+  back through the model's own mutators (`putBack`), so the screen, the
+  kept files and the log follow as for any change: the tree as it was kept
+  and not normalized again, a kind by `putKind` or `removeKind`, a bench
+  whole by `Bench.put`, a camera by `setViewCamera` or `removeViewCamera`,
+  the lanes by `lanesToConsole` or `setLanes`, the timeline by
+  `Timeline.show`. Kinds and cameras the tree names go before the tree and
+  those it no longer names after it (`inOrder`). All of it is one change
+  (`together`), an agent's when the link asked for it. Each part is said
+  once, in the restore's own words (`ChangeLog.saidAs` takes the entries
+  the mutators logged and puts `putBackSaid` in their place): that it is
+  back, and whose change that was. Whose it was is worked out from the
+  arrangements kept, never from what a change said of itself
+  (`alteredSince`: each is compared with the one before it, and a change
+  after which the part is not as before is one that altered it). Changes
+  the log has dropped cannot be named: the model keeps the arrangement of
+  the newest one dropped (`droppedLast`) only to see that a part was
+  altered before the earliest kept, and such a part says "changes no longer
+  kept" (`unkept`). It refuses a number not made yet and one the log no
+  longer keeps (dropped, or replaced by the next of its run), and says
+  which is. It puts a person's changes back as an agent's and says so;
+  whether it should refuse over them is to be settled in a trial, and
+  `restoreRefused` in `console/arrangement.ts` is where a refusal goes: it
+  is asked before anything is put back and answers null. Sites attached or
+  taken out since are left, and said by id in `warnings`
+  (`sitesLeftSaid`). **A new thing a person or an agent can arrange goes
+  into `Arrangement`, `Part`, `partIn`, `partsBetween`, `putBack` and
+  `putBackSaid`**, or going back leaves it where it is and says nothing.
 - **A change answers with its receipt, and every answer says when it is.**
   A method that changes something answers `{ receipt, words }`
   (`receiptAnswer`): the change as logged, and nothing of the state after,
@@ -1549,6 +1583,21 @@ back with a read, `console.wait` against a clock moved by hand (a glide the
 screen does not count, a change not yet drawn, a drawing that fails) and
 `console.changes`; `src/hud/client.test.ts` holds `drawn` staying behind
 until the renderer says otherwise, and `e2e/mcp.test.ts` the captions.
+
+The arrangement and going back are tested in three places.
+`src/console/arrangement.test.ts` compares arrangements written out by hand:
+the parts that differ, the sites told apart, and which changes altered a
+part. `src/console/model.test.ts` holds a real model: the arrangement kept
+after each change and by reference, as found after the console is put as it
+opens and after a bench reads its kept configuration, and `restore`: every
+part back as found, a person's change put back and said to be theirs, a
+restore undone by a restore, `to` equal to the latest, lanes back to the
+console's choice, a site attached since and one taken out since, a number
+not made yet, one replaced by its run and one dropped, a part altered by
+changes no longer kept, and `doneAtMs` over a glide.
+`src/agent/restore.test.ts` calls `console.restore` through the link's own
+world over a real model and reads the state back with the reads an agent
+has; `src/agent/methods.test.ts` holds what the method takes and refuses.
 
 The sample station has a thermal camera with `MOCK_THERMAL=1`, and the
 end-to-end test of it takes pictures through the MCP server and reads the

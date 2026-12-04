@@ -659,6 +659,34 @@ describe('a bench fed with frames', () => {
   });
 });
 
+describe('what was said about a bench, put back whole', () => {
+  it('says the whole of it at once, as it was said before, and tells of it as of any change', () => {
+    const storage = memoryStorage();
+    const bench = new Bench(storage);
+    bench.noteFrame(frame());
+    const key = robotKey(busAt('/dev/ttyACM4'));
+    const found = bench.config;
+    const label = bench.robot(key)!.label;
+    expect(bench.apply([{ op: 'set', key, change: { label: 'Bench arm', place: { at: { x: 0.5, y: 0, z: 0 } } } }])).toEqual([]);
+    const said = bench.config;
+    expect(bench.apply([{ op: 'set', key, change: { role: 'standalone' } }])).toEqual([]);
+    const told: string[] = [];
+    bench.onChange = (how, before) => told.push(`${how}: ${JSON.stringify(before.config) === JSON.stringify(bench.config) ? 'the same' : 'another'}`);
+    // The one before: the bench is as it was said then, by the very value that was kept, and what is kept for it follows.
+    expect(bench.put(said)).toBe(true);
+    expect(bench.config).toBe(said);
+    expect(bench.robot(key)).toMatchObject({ label: 'Bench arm', role: 'follower', place: onFloor(0.5, 0) });
+    expect([...storage.kept.values()].join()).not.toContain('standalone');
+    // What is said already is no change, though it be another value that says the same.
+    expect(bench.put(structuredClone(said))).toBe(false);
+    expect(bench.config).toBe(said);
+    // As found: nothing said.
+    expect(bench.put(found)).toBe(true);
+    expect(bench.robot(key)!.label).toBe(label);
+    expect(told).toEqual(['said: another', 'said: another']);
+  });
+});
+
 describe('what was said about a bench, over time', () => {
   it('keeps what the bench was, so that what was said can be taken back and put again', () => {
     const storage = memoryStorage();

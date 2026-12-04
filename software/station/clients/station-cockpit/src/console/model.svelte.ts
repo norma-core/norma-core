@@ -1,6 +1,6 @@
 import { parseStationAddress, THERMAL_PALETTES, type CameraInfo, type CameraStatus, type ThermalPalette, type ThermalStatus } from '@normacore/station-client';
-import { defineKind, titleOf } from '../layout/custom.ts';
-import { kindOf, library, removeKind, type Kind } from '../layout/kinds.ts';
+import { parseDefinition, titleOf } from '../layout/custom.ts';
+import { addKind, kindOf, library, removeKind, type Kind } from '../layout/kinds.ts';
 import { namedAs, partsOf, selectorOf, signalsOf } from '../layout/parts.ts';
 import { componentsOf, isComponent, type LayoutNode } from '../layout/tree.ts';
 import { Assembly, sameArrangement, turnMs } from '../layout/motion.ts';
@@ -20,9 +20,9 @@ import { RobotEntry, SiteModel } from './site.svelte.ts';
 import type { RobotSink } from '../robot/loader.ts';
 import { siteIdAmong, siteIdOf, unqualified } from './sites.ts';
 import { mergeRecordings, onStationClock } from '../timeline/merge.ts';
-import { ChangeLog } from './changes.ts';
+import { ChangeLog, type Maker } from './changes.ts';
 import { treeChanged } from './changed.ts';
-import type { Arrangement, SiteArrangement } from './arrangement.ts';
+import { alteredSince, differing, putBackSaid, restoreRefused, sitesBetween, type Arrangement, type Part, type PutBack, type Restored, type SiteArrangement, type Stood } from './arrangement.ts';
 import type { BenchConfig } from '../bench/document.ts';
 
 export type { RobotEntry, RobotStatus } from './site.svelte.ts';
@@ -85,8 +85,16 @@ export class ConsoleModel {
     // from here on the arrangement is kept as it stands after each change, for as long as the log keeps the change.
     this.stood.set(0, this.arrangement());
     changes.onMade = (change, gone) => {
-      for (const number of gone) {
-        this.stood.delete(number);
+      if (gone.replaced !== null) {
+        this.stood.delete(gone.replaced);
+      }
+      for (const number of gone.dropped) {
+        // The arrangement of the newest change dropped stays, in the place of the one dropped before it:
+        // what the earliest change still kept altered is told by comparing with it.
+        if (this.droppedLast > 0) {
+          this.stood.delete(this.droppedLast);
+        }
+        this.droppedLast = number;
       }
       this.stood.set(change.change, this.arrangement());
     };
@@ -101,6 +109,12 @@ export class ConsoleModel {
    * cameras, lanes and timeline (`arrangement.ts`).
    */
   private readonly stood = new Map<number, Arrangement>();
+  /**
+   * The newest change the log has dropped for there being more than it
+   * keeps; 0 while it has dropped none. Its arrangement is kept on, to tell
+   * what the earliest change kept altered, and is not one to go back to.
+   */
+  private droppedLast = 0;
   /** Which attaching of a station each site is, by its id: counted from 1 as sites are put in the console, so that a site taken out and attached again is told from the one that was there. */
   private readonly attachings = new Map<string, number>();
   private attached = 0;
@@ -116,7 +130,7 @@ export class ConsoleModel {
 
   /** The arrangement as it stood after a change, by its number; 0 for the console as found. Null for a change not made yet, and for one the log no longer keeps. */
   arrangementAfter(change: number): Arrangement | null {
-    return this.stood.get(change) ?? null;
+    return change === 0 || this.changes.get(change) !== null ? (this.stood.get(change) ?? null) : null;
   }
 
   /**
@@ -133,6 +147,129 @@ export class ConsoleModel {
       lanes: site.session.lanesAutomatic ? 'automatic' : [...site.session.pinned],
       timeline: site.timeline.showing(),
     };
+  }
+
+  /**
+   * Puts the arrangement back as it stood after a change, 0 being the
+   * console as found: every part that is not as it stood then, each through
+   * the mutator that changes it, and all of it one change, whoever's it is
+   * (an agent's where its call asks for it). There is one way back and this
+   * is it: a restore is a change with a number of its own, so going back to
+   * the number before it puts back what it undid.
+   *
+   * Each part put back is said once, with the changes after `to` that
+   * altered it and who made each. Those are worked out from the
+   * arrangements kept, each compared with the one before it, and not from
+   * what the changes said of themselves. A person's changes are put back as
+   * an agent's are.
+   *
+   * Not put back: which sites are attached. A site attached since is left
+   * as it is, and one taken out since is not attached again; both are
+   * returned. Nor Motion, nor where any servo is.
+   *
+   * Refused, in words, for a change not made yet and for one whose
+   * arrangement is no longer kept. Where the console is as it stood then
+   * already, nothing is altered and there is no change.
+   */
+  restore(to: number): Restored {
+    const latest = this.changes.latest;
+    if (to > latest) {
+      return { problem: `there is no change ${to} yet: the latest is ${latest}` };
+    }
+    const then = this.arrangementAfter(to);
+    if (!then) {
+      return { problem: this.notKeptSaid(to) };
+    }
+    const before = this.arrangement();
+    const { attachedSince, takenOutSince } = sitesBetween(before, then);
+    // The arrangements kept from the one gone back to on, in the order of their changes: what altered a part is read off them.
+    const since: Stood[] = [...this.stood]
+      .filter(([change]) => change >= to)
+      .sort(([a], [b]) => a - b)
+      .map(([change, arrangement]) => ({ change, arrangement }));
+    const putBack: PutBack[] = differing(before, then).map((part) => {
+      const made = alteredSince(part, since).map((change) => ({ change, by: this.changes.get(change)?.by }));
+      // A change the log no longer keeps stands for every change dropped: which of them altered the part, and who made it, is not told.
+      const altered = made.filter((one): one is { change: number; by: Maker } => one.by !== undefined);
+      return { part, altered, ...(altered.length < made.length ? { unkept: true as const } : {}) };
+    });
+    // Whether to go back over a person's changes is asked here, before anything is put back (`restoreRefused`): it is not refused.
+    const refused = restoreRefused(putBack);
+    if (refused !== null) {
+      return { problem: refused };
+    }
+    this.changes.together(() => {
+      for (const one of inOrder(putBack, then)) {
+        this.changes.saidAs(
+          () => this.putBack(one.part, then),
+          () => putBackSaid(one, to, this.arrangement(), one.part.part === 'lanes' ? [...(this.site(one.part.site)?.session.pinned ?? [])] : []),
+        );
+      }
+    });
+    return { putBack, attachedSince, takenOutSince };
+  }
+
+  /** Why a change's arrangement cannot be gone back to, the change having been made: which it was that took its place, or how far back the changes are kept. */
+  private notKeptSaid(to: number): string {
+    const kept = this.changes.since().changes.map((change) => change.change);
+    const earliest = kept[0];
+    if (earliest === undefined || to < earliest) {
+      return `change ${to} is no longer kept: ${earliest === undefined ? 'only 0, the console as found, is' : `the earliest kept is ${earliest}, and 0, the console as found, always is`}`;
+    }
+    // A change between two that are kept was one of a run: a later one of the same gesture took its place.
+    const next = kept.find((change) => change > to);
+    const last = kept.findLast((change) => change < to) ?? 0;
+    return `change ${to} is no longer kept: ${next === undefined ? 'a later one' : `change ${next}`}, of the same gesture, took its place; the one kept before it is ${last}`;
+  }
+
+  /** Puts one part back as an arrangement has it, through the mutator that changes it; a part of a site the console no longer shows is left. */
+  private putBack(part: Part, then: Arrangement): void {
+    if (part.part === 'tree') {
+      // The tree as it was said then, as it is kept: its cameras are put back beside it, and it names them already.
+      this.changing('', () => this.layoutLog.set(then.tree));
+      return;
+    }
+    if (part.part === 'kind') {
+      const kind = then.kinds.find((defined) => defined.name === part.kind);
+      if (kind) {
+        this.putKind(kind);
+      } else {
+        this.removeKind(part.kind);
+      }
+      return;
+    }
+    const site = this.site(part.site);
+    const at = then.sites.get(part.site);
+    if (!site || !at) {
+      return;
+    }
+    switch (part.part) {
+      case 'bench':
+        // Drawn at once, not with the station's next frame.
+        if (site.session.bench.put(at.bench)) {
+          site.session.benchEdited();
+        }
+        return;
+      case 'camera': {
+        const camera = at.cameras.get(part.camera);
+        if (camera) {
+          site.setViewCamera(camera);
+        } else {
+          site.removeViewCamera(part.camera);
+        }
+        return;
+      }
+      case 'lanes':
+        // Lanes that were the console's choice then are its choice again, and it chooses anew.
+        if (at.lanes === 'automatic') {
+          site.session.lanesToConsole();
+        } else {
+          site.session.setLanes(at.lanes);
+        }
+        return;
+      default:
+        site.timeline.show(at.timeline);
+    }
   }
 
   /**
@@ -248,12 +385,15 @@ export class ConsoleModel {
    * the console's own, whichever of its sites a tree places the kind in.
    */
   defineKind(value: unknown, problems: string[] = []): Kind | null {
-    const name = typeof (value as { name?: unknown } | null)?.name === 'string' ? (value as { name: string }).name : null;
-    const was = name === null ? null : kindOf(name);
-    const kind = defineKind(value, problems);
-    if (kind) {
-      this.changes.record({ kind: kind.name, said: was ? 'defined again' : 'defined: a tree may place it' });
-    }
+    const read = parseDefinition(value, problems);
+    return read.kind ? this.putKind(read.kind) : null;
+  }
+
+  /** Puts a kind in the library as it is, in the place of any of its name, and notes it: a definition just read, or a kind put back as it was. */
+  putKind(kind: Kind): Kind {
+    const was = kindOf(kind.name);
+    addKind(kind);
+    this.changes.record({ kind: kind.name, said: was ? 'defined again' : 'defined: a tree may place it' });
     return kind;
   }
 
@@ -618,6 +758,35 @@ export class ConsoleModel {
     });
     return redone;
   }
+}
+
+/**
+ * The parts to put back in the order they are put back in, so that each
+ * finds what it needs: the kinds and the cameras the tree names before the
+ * tree, and what the tree no longer names taken out after it. Then each
+ * site's bench, lanes and timeline.
+ */
+function inOrder(putBack: readonly PutBack[], then: Arrangement): PutBack[] {
+  const there = (part: Part): boolean =>
+    part.part === 'kind' ? then.kinds.some((kind) => kind.name === part.kind) : part.part === 'camera' ? then.sites.get(part.site)?.cameras.has(part.camera) === true : true;
+  const rank = (part: Part): number => {
+    switch (part.part) {
+      case 'kind':
+        return there(part) ? 0 : 4;
+      case 'camera':
+        return there(part) ? 1 : 3;
+      case 'tree':
+        return 2;
+      case 'bench':
+        return 5;
+      case 'lanes':
+        return 6;
+      default:
+        return 7;
+    }
+  };
+  // The sort keeps parts of one rank in the order they were found in: site by site.
+  return [...putBack].sort((a, b) => rank(a.part) - rank(b.part));
 }
 
 /** A signal as a part of a component shows it. */

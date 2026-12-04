@@ -11,6 +11,7 @@
 //   node scripts/agent.mjs --site arc views.visibility '{"view":"default","samples":16}'
 //   node scripts/agent.mjs console.wait '{"change":41}'      # until that change is done; the latest where none is named
 //   node scripts/agent.mjs console.changes '{"since":41}'    # what was changed after it, by whom, a line each
+//   node scripts/agent.mjs console.restore '{"to":40}'       # the screen's arrangement back as it stood after that change; 0 for as found
 //   node scripts/agent.mjs --events                      # what the link tells of, as it happens
 //
 // The console must be running. The link's address and token are read from agent.json in the console's

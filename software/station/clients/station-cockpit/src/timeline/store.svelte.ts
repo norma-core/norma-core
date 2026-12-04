@@ -202,6 +202,27 @@ export class Timeline {
     return { follow: this.follow, spanMs: this.spanMs, window: this.follow ? null : { startMs: this.window.startMs, endMs: this.window.endMs }, cursorMs: this.cursorMs };
   }
 
+  /**
+   * Shows what it showed before, as `showing` gave it: following the station
+   * over that stretch, or held at that window and that cursor. One change,
+   * told once.
+   */
+  show(shown: TimelineShown): void {
+    const before = this.shown();
+    this.spanMs = shown.spanMs;
+    if (shown.follow || shown.window === null) {
+      this.follow = true;
+      this.cursorMs = null;
+      this.window = this.followWindow(this.newestFrame?.timeMs ?? this.extent?.endMs ?? this.window.endMs);
+    } else {
+      this.follow = false;
+      this.window = { startMs: shown.window.startMs, endMs: shown.window.endMs };
+      this.cursorMs = shown.cursorMs;
+    }
+    this.clockTick += 1;
+    this.tell(before);
+  }
+
   setSpan(spanMs: number): void {
     const before = this.shown();
     this.spanMs = spanMs;

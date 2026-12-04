@@ -117,11 +117,12 @@ export class ChangeLog {
 
   /**
    * Told of each change once it is logged, with the numbers of the changes
-   * no longer kept for it: the one of its run it took the place of, and the
-   * oldest where there are more than are kept. Set by whoever keeps
-   * something by change: the model, the arrangement as it stood after each.
+   * no longer kept for it: the one of its run it took the place of
+   * (`replaced`), and the oldest where there are more than are kept
+   * (`dropped`). Set by whoever keeps something by change: the model, the
+   * arrangement as it stood after each.
    */
-  onMade: ((change: Change, gone: readonly number[]) => void) | null = null;
+  onMade: ((change: Change, gone: { replaced: number | null; dropped: readonly number[] }) => void) | null = null;
 
   /**
    * Told once the console has been put as it is found (`asFound`): what that
@@ -204,6 +205,31 @@ export class ChangeLog {
   }
 
   /**
+   * Runs `work` and has what it altered said as `say` says it, where the
+   * mutators it calls would each say their own: a thing put back as it
+   * stood is said once, as that, whatever its mutator told of on the way.
+   * When it was made and when the screen shows it at rest stay as the
+   * mutators noted them. `say` is asked once `work` is done, and only where
+   * it altered something: where it altered nothing, nothing is said. It is
+   * gathered with whatever it is inside of (`together`), and is a change of
+   * its own, a person's, where it is inside nothing.
+   */
+  saidAs<T>(work: () => T, say: () => Changed | readonly Changed[]): T {
+    const gathering = this.gathering;
+    if (!gathering) {
+      return this.together(() => this.saidAs(work, say)).made;
+    }
+    const before = new Set(gathering.entries);
+    const made = work();
+    if (gathering.entries.some((entry) => !before.has(entry))) {
+      const said = say();
+      const list = Array.isArray(said) ? (said as readonly Changed[]) : [said as Changed];
+      gathering.entries = [...gathering.entries.filter((entry) => before.has(entry)), ...list.map((changed) => ({ changed, run: undefined }))];
+    }
+    return made;
+  }
+
+  /**
    * Runs `work` with nothing it alters logged: the console being put as it
    * is found when it starts (the stations it opens on, a tree given with its
    * address), which is change 0.
@@ -236,9 +262,9 @@ export class ChangeLog {
 
   private write(by: Maker, atMs: number, doneAtMs: number, changed: Changed[], run: string | undefined): Change {
     const before = this.kept[this.kept.length - 1];
-    const gone: number[] = [];
+    const gone: { replaced: number | null; dropped: number[] } = { replaced: null, dropped: [] };
     if (run !== undefined && before && before.change === this.count && this.latestRun === run && before.by === by && atMs - before.atMs <= RUN_MS) {
-      gone.push(this.kept.pop()!.change);
+      gone.replaced = this.kept.pop()!.change;
     }
     this.count += 1;
     const change: Change = { change: this.count, by, atMs, doneAtMs: Math.max(atMs, doneAtMs), changed };
@@ -246,7 +272,7 @@ export class ChangeLog {
     this.latestRun = run ?? null;
     while (this.kept.length > CHANGES_KEPT) {
       this.droppedThrough = this.kept.shift()!.change;
-      gone.push(this.droppedThrough);
+      gone.dropped.push(this.droppedThrough);
     }
     this.onMade?.(change, gone);
     return change;

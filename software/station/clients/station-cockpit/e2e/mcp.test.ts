@@ -76,6 +76,13 @@ describe('the console as an MCP server', () => {
       inputSchema: { properties: { since: { type: 'integer', minimum: 0 } }, additionalProperties: false },
       annotations: { readOnlyHint: true },
     });
+    // The one way back: to a change by its number, which it must be given, and nothing else. It changes the screen.
+    expect(said.result.tools.find((tool) => tool.name === 'console_restore')).toMatchObject({
+      description: expect.stringContaining('as it stood after that change'),
+      inputSchema: { type: 'object', properties: { to: { type: 'integer', minimum: 0 } }, required: ['to'], additionalProperties: false },
+      annotations: { readOnlyHint: false },
+    });
+    expect(Object.keys(said.result.tools.find((tool) => tool.name === 'console_restore')!.inputSchema.properties!)).toEqual(['to']);
     // The tools about one site's bench take a site beside what the method takes; the rest take none.
     const site = { type: 'string' };
     expect(said.result.tools.find((tool) => tool.name === 'bench_describe')!.inputSchema).toMatchObject({ type: 'object', description: expect.stringContaining('bench'), properties: { site }, additionalProperties: false });
@@ -632,6 +639,8 @@ describe('the link as an HTTP endpoint', () => {
     expect(answerMsOf('servos.pose')).toBeGreaterThanOrEqual(2_000 + (12 + 3) * 8_000 + 1_500);
     // One move: 2 s to arm, 8 s to settle with its nudges, 1.5 s to hold, and its stop.
     expect(answerMsOf('servos.move')).toBeGreaterThan(ANSWER_MS);
+    // A restore answers at once: what it set gliding is waited for with console.wait.
+    expect(answerMsOf('console.restore', { to: 0 })).toBe(ANSWER_MS);
     // A wait is given the time it was asked to last and the time to say how it ended, and never less than any other call.
     expect(answerMsOf('console.wait')).toBe(ANSWER_MS);
     expect(answerMsOf('console.wait', { timeout: 5 })).toBe(ANSWER_MS);

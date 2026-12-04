@@ -18,8 +18,9 @@
  * are copied as they are read: a few ids and a few numbers, out of state
  * that is the screen's.
  *
- * Nothing here knows the console: it compares arrangements, part by part.
- * The model takes them and puts them back (`ConsoleModel`).
+ * Nothing here knows the console: it compares arrangements, part by part,
+ * and says in words what was put back and whose change that was. The model
+ * takes them and puts them back (`ConsoleModel.restore`).
  */
 
 import type { BenchConfig } from '../bench/document.ts';
@@ -27,6 +28,7 @@ import type { Kind } from '../layout/kinds.ts';
 import type { LayoutNode } from '../layout/tree.ts';
 import type { ViewCamera } from '../layout/views.ts';
 import type { TimelineShown } from '../timeline/model.ts';
+import { makerSaid, type Changed, type Maker } from './changes.ts';
 
 /** One site's part of an arrangement. */
 export interface SiteArrangement {
@@ -143,4 +145,107 @@ export interface Stood {
  */
 export function alteredSince(part: Part, stood: readonly Stood[]): number[] {
   return stood.slice(1).filter((after, index) => !same(partIn(after.arrangement, part), partIn(stood[index]!.arrangement, part))).map((after) => after.change);
+}
+
+/** A part to put back, with the changes that altered it since it stood as it is put back to, and who made each. */
+export interface PutBack {
+  part: Part;
+  /** The changes the log keeps that altered it, in their order. */
+  altered: { change: number; by: Maker }[];
+  /** There where changes the log no longer keeps altered it too: which of them, and whose they were, is not told. */
+  unkept?: true;
+}
+
+/**
+ * What became of going back to an arrangement: why it could not be, in
+ * words; or the parts put back, and the sites that are not as they were
+ * then and are left: attached since, or taken out since.
+ */
+export type Restored = { problem: string } | { putBack: PutBack[]; attachedSince: string[]; takenOutSince: string[] };
+
+/**
+ * Whether going back is refused for whose changes it would put back; null
+ * where it is not, and it never is: a restore puts a person's changes back
+ * as it does an agent's, and its receipt says whose each was. Whether it
+ * should refuse over a person's instead is to be settled in a trial. This
+ * is where it would: it is asked before anything is put back, with every
+ * part to be put back and the changes that altered it, and what it returns
+ * is the refusal, in words.
+ */
+export function restoreRefused(_putBack: readonly PutBack[]): string | null {
+  return null;
+}
+
+/** How the arrangement gone back to is named: by the change it stood after, or as the console was found. */
+export function stoodSaid(to: number): string {
+  return to === 0 ? 'as found' : `as after change ${to}`;
+}
+
+/** The most changes named as having altered one part; where there are more, the first of them and the latest are, and the rest are counted. */
+const MOST_NAMED = 6;
+
+/** Whose change it was that a part is put back over: each change that altered it since, by its number and who made it. */
+export function alteredSaid(putBack: Pick<PutBack, 'altered' | 'unkept'>): string {
+  const each = putBack.altered.map((one) => `change ${one.change} (${makerSaid(one.by)})`);
+  const kept = each.length > MOST_NAMED ? [...each.slice(0, MOST_NAMED - 2), `${each.length - (MOST_NAMED - 1)} more`, each.at(-1)!] : each;
+  const named = [...(putBack.unkept ? ['changes no longer kept'] : []), ...kept];
+  if (named.length === 0) {
+    // What nobody is logged as having done: a window the console itself kept inside a recording as it grew.
+    return 'altered since by no change the log tells of';
+  }
+  return `altered since by ${named.length === 1 ? named[0] : `${named.slice(0, -1).join(', ')} and ${named.at(-1)}`}`;
+}
+
+/**
+ * One part put back, as a change says it: the thing by the name a read
+ * names it by, that it is back as it stood, and whose change that was.
+ * `now` is the arrangement once it is put back, and `lanes` the signals a
+ * site's lanes show then: where they are the console's choice again, they
+ * are the ones it chose now.
+ */
+export function putBackSaid(putBack: PutBack, to: number, now: Arrangement, lanes: readonly string[] = []): Changed {
+  const { part } = putBack;
+  const stood = stoodSaid(to);
+  const whose = alteredSaid(putBack);
+  const there = partIn(now, part) !== undefined;
+  switch (part.part) {
+    case 'tree':
+      return { said: `the panels are back ${stood}; ${whose}` };
+    case 'kind':
+      return { kind: part.kind, said: there ? `back ${stood}; ${whose}` : `out of the library again, ${stood}; ${whose}` };
+    case 'bench':
+      return { site: part.site, said: `what is said of its bench is back ${stood}; ${whose}` };
+    case 'camera':
+      return { site: part.site, camera: part.camera, said: there ? `back ${stood}; ${whose}` : `taken out again, ${stood}; ${whose}` };
+    case 'lanes': {
+      const named = lanes.length > 0 ? { lanes: [...lanes] } : {};
+      if (partIn(now, part) === 'automatic') {
+        // The console chooses anew: the signals that move the most now may not be the ones it chose then.
+        return lanes.length > 0
+          ? { site: part.site, ...named, said: `the console's choice again, ${stood}: what it chooses now may not be what it chose then; ${whose}` }
+          : { site: part.site, said: `the lanes are the console's choice again, ${stood}: it pins the signals that move the most once it has seen enough of the station; ${whose}` };
+      }
+      return lanes.length > 0 ? { site: part.site, ...named, said: `back ${stood}; ${whose}` } : { site: part.site, said: `no lane is pinned, ${stood}; ${whose}` };
+    }
+    default:
+      return { site: part.site, said: `its timeline is back ${stood}; ${whose}` };
+  }
+}
+
+/**
+ * The sites that are not as they were then, and are left: one attached
+ * since is left as it is, and one taken out since is not attached again.
+ * Each is said by its id. A site taken out and attached again is both, and
+ * is said once.
+ */
+export function sitesLeftSaid(left: { attachedSince: readonly string[]; takenOutSince: readonly string[] }, to: number): string[] {
+  const then = to === 0 ? 'the console was found' : `change ${to}`;
+  return [
+    ...left.takenOutSince.map((id) =>
+      left.attachedSince.includes(id)
+        ? `site ${JSON.stringify(id)} has been taken out and attached again since ${then}: it is left as it is`
+        : `site ${JSON.stringify(id)} has been taken out since ${then}: it is not attached again`,
+    ),
+    ...left.attachedSince.filter((id) => !left.takenOutSince.includes(id)).map((id) => `site ${JSON.stringify(id)} was attached after ${then}: it is left as it is`),
+  ];
 }

@@ -466,10 +466,17 @@ after: its number, who made it, when, when the screen shows it at rest
 (`doneAtMs`), and each thing it altered; what the console is now is read
 (`layout.get`, `bench.describe`, `views.list`). `console.wait '{"change":41}'`
 answers when that change is done, and `console.changes '{"since":41}'` lists
-what was changed after it, a person's changes among them. Every answer says,
-beside its result, when it is and which change the screen has drawn:
-`"console": { "nowMs", "change", "drawn" }`; a picture's caption says which
-change it shows.
+what was changed after it, a person's changes among them.
+`console.restore '{"to":40}'` puts the screen's arrangement back as it stood
+after that change, and `'{"to":0}'` as the console was found: the panels, the
+kinds defined on the way, and each site's bench, view cameras, lanes and
+timeline. It is a change itself, so restoring to the number before it undoes
+it; its receipt says of each thing put back whose change that was, and it
+puts a person's changes back as it does an agent's. Which sites are attached,
+whether Motion is allowed and where a servo is are never put back. Every
+answer says, beside its result, when it is and which change the screen has
+drawn: `"console": { "nowMs", "change", "drawn" }`; a picture's caption says
+which change it shows.
 
 ## Install and run
 
