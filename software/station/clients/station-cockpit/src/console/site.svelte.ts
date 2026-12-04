@@ -18,7 +18,8 @@ import { BufferSource, SliceSource, sampleTrace, TRACE_SAMPLES } from './trace.t
 import { steady } from '../hud/steady.ts';
 import { qualified } from './sites.ts';
 import type { ChangeLog } from './changes.ts';
-import { benchChanged, benchGlideMs, orbitSaid } from './changed.ts';
+import { benchChanged, benchGlideMs, lanesSaid, orbitSaid } from './changed.ts';
+import { nameFor } from '../agent/names.ts';
 
 const WINDOW_SAMPLES = 240;
 /** Lanes the HUD has room for at most in one site; a row of the trace grid each. */
@@ -157,22 +158,18 @@ export class SiteModel {
     this.viewsThrough = viewsThrough;
     const bench = this.session.bench;
     bench.onChange = (before) => {
+      // A robot and a station camera are named as a call takes them: by the label the bench has for each now, where no other has the same.
+      const named = (key: string): string => nameFor(key, key.startsWith(ROBOT_PREFIX) ? bench.resolved.robots : bench.resolved.cameras);
       changes.record(
-        benchChanged(before.config, bench.config).map((changed) => ({ site: this.id, ...changed })),
+        benchChanged(before.config, bench.config, named).map((changed) => ({ site: this.id, ...changed })),
         { glideMs: benchGlideMs(before.resolved, bench.resolved) },
       );
     };
     this.session.onLanes = (ids, how) => {
-      // Lanes that appear by themselves follow from the station's frames: nobody asked for them. Leaving them to the console again is asked for,
-      // whether it chooses at once or has yet to see enough of the station.
-      const said = {
-        pinned: 'pinned as a lane',
-        unpinned: 'no longer a lane',
-        said: ids.length > 0 ? 'the lanes, as said' : 'no lane is pinned, as said',
-        automatic: ids.length > 0 ? "the console's choice again: the signals that moved the most" : "the lanes are the console's choice again: it pins the signals that move the most once it has seen enough of the station",
-        chosen: 'pinned by the console: the signals that moved the most',
-      }[how];
-      // The lanes are named by their signals; where there are none, the sentence says what became of them.
+      // The lanes are named by their signals' ids, and the sentence beside them by what the lanes show; where there are none, it says what
+      // became of them. Lanes that appear by themselves follow from the station's frames: nobody asked for them. Leaving them to the console
+      // again is asked for, whether it chooses at once or has yet to see enough of the station.
+      const said = lanesSaid(ids.map((id) => this.session.nameOf(id)), how);
       changes.record({ site: this.id, ...(ids.length > 0 ? { lanes: ids } : {}), said }, how === 'chosen' ? { by: 'station' } : {});
     };
     // A drag on the timeline is a change at every move of the pointer: a run, of which the log keeps what it came to.
@@ -394,7 +391,7 @@ export class SiteModel {
 
       const lane = (lanes[row] ??= { key: id, label: '', color: 0, valueText: '', rangeText: '', hasTrace: false });
       lane.key = id;
-      lane.label = info?.label ?? info?.path ?? id;
+      lane.label = info ? session.labelOf(info) : id;
       lane.color = session.colorOf(id, theme.laneColors);
       lane.valueText = shown.valueText;
       lane.rangeText = shown.rangeText;

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { benchChanged, benchGlideMs, orbitSaid, treeChanged } from './changed.ts';
+import { benchChanged, benchGlideMs, lanesSaid, orbitSaid, treeChanged } from './changed.ts';
 import { column, component, row } from '../layout/tree.ts';
 import { EMPTY_BENCH, type BenchConfig, type ResolvedBench } from '../bench/document.ts';
 import { placeOf } from '../bench/place.ts';
@@ -39,6 +39,26 @@ describe('what a change altered, thing by thing', () => {
       { said: 'the links are now bus:5A00000002 to bus:5A00000001' },
     ]);
     expect(benchChanged(after, after)).toEqual([]);
+    // Whoever knows a better name for a robot or a camera than its key gives it: the things and the links are named by it.
+    const named = (key: string): string => ({ 'bus:5A00000001': 'Lamp', 'camera:top': 'Top' })[key] ?? key;
+    expect(benchChanged(before, after, named)).toEqual([
+      { robot: 'Lamp', said: 'label is now "Lamp", hidden no longer said' },
+      { robot: 'bus:5A00000002', said: 'role is now "leader"' },
+      { camera: 'Top', said: 'what was said of it is taken back' },
+      { said: 'the links are now bus:5A00000002 to Lamp' },
+    ]);
+  });
+
+  it('says what became of a site\'s lanes by what the lanes show, one or several, and of lanes there are none of', () => {
+    expect(lanesSaid(['Lamp shoulder'], 'pinned')).toBe('Lamp shoulder is pinned as a lane');
+    expect(lanesSaid(['Lamp shoulder', 'Lamp elbow · current'], 'pinned')).toBe('Lamp shoulder and Lamp elbow · current are pinned as lanes');
+    expect(lanesSaid(['Lamp shoulder'], 'unpinned')).toBe('Lamp shoulder is no longer a lane');
+    expect(lanesSaid(['Lamp shoulder', 'Lamp elbow', 'cpu[0].usage'], 'unpinned')).toBe('Lamp shoulder, Lamp elbow and cpu[0].usage are no longer lanes');
+    expect(lanesSaid(['Lamp shoulder', 'Lamp elbow'], 'said')).toBe('the lanes are as said: Lamp shoulder and Lamp elbow');
+    expect(lanesSaid([], 'said')).toBe('no lane is pinned, as said');
+    expect(lanesSaid(['Lamp shoulder', 'Lamp elbow'], 'automatic')).toBe("the lanes are the console's choice again: Lamp shoulder and Lamp elbow, which moved the most");
+    expect(lanesSaid([], 'automatic')).toBe("the lanes are the console's choice again: it pins the signals that move the most once it has seen enough of the station");
+    expect(lanesSaid(['Lamp shoulder'], 'chosen')).toBe('the console pinned Lamp shoulder, which moved the most');
   });
 
   it('knows how long the robots glide to where they were put: the longest of them, and none for one put on something else or hidden', () => {

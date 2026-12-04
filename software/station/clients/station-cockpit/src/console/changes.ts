@@ -25,9 +25,11 @@ export type Maker = 'agent' | 'person' | 'station';
 /**
  * One thing a change altered, named in the words a read names it by, and one
  * plain sentence of what became of it. Only the fields that name the thing
- * are there: a robot's key as the bench has it, a view and a camera by name,
- * a panel as the tree's line drawing has it (its kind and key), the lanes by
- * their signals' ids, a kind of the library by its name.
+ * are there: a robot by its label where no other of its site has the same
+ * and by its key where one has, a station camera likewise, a view and its
+ * camera by name, a panel as the tree's line drawing has it (its kind and
+ * key), the lanes by their signals' ids (the sentence names them as the
+ * lanes show them), a kind of the library by its name.
  */
 export interface Changed {
   site?: string;
@@ -286,6 +288,11 @@ const MAKERS: Record<Maker, string> = { agent: 'the agent', person: 'a person', 
 
 /** Who made a change, as a few words. */
 export const makerSaid = (by: Maker): string => MAKERS[by];
+
+/** A few things in a row, as a sentence names them: "a", "a and b", "a, b and c". */
+export function listSaid(names: readonly string[]): string {
+  return names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
+}
 
 /** One thing a change altered, as a few words: where it is, what it is, and what became of it. */
 export function thingSaid(changed: Changed): string {

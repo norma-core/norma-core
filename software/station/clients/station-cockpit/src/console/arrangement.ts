@@ -28,7 +28,7 @@ import type { Kind } from '../layout/kinds.ts';
 import type { LayoutNode } from '../layout/tree.ts';
 import type { ViewCamera } from '../layout/views.ts';
 import type { TimelineShown } from '../timeline/model.ts';
-import { makerSaid, type Changed, type Maker } from './changes.ts';
+import { listSaid, makerSaid, type Changed, type Maker } from './changes.ts';
 
 /** One site's part of an arrangement. */
 export interface SiteArrangement {
@@ -193,7 +193,7 @@ export function alteredSaid(putBack: Pick<PutBack, 'altered' | 'unkept'>): strin
     // What nobody is logged as having done: a window the console itself kept inside a recording as it grew.
     return 'altered since by no change the log tells of';
   }
-  return `altered since by ${named.length === 1 ? named[0] : `${named.slice(0, -1).join(', ')} and ${named.at(-1)}`}`;
+  return `altered since by ${listSaid(named)}`;
 }
 
 /**
@@ -201,9 +201,10 @@ export function alteredSaid(putBack: Pick<PutBack, 'altered' | 'unkept'>): strin
  * names it by, that it is back as it stood, and whose change that was.
  * `now` is the arrangement once it is put back, and `lanes` the signals a
  * site's lanes show then: where they are the console's choice again, they
- * are the ones it chose now.
+ * are the ones it chose now. `named` is what a lane shows a signal by, given
+ * its id: the sentence names the lanes so, beside their ids.
  */
-export function putBackSaid(putBack: PutBack, to: number, now: Arrangement, lanes: readonly string[] = []): Changed {
+export function putBackSaid(putBack: PutBack, to: number, now: Arrangement, lanes: readonly string[] = [], named: (id: string) => string = (id) => id): Changed {
   const { part } = putBack;
   const stood = stoodSaid(to);
   const whose = alteredSaid(putBack);
@@ -218,14 +219,14 @@ export function putBackSaid(putBack: PutBack, to: number, now: Arrangement, lane
     case 'camera':
       return { site: part.site, camera: part.camera, said: there ? `back ${stood}; ${whose}` : `taken out again, ${stood}; ${whose}` };
     case 'lanes': {
-      const named = lanes.length > 0 ? { lanes: [...lanes] } : {};
+      const these = listSaid(lanes.map(named));
       if (partIn(now, part) === 'automatic') {
         // The console chooses anew: the signals that move the most now may not be the ones it chose then.
         return lanes.length > 0
-          ? { site: part.site, ...named, said: `the console's choice again, ${stood}: what it chooses now may not be what it chose then; ${whose}` }
+          ? { site: part.site, lanes: [...lanes], said: `the console's choice again, ${stood}: ${these} now, which may not be what it chose then; ${whose}` }
           : { site: part.site, said: `the lanes are the console's choice again, ${stood}: it pins the signals that move the most once it has seen enough of the station; ${whose}` };
       }
-      return lanes.length > 0 ? { site: part.site, ...named, said: `back ${stood}; ${whose}` } : { site: part.site, said: `no lane is pinned, ${stood}; ${whose}` };
+      return lanes.length > 0 ? { site: part.site, lanes: [...lanes], said: `back ${stood}, showing ${these}; ${whose}` } : { site: part.site, said: `no lane is pinned, ${stood}; ${whose}` };
     }
     default:
       return { site: part.site, said: `its timeline is back ${stood}; ${whose}` };

@@ -115,7 +115,7 @@ describe('the one way back, as an agent goes it', () => {
       'out of the library again, as found; altered since by change 6 (the agent)',
       'what is said of its bench is back as found; altered since by change 2 (the agent)',
       // The lanes were the agent's, and then a person's.
-      "the console's choice again, as found: what it chooses now may not be what it chose then; altered since by change 4 (the agent) and change 7 (a person)",
+      "the console's choice again, as found: data.memory.usedBytes, data.cpu[0].usage, data.cpu[1].usage and data.memory.totalBytes now, which may not be what it chose then; altered since by change 4 (the agent) and change 7 (a person)",
       'its timeline is back as found; altered since by change 5 (the agent)',
     ]);
     expect(back.words).toMatch(/^Change 8: the panels are back as found; altered since by change 1 \(the agent\); bench-a, camera top: taken out again, as found;/);
@@ -130,11 +130,11 @@ describe('the one way back, as an agent goes it', () => {
     const after = await read(world, call);
     // The lanes alone go back: the tree was set before the change taken back, and stays.
     const undone = result(await call('console.restore', { to: pinned.change - 1 })).receipt;
-    expect(undone.changed).toMatchObject([{ site: 'bench-a', said: "the console's choice again, as after change 1: what it chooses now may not be what it chose then; altered since by change 2 (the agent)" }]);
+    expect(undone.changed).toMatchObject([{ site: 'bench-a', said: "the console's choice again, as after change 1: data.memory.usedBytes, data.cpu[0].usage, data.cpu[1].usage and data.memory.totalBytes now, which may not be what it chose then; altered since by change 2 (the agent)" }]);
     expect(await read(world, call)).toMatchObject({ tree: TREE, lanesAutomatic: true });
     // There is no redo: the restore is a change, and the number before it is how the console stood before it.
     const redone = result(await call('console.restore', { to: undone.change - 1 })).receipt;
-    expect(redone).toMatchObject({ change: 4, by: 'agent', changed: [{ site: 'bench-a', lanes: [CPU], said: 'back as after change 2; altered since by change 3 (the agent)' }] });
+    expect(redone).toMatchObject({ change: 4, by: 'agent', changed: [{ site: 'bench-a', lanes: [CPU], said: 'back as after change 2, showing data.cpu[0].usage; altered since by change 3 (the agent)' }] });
     expect(await read(world, call)).toEqual(after);
     // The latest change is how the console stands: going back to it alters nothing.
     expect(result(await call('console.restore', { to: redone.change }))).toEqual({ words: 'Nothing changed: the console was already as asked.' });

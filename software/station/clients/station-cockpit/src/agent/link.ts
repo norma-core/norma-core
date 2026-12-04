@@ -107,7 +107,8 @@ export function agentWorld(model: ConsoleModel): World {
       servos,
       lanes: session.pinned.map((id) => {
         const info = session.catalogue.get(id);
-        return { id, ...(info?.label === undefined ? {} : { label: info.label }), ...(info?.unit === undefined ? {} : { unit: info.unit }) };
+        // A lane that has a name is told by what it shows on the screen: a servo's reading in the bench's words.
+        return { id, ...(info?.label === undefined ? {} : { label: session.labelOf(info) }), ...(info?.unit === undefined ? {} : { unit: info.unit }) };
       }),
       lanesAutomatic: session.lanesAutomatic,
       notes: session.bench.resolved.notes.map((note) => ({ level: note.level, text: note.text })),

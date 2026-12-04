@@ -9,12 +9,15 @@ import { driveOf } from '../robot/pose.ts';
 import { parseUrdf } from '../robot/urdf.ts';
 import {
   angleOf,
+  anglesBeside,
   degreesOfStep,
   degreesSaid,
   jointNamed,
   jointOfMotor,
   jointsOf,
   linkNamed,
+  nameFor,
+  placeSaid,
   positionOf,
   readingNamed,
   readingOf,
@@ -23,8 +26,10 @@ import {
   servoLine,
   signalLabel,
   stationCameraNamed,
+  stepBeside,
   targetsNamed,
   ticksOfStep,
+  travelSaid,
   turnsSaid,
   type NamedJoint,
   type NamedRobot,
@@ -445,6 +450,57 @@ describe('degrees beside ticks', () => {
     expect(degreesSaid(61.25)).toBe('61.3°');
     expect(degreesSaid(-12)).toBe('-12.0°');
     expect(degreesSaid(-0.04)).toBe('0.0°');
+  });
+});
+
+describe('what an answer names a robot or a station camera by', () => {
+  it('is its label where no other of its site has the same, and its key where one has or the bench has no such thing', () => {
+    const things = [{ key: 'bus:a', label: 'Lamp' }, { key: 'bus:b', label: 'Arm' }, { key: 'bus:c', label: 'Arm' }];
+    expect(nameFor('bus:a', things)).toBe('Lamp');
+    expect(nameFor('bus:b', things)).toBe('bus:b');
+    expect(nameFor('bus:z', things)).toBe('bus:z');
+    // Either is what a call takes the robot by.
+    expect(robotNamed(nameFor(lamp.key, robots), robots, SITE)).toEqual({ robot: lamp });
+  });
+});
+
+describe('degrees beside ticks, as an answer gives them', () => {
+  it('gives a step in the servo\'s own degrees, to a thousandth, and none where the console does not know which way the joint goes', () => {
+    expect(stepBeside(2000, 2064, shoulder)).toBe(5.625);
+    expect(stepBeside(2000, 2057, shoulder)).toBe(5.01);
+    expect(stepBeside(2000, 2064, gripper)).toBe(-5.625);
+    // A step of nothing on a mirrored joint is nothing, and never a negative nothing.
+    expect(stepBeside(2000, 2000, gripper)).toBe(0);
+    // Across the end of the servo's turn, the step is the short way round, as the motion counts it.
+    expect(stepBeside(4090, 10, shoulder)).toBe(1.406);
+    expect(stepBeside(2000, 2064, jointOf(2, unknown))).toBeNull();
+  });
+
+  it('gives each position its angle by the description under the position\'s own name, or why the joint has none', () => {
+    expect(anglesBeside({ from: 2000, settled: 3000 }, shoulder)).toEqual({ fromDeg: 70, settledDeg: 105 });
+    expect(anglesBeside({ angle: 1500 }, gripper)).toEqual({ angleDeg: 94.658 });
+    expect(anglesBeside({ angle: 2000 }, jointOf('shoulder', lampUnread))).toEqual({
+      why: 'Lamp\'s shoulder has no angle by the description: the console has not read where the description has it begin and end',
+    });
+  });
+
+  it('says where a joint is, in ticks and in degrees by the description, or in ticks alone', () => {
+    expect(placeSaid(shoulder, 2000)).toBe('2000 ticks, 70.0° by the description');
+    expect(placeSaid(jointOf('shoulder', lampUnread), 2000)).toBe('2000 ticks, no angle by the description (the console has not read where the description has it begin and end)');
+    expect(placeSaid(jointOf(2, unknown), 2000)).toBe('2000 ticks');
+  });
+
+  it('says how far a joint went: the ticks, the step in the servo\'s degrees, and the angles it left and came to', () => {
+    expect(travelSaid(shoulder, 2000, 2064)).toBe('went 64 ticks, a step of 5.6°: from 70.0° to 72.2° by the description');
+    // A mirrored joint goes up by its description as its ticks go down.
+    expect(travelSaid(gripper, 2000, 1936)).toBe('went -64 ticks, a step of 5.6°: from 63.1° to 67.1° by the description');
+    expect(travelSaid(shoulder, 2000, 2001)).toBe('went 1 tick, a step of 0.1°: from 70.0° to 70.0° by the description');
+    expect(travelSaid(shoulder, 2000, 2000)).toBe('stayed at 2000 ticks, 70.0° by the description');
+    // What the console cannot say is left out, with why where the joint has a description.
+    expect(travelSaid(jointOf('shoulder', lampUnread), 2000, 2064)).toBe('went 64 ticks, a step of 5.6°; no angle by the description (the console has not read where the description has it begin and end)');
+    expect(travelSaid(jointOf(2, unknown), 2000, 2064)).toBe('went 64 ticks');
+    // Across the end of the servo's turn, the ticks are the short way round.
+    expect(travelSaid(jointOf(2, unknown), 4090, 10)).toBe('went 16 ticks');
   });
 });
 

@@ -11,6 +11,11 @@
  * goes in ticks or in degrees (`names.ts`). Either way what reaches the
  * motion is a bus, a motor and ticks: its bounds and its guard are its own,
  * and see nothing of how the call was said.
+ *
+ * An answer says the same both ways: the robot and the joint by their
+ * names, and degrees beside the ticks. A step's degrees are the servo's own;
+ * an angle is the description's, the one the joint is drawn at, and is given
+ * under `byDescription`.
  */
 
 import {
@@ -30,7 +35,27 @@ import { robotKey } from '../bench/document.ts';
 import { TICKS_A_TURN } from '../bench/servo.ts';
 import type { Change } from '../console/changes.ts';
 import type { AgentAnswer, SiteWorld, World } from './methods.ts';
-import { degreesSaid, jointNamed, jointOfMotor, positionOf, robotNamed, robotOfBus, ticksOfStep, type NamedJoint, type NamedRobot } from './names.ts';
+import {
+  anglesBeside,
+  degreesSaid,
+  jointNamed,
+  jointOfMotor,
+  jointSaid,
+  jointsOf,
+  nameFor,
+  ofRobot,
+  placeSaid,
+  positionOf,
+  robotNamed,
+  robotOfBus,
+  servoLine,
+  stepBeside,
+  ticksOfStep,
+  travelSaid,
+  turnsSaid,
+  type NamedJoint,
+  type NamedRobot,
+} from './names.ts';
 
 /** Sites with a move or a release in flight: one at a time, so two agents cannot interleave writes on one bus. */
 const busy = new Set<string>();
@@ -49,12 +74,45 @@ function noSite(world: World, site?: string): string {
 /**
  * Notes a servo's motion in the console's log of changes, as the agent's:
  * made when the call began, and at rest the moment the move ended, which is
- * now. The robot is the one of the bus asked for, where the bench has it.
+ * now. The robot is the one of the bus asked for, where the bench has it,
+ * by the name a call takes it by.
  */
 function noteMotion(world: World, at: SiteWorld, bus: string, startedMs: number, said: string): Change | null {
   const found = busNamed(at.servos().facts(), bus);
   const changes = world.changes();
-  return changes.record({ site: at.id, ...('bus' in found ? { robot: robotKey(found.bus) } : {}), said }, { by: 'agent', atMs: startedMs, doneAtMs: changes.now() });
+  return changes.record({ site: at.id, ...('bus' in found ? { robot: nameFor(robotKey(found.bus), at.servos().robots()) } : {}), said }, { by: 'agent', atMs: startedMs, doneAtMs: changes.now() });
+}
+
+/** A joint as an answer gives it beside its motor: its name, or its number, counted from 1 at the base, where the console has no description to name it by. Either is what a call takes it by. */
+const jointGiven = (joint: NamedJoint): string | number => joint.name ?? joint.number;
+
+/**
+ * A joint in the bench's words beside its motor in a list: its name, its
+ * angle by the description where its servo reads, and which way more ticks
+ * turn it. Nothing for a joint the console has no description of, which is
+ * said once of its robot.
+ */
+function jointListed(joint: NamedJoint, position: number | null): Record<string, unknown> {
+  if (joint.name === null) {
+    return {};
+  }
+  return { name: joint.name, ...(position === null ? {} : { byDescription: anglesBeside({ angle: position }, joint) }), turns: turnsSaid(joint) };
+}
+
+/** The lines of a list of servos that say a robot's joints in the bench's words, one a joint; one line for a robot the console has no description of. */
+function robotLines(robot: NamedRobot, bus: ReturnType<typeof busesOf>[number]): string[] {
+  const joints = jointsOf(robot);
+  const where = `  ${robot.label}, on bus ${bus.adapter ?? bus.port}`;
+  if (joints.every((joint) => joint.name === null)) {
+    return [`${where}: the console has no description of it, so its joints have no names, angles or directions; they are told by motor, in ticks`];
+  }
+  return [
+    `${where}:`,
+    ...joints.map((joint) => {
+      const live = bus.motors.find((motor) => motor.id === joint.motor)?.live;
+      return `    ${servoLine(joint, live ? { position: live.position, torque: live.torque } : null)}`;
+    }),
+  ];
 }
 
 /** The facts and the command queue a motion needs, from the site's world. */
@@ -322,6 +380,10 @@ function listServos(world: World, site?: string): AgentAnswer {
         (buses.length === 0
           ? 'no servo bus'
           : buses.map((bus) => `bus ${bus.adapter ?? bus.port} on ${bus.port}: ${bus.motors.length} servo${bus.motors.length === 1 ? '' : 's'}`).join('; ')),
+      ...buses.flatMap((bus) => {
+        const robot = robotOfBus(bus.key, robots);
+        return robot ? robotLines(robot, bus) : [];
+      }),
     );
     return {
       id: at.id,
@@ -330,19 +392,21 @@ function listServos(world: World, site?: string): AgentAnswer {
       station,
       readings: { fresh, ageMs },
       buses: buses.map((bus) => {
-        const robot = robots.find((entry) => entry.key === `bus:${bus.key}`);
+        const robot = robotOfBus(bus.key, robots);
         return {
           serial: bus.adapter,
           port: bus.port,
           key: bus.key,
+          // The robot the bus is, as the bench calls it.
+          ...(robot ? { label: robot.label } : {}),
           voltageV: bus.voltageDecivolts === null ? null : bus.voltageDecivolts / 10,
           motors: bus.motors.map((motor) => {
             const live = motor.live;
-            const joint = robot ? robot.jointMotors.indexOf(motor.id) : -1;
+            const joint = robot ? jointOfMotor(motor.id, robot) : null;
             const floor = live ? voltageFloorDecivolts(live) : null;
             return {
               id: motor.id,
-              ...(robot && joint >= 0 ? { robot: robot.key, joint: joint + 1 } : {}),
+              ...(robot && joint ? { robot: robot.key, joint: joint.number, ...jointListed(joint, live?.position ?? null) } : {}),
               position: live?.position ?? null,
               // With torque off a goal register is stale: the servo is not holding what it last said.
               goal: live && live.torque ? live.goal : null,
@@ -409,10 +473,24 @@ async function move(world: World, params: unknown, site?: string, timing?: Motio
       return fail(`${outcome.problem}${inDegrees === null || outcome.holding ? '' : ` (${inDegrees})`}.${holding}`);
     }
     const moved = outcome.result;
+    const { robot, joint } = named.named;
+    // In the bench's words first, where the console has a description to say them by: the joint by its name, the step in degrees and the angles by the description.
+    const travel = joint && joint.name !== null ? travelSaid(joint, moved.from, moved.settled) : null;
     // A move to where the joint already is writes nothing to the servo, and is no change: it has no receipt, and its words say the joint was there.
-    const receipt = moved.to !== moved.from || moved.settled !== moved.from ? noteMotion(world, at, asked.bus, startedMs, moved.said) : null;
+    const receipt =
+      moved.to !== moved.from || moved.settled !== moved.from
+        ? noteMotion(world, at, asked.bus, startedMs, travel === null ? moved.said : `${jointSaid(joint!)} ${travel}; ${moved.said}`)
+        : null;
     servos.note(`agent moved bus ${moved.bus} motor ${moved.motor}: ${moved.from} -> ${moved.settled}; ${moved.holding ? 'holding' : 'torque off'}`);
-    return ok({ ...moved, site: at.id, words: moved.said, ...(receipt ? { receipt } : {}) });
+    return ok({
+      ...(robot ? { robot: nameFor(robot.key, servos.robots()) } : {}),
+      ...(joint ? { joint: jointGiven(joint) } : {}),
+      ...moved,
+      ...(joint ? { stepDeg: stepBeside(moved.from, moved.settled, joint), byDescription: anglesBeside({ from: moved.from, to: moved.to, settled: moved.settled }, joint) } : {}),
+      site: at.id,
+      words: travel === null ? moved.said : `${ofRobot(joint!)} ${travel}. ${moved.said}`,
+      ...(receipt ? { receipt } : {}),
+    });
   } finally {
     busy.delete(at.id);
   }
@@ -450,9 +528,24 @@ async function pose(world: World, params: unknown, site?: string, timing?: Motio
       return fail(`${outcome.problem}.${holding}`);
     }
     const moved = outcome.result;
-    const receipt = noteMotion(world, at, asked.bus, startedMs, moved.said);
+    const robot = named.named.robot;
+    const joints = moved.joints.map((posed) => ({ posed, joint: robot ? jointOfMotor(posed.motor, robot) : null }));
+    // In the bench's words first, each joint the console has a name for.
+    const travels = joints.flatMap(({ posed, joint }) => (joint && joint.name !== null ? [`${jointSaid(joint)} ${travelSaid(joint, posed.from, posed.settled)}`] : []));
+    const receipt = noteMotion(world, at, asked.bus, startedMs, [...travels, moved.said].join('; '));
     servos.note(`agent moved bus ${moved.bus} through ${moved.poses} pose${moved.poses === 1 ? '' : 's'}: ${moved.joints.map((joint) => `motor ${joint.motor} ${joint.from} -> ${joint.settled}`).join(', ')}; holding`);
-    return ok({ ...moved, site: at.id, words: moved.said, ...(receipt ? { receipt } : {}) });
+    return ok({
+      ...(robot ? { robot: nameFor(robot.key, servos.robots()) } : {}),
+      ...moved,
+      joints: joints.map(({ posed, joint }) => ({
+        ...(joint ? { joint: jointGiven(joint) } : {}),
+        ...posed,
+        ...(joint ? { stepDeg: stepBeside(posed.from, posed.settled, joint), byDescription: anglesBeside({ from: posed.from, to: posed.to, settled: posed.settled }, joint) } : {}),
+      })),
+      site: at.id,
+      words: travels.length === 0 ? moved.said : `${robot!.label}: ${travels.join('; ')}. ${moved.said}`,
+      ...(receipt ? { receipt } : {}),
+    });
   } finally {
     busy.delete(at.id);
   }
@@ -485,10 +578,26 @@ async function release(world: World, params: unknown, site?: string, timing?: Mo
       return fail(outcome.problem);
     }
     const released = outcome.result;
+    const robot = named.named.robot;
+    // A motor that gives no reading has no place to say: the motion says so of it, and gives it no position.
+    const motors = released.motors.map((motor) => ({ motor, joint: robot ? jointOfMotor(motor.id, robot) : null, read: !motor.said.endsWith('no reading') }));
+    // In the bench's words first, where each joint the console has a name for is now.
+    const places = motors.flatMap(({ motor, joint, read }) => (joint && joint.name !== null && read ? [`${jointSaid(joint)} is at ${placeSaid(joint, motor.after)}`] : []));
     // A motor that was free already, or gives no reading, is left alone: only one written to is a change.
-    const receipt = released.motors.some((motor) => motor.torque || motor.said.includes('released at')) ? noteMotion(world, at, asked.bus, startedMs, released.said) : null;
+    const receipt = released.motors.some((motor) => motor.torque || motor.said.includes('released at')) ? noteMotion(world, at, asked.bus, startedMs, [...places, released.said].join('; ')) : null;
     servos.note(`agent released bus ${released.bus}: ${released.said}`);
-    return ok({ ...released, site: at.id, words: released.said, ...(receipt ? { receipt } : {}) });
+    return ok({
+      ...(robot ? { robot: nameFor(robot.key, servos.robots()) } : {}),
+      ...released,
+      motors: motors.map(({ motor, joint, read }) => ({
+        ...(joint ? { joint: jointGiven(joint) } : {}),
+        ...motor,
+        ...(joint && read ? { byDescription: anglesBeside({ from: motor.from, after: motor.after }, joint) } : {}),
+      })),
+      site: at.id,
+      words: places.length === 0 ? released.said : `${robot!.label}: ${places.join('; ')}. ${released.said}`,
+      ...(receipt ? { receipt } : {}),
+    });
   } finally {
     busy.delete(at.id);
   }

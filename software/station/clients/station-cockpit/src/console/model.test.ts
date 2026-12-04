@@ -470,7 +470,7 @@ describe('every change to what the console shows is logged where it is made', ()
     const session = sites[0]!.session;
     // The session has seen nothing of a station here, so what it tells of is told for it.
     session.onLanes!(['system/cpu', 'system/memory'], 'automatic');
-    expect(changes()[0]).toMatchObject({ by: 'person', changed: [{ site: 'bench-a', lanes: ['system/cpu', 'system/memory'], said: "the console's choice again: the signals that moved the most" }] });
+    expect(changes()[0]).toMatchObject({ by: 'person', changed: [{ site: 'bench-a', lanes: ['system/cpu', 'system/memory'], said: "the lanes are the console's choice again: system/cpu and system/memory, which moved the most" }] });
     // Left to it before it has seen enough to choose: there are no lanes to name, and the sentence says what becomes of them.
     model.changes.together(() => session.onLanes!([], 'automatic'), 'agent');
     expect(changes()[1]).toMatchObject({ by: 'agent' });
@@ -479,7 +479,7 @@ describe('every change to what the console shows is logged where it is made', ()
     session.onLanes!(['system/cpu'], 'said');
     session.onLanes!([], 'said');
     expect(changes().slice(2).map((made) => made.changed[0])).toEqual([
-      { site: 'bench-a', lanes: ['system/cpu'], said: 'the lanes, as said' },
+      { site: 'bench-a', lanes: ['system/cpu'], said: 'the lanes are as said: system/cpu' },
       { site: 'bench-a', said: 'no lane is pinned, as said' },
     ]);
     // The session's own mutators tell of theirs: a session that pins nothing it has not seen changes nothing.
@@ -776,7 +776,12 @@ describe('putting the arrangement back as it stood after a change', () => {
       { site: 'bench-a', camera: 'close', said: 'taken out again, as found; altered since by change 1 (the agent)' },
       { kind: 'put-back-gauge', said: 'out of the library again, as found; altered since by change 6 (the agent)' },
       { site: 'bench-a', said: 'what is said of its bench is back as found; altered since by change 2 (a person)' },
-      { site: 'bench-a', lanes: [...session.pinned], said: "the console's choice again, as found: what it chooses now may not be what it chose then; altered since by change 4 (a person)" },
+      // The lanes by their signals' ids, and the sentence by what the lanes show: the path, for a signal the station gives no other name.
+      {
+        site: 'bench-a',
+        lanes: [...session.pinned],
+        said: "the console's choice again, as found: data.memory.usedBytes, data.cpu[0].usage, data.cpu[1].usage and data.memory.totalBytes now, which may not be what it chose then; altered since by change 4 (a person)",
+      },
       { site: 'bench-a', said: 'its timeline is back as found; altered since by change 5 (a person)' },
     ]);
     // The console is arranged as it was found, and the arrangement kept for the restore is that.
@@ -842,7 +847,7 @@ describe('putting the arrangement back as it stood after a change', () => {
     session.setLanes([MEMORY, CPU]);
     agent(() => session.unpin(MEMORY));
     const said = agent(() => model.restore(1)).change!;
-    expect(said.changed).toEqual([{ site: 'bench-a', lanes: [MEMORY, CPU], said: 'back as after change 1; altered since by change 2 (the agent)' }]);
+    expect(said.changed).toEqual([{ site: 'bench-a', lanes: [MEMORY, CPU], said: 'back as after change 1, showing data.memory.usedBytes and data.cpu[0].usage; altered since by change 2 (the agent)' }]);
     expect(session.pinned).toEqual([MEMORY, CPU]);
     expect(session.lanesAutomatic).toBe(false);
     const automatic = agent(() => model.restore(0)).change!;
@@ -852,7 +857,7 @@ describe('putting the arrangement back as it stood after a change', () => {
       {
         site: 'bench-a',
         lanes: [...session.pinned],
-        said: "the console's choice again, as found: what it chooses now may not be what it chose then; altered since by change 1 (a person), change 2 (the agent) and change 3 (the agent)",
+        said: "the console's choice again, as found: data.memory.usedBytes, data.cpu[0].usage, data.cpu[1].usage and data.memory.totalBytes now, which may not be what it chose then; altered since by change 1 (a person), change 2 (the agent) and change 3 (the agent)",
       },
     ]);
     // No lanes said, and a station the console has not seen enough of to choose for: both are said without lanes to name.

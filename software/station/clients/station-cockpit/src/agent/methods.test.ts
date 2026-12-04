@@ -494,7 +494,7 @@ describe('the list of changes', () => {
     const found = waiting();
     const lamp = found.changes.record({ site: 'arc', robot: 'bus:A|0', said: 'label is now "Lamp"' }, { by: 'agent' })!;
     found.at.now += 2000;
-    const lanes = found.changes.record({ site: 'arc', lanes: ['system/rx.cpu[0].usage'], said: 'pinned as a lane' })!;
+    const lanes = found.changes.record({ site: 'arc', lanes: ['system/rx.cpu[0].usage'], said: 'cpu[0].usage is pinned as a lane' })!;
     found.at.now += 3000;
     const orbit = found.changes.record({ site: 'arc', view: 'default', said: 'looks through main, which holds one viewpoint (front)' }, { by: 'agent', glideMs: 1500 })!;
     const off = found.changes.record({ site: 'arc', said: 'Motion is withdrawn: the station is reconnecting' }, { by: 'station' })!;
@@ -504,7 +504,7 @@ describe('the list of changes', () => {
       changes: [lamp, lanes, orbit, off],
       words: [
         `1. ${clockOf(T0)}, the agent: arc, robot bus:A|0: label is now "Lamp"`,
-        `2. ${clockOf(T0 + 2000)}, a person: arc, lane system/rx.cpu[0].usage: pinned as a lane`,
+        `2. ${clockOf(T0 + 2000)}, a person: arc, lane system/rx.cpu[0].usage: cpu[0].usage is pinned as a lane`,
         `3. ${clockOf(T0 + 5000)}, the agent: arc, view default: looks through main, which holds one viewpoint (front) (at rest at ${clockOf(T0 + 6500)})`,
         `4. ${clockOf(T0 + 5000)}, the station: arc: Motion is withdrawn: the station is reconnecting`,
       ].join('\n'),

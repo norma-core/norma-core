@@ -178,17 +178,22 @@ function idsNamed(names: unknown[], at: SiteWorld): { ids: string[]; problems: s
   return { ids, problems };
 }
 
-/** A signal as an agent is told of it: its id, its name and unit, and for a servo's reading the bus, motor and field, with the robot and joint where the bench knows them. */
+/**
+ * A signal as an agent is told of it: its id, its name as its lane shows it
+ * and its unit, and for a servo's reading the bus, motor and field, with the
+ * robot and joint where the bench knows them.
+ */
 function signalSaid(info: SignalInfo | undefined, id: string, at: SiteWorld): Record<string, unknown> {
   if (!info) {
     return { id };
   }
   const servo = info.servo;
-  const robot = servo ? at.servos().robots().find((entry) => entry.key === `bus:${servo.bus}`) : undefined;
+  const robots = at.servos().robots();
+  const robot = servo ? robots.find((entry) => entry.key === `bus:${servo.bus}`) : undefined;
   const joint = servo && robot ? robot.jointMotors.indexOf(servo.motor) : -1;
   return {
     id,
-    ...(info.label === undefined ? {} : { label: info.label }),
+    ...(info.label === undefined ? {} : { label: signalLabel(info, robots) }),
     ...(info.unit === undefined ? {} : { unit: info.unit }),
     ...(servo ? { servo: { bus: servo.bus, motor: servo.motor, field: servo.field, ...(robot && joint >= 0 ? { robot: robot.key, joint: joint + 1 } : {}) } } : {}),
   };
@@ -197,10 +202,10 @@ function signalSaid(info: SignalInfo | undefined, id: string, at: SiteWorld): Re
 /** One signal by its id, as the console has seen it on the site. */
 const infoOf = (at: SiteWorld, id: string): SignalInfo | undefined => at.signals().find((signal) => signal.id === id)[0];
 
-/** What a signal is called in words: its name on the screen, or its path. */
+/** What a signal is called in words: what its lane shows it by (a servo's reading in the bench's words), or its path. */
 const nameOf = (at: SiteWorld, id: string): string => {
   const info = infoOf(at, id);
-  return info?.label ?? info?.path ?? id;
+  return info ? signalLabel(info, at.servos().robots()) : id;
 };
 
 const sameList = (a: readonly string[], b: readonly string[]): boolean => a.length === b.length && a.every((id, index) => id === b[index]);
@@ -648,7 +653,7 @@ async function history(params: unknown, at: SiteWorld): Promise<AgentAnswer> {
   const told = ids.map((id) => {
     const info = infoOf(at, id);
     const said = seriesSaid(data.series.get(id), data.frames, offset);
-    words.push(historyWords(info?.label ?? info?.path ?? id, info?.unit, said));
+    words.push(historyWords(nameOf(at, id), info?.unit, said));
     return { ...signalSaid(info, id, at), ...said };
   });
   // A real station records a frame a millisecond or more often: neighbouring frames were said to be "0ms" apart.

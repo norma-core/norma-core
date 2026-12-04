@@ -14,15 +14,18 @@ import {
 } from '@normacore/station-client';
 import { Bench, type BenchStorage } from '../bench/bench.ts';
 import { ROBOT_PREFIX } from '../bench/document.ts';
-import { SignalCatalogue, lanesByThemselves, stampToMs } from './catalogue.ts';
+import { SignalCatalogue, lanesByThemselves, stampToMs, type SignalInfo } from './catalogue.ts';
 import { SeriesBuffer } from './live-buffer.ts';
 import { probeStation, stationCandidates, type ProbeRun } from './probe.ts';
 import { pickReading } from './readings.ts';
+import { signalLabel } from '../agent/names.ts';
 import type { ThermalHeld, ThermalPicture } from '../hud/protocol.ts';
 
 export type { ThermalPicture };
 
 export const MAX_LANES = 8;
+/** What was done with a site's lanes: one pinned or unpinned, all of them said whole, left to the console again (`automatic`), or chosen by the console as the station's frames came in. */
+export type LanesHow = 'pinned' | 'unpinned' | 'said' | 'automatic' | 'chosen';
 /** Lanes are chosen automatically after this many frames, once activity has settled. */
 const AUTO_PIN_AFTER_FRAMES = 30;
 const AUTO_PIN_LANES = 4;
@@ -276,7 +279,23 @@ export class StationSession {
    * chosen by the session itself as the station's frames came in. Set by
    * whoever keeps an account of changes.
    */
-  onLanes: ((ids: string[], how: 'pinned' | 'unpinned' | 'said' | 'automatic' | 'chosen') => void) | null = null;
+  onLanes: ((ids: string[], how: LanesHow) => void) | null = null;
+
+  /**
+   * What a signal is shown by, in its lane and in the Signals list: a
+   * servo's reading in the bench's words ("Lamp shoulder"), and any other
+   * signal by the name the catalogue has for it, or its path. It follows the
+   * bench: a robot given another label is another name for its readings.
+   */
+  labelOf(signal: SignalInfo): string {
+    return signalLabel(signal, this.bench.resolved.robots);
+  }
+
+  /** A signal by its id, as a sentence names it: what it is shown by, or the id itself for one the station has not shown. */
+  nameOf(id: string): string {
+    const signal = this.catalogue.get(id);
+    return signal ? this.labelOf(signal) : id;
+  }
 
   pin(id: string): boolean {
     if (this.pinned.includes(id) || this.pinned.length >= MAX_LANES || !this.catalogue.target(id)) {

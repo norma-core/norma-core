@@ -19,7 +19,7 @@
 
 import { angleAt, angleEnds, positionAt, stepDegrees, stepTicks } from '../bench/degrees.ts';
 import { ROBOT_PREFIX } from '../bench/document.ts';
-import type { ServoRange } from '../bench/servo.ts';
+import { TICKS_A_TURN, type ServoRange } from '../bench/servo.ts';
 import type { Orbit } from '../layout/orbit.ts';
 import type { RobotDevice } from '../robot/identify.ts';
 import { driveOf, type Drive } from '../robot/pose.ts';
@@ -102,6 +102,17 @@ function called<T>(name: string, things: readonly T[], nameOf: (thing: T) => str
 
 /** Things in a refusal, each with the key that tells it from another of the same label. */
 const withKeys = (things: readonly Labelled[]): string => things.map((thing) => `${thing.key} (${thing.label})`).join(', ');
+
+/**
+ * What an answer names a robot or a station camera by: its label, where no
+ * other of its site has the same, and its key where one has, or where the
+ * bench has no such thing. `things` are the site's of its kind. Either is
+ * what a call takes it by.
+ */
+export function nameFor(key: string, things: readonly Labelled[]): string {
+  const thing = things.find((one) => one.key === key);
+  return thing && things.filter((one) => one.label === thing.label).length === 1 ? thing.label : key;
+}
 
 /**
  * The robot a call names: by its label on the screen, exactly or failing that
@@ -331,7 +342,7 @@ export function readingNamed(
 }
 
 /** A joint as a sentence names it: by its name; as "joint 3" where its name is a number, as the SO-101's are; by its motor where it has none. */
-function jointSaid(joint: Pick<NamedJoint, 'name' | 'motor'>): string {
+export function jointSaid(joint: Pick<NamedJoint, 'name' | 'motor'>): string {
   if (joint.name === null) {
     return `motor ${joint.motor}`;
   }
@@ -363,7 +374,7 @@ export function degreesSaid(degrees: number): string {
 }
 
 /** A joint as the subject of a sentence, with its robot: "Lamp's shoulder". */
-const ofRobot = (joint: NamedJoint): string => `${joint.robot}'s ${jointSaid(joint)}`;
+export const ofRobot = (joint: NamedJoint): string => `${joint.robot}'s ${jointSaid(joint)}`;
 
 /** What is said of a joint the console has no description of: without one it has no name, no angle and no direction. */
 const undescribed = (joint: NamedJoint): string => `the console has no description of ${joint.robot}'s joint ${joint.number}`;
@@ -436,6 +447,76 @@ export function positionOf(degrees: number, joint: NamedJoint): { position: numb
   return { position };
 }
 
+/**
+ * A number of degrees as an answer gives it beside ticks: to a thousandth,
+ * which is finer than a tick of any servo, so that said back it is the same
+ * ticks. What is written in a sentence is to a tenth (`degreesSaid`).
+ */
+const degreesGiven = (degrees: number): number => Math.round(degrees * 1000) / 1000 + 0;
+
+/** How many ticks a servo went from one position to another, counted the short way round its turn, as the motion counts them. */
+const ticksBetween = (from: number, to: number): number => ((to - from + TICKS_A_TURN * 1.5) % TICKS_A_TURN) - TICKS_A_TURN / 2;
+
+/**
+ * The step a servo made from one position to where it came to rest, in its
+ * own degrees and signed by the description, as an answer gives it beside
+ * the ticks; null where the console does not know which way the joint goes.
+ */
+export function stepBeside(from: number, settled: number, joint: NamedJoint): number | null {
+  const step = degreesOfStep(ticksBetween(from, settled), joint);
+  return 'degrees' in step ? degreesGiven(step.degrees) : null;
+}
+
+/** The angles of a joint beside positions of its servo: each under its position's name with "Deg" after it, or why the joint has none. */
+export type AnglesBeside<K extends string> = Record<`${K}Deg`, number> | { why: string };
+
+/**
+ * The angles by the description that an answer gives beside positions in
+ * ticks: `{ from: 2000 }` is answered `{ fromDeg: 50 }`. They are the angles
+ * the joint is drawn at and never a measurement, so whoever gives them
+ * gives them as by the description. Where the joint has no angle, `why`
+ * says so in their place.
+ */
+export function anglesBeside<K extends string>(positions: Record<K, number>, joint: NamedJoint): AnglesBeside<K> {
+  const lay = layOf(joint);
+  if ('why' in lay) {
+    return { why: `${ofRobot(joint)} has no angle by the description: ${lay.why}` };
+  }
+  const angles = Object.entries<number>(positions).map(([name, position]) => [`${name}Deg`, degreesGiven(angleAt(position, lay.drive, lay.range))]);
+  return Object.fromEntries(angles) as Record<`${K}Deg`, number>;
+}
+
+/** Where a joint's servo is, in ticks and in degrees by the description; in ticks alone for a joint the console has no description of. */
+export function placeSaid(joint: NamedJoint, position: number): string {
+  if (joint.mirror === null) {
+    return `${position} ticks`;
+  }
+  const lay = layOf(joint);
+  return `${position} ticks, ${'why' in lay ? `no angle by the description (${lay.why})` : `${degreesSaid(angleAt(position, lay.drive, lay.range))} by the description`}`;
+}
+
+/**
+ * How far a joint's servo went from one position to where it came to rest,
+ * as a sentence says it after the joint's name: the ticks, the step they are
+ * in the servo's own degrees, and the angles by the description it left and
+ * came to. The ticks are counted the short way round the servo's turn.
+ */
+export function travelSaid(joint: NamedJoint, from: number, settled: number): string {
+  const ticks = ticksBetween(from, settled);
+  if (ticks === 0) {
+    return `stayed at ${placeSaid(joint, settled)}`;
+  }
+  const step = degreesOfStep(ticks, joint);
+  const went = `went ${ticks} tick${Math.abs(ticks) === 1 ? '' : 's'}${'degrees' in step ? `, a step of ${degreesSaid(step.degrees)}` : ''}`;
+  if (joint.mirror === null) {
+    return went;
+  }
+  const lay = layOf(joint);
+  return 'why' in lay
+    ? `${went}; no angle by the description (${lay.why})`
+    : `${went}: from ${degreesSaid(angleAt(from, lay.drive, lay.range))} to ${degreesSaid(angleAt(settled, lay.drive, lay.range))} by the description`;
+}
+
 /** Which way more ticks turn a joint, said of `subject`: toward which limit of its description, and where that is once the description has been read. */
 function turnsWords(joint: NamedJoint, subject: string): string {
   if (joint.mirror === null) {
@@ -467,11 +548,5 @@ export function servoLine(joint: NamedJoint, reading: { position: number; torque
   if (joint.mirror === null) {
     return [`${jointSaid(joint)}: ${reading === null ? 'no reading' : `${reading.position} ticks`}`, ...held, `no name, angle or direction: ${undescribed(joint)}`].join('; ');
   }
-  let place = 'no reading';
-  if (reading !== null) {
-    const lay = layOf(joint);
-    const angle = 'why' in lay ? `no angle by the description (${lay.why})` : `${degreesSaid(angleAt(reading.position, lay.drive, lay.range))} by the description`;
-    place = `${reading.position} ticks, ${angle}`;
-  }
-  return [`${jointSaid(joint)}: ${place}`, ...held, turnsWords(joint, 'it')].join('; ');
+  return [`${jointSaid(joint)}: ${reading === null ? 'no reading' : placeSaid(joint, reading.position)}`, ...held, turnsWords(joint, 'it')].join('; ');
 }

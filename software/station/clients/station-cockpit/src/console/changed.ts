@@ -12,7 +12,8 @@ import { cameraNameFor, DEFAULT_VIEW } from '../layout/views.ts';
 import { glideMs, type Pose } from '../hud/glide.ts';
 import { frameTurn } from '../robot/kinematics.ts';
 import type { Place } from '../bench/place.ts';
-import type { Changed } from './changes.ts';
+import type { LanesHow } from '../session/station.svelte.ts';
+import { listSaid, type Changed } from './changes.ts';
 
 const same = (a: unknown, b: unknown): boolean => JSON.stringify(a) === JSON.stringify(b);
 
@@ -94,23 +95,54 @@ export function treeChanged(before: LayoutNode, after: LayoutNode, first: string
   return changed.length > 0 ? changed : [{ said: 'the panels are arranged anew' }];
 }
 
-/** What became of each robot and each camera of a bench between what was said about it and what is said now, and of its links. */
-export function benchChanged(before: BenchConfig, after: BenchConfig): Changed[] {
+/**
+ * What became of each robot and each camera of a bench between what was said
+ * about it and what is said now, and of its links. `named` is what a change
+ * calls a robot or a station camera by, given its key: the key itself where
+ * the caller has no better name.
+ */
+export function benchChanged(before: BenchConfig, after: BenchConfig, named: (key: string) => string = (key) => key): Changed[] {
   const changed: Changed[] = [];
   for (const key of new Set([...Object.keys(before.things), ...Object.keys(after.things)])) {
     if (!same(before.things[key], after.things[key])) {
-      changed.push({ robot: key, said: fieldsSaid(before.things[key] as Record<string, unknown> | undefined, after.things[key] as Record<string, unknown> | undefined) });
+      changed.push({ robot: named(key), said: fieldsSaid(before.things[key] as Record<string, unknown> | undefined, after.things[key] as Record<string, unknown> | undefined) });
     }
   }
   for (const key of new Set([...Object.keys(before.cameras), ...Object.keys(after.cameras)])) {
     if (!same(before.cameras[key], after.cameras[key])) {
-      changed.push({ camera: key, said: fieldsSaid(before.cameras[key] as Record<string, unknown> | undefined, after.cameras[key] as Record<string, unknown> | undefined) });
+      changed.push({ camera: named(key), said: fieldsSaid(before.cameras[key] as Record<string, unknown> | undefined, after.cameras[key] as Record<string, unknown> | undefined) });
     }
   }
   if (!same(before.links, after.links)) {
-    changed.push({ said: after.links.length === 0 ? 'no robot drives another now' : `the links are now ${after.links.map((link) => `${link.from} to ${link.to}`).join(', ')}` });
+    changed.push({ said: after.links.length === 0 ? 'no robot drives another now' : `the links are now ${after.links.map((link) => `${named(link.from)} to ${named(link.to)}`).join(', ')}` });
   }
   return changed;
+}
+
+/**
+ * What became of a site's lanes, as the sentence beside their signals' ids:
+ * `names` are the signals as their lanes show them ("Lamp shoulder"), in
+ * the order of the ids, and `how` is what was done with them. Where there
+ * are none, the sentence says what became of the lanes as a whole.
+ */
+export function lanesSaid(names: readonly string[], how: LanesHow): string {
+  const these = listSaid(names);
+  const one = names.length === 1;
+  switch (how) {
+    case 'pinned':
+      return `${these} ${one ? 'is pinned as a lane' : 'are pinned as lanes'}`;
+    case 'unpinned':
+      return `${these} ${one ? 'is no longer a lane' : 'are no longer lanes'}`;
+    case 'said':
+      return names.length > 0 ? `the lanes are as said: ${these}` : 'no lane is pinned, as said';
+    case 'automatic':
+      // Left to the console before it has seen enough to choose: there are no lanes to name yet.
+      return names.length > 0
+        ? `the lanes are the console's choice again: ${these}, which moved the most`
+        : "the lanes are the console's choice again: it pins the signals that move the most once it has seen enough of the station";
+    default:
+      return `the console pinned ${these}, which moved the most`;
+  }
 }
 
 const poseOf = (place: Place): Pose => ({ at: [place.at.x, place.at.y, place.at.z], turn: frameTurn([place.up.x, place.up.y, place.up.z], [place.front.x, place.front.y, place.front.z]) });

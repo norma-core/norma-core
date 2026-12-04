@@ -23,7 +23,8 @@
 
   const shown = $derived.by(() => {
     const needle = query.trim().toLowerCase();
-    const matched = needle === '' ? signals : signals.filter((signal) => (signal.queueId + signal.path).toLowerCase().includes(needle));
+    // A row is found by what it shows as well as by its queue and path: a servo's reading reads "Lamp shoulder", which neither of those says.
+    const matched = needle === '' ? signals : signals.filter((signal) => `${signal.queueId}${signal.path} ${session.labelOf(signal)}`.toLowerCase().includes(needle));
     return matched.slice(0, MAX_ROWS);
   });
 
@@ -64,7 +65,7 @@
           title="{signal.queueId}#{signal.path}"
         >
           <span class="dot" style:background={pinned ? colorCss(signal.id) : 'transparent'}></span>
-          <span class="path">{signal.label ?? shortPath(signal.path, 30)}</span>
+          <span class="path">{signal.label === undefined ? shortPath(signal.path, 30) : session.labelOf(signal)}</span>
           <span class="num value">{said.value}</span>
           <span class="num unit">{said.unit}</span>
           <span class="num range" title="{said.min} to {said.max} {said.unit}">

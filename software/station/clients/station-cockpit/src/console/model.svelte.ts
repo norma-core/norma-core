@@ -201,7 +201,11 @@ export class ConsoleModel {
       for (const one of inOrder(putBack, then)) {
         this.changes.saidAs(
           () => this.putBack(one.part, then),
-          () => putBackSaid(one, to, this.arrangement(), one.part.part === 'lanes' ? [...(this.site(one.part.site)?.session.pinned ?? [])] : []),
+          () => {
+            // A site's lanes are said by what they show now, named as the lanes name them.
+            const session = one.part.part === 'lanes' ? this.site(one.part.site)?.session : undefined;
+            return putBackSaid(one, to, this.arrangement(), [...(session?.pinned ?? [])], (id) => session?.nameOf(id) ?? id);
+          },
         );
       }
     });

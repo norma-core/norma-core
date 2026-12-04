@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CHANGES_KEPT, ChangeLog, RUN_MS, changeLine, changeSaid, clockOf, thingSaid } from './changes.ts';
+import { CHANGES_KEPT, ChangeLog, RUN_MS, changeLine, changeSaid, clockOf, listSaid, thingSaid } from './changes.ts';
 
 /** A log on a clock the test moves by hand. */
 function logAt(start = 1_760_000_000_000) {
@@ -14,7 +14,7 @@ describe('the log of changes', () => {
     expect(log.since()).toEqual({ changes: [], dropped: null });
     const first = log.record({ site: 'bench-a', said: 'Motion is allowed' });
     clock.now += 40;
-    const second = log.record([{ site: 'bench-a', lanes: ['system/cpu'], said: 'pinned as a lane' }]);
+    const second = log.record([{ site: 'bench-a', lanes: ['system/cpu'], said: 'cpu is pinned as a lane' }]);
     expect(first).toEqual({ change: 1, by: 'person', atMs: 1_760_000_000_000, doneAtMs: 1_760_000_000_000, changed: [{ site: 'bench-a', said: 'Motion is allowed' }] });
     expect(second).toMatchObject({ change: 2, atMs: 1_760_000_000_040 });
     expect(log.latest).toBe(2);
@@ -210,11 +210,12 @@ describe('the log of changes', () => {
     const at = new Date(2026, 0, 5, 14, 2, 9).getTime();
     expect(clockOf(at)).toBe('14:02:09');
     expect(thingSaid({ site: 'bench-a', view: 'default', camera: 'main', panel: 'bench', said: 'looks through main, which walks 3 viewpoints' })).toBe('bench-a, view default, camera main: looks through main, which walks 3 viewpoints');
-    expect(thingSaid({ site: 'bench-a', lanes: ['system/cpu', 'system/mem'], said: 'no longer a lane' })).toBe('bench-a, lanes system/cpu, system/mem: no longer a lane');
+    expect(thingSaid({ site: 'bench-a', lanes: ['system/cpu', 'system/mem'], said: 'cpu and mem are no longer lanes' })).toBe('bench-a, lanes system/cpu, system/mem: cpu and mem are no longer lanes');
+    expect([[], ['a'], ['a', 'b'], ['a', 'b', 'c']].map(listSaid)).toEqual(['', 'a', 'a and b', 'a, b and c']);
     expect(thingSaid({ said: 'the panels are arranged anew' })).toBe('the panels are arranged anew');
-    const change = { change: 41, by: 'agent' as const, atMs: at, doneAtMs: at + 2000, changed: [{ site: 'bench-a', robot: 'bus:5A00000001', said: 'label is now "Lamp"' }, { kind: 'gauge', said: 'defined' }] };
-    expect(changeSaid(change)).toBe('bench-a, robot bus:5A00000001: label is now "Lamp"; kind gauge: defined. The screen shows it at rest at 14:02:11.');
-    expect(changeLine(change)).toBe('41. 14:02:09, the agent: bench-a, robot bus:5A00000001: label is now "Lamp"; kind gauge: defined (at rest at 14:02:11)');
+    const change = { change: 41, by: 'agent' as const, atMs: at, doneAtMs: at + 2000, changed: [{ site: 'bench-a', robot: 'Lamp', said: 'label is now "Lamp"' }, { kind: 'gauge', said: 'defined' }] };
+    expect(changeSaid(change)).toBe('bench-a, robot Lamp: label is now "Lamp"; kind gauge: defined. The screen shows it at rest at 14:02:11.');
+    expect(changeLine(change)).toBe('41. 14:02:09, the agent: bench-a, robot Lamp: label is now "Lamp"; kind gauge: defined (at rest at 14:02:11)');
     expect(changeLine({ ...change, by: 'person', doneAtMs: at, changed: [{ site: 'bench-a', said: 'Motion is allowed' }] })).toBe('41. 14:02:09, a person: bench-a: Motion is allowed');
   });
 });
