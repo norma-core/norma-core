@@ -2397,9 +2397,9 @@ test('a camera\'s panel is pictured as the frame it shows where the HUD draws on
 test('two stations are two sites of one console: each with its own bench and its own timeline, arranged by one tree and told to an agent', async () => {
   // Two sample stations with instance ids, so that their queues and their adapters differ as two stations' do:
   // an SO-101 arm on the first, an ElRobot arm and a thermal camera on the second.
-  const arc = await startStation(1, 'rich', { MOCK_ARM_SOURCE: 'bus', MOCK_STATION_ID: 'arc' });
-  const lab = await startStation(1, 'rich', { MOCK_ARM: 'elrobot', MOCK_ARM_SOURCE: 'bus', MOCK_THERMAL: '1', MOCK_STATION_ID: 'ab' });
-  const { app, page, userData } = await launch({ COCKPIT_AGENT: '1' }, ['--station', arc.url]);
+  const benchA = await startStation(1, 'rich', { MOCK_ARM_SOURCE: 'bus', MOCK_STATION_ID: 'bench-a' });
+  const lab = await startStation(1, 'rich', { MOCK_ARM: 'elrobot', MOCK_ARM_SOURCE: 'bus', MOCK_THERMAL: '1', MOCK_STATION_ID: 'bench-b' });
+  const { app, page, userData } = await launch({ COCKPIT_AGENT: '1' }, ['--station', benchA.url]);
   // A third station, started further down: stopped with the other two as the test ends, where it was started at all.
   let third: { stop: () => void } | null = null;
   const faults: string[] = [];
@@ -2421,7 +2421,7 @@ test('two stations are two sites of one console: each with its own bench and its
     // The bar names both sites, each saying how its station is doing, and the first is the one current.
     const sites = page.locator('.sites .site:not(.add)');
     const label = (url: string): string => new URL(url).host;
-    await expect(sites).toHaveText([`${label(arc.url)}live`, `${label(lab.url)}live`], { timeout: 20_000 });
+    await expect(sites).toHaveText([`${label(benchA.url)}live`, `${label(lab.url)}live`], { timeout: 20_000 });
     await expect(sites.nth(0)).toHaveAttribute('aria-current', 'true');
     // Each site's timeline is its own band, named for its site.
     await expect(page.getByRole('slider', { name: /^Timeline of 127\.0\.0\.1:\d+\. / })).toHaveCount(2);
@@ -2444,9 +2444,9 @@ test('two stations are two sites of one console: each with its own bench and its
     // An agent is told both sites, in the console's order, each with what its own station has: the arms differ, and only the second has a thermal camera.
     const [first, second] = await describe();
     expect(first.id).toMatch(/^127-0-0-1-\d+$/);
-    expect([first.label, second.label]).toEqual([label(arc.url), label(lab.url)]);
-    expect(first.queues.every((queue: { id: string }) => queue.id.startsWith('/arc/'))).toBe(true);
-    expect(second.queues.every((queue: { id: string }) => queue.id.startsWith('/ab/'))).toBe(true);
+    expect([first.label, second.label]).toEqual([label(benchA.url), label(lab.url)]);
+    expect(first.queues.every((queue: { id: string }) => queue.id.startsWith('/bench-a/'))).toBe(true);
+    expect(second.queues.every((queue: { id: string }) => queue.id.startsWith('/bench-b/'))).toBe(true);
     await expect.poll(async () => describe().then((all) => all.map((site) => [site.robots[0]?.model, site.cameras.length])), { timeout: 10_000 }).toEqual([
       ['so101', 1],
       ['elrobot', 2],
@@ -2630,14 +2630,14 @@ test('two stations are two sites of one console: each with its own bench and its
     third = extra;
     // What it says on its way out is kept, so that a launch that fails says why.
     execFileSync(electronPath, [...ciFlags, mainJs, `--station=${extra.url}`], { env: { ...process.env, COCKPIT_USER_DATA: userData }, stdio: ['ignore', 'ignore', 'pipe'] });
-    await expect(sites).toHaveText([`${label(arc.url)}paused`, `${label(lab.url)}live`, `${label(extra.url)}live`], { timeout: 20_000 });
-    expect((await describe()).map((site) => site.label)).toEqual([label(arc.url), label(lab.url), label(extra.url)]);
+    await expect(sites).toHaveText([`${label(benchA.url)}paused`, `${label(lab.url)}live`, `${label(extra.url)}live`], { timeout: 20_000 });
+    expect((await describe()).map((site) => site.label)).toEqual([label(benchA.url), label(lab.url), label(extra.url)]);
 
     // Taking the current site out leaves the others: the second is still the one the bar acts on, so it goes.
     await expect(page.locator('.state')).toHaveText('live');
     await page.getByRole('button', { name: 'Remove site' }).click();
     await expect(sites).toHaveCount(2);
-    expect((await describe()).map((site) => site.label)).toEqual([label(arc.url), label(extra.url)]);
+    expect((await describe()).map((site) => site.label)).toEqual([label(benchA.url), label(extra.url)]);
     // Its bench, robots and thermal camera are taken out of the HUD with it, and the drawing goes on without a word.
     const after = await call('console.wait', { timeout: 5 });
     expect(after.result?.failing, JSON.stringify(after)).toBeUndefined();
@@ -2645,7 +2645,7 @@ test('two stations are two sites of one console: each with its own bench and its
     expect(faults).toEqual([]);
   } finally {
     await app.close();
-    arc.stop();
+    benchA.stop();
     lab.stop();
     third?.stop();
   }

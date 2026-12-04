@@ -72,7 +72,7 @@ async function siteOf(id: string, rich: RichStation) {
 
 /** The sample bench as a console shows it: two sites, or the first alone, every robot drawn, a scene built, and the link's world over it with each site's history read from its station. */
 async function sampleBench(both = true) {
-  const sites = [await siteOf('arc', new RichStation(ARMS.so101, true, false)), ...(both ? [await siteOf('ab', new RichStation(ARMS.elrobot, true, true))] : [])];
+  const sites = [await siteOf('bench-a', new RichStation(ARMS.so101, true, false)), ...(both ? [await siteOf('bench-b', new RichStation(ARMS.elrobot, true, true))] : [])];
   const model = new ConsoleModel(
     sites.map((each) => each.site),
     new ChangeLog(),
@@ -146,12 +146,12 @@ describe('the reads on the sample bench', () => {
     const reads: [string, Record<string, unknown>, string?][] = [
       ['console.describe', {}],
       ['servos.list', {}],
-      ['bench.describe', {}, 'arc'],
-      ['bench.describe', {}, 'ab'],
+      ['bench.describe', {}, 'bench-a'],
+      ['bench.describe', {}, 'bench-b'],
       ['layout.get', {}],
       ['library.list', {}],
-      ['signals.history', { signal: lane, ago: 20 }, 'arc'],
-      ['signals.history', { robot: 'SO-101 follower', joint: 2, ago: 20 }, 'arc'],
+      ['signals.history', { signal: lane, ago: 20 }, 'bench-a'],
+      ['signals.history', { robot: 'SO-101 follower', joint: 2, ago: 20 }, 'bench-a'],
     ];
     for (const [method, params, site] of reads) {
       // oxlint-disable-next-line no-await-in-loop
@@ -173,36 +173,36 @@ describe('the reads on the sample bench', () => {
     const said = (await call('console.describe', { detail: 'problems' })) as { ok: true; result: { words: string; wrong: Record<string, unknown>[] } };
     expect(said.result.words.split('\n')).toEqual([
       'What is wrong on the console:',
-      '- [arc] nothing says where Camera 1 is: it is shown live, and is not on the bench',
-      "- [ab] ElRobot follower's rev_motor_07: motor 7 has no calibrated range; the console will not guess where it may go",
-      '- [ab] nothing says where Camera 1 is: it is shown live, and is not on the bench',
-      '- [ab] nothing says where Thermal 1 is: it is shown live, and is not on the bench',
+      '- [bench-a] nothing says where Camera 1 is: it is shown live, and is not on the bench',
+      "- [bench-b] ElRobot follower's rev_motor_07: motor 7 has no calibrated range; the console will not guess where it may go",
+      '- [bench-b] nothing says where Camera 1 is: it is shown live, and is not on the bench',
+      '- [bench-b] nothing says where Thermal 1 is: it is shown live, and is not on the bench',
     ]);
     expect(said.result.wrong.map(({ said: _said, ...about }) => about)).toEqual([
-      { site: 'arc', camera: 'Camera 1' },
-      { site: 'ab', robot: 'ElRobot follower', joint: 'rev_motor_07' },
-      { site: 'ab', camera: 'Camera 1' },
-      { site: 'ab', camera: 'Thermal 1' },
+      { site: 'bench-a', camera: 'Camera 1' },
+      { site: 'bench-b', robot: 'ElRobot follower', joint: 'rev_motor_07' },
+      { site: 'bench-b', camera: 'Camera 1' },
+      { site: 'bench-b', camera: 'Thermal 1' },
     ]);
     expect((await read('console.describe', { detail: 'problems' })).length).toBeLessThan(1000);
     // What a problem is about is what the next read names: that joint's servo, and nothing of its neighbours.
-    const joint = await read('servos.list', { robot: 'ElRobot follower', joint: 'rev_motor_07' }, 'ab');
+    const joint = await read('servos.list', { robot: 'ElRobot follower', joint: 'rev_motor_07' }, 'bench-b');
     expect(joint).toContain('    rev_motor_07: 674 ticks, no angle (its servo has no calibrated range); holding; more ticks turn it left\n');
     expect(joint).not.toContain('rev_motor_06:');
-    expect(joint).toContain("What is wrong with ElRobot follower's rev_motor_07 on site ab:\n- ElRobot follower's rev_motor_07: motor 7 has no calibrated range");
+    expect(joint).toContain("What is wrong with ElRobot follower's rev_motor_07 on site bench-b:\n- ElRobot follower's rev_motor_07: motor 7 has no calibrated range");
     expect(joint.length).toBeLessThan(800);
     // One robot's servos, one site's console, one site's bench: the same list, narrowed.
     const arm = await read('servos.list', { robot: 'SO-101 follower' });
     expect(arm.split('\n').slice(0, 3)).toEqual([
-      expect.stringMatching(/^site arc \(arc\.lan\): motion off; station connected; readings \d+ ms old$/),
+      expect.stringMatching(/^site bench-a \(bench-a\.lan\): motion off; station connected; readings \d+ ms old$/),
       // Every joint holds: said once at the robot's head, as what its angles are by and its ways.
       "  SO-101 follower, bus usb-serial-A, 6 servos, all holding; angles by the description, ways the robot's as it stands now:",
       expect.stringMatching(/^ {4}joint 1: \d+ ticks, -?\d+\.\d°; more ticks turn it (left|right)$/),
     ]);
-    expect(arm).toContain('Nothing is wrong with SO-101 follower on site arc. 4 more things are wrong elsewhere: console.describe with "detail": "problems" lists them.');
+    expect(arm).toContain('Nothing is wrong with SO-101 follower on site bench-a. 4 more things are wrong elsewhere: console.describe with "detail": "problems" lists them.');
     expect(arm.length).toBeLessThan(1000);
-    expect(await read('console.describe', { detail: 'problems' }, 'arc')).toContain('What is wrong on site arc:\n- nothing says where Camera 1 is: it is shown live, and is not on the bench\n3 more things are wrong elsewhere');
-    expect(await read('bench.describe', { detail: 'problems' }, 'ab')).toContain('What is wrong on the bench of site ab:\n- nothing says where Camera 1 is');
+    expect(await read('console.describe', { detail: 'problems' }, 'bench-a')).toContain('What is wrong on site bench-a:\n- nothing says where Camera 1 is: it is shown live, and is not on the bench\n3 more things are wrong elsewhere');
+    expect(await read('bench.describe', { detail: 'problems' }, 'bench-b')).toContain('What is wrong on the bench of site bench-b:\n- nothing says where Camera 1 is');
   });
 
   it('answer "problems" in under 200 characters where nothing is wrong', async () => {
@@ -233,7 +233,7 @@ describe('the reads on the sample bench', () => {
   it('give each link of a drawn robot its origin and its axes on the bench in bench.describe in full, as unit vectors and in words', async () => {
     // Catches a camera aimed along a link's axis the wrong way round: no read said which way a link's x, y and z point.
     const { call } = await sampleBench();
-    const answer = (await call('bench.describe', { detail: 'full' }, 'arc')) as { ok: true; result: { words: string; robots: { label: string; place: { at: { x: number; y: number; z: number } }; frames: { links: { link: string; at: { x: number; y: number; z: number }; x: never; y: never; z: never; said: string }[] } }[] } };
+    const answer = (await call('bench.describe', { detail: 'full' }, 'bench-a')) as { ok: true; result: { words: string; robots: { label: string; place: { at: { x: number; y: number; z: number } }; frames: { links: { link: string; at: { x: number; y: number; z: number }; x: never; y: never; z: never; said: string }[] } }[] } };
     expect(answer.ok).toBe(true);
     const robot = answer.result.robots[0]!;
     const links = robot.frames.links;
@@ -261,8 +261,8 @@ describe('the reads on the sample bench', () => {
   it('say which way a camera on a robot looks, on the bench and to the robot, at every level that says where it is', async () => {
     // Catches a camera on a gripper told only in the gripper's own axes: an agent could not say whether it looked at the bench.
     const { call, read } = await sampleBench();
-    expect((await call('bench.place', { thing: 'Camera 1', on: 'SO-101 follower', link: 'gripperframe', front: { x: 1, y: 0, z: 0 } }, 'arc')).ok).toBe(true);
-    const full = (await call('bench.describe', { detail: 'full' }, 'arc')) as { ok: true; result: Record<string, any> };
+    expect((await call('bench.place', { thing: 'Camera 1', on: 'SO-101 follower', link: 'gripperframe', front: { x: 1, y: 0, z: 0 } }, 'bench-a')).ok).toBe(true);
+    const full = (await call('bench.describe', { detail: 'full' }, 'bench-a')) as { ok: true; result: Record<string, any> };
     const gripper = full.result.robots[0].frames.links.find((link: { link: string }) => link.link === 'gripperframe');
     const camera = full.result.cameras.find((one: { label: string }) => one.label === 'Camera 1');
     // It looks along the link's +x, wherever the arm holds it now.
@@ -270,16 +270,16 @@ describe('the reads on the sample bench', () => {
     const told = `it looks ${camera.faces.said} (to SO-101 follower: ${camera.faces.robot.said})`;
     expect(full.result.words).toContain(`Which way each placed camera looks, as the robots stand now:\n  Camera 1: ${camera.faces.said} (to SO-101 follower: ${camera.faces.robot.said})`);
     // The summary's line says it after where the camera is, and so does a read of the robot it is on.
-    expect(await read('bench.describe', {}, 'arc')).toMatch(new RegExp(`\\n  Camera 1: video; on SO-101 follower's link gripperframe at [^;]*; ${told.replace(/[()]/g, '\\$&')}\\n`));
-    expect(await read('bench.describe', { robot: 'SO-101 follower' }, 'arc')).toContain(`; ${told}`);
-    const narrowed = (await call('bench.describe', { robot: 'SO-101 follower', detail: 'full' }, 'arc')) as { ok: true; result: Record<string, any> };
+    expect(await read('bench.describe', {}, 'bench-a')).toMatch(new RegExp(`\\n  Camera 1: video; on SO-101 follower's link gripperframe at [^;]*; ${told.replace(/[()]/g, '\\$&')}\\n`));
+    expect(await read('bench.describe', { robot: 'SO-101 follower' }, 'bench-a')).toContain(`; ${told}`);
+    const narrowed = (await call('bench.describe', { robot: 'SO-101 follower', detail: 'full' }, 'bench-a')) as { ok: true; result: Record<string, any> };
     expect(narrowed.result.cameras.map((one: { faces: unknown }) => one.faces)).toEqual([camera.faces]);
   });
 
   it('read the last seconds of a joint for "ago", and answer its sentence with no samples', async () => {
     // Catches "what did the joint just do" read as the whole recording, or from a clock the agent kept from an earlier answer.
     const { call, world } = await sampleBench();
-    const answer = (await call('signals.history', { robot: 'SO-101 follower', joint: 2, ago: 20 }, 'arc')) as { ok: true; result: Record<string, any> };
+    const answer = (await call('signals.history', { robot: 'SO-101 follower', joint: 2, ago: 20 }, 'bench-a')) as { ok: true; result: Record<string, any> };
     expect(answer.ok, JSON.stringify(answer)).toBe(true);
     const said = answer.result;
     const nowMs = world.stamp().nowMs;
@@ -290,6 +290,6 @@ describe('the reads on the sample bench', () => {
     expect(Object.keys(said.signals[0])).toEqual(['id', 'label', 'unit', 'first', 'last', 'least', 'most', 'firstChange', 'lastChange']);
     expect(said.signals[0].label).toBe('SO-101 follower joint 2');
     expect(said.words.split('\n')[1]).toMatch(/^SO-101 follower joint 2 \(angles by the description\): \d+ ticks \(-?\d+\.\d°\) at first/);
-    expect(said.words).toContain("Nothing is wrong with SO-101 follower's joint 2 on site arc.");
+    expect(said.words).toContain("Nothing is wrong with SO-101 follower's joint 2 on site bench-a.");
   });
 });

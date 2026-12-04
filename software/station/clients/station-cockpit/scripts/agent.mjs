@@ -12,15 +12,15 @@
 //   node scripts/agent.mjs bench.set '{"thing":"bus:5A00000001","label":"Lamp"}'       # what a thing of the bench is called
 //   node scripts/agent.mjs bench.place '{"thing":"Lamp","at":{"x":0,"y":0,"z":-0.3}}'   # where it stands, said whole
 //   node scripts/agent.mjs views.camera '{"orbit":{"points":["overhead","front"],"dwell":4}}'   # the first bench view's camera
-//   node scripts/agent.mjs --site arc views.list
-//   node scripts/agent.mjs --site arc views.camera '{"camera":"hero","shot":{"shot":"arc","arc":180}}'
-//   node scripts/agent.mjs --site arc views.visibility '{"view":"default","samples":16}'
-//   node scripts/agent.mjs --site arc servos.list            # a line a joint: its name, ticks, degrees by the description, free or holding, which way more ticks move it on the bench
-//   node scripts/agent.mjs --site arc servos.list '{"robot":"Lamp","joint":"shoulder"}'   # one joint's servo, and what is wrong with it
-//   node scripts/agent.mjs --site arc signals.history '{"robot":"Lamp","joint":"shoulder","ago":20}'   # what the joint did in the last 20 s, in ticks and degrees
-//   node scripts/agent.mjs --site arc servos.move '{"robot":"Lamp","joint":"shoulder","byDeg":5}'   # a robot by its label, a joint by its name
-//   node scripts/agent.mjs --site arc servos.pose '{"robot":"Lamp","posesDeg":[{"shoulder":72},{"shoulder":70}]}'   # a chain of poses in degrees by the description
-//   node scripts/agent.mjs --site arc signals.pin '{"robot":"Lamp","joint":"shoulder","field":"current"}'
+//   node scripts/agent.mjs --site bench-a views.list
+//   node scripts/agent.mjs --site bench-a views.camera '{"camera":"hero","shot":{"shot":"arc","arc":180}}'
+//   node scripts/agent.mjs --site bench-a views.visibility '{"view":"default","samples":16}'
+//   node scripts/agent.mjs --site bench-a servos.list            # a line a joint: its name, ticks, degrees by the description, free or holding, which way more ticks move it on the bench
+//   node scripts/agent.mjs --site bench-a servos.list '{"robot":"Lamp","joint":"shoulder"}'   # one joint's servo, and what is wrong with it
+//   node scripts/agent.mjs --site bench-a signals.history '{"robot":"Lamp","joint":"shoulder","ago":20}'   # what the joint did in the last 20 s, in ticks and degrees
+//   node scripts/agent.mjs --site bench-a servos.move '{"robot":"Lamp","joint":"shoulder","byDeg":5}'   # a robot by its label, a joint by its name
+//   node scripts/agent.mjs --site bench-a servos.pose '{"robot":"Lamp","posesDeg":[{"shoulder":72},{"shoulder":70}]}'   # a chain of poses in degrees by the description
+//   node scripts/agent.mjs --site bench-a signals.pin '{"robot":"Lamp","joint":"shoulder","field":"current"}'
 //   node scripts/agent.mjs console.wait '{"change":41}'      # until that change is done; the latest where none is named
 //   node scripts/agent.mjs console.changes '{"since":41}'    # what was changed after it, by whom, a line each
 //   node scripts/agent.mjs console.restore '{"to":40}'       # the screen's arrangement back as it stood after that change; 0 for as found

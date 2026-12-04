@@ -24,7 +24,7 @@ const bus = (motors: MotorFacts[]): BusFacts => ({ key: BUS, device: 'st3215', p
 
 /** A site where nothing is wrong: its station heard a moment ago, one arm of three joints drawn, one camera placed and live. */
 const site = (change: Partial<SiteSeen> = {}): SiteSeen => ({
-  id: 'arc',
+  id: 'bench-a',
   station: 'connected',
   frameAgeMs: 20,
   fresh: true,
@@ -48,7 +48,7 @@ describe('what is wrong on a site', () => {
 
   it('says a station that is not connected, and readings gone stale, in the session\'s own words', () => {
     // Catches a console that describes a station it lost as if it were heard: every reading told is then an old one.
-    expect(siteProblems(site({ station: 'reconnecting', fresh: false }))).toEqual([{ site: 'arc', said: 'the station is not connected (reconnecting): what is told of it is as the console last heard it' }]);
+    expect(siteProblems(site({ station: 'reconnecting', fresh: false }))).toEqual([{ site: 'bench-a', said: 'the station is not connected (reconnecting): what is told of it is as the console last heard it' }]);
     expect(said(siteProblems(site({ fresh: false, frameAgeMs: 4210.4 })))).toEqual(["the station's readings are 4210 ms old: not fresh enough to move a joint from"]);
     expect(said(siteProblems(site({ fresh: false, frameAgeMs: null })))).toEqual(['the station is connected and has sent no frame yet']);
   });
@@ -77,16 +77,16 @@ describe('what is wrong on a site', () => {
       }),
     );
     expect(problems).toEqual([
-      { site: 'arc', robot: 'Arm', said: 'Arm: is taken to be a follower with nothing to say so' },
-      { site: 'arc', camera: 'Camera 1', said: 'Camera 1 is said to be on a link its robot does not have' },
-      { site: 'arc', said: 'two robots stand in one place' },
+      { site: 'bench-a', robot: 'Arm', said: 'Arm: is taken to be a follower with nothing to say so' },
+      { site: 'bench-a', camera: 'Camera 1', said: 'Camera 1 is said to be on a link its robot does not have' },
+      { site: 'bench-a', said: 'two robots stand in one place' },
     ]);
   });
 
   it('says a robot the console has not drawn, with how far it got, and not one a person hid', () => {
     // Catches an agent aiming a camera at a robot the screen does not show yet, and a hidden robot reported as missing.
     const waiting = 'its description could not be read: 404';
-    expect(siteProblems(site({ drawn: [{ key: `bus:${BUS}`, label: 'Arm', hidden: false, waiting }] }))).toEqual([{ site: 'arc', robot: 'Arm', said: 'Arm is not drawn: its description could not be read: 404' }]);
+    expect(siteProblems(site({ drawn: [{ key: `bus:${BUS}`, label: 'Arm', hidden: false, waiting }] }))).toEqual([{ site: 'bench-a', robot: 'Arm', said: 'Arm is not drawn: its description could not be read: 404' }]);
     expect(siteProblems(site({ drawn: [{ key: `bus:${BUS}`, label: 'Arm', hidden: true, waiting }] }))).toEqual([]);
   });
 
@@ -96,8 +96,8 @@ describe('what is wrong on a site', () => {
     const hot = MOTION.temperatureGuardC + 6;
     const problems = siteProblems(site({ buses: [bus([motor(1), motor(2, { live: { status: 8, temperatureC: hot } }), motor(3, { range: { min: 0, max: 4095, calibrated: false } })])] }));
     expect(problems).toEqual([
-      { site: 'arc', robot: 'Arm', joint: 2, said: `Arm's motor 2: motor 2 has status 8; clear the fault before moving it; motor 2 is ${hot} C, above ${MOTION.temperatureGuardC} C` },
-      { site: 'arc', robot: 'Arm', joint: 3, said: "Arm's motor 3: motor 3 has no calibrated range; the console will not guess where it may go" },
+      { site: 'bench-a', robot: 'Arm', joint: 2, said: `Arm's motor 2: motor 2 has status 8; clear the fault before moving it; motor 2 is ${hot} C, above ${MOTION.temperatureGuardC} C` },
+      { site: 'bench-a', robot: 'Arm', joint: 3, said: "Arm's motor 3: motor 3 has no calibrated range; the console will not guess where it may go" },
     ]);
   });
 
@@ -106,8 +106,8 @@ describe('what is wrong on a site', () => {
     const sagging = { voltageDecivolts: 96 };
     const problems = siteProblems(site({ buses: [bus([motor(1, { live: sagging }), motor(2, { live: { ...sagging, voltageDecivolts: 94, temperatureC: MOTION.temperatureGuardC + 1 } }), motor(3, { live: sagging })])] }));
     expect(problems).toEqual([
-      { site: 'arc', robot: 'Arm', said: 'Arm: all 3 of its servos read below their voltage floor: the lowest 9.4 V, its floor 11.0 V' },
-      { site: 'arc', robot: 'Arm', joint: 2, said: `Arm's motor 2: motor 2 is ${MOTION.temperatureGuardC + 1} C, above ${MOTION.temperatureGuardC} C` },
+      { site: 'bench-a', robot: 'Arm', said: 'Arm: all 3 of its servos read below their voltage floor: the lowest 9.4 V, its floor 11.0 V' },
+      { site: 'bench-a', robot: 'Arm', joint: 2, said: `Arm's motor 2: motor 2 is ${MOTION.temperatureGuardC + 1} C, above ${MOTION.temperatureGuardC} C` },
     ]);
     // A bus nothing was ever calibrated on, and one the station reads nothing of.
     const raw = { range: { min: 0, max: 4095, calibrated: false } };
@@ -124,14 +124,14 @@ describe('what is wrong on a site', () => {
 
   it('says a servo of a bus that is no robot of the bench by its bus and motor', () => {
     // Catches a fault on a bus the bench does not know dropped for want of a robot to say it of.
-    expect(siteProblems(site({ robots: [], drawn: [], buses: [bus([motor(7, { error: 'a checksum error' }), motor(8)])] }))).toEqual([{ site: 'arc', said: `bus ${BUS}, motor 7: motor 7 reports a checksum error` }]);
+    expect(siteProblems(site({ robots: [], drawn: [], buses: [bus([motor(7, { error: 'a checksum error' }), motor(8)])] }))).toEqual([{ site: 'bench-a', said: `bus ${BUS}, motor 7: motor 7 reports a checksum error` }]);
   });
 
   it('says a camera nothing places, and one a panel shows that has no frame, with what its stream says', () => {
     // Catches a camera drawn nowhere on the bench taken for one that is, and a black panel with nothing said of why.
     const camera = { key: 'camera:EA0000001', label: 'Camera 1', hidden: false };
     const unplaced = site({ cameras: [{ ...camera, placed: false, showing: 'live', stream: { state: 'live', reason: null } }] });
-    expect(siteProblems(unplaced)).toEqual([{ site: 'arc', camera: 'Camera 1', said: 'nothing says where Camera 1 is: it is shown live, and is not on the bench' }]);
+    expect(siteProblems(unplaced)).toEqual([{ site: 'bench-a', camera: 'Camera 1', said: 'nothing says where Camera 1 is: it is shown live, and is not on the bench' }]);
     const dark = site({ cameras: [{ ...camera, placed: true, showing: 'nothing', stream: { state: 'failed', reason: 'the decoder does not take this format' } }] });
     expect(said(siteProblems(dark, () => true))).toEqual(['Camera 1 shows no frame: its stream is failed (the decoder does not take this format)']);
     expect(said(siteProblems(site({ cameras: [{ ...camera, placed: true, showing: 'nothing', stream: null }] }), () => true))).toEqual(['Camera 1 shows no frame: no stream of it runs yet']);
@@ -155,74 +155,74 @@ describe('what is wrong on a site', () => {
         ],
       }),
     );
-    expect(problems).toEqual([{ site: 'arc', robot: `bus:${BUS}`, said: 'Arm is not drawn: reading its description' }]);
+    expect(problems).toEqual([{ site: 'bench-a', robot: `bus:${BUS}`, said: 'Arm is not drawn: reading its description' }]);
   });
 });
 
 describe('what is wrong on the screen', () => {
-  const panel = (change: Partial<Panel>): Panel => ({ site: 'arc', kind: 'bench', name: 'bench', rect: null, empty: null, ...change });
+  const panel = (change: Partial<Panel>): Panel => ({ site: 'bench-a', kind: 'bench', name: 'bench', rect: null, empty: null, ...change });
   const tree = row([component('bench'), component('signals')]);
 
   it('says each panel that shows nothing with why, by the name the line drawing gives it', () => {
     // Catches an empty panel no read admits to: the agent set a tree, the tree is as set, and a tile of it is blank.
     const panels = [panel({}), panel({ kind: 'signals', name: 'signals', empty: 'no signal is shown as a lane' }), panel({ kind: 'robot', key: 'bus:9|9', name: 'robot bus:9|9', empty: 'the site shows no robot bus:9|9' })];
-    expect(screenProblems(panels, tree, ['arc'])).toEqual([
-      { site: 'arc', panel: 'signals', said: 'panel signals shows nothing: no signal is shown as a lane' },
-      { site: 'arc', panel: 'robot bus:9|9', said: 'panel robot bus:9|9 shows nothing: the site shows no robot bus:9|9' },
+    expect(screenProblems(panels, tree, ['bench-a'])).toEqual([
+      { site: 'bench-a', panel: 'signals', said: 'panel signals shows nothing: no signal is shown as a lane' },
+      { site: 'bench-a', panel: 'robot bus:9|9', said: 'panel robot bus:9|9 shows nothing: the site shows no robot bus:9|9' },
     ]);
   });
 
   it('says a site the tree places nowhere, where the console shows several', () => {
     // Catches a second site attached and never seen: the tree made before it names only the first.
-    expect(sitesPlacedNowhere(tree, ['arc'])).toEqual([]);
-    expect(sitesPlacedNowhere(tree, ['arc', 'ab'])).toEqual(['ab']);
-    expect(screenProblems([], tree, ['arc', 'ab'])).toEqual([{ site: 'ab', said: 'the tree places none of its components: they are placed with {"site":"ab"}' }]);
-    const both = row([component('bench'), component('bench', undefined, {}, undefined, 'ab')]);
-    expect(sitesPlacedNowhere(both, ['arc', 'ab'])).toEqual([]);
+    expect(sitesPlacedNowhere(tree, ['bench-a'])).toEqual([]);
+    expect(sitesPlacedNowhere(tree, ['bench-a', 'bench-b'])).toEqual(['bench-b']);
+    expect(screenProblems([], tree, ['bench-a', 'bench-b'])).toEqual([{ site: 'bench-b', said: 'the tree places none of its components: they are placed with {"site":"bench-b"}' }]);
+    const both = row([component('bench'), component('bench', undefined, {}, undefined, 'bench-b')]);
+    expect(sitesPlacedNowhere(both, ['bench-a', 'bench-b'])).toEqual([]);
   });
 
   it('is told with the sites\' own problems as one list, a site at a time, a camera judged dark only where a panel shows it', () => {
     // Catches two lists that disagree: a read of the console and a read of the layout must be narrowing the same one.
     const dark = { key: 'camera:EA0000001', label: 'Camera 1', placed: true, hidden: false, showing: 'nothing' as const, stream: null };
-    const sites = [site({ cameras: [dark] }), site({ id: 'ab', cameras: [dark], station: 'closed', fresh: false })];
+    const sites = [site({ cameras: [dark] }), site({ id: 'bench-b', cameras: [dark], station: 'closed', fresh: false })];
     const panels = [panel({}), panel({ kind: 'camera', key: 'camera:EA0000001', name: 'camera camera:EA0000001' })];
     expect(problemsOf(sites, panels, tree)).toEqual([
-      { site: 'arc', camera: 'Camera 1', said: 'Camera 1 shows no frame: no stream of it runs yet' },
-      { site: 'ab', said: 'the station is not connected (closed): what is told of it is as the console last heard it' },
-      { site: 'ab', said: 'the tree places none of its components: they are placed with {"site":"ab"}' },
+      { site: 'bench-a', camera: 'Camera 1', said: 'Camera 1 shows no frame: no stream of it runs yet' },
+      { site: 'bench-b', said: 'the station is not connected (closed): what is told of it is as the console last heard it' },
+      { site: 'bench-b', said: 'the tree places none of its components: they are placed with {"site":"bench-b"}' },
     ]);
   });
 });
 
 describe('the list, narrowed to what a read is about', () => {
   const all: Problem[] = [
-    { site: 'arc', said: 'the station is not connected (closed)' },
-    { site: 'arc', robot: 'Arm', said: 'Arm is not drawn' },
-    { site: 'arc', robot: 'Arm', joint: 2, said: "Arm's joint 2: hot" },
-    { site: 'arc', robot: 'Arm', joint: 'wrist', said: "Arm's wrist: a fault" },
-    { site: 'arc', robot: 'Lamp', joint: 1, said: "Lamp's joint 1: a fault" },
-    { site: 'arc', camera: 'Camera 1', said: 'nothing says where Camera 1 is' },
-    { site: 'arc', panel: 'signals', said: 'panel signals shows nothing' },
-    { site: 'ab', robot: 'Arm', said: 'Arm is not drawn' },
+    { site: 'bench-a', said: 'the station is not connected (closed)' },
+    { site: 'bench-a', robot: 'Arm', said: 'Arm is not drawn' },
+    { site: 'bench-a', robot: 'Arm', joint: 2, said: "Arm's joint 2: hot" },
+    { site: 'bench-a', robot: 'Arm', joint: 'wrist', said: "Arm's wrist: a fault" },
+    { site: 'bench-a', robot: 'Lamp', joint: 1, said: "Lamp's joint 1: a fault" },
+    { site: 'bench-a', camera: 'Camera 1', said: 'nothing says where Camera 1 is' },
+    { site: 'bench-a', panel: 'signals', said: 'panel signals shows nothing' },
+    { site: 'bench-b', robot: 'Arm', said: 'Arm is not drawn' },
   ];
 
   it('keeps a site\'s problems for the site, and a site\'s own under any robot or joint of it', () => {
     // Catches "nothing is wrong with the arm" said of an arm whose station is away.
-    expect(narrowed(all, { site: 'ab' })).toEqual([all[7]]);
-    expect(narrowed(all, { site: 'arc', robot: 'Lamp' })).toEqual([all[0], all[4]]);
-    expect(narrowed(all, { site: 'arc', robot: 'Arm' })).toEqual([all[0], all[1], all[2], all[3]]);
+    expect(narrowed(all, { site: 'bench-b' })).toEqual([all[7]]);
+    expect(narrowed(all, { site: 'bench-a', robot: 'Lamp' })).toEqual([all[0], all[4]]);
+    expect(narrowed(all, { site: 'bench-a', robot: 'Arm' })).toEqual([all[0], all[1], all[2], all[3]]);
   });
 
   it('keeps a robot\'s own problem under any joint of it, and no other joint\'s', () => {
     // Catches a joint read told of its neighbour's fault, and one not told that its robot is not drawn.
-    expect(narrowed(all, { site: 'arc', robot: 'Arm', joint: 'wrist' })).toEqual([all[0], all[1], all[3]]);
-    expect(narrowed(all, { site: 'arc', robot: 'Arm', joint: 2 })).toEqual([all[0], all[1], all[2]]);
+    expect(narrowed(all, { site: 'bench-a', robot: 'Arm', joint: 'wrist' })).toEqual([all[0], all[1], all[3]]);
+    expect(narrowed(all, { site: 'bench-a', robot: 'Arm', joint: 2 })).toEqual([all[0], all[1], all[2]]);
   });
 
   it('keeps only the kinds of thing a read tells of, and always the site\'s own', () => {
     // Catches a read of the servos that lists a camera's place and a panel's emptiness, which it tells nothing of.
-    expect(narrowed(all, { site: 'arc' }, ['robot', 'joint'])).toEqual([all[0], all[1], all[2], all[3], all[4]]);
-    expect(narrowed(all, { site: 'arc' }, ['panel'])).toEqual([all[0], all[6]]);
+    expect(narrowed(all, { site: 'bench-a' }, ['robot', 'joint'])).toEqual([all[0], all[1], all[2], all[3], all[4]]);
+    expect(narrowed(all, { site: 'bench-a' }, ['panel'])).toEqual([all[0], all[6]]);
     expect(narrowed(all, {}, [])).toEqual([all[0]]);
     expect(narrowed(all, {})).toEqual(all);
   });
@@ -230,21 +230,21 @@ describe('the list, narrowed to what a read is about', () => {
 
 describe('what is wrong, in words', () => {
   const problems: Problem[] = [
-    { site: 'arc', robot: 'Arm', said: 'Arm is not drawn: reading its description' },
-    { site: 'ab', said: 'the station is not connected (closed)' },
+    { site: 'bench-a', robot: 'Arm', said: 'Arm is not drawn: reading its description' },
+    { site: 'bench-b', said: 'the station is not connected (closed)' },
   ];
 
   it('is a line a problem, with its site where the list is of several', () => {
     // Catches two sites' problems told in one list with nothing to tell them apart.
     expect(problemLine(problems[0]!, false)).toBe('Arm is not drawn: reading its description');
-    expect(wrongSaid(problems, 'on the console', true)).toBe('What is wrong on the console:\n- [arc] Arm is not drawn: reading its description\n- [ab] the station is not connected (closed)');
-    expect(wrongSaid(problems.slice(0, 1), 'on site arc', false)).toBe('What is wrong on site arc:\n- Arm is not drawn: reading its description');
+    expect(wrongSaid(problems, 'on the console', true)).toBe('What is wrong on the console:\n- [bench-a] Arm is not drawn: reading its description\n- [bench-b] the station is not connected (closed)');
+    expect(wrongSaid(problems.slice(0, 1), 'on site bench-a', false)).toBe('What is wrong on site bench-a:\n- Arm is not drawn: reading its description');
   });
 
   it('says that nothing is wrong in a line, and how many more things are wrong outside what was read', () => {
     // Catches an agent told nothing is wrong with one robot taking it that nothing is wrong.
     expect(wrongSaid([], 'on the console', false)).toBe('Nothing is wrong on the console.');
-    expect(wrongSaid([], 'with Arm on site arc', false, 1)).toBe('Nothing is wrong with Arm on site arc. 1 more thing is wrong elsewhere: console.describe with "detail": "problems" lists it.');
-    expect(wrongSaid(problems.slice(0, 1), 'on site arc', false, 2).split('\n').at(-1)).toBe('2 more things are wrong elsewhere: console.describe with "detail": "problems" lists them.');
+    expect(wrongSaid([], 'with Arm on site bench-a', false, 1)).toBe('Nothing is wrong with Arm on site bench-a. 1 more thing is wrong elsewhere: console.describe with "detail": "problems" lists it.');
+    expect(wrongSaid(problems.slice(0, 1), 'on site bench-a', false, 2).split('\n').at(-1)).toBe('2 more things are wrong elsewhere: console.describe with "detail": "problems" lists them.');
   });
 });

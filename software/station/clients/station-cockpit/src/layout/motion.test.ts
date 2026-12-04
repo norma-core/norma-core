@@ -97,17 +97,17 @@ describe('a scene built while the screen is on its way', () => {
   it('draws the rectangles it is shown, and keeps room for what the traces are going to', () => {
     // Half way: the traces' panel is far shorter than it is going to be.
     const shown = settled.map((place) => (place.component.kind === 'signals' ? { ...place, rect: { ...place.rect, h: 70 } } : place));
-    const going = layout(1000, 800, tree, [{ id: 'arc', lanes: 4 }], shown, settled);
+    const going = layout(1000, 800, tree, [{ id: 'bench-a', lanes: 4 }], shown, settled);
     expect(going.sites[0]!.lanes).toHaveLength(4);
     expect(going.sites[0]!.lanes[0]).toMatchObject({ x: shown[1]!.rect.x, w: shown[1]!.rect.w });
     expect(going.placed).toEqual(shown);
     // With nothing said of where it is going, two traces fit 70 pixels, side by side in a panel that wide; in a narrow one, one.
-    const onItsOwn = layout(1000, 800, tree, [{ id: 'arc', lanes: 4 }], shown).sites[0]!.lanes;
+    const onItsOwn = layout(1000, 800, tree, [{ id: 'bench-a', lanes: 4 }], shown).sites[0]!.lanes;
     expect(onItsOwn).toHaveLength(2);
     expect(onItsOwn[1]!.x).toBeGreaterThan(onItsOwn[0]!.x + onItsOwn[0]!.w);
     const narrow = settled.map((place) => (place.component.kind === 'signals' ? { ...place, rect: { ...place.rect, w: 300, h: 70 } } : place));
-    expect(layout(1000, 800, tree, [{ id: 'arc', lanes: 4 }], narrow).sites[0]!.lanes).toHaveLength(1);
+    expect(layout(1000, 800, tree, [{ id: 'bench-a', lanes: 4 }], narrow).sites[0]!.lanes).toHaveLength(1);
     // And with nothing moving, the settled arrangement.
-    expect(layout(1000, 800, tree, [{ id: 'arc', lanes: 4 }]).placed).toEqual(settled);
+    expect(layout(1000, 800, tree, [{ id: 'bench-a', lanes: 4 }]).placed).toEqual(settled);
   });
 });

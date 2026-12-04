@@ -31,7 +31,7 @@ import { TRACE_SAMPLES } from '../console/trace.ts';
 import { placeOf } from '../bench/place.ts';
 
 /** The one site most of these tests show, and how its keys are qualified in what the scene says of it. */
-const SITE = 'arc';
+const SITE = 'bench-a';
 const q = (key: string): string => `${SITE}:${key}`;
 
 /** One site's parts as a test writes them at the top level, as they were before the console showed several sites. */
@@ -55,7 +55,7 @@ function sceneOf(one: OneSite): ReturnType<typeof buildScene> {
     theme,
     ...(one.layout === undefined ? {} : { layout: one.layout }),
     ...(one.placement === undefined ? {} : { placement: one.placement }),
-    sites: [{ id: SITE, label: 'Arc', status: status!, clockOffsetMs: one.clockOffsetMs ?? 0, lanes: lanes ?? [], traces, robots: robots ?? [], cameras: cameras ?? [], thermals: thermals ?? [], timeline: one.timeline ?? null, ...(components === undefined ? {} : { components }) }],
+    sites: [{ id: SITE, label: 'Bench A', status: status!, clockOffsetMs: one.clockOffsetMs ?? 0, lanes: lanes ?? [], traces, robots: robots ?? [], cameras: cameras ?? [], thermals: thermals ?? [], timeline: one.timeline ?? null, ...(components === undefined ? {} : { components }) }],
     traces,
   });
 }
@@ -237,15 +237,15 @@ describe('buildScene', () => {
   it('says the cursor\'s time in the timeline\'s header, where it cannot be written over the last row', () => {
     const scene = sceneOf({ ...base, lanes: [lane('a'), lane('b')], timeline: timeline({ cursorMs: 55_000 }) });
     const band = scene.regions.sites[0]!.timeline!;
-    const middle = scene.texts.find((text) => text.key === 'timeline.arc.span')!;
+    const middle = scene.texts.find((text) => text.key === 'timeline.bench-a.span')!;
     // The window's length gives way to the moment the cursor stands at, in the warn colour, on the header's line.
     expect(middle.text).toBe(formatClock(55_000));
     expect(middle.color).toBe(DEFAULT_THEME.colors.warn);
     expect(middle.y).toBe(band.y + 10);
     // The cursor is the line through the band; no time hangs at its foot, over the rows.
-    expect(scene.lines.some((line) => line.key === 'timeline.arc.cursor')).toBe(true);
-    expect(scene.texts.some((text) => text.key === 'timeline.arc.cursor.label')).toBe(false);
-    const foot = Math.max(...scene.rects.filter((rect) => rect.key.startsWith('timeline.arc.row.')).map((rect) => rect.y + rect.h));
+    expect(scene.lines.some((line) => line.key === 'timeline.bench-a.cursor')).toBe(true);
+    expect(scene.texts.some((text) => text.key === 'timeline.bench-a.cursor.label')).toBe(false);
+    const foot = Math.max(...scene.rects.filter((rect) => rect.key.startsWith('timeline.bench-a.row.')).map((rect) => rect.y + rect.h));
     expect(middle.y + 17).toBeLessThan(foot);
   });
 
@@ -258,9 +258,9 @@ describe('buildScene', () => {
     const band = narrow.regions.sites[0]!.timeline!;
     expect(band.w).toBeLessThan(360);
     // The middle is left out where it would meet either end, and the loading word is cut short.
-    expect(narrow.texts.some((text) => text.key === 'timeline.arc.span')).toBe(false);
-    const start = narrow.texts.find((text) => text.key === 'timeline.arc.start')!;
-    const mode = narrow.texts.find((text) => text.key === 'timeline.arc.mode')!;
+    expect(narrow.texts.some((text) => text.key === 'timeline.bench-a.span')).toBe(false);
+    const start = narrow.texts.find((text) => text.key === 'timeline.bench-a.start')!;
+    const mode = narrow.texts.find((text) => text.key === 'timeline.bench-a.mode')!;
     expect(mode.text).toBe('LOADING…');
     expect(start.x + start.text.length * 17 * 0.6).toBeLessThan(mode.x - mode.text.length * 17 * 0.6);
   });
@@ -278,10 +278,10 @@ describe('buildScene', () => {
     expect(trace!.haloAlpha).toBe(0);
     expect(scene.traces?.count).toBe(1024);
     // A lane without samples says so instead of drawing nothing.
-    expect(scene.texts.some((text) => text.key === 'lane.arc.b.empty')).toBe(true);
-    expect(scene.texts.some((text) => text.key === 'lane.arc.a.empty')).toBe(false);
+    expect(scene.texts.some((text) => text.key === 'lane.bench-a.b.empty')).toBe(true);
+    expect(scene.texts.some((text) => text.key === 'lane.bench-a.a.empty')).toBe(false);
     // The words stay in the lane's own trace: a narrow panel cut them to what it holds, and one narrower still says nothing.
-    const note = scene.texts.find((text) => text.key === 'lane.arc.b.empty')!;
+    const note = scene.texts.find((text) => text.key === 'lane.bench-a.b.empty')!;
     expect(note.text).toBe('waiting for samples');
     const narrow = sceneOf({
       ...base,
@@ -290,7 +290,7 @@ describe('buildScene', () => {
     });
     const laneRect = narrow.regions.sites[0]!.lanes[0]!;
     const plotWidth = laneRect.w - Math.max(108, Math.min(300, laneRect.w * 0.3)) - 48;
-    const clipped = narrow.texts.find((text) => text.key === 'lane.arc.a.empty');
+    const clipped = narrow.texts.find((text) => text.key === 'lane.bench-a.a.empty');
     expect(clipped).toBeDefined();
     expect(clipped!.text.endsWith('…')).toBe(true);
     expect(clipped!.text.length * 17 * 0.56).toBeLessThanOrEqual(plotWidth + 0.01);
@@ -303,7 +303,7 @@ describe('buildScene', () => {
     expect(sliver.regions.sites[0]!.lanes[0]!.w).toBeLessThan(220);
     expect(sliver.texts.some((text) => text.key.endsWith('.empty'))).toBe(false);
     // Nothing of a trace is a line any more: the geometry is not built at all.
-    expect(scene.lines.some((line) => line.key.startsWith('lane.arc.'))).toBe(false);
+    expect(scene.lines.some((line) => line.key.startsWith('lane.bench-a.'))).toBe(false);
   });
 
   it('keeps a lane value inside its card, shrinking it where the card is narrow', () => {
@@ -314,7 +314,7 @@ describe('buildScene', () => {
       layout: column([row([component('bench', undefined, { weight: 1 }), component('signals', undefined, { weight: 0.2 })]), component('timeline')]),
     });
     const rect = narrow.regions.sites[0]!.lanes[0]!;
-    const value = narrow.texts.find((text) => text.key === 'lane.arc.a.value')!;
+    const value = narrow.texts.find((text) => text.key === 'lane.bench-a.a.value')!;
     expect(value.text).toBe('1.59G');
     expect(value.text).not.toContain('…');
     expect(value.size).toBeLessThan(48);
@@ -326,7 +326,7 @@ describe('buildScene', () => {
       layout: column([row([component('bench', undefined, { weight: 50 }), component('signals', undefined, { min: 448 })]), component('timeline', undefined, { weight: 4 })]),
     });
     const longRect = long.regions.sites[0]!.lanes[0]!;
-    const longValue = long.texts.find((text) => text.key === 'lane.arc.a.value')!;
+    const longValue = long.texts.find((text) => text.key === 'lane.bench-a.a.value')!;
     expect(longValue.text).toBe('1234567890');
     expect(longValue.text).not.toContain('…');
     expect(longValue.x + longValue.text.length * longValue.size * 0.62).toBeLessThanOrEqual(longRect.x + longRect.w - 12);
@@ -345,20 +345,20 @@ describe('buildScene', () => {
     const activity = new Uint8Array(60).fill(24);
     activity.fill(0, 20, 30);
     const scene = sceneOf({ ...base, lanes: [], timeline: timeline({ activity }) });
-    const heat = scene.rects.filter((rect) => rect.key.startsWith('timeline.arc.heat.'));
+    const heat = scene.rects.filter((rect) => rect.key.startsWith('timeline.bench-a.heat.'));
     expect(heat.length).toBeLessThanOrEqual(3);
     expect(heat[0]!.fill).toBe(COLORS.live);
-    const frame = scene.rects.find((rect) => rect.key === 'timeline.arc.window')!;
+    const frame = scene.rects.find((rect) => rect.key === 'timeline.bench-a.window')!;
     const overview = scene.regions.sites[0]!.overview!;
     // The last ten seconds of a sixty second recording sit in the right sixth.
     expect(frame.x).toBeCloseTo(overview.x + (overview.w * 5) / 6, 0);
     expect(frame.x + frame.w).toBeCloseTo(overview.x + overview.w, 0);
     expect(frame.stroke).toBe(COLORS.live);
     // Following live shows no cursor; pausing does.
-    expect(scene.lines.some((line) => line.key === 'timeline.arc.cursor')).toBe(false);
+    expect(scene.lines.some((line) => line.key === 'timeline.bench-a.cursor')).toBe(false);
     const paused = sceneOf({ ...base, lanes: [], timeline: timeline({ follow: false, cursorMs: 57_000 }) });
-    expect(paused.lines.some((line) => line.key === 'timeline.arc.cursor')).toBe(true);
-    expect(paused.rects.find((rect) => rect.key === 'timeline.arc.window')!.stroke).toBe(COLORS.warn);
+    expect(paused.lines.some((line) => line.key === 'timeline.bench-a.cursor')).toBe(true);
+    expect(paused.rects.find((rect) => rect.key === 'timeline.bench-a.window')!.stroke).toBe(COLORS.warn);
   });
 
   it('marks station starts and labels the mode', () => {
@@ -367,47 +367,47 @@ describe('buildScene', () => {
       lanes: [],
       timeline: timeline({ startups: [10_000, 70_000], loading: true }),
     });
-    expect(scene.lines.some((line) => line.key === 'timeline.arc.startup.0')).toBe(true);
-    expect(scene.lines.some((line) => line.key === 'timeline.arc.startup.1')).toBe(false);
-    expect(scene.texts.find((text) => text.key === 'timeline.arc.mode')!.text).toBe('SAMPLING HISTORY…');
+    expect(scene.lines.some((line) => line.key === 'timeline.bench-a.startup.0')).toBe(true);
+    expect(scene.lines.some((line) => line.key === 'timeline.bench-a.startup.1')).toBe(false);
+    expect(scene.texts.find((text) => text.key === 'timeline.bench-a.mode')!.text).toBe('SAMPLING HISTORY…');
   });
 
   it('leaves out a tick that would fall on the rows\' names', () => {
     // The window begins at a whole second, so its first tick is at the band's left edge, over the names.
     const scene = sceneOf({ ...base, lanes: [], timeline: timeline({ window: { startMs: 50_000, endMs: 60_000 } }) });
-    const names = scene.texts.filter((text) => text.key.startsWith('timeline.arc.row.'));
+    const names = scene.texts.filter((text) => text.key.startsWith('timeline.bench-a.row.'));
     const namesRight = Math.max(...names.map((name) => name.x + name.text.length * 12 * 0.7));
-    const tickLabels = scene.texts.filter((text) => text.key.startsWith('timeline.arc.ticklabel.'));
+    const tickLabels = scene.texts.filter((text) => text.key.startsWith('timeline.bench-a.ticklabel.'));
     expect(names.length).toBeGreaterThan(0);
     expect(tickLabels.length).toBeGreaterThan(0);
     // No tick's label reaches a name, and no tick's line is drawn through one.
     expect(tickLabels.every((text) => text.x - text.text.length * 15 * 0.33 >= namesRight)).toBe(true);
-    expect(scene.lines.filter((line) => line.key.startsWith('timeline.arc.tick.')).every((line) => line.points[0] >= namesRight)).toBe(true);
+    expect(scene.lines.filter((line) => line.key.startsWith('timeline.bench-a.tick.')).every((line) => line.points[0] >= namesRight)).toBe(true);
     expect(tickLabels.some((text) => text.x === scene.regions.sites[0]!.timeline!.x + 24)).toBe(false);
   });
 
   it('reads the status as one big word with its numbers under it', () => {
     const scene = sceneOf({ ...base, lanes: [], status: { ...status, word: 'paused', tone: 'paused' }, layout: withStatus });
-    expect(scene.texts.find((text) => text.key === 'status.arc.word')).toMatchObject({ text: 'PAUSED', color: COLORS.warn, size: expect.any(Number) });
-    expect(scene.texts.find((text) => text.key === 'status.arc.readout.rtt.value')!.text).toBe('12.5');
-    expect(scene.texts.find((text) => text.key === 'status.arc.readout.rtt.label')!.text).toBe('ROUND TRIP, MS');
-    expect(scene.texts.find((text) => text.key === 'status.arc.readout.fps.value')!.text).toBe('48.0');
+    expect(scene.texts.find((text) => text.key === 'status.bench-a.word')).toMatchObject({ text: 'PAUSED', color: COLORS.warn, size: expect.any(Number) });
+    expect(scene.texts.find((text) => text.key === 'status.bench-a.readout.rtt.value')!.text).toBe('12.5');
+    expect(scene.texts.find((text) => text.key === 'status.bench-a.readout.rtt.label')!.text).toBe('ROUND TRIP, MS');
+    expect(scene.texts.find((text) => text.key === 'status.bench-a.readout.fps.value')!.text).toBe('48.0');
     expect(scene.rings[0]).toMatchObject({ progress: 0.8, color: COLORS.warn });
   });
 
   it('sets a long readout smaller, so that it keeps clear of the next one', () => {
     // Real stations: a round trip of three digits over a slow link, and many frames seen.
     const scene = sceneOf({ ...base, lanes: [], status: { ...status, rttMs: 159, frames: 1_234_567 }, layout: withStatus });
-    const value = (key: string) => scene.texts.find((text) => text.key === `status.arc.readout.${key}.value`)!;
+    const value = (key: string) => scene.texts.find((text) => text.key === `status.bench-a.readout.${key}.value`)!;
     expect(value('rtt')).toMatchObject({ text: '159.0', size: 30 });
     expect(value('frames')).toMatchObject({ text: '1,234,567', size: 21 });
     const slower = sceneOf({ ...base, lanes: [], status: { ...status, rttMs: 1234.5, frames: 999 }, layout: withStatus });
-    expect(slower.texts.find((text) => text.key === 'status.arc.readout.rtt.value')).toMatchObject({ text: '1234.5', size: 25 });
+    expect(slower.texts.find((text) => text.key === 'status.bench-a.readout.rtt.value')).toMatchObject({ text: '1234.5', size: 25 });
     // Each readout has a third of the row to itself, and none is set wider than its share.
     for (const built of [scene, slower]) {
       const share = (built.regions.sites[0]!.status!.w - 48 - 96) / 3;
       for (const key of ['fps', 'rtt', 'frames']) {
-        const text = built.texts.find((candidate) => candidate.key === `status.arc.readout.${key}.value`)!;
+        const text = built.texts.find((candidate) => candidate.key === `status.bench-a.readout.${key}.value`)!;
         expect(text.text.length * text.size * 0.62, key).toBeLessThan(share);
       }
     }
@@ -438,7 +438,7 @@ describe('camera tiles', () => {
     // The picture goes inside its tile, under its label.
     expect(scene.cameras[0]).toMatchObject({ key: q(a), label: 'Wrist', rect: { x: 28, y: 108, w: 766, h: 398 } });
     expect(scene.cameras[1]).toMatchObject({ key: q(b), rect: { x: 806, y: 108, w: 766, h: 398 } });
-    expect(scene.texts.find((text) => text.key === `camera.arc:${a}.label`)!.text).toBe('Wrist: 31 frames/s');
+    expect(scene.texts.find((text) => text.key === `camera.bench-a:${a}.label`)!.text).toBe('Wrist: 31 frames/s');
     // The tree is followed, not the order the cameras were listed in.
     const swapped = sceneOf({ ...base, lanes: [], cameras: [camera(a), camera(b)], layout: column([row([component('camera', b), component('camera', a)])]) });
     expect(swapped.cameras.map((placed) => [placed.key, placed.rect.x])).toEqual([
@@ -460,7 +460,7 @@ describe('camera tiles', () => {
     const orange = camera(b, { place: placeOf({ at: { x: 1, y: 0.5, z: 0 } }), materials: { body: { baseColor: '#f26b1d', roughness: 0.2 } } });
     const scene = sceneOf({ ...base, lanes: [], robots: [{ id: 'bus:A|0', label: 'Arm', pose: [0.5] }], cameras: [warned, orange], layout: tree });
     expect(scene.benches[0]!.cameras.map((placed) => placed.color)).toEqual([DEFAULT_THEME.colors.warn, 0xf26b1d]);
-    expect([a, b].map((key) => scene.dots.find((dot) => dot.key === `camera.arc:${key}.mark`)!.color)).toEqual([DEFAULT_THEME.colors.warn, 0xf26b1d]);
+    expect([a, b].map((key) => scene.dots.find((dot) => dot.key === `camera.bench-a:${key}.mark`)!.color)).toEqual([DEFAULT_THEME.colors.warn, 0xf26b1d]);
   });
 
   it('puts each camera on the bench where it was said to be, in the colour of its picture; one nowhere said stays off it', () => {
@@ -483,8 +483,8 @@ describe('camera tiles', () => {
       [q('bus:B|0'), q(arm.id)],
     ]);
     // Each picture carries the colour of the camera it comes from: a dot before its name, and the name set off to make room for it.
-    const mark = (key: string) => scene.dots.find((dot) => dot.key === `camera.arc:${key}.mark`);
-    const title = (key: string) => scene.texts.find((text) => text.key === `camera.arc:${key}.label`)!;
+    const mark = (key: string) => scene.dots.find((dot) => dot.key === `camera.bench-a:${key}.mark`);
+    const title = (key: string) => scene.texts.find((text) => text.key === `camera.bench-a:${key}.label`)!;
     expect(mark(a)).toMatchObject({ radius: 5, color: DEFAULT_THEME.cameraColors[0], alpha: 1 });
     expect([...mark(a)!.points]).toEqual([tileOf(a).x + 21, tileOf(a).y + 20]);
     expect(mark(b)).toMatchObject({ color: DEFAULT_THEME.cameraColors[1] });
@@ -493,8 +493,8 @@ describe('camera tiles', () => {
     const nowhere = sceneOf({ ...base, lanes: [], robots: [arm], cameras: [camera(a), standing], layout: defaultTree({ cameras: [a, b], robots: [arm.id] }) });
     expect(nowhere.cameras.map((placed) => placed.key)).toEqual([q(a), q(b)]);
     expect(nowhere.benches[0]!.cameras.map((placed) => placed.key)).toEqual([q(b)]);
-    expect(nowhere.dots.some((dot) => dot.key === `camera.arc:${a}.mark`)).toBe(false);
-    expect(nowhere.texts.find((text) => text.key === `camera.arc:${a}.label`)!.x).toBe(nowhere.regions.cameras[0]!.x + 16);
+    expect(nowhere.dots.some((dot) => dot.key === `camera.bench-a:${a}.mark`)).toBe(false);
+    expect(nowhere.texts.find((text) => text.key === `camera.bench-a:${a}.label`)!.x).toBe(nowhere.regions.cameras[0]!.x + 16);
     // With no bench on the screen there is nowhere to draw any of them.
     expect(sceneOf({ ...base, lanes: [], robots: [arm], cameras: [onWrist], layout: column([component('camera', a), component('timeline')]) }).benches).toEqual([]);
     // The ring at the lens is the same size however far the camera is.
@@ -527,18 +527,18 @@ describe('thermal tiles', () => {
   const tile = { x: 28 + 1532 / 3 + 12, y: 72, w: (1532 * 2) / 3, h: 444 };
   const place = { x: tile.x, y: tile.y + 36, w: tile.w, h: tile.h - 46 };
   const text = (scene: ReturnType<typeof buildScene>, key: string) => scene.texts.find((item) => item.key === key);
-  const cross = (scene: ReturnType<typeof buildScene>) => scene.lines.filter((line) => line.key.startsWith(`thermal.arc:${t}.spot.`) && !line.key.includes('shadow'));
+  const cross = (scene: ReturnType<typeof buildScene>) => scene.lines.filter((line) => line.key.startsWith(`thermal.bench-a:${t}.spot.`) && !line.key.includes('shadow'));
   /** A line's points to a hundredth of a pixel: they travel as single-precision floats. */
   const near = (points: ArrayLike<number>): number[] => Array.from(points, (value) => Math.round(value * 100) / 100);
 
   it('say what the picture measures, and mark the point its centre reading is of', () => {
     const scene = sceneOf({ ...base, lanes: [], thermals: [thermal()], layout: wide });
-    expect(text(scene, `thermal.arc:${t}.label`)!.text).toBe('Thermal 1');
-    expect(text(scene, `thermal.arc:${t}.range`)!.text).toBe('20.5 … 23.2 °C');
-    expect(text(scene, `thermal.arc:${t}.center`)!.text).toBe('centre 21.7 °C');
+    expect(text(scene, `thermal.bench-a:${t}.label`)!.text).toBe('Thermal 1');
+    expect(text(scene, `thermal.bench-a:${t}.range`)!.text).toBe('20.5 … 23.2 °C');
+    expect(text(scene, `thermal.bench-a:${t}.center`)!.text).toBe('centre 21.7 °C');
     // Both on the name's line, right-aligned, the centre's reading before the range and clear of it.
-    expect([text(scene, `thermal.arc:${t}.center`)!.y, text(scene, `thermal.arc:${t}.range`)!.y]).toEqual([72 + 12, 72 + 12]);
-    expect(text(scene, `thermal.arc:${t}.center`)!.x).toBeLessThan(text(scene, `thermal.arc:${t}.range`)!.x - '20.5 … 23.2 °C'.length * 15 * 0.62);
+    expect([text(scene, `thermal.bench-a:${t}.center`)!.y, text(scene, `thermal.bench-a:${t}.range`)!.y]).toEqual([72 + 12, 72 + 12]);
+    expect(text(scene, `thermal.bench-a:${t}.center`)!.x).toBeLessThan(text(scene, `thermal.bench-a:${t}.range`)!.x - '20.5 … 23.2 °C'.length * 15 * 0.62);
     // The cross is at the centre of the picture, which keeps the sensor's shape inside the tile.
     const drawn = scene.thermals[0]!.rect;
     expect(drawn).toEqual(place);
@@ -548,13 +548,13 @@ describe('thermal tiles', () => {
     ]);
     expect(cross(scene)[0]).toMatchObject({ color: COLORS.ink, width: 1.25 });
     // Dark under light, so that it reads over any colour the picture has there.
-    const shadows = scene.lines.filter((line) => line.key.startsWith(`thermal.arc:${t}.spot.shadow.`));
+    const shadows = scene.lines.filter((line) => line.key.startsWith(`thermal.bench-a:${t}.spot.shadow.`));
     expect(shadows).toHaveLength(2);
     expect(shadows[0]).toMatchObject({ color: 0x000000, width: 3.5 });
     // The palette goes with the picture, as the tree says of it, and the tile is not marked as held.
     expect(scene.thermals[0]!.palette).toBe('iron');
     expect(sceneOf({ ...base, lanes: [], thermals: [thermal({ palette: 'arctic' })], layout: wide }).thermals[0]!.palette).toBe('arctic');
-    expect(scene.rects.find((rect) => rect.key === `thermal.arc:${t}.panel`)).toMatchObject({ stroke: COLORS.panelEdge, strokeAlpha: 0.6 });
+    expect(scene.rects.find((rect) => rect.key === `thermal.bench-a:${t}.panel`)).toMatchObject({ stroke: COLORS.panelEdge, strokeAlpha: 0.6 });
     // Every key its own, the cross's among the rest.
     const keys = [...scene.rects, ...scene.lines, ...scene.texts].map((item) => item.key);
     expect(new Set(keys).size).toBe(keys.length);
@@ -567,9 +567,9 @@ describe('thermal tiles', () => {
       thermals: [thermal({ note: 'the picture is of raw values: the camera would not give it', picture: { ...measured, min: null, max: null, center: null, average: null } })],
       layout: wide,
     });
-    expect(text(raw, `thermal.arc:${t}.label`)!.text).toBe('Thermal 1: the picture is of raw values: the camera would not give it');
-    expect(text(raw, `thermal.arc:${t}.range`)).toBeUndefined();
-    expect(text(raw, `thermal.arc:${t}.center`)).toBeUndefined();
+    expect(text(raw, `thermal.bench-a:${t}.label`)!.text).toBe('Thermal 1: the picture is of raw values: the camera would not give it');
+    expect(text(raw, `thermal.bench-a:${t}.range`)).toBeUndefined();
+    expect(text(raw, `thermal.bench-a:${t}.center`)).toBeUndefined();
     expect(cross(raw)).toHaveLength(2);
   });
 
@@ -578,34 +578,34 @@ describe('thermal tiles', () => {
     const medium = column([row([component('thermal', t), component('signals', undefined, { weight: 3 })]), component('timeline')]);
     const scene = sceneOf({ ...base, lanes: [], thermals: [thermal()], layout: medium });
     expect(scene.regions.thermals[0]!.w).toBeCloseTo(1532 / 4, 6);
-    expect(text(scene, `thermal.arc:${t}.range`)!.text).toBe('20.5 … 23.2 °C');
-    expect(text(scene, `thermal.arc:${t}.center`)).toBeUndefined();
-    expect(text(scene, `thermal.arc:${t}.label`)!.text).toBe('Thermal 1');
+    expect(text(scene, `thermal.bench-a:${t}.range`)!.text).toBe('20.5 … 23.2 °C');
+    expect(text(scene, `thermal.bench-a:${t}.center`)).toBeUndefined();
+    expect(text(scene, `thermal.bench-a:${t}.label`)!.text).toBe('Thermal 1');
     // 255 pixels: neither does; the name is said whole, and the picture keeps its centre mark.
     const narrow = column([row([component('thermal', t), component('signals', undefined, { weight: 5 })]), component('timeline')]);
     const least = sceneOf({ ...base, lanes: [], thermals: [thermal()], layout: narrow });
     expect(least.regions.thermals[0]!.w).toBeCloseTo(1532 / 6, 6);
-    expect(text(least, `thermal.arc:${t}.range`)).toBeUndefined();
-    expect(text(least, `thermal.arc:${t}.label`)!.text).toBe('Thermal 1');
+    expect(text(least, `thermal.bench-a:${t}.range`)).toBeUndefined();
+    expect(text(least, `thermal.bench-a:${t}.label`)!.text).toBe('Thermal 1');
     expect(cross(least)).toHaveLength(2);
     // 613 pixels: both beside the name.
     const fit = column([row([component('thermal', t, { weight: 0.4 }), component('signals', undefined, { weight: 0.6 })]), component('timeline')]);
     const both = sceneOf({ ...base, lanes: [], thermals: [thermal()], layout: fit });
     expect(both.regions.thermals[0]!.w).toBeCloseTo(1532 * 0.4, 6);
-    expect(text(both, `thermal.arc:${t}.center`)!.text).toBe('centre 21.7 °C');
-    expect(text(both, `thermal.arc:${t}.label`)!.text).toBe('Thermal 1');
+    expect(text(both, `thermal.bench-a:${t}.center`)!.text).toBe('centre 21.7 °C');
+    expect(text(both, `thermal.bench-a:${t}.label`)!.text).toBe('Thermal 1');
   });
 
   it('are outlined as the paused timeline is while the picture is held at a frame as it was recorded, and say when it was', () => {
     const held = sceneOf({ ...base, lanes: [], thermals: [thermal({ held: true, note: 'recorded 14:03:07', picture: { ...measured, recorded: true, atMs: 1_700_000_000_000 } })], layout: wide });
-    expect(held.rects.find((rect) => rect.key === `thermal.arc:${t}.panel`)).toMatchObject({ stroke: COLORS.warn, strokeAlpha: 1 });
-    expect(text(held, `thermal.arc:${t}.label`)!.text).toBe('Thermal 1: recorded 14:03:07');
-    expect(text(held, `thermal.arc:${t}.center`)!.text).toBe('centre 21.7 °C');
+    expect(held.rects.find((rect) => rect.key === `thermal.bench-a:${t}.panel`)).toMatchObject({ stroke: COLORS.warn, strokeAlpha: 1 });
+    expect(text(held, `thermal.bench-a:${t}.label`)!.text).toBe('Thermal 1: recorded 14:03:07');
+    expect(text(held, `thermal.bench-a:${t}.center`)!.text).toBe('centre 21.7 °C');
   });
 
   it('leave a reading out of the corner while the picture is of raw values', () => {
     const raw = sceneOf({ ...base, lanes: [], thermals: [thermal({ picture: { ...measured, min: null, max: null, center: null, average: null } })], layout: wide });
-    expect(raw.texts.some((item) => item.key === `thermal.arc:${t}.center` || item.key === `thermal.arc:${t}.range`)).toBe(false);
+    expect(raw.texts.some((item) => item.key === `thermal.bench-a:${t}.center` || item.key === `thermal.bench-a:${t}.range`)).toBe(false);
   });
 
   it('cut a name that would run past the edge of its tile, and keep it short of the readings in the corner across from it', () => {
@@ -614,23 +614,23 @@ describe('thermal tiles', () => {
     const medium = column([row([component('thermal', t), component('signals', undefined, { weight: 3 })]), component('timeline')]);
     const tileW = 1532 / 4;
     const plain = sceneOf({ ...base, lanes: [], thermals: [thermal({ note: said, picture: null })], layout: medium });
-    const label = text(plain, `thermal.arc:${t}.label`)!;
+    const label = text(plain, `thermal.bench-a:${t}.label`)!;
     expect(label.text).toBe('Thermal 1: the picture is of raw values:…');
     expect(label.text.length * 15 * 0.56).toBeLessThan(tileW - 32);
     // With the range in the corner, the name ends short of it.
     const read = sceneOf({ ...base, lanes: [], thermals: [thermal({ note: said })], layout: medium });
-    const short = text(read, `thermal.arc:${t}.label`)!;
-    const range = text(read, `thermal.arc:${t}.range`)!;
+    const short = text(read, `thermal.bench-a:${t}.label`)!;
+    const range = text(read, `thermal.bench-a:${t}.range`)!;
     expect(short.text).toBe('Thermal 1: the picture…');
     expect(range.x - range.text.length * 15 * 0.62).toBeGreaterThan(short.x + short.text.length * 15 * 0.56);
     // A name that fits is said whole.
-    expect(sceneOf({ ...base, lanes: [], thermals: [thermal()], layout: medium }).texts.find((item) => item.key === `thermal.arc:${t}.label`)!.text).toBe('Thermal 1');
+    expect(sceneOf({ ...base, lanes: [], thermals: [thermal()], layout: medium }).texts.find((item) => item.key === `thermal.bench-a:${t}.label`)!.text).toBe('Thermal 1');
   });
 
   it('say only the name until a picture has come', () => {
     const waiting = sceneOf({ ...base, lanes: [], thermals: [thermal({ note: 'connecting', picture: null })], layout: wide });
-    expect(text(waiting, `thermal.arc:${t}.label`)!.text).toBe('Thermal 1: connecting');
-    expect(waiting.texts.some((item) => item.key.startsWith(`thermal.arc:${t}.`) && item.key !== `thermal.arc:${t}.label`)).toBe(false);
+    expect(text(waiting, `thermal.bench-a:${t}.label`)!.text).toBe('Thermal 1: connecting');
+    expect(waiting.texts.some((item) => item.key.startsWith(`thermal.bench-a:${t}.`) && item.key !== `thermal.bench-a:${t}.label`)).toBe(false);
     expect(cross(waiting)).toHaveLength(0);
     // The picture's place is kept for it.
     expect(waiting.thermals[0]!.rect).toEqual(place);
@@ -687,7 +687,7 @@ describe('robot tiles', () => {
   it('say how far drawing has got where the tile is wide enough, and the name alone where it is not', () => {
     // A tile to itself: the name, then how far the console has got.
     const tiles = sceneOf({ ...base, lanes: [], robots: [robot('SO-101', { note: 'reading its description' })], layout: alone });
-    expect(tiles.texts.find((text) => text.key === 'robot.arc:SO-101.label')!.text).toBe('SO-101: reading its description');
+    expect(tiles.texts.find((text) => text.key === 'robot.bench-a:SO-101.label')!.text).toBe('SO-101: reading its description');
     // Two tiles, one made narrow by the other's weight: the words of one must not run into the other.
     const split = column([row([component('robot', 'SO-101', { weight: 20, min: undefined }), component('robot', 'ElRobot leader')]), component('timeline', undefined, { min: 190 })]);
     const paired = sceneOf({ ...base, lanes: [], robots: [robot('SO-101', { note: '3 of 14 parts' }), robot('ElRobot leader')], layout: split });
@@ -695,14 +695,14 @@ describe('robot tiles', () => {
     // A robot's tile is never narrower than its kind takes.
     expect(widths[1]).toBe(160);
     expect(widths[0]).toBe(1544 - 12 - 160);
-    expect(paired.texts.find((text) => text.key === 'robot.arc:SO-101.label')!.text).toBe('SO-101: 3 of 14 parts');
-    expect(paired.texts.find((text) => text.key === 'robot.arc:ElRobot leader.label')!.text).toBe('ElRobot leader');
+    expect(paired.texts.find((text) => text.key === 'robot.bench-a:SO-101.label')!.text).toBe('SO-101: 3 of 14 parts');
+    expect(paired.texts.find((text) => text.key === 'robot.bench-a:ElRobot leader.label')!.text).toBe('ElRobot leader');
   });
 
   it('outline in the danger colour a robot whose description could not be read, as its name is all that fits', () => {
     const scene = sceneOf({ ...base, lanes: [], robots: [robot('SO-101', { failed: true, note: 'its description could not be read' })], layout: alone });
-    expect(scene.rects.find((rect) => rect.key === 'robot.arc:SO-101.panel')).toMatchObject({ stroke: COLORS.danger, strokeAlpha: 1 });
-    expect(scene.texts.find((text) => text.key === 'robot.arc:SO-101.label')!.text).toBe('SO-101: its description could not be read');
+    expect(scene.rects.find((rect) => rect.key === 'robot.bench-a:SO-101.panel')).toMatchObject({ stroke: COLORS.danger, strokeAlpha: 1 });
+    expect(scene.texts.find((text) => text.key === 'robot.bench-a:SO-101.label')!.text).toBe('SO-101: its description could not be read');
   });
 });
 
@@ -740,7 +740,7 @@ describe('a component made on the way', () => {
       [servo(1, 'current', 120, 0, 600), servo(2, 'current', 0, 0, 600), { ...servo(1, 'voltage', 12.1, 0, 14), unit: 'V' }, { ...servo(3, 'temperature', 44), servo: { bus: 'ADAPTER-Z|/dev/ttyACM9', motor: 3, field: 'temperature' } }],
     ],
   };
-  const key = 'component.arc.servo-panel:bus:A|0';
+  const key = 'component.bench-a.servo-panel:bus:A|0';
 
   it('is a panel with its title, and its parts in it, each drawing what it is told as any other rect or text', () => {
     // Catches a part drawn outside its rectangle, a bar filled against a range it was not given, or a value without its unit.
@@ -811,7 +811,7 @@ describe('a component made on the way', () => {
     };
     const tree = row([component('bench', undefined, { weight: 3 }), component('health', undefined, { weight: 1 })]);
     const scene = sceneOf({ ...base, lanes: [], components: [health], layout: tree });
-    const at = 'component.arc.health:';
+    const at = 'component.bench-a.health:';
     const values = [0, 1, 2].map((index) => scene.texts.find((item) => item.key === `${at}.${index}.value`)!);
     expect(values.map((value) => value.text)).toEqual(['45.2 °C', '1.50M', '2']);
     // One size for the three, the one the longest needs; on its own the fan's 2 would be set far larger.
@@ -833,7 +833,7 @@ describe('a component made on the way', () => {
       signals: [[servo(2, 'temperature', 47)]],
     };
     const into: Parameters<typeof drawComponent>[3] = { rects: [], texts: [] };
-    drawComponent(narrow, { x: 0, y: 0, w: 160, h: 130 }, DEFAULT_THEME, into, 'arc');
+    drawComponent(narrow, { x: 0, y: 0, w: 160, h: 130 }, DEFAULT_THEME, into, 'bench-a');
     const title = into.texts.find((item) => item.key.endsWith('.title'))!;
     const value = into.texts.find((item) => item.key.endsWith('.0.value'))!;
     expect(title.text.endsWith('…')).toBe(true);
@@ -855,7 +855,7 @@ describe('a component made on the way', () => {
     // Rows that would be thinner than their pitch are left out: three of five temperatures fit under the title of a 128-pixel panel.
     const five = [servo(1, 'temperature', 30), servo(2, 'temperature', 31), servo(3, 'temperature', 32), servo(4, 'temperature', 33), servo(5, 'temperature', 34)];
     const bars = sceneOf({ ...base, lanes: [], components: [{ ...panel, parts: component('bars', undefined, {}, {}), signals: [five] }], layout: short });
-    expect(bars.texts.filter((item) => /^component\.arc\.servo-panel:bus:A\|0\.0\.\d+\.name$/.test(item.key)).map((item) => item.text)).toEqual(['1', '2', '3']);
+    expect(bars.texts.filter((item) => /^component\.bench-a\.servo-panel:bus:A\|0\.0\.\d+\.name$/.test(item.key)).map((item) => item.text)).toEqual(['1', '2', '3']);
     expect(own(bars).filter((suffix) => suffix.endsWith('.name'))).toHaveLength(3);
     // A part with no room to draw in draws nothing at all, rather than something unreadable: four parts in a 128-pixel panel.
     const crowd = sceneOf({
@@ -875,8 +875,8 @@ describe('a component made on the way', () => {
     const scene = sceneOf({ ...base, lanes: [], components: two, layout: row([component('servo-panel', 'bus:A|0'), component('servo-panel', 'bus:A|1')]) });
     const titles = scene.texts.filter((item) => item.key.endsWith('.title')).map((item) => [item.key, item.text]);
     expect(titles).toEqual([
-      ['component.arc.servo-panel:bus:A|0.title', 'Servos of the left arm'],
-      ['component.arc.servo-panel:bus:A|1.title', 'Servos of the right arm'],
+      ['component.bench-a.servo-panel:bus:A|0.title', 'Servos of the left arm'],
+      ['component.bench-a.servo-panel:bus:A|1.title', 'Servos of the right arm'],
     ]);
     expect(scene.regions.placed.map((placed) => placed.rect.w)).toEqual([766, 766]);
     // Not in the tree: not on the screen.
@@ -901,8 +901,8 @@ describe('themes', () => {
       for (const text of scene.texts) {
         expect(stacks).toContain(text.font);
       }
-      expect(scene.texts.find((text) => text.key === 'status.arc.readout.fps.label')!.tracking).toBe(theme.text.labelTracking);
-      expect(scene.texts.find((text) => text.key === 'status.arc.word')!.weight).toBe(theme.text.word);
+      expect(scene.texts.find((text) => text.key === 'status.bench-a.readout.fps.label')!.tracking).toBe(theme.text.labelTracking);
+      expect(scene.texts.find((text) => text.key === 'status.bench-a.word')!.weight).toBe(theme.text.word);
     }
   });
 
@@ -972,14 +972,14 @@ describe('several sites', () => {
   it('give each site a column of its own by default, its traces over its own timeline', () => {
     const { regions } = buildScene(consoleOf([siteOf(SITE), siteOf(LAB)]));
     expect(regions.sites.map((own) => own.site)).toEqual([SITE, LAB]);
-    const [arc, lab] = regions.sites;
-    expect(arc!.timeline!.x).toBeLessThan(lab!.timeline!.x);
-    expect(lab!.timeline!.w).toBeCloseTo(arc!.timeline!.w, 6);
-    expect(lab!.timeline!.y).toBe(arc!.timeline!.y);
+    const [benchA, lab] = regions.sites;
+    expect(benchA!.timeline!.x).toBeLessThan(lab!.timeline!.x);
+    expect(lab!.timeline!.w).toBeCloseTo(benchA!.timeline!.w, 6);
+    expect(lab!.timeline!.y).toBe(benchA!.timeline!.y);
     // Each site's traces are in the traces' rectangle the tree gives that site, and its lanes are its own.
-    expect(arc!.lanes).toHaveLength(1);
+    expect(benchA!.lanes).toHaveLength(1);
     expect(lab!.lanes).toHaveLength(1);
-    expect(arc!.lanes[0]!.x).toBeLessThan(lab!.lanes[0]!.x);
+    expect(benchA!.lanes[0]!.x).toBeLessThan(lab!.lanes[0]!.x);
     expect(regions.sites.every((own) => own.bench === null && own.signals !== null && own.overview !== null)).toBe(true);
   });
 
@@ -1071,10 +1071,10 @@ describe('the recordings of several sites on one band', () => {
   const text = (scene: ReturnType<typeof buildScene>, key: string) => scene.texts.find((item) => item.key === key);
 
   it('draw a row a site on the console\'s clock, each its stretch, its window and its cursor, over one axis with a timeline\'s ticks', () => {
-    // Arc's recording runs 0–70 s and is paused at 30 s; the lab's, on a station clock a second ahead, runs 59–119 s on the console's clock.
-    const arc = siteOf(SITE, { timeline: recording(0, 70_000, { follow: false, cursorMs: 30_000 }) });
+    // Bench A's recording runs 0–70 s and is paused at 30 s; the lab's, on a station clock a second ahead, runs 59–119 s on the console's clock.
+    const benchA = siteOf(SITE, { timeline: recording(0, 70_000, { follow: false, cursorMs: 30_000 }) });
     const lab = siteOf(LAB, { clockOffsetMs: 1000, timeline: recording(60_000, 120_000) });
-    const scene = buildScene(consoleOf([arc, lab], row([component('recordings', undefined, { weight: 2 }), component('timeline', undefined, {}, undefined, SITE)])));
+    const scene = buildScene(consoleOf([benchA, lab], row([component('recordings', undefined, { weight: 2 }), component('timeline', undefined, {}, undefined, SITE)])));
     const band = scene.regions.recordings!;
     expect(band.w).toBeGreaterThan(320);
     const rect = (key: string) => scene.rects.find((item) => item.key === key)!;
@@ -1082,8 +1082,8 @@ describe('the recordings of several sites on one band', () => {
     // The band's track begins after the names, and the axis runs from 0 to 119 s.
     const toX = (timeMs: number): number => band.x + 160 + (timeMs / 119_000) * (band.w - 160 - 16);
     expect(text(scene, 'recordings.title')!.text).toBe('RECORDINGS');
-    expect([text(scene, `recordings.${SITE}.label`)!.text, text(scene, `recordings.${LAB}.label`)!.text]).toEqual(['ARC', 'BENCH-B']);
-    // Arc's recording starts at the track's left; the lab's starts where its start stands on the console's clock, a second before its station says.
+    expect([text(scene, `recordings.${SITE}.label`)!.text, text(scene, `recordings.${LAB}.label`)!.text]).toEqual(['BENCH-A', 'BENCH-B']);
+    // Bench A's recording starts at the track's left; the lab's starts where its start stands on the console's clock, a second before its station says.
     expect(rect(`recordings.${SITE}.track`).x).toBeCloseTo(toX(0), 6);
     expect(rect(`recordings.${LAB}.track`).x).toBeCloseTo(toX(59_000), 6);
     expect(rect(`recordings.${LAB}.track`).x + rect(`recordings.${LAB}.track`).w).toBeCloseTo(toX(119_000), 6);

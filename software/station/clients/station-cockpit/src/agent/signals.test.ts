@@ -128,7 +128,7 @@ function site(options: { extent?: boolean; read?: SignalWorld['read']; described
   // The log keeps the console's clock, which every answer says and "ago" is counted back from.
   const changes = new ChangeLog(() => nowMs);
   const noted = (ids: string[], how: 'pinned' | 'unpinned' | 'automatic'): void => {
-    changes.record({ site: 'arc', lanes: ids, said: lanesSaid(ids.map((id) => signalLabel(SEEN.find((signal) => signal.id === id)!, robots)), how) });
+    changes.record({ site: 'bench-a', lanes: ids, said: lanesSaid(ids.map((id) => signalLabel(SEEN.find((signal) => signal.id === id)!, robots)), how) });
   };
   const reads: { ids: string[]; from: bigint; to: bigint; samples: number }[] = [];
   const signals: SignalWorld = {
@@ -181,7 +181,7 @@ function site(options: { extent?: boolean; read?: SignalWorld['read']; described
   const servos = { facts: () => facts, robots: () => robots, station: () => (options.connected === false ? 'reconnecting' : 'connected'), frameAgeMs: () => 20, fresh: () => options.connected !== false } as unknown as ServoWorld;
   const recording = { clockOffsetMs: OFFSET_MS } as StationForAgent['recording'];
   const at: SiteWorld = {
-    id: 'arc',
+    id: 'bench-a',
     label: 'bench-a.lan',
     station: () => ({ recording }) as StationForAgent,
     // A bench with nothing placed on it and nothing drawn.
@@ -194,10 +194,10 @@ function site(options: { extent?: boolean; read?: SignalWorld['read']; described
   const nowMs = START_MS + Number(FRAMES - 1n) * FRAME_MS - OFFSET_MS + 1000;
   const world = {
     sites: () => [at],
-    site: (id?: string) => (id === undefined || id === 'arc' ? at : null),
+    site: (id?: string) => (id === undefined || id === 'bench-a' ? at : null),
     changes: () => changes,
     stamp: () => ({ nowMs, change: changes.latest, drawn: changes.latest }),
-    layout: () => ({ tree: { kind: 'bench', site: 'arc' }, defaultTree: () => ({ kind: 'bench', site: 'arc' }) }),
+    layout: () => ({ tree: { kind: 'bench', site: 'bench-a' }, defaultTree: () => ({ kind: 'bench', site: 'bench-a' }) }),
     panels: () => [],
   } as unknown as World;
   return { world, lanes, reads, changes, nowMs, call: (method: string, params: unknown) => signalsCall(method, params, world) };
@@ -221,7 +221,7 @@ describe('an agent naming a signal', () => {
     const { call, lanes } = site();
     // The receipt names the lane by the id of the signal it found: the reading of motor 13.
     const said = result(await call('signals.pin', { signal: { robot: `bus:${LAMP}`, joint: 3 } }));
-    expect(said.receipt.changed).toEqual([{ site: 'arc', lanes: [`${QUEUE}#buses[${LAMP}].motors[13].position`], said: 'Lamp motor 13 is pinned as a lane' }]);
+    expect(said.receipt.changed).toEqual([{ site: 'bench-a', lanes: [`${QUEUE}#buses[${LAMP}].motors[13].position`], said: 'Lamp motor 13 is pinned as a lane' }]);
     // By the robot's name on the bench, a field said; and by the bus's serial as servos.list shows it, with the motor's id.
     result(await call('signals.pin', { signal: { robot: 'Lamp', joint: 3, field: 'current' } }));
     expect(lanes.at(-1)).toBe(`${QUEUE}#buses[${LAMP}].motors[13].current`);
@@ -239,7 +239,7 @@ describe('an agent naming a signal', () => {
     expect(refusal(await call('signals.pin', { signal: { bus: '5A09', motor: 3 } })).problems).toEqual(['there is no servo bus "5A09"; the station has 5A01, 5A02']);
     expect(refusal(await call('signals.pin', { signal: { robot: 'Lamp', joint: 3, field: 'torque' } })).problems).toEqual(['"field" is what is read off the servo: position, place, goal, speed, current, voltage, temperature']);
     expect(refusal(await call('signals.pin', { signal: { bus: '5A01', motor: 13, robot: 'Lamp' } })).problems).toEqual(['a servo\'s reading is named by "bus" and "motor", or by "robot" and "joint"; not both']);
-    expect(refusal(await call('signals.pin', { signal: 'cpu.temperature' })).problems).toEqual(['the console has seen no signal "cpu.temperature" on site arc; console.describe lists its signals, and its servos a bus at a time']);
+    expect(refusal(await call('signals.pin', { signal: 'cpu.temperature' })).problems).toEqual(['the console has seen no signal "cpu.temperature" on site bench-a; console.describe lists its signals, and its servos a bus at a time']);
     expect(refusal(await call('signals.pin', {})).message).toContain('signals.pin names its signals');
     expect(refusal(await call('signals.pin', { signal: CPU.id, lane: 2 })).message).toBe('signals.pin takes "signals", "signal", "robot", "joint", "field", "only"; not "lane"');
   });
@@ -249,7 +249,7 @@ describe('an agent naming a signal', () => {
     const { call, lanes, reads } = site({ described: true });
     const shoulder = `${QUEUE}#buses[${LAMP}].motors[12].position`;
     // The lane is the signal's id, which a call takes; the sentence beside it names it as the lane shows it.
-    expect(result(await call('signals.pin', { robot: 'Lamp', joint: 'shoulder' })).words).toBe(`Change 1: arc, lane ${shoulder}: Lamp shoulder is pinned as a lane.`);
+    expect(result(await call('signals.pin', { robot: 'Lamp', joint: 'shoulder' })).words).toBe(`Change 1: bench-a, lane ${shoulder}: Lamp shoulder is pinned as a lane.`);
     expect(result(await call('signals.pin', { robot: 'lamp', joint: 'Shoulder', field: 'current' })).receipt.changed[0].said).toBe('Lamp shoulder · current is pinned as a lane');
     expect(lanes.slice(1)).toEqual([shoulder, `${QUEUE}#buses[${LAMP}].motors[12].current`]);
     // The same words read its history and take its lane off; within "signals" a joint has its name too.
@@ -267,7 +267,7 @@ describe('an agent naming a signal', () => {
     result(await call('signals.unpin', { signals: ['Lamp shoulder', 'Lamp elbow · current'] }));
     // What names no reading says what there is to name.
     expect(refusal(await call('signals.pin', { robot: 'Lamp', joint: 'knee' })).problems).toEqual(['Lamp\'s description has no joint "knee"; its joints are base_yaw, shoulder, elbow, wrist, head_roll']);
-    expect(refusal(await call('signals.pin', { robot: 'Lump', joint: 'shoulder' })).problems).toEqual(['there is no robot "Lump" on site arc; its robots are Lamp, SO-101 follower']);
+    expect(refusal(await call('signals.pin', { robot: 'Lump', joint: 'shoulder' })).problems).toEqual(['there is no robot "Lump" on site bench-a; its robots are Lamp, SO-101 follower']);
     expect(refusal(await call('signals.pin', { joint: 'shoulder' })).message).toContain('a servo\'s reading is named by "robot"');
     expect(refusal(await call('signals.pin', { field: 'current' })).message).toContain('a servo\'s reading is named by "robot"');
     expect(refusal(await call('signals.pin', { robot: 'Lamp', joint: 'shoulder', signal: CPU.id })).message).toBe(
@@ -286,8 +286,8 @@ describe('an agent pinning lanes', () => {
     const arm1 = `${QUEUE}#buses[${ARM}].motors[1].position`;
     // The answer is the change's receipt, and not the lanes after: those are read with console.describe.
     expect(result(await call('signals.pin', { signals: [{ robot: 'Lamp', joint: 3 }] }))).toEqual({
-      receipt: { change: 1, by: 'agent', atMs: expect.any(Number), doneAtMs: expect.any(Number), changed: [{ site: 'arc', lanes: [lamp3], said: 'Lamp motor 13 is pinned as a lane' }] },
-      words: `Change 1: arc, lane ${lamp3}: Lamp motor 13 is pinned as a lane.`,
+      receipt: { change: 1, by: 'agent', atMs: expect.any(Number), doneAtMs: expect.any(Number), changed: [{ site: 'bench-a', lanes: [lamp3], said: 'Lamp motor 13 is pinned as a lane' }] },
+      words: `Change 1: bench-a, lane ${lamp3}: Lamp motor 13 is pinned as a lane.`,
     });
     expect(lanes).toEqual([CPU.id, lamp3]);
     // The lanes taken away and the ones put in their place are one change, with each said.
@@ -328,7 +328,7 @@ describe('an agent pinning lanes', () => {
     expect(refusal(await call('signals.unpin', { signals: [] })).message).toBe('"signals" is an empty list, which names no lane: name the lanes to take off, or leave it out for the lanes to be the console\'s choice again');
     expect(lanes).toEqual([CPU.id]);
     expect(refusal(await call('signals.unpin', { signal: { robot: 'Lamp', joint: 1 } })).problems).toEqual(['Lamp motor 11 is not a lane']);
-    expect(result(await call('signals.unpin', { signal: CPU.id })).receipt.changed).toEqual([{ site: 'arc', lanes: [CPU.id], said: 'cpu[0].usage is no longer a lane' }]);
+    expect(result(await call('signals.unpin', { signal: CPU.id })).receipt.changed).toEqual([{ site: 'bench-a', lanes: [CPU.id], said: 'cpu[0].usage is no longer a lane' }]);
     expect(lanes).toEqual([]);
   });
 
@@ -340,8 +340,8 @@ describe('an agent pinning lanes', () => {
     expect(world.site()!.signals().automatic()).toBe(false);
     // Nothing named, as no parameters at all or as an empty object: what was said goes, and the console chooses.
     const said = result(await call('signals.unpin', null));
-    expect(said.receipt).toMatchObject({ change: 2, by: 'agent', changed: [{ site: 'arc', lanes: [CPU.id], said: "the lanes are the console's choice again: cpu[0].usage, which moved the most" }] });
-    expect(said.words).toBe(`Change 2: arc, lane ${CPU.id}: the lanes are the console's choice again: cpu[0].usage, which moved the most.`);
+    expect(said.receipt).toMatchObject({ change: 2, by: 'agent', changed: [{ site: 'bench-a', lanes: [CPU.id], said: "the lanes are the console's choice again: cpu[0].usage, which moved the most" }] });
+    expect(said.words).toBe(`Change 2: bench-a, lane ${CPU.id}: the lanes are the console's choice again: cpu[0].usage, which moved the most.`);
     expect(lanes).toEqual([CPU.id]);
     expect(world.site()!.signals().automatic()).toBe(true);
     // Lanes that are the console's choice already: no change, as any call that alters nothing.
@@ -416,7 +416,7 @@ describe('an agent reading a signal\'s history', () => {
     const said = result(await call('signals.history', { signals: [{ robot: 'Lamp', joint: 2 }, CPU.id], samples: 10, detail: 'full' }));
     expect(said.signals[0]).toMatchObject({ first: { value: 2048 }, last: { value: 2048 }, firstChange: null, lastChange: null, steps: [] });
     expect(said.words.split('\n')).toEqual([
-      `site arc: 9 samples from ${consoleMsOf(3327n)} to ${consoleMsOf(FRAMES - 1n)}, 1m 7s (3334 frames) apart`,
+      `site bench-a: 9 samples from ${consoleMsOf(3327n)} to ${consoleMsOf(FRAMES - 1n)}, 1m 7s (3334 frames) apart`,
       'Lamp motor 12: 2048 ticks in every sample; a change that came and went between two samples is not seen, so read a shorter stretch to look closer',
       'cpu[0].usage: none of the samples recorded it',
     ]);
@@ -471,20 +471,20 @@ describe('an agent reading a signal\'s history', () => {
     expect(refusal(await site({ extent: false }).call('signals.history', { signal: CPU.id })).message).toContain('still being sampled');
     const { call, reads } = site();
     expect(refusal(await call('signals.history', { signal: CPU.id, fromMs: consoleMsOf(0n) - 60_000, toMs: consoleMsOf(0n) - 1000 })).message).toBe(
-      `nothing was recorded between those moments: site arc's recording runs from ${consoleMsOf(0n)} to ${consoleMsOf(FRAMES - 1n)} on the console's clock, frames 0 to 29999`,
+      `nothing was recorded between those moments: site bench-a's recording runs from ${consoleMsOf(0n)} to ${consoleMsOf(FRAMES - 1n)} on the console's clock, frames 0 to 29999`,
     );
     expect(refusal(await call('signals.history', { signal: CPU.id, fromMs: consoleMsOf(200n), toMs: consoleMsOf(100n) })).message).toBe('"toMs" is a moment at or after "fromMs"');
     expect(refusal(await call('signals.history', { signal: CPU.id, fromMs: 2, toFrame: 1 })).message).toBe('a stretch is said by "ago", or by "fromMs" and "toMs", or by "fromFrame" and "toFrame"; not by two of them');
     expect(refusal(await call('signals.history', { signal: CPU.id, fromFrame: -1 })).message).toBe('"fromFrame" is a frame of the recording, a whole number, as a step of an earlier read gives it');
     expect(refusal(await call('signals.history', { signal: CPU.id, fromFrame: 40_000 })).message).toBe(
-      `nothing was recorded in those frames: site arc's recording runs from ${consoleMsOf(0n)} to ${consoleMsOf(FRAMES - 1n)} on the console's clock, frames 0 to 29999`,
+      `nothing was recorded in those frames: site bench-a's recording runs from ${consoleMsOf(0n)} to ${consoleMsOf(FRAMES - 1n)} on the console's clock, frames 0 to 29999`,
     );
     expect(refusal(await call('signals.history', { signal: CPU.id, samples: 1000 })).message).toBe('"samples" is how many moments to read, a whole number from 2 to 60');
     expect(refusal(await call('signals.history', { signals: Array.from({ length: 9 }, () => CPU.id) })).message).toBe('one read takes 8 signals at most; ask for the rest in another');
     expect(reads).toEqual([]);
     // A stretch that reaches past the recording is read where it was recorded, and that is said.
     const past = result(await call('signals.history', { signal: CPU.id, fromMs: consoleMsOf(FRAMES - 30n), toMs: consoleMsOf(FRAMES - 1n) + 60_000 }));
-    expect(past.problems).toEqual([`the stretch asked for reaches past the recording, and only what was recorded is read: site arc's recording runs from ${consoleMsOf(0n)} to ${consoleMsOf(FRAMES - 1n)} on the console's clock, frames 0 to 29999`]);
+    expect(past.problems).toEqual([`the stretch asked for reaches past the recording, and only what was recorded is read: site bench-a's recording runs from ${consoleMsOf(0n)} to ${consoleMsOf(FRAMES - 1n)} on the console's clock, frames 0 to 29999`]);
     expect(reads.at(-1)).toMatchObject({ from: FRAMES - 30n, to: FRAMES - 1n });
   });
 
@@ -548,7 +548,7 @@ describe('an agent reading a signal\'s history', () => {
 
   it('says why the station could not be read', async () => {
     const { call } = site({ read: async () => Promise.reject(new Error('the station did not answer in 30 s')) });
-    expect(refusal(await call('signals.history', { signal: CPU.id })).message).toBe("site arc's history could not be read: the station did not answer in 30 s");
+    expect(refusal(await call('signals.history', { signal: CPU.id })).message).toBe("site bench-a's history could not be read: the station did not answer in 30 s");
   });
 
   it('brackets a change between the two recorded samples around it, across a gap where nothing was recorded', () => {
@@ -588,8 +588,8 @@ describe('a site\'s reads of history', () => {
         started.push(name);
         finish.push(() => resolve(name));
       });
-    const first = oneAtATime('arc', work('first'));
-    const second = oneAtATime('arc', work('second'));
+    const first = oneAtATime('bench-a', work('first'));
+    const second = oneAtATime('bench-a', work('second'));
     const elsewhere = oneAtATime('lab', work('elsewhere'));
     await Promise.resolve();
     await Promise.resolve();
@@ -604,8 +604,8 @@ describe('a site\'s reads of history', () => {
   });
 
   it('go on after one that failed', async () => {
-    await expect(oneAtATime('arc', async () => Promise.reject(new Error('gone')))).rejects.toThrow('gone');
-    expect(await oneAtATime('arc', async () => 'next')).toBe('next');
+    await expect(oneAtATime('bench-a', async () => Promise.reject(new Error('gone')))).rejects.toThrow('gone');
+    expect(await oneAtATime('bench-a', async () => 'next')).toBe('next');
   });
 });
 
@@ -619,10 +619,10 @@ describe('a signal\'s history, narrowed', () => {
     const asked = { robot: 'Lamp', joint: 'elbow', samples: 12 };
     const said = result(await call('signals.history', asked));
     expect(said.words.split('\n')).toEqual([
-      `site arc: 11 samples from ${consoleMsOf(2719n)} to ${consoleMsOf(FRAMES - 1n)}, 55s (2728 frames) apart`,
+      `site bench-a: 11 samples from ${consoleMsOf(2719n)} to ${consoleMsOf(FRAMES - 1n)}, 55s (2728 frames) apart`,
       `Lamp elbow (angles by the description): 2048 ticks (0.0°) at first and 2300 ticks (22.2°) at last, the least 2048 ticks (0.0°) at ${consoleMsOf(2719n)} and the most 2300 ticks (22.2°) at ${consoleMsOf(19_087n)}; ` +
         `it first changed 2048 to 2300 ticks (0.0° to 22.2°), between ${consoleMsOf(16_359n)} and ${consoleMsOf(19_087n)} (frames 16359 and 19087); read a change's frames again to find it closer`,
-      "Nothing is wrong with Lamp's elbow on site arc.",
+      "Nothing is wrong with Lamp's elbow on site bench-a.",
     ]);
     const change = { fromMs: consoleMsOf(16_359n), toMs: consoleMsOf(19_087n), fromFrame: 16_359, toFrame: 19_087, from: 2048, to: 2300, fromDeg: 0, toDeg: 22.154 };
     expect(said.signals).toEqual([
@@ -673,12 +673,12 @@ describe('a signal\'s history, narrowed', () => {
   it('answers only what is wrong where it would read for "problems", and reads nothing of the station for it', async () => {
     // Catches a look at what is wrong costing a read of the recording, which on a slow station is the longest call there is.
     const { call, reads } = site({ described: true });
-    expect(result(await call('signals.history', { robot: 'Lamp', joint: 'elbow', detail: 'problems' }))).toEqual({ words: "Nothing is wrong with Lamp's elbow on site arc.", site: 'arc', wrong: [] });
-    expect(result(await call('signals.history', { signal: CPU.id, detail: 'problems' }))).toEqual({ words: 'Nothing is wrong with the station of site arc.', site: 'arc', wrong: [] });
+    expect(result(await call('signals.history', { robot: 'Lamp', joint: 'elbow', detail: 'problems' }))).toEqual({ words: "Nothing is wrong with Lamp's elbow on site bench-a.", site: 'bench-a', wrong: [] });
+    expect(result(await call('signals.history', { signal: CPU.id, detail: 'problems' }))).toEqual({ words: 'Nothing is wrong with the station of site bench-a.', site: 'bench-a', wrong: [] });
     expect(reads).toEqual([]);
     // What it would read of is refused where it names nothing, as the read refuses it.
     expect(refusal(await call('signals.history', { robot: 'Lamp', joint: 'knee', detail: 'problems' })).message).toBe('Lamp\'s description has no joint "knee"; its joints are base_yaw, shoulder, elbow, wrist, head_roll');
-    expect(refusal(await call('signals.history', { robot: 'Hand', joint: 1, detail: 'problems' })).message).toBe('there is no robot "Hand" on site arc; its robots are Lamp, SO-101 follower');
+    expect(refusal(await call('signals.history', { robot: 'Hand', joint: 1, detail: 'problems' })).message).toBe('there is no robot "Hand" on site bench-a; its robots are Lamp, SO-101 follower');
     expect(refusal(await call('signals.history', { signal: CPU.id, detail: 'most' })).message).toContain('"detail" is how much to answer: "problems"');
   });
 
@@ -686,10 +686,10 @@ describe('a signal\'s history, narrowed', () => {
     // Catches a record that ends where the station was lost read as a signal that went quiet.
     const { call } = site({ connected: false });
     const away = 'the station is not connected (reconnecting): what is told of it is as the console last heard it';
-    expect(result(await call('signals.history', { signal: CPU.id, detail: 'problems' }))).toEqual({ words: `What is wrong with the station of site arc:\n- ${away}`, site: 'arc', wrong: [{ site: 'arc', said: away }] });
+    expect(result(await call('signals.history', { signal: CPU.id, detail: 'problems' }))).toEqual({ words: `What is wrong with the station of site bench-a:\n- ${away}`, site: 'bench-a', wrong: [{ site: 'bench-a', said: away }] });
     const said = result(await call('signals.history', { robot: 'Lamp', joint: 2, samples: 4 }));
-    expect(said.words.split('\n').slice(-2)).toEqual(["What is wrong with Lamp's motor 12 on site arc:", `- ${away}`]);
-    expect(said.wrong).toEqual([{ site: 'arc', said: away }]);
+    expect(said.words.split('\n').slice(-2)).toEqual(["What is wrong with Lamp's motor 12 on site bench-a:", `- ${away}`]);
+    expect(said.wrong).toEqual([{ site: 'bench-a', said: away }]);
   });
 
   it('reads the last so many seconds until now for "ago", on the console\'s clock', async () => {
@@ -736,7 +736,7 @@ describe('a signal\'s history, narrowed', () => {
     expect(refusal(await call('signals.history', { signal: CPU.id, ago: 5, toFrame: 9 })).message).toContain('not by two of them');
     // The recording ended a second before now: half a second back there is nothing.
     expect(refusal(await call('signals.history', { signal: CPU.id, ago: 0.5 })).message).toBe(
-      `nothing was recorded in the last 0.5 s: site arc's recording runs from ${consoleMsOf(0n)} to ${consoleMsOf(FRAMES - 1n)} on the console's clock, frames 0 to 29999`,
+      `nothing was recorded in the last 0.5 s: site bench-a's recording runs from ${consoleMsOf(0n)} to ${consoleMsOf(FRAMES - 1n)} on the console's clock, frames 0 to 29999`,
     );
     expect(reads).toEqual([]);
   });

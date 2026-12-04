@@ -399,8 +399,8 @@ see where every camera stands and what it covers.
 ```bash
 node scripts/agent.mjs sites.add '{"address":"robot.local:8889"}'
 node scripts/agent.mjs --site bench-b-lan sites.remove
-node scripts/agent.mjs --site arc views.camera '{"camera":"hero","shot":{"shot":"arc","arc":180}}'
-node scripts/agent.mjs --site arc views.visibility '{"view":"default","samples":16}'
+node scripts/agent.mjs --site bench-a views.camera '{"camera":"hero","shot":{"shot":"arc","arc":180}}'
+node scripts/agent.mjs --site bench-a views.visibility '{"view":"default","samples":16}'
 ```
 
 ### As an MCP server

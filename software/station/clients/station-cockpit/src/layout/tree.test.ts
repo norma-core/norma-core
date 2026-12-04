@@ -306,67 +306,67 @@ describe('what a kind takes by way of options', () => {
 });
 
 describe('sites', () => {
-  const arc = { id: 'arc', cameras: ['camera:/arc/usbvideo/1'], robots: ['bus:A|0'] };
-  const lab = { id: 'bench-b', cameras: [], thermals: ['camera:/ab/hikmicro-thermal/1'], robots: ['bus:B|0'] };
+  const benchA = { id: 'bench-a', cameras: ['camera:/bench-a/usbvideo/1'], robots: ['bus:A|0'] };
+  const lab = { id: 'bench-b', cameras: [], thermals: ['camera:/bench-b/hikmicro-thermal/1'], robots: ['bus:B|0'] };
 
   it('say nothing where there is one site, and name every component where there are several', () => {
     // One site: the tree as it always was, with nothing said of sites.
-    const one = defaultTree({ cameras: arc.cameras, robots: arc.robots });
+    const one = defaultTree({ cameras: benchA.cameras, robots: benchA.robots });
     expect(JSON.stringify(one)).not.toContain('"site"');
-    expect(defaultTree([arc])).toEqual(one);
+    expect(defaultTree([benchA])).toEqual(one);
     expect(defaultTree([])).toEqual(defaultTree({ cameras: [], robots: [] }));
     // Two: a row of columns, each its main area over its own timeline.
-    const both = defaultTree([arc, lab]);
+    const both = defaultTree([benchA, lab]);
     expect(treeToJson(both)).toMatchObject({
       row: [
-        { column: [{ column: [{ row: [{ kind: 'bench', site: 'arc' }, { kind: 'camera', key: 'camera:/arc/usbvideo/1', site: 'arc' }] }, { kind: 'signals', site: 'arc' }] }, { kind: 'timeline', site: 'arc' }] },
-        { column: [{ column: [{ row: [{ kind: 'bench', site: 'bench-b' }, { kind: 'thermal', key: 'camera:/ab/hikmicro-thermal/1', site: 'bench-b' }] }, { kind: 'signals', site: 'bench-b' }] }, { kind: 'timeline', site: 'bench-b' }] },
+        { column: [{ column: [{ row: [{ kind: 'bench', site: 'bench-a' }, { kind: 'camera', key: 'camera:/bench-a/usbvideo/1', site: 'bench-a' }] }, { kind: 'signals', site: 'bench-a' }] }, { kind: 'timeline', site: 'bench-a' }] },
+        { column: [{ column: [{ row: [{ kind: 'bench', site: 'bench-b' }, { kind: 'thermal', key: 'camera:/bench-b/hikmicro-thermal/1', site: 'bench-b' }] }, { kind: 'signals', site: 'bench-b' }] }, { kind: 'timeline', site: 'bench-b' }] },
       ],
     });
     expect(componentsOf(both).every((found) => found.site !== undefined)).toBe(true);
     // A site with a bench is twice as wide as one without: the bench is a picture of a whole room. Two with benches are alike.
     expect((both as Split).children.map((child) => child.weight)).toEqual([2, 2]);
-    const field = defaultTree([arc, { id: 'field', cameras: [], robots: [] }]) as Split;
+    const field = defaultTree([benchA, { id: 'field', cameras: [], robots: [] }]) as Split;
     expect(field.children.map((child) => child.weight)).toEqual([2, undefined]);
     // A site with nothing but signals has them as its main area, as one site with no robots and cameras has.
     expect(field.children[1]).toEqual(column([inSite(component('signals'), 'field'), inSite(component('timeline', undefined, { min: 230, weight: 0.15 }), 'field')]));
     // As many columns as sites.
-    expect((defaultTree([arc, lab, { id: 'field', cameras: [], robots: [] }]) as Split).children).toHaveLength(3);
+    expect((defaultTree([benchA, lab, { id: 'field', cameras: [], robots: [] }]) as Split).children).toHaveLength(3);
   });
 
   it("are read and written as a component's field, and said of where they are not text", () => {
     expect(parseTree({ kind: 'bench', site: ' bench-b ' })).toEqual({ node: { component: { kind: 'bench', site: 'bench-b' } }, problems: [] });
     expect(parseTree({ kind: 'bench', site: 3 }).problems).toEqual(['"site" is the id of a site, as text']);
-    expect(treeToJson(component('bench', undefined, {}, undefined, 'arc'))).toEqual({ kind: 'bench', site: 'arc' });
+    expect(treeToJson(component('bench', undefined, {}, undefined, 'bench-a'))).toEqual({ kind: 'bench', site: 'bench-a' });
     expect(treeToJson(inSite(column([component('bench'), component('timeline', undefined, { min: 230 })]), 'lab'))).toEqual({ column: [{ kind: 'bench', site: 'lab' }, { kind: 'timeline', site: 'lab', min: 230 }] });
   });
 
   it('tell the same kind in two sites apart: in a sketch, among the duplicates, and as an identity', () => {
-    const tree = row([component('bench', undefined, {}, undefined, 'arc'), component('bench', undefined, {}, undefined, 'bench-b')]);
+    const tree = row([component('bench', undefined, {}, undefined, 'bench-a'), component('bench', undefined, {}, undefined, 'bench-b')]);
     expect(duplicatesOf(tree)).toEqual([]);
-    expect(duplicatesOf(row([component('bench', undefined, {}, undefined, 'arc'), component('bench', undefined, {}, undefined, 'arc')]))).toHaveLength(1);
+    expect(duplicatesOf(row([component('bench', undefined, {}, undefined, 'bench-a'), component('bench', undefined, {}, undefined, 'bench-a')]))).toHaveLength(1);
     // Beside each other, with the gap between them.
-    expect(sketchTree(tree, whole)).toEqual(['row', '  [arc] bench  [494 × 800]', '  [bench-b] bench  [494 × 800]']);
-    expect(describeComponent({ kind: 'camera', key: 'camera:1', site: 'arc' })).toBe('[arc] camera camera:1');
+    expect(sketchTree(tree, whole)).toEqual(['row', '  [bench-a] bench  [494 × 800]', '  [bench-b] bench  [494 × 800]']);
+    expect(describeComponent({ kind: 'camera', key: 'camera:1', site: 'bench-a' })).toBe('[bench-a] camera camera:1');
     expect(describeComponent({ kind: 'camera', key: 'camera:1' })).toBe('camera camera:1');
     expect(identityOf({ kind: 'camera', key: 'camera:1' })).toBe('camera:camera:1');
-    expect(identityOf({ kind: 'camera', key: 'camera:1', site: 'arc' })).toBe('arc:camera:camera:1');
+    expect(identityOf({ kind: 'camera', key: 'camera:1', site: 'bench-a' })).toBe('bench-a:camera:camera:1');
   });
 
   it("are part of what a target names, a site left out being the first site's", () => {
-    const arcBench = component('bench', undefined, {}, undefined, 'arc');
+    const benchABench = component('bench', undefined, {}, undefined, 'bench-a');
     const labBench = component('bench', undefined, {}, undefined, 'bench-b');
     const unnamed = component('bench');
-    expect(targeted(arcBench.component, { kind: 'bench' }, 'arc')).toBe(true);
-    expect(targeted(labBench.component, { kind: 'bench' }, 'arc')).toBe(false);
-    expect(targeted(labBench.component, { kind: 'bench', site: 'bench-b' }, 'arc')).toBe(true);
-    expect(targeted(labBench.component, { kind: 'bench', site: 'arc' }, 'arc')).toBe(false);
+    expect(targeted(benchABench.component, { kind: 'bench' }, 'bench-a')).toBe(true);
+    expect(targeted(labBench.component, { kind: 'bench' }, 'bench-a')).toBe(false);
+    expect(targeted(labBench.component, { kind: 'bench', site: 'bench-b' }, 'bench-a')).toBe(true);
+    expect(targeted(labBench.component, { kind: 'bench', site: 'bench-a' }, 'bench-a')).toBe(false);
     // Where no first site is known, a target that names no site is of a component that names none.
-    expect(targeted(arcBench.component, { kind: 'bench' })).toBe(false);
+    expect(targeted(benchABench.component, { kind: 'bench' })).toBe(false);
     expect(targeted(unnamed.component, { kind: 'bench' })).toBe(true);
-    expect(targeted(unnamed.component, { kind: 'bench', site: 'arc' }, 'arc')).toBe(true);
+    expect(targeted(unnamed.component, { kind: 'bench', site: 'bench-a' }, 'bench-a')).toBe(true);
     // A key still has to be the one named.
-    expect(targeted({ kind: 'camera', key: 'camera:1', site: 'arc' }, { kind: 'camera', key: 'camera:2' }, 'arc')).toBe(false);
+    expect(targeted({ kind: 'camera', key: 'camera:1', site: 'bench-a' }, { kind: 'camera', key: 'camera:2' }, 'bench-a')).toBe(false);
     // A key left out is any of the kind; a key of null is the one that has none.
     expect(targeted({ kind: 'bench', key: 'close' }, { kind: 'bench' })).toBe(true);
     expect(targeted({ kind: 'bench', key: 'close' }, { kind: 'bench', key: null })).toBe(false);
@@ -375,13 +375,13 @@ describe('sites', () => {
 
   it('refuse a site the console does not show, in words that say which it does', () => {
     const station = { queueTypes: ['ST3215_INFERENCE'], cameras: [], robots: ['bus:A|0'] };
-    expect(problemsPlacing({ kind: 'bench', site: 'arc' }, station, ['arc', 'bench-b'])).toEqual([]);
-    expect(problemsPlacing({ kind: 'bench', site: 'lab' }, station, ['arc', 'bench-b'])).toEqual(['there is no site "lab"; the console shows several: arc, bench-b']);
-    expect(problemsPlacing({ kind: 'bench', site: 'lab' }, station, ['arc'])).toEqual(['there is no site "lab"; the console shows one: arc']);
+    expect(problemsPlacing({ kind: 'bench', site: 'bench-a' }, station, ['bench-a', 'bench-b'])).toEqual([]);
+    expect(problemsPlacing({ kind: 'bench', site: 'lab' }, station, ['bench-a', 'bench-b'])).toEqual(['there is no site "lab"; the console shows several: bench-a, bench-b']);
+    expect(problemsPlacing({ kind: 'bench', site: 'lab' }, station, ['bench-a'])).toEqual(['there is no site "lab"; the console shows one: bench-a']);
     expect(problemsPlacing({ kind: 'bench', site: 'lab' }, station, [])).toEqual(['there is no site "lab"; the console shows none']);
     // Not told of the console's sites, nothing is refused on that account.
     expect(problemsPlacing({ kind: 'bench', site: 'lab' }, station)).toEqual([]);
-    expect(problemsPlacing({ kind: 'bench' }, station, ['arc'])).toEqual([]);
+    expect(problemsPlacing({ kind: 'bench' }, station, ['bench-a'])).toEqual([]);
     // The site's own kinds say they are one to a site; the others say nothing.
     expect(kindSaid(kindOf('bench')!).perSite).toBe(true);
     expect(kindSaid(kindOf('signals')!).perSite).toBe(true);

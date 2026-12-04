@@ -140,7 +140,7 @@ describe('the edits an agent makes to the tree', () => {
 
   it('names a site where the console shows several; a site left out is the first site', () => {
     const two = row([
-      column([component('bench', undefined, {}, undefined, 'arc'), component('timeline', undefined, {}, undefined, 'arc')]),
+      column([component('bench', undefined, {}, undefined, 'bench-a'), component('timeline', undefined, {}, undefined, 'bench-a')]),
       column([component('bench', undefined, {}, undefined, 'lab'), component('timeline', undefined, {}, undefined, 'lab')]),
     ]);
     /** The leaf a site's component is, share and all. */
@@ -167,41 +167,41 @@ describe('the edits an agent makes to the tree', () => {
     expect(edit(two, { op: 'resize', kind: 'bench', weight: 2 })).toEqual({ tree: two, problems: ['nothing on the screen is bench'] });
     const problems: string[] = [];
     // A target that names no site is of the first site's component.
-    const named = applyEdit(two, { op: 'resize', kind: 'bench', weight: 2 }, problems, 'arc');
+    const named = applyEdit(two, { op: 'resize', kind: 'bench', weight: 2 }, problems, 'bench-a');
     expect(problems).toEqual([]);
-    expect(of(named!, 'bench', 'arc')).toMatchObject({ kind: 'bench', site: 'arc' });
-    expect(leaf(named!, 'bench', 'arc')).toMatchObject({ weight: 2 });
+    expect(of(named!, 'bench', 'bench-a')).toMatchObject({ kind: 'bench', site: 'bench-a' });
+    expect(leaf(named!, 'bench', 'bench-a')).toMatchObject({ weight: 2 });
     expect(of(named!, 'bench', 'lab')).toEqual(of(two, 'bench', 'lab'));
     // The other site's by name, and the first one's left alone.
-    const options = applyEdit(named, { op: 'options', kind: 'bench', site: 'lab', options: { orbit: { points: ['front'] } } }, problems, 'arc');
+    const options = applyEdit(named, { op: 'options', kind: 'bench', site: 'lab', options: { orbit: { points: ['front'] } } }, problems, 'bench-a');
     expect(of(options!, 'bench', 'lab')).toMatchObject({ site: 'lab', options: { orbit: { points: ['front'] } } });
-    expect(of(options!, 'bench', 'arc')).toMatchObject({ site: 'arc' });
-    expect(leaf(options!, 'bench', 'arc')).toMatchObject({ weight: 2 });
+    expect(of(options!, 'bench', 'bench-a')).toMatchObject({ site: 'bench-a' });
+    expect(leaf(options!, 'bench', 'bench-a')).toMatchObject({ weight: 2 });
     // A site nothing is in is said so, in the words a missing component is.
-    expect(applyEdit(named, { op: 'resize', kind: 'bench', site: 'field', weight: 3 }, problems, 'arc')).toBe(named);
+    expect(applyEdit(named, { op: 'resize', kind: 'bench', site: 'field', weight: 3 }, problems, 'bench-a')).toBe(named);
     expect(problems).toEqual(['nothing on the screen is bench']);
     // A site that is not text, and the fields each edit takes.
     // A site that is not text reads as none, which is the first site's: said, and made.
-    expect(applyEdit(named, { op: 'resize', kind: 'bench', site: 4 }, problems, 'arc')).toEqual(named);
+    expect(applyEdit(named, { op: 'resize', kind: 'bench', site: 4 }, problems, 'bench-a')).toEqual(named);
     expect(problems.at(-1)).toBe('"kind": "site" is the id of a site, as text');
     // An edit with a field it does not take is made all the same, and the field is said.
-    const removed = applyEdit(named, { op: 'remove', kind: 'bench', colour: 'red' }, problems, 'arc');
-    expect(of(removed!, 'bench', 'arc')).toBeUndefined();
+    const removed = applyEdit(named, { op: 'remove', kind: 'bench', colour: 'red' }, problems, 'bench-a');
+    expect(of(removed!, 'bench', 'bench-a')).toBeUndefined();
     expect(problems.at(-1)).toBe('"remove" takes op, kind, key, site; not "colour"');
     // A component moved keeps its site; one replaced takes the site of what replaces it, as it says it.
-    const moved = applyEdit(two, { op: 'move', kind: 'timeline', site: 'lab', beside: { kind: 'bench', site: 'arc' }, side: 'right' }, problems, 'arc');
-    expect(componentsOf(moved!).filter((c) => c.kind === 'timeline').map((c) => c.site).toSorted()).toEqual(['arc', 'lab']);
-    const replaced = applyEdit(two, { op: 'replace', kind: 'bench', site: 'lab', with: { kind: 'robot', key: 'bus:B|0', site: 'lab' } }, problems, 'arc');
+    const moved = applyEdit(two, { op: 'move', kind: 'timeline', site: 'lab', beside: { kind: 'bench', site: 'bench-a' }, side: 'right' }, problems, 'bench-a');
+    expect(componentsOf(moved!).filter((c) => c.kind === 'timeline').map((c) => c.site).toSorted()).toEqual(['bench-a', 'lab']);
+    const replaced = applyEdit(two, { op: 'replace', kind: 'bench', site: 'lab', with: { kind: 'robot', key: 'bus:B|0', site: 'lab' } }, problems, 'bench-a');
     expect(of(replaced!, 'robot', 'lab')).toEqual({ kind: 'robot', key: 'bus:B|0', site: 'lab' });
     expect(of(replaced!, 'bench', 'lab')).toBeUndefined();
-    expect(of(replaced!, 'bench', 'arc')).toBeDefined();
+    expect(of(replaced!, 'bench', 'bench-a')).toBeDefined();
     // Taking the first site's bench away leaves the other's.
-    const first = applyEdit(two, { op: 'remove', kind: 'bench' }, problems, 'arc');
-    expect(of(first!, 'bench', 'arc')).toBeUndefined();
+    const first = applyEdit(two, { op: 'remove', kind: 'bench' }, problems, 'bench-a');
+    expect(of(first!, 'bench', 'bench-a')).toBeUndefined();
     expect(of(first!, 'bench', 'lab')).toBeDefined();
     // A component brought beside one of a site is brought as it says, site or none.
     const late: string[] = [];
-    const placed = applyEdit(two, { op: 'place', component: { kind: 'robot', key: 'bus:B|0', site: 'lab' }, beside: { kind: 'bench', site: 'lab' }, side: 'below' }, late, 'arc');
+    const placed = applyEdit(two, { op: 'place', component: { kind: 'robot', key: 'bus:B|0', site: 'lab' }, beside: { kind: 'bench', site: 'lab' }, side: 'below' }, late, 'bench-a');
     expect(of(placed!, 'robot', 'lab')).toEqual({ kind: 'robot', key: 'bus:B|0', site: 'lab' });
     expect(late).toEqual([]);
   });

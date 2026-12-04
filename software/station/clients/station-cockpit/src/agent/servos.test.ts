@@ -67,7 +67,7 @@ function servosFor(allowed: boolean): ServoWorld & { notes: string[] } {
 
 function worldWith(servos: ServoWorld, changes = new ChangeLog()): World {
   const site: SiteWorld = {
-    id: 'arc',
+    id: 'bench-a',
     label: 'bench-a.lan',
     station: () => ({}) as StationForAgent,
     // A bench with nothing placed on it, which draws the Lamp: what is wrong here is the servos' own.
@@ -78,7 +78,7 @@ function worldWith(servos: ServoWorld, changes = new ChangeLog()): World {
   };
   return {
     sites: () => [site],
-    site: (id) => (id === undefined || id === 'arc' ? site : null),
+    site: (id) => (id === undefined || id === 'bench-a' ? site : null),
     addSite: () => ({ problem: 'not in this test' }),
     removeSite: () => null,
     window: () => ({ w: 100, h: 100 }),
@@ -111,7 +111,7 @@ describe('servos.list', () => {
     expect(said.words).toContain('1 servo');
     expect(said.sites).toEqual([
       expect.objectContaining({
-        id: 'arc',
+        id: 'bench-a',
         label: 'bench-a.lan',
         motion: 'allowed',
         station: 'connected',
@@ -223,7 +223,7 @@ describe('servos.list, narrowed', () => {
   };
 
   const list = async (params: unknown, site?: string): Promise<Record<string, any>> => result(await servoCall('servos.list', params, worldWith(two()), site));
-  const site = 'site arc (bench-a.lan): motion allowed; station connected; readings 0 ms old';
+  const site = 'site bench-a (bench-a.lan): motion allowed; station connected; readings 0 ms old';
 
   it('is a line a joint under a header a bus where no detail is said, and ends with what is wrong with the servos', async () => {
     // Catches the summary carrying every register of every servo (23,100 characters a read on five robots), and one with no reading of a robot the console has no description of.
@@ -239,7 +239,7 @@ describe('servos.list, narrowed', () => {
       "- Arm's motor 2: motor 2 has status 8; clear the fault before moving it",
     ]);
     // Beside the words, only what is wrong, each with the robot and the joint a next read names.
-    expect(said).toEqual({ words: said.words, wrong: [{ site: 'arc', robot: 'Arm', joint: 2, said: "Arm's motor 2: motor 2 has status 8; clear the fault before moving it" }] });
+    expect(said).toEqual({ words: said.words, wrong: [{ site: 'bench-a', robot: 'Arm', joint: 2, said: "Arm's motor 2: motor 2 has status 8; clear the fault before moving it" }] });
   });
 
   it('is only what is wrong with the servos for "problems"', async () => {
@@ -247,7 +247,7 @@ describe('servos.list, narrowed', () => {
     const said = await list({ detail: 'problems' });
     expect(said).toEqual({
       words: "What is wrong with the servos on the console:\n- Arm's motor 2: motor 2 has status 8; clear the fault before moving it",
-      wrong: [{ site: 'arc', robot: 'Arm', joint: 2, said: "Arm's motor 2: motor 2 has status 8; clear the fault before moving it" }],
+      wrong: [{ site: 'bench-a', robot: 'Arm', joint: 2, said: "Arm's motor 2: motor 2 has status 8; clear the fault before moving it" }],
     });
     const well = result(await servoCall('servos.list', { detail: 'problems' }, worldWith(servosFor(true))));
     expect(well).toEqual({ words: 'Nothing is wrong with the servos on the console.', wrong: [] });
@@ -261,19 +261,19 @@ describe('servos.list, narrowed', () => {
       site,
       "  Lamp, bus SER, 1 servo; angles by the description, ways the robot's as it stands now:",
       '    shoulder: 2000 ticks, 50.0°; free; more ticks tip the head down and back',
-      'Nothing is wrong with Lamp on site arc. 1 more thing is wrong elsewhere: console.describe with "detail": "problems" lists it.',
+      'Nothing is wrong with Lamp on site bench-a. 1 more thing is wrong elsewhere: console.describe with "detail": "problems" lists it.',
     ]);
     expect(lamp.wrong).toEqual([]);
     const joint = await list({ robot: 'arm', joint: 2 });
     expect(joint.words.split('\n').slice(1)).toEqual([
       '  Arm, bus SER2, 2 servos; the console has no description of it, so its joints have no names, angles or directions:',
       '    joint 2 (motor 2): 2000 ticks; free',
-      "What is wrong with Arm's motor 2 on site arc:",
+      "What is wrong with Arm's motor 2 on site bench-a:",
       "- Arm's motor 2: motor 2 has status 8; clear the fault before moving it",
     ]);
     // Its neighbour's fault is not this joint's.
     expect((await list({ robot: 'Arm', joint: 1, detail: 'problems' })).words).toBe(
-      'Nothing is wrong with Arm\'s motor 1 on site arc. 1 more thing is wrong elsewhere: console.describe with "detail": "problems" lists it.',
+      'Nothing is wrong with Arm\'s motor 1 on site bench-a. 1 more thing is wrong elsewhere: console.describe with "detail": "problems" lists it.',
     );
     // In full, the answer as it always was, of that servo alone.
     const full = await list({ robot: 'Arm', joint: 2, detail: 'full' });
@@ -283,13 +283,13 @@ describe('servos.list, narrowed', () => {
 
   it('refuses a robot or a joint that is not there with what there is, a joint with no robot, and a field it does not take', async () => {
     // Catches a mistyped joint answered with the whole list, which reads as if the joint were among it.
-    expect(await refused({ robot: 'Hand' })).toBe('there is no robot "Hand" on site arc; its robots are Lamp, Arm');
+    expect(await refused({ robot: 'Hand' })).toBe('there is no robot "Hand" on site bench-a; its robots are Lamp, Arm');
     expect(await refused({ robot: 'Arm', joint: 3 })).toBe('Arm (bus:SER2|/dev/ttyACM1) has 2 joints, counted from 1 at the base');
     expect(await refused({ robot: 'Lamp', joint: 'elbow' })).toBe('Lamp\'s description has no joint "elbow"; its joints are shoulder');
     expect(await refused({ joint: 2 })).toBe('"joint" is a joint of a robot: name the robot too, as "robot"');
     expect(await refused({ bus: 'SER' })).toBe('"servos.list" takes "site", "robot", "joint", "detail"; not "bus"');
     expect(await refused({ detail: 'all' })).toContain('"detail" is how much to answer: "problems"');
-    expect(await refused(null, 'nope')).toBe('there is no site "nope"; the console shows one: arc');
+    expect(await refused(null, 'nope')).toBe('there is no site "nope"; the console shows one: bench-a');
   });
 });
 
@@ -332,7 +332,7 @@ describe('servos.move and servos.release', () => {
   it('answers a move to the pose the joint already holds without writing anything', async () => {
     const servos = servosFor(true);
     const said = result(await servoCall('servos.move', { bus: 'SER', motor: 1, to: 2000 }, worldWith(servos)));
-    expect(said).toMatchObject({ site: 'arc', bus: 'SER', motor: 1, from: 2000, settled: 2000, holding: false, nudges: 0 });
+    expect(said).toMatchObject({ site: 'bench-a', bus: 'SER', motor: 1, from: 2000, settled: 2000, holding: false, nudges: 0 });
     expect(said.words).toContain('already at 2000');
     expect(servos.notes).toEqual(['agent moved bus SER motor 1: 2000 -> 2000; torque off']);
     // The robot by its label; its joint by its number, and no degrees, where the console has no description of it.
@@ -359,9 +359,9 @@ describe('servos.move and servos.release', () => {
     const said = result(await servoCall('servos.release', { bus: 'SER', motor: 1 }, worldWith(servos, changes)));
     expect(said.words).toContain('motor 1 released at 2000');
     // The call keeps what it answered, and gains the change's receipt.
-    expect(said).toMatchObject({ site: 'arc', bus: 'SER', motors: [{ id: 1, torque: false }], receipt: { change: 1, by: 'agent' } });
+    expect(said).toMatchObject({ site: 'bench-a', bus: 'SER', motors: [{ id: 1, torque: false }], receipt: { change: 1, by: 'agent' } });
     expect(changes.since().changes).toEqual([
-      { change: 1, by: 'agent', atMs: 5000, doneAtMs: clock.now, changed: [{ site: 'arc', robot: 'Lamp', said: 'motor 1 released at 2000' }] },
+      { change: 1, by: 'agent', atMs: 5000, doneAtMs: clock.now, changed: [{ site: 'bench-a', robot: 'Lamp', said: 'motor 1 released at 2000' }] },
     ]);
     expect(clock.now).toBeGreaterThanOrEqual(5300);
     // Free already: nothing is written, and nothing is logged. Nor for a move to where the joint is.
@@ -461,7 +461,7 @@ describe('a servo in the bench\'s words', () => {
     const world = worldWith(servos);
     // A step in degrees is the servo's own: 5.3° of a turn of 4096 ticks is 60.
     const stepped = result(await servoCall('servos.move', { robot: 'Lamp', joint: 'shoulder', byDeg: 5.3 }, world, undefined, FAST));
-    expect(stepped).toMatchObject({ site: 'arc', bus: 'SER', motor: 1, from: 2000, to: 2060, settled: 2060, holding: true });
+    expect(stepped).toMatchObject({ site: 'bench-a', bus: 'SER', motor: 1, from: 2000, to: 2060, settled: 2060, holding: true });
     expect(servos.position()).toBe(2060);
     // The answer says it back in the same words: the robot and the joint by name, the step in the servo's degrees, the angles by the description.
     expect(stepped).toMatchObject({ robot: 'Lamp', joint: 'shoulder', stepDeg: 5.273, byDescription: { fromDeg: 50, toDeg: 53, settledDeg: 53 } });
@@ -470,7 +470,7 @@ describe('a servo in the bench\'s words', () => {
     );
     // And so does its receipt, the robot named as a call takes it.
     expect(stepped.receipt.changed).toEqual([
-      { site: 'arc', robot: 'Lamp', said: 'shoulder went 60 ticks, a step of 5.3°: from 50.0° to 53.0° by the description; motor 1 on bus SER: 2000 -> 2060 (asked 2060); holding with torque on; peak 10 mA, 34 C, 12.0 V' },
+      { site: 'bench-a', robot: 'Lamp', said: 'shoulder went 60 ticks, a step of 5.3°: from 50.0° to 53.0° by the description; motor 1 on bus SER: 2000 -> 2060 (asked 2060); holding with torque on; peak 10 mA, 34 C, 12.0 V' },
     ]);
     // A place in degrees is the description's: 52° of its 0° to 100° over 1000 to 3000 is 2040. The robot's key and the joint's number name them too.
     const placed = result(await servoCall('servos.move', { robot: 'bus:SER|/dev/ttyACM0', joint: 1, toDeg: 52 }, world, undefined, FAST));
@@ -500,12 +500,12 @@ describe('a servo in the bench\'s words', () => {
     });
     const way = 'shoulder went 50 ticks, a step of 4.4°: from 50.0° to 52.5° by the description; on the way it was read from 2000 to 2050 ticks, 50.0° to 52.5° by the description';
     expect(posed.words.startsWith(`Lamp: ${way}. bus SER, 2 poses in `), posed.words).toBe(true);
-    expect(posed.receipt.changed[0]).toMatchObject({ site: 'arc', robot: 'Lamp', said: expect.stringContaining(`${way}; bus SER, 2 poses in `) });
+    expect(posed.receipt.changed[0]).toMatchObject({ site: 'bench-a', robot: 'Lamp', said: expect.stringContaining(`${way}; bus SER, 2 poses in `) });
     const released = result(await servoCall('servos.release', { robot: 'Lamp', joint: 'shoulder' }, world, undefined, FAST));
     expect(released).toMatchObject({ bus: 'SER', motors: [{ id: 1, torque: false }] });
     expect(released).toMatchObject({ robot: 'Lamp', motors: [{ joint: 'shoulder', byDescription: { fromDeg: 52.5, afterDeg: 52.5 } }] });
     expect(released.words).toBe('Lamp: shoulder is at 2050 ticks, 52.5° by the description. motor 1 released at 2050');
-    expect(released.receipt.changed).toEqual([{ site: 'arc', robot: 'Lamp', said: 'shoulder is at 2050 ticks, 52.5° by the description; motor 1 released at 2050' }]);
+    expect(released.receipt.changed).toEqual([{ site: 'bench-a', robot: 'Lamp', said: 'shoulder is at 2050 ticks, 52.5° by the description; motor 1 released at 2050' }]);
     // No joint named is the whole robot, as no motor named is the whole bus.
     expect(result(await servoCall('servos.release', { robot: 'Lamp' }, world, undefined, FAST)).words).toContain('was already free');
   });
@@ -515,14 +515,14 @@ describe('a servo in the bench\'s words', () => {
     const servos = obeying(false);
     const world = worldWith(servos);
     expect(refused(await servoCall('servos.move', { robot: 'Lamp', joint: 'elbow', byDeg: 5 }, world))).toBe('Lamp\'s description has no joint "elbow"; its joints are shoulder');
-    expect(refused(await servoCall('servos.move', { robot: 'Arm', joint: 'shoulder', byDeg: 5 }, world))).toBe('there is no robot "Arm" on site arc; its robots are Lamp');
+    expect(refused(await servoCall('servos.move', { robot: 'Arm', joint: 'shoulder', byDeg: 5 }, world))).toBe('there is no robot "Arm" on site bench-a; its robots are Lamp');
     expect(refused(await servoCall('servos.move', { robot: 'Lamp', joint: 'shoulder', toDeg: 120 }, world))).toBe('Lamp\'s shoulder goes from 0.0° to 100.0° by the description; 120.0° is outside that');
     expect(refused(await servoCall('servos.pose', { robot: 'Lamp', poses: [{ elbow: 2010 }] }, world))).toBe('pose 1: Lamp\'s description has no joint "elbow"; its joints are shoulder');
     expect(refused(await servoCall('servos.release', { robot: 'Lamp', joint: 2 }, world))).toBe('Lamp (bus:SER|/dev/ttyACM0) has 1 joint, counted from 1 at the base: shoulder');
     // What is named well is refused for motion alone.
-    expect(refused(await servoCall('servos.move', { robot: 'Lamp', joint: 'shoulder', byDeg: 5 }, world))).toContain('motion is not allowed for site arc');
-    expect(refused(await servoCall('servos.pose', { robot: 'Lamp', poses: [{ shoulder: 2010 }] }, world))).toContain('motion is not allowed for site arc');
-    expect(refused(await servoCall('servos.release', { robot: 'Lamp', joint: 'shoulder' }, world))).toContain('motion is not allowed for site arc');
+    expect(refused(await servoCall('servos.move', { robot: 'Lamp', joint: 'shoulder', byDeg: 5 }, world))).toContain('motion is not allowed for site bench-a');
+    expect(refused(await servoCall('servos.pose', { robot: 'Lamp', poses: [{ shoulder: 2010 }] }, world))).toContain('motion is not allowed for site bench-a');
+    expect(refused(await servoCall('servos.release', { robot: 'Lamp', joint: 'shoulder' }, world))).toContain('motion is not allowed for site bench-a');
     expect(servos.notes).toEqual([]);
     expect(servos.position()).toBe(2000);
   });

@@ -887,8 +887,8 @@ design/out/          captured boards; generated and not kept
   measures the station's clock again as it runs, so on the real bench two
   reads a few seconds apart told the same frame some 115 ms apart: frames are
   the record, moments only say it. Reads go one at a time per site
-  (`oneAtATime`). Samples are 30 by default and 60 at most, measured on the
-  bench at `arc` (a day recorded, some 1 100 frames a second): the index
+  (`oneAtATime`). Samples are 30 by default and 60 at most, measured on a
+  real bench (a day recorded, some 1 100 frames a second): the index
   sampled is the cheap half (0.3 to 1.9 s for 30 to 120 samples, strided or
   by points), each queue's payloads the dear one (30 close together some
   1.5 s, 120 spread over six minutes 12 s, and one the station no longer

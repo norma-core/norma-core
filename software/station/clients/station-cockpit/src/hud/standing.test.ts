@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest';
 import { viewChanges } from './parking.ts';
 import { standingFor } from './standing.ts';
 
-const arm = { id: 'arc:bus:arm' };
-const lamp = { id: 'arc:bus:lamp' };
+const arm = { id: 'bench-a:bus:arm' };
+const lamp = { id: 'bench-a:bus:lamp' };
 const scene = (tiles: Array<{ id: string; failed?: boolean }>, benches: Array<Array<{ id: string; failed?: boolean }>>) => ({
   robots: tiles,
   benches: benches.map((robots) => ({ robots })),

@@ -70,7 +70,7 @@ function harness() {
         reads.push({ frameId, resolve, reject });
       }),
   );
-  const site = new SiteModel('arc', 'bench-a.lan', 'ws://station.local', session, timeline, readIndex);
+  const site = new SiteModel('bench-a', 'bench-a.lan', 'ws://station.local', session, timeline, readIndex);
   /** Pauses the timeline on a window ending at `endMs`. */
   const pause = (endMs: number): void => {
     timeline.follow = false;
@@ -186,20 +186,20 @@ describe('a console of several sites', () => {
   const site = (id: string): SiteModel => new SiteModel(id, id, `ws://${id}`, new StationSession(), new Timeline(vi.fn()));
 
   it('keeps its sites in order, finds one by its id, and takes the first where none is named', () => {
-    const arc = site('arc');
+    const benchA = site('bench-a');
     const lab = site('bench-b');
-    const model = new ConsoleModel([arc, lab]);
-    expect(model.sites.map((shown) => shown.id)).toEqual(['arc', 'bench-b']);
-    expect(model.site()).toBe(arc);
+    const model = new ConsoleModel([benchA, lab]);
+    expect(model.sites.map((shown) => shown.id)).toEqual(['bench-a', 'bench-b']);
+    expect(model.site()).toBe(benchA);
     expect(model.site('bench-b')).toBe(lab);
     expect(model.site('field')).toBeUndefined();
     // The bar acts on the first site until another is made current; a site taken out is not current any more.
-    expect(model.current).toBe(arc);
+    expect(model.current).toBe(benchA);
     model.currentId = 'bench-b';
     expect(model.current).toBe(lab);
     model.removeSite('bench-b');
-    expect(model.sites.map((shown) => shown.id)).toEqual(['arc']);
-    expect(model.current).toBe(arc);
+    expect(model.sites.map((shown) => shown.id)).toEqual(['bench-a']);
+    expect(model.current).toBe(benchA);
     expect(model.currentId).toBeNull();
     // Nothing comes of taking out a site the console does not show.
     model.removeSite('nowhere');
@@ -207,25 +207,25 @@ describe('a console of several sites', () => {
   });
 
   it('shows every site in one scene input, each with a stretch of its own in the one grid the GPU reads', () => {
-    const model = new ConsoleModel([site('arc'), site('bench-b')]);
+    const model = new ConsoleModel([site('bench-a'), site('bench-b')]);
     const input = model.compose(viewport, DEFAULT_THEME as HudTheme);
     expect(input.sites.map((shown) => [shown.id, shown.label])).toEqual([
-      ['arc', 'arc'],
+      ['bench-a', 'bench-a'],
       ['bench-b', 'bench-b'],
     ]);
     // Each site's sight is its own; its keys are the ones its station knows, as a tree names them.
     expect(input.sites[0]!.robots).toEqual([]);
     expect(input.sites[0]!.timeline?.follow).toBe(true);
     expect(input.sites[0]!.timeline?.loading).toBe(true);
-    const [arc, lab] = input.sites;
-    expect(arc!.traces).toHaveLength(8 * TRACE_SAMPLES);
+    const [benchA, lab] = input.sites;
+    expect(benchA!.traces).toHaveLength(8 * TRACE_SAMPLES);
     // The sites' grids are one after another in the scene's, in the sites' order.
-    expect(lab!.traces.byteOffset - arc!.traces.byteOffset).toBe(arc!.traces.byteLength);
-    expect(arc!.traces.buffer).toBe(input.traces.buffer);
+    expect(lab!.traces.byteOffset - benchA!.traces.byteOffset).toBe(benchA!.traces.byteLength);
+    expect(benchA!.traces.buffer).toBe(input.traces.buffer);
     expect(input.traces).toHaveLength(32 * TRACE_SAMPLES);
     // With no tree set, the default is a column a site, each its traces over its own timeline.
     const { regions } = buildScene(input);
-    expect(regions.sites.map((own) => own.site)).toEqual(['arc', 'bench-b']);
+    expect(regions.sites.map((own) => own.site)).toEqual(['bench-a', 'bench-b']);
     expect(regions.sites[0]!.timeline).not.toBeNull();
     expect(regions.sites[1]!.timeline).not.toBeNull();
     expect(regions.sites[0]!.timeline!.x).toBeLessThan(regions.sites[1]!.timeline!.x);
@@ -233,9 +233,9 @@ describe('a console of several sites', () => {
   });
 
   it('gives each bench view a named camera, migrating an inline orbit into it', () => {
-    const arc = site('arc');
-    const model = new ConsoleModel([arc]);
-    expect(arc.viewCamera('main')).not.toBeNull();
+    const benchA = site('bench-a');
+    const model = new ConsoleModel([benchA]);
+    expect(benchA.viewCamera('main')).not.toBeNull();
     model.setLayout(
       row([
         component('bench', undefined, {}, { orbit: 'overhead' }),
@@ -243,8 +243,8 @@ describe('a console of several sites', () => {
       ]),
     );
     // The unkeyed view's inline orbit became the main camera; the keyed view's became its own camera.
-    expect(arc.viewCamera('main')!.orbit.points[0]).toMatchObject({ name: 'overhead', elevation: 78 });
-    expect(arc.viewCamera('inspect')!.orbit.points).toHaveLength(3);
+    expect(benchA.viewCamera('main')!.orbit.points[0]).toMatchObject({ name: 'overhead', elevation: 78 });
+    expect(benchA.viewCamera('inspect')!.orbit.points).toHaveLength(3);
     // The tree no longer carries an orbit: each view names its camera.
     expect(componentsOf(model.layout!).map((found) => [found.key, found.options])).toEqual([
       [undefined, { camera: 'main' }],
@@ -257,57 +257,57 @@ describe('a console of several sites', () => {
         component('bench', 'second', {}, { camera: 'inspect' }),
       ]),
     );
-    expect(arc.viewCameras.size).toBe(2);
+    expect(benchA.viewCameras.size).toBe(2);
     const input = model.compose(viewport, DEFAULT_THEME as HudTheme);
-    expect([...input.viewCameras!.get('arc')!.keys()]).toEqual(['main', 'inspect']);
+    expect([...input.viewCameras!.get('bench-a')!.keys()]).toEqual(['main', 'inspect']);
   });
 
   it('seek every site to one moment of the console\'s clock, each by its own station\'s clock, and return them all to live', () => {
-    const arc = site('arc');
+    const benchA = site('bench-a');
     const lab = site('bench-b');
     const base = 1_760_000_000_000;
     const recorded = new TimeAxis(Array.from({ length: 21 }, (_, id) => ({ id: BigInt(id), timeMs: base + id * 10_000 })));
-    for (const at of [arc, lab]) {
+    for (const at of [benchA, lab]) {
       at.timeline.overview = { first: 0n, last: 20n, axis: recorded, buckets: 2, activity: new Uint8Array(2), families: new Uint8Array(2), startups: [] };
       at.timeline.noteFrame({ id: 20n, timeMs: base + 200_000 });
     }
-    // Arc's station clock runs 12 ms ahead of the console's, the lab's 40 ms behind; neither window reaches the moment asked for.
-    arc.session.stats = { clockOffsetMs: 12 } as StationStats;
+    // Bench A's station clock runs 12 ms ahead of the console's, the lab's 40 ms behind; neither window reaches the moment asked for.
+    benchA.session.stats = { clockOffsetMs: 12 } as StationStats;
     lab.session.stats = { clockOffsetMs: -40 } as StationStats;
-    const model = new ConsoleModel([arc, lab]);
+    const model = new ConsoleModel([benchA, lab]);
     expect(model.sites.map((shown) => shown.clockOffsetMs())).toEqual([12, -40]);
     const moment = base + 50_000;
     model.seek(moment);
-    expect([arc.timeline.follow, lab.timeline.follow]).toEqual([false, false]);
+    expect([benchA.timeline.follow, lab.timeline.follow]).toEqual([false, false]);
     // Each cursor is the one moment on its own station's clock; both windows moved to hold it.
-    expect([arc.timeline.cursorMs, lab.timeline.cursorMs]).toEqual([moment + 12, moment - 40]);
-    expect([arc, lab].every((at) => at.timeline.window.startMs < moment && moment < at.timeline.window.endMs)).toBe(true);
-    expect([onConsoleClock(arc.timeline.cursorMs!, 12), onConsoleClock(lab.timeline.cursorMs!, -40)]).toEqual([moment, moment]);
+    expect([benchA.timeline.cursorMs, lab.timeline.cursorMs]).toEqual([moment + 12, moment - 40]);
+    expect([benchA, lab].every((at) => at.timeline.window.startMs < moment && moment < at.timeline.window.endMs)).toBe(true);
+    expect([onConsoleClock(benchA.timeline.cursorMs!, 12), onConsoleClock(lab.timeline.cursorMs!, -40)]).toEqual([moment, moment]);
     // A moment inside a window moves the window not at all.
-    const window = arc.timeline.window;
+    const window = benchA.timeline.window;
     model.seek(moment + 1000);
-    expect(arc.timeline.window).toEqual(window);
-    expect(arc.timeline.cursorMs).toBe(moment + 1000 + 12);
+    expect(benchA.timeline.window).toEqual(window);
+    expect(benchA.timeline.cursorMs).toBe(moment + 1000 + 12);
     // Back to live, every site.
     model.followLive();
-    expect([arc.timeline.follow, lab.timeline.follow]).toEqual([true, true]);
-    expect([arc.timeline.cursorMs, lab.timeline.cursorMs]).toEqual([null, null]);
+    expect([benchA.timeline.follow, lab.timeline.follow]).toEqual([true, true]);
+    expect([benchA.timeline.cursorMs, lab.timeline.cursorMs]).toEqual([null, null]);
     // Only the sites named.
     model.seek(moment, [lab]);
-    expect([arc.timeline.follow, lab.timeline.follow]).toEqual([true, false]);
+    expect([benchA.timeline.follow, lab.timeline.follow]).toEqual([true, false]);
   });
 
   it('shows on the recordings band the sites the tree names there, or every site, with the axis of their recordings on the console\'s clock', () => {
-    const arc = site('arc');
+    const benchA = site('bench-a');
     const lab = site('bench-b');
     const base = 1_760_000_000_000;
     const recorded = new TimeAxis([{ id: 0n, timeMs: base }, { id: 1n, timeMs: base + 200_000 }]);
-    for (const at of [arc, lab]) {
+    for (const at of [benchA, lab]) {
       at.timeline.overview = { first: 0n, last: 1n, axis: recorded, buckets: 1, activity: new Uint8Array([200]), families: new Uint8Array([1]), startups: [] };
     }
-    arc.session.stats = { clockOffsetMs: 12 } as StationStats;
+    benchA.session.stats = { clockOffsetMs: 12 } as StationStats;
     lab.session.stats = { clockOffsetMs: -40 } as StationStats;
-    const model = new ConsoleModel([arc, lab]);
+    const model = new ConsoleModel([benchA, lab]);
     // No band on screen: nothing is shown on it, and a seek is every site's.
     model.compose(viewport, DEFAULT_THEME as HudTheme);
     expect([model.recordingsShown.length, model.recordingsAxis]).toEqual([0, null]);
@@ -319,7 +319,7 @@ describe('a console of several sites', () => {
     // A band naming none shows every site; the axis reaches from the earliest start to the latest end.
     model.setLayout(row([component('recordings')]));
     model.compose(viewport, DEFAULT_THEME as HudTheme);
-    expect(model.recordingsShown).toEqual([arc, lab]);
+    expect(model.recordingsShown).toEqual([benchA, lab]);
     expect(model.recordingsAxis).toEqual({ startMs: base - 12, endMs: base + 200_040 });
   });
 });
@@ -410,23 +410,23 @@ describe('every change to what the console shows is logged where it is made', ()
 
   it('says who made a change: a person at the screen, the agent for what its call alters, the station for what its connection does', () => {
     const { model, sites, changes } = consoleOf('bench-a');
-    const [arc] = sites;
-    arc!.start();
-    arc!.allowMotion(true);
-    arc!.allowMotion(true);
+    const [benchA] = sites;
+    benchA!.start();
+    benchA!.allowMotion(true);
+    benchA!.allowMotion(true);
     expect(changes()).toMatchObject([{ change: 1, by: 'person', changed: [{ site: 'bench-a', said: 'Motion is allowed: an agent may move its servos' }] }]);
     // The station leaving takes Motion away, and that is the station's doing; once is once.
-    const client = arc!.session.client as unknown as { emit(event: 'status', status: string): void };
+    const client = benchA!.session.client as unknown as { emit(event: 'status', status: string): void };
     client.emit('status', 'reconnecting');
     client.emit('status', 'disconnected');
-    expect(arc!.motionAllowed).toBe(false);
+    expect(benchA!.motionAllowed).toBe(false);
     expect(changes()[1]).toMatchObject({ change: 2, by: 'station', changed: [{ site: 'bench-a', said: 'Motion is withdrawn: the station is reconnecting' }] });
     expect(model.changes.latest).toBe(2);
     // What a call alters through the model's own mutators is the agent's, the cameras a tree made with it.
     const { change } = model.changes.together(() => model.setLayout(row([component('bench', 'close', {}, { orbit: 'overhead' })])), 'agent');
     expect(change).toMatchObject({ change: 3, by: 'agent' });
     expect(change!.changed.map((changed) => changed.camera ?? changed.panel)).toEqual(expect.arrayContaining(['close', 'bench close']));
-    arc!.stop();
+    benchA!.stop();
   });
 
   it('logs lanes, the bench and the library where each is changed', () => {
@@ -543,13 +543,13 @@ describe('the arrangement of the screen is kept as it stood after each change', 
   const GAUGE = { name: 'kept-gauge', what: 'how warm the servos of one arm are', of: 'robot', parts: { bars: { bus: '$key', field: 'temperature', max: 80 } } };
 
   it('keeps every part by the change it stood after, and as found at 0: none is altered by what comes later', () => {
-    const arc = site('bench-a');
-    const session = arc.session;
-    const { model } = consoleOf(arc);
+    const benchA = site('bench-a');
+    const session = benchA.session;
+    const { model } = consoleOf(benchA);
     expect(model.arrangementAfter(0)).toEqual({
       tree: null,
       kinds: [],
-      sites: new Map([['bench-a', { attach: 1, bench: EMPTY_BENCH, cameras: arc.viewCameras, lanes: 'automatic', timeline: { follow: true, spanMs: 60_000, window: null, cursorMs: null } }]]),
+      sites: new Map([['bench-a', { attach: 1, bench: EMPTY_BENCH, cameras: benchA.viewCameras, lanes: 'automatic', timeline: { follow: true, spanMs: 60_000, window: null, cursorMs: null } }]]),
     });
     const stood: string[] = [written(model.arrangementAfter(0))];
     const made = (change: () => void): Arrangement => {
@@ -570,8 +570,8 @@ describe('the arrangement of the screen is kept as it stood after each change', 
     expect(at(bench).bench).toBe(session.bench.config);
     expect(at(tree).bench).toBe(EMPTY_BENCH);
     // A view camera.
-    const camera = made(() => arc.setViewCamera({ name: 'top', orbit: parseOrbit('overhead') }));
-    expect(at(camera).cameras).toBe(arc.viewCameras);
+    const camera = made(() => benchA.setViewCamera({ name: 'top', orbit: parseOrbit('overhead') }));
+    expect(at(camera).cameras).toBe(benchA.viewCameras);
     expect([...at(camera).cameras.keys()]).toEqual(['main', 'top']);
     expect([...at(bench).cameras.keys()]).toEqual(['main']);
     // The lanes. The session has seen nothing of a station here, so they are put by hand and told as the session tells of them.
@@ -583,7 +583,7 @@ describe('the arrangement of the screen is kept as it stood after each change', 
     expect(at(lanes).lanes).toEqual(['system/cpu']);
     expect(at(camera).lanes).toBe('automatic');
     // The timeline.
-    const timeline = made(() => arc.timeline.setSpan(300_000));
+    const timeline = made(() => benchA.timeline.setSpan(300_000));
     expect(at(timeline).timeline).toEqual({ follow: true, spanMs: 300_000, window: null, cursorMs: null });
     expect(at(lanes).timeline.spanMs).toBe(60_000);
     // The library.
@@ -603,25 +603,25 @@ describe('the arrangement of the screen is kept as it stood after each change', 
     expect(new Set(stood.slice(0, 7)).size).toBe(7);
     expect(stood[7]).toBe(stood[5]);
     // Motion is not of the arrangement, though it is a change: the arrangement stands as it stood.
-    arc.allowMotion(true);
+    benchA.allowMotion(true);
     expect(model.changes.latest).toBe(8);
     expect(written(model.arrangementAfter(8))).toBe(stood[7]);
   });
 
   it('keeps none for a change the log no longer keeps; as found stays for as long as the console runs', () => {
-    const arc = site('bench-a');
-    const { model, clock } = consoleOf(arc);
+    const benchA = site('bench-a');
+    const { model, clock } = consoleOf(benchA);
     // A run: a later change of the same gesture takes the place of the one before.
-    arc.timeline.setSpan(5_000);
+    benchA.timeline.setSpan(5_000);
     clock.now += 16;
-    arc.timeline.setSpan(15_000);
+    benchA.timeline.setSpan(15_000);
     expect(model.changes.since().changes.map((change) => change.change)).toEqual([2]);
     expect(model.arrangementAfter(1)).toBeNull();
     expect(model.arrangementAfter(2)!.sites.get('bench-a')!.timeline.spanMs).toBe(15_000);
     // More changes than are kept: the oldest go, and their arrangements with them.
     clock.now += 5_000;
     for (let change = 0; change < CHANGES_KEPT + 3; change += 1) {
-      arc.allowMotion(change % 2 === 0);
+      benchA.allowMotion(change % 2 === 0);
     }
     const kept = model.changes.since().changes.map((change) => change.change);
     expect(kept).toHaveLength(CHANGES_KEPT);
@@ -644,9 +644,9 @@ describe('the arrangement of the screen is kept as it stood after each change', 
     const keptConfig = { version: 2, things: {}, cameras: { [`camera:${THERMAL}`]: { label: 'Heat' } }, links: [] };
     vi.stubGlobal('localStorage', { getItem: (key: string) => (key.startsWith('normacore-cockpit.bench.') ? JSON.stringify(keptConfig) : null), setItem: () => undefined });
     try {
-      const arc = site('bench-a');
-      const session = arc.session;
-      const { model } = consoleOf(arc);
+      const benchA = site('bench-a');
+      const session = benchA.session;
+      const { model } = consoleOf(benchA);
       // A change made before the station has shown anything: the bench is not yet known for the one it is.
       model.setLayout(row([component('signals')]));
       expect(model.arrangementAfter(1)!.sites.get('bench-a')!.bench).toBe(EMPTY_BENCH);
@@ -734,21 +734,21 @@ describe('putting the arrangement back as it stood after a change', () => {
   };
 
   it('puts every part back as found after changes to every part, as one change that says of each whose change it was', async () => {
-    const arc = site('bench-a', await readFrames(40));
-    const session = arc.session;
-    const { model, agent, changes } = consoleOf(arc);
+    const benchA = site('bench-a', await readFrames(40));
+    const session = benchA.session;
+    const { model, agent, changes } = consoleOf(benchA);
     const found = written(model.arrangementAfter(0));
     const chosen = [...session.pinned];
     expect(chosen).toHaveLength(4);
 
     agent(() => model.setLayout(row([component('signals'), component('bench', 'close', {}, { orbit: 'overhead' })])));
     session.bench.apply([{ op: 'set', key: 'bus:5A00000001', change: { label: 'Lamp' } }]);
-    agent(() => arc.setViewCamera({ name: 'main', orbit: parseOrbit('overhead') }));
+    agent(() => benchA.setViewCamera({ name: 'main', orbit: parseOrbit('overhead') }));
     session.unpin(chosen[0]!);
     model.seek(BASE + 50_000);
     agent(() => expect(model.defineKind(GAUGE)).not.toBeNull());
     // Motion is a change, and no part of the arrangement: it is not put back.
-    arc.motionAllowed = true;
+    benchA.motionAllowed = true;
     model.changes.record({ site: 'bench-a', said: 'Motion is allowed: an agent may move its servos' });
     expect(model.changes.latest).toBe(7);
     expect(written(model.arrangement())).not.toBe(found);
@@ -789,21 +789,21 @@ describe('putting the arrangement back as it stood after a change', () => {
     expect(written(model.arrangementAfter(8))).toBe(found);
     expect(model.layout).toBeNull();
     expect(session.bench.config).toBe(EMPTY_BENCH);
-    expect([...arc.viewCameras.keys()]).toEqual(['main']);
+    expect([...benchA.viewCameras.keys()]).toEqual(['main']);
     expect(session.lanesAutomatic).toBe(true);
     expect(session.pinned).toHaveLength(4);
-    expect(arc.timeline.follow).toBe(true);
+    expect(benchA.timeline.follow).toBe(true);
     expect(kindOf('put-back-gauge')).toBeNull();
-    expect(arc.motionAllowed).toBe(true);
+    expect(benchA.motionAllowed).toBe(true);
   });
 
   it('puts a person\'s change back as it does an agent\'s, and says whose each was', () => {
-    const arc = site('bench-a');
-    const { model, agent } = consoleOf(arc);
-    arc.setViewCamera({ name: 'main', orbit: parseOrbit('overhead') });
-    agent(() => arc.setViewCamera({ name: 'main', orbit: parseOrbit('close') }));
-    arc.setViewCamera({ name: 'main', orbit: parseOrbit('overview') });
-    arc.timeline.setSpan(300_000);
+    const benchA = site('bench-a');
+    const { model, agent } = consoleOf(benchA);
+    benchA.setViewCamera({ name: 'main', orbit: parseOrbit('overhead') });
+    agent(() => benchA.setViewCamera({ name: 'main', orbit: parseOrbit('close') }));
+    benchA.setViewCamera({ name: 'main', orbit: parseOrbit('overview') });
+    benchA.timeline.setSpan(300_000);
     const { change } = agent(() => model.restore(0));
     expect(change!.changed).toEqual([
       { site: 'bench-a', camera: 'main', said: 'back as found; altered since by change 1 (a person), change 2 (the agent) and change 3 (a person)' },
@@ -812,14 +812,14 @@ describe('putting the arrangement back as it stood after a change', () => {
     // Back to after the person's first change: what the agent and the person did after it is put back, and the restore that undid it.
     const back = agent(() => model.restore(1)).change!;
     expect(back.changed).toEqual([{ site: 'bench-a', camera: 'main', said: 'back as after change 1; altered since by change 2 (the agent), change 3 (a person) and change 5 (the agent)' }]);
-    expect(arc.viewCamera('main')!.orbit).toEqual(parseOrbit('overhead'));
+    expect(benchA.viewCamera('main')!.orbit).toEqual(parseOrbit('overhead'));
   });
 
   it('is itself a change: a restore to the number before it puts back what it undid, and there is no other redo', () => {
-    const arc = site('bench-a');
-    const { model, agent } = consoleOf(arc);
+    const benchA = site('bench-a');
+    const { model, agent } = consoleOf(benchA);
     agent(() => model.setLayout(row([component('signals'), component('bench', 'close', {}, { orbit: 'overhead' })])));
-    arc.timeline.setSpan(300_000);
+    benchA.timeline.setSpan(300_000);
     const after = written(model.arrangementAfter(2));
     const undo = agent(() => model.restore(0)).change!;
     expect(undo.change).toBe(3);
@@ -843,26 +843,26 @@ describe('putting the arrangement back as it stood after a change', () => {
   // The bug it guards: a held change that could not be made is an entry of the log that altered nothing. Kept without an
   // arrangement, it could not be gone back to; counted among the changes that altered a part, a restore blamed it.
   it('keeps the arrangement as it stood through an entry that altered nothing, goes back to it, and names it for no part', () => {
-    const arc = site('bench-a');
-    const { model, agent } = consoleOf(arc);
-    agent(() => arc.setViewCamera({ name: 'main', orbit: parseOrbit('overhead') }));
+    const benchA = site('bench-a');
+    const { model, agent } = consoleOf(benchA);
+    agent(() => benchA.setViewCamera({ name: 'main', orbit: parseOrbit('overhead') }));
     const unmade = model.changes.unmade('views.camera was refused: there is no site "bench-b"', { by: 'agent', forMs: BASE });
     expect(unmade.change).toBe(2);
     expect(written(model.arrangementAfter(2))).toBe(written(model.arrangementAfter(1)));
-    arc.setViewCamera({ name: 'main', orbit: parseOrbit('close') });
+    benchA.setViewCamera({ name: 'main', orbit: parseOrbit('close') });
     // Back to the entry itself: the screen as it stood then, which is as it stood after the change before it.
     const back = agent(() => model.restore(2));
     expect(put(back.made).putBack).toEqual([{ part: { part: 'camera', site: 'bench-a', camera: 'main' }, altered: [{ change: 3, by: 'person' }] }]);
-    expect(arc.viewCamera('main')!.orbit).toEqual(parseOrbit('overhead'));
+    expect(benchA.viewCamera('main')!.orbit).toEqual(parseOrbit('overhead'));
     // Back as found, over it: the camera is said to have been altered by the changes that altered it, the entry not among them.
     const found = agent(() => model.restore(0)).change!;
     expect(found.changed).toEqual([{ site: 'bench-a', camera: 'main', said: 'back as found; altered since by change 1 (the agent), change 3 (a person) and change 4 (the agent)' }]);
   });
 
   it('puts lanes that were said back as said, in their order, and lanes that were the console\'s choice back to it, to choose anew', async () => {
-    const arc = site('bench-a', await readFrames(40));
-    const session = arc.session;
-    const { model, agent } = consoleOf(arc);
+    const benchA = site('bench-a', await readFrames(40));
+    const session = benchA.session;
+    const { model, agent } = consoleOf(benchA);
     session.setLanes([MEMORY, CPU]);
     agent(() => session.unpin(MEMORY));
     const said = agent(() => model.restore(1)).change!;
@@ -897,16 +897,16 @@ describe('putting the arrangement back as it stood after a change', () => {
   });
 
   it('leaves a site attached since as it is and does not attach again one taken out since: both are told, by id', () => {
-    const arc = site('bench-a');
+    const benchA = site('bench-a');
     const lab = site('bench-b');
-    const { model } = consoleOf(arc, lab);
+    const { model } = consoleOf(benchA, lab);
     lab.setViewCamera({ name: 'main', orbit: parseOrbit('overhead') });
     model.removeSite('bench-b');
     const field = site('field');
     (model as unknown as { add(site: SiteModel): void }).add(field);
     model.changes.record({ site: 'field', said: 'attached, at ws://field' });
     field.setViewCamera({ name: 'main', orbit: parseOrbit('close') });
-    arc.timeline.setSpan(300_000);
+    benchA.timeline.setSpan(300_000);
     const made = put(model.restore(0));
     expect(made).toEqual({
       putBack: [{ part: { part: 'timeline', site: 'bench-a' }, altered: [{ change: 5, by: 'person' }] }],
@@ -916,7 +916,7 @@ describe('putting the arrangement back as it stood after a change', () => {
     // The sites are the ones there were before the restore, and the one attached since is as it was.
     expect(model.sites.map((shown) => shown.id)).toEqual(['bench-a', 'field']);
     expect(field.viewCamera('main')!.orbit).toEqual(parseOrbit('close'));
-    expect(arc.timeline.spanMs).toBe(60_000);
+    expect(benchA.timeline.spanMs).toBe(60_000);
     // A site of the same id attached again is not the one that was there: it is left, and told as both.
     const again = site('bench-b');
     (model as unknown as { add(site: SiteModel): void }).add(again);
@@ -926,20 +926,20 @@ describe('putting the arrangement back as it stood after a change', () => {
   });
 
   it('refuses a change not made yet, and one whose arrangement is no longer kept, saying which is', () => {
-    const arc = site('bench-a');
-    const { model, clock } = consoleOf(arc);
+    const benchA = site('bench-a');
+    const { model, clock } = consoleOf(benchA);
     expect(model.restore(1)).toEqual({ problem: 'there is no change 1 yet: the latest is 0' });
     // A run: the change a later one of the same gesture took the place of.
-    arc.setViewCamera({ name: 'main', orbit: parseOrbit('overhead') });
-    arc.timeline.setSpan(5_000);
+    benchA.setViewCamera({ name: 'main', orbit: parseOrbit('overhead') });
+    benchA.timeline.setSpan(5_000);
     clock.now += 16;
-    arc.timeline.setSpan(15_000);
+    benchA.timeline.setSpan(15_000);
     expect(model.restore(2)).toEqual({ problem: 'change 2 is no longer kept: change 3, of the same gesture, took its place; the one kept before it is 1' });
     expect(model.restore(9)).toEqual({ problem: 'there is no change 9 yet: the latest is 3' });
     // More changes than are kept: the oldest are gone, and as found is not.
     clock.now += 5_000;
     for (let change = 0; change < CHANGES_KEPT + 2; change += 1) {
-      arc.allowMotion(change % 2 === 0);
+      benchA.allowMotion(change % 2 === 0);
     }
     const earliest = model.changes.since().changes[0]!.change;
     expect(model.restore(1)).toEqual({ problem: `change 1 is no longer kept: the earliest kept is ${earliest}, and 0, the console as found, always is` });
@@ -947,7 +947,7 @@ describe('putting the arrangement back as it stood after a change', () => {
     // What altered a part is told as far back as the changes are kept. The camera's change and the timeline's are gone from the log,
     // and whose they were with them: they are not laid on the earliest change kept, which altered neither. What a change still
     // kept altered is said of it.
-    arc.timeline.setSpan(30_000);
+    benchA.timeline.setSpan(30_000);
     const made = put(model.restore(0));
     expect(made.putBack).toEqual([
       { part: { part: 'camera', site: 'bench-a', camera: 'main' }, altered: [], unkept: true },
@@ -963,24 +963,24 @@ describe('putting the arrangement back as it stood after a change', () => {
   });
 
   it('says of a part nobody is logged as having altered that no change tells of it', () => {
-    const arc = site('bench-a');
-    const { model } = consoleOf(arc);
-    arc.setViewCamera({ name: 'main', orbit: parseOrbit('overhead') });
+    const benchA = site('bench-a');
+    const { model } = consoleOf(benchA);
+    benchA.setViewCamera({ name: 'main', orbit: parseOrbit('overhead') });
     // A timeline held, and its window moved by the console itself as the recording grew: no change, and not as it stood.
     model.seek(BASE + 50_000);
-    arc.timeline.window = { startMs: arc.timeline.window.startMs + 1000, endMs: arc.timeline.window.endMs + 1000 };
+    benchA.timeline.window = { startMs: benchA.timeline.window.startMs + 1000, endMs: benchA.timeline.window.endMs + 1000 };
     expect(put(model.restore(2)).putBack).toEqual([{ part: { part: 'timeline', site: 'bench-a' }, altered: [] }]);
     expect(model.changes.get(3)!.changed).toEqual([{ site: 'bench-a', said: 'its timeline is back as after change 2; altered since by no change the log tells of' }]);
   });
 
   it('says when the screen shows what it put back at rest: the panels\' travel and a camera\'s glide are in it', () => {
-    const arc = site('bench-a');
-    const { model, clock, agent } = consoleOf(arc);
+    const benchA = site('bench-a');
+    const { model, clock, agent } = consoleOf(benchA);
     const first = row([component('bench'), component('signals')]);
     const second = row([component('signals'), component('bench')]);
     // As found: a camera that takes three seconds over a move, and the bench before the signals.
     model.changes.asFound(() => {
-      arc.setViewCamera({ name: 'main', orbit: { ...parseOrbit('overhead'), travel: 3 } });
+      benchA.setViewCamera({ name: 'main', orbit: { ...parseOrbit('overhead'), travel: 3 } });
       model.setLayout(first);
     });
     model.compose(viewport, DEFAULT_THEME as HudTheme, undefined, 0);
@@ -1008,7 +1008,7 @@ describe('putting the arrangement back as it stood after a change', () => {
     model.compose(viewport, DEFAULT_THEME as HudTheme, undefined, 120_000);
     model.compose(viewport, DEFAULT_THEME as HudTheme, undefined, 180_000);
     clock.now += 60_000;
-    arc.setViewCamera({ name: 'main', orbit: parseOrbit('close') });
+    benchA.setViewCamera({ name: 'main', orbit: parseOrbit('close') });
     const camera = agent(() => model.restore(2)).change;
     expect(camera).toMatchObject({ change: 4, atMs: clock.now, doneAtMs: clock.now + 3000 });
     expect(camera!.changed).toEqual([{ site: 'bench-a', camera: 'main', said: 'back as after change 2; altered since by change 3 (a person)' }]);

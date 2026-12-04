@@ -27,9 +27,9 @@ describe('whether a box is in a camera\'s frame', () => {
     const near = pose;
     // The same box, seen by the camera at the origin but not by one looking the other way.
     const away: VisibilityPose = { ...pose, direction: [0, 0, 1], position: [0, 0, -10] };
-    const report = visibilityReport('default', [{ id: 'arc:bus:A|0', label: 'Arm', sight: box([0, 0, 0]) }], [near, away]);
+    const report = visibilityReport('default', [{ id: 'bench-a:bus:A|0', label: 'Arm', sight: box([0, 0, 0]) }], [near, away]);
     expect(report).toMatchObject({ view: 'default', samples: 2, overall: 0.5, min: 0, max: 1 });
-    expect(report.objects).toEqual([{ id: 'arc:bus:A|0', label: 'Arm', seen: 1, visible: 0.5 }]);
+    expect(report.objects).toEqual([{ id: 'bench-a:bus:A|0', label: 'Arm', seen: 1, visible: 0.5 }]);
     expect(visibilityReport('default', [], [near])).toMatchObject({ objects: [], overall: 0, min: 0, max: 0 });
   });
 });

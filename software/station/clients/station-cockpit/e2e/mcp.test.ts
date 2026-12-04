@@ -333,17 +333,17 @@ describe('the console as an MCP server', () => {
     }
 
     // The moment comes out of a tool's arguments as it was written, and the rest are the method's.
-    expect(callOf('views_camera', { site: 'arc', camera: 'main', orbit: 'overview', atMs: 1_760_000_005_000 })).toEqual({ method: 'views.camera', params: { camera: 'main', orbit: 'overview' }, site: 'arc', atMs: 1_760_000_005_000 });
+    expect(callOf('views_camera', { site: 'bench-a', camera: 'main', orbit: 'overview', atMs: 1_760_000_005_000 })).toEqual({ method: 'views.camera', params: { camera: 'main', orbit: 'overview' }, site: 'bench-a', atMs: 1_760_000_005_000 });
     expect(callOf('layout_set', { tree: { kind: 'bench' }, atMs: 1_760_000_005_000 })).toEqual({ method: 'layout.set', params: { kind: 'bench' }, atMs: 1_760_000_005_000 });
     expect(callOf('layout_remove', { panel: 'signals', atMs: 1_760_000_005_000 })).toEqual({ method: 'layout.remove', params: { panel: 'signals' }, atMs: 1_760_000_005_000 });
     expect(callOf('layout_reset', { atMs: 1_760_000_005_000 })).toEqual({ method: 'layout.reset', params: {}, atMs: 1_760_000_005_000 });
     expect(callOf('sites_seek', { ago: 30, atMs: 1_760_000_005_000 })).toEqual({ method: 'sites.seek', params: { ago: 30 }, atMs: 1_760_000_005_000 });
-    expect(callOf('bench_reset', { site: 'arc', atMs: 1_760_000_005_000 })).toEqual({ method: 'bench.reset', params: null, site: 'arc', atMs: 1_760_000_005_000 });
+    expect(callOf('bench_reset', { site: 'bench-a', atMs: 1_760_000_005_000 })).toEqual({ method: 'bench.reset', params: null, site: 'bench-a', atMs: 1_760_000_005_000 });
     // A verb is strict about its fields, so neither the site nor the moment is left among them.
-    expect(callOf('layout_resize', { site: 'arc', panel: 'timeline', weight: 0.6, atMs: 1_760_000_005_000 })).toEqual({ method: 'layout.resize', params: { panel: 'timeline', weight: 0.6 }, site: 'arc', atMs: 1_760_000_005_000 });
-    expect(callOf('bench_set', { site: 'arc', thing: 'Lamp', label: 'Desk lamp', atMs: 1_760_000_005_000 })).toEqual({ method: 'bench.set', params: { thing: 'Lamp', label: 'Desk lamp' }, site: 'arc', atMs: 1_760_000_005_000 });
+    expect(callOf('layout_resize', { site: 'bench-a', panel: 'timeline', weight: 0.6, atMs: 1_760_000_005_000 })).toEqual({ method: 'layout.resize', params: { panel: 'timeline', weight: 0.6 }, site: 'bench-a', atMs: 1_760_000_005_000 });
+    expect(callOf('bench_set', { site: 'bench-a', thing: 'Lamp', label: 'Desk lamp', atMs: 1_760_000_005_000 })).toEqual({ method: 'bench.set', params: { thing: 'Lamp', label: 'Desk lamp' }, site: 'bench-a', atMs: 1_760_000_005_000 });
     // Out of a tool's that takes none too, so that the console refuses it in words: motion, and a read.
-    expect(callOf('servos_move', { site: 'arc', bus: 'SER', motor: 1, by: 10, atMs: 1_760_000_005_000 })).toEqual({ method: 'servos.move', params: { bus: 'SER', motor: 1, by: 10 }, site: 'arc', atMs: 1_760_000_005_000 });
+    expect(callOf('servos_move', { site: 'bench-a', bus: 'SER', motor: 1, by: 10, atMs: 1_760_000_005_000 })).toEqual({ method: 'servos.move', params: { bus: 'SER', motor: 1, by: 10 }, site: 'bench-a', atMs: 1_760_000_005_000 });
     expect(callOf('console_changes', { since: 3, atMs: 1_760_000_005_000 })).toEqual({ method: 'console.changes', params: { since: 3 }, atMs: 1_760_000_005_000 });
     // As it was written, whatever it is: the console says what is wrong with it.
     expect(callOf('views_camera', { atMs: '14:02:11' })).toEqual({ method: 'views.camera', params: null, atMs: '14:02:11' });
@@ -352,19 +352,19 @@ describe('the console as an MCP server', () => {
     expect(callOf('console_restore', { to: 3 })).toEqual({ method: 'console.restore', params: { to: 3 } });
 
     // A tool's call carries it to the console beside the parameters.
-    await answerTo({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'views_camera', arguments: { site: 'arc', camera: 'main', orbit: 'overview', atMs: 1_760_000_005_000 } } }, call, server, METHODS);
-    expect(asked.at(-1)).toEqual({ method: 'views.camera', params: { camera: 'main', orbit: 'overview' }, site: 'arc', atMs: 1_760_000_005_000 });
+    await answerTo({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'views_camera', arguments: { site: 'bench-a', camera: 'main', orbit: 'overview', atMs: 1_760_000_005_000 } } }, call, server, METHODS);
+    expect(asked.at(-1)).toEqual({ method: 'views.camera', params: { camera: 'main', orbit: 'overview' }, site: 'bench-a', atMs: 1_760_000_005_000 });
     await answerTo({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'layout_remove', arguments: { panel: 'signals' } } }, call, server, METHODS);
     expect(asked.at(-1)).toEqual({ method: 'layout.remove', params: { panel: 'signals' } });
     // What is waiting is read as any answer is: the words first, then the rest with when the answer is.
     const held = toolResult({
       ok: true,
-      result: { waiting: { atMs: 1_760_000_005_000, method: 'views.camera', site: 'arc' }, words: 'Held: views.camera for arc will be made at 14:02:11, in 5.0 s.' },
+      result: { waiting: { atMs: 1_760_000_005_000, method: 'views.camera', site: 'bench-a' }, words: 'Held: views.camera for bench-a will be made at 14:02:11, in 5.0 s.' },
       console: { nowMs: 1_760_000_000_000, change: 7, drawn: 7, waiting: 1 },
     });
     expect(held.isError).toBeUndefined();
-    expect(held.content[0]!.text.split('\n\n')[0]).toBe('Held: views.camera for arc will be made at 14:02:11, in 5.0 s.');
-    expect(JSON.parse(held.content[0]!.text.split('\n\n')[1]!)).toEqual({ waiting: { atMs: 1_760_000_005_000, method: 'views.camera', site: 'arc' }, console: { nowMs: 1_760_000_000_000, change: 7, drawn: 7, waiting: 1 } });
+    expect(held.content[0]!.text.split('\n\n')[0]).toBe('Held: views.camera for bench-a will be made at 14:02:11, in 5.0 s.');
+    expect(JSON.parse(held.content[0]!.text.split('\n\n')[1]!)).toEqual({ waiting: { atMs: 1_760_000_005_000, method: 'views.camera', site: 'bench-a' }, console: { nowMs: 1_760_000_000_000, change: 7, drawn: 7, waiting: 1 } });
     // A client is told of it as it connects.
     expect(INSTRUCTIONS).toContain('`atMs`');
     expect(INSTRUCTIONS).toContain('At most 32 are held, 10 minutes ahead at most');
@@ -380,8 +380,8 @@ describe('the console as an MCP server', () => {
     // A verb's arguments are the method's parameters as they were written; the site it is for comes out of them, to travel beside the rest.
     await callTool('layout_resize', { panel: 'bench', weight: 2 });
     expect(asked.at(-1)).toEqual({ method: 'layout.resize', params: { panel: 'bench', weight: 2 } });
-    await callTool('layout_place', { site: 'bench-b-lan', kind: 'camera', key: 'Camera 1', beside: 'bench', besideSite: 'arc', side: 'right', weight: 0.5 });
-    expect(asked.at(-1)).toEqual({ method: 'layout.place', params: { kind: 'camera', key: 'Camera 1', beside: 'bench', besideSite: 'arc', side: 'right', weight: 0.5 }, site: 'bench-b-lan' });
+    await callTool('layout_place', { site: 'bench-b-lan', kind: 'camera', key: 'Camera 1', beside: 'bench', besideSite: 'bench-a', side: 'right', weight: 0.5 });
+    expect(asked.at(-1)).toEqual({ method: 'layout.place', params: { kind: 'camera', key: 'Camera 1', beside: 'bench', besideSite: 'bench-a', side: 'right', weight: 0.5 }, site: 'bench-b-lan' });
     await callTool('layout_swap', { panel: 'bench', with: 'signals', withSite: 'bench-b-lan' });
     expect(asked.at(-1)).toEqual({ method: 'layout.swap', params: { panel: 'bench', with: 'signals', withSite: 'bench-b-lan' } });
     await callTool('bench_set', { thing: 'bus:a|1', label: 'Left' });
@@ -402,50 +402,50 @@ describe('the console as an MCP server', () => {
     await callTool('bench_paint', { site: 'bench-b-lan', thing: 'Left', link: 'wrist', part: 'servos', baseColor: '#111111', roughness: 0.4 });
     expect(asked.at(-1)).toEqual({ method: 'bench.paint', params: { thing: 'Left', link: 'wrist', part: 'servos', baseColor: '#111111', roughness: 0.4 }, site: 'bench-b-lan' });
     // A tool over several sites carries their ids in its parameters, like any other parameter.
-    await callTool('sites_seek', { toMs: 1_760_000_000_000, sites: ['arc', 'bench-b-lan'] });
-    expect(asked.at(-1)).toEqual({ method: 'sites.seek', params: { toMs: 1_760_000_000_000, sites: ['arc', 'bench-b-lan'] } });
+    await callTool('sites_seek', { toMs: 1_760_000_000_000, sites: ['bench-a', 'bench-b-lan'] });
+    expect(asked.at(-1)).toEqual({ method: 'sites.seek', params: { toMs: 1_760_000_000_000, sites: ['bench-a', 'bench-b-lan'] } });
     await callTool('sites_live');
     expect(asked.at(-1)).toEqual({ method: 'sites.live', params: null });
     // A station is attached by the address alone; a site to remove travels beside the call, as a bench call's site does.
     await callTool('sites_add', { address: 'robot.local:8889' });
     expect(asked.at(-1)).toEqual({ method: 'sites.add', params: { address: 'robot.local:8889' } });
-    await callTool('sites_remove', { site: 'arc' });
-    expect(asked.at(-1)).toEqual({ method: 'sites.remove', params: null, site: 'arc' });
+    await callTool('sites_remove', { site: 'bench-a' });
+    expect(asked.at(-1)).toEqual({ method: 'sites.remove', params: null, site: 'bench-a' });
     // The servo tools take the site out of their arguments too, and keep the bus and motor as parameters.
-    await callTool('servos_list', { site: 'arc' });
-    expect(asked.at(-1)).toEqual({ method: 'servos.list', params: null, site: 'arc' });
-    await callTool('servos_move', { site: 'arc', bus: 'SER', motor: 1, by: 10 });
-    expect(asked.at(-1)).toEqual({ method: 'servos.move', params: { bus: 'SER', motor: 1, by: 10 }, site: 'arc' });
-    await callTool('servos_release', { site: 'arc', bus: 'SER' });
-    expect(asked.at(-1)).toEqual({ method: 'servos.release', params: { bus: 'SER' }, site: 'arc' });
+    await callTool('servos_list', { site: 'bench-a' });
+    expect(asked.at(-1)).toEqual({ method: 'servos.list', params: null, site: 'bench-a' });
+    await callTool('servos_move', { site: 'bench-a', bus: 'SER', motor: 1, by: 10 });
+    expect(asked.at(-1)).toEqual({ method: 'servos.move', params: { bus: 'SER', motor: 1, by: 10 }, site: 'bench-a' });
+    await callTool('servos_release', { site: 'bench-a', bus: 'SER' });
+    expect(asked.at(-1)).toEqual({ method: 'servos.release', params: { bus: 'SER' }, site: 'bench-a' });
     // A robot and a joint by their names, and a step in degrees, travel as they were written: the console finds what they name.
-    await callTool('servos_move', { site: 'arc', robot: 'Lamp', joint: 'shoulder', byDeg: 5 });
-    expect(asked.at(-1)).toEqual({ method: 'servos.move', params: { robot: 'Lamp', joint: 'shoulder', byDeg: 5 }, site: 'arc' });
+    await callTool('servos_move', { site: 'bench-a', robot: 'Lamp', joint: 'shoulder', byDeg: 5 });
+    expect(asked.at(-1)).toEqual({ method: 'servos.move', params: { robot: 'Lamp', joint: 'shoulder', byDeg: 5 }, site: 'bench-a' });
     // The view tools take the site out too; the camera and view travel as parameters.
-    await callTool('views_list', { site: 'arc' });
-    expect(asked.at(-1)).toEqual({ method: 'views.list', params: null, site: 'arc' });
-    await callTool('views_camera', { site: 'arc', camera: 'close', orbit: { preset: 'close' } });
-    expect(asked.at(-1)).toEqual({ method: 'views.camera', params: { camera: 'close', orbit: { preset: 'close' } }, site: 'arc' });
-    await callTool('views_view', { site: 'arc', view: 'default', camera: 'close' });
-    expect(asked.at(-1)).toEqual({ method: 'views.view', params: { view: 'default', camera: 'close' }, site: 'arc' });
-    await callTool('views_remove', { site: 'arc', camera: 'close' });
-    expect(asked.at(-1)).toEqual({ method: 'views.remove', params: { camera: 'close' }, site: 'arc' });
-    await callTool('views_visibility', { site: 'arc', view: 'default', samples: 8 });
-    expect(asked.at(-1)).toEqual({ method: 'views.visibility', params: { view: 'default', samples: 8 }, site: 'arc' });
+    await callTool('views_list', { site: 'bench-a' });
+    expect(asked.at(-1)).toEqual({ method: 'views.list', params: null, site: 'bench-a' });
+    await callTool('views_camera', { site: 'bench-a', camera: 'close', orbit: { preset: 'close' } });
+    expect(asked.at(-1)).toEqual({ method: 'views.camera', params: { camera: 'close', orbit: { preset: 'close' } }, site: 'bench-a' });
+    await callTool('views_view', { site: 'bench-a', view: 'default', camera: 'close' });
+    expect(asked.at(-1)).toEqual({ method: 'views.view', params: { view: 'default', camera: 'close' }, site: 'bench-a' });
+    await callTool('views_remove', { site: 'bench-a', camera: 'close' });
+    expect(asked.at(-1)).toEqual({ method: 'views.remove', params: { camera: 'close' }, site: 'bench-a' });
+    await callTool('views_visibility', { site: 'bench-a', view: 'default', samples: 8 });
+    expect(asked.at(-1)).toEqual({ method: 'views.visibility', params: { view: 'default', samples: 8 }, site: 'bench-a' });
     // The signal tools take the site out too; the signals and the stretch travel as parameters.
-    await callTool('signals_history', { site: 'arc', signal: { robot: 'bus:a|1', joint: 3 }, fromFrame: 10, toFrame: 20 });
-    expect(asked.at(-1)).toEqual({ method: 'signals.history', params: { signal: { robot: 'bus:a|1', joint: 3 }, fromFrame: 10, toFrame: 20 }, site: 'arc' });
-    await callTool('signals_pin', { site: 'arc', signals: ['system#cpu[0].usage'], only: true });
-    expect(asked.at(-1)).toEqual({ method: 'signals.pin', params: { signals: ['system#cpu[0].usage'], only: true }, site: 'arc' });
-    await callTool('signals_pin', { site: 'arc', robot: 'Lamp', joint: 'shoulder', field: 'current' });
-    expect(asked.at(-1)).toEqual({ method: 'signals.pin', params: { robot: 'Lamp', joint: 'shoulder', field: 'current' }, site: 'arc' });
+    await callTool('signals_history', { site: 'bench-a', signal: { robot: 'bus:a|1', joint: 3 }, fromFrame: 10, toFrame: 20 });
+    expect(asked.at(-1)).toEqual({ method: 'signals.history', params: { signal: { robot: 'bus:a|1', joint: 3 }, fromFrame: 10, toFrame: 20 }, site: 'bench-a' });
+    await callTool('signals_pin', { site: 'bench-a', signals: ['system#cpu[0].usage'], only: true });
+    expect(asked.at(-1)).toEqual({ method: 'signals.pin', params: { signals: ['system#cpu[0].usage'], only: true }, site: 'bench-a' });
+    await callTool('signals_pin', { site: 'bench-a', robot: 'Lamp', joint: 'shoulder', field: 'current' });
+    expect(asked.at(-1)).toEqual({ method: 'signals.pin', params: { robot: 'Lamp', joint: 'shoulder', field: 'current' }, site: 'bench-a' });
     // A read's narrowing travels as it was written, its site beside the rest: the console finds what it names, and says what is not there.
-    await callTool('console_describe', { site: 'arc', robot: 'Lamp', detail: 'problems' });
-    expect(asked.at(-1)).toEqual({ method: 'console.describe', params: { robot: 'Lamp', detail: 'problems' }, site: 'arc' });
-    await callTool('servos_list', { site: 'arc', robot: 'Lamp', joint: 'shoulder', detail: 'full' });
-    expect(asked.at(-1)).toEqual({ method: 'servos.list', params: { robot: 'Lamp', joint: 'shoulder', detail: 'full' }, site: 'arc' });
-    await callTool('signals_history', { site: 'arc', robot: 'Lamp', joint: 'shoulder', ago: 20 });
-    expect(asked.at(-1)).toEqual({ method: 'signals.history', params: { robot: 'Lamp', joint: 'shoulder', ago: 20 }, site: 'arc' });
+    await callTool('console_describe', { site: 'bench-a', robot: 'Lamp', detail: 'problems' });
+    expect(asked.at(-1)).toEqual({ method: 'console.describe', params: { robot: 'Lamp', detail: 'problems' }, site: 'bench-a' });
+    await callTool('servos_list', { site: 'bench-a', robot: 'Lamp', joint: 'shoulder', detail: 'full' });
+    expect(asked.at(-1)).toEqual({ method: 'servos.list', params: { robot: 'Lamp', joint: 'shoulder', detail: 'full' }, site: 'bench-a' });
+    await callTool('signals_history', { site: 'bench-a', robot: 'Lamp', joint: 'shoulder', ago: 20 });
+    expect(asked.at(-1)).toEqual({ method: 'signals.history', params: { robot: 'Lamp', joint: 'shoulder', ago: 20 }, site: 'bench-a' });
     await callTool('layout_get', { site: 'bench-b-lan' });
     expect(asked.at(-1)).toEqual({ method: 'layout.get', params: null, site: 'bench-b-lan' });
     // A tool that is about no site leaves a "site" where it is, with the arguments: the console says it was not expected.
@@ -464,12 +464,12 @@ describe('the console as an MCP server', () => {
     const shown = { nowMs: 1_760_000_000_000, change: 4, drawn: 4 };
     const behind = { nowMs: 1_760_000_000_000, change: 5, drawn: 4 };
     // In the JSON an agent reads, after whatever the answer says.
-    expect(text({ ok: true, result: { site: 'arc', lanes: [] }, console: shown })).toBe(JSON.stringify({ site: 'arc', lanes: [], console: shown }, null, 2));
-    expect(text({ ok: true, result: { words: 'One lane.', site: 'arc' }, console: shown })).toBe(`One lane.\n\n${JSON.stringify({ site: 'arc', console: shown }, null, 2)}`);
+    expect(text({ ok: true, result: { site: 'bench-a', lanes: [] }, console: shown })).toBe(JSON.stringify({ site: 'bench-a', lanes: [], console: shown }, null, 2));
+    expect(text({ ok: true, result: { words: 'One lane.', site: 'bench-a' }, console: shown })).toBe(`One lane.\n\n${JSON.stringify({ site: 'bench-a', console: shown }, null, 2)}`);
     // A change's receipt reads the same way: its sentence, then the receipt and the stamp, and nothing of the state after.
-    const receipt = { change: 4, by: 'agent', atMs: 1_760_000_000_000, doneAtMs: 1_760_000_000_000, changed: [{ site: 'arc', robot: 'bus:5A00000001', said: 'label is now "Lamp"' }] };
-    expect(text({ ok: true, result: { receipt, words: 'Change 4: arc, robot bus:5A00000001: label is now "Lamp".' }, console: shown })).toBe(
-      `Change 4: arc, robot bus:5A00000001: label is now "Lamp".\n\n${JSON.stringify({ receipt, console: shown }, null, 2)}`,
+    const receipt = { change: 4, by: 'agent', atMs: 1_760_000_000_000, doneAtMs: 1_760_000_000_000, changed: [{ site: 'bench-a', robot: 'bus:5A00000001', said: 'label is now "Lamp"' }] };
+    expect(text({ ok: true, result: { receipt, words: 'Change 4: bench-a, robot bus:5A00000001: label is now "Lamp".' }, console: shown })).toBe(
+      `Change 4: bench-a, robot bus:5A00000001: label is now "Lamp".\n\n${JSON.stringify({ receipt, console: shown }, null, 2)}`,
     );
     // A list has no place for it: it follows the list.
     expect(text({ ok: true, result: [1, 2], console: shown })).toBe(`${JSON.stringify([1, 2], null, 2)}\n\n${JSON.stringify({ console: shown })}`);
@@ -480,7 +480,7 @@ describe('the console as an MCP server', () => {
     });
     expect(text({ ok: false, error: { message: 'the console has no window' } })).toBe('the console has no window');
     // Behind the latest change, an answer without words of its own is told so first; a drawing, after it.
-    expect(text({ ok: true, result: { site: 'arc' }, console: behind })).toBe(`The screen shows change 4: change 5 is not drawn yet.\n\n${JSON.stringify({ site: 'arc', console: behind }, null, 2)}`);
+    expect(text({ ok: true, result: { site: 'bench-a' }, console: behind })).toBe(`The screen shows change 4: change 5 is not drawn yet.\n\n${JSON.stringify({ site: 'bench-a', console: behind }, null, 2)}`);
     expect(text({ ok: true, result: { sketch: ['bench  [10 × 10]'], default: true }, console: behind })).toBe(`bench  [10 × 10]\n\nThe screen shows change 4: change 5 is not drawn yet.\n\n${JSON.stringify({ default: true, console: behind }, null, 2)}`);
   });
 
@@ -488,11 +488,11 @@ describe('the console as an MCP server', () => {
     // Catches every problem said twice, in the words and again in the JSON beside them: it doubled what the cheapest read costs.
     const text = (answer: AgentAnswer): string => toolResult(answer).content[0]!.text;
     const wrong = [
-      { site: 'arc', robot: 'Lamp', joint: 'shoulder', said: "Lamp's shoulder: motor 12 has status 8; clear the fault before moving it" },
-      { site: 'arc', said: 'the station is not connected (reconnecting)' },
+      { site: 'bench-a', robot: 'Lamp', joint: 'shoulder', said: "Lamp's shoulder: motor 12 has status 8; clear the fault before moving it" },
+      { site: 'bench-a', said: 'the station is not connected (reconnecting)' },
     ];
     const words = `What is wrong on the console:\n- ${wrong[0]!.said}\n- ${wrong[1]!.said}`;
-    expect(text({ ok: true, result: { words, wrong } })).toBe(`${words}\n\n${JSON.stringify({ wrong: [{ site: 'arc', robot: 'Lamp', joint: 'shoulder' }, { site: 'arc' }] }, null, 2)}`);
+    expect(text({ ok: true, result: { words, wrong } })).toBe(`${words}\n\n${JSON.stringify({ wrong: [{ site: 'bench-a', robot: 'Lamp', joint: 'shoulder' }, { site: 'bench-a' }] }, null, 2)}`);
     expect(text({ ok: true, result: { words: 'Nothing is wrong on the console.', wrong: [] } })).toBe('Nothing is wrong on the console.\n\n{\n  "wrong": []\n}');
     // An answer with no words of its own has nowhere else to say them, and keeps each whole.
     expect(text({ ok: true, result: { wrong } })).toBe(JSON.stringify({ wrong }, null, 2));
@@ -574,9 +574,9 @@ describe('the console as an MCP server', () => {
     expect(taken).toHaveLength(4);
 
     // A screen that had not settled in time is pictured all the same, with what was still moving said beside it.
-    const moving = consoleAnswering({ 'console.wait': { ok: true, result: { done: false, change: 41, waitedMs: 3000, doneAtMs: null, still: ['arc view default: robot r still arriving'] } } });
+    const moving = consoleAnswering({ 'console.wait': { ok: true, result: { done: false, change: 41, waitedMs: 3000, doneAtMs: null, still: ['bench-a view default: robot r still arriving'] } } });
     const unsettled = (await answerTo({ jsonrpc: '2.0', id: 14, method: 'tools/call', params: { name: 'screenshot' } }, moving.call, withScreen, METHODS)) as { result: { content: { text?: string }[] } };
-    expect(unsettled.result.content[0]!.text).toBe("The console's window as it is now, 1616 × 1016 pixels: its own size. The screen had not settled after 3 s; still on its way: arc view default: robot r still arriving.");
+    expect(unsettled.result.content[0]!.text).toBe("The console's window as it is now, 1616 × 1016 pixels: its own size. The screen had not settled after 3 s; still on its way: bench-a view default: robot r still arriving.");
 
     // The caption says which change the picture shows and when its frame was drawn, as the console said in answering.
     const at = new Date(2026, 0, 5, 14, 2, 43).getTime();
@@ -628,7 +628,7 @@ describe('the console as an MCP server', () => {
   });
 
   it('gives a picture of one panel, cropped to the rectangle the page says it has, with the panel and the site said', async () => {
-    const lamp = { site: 'arc', panel: 'servo-panel bus:5A00000001', kind: 'servo-panel', key: 'bus:5A00000001', title: 'Lamp', rect: { x: 10, y: 20, w: 300, h: 200 } };
+    const lamp = { site: 'bench-a', panel: 'servo-panel bus:5A00000001', kind: 'servo-panel', key: 'bus:5A00000001', title: 'Lamp', rect: { x: 10, y: 20, w: 300, h: 200 } };
     const { call, asked } = consoleAnswering({ 'screen.panel': { ok: true, result: lamp } });
     const taken: { scale: number; format: string; rect?: { x: number; y: number; w: number; h: number } }[] = [];
     const capture: Capture = async (askedFor) => {
@@ -641,7 +641,7 @@ describe('the console as an MCP server', () => {
     // The page is asked which panel that is and where the screen has it, after the wait; the picture is the window's, cropped to it.
     expect((await shot({ panel: 'Lamp' })).result).toEqual({
       content: [
-        { type: 'text', text: "The panel servo-panel bus:5A00000001 (Lamp) of arc as it is now, cropped from the console's window, 300 × 200 pixels: its own size." },
+        { type: 'text', text: "The panel servo-panel bus:5A00000001 (Lamp) of bench-a as it is now, cropped from the console's window, 300 × 200 pixels: its own size." },
         { type: 'image', data: Buffer.from('a panel').toString('base64'), mimeType: 'image/png' },
       ],
     });
@@ -652,20 +652,20 @@ describe('the console as an MCP server', () => {
     ]);
     expect(taken).toEqual([{ scale: 1, format: 'png', rect: { x: 10, y: 20, w: 300, h: 200 } }]);
     // The site travels beside what is asked, as it does for every call about one site; the size and the format are the picture's.
-    expect((await shot({ site: 'arc', panel: ' servo-panel bus:5A00000001 ', scale: 0.5, format: 'jpeg', settle: false })).result).toEqual({
+    expect((await shot({ site: 'bench-a', panel: ' servo-panel bus:5A00000001 ', scale: 0.5, format: 'jpeg', settle: false })).result).toEqual({
       content: [
-        { type: 'text', text: "The panel servo-panel bus:5A00000001 (Lamp) of arc as it is now, cropped from the console's window, 150 × 100 pixels: smaller than its own size." },
+        { type: 'text', text: "The panel servo-panel bus:5A00000001 (Lamp) of bench-a as it is now, cropped from the console's window, 150 × 100 pixels: smaller than its own size." },
         { type: 'image', data: Buffer.from('a panel').toString('base64'), mimeType: 'image/jpeg' },
       ],
     });
     expect(asked.slice(3)).toEqual([
       { method: 'agent.describe', params: null },
-      { method: 'screen.panel', params: { panel: 'servo-panel bus:5A00000001', scale: 0.5, format: 'jpeg' }, site: 'arc' },
+      { method: 'screen.panel', params: { panel: 'servo-panel bus:5A00000001', scale: 0.5, format: 'jpeg' }, site: 'bench-a' },
     ]);
     expect(taken.at(-1)).toEqual({ scale: 0.5, format: 'jpeg', rect: { x: 10, y: 20, w: 300, h: 200 } });
     // A panel that shows no title is said by what it is called alone: a bench view is one.
-    const view = consoleAnswering({ 'screen.panel': { ok: true, result: { site: 'arc', panel: 'bench close', kind: 'bench', key: 'close', rect: { x: 0, y: 0, w: 300, h: 200 } } } });
-    expect((await shot({ panel: 'bench close' }, view.call)).result.content[0]!.text).toBe("The panel bench close of arc as it is now, cropped from the console's window, 300 × 200 pixels: its own size.");
+    const view = consoleAnswering({ 'screen.panel': { ok: true, result: { site: 'bench-a', panel: 'bench close', kind: 'bench', key: 'close', rect: { x: 0, y: 0, w: 300, h: 200 } } } });
+    expect((await shot({ panel: 'bench close' }, view.call)).result.content[0]!.text).toBe("The panel bench close of bench-a as it is now, cropped from the console's window, 300 × 200 pixels: its own size.");
 
     // What is asked for wrongly is the protocol's error, said so that an agent corrects it; the page is asked nothing and nothing is taken.
     const before = { asked: asked.length, taken: taken.length };
@@ -678,7 +678,7 @@ describe('the console as an MCP server', () => {
     // A panel is a name: not a kind and a key apart, and not a rectangle.
     await wrong({ panel: { kind: 'camera', key: 'camera:top' } }, 'by its kind and its key ("bench", "bench close", "camera camera:top")');
     await wrong({ panel: 'bench', site: 3 }, '"site" is the id of the site the panel is in');
-    await wrong({ site: 'arc' }, '"site" is the site of the panel a picture is of, and goes with "panel"');
+    await wrong({ site: 'bench-a' }, '"site" is the site of the panel a picture is of, and goes with "panel"');
     await wrong({ panel: 'bench', view: 'close' }, '"screenshot" takes site, panel, scale, format and settle; not "view"');
     await wrong({ panel: 'bench', scale: 3 }, "the picture's size as a multiple of the window's own, or of the panel's");
     expect({ asked: asked.length, taken: taken.length }).toEqual(before);
@@ -686,9 +686,9 @@ describe('the console as an MCP server', () => {
     // What the page refuses is the tool's error, in the page's words, and no picture is taken: a name that fits no panel
     // is answered with what the panels are called, and a panel with nothing to picture with why.
     for (const message of [
-      'there is no panel "close" on site arc; its panels are bench, bench close, camera camera:top (Top camera), signals, timeline',
-      'the panel timeline of arc shows nothing: the site has no recording to show yet',
-      'the panel bench of arc has no rectangle on the screen yet: no scene has placed it; wait for the console to draw it',
+      'there is no panel "close" on site bench-a; its panels are bench, bench close, camera camera:top (Top camera), signals, timeline',
+      'the panel timeline of bench-a shows nothing: the site has no recording to show yet',
+      'the panel bench of bench-a has no rectangle on the screen yet: no scene has placed it; wait for the console to draw it',
     ]) {
       const refusing = consoleAnswering({ 'screen.panel': { ok: false, error: { message } } });
       // oxlint-disable-next-line no-await-in-loop
@@ -708,7 +708,7 @@ describe('the console as an MCP server', () => {
       'screen.panel': { ok: true, result: lamp, console: { nowMs: at + 30, change: 7, drawn: 7 } },
     });
     expect((await shot({ panel: 'Lamp' }, stamped.call)).result.content[0]!.text).toBe(
-      "The panel servo-panel bus:5A00000001 (Lamp) of arc as it is now, cropped from the console's window, 300 × 200 pixels: its own size. It shows change 7, frame drawn at 14:02:43. The screen had not settled after 3 s; still on its way: a change still gliding.",
+      "The panel servo-panel bus:5A00000001 (Lamp) of bench-a as it is now, cropped from the console's window, 300 × 200 pixels: its own size. It shows change 7, frame drawn at 14:02:43. The screen had not settled after 3 s; still on its way: a change still gliding.",
     );
 
     // What the main process asks the page is no tool: named as one, it is refused as any name that is none.
@@ -724,7 +724,7 @@ describe('the console as an MCP server', () => {
     const at = new Date(2026, 0, 5, 14, 2, 43).getTime();
     const data = Buffer.from('a frame').toString('base64');
     const top = {
-      site: 'arc',
+      site: 'bench-a',
       panel: 'camera camera:top',
       kind: 'camera',
       key: 'camera:top',
@@ -734,7 +734,7 @@ describe('the console as an MCP server', () => {
       frame: { data, mimeType: 'image/png', width: 1280, height: 720, frameWidth: 1280, frameHeight: 720, stream: 'video', atMs: at - 1000 + 0.4, recorded: false },
     };
     const heat = {
-      site: 'arc',
+      site: 'bench-a',
       panel: 'thermal camera:heat',
       kind: 'thermal',
       key: 'camera:heat',
@@ -758,7 +758,7 @@ describe('the console as an MCP server', () => {
       content: [
         {
           type: 'text',
-          text: `The panel camera camera:top (Top camera) of arc: the camera's own frame as the panel shows it, and not the screen, 1280 × 720 pixels: the frame's own size. It is live: the newest frame the camera's stream gave, from 14:02:42 by the station's clock (${at - 1000} ms). It shows change 7, taken at 14:02:43.`,
+          text: `The panel camera camera:top (Top camera) of bench-a: the camera's own frame as the panel shows it, and not the screen, 1280 × 720 pixels: the frame's own size. It is live: the newest frame the camera's stream gave, from 14:02:42 by the station's clock (${at - 1000} ms). It shows change 7, taken at 14:02:43.`,
         },
         { type: 'image', data, mimeType: 'image/png' },
       ],
@@ -774,7 +774,7 @@ describe('the console as an MCP server', () => {
     // A thermal camera's, smaller and as a JPEG, held at a recorded frame while the timeline is paused: said so, with the
     // moment of that frame; and what was still on its way where the wait ran out, and that the screen is behind.
     const held = shot(
-      { site: 'arc', panel: 'thermal', scale: 0.5, format: 'jpeg' },
+      { site: 'bench-a', panel: 'thermal', scale: 0.5, format: 'jpeg' },
       {
         'console.wait': { ok: true, result: { done: false, change: 9, waitedMs: 3000, doneAtMs: null, still: ['a change still gliding'], frameAtMs: at - 5 }, console: { nowMs: at, change: 9, drawn: 8 } },
         'screen.panel': { ok: true, result: heat, console: { nowMs: at, change: 9, drawn: 8 } },
@@ -784,21 +784,21 @@ describe('the console as an MCP server', () => {
       content: [
         {
           type: 'text',
-          text: `The panel thermal camera:heat (Heat) of arc: the thermal camera's own frame as the panel draws it, in its palette, and not the screen, 128 × 96 pixels: smaller than the frame's own 256 × 192. It is the frame recorded at the moment the timeline is paused on, from 14:01:43 by the station's clock (${at - 60_000} ms). It shows change 8, taken at 14:02:43: the picture is behind the latest change, 9, which is not drawn yet. The screen had not settled after 3 s; still on its way: a change still gliding.`,
+          text: `The panel thermal camera:heat (Heat) of bench-a: the thermal camera's own frame as the panel draws it, in its palette, and not the screen, 128 × 96 pixels: smaller than the frame's own 256 × 192. It is the frame recorded at the moment the timeline is paused on, from 14:01:43 by the station's clock (${at - 60_000} ms). It shows change 8, taken at 14:02:43: the picture is behind the latest change, 9, which is not drawn yet. The screen had not settled after 3 s; still on its way: a change still gliding.`,
         },
         { type: 'image', data, mimeType: 'image/jpeg' },
       ],
     });
-    expect(held.asked.at(-1)).toEqual({ method: 'screen.panel', params: { panel: 'thermal', scale: 0.5, format: 'jpeg' }, site: 'arc' });
+    expect(held.asked.at(-1)).toEqual({ method: 'screen.panel', params: { panel: 'thermal', scale: 0.5, format: 'jpeg' }, site: 'bench-a' });
 
     // A frame whose entry carried no moment says so; one asked larger says how it stands to the frame's own size.
     const unstamped = shot({ panel: 'Top camera', scale: 2 }, { 'screen.panel': { ok: true, result: { ...top, frame: { ...top.frame, width: 2560, height: 1440, atMs: null } } } });
     expect((await unstamped.said).result.content[0]!.text).toBe(
-      "The panel camera camera:top (Top camera) of arc: the camera's own frame as the panel shows it, and not the screen, 2560 × 1440 pixels: larger than the frame's own 1280 × 720. It is live: the newest frame the camera's stream gave; the stream gave no moment for it.",
+      "The panel camera camera:top (Top camera) of bench-a: the camera's own frame as the panel shows it, and not the screen, 2560 × 1440 pixels: larger than the frame's own 1280 × 720. It is live: the newest frame the camera's stream gave; the stream gave no moment for it.",
     );
     // A camera that has shown no frame is the tool's error, in the page's words: no picture, and not the window's in its place.
-    const none = shot({ panel: 'Top camera' }, { 'screen.panel': { ok: false, error: { message: 'the panel camera camera:top (Top camera) of arc has no frame to picture: the camera has shown no frame yet; its stream is connecting' } } });
-    expect((await none.said).result).toEqual({ content: [{ type: 'text', text: 'the panel camera camera:top (Top camera) of arc has no frame to picture: the camera has shown no frame yet; its stream is connecting' }], isError: true });
+    const none = shot({ panel: 'Top camera' }, { 'screen.panel': { ok: false, error: { message: 'the panel camera camera:top (Top camera) of bench-a has no frame to picture: the camera has shown no frame yet; its stream is connecting' } } });
+    expect((await none.said).result).toEqual({ content: [{ type: 'text', text: 'the panel camera camera:top (Top camera) of bench-a has no frame to picture: the camera has shown no frame yet; its stream is connecting' }], isError: true });
     expect(taken).toEqual([]);
   });
 
@@ -831,7 +831,7 @@ describe('the console as an MCP server', () => {
   it('tells the bench of every site where the console shows several, each asked for by its id', async () => {
     const said = { words: 'The station has 1 bus.', robots: [] as unknown[] };
     const { call, asked } = consoleAnswering({
-      'console.describe': { ok: true, result: { sites: [{ id: 'arc', label: 'bench-a.lan' }, { id: 'bench-b-lan', label: 'bench-b.lan' }] } },
+      'console.describe': { ok: true, result: { sites: [{ id: 'bench-a', label: 'bench-a.lan' }, { id: 'bench-b-lan', label: 'bench-b.lan' }] } },
       'bench.describe': { ok: true, result: said },
     });
     const read = (await answerTo({ jsonrpc: '2.0', id: 8, method: 'resources/read', params: { uri: 'cockpit://bench' } }, call, server, METHODS)) as { result: { contents: { text: string }[] } };
@@ -839,7 +839,7 @@ describe('the console as an MCP server', () => {
       { method: 'bench.describe', params: { detail: 'full' } },
       { method: 'bench.describe', params: { detail: 'full' }, site: 'bench-b-lan' },
     ]);
-    expect(read.result.contents[0]!.text).toBe('{\n  "sites": [\n    {\n      "id": "arc",\n      "label": "bench-a.lan",\n      "bench": {\n        "words": "The station has 1 bus.",\n        "robots": []\n      }\n    },\n    {\n      "id": "bench-b-lan",\n      "label": "bench-b.lan",\n      "bench": {\n        "words": "The station has 1 bus.",\n        "robots": []\n      }\n    }\n  ]\n}');
+    expect(read.result.contents[0]!.text).toBe('{\n  "sites": [\n    {\n      "id": "bench-a",\n      "label": "bench-a.lan",\n      "bench": {\n        "words": "The station has 1 bus.",\n        "robots": []\n      }\n    },\n    {\n      "id": "bench-b-lan",\n      "label": "bench-b.lan",\n      "bench": {\n        "words": "The station has 1 bus.",\n        "robots": []\n      }\n    }\n  ]\n}');
   });
 
   it('answers nothing to a notification, an error to what is not a message or not a method, and keeps the id of what it answers', async () => {
@@ -1029,9 +1029,9 @@ describe('the link as an HTTP endpoint', () => {
     const answer = await post(`${url}/rpc`, JSON.stringify({ method: 'layout.get', params: null }), auth);
     expect(await answer.json()).toMatchObject({ ok: true, result: { default: true } });
     // A call on /rpc says the site it is for and when its change is to be made beside its parameters, and both reach the console so.
-    const timed = await post(`${url}/rpc`, JSON.stringify({ method: 'views.camera', params: { camera: 'main', orbit: 'overview' }, site: 'arc', atMs: 1_760_000_005_000 }), auth);
+    const timed = await post(`${url}/rpc`, JSON.stringify({ method: 'views.camera', params: { camera: 'main', orbit: 'overview' }, site: 'bench-a', atMs: 1_760_000_005_000 }), auth);
     expect(await timed.json()).toEqual({ ok: true, result: { method: 'views.camera', params: { camera: 'main', orbit: 'overview' } } });
-    expect(link.asked.at(-1)).toEqual({ method: 'views.camera', params: { camera: 'main', orbit: 'overview' }, site: 'arc', atMs: 1_760_000_005_000 });
+    expect(link.asked.at(-1)).toEqual({ method: 'views.camera', params: { camera: 'main', orbit: 'overview' }, site: 'bench-a', atMs: 1_760_000_005_000 });
     // As it was written; and written as null, or not at all, it is not said.
     await post(`${url}/rpc`, JSON.stringify({ method: 'views.camera', params: null, atMs: 'soon' }), auth);
     expect(link.asked.at(-1)).toEqual({ method: 'views.camera', params: null, atMs: 'soon' });
@@ -1083,7 +1083,7 @@ describe('the link as an HTTP endpoint', () => {
     expect(answerMsOf('console.wait', { timeout: 'long' })).toBe(ANSWER_MS);
     expect(mcpAnswerMs({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'console_wait', arguments: { timeout: 20 } } })).toBe(20_000 + WAIT_MARGIN_MS);
     expect(mcpAnswerMs([{ jsonrpc: '2.0', id: 1, method: 'ping' }, { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'console_wait', arguments: { timeout: 30 } } }])).toBe(30_000 + WAIT_MARGIN_MS);
-    const pose = { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'servos_pose', arguments: { site: 'arc', bus: '5A', poses: [{ 1: 2048 }] } } };
+    const pose = { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'servos_pose', arguments: { site: 'bench-a', bus: '5A', poses: [{ 1: 2048 }] } } };
     expect(mcpAnswerMs(pose)).toBe(answerMsOf('servos.pose'));
     expect(mcpAnswerMs([{ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'servos_list', arguments: {} } }, pose])).toBe(answerMsOf('servos.pose'));
     expect(mcpAnswerMs({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'servos_list', arguments: {} } })).toBe(ANSWER_MS);
@@ -1107,7 +1107,7 @@ describe('the link as an HTTP endpoint', () => {
   it('lets a wait longer than any other call may take run out, and carries its own answer of what is still on its way', async () => {
     const stuck: AgentAnswer = {
       ok: true,
-      result: { done: false, change: 41, waitedMs: 20_000, still: ['arc view default: robot r still arriving'], doneAtMs: null, words: 'Change 41 is not done after 20.0 s; still on its way: arc view default: robot r still arriving.' },
+      result: { done: false, change: 41, waitedMs: 20_000, still: ['bench-a view default: robot r still arriving'], doneAtMs: null, words: 'Change 41 is not done after 20.0 s; still on its way: bench-a view default: robot r still arriving.' },
       console: { nowMs: 1_760_000_020_000, change: 41, drawn: 41 },
     };
     // A console whose screen never comes to rest: it answers the wait when the time asked for has run out, and not before.
@@ -1142,7 +1142,7 @@ describe('the link as an HTTP endpoint', () => {
       expect(tool.status).toBe(200);
       const said = (await tool.json()) as { result: { isError?: boolean; content: { text: string }[] } };
       expect(said.result.isError).toBeUndefined();
-      expect(said.result.content[0]!.text).toContain('Change 41 is not done after 20.0 s; still on its way: arc view default: robot r still arriving.');
+      expect(said.result.content[0]!.text).toContain('Change 41 is not done after 20.0 s; still on its way: bench-a view default: robot r still arriving.');
       expect(said.result.content[0]!.text).toContain('"done": false');
     } finally {
       vi.useRealTimers();
