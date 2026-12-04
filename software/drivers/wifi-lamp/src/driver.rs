@@ -15,7 +15,7 @@ use parking_lot::Mutex;
 use prost::Message;
 use station_iface::StationEngine;
 use station_iface::iface_proto::{commands, drivers};
-use station_iface::{Backpressure, SnapshotGate, try_enqueue_with};
+use station_iface::{Backpressure, SnapshotGate, enqueue_with, try_enqueue_with};
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::mpsc;
@@ -108,7 +108,7 @@ pub async fn start_wifi_lamp_driver<T: StationEngine>(
 struct Known {
     online: bool,
     state: Option<LampState>,
-    /// Last poll error, empty while the lamp answers.
+    /// Last recorded poll error, empty while the lamp answers.
     error: String,
 }
 
@@ -134,6 +134,12 @@ impl Known {
                 changed.then_some((WifiLampSignalType::WifiLampUnreachable, Some(message)))
             }
         }
+    }
+
+    /// The record of the last error did not reach the queue: the same error
+    /// counts as new at the next poll.
+    fn forget_error(&mut self) {
+        self.error.clear();
     }
 
     /// A POST reply carries the lamp object without the `/api/status` part.
@@ -279,13 +285,13 @@ impl Recorder {
         }
     }
 
-    fn rx(
+    fn rx_record(
         &self,
         signal_type: WifiLampSignalType,
         known: &Known,
         command: Option<TxEnvelope>,
         error_message: Option<String>,
-    ) {
+    ) -> Bytes {
         let envelope = RxEnvelope {
             monotonic_stamp_ns: normfs_time::monotonic_stamp_ns(),
             local_stamp_ns: normfs_time::local_stamp_ns(),
@@ -297,11 +303,28 @@ impl Recorder {
             command,
             error: error_message.unwrap_or_default(),
         };
-        let data = Bytes::from(envelope.encode_to_vec());
+        Bytes::from(envelope.encode_to_vec())
+    }
+
+    /// Tries once: for the subscriber callback, and for a state poll, which
+    /// the next poll supersedes.
+    fn rx(&self, data: Bytes) {
         if let Err(error) =
             try_enqueue_with(&self.normfs, &self.rx_queue_id, data, Backpressure::Keep)
         {
             error!("Failed to publish wifi lamp RX envelope: {}", error);
+        }
+    }
+
+    /// Waits for a busy queue: for the worker's one-off records. Returns
+    /// whether the record was written.
+    async fn rx_wait(&self, data: Bytes) -> bool {
+        match enqueue_with(&self.normfs, &self.rx_queue_id, data, Backpressure::Keep).await {
+            Ok(()) => true,
+            Err(error) => {
+                error!("Failed to publish wifi lamp RX envelope: {}", error);
+                false
+            }
         }
     }
 }
@@ -349,12 +372,12 @@ fn subscribe_commands(
                     };
                     recorder.tx(&envelope);
                     let snapshot = known.lock().clone();
-                    recorder.rx(
+                    recorder.rx(recorder.rx_record(
                         WifiLampSignalType::WifiLampCommand,
                         &snapshot,
                         Some(envelope.clone()),
                         None,
-                    );
+                    ));
                     drop(hold);
 
                     match validate_command(&decoded) {
@@ -365,12 +388,12 @@ fn subscribe_commands(
                         }
                         Err(message) => {
                             warn!("Rejected wifi lamp command: {}", message);
-                            recorder.rx(
+                            recorder.rx(recorder.rx_record(
                                 WifiLampSignalType::WifiLampCommandRejected,
                                 &snapshot,
                                 Some(envelope),
                                 Some(message),
-                            );
+                            ));
                         }
                     }
                 }
@@ -446,11 +469,25 @@ async fn poll(client: &LampClient, recorder: &Recorder, known: &Mutex<Known>, fi
         );
     }
 
-    let mut known = known.lock();
-    if let Some((signal, message)) = known.apply_poll(result, first) {
-        recorder.rx(signal, &known, None, message);
+    let (record, moving) = {
+        let mut known = known.lock();
+        let record = known.apply_poll(result, first);
+        let record = record
+            .map(|(signal, message)| (signal, recorder.rx_record(signal, &known, None, message)));
+        (record, known.moving())
+    };
+    match record {
+        Some((WifiLampSignalType::WifiLampState, data)) => recorder.rx(data),
+        // An unreachable lamp is recorded once per error, so this record must
+        // not be lost: without it the newest one still says "online".
+        Some((_, data)) => {
+            if !recorder.rx_wait(data).await {
+                known.lock().forget_error();
+            }
+        }
+        None => {}
     }
-    known.moving()
+    moving
 }
 
 /// The lamp answers a pose that would put the shade into the desk with its state
@@ -500,33 +537,38 @@ async fn run_command(
         }
     };
 
-    let mut known = known.lock();
-    match result {
-        Ok(state) => {
-            known.apply_reply(state);
-            recorder.rx(
-                WifiLampSignalType::WifiLampCommandSuccess,
-                &known,
-                Some(envelope),
-                None,
-            );
-            Outcome::Done
-        }
-        Err(message) => {
-            warn!("Wifi lamp command {:?} failed: {}", action, message);
-            recorder.rx(
-                WifiLampSignalType::WifiLampCommandFailed,
-                &known,
-                Some(envelope),
-                Some(message),
-            );
-            if dropped {
-                Outcome::Expired
-            } else {
-                Outcome::Failed
+    let (outcome, data) = {
+        let mut known = known.lock();
+        match result {
+            Ok(state) => {
+                known.apply_reply(state);
+                let data = recorder.rx_record(
+                    WifiLampSignalType::WifiLampCommandSuccess,
+                    &known,
+                    Some(envelope),
+                    None,
+                );
+                (Outcome::Done, data)
+            }
+            Err(message) => {
+                warn!("Wifi lamp command {:?} failed: {}", action, message);
+                let data = recorder.rx_record(
+                    WifiLampSignalType::WifiLampCommandFailed,
+                    &known,
+                    Some(envelope),
+                    Some(message),
+                );
+                let outcome = if dropped {
+                    Outcome::Expired
+                } else {
+                    Outcome::Failed
+                };
+                (outcome, data)
             }
         }
-    }
+    };
+    recorder.rx_wait(data).await;
+    outcome
 }
 
 #[cfg(test)]
@@ -603,6 +645,19 @@ mod tests {
         assert!(known.apply_poll(Err("other".to_string()), false).is_some());
         let mut fresh = Known::default();
         assert!(fresh.apply_poll(error(), true).is_some());
+    }
+
+    #[test]
+    fn an_error_whose_record_was_lost_is_recorded_again() {
+        let mut known = Known::default();
+        known.apply_poll(Ok(state("")), true);
+        let error = || Err::<LampState, _>("down".to_string());
+        assert!(known.apply_poll(error(), false).is_some());
+        // The queue refused the record: the newest one still says "online".
+        known.forget_error();
+        assert!(known.apply_poll(error(), false).is_some());
+        assert_eq!(known.apply_poll(error(), false), None);
+        assert!(!known.online);
     }
 
     #[test]
