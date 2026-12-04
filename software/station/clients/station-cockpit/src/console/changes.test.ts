@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { CHANGES_KEPT, ChangeLog, RUN_MS, changeLine, changeSaid, clockOf, listSaid, thingSaid } from './changes.ts';
+import { CHANGES_KEPT, ChangeLog, RUN_MS, changeLine, changeSaid, clockOf, lateSaid, listSaid, thingSaid, type Change } from './changes.ts';
 
 /** A log on a clock the test moves by hand. */
 function logAt(start = 1_760_000_000_000) {
@@ -217,5 +217,46 @@ describe('the log of changes', () => {
     expect(changeSaid(change)).toBe('bench-a, robot Lamp: label is now "Lamp"; kind gauge: defined. The screen shows it at rest at 14:02:11.');
     expect(changeLine(change)).toBe('41. 14:02:09, the agent: bench-a, robot Lamp: label is now "Lamp"; kind gauge: defined (at rest at 14:02:11)');
     expect(changeLine({ ...change, by: 'person', doneAtMs: at, changed: [{ site: 'bench-a', said: 'Motion is allowed' }] })).toBe('41. 14:02:09, a person: bench-a: Motion is allowed');
+  });
+
+  // The bug it guards: a change asked for a moment ahead answers before it is made, so whatever goes wrong at its moment
+  // has nobody to be told to; left out of the log, such a change was simply gone.
+  it('keeps the moment a held change was asked for, and tells of one that could not be made as an entry that altered nothing', () => {
+    const { log, clock } = logAt(new Date(2026, 0, 5, 14, 2, 9).getTime());
+    const asked = clock.now;
+    const told: Array<[number, number]> = [];
+    log.onMade = (change) => void told.push([change.change, change.changed.length]);
+    // Made 12 ms after its moment: the log says both, and the line says how near the beat it landed.
+    clock.now += 12;
+    const { change: made } = log.together(() => log.record({ site: 'bench-a', view: 'default', said: 'looks through main' }, { glideMs: 2000 }), 'agent');
+    log.heldFor(made!.change, asked, 'not everything asked for was done: point 2 looks at no robot on the bench');
+    expect(log.get(1)).toEqual({
+      change: 1,
+      by: 'agent',
+      atMs: asked + 12,
+      doneAtMs: asked + 2012,
+      changed: [{ site: 'bench-a', view: 'default', said: 'looks through main' }],
+      forMs: asked,
+      problem: 'not everything asked for was done: point 2 looks at no robot on the bench',
+    });
+    expect(changeLine(log.get(1)!)).toBe(
+      '1. 14:02:09, the agent: bench-a, view default: looks through main: not everything asked for was done: point 2 looks at no robot on the bench (at rest at 14:02:11; asked for 14:02:09, 12 ms late)',
+    );
+    // One that could not be made is numbered like a change, alters nothing, and whoever keeps something by change is told of it.
+    clock.now = asked + 1003;
+    const unmade = log.unmade('layout.apply was refused: nothing in the tree was changed', { by: 'agent', forMs: asked + 1000 });
+    expect(unmade).toEqual({ change: 2, by: 'agent', atMs: asked + 1003, doneAtMs: asked + 1003, changed: [], forMs: asked + 1000, problem: 'layout.apply was refused: nothing in the tree was changed' });
+    expect(log.latest).toBe(2);
+    expect(log.since(1).changes).toEqual([unmade]);
+    expect(told).toEqual([[1, 1], [2, 0]]);
+    expect(changeLine(unmade)).toBe('2. 14:02:10, the agent: nothing was altered: layout.apply was refused: nothing in the tree was changed (asked for 14:02:10, 3 ms late)');
+    expect(changeSaid(unmade)).toBe('nothing was altered: layout.apply was refused: nothing in the tree was changed.');
+    // A change no longer kept cannot be said anything of, and nothing breaks for it.
+    log.heldFor(7, asked);
+    // A change nobody asked for ahead of time says nothing of a moment.
+    const plain: Change = { change: 3, by: 'person', atMs: asked, doneAtMs: asked, changed: [{ said: 'the panels are arranged anew' }] };
+    expect(changeLine(plain)).toBe('3. 14:02:09, a person: the panels are arranged anew');
+    // To the millisecond under a second, where a beat is judged; a timer never fires early enough to count.
+    expect([lateSaid(0), lateSaid(0.4), lateSaid(12.3), lateSaid(999), lateSaid(1000), lateSaid(2449)]).toEqual(['on the moment', 'on the moment', '12 ms late', '999 ms late', '1.0 s late', '2.4 s late']);
   });
 });

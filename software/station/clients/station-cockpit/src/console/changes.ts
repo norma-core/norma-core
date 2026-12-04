@@ -12,6 +12,11 @@
  * shows, and an agent that looks away reads what it missed by number. What
  * is not a change is not here: a read, or the station's frames arriving.
  *
+ * One thing is here that altered nothing: a change an agent asked for ahead
+ * of time, held until its moment, that could not be made when it came
+ * (`unmade`). Nobody waits for its answer by then, so the log is where what
+ * became of it is told.
+ *
  * Nothing here knows what a change is of: whoever makes one says it, where
  * it is made (the model's own mutators), so that a change is logged whoever
  * asked for it.
@@ -57,6 +62,20 @@ export interface Change {
   doneAtMs: number;
   /** Each thing the change altered, asked for or not. */
   changed: Changed[];
+  /**
+   * The moment it was asked for, on the console's clock, where a call asked
+   * for it ahead of time and it was held until then: `atMs` less this is how
+   * late it was made, which is how near the beat it landed.
+   */
+  forMs?: number;
+  /**
+   * What became of a change held for a moment that `changed` does not say:
+   * why it could not be made when its moment came, and `changed` is then
+   * empty, the entry having altered nothing; or what of it could not be done,
+   * beside what it altered. Nobody was waiting for the answer by then, so it
+   * is told here.
+   */
+  problem?: string;
 }
 
 /** How many changes are kept: the latest, and no more. */
@@ -177,6 +196,34 @@ export class ChangeLog {
   }
 
   /**
+   * Says of a change just made that a call asked for it ahead of time, and
+   * it was held until its moment: the moment asked for, and what of the call
+   * could not be done where there was any. Nothing where the change is no
+   * longer kept.
+   */
+  heldFor(change: number, forMs: number, problem?: string): void {
+    const kept = this.get(change);
+    if (kept) {
+      kept.forMs = forMs;
+      if (problem !== undefined) {
+        kept.problem = problem;
+      }
+    }
+  }
+
+  /**
+   * Notes a change that was held for a moment and could not be made when it
+   * came, with why: an entry of its own, numbered as a change is, that
+   * altered nothing. It is there so that a held change never vanishes: what
+   * became of each is read off the log. Whoever keeps something by change
+   * is told of it as of any change, and finds everything as it stood before.
+   */
+  unmade(problem: string, how: { by?: Maker; forMs?: number } = {}): Change {
+    const atMs = this.clock();
+    return this.write(how.by ?? 'person', atMs, atMs, [], undefined, { ...(how.forMs === undefined ? {} : { forMs: how.forMs }), problem });
+  }
+
+  /**
    * Runs `work` and makes one change of everything it alters, by `by`: what
    * a call set off besides what it asked for is a part of the same change.
    * Only what `work` alters before it returns is gathered; what it leaves to
@@ -262,14 +309,14 @@ export class ChangeLog {
     };
   }
 
-  private write(by: Maker, atMs: number, doneAtMs: number, changed: Changed[], run: string | undefined): Change {
+  private write(by: Maker, atMs: number, doneAtMs: number, changed: Changed[], run: string | undefined, held: Pick<Change, 'forMs' | 'problem'> = {}): Change {
     const before = this.kept[this.kept.length - 1];
     const gone: { replaced: number | null; dropped: number[] } = { replaced: null, dropped: [] };
     if (run !== undefined && before && before.change === this.count && this.latestRun === run && before.by === by && atMs - before.atMs <= RUN_MS) {
       gone.replaced = this.kept.pop()!.change;
     }
     this.count += 1;
-    const change: Change = { change: this.count, by, atMs, doneAtMs: Math.max(atMs, doneAtMs), changed };
+    const change: Change = { change: this.count, by, atMs, doneAtMs: Math.max(atMs, doneAtMs), changed, ...held };
     this.kept.push(change);
     this.latestRun = run ?? null;
     while (this.kept.length > CHANGES_KEPT) {
@@ -309,15 +356,35 @@ export function thingSaid(changed: Changed): string {
   return named.length === 0 ? changed.said : `${named.join(', ')}: ${changed.said}`;
 }
 
-/** What a change altered, as a sentence or two: each thing in turn, and when the screen shows it at rest where that is later than it was made. */
-export function changeSaid(change: Change): string {
-  const things = change.changed.map(thingSaid).join('; ');
-  const rest = change.doneAtMs > change.atMs ? ` The screen shows it at rest at ${clockOf(change.doneAtMs)}.` : '';
-  return `${things}.${rest}`;
+/** What a change altered, as a few words: each thing in turn; that it altered nothing where it did not; and what of it could not be done. */
+function whatSaid(change: Change): string {
+  const things = change.changed.length > 0 ? change.changed.map(thingSaid).join('; ') : 'nothing was altered';
+  return change.problem === undefined ? things : `${things}: ${change.problem}`;
 }
 
-/** A change as one line of a list: its number, when and by whom, and what it altered. */
+/** How long after the moment asked for something came, as a few words: to the millisecond under a second, since a beat is judged by that. */
+export function lateSaid(ms: number): string {
+  const late = Math.round(ms);
+  return late < 1 ? 'on the moment' : late < 1000 ? `${late} ms late` : `${(late / 1000).toFixed(1)} s late`;
+}
+
+/** The moment a held change was asked for and how late it was made, as a few words; nothing for a change nobody asked for ahead of time. */
+function askedSaid(change: Change): string[] {
+  return change.forMs === undefined ? [] : [`asked for ${clockOf(change.forMs)}, ${lateSaid(change.atMs - change.forMs)}`];
+}
+
+/** What a change altered, as a sentence or two: each thing in turn, and when the screen shows it at rest where that is later than it was made. */
+export function changeSaid(change: Change): string {
+  const rest = change.doneAtMs > change.atMs ? ` The screen shows it at rest at ${clockOf(change.doneAtMs)}.` : '';
+  return `${whatSaid(change)}.${rest}`;
+}
+
+/**
+ * A change as one line of a list: its number, when and by whom, and what it
+ * altered; for one asked for ahead of time, the moment asked for and how
+ * late it was made, and for one that could not be made then, why.
+ */
 export function changeLine(change: Change): string {
-  const rest = change.doneAtMs > change.atMs ? ` (at rest at ${clockOf(change.doneAtMs)})` : '';
-  return `${change.change}. ${clockOf(change.atMs)}, ${MAKERS[change.by]}: ${change.changed.map(thingSaid).join('; ')}${rest}`;
+  const after = [...(change.doneAtMs > change.atMs ? [`at rest at ${clockOf(change.doneAtMs)}`] : []), ...askedSaid(change)];
+  return `${change.change}. ${clockOf(change.atMs)}, ${MAKERS[change.by]}: ${whatSaid(change)}${after.length > 0 ? ` (${after.join('; ')})` : ''}`;
 }

@@ -840,6 +840,25 @@ describe('putting the arrangement back as it stood after a change', () => {
     expect(model.changes.latest).toBe(4);
   });
 
+  // The bug it guards: a held change that could not be made is an entry of the log that altered nothing. Kept without an
+  // arrangement, it could not be gone back to; counted among the changes that altered a part, a restore blamed it.
+  it('keeps the arrangement as it stood through an entry that altered nothing, goes back to it, and names it for no part', () => {
+    const arc = site('bench-a');
+    const { model, agent } = consoleOf(arc);
+    agent(() => arc.setViewCamera({ name: 'main', orbit: parseOrbit('overhead') }));
+    const unmade = model.changes.unmade('views.camera was refused: there is no site "bench-b"', { by: 'agent', forMs: BASE });
+    expect(unmade.change).toBe(2);
+    expect(written(model.arrangementAfter(2))).toBe(written(model.arrangementAfter(1)));
+    arc.setViewCamera({ name: 'main', orbit: parseOrbit('close') });
+    // Back to the entry itself: the screen as it stood then, which is as it stood after the change before it.
+    const back = agent(() => model.restore(2));
+    expect(put(back.made).putBack).toEqual([{ part: { part: 'camera', site: 'bench-a', camera: 'main' }, altered: [{ change: 3, by: 'person' }] }]);
+    expect(arc.viewCamera('main')!.orbit).toEqual(parseOrbit('overhead'));
+    // Back as found, over it: the camera is said to have been altered by the changes that altered it, the entry not among them.
+    const found = agent(() => model.restore(0)).change!;
+    expect(found.changed).toEqual([{ site: 'bench-a', camera: 'main', said: 'back as found; altered since by change 1 (the agent), change 3 (a person) and change 4 (the agent)' }]);
+  });
+
   it('puts lanes that were said back as said, in their order, and lanes that were the console\'s choice back to it, to choose anew', async () => {
     const arc = site('bench-a', await readFrames(40));
     const session = arc.session;
