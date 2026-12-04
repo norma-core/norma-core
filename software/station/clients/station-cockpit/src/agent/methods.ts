@@ -38,6 +38,7 @@ import type { ViewVisibilityReport } from '../hud/visibility.ts';
 import type { SettleReport } from '../hud/settle.ts';
 import { sketchLayout } from '../hud/scene.ts';
 import type { BenchForAgent } from './bench.ts';
+import type { NamedRobot } from './names.ts';
 // The methods and what each takes are said once, where the MCP server in the main process reads them too.
 export { METHODS } from '../../shared/agent-methods.ts';
 import { METHODS, WAIT_SECONDS } from '../../shared/agent-methods.ts';
@@ -131,8 +132,13 @@ export interface ServoWorld {
   fresh(): boolean;
   /** The station's latest frame as the bench read it: every bus and motor. */
   facts(): StationFacts;
-  /** The robots the bench resolved, with the motors of each joint. */
-  robots(): { key: string; label: string; jointMotors: number[] }[];
+  /**
+   * The robots the bench resolved, each as its joints and links are named
+   * (`names.ts`): the motors of its joints, the console's description of it,
+   * its bus as the latest frame reads it, and the joints of the description
+   * the station serves once a console has read it.
+   */
+  robots(): NamedRobot[];
   /** Appends a command pack to the station's queue. */
   enqueue(queueId: string, packets: readonly Uint8Array[]): Promise<Uint8Array[]>;
   /** Leaves a line for the person watching, of what an agent just did. */

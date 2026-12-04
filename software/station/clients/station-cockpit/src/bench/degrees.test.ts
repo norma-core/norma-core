@@ -4,9 +4,9 @@ import lamp from '../../../../../../hardware/lamp/simulation/nc_lamp.urdf?raw';
 import { deviceById } from '../robot/identify.ts';
 import { driveOf, type Drive } from '../robot/pose.ts';
 import { parseUrdf } from '../robot/urdf.ts';
-import { angleAt, angleEnds, positionAt, stepDegrees, stepTicks, TICKS_A_TURN } from './degrees.ts';
+import { angleAt, angleEnds, positionAt, stepDegrees, stepTicks } from './degrees.ts';
 import { LAMP } from './models.ts';
-import { FULL_RANGE } from './servo.ts';
+import { FULL_RANGE, TICKS_A_TURN } from './servo.ts';
 
 /** How a model's servo drives the first of its joints, read from the model's own description. */
 function driveNamed(urdf: string, motors: typeof LAMP.motors, name: string): Drive {

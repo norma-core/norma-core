@@ -30,7 +30,7 @@
 
 import { commands, drivers, st3215 } from '@normacore/station-client';
 import type { BusFacts, MotorFacts, StationFacts } from './facts.ts';
-import type { ServoState } from './servo.ts';
+import { FULL_RANGE, TICKS_A_TURN, type ServoState } from './servo.ts';
 
 /** The bound a person agreed to: small steps, low speeds, and a torque limit well under the servo's own. */
 export const MOTION = {
@@ -240,8 +240,8 @@ const clamp = (value: number, low: number, high: number): number => Math.min(hig
 /** A distance around the servo's turn, so a move that crosses zero is still a short one. */
 function around(a: number, b: number): number {
   let delta = a - b;
-  if (delta > 2048) delta -= 4096;
-  if (delta < -2048) delta += 4096;
+  if (delta > TICKS_A_TURN / 2) delta -= TICKS_A_TURN;
+  if (delta < -TICKS_A_TURN / 2) delta += TICKS_A_TURN;
   return delta;
 }
 
@@ -426,15 +426,15 @@ function targetOf(motor: MotorFacts, asked: MoveAsked): { target: number; from: 
   if (asked.to !== undefined && asked.by !== undefined) {
     return '"to" and "by" cannot both be named';
   }
-  if (asked.to !== undefined && (!Number.isInteger(asked.to) || asked.to < 0 || asked.to > 4095)) {
-    return '"to" is a whole position from 0 to 4095';
+  if (asked.to !== undefined && (!Number.isInteger(asked.to) || asked.to < FULL_RANGE.min || asked.to > FULL_RANGE.max)) {
+    return `"to" is a whole position from ${FULL_RANGE.min} to ${FULL_RANGE.max}`;
   }
   if (asked.by !== undefined && (!Number.isInteger(asked.by) || asked.by === 0 || Math.abs(asked.by) > MOTION.mostTicks)) {
     return `"by" is a whole number of ticks from -${MOTION.mostTicks} to ${MOTION.mostTicks}, and not zero`;
   }
   const target = asked.to ?? from + asked.by!;
-  if (target < 0 || target > 4095) {
-    return `the target ${target} is outside the servo's turn (0..4095)`;
+  if (target < FULL_RANGE.min || target > FULL_RANGE.max) {
+    return `the target ${target} is outside the servo's turn (${FULL_RANGE.min}..${FULL_RANGE.max})`;
   }
   if (Math.abs(target - from) > MOTION.mostTicks) {
     return `the move is ${Math.abs(target - from)} ticks; one call may ask for at most ${MOTION.mostTicks}`;
@@ -838,7 +838,7 @@ export async function moveMotor(station: MotionStation, asked: MoveAsked, timing
       // that had not, asked for its whole step again, would go that far past its mark. A shortfall larger than one
       // nudge is closed over several.
       const shortfall = around(target, reached.live!.position);
-      command = clamp(command + clamp(shortfall, -MOTION.nudgeMostTicks, MOTION.nudgeMostTicks), 0, 4095);
+      command = clamp(command + clamp(shortfall, -MOTION.nudgeMostTicks, MOTION.nudgeMostTicks), FULL_RANGE.min, FULL_RANGE.max);
       travelling = reached.live!.position;
     }
     const stopped = await stopAt(station, queue, bus.adapter, motor.id, timing);
@@ -894,8 +894,8 @@ function chainOf(bus: BusFacts, poses: PosesAsked['poses']): ChainJoint[] | stri
       if (!motorNamed(bus, id)) {
         return `pose ${index + 1} names motor ${id}; bus ${bus.adapter ?? bus.port} has ${bus.motors.map((entry) => entry.id).join(', ') || 'none'}`;
       }
-      if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 4095) {
-        return `pose ${index + 1} asks motor ${id} for ${JSON.stringify(value)}; a target is a whole position from 0 to 4095`;
+      if (typeof value !== 'number' || !Number.isInteger(value) || value < FULL_RANGE.min || value > FULL_RANGE.max) {
+        return `pose ${index + 1} asks motor ${id} for ${JSON.stringify(value)}; a target is a whole position from ${FULL_RANGE.min} to ${FULL_RANGE.max}`;
       }
       if (!ids.includes(id)) {
         ids.push(id);
@@ -1268,7 +1268,7 @@ export async function movePoses(station: MotionStation, asked: PosesAsked, timin
       }
       nudges += 1;
       for (const leg of short) {
-        goal.set(leg.id, clamp(goal.get(leg.id)! + clamp(leg.target - leg.from, -MOTION.nudgeMostTicks, MOTION.nudgeMostTicks), 0, 4095));
+        goal.set(leg.id, clamp(goal.get(leg.id)! + clamp(leg.target - leg.from, -MOTION.nudgeMostTicks, MOTION.nudgeMostTicks), FULL_RANGE.min, FULL_RANGE.max));
       }
       // oxlint-disable-next-line no-await-in-loop
       await station.enqueue(queue, [writesFor(serial, short.map((leg) => ({ motor: leg.id, address: REGISTER.goal, value: le16(goal.get(leg.id)!) })))]);

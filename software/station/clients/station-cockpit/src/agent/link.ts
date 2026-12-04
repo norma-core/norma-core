@@ -130,7 +130,8 @@ export function agentWorld(model: ConsoleModel): World {
     frameAgeMs: () => session.frameAgeMs(),
     fresh: () => session.fresh(),
     facts: () => session.bench.facts,
-    robots: () => session.bench.resolved.robots.map((robot) => ({ key: robot.key, label: robot.label, jointMotors: robot.jointMotors })),
+    // A robot as the bench resolved it is one as it is named; the joints of its description are the site's to keep, from the console that drew it.
+    robots: () => session.bench.resolved.robots.map((robot) => ({ ...robot, joints: site.describedJoints(robot.key) })),
     enqueue: (queueId, packets) => session.client.enqueue(queueId, packets),
     note: (text) => site.noteMotion(text),
   };

@@ -12,14 +12,7 @@
 
 import type { DrivenJoint } from '../robot/identify.ts';
 import { jointValue, type Drive } from '../robot/pose.ts';
-import { FULL_RANGE, servoNorm, type ServoRange } from './servo.ts';
-
-/**
- * The ticks a servo counts in one turn: the 4,096 that `FULL_RANGE` runs
- * over. Every bus the console reads is of ST3215 servos and no reading says a
- * servo's model, so one number stands for them all.
- */
-export const TICKS_A_TURN = FULL_RANGE.max - FULL_RANGE.min + 1;
+import { servoNorm, TICKS_A_TURN, type ServoRange } from './servo.ts';
 
 /**
  * How far past an end of its range an angle may be said and still be that

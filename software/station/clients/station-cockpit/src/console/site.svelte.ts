@@ -10,7 +10,7 @@ import { ROBOT_PREFIX } from '../bench/document.ts';
 import { DEFAULT_CAMERA, defaultViewCamera, type ViewCamera } from '../layout/views.ts';
 import { deviceFor, type RobotDevice } from '../robot/identify.ts';
 import { loadRobot, type RobotSink } from '../robot/loader.ts';
-import { meshFiles } from '../robot/urdf.ts';
+import { meshFiles, type Joint } from '../robot/urdf.ts';
 import type { CameraInput, LaneInput, RobotInput, SiteSight, StatusInput, ThermalInput, TimelineInput } from '../hud/scene.ts';
 import type { HudTheme } from '../hud/theme.ts';
 import type { ThermalHeld, ThermalPicture } from '../hud/protocol.ts';
@@ -49,6 +49,13 @@ export class RobotEntry {
   error = $state<string | null>(null);
   /** When a failed description may be asked for again; 0 until it fails. */
   retryAt = 0;
+  /**
+   * The joints of its description, once it has been read: where each begins
+   * and ends. The description itself goes to whoever draws the robot; these
+   * stay here, since an angle is said from them (`bench/degrees.ts`) and
+   * whoever says one is on this side.
+   */
+  joints: readonly Joint[] | null = null;
 
   constructor(
     /** The robot as the console names it across sites: its site's id, and its key in that site. */
@@ -488,8 +495,22 @@ export class SiteModel {
       entry.loaded = 0;
       entry.total = -1;
       entry.retryAt = 0;
+      entry.joints = null;
     }
     return entry;
+  }
+
+  /**
+   * The joints of the description of one of the bench's robots, by its key:
+   * where each begins and ends, as the station's file says. Null until a
+   * console has read the description, which it does to draw the robot; and
+   * where what was read is of another model than the bench now takes the
+   * robot to be.
+   */
+  describedJoints(key: string): readonly Joint[] | null {
+    const entry = this.robots.get(key);
+    const device = this.session.bench.robot(key)?.device ?? null;
+    return entry && device !== null && entry.device === device ? entry.joints : null;
   }
 
   /**
@@ -510,6 +531,7 @@ export class SiteModel {
     void loadRobot(entry.id, entry.device, base, {
       description: (spec) => {
         entry.described = true;
+        entry.joints = spec.description.joints;
         sink.description(spec);
         if (says) {
           entry.total = meshFiles(spec.description).length;

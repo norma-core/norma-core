@@ -24,6 +24,12 @@ const MIN_VOLTAGE = 0x0f;
 /** One turn of a servo, in its own ticks. */
 export const FULL_RANGE = { min: 0, max: 4095 } as const;
 /**
+ * The ticks a servo counts in one turn: 4,096. Every bus the console reads is
+ * of ST3215 servos and no reading says a servo's model, so one number stands
+ * for them all; a station that came to report models would have one a model.
+ */
+export const TICKS_A_TURN = FULL_RANGE.max - FULL_RANGE.min + 1;
+/**
  * A range narrower than this is no range: a servo that was never calibrated
  * reports its own position as both its limits, a tick or two apart as it is
  * read. The viewer looks for the two being equal; a real range is thousands of
