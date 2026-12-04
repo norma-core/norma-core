@@ -258,6 +258,24 @@ describe('the reads on the sample bench', () => {
     expect(answer.result.words).toContain(`    base: origin at x ${base.at.x.toFixed(3)} m, y ${base.at.y.toFixed(3)} m, z ${base.at.z.toFixed(3)} m; ${base.said}`);
   });
 
+  it('say which way a camera on a robot looks, on the bench and to the robot, at every level that says where it is', async () => {
+    // Catches a camera on a gripper told only in the gripper's own axes: an agent could not say whether it looked at the bench.
+    const { call, read } = await sampleBench();
+    expect((await call('bench.place', { thing: 'Camera 1', on: 'SO-101 follower', link: 'gripperframe', front: { x: 1, y: 0, z: 0 } }, 'arc')).ok).toBe(true);
+    const full = (await call('bench.describe', { detail: 'full' }, 'arc')) as { ok: true; result: Record<string, any> };
+    const gripper = full.result.robots[0].frames.links.find((link: { link: string }) => link.link === 'gripperframe');
+    const camera = full.result.cameras.find((one: { label: string }) => one.label === 'Camera 1');
+    // It looks along the link's +x, wherever the arm holds it now.
+    expect(camera.faces).toEqual({ bench: gripper.x, said: expect.any(String), robot: { key: full.result.robots[0].key, label: 'SO-101 follower', said: expect.any(String) } });
+    const told = `it looks ${camera.faces.said} (to SO-101 follower: ${camera.faces.robot.said})`;
+    expect(full.result.words).toContain(`Which way each placed camera looks, as the robots stand now:\n  Camera 1: ${camera.faces.said} (to SO-101 follower: ${camera.faces.robot.said})`);
+    // The summary's line says it after where the camera is, and so does a read of the robot it is on.
+    expect(await read('bench.describe', {}, 'arc')).toMatch(new RegExp(`\\n  Camera 1: video; on SO-101 follower's link gripperframe at [^;]*; ${told.replace(/[()]/g, '\\$&')}\\n`));
+    expect(await read('bench.describe', { robot: 'SO-101 follower' }, 'arc')).toContain(`; ${told}`);
+    const narrowed = (await call('bench.describe', { robot: 'SO-101 follower', detail: 'full' }, 'arc')) as { ok: true; result: Record<string, any> };
+    expect(narrowed.result.cameras.map((one: { faces: unknown }) => one.faces)).toEqual([camera.faces]);
+  });
+
   it('read the last seconds of a joint for "ago", and answer its sentence with no samples', async () => {
     // Catches "what did the joint just do" read as the whole recording, or from a clock the agent kept from an earlier answer.
     const { call, world } = await sampleBench();

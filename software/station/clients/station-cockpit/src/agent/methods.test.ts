@@ -1613,6 +1613,17 @@ describe('an agent saying what the bench is', () => {
     changed(call('bench.set', { thing: 'camera:1', label: 'Wrist' }, at));
     changed(call('bench.place', { thing: 'Wrist', ...onWrist }, at));
     expect(benchOf(at).cameras[0]).toMatchObject({ label: 'Wrist', place: { ...onWrist, at: { x: 0, y: 0, z: 0 } }, origins: { label: 'config', place: 'config' } });
+    // Which way it looks is said beside where it is, and why not where the arm it is on stands nowhere the console can say.
+    expect(benchOf(at).cameras[0].faces).toEqual({ why: "the console has not read SO-101 follower's description yet" });
+    expect(result(call('bench.describe', {}, at)).words).toContain(
+      "  Wrist: a stream no component shows; on SO-101 follower's link gripperframe at x 0.000 m, y 0.000 m, z 0.000 m, its top along the link's +z, facing along the link's -y; which way it looks on the bench is not known: the console has not read SO-101 follower's description yet",
+    );
+    // A read of the arm says the camera on it; one on the bench, the bench's words alone, where its place does not say them already.
+    expect(result(call('bench.describe', { robot: 'SO-101 follower' }, at)).words).toContain("  Wrist: a stream no component shows; on SO-101 follower's link gripperframe");
+    changed(call('bench.place', { thing: 'Wrist', on: 'bench', at: { x: 0, y: 0.5, z: 0.5 }, front: { x: 0, y: -0.6, z: -0.8 } }, at));
+    expect(result(call('bench.describe', {}, at)).words).toContain('facing (0.00, -0.60, -0.80); it looks away from the operator and down\n');
+    expect(benchOf(at).cameras[0].faces).toEqual({ bench: { x: 0, y: -0.6, z: -0.8 }, said: 'away from the operator and down', robot: null });
+    changed(call('bench.place', { thing: 'Wrist', ...onWrist }, at));
     // The ways a place was said before are no arguments of the verb: it is told the ones it takes.
     expect(call('bench.place', { thing: 'camera:1', mountedOn: 'bus:A|0', mount: { link: 'wrist' } }, at)).toEqual({
       ok: false,

@@ -21,7 +21,7 @@
  * (`servos.ts`, `signals.ts`) and take their narrowing from here.
  */
 
-import { linkFrames, type RobotFrames } from '../bench/frames.ts';
+import { linkFrames, placedFacing, type Facing, type RobotFrames } from '../bench/frames.ts';
 import { MODELS, type RobotModel } from '../bench/models.ts';
 import { busesOf } from '../bench/motion.ts';
 import { placeWords, type Place } from '../bench/place.ts';
@@ -376,18 +376,41 @@ function placeLine(bench: BenchForAgent, place: Place): string {
   return placeWords(place, (key) => bench.robots.find((robot) => robot.key === key)?.label ?? key);
 }
 
-/** The lines that say where each thing of a bench is: a robot or a camera a line, and which robot drives which. */
-function benchLines(bench: BenchForAgent, robot: NamedRobot | null): string[] {
+/**
+ * Which way a placed camera looks, in words after where it is: on the bench
+ * and, for one on a robot, in that robot's own words as it stands now. A
+ * camera on the bench facing along one of its axes has said so where it is,
+ * and is not said twice.
+ */
+function facingWords(place: Place, facing: Facing): string {
+  if ('why' in facing) {
+    return `; which way it looks on the bench is not known: ${facing.why}`;
+  }
+  if (facing.robot === null) {
+    const front = [place.front.x, place.front.y, place.front.z].map(Math.abs);
+    return Math.max(...front) > 0.9998 ? '' : `; it looks ${facing.said}`;
+  }
+  return `; it looks ${facing.said} (to ${facing.robot.label}: ${facing.robot.said})`;
+}
+
+/**
+ * The lines that say where each thing of a bench is: a robot or a camera a
+ * line, a camera with which way it looks (`facing`, for the robots as they
+ * are drawn now), and which robot drives which. A robot named has its own
+ * line, and the cameras on it.
+ */
+function benchLines(bench: BenchForAgent, robot: NamedRobot | null, facing: (place: Place) => Facing): string[] {
   const robots = robot ? bench.robots.filter((one) => one.key === robot.key) : bench.robots;
+  const cameras = robot ? bench.cameras.filter((camera) => camera.place?.on === robot.key) : bench.cameras;
   const nameOf = (key: string): string => nameFor(key, bench.robots);
   return [
     ...robots.map((one) => {
       const name = nameFor(one.key, bench.robots);
       return `  ${name}: ${whatSaid(one) === name ? '' : `${whatSaid(one)}; `}${placeLine(bench, one.place)}${one.hidden ? '; hidden' : ''}`;
     }),
-    ...(robot ? [] : bench.cameras).map(
+    ...cameras.map(
       (camera) =>
-        `  ${nameFor(camera.key, bench.cameras)}: ${camera.stream ?? 'a stream no component shows'}; ${camera.place ? placeLine(bench, camera.place) : 'nowhere anything says: shown live, and not on the bench'}${camera.hidden ? '; hidden' : ''}`,
+        `  ${nameFor(camera.key, bench.cameras)}: ${camera.stream ?? 'a stream no component shows'}; ${camera.place ? `${placeLine(bench, camera.place)}${facingWords(camera.place, facing(camera.place))}` : 'nowhere anything says: shown live, and not on the bench'}${camera.hidden ? '; hidden' : ''}`,
     ),
     ...bench.links.filter((link) => !robot || link.from === robot.key || link.to === robot.key).map((link) => `  ${nameOf(link.from)} drives ${nameOf(link.to)}`),
   ];
@@ -395,9 +418,10 @@ function benchLines(bench: BenchForAgent, robot: NamedRobot | null): string[] {
 
 /**
  * `bench.describe` short of everything. The summary: where each thing of
- * the site's bench is, in words, a line a robot and a line a camera, and
- * which robot drives which; then what is wrong on the bench. With a robot
- * named, that robot's line. Beside the words, the site and `wrong`.
+ * the site's bench is, in words, a line a robot and a line a camera, a
+ * placed camera with which way it looks, and which robot drives which; then
+ * what is wrong on the bench. With a robot named, that robot's line and the
+ * cameras on it. Beside the words, the site and `wrong`.
  */
 export function benchSummary(world: World, at: SiteWorld, scope: Scope): Record<string, unknown> {
   const { wrong, said } = wrongIn(world, { ...scope, at }, whereSaid({ ...scope, at }, 'on the bench of'), ['robot', 'camera']);
@@ -405,7 +429,7 @@ export function benchSummary(world: World, at: SiteWorld, scope: Scope): Record<
     return { words: said, site: at.id, wrong };
   }
   const bench = at.bench().describe();
-  const lines = benchLines(bench, scope.robot);
+  const lines = benchLines(bench, scope.robot, placedFacing(at.bench().drawn().robots));
   const head = `The bench of site ${at.id}, in its own frame (x to the operator's right, y up, z towards the operator):`;
   return { words: [head, ...(lines.length > 0 ? lines : ['  nothing is on it']), said].join('\n'), site: at.id, wrong };
 }
@@ -425,30 +449,43 @@ function framesLines(label: string, frames: RobotFrames): string[] {
  * robot where every link of it is and which way the link's axes point, in
  * the bench's own frame, at the pose the robot is drawn in now (`frames`
  * beside each robot, and a line a link in the words). A robot the console
- * cannot place is given why in their place. With a robot named, that robot
- * alone, with what is on it and what it drives.
+ * cannot place is given why in their place. Each placed camera has which way
+ * it looks beside where it is (`faces`, and a line a camera in the words),
+ * on the bench and in the words of a robot it is on. With a robot named,
+ * that robot alone, with what is on it and what it drives.
  */
 export function benchFull(at: SiteWorld, scope: Scope): Record<string, unknown> {
   const bench = at.bench().describe();
   const drawn = at.bench().drawn().robots;
   const frames = linkFrames(drawn);
+  const facing = placedFacing(drawn);
   const only = scope.robot;
   const robots = (only ? bench.robots.filter((robot) => robot.key === only.key) : bench.robots).map((robot) => ({
     ...robot,
     frames: frames.get(robot.key) ?? { why: `the console draws no robot ${robot.label}` },
   }));
+  const cameras = (only ? bench.cameras.filter((camera) => camera.place?.on === only.key) : bench.cameras).map((camera) => (camera.place ? { ...camera, faces: facing(camera.place) } : camera));
   const framesSaid = [
     'Link frames, at the pose each robot is drawn in now; in the bench\'s frame, x to the operator\'s right, y up, z towards the operator:',
     ...robots.flatMap((robot) => framesLines(nameFor(robot.key, bench.robots), robot.frames)),
   ];
+  const placed = cameras.flatMap((camera) => ('faces' in camera ? [{ name: nameFor(camera.key, bench.cameras), faces: camera.faces }] : []));
+  const facesSaid =
+    placed.length === 0
+      ? []
+      : [
+          '',
+          'Which way each placed camera looks, as the robots stand now:',
+          ...placed.map(({ name, faces }) => `  ${name}: ${'why' in faces ? `not known: ${faces.why}` : `${faces.said}${faces.robot ? ` (to ${faces.robot.label}: ${faces.robot.said})` : ''}`}`),
+        ];
   if (!only) {
-    return { ...bench, words: robots.length > 0 ? `${bench.words}\n\n${framesSaid.join('\n')}` : bench.words, robots, site: at.id };
+    return { ...bench, words: robots.length > 0 ? `${bench.words}\n\n${[...framesSaid, ...facesSaid].join('\n')}` : [bench.words, ...facesSaid].join('\n'), robots, cameras, site: at.id };
   }
   return {
     ...bench,
-    words: [`The bench of site ${at.id}, as far as it is about ${only.label}:`, ...benchLines(bench, only), '', ...framesSaid].join('\n'),
+    words: [`The bench of site ${at.id}, as far as it is about ${only.label}:`, ...benchLines(bench, only, facing), '', ...framesSaid, ...facesSaid].join('\n'),
     robots,
-    cameras: bench.cameras.filter((camera) => camera.place?.on === only.key),
+    cameras,
     links: bench.links.filter((link) => link.from === only.key || link.to === only.key),
     notes: bench.notes.filter((note) => note.about === only.key),
     site: at.id,

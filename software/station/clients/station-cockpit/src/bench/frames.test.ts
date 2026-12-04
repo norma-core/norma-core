@@ -5,7 +5,7 @@ import { deviceById } from '../robot/identify.ts';
 import { unit, type Vec3 } from '../robot/kinematics.ts';
 import type { Joint } from '../robot/urdf.ts';
 import { parseUrdf } from '../robot/urdf.ts';
-import { directionSaid, jointTurnings, linkFrames, robotDirectionSaid, type LinkFrame, type PosedRobot } from './frames.ts';
+import { directionSaid, jointTurnings, linkFrames, placedFacing, robotDirectionSaid, type LinkFrame, type PosedRobot } from './frames.ts';
 import { LAMP } from './models.ts';
 import { placeOf } from './place.ts';
 import { servoNorm } from './servo.ts';
@@ -316,5 +316,30 @@ describe('a direction in the robot\'s own words', () => {
     expect(robotDirectionSaid([1, 0, 0])).toBe("to the robot's left");
     expect(robotDirectionSaid([0, 0, -1])).toBe('back');
     expect(robotDirectionSaid([0, -0.94, 0.342])).toBe('down and a little forward');
+  });
+});
+
+describe('which way a placed camera looks', () => {
+  it('says a camera on a link the way the link carries it, on the bench and in the robot\'s own words', () => {
+    // Catches a camera on a robot told only in its link's axes: an agent could not say whether it looked at the bench or at the ceiling.
+    const lamp = { ...lampAtHome(), place: placeOf({ front: { x: 1, y: 0, z: 0 } }) };
+    const facing = placedFacing([lamp]);
+    const head = linksOf([lamp], lamp.key).find((link) => link.link === 'head')!;
+    // At home the head's +x points up, along the Lamp; its +z points to the Lamp's back, which, the Lamp facing the bench's right, is the bench's left.
+    expect(facing(placeOf({ on: lamp.key, link: 'head', front: { x: 1, y: 0, z: 0 } }))).toMatchObject({ bench: head.x, said: 'up', robot: { said: 'up' } });
+    const onHead = facing(placeOf({ on: lamp.key, link: 'head', front: { x: 0, y: 0, z: 1 } }));
+    expect(onHead).toEqual({ bench: head.z, said: 'left', robot: { key: lamp.key, label: 'Lamp', said: 'back' } });
+    // On the robot's own frame, its front is the robot's own: the Lamp faces the bench's right here.
+    expect(facing(placeOf({ on: lamp.key }))).toMatchObject({ said: 'right', robot: { said: 'forward' } });
+    // On the bench, the bench's words alone.
+    expect(facing(placeOf({ front: { x: 0, y: -0.5, z: 0.866 } }))).toEqual({ bench: { x: 0, y: -0.5, z: 0.866 }, said: 'towards the operator and down', robot: null });
+  });
+
+  it('says why where the robot a camera is on stands nowhere the console can say', () => {
+    const facing = placedFacing([robot('r', null, { key: 'bus:r' })]);
+    expect(facing(placeOf({ on: 'bus:r' }))).toEqual({ why: "the console has not read R's description yet" });
+    expect(facing(placeOf({ on: 'bus:gone' }))).toEqual({ why: 'it is said to be on bus:gone, which is not a robot on the bench' });
+    const drawn = placedFacing([lampAtHome()]);
+    expect(drawn(placeOf({ on: lampAtHome().key, link: 'tail' }))).toEqual({ why: 'it is said to be on Lamp\'s link "tail", which its description does not have' });
   });
 });

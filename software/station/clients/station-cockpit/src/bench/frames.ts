@@ -370,3 +370,42 @@ export function jointTurnings(robots: readonly PosedRobot[]): Map<string, RobotT
   }
   return turnings;
 }
+
+/**
+ * Which way a thing placed on the bench looks, along its front: in the
+ * bench's frame and words, and where it is on a robot, in that robot's own
+ * words too, as it stands now; or why the console cannot say.
+ */
+export type Facing = { bench: Point; said: string; robot: { key: string; label: string; said: string } | null } | { why: string };
+
+/**
+ * Which way each thing placed with `Place` looks on the bench, for the robots
+ * as they are drawn now: its front turned by what it is on, a robot's own
+ * frame or one of its links. One on a robot is said in that robot's own
+ * directions too, as `jointTurnings` says a joint's way. One on a robot the
+ * console cannot stand anywhere is answered with why, as `linkFrames`
+ * answers it.
+ */
+export function placedFacing(robots: readonly PosedRobot[]): (place: Place) => Facing {
+  const standing = standings(robots);
+  return (place) => {
+    const front = unit(vec(place.front));
+    if (place.on === ON_BENCH) {
+      return { bench: pointOf(front), said: directionSaid(front), robot: null };
+    }
+    const robot = robots.find((one) => one.key === place.on);
+    const found = robot ? standing.get(robot.key) : undefined;
+    if (!robot || !found) {
+      return { why: `it is said to be on ${place.on}, which is not a robot on the bench` };
+    }
+    if ('why' in found) {
+      return { why: found.why };
+    }
+    const frame = place.link === null ? found.own : found.links.get(place.link);
+    if (!frame) {
+      return { why: `it is said to be on ${robot.label}'s link "${place.link}", which its description does not have` };
+    }
+    const looks = unit(send(frame.rotation, front));
+    return { bench: pointOf(looks), said: directionSaid(looks), robot: { key: robot.key, label: robot.label, said: robotDirectionSaid(unit(send(undo(found.own.rotation), looks))) } };
+  };
+}
