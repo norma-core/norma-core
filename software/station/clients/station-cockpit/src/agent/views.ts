@@ -62,23 +62,30 @@ function list(world: World, site?: string): AgentAnswer {
   return ok({ words: said.join('\n'), sites: sites.map(siteForAgent) });
 }
 
-/** The camera name a call asks for, or what is wrong with it. */
-function cameraNamed(value: unknown): string | string {
+/**
+ * A name a call asks for, or why what it wrote is none. The two are told
+ * apart by what they are, never by their type: a refusal is words too, and
+ * one returned as a bare string was once taken for the name.
+ */
+type Named = { name: string } | { problem: string };
+
+/** The camera name a call asks for, `main` where it names none; or what is wrong with it. */
+function cameraNamed(value: unknown): Named {
   if (value === undefined || value === null) {
-    return DEFAULT_CAMERA;
+    return { name: DEFAULT_CAMERA };
   }
   if (typeof value !== 'string' || !NAME.test(value.trim())) {
-    return '"camera" is a name: letters, digits, dots, dashes and underscores, starting with a letter or digit';
+    return { problem: '"camera" is a name: letters, digits, dots, dashes and underscores, starting with a letter or digit' };
   }
-  return value.trim();
+  return { name: value.trim() };
 }
 
 /** The view name a call asks for, or what is wrong with it. */
-function viewNamed(value: unknown): string | string {
-  if (typeof value !== 'string' || value.trim() === '' || !NAME.test(value.trim())) {
-    return '"view" is the name of a view: the key of a bench component, or "default" for the unkeyed one';
+function viewNamed(value: unknown): Named {
+  if (typeof value !== 'string' || !NAME.test(value.trim())) {
+    return { problem: '"view" is the name of a view: the key of a bench component, or "default" for the unkeyed one' };
   }
-  return value.trim();
+  return { name: value.trim() };
 }
 
 /** `views.camera`: a named camera's orbit. */
@@ -92,10 +99,11 @@ function setCamera(world: World, params: unknown, site?: string): AgentAnswer {
   }
   const asked = params as Record<string, unknown>;
   // Where none is named, the camera of the site's first bench view: `main`, unless that view was pointed at another, and where no view is on the screen.
-  const name = asked.camera === undefined || asked.camera === null ? (at.views().views()[0]?.camera ?? DEFAULT_CAMERA) : cameraNamed(asked.camera);
-  if (typeof name !== 'string') {
-    return fail(name);
+  const cameraAsked = asked.camera === undefined || asked.camera === null ? { name: at.views().views()[0]?.camera ?? DEFAULT_CAMERA } : cameraNamed(asked.camera);
+  if ('problem' in cameraAsked) {
+    return fail(cameraAsked.problem);
   }
+  const { name } = cameraAsked;
   if (asked.shot !== undefined) {
     if (asked.orbit !== undefined) {
       return fail('a camera takes a cinematic shot or an orbit, not both');
@@ -140,10 +148,11 @@ function setView(world: World, params: unknown, site?: string): AgentAnswer {
     return fail('views.view takes { "view": "close", "camera"?: "main", "frustums"?: "all" | ["view", ...] }');
   }
   const asked = params as Record<string, unknown>;
-  const view = viewNamed(asked.view);
-  if (typeof view !== 'string') {
-    return fail(view);
+  const viewAsked = viewNamed(asked.view);
+  if ('problem' in viewAsked) {
+    return fail(viewAsked.problem);
   }
+  const view = viewAsked.name;
   const views = at.views().views();
   if (!views.some((entry) => entry.view === view)) {
     return fail(`there is no view ${JSON.stringify(view)} on site ${at.id}; the views are ${views.map((entry) => entry.view).join(', ') || 'none'}`);
@@ -151,13 +160,13 @@ function setView(world: World, params: unknown, site?: string): AgentAnswer {
   let camera: string | undefined;
   if (asked.camera !== undefined) {
     const named = cameraNamed(asked.camera);
-    if (typeof named !== 'string') {
-      return fail(named);
+    if ('problem' in named) {
+      return fail(named.problem);
     }
-    if (!at.views().cameras().some((entry) => entry.name === named)) {
-      return fail(`there is no camera ${JSON.stringify(named)} on site ${at.id}; views.camera makes one`);
+    if (!at.views().cameras().some((entry) => entry.name === named.name)) {
+      return fail(`there is no camera ${JSON.stringify(named.name)} on site ${at.id}; views.camera makes one`);
     }
-    camera = named;
+    camera = named.name;
   }
   let frustums: unknown;
   if (asked.frustums !== undefined) {
@@ -199,10 +208,11 @@ function removeCamera(world: World, params: unknown, site?: string): AgentAnswer
     return fail(noSite(world, site));
   }
   const asked = typeof params === 'object' && params !== null && !Array.isArray(params) ? (params as Record<string, unknown>) : {};
-  const name = cameraNamed(asked.camera);
-  if (typeof name !== 'string') {
-    return fail(name);
+  const named = cameraNamed(asked.camera);
+  if ('problem' in named) {
+    return fail(named.problem);
   }
+  const { name } = named;
   if (name === DEFAULT_CAMERA) {
     return fail('the main camera stays: a view can be switched to another');
   }
@@ -221,10 +231,11 @@ async function visibility(world: World, params: unknown, site?: string): Promise
     return fail(noSite(world, site));
   }
   const asked = typeof params === 'object' && params !== null && !Array.isArray(params) ? (params as Record<string, unknown>) : {};
-  const view = viewNamed(asked.view);
-  if (typeof view !== 'string') {
-    return fail(view);
+  const viewAsked = viewNamed(asked.view);
+  if ('problem' in viewAsked) {
+    return fail(viewAsked.problem);
   }
+  const view = viewAsked.name;
   const samples = asked.samples === undefined ? 16 : asked.samples;
   if (typeof samples !== 'number' || !Number.isInteger(samples) || samples < 1 || samples > 64) {
     return fail('"samples" is a whole number from 1 to 64');

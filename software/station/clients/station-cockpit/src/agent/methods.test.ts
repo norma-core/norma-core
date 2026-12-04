@@ -1351,6 +1351,43 @@ describe('an agent changing the screen', () => {
     expect(at.changes().latest).toBe(2);
   });
 
+  it('refuses a camera or a view whose name is none, and takes no refusal for a name', async () => {
+    // Catches the words of a refusal taken for the name they refuse: `views.camera` made a camera called by the sentence that says what a camera's name is.
+    const at = world();
+    const noCamera = { ok: false, error: { message: '"camera" is a name: letters, digits, dots, dashes and underscores, starting with a letter or digit' } };
+    const noView = { ok: false, error: { message: '"view" is the name of a view: the key of a bench component, or "default" for the unkeyed one' } };
+    const latest = at.changes().latest;
+    /** Each call's answer, with the call it answers for whoever reads a failure. */
+    const answers = async (calls: Array<[method: string, params: unknown]>): Promise<Array<{ call: string; answer: AgentAnswer }>> => {
+      const made = await Promise.all(calls.map(([method, params]) => viewsCall(method, params, at)));
+      return made.map((answer, index) => ({ call: `${calls[index]![0]} ${JSON.stringify(calls[index]![1])}`, answer }));
+    };
+    const cameras = ['two words', '', '-dash', 'close!', 7, { name: 'close' }].flatMap((camera): Array<[string, unknown]> => [
+      ['views.camera', { camera, orbit: 'overview' }],
+      ['views.camera', { camera, shot: { shot: 'arc', subject: 'bus:A|0' } }],
+      ['views.view', { view: 'default', camera }],
+      ['views.remove', { camera }],
+    ]);
+    for (const { call: asked, answer } of await answers(cameras)) {
+      expect(answer, asked).toEqual(noCamera);
+    }
+    const views = ['two words', '', '-dash', 7, null, undefined, ['default']].flatMap((view): Array<[string, unknown]> => [
+      ['views.view', { view, camera: 'main' }],
+      ['views.visibility', { view }],
+    ]);
+    for (const { call: asked, answer } of await answers(views)) {
+      expect(answer, asked).toEqual(noView);
+    }
+    // Nothing was made of any of them: the one camera there was, and no change.
+    expect((await camerasOf(at)).map((camera) => camera.name)).toEqual(['main']);
+    expect(at.changes().latest).toBe(latest);
+    // A name with room about it is the name, and one that is a name makes its camera as before.
+    expect(changed(await viewsCall('views.camera', { camera: ' close.up_2 ', orbit: 'overview' }, at)).receipt.changed).toEqual([{ site: 'arc', camera: 'close.up_2', said: 'made' }]);
+    // The view so named is found, and pointed at the camera so named.
+    changed(await viewsCall('views.view', { view: ' default ', camera: ' close.up_2 ' }, at));
+    expect((await camerasOf(at)).map((camera) => camera.name)).toEqual(['main', 'close.up_2']);
+  });
+
   it('lists a site\'s views and cameras, defines a named camera, and keeps main', async () => {
     const at = world();
     const listed = result(await viewsCall('views.list', null, at));
