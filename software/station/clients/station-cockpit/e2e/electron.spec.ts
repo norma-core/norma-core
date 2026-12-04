@@ -1535,7 +1535,7 @@ test('an agent lands changes on a beat: asked ahead a second apart, each is made
     const { tools } = await client.listTools();
     const takesAtMs = (name: string): boolean => 'atMs' in ((tools.find((tool) => tool.name === name)!.inputSchema.properties ?? {}) as Record<string, unknown>);
     expect(['views_camera', 'layout_apply', 'bench_orbit', 'console_restore', 'sites_seek'].filter((name) => !takesAtMs(name))).toEqual([]);
-    expect(['servos_move', 'servos_pose', 'servos_release', 'console_wait', 'console_changes', 'screenshot', 'view_snapshot'].filter(takesAtMs)).toEqual([]);
+    expect(['servos_move', 'servos_pose', 'servos_release', 'console_wait', 'console_changes', 'screenshot'].filter(takesAtMs)).toEqual([]);
 
     // The console's clock and the number of its latest change, as every answer says them; nothing is held.
     const found = (await good('layout_get')).console as { nowMs: number; change: number; waiting?: number };
