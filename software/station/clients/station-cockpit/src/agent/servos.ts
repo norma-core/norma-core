@@ -282,24 +282,76 @@ function moveAsked(params: unknown, at: SiteWorld): MoveNamed | string {
   return { asked: { ...motion, to: place.position }, named, inDegrees: `${degreesSaid(asked.toDeg as number)} by the description is ${place.position} ticks` };
 }
 
-/** A chain of poses as it was asked: what the motion is given, and the robot its bus is where the bench has one. */
+/** A chain of poses as it was asked: what the motion is given, the robot its bus is where the bench has one, and what was said in degrees where it was. */
 interface PosesNamed {
   asked: PosesAsked;
   named: ServoNamed;
+  /** The poses said in degrees, in the ticks they came to, each joint by its name; null where they were said in ticks. */
+  inDegrees: string | null;
+}
+
+/** What a chain's poses are, where a call said none of them or said them wrong. */
+const POSES_FORM =
+  'a chain\'s poses are said once: "poses" in ticks, each { "<joint name or motor id>": <target in ticks>, ... }, or "posesDeg" in degrees by the description, each { "<joint name>": <degrees>, ... }';
+
+/**
+ * The poses of a chain said in degrees, each joint by its name in the
+ * robot's description and its angle by the description, made the ticks the
+ * motion takes, by each joint's motor's id. An angle outside a joint's range
+ * is refused as `toDeg` refuses it, with the pose it is in.
+ */
+function posesInTicks(written: unknown[], named: ServoNamed): { poses: Record<string, number>[]; said: Record<string, number>[] } | string {
+  const robot = named.robot;
+  if (!robot) {
+    return `the bench has no robot on bus ${named.bus} whose joints have names, so degrees say nothing of its motors; say the poses in ticks, as "poses"`;
+  }
+  const poses: Record<string, number>[] = [];
+  const said: Record<string, number>[] = [];
+  for (const [index, pose] of written.entries()) {
+    if (typeof pose !== 'object' || pose === null || Array.isArray(pose)) {
+      return `pose ${index + 1} of "posesDeg" is no pose: each is { "<joint name>": <degrees by the description>, ... }, as { "shoulder": 80 }`;
+    }
+    const byId: Record<string, number> = {};
+    const byName: Record<string, number> = {};
+    for (const [key, degrees] of Object.entries(pose as Record<string, unknown>)) {
+      if (typeof degrees !== 'number' || !Number.isFinite(degrees)) {
+        return `pose ${index + 1} asks ${JSON.stringify(key)} for ${JSON.stringify(degrees)}; an angle is a number of degrees by the description`;
+      }
+      const joint = jointNamed(key, robot);
+      if ('problem' in joint) {
+        return `pose ${index + 1}: ${joint.problem}`;
+      }
+      const id = String(joint.joint.motor);
+      if (id in byId) {
+        return `pose ${index + 1} names ${jointSaid(joint.joint)} twice, ${JSON.stringify(key)} among them`;
+      }
+      const place = positionOf(degrees, joint.joint);
+      if ('problem' in place) {
+        return `pose ${index + 1}: ${place.problem}`;
+      }
+      byId[id] = place.position;
+      byName[jointSaid(joint.joint)] = place.position;
+    }
+    poses.push(byId);
+    said.push(byName);
+  }
+  return { poses, said };
 }
 
 /**
  * The parameters of `servos.pose`, checked for their shape, with the bus
  * found and each joint a pose names by its name made its motor's id; or
- * what is wrong with them, in words. What each pose asks is the move's to
- * judge.
+ * what is wrong with them, in words. The poses are said once: in ticks
+ * ("poses"), or in degrees by the description ("posesDeg"), which are made
+ * ticks here, before the motion sees them. What each pose asks is the
+ * move's to judge.
  */
 function posesAsked(params: unknown, at: SiteWorld): PosesNamed | string {
   if (typeof params !== 'object' || params === null || Array.isArray(params)) {
-    return 'servos.pose takes { "robot" or "bus", "poses": [{ "<joint name or motor id>": <target>, ... }, ...] }, and optionally "speed", "acceleration" and "torque"';
+    return 'servos.pose takes { "robot" or "bus", "poses" or "posesDeg": [{ "<joint name>": <target>, ... }, ...] }, and optionally "speed", "acceleration" and "torque"';
   }
   const asked = params as Record<string, unknown>;
-  const known = ['robot', 'bus', 'poses', 'speed', 'acceleration', 'torque'];
+  const known = ['robot', 'bus', 'poses', 'posesDeg', 'speed', 'acceleration', 'torque'];
   const unknown = Object.keys(asked).filter((field) => !known.includes(field));
   if (unknown.length > 0) {
     return `servos.pose takes ${known.join(', ')}; not ${unknown.map((field) => `"${field}"`).join(', ')}`;
@@ -311,12 +363,23 @@ function posesAsked(params: unknown, at: SiteWorld): PosesNamed | string {
   if (typeof named === 'string') {
     return named;
   }
-  if (!Array.isArray(asked.poses)) {
-    return '"poses" is a list of poses, each { "<joint name or motor id>": <target in ticks>, ... }';
+  if (asked.poses !== undefined && asked.posesDeg !== undefined) {
+    return `${POSES_FORM}; not both`;
+  }
+  const inDegrees = asked.posesDeg !== undefined;
+  if (!Array.isArray(inDegrees ? asked.posesDeg : asked.poses)) {
+    return asked.poses === undefined && !inDegrees ? POSES_FORM : `"${inDegrees ? 'posesDeg' : 'poses'}" is a list of poses: ${POSES_FORM}`;
   }
   const wrong = notNumbers(asked, ['speed', 'acceleration', 'torque']);
   if (wrong) {
     return wrong;
+  }
+  if (inDegrees) {
+    const made = posesInTicks(asked.posesDeg as unknown[], named);
+    if (typeof made === 'string') {
+      return made;
+    }
+    return { asked: { bus: named.bus, poses: made.poses, ...paceAsked(asked) }, named, inDegrees: `the poses in degrees came to ${JSON.stringify(made.said)} in ticks` };
   }
   const poses: Record<string, number>[] = [];
   for (const [index, written] of (asked.poses as unknown[]).entries()) {
@@ -346,7 +409,7 @@ function posesAsked(params: unknown, at: SiteWorld): PosesNamed | string {
     }
     poses.push(byId);
   }
-  return { asked: { bus: named.bus, poses, ...paceAsked(asked) }, named };
+  return { asked: { bus: named.bus, poses, ...paceAsked(asked) }, named, inDegrees: null };
 }
 
 /** The parameters of `servos.release`, checked, with the servo found; or what is wrong with them, in words. */
@@ -557,7 +620,8 @@ async function pose(world: World, params: unknown, site?: string, timing?: Motio
       if (held !== '') {
         noteMotion(world, at, asked.bus, startedMs, `a chain of poses stopped: holding with torque on, ${held}`);
       }
-      return fail(`${outcome.problem}.${holding}`);
+      // What was said in degrees is said with a refusal in ticks: the motion's bounds are in ticks, as for a move.
+      return fail(`${outcome.problem}${named.inDegrees === null || held !== '' ? '' : ` (${named.inDegrees})`}.${holding}`);
     }
     const moved = outcome.result;
     const robot = named.named.robot;

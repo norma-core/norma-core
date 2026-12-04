@@ -540,6 +540,34 @@ describe('servos.pose', () => {
     expect(still.words.startsWith('Lamp: shoulder stayed at 2000 ticks, 50.0° by the description. bus SER, 1 pose in '), still.words).toBe(true);
   });
 
+  it('takes its poses in degrees by the description, made ticks before the motion sees them', async () => {
+    // Catches a chain that could be said only in ticks, while a single move took degrees: the agent worked each pose out by hand.
+    const servos = obeying();
+    const world = worldWith(servos);
+    // 51° and 52.5° of the shoulder's 0° to 100° over 1000 to 3000 are 2020 and 2050.
+    const posed = result(await servoCall('servos.pose', { robot: 'Lamp', posesDeg: [{ shoulder: 51 }, { Shoulder: 52.5 }] }, world, undefined, FAST));
+    expect(posed).toMatchObject({ poses: 2, joints: [{ joint: 'shoulder', from: 2000, to: 2050, settled: 2050, byDescription: { toDeg: 52.5, settledDeg: 52.5 } }] });
+    expect(servos.position()).toBe(2050);
+    // Said once: in ticks or in degrees, a robot's joints by name, each angle inside its joint's range, as "toDeg" is.
+    expect(refused(await servoCall('servos.pose', { robot: 'Lamp', poses: [{ shoulder: 2060 }], posesDeg: [{ shoulder: 53 }] }, world))).toContain('a chain\'s poses are said once: "poses" in ticks');
+    expect(refused(await servoCall('servos.pose', { robot: 'Lamp' }, world))).toContain('"posesDeg" in degrees by the description');
+    expect(refused(await servoCall('servos.pose', { robot: 'Lamp', posesDeg: [{ shoulder: 53 }, { shoulder: 120 }] }, world))).toBe(
+      "pose 2: Lamp's shoulder goes from 0.0° to 100.0° by the description; 120.0° is outside that",
+    );
+    expect(refused(await servoCall('servos.pose', { robot: 'Lamp', posesDeg: [{ elbow: 10 }] }, world))).toBe('pose 1: Lamp\'s description has no joint "elbow"; its joints are shoulder');
+    expect(refused(await servoCall('servos.pose', { robot: 'Lamp', posesDeg: [{ shoulder: '53' }] }, world))).toBe('pose 1 asks "shoulder" for "53"; an angle is a number of degrees by the description');
+    expect(refused(await servoCall('servos.pose', { robot: 'Lamp', posesDeg: { shoulder: 53 } }, world))).toContain('"posesDeg" is a list of poses');
+    const bare: ServoWorld = { ...servos, robots: () => [] };
+    expect(refused(await servoCall('servos.pose', { bus: 'SER', posesDeg: [{ shoulder: 53 }] }, worldWith(bare)))).toBe(
+      'the bench has no robot on bus SER whose joints have names, so degrees say nothing of its motors; say the poses in ticks, as "poses"',
+    );
+    // The motion's bounds are its own, in ticks: a refusal says what the degrees came to.
+    expect(refused(await servoCall('servos.pose', { robot: 'Lamp', posesDeg: [{ shoulder: 60 }] }, world, undefined, FAST))).toBe(
+      'pose 1 asks motor 1 to go 150 ticks from where it is, 2050; a pose may be at most 64 ticks from the last (the poses in degrees came to [{"shoulder":2200}] in ticks).',
+    );
+    expect(servos.position()).toBe(2050);
+  });
+
   it('is refused when motion is off, without touching the station', async () => {
     const servos = servosFor(false);
     const answer = await servoCall('servos.pose', { bus: 'SER', poses: [{ 1: 2010 }] }, worldWith(servos));
