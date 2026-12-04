@@ -273,8 +273,15 @@ describe('the console as an MCP server', () => {
     expect(tools.filter((tool) => takes(tool.name)).map((tool) => tool.name)).toEqual(tools.map((tool) => tool.name).filter((name) => (TIMED as readonly string[]).includes(name.replace('_', '.'))));
     expect(takes('console_restore')).toBe(true);
     expect(tools.find((tool) => tool.name === 'views_camera')!.inputSchema.properties!.atMs).toEqual({ type: 'number', description: expect.stringContaining("a moment on the console's clock, in milliseconds since the epoch") });
+    // Every verb of the tree and of the bench is one change, so each may: the same argument, said the same way.
+    for (const name of ['layout_place', 'layout_move', 'layout_swap', 'layout_remove', 'layout_resize', 'layout_options', 'layout_replace', 'bench_place', 'bench_set', 'bench_paint', 'bench_remove', 'bench_link', 'bench_unlink', 'bench_reset']) {
+      expect(takes(name), name).toBe(true);
+      expect(tools.find((tool) => tool.name === name)!.inputSchema.properties!.atMs, name).toEqual(tools.find((tool) => tool.name === 'views_camera')!.inputSchema.properties!.atMs);
+      // It is never one a call must say: left out, the change is made now.
+      expect(tools.find((tool) => tool.name === name)!.inputSchema.required ?? [], name).not.toContain('atMs');
+    }
     // Motion never does, nor a read, nor a picture.
-    for (const name of [...MOTION.map((method) => method.replace('.', '_')), 'console_wait', 'console_changes', 'layout_get', 'screenshot']) {
+    for (const name of [...MOTION.map((method) => method.replace('.', '_')), 'console_wait', 'console_changes', 'layout_get', 'bench_describe', 'screenshot']) {
       expect(takes(name), name).toBe(false);
     }
     // No method's own parameters say it: it travels beside them.
@@ -289,6 +296,9 @@ describe('the console as an MCP server', () => {
     expect(callOf('layout_reset', { atMs: 1_760_000_005_000 })).toEqual({ method: 'layout.reset', params: {}, atMs: 1_760_000_005_000 });
     expect(callOf('sites_seek', { ago: 30, atMs: 1_760_000_005_000 })).toEqual({ method: 'sites.seek', params: { ago: 30 }, atMs: 1_760_000_005_000 });
     expect(callOf('bench_reset', { site: 'arc', atMs: 1_760_000_005_000 })).toEqual({ method: 'bench.reset', params: null, site: 'arc', atMs: 1_760_000_005_000 });
+    // A verb is strict about its fields, so neither the site nor the moment is left among them.
+    expect(callOf('layout_resize', { site: 'arc', panel: 'timeline', weight: 0.6, atMs: 1_760_000_005_000 })).toEqual({ method: 'layout.resize', params: { panel: 'timeline', weight: 0.6 }, site: 'arc', atMs: 1_760_000_005_000 });
+    expect(callOf('bench_set', { site: 'arc', thing: 'Lamp', label: 'Desk lamp', atMs: 1_760_000_005_000 })).toEqual({ method: 'bench.set', params: { thing: 'Lamp', label: 'Desk lamp' }, site: 'arc', atMs: 1_760_000_005_000 });
     // Out of a tool's that takes none too, so that the console refuses it in words: motion, and a read.
     expect(callOf('servos_move', { site: 'arc', bus: 'SER', motor: 1, by: 10, atMs: 1_760_000_005_000 })).toEqual({ method: 'servos.move', params: { bus: 'SER', motor: 1, by: 10 }, site: 'arc', atMs: 1_760_000_005_000 });
     expect(callOf('console_changes', { since: 3, atMs: 1_760_000_005_000 })).toEqual({ method: 'console.changes', params: { since: 3 }, atMs: 1_760_000_005_000 });

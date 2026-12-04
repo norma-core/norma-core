@@ -307,6 +307,10 @@ describe('which calls may say when', () => {
     expect([...reads, ...TIMED, ...MOTION].sort()).toEqual(Object.keys(METHODS).sort());
     expect(MOTION).toEqual(['servos.move', 'servos.pose', 'servos.release']);
     expect(TIMED).toContain('console.restore');
+    // Every verb of the tree and of the bench is one change, so each may say a moment; reading either may not.
+    const verbs = ['layout.place', 'layout.move', 'layout.swap', 'layout.remove', 'layout.resize', 'layout.options', 'layout.replace', 'bench.place', 'bench.set', 'bench.paint', 'bench.remove', 'bench.link', 'bench.unlink', 'bench.reset'];
+    expect(verbs.filter((verb) => !(TIMED as readonly string[]).includes(verb))).toEqual([]);
+    expect(Object.keys(METHODS).filter((method) => /^(layout|bench)\./.test(method) && !(TIMED as readonly string[]).includes(method))).toEqual(['layout.get', 'bench.describe']);
   });
 });
 

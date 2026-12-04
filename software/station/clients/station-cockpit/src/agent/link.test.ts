@@ -233,11 +233,12 @@ describe('what the link tells whoever waits on events', () => {
     });
     const detach = attachAgentLink(agentWorld(model), agentScreen(model));
     let next = 0;
-    const ask = (method: string, params: unknown, site?: string): Promise<{ ok: boolean }> =>
+    // A call as the main process sends it: the site it is for and the moment its change is to be made at beside the parameters.
+    const ask = (method: string, params: unknown, site?: string, atMs?: number): Promise<AgentAnswer> =>
       new Promise((resolve) => {
         const id = (next += 1);
-        replies.set(id, (answer) => resolve(answer as { ok: boolean }));
-        handler!({ id, method, params, ...(site === undefined ? {} : { site }) } as AgentCall);
+        replies.set(id, (answer) => resolve(answer as AgentAnswer));
+        handler!({ id, method, params, ...(site === undefined ? {} : { site }), ...(atMs === undefined ? {} : { atMs }) } as AgentCall);
       });
     return { model, events, ask, detach };
   }
@@ -281,6 +282,70 @@ describe('what the link tells whoever waits on events', () => {
     } finally {
       detach();
       vi.unstubAllGlobals();
+    }
+  });
+
+  it('holds a verb that says when and makes it at its moment, a verb a change: the tree\'s and the bench\'s alike', async () => {
+    // Catches a verb left out of the changes that may say a moment, and a moment left among a verb's fields, which a verb refuses.
+    const NOW = 1_760_000_000_000;
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'Date'], now: NOW });
+    const { model, events, ask, detach } = attached();
+    try {
+      // The tree the console keeps: none while it shows its default one.
+      const tree = () => JSON.stringify(model.layout ? treeToJson(model.layout) : null);
+      const label = () => model.sites[0]!.session.bench.resolved.robots.find((one) => one.model === 'lamp')!.label;
+      const found = tree();
+      const taller = await ask('layout.resize', { panel: 'timeline', weight: 0.6 }, undefined, NOW + 1000);
+      const named = await ask('bench.set', { thing: 'Lamp', label: 'Desk lamp' }, 'bench-a', NOW + 2000);
+      const gone = await ask('layout.remove', { panel: 'nope' }, undefined, NOW + 3000);
+      // Each is answered at once with what is waiting and no receipt: nothing of it is checked or made yet.
+      expect(taller).toMatchObject({ ok: true, result: { waiting: { atMs: NOW + 1000, method: 'layout.resize' } }, console: { change: 0, waiting: 1 } });
+      expect(named).toMatchObject({ ok: true, result: { waiting: { atMs: NOW + 2000, method: 'bench.set', site: 'bench-a' } }, console: { change: 0, waiting: 2 } });
+      expect(gone).toMatchObject({ ok: true, result: { waiting: { atMs: NOW + 3000, method: 'layout.remove' } }, console: { change: 0, waiting: 3 } });
+      expect(JSON.stringify([taller, named, gone])).not.toContain('receipt');
+      expect(tree()).toBe(found);
+      expect(label()).toBe('Lamp');
+      expect(events).toEqual([]);
+
+      // The tree's verb at its moment, and not before it; the bench's a second on.
+      await vi.advanceTimersByTimeAsync(999);
+      expect(tree()).toBe(found);
+      await vi.advanceTimersByTimeAsync(1);
+      expect(tree()).toContain('{"kind":"timeline","weight":0.6');
+      expect(label()).toBe('Lamp');
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(label()).toBe('Desk lamp');
+      await vi.advanceTimersByTimeAsync(1000);
+
+      // Each made is one change of the agent's, at the moment asked for, with the event a call made then sets off.
+      const { changes } = model.changes.since();
+      expect(changes.map((one) => [one.change, one.by, one.atMs, one.forMs, one.changed.length > 0])).toEqual([
+        [1, 'agent', NOW + 1000, NOW + 1000, true],
+        [2, 'agent', NOW + 2000, NOW + 2000, true],
+        [3, 'agent', NOW + 3000, NOW + 3000, false],
+      ]);
+      expect(events.map((event) => `${event.name} by ${String(event.detail.by)}`)).toEqual(['layout by layout.resize', 'bench by bench.set']);
+      // The one refused at its moment is refused as a call made then is, whole, and the log says why.
+      expect(changes[2]!.problem).toBe('layout.remove was refused: "panel": there is no panel "nope" on site bench-a; its panels are signals, timeline');
+      expect((await ask('console.changes', null)).console).toEqual({ nowMs: NOW + 3000, change: 3, drawn: 0 });
+
+      // A moment already past is made at once, as a verb with none is, and says so.
+      const past = await ask('layout.resize', { panel: 'timeline', weight: 0.3 }, undefined, NOW);
+      expect(past).toMatchObject({ ok: true, result: { receipt: { change: 4, by: 'agent' }, warnings: [expect.stringContaining('this was made at once')] } });
+      // Written among a verb's fields, the moment refuses the call, held or not: it is none of them.
+      const inside = await ask('layout.resize', { panel: 'timeline', weight: 2, atMs: NOW + 9000 });
+      expect(inside).toEqual({
+        ok: false,
+        error: { message: '"layout.resize" takes "panel", "weight", "min"; not "atMs": the moment a change is made at ("atMs") travels beside the parameters, not among them' },
+        console: { nowMs: NOW + 3000, change: 4, drawn: 0 },
+      });
+      // Reading the tree or the bench has nothing to make at a moment.
+      expect(await ask('layout.get', null, undefined, NOW + 9000)).toMatchObject({ ok: false, error: { message: expect.stringContaining('layout.get takes no "atMs"') } });
+      expect(await ask('bench.describe', null, 'bench-a', NOW + 9000)).toMatchObject({ ok: false, error: { message: expect.stringContaining('bench.describe takes no "atMs"') } });
+    } finally {
+      detach();
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
     }
   });
 });

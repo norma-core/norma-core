@@ -568,7 +568,8 @@ which change it shows.
 An agent is slow between calls, so it lands changes on a beat by asking for
 each ahead of time. A call that changes what the console shows may say when,
 beside its parameters as it says its site: `"atMs"`, a moment on the
-console's clock, on `/rpc` and as an argument of the MCP tool. It is answered
+console's clock, on `/rpc` and as an argument of the MCP tool; every verb of
+the tree and of the bench may, and no read. It is answered
 at once with what is waiting, and the console makes the change at that
 moment as a call made then would be. The log says what became of it: the
 change, the moment asked for and how late it was made, or why it could not

@@ -14,6 +14,7 @@
 import { panelCalled, type Panel } from '../console/panels.ts';
 import { SIDES } from '../layout/edits.ts';
 import { componentsOf, readShare, type ComponentRef, type LayoutNode } from '../layout/tree.ts';
+import { besideSaid } from '../../shared/agent-methods.ts';
 
 /** The screen as a verb names panels on it: its panels, and the console's sites by id, the first of them first. */
 export interface Sight {
@@ -65,8 +66,8 @@ export function editOf(method: string, params: unknown, site: string | undefined
   const asked = isRecord(params) ? params : {};
   const unknown = Object.keys(asked).filter((field) => !fields.includes(field));
   if (unknown.length > 0) {
-    // On /rpc the site is not one of the parameters, and is easily written among them.
-    const beside = unknown.includes('site') ? ': the site travels beside the parameters, not among them' : '';
+    // On /rpc the site and the moment are none of the parameters, and are easily written among them.
+    const beside = besideSaid(unknown);
     return { problem: `${JSON.stringify(method)} takes ${quoted(fields)}; not ${quoted(unknown)}${beside}` };
   }
 

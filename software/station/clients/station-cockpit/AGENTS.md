@@ -1395,10 +1395,17 @@ design/out/          captured boards; generated and not kept
   takes them back. What still has a shape of its own is data the bench and
   the library already had, not a grammar of the call: a point (`at`, `up`,
   `front`), a material (a colour, or its fields), a kind's `options`, and
-  the orbit and shot of `views.camera`. A new verb gets a line in
-  `shared/agent-methods.ts`, a flat schema in `electron/mcp.ts` with its
-  required fields and `additionalProperties: false`, and where it is about
-  one site, a place in `SITED`.
+  the orbit and shot of `views.camera`. Each verb changes the screen, so
+  each is in `TIMED` and may say `atMs` beside its parameters (the rule on
+  a change asked for a later moment): the fourteen are, and `layout.get`
+  and `bench.describe`, which read, are not. The moment is none of a verb's
+  fields: `callOf` takes it out of a tool's arguments, and written among
+  the parameters on `/rpc` it is refused as any field the verb does not
+  take, with where it goes (`besideSaid`, as for a site written inside). A
+  new verb gets a line in `shared/agent-methods.ts`, a place in `TIMED`, a
+  flat schema in `electron/mcp.ts` with its required fields and
+  `additionalProperties: false`, and where it is about one site, a place
+  in `SITED`.
 - **The edits** (`src/layout/edits.ts`) are the engine under the verbs of
   the tree: resize, options, replace, remove, place, move, swap, each verb
   coming to one of them (`editOf`, then `applyEdit`). A component goes

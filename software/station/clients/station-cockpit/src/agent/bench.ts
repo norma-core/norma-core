@@ -15,6 +15,7 @@ import { streamOf, type CameraStream } from '../bench/facts.ts';
 import { ON_BENCH, type Place } from '../bench/place.ts';
 import { painted, partsOf, unshown, type MaterialsSaid } from '../bench/materials.ts';
 import { LINK_PARTS, ROBOT_PARTS, type DrawnStyle } from '../../shared/materials.ts';
+import { besideSaid } from '../../shared/agent-methods.ts';
 import { linkNamed, robotNamed, thingNamed } from './names.ts';
 
 /** A robot on the bench, as an agent sees it. */
@@ -193,8 +194,8 @@ export function operationOf(method: string, params: unknown, bench: Pick<BenchFo
   const asked = isRecord(params) ? params : {};
   const unknown = Object.keys(asked).filter((field) => !fields.includes(field));
   if (unknown.length > 0) {
-    // On /rpc the site is not one of the parameters, and is easily written among them.
-    const beside = unknown.includes('site') ? ': the site travels beside the parameters, not among them' : '';
+    // On /rpc the site and the moment are none of the parameters, and are easily written among them.
+    const beside = besideSaid(unknown);
     return { problem: `${JSON.stringify(method)} takes ${fields.length === 0 ? 'nothing' : quoted(fields)}; not ${quoted(unknown)}${beside}` };
   }
   /** The robot a field names, by its key. */

@@ -302,6 +302,24 @@ export function goneSaid(method: string, asTool = false): string | null {
     : `there is no method ${JSON.stringify(method)} any more: ${instead}`;
 }
 
+/**
+ * What a verb adds to its refusal where a call wrote among its parameters
+ * what travels beside them: the site it is for, or the moment its change is
+ * to be made at. On /rpc both stand beside `params`, and are easily written
+ * inside. Nothing where the fields refused are neither.
+ */
+export function besideSaid(fields: readonly string[]): string {
+  const site = fields.includes('site');
+  const moment = fields.includes('atMs');
+  if (site && moment) {
+    return ': the site and the moment a change is made at ("atMs") travel beside the parameters, not among them';
+  }
+  if (site) {
+    return ': the site travels beside the parameters, not among them';
+  }
+  return moment ? ': the moment a change is made at ("atMs") travels beside the parameters, not among them' : '';
+}
+
 /** How long the console has to answer a call before the agent is told it did not. */
 export const ANSWER_MS = 15_000;
 

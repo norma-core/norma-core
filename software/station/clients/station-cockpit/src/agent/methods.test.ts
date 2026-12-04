@@ -1148,6 +1148,15 @@ describe('an agent changing the screen', () => {
       ok: false,
       error: { message: '"layout.resize" takes "panel", "weight", "min"; not "site": the site travels beside the parameters, not among them' },
     });
+    // So does the moment its change is to be made at: a verb has no "atMs" of its own, and a call that wrote it inside is told where it goes.
+    expect(call('layout.resize', { panel: 'bench', weight: 1, atMs: T0 + 5000 }, at)).toEqual({
+      ok: false,
+      error: { message: '"layout.resize" takes "panel", "weight", "min"; not "atMs": the moment a change is made at ("atMs") travels beside the parameters, not among them' },
+    });
+    expect(call('layout.remove', { panel: 'bench', site: 'arc', atMs: T0 + 5000 }, at)).toEqual({
+      ok: false,
+      error: { message: '"layout.remove" takes "panel"; not "site", "atMs": the site and the moment a change is made at ("atMs") travel beside the parameters, not among them' },
+    });
     // Operations as data are no arguments of a verb, in a list or alone.
     expect(call('layout.resize', { edits: [{ op: 'resize', kind: 'bench', weight: 1 }] }, at).ok).toBe(false);
     expect(call('layout.resize', [{ panel: 'bench', weight: 1 }], at)).toEqual({ ok: false, error: { message: '"layout.resize" takes its arguments by name: "panel", "weight", "min"' } });
@@ -1700,6 +1709,11 @@ describe('an agent saying what the bench is', () => {
     expect(call('bench.remove', { thing: 'bus:A|0', site: 'arc' }, at)).toEqual({
       ok: false,
       error: { message: '"bench.remove" takes "thing"; not "site": the site travels beside the parameters, not among them' },
+    });
+    // Nor is the moment its change is to be made at.
+    expect(call('bench.reset', { atMs: T0 + 5000 }, at)).toEqual({
+      ok: false,
+      error: { message: '"bench.reset" takes nothing; not "atMs": the moment a change is made at ("atMs") travels beside the parameters, not among them' },
     });
     expect(call('bench.reset', { thing: 'bus:A|0' }, at)).toEqual({ ok: false, error: { message: '"bench.reset" takes nothing; not "thing"' } });
     expect(call('bench.reset', 'everything', at)).toEqual({ ok: false, error: { message: '"bench.reset" takes nothing' } });
