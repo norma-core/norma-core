@@ -213,7 +213,7 @@ describe('the console as an MCP server', () => {
     expect(takes('console_restore')).toBe(true);
     expect(tools.find((tool) => tool.name === 'views_camera')!.inputSchema.properties!.atMs).toEqual({ type: 'number', description: expect.stringContaining("a moment on the console's clock, in milliseconds since the epoch") });
     // Motion never does, nor a read, nor a picture.
-    for (const name of [...MOTION.map((method) => method.replace('.', '_')), 'console_wait', 'console_changes', 'layout_get', 'screenshot', 'view_snapshot']) {
+    for (const name of [...MOTION.map((method) => method.replace('.', '_')), 'console_wait', 'console_changes', 'layout_get', 'screenshot']) {
       expect(takes(name), name).toBe(false);
     }
     // No method's own parameters say it: it travels beside them.
@@ -476,6 +476,7 @@ describe('the console as an MCP server', () => {
       ],
     });
     expect(asked).toEqual([
+      { method: 'agent.describe', params: null },
       { method: 'console.wait', params: { timeout: 3 } },
       { method: 'screen.panel', params: { panel: 'Lamp', scale: 1, format: 'png' } },
     ]);
@@ -487,7 +488,7 @@ describe('the console as an MCP server', () => {
         { type: 'image', data: Buffer.from('a panel').toString('base64'), mimeType: 'image/jpeg' },
       ],
     });
-    expect(asked.slice(2)).toEqual([
+    expect(asked.slice(3)).toEqual([
       { method: 'agent.describe', params: null },
       { method: 'screen.panel', params: { panel: 'servo-panel bus:5A00000001', scale: 0.5, format: 'jpeg' }, site: 'arc' },
     ]);
@@ -595,6 +596,7 @@ describe('the console as an MCP server', () => {
     expect(taken).toEqual([]);
     // The size and the format asked for go to the page, which has the frame: they are the frame's to take.
     expect(live.asked).toEqual([
+      { method: 'agent.describe', params: null },
       { method: 'console.wait', params: { timeout: 3 } },
       { method: 'screen.panel', params: { panel: 'Top camera', scale: 1, format: 'png' } },
     ]);

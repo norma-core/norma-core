@@ -9,7 +9,7 @@ import { SiteModel } from '../console/site.svelte.ts';
 import { StationSession } from '../session/station.svelte.ts';
 import { TimeAxis } from '../timeline/model.ts';
 import { Timeline } from '../timeline/store.svelte.ts';
-import { agentWorld, attachAgentLink } from './link.ts';
+import { agentScreen, agentWorld, attachAgentLink } from './link.ts';
 
 /**
  * A change asked for a later moment, as an agent asks it: calls arrive over
@@ -79,7 +79,7 @@ async function linked() {
       },
     },
   });
-  const stop = attachAgentLink(agentWorld(model));
+  const stop = attachAgentLink(agentWorld(model), agentScreen(model));
   let calls = 0;
   /** A call as the main process sends it: the site and the moment beside the parameters. No time passes while it is answered. */
   const call = async (method: string, params: unknown = null, beside: { site?: string; atMs?: unknown } = {}): Promise<AgentAnswer> => {
@@ -155,7 +155,7 @@ describe('a change asked for a later moment, as an agent asks it', () => {
     ]);
     expect(made.changes[0].changed).toMatchObject([{ site: 'bench-a', camera: 'top' }]);
     // The console's own lanes gave way to the one pinned alone: all of it is the one change.
-    expect(made.changes[2].changed.at(-1)).toEqual({ site: 'bench-a', lanes: [CPU], said: 'pinned as a lane' });
+    expect(made.changes[2].changed.at(-1)).toEqual({ site: 'bench-a', lanes: [CPU], said: 'data.cpu[0].usage is pinned as a lane' });
     // A line each, and after them that no screen is drawing here.
     const lines = made.words.split('\n');
     expect(lines).toHaveLength(4);
