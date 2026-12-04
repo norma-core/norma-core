@@ -44,6 +44,12 @@ For standard stl choose 4 perimeters for the best results.
 
 👉 [Assembly Manual](Gripper_ElRobot.pdf)
 
+## 🐟 Fin Ray Fingers (optional)
+
+Soft TPU Fin Ray fingers that wrap around objects, on a modified PLA jaw. The closed position and fingertip height are unchanged, so calibration and the camera mounts still fit.
+
+👉 [Files, print settings and assembly](finray/README.md)
+
 ## 📷 Camera Mounts
 
 Modular camera mounts snap onto the gripper — pick the one that fits your camera and swap anytime.
