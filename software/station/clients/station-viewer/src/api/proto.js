@@ -49521,13 +49521,13 @@ export const wifi_lamp = $root.wifi_lamp = (() => {
             if (!writer)
                 writer = $Writer.create();
             if (message.action != null && Object.hasOwnProperty.call(message, "action"))
-                $root.wifi_lamp.SetAction.encode(message.action, writer.uint32(/* id 1, wireType 2 =*/10).fork()).ldelim();
+                $root.wifi_lamp.SetAction.encode(message.action, writer.uint32(/* id 10, wireType 2 =*/82).fork()).ldelim();
             if (message.torque != null && Object.hasOwnProperty.call(message, "torque"))
-                $root.wifi_lamp.SetTorque.encode(message.torque, writer.uint32(/* id 2, wireType 2 =*/18).fork()).ldelim();
+                $root.wifi_lamp.SetTorque.encode(message.torque, writer.uint32(/* id 11, wireType 2 =*/90).fork()).ldelim();
             if (message.light != null && Object.hasOwnProperty.call(message, "light"))
-                $root.wifi_lamp.SetLight.encode(message.light, writer.uint32(/* id 3, wireType 2 =*/26).fork()).ldelim();
+                $root.wifi_lamp.SetLight.encode(message.light, writer.uint32(/* id 12, wireType 2 =*/98).fork()).ldelim();
             if (message.pose != null && Object.hasOwnProperty.call(message, "pose"))
-                $root.wifi_lamp.SetPose.encode(message.pose, writer.uint32(/* id 4, wireType 2 =*/34).fork()).ldelim();
+                $root.wifi_lamp.SetPose.encode(message.pose, writer.uint32(/* id 13, wireType 2 =*/106).fork()).ldelim();
             return writer;
         };
 
@@ -49568,19 +49568,19 @@ export const wifi_lamp = $root.wifi_lamp = (() => {
                 if (tag === error)
                     break;
                 switch (tag >>> 3) {
-                case 1: {
+                case 10: {
                         message.action = $root.wifi_lamp.SetAction.decode(reader, reader.uint32(), undefined, long + 1);
                         break;
                     }
-                case 2: {
+                case 11: {
                         message.torque = $root.wifi_lamp.SetTorque.decode(reader, reader.uint32(), undefined, long + 1);
                         break;
                     }
-                case 3: {
+                case 12: {
                         message.light = $root.wifi_lamp.SetLight.decode(reader, reader.uint32(), undefined, long + 1);
                         break;
                     }
-                case 4: {
+                case 13: {
                         message.pose = $root.wifi_lamp.SetPose.decode(reader, reader.uint32(), undefined, long + 1);
                         break;
                     }

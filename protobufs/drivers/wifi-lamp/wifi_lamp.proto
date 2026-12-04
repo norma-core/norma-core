@@ -141,10 +141,10 @@ message SetPose {
 
 // Exactly one field is set.
 message Command {
-    SetAction action = 1;
-    SetTorque torque = 2;
-    SetLight  light  = 3;
-    SetPose   pose   = 4;
+    SetAction action = 10;
+    SetTorque torque = 11;
+    SetLight  light  = 12;
+    SetPose   pose   = 13;
 }
 
 message TxEnvelope {
