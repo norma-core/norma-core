@@ -1001,7 +1001,16 @@ design/out/          captured boards; generated and not kept
   no calibrated range, a joint that slides and a description not yet read
   have no angle. Degrees are made ticks in `moveAsked` and, for a chain said
   in `posesDeg`, in `posesInTicks`, before the motion sees the call: `bench/motion.ts` takes a bus, a motor and ticks, and its
-  caps and its guard see nothing of how the call was said. In an answer a
+  caps and its guard see nothing of how the call was said. A chain may be
+  said as `stepsDeg` too (`posesOfSteps`): each joint's step in degrees from
+  where it stands as the call begins, never from the pose before, so out
+  and back is 5 then 0. Every agent on the real bench worked "5°" into
+  ticks by hand and spaced a twelve-pose chain itself. A pose further from
+  the last than the motion takes is refused there in the words it was said
+  in, its pose, joint and step in degrees, against `MOTION.mostTicks`; the
+  console spaces nothing and sets no far goal. `servos.list` says beside
+  "more ticks" which way more degrees go: "and degrees", or "(fewer
+  degrees)" where the servo is mirrored, which alone a summary says. In an answer a
   number of degrees is given to a thousandth, which is finer than a tick, so
   that said back it is the same ticks; in words it is to a tenth. Do not add
   a second way to turn ticks into degrees, and do not say a bound of the

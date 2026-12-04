@@ -492,7 +492,7 @@ function schemaOf(method: string, methods: Methods): Schema {
             type: 'array',
             minItems: 1,
             maxItems: 12,
-            description: 'the poses in ticks, in order; a joint a pose leaves out stays where the pose before sent it; exactly one of "poses" and "posesDeg"',
+            description: 'the poses in ticks, in order; a joint a pose leaves out stays where the pose before sent it; exactly one of "poses", "posesDeg" and "stepsDeg"',
             items: {
               type: 'object',
               description:
@@ -508,6 +508,18 @@ function schemaOf(method: string, methods: Methods): Schema {
             items: {
               type: 'object',
               description: 'a pose: joints, each by its name in the robot\'s description, to angles in degrees by the description inside each joint\'s range there, as { "shoulder": 80, "elbow": -20 }',
+              additionalProperties: { type: 'number' },
+            },
+          },
+          stepsDeg: {
+            type: 'array',
+            minItems: 1,
+            maxItems: 12,
+            description:
+              'the poses as steps in degrees, in order, in place of "poses": each joint\'s step in the servo\'s own degrees from where it stands as the call begins, not from the pose before, signed as "byDeg" is; made ticks before the motion sees them, so every bound is of the ticks they came to, and a pose more than 64 ticks from the one before is refused with the pose, the joint and its step',
+            items: {
+              type: 'object',
+              description: 'a pose: joints, each by its name in the robot\'s description, to steps in degrees from where it stands, as { "shoulder": 5, "elbow": -3 }; out and back is [{ "shoulder": 5 }, { "shoulder": 0 }]',
               additionalProperties: { type: 'number' },
             },
           },

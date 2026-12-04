@@ -21,6 +21,7 @@
 import {
   busNamed,
   busesOf,
+  MOTION,
   moveMotor,
   movePoses,
   releaseMotors,
@@ -316,7 +317,10 @@ interface PosesNamed {
 
 /** What a chain's poses are, where a call said none of them or said them wrong. */
 const POSES_FORM =
-  'a chain\'s poses are said once: "poses" in ticks, each { "<joint name or motor id>": <target in ticks>, ... }, or "posesDeg" in degrees by the description, each { "<joint name>": <degrees>, ... }';
+  'a chain\'s poses are said once: "poses" in ticks, each { "<joint name or motor id>": <target in ticks>, ... }, "posesDeg" in degrees by the description, each { "<joint name>": <degrees>, ... }, or "stepsDeg" in steps of degrees from where each joint stands, each { "<joint name>": <degrees>, ... }';
+
+/** The ways a chain's poses may be said, one of which a call says. */
+const POSE_FORMS = ['poses', 'posesDeg', 'stepsDeg'] as const;
 
 /**
  * The poses of a chain said in degrees, each joint by its name in the
@@ -363,19 +367,84 @@ function posesInTicks(written: unknown[], named: ServoNamed): { poses: Record<st
 }
 
 /**
+ * The poses of a chain said as steps in degrees, each joint by its name and
+ * its step in the servo's own degrees, signed as `byDeg` is, from where the
+ * joint stands as the call begins: not from where the pose before left it,
+ * so a gesture that goes out and back says 5 and then 0. They are made the
+ * ticks the motion takes, by each joint's motor's id. A pose further than
+ * the motion takes from the one before, for any joint, is refused here in
+ * the words it was said in, the pose, the joint and its step in degrees,
+ * with the motion's own bound in ticks: the console spaces nothing itself.
+ */
+function posesOfSteps(written: unknown[], named: ServoNamed, at: SiteWorld): { poses: Record<string, number>[]; said: Record<string, number>[] } | string {
+  const robot = named.robot;
+  if (!robot) {
+    return `the bench has no robot on bus ${named.bus} whose joints have names, so degrees say nothing of its motors; say the poses in ticks, as "poses"`;
+  }
+  const found = busNamed(at.servos().facts(), named.bus);
+  const standing = (motor: number): number | null => ('bus' in found ? (found.bus.motors.find((one) => one.id === motor)?.live?.position ?? null) : null);
+  const poses: Record<string, number>[] = [];
+  const said: Record<string, number>[] = [];
+  // Where each joint was left by the pose before, by its motor's id: where it stands, before the first.
+  const left = new Map<number, number>();
+  for (const [index, steps] of written.entries()) {
+    if (typeof steps !== 'object' || steps === null || Array.isArray(steps)) {
+      return `pose ${index + 1} of "stepsDeg" is no pose: each is { "<joint name>": <degrees from where it stands>, ... }, as { "shoulder": 5 }`;
+    }
+    const byId: Record<string, number> = {};
+    const byName: Record<string, number> = {};
+    for (const [key, degrees] of Object.entries(steps as Record<string, unknown>)) {
+      if (typeof degrees !== 'number' || !Number.isFinite(degrees)) {
+        return `pose ${index + 1} asks ${JSON.stringify(key)} for ${JSON.stringify(degrees)}; a step is a number of degrees from where the joint stands`;
+      }
+      const joint = jointNamed(key, robot);
+      if ('problem' in joint) {
+        return `pose ${index + 1}: ${joint.problem}`;
+      }
+      const id = String(joint.joint.motor);
+      if (id in byId) {
+        return `pose ${index + 1} names ${jointSaid(joint.joint)} twice, ${JSON.stringify(key)} among them`;
+      }
+      const step = ticksOfStep(degrees, joint.joint);
+      if ('problem' in step) {
+        return `pose ${index + 1}: ${step.problem}`;
+      }
+      const from = standing(joint.joint.motor);
+      if (from === null) {
+        return `pose ${index + 1} steps ${jointSaid(joint.joint)}, and the station gives no reading of it to step from`;
+      }
+      const target = from + step.ticks;
+      const before = left.get(joint.joint.motor) ?? from;
+      const apart = Math.abs(target - before);
+      if (apart > MOTION.mostTicks) {
+        const whence = left.has(joint.joint.motor) ? `where pose ${index} left it, ${before}` : `where it stands, ${from}`;
+        return `pose ${index + 1} steps ${jointSaid(joint.joint)} ${degreesSaid(degrees)} (${step.ticks} ticks) from where it stood, which is ${apart} ticks from ${whence}; a pose may be at most ${MOTION.mostTicks} ticks from the last`;
+      }
+      left.set(joint.joint.motor, target);
+      byId[id] = target;
+      byName[jointSaid(joint.joint)] = target;
+    }
+    poses.push(byId);
+    said.push(byName);
+  }
+  return { poses, said };
+}
+
+/**
  * The parameters of `servos.pose`, checked for their shape, with the bus
  * found and each joint a pose names by its name made its motor's id; or
  * what is wrong with them, in words. The poses are said once: in ticks
- * ("poses"), or in degrees by the description ("posesDeg"), which are made
- * ticks here, before the motion sees them. What each pose asks is the
- * move's to judge.
+ * ("poses"), in degrees by the description ("posesDeg"), or in steps of
+ * degrees from where each joint stands ("stepsDeg"); degrees are made ticks
+ * here, before the motion sees them. What each pose asks is the move's to
+ * judge.
  */
 function posesAsked(params: unknown, at: SiteWorld): PosesNamed | string {
   if (typeof params !== 'object' || params === null || Array.isArray(params)) {
-    return 'servos.pose takes { "robot" or "bus", "poses" or "posesDeg": [{ "<joint name>": <target>, ... }, ...] }, and optionally "speed", "acceleration" and "torque"';
+    return 'servos.pose takes { "robot" or "bus", "poses", "posesDeg" or "stepsDeg": [{ "<joint name>": <target>, ... }, ...] }, and optionally "speed", "acceleration" and "torque"';
   }
   const asked = params as Record<string, unknown>;
-  const known = ['robot', 'bus', 'poses', 'posesDeg', 'speed', 'acceleration', 'torque'];
+  const known = ['robot', 'bus', ...POSE_FORMS, 'speed', 'acceleration', 'torque'];
   const unknown = Object.keys(asked).filter((field) => !known.includes(field));
   if (unknown.length > 0) {
     return `servos.pose takes ${known.join(', ')}; not ${unknown.map((field) => `"${field}"`).join(', ')}`;
@@ -387,23 +456,27 @@ function posesAsked(params: unknown, at: SiteWorld): PosesNamed | string {
   if (typeof named === 'string') {
     return named;
   }
-  if (asked.poses !== undefined && asked.posesDeg !== undefined) {
-    return `${POSES_FORM}; not both`;
+  const forms = POSE_FORMS.filter((form) => asked[form] !== undefined);
+  if (forms.length > 1) {
+    return `${POSES_FORM}; not ${forms.map((form) => `"${form}"`).join(' and ')}`;
   }
-  const inDegrees = asked.posesDeg !== undefined;
-  if (!Array.isArray(inDegrees ? asked.posesDeg : asked.poses)) {
-    return asked.poses === undefined && !inDegrees ? POSES_FORM : `"${inDegrees ? 'posesDeg' : 'poses'}" is a list of poses: ${POSES_FORM}`;
+  const form = forms[0];
+  if (form === undefined) {
+    return POSES_FORM;
+  }
+  if (!Array.isArray(asked[form])) {
+    return `"${form}" is a list of poses: ${POSES_FORM}`;
   }
   const wrong = notNumbers(asked, ['speed', 'acceleration', 'torque']);
   if (wrong) {
     return wrong;
   }
-  if (inDegrees) {
-    const made = posesInTicks(asked.posesDeg as unknown[], named);
+  if (form !== 'poses') {
+    const made = form === 'posesDeg' ? posesInTicks(asked.posesDeg as unknown[], named) : posesOfSteps(asked.stepsDeg as unknown[], named, at);
     if (typeof made === 'string') {
       return made;
     }
-    return { asked: { bus: named.bus, poses: made.poses, ...paceAsked(asked) }, named, inDegrees: `the poses in degrees came to ${JSON.stringify(made.said)} in ticks` };
+    return { asked: { bus: named.bus, poses: made.poses, ...paceAsked(asked) }, named, inDegrees: `the ${form === 'posesDeg' ? 'poses' : 'steps'} in degrees came to ${JSON.stringify(made.said)} in ticks` };
   }
   const poses: Record<string, number>[] = [];
   for (const [index, written] of (asked.poses as unknown[]).entries()) {

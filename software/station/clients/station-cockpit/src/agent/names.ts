@@ -608,8 +608,9 @@ function rangeSaid(joint: NamedJoint): string | null {
 /**
  * Which way a few more ticks move a joint on the bench, as a list says it:
  * in the robot's own directions, as `jointTurnings` found them for the pose
- * the robot is drawn in, from where the robot stands now; or why that is not
- * known. `brief` is a summary's fewer words, whose list says once above its
+ * the robot is drawn in, from where the robot stands now, and whether more
+ * degrees go the same way or the other (a summary says only the other); or
+ * why that is not known. `brief` is a summary's fewer words, whose list says once above its
  * lines that they are from where the robot stands now, and that left and
  * right are the robot's own.
  */
@@ -620,7 +621,12 @@ function turnsWords(joint: NamedJoint, turning: Turning, brief = false): string 
   if ('why' in turning) {
     return `which way more ticks move it on the bench is not known: ${turning.why}`;
   }
-  return brief ? `more ticks ${turning.brief}` : `more ticks ${turning.said}, from where it stands now`;
+  // More degrees are more ticks, or fewer where the servo is mirrored to the joint: said, so a step in degrees needs no sum.
+  // A summary, held under 2,000 characters, says only the joints whose degrees go against their ticks.
+  if (brief) {
+    return `more ticks${joint.mirror ? ' (fewer degrees)' : ''} ${turning.brief}`;
+  }
+  return `more ticks ${joint.mirror ? '(fewer degrees)' : 'and degrees'} ${turning.said}, from where it stands now`;
 }
 
 /**

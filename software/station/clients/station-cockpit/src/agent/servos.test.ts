@@ -162,11 +162,11 @@ describe('servos.list', () => {
       name: 'shoulder',
       range: { min: 1000, max: 3000 },
       byDescription: { angleDeg: 50, bottomDeg: 0, topDeg: 100 },
-      turns: 'more ticks tip the head down and back, from where it stands now',
+      turns: 'more ticks and degrees tip the head down and back, from where it stands now',
     });
     expect(said.words.split('\n').slice(1)).toEqual([
       '  Lamp, on bus SER:',
-      '    shoulder: 2000 ticks, 50.0° by the description; free; more ticks tip the head down and back, from where it stands now; it goes from 0.0° to 100.0° by the description',
+      '    shoulder: 2000 ticks, 50.0° by the description; free; more ticks and degrees tip the head down and back, from where it stands now; it goes from 0.0° to 100.0° by the description',
     ]);
     // A robot the bench does not draw has no way on the bench, and says why.
     const undrawn = worldWith(obeying());
@@ -601,6 +601,34 @@ describe('servos.pose', () => {
       'pose 1 asks motor 1 to go 150 ticks from where it is, 2050; a pose may be at most 64 ticks from the last (the poses in degrees came to [{"shoulder":2200}] in ticks).',
     );
     expect(servos.position()).toBe(2050);
+  });
+
+  it('takes its poses as steps in degrees from where each joint stands, made ticks before the motion sees them', async () => {
+    // Catches a gesture worked from degrees into ticks by hand: every agent on the real bench did, at 11.4 ticks a degree, and spaced the chain itself.
+    const servos = obeying();
+    const world = worldWith(servos);
+    // Each step is from where the joint stood as the call began, not from the pose before: out 2°, out 4°, and back.
+    const posed = result(await servoCall('servos.pose', { robot: 'Lamp', stepsDeg: [{ shoulder: 2 }, { Shoulder: 4 }, { shoulder: 0 }] }, world, undefined, FAST));
+    expect(posed).toMatchObject({ poses: 3, joints: [{ joint: 'shoulder', from: 2000, to: 2000, settled: 2000, least: 2000, most: 2046 }] });
+    expect(servos.position()).toBe(2000);
+    // A step is signed as "byDeg" is: more degrees toward the joint's upper limit.
+    expect(result(await servoCall('servos.pose', { robot: 'Lamp', stepsDeg: [{ shoulder: -2 }] }, world, undefined, FAST))).toMatchObject({ joints: [{ settled: 1977 }] });
+    // The console spaces nothing: a pose too far from the one before is refused with the pose, the joint and its step in degrees, against the motion's bound in ticks.
+    expect(refused(await servoCall('servos.pose', { robot: 'Lamp', stepsDeg: [{ shoulder: 3 }, { shoulder: -3 }] }, world, undefined, FAST))).toBe(
+      "pose 2 steps shoulder -3.0° (-34 ticks) from where it stood, which is 68 ticks from where pose 1 left it, 2011; a pose may be at most 64 ticks from the last",
+    );
+    expect(refused(await servoCall('servos.pose', { robot: 'Lamp', stepsDeg: [{ shoulder: 6 }] }, world, undefined, FAST))).toBe(
+      'pose 1 steps shoulder 6.0° (68 ticks) from where it stood, which is 68 ticks from where it stands, 1977; a pose may be at most 64 ticks from the last',
+    );
+    expect(servos.position()).toBe(1977);
+    // Said once, of a robot's joints by name, each a number.
+    expect(refused(await servoCall('servos.pose', { robot: 'Lamp', poses: [{ shoulder: 2000 }], stepsDeg: [{ shoulder: 1 }] }, world))).toContain('; not "poses" and "stepsDeg"');
+    expect(refused(await servoCall('servos.pose', { robot: 'Lamp', stepsDeg: [{ shoulder: '1' }] }, world))).toBe('pose 1 asks "shoulder" for "1"; a step is a number of degrees from where the joint stands');
+    expect(refused(await servoCall('servos.pose', { robot: 'Lamp', stepsDeg: [{ elbow: 1 }] }, world))).toBe('pose 1: Lamp\'s description has no joint "elbow"; its joints are shoulder');
+    expect(refused(await servoCall('servos.pose', { robot: 'Lamp', stepsDeg: { shoulder: 1 } }, world))).toContain('"stepsDeg" is a list of poses');
+    const bare: ServoWorld = { ...servos, robots: () => [] };
+    expect(refused(await servoCall('servos.pose', { bus: 'SER', stepsDeg: [{ shoulder: 1 }] }, worldWith(bare)))).toContain('the bench has no robot on bus SER whose joints have names');
+    expect(servos.position()).toBe(1977);
   });
 
   it('is refused when motion is off, without touching the station', async () => {

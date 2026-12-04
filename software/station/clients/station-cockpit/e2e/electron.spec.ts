@@ -1263,18 +1263,18 @@ test('a person allows agent motion for a site, and the agent lists its servos an
     expect(arm.motors.map((motor) => [motor.id, motor.joint, motor.name])).toEqual([1, 2, 3, 4, 5, 6].map((id) => [id, id, String(id)]));
     // Which way is said in the robot's own directions, from the pose it stands in now: what more ticks do on the bench.
     for (const motor of arm.motors) {
-      expect(motor.turns, JSON.stringify(motor)).toMatch(/^more ticks (turn|tip) the \S+ .+, from where it stands now$/);
+      expect(motor.turns, JSON.stringify(motor)).toMatch(/^more ticks (and degrees|\(fewer degrees\)) (turn|tip) the \S+ .+, from where it stands now$/);
       expect(typeof motor.byDescription.angleDeg, JSON.stringify(motor)).toBe('number');
     }
     // The first joint turns the arm about the robot's up, which way whatever the arm's pose; it goes 110° either way by
     // the description, and its servo's range is laid over that.
     const first = arm.motors[0]!;
-    expect(first.turns).toBe("more ticks turn the shoulder and all it carries to the robot's right (clockwise seen from above), from where it stands now");
+    expect(first.turns).toBe("more ticks and degrees turn the shoulder and all it carries to the robot's right (clockwise seen from above), from where it stands now");
     expect(first.byDescription).toMatchObject({ bottomDeg: -110, topDeg: 110 });
     expect(Math.abs(first.byDescription.angleDeg!)).toBeLessThanOrEqual(110.01);
     expect(says(inWords)).toContain(`\n  ${arm.label}, on bus usb-serial-A:\n`);
     expect(says(inWords)).toMatch(
-      /\n {4}joint 1: \d+ ticks, -?\d+\.\d° by the description; (holding|free); more ticks turn the shoulder and all it carries to the robot's right \(clockwise seen from above\), from where it stands now; it goes from -110\.0° to 110\.0° by the description\n/,
+      /\n {4}joint 1: \d+ ticks, -?\d+\.\d° by the description; (holding|free); more ticks and degrees turn the shoulder and all it carries to the robot's right \(clockwise seen from above\), from where it stands now; it goes from -110\.0° to 110\.0° by the description\n/,
     );
 
     // Every read is narrowed the same way, and answers a summary where no detail is asked. The servos of one robot: its

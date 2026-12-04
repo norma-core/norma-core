@@ -20,6 +20,7 @@
 //   node scripts/agent.mjs --site bench-a signals.history '{"robot":"Lamp","joint":"shoulder","ago":20}'   # what the joint did in the last 20 s, in ticks and degrees
 //   node scripts/agent.mjs --site bench-a servos.move '{"robot":"Lamp","joint":"shoulder","byDeg":5}'   # a robot by its label, a joint by its name
 //   node scripts/agent.mjs --site bench-a servos.pose '{"robot":"Lamp","posesDeg":[{"shoulder":72},{"shoulder":70}]}'   # a chain of poses in degrees by the description
+//   node scripts/agent.mjs --site bench-a servos.pose '{"robot":"Lamp","stepsDeg":[{"shoulder":3},{"shoulder":0}]}'   # out 3 degrees from where it stands, and back
 //   node scripts/agent.mjs --site bench-a signals.pin '{"robot":"Lamp","joint":"shoulder","field":"current"}'
 //   node scripts/agent.mjs console.wait '{"change":41}'      # until that change is done; the latest where none is named
 //   node scripts/agent.mjs console.changes '{"since":41}'    # what was changed after it, by whom, a line each
