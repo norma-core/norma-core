@@ -125,28 +125,40 @@ export const SITED: readonly string[] = [
   'signals.unpin',
   'signals.history',
 ];
-/** A signal, as the tools that take one name it: its id, or a servo's reading. The console checks the rest, and says in words what is wrong. */
+/** A robot, as the tools that take one name it: by what the screen calls it, or by its key. */
+const ROBOT: Record<string, unknown> = { type: 'string', description: 'the robot, by its label on the screen ("Lamp") or its key ("bus:…"), as `servos_list` gives both' };
+/** A joint of a robot, as the tools that take one name it: by its name, or by its number. */
+const JOINT: Record<string, unknown> = {
+  type: ['string', 'integer'],
+  minimum: 1,
+  description: 'the robot\'s joint, by its name in the robot\'s description ("shoulder") or its number counted from 1 at the base, as `servos_list` gives both',
+};
+const FIELD: Record<string, unknown> = { type: 'string', description: 'position, place, goal, speed, current, voltage or temperature; position by default' };
+/** A signal, as the tools that take one name it: its id, the name its lane shows, or a servo's reading. The console checks the rest, and says in words what is wrong. */
 const SIGNAL: Record<string, unknown> = {
   anyOf: [
-    { type: 'string', description: "a signal's id, as `console_describe` gives it" },
+    { type: 'string', description: 'a signal\'s id, as `console_describe` gives it, or the name its lane shows it by ("Lamp shoulder")' },
     {
       type: 'object',
-      description: 'a servo\'s reading: { "bus", "motor", "field"? } or { "robot", "joint", "field"? }',
+      description: 'a servo\'s reading: { "robot", "joint", "field"? } or { "bus", "motor", "field"? }',
       properties: {
+        robot: ROBOT,
+        joint: JOINT,
         bus: { type: 'string', description: 'the adapter serial (or the bus key or port) that `servos_list` shows' },
         motor: { type: 'integer', minimum: 0, description: 'the servo id on that bus' },
-        robot: { type: 'string', description: 'a robot\'s key ("bus:…")' },
-        joint: { type: 'integer', minimum: 1, description: 'its joint, counted from 1 at the base, as `servos_list` numbers them' },
-        field: { type: 'string', description: 'position, place, goal, speed, current, voltage or temperature; position by default' },
+        field: FIELD,
       },
       additionalProperties: false,
     },
   ],
 };
-/** The signals a tool takes: several, or one. */
+/** The signals a tool takes: several, or one, or one servo's reading by its robot, joint and field among the tool's own arguments. */
 const SIGNALS: Record<string, unknown> = {
-  signals: { type: 'array', items: SIGNAL, minItems: 1, description: 'the signals, each its id or a servo\'s reading' },
+  signals: { type: 'array', items: SIGNAL, minItems: 1, description: 'the signals, each its id, the name its lane shows or a servo\'s reading' },
   signal: { ...SIGNAL, description: 'one signal, in place of "signals"' },
+  robot: { ...ROBOT, description: `for one servo's reading, in place of "signal" and "signals": ${ROBOT.description as string}` },
+  joint: { ...JOINT, description: `with "robot": ${JOINT.description as string}` },
+  field: { ...FIELD, description: `with "robot" and "joint": ${FIELD.description as string}` },
 };
 /** Several sites by their id, where a tool acts on some of them and on every site where none is named. */
 const SITES: Record<string, unknown> = { type: 'array', items: { type: 'string' }, description: 'the sites, by their id as `console_describe` tells of it; every site where none is named' };
@@ -201,7 +213,7 @@ function schemaOf(method: string, methods: Methods): Schema {
         properties: {
           site: SITE,
           preset: { type: 'string', description: 'a preset orbit, as `library_list` names it: still, overview, close or overhead' },
-          points: { type: 'array', items: { anyOf: [{ type: 'string', description: 'a named viewpoint' }, { type: 'object', description: 'a viewpoint by azimuth, elevation, distance, target and lens' }] }, description: 'the viewpoints the camera walks' },
+          points: { type: 'array', items: { anyOf: [{ type: 'string', description: 'a named viewpoint' }, { type: 'object', description: 'a viewpoint by azimuth, elevation, distance, target (a robot by its label or its key, one of its links, or a place on the bench) and lens' }] }, description: 'the viewpoints the camera walks' },
           dwell: { type: 'number', description: 'seconds to rest on each' },
           travel: { type: 'number', description: 'seconds a move takes' },
           loop: { type: 'boolean', description: 'whether the last point leads back to the first' },
@@ -245,17 +257,21 @@ function schemaOf(method: string, methods: Methods): Schema {
       return {
         type: 'object',
         description: said?.params ?? '',
+        // The servo is named one way or the other and goes one of four ways: which fields go together is said in words, and the console says what is missing.
         properties: {
           site: SITE,
-          bus: { type: 'string', description: 'the adapter serial (or the bus key or port) that `servos_list` shows' },
+          robot: { ...ROBOT, description: `${ROBOT.description as string}; with "joint", in place of "bus" and "motor"` },
+          joint: JOINT,
+          bus: { type: 'string', description: 'the adapter serial (or the bus key or port) that `servos_list` shows; with "motor", in place of "robot" and "joint"' },
           motor: { type: 'integer', minimum: 1, description: 'the servo id on that bus' },
-          to: { type: 'integer', minimum: 0, maximum: 4095, description: 'an absolute position in the servo\'s ticks; one of "to" and "by"' },
-          by: { type: 'integer', minimum: -64, maximum: 64, description: 'a signed step in ticks; one of "to" and "by", and not zero' },
+          to: { type: 'integer', minimum: 0, maximum: 4095, description: 'an absolute position in the servo\'s ticks; exactly one of "to", "by", "toDeg" and "byDeg"' },
+          by: { type: 'integer', minimum: -64, maximum: 64, description: 'a signed step in ticks, and not zero; one of the four' },
+          toDeg: { type: 'number', description: 'an angle in degrees by the robot\'s description, inside the joint\'s range there: the angle the joint is drawn at; one of the four' },
+          byDeg: { type: 'number', description: 'a signed step in degrees of the servo\'s own turn, positive toward the joint\'s upper limit by the description; at most 64 ticks, about 5.6 degrees; one of the four' },
           speed: { type: 'integer', minimum: 10, maximum: 150, description: 'steps a second; 80 by default' },
           acceleration: { type: 'integer', minimum: 1, maximum: 20, description: '1 to 20; 6 by default' },
           torque: { type: 'integer', minimum: 50, maximum: 400, description: 'the torque limit of the servo\'s 1000; 300 by default' },
         },
-        required: ['bus', 'motor'],
         additionalProperties: false,
       };
     case 'servos.pose':
@@ -264,15 +280,17 @@ function schemaOf(method: string, methods: Methods): Schema {
         description: said?.params ?? '',
         properties: {
           site: SITE,
-          bus: { type: 'string', description: 'the adapter serial (or the bus key or port) that `servos_list` shows' },
+          robot: { ...ROBOT, description: `${ROBOT.description as string}; in place of "bus"` },
+          bus: { type: 'string', description: 'the adapter serial (or the bus key or port) that `servos_list` shows; in place of "robot"' },
           poses: {
             type: 'array',
             minItems: 1,
             maxItems: 12,
-            description: 'the poses, in order; a motor a pose leaves out stays where the pose before sent it',
+            description: 'the poses, in order; a joint a pose leaves out stays where the pose before sent it',
             items: {
               type: 'object',
-              description: 'a pose: motor ids on the bus to absolute targets in ticks, as { "1": 2400, "3": 1900 }; at most 64 ticks from the pose before',
+              description:
+                'a pose: joints, each by its name in the robot\'s description or by its motor\'s id on the bus, to absolute targets in ticks, as { "shoulder": 2400, "elbow": 1900 } or { "1": 2400, "3": 1900 }; at most 64 ticks from the pose before',
               additionalProperties: { type: 'integer', minimum: 0, maximum: 4095 },
             },
           },
@@ -280,7 +298,7 @@ function schemaOf(method: string, methods: Methods): Schema {
           acceleration: { type: 'integer', minimum: 1, maximum: 20, description: '1 to 20; 6 by default' },
           torque: { type: 'integer', minimum: 50, maximum: 400, description: 'the torque limit of the servo\'s 1000; 300 by default' },
         },
-        required: ['bus', 'poses'],
+        required: ['poses'],
         additionalProperties: false,
       };
     case 'servos.release':
@@ -289,10 +307,11 @@ function schemaOf(method: string, methods: Methods): Schema {
         description: said?.what ?? '',
         properties: {
           site: SITE,
-          bus: { type: 'string', description: 'the adapter serial (or the bus key or port) that `servos_list` shows' },
-          motor: { type: 'integer', minimum: 1, description: 'one motor; every motor on the bus where none is named' },
+          robot: { ...ROBOT, description: `${ROBOT.description as string}; in place of "bus"` },
+          joint: { ...JOINT, description: `one joint, with "robot": ${JOINT.description as string}; every servo of the robot where none is named` },
+          bus: { type: 'string', description: 'the adapter serial (or the bus key or port) that `servos_list` shows; in place of "robot"' },
+          motor: { type: 'integer', minimum: 1, description: 'one motor, with "bus"; every motor on the bus where none is named' },
         },
-        required: ['bus'],
         additionalProperties: false,
       };
     case 'views.list':
@@ -313,7 +332,7 @@ function schemaOf(method: string, methods: Methods): Schema {
                 description: 'a cinematic shot with its subject, framing, arc, elevation, lens, dwell, travel and direction',
                 properties: {
                   shot: { type: 'string' },
-                  subject: { type: 'string', description: '"bench" or the key of a robot on the bench' },
+                  subject: { type: 'string', description: '"bench", or a robot on the bench by its label or its key' },
                   framing: { type: 'string', enum: ['wide', 'medium', 'close'] },
                   arc: { type: 'number', minimum: 10, maximum: 360 },
                   elevation: { type: 'number', minimum: 0, maximum: 89.5 },
@@ -662,6 +681,7 @@ export const INSTRUCTIONS = [
   'Every change to what the console shows has a number, whoever made it: you, a person at the screen, or the station. A receipt gives the number of yours and `doneAtMs`, the moment the screen shows it at rest; `console_wait` with that number answers when it is done, or what is still on its way and until when. `console_changes` with the last number you read lists what was changed since, a person\'s changes among them. `console_restore` with a number puts the screen\'s arrangement back as it stood after that change (0: as the console was found) and says in its receipt whose changes it put back, a person\'s among them; it is itself a change, so restoring to the number before it undoes it. Every answer carries `console`: the console\'s clock (`nowMs`), the number of the latest change (`change`) and the number of the change the screen has drawn (`drawn`); a picture\'s caption says which change it shows.',
   'The console assumes nothing about a bench beyond what it reads off the servo buses: which arms there are, what each is called, and where each robot and camera is (on the bench, a wall or a ceiling, or on another robot, turned any way) are yours to say, through `bench_apply` with a `place`, and so is what each is made of, with `materials` (an arm printed in orange, black servos); every fact says where it came from, and `bench_describe` says in words where each thing ended up and what it is made of.',
   'A component the built-in kinds do not have can be made with `component_define`, from parts that show signals, and placed like any other.',
+  'Name things as the screen does: a robot by its label ("Lamp"), a joint by its name in the robot\'s description ("shoulder"), a station camera by its label, a servo\'s reading by its robot, joint and field. The keys and numbers a read gives go on working (a robot\'s "bus:…", a joint\'s number counted from 1 at the base, a camera\'s "camera:…"), and a label two things of a site share is refused with their keys. Answers give ticks and degrees together: a step\'s degrees are the servo\'s own, and an angle is "by the description", the angle the joint is drawn at and never a measurement.',
   'Agent motion is off on every site until a person turns it on in the console\'s Motion panel. Where it is allowed, `servos_list` shows each servo bus and motor, and `servos_move` moves one motor a little, slowly, inside its calibrated range, and `servos_pose` moves several of one bus together through a short chain of small poses; both leave the joints holding, and `servos_release` lets go. Read the guide\'s "Moving servos" section before the first move.',
 ].join('\n\n');
 

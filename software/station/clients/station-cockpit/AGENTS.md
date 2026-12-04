@@ -165,10 +165,13 @@ src/agent/           the agent link's half in the renderer: methods.ts answers c
                     bench.ts says the bench as an agent is told of it, every fact with its origin; views.ts reads and sets views and cameras;
                     servos.ts reads the buses and runs the guarded moves; signals.ts names a signal, pins lanes and reads
                     what signals were over a stretch of the recording
+src/agent/names.ts   the bench's words for what an agent names (a robot's label, a joint, a link, a station camera, a reading,
+                    what an orbit looks at), turned into keys, motor ids, signal ids and ticks, and back for what an answer says
 src/session/         StationSession: connection, catalogue of signals, live buffers, robots seen, the bench;
                     probe.ts guesses the addresses worth opening and races them, saying what it tried and what answered
 src/session/readings.ts  how a queue's payload is read as signals: a servo bus by its motors and their registers, any other leaf by leaf
 src/bench/servo.ts       one servo's register table as the station reports it: position, speed, current, voltage, temperature
+src/bench/degrees.ts     a joint's place and a servo's step in degrees: a step by the servo's ticks a turn, an angle by the description
 src/bench/facts.ts       what one frame says about a station: its buses and motors, mirroring, cameras, what became of each queue
 src/bench/models.ts      the robots the console knows and what tells one bus from another; the lamp's description
 src/bench/defaults.ts    what a bus is taken to be, and where things stand, before anyone says otherwise
@@ -807,8 +810,9 @@ design/out/          captured boards; generated and not kept
   agent reads on; said as "in every sample", one sample in 119 was told as a
   day. `signals.pin` and `signals.unpin` change the lanes of the
   site's `signals` component (`session.pin`, at most `MAX_LANES`), and
-  `console.describe` lists them; a signal is named by its id, or a servo's
-  reading by bus and motor or by robot and joint. **A site's lanes are the
+  `console.describe` lists them; a signal is named by its id, by the name
+  its lane shows, or a servo's reading by robot and joint or by bus and
+  motor. **A site's lanes are the
   console's own choice or as said, and that is a state**
   (`StationSession.lanesAutomatic`): the console's from the start, said
   once a person or an agent pins or unpins one, and the console's again
@@ -822,14 +826,84 @@ design/out/          captured boards; generated and not kept
   through it, attaches the first station from the empty screen through it,
   and samples the screen every frame to see it travel. A layout is not kept
   from one run to the next yet.
+- **An agent names things in the bench's words, and an angle is the
+  description's.** `src/agent/names.ts` turns what a call says into what the
+  console works with: a robot by its label or its key (`robotNamed`), a joint
+  by its name in the robot's description or its number counted from 1 at the
+  base (`jointNamed`), a link by its name (`linkNamed`), a station camera by
+  its label or its key (`stationCameraNamed`), a servo's reading by robot,
+  joint and field (`readingNamed`), and what the points of an orbit look at
+  (`targetsNamed`). Every form a call took before goes on resolving. A name
+  is matched exactly, and failing that without regard to case; a key is one
+  thing's own and is looked for first; text is a name and a number is a
+  count, except in a pose of `servos.pose`, where a key of digits is a
+  motor's id as it always was. A servo that drives several joints is named
+  by the first. A robot the console has no description of has no joint
+  names, no links, no angle and no direction: it is worked by numbers,
+  motors and ticks, and the refusal says so.
+  **Names are resolved in the agent's half, before anything else sees the
+  call.** `servos.move`, `servos.pose` and `servos.release` find their servo
+  in `servoNamed` (`agent/servos.ts`); `signals.pin`, `signals.unpin` and
+  `signals.history` in `signalNamed`, one servo's reading also among the
+  call's own fields (`namesIn`); `views.camera` and `bench.orbit` through
+  `targetsNamed`; `bench.apply` through `operationsNamed` (`agent/bench.ts`),
+  against the bench as it stood before the call; `layout.set` and
+  `layout.apply` through `componentsNamed` (`agent/methods.ts`), for the key
+  of a component placed by a robot or a station camera. The bench, the tree
+  and the motion go on taking keys, motor ids and ticks: nothing below
+  `src/agent` was taught a label. What a call names is found before Motion
+  is asked for, so a joint that is not there is said so whether or not a
+  person has allowed motion. A new argument is a name or a number among the
+  call's own fields: never a nested object, and never a choice between
+  shapes. Left as they were: the `options.orbit` of a bench component
+  inside a tree, and the `bus` of a part of `component.define`, take keys.
+  **Answers say the names back.** `nameFor` gives a robot or a station
+  camera its label where no other of its site has the same, and its key
+  where one has, either of which a call takes: in a change (`benchChanged`,
+  given the names by `SiteModel.logTo`; a servo's motion, `noteMotion`) and
+  as `robot` in what `servos.move`, `servos.pose` and `servos.release`
+  answer, where `joint` is the joint's name, or its number where it has
+  none. `servos.list` keeps `robot` (the key) and `joint` (the number) and
+  adds `name`, the bus's `label`, `byDescription` and `turns`. A lane is
+  shown by `signalLabel` ("Lamp shoulder", "Lamp shoulder · current"), and
+  the session keeps the one way it is said (`StationSession.labelOf`,
+  `nameOf`): the lane, the row of the Signals list and its filter, the
+  lanes `console.describe` gives, and the sentence of a change of lanes
+  (`lanesSaid`, `putBackSaid`), whose `lanes` stay the signals' ids. A part
+  of a kind made on the way names a servo's row itself, by motor and
+  register (`hud/components.ts`), and is no lane.
+  **What names and degrees need is kept where the link can reach it.**
+  `ServoWorld.robots()` answers the robots as the bench resolved them, each
+  with the joints of its description (`SiteModel.describedJoints`, kept on
+  `RobotEntry.joints` when a console reads the description to draw the
+  robot). Nothing reads a description for the link alone: until a console
+  has drawn a robot, a joint has its name and its direction, which are the
+  console's own (`RobotDevice`), and no angle, and an answer says why.
+  **Degrees are in `src/bench/degrees.ts`.** A step is the servo's, 4,096
+  ticks a turn (`TICKS_A_TURN`, in `bench/servo.ts`), and only its sign is
+  the description's: more degrees are toward the joint's upper limit, which
+  is fewer ticks where the joint is mirrored. An angle is not measured: it
+  is where the servo sits in its calibrated range, laid over the joint's
+  range in the description, the angle the joint is drawn at, and whatever
+  says one says "by the description" (`byDescription` in an answer). So a
+  step of ten degrees need not move the said angle by ten. An angle outside
+  the joint's range is refused, never taken to the nearer end; a servo with
+  no calibrated range, a joint that slides and a description not yet read
+  have no angle. Degrees are made ticks in `moveAsked`, before the motion
+  sees the call: `bench/motion.ts` takes a bus, a motor and ticks, and its
+  caps and its guard see nothing of how the call was said. In an answer a
+  number of degrees is given to a thousandth, which is finer than a tick, so
+  that said back it is the same ticks; in words it is to a tenth. Do not add
+  a second way to turn ticks into degrees, and do not say a bound of the
+  motion in degrees.
 - **Every change to what the console shows is numbered, where it is made.**
   `ChangeLog` (`src/console/changes.ts`, a plain module) counts changes from
   1, 0 being the console as found, and keeps the latest 500 (`since` says
   which older ones are gone). A change is `{ change, by, atMs, doneAtMs,
   changed }`: `by` is `agent`, `person` or `station`, and `changed` names
   each thing altered in the words a read names it by, with one sentence of
-  what became of it (`changed.ts` writes them for a tree, a bench and an
-  orbit). A tree is compared as the screen takes it (`treeTaken`): a bench
+  what became of it (`changed.ts` writes them for a tree, a bench, a site's lanes and
+  an orbit). A tree is compared as the screen takes it (`treeTaken`): a bench
   view that names no camera looks through its own, and a tree an agent sets
   comes back with that camera named, so naming it is no change, and two
   trees that show the same screen are none at all. Compared as written, the
@@ -1199,10 +1273,16 @@ design/out/          captured boards; generated and not kept
   `travel: 10` waits its 3 s and says until when the camera is on its way.
   A `dwell` of 0 with several points is no rest at all; only `dwell`
   and `travel` both 0 hold the first point (0 held it for good before, in
-  silence). A target that names no robot on the bench is looked at as the
-  middle of the bench, and `views.camera` and `bench.orbit` say so in
-  `problems` (`targetsOffBench`). `BenchView.tick` moves the camera before
-  each draw, and does nothing while it rests. The look at a robot or a place goes from the point left to the one
+  silence). A target names its robot by its label or its key, and may name
+  one of its links: `views.camera` and `bench.orbit` find both on the bench
+  (`targetsNamed`, in `agent/names.ts`) and keep the robot's key, which the
+  scene finds it by, and the link as the description spells it. A target
+  whose robot is not on the bench, or is hidden on it, is looked at as the
+  middle of the bench, and a link the robot has not as the robot whole; both
+  are said in `problems`. A link is looked at where its own frame is
+  (`BenchView.linkPoint`), with the room a place has about it. `BenchView.tick` moves the camera before
+  each draw, and does nothing while it rests: a camera at rest on a link is
+  not turned after it when the link moves. The look at a robot or a place goes from the point left to the one
   come to as the camera moves, never by a jump: `poseAt` names both.
 - **A camera is fitted to boxes, exactly** (`hud/fit.ts`). `RobotModel`
   measures, in the scene's space, the box that holds a robot in every pose of
@@ -1613,6 +1693,23 @@ changes no longer kept, and `doneAtMs` over a glide.
 `src/agent/restore.test.ts` calls `console.restore` through the link's own
 world over a real model and reads the state back with the reads an agent
 has; `src/agent/methods.test.ts` holds what the method takes and refuses.
+
+Names and degrees are tested where each is made. `src/bench/degrees.test.ts`
+holds the laying of a servo's range over a joint's, both ways and at the
+ends; `src/agent/names.test.ts` what each name finds and refuses, over the
+three known models and an arm of none, with the descriptions the repository
+has; `src/agent/servos.test.ts` a station of one servo that obeys, moved by
+its robot and joint in degrees, with what the answers and the receipt say;
+`src/agent/signals.test.ts`, `src/agent/methods.test.ts` and
+`src/layout/orbit.test.ts` the calls that take a name. `src/agent/link.test.ts`
+and `src/console/site.test.ts` hold a real console over the recorded frame:
+what the link is given of a robot before and after its description is read,
+and a lane, a change and the lanes an agent reads in the bench's words. The
+sample station's arm does not obey a command, so `e2e/electron.spec.ts`
+checks names where no joint has to move: what `servos_list` says of each
+joint, what a move named by robot and joint is refused for, a camera placed
+on a link by labels, a view's camera told to look at a link, and a servo's
+reading as its row of the Signals list and its lane name it.
 
 The sample station has a thermal camera with `MOCK_THERMAL=1`, and the
 end-to-end test of it takes pictures through the MCP server and reads the

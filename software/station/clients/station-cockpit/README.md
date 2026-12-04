@@ -73,8 +73,10 @@ one tree of station.
   someone says where a camera is, nothing is drawn for it.
 - **Shows a servo's readings as signals.** Where each servo is, how warm
   it is, what it draws and on what voltage: each is a signal like any other,
-  in the list, pinnable as a lane, with its history. They are left out of
-  the lanes that appear by themselves.
+  in the list, pinnable as a lane, with its history. A reading of a robot
+  on the bench goes by the robot and its joint, as the bench names them:
+  `Lamp shoulder` for where the shoulder is, `Lamp shoulder · current` for
+  what it draws. They are left out of the lanes that appear by themselves.
 - **Moves a servo, when a person allows it.** The bar's Motion panel allows
   agents to move servos on a site, one joint at a time, at most 64 ticks a
   call and slowly, inside the joint's calibrated range and under a torque
@@ -86,7 +88,10 @@ one tree of station.
   servo's own where it is higher, otherwise 4.5 V on a 5 V leader bus and
   11 V on a 12 V one, so a leader is not blocked by a follower's floor.
   Other joints are free and can move under gravity, and the answer names any
-  that did. The console is not a safety system: a person must watch.
+  that did. An agent names the joint as the screen does (`"robot": "Lamp",
+  "joint": "shoulder"`) and may say where it goes in degrees; the answer
+  gives ticks and degrees together. The console is not a safety system: a
+  person must watch.
 - **Components made on the way.** An agent can define a new kind of
   component from a few parts (a number, bars, a table) that show the
   signals it names, and place it in the tree like any other. One defined for
@@ -206,7 +211,9 @@ from shared parts will join them.
 A `robot` tile is for a site whose robots are not on its bench: where the tree
 gives the site a `bench`, its robots stand there, and a `robot` tile would stay
 empty. A close-up of one robot is a bench view whose camera targets the robot
-(`"target": { "robot": "bus:…" }`, or a `close-up` shot with that subject).
+by its label or its key (`"target": { "robot": "Lamp" }`, or a `close-up` shot
+with that subject), or one of its links, where the link is as the camera
+comes to it (`"target": { "robot": "Lamp", "link": "head" }`).
 
 With several sites, every component may say which is its own (`"site"`, by
 the id `console.describe` gives it); one left out is the first site's.
@@ -338,6 +345,19 @@ stale then, not a command of zero. The same methods are `servos_list`,
 other two are not. A move is refused in words on a site where motion is not
 allowed.
 
+A call names things as the screen does. A robot is its label (`Lamp`) or its
+key (`bus:…`), a joint its name in the robot's description (`shoulder`) or
+its number counted from 1 at the base, a station camera its label or its key,
+and a servo's reading its robot, joint and field; the keys and numbers a read
+gives go on working, and a label two things of a site share is refused with
+their keys. Answers say the same names back: `servos.list` gives each joint
+its name, and a change names a robot by its label where no other of its site
+has the same. Ticks and degrees go together: `servos.move` takes `to` and
+`by` in ticks or `toDeg` and `byDeg` in degrees, and the servo answers give
+both. A step's degrees are the servo's own; an angle is "by the description",
+the limits of the robot's description laid over the servo's calibrated range,
+which is the angle the joint is drawn at and never a measurement.
+
 The screen's views and cameras are the agent's too: `views.list`,
 `views.camera`, `views.view` and `views.remove` arrange them, `view_snapshot`
 returns a picture of one view, and `views.visibility` says what its orbit
@@ -411,7 +431,8 @@ node scripts/agent.mjs layout.apply '{"op":"options","kind":"thermal","key":"cam
                                                          # what a kind makes of its component: here, a thermal camera's colours
 node scripts/agent.mjs layout.apply '{"op":"place","component":{"kind":"robot","key":"bus:…"},"beside":{"kind":"bench"},"side":"right"}'
 node scripts/agent.mjs bench.orbit '{"preset":"overview"}'  # still, overview, close or overhead; or the points themselves:
-node scripts/agent.mjs bench.orbit '{"points":["overhead",{"name":"the lamp","target":{"robot":"bus:…"},"distance":0.5}],"dwell":6}'
+node scripts/agent.mjs bench.orbit '{"points":["overhead",{"name":"the lamp","target":{"robot":"Lamp","link":"head"},"distance":0.5}],"dwell":6}'
+                                                         # a point may look at a robot, by its label or its key, or at one of its links
 node scripts/agent.mjs console.restore '{"to":40}'        # the screen as it stood after change 40: whatever was changed since is
                                                          # put back, the panels, the benches, the cameras, the lanes, the timelines;
                                                          # to take change 41 back, restore to 40; 0 is the console as it was found
@@ -423,6 +444,15 @@ node scripts/agent.mjs bench.apply '{"op":"setCamera","key":"camera:…","change
                                                          # and goes wherever the arm takes it
 node scripts/agent.mjs bench.apply '{"op":"setCamera","key":"camera:…","change":{"mountedOn":null,"mount":null,"place":{"x":1.1,"z":0.7,"yaw":-2.4,"y":0.5,"pitch":0.45}}}'
                                                          # or standing on the bench: where, how high, how far tilted down
+node scripts/agent.mjs bench.apply '{"op":"set","key":"Lamp","change":{"label":"the desk lamp"}}'
+                                                         # a robot or a camera by its label on the screen, where its key was taken
+node scripts/agent.mjs servos.list                        # every servo bus and motor, and each joint by its name, in ticks and
+                                                         # in degrees by the description, with which way more ticks turn it
+node scripts/agent.mjs servos.move '{"robot":"Lamp","joint":"shoulder","byDeg":5}'
+                                                         # a robot by its label, a joint by its name, a step in degrees: where
+                                                         # a person has allowed Motion; "bus" and "motor", "to" and "by" as before
+node scripts/agent.mjs signals.pin '{"robot":"Lamp","joint":"shoulder","field":"current"}'
+                                                         # a servo's reading as a lane, which shows it as "Lamp shoulder · current"
 node scripts/agent.mjs --site bench-b-lan bench.describe  # a call about one site's bench names its site beside its parameters;
                                                          # left out, it is the first site's
 node scripts/agent.mjs sites.seek '{"atMs":1760000000000}'  # every site at one moment on the console's clock, each by its own station's;

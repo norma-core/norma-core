@@ -100,28 +100,46 @@ describe('the console as an MCP server', () => {
       inputSchema: { type: 'object', properties: { site }, additionalProperties: false },
       annotations: { readOnlyHint: true },
     });
+    // A servo is named in the bench's words or by its bus and motor, and goes in ticks or in degrees: every argument is a name or a number,
+    // and which go together is the console's to say, so none is required of one that may be said the other way.
+    const robot = { type: 'string' };
+    const joint = { type: ['string', 'integer'] };
     expect(said.result.tools.find((tool) => tool.name === 'servos_move')).toMatchObject({
       inputSchema: {
         type: 'object',
-        properties: { site, bus: { type: 'string' }, motor: { type: 'integer' }, to: { type: 'integer' }, by: { type: 'integer' }, speed: { type: 'integer' }, acceleration: { type: 'integer' }, torque: { type: 'integer' } },
-        required: ['bus', 'motor'],
+        properties: {
+          site,
+          robot,
+          joint,
+          bus: { type: 'string' },
+          motor: { type: 'integer' },
+          to: { type: 'integer' },
+          by: { type: 'integer' },
+          toDeg: { type: 'number' },
+          byDeg: { type: 'number' },
+          speed: { type: 'integer' },
+          acceleration: { type: 'integer' },
+          torque: { type: 'integer' },
+        },
         additionalProperties: false,
       },
       annotations: { readOnlyHint: false },
     });
+    expect(said.result.tools.find((tool) => tool.name === 'servos_move')!.inputSchema).not.toHaveProperty('required');
     expect(said.result.tools.find((tool) => tool.name === 'servos_pose')).toMatchObject({
       inputSchema: {
         type: 'object',
-        properties: { site, bus: { type: 'string' }, poses: { type: 'array', maxItems: 12 }, speed: { type: 'integer' }, acceleration: { type: 'integer' }, torque: { type: 'integer' } },
-        required: ['bus', 'poses'],
+        properties: { site, robot, bus: { type: 'string' }, poses: { type: 'array', maxItems: 12 }, speed: { type: 'integer' }, acceleration: { type: 'integer' }, torque: { type: 'integer' } },
+        required: ['poses'],
         additionalProperties: false,
       },
       annotations: { readOnlyHint: false },
     });
     expect(said.result.tools.find((tool) => tool.name === 'servos_release')).toMatchObject({
-      inputSchema: { type: 'object', properties: { site, bus: { type: 'string' }, motor: { type: 'integer' } }, required: ['bus'], additionalProperties: false },
+      inputSchema: { type: 'object', properties: { site, robot, joint, bus: { type: 'string' }, motor: { type: 'integer' } }, additionalProperties: false },
       annotations: { readOnlyHint: false },
     });
+    expect(said.result.tools.find((tool) => tool.name === 'servos_release')!.inputSchema).not.toHaveProperty('required');
     // The view tools are one site's too; the list is read-only, the setters are not.
     expect(said.result.tools.find((tool) => tool.name === 'views_list')).toMatchObject({
       inputSchema: { type: 'object', properties: { site }, additionalProperties: false },
@@ -144,16 +162,23 @@ describe('the console as an MCP server', () => {
       annotations: { readOnlyHint: true },
     });
     // The signal tools are one site's: pinning a lane changes its screen, reading its history changes nothing, and is said to.
-    const signal = { anyOf: [expect.objectContaining({ type: 'string' }), expect.objectContaining({ type: 'object', properties: expect.objectContaining({ bus: { type: 'string', description: expect.any(String) }, joint: expect.objectContaining({ type: 'integer' }) }) })] };
+    // A signal is its id or its lane's name, or a servo's reading; one servo's reading is also named by its robot, joint and field among the tool's own arguments.
+    const signal = {
+      anyOf: [
+        expect.objectContaining({ type: 'string' }),
+        expect.objectContaining({ type: 'object', properties: expect.objectContaining({ robot: expect.objectContaining(robot), joint: expect.objectContaining(joint), bus: { type: 'string', description: expect.any(String) } }) }),
+      ],
+    };
+    const reading = { robot, joint, field: { type: 'string' } };
     expect(said.result.tools.find((tool) => tool.name === 'signals_pin')).toMatchObject({
-      inputSchema: { type: 'object', properties: { site, signals: { type: 'array', items: signal }, signal, only: { type: 'boolean' } }, additionalProperties: false },
+      inputSchema: { type: 'object', properties: { site, signals: { type: 'array', items: signal }, signal, ...reading, only: { type: 'boolean' } }, additionalProperties: false },
       annotations: { readOnlyHint: false },
     });
-    expect(said.result.tools.find((tool) => tool.name === 'signals_unpin')).toMatchObject({ inputSchema: { properties: { site, signals: { type: 'array' } }, additionalProperties: false }, annotations: { readOnlyHint: false } });
+    expect(said.result.tools.find((tool) => tool.name === 'signals_unpin')).toMatchObject({ inputSchema: { properties: { site, signals: { type: 'array' }, ...reading }, additionalProperties: false }, annotations: { readOnlyHint: false } });
     expect(said.result.tools.find((tool) => tool.name === 'signals_history')).toMatchObject({
       inputSchema: {
         type: 'object',
-        properties: { site, signals: { type: 'array' }, signal, fromMs: { type: 'number' }, toMs: { type: 'number' }, fromFrame: { type: 'integer' }, toFrame: { type: 'integer' }, samples: { type: 'integer', minimum: 2, maximum: 60 } },
+        properties: { site, signals: { type: 'array' }, signal, ...reading, fromMs: { type: 'number' }, toMs: { type: 'number' }, fromFrame: { type: 'integer' }, toFrame: { type: 'integer' }, samples: { type: 'integer', minimum: 2, maximum: 60 } },
         additionalProperties: false,
       },
       annotations: { readOnlyHint: true },
@@ -209,6 +234,9 @@ describe('the console as an MCP server', () => {
     expect(asked.at(-1)).toEqual({ method: 'servos.move', params: { bus: 'SER', motor: 1, by: 10 }, site: 'arc' });
     await callTool('servos_release', { site: 'arc', bus: 'SER' });
     expect(asked.at(-1)).toEqual({ method: 'servos.release', params: { bus: 'SER' }, site: 'arc' });
+    // A robot and a joint by their names, and a step in degrees, travel as they were written: the console finds what they name.
+    await callTool('servos_move', { site: 'arc', robot: 'Lamp', joint: 'shoulder', byDeg: 5 });
+    expect(asked.at(-1)).toEqual({ method: 'servos.move', params: { robot: 'Lamp', joint: 'shoulder', byDeg: 5 }, site: 'arc' });
     // The view tools take the site out too; the camera and view travel as parameters.
     await callTool('views_list', { site: 'arc' });
     expect(asked.at(-1)).toEqual({ method: 'views.list', params: null, site: 'arc' });
@@ -225,6 +253,8 @@ describe('the console as an MCP server', () => {
     expect(asked.at(-1)).toEqual({ method: 'signals.history', params: { signal: { robot: 'bus:a|1', joint: 3 }, fromFrame: 10, toFrame: 20 }, site: 'arc' });
     await callTool('signals_pin', { site: 'arc', signals: ['system#cpu[0].usage'], only: true });
     expect(asked.at(-1)).toEqual({ method: 'signals.pin', params: { signals: ['system#cpu[0].usage'], only: true }, site: 'arc' });
+    await callTool('signals_pin', { site: 'arc', robot: 'Lamp', joint: 'shoulder', field: 'current' });
+    expect(asked.at(-1)).toEqual({ method: 'signals.pin', params: { robot: 'Lamp', joint: 'shoulder', field: 'current' }, site: 'arc' });
     // A tool that is about no site leaves a "site" where it is, with the arguments: the console says it was not expected.
     await callTool('layout_get', { site: 'bench-b-lan' });
     expect(asked.at(-1)).toEqual({ method: 'layout.get', params: { site: 'bench-b-lan' } });

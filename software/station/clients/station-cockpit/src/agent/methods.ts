@@ -838,12 +838,12 @@ function describeLibrary(): Record<string, unknown> {
       presets: Object.fromEntries(Object.entries(ORBIT_PRESETS).map(([name, orbit]) => [name, orbitToJson(orbit)])),
       default: DEFAULT_ORBIT_PRESET,
       defaults: ORBIT_DEFAULTS,
-      what: 'the bench camera\'s orbit, as "bench.orbit" takes it: a preset by its name or as { "preset": "overview" }, or the orbit itself with viewpoints by name or by azimuth, elevation, distance, target and lens; how long to rest on each (dwell) and to travel between them (travel); whether the last leads back to the first (loop) and whether it goes on for good (repeat)',
+      what: 'the bench camera\'s orbit, as "bench.orbit" takes it: a preset by its name or as { "preset": "overview" }, or the orbit itself with viewpoints by name or by azimuth, elevation, distance, target (a robot by its label or its key, one of its links, or a place on the bench) and lens; how long to rest on each (dwell) and to travel between them (travel); whether the last leads back to the first (loop) and whether it goes on for good (repeat)',
     },
     shots: {
       names: SHOT_NAMES,
       framings: FRAMINGS,
-      what: 'a cinematic shot, as "views.camera" takes it: its name ("hero"), or { "shot": "arc", "subject"?: "bench" | robot key, "framing"?: "wide" | "medium" | "close", "arc"?: degrees 10..360, "elevation"?: degrees 0..89.5, "lens"?: 10..120, "dwell"?: seconds, "travel"?: seconds, "direction"?: "cw" | "ccw" }. The shot is expanded into an orbit; its distance is a multiple of what the subject, the bench or the robot, actually needs in the view, so it is fitted as the bench changes',
+      what: 'a cinematic shot, as "views.camera" takes it: its name ("hero"), or { "shot": "arc", "subject"?: "bench" | a robot by its label or its key, "framing"?: "wide" | "medium" | "close", "arc"?: degrees 10..360, "elevation"?: degrees 0..89.5, "lens"?: 10..120, "dwell"?: seconds, "travel"?: seconds, "direction"?: "cw" | "ccw" }. The shot is expanded into an orbit; its distance is a multiple of what the subject, the bench or the robot, actually needs in the view, so it is fitted as the bench changes',
     },
   };
 }

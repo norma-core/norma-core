@@ -655,8 +655,11 @@ test('an agent rearranges the screen through the link, and the screen goes there
     expect(mine, JSON.stringify(listed)).toEqual([glide.change, arrive.change]);
     expect((listed.result!.words as string).split('\n')).toHaveLength(listed.result!.changes.length);
     expect((await call('console.wait', { change: arrive.change + 1000 })).ok).toBe(false);
+    // A target that is no robot of the site is said by its point, with the robots there are; the orbit is set all the same.
     const off = await call('bench.orbit', { points: [{ azimuth: 0, elevation: 20, target: 'bus:nothing' }] });
-    expect(off.result!.problems, JSON.stringify(off)).toEqual([expect.stringContaining('the target "bus:nothing" names no robot on the bench')]);
+    expect(off.result!.problems, JSON.stringify(off)).toEqual([
+      expect.stringContaining(`point 1 looks at the middle of the bench: there is no robot "bus:nothing" on site ${shown.id}; its robots are `),
+    ]);
 
     // The bench is the agent's to say: what a thing is called and where it stands, one operation at a time, and back.
     const bench = await call('bench.describe');
@@ -670,8 +673,10 @@ test('an agent rearranges the screen through the link, and the screen goes there
     const onWall = { at: { x: 0.7, y: 0.3, z: -0.6 }, up: { x: 0, y: 0, z: 1 }, front: { x: 0, y: -1, z: 0 } };
     const named = await call('bench.apply', { op: 'set', key: armKey, change: { label: 'The arm by the window', place: onWall } });
     expect(named.ok, JSON.stringify(named)).toBe(true);
-    // The receipt names the robot it altered; what the bench is now is read.
-    expect(named.result!.receipt.changed, JSON.stringify(named)).toEqual([{ site: shown.id, robot: armKey, said: expect.stringContaining('label is now "The arm by the window"') }]);
+    // The receipt names the robot it altered as a call takes it, by the label the bench has for it now; what the bench is now is read.
+    expect(named.result!.receipt.changed, JSON.stringify(named)).toEqual([
+      { site: shown.id, robot: 'The arm by the window', said: expect.stringContaining('label is now "The arm by the window"') },
+    ]);
     expect(named.result).not.toHaveProperty('robots');
     const benchNow = async (): Promise<Record<string, any>> => (await call('bench.describe')).result!.robots[0];
     expect(await benchNow()).toMatchObject({ key: armKey, label: 'The arm by the window', place: { on: 'bench', link: null, ...onWall }, origins: { label: 'config', place: 'config' } });
@@ -844,6 +849,12 @@ test('a robot stands wherever the tree places it now: in a tile after the bench,
     const seen = await call('views.visibility', { view: 'default', samples: 4 });
     expect(seen.ok, JSON.stringify(seen)).toBe(true);
     expect((seen.result!.objects as Array<{ id: string }>).map((object) => object.id), JSON.stringify(seen)).toContain(`${siteId}:${key}`);
+    // The view's camera is told to look at a link of the robot, each by its name: the robot as the screen names it, the link
+    // as its description does. Both are found on the bench, and the screen comes to rest there without a fault.
+    const closeUp = await call('bench.orbit', { points: [{ azimuth: 30, elevation: 20, target: { robot: robots[0].label, link: 'gripperframe' } }] });
+    expect(closeUp.ok, JSON.stringify(closeUp)).toBe(true);
+    expect(closeUp.result!.problems, JSON.stringify(closeUp)).toEqual([]);
+    await settled('looking at a link');
     await expect(page.locator('.console')).not.toHaveAttribute('data-hud-errors');
   } finally {
     await app.close();
@@ -898,10 +909,15 @@ test('a camera is fixed to a link of an arm through the link, and the arm is rea
     const refused = await call('bench.apply', { op: 'setCamera', key: camera, change: { place: { on: arm.key, link: 'wristy' } } });
     expect(refused.ok).toBe(false);
     expect(refused.error!.problems![0]).toContain(`its links are base, baseframe, shoulder, upper_arm, lower_arm, wrist, gripper, gripperframe, moving_jaw_so101_v1`);
-    const mounted = await call('bench.apply', { op: 'setCamera', key: camera, change: { label: 'Wrist', place: { on: arm.key, link: 'gripperframe', front: { x: 0, y: -1, z: 0 } } } });
+    // The camera and the arm are named as the screen names them, by their labels; the bench keeps each by its key.
+    const mounted = await call('bench.apply', {
+      op: 'setCamera',
+      key: said.cameras[0].label,
+      change: { label: 'Wrist', place: { on: arm.label, link: 'gripperframe', front: { x: 0, y: -1, z: 0 } } },
+    });
     expect(mounted.ok, JSON.stringify(mounted)).toBe(true);
-    // The receipt names the camera it altered; where the camera is now is read off the bench.
-    expect(mounted.result!.receipt, JSON.stringify(mounted)).toMatchObject({ by: 'agent', changed: [{ camera, said: expect.stringContaining('label is now "Wrist"') }] });
+    // The receipt names the camera it altered, by the label it has now; where the camera is now is read off the bench.
+    expect(mounted.result!.receipt, JSON.stringify(mounted)).toMatchObject({ by: 'agent', changed: [{ camera: 'Wrist', said: expect.stringContaining('label is now "Wrist"') }] });
     const cameraNow = async (): Promise<Record<string, any>> => (await call('bench.describe')).result!.cameras[0];
     expect(await cameraNow()).toMatchObject({
       label: 'Wrist',
@@ -970,12 +986,13 @@ test('a servo\'s readings are signals, and an agent makes a component of them an
     await expect.poll(framesSeen, { timeout: 15_000 }).toBeGreaterThanOrEqual(20);
     expect(await page.evaluate(() => document.querySelector('.notices')?.textContent ?? '')).not.toContain('could not be read');
 
-    // In the signal list, by its port, its motor and its register; and it can be pinned like any other.
+    // In the signal list, in the bench's words: by its robot, its joint and its register. The SO-101's joints are numbered in its
+    // description. And it can be pinned like any other.
     await page.getByRole('button', { name: 'Signals' }).click();
     const temperature = page.locator('[data-signal-id$=".motors[1].temperature"]');
     await expect(temperature).toHaveCount(1, { timeout: 15_000 });
-    await expect(temperature).toContainText('ttyUSB0 · 1 · temperature');
-    await expect(page.locator('[data-signal-id$=".motors[1].voltage"]')).toContainText('ttyUSB0 · 1 · voltage');
+    await expect(temperature).toContainText('SO-101 follower joint 1 · temperature');
+    await expect(page.locator('[data-signal-id$=".motors[1].voltage"]')).toContainText('SO-101 follower joint 1 · voltage');
     // Named by what they are, not by their place in a list: one row for one reading, however the station orders its motors.
     await expect(page.locator('[data-signal-id*="motors["][data-signal-id$=".temperature"]')).toHaveCount(6);
     await temperature.click();
@@ -1001,6 +1018,10 @@ test('a servo\'s readings are signals, and an agent makes a component of them an
     expect(said.servos[0].robot).toBe(said.robots[0].key);
     expect(said.servos[0].motors.map((motor: { id: number }) => motor.id)).toEqual([1, 2, 3, 4, 5, 6]);
     expect(said.servos[0].motors[0].fields).toEqual(['position', 'place', 'goal', 'speed', 'current', 'voltage', 'temperature']);
+    // The lane the person pinned is told by its signal's id, which a call takes, and by what the lane shows.
+    expect(said.lanes, JSON.stringify(said.lanes)).toContainEqual(
+      expect.objectContaining({ id: expect.stringMatching(/\.motors\[1\]\.temperature$/), label: `${said.robots[0].label} joint 1 · temperature` }),
+    );
 
     // Made on the way, and placed under the bench: it has the room its kind asks for.
     const defined = await call('component.define', {
@@ -1137,8 +1158,10 @@ test('the first screen gives a coding agent the URL, and an agent attaches and r
 });
 
 test('a person allows agent motion for a site, and the agent lists its servos and is refused until then', async () => {
-  // The arm is reported through its servo bus, with every motor's registers, as a real station reports one.
-  const station = await startStation(1, 'rich', { MOCK_ARM_SOURCE: 'bus' });
+  // The arm is reported through its servo bus, with every motor's registers, as a real station reports one, and its
+  // description is served with the station's files: an angle is said by it. The sample station's arm does not obey a
+  // command, so nothing here moves a joint: what is checked of names and degrees is what is said and what is refused.
+  const station = await startStation(1, 'rich', { MOCK_ARM_SOURCE: 'bus', MOCK_DEVICES_DIR: path.join(packageRoot, '..', 'station-viewer', 'public') });
   const { app, page, userData } = await launch({ COCKPIT_AGENT: '1' });
   try {
     await page.getByLabel('Station address').fill(station.url);
@@ -1167,10 +1190,45 @@ test('a person allows agent motion for a site, and the agent lists its servos an
     expect(state.sites[0]!.buses[0]!.motors.map((motor) => motor.id)).toEqual([1, 2, 3, 4, 5, 6]);
     expect(typeof state.sites[0]!.buses[0]!.motors[0]!.position).toBe('number');
 
+    // The list says the arm in the bench's words beside its motors: the bus by the robot's label, and each motor by its
+    // joint's name, which way more ticks turn it, and its angle by the description once the console has read that off the
+    // station's files to draw the arm.
+    type Listed = { label: string; motors: { id: number; joint: number; name: string; turns: string; byDescription: { angleDeg?: number; why?: string } }[] };
+    const armListed = async (): Promise<Listed> => jsonOf(await call('servos_list')).sites[0].buses[0];
+    await expect.poll(async () => typeof (await armListed()).motors[0]?.byDescription?.angleDeg, { timeout: 20_000 }).toBe('number');
+    const inWords = await call('servos_list');
+    const arm = jsonOf(inWords).sites[0].buses[0] as Listed;
+    expect(arm.label).toBe(jsonOf(await call('console_describe')).sites[0].robots[0].label);
+    // The SO-101's joints are numbered in its description, so each is named by its number, written as text.
+    expect(arm.motors.map((motor) => [motor.id, motor.joint, motor.name])).toEqual([1, 2, 3, 4, 5, 6].map((id) => [id, id, String(id)]));
+    for (const motor of arm.motors) {
+      expect(motor.turns, JSON.stringify(motor)).toMatch(new RegExp(`^more ticks turn joint ${motor.name} toward its upper limit, -?\\d+\\.\\d°, by the description$`));
+      expect(typeof motor.byDescription.angleDeg, JSON.stringify(motor)).toBe('number');
+    }
+    // The first joint goes 110° either way by the description, and its servo's range is laid over that.
+    const first = arm.motors[0]!;
+    expect(first.turns).toBe('more ticks turn joint 1 toward its upper limit, 110.0°, by the description');
+    expect(Math.abs(first.byDescription.angleDeg!)).toBeLessThanOrEqual(110.01);
+    expect(says(inWords)).toContain(`\n  ${arm.label}, on bus usb-serial-A:\n`);
+    expect(says(inWords)).toMatch(/\n {4}joint 1: \d+ ticks, -?\d+\.\d° by the description; (holding|free); more ticks turn it toward its upper limit, 110\.0°, by the description\n/);
+
     // A move is refused in words while the person has not allowed it.
     const refused = await call('servos_move', { site: site.id, bus: 'usb-serial-A', motor: 1, by: 10 });
     expect(refused.isError).toBe(true);
     expect(says(refused)).toContain('motion is not allowed');
+    // So is one that names the joint in the bench's words and its step in degrees: the robot and the joint were found, and
+    // what refuses it is Motion.
+    const byName = await call('servos_move', { site: site.id, robot: arm.label, joint: first.name, byDeg: 2 });
+    expect(byName.isError).toBe(true);
+    expect(says(byName)).toContain('motion is not allowed');
+    // What a call names is found before Motion is asked for, since finding it writes nothing: a joint the arm has not is
+    // said with the joints it has, and an angle outside the joint's range with the range, by the description.
+    const noJoint = await call('servos_move', { site: site.id, robot: arm.label, joint: 'knee', byDeg: 2 });
+    expect(noJoint.isError).toBe(true);
+    expect(says(noJoint)).toContain(`${arm.label}'s description has no joint "knee"; its joints are 1, 2, 3, 4, 5, 6`);
+    const tooFar = await call('servos_move', { site: site.id, robot: arm.label, joint: first.name, toDeg: 720 });
+    expect(tooFar.isError).toBe(true);
+    expect(says(tooFar)).toContain(`${arm.label}'s joint 1 goes from -110.0° to 110.0° by the description; 720.0° is outside that`);
 
     // Allowing it is two steps, so a stray click cannot arm anything.
     await page.getByRole('button', { name: 'Motion' }).click();
@@ -1925,8 +1983,8 @@ test('two stations are two sites of one console: each with its own bench and its
     const arm = unnamed.key;
     const named = await call('bench.apply', { op: 'set', key: arm, change: { label: 'The arm by the door' } }, second.id);
     expect(named.ok, JSON.stringify(named)).toBe(true);
-    // The receipt says whose bench it was: the site named, and the robot by its key there.
-    expect(named.result!.receipt.changed, JSON.stringify(named)).toEqual([{ site: second.id, robot: arm, said: 'label is now "The arm by the door"' }]);
+    // The receipt says whose bench it was: the site named, and the robot by what that bench calls it now.
+    expect(named.result!.receipt.changed, JSON.stringify(named)).toEqual([{ site: second.id, robot: 'The arm by the door', said: 'label is now "The arm by the door"' }]);
     const [afterFirst, afterSecond] = await describe();
     expect(afterSecond.robots[0].label).toBe('The arm by the door');
     expect(afterFirst.robots[0].label).not.toBe('The arm by the door');

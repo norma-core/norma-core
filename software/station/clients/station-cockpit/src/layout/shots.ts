@@ -17,7 +17,7 @@ export type Framing = 'wide' | 'medium' | 'close';
 /** A shot as an agent asks for it. */
 export interface Shot {
   shot: ShotName;
-  /** "bench" for the whole bench (the default), or a robot's key for one robot. */
+  /** "bench" for the whole bench (the default), or one robot: by its key, or as an agent wrote it, which may be its label. */
   subject?: string;
   /** How far round the subject the camera goes, in degrees: 10 to 360. */
   arc?: number;
@@ -195,7 +195,7 @@ export function parseShot(value: unknown, problems: string[] = []): { shot: Shot
     if (typeof record.subject === 'string' && record.subject.trim() !== '') {
       shot.subject = record.subject.trim();
     } else {
-      problems.push('"subject" is "bench" or the key of a robot on the bench');
+      problems.push('"subject" is "bench", or a robot on the bench by its label or its key');
     }
   }
   if (record.framing !== undefined) {

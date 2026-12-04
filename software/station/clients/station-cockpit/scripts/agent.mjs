@@ -9,6 +9,9 @@
 //   node scripts/agent.mjs --site arc views.list
 //   node scripts/agent.mjs --site arc views.camera '{"camera":"hero","shot":{"shot":"arc","arc":180}}'
 //   node scripts/agent.mjs --site arc views.visibility '{"view":"default","samples":16}'
+//   node scripts/agent.mjs --site arc servos.list            # every joint by its name, in ticks and in degrees by the description
+//   node scripts/agent.mjs --site arc servos.move '{"robot":"Lamp","joint":"shoulder","byDeg":5}'   # a robot by its label, a joint by its name
+//   node scripts/agent.mjs --site arc signals.pin '{"robot":"Lamp","joint":"shoulder","field":"current"}'
 //   node scripts/agent.mjs console.wait '{"change":41}'      # until that change is done; the latest where none is named
 //   node scripts/agent.mjs console.changes '{"since":41}'    # what was changed after it, by whom, a line each
 //   node scripts/agent.mjs console.restore '{"to":40}'       # the screen's arrangement back as it stood after that change; 0 for as found
