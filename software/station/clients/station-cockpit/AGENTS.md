@@ -912,7 +912,13 @@ design/out/          captured boards; generated and not kept
   `restoreRefused` in `console/arrangement.ts` is where a refusal goes: it
   is asked before anything is put back and answers null. Sites attached or
   taken out since are left, and said by id in `warnings`
-  (`sitesLeftSaid`). **A new thing a person or an agent can arrange goes
+  (`sitesLeftSaid`). The console as found holds only the sites it opened
+  on (`--station`, or the ones kept from the last run): a station attached
+  from the form or by `sites.add` came after it, so `restore(0)` leaves
+  what was said of that site as it is, and an agent that wants the screen
+  as it found it goes back to the change its first answer's `console`
+  gave; the guide says so, and the MCP test in `e2e/electron.spec.ts` does
+  both. **A new thing a person or an agent can arrange goes
   into `Arrangement`, `Part`, `partIn`, `partsBetween`, `putBack` and
   `putBackSaid`**, or going back leaves it where it is and says nothing.
   There is no undo beside it, for an agent or a person: the link had

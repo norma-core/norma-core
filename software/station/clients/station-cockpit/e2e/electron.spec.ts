@@ -519,12 +519,35 @@ test('an agent rearranges the screen through the link, and the screen goes there
     expect(Math.min(...heights)).toBeCloseTo(before, 0);
     await shot(page, '06-agent-timeline-taller.png');
 
-    // What was changed can be taken back, and put again; and what cannot be done is said in words.
-    const back = await call('layout.undo');
-    expect(back.ok).toBe(true);
+    // What was changed is taken back by putting the screen as it stood after the change before it: a change of its own, whose
+    // receipt says what it put back and whose change that was. The tree is read back, and the screen goes there.
+    const resized = taller.result!.receipt.change as number;
+    const back = await call('console.restore', { to: resized - 1 });
+    expect(back.ok, JSON.stringify(back)).toBe(true);
+    expect(Object.keys(back.result!).sort(), JSON.stringify(back)).toEqual(['receipt', 'words']);
+    expect(back.result!.receipt, JSON.stringify(back)).toMatchObject({
+      by: 'agent',
+      changed: [{ said: `the panels are back ${resized === 1 ? 'as found' : `as after change ${resized - 1}`}; altered since by change ${resized} (the agent)` }],
+    });
+    expect(back.result!.receipt.change).toBeGreaterThan(resized);
+    expect((await call('layout.get')).result!.default).toBe(true);
     await expect.poll(timelineHeight, { timeout: 3000 }).toBeCloseTo(before, 0);
-    expect((await call('layout.redo')).ok).toBe(true);
+    // There is no redo: the restore is a change, and going to the number before it puts back what it undid.
+    const forth = await call('console.restore', { to: back.result!.receipt.change - 1 });
+    expect(forth.ok, JSON.stringify(forth)).toBe(true);
+    expect(forth.result!.receipt.changed, JSON.stringify(forth)).toEqual([{ said: expect.stringContaining('the panels are back as after change ') }]);
+    expect((await call('layout.get')).result!.default).toBe(false);
     await expect.poll(timelineHeight, { timeout: 3000 }).toBeCloseTo(after, 0);
+    // Where the screen stands so already, nothing changed; and a change not made yet is refused, as console.wait refuses it.
+    const latest = forth.result!.receipt.change as number;
+    const nothing = await call('console.restore', { to: latest });
+    expect(nothing.result, JSON.stringify(nothing)).not.toHaveProperty('receipt');
+    expect(nothing.result!.words, JSON.stringify(nothing)).toMatch(/^Nothing changed: the console was already as asked\./);
+    const ahead = await call('console.restore', { to: latest + 1000 });
+    expect(ahead.ok).toBe(false);
+    expect(ahead.error!.message).toMatch(new RegExp(`^there is no change ${latest + 1000} yet: the latest is \\d+$`));
+    // The calls that took a tree's last change back are no methods any more.
+    expect((await call('layout.undo')).error!.message).toContain('there is no method "layout.undo"');
     const refused = await call('layout.apply', { op: 'place', component: { kind: 'camera', key: 'camera:none' }, side: 'left' });
     expect(refused.ok).toBe(false);
     expect(refused.error!.message).toContain('cannot be placed');
@@ -656,12 +679,20 @@ test('an agent rearranges the screen through the link, and the screen goes there
     const refusedBench = await call('bench.apply', { op: 'spin' });
     expect(refusedBench.ok).toBe(false);
     expect(refusedBench.error!.message).toBe('nothing on the bench was changed');
-    const benchBack = await call('bench.undo');
-    expect(benchBack.ok).toBe(true);
-    expect(benchBack.result!.receipt.changed, JSON.stringify(benchBack)).toEqual([{ site: shown.id, robot: armKey, said: expect.stringContaining('taken back: ') }]);
+    // Taken back as any change is: the screen as it stood after the change before. What was said of that site's bench is put
+    // back whole, and the receipt says so by the site's id, with whose change it was; the bench is read back.
+    const namedAs = named.result!.receipt.change as number;
+    const benchBack = await call('console.restore', { to: namedAs - 1 });
+    expect(benchBack.ok, JSON.stringify(benchBack)).toBe(true);
+    expect(benchBack.result!.receipt.changed, JSON.stringify(benchBack)).toEqual([
+      { site: shown.id, said: `what is said of its bench is back as after change ${namedAs - 1}; altered since by change ${namedAs} (the agent)` },
+    ]);
     expect(await benchNow()).toMatchObject({ key: armKey, label: arm.label, origins: { label: arm.origins.label, place: arm.origins.place } });
-    expect((await call('bench.redo')).result!.receipt.changed[0].said).toContain('put again: ');
-    expect((await benchNow()).label).toBe('The arm by the window');
+    // And the restore taken back the same way, by the number before it.
+    const benchForth = await call('console.restore', { to: benchBack.result!.receipt.change - 1 });
+    expect(benchForth.result!.receipt.changed, JSON.stringify(benchForth)).toEqual([{ site: shown.id, said: expect.stringContaining('what is said of its bench is back as after change ') }]);
+    expect(await benchNow()).toMatchObject({ key: armKey, label: 'The arm by the window', place: { on: 'bench', link: null, ...onWall } });
+    expect((await call('bench.undo')).error!.message).toContain('there is no method "bench.undo"');
     await expect.poll(timelineHeight, { timeout: 3000 }).toBeGreaterThan(0);
 
     // Whoever waits on the link is told of each change.
@@ -892,11 +923,19 @@ test('a camera is fixed to a link of an arm through the link, and the arm is rea
     expect(await cameraNow()).toMatchObject({ place: { on: 'bench', link: null, at: { x: 1.1, y: 0.5, z: 0.7 } }, origins: { place: 'config' } });
     await page.waitForTimeout(1500);
     expect((await regionsOn()).bench).not.toBeNull();
-    // Both taken back, to a camera nowhere.
-    expect((await call('bench.undo')).ok).toBe(true);
+    // Both taken back, each by going to the number before it: off the bench and onto the arm again, and then to a camera nowhere.
+    const onArmAgain = await call('console.restore', { to: stood.result!.receipt.change - 1 });
+    expect(onArmAgain.ok, JSON.stringify(onArmAgain)).toBe(true);
     expect(await cameraNow()).toMatchObject({ place: { on: arm.key, link: 'gripperframe' } });
-    const undone = await call('bench.undo');
-    expect(undone.result!.receipt.changed, JSON.stringify(undone)).toEqual([expect.objectContaining({ camera, said: expect.stringContaining('taken back: ') })]);
+    const undone = await call('console.restore', { to: mounted.result!.receipt.change - 1 });
+    // What was said of the site's bench is back, and the receipt names every change that altered it since: the two placings, and the restore between.
+    expect(undone.result!.receipt.changed, JSON.stringify(undone)).toEqual([
+      {
+        site: expect.any(String),
+        said: expect.stringMatching(/^what is said of its bench is back (as found|as after change \d+); altered since by change \d+ \(the agent\), change \d+ \(the agent\) and change \d+ \(the agent\)$/),
+      },
+    ]);
+    expect(undone.result!.receipt.changed[0].said).toContain(`change ${mounted.result!.receipt.change} (the agent), change ${stood.result!.receipt.change} (the agent) and change ${onArmAgain.result!.receipt.change} (the agent)`);
     expect(await cameraNow()).toMatchObject({ label: 'Camera 1', place: null, origins: { label: 'default', place: 'default' } });
     await page.waitForTimeout(1000);
     // The HUD said nothing of a command it could not carry while the camera went on the bench and came off it.
@@ -1195,6 +1234,7 @@ test('the console is an MCP server: the official client connects, lists the tool
       'console_describe',
       'console_wait',
       'console_changes',
+      'console_restore',
       'library_list',
       'component_define',
       'component_remove',
@@ -1208,13 +1248,9 @@ test('the console is an MCP server: the official client connects, lists the tool
       'signals_pin',
       'signals_unpin',
       'signals_history',
-      'layout_undo',
-      'layout_redo',
       'layout_reset',
       'bench_describe',
       'bench_apply',
-      'bench_undo',
-      'bench_redo',
       'bench_orbit',
       'servos_list',
       'servos_move',
@@ -1228,6 +1264,9 @@ test('the console is an MCP server: the official client connects, lists the tool
       'screenshot',
       'view_snapshot',
     ]);
+    // Thirty-two, and one way back among them: it takes the number of a change and nothing else.
+    expect(tools).toHaveLength(32);
+    expect(tools.find((tool) => tool.name === 'console_restore')!.inputSchema).toMatchObject({ properties: { to: { type: 'integer', minimum: 0 } }, required: ['to'], additionalProperties: false });
     expect(tools.every((tool) => tool.inputSchema.type === 'object' && tool.description)).toBe(true);
     said.push(`${tools.length} tools: ${tools.map((tool) => tool.name).join(', ')}`);
 
@@ -1263,6 +1302,35 @@ test('the console is an MCP server: the official client connects, lists the tool
     };
     await regionsDrawn(page);
     const before = await still();
+    /**
+     * The arrangement as the reads an agent has say it, once the screen is at rest: the tree and its line drawing, the
+     * kinds in the library, and of the site what its robots and cameras are called, its view cameras, whether its lanes
+     * are the console's choice and whether its timeline follows the station.
+     */
+    const arranged = async (): Promise<Record<string, any>> => {
+      await still();
+      const layoutSaid = says(await call('layout_get'));
+      const layout = rest(layoutSaid);
+      const [site] = rest(says(await call('console_describe'))).sites as Array<Record<string, any>>;
+      const views = rest(says(await call('views_list'))).sites[0] as { cameras: Array<{ name: string }> };
+      return {
+        tree: layout.tree,
+        default: layout.default,
+        // The drawing comes first, up to the first empty line.
+        drawing: layoutSaid.slice(0, layoutSaid.indexOf('\n\n')),
+        kinds: (rest(says(await call('library_list'))).kinds as Array<{ kind: string }>).map((kind) => kind.kind),
+        site: site!.id,
+        robots: (site!.robots as Array<{ key: string; label: string }>).map((robot) => ({ key: robot.key, label: robot.label })),
+        cameras: (site!.cameras as Array<{ key: string; label: string }>).map((camera) => ({ key: camera.key, label: camera.label })),
+        viewCameras: views.cameras.map((camera) => camera.name),
+        lanesAutomatic: site!.lanesAutomatic,
+        follow: site!.recording.follow,
+      };
+    };
+    // The screen as this test finds it, and the number of the latest change then: every answer says it, beside its result.
+    const start = await arranged();
+    const startAt = rest(says(await call('layout_get'))).console.change as number;
+    expect(start).toMatchObject({ default: true, lanesAutomatic: true, follow: true });
     const applied = await call('layout_apply', { op: 'resize', kind: 'timeline', weight: 0.6 });
     expect(applied.isError).toBeFalsy();
     said.push('layout_apply:\n' + says(applied));
@@ -1273,7 +1341,9 @@ test('the console is an MCP server: the official client connects, lists the tool
       console: { nowMs: expect.any(Number), change: expect.any(Number), drawn: expect.any(Number) },
     });
     expect(rest(says(applied))).not.toHaveProperty('tree');
-    expect(rest(says(await call('layout_get'))).canUndo).toBe(true);
+    // The tree after is read, and says nothing of whether a change can be taken back: any can.
+    expect(Object.keys(rest(says(await call('layout_get')))).sort()).toEqual(['console', 'default', 'tree']);
+    expect(rest(says(await call('layout_get'))).default).toBe(false);
     await expect.poll(timelineHeight, { timeout: 5000 }).toBeGreaterThan(before + 40);
 
     // What cannot be done comes back as the tool's error, in words.
@@ -1282,8 +1352,25 @@ test('the console is an MCP server: the official client connects, lists the tool
     said.push('refused: ' + says(refused));
     expect(says(refused)).toContain('the station has no camera camera:none');
 
-    expect((await call('layout_undo')).isError).toBeFalsy();
+    // Taken back: the screen as it stood after the change before, by the number the receipt gave. The restore's own receipt
+    // says what it put back and whose change that was; the tree is read back, and the screen goes there.
+    const resized = rest(says(applied)).receipt.change as number;
+    const undone = await call('console_restore', { to: resized - 1 });
+    expect(undone.isError, says(undone)).toBeFalsy();
+    said.push('console_restore:\n' + says(undone));
+    expect(says(undone)).toMatch(/^Change \d+: the panels are back as after change \d+; altered since by change \d+ \(the agent\)\./);
+    expect(rest(says(undone)).receipt, says(undone)).toMatchObject({
+      by: 'agent',
+      changed: [{ said: `the panels are back as after change ${resized - 1}; altered since by change ${resized} (the agent)` }],
+    });
+    expect(rest(says(await call('layout_get'))).default).toBe(true);
     await expect.poll(timelineHeight, { timeout: 5000 }).toBeCloseTo(before, 0);
+    // The tool that took the tree's last change back is no tool any more, and the client is told so.
+    const noTool = await client.callTool({ name: 'layout_undo', arguments: {} }).then(
+      (answer) => (answer as Answer).isError === true,
+      () => true,
+    );
+    expect(noTool).toBe(true);
 
     // A kind made on the way through MCP, and taken away again.
     const panel = { name: 'servo-panel', what: "One arm's servos", of: 'robot', parts: { bars: { bus: '$key', field: 'temperature' } } };
@@ -1295,6 +1382,50 @@ test('the console is an MCP server: the official client connects, lists the tool
     expect(says(bench)).toContain('robots');
     said.push('bench_describe: ' + says(bench).split('\n\n')[0]);
     expect((await call('component_remove', { name: 'servo-panel' })).isError).toBeFalsy();
+
+    // Put it all back. Changes to several parts of the screen first: the panels, the library, what a robot is called, and a
+    // camera of the site.
+    expect((await call('layout_apply', { op: 'resize', kind: 'timeline', weight: 0.6 })).isError).toBeFalsy();
+    expect((await call('component_define', { ...panel, name: 'servo-gauge' })).isError).toBeFalsy();
+    const renamed = await call('bench_apply', { operations: [{ op: 'set', key: start.robots[0].key, change: { label: 'Named over MCP' } }] });
+    expect(renamed.isError, says(renamed)).toBeFalsy();
+    const filmed = await call('views_camera', { camera: 'top', orbit: { preset: 'overhead' } });
+    expect(filmed.isError, says(filmed)).toBeFalsy();
+    const changed = await arranged();
+    expect(changed).toMatchObject({ default: false, robots: [{ label: 'Named over MCP' }] });
+    expect(changed.kinds).toContain('servo-gauge');
+    expect(changed.viewCameras).toContain('top');
+    // The console as it was found is from before this station was attached, through the form. Going back to 0 puts back the
+    // panels and the library; the site was not there then, so it is left as it is, and that is said by its id.
+    const toFound = await call('console_restore', { to: 0 });
+    expect(toFound.isError, says(toFound)).toBeFalsy();
+    said.push('console_restore to 0:\n' + says(toFound));
+    const left = `site ${JSON.stringify(start.site)} was attached after the console was found: it is left as it is`;
+    expect(rest(says(toFound)).warnings, says(toFound)).toEqual([left]);
+    expect(says(toFound)).toContain(`Not put back: ${left}.`);
+    expect(rest(says(toFound)).receipt.changed, says(toFound)).toEqual([
+      { said: expect.stringMatching(/^the panels are back as found; altered since by change \d+ \(the agent\), change \d+ \(the agent\) and change \d+ \(the agent\)$/) },
+      { kind: 'servo-gauge', said: expect.stringMatching(/^out of the library again, as found; altered since by change \d+ \(the agent\)$/) },
+    ]);
+    // The layout and the library read as at the start; what was said of the site is as it was left.
+    const found = await arranged();
+    expect({ tree: found.tree, default: found.default, drawing: found.drawing, kinds: found.kinds }).toEqual({ tree: start.tree, default: start.default, drawing: start.drawing, kinds: start.kinds });
+    expect(rest(says(await call('console_describe'))).layout).toMatchObject({ tree: start.tree, default: true });
+    expect(found.robots[0].label).toBe('Named over MCP');
+    expect(found.viewCameras).toContain('top');
+    // The screen as this test found it is the change it first read: going back to that one puts back the site's bench and
+    // its cameras too, and everything reads as at the start.
+    const toStart = await call('console_restore', { to: startAt });
+    expect(toStart.isError, says(toStart)).toBeFalsy();
+    said.push(`console_restore to ${startAt}:\n` + says(toStart));
+    expect(rest(says(toStart))).not.toHaveProperty('warnings');
+    expect(rest(says(toStart)).receipt.changed, says(toStart)).toEqual([
+      { site: start.site, camera: 'top', said: expect.stringMatching(/^taken out again, as after change \d+; altered since by change \d+ \(the agent\)$/) },
+      { site: start.site, said: expect.stringMatching(/^what is said of its bench is back as after change \d+; altered since by change \d+ \(the agent\)$/) },
+    ]);
+    expect(await arranged()).toEqual(start);
+    // Where the screen stands so already, nothing changed.
+    expect(says(await call('console_restore', { to: startAt }))).toMatch(/^Nothing changed: the console was already as asked\./);
     await client.close();
     fs.writeFileSync(path.join(shots, '09-mcp-dialogue.txt'), said.join('\n\n') + '\n');
     await shot(page, '09-mcp.png');
@@ -1469,15 +1600,25 @@ test('an agent works where nobody sees the window: behind another window, or hid
      * timeline grows to take the bottom of the window, then gives it back, and each time the picture says it shows
      * that change, and its bottom is another colour than in the picture before. The timers keep time too.
      */
-    const changes: Array<[tool: string, args: Record<string, unknown>]> = [['layout_apply', { op: 'resize', kind: 'timeline', weight: 3 }], ['layout_undo', {}]];
+    // The second change takes the first back: the screen as it stood after the change before the first, whose number its receipt gave.
+    let grew = 0;
+    const changes: Array<[tool: string, args: () => Record<string, unknown>]> = [
+      ['layout_apply', () => ({ op: 'resize', kind: 'timeline', weight: 3 })],
+      ['console_restore', () => ({ to: grew - 1 })],
+    ];
     const change = (a: number[], b: number[]): number => Math.max(...a.map((channel, at) => Math.abs(channel - b[at]!)));
     let last = seen.picture;
     const worksUnseen = async (how: string): Promise<void> => {
       const [tool, args] = changes.shift()!;
-      const made = await call(tool, args);
+      const made = await call(tool, args());
       expect(made.isError, says(made)).toBeFalsy();
       // The change's own number, from its receipt: what is waited for, and what each picture is to say it shows.
       const number = jsonOf(made).receipt.change as number;
+      if (tool === 'layout_apply') {
+        grew = number;
+      }
+      // The tree is read back: the one the edit made, or once that is taken back the default there was before it.
+      expect(jsonOf(await call('layout_get')).default, `${how}: the tree after ${tool}`).toBe(tool === 'console_restore');
       const waited = await wait(number);
       expect(waited, `${how}: ${JSON.stringify(waited)}`).toMatchObject({ done: true, change: number, still: [] });
       expect(waited.console, how).toMatchObject({ change: number, drawn: number });
@@ -1696,6 +1837,8 @@ test('two stations are two sites of one console: each with its own bench and its
   const arc = await startStation(1, 'rich', { MOCK_ARM_SOURCE: 'bus', MOCK_STATION_ID: 'arc' });
   const lab = await startStation(1, 'rich', { MOCK_ARM: 'elrobot', MOCK_ARM_SOURCE: 'bus', MOCK_THERMAL: '1', MOCK_STATION_ID: 'ab' });
   const { app, page, userData } = await launch({ COCKPIT_AGENT: '1' }, ['--station', arc.url]);
+  // A third station, started further down: stopped with the other two as the test ends, where it was started at all.
+  let third: { stop: () => void } | null = null;
   const faults: string[] = [];
   page.on('console', (message) => {
     if (message.type() === 'error' && /HUD/.test(message.text())) {
@@ -1776,7 +1919,8 @@ test('two stations are two sites of one console: each with its own bench and its
     }
 
     // A call about a bench names its site: the second's arm is said what it is, and the first's is left alone.
-    const arm = (await describe())[1]!.robots[0].key as string;
+    const unnamed = (await describe())[1]!.robots[0] as { key: string; label: string };
+    const arm = unnamed.key;
     const named = await call('bench.apply', { op: 'set', key: arm, change: { label: 'The arm by the door' } }, second.id);
     expect(named.ok, JSON.stringify(named)).toBe(true);
     // The receipt says whose bench it was: the site named, and the robot by its key there.
@@ -1785,14 +1929,23 @@ test('two stations are two sites of one console: each with its own bench and its
     expect(afterSecond.robots[0].label).toBe('The arm by the door');
     expect(afterFirst.robots[0].label).not.toBe('The arm by the door');
     // A site the console does not show is refused in words, and a call that names none is the first site's.
-    const noSuch = await call('bench.undo', null, 'field');
+    const noSuch = await call('bench.describe', null, 'field');
     expect(noSuch).toMatchObject({ ok: false, error: { message: `there is no site "field"; the console shows several: ${first.id}, ${second.id}` } });
     // A refusal says when it is and which change the screen shows, as every answer does.
     expect((noSuch as { console?: unknown }).console, JSON.stringify(noSuch)).toMatchObject({ nowMs: expect.any(Number), change: expect.any(Number), drawn: expect.any(Number) });
     expect((await call('bench.describe')).result!.site).toBe(first.id);
-    const undone = await call('bench.undo', null, second.id);
-    expect(undone.result!.receipt.changed, JSON.stringify(undone)).toEqual([expect.objectContaining({ site: second.id, robot: arm })]);
-    expect((await describe())[1]!.robots[0].label).not.toBe('The arm by the door');
+    // Taken back: the screen as it stood before the arm was named. It is the second site's bench that is put back, said by
+    // that site's id with whose change it was; the first site's is not touched. The benches are read back.
+    const namedAs = named.result!.receipt.change as number;
+    const undone = await call('console.restore', { to: namedAs - 1 });
+    expect(undone.ok, JSON.stringify(undone)).toBe(true);
+    expect(undone.result!.receipt.changed, JSON.stringify(undone)).toEqual([
+      { site: second.id, said: `what is said of its bench is back as after change ${namedAs - 1}; altered since by change ${namedAs} (the agent)` },
+    ]);
+    expect(undone.result!.warnings).toBeUndefined();
+    const [backFirst, backSecond] = await describe();
+    expect(backSecond.robots[0].label).toBe(unnamed.label);
+    expect(backFirst.robots[0].label).toBe(afterFirst.robots[0].label);
 
     // An agent places a component in a site by its id: the first site's bench gets a robot tile of its own arm.
     const placed = await call('layout.apply', { op: 'place', component: { kind: 'robot', key: afterFirst.robots[0].key, site: first.id }, beside: { kind: 'bench', site: first.id }, side: 'right' });
@@ -1895,6 +2048,7 @@ test('two stations are two sites of one console: each with its own bench and its
 
     // Launched again with a station, the running console takes it as a third site instead of opening another window.
     const extra = await startStation(1, 'plain');
+    third = extra;
     // What it says on its way out is kept, so that a launch that fails says why.
     execFileSync(electronPath, [...ciFlags, mainJs, `--station=${extra.url}`], { env: { ...process.env, COCKPIT_USER_DATA: userData }, stdio: ['ignore', 'ignore', 'pipe'] });
     await expect(sites).toHaveText([`${label(arc.url)}paused`, `${label(lab.url)}live`, `${label(extra.url)}live`], { timeout: 20_000 });
@@ -1914,5 +2068,6 @@ test('two stations are two sites of one console: each with its own bench and its
     await app.close();
     arc.stop();
     lab.stop();
+    third?.stop();
   }
 });
