@@ -40,6 +40,9 @@ npm start                 # opened on its form; `npm start -- --station host:888
                           # without it the page rests there)
 node scripts/agent.mjs agent.describe                    # every method, with what it takes
 node scripts/agent.mjs console.describe | layout.get
+node scripts/agent.mjs console.describe '{"detail":"problems"}'   # a read answers a summary; "problems" is only what is wrong, "full" everything
+node scripts/agent.mjs --site <id> servos.list '{"robot":"Lamp","joint":"shoulder"}'   # a read narrowed to one robot, or one joint of it
+node scripts/agent.mjs --site <id> bench.describe '{"robot":"Lamp","detail":"full"}'   # a robot whole, with where each link is and which way its axes point
 node scripts/agent.mjs layout.resize '{"panel":"timeline","weight":0.6}'   # the tree is changed a verb a call: layout.place, .move, .swap, .remove, .resize, .options, .replace;
                                                          # a panel is named as screenshot takes it, in the site beside the call
 node scripts/agent.mjs layout.place '{"kind":"camera","key":"Camera 1","beside":"bench","side":"right"}'
@@ -57,7 +60,8 @@ node scripts/agent.mjs sites.seek '{"ago":30}'              # the same, the mome
 node scripts/agent.mjs sites.live                           # every site following its station again
 node scripts/agent.mjs views.camera '{"orbit":"overhead"}' --in 20   # a change asked ahead: held, and made twenty seconds from now
 node scripts/agent.mjs layout.reset --at 1760000005000      # the same, at a moment on the console's clock (`atMs` beside the parameters)
-node scripts/agent.mjs --site <id> signals.history '{"signal":{"robot":"bus:…","joint":3}}'   # a joint's position over the whole recording: where its record is kept ("recorded"), its first change
+node scripts/agent.mjs --site <id> signals.history '{"signal":{"robot":"bus:…","joint":3}}'   # a joint's position over the whole recording, in a sentence, with its first and last change
+node scripts/agent.mjs --site <id> signals.history '{"robot":"Lamp","joint":"shoulder","ago":20,"detail":"full"}'   # the last 20 s until now, with the samples and where its record is kept ("recorded")
 node scripts/agent.mjs --site <id> signals.history '{"signal":{"robot":"bus:…","joint":3},"fromFrame":2363,"toFrame":2584}'   # a change's frames (or from "beganAfter" on) again, until "framesApart" is 1
 node scripts/agent.mjs --site <id> signals.pin '{"signals":[{"bus":"…","motor":3},{"bus":"…","motor":3,"field":"current"}],"only":true}'   # the lanes the site shows; signals.unpin takes one off, or with none named leaves them to the console again
 node scripts/agent.mjs sites.add '{"address":"robot.local:8889"}'  # a station attached, even from the first screen; no command is sent
@@ -187,11 +191,17 @@ src/agent/           the agent link's half in the renderer: methods.ts answers c
 src/agent/names.ts   the bench's words for what an agent names (a robot's label, a joint, a link, a station camera, a thing of the
                     bench that is either, a reading, what an orbit looks at), turned into keys, motor ids, signal ids and ticks,
                     and back for what an answer says
+src/agent/reads.ts   what every read has in common: how it is narrowed (site, robot, joint, detail) and what it refuses, and the
+                    summaries of the console, the layout, the library and a bench; servos.ts and signals.ts take theirs from it
+src/agent/problems.ts what is wrong on the console, one list from the console's own judgements, each problem naming what it is
+                    about as a read names it; every read answers it narrowed
+src/agent/sample.test.ts the reads on the sample bench, two rich mock stations as two sites, measured as an agent reads them over MCP
 src/session/         StationSession: connection, catalogue of signals, live buffers, robots seen, the bench;
                     probe.ts guesses the addresses worth opening and races them, saying what it tried and what answered
 src/session/readings.ts  how a queue's payload is read as signals: a servo bus by its motors and their registers, any other leaf by leaf
 src/bench/servo.ts       one servo's register table as the station reports it: position, speed, current, voltage, temperature
 src/bench/degrees.ts     a joint's place and a servo's step in degrees: a step by the servo's ticks a turn, an angle by the description
+src/bench/frames.ts      where each link of a robot is on the bench and which way its axes point, at the pose the robot is drawn in
 src/bench/facts.ts       what one frame says about a station: its buses and motors, mirroring, cameras, what became of each queue
 src/bench/models.ts      the robots the console knows and what tells one bus from another; the lamp's description
 src/bench/defaults.ts    what a bus is taken to be, and where things stand, before anyone says otherwise
@@ -839,7 +849,7 @@ design/out/          captured boards; generated and not kept
   waited for up to `quietMs` (3 s). Current, status and position still stop
   a move at the first frame, and motion turned off stops it at once. The
   check before a move still refuses on one reading, which costs nothing but
-  asking again. `servos.list` keeps the station's own connection
+  asking again. `servos.list` in full keeps the station's own connection
   (`station`) apart from the freshness of its readings (`readings`, with
   `frameAgeMs` behind it), reports `goal: null` while torque is off because the
   goal register is stale then, and gives each motor the voltage floor the move
@@ -853,9 +863,11 @@ design/out/          captured boards; generated and not kept
   does, not the goal-speed byte or the byte before. History is read through
   `src/agent/signals.ts`, so an agent finds when something happened without a
   picture: `signals.history` reads what up to eight signals were over a stretch
-  of a site's recording (by moments on the console's clock, or by frames) and
-  says each one's first and last change and largest changes, each between two
-  moments and two frames; reading a change's frames again until they neighbour
+  of a site's recording (by moments on the console's clock, by frames, or as
+  `ago`, seconds before now counted as `sites.seek` counts them, read from
+  then until now) and says each one's first and
+  last change and, in full, its samples and largest changes, each change
+  between two moments and two frames; reading a change's frames again until they neighbour
   (`framesApart` 1) finds it to a frame. `readPlan` sets a stretch's samples
   exactly `step` frames apart, ending on its last frame where the recording
   allows: `sampleIndex` alone stops short of `to` where the span is no multiple
@@ -885,7 +897,7 @@ design/out/          captured boards; generated and not kept
   agent reads on; said as "in every sample", one sample in 119 was told as a
   day. `signals.pin` and `signals.unpin` change the lanes of the
   site's `signals` component (`session.pin`, at most `MAX_LANES`), and
-  `console.describe` lists them; a signal is named by its id, by the name
+  `console.describe` in full lists them; a signal is named by its id, by the name
   its lane shows, or a servo's reading by robot and joint or by bus and
   motor. **A site's lanes are the
   console's own choice or as said, and that is a state**
@@ -894,7 +906,7 @@ design/out/          captured boards; generated and not kept
   where they are left to it (`lanesToConsole`, which `signals.unpin` with
   no signal named calls): it chooses anew at once where it has seen
   `AUTO_PIN_AFTER_FRAMES` frames, and otherwise at the frame it has.
-  `console.describe` says which, as `lanesAutomatic`. They were automatic
+  `console.describe` in full says which, as `lanesAutomatic`. They were automatic
   once only, at the 30th frame of a station nobody had pinned a lane of,
   and nothing led back. `scripts/agent.mjs` calls
   the link from a terminal; `e2e/electron.spec.ts` drives a rearrangement
@@ -941,7 +953,7 @@ design/out/          captured boards; generated and not kept
   given the names by `SiteModel.logTo`; a servo's motion, `noteMotion`) and
   as `robot` in what `servos.move`, `servos.pose` and `servos.release`
   answer, where `joint` is the joint's name, or its number where it has
-  none. `servos.list` keeps `robot` (the key) and `joint` (the number) and
+  none. `servos.list` in full keeps `robot` (the key) and `joint` (the number) and
   adds `name`, the bus's `label`, `byDescription` and `turns`. A lane is
   shown by `signalLabel` ("Lamp shoulder", "Lamp shoulder · current"), and
   the session keeps the one way it is said (`StationSession.labelOf`,
@@ -1098,6 +1110,40 @@ design/out/          captured boards; generated and not kept
   says which change it shows and when its frame was drawn (`pictureSaid` in
   `electron/mcp.ts`). `console.changes` lists the changes after one, a line
   each (`changeLine`).
+- **Every read is narrowed the same way, and what is wrong is one list.**
+  `console.describe`, `servos.list`, `bench.describe`, `signals.history`,
+  `library.list` and `layout.get` take `site` (beside the call), `robot`,
+  `joint` and `detail` (`scopeAsked` in `src/agent/reads.ts`): a scope that
+  names nothing is refused with what there is, and one a read cannot use as
+  an argument it does not take. `summary`, which is answered where no detail
+  is said, is a few lines of words that end with what is wrong in what was
+  read, and beside them only what a next call names; `problems` is only what
+  is wrong; `full` is the answer as it was before a read could be narrowed,
+  and a test of a read's fields asks for it. A summary's JSON is a subset of
+  full's fields under the same names, never a second vocabulary, and the MCP
+  server prints a problem's sentence once, in the words (`textOf`). The MCP
+  resources stay the full answers.
+  What is wrong is gathered in `src/agent/problems.ts`, a plain module, from
+  judgements the console already makes: the session's `status` and `fresh`,
+  `motorTroubles` (what a move is refused for, in `bench/motion.ts`), the
+  bench's notes of level warn and error and what was wrong in its kept
+  configuration, `SiteModel.robotWaiting`, a camera's stream and place, a
+  `Panel`'s `empty`, a site the tree places nowhere. No threshold is kept
+  there: a new judgement belongs where the console judges, and the list says
+  it. Each problem names what it is about as a read names it (`site`, and
+  `robot`, `joint`, `camera` or `panel`), under `wrong` (`problems` is what a
+  call could not do), and a narrower read answers the same list narrowed
+  (`narrowed`) with how many more things are wrong outside it. A new read
+  takes its narrowing from `scopeAsked` and its last words from `wrongIn`.
+  `bench.describe` in full says where each link of a drawn robot is and
+  where its axes point on the bench (`src/bench/frames.ts`). The joints are
+  walked there with the functions the view poses a robot by (`driveOf`,
+  `localFrame`), so the frames told are the frames drawn; `forwardKinematics`
+  in `robot/pose.ts` is not used for it, since it composes a link's turn
+  before its parent's, which holds only one turned joint deep. The sizes are
+  held by `src/agent/sample.test.ts` on two rich mock stations: a summary
+  under 2,000 characters as an agent reads it over MCP, and the problems of
+  a bench that is well under 200.
 - **The MCP server is written by hand, and the main process has no
   dependencies.** `electron/mcp.ts` is JSON-RPC 2.0 and the MCP methods
   `initialize`, `ping`, `tools/list`, `tools/call`, `resources/list` and
@@ -1111,14 +1157,14 @@ design/out/          captured boards; generated and not kept
   verb of the tree and of the bench has a schema of its own, flat, with the
   fields it must have required and no others allowed; a tool the console
   has no more is refused with the verbs that took its place. A tool
-  about one site (`SITED`: the verbs of the tree, `bench.*`, `sites_remove`, `servos.list`,
+  about one site (`SITED`: `console.describe`, `layout.get`, the verbs of the tree, `bench.*`, `sites_remove`, `servos.list`,
   `servos.move`, `servos.pose`, `servos.release`, `views.*` and `signals.*`) takes `site` beside its parameters, and
   `callOf` lifts it out to travel beside the call; a tool over several sites
   (`sites_seek`, `sites_live`) takes their ids in its parameters, as a list;
   `sites_add` takes the station's address as its one argument. A method's
   refusal is the tool's error (`isError`), in words. `servos_list`,
   `signals_history`, `console_wait` and `console_changes` are read-only by the
-  name heuristic; the move, the release and the pins are not. `cockpit://library` is `library.list`, with the kinds and the orbit presets; `cockpit://bench` tells every site's bench, one call each. The server is
+  name heuristic; the move, the release and the pins are not. `cockpit://library` is `library.list` in full, with the kinds and the orbit presets; `cockpit://bench` tells every site's bench in full, one call each. The server is
   stateless: it sets no session, answers a POST with `application/json` (a
   batch with an array), answers 202 to what holds only notifications, and
   405 to `GET` and `DELETE`, which the official client expects of a server
@@ -1287,7 +1333,7 @@ design/out/          captured boards; generated and not kept
   materials whole, and null takes them back; an agent says them a part a call
   with `bench.paint`, a material's fields flat (the rule on verbs), which
   comes to that one operation. A link the robot has not is refused, and
-  `bench.describe` gives them as said (writing back the colours as drawn would pin the theme's), with
+  `bench.describe` in full gives them as said (writing back the colours as drawn would pin the theme's), with
   the `parts` a material may be said for. The style is the direction's: each
   draws what it can (`shared/materials.ts`, one table for the parser, the
   method's text and the guide), and an agent is told what it said that the
@@ -1437,7 +1483,7 @@ design/out/          captured boards; generated and not kept
   does not move while its robots arrive. `ORBIT_PRESETS` also names
   `overview` and `close` (three views round the front, at the fit and close up)
   and `overhead`; `parseOrbit` takes a preset's name or `{ "preset": … }`, and
-  `library.list`/`cockpit://library` says them with their whole orbits. An orbit
+  `library.list` in full (`cockpit://library`) says them with their whole orbits. An orbit
   is what a person or an agent asks for. `layout/orbit.ts` is pure:
   `orbitMoment` says which two points the camera is between and how far along,
   `poseAt` the azimuth, elevation, distance, lens and what it looks at. Azimuth
@@ -1563,7 +1609,7 @@ design/out/          captured boards; generated and not kept
   `cameras`: placed as both, the thermal camera had a second, empty tile.
 - **What a kind takes by way of options is said with the kind**
   (`Kind.options`, a `Setting` each: what it changes, its default, and the
-  values where they are a fixed set). `kindSaid` tells it in `library.list`,
+  values where they are a fixed set). `kindSaid` tells it in `library.list` in full,
   and `problemsPlacing` refuses a value outside `oneOf`, or a setting the
   kind does not take, in words that say what is right. Only a kind that has
   said what it takes is checked on that account: the bench reads its orbit,

@@ -278,8 +278,8 @@ distance, with what it looks at and its lens), how long to rest on each and how
 long the move takes. The camera walks it until another orbit arrives, then
 goes from where it is to the new one's first point. Its corner says which
 viewpoint it is at. The default is the still `still` preset; `library.list`
-(or the `cockpit://library` resource) names the presets — `still`, `overview`,
-`close`, `overhead` — with their whole orbits, and `views.camera
+names the presets — `still`, `overview`, `close`, `overhead` — and in full
+(or the `cockpit://library` resource) gives their whole orbits, and `views.camera
 '{"orbit":"overview"}'` selects one for the site's first view's camera, which
 is the camera a call means where it names none.
 
@@ -337,15 +337,34 @@ connects one.
 
 Agent motion is separate, and a person's to allow: the bar's **Motion**
 panel has a switch for each site, off by default and off again when the
-station disconnects. Where it is on, `servos.list` says what each bus and
-motor has — including the station's own connection, kept apart from the
-freshness of its readings — `servos.move` moves one servo a small bounded
+station disconnects. Where it is on, `servos.list` says where each joint is
+and, in full, what each bus and motor has — including the station's own
+connection, kept apart from the freshness of its readings — `servos.move`
+moves one servo a small bounded
 step inside its calibrated range and leaves it holding, and `servos.release`
 lets go. A motor with torque off reports `goal: null`: its goal register is
 stale then, not a command of zero. The same methods are `servos_list`,
 `servos_move` and `servos_release` over MCP; `servos.list` is read-only, the
 other two are not. A move is refused in words on a site where motion is not
 allowed.
+
+A read answers a summary: a few lines of words that end with what is wrong
+in what was read, and beside them only what a next call names. Every read
+(`console.describe`, `servos.list`, `bench.describe`, `signals.history`,
+`library.list`, `layout.get`) takes the same narrowing: `site` beside the
+call, `robot`, `joint`, and `detail`, which is `"problems"` (only what is
+wrong, or that nothing is), `"summary"` (where none is said) or `"full"`
+(everything, as a read answered before). A site, a robot or a joint that is
+not there is refused with what there is. What is wrong is one list of what
+the console itself judges (a station not connected, readings gone stale, what
+keeps a servo from being moved, a robot not drawn, a camera placed nowhere or
+showing no frame, a panel that shows nothing, a site the tree places
+nowhere); each problem names what it is about, so the next read is of exactly
+that. In full, `bench.describe` gives for every link of a robot the console
+has drawn where its frame's origin is and where its x, y and z axes point on
+the bench, as unit vectors and in words, and `signals.history` a signal's
+samples; `signals.history` takes `"ago"`, seconds before now on the console's
+clock as `sites.seek` counts them, and reads from then until now.
 
 A call names things as the screen does. A robot is its label (`Lamp`) or its
 key (`bus:…`), a joint its name in the robot's description (`shoulder`) or
@@ -445,12 +464,17 @@ placed) is an error that says why, never a blank picture.
 
 ```bash
 node scripts/agent.mjs agent.describe                    # the methods, and what each takes
-node scripts/agent.mjs console.describe                  # the console: every site, with its station (every queue of its latest frame, robots
-                                                         # and where they stand, cameras and what each shows, signals) and its timeline
-                                                         # (following live or paused, its window, its cursor, how far its station's clock
-                                                         # is from the console's); the window and the layout
-node scripts/agent.mjs library.list                      # the kinds of component, the options each takes, and the orbit's viewpoints and presets
-node scripts/agent.mjs layout.get                        # the tree, and a line drawing of it with every size
+node scripts/agent.mjs console.describe                  # the console in a few lines: each site's station, robots, cameras and lanes,
+                                                         # and what is wrong, each problem with what it is about
+node scripts/agent.mjs console.describe '{"detail":"problems"}'   # only what is wrong, or that nothing is; any read takes it
+node scripts/agent.mjs console.describe '{"detail":"full"}'       # everything: every site with its station (every queue of its latest frame,
+                                                         # robots and where they stand, cameras and what each shows, signals) and its
+                                                         # timeline (following live or paused, its window, its cursor, how far its
+                                                         # station's clock is from the console's); the window and the layout
+node scripts/agent.mjs library.list                      # the kinds of component and the orbit's viewpoints and presets, by name;
+                                                         # in full, the options each kind takes and the orbits themselves
+node scripts/agent.mjs layout.get                        # a line drawing of the tree, each panel by its name with its size and its
+                                                         # title, and why a panel shows nothing; in full, the tree as JSON too
 node scripts/agent.mjs layout.resize '{"panel":"bench","weight":2}'
                                                          # the tree is changed a verb a call. A panel is named as screenshot takes
                                                          # it: by its kind and key ("bench close", "camera camera:top"), by the
@@ -473,8 +497,10 @@ node scripts/agent.mjs views.camera '{"orbit":{"points":["overhead",{"name":"the
 node scripts/agent.mjs console.restore '{"to":40}'        # the screen as it stood after change 40: whatever was changed since is
                                                          # put back, the panels, the benches, the cameras, the lanes, the timelines;
                                                          # to take change 41 back, restore to 40; 0 is the console as it was found
-node scripts/agent.mjs bench.describe                     # the bench: every robot and what it is taken to be, where it
-                                                         # stands, where each fact came from; the cameras and their mounts
+node scripts/agent.mjs bench.describe                     # the bench: where each robot and camera is, a line each
+node scripts/agent.mjs bench.describe '{"robot":"Lamp","detail":"full"}'
+                                                         # one robot whole: what it is taken to be, where each fact came from, and
+                                                         # where each of its links is on the bench and which way its axes point
 node scripts/agent.mjs bench.set '{"thing":"bus:…","label":"the left arm","role":"follower"}'
                                                          # what a thing of the bench is: a robot or a station camera, by its
                                                          # label on the screen or its key. What the call does not name stays
@@ -493,8 +519,12 @@ node scripts/agent.mjs bench.paint '{"thing":"the left arm","link":"gripper","pa
                                                          # material said whole by its fields; none of them takes the part back
 node scripts/agent.mjs bench.link '{"from":"the leader","to":"the left arm"}'   # which robot drives which; bench.unlink takes it back
 node scripts/agent.mjs bench.remove '{"thing":"the left arm"}'   # everything said of one thing taken back; bench.reset, of the whole bench
-node scripts/agent.mjs servos.list                        # every servo bus and motor, and each joint by its name, in ticks and
-                                                         # in degrees by the description, with which way more ticks turn it
+node scripts/agent.mjs servos.list                        # a line a joint: its name, ticks, degrees by the description, free or
+                                                         # holding, which way more ticks turn it; in full, every register
+node scripts/agent.mjs servos.list '{"robot":"Lamp","joint":"shoulder"}'
+                                                         # one joint's servo, and what is wrong with it
+node scripts/agent.mjs signals.history '{"robot":"Lamp","joint":"shoulder","ago":20}'
+                                                         # what the joint did in the last 20 seconds, in a sentence
 node scripts/agent.mjs servos.move '{"robot":"Lamp","joint":"shoulder","byDeg":5}'
                                                          # a robot by its label, a joint by its name, a step in degrees: where
                                                          # a person has allowed Motion; "bus" and "motor", "to" and "by" as before
@@ -527,9 +557,10 @@ bench's own: two sites with the same adapters and cameras are told the same
 things.
 
 Where a camera is, nothing on a station says: until someone says, it is shown
-live and is not on the bench (`bench.describe` says so, in a note). A camera
-fixed to a robot is named by one of the links of the robot's description
-(`bench.describe` lists them); its place says whereabouts on the link and
+live and is not on the bench (`bench.describe` says so, among what is wrong).
+A camera fixed to a robot is named by one of the links of the robot's
+description (`bench.describe` in full lists them, each with where it is on
+the bench); its place says whereabouts on the link and
 which way it looks. On the bench it is drawn at that link, with its name over
 it and a line to its tile, and it moves with the arm. A camera standing on
 the bench is drawn on a post at its place. What a place leaves out is the

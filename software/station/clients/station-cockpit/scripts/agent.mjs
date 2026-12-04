@@ -2,8 +2,11 @@
 // Calls the console's agent link from a terminal, as an agent does that has no tool for it yet.
 //
 //   node scripts/agent.mjs agent.describe
-//   node scripts/agent.mjs console.describe
-//   node scripts/agent.mjs bench.describe --site bench-b-lan       # another site's bench than the first
+//   node scripts/agent.mjs console.describe                  # a few lines a site, and what is wrong on the console
+//   node scripts/agent.mjs console.describe '{"detail":"problems"}'   # only what is wrong, or that nothing is
+//   node scripts/agent.mjs console.describe '{"detail":"full"}'       # everything, as every read answers it in full
+//   node scripts/agent.mjs bench.describe --site bench-b-lan       # another site's bench than the first: where each thing is
+//   node scripts/agent.mjs bench.describe '{"robot":"Lamp","detail":"full"}'   # one robot whole, with where each of its links is and which way its axes point
 //   node scripts/agent.mjs layout.resize '{"panel":"bench","weight":2}'                 # a panel by its name, as screenshot takes it
 //   node scripts/agent.mjs layout.place '{"kind":"camera","key":"Camera 1","beside":"bench","side":"right"}'
 //   node scripts/agent.mjs bench.set '{"thing":"bus:5A00000001","label":"Lamp"}'       # what a thing of the bench is called
@@ -12,7 +15,9 @@
 //   node scripts/agent.mjs --site arc views.list
 //   node scripts/agent.mjs --site arc views.camera '{"camera":"hero","shot":{"shot":"arc","arc":180}}'
 //   node scripts/agent.mjs --site arc views.visibility '{"view":"default","samples":16}'
-//   node scripts/agent.mjs --site arc servos.list            # every joint by its name, in ticks and in degrees by the description
+//   node scripts/agent.mjs --site arc servos.list            # a line a joint: its name, ticks, degrees by the description, free or holding
+//   node scripts/agent.mjs --site arc servos.list '{"robot":"Lamp","joint":"shoulder"}'   # one joint's servo, and what is wrong with it
+//   node scripts/agent.mjs --site arc signals.history '{"robot":"Lamp","joint":"shoulder","ago":20}'   # what the joint did in the last 20 s
 //   node scripts/agent.mjs --site arc servos.move '{"robot":"Lamp","joint":"shoulder","byDeg":5}'   # a robot by its label, a joint by its name
 //   node scripts/agent.mjs --site arc signals.pin '{"robot":"Lamp","joint":"shoulder","field":"current"}'
 //   node scripts/agent.mjs console.wait '{"change":41}'      # until that change is done; the latest where none is named
@@ -197,14 +202,16 @@ const answer = await response.json();
 if (flags.has('--raw')) {
   console.log(JSON.stringify(answer));
 } else {
-  console.log(JSON.stringify(answer, null, 2));
-  // The tree's drawing, a change's receipt in a sentence and what was wrong are the parts a person reads in dialogue.
-  const result = answer.result ?? {};
-  if (Array.isArray(result.sketch)) {
-    console.log('\n' + result.sketch.join('\n'));
-  }
-  if (typeof result.words === 'string') {
-    console.log('\n' + result.words);
+  // As an agent reads an answer over MCP: the tree's drawing or the words first, then the rest as JSON, and nothing said twice.
+  // What is wrong is a line each in the words, so beside them each problem keeps only what it is about.
+  const result = typeof answer.result === 'object' && answer.result !== null && !Array.isArray(answer.result) ? answer.result : {};
+  const { sketch, words, ...others } = result;
+  const first = [...(Array.isArray(sketch) ? [sketch.join('\n')] : []), ...(typeof words === 'string' ? [words] : [])];
+  if (first.length === 0) {
+    console.log(JSON.stringify(answer, null, 2));
+  } else {
+    const beside = typeof words === 'string' && Array.isArray(others.wrong) ? { ...others, wrong: others.wrong.map(({ said: _said, ...about }) => about) } : others;
+    console.log(`${first.join('\n\n')}\n\n${JSON.stringify({ ...answer, result: beside }, null, 2)}`);
   }
   for (const problem of answer.error?.problems ?? result.problems ?? result.warnings ?? []) {
     console.log(`! ${problem}`);
