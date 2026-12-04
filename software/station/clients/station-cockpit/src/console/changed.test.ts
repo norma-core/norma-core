@@ -17,15 +17,90 @@ describe('what a change altered, thing by thing', () => {
       { site: 'bench-a', panel: 'signals', said: 'taken off the screen' },
       { site: 'bench-a', panel: 'camera camera:top', said: 'taken off the screen' },
     ]);
-    // A component that names no site is the first site's: naming it changes nothing.
-    expect(treeChanged(row([component('bench'), component('signals')]), column([component('signals', undefined, {}, undefined, 'bench-a'), component('bench')]), 'bench-a')).toEqual([{ said: 'the panels are arranged anew' }]);
+    // A component that names no site is the first site's: naming it changes nothing, and the two that went from a row to a column both moved.
+    expect(treeChanged(row([component('bench'), component('signals')]), column([component('signals', undefined, {}, undefined, 'bench-a'), component('bench')]), 'bench-a')).toEqual([
+      { site: 'bench-a', panel: 'signals', said: 'moved above view default' },
+      { site: 'bench-a', view: 'default', panel: 'bench', said: 'moved below panel signals' },
+    ]);
     // A bench view that names no camera looks through its own, and a tree that is set comes back with it named: that alone is no change to the view.
     const named = column([component('signals'), component('bench', undefined, {}, { camera: 'main' }), component('bench', 'close', {}, { camera: 'close' })]);
-    expect(treeChanged(row([component('bench'), component('bench', 'close'), component('signals')]), named, 'bench-a')).toEqual([{ said: 'the panels are arranged anew' }]);
+    expect(treeChanged(row([component('bench'), component('bench', 'close'), component('signals')]), named, 'bench-a')).toEqual([
+      { site: 'bench-a', panel: 'signals', said: 'moved above view default' },
+      { site: 'bench-a', view: 'default', panel: 'bench', said: 'moved below panel signals and above view close' },
+      { site: 'bench-a', view: 'close', panel: 'bench close', said: 'moved below view default' },
+    ]);
     // The same tree with the cameras left unsaid shows the same screen: nothing changed. A view given another camera than its own did.
     expect(treeChanged(named, column([component('signals'), component('bench'), component('bench', 'close')]), 'bench-a')).toEqual([]);
     expect(treeChanged(named, column([component('signals'), component('bench', undefined, {}, { camera: 'main' }), component('bench', 'close', {}, { camera: 'main' })]), 'bench-a')).toEqual([
       { site: 'bench-a', view: 'close', panel: 'bench close', said: 'camera is now "main"' },
+    ]);
+  });
+
+  it('says each panel that moved among the others, and no other: the fewest that stand elsewhere, not those beside one placed or taken off', () => {
+    const [bench, signals, timeline] = [component('bench'), component('signals'), component('timeline')];
+    // One panel taken from the front of a row to its end moved; the two it passed did not.
+    expect(treeChanged(row([bench, signals, timeline]), row([signals, timeline, bench]), 'bench-a')).toEqual([{ site: 'bench-a', view: 'default', panel: 'bench', said: 'moved right of panel timeline' }]);
+    // Two that changed places both moved, each said beside what it stands beside now.
+    expect(treeChanged(row([bench, signals, timeline]), row([signals, bench, timeline]), 'bench-a')).toEqual([
+      { site: 'bench-a', panel: 'signals', said: 'moved left of view default' },
+      { site: 'bench-a', view: 'default', panel: 'bench', said: 'moved right of panel signals and left of panel timeline' },
+    ]);
+    // A panel taken off leaves the others standing alike: none of them moved.
+    expect(treeChanged(column([bench, signals, timeline]), column([bench, timeline]), 'bench-a')).toEqual([{ site: 'bench-a', panel: 'signals', said: 'taken off the screen' }]);
+    // A picture put beside the traces moved; the bench it left alone in its row stands where it stood among the rest.
+    const picture = component('camera', 'camera:1');
+    expect(treeChanged(column([row([bench, picture]), signals, timeline]), column([bench, row([signals, picture]), timeline]), 'bench-a')).toEqual([
+      { site: 'bench-a', panel: 'camera camera:1', said: 'moved right of panel signals' },
+    ]);
+    // A panel put beside a row or a column stands beside all of it, which is named by what is in it; one in a row is said beside the others of its row.
+    expect(treeChanged(row([column([bench, signals]), timeline]), column([timeline, row([bench, signals])]), 'bench-a')).toEqual([
+      { site: 'bench-a', panel: 'timeline', said: 'moved above the row of view default and panel signals' },
+      { site: 'bench-a', view: 'default', panel: 'bench', said: 'moved left of panel signals' },
+      { site: 'bench-a', panel: 'signals', said: 'moved right of view default' },
+    ]);
+  });
+
+  it('says a panel moved whose neighbours changed where too many moved to find the fewest', () => {
+    const pictures = Array.from({ length: 16 }, (_, index) => component('camera', `camera:${index + 1}`));
+    const moved = treeChanged(row(pictures), row([...pictures].reverse()), 'bench-a');
+    expect(moved).toHaveLength(16);
+    expect(moved[0]).toEqual({ site: 'bench-a', panel: 'camera camera:16', said: 'moved left of panel camera camera:15' });
+  });
+
+  it("says a panel put in another site's part of the screen, with the share it was given, in one entry", () => {
+    const site = (id: string, ...nodes: ReturnType<typeof component>[]) => nodes.map((node) => ({ ...node, component: { ...node.component, site: id } }));
+    const [benchA, thermal, timelineA] = site('bench-a', component('bench'), component('thermal', 'thermal:1'), component('timeline'));
+    const [signalsB, timelineB] = site('bench-b', component('signals'), component('timeline'));
+    const before = row([column([benchA, thermal, timelineA]), column([signalsB, timelineB])]);
+    const after = row([column([benchA, timelineA]), column([row([signalsB, { ...thermal, weight: 2 }]), timelineB])]);
+    expect(treeChanged(before, after, 'bench-a')).toEqual([
+      { site: 'bench-a', panel: 'thermal thermal:1', said: "moved right of bench-b's panel signals in bench-b's part of the screen, its share is now 2 (was 1)" },
+    ]);
+  });
+
+  it('says a panel whose share or least size changed, and nothing of what shows the same screen', () => {
+    const traces = component('signals');
+    const before = column([component('bench'), traces, component('timeline', undefined, { weight: 0.15, min: 120 })]);
+    expect(treeChanged(before, column([component('bench'), traces, component('timeline', undefined, { weight: 0.6 })]), 'bench-a')).toEqual([
+      { site: 'bench-a', panel: 'timeline', said: 'its share is now 0.6 (was 0.15), its least size is now none (was 120 px)' },
+    ]);
+    expect(treeChanged(before, column([component('bench', undefined, { min: 200 }), traces, before.children[2]!]), 'bench-a')).toEqual([
+      { site: 'bench-a', view: 'default', panel: 'bench', said: 'its least size is now 200 px (was none)' },
+    ]);
+    // A weight of one, a least size of none and the gap the screen leaves anyway are what is left unsaid; the whole screen's share and that of a node alone divide nothing.
+    const plain = column([component('bench'), row([component('signals')])]);
+    const written = column([component('bench', undefined, { weight: 1, min: 0 }), row([component('signals', undefined, { weight: 3 })], { weight: 1 })], { gap: 12, weight: 5 });
+    expect(treeChanged(plain, written, 'bench-a')).toEqual([]);
+    // Where only a row or a column was given other room, no panel moved or was given another share of its own.
+    expect(treeChanged(row([column([component('bench'), traces], { weight: 2 }), component('timeline')]), row([column([component('bench'), traces]), component('timeline')]), 'bench-a')).toEqual([
+      { said: 'the panels are arranged anew' },
+    ]);
+  });
+
+  it('says a panel given other options, moved and given another share in one entry', () => {
+    expect(treeChanged(row([component('bench'), component('signals')]), row([component('signals'), component('bench', undefined, { weight: 2 }, { camera: 'inspect' })]), 'bench-a')).toEqual([
+      { site: 'bench-a', panel: 'signals', said: 'moved left of view default' },
+      { site: 'bench-a', view: 'default', panel: 'bench', said: 'camera is now "inspect", moved right of panel signals, its share is now 2 (was 1)' },
     ]);
   });
 

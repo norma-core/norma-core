@@ -113,11 +113,14 @@ export interface Placed {
 
 export const DEFAULT_GAP = 12;
 
-const weightOf = (node: LayoutNode): number => {
+/** A node's weight as the screen takes it: one where none is said or what is said is no weight. */
+export const weightOf = (node: LayoutNode): number => {
   const weight = node.weight ?? 1;
   return Number.isFinite(weight) && weight > 0 ? weight : 1;
 };
 const minOf = (node: LayoutNode): number => node.min ?? 0;
+/** The space a split leaves between its children as the screen takes it: the default where none is said or what is said is no space. */
+export const gapOf = (split: Split): number => (split.gap !== undefined && Number.isFinite(split.gap) && split.gap >= 0 ? split.gap : DEFAULT_GAP);
 
 /**
  * Divides `total` among `shares` by weight, giving each at least its minimum.
@@ -162,7 +165,7 @@ export function resolveTree(node: LayoutNode, rect: Rect): Placed[] {
   if (children.length === 0) {
     return [];
   }
-  const gap = node.gap !== undefined && Number.isFinite(node.gap) && node.gap >= 0 ? node.gap : DEFAULT_GAP;
+  const gap = gapOf(node);
   const horizontal = node.axis === 'row';
   const inner = { ...rect };
   const room = (horizontal ? rect.w : rect.h) - gap * (children.length - 1);
