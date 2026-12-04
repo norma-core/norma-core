@@ -106,12 +106,13 @@ function jointListed(joint: NamedJoint, position: number | null): Record<string,
  */
 function robotLines(robot: NamedRobot, bus: ReturnType<typeof busesOf>[number], only: NamedJoint | null = null, brief = false): string[] {
   const joints = jointsOf(robot).filter((joint) => only === null || joint.motor === only.motor);
-  const where = `  ${robot.label}, on bus ${bus.adapter ?? bus.port}`;
+  // A summary's site line does not list the buses, so a robot's header says how many servos its bus has.
+  const where = brief ? `  ${robot.label}, bus ${bus.adapter ?? bus.port}, ${servosSaid(bus.motors.length)}` : `  ${robot.label}, on bus ${bus.adapter ?? bus.port}`;
   const liveOf = (joint: NamedJoint) => bus.motors.find((motor) => motor.id === joint.motor)?.live ?? null;
   if (jointsOf(robot).every((joint) => joint.name === null)) {
-    const undescribed = `${where}: the console has no description of it, so its joints have no names, angles or directions`;
+    const undescribed = 'the console has no description of it, so its joints have no names, angles or directions';
     // In full the motors' ticks are beside the words; a summary has them here, each joint by the number a call takes it by.
-    return brief ? [`${undescribed}:`, ...joints.map((joint) => bareLine(`joint ${joint.number} (motor ${joint.motor})`, liveOf(joint)))] : [`${undescribed}; they are told by motor, in ticks`];
+    return brief ? [`${where}; ${undescribed}:`, ...joints.map((joint) => bareLine(`joint ${joint.number} (motor ${joint.motor})`, liveOf(joint)))] : [`${where}: ${undescribed}; they are told by motor, in ticks`];
   }
   return [
     `${where}${brief ? '; angles by the description' : ''}:`,
@@ -121,6 +122,8 @@ function robotLines(robot: NamedRobot, bus: ReturnType<typeof busesOf>[number], 
     }),
   ];
 }
+
+const servosSaid = (count: number): string => `${count} servo${count === 1 ? '' : 's'}`;
 
 /** A servo's line where nothing names its joint: where it is in ticks, and whether it is free or holding. */
 const bareLine = (subject: string, live: { position: number; torque: boolean } | null): string => `    ${subject}: ${live ? `${live.position} ticks; ${live.torque ? 'holding' : 'free'}` : 'no reading'}`;
@@ -396,18 +399,18 @@ function listServos(world: World, params: unknown, site?: string): AgentAnswer {
     const fresh = servos.fresh();
     // The station's connection and the age of its readings are told apart: a connected station can be quiet a moment,
     // and a reading that is old is not a station that is away.
+    const brief = scope.detail === 'summary';
+    // In full the site's line lists its buses, as it always did; in a summary each bus has a header of its own, and the line does not say them twice.
+    const busesSaid = brief ? [] : [buses.map((bus) => `bus ${bus.adapter ?? bus.port} on ${bus.port}: ${servosSaid(bus.motors.length)}`).join('; ')];
     said.push(
-      `site ${at.id} (${at.label}): ${motion}; station ${station}; ${readingsSaid(servos)}; ` +
-        (buses.length === 0
-          ? 'no servo bus'
-          : buses.map((bus) => `bus ${bus.adapter ?? bus.port} on ${bus.port}: ${bus.motors.length} servo${bus.motors.length === 1 ? '' : 's'}`).join('; ')),
+      [`site ${at.id} (${at.label}): ${motion}`, `station ${station}`, readingsSaid(servos), ...(buses.length === 0 ? ['no servo bus'] : busesSaid)].join('; '),
       ...buses.flatMap((bus) => {
         const robot = robotOfBus(bus.key, robots);
         if (robot) {
-          return robotLines(robot, bus, scope.joint, scope.detail === 'summary');
+          return robotLines(robot, bus, scope.joint, brief);
         }
         // A bus that is no robot of the bench has its motors beside the words in full; a summary has a line a motor.
-        return scope.detail === 'summary' ? [`  bus ${bus.adapter ?? bus.port}, no robot of the bench:`, ...bus.motors.map((motor) => bareLine(`motor ${motor.id}`, motor.live))] : [];
+        return brief ? [`  bus ${bus.adapter ?? bus.port}, ${servosSaid(bus.motors.length)}, no robot of the bench:`, ...bus.motors.map((motor) => bareLine(`motor ${motor.id}`, motor.live))] : [];
       }),
     );
     return {

@@ -214,10 +214,10 @@ describe('servos.list, narrowed', () => {
     // Catches the summary carrying every register of every servo (23,100 characters a read on five robots), and one with no reading of a robot the console has no description of.
     const said = await list(null);
     expect(said.words.split('\n')).toEqual([
-      `${site}; bus SER on /dev/ttyACM0: 1 servo; bus SER2 on /dev/ttyACM1: 2 servos`,
-      '  Lamp, on bus SER; angles by the description:',
+      site,
+      '  Lamp, bus SER, 1 servo; angles by the description:',
       '    shoulder: 2000 ticks, 50.0°; free; more ticks toward its upper limit, 100.0°',
-      '  Arm, on bus SER2: the console has no description of it, so its joints have no names, angles or directions:',
+      '  Arm, bus SER2, 2 servos; the console has no description of it, so its joints have no names, angles or directions:',
       '    joint 1 (motor 1): 2000 ticks; free',
       '    joint 2 (motor 2): 2000 ticks; free',
       'What is wrong with the servos on the console:',
@@ -243,15 +243,15 @@ describe('servos.list, narrowed', () => {
     // Catches a read of one joint that lists the bench: the agent watching one servo settle paid for every servo each time.
     const lamp = await list({ robot: 'Lamp' });
     expect(lamp.words.split('\n')).toEqual([
-      `${site}; bus SER on /dev/ttyACM0: 1 servo`,
-      '  Lamp, on bus SER; angles by the description:',
+      site,
+      '  Lamp, bus SER, 1 servo; angles by the description:',
       '    shoulder: 2000 ticks, 50.0°; free; more ticks toward its upper limit, 100.0°',
       'Nothing is wrong with Lamp on site arc. 1 more thing is wrong elsewhere: console.describe with "detail": "problems" lists it.',
     ]);
     expect(lamp.wrong).toEqual([]);
     const joint = await list({ robot: 'arm', joint: 2 });
     expect(joint.words.split('\n').slice(1)).toEqual([
-      '  Arm, on bus SER2: the console has no description of it, so its joints have no names, angles or directions:',
+      '  Arm, bus SER2, 2 servos; the console has no description of it, so its joints have no names, angles or directions:',
       '    joint 2 (motor 2): 2000 ticks; free',
       "What is wrong with Arm's motor 2 on site arc:",
       "- Arm's motor 2: motor 2 has status 8; clear the fault before moving it",
