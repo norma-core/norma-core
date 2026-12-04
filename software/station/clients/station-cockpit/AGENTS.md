@@ -34,6 +34,10 @@ forty minutes of history and an arm moving, and only then are the rest read:
 `MOCK_ARM_SOURCE=bus` reports the arm through its servo bus as a real station
 does (`MOCK_DEVICES_DIR` serves the robot's files); `MOCK_THERMAL=1` adds a
 thermal camera; `MOCK_LAMP=1` adds a Wi-Fi lamp that answers light commands;
+`MOCK_ARM=lamp` makes the arm the Lamp, read off its bus alone (so with
+`MOCK_ARM_SOURCE=bus`) and standing straight up at home; `MOCK_ARM_OBEYS=1`
+has the arm rest free and do what its servos are told through the commands
+queue, which is what a move is tried on;
 `MOCK_STATION_ID` makes a second station differ from the first;
 `BOARD_ARM=elrobot npm run board` reports the ElRobot instead of the SO-101.
 
@@ -1154,6 +1158,14 @@ the viewer's device configuration and URDF. The direction board compares the
 three directions on one station at one moment; the robots board draws every
 registered robot from its files in one pose, so a change to the drawing of
 robots is judged on all of them.
+
+`MOCK_ARM=lamp` makes the sample station's arm the Lamp, from the repository's
+own description under `hardware/lamp/simulation`, which the station serves at
+`devices/lamp/` wherever it serves the viewer's files. The boards do not start
+one: a Lamp is read off its bus, so it needs `MOCK_ARM_SOURCE=bus`. Its home is
+standing straight up, where nothing leans, and not the description's default
+pose; a take begins there and the Lamp comes back to it afterwards, so with
+`MOCK_ARM_OBEYS=1` it rests free at home.
 
 ## Measurements to keep honest
 

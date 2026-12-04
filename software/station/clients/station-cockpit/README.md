@@ -355,6 +355,10 @@ address it prints:
 ```bash
 npm run build:e2e
 node test-support/mock-server.mjs     # prints MOCK_STATION_URL=ws://127.0.0.1:<port>/api
+MOCK_PROFILE=rich MOCK_ARM=lamp MOCK_ARM_SOURCE=bus MOCK_ARM_OBEYS=1 MOCK_DEVICES_DIR="$PWD/../station-viewer/public" \
+  node test-support/mock-server.mjs   # the fuller sample station with the Lamp for its arm (so101 and elrobot are the
+                                      # others), read off its servo bus and drawn from hardware/lamp/simulation; with
+                                      # MOCK_ARM_OBEYS=1 the arm rests free and does what its servos are told
 ```
 
 After a robot's meshes change, `npm run make:ghosts` makes the low-poly ghosts

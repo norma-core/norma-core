@@ -1,7 +1,9 @@
 import { once } from 'node:events';
+import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { createServer, type RequestListener } from 'node:http';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
 import { commands, drivers, hikmicro, idToUintN, ina226, normfs, normvla, st3215, startups, sysinfo, wifi_lamp } from '@normacore/station-client';
 import { MockStation, indexFrame } from '@normacore/station-client/testing';
@@ -23,9 +25,15 @@ function pack<M extends { fromObject(object: Record<string, unknown>): T; encode
  * `robot-arm.ts`). The history is the same on every run, so two captures of it
  * can be compared.
  *
- * Selected with `MOCK_PROFILE=rich`, and `MOCK_ARM=so101` (the default) or
- * `elrobot`. Queue ids and payload shapes are the ones the station writes (see
- * `protobufs/`); the values are invented.
+ * Selected with `MOCK_PROFILE=rich`, and `MOCK_ARM=so101` (the default),
+ * `elrobot` or `lamp`. Queue ids and payload shapes are the ones the station
+ * writes (see `protobufs/`); the values are invented.
+ *
+ * With `MOCK_ARM=lamp` the arm is the repository's Lamp: five servos on one
+ * bus, standing straight up at home and, in a take, looking about. A console
+ * knows a Lamp by its bus alone, so it needs `MOCK_ARM_SOURCE=bus`; and where
+ * the station serves the viewer's files it serves the Lamp's description and
+ * meshes beside the arms', from `hardware/lamp/simulation`.
  *
  * With `MOCK_THERMAL=1` a HikMicro thermal camera records too, as a real
  * station with one does: one raw frame, stored with its runtime block, every
@@ -189,6 +197,10 @@ export class RichStation {
     /** Whether the arm, once live, does what its servos are told and no longer moves by itself. */
     readonly obeys = false,
   ) {
+    // A queue of joints is told by how many servos report in it, and a console knows no robot of five that way.
+    if (arm === ARMS.lamp && !armOnBus) {
+      throw new Error('The Lamp is reported through its servo bus only: set MOCK_ARM_SOURCE=bus with MOCK_ARM=lamp. A queue of five joints is no robot a console knows.');
+    }
     this.motion = new ArmMotion(arm);
   }
 
@@ -559,16 +571,41 @@ const FILE_TYPES: Record<string, string> = {
   '.json': 'application/json',
 };
 
+/** Where a station serves the Lamp's description and meshes: beside the arms'. */
+const LAMP_SERVED = '/devices/lamp';
+
+/**
+ * The folder the repository keeps the Lamp's description and meshes in, which
+ * is not among the viewer's files; null where there is none. It is looked for
+ * upwards from this file, because the bundle made of this file lies deeper in
+ * the package than the file does.
+ */
+function lampFiles(): string | null {
+  for (let folder = path.dirname(fileURLToPath(import.meta.url)); ; folder = path.dirname(folder)) {
+    const files = path.join(folder, 'hardware', 'lamp', 'simulation');
+    if (existsSync(path.join(files, 'nc_lamp.urdf'))) {
+      return files;
+    }
+    if (path.dirname(folder) === folder) {
+      return null;
+    }
+  }
+}
+
 /**
  * Serves the web viewer's files, as a station does: the robots' descriptions
- * and their meshes are among them. Only files under `root` are reachable.
+ * and their meshes are among them, and the Lamp's are served with them from
+ * their own folder. Only files under `root` and under that folder are
+ * reachable.
  */
-function serveViewerFiles(root: string): RequestListener {
+export function serveViewerFiles(root: string): RequestListener {
+  const lamp = lampFiles();
   return async (request, response) => {
     try {
       const pathname = decodeURIComponent(new URL(request.url ?? '/', 'http://station').pathname);
-      const file = path.resolve(root, `.${pathname}`);
-      if (file !== root && !file.startsWith(`${root}${path.sep}`)) {
+      const [folder, within] = lamp !== null && pathname.startsWith(`${LAMP_SERVED}/`) ? [lamp, pathname.slice(LAMP_SERVED.length)] : [root, pathname];
+      const file = path.resolve(folder, `.${within}`);
+      if (file !== folder && !file.startsWith(`${folder}${path.sep}`)) {
         response.writeHead(403).end();
         return;
       }
@@ -595,7 +632,7 @@ function serveViewerFiles(root: string): RequestListener {
 export async function serveRichStation(port = 0): Promise<() => Promise<void>> {
   const requested = (process.env.MOCK_ARM ?? 'so101') as ArmId;
   if (!(requested in ARMS)) {
-    throw new Error(`MOCK_ARM=${process.env.MOCK_ARM} is not a robot the viewer describes; one of: ${Object.keys(ARMS).join(', ')}`);
+    throw new Error(`MOCK_ARM=${process.env.MOCK_ARM} is not a robot the sample station has; one of: ${Object.keys(ARMS).join(', ')}`);
   }
   const rich = new RichStation(
     ARMS[requested],

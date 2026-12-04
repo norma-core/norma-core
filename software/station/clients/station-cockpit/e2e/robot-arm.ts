@@ -6,8 +6,14 @@
  *
  * Both are imported from beside this package, so the repository keeps one
  * description of each robot and not a copy of it here.
+ *
+ * The Lamp stands in for an arm too. The viewer does not describe it: its
+ * URDF is the repository's own, under `hardware/lamp/simulation`, and its
+ * servos are numbered along it, 1 at the base to 5 at the head, which is the
+ * order that description lists its joints in.
  */
 import { elrobotFollowerJointNames, so101JointNames } from './viewer-devices.mjs';
+import lamp from '../../../../../hardware/lamp/simulation/nc_lamp.urdf?raw';
 import elrobotFollower from '../../station-viewer/public/devices/elrobot/elrobot_follower.urdf?raw';
 import so101Follower from '../../station-viewer/public/devices/so101/so101_robot_follower.urdf?raw';
 
@@ -43,16 +49,100 @@ export interface Motor {
   readonly rangeMax: number;
 }
 
+/** How an arm moves by itself. Where a servo is, is written as 0 at its joint's lower limit and 1 at its upper. */
+export interface Moves {
+  /** Where every servo rests before anything has moved it. */
+  readonly home: readonly number[];
+  /** Where servo `index` is `since` seconds into a take. */
+  at(index: number, since: number): number;
+  /**
+   * How much of its joint's range a servo covers in a second on its way home once a take is over. An arm that says
+   * none holds the pose the take left it in.
+   */
+  readonly homeward?: number;
+}
+
 export interface Arm {
   readonly id: string;
   readonly label: string;
   readonly motors: readonly Motor[];
+  readonly moves: Moves;
+}
+
+/** A pick-and-place every nine seconds: reach, close, lift, place, open. */
+const CYCLE_SECONDS = 9;
+
+/** An arm at work: every joint swings about its middle, and the last servo, the gripper, closes on what is carried. */
+function pickAndPlace(motors: readonly Motor[]): Moves {
+  const gripper = motors.length - 1;
+  return {
+    // Home: the middle of every joint, the gripper open.
+    home: motors.map((_, index) => (index === gripper ? 0.08 : 0.5)),
+    at(index, since) {
+      if (index === gripper) {
+        // Closed while the arm lifts and carries, with a quarter second to open or close.
+        const inCycle = since % CYCLE_SECONDS;
+        return 0.08 + 0.84 * Math.max(0, Math.min(1, Math.min((inCycle - 3.4) / 0.25, (6.6 - inCycle) / 0.25)));
+      }
+      return 0.5 + 0.32 * Math.cos((2 * Math.PI * since) / CYCLE_SECONDS - index * 0.9);
+    },
+  };
+}
+
+const DEGREE = Math.PI / 180;
+
+/**
+ * The Lamp's home, in degrees of its description: standing straight up, its upper arm, forearm and neck in one line
+ * over its base, its head level and facing ahead. Nothing leans there, so nothing would fall were its servos let go:
+ * it is the pose a lamp can rest free in.
+ */
+const LAMP_HOME: Readonly<Record<string, number>> = { base_yaw: 0, shoulder: 90, elbow: 0, wrist: 0, head_roll: 0 };
+
+/**
+ * How the Lamp moves by itself: it looks from side to side, nods and tilts its head, a few degrees each and slowly,
+ * as a lamp does and an arm at work does not. Each joint sways so many degrees either side of home, there and back
+ * in so many seconds.
+ */
+const LAMP_SWAY: Readonly<Record<string, { readonly degrees: number; readonly seconds: number }>> = {
+  base_yaw: { degrees: 24, seconds: 16 },
+  shoulder: { degrees: 5, seconds: 8 },
+  elbow: { degrees: 10, seconds: 8 },
+  wrist: { degrees: 12, seconds: 8 },
+  head_roll: { degrees: 14, seconds: 12 },
+};
+
+/** The Lamp looking about. Every take begins at home, and once it is over the Lamp comes back there and stands. */
+function lampLooksAbout(motors: readonly Motor[]): Moves {
+  const joints = motors.map((motor) => {
+    const home = LAMP_HOME[motor.joint];
+    const sway = LAMP_SWAY[motor.joint];
+    if (home === undefined || sway === undefined) {
+      throw new Error(`lamp: the sample station has no home and no sway for the joint ${motor.joint}`);
+    }
+    const span = motor.upper - motor.lower;
+    return { home: (home * DEGREE - motor.lower) / span, sway: (sway.degrees * DEGREE) / span, seconds: sway.seconds };
+  });
+  return {
+    home: joints.map((joint) => joint.home),
+    at(index, since) {
+      const joint = joints[index]!;
+      return joint.home + joint.sway * Math.sin((2 * Math.PI * since) / joint.seconds);
+    },
+    // As gently as it sways: a twentieth of a joint's range a second is nine degrees of the base's.
+    homeward: 0.05,
+  };
 }
 
 /** One turn of the servo, in ticks. */
 const SERVO_TICKS = 4095;
 
-function describe(id: string, label: string, urdf: string, motorJoints: ReadonlyArray<string | readonly string[]>): Arm {
+function describe(
+  id: string,
+  label: string,
+  urdf: string,
+  motorJoints: ReadonlyArray<string | readonly string[]>,
+  moves: (motors: readonly Motor[]) => Moves = pickAndPlace,
+): Arm {
   const joints = readUrdfJoints(urdf);
   const motors = motorJoints.map((names, index) => {
     // Where one servo drives several joints of the description, the first stands for them.
@@ -66,12 +156,13 @@ function describe(id: string, label: string, urdf: string, motorJoints: Readonly
     const ticks = (radians: number): number => Math.round(((radians + Math.PI) / (2 * Math.PI)) * SERVO_TICKS);
     return { joint: joint.name, lower, upper, rangeMin: ticks(lower), rangeMax: ticks(upper) };
   });
-  return { id, label, motors };
+  return { id, label, motors, moves: moves(motors) };
 }
 
 export const ARMS = {
   so101: describe('so101', 'SO-101 follower', so101Follower, so101JointNames),
   elrobot: describe('elrobot', 'elrobot follower', elrobotFollower, elrobotFollowerJointNames),
+  lamp: describe('lamp', 'Lamp', lamp, [...readUrdfJoints(lamp).keys()], lampLooksAbout),
 } as const;
 
 export type ArmId = keyof typeof ARMS;
@@ -88,32 +179,30 @@ export interface ServoState {
   readonly velocity: number;
 }
 
-/** A pick-and-place every nine seconds: reach, close, lift, place, open. */
-const CYCLE_SECONDS = 9;
 /** The goal leads the position by this much, as a commanded position does. */
 const GOAL_LEAD_SECONDS = 0.12;
 
 /**
- * Moves an arm through a pick-and-place, inside every joint's limits, and
- * holds the pose while the station is idle. Where a servo is, is written as 0
- * at its joint's lower limit and 1 at its upper.
+ * Moves an arm the way it says it moves by itself (`Moves`), inside every
+ * joint's limits: through its takes, and while the station is idle holding
+ * the pose, or on its way home where the arm says it goes there. Where a
+ * servo is, is written as 0 at its joint's lower limit and 1 at its upper.
  */
 export class ArmMotion {
   private readonly at: number[];
   private readonly angle: number[];
 
   constructor(readonly arm: Arm) {
-    // Home: the middle of every joint, the gripper open.
-    this.at = arm.motors.map((_, index) => (index === arm.motors.length - 1 ? 0.08 : 0.5));
+    this.at = [...arm.moves.home];
     this.angle = arm.motors.map((motor, index) => ArmMotion.radians(motor, this.at[index]!));
   }
 
-  /** The servos `since` seconds into a take, or holding the pose when `since` is null. */
+  /** The servos `since` seconds into a take, or `dt` further into resting when `since` is null. */
   servos(since: number | null, dt: number, noise: () => number): ServoState[] {
+    const moves = this.arm.moves;
     return this.arm.motors.map((motor, index) => {
-      const last = index === this.arm.motors.length - 1;
-      const target = since === null ? this.at[index]! : ArmMotion.target(index, last, since);
-      const ahead = since === null ? target : ArmMotion.target(index, last, since + GOAL_LEAD_SECONDS);
+      const target = since === null ? this.resting(index, dt) : moves.at(index, since);
+      const ahead = since === null ? target : moves.at(index, since + GOAL_LEAD_SECONDS);
       const angle = ArmMotion.radians(motor, target);
       const before = this.angle[index]!;
       const moved = Math.abs(target - this.at[index]!);
@@ -134,17 +223,20 @@ export class ArmMotion {
     });
   }
 
-  private static radians(motor: Motor, at: number): number {
-    return motor.lower + at * (motor.upper - motor.lower);
+  /** Where a servo at rest is `dt` seconds on: where it was, or that much nearer home where the arm goes there. */
+  private resting(index: number, dt: number): number {
+    const { home, homeward } = this.arm.moves;
+    const at = this.at[index]!;
+    if (homeward === undefined) {
+      return at;
+    }
+    const left = home[index]! - at;
+    const step = homeward * dt;
+    return Math.abs(left) <= step ? home[index]! : at + Math.sign(left) * step;
   }
 
-  private static target(index: number, gripper: boolean, since: number): number {
-    if (gripper) {
-      // Closed while the arm lifts and carries, with a quarter second to open or close.
-      const inCycle = since % CYCLE_SECONDS;
-      return 0.08 + 0.84 * Math.max(0, Math.min(1, Math.min((inCycle - 3.4) / 0.25, (6.6 - inCycle) / 0.25)));
-    }
-    return 0.5 + 0.32 * Math.cos((2 * Math.PI * since) / CYCLE_SECONDS - index * 0.9);
+  private static radians(motor: Motor, at: number): number {
+    return motor.lower + at * (motor.upper - motor.lower);
   }
 }
 
