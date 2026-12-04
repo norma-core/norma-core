@@ -555,6 +555,18 @@ describe('a joint\'s line in a summary of servos', () => {
     expect(servoLine(jointOf(2, unknown), null)).toBe('motor 2: no reading; no name, angle or direction: the console has no description of Arm 1\'s joint 2');
   });
 
+  it('is a third shorter in a summary, with the same ticks, angle, hold and direction', () => {
+    // Catches the short line losing what the long one tells: the angle, whether the joint holds, and the limit more ticks turn it toward.
+    expect(servoLine(shoulder, { position: 2000, torque: true }, true)).toBe('shoulder: 2000 ticks, 70.0°; holding; more ticks toward its upper limit, 105.0°');
+    expect(servoLine(gripper, { position: 1500, torque: false }, true)).toBe('rev_motor_08: 1500 ticks, 94.7°; free; more ticks toward its lower limit, 0.0°');
+    expect(servoLine(shoulder, null, true)).toBe('shoulder: no reading; more ticks toward its upper limit, 105.0°');
+    // What it cannot say it says with why, as the long line does.
+    expect(servoLine(jointOf('shoulder', lampUnread), { position: 2000, torque: false }, true)).toBe(
+      'shoulder: 2000 ticks, no angle (the console has not read where the description has it begin and end); free; more ticks toward its upper limit',
+    );
+    expect(servoLine(jointOf(2, unknown), { position: 2000, torque: false }, true)).toBe('motor 2: 2000 ticks; free; no name, angle or direction: the console has no description of Arm 1\'s joint 2');
+  });
+
   it('is made for every motor of a bus from what the bench holds of it', () => {
     // A robot as the bench resolved it is all a caller hands over: its bus's motors give each line its reading.
     const onBench = bench.robots[0]!;

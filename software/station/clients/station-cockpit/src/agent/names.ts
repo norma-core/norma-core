@@ -411,6 +411,9 @@ export function degreesSaid(degrees: number): string {
   return `${(Math.round(degrees * 10) / 10 + 0).toFixed(1)}°`;
 }
 
+/** A joint as an answer gives it beside its motor: its name, or its number, counted from 1 at the base, where the console has no description to name it by. Either is what a call takes it by. */
+export const jointGiven = (joint: Pick<NamedJoint, 'name' | 'number'>): string | number => joint.name ?? joint.number;
+
 /** A joint as the subject of a sentence, with its robot: "Lamp's shoulder". */
 export const ofRobot = (joint: NamedJoint): string => `${joint.robot}'s ${jointSaid(joint)}`;
 
@@ -555,19 +558,22 @@ export function travelSaid(joint: NamedJoint, from: number, settled: number): st
     : `${went}: from ${degreesSaid(angleAt(from, lay.drive, lay.range))} to ${degreesSaid(angleAt(settled, lay.drive, lay.range))} by the description`;
 }
 
+/** The limit more ticks take a joint toward, and where that is once the description has been read: "its upper limit, 110.0°". Null where the console has no description of the joint. */
+function limitToward(joint: NamedJoint): string | null {
+  if (joint.mirror === null) {
+    return null;
+  }
+  const limit = `its ${joint.mirror ? 'lower' : 'upper'} limit`;
+  return joint.drive === null || joint.drive.prismatic ? limit : `${limit}, ${degreesSaid(angleEnds(joint.drive).top)}`;
+}
+
 /** Which way more ticks turn a joint, said of `subject`: toward which limit of its description, and where that is once the description has been read. */
 function turnsWords(joint: NamedJoint, subject: string): string {
-  if (joint.mirror === null) {
+  const toward = limitToward(joint);
+  if (toward === null) {
     return `which way more ticks turn ${subject} is not known: ${undescribed(joint)}`;
   }
-  const limit = joint.mirror ? 'lower' : 'upper';
-  if (joint.drive === null) {
-    return `more ticks turn ${subject} toward its ${limit} limit, by the description`;
-  }
-  if (joint.drive.prismatic) {
-    return `more ticks slide ${subject} toward its ${limit} limit, by the description`;
-  }
-  return `more ticks turn ${subject} toward its ${limit} limit, ${degreesSaid(angleEnds(joint.drive).top)}, by the description`;
+  return `more ticks ${joint.drive?.prismatic ? 'slide' : 'turn'} ${subject} toward ${toward}, by the description`;
 }
 
 /** One sentence of which way more ticks turn a joint: toward its upper limit, or its lower where it is mirrored, by the description. */
@@ -576,15 +582,24 @@ export function turnsSaid(joint: NamedJoint): string {
 }
 
 /**
- * One line for a joint in a summary of servos: its name, where its servo is
- * in ticks and in degrees by the description, whether it is free or holding,
+ * One line for a joint in a list of servos: its name, where its servo is in
+ * ticks and in degrees by the description, whether it is free or holding,
  * and which way more ticks turn it. `reading` is the servo's latest, null
- * where the station has none; a servo with torque on is holding.
+ * where the station has none; a servo with torque on is holding. `brief` is
+ * the line as a summary has it, a third shorter: its angles are by the
+ * description all the same, which whoever lists the lines says once above
+ * them.
  */
-export function servoLine(joint: NamedJoint, reading: { position: number; torque: boolean } | null): string {
+export function servoLine(joint: NamedJoint, reading: { position: number; torque: boolean } | null, brief = false): string {
   const held = reading === null ? [] : [reading.torque ? 'holding' : 'free'];
-  if (joint.mirror === null) {
+  const toward = limitToward(joint);
+  if (toward === null) {
     return [`${jointSaid(joint)}: ${reading === null ? 'no reading' : `${reading.position} ticks`}`, ...held, `no name, angle or direction: ${undescribed(joint)}`].join('; ');
   }
-  return [`${jointSaid(joint)}: ${reading === null ? 'no reading' : placeSaid(joint, reading.position)}`, ...held, turnsWords(joint, 'it')].join('; ');
+  if (!brief) {
+    return [`${jointSaid(joint)}: ${reading === null ? 'no reading' : placeSaid(joint, reading.position)}`, ...held, turnsWords(joint, 'it')].join('; ');
+  }
+  const lay = layOf(joint);
+  const at = reading === null ? 'no reading' : `${reading.position} ticks, ${'why' in lay ? `no angle (${lay.why})` : degreesSaid(angleAt(reading.position, lay.drive, lay.range))}`;
+  return [`${jointSaid(joint)}: ${at}`, ...held, `more ticks toward ${toward}`].join('; ');
 }

@@ -44,4 +44,30 @@ describe('a robot\'s description, once a console has read it', () => {
     site.session.bench.apply([{ op: 'set', key: robot.key, change: { model: 'unknown' } }]);
     expect(site.describedJoints(robot.key)).toBeNull();
   });
+
+  it('says why a robot is not drawn yet, as far as the console got reading it, and nothing once it is', async () => {
+    // Catches a robot the screen does not show yet told of as if it were: an agent framed a camera on an arm whose description was still being read.
+    const site = new SiteModel('bench-a', 'bench-a.lan', 'ws://bench-a.lan', new StationSession(), new Timeline(vi.fn()));
+    site.session.bench.noteFrame(frame());
+    const robot = site.session.bench.resolved.robots.find((one) => one.model === 'lamp')!;
+    // Before any console has shown the site, and once one has and waits its turn to read.
+    expect(site.robotWaiting(robot.key)).toBe('the console has not asked for its description yet');
+    const entry = site.robotEntry(robot.key, robot.jointMotors.length);
+    expect(site.robotWaiting(robot.key)).toBe('the console has not asked for its description yet');
+    entry.pending = true;
+    expect(site.robotWaiting(robot.key)).toBe('reading its description');
+    site.loadRobot(entry, new URL('http://bench-a.test/'), { description: () => undefined, mesh: () => undefined });
+    expect(site.robotWaiting(robot.key)).toBe('reading its description');
+    // Every mesh in, it is drawn, and nothing is said.
+    await vi.waitFor(() => expect(entry.status).toBe('ready'));
+    expect(site.robotWaiting(robot.key)).toBeNull();
+    // A description that could not be read is said with why.
+    entry.status = 'failed';
+    entry.described = false;
+    entry.error = 'the station answered 404';
+    expect(site.robotWaiting(robot.key)).toBe('its description could not be read: the station answered 404');
+    // A bus the console has no description of has nothing to wait for: the bench says that of it.
+    site.session.bench.apply([{ op: 'set', key: robot.key, change: { model: 'unknown' } }]);
+    expect(site.robotWaiting(robot.key)).toBeNull();
+  });
 });

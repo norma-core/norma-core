@@ -511,6 +511,30 @@ export class SiteModel {
   }
 
   /**
+   * Why the console does not draw one of the bench's robots whole, in words:
+   * how far it has got reading it, as the robot's tile says it, and what
+   * went wrong where it could not. Null once the robot is drawn, and for one
+   * the console has no description to draw from, which the bench says of it.
+   */
+  robotWaiting(key: string): string | null {
+    const device = this.session.bench.robot(key)?.device ?? null;
+    if (device === null) {
+      return null;
+    }
+    const entry = this.robots.get(key);
+    if (!entry || entry.device !== device || (!entry.asked && !entry.pending)) {
+      return 'the console has not asked for its description yet';
+    }
+    if (!entry.asked) {
+      return 'reading its description';
+    }
+    if (entry.status === 'failed') {
+      return `${entry.described ? 'a part of it could not be read' : 'its description could not be read'}${entry.error ? `: ${entry.error}` : ''}`;
+    }
+    return drawingNote(entry) ?? null;
+  }
+
+  /**
    * Reads a robot's description and meshes for one console and hands each to
    * its `sink` as it arrives. Every console asks: each has a renderer of its
    * own. What each file holds is read from the station only once.
