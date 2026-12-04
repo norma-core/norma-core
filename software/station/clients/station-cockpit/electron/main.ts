@@ -48,9 +48,9 @@ let agentInfo: AgentLinkInfo = agentWanted ? { state: 'starting' } : { state: 'o
  * minimised, or wholly behind other windows. An agent is the one user who
  * works while nobody looks at the window. Chromium gives the page of such a
  * window no frames and lets its timers go once a second: a change made
- * through the link was then never sent to be drawn, `console.settle` said so
- * a second after its time was up, and each picture showed the one frame that
- * taking the picture before it had let through. So the page is not throttled
+ * through the link was then never drawn, a wait for it said so a second
+ * after its time was up, and each picture showed the one frame that taking
+ * the picture before it had let through. So the page is not throttled
  * while there is a link to call it through, or one starting, and draws unseen
  * at the cost of drawing seen; with no link it rests as any page does.
  */

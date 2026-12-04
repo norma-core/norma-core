@@ -816,7 +816,12 @@ design/out/          captured boards; generated and not kept
   changed }`: `by` is `agent`, `person` or `station`, and `changed` names
   each thing altered in the words a read names it by, with one sentence of
   what became of it (`changed.ts` writes them for a tree, a bench and an
-  orbit). It is recorded by the model's own mutators, never by the agent
+  orbit). A tree is compared as the screen takes it (`treeTaken`): a bench
+  view that names no camera looks through its own, and a tree an agent sets
+  comes back with that camera named, so naming it is no change, and two
+  trees that show the same screen are none at all. Compared as written, the
+  first rearrangement of a default screen said of every bench view that its
+  options had changed. It is recorded by the model's own mutators, never by the agent
   link, so a person's drag is logged as an agent's call is: `setLayout`,
   `undoLayout`, `redoLayout`, `defineKind`, `removeKind`, `connectSite` and
   `removeSite` in `model.svelte.ts`; the bench (`Bench.onChange`), the lanes
@@ -908,11 +913,12 @@ design/out/          captured boards; generated and not kept
   gives the page of a window that is hidden, minimised or, on macOS, wholly
   behind other windows no frames, and lets its timers go once a second. The
   scene loop is `requestAnimationFrame`, so a change made through the link
-  was never sent to be drawn: `console.settle` answered `settled: false` with
-  `the latest change is not yet sent to be drawn`, a second after its time
-  was up; `capturePage` still answered, with the screen as it had been, and
-  taking a picture let one frame through, so each picture showed what the one
-  before it had caused. `electron/main.ts` therefore makes the window with
+  was never drawn: the wait for it answered that it was not, a second after
+  its time was up (`console.wait` says `done: false` and `change N is not
+  drawn yet`, and every answer's `console.drawn` stays behind its `change`);
+  `capturePage` still answered, with the screen as it had been, and taking a
+  picture let one frame through, so each picture showed what the one before
+  it had caused. `electron/main.ts` therefore makes the window with
   `webPreferences.backgroundThrottling: false` while the link is on or
   starting (`drawsUnseen`), and gives the throttling back if the link fails
   to start; with `COCKPIT_AGENT=0` the page rests as any page does. That one
@@ -940,7 +946,11 @@ design/out/          captured boards; generated and not kept
     `BrowserWindow.getAllWindows()` gives, which may then be the cover. A
     cover made in the moment a hidden window is shown again may end up under
     it. A window behind another application's is nothing a test can arrange
-    without scripting the desktop: that one is checked by hand.
+    without scripting the desktop: that one is checked by hand, and was on
+    macOS, with a window of another process laid over the whole of the
+    console's. Without the preference a change then made through the link was
+    not drawn in ten seconds and the picture showed the screen before it;
+    with it the change was drawn and at rest in a third of a second.
 - **A thing is where it was said to be, said the same way whatever it is.**
   A robot and a camera each have a `place` (`src/bench/place.ts`): what it is
   on (`"bench"`, or a robot's key), a link of that robot or none, `at`, `up`
@@ -1529,14 +1539,13 @@ very thing the test is about. `launchUnwatched` starts the built app on a
 sample station as a person would, and gives `main`, which runs a function in
 the main process over Node's inspector as `app.evaluate` does. The test is
 an agent's: it covers the console's window with another (on macOS), then
-hides it, and each time makes a change through the link, expects
-`console_settle` to answer `settled: true`, a picture taken at once to show
-the change, a picture that waits to say nothing of waiting, and twenty
-timers of 50 ms in the page to take about a second and not twenty. Its
-settle is given twelve seconds: the link gives the console fifteen to answer
-any call but a servo's in, so a settle asked to wait longer that does not
-settle comes back as the link's error and not as `settled: false`. It has
-run on macOS only; elsewhere it hides the window and does not cover it.
+hides it, and each time makes a change through the link, takes the change's
+number from its receipt, expects `console_wait` for that change to answer
+`done: true` with `console.drawn` at that number, a picture taken at once to
+say it shows that change and to show it, a picture that waits to say nothing
+of waiting, and twenty timers of 50 ms in the page to take about a second
+and not twenty. It has run on macOS only; elsewhere it hides the window and
+does not cover it.
 
 The two-station test starts two sample stations with `MOCK_STATION_ID`, so
 that their queue ids, hosts and bus serials differ as two real stations' do.

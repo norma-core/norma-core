@@ -156,6 +156,17 @@ async function launchUnwatched(station: string): Promise<{ userData: string; mai
   }
 }
 
+/**
+ * What an answer of the MCP server says after its words: the JSON that
+ * follows them on a line of its own, or the whole text where it is nothing
+ * else. The words may hold a brace of their own (what a change altered is
+ * said with its values), and an answer made while the screen is behind
+ * starts with a sentence saying so.
+ */
+function jsonIn(text: string): Record<string, any> {
+  return JSON.parse(text.slice(text.indexOf('\n{') + 1));
+}
+
 async function shot(page: Page, name: string): Promise<void> {
   await page.screenshot({ path: path.join(shots, name) });
 }
@@ -1064,7 +1075,7 @@ test('the first screen gives a coding agent the URL, and an agent attaches and r
     expect(added.isError).toBeUndefined();
     // The change in a sentence, then its receipt as JSON: the site attached is named in it, by the id it is known by.
     const addedText = added.content[0]!.text!;
-    const attached = (JSON.parse(addedText.slice(addedText.indexOf('{'))).receipt.changed as Array<{ site: string; said: string }>).find((one) => one.said.startsWith('attached, at'))!;
+    const attached = (jsonIn(addedText).receipt.changed as Array<{ site: string; said: string }>).find((one) => one.said.startsWith('attached, at'))!;
     expect(attached.said, addedText).toBe(`attached, at ${station.url}`);
     await expect(page.locator('.state')).toHaveText('live', { timeout: 20_000 });
 
@@ -1075,7 +1086,7 @@ test('the first screen gives a coding agent the URL, and an agent attaches and r
 
     // Taking the site out returns the console to the first screen; the link is still there.
     const described = (await client.callTool({ name: 'console_describe' })) as { content: { text?: string }[] };
-    const site = JSON.parse(described.content[0]!.text!).sites[0] as { id: string };
+    const site = jsonIn(described.content[0]!.text!).sites[0] as { id: string };
     expect(site.id).toBe(attached.site);
     const removed = (await client.callTool({ name: 'sites_remove', arguments: { site: site.id } })) as { isError?: boolean };
     expect(removed.isError).toBeUndefined();
@@ -1105,7 +1116,7 @@ test('a person allows agent motion for a site, and the agent lists its servos an
     const call = async (name: string, args?: Record<string, unknown>): Promise<Answer> => (await client.callTool({ name, arguments: args })) as Answer;
     const says = (answer: Answer): string => answer.content[0]?.text ?? '';
     // A tool whose result has words puts them before the JSON; read the JSON from its first brace.
-    const jsonOf = (answer: Answer): Record<string, any> => JSON.parse(says(answer).slice(says(answer).indexOf('{')));
+    const jsonOf = (answer: Answer): Record<string, any> => jsonIn(says(answer));
     const described = await call('console_describe');
     const site = jsonOf(described).sites[0] as { id: string };
 
@@ -1238,12 +1249,12 @@ test('the console is an MCP server: the official client connects, lists the tool
     const consoleSaid = await call('console_describe');
     expect(consoleSaid.isError).toBeFalsy();
     said.push('console_describe: ' + says(consoleSaid).slice(0, 400));
-    expect(JSON.parse(says(consoleSaid)).sites[0].robots.length).toBeGreaterThan(0);
+    expect(jsonIn(says(consoleSaid)).sites[0].robots.length).toBeGreaterThan(0);
 
     // The height of the timeline on the screen, as the page is given it.
     const timelineHeight = (): Promise<number> => page.evaluate(() => JSON.parse(document.querySelector('.console')?.getAttribute('data-regions') ?? 'null').sites[0].timeline.h);
     // An answer is its words or its drawing first, and the rest as JSON after: read from the first line that opens it.
-    const rest = (text: string): Record<string, any> => JSON.parse(text.slice(text.indexOf('\n{') + 1));
+    const rest = jsonIn;
     const still = async (): Promise<number> => {
       const waited = await call('console_wait', { timeout: 30 });
       expect(waited.isError, says(waited)).toBeFalsy();
@@ -1279,7 +1290,7 @@ test('the console is an MCP server: the official client connects, lists the tool
     const defined = await call('component_define', panel);
     expect(defined.isError, says(defined)).toBeFalsy();
     const library = await call('library_list');
-    expect(JSON.parse(says(library)).kinds.map((kind: { kind: string }) => kind.kind)).toContain('servo-panel');
+    expect(jsonIn(says(library)).kinds.map((kind: { kind: string }) => kind.kind)).toContain('servo-panel');
     const bench = await call('bench_describe');
     expect(says(bench)).toContain('robots');
     said.push('bench_describe: ' + says(bench).split('\n\n')[0]);
@@ -1392,7 +1403,7 @@ test('the MCP server gives a picture of the screen: the whole window as it is, w
     type Answered = { isError?: boolean; content: Array<{ type: string; text?: string; data?: string; mimeType?: string }> };
     const viewsAnswer = (await client.callTool({ name: 'views_list', arguments: {} })) as Answered;
     const viewsText = viewsAnswer.content[0]!.text ?? '';
-    const listedViews = (JSON.parse(viewsText.slice(viewsText.indexOf('\n\n') + 2)) as { sites: Array<{ site: string; views: Array<{ view: string; rect: { x: number; y: number; w: number; h: number } | null }> }> }).sites[0]!;
+    const listedViews = (jsonIn(viewsText) as { sites: Array<{ site: string; views: Array<{ view: string; rect: { x: number; y: number; w: number; h: number } | null }> }> }).sites[0]!;
     const views = listedViews.views;
     const defaultRect = views.find((view) => view.view === 'default')!.rect!;
     const viewSnapshot = (await client.callTool({ name: 'view_snapshot', arguments: { view: 'default', scale: 0.5 } })) as Answered;
@@ -1421,7 +1432,7 @@ test('the MCP server gives a picture of the screen: the whole window as it is, w
 
 test('an agent works where nobody sees the window: behind another window, or hidden, the console draws on, settles and gives a picture of what the link changed', async () => {
   // An agent is the one user who works while nobody looks at the window. A page that cannot be seen is otherwise given no frames and one timer
-  // a second: a change made through the link was never sent to be drawn, settle answered `settled: false`, and each picture was of the screen as it had been.
+  // a second: a change made through the link was never sent to be drawn, the wait for it answered that it was not, and each picture was of the screen as it had been.
   const station = await startStation(1, 'rich');
   const unseen = await launchUnwatched(station.url);
   try {
@@ -1442,19 +1453,21 @@ test('an agent works where nobody sees the window: behind another window, or hid
       }
       return { said: says(answer), picture: await unseen.main(readPicture, image.data) };
     };
-    // Twelve seconds, under the fifteen the link gives the console to answer in: a screen that does not settle then says what is still on its way.
-    const settle = async (): Promise<string> => says(await call('console_settle', { timeout: 12 }));
+    /** What an answer says after its words: the result, and when it is and which change the screen shows. */
+    const jsonOf = (answer: Answer): Record<string, any> => jsonIn(says(answer));
+    /** Waits for a change, the latest where none is named: a change that is not drawn in twelve seconds says what is still on its way. */
+    const wait = async (change?: number): Promise<Record<string, any>> => jsonOf(await call('console_wait', { ...(change === undefined ? {} : { change }), timeout: 12 }));
 
     // Nothing drives the page here: the console is on its station once it tells an agent of the station's arm, and has
-    // started once it settles, which where software draws may take more than one asking.
-    await expect.poll(async () => (JSON.parse(says(await call('console_describe'))) as { sites: Array<{ robots: unknown[] }> }).sites[0]?.robots.length ?? 0, { timeout: 20_000 }).toBeGreaterThan(0);
-    await expect.poll(settle, { timeout: 40_000 }).toContain('"settled": true');
+    // started once the screen is at rest, which where software draws may take more than one asking.
+    await expect.poll(async () => (jsonOf(await call('console_describe')) as { sites: Array<{ robots: unknown[] }> }).sites[0]?.robots.length ?? 0, { timeout: 20_000 }).toBeGreaterThan(0);
+    await expect.poll(async () => (await wait()).done, { timeout: 40_000 }).toBe(true);
     const seen = await take();
 
     /**
-     * With the window out of sight, the next change through the link is drawn, settled and in the picture: the
-     * timeline grows to take the bottom of the window, then gives it back, and each time the bottom of the picture
-     * is another colour than in the picture before. The timers keep time too.
+     * With the window out of sight, the next change through the link is drawn, done and in the picture: the
+     * timeline grows to take the bottom of the window, then gives it back, and each time the picture says it shows
+     * that change, and its bottom is another colour than in the picture before. The timers keep time too.
      */
     const changes: Array<[tool: string, args: Record<string, unknown>]> = [['layout_apply', { op: 'resize', kind: 'timeline', weight: 3 }], ['layout_undo', {}]];
     const change = (a: number[], b: number[]): number => Math.max(...a.map((channel, at) => Math.abs(channel - b[at]!)));
@@ -1463,16 +1476,20 @@ test('an agent works where nobody sees the window: behind another window, or hid
       const [tool, args] = changes.shift()!;
       const made = await call(tool, args);
       expect(made.isError, says(made)).toBeFalsy();
-      const settled = await settle();
-      expect(JSON.parse(settled), `${how}: ${settled}`).toMatchObject({ settled: true, still: [] });
+      // The change's own number, from its receipt: what is waited for, and what each picture is to say it shows.
+      const number = jsonOf(made).receipt.change as number;
+      const waited = await wait(number);
+      expect(waited, `${how}: ${JSON.stringify(waited)}`).toMatchObject({ done: true, change: number, still: [] });
+      expect(waited.console, how).toMatchObject({ change: number, drawn: number });
       // Taken at once: the frame is there already, not drawn by the taking of this picture and seen in the next.
       const now = await take({ settle: false });
+      expect(now.said, how).toContain(`It shows change ${number}, taken at `);
       expect(change(last.bottom, now.picture.bottom), `${how}: the bottom of the picture after ${tool}`).toBeGreaterThan(4);
       last = now.picture;
-      // A picture that waits for the screen first has nothing to say of what did not arrive.
-      expect((await take()).said, how).toMatch(/^The console's window as it is now, \d+ × \d+ pixels: its own size\.$/);
-      // Twenty timers of 50 ms, one after another, take about a second. A hidden page's are let go once a second: a settle's
-      // deadline, and a picture's wait, then came a second late, and these would take twenty.
+      // A picture that waits for the screen first says the change it shows and the frame's moment, and nothing of what did not arrive.
+      expect((await take()).said, how).toMatch(new RegExp(`^The console's window as it is now, \\d+ × \\d+ pixels: its own size\\. It shows change ${number}, frame drawn at \\d\\d:\\d\\d:\\d\\d\\.$`));
+      // Twenty timers of 50 ms, one after another, take about a second. A hidden page's are let go once a second: a wait's
+      // deadline, and a picture's, then came a second late, and these would take twenty.
       const tookMs = (await unseen.main(({ BrowserWindow }) =>
         BrowserWindow.getAllWindows()[0]!.webContents.executeJavaScript(
           `new Promise((resolve) => { const began = performance.now(); let left = 20; const next = () => { left -= 1; if (left === 0) { resolve(performance.now() - began); } else { setTimeout(next, 50); } }; setTimeout(next, 50); })`,
@@ -1568,7 +1585,7 @@ test('a thermal camera is a component of its own: followed, drawn in a palette a
     const json = (answer: Awaited<ReturnType<typeof call>>): any => {
       // Words or a drawing come first, and a sentence where the screen is behind the latest change: the JSON is read from the line that opens it.
       const text = answer.content[0]!.text!;
-      return JSON.parse(text.slice(text.indexOf('\n{') + 1));
+      return jsonIn(text);
     };
 
     // The station has two cameras, and the agent is told which records light and which heat; the library has a kind for the second.
