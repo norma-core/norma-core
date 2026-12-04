@@ -812,7 +812,7 @@ design/out/          captured boards; generated and not kept
   (on this firmware a goal write also arms the servo), checks the joint did
   not jump, moves at most 64 ticks inside the calibrated range, watches
   current, temperature, voltage, status and direction, nudges out the
-  shortfall, and leaves the joint holding; release writes the measured pose
+  shortfall to within `settleTicks` (1), and leaves the joint holding; release writes the measured pose
   and switches torque off. **Several joints move as one gesture.**
   `servos.pose` (`movePoses`) takes joints of one bus through up to
   `mostPoses` (12) poses, none more than `mostTicks` from the last for any
@@ -849,7 +849,15 @@ design/out/          captured boards; generated and not kept
   mark, and one of 48 a goal 48 past it. Now a joint is at rest when it reads the same on three frames
   not seen before, all after the step could have been travelled (`travelMs`,
   from the speed and acceleration asked for), and each nudge adds at most six
-  ticks to the goal before it. The test double reports a frame every 20 ms
+  ticks to the goal before it. A joint is nudged until it is within
+  `settleTicks` (1) of its mark, `nudgeLimit` (3) times at most, and is at its
+  mark on frames only within that tick: a few ticks short is a stop the still
+  frames find. Within `toleranceTicks` (4) is still a move that arrived once
+  the nudges are spent, or once the call's time runs out on one. On the real
+  bench every move stopped three or four ticks short, inside the tolerance
+  that then also ended the nudging, and none was nudged: the lamp, put back
+  where it stood after each of three agents' runs, stood 12 ticks further
+  forward at the end. The test double reports a frame every 20 ms
   with a servo slow to start (`paced`), as a real one does. **A single
   reading may be a misread.** The lamp's bus read a servo at 34 C as 53, 57
   and 62 C, one frame each (the station's own recording has them too, so they

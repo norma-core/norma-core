@@ -36,6 +36,8 @@ interface SimMotor {
   voltageMaxDecivolts: number | null;
   current: number;
   moving: boolean;
+  /** Where the joint stops however far past it a goal is asked, as a joint held by its friction or its load does. */
+  reach?: number;
 }
 
 function motor(overrides: Partial<SimMotor> = {}): SimMotor {
@@ -267,6 +269,9 @@ class FakeStation implements MotionStation {
           target.position = direction > 0
             ? Math.max(target.position, goal - target.shortfall)
             : Math.min(target.position, goal + target.shortfall);
+          if (target.reach !== undefined) {
+            target.position = direction > 0 ? Math.min(target.position, target.reach) : Math.max(target.position, target.reach);
+          }
         }
         if (this.companionDrift && this.companionDrift.motor !== id && !this.drifted) {
           const companion = this.motors.get(this.companionDrift.motor);
@@ -343,6 +348,24 @@ describe('moving one servo', () => {
 
     expect(outcome).toMatchObject({ ok: true, result: { settled: 2020, nudges: 2 } });
     expect(goals(station)).toEqual([2000, 2020, 2026, 2032, 2020]);
+  });
+
+  it('nudges out a shortfall of a few ticks, which a lamp put back run after run creeps by', async () => {
+    // A real servo stopped 3 or 4 short of every mark, inside the tolerance, and was never nudged.
+    const station = new FakeStation([motor({ shortfall: 3 })]);
+    const outcome = await moveMotor(station, { bus: 'SER', motor: 1, by: 10 }, FAST);
+
+    expect(outcome).toMatchObject({ ok: true, result: { settled: 2010, nudges: 1 } });
+    expect(goals(station)).toEqual([2000, 2010, 2013, 2010]);
+  });
+
+  it('takes a joint that nudges bring no nearer than the tolerance as there, once its nudges are spent', async () => {
+    const station = new FakeStation([motor({ reach: 2008 })]);
+    const outcome = await moveMotor(station, { bus: 'SER', motor: 1, by: 10 }, FAST);
+
+    expect(outcome, JSON.stringify(outcome)).toMatchObject({ ok: true, result: { settled: 2008, nudges: FAST.nudgeLimit } });
+    // Held where it stopped, not at the last goal asked past the mark.
+    expect(goals(station).at(-1)).toBe(2008);
   });
 
   it('goes on through a temperature or a voltage misread on one frame', async () => {
@@ -574,6 +597,14 @@ describe('moving several joints through poses', () => {
     expect(outcome, JSON.stringify(outcome)).toMatchObject({ ok: true, result: { nudges: 1, joints: [{ settled: 2030 }, { settled: 1970 }] } });
     expect(goalsOf(station, 1)).toEqual([2000, 2030, 2036, 2030]);
     expect(goalsOf(station, 2)).toEqual([2000, 1970, 1964, 1970]);
+  });
+
+  it('nudges out a shortfall of a few ticks at the last pose', async () => {
+    const station = new FakeStation([motor({ shortfall: 3 }), motor({ id: 2, shortfall: 3 })]);
+    const outcome = await movePoses(station, { bus: 'SER', poses: [{ 1: 2030, 2: 1970 }] }, FAST);
+    expect(outcome, JSON.stringify(outcome)).toMatchObject({ ok: true, result: { nudges: 1, joints: [{ settled: 2030 }, { settled: 1970 }] } });
+    expect(goalsOf(station, 1)).toEqual([2000, 2030, 2033, 2030]);
+    expect(goalsOf(station, 2)).toEqual([2000, 1970, 1967, 1970]);
   });
 
   it('hands a joint going on the same way its next mark on the way, and turns one back only at rest', async () => {

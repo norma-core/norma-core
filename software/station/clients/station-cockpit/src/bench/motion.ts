@@ -9,7 +9,7 @@
  * new one. It keeps the move inside the servo's calibrated range, bounds the
  * step, speed, acceleration and torque limit, watches current, temperature,
  * voltage, status and direction while it moves, and nudges out the shortfall
- * the servo's P-control leaves. A station may report only a few times a
+ * the servo's P-control leaves, to within a tick. A station may report only a few times a
  * second, so a joint is taken to be at rest on frames not seen before, and no
  * sooner than the step could have travelled; and each nudge asks a few ticks
  * beyond the goal before it, less than the guard lets a joint pass its mark.
@@ -46,8 +46,17 @@ export const MOTION = {
   throughTicks: 12,
   /** How far inside a calibrated range a target must lie. */
   marginTicks: 8,
-  /** How near the mark a joint must settle, in ticks. */
+  /**
+   * How near the mark a joint must end for a move to have reached it, in ticks, once its nudges are spent; and how near
+   * it must be for a chain to take it as there before its last pose.
+   */
   toleranceTicks: 4,
+  /**
+   * How near the mark a joint is nudged to, in ticks. A servo's control stops a few ticks short, and always on the same
+   * side of a joint that gravity pulls: a lamp whose joints were put back after each of three runs stood 12 ticks
+   * further forward at the end. Within `toleranceTicks` is still a move that reached its mark when nudges do no better.
+   */
+  settleTicks: 1,
   /** How far a joint may pass its mark, or go back past where it began, before the move is stopped, in ticks. */
   passTicks: 8,
   /** The most one nudge adds to the goal before it, in ticks: what a P-control leaves is a few, and one nudge stays short of the guard. */
@@ -614,7 +623,7 @@ async function settledAt(
   timing: MotionTiming,
   notBefore: number,
   deadline: number,
-): Promise<{ motor: MotorFacts; peakCurrent: number } | { problem: string; motor: MotorFacts | null }> {
+): Promise<{ motor: MotorFacts; peakCurrent: number } | { problem: string; motor: MotorFacts | null; late?: true }> {
   let peakCurrent = 0;
   let poll = 0;
   let seen: string | null = null;
@@ -661,7 +670,8 @@ async function settledAt(
       // Nothing is concluded on a frame that may be a misread: the next one confirms it or clears it.
       continue;
     }
-    const within = Math.abs(around(motor.live.position, target)) <= MOTION.toleranceTicks && !motor.live.moving && Math.abs(motor.live.velocity) <= 20;
+    // At the mark is within a tick: a joint a few short is one the still frames below find stopped, to be nudged.
+    const within = Math.abs(around(motor.live.position, target)) <= MOTION.settleTicks && !motor.live.moving && Math.abs(motor.live.velocity) <= 20;
     atMark = within ? atMark + 1 : 0;
     // Two frames at the mark: a single one can catch it on the way through.
     if (atMark >= 2) {
@@ -681,7 +691,7 @@ async function settledAt(
       return { motor, peakCurrent };
     }
   }
-  return { problem: 'it did not settle in time', motor: current(station.facts(), serial, motorId) };
+  return { problem: 'it did not settle in time', motor: current(station.facts(), serial, motorId), late: true };
 }
 
 /** Moves one servo a little, inside its calibrated range, and leaves it holding at the pose it reached. */
@@ -819,13 +829,17 @@ export async function moveMotor(station: MotionStation, asked: MoveAsked, timing
       // oxlint-disable-next-line no-await-in-loop
       const outcome = await settledAt(station, bus.adapter, motor.id, target, from, direction, timing, notBefore, deadline);
       peakCurrent = Math.max(peakCurrent, outcome.motor?.live?.current ?? 0, 'peakCurrent' in outcome ? outcome.peakCurrent : 0);
-      if ('problem' in outcome) {
+      // A nudge the call's time ran out on leaves a joint that had reached its mark, a few ticks short as before it.
+      const lateAt = 'problem' in outcome && outcome.late === true && attempt > 0 ? outcome.motor?.live : null;
+      const nudgedLate = lateAt != null && Math.abs(around(lateAt.position, target)) <= MOTION.toleranceTicks && !lateAt.moving;
+      if ('problem' in outcome && !nudgedLate) {
         // oxlint-disable-next-line no-await-in-loop
         const stopped = await stopAt(station, queue, bus.adapter, motor.id, timing);
         return { ok: false, problem: `motor ${motor.id}: ${outcome.problem}`, ...(stopped ? { holding: stopped } : {}) };
       }
-      const reached = outcome.motor;
-      if (Math.abs(around(reached.live!.position, target)) <= MOTION.toleranceTicks) {
+      const reached = outcome.motor!;
+      const off = Math.abs(around(reached.live!.position, target));
+      if (off <= MOTION.settleTicks || (off <= MOTION.toleranceTicks && (attempt === timing.nudgeLimit || nudgedLate))) {
         // Hold exactly where it stopped, rather than asking past the mark.
         // oxlint-disable-next-line no-await-in-loop
         await station.enqueue(queue, [writesFor(bus.adapter, [{ motor: motor.id, address: REGISTER.goal, value: le16(reached.live!.position) }])]);
@@ -1021,6 +1035,7 @@ async function throughLegs(
   notBefore: number,
   deadline: number,
   watched: Map<number, Watched>,
+  markTicks: number = MOTION.toleranceTicks,
 ): Promise<{ problem: string } | null> {
   const state = new Map(legs.map((leg) => [leg.id, { atMark: 0, still: 0, restingAt: 0, wrongFor: 0, done: leg.direction === 0 }]));
   let poll = 0;
@@ -1089,7 +1104,7 @@ async function throughLegs(
         mine.done = true;
         continue;
       }
-      const within = off <= MOTION.toleranceTicks && !live.moving && Math.abs(live.velocity) <= 20;
+      const within = off <= markTicks && !live.moving && Math.abs(live.velocity) <= 20;
       mine.atMark = within ? mine.atMark + 1 : 0;
       // Two frames at the mark: a single one can catch it on the way through.
       if (mine.atMark >= 2) {
@@ -1292,7 +1307,8 @@ export async function movePoses(station: MotionStation, asked: PosesAsked, timin
       }
     }
 
-    // The last pose: the shortfall a servo's P-control leaves is nudged out, a few ticks at a time, as one joint's is.
+    // The last pose: the shortfall a servo's P-control leaves is nudged out, a few ticks at a time, as one joint's is,
+    // to within `settleTicks`; each nudge is waited for at that mark, so a joint already near is not taken as there.
     const final = new Map(chain.map((joint) => [joint.id, joint.targets[count - 1]!]));
     let nudges = 0;
     for (let attempt = 0; attempt < timing.nudgeLimit; attempt += 1) {
@@ -1301,7 +1317,7 @@ export async function movePoses(station: MotionStation, asked: PosesAsked, timin
         const at = current(now, serial, joint.id)?.live?.position ?? goal.get(joint.id)!;
         const target = final.get(joint.id)!;
         const toGo = around(target, at);
-        const direction = Math.abs(toGo) <= MOTION.toleranceTicks ? 0 : Math.sign(toGo);
+        const direction = Math.abs(toGo) <= MOTION.settleTicks ? 0 : Math.sign(toGo);
         return { id: joint.id, from: at, target, ticks: Math.abs(toGo), direction, rest: true };
       });
       const short = legs.filter((leg) => leg.direction !== 0);
@@ -1316,7 +1332,7 @@ export async function movePoses(station: MotionStation, asked: PosesAsked, timin
       await station.enqueue(queue, [writesFor(serial, short.map((leg) => ({ motor: leg.id, address: REGISTER.goal, value: le16(goal.get(leg.id)!) })))]);
       const notBefore = Date.now() + timing.travelScale * travelMs(MOTION.nudgeMostTicks, speed, acceleration);
       // oxlint-disable-next-line no-await-in-loop
-      const stopped = await throughLegs(station, serial, legs, timing, notBefore, Date.now() + timing.settleMs, watched);
+      const stopped = await throughLegs(station, serial, legs, timing, notBefore, Date.now() + timing.settleMs, watched, MOTION.settleTicks);
       if (stopped) {
         // oxlint-disable-next-line no-await-in-loop
         return await failed(`the last pose: ${stopped.problem}`);
