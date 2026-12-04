@@ -527,6 +527,17 @@ export function anglesBeside<K extends string>(positions: Record<K, number>, joi
   return Object.fromEntries(angles) as Record<`${K}Deg`, number>;
 }
 
+/**
+ * The angle by the description a joint is at for any position of its servo,
+ * to a thousandth as an answer gives it beside the ticks; or why the joint
+ * has none, in words that follow "no angle by the description". A record of
+ * many positions lays each over the joint by this, the joint looked up once.
+ */
+export function anglesFor(joint: NamedJoint): ((position: number) => number) | { why: string } {
+  const lay = layOf(joint);
+  return 'why' in lay ? { why: lay.why } : (position) => degreesGiven(angleAt(position, lay.drive, lay.range));
+}
+
 /** Where a joint's servo is, in ticks and in degrees by the description; in ticks alone for a joint the console has no description of. */
 export function placeSaid(joint: NamedJoint, position: number): string {
   if (joint.mirror === null) {

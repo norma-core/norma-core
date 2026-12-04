@@ -1,8 +1,10 @@
+import lampUrdf from '../../../../../../hardware/lamp/simulation/nc_lamp.urdf?raw';
 import { lanesSaid } from '../console/changed.ts';
 import { ChangeLog } from '../console/changes.ts';
 import { describe, expect, it, vi } from 'vitest';
 import type { StationFacts } from '../bench/facts.ts';
 import { LAMP as LAMP_DEVICE } from '../bench/models.ts';
+import { parseUrdf } from '../robot/urdf.ts';
 import type { SignalInfo } from '../session/catalogue.ts';
 import type { WindowData } from '../timeline/history.ts';
 import type { AgentAnswer, BenchWorld, ServoWorld, SignalWorld, SiteWorld, StationForAgent, ViewWorld, World } from './methods.ts';
@@ -89,14 +91,37 @@ function sampled(ids: readonly string[], from: bigint, to: bigint, samples: numb
   return { first: frames[0]!, last: frames.at(-1)!, frames, series };
 }
 
-/** A site with the readings above, lanes kept as the session keeps them, and a recording read as the station reads it. */
-function site(options: { extent?: boolean; read?: SignalWorld['read']; described?: boolean; connected?: boolean } = {}) {
+/** The lamp's servos as its station reads them: each calibrated over the range a lamp at its home has, from the base outwards. */
+const LAMP_RANGES = [
+  [1024, 3071],
+  [2446, 3242],
+  [1138, 2503],
+  [1706, 3185],
+  [1138, 2957],
+] as const;
+const LAMP_BUS = { motors: LAMP_RANGES.map(([min, max], index) => ({ id: 11 + index, range: { min, max, calibrated: true } })) };
+const LAMP_JOINTS = parseUrdf(lampUrdf).joints;
+
+/**
+ * A site with the readings above, lanes kept as the session keeps them, and a
+ * recording read as the station reads it. A lamp `described` has the
+ * console's description and its station's, and its servos' ranges, so its
+ * joints have names and angles; one described but `unread` has the console's
+ * description alone, so its joints have names and no angle.
+ */
+function site(options: { extent?: boolean; read?: SignalWorld['read']; described?: boolean | 'unread'; connected?: boolean } = {}) {
   const lanes: string[] = [CPU.id];
   // Whether the lanes are the console's own choice: they are as said here from the start, a person having pinned the one there is.
   const state = { automatic: false };
   // The lamp with the console's description of it where a test names its joints, and as little as a call had of a robot before where not.
   const robots = [
-    { key: `bus:${LAMP}`, label: 'Lamp', jointMotors: [11, 12, 13, 14, 15], ...(options.described ? { device: LAMP_DEVICE } : {}) },
+    {
+      key: `bus:${LAMP}`,
+      label: 'Lamp',
+      jointMotors: [11, 12, 13, 14, 15],
+      ...(options.described ? { device: LAMP_DEVICE } : {}),
+      ...(options.described === true ? { joints: LAMP_JOINTS, bus: LAMP_BUS } : {}),
+    },
     { key: `bus:${ARM}`, label: 'SO-101 follower', jointMotors: [1, 2, 3, 4, 5, 6] },
   ];
   // The lanes note their changes in the console's log, as the session's do: by their ids, in a sentence that names them as the lanes show them.
@@ -232,7 +257,7 @@ describe('an agent naming a signal', () => {
     expect(reads.at(-1)!.ids).toEqual([shoulder]);
     // What is read is told by the name its lane shows, in the answer and in its words.
     expect(said.signals[0]).toMatchObject({ id: shoulder, label: 'Lamp shoulder' });
-    expect(said.words.split('\n')[1]).toMatch(/^Lamp shoulder: /);
+    expect(said.words.split('\n')[1]).toMatch(/^Lamp shoulder \(angles by the description\): /);
     result(await call('signals.unpin', { robot: 'Lamp', joint: 'shoulder' }));
     result(await call('signals.unpin', { signals: [{ robot: 'Lamp', joint: 'shoulder', field: 'current' }] }));
     expect(lanes).toEqual([CPU.id]);
@@ -589,24 +614,26 @@ describe('a signal\'s history, narrowed', () => {
 
   it('answers the sentence of each signal with its first, last, least, most and its changes, and no samples, where no detail is said', async () => {
     // Catches the summary carrying the samples (23,100 characters a read): what an agent decides from is the sentence and where the change is.
+    // A joint's position is given in degrees by the description beside its ticks: the elbow goes from -80° to 40° over 1138 to 2503 ticks.
     const { call } = site({ described: true });
     const asked = { robot: 'Lamp', joint: 'elbow', samples: 12 };
     const said = result(await call('signals.history', asked));
     expect(said.words.split('\n')).toEqual([
       `site arc: 11 samples from ${consoleMsOf(2719n)} to ${consoleMsOf(FRAMES - 1n)}, 55s (2728 frames) apart`,
-      `Lamp elbow: 2048 ticks at first and 2300 ticks at last, the least 2048 ticks at ${consoleMsOf(2719n)} and the most 2300 ticks at ${consoleMsOf(19_087n)}; it first changed 2048 to 2300 ticks, between ${consoleMsOf(16_359n)} and ${consoleMsOf(19_087n)} (frames 16359 and 19087); read a change's frames again to find it closer`,
+      `Lamp elbow (angles by the description): 2048 ticks (0.0°) at first and 2300 ticks (22.2°) at last, the least 2048 ticks (0.0°) at ${consoleMsOf(2719n)} and the most 2300 ticks (22.2°) at ${consoleMsOf(19_087n)}; ` +
+        `it first changed 2048 to 2300 ticks (0.0° to 22.2°), between ${consoleMsOf(16_359n)} and ${consoleMsOf(19_087n)} (frames 16359 and 19087); read a change's frames again to find it closer`,
       "Nothing is wrong with Lamp's elbow on site arc.",
     ]);
-    const change = { fromMs: consoleMsOf(16_359n), toMs: consoleMsOf(19_087n), fromFrame: 16_359, toFrame: 19_087, from: 2048, to: 2300 };
+    const change = { fromMs: consoleMsOf(16_359n), toMs: consoleMsOf(19_087n), fromFrame: 16_359, toFrame: 19_087, from: 2048, to: 2300, fromDeg: 0, toDeg: 22.154 };
     expect(said.signals).toEqual([
       {
         id: elbow,
         label: 'Lamp elbow',
         unit: 'ticks',
-        first: { atMs: consoleMsOf(2719n), value: 2048 },
-        last: { atMs: consoleMsOf(FRAMES - 1n), value: 2300 },
-        least: { atMs: consoleMsOf(2719n), value: 2048 },
-        most: { atMs: consoleMsOf(19_087n), value: 2300 },
+        first: { atMs: consoleMsOf(2719n), value: 2048, valueDeg: 0 },
+        last: { atMs: consoleMsOf(FRAMES - 1n), value: 2300, valueDeg: 22.154 },
+        least: { atMs: consoleMsOf(2719n), value: 2048, valueDeg: 0 },
+        most: { atMs: consoleMsOf(19_087n), value: 2300, valueDeg: 22.154 },
         firstChange: change,
         lastChange: change,
       },
@@ -616,12 +643,31 @@ describe('a signal\'s history, narrowed', () => {
     const full = result(await call('signals.history', { ...asked, detail: 'full' }));
     expect(full.signals[0]).toMatchObject(said.signals[0]);
     expect(full.signals[0].samples).toHaveLength(11);
+    // Each sample with its angle after its value.
+    expect(full.signals[0].samples.at(-1)).toEqual([consoleMsOf(FRAMES - 1n), 2300, 22.154]);
     expect(Object.keys(full.signals[0])).toEqual(expect.arrayContaining(['samples', 'steps', 'recorded', 'servo']));
     expect(full).not.toHaveProperty('wrong');
     expect(full.words).toBe(said.words.split('\n').slice(0, 2).join('\n'));
     for (const field of ['site', 'fromMs', 'toMs', 'clockOffsetMs', 'frames', 'samples', 'stepMs', 'framesApart']) {
       expect(said[field], field).toEqual(full[field]);
     }
+  });
+
+  it('gives degrees only for a joint\'s position, and says why a joint has none where its robot is described and its angles are not known', async () => {
+    // Catches degrees given beside a current, and a joint's angles left out with no word of why.
+    const { call } = site({ described: 'unread' });
+    const said = result(await call('signals.history', { signals: [{ robot: 'Lamp', joint: 'elbow' }, { robot: 'Lamp', joint: 'elbow', field: 'current' }, { bus: '5A02', motor: 1 }], samples: 4 }));
+    const why = "no angle by the description: the console has not read where the description has it begin and end";
+    expect(said.signals[0]).toMatchObject({ label: 'Lamp elbow', noAngle: why, first: { value: 2048 } });
+    expect(said.signals[0].first).not.toHaveProperty('valueDeg');
+    expect(said.words.split('\n')[1]).toMatch(new RegExp(`^Lamp elbow \\(${why}\\): 2048 ticks at first`));
+    // A current is no angle, and a robot the console has no description of has none either: nothing is said of degrees.
+    for (const signal of said.signals.slice(1)) {
+      expect(signal).not.toHaveProperty('noAngle');
+      expect(signal.first).not.toHaveProperty('valueDeg');
+    }
+    expect(said.words.split('\n')[2]).toMatch(/^Lamp elbow · current: /);
+    expect(said.words.split('\n')[3]).toMatch(/^SO-101 follower motor 1: /);
   });
 
   it('answers only what is wrong where it would read for "problems", and reads nothing of the station for it', async () => {
@@ -655,7 +701,7 @@ describe('a signal\'s history, narrowed', () => {
     expect(said.toMs).toBe(consoleMsOf(FRAMES - 1n));
     expect(said.samples).toBe(7);
     expect(reads).toHaveLength(1);
-    expect(said.words.split('\n')[1]).toMatch(/^Lamp elbow: 2300 ticks in every sample/);
+    expect(said.words.split('\n')[1]).toMatch(/^Lamp elbow \(angles by the description\): 2300 ticks \(22\.2°\) in every sample/);
   });
 
   it('reads "ago" anew once its read is in, since now has moved on; and the same call on its way is answered from one read', async () => {

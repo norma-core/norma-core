@@ -21,7 +21,7 @@ import { SERVO_FIELDS, type ServoField } from '../session/readings.ts';
 import type { SeriesSlice, WindowData } from '../timeline/history.ts';
 import { onConsoleClock, onStationClock } from '../timeline/merge.ts';
 import { asAgent, receiptAnswer, type AgentAnswer, type SignalWorld, type SiteWorld, type World } from './methods.ts';
-import { jointNamed, readingNamed, robotNamed, signalLabel } from './names.ts';
+import { anglesFor, degreesSaid, jointNamed, jointOfMotor, readingNamed, robotNamed, robotOfBus, signalLabel } from './names.ts';
 import type { Problem } from './problems.ts';
 import { detailAsked, whereSaid, wrongIn } from './reads.ts';
 
@@ -373,10 +373,12 @@ export async function oneAtATime<T>(site: string, work: () => Promise<T>): Promi
 /** A value as it was recorded, as many digits as a lane's sample holds (a 32-bit float's). */
 const valueSaid = (value: number): number => Number(value.toPrecision(7));
 
-type Sample = [atMs: number, value: number | null];
-type Moment = { atMs: number; value: number };
-/** A change between two recorded samples: the moments and the frames it fell between, and the value either side. */
-type Step = { fromMs: number; toMs: number; fromFrame: number; toFrame: number; from: number; to: number };
+/** A sample: its moment and its value, and for a joint's position the angle by the description that value is, null where the value is. */
+type Sample = [atMs: number, value: number | null] | [atMs: number, value: number | null, degrees: number | null];
+/** A value and when it was, with the angle by the description it is where the signal is a joint's position. */
+type Moment = { atMs: number; value: number; valueDeg?: number };
+/** A change between two recorded samples: the moments and the frames it fell between, and the value either side, with the angles by the description they are where the signal is a joint's position. */
+type Step = { fromMs: number; toMs: number; fromFrame: number; toFrame: number; from: number; to: number; fromDeg?: number; toDeg?: number };
 
 /** What one signal was over the samples read, as `seriesSaid` tells it. */
 export interface SeriesSaid {
@@ -405,9 +407,11 @@ export interface SeriesSaid {
  * What one signal was over the samples read: each sample on the console's
  * clock, the first and the last value, the least and the most and when
  * each was, its first and last change, and its largest changes, each change
- * with the two moments and the two frames it fell between.
+ * with the two moments and the two frames it fell between. `angle`, given
+ * for a joint's position, is the angle by the description of a value: every
+ * value is then given with its angle beside it.
  */
-export function seriesSaid(slice: SeriesSlice | undefined, frames: readonly bigint[], offsetMs: number): SeriesSaid {
+export function seriesSaid(slice: SeriesSlice | undefined, frames: readonly bigint[], offsetMs: number, angle?: (value: number) => number): SeriesSaid {
   const samples: Sample[] = [];
   const recorded: Array<Moment & { frame: number }> = [];
   // The last sample that held nothing before the first that held something.
@@ -421,7 +425,7 @@ export function seriesSaid(slice: SeriesSlice | undefined, frames: readonly bigi
       const atMs = Math.round(onConsoleClock(time, offsetMs));
       const value = Number.isFinite(slice.values[index]!) ? valueSaid(slice.values[index]!) : null;
       const frame = Number(frames[index] ?? -1n);
-      samples.push([atMs, value]);
+      samples.push(angle ? [atMs, value, value === null ? null : angle(value)] : [atMs, value]);
       if (value !== null) {
         recorded.push({ atMs, value, frame });
       } else if (recorded.length === 0) {
@@ -429,7 +433,7 @@ export function seriesSaid(slice: SeriesSlice | undefined, frames: readonly bigi
       }
     }
   }
-  const moment = (found: Moment | undefined): Moment | null => (found ? { atMs: found.atMs, value: found.value } : null);
+  const moment = (found: Moment | undefined): Moment | null => (found ? { atMs: found.atMs, value: found.value, ...(angle ? { valueDeg: angle(found.value) } : {}) } : null);
   let least: Moment | undefined;
   let most: Moment | undefined;
   for (const found of recorded) {
@@ -446,7 +450,7 @@ export function seriesSaid(slice: SeriesSlice | undefined, frames: readonly bigi
     const a = recorded[index - 1]!;
     const b = recorded[index]!;
     if (a.value !== b.value) {
-      changes.push({ fromMs: a.atMs, toMs: b.atMs, fromFrame: a.frame, toFrame: b.frame, from: a.value, to: b.value });
+      changes.push({ fromMs: a.atMs, toMs: b.atMs, fromFrame: a.frame, toFrame: b.frame, from: a.value, to: b.value, ...(angle ? { fromDeg: angle(a.value), toDeg: angle(b.value) } : {}) });
     }
   }
   const steps = [...changes]
@@ -503,10 +507,30 @@ export function readPlan(first: bigint, last: bigint, samples: number, recording
 /** A value with its unit, as a sentence says it. */
 const withUnit = (value: number, unit: string | undefined): string => (unit ? `${value} ${unit}` : String(value));
 
-/** A change in words: from what to what, between which moments and frames, and whether those are neighbours. */
+/** A value as a sentence says it: with its unit, and with the angle by the description it is where it has one. */
+const valueWords = (moment: Moment, unit: string | undefined): string => `${withUnit(moment.value, unit)}${moment.valueDeg === undefined ? '' : ` (${degreesSaid(moment.valueDeg)})`}`;
+
+/** A change in words: from what to what, with the angles where they are said, between which moments and frames, and whether those are neighbours. */
 function changeWords(step: Step, unit: string | undefined): string {
   const frames = step.toFrame - step.fromFrame <= 1 ? `neighbouring frames ${step.fromFrame} and ${step.toFrame}` : `frames ${step.fromFrame} and ${step.toFrame}`;
-  return `${step.from} to ${withUnit(step.to, unit)}, between ${step.fromMs} and ${step.toMs} (${frames})`;
+  const angles = step.fromDeg === undefined || step.toDeg === undefined ? '' : ` (${degreesSaid(step.fromDeg)} to ${degreesSaid(step.toDeg)})`;
+  return `${step.from} to ${withUnit(step.to, unit)}${angles}, between ${step.fromMs} and ${step.toMs} (${frames})`;
+}
+
+/**
+ * How a signal's values are angles: for a servo's position of a joint the
+ * console has a description of, the angle by the description each position
+ * is, or why the joint has none; null for any other signal, a joint with no
+ * description among them, whose values are only themselves.
+ */
+function anglesOfSignal(info: SignalInfo | undefined, at: SiteWorld): ((position: number) => number) | { why: string } | null {
+  const servo = info?.servo;
+  if (!servo || servo.field !== 'position') {
+    return null;
+  }
+  const robot = robotOfBus(servo.bus, at.servos().robots());
+  const joint = robot ? jointOfMotor(servo.motor, robot) : null;
+  return joint === null || joint.mirror === null ? null : anglesFor(joint);
 }
 
 /** What a signal's history says, in a sentence: what it did, and where to look next. */
@@ -527,10 +551,10 @@ function historyWords(name: string, unit: string | undefined, said: SeriesSaid):
       ? `recorded in 1 of ${said.samples.length} samples, at ${recorded.fromMs} (frame ${recorded.fromFrame})${began}; `
       : `recorded in ${recorded.samples} of ${said.samples.length} samples, from ${recorded.fromMs} to ${recorded.toMs} (frames ${recorded.fromFrame} to ${recorded.toFrame})${began}; `;
   if (recorded.samples === 1) {
-    return `${name}: ${coverage}${withUnit(said.first.value, unit)}`;
+    return `${name}: ${coverage}${valueWords(said.first, unit)}`;
   }
   if (said.firstChange === null || said.lastChange === null || said.steps.length === 0) {
-    return `${name}: ${coverage}${withUnit(said.first.value, unit)} in ${partly ? 'each of them' : 'every sample'}; a change that came and went between two samples is not seen, so read a shorter stretch to look closer`;
+    return `${name}: ${coverage}${valueWords(said.first, unit)} in ${partly ? 'each of them' : 'every sample'}; a change that came and went between two samples is not seen, so read a shorter stretch to look closer`;
   }
   const largest = said.steps.reduce((best, step) => (Math.abs(step.to - step.from) > Math.abs(best.to - best.from) ? step : best));
   const told = [`it first changed ${changeWords(said.firstChange, unit)}`];
@@ -544,8 +568,8 @@ function historyWords(name: string, unit: string | undefined, said: SeriesSaid):
     ? 'read a change\'s frames again to find it closer'
     : 'sites.seek to a change\'s second moment shows it just after';
   return (
-    `${name}: ${coverage}${withUnit(said.first.value, unit)} at first and ${withUnit(said.last.value, unit)} at last, ` +
-    `the least ${withUnit(said.least.value, unit)} at ${said.least.atMs} and the most ${withUnit(said.most.value, unit)} at ${said.most.atMs}; ` +
+    `${name}: ${coverage}${valueWords(said.first, unit)} at first and ${valueWords(said.last, unit)} at last, ` +
+    `the least ${valueWords(said.least, unit)} at ${said.least.atMs} and the most ${valueWords(said.most, unit)} at ${said.most.atMs}; ` +
     `${told.join('; ')}; ${closer}`
   );
 }
@@ -587,8 +611,11 @@ function wrongWhere(asked: Record<string, unknown>, at: SiteWorld, world: World)
  * `sites.seek` counts them, and read from then until now). The summary is the sentence of each signal,
  * and beside it the signal's first, last, least and most value and its
  * first and last change; in full, its samples too, its largest changes and
- * where in the stretch it was recorded. The problems are only what is wrong
- * where it would read, and nothing is read for them.
+ * where in the stretch it was recorded. A servo's position of a joint the
+ * console has a description of is given in degrees by the description beside
+ * every value in ticks, in the sentence too; where the joint has no angle,
+ * why is said in their place. The problems are only what is wrong where it
+ * would read, and nothing is read for them.
  */
 async function history(params: unknown, at: SiteWorld, world: World): Promise<AgentAnswer> {
   const asked = isRecord(params) ? params : {};
@@ -709,15 +736,31 @@ async function history(params: unknown, at: SiteWorld, world: World): Promise<Ag
   const words: string[] = [];
   const told = ids.map((id) => {
     const info = infoOf(at, id);
-    const said = seriesSaid(data.series.get(id), data.frames, offset);
-    words.push(historyWords(nameOf(at, id), info?.unit, said));
+    // A joint's position is given in degrees by the description beside its ticks, each value with its angle; where the joint has no angle, why is said once.
+    const angles = anglesOfSignal(info, at);
+    const angle = typeof angles === 'function' ? angles : undefined;
+    const noAngle = angles !== null && 'why' in angles ? { noAngle: `no angle by the description: ${angles.why}` } : {};
+    const said = seriesSaid(data.series.get(id), data.frames, offset, angle);
+    const name = nameOf(at, id);
+    words.push(historyWords(angles === null ? name : `${name} (${angle ? 'angles by the description' : noAngle.noAngle})`, info?.unit, said));
     if (level.detail === 'full') {
-      return { ...signalSaid(info, id, at), ...said };
+      return { ...signalSaid(info, id, at), ...noAngle, ...said };
     }
     // The samples are the bulk of an answer, and its largest changes the next: the summary has the sentence, which says the largest,
     // and beside it what the signal is called, its first, last, least and most value and its first and last change.
     const { id: _id, label, unit } = signalSaid(info, id, at);
-    return { id, ...(label === undefined ? {} : { label }), ...(unit === undefined ? {} : { unit }), first: said.first, last: said.last, least: said.least, most: said.most, firstChange: said.firstChange, lastChange: said.lastChange };
+    return {
+      id,
+      ...(label === undefined ? {} : { label }),
+      ...(unit === undefined ? {} : { unit }),
+      ...noAngle,
+      first: said.first,
+      last: said.last,
+      least: said.least,
+      most: said.most,
+      firstChange: said.firstChange,
+      lastChange: said.lastChange,
+    };
   });
   // A real station records a frame a millisecond or more often: neighbouring frames were said to be "0ms" apart.
   const span =
