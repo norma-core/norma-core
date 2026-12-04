@@ -131,6 +131,9 @@ async function sampleBench(both = true) {
   return { model, sites, world: reading, call, read };
 }
 
+/** An answer with every number in it taken as one: what two reads of the same thing a moment apart have alike. */
+const shapeOf = (text: string): string => text.replace(/\d+/g, '0');
+
 /** The length of a direction: 1 for a unit vector. */
 const lengthOf = (vector: { x: number; y: number; z: number }): number => Math.hypot(vector.x, vector.y, vector.z);
 const dot = (a: { x: number; y: number; z: number }, b: { x: number; y: number; z: number }): number => a.x * b.x + a.y * b.y + a.z * b.z;
@@ -157,9 +160,10 @@ describe('the reads on the sample bench', () => {
       const full = await read(method, { ...params, detail: 'full' }, site);
       expect(summary.length, `${method} ${site ?? ''}: ${summary}`).toBeLessThan(2000);
       expect(full.length, `${method} ${site ?? ''}`).toBeGreaterThan(2 * summary.length);
-      // What is answered where no detail is said is the summary.
+      // What is answered where no detail is said is the summary. The two are read a moment apart, so a reading's age or
+      // a moment may have another digit: they are the same answer with every number taken as one.
       // oxlint-disable-next-line no-await-in-loop
-      expect((await read(method, { ...params, detail: 'summary' }, site)).length, method).toBe(summary.length);
+      expect(shapeOf(await read(method, { ...params, detail: 'summary' }, site)), method).toBe(shapeOf(summary));
     }
   });
 
@@ -203,7 +207,7 @@ describe('the reads on the sample bench', () => {
   it('answer "problems" in under 200 characters where nothing is wrong', async () => {
     // Catches the cheapest read costing as much as a summary on a bench that is well: it is the one an agent makes before each step.
     const { call, read, model } = await sampleBench(false);
-    expect((await call('bench.apply', { op: 'setCamera', key: 'Camera 1', change: { place: { at: { x: 0, y: 0.6, z: 0.4 } } } })).ok).toBe(true);
+    expect((await call('bench.place', { thing: 'Camera 1', at: { x: 0, y: 0.6, z: 0.4 } })).ok).toBe(true);
     // The screen has drawn the change, as a console's renderer says it has a frame later.
     model.drawn = { change: model.changes.latest, atMs: model.changes.now() };
     const lane = 'data.cpu[0].usage';
