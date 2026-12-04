@@ -5,6 +5,9 @@
  * it reads what each site has, asks what it may place, changes the tree of
  * station one edit at a time or whole, and can put the screen back as it
  * stood after any change (`console.restore`), which is the one way back.
+ * A change may be asked for a later moment: that is said beside the call,
+ * and held where the calls arrive (`held.ts`), so no method here finds a
+ * moment among its parameters. What is held is read and dropped here.
  *
  * Nothing here knows where a call came from (a link, a script, a panel in the
  * console) or how it reaches the screen: it reads the console's sites and
@@ -38,6 +41,7 @@ import type { ViewVisibilityReport } from '../hud/visibility.ts';
 import type { SettleReport } from '../hud/settle.ts';
 import { sketchLayout } from '../hud/scene.ts';
 import { applyProblems, operationsNamed, type BenchForAgent } from './bench.ts';
+import { callSaid, spanSaid, type Holding, type Waiting } from './held.ts';
 import { robotNamed, stationCameraNamed, targetsNamed, type NamedRobot } from './names.ts';
 // The methods and what each takes are said once, where the MCP server in the main process reads them too.
 export { METHODS } from '../../shared/agent-methods.ts';
@@ -250,7 +254,9 @@ export interface World {
    * into one change, made by the agent.
    */
   changes(): ChangeLog;
-  /** When it is, the latest change made, and the latest a frame drawn shows: what every answer says of itself. */
+  /** The changes asked for a later moment and held until it comes: what waits, and the dropping of it. */
+  held(): Holding;
+  /** When it is, the latest change made, the latest a frame drawn shows, and how many changes are held where any is: what every answer says of itself. */
   stamp(): ConsoleStamp;
   /**
    * Puts the screen's arrangement back as it stood after a change, 0 being
@@ -330,6 +336,13 @@ export function receiptAnswer(receipt: Change | null, kept: { problems?: string[
 /** How often a change not yet drawn is looked for again, in milliseconds. */
 const WAIT_POLL_MS = 50;
 
+/**
+ * The longest a wait sleeps towards a held change before it looks again, in
+ * milliseconds: what is held may be dropped meanwhile, or an earlier change
+ * asked for.
+ */
+const HELD_LOOK_MS = 250;
+
 /** How the waiting lets time pass: the page's own timer, unless a test answers with a clock of its own. */
 export type Sleep = (ms: number) => Promise<void>;
 
@@ -341,6 +354,12 @@ export type Sleep = (ms: number) => Promise<void>;
  * is in it), the screen has drawn it, and nothing on the screen is still on
  * its way as the screen itself judges (`world.settle`). A drawing that is
  * failing is answered at once: waiting would show nothing more.
+ *
+ * Where no change is named, the changes held for a later moment are waited
+ * for too, and the latest change is whichever is the latest by then: a held
+ * change gets its number as it is made. So it is done once nothing is held
+ * and the last of them made is drawn and at rest. A wait that names its
+ * change waits for that one, whatever is held.
  */
 export async function consoleWait(params: unknown, world: World, sleep: Sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))): Promise<AgentAnswer> {
   const asked = (params ?? {}) as Record<string, unknown>;
@@ -353,42 +372,55 @@ export async function consoleWait(params: unknown, world: World, sleep: Sleep = 
     return fail(`"timeout" is how long to wait at most, in seconds: ${WAIT_SECONDS.least} to ${WAIT_SECONDS.most}`);
   }
   const log = world.changes();
-  const change = asked.change ?? log.latest;
-  if (typeof change !== 'number' || !Number.isInteger(change) || change < 0) {
+  const named = asked.change ?? null;
+  if (named !== null && (typeof named !== 'number' || !Number.isInteger(named) || named < 0)) {
     return fail('"change" is the number of a change, as its receipt gives it: 0 for the console as it was found when it started, or more');
   }
-  if (change > log.latest) {
-    return fail(`there is no change ${change} yet: the latest is ${log.latest}`);
+  if (named !== null && named > log.latest) {
+    return fail(`there is no change ${named} yet: the latest is ${log.latest}`);
   }
-  // Null for the console as found, and for a change no longer kept: nothing is known to glide, and the screen's own word is waited for.
-  const doneAtMs = log.get(change)?.doneAtMs ?? null;
   const timeoutMs = seconds * 1000;
   const start = log.now();
+  // Whether anything was held as the waiting began: said where it ends with nothing held.
+  const heldFirst = named === null && world.held().waiting().length > 0;
   let screen = await world.settle(timeoutMs);
   for (;;) {
     const now = log.now();
     const waitedMs = Math.round(now - start);
+    // With no change named it is the latest there is by now, and what is held is still to come.
+    const change = named ?? log.latest;
+    const held = named === null ? world.held().waiting() : [];
+    // Null for the console as found, and for a change no longer kept: nothing is known to glide, and the screen's own word is waited for.
+    const doneAtMs = log.get(change)?.doneAtMs ?? null;
     const gliding = doneAtMs !== null && now < doneAtMs;
     const still = [
+      ...held.map((one) => `${callSaid(one)} is held until ${clockOf(one.atMs)}`),
       ...(world.stamp().drawn < change ? [`change ${change} is not drawn yet`] : []),
       ...(gliding ? [`change ${change} is on its way until ${clockOf(doneAtMs)}`] : []),
       ...screen.still,
     ];
     const frame = typeof screen.frameAtMs === 'number' ? { frameAtMs: screen.frameAtMs } : {};
-    const said = { change, waitedMs, still, doneAtMs, ...frame };
+    const said = { change, waitedMs, still, doneAtMs, ...frame, ...(held.length > 0 ? { waiting: held } : {}) };
     if (screen.failing && screen.failing.length > 0) {
       return ok({ done: false, ...said, failing: screen.failing, words: `The screen is not drawing what it was sent, so change ${change} cannot be waited for: ${screen.failing.join('; ')}.` });
     }
     if (still.length === 0) {
-      return ok({ done: true, ...said, words: `Change ${change} is done: the screen has drawn it and is at rest.` });
+      const made = heldFirst ? ' Nothing is held any more: console.changes says what became of what was.' : '';
+      return ok({ done: true, ...said, words: `Change ${change} is done: the screen has drawn it and is at rest.${made}` });
     }
     // The screen's own waiting ends unsettled only where its time ran out.
     if (!screen.settled || waitedMs >= timeoutMs) {
-      return ok({ done: false, ...said, words: `Change ${change} is not done after ${(waitedMs / 1000).toFixed(1)} s; still on its way: ${still.join('; ')}.` });
+      // Where something is still held, it is not the latest change that is not done: that one may well be.
+      const what = held.length > 0 ? 'Not done' : `Change ${change} is not done`;
+      return ok({ done: false, ...said, words: `${what} after ${(waitedMs / 1000).toFixed(1)} s; still on its way: ${still.join('; ')}.` });
     }
-    // The screen is at rest and the change is not done: its glide is slept through to its end, and a change not yet drawn is looked for again soon.
+    // The screen is at rest and something is not done. A glide is slept through to its end, and a change not yet drawn is looked for again soon.
+    // A held change is slept towards and looked at again before long; one whose moment has come is being made, and is looked for again soon.
+    const first = held[0];
+    const forHeld = first === undefined ? Infinity : first.atMs > now ? Math.min(first.atMs - now, HELD_LOOK_MS) : WAIT_POLL_MS;
+    const forChange = gliding ? doneAtMs - now : first === undefined ? WAIT_POLL_MS : Infinity;
     // oxlint-disable-next-line no-await-in-loop
-    await sleep(Math.max(1, Math.min(timeoutMs - waitedMs, gliding ? doneAtMs - now : WAIT_POLL_MS)));
+    await sleep(Math.max(1, Math.min(timeoutMs - waitedMs, forChange, forHeld)));
     const left = timeoutMs - (log.now() - start);
     // With no time left the screen is not asked again: it could only say it had no time to answer in, and it was at rest when last asked.
     if (left > 0) {
@@ -403,6 +435,9 @@ export async function consoleWait(params: unknown, world: World, sleep: Sleep = 
  * made, each as the log has it and as one line; every change kept where
  * none is named. It is how an agent that looked away reads what a person
  * did meanwhile: the number to ask from is in every answer it was given.
+ * It is also where what became of a change asked for a later moment is
+ * read, and what is still held for one: those are listed after the changes,
+ * in the order of their moments.
  */
 function consoleChanges(params: unknown, world: World): AgentAnswer {
   const asked = (params ?? {}) as Record<string, unknown>;
@@ -425,7 +460,17 @@ function consoleChanges(params: unknown, world: World): AgentAnswer {
     ...changes.map(changeLine),
   ];
   const none = log.latest === 0 ? 'No change has been made: the console is as it was found.' : `No change has been made since change ${since}.`;
-  return ok({ changes, ...(dropped ? { dropped } : {}), words: lines.length > 0 ? lines.join('\n') : none });
+  const waiting = world.held().waiting();
+  const now = log.now();
+  // One whose moment has come is being made: it is held until it is answered.
+  const held = waiting.map((one) => `Held until ${clockOf(one.atMs)}, ${one.atMs > now ? `in ${spanSaid(one.atMs - now)}` : 'being made now'}: ${callSaid(one)}`);
+  return ok({ changes, ...(dropped ? { dropped } : {}), waiting, words: [lines.length > 0 ? lines.join('\n') : none, ...held].join('\n') });
+}
+
+/** The changes a restore dropped unmade, as one thing its change did: each by its call and the moment it was held for. */
+function droppedSaid(dropped: readonly Waiting[]): string {
+  const each = dropped.map((one) => `${callSaid(one)} at ${clockOf(one.atMs)}`).join('; ');
+  return `${dropped.length === 1 ? 'the change' : `the ${dropped.length} changes`} held for a later moment ${dropped.length === 1 ? 'is' : 'are'} dropped, unmade: ${each}`;
 }
 
 /**
@@ -435,6 +480,13 @@ function consoleChanges(params: unknown, world: World): AgentAnswer {
  * them. It takes the number and nothing else. It is the one way back: a
  * change is taken back by restoring to the number before it, and a restore
  * by restoring to the number before the restore.
+ *
+ * A restore that is made drops every change held for a later moment: each
+ * was asked for over the arrangement gone back from, and made after it
+ * would be made over another. The dropping is a part of the restore's
+ * change, so it is in the receipt and in the log, and a restore with
+ * nothing else to put back is a change for it. One that is refused drops
+ * nothing.
  */
 function consoleRestore(params: unknown, world: World): AgentAnswer {
   const asked = (typeof params === 'object' && params !== null && !Array.isArray(params) ? params : {}) as Record<string, unknown>;
@@ -446,12 +498,23 @@ function consoleRestore(params: unknown, world: World): AgentAnswer {
   if (typeof to !== 'number' || !Number.isInteger(to) || to < 0) {
     return fail('"to" is the number of a change, as its receipt gives it: the arrangement is put back as it stood after that change; 0 for the console as it was found when it started');
   }
-  const { made, receipt } = asAgent(world, () => world.restore(to));
+  const dropped: Waiting[] = [];
+  const { made, receipt } = asAgent(world, () => {
+    const back = world.restore(to);
+    if (!('problem' in back)) {
+      dropped.push(...world.held().drop());
+      if (dropped.length > 0) {
+        world.changes().record({ said: droppedSaid(dropped) });
+      }
+    }
+    return back;
+  });
   if ('problem' in made) {
     return fail(made.problem);
   }
   // A site that is not the one there was then is left, and said: in the words, and in `warnings` by its id.
-  return receiptAnswer(receipt, { warnings: sitesLeftSaid(made, to) }, 'Not put back');
+  const answer = receiptAnswer(receipt, { warnings: sitesLeftSaid(made, to) }, 'Not put back');
+  return answer.ok && dropped.length > 0 ? { ok: true, result: { ...(answer.result as Record<string, unknown>), dropped } } : answer;
 }
 
 /**

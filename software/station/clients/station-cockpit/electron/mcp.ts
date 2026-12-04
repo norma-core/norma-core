@@ -21,7 +21,7 @@
  * in the schema's description, and checked where it lands: the console
  * answers what was wrong in words, as it does on the link.
  */
-import { PANEL_ASK, WAIT_SECONDS, type PanelFrame, type PanelOnScreen } from '../shared/agent-methods';
+import { MOST_AHEAD_MS, MOST_HELD, PANEL_ASK, WAIT_SECONDS, isTimed, type PanelFrame, type PanelOnScreen } from '../shared/agent-methods';
 import type { AgentAnswer } from '../shared/bridge';
 import { behindSaid, clockOf, type ConsoleStamp } from '../shared/console-stamp';
 
@@ -58,9 +58,11 @@ export type RpcResponse = RpcResult | RpcError;
  * A call to the console. The site a call about one is for travels beside its
  * parameters (`site`, an id from `console_describe`): where none is named,
  * it is the first site's. A site is a station with its own bench and its own
- * recording.
+ * recording. So does the moment its change is to be made at (`atMs`, on the
+ * console's clock), as the caller wrote it: where none is said, it is made
+ * now.
  */
-export type Call = (method: string, params: unknown, site?: string) => Promise<AgentAnswer>;
+export type Call = (method: string, params: unknown, site?: string, atMs?: unknown) => Promise<AgentAnswer>;
 
 /** A picture of the console's window, as the main process takes it: the image as base64, with its type and its size in pixels. A rectangle takes just that part of the page. */
 export interface Capture {
@@ -107,6 +109,15 @@ const NOTHING: Schema = { type: 'object', properties: {}, additionalProperties: 
 const item = (description: string): Record<string, unknown> => ({ type: 'object', description });
 /** The site a call about one is for: an argument of the tools whose method is about one site. */
 const SITE: Record<string, unknown> = { type: 'string', description: 'the id of the site, as `console_describe` tells of it; the first site where none is named' };
+/**
+ * When a change is to be made: an argument of every tool that changes what
+ * the console shows (`TIMED`), and of no other. It is no parameter of the
+ * method: it travels beside them, as the site does.
+ */
+const AT: Record<string, unknown> = {
+  type: 'number',
+  description: `when this change is to be made: a moment on the console's clock, in milliseconds since the epoch, as \`console.nowMs\` in every answer gives it; ${MOST_AHEAD_MS / 60_000} minutes ahead at most. The call answers at once with what is waiting, and the change is made at that moment as a call made then would be. Made now where it is left out, or already past`,
+};
 /** The methods about one site, whose tools take that site beside their parameters. */
 export const SITED: readonly string[] = [
   'bench.describe',
@@ -488,7 +499,9 @@ async function settleForPicture(call: Call, wanted: boolean): Promise<PictureOf>
     const asked = await call('agent.describe', null);
     return { unsettled: '', ...(asked.console ? { stamp: asked.console } : {}) };
   }
-  const answer = await call('console.wait', { timeout: WAIT_FOR_PICTURE_S });
+  // The latest change is named, where the console says which it is: a wait that names none waits for the changes held for a later moment too, and a picture is of the screen as it is.
+  const latest = (await call('agent.describe', null)).console?.change;
+  const answer = await call('console.wait', { ...(latest === undefined ? {} : { change: latest }), timeout: WAIT_FOR_PICTURE_S });
   const stamp = answer.console ? { stamp: answer.console } : {};
   if (!answer.ok) {
     return { unsettled: ` It was taken without waiting for the screen to settle: ${answer.error.message}.`, ...stamp };
@@ -516,7 +529,9 @@ export function pictureSaid(found: Pick<PictureOf, 'stamp' | 'frameAtMs'>): stri
   }
   const frame = found.frameAtMs === undefined ? `taken at ${clockOf(stamp.nowMs)}` : `frame drawn at ${clockOf(found.frameAtMs)}`;
   const behind = stamp.drawn < stamp.change ? `: the picture is behind the latest change, ${stamp.change}, which is not drawn yet` : '';
-  return ` It shows change ${stamp.drawn}, ${frame}${behind}.`;
+  // What is held for a later moment is not made yet, so it is not in the picture: said, so that nobody looks for it there.
+  const held = stamp.waiting ? ` ${stamp.waiting === 1 ? 'One change is' : `${stamp.waiting} changes are`} held for a later moment, and not in it.` : '';
+  return ` It shows change ${stamp.drawn}, ${frame}${behind}.${held}`;
 }
 
 /**
@@ -602,10 +617,12 @@ export function toolsOf(methods: Methods): Tool[] {
       .map((method) => {
         const { what } = methods[method]!;
         const readOnly = ['describe', 'get', 'list', 'visibility', 'wait', 'changes', 'history'].some((word) => method.endsWith(word));
+        const schema = schemaOf(method, methods);
         return {
           name: method.replace('.', '_'),
           description: what,
-          inputSchema: schemaOf(method, methods),
+          // A tool that changes what the console shows may say when: the one argument that is none of its method's.
+          inputSchema: isTimed(method) ? { ...schema, properties: { ...schema.properties, atMs: AT } } : schema,
           annotations: { readOnlyHint: readOnly },
         };
       }),
@@ -614,26 +631,33 @@ export function toolsOf(methods: Methods): Tool[] {
 }
 
 /**
- * The method a tool names, the parameters to call it with, and the site it is
- * for. A tool's arguments are the method's, but for `layout_set`, which wraps
- * the tree; and a tool about one site's bench takes its site out of its
- * arguments, to travel beside the rest.
+ * The method a tool names, the parameters to call it with, the site it is
+ * for, and when its change is to be made. A tool's arguments are the
+ * method's, but for `layout_set`, which wraps the tree; a tool about one
+ * site's bench takes its site out of its arguments, to travel beside the
+ * rest; and `atMs` is taken out of any tool's, as it was written, so that
+ * the console answers a tool that takes none in words (motion, a read) and
+ * no method finds it among its parameters.
  */
-export function callOf(name: string, args: unknown): { method: string; params: unknown; site?: string } | null {
+export function callOf(name: string, args: unknown): { method: string; params: unknown; site?: string; atMs?: unknown } | null {
   const method = name.replace('_', '.');
+  // A moment written as null is none said, as a site is: the change is made now.
+  const when = isObject(args) && args.atMs !== undefined && args.atMs !== null ? { atMs: args.atMs } : {};
+  // The arguments without the moment: as they were given where they name none.
+  const given = isObject(args) && 'atMs' in args ? Object.fromEntries(Object.entries(args).filter(([field]) => field !== 'atMs')) : args;
   if (method === 'layout.set') {
-    const tree = (args as { tree?: unknown } | null)?.tree;
-    return tree === undefined ? null : { method, params: tree };
+    const tree = (given as { tree?: unknown } | null)?.tree;
+    return tree === undefined ? null : { method, params: tree, ...when };
   }
   if (!SITED.includes(method)) {
-    return { method, params: args ?? null };
+    return { method, params: given ?? null, ...when };
   }
-  const { site, ...rest } = (args ?? {}) as Record<string, unknown>;
+  const { site, ...rest } = (given ?? {}) as Record<string, unknown>;
   const params = Object.keys(rest).length === 0 ? null : rest;
   if (site === undefined || site === null) {
-    return { method, params };
+    return { method, params, ...when };
   }
-  return { method, params, site: typeof site === 'string' ? site : JSON.stringify(site) };
+  return { method, params, site: typeof site === 'string' ? site : JSON.stringify(site), ...when };
 }
 
 /** The screen, as a resource: the same picture the tool takes, at the window's own size. */
@@ -664,6 +688,7 @@ export const INSTRUCTIONS = [
   'If the console has no site yet, ask the person for a station address and call `sites_add` with it; `sites_remove` takes a site out, naming it. The console connects by itself, and attaching a station sends it nothing.',
   'Change the screen with `layout_apply`, one edit at a time; `console_restore` with the number before a change takes it back, whatever it changed. A tool that changes something answers with the change\'s receipt and nothing of the state after: its number, each thing it altered, and when the screen shows it at rest. What the console is now is read: the line drawing with `layout_get`, a bench with `bench_describe`, the cameras with `views_list`.',
   'Every change to what the console shows has a number, whoever made it: you, a person at the screen, or the station. A receipt gives the number of yours and `doneAtMs`, the moment the screen shows it at rest; `console_wait` with that number answers when it is done, or what is still on its way and until when. `console_changes` with the last number you read lists what was changed since, a person\'s changes among them. `console_restore` with a number puts the screen\'s arrangement back as it stood after that change (0: as the console was found) and says in its receipt whose changes it put back, a person\'s among them; it is itself a change, so restoring to the number before it undoes it. Every answer carries `console`: the console\'s clock (`nowMs`), the number of the latest change (`change`) and the number of the change the screen has drawn (`drawn`); a picture\'s caption says which change it shows.',
+  `A tool that changes the screen may say when: \`atMs\`, a moment on the console's clock (\`console.nowMs\` in every answer), beside its own arguments. You are slow between calls, so to land several changes on a beat, ask for each ahead of time. The call answers at once with what is waiting; the console makes the change at its moment as a call made then would be, and \`console_changes\` lists what is still held and says what became of each: the change it made and how late, or why it could not be made. \`console_wait\` with no change named waits for what is held, and \`console_restore\` drops it. At most ${MOST_HELD} are held, ${MOST_AHEAD_MS / 60_000} minutes ahead at most, and none outlives the console reloading or restarting; a moment already past is made at once, and says so. Motion is never set for a later moment: the servo tools refuse \`atMs\`.`,
   'The console assumes nothing about a bench beyond what it reads off the servo buses: which arms there are, what each is called, and where each robot and camera is (on the bench, a wall or a ceiling, or on another robot, turned any way) are yours to say, through `bench_apply` with a `place`, and so is what each is made of, with `materials` (an arm printed in orange, black servos); every fact says where it came from, and `bench_describe` says in words where each thing ended up and what it is made of.',
   'A component the built-in kinds do not have can be made with `component_define`, from parts that show signals, and placed like any other.',
   'Name things as the screen does: a robot by its label ("Lamp"), a joint by its name in the robot\'s description ("shoulder"), a station camera by its label, a servo\'s reading by its robot, joint and field. The keys and numbers a read gives go on working (a robot\'s "bus:…", a joint\'s number counted from 1 at the base, a camera\'s "camera:…"), and a label two things of a site share is refused with their keys. Answers give ticks and degrees together: a step\'s degrees are the servo\'s own, and an angle is "by the description", the angle the joint is drawn at and never a measurement.',
@@ -820,7 +845,7 @@ async function handle(request: RpcRequest, call: Call, server: ServerInfo, metho
         return fail(ERROR.params, `there is no tool ${JSON.stringify(args.name)}`, { available: toolsOf(methods).map((tool) => tool.name) });
       }
       // A tool that exists but cannot do what was asked is the tool's error, not the protocol's: an agent reads it and goes on.
-      return { jsonrpc: '2.0', id, result: toolResult(await call(made.method, made.params, made.site)) };
+      return { jsonrpc: '2.0', id, result: toolResult(await call(made.method, made.params, made.site, made.atMs)) };
     }
     case 'resources/list':
       return { jsonrpc: '2.0', id, result: { resources: resourcesOf().map(({ uri, name, description, mimeType }) => ({ uri, name, ...(description === undefined ? {} : { description }), mimeType })) } };

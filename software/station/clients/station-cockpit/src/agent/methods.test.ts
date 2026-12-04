@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { callAgent, consoleWait, servosOf, stamped, type AgentAnswer, type ServoWorld, type SignalWorld, type SiteWorld, type StationForAgent, type ViewWorld, type World } from './methods.ts';
 import { viewsCall } from './views.ts';
 import { benchForAgent, type BenchForAgent } from './bench.ts';
+import { Holding, type After, type Make } from './held.ts';
 import type { SignalInfo } from '../session/catalogue.ts';
 import { defaultTree } from '../layout/default.ts';
 import { treeToJson, type LayoutNode } from '../layout/tree.ts';
@@ -203,6 +204,8 @@ function world(others: string[] = []): World & {
 } {
   let tree: LayoutNode | null = null;
   const changes = new ChangeLog();
+  // What is asked for a later moment stays held: no moment comes in a test that does not move time.
+  const held = new Holding(changes, () => () => {});
   const note: Note = (changed, how) => void changes.record(changed, how);
   const added: string[] = [];
   const removed: string[] = [];
@@ -292,6 +295,7 @@ function world(others: string[] = []): World & {
     },
     settle: async () => ({ settled: true, waitedMs: 12, still: [] }),
     changes: () => changes,
+    held: () => held,
     stamp: () => ({ nowMs: changes.now(), change: changes.latest, drawn: changes.latest }),
     library: () => ({
       define: (value, problems) => {
@@ -358,15 +362,26 @@ const atRest = (timeoutMs: number): SettleReport =>
  * A world whose clock, drawn change and screen a test moves by hand: what
  * `console.wait` waits on. The screen is at rest unless `screen` answers
  * otherwise; time passes only where the waiting sleeps, or `screen` moves it.
+ * A change held for a later moment is made as the sleeping passes it.
  */
 function waiting(screen: (timeoutMs: number, at: { now: number; drawn: number }) => SettleReport = atRest) {
   const at = { now: T0, drawn: 0 };
   const changes = new ChangeLog(() => at.now);
   const asked: number[] = [];
   const slept: number[] = [];
+  const timers: { atMs: number; fire: () => void; off: boolean }[] = [];
+  const after: After = (ms, fire) => {
+    const timer = { atMs: at.now + ms, fire, off: false };
+    timers.push(timer);
+    return () => {
+      timer.off = true;
+    };
+  };
+  const held = new Holding(changes, after);
   const made: World = {
     ...world(),
     changes: () => changes,
+    held: () => held,
     stamp: () => ({ nowMs: at.now, change: changes.latest, drawn: Math.min(at.drawn, changes.latest) }),
     settle: async (timeoutMs) => {
       asked.push(timeoutMs);
@@ -376,8 +391,23 @@ function waiting(screen: (timeoutMs: number, at: { now: number; drawn: number })
   const sleep = async (ms: number): Promise<void> => {
     slept.push(ms);
     at.now += ms;
+    for (const timer of timers.filter((one) => !one.off && one.atMs <= at.now)) {
+      timer.off = true;
+      timer.fire();
+      // What a held change sets off as it is made runs out before the waiting looks again.
+      // oxlint-disable-next-line no-await-in-loop
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    }
   };
-  return { world: made, changes, at, asked, slept, wait: (params: unknown = null) => consoleWait(params, made, sleep) };
+  /** Holds a change for a moment: made then, it alters the console as the agent's change and answers its receipt. */
+  const hold = (method: string, atMs: number, said: string, glideMs = 0, site?: string): Promise<AgentAnswer> => {
+    const make: Make = async () => {
+      const { change } = changes.together(() => changes.record({ said }, { glideMs }), 'agent');
+      return { ok: true, result: { receipt: change, words: `Change ${change!.change}: ${said}.` } };
+    };
+    return held.answer({ method, atMs, ...(site === undefined ? {} : { site }) }, make);
+  };
+  return { world: made, changes, at, asked, slept, held, hold, wait: (params: unknown = null) => consoleWait(params, made, sleep) };
 }
 
 describe('waiting for a change', () => {
@@ -489,7 +519,107 @@ describe('waiting for a change', () => {
   });
 });
 
+describe('waiting for changes held for a later moment', () => {
+  it('waits, where no change is named, until every held change is made, drawn and at rest', async () => {
+    // The screen draws whatever is the latest change, as it does where nothing is wrong.
+    const found = waiting((_, at) => {
+      at.drawn = Number.MAX_SAFE_INTEGER;
+      return { settled: true, waitedMs: 0, still: [] };
+    });
+    await found.hold('views.camera', T0 + 1000, 'the camera looks down', 0, 'arc');
+    await found.hold('layout.apply', T0 + 2000, 'the panels are arranged anew', 400);
+    const said = result(await found.wait());
+    // The change it waited for is the last of them made: it got its number at its moment, and glided 400 ms on.
+    expect(said).toEqual({
+      done: true,
+      change: 2,
+      waitedMs: 2400,
+      still: [],
+      doneAtMs: T0 + 2400,
+      words: 'Change 2 is done: the screen has drawn it and is at rest. Nothing is held any more: console.changes says what became of what was.',
+    });
+    expect(found.changes.since().changes.map((change) => [change.change, change.atMs, change.forMs])).toEqual([
+      [1, T0 + 1000, T0 + 1000],
+      [2, T0 + 2000, T0 + 2000],
+    ]);
+    // Slept towards each moment, looking again every quarter of a second, then through the glide.
+    expect(found.slept).toEqual([250, 250, 250, 250, 250, 250, 250, 250, 400]);
+    expect(found.held.waiting()).toEqual([]);
+  });
+
+  it('says what is still held and until when where the time asked for ends first', async () => {
+    const found = waiting();
+    await found.hold('views.camera', T0 + 60_000, 'the camera looks down', 0, 'arc');
+    await found.hold('layout.apply', T0 + 61_000, 'the panels are arranged anew');
+    const said = result(await found.wait({ timeout: 1 }));
+    const still = [`views.camera for arc is held until ${clockOf(T0 + 60_000)}`, `layout.apply is held until ${clockOf(T0 + 61_000)}`];
+    expect(said).toEqual({
+      done: false,
+      change: 0,
+      waitedMs: 1000,
+      still,
+      doneAtMs: null,
+      waiting: [
+        { atMs: T0 + 60_000, method: 'views.camera', site: 'arc' },
+        { atMs: T0 + 61_000, method: 'layout.apply' },
+      ],
+      words: `Not done after 1.0 s; still on its way: ${still.join('; ')}.`,
+    });
+    // Nothing was made, and both are held as before.
+    expect(found.changes.latest).toBe(0);
+    expect(found.held.waiting()).toHaveLength(2);
+  });
+
+  it('waits only for the change named where one is, whatever is held', async () => {
+    const found = waiting();
+    found.changes.record({ site: 'arc', robot: 'bus:A|0', said: 'label is now "Lamp"' }, { by: 'agent' });
+    found.at.drawn = 1;
+    await found.hold('views.camera', T0 + 60_000, 'the camera looks down');
+    expect(result(await found.wait({ change: 1 }))).toEqual({ done: true, change: 1, waitedMs: 0, still: [], doneAtMs: T0, words: 'Change 1 is done: the screen has drawn it and is at rest.' });
+    expect(found.slept).toEqual([]);
+    expect(found.held.waiting()).toHaveLength(1);
+  });
+
+  it('does not sleep on to the moment of a change that was dropped while it waited', async () => {
+    // What is held is dropped as the screen is asked the second time: after the waiting first slept.
+    let asks = 0;
+    const found = waiting((timeoutMs) => {
+      asks += 1;
+      if (asks === 2) {
+        found.held.drop();
+      }
+      return atRest(timeoutMs);
+    });
+    await found.hold('views.camera', T0 + 20_000, 'the camera looks down');
+    const said = result(await found.wait({ timeout: 30 }));
+    expect(said).toMatchObject({ done: true, change: 0, waitedMs: 250, words: 'Change 0 is done: the screen has drawn it and is at rest. Nothing is held any more: console.changes says what became of what was.' });
+    expect(found.slept).toEqual([250]);
+  });
+});
+
 describe('the list of changes', () => {
+  it('lists what is held for a later moment after the changes, in the order of the moments', async () => {
+    const found = waiting();
+    const lamp = found.changes.record({ site: 'arc', robot: 'bus:A|0', said: 'label is now "Lamp"' }, { by: 'agent' })!;
+    await found.hold('layout.apply', T0 + 9000, 'the panels are arranged anew');
+    await found.hold('views.camera', T0 + 4200, 'the camera looks down', 0, 'arc');
+    const waitingNow = [
+      { atMs: T0 + 4200, method: 'views.camera', site: 'arc' },
+      { atMs: T0 + 9000, method: 'layout.apply' },
+    ];
+    expect(result(call('console.changes', null, found.world))).toEqual({
+      changes: [lamp],
+      waiting: waitingNow,
+      words: [`1. ${clockOf(T0)}, the agent: arc, robot bus:A|0: label is now "Lamp"`, `Held until ${clockOf(T0 + 4200)}, in 4.2 s: views.camera for arc`, `Held until ${clockOf(T0 + 9000)}, in 9.0 s: layout.apply`].join('\n'),
+    });
+    // Where nothing was changed since, that is said first, and what is held after it.
+    expect(result(call('console.changes', { since: 1 }, found.world))).toEqual({
+      changes: [],
+      waiting: waitingNow,
+      words: ['No change has been made since change 1.', `Held until ${clockOf(T0 + 4200)}, in 4.2 s: views.camera for arc`, `Held until ${clockOf(T0 + 9000)}, in 9.0 s: layout.apply`].join('\n'),
+    });
+  });
+
   it('lists the changes made after one, in order, each as logged and as one line, whoever made it', () => {
     const found = waiting();
     const lamp = found.changes.record({ site: 'arc', robot: 'bus:A|0', said: 'label is now "Lamp"' }, { by: 'agent' })!;
@@ -502,6 +632,7 @@ describe('the list of changes', () => {
     // Every change kept, where none is named.
     expect(result(call('console.changes', null, found.world))).toEqual({
       changes: [lamp, lanes, orbit, off],
+      waiting: [],
       words: [
         `1. ${clockOf(T0)}, the agent: arc, robot bus:A|0: label is now "Lamp"`,
         `2. ${clockOf(T0 + 2000)}, a person: arc, lane system/rx.cpu[0].usage: cpu[0].usage is pinned as a lane`,
@@ -519,9 +650,9 @@ describe('the list of changes', () => {
 
   it('says so where nothing has changed since', () => {
     const found = waiting();
-    expect(result(call('console.changes', null, found.world))).toEqual({ changes: [], words: 'No change has been made: the console is as it was found.' });
+    expect(result(call('console.changes', null, found.world))).toEqual({ changes: [], waiting: [], words: 'No change has been made: the console is as it was found.' });
     found.changes.record({ site: 'arc', robot: 'bus:A|0', said: 'label is now "Lamp"' }, { by: 'agent' });
-    expect(result(call('console.changes', { since: 1 }, found.world))).toEqual({ changes: [], words: 'No change has been made since change 1.' });
+    expect(result(call('console.changes', { since: 1 }, found.world))).toEqual({ changes: [], waiting: [], words: 'No change has been made since change 1.' });
   });
 
   it('says which changes are no longer kept, where more were made than it keeps', () => {
@@ -593,6 +724,45 @@ describe('going back to how the screen stood', () => {
     changed(call('layout.set', TREE, at));
     expect(call('console.restore', { to: 7 }, at)).toEqual({ ok: false, error: { message: 'there is no change 7 yet: the latest is 1' } });
     expect(layoutOf(at).default).toBe(false);
+  });
+
+  it('drops every change held for a later moment, and says each in its receipt, in its words and as a list', async () => {
+    const at = world();
+    const never: Make = () => Promise.reject(new Error('a dropped change is not made'));
+    const soon = at.changes().now() + 60_000;
+    changed(call('layout.set', TREE, at));
+    await at.held().answer({ method: 'views.camera', site: 'arc', atMs: soon }, never);
+    await at.held().answer({ method: 'layout.reset', atMs: soon + 1000 }, never);
+    const dropped = [
+      { atMs: soon, method: 'views.camera', site: 'arc' },
+      { atMs: soon + 1000, method: 'layout.reset' },
+    ];
+    const said = `the 2 changes held for a later moment are dropped, unmade: views.camera for arc at ${clockOf(soon)}; layout.reset at ${clockOf(soon + 1000)}`;
+    const back = result(call('console.restore', { to: 0 }, at));
+    expect(back.receipt).toMatchObject({ change: 2, by: 'agent', changed: [{ said: 'the panels are back as found; altered since by change 1 (the agent)' }, { said }] });
+    expect(back.words).toContain(`Change 2: the panels are back as found; altered since by change 1 (the agent); ${said}.`);
+    expect(back.dropped).toEqual(dropped);
+    expect(at.held().waiting()).toEqual([]);
+    // The log tells of it as of anything a change did.
+    expect(result(call('console.changes', { since: 1 }, at)).words).toContain(said);
+
+    // Back to the latest change there is nothing to put back: what it dropped is the change, and not that nothing changed.
+    await at.held().answer({ method: 'bench.orbit', atMs: soon }, never);
+    const only = result(call('console.restore', { to: 2 }, at));
+    expect(only).toEqual({
+      receipt: { change: 3, by: 'agent', atMs: expect.any(Number), doneAtMs: expect.any(Number), changed: [{ said: `the change held for a later moment is dropped, unmade: bench.orbit at ${clockOf(soon)}` }] },
+      words: `Change 3: the change held for a later moment is dropped, unmade: bench.orbit at ${clockOf(soon)}.`,
+      dropped: [{ atMs: soon, method: 'bench.orbit' }],
+    });
+    // The arrangement stood through it: going back to before it finds nothing to put back, and holds nothing again.
+    expect(result(call('console.restore', { to: 2 }, at))).toEqual({ words: 'Nothing changed: the console was already as asked.' });
+    expect(at.held().waiting()).toEqual([]);
+
+    // A restore that is refused drops nothing.
+    await at.held().answer({ method: 'bench.orbit', atMs: soon }, never);
+    expect(call('console.restore', { to: 9 }, at)).toMatchObject({ ok: false });
+    expect(call('console.restore', { to: '0' }, at)).toMatchObject({ ok: false });
+    expect(at.held().waiting()).toEqual([{ atMs: soon, method: 'bench.orbit' }]);
   });
 
   it('says the sites it left for not being the ones there were then, in its words and in warnings, by id', () => {

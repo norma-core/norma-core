@@ -151,7 +151,8 @@ describe('changes held for a later moment', () => {
     await holding.answer({ method: 'views.camera', atMs: T0 + 1000 }, making('after the slow one'));
     await to(T0 + 1500);
     expect(log.latest).toBe(0);
-    expect(holding.waiting().map((held) => held.method)).toEqual(['views.camera']);
+    // The one being made still counts as held: its moment has come, and its entry in the log has not.
+    expect(holding.waiting().map((held) => held.method)).toEqual(['sites.add', 'views.camera']);
     // One asked meanwhile for a moment that comes while the slow one is still being made is made after it too.
     await holding.answer({ method: 'sites.live', atMs: T0 + 1600 }, making('asked meanwhile'));
     await to(T0 + 1700);

@@ -4,7 +4,9 @@
  * kinds of caller with the same methods:
  *
  *   - `POST /rpc` with `{ method, params }`, answered with JSON, and
- *     `GET /events`, which streams what changes: `scripts/agent.mjs` uses these;
+ *     `GET /events`, which streams what changes: `scripts/agent.mjs` uses
+ *     these. Beside the parameters a call may name the site it is for
+ *     (`site`) and say when its change is to be made (`atMs`);
  *   - `POST /mcp`: the methods as tools of the Model Context Protocol, over
  *     its Streamable HTTP transport (`mcp.ts`), for any MCP client;
  *   - `GET /agent/<token>`: a Markdown guide to the console, with its API,
@@ -79,8 +81,8 @@ export interface AgentLinkOptions {
   /** Where the console keeps its settings: the token is written in a file there. */
   userData: string;
   /** Carries a call to the console and resolves with its answer; a rejection is the agent's to see, as words. */
-  /** Asks the console: `site` is the site a call about one is for, where the call named one. */
-  call: (method: string, params: unknown, site?: string) => Promise<AgentAnswer>;
+  /** Asks the console: `site` is the site a call about one is for, where the call named one, and `atMs` when its change is to be made, where the call said. */
+  call: (method: string, params: unknown, site?: string, atMs?: unknown) => Promise<AgentAnswer>;
   /** The port to stand on; where it is taken it is waited for a moment (a client's configuration names it), then any free one is, and `agent.json` says which. */
   port?: number;
   /** How long to wait for that port where it is taken; `PORT_WAIT_MS` where not said. */
@@ -278,16 +280,20 @@ export function startAgentLink(options: AgentLinkOptions): Promise<AgentLink> {
 
   /** `POST /rpc`: one call, one answer. */
   async function rpcCall(request: IncomingMessage, response: ServerResponse): Promise<void> {
-    let call: { method: unknown; params: unknown; site?: string };
+    let call: { method: unknown; params: unknown; site?: string; atMs?: unknown };
     try {
-      const body = (await readJson(request)) as { method?: unknown; params?: unknown; site?: unknown } | null;
+      const body = (await readJson(request)) as { method?: unknown; params?: unknown; site?: unknown; atMs?: unknown } | null;
       call = { method: body?.method, params: body?.params };
       // The site a call about one is for travels beside the parameters; where the body names none, the console takes the first site's.
       if (body?.site !== undefined && body?.site !== null) {
         call.site = typeof body.site === 'string' ? body.site : JSON.stringify(body.site);
       }
+      // So does the moment a change is to be made at, as it was written: the console says what is wrong with it. Where the body says none, the change is made now.
+      if (body?.atMs !== undefined && body?.atMs !== null) {
+        call.atMs = body.atMs;
+      }
       if (typeof call.method !== 'string') {
-        send(response, 400, { ok: false, error: { message: 'a call is { "method": "...", "params": ..., "site"?: "..." }' } });
+        send(response, 400, { ok: false, error: { message: 'a call is { "method": "...", "params": ..., "site"?: "...", "atMs"?: a moment on the console\'s clock }' } });
         return;
       }
     } catch (error) {
@@ -301,7 +307,7 @@ export function startAgentLink(options: AgentLinkOptions): Promise<AgentLink> {
       return;
     }
     const waitMs = answerMsOf(call.method, call.params);
-    const answered = await Promise.race([options.call(call.method, call.params, call.site), late({ ok: false, error: { message: `the console did not answer in ${waitMs / 1000} seconds` } } as AgentAnswer, waitMs)]);
+    const answered = await Promise.race([options.call(call.method, call.params, call.site, call.atMs), late({ ok: false, error: { message: `the console did not answer in ${waitMs / 1000} seconds` } } as AgentAnswer, waitMs)]);
     send(response, 200, answered);
   }
 

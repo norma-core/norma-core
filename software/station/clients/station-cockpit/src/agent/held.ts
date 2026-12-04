@@ -42,7 +42,7 @@ export interface Waiting {
 export interface Asked {
   method: string;
   site?: string;
-  atMs: unknown;
+  atMs?: unknown;
 }
 
 /** Makes a call as any call is made, with its checks and its events, and resolves with its answer. */
@@ -93,6 +93,12 @@ export class Holding {
   private callOff: (() => void) | null = null;
   /** True while the changes whose moment has come are being made, one after another. */
   private making = false;
+  /**
+   * The change being made now, where one is: its moment has come and its
+   * answer has not. It still counts as held, so that nobody is told nothing
+   * is held between its moment and its entry in the log.
+   */
+  private inHand: Held | null = null;
 
   /**
    * `log` is the console's log of changes: its clock is the clock every
@@ -104,12 +110,12 @@ export class Holding {
     private readonly after: After = pageTimer,
   ) {}
 
-  /** What is held, in the order it will be made. */
+  /** What is held, in the order it will be made: the one being made now first. */
   waiting(): Waiting[] {
-    return this.held.map(told);
+    return [...(this.inHand ? [this.inHand] : []), ...this.held].map(told);
   }
 
-  /** Lets go of every change held, unmade, and gives them: whoever dropped them says so. */
+  /** Lets go of every change held, unmade, and gives them: whoever dropped them says so. The one being made now is past dropping. */
   drop(): Waiting[] {
     const dropped = this.held.map(told);
     this.held = [];
@@ -146,7 +152,7 @@ export class Holding {
     if (atMs - now > MOST_AHEAD_MS) {
       return fail(`"atMs" is ${spanSaid(atMs - now)} ahead, at ${clockOf(atMs)}: a change is held for ${MOST_AHEAD_MS / 60_000} minutes at most`);
     }
-    if (this.held.length >= MOST_HELD) {
+    if (this.waiting().length >= MOST_HELD) {
       return fail(`${MOST_HELD} changes are held already, and no more are taken: console.changes lists them, and console.restore drops them`);
     }
     const held: Held = { atMs, method, ...(site === undefined ? {} : { site }), make };
@@ -191,10 +197,13 @@ export class Holding {
           break;
         }
         this.held.shift();
+        this.inHand = next;
         // oxlint-disable-next-line no-await-in-loop
         await this.makeOne(next);
+        this.inHand = null;
       }
     } finally {
+      this.inHand = null;
       this.making = false;
       this.arm();
     }

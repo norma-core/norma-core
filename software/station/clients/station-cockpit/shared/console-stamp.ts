@@ -18,6 +18,12 @@ export interface ConsoleStamp {
    * window draws nothing.
    */
   drawn: number;
+  /**
+   * How many changes are held for a later moment (a call said `atMs`), the
+   * one being made now among them; there only where any is. `console.changes`
+   * lists them.
+   */
+  waiting?: number;
 }
 
 const pad = (value: number): string => String(value).padStart(2, '0');

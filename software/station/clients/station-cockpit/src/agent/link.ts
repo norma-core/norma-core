@@ -3,6 +3,8 @@
  * console holds them, put where `methods.ts` can answer from, and the calls
  * that arrive over the bridge answered one by one. The renderer only
  * answers: who may ask is the main process's to decide (`electron/agent.ts`).
+ * A call that says when it is to be made is the holding's to answer
+ * (`held.ts`): it is made here all the same, at its moment.
  */
 import type { ConsoleModel } from '../console/model.svelte.ts';
 import type { SiteModel } from '../console/site.svelte.ts';
@@ -19,6 +21,7 @@ import { servoCall } from './servos.ts';
 import { signalsCall } from './signals.ts';
 import { viewsCall } from './views.ts';
 import { benchForAgent } from './bench.ts';
+import { Holding } from './held.ts';
 import { panelAsked, type Screen } from './picture.ts';
 import { panelsOf } from '../console/panels.ts';
 import { qualified } from '../console/sites.ts';
@@ -34,6 +37,8 @@ const MOST_SIGNALS = 80;
  */
 export function agentWorld(model: ConsoleModel): World {
   const worlds = new Map<string, SiteWorld>();
+  // The changes asked for a later moment are held on the console's own clock, and what becomes of each is noted in its log.
+  const held = new Holding(model.changes);
   const worldOf = (site: SiteModel): SiteWorld => {
     const kept = worlds.get(site.id);
     if (kept) {
@@ -247,8 +252,12 @@ export function agentWorld(model: ConsoleModel): World {
       settleOnceDrawing(() => model.settle, timeoutMs, { now: () => performance.now(), wait: (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }),
     changes: () => model.changes,
     restore: (to) => model.restore(to),
+    held: () => held,
     // The change drawn is the renderer's word, never ahead of the log's: a scene is built at a change that has been made.
-    stamp: () => ({ nowMs: model.changes.now(), change: model.changes.latest, drawn: Math.min(model.drawn.change, model.changes.latest) }),
+    stamp: () => {
+      const waiting = held.waiting().length;
+      return { nowMs: model.changes.now(), change: model.changes.latest, drawn: Math.min(model.drawn.change, model.changes.latest), ...(waiting > 0 ? { waiting } : {}) };
+    },
     library: () => ({ define: (value, problems) => model.defineKind(value, problems), remove: (name) => model.removeKind(name) }),
     layout: () => {
       // As the console makes the default tree: from what each site has.
@@ -323,30 +332,41 @@ export function attachAgentLink(world: World, screen: Screen): () => void {
       return { ok: false, error: { message: `the console could not answer ${method}: ${error instanceof Error ? error.message : String(error)}` } };
     }
   };
-  return agent.onCall((call) => {
+  /** Makes a call as it stands when it is made, and tells whoever waits on events what it changed. */
+  const made = async (call: Pick<AgentCall, 'method' | 'params' | 'site'>): Promise<AgentAnswer> => {
+    const answer = await answerOf(call.method, call.params, call.site);
+    if (answer.ok && (call.method.startsWith('layout.') || call.method === 'bench.orbit' || call.method === 'console.restore')) {
+      // Whatever changed the tree is told to whoever waits on events, with what it is now.
+      const tree = world.layout().tree;
+      agent.event('layout', { by: call.method, tree: tree ? treeToJson(tree) : null });
+    }
+    if (answer.ok && call.method.startsWith('bench.') && call.method !== 'bench.describe') {
+      // The bench that changed is one site's: the one the call named, or the first.
+      agent.event('bench', { by: call.method, site: world.site(call.site)?.id });
+    }
+    if (answer.ok && (call.method === 'signals.pin' || call.method === 'signals.unpin')) {
+      // The lanes of one site changed: whoever waits on events is told which they are now.
+      const at = world.site(call.site);
+      agent.event('signals', { by: call.method, site: at?.id, lanes: at?.signals().lanes() ?? [] });
+    }
+    if (answer.ok && (call.method === 'sites.add' || call.method === 'sites.remove')) {
+      // A station was attached or let go: whoever waits on events is told which sites there are now.
+      agent.event('sites', { by: call.method, sites: world.sites().map((site) => site.id) });
+    }
+    return answer;
+  };
+  const stop = agent.onCall((call) => {
     void (async () => {
       // Every call is answered, whatever happened in answering it: an agent left waiting learns nothing.
-      const answer = await answerOf(call.method, call.params, call.site);
-      if (answer.ok && (call.method.startsWith('layout.') || call.method === 'bench.orbit' || call.method === 'console.restore')) {
-        // Whatever changed the tree is told to whoever waits on events, with what it is now.
-        const tree = world.layout().tree;
-        agent.event('layout', { by: call.method, tree: tree ? treeToJson(tree) : null });
-      }
-      if (answer.ok && call.method.startsWith('bench.') && call.method !== 'bench.describe') {
-        // The bench that changed is one site's: the one the call named, or the first.
-        agent.event('bench', { by: call.method, site: world.site(call.site)?.id });
-      }
-      if (answer.ok && (call.method === 'signals.pin' || call.method === 'signals.unpin')) {
-        // The lanes of one site changed: whoever waits on events is told which they are now.
-        const at = world.site(call.site);
-        agent.event('signals', { by: call.method, site: at?.id, lanes: at?.signals().lanes() ?? [] });
-      }
-      if (answer.ok && (call.method === 'sites.add' || call.method === 'sites.remove')) {
-        // A station was attached or let go: whoever waits on events is told which sites there are now.
-        agent.event('sites', { by: call.method, sites: world.sites().map((site) => site.id) });
-      }
+      // One that says when is answered by the holding: at once, and its change is made at its moment as it is made here.
+      const answer = call.atMs === undefined ? await made(call) : await world.held().answer(call, () => made(call));
       // Every answer says when it is and what state it shows, as it stands once the call is answered.
       agent.reply(call.id, stamped(answer, world.stamp()));
     })();
   });
+  return () => {
+    stop();
+    // What is held is the link's to make: with nobody answering, it is let go.
+    world.held().drop();
+  };
 }

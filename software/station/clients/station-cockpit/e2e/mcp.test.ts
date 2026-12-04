@@ -2,18 +2,18 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { answerAll, answerTo, parseError, readMessage, resourcesOf, toolResult, toolsOf, type Capture, type RpcResponse } from '../electron/mcp.ts';
+import { answerAll, answerTo, callOf, INSTRUCTIONS, parseError, pictureSaid, readMessage, resourcesOf, toolResult, toolsOf, type Capture, type RpcResponse } from '../electron/mcp.ts';
 import { agentFile, DEFAULT_PORT, mcpAnswerMs, startAgentLink, tokenFile } from '../electron/agent.ts';
 import { createServer } from 'node:net';
-import { ANSWER_MS, answerMsOf, METHODS, WAIT_MARGIN_MS } from '../shared/agent-methods.ts';
+import { ANSWER_MS, answerMsOf, METHODS, MOTION, TIMED, WAIT_MARGIN_MS } from '../shared/agent-methods.ts';
 import type { AgentAnswer } from '../shared/bridge';
 
 const server = { name: 'station-cockpit', version: '0.0.0-test' };
 /** A console that notes what it is asked and answers from a table. */
 function consoleAnswering(answers: Record<string, AgentAnswer> = {}) {
-  const asked: { method: string; params: unknown; site?: string }[] = [];
-  const call = async (method: string, params: unknown, site?: string): Promise<AgentAnswer> => {
-    asked.push({ method, params, ...(site === undefined ? {} : { site }) });
+  const asked: { method: string; params: unknown; site?: string; atMs?: unknown }[] = [];
+  const call = async (method: string, params: unknown, site?: string, atMs?: unknown): Promise<AgentAnswer> => {
+    asked.push({ method, params, ...(site === undefined ? {} : { site }), ...(atMs === undefined ? {} : { atMs }) });
     return answers[method] ?? { ok: true, result: { method, params } };
   };
   return { asked, call };
@@ -93,7 +93,8 @@ describe('the console as an MCP server', () => {
       inputSchema: { type: 'object', properties: { to: { type: 'integer', minimum: 0 } }, required: ['to'], additionalProperties: false },
       annotations: { readOnlyHint: false },
     });
-    expect(Object.keys(said.result.tools.find((tool) => tool.name === 'console_restore')!.inputSchema.properties!)).toEqual(['to']);
+    // Beside the number it may say when, as every tool that changes the screen may: that is no parameter of the method.
+    expect(Object.keys(said.result.tools.find((tool) => tool.name === 'console_restore')!.inputSchema.properties!)).toEqual(['to', 'atMs']);
     // The tools about one site's bench take a site beside what the method takes; the rest take none.
     const site = { type: 'string' };
     expect(said.result.tools.find((tool) => tool.name === 'bench_describe')!.inputSchema).toMatchObject({ type: 'object', description: expect.stringContaining('bench'), properties: { site }, additionalProperties: false });
@@ -201,6 +202,58 @@ describe('the console as an MCP server', () => {
     }
     expect(said.result.tools.find((tool) => tool.name === 'bench_apply')!.inputSchema.description).toContain('"op": "setCamera"');
     expect(said.result.tools.find((tool) => tool.name === 'component_define')!.inputSchema.description).toContain('"parts"');
+  });
+
+  it('lets every tool that changes the screen say when, beside its own arguments, and no other', async () => {
+    const { call, asked } = consoleAnswering();
+    const tools = toolsOf(METHODS);
+    const takes = (name: string): boolean => 'atMs' in (tools.find((tool) => tool.name === name)!.inputSchema.properties ?? {});
+    // The tools that may: every method that answers a receipt, the way back among them.
+    expect(tools.filter((tool) => takes(tool.name)).map((tool) => tool.name)).toEqual(tools.map((tool) => tool.name).filter((name) => (TIMED as readonly string[]).includes(name.replace('_', '.'))));
+    expect(takes('console_restore')).toBe(true);
+    expect(tools.find((tool) => tool.name === 'views_camera')!.inputSchema.properties!.atMs).toEqual({ type: 'number', description: expect.stringContaining("a moment on the console's clock, in milliseconds since the epoch") });
+    // Motion never does, nor a read, nor a picture.
+    for (const name of [...MOTION.map((method) => method.replace('.', '_')), 'console_wait', 'console_changes', 'layout_get', 'screenshot', 'view_snapshot']) {
+      expect(takes(name), name).toBe(false);
+    }
+    // No method's own parameters say it: it travels beside them.
+    for (const [method, said] of Object.entries(METHODS)) {
+      expect(said.params, method).not.toContain('"atMs"');
+    }
+
+    // The moment comes out of a tool's arguments as it was written, and the rest are the method's.
+    expect(callOf('views_camera', { site: 'arc', camera: 'main', orbit: 'overview', atMs: 1_760_000_005_000 })).toEqual({ method: 'views.camera', params: { camera: 'main', orbit: 'overview' }, site: 'arc', atMs: 1_760_000_005_000 });
+    expect(callOf('layout_set', { tree: { kind: 'bench' }, atMs: 1_760_000_005_000 })).toEqual({ method: 'layout.set', params: { kind: 'bench' }, atMs: 1_760_000_005_000 });
+    expect(callOf('layout_apply', { op: 'remove', kind: 'signals', atMs: 1_760_000_005_000 })).toEqual({ method: 'layout.apply', params: { op: 'remove', kind: 'signals' }, atMs: 1_760_000_005_000 });
+    expect(callOf('layout_reset', { atMs: 1_760_000_005_000 })).toEqual({ method: 'layout.reset', params: {}, atMs: 1_760_000_005_000 });
+    expect(callOf('sites_seek', { ago: 30, atMs: 1_760_000_005_000 })).toEqual({ method: 'sites.seek', params: { ago: 30 }, atMs: 1_760_000_005_000 });
+    expect(callOf('bench_orbit', { site: 'arc', atMs: 1_760_000_005_000 })).toEqual({ method: 'bench.orbit', params: null, site: 'arc', atMs: 1_760_000_005_000 });
+    // Out of a tool's that takes none too, so that the console refuses it in words: motion, and a read.
+    expect(callOf('servos_move', { site: 'arc', bus: 'SER', motor: 1, by: 10, atMs: 1_760_000_005_000 })).toEqual({ method: 'servos.move', params: { bus: 'SER', motor: 1, by: 10 }, site: 'arc', atMs: 1_760_000_005_000 });
+    expect(callOf('console_changes', { since: 3, atMs: 1_760_000_005_000 })).toEqual({ method: 'console.changes', params: { since: 3 }, atMs: 1_760_000_005_000 });
+    // As it was written, whatever it is: the console says what is wrong with it.
+    expect(callOf('views_camera', { atMs: '14:02:11' })).toEqual({ method: 'views.camera', params: null, atMs: '14:02:11' });
+    // Written as null it is not said, and the change is made now.
+    expect(callOf('views_camera', { camera: 'main', atMs: null })).toEqual({ method: 'views.camera', params: { camera: 'main' } });
+    expect(callOf('console_restore', { to: 3 })).toEqual({ method: 'console.restore', params: { to: 3 } });
+
+    // A tool's call carries it to the console beside the parameters.
+    await answerTo({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'views_camera', arguments: { site: 'arc', camera: 'main', orbit: 'overview', atMs: 1_760_000_005_000 } } }, call, server, METHODS);
+    expect(asked.at(-1)).toEqual({ method: 'views.camera', params: { camera: 'main', orbit: 'overview' }, site: 'arc', atMs: 1_760_000_005_000 });
+    await answerTo({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'layout_apply', arguments: { op: 'remove', kind: 'signals' } } }, call, server, METHODS);
+    expect(asked.at(-1)).toEqual({ method: 'layout.apply', params: { op: 'remove', kind: 'signals' } });
+    // What is waiting is read as any answer is: the words first, then the rest with when the answer is.
+    const held = toolResult({
+      ok: true,
+      result: { waiting: { atMs: 1_760_000_005_000, method: 'views.camera', site: 'arc' }, words: 'Held: views.camera for arc will be made at 14:02:11, in 5.0 s.' },
+      console: { nowMs: 1_760_000_000_000, change: 7, drawn: 7, waiting: 1 },
+    });
+    expect(held.isError).toBeUndefined();
+    expect(held.content[0]!.text.split('\n\n')[0]).toBe('Held: views.camera for arc will be made at 14:02:11, in 5.0 s.');
+    expect(JSON.parse(held.content[0]!.text.split('\n\n')[1]!)).toEqual({ waiting: { atMs: 1_760_000_005_000, method: 'views.camera', site: 'arc' }, console: { nowMs: 1_760_000_000_000, change: 7, drawn: 7, waiting: 1 } });
+    // A client is told of it as it connects.
+    expect(INSTRUCTIONS).toContain('`atMs`');
+    expect(INSTRUCTIONS).toContain('At most 32 are held, 10 minutes ahead at most');
   });
 
   it('calls the method a tool names with the arguments it was given, and reads the result as a person would', async () => {
@@ -332,11 +385,11 @@ describe('the console as an MCP server', () => {
     expect((await shot({ scale: 0.5, format: 'jpeg' })).result).toEqual({ content: [{ type: 'text', text: "The console's window as it is now, 808 × 508 pixels: smaller than its own size." }, { type: 'image', data: Buffer.from('a picture').toString('base64'), mimeType: 'image/jpeg' }] });
     expect(taken.at(-1)).toEqual({ scale: 0.5, format: 'jpeg' });
     expect((await shot({ scale: 2 })).result.content[0]).toMatchObject({ text: expect.stringContaining('larger than its own size') });
-    // The picture is taken where the window is, not asked of the page; the page is asked only to settle first.
-    expect(asked).toEqual([1, 2, 3].map(() => ({ method: 'console.wait', params: { timeout: 3 } })));
+    // The picture is taken where the window is, not asked of the page; the page is asked only which change is its latest, and to settle first.
+    expect(asked).toEqual([1, 2, 3].flatMap(() => [{ method: 'agent.describe', params: null }, { method: 'console.wait', params: { timeout: 3 } }]));
     // Taken at once where asked not to wait: the console is asked only what its screen shows, which every answer says.
     expect((await shot({ settle: false })).result.content[0]).toMatchObject({ text: "The console's window as it is now, 1616 × 1016 pixels: its own size." });
-    expect(asked.slice(3)).toEqual([{ method: 'agent.describe', params: null }]);
+    expect(asked.slice(6)).toEqual([{ method: 'agent.describe', params: null }]);
 
     // What is asked for wrongly is the protocol's error, said so that an agent corrects it; and nothing is taken for it.
     const wrong = async (args: unknown, message: string) => {
@@ -369,6 +422,11 @@ describe('the console as an MCP server', () => {
     expect(stale.result.content[0]!.text).toBe(
       "The console's window as it is now, 1616 × 1016 pixels: its own size. It shows change 38, frame drawn at 14:01:43: the picture is behind the latest change, 41, which is not drawn yet. The screen had not settled after 3 s; still on its way: the latest change is not yet sent to be drawn.",
     );
+    // It waited for the latest change by its number: a wait that names none waits for the changes held for a later moment too, and a picture is of the screen as it is.
+    expect(behind.asked.at(-1)).toEqual({ method: 'console.wait', params: { change: 41, timeout: 3 } });
+    // What is held is not in the picture, and the caption says so.
+    expect(pictureSaid({ stamp: { nowMs: at, change: 41, drawn: 41, waiting: 1 } })).toBe(' It shows change 41, taken at 14:02:43. One change is held for a later moment, and not in it.');
+    expect(pictureSaid({ stamp: { nowMs: at, change: 41, drawn: 41, waiting: 3 }, frameAtMs: at })).toBe(' It shows change 41, frame drawn at 14:02:43. 3 changes are held for a later moment, and not in it.');
     // Taken at once, it says when it was taken: nobody was asked when the frame was drawn.
     const atOnce = (await answerTo({ jsonrpc: '2.0', id: 17, method: 'tools/call', params: { name: 'screenshot', arguments: { settle: false } } }, behind.call, withScreen, METHODS)) as { result: { content: { text?: string }[] } };
     expect(atOnce.result.content[0]!.text).toBe("The console's window as it is now, 1616 × 1016 pixels: its own size. It shows change 38, taken at 14:02:43: the picture is behind the latest change, 41, which is not drawn yet.");
@@ -645,10 +703,11 @@ describe('the link as an HTTP endpoint', () => {
   };
   const links: Awaited<ReturnType<typeof startAgentLink>>[] = [];
   const start = async (userData: string, port?: number, answers: Record<string, AgentAnswer> = {}, waitMs = 0, capture?: Capture) => {
-    const { call } = consoleAnswering(answers);
+    const { call, asked } = consoleAnswering(answers);
     const link = await startAgentLink({ userData, call, port, server, portWaitMs: waitMs, capture });
     links.push(link);
-    return link;
+    // With what the console was asked, in its order.
+    return Object.assign(link, { asked });
   };
   const post = (url: string, body: string, headers: Record<string, string> = {}) =>
     fetch(url, { method: 'POST', headers: { 'content-type': 'application/json', ...headers }, body });
@@ -777,6 +836,20 @@ describe('the link as an HTTP endpoint', () => {
     // The other two ways in are as they were.
     const answer = await post(`${url}/rpc`, JSON.stringify({ method: 'layout.get', params: null }), auth);
     expect(await answer.json()).toMatchObject({ ok: true, result: { default: true } });
+    // A call on /rpc says the site it is for and when its change is to be made beside its parameters, and both reach the console so.
+    const timed = await post(`${url}/rpc`, JSON.stringify({ method: 'views.camera', params: { camera: 'main', orbit: 'overview' }, site: 'arc', atMs: 1_760_000_005_000 }), auth);
+    expect(await timed.json()).toEqual({ ok: true, result: { method: 'views.camera', params: { camera: 'main', orbit: 'overview' } } });
+    expect(link.asked.at(-1)).toEqual({ method: 'views.camera', params: { camera: 'main', orbit: 'overview' }, site: 'arc', atMs: 1_760_000_005_000 });
+    // As it was written; and written as null, or not at all, it is not said.
+    await post(`${url}/rpc`, JSON.stringify({ method: 'views.camera', params: null, atMs: 'soon' }), auth);
+    expect(link.asked.at(-1)).toEqual({ method: 'views.camera', params: null, atMs: 'soon' });
+    await post(`${url}/rpc`, JSON.stringify({ method: 'views.camera', params: null, atMs: null }), auth);
+    expect(link.asked.at(-1)).toEqual({ method: 'views.camera', params: null });
+    // Over MCP it is an argument of the tool, and reaches the console the same way.
+    await rpc(JSON.stringify({ jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'layout_reset', arguments: { atMs: 1_760_000_005_000 } } }));
+    expect(link.asked.at(-1)).toEqual({ method: 'layout.reset', params: {}, atMs: 1_760_000_005_000 });
+    // What is no call says what a call is.
+    expect(await (await post(`${url}/rpc`, JSON.stringify({ params: null }), auth)).json()).toEqual({ ok: false, error: { message: 'a call is { "method": "...", "params": ..., "site"?: "...", "atMs"?: a moment on the console\'s clock }' } });
     const stream = await fetch(`${url}/events`, { headers: auth });
     expect(stream.headers.get('content-type')).toContain('text/event-stream');
     await stream.body!.cancel();

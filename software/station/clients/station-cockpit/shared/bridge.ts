@@ -21,6 +21,13 @@ export interface AgentCall {
    * and recording. It travels beside the parameters, never in them.
    */
   site?: string;
+  /**
+   * When the change a call asks for is to be made, as the caller wrote it: a
+   * moment on the console's clock, in milliseconds since the epoch. Absent
+   * where the call said none, and the change is made now. It travels beside
+   * the parameters, never in them; the renderer says what is wrong with it.
+   */
+  atMs?: unknown;
 }
 
 /**

@@ -5,6 +5,8 @@ interface AgentCall {
   params: unknown;
   /** The site a call about one is for, by its id; absent where the call named none, which is the first site's. */
   site?: string;
+  /** When the change a call asks for is to be made, as the caller wrote it; absent where the call said none. */
+  atMs?: unknown;
 }
 
 type AgentAnswer = { ok: true; result: unknown } | { ok: false; error: { message: string; problems?: string[] } };

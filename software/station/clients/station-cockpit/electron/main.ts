@@ -53,14 +53,18 @@ let agentInfo: AgentLinkInfo = agentWanted ? { state: 'starting' } : { state: 'o
  * the picture before it had let through. So the page is not throttled
  * while there is a link to call it through, or one starting, and draws unseen
  * at the cost of drawing seen; with no link it rests as any page does.
+ *
+ * A change an agent asked for a later moment depends on this too: it is
+ * held in the page and made by the page's timer (`src/agent/held.ts`), which
+ * lands on the moment only while the page's timers keep time unseen.
  */
 const drawsUnseen = (): boolean => agentInfo.state === 'starting' || agentInfo.state === 'on';
 
-function askConsole(window: BrowserWindow, method: string, params: unknown, site?: string): Promise<AgentAnswer> {
+function askConsole(window: BrowserWindow, method: string, params: unknown, site?: string, atMs?: unknown): Promise<AgentAnswer> {
   return new Promise((resolve) => {
     nextCall += 1;
     pending.set(nextCall, { window, answer: resolve });
-    window.webContents.send('cockpit:agent-call', { id: nextCall, method, params, ...(site === undefined ? {} : { site }) });
+    window.webContents.send('cockpit:agent-call', { id: nextCall, method, params, ...(site === undefined ? {} : { site }), ...(atMs === undefined ? {} : { atMs }) });
   });
 }
 
@@ -160,9 +164,9 @@ const captureScreen: Capture = async (asked) => {
 function startTheAgentLink(): void {
   const userData = app.getPath('userData');
   // Whoever's window is open answers: macOS keeps the app, and with it the link, after its last window is closed.
-  const call = (method: string, params: unknown, site?: string): Promise<AgentAnswer> => {
+  const call = (method: string, params: unknown, site?: string, atMs?: unknown): Promise<AgentAnswer> => {
     const window = BrowserWindow.getAllWindows().find((at) => !at.isDestroyed());
-    return window ? askConsole(window, method, params, site) : Promise.resolve({ ok: false, error: { message: 'the console has no window open' } });
+    return window ? askConsole(window, method, params, site, atMs) : Promise.resolve({ ok: false, error: { message: 'the console has no window open' } });
   };
   startAgentLink({ userData, call, port: agentPort, server: { name: 'station-cockpit', version: consoleVersion() }, capture: captureScreen })
     .then((link) => {

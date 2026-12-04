@@ -6,6 +6,7 @@ import type { BenchWorld, SiteWorld, StationForAgent, ServoWorld, World } from '
 import type { NamedRobot } from './names.ts';
 import { servoCall } from './servos.ts';
 import { ChangeLog } from '../console/changes.ts';
+import { Holding } from './held.ts';
 
 const facts: StationFacts = {
   frameId: '1',
@@ -82,6 +83,7 @@ function worldWith(servos: ServoWorld, changes = new ChangeLog()): World {
     live: () => undefined,
     settle: async () => ({ settled: true, waitedMs: 0, still: [] }),
     changes: () => changes,
+    held: () => new Holding(changes),
     stamp: () => ({ nowMs: changes.now(), change: changes.latest, drawn: changes.latest }),
     restore: () => ({ problem: 'not in this test' }),
     library: () => ({ define: () => null, remove: () => false }),
