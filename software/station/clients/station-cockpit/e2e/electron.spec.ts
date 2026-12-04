@@ -1589,8 +1589,10 @@ test('an agent lands changes on a beat: asked ahead a second apart, each is made
     // Every tool that changes the screen may say when, the way back among them; the servo tools, the reads and the pictures may not.
     const { tools } = await client.listTools();
     const takesAtMs = (name: string): boolean => 'atMs' in ((tools.find((tool) => tool.name === name)!.inputSchema.properties ?? {}) as Record<string, unknown>);
-    expect(['views_camera', 'layout_apply', 'bench_orbit', 'console_restore', 'sites_seek'].filter((name) => !takesAtMs(name))).toEqual([]);
-    expect(['servos_move', 'servos_pose', 'servos_release', 'console_wait', 'console_changes', 'screenshot'].filter(takesAtMs)).toEqual([]);
+    // Every verb of the tree and of the bench is among them: each is one change, so each may be asked ahead.
+    const verbs = ['layout_place', 'layout_move', 'layout_swap', 'layout_remove', 'layout_resize', 'layout_options', 'layout_replace', 'bench_place', 'bench_set', 'bench_paint', 'bench_remove', 'bench_link', 'bench_unlink', 'bench_reset'];
+    expect(['views_camera', ...verbs, 'layout_set', 'layout_reset', 'console_restore', 'sites_seek'].filter((name) => !takesAtMs(name))).toEqual([]);
+    expect(['servos_move', 'servos_pose', 'servos_release', 'console_wait', 'console_changes', 'layout_get', 'bench_describe', 'screenshot'].filter(takesAtMs)).toEqual([]);
 
     // The console's clock and the number of its latest change, as every answer says them; nothing is held.
     const found = (await good('layout_get')).console as { nowMs: number; change: number; waiting?: number };
@@ -1600,8 +1602,9 @@ test('an agent lands changes on a beat: asked ahead a second apart, each is made
     // Three changes a second apart, the first five seconds from now: time for the calls to arrive ahead of their moments.
     const asked: Array<[tool: string, args: Record<string, unknown>, method: string]> = [
       ['views_camera', { camera: 'beat', orbit: { preset: 'overhead' } }, 'views.camera'],
-      ['layout_apply', { op: 'resize', kind: 'timeline', weight: 0.6 }, 'layout.apply'],
-      ['bench_orbit', { preset: 'overview' }, 'bench.orbit'],
+      ['layout_resize', { panel: 'timeline', weight: 0.6 }, 'layout.resize'],
+      // With no camera named it is the one the first bench view looks through.
+      ['views_camera', { orbit: { preset: 'overview' } }, 'views.camera'],
     ];
     const moments = asked.map((_, index) => found.nowMs + 5000 + index * 1000);
     for (const [index, [tool, args, method]] of asked.entries()) {
@@ -1659,7 +1662,7 @@ test('an agent lands changes on a beat: asked ahead a second apart, each is made
     await shot(page, '18-asked-ahead.png');
 
     // A moment already past is made at once, as if none were said, and the answer warns how long ago it was.
-    const pastAnswer = await call('layout_apply', { op: 'resize', kind: 'timeline', weight: 0.9, atMs: logged.console.nowMs - 5000 });
+    const pastAnswer = await call('layout_resize', { panel: 'timeline', weight: 0.9, atMs: logged.console.nowMs - 5000 });
     expect(pastAnswer.isError, says(pastAnswer)).toBeFalsy();
     const past = jsonOf(pastAnswer);
     expect(past.receipt, says(pastAnswer)).toMatchObject({ change: expect.any(Number), by: 'agent' });
