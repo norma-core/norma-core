@@ -2286,7 +2286,8 @@ test('a thermal camera is a component of its own: followed, drawn in a palette a
     const frame = await framed({ panel: 'thermal 1' });
     expect(frame.taken.isError, frame.text).toBeFalsy();
     expect(frame.text.startsWith(`The panel thermal ${key} (Thermal 1) of ${said.id}: the thermal camera's own frame as the panel draws it, in its palette, and not the screen, 256 × 192 pixels: the frame's own size. `), frame.text).toBe(true);
-    expect(frame.text).toMatch(/It is live: the newest frame the camera's stream gave, from \d\d:\d\d:\d\d by the station's clock \(\d+ ms\)\. It shows change \d+, taken at \d\d:\d\d:\d\d/);
+    // The mock's thermal camera holds no calibration, and the caption says what its picture measures: nothing in degrees.
+    expect(frame.text).toMatch(/It is live: the newest frame the camera's stream gave, from \d\d:\d\d:\d\d by the station's clock \(\d+ ms\)\. It measures no temperatures: not calibrated\. It shows change \d+, taken at \d\d:\d\d:\d\d/);
     expect(frame.mimeType).toBe('image/png');
     expect([frame.picture!.width, frame.picture!.height]).toEqual([256, 192]);
     // The panel on the screen is another size: a picture of its rectangle would have been that.

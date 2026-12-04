@@ -191,7 +191,7 @@ src/agent/           the agent link's half in the renderer: methods.ts answers c
 src/agent/names.ts   the bench's words for what an agent names (a robot's label, a joint, a link, a station camera, a thing of the
                     bench that is either, a reading, what an orbit looks at), turned into keys, motor ids, signal ids and ticks,
                     and back for what an answer says
-src/agent/reads.ts   what every read has in common: how it is narrowed (site, robot, joint, detail) and what it refuses, and the
+src/agent/reads.ts   what every read has in common: how it is narrowed (site, robot, joint, link, camera, detail) and what it refuses, and the
                     summaries of the console, the layout, the library and a bench; servos.ts and signals.ts take theirs from it
 src/agent/problems.ts what is wrong on the console, one list from the console's own judgements, each problem naming what it is
                     about as a read names it; every read answers it narrowed
@@ -1170,7 +1170,8 @@ design/out/          captured boards; generated and not kept
 - **Every read is narrowed the same way, and what is wrong is one list.**
   `console.describe`, `servos.list`, `bench.describe`, `signals.history`,
   `library.list` and `layout.get` take `site` (beside the call), `robot`,
-  `joint` and `detail` (`scopeAsked` in `src/agent/reads.ts`): a scope that
+  `joint` and `detail` where they can use them, `bench.describe` a `link`
+  and `console.describe` a `camera` (`scopeAsked` in `src/agent/reads.ts`): a scope that
   names nothing is refused with what there is, and one a read cannot use as
   an argument it does not take. `summary`, which is answered where no detail
   is said, is a few lines of words that end with what is wrong in what was
@@ -1192,6 +1193,17 @@ design/out/          captured boards; generated and not kept
   call could not do), and a narrower read answers the same list narrowed
   (`narrowed`) with how many more things are wrong outside it. A new read
   takes its narrowing from `scopeAsked` and its last words from `wrongIn`.
+  One fact is never only in a full read: the agents on the real bench read
+  30,000 characters for a thermal camera's hottest reading and 19,500 for a
+  gripper's frame, and cut the answers short. So `console.describe` takes
+  `camera` in place of a robot (the site's line and that camera's; in full,
+  that camera alone), and its camera line says what a thermal picture
+  measures, least to most and the centre in °C (`celsiusSaid`, the same
+  words a thermal panel's picture has in its caption), or "no temperatures:
+  not calibrated". `bench.describe` takes `link` with its robot: that link's
+  frame in five lines, its axes in the bench's words and the robot's
+  (`linkFrameOf`); a robot's summary names its links in one line, since
+  their names are what that read takes.
   `bench.describe` in full says where each link of a drawn robot is and
   where its axes point on the bench (`src/bench/frames.ts`). The joints are
   walked there with the functions the view poses a robot by (`driveOf`,

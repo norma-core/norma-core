@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { panelAsked, type Screen } from './picture.ts';
 import type { Panel } from '../console/panels.ts';
 import type { FrameImage } from '../hud/frame.ts';
+import type { Celsius } from '../../shared/agent-methods.ts';
 
 const panel = (name: string, has: Partial<Panel> = {}): Panel => {
   const [kind, key] = name.split(' ') as [string, string | undefined];
@@ -9,7 +10,7 @@ const panel = (name: string, has: Partial<Panel> = {}): Panel => {
 };
 
 /** A screen with these panels, whose cameras show the frames given by their site and key; one with no frame says why. */
-function screenOf(panels: Panel[], sites = ['bench-a'], frames: Record<string, Omit<FrameImage, 'bytes' | 'mimeType' | 'width' | 'height'> | string> = {}) {
+function screenOf(panels: Panel[], sites = ['bench-a'], frames: Record<string, Omit<FrameImage, 'bytes' | 'mimeType' | 'width' | 'height'> | string> = {}, measured: Record<string, Celsius> = {}) {
   const asked: { site: string; key: string; scale: number; format: string }[] = [];
   const screen: Screen = {
     sites: () => sites,
@@ -22,6 +23,7 @@ function screenOf(panels: Panel[], sites = ['bench-a'], frames: Record<string, O
       }
       return { ...found, bytes: Uint8Array.from([1, 2, 3, 250]).buffer, mimeType: format === 'jpeg' ? 'image/jpeg' : 'image/png', width: Math.round(found.frameWidth * scale), height: Math.round(found.frameHeight * scale) };
     },
+    celsius: (site, key) => measured[`${site}:${key}`] ?? null,
   };
   return { screen, asked };
 }
@@ -38,13 +40,16 @@ describe('the page asked for the panel a picture is of', () => {
       panel('signals', { rect: { x: 0, y: 600, w: 0.4, h: 120 } }),
       panel('servo-panel bus:5A00000001', { title: 'Lamp' }),
       panel('timeline', { site: 'bench-b' }),
+      panel('thermal camera:cold', { site: 'bench-b', title: 'Cold' }),
     ],
     ['bench-a', 'bench-b'],
     {
       'bench-a:camera:top': { frameWidth: 1280, frameHeight: 720, atMs: 1_767_621_763_120.5, recorded: false },
       'bench-a:camera:heat': { frameWidth: 256, frameHeight: 192, atMs: null, recorded: true },
       'bench-a:camera:side': 'the camera has shown no frame yet; its stream is connecting',
+      'bench-b:camera:cold': { frameWidth: 256, frameHeight: 192, atMs: null, recorded: false },
     },
+    { 'bench-a:camera:heat': { least: 16.8, most: 58.9, centre: 19.5 } },
   );
 
   it('answers which panel was named and where the screen has it', async () => {
@@ -86,10 +91,15 @@ describe('the page asked for the panel a picture is of', () => {
       ok: true,
       result: { panel: 'thermal camera:heat', frame: { mimeType: 'image/jpeg', width: 128, height: 96, frameWidth: 256, frameHeight: 192, stream: 'thermal', atMs: null, recorded: true } },
     });
+    // A thermal frame says what it measures, as the console's summary says it: null where the camera is not calibrated. A video frame says nothing of it.
+    expect(await panelAsked({ panel: 'Heat' }, screen)).toMatchObject({ ok: true, result: { frame: { celsius: { least: 16.8, most: 58.9, centre: 19.5 } } } });
+    expect(await panelAsked({ panel: 'Cold' }, screen, 'bench-b')).toMatchObject({ ok: true, result: { frame: { stream: 'thermal', celsius: null } } });
     // The camera is asked for by its site and its key, as the panel has them.
     expect(asked).toEqual([
       { site: 'bench-a', key: 'camera:top', scale: 1, format: 'png' },
       { site: 'bench-a', key: 'camera:heat', scale: 0.5, format: 'jpeg' },
+      { site: 'bench-a', key: 'camera:heat', scale: 1, format: 'png' },
+      { site: 'bench-b', key: 'camera:cold', scale: 1, format: 'png' },
     ]);
     // A camera that has shown no frame has no picture: said with why, and not answered with its empty rectangle.
     expect(await panelAsked({ panel: 'Side' }, screen)).toEqual({

@@ -89,7 +89,9 @@ export function agentWorld(model: ConsoleModel): World {
       const showing = stream === 'thermal' && session.thermalHeld(camera.key) !== null ? 'recorded' : (state === 'live' ? 'live' : 'nothing');
       const drawn = stream === 'thermal' ? session.thermalPicture(camera.key) : null;
       const picture = drawn ? { atMs: drawn.atMs, recorded: drawn.recorded, minC: drawn.min, maxC: drawn.max, centerC: drawn.center, avgC: drawn.average } : stream === 'thermal' ? null : noPicture;
-      return { key: camera.key, label: camera.label, stream, state: state ?? 'unknown', hidden: camera.hidden, showing, picture };
+      // Whether a thermal camera gives temperatures at all is its stream's to say, before any picture of it is drawn.
+      const calibrated = stream === 'thermal' ? { calibrated: session.thermalStatus(camera.key)?.calibrated ?? null } : {};
+      return { key: camera.key, label: camera.label, stream, state: state ?? 'unknown', hidden: camera.hidden, showing, picture, ...calibrated };
     });
   const station = (): StationForAgent => {
     // The station's own signals, the ones that move most first. A servo's readings are told apart, a bus at a time: they are many, and would leave no room for these.
@@ -325,6 +327,10 @@ export function agentScreen(model: ConsoleModel): Screen {
         const stream = said === null ? '' : `; its stream is ${said.state}${said.reason ? ` (${said.reason})` : ''}`;
         throw new Error(`${error instanceof Error ? error.message : String(error)}${stream}`, { cause: error });
       }
+    },
+    celsius: (site, key) => {
+      const picture = model.site(site)?.session.thermalPicture(key) ?? null;
+      return picture === null || picture.min === null || picture.max === null ? null : { least: picture.min, most: picture.max, centre: picture.center };
     },
   };
 }

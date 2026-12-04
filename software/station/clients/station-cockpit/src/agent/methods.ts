@@ -48,7 +48,7 @@ import { callSaid, spanSaid, type Holding, type Waiting } from './held.ts';
 import { LAYOUT_VERBS, broughtBy, editOf, onScreen } from './layout.ts';
 import { robotNamed, stationCameraNamed, type NamedRobot } from './names.ts';
 import { sitesPlacedNowhere as placedNowhere } from './problems.ts';
-import { benchFull, benchSummary, consoleSummary, layoutSummary, librarySummary, scopeAsked, type Scope } from './reads.ts';
+import { benchFull, benchSummary, consoleSummary, layoutSummary, librarySummary, linkSummary, scopeAsked, type Scope } from './reads.ts';
 // The methods and what each takes are said once, where the MCP server in the main process reads them too.
 export { METHODS } from '../../shared/agent-methods.ts';
 import { METHODS, WAIT_SECONDS, goneSaid } from '../../shared/agent-methods.ts';
@@ -75,6 +75,8 @@ export interface StationForAgent {
     hidden: boolean;
     showing: 'live' | 'recorded' | 'nothing';
     picture: { atMs: number | null; recorded: boolean; minC: number | null; maxC: number | null; centerC: number | null; avgC: number | null } | null;
+    /** For a thermal camera: whether its stream says it is calibrated, and so gives temperatures; null where it has not said. */
+    calibrated?: boolean | null;
   }[];
   /**
    * The signals there are, the ones that move most first; a servo's readings
@@ -687,8 +689,11 @@ function benchCall(method: string, params: unknown, world: World, at: SiteWorld)
   const bench = at.bench();
   if (method === 'bench.describe') {
     // The read is one site's, and is narrowed as every read is: to a robot of it, and to how much is asked for.
-    const scope = scopeAsked(method, params, world, at.id, ['site', 'robot']);
-    return 'refused' in scope ? fail(scope.refused) : ok(scope.detail === 'full' ? benchFull(at, scope) : benchSummary(world, at, scope));
+    const scope = scopeAsked(method, params, world, at.id, ['site', 'robot', 'link']);
+    if ('refused' in scope) {
+      return fail(scope.refused);
+    }
+    return ok(scope.link !== null ? linkSummary(world, at, scope) : scope.detail === 'full' ? benchFull(at, scope) : benchSummary(world, at, scope));
   }
   if (!(method in BENCH_VERBS)) {
     return fail(`there is no method ${JSON.stringify(method)}`);
@@ -896,11 +901,16 @@ function problemsPlacingTree(tree: LayoutNode, world: World): string[] {
 /**
  * The console in full: its sites, each a station as the console sees it,
  * the window and the layout. Narrowed to a site, that site alone; to a
- * robot, the site with that robot and its servos alone.
+ * robot, the site with that robot and its servos alone; to a camera, the
+ * site with that camera alone, and nothing else.
  */
-function describeConsole(world: World, scope: Pick<Scope, 'at' | 'robot'> = { at: null, robot: null }): Record<string, unknown> {
+function describeConsole(world: World, scope: Pick<Scope, 'at' | 'robot' | 'camera'> = { at: null, robot: null, camera: null }): Record<string, unknown> {
   const { w, h } = world.window();
   const only = scope.robot;
+  const camera = scope.camera;
+  if (scope.at && camera) {
+    return { sites: [{ id: scope.at.id, label: scope.at.label, cameras: scope.at.station().cameras.filter((one) => one.key === camera.key) }] };
+  }
   return {
     sites: (scope.at ? [scope.at] : world.sites()).map((site) => {
       const station = site.station();
@@ -914,7 +924,7 @@ function describeConsole(world: World, scope: Pick<Scope, 'at' | 'robot'> = { at
 
 /** `console.describe`: the console narrowed as every read is, in full or short of it (`consoleSummary`). */
 function consoleRead(params: unknown, world: World, site?: string): AgentAnswer {
-  const scope = scopeAsked('console.describe', params, world, site, ['site', 'robot']);
+  const scope = scopeAsked('console.describe', params, world, site, ['site', 'robot', 'camera']);
   if ('refused' in scope) {
     return fail(scope.refused);
   }

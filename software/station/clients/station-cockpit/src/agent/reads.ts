@@ -4,8 +4,10 @@
  *
  * A read takes the same narrowing whatever it reads: `site`, beside its
  * parameters as every call has it; `robot`, one of the site's by its label
- * or its key; `joint`, one of the robot's by its name or its number; and
- * `detail`, how much to answer. `"full"` is everything the read has, as it
+ * or its key; `joint`, one of the robot's by its name or its number; where
+ * a read has them, `link`, one of the robot's by its name, and `camera`, a
+ * station camera of the site by its label or its key, in place of a robot;
+ * and `detail`, how much to answer. `"full"` is everything the read has, as it
  * always answered. `"summary"`, which is what a read answers where nothing
  * is said, is what an agent needs to decide what to read next: a few lines
  * of words, ending with what is wrong in what was read, and beside them
@@ -21,10 +23,10 @@
  * (`servos.ts`, `signals.ts`) and take their narrowing from here.
  */
 
-import { linkFrames, placedFacing, type Facing, type RobotFrames } from '../bench/frames.ts';
+import { linkFrameOf, linkFrames, placedFacing, type Facing, type RobotFrames } from '../bench/frames.ts';
 import { MODELS, type RobotModel } from '../bench/models.ts';
 import { busesOf } from '../bench/motion.ts';
-import { placeWords, type Place } from '../bench/place.ts';
+import { placeWords, type Place, type Point } from '../bench/place.ts';
 import { clockOf } from '../console/changes.ts';
 import type { Panel } from '../console/panels.ts';
 import { sketchLayout } from '../hud/scene.ts';
@@ -35,8 +37,9 @@ import { FRAMINGS, SHOT_NAMES } from '../layout/shots.ts';
 import { componentsOf } from '../layout/tree.ts';
 import { onConsoleClock } from '../timeline/merge.ts';
 import type { BenchForAgent } from './bench.ts';
-import type { ServoWorld, SiteWorld, World } from './methods.ts';
-import { jointGiven, jointNamed, nameFor, ofRobot, robotNamed, type NamedJoint, type NamedRobot } from './names.ts';
+import { celsiusSaid, type Celsius } from '../../shared/agent-methods.ts';
+import type { ServoWorld, SiteWorld, StationForAgent, World } from './methods.ts';
+import { jointGiven, jointNamed, linkNamed, nameFor, ofRobot, robotNamed, stationCameraNamed, type NamedJoint, type NamedRobot } from './names.ts';
 import { narrowed, problemsOf, wrongSaid, type Problem, type SiteSeen, type Subject } from './problems.ts';
 
 /** How much a read answers: only what is wrong, what is needed to decide what to read next, or everything. */
@@ -46,14 +49,24 @@ export type Detail = (typeof DETAILS)[number];
 /** What a call is told `detail` may be, where what it said is none of them. */
 const DETAIL_FORM = '"detail" is how much to answer: "problems" (only what is wrong), "summary" (what is answered where it is left out) or "full" (everything)';
 
+/** A station camera as a site's station says it. */
+type StationCamera = StationForAgent['cameras'][number];
+
 /** What a read was narrowed to. */
 export interface Scope {
   detail: Detail;
-  /** The site the read named, or the one of the robot it named; null where it named neither, and is about every site or the first as the read has it. */
+  /** The site the read named, or the one of the robot or the camera it named; null where it named none, and is about every site or the first as the read has it. */
   at: SiteWorld | null;
   robot: NamedRobot | null;
   joint: NamedJoint | null;
+  /** A link of the robot, as its description writes it. */
+  link: string | null;
+  /** A station camera of the site, in place of a robot. */
+  camera: StationCamera | null;
 }
+
+/** What a read may be narrowed by, beside how much it answers. */
+type Narrows = 'site' | 'robot' | 'joint' | 'link' | 'camera';
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 const quoted = (fields: readonly string[]): string => fields.map((field) => `"${field}"`).join(', ');
@@ -74,16 +87,17 @@ export function detailAsked(asked: Record<string, unknown>): { detail: Detail } 
  * What a read was narrowed to, from its parameters and the site beside
  * them. `takes` is which of the narrowing the read can use, and `own` the
  * fields it takes besides: a field that is neither is refused as one the
- * read does not take, with those it does. A site, a robot or a joint that
- * is not there is refused with what there is. A robot is one of the site
- * named, or of the first where none is; a joint is one of the robot named.
+ * read does not take, with those it does. A site, a robot, a joint, a link
+ * or a camera that is not there is refused with what there is. A robot or a
+ * camera is one of the site named, or of the first where none is; a joint
+ * and a link are the robot's named.
  */
 export function scopeAsked(
   method: string,
   params: unknown,
   world: World,
   site: string | undefined,
-  takes: readonly ('site' | 'robot' | 'joint')[],
+  takes: readonly Narrows[],
   own: readonly string[] = [],
 ): Scope | { refused: string } {
   const asked = isRecord(params) ? params : {};
@@ -104,15 +118,30 @@ export function scopeAsked(
   if (site !== undefined && !named) {
     return { refused: `there is no site ${JSON.stringify(site)}; the console shows ${sitesSaid(world)}` };
   }
-  if (asked.joint !== undefined && asked.robot === undefined) {
-    return { refused: '"joint" is a joint of a robot: name the robot too, as "robot"' };
+  for (const part of ['joint', 'link'] as const) {
+    if (asked[part] !== undefined && asked.robot === undefined) {
+      return { refused: `"${part}" is a ${part} of a robot: name the robot too, as "robot"` };
+    }
   }
-  if (asked.robot === undefined) {
-    return { ...detail, at: named, robot: null, joint: null };
+  if (asked.camera !== undefined && asked.robot !== undefined) {
+    return { refused: 'a read is of a robot or of a camera: name one of them' };
+  }
+  const none = { link: null, camera: null };
+  if (asked.robot === undefined && asked.camera === undefined) {
+    return { ...detail, ...none, at: named, robot: null, joint: null };
   }
   const at = named ?? world.sites()[0];
   if (!at) {
-    return { refused: 'the console has no site attached, and so no robot; attach a station first' };
+    return { refused: `the console has no site attached, and so no ${asked.robot === undefined ? 'camera' : 'robot'}; attach a station first` };
+  }
+  if (asked.robot === undefined) {
+    const cameras = at.station().cameras;
+    const camera = stationCameraNamed(asked.camera, cameras, at.id);
+    if ('problem' in camera) {
+      const elsewhere = named ? [] : world.sites().filter((other) => other !== at && 'camera' in stationCameraNamed(asked.camera, other.station().cameras, other.id));
+      return { refused: `${camera.problem}${elsewhere.length === 0 ? '' : `; site ${elsewhere.map((other) => other.id).join(', ')} has one called that: name the site, as "site"`}` };
+    }
+    return { ...detail, ...none, at, robot: null, joint: null, camera: camera.camera };
   }
   const robot = robotNamed(asked.robot, at.servos().robots(), at.id);
   if ('problem' in robot) {
@@ -121,11 +150,15 @@ export function scopeAsked(
     const there = elsewhere.length === 0 ? '' : `; site ${elsewhere.map((other) => other.id).join(', ')} has one called that: name the site, as "site"`;
     return { refused: `${robot.problem}${there}` };
   }
+  if (asked.link !== undefined) {
+    const link = linkNamed(asked.link, robot.robot);
+    return 'problem' in link ? { refused: link.problem } : { ...detail, ...none, at, robot: robot.robot, joint: null, link: link.link };
+  }
   if (asked.joint === undefined) {
-    return { ...detail, at, robot: robot.robot, joint: null };
+    return { ...detail, ...none, at, robot: robot.robot, joint: null };
   }
   const joint = jointNamed(asked.joint, robot.robot);
-  return 'problem' in joint ? { refused: joint.problem } : { ...detail, at, robot: robot.robot, joint: joint.joint };
+  return 'problem' in joint ? { refused: joint.problem } : { ...detail, ...none, at, robot: robot.robot, joint: joint.joint };
 }
 
 /** A site as the judgements of what is wrong need it, from the site as a call sees it. */
@@ -172,19 +205,26 @@ export function wrongOn(world: World): Problem[] {
  * `where` says what the list is of. Lines name their site where the read is
  * of several.
  */
-export function wrongIn(world: World, scope: Pick<Scope, 'at' | 'robot' | 'joint'>, where: string, subjects?: readonly Subject[]): { wrong: Problem[]; said: string } {
+export function wrongIn(world: World, scope: Pick<Scope, 'at' | 'robot' | 'joint'> & Partial<Pick<Scope, 'camera'>>, where: string, subjects?: readonly Subject[]): { wrong: Problem[]; said: string } {
   const all = wrongOn(world);
+  const camera = scope.camera;
   const by = {
     ...(scope.at ? { site: scope.at.id } : {}),
     ...(scope.at && scope.robot ? { robot: nameFor(scope.robot.key, scope.at.servos().robots()) } : {}),
     ...(scope.joint ? { joint: jointGiven(scope.joint) } : {}),
+    ...(scope.at && camera
+      ? { camera: nameFor(camera.key, scope.at.station().cameras), panels: world.panels().filter((panel) => panel.site === scope.at!.id && panel.key === camera.key).map((panel) => panel.name) }
+      : {}),
   };
   const wrong = narrowed(all, by, subjects);
   return { wrong, said: wrongSaid(wrong, where, scope.at === null && world.sites().length > 1, all.length - wrong.length) };
 }
 
-/** Where a read looked, as the words of what is wrong say it: with a joint or a robot, or `what` the read is about of the site or the console ("on", "with the servos on", "on the bench of"). */
-export function whereSaid(scope: Pick<Scope, 'at' | 'robot' | 'joint'>, what: string): string {
+/** Where a read looked, as the words of what is wrong say it: with a joint, a robot or a camera, or `what` the read is about of the site or the console ("on", "with the servos on", "on the bench of"). */
+export function whereSaid(scope: Pick<Scope, 'at' | 'robot' | 'joint'> & Partial<Pick<Scope, 'camera'>>, what: string): string {
+  if (scope.at && scope.camera) {
+    return `with ${scope.camera.label} on site ${scope.at.id}`;
+  }
   if (scope.at && scope.joint) {
     return `with ${ofRobot(scope.joint)} on site ${scope.at.id}`;
   }
@@ -218,13 +258,35 @@ const thingSaid = (name: string, what: string, hidden: boolean): string => {
   return more.length === 0 ? name : `${name} (${more.join(', ')})`;
 };
 
+/** What a thermal camera's picture measures, from what the station's camera says of it; null where it is of raw values. */
+export const celsiusOf = (picture: StationCamera['picture']): Celsius | null =>
+  picture === null || picture.minC === null || picture.maxC === null ? null : { least: picture.minC, most: picture.maxC, centre: picture.centerC };
+
+/**
+ * What a station camera shows, in a few words: its stream, whether its frame
+ * is live or recorded, and for a thermal one what its picture measures, or
+ * plainly no temperatures where it is not calibrated.
+ */
+function cameraShows(camera: StationCamera): string {
+  if (camera.stream === null) {
+    return 'a stream no component shows';
+  }
+  const showing = `${camera.stream}, ${camera.showing === 'live' ? 'live' : camera.showing === 'recorded' ? 'a recorded frame' : 'no frame'}`;
+  if (camera.stream !== 'thermal') {
+    return showing;
+  }
+  const celsius = celsiusOf(camera.picture);
+  return celsius !== null || camera.picture !== null || camera.calibrated === false ? `${showing}; ${celsiusSaid(celsius)}` : showing;
+}
+
 /**
  * `console.describe` short of everything. The summary: for each site its
  * station (connected or not, and how old its readings are), whether motion
  * is allowed, where its timeline is, its robots by label with what each is,
  * its cameras with what each shows, and its lanes; then the screen in a
  * line, and what is wrong. With a robot named, the site's line and that
- * robot's. Beside the words, each site by its id and its label, and `wrong`.
+ * robot's; with a camera, the site's line and that camera's. Beside the
+ * words, each site by its id and its label, and `wrong`.
  */
 export function consoleSummary(world: World, scope: Scope): Record<string, unknown> {
   const { wrong, said } = wrongIn(world, scope, whereSaid(scope, 'on'));
@@ -240,21 +302,24 @@ export function consoleSummary(world: World, scope: Scope): Record<string, unkno
     const timeline = recording.follow ? 'live' : `paused${recording.cursorMs === null ? '' : ` at ${clockOf(onConsoleClock(recording.cursorMs, recording.clockOffsetMs ?? 0))}`}`;
     lines.push(`site ${at.id} (${at.label}): station ${servos.station()}; ${readingsSaid(servos)}; motion ${servos.allowed() ? 'allowed' : 'off'}; timeline ${timeline}`);
     const robots = scope.robot ? station.robots.filter((robot) => robot.key === scope.robot!.key) : station.robots;
-    lines.push(`  robots: ${robots.map((robot) => thingSaid(nameFor(robot.key, station.robots), whatSaid(robot), robot.hidden)).join(', ') || 'none'}`);
+    if (!scope.camera) {
+      lines.push(`  robots: ${robots.map((robot) => thingSaid(nameFor(robot.key, station.robots), whatSaid(robot), robot.hidden)).join(', ') || 'none'}`);
+    }
     if (scope.robot) {
       continue;
     }
-    const cameras = station.cameras.map((camera) => {
-      const showing = camera.stream === null ? 'a stream no component shows' : `${camera.stream}, ${camera.showing === 'live' ? 'live' : camera.showing === 'recorded' ? 'a recorded frame' : 'no frame'}`;
-      return thingSaid(nameFor(camera.key, station.cameras), showing, camera.hidden);
-    });
+    const cameras = station.cameras.filter((camera) => !scope.camera || camera.key === scope.camera.key).map((camera) => thingSaid(nameFor(camera.key, station.cameras), cameraShows(camera), camera.hidden));
+    if (scope.camera) {
+      lines.push(`  camera: ${cameras.join(', ')}`);
+      continue;
+    }
     lines.push(`  cameras: ${cameras.join(', ') || 'none'}`);
     lines.push(`  lanes${station.lanesAutomatic ? ", the console's choice" : ''}: ${station.lanes.map(laneSaid).join(', ') || 'none'}`);
   }
   if (sites.length === 0) {
     lines.push('The console shows no site: sites.add attaches a station.');
   }
-  if (!scope.robot) {
+  if (!scope.robot && !scope.camera) {
     const { w, h } = world.window();
     const panels = world.panels().filter((panel) => !scope.at || panel.site === scope.at.id);
     lines.push(`screen: ${w} × ${h}, ${world.layout().tree === null ? 'the tree made from what is connected' : 'a tree that was set'}, ${panels.length} panel${panels.length === 1 ? '' : 's'}${scope.at ? ' of this site' : ''}`);
@@ -420,8 +485,9 @@ function benchLines(bench: BenchForAgent, robot: NamedRobot | null, facing: (pla
  * `bench.describe` short of everything. The summary: where each thing of
  * the site's bench is, in words, a line a robot and a line a camera, a
  * placed camera with which way it looks, and which robot drives which; then
- * what is wrong on the bench. With a robot named, that robot's line and the
- * cameras on it. Beside the words, the site and `wrong`.
+ * what is wrong on the bench. With a robot named, that robot's line, the
+ * cameras on it and the names of its links, from the base out. Beside the
+ * words, the site and `wrong`.
  */
 export function benchSummary(world: World, at: SiteWorld, scope: Scope): Record<string, unknown> {
   const { wrong, said } = wrongIn(world, { ...scope, at }, whereSaid({ ...scope, at }, 'on the bench of'), ['robot', 'camera']);
@@ -429,12 +495,42 @@ export function benchSummary(world: World, at: SiteWorld, scope: Scope): Record<
     return { words: said, site: at.id, wrong };
   }
   const bench = at.bench().describe();
-  const lines = benchLines(bench, scope.robot, placedFacing(at.bench().drawn().robots));
+  const links = scope.robot?.device?.links ?? [];
+  const lines = [...benchLines(bench, scope.robot, placedFacing(at.bench().drawn().robots)), ...(links.length > 0 ? [`  links of ${scope.robot!.label}, from the base out: ${links.join(', ')}`] : [])];
   const head = `The bench of site ${at.id}, in its own frame (x to the operator's right, y up, z towards the operator):`;
   return { words: [head, ...(lines.length > 0 ? lines : ['  nothing is on it']), said].join('\n'), site: at.id, wrong };
 }
 
 const metres = (value: number): string => `${value.toFixed(3)} m`;
+const vectorSaid = (point: Point): string => `(${point.x.toFixed(3)}, ${point.y.toFixed(3)}, ${point.z.toFixed(3)})`;
+
+/**
+ * `bench.describe` of one link of a robot: where its frame's origin is on
+ * the bench and where its axes point, as unit vectors, in the bench's words
+ * and in the robot's own, at the pose the robot is drawn in now; then what
+ * is wrong with the robot. In full, the frame beside the words.
+ */
+export function linkSummary(world: World, at: SiteWorld, scope: Scope): Record<string, unknown> {
+  const { wrong, said } = wrongIn(world, { ...scope, at }, whereSaid({ ...scope, at }, 'on the bench of'), ['robot']);
+  if (scope.detail === 'problems') {
+    return { words: said, site: at.id, wrong };
+  }
+  const robot = scope.robot!;
+  const name = nameFor(robot.key, at.servos().robots());
+  const frame = linkFrameOf(at.bench().drawn().robots, robot.key, scope.link!);
+  if ('why' in frame) {
+    return { words: [`${name}'s link ${scope.link}: where it is is not known: ${frame.why}`, said].join('\n'), site: at.id, wrong };
+  }
+  const words = [
+    `${name}'s link ${frame.link}, as ${name} is drawn now, in the bench's frame (x to the operator's right, y up, z towards the operator):`,
+    `  origin at x ${metres(frame.at.x)}, y ${metres(frame.at.y)}, z ${metres(frame.at.z)}`,
+    `  axes: x ${vectorSaid(frame.x)}, y ${vectorSaid(frame.y)}, z ${vectorSaid(frame.z)}`,
+    `  on the bench: ${frame.said}`,
+    `  to ${name}: ${frame.robotSaid}`,
+    said,
+  ].join('\n');
+  return { words, ...(scope.detail === 'full' ? { frame } : {}), site: at.id, wrong };
+}
 
 /** A robot's link frames in words: a line a link, from the base outwards; or why the console cannot say where they are. */
 function framesLines(label: string, frames: RobotFrames): string[] {

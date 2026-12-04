@@ -243,22 +243,54 @@ export function linkFrames(robots: readonly PosedRobot[]): Map<string, RobotFram
     }
     // From the base outwards, as the description's links are listed; a link the console's list leaves out comes after.
     const order = [...(robot.device?.links ?? []).filter((link) => found.links.has(link)), ...[...found.links.keys()].filter((link) => !robot.device?.links.includes(link))];
-    frames.set(robot.key, {
-      links: order.map((link) => {
-        const at = found.links.get(link)!;
-        const axes = ([[1, 0, 0], [0, 1, 0], [0, 0, 1]] as const).map((axis) => send(at.rotation, axis));
-        return {
-          link,
-          at: pointOf(at.position),
-          x: pointOf(axes[0]!),
-          y: pointOf(axes[1]!),
-          z: pointOf(axes[2]!),
-          said: `x points ${directionSaid(axes[0]!)}, y points ${directionSaid(axes[1]!)}, z points ${directionSaid(axes[2]!)}`,
-        };
-      }),
-    });
+    frames.set(robot.key, { links: order.map((link) => frameOf(link, found.links.get(link)!)) });
   }
   return frames;
+}
+
+/** A link's axes on the bench, as unit vectors: x, y and z. */
+const axesOf = (at: Frame): Vec3[] => ([[1, 0, 0], [0, 1, 0], [0, 0, 1]] as const).map((axis) => send(at.rotation, axis));
+
+/** A link's frame as it is said: its origin and its axes on the bench, in numbers and words. */
+function frameOf(link: string, at: Frame): LinkFrame {
+  const axes = axesOf(at);
+  return {
+    link,
+    at: pointOf(at.position),
+    x: pointOf(axes[0]!),
+    y: pointOf(axes[1]!),
+    z: pointOf(axes[2]!),
+    said: `x points ${directionSaid(axes[0]!)}, y points ${directionSaid(axes[1]!)}, z points ${directionSaid(axes[2]!)}`,
+  };
+}
+
+/** One link's frame on the bench, with where its axes point in its robot's own words too (`robotSaid`: "x points to the robot's left, …"). */
+export interface LinkFrameOfRobot extends LinkFrame {
+  robotSaid: string;
+}
+
+/**
+ * Where one link of one robot is on the bench and which way its axes point,
+ * in the bench's words and in the robot's own (its left, up and front, as
+ * it is placed), at the pose it is drawn in; or why the console cannot say,
+ * as `linkFrames` says it. The link is named as its description writes it.
+ */
+export function linkFrameOf(robots: readonly PosedRobot[], key: string, link: string): LinkFrameOfRobot | { why: string } {
+  const robot = robots.find((one) => one.key === key);
+  const found = robot ? standings(robots).get(key) : undefined;
+  if (!robot || !found) {
+    return { why: `the console draws no robot ${key}` };
+  }
+  if ('why' in found) {
+    return found;
+  }
+  const at = found.links.get(link);
+  if (!at) {
+    return { why: `${robot.label}'s description, as the console has read it, has no link "${link}"` };
+  }
+  const toRobot = undo(found.own.rotation);
+  const own = axesOf(at).map((axis) => robotDirectionSaid(unit(send(toRobot, axis))));
+  return { ...frameOf(link, at), robotSaid: `x points ${own[0]!}, y points ${own[1]!}, z points ${own[2]!}` };
 }
 
 /**

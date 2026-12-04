@@ -240,11 +240,14 @@ export function problemsOf(sites: readonly SiteSeen[], panels: readonly Panel[],
   return sites.flatMap((site) => [...siteProblems(site, shows(site.id)), ...screen.filter((problem) => problem.site === site.id)]);
 }
 
-/** What a read narrows the list by: a site, a robot of it, a joint of the robot, each as a problem names it. */
+/** What a read narrows the list by: a site, a robot of it, a joint of the robot, or a station camera of the site, each as a problem names it. */
 export interface Narrowing {
   site?: string;
   robot?: string;
   joint?: string | number;
+  camera?: string;
+  /** With a camera: its panels, as a problem names a panel. */
+  panels?: readonly string[];
 }
 
 /**
@@ -252,9 +255,10 @@ export interface Narrowing {
  * on the way to what the read names: a site's own problem (its station is
  * away) is kept under any robot or joint of the site, and a robot's own
  * under any joint of it; another robot's, another joint's, and with a robot
- * named a camera's and a panel's, are not. `subjects` are the kinds of thing
- * the read tells of at all: a read of servos has nothing of a camera or a
- * panel. A site's own problems are always kept.
+ * named a camera's and a panel's, are not. With a camera named, its own
+ * and its panels' are kept, and no robot's. `subjects` are the kinds of
+ * thing the read tells of at all: a read of servos has nothing of a camera
+ * or a panel. A site's own problems are always kept.
  */
 export function narrowed(problems: readonly Problem[], by: Narrowing, subjects?: readonly Subject[]): Problem[] {
   return problems.filter((problem) => {
@@ -267,6 +271,9 @@ export function narrowed(problems: readonly Problem[], by: Narrowing, subjects?:
     }
     if (subjects && !subjects.includes(subject)) {
       return false;
+    }
+    if (by.camera !== undefined) {
+      return subject === 'camera' ? problem.camera === by.camera : subject === 'panel' && (by.panels ?? []).includes(problem.panel!);
     }
     if (by.robot === undefined) {
       return true;

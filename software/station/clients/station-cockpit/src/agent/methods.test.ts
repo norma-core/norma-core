@@ -2289,17 +2289,49 @@ describe('a read, narrowed', () => {
     expect(full.sites[0].robots.map((each: { label: string }) => each.label)).toEqual(['SO-101 leader']);
   });
 
+  it('narrows console.describe to one camera, and says what a thermal camera measures, or plainly that it gives no temperatures', () => {
+    // Catches the hottest reading of a thermal camera found only in the site's full read, some 30,000 characters.
+    const withThermal = (thermal: StationForAgent['cameras'][number]): World => {
+      const base = world();
+      const site: SiteWorld = { ...base.site()!, station: () => ({ ...station, cameras: [...station.cameras, thermal] }) };
+      return { ...base, sites: () => [site], site: (id?: string) => (id === undefined || id === site.id ? site : null) };
+    };
+    const heat = { key: 'camera:2', label: 'Thermal 1', stream: 'thermal' as const, state: 'live', hidden: false, showing: 'live' as const, picture: { atMs: 1_700_000_000_000, recorded: false, minC: 16.84, maxC: 58.9, centerC: 19.5, avgC: 21.9 }, calibrated: true };
+    const at = withThermal(heat);
+    expect(result(call('console.describe', null, at)).words).toContain('\n  cameras: Camera 1 (video, live), Thermal 1 (thermal, live; 16.8 to 58.9 °C, centre 19.5 °C)\n');
+    // One camera, by its label or its key: the site's line and that camera's, and what is wrong with it.
+    const one = result(call('console.describe', { camera: 'thermal 1' }, at));
+    expect(one.words.split('\n')).toEqual([
+      'site bench-a (bench-a.lan): station connected; readings 0 ms old; motion off; timeline live',
+      '  camera: Thermal 1 (thermal, live; 16.8 to 58.9 °C, centre 19.5 °C)',
+      expect.stringMatching(/^Nothing is wrong with Thermal 1 on site bench-a\. 1 more thing is wrong elsewhere/),
+    ]);
+    expect(result(call('console.describe', { camera: 'Camera 1', detail: 'problems' }, at)).wrong).toEqual([{ site: 'bench-a', camera: 'Camera 1', said: 'nothing says where Camera 1 is: it is shown live, and is not on the bench' }]);
+    // In full, that camera alone.
+    expect(result(call('console.describe', { camera: 'camera:2', detail: 'full' }, at))).toEqual({ sites: [{ id: 'bench-a', label: 'bench-a.lan', cameras: [heat] }] });
+    // Not calibrated: said plainly, whether a picture of it is drawn yet or not.
+    const raw = { ...heat, picture: { ...heat.picture, minC: null, maxC: null, centerC: null, avgC: null }, calibrated: false };
+    expect(result(call('console.describe', { camera: 'Thermal 1' }, withThermal(raw))).words).toContain('  camera: Thermal 1 (thermal, live; no temperatures: not calibrated)');
+    expect(result(call('console.describe', { camera: 'Thermal 1' }, withThermal({ ...raw, picture: null }))).words).toContain('  camera: Thermal 1 (thermal, live; no temperatures: not calibrated)');
+    // Not drawn yet, and nothing said of its calibration: nothing is said of temperatures.
+    expect(result(call('console.describe', { camera: 'Thermal 1' }, withThermal({ ...heat, picture: null, calibrated: null }))).words).toContain('  camera: Thermal 1 (thermal, live)\n');
+  });
+
   it('refuses a scope that names nothing with what there is, and a scope a read cannot use as one it does not take', () => {
     // Catches a mistyped robot answered as the whole console, and a joint on a read of the layout taken and ignored.
     const at = world(['bench-b']);
     expect(refused(call('console.describe', { robot: 'Lamp' }, at))).toBe('there is no robot "Lamp" on site bench-a; its robots are SO-101 follower, SO-101 leader');
     expect(refused(call('console.describe', null, at, 'nowhere'))).toBe('there is no site "nowhere"; the console shows several: bench-a, bench-b');
-    expect(refused(call('console.describe', { joint: 2 }, at))).toBe('"console.describe" takes "site", "robot", "detail"; not "joint"');
+    expect(refused(call('console.describe', { joint: 2 }, at))).toBe('"console.describe" takes "site", "robot", "camera", "detail"; not "joint"');
     expect(refused(call('layout.get', { joint: 2, robot: 'SO-101 leader' }, at))).toBe('"layout.get" takes "site", "detail"; not "joint", "robot"');
     expect(refused(call('library.list', { robot: 'SO-101 leader' }, at))).toBe('"library.list" takes "detail"; not "robot"');
     // The library is the console's, and no site's.
     expect(refused(call('library.list', null, at, 'bench-b'))).toBe('"library.list" takes "detail"; not "site"');
-    expect(refused(call('bench.describe', { joint: 1, robot: 'SO-101 leader' }, at))).toBe('"bench.describe" takes "site", "robot", "detail"; not "joint"');
+    expect(refused(call('bench.describe', { joint: 1, robot: 'SO-101 leader' }, at))).toBe('"bench.describe" takes "site", "robot", "link", "detail"; not "joint"');
+    // A camera is read in place of a robot, and a link is a robot's.
+    expect(refused(call('console.describe', { camera: 'Camera 9' }, at))).toBe('there is no station camera "Camera 9" on site bench-a; its station cameras are Camera 1');
+    expect(refused(call('console.describe', { camera: 'Camera 1', robot: 'SO-101 leader' }, at))).toBe('a read is of a robot or of a camera: name one of them');
+    expect(refused(call('bench.describe', { link: 'gripper' }, at))).toBe('"link" is a link of a robot: name the robot too, as "robot"');
     expect(refused(call('bench.describe', { detail: 'everything' }, at))).toBe(
       '"detail" is how much to answer: "problems" (only what is wrong), "summary" (what is answered where it is left out) or "full" (everything)',
     );

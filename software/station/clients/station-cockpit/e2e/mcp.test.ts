@@ -110,10 +110,11 @@ describe('the console as an MCP server', () => {
     }
     expect(said.result.tools.find((tool) => tool.name === 'component_remove')!.inputSchema).toMatchObject({ required: ['name'], additionalProperties: false });
     expect(said.result.tools.find((tool) => tool.name === 'console_describe')).toMatchObject({ inputSchema: { additionalProperties: false }, annotations: { readOnlyHint: true } });
-    // Every read is narrowed the same way: by its site, a robot of it, a joint of the robot, and how much to answer. Each argument is a name.
+    // Every read is narrowed the same way: by its site, a robot of it, a joint or a link of the robot, a camera in place of a robot, and how much to answer. Each argument is a name.
     const detail = { type: 'string', enum: ['problems', 'summary', 'full'] };
     const narrowing = (name: string): string[] => Object.keys(said.result.tools.find((tool) => tool.name === name)!.inputSchema.properties!);
-    expect(narrowing('console_describe')).toEqual(['site', 'robot', 'detail']);
+    expect(narrowing('console_describe')).toEqual(['site', 'robot', 'camera', 'detail']);
+    expect(narrowing('bench_describe')).toEqual(['site', 'robot', 'link', 'detail']);
     expect(narrowing('layout_get')).toEqual(['site', 'detail']);
     expect(narrowing('library_list')).toEqual(['detail']);
     expect(narrowing('servos_list')).toEqual(['site', 'robot', 'joint', 'detail']);
@@ -144,7 +145,7 @@ describe('the console as an MCP server', () => {
     const site = { type: 'string' };
     expect(said.result.tools.find((tool) => tool.name === 'bench_describe')!.inputSchema).toMatchObject({ type: 'object', properties: { site, robot: { type: 'string' } }, additionalProperties: false });
     expect(said.result.tools.find((tool) => tool.name === 'bench_describe')!.description).toContain('link frames');
-    expect(Object.keys(said.result.tools.find((tool) => tool.name === 'bench_describe')!.inputSchema.properties!)).toEqual(['site', 'robot', 'detail']);
+    expect(Object.keys(said.result.tools.find((tool) => tool.name === 'bench_describe')!.inputSchema.properties!)).toEqual(['site', 'robot', 'link', 'detail']);
     // The verbs of the bench: a thing by its name, and what is said of it by name beside it.
     const xyz = { type: 'object', properties: { x: { type: 'number' }, y: { type: 'number' }, z: { type: 'number' } }, required: ['x', 'y', 'z'], additionalProperties: false };
     expect(taken('bench_place')).toEqual({ takes: ['site', 'thing', 'on', 'link', 'at', 'up', 'front', 'atMs'], needs: ['thing'], closed: true });
@@ -740,7 +741,7 @@ describe('the console as an MCP server', () => {
       key: 'camera:heat',
       title: 'Heat',
       rect: { x: 200, y: 20, w: 176, h: 180 },
-      frame: { data, mimeType: 'image/jpeg', width: 128, height: 96, frameWidth: 256, frameHeight: 192, stream: 'thermal', atMs: at - 60_000, recorded: true },
+      frame: { data, mimeType: 'image/jpeg', width: 128, height: 96, frameWidth: 256, frameHeight: 192, stream: 'thermal', atMs: at - 60_000, recorded: true, celsius: { least: 16.8, most: 58.9, centre: 19.5 } },
     };
     const taken: unknown[] = [];
     const capture: Capture = async (askedFor) => {
@@ -784,12 +785,15 @@ describe('the console as an MCP server', () => {
       content: [
         {
           type: 'text',
-          text: `The panel thermal camera:heat (Heat) of bench-a: the thermal camera's own frame as the panel draws it, in its palette, and not the screen, 128 × 96 pixels: smaller than the frame's own 256 × 192. It is the frame recorded at the moment the timeline is paused on, from 14:01:43 by the station's clock (${at - 60_000} ms). It shows change 8, taken at 14:02:43: the picture is behind the latest change, 9, which is not drawn yet. The screen had not settled after 3 s; still on its way: a change still gliding.`,
+          text: `The panel thermal camera:heat (Heat) of bench-a: the thermal camera's own frame as the panel draws it, in its palette, and not the screen, 128 × 96 pixels: smaller than the frame's own 256 × 192. It is the frame recorded at the moment the timeline is paused on, from 14:01:43 by the station's clock (${at - 60_000} ms). It measures 16.8 to 58.9 °C, centre 19.5 °C. It shows change 8, taken at 14:02:43: the picture is behind the latest change, 9, which is not drawn yet. The screen had not settled after 3 s; still on its way: a change still gliding.`,
         },
         { type: 'image', data, mimeType: 'image/jpeg' },
       ],
     });
     expect(held.asked.at(-1)).toEqual({ method: 'screen.panel', params: { panel: 'thermal', scale: 0.5, format: 'jpeg' }, site: 'bench-a' });
+    // A thermal camera that is not calibrated says plainly that its picture gives no temperatures.
+    const raw = shot({ panel: 'Heat', settle: false }, { 'screen.panel': { ok: true, result: { ...heat, frame: { ...heat.frame, celsius: null } } } });
+    expect((await raw.said).result.content[0]!.text).toContain(`(${at - 60_000} ms). It measures no temperatures: not calibrated.`);
 
     // A frame whose entry carried no moment says so; one asked larger says how it stands to the frame's own size.
     const unstamped = shot({ panel: 'Top camera', scale: 2 }, { 'screen.panel': { ok: true, result: { ...top, frame: { ...top.frame, width: 2560, height: 1440, atMs: null } } } });

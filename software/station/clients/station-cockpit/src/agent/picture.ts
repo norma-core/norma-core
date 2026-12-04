@@ -11,7 +11,7 @@
  * has it scaled into a small rectangle. The frame is copied where it is
  * drawn, when asked (`hud/frame.ts`).
  */
-import type { PanelFrame, PanelOnScreen } from '../../shared/agent-methods.ts';
+import type { Celsius, PanelFrame, PanelOnScreen } from '../../shared/agent-methods.ts';
 import type { AgentAnswer } from '../../shared/bridge.ts';
 import { panelCalled, panelSaid, type Panel } from '../console/panels.ts';
 import { base64Of, type FrameImage } from '../hud/frame.ts';
@@ -29,6 +29,8 @@ export interface Screen {
    * has no frame to hand back.
    */
   frame(site: string, key: string, scale: number, format: 'png' | 'jpeg'): Promise<FrameImage>;
+  /** What a site's thermal camera's picture measures, by the camera's key: null where the camera is not calibrated, or has no picture. */
+  celsius(site: string, key: string): Celsius | null;
 }
 
 const refused = (message: string): AgentAnswer => ({ ok: false, error: { message } });
@@ -89,6 +91,8 @@ export async function panelAsked(params: unknown, screen: Screen, site?: string)
         stream,
         atMs: image.atMs,
         recorded: image.recorded,
+        // A thermal frame says what it measures in its caption, as the console's summary says it.
+        ...(stream === 'thermal' ? { celsius: screen.celsius(panel.site, panel.key) } : {}),
       };
       result.frame = frame;
     } catch (error) {

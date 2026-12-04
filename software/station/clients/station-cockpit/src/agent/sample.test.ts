@@ -258,6 +258,38 @@ describe('the reads on the sample bench', () => {
     expect(answer.result.words).toContain(`    base: origin at x ${base.at.x.toFixed(3)} m, y ${base.at.y.toFixed(3)} m, z ${base.at.z.toFixed(3)} m; ${base.said}`);
   });
 
+  it('read one link of a robot, and one camera, in a few lines and without a full read', async () => {
+    // Catches a gripper's frame found only in bench.describe in full of its robot (19,500 characters), and a thermal camera's reading only in the site's full read.
+    const { call, read } = await sampleBench();
+    // A robot's summary names its links, which is what the narrower read takes.
+    expect(await read('bench.describe', { robot: 'SO-101 follower' }, 'bench-a')).toContain(
+      '\n  links of SO-101 follower, from the base out: base, baseframe, shoulder, upper_arm, lower_arm, wrist, gripper, gripperframe, moving_jaw_so101_v1\n',
+    );
+    const full = (await call('bench.describe', { detail: 'full' }, 'bench-a')) as { ok: true; result: Record<string, any> };
+    const base = full.result.robots[0].frames.links.find((link: { link: string }) => link.link === 'base');
+    const one = await read('bench.describe', { robot: 'SO-101 follower', link: 'Base' }, 'bench-a');
+    const vector = (axis: { x: number; y: number; z: number }): string => `(${axis.x.toFixed(3)}, ${axis.y.toFixed(3)}, ${axis.z.toFixed(3)})`;
+    expect(one.split('\n').slice(0, 5)).toEqual([
+      "SO-101 follower's link base, as SO-101 follower is drawn now, in the bench's frame (x to the operator's right, y up, z towards the operator):",
+      `  origin at x ${base.at.x.toFixed(3)} m, y ${base.at.y.toFixed(3)} m, z ${base.at.z.toFixed(3)} m`,
+      `  axes: x ${vector(base.x)}, y ${vector(base.y)}, z ${vector(base.z)}`,
+      `  on the bench: ${base.said}`,
+      // The arm stands upright, facing the operator: its base's up is the robot's, and the bench's right is the robot's left.
+      expect.stringMatching(/^ {2}to SO-101 follower: x points [^,]+, y points [^,]+, z points up$/),
+    ]);
+    expect(one.length).toBeLessThan(1000);
+    const frame = (await call('bench.describe', { robot: 'SO-101 follower', link: 'base', detail: 'full' }, 'bench-a')) as { ok: true; result: Record<string, any> };
+    expect(frame.result.frame).toEqual({ ...base, robotSaid: expect.stringMatching(/z points up$/) });
+    expect(await call('bench.describe', { robot: 'SO-101 follower', link: 'claw' }, 'bench-a')).toMatchObject({
+      ok: false,
+      error: { message: 'SO-101 follower\'s description has no link "claw"; its links are base, baseframe, shoulder, upper_arm, lower_arm, wrist, gripper, gripperframe, moving_jaw_so101_v1' },
+    });
+    // One camera: its site's line and its own, which says plainly that a camera not calibrated gives no temperatures.
+    const thermal = await read('console.describe', { camera: 'Thermal 1' }, 'bench-b');
+    expect(thermal.split('\n')[1]).toBe('  camera: Thermal 1 (thermal, live; no temperatures: not calibrated)');
+    expect(thermal.length).toBeLessThan(800);
+  });
+
   it('say which way a camera on a robot looks, on the bench and to the robot, at every level that says where it is', async () => {
     // Catches a camera on a gripper told only in the gripper's own axes: an agent could not say whether it looked at the bench.
     const { call, read } = await sampleBench();

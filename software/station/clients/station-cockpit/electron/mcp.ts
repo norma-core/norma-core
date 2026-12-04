@@ -26,7 +26,7 @@
  * and checked where it lands: the console answers what was wrong in words,
  * as it does on the link.
  */
-import { MOST_AHEAD_MS, MOST_HELD, PANEL_ASK, WAIT_SECONDS, goneSaid, isTimed, type PanelFrame, type PanelOnScreen } from '../shared/agent-methods';
+import { MOST_AHEAD_MS, MOST_HELD, PANEL_ASK, WAIT_SECONDS, celsiusSaid, goneSaid, isTimed, type PanelFrame, type PanelOnScreen } from '../shared/agent-methods';
 import { COLOUR_WORDS, MATERIAL_FIELDS, ROBOT_PARTS } from '../shared/materials';
 import type { AgentAnswer } from '../shared/bridge';
 import { behindSaid, clockOf, type ConsoleStamp } from '../shared/console-stamp';
@@ -203,6 +203,13 @@ const DETAIL: Record<string, unknown> = {
 const SITE_OR_EVERY: Record<string, unknown> = { type: 'string', description: 'the id of one site, as `console_describe` tells of it; every site where none is named' };
 /** A robot a read is narrowed to. */
 const ROBOT_READ: Record<string, unknown> = { ...ROBOT, description: `to read of one robot: ${ROBOT.description as string}; of the site named, or the first` };
+/** A station camera a read is narrowed to, in place of a robot. */
+const CAMERA_READ: Record<string, unknown> = {
+  type: 'string',
+  description: 'to read of one station camera, in place of a robot: by its label, which its panel shows as its title ("Thermal 1"), or its key ("camera:…"); of the site named, or the first',
+};
+/** A link a read of one robot is narrowed to. */
+const LINK_READ: Record<string, unknown> = { type: 'string', description: 'with "robot", to read of one link: where its frame is and where its axes point, by its name as the robot\'s summary lists them' };
 /** A schema that takes a site and nothing else. */
 const SITE_ONLY: Schema = { type: 'object', properties: { site: SITE }, additionalProperties: false };
 /** A schema where the site has to be named: a call that takes a site out cannot mean the first by leaving it out. */
@@ -426,13 +433,13 @@ function schemaOf(method: string, methods: Methods): Schema {
     case 'component.remove':
       return { type: 'object', properties: { name: { type: 'string', description: 'the name of a kind made on the way' } }, required: ['name'], additionalProperties: false };
     case 'console.describe':
-      return { type: 'object', description: said?.params ?? '', properties: { site: SITE_OR_EVERY, robot: ROBOT_READ, detail: DETAIL }, additionalProperties: false };
+      return { type: 'object', description: said?.params ?? '', properties: { site: SITE_OR_EVERY, robot: ROBOT_READ, camera: CAMERA_READ, detail: DETAIL }, additionalProperties: false };
     case 'layout.get':
       return { type: 'object', description: said?.params ?? '', properties: { site: { ...SITE_OR_EVERY, description: 'the id of one site, to read of its panels alone; every site\'s where none is named' }, detail: DETAIL }, additionalProperties: false };
     case 'library.list':
       return { type: 'object', description: said?.params ?? '', properties: { detail: DETAIL }, additionalProperties: false };
     case 'bench.describe':
-      return { type: 'object', description: said?.params ?? '', properties: { site: SITE, robot: ROBOT_READ, detail: DETAIL }, additionalProperties: false };
+      return { type: 'object', description: said?.params ?? '', properties: { site: SITE, robot: ROBOT_READ, link: LINK_READ, detail: DETAIL }, additionalProperties: false };
     case 'sites.seek':
       return {
         type: 'object',
@@ -739,7 +746,8 @@ export function pictureSaid(found: Pick<PictureOf, 'stamp' | 'frameAtMs'>): stri
  * stands to the frame's own, and when the frame is from: whether it is the
  * newest the camera's stream gave or the one recorded at the moment the
  * timeline is paused on, and the station's moment of it where the stream
- * gave one, as a time of day and in milliseconds.
+ * gave one, as a time of day and in milliseconds; and for a thermal frame,
+ * what it measures, as `console.describe` says it.
  */
 export function frameSaid(frame: PanelFrame, scale: number): string {
   const what = frame.stream === 'thermal' ? "the thermal camera's own frame as the panel draws it, in its palette, and not the screen" : "the camera's own frame as the panel shows it, and not the screen";
@@ -747,7 +755,8 @@ export function frameSaid(frame: PanelFrame, scale: number): string {
   const size = scale === 1 ? "the frame's own size" : `${scale < 1 ? 'smaller' : 'larger'} than the frame's own ${own}`;
   const which = frame.recorded ? 'It is the frame recorded at the moment the timeline is paused on' : "It is live: the newest frame the camera's stream gave";
   const when = frame.atMs === null ? "; the stream gave no moment for it" : `, from ${clockOf(frame.atMs)} by the station's clock (${Math.round(frame.atMs)} ms)`;
-  return `${what}, ${frame.width} × ${frame.height} pixels: ${size}. ${which}${when}.`;
+  const measures = frame.celsius === undefined ? '' : ` It measures ${celsiusSaid(frame.celsius)}.`;
+  return `${what}, ${frame.width} × ${frame.height} pixels: ${size}. ${which}${when}.${measures}`;
 }
 
 /** How big a picture may be asked for, as a multiple of the window's own pixels: a quarter of the window to twice it. */
@@ -761,7 +770,7 @@ const PANEL_WORDS =
 export const SCREENSHOT: Tool = {
   name: 'screenshot',
   description:
-    "A picture of the console's window as it is now: what a person at the screen sees. Take one before arranging anything, to see how it is laid out, and after each change, to see what became of it. With `panel`, the picture is of that one panel, cropped from the window: any panel of the screen can be pictured, a bench view among them. A station camera's panel (a `camera` or a `thermal`) is pictured as the frame it is showing, at the frame's own size and not the panel's: what the camera recorded, a thermal camera's in its palette, with when the frame is from. A name that fits no panel is answered with what the site's panels are called. It changes nothing.",
+    "A picture of the console's window as it is now: what a person at the screen sees. Take one before arranging anything, to see how it is laid out, and after each change, to see what became of it. With `panel`, the picture is of that one panel, cropped from the window: any panel of the screen can be pictured, a bench view among them. A station camera's panel (a `camera` or a `thermal`) is pictured as the frame it is showing, at the frame's own size and not the panel's: what the camera recorded, a thermal camera's in its palette with what it measures, and when the frame is from. A name that fits no panel is answered with what the site's panels are called. It changes nothing.",
   inputSchema: {
     type: 'object',
     properties: {
@@ -880,7 +889,7 @@ export function resourcesOf(): Resource[] {
 export const INSTRUCTIONS = [
   'This is a NormaCore console: the screen of one or more robotics benches, each a station of its own called a site, which an agent arranges while a person watches.',
   'Take a `screenshot` (or read `cockpit://screen`) to see the screen as it is, and another after each change you make: a description says where things are, a picture says how that looks. With `panel`, a `screenshot` is of one panel, named as `layout_get` draws it (`bench`, `camera camera:top`), by the title it shows, or by its kind; a station camera\'s panel is pictured as the frame it shows, at the frame\'s own size, which is how to see what a camera sees.',
-  'Call `console_describe` first: it answers a few lines a site and what is wrong on the console, each problem with what it is about, which is what to read next. Every read (`console_describe`, `servos_list`, `bench_describe`, `signals_history`, `library_list`, `layout_get`) answers such a summary where nothing is said, and takes the same narrowing: `site`, `robot`, `joint`, and `detail`: "problems" for only what is wrong, "full" for everything. Read narrowly, one robot or one joint, and ask for "full" where a summary does not have what you need: a servo\'s registers, where a link of a robot is on the bench and which way its axes point, a signal\'s samples, a kind\'s options. `layout_get` draws the tree with each panel by its name, and `library_list` says what may be placed, the camera\'s preset orbits and the cinematic shots; the resources (`cockpit://layout`, `cockpit://library`, `cockpit://bench`, `cockpit://console`) are the full answers. Where there are several sites, a component says its site, and a call about one site names it as `site`.',
+  'Call `console_describe` first: it answers a few lines a site and what is wrong on the console, each problem with what it is about, which is what to read next. Every read (`console_describe`, `servos_list`, `bench_describe`, `signals_history`, `library_list`, `layout_get`) answers such a summary where nothing is said, and takes the same narrowing: `site`, `robot`, `joint`, and `detail`: "problems" for only what is wrong, "full" for everything. Read narrowly, one robot or one joint, one camera (`console_describe` with `camera`) or one link (`bench_describe` with `robot` and `link`: where it is and which way its axes point), and ask for "full" where a summary does not have what you need: a servo\'s registers, a signal\'s samples, a kind\'s options. `layout_get` draws the tree with each panel by its name, and `library_list` says what may be placed, the camera\'s preset orbits and the cinematic shots; the resources (`cockpit://layout`, `cockpit://library`, `cockpit://bench`, `cockpit://console`) are the full answers. Where there are several sites, a component says its site, and a call about one site names it as `site`.',
   'A site\'s bench may have several views: each is a bench component with its own key, rectangle and named camera. `views_list` says the views and cameras; `views_camera` makes a camera or gives it an orbit or a cinematic shot, `views_view` points a view at a camera or has it draw other views\' frustums, and `screenshot` with the view\'s panel (`bench`, or `bench <key>`) returns a picture of one view. `views_visibility` reports what fraction of each robot a view\'s orbit keeps in frame.',
   'Each site has its own timeline, read against its own station\'s clock. `sites_seek` puts several at one moment on the console\'s clock, as dragging the `recordings` band does, and `sites_live` has them follow their stations again.',
   'To find when something happened, read it back rather than off a picture: `signals_history` returns what a signal (a servo\'s position, current or temperature among them) was over a stretch of a site\'s recording (the last seconds until now with `ago`), with when it changed and the moments and frames each change fell between, on the console\'s clock; read a change\'s frames again until it is between two neighbouring frames, then `sites_seek` to it. `signals_pin` shows a signal as a lane of the site\'s `signals` component, so the person sees the trace too.',
