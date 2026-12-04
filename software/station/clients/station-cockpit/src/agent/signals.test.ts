@@ -1,6 +1,7 @@
 import { ChangeLog } from '../console/changes.ts';
 import { describe, expect, it, vi } from 'vitest';
 import type { StationFacts } from '../bench/facts.ts';
+import { LAMP as LAMP_DEVICE } from '../bench/models.ts';
 import type { SignalInfo } from '../session/catalogue.ts';
 import type { WindowData } from '../timeline/history.ts';
 import type { AgentAnswer, BenchWorld, ServoWorld, SignalWorld, SiteWorld, StationForAgent, ViewWorld, World } from './methods.ts';
@@ -87,7 +88,7 @@ function sampled(ids: readonly string[], from: bigint, to: bigint, samples: numb
 }
 
 /** A site with the readings above, lanes kept as the session keeps them, and a recording read as the station reads it. */
-function site(options: { extent?: boolean; read?: SignalWorld['read'] } = {}) {
+function site(options: { extent?: boolean; read?: SignalWorld['read']; described?: boolean } = {}) {
   const lanes: string[] = [CPU.id];
   // Whether the lanes are the console's own choice: they are as said here from the start, a person having pinned the one there is.
   const state = { automatic: false };
@@ -142,8 +143,9 @@ function site(options: { extent?: boolean; read?: SignalWorld['read'] } = {}) {
   };
   const servos = {
     facts: () => facts,
+    // The lamp with the console's description of it where a test names its joints, and as little as a call had of a robot before where not.
     robots: () => [
-      { key: `bus:${LAMP}`, label: 'Lamp', jointMotors: [11, 12, 13, 14, 15] },
+      { key: `bus:${LAMP}`, label: 'Lamp', jointMotors: [11, 12, 13, 14, 15], ...(options.described ? { device: LAMP_DEVICE } : {}) },
       { key: `bus:${ARM}`, label: 'SO-101 follower', jointMotors: [1, 2, 3, 4, 5, 6] },
     ],
   } as unknown as ServoWorld;
@@ -199,7 +201,38 @@ describe('an agent naming a signal', () => {
     expect(refusal(await call('signals.pin', { signal: { bus: '5A01', motor: 13, robot: 'Lamp' } })).problems).toEqual(['a servo\'s reading is named by "bus" and "motor", or by "robot" and "joint"; not both']);
     expect(refusal(await call('signals.pin', { signal: 'cpu.temperature' })).problems).toEqual(['the console has seen no signal "cpu.temperature" on site arc; console.describe lists its signals, and its servos a bus at a time']);
     expect(refusal(await call('signals.pin', {})).message).toContain('signals.pin names its signals');
-    expect(refusal(await call('signals.pin', { signal: CPU.id, lane: 2 })).message).toBe('signals.pin takes "signals", "signal", "only"; not "lane"');
+    expect(refusal(await call('signals.pin', { signal: CPU.id, lane: 2 })).message).toBe('signals.pin takes "signals", "signal", "robot", "joint", "field", "only"; not "lane"');
+  });
+
+  it('names one servo\'s reading by "robot", "joint" and "field" among the call\'s own fields, the joint by its name', async () => {
+    // Catches a reading that could be named only by an object within "signal", and a joint only by its number.
+    const { call, lanes, reads } = site({ described: true });
+    const shoulder = `${QUEUE}#buses[${LAMP}].motors[12].position`;
+    result(await call('signals.pin', { robot: 'Lamp', joint: 'shoulder' }));
+    result(await call('signals.pin', { robot: 'lamp', joint: 'Shoulder', field: 'current' }));
+    expect(lanes.slice(1)).toEqual([shoulder, `${QUEUE}#buses[${LAMP}].motors[12].current`]);
+    // The same words read its history and take its lane off; within "signals" a joint has its name too.
+    const said = result(await call('signals.history', { robot: 'Lamp', joint: 'shoulder', samples: 5 }));
+    expect(reads.at(-1)!.ids).toEqual([shoulder]);
+    expect(said.signals[0].id).toBe(shoulder);
+    result(await call('signals.unpin', { robot: 'Lamp', joint: 'shoulder' }));
+    result(await call('signals.unpin', { signals: [{ robot: 'Lamp', joint: 'shoulder', field: 'current' }] }));
+    expect(lanes).toEqual([CPU.id]);
+    // And by the name a lane shows the reading by, which is those words.
+    result(await call('signals.pin', { signals: ['Lamp shoulder', 'Lamp elbow · current'] }));
+    expect(lanes.slice(1)).toEqual([shoulder, `${QUEUE}#buses[${LAMP}].motors[13].current`]);
+    result(await call('signals.unpin', { signals: ['Lamp shoulder', 'Lamp elbow · current'] }));
+    // What names no reading says what there is to name.
+    expect(refusal(await call('signals.pin', { robot: 'Lamp', joint: 'knee' })).problems).toEqual(['Lamp\'s description has no joint "knee"; its joints are base_yaw, shoulder, elbow, wrist, head_roll']);
+    expect(refusal(await call('signals.pin', { robot: 'Lump', joint: 'shoulder' })).problems).toEqual(['there is no robot "Lump" on site arc; its robots are Lamp, SO-101 follower']);
+    expect(refusal(await call('signals.pin', { joint: 'shoulder' })).message).toContain('a servo\'s reading is named by "robot"');
+    expect(refusal(await call('signals.pin', { field: 'current' })).message).toContain('a servo\'s reading is named by "robot"');
+    expect(refusal(await call('signals.pin', { robot: 'Lamp', joint: 'shoulder', signal: CPU.id })).message).toBe(
+      'signals.pin names one servo\'s reading by "robot", "joint" and "field", or its signals as "signal" or "signals"; not both',
+    );
+    // A field alone does not make signals.unpin the call that names nothing, which hands the lanes back to the console.
+    expect(refusal(await call('signals.unpin', { field: 'current' })).message).toContain('a servo\'s reading is named by "robot"');
+    expect(lanes).toEqual([CPU.id]);
   });
 });
 

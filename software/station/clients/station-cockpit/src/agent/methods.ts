@@ -21,7 +21,7 @@ import type { Place } from '../bench/place.ts';
 import { componentsOf, duplicatesOf, parseTree, treeToJson, type LayoutNode } from '../layout/tree.ts';
 import { applyEdit } from '../layout/edits.ts';
 import { kindSaid } from '../layout/custom.ts';
-import { isBuiltIn, library, noSite, problemsPlacing, type Kind, type SiteDevices } from '../layout/kinds.ts';
+import { isBuiltIn, kindOf, library, noSite, problemsPlacing, type Kind, type SiteDevices } from '../layout/kinds.ts';
 import { changeLine, changeSaid, clockOf, type Change, type ChangeLog } from '../console/changes.ts';
 import { sitesLeftSaid, type Restored } from '../console/arrangement.ts';
 import type { AgentAnswer } from '../../shared/bridge.ts';
@@ -31,14 +31,14 @@ import type { SignalInfo } from '../session/catalogue.ts';
 import type { WindowData } from '../timeline/history.ts';
 import { onStationClock } from '../timeline/merge.ts';
 import { SERVO_FIELDS } from '../session/readings.ts';
-import { DEFAULT_ORBIT_PRESET, ORBIT_DEFAULTS, ORBIT_PRESETS, VIEWPOINTS, orbitToJson, parseOrbit, targetsOffBench } from '../layout/orbit.ts';
+import { DEFAULT_ORBIT_PRESET, ORBIT_DEFAULTS, ORBIT_PRESETS, VIEWPOINTS, orbitToJson, parseOrbit } from '../layout/orbit.ts';
 import { FRAMINGS, SHOT_NAMES } from '../layout/shots.ts';
 import type { ViewCamera } from '../layout/views.ts';
 import type { ViewVisibilityReport } from '../hud/visibility.ts';
 import type { SettleReport } from '../hud/settle.ts';
 import { sketchLayout } from '../hud/scene.ts';
-import type { BenchForAgent } from './bench.ts';
-import type { NamedRobot } from './names.ts';
+import { applyProblems, operationsNamed, type BenchForAgent } from './bench.ts';
+import { robotNamed, stationCameraNamed, targetsNamed, type NamedRobot } from './names.ts';
 // The methods and what each takes are said once, where the MCP server in the main process reads them too.
 export { METHODS } from '../../shared/agent-methods.ts';
 import { METHODS, WAIT_SECONDS } from '../../shared/agent-methods.ts';
@@ -515,13 +515,14 @@ export function callAgent(method: string, params: unknown, world: World, site?: 
         return fail('layout.set takes the tree itself, not { "tree": ... }: over MCP layout_set wraps its argument under "tree", on /rpc it does not');
       }
       const problems: string[] = [];
-      const read = parseTree(params, problems);
+      const unnamed: string[] = [];
+      const read = parseTree(componentsNamed(params, world, unnamed), problems);
       if (!read.node) {
         return fail('that is not a tree of station', problems);
       }
       const placing = problemsPlacingTree(read.node, world);
       if (placing.length > 0) {
-        return fail('the tree was not shown: some of what it names cannot be placed', [...problems, ...placing]);
+        return fail('the tree was not shown: some of what it names cannot be placed', [...problems, ...placing, ...new Set(unnamed)]);
       }
       const tree = read.node;
       const { receipt } = asAgent(world, () => world.layout().set(tree));
@@ -536,9 +537,12 @@ export function callAgent(method: string, params: unknown, world: World, site?: 
         return fail('there is no edit in that');
       }
       let after: LayoutNode | null = tree;
+      const unnamed: string[] = [];
       for (const edit of edits) {
-        after = applyEdit(after, edit, problems, world.sites()[0]?.id);
+        after = applyEdit(after, componentsNamed(edit, world, unnamed), problems, world.sites()[0]?.id);
       }
+      // A name that found nothing is said after what the tree made of it.
+      problems.push(...new Set(unnamed));
       if (!after || after === tree) {
         return fail('nothing in the tree was changed', problems);
       }
@@ -575,8 +579,9 @@ export function callAgent(method: string, params: unknown, world: World, site?: 
  */
 function benchOrbit(params: unknown, world: World, at: SiteWorld): AgentAnswer {
   const problems: string[] = [];
-  const orbit = parseOrbit(params, problems);
-  problems.push(...targetsOffBench(orbit, at.station().robots, at.id));
+  // What its points look at is found on the bench, as `views.camera` finds it: a robot by its label or its key, a link of it by its name.
+  const { orbit, problems: off } = targetsNamed(parseOrbit(params, problems), at.station().robots, at.servos().robots(), at.id);
+  problems.push(...off);
   // The shortcut writes the camera of the site's first bench view: `main` in the default tree. A named view or
   // camera is set with `views.camera`/`views.view`.
   const views = at.views();
@@ -599,9 +604,12 @@ function benchCall(method: string, params: unknown, world: World, at: SiteWorld)
   if (operations.length === 0) {
     return fail('there is no operation in that');
   }
-  const { made, receipt } = asAgent(world, () => bench.apply(operations));
+  // A robot or a station camera an operation names by its label is found first: the bench keeps each by its key.
+  const named = operationsNamed(operations, bench.describe(), at.id);
+  const { made, receipt } = asAgent(world, () => bench.apply(named.operations));
+  const problems = applyProblems(made.problems, named.problems);
   // What could not be made is said beside the change; where nothing at all was made, it is refused. The bench as it stands is read with `bench.describe`.
-  return made.changed ? receiptAnswer(receipt, { problems: made.problems }) : fail('nothing on the bench was changed', made.problems);
+  return made.changed ? receiptAnswer(receipt, { problems }) : fail('nothing on the bench was changed', problems);
 }
 
 /** The sites a call names, and those of them the console does not show; every site where the call names none. */
@@ -699,6 +707,41 @@ function sitesLive(params: unknown, world: World): AgentAnswer {
 function sitesNamed(world: World): string {
   const known = world.sites().map((site) => site.id);
   return known.length === 0 ? 'no site' : known.length === 1 ? `one: ${known[0]}` : `several: ${known.join(', ')}`;
+}
+
+/**
+ * A tree or an edit as a call wrote it, with the robots and the station
+ * cameras its components are keyed by found on their sites: one named by its
+ * label is given its key, which is what a tree keeps a component by. A key
+ * the site has is left as it is, and so is anything written as a key. A name
+ * that finds nothing is left too, for the tree's own check to refuse, and why
+ * it found nothing is added to `unnamed`. What a component is given by way of
+ * options is not read.
+ */
+function componentsNamed(said: unknown, world: World, unnamed: string[]): unknown {
+  if (Array.isArray(said)) {
+    return said.map((one) => componentsNamed(one, world, unnamed));
+  }
+  if (typeof said !== 'object' || said === null) {
+    return said;
+  }
+  const record = Object.fromEntries(Object.entries(said).map(([field, value]) => [field, field === 'options' ? value : componentsNamed(value, world, unnamed)]));
+  const keyed = typeof record.kind === 'string' ? kindOf(record.kind)?.keyed : undefined;
+  const at = record.site === undefined || typeof record.site === 'string' ? world.site(record.site) : null;
+  if (typeof record.key !== 'string' || !at || (keyed !== 'robot' && keyed !== 'camera')) {
+    return record;
+  }
+  const station = at.station();
+  const things = keyed === 'robot' ? station.robots : station.cameras;
+  if (things.some((thing) => thing.key === record.key) || record.key.startsWith(keyed === 'robot' ? 'bus:' : 'camera:')) {
+    return record;
+  }
+  const found = keyed === 'robot' ? robotNamed(record.key, station.robots, at.id) : stationCameraNamed(record.key, station.cameras, at.id);
+  if ('problem' in found) {
+    unnamed.push(found.problem);
+    return record;
+  }
+  return { ...record, key: 'robot' in found ? found.robot.key : found.camera.key };
 }
 
 /**

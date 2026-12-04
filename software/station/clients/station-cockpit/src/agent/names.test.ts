@@ -4,6 +4,7 @@ import so101Follower from '../../../station-viewer/public/devices/so101/so101_ro
 import lampUrdf from '../../../../../../hardware/lamp/simulation/nc_lamp.urdf?raw';
 import { EMPTY_BENCH, resolveBench } from '../bench/document.ts';
 import type { BusFacts, StationFacts } from '../bench/facts.ts';
+import type { Orbit } from '../layout/orbit.ts';
 import { driveOf } from '../robot/pose.ts';
 import { parseUrdf } from '../robot/urdf.ts';
 import {
@@ -22,6 +23,7 @@ import {
   servoLine,
   signalLabel,
   stationCameraNamed,
+  targetsNamed,
   ticksOfStep,
   turnsSaid,
   type NamedJoint,
@@ -268,6 +270,40 @@ describe('a link by what was said', () => {
     expect(named(3, lamp)).toBe('3 is no link: a link is its name in its robot\'s description ("head")');
     expect(named('arm', twin)).toBe('arm');
     expect(named('ARM', twin)).toBe('more than one link of Twin is called "ARM"; name it as its description writes it: Arm, arm');
+  });
+});
+
+describe('what an orbit looks at, by what was said', () => {
+  const orbit = (points: Orbit['points']): Orbit => ({ points, dwell: 10, travel: 4, loop: true, repeat: 'forever' });
+  const point = (target: NonNullable<Orbit['points'][number]['target']>, name?: string): Orbit['points'][number] => ({ ...(name === undefined ? {} : { name }), azimuth: 0, elevation: 20, distance: 1, target });
+  /** The site's robots as its station lists them: the arm is hidden on the bench. */
+  const listed = robots.map((robot) => ({ key: robot.key, label: robot.label, hidden: robot === arm }));
+
+  it('gives a robot named by its label its key, and a link the spelling of the description', () => {
+    // Catches a label kept as the target: the scene finds a robot by its key, and looked at the middle of the bench.
+    const looks = targetsNamed(orbit([point({ robot: 'lamp', link: 'HEAD' }), point({ robot: `${SITE}:bus:${LAMP}` }), point({ at: { x: 0, y: 0, z: 0 } }), point({ robot: 'ElRobot follower' })]), listed, robots, SITE);
+    expect(looks.problems).toEqual([]);
+    expect(looks.orbit.points.map((one) => one.target)).toEqual([{ robot: `bus:${LAMP}`, link: 'head' }, { robot: `bus:${LAMP}` }, { at: { x: 0, y: 0, z: 0 } }, { robot: `bus:${ELROBOT}` }]);
+  });
+
+  it('says a point whose robot is not on the bench, or hidden on it, and what the camera looks at in its place', () => {
+    // Catches a target naming no robot becoming the middle of the bench with nothing said.
+    const looks = targetsNamed(orbit([point({ robot: 'Lamp' }), point({ robot: 'SO-101 follower' }, 'side'), point({ robot: 'bus:Z|9' })]), listed, robots, SITE);
+    expect(looks.problems).toEqual([
+      'point 2 (side) looks at the middle of the bench: SO-101 follower is hidden on the bench',
+      'point 3 looks at the middle of the bench: there is no robot "bus:Z|9" on site bench-a; its robots are Lamp, SO-101 follower, ElRobot follower, Arm 1',
+    ]);
+    // The orbit is kept whole: a robot that comes to the bench, or is shown again, is looked at then.
+    expect(looks.orbit.points.map((one) => one.target)).toEqual([{ robot: `bus:${LAMP}` }, { robot: `bus:${ARM}` }, { robot: 'bus:Z|9' }]);
+  });
+
+  it('says a link the robot has not, and looks at the robot', () => {
+    const looks = targetsNamed(orbit([point({ robot: 'Lamp', link: 'shade' }), point({ robot: 'Arm 1', link: 'base' })]), listed, robots, SITE);
+    expect(looks.problems).toEqual([
+      'point 1 looks at Lamp as a whole: Lamp\'s description has no link "shade"; its links are base_link, turntable, upper_arm, forearm, neck, head',
+      `point 2 looks at Arm 1 as a whole: the console has no description of Arm 1 (bus:${UNKNOWN}), so it knows no link of it`,
+    ]);
+    expect(looks.orbit.points.map((one) => one.target)).toEqual([{ robot: `bus:${LAMP}` }, { robot: `bus:${UNKNOWN}` }]);
   });
 });
 

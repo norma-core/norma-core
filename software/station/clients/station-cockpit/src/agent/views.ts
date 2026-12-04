@@ -7,10 +7,11 @@
  */
 
 import { applyEdit } from '../layout/edits.ts';
-import { orbitToJson, parseOrbit, targetsOffBench } from '../layout/orbit.ts';
+import { orbitToJson, parseOrbit } from '../layout/orbit.ts';
 import { parseShot, shotToJson } from '../layout/shots.ts';
 import { DEFAULT_CAMERA, type ViewCamera } from '../layout/views.ts';
 import { asAgent, receiptAnswer, type AgentAnswer, type SiteWorld, type World } from './methods.ts';
+import { targetsNamed } from './names.ts';
 
 const ok = (result: unknown): AgentAnswer => ({ ok: true, result });
 const fail = (message: string, problems?: string[]): AgentAnswer => ({ ok: false, error: problems && problems.length > 0 ? { message, problems } : { message } });
@@ -105,8 +106,10 @@ function setCamera(world: World, params: unknown, site?: string): AgentAnswer {
     if (!read) {
       return fail('the camera\'s shot could not be read', problems);
     }
-    problems.push(...targetsOffBench(read.orbit, at.station().robots, at.id));
-    const camera: ViewCamera = { name, orbit: read.orbit, shot: shotToJson(read.shot) };
+    // The shot's subject is a robot by its label or its key, as an orbit's target is.
+    const named = targetsNamed(read.orbit, at.station().robots, at.servos().robots(), at.id);
+    problems.push(...named.problems);
+    const camera: ViewCamera = { name, orbit: named.orbit, shot: shotToJson(read.shot) };
     // The camera as the console took it, and the views that look through it, are read with `views.list`.
     return receiptAnswer(asAgent(world, () => at.views().setCamera(camera)).receipt, { problems });
   }
@@ -118,8 +121,9 @@ function setCamera(world: World, params: unknown, site?: string): AgentAnswer {
     return fail('"orbit" is the orbit the camera walks: a preset name, { "preset": ... }, or points with dwell and travel');
   }
   const problems: string[] = [];
-  const orbit = parseOrbit(orbitAsked, problems);
-  problems.push(...targetsOffBench(orbit, at.station().robots, at.id));
+  // What its points look at is found on the bench: a robot by its label or its key, a link of it by its name.
+  const { orbit, problems: off } = targetsNamed(parseOrbit(orbitAsked, problems), at.station().robots, at.servos().robots(), at.id);
+  problems.push(...off);
   return receiptAnswer(asAgent(world, () => at.views().setCamera({ name, orbit })).receipt, { problems });
 }
 

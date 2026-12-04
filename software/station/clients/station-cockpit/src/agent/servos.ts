@@ -5,6 +5,12 @@
  * site's `ServoWorld`; the guards and the move itself are the bench's
  * (`bench/motion.ts`). A move is refused unless a person has allowed motion
  * for the site, and only one move or release runs on a site at a time.
+ *
+ * A servo is named in the bench's words, by its robot and its joint, or as
+ * the station has it, by its bus and its id; and a move says where the joint
+ * goes in ticks or in degrees (`names.ts`). Either way what reaches the
+ * motion is a bus, a motor and ticks: its bounds and its guard are its own,
+ * and see nothing of how the call was said.
  */
 
 import {
@@ -15,13 +21,16 @@ import {
   releaseMotors,
   voltageFloorDecivolts,
   type MotionStation,
+  type MotionTiming,
   type MoveAsked,
   type PosesAsked,
   type ReleaseAsked,
 } from '../bench/motion.ts';
 import { robotKey } from '../bench/document.ts';
+import { TICKS_A_TURN } from '../bench/servo.ts';
 import type { Change } from '../console/changes.ts';
 import type { AgentAnswer, SiteWorld, World } from './methods.ts';
+import { degreesSaid, jointNamed, jointOfMotor, positionOf, robotNamed, robotOfBus, ticksOfStep, type NamedJoint, type NamedRobot } from './names.ts';
 
 /** Sites with a move or a release in flight: one at a time, so two agents cannot interleave writes on one bus. */
 const busy = new Set<string>();
@@ -59,88 +68,231 @@ function stationOf(servos: ReturnType<SiteWorld['servos']>): MotionStation {
   };
 }
 
-/** The parameters of `servos.move`, checked; or what is wrong with them, in words. */
-function moveAsked(params: unknown): MoveAsked | string {
+/** How a call names a servo, where it named none. */
+const SERVO_FORM =
+  'a servo is named by "robot" and "joint" (the robot\'s label or key; the joint\'s name in its description, or its number counted from 1 at the base), or by "bus" (the adapter serial, the bus key or the port that servos.list shows) and "motor" (its id there)';
+
+/** The servo a call is about, or every servo of a bus: as the motion takes it, and as the bench has it. */
+interface ServoNamed {
+  /** The bus as the motion finds one: its key where a robot named it, or as the call said it. */
+  bus: string;
+  /** The servo's id on the bus; none where the call is about every servo of it. */
+  motor?: number;
+  /** The robot the bus is, where the bench has one on it. */
+  robot: NamedRobot | null;
+  /** The joint the servo drives, where the bench has it driving one. */
+  joint: NamedJoint | null;
+}
+
+/**
+ * The servo a call names: by "robot" and "joint", in the bench's words, or
+ * by "bus" and "motor" as before. `whole` is whether the call may name no
+ * joint and mean every servo of the bus. What names none is said in words.
+ */
+function servoNamed(asked: Record<string, unknown>, at: SiteWorld, method: string, whole: boolean): ServoNamed | string {
+  const robots = at.servos().robots();
+  if (asked.robot !== undefined || asked.joint !== undefined) {
+    if (asked.bus !== undefined || asked.motor !== undefined) {
+      return `${method} names a servo by "robot" and "joint", or by "bus" and "motor"; not both`;
+    }
+    if (asked.robot === undefined) {
+      return '"joint" is a joint of a robot: name the robot as "robot", by its label or its key';
+    }
+    const robot = robotNamed(asked.robot, robots, at.id);
+    if ('problem' in robot) {
+      return robot.problem;
+    }
+    if (asked.joint === undefined && whole) {
+      return { bus: jointBus(robot.robot), robot: robot.robot, joint: null };
+    }
+    // A joint left out is told with the joints there are: what a number out of range is answered.
+    const joint = jointNamed(asked.joint ?? 0, robot.robot);
+    if ('problem' in joint) {
+      return asked.joint === undefined ? `"joint" says which joint: ${joint.problem}` : joint.problem;
+    }
+    return { bus: joint.joint.bus, motor: joint.joint.motor, robot: robot.robot, joint: joint.joint };
+  }
+  if (typeof asked.bus !== 'string' || asked.bus.trim() === '') {
+    return SERVO_FORM;
+  }
+  if (asked.motor === undefined ? !whole : typeof asked.motor !== 'number' || !Number.isInteger(asked.motor) || asked.motor <= 0) {
+    return whole ? '"motor" is a positive whole servo id on that bus, where one is named' : '"motor" is a positive whole servo id on that bus';
+  }
+  // The robot and the joint are found for what is said of them after; a bus the station has not is the motion's to refuse.
+  const found = busNamed(at.servos().facts(), asked.bus);
+  const robot = 'bus' in found ? robotOfBus(found.bus.key, robots) : null;
+  const motor = asked.motor as number | undefined;
+  return { bus: asked.bus, ...(motor === undefined ? {} : { motor }), robot, joint: robot && motor !== undefined ? jointOfMotor(motor, robot) : null };
+}
+
+/** The bus a robot is, as the bench keys it: its key without what marks it a robot's. */
+const jointBus = (robot: NamedRobot): string => robot.key.replace(/^bus:/, '');
+
+/** The fields of a call that are numbers where they are there; the first that is not is said. */
+function notNumbers(asked: Record<string, unknown>, fields: readonly string[]): string | null {
+  const wrong = fields.find((field) => asked[field] !== undefined && (typeof asked[field] !== 'number' || !Number.isFinite(asked[field])));
+  return wrong === undefined ? null : `"${wrong}" is a number`;
+}
+
+/** The speed, acceleration and torque a call says, as the motion takes them. */
+function paceAsked(asked: Record<string, unknown>): Pick<MoveAsked, 'speed' | 'acceleration' | 'torque'> {
+  return {
+    ...(asked.speed === undefined ? {} : { speed: asked.speed as number }),
+    ...(asked.acceleration === undefined ? {} : { acceleration: asked.acceleration as number }),
+    ...(asked.torque === undefined ? {} : { torque: asked.torque as number }),
+  };
+}
+
+/** A move as it was asked: what the motion is given, the servo as the bench has it, and what was said in degrees where it was. */
+interface MoveNamed {
+  asked: MoveAsked;
+  named: ServoNamed;
+  /** What the call said in degrees and the ticks it came to, in words; null where it said ticks. */
+  inDegrees: string | null;
+}
+
+/**
+ * The parameters of `servos.move`, checked, with the servo found and degrees
+ * made ticks; or what is wrong with them, in words. Where the joint goes is
+ * said once: "to" or "by" in ticks, or "toDeg" or "byDeg" in degrees. What
+ * the ticks may be is the motion's to judge.
+ */
+function moveAsked(params: unknown, at: SiteWorld): MoveNamed | string {
   if (typeof params !== 'object' || params === null || Array.isArray(params)) {
-    return 'servos.move takes { "bus", "motor", "to" } or { "bus", "motor", "by" }, and optionally "speed", "acceleration" and "torque"';
+    return 'servos.move takes { "robot", "joint" } or { "bus", "motor" }, one of "to", "by", "toDeg" and "byDeg", and optionally "speed", "acceleration" and "torque"';
   }
   const asked = params as Record<string, unknown>;
-  const known = ['bus', 'motor', 'to', 'by', 'speed', 'acceleration', 'torque'];
+  const known = ['robot', 'joint', 'bus', 'motor', 'to', 'by', 'toDeg', 'byDeg', 'speed', 'acceleration', 'torque'];
   const unknown = Object.keys(asked).filter((field) => !known.includes(field));
   if (unknown.length > 0) {
     return `servos.move takes ${known.join(', ')}; not ${unknown.map((field) => `"${field}"`).join(', ')}`;
   }
-  if (typeof asked.bus !== 'string' || asked.bus.trim() === '') {
-    return '"bus" is the adapter serial (or the bus key or port) that servos.list shows';
+  const named = servoNamed(asked, at, 'servos.move', false);
+  if (typeof named === 'string') {
+    return named;
   }
-  if (typeof asked.motor !== 'number' || !Number.isInteger(asked.motor) || asked.motor <= 0) {
-    return '"motor" is a positive whole servo id on that bus';
+  const wrong = notNumbers(asked, ['to', 'by', 'toDeg', 'byDeg', 'speed', 'acceleration', 'torque']);
+  if (wrong) {
+    return wrong;
   }
-  for (const field of ['to', 'by', 'speed', 'acceleration', 'torque']) {
-    if (asked[field] !== undefined && (typeof asked[field] !== 'number' || !Number.isFinite(asked[field]))) {
-      return `"${field}" is a number`;
+  const motion = { bus: named.bus, motor: named.motor!, ...paceAsked(asked) };
+  const said = ['to', 'by', 'toDeg', 'byDeg'].filter((field) => asked[field] !== undefined);
+  if (asked.toDeg === undefined && asked.byDeg === undefined) {
+    // In ticks, as before: that one of the two is said, and only one, is the motion's to say.
+    return {
+      asked: { ...motion, ...(asked.to === undefined ? {} : { to: asked.to as number }), ...(asked.by === undefined ? {} : { by: asked.by as number }) },
+      named,
+      inDegrees: null,
+    };
+  }
+  if (said.length > 1) {
+    return `where the joint goes is said once, as "to" or "by" in ticks or as "toDeg" or "byDeg" in degrees; not as ${said.map((field) => `"${field}"`).join(' and ')}`;
+  }
+  const joint = named.joint;
+  if (!joint) {
+    return `motor ${named.motor} on bus ${named.bus} drives no joint of a robot on the bench, so degrees say nothing of it; say "to" or "by" in ticks`;
+  }
+  if (asked.byDeg !== undefined) {
+    const step = ticksOfStep(asked.byDeg as number, joint);
+    if ('problem' in step) {
+      return step.problem;
     }
+    if (step.ticks === 0) {
+      // A step of no ticks is no step, said in ticks or in degrees.
+      return `"byDeg" ${asked.byDeg as number} is under half a tick of the servo, a step of nothing: one tick is ${(360 / TICKS_A_TURN).toFixed(3)}°`;
+    }
+    return { asked: { ...motion, by: step.ticks }, named, inDegrees: `a step of ${degreesSaid(asked.byDeg as number)} is ${step.ticks} ticks` };
   }
-  return {
-    bus: asked.bus,
-    motor: asked.motor,
-    ...(asked.to === undefined ? {} : { to: asked.to as number }),
-    ...(asked.by === undefined ? {} : { by: asked.by as number }),
-    ...(asked.speed === undefined ? {} : { speed: asked.speed as number }),
-    ...(asked.acceleration === undefined ? {} : { acceleration: asked.acceleration as number }),
-    ...(asked.torque === undefined ? {} : { torque: asked.torque as number }),
-  };
+  const place = positionOf(asked.toDeg as number, joint);
+  if ('problem' in place) {
+    return place.problem;
+  }
+  return { asked: { ...motion, to: place.position }, named, inDegrees: `${degreesSaid(asked.toDeg as number)} by the description is ${place.position} ticks` };
 }
 
-/** The parameters of `servos.pose`, checked for their shape; or what is wrong with them, in words. What each pose asks is the move's to judge. */
-function posesAsked(params: unknown): PosesAsked | string {
+/** A chain of poses as it was asked: what the motion is given, and the robot its bus is where the bench has one. */
+interface PosesNamed {
+  asked: PosesAsked;
+  named: ServoNamed;
+}
+
+/**
+ * The parameters of `servos.pose`, checked for their shape, with the bus
+ * found and each joint a pose names by its name made its motor's id; or
+ * what is wrong with them, in words. What each pose asks is the move's to
+ * judge.
+ */
+function posesAsked(params: unknown, at: SiteWorld): PosesNamed | string {
   if (typeof params !== 'object' || params === null || Array.isArray(params)) {
-    return 'servos.pose takes { "bus", "poses": [{ "<motor id>": <target>, ... }, ...] }, and optionally "speed", "acceleration" and "torque"';
+    return 'servos.pose takes { "robot" or "bus", "poses": [{ "<joint name or motor id>": <target>, ... }, ...] }, and optionally "speed", "acceleration" and "torque"';
   }
   const asked = params as Record<string, unknown>;
-  const known = ['bus', 'poses', 'speed', 'acceleration', 'torque'];
+  const known = ['robot', 'bus', 'poses', 'speed', 'acceleration', 'torque'];
   const unknown = Object.keys(asked).filter((field) => !known.includes(field));
   if (unknown.length > 0) {
     return `servos.pose takes ${known.join(', ')}; not ${unknown.map((field) => `"${field}"`).join(', ')}`;
   }
-  if (typeof asked.bus !== 'string' || asked.bus.trim() === '') {
-    return '"bus" is the adapter serial (or the bus key or port) that servos.list shows';
+  if (asked.robot === undefined && (typeof asked.bus !== 'string' || asked.bus.trim() === '')) {
+    return 'the servos are one robot\'s: "robot" is its label or its key, or "bus" the adapter serial (or the bus key or port) that servos.list shows';
+  }
+  const named = servoNamed(asked, at, 'servos.pose', true);
+  if (typeof named === 'string') {
+    return named;
   }
   if (!Array.isArray(asked.poses)) {
-    return '"poses" is a list of poses, each { "<motor id>": <target in ticks>, ... }';
+    return '"poses" is a list of poses, each { "<joint name or motor id>": <target in ticks>, ... }';
   }
-  for (const field of ['speed', 'acceleration', 'torque']) {
-    if (asked[field] !== undefined && (typeof asked[field] !== 'number' || !Number.isFinite(asked[field]))) {
-      return `"${field}" is a number`;
+  const wrong = notNumbers(asked, ['speed', 'acceleration', 'torque']);
+  if (wrong) {
+    return wrong;
+  }
+  const poses: Record<string, number>[] = [];
+  for (const [index, written] of (asked.poses as unknown[]).entries()) {
+    if (typeof written !== 'object' || written === null || Array.isArray(written)) {
+      // What is no pose at all is the motion's to say, as before.
+      poses.push(written as Record<string, number>);
+      continue;
     }
+    const byId: Record<string, number> = {};
+    for (const [key, target] of Object.entries(written as Record<string, number>)) {
+      // Digits are a motor's id, as before; anything else is a joint's name in the robot's description.
+      let id = key;
+      if (!/^\d+$/.test(key)) {
+        if (!named.robot) {
+          return `pose ${index + 1} names ${JSON.stringify(key)}, and the bench has no robot on bus ${named.bus} whose joints have names; a motor there is named by its whole id`;
+        }
+        const joint = jointNamed(key, named.robot);
+        if ('problem' in joint) {
+          return `pose ${index + 1}: ${joint.problem}`;
+        }
+        id = String(joint.joint.motor);
+      }
+      if (id in byId) {
+        return `pose ${index + 1} names motor ${id} twice, ${JSON.stringify(key)} among them`;
+      }
+      byId[id] = target;
+    }
+    poses.push(byId);
   }
-  return {
-    bus: asked.bus,
-    poses: asked.poses as Record<string, number>[],
-    ...(asked.speed === undefined ? {} : { speed: asked.speed as number }),
-    ...(asked.acceleration === undefined ? {} : { acceleration: asked.acceleration as number }),
-    ...(asked.torque === undefined ? {} : { torque: asked.torque as number }),
-  };
+  return { asked: { bus: named.bus, poses, ...paceAsked(asked) }, named };
 }
 
-/** The parameters of `servos.release`, checked; or what is wrong with them, in words. */
-function releaseAsked(params: unknown): ReleaseAsked | string {
+/** The parameters of `servos.release`, checked, with the servo found; or what is wrong with them, in words. */
+function releaseAsked(params: unknown, at: SiteWorld): { asked: ReleaseAsked; named: ServoNamed } | string {
   if (typeof params !== 'object' || params === null || Array.isArray(params)) {
-    return 'servos.release takes { "bus", "motor"? }';
+    return 'servos.release takes { "robot", "joint"? } or { "bus", "motor"? }';
   }
   const asked = params as Record<string, unknown>;
-  const known = ['bus', 'motor'];
+  const known = ['robot', 'joint', 'bus', 'motor'];
   const unknown = Object.keys(asked).filter((field) => !known.includes(field));
   if (unknown.length > 0) {
     return `servos.release takes ${known.join(', ')}; not ${unknown.map((field) => `"${field}"`).join(', ')}`;
   }
-  if (typeof asked.bus !== 'string' || asked.bus.trim() === '') {
-    return '"bus" is the adapter serial (or the bus key or port) that servos.list shows';
+  const named = servoNamed(asked, at, 'servos.release', true);
+  if (typeof named === 'string') {
+    return named;
   }
-  if (asked.motor !== undefined && (typeof asked.motor !== 'number' || !Number.isInteger(asked.motor) || asked.motor <= 0)) {
-    return '"motor" is a positive whole servo id on that bus, where one is named';
-  }
-  return { bus: asked.bus, ...(asked.motor === undefined ? {} : { motor: asked.motor as number }) };
+  return { asked: { bus: named.bus, ...(named.motor === undefined ? {} : { motor: named.motor }) }, named };
 }
 
 /** Every site's servo buses, or one site's, with what may be moved and what is where. */
@@ -214,27 +366,36 @@ function listServos(world: World, site?: string): AgentAnswer {
   return ok({ words: said.join('\n'), sites: listed });
 }
 
-/** Moves one servo a little, on a site whose motion a person has allowed. */
-async function move(world: World, params: unknown, site?: string): Promise<AgentAnswer> {
+/** What a call is refused with while a person has not allowed motion for the site. */
+const notAllowed = (at: SiteWorld): string => `motion is not allowed for site ${at.id}; a person must turn it on in the console's Motion panel`;
+
+/**
+ * Moves one servo a little, on a site whose motion a person has allowed.
+ * What the call names is found before that is asked: a joint that is not
+ * there is said so whether or not motion is allowed, since naming reads the
+ * bench and writes nothing.
+ */
+async function move(world: World, params: unknown, site?: string, timing?: MotionTiming): Promise<AgentAnswer> {
   const at = world.site(site);
   if (!at) {
     return fail(noSite(world, site));
   }
   const servos = at.servos();
-  if (!servos.allowed()) {
-    return fail(`motion is not allowed for site ${at.id}; a person must turn it on in the console's Motion panel`);
+  const named = moveAsked(params, at);
+  if (typeof named === 'string') {
+    return fail(named);
   }
-  const asked = moveAsked(params);
-  if (typeof asked === 'string') {
-    return fail(asked);
+  if (!servos.allowed()) {
+    return fail(notAllowed(at));
   }
   if (busy.has(at.id)) {
     return fail(`a servo move is already running on site ${at.id}; wait for it to finish or turn motion off`);
   }
+  const { asked, inDegrees } = named;
   busy.add(at.id);
   const startedMs = world.changes().now();
   try {
-    const outcome = await moveMotor(stationOf(servos), asked);
+    const outcome = await moveMotor(stationOf(servos), asked, timing);
     if (!outcome.ok) {
       servos.note(`agent move: ${outcome.problem}`);
       const holding = outcome.holding
@@ -244,7 +405,8 @@ async function move(world: World, params: unknown, site?: string): Promise<Agent
         // A move that stopped part way left the joint somewhere else, held: that is a change, though the call is refused.
         noteMotion(world, at, asked.bus, startedMs, `a move stopped: motor ${outcome.holding.motor} is holding at ${outcome.holding.position} with torque on`);
       }
-      return fail(`${outcome.problem}.${holding}`);
+      // What was said in degrees is said with the refusal in ticks it led to: the bounds are the motion's, and are in ticks.
+      return fail(`${outcome.problem}${inDegrees === null || outcome.holding ? '' : ` (${inDegrees})`}.${holding}`);
     }
     const moved = outcome.result;
     // A move to where the joint already is writes nothing to the servo, and is no change: it has no receipt, and its words say the joint was there.
@@ -257,26 +419,27 @@ async function move(world: World, params: unknown, site?: string): Promise<Agent
 }
 
 /** Moves several servos of one bus together through a short chain of poses, on a site whose motion a person has allowed. */
-async function pose(world: World, params: unknown, site?: string): Promise<AgentAnswer> {
+async function pose(world: World, params: unknown, site?: string, timing?: MotionTiming): Promise<AgentAnswer> {
   const at = world.site(site);
   if (!at) {
     return fail(noSite(world, site));
   }
   const servos = at.servos();
-  if (!servos.allowed()) {
-    return fail(`motion is not allowed for site ${at.id}; a person must turn it on in the console's Motion panel`);
+  const named = posesAsked(params, at);
+  if (typeof named === 'string') {
+    return fail(named);
   }
-  const asked = posesAsked(params);
-  if (typeof asked === 'string') {
-    return fail(asked);
+  if (!servos.allowed()) {
+    return fail(notAllowed(at));
   }
   if (busy.has(at.id)) {
     return fail(`a servo move is already running on site ${at.id}; wait for it to finish or turn motion off`);
   }
+  const { asked } = named;
   busy.add(at.id);
   const startedMs = world.changes().now();
   try {
-    const outcome = await movePoses(stationOf(servos), asked);
+    const outcome = await movePoses(stationOf(servos), asked, timing);
     if (!outcome.ok) {
       servos.note(`agent poses: ${outcome.problem}`);
       const held = outcome.holding && outcome.holding.length > 0 ? outcome.holding.map((entry) => `motor ${entry.motor} at ${entry.position}`).join(', ') : '';
@@ -296,26 +459,27 @@ async function pose(world: World, params: unknown, site?: string): Promise<Agent
 }
 
 /** Lets go of one servo or every servo on a bus, on a site whose motion a person has allowed. */
-async function release(world: World, params: unknown, site?: string): Promise<AgentAnswer> {
+async function release(world: World, params: unknown, site?: string, timing?: MotionTiming): Promise<AgentAnswer> {
   const at = world.site(site);
   if (!at) {
     return fail(noSite(world, site));
   }
   const servos = at.servos();
-  if (!servos.allowed()) {
-    return fail(`motion is not allowed for site ${at.id}; a person must turn it on in the console's Motion panel`);
+  const named = releaseAsked(params, at);
+  if (typeof named === 'string') {
+    return fail(named);
   }
-  const asked = releaseAsked(params);
-  if (typeof asked === 'string') {
-    return fail(asked);
+  if (!servos.allowed()) {
+    return fail(notAllowed(at));
   }
   if (busy.has(at.id)) {
     return fail(`a servo move is already running on site ${at.id}; wait for it to finish or turn motion off`);
   }
+  const { asked } = named;
   busy.add(at.id);
   const startedMs = world.changes().now();
   try {
-    const outcome = await releaseMotors(stationOf(servos), asked);
+    const outcome = await releaseMotors(stationOf(servos), asked, timing);
     if (!outcome.ok) {
       servos.note(`agent release: ${outcome.problem}`);
       return fail(outcome.problem);
@@ -330,17 +494,21 @@ async function release(world: World, params: unknown, site?: string): Promise<Ag
   }
 }
 
-/** The methods that read or move servos. The link sends these here instead of the synchronous `callAgent`. */
-export async function servoCall(method: string, params: unknown, world: World, site?: string): Promise<AgentAnswer> {
+/**
+ * The methods that read or move servos. The link sends these here instead
+ * of the synchronous `callAgent`. `timing` is how long the motion waits at
+ * each step: its own, unless a test moves a station of its own faster.
+ */
+export async function servoCall(method: string, params: unknown, world: World, site?: string, timing?: MotionTiming): Promise<AgentAnswer> {
   switch (method) {
     case 'servos.list':
       return listServos(world, site);
     case 'servos.move':
-      return move(world, params, site);
+      return move(world, params, site, timing);
     case 'servos.pose':
-      return pose(world, params, site);
+      return pose(world, params, site, timing);
     case 'servos.release':
-      return release(world, params, site);
+      return release(world, params, site, timing);
     default:
       return fail(`there is no method ${JSON.stringify(method)}`);
   }

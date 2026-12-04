@@ -133,14 +133,14 @@ function fakeBench(drawn: DrawnStyle | null = null, note: Note = () => undefined
 
 const emptyBench = { robots: [], cameras: [], links: [], notes: [] } as const;
 
-/** A site's servos as these tests do not exercise them: no bus, motion off. */
+/** A site's servos as these tests do not exercise them: no bus, motion off. Its robots are the station's, the first with the links the bench knows of it. */
 const fakeServos = (): ServoWorld => ({
   allowed: () => false,
   station: () => 'connected',
   frameAgeMs: () => 0,
   fresh: () => true,
   facts: () => ({ frameId: null, timeMs: null, servoDevices: [], jointQueues: [], mirroring: [], cameras: [], queues: [] }),
-  robots: () => [],
+  robots: () => station.robots.map((robot) => ({ key: robot.key, label: robot.label, jointMotors: [], device: LINKS.has(robot.key) ? { links: LINKS.get(robot.key)!, motors: [] } : null })),
   enqueue: async () => [],
   note: () => undefined,
 });
@@ -847,6 +847,21 @@ describe('an agent changing the screen', () => {
     expect(asThermal.ok === false && asThermal.error.problems).toEqual(["the station's camera camera:1 records pictures of light, not heat: it is placed as a camera"]);
   });
 
+  it('places a component by the label of its robot or its camera, in a tree and in an edit', () => {
+    // Catches a component placed by its key alone: the camera a person calls "Camera 1" had to be looked up before it could be shown.
+    const at = world();
+    changed(call('layout.set', { row: [{ kind: 'bench', weight: 2 }, { kind: 'camera', key: 'Camera 1' }, { kind: 'robot', key: 'so-101 leader' }] }, at));
+    // The tree keeps each by its key.
+    expect(layoutOf(at).tree).toEqual({ row: [{ kind: 'bench', weight: 2 }, { kind: 'camera', key: 'camera:1' }, { kind: 'robot', key: 'bus:A|1' }] });
+    changed(call('layout.apply', { edits: [{ op: 'remove', kind: 'robot', key: 'SO-101 leader' }, { op: 'place', component: { kind: 'robot', key: 'SO-101 follower' }, beside: { kind: 'camera', key: 'Camera 1' }, side: 'left' }] }, at));
+    expect(layoutOf(at).tree).toEqual({ row: [{ kind: 'bench', weight: 2 }, { kind: 'robot', key: 'bus:A|0' }, { kind: 'camera', key: 'camera:1' }] });
+    // A name that finds nothing is refused as a key the station has not, with what there is to name.
+    const refused = call('layout.set', { row: [{ kind: 'bench' }, { kind: 'camera', key: 'Camera 9' }] }, at);
+    expect(refused.ok === false && refused.error.problems).toEqual(['the station has no camera Camera 9', 'there is no station camera "Camera 9" on site arc; its station cameras are Camera 1']);
+    const unmoved = call('layout.apply', { op: 'remove', kind: 'robot', key: 'the middle arm' }, at);
+    expect(unmoved.ok === false && unmoved.error.problems).toEqual(['nothing on the screen is robot the middle arm', 'there is no robot "the middle arm" on site arc; its robots are SO-101 follower, SO-101 leader']);
+  });
+
   it('is refused a tree that names what the station does not have, and told what, without losing the one shown', () => {
     const at = world();
     const refused = call('layout.set', { column: [{ kind: 'camera', key: 'camera:9' }, { kind: 'weather' }, { kind: 'bench' }, { kind: 'bench' }] }, at);
@@ -993,18 +1008,40 @@ describe('an agent changing the screen', () => {
   it('says where an orbit or a shot looks at a robot that is not on the bench, and sets it all the same', async () => {
     const at = world();
     const set = changed(await viewsCall('views.camera', { camera: 'close', orbit: { points: [{ azimuth: 0, elevation: 20, target: 'bus:A|0' }, { name: 'gone', azimuth: 90, elevation: 20, target: 'bus:Z|9' }] } }, at));
-    expect(set.problems).toEqual([
-      'point 1 (gone): the target "bus:Z|9" names no robot on the bench of site arc, so the camera looks at the middle of the bench there; its robots are bus:A|0, bus:A|1',
-    ]);
+    expect(set.problems).toEqual(['point 2 (gone) looks at the middle of the bench: there is no robot "bus:Z|9" on site arc; its robots are SO-101 follower, SO-101 leader']);
     expect((await camerasOf(at)).map((camera) => camera.name)).toContain('close');
     // A target may name the robot with its site, as the scene does.
     expect(changed(await viewsCall('views.camera', { camera: 'close', orbit: { points: [{ azimuth: 0, elevation: 20, target: 'arc:bus:A|1' }] } }, at)).problems).toEqual([]);
     const shot = changed(await viewsCall('views.camera', { camera: 'hero', shot: { shot: 'arc', subject: 'bus:Q|1' } }, at));
     // One line for each of its points, every one of which looks at the subject.
     expect(shot.problems!.length).toBeGreaterThan(1);
-    expect(shot.problems!.every((line: string) => line.includes('the target "bus:Q|1" names no robot'))).toBe(true);
+    expect(shot.problems!.every((line: string) => line.includes('looks at the middle of the bench: there is no robot "bus:Q|1" on site arc'))).toBe(true);
     const orbit = changed(call('bench.orbit', { points: [{ azimuth: 0, elevation: 20, target: 'bus:Z|9' }] }, at));
-    expect(orbit.problems).toEqual([expect.stringContaining('point 0: the target "bus:Z|9" names no robot')]);
+    expect(orbit.problems).toEqual([expect.stringContaining('point 1 looks at the middle of the bench: there is no robot "bus:Z|9"')]);
+  });
+
+  it('has a camera look at a robot by its label, and at a link of it by its name', async () => {
+    // Catches a target that took a robot's key alone: "the Lamp's head" could not be said, and a label looked at the middle of the bench.
+    const at = world();
+    const targets = async (camera: string) => (await camerasOf(at)).find((one) => one.name === camera)!.orbit.points.map((point: { target?: unknown }) => point.target);
+    const close = changed(await viewsCall('views.camera', { camera: 'close', orbit: { points: [{ azimuth: 0, elevation: 20, target: { robot: 'SO-101 follower', link: 'Wrist' } }, { azimuth: 90, elevation: 20, target: 'so-101 leader' }] } }, at));
+    expect(close.problems).toEqual([]);
+    // What the camera keeps is the robot's key, which the scene finds it by, and the link as the description writes it.
+    expect(await targets('close')).toEqual([{ robot: 'bus:A|0', link: 'wrist' }, { robot: 'bus:A|1' }]);
+    // The bench's own camera takes the same, and a shot its subject.
+    expect(changed(call('bench.orbit', { points: [{ azimuth: 0, elevation: 20, target: { robot: 'SO-101 follower', link: 'gripperframe' } }] }, at)).problems).toEqual([]);
+    expect(await targets('main')).toEqual([{ robot: 'bus:A|0', link: 'gripperframe' }]);
+    expect(changed(await viewsCall('views.camera', { camera: 'hero', shot: { shot: 'arc', subject: 'SO-101 leader' } }, at)).problems).toEqual([]);
+    expect([...new Set((await targets('hero')).map((target: unknown) => JSON.stringify(target)))]).toEqual(['{"robot":"bus:A|1"}']);
+    // A link the robot has not, or of a robot the console has no description of: the camera looks at the robot, and it is said.
+    const off = changed(await viewsCall('views.camera', { camera: 'close', orbit: { points: [{ azimuth: 0, elevation: 20, target: { robot: 'SO-101 follower', link: 'elbow' } }, { azimuth: 90, elevation: 20, target: { robot: 'SO-101 leader', link: 'wrist' } }] } }, at));
+    expect(off.problems).toEqual([
+      'point 1 looks at SO-101 follower as a whole: SO-101 follower\'s description has no link "elbow"; its links are base, wrist, gripperframe',
+      'point 2 looks at SO-101 leader as a whole: the console has no description of SO-101 leader (bus:A|1), so it knows no link of it',
+    ]);
+    expect(await targets('close')).toEqual([{ robot: 'bus:A|0' }, { robot: 'bus:A|1' }]);
+    // A link is a robot's: with no robot named it is no target.
+    expect(changed(call('bench.orbit', { points: [{ azimuth: 0, elevation: 20, target: { link: 'wrist' } }] }, at)).problems).toEqual(['point 1: target: "link" is a link of a robot, and no robot is named: "robot" is its label or its key']);
   });
 
   it('reports what a view has in frame, and refuses a view it does not show', async () => {
@@ -1075,6 +1112,31 @@ describe('an agent saying what the bench is', () => {
     expect(result(call('console.restore', { to: 0 }, at))).toEqual({ words: 'Nothing changed: the console was already as asked.' });
   });
 
+  it('takes a robot and a station camera by the label the bench shows, wherever an operation names one by its key', () => {
+    // Catches an operation that took keys alone: "put Camera 1 on the left arm's wrist" needed two keys looked up first.
+    const at = world();
+    // The fake bench tells of no links, so they are read from what was said of it.
+    const links = () => (at.site()!.bench() as unknown as { said(): BenchConfig }).said().links;
+    changed(call('bench.apply', { op: 'set', key: 'SO-101 follower', change: { label: 'the left arm' } }, at));
+    expect(benchOf(at).robots[0]).toMatchObject({ key: 'bus:A|0', label: 'the left arm' });
+    // The camera by its label, on a robot by the label it has now, on a link written as a person would.
+    changed(call('bench.apply', { operations: [{ op: 'setCamera', key: 'camera 1', change: { place: { on: 'the left arm', link: 'Wrist' } } }, { op: 'link', from: 'SO-101 leader', to: 'the left arm' }] }, at));
+    expect(benchOf(at).cameras[0]).toMatchObject({ key: 'camera:1', place: { on: 'bus:A|0', link: 'wrist' } });
+    expect(links()).toEqual([{ from: 'bus:A|1', to: 'bus:A|0' }]);
+    // A name that is not there is said with what there is, in the operation's place among the others, and the rest stands.
+    const mixed = changed(
+      call('bench.apply', { operations: [{ op: 'set', key: 'the middle arm', change: { label: 'x' } }, { op: 'spin' }, { op: 'unlink', from: 'SO-101 leader', to: 'the left arm' }, { op: 'removeCamera', key: 'Camera 9' }] }, at),
+    );
+    expect(mixed.problems).toEqual([
+      'operation 1: there is no robot "the middle arm" on site arc; its robots are the left arm, SO-101 leader',
+      'operation 2: "spin" is not an operation',
+      'operation 4: there is no station camera "Camera 9" on site arc; its station cameras are Camera 1',
+    ]);
+    expect(links()).toEqual([]);
+    // A key is taken as it is written, on the bench or not, as before.
+    expect(changed(call('bench.apply', { op: 'set', key: 'bus:Z|9', change: { label: 'not here yet' } }, at)).problems).toEqual([]);
+  });
+
   it('is told where each camera is and which links of a robot it may be on, says it, and is refused a link the robot has not', () => {
     const at = world();
     const said = result(call('bench.describe', null, at));
@@ -1087,7 +1149,7 @@ describe('an agent saying what the bench is', () => {
     // A link the robot has not: refused, with the ones it has, and nothing changed.
     expect(call('bench.apply', { op: 'setCamera', key: 'camera:1', change: { place: { on: 'bus:A|0', link: 'wristy' } } }, at)).toEqual({
       ok: false,
-      error: { message: 'nothing on the bench was changed', problems: ['operation 1: bus:A|0\'s description has no link "wristy"; its links are base, wrist, gripperframe'] },
+      error: { message: 'nothing on the bench was changed', problems: ['operation 1: SO-101 follower\'s description has no link "wristy"; its links are base, wrist, gripperframe'] },
     });
     // A link is one of the robot's the camera is on: on the bench, there is none.
     expect(call('bench.apply', { op: 'setCamera', key: 'camera:1', change: { place: { link: 'wrist' } } }, at).ok).toBe(false);

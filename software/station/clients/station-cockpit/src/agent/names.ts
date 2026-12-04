@@ -5,7 +5,7 @@
  * and a position in ticks. This turns the one into the other and back: a
  * robot by its label, a joint and a link by their names in the robot's
  * description, a station camera by its label, a servo's reading by robot,
- * joint and field, and degrees beside ticks.
+ * joint and field, what a camera's orbit looks at, and degrees beside ticks.
  *
  * Every form a call names these by today goes on resolving: a robot's key, a
  * joint's number counted from 1 at the base, a camera's key. What cannot be
@@ -20,6 +20,7 @@
 import { angleAt, angleEnds, positionAt, stepDegrees, stepTicks } from '../bench/degrees.ts';
 import { ROBOT_PREFIX } from '../bench/document.ts';
 import type { ServoRange } from '../bench/servo.ts';
+import type { Orbit } from '../layout/orbit.ts';
 import type { RobotDevice } from '../robot/identify.ts';
 import { driveOf, type Drive } from '../robot/pose.ts';
 import type { Joint } from '../robot/urdf.ts';
@@ -214,6 +215,53 @@ export function linkNamed(said: unknown, robot: NamedRobot): { link: string } | 
     return { problem: `${robot.label}'s description has no link ${JSON.stringify(name)}; its links are ${robot.device.links.join(', ') || 'none'}` };
   }
   return { problem: `more than one link of ${robot.label} is called ${JSON.stringify(name)}; name it as its description writes it: ${found.join(', ')}` };
+}
+
+/**
+ * An orbit as a call wrote it, with what its points look at found on the
+ * site's bench: a robot by its label or its key, made its key, which is
+ * what the scene finds a robot by; and a link of it by its name in the
+ * robot's description, as the description writes it. What a point names
+ * that is not there is said, one line a point, with what the camera looks
+ * at in its place; the orbit is set all the same. `robots` are the site's as
+ * its station lists them, hidden or not, and `described` those the bench
+ * has a description of.
+ */
+export function targetsNamed(
+  orbit: Orbit,
+  robots: readonly (Labelled & { hidden?: boolean })[],
+  described: readonly NamedRobot[],
+  site: string,
+): { orbit: Orbit; problems: string[] } {
+  const problems: string[] = [];
+  const points = orbit.points.map((point, index) => {
+    const target = point.target;
+    if (target?.robot === undefined) {
+      return point;
+    }
+    const which = `point ${index + 1}${point.name ? ` (${point.name})` : ''}`;
+    const found = robotNamed(target.robot, robots, site);
+    if ('problem' in found) {
+      problems.push(`${which} looks at the middle of the bench: ${found.problem}`);
+      return point;
+    }
+    const robot = found.robot;
+    if (robot.hidden) {
+      problems.push(`${which} looks at the middle of the bench: ${robot.label} is hidden on the bench`);
+      return { ...point, target: { ...target, robot: robot.key } };
+    }
+    const { link: said, ...rest } = target;
+    if (said === undefined) {
+      return { ...point, target: { ...rest, robot: robot.key } };
+    }
+    const link = linkNamed(said, described.find((one) => one.key === robot.key) ?? { ...robot, jointMotors: [] });
+    if ('problem' in link) {
+      problems.push(`${which} looks at ${robot.label} as a whole: ${link.problem}`);
+      return { ...point, target: { ...rest, robot: robot.key } };
+    }
+    return { ...point, target: { ...rest, robot: robot.key, link: link.link } };
+  });
+  return { orbit: { ...orbit, points }, problems };
 }
 
 /**

@@ -7,7 +7,6 @@ import {
   orbitToJson,
   parseOrbit,
   poseAt,
-  targetsOffBench,
   turnBy,
   type Orbit,
 } from './orbit.ts';
@@ -78,20 +77,6 @@ describe('an orbit in time', () => {
     expect(orbitMoment(walk, 3.9)).toMatchObject({ index: 1, moving: true });
     expect(orbitMoment(walk, 4)).toMatchObject({ index: 2, moving: false });
     expect(orbitMoment(walk, 100)).toMatchObject({ index: 2, moving: false });
-  });
-
-  it('names the robot targets that are not on the bench, and the ones hidden on it', () => {
-    const looks = orbit([
-      { azimuth: 0, elevation: 20, distance: 1, target: { robot: 'bus:A|0' } },
-      { name: 'side', azimuth: 90, elevation: 20, distance: 1, target: { robot: 'arc:bus:A|1' } },
-      { azimuth: 180, elevation: 20, distance: 1, target: { robot: 'bus:Z|9' } },
-      { azimuth: 270, elevation: 20, distance: 1, target: { at: { x: 0, y: 0, z: 0 } } },
-    ]);
-    const robots = [{ key: 'bus:A|0' }, { key: 'bus:A|1', hidden: true }];
-    expect(targetsOffBench(looks, robots, 'arc')).toEqual([
-      'point 1 (side): the target "arc:bus:A|1" is hidden on the bench, so the camera looks at the middle of the bench there',
-      'point 2: the target "bus:Z|9" names no robot on the bench of site arc, so the camera looks at the middle of the bench there; its robots are bus:A|0',
-    ]);
   });
 
   it('is at its first point, resting, before it begins: while the camera glides in to it', () => {
@@ -233,6 +218,19 @@ describe('reading an orbit from JSON', () => {
     const read = parseOrbit({ points: [{ azimuth: 10, elevation: 20, target: 'bus:A|0' }, { azimuth: 20, elevation: 20, target: { robot: 'bus:A|1', at: { x: 1, y: 0, z: 0 } } }] }, problems);
     expect(read.points.map((point) => point.target)).toEqual([{ robot: 'bus:A|0' }, { robot: 'bus:A|1' }]);
     expect(problems).toEqual(['point 2: target is a robot or a place, not both; the robot was kept']);
+  });
+
+  it('takes a link of the robot a target names, and none without a robot', () => {
+    // Catches a target that could only be a whole robot: the camera could not be asked to look at a lamp's head.
+    const problems: string[] = [];
+    const read = parseOrbit(
+      { points: [{ azimuth: 10, elevation: 20, target: { robot: 'Lamp', link: ' head ' } }, { azimuth: 20, elevation: 20, target: { link: 'head' } }, { azimuth: 30, elevation: 20, target: { robot: 'Lamp', link: 3 } }] },
+      problems,
+    );
+    expect(read.points.map((point) => point.target)).toEqual([{ robot: 'Lamp', link: 'head' }, undefined, { robot: 'Lamp' }]);
+    expect(problems).toEqual(['point 2: target: "link" is a link of a robot, and no robot is named: "robot" is its label or its key', 'point 3: target: "link" is the name of a link in the robot\'s description']);
+    // It is written back as it was read.
+    expect(parseOrbit(orbitToJson(read)).points[0]!.target).toEqual({ robot: 'Lamp', link: 'head' });
   });
 
   it('selects a default orbit by its name, or in a preset field', () => {

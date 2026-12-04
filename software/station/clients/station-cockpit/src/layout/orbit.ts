@@ -25,8 +25,13 @@ export interface ViewPoint {
    * are: a stretched arm may leave the view at the edge of the bench.
    */
   distance: number;
-  /** What it looks at: the middle of the bench where not said. */
-  target?: { robot?: string; at?: { x: number; y: number; z: number } };
+  /**
+   * What it looks at: the middle of the bench where not said. A robot is
+   * named by its key, as the scene finds it; with `link` it is that link of
+   * the robot, by its name in the robot's description, that the camera looks
+   * at and keeps a little room about, wherever the robot's joints take it.
+   */
+  target?: { robot?: string; link?: string; at?: { x: number; y: number; z: number } };
   /** The lens, as the vertical angle it takes in, in degrees; the bench's own where not said. */
   lens?: number;
 }
@@ -273,13 +278,18 @@ function parsePoint(raw: unknown, problems: string[], index: number): ViewPoint 
   return point;
 }
 
+/**
+ * A point's target as it was written. A robot is kept by the name written:
+ * whoever takes an orbit from a call finds the robot that names, by its label
+ * or its key, and the link (`targetsNamed`).
+ */
 function parseTarget(raw: unknown, name: string, problems: string[]): ViewPoint['target'] {
-  // A robot's key on its own means the robot.
+  // A robot's name on its own means the robot.
   if (typeof raw === 'string') {
-    return raw.trim() === '' ? (problems.push(`${name}: a robot's key is text`), undefined) : { robot: raw.trim() };
+    return raw.trim() === '' ? (problems.push(`${name}: a robot's name is text`), undefined) : { robot: raw.trim() };
   }
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
-    problems.push(`${name} is a robot's key, { "robot": "<key>" } or { "at": { "x", "y", "z" } }`);
+    problems.push(`${name} is a robot's label or key, { "robot", "link"? } or { "at": { "x", "y", "z" } }`);
     return undefined;
   }
   const record = raw as Record<string, unknown>;
@@ -291,7 +301,16 @@ function parseTarget(raw: unknown, name: string, problems: string[]): ViewPoint[
     if (typeof record.robot === 'string' && record.robot.trim() !== '') {
       out.robot = record.robot.trim();
     } else {
-      problems.push(`${name}: "robot" is the key of a robot on the bench`);
+      problems.push(`${name}: "robot" is a robot on the bench, by its label or its key`);
+    }
+  }
+  if (record.link !== undefined) {
+    if (typeof record.link !== 'string' || record.link.trim() === '') {
+      problems.push(`${name}: "link" is the name of a link in the robot's description`);
+    } else if (out.robot === undefined) {
+      problems.push(`${name}: "link" is a link of a robot, and no robot is named: "robot" is its label or its key`);
+    } else {
+      out.link = record.link.trim();
     }
   }
   if (record.at !== undefined && record.robot === undefined) {
@@ -304,33 +323,6 @@ function parseTarget(raw: unknown, name: string, problems: string[]): ViewPoint[
     }
   }
   return Object.keys(out).length > 0 ? out : undefined;
-}
-
-/**
- * What an orbit's robot targets name that is not on the bench, in words, one
- * line a point: the camera looks at the middle of the bench in its place, and
- * nothing said so. `robots` are the site's robots by their keys; a target may
- * name one with its site's id before it, as the scene does.
- */
-export function targetsOffBench(orbit: Orbit, robots: ReadonlyArray<{ key: string; hidden?: boolean }>, site: string): string[] {
-  const problems: string[] = [];
-  orbit.points.forEach((point, index) => {
-    const robot = point.target?.robot;
-    if (robot === undefined) {
-      return;
-    }
-    const found = robots.find((one) => one.key === robot || `${site}:${one.key}` === robot);
-    const which = `point ${index}${point.name ? ` (${point.name})` : ''}`;
-    if (!found) {
-      const keys = robots.filter((one) => !one.hidden).map((one) => one.key);
-      problems.push(
-        `${which}: the target ${JSON.stringify(robot)} names no robot on the bench of site ${site}, so the camera looks at the middle of the bench there; its robots are ${keys.join(', ') || 'none'}`,
-      );
-    } else if (found.hidden) {
-      problems.push(`${which}: the target ${JSON.stringify(robot)} is hidden on the bench, so the camera looks at the middle of the bench there`);
-    }
-  });
-  return problems;
 }
 
 /** Where the camera is at a moment: a viewpoint between two of the orbit's, with how far it has got from the first towards the second. */

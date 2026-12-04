@@ -205,7 +205,7 @@ const FLOOR_REACH = 5;
 /** The fog begins this far past the camera's place, as a share of the distance the bench fits in from there, and has swallowed the floor by the second. Nothing on the bench is touched: its far side is nearer the camera than its middle is. */
 const FOG_NEAR = 0.25;
 const FOG_FAR = 1.4;
-/** A place to look at, said as a point, has this much room about it, in metres: a viewpoint at distance 1 shows this much around it. */
+/** A place to look at, said as a point or as a link of a robot, has this much room about it, in metres: a viewpoint at distance 1 shows this much around it. */
 const PLACE_ROOM = 0.25;
 /** How far a robot's name hangs over the top of it, in metres. */
 const NAME_GAP = 0.03;
@@ -1234,11 +1234,25 @@ export class BenchView {
     this.aimed = true;
   }
 
-  /** The point a viewpoint looks at: a robot on the bench, a place on the floor, or the middle of the bench. */
+  /**
+   * Where the link a viewpoint names is in the scene: the origin of the
+   * link's own frame, which the robot's joints carry. Null where it names
+   * none, or the robot as it is drawn has no link of that name.
+   */
+  private linkPoint(target: ViewPoint['target'], standing: Standing): Vec3 | null {
+    const node = target?.link === undefined ? undefined : standing.model.link(target.link);
+    if (!node) {
+      return null;
+    }
+    node.toGlobal(ORIGIN, this.scratch);
+    return [this.scratch.x, this.scratch.y, this.scratch.z];
+  }
+
+  /** The point a viewpoint looks at: a robot on the bench or a link of it, a place on the floor, or the middle of the bench. */
   private lookPoint(target: ViewPoint['target']): Vec3 {
     const standing = target?.robot ? this.robots.get(target.robot) : undefined;
     if (standing && (standing.shown || standing.model.ghosted)) {
-      return standing.model.centre;
+      return this.linkPoint(target, standing) ?? standing.model.centre;
     }
     if (target?.at) {
       return [target.at.x, target.at.y, target.at.z];
@@ -1246,11 +1260,12 @@ export class BenchView {
     return this.sight.centre;
   }
 
-  /** What the view holds for a viewpoint: the robot it names, a little room about the place, or the whole bench. */
+  /** What the view holds for a viewpoint: the robot it names, a little room about a link of it or about a place, or the whole bench. */
   private sightFor(target: ViewPoint['target']): Sight {
     const standing = target?.robot ? this.robots.get(target.robot) : undefined;
     if (standing && (standing.shown || standing.model.ghosted)) {
-      return sightOf([standing.model]);
+      const link = this.linkPoint(target, standing);
+      return link ? { centre: link, half: [PLACE_ROOM, PLACE_ROOM, PLACE_ROOM] } : sightOf([standing.model]);
     }
     if (target?.at) {
       return { centre: [target.at.x, target.at.y, target.at.z], half: [PLACE_ROOM, PLACE_ROOM, PLACE_ROOM] };

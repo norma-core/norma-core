@@ -2,8 +2,9 @@
  * What an agent may ask of a site's signals: which of them the site's
  * `signals` component shows as lanes, and what each was over a stretch of
  * the site's recording. A servo's reading is a signal here like any other,
- * named by its id, or by its bus, motor and field, or by its robot and joint:
- * the person at the screen names it by its row in the Signals list.
+ * named by its id, or in the bench's words by its robot, its joint and its
+ * field (`names.ts`), or by its bus, motor and field: the person at the
+ * screen names it by its row in the Signals list.
  *
  * The history is read back from the station as the window's own is: the
  * index sampled once over the stretch, and each queue read once at those
@@ -20,6 +21,7 @@ import { SERVO_FIELDS, type ServoField } from '../session/readings.ts';
 import type { SeriesSlice, WindowData } from '../timeline/history.ts';
 import { onConsoleClock, onStationClock } from '../timeline/merge.ts';
 import { asAgent, receiptAnswer, type AgentAnswer, type SignalWorld, type SiteWorld, type World } from './methods.ts';
+import { readingNamed, signalLabel } from './names.ts';
 
 const ok = (result: unknown): AgentAnswer => ({ ok: true, result });
 const fail = (message: string, problems?: string[]): AgentAnswer => ({ ok: false, error: problems && problems.length > 0 ? { message, problems } : { message } });
@@ -40,7 +42,12 @@ const MOST_SIGNALS = 8;
 const MOST_STEPS = 5;
 
 /** What a call is told a signal may be, where what it named is none of them. */
-const SIGNAL_FORM = 'a signal is its id, or a servo\'s reading as { "bus", "motor", "field"? } or { "robot", "joint", "field"? }';
+const SIGNAL_FORM = 'a signal is its id or the name its lane shows, or a servo\'s reading as { "robot", "joint", "field"? } or { "bus", "motor", "field"? }';
+/** What a servo's reading is named by in the bench's words, where a call said only part of it. */
+const READING_FORM =
+  'a servo\'s reading is named by "robot" (the robot\'s label or its key) and "joint" (the joint\'s name in its description, or its number counted from 1 at the base), with "field" where it is not the position';
+/** The fields that name one servo's reading among a call's own. */
+const READING_FIELDS = ['robot', 'joint', 'field'] as const;
 
 /** The words for a site a call names and the console does not show. */
 function noSite(world: World, site?: string): string {
@@ -59,14 +66,30 @@ function unexpected(asked: Record<string, unknown>, method: string, takes: reado
   return unknown.length === 0 ? null : `${method} takes ${takes.map((field) => `"${field}"`).join(', ')}; not ${unknown.map((field) => `"${field}"`).join(', ')}`;
 }
 
-/** The signals a call names, as it names them: "signal" for one, "signals" for several. */
+/** Whether a call names one servo's reading among its own fields, by "robot", "joint" and "field". */
+const namesReading = (asked: Record<string, unknown>): boolean => READING_FIELDS.some((field) => asked[field] !== undefined);
+
+/**
+ * The signals a call names, as it names them: "signal" for one, "signals"
+ * for several, or one servo's reading by "robot", "joint" and "field" among
+ * the call's own fields.
+ */
 function namesIn(asked: Record<string, unknown>, method: string): unknown[] | string {
+  if (namesReading(asked)) {
+    if (asked.signal !== undefined || asked.signals !== undefined) {
+      return `${method} names one servo's reading by "robot", "joint" and "field", or its signals as "signal" or "signals"; not both`;
+    }
+    if (asked.robot === undefined || asked.joint === undefined) {
+      return READING_FORM;
+    }
+    return [{ robot: asked.robot, joint: asked.joint, ...(asked.field === undefined ? {} : { field: asked.field }) }];
+  }
   if (asked.signal !== undefined && asked.signals !== undefined) {
     return `${method} takes "signal" or "signals", not both`;
   }
   const named = asked.signals ?? asked.signal;
   if (named === undefined || (Array.isArray(named) && named.length === 0)) {
-    return `${method} names its signals: "signals" is a list of them, "signal" one; ${SIGNAL_FORM}`;
+    return `${method} names its signals: "signals" is a list of them, "signal" one, or "robot", "joint" and "field" one servo's reading; ${SIGNAL_FORM}`;
   }
   return Array.isArray(named) ? named : [named];
 }
@@ -85,9 +108,10 @@ function servoReading(at: SiteWorld, bus: string, motor: number, field: ServoFie
 
 /**
  * The signal a call names: by its id (or, where one signal answers to it, by
- * the path or the name the Signals list shows it by), or a servo's reading
- * by its bus and motor, or by its robot and joint; the field is its position
- * where none is said. What names none is said in words.
+ * its path, the name the Signals list shows it by or the name its lane
+ * does), or a servo's reading by its robot and joint, or by its bus and
+ * motor; the field is its position where none is said. What names none is
+ * said in words.
  */
 export function signalNamed(raw: unknown, at: SiteWorld): { id: string } | { problem: string } {
   const signals = at.signals();
@@ -97,7 +121,8 @@ export function signalNamed(raw: unknown, at: SiteWorld): { id: string } | { pro
     if (byId.length > 0) {
       return { id: byId[0]!.id };
     }
-    const byName = signals.find((signal) => signal.path === name || signal.label === name);
+    const robots = at.servos().robots();
+    const byName = signals.find((signal) => signal.path === name || signal.label === name || signalLabel(signal, robots) === name);
     if (byName.length === 1) {
       return { id: byName[0]!.id };
     }
@@ -122,23 +147,11 @@ export function signalNamed(raw: unknown, at: SiteWorld): { id: string } | { pro
     return { problem: 'a servo\'s reading is named by "bus" and "motor", or by "robot" and "joint"; not both' };
   }
   if (byRobot) {
-    if (typeof raw.robot !== 'string' || raw.robot.trim() === '' || !isWhole(raw.joint) || raw.joint < 1) {
-      return { problem: '"robot" is a robot\'s key ("bus:…") and "joint" its joint, counted from 1 at the base, as servos.list numbers them' };
+    if (raw.robot === undefined || raw.joint === undefined) {
+      return { problem: READING_FORM };
     }
-    const name = raw.robot.trim();
-    const robots = at.servos().robots();
-    const byKey = robots.filter((robot) => robot.key === name || robot.key === `bus:${name}`);
-    const found = byKey.length > 0 ? byKey : robots.filter((robot) => robot.label === name);
-    if (found.length !== 1) {
-      const there = robots.map((robot) => `${robot.key} (${robot.label})`).join(', ') || 'none';
-      return { problem: found.length === 0 ? `there is no robot ${JSON.stringify(name)} on site ${at.id}; its robots are ${there}` : `more than one robot is called ${JSON.stringify(name)}; name it by its key: ${found.map((robot) => robot.key).join(', ')}` };
-    }
-    const robot = found[0]!;
-    const motor = robot.jointMotors[raw.joint - 1];
-    if (motor === undefined) {
-      return { problem: `${robot.label} (${robot.key}) has ${robot.jointMotors.length} joint${robot.jointMotors.length === 1 ? '' : 's'}, counted from 1 at the base` };
-    }
-    return servoReading(at, robot.key.replace(/^bus:/, ''), motor, field as ServoField);
+    const named = readingNamed(raw, at.servos().robots(), signals.find((signal) => signal.servo !== undefined), at.id);
+    return 'problem' in named ? named : { id: named.id };
   }
   if (typeof raw.bus !== 'string' || raw.bus.trim() === '' || !isWhole(raw.motor) || raw.motor < 0) {
     return { problem: '"bus" is the adapter serial (or the bus key or port) servos.list shows, and "motor" the servo\'s id on it, a whole number' };
@@ -195,7 +208,7 @@ const sameList = (a: readonly string[], b: readonly string[]): boolean => a.leng
 /** Makes signals lanes of the site's `signals` component, after the ones there are; with "only", in their place. */
 function pin(params: unknown, world: World, at: SiteWorld): AgentAnswer {
   const asked = isRecord(params) ? params : {};
-  const wrong = unexpected(asked, 'signals.pin', ['signals', 'signal', 'only']);
+  const wrong = unexpected(asked, 'signals.pin', ['signals', 'signal', ...READING_FIELDS, 'only']);
   if (wrong) {
     return fail(wrong);
   }
@@ -245,11 +258,11 @@ function pin(params: unknown, world: World, at: SiteWorld): AgentAnswer {
  */
 function unpin(params: unknown, world: World, at: SiteWorld): AgentAnswer {
   const asked = isRecord(params) ? params : {};
-  const wrong = unexpected(asked, 'signals.unpin', ['signals', 'signal']);
+  const wrong = unexpected(asked, 'signals.unpin', ['signals', 'signal', ...READING_FIELDS]);
   if (wrong) {
     return fail(wrong);
   }
-  if (asked.signal === undefined && asked.signals === undefined) {
+  if (asked.signal === undefined && asked.signals === undefined && !namesReading(asked)) {
     // Lanes that are the console's choice already alter nothing, and are answered as any call that alters nothing.
     return receiptAnswer(asAgent(world, () => at.signals().leaveToConsole()).receipt);
   }
@@ -536,7 +549,7 @@ function frameOf(value: unknown): bigint | null {
 /** Reads back what signals were over a stretch of the site's recording, said by moments on the console's clock or by frames. */
 async function history(params: unknown, at: SiteWorld): Promise<AgentAnswer> {
   const asked = isRecord(params) ? params : {};
-  const wrong = unexpected(asked, 'signals.history', ['signals', 'signal', 'fromMs', 'toMs', 'fromFrame', 'toFrame', 'samples']);
+  const wrong = unexpected(asked, 'signals.history', ['signals', 'signal', ...READING_FIELDS, 'fromMs', 'toMs', 'fromFrame', 'toFrame', 'samples']);
   if (wrong) {
     return fail(wrong);
   }
