@@ -46,7 +46,8 @@ export const tokenFile = (userData: string): string => join(userData, 'agent.tok
 
 /**
  * How long the console has to answer an MCP message, or a batch of them: as long as the longest of the tools it
- * calls may take (`answerMsOf`), and the usual time where it calls none.
+ * calls may take (`answerMsOf`, which for a wait follows the time it was asked to last), and the usual time where
+ * it calls none.
  */
 export function mcpAnswerMs(body: unknown): number {
   const messages = Array.isArray(body) ? body : [body];
@@ -55,7 +56,7 @@ export function mcpAnswerMs(body: unknown): number {
     const asked = message as { method?: unknown; params?: { name?: unknown; arguments?: unknown } | null } | null;
     if (asked?.method === 'tools/call' && typeof asked.params?.name === 'string') {
       const made = callOf(asked.params.name, asked.params.arguments);
-      most = Math.max(most, made ? answerMsOf(made.method) : ANSWER_MS);
+      most = Math.max(most, made ? answerMsOf(made.method, made.params) : ANSWER_MS);
     }
   }
   return most;
@@ -293,7 +294,7 @@ export function startAgentLink(options: AgentLinkOptions): Promise<AgentLink> {
       send(response, 400, { ok: false, error: { message: error instanceof Error ? error.message : String(error) } });
       return;
     }
-    const waitMs = answerMsOf(call.method);
+    const waitMs = answerMsOf(call.method, call.params);
     const answered = await Promise.race([options.call(call.method, call.params, call.site), late({ ok: false, error: { message: `the console did not answer in ${waitMs / 1000} seconds` } } as AgentAnswer, waitMs)]);
     send(response, 200, answered);
   }

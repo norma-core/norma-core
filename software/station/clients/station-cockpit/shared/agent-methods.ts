@@ -21,7 +21,7 @@ export const METHODS = {
   },
   'console.wait': {
     params: '{ "change"?: the number of a change, as its receipt gives it; the latest where none is named, "timeout"?: seconds; 5 by default, 0.1 to 30 }',
-    what: 'waits until a change is done, the latest where none is named: the moment its receipt gave as `doneAtMs` has passed (the panels done moving, robots glided to where they were put, a camera arrived at the first point of an orbit just set), the screen has drawn it, and nothing else on the screen is still on its way: robots and camera stands risen into place or still arriving, ghosts faded, each bench camera done moving to take in a changed bench. A camera walking its orbit on from its first point is not waited for (an orbit may walk for good). Says `done`, the `change` it waited for, how long it waited (`waitedMs`), when the screen shows that change at rest (`doneAtMs`; null for change 0, the console as found, and for a change no longer kept), and what was still on its way where the time ran out first (`still`: a change still gliding is said with the moment it ends). Where the drawing is failing (the graphics device rejecting what it is sent, or lost; a frame that throws), it answers at once, `done: false`, with what is wrong (`failing`): the screen then shows less than it was sent, or nothing. A screen still starting, or a renderer slow to answer (where software draws, or models are still being read), is waited for like anything else on its way, and said in `still`. A change not made yet is refused. `screenshot` and `view_snapshot` wait for the latest change first by themselves',
+    what: 'waits until a change is done, the latest where none is named: the moment its receipt gave as `doneAtMs` has passed (the panels done moving, robots glided to where they were put, a camera arrived at the first point of an orbit just set), the screen has drawn it, and nothing else on the screen is still on its way: robots and camera stands risen into place or still arriving, ghosts faded, each bench camera done moving to take in a changed bench. A camera walking its orbit on from its first point is not waited for (an orbit may walk for good). Says `done`, the `change` it waited for, how long it waited (`waitedMs`), when the screen shows that change at rest (`doneAtMs`; null for change 0, the console as found, and for a change no longer kept), and what was still on its way where the time ran out first (`still`: a change still gliding is said with the moment it ends). Where the drawing is failing (the graphics device rejecting what it is sent, or lost; a frame that throws), it answers at once, `done: false`, with what is wrong (`failing`): the screen then shows less than it was sent, or nothing. A screen still starting, or a renderer slow to answer (where software draws, or models are still being read), is waited for like anything else on its way, and said in `still`. A change not made yet is refused. The link waits for this call as long as it was asked to last and five seconds more, so a wait that runs out answers what is still on its way, not that the console was late. `screenshot` and `view_snapshot` wait for the latest change first by themselves',
   },
   'console.changes': {
     params: '{ "since"?: the number of a change: the changes made after it are answered; every change kept where none is named }',
@@ -157,12 +157,31 @@ export const ANSWER_MS = 15_000;
  * guard gives a joint up to 2 s to arm, 8 s to settle (every pose of a chain, and every nudge after it, its own
  * 8 s) and 1.5 s to hold. A chain of 12 poses may so take some 125 s at worst, though a few seconds is usual. An
  * agent told the console was late while the joints still moved would not know how the move ended, so the console
- * waits for these as long as the guard may take. `console.wait` may be asked to wait 30 s, and is given that and
- * the time to say so.
+ * waits for these as long as the guard may take.
  */
-const LONGER_ANSWER_MS: Partial<Record<keyof typeof METHODS, number>> = { 'servos.move': 30_000, 'servos.pose': 150_000, 'console.wait': 35_000 };
+const LONGER_ANSWER_MS: Partial<Record<keyof typeof METHODS, number>> = { 'servos.move': 30_000, 'servos.pose': 150_000 };
 
-/** How long the console has to answer a call of this method. */
-export function answerMsOf(method: string): number {
+/** How long `console.wait` waits where nothing is said, and the least and the most it may be asked to, in seconds. */
+export const WAIT_SECONDS = { default: 5, least: 0.1, most: 30 } as const;
+
+/**
+ * How much longer than the time a wait was asked to last the console has to answer it, in milliseconds: the time
+ * to say how the wait ended. A wait that runs out answers in its own words, what is still on its way and until
+ * when; told instead that the console was late, an agent learned nothing of the screen.
+ */
+export const WAIT_MARGIN_MS = 5_000;
+
+/**
+ * How long the console has to answer a call of this method. A wait's time follows the time it was asked to last
+ * (`params.timeout`), never less than any other call's: a wait of 30 s once had the 15 s every call has, and one
+ * that did not finish by then was answered by the link, as late, in place of its own answer.
+ */
+export function answerMsOf(method: string, params?: unknown): number {
+  if (method === 'console.wait') {
+    const asked = (params as { timeout?: unknown } | null | undefined)?.timeout;
+    // A timeout the console refuses is refused at once; one it takes is at most the longest there is.
+    const seconds = typeof asked === 'number' && Number.isFinite(asked) ? Math.min(Math.max(asked, 0), WAIT_SECONDS.most) : WAIT_SECONDS.default;
+    return Math.max(ANSWER_MS, seconds * 1000 + WAIT_MARGIN_MS);
+  }
   return (LONGER_ANSWER_MS as Record<string, number | undefined>)[method] ?? ANSWER_MS;
 }

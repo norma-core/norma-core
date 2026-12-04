@@ -20,6 +20,7 @@
  * in the schema's description, and checked where it lands: the console
  * answers what was wrong in words, as it does on the link.
  */
+import { WAIT_SECONDS } from '../shared/agent-methods';
 import type { AgentAnswer } from '../shared/bridge';
 import { behindSaid, clockOf, type ConsoleStamp } from '../shared/console-stamp';
 
@@ -408,7 +409,7 @@ function schemaOf(method: string, methods: Methods): Schema {
         description: said?.what ?? '',
         properties: {
           change: { type: 'integer', minimum: 0, description: 'the number of the change to wait for, as its receipt gives it; the latest where none is named' },
-          timeout: { type: 'number', minimum: 0.1, maximum: 30, description: 'how long to wait at most, in seconds; 5 by default' },
+          timeout: { type: 'number', minimum: WAIT_SECONDS.least, maximum: WAIT_SECONDS.most, description: `how long to wait at most, in seconds; ${WAIT_SECONDS.default} by default` },
         },
         additionalProperties: false,
       };

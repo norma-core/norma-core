@@ -1,11 +1,11 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { answerAll, answerTo, parseError, readMessage, resourcesOf, toolResult, toolsOf, type Capture, type RpcResponse } from '../electron/mcp.ts';
 import { agentFile, DEFAULT_PORT, mcpAnswerMs, startAgentLink, tokenFile } from '../electron/agent.ts';
 import { createServer } from 'node:net';
-import { ANSWER_MS, answerMsOf, METHODS } from '../shared/agent-methods.ts';
+import { ANSWER_MS, answerMsOf, METHODS, WAIT_MARGIN_MS } from '../shared/agent-methods.ts';
 import type { AgentAnswer } from '../shared/bridge';
 
 const server = { name: 'station-cockpit', version: '0.0.0-test' };
@@ -632,9 +632,16 @@ describe('the link as an HTTP endpoint', () => {
     expect(answerMsOf('servos.pose')).toBeGreaterThanOrEqual(2_000 + (12 + 3) * 8_000 + 1_500);
     // One move: 2 s to arm, 8 s to settle with its nudges, 1.5 s to hold, and its stop.
     expect(answerMsOf('servos.move')).toBeGreaterThan(ANSWER_MS);
-    // A wait may be asked to last 30 s: the console is given that, and the time to say how it ended.
-    expect(answerMsOf('console.wait')).toBeGreaterThan(30_000);
-    expect(mcpAnswerMs({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'console_wait', arguments: { timeout: 30 } } })).toBe(answerMsOf('console.wait'));
+    // A wait is given the time it was asked to last and the time to say how it ended, and never less than any other call.
+    expect(answerMsOf('console.wait')).toBe(ANSWER_MS);
+    expect(answerMsOf('console.wait', { timeout: 5 })).toBe(ANSWER_MS);
+    expect(answerMsOf('console.wait', { timeout: 20 })).toBe(20_000 + WAIT_MARGIN_MS);
+    expect(answerMsOf('console.wait', { timeout: 30 })).toBe(30_000 + WAIT_MARGIN_MS);
+    // A timeout the console refuses is refused at once, so nothing more is given than the longest wait there is.
+    expect(answerMsOf('console.wait', { timeout: 500 })).toBe(30_000 + WAIT_MARGIN_MS);
+    expect(answerMsOf('console.wait', { timeout: 'long' })).toBe(ANSWER_MS);
+    expect(mcpAnswerMs({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'console_wait', arguments: { timeout: 20 } } })).toBe(20_000 + WAIT_MARGIN_MS);
+    expect(mcpAnswerMs([{ jsonrpc: '2.0', id: 1, method: 'ping' }, { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'console_wait', arguments: { timeout: 30 } } }])).toBe(30_000 + WAIT_MARGIN_MS);
     const pose = { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'servos_pose', arguments: { site: 'arc', bus: '5A', poses: [{ 1: 2048 }] } } };
     expect(mcpAnswerMs(pose)).toBe(answerMsOf('servos.pose'));
     expect(mcpAnswerMs([{ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'servos_list', arguments: {} } }, pose])).toBe(answerMsOf('servos.pose'));
@@ -652,6 +659,53 @@ describe('the link as an HTTP endpoint', () => {
     const fresh = profile();
     writeFileSync(path.join(fresh, 'agent.token'), 'not a token');
     expect((await start(fresh, 0)).token).toMatch(/^[0-9a-f]{48}$/);
+  });
+
+  // The bug it guards: every call had 15 s at the link, a wait could be asked to last 30, and one that had not finished
+  // by 15 s was answered by the link as late (over MCP, an HTTP 500) in place of what was still on its way.
+  it('lets a wait longer than any other call may take run out, and carries its own answer of what is still on its way', async () => {
+    const stuck: AgentAnswer = {
+      ok: true,
+      result: { done: false, change: 41, waitedMs: 20_000, still: ['arc view default: robot r still arriving'], doneAtMs: null, words: 'Change 41 is not done after 20.0 s; still on its way: arc view default: robot r still arriving.' },
+      console: { nowMs: 1_760_000_020_000, change: 41, drawn: 41 },
+    };
+    // A console whose screen never comes to rest: it answers the wait when the time asked for has run out, and not before.
+    let arrived: () => void = () => {};
+    const call = (method: string, params: unknown): Promise<AgentAnswer> =>
+      new Promise((resolve) => {
+        const seconds = (params as { timeout?: number } | null)?.timeout ?? 5;
+        setTimeout(() => resolve(method === 'console.wait' ? stuck : { ok: false, error: { message: `not asked for in this test: ${method}` } }), seconds * 1000);
+        arrived();
+      });
+    const link = await startAgentLink({ userData: profile(), call, port: 0, server, portWaitMs: 0 });
+    links.push(link);
+    const auth = { authorization: `Bearer ${link.token}` };
+    // Only the waiting is on a clock moved by hand: the sockets run as they do.
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+    try {
+      /** The response to one request, once the console has been asked and twenty seconds have gone by. */
+      const after20s = async (url: string, body: unknown): Promise<Response> => {
+        const asked = new Promise<void>((resolve) => {
+          arrived = resolve;
+        });
+        const response = post(url, JSON.stringify(body), auth);
+        await asked;
+        await vi.advanceTimersByTimeAsync(20_000);
+        return response;
+      };
+      const plain = await after20s(`${link.url}/rpc`, { method: 'console.wait', params: { timeout: 20 } });
+      expect(plain.status).toBe(200);
+      expect(await plain.json()).toEqual(stuck);
+
+      const tool = await after20s(`${link.url}/mcp`, { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'console_wait', arguments: { timeout: 20 } } });
+      expect(tool.status).toBe(200);
+      const said = (await tool.json()) as { result: { isError?: boolean; content: { text: string }[] } };
+      expect(said.result.isError).toBeUndefined();
+      expect(said.result.content[0]!.text).toContain('Change 41 is not done after 20.0 s; still on its way: arc view default: robot r still arriving.');
+      expect(said.result.content[0]!.text).toContain('"done": false');
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   // After each test the servers are closed and the profiles taken away: a link left open keeps the process up.

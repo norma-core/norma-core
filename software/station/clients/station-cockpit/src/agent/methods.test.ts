@@ -411,6 +411,14 @@ describe('waiting for a change', () => {
     });
     expect(result(await found.wait({ timeout: 2 }))).toMatchObject({ done: false, change: 0, waitedMs: 2000, still: ['arc view default: robot r still arriving'], doneAtMs: null });
     expect(found.slept).toEqual([]);
+    // A wait longer than any other call may take ends in its own time too, with its own answer.
+    const long = waiting((timeoutMs, at) => {
+      at.now += timeoutMs;
+      return { settled: false, waitedMs: timeoutMs, still: ['arc view default: robot r still arriving'] };
+    });
+    const said = result(await long.wait({ timeout: 20 }));
+    expect(said).toMatchObject({ done: false, waitedMs: 20_000, still: ['arc view default: robot r still arriving'] });
+    expect(said.words).toBe('Change 0 is not done after 20.0 s; still on its way: arc view default: robot r still arriving.');
   });
 
   it('answers at once where the drawing is failing, whatever is still on its way', async () => {

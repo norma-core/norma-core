@@ -38,7 +38,7 @@ import { sketchLayout } from '../hud/scene.ts';
 import type { BenchForAgent } from './bench.ts';
 // The methods and what each takes are said once, where the MCP server in the main process reads them too.
 export { METHODS } from '../../shared/agent-methods.ts';
-import { METHODS } from '../../shared/agent-methods.ts';
+import { METHODS, WAIT_SECONDS } from '../../shared/agent-methods.ts';
 
 /** The station as the console sees it, for an agent to decide with. */
 export interface StationForAgent {
@@ -305,9 +305,6 @@ export function receiptAnswer(receipt: Change | null, kept: { problems?: string[
   }
   return ok({ receipt, words: `Change ${receipt.change}: ${changeSaid(receipt)}${short}`, ...more });
 }
-
-/** How long `console.wait` waits where nothing is said, and the longest it may be asked to, in seconds. */
-export const WAIT_SECONDS = { default: 5, least: 0.1, most: 30 } as const;
 
 /** How often a change not yet drawn is looked for again, in milliseconds. */
 const WAIT_POLL_MS = 50;

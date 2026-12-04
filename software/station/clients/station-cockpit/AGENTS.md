@@ -263,8 +263,14 @@ design/out/          captured boards; generated and not kept
   set (see the orbit rule); the change's `doneAtMs` has that glide in it, so
   the wait covers it, and sleeps to that moment rather than asking the
   screen again and again. It is bounded by its timeout (0.1 to 30 s, 5 where
-  none is said; `answerMsOf` gives the call 35 s), and then says what is
-  still on its way and until when. A picture waits the same way for the
+  none is said: `WAIT_SECONDS`), and then says what is still on its way and
+  until when. The link's own deadline follows the timeout asked:
+  `answerMsOf('console.wait', params)` is that timeout and 5 s more
+  (`WAIT_MARGIN_MS`), never less than the 15 s every call has. With 15 s for
+  every call, a wait of 20 s that could not finish was answered by the link
+  as late (over MCP an HTTP 500) and the agent never read what was still on
+  its way; `e2e/mcp.test.ts` asks the real link for such a wait with the
+  timers moved by hand. A picture waits the same way for the
   latest change, 3 s at most. There is no `console.settle` any more, and no
   alias for it.
 - **The screen waits for a slow frame, and does not fail on it.** Where software
@@ -722,8 +728,8 @@ design/out/          captured boards; generated and not kept
   joint that stays in a pose may not be pushed off it, and whatever stops one
   stops them all where they are; a joint still free is left free, since a
   goal write would arm it. The console waits for a call's answer 15 s, for
-  `servos.move` 30, for `servos.pose` 150 and for `console.wait` 35
-  (`answerMsOf`, over HTTP and MCP alike): six poses on the lamp ran past 15 s and the agent was told the
+  `servos.move` 30, for `servos.pose` 150 and for `console.wait` the time it
+  was asked to last and 5 s more (`answerMsOf`, over HTTP and MCP alike): six poses on the lamp ran past 15 s and the agent was told the
   console had not answered while the joints went on, and twelve poses that
   each wait out `settleMs` take some 125 s. **A joint is judged at rest on
   frames, not polls.**
