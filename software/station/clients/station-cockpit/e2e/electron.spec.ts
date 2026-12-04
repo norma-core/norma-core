@@ -1611,6 +1611,39 @@ test('the MCP server gives a picture of the screen: the whole window as it is, w
     // The tool there was for it is gone, with no other name for it.
     await expect(client.callTool({ name: 'view_snapshot', arguments: { view: 'default' } })).rejects.toThrow(/there is no tool "view_snapshot"/);
 
+    // Any panel can be pictured, by what it is called. The timeline shows no title, so it goes by its kind, which its site has one of:
+    // the picture is the timeline's rectangle of the window, at its own size, and says so.
+    const timelineRect = (await page.evaluate(() => JSON.parse(document.querySelector('.console')?.getAttribute('data-regions') ?? 'null').sites[0].timeline)) as { x: number; y: number; w: number; h: number };
+    const timelineShot = (await client.callTool({ name: 'screenshot', arguments: { site: listedViews.site, panel: 'timeline' } })) as Answered;
+    expect(timelineShot.isError, timelineShot.content[0]!.text).toBeFalsy();
+    expect(timelineShot.content[0]!.text).toMatch(new RegExp(`^The panel timeline of ${listedViews.site} as it is now, cropped from the console's window, \\d+ × \\d+ pixels: its own size\\. It shows change \\d+, frame drawn at \\d\\d:\\d\\d:\\d\\d`));
+    const timelinePicture = await pictureOf(app, timelineShot.content.find((part) => part.type === 'image')!.data!);
+    expect(Math.abs(timelinePicture.width - timelineRect.w)).toBeLessThanOrEqual(1);
+    expect(Math.abs(timelinePicture.height - timelineRect.h)).toBeLessThanOrEqual(1);
+    // It is the grown timeline, well under the window's size, and drawn: not a blank rectangle.
+    expect(timelinePicture.height).toBeLessThan(before.height);
+    expect(timelinePicture.undrawn).toBe(0);
+    expect(timelinePicture.spread).toBeGreaterThan(1);
+    fs.writeFileSync(path.join(shots, '10-panel-timeline.png'), Buffer.from(timelineShot.content.find((part) => part.type === 'image')!.data!, 'base64'));
+    said.push(`the timeline's panel: ${timelinePicture.width} × ${timelinePicture.height} for a rectangle of ${timelineRect.w} × ${timelineRect.h}; spread ${timelinePicture.spread.toFixed(1)}`);
+
+    // A name that fits no panel is the tool's error, with no picture, and says what the site's panels are called: each as the
+    // line drawing names it, with the title it shows where it shows one.
+    const noPanel = (await client.callTool({ name: 'screenshot', arguments: { panel: 'nope' } })) as Answered;
+    expect(noPanel.isError).toBe(true);
+    expect(noPanel.content.map((part) => part.type)).toEqual(['text']);
+    expect(noPanel.content[0]!.text).toMatch(new RegExp(`^there is no panel "nope" on site ${listedViews.site}; its panels are bench, `));
+    expect(noPanel.content[0]!.text).toContain('(Camera 1)');
+    expect(noPanel.content[0]!.text).toContain('signals, timeline');
+    said.push(`no such panel: ${noPanel.content[0]!.text}`);
+    // A site the console does not show is said so, with the ones it shows.
+    const noSite = (await client.callTool({ name: 'screenshot', arguments: { site: 'nowhere', panel: 'bench' } })) as Answered;
+    expect(noSite.isError).toBe(true);
+    expect(noSite.content[0]!.text).toContain(`there is no site "nowhere"; the console shows one: ${listedViews.site}`);
+    // A site goes with a panel; and a panel is a name, not a rectangle.
+    await expect(client.callTool({ name: 'screenshot', arguments: { site: listedViews.site } })).rejects.toThrow(/"site" is the site of the panel a picture is of, and goes with "panel"/);
+    await expect(client.callTool({ name: 'screenshot', arguments: { panel: { x: 0, y: 0, w: 10, h: 10 } } })).rejects.toThrow(/"panel" is the one panel to picture/);
+
     // What is asked for wrongly comes back as the protocol's error, with why.
     await expect(client.callTool({ name: 'screenshot', arguments: { scale: 3 } })).rejects.toThrow(/"scale" is a number from 0.25 to 2/);
     await client.close();
@@ -1851,9 +1884,45 @@ test('a thermal camera is a component of its own: followed, drawn in a palette a
     // Iron is black through red to white: almost no blue. Arctic is blue through green to yellow.
     expect(iron.mean[2]).toBeLessThan(70);
 
+    // The thermal camera's panel, pictured: not its rectangle of the screen but the frame it is showing, at the frame's own size
+    // (the sensor's, 256 × 192), in the palette the panel draws it in; and the words say what the picture is and when its frame is from.
+    const framed = async (args: Record<string, unknown>) => {
+      const taken = await call('screenshot', args);
+      const image = taken.content.find((part) => part.type === 'image');
+      return { taken, text: taken.content[0]!.text ?? '', mimeType: image?.mimeType, picture: image?.data ? await pictureOf(app, image.data) : null, whole: image?.data ? await regionOf(app, image.data, { x: 0, y: 0, w: 256, h: 192 }) : null };
+    };
+    // By the title it shows, without regard to case.
+    const frame = await framed({ panel: 'thermal 1' });
+    expect(frame.taken.isError, frame.text).toBeFalsy();
+    expect(frame.text.startsWith(`The panel thermal ${key} (Thermal 1) of ${said.id}: the thermal camera's own frame as the panel draws it, in its palette, and not the screen, 256 × 192 pixels: the frame's own size. `), frame.text).toBe(true);
+    expect(frame.text).toMatch(/It is live: the newest frame the camera's stream gave, from \d\d:\d\d:\d\d by the station's clock \(\d+ ms\)\. It shows change \d+, taken at \d\d:\d\d:\d\d/);
+    expect(frame.mimeType).toBe('image/png');
+    expect([frame.picture!.width, frame.picture!.height]).toEqual([256, 192]);
+    // The panel on the screen is another size: a picture of its rectangle would have been that.
+    expect([Math.round(tile.w), Math.round(tile.h)]).not.toEqual([256, 192]);
+    expect(frame.picture!.undrawn).toBe(0);
+    expect(frame.picture!.spread).toBeGreaterThan(8);
+    // In iron, as the panel is: almost no blue.
+    expect(frame.picture!.mean[2]).toBeLessThan(70);
+    fs.writeFileSync(path.join(shots, '11-thermal-frame.png'), Buffer.from((await call('screenshot', { panel: 'Thermal 1' })).content.find((part) => part.type === 'image')!.data!, 'base64'));
+    // By its kind, which the site has one of; twice the frame's size, as a JPEG.
+    const twice = await framed({ site: said.id, panel: 'thermal', scale: 2, format: 'jpeg' });
+    expect(twice.taken.isError, twice.text).toBeFalsy();
+    expect(twice.mimeType).toBe('image/jpeg');
+    expect([twice.picture!.width, twice.picture!.height]).toEqual([512, 384]);
+    expect(twice.text).toContain("512 × 384 pixels: larger than the frame's own 256 × 192.");
+    // The other camera records light, and the sample station's frames of it hold no picture: its panel has no frame to show,
+    // and that is said, with no picture of an empty tile in its place.
+    const lightless = await call('screenshot', { panel: 'Camera 1' });
+    expect(lightless.isError).toBe(true);
+    expect(lightless.content.map((part) => part.type)).toEqual(['text']);
+    expect(lightless.content[0]!.text).toContain(`the panel camera ${said.cameras[0].key} (Camera 1) of ${said.id} has no frame to picture: the camera has shown no frame yet`);
+
     // A palette set through the link is drawn at once: the picture on screen is drawn again in it, as it was.
     await call('layout_apply', { op: 'options', kind: 'thermal', key, options: { palette: 'arctic' } });
     await expect.poll(async () => (await pictureNow()).mean[2], { timeout: 5000 }).toBeGreaterThan(iron.mean[2] + 30);
+    // And the frame handed back is the frame as it is drawn: in the palette just set.
+    await expect.poll(async () => (await framed({ panel: 'Thermal 1' })).picture!.mean[2], { timeout: 5000 }).toBeGreaterThan(frame.picture!.mean[2] + 30);
     const arctic = await pictureNow('11-thermal-arctic.png');
     expect(json(await call('layout_get')).tree).toMatchObject({ column: [{ column: [{ row: [{}, { column: [{}, { kind: 'thermal', key, options: { palette: 'arctic' } }] }] }, { kind: 'signals' }] }, {}] });
     // And back again by an edit that replaces the options.
@@ -1874,12 +1943,21 @@ test('a thermal camera is a component of its own: followed, drawn in a palette a
     // Held, it is the same to the pixel while the camera goes on recording: a moment earlier it changed with every frame.
     expect(still.fingerprint).toBe(held.fingerprint);
     expect(held.spread).toBeGreaterThan(12);
+    // The panel's picture is that recorded frame, and says so, with the moment the frame is from; and it stands still too.
+    await expect.poll(async () => (await framed({ panel: 'Thermal 1' })).text, { timeout: 10_000 }).toMatch(/It is the frame recorded at the moment the timeline is paused on, from \d\d:\d\d:\d\d by the station's clock \(\d+ ms\)\./);
+    const heldFrame = await framed({ panel: 'Thermal 1' });
+    expect([heldFrame.picture!.width, heldFrame.picture!.height]).toEqual([256, 192]);
+    await page.waitForTimeout(700);
+    expect((await framed({ panel: 'Thermal 1' })).whole!.fingerprint).toBe(heldFrame.whole!.fingerprint);
 
     // Space returns to live, and the picture moves again: the next frame the camera records is drawn.
     await page.keyboard.press('Space');
     await expect(page.locator('.state')).toHaveText('live');
     await expect.poll(showing, { timeout: 5000 }).toBe('live');
     await expect.poll(async () => (await pictureNow()).fingerprint, { timeout: 5000 }).not.toBe(held.fingerprint);
+    // The panel's picture is live again, and of another frame than the one it was held at.
+    await expect.poll(async () => (await framed({ panel: 'Thermal 1' })).text, { timeout: 5000 }).toContain("It is live: the newest frame the camera's stream gave");
+    await expect.poll(async () => (await framed({ panel: 'Thermal 1' })).whole!.fingerprint, { timeout: 5000 }).not.toBe(heldFrame.whole!.fingerprint);
     await client.close();
     // Nothing was left unread, and the HUD said nothing of a fault.
     expect(faults).toEqual([]);
@@ -1890,6 +1968,39 @@ test('a thermal camera is a component of its own: followed, drawn in a palette a
   }
 });
 
+test('a camera\'s panel is pictured as the frame it shows where the HUD draws on the main thread too', async () => {
+  // A camera's frames are decoded where they are drawn: in the worker, or on the main thread where the worker is not used.
+  // The frame a picture of the panel is made of is handed back from either, the same way.
+  const station = await startStation(1, 'rich', { MOCK_ARM_SOURCE: 'bus', MOCK_THERMAL: '1' });
+  const { app, page, userData } = await launch({ COCKPIT_AGENT: '1' });
+  try {
+    await page.addInitScript(() => {
+      localStorage.setItem('normacore-cockpit.hud', 'main');
+    });
+    await page.reload();
+    await page.getByLabel('Station address').fill(station.url);
+    await page.getByRole('button', { name: 'Connect' }).click();
+    await expect(page.locator('.state')).toHaveText('live', { timeout: 20_000 });
+    await expect(page.getByText('Drawing on the main thread')).toBeVisible();
+    await expect.poll(() => fs.existsSync(path.join(userData, 'agent.json')), { timeout: 10_000 }).toBe(true);
+    const { mcp } = JSON.parse(fs.readFileSync(path.join(userData, 'agent.json'), 'utf8')) as { mcp: { url: string; headers: Record<string, string> } };
+    const client = new Client({ name: 'cockpit-e2e-frame-main', version: '0' }, { capabilities: {} });
+    await client.connect(new StreamableHTTPClientTransport(new URL(mcp.url), { requestInit: { headers: mcp.headers } }));
+    const framed = async () => (await client.callTool({ name: 'screenshot', arguments: { panel: 'thermal' } })) as { isError?: boolean; content: { type: string; text?: string; data?: string; mimeType?: string }[] };
+    // Until the thermal camera is known there is no such panel, and until its first frame is drawn no frame: each is said, and then there is a picture.
+    await expect.poll(async () => ((await framed()).isError ? 'refused' : 'pictured'), { timeout: 20_000 }).toBe('pictured');
+    const taken = await framed();
+    expect(taken.content[0]!.text).toContain("the thermal camera's own frame as the panel draws it, in its palette, and not the screen, 256 × 192 pixels: the frame's own size.");
+    const picture = await pictureOf(app, taken.content.find((part) => part.type === 'image')!.data!);
+    expect([picture.width, picture.height]).toEqual([256, 192]);
+    expect(picture.undrawn).toBe(0);
+    expect(picture.spread).toBeGreaterThan(8);
+    await client.close();
+  } finally {
+    await app.close();
+    station.stop();
+  }
+});
 
 test('two stations are two sites of one console: each with its own bench and its own timeline, arranged by one tree and told to an agent', async () => {
   // Two sample stations with instance ids, so that their queues and their adapters differ as two stations' do:

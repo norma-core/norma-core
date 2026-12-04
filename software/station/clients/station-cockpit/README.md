@@ -417,6 +417,29 @@ or the window behind others, and shows what was last changed there too:
 while the link is on, the console goes on drawing where nobody can see it,
 which costs what drawing where somebody can costs.
 
+With `panel`, the picture is of **one panel** of the screen, cropped from the
+window: `screenshot {"panel": "timeline"}`. A panel is named as the line
+drawing of `layout_get` and a change's receipt name it, by its kind and its
+key (`bench`, `bench close`, `camera camera:top`); or by the title it shows on
+the screen (`Top camera`, without regard to case); or by its kind alone where
+its site has one of that kind. `site` says which site's panel, the first
+where none is named. A name that fits no panel is answered with what the
+site's panels are called, and one that fits two (a robot's tile and a panel
+of its readings both show the robot's name) with each by its kind and key.
+A bench view is a panel like any other, so one view's picture is
+`screenshot` with `"panel": "bench"`, or `"bench <key>"`.
+
+A **station camera's panel** (a `camera` or a `thermal`) is pictured as the
+frame it is showing, at the frame's own size, and not as its rectangle of the
+screen, where a frame of 1280 × 720 may be drawn 176 pixels wide. The words
+under the picture say that it is the camera's own frame, its size, whether it
+is live or the frame recorded at the moment the timeline is paused on (which
+a thermal camera is held at), and the station's moment of the frame. A
+thermal camera's frame is as the panel draws it, in its palette. `scale` and
+`format` apply to the frame. A panel with nothing to picture (a camera that
+has shown no frame yet, a timeline with no recording, a panel no scene has
+placed) is an error that says why, never a blank picture.
+
 ### From a terminal
 
 ```bash
@@ -469,6 +492,8 @@ node scripts/agent.mjs component.remove '{"name":"servo-panel"}'
 node scripts/agent.mjs --events                           # told of each change as it happens
 node scripts/agent.mjs screenshot screen.png              # a picture of the console's window as it is now (the MCP
                                                          # server's `screenshot` tool): [--scale 0.5] [--format jpeg]
+node scripts/agent.mjs screenshot top.png --panel "camera camera:top"   # one panel's picture; a camera's is its frame at its own size.
+                                                         # [--site <id>] where the console shows several sites
 ```
 
 What is said about a bench is kept for that bench between runs, and is that

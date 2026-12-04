@@ -64,6 +64,7 @@ node scripts/agent.mjs component.define '{"name":"servo-panel","what":"One arm\'
 node scripts/agent.mjs --userData <dir>   # where the console keeps another profile (the tests do)
 node scripts/agent.mjs mcp-config          # the console as an MCP server, as a client's configuration has it, and the guide URL for an agent's chat
 node scripts/agent.mjs screenshot out.png   # a picture of the console's window, through the MCP server's screenshot tool
+node scripts/agent.mjs screenshot out.png --panel timeline   # of one panel: by its kind and key, its title, or its kind; a camera's is its frame at its own size
                                           # (the entry and the guide URL carry the token; the console's Agent card shows the guide URL too)
 ```
 
@@ -147,6 +148,9 @@ src/console/changes.ts the numbered log of changes to what the console shows: wh
                     at rest; the latest 500; a change as a receipt's sentence and as one line of a list
 src/console/changed.ts what a change altered, said thing by thing: the panels of a tree, a bench's robots and cameras, an orbit;
                     how long the robots it set gliding take
+src/console/panels.ts the panels of the screen as a call names one: what each is called, the title it shows, where the screen has it,
+                    why it draws nothing; the one function that finds a panel from what a call said. src/agent/picture.ts answers
+                    the main process's ask for the panel a picture is of with it, and with the frame a camera's panel shows
 src/console/arrangement.ts the arrangement of the screen as data: the tree, the library's own kinds, and each site's bench, view
                     cameras, lanes and timeline; compared part by part, and which changes altered a part; a part put back,
                     as a change says it, with whose change that was; where a refusal to go back would be
@@ -215,6 +219,7 @@ src/hud/visibility.ts whether a robot's box is in a camera's frustum, and the fr
 src/hud/fit.ts       how far back a camera stands for a box to fill the view: pure maths, for tiles and the orbit
 src/hud/camera.ts    a camera's live picture: the stream's newest frame becomes its texture
 src/hud/thermal.ts   a thermal camera's picture: its newest frame, or a frame as it was recorded while the timeline is paused, drawn in false colour by station-client, becomes its texture
+src/hud/frame.ts     the frame a camera's panel shows, copied and encoded where it is drawn, when a picture of the panel is asked for
 src/hud/atlas.ts     lets go of what the 3D library's geometry stores replaced as they grew
 src/hud/renderer.ts  PixiJS: one object per scene key
 src/hud/worker.ts    the worker entry, and what PixiJS may ask of the worker
@@ -1065,6 +1070,46 @@ design/out/          captured boards; generated and not kept
   link is given one in `AgentLinkOptions.capture`, and without it the tool
   and the resource say there is no window, as a tool's error. `serverInfo`
   is sent as `{ name, version }`, never with the function in it.
+- **A picture of one panel is found by what the panel is called, on the
+  page.** `screenshot` takes `panel` (and `site`): a name, never a kind and
+  a key apart or a rectangle. `src/console/panels.ts` is the one place a
+  panel is found from what a call said: as a receipt and the line drawing
+  name it (`panelName` in `layout/tree.ts`, the one place a kind and a key
+  are joined into a name), then by the title it shows, exactly and failing
+  that without regard to case, then by its kind where its site has one. It
+  looks in one site, the one named or the first. A title is the one the
+  scene writes, read off the scene's own input (`SiteInput`): there is no
+  second way of making titles, so a kind that gains a title gains it there.
+  What fits two panels is refused with each by its kind and key; whether a
+  shared title should resolve some other way is decided in
+  `meantBySharedTitle` and nowhere else. The main process cannot read any
+  of this, so it asks the page (`PANEL_ASK` in `shared/agent-methods.ts`,
+  answered by `src/agent/picture.ts`): that ask is no method and no tool,
+  the page answers it beside the methods, and `/rpc` refuses it by name
+  without carrying it. The page answers from `ConsoleModel.screen`, which
+  the console that draws sets with every scene: each component's rectangle
+  in that scene and what each site showed in it. `model.regions` is not
+  that: it is replaced only when a site's own parts move. A panel with
+  nothing to picture (no rectangle yet, no room, nothing drawn in it, a
+  camera with no frame) is refused in words: no picture is a blank one.
+- **A station camera's panel is pictured as the frame it shows, copied
+  where it is drawn.** The panel's rectangle is small, and the frame is
+  not: a picture of a `camera` or a `thermal` panel is the frame at its own
+  size. The frames are decoded in the HUD worker and stay there (the camera
+  rule): each view keeps what it shows, a `CameraView` the bitmap its
+  texture holds and a `ThermalView` the pixels drawn into its texture, in
+  its palette. Only when a picture is asked for is that copied into a
+  canvas of its own and encoded (`src/hud/frame.ts`), by a `frame` command
+  the worker answers with a `frame` event, the image's bytes handed over.
+  The copy is drawn before the first wait, since the view closes its bitmap
+  at the next frame. Nothing is decoded twice, and nothing crosses a thread
+  on a render: this is the one way a camera's picture reaches the main
+  thread, one encoded image for each ask. It asks nothing of the renderer, so it is the same with
+  WebGPU and WebGL and on the main thread. Do not read a frame back from
+  the GPU for this, and do not send frames to the page as they are shown.
+  The caption says what the frame is: its size, live or recorded, and the
+  station's moment of it (`CameraFrame.localStampMs`, a thermal picture's
+  `atMs`).
 - **The console draws on where nobody can see its window, while there is a
   link.** An agent is the one user who works while nobody looks. Chromium
   gives the page of a window that is hidden, minimised or, on macOS, wholly

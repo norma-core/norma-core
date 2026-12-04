@@ -25,10 +25,14 @@
 //   node scripts/agent.mjs mcp-config
 //                      the console as an MCP server, as a client's configuration has it (ZCode, Claude
 //                      Desktop, anything that speaks MCP over HTTP with a header for the token)
-//   node scripts/agent.mjs screenshot [file] [--scale 0.5] [--format jpeg]
+//   node scripts/agent.mjs screenshot [file] [--panel <name>] [--site <id>] [--scale 0.5] [--format jpeg]
 //                      a picture of the console's window as it is now, through the MCP server (it is its
 //                      `screenshot` tool): the whole window at its own size unless --scale says, as a png
-//                      unless --format says; written to the file, cockpit-screen.png where none is named
+//                      unless --format says; written to the file, cockpit-screen.png where none is named.
+//                      With --panel, a picture of that one panel: named as the line drawing names it
+//                      ("bench", "bench close", "camera camera:top"), by the title it shows, or by its kind
+//                      where its site has one; in the site --site names, the first where none is named.
+//                      A station camera's panel is pictured as the frame it shows, at the frame's own size.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -38,7 +42,7 @@ const flags = new Set();
 const rest = [];
 const said = {};
 // These take the word after them; every other flag stands on its own.
-const withAWord = new Set(['--userData', '--scale', '--format', '--site']);
+const withAWord = new Set(['--userData', '--scale', '--format', '--site', '--panel']);
 for (let index = 0; index < args.length; index += 1) {
   if (withAWord.has(args[index])) {
     said[args[index]] = args[index + 1];
@@ -101,7 +105,10 @@ if (method === 'screenshot') {
   let answer;
   try {
     const hello = await ask({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'agent.mjs', version: '0' } } }, null);
-    answer = await ask({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'screenshot', arguments: { scale, format } } }, hello.result.protocolVersion);
+    // The one panel to picture, and its site, where they are said: without a panel the picture is of the whole window, and
+    // a site said without one is the server's to refuse, in its words.
+    const panel = { ...(said['--panel'] === undefined ? {} : { panel: said['--panel'] }), ...(said['--site'] === undefined ? {} : { site: said['--site'] }) };
+    answer = await ask({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'screenshot', arguments: { ...panel, scale, format } } }, hello.result.protocolVersion);
   } catch (error) {
     console.error(`No picture from ${mcp.url}: is the console running, and of a version that has the screenshot tool? (${error.cause?.code ?? error.message})`);
     process.exit(2);
@@ -144,7 +151,7 @@ if (flags.has('--events')) {
 }
 
 if (!method) {
-  console.error('usage: agent.mjs <method> [params as JSON] [--site <id>] [--userData <dir>] [--raw]   |   agent.mjs --events   |   agent.mjs mcp-config   |   agent.mjs screenshot [file] [--scale 0.5] [--format jpeg]');
+  console.error('usage: agent.mjs <method> [params as JSON] [--site <id>] [--userData <dir>] [--raw]   |   agent.mjs --events   |   agent.mjs mcp-config   |   agent.mjs screenshot [file] [--panel <name>] [--site <id>] [--scale 0.5] [--format jpeg]');
   process.exit(2);
 }
 let params = null;
