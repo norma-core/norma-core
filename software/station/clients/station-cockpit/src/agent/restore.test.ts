@@ -67,11 +67,11 @@ const result = (answer: AgentAnswer): Record<string, any> => {
 
 /** What the reads an agent has say of the console: the tree, the site's lanes, timeline, cameras and bench, and the library's own kinds. */
 async function read(world: World, call: (method: string, params?: unknown) => Promise<AgentAnswer>) {
-  const layout = result(await call('layout.get'));
-  const [site] = result(await call('console.describe')).sites;
+  const layout = result(await call('layout.get', { detail: 'full' }));
+  const [site] = result(await call('console.describe', { detail: 'full' })).sites;
   const views = result(await call('views.list'));
-  const bench = result(await call('bench.describe'));
-  const library = result(await call('library.list'));
+  const bench = result(await call('bench.describe', { detail: 'full' }));
+  const library = result(await call('library.list', { detail: 'full' }));
   return {
     tree: layout.tree,
     default: layout.default,

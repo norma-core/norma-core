@@ -21,7 +21,9 @@ import { SERVO_FIELDS, type ServoField } from '../session/readings.ts';
 import type { SeriesSlice, WindowData } from '../timeline/history.ts';
 import { onConsoleClock, onStationClock } from '../timeline/merge.ts';
 import { asAgent, receiptAnswer, type AgentAnswer, type SignalWorld, type SiteWorld, type World } from './methods.ts';
-import { readingNamed, signalLabel } from './names.ts';
+import { jointNamed, readingNamed, robotNamed, signalLabel } from './names.ts';
+import type { Problem } from './problems.ts';
+import { detailAsked, whereSaid, wrongIn } from './reads.ts';
 
 const ok = (result: unknown): AgentAnswer => ({ ok: true, result });
 const fail = (message: string, problems?: string[]): AgentAnswer => ({ ok: false, error: problems && problems.length > 0 ? { message, problems } : { message } });
@@ -312,7 +314,12 @@ type KeptRead = { plan: ReturnType<typeof readPlan>; data: Promise<WindowData>; 
  */
 const keptReads = new WeakMap<SignalWorld, Map<string, KeptRead>>();
 
-function keptRead(signals: SignalWorld, key: string, read: () => KeptRead): KeptRead {
+/**
+ * `untilIn` is for a stretch that ends now (`ago`): asked again while its
+ * read is on its way it is answered from that read, and once the read is in
+ * it is read anew, since now has moved on.
+ */
+function keptRead(signals: SignalWorld, key: string, read: () => KeptRead, untilIn = false): KeptRead {
   const reads = keptReads.get(signals) ?? new Map<string, KeptRead>();
   keptReads.set(signals, reads);
   const now = Date.now();
@@ -322,7 +329,7 @@ function keptRead(signals: SignalWorld, key: string, read: () => KeptRead): Kept
     }
   }
   const kept = reads.get(key);
-  if (kept) {
+  if (kept && !(untilIn && kept.inAt !== null)) {
     return kept;
   }
   const fresh = read();
@@ -551,12 +558,50 @@ function frameOf(value: unknown): bigint | null {
   return typeof value === 'string' && /^\d+$/.test(value.trim()) ? BigInt(value.trim()) : null;
 }
 
-/** Reads back what signals were over a stretch of the site's recording, said by moments on the console's clock or by frames. */
-async function history(params: unknown, at: SiteWorld): Promise<AgentAnswer> {
+/**
+ * What is wrong where a read of history looked: with the joint whose reading
+ * it named by "robot" and "joint", and else with the site's station alone,
+ * which is all a signal's record hangs on. A robot or a joint that names
+ * nothing is refused with what there is, as the read itself refuses it.
+ */
+function wrongWhere(asked: Record<string, unknown>, at: SiteWorld, world: World): { wrong: Problem[]; said: string } | { refused: string } {
+  const robot = asked.robot === undefined ? null : robotNamed(asked.robot, at.servos().robots(), at.id);
+  if (robot && 'problem' in robot) {
+    return { refused: robot.problem };
+  }
+  const joint = robot && asked.joint !== undefined ? jointNamed(asked.joint, robot.robot) : null;
+  if (joint && 'problem' in joint) {
+    return { refused: joint.problem };
+  }
+  if (robot && joint) {
+    const scope = { at, robot: robot.robot, joint: joint.joint };
+    return wrongIn(world, scope, whereSaid(scope, 'on'), ['robot', 'joint']);
+  }
+  return wrongIn(world, { at, robot: null, joint: null }, `with the station of site ${at.id}`, []);
+}
+
+/**
+ * Reads back what signals were over a stretch of the site's recording, said
+ * by moments on the console's clock, by frames, or as the last so many
+ * seconds until now (`ago`). The summary is the sentence of each signal,
+ * and beside it the signal's first, last, least and most value and its
+ * first and last change; in full, its samples too, its largest changes and
+ * where in the stretch it was recorded. The problems are only what is wrong
+ * where it would read, and nothing is read for them.
+ */
+async function history(params: unknown, at: SiteWorld, world: World): Promise<AgentAnswer> {
   const asked = isRecord(params) ? params : {};
-  const wrong = unexpected(asked, 'signals.history', ['signals', 'signal', ...READING_FIELDS, 'fromMs', 'toMs', 'fromFrame', 'toFrame', 'samples']);
+  const wrong = unexpected(asked, 'signals.history', ['signals', 'signal', ...READING_FIELDS, 'ago', 'fromMs', 'toMs', 'fromFrame', 'toFrame', 'samples', 'detail']);
   if (wrong) {
     return fail(wrong);
+  }
+  const level = detailAsked(asked);
+  if ('refused' in level) {
+    return fail(level.refused);
+  }
+  if (level.detail === 'problems') {
+    const troubles = wrongWhere(asked, at, world);
+    return 'refused' in troubles ? fail(troubles.refused) : ok({ words: troubles.said, site: at.id, wrong: troubles.wrong });
   }
   const names = namesIn(asked, 'signals.history');
   if (typeof names === 'string') {
@@ -570,8 +615,13 @@ async function history(params: unknown, at: SiteWorld): Promise<AgentAnswer> {
     return fail(`"samples" is how many moments to read, a whole number from ${HISTORY_SAMPLES.least} to ${HISTORY_SAMPLES.most}`);
   }
   const byFrame = asked.fromFrame !== undefined || asked.toFrame !== undefined;
-  if (byFrame && (asked.fromMs !== undefined || asked.toMs !== undefined)) {
-    return fail('a stretch is said by "fromMs" and "toMs", or by "fromFrame" and "toFrame"; not both');
+  const byMoment = asked.fromMs !== undefined || asked.toMs !== undefined;
+  const ago = asked.ago;
+  if ([byFrame, byMoment, ago !== undefined].filter(Boolean).length > 1) {
+    return fail('a stretch is said by "ago", or by "fromMs" and "toMs", or by "fromFrame" and "toFrame"; not by two of them');
+  }
+  if (ago !== undefined && (typeof ago !== 'number' || !Number.isFinite(ago) || ago <= 0)) {
+    return fail('"ago" is how far back from now the stretch begins, in seconds, more than 0: it is read from then until now on the console\'s clock');
   }
   for (const field of ['fromMs', 'toMs'] as const) {
     if (asked[field] !== undefined && (typeof asked[field] !== 'number' || !Number.isFinite(asked[field]))) {
@@ -615,10 +665,11 @@ async function history(params: unknown, at: SiteWorld): Promise<AgentAnswer> {
     first = from < recording.first ? recording.first : from;
     last = to > recording.last ? recording.last : to;
   } else {
-    const fromMs = (asked.fromMs as number | undefined) ?? whole.startMs;
-    const toMs = (asked.toMs as number | undefined) ?? whole.endMs;
+    // The last so many seconds begin that long before now on the console's clock, and end where the recording does, which is now while its station is heard.
+    const fromMs = ago === undefined ? ((asked.fromMs as number | undefined) ?? whole.startMs) : world.stamp().nowMs - ago * 1000;
+    const toMs = ago === undefined ? ((asked.toMs as number | undefined) ?? whole.endMs) : Math.max(fromMs, whole.endMs);
     if (toMs < whole.startMs || fromMs > whole.endMs) {
-      return fail(`nothing was recorded between those moments: ${recordingSaid}`, problems);
+      return fail(`nothing was recorded ${ago === undefined ? 'between those moments' : `in the last ${ago} s`}: ${recordingSaid}`, problems);
     }
     if (toMs < fromMs) {
       return fail('"toMs" is a moment at or after "fromMs"');
@@ -631,11 +682,16 @@ async function history(params: unknown, at: SiteWorld): Promise<AgentAnswer> {
     last = extent.frameAt(onStationClock(Math.min(toMs, whole.endMs), offset));
   }
   // The call as it was asked: the same call asked again is answered from the same read (`keptRead`).
-  const askedAs = JSON.stringify([ids, asked.fromMs ?? null, asked.toMs ?? null, asked.fromFrame ?? null, asked.toFrame ?? null, count]);
-  const kept = keptRead(signals, askedAs, () => {
-    const planned = readPlan(first, last, count, recording);
-    return { plan: planned, data: oneAtATime(at.id, () => signals.read(ids, planned.from, planned.to, planned.samples)), inAt: null };
-  });
+  const askedAs = JSON.stringify([ids, asked.fromMs ?? null, asked.toMs ?? null, asked.fromFrame ?? null, asked.toFrame ?? null, count, ago ?? null]);
+  const kept = keptRead(
+    signals,
+    askedAs,
+    () => {
+      const planned = readPlan(first, last, count, recording);
+      return { plan: planned, data: oneAtATime(at.id, () => signals.read(ids, planned.from, planned.to, planned.samples)), inAt: null };
+    },
+    ago !== undefined,
+  );
   const plan = kept.plan;
   let data: WindowData;
   try {
@@ -654,7 +710,13 @@ async function history(params: unknown, at: SiteWorld): Promise<AgentAnswer> {
     const info = infoOf(at, id);
     const said = seriesSaid(data.series.get(id), data.frames, offset);
     words.push(historyWords(nameOf(at, id), info?.unit, said));
-    return { ...signalSaid(info, id, at), ...said };
+    if (level.detail === 'full') {
+      return { ...signalSaid(info, id, at), ...said };
+    }
+    // The samples are the bulk of an answer, and its largest changes the next: the summary has the sentence, which says the largest,
+    // and beside it what the signal is called, its first, last, least and most value and its first and last change.
+    const { id: _id, label, unit } = signalSaid(info, id, at);
+    return { id, ...(label === undefined ? {} : { label }), ...(unit === undefined ? {} : { unit }), first: said.first, last: said.last, least: said.least, most: said.most, firstChange: said.firstChange, lastChange: said.lastChange };
   });
   // A real station records a frame a millisecond or more often: neighbouring frames were said to be "0ms" apart.
   const span =
@@ -663,6 +725,9 @@ async function history(params: unknown, at: SiteWorld): Promise<AgentAnswer> {
       : read === 1
         ? `one sample, at ${moments[0]}`
         : 'no sample: nothing of these was recorded there';
+  // What the read named has been found by now, so what is wrong with it is never refused here.
+  const found = level.detail === 'full' ? null : wrongWhere(asked, at, world);
+  const troubles = found && 'wrong' in found ? found : null;
   return ok({
     site: at.id,
     fromMs: moments[0] ?? null,
@@ -673,8 +738,9 @@ async function history(params: unknown, at: SiteWorld): Promise<AgentAnswer> {
     stepMs,
     framesApart,
     signals: told,
-    words: [`site ${at.id}: ${span}`, ...words].join('\n'),
+    words: [`site ${at.id}: ${span}`, ...words, ...(troubles ? [troubles.said] : [])].join('\n'),
     ...(problems.length > 0 ? { problems } : {}),
+    ...(troubles ? { wrong: troubles.wrong } : {}),
   });
 }
 
@@ -690,7 +756,7 @@ export async function signalsCall(method: string, params: unknown, world: World,
     case 'signals.unpin':
       return unpin(params, world, at);
     case 'signals.history':
-      return history(params, at);
+      return history(params, at, world);
     default:
       return fail(`there is no method ${JSON.stringify(method)}`);
   }

@@ -911,6 +911,9 @@ export function readMessage(value: unknown): { request: RpcRequest | null; notif
  * said it, is in the JSON: when the answer is and what state it shows. Where
  * the screen is behind the latest change that is said in words too: an
  * answer with words of its own says it there already, as the console put it.
+ * Nothing the words say is said again beside them: what is wrong is a line
+ * each there, and in the JSON each keeps what it is about (its site, and its
+ * robot, joint, camera or panel), which is what a next call names.
  */
 export function textOf(result: unknown, stamp?: ConsoleStamp): string {
   const behind = stamp ? behindSaid(stamp) : null;
@@ -924,7 +927,9 @@ export function textOf(result: unknown, stamp?: ConsoleStamp): string {
     return [sketch.join('\n'), ...(behind === null ? [] : [behind]), json(rest)].join('\n\n');
   }
   if (typeof words === 'string') {
-    return `${words}\n\n${json(rest)}`;
+    const wrong = rest.wrong;
+    const beside = Array.isArray(wrong) ? { ...rest, wrong: wrong.map((problem: unknown) => (isObject(problem) ? Object.fromEntries(Object.entries(problem).filter(([field]) => field !== 'said')) : problem)) } : rest;
+    return `${words}\n\n${json(beside)}`;
   }
   return [...(behind === null ? [] : [behind]), json(result)].join('\n\n');
 }

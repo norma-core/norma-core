@@ -222,6 +222,26 @@ export function agentWorld(model: ConsoleModel): World {
       describe: () => benchForAgent(session.bench.resolved, session.bench.describe(), session.bench.configProblems(), model.drawnStyle),
       // As it was said, of a robot or a station camera: a thing's parts are said anew one thing at a time, and the rest kept.
       materials: (key: string) => session.bench.config.things[key]?.materials ?? session.bench.config.cameras[key]?.materials ?? {},
+      // Each robot as the scene poses it, with how far the console has got drawing it; and each camera's stream as it last said of itself.
+      drawn: () => ({
+        robots: session.bench.resolved.robots.map((robot) => ({
+          key: robot.key,
+          label: robot.label,
+          place: robot.place,
+          device: robot.device,
+          joints: site.describedJoints(robot.key),
+          pose: session.robots.get(robot.key)?.joints.map((joint) => joint.positionNorm) ?? session.bench.poseOf(robot),
+          hidden: robot.hidden,
+          waiting: site.robotWaiting(robot.key),
+        })),
+        streams: cameras().flatMap((camera) => {
+          if (camera.stream === null) {
+            return [];
+          }
+          const said = camera.stream === 'thermal' ? session.thermalStatus(camera.key) : session.cameraStatus(camera.key);
+          return [{ key: camera.key, showing: camera.showing, state: said?.state ?? null, reason: said?.reason ?? null }];
+        }),
+      }),
       // Each change is drawn at once, not with the station's next frame (`benchEdited`).
       apply: (operations: unknown[]) => {
         const before = session.bench.config;

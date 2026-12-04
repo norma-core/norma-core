@@ -43,10 +43,12 @@ import type { ViewCamera } from '../layout/views.ts';
 import type { ViewVisibilityReport } from '../hud/visibility.ts';
 import type { SettleReport } from '../hud/settle.ts';
 import { sketchLayout } from '../hud/scene.ts';
-import { BENCH_VERBS, operationOf, problemsSaid, type BenchForAgent } from './bench.ts';
+import { BENCH_VERBS, operationOf, problemsSaid, type BenchDrawn, type BenchForAgent } from './bench.ts';
 import { callSaid, spanSaid, type Holding, type Waiting } from './held.ts';
 import { LAYOUT_VERBS, broughtBy, editOf, onScreen } from './layout.ts';
 import { robotNamed, stationCameraNamed, type NamedRobot } from './names.ts';
+import { sitesPlacedNowhere as placedNowhere } from './problems.ts';
+import { benchFull, benchSummary, consoleSummary, layoutSummary, librarySummary, scopeAsked, type Scope } from './reads.ts';
 // The methods and what each takes are said once, where the MCP server in the main process reads them too.
 export { METHODS } from '../../shared/agent-methods.ts';
 import { METHODS, WAIT_SECONDS, goneSaid } from '../../shared/agent-methods.ts';
@@ -126,6 +128,8 @@ export interface BenchWorld {
   describe(): BenchForAgent;
   /** What a thing was said to be made of, by its key; empty where nothing was said, and for a thing the bench has not. */
   materials(key: string): MaterialsSaid;
+  /** The bench as the console draws it now: each robot's pose and how far the console has got drawing it, and what each camera's stream says of itself. */
+  drawn(): BenchDrawn;
   /** Makes the operations; returns what could not be made, and whether anything on the bench changed. */
   apply(operations: unknown[]): { problems: string[]; changed: boolean };
 }
@@ -280,8 +284,9 @@ export interface World {
   };
   /**
    * The panels of the screen, as a call names one (`console/panels.ts`):
-   * every component the tree places in a site the console shows, each with
-   * the title the scene last built gave it.
+   * every component the tree places in a site the console shows, in the
+   * tree's order, each with what the scene last built gave it: its
+   * rectangle, its title, and why it draws nothing where it draws nothing.
    */
   panels(): Panel[];
   /** The tree shown, or null where the default is made from what is connected. */
@@ -557,7 +562,7 @@ export function callAgent(method: string, params: unknown, world: World, site?: 
     case 'agent.describe':
       return ok(Object.entries(METHODS).map(([name, said]) => ({ method: name, params: said.params, what: said.what })));
     case 'console.describe':
-      return ok(describeConsole(world));
+      return consoleRead(params, world, site);
     case 'console.changes':
       return consoleChanges(params, world);
     case 'console.restore':
@@ -566,7 +571,7 @@ export function callAgent(method: string, params: unknown, world: World, site?: 
       // It waits on the screen, and so is answered where calls may wait (`consoleWait`); never here.
       return fail('"console.wait" waits on the screen, and is answered by the agent link');
     case 'library.list':
-      return ok(describeLibrary());
+      return libraryRead(params, world, site);
     case 'component.define': {
       const problems: string[] = [];
       const { made: kind, receipt } = asAgent(world, () => world.library().define(params, problems));
@@ -590,7 +595,7 @@ export function callAgent(method: string, params: unknown, world: World, site?: 
       return removed ? receiptAnswer(receipt) : fail(`no kind ${name} was made on the way`);
     }
     case 'layout.get':
-      return ok(describeLayout(world));
+      return layoutRead(params, world, site);
     case 'layout.set': {
       // MCP's tool takes its one argument wrapped so that it is an object; the RPC method takes the tree itself.
       if (typeof params === 'object' && params !== null && !Array.isArray(params) && 'tree' in params) {
@@ -681,7 +686,9 @@ function layoutVerb(method: string, params: unknown, world: World, site?: string
 function benchCall(method: string, params: unknown, world: World, at: SiteWorld): AgentAnswer {
   const bench = at.bench();
   if (method === 'bench.describe') {
-    return ok({ ...bench.describe(), site: at.id });
+    // The read is one site's, and is narrowed as every read is: to a robot of it, and to how much is asked for.
+    const scope = scopeAsked(method, params, world, at.id, ['site', 'robot']);
+    return 'refused' in scope ? fail(scope.refused) : ok(scope.detail === 'full' ? benchFull(at, scope) : benchSummary(world, at, scope));
   }
   if (!(method in BENCH_VERBS)) {
     return fail(`there is no method ${JSON.stringify(method)}`);
@@ -886,27 +893,58 @@ function problemsPlacingTree(tree: LayoutNode, world: World): string[] {
   return [...twice, ...said];
 }
 
-/** The console: its sites, each a station as the console sees it, the window and the layout. */
-function describeConsole(world: World): Record<string, unknown> {
+/**
+ * The console in full: its sites, each a station as the console sees it,
+ * the window and the layout. Narrowed to a site, that site alone; to a
+ * robot, the site with that robot and its servos alone.
+ */
+function describeConsole(world: World, scope: Pick<Scope, 'at' | 'robot'> = { at: null, robot: null }): Record<string, unknown> {
   const { w, h } = world.window();
+  const only = scope.robot;
   return {
-    sites: world.sites().map((site) => ({ id: site.id, label: site.label, ...site.station() })),
+    sites: (scope.at ? [scope.at] : world.sites()).map((site) => {
+      const station = site.station();
+      const narrowed = only ? { ...station, robots: station.robots.filter((robot) => robot.key === only.key), servos: station.servos.filter((bus) => bus.robot === only.key) } : station;
+      return { id: site.id, label: site.label, ...narrowed };
+    }),
     window: { w, h },
     layout: describeLayout(world),
   };
 }
 
+/** `console.describe`: the console narrowed as every read is, in full or short of it (`consoleSummary`). */
+function consoleRead(params: unknown, world: World, site?: string): AgentAnswer {
+  const scope = scopeAsked('console.describe', params, world, site, ['site', 'robot']);
+  if ('refused' in scope) {
+    return fail(scope.refused);
+  }
+  return ok(scope.detail === 'full' ? describeConsole(world, scope) : consoleSummary(world, scope));
+}
+
+/** `layout.get`: the tree in full, with the screen's panels beside it, or short of it (`layoutSummary`). A site narrows the panels to its own; the tree is the console's, and is whole. */
+function layoutRead(params: unknown, world: World, site?: string): AgentAnswer {
+  const scope = scopeAsked('layout.get', params, world, site, ['site']);
+  if ('refused' in scope) {
+    return fail(scope.refused);
+  }
+  if (scope.detail !== 'full') {
+    return ok(layoutSummary(world, scope));
+  }
+  return ok({ ...describeLayout(world), panels: world.panels().filter((panel) => !scope.at || panel.site === scope.at.id) });
+}
+
+/** `library.list`: the library in full, or short of it (`librarySummary`). It is the console's own, and takes no site, robot or joint. */
+function libraryRead(params: unknown, world: World, site?: string): AgentAnswer {
+  const scope = scopeAsked('library.list', params, world, site, []);
+  if ('refused' in scope) {
+    return fail(scope.refused);
+  }
+  return ok(scope.detail === 'full' ? describeLibrary() : librarySummary(world, scope.detail));
+}
+
 /** The sites a tree places nothing in, where the console shows several: said, since a tree that forgets a site leaves it off the screen. */
 function sitesPlacedNowhere(tree: LayoutNode, world: World): string[] {
-  const sites = world.sites();
-  if (sites.length <= 1) {
-    return [];
-  }
-  const named = new Set(componentsOf(tree).map((found) => found.site));
-  if (named.has(undefined)) {
-    named.add(sites[0]!.id);
-  }
-  return sites.filter((site) => !named.has(site.id)).map((site) => `site ${JSON.stringify(site.id)} is placed nowhere: its components are placed with ${JSON.stringify({ site: site.id })}`);
+  return placedNowhere(tree, world.sites().map((site) => site.id)).map((site) => `site ${JSON.stringify(site)} is placed nowhere: its components are placed with ${JSON.stringify({ site })}`);
 }
 
 /** The servo buses as their readings are known: each motor, and the registers read off it; a bus at a time, in the bench's order. */

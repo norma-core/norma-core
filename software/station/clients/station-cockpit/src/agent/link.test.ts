@@ -190,7 +190,7 @@ describe('the verbs, over a console itself', () => {
       links: { head: { body: { baseColor: '#ffffff', emissive: '#ffd080' } }, neck: { servos: { baseColor: '#ff0000', roughness: 0.4 } } },
     });
     // The fields bench.describe gives of a part are the ones the verb takes, so what is read of one part paints another.
-    const described = call('bench.describe', null) as { ok: true; result: { robots: Array<{ key: string; materials: { links: Record<string, Record<string, Record<string, unknown>>> } }> } };
+    const described = call('bench.describe', { detail: 'full' }) as { ok: true; result: { robots: Array<{ key: string; materials: { links: Record<string, Record<string, Record<string, unknown>>> } }> } };
     const told = described.result.robots.find((one) => one.key === robot.key)!;
     expect(call('bench.paint', { thing: 'Desk lamp', link: 'forearm', part: 'body', ...told.materials.links.head!.body }).ok).toBe(true);
     expect(said()!.materials!.links!.forearm).toEqual({ body: { baseColor: '#ffffff', emissive: '#ffd080' } });

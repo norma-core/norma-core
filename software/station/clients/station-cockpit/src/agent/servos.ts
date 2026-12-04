@@ -35,9 +35,11 @@ import { robotKey } from '../bench/document.ts';
 import { TICKS_A_TURN } from '../bench/servo.ts';
 import type { Change } from '../console/changes.ts';
 import type { AgentAnswer, SiteWorld, World } from './methods.ts';
+import { readingsSaid, scopeAsked, whereSaid, wrongIn } from './reads.ts';
 import {
   anglesBeside,
   degreesSaid,
+  jointGiven,
   jointNamed,
   jointOfMotor,
   jointSaid,
@@ -83,9 +85,6 @@ function noteMotion(world: World, at: SiteWorld, bus: string, startedMs: number,
   return changes.record({ site: at.id, ...('bus' in found ? { robot: nameFor(robotKey(found.bus), at.servos().robots()) } : {}), said }, { by: 'agent', atMs: startedMs, doneAtMs: changes.now() });
 }
 
-/** A joint as an answer gives it beside its motor: its name, or its number, counted from 1 at the base, where the console has no description to name it by. Either is what a call takes it by. */
-const jointGiven = (joint: NamedJoint): string | number => joint.name ?? joint.number;
-
 /**
  * A joint in the bench's words beside its motor in a list: its name, its
  * angle by the description where its servo reads, and which way more ticks
@@ -99,21 +98,32 @@ function jointListed(joint: NamedJoint, position: number | null): Record<string,
   return { name: joint.name, ...(position === null ? {} : { byDescription: anglesBeside({ angle: position }, joint) }), turns: turnsSaid(joint) };
 }
 
-/** The lines of a list of servos that say a robot's joints in the bench's words, one a joint; one line for a robot the console has no description of. */
-function robotLines(robot: NamedRobot, bus: ReturnType<typeof busesOf>[number]): string[] {
-  const joints = jointsOf(robot);
+/**
+ * The lines of a list of servos that say a robot's joints in the bench's
+ * words, one a joint, or the one joint a read named; one line for a robot
+ * the console has no description of. `brief` is a summary's: each line
+ * shorter, and what its angles are by said once at the robot's head.
+ */
+function robotLines(robot: NamedRobot, bus: ReturnType<typeof busesOf>[number], only: NamedJoint | null = null, brief = false): string[] {
+  const joints = jointsOf(robot).filter((joint) => only === null || joint.motor === only.motor);
   const where = `  ${robot.label}, on bus ${bus.adapter ?? bus.port}`;
-  if (joints.every((joint) => joint.name === null)) {
-    return [`${where}: the console has no description of it, so its joints have no names, angles or directions; they are told by motor, in ticks`];
+  const liveOf = (joint: NamedJoint) => bus.motors.find((motor) => motor.id === joint.motor)?.live ?? null;
+  if (jointsOf(robot).every((joint) => joint.name === null)) {
+    const undescribed = `${where}: the console has no description of it, so its joints have no names, angles or directions`;
+    // In full the motors' ticks are beside the words; a summary has them here, each joint by the number a call takes it by.
+    return brief ? [`${undescribed}:`, ...joints.map((joint) => bareLine(`joint ${joint.number} (motor ${joint.motor})`, liveOf(joint)))] : [`${undescribed}; they are told by motor, in ticks`];
   }
   return [
-    `${where}:`,
+    `${where}${brief ? '; angles by the description' : ''}:`,
     ...joints.map((joint) => {
-      const live = bus.motors.find((motor) => motor.id === joint.motor)?.live;
-      return `    ${servoLine(joint, live ? { position: live.position, torque: live.torque } : null)}`;
+      const live = liveOf(joint);
+      return `    ${servoLine(joint, live ? { position: live.position, torque: live.torque } : null, brief)}`;
     }),
   ];
 }
+
+/** A servo's line where nothing names its joint: where it is in ticks, and whether it is free or holding. */
+const bareLine = (subject: string, live: { position: number; torque: boolean } | null): string => `    ${subject}: ${live ? `${live.position} ticks; ${live.torque ? 'holding' : 'free'}` : 'no reading'}`;
 
 /** The facts and the command queue a motion needs, from the site's world. */
 function stationOf(servos: ReturnType<SiteWorld['servos']>): MotionStation {
@@ -353,36 +363,51 @@ function releaseAsked(params: unknown, at: SiteWorld): { asked: ReleaseAsked; na
   return { asked: { bus: named.bus, ...(named.motor === undefined ? {} : { motor: named.motor }) }, named };
 }
 
-/** Every site's servo buses, or one site's, with what may be moved and what is where. */
-function listServos(world: World, site?: string): AgentAnswer {
-  const sites = site === undefined ? world.sites() : [world.site(site)].filter((entry): entry is SiteWorld => entry !== null);
+/**
+ * Every site's servo buses, or one site's, one robot's or one joint's
+ * (`scopeAsked`). In full: what may be moved and what is where, every
+ * register of every servo. The summary: a header a bus and a line a joint
+ * (`servoLine`), then what is wrong with the servos read. The problems:
+ * only what is wrong with them.
+ */
+function listServos(world: World, params: unknown, site?: string): AgentAnswer {
+  const scope = scopeAsked('servos.list', params, world, site, ['site', 'robot', 'joint']);
+  if ('refused' in scope) {
+    return fail(scope.refused);
+  }
+  const sites = scope.at ? [scope.at] : world.sites();
   if (sites.length === 0) {
     return fail(noSite(world, site));
+  }
+  const troubles = wrongIn(world, scope, whereSaid(scope, 'with the servos on'), ['robot', 'joint']);
+  if (scope.detail === 'problems') {
+    return ok({ words: troubles.said, wrong: troubles.wrong });
   }
   const said: string[] = [];
   const listed = sites.map((at) => {
     const servos = at.servos();
     const facts = servos.facts();
     const robots = servos.robots();
-    const buses = busesOf(facts);
+    // A read of one robot is of its bus alone, and of one joint, of its servo alone.
+    const buses = busesOf(facts).filter((bus) => scope.robot === null || robotOfBus(bus.key, robots)?.key === scope.robot.key);
     const motion = servos.allowed() ? 'motion allowed' : 'motion off';
     const station = servos.station();
     const ageMs = servos.frameAgeMs();
     const fresh = servos.fresh();
     // The station's connection and the age of its readings are told apart: a connected station can be quiet a moment,
     // and a reading that is old is not a station that is away.
-    const readings =
-      ageMs === null
-        ? 'no frame yet'
-        : `readings ${Math.round(ageMs)} ms old${fresh ? '' : ', not fresh enough to move from'}`;
     said.push(
-      `site ${at.id} (${at.label}): ${motion}; station ${station}; ${readings}; ` +
+      `site ${at.id} (${at.label}): ${motion}; station ${station}; ${readingsSaid(servos)}; ` +
         (buses.length === 0
           ? 'no servo bus'
           : buses.map((bus) => `bus ${bus.adapter ?? bus.port} on ${bus.port}: ${bus.motors.length} servo${bus.motors.length === 1 ? '' : 's'}`).join('; ')),
       ...buses.flatMap((bus) => {
         const robot = robotOfBus(bus.key, robots);
-        return robot ? robotLines(robot, bus) : [];
+        if (robot) {
+          return robotLines(robot, bus, scope.joint, scope.detail === 'summary');
+        }
+        // A bus that is no robot of the bench has its motors beside the words in full; a summary has a line a motor.
+        return scope.detail === 'summary' ? [`  bus ${bus.adapter ?? bus.port}, no robot of the bench:`, ...bus.motors.map((motor) => bareLine(`motor ${motor.id}`, motor.live))] : [];
       }),
     );
     return {
@@ -400,7 +425,7 @@ function listServos(world: World, site?: string): AgentAnswer {
           // The robot the bus is, as the bench calls it.
           ...(robot ? { label: robot.label } : {}),
           voltageV: bus.voltageDecivolts === null ? null : bus.voltageDecivolts / 10,
-          motors: bus.motors.map((motor) => {
+          motors: bus.motors.filter((motor) => scope.joint === null || motor.id === scope.joint.motor).map((motor) => {
             const live = motor.live;
             const joint = robot ? jointOfMotor(motor.id, robot) : null;
             const floor = live ? voltageFloorDecivolts(live) : null;
@@ -427,7 +452,10 @@ function listServos(world: World, site?: string): AgentAnswer {
       }),
     };
   });
-  return ok({ words: said.join('\n'), sites: listed });
+  if (scope.detail === 'full') {
+    return ok({ words: said.join('\n'), sites: listed });
+  }
+  return ok({ words: [...said, troubles.said].join('\n'), wrong: troubles.wrong });
 }
 
 /** What a call is refused with while a person has not allowed motion for the site. */
@@ -611,7 +639,7 @@ async function release(world: World, params: unknown, site?: string, timing?: Mo
 export async function servoCall(method: string, params: unknown, world: World, site?: string, timing?: MotionTiming): Promise<AgentAnswer> {
   switch (method) {
     case 'servos.list':
-      return listServos(world, site);
+      return listServos(world, params, site);
     case 'servos.move':
       return move(world, params, site, timing);
     case 'servos.pose':

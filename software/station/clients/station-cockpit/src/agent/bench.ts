@@ -12,6 +12,7 @@
 
 import { ROBOT_PREFIX, type ResolvedBench, type ResolvedCamera, type ResolvedRobot } from '../bench/document.ts';
 import { streamOf, type CameraStream } from '../bench/facts.ts';
+import type { PosedRobot } from '../bench/frames.ts';
 import { ON_BENCH, type Place } from '../bench/place.ts';
 import { fieldProblems, painted, partsOf, unshown, type MaterialsSaid } from '../bench/materials.ts';
 import { LINK_PARTS, MATERIAL_FIELDS, ROBOT_PARTS, type DrawnStyle } from '../../shared/materials.ts';
@@ -72,6 +73,28 @@ export interface CameraForAgent {
   parts: string[];
   /** Where each fact came from: the station, the console's default, or what someone said. */
   origins: { label: string; place: string; materials: string };
+}
+
+/** A robot of the bench as the console draws it now: where it is, what the console has read of its description, where its servos are, and how far the console has got drawing it. */
+export interface RobotDrawn extends PosedRobot {
+  /** True where the console does not show it. */
+  hidden: boolean;
+  /** Why the console does not draw it whole, in words; null once it is drawn, and where the console has no description to draw it from. */
+  waiting: string | null;
+}
+
+/**
+ * The bench as the console draws it now: what `describe` does not say, for
+ * being of this moment and not of what the bench is. Each robot's pose, with
+ * how far the console has got drawing it; and for each station camera whose
+ * stream a component shows, by its key, whether its picture is of live
+ * frames, of a recorded one or there is none, and what its stream says of
+ * itself, with why where it gives a reason (`state` null where no stream of
+ * it has said anything yet).
+ */
+export interface BenchDrawn {
+  robots: RobotDrawn[];
+  streams: { key: string; showing: 'live' | 'recorded' | 'nothing'; state: string | null; reason: string | null }[];
 }
 
 export interface BenchForAgent {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { callAgent, consoleWait, servosOf, stamped, type AgentAnswer, type ServoWorld, type SignalWorld, type SiteWorld, type StationForAgent, type ViewWorld, type World } from './methods.ts';
 import { viewsCall } from './views.ts';
-import { benchForAgent, type BenchForAgent } from './bench.ts';
+import { benchForAgent, type BenchDrawn, type BenchForAgent } from './bench.ts';
 import { Holding, type After, type Make } from './held.ts';
 import type { SignalInfo } from '../session/catalogue.ts';
 import { defaultTree } from '../layout/default.ts';
@@ -14,9 +14,10 @@ import type { DrawnStyle } from '../../shared/materials.ts';
 import { ChangeLog, clockOf, type Change, type Changed, type How } from '../console/changes.ts';
 import { alteredSince, differing, putBackSaid, type Arrangement } from '../console/arrangement.ts';
 import type { SettleReport } from '../hud/settle.ts';
+import type { SiteInput } from '../hud/scene.ts';
+import { panelsOf } from '../console/panels.ts';
 import { defineKind } from '../layout/custom.ts';
 import { removeKind } from '../layout/kinds.ts';
-import { panelsOf } from '../console/panels.ts';
 import { MODELS } from '../bench/models.ts';
 import { MODEL_NAMES } from '../../electron/mcp.ts';
 import { goneSaid } from '../../shared/agent-methods.ts';
@@ -119,6 +120,20 @@ function fakeBench(drawn: DrawnStyle | null = null, note: Note = () => undefined
   };
   return {
     describe: describeIt,
+    // No screen draws these robots: each is as the bench has it, with nothing read of its description. Each camera's stream runs, as the station above says it.
+    drawn: (): BenchDrawn => ({
+      robots: describeIt().robots.map((robot) => ({
+        key: robot.key,
+        label: robot.label,
+        place: robot.place,
+        device: LINKS.has(robot.key) ? { motors: [], links: LINKS.get(robot.key)!, stand: { at: [0, 0, 0], up: [0, 0, 1], front: [1, 0, 0] } } : null,
+        joints: null,
+        pose: [],
+        hidden: robot.hidden,
+        waiting: null,
+      })),
+      streams: station.cameras.map((camera) => ({ key: camera.key, showing: camera.showing, state: camera.state, reason: null })),
+    }),
     apply: (operations: unknown[]) => {
       const made = applyOperations(said, operations, linksOf);
       const changed = JSON.stringify(made.config) !== JSON.stringify(said);
@@ -200,7 +215,8 @@ const panelsFor = (tree: LayoutNode, sites: readonly SiteWorld[]) =>
     [],
     sites.map((one) => {
       const told = one.bench().describe();
-      return { id: one.id, robots: told.robots.map((robot) => ({ id: robot.key, label: robot.label })), cameras: told.cameras, thermals: [], timeline: null, lanes: [] } as never;
+      // A site with a recording and a lane, so that its timeline and its traces draw something as a station's do.
+      return { id: one.id, robots: told.robots.map((robot) => ({ id: robot.key, label: robot.label })), cameras: told.cameras, thermals: [], timeline: {}, lanes: [{}] } as never;
     }),
     sites.map((one) => one.id),
   );
@@ -222,8 +238,11 @@ function world(others: string[] = []): World & {
   added: string[];
   removed: string[];
   left: { attachedSince: string[]; takenOutSince: string[] };
+  /** What each site showed in the scene last built, as a test says it; empty while no scene has been built, and no panel is known to draw nothing. */
+  shown: SiteInput[];
 } {
   let tree: LayoutNode | null = null;
+  const shown: SiteInput[] = [];
   const changes = new ChangeLog();
   // What is asked for a later moment stays held: no moment comes in a test that does not move time.
   const held = new Holding(changes, () => () => {});
@@ -258,10 +277,10 @@ function world(others: string[] = []): World & {
     };
   });
   const every = [site, ...rest];
+  /** The tree made from what is connected. */
   const made = (): LayoutNode => defaultTree({ cameras: ['camera:1'], robots: ['bus:A|0', 'bus:A|1'] });
   return {
     tree: () => tree,
-    panels: () => panelsFor(tree ?? made(), every),
     alsoBench: (id, one) => {
       benches.set(id, one);
       stood.set(0, arrangement());
@@ -269,6 +288,9 @@ function world(others: string[] = []): World & {
     added,
     removed,
     left,
+    shown,
+    // What each site showed in the scene last built is what a test says it showed; where it says nothing, each site shows what its bench has.
+    panels: () => (shown.length > 0 ? panelsOf(tree ?? made(), [], shown, every.map((one) => one.id)) : panelsFor(tree ?? made(), every)),
     // What the console puts back and how is tried on a console (`restore.test.ts`). This one puts back the tree and what
     // was said of each bench, as they stood after the change, and says each as the console does; a change not made yet
     // it refuses in the console's words.
@@ -368,9 +390,9 @@ const changed = (answer: AgentAnswer): { receipt: Change; words: string; problem
   return said as { receipt: Change; words: string; problems?: string[]; warnings?: string[] };
 };
 /** The layout as a read gives it: what a change no longer answers. */
-const layoutOf = (at: World): Record<string, any> => result(call('layout.get', null, at));
+const layoutOf = (at: World): Record<string, any> => result(call('layout.get', { detail: 'full' }, at));
 /** A site's bench as a read gives it. */
-const benchOf = (at: World, site?: string): Record<string, any> => result(call('bench.describe', null, at, site));
+const benchOf = (at: World, site?: string): Record<string, any> => result(call('bench.describe', { detail: 'full' }, at, site));
 /** A site's cameras as a read gives them, by name. */
 const camerasOf = async (at: World): Promise<Array<Record<string, any>>> => result(await viewsCall('views.list', null, at)).sites[0].cameras;
 
@@ -708,7 +730,7 @@ describe('the list of changes', () => {
     const { receipt } = changed(call('layout.remove', { panel: 'signals' }, at));
     expect(result(call('console.changes', { since: receipt.change - 1 }, at)).changes).toEqual([receipt]);
     // A read is no change.
-    call('console.describe', null, at);
+    call('console.describe', { detail: 'full' }, at);
     call('console.changes', null, at);
     expect(at.changes().latest).toBe(receipt.change);
   });
@@ -874,7 +896,7 @@ describe('what an agent is told of the station and the library', () => {
   });
 
   it('is told the console: its sites, each a station with its queues, robots, cameras and signals, and the layout as it stands', () => {
-    const said = result(call('console.describe'));
+    const said = result(call('console.describe', { detail: 'full' }));
     expect(said.sites.map((site: { id: string }) => site.id)).toEqual(['arc']);
     const [arc] = said.sites;
     expect(arc.endpoint).toBe('bench-a.lan:8889');
@@ -914,7 +936,7 @@ describe('what an agent is told of the station and the library', () => {
   });
 
   it('is told the kinds it may place, the parts a new one is made of, and the orbit it may write', () => {
-    const said = result(call('library.list'));
+    const said = result(call('library.list', { detail: 'full' }));
     expect(said.kinds.map((kind: { kind: string }) => kind.kind)).toEqual(['bench', 'robot', 'camera', 'thermal', 'recordings', 'signals', 'timeline']);
     expect(said.kinds.find((kind: { kind: string }) => kind.kind === 'camera')).toMatchObject({ keyed: 'camera', defined: false });
     expect(said.kinds.find((kind: { kind: string }) => kind.kind === 'bench')).toMatchObject({ keyed: 'view', defined: false });
@@ -952,7 +974,7 @@ describe('an agent making a kind of component on the way', () => {
       words: 'Change 1: kind servo-panel: defined.',
       problems: [],
     });
-    const said = result(call('library.list')).kinds.find((kind: { kind: string }) => kind.kind === 'servo-panel');
+    const said = result(call('library.list', { detail: 'full' })).kinds.find((kind: { kind: string }) => kind.kind === 'servo-panel');
     expect(said).toMatchObject({ kind: 'servo-panel', keyed: 'robot', defined: true, title: 'Servos of $label', least: { w: 160, h: 120 }, queues: ['ST3215_INFERENCE'], several: true });
     expect(said.parts.column).toHaveLength(2);
     const placing = changed(call('layout.place', { kind: 'servo-panel', key: 'bus:A|0', beside: 'bench', side: 'right' }, at)).receipt;
@@ -971,7 +993,7 @@ describe('an agent making a kind of component on the way', () => {
     expect(JSON.stringify(layoutOf(at).tree)).not.toContain('servo-panel');
     // Removing it answers its receipt too, not the library.
     expect(changed(call('component.remove', { name: 'servo-panel' }, at)).receipt.changed).toEqual([{ kind: 'servo-panel', said: 'taken out of the library' }]);
-    expect(result(call('library.list')).kinds.map((kind: { kind: string }) => kind.kind)).toEqual(['bench', 'robot', 'camera', 'thermal', 'recordings', 'signals', 'timeline']);
+    expect(result(call('library.list', { detail: 'full' })).kinds.map((kind: { kind: string }) => kind.kind)).toEqual(['bench', 'robot', 'camera', 'thermal', 'recordings', 'signals', 'timeline']);
     expect(call('component.remove', { name: 'servo-panel' })).toEqual({ ok: false, error: { message: 'no kind servo-panel was made on the way' } });
   });
 
@@ -997,7 +1019,7 @@ describe('an agent making a kind of component on the way', () => {
       'part 4: "min" is less than "max"',
     ]);
     // Nothing half-made is left in the library to be placed.
-    expect(result(call('library.list')).kinds.map((kind: { kind: string }) => kind.kind)).not.toContain('servo-panel');
+    expect(result(call('library.list', { detail: 'full' })).kinds.map((kind: { kind: string }) => kind.kind)).not.toContain('servo-panel');
     expect(call('component.define', { name: 'camera', what: 'A camera again', parts: { readout: { signal: 'x' } } })).toEqual({
       ok: false,
       error: { message: 'the component was not defined', problems: ['"camera" is a kind the console was built with'] },
@@ -1018,8 +1040,9 @@ describe('an agent changing the screen', () => {
     });
     const said = layoutOf(at);
     expect(said.default).toBe(false);
-    // The tree, whether it is the default, and its drawing: whether a change can be taken back is not a thing to ask, as any can.
-    expect(Object.keys(said)).toEqual(['tree', 'default', 'sketch']);
+    // The tree, whether it is the default, its drawing, and each panel by its name: whether a change can be taken back is not a thing to ask, as any can.
+    expect(Object.keys(said)).toEqual(['tree', 'default', 'sketch', 'panels']);
+    expect(said.panels.map((panel: { name: string }) => panel.name)).toEqual(['bench', 'camera camera:1']);
     expect(said.tree).toEqual({ row: [{ kind: 'bench', weight: 2 }, { kind: 'camera', key: 'camera:1' }] });
     expect(said.sketch).toEqual(['row', '  bench (2) at least 320  [1032 × 916]', '  camera camera:1 at least 160  [516 × 916]']);
     expect(treeToJson(at.tree()!)).toEqual(said.tree);
@@ -1043,7 +1066,7 @@ describe('an agent changing the screen', () => {
     const base = world();
     const thermal: SiteWorld = { ...base.site()!, station: () => thermalStation };
     const at = { ...base, sites: () => [thermal], site: (id?: string) => (id === undefined || id === thermal.id ? thermal : null) };
-    expect(callAgent('console.describe', null, at)).toMatchObject({ ok: true, result: { sites: [{ id: 'arc', cameras: [{ key: 'camera:1', stream: 'video' }, { key: 'camera:2', stream: 'thermal' }] }] } });
+    expect(callAgent('console.describe', { detail: 'full' }, at)).toMatchObject({ ok: true, result: { sites: [{ id: 'arc', cameras: [{ key: 'camera:1', stream: 'video' }, { key: 'camera:2', stream: 'thermal' }] }] } });
     changed(call('layout.set', { row: [{ kind: 'bench' }, { kind: 'thermal', key: 'camera:2' }] }, at));
     expect(layoutOf(at).tree).toEqual({ row: [{ kind: 'bench' }, { kind: 'thermal', key: 'camera:2' }] });
     const asCamera = call('layout.set', { row: [{ kind: 'bench' }, { kind: 'camera', key: 'camera:2' }] }, at);
@@ -1089,7 +1112,7 @@ describe('an agent changing the screen', () => {
       '"weather" is not a kind in the library',
     ]);
     expect(at.tree()).toBeNull();
-    expect(result(call('layout.get', null, at)).default).toBe(true);
+    expect(result(call('layout.get', { detail: 'full' }, at)).default).toBe(true);
   });
 
   it('changes the tree a verb a call, and a change is taken back by restoring to the number before it', () => {
@@ -1481,8 +1504,9 @@ describe('an agent changing the screen', () => {
 
 describe('an agent saying what the bench is', () => {
   it('is told what is there, what each thing is taken to be, and where each fact came from', () => {
-    const said = result(call('bench.describe'));
-    expect(said.words).toBe('two arms, laid out by default');
+    const said = result(call('bench.describe', { detail: 'full' }));
+    // The bench's own sentence first; after it, a line a robot of where its links are, or why the console cannot say.
+    expect(said.words.split('\n')[0]).toBe('two arms, laid out by default');
     expect(said.robots.map((robot: { key: string; origins: { label: string; place: string } }) => [robot.key, robot.origins.label, robot.origins.place])).toEqual([
       ['bus:A|0', 'default', 'default'],
       ['bus:A|1', 'default', 'default'],
@@ -1570,7 +1594,7 @@ describe('an agent saying what the bench is', () => {
 
   it('is told where each camera is and which links of a robot it may be on, says it, and is refused a link the robot has not', () => {
     const at = world();
-    const said = result(call('bench.describe', null, at));
+    const said = result(call('bench.describe', { detail: 'full' }, at));
     expect(said.robots.map((robot: { key: string; links: string[] }) => [robot.key, robot.links])).toEqual([
       ['bus:A|0', ['base', 'wrist', 'gripperframe']],
       // The console has no description of the other arm: it cannot say what links it has.
@@ -1848,7 +1872,7 @@ describe('several sites', () => {
   }
 
   it('are all told of in console.describe, each by its id, and a call that names no site is the first site', () => {
-    const said = result(call('console.describe', null, two()));
+    const said = result(call('console.describe', { detail: 'full' }, two()));
     expect(said.sites.map((site: { id: string; label: string; endpoint: string }) => [site.id, site.label, site.endpoint])).toEqual([
       ['arc', 'bench-a.lan', 'bench-a.lan:8889'],
       ['bench-b', 'bench-b.lan', 'bench-b.lan:8889'],
@@ -1861,8 +1885,8 @@ describe('several sites', () => {
       ],
       [['bus:A|0', 'ElRobot follower']],
     ]);
-    expect(result(call('bench.describe', null, two())).site).toBe('arc');
-    expect(result(call('bench.describe', null, two(), 'bench-b')).site).toBe('bench-b');
+    expect(result(call('bench.describe', { detail: 'full' }, two())).site).toBe('arc');
+    expect(result(call('bench.describe', { detail: 'full' }, two(), 'bench-b')).site).toBe('bench-b');
   });
 
   it('are worked one at a time by the calls about a bench: the one named, or else the first', () => {
@@ -1885,11 +1909,11 @@ describe('several sites', () => {
   });
 
   it('refuse a site the console does not show, in words that say which it does', () => {
-    expect(call('bench.describe', null, two(), 'field')).toEqual({ ok: false, error: { message: 'there is no site "field"; the console shows several: arc, bench-b' } });
+    expect(call('bench.describe', { detail: 'full' }, two(), 'field')).toEqual({ ok: false, error: { message: 'there is no site "field"; the console shows several: arc, bench-b' } });
     expect(call('bench.set', { thing: 'bus:A|0', label: 'the arm' }, world(), 'lab')).toEqual({ ok: false, error: { message: 'there is no site "lab"; the console shows one: arc' } });
     // A console with no site connected.
     const none = world();
-    expect(call('bench.describe', null, { ...none, sites: () => [], site: () => null })).toEqual({ ok: false, error: { message: 'there is no site connected; the console shows no site' } });
+    expect(call('bench.describe', { detail: 'full' }, { ...none, sites: () => [], site: () => null })).toEqual({ ok: false, error: { message: 'there is no site connected; the console shows no site' } });
   });
 
   it('place a component in a site by its id, resolve its key in that site, and refuse a site that is not shown', () => {
@@ -1995,7 +2019,7 @@ describe('several sites', () => {
     expect(sought).toEqual([{ seek: [1_760_000_030_000 - 52, ['arc', 'bench-b']], live: null }]);
     // One change of both sites' timelines; each timeline after is read with console.describe.
     expect(said.receipt.changed.map((one) => one.site)).toEqual(['arc', 'bench-b']);
-    expect(result(call('console.describe', null, both)).sites[1].recording).toMatchObject({ follow: false, cursorMs: 1_760_000_030_000, clockOffsetMs: 52, extent: { startMs: 1_759_999_000_000, endMs: 1_760_000_060_000 } });
+    expect(result(call('console.describe', { detail: 'full' }, both)).sites[1].recording).toMatchObject({ follow: false, cursorMs: 1_760_000_030_000, clockOffsetMs: 52, extent: { startMs: 1_759_999_000_000, endMs: 1_760_000_060_000 } });
     expect(said).not.toHaveProperty('warnings');
     // Named sites: in the order named, once each; a site there is not is said beside the answer, and the rest are sought all the same.
     sought.length = 0;
@@ -2111,7 +2135,7 @@ describe('several sites', () => {
   });
 
   it('tell of each site\'s recording in console.describe: whether it follows, its window, its cursor, its extent and its clock\'s offset', () => {
-    const said = result(call('console.describe', null, two()));
+    const said = result(call('console.describe', { detail: 'full' }, two()));
     expect(said.sites.map((one: { recording: unknown }) => one.recording)).toEqual([station.recording, lab.recording]);
     expect(said.sites[0].recording.clockOffsetMs).toBe(12);
   });
@@ -2135,5 +2159,207 @@ describe('when an answer is, and what state it shows', () => {
     });
     // Where the screen shows the latest change there is nothing to add.
     expect(stamped({ ok: true, result: { words: 'One lane.' } }, shown)).toEqual({ ok: true, result: { words: 'One lane.' }, console: shown });
+  });
+});
+
+describe('a read, narrowed', () => {
+  const refused = (answer: AgentAnswer): string => {
+    expect(answer.ok, JSON.stringify(answer)).toBe(false);
+    return (answer as { error: { message: string } }).error.message;
+  };
+  /** A world whose one station camera is placed on the bench, so that nothing is wrong on it. */
+  const sound = (): World => {
+    const at = world();
+    changed(call('bench.place', { thing: 'camera:1', at: { x: 0, y: 0.5, z: 0 } }, at));
+    return at;
+  };
+  /** What the site showed in the scene last built: its camera and its robots, a recording, and no lane. */
+  const sight = { id: 'arc', label: 'bench-a.lan', robots: [], cameras: [{ key: 'camera:1', label: 'Camera 1' }], thermals: [], timeline: {}, lanes: [] } as unknown as SiteInput;
+
+  it('answers console.describe in a few lines where no detail is said: a site a line, its robots, cameras and lanes, the screen, and what is wrong', () => {
+    // Catches the summary growing back into the whole description (60,600 characters a read on a bench of five robots), and one that leaves out what is wrong.
+    const said = result(call('console.describe'));
+    expect(said.words.split('\n')).toEqual([
+      'site arc (bench-a.lan): station connected; readings 0 ms old; motion off; timeline live',
+      '  robots: SO-101 follower, SO-101 leader',
+      '  cameras: Camera 1 (video, live)',
+      "  lanes, the console's choice: system/rx.cpu[0].usage",
+      'screen: 1616 × 1016, the tree made from what is connected, 4 panels',
+      'What is wrong on the console:',
+      '- nothing says where Camera 1 is: it is shown live, and is not on the bench',
+    ]);
+    // Beside the words, only what a next call names: each site as the full answer names it, and what is wrong with what it is about.
+    expect(said).toEqual({ words: said.words, sites: [{ id: 'arc', label: 'bench-a.lan' }], wrong: [{ site: 'arc', camera: 'Camera 1', said: 'nothing says where Camera 1 is: it is shown live, and is not on the bench' }] });
+    const full = result(call('console.describe', { detail: 'full' }));
+    expect(full.sites[0]).toMatchObject(said.sites[0]);
+  });
+
+  it('answers only what is wrong for "problems", each problem with what it is about, and in a line where nothing is', () => {
+    // Catches a quiet console answered at length: the read an agent begins with must cost next to nothing when all is well.
+    const said = result(call('console.describe', { detail: 'problems' }));
+    expect(said).toEqual({
+      words: 'What is wrong on the console:\n- nothing says where Camera 1 is: it is shown live, and is not on the bench',
+      wrong: [{ site: 'arc', camera: 'Camera 1', said: 'nothing says where Camera 1 is: it is shown live, and is not on the bench' }],
+    });
+    const quiet = result(call('console.describe', { detail: 'problems' }, sound()));
+    expect(quiet).toEqual({ words: 'Nothing is wrong on the console.', wrong: [] });
+    for (const method of ['console.describe', 'layout.get', 'library.list', 'bench.describe']) {
+      const nothing = result(call(method, { detail: 'problems' }, sound()));
+      expect(JSON.stringify(nothing).length, method).toBeLessThan(200);
+      expect(nothing.words, method).toMatch(/^Nothing is wrong /);
+    }
+  });
+
+  it('answers everything for "full", as it did before a read could be narrowed', () => {
+    // Catches a field of the full answer lost to the summary's making: what an agent read before, it reads still.
+    expect(Object.keys(result(call('console.describe', { detail: 'full' })))).toEqual(['sites', 'window', 'layout']);
+    expect(Object.keys(result(call('library.list', { detail: 'full' })))).toEqual(['kinds', 'parts', 'naming', 'orbit', 'shots']);
+    expect(Object.keys(result(call('bench.describe', { detail: 'full' })))).toEqual(['words', 'robots', 'cameras', 'links', 'notes', 'problems', 'site']);
+  });
+
+  it('narrows console.describe to a site and to a robot, in the summary and in full', () => {
+    // Catches a narrowing taken and not applied: the agent asks for one robot and pays for the bench.
+    const at = world(['ab']);
+    const one = result(call('console.describe', null, at, 'ab'));
+    expect(one.words.split('\n')[0]).toMatch(/^site ab \(ab\.server\): station connected; readings 0 ms old; motion off; timeline paused at \d\d:\d\d:\d\d$/);
+    expect(one.words).not.toContain('site arc');
+    expect(one.sites).toEqual([{ id: 'ab', label: 'ab.server' }]);
+    // The site's own problems, and how many more there are outside it.
+    expect(one.wrong.map((problem: { site: string }) => problem.site)).toEqual(['ab', 'ab']);
+    expect(one.words).toContain('- the tree places none of its components: they are placed with {"site":"ab"}');
+    expect(one.words.split('\n').at(-1)).toBe('1 more thing is wrong elsewhere: console.describe with "detail": "problems" lists it.');
+    const robot = result(call('console.describe', { robot: 'SO-101 leader' }, at));
+    expect(robot.words.split('\n')).toEqual([
+      'site arc (bench-a.lan): station connected; readings 0 ms old; motion off; timeline live',
+      '  robots: SO-101 leader',
+      'Nothing is wrong with SO-101 leader on site arc. 3 more things are wrong elsewhere: console.describe with "detail": "problems" lists them.',
+    ]);
+    const full = result(call('console.describe', { robot: 'bus:A|1', detail: 'full' }, at, 'ab'));
+    expect(full.sites.map((site: { id: string }) => site.id)).toEqual(['ab']);
+    expect(full.sites[0].robots.map((each: { label: string }) => each.label)).toEqual(['SO-101 leader']);
+  });
+
+  it('refuses a scope that names nothing with what there is, and a scope a read cannot use as one it does not take', () => {
+    // Catches a mistyped robot answered as the whole console, and a joint on a read of the layout taken and ignored.
+    const at = world(['ab']);
+    expect(refused(call('console.describe', { robot: 'Lamp' }, at))).toBe('there is no robot "Lamp" on site arc; its robots are SO-101 follower, SO-101 leader');
+    expect(refused(call('console.describe', null, at, 'nowhere'))).toBe('there is no site "nowhere"; the console shows several: arc, ab');
+    expect(refused(call('console.describe', { joint: 2 }, at))).toBe('"console.describe" takes "site", "robot", "detail"; not "joint"');
+    expect(refused(call('layout.get', { joint: 2, robot: 'SO-101 leader' }, at))).toBe('"layout.get" takes "site", "detail"; not "joint", "robot"');
+    expect(refused(call('library.list', { robot: 'SO-101 leader' }, at))).toBe('"library.list" takes "detail"; not "robot"');
+    // The library is the console's, and no site's.
+    expect(refused(call('library.list', null, at, 'ab'))).toBe('"library.list" takes "detail"; not "site"');
+    expect(refused(call('bench.describe', { joint: 1, robot: 'SO-101 leader' }, at))).toBe('"bench.describe" takes "site", "robot", "detail"; not "joint"');
+    expect(refused(call('bench.describe', { detail: 'everything' }, at))).toBe(
+      '"detail" is how much to answer: "problems" (only what is wrong), "summary" (what is answered where it is left out) or "full" (everything)',
+    );
+    // A site is said beside a call's parameters, as every call has it.
+    expect(refused(call('console.describe', { site: 'ab' }, at))).toBe('a call\'s site is said beside its parameters, not among them: { "method": "console.describe", "params": { … }, "site": "ab" }');
+  });
+
+  it('draws the layout in lines for layout.get, each panel by its name with its title, and says why a panel shows nothing', () => {
+    // Catches an empty panel read as a full one: the agent placed the traces, saw them in the tree, and could not tell that no lane was shown.
+    const at = world();
+    at.shown.push(sight);
+    const said = result(call('layout.get', null, at));
+    expect(said.words.split('\n')).toEqual([
+      'The tree made from what is connected, in a window 1616 × 1016:',
+      'column',
+      '  column',
+      '    row (3)',
+      '      bench (3) at least 320  [1161 × 497]',
+      '      camera camera:1 (1) at least 160  [387 × 497]  "Camera 1"',
+      '    signals at least 142  [1560 × 166]  shows nothing: no signal is shown as a lane',
+      '  timeline (0.15) at least 230  [1560 × 230]',
+      'What is wrong on the screen:',
+      '- panel signals shows nothing: no signal is shown as a lane',
+      '1 more thing is wrong elsewhere: console.describe with "detail": "problems" lists it.',
+    ]);
+    expect(said).toEqual({ words: said.words, default: true, wrong: [{ site: 'arc', panel: 'signals', said: 'panel signals shows nothing: no signal is shown as a lane' }] });
+    expect(result(call('layout.get', { detail: 'problems' }, at))).toEqual({ words: said.words.split('\n').slice(-3).join('\n'), wrong: said.wrong });
+    // In full, the tree as it always was, and each panel as a call names it.
+    const full = result(call('layout.get', { detail: 'full' }, at));
+    expect(full.default).toBe(said.default);
+    expect(full.panels.map((panel: { name: string; title?: string; empty: string | null }) => [panel.name, panel.title, panel.empty])).toEqual([
+      ['bench', undefined, null],
+      ['camera camera:1', 'Camera 1', null],
+      ['signals', undefined, 'no signal is shown as a lane'],
+      ['timeline', undefined, null],
+    ]);
+  });
+
+  it('draws only a site\'s panels for layout.get of a site, and says so where the tree places none of them', () => {
+    // Catches a second site's layout answered with the first site's panels, which the agent then edits.
+    const at = world(['ab']);
+    changed(call('layout.set', { row: [{ kind: 'bench' }, { column: [{ kind: 'bench', site: 'ab' }, { kind: 'timeline', site: 'ab' }] }] }, at));
+    expect(result(call('layout.get', null, at, 'ab')).words.split('\n').slice(0, 5)).toEqual([
+      'The tree as it was set, in a window 1616 × 1016; the panels of site ab:',
+      'row',
+      '  column',
+      '    [ab] bench at least 240  [774 × 452]',
+      '    [ab] timeline at least 150  [774 × 452]',
+    ]);
+    const none = result(call('layout.get', null, world(['ab']), 'ab'));
+    expect(none.words.split('\n').slice(0, 4)).toEqual([
+      'The tree made from what is connected, in a window 1616 × 1016; the panels of site ab:',
+      '  none: the tree places no component of it',
+      'What is wrong on the screen for site ab:',
+      '- the tree places none of its components: they are placed with {"site":"ab"}',
+    ]);
+    expect(none.wrong).toEqual([{ site: 'ab', said: 'the tree places none of its components: they are placed with {"site":"ab"}' }]);
+  });
+
+  it('lists the library a line a kind for library.list, with the names of the presets and the shots', () => {
+    // Catches the library read whole to learn a kind's name: 8,700 characters a read, for a handful of names.
+    const said = result(call('library.list', null, sound()));
+    const lines: string[] = said.words.split('\n');
+    expect(lines[0]).toBe('Kinds a tree places, each by its name:');
+    expect(lines).toContain('  robot, keyed by a robot: One robot in 3D, on its own, filling the space it is given');
+    expect(lines.find((line) => line.startsWith('Orbit presets'))).toContain('still, overview, close, overhead');
+    expect(lines.find((line) => line.startsWith('Shots'))).toContain('establishing, arc, orbit, close-up');
+    expect(lines.at(-1)).toBe('Nothing is wrong in the library.');
+    expect(said).toEqual({ words: said.words, wrong: [] });
+    expect(said.words.length).toBeLessThan(2000);
+    // What is wrong elsewhere is not the library's, and is only pointed to.
+    expect(result(call('library.list', { detail: 'problems' })).words).toBe('Nothing is wrong in the library. 1 more thing is wrong elsewhere: console.describe with "detail": "problems" lists it.');
+  });
+
+  it('says where each thing of a bench is in a line for bench.describe, and narrows to a robot', () => {
+    // Catches the bench read whole to learn where one arm stands: 16,200 characters a read on a bench of five robots.
+    const said = result(call('bench.describe'));
+    expect(said.words.split('\n')).toEqual([
+      "The bench of site arc, in its own frame (x to the operator's right, y up, z towards the operator):",
+      '  SO-101 follower: on the bench at x 0.40 m, y 0.00 m, z -0.35 m, upright, facing towards the operator',
+      '  SO-101 leader: on the bench at x 0.40 m, y 0.00 m, z 0.35 m, upright, facing towards the operator',
+      '  Camera 1: a stream no component shows; nowhere anything says: shown live, and not on the bench',
+      'What is wrong on the bench of site arc:',
+      '- nothing says where Camera 1 is: it is shown live, and is not on the bench',
+    ]);
+    expect(said).toEqual({ words: said.words, site: 'arc', wrong: [{ site: 'arc', camera: 'Camera 1', said: 'nothing says where Camera 1 is: it is shown live, and is not on the bench' }] });
+    expect(result(call('bench.describe', { detail: 'problems' }))).toEqual({ words: said.words.split('\n').slice(-2).join('\n'), site: 'arc', wrong: said.wrong });
+    const one = result(call('bench.describe', { robot: 'SO-101 leader' }));
+    expect(one.words.split('\n')).toEqual([
+      "The bench of site arc, in its own frame (x to the operator's right, y up, z towards the operator):",
+      '  SO-101 leader: on the bench at x 0.40 m, y 0.00 m, z 0.35 m, upright, facing towards the operator',
+      'Nothing is wrong with SO-101 leader on site arc. 1 more thing is wrong elsewhere: console.describe with "detail": "problems" lists it.',
+    ]);
+  });
+
+  it('says why a robot has no link frames in bench.describe in full, where the console has not drawn it', () => {
+    // Catches a robot with no frames answered as one with none to give: the agent aims at a link the console never placed.
+    const said = result(call('bench.describe', { detail: 'full' }));
+    expect(said.robots.map((robot: { frames: unknown }) => robot.frames)).toEqual([
+      { why: "the console has not read SO-101 follower's description yet" },
+      { why: 'the console has no description of SO-101 leader' },
+    ]);
+    expect(said.words.split('\n').slice(2)).toEqual([
+      "Link frames, at the pose each robot is drawn in now; in the bench's frame, x to the operator's right, y up, z towards the operator:",
+      "  SO-101 follower: no link frames: the console has not read SO-101 follower's description yet",
+      '  SO-101 leader: no link frames: the console has no description of SO-101 leader',
+    ]);
+    // With a robot named, that robot alone.
+    const one = result(call('bench.describe', { robot: 'SO-101 leader', detail: 'full' }));
+    expect(one.robots.map((robot: { label: string }) => robot.label)).toEqual(['SO-101 leader']);
+    expect(one.cameras).toEqual([]);
   });
 });
