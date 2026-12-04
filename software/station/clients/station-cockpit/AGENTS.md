@@ -1447,7 +1447,7 @@ design/out/          captured boards; generated and not kept
   the other links staying (`painted` in `bench/materials.ts`). Its material
   is no argument: the verb takes a material's fields flat, each by the name
   in `MATERIAL_FIELDS` (`baseColor`, `metallic`, `roughness`, `emissive`,
-  `opacity`), which are the names `bench.describe` gives a material's fields
+  `opacity`), which are the names `bench.describe` in full gives a material's fields
   by, so what is read of a part is said of another field by field. The bench
   keeps a material as it did, a colour on its own or its fields: a call
   that says `baseColor` alone is kept as the colour, and one that says no

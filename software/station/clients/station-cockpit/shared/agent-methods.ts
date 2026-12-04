@@ -116,7 +116,7 @@ export const METHODS = {
     what: 'changes how much room a panel takes beside its siblings; nothing else in the tree moves',
   },
   'layout.options': {
-    params: `{ "panel", "options": { name: value, ... } as the panel's kind takes them (library.list says which), "merge"?: true to add them to the options the panel has; without it they are all it has }. ${PANEL_WORDS}`,
+    params: `{ "panel", "options": { name: value, ... } as the panel's kind takes them (library.list in full says which), "merge"?: true to add them to the options the panel has; without it they are all it has }. ${PANEL_WORDS}`,
     what: 'gives a panel its options: a thermal camera its palette, the recordings band its sites. A bench view\'s camera and frustums are options too, and views.view sets them by the view\'s name',
   },
   'layout.replace': {
@@ -169,7 +169,7 @@ export const METHODS = {
   },
   'bench.place': {
     params:
-      `{ "thing", "on"?: "bench" (the default) or a robot by its label or its key, "link"?: a link of that robot by its name, as bench.describe lists them, "at"?: { "x", "y", "z" } in metres, "up"?: { "x", "y", "z" }, "front"?: { "x", "y", "z" } }. ${THING_WORDS}`,
+      `{ "thing", "on"?: "bench" (the default) or a robot by its label or its key, "link"?: a link of that robot by its name, as bench.describe in full lists them, "at"?: { "x", "y", "z" } in metres, "up"?: { "x", "y", "z" }, "front"?: { "x", "y", "z" } }. ${THING_WORDS}`,
     what:
       'says where a thing is and which way it is turned, whole: what the call leaves out is the default, and a call that names the thing alone puts it back where the console stands it (a camera nothing places is on no bench, and shown live only). ' +
       'A place is in the frame of what the thing is on, each frame an origin with y its up and z its front: the bench (the middle of its floor, x to the right, y up, z towards the operator), a robot (the underside of its base on its first joint\'s axis, y its up, z the way it faces, x its left), or one of that robot\'s links (the link\'s own frame, which moves with it). ' +
@@ -180,14 +180,14 @@ export const METHODS = {
   'bench.set': {
     params:
       `{ "thing", "label"?: what the screen calls it, up to 64 characters, "hidden"?: true | false, and for a robot "model"?: "so101" | "elrobot" | "lamp" | "unknown" | "none", "role"?: "leader" | "follower" | "standalone", "jointMotors"?: [the id of the motor that drives each joint, in the order of the robot's description] }; one of them at least. ${THING_WORDS}`,
-    what: 'says what a thing on the bench is: what it is called, whether the console shows it, and for a robot its model, its role and which motor drives each joint. What the call does not name stays as it is. Every fact bench.describe gives says where it came from: the station, the console\'s default, or what someone said',
+    what: 'says what a thing on the bench is: what it is called, whether the console shows it, and for a robot its model, its role and which motor drives each joint. What the call does not name stays as it is. Every fact bench.describe gives in full says where it came from: the station, the console\'s default, or what someone said',
   },
   'bench.paint': {
     params:
-      `{ "thing", "link"?: one of a robot's links by its name, as bench.describe lists them, "part": ${ROBOT_PARTS.map((part) => `"${part}"`).join(' | ')}, ${MATERIAL_FIELDS.map((field) => `"${field.name}"?`).join(', ')} }. A robot has "body" (its printed parts), "servos" and "plate" (what it is fixed by); a link has "body" and "servos"; a station camera has "body". The part's material is said by its fields, each by its name: ${fieldsWords()}. They are the names bench.describe gives a material's fields by, and a material it gives as a colour on its own is its "baseColor". A colour is ${COLOUR_WORDS}. ${THING_WORDS}`,
+      `{ "thing", "link"?: one of a robot's links by its name, as bench.describe in full lists them, "part": ${ROBOT_PARTS.map((part) => `"${part}"`).join(' | ')}, ${MATERIAL_FIELDS.map((field) => `"${field.name}"?`).join(', ')} }. A robot has "body" (its printed parts), "servos" and "plate" (what it is fixed by); a link has "body" and "servos"; a station camera has "body". The part's material is said by its fields, each by its name: ${fieldsWords()}. They are the names bench.describe in full gives a material's fields by, and a material it gives as a colour on its own is its "baseColor". A colour is ${COLOUR_WORDS}. ${THING_WORDS}`,
     what:
       'says what one part of a thing is made of, as the bench really is: an arm printed in orange, with black servos. A call names the one part it paints, the robot\'s or the camera\'s own or with "link" that link\'s, and says its material whole: a field it leaves out is as it would be without it (a link\'s part takes it from the robot\'s, the plate from the servos\', the rest from the theme), and a call that says no field takes the part back, a link\'s to the robot\'s and the robot\'s to the theme\'s. What is said of every other part stays. ' +
-      `How the bench is drawn is the person's choice, and each style draws what it can: ${stylesWords()}. A camera is drawn flat and shows its colour only, which is also the dot before its name on its picture; bench.describe says what a thing is said to be made of that the style does not show`,
+      `How the bench is drawn is the person's choice, and each style draws what it can: ${stylesWords()}. A camera is drawn flat and shows its colour only, which is also the dot before its name on its picture; bench.describe in full says what a thing is said to be made of that the style does not show`,
   },
   'bench.remove': {
     params: `{ "thing" }. ${THING_WORDS}`,
@@ -236,8 +236,8 @@ export const METHODS = {
     params:
       '{ "camera"?: the camera, by its name; where none is named, the one the site\'s first bench view looks through ("main", unless that view was pointed at another), "orbit": an orbit } or { "camera"?, "shot": a shot }; every view that uses the camera moves. ' +
       'An orbit is a preset by its name ("still", "overview", "close", "overhead") or as { "preset": "overview" }, or the orbit itself: { "points": [viewpoint, ...], "dwell"?: seconds it rests at each point, 0 for no rest, "travel"?: seconds from one point to the next, "loop"?: true | false, "repeat"?: "forever" | "once" }; with "dwell" and "travel" both 0 it holds its first point. ' +
-      'A point is a named viewpoint ("front-right", "front", "front-left", "right", "overhead", "behind") or { "name"?, "azimuth": degrees, "elevation": degrees, "distance"?: multiple of the fit, "target"?: { "robot": its label or its key, "link"?: the name of one of its links, as bench.describe lists them } | { "at": { "x", "y", "z" } }, "lens"?: degrees }: a point looks at the middle of the bench, at a robot as a whole, at one of a robot\'s links (the origin of the link\'s own frame, where the link is as the camera comes to the point: a camera at rest is not turned after a link that moves), or at a place on the bench. ' +
-      'A shot is its name ("arc") or { "shot": "arc", "subject"?: "bench" | a robot by its label or its key, "framing"?: "wide" | "medium" | "close", "arc"?: 10..360, "elevation"?: 0..89.5, "lens"?: 10..120, "dwell"?: seconds, "travel"?: seconds, "direction"?: "cw" | "ccw" }. library.list says the presets and their orbits, and names the shots',
+      'A point is a named viewpoint ("front-right", "front", "front-left", "right", "overhead", "behind") or { "name"?, "azimuth": degrees, "elevation": degrees, "distance"?: multiple of the fit, "target"?: { "robot": its label or its key, "link"?: the name of one of its links, as bench.describe in full lists them } | { "at": { "x", "y", "z" } }, "lens"?: degrees }: a point looks at the middle of the bench, at a robot as a whole, at one of a robot\'s links (the origin of the link\'s own frame, where the link is as the camera comes to the point: a camera at rest is not turned after a link that moves), or at a place on the bench. ' +
+      'A shot is its name ("arc") or { "shot": "arc", "subject"?: "bench" | a robot by its label or its key, "framing"?: "wide" | "medium" | "close", "arc"?: 10..360, "elevation"?: 0..89.5, "lens"?: 10..120, "dwell"?: seconds, "travel"?: seconds, "direction"?: "cw" | "ccw" }. library.list names the presets and the shots, and in full says the orbits',
     what: 'puts a named camera in the site, or changes its orbit or cinematic shot; a camera can be used by several views and switched between them. The camera glides to the first point of its orbit over "travel", and its first rest starts there. A shot is expanded into an orbit around the whole bench or one robot, fitted to what is actually on the bench. What is wrong with the orbit or shot is said in `problems`, and the part that could be read is kept: a target whose robot is not on the bench, or is hidden on it (the camera looks at the middle of the bench there), and a link the robot has not, with the links it has (the camera looks at the robot as a whole)',
   },
   'views.view': {

@@ -221,8 +221,8 @@ const otherSite = (of: string): Record<string, unknown> => ({ type: 'string', de
 const PANEL_SITE: Record<string, unknown> = { type: 'string', description: 'the id of the site the panel is in, as `console_describe` tells of it; the first site where none is named' };
 const SIDE: Record<string, unknown> = { type: 'string', enum: ['left', 'right', 'above', 'below'], description: 'the side the component goes on: of the panel "beside" names, or of the whole screen' };
 const weight = (what: string): Record<string, unknown> => ({ type: 'number', minimum: 0.01, maximum: 1000, description: what });
-/** What a kind takes by way of options: a flat map, a name to a value, which `library_list` says for each kind. */
-const options = (what: string): Record<string, unknown> => ({ type: 'object', description: `${what}: { name: value, ... }, as \`library_list\` says the kind takes them` });
+/** What a kind takes by way of options: a flat map, a name to a value, which `library_list` in full says for each kind. */
+const options = (what: string): Record<string, unknown> => ({ type: 'object', description: `${what}: { name: value, ... }, as \`library_list\` in full says the kind takes them` });
 /** A thing of a site's bench, as the verbs of the bench name one. */
 const THING: Record<string, unknown> = { type: 'string', description: 'the robot or the station camera, by its label on the screen ("Lamp", "Camera 1") or its key ("bus:…", "camera:…"), as `bench_describe` lists them' };
 /** A point or a direction in the frame of what a thing is on. */
@@ -357,7 +357,7 @@ function schemaOf(method: string, methods: Methods): Schema {
           site: SITE,
           thing: THING,
           on: { type: 'string', description: 'what the thing is on: "bench", which is the default, or a robot by its label or its key' },
-          link: { type: 'string', description: 'with "on" a robot: the link of that robot the thing is on and moves with, by its name as `bench_describe` lists them' },
+          link: { type: 'string', description: 'with "on" a robot: the link of that robot the thing is on and moves with, by its name as `bench_describe` in full lists them' },
           at: xyz('where the thing\'s origin is, in metres, in the frame of what it is on (y its up, z its front)'),
           up: xyz('where its top points: a direction of any length, in that frame'),
           front: xyz('where it faces, and a camera looks: a direction of any length, in that frame'),
@@ -388,7 +388,7 @@ function schemaOf(method: string, methods: Methods): Schema {
         properties: {
           site: SITE,
           thing: THING,
-          link: { type: 'string', description: 'one of a robot\'s links, by its name as `bench_describe` lists them: the part painted is then that link\'s' },
+          link: { type: 'string', description: 'one of a robot\'s links, by its name as `bench_describe` in full lists them: the part painted is then that link\'s' },
           part: { type: 'string', enum: [...ROBOT_PARTS], description: 'the one part painted: "body", its printed parts, and a station camera\'s one part; "servos"; "plate", what a robot is fixed by, under its base, which a link has none of' },
           // The part's material, a field an argument: none of them takes the part back.
           ...MATERIAL,

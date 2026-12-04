@@ -158,7 +158,7 @@ export function agentGuide({ url, token, server }: GuideInput): string {
     '- `layout_move` — `{ "panel": "Camera 1", "beside": "timeline", "side": "above" }` takes a panel out of where it is and puts it beside another, or beside the whole screen.',
     '- `layout_swap` — `{ "panel": "bench", "with": "signals" }` has two panels change places, each with the share the other had.',
     '- `layout_resize` — `{ "panel": "timeline", "weight": 0.6 }` gives a panel more or less room beside its siblings, and `min` the least it is given, in pixels.',
-    '- `layout_options` — `{ "panel": "Thermal 1", "options": { "palette": "arctic" } }` gives a panel its options, all of them, or with `"merge": true` these beside the ones it has. `library_list` says what each kind takes.',
+    '- `layout_options` — `{ "panel": "Thermal 1", "options": { "palette": "arctic" } }` gives a panel its options, all of them, or with `"merge": true` these beside the ones it has. `library_list` in full says what each kind takes.',
     '- `layout_replace` — `{ "panel": "signals", "withKind": "robot", "withKey": "Lamp" }` puts another component in a panel\'s place, with the panel\'s share.',
     '- `layout_remove` — `{ "panel": "bench close" }` takes a panel off the screen. The last one is not taken away.',
     '- `layout_set` shows a whole tree at once, and `layout_reset` the one made from what is connected.',
