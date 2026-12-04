@@ -56,7 +56,7 @@ export const METHODS = {
       '"full" is everything: its sites (each a station with its own bench and recording, by its id and label: its endpoint, every queue it showed in its latest frame, its robots and where they stand, its cameras and what each records (light, placed as a `camera`; heat, placed as a `thermal`; or a stream no component shows, placed as nothing), whether each shows live frames or, while the timeline is paused, a recorded one, and what a thermal camera\'s picture measures: the least, the most, the centre and the average of it in degrees Celsius where the camera is calibrated, with the moment of its frame, its signals, the lanes its `signals` component shows, each by its signal\'s id and by the name the lane shows it by (a servo\'s reading by its robot and joint: "Lamp shoulder"), and whether they are the console\'s own choice or as said (`lanesAutomatic`), and what is read off each servo bus: position, place, goal, speed, current, voltage, temperature, a motor at a time), the window, and the layout as it is. A site\'s recording says whether its timeline follows live, the window and cursor, `extent` (the history the console knows) with `extentKnown`, `shapeSampling` (the console is still sampling the shape of that history; it says nothing of what the station writes), and the station\'s clock offset',
   },
   'console.wait': {
-    params: '{ "change"?: the number of a change, as its receipt gives it; where none is named, the latest and every change held for a later moment, "timeout"?: seconds; 5 by default, 0.1 to 30 }',
+    params: '{ "change"?: the number of a change, as its receipt gives it; where none is named, the latest and every change held for a later moment, "timeout"?: seconds; 5 by default, 0.1 to 120: enough for a change held, or a camera\'s walk to its point, that far ahead }',
     what: 'waits until a change is done, the latest where none is named: the moment its receipt gave as `doneAtMs` has passed (the panels done moving, robots glided to where they were put, a camera arrived at the first point of an orbit just set), the screen has drawn it, and nothing else on the screen is still on its way: robots and camera stands risen into place or still arriving, ghosts faded, each bench camera done moving to take in a changed bench. A camera walking its orbit on from its first point is not waited for (an orbit may walk for good). Says `done`, the `change` it waited for, how long it waited (`waitedMs`), when the screen shows that change at rest (`doneAtMs`; null for change 0, the console as found, and for a change no longer kept), and what was still on its way where the time ran out first (`still`: a change still gliding is said with the moment it ends). Where the drawing is failing (the graphics device rejecting what it is sent, or lost; a frame that throws), it answers at once, `done: false`, with what is wrong (`failing`): the screen then shows less than it was sent, or nothing. A screen still starting, or a renderer slow to answer (where software draws, or models are still being read), is waited for like anything else on its way, and said in `still`. A change not made yet is refused. Where no change is named, the changes held for a later moment are waited for too: it is done once nothing is held and the latest change, by then the last of them made, is done; where the time runs out first, `still` says each one held and until when, and `waiting` lists them. Where a change is named, that one alone is waited for. The link waits for this call as long as it was asked to last and five seconds more, so a wait that runs out answers what is still on its way, not that the console was late. `screenshot` waits for the latest change first by itself, and not for what is held: its caption says how many are',
   },
   'console.changes': {
@@ -362,8 +362,12 @@ export const ANSWER_MS = 15_000;
  */
 const LONGER_ANSWER_MS: Partial<Record<keyof typeof METHODS, number>> = { 'servos.move': 30_000, 'servos.pose': 150_000 };
 
-/** How long `console.wait` waits where nothing is said, and the least and the most it may be asked to, in seconds. */
-export const WAIT_SECONDS = { default: 5, least: 0.1, most: 30 } as const;
+/**
+ * How long `console.wait` waits where nothing is said, and the least and the most it may be asked to, in seconds.
+ * The most is two minutes: at 30 s a beat held 40 s ahead, or a camera's 40 s walk, could not be waited for, and
+ * one agent slept while another waited twice.
+ */
+export const WAIT_SECONDS = { default: 5, least: 0.1, most: 120 } as const;
 
 /**
  * How much longer than the time a wait was asked to last the console has to answer it, in milliseconds: the time

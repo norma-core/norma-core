@@ -553,7 +553,7 @@ describe('waiting for a change', () => {
 
   it('says what is wrong with what it was asked', async () => {
     const found = waiting();
-    expect(await found.wait({ timeout: 0 })).toEqual({ ok: false, error: { message: '"timeout" is how long to wait at most, in seconds: 0.1 to 30' } });
+    expect(await found.wait({ timeout: 0 })).toEqual({ ok: false, error: { message: '"timeout" is how long to wait at most, in seconds: 0.1 to 120' } });
     expect(await found.wait({ timeout: '5' })).toMatchObject({ ok: false });
     expect(await found.wait({ wait: 5 })).toEqual({ ok: false, error: { message: '"console.wait" takes "change" and "timeout"; not "wait"' } });
     expect(await found.wait({ change: -1 })).toMatchObject({ ok: false });
@@ -590,6 +590,18 @@ describe('waiting for changes held for a later moment', () => {
     // Slept towards each moment, looking again every quarter of a second, then through the glide.
     expect(found.slept).toEqual([250, 250, 250, 250, 250, 250, 250, 250, 400]);
     expect(found.held.waiting()).toEqual([]);
+  });
+
+  // The bug it guards: a wait stopped at 30 s, short of a beat held 40 s ahead, and agents slept or waited twice.
+  it('waits up to two minutes, so a change held 40 s ahead is waited for in one call', async () => {
+    const found = waiting((_, at) => {
+      at.drawn = Number.MAX_SAFE_INTEGER;
+      return { settled: true, waitedMs: 0, still: [] };
+    });
+    await found.hold('views.camera', T0 + 40_000, 'the camera looks down', 0, 'bench-a');
+    expect(result(await found.wait({ timeout: 60 }))).toMatchObject({ done: true, change: 1, waitedMs: 40_000 });
+    expect(await found.wait({ timeout: 120 })).toMatchObject({ ok: true, result: { done: true } });
+    expect(await found.wait({ timeout: 121 })).toEqual({ ok: false, error: { message: '"timeout" is how long to wait at most, in seconds: 0.1 to 120' } });
   });
 
   it('says what is still held and until when where the time asked for ends first', async () => {

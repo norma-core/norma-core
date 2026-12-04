@@ -123,7 +123,7 @@ describe('the console as an MCP server', () => {
     }
     // The one way to wait: for a change by its number, at most a time; it changes nothing.
     expect(said.result.tools.find((tool) => tool.name === 'console_wait')).toMatchObject({
-      inputSchema: { properties: { change: { type: 'integer', minimum: 0 }, timeout: { type: 'number', minimum: 0.1, maximum: 30 } }, additionalProperties: false },
+      inputSchema: { properties: { change: { type: 'integer', minimum: 0 }, timeout: { type: 'number', minimum: 0.1, maximum: 120 } }, additionalProperties: false },
       annotations: { readOnlyHint: true },
     });
     expect(said.result.tools.map((tool) => tool.name)).not.toContain('console_settle');
@@ -1078,8 +1078,10 @@ describe('the link as an HTTP endpoint', () => {
     expect(answerMsOf('console.wait', { timeout: 5 })).toBe(ANSWER_MS);
     expect(answerMsOf('console.wait', { timeout: 20 })).toBe(20_000 + WAIT_MARGIN_MS);
     expect(answerMsOf('console.wait', { timeout: 30 })).toBe(30_000 + WAIT_MARGIN_MS);
+    // Two minutes is the longest wait: a beat held 40 s ahead is waited for in one call.
+    expect(answerMsOf('console.wait', { timeout: 120 })).toBe(120_000 + WAIT_MARGIN_MS);
     // A timeout the console refuses is refused at once, so nothing more is given than the longest wait there is.
-    expect(answerMsOf('console.wait', { timeout: 500 })).toBe(30_000 + WAIT_MARGIN_MS);
+    expect(answerMsOf('console.wait', { timeout: 500 })).toBe(120_000 + WAIT_MARGIN_MS);
     expect(answerMsOf('console.wait', { timeout: 'long' })).toBe(ANSWER_MS);
     expect(mcpAnswerMs({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'console_wait', arguments: { timeout: 20 } } })).toBe(20_000 + WAIT_MARGIN_MS);
     expect(mcpAnswerMs([{ jsonrpc: '2.0', id: 1, method: 'ping' }, { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'console_wait', arguments: { timeout: 30 } } }])).toBe(30_000 + WAIT_MARGIN_MS);

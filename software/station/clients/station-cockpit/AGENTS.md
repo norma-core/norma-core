@@ -303,9 +303,10 @@ design/out/          captured boards; generated and not kept
   judgement leaves out a camera gliding to the first point of an orbit just
   set (see the orbit rule); the change's `doneAtMs` has that glide in it, so
   the wait covers it, and sleeps to that moment rather than asking the
-  screen again and again. It is bounded by its timeout (0.1 to 30 s, 5 where
+  screen again and again. It is bounded by its timeout (0.1 to 120 s, 5 where
   none is said: `WAIT_SECONDS`), and then says what is still on its way and
-  until when. The link's own deadline follows the timeout asked:
+  until when. At 30 s a beat held 40 s ahead, or a camera's 40 s walk to its
+  point, could not be waited for: one agent slept, another waited twice. The link's own deadline follows the timeout asked:
   `answerMsOf('console.wait', params)` is that timeout and 5 s more
   (`WAIT_MARGIN_MS`), never less than the 15 s every call has. With 15 s for
   every call, a wait of 20 s that could not finish was answered by the link
