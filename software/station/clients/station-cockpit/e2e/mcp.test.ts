@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { answerAll, answerTo, callOf, INSTRUCTIONS, parseError, pictureSaid, readMessage, resourcesOf, toolResult, toolsOf, type Capture, type RpcResponse } from '../electron/mcp.ts';
+import { answerAll, answerTo, callOf, INSTRUCTIONS, parseError, pictureSaid, readMessage, resourcesOf, SITED, toolResult, toolsOf, type Capture, type RpcResponse } from '../electron/mcp.ts';
 import { agentFile, DEFAULT_PORT, mcpAnswerMs, startAgentLink, tokenFile } from '../electron/agent.ts';
 import { createServer } from 'node:net';
 import { ANSWER_MS, answerMsOf, METHODS, MOTION, TIMED, WAIT_MARGIN_MS } from '../shared/agent-methods.ts';
@@ -31,7 +31,10 @@ describe('the console as an MCP server', () => {
     expect(hellos.map((result) => result.protocolVersion)).toEqual(versions);
     expect(hellos[0]!.serverInfo).toEqual(server);
     expect(hellos[0]!.capabilities).toEqual({ tools: { listChanged: false }, resources: { listChanged: false } });
-    expect(String(hellos[0]!.instructions)).toContain('layout_apply');
+    expect(String(hellos[0]!.instructions)).toContain('layout_place');
+    expect(String(hellos[0]!.instructions)).toContain('bench_set');
+    // No tool that is gone is named to whoever connects.
+    expect(String(hellos[0]!.instructions)).not.toMatch(/layout_apply|bench_apply|bench_orbit/);
     expect(String(hellos[0]!.instructions)).toContain('servos_move');
     const older = (await answerTo({ jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '1999-01-01' } }, call, server, METHODS)) as { result: { protocolVersion: string } };
     // A client that then sends the version it was given is understood: the fallback is one current clients speak.
@@ -44,10 +47,11 @@ describe('the console as an MCP server', () => {
     const said = (await answerTo({ jsonrpc: '2.0', id: 3, method: 'tools/list' }, call, server, METHODS)) as { result: { tools: ReturnType<typeof toolsOf> } };
     // Every method but the one that tells of the methods, which MCP has its own way of; and the picture of the screen, which is no method's.
     expect(said.result.tools.map((tool) => tool.name)).toEqual([...Object.keys(METHODS).filter((method) => method !== 'agent.describe').map((method) => method.replace('.', '_')), 'screenshot']);
-    // Thirty-one in all. There is one way back, `console_restore`: no tool takes a tree's or a bench's last change back, under any name.
+    // Forty-two in all. There is one way back, `console_restore`: no tool takes a tree's or a bench's last change back, under any name.
     // And one picture, `screenshot`: a view's picture is that with the view's panel, and no tool of its own.
-    expect(said.result.tools).toHaveLength(31);
-    for (const gone of ['layout_undo', 'layout_redo', 'bench_undo', 'bench_redo', 'view_snapshot']) {
+    // A tool is one verb: none takes a list of edits or of operations, and a camera's orbit has the one tool, `views_camera`.
+    expect(said.result.tools).toHaveLength(42);
+    for (const gone of ['layout_undo', 'layout_redo', 'bench_undo', 'bench_redo', 'view_snapshot', 'layout_apply', 'bench_apply', 'bench_orbit']) {
       expect(said.result.tools.map((tool) => tool.name), gone).not.toContain(gone);
     }
     expect(said.result.tools.find((tool) => tool.name === 'screenshot')).toEqual({
@@ -73,7 +77,37 @@ describe('the console as an MCP server', () => {
       expect(tool.name).toMatch(/^[a-z_]+$/);
     }
     expect(said.result.tools.find((tool) => tool.name === 'layout_set')).toMatchObject({ inputSchema: { required: ['tree'], additionalProperties: false }, annotations: { readOnlyHint: false } });
-    expect(said.result.tools.find((tool) => tool.name === 'layout_apply')!.inputSchema).toMatchObject({ properties: { edits: { type: 'array' } } });
+    // The verbs of the tree: each takes what it names by name, says which of them it must have, and takes nothing else.
+    // Each changes the screen, so it may say when beside them: `atMs`, the one argument that is none of its method's.
+    const schemaOf = (name: string) => said.result.tools.find((tool) => tool.name === name)!.inputSchema as { properties: Record<string, Record<string, unknown>>; required?: string[]; additionalProperties?: boolean };
+    const taken = (name: string) => ({ takes: Object.keys(schemaOf(name).properties), needs: schemaOf(name).required ?? [], closed: schemaOf(name).additionalProperties === false });
+    expect(taken('layout_place')).toEqual({ takes: ['site', 'kind', 'key', 'options', 'beside', 'besideSite', 'side', 'weight', 'atMs'], needs: ['kind', 'side'], closed: true });
+    expect(taken('layout_move')).toEqual({ takes: ['site', 'panel', 'beside', 'besideSite', 'side', 'weight', 'atMs'], needs: ['panel', 'side'], closed: true });
+    expect(taken('layout_swap')).toEqual({ takes: ['site', 'panel', 'with', 'withSite', 'atMs'], needs: ['panel', 'with'], closed: true });
+    expect(taken('layout_remove')).toEqual({ takes: ['site', 'panel', 'atMs'], needs: ['panel'], closed: true });
+    expect(taken('layout_resize')).toEqual({ takes: ['site', 'panel', 'weight', 'min', 'atMs'], needs: ['panel'], closed: true });
+    expect(taken('layout_options')).toEqual({ takes: ['site', 'panel', 'options', 'merge', 'atMs'], needs: ['panel', 'options'], closed: true });
+    expect(taken('layout_replace')).toEqual({ takes: ['site', 'panel', 'withKind', 'withKey', 'withOptions', 'withSite', 'atMs'], needs: ['panel', 'withKind'], closed: true });
+    // A panel is a name, as `screenshot` takes one; a side one of four words; a share a number.
+    expect(schemaOf('layout_move').properties).toMatchObject({
+      panel: { type: 'string', description: expect.stringContaining('camera camera:top') },
+      beside: { type: 'string' },
+      besideSite: { type: 'string' },
+      side: { type: 'string', enum: ['left', 'right', 'above', 'below'] },
+      weight: { type: 'number', minimum: 0.01, maximum: 1000 },
+    });
+    expect(schemaOf('layout_place').properties).toMatchObject({ kind: { type: 'string' }, key: { type: 'string' }, options: { type: 'object' } });
+    expect(schemaOf('layout_resize').properties).toMatchObject({ min: { type: 'number', minimum: 0 } });
+    expect(schemaOf('layout_options').properties).toMatchObject({ options: { type: 'object' }, merge: { type: 'boolean' } });
+    // No verb takes an operation by name, a list of them, or a component as an object.
+    for (const tool of said.result.tools.filter((one) => /^(layout|bench)_/.test(one.name) && one.name !== 'layout_set')) {
+      const properties = Object.keys(tool.inputSchema.properties ?? {});
+      for (const field of ['op', 'edits', 'operations', 'component', 'change', 'first', 'second']) {
+        expect(properties, tool.name).not.toContain(field);
+      }
+      expect(tool.inputSchema.additionalProperties, tool.name).toBe(false);
+      expect(tool.annotations, tool.name).toEqual({ readOnlyHint: tool.name === 'layout_get' || tool.name === 'bench_describe' });
+    }
     expect(said.result.tools.find((tool) => tool.name === 'component_remove')!.inputSchema).toMatchObject({ required: ['name'], additionalProperties: false });
     expect(said.result.tools.find((tool) => tool.name === 'console_describe')).toMatchObject({ inputSchema: { additionalProperties: false }, annotations: { readOnlyHint: true } });
     // The one way to wait: for a change by its number, at most a time; it changes nothing.
@@ -99,9 +133,31 @@ describe('the console as an MCP server', () => {
     const site = { type: 'string' };
     expect(said.result.tools.find((tool) => tool.name === 'bench_describe')!.inputSchema).toMatchObject({ type: 'object', description: expect.stringContaining('bench'), properties: { site }, additionalProperties: false });
     expect(Object.keys(said.result.tools.find((tool) => tool.name === 'bench_describe')!.inputSchema.properties!)).toEqual(['site']);
-    expect(said.result.tools.find((tool) => tool.name === 'bench_apply')!.inputSchema).toMatchObject({ properties: { site, operations: { type: 'array' } } });
-    expect(said.result.tools.find((tool) => tool.name === 'bench_orbit')!.inputSchema!.properties).toHaveProperty('site');
-    expect(said.result.tools.find((tool) => tool.name === 'bench_orbit')!.inputSchema!.properties).toHaveProperty('preset');
+    // The verbs of the bench: a thing by its name, and what is said of it by name beside it.
+    const xyz = { type: 'object', properties: { x: { type: 'number' }, y: { type: 'number' }, z: { type: 'number' } }, required: ['x', 'y', 'z'], additionalProperties: false };
+    expect(taken('bench_place')).toEqual({ takes: ['site', 'thing', 'on', 'link', 'at', 'up', 'front', 'atMs'], needs: ['thing'], closed: true });
+    expect(schemaOf('bench_place').properties).toMatchObject({ site, thing: { type: 'string' }, on: { type: 'string' }, link: { type: 'string' }, at: xyz, up: xyz, front: xyz });
+    expect(taken('bench_set')).toEqual({ takes: ['site', 'thing', 'label', 'hidden', 'model', 'role', 'jointMotors', 'atMs'], needs: ['thing'], closed: true });
+    expect(schemaOf('bench_set').properties).toMatchObject({
+      label: { type: 'string' },
+      hidden: { type: 'boolean' },
+      model: { type: 'string', enum: ['so101', 'elrobot', 'lamp', 'unknown', 'none'] },
+      role: { type: 'string', enum: ['leader', 'follower', 'standalone'] },
+      jointMotors: { type: 'array', items: { type: 'integer', minimum: 1 } },
+    });
+    expect(taken('bench_paint')).toEqual({ takes: ['site', 'thing', 'link', 'body', 'servos', 'plate', 'atMs'], needs: ['thing'], closed: true });
+    // A part's material is a colour, or its fields by name: what the bench keeps of one, and gives back in `bench_describe`.
+    expect(schemaOf('bench_paint').properties.body).toMatchObject({
+      anyOf: [{ type: 'string' }, { type: 'object', properties: { baseColor: { type: 'string' }, metallic: { type: 'number', minimum: 0, maximum: 1 }, roughness: { type: 'number' }, emissive: { type: 'string' }, opacity: { type: 'number' } }, additionalProperties: false }],
+    });
+    expect(taken('bench_remove')).toEqual({ takes: ['site', 'thing', 'atMs'], needs: ['thing'], closed: true });
+    expect(taken('bench_link')).toEqual({ takes: ['site', 'from', 'to', 'atMs'], needs: ['from', 'to'], closed: true });
+    expect(taken('bench_unlink')).toEqual({ takes: ['site', 'from', 'to', 'atMs'], needs: ['from', 'to'], closed: true });
+    expect(taken('bench_reset')).toEqual({ takes: ['site', 'atMs'], needs: [], closed: true });
+    // A camera's orbit has the one tool: the camera by its name, the first view's where none is named.
+    expect(schemaOf('views_camera').properties).toHaveProperty('site');
+    expect(schemaOf('views_camera').properties).toHaveProperty('orbit');
+    expect(String(schemaOf('views_camera').properties.camera!.description)).toContain('first bench view');
     // The servo tools are one site's too: they take its id beside their parameters.
     expect(said.result.tools.find((tool) => tool.name === 'servos_list')).toMatchObject({
       inputSchema: { type: 'object', properties: { site }, additionalProperties: false },
@@ -197,10 +253,15 @@ describe('the console as an MCP server', () => {
     expect(said.result.tools.find((tool) => tool.name === 'sites_live')!.inputSchema).toMatchObject({ properties: { sites: { type: 'array', items: { type: 'string' } } } });
     expect(said.result.tools.find((tool) => tool.name === 'sites_add')!).toMatchObject({ inputSchema: { type: 'object', properties: { address: { type: 'string' } }, required: ['address'], additionalProperties: false }, annotations: { readOnlyHint: false } });
     expect(said.result.tools.find((tool) => tool.name === 'sites_remove')!).toMatchObject({ inputSchema: { type: 'object', properties: { site: { type: 'string' } }, required: ['site'], additionalProperties: false }, annotations: { readOnlyHint: false } });
-    for (const tool of said.result.tools.filter((one) => !one.name.startsWith('bench_') && one.name !== 'sites_remove' && one.name !== 'screenshot' && !one.name.startsWith('servos_') && !one.name.startsWith('views_') && !one.name.startsWith('signals_'))) {
-      expect(tool.inputSchema.properties && 'site' in tool.inputSchema.properties, tool.name).toBe(false);
+    // A tool takes a site where its method is about one, and nowhere else: the verbs of the tree and of the bench among them, each for the site its panel or its thing is in.
+    for (const tool of said.result.tools.filter((one) => one.name !== 'screenshot')) {
+      expect(tool.inputSchema.properties !== undefined && 'site' in tool.inputSchema.properties, tool.name).toBe(SITED.includes(tool.name.replace('_', '.')));
     }
-    expect(said.result.tools.find((tool) => tool.name === 'bench_apply')!.inputSchema.description).toContain('"op": "setCamera"');
+    expect(SITED.filter((method) => /^(layout|bench)\./.test(method))).toEqual([
+      'layout.place', 'layout.move', 'layout.swap', 'layout.remove', 'layout.resize', 'layout.options', 'layout.replace',
+      'bench.describe', 'bench.place', 'bench.set', 'bench.paint', 'bench.remove', 'bench.link', 'bench.unlink', 'bench.reset',
+    ]);
+    expect(said.result.tools.find((tool) => tool.name === 'bench_paint')!.inputSchema.description).toContain('"baseColor"');
     expect(said.result.tools.find((tool) => tool.name === 'component_define')!.inputSchema.description).toContain('"parts"');
   });
 
@@ -224,10 +285,10 @@ describe('the console as an MCP server', () => {
     // The moment comes out of a tool's arguments as it was written, and the rest are the method's.
     expect(callOf('views_camera', { site: 'arc', camera: 'main', orbit: 'overview', atMs: 1_760_000_005_000 })).toEqual({ method: 'views.camera', params: { camera: 'main', orbit: 'overview' }, site: 'arc', atMs: 1_760_000_005_000 });
     expect(callOf('layout_set', { tree: { kind: 'bench' }, atMs: 1_760_000_005_000 })).toEqual({ method: 'layout.set', params: { kind: 'bench' }, atMs: 1_760_000_005_000 });
-    expect(callOf('layout_apply', { op: 'remove', kind: 'signals', atMs: 1_760_000_005_000 })).toEqual({ method: 'layout.apply', params: { op: 'remove', kind: 'signals' }, atMs: 1_760_000_005_000 });
+    expect(callOf('layout_remove', { panel: 'signals', atMs: 1_760_000_005_000 })).toEqual({ method: 'layout.remove', params: { panel: 'signals' }, atMs: 1_760_000_005_000 });
     expect(callOf('layout_reset', { atMs: 1_760_000_005_000 })).toEqual({ method: 'layout.reset', params: {}, atMs: 1_760_000_005_000 });
     expect(callOf('sites_seek', { ago: 30, atMs: 1_760_000_005_000 })).toEqual({ method: 'sites.seek', params: { ago: 30 }, atMs: 1_760_000_005_000 });
-    expect(callOf('bench_orbit', { site: 'arc', atMs: 1_760_000_005_000 })).toEqual({ method: 'bench.orbit', params: null, site: 'arc', atMs: 1_760_000_005_000 });
+    expect(callOf('bench_reset', { site: 'arc', atMs: 1_760_000_005_000 })).toEqual({ method: 'bench.reset', params: null, site: 'arc', atMs: 1_760_000_005_000 });
     // Out of a tool's that takes none too, so that the console refuses it in words: motion, and a read.
     expect(callOf('servos_move', { site: 'arc', bus: 'SER', motor: 1, by: 10, atMs: 1_760_000_005_000 })).toEqual({ method: 'servos.move', params: { bus: 'SER', motor: 1, by: 10 }, site: 'arc', atMs: 1_760_000_005_000 });
     expect(callOf('console_changes', { since: 3, atMs: 1_760_000_005_000 })).toEqual({ method: 'console.changes', params: { since: 3 }, atMs: 1_760_000_005_000 });
@@ -240,8 +301,8 @@ describe('the console as an MCP server', () => {
     // A tool's call carries it to the console beside the parameters.
     await answerTo({ jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'views_camera', arguments: { site: 'arc', camera: 'main', orbit: 'overview', atMs: 1_760_000_005_000 } } }, call, server, METHODS);
     expect(asked.at(-1)).toEqual({ method: 'views.camera', params: { camera: 'main', orbit: 'overview' }, site: 'arc', atMs: 1_760_000_005_000 });
-    await answerTo({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'layout_apply', arguments: { op: 'remove', kind: 'signals' } } }, call, server, METHODS);
-    expect(asked.at(-1)).toEqual({ method: 'layout.apply', params: { op: 'remove', kind: 'signals' } });
+    await answerTo({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'layout_remove', arguments: { panel: 'signals' } } }, call, server, METHODS);
+    expect(asked.at(-1)).toEqual({ method: 'layout.remove', params: { panel: 'signals' } });
     // What is waiting is read as any answer is: the words first, then the rest with when the answer is.
     const held = toolResult({
       ok: true,
@@ -263,11 +324,18 @@ describe('the console as an MCP server', () => {
     const set = await callTool('layout_set', { tree: { row: [{ kind: 'bench' }] } });
     expect(asked.at(-1)).toEqual({ method: 'layout.set', params: { row: [{ kind: 'bench' }] } });
     expect(set.result.isError).toBeUndefined();
-    // An edit's fields are the arguments themselves, and several may come under "edits".
-    await callTool('layout_apply', { op: 'resize', kind: 'bench', weight: 2 });
-    expect(asked.at(-1)).toEqual({ method: 'layout.apply', params: { op: 'resize', kind: 'bench', weight: 2 } });
-    await callTool('bench_apply', { operations: [{ op: 'set', key: 'bus:a|1', change: { label: 'Left' } }] });
-    expect(asked.at(-1)).toEqual({ method: 'bench.apply', params: { operations: [{ op: 'set', key: 'bus:a|1', change: { label: 'Left' } }] } });
+    // A verb's arguments are the method's parameters as they were written; the site it is for comes out of them, to travel beside the rest.
+    await callTool('layout_resize', { panel: 'bench', weight: 2 });
+    expect(asked.at(-1)).toEqual({ method: 'layout.resize', params: { panel: 'bench', weight: 2 } });
+    await callTool('layout_place', { site: 'bench-b-lan', kind: 'camera', key: 'Camera 1', beside: 'bench', besideSite: 'arc', side: 'right', weight: 0.5 });
+    expect(asked.at(-1)).toEqual({ method: 'layout.place', params: { kind: 'camera', key: 'Camera 1', beside: 'bench', besideSite: 'arc', side: 'right', weight: 0.5 }, site: 'bench-b-lan' });
+    await callTool('layout_swap', { panel: 'bench', with: 'signals', withSite: 'bench-b-lan' });
+    expect(asked.at(-1)).toEqual({ method: 'layout.swap', params: { panel: 'bench', with: 'signals', withSite: 'bench-b-lan' } });
+    await callTool('bench_set', { thing: 'bus:a|1', label: 'Left' });
+    expect(asked.at(-1)).toEqual({ method: 'bench.set', params: { thing: 'bus:a|1', label: 'Left' } });
+    // A verb that takes nothing but its site is called with no parameters.
+    await callTool('bench_reset', { site: 'bench-b-lan' });
+    expect(asked.at(-1)).toEqual({ method: 'bench.reset', params: null, site: 'bench-b-lan' });
     await callTool('bench_describe');
     expect(asked.at(-1)).toEqual({ method: 'bench.describe', params: null });
     // The site a call is for comes out of the arguments, to travel beside the rest; alone, it leaves no parameters.
@@ -276,8 +344,10 @@ describe('the console as an MCP server', () => {
     // Going back takes the number of a change, and it travels as it was given: it is about no one site.
     await callTool('console_restore', { to: 3 });
     expect(asked.at(-1)).toEqual({ method: 'console.restore', params: { to: 3 } });
-    await callTool('bench_apply', { site: 'bench-b-lan', operations: [{ op: 'set', key: 'bus:a|1', change: { label: 'Right' } }] });
-    expect(asked.at(-1)).toEqual({ method: 'bench.apply', params: { operations: [{ op: 'set', key: 'bus:a|1', change: { label: 'Right' } }] }, site: 'bench-b-lan' });
+    await callTool('bench_set', { site: 'bench-b-lan', thing: 'bus:a|1', label: 'Right' });
+    expect(asked.at(-1)).toEqual({ method: 'bench.set', params: { thing: 'bus:a|1', label: 'Right' }, site: 'bench-b-lan' });
+    await callTool('bench_paint', { site: 'bench-b-lan', thing: 'Left', link: 'wrist', body: '#ff7a00', servos: { baseColor: '#111111', roughness: 0.4 } });
+    expect(asked.at(-1)).toEqual({ method: 'bench.paint', params: { thing: 'Left', link: 'wrist', body: '#ff7a00', servos: { baseColor: '#111111', roughness: 0.4 } }, site: 'bench-b-lan' });
     // A tool over several sites carries their ids in its parameters, like any other parameter.
     await callTool('sites_seek', { toMs: 1_760_000_000_000, sites: ['arc', 'bench-b-lan'] });
     expect(asked.at(-1)).toEqual({ method: 'sites.seek', params: { toMs: 1_760_000_000_000, sites: ['arc', 'bench-b-lan'] } });
@@ -353,9 +423,33 @@ describe('the console as an MCP server', () => {
   });
 
   it('has a method that refuses as the tool error, in words, so that an agent reads why and goes on', async () => {
-    const { call } = consoleAnswering({ 'layout.apply': { ok: false, error: { message: 'nothing in the tree was changed', problems: ['nothing on the screen is camera camera:9'] } } });
-    const said = (await answerTo({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'layout_apply', arguments: { op: 'resize', kind: 'camera', key: 'camera:9' } } }, call, server, METHODS)) as { result: ReturnType<typeof toolResult> };
+    const { call } = consoleAnswering({ 'layout.resize': { ok: false, error: { message: 'nothing in the tree was changed', problems: ['nothing on the screen is camera camera:9'] } } });
+    const said = (await answerTo({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'layout_resize', arguments: { panel: 'camera camera:9', weight: 2 } } }, call, server, METHODS)) as { result: ReturnType<typeof toolResult> };
     expect(said.result).toEqual({ content: [{ type: 'text', text: 'nothing in the tree was changed\n- nothing on the screen is camera camera:9' }], isError: true });
+  });
+
+  it('says a tool the console has no more as wrong parameters, with the verbs that took its place', async () => {
+    // Catches an agent that learned the console before its tools were verbs, left with "there is no tool" and a list to guess from.
+    const { call, asked } = consoleAnswering();
+    const gone = async (name: string, args: unknown) =>
+      (await answerTo({ jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name, arguments: args } }, call, server, METHODS)) as { error: { code: number; message: string; data: { available: string[] } } };
+    const edits = await gone('layout_apply', { edits: [{ op: 'remove', kind: 'signals' }] });
+    expect(edits.error).toMatchObject({
+      code: -32602,
+      message: 'there is no tool "layout_apply" any more: the tree is changed a verb a call, with layout_place, layout_move, layout_swap, layout_remove, layout_resize, layout_options and layout_replace, and whole with layout_set',
+    });
+    expect(edits.error.data.available).toContain('layout_place');
+    expect(edits.error.data.available).not.toContain('layout_apply');
+    expect((await gone('bench_apply', { operations: [{ op: 'reset' }] })).error).toMatchObject({
+      code: -32602,
+      message: 'there is no tool "bench_apply" any more: a bench is changed a verb a call, with bench_place, bench_set, bench_paint, bench_remove, bench_link, bench_unlink and bench_reset',
+    });
+    expect((await gone('bench_orbit', { preset: 'overview' })).error).toMatchObject({
+      code: -32602,
+      message: 'there is no tool "bench_orbit" any more: a camera is given its orbit with views_camera, which takes the camera of the site\'s first bench view where it names none',
+    });
+    // The console was asked nothing by any of them.
+    expect(asked).toEqual([]);
   });
 
   it('says a tool that is not there as wrong parameters, with the ones there are', async () => {
@@ -363,7 +457,7 @@ describe('the console as an MCP server', () => {
     const said = (await answerTo({ jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'station_fly' } }, call, server, METHODS)) as { error: { code: number; message: string; data: { available: string[] } } };
     expect(said.error.code).toBe(-32602);
     expect(said.error.message).toBe('there is no tool "station_fly"');
-    expect(said.error.data.available).toContain('layout_apply');
+    expect(said.error.data.available).toContain('layout_place');
     expect((await answerTo({ jsonrpc: '2.0', id: 6, method: 'tools/call', params: {} }, call, server, METHODS)) as { error: { code: number } }).toMatchObject({ error: { code: -32602 } });
     expect((await answerTo({ jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'layout_set', arguments: {} } }, call, server, METHODS)) as { error: { code: number; message: string } }).toMatchObject({ error: { code: -32602, message: expect.stringContaining('layout_set') } });
     // The console was asked nothing by any of them.
@@ -805,7 +899,7 @@ describe('the link as an HTTP endpoint', () => {
   });
 
   it('speaks MCP to whoever holds the token, and nothing to anyone else', async () => {
-    const link = await start(profile(), 0, { 'layout.get': { ok: true, result: { sketch: ['bench'], default: true } }, 'layout.apply': { ok: false, error: { message: 'nothing in the tree was changed', problems: ['nothing on the screen is camera camera:9'] } } });
+    const link = await start(profile(), 0, { 'layout.get': { ok: true, result: { sketch: ['bench'], default: true } }, 'layout.resize': { ok: false, error: { message: 'nothing in the tree was changed', problems: ['nothing on the screen is camera camera:9'] } } });
     const { url, token } = link;
     const auth = { authorization: `Bearer ${token}` };
     const rpc = async (body: string, headers: Record<string, string> = {}) => {
@@ -829,8 +923,8 @@ describe('the link as an HTTP endpoint', () => {
     // A version this server does not speak is not answered, as the transport says.
     expect((await rpc(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'ping' }), { 'mcp-protocol-version': '1999-01-01' })).status).toBe(400);
     const tools = await rpc(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/list' }));
-    expect(tools.body.result.tools.map((tool: { name: string }) => tool.name)).toContain('layout_apply');
-    const refused = await rpc(JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'layout_apply', arguments: { op: 'resize', kind: 'camera', key: 'camera:9' } } }));
+    expect(tools.body.result.tools.map((tool: { name: string }) => tool.name)).toContain('layout_resize');
+    const refused = await rpc(JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'layout_resize', arguments: { panel: 'camera camera:9', weight: 2 } } }));
     expect(refused.body).toMatchObject({ id: 3, result: { isError: true, content: [{ type: 'text', text: 'nothing in the tree was changed\n- nothing on the screen is camera camera:9' }] } });
     // What is not JSON, and an array of messages, answered as one.
     expect((await rpc('{')).body).toMatchObject({ error: { code: -32700 } });

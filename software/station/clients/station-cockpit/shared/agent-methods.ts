@@ -9,6 +9,17 @@ const SIGNAL_WORDS =
   'A signal is its id as console.describe gives it (a servo\'s reading is `<queueId>#buses[<bus>].motors[<id>].<field>`), or the name its lane shows it by ("Lamp shoulder", "Lamp shoulder · current"), or a servo\'s reading as { "robot": "Lamp", "joint": "shoulder", "field"? }, or as { "bus", "motor", "field"? }, "bus" as servos.list shows it (its adapter serial, its key or its port) and "motor" the servo\'s id on it. ' +
   `${ROBOT_WORDS}. "field" is position, place, goal, speed, current, voltage or temperature; position where none is said`;
 
+/** How a call names a panel on the screen: said once, for every verb of the tree that takes one. */
+const PANEL_WORDS =
+  'A panel is named as screenshot takes it: by its kind and its key, as a receipt and the line drawing of layout.get name it ("bench", "bench close", "camera camera:top"), by the title it shows on the screen ("Lamp"), or by its kind alone where its site has one of that kind ("timeline"). It is looked for in the site the call names, which travels beside the parameters as "site", and in the first site where it names none';
+
+/** The sides a component goes on, of a panel or of the whole screen. */
+const SIDE_WORDS = '"side": "left" | "right" | "above" | "below"';
+
+/** How a call names a thing on a site's bench: said once, for every verb of the bench that takes one. */
+const THING_WORDS =
+  'A thing is a robot or a station camera of the site\'s bench, by its label on the screen ("Lamp", "Camera 1") or its key ("bus:…", "camera:…"), as bench.describe lists them; a label two things of a site share is refused with their keys';
+
 /** One servo's reading named among a call's own fields, for every method that takes a signal. */
 const READING_WORDS = 'one servo\'s reading among the call\'s own fields, as { "robot": "Lamp", "joint": "shoulder", "field"? }';
 
@@ -63,10 +74,35 @@ export const METHODS = {
     params: 'a whole tree: { "row": [...] } or { "column": [...] } of components ({ "kind": "...", "key": "...", "site": "...", "options": { ... }, "weight": 2, "min": 200 }), with weight, min and gap on splits. A component\'s "site" is the id of the site it is in; left out, the first site\'s. Where a kind is placed once for each robot or station camera, its "key" is the robot\'s or the camera\'s key ("bus:…", "camera:…") or its label on the screen ("Lamp"); the tree keeps the key',
     what: 'shows that tree from now on, if every component in it can be placed. The MCP tool `layout_set` takes the tree under "tree" ({ "tree": { "row": [...] } }); on /rpc the tree is the params itself, not wrapped',
   },
-  'layout.apply': {
+  'layout.place': {
     params:
-      'one edit, or { "edits": [edit, ...] }. An edit is { "op": "resize", "kind", "key"?, "site"?, "weight"?, "min"? } | { "op": "options", "kind", "key"?, "site"?, "options", "merge"? } | { "op": "replace", "kind", "key"?, "site"?, "with": component } | { "op": "remove", "kind", "key"?, "site"? } | { "op": "place", "component", "beside"?: component, "side": "left" | "right" | "above" | "below", "weight"? } | { "op": "move", "kind", "key"?, "site"?, "beside": component, "side", "weight"? } | { "op": "swap", "first": component, "second": component }. A component is { "kind": "...", "key": "...", "site": "..." } or its kind on its own; a site left out is the first site\'s, and the "key" of a component placed by a robot or a station camera is its key or its label on the screen, as layout.set takes it',
-    what: 'changes the tree by the edit or edits, in order, if what they make can be placed; without "beside", a component goes beside the whole screen',
+      `{ "kind": a kind of the library, "key"?: which one, where the kind has several, "options"?: { name: value, ... } as the kind takes them, "beside"?: a panel on the screen, "besideSite"?: the site that panel is in, where it is not the call's, ${SIDE_WORDS}, "weight"?: its share of the row or column it lands in, 0.01 to 1000; 1 where none is said }. ` +
+      `The site beside the call is the new component's. Where a kind is placed once for each robot or station camera, "key" is the robot's or the camera's key ("bus:…", "camera:…") or its label on the screen ("Lamp"), and the tree keeps the key; a bench view's key is a name of your own. ${PANEL_WORDS}`,
+    what: 'puts a component that is not on the screen on that side of a panel that is: into the panel\'s own row or column where that divides the way the side is on, and round the panel in a new split where it does not. Without "beside" it goes beside the whole screen. Refused where the component cannot be placed (library.list says what each kind needs), and where it is on the screen already: layout.move moves it',
+  },
+  'layout.move': {
+    params: `{ "panel": the panel that moves, "beside"?: the panel it goes beside, "besideSite"?: the site that one is in, where it is not the call's, ${SIDE_WORDS}, "weight"?: its share where it lands, 0.01 to 1000; the one it had where none is said }. ${PANEL_WORDS}`,
+    what: 'takes a panel out of where it is and puts it on that side of another, with its options; without "beside", beside the whole screen. What it leaves takes up its room. The least size it was given ("min") stays behind, being a size along the row or column it left: layout.resize says one where it lands',
+  },
+  'layout.swap': {
+    params: `{ "panel": one panel, "with": the panel it changes places with, "withSite"?: the site that one is in, where it is not the call's }. ${PANEL_WORDS}`,
+    what: 'has two panels change places: each takes the place and the share the other had',
+  },
+  'layout.remove': {
+    params: `{ "panel": the panel that goes }. ${PANEL_WORDS}`,
+    what: 'takes a panel off the screen, and what is left takes up its room. The last panel of the screen is not taken away: layout.replace puts another in its place',
+  },
+  'layout.resize': {
+    params: `{ "panel", "weight"?: its share of its row or column beside its siblings', 0.01 to 1000, "min"?: the least it is given along that row or column, in pixels, 0 to 100000 }; one of the two at least. ${PANEL_WORDS}`,
+    what: 'changes how much room a panel takes beside its siblings; nothing else in the tree moves',
+  },
+  'layout.options': {
+    params: `{ "panel", "options": { name: value, ... } as the panel's kind takes them (library.list says which), "merge"?: true to add them to the options the panel has; without it they are all it has }. ${PANEL_WORDS}`,
+    what: 'gives a panel its options: a thermal camera its palette, the recordings band its sites. A bench view\'s camera and frustums are options too, and views.view sets them by the view\'s name',
+  },
+  'layout.replace': {
+    params: `{ "panel": the panel that goes, "withKind": the kind that comes in its place, "withKey"?: which one, as layout.place takes "key", "withOptions"?: { name: value, ... } as that kind takes them, "withSite"?: the site the new component is in; the call's where none is said }. ${PANEL_WORDS}`,
+    what: 'puts another component where a panel is, with the panel\'s share of the screen. Refused where the component cannot be placed, and where it is on the screen already: layout.swap has two panels change places',
   },
   'sites.add': {
     params: '{ "address": "robot.local:8889" }',
@@ -104,25 +140,43 @@ export const METHODS = {
     params: 'nothing',
     what: 'the bench as the console sees it: every robot the station has with what it is taken to be, where it is (its place, and the links a thing may be placed on), where each fact came from (the station, the console\'s default, or what someone said), its motors, what it is made of ("materials", as said, and the "parts" a material may be said for); the cameras and where each is; and the bench in words, where each thing ended up said in the words of the frame it is in, and what a thing is said to be made of that the style the bench is drawn in does not show',
   },
-  'bench.apply': {
+  'bench.place': {
     params:
-      'one operation, or { "operations": [operation, ...] }: { "op": "set", "key": "bus:…", "change": { "model"?: "so101" | "elrobot" | "lamp" | "unknown" | "none", "role"?: "leader" | "follower" | "standalone", "label"?, "place"?: place | null, "jointMotors"?: [motor per joint], "hidden"?, "materials"?: materials | null } } | { "op": "setCamera", "key": "camera:…", "change": { "label"?, "place"?: place | null, "hidden"?, "materials"?: materials | null } } | { "op": "remove", "key": "bus:…" } | { "op": "removeCamera", "key": "camera:…" } | { "op": "link", "from": "bus:…", "to": "bus:…" } | { "op": "unlink", "from", "to" } | { "op": "reset" }. ' +
-      'Wherever an operation names a robot or a station camera by its key ("key", "from", "to", and a place\'s "on"), its label on the screen works too ("Lamp", "Camera 1"), as the bench had it before the call; a label two of a site share is refused with their keys. ' +
-      'A place, for a robot and a camera alike, is { "on"?: "bench" | "bus:…", "link"?: name, "at"?: { "x", "y", "z" }, "up"?: { "x", "y", "z" }, "front"?: { "x", "y", "z" } }, said whole: what it leaves out is the default, and null takes it back. ' +
-      'It is in the frame of what the thing is on, each frame an origin with y its up and z its front: the bench (the default; the middle of its floor, x to the right, y up, z towards the operator); a robot ("on" its key: the underside of its base on its first joint\'s axis, y its up, z the way it faces, x its left); or one of that robot\'s links ("link", as bench.describe lists them: the link\'s own frame, which moves with it). ' +
-      '"at" is where the thing\'s origin is, in metres (a robot\'s the underside of its base, a camera\'s its lens); left out, a robot on the bench stands at its default spot and anything else at the origin of what it is on. ' +
-      '"up" is where its top points and "front" where it faces (a camera looks along its front), each a direction of any length. Both said, the up is kept and the front squared to it; one said, the other turns with it the shortest way from upright and facing +z; neither, it is upright and faces +z. ' +
-      'A robot on a wall has its up out of the wall; on a ceiling, { "x": 0, "y": -1, "z": 0 }; on a sphere, out from the middle. A place written as before ({ "x", "z", "yaw" }, "mountedOn", "mount") is refused with the same place written as it is now. ' +
-      'What a thing is made of ("materials") is, for a robot, { "body"?: its printed parts, "servos"?, "plate"?: what it is fixed by, "links"?: { link name: { "body"?, "servos"? } } }, and for a camera { "body"? }; each part is a material: ' +
-      materialWords() +
-      `. A colour is ${COLOUR_WORDS}. Materials are said whole, and null takes them back: what a link's part leaves out is the robot's part, what the plate leaves out is the servos', and the rest is the theme's. ` +
-      `How the bench is drawn is the person's choice, and each style draws what it can: ${stylesWords()}. A camera is drawn flat and shows its colour only, which is also the dot before its name on its picture`,
-    what: 'says what a thing on the bench is, where it is, or what it is made of: a robot or a camera on the bench, on a robot or on one of its links, turned any way, printed in any colour, as the bench really is; one operation at a time. What cannot be made is said in words and the rest stand: a link the robot has not, a robot on itself, or on a ring of robots each on the next. What was said of the bench before is taken back as any change is: console.restore to the number before it. A thing on a link moves with it, and every robot is drawn on a plate, so one on a wall or another robot is seen to be fixed there; bench.describe says in words where each thing ended up, to check against the bench: the answer is the change\'s receipt, which names each robot and camera it altered, by its label where no other of the site has the same and by its key where one has',
+      `{ "thing", "on"?: "bench" (the default) or a robot by its label or its key, "link"?: a link of that robot by its name, as bench.describe lists them, "at"?: { "x", "y", "z" } in metres, "up"?: { "x", "y", "z" }, "front"?: { "x", "y", "z" } }. ${THING_WORDS}`,
+    what:
+      'says where a thing is and which way it is turned, whole: what the call leaves out is the default, and a call that names the thing alone puts it back where the console stands it (a camera nothing places is on no bench, and shown live only). ' +
+      'A place is in the frame of what the thing is on, each frame an origin with y its up and z its front: the bench (the middle of its floor, x to the right, y up, z towards the operator), a robot (the underside of its base on its first joint\'s axis, y its up, z the way it faces, x its left), or one of that robot\'s links (the link\'s own frame, which moves with it). ' +
+      '"at" is where the thing\'s origin is (a robot\'s the underside of its base, a camera\'s its lens); left out, a robot on the bench stands at its default spot and anything else at the origin of what it is on. ' +
+      '"up" is where its top points and "front" where it faces (a camera looks along its front), each a direction of any length: both said, the up is kept and the front squared to it; one said, the other turns with it the shortest way from upright and facing +z; neither, it is upright and faces +z. ' +
+      'A robot on a wall has its up out of the wall; on a ceiling, { "x": 0, "y": -1, "z": 0 }. Refused: a link the robot has not, a robot on itself, or on a ring of robots each on the next. A thing on a link moves with it, and bench.describe says in words where each thing ended up',
   },
-  'bench.orbit': {
+  'bench.set': {
     params:
-      'a preset by its name ("still", "overview", "close", "overhead") or as { "preset": "overview" }, or the camera\'s orbit itself: { "points": [viewpoint, ...], "dwell"?: seconds it rests at each point, 0 for no rest, "travel"?: seconds from one point to the next, "loop"?: true | false, "repeat"?: "forever" | "once" }; with "dwell" and "travel" both 0 it holds its first point. A point is a named viewpoint ("front-right", "front", "front-left", "right", "overhead", "behind") or { "name"?, "azimuth": degrees, "elevation": degrees, "distance"?: multiple of the fit, "target"?: { "robot": its label or its key, "link"?: the name of one of its links, as bench.describe lists them } | { "at": { "x", "y", "z" } }, "lens"?: degrees }: a point looks at the middle of the bench, at a robot as a whole, at one of a robot\'s links (the origin of the link\'s own frame, where the link is as the camera comes to the point: a camera at rest is not turned after a link that moves), or at a place on the bench. library.list says the presets and their orbits',
-    what: 'has the site\'s first bench view walk that orbit, through the camera that view uses: the camera glides to its first point over "travel", and its first rest starts there. A target whose robot is not on the bench, or is hidden on it, is said in `problems` (the camera looks at the middle of the bench there), and so is a link the robot has not, with the links it has (the camera looks at the robot as a whole). A named view or camera is set with views.camera and views.view',
+      `{ "thing", "label"?: what the screen calls it, up to 64 characters, "hidden"?: true | false, and for a robot "model"?: "so101" | "elrobot" | "lamp" | "unknown" | "none", "role"?: "leader" | "follower" | "standalone", "jointMotors"?: [the id of the motor that drives each joint, in the order of the robot's description] }; one of them at least. ${THING_WORDS}`,
+    what: 'says what a thing on the bench is: what it is called, whether the console shows it, and for a robot its model, its role and which motor drives each joint. What the call does not name stays as it is. Every fact bench.describe gives says where it came from: the station, the console\'s default, or what someone said',
+  },
+  'bench.paint': {
+    params:
+      `{ "thing", "link"?: one of a robot's links by its name, as bench.describe lists them, "body"?: a material, "servos"?: a material, "plate"?: a material }. A robot has "body" (its printed parts), "servos" and "plate" (what it is fixed by); a link has "body" and "servos"; a station camera has "body". A material is ${materialWords()}. A colour is ${COLOUR_WORDS}. ${THING_WORDS}`,
+    what:
+      'says what a thing is made of, as the bench really is: an arm printed in orange, with black servos. A call says the parts of the one thing it names whole: the robot\'s or the camera\'s own, or with "link" that link\'s, and what is said of the robot\'s other links stays. A part it leaves out is as it would be without it (a link\'s part the robot\'s, the plate the servos\', the rest the theme\'s), and a call that names no part takes them back: the one link\'s, or the robot\'s with those of all its links. ' +
+      `How the bench is drawn is the person's choice, and each style draws what it can: ${stylesWords()}. A camera is drawn flat and shows its colour only, which is also the dot before its name on its picture; bench.describe says what a thing is said to be made of that the style does not show`,
+  },
+  'bench.remove': {
+    params: `{ "thing" }. ${THING_WORDS}`,
+    what: 'takes back everything that was said of a thing: what it is called, what it is, where it is and what it is made of are the console\'s own reading again. The thing itself stays on the bench for as long as its station has it',
+  },
+  'bench.link': {
+    params: '{ "from": the robot that leads, "to": the robot that follows }, each by its label on the screen or its key',
+    what: 'says that one robot drives another, as a leader does the arm that follows it',
+  },
+  'bench.unlink': {
+    params: '{ "from", "to" }, as bench.link takes them',
+    what: 'takes back that one robot drives another',
+  },
+  'bench.reset': {
+    params: 'nothing',
+    what: 'takes back everything that was said of the site\'s bench: every robot, every camera and every link is the console\'s own reading again. Like any change, it is taken back with console.restore to the number before it',
   },
   'servos.list': {
     params: 'nothing; the site travels beside the call, and every site is listed where none is named',
@@ -150,8 +204,11 @@ export const METHODS = {
   },
   'views.camera': {
     params:
-      '{ "camera"?: "main", "orbit": a preset name, { "preset": "overview" }, or points with dwell and travel as bench.orbit takes them } or { "camera"?: "main", "shot": "arc" | { "shot": "arc", "subject"?: "bench" | a robot by its label or its key, "framing"?: "wide" | "medium" | "close", "arc"?: 10..360, "elevation"?: 0..89.5, "lens"?: 10..120, "dwell"?: seconds, "travel"?: seconds, "direction"?: "cw" | "ccw" } }; "camera" names it, and every view that uses that camera moves. library.list names the shots',
-    what: 'puts a named camera in the site, or changes its orbit or cinematic shot; a camera can be used by several views and switched between them. A shot is expanded into an orbit around the whole bench or one robot, fitted to what is actually on the bench. `bench.orbit` is the shortcut for the site\'s first view\'s camera. What is wrong with the orbit or shot is said, a target whose robot is not on the bench or whose link the robot has not among it, and the part that could be read is kept',
+      '{ "camera"?: the camera, by its name; where none is named, the one the site\'s first bench view looks through ("main", unless that view was pointed at another), "orbit": an orbit } or { "camera"?, "shot": a shot }; every view that uses the camera moves. ' +
+      'An orbit is a preset by its name ("still", "overview", "close", "overhead") or as { "preset": "overview" }, or the orbit itself: { "points": [viewpoint, ...], "dwell"?: seconds it rests at each point, 0 for no rest, "travel"?: seconds from one point to the next, "loop"?: true | false, "repeat"?: "forever" | "once" }; with "dwell" and "travel" both 0 it holds its first point. ' +
+      'A point is a named viewpoint ("front-right", "front", "front-left", "right", "overhead", "behind") or { "name"?, "azimuth": degrees, "elevation": degrees, "distance"?: multiple of the fit, "target"?: { "robot": its label or its key, "link"?: the name of one of its links, as bench.describe lists them } | { "at": { "x", "y", "z" } }, "lens"?: degrees }: a point looks at the middle of the bench, at a robot as a whole, at one of a robot\'s links (the origin of the link\'s own frame, where the link is as the camera comes to the point: a camera at rest is not turned after a link that moves), or at a place on the bench. ' +
+      'A shot is its name ("arc") or { "shot": "arc", "subject"?: "bench" | a robot by its label or its key, "framing"?: "wide" | "medium" | "close", "arc"?: 10..360, "elevation"?: 0..89.5, "lens"?: 10..120, "dwell"?: seconds, "travel"?: seconds, "direction"?: "cw" | "ccw" }. library.list says the presets and their orbits, and names the shots',
+    what: 'puts a named camera in the site, or changes its orbit or cinematic shot; a camera can be used by several views and switched between them. The camera glides to the first point of its orbit over "travel", and its first rest starts there. A shot is expanded into an orbit around the whole bench or one robot, fitted to what is actually on the bench. What is wrong with the orbit or shot is said in `problems`, and the part that could be read is kept: a target whose robot is not on the bench, or is hidden on it (the camera looks at the middle of the bench there), and a link the robot has not, with the links it has (the camera looks at the robot as a whole)',
   },
   'views.view': {
     params: '{ "view": "close", "camera"?: "main", "frustums"?: "all" | ["view", ...] | null }; "view" is the key of a bench component, or "default" for the unkeyed one',
@@ -185,7 +242,13 @@ export const TIMED: readonly (keyof typeof METHODS)[] = [
   'component.define',
   'component.remove',
   'layout.set',
-  'layout.apply',
+  'layout.place',
+  'layout.move',
+  'layout.swap',
+  'layout.remove',
+  'layout.resize',
+  'layout.options',
+  'layout.replace',
   'layout.reset',
   'sites.add',
   'sites.remove',
@@ -193,8 +256,13 @@ export const TIMED: readonly (keyof typeof METHODS)[] = [
   'sites.live',
   'signals.pin',
   'signals.unpin',
-  'bench.apply',
-  'bench.orbit',
+  'bench.place',
+  'bench.set',
+  'bench.paint',
+  'bench.remove',
+  'bench.link',
+  'bench.unlink',
+  'bench.reset',
   'views.camera',
   'views.view',
   'views.remove',
@@ -205,6 +273,34 @@ export const isMotion = (method: string): boolean => (MOTION as readonly string[
 
 /** Whether a call of a method may say when its change is to be made. */
 export const isTimed = (method: string): boolean => (TIMED as readonly string[]).includes(method);
+
+/**
+ * The methods the console answered once and answers no more, each with what
+ * took its place: one call was a list of operations as data, or a second way
+ * to say what another method says. A call that names one is refused with
+ * these words, so that whoever was written for it learns what to call.
+ */
+const GONE: Readonly<Record<string, string>> = {
+  'layout.apply': 'the tree is changed a verb a call, with layout.place, layout.move, layout.swap, layout.remove, layout.resize, layout.options and layout.replace, and whole with layout.set',
+  'bench.apply': 'a bench is changed a verb a call, with bench.place, bench.set, bench.paint, bench.remove, bench.link, bench.unlink and bench.reset',
+  'bench.orbit': 'a camera is given its orbit with views.camera, which takes the camera of the site\'s first bench view where it names none',
+};
+
+/**
+ * What a call is told that names a method the console answers no more, with
+ * what to call in its place; null for any other name. `asTool` says it in an
+ * MCP client's names, where a tool is a method with its dot as an underscore.
+ */
+export function goneSaid(method: string, asTool = false): string | null {
+  const instead = Object.hasOwn(GONE, method) ? GONE[method] : undefined;
+  if (instead === undefined) {
+    return null;
+  }
+  const toolOf = (name: string): string => name.replace('.', '_');
+  return asTool
+    ? `there is no tool ${JSON.stringify(toolOf(method))} any more: ${instead.replace(/\b[a-z]+\.[a-z]+\b/g, toolOf)}`
+    : `there is no method ${JSON.stringify(method)} any more: ${instead}`;
+}
 
 /** How long the console has to answer a call before the agent is told it did not. */
 export const ANSWER_MS = 15_000;

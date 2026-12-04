@@ -10,7 +10,7 @@ import { defaultOrbit, type Orbit } from './orbit.ts';
 
 /** The view a bench is shown in where the tree names none: the site's first, unkeyed bench. */
 export const DEFAULT_VIEW = 'default';
-/** The camera a view looks through where it names none, and the one `bench.orbit` writes. */
+/** The camera a view looks through where it names none: the one every site starts with. */
 export const DEFAULT_CAMERA = 'main';
 
 /** A named camera of one site. */

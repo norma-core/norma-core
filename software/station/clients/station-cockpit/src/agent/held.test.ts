@@ -87,11 +87,11 @@ describe('changes held for a later moment', () => {
 
   it('makes them in the order of their moments, equal moments in the order asked, whatever order they were asked in', async () => {
     const { holding, log, to, making } = holdingAt();
-    await holding.answer({ method: 'layout.apply', atMs: T0 + 3000 }, making('third'));
+    await holding.answer({ method: 'layout.resize', atMs: T0 + 3000 }, making('third'));
     await holding.answer({ method: 'views.camera', atMs: T0 + 1000 }, making('first'));
-    await holding.answer({ method: 'bench.orbit', atMs: T0 + 2000 }, making('second, asked first'));
+    await holding.answer({ method: 'bench.set', atMs: T0 + 2000 }, making('second, asked first'));
     await holding.answer({ method: 'sites.live', atMs: T0 + 2000 }, making('second, asked after'));
-    expect(holding.waiting().map((held) => held.method)).toEqual(['views.camera', 'bench.orbit', 'sites.live', 'layout.apply']);
+    expect(holding.waiting().map((held) => held.method)).toEqual(['views.camera', 'bench.set', 'sites.live', 'layout.resize']);
     await to(T0 + 10_000);
     expect(log.since().changes.map((change) => [change.changed[0]!.said, change.atMs, change.forMs])).toEqual([
       ['first', T0 + 1000, T0 + 1000],

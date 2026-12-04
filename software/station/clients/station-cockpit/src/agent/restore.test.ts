@@ -95,7 +95,7 @@ describe('the one way back, as an agent goes it', () => {
     expect(start.lanes).toHaveLength(4);
 
     expect(result(await call('layout.set', TREE)).receipt.change).toBe(1);
-    expect(result(await call('bench.apply', { operations: [{ op: 'set', key: 'bus:5A00000001', change: { label: 'Lamp' } }] })).receipt.change).toBe(2);
+    expect(result(await call('bench.set', { thing: 'bus:5A00000001', label: 'Lamp' })).receipt.change).toBe(2);
     expect(result(await call('views.camera', { camera: 'top', orbit: 'overhead' })).receipt.change).toBe(3);
     expect(result(await call('signals.pin', { signal: CPU, only: true })).receipt.change).toBe(4);
     expect(result(await call('sites.seek', { toMs: BASE + 50_000 })).receipt.change).toBe(5);

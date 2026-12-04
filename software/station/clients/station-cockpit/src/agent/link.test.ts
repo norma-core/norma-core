@@ -7,9 +7,12 @@ import { ChangeLog } from '../console/changes.ts';
 import { ConsoleModel } from '../console/model.svelte.ts';
 import { SiteModel } from '../console/site.svelte.ts';
 import { DEFAULT_THEME } from '../hud/themes.ts';
+import { componentsOf, treeToJson } from '../layout/tree.ts';
 import { StationSession } from '../session/station.svelte.ts';
 import { Timeline } from '../timeline/store.svelte.ts';
-import { agentWorld } from './link.ts';
+import type { AgentCall } from '../../shared/bridge.ts';
+import { agentScreen, agentWorld, attachAgentLink } from './link.ts';
+import { callAgent, type AgentAnswer } from './methods.ts';
 import { angleOf, jointNamed, robotNamed } from './names.ts';
 
 /**
@@ -130,5 +133,154 @@ describe('the bench\'s words, where the console itself says them', () => {
     const other = session.bench.resolved.robots.find((one) => one.model !== 'lamp')!;
     session.bench.apply([{ op: 'set', key: other.key, change: { label: 'Desk lamp' } }]);
     expect(latest()).toEqual([{ site: 'bench-a', robot: other.key, said: 'label is now "Desk lamp"' }]);
+  });
+});
+
+describe('the verbs, over a console itself', () => {
+  /** The components of the tree the console holds, each as a call names its panel. */
+  const shown = (model: ConsoleModel): string[] => componentsOf(model.layout!).map((found) => (found.key === undefined ? found.kind : `${found.kind} ${found.key}`));
+
+  it('change the tree the console holds, beginning from the one it made of what is connected', () => {
+    const { site, model, world } = consoleOf();
+    const call = (method: string, params: unknown): AgentAnswer => callAgent(method, params, world);
+    const robot = site.session.bench.resolved.robots.find((one) => one.model === 'lamp')!;
+    // No tree was set: a verb changes the one made from what is connected (the traces over the timeline, the console
+    // drawing no robot yet), and the console holds what comes of it.
+    expect(model.layout).toBeNull();
+    expect(call('layout.place', { kind: 'bench', beside: 'signals', side: 'above', weight: 3 })).toMatchObject({ ok: true, result: { receipt: { by: 'agent' } } });
+    expect(shown(model)).toEqual(['bench', 'signals', 'timeline']);
+    expect(call('layout.place', { kind: 'bench', key: 'close', options: { camera: 'main' }, beside: 'bench', side: 'right', weight: 0.5 }).ok).toBe(true);
+    expect(shown(model)).toEqual(['bench', 'bench close', 'signals', 'timeline']);
+    // The panel a verb made is named in the next as any other is; a robot by its label, the tree keeping its key.
+    expect(call('layout.resize', { panel: 'bench close', weight: 2 }).ok).toBe(true);
+    expect(JSON.stringify(treeToJson(model.layout!))).toContain('{"kind":"bench","key":"close","options":{"camera":"main"},"weight":2}');
+    expect(call('layout.replace', { panel: 'bench close', withKind: 'robot', withKey: 'Lamp' }).ok).toBe(true);
+    expect(shown(model)).toEqual(['bench', `robot ${robot.key}`, 'signals', 'timeline']);
+    // By its label too it is found on the screen, and refused a second place there.
+    expect(call('layout.place', { kind: 'robot', key: 'Lamp', side: 'left' })).toEqual({ ok: false, error: { message: `robot ${robot.key} is on the screen already: layout.move moves it` } });
+    // No screen has drawn this console, so the panel shows no title to be called by yet: its kind and key name it, and its kind alone.
+    expect(call('layout.swap', { panel: 'Lamp', with: 'timeline' })).toMatchObject({ ok: false, error: { message: expect.stringContaining(`its panels are bench, robot ${robot.key}, signals, timeline`) } });
+    expect(call('layout.swap', { panel: `robot ${robot.key}`, with: 'timeline' }).ok).toBe(true);
+    expect(call('layout.move', { panel: 'robot', side: 'left' }).ok).toBe(true);
+    expect(call('layout.remove', { panel: `robot ${robot.key}` }).ok).toBe(true);
+    expect(shown(model)).not.toContain(`robot ${robot.key}`);
+    // What a call changed is the agent's in the log, a change a call.
+    const changes = model.changes.since().changes;
+    expect(changes.map((change) => change.by)).toEqual(['agent', 'agent', 'agent', 'agent', 'agent', 'agent', 'agent']);
+  });
+
+  it('say what a site\'s bench is, a thing named by its label, and paint what the bench holds of it', () => {
+    const { site, world } = consoleOf();
+    const call = (method: string, params: unknown): AgentAnswer => callAgent(method, params, world);
+    const bench = site.session.bench;
+    const robot = bench.resolved.robots.find((one) => one.model === 'lamp')!;
+    const said = () => bench.config.things[robot.key];
+    expect(call('bench.set', { thing: 'Lamp', label: 'Desk lamp' }).ok).toBe(true);
+    expect(said()).toEqual({ label: 'Desk lamp' });
+    expect(call('bench.place', { thing: 'Desk lamp', at: { x: 0.2, y: 0, z: 0.1 } }).ok).toBe(true);
+    expect(said()!.place).toMatchObject({ at: { x: 0.2, y: 0, z: 0.1 } });
+    // The parts of a link are said whole, and what was said of the robot's own and of its other links stays: the bench holds both.
+    expect(call('bench.paint', { thing: 'Desk lamp', body: '#202020' }).ok).toBe(true);
+    expect(call('bench.paint', { thing: 'Desk lamp', link: 'head', body: { baseColor: '#ffffff', emissive: '#ffd080' } }).ok).toBe(true);
+    expect(call('bench.paint', { thing: 'Desk lamp', link: 'neck', servos: { baseColor: '#ff0000', roughness: 0.4 } }).ok).toBe(true);
+    // The robot's own parts said anew: the body it had is not said again and is gone, and its links keep theirs.
+    expect(call('bench.paint', { thing: 'Desk lamp', plate: 'ink' }).ok).toBe(true);
+    expect(said()!.materials).toEqual({
+      plate: 'ink',
+      links: { head: { body: { baseColor: '#ffffff', emissive: '#ffd080' } }, neck: { servos: { baseColor: '#ff0000', roughness: 0.4 } } },
+    });
+    // A link the robot's description has not is refused by the links it has; what is no material by what the bench says of one, the call being one operation and so not numbered. Nothing is changed.
+    expect(call('bench.paint', { thing: 'Desk lamp', link: 'elbow', body: '#000000' })).toEqual({
+      ok: false,
+      error: { message: '"link": Desk lamp\'s description has no link "elbow"; its links are base_link, turntable, upper_arm, forearm, neck, head' },
+    });
+    const refused = call('bench.paint', { thing: 'Desk lamp', link: 'head', body: 'bright' });
+    expect(refused).toMatchObject({ ok: false, error: { message: 'nothing on the bench was changed', problems: [expect.stringContaining('"bright" is not a colour')] } });
+    expect(JSON.stringify(refused)).not.toContain('operation 1');
+    // One link's parts are taken back alone; then the robot's, with every link's.
+    expect(call('bench.paint', { thing: 'Desk lamp', link: 'neck' }).ok).toBe(true);
+    expect(said()!.materials).toEqual({ plate: 'ink', links: { head: { body: { baseColor: '#ffffff', emissive: '#ffd080' } } } });
+    expect(call('bench.paint', { thing: 'Desk lamp' }).ok).toBe(true);
+    expect(said()!.materials).toBeUndefined();
+    // Nothing said of it is left once each is taken back, and the bench is as it was found.
+    expect(call('bench.place', { thing: 'Desk lamp' }).ok).toBe(true);
+    expect(call('bench.remove', { thing: 'Desk lamp' }).ok).toBe(true);
+    expect(said()).toBeUndefined();
+    expect(bench.resolved.robots.find((one) => one.key === robot.key)!.label).toBe('Lamp');
+  });
+});
+
+describe('what the link tells whoever waits on events', () => {
+  /** The link attached to a console, with a bridge that keeps what it is told; `ask` sends a call and gives its answer. */
+  function attached() {
+    const { model } = consoleOf();
+    const events: Array<{ name: string; detail: Record<string, unknown> }> = [];
+    const replies = new Map<number, (answer: unknown) => void>();
+    let handler: ((call: AgentCall) => void) | null = null;
+    vi.stubGlobal('window', {
+      cockpit: {
+        agent: {
+          onCall: (one: (call: AgentCall) => void) => {
+            handler = one;
+            return () => {
+              handler = null;
+            };
+          },
+          reply: (id: number, answer: unknown) => replies.get(id)?.(answer),
+          event: (name: string, detail: Record<string, unknown>) => events.push({ name, detail }),
+        },
+      },
+    });
+    const detach = attachAgentLink(agentWorld(model), agentScreen(model));
+    let next = 0;
+    const ask = (method: string, params: unknown, site?: string): Promise<{ ok: boolean }> =>
+      new Promise((resolve) => {
+        const id = (next += 1);
+        replies.set(id, (answer) => resolve(answer as { ok: boolean }));
+        handler!({ id, method, params, ...(site === undefined ? {} : { site }) } as AgentCall);
+      });
+    return { model, events, ask, detach };
+  }
+
+  it('says the tree changed for each verb of the tree and the bench changed for each of the bench, and nothing for a read or a refusal', async () => {
+    const { events, ask, detach } = attached();
+    try {
+      const named = () => events.map((event) => `${event.name} by ${String(event.detail.by)}`);
+      // Each verb of the tree, made: the tree as it is now goes with it.
+      expect((await ask('layout.place', { kind: 'bench', key: 'close', beside: 'signals', side: 'above' })).ok).toBe(true);
+      expect(events.at(-1)).toMatchObject({ name: 'layout', detail: { by: 'layout.place' } });
+      expect(JSON.stringify(events.at(-1)!.detail.tree)).toContain('"key":"close"');
+      expect((await ask('layout.resize', { panel: 'bench close', weight: 2 })).ok).toBe(true);
+      expect((await ask('layout.options', { panel: 'bench close', options: { camera: 'main' } })).ok).toBe(true);
+      expect((await ask('layout.swap', { panel: 'bench close', with: 'signals' })).ok).toBe(true);
+      expect((await ask('layout.move', { panel: 'bench close', side: 'left' })).ok).toBe(true);
+      expect((await ask('layout.replace', { panel: 'bench close', withKind: 'robot', withKey: 'Lamp' })).ok).toBe(true);
+      expect((await ask('layout.remove', { panel: 'robot' })).ok).toBe(true);
+      expect(named()).toEqual(['layout.place', 'layout.resize', 'layout.options', 'layout.swap', 'layout.move', 'layout.replace', 'layout.remove'].map((by) => `layout by ${by}`));
+      expect(JSON.stringify(events.at(-1)!.detail.tree)).not.toContain('robot');
+
+      // Each verb of the bench, made: the site whose bench it is goes with it.
+      events.length = 0;
+      expect((await ask('bench.set', { thing: 'Lamp', label: 'Desk lamp' })).ok).toBe(true);
+      expect(events).toEqual([{ name: 'bench', detail: { by: 'bench.set', site: 'bench-a' } }]);
+      expect((await ask('bench.place', { thing: 'Desk lamp', at: { x: 0.2, y: 0, z: 0.1 } }, 'bench-a')).ok).toBe(true);
+      expect((await ask('bench.paint', { thing: 'Desk lamp', body: '#202020' })).ok).toBe(true);
+      expect((await ask('bench.remove', { thing: 'Desk lamp' })).ok).toBe(true);
+      expect((await ask('bench.reset', {})).ok).toBe(true);
+      expect(named()).toEqual(['bench.set', 'bench.place', 'bench.paint', 'bench.remove', 'bench.reset'].map((by) => `bench by ${by}`));
+
+      // A read of the bench, a verb refused and a name that is no method any more tell nothing.
+      events.length = 0;
+      expect((await ask('bench.describe', null)).ok).toBe(true);
+      expect((await ask('bench.set', { thing: 'Nobody', label: 'x' })).ok).toBe(false);
+      expect((await ask('layout.remove', { panel: 'nope' })).ok).toBe(false);
+      expect((await ask('layout.apply', { edits: [] })).ok).toBe(false);
+      expect((await ask('bench.apply', { operations: [] })).ok).toBe(false);
+      expect((await ask('bench.orbit', { orbit: null })).ok).toBe(false);
+      expect(events).toEqual([]);
+    } finally {
+      detach();
+      vi.unstubAllGlobals();
+    }
   });
 });

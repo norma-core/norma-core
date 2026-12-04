@@ -16,12 +16,15 @@
  * because the main process has no dependencies and the official SDK would
  * bring a dozen. The official SDK's client is run against it in the tests.
  *
- * A tool is a method with its dots as underscores (`layout.apply` is
- * `layout_apply`). What a tool may take is said in the method's own words,
- * in the schema's description, and checked where it lands: the console
- * answers what was wrong in words, as it does on the link.
+ * A tool is a method with its dot as an underscore (`layout.place` is
+ * `layout_place`), and is one verb: its arguments are names and numbers,
+ * each said in the schema, and none of them a list of operations or a
+ * choice between shapes. What a tool may take is said in the method's own
+ * words too, in the schema's description, and checked where it lands: the
+ * console answers what was wrong in words, as it does on the link.
  */
-import { MOST_AHEAD_MS, MOST_HELD, PANEL_ASK, WAIT_SECONDS, isTimed, type PanelFrame, type PanelOnScreen } from '../shared/agent-methods';
+import { MOST_AHEAD_MS, MOST_HELD, PANEL_ASK, WAIT_SECONDS, goneSaid, isTimed, type PanelFrame, type PanelOnScreen } from '../shared/agent-methods';
+import { COLOUR_WORDS, MATERIAL_FIELDS } from '../shared/materials';
 import type { AgentAnswer } from '../shared/bridge';
 import { behindSaid, clockOf, type ConsoleStamp } from '../shared/console-stamp';
 
@@ -106,7 +109,6 @@ export interface Methods {
 }
 
 const NOTHING: Schema = { type: 'object', properties: {}, additionalProperties: false };
-const item = (description: string): Record<string, unknown> => ({ type: 'object', description });
 /** The site a call about one is for: an argument of the tools whose method is about one site. */
 const SITE: Record<string, unknown> = { type: 'string', description: 'the id of the site, as `console_describe` tells of it; the first site where none is named' };
 /**
@@ -120,9 +122,21 @@ const AT: Record<string, unknown> = {
 };
 /** The methods about one site, whose tools take that site beside their parameters. */
 export const SITED: readonly string[] = [
+  'layout.place',
+  'layout.move',
+  'layout.swap',
+  'layout.remove',
+  'layout.resize',
+  'layout.options',
+  'layout.replace',
   'bench.describe',
-  'bench.apply',
-  'bench.orbit',
+  'bench.place',
+  'bench.set',
+  'bench.paint',
+  'bench.remove',
+  'bench.link',
+  'bench.unlink',
+  'bench.reset',
   'sites.remove',
   'servos.list',
   'servos.move',
@@ -184,6 +198,44 @@ const SITE_NAMED: Schema = {
   additionalProperties: false,
 };
 
+/** A panel on the screen, as the verbs of the tree name one; `what` says which panel of the verb's it is. */
+const panelSaid = (what: string): Record<string, unknown> => ({ type: 'string', description: `${what}: ${PANEL_WORDS}` });
+/** The site of a second panel a verb names, where it is another than the call's. */
+const otherSite = (of: string): Record<string, unknown> => ({ type: 'string', description: `the id of the site the panel "${of}" names is in; the call's site where none is said` });
+/** The site of a verb of the tree: where its panel is looked for. */
+const PANEL_SITE: Record<string, unknown> = { type: 'string', description: 'the id of the site the panel is in, as `console_describe` tells of it; the first site where none is named' };
+const SIDE: Record<string, unknown> = { type: 'string', enum: ['left', 'right', 'above', 'below'], description: 'the side the component goes on: of the panel "beside" names, or of the whole screen' };
+const weight = (what: string): Record<string, unknown> => ({ type: 'number', minimum: 0.01, maximum: 1000, description: what });
+/** What a kind takes by way of options: a flat map, a name to a value, which `library_list` says for each kind. */
+const options = (what: string): Record<string, unknown> => ({ type: 'object', description: `${what}: { name: value, ... }, as \`library_list\` says the kind takes them` });
+/** A thing of a site's bench, as the verbs of the bench name one. */
+const THING: Record<string, unknown> = { type: 'string', description: 'the robot or the station camera, by its label on the screen ("Lamp", "Camera 1") or its key ("bus:…", "camera:…"), as `bench_describe` lists them' };
+/** A point or a direction in the frame of what a thing is on. */
+const xyz = (what: string): Record<string, unknown> => ({
+  type: 'object',
+  description: what,
+  properties: { x: { type: 'number' }, y: { type: 'number' }, z: { type: 'number' } },
+  required: ['x', 'y', 'z'],
+  additionalProperties: false,
+});
+/** A material of one part: a colour on its own, or its fields. */
+const material = (what: string): Record<string, unknown> => ({
+  description: what,
+  anyOf: [
+    { type: 'string', description: `a colour: ${COLOUR_WORDS}` },
+    {
+      type: 'object',
+      description: 'a material by its fields, each of which may be left out',
+      properties: Object.fromEntries(
+        MATERIAL_FIELDS.map((field) => [field.name, field.kind === 'colour' ? { type: 'string', description: `${field.what}, as a colour` } : { type: 'number', minimum: 0, maximum: 1, description: field.what }]),
+      ),
+      additionalProperties: false,
+    },
+  ],
+});
+/** The robots the console knows a description of, and the two it takes a bus for where it knows none: what `bench_set` takes as "model". */
+export const MODEL_NAMES = ['so101', 'elrobot', 'lamp', 'unknown', 'none'] as const;
+
 /**
  * What each tool takes. The methods say it in words (`params`), and the
  * schema says which fields there are; the console checks the rest, and
@@ -200,8 +252,89 @@ function schemaOf(method: string, methods: Methods): Schema {
         required: ['tree'],
         additionalProperties: false,
       };
-    case 'layout.apply':
-      return { type: 'object', description: said?.params ?? '', properties: { edits: { type: 'array', items: item('an edit, as the description says'), description: 'several edits, made in order' } } };
+    case 'layout.place':
+      return {
+        type: 'object',
+        description: said?.params ?? '',
+        properties: {
+          site: { type: 'string', description: 'the id of the site the new component is in, as `console_describe` tells of it; the first site where none is named' },
+          kind: { type: 'string', description: 'the kind of component, as `library_list` names them' },
+          key: { type: 'string', description: 'which one, where the kind has several: a robot\'s or a station camera\'s key or its label on the screen, or a name of your own for a bench view' },
+          options: options('what the component is given by way of options'),
+          beside: panelSaid('the panel the component goes beside; the whole screen where none is named'),
+          besideSite: otherSite('beside'),
+          side: SIDE,
+          weight: weight('its share of the row or column it lands in; 1 where none is said'),
+        },
+        required: ['kind', 'side'],
+        additionalProperties: false,
+      };
+    case 'layout.move':
+      return {
+        type: 'object',
+        description: said?.params ?? '',
+        properties: {
+          site: PANEL_SITE,
+          panel: panelSaid('the panel that moves'),
+          beside: panelSaid('the panel it goes beside; the whole screen where none is named'),
+          besideSite: otherSite('beside'),
+          side: SIDE,
+          weight: weight('its share where it lands; the one it had where none is said'),
+        },
+        required: ['panel', 'side'],
+        additionalProperties: false,
+      };
+    case 'layout.swap':
+      return {
+        type: 'object',
+        description: said?.params ?? '',
+        properties: { site: PANEL_SITE, panel: panelSaid('one panel'), with: panelSaid('the panel it changes places with'), withSite: otherSite('with') },
+        required: ['panel', 'with'],
+        additionalProperties: false,
+      };
+    case 'layout.remove':
+      return { type: 'object', description: said?.params ?? '', properties: { site: PANEL_SITE, panel: panelSaid('the panel that goes') }, required: ['panel'], additionalProperties: false };
+    case 'layout.resize':
+      return {
+        type: 'object',
+        description: said?.params ?? '',
+        properties: {
+          site: PANEL_SITE,
+          panel: panelSaid('the panel'),
+          weight: weight('its share of its row or column beside its siblings\''),
+          min: { type: 'number', minimum: 0, maximum: 100_000, description: 'the least it is given along its row or column, in pixels' },
+        },
+        required: ['panel'],
+        additionalProperties: false,
+      };
+    case 'layout.options':
+      return {
+        type: 'object',
+        description: said?.params ?? '',
+        properties: {
+          site: PANEL_SITE,
+          panel: panelSaid('the panel'),
+          options: options('what the panel is given by way of options'),
+          merge: { type: 'boolean', description: 'true adds these to the options the panel has; without it they are all it has' },
+        },
+        required: ['panel', 'options'],
+        additionalProperties: false,
+      };
+    case 'layout.replace':
+      return {
+        type: 'object',
+        description: said?.params ?? '',
+        properties: {
+          site: PANEL_SITE,
+          panel: panelSaid('the panel that goes'),
+          withKind: { type: 'string', description: 'the kind of component that comes in its place, as `library_list` names them' },
+          withKey: { type: 'string', description: 'which one, where the kind has several: a robot\'s or a station camera\'s key or its label on the screen, or a name of your own for a bench view' },
+          withOptions: options('what the new component is given by way of options'),
+          withSite: { type: 'string', description: 'the id of the site the new component is in; the call\'s site where none is said' },
+        },
+        required: ['panel', 'withKind'],
+        additionalProperties: false,
+      };
     case 'sites.add':
       return {
         type: 'object',
@@ -212,26 +345,66 @@ function schemaOf(method: string, methods: Methods): Schema {
       };
     case 'sites.remove':
       return { ...SITE_NAMED, description: said?.what ?? '' };
-    case 'bench.apply':
-      return {
-        type: 'object',
-        description: said?.params ?? '',
-        properties: { site: SITE, operations: { type: 'array', items: item('an operation, as the description says'), description: 'several operations, made in order' } },
-      };
-    case 'bench.orbit':
+    case 'bench.place':
       return {
         type: 'object',
         description: said?.params ?? '',
         properties: {
           site: SITE,
-          preset: { type: 'string', description: 'a preset orbit, as `library_list` names it: still, overview, close or overhead' },
-          points: { type: 'array', items: { anyOf: [{ type: 'string', description: 'a named viewpoint' }, { type: 'object', description: 'a viewpoint by azimuth, elevation, distance, target (a robot by its label or its key, one of its links, or a place on the bench) and lens' }] }, description: 'the viewpoints the camera walks' },
-          dwell: { type: 'number', description: 'seconds to rest on each' },
-          travel: { type: 'number', description: 'seconds a move takes' },
-          loop: { type: 'boolean', description: 'whether the last point leads back to the first' },
-          repeat: { type: 'string', enum: ['forever', 'once'] },
+          thing: THING,
+          on: { type: 'string', description: 'what the thing is on: "bench", which is the default, or a robot by its label or its key' },
+          link: { type: 'string', description: 'with "on" a robot: the link of that robot the thing is on and moves with, by its name as `bench_describe` lists them' },
+          at: xyz('where the thing\'s origin is, in metres, in the frame of what it is on (y its up, z its front)'),
+          up: xyz('where its top points: a direction of any length, in that frame'),
+          front: xyz('where it faces, and a camera looks: a direction of any length, in that frame'),
         },
+        required: ['thing'],
+        additionalProperties: false,
       };
+    case 'bench.set':
+      return {
+        type: 'object',
+        description: said?.params ?? '',
+        properties: {
+          site: SITE,
+          thing: THING,
+          label: { type: 'string', maxLength: 64, description: 'what the screen calls it' },
+          hidden: { type: 'boolean', description: 'true where the console is not to show it' },
+          model: { type: 'string', enum: [...MODEL_NAMES], description: 'for a robot: the model it is; "unknown" for an arm of no model the console knows, "none" for a bus that is no robot' },
+          role: { type: 'string', enum: ['leader', 'follower', 'standalone'], description: 'for a robot: whether it leads, follows, or stands alone' },
+          jointMotors: { type: 'array', items: { type: 'integer', minimum: 1 }, description: 'for a robot: the id of the motor that drives each joint, in the order of the robot\'s description; none twice' },
+        },
+        required: ['thing'],
+        additionalProperties: false,
+      };
+    case 'bench.paint':
+      return {
+        type: 'object',
+        description: said?.params ?? '',
+        properties: {
+          site: SITE,
+          thing: THING,
+          link: { type: 'string', description: 'one of a robot\'s links, by its name as `bench_describe` lists them: the parts said are then that link\'s' },
+          body: material('its printed parts; a station camera\'s one part'),
+          servos: material('its servos'),
+          plate: material('what a robot is fixed by, under its base; a link has none'),
+        },
+        required: ['thing'],
+        additionalProperties: false,
+      };
+    case 'bench.remove':
+      return { type: 'object', description: said?.what ?? '', properties: { site: SITE, thing: THING }, required: ['thing'], additionalProperties: false };
+    case 'bench.link':
+    case 'bench.unlink':
+      return {
+        type: 'object',
+        description: said?.what ?? '',
+        properties: { site: SITE, from: { ...ROBOT, description: `the robot that leads: ${ROBOT.description as string}` }, to: { ...ROBOT, description: `the robot that follows: ${ROBOT.description as string}` } },
+        required: ['from', 'to'],
+        additionalProperties: false,
+      };
+    case 'bench.reset':
+      return { ...SITE_ONLY, description: said?.what ?? '' };
     case 'component.define':
       return {
         type: 'object',
@@ -334,7 +507,7 @@ function schemaOf(method: string, methods: Methods): Schema {
         description: said?.params ?? '',
         properties: {
           site: SITE,
-          camera: { type: 'string', description: 'the name of the camera; "main" where none is named' },
+          camera: { type: 'string', description: 'the name of the camera; where none is named, the one the site\'s first bench view looks through, which is "main" unless that view was pointed at another' },
           orbit: { anyOf: [{ type: 'string' }, { type: 'object' }], description: 'a preset name, { "preset": ... }, or the orbit itself with points, dwell and travel' },
           shot: {
             anyOf: [
@@ -686,10 +859,10 @@ export const INSTRUCTIONS = [
   'Each site has its own timeline, read against its own station\'s clock. `sites_seek` puts several at one moment on the console\'s clock, as dragging the `recordings` band does, and `sites_live` has them follow their stations again.',
   'To find when something happened, read it back rather than off a picture: `signals_history` returns what a signal (a servo\'s position, current or temperature among them) was over a stretch of a site\'s recording, with its largest changes and the moments and frames each fell between, on the console\'s clock; read a change\'s frames again until it is between two neighbouring frames, then `sites_seek` to it. `signals_pin` shows a signal as a lane of the site\'s `signals` component, so the person sees the trace too.',
   'If the console has no site yet, ask the person for a station address and call `sites_add` with it; `sites_remove` takes a site out, naming it. The console connects by itself, and attaching a station sends it nothing.',
-  'Change the screen with `layout_apply`, one edit at a time; `console_restore` with the number before a change takes it back, whatever it changed. A tool that changes something answers with the change\'s receipt and nothing of the state after: its number, each thing it altered, and when the screen shows it at rest. What the console is now is read: the line drawing with `layout_get`, a bench with `bench_describe`, the cameras with `views_list`.',
+  'Change the screen a verb a call: `layout_place` brings a component beside a panel, `layout_move` and `layout_swap` rearrange, `layout_resize` gives a panel more or less room, `layout_options` its options, `layout_replace` another component in its place, and `layout_remove` takes it away; `layout_set` shows a whole tree at once. A panel is named as `screenshot` takes it, in the site the call names. One call is one change: `console_restore` with the number before a change takes it back, whatever it changed. A tool that changes something answers with the change\'s receipt and nothing of the state after: its number, each thing it altered, and when the screen shows it at rest. What the console is now is read: the line drawing with `layout_get`, a bench with `bench_describe`, the cameras with `views_list`.',
   'Every change to what the console shows has a number, whoever made it: you, a person at the screen, or the station. A receipt gives the number of yours and `doneAtMs`, the moment the screen shows it at rest; `console_wait` with that number answers when it is done, or what is still on its way and until when. `console_changes` with the last number you read lists what was changed since, a person\'s changes among them. `console_restore` with a number puts the screen\'s arrangement back as it stood after that change (0: as the console was found) and says in its receipt whose changes it put back, a person\'s among them; it is itself a change, so restoring to the number before it undoes it. Every answer carries `console`: the console\'s clock (`nowMs`), the number of the latest change (`change`) and the number of the change the screen has drawn (`drawn`); a picture\'s caption says which change it shows.',
   `A tool that changes the screen may say when: \`atMs\`, a moment on the console's clock (\`console.nowMs\` in every answer), beside its own arguments. You are slow between calls, so to land several changes on a beat, ask for each ahead of time. The call answers at once with what is waiting; the console makes the change at its moment as a call made then would be, and \`console_changes\` lists what is still held and says what became of each: the change it made and how late, or why it could not be made. \`console_wait\` with no change named waits for what is held, and \`console_restore\` drops it. At most ${MOST_HELD} are held, ${MOST_AHEAD_MS / 60_000} minutes ahead at most, and none outlives the console reloading or restarting; a moment already past is made at once, and says so. Motion is never set for a later moment: the servo tools refuse \`atMs\`.`,
-  'The console assumes nothing about a bench beyond what it reads off the servo buses: which arms there are, what each is called, and where each robot and camera is (on the bench, a wall or a ceiling, or on another robot, turned any way) are yours to say, through `bench_apply` with a `place`, and so is what each is made of, with `materials` (an arm printed in orange, black servos); every fact says where it came from, and `bench_describe` says in words where each thing ended up and what it is made of.',
+  'The console assumes nothing about a bench beyond what it reads off the servo buses: which arms there are, what each is called, and where each robot and camera is (on the bench, a wall or a ceiling, or on another robot, turned any way) are yours to say, a verb a call: `bench_set` says what a thing is and what it is called, `bench_place` where it is, and `bench_paint` what it is made of (an arm printed in orange, black servos), each naming the robot or the station camera as `thing`; `bench_remove` takes back what was said of one. Every fact says where it came from, and `bench_describe` says in words where each thing ended up and what it is made of.',
   'A component the built-in kinds do not have can be made with `component_define`, from parts that show signals, and placed like any other.',
   'Name things as the screen does: a robot by its label ("Lamp"), a joint by its name in the robot\'s description ("shoulder"), a station camera by its label, a servo\'s reading by its robot, joint and field. The keys and numbers a read gives go on working (a robot\'s "bus:…", a joint\'s number counted from 1 at the base, a camera\'s "camera:…"), and a label two things of a site share is refused with their keys. Answers give ticks and degrees together: a step\'s degrees are the servo\'s own, and an angle is "by the description", the angle the joint is drawn at and never a measurement.',
   'Agent motion is off on every site until a person turns it on in the console\'s Motion panel. Where it is allowed, `servos_list` shows each servo bus and motor, and `servos_move` moves one motor a little, slowly, inside its calibrated range, and `servos_pose` moves several of one bus together through a short chain of small poses; both leave the joints holding, and `servos_release` lets go. Read the guide\'s "Moving servos" section before the first move.',
@@ -839,6 +1012,11 @@ async function handle(request: RpcRequest, call: Call, server: ServerInfo, metho
         } catch (caught) {
           return toolError(id, caught instanceof Error ? caught.message : String(caught));
         }
+      }
+      // A tool the console had once and has no more is told what took its place.
+      const gone = goneSaid(args.name.replace('_', '.'), true);
+      if (gone !== null) {
+        return fail(ERROR.params, gone, { available: toolsOf(methods).map((tool) => tool.name) });
       }
       const made = callOf(args.name, args.arguments);
       if (!made || !(made.method in methods)) {

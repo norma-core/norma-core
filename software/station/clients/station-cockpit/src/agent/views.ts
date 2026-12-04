@@ -2,8 +2,10 @@
  * What an agent may ask of a site's view cameras: what the views are, which
  * camera each looks through, a named camera's orbit, and switching a view to
  * another camera. The cameras are the console's, not the station's, and a
- * camera used by two views moves both. `bench.orbit` stays as the shortcut
- * for the site's first view.
+ * camera used by two views moves both. A call that names no camera means the
+ * one the site's first bench view looks through: there is one way to give a
+ * camera its orbit, and the plainest call of it moves the view a person
+ * looks at first.
  */
 
 import { applyEdit } from '../layout/edits.ts';
@@ -89,7 +91,8 @@ function setCamera(world: World, params: unknown, site?: string): AgentAnswer {
     return fail('views.camera takes { "camera"?: "main", "orbit": ... } or { "camera"?: "main", "shot": ... }');
   }
   const asked = params as Record<string, unknown>;
-  const name = cameraNamed(asked.camera);
+  // Where none is named, the camera of the site's first bench view: `main`, unless that view was pointed at another, and where no view is on the screen.
+  const name = asked.camera === undefined || asked.camera === null ? (at.views().views()[0]?.camera ?? DEFAULT_CAMERA) : cameraNamed(asked.camera);
   if (typeof name !== 'string') {
     return fail(name);
   }
@@ -178,7 +181,8 @@ function setView(world: World, params: unknown, site?: string): AgentAnswer {
   const problems: string[] = [];
   const after = applyEdit(
     tree,
-    { op: 'options', kind: 'bench', key: view === 'default' ? undefined : view, site: at.id, options, merge: true },
+    // The unkeyed view is named so: a key left out would be any view of the site, the first in the tree's order.
+    { op: 'options', kind: 'bench', key: view === 'default' ? null : view, site: at.id, options, merge: true },
     problems,
     world.sites()[0]?.id,
   );

@@ -4,15 +4,18 @@
  * fact says where it came from, so that an agent knows what it may correct:
  * the defaults are the console's mechanical reading of the buses, and nothing
  * more. What a bench *is*, which arms stand on it and where, is for an agent
- * to say, through `bench.apply`.
+ * to say, a verb a call: where a thing is (`bench.place`), what it is
+ * (`bench.set`), what it is made of (`bench.paint`), and the rest. Each verb
+ * names its thing the one way, robot or station camera, and comes to one
+ * operation of the bench's own engine (`bench/document.ts`), which makes it.
  */
 
 import { ROBOT_PREFIX, type ResolvedBench, type ResolvedCamera, type ResolvedRobot } from '../bench/document.ts';
 import { streamOf, type CameraStream } from '../bench/facts.ts';
 import { ON_BENCH, type Place } from '../bench/place.ts';
-import { partsOf, unshown, type MaterialsSaid } from '../bench/materials.ts';
-import type { DrawnStyle } from '../../shared/materials.ts';
-import { linkNamed, robotNamed, stationCameraNamed } from './names.ts';
+import { painted, partsOf, unshown, type MaterialsSaid } from '../bench/materials.ts';
+import { LINK_PARTS, ROBOT_PARTS, type DrawnStyle } from '../../shared/materials.ts';
+import { linkNamed, robotNamed, thingNamed } from './names.ts';
 
 /** A robot on the bench, as an agent sees it. */
 export interface RobotForAgent {
@@ -144,113 +147,166 @@ export function benchForAgent(resolved: ResolvedBench, words: string, problems: 
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
-/** What marks a key as a station camera's, as the bench writes one. */
-const CAMERA_PREFIX = 'camera:';
-/** Whether what was said is written as a key: the bench takes one as it is, on the bench yet or not. */
-const writtenAsKey = (said: unknown, prefix: string): boolean => typeof said === 'string' && said.startsWith(prefix) && said.length > prefix.length;
+const quoted = (names: readonly string[]): string => names.map((name) => `"${name}"`).join(', ');
+/** What was said, where anything was: a field left out and one said as null are both nothing said. */
+const given = (value: unknown): boolean => value !== undefined && value !== null;
+/** Whether what was said is written as a robot's key: the bench takes one as it is, on the bench yet or not. */
+const writtenAsKey = (said: unknown): said is string => typeof said === 'string' && said.startsWith(ROBOT_PREFIX) && said.length > ROBOT_PREFIX.length;
+
+/** The verbs that change a bench, each with the fields it takes, in the order they are said. */
+export const BENCH_VERBS: Readonly<Record<string, readonly string[]>> = {
+  'bench.place': ['thing', 'on', 'link', 'at', 'up', 'front'],
+  'bench.set': ['thing', 'label', 'hidden', 'model', 'role', 'jointMotors'],
+  'bench.paint': ['thing', 'link', 'body', 'servos', 'plate'],
+  'bench.remove': ['thing'],
+  'bench.link': ['from', 'to'],
+  'bench.unlink': ['from', 'to'],
+  'bench.reset': [],
+};
+
+/** What `bench.set` says of a robot alone: a station camera has none of them. */
+const OF_A_ROBOT = ['model', 'role', 'jointMotors'] as const;
+
+/** The one operation a verb comes to, as the bench's engine reads it; or why the verb as said comes to none. */
+export type OperationRead = { operation: Record<string, unknown> } | { problem: string };
 
 /**
- * The operations of a `bench.apply` with what they name found on the bench:
- * a robot or a station camera named by its label is given its key, which is
- * what the bench keeps a thing by, and the link a place names on a robot
- * the console has a description of is written as the description writes it.
- * What is written as a key is left as it is, since a thing may be said of
- * before its station shows it. The labels are the bench's as it stood
- * before the call.
- *
- * An operation that names what is not there is left out: `problems` has
- * why, by the operation's place in the list counted from 0, and `operations`
- * has null in its place, so that the bench numbers the rest as the call did.
+ * Reads one verb of the bench into the operation it comes to. What it names
+ * is found on the bench as it stood before the call: the thing by its label
+ * or its key, robot or station camera alike (`thingNamed`); the robot a
+ * place is on, and the two a link joins, the same way; and a link of a robot
+ * the console has a description of as the description writes it. What is
+ * written as a key is left as it is, since a thing may be said of before
+ * its station shows it. `materials` gives what a thing was said to be made
+ * of, by its key: `bench.paint` says the parts of one thing anew and keeps
+ * the rest. Whether a place can be, and whether a material is one, is the
+ * engine's to say.
  */
-export function operationsNamed(
-  operations: readonly unknown[],
-  bench: Pick<BenchForAgent, 'robots' | 'cameras'>,
-  site: string,
-): { operations: unknown[]; problems: Map<number, string> } {
-  const problems = new Map<number, string>();
-  // What is no text, or a key, is the bench's to judge.
-  const robotKey = (said: unknown): { key: unknown } | { problem: string } => {
-    if (typeof said !== 'string' || writtenAsKey(said, ROBOT_PREFIX)) {
+export function operationOf(method: string, params: unknown, bench: Pick<BenchForAgent, 'robots' | 'cameras'>, site: string, materials: (key: string) => MaterialsSaid): OperationRead {
+  const fields = BENCH_VERBS[method];
+  if (!fields) {
+    return { problem: `${JSON.stringify(method)} is no verb of the bench; they are ${Object.keys(BENCH_VERBS).join(', ')}` };
+  }
+  if (given(params) && !isRecord(params)) {
+    return { problem: fields.length === 0 ? `${JSON.stringify(method)} takes nothing` : `${JSON.stringify(method)} takes its arguments by name: ${quoted(fields)}` };
+  }
+  const asked = isRecord(params) ? params : {};
+  const unknown = Object.keys(asked).filter((field) => !fields.includes(field));
+  if (unknown.length > 0) {
+    // On /rpc the site is not one of the parameters, and is easily written among them.
+    const beside = unknown.includes('site') ? ': the site travels beside the parameters, not among them' : '';
+    return { problem: `${JSON.stringify(method)} takes ${fields.length === 0 ? 'nothing' : quoted(fields)}; not ${quoted(unknown)}${beside}` };
+  }
+  /** The robot a field names, by its key. */
+  const robotIn = (field: string): { key: string } | { problem: string } => {
+    const said = asked[field];
+    if (writtenAsKey(said) && !bench.robots.some((robot) => robot.key === said)) {
       return { key: said };
     }
     const found = robotNamed(said, bench.robots, site);
-    return 'problem' in found ? found : { key: found.robot.key };
+    return 'problem' in found ? { problem: `"${field}": ${found.problem}` } : { key: found.robot.key };
   };
-  const cameraKey = (said: unknown): { key: unknown } | { problem: string } => {
-    if (typeof said !== 'string' || writtenAsKey(said, CAMERA_PREFIX)) {
-      return { key: said };
+  /** A link of a robot as its description writes it; as it was said, of a robot the console has no description of. */
+  const linkOf = (said: unknown, robot: string): { link: unknown } | { problem: string } => {
+    const described = bench.robots.find((one) => one.key === robot);
+    if (typeof said !== 'string' || !described || described.links.length === 0) {
+      return { link: said };
     }
-    const found = stationCameraNamed(said, bench.cameras, site);
-    return 'problem' in found ? found : { key: found.camera.key };
+    const found = linkNamed(said, { ...described, device: { links: described.links, motors: [] } });
+    return 'problem' in found ? { problem: `"link": ${found.problem}` } : found;
   };
-  const placeNamed = (place: Record<string, unknown>): { place: Record<string, unknown> } | { problem: string } => {
-    if (place.on === undefined || place.on === ON_BENCH) {
-      return { place };
+  if (method === 'bench.reset') {
+    return { operation: { op: 'reset' } };
+  }
+  if (method === 'bench.link' || method === 'bench.unlink') {
+    const from = robotIn('from');
+    if ('problem' in from) {
+      return from;
     }
-    const on = robotKey(place.on);
-    if ('problem' in on) {
-      return on;
+    const to = robotIn('to');
+    if ('problem' in to) {
+      return to;
     }
-    const robot = bench.robots.find((one) => one.key === on.key);
-    // A link is one of the robot's description; of a robot the console has none of, the name stands as written.
-    if (typeof place.link !== 'string' || !robot || robot.links.length === 0) {
-      return { place: { ...place, on: on.key } };
+    if (from.key === to.key) {
+      return { problem: `a link goes from one robot to another: "from" and "to" both name ${from.key}` };
     }
-    const link = linkNamed(place.link, { ...robot, device: { links: robot.links, motors: [] } });
-    return 'problem' in link ? link : { place: { ...place, on: on.key, link: link.link } };
-  };
-  const named = operations.map((raw, index) => {
-    if (!isRecord(raw)) {
-      return raw;
-    }
-    const left = (problem: string): null => {
-      problems.set(index, problem);
-      return null;
-    };
-    switch (raw.op) {
-      case 'set':
-      case 'remove':
-      case 'setCamera':
-      case 'removeCamera': {
-        const key = raw.op === 'set' || raw.op === 'remove' ? robotKey(raw.key) : cameraKey(raw.key);
-        if ('problem' in key) {
-          return left(key.problem);
-        }
-        const change = raw.change;
-        if (!isRecord(change) || !isRecord(change.place)) {
-          return { ...raw, key: key.key };
-        }
-        const place = placeNamed(change.place);
-        return 'problem' in place ? left(place.problem) : { ...raw, key: key.key, change: { ...change, place: place.place } };
+    return { operation: { op: method === 'bench.link' ? 'link' : 'unlink', from: from.key, to: to.key } };
+  }
+  const found = thingNamed(asked.thing, bench.robots, bench.cameras, site);
+  if ('problem' in found) {
+    return { problem: `"thing": ${found.problem}` };
+  }
+  const { thing, key } = found;
+  const label = (thing === 'robot' ? bench.robots : bench.cameras).find((one) => one.key === key)?.label ?? key;
+  const set = thing === 'robot' ? 'set' : 'setCamera';
+  switch (method) {
+    case 'bench.remove':
+      return { operation: { op: thing === 'robot' ? 'remove' : 'removeCamera', key } };
+    case 'bench.set': {
+      const change = Object.fromEntries(fields.filter((field) => field !== 'thing' && asked[field] !== undefined).map((field) => [field, asked[field]]));
+      if (Object.keys(change).length === 0) {
+        return { problem: '"bench.set" says what a thing is: name its "label" or "hidden", or for a robot its "model", "role" or "jointMotors"' };
       }
-      case 'link':
-      case 'unlink': {
-        const from = robotKey(raw.from);
-        const to = robotKey(raw.to);
-        if ('problem' in from) {
-          return left(from.problem);
-        }
-        return 'problem' in to ? left(to.problem) : { ...raw, from: from.key, to: to.key };
+      const robots = OF_A_ROBOT.filter((field) => field in change);
+      if (thing === 'camera' && robots.length > 0) {
+        return { problem: `${quoted(robots)} ${robots.length === 1 ? 'is' : 'are'} said of a robot; ${label} is a station camera, of which "label" and "hidden" are said` };
       }
-      default:
-        return raw;
+      return { operation: { op: set, key, change } };
     }
-  });
-  return { operations: named, problems };
+    case 'bench.place': {
+      const place: Record<string, unknown> = Object.fromEntries(fields.filter((field) => field !== 'thing' && given(asked[field])).map((field) => [field, asked[field]]));
+      // A call that names the thing alone takes its place back.
+      if (Object.keys(place).length === 0) {
+        return { operation: { op: set, key, change: { place: null } } };
+      }
+      const onRobot = 'on' in place && place.on !== ON_BENCH;
+      if (onRobot) {
+        const on = robotIn('on');
+        if ('problem' in on) {
+          return { problem: `${on.problem}; "on" is "bench", or a robot by its label or its key` };
+        }
+        place.on = on.key;
+      }
+      if ('link' in place) {
+        if (!onRobot) {
+          return { problem: '"link" names a link of the robot the thing is on: say that robot as "on"' };
+        }
+        const link = linkOf(place.link, place.on as string);
+        if ('problem' in link) {
+          return link;
+        }
+        place.link = link.link;
+      }
+      return { operation: { op: set, key, change: { place } } };
+    }
+    default: {
+      // `bench.paint`: the parts of the thing itself, or of one of a robot's links.
+      const parts = Object.fromEntries(ROBOT_PARTS.filter((part) => given(asked[part])).map((part) => [part, asked[part]]));
+      let link: string | null = null;
+      if (given(asked.link)) {
+        if (thing === 'camera') {
+          return { problem: `${label} is a station camera, which has no links: "link" names one of a robot's` };
+        }
+        const named = linkOf(asked.link, key);
+        if ('problem' in named) {
+          return named;
+        }
+        if (typeof named.link !== 'string' || named.link.trim() === '') {
+          return { problem: '"link" is the name of one of the robot\'s links, as bench.describe lists them' };
+        }
+        link = named.link.trim();
+      }
+      // The parts a thing has are said here, in the verb's own words; what a material is, is the engine's to say.
+      const has: readonly string[] = thing === 'camera' ? partsOf('camera') : link === null ? ROBOT_PARTS : LINK_PARTS;
+      const wrong = Object.keys(parts).filter((part) => !has.includes(part));
+      if (wrong.length > 0) {
+        const whose = thing === 'camera' ? `${label} is a station camera, which has ${quoted(has)} and no other part: it is drawn flat, in its colour` : `a link has ${quoted(has)}: the plate is the robot's, under its base`;
+        return { problem: `${quoted(wrong)} ${wrong.length === 1 ? 'is' : 'are'} no part of it; ${whose}` };
+      }
+      return { operation: { op: set, key, change: { materials: painted(materials(key), link, parts) } } };
+    }
+  }
 }
 
-/**
- * What a `bench.apply` could not make, in the order of its operations: what
- * the bench said of each, and for an operation left out for what it named
- * (`operationsNamed`), why, in place of the bench's word for an operation
- * that is not there.
- */
-export function applyProblems(said: readonly string[], named: ReadonlyMap<number, string>): string[] {
-  const placeOf = (problem: string): number => Number(/^operation (\d+)/.exec(problem)?.[1] ?? 0) - 1;
-  return [
-    ...said.filter((problem) => !named.has(placeOf(problem))).map((problem) => ({ at: placeOf(problem), problem })),
-    ...[...named].map(([at, problem]) => ({ at, problem: `operation ${at + 1}: ${problem}` })),
-  ]
-    .sort((a, b) => a.at - b.at)
-    .map((entry) => entry.problem);
-}
+/** What the bench's engine said it could not make of a verb's one operation, without the number it gives an operation in a list. */
+export const problemsSaid = (problems: readonly string[]): string[] => problems.map((problem) => problem.replace(/^operation \d+: /, ''));

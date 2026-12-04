@@ -23,9 +23,21 @@ import { viewsCall } from './views.ts';
 import { benchForAgent } from './bench.ts';
 import { Holding } from './held.ts';
 import { panelAsked, type Screen } from './picture.ts';
-import { panelsOf } from '../console/panels.ts';
+import { panelsOf, type Panel } from '../console/panels.ts';
 import { qualified } from '../console/sites.ts';
 import { PANEL_ASK } from '../../shared/agent-methods.ts';
+
+/**
+ * The panels of the screen as the console last drew it: the tree's
+ * components, each with the rectangle and the title the scene last built
+ * gave it. A call that names a panel, to change the tree or to picture it,
+ * finds it among these.
+ */
+function panelsOn(model: ConsoleModel): Panel[] {
+  // As the scene makes the default tree: from what each site has.
+  const tree = model.layout ?? defaultTree(model.sites.map((site) => ({ id: site.id, ...site.devices() })));
+  return panelsOf(tree, model.screen?.placed ?? [], model.screen?.sites ?? [], model.sites.map((site) => site.id));
+}
 
 /** How many signals an agent is told of, the ones that move most first: the rest are in the console's list. */
 const MOST_SIGNALS = 80;
@@ -208,6 +220,8 @@ export function agentWorld(model: ConsoleModel): World {
       // What the station said, what the console assumed, and what someone said: each told apart, so that an
       // agent knows what is its place to change.
       describe: () => benchForAgent(session.bench.resolved, session.bench.describe(), session.bench.configProblems(), model.drawnStyle),
+      // As it was said, of a robot or a station camera: a thing's parts are said anew one thing at a time, and the rest kept.
+      materials: (key: string) => session.bench.config.things[key]?.materials ?? session.bench.config.cameras[key]?.materials ?? {},
       // Each change is drawn at once, not with the station's next frame (`benchEdited`).
       apply: (operations: unknown[]) => {
         const before = session.bench.config;
@@ -259,6 +273,7 @@ export function agentWorld(model: ConsoleModel): World {
       return { nowMs: model.changes.now(), change: model.changes.latest, drawn: Math.min(model.drawn.change, model.changes.latest), ...(waiting > 0 ? { waiting } : {}) };
     },
     library: () => ({ define: (value, problems) => model.defineKind(value, problems), remove: (name) => model.removeKind(name) }),
+    panels: () => panelsOn(model),
     layout: () => {
       // As the console makes the default tree: from what each site has.
       return {
@@ -270,19 +285,11 @@ export function agentWorld(model: ConsoleModel): World {
   };
 }
 
-/**
- * The screen as the console last drew it, for a picture of one panel: the
- * tree's components, each with the rectangle and the title the scene last
- * built gave it.
- */
+/** The screen as the console last drew it, for a picture of one panel: its panels, and a station camera's frame. */
 export function agentScreen(model: ConsoleModel): Screen {
   return {
     sites: () => model.sites.map((site) => site.id),
-    panels: () => {
-      // As the scene makes the default tree: from what each site has.
-      const tree = model.layout ?? defaultTree(model.sites.map((site) => ({ id: site.id, ...site.devices() })));
-      return panelsOf(tree, model.screen?.placed ?? [], model.screen?.sites ?? [], model.sites.map((site) => site.id));
-    },
+    panels: () => panelsOn(model),
     frame: async (site, key, scale, format) => {
       const ask = model.frame;
       if (!ask) {
@@ -335,7 +342,7 @@ export function attachAgentLink(world: World, screen: Screen): () => void {
   /** Makes a call as it stands when it is made, and tells whoever waits on events what it changed. */
   const made = async (call: Pick<AgentCall, 'method' | 'params' | 'site'>): Promise<AgentAnswer> => {
     const answer = await answerOf(call.method, call.params, call.site);
-    if (answer.ok && (call.method.startsWith('layout.') || call.method === 'bench.orbit' || call.method === 'console.restore')) {
+    if (answer.ok && (call.method.startsWith('layout.') || call.method === 'console.restore')) {
       // Whatever changed the tree is told to whoever waits on events, with what it is now.
       const tree = world.layout().tree;
       agent.event('layout', { by: call.method, tree: tree ? treeToJson(tree) : null });

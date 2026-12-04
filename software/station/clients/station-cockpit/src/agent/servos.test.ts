@@ -87,6 +87,7 @@ function worldWith(servos: ServoWorld, changes = new ChangeLog()): World {
     stamp: () => ({ nowMs: changes.now(), change: changes.latest, drawn: changes.latest }),
     restore: () => ({ problem: 'not in this test' }),
     library: () => ({ define: () => null, remove: () => false }),
+    panels: () => [],
     layout: () => ({
       tree: null,
       defaultTree: () => ({ kind: 'bench' }) as never,

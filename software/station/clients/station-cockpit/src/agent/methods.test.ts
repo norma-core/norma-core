@@ -16,6 +16,10 @@ import { alteredSince, differing, putBackSaid, type Arrangement } from '../conso
 import type { SettleReport } from '../hud/settle.ts';
 import { defineKind } from '../layout/custom.ts';
 import { removeKind } from '../layout/kinds.ts';
+import { panelsOf } from '../console/panels.ts';
+import { MODELS } from '../bench/models.ts';
+import { MODEL_NAMES } from '../../electron/mcp.ts';
+import { goneSaid } from '../../shared/agent-methods.ts';
 
 const station: StationForAgent = {
   endpoint: 'bench-a.lan:8889',
@@ -124,6 +128,7 @@ function fakeBench(drawn: DrawnStyle | null = null, note: Note = () => undefined
       }
       return { problems: made.problems, changed };
     },
+    materials: (key: string) => said.things[key]?.materials ?? said.cameras[key]?.materials ?? {},
     /** What was said of it, as an arrangement keeps it; and the whole of it put as it was said before. */
     said: () => said,
     put: (config: BenchConfig) => {
@@ -184,6 +189,22 @@ const fakeViews = (note: Note = () => undefined, site = 'arc'): ViewWorld => {
   };
 };
 
+/**
+ * The panels of a tree as the screen has them once a scene is built, for the
+ * sites given: a robot's and a camera's headed by its label, as its site's
+ * bench has it. No scene has given any a rectangle.
+ */
+const panelsFor = (tree: LayoutNode, sites: readonly SiteWorld[]) =>
+  panelsOf(
+    tree,
+    [],
+    sites.map((one) => {
+      const told = one.bench().describe();
+      return { id: one.id, robots: told.robots.map((robot) => ({ id: robot.key, label: robot.label })), cameras: told.cameras, thermals: [], timeline: null, lanes: [] } as never;
+    }),
+    sites.map((one) => one.id),
+  );
+
 /** What the calls to seek and to return to live asked of the world, in their order. */
 const sought: { seek: [number, string[]] | null; live: string[] | null }[] = [];
 
@@ -237,8 +258,10 @@ function world(others: string[] = []): World & {
     };
   });
   const every = [site, ...rest];
+  const made = (): LayoutNode => defaultTree({ cameras: ['camera:1'], robots: ['bus:A|0', 'bus:A|1'] });
   return {
     tree: () => tree,
+    panels: () => panelsFor(tree ?? made(), every),
     alsoBench: (id, one) => {
       benches.set(id, one);
       stood.set(0, arrangement());
@@ -315,7 +338,7 @@ function world(others: string[] = []): World & {
     }),
     layout: () => ({
       tree,
-      defaultTree: () => defaultTree({ cameras: ['camera:1'], robots: ['bus:A|0', 'bus:A|1'] }),
+      defaultTree: made,
       set: (next) => {
         // A tree that says what the one shown says is no change.
         if (JSON.stringify(next) !== JSON.stringify(tree)) {
@@ -527,7 +550,7 @@ describe('waiting for changes held for a later moment', () => {
       return { settled: true, waitedMs: 0, still: [] };
     });
     await found.hold('views.camera', T0 + 1000, 'the camera looks down', 0, 'arc');
-    await found.hold('layout.apply', T0 + 2000, 'the panels are arranged anew', 400);
+    await found.hold('layout.resize', T0 + 2000, 'the panels are arranged anew', 400);
     const said = result(await found.wait());
     // The change it waited for is the last of them made: it got its number at its moment, and glided 400 ms on.
     expect(said).toEqual({
@@ -550,9 +573,9 @@ describe('waiting for changes held for a later moment', () => {
   it('says what is still held and until when where the time asked for ends first', async () => {
     const found = waiting();
     await found.hold('views.camera', T0 + 60_000, 'the camera looks down', 0, 'arc');
-    await found.hold('layout.apply', T0 + 61_000, 'the panels are arranged anew');
+    await found.hold('layout.resize', T0 + 61_000, 'the panels are arranged anew');
     const said = result(await found.wait({ timeout: 1 }));
-    const still = [`views.camera for arc is held until ${clockOf(T0 + 60_000)}`, `layout.apply is held until ${clockOf(T0 + 61_000)}`];
+    const still = [`views.camera for arc is held until ${clockOf(T0 + 60_000)}`, `layout.resize is held until ${clockOf(T0 + 61_000)}`];
     expect(said).toEqual({
       done: false,
       change: 0,
@@ -561,7 +584,7 @@ describe('waiting for changes held for a later moment', () => {
       doneAtMs: null,
       waiting: [
         { atMs: T0 + 60_000, method: 'views.camera', site: 'arc' },
-        { atMs: T0 + 61_000, method: 'layout.apply' },
+        { atMs: T0 + 61_000, method: 'layout.resize' },
       ],
       words: `Not done after 1.0 s; still on its way: ${still.join('; ')}.`,
     });
@@ -601,22 +624,22 @@ describe('the list of changes', () => {
   it('lists what is held for a later moment after the changes, in the order of the moments', async () => {
     const found = waiting();
     const lamp = found.changes.record({ site: 'arc', robot: 'bus:A|0', said: 'label is now "Lamp"' }, { by: 'agent' })!;
-    await found.hold('layout.apply', T0 + 9000, 'the panels are arranged anew');
+    await found.hold('layout.resize', T0 + 9000, 'the panels are arranged anew');
     await found.hold('views.camera', T0 + 4200, 'the camera looks down', 0, 'arc');
     const waitingNow = [
       { atMs: T0 + 4200, method: 'views.camera', site: 'arc' },
-      { atMs: T0 + 9000, method: 'layout.apply' },
+      { atMs: T0 + 9000, method: 'layout.resize' },
     ];
     expect(result(call('console.changes', null, found.world))).toEqual({
       changes: [lamp],
       waiting: waitingNow,
-      words: [`1. ${clockOf(T0)}, the agent: arc, robot bus:A|0: label is now "Lamp"`, `Held until ${clockOf(T0 + 4200)}, in 4.2 s: views.camera for arc`, `Held until ${clockOf(T0 + 9000)}, in 9.0 s: layout.apply`].join('\n'),
+      words: [`1. ${clockOf(T0)}, the agent: arc, robot bus:A|0: label is now "Lamp"`, `Held until ${clockOf(T0 + 4200)}, in 4.2 s: views.camera for arc`, `Held until ${clockOf(T0 + 9000)}, in 9.0 s: layout.resize`].join('\n'),
     });
     // Where nothing was changed since, that is said first, and what is held after it.
     expect(result(call('console.changes', { since: 1 }, found.world))).toEqual({
       changes: [],
       waiting: waitingNow,
-      words: ['No change has been made since change 1.', `Held until ${clockOf(T0 + 4200)}, in 4.2 s: views.camera for arc`, `Held until ${clockOf(T0 + 9000)}, in 9.0 s: layout.apply`].join('\n'),
+      words: ['No change has been made since change 1.', `Held until ${clockOf(T0 + 4200)}, in 4.2 s: views.camera for arc`, `Held until ${clockOf(T0 + 9000)}, in 9.0 s: layout.resize`].join('\n'),
     });
   });
 
@@ -682,7 +705,7 @@ describe('the list of changes', () => {
 
   it('reads what a call just changed by the number its receipt gave', () => {
     const at = world();
-    const { receipt } = changed(call('layout.apply', { op: 'remove', kind: 'signals' }, at));
+    const { receipt } = changed(call('layout.remove', { panel: 'signals' }, at));
     expect(result(call('console.changes', { since: receipt.change - 1 }, at)).changes).toEqual([receipt]);
     // A read is no change.
     call('console.describe', null, at);
@@ -747,22 +770,22 @@ describe('going back to how the screen stood', () => {
     expect(result(call('console.changes', { since: 1 }, at)).words).toContain(said);
 
     // Back to the latest change there is nothing to put back: what it dropped is the change, and not that nothing changed.
-    await at.held().answer({ method: 'bench.orbit', atMs: soon }, never);
+    await at.held().answer({ method: 'bench.set', atMs: soon }, never);
     const only = result(call('console.restore', { to: 2 }, at));
     expect(only).toEqual({
-      receipt: { change: 3, by: 'agent', atMs: expect.any(Number), doneAtMs: expect.any(Number), changed: [{ said: `the change held for a later moment is dropped, unmade: bench.orbit at ${clockOf(soon)}` }] },
-      words: `Change 3: the change held for a later moment is dropped, unmade: bench.orbit at ${clockOf(soon)}.`,
-      dropped: [{ atMs: soon, method: 'bench.orbit' }],
+      receipt: { change: 3, by: 'agent', atMs: expect.any(Number), doneAtMs: expect.any(Number), changed: [{ said: `the change held for a later moment is dropped, unmade: bench.set at ${clockOf(soon)}` }] },
+      words: `Change 3: the change held for a later moment is dropped, unmade: bench.set at ${clockOf(soon)}.`,
+      dropped: [{ atMs: soon, method: 'bench.set' }],
     });
     // The arrangement stood through it: going back to before it finds nothing to put back, and holds nothing again.
     expect(result(call('console.restore', { to: 2 }, at))).toEqual({ words: 'Nothing changed: the console was already as asked.' });
     expect(at.held().waiting()).toEqual([]);
 
     // A restore that is refused drops nothing.
-    await at.held().answer({ method: 'bench.orbit', atMs: soon }, never);
+    await at.held().answer({ method: 'bench.set', atMs: soon }, never);
     expect(call('console.restore', { to: 9 }, at)).toMatchObject({ ok: false });
     expect(call('console.restore', { to: '0' }, at)).toMatchObject({ ok: false });
-    expect(at.held().waiting()).toEqual([{ atMs: soon, method: 'bench.orbit' }]);
+    expect(at.held().waiting()).toEqual([{ atMs: soon, method: 'bench.set' }]);
   });
 
   it('says the sites it left for not being the ones there were then, in its words and in warnings, by id', () => {
@@ -786,54 +809,63 @@ describe('going back to how the screen stood', () => {
   });
 });
 
+/** The methods there are, in the order the console tells of them. */
+const METHOD_NAMES = [
+  'agent.describe',
+  'console.describe',
+  'console.wait',
+  'console.changes',
+  'console.restore',
+  'library.list',
+  'component.define',
+  'component.remove',
+  'layout.get',
+  'layout.set',
+  'layout.place',
+  'layout.move',
+  'layout.swap',
+  'layout.remove',
+  'layout.resize',
+  'layout.options',
+  'layout.replace',
+  'sites.add',
+  'sites.remove',
+  'sites.seek',
+  'sites.live',
+  'signals.pin',
+  'signals.unpin',
+  'signals.history',
+  'layout.reset',
+  'bench.describe',
+  'bench.place',
+  'bench.set',
+  'bench.paint',
+  'bench.remove',
+  'bench.link',
+  'bench.unlink',
+  'bench.reset',
+  'servos.list',
+  'servos.move',
+  'servos.pose',
+  'servos.release',
+  'views.list',
+  'views.camera',
+  'views.view',
+  'views.remove',
+  'views.visibility',
+];
+
 describe('what an agent is told of the station and the library', () => {
   it('is told the methods there are, with what each takes', () => {
     const said = result(call('agent.describe'));
-    expect(said.map((entry: { method: string }) => entry.method)).toEqual([
-      'agent.describe',
-      'console.describe',
-      'console.wait',
-      'console.changes',
-      'console.restore',
-      'library.list',
-      'component.define',
-      'component.remove',
-      'layout.get',
-      'layout.set',
-      'layout.apply',
-      'sites.add',
-      'sites.remove',
-      'sites.seek',
-      'sites.live',
-      'signals.pin',
-      'signals.unpin',
-      'signals.history',
-      'layout.reset',
-      'bench.describe',
-      'bench.apply',
-      'bench.orbit',
-      'servos.list',
-      'servos.move',
-      'servos.pose',
-      'servos.release',
-      'views.list',
-      'views.camera',
-      'views.view',
-      'views.remove',
-      'views.visibility',
-    ]);
+    expect(said.map((entry: { method: string }) => entry.method)).toEqual(METHOD_NAMES);
     // The moment a seek shows is "toMs" or "ago": "atMs" says when a change is to be made, and is no parameter of any method.
     expect(said.find((entry: { method: string }) => entry.method === 'sites.seek').params).toContain('"toMs"');
     expect(said.find((entry: { method: string }) => entry.method === 'sites.seek').params).toContain('"ago"');
     expect(said.filter((entry: { params: string }) => entry.params.includes('atMs'))).toEqual([]);
-    expect(said.find((entry: { method: string }) => entry.method === 'bench.orbit').params).toContain('azimuth');
-    expect(call('station.fly')).toEqual({
-      ok: false,
-      error: {
-        message:
-          'there is no method "station.fly"; the methods are agent.describe, console.describe, console.wait, console.changes, console.restore, library.list, component.define, component.remove, layout.get, layout.set, layout.apply, sites.add, sites.remove, sites.seek, sites.live, signals.pin, signals.unpin, signals.history, layout.reset, bench.describe, bench.apply, bench.orbit, servos.list, servos.move, servos.pose, servos.release, views.list, views.camera, views.view, views.remove, views.visibility',
-      },
-    });
+    // The orbit is said where the one method that takes it is.
+    expect(said.find((entry: { method: string }) => entry.method === 'views.camera').params).toContain('azimuth');
+    expect(call('station.fly')).toEqual({ ok: false, error: { message: `there is no method "station.fly"; the methods are ${METHOD_NAMES.join(', ')}` } });
     // There is one way back, console.restore: the calls that took a tree's or a bench's last change back are no methods, under no name.
     for (const gone of ['layout.undo', 'layout.redo', 'bench.undo', 'bench.redo']) {
       const refused = call(gone);
@@ -923,15 +955,15 @@ describe('an agent making a kind of component on the way', () => {
     const said = result(call('library.list')).kinds.find((kind: { kind: string }) => kind.kind === 'servo-panel');
     expect(said).toMatchObject({ kind: 'servo-panel', keyed: 'robot', defined: true, title: 'Servos of $label', least: { w: 160, h: 120 }, queues: ['ST3215_INFERENCE'], several: true });
     expect(said.parts.column).toHaveLength(2);
-    const placing = changed(call('layout.apply', { op: 'place', component: { kind: 'servo-panel', key: 'bus:A|0' }, beside: { kind: 'bench' }, side: 'right' }, at)).receipt;
+    const placing = changed(call('layout.place', { kind: 'servo-panel', key: 'bus:A|0', beside: 'bench', side: 'right' }, at)).receipt;
     const placed = layoutOf(at);
     expect(JSON.stringify(placed.tree)).toContain('"kind":"servo-panel","key":"bus:A|0"');
     expect(placed.sketch.join('\n')).toContain('servo-panel bus:A|0');
     // Placed by a key the station has not: refused, as a camera or a robot would be.
-    const refused = call('layout.apply', { op: 'place', component: { kind: 'servo-panel', key: 'bus:Z|9' }, side: 'left' }, at);
+    const refused = call('layout.place', { kind: 'servo-panel', key: 'bus:Z|9', side: 'left' }, at);
     expect(refused.ok).toBe(false);
     expect(refused.ok === false && refused.error.problems).toEqual(['the station has no robot bus:Z|9 for a servo-panel']);
-    expect(call('layout.apply', { op: 'place', component: { kind: 'servo-panel' }, side: 'left' }, at).ok).toBe(false);
+    expect(call('layout.place', { kind: 'servo-panel', side: 'left' }, at).ok).toBe(false);
     // And taken away, but not while one is on the screen.
     expect(call('component.remove', { name: 'servo-panel' }, at)).toEqual({ ok: false, error: { message: 'a servo-panel is on the screen: take it out of the tree first' } });
     // The screen as it stood before the panel was placed: the kind is defined still, and nothing shows it.
@@ -1020,19 +1052,31 @@ describe('an agent changing the screen', () => {
     expect(asThermal.ok === false && asThermal.error.problems).toEqual(["the station's camera camera:1 records pictures of light, not heat: it is placed as a camera"]);
   });
 
-  it('places a component by the label of its robot or its camera, in a tree and in an edit', () => {
+  it('places a component by the label of its robot or its camera, in a tree and in a verb', () => {
     // Catches a component placed by its key alone: the camera a person calls "Camera 1" had to be looked up before it could be shown.
     const at = world();
     changed(call('layout.set', { row: [{ kind: 'bench', weight: 2 }, { kind: 'camera', key: 'Camera 1' }, { kind: 'robot', key: 'so-101 leader' }] }, at));
     // The tree keeps each by its key.
     expect(layoutOf(at).tree).toEqual({ row: [{ kind: 'bench', weight: 2 }, { kind: 'camera', key: 'camera:1' }, { kind: 'robot', key: 'bus:A|1' }] });
-    changed(call('layout.apply', { edits: [{ op: 'remove', kind: 'robot', key: 'SO-101 leader' }, { op: 'place', component: { kind: 'robot', key: 'SO-101 follower' }, beside: { kind: 'camera', key: 'Camera 1' }, side: 'left' }] }, at));
+    // A panel is named by the title it shows, which is its robot's or its camera's label; a component brought, by the label too.
+    changed(call('layout.remove', { panel: 'SO-101 leader' }, at));
+    changed(call('layout.place', { kind: 'robot', key: 'so-101 follower', beside: 'Camera 1', side: 'left' }, at));
     expect(layoutOf(at).tree).toEqual({ row: [{ kind: 'bench', weight: 2 }, { kind: 'robot', key: 'bus:A|0' }, { kind: 'camera', key: 'camera:1' }] });
     // A name that finds nothing is refused as a key the station has not, with what there is to name.
     const refused = call('layout.set', { row: [{ kind: 'bench' }, { kind: 'camera', key: 'Camera 9' }] }, at);
     expect(refused.ok === false && refused.error.problems).toEqual(['the station has no camera Camera 9', 'there is no station camera "Camera 9" on site arc; its station cameras are Camera 1']);
-    const unmoved = call('layout.apply', { op: 'remove', kind: 'robot', key: 'the middle arm' }, at);
-    expect(unmoved.ok === false && unmoved.error.problems).toEqual(['nothing on the screen is robot the middle arm', 'there is no robot "the middle arm" on site arc; its robots are SO-101 follower, SO-101 leader']);
+    expect(call('layout.place', { kind: 'robot', key: 'the middle arm', side: 'left' }, at)).toEqual({
+      ok: false,
+      error: {
+        message: 'the tree was not changed: what the call names cannot be placed',
+        problems: ['the station has no robot the middle arm', 'there is no robot "the middle arm" on site arc; its robots are SO-101 follower, SO-101 leader'],
+      },
+    });
+    // And a panel that is not there, with what the site's panels are called.
+    expect(call('layout.remove', { panel: 'the middle arm' }, at)).toEqual({
+      ok: false,
+      error: { message: '"panel": there is no panel "the middle arm" on site arc; its panels are bench, robot bus:A|0 (SO-101 follower), camera camera:1 (Camera 1)' },
+    });
   });
 
   it('is refused a tree that names what the station does not have, and told what, without losing the one shown', () => {
@@ -1048,17 +1092,17 @@ describe('an agent changing the screen', () => {
     expect(result(call('layout.get', null, at)).default).toBe(true);
   });
 
-  it('applies edits one at a time, and a change is taken back by restoring to the number before it', () => {
+  it('changes the tree a verb a call, and a change is taken back by restoring to the number before it', () => {
     const at = world();
-    expect(changed(call('layout.apply', { op: 'resize', kind: 'bench', weight: 1 }, at)).receipt.change).toBe(1);
+    expect(changed(call('layout.resize', { panel: 'bench', weight: 1 }, at)).receipt.change).toBe(1);
     const resized = layoutOf(at).tree;
     expect(resized.column[0].column[0].row[0]).toEqual({ kind: 'bench', weight: 1 });
-    // Several edits in one call are one change.
-    const moved = changed(call('layout.apply', { edits: [{ op: 'remove', kind: 'timeline' }, { op: 'place', component: { kind: 'timeline' }, side: 'below' }] }, at)).receipt;
+    // A panel moved is one call and one change, where it was two edits in a list: taken out, and placed again beside the whole screen. It keeps its weight.
+    const moved = changed(call('layout.move', { panel: 'timeline', side: 'below' }, at)).receipt;
     expect(moved.change).toBe(2);
     const rearranged = layoutOf(at).tree;
     expect(rearranged).toEqual({
-      column: [{ column: [{ row: [{ kind: 'bench', weight: 1 }, { kind: 'camera', key: 'camera:1', weight: 1 }], weight: 3 }, { kind: 'signals', min: 142 }] }, { kind: 'timeline' }],
+      column: [{ column: [{ row: [{ kind: 'bench', weight: 1 }, { kind: 'camera', key: 'camera:1', weight: 1 }], weight: 3 }, { kind: 'signals', min: 142 }] }, { kind: 'timeline', weight: 0.15 }],
     });
     // Taking one back is a change of its own, with a receipt that says what it put back and whose change that was; the tree is read back.
     const back = changed(call('console.restore', { to: moved.change - 1 }, at)).receipt;
@@ -1081,32 +1125,189 @@ describe('an agent changing the screen', () => {
     expect(at.changes().latest).toBe(6);
   });
 
-  it('is refused an edit that changes nothing, or names what is not there, and told why', () => {
+  it('is refused a verb that names what is not there, or what cannot be placed, and told why', () => {
     const at = world();
-    expect(call('layout.apply', { op: 'resize', kind: 'camera', key: 'camera:9', weight: 2 }, at)).toEqual({
+    expect(call('layout.resize', { panel: 'camera camera:9', weight: 2 }, at)).toEqual({
       ok: false,
-      error: { message: 'nothing in the tree was changed', problems: ['nothing on the screen is camera camera:9'] },
+      error: { message: '"panel": there is no panel "camera camera:9" on site arc; its panels are bench, camera camera:1 (Camera 1), signals, timeline' },
     });
-    expect(call('layout.apply', { edits: [] }, at).ok).toBe(false);
-    // A robot the station does not have cannot be placed, even by an edit that otherwise could be made.
-    expect(call('layout.apply', { op: 'place', component: { kind: 'robot', key: 'bus:Z|9' }, side: 'right' }, at)).toEqual({
+    // A robot the station does not have cannot be placed.
+    expect(call('layout.place', { kind: 'robot', key: 'bus:Z|9', side: 'right' }, at)).toEqual({
       ok: false,
-      error: { message: 'the tree was not changed: some of what the edits name cannot be placed', problems: ['the station has no robot bus:Z|9'] },
+      error: { message: 'the tree was not changed: what the call names cannot be placed', problems: ['the station has no robot bus:Z|9'] },
     });
     expect(at.tree()).toBeNull();
   });
 
-  it('changes the tree where an edit could mostly be made, and says what it could not', () => {
+  it('makes a verb whole or not at all: a field it does not take refuses the call', () => {
+    // Catches a call half made: a list of edits made what it could and said the rest beside the change, and an agent that did not read on thought all of it done.
     const at = world();
-    const said = changed(call('layout.apply', { op: 'resize', kind: 'bench', weight: 1, colour: 'red' }, at));
-    expect(said.warnings).toEqual(['"resize" takes op, kind, key, site, weight, min; not "colour"']);
-    expect(said.words).toContain('Not everything asked for was done: "resize" takes op, kind, key, site, weight, min; not "colour".');
-    expect(JSON.parse(JSON.stringify(treeToJson(at.tree()!))).column[0].column[0].row[0]).toEqual({ kind: 'bench', weight: 1 });
+    expect(call('layout.resize', { panel: 'bench', weight: 1, colour: 'red' }, at)).toEqual({ ok: false, error: { message: '"layout.resize" takes "panel", "weight", "min"; not "colour"' } });
+    // The site travels beside the parameters; written among them, the call is told so.
+    expect(call('layout.resize', { panel: 'bench', weight: 1, site: 'arc' }, at)).toEqual({
+      ok: false,
+      error: { message: '"layout.resize" takes "panel", "weight", "min"; not "site": the site travels beside the parameters, not among them' },
+    });
+    // Operations as data are no arguments of a verb, in a list or alone.
+    expect(call('layout.resize', { edits: [{ op: 'resize', kind: 'bench', weight: 1 }] }, at).ok).toBe(false);
+    expect(call('layout.resize', [{ panel: 'bench', weight: 1 }], at)).toEqual({ ok: false, error: { message: '"layout.resize" takes its arguments by name: "panel", "weight", "min"' } });
+    expect(at.tree()).toBeNull();
+    expect(at.changes().latest).toBe(0);
   });
 
-  it('gives the bench camera an orbit, read from what the agent wrote, with what was wrong with it', () => {
+  it('places a component beside a panel or beside the whole screen, and refuses one that is on the screen', () => {
     const at = world();
-    const said = changed(call('bench.orbit', { points: ['overhead', { name: 'the lamp', azimuth: 40, elevation: 20, distance: 0.5, target: { robot: 'bus:A|0' } }], dwell: 6 }, at));
+    const tree = () => layoutOf(at).tree;
+    changed(call('layout.set', { row: [{ kind: 'bench', weight: 2 }, { kind: 'camera', key: 'camera:1' }] }, at));
+    // Beside a panel, into the row the panel is in; with the options and the share it is given.
+    changed(call('layout.place', { kind: 'bench', key: 'close', options: { camera: 'main' }, beside: 'bench', side: 'right', weight: 0.5 }, at));
+    const row = [{ kind: 'bench', weight: 2 }, { kind: 'bench', key: 'close', options: { camera: 'main' }, weight: 0.5 }, { kind: 'camera', key: 'camera:1' }];
+    expect(tree()).toEqual({ row });
+    // Beside the whole screen where no panel is named.
+    changed(call('layout.place', { kind: 'timeline', side: 'below' }, at));
+    expect(tree()).toEqual({ column: [{ row }, { kind: 'timeline' }] });
+    // A component is on the screen once: one that is there is moved, however it is named.
+    expect(call('layout.place', { kind: 'timeline', side: 'above' }, at)).toEqual({ ok: false, error: { message: 'timeline is on the screen already: layout.move moves it' } });
+    expect(call('layout.place', { kind: 'camera', key: 'Camera 1', beside: 'bench', side: 'above' }, at)).toEqual({ ok: false, error: { message: 'camera camera:1 is on the screen already: layout.move moves it' } });
+    expect(call('layout.place', { kind: 'bench', key: 'close', side: 'above' }, at)).toEqual({ ok: false, error: { message: 'bench close is on the screen already: layout.move moves it' } });
+    // What the verb takes is said where it is missing or wrong.
+    expect(call('layout.place', { kind: 'signals' }, at)).toEqual({ ok: false, error: { message: '"side" is left, right, above, below: the side the component goes on' } });
+    expect(call('layout.place', { kind: 'signals', side: 'up' }, at)).toEqual({ ok: false, error: { message: '"side" is left, right, above, below: the side the component goes on; "up" is not one' } });
+    expect(call('layout.place', { side: 'left' }, at)).toEqual({ ok: false, error: { message: '"kind" is a kind of component, as library.list names them' } });
+    expect(call('layout.place', { kind: 'signals', side: 'left', weight: 0 }, at)).toEqual({ ok: false, error: { message: '"weight" is a number from 0.01 to 1000; 0 is not' } });
+    expect(call('layout.place', { kind: 'signals', side: 'left', options: 'big' }, at)).toEqual({ ok: false, error: { message: '"options" is what the kind takes, by name: { name: value, ... }' } });
+    expect(call('layout.place', { kind: 'bench', key: 7, side: 'left' }, at)).toEqual({ ok: false, error: { message: '"key" is text: which one of the kind, where the kind has several' } });
+    expect(call('layout.place', { kind: 'signals', side: 'left', besideSite: 'arc' }, at)).toEqual({ ok: false, error: { message: '"besideSite" is the site of the panel "beside" names, and goes with it' } });
+    expect(call('layout.place', { kind: 'signals', side: 'left', beside: 'nope' }, at)).toEqual({
+      ok: false,
+      error: { message: '"beside": there is no panel "nope" on site arc; its panels are bench, bench close, camera camera:1 (Camera 1), timeline' },
+    });
+    // A component as an object is no argument of the verb: its kind, its key and its options are.
+    expect(call('layout.place', { component: { kind: 'signals' }, side: 'left' }, at)).toEqual({
+      ok: false,
+      error: { message: '"layout.place" takes "kind", "key", "options", "beside", "besideSite", "side", "weight"; not "component"' },
+    });
+    // What cannot be placed is the library's and the station's to say.
+    expect(call('layout.place', { kind: 'weather', side: 'left' }, at)).toEqual({
+      ok: false,
+      error: { message: 'the tree was not changed: what the call names cannot be placed', problems: ['"weather" is not a kind in the library'] },
+    });
+    expect(call('layout.place', { kind: 'bench', key: 'far', options: { colour: 'red' }, side: 'left' }, at)).toEqual({
+      ok: false,
+      error: { message: 'the tree was not changed: what the call names cannot be placed', problems: ['a bench takes "orbit", "camera", "frustums" by way of options; not "colour"'] },
+    });
+    expect(tree()).toEqual({ column: [{ row }, { kind: 'timeline' }] });
+  });
+
+  it('moves a panel beside another or beside the whole screen, and has two change places', () => {
+    const at = world();
+    const tree = () => layoutOf(at).tree;
+    const camera = { kind: 'camera', key: 'camera:1', options: { still: true }, weight: 0.5 };
+    changed(call('layout.set', { row: [{ kind: 'bench', weight: 2 }, { column: [{ kind: 'camera', key: 'camera:1', options: { still: true } }, { kind: 'signals' }] }] }, at));
+    // Out of its column, which gives way to what is left in it; to the left of the bench, with its options and the share it is given.
+    changed(call('layout.move', { panel: 'Camera 1', beside: 'bench', side: 'left', weight: 0.5 }, at));
+    expect(tree()).toEqual({ row: [camera, { kind: 'bench', weight: 2 }, { kind: 'signals' }] });
+    // Two panels change places, and each has the share the other had.
+    changed(call('layout.swap', { panel: 'signals', with: 'bench' }, at));
+    expect(tree()).toEqual({ row: [camera, { kind: 'signals', weight: 2 }, { kind: 'bench' }] });
+    // Beside the whole screen where no panel is named, with the weight it had.
+    changed(call('layout.move', { panel: 'signals', side: 'below' }, at));
+    expect(tree()).toEqual({ column: [{ row: [camera, { kind: 'bench' }] }, { kind: 'signals', weight: 2 }] });
+    // A panel goes beside another, and changes places with another.
+    expect(call('layout.move', { panel: 'bench', beside: 'bench', side: 'left' }, at)).toEqual({
+      ok: false,
+      error: { message: 'bench cannot go beside itself: "beside" names another panel, or is left out for the whole screen' },
+    });
+    expect(call('layout.swap', { panel: 'bench', with: 'bench' }, at)).toEqual({ ok: false, error: { message: 'a panel changes places with another: "panel" and "with" both name bench' } });
+    expect(call('layout.move', { panel: 'bench' }, at)).toEqual({ ok: false, error: { message: '"side" is left, right, above, below: the side the component goes on' } });
+    expect(call('layout.move', { panel: 'bench', side: 'left', weight: 'wide' }, at)).toEqual({ ok: false, error: { message: '"weight" is a number from 0.01 to 1000; "wide" is not' } });
+    const unnamed = 'by its kind and key as layout.get draws it ("bench", "camera camera:top"), by the title it shows, or by its kind alone where its site has one of that kind';
+    expect(call('layout.move', { side: 'left' }, at)).toEqual({ ok: false, error: { message: `"layout.move" names a panel as "panel": ${unnamed}` } });
+    expect(call('layout.swap', { panel: 'bench' }, at)).toEqual({ ok: false, error: { message: `"layout.swap" names a panel as "with": ${unnamed}` } });
+    expect(call('layout.swap', { panel: 'bench', with: 4 }, at).ok).toBe(false);
+  });
+
+  it('gives a panel more or less room and its options, and takes one away, though not the last', () => {
+    const at = world();
+    const tree = () => layoutOf(at).tree;
+    changed(call('layout.set', { row: [{ kind: 'bench' }, { kind: 'camera', key: 'camera:1' }] }, at));
+    changed(call('layout.resize', { panel: 'bench', weight: 3, min: 400 }, at));
+    expect(tree().row[0]).toEqual({ kind: 'bench', weight: 3, min: 400 });
+    // One of the two alone leaves the other as it was.
+    changed(call('layout.resize', { panel: 'bench', min: 0 }, at));
+    expect(tree().row[0]).toEqual({ kind: 'bench', weight: 3, min: 0 });
+    expect(result(call('layout.resize', { panel: 'bench', weight: 3 }, at))).toEqual({ words: 'Nothing changed: the console was already as asked.' });
+    expect(call('layout.resize', { panel: 'bench' }, at)).toEqual({ ok: false, error: { message: '"layout.resize" changes the room a panel takes: name its "weight", its "min", or both' } });
+    expect(call('layout.resize', { panel: 'bench', weight: 5000 }, at)).toEqual({ ok: false, error: { message: '"weight" is a number from 0.01 to 1000; 5000 is not' } });
+    expect(call('layout.resize', { panel: 'bench', weight: 2, min: -1 }, at)).toEqual({ ok: false, error: { message: '"min" is a number from 0 to 100000; -1 is not' } });
+    expect(tree().row[0]).toEqual({ kind: 'bench', weight: 3, min: 0 });
+    // Options are all the panel has, unless they are added to those it has.
+    changed(call('layout.options', { panel: 'bench', options: { camera: 'top', frustums: 'all' } }, at));
+    changed(call('layout.options', { panel: 'bench', options: { frustums: ['close'] }, merge: true }, at));
+    expect(tree().row[0].options).toEqual({ camera: 'top', frustums: ['close'] });
+    changed(call('layout.options', { panel: 'bench', options: { orbit: { points: ['front'] } } }, at));
+    expect(tree().row[0].options).toEqual({ orbit: { points: ['front'] } });
+    expect(call('layout.options', { panel: 'bench' }, at)).toEqual({ ok: false, error: { message: '"options" is what the panel\'s kind takes, by name: { name: value, ... }' } });
+    expect(call('layout.options', { panel: 'bench', options: {}, merge: 'yes' }, at)).toEqual({ ok: false, error: { message: '"merge" is true or false: whether the options are added to those the panel has' } });
+    // What the panel's kind does not take is refused, and the panel keeps what it had.
+    expect(call('layout.options', { panel: 'bench', options: { colour: 'red' }, merge: true }, at)).toEqual({
+      ok: false,
+      error: { message: 'the tree was not changed: what the call names cannot be placed', problems: ['a bench takes "orbit", "camera", "frustums" by way of options; not "colour"'] },
+    });
+    expect(tree().row[0].options).toEqual({ orbit: { points: ['front'] } });
+    // A panel named by its kind alone, where its site has one of that kind, is taken away; what is left has the screen.
+    changed(call('layout.remove', { panel: 'camera' }, at));
+    expect(tree()).toEqual({ kind: 'bench', options: { orbit: { points: ['front'] } }, weight: 3, min: 0 });
+    expect(call('layout.remove', { panel: 'bench' }, at)).toEqual({
+      ok: false,
+      error: { message: 'the last panel of the screen is not taken away: layout.replace puts another in its place, and layout.reset shows the tree made from what is connected' },
+    });
+    expect(tree().kind).toBe('bench');
+  });
+
+  it('puts another component in a panel\'s place with its share, and tells the view with no key from the keyed ones', () => {
+    const at = world();
+    const tree = () => layoutOf(at).tree;
+    changed(call('layout.set', { row: [{ kind: 'bench', weight: 2 }, { kind: 'signals', weight: 0.5, min: 200 }] }, at));
+    // The robot by its label; the tree keeps its key, and the panel's share is the new component's.
+    changed(call('layout.replace', { panel: 'signals', withKind: 'robot', withKey: 'SO-101 leader' }, at));
+    expect(tree().row[1]).toEqual({ kind: 'robot', key: 'bus:A|1', weight: 0.5, min: 200 });
+    changed(call('layout.replace', { panel: 'SO-101 leader', withKind: 'bench', withKey: 'close', withOptions: { camera: 'main' } }, at));
+    const close = { kind: 'bench', key: 'close', options: { camera: 'main' } };
+    expect(tree().row).toEqual([{ kind: 'bench', weight: 2 }, { ...close, weight: 0.5, min: 200 }]);
+    // Catches "bench" meaning the first bench view in the tree: with the keyed one before it, the unkeyed one is still the one named.
+    changed(call('layout.swap', { panel: 'bench', with: 'bench close' }, at));
+    expect(tree().row).toEqual([{ ...close, weight: 2 }, { kind: 'bench', weight: 0.5, min: 200 }]);
+    changed(call('layout.resize', { panel: 'bench', weight: 1 }, at));
+    changed(call('layout.options', { panel: 'bench', options: { frustums: 'all' } }, at));
+    expect(tree().row).toEqual([{ ...close, weight: 2 }, { kind: 'bench', options: { frustums: 'all' }, weight: 1, min: 200 }]);
+    // One that is on the screen is not brought again in another's place; nor is the panel itself.
+    expect(call('layout.replace', { panel: 'bench', withKind: 'bench', withKey: 'close' }, at)).toEqual({
+      ok: false,
+      error: { message: 'bench close is on the screen already: layout.swap has two panels change places' },
+    });
+    expect(call('layout.replace', { panel: 'bench close', withKind: 'bench', withKey: 'close', withOptions: { camera: 'top' } }, at)).toEqual({
+      ok: false,
+      error: { message: 'bench close is on the screen already: it is the panel named, and layout.options gives a panel its options' },
+    });
+    expect(call('layout.replace', { panel: 'bench' }, at)).toEqual({ ok: false, error: { message: '"withKind" is a kind of component, as library.list names them' } });
+    expect(call('layout.replace', { panel: 'bench', withKind: 'camera', withKey: 7 }, at)).toEqual({ ok: false, error: { message: '"withKey" is text: which one of the kind, where the kind has several' } });
+    expect(call('layout.replace', { panel: 'bench', withKind: 'robot', withKey: 'bus:Z|9' }, at)).toEqual({
+      ok: false,
+      error: { message: 'the tree was not changed: what the call names cannot be placed', problems: ['the station has no robot bus:Z|9'] },
+    });
+    // A component as an object is no argument of the verb.
+    expect(call('layout.replace', { panel: 'bench', with: { kind: 'signals' } }, at)).toEqual({
+      ok: false,
+      error: { message: '"layout.replace" takes "panel", "withKind", "withKey", "withOptions", "withSite"; not "with"' },
+    });
+    expect(tree().row).toHaveLength(2);
+  });
+
+  it('gives the bench camera an orbit, read from what the agent wrote, with what was wrong with it', async () => {
+    const at = world();
+    // A call that names no camera is of the one the site's first bench view looks through.
+    const said = changed(await viewsCall('views.camera', { orbit: { points: ['overhead', { name: 'the lamp', azimuth: 40, elevation: 20, distance: 0.5, target: { robot: 'bus:A|0' } }], dwell: 6 } }, at));
     // The receipt names the view and the camera the orbit went to, and when the camera reaches its first point: the orbit itself is read with views.list.
     expect(said.receipt).toMatchObject({ doneAtMs: said.receipt.atMs + 2000, changed: [{ site: 'arc', view: 'default', camera: 'main' }] });
     expect(orbitToJson(at.site()!.views().cameras().find((entry) => entry.name === 'main')!.orbit)).toEqual({
@@ -1123,21 +1324,21 @@ describe('an agent changing the screen', () => {
     const camera = at.site()!.views().cameras().find((entry) => entry.name === 'main')!;
     expect(camera.orbit.points[1]!.target).toEqual({ robot: 'bus:A|0' });
     // What is wrong is said, and the rest kept: the second point is dropped, the first stays.
-    const mended = changed(call('bench.orbit', { points: ['front', 'side'], speed: 3 }, at));
+    const mended = changed(await viewsCall('views.camera', { orbit: { points: ['front', 'side'], speed: 3 } }, at));
     expect(mended.problems).toEqual(['an orbit has points, dwell, travel, loop and repeat; not "speed"', 'point 2: "side" is not a viewpoint; the named ones are front-right, front, front-left, right, overhead, behind']);
     expect(at.site()!.views().cameras().find((entry) => entry.name === 'main')!.orbit.points).toHaveLength(1);
   });
 
-  it('gives the bench camera a default orbit by its preset name', () => {
+  it('gives the bench camera a default orbit by its preset name', async () => {
     const at = world();
     const main = () => orbitToJson(at.site()!.views().cameras().find((entry) => entry.name === 'main')!.orbit) as Record<string, any>;
-    changed(call('bench.orbit', { preset: 'overview' }, at));
+    changed(await viewsCall('views.camera', { orbit: 'overview' }, at));
     expect(main().points.map((point: { name: string }) => point.name)).toEqual(['front right', 'front', 'front left']);
     expect(main()).toMatchObject({ dwell: 9, travel: 2.4, loop: true, repeat: 'forever' });
-    changed(call('bench.orbit', { preset: 'close' }, at));
+    changed(await viewsCall('views.camera', { orbit: { preset: 'close' } }, at));
     expect(main().points[0]).toMatchObject({ distance: 0.7 });
     // The same orbit again changes nothing: there is no receipt, and the answer says so.
-    expect(result(call('bench.orbit', { preset: 'close' }, at))).toEqual({ words: 'Nothing changed: the console was already as asked.', problems: [] });
+    expect(result(await viewsCall('views.camera', { orbit: 'close' }, at))).toEqual({ words: 'Nothing changed: the console was already as asked.', problems: [] });
     expect(at.changes().latest).toBe(2);
   });
 
@@ -1189,7 +1390,7 @@ describe('an agent changing the screen', () => {
     // One line for each of its points, every one of which looks at the subject.
     expect(shot.problems!.length).toBeGreaterThan(1);
     expect(shot.problems!.every((line: string) => line.includes('looks at the middle of the bench: there is no robot "bus:Q|1" on site arc'))).toBe(true);
-    const orbit = changed(call('bench.orbit', { points: [{ azimuth: 0, elevation: 20, target: 'bus:Z|9' }] }, at));
+    const orbit = changed(await viewsCall('views.camera', { orbit: { points: [{ azimuth: 0, elevation: 20, target: 'bus:Z|9' }] } }, at));
     expect(orbit.problems).toEqual([expect.stringContaining('point 1 looks at the middle of the bench: there is no robot "bus:Z|9"')]);
   });
 
@@ -1201,8 +1402,8 @@ describe('an agent changing the screen', () => {
     expect(close.problems).toEqual([]);
     // What the camera keeps is the robot's key, which the scene finds it by, and the link as the description writes it.
     expect(await targets('close')).toEqual([{ robot: 'bus:A|0', link: 'wrist' }, { robot: 'bus:A|1' }]);
-    // The bench's own camera takes the same, and a shot its subject.
-    expect(changed(call('bench.orbit', { points: [{ azimuth: 0, elevation: 20, target: { robot: 'SO-101 follower', link: 'gripperframe' } }] }, at)).problems).toEqual([]);
+    // The camera of the first view, named by naming none, takes the same, and a shot its subject.
+    expect(changed(await viewsCall('views.camera', { orbit: { points: [{ azimuth: 0, elevation: 20, target: { robot: 'SO-101 follower', link: 'gripperframe' } }] } }, at)).problems).toEqual([]);
     expect(await targets('main')).toEqual([{ robot: 'bus:A|0', link: 'gripperframe' }]);
     expect(changed(await viewsCall('views.camera', { camera: 'hero', shot: { shot: 'arc', subject: 'SO-101 leader' } }, at)).problems).toEqual([]);
     expect([...new Set((await targets('hero')).map((target: unknown) => JSON.stringify(target)))]).toEqual(['{"robot":"bus:A|1"}']);
@@ -1214,7 +1415,7 @@ describe('an agent changing the screen', () => {
     ]);
     expect(await targets('close')).toEqual([{ robot: 'bus:A|0' }, { robot: 'bus:A|1' }]);
     // A link is a robot's: with no robot named it is no target.
-    expect(changed(call('bench.orbit', { points: [{ azimuth: 0, elevation: 20, target: { link: 'wrist' } }] }, at)).problems).toEqual(['point 1: target: "link" is a link of a robot, and no robot is named: "robot" is its label or its key']);
+    expect(changed(await viewsCall('views.camera', { orbit: { points: [{ azimuth: 0, elevation: 20, target: { link: 'wrist' } }] } }, at)).problems).toEqual(['point 1: target: "link" is a link of a robot, and no robot is named: "robot" is its label or its key']);
   });
 
   it('reports what a view has in frame, and refuses a view it does not show', async () => {
@@ -1245,29 +1446,26 @@ describe('an agent saying what the bench is', () => {
     expect(said).not.toHaveProperty('canRedo');
   });
 
-  it('says what a thing is or where it stands, one operation at a time, and takes it back by restoring to the number before', () => {
+  it('says what a thing is and where it stands, a verb a call, and takes it back by restoring to the number before', () => {
     const at = world();
-    // The answer is the change's receipt, with what could not be made: the bench as it stands is a read's.
-    expect(result(call('bench.apply', { op: 'set', key: 'bus:A|0', change: { label: 'the left arm', place: { at: { x: -0.4, y: 0, z: 0 }, front: { x: 1, y: 0, z: 0 } } } }, at))).toEqual({
+    // The answer is the change's receipt and nothing more: the bench as it stands is a read's.
+    expect(result(call('bench.set', { thing: 'bus:A|0', label: 'the left arm' }, at))).toEqual({
       receipt: { change: 1, by: 'agent', atMs: expect.any(Number), doneAtMs: expect.any(Number), changed: [{ site: 'arc', said: 'the bench was said anew' }] },
       words: 'Change 1: arc: the bench was said anew.',
-      problems: [],
     });
-    const named = benchOf(at);
-    expect(named.robots[0]).toMatchObject({
+    // The thing is named by the label it has now, as well as by its key.
+    expect(changed(call('bench.place', { thing: 'the left arm', at: { x: -0.4, y: 0, z: 0 }, front: { x: 1, y: 0, z: 0 } }, at)).receipt.change).toBe(2);
+    expect(benchOf(at).robots[0]).toMatchObject({
       key: 'bus:A|0',
       label: 'the left arm',
       place: { on: 'bench', link: null, at: { x: -0.4, y: 0, z: 0 }, up: { x: 0, y: 1, z: 0 }, front: { x: 1, y: 0, z: 0 } },
       origins: { label: 'config', place: 'config' },
     });
-    // What cannot be made is said, and the rest stands.
-    const mixed = changed(call('bench.apply', { operations: [{ op: 'spin' }, { op: 'set', key: 'bus:A|1', change: { label: 'the right arm' } }] }, at));
-    expect(mixed.problems).toEqual(['operation 1: "spin" is not an operation']);
-    expect(mixed.words).toBe('Change 2: arc: the bench was said anew. Not everything asked for was done: operation 1: "spin" is not an operation.');
+    const right = changed(call('bench.set', { thing: 'SO-101 leader', label: 'the right arm' }, at));
     expect(benchOf(at).robots[1].label).toBe('the right arm');
     // Taken back: the bench as it stood after the change before, in a change of its own that says whose it put back.
-    const undone = changed(call('console.restore', { to: mixed.receipt.change - 1 }, at)).receipt;
-    expect(undone).toMatchObject({ change: 3, changed: [{ site: 'arc', said: 'what is said of its bench is back as after change 1; altered since by change 2 (the agent)' }] });
+    const undone = changed(call('console.restore', { to: right.receipt.change - 1 }, at)).receipt;
+    expect(undone).toMatchObject({ change: 4, changed: [{ site: 'arc', said: 'what is said of its bench is back as after change 2; altered since by change 3 (the agent)' }] });
     const back = benchOf(at);
     expect(back.robots[1].label).toBe('SO-101 leader');
     expect(back.robots[0].label).toBe('the left arm');
@@ -1276,7 +1474,7 @@ describe('an agent saying what the bench is', () => {
     expect(benchOf(at).robots[1].label).toBe('the right arm');
     // As found, nothing is said of the bench; and from there, there is nothing to put back.
     expect(changed(call('console.restore', { to: 0 }, at)).receipt.changed).toEqual([
-      { site: 'arc', said: 'what is said of its bench is back as found; altered since by change 1 (the agent), change 2 (the agent), change 3 (the agent) and change 4 (the agent)' },
+      { site: 'arc', said: 'what is said of its bench is back as found; altered since by change 1 (the agent), change 2 (the agent), change 3 (the agent), change 4 (the agent) and change 5 (the agent)' },
     ]);
     expect(benchOf(at).robots.map((robot: { label: string; origins: { label: string } }) => [robot.label, robot.origins.label])).toEqual([
       ['SO-101 follower', 'default'],
@@ -1285,29 +1483,43 @@ describe('an agent saying what the bench is', () => {
     expect(result(call('console.restore', { to: 0 }, at))).toEqual({ words: 'Nothing changed: the console was already as asked.' });
   });
 
-  it('takes a robot and a station camera by the label the bench shows, wherever an operation names one by its key', () => {
-    // Catches an operation that took keys alone: "put Camera 1 on the left arm's wrist" needed two keys looked up first.
+  it('names a robot and a station camera the one way: by the label the bench shows, or by its key', () => {
+    // Catches a camera that took another operation than a robot, and a key where a person says a name: "put Camera 1 on the left arm's wrist" was two keys looked up first.
     const at = world();
     // The fake bench tells of no links, so they are read from what was said of it.
     const links = () => (at.site()!.bench() as unknown as { said(): BenchConfig }).said().links;
-    changed(call('bench.apply', { op: 'set', key: 'SO-101 follower', change: { label: 'the left arm' } }, at));
+    changed(call('bench.set', { thing: 'SO-101 follower', label: 'the left arm' }, at));
     expect(benchOf(at).robots[0]).toMatchObject({ key: 'bus:A|0', label: 'the left arm' });
     // The camera by its label, on a robot by the label it has now, on a link written as a person would.
-    changed(call('bench.apply', { operations: [{ op: 'setCamera', key: 'camera 1', change: { place: { on: 'the left arm', link: 'Wrist' } } }, { op: 'link', from: 'SO-101 leader', to: 'the left arm' }] }, at));
+    changed(call('bench.place', { thing: 'camera 1', on: 'the left arm', link: 'Wrist' }, at));
     expect(benchOf(at).cameras[0]).toMatchObject({ key: 'camera:1', place: { on: 'bus:A|0', link: 'wrist' } });
+    changed(call('bench.link', { from: 'SO-101 leader', to: 'the left arm' }, at));
     expect(links()).toEqual([{ from: 'bus:A|1', to: 'bus:A|0' }]);
-    // A name that is not there is said with what there is, in the operation's place among the others, and the rest stands.
-    const mixed = changed(
-      call('bench.apply', { operations: [{ op: 'set', key: 'the middle arm', change: { label: 'x' } }, { op: 'spin' }, { op: 'unlink', from: 'SO-101 leader', to: 'the left arm' }, { op: 'removeCamera', key: 'Camera 9' }] }, at),
-    );
-    expect(mixed.problems).toEqual([
-      'operation 1: there is no robot "the middle arm" on site arc; its robots are the left arm, SO-101 leader',
-      'operation 2: "spin" is not an operation',
-      'operation 4: there is no station camera "Camera 9" on site arc; its station cameras are Camera 1',
-    ]);
+    // Said again, it is as it was: nothing changed, and no change is made.
+    expect(result(call('bench.link', { from: 'bus:A|1', to: 'bus:A|0' }, at))).toEqual({ words: 'Nothing changed: the console was already as asked.' });
+    // A name that is not there is refused with what there is.
+    expect(call('bench.set', { thing: 'the middle arm', label: 'x' }, at)).toEqual({
+      ok: false,
+      error: { message: '"thing": there is no robot or station camera "the middle arm" on site arc; its robots are the left arm, SO-101 leader, and its station cameras Camera 1' },
+    });
+    expect(call('bench.remove', { thing: 'Camera 9' }, at)).toEqual({
+      ok: false,
+      error: { message: '"thing": there is no robot or station camera "Camera 9" on site arc; its robots are the left arm, SO-101 leader, and its station cameras Camera 1' },
+    });
+    expect(call('bench.unlink', { from: 'the middle arm', to: 'the left arm' }, at)).toEqual({
+      ok: false,
+      error: { message: '"from": there is no robot "the middle arm" on site arc; its robots are the left arm, SO-101 leader' },
+    });
+    expect(call('bench.place', { thing: 'Camera 1', on: 'the middle arm' }, at)).toEqual({
+      ok: false,
+      error: { message: '"on": there is no robot "the middle arm" on site arc; its robots are the left arm, SO-101 leader; "on" is "bench", or a robot by its label or its key' },
+    });
+    expect(links()).toEqual([{ from: 'bus:A|1', to: 'bus:A|0' }]);
+    changed(call('bench.unlink', { from: 'SO-101 leader', to: 'the left arm' }, at));
     expect(links()).toEqual([]);
-    // A key is taken as it is written, on the bench or not, as before.
-    expect(changed(call('bench.apply', { op: 'set', key: 'bus:Z|9', change: { label: 'not here yet' } }, at)).problems).toEqual([]);
+    // A key is taken as it is written, on the bench or not: a thing may be said of before its station shows it.
+    changed(call('bench.set', { thing: 'bus:Z|9', label: 'not here yet' }, at));
+    changed(call('bench.place', { thing: 'camera:9', on: 'bus:Z|9' }, at));
   });
 
   it('is told where each camera is and which links of a robot it may be on, says it, and is refused a link the robot has not', () => {
@@ -1320,25 +1532,114 @@ describe('an agent saying what the bench is', () => {
     ]);
     expect(said.cameras).toEqual([expect.objectContaining({ key: 'camera:1', label: 'Camera 1', place: null, origins: { label: 'default', place: 'default', materials: 'default' } })]);
     // A link the robot has not: refused, with the ones it has, and nothing changed.
-    expect(call('bench.apply', { op: 'setCamera', key: 'camera:1', change: { place: { on: 'bus:A|0', link: 'wristy' } } }, at)).toEqual({
+    expect(call('bench.place', { thing: 'camera:1', on: 'bus:A|0', link: 'wristy' }, at)).toEqual({
       ok: false,
-      error: { message: 'nothing on the bench was changed', problems: ['operation 1: SO-101 follower\'s description has no link "wristy"; its links are base, wrist, gripperframe'] },
+      error: { message: '"link": SO-101 follower\'s description has no link "wristy"; its links are base, wrist, gripperframe' },
     });
     // A link is one of the robot's the camera is on: on the bench, there is none.
-    expect(call('bench.apply', { op: 'setCamera', key: 'camera:1', change: { place: { link: 'wrist' } } }, at).ok).toBe(false);
+    expect(call('bench.place', { thing: 'camera:1', link: 'wrist' }, at)).toEqual({ ok: false, error: { message: '"link" names a link of the robot the thing is on: say that robot as "on"' } });
+    expect(call('bench.place', { thing: 'camera:1', on: 'bench', link: 'wrist' }, at).ok).toBe(false);
     const onWrist = { on: 'bus:A|0', link: 'gripperframe', up: { x: 0, y: 0, z: 1 }, front: { x: 0, y: -1, z: 0 } };
-    changed(call('bench.apply', { op: 'setCamera', key: 'camera:1', change: { label: 'Wrist', place: onWrist } }, at));
+    changed(call('bench.set', { thing: 'camera:1', label: 'Wrist' }, at));
+    changed(call('bench.place', { thing: 'Wrist', ...onWrist }, at));
     expect(benchOf(at).cameras[0]).toMatchObject({ label: 'Wrist', place: { ...onWrist, at: { x: 0, y: 0, z: 0 } }, origins: { label: 'config', place: 'config' } });
-    // The way a camera was put on a robot before is refused, with the same place written as it is said now.
-    const old = call('bench.apply', { op: 'setCamera', key: 'camera:1', change: { mountedOn: 'bus:A|0', mount: { link: 'wrist', at: { x: 0, y: 0.02, z: 0 } } } }, at);
-    expect(old.ok === false && old.error.problems).toEqual([
-      'operation 1: a camera is placed as a robot is, with "place"; "mountedOn" and "mount" are no more: written so, this one is { "place": {"on":"bus:A|0","link":"wrist","at":{"x":0,"y":0.02,"z":0}} }',
-    ]);
-    const stood = changed(call('bench.apply', { op: 'setCamera', key: 'camera:1', change: { place: { at: { x: 1.1, y: 0.5, z: 0.7 }, front: { x: -1, y: -0.5, z: -0.6 } } } }, at)).receipt;
+    // The ways a place was said before are no arguments of the verb: it is told the ones it takes.
+    expect(call('bench.place', { thing: 'camera:1', mountedOn: 'bus:A|0', mount: { link: 'wrist' } }, at)).toEqual({
+      ok: false,
+      error: { message: '"bench.place" takes "thing", "on", "link", "at", "up", "front"; not "mountedOn", "mount"' },
+    });
+    expect(call('bench.place', { thing: 'bus:A|0', place: { at: { x: 0, y: 0, z: 0 } } }, at).ok).toBe(false);
+    // A place is said whole: one said again leaves out what the last one said.
+    const stood = changed(call('bench.place', { thing: 'camera:1', at: { x: 1.1, y: 0.5, z: 0.7 }, front: { x: -1, y: -0.5, z: -0.6 } }, at)).receipt;
     expect(benchOf(at).cameras[0].place).toMatchObject({ on: 'bench', link: null, at: { x: 1.1, y: 0.5, z: 0.7 } });
     // Back as before it was stood on the bench: on the arm's link again.
     changed(call('console.restore', { to: stood.change - 1 }, at));
     expect(benchOf(at).cameras[0]).toMatchObject({ place: { on: 'bus:A|0', link: 'gripperframe' } });
+    // A call that names the thing alone takes its place back: a camera nothing places is nowhere, and a robot stands where the console puts it.
+    changed(call('bench.place', { thing: 'camera:1' }, at));
+    expect(benchOf(at).cameras[0]).toMatchObject({ place: null, origins: { place: 'default' } });
+    expect(result(call('bench.place', { thing: 'camera:1' }, at))).toEqual({ words: 'Nothing changed: the console was already as asked.' });
+    // What a place cannot be is the bench's to say, and nothing of it is made.
+    expect(call('bench.place', { thing: 'bus:A|0', on: 'SO-101 follower' }, at)).toEqual({ ok: false, error: { message: 'nothing on the bench was changed', problems: ['a robot cannot be on itself'] } });
+    expect(call('bench.place', { thing: 'bus:A|0', at: { x: 1 } }, at)).toEqual({
+      ok: false,
+      error: { message: 'nothing on the bench was changed', problems: [expect.stringContaining('"at" is { "x", "y", "z" } in metres from the origin of what the thing is on')] },
+    });
+    expect(benchOf(at).robots[0].origins.place).toBe('default');
+  });
+
+  it('says what a robot is, hides a thing, and takes back what was said of one thing or of the whole bench', () => {
+    const at = world();
+    // The fake bench describes its robots as the station has them, so what was said is read as it is kept.
+    const said = () => (at.site()!.bench() as unknown as { said(): BenchConfig }).said();
+    changed(call('bench.set', { thing: 'SO-101 leader', model: 'lamp', role: 'standalone', hidden: true, jointMotors: [3, 1, 2] }, at));
+    expect(said().things).toEqual({ 'bus:A|1': { model: 'lamp', role: 'standalone', hidden: true, jointMotors: [3, 1, 2] } });
+    // What a call does not name stays as it was said.
+    changed(call('bench.set', { thing: 'SO-101 leader', hidden: false }, at));
+    expect(said().things['bus:A|1']).toEqual({ model: 'lamp', role: 'standalone', hidden: false, jointMotors: [3, 1, 2] });
+    changed(call('bench.set', { thing: 'Camera 1', label: 'Top', hidden: true }, at));
+    expect(said().cameras).toEqual({ 'camera:1': { label: 'Top', hidden: true } });
+    // Everything said of one thing is taken back at once, and the rest stays.
+    changed(call('bench.remove', { thing: 'Top' }, at));
+    expect(said().cameras).toEqual({});
+    expect(said().things['bus:A|1']).toBeDefined();
+    expect(result(call('bench.remove', { thing: 'Camera 1' }, at))).toEqual({ words: 'Nothing changed: the console was already as asked.' });
+    // And of the whole bench, its links among it.
+    changed(call('bench.link', { from: 'SO-101 leader', to: 'SO-101 follower' }, at));
+    changed(call('bench.reset', null, at));
+    expect(said()).toEqual(EMPTY_BENCH);
+    expect(result(call('bench.reset', {}, at))).toEqual({ words: 'Nothing changed: the console was already as asked.' });
+  });
+
+  it('paints a thing a call: the robot\'s own parts or one link\'s, each said whole, and takes them back', () => {
+    // Catches a part said that wiped the others: materials were said whole for the robot with all its links, so one link painted meant saying every link again.
+    const at = world();
+    const arm = () => benchOf(at).robots[0];
+    changed(call('bench.paint', { thing: 'SO-101 follower', body: '#F26B1D', servos: { baseColor: '#1b1b1b', metallic: 0.6 } }, at));
+    expect(arm()).toMatchObject({ materials: { body: '#f26b1d', servos: { baseColor: '#1b1b1b', metallic: 0.6 } }, origins: { materials: 'config' } });
+    // One link's parts, the link named as a person writes it: the robot's own stay.
+    changed(call('bench.paint', { thing: 'SO-101 follower', link: 'Wrist', body: { emissive: '#00ffcc' } }, at));
+    expect(arm().materials).toEqual({ body: '#f26b1d', servos: { baseColor: '#1b1b1b', metallic: 0.6 }, links: { wrist: { body: { emissive: '#00ffcc' } } } });
+    // The robot's own parts said again are said whole: the servos it leaves out are the theme's again, and its link keeps what was said of it.
+    changed(call('bench.paint', { thing: 'SO-101 follower', body: 'warn' }, at));
+    expect(arm().materials).toEqual({ body: 'warn', links: { wrist: { body: { emissive: '#00ffcc' } } } });
+    // With no part named they are taken back: the one link's.
+    changed(call('bench.paint', { thing: 'SO-101 follower', link: 'wrist' }, at));
+    expect(arm().materials).toEqual({ body: 'warn' });
+    // Or the robot's, with those of all its links.
+    changed(call('bench.paint', { thing: 'SO-101 follower', link: 'base', servos: 'ink' }, at));
+    changed(call('bench.paint', { thing: 'SO-101 follower' }, at));
+    expect(arm()).toMatchObject({ materials: {}, origins: { materials: 'default' } });
+    expect(result(call('bench.paint', { thing: 'SO-101 follower' }, at))).toEqual({ words: 'Nothing changed: the console was already as asked.' });
+    // A station camera is painted the same way, and has the one part.
+    changed(call('bench.paint', { thing: 'Camera 1', body: { baseColor: 'warn', roughness: 0.2 } }, at));
+    expect(benchOf(at).cameras[0].materials).toEqual({ body: { baseColor: 'warn', roughness: 0.2 } });
+    expect(call('bench.paint', { thing: 'Camera 1', servos: '#000000' }, at)).toEqual({
+      ok: false,
+      error: { message: '"servos" is no part of it; Camera 1 is a station camera, which has "body" and no other part: it is drawn flat, in its colour' },
+    });
+    expect(call('bench.paint', { thing: 'Camera 1', link: 'wrist', body: 'ink' }, at)).toEqual({ ok: false, error: { message: 'Camera 1 is a station camera, which has no links: "link" names one of a robot\'s' } });
+    // A link has no plate, and a robot has the links its description names; the arm the console has no description of may name any.
+    expect(call('bench.paint', { thing: 'SO-101 follower', link: 'wrist', plate: 'ink' }, at)).toEqual({
+      ok: false,
+      error: { message: '"plate" is no part of it; a link has "body", "servos": the plate is the robot\'s, under its base' },
+    });
+    expect(call('bench.paint', { thing: 'SO-101 follower', link: 'claw', body: 'ink' }, at)).toEqual({
+      ok: false,
+      error: { message: '"link": SO-101 follower\'s description has no link "claw"; its links are base, wrist, gripperframe' },
+    });
+    changed(call('bench.paint', { thing: 'SO-101 leader', link: 'claw', body: '#ffffff' }, at));
+    // What is no material is the bench's to say, and nothing of the call is made.
+    expect(call('bench.paint', { thing: 'SO-101 follower', body: 'orange', servos: 'ink' }, at)).toEqual({
+      ok: false,
+      error: { message: 'nothing on the bench was changed', problems: [expect.stringContaining('materials.body: "orange" is not a colour; a colour is "#rrggbb"')] },
+    });
+    expect(arm().materials).toEqual({});
+    // The materials as a nested map are no argument of the verb.
+    expect(call('bench.paint', { thing: 'SO-101 follower', materials: { body: 'ink' } }, at)).toEqual({
+      ok: false,
+      error: { message: '"bench.paint" takes "thing", "link", "body", "servos", "plate"; not "materials"' },
+    });
   });
 
   it('is told what each thing is made of and which parts it may say, and what of it the bench as drawn does not show', () => {
@@ -1367,15 +1668,79 @@ describe('an agent saying what the bench is', () => {
     expect(bench.apply([{ op: 'set', key: 'bus:A|1', change: { materials: { links: { claw: { body: '#ffffff' } } } } }]).problems).toEqual([]);
   });
 
-  it('is refused where nothing on the bench changed, and told why', () => {
+  it('is refused what a verb cannot make of what it was told, and a list of operations, and told why', () => {
     const at = world();
-    expect(call('bench.apply', { op: 'spin' }, at)).toEqual({
+    expect(call('bench.set', { thing: 'bus:A|0', model: 'spaceship' }, at)).toEqual({
       ok: false,
-      error: { message: 'nothing on the bench was changed', problems: ['operation 1: "spin" is not an operation'] },
+      error: { message: 'nothing on the bench was changed', problems: ['"spaceship" is not a robot the console knows'] },
     });
-    expect(call('bench.apply', { operations: [] }, at).ok).toBe(false);
+    expect(call('bench.set', { thing: 'bus:A|0' }, at)).toEqual({
+      ok: false,
+      error: { message: '"bench.set" says what a thing is: name its "label" or "hidden", or for a robot its "model", "role" or "jointMotors"' },
+    });
+    expect(call('bench.set', { thing: 'Camera 1', role: 'leader', model: 'lamp' }, at)).toEqual({
+      ok: false,
+      error: { message: '"model", "role" are said of a robot; Camera 1 is a station camera, of which "label" and "hidden" are said' },
+    });
+    expect(call('bench.set', null, at)).toEqual({
+      ok: false,
+      error: { message: '"thing": undefined is no thing on the bench: a thing on the bench is a robot or a station camera, by its label on the screen ("Lamp", "Camera 1") or its key ("bus:…", "camera:…")' },
+    });
+    // One robot does not drive itself, whichever way it is named.
+    expect(call('bench.link', { from: 'bus:A|0', to: 'SO-101 follower' }, at)).toEqual({ ok: false, error: { message: 'a link goes from one robot to another: "from" and "to" both name bus:A|0' } });
+    // Operations as data are no arguments of a verb, in a list or alone; nor is the site, which travels beside them.
+    expect(call('bench.set', { operations: [{ op: 'set', key: 'bus:A|0', change: { label: 'x' } }] }, at)).toEqual({
+      ok: false,
+      error: { message: '"bench.set" takes "thing", "label", "hidden", "model", "role", "jointMotors"; not "operations"' },
+    });
+    expect(call('bench.remove', { op: 'remove', key: 'bus:A|0' }, at).ok).toBe(false);
+    expect(call('bench.remove', { thing: 'bus:A|0', site: 'arc' }, at)).toEqual({
+      ok: false,
+      error: { message: '"bench.remove" takes "thing"; not "site": the site travels beside the parameters, not among them' },
+    });
+    expect(call('bench.reset', { thing: 'bus:A|0' }, at)).toEqual({ ok: false, error: { message: '"bench.reset" takes nothing; not "thing"' } });
+    expect(call('bench.reset', 'everything', at)).toEqual({ ok: false, error: { message: '"bench.reset" takes nothing' } });
     // Nothing was changed, so no change was made: there is none to go back from.
     expect(at.changes().latest).toBe(0);
+  });
+
+  it('refuses the methods that took operations as data, and the second way to set an orbit, with the verbs in their place', () => {
+    // Catches an agent written for the old tools left with "there is no method": it is told what to call.
+    const at = world();
+    expect(call('layout.apply', { op: 'remove', kind: 'signals' }, at)).toEqual({
+      ok: false,
+      error: {
+        message:
+          'there is no method "layout.apply" any more: the tree is changed a verb a call, with layout.place, layout.move, layout.swap, layout.remove, layout.resize, layout.options and layout.replace, and whole with layout.set',
+      },
+    });
+    expect(call('bench.apply', { operations: [{ op: 'reset' }] }, at)).toEqual({
+      ok: false,
+      error: { message: 'there is no method "bench.apply" any more: a bench is changed a verb a call, with bench.place, bench.set, bench.paint, bench.remove, bench.link, bench.unlink and bench.reset' },
+    });
+    expect(call('bench.orbit', { preset: 'overview' }, at)).toEqual({
+      ok: false,
+      error: { message: 'there is no method "bench.orbit" any more: a camera is given its orbit with views.camera, which takes the camera of the site\'s first bench view where it names none' },
+    });
+    // An MCP client is told in its own names, where a tool is a method with its dot as an underscore.
+    expect(goneSaid('layout.apply', true)).toBe(
+      'there is no tool "layout_apply" any more: the tree is changed a verb a call, with layout_place, layout_move, layout_swap, layout_remove, layout_resize, layout_options and layout_replace, and whole with layout_set',
+    );
+    expect(goneSaid('bench.orbit', true)).toContain('with views_camera, which');
+    expect(goneSaid('layout.set')).toBeNull();
+    expect(goneSaid('toString')).toBeNull();
+    // None of them is told of among the methods, and nothing was changed.
+    expect(METHOD_NAMES.filter((name) => goneSaid(name) !== null)).toEqual([]);
+    expect(at.changes().latest).toBe(0);
+  });
+
+  it('takes as a model every robot the console knows, and the two names for a bus that is none of them', () => {
+    // The names are said twice in words for an agent (the method's, and the tool's schema): this is what keeps them the console's own.
+    expect([...MODEL_NAMES]).toEqual([...Object.keys(MODELS), 'unknown', 'none']);
+    const said = result(call('agent.describe')).find((entry: { method: string }) => entry.method === 'bench.set').params;
+    for (const model of MODEL_NAMES) {
+      expect(said).toContain(`"${model}"`);
+    }
   });
 });
 
@@ -1400,6 +1765,7 @@ describe('several sites', () => {
       ...base,
       sites: () => [arc, other],
       site: (id?: string) => (id === undefined || id === arc.id ? arc : id === other.id ? other : null),
+      panels: () => panelsFor(base.tree() ?? base.layout().defaultTree(), [arc, other]),
       other,
     };
   }
@@ -1424,7 +1790,7 @@ describe('several sites', () => {
 
   it('are worked one at a time by the calls about a bench: the one named, or else the first', () => {
     const at = two();
-    const named = changed(call('bench.apply', { op: 'set', key: 'bus:A|0', change: { label: 'the arm by the window' } }, at, 'bench-b')).receipt;
+    const named = changed(call('bench.set', { thing: 'bus:A|0', label: 'the arm by the window' }, at, 'bench-b')).receipt;
     expect(benchOf(at, 'bench-b')).toMatchObject({ site: 'bench-b', robots: [{ label: 'the arm by the window' }, {}] });
     // The first site's bench is as it was.
     expect(benchOf(at).robots[0].label).toBe('SO-101 follower');
@@ -1435,7 +1801,7 @@ describe('several sites', () => {
     changed(call('console.restore', { to: undone.change - 1 }, at));
     expect(benchOf(at, 'bench-b').robots[0].label).toBe('the arm by the window');
     // Naming none is the first site's, and the other's is left as it is.
-    const first = changed(call('bench.apply', { op: 'set', key: 'bus:A|1', change: { label: 'the leader' } }, at)).receipt;
+    const first = changed(call('bench.set', { thing: 'bus:A|1', label: 'the leader' }, at)).receipt;
     expect(first.changed.map((one) => one.site)).toEqual(['arc']);
     expect(benchOf(at).robots[1].label).toBe('the leader');
     expect(benchOf(at, 'bench-b').robots[0].label).toBe('the arm by the window');
@@ -1443,7 +1809,7 @@ describe('several sites', () => {
 
   it('refuse a site the console does not show, in words that say which it does', () => {
     expect(call('bench.describe', null, two(), 'field')).toEqual({ ok: false, error: { message: 'there is no site "field"; the console shows several: arc, bench-b' } });
-    expect(call('bench.apply', { op: 'set', key: 'bus:A|0', change: { label: 'the arm' } }, world(), 'lab')).toEqual({ ok: false, error: { message: 'there is no site "lab"; the console shows one: arc' } });
+    expect(call('bench.set', { thing: 'bus:A|0', label: 'the arm' }, world(), 'lab')).toEqual({ ok: false, error: { message: 'there is no site "lab"; the console shows one: arc' } });
     // A console with no site connected.
     const none = world();
     expect(call('bench.describe', null, { ...none, sites: () => [], site: () => null })).toEqual({ ok: false, error: { message: 'there is no site connected; the console shows no site' } });
@@ -1474,22 +1840,50 @@ describe('several sites', () => {
     expect(twice.ok === false && twice.error.problems).toEqual(['[arc] bench is named twice; the first of them is the one shown']);
   });
 
-  it('are edited where an edit names their site, and a site left out is the first site', () => {
+  it('are changed where a verb names their site, and a site left out is the first site', async () => {
     const at = two();
     const set = changed(call('layout.set', { row: [{ kind: 'bench', site: 'arc' }, { kind: 'bench', site: 'bench-b' }] }, at));
     expect(set.warnings).toBeUndefined();
-    // An edit that names no site is the first site's.
-    changed(call('layout.apply', { op: 'options', kind: 'bench', options: { orbit: { points: ['front'] } } }, at));
+    // A verb that names no site is of the first site's panel.
+    changed(call('layout.options', { panel: 'bench', options: { orbit: { points: ['front'] } } }, at));
     expect(layoutOf(at).tree).toMatchObject({ row: [{ kind: 'bench', site: 'arc', options: { orbit: { points: ['front'] } } }, { kind: 'bench', site: 'bench-b' }] });
-    changed(call('layout.apply', { op: 'options', kind: 'bench', site: 'bench-b', options: { orbit: { points: ['overhead'] } } }, at));
+    changed(call('layout.options', { panel: 'bench', options: { orbit: { points: ['overhead'] } } }, at, 'bench-b'));
     expect(layoutOf(at).tree).toMatchObject({ row: [{ kind: 'bench', site: 'arc', options: { orbit: { points: ['front'] } } }, { kind: 'bench', site: 'bench-b', options: { orbit: { points: ['overhead'] } } }] });
     // The second site's camera goes round its own bench when asked, and the receipt says whose it was.
-    const orbit = changed(call('bench.orbit', { points: ['behind'] }, at, 'bench-b'));
+    const orbit = changed(await viewsCall('views.camera', { orbit: { points: ['behind'] } }, at, 'bench-b'));
     expect(orbit.receipt.changed).toEqual([{ site: 'bench-b', view: 'default', camera: 'main', said: 'looks through main' }]);
     expect(at.site('bench-b')!.views().cameras().find((entry) => entry.name === 'main')!.orbit).toMatchObject({ points: [{ name: 'behind' }] });
-    // An edit for a bench of a site there is none of changes nothing, and is refused with the reason.
-    const nowhere = call('layout.apply', { op: 'resize', kind: 'bench', site: 'field', weight: 2 }, at);
-    expect(nowhere).toEqual({ ok: false, error: { message: 'nothing in the tree was changed', problems: ['nothing on the screen is bench'] } });
+    // A panel of a site there is none of is refused with the sites there are.
+    expect(call('layout.resize', { panel: 'bench', weight: 2 }, at, 'field')).toEqual({ ok: false, error: { message: '"panel": there is no site "field"; the console shows several: arc, bench-b' } });
+  });
+
+  it('name a second panel of another site by its own site, which is the call\'s where none is said', () => {
+    const at = two();
+    const sites = () => (layoutOf(at).tree.row as { kind: string; site?: string }[]).map((one) => `${one.kind} of ${one.site}`);
+    changed(call('layout.set', { row: [{ kind: 'bench', site: 'arc' }, { kind: 'bench', site: 'bench-b' }] }, at));
+    // Both named "bench": the second is another panel only by its site.
+    expect(call('layout.swap', { panel: 'bench', with: 'bench' }, at)).toEqual({ ok: false, error: { message: 'a panel changes places with another: "panel" and "with" both name bench' } });
+    changed(call('layout.swap', { panel: 'bench', with: 'bench', withSite: 'bench-b' }, at));
+    expect(sites()).toEqual(['bench of bench-b', 'bench of arc']);
+    // A component brought is of the call's site, and goes beside a panel of the other by that panel's site.
+    changed(call('layout.place', { kind: 'timeline', beside: 'bench', besideSite: 'arc', side: 'left' }, at, 'bench-b'));
+    expect(sites()).toEqual(['bench of bench-b', 'timeline of bench-b', 'bench of arc']);
+    // It is on the screen once to a site: the other site's may come too, and the same again may not.
+    expect(call('layout.place', { kind: 'timeline', side: 'below' }, at, 'bench-b')).toEqual({ ok: false, error: { message: '[bench-b] timeline is on the screen already: layout.move moves it' } });
+    changed(call('layout.move', { panel: 'timeline', beside: 'bench', besideSite: 'arc', side: 'right' }, at, 'bench-b'));
+    expect(sites()).toEqual(['bench of bench-b', 'bench of arc', 'timeline of bench-b']);
+    // A panel replaced by a component of another site, by that site's id; the key is found on that site.
+    changed(call('layout.replace', { panel: 'timeline', withKind: 'robot', withKey: 'SO-101 leader', withSite: 'arc' }, at, 'bench-b'));
+    expect(layoutOf(at).tree.row[2]).toEqual({ kind: 'robot', key: 'bus:A|1', site: 'arc' });
+    // The site of a second panel goes with that panel, and is the id of a site.
+    expect(call('layout.move', { panel: 'bench', besideSite: 'bench-b', side: 'left' }, at)).toEqual({ ok: false, error: { message: '"besideSite" is the site of the panel "beside" names, and goes with it' } });
+    expect(call('layout.swap', { panel: 'bench', with: 'bench', withSite: 'field' }, at)).toEqual({ ok: false, error: { message: '"with": there is no site "field"; the console shows several: arc, bench-b' } });
+    // A panel named in no site and found in another is said so.
+    changed(call('layout.set', { row: [{ kind: 'bench', site: 'arc' }, { kind: 'timeline', site: 'bench-b' }] }, at));
+    expect(call('layout.remove', { panel: 'timeline' }, at)).toEqual({
+      ok: false,
+      error: { message: '"panel": there is no panel "timeline" on site arc; its panels are bench; site bench-b has one called that: name the site, as "site"' },
+    });
   });
 
   it('warn of a site the tree places nowhere, where the console shows several', () => {

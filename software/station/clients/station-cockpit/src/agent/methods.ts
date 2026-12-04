@@ -3,8 +3,9 @@
  * is a method and JSON parameters; every answer is JSON: a result, or what
  * was wrong in words. An agent works the way a person at the screen does:
  * it reads what each site has, asks what it may place, changes the tree of
- * station one edit at a time or whole, and can put the screen back as it
- * stood after any change (`console.restore`), which is the one way back.
+ * station a verb a call or whole, says what a bench is a verb a call, and
+ * can put the screen back as it stood after any change (`console.restore`),
+ * which is the one way back. A call is one verb, one change and one receipt.
  * A change may be asked for a later moment: that is said beside the call,
  * and held where the calls arrive (`held.ts`), so no method here finds a
  * moment among its parameters. What is held is read and dropped here.
@@ -21,12 +22,14 @@
 
 import type { CameraStream, StationFacts } from '../bench/facts.ts';
 import type { Place } from '../bench/place.ts';
-import { componentsOf, duplicatesOf, parseTree, treeToJson, type LayoutNode } from '../layout/tree.ts';
+import { componentsOf, describeComponent, duplicatesOf, parseTree, treeToJson, type LayoutNode } from '../layout/tree.ts';
 import { applyEdit } from '../layout/edits.ts';
 import { kindSaid } from '../layout/custom.ts';
 import { isBuiltIn, kindOf, library, noSite, problemsPlacing, type Kind, type SiteDevices } from '../layout/kinds.ts';
 import { changeLine, changeSaid, clockOf, type Change, type ChangeLog } from '../console/changes.ts';
 import { sitesLeftSaid, type Restored } from '../console/arrangement.ts';
+import type { Panel } from '../console/panels.ts';
+import type { MaterialsSaid } from '../bench/materials.ts';
 import type { AgentAnswer } from '../../shared/bridge.ts';
 import { behindSaid, type ConsoleStamp } from '../../shared/console-stamp.ts';
 import { NAMING_SAID, PARTS, PARTS_SAID } from '../layout/parts.ts';
@@ -34,18 +37,19 @@ import type { SignalInfo } from '../session/catalogue.ts';
 import type { WindowData } from '../timeline/history.ts';
 import { onStationClock } from '../timeline/merge.ts';
 import { SERVO_FIELDS } from '../session/readings.ts';
-import { DEFAULT_ORBIT_PRESET, ORBIT_DEFAULTS, ORBIT_PRESETS, VIEWPOINTS, orbitToJson, parseOrbit } from '../layout/orbit.ts';
+import { DEFAULT_ORBIT_PRESET, ORBIT_DEFAULTS, ORBIT_PRESETS, VIEWPOINTS, orbitToJson } from '../layout/orbit.ts';
 import { FRAMINGS, SHOT_NAMES } from '../layout/shots.ts';
 import type { ViewCamera } from '../layout/views.ts';
 import type { ViewVisibilityReport } from '../hud/visibility.ts';
 import type { SettleReport } from '../hud/settle.ts';
 import { sketchLayout } from '../hud/scene.ts';
-import { applyProblems, operationsNamed, type BenchForAgent } from './bench.ts';
+import { BENCH_VERBS, operationOf, problemsSaid, type BenchForAgent } from './bench.ts';
 import { callSaid, spanSaid, type Holding, type Waiting } from './held.ts';
-import { robotNamed, stationCameraNamed, targetsNamed, type NamedRobot } from './names.ts';
+import { LAYOUT_VERBS, broughtBy, editOf, onScreen } from './layout.ts';
+import { robotNamed, stationCameraNamed, type NamedRobot } from './names.ts';
 // The methods and what each takes are said once, where the MCP server in the main process reads them too.
 export { METHODS } from '../../shared/agent-methods.ts';
-import { METHODS, WAIT_SECONDS } from '../../shared/agent-methods.ts';
+import { METHODS, WAIT_SECONDS, goneSaid } from '../../shared/agent-methods.ts';
 
 /** The station as the console sees it, for an agent to decide with. */
 export interface StationForAgent {
@@ -117,9 +121,11 @@ export interface StationForAgent {
   };
 }
 
-/** A site's bench, as a call works it: what was said about it, applied operation by operation. */
+/** A site's bench, as a call works it: what was said about it, and the bench's own operations, which a verb makes one of. */
 export interface BenchWorld {
   describe(): BenchForAgent;
+  /** What a thing was said to be made of, by its key; empty where nothing was said, and for a thing the bench has not. */
+  materials(key: string): MaterialsSaid;
   /** Makes the operations; returns what could not be made, and whether anything on the bench changed. */
   apply(operations: unknown[]): { problems: string[]; changed: boolean };
 }
@@ -272,6 +278,12 @@ export interface World {
     /** Takes a kind defined on the way out; false where there is none of that name, or it is built in. */
     remove(name: string): boolean;
   };
+  /**
+   * The panels of the screen, as a call names one (`console/panels.ts`):
+   * every component the tree places in a site the console shows, each with
+   * the title the scene last built gave it.
+   */
+  panels(): Panel[];
   /** The tree shown, or null where the default is made from what is connected. */
   layout(): {
     tree: LayoutNode | null;
@@ -523,6 +535,11 @@ function consoleRestore(params: unknown, world: World): AgentAnswer {
  * is for; where none is named, the first site's.
  */
 export function callAgent(method: string, params: unknown, world: World, site?: string): AgentAnswer {
+  // A method the console answers no more is told what took its place.
+  const gone = typeof method === 'string' ? goneSaid(method) : null;
+  if (gone !== null) {
+    return fail(gone);
+  }
   if (typeof method !== 'string' || !(method in METHODS)) {
     return fail(`there is no method ${JSON.stringify(method)}; the methods are ${Object.keys(METHODS).join(', ')}`);
   }
@@ -531,7 +548,10 @@ export function callAgent(method: string, params: unknown, world: World, site?: 
     if (!at) {
       return fail(`there is no site ${site === undefined ? 'connected' : JSON.stringify(site)}; the console shows ${sitesNamed(world)}`);
     }
-    return method === 'bench.orbit' ? benchOrbit(params, world, at) : benchCall(method, params, world, at);
+    return benchCall(method, params, world, at);
+  }
+  if (method in LAYOUT_VERBS) {
+    return layoutVerb(method, params, world, site);
   }
   switch (method) {
     case 'agent.describe':
@@ -590,33 +610,6 @@ export function callAgent(method: string, params: unknown, world: World, site?: 
       const { receipt } = asAgent(world, () => world.layout().set(tree));
       return receiptAnswer(receipt, { warnings: [...problems, ...sitesPlacedNowhere(tree, world)] });
     }
-    case 'layout.apply': {
-      const state = world.layout();
-      const tree = state.tree ?? state.defaultTree();
-      const problems: string[] = [];
-      const edits = Array.isArray((params as { edits?: unknown } | null)?.edits) ? (params as { edits: unknown[] }).edits : [params];
-      if (edits.length === 0) {
-        return fail('there is no edit in that');
-      }
-      let after: LayoutNode | null = tree;
-      const unnamed: string[] = [];
-      for (const edit of edits) {
-        after = applyEdit(after, componentsNamed(edit, world, unnamed), problems, world.sites()[0]?.id);
-      }
-      // A name that found nothing is said after what the tree made of it.
-      problems.push(...new Set(unnamed));
-      if (!after || after === tree) {
-        return fail('nothing in the tree was changed', problems);
-      }
-      const placing = problemsPlacingTree(after, world);
-      if (placing.length > 0) {
-        return fail('the tree was not changed: some of what the edits name cannot be placed', [...problems, ...placing]);
-      }
-      // What the edits could not do is said beside the change they made.
-      const made = after;
-      const { receipt } = asAgent(world, () => state.set(made));
-      return receiptAnswer(receipt, { warnings: [...problems, ...sitesPlacedNowhere(made, world)] });
-    }
     case 'sites.add':
       return sitesAdd(params, world);
     case 'sites.remove':
@@ -636,42 +629,71 @@ export function callAgent(method: string, params: unknown, world: World, site?: 
 }
 
 /**
- * `bench.orbit`: has one site's bench camera walk an orbit from now. A short
- * way to say the same as an edit with "options" on that site's bench.
+ * A verb that changes the tree: one call, one edit of the tree's engine, one
+ * receipt. What the verb names is found first, in words (`editOf`): a panel
+ * by what the screen calls it, and a robot or a station camera a component
+ * is keyed by, by its label. The call is then made whole or not at all:
+ * anything the engine could not do, and anything the tree it makes cannot
+ * place, refuses it, and the tree stays as it was.
  */
-function benchOrbit(params: unknown, world: World, at: SiteWorld): AgentAnswer {
-  const problems: string[] = [];
-  // What its points look at is found on the bench, as `views.camera` finds it: a robot by its label or its key, a link of it by its name.
-  const { orbit, problems: off } = targetsNamed(parseOrbit(params, problems), at.station().robots, at.servos().robots(), at.id);
-  problems.push(...off);
-  // The shortcut writes the camera of the site's first bench view: `main` in the default tree. A named view or
-  // camera is set with `views.camera`/`views.view`.
-  const views = at.views();
-  const first = views.views()[0];
-  if (!first) {
-    return fail('there is no bench on the screen to look round', problems);
+function layoutVerb(method: string, params: unknown, world: World, site?: string): AgentAnswer {
+  const state = world.layout();
+  const tree = state.tree ?? state.defaultTree();
+  const sites = world.sites().map((one) => one.id);
+  const read = editOf(method, params, site, { panels: world.panels(), sites });
+  if ('problem' in read) {
+    return fail(read.problem);
   }
-  // The orbit as the console took it is read with `views.list`; the receipt says which view and camera it went to.
-  return receiptAnswer(asAgent(world, () => views.setCamera({ name: first.camera, orbit })).receipt, { problems });
+  const unnamed: string[] = [];
+  const edit = componentsNamed(read.edit, world, unnamed) as Record<string, unknown>;
+  // A component is on the screen once: one that is there already is moved, or changes places, and is not brought again.
+  const brought = broughtBy(edit);
+  const there = brought ? onScreen(tree, brought, sites[0]) : null;
+  if (there) {
+    const self = edit.op === 'replace' && there.kind === edit.kind && (there.key ?? null) === edit.key && (there.site ?? sites[0]) === edit.site;
+    const instead = edit.op === 'place' ? 'layout.move moves it' : self ? 'it is the panel named, and layout.options gives a panel its options' : 'layout.swap has two panels change places';
+    return fail(`${describeComponent(there)} is on the screen already: ${instead}`);
+  }
+  const problems: string[] = [];
+  const after = applyEdit(tree, edit, problems, sites[0]);
+  if (!after) {
+    return fail('the last panel of the screen is not taken away: layout.replace puts another in its place, and layout.reset shows the tree made from what is connected');
+  }
+  if (problems.length > 0 || after === tree) {
+    return fail('nothing in the tree was changed', problems);
+  }
+  const placing = problemsPlacingTree(after, world);
+  if (placing.length > 0 || unnamed.length > 0) {
+    // A name that found nothing is said after what the tree made of it.
+    return fail('the tree was not changed: what the call names cannot be placed', [...placing, ...new Set(unnamed)]);
+  }
+  const { receipt } = asAgent(world, () => state.set(after));
+  // The tree as it is now is read with `layout.get`.
+  return receiptAnswer(receipt, { warnings: sitesPlacedNowhere(after, world) });
 }
 
-/** The calls about one site's bench, for the site the call named: what it is taken to be, and operations on what is said of it. */
+/**
+ * The calls about one site's bench, for the site the call named: what it is
+ * taken to be, and the verbs that say what it is. A verb is one operation of
+ * the bench's engine, made whole or not at all; what it changed is taken
+ * back as any change is, with `console.restore` to the number before it.
+ */
 function benchCall(method: string, params: unknown, world: World, at: SiteWorld): AgentAnswer {
   const bench = at.bench();
   if (method === 'bench.describe') {
     return ok({ ...bench.describe(), site: at.id });
   }
-  // `bench.apply`: what it changed is taken back as any change is, with `console.restore` to the number before it.
-  const operations = Array.isArray((params as { operations?: unknown } | null)?.operations) ? (params as { operations: unknown[] }).operations : [params];
-  if (operations.length === 0) {
-    return fail('there is no operation in that');
+  if (!(method in BENCH_VERBS)) {
+    return fail(`there is no method ${JSON.stringify(method)}`);
   }
-  // A robot or a station camera an operation names by its label is found first: the bench keeps each by its key.
-  const named = operationsNamed(operations, bench.describe(), at.id);
-  const { made, receipt } = asAgent(world, () => bench.apply(named.operations));
-  const problems = applyProblems(made.problems, named.problems);
-  // What could not be made is said beside the change; where nothing at all was made, it is refused. The bench as it stands is read with `bench.describe`.
-  return made.changed ? receiptAnswer(receipt, { problems }) : fail('nothing on the bench was changed', problems);
+  // What the verb names is found on the bench as it stood before the call: the bench keeps each thing by its key.
+  const read = operationOf(method, params, bench.describe(), at.id, (key) => bench.materials(key));
+  if ('problem' in read) {
+    return fail(read.problem);
+  }
+  const { made, receipt } = asAgent(world, () => bench.apply([read.operation]));
+  // The bench as it stands is read with `bench.describe`.
+  return made.problems.length > 0 ? fail('nothing on the bench was changed', problemsSaid(made.problems)) : receiptAnswer(receipt);
 }
 
 /** The sites a call names, and those of them the console does not show; every site where the call names none. */
@@ -794,8 +816,8 @@ function sitesNamed(world: World): string {
 }
 
 /**
- * A tree or an edit as a call wrote it, with the robots and the station
- * cameras its components are keyed by found on their sites: one named by its
+ * A tree as a call wrote it, or the edit a verb came to, with the robots and
+ * the station cameras its components are keyed by found on their sites: one named by its
  * label is given its key, which is what a tree keeps a component by. A key
  * the site has is left as it is, and so is anything written as a key. A name
  * that finds nothing is left too, for the tree's own check to refuse, and why
@@ -922,7 +944,7 @@ function describeLibrary(): Record<string, unknown> {
       presets: Object.fromEntries(Object.entries(ORBIT_PRESETS).map(([name, orbit]) => [name, orbitToJson(orbit)])),
       default: DEFAULT_ORBIT_PRESET,
       defaults: ORBIT_DEFAULTS,
-      what: 'the bench camera\'s orbit, as "bench.orbit" takes it: a preset by its name or as { "preset": "overview" }, or the orbit itself with viewpoints by name or by azimuth, elevation, distance, target (a robot by its label or its key, one of its links, or a place on the bench) and lens; how long to rest on each (dwell) and to travel between them (travel); whether the last leads back to the first (loop) and whether it goes on for good (repeat)',
+      what: 'a camera\'s orbit, as "views.camera" takes it: a preset by its name or as { "preset": "overview" }, or the orbit itself with viewpoints by name or by azimuth, elevation, distance, target (a robot by its label or its key, one of its links, or a place on the bench) and lens; how long to rest on each (dwell) and to travel between them (travel); whether the last leads back to the first (loop) and whether it goes on for good (repeat)',
     },
     shots: {
       names: SHOT_NAMES,

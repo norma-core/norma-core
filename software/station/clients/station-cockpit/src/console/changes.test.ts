@@ -244,13 +244,13 @@ describe('the log of changes', () => {
     );
     // One that could not be made is numbered like a change, alters nothing, and whoever keeps something by change is told of it.
     clock.now = asked + 1003;
-    const unmade = log.unmade('layout.apply was refused: nothing in the tree was changed', { by: 'agent', forMs: asked + 1000 });
-    expect(unmade).toEqual({ change: 2, by: 'agent', atMs: asked + 1003, doneAtMs: asked + 1003, changed: [], forMs: asked + 1000, problem: 'layout.apply was refused: nothing in the tree was changed' });
+    const unmade = log.unmade('layout.resize was refused: nothing in the tree was changed', { by: 'agent', forMs: asked + 1000 });
+    expect(unmade).toEqual({ change: 2, by: 'agent', atMs: asked + 1003, doneAtMs: asked + 1003, changed: [], forMs: asked + 1000, problem: 'layout.resize was refused: nothing in the tree was changed' });
     expect(log.latest).toBe(2);
     expect(log.since(1).changes).toEqual([unmade]);
     expect(told).toEqual([[1, 1], [2, 0]]);
-    expect(changeLine(unmade)).toBe('2. 14:02:10, the agent: nothing was altered: layout.apply was refused: nothing in the tree was changed (asked for 14:02:10, 3 ms late)');
-    expect(changeSaid(unmade)).toBe('nothing was altered: layout.apply was refused: nothing in the tree was changed.');
+    expect(changeLine(unmade)).toBe('2. 14:02:10, the agent: nothing was altered: layout.resize was refused: nothing in the tree was changed (asked for 14:02:10, 3 ms late)');
+    expect(changeSaid(unmade)).toBe('nothing was altered: layout.resize was refused: nothing in the tree was changed.');
     // A change no longer kept cannot be said anything of, and nothing breaks for it.
     log.heldFor(7, asked);
     expect(log.latest).toBe(2);
