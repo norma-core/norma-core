@@ -455,6 +455,18 @@ A tree is shown only if every component in it can be placed; what cannot be is
 said, and the tree on the screen is left as it was. An agent inside the
 console would call the same methods.
 
+Everything that alters what the console shows is a numbered change, whoever
+made it: an agent, a person at the screen, or the station. A call that
+changes something answers with the change's receipt, not with the state
+after: its number, who made it, when, when the screen shows it at rest
+(`doneAtMs`), and each thing it altered; what the console is now is read
+(`layout.get`, `bench.describe`, `views.list`). `console.wait '{"change":41}'`
+answers when that change is done, and `console.changes '{"since":41}'` lists
+what was changed after it, a person's changes among them. Every answer says,
+beside its result, when it is and which change the screen has drawn:
+`"console": { "nowMs", "change", "drawn" }`; a picture's caption says which
+change it shows.
+
 ## Install and run
 
 There is no release yet. Build from source; see below.

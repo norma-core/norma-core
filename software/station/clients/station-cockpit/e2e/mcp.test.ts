@@ -634,6 +634,7 @@ describe('the link as an HTTP endpoint', () => {
     expect(answerMsOf('servos.move')).toBeGreaterThan(ANSWER_MS);
     // A wait may be asked to last 30 s: the console is given that, and the time to say how it ended.
     expect(answerMsOf('console.wait')).toBeGreaterThan(30_000);
+    expect(mcpAnswerMs({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'console_wait', arguments: { timeout: 30 } } })).toBe(answerMsOf('console.wait'));
     const pose = { jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'servos_pose', arguments: { site: 'arc', bus: '5A', poses: [{ 1: 2048 }] } } };
     expect(mcpAnswerMs(pose)).toBe(answerMsOf('servos.pose'));
     expect(mcpAnswerMs([{ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'servos_list', arguments: {} } }, pose])).toBe(answerMsOf('servos.pose'));

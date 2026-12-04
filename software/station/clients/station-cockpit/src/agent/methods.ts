@@ -275,7 +275,6 @@ export function stamped(answer: AgentAnswer, stamp: ConsoleStamp): AgentAnswer {
   return { ...answer, console: stamp };
 }
 
-
 const ok = (result: unknown): AgentAnswer => ({ ok: true, result });
 const fail = (message: string, problems?: string[]): AgentAnswer => ({ ok: false, error: problems && problems.length > 0 ? { message, problems } : { message } });
 

@@ -334,7 +334,7 @@ test('an agent rearranges the screen through the link, and the screen goes there
     // Whoever does not hold the token is told there is nothing here at all.
     const stranger = await fetch(`${url}/rpc`, { method: 'POST', body: JSON.stringify({ method: 'agent.describe', params: null }) });
     expect(stranger.status).toBe(404);
-    const call = (method: string, params: unknown = null): Promise<{ ok: boolean; result?: Record<string, any>; error?: { message: string } }> =>
+    const call = (method: string, params: unknown = null): Promise<{ ok: boolean; result?: Record<string, any>; error?: { message: string }; console?: { nowMs: number; change: number; drawn: number } }> =>
       fetch(`${url}/rpc`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ method, params }) }).then((response) => response.json());
 
     // It is told the console, and what it may place: each site's robots and cameras as soon as the station has shown them.
@@ -360,11 +360,14 @@ test('an agent rearranges the screen through the link, and the screen goes there
 
     // The tree is what the screen shows, and the screen is on its way to wherever the tree is put.
     const timelineHeight = async (): Promise<number> => page.evaluate(() => JSON.parse(document.querySelector('.console')?.getAttribute('data-regions') ?? 'null').sites[0].timeline.h);
-    // The screen settles before it is measured: it was on its way as the station's devices arrived.
+    // The screen is waited for before it is measured: it was on its way as the station's devices arrived.
     const still = async (): Promise<number> => {
-      const settled = await call('console.settle', { timeout: 30 });
-      expect(settled.ok, JSON.stringify(settled)).toBe(true);
-      expect(settled.result, JSON.stringify(settled)).toMatchObject({ settled: true });
+      const waited = await call('console.wait', { timeout: 30 });
+      expect(waited.ok, JSON.stringify(waited)).toBe(true);
+      expect(waited.result, JSON.stringify(waited)).toMatchObject({ done: true });
+      // Every answer says when it is and which change the screen shows; done, the screen has drawn the change waited for.
+      expect(waited.console, JSON.stringify(waited)).toMatchObject({ nowMs: expect.any(Number), change: expect.any(Number), drawn: expect.any(Number) });
+      expect(waited.console!.drawn).toBeGreaterThanOrEqual(waited.result!.change);
       return timelineHeight();
     };
     await regionsDrawn(page);
@@ -395,6 +398,11 @@ test('an agent rearranges the screen through the link, and the screen goes there
     });
     const taller = await call('layout.apply', { op: 'resize', kind: 'timeline', weight: 0.6 });
     expect(taller.ok).toBe(true);
+    // The answer is the change's receipt, and nothing of the tree after: who made it, and when the panels have arrived.
+    expect(Object.keys(taller.result!).sort(), JSON.stringify(taller)).toEqual(['receipt', 'words']);
+    expect(taller.result!.receipt, JSON.stringify(taller)).toMatchObject({ change: expect.any(Number), by: 'agent', changed: [{ said: 'the panels are arranged anew' }] });
+    expect(taller.result!.receipt.doneAtMs).toBeGreaterThan(taller.result!.receipt.atMs);
+    expect(taller.console!.change).toBeGreaterThanOrEqual(taller.result!.receipt.change);
     // Deliver every frame past the maximum 750 ms transition, independent of the renderer's frame rate.
     await page.clock.runFor(1000);
     await page.clock.resume();
@@ -423,9 +431,11 @@ test('an agent rearranges the screen through the link, and the screen goes there
     // The bench's camera is given an orbit: it is a named camera of the site, and the first view looks through it.
     const orbited = await call('bench.orbit', { points: ['overhead', 'front'], dwell: 4 });
     expect(orbited.ok).toBe(true);
-    expect(orbited.result!.orbit).toMatchObject({ points: [{ name: 'overhead' }, { name: 'front' }], dwell: 4 });
-    expect(orbited.result!.camera).toBe('main');
-    expect(orbited.result!.view).toBe('default');
+    // The receipt names the view it went to and the camera that view looks through; the orbit itself is read below.
+    expect(orbited.result!.receipt.changed, JSON.stringify(orbited)).toEqual([
+      { site: shown.id, view: 'default', camera: 'main', said: expect.stringContaining('looks through main, which walks 2 viewpoints (overhead, front)') },
+    ]);
+    expect(orbited.result!.problems).toEqual([]);
     // The console's view registry has it, which is what the bench's camera walks.
     const orbitOnScreen = async (): Promise<unknown> => {
       const said = await call('views.list');
@@ -437,8 +447,11 @@ test('an agent rearranges the screen through the link, and the screen goes there
     // A second named camera with a cinematic shot, and a second view of the same bench that draws every view's frustums.
     const cinematic = await call('views.camera', { camera: 'inspect', shot: { shot: 'arc', subject: 'bench', arc: 180, framing: 'wide' } });
     expect(cinematic.ok, JSON.stringify(cinematic)).toBe(true);
-    expect(cinematic.result!.camera).toMatchObject({ name: 'inspect', shot: { shot: 'arc', subject: 'bench', arc: 180, framing: 'wide' } });
-    expect(cinematic.result!.camera.orbit.points).toHaveLength(3);
+    // No view looks through it yet: the receipt names the camera made, and `views.list` says what it was made as.
+    expect(cinematic.result!.receipt.changed, JSON.stringify(cinematic)).toEqual([{ site: shown.id, camera: 'inspect', said: expect.stringContaining('made: it walks 3 viewpoints') }]);
+    const inspect = ((await call('views.list')).result!.sites[0].cameras as Array<Record<string, any>>).find((camera) => camera.name === 'inspect')!;
+    expect(inspect).toMatchObject({ name: 'inspect', shot: { shot: 'arc', subject: 'bench', arc: 180, framing: 'wide' } });
+    expect(inspect.orbit.points).toHaveLength(3);
     const placedView = await call('layout.apply', { op: 'place', component: { kind: 'bench', key: 'inspect', options: { camera: 'inspect', frustums: 'all' } }, side: 'right', weight: 1 });
     expect(placedView.ok, JSON.stringify(placedView)).toBe(true);
     const viewsOnScreen = async (): Promise<Array<Record<string, any>>> => {
@@ -449,9 +462,9 @@ test('an agent rearranges the screen through the link, and the screen goes there
       expect.objectContaining({ view: 'default', camera: 'main' }),
       expect.objectContaining({ view: 'inspect', camera: 'inspect', frustums: 'all' }),
     ]);
-    // Two views and their frustums are drawn without a word from the graphics device: the settle answer would say what
-    // is failing, and the page would count it. A view that blanked the canvas once answered `settled: true`.
-    const drawn = await call('console.settle', { timeout: 5 });
+    // Two views and their frustums are drawn without a word from the graphics device: the wait's answer would say what
+    // is failing, and the page would count it. A view that blanked the canvas was once answered as settled.
+    const drawn = await call('console.wait', { timeout: 5 });
     expect(drawn.ok, JSON.stringify(drawn)).toBe(true);
     expect(drawn.result!.failing, JSON.stringify(drawn)).toBeUndefined();
     await expect(page.locator('.console')).toHaveAttribute('data-backend', /^(webgpu|webgl)$/);
@@ -465,7 +478,11 @@ test('an agent rearranges the screen through the link, and the screen goes there
     // The shortcut acts on the first view's camera, now `inspect`.
     const shortcut = await call('bench.orbit', { preset: 'close' });
     expect(shortcut.ok, JSON.stringify(shortcut)).toBe(true);
-    expect(shortcut.result!.camera).toBe('inspect');
+    // Its receipt names every view that looks through that camera: both of them now.
+    expect((shortcut.result!.receipt.changed as Array<{ view: string; camera: string }>).map((one) => `${one.view} through ${one.camera}`).sort(), JSON.stringify(shortcut)).toEqual([
+      'default through inspect',
+      'inspect through inspect',
+    ]);
     await expect.poll(async () => {
       const said = await call('views.list');
       const cameras = (said.result as { sites?: Array<{ cameras: Array<{ name: string; orbit: { points: Array<{ distance?: number }> } }> }> } | undefined)?.sites?.[0]?.cameras ?? [];
@@ -486,17 +503,34 @@ test('an agent rearranges the screen through the link, and the screen goes there
     expect(objects[0]!.visible).toBeLessThanOrEqual(1);
     expect(seen.result!.overall).toBeGreaterThan(0);
     expect(seen.result!.overall).toBeLessThanOrEqual(1);
-    // An orbit with a long travel glides to its first point for ten seconds. The glide is the walk's, and the screen is
-    // settled at once: it kept every picture waiting for the whole of it. A target that names no robot is said.
+    // An orbit with a long travel glides to its first point for ten seconds, and its receipt says when the camera
+    // arrives. A wait for it shorter than that answers in its own time, not done, with what is on its way and until when.
     const travel = 10;
-    const began = Date.now();
     const long = await call('bench.orbit', { points: ['front', 'overhead'], dwell: 2, travel });
     expect(long.ok, JSON.stringify(long)).toBe(true);
     expect(long.result!.problems).toEqual([]);
-    // Give software rendering time for a frame, but require settlement while the glide is still in progress.
-    const gliding = await call('console.settle', { timeout: travel / 2 });
-    expect(gliding.result, JSON.stringify(gliding)).toMatchObject({ settled: true });
+    const glide = long.result!.receipt as { change: number; atMs: number; doneAtMs: number };
+    expect(glide.doneAtMs - glide.atMs).toBe(travel * 1000);
+    const began = Date.now();
+    const gliding = await call('console.wait', { change: glide.change, timeout: 2 });
+    expect(gliding.result, JSON.stringify(gliding)).toMatchObject({ done: false, change: glide.change, doneAtMs: glide.doneAtMs });
+    expect((gliding.result!.still as string[]).join('; '), JSON.stringify(gliding)).toContain(`change ${glide.change} is on its way until`);
     expect(Date.now() - began).toBeLessThan(travel * 1000);
+    // A short glide is waited out: the answer comes once the camera has arrived and the screen has drawn the change.
+    const short = await call('bench.orbit', { points: ['overhead', 'front'], dwell: 2, travel: 1 });
+    expect(short.ok, JSON.stringify(short)).toBe(true);
+    const arrive = short.result!.receipt as { change: number; atMs: number; doneAtMs: number };
+    expect(arrive.doneAtMs - arrive.atMs).toBe(1000);
+    const arrived = await call('console.wait', { change: arrive.change, timeout: 20 });
+    expect(arrived.result, JSON.stringify(arrived)).toMatchObject({ done: true, change: arrive.change, still: [] });
+    expect(arrived.console!.nowMs).toBeGreaterThanOrEqual(arrive.doneAtMs);
+    expect(arrived.console!.drawn).toBeGreaterThanOrEqual(arrive.change);
+    // The list of changes has both, in order, as the agent's, a line each; and a change not made yet is not waited for.
+    const listed = await call('console.changes', { since: glide.change - 1 });
+    const mine = (listed.result!.changes as Array<{ change: number; by: string }>).filter((one) => one.by === 'agent').map((one) => one.change);
+    expect(mine, JSON.stringify(listed)).toEqual([glide.change, arrive.change]);
+    expect((listed.result!.words as string).split('\n')).toHaveLength(listed.result!.changes.length);
+    expect((await call('console.wait', { change: arrive.change + 1000 })).ok).toBe(false);
     const off = await call('bench.orbit', { points: [{ azimuth: 0, elevation: 20, target: 'bus:nothing' }] });
     expect(off.result!.problems, JSON.stringify(off)).toEqual([expect.stringContaining('the target "bus:nothing" names no robot on the bench')]);
 
@@ -512,15 +546,21 @@ test('an agent rearranges the screen through the link, and the screen goes there
     const onWall = { at: { x: 0.7, y: 0.3, z: -0.6 }, up: { x: 0, y: 0, z: 1 }, front: { x: 0, y: -1, z: 0 } };
     const named = await call('bench.apply', { op: 'set', key: armKey, change: { label: 'The arm by the window', place: onWall } });
     expect(named.ok, JSON.stringify(named)).toBe(true);
-    expect(named.result!.robots[0]).toMatchObject({ key: armKey, label: 'The arm by the window', place: { on: 'bench', link: null, ...onWall }, origins: { label: 'config', place: 'config' } });
+    // The receipt names the robot it altered; what the bench is now is read.
+    expect(named.result!.receipt.changed, JSON.stringify(named)).toEqual([{ site: shown.id, robot: armKey, said: expect.stringContaining('label is now "The arm by the window"') }]);
+    expect(named.result).not.toHaveProperty('robots');
+    const benchNow = async (): Promise<Record<string, any>> => (await call('bench.describe')).result!.robots[0];
+    expect(await benchNow()).toMatchObject({ key: armKey, label: 'The arm by the window', place: { on: 'bench', link: null, ...onWall }, origins: { label: 'config', place: 'config' } });
     expect((await siteSaid()).robots[0]).toMatchObject({ key: armKey, label: 'The arm by the window' });
     const refusedBench = await call('bench.apply', { op: 'spin' });
     expect(refusedBench.ok).toBe(false);
     expect(refusedBench.error!.message).toBe('nothing on the bench was changed');
     const benchBack = await call('bench.undo');
     expect(benchBack.ok).toBe(true);
-    expect(benchBack.result!.robots[0]).toMatchObject({ key: armKey, label: arm.label, origins: { label: arm.origins.label, place: arm.origins.place } });
-    expect((await call('bench.redo')).result!.robots[0].label).toBe('The arm by the window');
+    expect(benchBack.result!.receipt.changed, JSON.stringify(benchBack)).toEqual([{ site: shown.id, robot: armKey, said: expect.stringContaining('taken back: ') }]);
+    expect(await benchNow()).toMatchObject({ key: armKey, label: arm.label, origins: { label: arm.origins.label, place: arm.origins.place } });
+    expect((await call('bench.redo')).result!.receipt.changed[0].said).toContain('put again: ');
+    expect((await benchNow()).label).toBe('The arm by the window');
     await expect.poll(timelineHeight, { timeout: 3000 }).toBeGreaterThan(0);
 
     // Whoever waits on the link is told of each change.
@@ -538,7 +578,7 @@ test('an agent rearranges the screen through the link, and the screen goes there
 
 // On WebGPU, a bench view kept hidden past PixiJS's collector lost its camera's uniform buffer while its recorded draws
 // still pointed at it, and once shown again the device dropped every frame: nothing under the top bar, and
-// `console.settle` said `settled: true`. CI draws with WebGL, where it never bit: this guards it on a machine with WebGPU,
+// the wait for the screen answered that it had settled. CI draws with WebGL, where it never bit: this guards it on a machine with WebGPU,
 // and the WebGL path, which parks views the same way, everywhere.
 for (const backend of ['webgpu', 'webgl'] as const) {
   test(`a bench view taken off the screen and shown again after the collector has run is drawn, and nothing fails (${backend})`, async () => {
@@ -582,10 +622,10 @@ for (const backend of ['webgpu', 'webgl'] as const) {
       const placed = await call('layout.apply', { op: 'place', component: { kind: 'bench', key: 'beside', options: { frustums: 'all' } }, side: 'right', weight: 1 });
       expect(placed.ok, JSON.stringify(placed)).toBe(true);
       const drawnCleanly = async (when: string): Promise<void> => {
-        const answer = await call('console.settle', { timeout: settleS });
+        const answer = await call('console.wait', { timeout: settleS });
         expect(answer.ok, `${when}: ${JSON.stringify(answer)}`).toBe(true);
         expect(answer.result!.failing, `${when}: ${JSON.stringify(answer)}`).toBeUndefined();
-        expect(answer.result!.settled, `${when}: ${JSON.stringify(answer)}`).toBe(true);
+        expect(answer.result!.done, `${when}: ${JSON.stringify(answer)}`).toBe(true);
       };
       await drawnCleanly('two views placed');
       const tree = (await call('layout.get')).result!.tree as unknown;
@@ -643,8 +683,8 @@ test('a robot stands wherever the tree places it now: in a tile after the bench,
     const { id: siteId, robots } = await site();
     const key = robots[0].key as string;
     const settled = async (when: string): Promise<void> => {
-      const answer = await call('console.settle', { timeout: 10 });
-      expect(answer.result, `${when}: ${JSON.stringify(answer)}`).toMatchObject({ settled: true, still: [] });
+      const answer = await call('console.wait', { timeout: 10 });
+      expect(answer.result, `${when}: ${JSON.stringify(answer)}`).toMatchObject({ done: true, still: [] });
     };
     // Described with the default tree's bench on the screen, it stands there; then the tree puts it in a tile alone.
     await settled('on the bench');
@@ -728,7 +768,10 @@ test('a camera is fixed to a link of an arm through the link, and the arm is rea
     expect(refused.error!.problems![0]).toContain(`its links are base, baseframe, shoulder, upper_arm, lower_arm, wrist, gripper, gripperframe, moving_jaw_so101_v1`);
     const mounted = await call('bench.apply', { op: 'setCamera', key: camera, change: { label: 'Wrist', place: { on: arm.key, link: 'gripperframe', front: { x: 0, y: -1, z: 0 } } } });
     expect(mounted.ok, JSON.stringify(mounted)).toBe(true);
-    expect(mounted.result!.cameras[0]).toMatchObject({
+    // The receipt names the camera it altered; where the camera is now is read off the bench.
+    expect(mounted.result!.receipt, JSON.stringify(mounted)).toMatchObject({ by: 'agent', changed: [{ camera, said: expect.stringContaining('label is now "Wrist"') }] });
+    const cameraNow = async (): Promise<Record<string, any>> => (await call('bench.describe')).result!.cameras[0];
+    expect(await cameraNow()).toMatchObject({
       label: 'Wrist',
       place: { on: arm.key, link: 'gripperframe', at: { x: 0, y: 0, z: 0 }, front: { x: 0, y: -1, z: 0 } },
       origins: { label: 'config', place: 'config' },
@@ -745,13 +788,15 @@ test('a camera is fixed to a link of an arm through the link, and the arm is rea
 
     const stood = await call('bench.apply', { op: 'setCamera', key: camera, change: { place: { at: { x: 1.1, y: 0.5, z: 0.7 }, front: { x: -1.1, y: -0.5, z: -0.7 } } } });
     expect(stood.ok, JSON.stringify(stood)).toBe(true);
-    expect(stood.result!.cameras[0]).toMatchObject({ place: { on: 'bench', link: null, at: { x: 1.1, y: 0.5, z: 0.7 } }, origins: { place: 'config' } });
+    expect(await cameraNow()).toMatchObject({ place: { on: 'bench', link: null, at: { x: 1.1, y: 0.5, z: 0.7 } }, origins: { place: 'config' } });
     await page.waitForTimeout(1500);
     expect((await regionsOn()).bench).not.toBeNull();
     // Both taken back, to a camera nowhere.
-    expect((await call('bench.undo')).result!.cameras[0]).toMatchObject({ place: { on: arm.key, link: 'gripperframe' } });
+    expect((await call('bench.undo')).ok).toBe(true);
+    expect(await cameraNow()).toMatchObject({ place: { on: arm.key, link: 'gripperframe' } });
     const undone = await call('bench.undo');
-    expect(undone.result!.cameras[0]).toMatchObject({ label: 'Camera 1', place: null, origins: { label: 'default', place: 'default' } });
+    expect(undone.result!.receipt.changed, JSON.stringify(undone)).toEqual([expect.objectContaining({ camera, said: expect.stringContaining('taken back: ') })]);
+    expect(await cameraNow()).toMatchObject({ label: 'Camera 1', place: null, origins: { label: 'default', place: 'default' } });
     await page.waitForTimeout(1000);
     // The HUD said nothing of a command it could not carry while the camera went on the bench and came off it.
     expect(faults).toEqual([]);
@@ -925,7 +970,10 @@ test('the first screen gives a coding agent the URL, and an agent attaches and r
     await client.connect(new StreamableHTTPClientTransport(new URL(mcp.url), { requestInit: { headers: mcp.headers } }));
     const added = (await client.callTool({ name: 'sites_add', arguments: { address: station.url } })) as { content: { type: string; text?: string }[]; isError?: boolean };
     expect(added.isError).toBeUndefined();
-    expect(JSON.parse(added.content[0]!.text!).site.address).toBe(station.url);
+    // The change in a sentence, then its receipt as JSON: the site attached is named in it, by the id it is known by.
+    const addedText = added.content[0]!.text!;
+    const attached = (JSON.parse(addedText.slice(addedText.indexOf('{'))).receipt.changed as Array<{ site: string; said: string }>).find((one) => one.said.startsWith('attached, at'))!;
+    expect(attached.said, addedText).toBe(`attached, at ${station.url}`);
     await expect(page.locator('.state')).toHaveText('live', { timeout: 20_000 });
 
     // The bar keeps the card, with the same URL.
@@ -936,6 +984,7 @@ test('the first screen gives a coding agent the URL, and an agent attaches and r
     // Taking the site out returns the console to the first screen; the link is still there.
     const described = (await client.callTool({ name: 'console_describe' })) as { content: { text?: string }[] };
     const site = JSON.parse(described.content[0]!.text!).sites[0] as { id: string };
+    expect(site.id).toBe(attached.site);
     const removed = (await client.callTool({ name: 'sites_remove', arguments: { site: site.id } })) as { isError?: boolean };
     expect(removed.isError).toBeUndefined();
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Connect to a station', { timeout: 20_000 });
@@ -1041,7 +1090,8 @@ test('the console is an MCP server: the official client connects, lists the tool
     const { tools } = await client.listTools();
     expect(tools.map((tool) => tool.name)).toEqual([
       'console_describe',
-      'console_settle',
+      'console_wait',
+      'console_changes',
       'library_list',
       'component_define',
       'component_remove',
@@ -1100,20 +1150,27 @@ test('the console is an MCP server: the official client connects, lists the tool
 
     // The height of the timeline on the screen, as the page is given it.
     const timelineHeight = (): Promise<number> => page.evaluate(() => JSON.parse(document.querySelector('.console')?.getAttribute('data-regions') ?? 'null').sites[0].timeline.h);
+    // An answer is its words or its drawing first, and the rest as JSON after: read from the first line that opens it.
+    const rest = (text: string): Record<string, any> => JSON.parse(text.slice(text.indexOf('\n{') + 1));
     const still = async (): Promise<number> => {
-      const settled = await call('console_settle', { timeout: 30 });
-      expect(settled.isError, says(settled)).toBeFalsy();
-      expect(JSON.parse(says(settled))).toMatchObject({ settled: true });
+      const waited = await call('console_wait', { timeout: 30 });
+      expect(waited.isError, says(waited)).toBeFalsy();
+      expect(rest(says(waited)), says(waited)).toMatchObject({ done: true });
       return timelineHeight();
     };
     await regionsDrawn(page);
     const before = await still();
-    // An answer is a drawing first and the rest as JSON after it.
-    const rest = (text: string): Record<string, any> => JSON.parse(text.slice(text.indexOf('\n\n') + 2));
     const applied = await call('layout_apply', { op: 'resize', kind: 'timeline', weight: 0.6 });
     expect(applied.isError).toBeFalsy();
     said.push('layout_apply:\n' + says(applied));
-    expect(rest(says(applied)).canUndo).toBe(true);
+    // A change answers with its receipt, in a sentence and as JSON, and with when the answer is; the tree after is read.
+    expect(says(applied)).toMatch(/^Change \d+: the panels are arranged anew\./);
+    expect(rest(says(applied)), says(applied)).toMatchObject({
+      receipt: { change: expect.any(Number), by: 'agent', changed: [{ said: 'the panels are arranged anew' }] },
+      console: { nowMs: expect.any(Number), change: expect.any(Number), drawn: expect.any(Number) },
+    });
+    expect(rest(says(applied))).not.toHaveProperty('tree');
+    expect(rest(says(await call('layout_get'))).canUndo).toBe(true);
     await expect.poll(timelineHeight, { timeout: 5000 }).toBeGreaterThan(before + 40);
 
     // What cannot be done comes back as the tool's error, in words.
@@ -1192,7 +1249,9 @@ test('the MCP server gives a picture of the screen: the whole window as it is, w
 
     // The window's own size, a png, and a picture of the window: not blank, and of about the colours the window has (as Playwright, looking at the same window, sees them).
     const own = await take();
-    expect(own.answer.content[0]).toMatchObject({ type: 'text', text: `The console's window as it is now, ${before.width} × ${before.height} pixels: its own size.` });
+    // The caption says the picture's size, which change it shows and when its frame was drawn.
+    expect(own.answer.content[0]!.type).toBe('text');
+    expect(own.answer.content[0]!.text).toMatch(new RegExp(`^The console's window as it is now, ${before.width} × ${before.height} pixels: its own size\\. It shows change \\d+, frame drawn at \\d\\d:\\d\\d:\\d\\d`));
     expect(own.mimeType).toBe('image/png');
     expect([own.picture.width, own.picture.height]).toEqual([before.width, before.height]);
     expect(own.picture.undrawn).toBe(0);
@@ -1222,9 +1281,16 @@ test('the MCP server gives a picture of the screen: the whole window as it is, w
     // The picture is of the screen as the link leaves it: the timeline grows to take the bottom of the window, and the bottom of the picture is another colour.
     const grew = await client.callTool({ name: 'layout_apply', arguments: { op: 'resize', kind: 'timeline', weight: 3 } });
     expect((grew as Picture).isError).toBeFalsy();
+    // The answer is the change's receipt, its number first.
+    const grewChange = Number(/^Change (\d+):/.exec((grew as Picture).content[0]!.text ?? '')?.[1]);
+    expect(grewChange, (grew as Picture).content[0]!.text).toBeGreaterThan(0);
     await expect.poll(() => page.evaluate(() => JSON.parse(document.querySelector('.console')?.getAttribute('data-regions') ?? 'null').sites[0].timeline.h), { timeout: 5000 }).toBeGreaterThan(before.height * 0.4);
     await page.waitForTimeout(800);
     const after = await take();
+    // The caption says which change the picture shows: the one that grew the timeline is drawn in it, and it is not behind.
+    const shows = Number(/It shows change (\d+), frame drawn at/.exec(after.answer.content[0]!.text ?? '')?.[1]);
+    expect(shows, after.answer.content[0]!.text).toBeGreaterThanOrEqual(grewChange);
+    expect(after.answer.content[0]!.text).not.toContain('behind the latest change');
     const change = (a: number[], b: number[]): number => Math.max(...a.map((channel, at) => Math.abs(channel - b[at]!)));
     said.push(`after the timeline grew: bottom ${own.picture.bottom.map(Math.round).join('/')} → ${after.picture.bottom.map(Math.round).join('/')} (change ${change(own.picture.bottom, after.picture.bottom).toFixed(1)}); whole ${change(own.picture.mean, after.picture.mean).toFixed(1)}`);
     expect(change(own.picture.bottom, after.picture.bottom)).toBeGreaterThan(4);
@@ -1318,8 +1384,9 @@ test('a thermal camera is a component of its own: followed, drawn in a palette a
     const call = async (name: string, args?: Record<string, unknown>) => (await client.callTool(args === undefined ? { name } : { name, arguments: args })) as { isError?: boolean; content: { type: string; text?: string; data?: string; mimeType?: string }[] };
     // A drawing first, where there is one, and the JSON after it.
     const json = (answer: Awaited<ReturnType<typeof call>>): any => {
+      // Words or a drawing come first, and a sentence where the screen is behind the latest change: the JSON is read from the line that opens it.
       const text = answer.content[0]!.text!;
-      return JSON.parse(text.includes('\n\n') ? text.slice(text.indexOf('\n\n') + 2) : text);
+      return JSON.parse(text.slice(text.indexOf('\n{') + 1));
     };
 
     // The station has two cameras, and the agent is told which records light and which heat; the library has a kind for the second.
@@ -1489,9 +1556,9 @@ test('two stations are two sites of one console: each with its own bench and its
     await expect.poll(async () => (await regions()).sites.map((own) => own.bench !== null && own.timeline !== null), { timeout: 10_000 }).toEqual([true, true]);
     // Wait for the new scene and its animation before measuring or interacting with it.
     const still = async (): Promise<void> => {
-      const settled = await call('console.settle', { timeout: 30 });
-      expect(settled.ok, JSON.stringify(settled)).toBe(true);
-      expect(settled.result, JSON.stringify(settled)).toMatchObject({ settled: true });
+      const waited = await call('console.wait', { timeout: 30 });
+      expect(waited.ok, JSON.stringify(waited)).toBe(true);
+      expect(waited.result, JSON.stringify(waited)).toMatchObject({ done: true });
     };
     await still();
     const laid = await regions();
@@ -1513,20 +1580,28 @@ test('two stations are two sites of one console: each with its own bench and its
     const arm = (await describe())[1]!.robots[0].key as string;
     const named = await call('bench.apply', { op: 'set', key: arm, change: { label: 'The arm by the door' } }, second.id);
     expect(named.ok, JSON.stringify(named)).toBe(true);
-    expect(named.result!.site).toBe(second.id);
+    // The receipt says whose bench it was: the site named, and the robot by its key there.
+    expect(named.result!.receipt.changed, JSON.stringify(named)).toEqual([{ site: second.id, robot: arm, said: 'label is now "The arm by the door"' }]);
     const [afterFirst, afterSecond] = await describe();
     expect(afterSecond.robots[0].label).toBe('The arm by the door');
     expect(afterFirst.robots[0].label).not.toBe('The arm by the door');
     // A site the console does not show is refused in words, and a call that names none is the first site's.
-    expect(await call('bench.undo', null, 'field')).toEqual({ ok: false, error: { message: `there is no site "field"; the console shows several: ${first.id}, ${second.id}` } });
+    const noSuch = await call('bench.undo', null, 'field');
+    expect(noSuch).toMatchObject({ ok: false, error: { message: `there is no site "field"; the console shows several: ${first.id}, ${second.id}` } });
+    // A refusal says when it is and which change the screen shows, as every answer does.
+    expect((noSuch as { console?: unknown }).console, JSON.stringify(noSuch)).toMatchObject({ nowMs: expect.any(Number), change: expect.any(Number), drawn: expect.any(Number) });
     expect((await call('bench.describe')).result!.site).toBe(first.id);
-    expect((await call('bench.undo', null, second.id)).result!.robots[0].label).not.toBe('The arm by the door');
+    const undone = await call('bench.undo', null, second.id);
+    expect(undone.result!.receipt.changed, JSON.stringify(undone)).toEqual([expect.objectContaining({ site: second.id, robot: arm })]);
+    expect((await describe())[1]!.robots[0].label).not.toBe('The arm by the door');
 
     // An agent places a component in a site by its id: the first site's bench gets a robot tile of its own arm.
     const placed = await call('layout.apply', { op: 'place', component: { kind: 'robot', key: afterFirst.robots[0].key, site: first.id }, beside: { kind: 'bench', site: first.id }, side: 'right' });
     expect(placed.ok, JSON.stringify(placed)).toBe(true);
+    // The receipt names the panel placed, in its site; the tree after is read.
+    expect(placed.result!.receipt.changed, JSON.stringify(placed)).toEqual([{ site: first.id, panel: `robot ${afterFirst.robots[0].key}`, said: 'placed on the screen' }]);
     // A row of the two sites' columns, each still its main area over its own timeline; the first's now holds the tile beside its bench.
-    const tree = placed?.result?.tree;
+    const tree = (await call('layout.get')).result!.tree;
     expect(tree.row).toHaveLength(2);
     expect(tree.row[0].column[1].kind).toBe('timeline');
     // Its row holds the bench, the new tile right beside it as asked, and its camera, with the traces under them; every component says its site.
@@ -1598,9 +1673,10 @@ test('two stations are two sites of one console: each with its own bench and its
     const moment = onConsole(heldArc) - 10_000;
     const sought = await call('sites.seek', { atMs: moment });
     expect(sought.ok, JSON.stringify(sought)).toBe(true);
-    expect(sought.result!.sites.map((site: { id: string }) => site.id)).toEqual([first.id, second.id]);
+    // The receipt names each site whose timeline it moved; where each cursor stands is read.
+    expect((sought.result!.receipt.changed as Array<{ site: string }>).map((one) => one.site), JSON.stringify(sought)).toEqual([first.id, second.id]);
     expect(sought.result!.warnings).toBeUndefined();
-    for (const site of sought.result!.sites) {
+    for (const site of await describe()) {
       expect(Math.abs(onConsole(site.recording) - moment)).toBeLessThan(50);
     }
     expect((await call('sites.seek', { atMs: moment, sites: ['nowhere'] })).ok).toBe(false);
@@ -1614,7 +1690,7 @@ test('two stations are two sites of one console: each with its own bench and its
     await drag(0.5, 0.55);
     await expect(bands.nth(1)).toHaveAttribute('aria-valuetext', /frame \d+/, { timeout: 15_000 });
     const oneLive = await call('sites.live', { sites: [second.id] });
-    expect(oneLive.result!.sites.map((site: { id: string; recording: { follow: boolean } }) => [site.id, site.recording.follow])).toEqual([[second.id, true]]);
+    expect((oneLive.result!.receipt.changed as Array<{ site: string; said: string }>).map((one) => [one.site, one.said.includes('follows the station live')]), JSON.stringify(oneLive)).toEqual([[second.id, true]]);
     await expect(bands.nth(1)).toHaveAttribute('aria-valuetext', 'following live');
     await expect(bands.nth(0)).toHaveAttribute('aria-valuetext', /frame \d+/);
 
@@ -1631,7 +1707,7 @@ test('two stations are two sites of one console: each with its own bench and its
     await expect(sites).toHaveCount(2);
     expect((await describe()).map((site) => site.label)).toEqual([label(arc.url), label(extra.url)]);
     // Its bench, robots and thermal camera are taken out of the HUD with it, and the drawing goes on without a word.
-    const after = await call('console.settle', { timeout: 5 });
+    const after = await call('console.wait', { timeout: 5 });
     expect(after.result?.failing, JSON.stringify(after)).toBeUndefined();
     await expect(page.locator('.console')).not.toHaveAttribute('data-hud-errors');
     expect(faults).toEqual([]);

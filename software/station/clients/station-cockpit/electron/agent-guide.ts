@@ -116,7 +116,7 @@ export function agentGuide({ url, token, server }: GuideInput): string {
     '{"method":"sites.add","params":{"address":"robot.local:8889"}}',
     '```',
     '',
-    'The console connects by itself; `console_describe` says how the site stands. To take a site out, name it beside the call:',
+    'The console connects by itself; the receipt names the new site by its id (`changed[].site`), and `console_describe` says how it stands. To take a site out, name it beside the call:',
     '',
     '```json',
     '{"method":"sites.remove","site":"bench-b-lan","params":null}',

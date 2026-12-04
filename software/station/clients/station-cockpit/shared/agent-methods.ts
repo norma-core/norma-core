@@ -52,7 +52,7 @@ export const METHODS = {
   },
   'sites.add': {
     params: '{ "address": "robot.local:8889" }',
-    what: 'attaches the console to another station, as a site of its own: the address is what a person types in the console\'s form. A port may be left out, and the console tries the station\'s default and the usual proxy ports, plain and secure, at once. It connects by itself, and console.describe says how it stands; no command is sent to the station',
+    what: 'attaches the console to another station, as a site of its own: the address is what a person types in the console\'s form. A port may be left out, and the console tries the station\'s default and the usual proxy ports, plain and secure, at once. It connects by itself, and console.describe says how it stands; the receipt names the new site by the id it is known by from then on (`changed[].site`). No command is sent to the station',
   },
   'sites.remove': {
     params: 'the site, by its id as "site": over MCP it is the tool\'s argument; on /rpc it travels beside the parameters. It must be named',
