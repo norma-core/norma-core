@@ -536,6 +536,25 @@ describe('moving several joints through poses', () => {
     expect(speeds(station, 3)).toEqual([100, 50, 50]);
   });
 
+  it('keeps the fewest and the most ticks each joint was read at, which a chain that goes out and comes back does not say by its ends', async () => {
+    // Catches a chain answered by its ends alone: a base that went 15° and back was said to have stayed where it was.
+    const station = new FakeStation([motor({ shortfall: 0 }), motor({ id: 2, shortfall: 0 }), motor({ id: 3, shortfall: 0 })]);
+    const outcome = await movePoses(station, { bus: 'SER', poses: [{ 1: 2040, 2: 1970, 3: 2000 }, { 1: 2000, 2: 2030 }, { 2: 2000 }] }, FAST);
+    expect(outcome.ok, JSON.stringify(outcome)).toBe(true);
+    if (!outcome.ok) {
+      return;
+    }
+    expect(outcome.result.joints).toMatchObject([
+      // Out and back: its ends are one place, and it went 40 ticks the one way.
+      { motor: 1, from: 2000, settled: 2000, least: 2000, most: 2040 },
+      // Either way of where it began, and back.
+      { motor: 2, from: 2000, settled: 2000, least: 1970, most: 2030 },
+      // Named, and never sent anywhere else: it was read where it began.
+      { motor: 3, from: 2000, settled: 2000, least: 2000, most: 2000 },
+    ]);
+    expect(outcome.result.said).toContain('motor 1 2000 -> 2000 (asked 2000; read from 2000 to 2040 on the way), motor 2 2000 -> 2000 (asked 2000; read from 1970 to 2030 on the way), motor 3 2000 -> 2000 (asked 2000)');
+  });
+
   it('takes every pose in about as long as its longest, so poses spaced closer ease a gesture in and out', () => {
     // Eased: small steps at the ends, the largest in the middle.
     const eased = [{ from: 2000, targets: [2010, 2040, 2090, 2140, 2170, 2180] }];

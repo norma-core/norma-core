@@ -558,6 +558,32 @@ export function travelSaid(joint: NamedJoint, from: number, settled: number): st
     : `${went}: from ${degreesSaid(angleAt(from, lay.drive, lay.range))} to ${degreesSaid(angleAt(settled, lay.drive, lay.range))} by the description`;
 }
 
+/** The fewest ticks and the most a joint's servo was read at, and the angles by the description they are where it has them. */
+function spanSaid(joint: NamedJoint, least: number, most: number): string {
+  const ticks = `${least} to ${most} ticks`;
+  if (joint.mirror === null) {
+    return ticks;
+  }
+  const lay = layOf(joint);
+  return 'why' in lay ? ticks : `${ticks}, ${degreesSaid(angleAt(least, lay.drive, lay.range))} to ${degreesSaid(angleAt(most, lay.drive, lay.range))} by the description`;
+}
+
+/**
+ * How far a joint's servo went over a chain of poses, as a sentence says it
+ * after the joint's name: where it began and where it settled, as
+ * `travelSaid` says them, and the fewest and the most ticks it was read at on
+ * the way, with the angles by the description they are. Its two ends alone
+ * said that a joint which went out and came back stayed: it "stayed" only
+ * where it was never read anywhere else.
+ */
+export function pathSaid(joint: NamedJoint, from: number, settled: number, least: number, most: number): string {
+  if (least === most && from === settled) {
+    return `stayed at ${placeSaid(joint, settled)}`;
+  }
+  const ends = ticksBetween(from, settled) === 0 ? `came back to ${placeSaid(joint, settled)}` : travelSaid(joint, from, settled);
+  return `${ends}; on the way it was read from ${spanSaid(joint, least, most)}`;
+}
+
 /** The limit more ticks take a joint toward, and where that is once the description has been read: "its upper limit, 110.0°". Null where the console has no description of the joint. */
 function limitToward(joint: NamedJoint): string | null {
   if (joint.mirror === null) {

@@ -459,9 +459,13 @@ describe('a servo in the bench\'s words', () => {
     const posed = result(await servoCall('servos.pose', { robot: 'lamp', poses: [{ shoulder: 2030 }, { 1: 2050 }] }, world, undefined, FAST));
     expect(posed).toMatchObject({ bus: 'SER', poses: 2, joints: [{ motor: 1, from: 2000, settled: 2050 }] });
     // Each joint is answered by its name, with its step in the servo's degrees and its angles by the description.
-    expect(posed).toMatchObject({ robot: 'Lamp', joints: [{ joint: 'shoulder', stepDeg: 4.395, byDescription: { fromDeg: 50, toDeg: 52.5, settledDeg: 52.5 } }] });
-    expect(posed.words).toMatch(/^Lamp: shoulder went 50 ticks, a step of 4\.4°: from 50\.0° to 52\.5° by the description\. bus SER, 2 poses in /);
-    expect(posed.receipt.changed[0]).toMatchObject({ site: 'arc', robot: 'Lamp', said: expect.stringMatching(/^shoulder went 50 ticks, a step of 4\.4°: from 50\.0° to 52\.5° by the description; bus SER, 2 poses in /) });
+    expect(posed).toMatchObject({
+      robot: 'Lamp',
+      joints: [{ joint: 'shoulder', least: 2000, most: 2050, stepDeg: 4.395, byDescription: { fromDeg: 50, toDeg: 52.5, settledDeg: 52.5, leastDeg: 50, mostDeg: 52.5 } }],
+    });
+    const way = 'shoulder went 50 ticks, a step of 4.4°: from 50.0° to 52.5° by the description; on the way it was read from 2000 to 2050 ticks, 50.0° to 52.5° by the description';
+    expect(posed.words.startsWith(`Lamp: ${way}. bus SER, 2 poses in `), posed.words).toBe(true);
+    expect(posed.receipt.changed[0]).toMatchObject({ site: 'arc', robot: 'Lamp', said: expect.stringContaining(`${way}; bus SER, 2 poses in `) });
     const released = result(await servoCall('servos.release', { robot: 'Lamp', joint: 'shoulder' }, world, undefined, FAST));
     expect(released).toMatchObject({ bus: 'SER', motors: [{ id: 1, torque: false }] });
     expect(released).toMatchObject({ robot: 'Lamp', motors: [{ joint: 'shoulder', byDescription: { fromDeg: 52.5, afterDeg: 52.5 } }] });
@@ -522,6 +526,20 @@ describe('a servo in the bench\'s words', () => {
 });
 
 describe('servos.pose', () => {
+  it('says how far each joint went on the way, not only where it began and settled', async () => {
+    // Catches a chain answered by its ends alone: a base that went 15° and back was said to have stayed at 2048 ticks.
+    const servos = obeying();
+    const world = worldWith(servos);
+    const there = result(await servoCall('servos.pose', { robot: 'Lamp', poses: [{ shoulder: 2040 }, { shoulder: 2000 }] }, world, undefined, FAST));
+    expect(there.joints).toMatchObject([{ joint: 'shoulder', from: 2000, settled: 2000, least: 2000, most: 2040, byDescription: { leastDeg: 50, mostDeg: 52 } }]);
+    const back = "shoulder came back to 2000 ticks, 50.0° by the description; on the way it was read from 2000 to 2040 ticks, 50.0° to 52.0° by the description";
+    expect(there.words.startsWith(`Lamp: ${back}. bus SER, 2 poses in `), there.words).toBe(true);
+    expect(there.receipt.changed[0].said.startsWith(`${back}; bus SER`), there.receipt.changed[0].said).toBe(true);
+    // Never read anywhere else: it stayed.
+    const still = result(await servoCall('servos.pose', { robot: 'Lamp', poses: [{ shoulder: 2000 }] }, world, undefined, FAST));
+    expect(still.words.startsWith('Lamp: shoulder stayed at 2000 ticks, 50.0° by the description. bus SER, 1 pose in '), still.words).toBe(true);
+  });
+
   it('is refused when motion is off, without touching the station', async () => {
     const servos = servosFor(false);
     const answer = await servoCall('servos.pose', { bus: 'SER', poses: [{ 1: 2010 }] }, worldWith(servos));

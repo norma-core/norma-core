@@ -53,6 +53,7 @@ import {
   servoLine,
   stepBeside,
   ticksOfStep,
+  pathSaid,
   travelSaid,
   turnsSaid,
   type NamedJoint,
@@ -561,8 +562,8 @@ async function pose(world: World, params: unknown, site?: string, timing?: Motio
     const moved = outcome.result;
     const robot = named.named.robot;
     const joints = moved.joints.map((posed) => ({ posed, joint: robot ? jointOfMotor(posed.motor, robot) : null }));
-    // In the bench's words first, each joint the console has a name for.
-    const travels = joints.flatMap(({ posed, joint }) => (joint && joint.name !== null ? [`${jointSaid(joint)} ${travelSaid(joint, posed.from, posed.settled)}`] : []));
+    // In the bench's words first, each joint the console has a name for: where it began and settled, and how far it went on the way.
+    const travels = joints.flatMap(({ posed, joint }) => (joint && joint.name !== null ? [`${jointSaid(joint)} ${pathSaid(joint, posed.from, posed.settled, posed.least, posed.most)}`] : []));
     const receipt = noteMotion(world, at, asked.bus, startedMs, [...travels, moved.said].join('; '));
     servos.note(`agent moved bus ${moved.bus} through ${moved.poses} pose${moved.poses === 1 ? '' : 's'}: ${moved.joints.map((joint) => `motor ${joint.motor} ${joint.from} -> ${joint.settled}`).join(', ')}; holding`);
     return ok({
@@ -571,7 +572,9 @@ async function pose(world: World, params: unknown, site?: string, timing?: Motio
       joints: joints.map(({ posed, joint }) => ({
         ...(joint ? { joint: jointGiven(joint) } : {}),
         ...posed,
-        ...(joint ? { stepDeg: stepBeside(posed.from, posed.settled, joint), byDescription: anglesBeside({ from: posed.from, to: posed.to, settled: posed.settled }, joint) } : {}),
+        ...(joint
+          ? { stepDeg: stepBeside(posed.from, posed.settled, joint), byDescription: anglesBeside({ from: posed.from, to: posed.to, settled: posed.settled, least: posed.least, most: posed.most }, joint) }
+          : {}),
       })),
       site: at.id,
       words: travels.length === 0 ? moved.said : `${robot!.label}: ${travels.join('; ')}. ${moved.said}`,

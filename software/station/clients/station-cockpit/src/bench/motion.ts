@@ -211,6 +211,13 @@ export interface PosedJoint {
   /** The last pose's target. */
   to: number;
   settled: number;
+  /**
+   * The fewest ticks and the most it was read at from the chain's start to where it settled, its start and its end among
+   * them: how far it went on the way, which its two ends do not say of a chain that goes out and comes back. As the
+   * station's frames read it, a few a second, so a turn between two frames may have gone a little further.
+   */
+  least: number;
+  most: number;
   holding: boolean;
   peakCurrent: number;
   temperatureC: number;
@@ -993,11 +1000,18 @@ function legWrong(motor: MotorFacts, leg: Leg): string | null {
   return null;
 }
 
+/** What a chain keeps of each joint as it watches it: the most current it drew, and the fewest and the most ticks it was read at. */
+interface Watched {
+  peak: number;
+  least: number;
+  most: number;
+}
+
 /**
  * Watches every joint of a pose until each is through it: within `throughTicks` of its mark where it goes on the same
  * way after, at rest at its mark (or where its P-control leaves it) where it must stop. Every joint is judged on every
  * poll for current, status and where it is, and on fresh frames for temperature and voltage, as one joint's move is;
- * a joint already through is still watched until the pose is done.
+ * a joint already through is still watched until the pose is done. What each was read at is kept in `watched`.
  */
 async function throughLegs(
   station: MotionStation,
@@ -1006,7 +1020,7 @@ async function throughLegs(
   timing: MotionTiming,
   notBefore: number,
   deadline: number,
-  peaks: Map<number, number>,
+  watched: Map<number, Watched>,
 ): Promise<{ problem: string } | null> {
   const state = new Map(legs.map((leg) => [leg.id, { atMark: 0, still: 0, restingAt: 0, wrongFor: 0, done: leg.direction === 0 }]));
   let poll = 0;
@@ -1032,7 +1046,12 @@ async function throughLegs(
       if (!motor?.live) {
         return { problem: `the station stopped showing motor ${leg.id}` };
       }
-      peaks.set(leg.id, Math.max(peaks.get(leg.id) ?? 0, motor.live.current));
+      const mine = watched.get(leg.id);
+      if (mine) {
+        mine.peak = Math.max(mine.peak, motor.live.current);
+        mine.least = Math.min(mine.least, motor.live.position);
+        mine.most = Math.max(mine.most, motor.live.position);
+      }
       const problem = legWrong(motor, leg);
       if (problem) {
         return { problem };
@@ -1232,7 +1251,8 @@ export async function movePoses(station: MotionStation, asked: PosesAsked, timin
       }
     }
 
-    const peaks = new Map(chain.map((joint) => [joint.id, 0]));
+    // Each joint from where it was armed: what it reads on the way widens it, and where it settles closes it.
+    const watched = new Map<number, Watched>(chain.map((joint) => [joint.id, { peak: 0, least: joint.from, most: joint.from }]));
     const goal = new Map(chain.map((joint) => [joint.id, joint.from]));
     const count = asked.poses.length;
     const paces = paceOf(chain, speed);
@@ -1265,7 +1285,7 @@ export async function movePoses(station: MotionStation, asked: PosesAsked, timin
       }
       const notBefore = Date.now() + timing.travelScale * travelMs(longest, pace, acceleration);
       // oxlint-disable-next-line no-await-in-loop
-      const stopped = await throughLegs(station, serial, legs, timing, notBefore, Date.now() + timing.settleMs, peaks);
+      const stopped = await throughLegs(station, serial, legs, timing, notBefore, Date.now() + timing.settleMs, watched);
       if (stopped) {
         // oxlint-disable-next-line no-await-in-loop
         return await failed(`pose ${index + 1}: ${stopped.problem}`);
@@ -1296,7 +1316,7 @@ export async function movePoses(station: MotionStation, asked: PosesAsked, timin
       await station.enqueue(queue, [writesFor(serial, short.map((leg) => ({ motor: leg.id, address: REGISTER.goal, value: le16(goal.get(leg.id)!) })))]);
       const notBefore = Date.now() + timing.travelScale * travelMs(MOTION.nudgeMostTicks, speed, acceleration);
       // oxlint-disable-next-line no-await-in-loop
-      const stopped = await throughLegs(station, serial, legs, timing, notBefore, Date.now() + timing.settleMs, peaks);
+      const stopped = await throughLegs(station, serial, legs, timing, notBefore, Date.now() + timing.settleMs, watched);
       if (stopped) {
         // oxlint-disable-next-line no-await-in-loop
         return await failed(`the last pose: ${stopped.problem}`);
@@ -1318,13 +1338,17 @@ export async function movePoses(station: MotionStation, asked: PosesAsked, timin
     const after = station.facts();
     const joints: PosedJoint[] = chain.map((joint) => {
       const live = current(after, serial, joint.id)?.live;
+      const settled = live?.position ?? at.get(joint.id)!;
+      const seen = watched.get(joint.id)!;
       return {
         motor: joint.id,
         from: joint.from,
         to: final.get(joint.id)!,
-        settled: live?.position ?? at.get(joint.id)!,
+        settled,
+        least: Math.min(seen.least, settled),
+        most: Math.max(seen.most, settled),
         holding: live?.torque ?? true,
-        peakCurrent: peaks.get(joint.id) ?? 0,
+        peakCurrent: seen.peak,
         temperatureC: live?.temperatureC ?? 0,
         voltageDecivolts: live?.voltageDecivolts ?? 0,
         range: joint.range,
@@ -1338,7 +1362,7 @@ export async function movePoses(station: MotionStation, asked: PosesAsked, timin
     const tookMs = Date.now() - began;
     const said =
       `bus ${serial}, ${count} pose${count === 1 ? '' : 's'} in ${(tookMs / 1000).toFixed(1)} s: ` +
-      joints.map((joint) => `motor ${joint.motor} ${joint.from} -> ${joint.settled} (asked ${joint.to})`).join(', ') +
+      joints.map((joint) => `motor ${joint.motor} ${joint.from} -> ${joint.settled} (asked ${joint.to}${joint.least === joint.most ? '' : `; read from ${joint.least} to ${joint.most} on the way`})`).join(', ') +
       `; holding with torque on; peak ${Math.max(...joints.map((joint) => joint.peakCurrent))} mA, hottest ${Math.max(...joints.map((joint) => joint.temperatureC))} C` +
       `${otherMoved.length > 0 ? `; also moved: ${otherMoved.map((entry) => `motor ${entry.id} ${entry.from} -> ${entry.to}`).join(', ')}` : ''}`;
     return { ok: true, result: { bus: serial, poses: count, joints, nudges, otherMoved, tookMs, said } };
