@@ -509,7 +509,8 @@ test('an agent rearranges the screen through the link, and the screen goes there
     expect(taller.ok).toBe(true);
     // The answer is the change's receipt, and nothing of the tree after: who made it, and when the panels have arrived.
     expect(Object.keys(taller.result!).sort(), JSON.stringify(taller)).toEqual(['receipt', 'words']);
-    expect(taller.result!.receipt, JSON.stringify(taller)).toMatchObject({ change: expect.any(Number), by: 'agent', changed: [{ said: 'the panels are arranged anew' }] });
+    // It names the panel by its site and name, and says the share it was given with the one it had.
+    expect(taller.result!.receipt, JSON.stringify(taller)).toMatchObject({ change: expect.any(Number), by: 'agent', changed: [{ site: shown.id, panel: 'timeline', said: 'its share is now 0.6 (was 0.15)' }] });
     expect(taller.result!.receipt.doneAtMs).toBeGreaterThan(taller.result!.receipt.atMs);
     expect(taller.console!.change).toBeGreaterThanOrEqual(taller.result!.receipt.change);
     // Deliver every frame past the maximum 750 ms transition, independent of the renderer's frame rate.
@@ -566,6 +567,17 @@ test('an agent rearranges the screen through the link, and the screen goes there
     // A verb takes what it names and nothing else: an edit written as data is told the fields the verb has.
     const asData = await call('layout.resize', { op: 'resize', kind: 'timeline', weight: 0.6 });
     expect(asData.error!.message, JSON.stringify(asData)).toBe('"layout.resize" takes "panel", "weight", "min"; not "op", "kind"');
+    // A panel moved among the others is said moved, by what it now stands beside, in one entry with the least size it
+    // left behind; the bench and the picture it went beside did not move. Then the screen is put back as it was.
+    const sideways = await call('layout.move', { panel: 'signals', beside: 'bench', side: 'left' });
+    expect(sideways.ok, JSON.stringify(sideways)).toBe(true);
+    expect(sideways.result!.receipt.changed, JSON.stringify(sideways)).toEqual([
+      { site: shown.id, panel: 'signals', said: expect.stringMatching(/^moved left of view default, its least size is now none \(was \d+ px\)$/) },
+    ]);
+    expect(sideways.result!.words, JSON.stringify(sideways)).toMatch(new RegExp(`^Change \\d+: ${shown.id}, panel signals: moved left of view default, `));
+    const unmoved = await call('console.restore', { to: (sideways.result!.receipt.change as number) - 1 });
+    expect(unmoved.ok, JSON.stringify(unmoved)).toBe(true);
+    await expect.poll(timelineHeight, { timeout: 3000 }).toBeCloseTo(after, 0);
 
     // The bench's camera is given an orbit: it is a named camera of the site, and the first view looks through it. A call
     // that names no camera means that one.
@@ -1238,26 +1250,32 @@ test('a person allows agent motion for a site, and the agent lists its servos an
     expect(typeof state.sites[0]!.buses[0]!.motors[0]!.position).toBe('number');
 
     // The list says the arm in the bench's words beside its motors: the bus by the robot's label, and each motor by its
-    // joint's name, which way more ticks turn it, and its angle by the description once the console has read that off the
-    // station's files to draw the arm.
-    type Listed = { label: string; motors: { id: number; joint: number; name: string; turns: string; byDescription: { angleDeg?: number; why?: string } }[] };
+    // joint's name, which way more ticks move it on the bench, and its angle by the description once the console has read
+    // that off the station's files to draw the arm.
+    type Listed = { label: string; motors: { id: number; joint: number; name: string; turns: string; byDescription: { angleDeg?: number; bottomDeg?: number; topDeg?: number; why?: string } }[] };
     const armListed = async (): Promise<Listed> => jsonOf(await call('servos_list', FULL)).sites[0].buses[0];
     await expect.poll(async () => typeof (await armListed()).motors[0]?.byDescription?.angleDeg, { timeout: 20_000 }).toBe('number');
+    await expect.poll(async () => (await armListed()).motors[0]?.turns, { timeout: 20_000 }).toMatch(/^more ticks /);
     const inWords = await call('servos_list', FULL);
     const arm = jsonOf(inWords).sites[0].buses[0] as Listed;
     expect(arm.label).toBe(jsonOf(await call('console_describe', FULL)).sites[0].robots[0].label);
     // The SO-101's joints are numbered in its description, so each is named by its number, written as text.
     expect(arm.motors.map((motor) => [motor.id, motor.joint, motor.name])).toEqual([1, 2, 3, 4, 5, 6].map((id) => [id, id, String(id)]));
+    // Which way is said in the robot's own directions, from the pose it stands in now: what more ticks do on the bench.
     for (const motor of arm.motors) {
-      expect(motor.turns, JSON.stringify(motor)).toMatch(new RegExp(`^more ticks turn joint ${motor.name} toward its upper limit, -?\\d+\\.\\d°, by the description$`));
+      expect(motor.turns, JSON.stringify(motor)).toMatch(/^more ticks (turn|tip) the \S+ .+, from where it stands now$/);
       expect(typeof motor.byDescription.angleDeg, JSON.stringify(motor)).toBe('number');
     }
-    // The first joint goes 110° either way by the description, and its servo's range is laid over that.
+    // The first joint turns the arm about the robot's up, which way whatever the arm's pose; it goes 110° either way by
+    // the description, and its servo's range is laid over that.
     const first = arm.motors[0]!;
-    expect(first.turns).toBe('more ticks turn joint 1 toward its upper limit, 110.0°, by the description');
+    expect(first.turns).toBe("more ticks turn the shoulder and all it carries to the robot's right (clockwise seen from above), from where it stands now");
+    expect(first.byDescription).toMatchObject({ bottomDeg: -110, topDeg: 110 });
     expect(Math.abs(first.byDescription.angleDeg!)).toBeLessThanOrEqual(110.01);
     expect(says(inWords)).toContain(`\n  ${arm.label}, on bus usb-serial-A:\n`);
-    expect(says(inWords)).toMatch(/\n {4}joint 1: \d+ ticks, -?\d+\.\d° by the description; (holding|free); more ticks turn it toward its upper limit, 110\.0°, by the description\n/);
+    expect(says(inWords)).toMatch(
+      /\n {4}joint 1: \d+ ticks, -?\d+\.\d° by the description; (holding|free); more ticks turn the shoulder and all it carries to the robot's right \(clockwise seen from above\), from where it stands now; it goes from -110\.0° to 110\.0° by the description\n/,
+    );
 
     // Every read is narrowed the same way, and answers a summary where no detail is asked. The servos of one robot: its
     // site, the robot with its bus, and a line a joint, as an agent reads them over MCP; then what is wrong with it, or
@@ -1265,16 +1283,23 @@ test('a person allows agent motion for a site, and the agent lists its servos an
     const ofArm = says(await call('servos_list', { site: site.id, robot: arm.label }));
     const armLines = ofArm.split('\n');
     expect(armLines[0], ofArm).toMatch(new RegExp(`^site ${site.id} \\(.+\\): motion off; station connected; readings \\d+ ms old`));
-    expect(armLines[1], ofArm).toBe(`  ${arm.label}, bus usb-serial-A, 6 servos; angles by the description:`);
+    // Where every joint holds, or every one is free, the robot's header says it once and the lines do not.
+    expect(armLines[1], ofArm).toMatch(new RegExp(`^  ${arm.label}, bus usb-serial-A, 6 servos(, all (holding|free))?; angles by the description, ways the robot's as it stands now:$`));
+    const alike = /, all (holding|free);/.test(armLines[1]!);
     expect(armLines.slice(2, 8), ofArm).toEqual(
-      [1, 2, 3, 4, 5, 6].map((joint) => expect.stringMatching(new RegExp(`^ {4}joint ${joint}: \\d+ ticks, -?\\d+\\.\\d°; (holding|free); more ticks toward its upper limit, -?\\d+\\.\\d°$`))),
+      [1, 2, 3, 4, 5, 6].map((joint) => expect.stringMatching(new RegExp(`^ {4}joint ${joint}: \\d+ ticks, -?\\d+\\.\\d°${alike ? '' : '; (holding|free)'}; more ticks (turn|tip|roll) \\S.*$`))),
     );
+    // The first joint's line says its turning in a few words.
+    expect(armLines[2], ofArm).toMatch(/; more ticks turn it clockwise$/);
     expect(armLines[8], ofArm).toContain(` with ${arm.label} on site ${site.id}`);
     expect(Object.keys(jsonIn(ofArm)).sort(), ofArm).toEqual(['console', 'wrong']);
     expect(ofArm.length, ofArm).toBeLessThan(2000);
-    // One joint of it: that joint's line under the same two, and none of its neighbours'.
+    // One joint of it: that joint's line under its robot's header, which has no other joint to say a torque once for, and none of its neighbours'.
     const ofJoint = says(await call('servos_list', { site: site.id, robot: arm.label, joint: first.name }));
-    expect(ofJoint.split('\n').slice(1, 3), ofJoint).toEqual([armLines[1], expect.stringMatching(/^ {4}joint 1: \d+ ticks, -?\d+\.\d°; (holding|free); more ticks toward its upper limit, 110\.0°$/)]);
+    expect(ofJoint.split('\n').slice(1, 3), ofJoint).toEqual([
+      `  ${arm.label}, bus usb-serial-A, 6 servos; angles by the description, ways the robot's as it stands now:`,
+      expect.stringMatching(/^ {4}joint 1: \d+ ticks, -?\d+\.\d°; (holding|free); more ticks turn it clockwise$/),
+    ]);
     expect(ofJoint).not.toContain('joint 2:');
     expect(ofJoint).toContain(` with ${arm.label}'s joint 1 on site ${site.id}`);
     expect(ofJoint.length).toBeLessThan(ofArm.length);
@@ -1349,9 +1374,15 @@ test('a person allows agent motion for a site, and the agent lists its servos an
     const recent = await lately();
     const history = jsonOf(recent);
     expect(says(recent).split('\n')[0], says(recent)).toMatch(new RegExp(`^site ${site.id}: \\d+ samples from \\d+ to \\d+, `));
-    expect(says(recent).split('\n')[1]!.startsWith(`${arm.label} joint 1: `), says(recent)).toBe(true);
+    // A joint's position is given in degrees by the description beside its ticks.
+    expect(says(recent).split('\n')[1]!.startsWith(`${arm.label} joint 1 (angles by the description): `), says(recent)).toBe(true);
     expect(history.signals).toHaveLength(1);
-    expect(history.signals[0], says(recent)).toMatchObject({ label: `${arm.label} joint 1`, unit: 'ticks', first: { value: expect.any(Number) }, last: { value: expect.any(Number) } });
+    expect(history.signals[0], says(recent)).toMatchObject({
+      label: `${arm.label} joint 1`,
+      unit: 'ticks',
+      first: { value: expect.any(Number), valueDeg: expect.any(Number) },
+      last: { value: expect.any(Number), valueDeg: expect.any(Number) },
+    });
     expect(history.signals[0]).not.toHaveProperty('samples');
     // Twenty seconds back from when the answer is, and not the whole recording, which is far longer; found by the timeline's own measure, which is close and not exact.
     expect(history.console.nowMs - history.fromMs, says(recent)).toBeGreaterThan(0);
@@ -1566,9 +1597,9 @@ test('the console is an MCP server: the official client connects, lists the tool
     expect(applied.isError).toBeFalsy();
     said.push('layout_resize:\n' + says(applied));
     // A change answers with its receipt, in a sentence and as JSON, and with when the answer is; the tree after is read.
-    expect(says(applied)).toMatch(/^Change \d+: the panels are arranged anew\./);
+    expect(says(applied)).toMatch(new RegExp(`^Change \\d+: ${start.site}, panel timeline: its share is now 0\\.6 \\(was 0\\.15\\)\\.`));
     expect(rest(says(applied)), says(applied)).toMatchObject({
-      receipt: { change: expect.any(Number), by: 'agent', changed: [{ said: 'the panels are arranged anew' }] },
+      receipt: { change: expect.any(Number), by: 'agent', changed: [{ site: start.site, panel: 'timeline', said: 'its share is now 0.6 (was 0.15)' }] },
       console: { nowMs: expect.any(Number), change: expect.any(Number), drawn: expect.any(Number) },
     });
     expect(rest(says(applied))).not.toHaveProperty('tree');
@@ -1799,7 +1830,7 @@ test('an agent lands changes on a beat: asked ahead a second apart, each is made
     expect(past.receipt).not.toHaveProperty('forMs');
     expect(past).not.toHaveProperty('waiting');
     expect(past.warnings, says(pastAnswer)).toEqual([expect.stringMatching(/^the moment asked for, \d\d:\d\d:\d\d, was \d+\.\d s ago: this was made at once$/)]);
-    expect(says(pastAnswer)).toMatch(/^Change \d+: the panels are arranged anew\./);
+    expect(says(pastAnswer)).toMatch(/^Change \d+: [a-z0-9-]+, panel timeline: its share is now 0\.9 \(was 0\.6\)\./);
     expect(says(pastAnswer)).toContain('this was made at once.');
 
     // Motion is never set for a later moment, and a read has nothing to make at one: both are refused in words.
