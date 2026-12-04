@@ -35,8 +35,9 @@ const BUTTON =
   'inline-flex h-6 items-center justify-center rounded border px-1.5 text-[11px] font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-50';
 const PLAIN = `${BUTTON} border-border-subtle text-text-secondary hover:bg-surface-tertiary`;
 
-function send(command: wifi_lamp.ICommand) {
-  sendWifiLampCommand(command).catch((error: unknown) => {
+/** `target` is the lamp's id: the address its RX entries carry. */
+function send(target: string, command: wifi_lamp.ICommand) {
+  sendWifiLampCommand(target, command).catch((error: unknown) => {
     console.error('Failed to send lamp command:', error);
   });
 }
@@ -86,7 +87,7 @@ function useSliderDraft(reported: number, entry: LampEntry, disabled: boolean, o
  * picker) or, failing that, when the swatch loses focus. Mount it with the
  * lamp's colour as `key`, so a new lamp colour starts it afresh.
  */
-function ColorSwatch({ color, disabled }: { color: string; disabled: boolean }) {
+function ColorSwatch({ target, color, disabled }: { target: string; color: string; disabled: boolean }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const shown = /^#[0-9a-f]{6}$/i.test(color) ? color.toLowerCase() : '#000000';
   const lastRef = useRef(shown);
@@ -96,7 +97,7 @@ function ColorSwatch({ color, disabled }: { color: string; disabled: boolean }) 
     const pick = () => {
       if (input.value === lastRef.current) return;
       lastRef.current = input.value;
-      send(wifiLampColorCommand(input.value));
+      send(target, wifiLampColorCommand(input.value));
     };
     input.addEventListener('change', pick);
     input.addEventListener('blur', pick);
@@ -104,7 +105,7 @@ function ColorSwatch({ color, disabled }: { color: string; disabled: boolean }) 
       input.removeEventListener('change', pick);
       input.removeEventListener('blur', pick);
     };
-  }, []);
+  }, [target]);
   return (
     <input
       ref={inputRef}
@@ -117,9 +118,9 @@ function ColorSwatch({ color, disabled }: { color: string; disabled: boolean }) 
   );
 }
 
-function BrightnessSlider({ value, entry, disabled }: { value: number; entry: LampEntry; disabled: boolean }) {
+function BrightnessSlider({ target, value, entry, disabled }: { target: string; value: number; entry: LampEntry; disabled: boolean }) {
   const id = useId();
-  const { shown, drag, commit } = useSliderDraft(value, entry, disabled, (bri) => send(wifiLampBrightnessCommand(bri)));
+  const { shown, drag, commit } = useSliderDraft(value, entry, disabled, (bri) => send(target, wifiLampBrightnessCommand(bri)));
   return (
     <div className="min-w-0 flex-1">
       <div className="mb-0.5 flex items-center justify-between text-[10px] uppercase text-text-label">
@@ -144,14 +145,14 @@ function BrightnessSlider({ value, entry, disabled }: { value: number; entry: La
   );
 }
 
-function JointSlider({ joint, entry, disabled }: { joint: wifi_lamp.IJoint; entry: LampEntry; disabled: boolean }) {
+function JointSlider({ target: lamp, joint, entry, disabled }: { target: string; joint: wifi_lamp.IJoint; entry: LampEntry; disabled: boolean }) {
   const id = useId();
   const name = joint.name ?? '';
   const min = Math.round(joint.min ?? -90);
   const max = Math.round(joint.max ?? 90);
   const target = Math.round(joint.target ?? 0);
   const { shown, drag, commit } = useSliderDraft(target, entry, disabled, (deg) => {
-    if (isWifiLampJointName(name)) send(wifiLampJointCommand(name, deg));
+    if (isWifiLampJointName(name)) send(lamp, wifiLampJointCommand(name, deg));
   });
   return (
     <div className={`min-w-0 ${joint.ok ? '' : 'text-accent-critical'}`}>
@@ -180,14 +181,14 @@ function JointSlider({ joint, entry, disabled }: { joint: wifi_lamp.IJoint; entr
   );
 }
 
-function Joints({ joints, entry, disabled }: { joints: wifi_lamp.IJoint[]; entry: LampEntry; disabled: boolean }) {
+function Joints({ target, joints, entry, disabled }: { target: string; joints: wifi_lamp.IJoint[]; entry: LampEntry; disabled: boolean }) {
   if (joints.length === 0) {
     return null;
   }
   return (
     <div className="grid grid-cols-1 gap-1">
       {joints.map((joint) => (
-        <JointSlider key={joint.id ?? joint.name} joint={joint} entry={entry} disabled={disabled} />
+        <JointSlider key={joint.id ?? joint.name} target={target} joint={joint} entry={entry} disabled={disabled} />
       ))}
     </div>
   );
@@ -195,6 +196,7 @@ function Joints({ joints, entry, disabled }: { joints: wifi_lamp.IJoint[]; entry
 
 function WifiLampLiveView({ rx }: WifiLampLiveViewProps) {
   const state = rx?.state ?? null;
+  const target = rx?.address ?? '';
   const light = state?.light ?? null;
   const online = !!rx?.online;
   const signal = rx?.signalType ?? null;
@@ -218,7 +220,7 @@ function WifiLampLiveView({ rx }: WifiLampLiveViewProps) {
     ) {
       return;
     }
-    send(wifiLampTorqueCommand(!state?.torque));
+    send(target, wifiLampTorqueCommand(!state?.torque));
   };
   const { poses, gestures } = splitActions(state);
   const moving = !!state?.action;
@@ -254,15 +256,15 @@ function WifiLampLiveView({ rx }: WifiLampLiveViewProps) {
                   value={light?.mode ?? ''}
                   disabled={disabled}
                   aria-label="Light mode"
-                  onChange={(event) => send(wifiLampModeCommand(event.currentTarget.value))}
+                  onChange={(event) => send(target, wifiLampModeCommand(event.currentTarget.value))}
                 >
                   {(light?.modes ?? []).map((mode) => (
                     <option key={mode} value={mode}>{mode}</option>
                   ))}
                 </select>
-                <ColorSwatch key={light?.color ?? ''} color={light?.color ?? ''} disabled={disabled} />
+                <ColorSwatch key={light?.color ?? ''} target={target} color={light?.color ?? ''} disabled={disabled} />
               </div>
-              <BrightnessSlider value={light?.bri ?? 0} entry={entry} disabled={disabled} />
+              <BrightnessSlider target={target} value={light?.bri ?? 0} entry={entry} disabled={disabled} />
             </div>
           </div>
 
@@ -273,7 +275,7 @@ function WifiLampLiveView({ rx }: WifiLampLiveViewProps) {
               </span>
               <div className="flex gap-1">
                 {moving && (
-                  <button type="button" disabled={disabled} className={PLAIN} onClick={() => send(wifiLampStopCommand())}>
+                  <button type="button" disabled={disabled} className={PLAIN} onClick={() => send(target, wifiLampStopCommand())}>
                     Stop
                   </button>
                 )}
@@ -294,7 +296,7 @@ function WifiLampLiveView({ rx }: WifiLampLiveViewProps) {
             {poses.length > 0 && (
               <div className="mb-1 flex flex-wrap gap-1" aria-label="Safe poses">
                 {poses.map(({ name, action }) => (
-                  <button key={name} type="button" disabled={disabled} className={PLAIN} onClick={() => send(wifiLampActionCommand(action))}>
+                  <button key={name} type="button" disabled={disabled} className={PLAIN} onClick={() => send(target, wifiLampActionCommand(action))}>
                     {name}
                   </button>
                 ))}
@@ -308,7 +310,7 @@ function WifiLampLiveView({ rx }: WifiLampLiveViewProps) {
                     type="button"
                     disabled={disabled}
                     className={`${BUTTON} border-border-subtle text-accent-data hover:bg-surface-tertiary`}
-                    onClick={() => send(wifiLampActionCommand(action))}
+                    onClick={() => send(target, wifiLampActionCommand(action))}
                   >
                     {name}
                   </button>
@@ -322,7 +324,7 @@ function WifiLampLiveView({ rx }: WifiLampLiveViewProps) {
             <div className="mt-1.5 mb-1 text-[10px] uppercase text-text-label">
               Joints{!state.torque && <span className="normal-case text-text-muted"> · turn torque on to move</span>}
             </div>
-            <Joints joints={state.joints ?? []} entry={entry} disabled={disabled || !state.torque} />
+            <Joints target={target} joints={state.joints ?? []} entry={entry} disabled={disabled || !state.torque} />
           </div>
         </div>
       )}

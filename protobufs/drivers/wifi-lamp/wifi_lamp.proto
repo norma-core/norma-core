@@ -139,8 +139,12 @@ message SetPose {
     uint32 speed = 2; // 0 = keep the lamp's speed
 }
 
-// Exactly one field is set.
+// Exactly one of action, torque, light, pose is set.
 message Command {
+    // The lamp's address as written in the station config ("192.168.0.56").
+    // May be empty while only one lamp is configured.
+    string target = 1;
+
     SetAction action = 10;
     SetTorque torque = 11;
     SetLight  light  = 12;
@@ -152,7 +156,9 @@ message TxEnvelope {
     uint64 local_stamp_ns     = 2;
     uint64 app_start_id       = 3;
 
-    bytes command_id = 4;
+    bytes  command_id = 4;
+    // The lamp the command went to; as sent when it matched no lamp.
+    string target     = 5;
 
     Command command = 10;
 }
@@ -164,7 +170,7 @@ message RxEnvelope {
 
     WifiLampSignalType signal_type = 10;
 
-    string    address = 11; // http://<ip>
+    string    address = 11; // the lamp's id: its address as in the station config
     bool      online  = 12;
     LampState state   = 13; // last known; absent until the first good poll
 

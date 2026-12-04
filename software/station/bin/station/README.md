@@ -203,8 +203,9 @@ The robot desk lamp with the XIAO ESP32-S3 head is read and driven over WiFi:
 drivers:
   wifi-lamp:
     enabled: true
-    ip: 192.168.0.56
     update-interval: 15s   # default
+    lamps:
+      - ip: 192.168.0.56
 ```
 
 See [software/drivers/wifi-lamp](../../../drivers/wifi-lamp/README.md).

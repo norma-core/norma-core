@@ -49443,6 +49443,7 @@ export const wifi_lamp = $root.wifi_lamp = (() => {
          * Properties of a Command.
          * @memberof wifi_lamp
          * @interface ICommand
+         * @property {string|null} [target] Command target
          * @property {wifi_lamp.ISetAction|null} [action] Command action
          * @property {wifi_lamp.ISetTorque|null} [torque] Command torque
          * @property {wifi_lamp.ISetLight|null} [light] Command light
@@ -49463,6 +49464,14 @@ export const wifi_lamp = $root.wifi_lamp = (() => {
                     if (properties[keys[i]] != null && keys[i] !== "__proto__")
                         this[keys[i]] = properties[keys[i]];
         }
+
+        /**
+         * Command target.
+         * @member {string} target
+         * @memberof wifi_lamp.Command
+         * @instance
+         */
+        Command.prototype.target = "";
 
         /**
          * Command action.
@@ -49520,6 +49529,8 @@ export const wifi_lamp = $root.wifi_lamp = (() => {
         Command.encode = function encode(message, writer) {
             if (!writer)
                 writer = $Writer.create();
+            if (message.target != null && Object.hasOwnProperty.call(message, "target"))
+                writer.uint32(/* id 1, wireType 2 =*/10).string(message.target);
             if (message.action != null && Object.hasOwnProperty.call(message, "action"))
                 $root.wifi_lamp.SetAction.encode(message.action, writer.uint32(/* id 10, wireType 2 =*/82).fork()).ldelim();
             if (message.torque != null && Object.hasOwnProperty.call(message, "torque"))
@@ -49568,6 +49579,10 @@ export const wifi_lamp = $root.wifi_lamp = (() => {
                 if (tag === error)
                     break;
                 switch (tag >>> 3) {
+                case 1: {
+                        message.target = reader.string();
+                        break;
+                    }
                 case 10: {
                         message.action = $root.wifi_lamp.SetAction.decode(reader, reader.uint32(), undefined, long + 1);
                         break;
@@ -49623,6 +49638,9 @@ export const wifi_lamp = $root.wifi_lamp = (() => {
                 long = 0;
             if (long > $util.recursionLimit)
                 return "maximum nesting depth exceeded";
+            if (message.target != null && message.hasOwnProperty("target"))
+                if (!$util.isString(message.target))
+                    return "target: string expected";
             if (message.action != null && message.hasOwnProperty("action")) {
                 let error = $root.wifi_lamp.SetAction.verify(message.action, long + 1);
                 if (error)
@@ -49662,6 +49680,8 @@ export const wifi_lamp = $root.wifi_lamp = (() => {
             if (long > $util.recursionLimit)
                 throw Error("maximum nesting depth exceeded");
             let message = new $root.wifi_lamp.Command();
+            if (object.target != null)
+                message.target = String(object.target);
             if (object.action != null) {
                 if (typeof object.action !== "object")
                     throw TypeError(".wifi_lamp.Command.action: object expected");
@@ -49699,11 +49719,14 @@ export const wifi_lamp = $root.wifi_lamp = (() => {
                 options = {};
             let object = {};
             if (options.defaults) {
+                object.target = "";
                 object.action = null;
                 object.torque = null;
                 object.light = null;
                 object.pose = null;
             }
+            if (message.target != null && message.hasOwnProperty("target"))
+                object.target = message.target;
             if (message.action != null && message.hasOwnProperty("action"))
                 object.action = $root.wifi_lamp.SetAction.toObject(message.action, options);
             if (message.torque != null && message.hasOwnProperty("torque"))
@@ -49754,6 +49777,7 @@ export const wifi_lamp = $root.wifi_lamp = (() => {
          * @property {Long|null} [localStampNs] TxEnvelope localStampNs
          * @property {Long|null} [appStartId] TxEnvelope appStartId
          * @property {Uint8Array|null} [commandId] TxEnvelope commandId
+         * @property {string|null} [target] TxEnvelope target
          * @property {wifi_lamp.ICommand|null} [command] TxEnvelope command
          */
 
@@ -49805,6 +49829,14 @@ export const wifi_lamp = $root.wifi_lamp = (() => {
         TxEnvelope.prototype.commandId = $util.newBuffer([]);
 
         /**
+         * TxEnvelope target.
+         * @member {string} target
+         * @memberof wifi_lamp.TxEnvelope
+         * @instance
+         */
+        TxEnvelope.prototype.target = "";
+
+        /**
          * TxEnvelope command.
          * @member {wifi_lamp.ICommand|null|undefined} command
          * @memberof wifi_lamp.TxEnvelope
@@ -49844,6 +49876,8 @@ export const wifi_lamp = $root.wifi_lamp = (() => {
                 writer.uint32(/* id 3, wireType 0 =*/24).uint64(message.appStartId);
             if (message.commandId != null && Object.hasOwnProperty.call(message, "commandId"))
                 writer.uint32(/* id 4, wireType 2 =*/34).bytes(message.commandId);
+            if (message.target != null && Object.hasOwnProperty.call(message, "target"))
+                writer.uint32(/* id 5, wireType 2 =*/42).string(message.target);
             if (message.command != null && Object.hasOwnProperty.call(message, "command"))
                 $root.wifi_lamp.Command.encode(message.command, writer.uint32(/* id 10, wireType 2 =*/82).fork()).ldelim();
             return writer;
@@ -49902,6 +49936,10 @@ export const wifi_lamp = $root.wifi_lamp = (() => {
                         message.commandId = reader.bytes();
                         break;
                     }
+                case 5: {
+                        message.target = reader.string();
+                        break;
+                    }
                 case 10: {
                         message.command = $root.wifi_lamp.Command.decode(reader, reader.uint32(), undefined, long + 1);
                         break;
@@ -49957,6 +49995,9 @@ export const wifi_lamp = $root.wifi_lamp = (() => {
             if (message.commandId != null && message.hasOwnProperty("commandId"))
                 if (!(message.commandId && typeof message.commandId.length === "number" || $util.isString(message.commandId)))
                     return "commandId: buffer expected";
+            if (message.target != null && message.hasOwnProperty("target"))
+                if (!$util.isString(message.target))
+                    return "target: string expected";
             if (message.command != null && message.hasOwnProperty("command")) {
                 let error = $root.wifi_lamp.Command.verify(message.command, long + 1);
                 if (error)
@@ -50013,6 +50054,8 @@ export const wifi_lamp = $root.wifi_lamp = (() => {
                     $util.base64.decode(object.commandId, message.commandId = $util.newBuffer($util.base64.length(object.commandId)), 0);
                 else if (object.commandId.length >= 0)
                     message.commandId = object.commandId;
+            if (object.target != null)
+                message.target = String(object.target);
             if (object.command != null) {
                 if (typeof object.command !== "object")
                     throw TypeError(".wifi_lamp.TxEnvelope.command: object expected");
@@ -50057,6 +50100,7 @@ export const wifi_lamp = $root.wifi_lamp = (() => {
                     if (options.bytes !== Array)
                         object.commandId = $util.newBuffer(object.commandId);
                 }
+                object.target = "";
                 object.command = null;
             }
             if (message.monotonicStampNs != null && message.hasOwnProperty("monotonicStampNs"))
@@ -50076,6 +50120,8 @@ export const wifi_lamp = $root.wifi_lamp = (() => {
                     object.appStartId = options.longs === String ? $util.Long.prototype.toString.call(message.appStartId) : options.longs === Number ? new $util.LongBits(message.appStartId.low >>> 0, message.appStartId.high >>> 0).toNumber(true) : message.appStartId;
             if (message.commandId != null && message.hasOwnProperty("commandId"))
                 object.commandId = options.bytes === String ? $util.base64.encode(message.commandId, 0, message.commandId.length) : options.bytes === Array ? Array.prototype.slice.call(message.commandId) : message.commandId;
+            if (message.target != null && message.hasOwnProperty("target"))
+                object.target = message.target;
             if (message.command != null && message.hasOwnProperty("command"))
                 object.command = $root.wifi_lamp.Command.toObject(message.command, options);
             return object;

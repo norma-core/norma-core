@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { wifi_lamp } from '@/api/proto.js';
-import { wifiLampActionCommand, wifiLampBrightnessCommand, wifiLampColorCommand, wifiLampJointCommand, wifiLampStopCommand } from './command-builders';
+import { wifiLampActionCommand, wifiLampBrightnessCommand, wifiLampColorCommand, wifiLampCommandFor, wifiLampJointCommand, wifiLampStopCommand } from './command-builders';
 import { SLIDER_SENT_HOLD_MS, formatUptime, formatWifiLampCommand, ringColors, sliderKeepsOwnValue, sliderShouldSend, splitActions } from './values';
 
 describe('wifi lamp values', () => {
@@ -63,6 +63,14 @@ describe('wifi lamp values', () => {
     expect(formatWifiLampCommand(roundTrip({ pose: { joints: [{ name: 'shoulder', deg: 110 }, { name: 'elbow', deg: -40.4 }] } }))).toBe('pose shoulder 110 elbow -40');
     expect(formatWifiLampCommand(roundTrip(wifiLampJointCommand('yaw', 0)))).toBe('pose yaw 0');
     expect(formatWifiLampCommand(roundTrip(wifiLampJointCommand('roll', 300.6)))).toBe('pose roll 180');
+  });
+
+  it('addresses a command to one lamp and keeps its payload', () => {
+    const sent = wifi_lamp.Command.decode(
+      wifi_lamp.Command.encode(wifiLampCommandFor('192.168.0.57', wifiLampBrightnessCommand(40))).finish(),
+    );
+    expect(sent.target).toBe('192.168.0.57');
+    expect(formatWifiLampCommand(sent)).toBe('light bri 40');
   });
 
   it('clamps brightness', () => {

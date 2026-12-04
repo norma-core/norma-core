@@ -24,6 +24,11 @@ export function wifiLampActionName(action: wifi_lamp.LampAction | null | undefin
   return key.slice(ACTION_PREFIX.length).toLowerCase();
 }
 
+/** The command addressed to one lamp. */
+export function wifiLampCommandFor(target: string, command: wifi_lamp.ICommand): wifi_lamp.ICommand {
+  return { ...command, target };
+}
+
 export function wifiLampActionCommand(action: wifi_lamp.LampAction): wifi_lamp.ICommand {
   return { action: { action } };
 }

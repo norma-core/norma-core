@@ -22,9 +22,13 @@ pub const REQUEST_TIMEOUT: Duration = Duration::from_secs(5);
 
 const MAX_ERROR_LEN: usize = 200;
 
-/// `http://<host>[:port]` built from the configured `ip`.
+/// A lamp's configured `ip`, which is also its id, and the
+/// `http://<host>[:port]` built from it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct LampAddress(String);
+pub struct LampAddress {
+    id: String,
+    url: String,
+}
 
 impl LampAddress {
     /// Takes `192.168.0.56`, `192.168.0.56:80` or a host name; no scheme, no path.
@@ -53,15 +57,23 @@ impl LampAddress {
         if uri.host().is_none_or(str::is_empty) {
             return Err(format!("wifi-lamp ip '{host}' has no host"));
         }
-        Ok(Self(url))
+        Ok(Self {
+            id: host.to_string(),
+            url,
+        })
+    }
+
+    /// The address as configured, without spaces around it.
+    pub fn id(&self) -> &str {
+        &self.id
     }
 
     pub fn as_str(&self) -> &str {
-        &self.0
+        &self.url
     }
 
     fn join(&self, path: &str) -> Result<Uri, String> {
-        format!("{}{}", self.0, path)
+        format!("{}{}", self.url, path)
             .parse()
             .map_err(|e| format!("bad request URL: {e}"))
     }
@@ -480,10 +492,9 @@ mod tests {
 
     #[test]
     fn address_from_ip() {
-        assert_eq!(
-            LampAddress::parse(" 192.168.0.56 ").unwrap().as_str(),
-            "http://192.168.0.56"
-        );
+        let address = LampAddress::parse(" 192.168.0.56 ").unwrap();
+        assert_eq!(address.id(), "192.168.0.56");
+        assert_eq!(address.as_str(), "http://192.168.0.56");
         assert_eq!(
             LampAddress::parse("lamp.local:8080").unwrap().as_str(),
             "http://lamp.local:8080"

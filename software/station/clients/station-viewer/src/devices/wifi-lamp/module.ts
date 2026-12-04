@@ -6,16 +6,11 @@ export default customLive({
   order: 33,
   slot: 'summary',
   loadView: () => import('./ui/WifiLampLiveView'),
-  select: (frame) => {
-    if (!frame.wifiLampRx) {
-      return [];
-    }
-
-    return [{
-      key: frame.wifiLampRx.queueId,
-      props: {
-        rx: frame.wifiLampRx.data,
-      },
-    }];
-  },
+  // One card per lamp: each lamp has its own RX queue.
+  select: (frame) => (frame.wifiLampRx ?? []).map((entry) => ({
+    key: entry.queueId,
+    props: {
+      rx: entry.data,
+    },
+  })),
 });

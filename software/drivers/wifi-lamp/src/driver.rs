@@ -1,4 +1,5 @@
-//! Polls the lamp and records its state; forwards station commands to it.
+//! Polls each configured lamp and records its state; forwards station
+//! commands to the lamp they name. A lamp's id is its configured address.
 //!
 //! Every good poll is recorded; an unreachable lamp once per distinct error.
 //! After a command the lamp is read every [`FOLLOW_UP_DELAY`] while a gesture
@@ -22,8 +23,15 @@ use tokio::sync::mpsc;
 use tokio::task::JoinHandle;
 use tokio::time::{Instant, sleep_until};
 
-pub const RX_QUEUE_ID: &str = "wifi-lamp/rx";
+pub const RX_QUEUE_PREFIX: &str = "wifi-lamp";
+/// Commands for every lamp; each names its lamp in `target`.
 pub const TX_QUEUE_ID: &str = "wifi-lamp/tx";
+
+/// One RX queue per lamp: `wifi-lamp/<ip>/rx`.
+pub fn rx_queue_path(lamp_id: &str) -> String {
+    format!("{RX_QUEUE_PREFIX}/{lamp_id}/rx")
+}
+
 const FOLLOW_UP_DELAY: Duration = Duration::from_secs(1);
 const FOLLOW_UP_MAX: Duration = Duration::from_secs(30);
 /// A pose or light command that waited longer than this for a slow or
@@ -42,13 +50,56 @@ type DriverResult<T> = Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 #[derive(Debug, Clone)]
 pub struct WifiLampDriverConfig {
-    /// Lamp address, e.g. `192.168.0.56`.
-    pub ip: String,
+    /// Lamp addresses, e.g. `192.168.0.56`; each is also the lamp's id.
+    pub ips: Vec<String>,
     pub update_interval: Duration,
 }
 
 pub struct WifiLampDriver {
-    _worker: JoinHandle<()>,
+    _workers: Vec<JoinHandle<()>>,
+}
+
+type QueuedCommand = (TxEnvelope, Request, Instant);
+
+/// What the commands subscriber needs of one lamp.
+struct Lamp {
+    recorder: Arc<Recorder>,
+    known: Arc<Mutex<Known>>,
+    commands: mpsc::UnboundedSender<QueuedCommand>,
+}
+
+fn parse_lamps(ips: &[String]) -> Result<Vec<LampAddress>, String> {
+    if ips.is_empty() {
+        return Err(
+            "wifi-lamp: no lamps configured; list them under `lamps:`, each with an `ip`"
+                .to_string(),
+        );
+    }
+    let mut lamps: Vec<LampAddress> = Vec::with_capacity(ips.len());
+    for ip in ips {
+        let address = LampAddress::parse(ip)?;
+        if lamps.iter().any(|lamp| lamp.id() == address.id()) {
+            return Err(format!("wifi-lamp ip '{}' is listed twice", address.id()));
+        }
+        lamps.push(address);
+    }
+    Ok(lamps)
+}
+
+/// The index of the lamp a command is for. An empty target means the only lamp.
+fn pick_lamp(ids: &[String], target: &str) -> Result<usize, String> {
+    let target = target.trim();
+    if target.is_empty() {
+        return match ids.len() {
+            1 => Ok(0),
+            count => Err(format!(
+                "command names no target and {count} lamps are configured"
+            )),
+        };
+    }
+    ids.iter()
+        .position(|id| id == target)
+        .ok_or_else(|| format!("no lamp '{target}' is configured"))
 }
 
 pub async fn start_wifi_lamp_driver<T: StationEngine>(
@@ -56,7 +107,7 @@ pub async fn start_wifi_lamp_driver<T: StationEngine>(
     station_engine: Arc<T>,
     config: WifiLampDriverConfig,
 ) -> DriverResult<Arc<WifiLampDriver>> {
-    let address = LampAddress::parse(&config.ip)?;
+    let addresses = parse_lamps(&config.ips)?;
     if config.update_interval < FOLLOW_UP_DELAY {
         return Err(format!(
             "wifi-lamp update-interval must be at least {} s",
@@ -65,43 +116,58 @@ pub async fn start_wifi_lamp_driver<T: StationEngine>(
         .into());
     }
 
-    let rx_queue_id = normfs.resolve(RX_QUEUE_ID);
     let tx_queue_id = normfs.resolve(TX_QUEUE_ID);
-    normfs.ensure_queue_exists_for_write(&rx_queue_id).await?;
     normfs.ensure_queue_exists_for_write(&tx_queue_id).await?;
-    station_engine.register_queue(&rx_queue_id, drivers::QueueDataType::QdtWifiLampRx, vec![]);
     station_engine.register_queue(&tx_queue_id, drivers::QueueDataType::QdtWifiLampTx, vec![]);
 
-    let recorder = Arc::new(Recorder {
-        normfs: normfs.clone(),
-        rx_queue_id,
-        tx_queue_id,
-        address: address.as_str().to_string(),
-    });
-    let known = Arc::new(Mutex::new(Known::default()));
-    let (command_tx, command_rx) = mpsc::unbounded_channel();
+    let mut ids = Vec::with_capacity(addresses.len());
+    let mut lamps = Vec::with_capacity(addresses.len());
+    let mut starting = Vec::with_capacity(addresses.len());
+    for address in addresses {
+        let rx_queue_id = normfs.resolve(&rx_queue_path(address.id()));
+        normfs.ensure_queue_exists_for_write(&rx_queue_id).await?;
+        station_engine.register_queue(&rx_queue_id, drivers::QueueDataType::QdtWifiLampRx, vec![]);
+
+        let recorder = Arc::new(Recorder {
+            normfs: normfs.clone(),
+            rx_queue_id,
+            address: address.id().to_string(),
+        });
+        let known = Arc::new(Mutex::new(Known::default()));
+        let (command_tx, command_rx) = mpsc::unbounded_channel();
+        ids.push(address.id().to_string());
+        lamps.push(Lamp {
+            recorder: recorder.clone(),
+            known: known.clone(),
+            commands: command_tx,
+        });
+        starting.push((address, recorder, known, command_rx));
+    }
 
     subscribe_commands(
         normfs,
-        recorder.clone(),
-        known.clone(),
-        command_tx,
+        tx_queue_id,
+        ids,
+        lamps,
         station_engine.snapshot_gate(),
     )?;
 
-    info!(
-        "Started wifi lamp driver for {} (update every {} s)",
-        address.as_str(),
-        config.update_interval.as_secs_f32()
-    );
-    let worker = tokio::spawn(run_worker(
-        LampClient::new(address),
-        recorder,
-        known,
-        command_rx,
-        config.update_interval,
-    ));
-    Ok(Arc::new(WifiLampDriver { _worker: worker }))
+    let mut workers = Vec::with_capacity(starting.len());
+    for (address, recorder, known, command_rx) in starting {
+        info!(
+            "Started wifi lamp driver for {} (update every {} s)",
+            address.as_str(),
+            config.update_interval.as_secs_f32()
+        );
+        workers.push(tokio::spawn(run_worker(
+            LampClient::new(address),
+            recorder,
+            known,
+            command_rx,
+            config.update_interval,
+        )));
+    }
+    Ok(Arc::new(WifiLampDriver { _workers: workers }))
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -267,24 +333,23 @@ fn validate_command(command: &Command) -> Result<Request, String> {
     }
 }
 
+// Runs inside the commands subscriber callback, so it must not block.
+fn record_tx(normfs: &NormFS, tx_queue_id: &QueueId, envelope: &TxEnvelope) {
+    let data = Bytes::from(envelope.encode_to_vec());
+    if let Err(error) = try_enqueue_with(normfs, tx_queue_id, data, Backpressure::Keep) {
+        error!("Failed to publish wifi lamp TX envelope: {}", error);
+    }
+}
+
+/// Writes one lamp's RX queue.
 struct Recorder {
     normfs: Arc<NormFS>,
     rx_queue_id: QueueId,
-    tx_queue_id: QueueId,
+    /// The lamp's id.
     address: String,
 }
 
 impl Recorder {
-    // Runs inside the commands subscriber callback too, so it must not block.
-    fn tx(&self, envelope: &TxEnvelope) {
-        let data = Bytes::from(envelope.encode_to_vec());
-        if let Err(error) =
-            try_enqueue_with(&self.normfs, &self.tx_queue_id, data, Backpressure::Keep)
-        {
-            error!("Failed to publish wifi lamp TX envelope: {}", error);
-        }
-    }
-
     fn rx_record(
         &self,
         signal_type: WifiLampSignalType,
@@ -331,12 +396,13 @@ impl Recorder {
 
 fn subscribe_commands(
     normfs: Arc<NormFS>,
-    recorder: Arc<Recorder>,
-    known: Arc<Mutex<Known>>,
-    worker: mpsc::UnboundedSender<(TxEnvelope, Request, Instant)>,
+    tx_queue_id: QueueId,
+    ids: Vec<String>,
+    lamps: Vec<Lamp>,
     snapshot_gate: SnapshotGate,
 ) -> Result<(), normfs::Error> {
     let commands_queue_id = normfs.resolve(station_iface::COMMANDS_QUEUE_ID);
+    let tx_normfs = normfs.clone();
     normfs.subscribe(
         &commands_queue_id,
         Box::new(move |entries: &[(normfs::UintN, Bytes)]| {
@@ -361,6 +427,7 @@ fn subscribe_commands(
                         }
                     };
 
+                    let picked = pick_lamp(&ids, &decoded.target);
                     // The TX record and its echo go out as one snapshot.
                     let hold = snapshot_gate.hold();
                     let envelope = TxEnvelope {
@@ -368,10 +435,24 @@ fn subscribe_commands(
                         local_stamp_ns: normfs_time::local_stamp_ns(),
                         app_start_id: normfs_time::app_start_id(),
                         command_id: command.command_id.clone(),
+                        target: match &picked {
+                            Ok(index) => ids[*index].clone(),
+                            Err(_) => decoded.target.clone(),
+                        },
                         command: Some(decoded.clone()),
                     };
-                    recorder.tx(&envelope);
-                    let snapshot = known.lock().clone();
+                    record_tx(&tx_normfs, &tx_queue_id, &envelope);
+                    // A command for no lamp has no RX queue to answer in: the
+                    // TX record and the log are all that is left of it.
+                    let lamp = match picked {
+                        Ok(index) => &lamps[index],
+                        Err(message) => {
+                            warn!("Rejected wifi lamp command: {}", message);
+                            continue;
+                        }
+                    };
+                    let recorder = &lamp.recorder;
+                    let snapshot = lamp.known.lock().clone();
                     recorder.rx(recorder.rx_record(
                         WifiLampSignalType::WifiLampCommand,
                         &snapshot,
@@ -382,12 +463,22 @@ fn subscribe_commands(
 
                     match validate_command(&decoded) {
                         Ok(action) => {
-                            if worker.send((envelope, action, Instant::now())).is_err() {
-                                warn!("Wifi lamp worker stopped; command dropped");
+                            if lamp
+                                .commands
+                                .send((envelope, action, Instant::now()))
+                                .is_err()
+                            {
+                                warn!(
+                                    "Wifi lamp {} worker stopped; command dropped",
+                                    recorder.address
+                                );
                             }
                         }
                         Err(message) => {
-                            warn!("Rejected wifi lamp command: {}", message);
+                            warn!(
+                                "Rejected wifi lamp {} command: {}",
+                                recorder.address, message
+                            );
                             recorder.rx(recorder.rx_record(
                                 WifiLampSignalType::WifiLampCommandRejected,
                                 &snapshot,
@@ -419,7 +510,7 @@ async fn run_worker(
     client: LampClient,
     recorder: Arc<Recorder>,
     known: Arc<Mutex<Known>>,
-    mut commands: mpsc::UnboundedReceiver<(TxEnvelope, Request, Instant)>,
+    mut commands: mpsc::UnboundedReceiver<QueuedCommand>,
     update_interval: Duration,
 ) {
     let mut first = true;
@@ -551,7 +642,10 @@ async fn run_command(
                 (Outcome::Done, data)
             }
             Err(message) => {
-                warn!("Wifi lamp command {:?} failed: {}", action, message);
+                warn!(
+                    "Wifi lamp {} command {:?} failed: {}",
+                    recorder.address, action, message
+                );
                 let data = recorder.rx_record(
                     WifiLampSignalType::WifiLampCommandFailed,
                     &known,
@@ -616,6 +710,38 @@ mod tests {
             pose: Some(SetPose { joints, speed }),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn lamps_need_distinct_addresses() {
+        let ips = |list: &[&str]| list.iter().map(|ip| ip.to_string()).collect::<Vec<_>>();
+        let lamps = parse_lamps(&ips(&["192.168.0.56", " 192.168.0.57 "])).unwrap();
+        assert_eq!(lamps[1].id(), "192.168.0.57");
+        assert_eq!(rx_queue_path(lamps[1].id()), "wifi-lamp/192.168.0.57/rx");
+        assert!(parse_lamps(&[]).unwrap_err().contains("no lamps"));
+        assert!(
+            parse_lamps(&ips(&["192.168.0.56", "192.168.0.56 "]))
+                .unwrap_err()
+                .contains("twice")
+        );
+        assert!(parse_lamps(&ips(&["192.168.0.56", "http://x"])).is_err());
+    }
+
+    #[test]
+    fn a_command_goes_to_the_lamp_it_names() {
+        let one = vec!["192.168.0.56".to_string()];
+        let two = vec!["192.168.0.56".to_string(), "192.168.0.57".to_string()];
+        assert_eq!(pick_lamp(&two, "192.168.0.57"), Ok(1));
+        assert_eq!(pick_lamp(&two, " 192.168.0.56 "), Ok(0));
+        // No target is enough only while there is one lamp.
+        assert_eq!(pick_lamp(&one, ""), Ok(0));
+        assert!(pick_lamp(&two, "").unwrap_err().contains("no target"));
+        assert!(
+            pick_lamp(&two, "192.168.0.99")
+                .unwrap_err()
+                .contains("no lamp")
+        );
+        assert!(pick_lamp(&one, "192.168.0.99").is_err());
     }
 
     #[test]

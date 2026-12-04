@@ -444,7 +444,7 @@ function HistoryElement({ element, index, dataQueueType, dataQueueId }: HistoryE
 
           {wifiLampTx && (
             <div className="text-xs font-mono text-accent-data">
-              {formatWifiLampCommand(wifiLampTx.command)}
+              {wifiLampTx.target ? `${wifiLampTx.target} · ` : ''}{formatWifiLampCommand(wifiLampTx.command)}
             </div>
           )}
 

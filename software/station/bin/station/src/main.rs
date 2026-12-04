@@ -357,7 +357,7 @@ fn queue_settings(
         ("*/startups", Passive, Zstd, true, false),
         ("*/inference-tags/rx", Passive, Zstd, true, false),
         ("*/motors_mirroring/modes", Passive, Zstd, true, false),
-        ("*/wifi-lamp/rx", Passive, Zstd, true, false),
+        ("*/wifi-lamp/*/rx", Passive, Zstd, true, false),
         ("*/wifi-lamp/tx", Passive, Zstd, true, false),
     ];
 
@@ -729,7 +729,11 @@ impl Station {
         if let Some(wifi_lamp_config) = &self.config.drivers.wifi_lamp {
             if wifi_lamp_config.enabled {
                 let config = wifi_lamp::WifiLampDriverConfig {
-                    ip: wifi_lamp_config.ip.clone(),
+                    ips: wifi_lamp_config
+                        .lamps
+                        .iter()
+                        .map(|lamp| lamp.ip.clone())
+                        .collect(),
                     update_interval: wifi_lamp_config.update_interval,
                 };
 
@@ -1537,7 +1541,7 @@ mod tests {
             "/inst123/startups",
             "/inst123/inference-tags/rx",
             "/inst123/motors_mirroring/modes",
-            "/inst123/wifi-lamp/rx",
+            "/inst123/wifi-lamp/192.168.0.56/rx",
             "/inst123/wifi-lamp/tx",
             "/inst123/usbvideo/tx",
             "/inst123/hikmicro-thermal/device-info/E12345",

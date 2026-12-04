@@ -17021,6 +17021,9 @@ export namespace wifi_lamp {
     /** Properties of a Command. */
     interface ICommand {
 
+        /** Command target */
+        target?: (string|null);
+
         /** Command action */
         action?: (wifi_lamp.ISetAction|null);
 
@@ -17042,6 +17045,9 @@ export namespace wifi_lamp {
          * @param [properties] Properties to set
          */
         constructor(properties?: wifi_lamp.ICommand);
+
+        /** Command target. */
+        public target: string;
 
         /** Command action. */
         public action?: (wifi_lamp.ISetAction|null);
@@ -17148,6 +17154,9 @@ export namespace wifi_lamp {
         /** TxEnvelope commandId */
         commandId?: (Uint8Array|null);
 
+        /** TxEnvelope target */
+        target?: (string|null);
+
         /** TxEnvelope command */
         command?: (wifi_lamp.ICommand|null);
     }
@@ -17172,6 +17181,9 @@ export namespace wifi_lamp {
 
         /** TxEnvelope commandId. */
         public commandId: Uint8Array;
+
+        /** TxEnvelope target. */
+        public target: string;
 
         /** TxEnvelope command. */
         public command?: (wifi_lamp.ICommand|null);

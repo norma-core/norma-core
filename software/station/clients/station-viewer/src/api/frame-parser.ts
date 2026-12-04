@@ -31,7 +31,8 @@ export interface Frame {
   vescTrampaTx?: FrameEntry<vesc_trampa.ITxEnvelope>;
   pwmOutputRx?: FrameEntry<pwm_output.IRxEnvelope>;
   pwmOutputTx?: FrameEntry<pwm_output.ITxEnvelope>;
-  wifiLampRx?: FrameEntry<wifi_lamp.IRxEnvelope>;
+  /** One entry per lamp: each lamp has its own RX queue. */
+  wifiLampRx?: FrameEntry<wifi_lamp.IRxEnvelope>[];
   wifiLampTx?: FrameEntry<wifi_lamp.ITxEnvelope>;
   usbVideoTx?: FrameEntry<usbvideo.ITxEnvelope>;
   videoQueues?: FrameEntry<usbvideo.IRxEnvelope>[];
@@ -154,10 +155,13 @@ function findPreviousEntry(
     }
   }
   // Check wifiLampRx
-  if (previousFrame.wifiLampRx?.queueId === queue) {
-    const prevPtr = previousFrame.wifiLampRx.ptr;
-    if (prevPtr.length === ptr.length && prevPtr.every((b, i) => b === ptr[i])) {
-      return { decoded: previousFrame.wifiLampRx.data, rawData: previousFrame.wifiLampRx.rawData ?? null };
+  if (previousFrame.wifiLampRx) {
+    const match = previousFrame.wifiLampRx.find(entry => entry.queueId === queue);
+    if (match) {
+      const prevPtr = match.ptr;
+      if (prevPtr.length === ptr.length && prevPtr.every((b, i) => b === ptr[i])) {
+        return { decoded: match.data, rawData: match.rawData ?? null };
+      }
     }
   }
   // Check wifiLampTx
@@ -324,6 +328,7 @@ export async function parseFrame(
     ina226: [],
     airgradientOpenAir: [],
     victronSmartSolar: [],
+    wifiLampRx: [],
     otherEntries: retainRawData ? {} : undefined
   };
 
@@ -822,13 +827,13 @@ export async function parseFrame(
             };
             break;
           case drivers.QueueDataType.QDT_WIFI_LAMP_RX:
-            frame.wifiLampRx = {
+            frame.wifiLampRx!.push({
               queueId: result.queue,
               ptr: result.ptr,
               data: result.decoded as wifi_lamp.IRxEnvelope,
               rawData: retainRawData ? result.rawData ?? null : null,
               queueType: result.type
-            };
+            });
             break;
           case drivers.QueueDataType.QDT_WIFI_LAMP_TX:
             frame.wifiLampTx = {
