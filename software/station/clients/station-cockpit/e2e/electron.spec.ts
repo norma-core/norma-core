@@ -1368,6 +1368,11 @@ test('the console is an MCP server: the official client connects, lists the tool
     }
     expect(tools.find((tool) => tool.name === 'layout_resize')!.inputSchema).toMatchObject({ properties: { site: { type: 'string' }, panel: { type: 'string' }, weight: { type: 'number' }, min: { type: 'number' } }, required: ['panel'] });
     expect(tools.find((tool) => tool.name === 'bench_set')!.inputSchema).toMatchObject({ properties: { site: { type: 'string' }, thing: { type: 'string' }, label: { type: 'string' } }, required: ['thing'] });
+    // A part is painted a call, its material by its fields: no argument is a material, in one shape or another.
+    expect(tools.find((tool) => tool.name === 'bench_paint')!.inputSchema).toMatchObject({
+      properties: { thing: { type: 'string' }, link: { type: 'string' }, part: { type: 'string', enum: ['body', 'servos', 'plate'] }, baseColor: { type: 'string' }, metallic: { type: 'number', minimum: 0, maximum: 1 } },
+      required: ['thing', 'part'],
+    });
     expect(tools.find((tool) => tool.name === 'console_restore')!.inputSchema).toMatchObject({ properties: { to: { type: 'integer', minimum: 0 } }, required: ['to'], additionalProperties: false });
     expect(tools.every((tool) => tool.inputSchema.type === 'object' && tool.description)).toBe(true);
     said.push(`${tools.length} tools: ${tools.map((tool) => tool.name).join(', ')}`);
