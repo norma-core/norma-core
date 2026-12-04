@@ -350,7 +350,7 @@ export async function consoleWait(params: unknown, world: World, sleep: Sleep = 
   const log = world.changes();
   const change = asked.change ?? log.latest;
   if (typeof change !== 'number' || !Number.isInteger(change) || change < 0) {
-    return fail('"change" is the number of a change, as its receipt gives it: 0 for the console as it was found, or more');
+    return fail('"change" is the number of a change, as its receipt gives it: 0 for the console as it was found when it started, or more');
   }
   if (change > log.latest) {
     return fail(`there is no change ${change} yet: the latest is ${log.latest}`);
@@ -439,7 +439,7 @@ function consoleRestore(params: unknown, world: World): AgentAnswer {
   }
   const to = asked.to;
   if (typeof to !== 'number' || !Number.isInteger(to) || to < 0) {
-    return fail('"to" is the number of a change, as its receipt gives it: the arrangement is put back as it stood after that change; 0 for the console as it was found');
+    return fail('"to" is the number of a change, as its receipt gives it: the arrangement is put back as it stood after that change; 0 for the console as it was found when it started');
   }
   const { made, receipt } = asAgent(world, () => world.restore(to));
   if ('problem' in made) {

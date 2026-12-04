@@ -232,6 +232,9 @@ export function putBackSaid(putBack: PutBack, to: number, now: Arrangement, lane
   }
 }
 
+/** What a site attached since is told of besides: how it is put back too. */
+const ATTACHED_SINCE_WAY = '; going back to a change made after it was attached puts it back too';
+
 /**
  * The sites that are not as they were then, and are left: one attached
  * since is left as it is, and one taken out since is not attached again.
@@ -246,6 +249,7 @@ export function sitesLeftSaid(left: { attachedSince: readonly string[]; takenOut
         ? `site ${JSON.stringify(id)} has been taken out and attached again since ${then}: it is left as it is`
         : `site ${JSON.stringify(id)} has been taken out since ${then}: it is not attached again`,
     ),
-    ...left.attachedSince.filter((id) => !left.takenOutSince.includes(id)).map((id) => `site ${JSON.stringify(id)} was attached after ${then}: it is left as it is`),
+    // Said with the way to put it back as well: the console as found is from before a station attached from the form, and an agent's own beginning is the change its first answer named.
+    ...left.attachedSince.filter((id) => !left.takenOutSince.includes(id)).map((id) => `site ${JSON.stringify(id)} was attached after ${then}: it is left as it is${ATTACHED_SINCE_WAY}`),
   ];
 }

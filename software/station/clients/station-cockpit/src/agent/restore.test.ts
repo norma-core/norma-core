@@ -187,8 +187,8 @@ describe('the one way back, as an agent goes it', () => {
     (model as unknown as { add(site: SiteModel): void }).add(field);
     model.changes.record({ site: 'field', said: 'attached, at ws://field.lan' });
     const back = result(await call('console.restore', { to: 0 }));
-    expect(back.warnings).toEqual(['site "field" was attached after the console was found: it is left as it is']);
-    expect(back.words).toBe('Change 3: the panels are back as found; altered since by change 1 (the agent). Not put back: site "field" was attached after the console was found: it is left as it is.');
+    expect(back.warnings).toEqual(['site "field" was attached after the console was found: it is left as it is; going back to a change made after it was attached puts it back too']);
+    expect(back.words).toBe('Change 3: the panels are back as found; altered since by change 1 (the agent). Not put back: site "field" was attached after the console was found: it is left as it is; going back to a change made after it was attached puts it back too.');
     expect(world.sites().map((site) => site.id)).toEqual(['bench-a', 'field']);
     // Taken out since: not attached again, and said.
     model.removeSite('field');

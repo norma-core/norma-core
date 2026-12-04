@@ -404,7 +404,7 @@ function schemaOf(method: string, methods: Methods): Schema {
         type: 'object',
         description: said?.what ?? '',
         properties: {
-          to: { type: 'integer', minimum: 0, description: 'the number of a change, as its receipt gives it: the arrangement is put back as it stood after that change; 0 for the console as it was found' },
+          to: { type: 'integer', minimum: 0, description: 'the number of a change, as its receipt gives it: the arrangement is put back as it stood after that change; 0 for the console as it was found when it started' },
         },
         required: ['to'],
         additionalProperties: false,

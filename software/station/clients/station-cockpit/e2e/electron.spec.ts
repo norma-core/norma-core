@@ -1392,7 +1392,9 @@ test('the console is an MCP server: the official client connects, lists the tool
     const filmed = await call('views_camera', { camera: 'top', orbit: { preset: 'overhead' } });
     expect(filmed.isError, says(filmed)).toBeFalsy();
     const changed = await arranged();
-    expect(changed).toMatchObject({ default: false, robots: [{ label: 'Named over MCP' }] });
+    expect(changed.default).toBe(false);
+    // The arm is the first of the station's robots.
+    expect(changed.robots[0]).toMatchObject({ label: 'Named over MCP' });
     expect(changed.kinds).toContain('servo-gauge');
     expect(changed.viewCameras).toContain('top');
     // The console as it was found is from before this station was attached, through the form. Going back to 0 puts back the
@@ -1400,7 +1402,7 @@ test('the console is an MCP server: the official client connects, lists the tool
     const toFound = await call('console_restore', { to: 0 });
     expect(toFound.isError, says(toFound)).toBeFalsy();
     said.push('console_restore to 0:\n' + says(toFound));
-    const left = `site ${JSON.stringify(start.site)} was attached after the console was found: it is left as it is`;
+    const left = `site ${JSON.stringify(start.site)} was attached after the console was found: it is left as it is; going back to a change made after it was attached puts it back too`;
     expect(rest(says(toFound)).warnings, says(toFound)).toEqual([left]);
     expect(says(toFound)).toContain(`Not put back: ${left}.`);
     expect(rest(says(toFound)).receipt.changed, says(toFound)).toEqual([

@@ -565,7 +565,7 @@ describe('going back to how the screen stood', () => {
 
   it('takes the number of a change and nothing else', () => {
     const at = world();
-    const number = '"to" is the number of a change, as its receipt gives it: the arrangement is put back as it stood after that change; 0 for the console as it was found';
+    const number = '"to" is the number of a change, as its receipt gives it: the arrangement is put back as it stood after that change; 0 for the console as it was found when it started';
     for (const params of [null, {}, { to: '0' }, { to: 1.5 }, { to: -1 }, { to: null }, [0], 0]) {
       expect(call('console.restore', params, at), JSON.stringify(params)).toEqual({ ok: false, error: { message: number } });
     }
@@ -602,7 +602,7 @@ describe('going back to how the screen stood', () => {
     const warnings = [
       'site "yard" has been taken out since the console was found: it is not attached again',
       'site "lab" has been taken out and attached again since the console was found: it is left as it is',
-      'site "field" was attached after the console was found: it is left as it is',
+      'site "field" was attached after the console was found: it is left as it is; going back to a change made after it was attached puts it back too',
     ];
     expect(result(call('console.restore', { to: 0 }, at))).toEqual({ words: `Nothing changed: the console was already as asked. Not put back: ${warnings.join('; ')}.`, warnings });
     changed(call('layout.set', TREE, at));
