@@ -161,6 +161,51 @@ export const METHODS = {
   },
 } as const;
 
+/**
+ * The methods that move servos. Motion is made at once, by a person's leave
+ * and under the motion guard: it is never set for a later moment.
+ */
+export const MOTION: readonly (keyof typeof METHODS)[] = ['servos.move', 'servos.pose', 'servos.release'];
+
+/**
+ * The methods that change what the console shows, each answering a receipt:
+ * the ones a call may say a moment for ("atMs", beside its parameters), to
+ * have its change made then. Every method is one of these, motion, or a
+ * read; a new method that changes the screen goes here, or it cannot be
+ * asked for ahead of time.
+ */
+export const TIMED: readonly (keyof typeof METHODS)[] = [
+  'console.restore',
+  'component.define',
+  'component.remove',
+  'layout.set',
+  'layout.apply',
+  'layout.reset',
+  'sites.add',
+  'sites.remove',
+  'sites.seek',
+  'sites.live',
+  'signals.pin',
+  'signals.unpin',
+  'bench.apply',
+  'bench.orbit',
+  'views.camera',
+  'views.view',
+  'views.remove',
+];
+
+/** Whether a method moves servos. */
+export const isMotion = (method: string): boolean => (MOTION as readonly string[]).includes(method);
+
+/** Whether a call of a method may say when its change is to be made. */
+export const isTimed = (method: string): boolean => (TIMED as readonly string[]).includes(method);
+
+/** How many changes the console holds for a later moment at once; one more is refused. */
+export const MOST_HELD = 32;
+
+/** How far ahead of now a change may be asked for, in milliseconds: ten minutes. A moment further off is refused. */
+export const MOST_AHEAD_MS = 10 * 60_000;
+
 /** How long the console has to answer a call before the agent is told it did not. */
 export const ANSWER_MS = 15_000;
 
