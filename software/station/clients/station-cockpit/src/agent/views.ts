@@ -13,7 +13,7 @@ import { orbitToJson, parseOrbit } from '../layout/orbit.ts';
 import { parseShot, shotToJson } from '../layout/shots.ts';
 import { DEFAULT_CAMERA, type ViewCamera } from '../layout/views.ts';
 import { asAgent, receiptAnswer, type AgentAnswer, type SiteWorld, type World } from './methods.ts';
-import { targetsNamed } from './names.ts';
+import { stationCameraNamed, targetsNamed } from './names.ts';
 
 const ok = (result: unknown): AgentAnswer => ({ ok: true, result });
 const fail = (message: string, problems?: string[]): AgentAnswer => ({ ok: false, error: problems && problems.length > 0 ? { message, problems } : { message } });
@@ -138,6 +138,30 @@ function setCamera(world: World, params: unknown, site?: string): AgentAnswer {
   return receiptAnswer(asAgent(world, () => at.views().setCamera({ name, orbit })).receipt, { problems });
 }
 
+/**
+ * What is wrong with a name a view is asked to draw the frustum of: nothing
+ * where it is a view of the site or a view camera, which are what the bench
+ * draws frustums of. A station camera is said so, with how the bench shows
+ * it: as a small camera with an arrow along where it looks, where it is
+ * placed, and with no frustum; any other name, with what there is to name.
+ */
+function frustumWrong(name: string, at: SiteWorld): string | null {
+  const views = at.views().views();
+  const cameras = at.views().cameras();
+  if (views.some((entry) => entry.view === name) || cameras.some((entry) => entry.name === name)) {
+    return null;
+  }
+  const there = `a frustum is of one of the site's views (${views.map((entry) => entry.view).join(', ') || 'none'}) or of a camera they may look through (${cameras.map((entry) => entry.name).join(', ') || 'none'})`;
+  const station = stationCameraNamed(name, at.bench().describe().cameras, at.id);
+  if ('camera' in station) {
+    const shown = station.camera.place
+      ? 'the bench draws it where it is placed, in every view of the site, as a small camera body with a lens and an arrow along where it looks'
+      : 'it is placed nowhere, so the bench does not draw it (bench.place places it; there it is a small camera body with a lens and an arrow along where it looks)';
+    return `${JSON.stringify(name)} is a station camera, and the bench draws no frustum for one: ${shown}; ${there}`;
+  }
+  return `site ${at.id} has no view or view camera ${JSON.stringify(name)}; ${there}`;
+}
+
 /** `views.view`: which camera a view looks through, and whose frustums it draws. */
 function setView(world: World, params: unknown, site?: string): AgentAnswer {
   const at = world.site(site);
@@ -173,7 +197,13 @@ function setView(world: World, params: unknown, site?: string): AgentAnswer {
     if (asked.frustums === null || asked.frustums === 'all') {
       frustums = asked.frustums;
     } else if (Array.isArray(asked.frustums) && asked.frustums.every((entry) => typeof entry === 'string' && entry.trim() !== '')) {
-      frustums = asked.frustums.map((entry) => (entry as string).trim());
+      const names = asked.frustums.map((entry) => (entry as string).trim());
+      // A name that is no view and no view camera of the site would draw nothing, in silence.
+      const wrong = names.flatMap((name) => frustumWrong(name, at) ?? []);
+      if (wrong.length > 0) {
+        return fail(wrong.length === 1 ? wrong[0]! : `"frustums" names ${wrong.length} things that are no view or view camera of site ${at.id}`, wrong.length === 1 ? undefined : wrong);
+      }
+      frustums = names;
     } else {
       return fail('"frustums" is "all", a list of view or camera names, or null');
     }

@@ -1411,6 +1411,33 @@ describe('an agent changing the screen', () => {
     expect((await camerasOf(at)).map((camera) => camera.name)).toEqual(['main', 'close.up_2']);
   });
 
+  it('refuses a frustum of what is no view and no view camera of the site, and says how the bench shows a station camera', async () => {
+    // Catches a frustum asked of a name that draws nothing, in silence: an agent asked for a station camera's frustum and was told it was done.
+    const at = world();
+    const there = "a frustum is of one of the site's views (default) or of a camera they may look through (main)";
+    expect(await viewsCall('views.view', { view: 'default', frustums: ['close'] }, at)).toEqual({ ok: false, error: { message: `site arc has no view or view camera "close"; ${there}` } });
+    expect(await viewsCall('views.view', { view: 'default', frustums: ['Camera 1'] }, at)).toEqual({
+      ok: false,
+      error: {
+        message: `"Camera 1" is a station camera, and the bench draws no frustum for one: it is placed nowhere, so the bench does not draw it (bench.place places it; there it is a small camera body with a lens and an arrow along where it looks); ${there}`,
+      },
+    });
+    changed(call('bench.place', { thing: 'Camera 1', at: { x: 0, y: 0.5, z: 0.5 } }, at));
+    expect(await viewsCall('views.view', { view: 'default', frustums: ['camera:1'] }, at)).toEqual({
+      ok: false,
+      error: { message: `"camera:1" is a station camera, and the bench draws no frustum for one: the bench draws it where it is placed, in every view of the site, as a small camera body with a lens and an arrow along where it looks; ${there}` },
+    });
+    // Several wrong are each said; nothing is changed for any of them.
+    const latest = at.changes().latest;
+    expect(await viewsCall('views.view', { view: 'default', frustums: ['main', 'close', 'top'] }, at)).toEqual({
+      ok: false,
+      error: { message: '"frustums" names 2 things that are no view or view camera of site arc', problems: [`site arc has no view or view camera "close"; ${there}`, `site arc has no view or view camera "top"; ${there}`] },
+    });
+    expect(at.changes().latest).toBe(latest);
+    // A view camera of the site is a frustum the bench draws.
+    expect(changed(await viewsCall('views.view', { view: 'default', frustums: ['main'] }, at)).receipt.change).toBe(latest + 1);
+  });
+
   it('lists a site\'s views and cameras, defines a named camera, and keeps main', async () => {
     const at = world();
     const listed = result(await viewsCall('views.list', null, at));
