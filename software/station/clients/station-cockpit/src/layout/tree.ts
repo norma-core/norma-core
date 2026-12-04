@@ -209,9 +209,17 @@ export function sketchTree(node: LayoutNode, rect: Rect, indent = ''): string[] 
   return lines;
 }
 
+/**
+ * What a panel is called wherever one is named in words: its kind, and its
+ * key where it has one (`bench`, `bench close`, `camera camera:top`). The
+ * line drawing writes it so, a change's receipt names a panel so, and a
+ * call that names a panel is understood so (`console/panels.ts`).
+ */
+export const panelName = (found: Pick<ComponentRef, 'kind' | 'key'>): string => (found.key === undefined ? found.kind : `${found.kind} ${found.key}`);
+
 /** A component as a line of text has it: its site in brackets where it names one, then its kind and its key. */
 export function describeComponent(found: ComponentRef): string {
-  const named = found.key === undefined ? found.kind : `${found.kind} ${found.key}`;
+  const named = panelName(found);
   return found.site === undefined ? named : `[${found.site}] ${named}`;
 }
 

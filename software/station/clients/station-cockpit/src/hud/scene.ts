@@ -560,6 +560,9 @@ export function layout(width: number, height: number, tree: LayoutNode, sites: r
   return regions;
 }
 
+/** What the recordings band is titled on the screen: the one built-in panel with a title that is not the name of a thing. */
+export const RECORDINGS_TITLE = 'RECORDINGS';
+
 /** The recordings band's own measures: the sites' names at its left, the ticks along its foot, a margin at its right. */
 export const RECORDINGS_TRACK = { names: 160, margin: 16 } as const;
 
@@ -1226,7 +1229,7 @@ export function buildScene(input: SceneInput): Scene {
     const track = recordingsTrack(recordingsAt);
     const toX = (timeMs: number): number => track.x + clamp((timeMs - startMs) / Math.max(1, endMs - startMs), 0, 1) * track.w;
     const rowHeight = shown.length === 0 ? 0 : Math.max(16, (recordingsAt.h - TOP - BOTTOM) / shown.length);
-    texts.push(say('recordings.title', 'RECORDINGS', recordingsAt.x + 16, recordingsAt.y + 10, 12, colors.inkMuted, 'display', text.label, 'left', text.labelTracking));
+    texts.push(say('recordings.title', RECORDINGS_TITLE, recordingsAt.x + 16, recordingsAt.y + 10, 12, colors.inkMuted, 'display', text.label, 'left', text.labelTracking));
     merged.rows.forEach((row, index) => {
       const id = row.site.id;
       const top = recordingsAt.y + TOP + index * rowHeight;

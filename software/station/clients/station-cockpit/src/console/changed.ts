@@ -6,7 +6,7 @@
  * Nothing here holds state: each reads what was before and what is after.
  */
 import type { BenchConfig, ResolvedBench } from '../bench/document.ts';
-import { componentsOf, identityOf, isComponent, type ComponentRef, type LayoutNode } from '../layout/tree.ts';
+import { componentsOf, identityOf, isComponent, panelName, type ComponentRef, type LayoutNode } from '../layout/tree.ts';
 import type { Orbit } from '../layout/orbit.ts';
 import { cameraNameFor, DEFAULT_VIEW } from '../layout/views.ts';
 import { glideMs, type Pose } from '../hud/glide.ts';
@@ -23,7 +23,7 @@ function panelNamed(found: ComponentRef, first: string | undefined, said: string
   return {
     ...(site === undefined ? {} : { site }),
     ...(found.kind === 'bench' ? { view: found.key ?? DEFAULT_VIEW } : {}),
-    panel: found.key === undefined ? found.kind : `${found.kind} ${found.key}`,
+    panel: panelName(found),
     said,
   };
 }
