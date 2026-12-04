@@ -2361,5 +2361,11 @@ describe('a read, narrowed', () => {
     const one = result(call('bench.describe', { robot: 'SO-101 leader', detail: 'full' }));
     expect(one.robots.map((robot: { label: string }) => robot.label)).toEqual(['SO-101 leader']);
     expect(one.cameras).toEqual([]);
+    // What a part is made of is given in full only, and by the names bench.paint takes its fields by, narrowed to a robot or not.
+    const at = world();
+    changed(call('bench.paint', { thing: 'SO-101 follower', part: 'servos', baseColor: '#1b1b1b', metallic: 0.6 }, at));
+    const painted = result(call('bench.describe', { robot: 'SO-101 follower', detail: 'full' }, at));
+    expect(painted.robots[0].materials).toEqual({ servos: { baseColor: '#1b1b1b', metallic: 0.6 } });
+    expect(JSON.stringify(result(call('bench.describe', { robot: 'SO-101 follower' }, at)))).not.toContain('baseColor');
   });
 });
