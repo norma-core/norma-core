@@ -17,6 +17,14 @@ const electronPath = electronModule as unknown as string;
 const shots = path.join(packageRoot, 'test-results');
 
 /**
+ * A read asked for whole. Where no detail is said a read answers its
+ * summary, a few lines of words that end with what is wrong, and beside
+ * them only what a next call names: a test that reads a read's fields asks
+ * for all of them.
+ */
+const FULL = { detail: 'full' };
+
+/**
  * A station listening on a real WebSocket, as a separate process. The rich
  * profile has an arm, a servo bus and a camera; the plain one four signals.
  * `MOCK_ARM_SOURCE=bus` has the rich one report its arm through its servo bus
@@ -440,7 +448,7 @@ test('an agent rearranges the screen through the link, and the screen goes there
 
     // It is told the console, and what it may place: each site's robots and cameras as soon as the station has shown them.
     const siteSaid = async (): Promise<Record<string, any>> => {
-      const said = await call('console.describe');
+      const said = await call('console.describe', FULL);
       expect(said.ok, JSON.stringify(said)).toBe(true);
       expect(said.result!.sites).toHaveLength(1);
       return said.result!.sites[0];
@@ -455,8 +463,8 @@ test('an agent rearranges the screen through the link, and the screen goes there
     expect(shown.cameras.length).toBeGreaterThan(0);
     expect(shown.id).toMatch(/^[a-z0-9-]+$/);
     expect(shown.label).toMatch(/^127\.0\.0\.1/);
-    expect((await call('console.describe')).result!.layout.default).toBe(true);
-    expect((await call('library.list')).result!.kinds.map((kind: { kind: string }) => kind.kind)).toContain('bench');
+    expect((await call('console.describe', FULL)).result!.layout.default).toBe(true);
+    expect((await call('library.list', FULL)).result!.kinds.map((kind: { kind: string }) => kind.kind)).toContain('bench');
     expect((await call('station.fly')).ok).toBe(false);
 
     // The tree is what the screen shows, and the screen is on its way to wherever the tree is put.
@@ -674,7 +682,7 @@ test('an agent rearranges the screen through the link, and the screen goes there
     );
 
     // The bench is the agent's to say: what a thing is called and where it stands, a verb a call, and back.
-    const bench = await call('bench.describe');
+    const bench = await call('bench.describe', FULL);
     expect(bench.ok).toBe(true);
     expect(bench.result!.robots.length).toBeGreaterThan(0);
     expect(bench.result!.origins ?? bench.result!.robots[0].origins).toBeDefined();
@@ -698,7 +706,7 @@ test('an agent rearranges the screen through the link, and the screen goes there
       { site: shown.id, robot: 'The arm by the window', said: expect.stringContaining('place is now ') },
     ]);
     expect(Object.keys(stoodOnWall.result!).sort(), JSON.stringify(stoodOnWall)).toEqual(['receipt', 'words']);
-    const benchNow = async (): Promise<Record<string, any>> => (await call('bench.describe')).result!.robots[0];
+    const benchNow = async (): Promise<Record<string, any>> => (await call('bench.describe', FULL)).result!.robots[0];
     expect(await benchNow()).toMatchObject({ key: armKey, label: 'The arm by the window', place: { on: 'bench', link: null, ...onWall }, origins: { label: 'config', place: 'config' } });
     expect((await siteSaid()).robots[0]).toMatchObject({ key: armKey, label: 'The arm by the window' });
     // What the bench cannot take is refused whole, in the bench's words; and the call that took operations as data is no method any more.
@@ -774,7 +782,7 @@ for (const backend of ['webgpu', 'webgl'] as const) {
       const { url, token } = JSON.parse(fs.readFileSync(file, 'utf8')) as { url: string; token: string };
       const call = (method: string, params: unknown = null): Promise<{ ok: boolean; result?: Record<string, any>; error?: { message: string } }> =>
         fetch(`${url}/rpc`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ method, params }) }).then((response) => response.json());
-      await expect.poll(async () => (await call('console.describe')).result?.sites?.[0]?.robots?.length ?? 0, { timeout: 30_000 }).toBeGreaterThan(0);
+      await expect.poll(async () => (await call('console.describe', FULL)).result?.sites?.[0]?.robots?.length ?? 0, { timeout: 30_000 }).toBeGreaterThan(0);
       // WebGL is drawn with wherever it is asked for; WebGPU only where the machine has it.
       if (backend === 'webgl') {
         await expect(page.locator('.console')).toHaveAttribute('data-backend', 'webgl');
@@ -790,7 +798,7 @@ for (const backend of ['webgpu', 'webgl'] as const) {
         expect(answer.result!.done, `${when}: ${JSON.stringify(answer)}`).toBe(true);
       };
       await drawnCleanly('two views placed');
-      const tree = (await call('layout.get')).result!.tree as unknown;
+      const tree = (await call('layout.get', FULL)).result!.tree as unknown;
 
       // Both views off the screen until what they left is past the time unused and the collector has looked twice since;
       // the timeline is still drawn meanwhile.
@@ -840,7 +848,7 @@ test('a robot stands wherever the tree places it now: in a tile after the bench,
     const { url, token } = JSON.parse(fs.readFileSync(file, 'utf8')) as { url: string; token: string };
     const call = (method: string, params: unknown = null): Promise<{ ok: boolean; result?: Record<string, any>; error?: { message: string } }> =>
       fetch(`${url}/rpc`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ method, params }) }).then((response) => response.json());
-    const site = async (): Promise<Record<string, any>> => (await call('console.describe')).result!.sites[0];
+    const site = async (): Promise<Record<string, any>> => (await call('console.describe', FULL)).result!.sites[0];
     await expect.poll(async () => (await site()).robots.length, { timeout: 30_000 }).toBeGreaterThan(0);
     const { id: siteId, robots } = await site();
     const key = robots[0].key as string;
@@ -864,6 +872,18 @@ test('a robot stands wherever the tree places it now: in a tile after the bench,
     expect((await call('bench.set', { thing: key, hidden: true })).ok).toBe(true);
     await expect.poll(async () => (await site()).robots[0].hidden, { timeout: 10_000 }).toBe(true);
     await settled('hidden');
+    // Its tile is still in the tree, and shows nothing now. The tree's drawing says so on the panel's own line, with why,
+    // and it is among what is wrong on the screen, by the panel's name: a picture of an empty tile says neither.
+    const emptied = await call('layout.get');
+    expect(emptied.ok, JSON.stringify(emptied)).toBe(true);
+    const tileLine = (emptied.result!.words as string).split('\n').find((line) => line.trimStart().startsWith(`robot ${key}`));
+    expect(tileLine, emptied.result!.words).toMatch(/\[\d+ × \d+\] {2}shows nothing: the site shows no robot /);
+    expect(tileLine, emptied.result!.words).toContain(`shows nothing: the site shows no robot ${key}`);
+    expect(emptied.result!.words).toContain(`\n- panel robot ${key} shows nothing: the site shows no robot ${key}`);
+    expect(emptied.result!.wrong, JSON.stringify(emptied)).toContainEqual({ site: siteId, panel: `robot ${key}`, said: `panel robot ${key} shows nothing: the site shows no robot ${key}` });
+    // The summary keeps whether the tree is the one made from what is connected, and leaves the tree itself to the full answer.
+    expect(emptied.result!.default).toBe(false);
+    expect(emptied.result).not.toHaveProperty('tree');
     expect((await call('bench.set', { thing: key, hidden: false })).ok).toBe(true);
     await expect.poll(async () => (await site()).robots[0].hidden, { timeout: 10_000 }).toBe(false);
     await settled('described again, in its tile');
@@ -921,9 +941,9 @@ test('a camera is fixed to a link of an arm through the link, and the arm is rea
       fetch(`${url}/rpc`, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ method, params }) }).then((response) => response.json());
 
     // The arm on its bus is a follower (12 V), with the links of its description.
-    const armKnown = async (): Promise<string[] | undefined> => (await call('bench.describe')).result?.robots[0]?.links;
+    const armKnown = async (): Promise<string[] | undefined> => (await call('bench.describe', FULL)).result?.robots[0]?.links;
     await expect.poll(armKnown, { timeout: 20_000 }).toContain('gripperframe');
-    const said = (await call('bench.describe')).result!;
+    const said = (await call('bench.describe', FULL)).result!;
     const arm = said.robots[0];
     expect(arm).toMatchObject({ model: 'so101', role: 'follower' });
     expect(said.cameras).toHaveLength(1);
@@ -943,7 +963,7 @@ test('a camera is fixed to a link of an arm through the link, and the arm is rea
     const mounted = await call('bench.place', { thing: 'Wrist', on: arm.label, link: 'gripperframe', front: { x: 0, y: -1, z: 0 } });
     expect(mounted.ok, JSON.stringify(mounted)).toBe(true);
     expect(mounted.result!.receipt, JSON.stringify(mounted)).toMatchObject({ by: 'agent', changed: [{ camera: 'Wrist', said: expect.stringContaining('place is now ') }] });
-    const cameraNow = async (): Promise<Record<string, any>> => (await call('bench.describe')).result!.cameras[0];
+    const cameraNow = async (): Promise<Record<string, any>> => (await call('bench.describe', FULL)).result!.cameras[0];
     expect(await cameraNow()).toMatchObject({
       label: 'Wrist',
       place: { on: arm.key, link: 'gripperframe', at: { x: 0, y: 0, z: 0 }, front: { x: 0, y: -1, z: 0 } },
@@ -1034,7 +1054,7 @@ test('a servo\'s readings are signals, and an agent makes a component of them an
 
     // Told of a bus at a time, apart from the station's own signals.
     const siteSaid = async (): Promise<Record<string, any>> => {
-      const said = await call('console.describe');
+      const said = await call('console.describe', FULL);
       return said.result!.sites[0];
     };
     const servosKnown = async (): Promise<number | undefined> => (await siteSaid()).servos?.[0]?.motors?.length;
@@ -1086,7 +1106,7 @@ test('a servo\'s readings are signals, and an agent makes a component of them an
     expect((await call('layout.reset')).ok).toBe(true);
     const gone = await call('component.remove', { name: 'servo-panel' });
     expect(gone.ok).toBe(true);
-    expect((await call('library.list')).result!.kinds.map((kind: { kind: string }) => kind.kind)).toEqual(['bench', 'robot', 'camera', 'thermal', 'recordings', 'signals', 'timeline']);
+    expect((await call('library.list', FULL)).result!.kinds.map((kind: { kind: string }) => kind.kind)).toEqual(['bench', 'robot', 'camera', 'thermal', 'recordings', 'signals', 'timeline']);
   } finally {
     await app.close();
     station.stop();
@@ -1210,7 +1230,7 @@ test('a person allows agent motion for a site, and the agent lists its servos an
     const site = jsonOf(described).sites[0] as { id: string };
 
     // Motion is off, but every bus and motor is listed: the six servos of the arm on its adapter.
-    const listed = await call('servos_list');
+    const listed = await call('servos_list', FULL);
     const state = jsonOf(listed) as { sites: { motion: string; buses: { serial: string; motors: { id: number; position: number }[] }[] }[] };
     expect(state.sites[0]!.motion).toBe('off');
     expect(state.sites[0]!.buses[0]!.serial).toBe('usb-serial-A');
@@ -1221,11 +1241,11 @@ test('a person allows agent motion for a site, and the agent lists its servos an
     // joint's name, which way more ticks turn it, and its angle by the description once the console has read that off the
     // station's files to draw the arm.
     type Listed = { label: string; motors: { id: number; joint: number; name: string; turns: string; byDescription: { angleDeg?: number; why?: string } }[] };
-    const armListed = async (): Promise<Listed> => jsonOf(await call('servos_list')).sites[0].buses[0];
+    const armListed = async (): Promise<Listed> => jsonOf(await call('servos_list', FULL)).sites[0].buses[0];
     await expect.poll(async () => typeof (await armListed()).motors[0]?.byDescription?.angleDeg, { timeout: 20_000 }).toBe('number');
-    const inWords = await call('servos_list');
+    const inWords = await call('servos_list', FULL);
     const arm = jsonOf(inWords).sites[0].buses[0] as Listed;
-    expect(arm.label).toBe(jsonOf(await call('console_describe')).sites[0].robots[0].label);
+    expect(arm.label).toBe(jsonOf(await call('console_describe', FULL)).sites[0].robots[0].label);
     // The SO-101's joints are numbered in its description, so each is named by its number, written as text.
     expect(arm.motors.map((motor) => [motor.id, motor.joint, motor.name])).toEqual([1, 2, 3, 4, 5, 6].map((id) => [id, id, String(id)]));
     for (const motor of arm.motors) {
@@ -1238,6 +1258,107 @@ test('a person allows agent motion for a site, and the agent lists its servos an
     expect(Math.abs(first.byDescription.angleDeg!)).toBeLessThanOrEqual(110.01);
     expect(says(inWords)).toContain(`\n  ${arm.label}, on bus usb-serial-A:\n`);
     expect(says(inWords)).toMatch(/\n {4}joint 1: \d+ ticks, -?\d+\.\d° by the description; (holding|free); more ticks turn it toward its upper limit, 110\.0°, by the description\n/);
+
+    // Every read is narrowed the same way, and answers a summary where no detail is asked. The servos of one robot: its
+    // site, the robot with its bus, and a line a joint, as an agent reads them over MCP; then what is wrong with it, or
+    // that nothing is, and beside the words only what that is about.
+    const ofArm = says(await call('servos_list', { site: site.id, robot: arm.label }));
+    const armLines = ofArm.split('\n');
+    expect(armLines[0], ofArm).toMatch(new RegExp(`^site ${site.id} \\(.+\\): motion off; station connected; readings \\d+ ms old`));
+    expect(armLines[1], ofArm).toBe(`  ${arm.label}, bus usb-serial-A, 6 servos; angles by the description:`);
+    expect(armLines.slice(2, 8), ofArm).toEqual(
+      [1, 2, 3, 4, 5, 6].map((joint) => expect.stringMatching(new RegExp(`^ {4}joint ${joint}: \\d+ ticks, -?\\d+\\.\\d°; (holding|free); more ticks toward its upper limit, -?\\d+\\.\\d°$`))),
+    );
+    expect(armLines[8], ofArm).toContain(` with ${arm.label} on site ${site.id}`);
+    expect(Object.keys(jsonIn(ofArm)).sort(), ofArm).toEqual(['console', 'wrong']);
+    expect(ofArm.length, ofArm).toBeLessThan(2000);
+    // One joint of it: that joint's line under the same two, and none of its neighbours'.
+    const ofJoint = says(await call('servos_list', { site: site.id, robot: arm.label, joint: first.name }));
+    expect(ofJoint.split('\n').slice(1, 3), ofJoint).toEqual([armLines[1], expect.stringMatching(/^ {4}joint 1: \d+ ticks, -?\d+\.\d°; (holding|free); more ticks toward its upper limit, 110\.0°$/)]);
+    expect(ofJoint).not.toContain('joint 2:');
+    expect(ofJoint).toContain(` with ${arm.label}'s joint 1 on site ${site.id}`);
+    expect(ofJoint.length).toBeLessThan(ofArm.length);
+    // A robot or a joint that is not there is refused with what there is, as a move refuses it; and a scope a read cannot use, as an argument it does not take.
+    const noRobot = await call('servos_list', { site: site.id, robot: 'Crane' });
+    expect(noRobot.isError).toBe(true);
+    expect(says(noRobot)).toContain(arm.label);
+    const noScope = await call('library_list', { robot: arm.label });
+    expect(noScope.isError).toBe(true);
+    expect(says(noScope)).toContain('"library.list" takes "detail"; not "robot"');
+
+    // The console at its three levels. The summary is a few lines that end with what is wrong: on this bench, that
+    // nothing says where the station's camera is. The problems are that list alone, each with what it is about, which is
+    // what a next read names. In full it is everything, many times the summary.
+    const summary = says(await call('console_describe'));
+    expect(summary, summary).toMatch(new RegExp(`^site ${site.id} \\(.+\\): station connected; `));
+    expect(summary).toContain(`\n  robots: ${arm.label}`);
+    expect(summary).toContain('\n  cameras: Camera 1');
+    expect(summary).toContain('\nscreen: ');
+    expect(summary).toContain('\nWhat is wrong on the console:\n');
+    expect(summary).toContain('\n- nothing says where Camera 1 is: it is shown live, and is not on the bench');
+    expect(Object.keys(jsonIn(summary)).sort(), summary).toEqual(['console', 'sites', 'wrong']);
+    expect(summary.length, summary).toBeLessThan(2000);
+    const problems = says(await call('console_describe', { detail: 'problems' }));
+    expect(problems, problems).toMatch(/^What is wrong on the console:\n- /);
+    expect(problems).toContain('\n- nothing says where Camera 1 is: it is shown live, and is not on the bench');
+    // Each problem's sentence is said once, in the words; beside them it keeps what it is about.
+    expect(jsonIn(problems).wrong, problems).toContainEqual({ site: site.id, camera: 'Camera 1' });
+    expect(Object.keys(jsonIn(problems)).sort(), problems).toEqual(['console', 'wrong']);
+    expect(problems.length, problems).toBeLessThan(summary.length);
+    // Narrowed to the arm, the camera's problem is not the arm's: it is said to be elsewhere, with the read that lists it.
+    const armProblems = says(await call('console_describe', { site: site.id, robot: arm.label, detail: 'problems' }));
+    expect(armProblems, armProblems).not.toContain('nothing says where Camera 1 is');
+    expect(armProblems, armProblems).toMatch(/\d+ more things? (is|are) wrong elsewhere: console\.describe with "detail": "problems" lists (it|them)\./);
+    const whole = says(await call('console_describe', FULL));
+    expect(jsonIn(whole).sites[0].robots[0].label).toBe(arm.label);
+    expect(whole.length).toBeGreaterThan(2 * summary.length);
+
+    // The bench in full says where each link of the arm is and which way its axes point, on the bench, at the pose the
+    // arm is drawn in: unit vectors, and the same in words. The arm stands upright, so its base link's own up, which is
+    // its z, is the bench's y.
+    type Direction = { x: number; y: number; z: number };
+    type LinkSaid = { link: string; at: Direction; x: Direction; y: Direction; z: Direction; said: string };
+    const benchWhole = await call('bench_describe', { site: site.id, robot: arm.label, detail: 'full' });
+    expect(benchWhole.isError, says(benchWhole)).toBeFalsy();
+    const drawnArm = jsonOf(benchWhole).robots[0] as { label: string; frames: { links?: LinkSaid[]; why?: string } };
+    expect(drawnArm.label).toBe(arm.label);
+    expect(drawnArm.frames.why, says(benchWhole)).toBeUndefined();
+    const links = drawnArm.frames.links!;
+    expect(links.map((link) => link.link)).toEqual(['base', 'baseframe', 'shoulder', 'upper_arm', 'lower_arm', 'wrist', 'gripper', 'gripperframe', 'moving_jaw_so101_v1']);
+    for (const link of links) {
+      for (const axis of [link.x, link.y, link.z]) {
+        expect(Math.hypot(axis.x, axis.y, axis.z), JSON.stringify(link)).toBeCloseTo(1, 3);
+      }
+      // A frame's axes are at right angles to each other.
+      expect(link.x.x * link.y.x + link.x.y * link.y.y + link.x.z * link.y.z, JSON.stringify(link)).toBeCloseTo(0, 3);
+      expect(link.said, JSON.stringify(link)).toMatch(/^x points [a-z, ]+, y points [a-z, ]+, z points [a-z, ]+$/);
+    }
+    const base = links[0]!;
+    expect(base.z.x).toBeCloseTo(0, 3);
+    expect(base.z.y).toBeCloseTo(1, 3);
+    expect(base.z.z).toBeCloseTo(0, 3);
+    expect(base.said).toContain('z points up');
+    expect(links.find((link) => link.link === 'shoulder')!.at.y).toBeGreaterThan(base.at.y);
+    expect(says(benchWhole)).toContain(`\n    base: origin at x ${base.at.x.toFixed(3)} m, y ${base.at.y.toFixed(3)} m, z ${base.at.z.toFixed(3)} m; ${base.said}`);
+
+    // What a joint did lately is asked by how long ago, with no clock kept from an earlier answer: the stretch ends now.
+    // The summary is its sentence with its first, last, least and most value beside it, and no samples; in full the samples too.
+    const lately = (detail?: string): Promise<Answer> => call('signals_history', { site: site.id, robot: arm.label, joint: first.name, ago: 20, ...(detail === undefined ? {} : { detail }) });
+    // The shape of the recording is sampled as the console starts: until it is, no moment can be found in it.
+    await expect.poll(async () => (await lately()).isError === true, { timeout: 30_000 }).toBe(false);
+    const recent = await lately();
+    const history = jsonOf(recent);
+    expect(says(recent).split('\n')[0], says(recent)).toMatch(new RegExp(`^site ${site.id}: \\d+ samples from \\d+ to \\d+, `));
+    expect(says(recent).split('\n')[1]!.startsWith(`${arm.label} joint 1: `), says(recent)).toBe(true);
+    expect(history.signals).toHaveLength(1);
+    expect(history.signals[0], says(recent)).toMatchObject({ label: `${arm.label} joint 1`, unit: 'ticks', first: { value: expect.any(Number) }, last: { value: expect.any(Number) } });
+    expect(history.signals[0]).not.toHaveProperty('samples');
+    // Twenty seconds back from when the answer is, and not the whole recording, which is far longer; found by the timeline's own measure, which is close and not exact.
+    expect(history.console.nowMs - history.fromMs, says(recent)).toBeGreaterThan(0);
+    expect(history.console.nowMs - history.fromMs, says(recent)).toBeLessThan(60_000);
+    expect(history.toMs, says(recent)).toBeGreaterThan(history.console.nowMs - 10_000);
+    const sampled = jsonOf(await lately('full'));
+    expect(sampled.signals[0].samples).toHaveLength(sampled.samples);
 
     // A move is refused in words while the person has not allowed it.
     const refused = await call('servos_move', { site: site.id, bus: 'usb-serial-A', motor: 1, by: 10 });
@@ -1392,10 +1513,13 @@ test('the console is an MCP server: the official client connects, lists the tool
     expect(await read('cockpit://library')).toContain('still');
     expect(await read('cockpit://bench')).toContain('The station has');
 
+    // What a read answers where no detail is asked is its summary: a few lines of words, and beside them each site by its id.
     const consoleSaid = await call('console_describe');
     expect(consoleSaid.isError).toBeFalsy();
-    said.push('console_describe: ' + says(consoleSaid).slice(0, 400));
-    expect(jsonIn(says(consoleSaid)).sites[0].robots.length).toBeGreaterThan(0);
+    said.push('console_describe:\n' + says(consoleSaid));
+    expect(jsonIn(says(consoleSaid)).sites).toHaveLength(1);
+    // Asked for in full, it is every site with all the console knows of it.
+    expect(jsonIn(says(await call('console_describe', FULL))).sites[0].robots.length).toBeGreaterThan(0);
 
     // The height of the timeline on the screen, as the page is given it.
     const timelineHeight = (): Promise<number> => page.evaluate(() => JSON.parse(document.querySelector('.console')?.getAttribute('data-regions') ?? 'null').sites[0].timeline.h);
@@ -1416,16 +1540,16 @@ test('the console is an MCP server: the official client connects, lists the tool
      */
     const arranged = async (): Promise<Record<string, any>> => {
       await still();
-      const layoutSaid = says(await call('layout_get'));
+      const layoutSaid = says(await call('layout_get', FULL));
       const layout = rest(layoutSaid);
-      const [site] = rest(says(await call('console_describe'))).sites as Array<Record<string, any>>;
+      const [site] = rest(says(await call('console_describe', FULL))).sites as Array<Record<string, any>>;
       const views = rest(says(await call('views_list'))).sites[0] as { cameras: Array<{ name: string }> };
       return {
         tree: layout.tree,
         default: layout.default,
         // The drawing comes first, up to the first empty line.
         drawing: layoutSaid.slice(0, layoutSaid.indexOf('\n\n')),
-        kinds: (rest(says(await call('library_list'))).kinds as Array<{ kind: string }>).map((kind) => kind.kind),
+        kinds: (rest(says(await call('library_list', FULL))).kinds as Array<{ kind: string }>).map((kind) => kind.kind),
         site: site!.id,
         robots: (site!.robots as Array<{ key: string; label: string }>).map((robot) => ({ key: robot.key, label: robot.label })),
         cameras: (site!.cameras as Array<{ key: string; label: string }>).map((camera) => ({ key: camera.key, label: camera.label })),
@@ -1448,8 +1572,8 @@ test('the console is an MCP server: the official client connects, lists the tool
       console: { nowMs: expect.any(Number), change: expect.any(Number), drawn: expect.any(Number) },
     });
     expect(rest(says(applied))).not.toHaveProperty('tree');
-    // The tree after is read, and says nothing of whether a change can be taken back: any can.
-    expect(Object.keys(rest(says(await call('layout_get')))).sort()).toEqual(['console', 'default', 'tree']);
+    // The tree after is read, in full with its panels, and says nothing of whether a change can be taken back: any can.
+    expect(Object.keys(rest(says(await call('layout_get', FULL)))).sort()).toEqual(['console', 'default', 'panels', 'tree']);
     expect(rest(says(await call('layout_get'))).default).toBe(false);
     await expect.poll(timelineHeight, { timeout: 5000 }).toBeGreaterThan(before + 40);
 
@@ -1493,10 +1617,11 @@ test('the console is an MCP server: the official client connects, lists the tool
     const panel = { name: 'servo-panel', what: "One arm's servos", of: 'robot', parts: { bars: { bus: '$key', field: 'temperature' } } };
     const defined = await call('component_define', panel);
     expect(defined.isError, says(defined)).toBeFalsy();
-    const library = await call('library_list');
+    const library = await call('library_list', FULL);
     expect(jsonIn(says(library)).kinds.map((kind: { kind: string }) => kind.kind)).toContain('servo-panel');
+    // The bench in its summary: where each thing is, a line each, in words.
     const bench = await call('bench_describe');
-    expect(says(bench)).toContain('robots');
+    expect(says(bench)).toMatch(/^The bench of site \S+, in its own frame /);
     said.push('bench_describe: ' + says(bench).split('\n\n')[0]);
     expect((await call('component_remove', { name: 'servo-panel' })).isError).toBeFalsy();
 
@@ -1529,7 +1654,7 @@ test('the console is an MCP server: the official client connects, lists the tool
     // The layout and the library read as at the start; what was said of the site is as it was left.
     const found = await arranged();
     expect({ tree: found.tree, default: found.default, drawing: found.drawing, kinds: found.kinds }).toEqual({ tree: start.tree, default: start.default, drawing: start.drawing, kinds: start.kinds });
-    expect(rest(says(await call('console_describe'))).layout).toMatchObject({ tree: start.tree, default: true });
+    expect(rest(says(await call('console_describe', FULL))).layout).toMatchObject({ tree: start.tree, default: true });
     expect(found.robots[0].label).toBe('Named over MCP');
     expect(found.viewCameras).toContain('top');
     // The screen as this test found it is the change it first read: going back to that one puts back the site's bench and
@@ -1710,7 +1835,7 @@ test('an agent lands changes on a beat: asked ahead a second apart, each is made
     expect((await good('layout_get')).default).toBe(true);
 
     // A seek says the moment to show as seconds ago, counted when it is made: the cursor stands two seconds before the seek.
-    const recordingOf = async (): Promise<{ follow: boolean; cursorMs: number | null; clockOffsetMs: number | null }> => (await good('console_describe')).sites[0].recording;
+    const recordingOf = async (): Promise<{ follow: boolean; cursorMs: number | null; clockOffsetMs: number | null }> => (await good('console_describe', FULL)).sites[0].recording;
     await expect.poll(async () => typeof (await recordingOf()).clockOffsetMs, { timeout: 15_000 }).toBe('number');
     const sought = await good('sites_seek', { ago: 2 });
     const recording = await recordingOf();
@@ -1919,7 +2044,7 @@ test('an agent works where nobody sees the window: behind another window, or hid
 
     // Nothing drives the page here: the console is on its station once it tells an agent of the station's arm, and has
     // started once the screen is at rest, which where software draws may take more than one asking.
-    await expect.poll(async () => (jsonOf(await call('console_describe')) as { sites: Array<{ robots: unknown[] }> }).sites[0]?.robots.length ?? 0, { timeout: 20_000 }).toBeGreaterThan(0);
+    await expect.poll(async () => (jsonOf(await call('console_describe', FULL)) as { sites: Array<{ robots: unknown[] }> }).sites[0]?.robots.length ?? 0, { timeout: 20_000 }).toBeGreaterThan(0);
     await expect.poll(async () => (await wait()).done, { timeout: 40_000 }).toBe(true);
     const seen = await take();
 
@@ -2059,10 +2184,10 @@ test('a thermal camera is a component of its own: followed, drawn in a palette a
 
     // The station has two cameras, and the agent is told which records light and which heat; the library has a kind for the second.
     // The thermal camera is known once a live frame points at one of its entries, a few frames in.
-    await expect.poll(async () => json(await call('console_describe')).sites[0].cameras.length, { timeout: 10_000 }).toBe(2);
+    await expect.poll(async () => json(await call('console_describe', FULL)).sites[0].cameras.length, { timeout: 10_000 }).toBe(2);
     // And followed: its stream live, a few frames in more.
-    await expect.poll(async () => json(await call('console_describe')).sites[0].cameras[1]?.state, { timeout: 10_000 }).toBe('live');
-    const said = json(await call('console_describe')).sites[0];
+    await expect.poll(async () => json(await call('console_describe', FULL)).sites[0].cameras[1]?.state, { timeout: 10_000 }).toBe('live');
+    const said = json(await call('console_describe', FULL)).sites[0];
     expect(said.cameras.map((camera: { stream: string; label: string }) => [camera.label, camera.stream])).toEqual([
       ['Camera 1', 'video'],
       ['Thermal 1', 'thermal'],
@@ -2073,9 +2198,9 @@ test('a thermal camera is a component of its own: followed, drawn in a palette a
     expect(queueIds).toEqual(expect.arrayContaining([key.replace(/^camera:/, ''), 'video/ov5647', 'st3215/inference', 'system-info', 'st3215/meta']));
     expect(said.queues.filter((queue: { state: string }) => !['read', 'skipped', 'undecodable', 'failed'].includes(queue.state))).toEqual([]);
     expect(said.cameras[1].showing).toBe('live');
-    expect(json(await call('library_list')).kinds.map((kind: { kind: string }) => kind.kind)).toContain('thermal');
+    expect(json(await call('library_list', FULL)).kinds.map((kind: { kind: string }) => kind.kind)).toContain('thermal');
     // The library says what a thermal takes by way of options, and a call that gives its panel what it does not take is refused in words.
-    const kinds = json(await call('library_list')).kinds as Array<{ kind: string; options?: Record<string, { default: string; oneOf?: string[] }> }>;
+    const kinds = json(await call('library_list', FULL)).kinds as Array<{ kind: string; options?: Record<string, { default: string; oneOf?: string[] }> }>;
     expect(kinds.find((kind) => kind.kind === 'thermal')?.options?.palette).toMatchObject({ default: 'iron', oneOf: ['arctic', 'iron', 'silver', 'terminator'] });
     const wrong = await call('layout_options', { panel: `thermal ${key}`, options: { palette: 'lava' } });
     expect(wrong.isError).toBe(true);
@@ -2084,7 +2209,7 @@ test('a thermal camera is a component of its own: followed, drawn in a palette a
     expect(untold.isError).toBe(true);
     expect(untold.content[0]!.text).toContain('a thermal takes "palette" by way of options; not "scale"');
     // The default arrangement places each as its kind, the thermal camera in the pictures' column beside the bench, the traces under both.
-    const tree = json(await call('layout_get')).tree as { column: Array<{ column?: Array<{ kind?: string; row?: Array<{ column?: Array<{ kind: string }> }> }> }> };
+    const tree = json(await call('layout_get', FULL)).tree as { column: Array<{ column?: Array<{ kind?: string; row?: Array<{ column?: Array<{ kind: string }> }> }> }> };
     expect(tree.column[0]!.column![0]!.row![1]!.column!.map((node) => node.kind)).toEqual(['camera', 'thermal']);
     expect(tree.column[0]!.column![1]!.kind).toBe('signals');
     // And a call that puts the thermal camera in its own panel's place as a camera is refused, in words that say what to do.
@@ -2160,7 +2285,7 @@ test('a thermal camera is a component of its own: followed, drawn in a palette a
     // And the frame handed back is the frame as it is drawn: in the palette just set.
     await expect.poll(async () => (await framed({ panel: 'Thermal 1' })).whole!.mean[2], { timeout: 5000 }).toBeGreaterThan(frame.whole!.mean[2] + 30);
     const arctic = await pictureNow('11-thermal-arctic.png');
-    expect(json(await call('layout_get')).tree).toMatchObject({ column: [{ column: [{ row: [{}, { column: [{}, { kind: 'thermal', key, options: { palette: 'arctic' } }] }] }, { kind: 'signals' }] }, {}] });
+    expect(json(await call('layout_get', FULL)).tree).toMatchObject({ column: [{ column: [{ row: [{}, { column: [{}, { kind: 'thermal', key, options: { palette: 'arctic' } }] }] }, { kind: 'signals' }] }, {}] });
     // And back again by a call that gives the panel no options at all: without "merge" they are all it has.
     expect((await call('layout_options', { panel: 'thermal', options: {} })).isError, 'the options taken back').toBeFalsy();
     await expect.poll(async () => (await pictureNow()).mean[2], { timeout: 5000 }).toBeLessThan(arctic.mean[2] - 30);
@@ -2171,7 +2296,7 @@ test('a thermal camera is a component of its own: followed, drawn in a palette a
     const box = (await band.boundingBox())!;
     await page.mouse.click(box.x + box.width * 0.97, box.y + box.height * 0.5);
     await expect(page.locator('.state')).toHaveText('paused');
-    const showing = async (): Promise<string> => json(await call('console_describe')).sites[0].cameras[1]!.showing as string;
+    const showing = async (): Promise<string> => json(await call('console_describe', FULL)).sites[0].cameras[1]!.showing as string;
     await expect.poll(showing, { timeout: 10_000 }).toBe('recorded');
     const held = await pictureNow('11-thermal-recorded.png');
     await page.waitForTimeout(1500);
@@ -2280,7 +2405,7 @@ test('two stations are two sites of one console: each with its own bench and its
         body: JSON.stringify({ method, params, ...(site === undefined ? {} : { site }) }),
       }).then((response) => response.json());
     const describe = async (): Promise<Array<Record<string, any>>> => {
-      const said = await call('console.describe');
+      const said = await call('console.describe', FULL);
       expect(said.ok, JSON.stringify(said)).toBe(true);
       return said.result!.sites;
     };
@@ -2297,6 +2422,21 @@ test('two stations are two sites of one console: each with its own bench and its
     ]);
     // The same arm key means nothing across sites: a robot's key is its own site's.
     expect(second.cameras.map((camera: { stream: string }) => camera.stream)).toEqual(expect.arrayContaining(['video', 'thermal']));
+    // What is wrong on the console is one list, a line a problem with its site before it. This bench's own: a servo of the
+    // second arm that was never calibrated, and three cameras nothing places. Narrowed to a site it is that site's part
+    // of the same list, with how many more there are elsewhere.
+    const wrongSaid = await call('console.describe', { detail: 'problems' });
+    expect(wrongSaid.ok, JSON.stringify(wrongSaid)).toBe(true);
+    const wrongLines = (wrongSaid.result!.words as string).split('\n');
+    expect(wrongLines[0]).toBe('What is wrong on the console:');
+    expect(wrongLines).toContain(`- [${first.id}] nothing says where Camera 1 is: it is shown live, and is not on the bench`);
+    expect(wrongLines).toContain(`- [${second.id}] nothing says where Thermal 1 is: it is shown live, and is not on the bench`);
+    expect(wrongLines.some((line) => line.startsWith(`- [${second.id}] `) && line.includes('motor 7 has no calibrated range')), wrongSaid.result!.words).toBe(true);
+    expect(wrongSaid.result!.wrong, JSON.stringify(wrongSaid)).toContainEqual({ site: second.id, camera: 'Thermal 1', said: 'nothing says where Thermal 1 is: it is shown live, and is not on the bench' });
+    const firstWrong = await call('console.describe', { detail: 'problems' }, first.id);
+    expect(firstWrong.result!.words, JSON.stringify(firstWrong)).toMatch(new RegExp(`^What is wrong on site ${first.id}:\\n- `));
+    expect(firstWrong.result!.words).not.toContain('Thermal 1');
+    expect(firstWrong.result!.words).toMatch(/\n\d+ more things are wrong elsewhere: console\.describe with "detail": "problems" lists them\.$/);
 
     // The screen is divided by one tree: a bench for each site, over its own timeline.
     const regions = async (): Promise<{ recordings: { x: number; y: number; w: number; h: number } | null; sites: Array<{ site: string; bench: { x: number; y: number; w: number; h: number } | null; timeline: { x: number; y: number; w: number; h: number } | null }>; benches: unknown }> =>
@@ -2361,7 +2501,7 @@ test('two stations are two sites of one console: each with its own bench and its
     // The receipt names the panel placed, in its site; the tree after is read.
     expect(placed.result!.receipt.changed, JSON.stringify(placed)).toEqual([{ site: first.id, panel: `robot ${afterFirst.robots[0].key}`, said: 'placed on the screen' }]);
     // A row of the two sites' columns, each still its main area over its own timeline; the first's now holds the tile beside its bench.
-    const tree = (await call('layout.get')).result!.tree;
+    const tree = (await call('layout.get', FULL)).result!.tree;
     expect(tree.row).toHaveLength(2);
     expect(tree.row[0].column[1].kind).toBe('timeline');
     // Its row holds the bench, the new tile right beside it as asked, and its camera, with the traces under them; every component says its site.
