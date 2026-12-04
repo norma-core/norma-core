@@ -33,7 +33,9 @@ one tree of station.
   stand to each other: a site is a station with a bench and a recording.
 - **Shows what is moving.** Every number the station reports is discovered as
   it appears, including from devices this console knows nothing about. The
-  four that move most become lanes on their own; pin others from the list.
+  four that move most become lanes on their own; pin others from the list,
+  and the lanes are as you said from then on. An agent can leave them to
+  the console again (`signals.unpin` with no signal named).
 - **Reads the bench.** A station groups its servos by serial port. The
   console reads each bus as the robot it is taken to be: six servos is a
   SO-101, eight an ElRobot, five the lamp, and a leader from a follower by the

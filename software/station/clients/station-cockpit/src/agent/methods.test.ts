@@ -31,6 +31,7 @@ const station: StationForAgent = {
   signals: [{ id: 'system/rx.cpu[0].usage', path: 'system/rx.cpu[0].usage', last: 0.2, min: 0, max: 1 }],
   servos: [],
   lanes: [{ id: 'system/rx.cpu[0].usage' }],
+  lanesAutomatic: true,
   notes: [{ level: 'info', text: 'the bench is laid out by default' }],
   recording: {
     follow: true,
@@ -155,8 +156,10 @@ const fakeSignals = (): SignalWorld => ({
   find: () => [],
   lanes: () => [],
   room: 8,
+  automatic: () => true,
   pin: () => false,
   unpin: () => undefined,
+  leaveToConsole: () => false,
   extent: () => null,
   read: async (_ids, from, to) => ({ first: from, last: to, frames: [], series: new Map() }),
 });

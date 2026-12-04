@@ -109,6 +109,7 @@ export function agentWorld(model: ConsoleModel): World {
         const info = session.catalogue.get(id);
         return { id, ...(info?.label === undefined ? {} : { label: info.label }), ...(info?.unit === undefined ? {} : { unit: info.unit }) };
       }),
+      lanesAutomatic: session.lanesAutomatic,
       notes: session.bench.resolved.notes.map((note) => ({ level: note.level, text: note.text })),
       recording: {
         follow: site.timeline.follow,
@@ -173,8 +174,10 @@ export function agentWorld(model: ConsoleModel): World {
     find: (test) => session.catalogue.find(test),
     lanes: () => [...session.pinned],
     room: MAX_LANES,
+    automatic: () => session.lanesAutomatic,
     pin: (id) => session.pin(id),
     unpin: (id) => session.unpin(id),
+    leaveToConsole: () => session.lanesToConsole(),
     extent: () => {
       const axis = site.timeline.extent;
       return axis ? { startMs: axis.startMs, endMs: axis.endMs, frameAt: (timeMs) => axis.timeToId(timeMs) } : null;

@@ -89,6 +89,8 @@ function sampled(ids: readonly string[], from: bigint, to: bigint, samples: numb
 /** A site with the readings above, lanes kept as the session keeps them, and a recording read as the station reads it. */
 function site(options: { extent?: boolean; read?: SignalWorld['read'] } = {}) {
   const lanes: string[] = [CPU.id];
+  // Whether the lanes are the console's own choice: they are as said here from the start, a person having pinned the one there is.
+  const state = { automatic: false };
   // The lanes note their changes in the console's log, as the session's do.
   const changes = new ChangeLog();
   const reads: { ids: string[]; from: bigint; to: bigint; samples: number }[] = [];
@@ -96,19 +98,32 @@ function site(options: { extent?: boolean; read?: SignalWorld['read'] } = {}) {
     find: (test) => SEEN.filter(test).sort((a, b) => (a.id < b.id ? -1 : 1)),
     lanes: () => [...lanes],
     room: 8,
+    automatic: () => state.automatic,
     pin: (id) => {
       if (lanes.includes(id) || lanes.length >= 8 || !SEEN.some((signal) => signal.id === id)) {
         return false;
       }
       lanes.push(id);
+      state.automatic = false;
       changes.record({ site: 'arc', lanes: [id], said: 'pinned as a lane' });
       return true;
     },
     unpin: (id) => {
       if (lanes.includes(id)) {
         lanes.splice(lanes.indexOf(id), 1);
+        state.automatic = false;
         changes.record({ site: 'arc', lanes: [id], said: 'no longer a lane' });
       }
+    },
+    // As the session does it: what was said goes, and the console chooses the signal that moves the most, the station's own.
+    leaveToConsole: () => {
+      if (state.automatic) {
+        return false;
+      }
+      state.automatic = true;
+      lanes.splice(0, lanes.length, CPU.id);
+      changes.record({ site: 'arc', lanes: [CPU.id], said: "the console's choice again: the signals that moved the most" });
+      return true;
     },
     extent: () =>
       options.extent === false
@@ -232,13 +247,34 @@ describe('an agent pinning lanes', () => {
     expect(said.words).toContain('Not everything asked for was done: there is no room for ttyACM2 · 12 · position');
   });
 
-  it('unpins only the lanes it names: naming none takes none away', async () => {
+  it('unpins only the lanes it names, and takes an empty list for naming nothing it meant to', async () => {
     const { call, lanes } = site();
-    expect(refusal(await call('signals.unpin', null)).message).toContain('signals.unpin names its signals');
+    expect(refusal(await call('signals.unpin', { signals: [] })).message).toBe('"signals" is an empty list, which names no lane: name the lanes to take off, or leave it out for the lanes to be the console\'s choice again');
     expect(lanes).toEqual([CPU.id]);
     expect(refusal(await call('signals.unpin', { signal: { robot: 'Lamp', joint: 1 } })).problems).toEqual(['ttyACM2 · 11 · position is not a lane']);
     expect(result(await call('signals.unpin', { signal: CPU.id })).receipt.changed).toEqual([{ site: 'arc', lanes: [CPU.id], said: 'no longer a lane' }]);
     expect(lanes).toEqual([]);
+  });
+
+  it('puts the lanes back to automatic where it names no signal, and answers the receipt', async () => {
+    const { call, lanes, world } = site();
+    const lamp = `${QUEUE}#buses[${LAMP}].motors[13].position`;
+    await call('signals.pin', { signal: { robot: 'Lamp', joint: 3 }, only: true });
+    expect(lanes).toEqual([lamp]);
+    expect(world.site()!.signals().automatic()).toBe(false);
+    // Nothing named, as no parameters at all or as an empty object: what was said goes, and the console chooses.
+    const said = result(await call('signals.unpin', null));
+    expect(said.receipt).toMatchObject({ change: 2, by: 'agent', changed: [{ site: 'arc', lanes: [CPU.id], said: "the console's choice again: the signals that moved the most" }] });
+    expect(said.words).toBe(`Change 2: arc, lane ${CPU.id}: the console's choice again: the signals that moved the most.`);
+    expect(lanes).toEqual([CPU.id]);
+    expect(world.site()!.signals().automatic()).toBe(true);
+    // Lanes that are the console's choice already: no change, as any call that alters nothing.
+    const again = result(await call('signals.unpin', {}));
+    expect(again.receipt).toBeUndefined();
+    expect(again.words).toBe('Nothing changed: the console was already as asked.');
+    // A lane named after that is as said again.
+    result(await call('signals.unpin', { signal: CPU.id }));
+    expect(world.site()!.signals().automatic()).toBe(false);
   });
 });
 

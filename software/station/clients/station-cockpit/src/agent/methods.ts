@@ -76,8 +76,15 @@ export interface StationForAgent {
    * (`component.define`).
    */
   servos: { bus: string; robot: string; queueId: string; motors: { id: number; fields: string[] }[] }[];
-  /** The signals the site's `signals` component shows as lanes, in their order: a person's pins, or an agent's (`signals.pin`). */
+  /** The signals the site's `signals` component shows as lanes, in their order: a person's pins, or an agent's (`signals.pin`), or the console's own choice. */
   lanes: { id: string; label?: string; unit?: string }[];
+  /**
+   * Whether the lanes are the console's own choice, the signals that move the
+   * most: true until a person or an agent pins or unpins one, and again once
+   * they are left to the console (`signals.unpin` naming nothing). False
+   * where they are as someone said.
+   */
+  lanesAutomatic: boolean;
   /** What the bench says of itself, in words. */
   notes: { level: string; text: string }[];
   /**
@@ -168,9 +175,13 @@ export interface SignalWorld {
   lanes(): string[];
   /** The most lanes the site has room for. */
   readonly room: number;
+  /** Whether the lanes are the console's own choice, and not as a person or an agent said. */
+  automatic(): boolean;
   /** Makes a signal a lane after the others; false where it is one already, there is no room, or the console has not seen it. */
   pin(id: string): boolean;
   unpin(id: string): void;
+  /** Leaves the lanes to the console again, which chooses anew: at once where it has seen enough of the station, and else once it has. False where they are its choice already. */
+  leaveToConsole(): boolean;
   /**
    * The recording as the site's timeline knows it, on its station's clock:
    * from when to when, and the frame recorded at a moment. Null until the

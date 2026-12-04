@@ -99,6 +99,14 @@ export class StationSession {
   catalogueVersion = $state(0);
   /** Signals shown as lanes, in pin order. */
   pinned = $state<string[]>([]);
+  /**
+   * Whether the lanes are the console's own choice: the signals that move the
+   * most, pinned once enough of the station's frames have been seen. True
+   * from the start, false once a person or an agent pins or unpins a lane or
+   * says them whole, and true again where they are left to the console
+   * (`lanesToConsole`).
+   */
+  lanesAutomatic = $state(true);
 
   /** Robots seen in the latest frame, by the queue that carries their joints. The HUD loop reads this, so it is not reactive. */
   readonly robots = new Map<string, RobotSample>();
@@ -263,17 +271,20 @@ export class StationSession {
 
   /**
    * Told of each change to the lanes, once it is made: the signals, and
-   * whether they were pinned, unpinned, or chosen by the session itself as
-   * the station's first frames came in. Set by whoever keeps an account of
-   * changes.
+   * whether they were pinned, unpinned, said whole, left to the console
+   * again (`automatic`, with the ones it chose at once, if it could), or
+   * chosen by the session itself as the station's frames came in. Set by
+   * whoever keeps an account of changes.
    */
-  onLanes: ((ids: string[], how: 'pinned' | 'unpinned' | 'chosen') => void) | null = null;
+  onLanes: ((ids: string[], how: 'pinned' | 'unpinned' | 'said' | 'automatic' | 'chosen') => void) | null = null;
 
   pin(id: string): boolean {
     if (this.pinned.includes(id) || this.pinned.length >= MAX_LANES || !this.catalogue.target(id)) {
       return false;
     }
     this.pinned = [...this.pinned, id];
+    // The lanes are as someone said from here on: the ones the console chose stay, and it chooses no more.
+    this.lanesAutomatic = false;
     this.rebuildIndex();
     this.onLanes?.([id], 'pinned');
     return true;
@@ -284,8 +295,44 @@ export class StationSession {
       return;
     }
     this.pinned = this.pinned.filter((pinned) => pinned !== id);
+    this.lanesAutomatic = false;
     this.rebuildIndex();
     this.onLanes?.([id], 'unpinned');
+  }
+
+  /**
+   * Leaves the lanes to the console again: the ones that were said go, and
+   * it chooses anew, at once where it has seen enough of the station's
+   * frames and otherwise once it has. What it chooses now may not be what it
+   * chose before: the signals that move the most are others as a day goes
+   * on. False where the lanes are the console's choice already.
+   */
+  lanesToConsole(): boolean {
+    if (this.lanesAutomatic) {
+      return false;
+    }
+    this.lanesAutomatic = true;
+    this.pinned = this.framesSeen >= AUTO_PIN_AFTER_FRAMES ? this.busiestSignals() : [];
+    this.rebuildIndex();
+    this.onLanes?.([...this.pinned], 'automatic');
+    return true;
+  }
+
+  /**
+   * Says the lanes whole, in their order, as they were said before: a signal
+   * the station has not shown is left out, and no more are taken than there
+   * is room for. False where the lanes are said so already.
+   */
+  setLanes(ids: readonly string[]): boolean {
+    const lanes = [...new Set(ids)].filter((id) => this.catalogue.target(id)).slice(0, MAX_LANES);
+    if (!this.lanesAutomatic && lanes.length === this.pinned.length && lanes.every((id, index) => id === this.pinned[index])) {
+      return false;
+    }
+    this.lanesAutomatic = false;
+    this.pinned = lanes;
+    this.rebuildIndex();
+    this.onLanes?.([...lanes], 'said');
+    return true;
   }
 
   togglePin(id: string): void {
@@ -307,6 +354,8 @@ export class StationSession {
     this.buffers.clear();
     this.pinnedByQueue.clear();
     this.pinned = [];
+    // Another station's lanes are the console's to choose, whatever was said of the one before.
+    this.lanesAutomatic = true;
     this.robots.clear();
     this.robotVersion += 1;
     this.bench.forgetStation();
@@ -428,14 +477,20 @@ export class StationSession {
 
     this.frame = { id: frame.id, timeMs, entries: frame.entries.length, failed };
     this.framesSeen += 1;
-    if (this.framesSeen === AUTO_PIN_AFTER_FRAMES && this.pinned.length === 0) {
+    // The console chooses once it has seen enough, where the lanes are its to choose: nobody has said them, or they were left to it again.
+    if (this.framesSeen === AUTO_PIN_AFTER_FRAMES && this.lanesAutomatic) {
       this.pinTheBusiestSignals();
     }
   }
 
-  /** Lanes appear by themselves: the signals that moved the most go first (`lanesByThemselves`). */
+  /** The signals that moved the most, the busiest first (`lanesByThemselves`): what the console pins where the lanes are its choice. */
+  private busiestSignals(): string[] {
+    return lanesByThemselves(this.catalogue.list(), AUTO_PIN_LANES).map((signal) => signal.id);
+  }
+
+  /** Lanes appear by themselves: the signals that moved the most go first. */
   private pinTheBusiestSignals(): void {
-    this.pinned = lanesByThemselves(this.catalogue.list(), AUTO_PIN_LANES).map((signal) => signal.id);
+    this.pinned = this.busiestSignals();
     this.rebuildIndex();
     if (this.pinned.length > 0) {
       this.onLanes?.([...this.pinned], 'chosen');

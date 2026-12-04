@@ -50,7 +50,7 @@ node scripts/agent.mjs sites.seek '{"atMs":1760000000000}'  # every site at one 
 node scripts/agent.mjs sites.live                           # every site following its station again
 node scripts/agent.mjs --site <id> signals.history '{"signal":{"robot":"bus:…","joint":3}}'   # a joint's position over the whole recording: where its record is kept ("recorded"), its first change
 node scripts/agent.mjs --site <id> signals.history '{"signal":{"robot":"bus:…","joint":3},"fromFrame":2363,"toFrame":2584}'   # a change's frames (or from "beganAfter" on) again, until "framesApart" is 1
-node scripts/agent.mjs --site <id> signals.pin '{"signals":[{"bus":"…","motor":3},{"bus":"…","motor":3,"field":"current"}],"only":true}'   # the lanes the site shows; signals.unpin takes one off
+node scripts/agent.mjs --site <id> signals.pin '{"signals":[{"bus":"…","motor":3},{"bus":"…","motor":3,"field":"current"}],"only":true}'   # the lanes the site shows; signals.unpin takes one off, or with none named leaves them to the console again
 node scripts/agent.mjs sites.add '{"address":"robot.local:8889"}'  # a station attached, even from the first screen; no command is sent
 node scripts/agent.mjs --site <id> sites.remove             # a site taken out; it must be named
 node scripts/agent.mjs bench.describe | bench.apply '{"op":"set","key":"bus:…","change":{…}}' | bench.undo
@@ -804,7 +804,16 @@ design/out/          captured boards; generated and not kept
   day. `signals.pin` and `signals.unpin` change the lanes of the
   site's `signals` component (`session.pin`, at most `MAX_LANES`), and
   `console.describe` lists them; a signal is named by its id, or a servo's
-  reading by bus and motor or by robot and joint. `scripts/agent.mjs` calls
+  reading by bus and motor or by robot and joint. **A site's lanes are the
+  console's own choice or as said, and that is a state**
+  (`StationSession.lanesAutomatic`): the console's from the start, said
+  once a person or an agent pins or unpins one, and the console's again
+  where they are left to it (`lanesToConsole`, which `signals.unpin` with
+  no signal named calls): it chooses anew at once where it has seen
+  `AUTO_PIN_AFTER_FRAMES` frames, and otherwise at the frame it has.
+  `console.describe` says which, as `lanesAutomatic`. They were automatic
+  once only, at the 30th frame of a station nobody had pinned a lane of,
+  and nothing led back. `scripts/agent.mjs` calls
   the link from a terminal; `e2e/electron.spec.ts` drives a rearrangement
   through it, attaches the first station from the empty screen through it,
   and samples the screen every frame to see it travel. A layout is not kept

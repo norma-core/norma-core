@@ -157,9 +157,17 @@ export class SiteModel {
       );
     };
     this.session.onLanes = (ids, how) => {
-      // Lanes that appear by themselves follow from the station's frames: nobody asked for them.
-      const said = how === 'pinned' ? 'pinned as a lane' : how === 'unpinned' ? 'no longer a lane' : 'pinned by the console: the signals that moved the most';
-      changes.record({ site: this.id, lanes: ids, said }, how === 'chosen' ? { by: 'station' } : {});
+      // Lanes that appear by themselves follow from the station's frames: nobody asked for them. Leaving them to the console again is asked for,
+      // whether it chooses at once or has yet to see enough of the station.
+      const said = {
+        pinned: 'pinned as a lane',
+        unpinned: 'no longer a lane',
+        said: ids.length > 0 ? 'the lanes, as said' : 'no lane is pinned, as said',
+        automatic: ids.length > 0 ? "the console's choice again: the signals that moved the most" : "the lanes are the console's choice again: it pins the signals that move the most once it has seen enough of the station",
+        chosen: 'pinned by the console: the signals that moved the most',
+      }[how];
+      // The lanes are named by their signals; where there are none, the sentence says what became of them.
+      changes.record({ site: this.id, ...(ids.length > 0 ? { lanes: ids } : {}), said }, how === 'chosen' ? { by: 'station' } : {});
     };
     // A drag on the timeline is a change at every move of the pointer: a run, of which the log keeps what it came to.
     this.timeline.onChange = () => changes.record({ site: this.id, said: this.timelineSaid() }, { run: `timeline:${this.id}` });

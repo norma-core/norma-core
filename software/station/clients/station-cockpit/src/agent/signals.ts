@@ -237,12 +237,24 @@ function pin(params: unknown, world: World, at: SiteWorld): AgentAnswer {
   return receiptAnswer(receipt, problems.length > 0 ? { problems } : {});
 }
 
-/** Takes lanes off the site's `signals` component. They must be named: leaving them out does not mean all of them. */
+/**
+ * Takes lanes off the site's `signals` component, the ones named. With no
+ * signal named the lanes are left to the console again, which chooses them
+ * anew; an empty list is not that, and is refused: a list that came out
+ * empty was meant to name something.
+ */
 function unpin(params: unknown, world: World, at: SiteWorld): AgentAnswer {
   const asked = isRecord(params) ? params : {};
   const wrong = unexpected(asked, 'signals.unpin', ['signals', 'signal']);
   if (wrong) {
     return fail(wrong);
+  }
+  if (asked.signal === undefined && asked.signals === undefined) {
+    // Lanes that are the console's choice already alter nothing, and are answered as any call that alters nothing.
+    return receiptAnswer(asAgent(world, () => at.signals().leaveToConsole()).receipt);
+  }
+  if (Array.isArray(asked.signals) && asked.signals.length === 0) {
+    return fail('"signals" is an empty list, which names no lane: name the lanes to take off, or leave it out for the lanes to be the console\'s choice again');
   }
   const names = namesIn(asked, 'signals.unpin');
   if (typeof names === 'string') {

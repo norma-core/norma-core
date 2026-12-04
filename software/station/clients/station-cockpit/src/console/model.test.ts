@@ -449,6 +449,28 @@ describe('every change to what the console shows is logged where it is made', ()
     expect(model.removeKind('bench')).toBe(false);
   });
 
+  it('says of lanes left to the console that they are its choice again, by whoever left them to it', () => {
+    const { model, sites, changes } = consoleOf('bench-a');
+    const session = sites[0]!.session;
+    // The session has seen nothing of a station here, so what it tells of is told for it.
+    session.onLanes!(['system/cpu', 'system/memory'], 'automatic');
+    expect(changes()[0]).toMatchObject({ by: 'person', changed: [{ site: 'bench-a', lanes: ['system/cpu', 'system/memory'], said: "the console's choice again: the signals that moved the most" }] });
+    // Left to it before it has seen enough to choose: there are no lanes to name, and the sentence says what becomes of them.
+    model.changes.together(() => session.onLanes!([], 'automatic'), 'agent');
+    expect(changes()[1]).toMatchObject({ by: 'agent' });
+    expect(changes()[1]!.changed).toEqual([{ site: 'bench-a', said: "the lanes are the console's choice again: it pins the signals that move the most once it has seen enough of the station" }]);
+    // Lanes said whole, as they were said before.
+    session.onLanes!(['system/cpu'], 'said');
+    session.onLanes!([], 'said');
+    expect(changes().slice(2).map((made) => made.changed[0])).toEqual([
+      { site: 'bench-a', lanes: ['system/cpu'], said: 'the lanes, as said' },
+      { site: 'bench-a', said: 'no lane is pinned, as said' },
+    ]);
+    // The session's own mutators tell of theirs: a session that pins nothing it has not seen changes nothing.
+    expect(session.lanesToConsole()).toBe(false);
+    expect(model.changes.latest).toBe(4);
+  });
+
   it('logs the timelines of several sites moved as one change, and a drag as what it came to', () => {
     const { model, clock, sites, changes } = consoleOf('bench-a', 'bench-b');
     const base = 1_760_000_000_000;
