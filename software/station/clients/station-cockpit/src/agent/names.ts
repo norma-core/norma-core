@@ -4,8 +4,9 @@
  * console keeps a key (`bus:<adapter>|<port>`), a motor's id, a signal's id
  * and a position in ticks. This turns the one into the other and back: a
  * robot by its label, a joint and a link by their names in the robot's
- * description, a station camera by its label, a servo's reading by robot,
- * joint and field, what a camera's orbit looks at, and degrees beside ticks.
+ * description, a station camera by its label, a thing of the bench (either
+ * of the two) the one way, a servo's reading by robot, joint and field, what
+ * a camera's orbit looks at, and degrees beside ticks.
  *
  * Every form a call names these by today goes on resolving: a robot's key, a
  * joint's number counted from 1 at the base, a camera's key. What cannot be
@@ -295,6 +296,43 @@ export function stationCameraNamed<T extends Labelled>(said: unknown, cameras: r
     return { problem: `there is no station camera ${JSON.stringify(name)} on site ${site}; its station cameras are ${cameras.map((camera) => camera.label).join(', ') || 'none'}` };
   }
   return { problem: `more than one station camera on site ${site} is called ${JSON.stringify(name)}; name it by its key: ${withKeys(found)}` };
+}
+
+/** What marks a key as a station camera's, as the bench writes one. */
+const CAMERA_PREFIX = 'camera:';
+const THING_FORM = 'a thing on the bench is a robot or a station camera, by its label on the screen ("Lamp", "Camera 1") or its key ("bus:…", "camera:…")';
+
+/**
+ * The thing on a site's bench a call names, robot or station camera, one way
+ * for both: by its key (a robot's whole, with "bus:" left off, or qualified
+ * with its site; a camera's whole), and failing that by its label on the
+ * screen, exactly or without regard to case, among the robots and the cameras
+ * together. What is written as a key ("bus:…", "camera:…") and is not on the
+ * bench is taken as it is written, since a thing may be said of before its
+ * station shows it. A label two things share is refused with their keys.
+ */
+export function thingNamed(said: unknown, robots: readonly Labelled[], cameras: readonly Labelled[], site: string): { thing: 'robot' | 'camera'; key: string } | { problem: string } {
+  const name = textOf(said);
+  if (name === null) {
+    return { problem: `${JSON.stringify(said)} is no thing on the bench: ${THING_FORM}` };
+  }
+  const all = [...robots.map((one) => ({ thing: 'robot' as const, key: one.key, label: one.label })), ...cameras.map((one) => ({ thing: 'camera' as const, key: one.key, label: one.label }))];
+  // A key is one thing's own, so it is looked for before any label.
+  const byKey = all.filter((one) => one.key === name || (one.thing === 'robot' && (one.key === `${ROBOT_PREFIX}${name}` || `${site}:${one.key}` === name)));
+  const found = byKey.length > 0 ? byKey : called(name, all, (one) => one.label);
+  if (found.length === 1) {
+    return { thing: found[0]!.thing, key: found[0]!.key };
+  }
+  if (found.length > 1) {
+    return { problem: `more than one thing on site ${site}'s bench is called ${JSON.stringify(name)}; name it by its key: ${withKeys(found)}` };
+  }
+  for (const [prefix, thing] of [[ROBOT_PREFIX, 'robot'], [CAMERA_PREFIX, 'camera']] as const) {
+    if (name.startsWith(prefix) && name.length > prefix.length) {
+      return { thing, key: name };
+    }
+  }
+  const listed = (things: readonly Labelled[]): string => things.map((thing) => thing.label).join(', ') || 'none';
+  return { problem: `there is no robot or station camera ${JSON.stringify(name)} on site ${site}; its robots are ${listed(robots)}, and its station cameras ${listed(cameras)}` };
 }
 
 /**

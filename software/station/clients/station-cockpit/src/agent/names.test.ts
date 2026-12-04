@@ -28,6 +28,7 @@ import {
   stationCameraNamed,
   stepBeside,
   targetsNamed,
+  thingNamed,
   ticksOfStep,
   travelSaid,
   turnsSaid,
@@ -330,6 +331,41 @@ describe('a station camera by what was said', () => {
     expect(named('Camera 1', twins)).toBe(`more than one station camera on site bench-a is called "Camera 1"; name it by its key: ${CAMERA} (Camera 1), ${THERMAL} (Camera 1)`);
     expect(named('Camera 9')).toBe('there is no station camera "Camera 9" on site bench-a; its station cameras are Camera 1, Thermal 1');
     expect(named(undefined)).toBe('undefined is no station camera: a station camera is its label on the screen ("Camera 1"), or its key ("camera:…")');
+  });
+});
+
+describe('a thing on the bench by what was said', () => {
+  const named = (said: unknown, among: { robots?: typeof robots; cameras?: typeof bench.cameras } = {}): string => {
+    const found = thingNamed(said, among.robots ?? robots, among.cameras ?? bench.cameras, SITE);
+    return 'thing' in found ? `${found.thing} ${found.key}` : found.problem;
+  };
+
+  it('finds a robot and a station camera the one way: by its label, and by its key', () => {
+    // Catches a camera that has to be named another way than a robot is, which was two operations for the one act.
+    expect(named('Lamp')).toBe(`robot bus:${LAMP}`);
+    expect(named('lamp')).toBe(`robot bus:${LAMP}`);
+    expect(named('camera 1')).toBe(`camera ${CAMERA}`);
+    expect(named(`bus:${ARM}`)).toBe(`robot bus:${ARM}`);
+    expect(named(ARM)).toBe(`robot bus:${ARM}`);
+    expect(named(`${SITE}:bus:${ARM}`)).toBe(`robot bus:${ARM}`);
+    expect(named(THERMAL)).toBe(`camera ${THERMAL}`);
+  });
+
+  it('takes what is written as a key and is not on the bench as it is written', () => {
+    // A thing may be said of before its station shows it.
+    expect(named('bus:5A00000009|/dev/ttyACM9')).toBe('robot bus:5A00000009|/dev/ttyACM9');
+    expect(named('camera:usbvideo/EA0000009/frames')).toBe('camera camera:usbvideo/EA0000009/frames');
+    // A prefix alone is no key.
+    expect(named('bus:')).toBe('there is no robot or station camera "bus:" on site bench-a; its robots are Lamp, SO-101 follower, ElRobot follower, Arm 1, and its station cameras Camera 1, Thermal 1');
+  });
+
+  it('refuses a label a robot and a camera share, and what names none', () => {
+    const twins = [bench.cameras[0]!, { ...bench.cameras[1]!, label: 'Lamp' }];
+    expect(named('Lamp', { cameras: twins })).toBe(`more than one thing on site bench-a's bench is called "Lamp"; name it by its key: bus:${LAMP} (Lamp), ${THERMAL} (Lamp)`);
+    // The key still finds the one.
+    expect(named(THERMAL, { cameras: twins })).toBe(`camera ${THERMAL}`);
+    expect(named('Crane')).toBe('there is no robot or station camera "Crane" on site bench-a; its robots are Lamp, SO-101 follower, ElRobot follower, Arm 1, and its station cameras Camera 1, Thermal 1');
+    expect(named(7)).toBe('7 is no thing on the bench: a thing on the bench is a robot or a station camera, by its label on the screen ("Lamp", "Camera 1") or its key ("bus:…", "camera:…")');
   });
 });
 
