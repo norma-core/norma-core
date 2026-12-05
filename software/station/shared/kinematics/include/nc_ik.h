@@ -170,6 +170,7 @@ typedef struct {
  * CLEAR is currently possible only for a valid scene with no collision pairs
  * (the caller explicitly requested no collision restrictions).
  * result.collision describes the last sampled configuration, not the intervals.
+ * When checked is zero, collision is NC_COLLISION_INDETERMINATE.
  */
 nc_path_status nc_path_check(const nc_model *model, const nc_scene *scene,
                              const double start[NC_IK_MAX_DOF], const double goal[NC_IK_MAX_DOF],

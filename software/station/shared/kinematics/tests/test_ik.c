@@ -262,7 +262,7 @@ static void paths(void) {
     assert(2.0 / result.steps <= step[0]);
     assert(nc_path_check(&m, &scene, start, goal, step, 8, &w, &geometry, &result) ==
            NC_PATH_BUDGET);
-    assert(result.checked == 0);
+    assert(result.checked == 0 && result.collision == NC_COLLISION_INDETERMINATE);
     /* A small obstacle strictly between samples must never produce PATH_CLEAR. */
     shapes[1].local.p[1] = 0;
     shapes[1].local.p[0] = 0;
@@ -305,6 +305,7 @@ static void paths(void) {
     step[0] = NAN;
     assert(nc_path_check(&m, &scene, start, goal, step, 128, &w, &geometry, &result) ==
            NC_PATH_INVALID);
+    assert(result.checked == 0 && result.collision == NC_COLLISION_INDETERMINATE);
 }
 
 static void subdivision(void) {

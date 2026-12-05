@@ -1,6 +1,6 @@
 {
   "status": "experimental research snapshot",
-  "recorded_utc": "2026-12-05T22:04:04.095853+00:00",
+  "recorded_utc": "2026-12-05T22:16:01.389488+00:00",
   "full_core_proof_complete": false,
   "maintained_core": "../src",
   "experimental_candidate": "candidate",
@@ -90,7 +90,11 @@
     "path_planner_checked_arithmetic_lemmas": 2,
     "path_helper_replay_complete": true,
     "whole_transition_collision_proof_complete": false,
-    "public_path_caller_proof_complete": false
+    "public_path_caller_proof_complete": false,
+    "shape_validator_function_obligations": 264,
+    "shape_validator_checked_variants": 2,
+    "shape_validator_callee_contracts_matched": true,
+    "public_scene_proof_complete": false
   },
   "limitations": [
     "Counts describe local proof runs; this snapshot does not contain their full generated evidence or constitute full-core certification.",
@@ -107,20 +111,24 @@
   "original_source_sha256": {
     "software/station/shared/kinematics/research/candidate/src/nc_acceptance.c": "dc84d77de3d59481c9473bcb5224a562242662c08f26911e1d8eb1732ad2e3c6",
     "software/station/shared/kinematics/research/candidate/src/nc_box.c": "e3f06738d2dcfd5c0f0348dcd165251a3a3835fdb20f09f2724e793379266b0a",
-    "software/station/shared/kinematics/research/candidate/src/nc_collision.c": "57fd84c85f64efdf2060018b875ba36e5ff96279d7cfda7c2f464641844d75bd",
+    "software/station/shared/kinematics/research/candidate/src/nc_collision.c": "304d7b4a84f888c227092add85e93da17d65a3b961a9b3206d0864830e72c620",
     "software/station/shared/kinematics/research/candidate/src/nc_internal.h": "a3073f1898289a3c1b44563fbdd5052600caa4ea8c74ccf4a0ee0531d839dec0",
     "software/station/shared/kinematics/research/candidate/src/nc_libm.h": "c61d0396ab2a1b243e516dbbaa8c53efbfc8e049c462a0c9ecad8ca89d8ee04f",
     "software/station/shared/kinematics/research/candidate/src/nc_math.c": "207c016a786481ba745bfae72743516b32fea73bfe48d7aaafaece1a06f826c1",
     "software/station/shared/kinematics/research/candidate/src/nc_solver.c": "3499d4865433c811e7be0f86568dba0f47841157fa58fa8c6a64bcb4dbe31543",
     "software/station/shared/kinematics/research/candidate/include/nc_batch.h": "14e16f4780874e79f489e59488eaa5bd3d6c470584b5c62395b72405825a3152",
-    "software/station/shared/kinematics/research/candidate/include/nc_ik.h": "ba44810d0153c18bc103689a2b0a916f20c7df203fe177ec30dafc98b189d3b3",
+    "software/station/shared/kinematics/research/candidate/include/nc_ik.h": "8f73be0f351a7403d21b8d7922958a6b832f0b342b7ec89cb2e4b4e5e5cda1e5",
     "software/station/shared/kinematics/research/math/Predicates.lean": "117b9a8c0b3d5f90907fcd294cb836fd3d8033a956b8ea989d4e8df96deb021f",
     "software/station/shared/kinematics/research/math/FKTrace.lean": "102e3932c116d8866c58778079f660a842abd22dce8f46acc754dde5bc29521f",
     "software/station/shared/kinematics/research/math/BoundedTrig.lean": "484fd23b60fb14488af575f2935a63647fed0d4f7eda36a9b97fd32565d2ac98",
     "software/station/shared/kinematics/research/math/BoundedMotion.lean": "63f17dee3d77d49ee749322e07b71f98620883010ec3bdd1675154ae6191d592",
     "software/station/shared/kinematics/research/math/BudgetTrace.lean": "dfc438436baf1c9f92d9980431d5b6939bc8cc811b3ed1d3f20a24d9b611c4c6",
     "software/station/shared/kinematics/research/math/AcceptanceTrace.lean": "f74df76040868552ad3242120fc8a95c5124e8cda9194968f2b2151c1b0eb5a5",
-    "software/station/shared/kinematics/src/nc_math.c": "2f7bf6475f1b7bd7c9edd23733750994b718fc70ec4c1bad47c76cd1f7c87067"
+    "software/station/shared/kinematics/src/nc_math.c": "2f7bf6475f1b7bd7c9edd23733750994b718fc70ec4c1bad47c76cd1f7c87067",
+    "software/station/shared/kinematics/src/nc_collision.c": "3c11d65a6da798aae8edbf184f4c5e6417307a682ef0efeb71e89e266582887f",
+    "software/station/shared/kinematics/include/nc_ik.h": "0382af5f7447d6a0b87a735e69dc2727227b9c1b54a00a3c2ed82c0fac67ca43",
+    "software/station/shared/kinematics/tests/test_ik.c": "a2e94ecf7a6a04fbcd3d642b01b72ba9812ee635263f04bac81a1607ebddf695",
+    "software/station/shared/kinematics/research/strategies/shape-validation.c": "9627b79b95a6d98925b055c4b07f6a326f4e9b967841b486b0d133909f7d19ca"
   },
   "publication_changes": [
     "The experimental C solver has documentation-only edits and a relocated license notice. Its executed C tokens are preserved.",
@@ -135,7 +143,8 @@
     "Updated the internal and public FK write frames and proved that public FK success establishes the computed link and tip traces. The forward pass also preserves model quality and input initialization. The generated library is byte-identical to the timed candidate.",
     "Proved five rules for transferring the executed chain budget and acceptance trace to value-identical joint arrays. The runtime binary is unchanged.",
     "Added a reproducible WP replay for the acceptance trace transfer, validator domain rules, and their dependencies. The CI proof job runs the replay and tests a statement with the joint equality premise removed.",
-    "Proved the binary64 grid planner and interpolator in both source variants and added a CI replay. The audited optimized candidate is byte-identical to the timed library."
+    "Proved the binary64 grid planner and interpolator in both source variants and added a CI replay. The audited optimized candidate is byte-identical to the timed library.",
+    "Proved geometric shape validation in both source variants. Zero-sample path results now report indeterminate collision status. Native and ARM64 emulation regressions passed."
   ],
   "commands": {
     "native": "make -C software/station/shared/kinematics all test resources format-check",
@@ -156,7 +165,15 @@
     "create_pull_request": false
   },
   "documentation": "../README.md",
-  "documentation_updated_utc": "2026-12-05T22:04:04.095853+00:00",
+  "documentation_updated_utc": "2026-12-05T22:16:01.389488+00:00",
   "performance_documentation": "../README.md#measured-ik-performance",
-  "verification_documentation": "../README.md#verification-status"
+  "verification_documentation": "../README.md#verification-status",
+  "path_status_runtime_requalification": {
+    "reported_collision_without_samples": "NC_COLLISION_INDETERMINATE",
+    "continuation_replay_queries": 11852,
+    "continuation_replay_exact": true,
+    "native_sha256": "8e74298cdb2eb98a5a3940cdba642160dec033142b47c0ce2f07b895e0139788",
+    "latency_remeasured": false,
+    "previous_measurement_commit": "2ff2f2dcf7a04e9fc6380c018373e20c87a78588"
+  }
 }

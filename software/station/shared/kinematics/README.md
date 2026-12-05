@@ -15,8 +15,8 @@ recorded in [research/status.json](research/status.json).
 
 ## ⚡ Measured IK performance
 
-The **experimental candidate** in `research/candidate/` was measured on
-2026-12-05 using the ElRobot seven-joint arm. These are native solver latencies
+The **experimental candidate** in `research/candidate/` at commit `2ff2f2d` was
+measured on 2026-12-05 using the ElRobot seven-joint arm. These are native solver latencies
 across two runs, each with seven interleaved rounds:
 
 | Query | Median | p95 | p99 |
@@ -193,7 +193,9 @@ limits. Returned successful configurations still undergo limit and pose checks.
 
 Supported shapes are spheres, capsules, boxes, cylinders, and convex hulls of
 caller-owned vertices. Triangle-mesh fields reserve an extension point; mesh
-queries currently return `NC_COLLISION_UNSUPPORTED`.
+queries currently return `NC_COLLISION_UNSUPPORTED`. The shape validator accepts
+coordinates in `[-1e6, 1e6]`, radii and half-extents in `[0, 1e6]`, and convex
+hulls with 1 to 65,536 vertices.
 
 `nc_shapes_collide()` checks a pair at supplied world transforms.
 `nc_scene_check()` checks the caller's explicit pair list, including any desired
@@ -219,7 +221,8 @@ pairs, the current checker returns `NC_PATH_INDETERMINATE` when all samples are
 clear. `NC_PATH_CLEAR` is currently possible only for a valid scene with an empty
 pair list, meaning the caller requested no collision restrictions. A detected
 contact returns `NC_PATH_BLOCKED`; insufficient sampling budget returns
-`NC_PATH_BUDGET`.
+`NC_PATH_BUDGET`. When zero samples ran, the result records
+`collision = NC_COLLISION_INDETERMINATE`.
 
 ## 🔬 Formal verification
 
@@ -249,6 +252,7 @@ verified. 🟡 means partial or conditional coverage; 🚧 means work in progres
 | Validator output and acceptance input | ✅ Rules proved | Validated target poses, joint origins, and tool transforms meet the error-bound routine’s numeric domain. CI replays these rules, the acceptance trace transfer, and their dependencies. |
 | Final IK pose acceptance | 🟡 Caller proofs open | The solver must supply matching FK and acceptance traces, validated inputs, and correct tolerance comparisons. Proving all those call sites remains unfinished. |
 | Solver search, statuses, and joint limits | 🟡 Partial | Helper proofs exist; the complete solver proof, including successful results, limits, and status meanings, is still open. |
+| Shape validation | ✅ Helper contract proved | **264 obligations** in each source variant cover shape bounds, initialized vertex access, and rejection of unsupported meshes. The [scope](research/shape-validation.json) records the verified pose and vector dependencies. |
 | Collision geometry and scene decisions | 🟡 Partial | Numerical separation helpers and supporting mathematics have proofs. Complete support, simplex, and scene/collision acceptance proofs remain open. |
 | Path step planning and interpolation | ✅ Helper contracts proved | The step planner checks binary64 spacing and returns a budget failure if its final grid does not fit. The sampler copies endpoints and follows the specified binary64 formula for interior samples. **214** obligations for step planning and **105** for sampling. CI [replays both functions and the two subdivision lemmas](research/check_path_sampling.py). |
 | Collision-free motion between samples | ⬜ Not proved | There is no whole-transition certificate yet. Clear samples with nonempty collision-pair lists return `NC_PATH_INDETERMINATE`. |

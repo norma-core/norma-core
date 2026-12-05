@@ -21,6 +21,41 @@ static void triple(const double a[3], const double b[3], const double c[3], doub
     nc_cross(t, c, out);
 }
 
+/*@ predicate shape_extent(double v) = \is_finite(v) && 0 <= v <= 1e6;
+    predicate shape_coordinate_vector{L}(double *v) =
+        \forall integer j; 0 <= j < 3 ==> \is_finite(v[j]) && -1e6 <= v[j] <= 1e6;
+    predicate readable_convex_vertices{L}(nc_shape *s) =
+        s->mesh.vertices != \null && 1 <= s->mesh.vertex_count <= 65536 &&
+        (\forall integer row; 0 <= row < s->mesh.vertex_count ==>
+            \valid_read(s->mesh.vertices[row]+(0..2)) &&
+            \initialized(s->mesh.vertices[row]+(0..2)));
+    predicate shape_parameters_valid{L}(nc_shape *s) =
+        ((s->kind == NC_SPHERE || s->kind == NC_CAPSULE) &&
+            shape_coordinate_vector(s->a+0) && shape_coordinate_vector(s->b+0) &&
+            shape_extent(s->radius)) ||
+        (s->kind == NC_BOX &&
+            (\forall integer j; 0 <= j < 3 ==> shape_extent(s->half_extents[j]))) ||
+        (s->kind == NC_CYLINDER && shape_extent(s->radius) && shape_extent(s->half_extents[2])) ||
+        (s->kind == NC_CONVEX && readable_convex_vertices(s) &&
+            (\forall integer row; 0 <= row < s->mesh.vertex_count ==>
+                shape_coordinate_vector(s->mesh.vertices[row]+0)));
+*/
+/*@ requires s == \null || (\valid_read(s) && \initialized(s));
+    requires s != \null && s->kind == NC_CONVEX &&
+        s->mesh.vertices != \null && 1 <= s->mesh.vertex_count <= 65536 ==>
+        readable_convex_vertices(s);
+    terminates \true;
+    exits \false;
+    assigns \nothing;
+    ensures shape_validation_status: \result == NC_COLLISION_CLEAR ||
+        \result == NC_COLLISION_INVALID || \result == NC_COLLISION_UNSUPPORTED;
+    ensures supported_shape: \result == NC_COLLISION_CLEAR ==>
+        s != \null && pose_quality(&s->local) && shape_parameters_valid(s);
+    ensures mesh_only_unsupported: \result == NC_COLLISION_UNSUPPORTED ==>
+        s != \null && pose_quality(&s->local) && s->kind == NC_TRIANGLE_MESH;
+    ensures no_implicit_mesh_approval: s != \null && s->kind == NC_TRIANGLE_MESH ==>
+        \result != NC_COLLISION_CLEAR;
+*/
 static nc_collision_status shape_valid(const nc_shape *s) {
     uint32_t i;
     if (!s || !nc_pose_valid(&s->local))
@@ -33,6 +68,11 @@ static nc_collision_status shape_valid(const nc_shape *s) {
             return NC_COLLISION_INVALID;
         break;
     case NC_BOX:
+        /*@ loop invariant 0 <= i <= 3;
+            loop invariant \forall integer j; 0 <= j < i ==> shape_extent(s->half_extents[j]);
+            loop assigns i;
+            loop variant 3-i;
+        */
         for (i = 0; i < 3; i++)
             if (!(s->half_extents[i] >= 0.0 && s->half_extents[i] <= 1e6))
                 return NC_COLLISION_INVALID;
@@ -45,9 +85,23 @@ static nc_collision_status shape_valid(const nc_shape *s) {
     case NC_CONVEX:
         if (!s->mesh.vertices || !s->mesh.vertex_count || s->mesh.vertex_count > 65536u)
             return NC_COLLISION_INVALID;
-        for (i = 0; i < s->mesh.vertex_count; i++)
+        /*@ loop invariant 0 <= i <= s->mesh.vertex_count;
+            loop invariant readable_convex_vertices(s);
+            loop invariant \forall integer row; 0 <= row < i ==>
+                shape_coordinate_vector(s->mesh.vertices[row]+0);
+            loop assigns i;
+            loop variant s->mesh.vertex_count-i;
+        */
+        for (i = 0; i < s->mesh.vertex_count; i++) {
+            /*@ assert shape_current_row_readable:
+                \valid_read(s->mesh.vertices[i]+(0..2)) &&
+                \initialized(s->mesh.vertices[i]+(0..2)); */
             if (!nc_vector_finite(s->mesh.vertices[i], 3))
                 return NC_COLLISION_INVALID;
+            /*@ assert shape_current_row_numeric:
+                shape_coordinate_vector(s->mesh.vertices[i]+0); */
+        }
+        /*@ assert shape_convex_ready: shape_parameters_valid(s); */
         break;
     case NC_TRIANGLE_MESH:
         return NC_COLLISION_UNSUPPORTED;
@@ -497,9 +551,9 @@ nc_path_status nc_path_check(const nc_model *m, const nc_scene *scene,
     uint32_t i;
     if (!out)
         return NC_PATH_INVALID;
-    *out = (nc_path_result){0};
-    out->failing_pair = UINT32_MAX;
-    out->failing_sample = UINT32_MAX;
+    *out = (nc_path_result){.failing_sample = UINT32_MAX,
+                            .failing_pair = UINT32_MAX,
+                            .collision = NC_COLLISION_INDETERMINATE};
     if (!kinematics || !geometry || !max_step || !nc_model_valid(m) ||
         !nc_configuration_valid(m, start) || !nc_configuration_valid(m, goal) || budget == 0 ||
         budget > NC_PATH_MAX_STEPS)
