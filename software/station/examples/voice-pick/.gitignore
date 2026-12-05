@@ -1,0 +1,10 @@
+# Secret bearer token for the actions server: never commit it.
+.actions_token
+# Downloaded automatically on first YOLO run.
+*.pt
+# Per-setup camera calibrations and test pictures.
+table_calib*.json
+look.jpg
+# Windows/WSL webcam helper, local only.
+webcam_server.py
+__pycache__/
