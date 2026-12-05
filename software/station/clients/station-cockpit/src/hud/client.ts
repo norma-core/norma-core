@@ -9,11 +9,13 @@ import type { ViewVisibilityReport } from './visibility.ts';
 
 /**
  * How long the worker has to say it runs (`started`), and then to have its renderer ready. Its script is loaded and run
- * in the first; the second is the fonts and the graphics device, which take seconds where software draws. Drawing on
- * the main thread instead costs the page seconds of its own, so a worker that runs is waited for.
+ * in the first; the second is the fonts and the graphics device, which take seconds where software draws, and once
+ * took over two minutes at a launch here. The main thread waits on the same device, and then draws on the page's time
+ * for as long as the console runs: a worker that runs is waited for, and only one stuck past
+ * minutes is given up on.
  */
 const START_TIMEOUT_MS = 10_000;
-const READY_TIMEOUT_MS = 60_000;
+const READY_TIMEOUT_MS = 300_000;
 /** A local-storage setting of `main` forces drawing on the main thread; used to exercise the fallback. */
 const MODE_KEY = 'normacore-cockpit.hud';
 /** A local-storage setting of `webgl` forces the older graphics interface; for the same reason. */

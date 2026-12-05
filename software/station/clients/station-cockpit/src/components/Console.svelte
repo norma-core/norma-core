@@ -72,6 +72,8 @@
   });
   /** How long a site's new descriptions are waited for together, so that its robots stand in as ghosts at once. */
   const DESCRIPTIONS_AT_ONCE_MS = 1500;
+  /** How long the HUD may take to start before the screen says it is still starting. */
+  const HUD_SLOW_MS = 10_000;
   // The robots each site's console has asked for, by their qualified ids; a console that comes apart asks again.
   const robotsAsked = new Map<string, Set<string>>();
   /** The cameras whose streams were asked for, by their qualified key, with what each records: a thermal camera's stream is another stream. */
@@ -90,6 +92,8 @@
   let hudMode = $state<'starting' | 'worker' | 'main' | 'failed'>('starting');
   /** Why the HUD draws on the main thread, as `Hud.create` found it. */
   let hudWhy = $state<string | null>(null);
+  /** Whether the HUD has been starting for longer than it should: said, so that an empty screen is not taken for a broken one. */
+  let hudSlow = $state(false);
   /** Which graphics API drew the HUD, as the renderer reports it: `WebGPU` or `WebGL`. */
   let backend = $state('');
   /** How many things went wrong in the HUD since it started: commands it could not carry out, and frames the drawing lost. */
@@ -238,10 +242,18 @@
       }
     });
 
+    // The graphics device once took minutes to answer at a launch, in the worker and on the main thread alike: the screen
+    // says it is starting meanwhile.
+    const slow = setTimeout(() => {
+      hudSlow = true;
+    }, HUD_SLOW_MS);
     void (async () => {
       try {
         measure();
-        const created = await Hud.create(element, { ...viewport });
+        const created = await Hud.create(element, { ...viewport }).finally(() => {
+          clearTimeout(slow);
+          hudSlow = false;
+        });
         if (disposed) {
           created.hud.destroy();
           return;
@@ -293,6 +305,7 @@
 
     return () => {
       disposed = true;
+      clearTimeout(slow);
       cancelAnimationFrame(frame);
       if (resting !== null) {
         clearTimeout(resting);
@@ -924,6 +937,8 @@
       <p class="problem fatal" role="alert">The graphics layer could not start. Check that hardware acceleration is enabled.</p>
     {:else if hudMode === 'main'}
       <p class="notice" role="status">Drawing on the main thread: {hudWhy ?? 'the background renderer did not start'}.</p>
+    {:else if hudMode === 'starting' && hudSlow}
+      <p class="notice" role="status">The graphics layer is still starting.</p>
     {/if}
   </div>
 

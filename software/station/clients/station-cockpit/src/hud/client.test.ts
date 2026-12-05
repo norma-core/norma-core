@@ -117,13 +117,13 @@ describe('starting the HUD worker', () => {
   const canvas = (): HTMLCanvasElement => ({ transferControlToOffscreen: () => ({}) }) as unknown as HTMLCanvasElement;
   const size = { width: 100, height: 100, dpr: 1 };
 
-  // The bug it guards: a worker that ran but took over ten seconds to start its renderer (the fonts, the graphics device)
-  // was given up on, and drawing on the main thread instead held the page for seconds more.
+  // The bug it guards: a worker that ran but took over ten seconds to start its renderer (the graphics device took two
+  // minutes once) was given up on, and the main thread waited on the same device, then drew for the rest of the run.
   it('waits for a worker that runs, though its renderer is slow to be ready', async () => {
     DrawingWorker.startMs = 200;
-    DrawingWorker.readyMs = 30_000;
+    DrawingWorker.readyMs = 130_000;
     const created = Hud.create(canvas(), size);
-    await vi.advanceTimersByTimeAsync(31_000);
+    await vi.advanceTimersByTimeAsync(131_000);
     ({ hud } = await created);
     expect(hud.mode).toBe('worker');
     expect(hud.why).toBeNull();
@@ -142,7 +142,7 @@ describe('starting the HUD worker', () => {
     expect(DrawingWorker.terminated).toBe(1);
   });
 
-  it('gives a worker that runs a minute to be ready, and no more', async () => {
+  it('gives a worker that runs five minutes to be ready, and no more', async () => {
     DrawingWorker.startMs = 200;
     DrawingWorker.readyMs = null;
     vi.spyOn(console, 'warn').mockImplementation(() => {});
@@ -150,12 +150,12 @@ describe('starting the HUD worker', () => {
     const created = Hud.create(canvas(), size).finally(() => {
       done = true;
     });
-    await vi.advanceTimersByTimeAsync(59_000);
+    await vi.advanceTimersByTimeAsync(299_000);
     expect(done).toBe(false);
     await vi.advanceTimersByTimeAsync(2_000);
     ({ hud } = await created);
     expect(hud.mode).toBe('main');
-    expect(hud.why).toBe('the background renderer started, but was not ready in 60 s');
+    expect(hud.why).toBe('the background renderer started, but was not ready in 300 s');
   });
 });
 

@@ -259,10 +259,12 @@ design/out/          captured boards; generated and not kept
   `HUD_BUSY` in `still`, not a failure (`hud/client.test.ts`).
 - **A worker that runs is waited for.** The worker says `started` once its
   script has run, and `ready` once its fonts and graphics device are; it has
-  10 s for the first and a minute for the second (`START_TIMEOUT_MS`,
-  `READY_TIMEOUT_MS`). Only then does drawing move to the main thread, which
-  costs the page seconds of its own, and it says why: `Hud.why`, in the notice
-  and the log.
+  10 s for the first and five minutes for the second (`START_TIMEOUT_MS`,
+  `READY_TIMEOUT_MS`). At one launch the device took over two minutes to
+  answer, on the main thread as in the worker, for a reason not found: falling
+  back sooner only moved the wait, and left the page drawing for the rest of the
+  run. The screen says it is still starting after 10 s (`HUD_SLOW_MS`), and a
+  fallback says why: `Hud.why`, in the notice and the log.
 - **Every trace is one draw.** Each lane is resampled into a fixed grid
   (`TRACE_SAMPLES`, `console/trace.ts`), posted as one typed array, and
   `hud/traces.ts` draws one quad whose shader measures each pixel's distance to
