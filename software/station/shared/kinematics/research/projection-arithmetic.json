@@ -1,0 +1,45 @@
+{
+  "scope": "Conservative signed addition and dot products for the experimental C candidate.",
+  "proof_check": "check_projection_arithmetic.py",
+  "wp": {
+    "version": "32.1",
+    "model": "Typed+float",
+    "wp_rte": true,
+    "memory_model_checked": true,
+    "initialization_checks": true,
+    "unsigned_overflow_checks": true,
+    "nonfinite_checks": true,
+    "function_property_filter": null
+  },
+  "proved_lemmas": [
+    "projection_dot_size",
+    "projection_magnitude_scale",
+    "projection_signed_sum_size"
+  ],
+  "function_obligations": {
+    "nc_upper_add": 12,
+    "nc_upper_mul": 13,
+    "nc_dot": 33,
+    "projection_add_upper": 39,
+    "projection_dot_error": 68,
+    "projection_dot_upper": 29
+  },
+  "source_sha256": {
+    "candidate/src/nc_collision.c": "d52cc369b74a16f8d3f8eb0defbcfd50a94371d2214937b36f8e999802ca6f85",
+    "candidate/src/nc_math.c": "207c016a786481ba745bfae72743516b32fea73bfe48d7aaafaece1a06f826c1",
+    "candidate/src/nc_internal.h": "a7629d80caf44e63f451ee2a59dcfe23b13201bb61c554333bee6edacdf78d6a",
+    "candidate/src/nc_acceptance.c": "e40b6c85610abbfa18983f93a596f0c3097e09281f8927af44bacf308e5222cb",
+    "candidate/src/nc_libm.h": "c61d0396ab2a1b243e516dbbaa8c53efbfc8e049c462a0c9ecad8ca89d8ee04f",
+    "check_projection_arithmetic.py": "f73a18a4a0a41480ec39109d03443c0f1e4c778eced0e775a89c36739ca7be39"
+  },
+  "external_assumptions": [
+    "Stock Frama-C binary64 and fabs models",
+    "Round-to-nearest ties-to-even and contraction disabled",
+    "Callers establish the initialization, memory and operand bounds"
+  ],
+  "benchmark_binary_sha256": "8e74298cdb2eb98a5a3940cdba642160dec033142b47c0ce2f07b895e0139788",
+  "native_tests_passed": true,
+  "asan_ubsan_tests_passed": true,
+  "shape_projection_caller_proof_complete": false,
+  "full_core_proof_complete": false
+}

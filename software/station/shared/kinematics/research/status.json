@@ -1,6 +1,6 @@
 {
   "status": "experimental research snapshot",
-  "recorded_utc": "2026-12-05T22:29:47.258056+00:00",
+  "recorded_utc": "2026-12-05T22:51:41.160966+00:00",
   "full_core_proof_complete": false,
   "maintained_core": "../src",
   "experimental_candidate": "candidate",
@@ -97,7 +97,11 @@
     "public_scene_proof_complete": false,
     "scene_link_pose_function_obligations": 77,
     "scene_link_pose_layout_lemmas": 1,
-    "scene_link_pose_caller_complete": false
+    "scene_link_pose_caller_complete": false,
+    "projection_helper_obligations": 136,
+    "projection_arithmetic_callee_obligations": 58,
+    "projection_checked_scalar_lemmas": 3,
+    "projection_caller_proof_complete": false
   },
   "limitations": [
     "Counts describe local proof runs; this snapshot does not contain their full generated evidence or constitute full-core certification.",
@@ -114,7 +118,7 @@
   "original_source_sha256": {
     "software/station/shared/kinematics/research/candidate/src/nc_acceptance.c": "dc84d77de3d59481c9473bcb5224a562242662c08f26911e1d8eb1732ad2e3c6",
     "software/station/shared/kinematics/research/candidate/src/nc_box.c": "e3f06738d2dcfd5c0f0348dcd165251a3a3835fdb20f09f2724e793379266b0a",
-    "software/station/shared/kinematics/research/candidate/src/nc_collision.c": "61f430f5cb3d932f632a70b2b8fd129af107eed3443749e0e5615cfad5128275",
+    "software/station/shared/kinematics/research/candidate/src/nc_collision.c": "d52cc369b74a16f8d3f8eb0defbcfd50a94371d2214937b36f8e999802ca6f85",
     "software/station/shared/kinematics/research/candidate/src/nc_internal.h": "a3073f1898289a3c1b44563fbdd5052600caa4ea8c74ccf4a0ee0531d839dec0",
     "software/station/shared/kinematics/research/candidate/src/nc_libm.h": "c61d0396ab2a1b243e516dbbaa8c53efbfc8e049c462a0c9ecad8ca89d8ee04f",
     "software/station/shared/kinematics/research/candidate/src/nc_math.c": "207c016a786481ba745bfae72743516b32fea73bfe48d7aaafaece1a06f826c1",
@@ -133,7 +137,9 @@
     "software/station/shared/kinematics/tests/test_ik.c": "a2e94ecf7a6a04fbcd3d642b01b72ba9812ee635263f04bac81a1607ebddf695",
     "software/station/shared/kinematics/research/strategies/shape-validation.c": "9627b79b95a6d98925b055c4b07f6a326f4e9b967841b486b0d133909f7d19ca",
     "software/station/shared/kinematics/research/shape-transform.json": "027d0af4edd528c5681133a391195ebe6cebc448eeb0a0835945853b9233fb45",
-    "software/station/shared/kinematics/research/strategies/shape-transform.c": "eaf1487f8cb74a81a899d9078a7f2d6384872cd0b67c6d3406d43b933cb7d623"
+    "software/station/shared/kinematics/research/strategies/shape-transform.c": "eaf1487f8cb74a81a899d9078a7f2d6384872cd0b67c6d3406d43b933cb7d623",
+    "software/station/shared/kinematics/research/check_projection_arithmetic.py": "f73a18a4a0a41480ec39109d03443c0f1e4c778eced0e775a89c36739ca7be39",
+    "software/station/shared/kinematics/research/projection-arithmetic.json": "2c38a39bba1957c4a83b42ab87d113059ac2d77a04da4c96525c29db96fc9c06"
   },
   "publication_changes": [
     "The experimental C solver has documentation-only edits and a relocated license notice. Its executed C tokens are preserved.",

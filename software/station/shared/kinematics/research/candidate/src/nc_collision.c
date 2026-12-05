@@ -182,11 +182,39 @@ static int projection_vector_bounded(const double v[3]) {
          fabs(v[0]) <= 1e12 && fabs(v[1]) <= 1e12 && fabs(v[2]) <= 1e12;
 }
 
+/* The scalar implications combine the verified upper arithmetic bounds.
+ * The operands below denote represented values interpreted as reals. */
+/*@ lemma projection_magnitude_scale:
+      \forall real magnitude, total, result;
+        0 <= magnitude && 0 <= total &&
+        magnitude <= (1+9e-14)*total+9e-299 &&
+        result <= 8.8817841970012523233890533447265625e-16*magnitude*(1+1e-14)+1e-299 ==>
+        result <= 1e-15*total+2e-299;
+*/
+/*@ lemma projection_signed_sum_size:
+      \forall real a, b, sum, magnitude, padding, result;
+        0 <= padding &&
+        magnitude <= (\abs(a)+\abs(b))*(1+1e-14)+1e-299 &&
+        \abs(sum-(a+b)) <= 2e-16*(\abs(a)+\abs(b))+1e-322 &&
+        padding <= magnitude*9e-16+1e-299 &&
+        \abs(result-(sum+padding)) <= 2e-16*(\abs(sum)+padding)+1e-322 ==>
+        \abs(result) <= 1.01*(\abs(a)+\abs(b))+1e-297;
+*/
+/*@ lemma projection_dot_size:
+      \forall real a, b, c, dot, error, result;
+        \abs(dot-(a+b+c)) <= 4e-16*(\abs(a)+\abs(b)+\abs(c))+1e-322 &&
+        0 <= error <= 1e-15*(\abs(a)+\abs(b)+\abs(c))+2e-299 &&
+        \abs(result) <= 1.01*(\abs(dot)+error)+1e-297 ==>
+        \abs(result) <= 1.02*(\abs(a)+\abs(b)+\abs(c))+2e-297;
+*/
+
 /*@ requires \is_finite(a) && \is_finite(b);
     requires -1e25 <= a <= 1e25 && -1e25 <= b <= 1e25;
     terminates \true; exits \false; assigns \nothing;
     ensures \is_finite(\result) && -2.1e25 <= \result <= 2.1e25;
     ensures signed_sum_upper: (real)a+b <= \result;
+    ensures signed_sum_magnitude: \abs((real)\result) <=
+        1.01*(\abs((real)a)+\abs((real)b))+1e-297;
 */
 static double projection_add_upper(double a, double b) {
   double sum = 0.0, magnitude = 0.0, padding = 0.0;
@@ -200,12 +228,16 @@ static double projection_add_upper(double a, double b) {
         \abs((real)sum-((real)a+b)) <=
           2e-16*(\abs((real)a)+\abs((real)b))+1e-322; */
   /*@ assert magnitude_lower: \abs((real)a)+\abs((real)b) <= magnitude; */
+  /*@ assert magnitude_upper: (real)magnitude <=
+        (\abs((real)a)+\abs((real)b))*(1+1e-14)+1e-299; */
   /*@ assert sum_magnitude: \abs((real)sum) <= (real)magnitude*1.01+1e-300; */
   /*@ assert padding_upper: padding <= (real)magnitude*9e-16+1e-299; */
   /*@ assert final_rounding:
         \abs((real)\add_double(sum,padding)-((real)sum+padding)) <=
           2e-16*(\abs((real)sum)+padding)+1e-322; */
   /*@ assert signed_sum_majorant: (real)a+b <= \add_double(sum,padding); */
+  /*@ assert signed_sum_magnitude_computed:
+        \abs((real)\add_double(sum,padding)) <= 1.01*(\abs((real)a)+\abs((real)b))+1e-297; */
   return sum + padding;
 }
 
@@ -221,6 +253,8 @@ static double projection_add_upper(double a, double b) {
     terminates \true; exits \false; assigns \nothing;
     ensures \is_finite(\result) && 0 <= \result <= 4e9;
     ensures \result >= 4e-16 * projection_abs_products((double*)a,(double*)b,3) + 1e-322;
+    ensures dot_error_magnitude: (real)\result <=
+        1e-15 * projection_abs_products((double*)a,(double*)b,3)+2e-299;
 */
 static double projection_dot_error(const double a[3], const double b[3]) {
   double magnitude = 0.0;
@@ -228,6 +262,13 @@ static double projection_dot_error(const double a[3], const double b[3]) {
   /*@ loop invariant 0 <= i <= 3;
       loop invariant \is_finite(magnitude) && 0 <= magnitude <= 1.1e24*i;
       loop invariant magnitude >= projection_abs_products((double*)a,(double*)b,i);
+      loop invariant magnitude_start: i == 0 ==> (real)magnitude <= 0;
+      loop invariant magnitude_prefix_1: i == 1 ==> (real)magnitude <=
+          (1+3e-14)*projection_abs_products((double*)a,(double*)b,1)+3e-299;
+      loop invariant magnitude_prefix_2: i == 2 ==> (real)magnitude <=
+          (1+6e-14)*projection_abs_products((double*)a,(double*)b,2)+6e-299;
+      loop invariant magnitude_prefix_3: i == 3 ==> (real)magnitude <=
+          (1+9e-14)*projection_abs_products((double*)a,(double*)b,3)+9e-299;
       loop assigns i,magnitude; loop variant 3-i;
   */
   for (i = 0; i < 3; i++) {
@@ -235,9 +276,28 @@ static double projection_dot_error(const double a[3], const double b[3]) {
     /*@ assert product_absolute: \abs((real)a[i]*b[i]) == \abs((real)a[i])*\abs((real)b[i]); */
     /*@ assert product_prefix: projection_abs_products((double*)a,(double*)b,i+1) ==
           projection_abs_products((double*)a,(double*)b,i) + \abs((real)a[i]*b[i]); */
-    magnitude = nc_upper_add(magnitude, nc_upper_mul(fabs(a[i]), fabs(b[i])));
+    /*@ ghost BeforeMagnitude: ; */
+    double product = 0.0;
+    product = nc_upper_mul(fabs(a[i]), fabs(b[i]));
+    /*@ assert product_upper: (real)product <=
+        \abs((real)a[i]*b[i])*(1+1e-14)+1e-299; */
+    /*@ assert magnitude_product_domain: 0 <= product <= 1.01e24; */
+    magnitude = nc_upper_add(magnitude, product);
+    /*@ assert magnitude_sum_upper: (real)magnitude <=
+        ((real)\at(magnitude,BeforeMagnitude)+(real)product)*(1+1e-14)+1e-299; */
+    /*@ assert magnitude_sum_domain: (real)magnitude <= 1.1e24*(i+1); */
+    /*@ assert magnitude_after_1: i == 0 ==> (real)magnitude <=
+        (1+3e-14)*projection_abs_products((double*)a,(double*)b,1)+3e-299; */
+    /*@ assert magnitude_after_2: i == 1 ==> (real)magnitude <=
+        (1+6e-14)*projection_abs_products((double*)a,(double*)b,2)+6e-299; */
+    /*@ assert magnitude_after_3: i == 2 ==> (real)magnitude <=
+        (1+9e-14)*projection_abs_products((double*)a,(double*)b,3)+9e-299; */
   }
-  return nc_upper_mul(8.8817841970012523233890533447265625e-16, magnitude);
+  double error = 0.0;
+  error = nc_upper_mul(8.8817841970012523233890533447265625e-16, magnitude);
+  /*@ assert dot_error_scaling: (real)error <=
+        8.8817841970012523233890533447265625e-16*(real)magnitude*(1+1e-14)+1e-299; */
+  return error;
 }
 
 /*@ requires \valid_read(a+(0..2)) && \valid_read(b+(0..2));
@@ -247,9 +307,18 @@ static double projection_dot_error(const double a[3], const double b[3]) {
     terminates \true; exits \false; assigns \nothing;
     ensures \is_finite(\result) && -2.1e25 <= \result <= 2.1e25;
     ensures exact_projection_upper: \result >= (real)a[0]*b[0]+(real)a[1]*b[1]+(real)a[2]*b[2];
+    ensures projection_magnitude_upper: \abs((real)\result) <=
+        1.02*projection_abs_products((double*)a,(double*)b,3)+2e-297;
 */
 static double projection_dot_upper(const double a[3], const double b[3]) {
-  return projection_add_upper(nc_dot(a, b), projection_dot_error(a, b));
+  double dot = 0.0, error = 0.0, upper = 0.0;
+  error = projection_dot_error(a, b);
+  dot = nc_dot(a, b);
+  /*@ assert dot_absolute_product_sum:
+        projection_abs_products((double*)a,(double*)b,3) ==
+        \abs((real)a[0]*b[0])+\abs((real)a[1]*b[1])+\abs((real)a[2]*b[2]); */
+  upper = projection_add_upper(dot, error);
+  return upper;
 }
 
 static int shape_projection_upper(const nc_shape *s, const nc_pose *t,
