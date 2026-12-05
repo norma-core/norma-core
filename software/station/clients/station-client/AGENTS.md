@@ -52,18 +52,15 @@ test/
 
 - `src/proto` is generated, never edited. After changing a `.proto` file run
   `npm run build:proto`. CI regenerates and fails on a diff. The tool and
-  options are `station-viewer`'s; the versions are newer, the first without
-  two advisories `npm audit` reports for the viewer's, and their output
-  differs from the viewer's copy only by the guards those releases add.
+  options are `station-viewer`'s, at newer versions.
 - The wire format follows what the station does, not what looks tidy: ids go
   out as eight little-endian bytes and come back as the shortest form;
   "newest `n` entries" asks for offset `n - 1`. When a read's meaning is
   unclear, read the server under `normfs/normfs/src/reader_fsm/` rather than
   guessing, and write the behaviour into `MockStation` and a test.
 - A frame of a robot's servos (`normvla.Frame`) comes on the queue
-  `inference/normvla`, or that under a prefix; `isNormvlaQueue` says so. The
-  decoder once knew only the prefixed form and read every frame of a default
-  station as "could not be read".
+  `inference/normvla`, or that under a prefix; `isNormvlaQueue` says so, and
+  whatever reads such a frame asks it rather than matching one form.
 - `LiveFeed` publishes a frame only when its index id changed, reuses decoded
   payloads for queues whose pointer did not change, and never publishes a frame
   that was in flight when it stopped or the connection was replaced. Those are
@@ -82,10 +79,9 @@ test/
   given, and the station goes on walking after the client has given up. So
   `History.sampleIndex` reads a range longer than `WALKS_THROUGH_MOST` (160
   thousand entries) as points, `POINTS_AT_A_TIME` (32) at a time: a point
-  costs the same wherever it is (about 110 ms on `bench-a.lan`, which answers
-  many at once), and 480 samples over 49 million entries took three seconds
-  where the strided read timed out. An id the station no longer holds is
-  skipped, as a strided read skips it; anything else is thrown.
+  costs the same wherever it is, so 480 samples over 49 million entries take
+  seconds. An id the station no longer holds is skipped, as a strided read
+  skips it; anything else is thrown.
 - The system entry's lists of processes and users are left out of the
   decoding unless asked for (`DecodeOptions.systemLists`; the option is the
   client's, and reaches the live feed and history alike). They are most of
@@ -98,18 +94,14 @@ test/
   code writes: were the `.proto` to move them, that test fails.
 - An error made for a queue entry that could not be read carries no stack
   (`unreadable` in `frame.ts`, made with `Error.stackTraceLimit` at 0). A
-  stack keeps the functions it was made on, and a function the scope it was
-  made in; the scope of `parseFrame` holds the map of the frame before the one
-  being read. So an error made inside its callback, once per frame, chained
-  each frame's entries to the frame before through the errors' stacks, and the
-  newest frame kept every frame there ever was: a station pointing at
-  `st3215/meta` in every frame (as real ones with a servo bus do) met a client
-  with no decoder for it, and a console following one ran out of memory after
-  nine hours. `frame.test.ts` sees what a frame leaves reachable with the
-  collector (`execArgv` in `vitest.config.ts`), watching the frames' pointer
-  bytes and not the frames: it is the entries that were held, the frames
-  themselves died. A frame's WeakRef is also kept by whatever is still on the
-  stack it was made on, so the test makes them in a function of its own.
+  stack keeps the scopes it was made in, and the scope of `parseFrame` holds
+  the frame before the one being read: an error made there once per frame
+  chains every frame to the one before, and a console following a station
+  with an unreadable queue in every frame runs out of memory in hours.
+  `frame.test.ts` watches what a frame leaves reachable with the collector
+  (`--expose-gc` in `vitest.config.ts`), by the frames' pointer bytes rather
+  than the frames, and makes them in a function of its own, since a WeakRef is
+  kept by whatever is still on the stack it was made on.
 - A thermal camera's frames are handed over undrawn (`ThermalStream`), and
   drawn by the listener with `renderThermalFrame`: a picture nobody looks at
   is never drawn. Each frame points at the device's record, which holds the
@@ -125,12 +117,10 @@ test/
   it has read one. The palettes are named once, in `THERMAL_PALETTES`.
 - A connection let go on purpose has what was pending on it failed at once
   (`NormFsClient.close()` from the stream's `stop()`), and its handlers
-  ignore what arrives for a connection that is no longer the stream's. Left
-  to their timeout, the reads reported a failure of a connection that was
-  gone on purpose: a closed thermal stream said it was retrying half a
-  minute after it closed.
+  ignore what arrives for a connection that is no longer the stream's, so a
+  stream that was closed never reports a failure afterwards.
 - Times that come from the station stay in station time. 64-bit stamps are
-  converted with `longToBigint` and `stampToMs`; never through a float first.
+  converted with `longToBigint`, or kept as `Long`; never through a float.
   Round-trip time is computed in whole nanoseconds, because a float round trip
   can make a very short one negative.
 - A station's wall clock is read off the pings, as far as a ping can read it.
@@ -143,10 +133,8 @@ test/
   is the same number in milliseconds, and a station's clock stepping is
   followed because the samples are only ever the last sixteen. A difference
   of two stamps is signed (`toSigned()` before subtracting): a station's
-  clock may stand behind the client's, and `Long`'s subtraction of unsigned
-  counts turned that offset into 2^64 nanoseconds less, which put that
-  station's recording hundreds of thousands of years off a console's merged
-  band.
+  clock may stand behind the client's, and `Long` subtracts unsigned counts
+  unsigned.
 
 ## Testing
 
