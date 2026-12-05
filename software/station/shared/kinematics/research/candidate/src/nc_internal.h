@@ -1217,3 +1217,41 @@ int nc_box_step_seeded(uint32_t n, nc_ik_workspace *w, const int guess[NC_IK_MAX
 /*@ check lemma trace_pose_separation_symmetric: \forall nc_pose *a,*b;
       \separated(a,b) ==> \separated(b,a);
 */
+
+/*@ check lemma flat_axes_index: \forall nc_ik_workspace *w,integer n,index;
+      0 <= n <= 16 && 0 <= index < 3*n ==>
+      0 <= index/3 < n && 0 <= index%3 < 3 &&
+      ((double *)w->axes)+index == &w->axes[index/3][index%3];
+*/
+
+/*@ check lemma flat_axes_row: \forall nc_ik_workspace *w,integer row,col;
+      0 <= row < 16 && 0 <= col < 3 ==>
+      &w->axes[row][col] == ((double *)w->axes)+(3*row+col);
+*/
+
+/*@ check lemma flat_origins_index: \forall nc_ik_workspace *w,integer n,index;
+      0 <= n <= 16 && 0 <= index < 3*n ==>
+      0 <= index/3 < n && 0 <= index%3 < 3 &&
+      ((double *)w->origins)+index == &w->origins[index/3][index%3];
+*/
+
+/*@ check lemma flat_origins_row: \forall nc_ik_workspace *w,integer row,col;
+      0 <= row < 16 && 0 <= col < 3 ==>
+      &w->origins[row][col] == ((double *)w->origins)+(3*row+col);
+*/
+
+/*@ check lemma target_p_workspace_separation: \forall nc_pose *p,nc_ik_workspace *w,integer n,k;
+      \separated(w,p) && 0 <= n <= 16 && 0 <= k < 3 ==>
+      \separated(&p->p[k],w->links+(0..n-1)) &&
+      \separated(&p->p[k],&w->end) &&
+      \separated(&p->p[k],((double *)w->axes)+(0..3*n-1)) &&
+      \separated(&p->p[k],((double *)w->origins)+(0..3*n-1));
+*/
+
+/*@ check lemma target_r_workspace_separation: \forall nc_pose *p,nc_ik_workspace *w,integer n,k;
+      \separated(w,p) && 0 <= n <= 16 && 0 <= k < 9 ==>
+      \separated(&p->r[k],w->links+(0..n-1)) &&
+      \separated(&p->r[k],&w->end) &&
+      \separated(&p->r[k],((double *)w->axes)+(0..3*n-1)) &&
+      \separated(&p->r[k],((double *)w->origins)+(0..3*n-1));
+*/
