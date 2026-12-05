@@ -1255,3 +1255,7 @@ int nc_box_step_seeded(uint32_t n, nc_ik_workspace *w, const int guess[NC_IK_MAX
       \separated(&p->r[k],((double *)w->axes)+(0..3*n-1)) &&
       \separated(&p->r[k],((double *)w->origins)+(0..3*n-1));
 */
+
+/*@ check lemma acceptance_pose_numeric_symmetric{A,B}: \forall nc_pose *p;
+      fk_pose_numeric_equal{A,B}(p) ==> fk_pose_numeric_equal{B,A}(p);
+*/

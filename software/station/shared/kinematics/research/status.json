@@ -1,6 +1,6 @@
 {
   "status": "experimental research snapshot",
-  "recorded_utc": "2026-12-05T21:00:55.027017+00:00",
+  "recorded_utc": "2026-12-05T21:18:25.908493+00:00",
   "full_core_proof_complete": false,
   "maintained_core": "../src",
   "experimental_candidate": "candidate",
@@ -76,7 +76,11 @@
     "fk_public_trace_contract_proved": true,
     "fk_contiguous_frame_proved": true,
     "fk_public_preservation_dependency_audit_complete": true,
-    "fk_public_tip_negative_runtime_witness": true
+    "fk_public_tip_negative_runtime_witness": true,
+    "acceptance_trace_transport_theorems": 5,
+    "acceptance_trace_transport_induction_proved": true,
+    "acceptance_trace_transport_numeric_negative_control": true,
+    "acceptance_trace_transport_callers_proved": false
   },
   "limitations": [
     "Counts describe local proof runs; this snapshot does not contain their full generated evidence or constitute full-core certification.",
@@ -91,10 +95,10 @@
     "The rotation-error execution component is closed under the restricted external atan2/fmax contracts. The recorded libm tests are sampled platform evidence, not universal qualification or a proof of ideal rotation-logarithm accuracy. Evaluation and solver call-site preconditions remain open."
   ],
   "original_source_sha256": {
-    "software/station/shared/kinematics/research/candidate/src/nc_acceptance.c": "706f5cbd792a59e1994770e2f6a847f7ff21b92d164060e57fc33d9a958d402b",
+    "software/station/shared/kinematics/research/candidate/src/nc_acceptance.c": "dc84d77de3d59481c9473bcb5224a562242662c08f26911e1d8eb1732ad2e3c6",
     "software/station/shared/kinematics/research/candidate/src/nc_box.c": "e3f06738d2dcfd5c0f0348dcd165251a3a3835fdb20f09f2724e793379266b0a",
     "software/station/shared/kinematics/research/candidate/src/nc_collision.c": "57fd84c85f64efdf2060018b875ba36e5ff96279d7cfda7c2f464641844d75bd",
-    "software/station/shared/kinematics/research/candidate/src/nc_internal.h": "ad27bc7606b168331f52f40209c4d2686f2c6a0b5b18d7a36a5c851230395689",
+    "software/station/shared/kinematics/research/candidate/src/nc_internal.h": "a3073f1898289a3c1b44563fbdd5052600caa4ea8c74ccf4a0ee0531d839dec0",
     "software/station/shared/kinematics/research/candidate/src/nc_libm.h": "c61d0396ab2a1b243e516dbbaa8c53efbfc8e049c462a0c9ecad8ca89d8ee04f",
     "software/station/shared/kinematics/research/candidate/src/nc_math.c": "f59b729438f4520aeceb96f92636194e79330c7424e3edc9de79d15652dca66b",
     "software/station/shared/kinematics/research/candidate/src/nc_solver.c": "3499d4865433c811e7be0f86568dba0f47841157fa58fa8c6a64bcb4dbe31543",
@@ -117,7 +121,8 @@
     "Added one checked model-quality transport theorem and its stock WP strategy. Its two owned lemma dependencies have prior closure evidence, and removing the model-equality premise fails the negative control. No executed C code changed.",
     "Added six checked array-layout and target/workspace separation rules, including offset and missing-separation negative controls. Executed C and existing function write ranges are unchanged in this publication.",
     "Published the proved rotation-error contract, loop/assertion annotations, explicit scalar initialization and return temporary, qualified external libm declarations, and stock WP strategies. A fresh optimized build is byte-identical to the measured candidate.",
-    "Updated the internal and public FK write frames and proved that public FK success establishes the computed link and tip traces. The forward pass also preserves model quality and input initialization. The generated library is byte-identical to the timed candidate."
+    "Updated the internal and public FK write frames and proved that public FK success establishes the computed link and tip traces. The forward pass also preserves model quality and input initialization. The generated library is byte-identical to the timed candidate.",
+    "Proved five rules for transferring the executed chain budget and acceptance trace to value-identical joint arrays. The runtime binary is unchanged."
   ],
   "commands": {
     "native": "make -C software/station/shared/kinematics all test resources format-check",
@@ -136,7 +141,7 @@
     "create_pull_request": false
   },
   "documentation": "../README.md",
-  "documentation_updated_utc": "2026-12-05T21:00:55.027017+00:00",
+  "documentation_updated_utc": "2026-12-05T21:18:25.908493+00:00",
   "performance_documentation": "../README.md#measured-ik-performance",
   "verification_documentation": "../README.md#verification-status"
 }

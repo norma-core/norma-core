@@ -1,0 +1,75 @@
+{
+  "scope": "Transport of the established C acceptance trace to returned joint values when the model, configuration and poses match numerically.",
+  "checked_lemmas": {
+    "budget_trace_chain_retarget": {
+      "owned_dependencies": []
+    },
+    "budget_trace_origin_frame": {
+      "owned_dependencies": [
+        "acceptance_row_inner_frame"
+      ]
+    },
+    "budget_trace_complete_retarget": {
+      "owned_dependencies": [
+        "acceptance_row_inner_frame",
+        "budget_trace_chain_retarget",
+        "budget_trace_origin_frame"
+      ]
+    },
+    "acceptance_pose_numeric_symmetric": {
+      "owned_dependencies": [
+        "acceptance_position_square_frame",
+        "acceptance_rotation_square_frame",
+        "acceptance_target_bound_frame",
+        "budget_trace_complete_retarget"
+      ]
+    },
+    "acceptance_result_trace_retarget": {
+      "owned_dependencies": [
+        "acceptance_position_square_frame",
+        "acceptance_rotation_square_frame",
+        "acceptance_target_bound_frame",
+        "budget_trace_complete_retarget"
+      ]
+    }
+  },
+  "root_strategies": {
+    "budget_trace_chain_retarget": [
+      "strategies/budget-trace-transport.c",
+      "budget_transport"
+    ],
+    "budget_trace_origin_frame": [
+      "strategies/budget-trace-transport.c",
+      "budget_origin_witness"
+    ],
+    "budget_trace_complete_retarget": [
+      "strategies/budget-trace-complete.c",
+      "complete_budget"
+    ],
+    "acceptance_pose_numeric_symmetric": [
+      "strategies/acceptance-pose-symmetry.c",
+      "pose_symmetry"
+    ],
+    "acceptance_result_trace_retarget": [
+      "strategies/acceptance-result-retarget.c",
+      "acceptance_retarget_split"
+    ]
+  },
+  "old_proved_dependencies": [
+    "acceptance_position_square_frame",
+    "acceptance_rotation_square_frame",
+    "acceptance_row_inner_frame",
+    "acceptance_target_bound_frame"
+  ],
+  "chain_proof_method": "Integer induction over the existing budget trace constructors and their inversion.",
+  "negative_example": {
+    "kind": "One prismatic joint with an identity origin.",
+    "source_joint_m": 0,
+    "changed_joint_m": 1,
+    "transported_travel_m": 0,
+    "reason": "The original trace can have zero travel. The changed configuration requires at least one metre of travel."
+  },
+  "executed_c_tokens_unchanged": true,
+  "solver_callers_proved": false,
+  "full_core_proof_complete": false
+}

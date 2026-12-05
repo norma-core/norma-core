@@ -233,6 +233,45 @@ typedef struct {
 */
 
 
+/* Transport the executed chain budget across numerically equal inputs. */
+/*@ predicate budget_trace_inputs_match{A,B}(
+        nc_model *model, double *source, double *result) =
+      \at(model->count,A) == \at(model->count,B) &&
+      (\forall integer k; 0 <= k < \at(model->count,A) && k < 16 ==>
+         \at(model->joints[k].kind,A) == \at(model->joints[k].kind,B) &&
+         \at((real)source[k],A) == \at((real)result[k],B)) &&
+      (\forall integer k; 0 <= k < \at(model->count,A) && k < 16 ==>
+         \forall pose_budget before,after;
+           budget_trace_origin{A}(\at(&model->joints[k].origin,A),before,after) ==>
+           budget_trace_origin{B}(\at(&model->joints[k].origin,B),before,after));
+    predicate budget_trace_prefix_matches{A,B}(
+        nc_model *model, double *source, double *result, integer n) =
+      \forall pose_budget last;
+        budget_trace_chain{A}(model,source,n,last) ==>
+        budget_trace_chain{B}(model,result,n,last);
+*/
+
+/*@ check lemma budget_trace_chain_retarget{A,B}:
+      \forall nc_model *model, double *source, double *result, integer n;
+        0 <= n <= 16 && budget_trace_inputs_match{A,B}(model,source,result) ==>
+        budget_trace_prefix_matches{A,B}(model,source,result,n);
+*/
+
+/*@ check lemma budget_trace_origin_frame{A,B}:
+      \forall nc_pose *p, pose_budget before,after;
+        fk_pose_numeric_equal{A,B}(p) && budget_trace_origin{A}(p,before,after) ==>
+        budget_trace_origin{B}(p,before,after);
+*/
+
+/*@ check lemma budget_trace_complete_retarget{A,B}:
+      \forall nc_model *model, double *source, double *result, integer n,
+              nc_pose *local, real rotation,position;
+        0 <= n <= 16 && budget_trace_inputs_match{A,B}(model,source,result) &&
+        fk_pose_numeric_equal{A,B}(local) &&
+        budget_trace_complete{A}(model,source,n,local,rotation,position) ==>
+        budget_trace_complete{B}(model,result,n,local,rotation,position);
+*/
+
 /* Propagate Frobenius rotation and Euclidean translation error through one
  * composition. travel bounds the ideal accumulated translation's norm.
  * All budget operations round upward through the explicit helpers above.
@@ -602,6 +641,19 @@ int nc_geometry_pose_budget(const nc_model *model, const double q[NC_IK_MAX_DOF]
       (chord <= 2 ==> chord*(6369051672525773.0/9007199254740992.0)*
         (1+chord*chord*(3002399751580331.0/72057594037927936.0)) <= angle) &&
       (chord > 2 ==> angle == 3537118876014221.0/1125899906842624.0);
+*/
+
+/*@ check lemma acceptance_result_trace_retarget{A,B}:
+      \forall nc_model *model, double *source, double *result,
+              nc_pose *target, nc_pose *actual,
+              real cr, cp, tr, chord, pos, angle;
+        1 <= \at(model->count,A) <= 16 &&
+        budget_trace_inputs_match{A,B}(model,source,result) &&
+        fk_pose_numeric_equal{A,B}(\at(&model->tip,A)) &&
+        fk_pose_numeric_equal{A,B}(target) && fk_pose_numeric_equal{B,A}(target) &&
+        fk_pose_numeric_equal{A,B}(actual) &&
+        acceptance_result_trace{A}(model,source,target,actual,cr,cp,tr,chord,pos,angle) ==>
+        acceptance_result_trace{B}(model,result,target,actual,cr,cp,tr,chord,pos,angle);
 */
 
 /*@ lemma acceptance_rotation_row_square_frame{A,B}: \forall nc_pose *a,nc_pose *t,integer i;
