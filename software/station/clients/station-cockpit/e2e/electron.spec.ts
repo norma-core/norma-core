@@ -1544,6 +1544,7 @@ test('the console is an MCP server: the official client connects, lists the tool
       'servos_list',
       'servos_move',
       'servos_pose',
+      'servos_plan',
       'servos_release',
       'views_list',
       'views_camera',
