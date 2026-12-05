@@ -80,16 +80,17 @@ double nc_clamp(double x, double low, double high) {
     requires \is_finite(a[0]) && \is_finite(b[0]);
     requires \is_finite(a[1]) && \is_finite(b[1]);
     requires \is_finite(a[2]) && \is_finite(b[2]);
-    requires -1e30 <= a[0] <= 1e30 && -1e30 <= b[0] <= 1e30;
-    requires -1e30 <= a[1] <= 1e30 && -1e30 <= b[1] <= 1e30;
-    requires -1e30 <= a[2] <= 1e30 && -1e30 <= b[2] <= 1e30;
+    requires -1e50 <= a[0] <= 1e50 && -1e50 <= b[0] <= 1e50;
+    requires -1e50 <= a[1] <= 1e50 && -1e50 <= b[1] <= 1e50;
+    requires -1e50 <= a[2] <= 1e50 && -1e50 <= b[2] <= 1e50;
     terminates \true; exits \false;
     assigns \nothing;
     ensures \is_finite(\result);
-    ensures -3.1e60 <= \result <= 3.1e60;
+    ensures -3.1e100 <= \result <= 3.1e100;
     ensures a == b ==> \result >= 0.0;
     ensures \abs((real)\result - ((real)a[0]*b[0]+(real)a[1]*b[1]+(real)a[2]*b[2])) <=
         4e-16 * (\abs((real)a[0]*b[0])+\abs((real)a[1]*b[1])+\abs((real)a[2]*b[2])) + 1e-322;
+    ensures dot_legacy_range: -1e30 <= a[0] <= 1e30 && -1e30 <= a[1] <= 1e30 && -1e30 <= a[2] <= 1e30 && -1e30 <= b[0] <= 1e30 && -1e30 <= b[1] <= 1e30 && -1e30 <= b[2] <= 1e30 ==> -3.1e60 <= \result <= 3.1e60;
 */
 double nc_dot(const double a[3], const double b[3]) {
     /* Preserve the original left-associated IEEE operations. The proof bounds
@@ -162,12 +163,13 @@ void nc_cross(const double a[3], const double b[3], double out[3]) {
 /*@ requires \valid_read(a+(0..2)) && \initialized(a+(0..2));
     requires \separated(a+(..), &__fc_errno);
     requires \is_finite(a[0]) && \is_finite(a[1]) && \is_finite(a[2]);
-    requires -1e30 <= a[0] <= 1e30 && -1e30 <= a[1] <= 1e30 && -1e30 <= a[2] <= 1e30;
+    requires -1e50 <= a[0] <= 1e50 && -1e50 <= a[1] <= 1e50 && -1e50 <= a[2] <= 1e50;
     terminates \true; exits \false;
     assigns \nothing;
-    ensures \is_finite(\result) && 0.0 <= \result <= 2e30;
+    ensures \is_finite(\result) && 0.0 <= \result <= 2e50;
     ensures \abs((real)\result * \result - ((real)a[0]*a[0]+(real)a[1]*a[1]+(real)a[2]*a[2])) <=
         1e-15 * ((real)a[0]*a[0]+(real)a[1]*a[1]+(real)a[2]*a[2]) + 1e-321;
+    ensures norm_legacy_range: -1e30 <= a[0] <= 1e30 && -1e30 <= a[1] <= 1e30 && -1e30 <= a[2] <= 1e30 ==> \result <= 2e30;
 */
 double nc_norm(const double a[3]) {
     /* Explicit initialization also makes scalar-call initialization visible to WP. */

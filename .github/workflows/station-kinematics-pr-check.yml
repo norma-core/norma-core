@@ -35,6 +35,8 @@ jobs:
         run: make -C software/station/shared/kinematics CC=${{ matrix.compiler }} all test resources
       - name: Build and test experimental candidate
         run: make -C software/station/shared/kinematics/research/candidate CC=${{ matrix.compiler }} all test
+      - name: Experimental vector numerical bounds
+        run: python3 software/station/shared/kinematics/research/check_norm_contracts.py --library target/ik-c/research-candidate/libnc_ik.so
       - name: Address and undefined behavior sanitizers
         run: |
           make -C software/station/shared/kinematics CC=${{ matrix.compiler }} sanitize
@@ -46,6 +48,7 @@ jobs:
           name: kinematics-resources-${{ matrix.runner }}-${{ matrix.compiler }}
           path: |
             target/ik-c/resources.json
+            target/ik-c/norm-contracts.json
             target/ik-c/*.su
 
   quality:

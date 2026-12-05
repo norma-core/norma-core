@@ -1,6 +1,6 @@
 {
   "status": "experimental research snapshot",
-  "recorded_utc": "2026-12-05T19:08:45.610452+00:00",
+  "recorded_utc": "2026-12-05T19:26:12.525905+00:00",
   "full_core_proof_complete": false,
   "maintained_core": "../src",
   "experimental_candidate": "candidate",
@@ -36,7 +36,15 @@
     "acceptance_root_obligations": 819,
     "acceptance_dependency_audit_complete": true,
     "acceptance_interface_negative_controls": 8,
-    "acceptance_upstream_solver_preconditions_proved": false
+    "acceptance_upstream_solver_preconditions_proved": false,
+    "vector_range_functions": 2,
+    "vector_range_function_obligations": 59,
+    "vector_range_compatibility_obligations": 29,
+    "vector_range_dependency_audit_complete": true,
+    "vector_range_old_contracts_refined": true,
+    "vector_range_negative_controls": 6,
+    "vector_range_numeric_cases": 6196,
+    "rotation_search_function_proved": false
   },
   "limitations": [
     "Counts describe local proof runs; this snapshot does not contain their full generated evidence or constitute full-core certification.",
@@ -52,7 +60,7 @@
     "software/station/shared/kinematics/research/candidate/src/nc_collision.c": "57fd84c85f64efdf2060018b875ba36e5ff96279d7cfda7c2f464641844d75bd",
     "software/station/shared/kinematics/research/candidate/src/nc_internal.h": "78d89e0a65317a338ab09ce500287936f40c62d01406e959ec45527c4e862e4d",
     "software/station/shared/kinematics/research/candidate/src/nc_libm.h": "abe469acdebf55470dc2e0e693a784a220183da64919b69ce4bb39adb35f94e4",
-    "software/station/shared/kinematics/research/candidate/src/nc_math.c": "36c376d7ea2e8afd2ccfd028eca80624873f2a5b3a2807f42daf01864357b1b6",
+    "software/station/shared/kinematics/research/candidate/src/nc_math.c": "ffe8306053be226bc451505324c4710e289eff27875cac82cd038c14038d5a99",
     "software/station/shared/kinematics/research/candidate/src/nc_solver.c": "2e03811ca21df18af91cd51b603526669ee3045bb7bfe125028cf8d708cdea3b",
     "software/station/shared/kinematics/research/candidate/include/nc_batch.h": "14e16f4780874e79f489e59488eaa5bd3d6c470584b5c62395b72405825a3152",
     "software/station/shared/kinematics/research/candidate/include/nc_ik.h": "ba44810d0153c18bc103689a2b0a916f20c7df203fe177ec30dafc98b189d3b3",
@@ -66,7 +74,8 @@
   "publication_changes": [
     "The experimental C solver has documentation-only edits and a relocated license notice. Its executed C tokens are preserved.",
     "Trailing whitespace and one extra final blank line were normalized; C tokens and Lean theorem text are otherwise preserved.",
-    "Only 16 independently proved lemmas needed by the acceptance caller are active assumptions in this candidate; the other 174 remain check-only and retain their separate local proof evidence."
+    "Only 16 independently proved lemmas needed by the acceptance caller are active assumptions in this candidate; the other 174 remain check-only and retain their separate local proof evidence.",
+    "The widened dot/norm contracts preserve the previous caller guarantees, checked by two compatibility wrappers. Executed C is unchanged; the dedicated helper proof used no owned lemma assumptions."
   ],
   "commands": {
     "native": "make -C software/station/shared/kinematics all test resources format-check",
@@ -75,7 +84,8 @@
     "full_proof": "make -C software/station/shared/kinematics proof",
     "budget_trace_definition": "python3 software/station/shared/kinematics/research/check_budget_trace.py",
     "budget_math_interface": "python3 software/station/shared/kinematics/research/check_budget_math_interface.py",
-    "acceptance_math_interface": "python3 software/station/shared/kinematics/research/check_acceptance_math_interface.py"
+    "acceptance_math_interface": "python3 software/station/shared/kinematics/research/check_acceptance_math_interface.py",
+    "vector_numeric_bounds": "python3 software/station/shared/kinematics/research/check_norm_contracts.py --library target/ik-c/research-candidate/libnc_ik.so"
   },
   "publication_policy": {
     "publish_verified_significant_milestones": true,
@@ -84,7 +94,7 @@
     "create_pull_request": false
   },
   "documentation": "../README.md",
-  "documentation_updated_utc": "2026-12-05T19:08:45.610452+00:00",
+  "documentation_updated_utc": "2026-12-05T19:26:12.525905+00:00",
   "performance_documentation": "../README.md#measured-ik-performance",
   "verification_documentation": "../README.md#verification-status"
 }
