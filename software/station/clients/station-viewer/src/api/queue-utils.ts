@@ -57,6 +57,10 @@ export function getQueueType(queueType: drivers.QueueDataType): string | undefin
       return 'victron-smartsolar-mppt';
     case drivers.QueueDataType.QDT_DMESG_RX:
       return 'dmesg';
+    case drivers.QueueDataType.QDT_WIFI_LAMP_RX:
+      return 'wifi-lamp';
+    case drivers.QueueDataType.QDT_WIFI_LAMP_TX:
+      return 'wifi-lamp-tx';
     default:
       return undefined;
   }

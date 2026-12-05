@@ -1,15 +1,14 @@
 /// Generic ST3215 motor calibrator for any robot configuration
-
 use crate::calibrate;
 use crate::presets::*;
-use crate::protocol::{RamRegister, EepromRegister};
+use crate::protocol::{EepromRegister, RamRegister};
 use crate::st3215_proto::{FreezeCalibrationCommand, FreezeMotorArc, InferenceState, TxEnvelope};
 use crate::state::ST3215BusCommunicator;
 use bytes::Bytes;
 use log::info;
 use std::collections::{BTreeSet, HashMap};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
 use tokio::sync::watch;
 use tokio::time::Duration;
 
@@ -62,15 +61,26 @@ impl ST3215Calibrator {
         self.current_step = 0;
     }
 
-    pub async fn next_step(&mut self, phase: &str) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    pub async fn next_step(
+        &mut self,
+        phase: &str,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         self.check_stop().await?;
         self.current_step += 1;
-        info!("Calibration step {}/{}: {}", self.current_step, self.total_steps, phase);
+        info!(
+            "Calibration step {}/{}: {}",
+            self.current_step, self.total_steps, phase
+        );
         self.update_calibration_state(phase, crate::state::CalibrationStatus::InProgress, None);
         Ok(())
     }
 
-    fn update_calibration_state(&self, phase: &str, status: crate::state::CalibrationStatus, error_message: Option<&str>) {
+    fn update_calibration_state(
+        &self,
+        phase: &str,
+        status: crate::state::CalibrationStatus,
+        error_message: Option<&str>,
+    ) {
         self.comm.update_calibration_progress(
             &self.target_bus_serial,
             self.current_step,
@@ -88,14 +98,20 @@ impl ST3215Calibrator {
 
     pub fn mark_failed(&mut self, error: &str) {
         info!("Calibration failed: {}", error);
-        self.update_calibration_state("Failed", crate::state::CalibrationStatus::Failed, Some(error));
+        self.update_calibration_state(
+            "Failed",
+            crate::state::CalibrationStatus::Failed,
+            Some(error),
+        );
     }
 
     pub fn is_stopped(&self) -> bool {
         self.stop_requested.load(Ordering::Relaxed)
     }
 
-    pub async fn save_calibration(&mut self) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    pub async fn save_calibration(
+        &mut self,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         info!("Saving calibration for bus {}", self.target_bus_serial);
 
         const FULL_RANGE: u32 = 4096;
@@ -154,11 +170,17 @@ impl ST3215Calibrator {
         };
         self.comm.send_tx(&envelope);
 
-        info!("Calibration freeze command sent with {} motor arcs", arcs_count);
+        info!(
+            "Calibration freeze command sent with {} motor arcs",
+            arcs_count
+        );
         Ok(())
     }
 
-    pub async fn disable_all_motors_torque(&mut self, motor_ids: &[u8]) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    pub async fn disable_all_motors_torque(
+        &mut self,
+        motor_ids: &[u8],
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         if motor_ids.is_empty() {
             return Ok(());
         }
@@ -169,10 +191,12 @@ impl ST3215Calibrator {
         let command_id = self.next_command_id();
         let motor_writes: Vec<_> = motor_ids
             .iter()
-            .map(|&motor_id| crate::st3215_proto::st3215_sync_write_command::MotorWrite {
-                motor_id: motor_id as u32,
-                value: vec![0].into(), // TorqueEnable = 0
-            })
+            .map(
+                |&motor_id| crate::st3215_proto::st3215_sync_write_command::MotorWrite {
+                    motor_id: motor_id as u32,
+                    value: vec![0].into(), // TorqueEnable = 0
+                },
+            )
             .collect();
 
         let envelope = TxEnvelope {
@@ -202,7 +226,11 @@ impl ST3215Calibrator {
             if let Err(e) = self.disable_all_motors_torque(&active_motors).await {
                 log::error!("Failed to disable torque on stop: {}", e);
             }
-            self.update_calibration_state("Stopped by user", crate::state::CalibrationStatus::Stopped, None);
+            self.update_calibration_state(
+                "Stopped by user",
+                crate::state::CalibrationStatus::Stopped,
+                None,
+            );
             Err("Calibration stopped by user".into())
         } else {
             Ok(())
@@ -214,7 +242,10 @@ impl ST3215Calibrator {
         Bytes::from(self.command_counter.to_le_bytes().to_vec())
     }
 
-    async fn wait_for_command_result(&mut self, command_id: &Bytes) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    async fn wait_for_command_result(
+        &mut self,
+        command_id: &Bytes,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let timeout = Duration::from_secs(5);
         let deadline = tokio::time::Instant::now() + timeout;
 
@@ -246,7 +277,12 @@ impl ST3215Calibrator {
         }
     }
 
-    async fn send_write(&mut self, motor_id: u8, address: u8, value: Vec<u8>) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    async fn send_write(
+        &mut self,
+        motor_id: u8,
+        address: u8,
+        value: Vec<u8>,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         let command_id = self.next_command_id();
         let envelope = TxEnvelope {
             monotonic_stamp_ns: normfs_time::monotonic_stamp_ns(),
@@ -265,7 +301,12 @@ impl ST3215Calibrator {
         self.wait_for_command_result(&command_id).await
     }
 
-    pub async fn send_write_verified(&mut self, motor_id: u8, address: u8, value: Vec<u8>) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    pub async fn send_write_verified(
+        &mut self,
+        motor_id: u8,
+        address: u8,
+        value: Vec<u8>,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         // Send the write
         self.send_write(motor_id, address, value.clone()).await?;
 
@@ -304,7 +345,12 @@ impl ST3215Calibrator {
         }
     }
 
-    async fn send_eeprom_write(&mut self, motor_id: u8, address: u8, value: Vec<u8>) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    async fn send_eeprom_write(
+        &mut self,
+        motor_id: u8,
+        address: u8,
+        value: Vec<u8>,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         // Unlock EEPROM
         self.unlock_eeprom(motor_id).await?;
 
@@ -346,9 +392,15 @@ impl ST3215Calibrator {
         self.lock_eeprom(motor_id).await
     }
 
-    pub async fn send_eeprom_write_verified(&mut self, motor_id: u8, address: u8, value: Vec<u8>) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    pub async fn send_eeprom_write_verified(
+        &mut self,
+        motor_id: u8,
+        address: u8,
+        value: Vec<u8>,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         // Send the EEPROM write
-        self.send_eeprom_write(motor_id, address, value.clone()).await?;
+        self.send_eeprom_write(motor_id, address, value.clone())
+            .await?;
 
         // Wait for value to appear in EEPROM registers
         let timeout = Duration::from_secs(5);
@@ -385,15 +437,26 @@ impl ST3215Calibrator {
         }
     }
 
-    pub async fn unlock_eeprom(&mut self, motor_id: u8) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-        self.send_write_verified(motor_id, RamRegister::Lock.address(), vec![0]).await
+    pub async fn unlock_eeprom(
+        &mut self,
+        motor_id: u8,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        self.send_write_verified(motor_id, RamRegister::Lock.address(), vec![0])
+            .await
     }
 
-    pub async fn lock_eeprom(&mut self, motor_id: u8) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-        self.send_write_verified(motor_id, RamRegister::Lock.address(), vec![1]).await
+    pub async fn lock_eeprom(
+        &mut self,
+        motor_id: u8,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        self.send_write_verified(motor_id, RamRegister::Lock.address(), vec![1])
+            .await
     }
 
-    pub async fn send_reset(&mut self, motor_id: u8) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    pub async fn send_reset(
+        &mut self,
+        motor_id: u8,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         info!("Motor {} - Sending reset command", motor_id);
 
         // Unlock EEPROM, send reset, lock EEPROM
@@ -421,7 +484,12 @@ impl ST3215Calibrator {
         tokio::time::sleep(Duration::from_millis(100)).await;
 
         // Write offset=0 to EEPROM (handles its own unlock/lock)
-        self.send_eeprom_write_verified(motor_id, EepromRegister::Offset.address(), 0i16.to_le_bytes().to_vec()).await?;
+        self.send_eeprom_write_verified(
+            motor_id,
+            EepromRegister::Offset.address(),
+            0i16.to_le_bytes().to_vec(),
+        )
+        .await?;
 
         // Wait for offset to become 0 in motor state
         let timeout = Duration::from_secs(3);
@@ -457,64 +525,155 @@ impl ST3215Calibrator {
         }
     }
 
-    pub async fn set_torque(&mut self, motor_id: u8, enable: u8) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-        self.send_write_verified(motor_id, RamRegister::TorqueEnable.address(), vec![enable]).await
+    pub async fn set_torque(
+        &mut self,
+        motor_id: u8,
+        enable: u8,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        self.send_write_verified(motor_id, RamRegister::TorqueEnable.address(), vec![enable])
+            .await
     }
 
-    async fn set_position(&mut self, motor_id: u8, position: u16) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    async fn set_position(
+        &mut self,
+        motor_id: u8,
+        position: u16,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         // Set speed and acceleration before position command
-        self.send_write_verified(motor_id, RamRegister::GoalSpeed.address(), CALIBRATION_SPEED.to_le_bytes().to_vec()).await?;
-        self.send_write_verified(motor_id, RamRegister::Acc.address(), vec![CALIBRATION_ACCEL]).await?;
+        self.send_write_verified(
+            motor_id,
+            RamRegister::GoalSpeed.address(),
+            CALIBRATION_SPEED.to_le_bytes().to_vec(),
+        )
+        .await?;
+        self.send_write_verified(
+            motor_id,
+            RamRegister::Acc.address(),
+            vec![CALIBRATION_ACCEL],
+        )
+        .await?;
         // Command position
-        self.send_write_verified(motor_id, RamRegister::GoalPosition.address(), position.to_le_bytes().to_vec()).await
+        self.send_write_verified(
+            motor_id,
+            RamRegister::GoalPosition.address(),
+            position.to_le_bytes().to_vec(),
+        )
+        .await
     }
 
-    pub async fn prepare_motor(&mut self, motor_id: u8, max_motors_cnt: u8) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    pub async fn prepare_motor(
+        &mut self,
+        motor_id: u8,
+        max_motors_cnt: u8,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         info!("Motor {} - Preparing", motor_id);
 
         self.send_reset(motor_id).await?;
         tokio::time::sleep(Duration::from_millis(100)).await;
 
         let pid = pid_config_for_motor_count(max_motors_cnt);
-        info!("Motor {} - Setting EEPROM parameters (PID: p={}, i={}, d={})", motor_id, pid.p, pid.i, pid.d);
-        self.send_eeprom_write_verified(motor_id, EepromRegister::Mode.address(), vec![0]).await?;
-        self.send_eeprom_write_verified(motor_id, EepromRegister::PCoef.address(), vec![pid.p]).await?;
-        self.send_eeprom_write_verified(motor_id, EepromRegister::ICoef.address(), vec![pid.i]).await?;
-        self.send_eeprom_write_verified(motor_id, EepromRegister::DCoef.address(), vec![pid.d]).await?;
-        self.send_eeprom_write_verified(motor_id, EepromRegister::ReturnDelay.address(), vec![0]).await?;
+        info!(
+            "Motor {} - Setting EEPROM parameters (PID: p={}, i={}, d={})",
+            motor_id, pid.p, pid.i, pid.d
+        );
+        self.send_eeprom_write_verified(motor_id, EepromRegister::Mode.address(), vec![0])
+            .await?;
+        self.send_eeprom_write_verified(motor_id, EepromRegister::PCoef.address(), vec![pid.p])
+            .await?;
+        self.send_eeprom_write_verified(motor_id, EepromRegister::ICoef.address(), vec![pid.i])
+            .await?;
+        self.send_eeprom_write_verified(motor_id, EepromRegister::DCoef.address(), vec![pid.d])
+            .await?;
+        self.send_eeprom_write_verified(motor_id, EepromRegister::ReturnDelay.address(), vec![0])
+            .await?;
 
         info!("Motor {} - Setting RAM parameters", motor_id);
-        self.send_write_verified(motor_id, RamRegister::TorqueEnable.address(), vec![0]).await?;
-        self.send_eeprom_write_verified(motor_id, EepromRegister::MaxTorque.address(), CALIBRATION_TORQUE_LIMIT.to_le_bytes().to_vec()).await?;
-        self.send_write_verified(motor_id, RamRegister::GoalSpeed.address(), CALIBRATION_SPEED.to_le_bytes().to_vec()).await?;
-        self.send_write_verified(motor_id, RamRegister::Acc.address(), vec![CALIBRATION_ACCEL]).await?;
-        self.send_write_verified(motor_id, RamRegister::TorqueLimit.address(), CALIBRATION_TORQUE_LIMIT.to_le_bytes().to_vec()).await?;
+        self.send_write_verified(motor_id, RamRegister::TorqueEnable.address(), vec![0])
+            .await?;
+        self.send_eeprom_write_verified(
+            motor_id,
+            EepromRegister::MaxTorque.address(),
+            CALIBRATION_TORQUE_LIMIT.to_le_bytes().to_vec(),
+        )
+        .await?;
+        self.send_write_verified(
+            motor_id,
+            RamRegister::GoalSpeed.address(),
+            CALIBRATION_SPEED.to_le_bytes().to_vec(),
+        )
+        .await?;
+        self.send_write_verified(
+            motor_id,
+            RamRegister::Acc.address(),
+            vec![CALIBRATION_ACCEL],
+        )
+        .await?;
+        self.send_write_verified(
+            motor_id,
+            RamRegister::TorqueLimit.address(),
+            CALIBRATION_TORQUE_LIMIT.to_le_bytes().to_vec(),
+        )
+        .await?;
 
         Ok(())
     }
 
-    pub async fn cleanup_motor(&mut self, motor_id: u8) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-        self.send_eeprom_write(motor_id, EepromRegister::MaxTorque.address(), DEFAULT_MAX_TORQUE.to_le_bytes().to_vec()).await?;
-        self.send_eeprom_write(motor_id, EepromRegister::ProtectionCurrent.address(), DEFAULT_PROTECTION_CURRENT.to_le_bytes().to_vec()).await?;
-        self.send_eeprom_write(motor_id, EepromRegister::OverloadTorque.address(), vec![DEFAULT_OVERLOAD_TORQUE]).await?;
-        self.send_eeprom_write(motor_id, EepromRegister::Offset.address(), vec![0,0]).await?;
+    pub async fn cleanup_motor(
+        &mut self,
+        motor_id: u8,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        self.send_eeprom_write(
+            motor_id,
+            EepromRegister::MaxTorque.address(),
+            DEFAULT_MAX_TORQUE.to_le_bytes().to_vec(),
+        )
+        .await?;
+        self.send_eeprom_write(
+            motor_id,
+            EepromRegister::ProtectionCurrent.address(),
+            DEFAULT_PROTECTION_CURRENT.to_le_bytes().to_vec(),
+        )
+        .await?;
+        self.send_eeprom_write(
+            motor_id,
+            EepromRegister::OverloadTorque.address(),
+            vec![DEFAULT_OVERLOAD_TORQUE],
+        )
+        .await?;
+        self.send_eeprom_write(motor_id, EepromRegister::Offset.address(), vec![0, 0])
+            .await?;
 
-        self.send_write(motor_id, RamRegister::GoalSpeed.address(), vec![0,0]).await?;
-        self.send_write(motor_id, RamRegister::Acc.address(), vec![DEFAULT_ACCEL]).await?;
-        self.send_write(motor_id, RamRegister::TorqueLimit.address(), DEFAULT_TORQUE_LIMIT.to_le_bytes().to_vec()).await?;
+        self.send_write(motor_id, RamRegister::GoalSpeed.address(), vec![0, 0])
+            .await?;
+        self.send_write(motor_id, RamRegister::Acc.address(), vec![DEFAULT_ACCEL])
+            .await?;
+        self.send_write(
+            motor_id,
+            RamRegister::TorqueLimit.address(),
+            DEFAULT_TORQUE_LIMIT.to_le_bytes().to_vec(),
+        )
+        .await?;
 
         Ok(())
     }
 
-    pub async fn read_encoder_position(&mut self, motor_id: u8) -> Result<u16, Box<dyn std::error::Error + Send + Sync>> {
+    pub async fn read_encoder_position(
+        &mut self,
+        motor_id: u8,
+    ) -> Result<u16, Box<dyn std::error::Error + Send + Sync>> {
         if self.inference_rx.changed().await.is_ok() {
             let state = self.inference_rx.borrow().clone();
             if let Some(bus) = state.buses.iter().find(|b| {
-                b.bus.as_ref().map(|bus| bus.serial_number.as_str()) == Some(&self.target_bus_serial)
+                b.bus.as_ref().map(|bus| bus.serial_number.as_str())
+                    == Some(&self.target_bus_serial)
             }) {
                 if let Some(motor) = bus.motors.iter().find(|m| m.id == motor_id as u32) {
                     if motor.state.len() <= RamRegister::PresentPosition.address() as usize + 1 {
-                        log::warn!("Motor {} - State size too small to read position. Got {} bytes", motor_id, motor.state.len());
+                        log::warn!(
+                            "Motor {} - State size too small to read position. Got {} bytes",
+                            motor_id,
+                            motor.state.len()
+                        );
                         return Err("Failed to read position".into());
                     }
                     let displayed = crate::protocol::get_motor_position(&motor.state);
@@ -536,7 +695,10 @@ impl ST3215Calibrator {
         }
     }
 
-    pub async fn wait_for_stall(&mut self, motor_id: u8) -> Result<u16, Box<dyn std::error::Error + Send + Sync>> {
+    pub async fn wait_for_stall(
+        &mut self,
+        motor_id: u8,
+    ) -> Result<u16, Box<dyn std::error::Error + Send + Sync>> {
         info!("Motor {} - Waiting for stall", motor_id);
 
         let start_stamp = normfs_time::monotonic_stamp_ns();
@@ -554,13 +716,26 @@ impl ST3215Calibrator {
                 let state = self.inference_rx.borrow().clone();
 
                 if let Some(bus) = state.buses.iter().find(|b| {
-                    b.bus.as_ref().map(|bus| bus.serial_number.as_str()) == Some(&self.target_bus_serial)
+                    b.bus.as_ref().map(|bus| bus.serial_number.as_str())
+                        == Some(&self.target_bus_serial)
                 }) {
                     if let Some(motor) = bus.motors.iter().find(|m| m.id == motor_id as u32) {
                         if motor.error.is_some() {
                             log::warn!("Motor {} in error state, recovering", motor_id);
-                            let _ = self.send_write_verified(motor_id, RamRegister::TorqueEnable.address(), vec![0]).await;
-                            let _ = self.send_write_verified(motor_id, RamRegister::TorqueEnable.address(), vec![1]).await;
+                            let _ = self
+                                .send_write_verified(
+                                    motor_id,
+                                    RamRegister::TorqueEnable.address(),
+                                    vec![0],
+                                )
+                                .await;
+                            let _ = self
+                                .send_write_verified(
+                                    motor_id,
+                                    RamRegister::TorqueEnable.address(),
+                                    vec![1],
+                                )
+                                .await;
                             continue;
                         }
 
@@ -581,9 +756,16 @@ impl ST3215Calibrator {
                         // Extract motor data without individual size checks
                         let velocity = crate::protocol::get_motor_velocity(&motor.state);
                         let displayed_position = crate::protocol::get_motor_position(&motor.state);
-                        let offset = i16::from_le_bytes([motor.state[offset_addr], motor.state[offset_addr + 1]]);
-                        let encoder_position = ((displayed_position as i32 + offset as i32 + 4096) % 4096) as u16;
-                        self.motor_positions.entry(motor_id).or_insert_with(BTreeSet::new).insert(encoder_position);
+                        let offset = i16::from_le_bytes([
+                            motor.state[offset_addr],
+                            motor.state[offset_addr + 1],
+                        ]);
+                        let encoder_position =
+                            ((displayed_position as i32 + offset as i32 + 4096) % 4096) as u16;
+                        self.motor_positions
+                            .entry(motor_id)
+                            .or_insert_with(BTreeSet::new)
+                            .insert(encoder_position);
 
                         if start_position.is_none() {
                             start_position = Some(displayed_position);
@@ -593,7 +775,9 @@ impl ST3215Calibrator {
                             total_fresh_reads += 1;
                         }
 
-                        let displacement = (displayed_position as i32 - start_position.unwrap() as i32).unsigned_abs();
+                        let displacement = (displayed_position as i32
+                            - start_position.unwrap() as i32)
+                            .unsigned_abs();
                         let displaced = displacement >= MIN_DISPLACEMENT;
 
                         if startup_steps >= MOTOR_STARTUP_STEPS {
@@ -603,7 +787,8 @@ impl ST3215Calibrator {
                                         first_stale_stamp = Some(current_stamp);
                                     }
 
-                                    let stale_duration_ms = (current_stamp - first_stale_stamp.unwrap()) / 1_000_000;
+                                    let stale_duration_ms =
+                                        (current_stamp - first_stale_stamp.unwrap()) / 1_000_000;
                                     if stale_duration_ms >= 100 {
                                         stable_count += 1;
                                     }
@@ -617,7 +802,10 @@ impl ST3215Calibrator {
                                 }
 
                                 if stable_count > SKIP_INITIAL_SAMPLES {
-                                    info!("Motor {} - Stalled at position {}", motor_id, displayed_position);
+                                    info!(
+                                        "Motor {} - Stalled at position {}",
+                                        motor_id, displayed_position
+                                    );
                                     return Ok(displayed_position);
                                 }
                             } else if total_fresh_reads >= MAX_READS_WITHOUT_DISPLACEMENT {
@@ -634,7 +822,11 @@ impl ST3215Calibrator {
         }
     }
 
-    pub async fn find_min(&mut self, motor_id: u8, torque_after: u8) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    pub async fn find_min(
+        &mut self,
+        motor_id: u8,
+        torque_after: u8,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         info!("Motor {} - Finding minimum position", motor_id);
         self.check_stop().await?;
 
@@ -649,8 +841,12 @@ impl ST3215Calibrator {
         }
         new_offset = new_offset.clamp(-2047, 2047);
 
-        self.send_eeprom_write_verified(motor_id, EepromRegister::Offset.address(),
-            new_offset.to_le_bytes().to_vec()).await?;
+        self.send_eeprom_write_verified(
+            motor_id,
+            EepromRegister::Offset.address(),
+            new_offset.to_le_bytes().to_vec(),
+        )
+        .await?;
 
         let mut current_target = 4095 - SAFE_OFFSET;
         let mut final_pos;
@@ -678,7 +874,11 @@ impl ST3215Calibrator {
         Ok(())
     }
 
-    pub async fn find_max(&mut self, motor_id: u8, torque_after: u8) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    pub async fn find_max(
+        &mut self,
+        motor_id: u8,
+        torque_after: u8,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         info!("Motor {} - Finding maximum position", motor_id);
         self.check_stop().await?;
 
@@ -693,8 +893,12 @@ impl ST3215Calibrator {
         }
         new_offset = new_offset.clamp(-2047, 2047);
 
-        self.send_eeprom_write_verified(motor_id, EepromRegister::Offset.address(),
-            new_offset.to_le_bytes().to_vec()).await?;
+        self.send_eeprom_write_verified(
+            motor_id,
+            EepromRegister::Offset.address(),
+            new_offset.to_le_bytes().to_vec(),
+        )
+        .await?;
 
         let mut current_target = SAFE_OFFSET;
         let mut final_pos;
@@ -721,13 +925,22 @@ impl ST3215Calibrator {
         Ok(())
     }
 
-    pub async fn shift(&mut self, motor_id: u8, steps: i16, torque_after: u8) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    pub async fn shift(
+        &mut self,
+        motor_id: u8,
+        steps: i16,
+        torque_after: u8,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         info!("Motor {} - Shifting by {} steps", motor_id, steps);
         self.check_stop().await?;
 
         let current_encoder = self.read_encoder_position(motor_id).await?;
 
-        let start_position = if steps >= 0 { SAFE_OFFSET as i32 } else { 4095 - SAFE_OFFSET as i32 };
+        let start_position = if steps >= 0 {
+            SAFE_OFFSET as i32
+        } else {
+            4095 - SAFE_OFFSET as i32
+        };
         let mut new_offset = (current_encoder as i32 - start_position) as i16;
 
         if new_offset > 2047 {
@@ -737,15 +950,21 @@ impl ST3215Calibrator {
         }
         new_offset = new_offset.clamp(-2047, 2047);
 
-        self.send_eeprom_write_verified(motor_id, EepromRegister::Offset.address(),
-            new_offset.to_le_bytes().to_vec()).await?;
+        self.send_eeprom_write_verified(
+            motor_id,
+            EepromRegister::Offset.address(),
+            new_offset.to_le_bytes().to_vec(),
+        )
+        .await?;
 
         let target_displayed = (start_position as i32 + steps as i32).clamp(0, 4095) as u16;
         let step_size = CALIBRATION_STEP as i32;
         let mut current_pos = start_position as u16;
         let direction = if steps > 0 { 1 } else { -1 };
 
-        while (direction > 0 && current_pos < target_displayed) || (direction < 0 && current_pos > target_displayed) {
+        while (direction > 0 && current_pos < target_displayed)
+            || (direction < 0 && current_pos > target_displayed)
+        {
             let next_step = if direction > 0 {
                 ((current_pos as i32 + step_size).min(target_displayed as i32)) as u16
             } else {
@@ -762,15 +981,25 @@ impl ST3215Calibrator {
         Ok(())
     }
 
-    pub async fn go_to_float_position(&mut self, motor_id: u8, float_pos: f32, torque_after: u8) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-        info!("Motor {} - Moving to float position {}", motor_id, float_pos);
+    pub async fn go_to_float_position(
+        &mut self,
+        motor_id: u8,
+        float_pos: f32,
+        torque_after: u8,
+    ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+        info!(
+            "Motor {} - Moving to float position {}",
+            motor_id, float_pos
+        );
         self.check_stop().await?;
 
         // Clamp float position to [0.0, 1.0]
         let float_pos = float_pos.clamp(0.0, 1.0);
 
         // Get recorded positions and calculate arc
-        let positions = self.motor_positions.get(&motor_id)
+        let positions = self
+            .motor_positions
+            .get(&motor_id)
             .ok_or("No recorded positions for motor")?;
 
         if positions.is_empty() {
@@ -778,7 +1007,12 @@ impl ST3215Calibrator {
         }
 
         // Print all recorded positions before arc calculation
-        info!("Motor {} - Recorded {} positions: {:?}", motor_id, positions.len(), positions);
+        info!(
+            "Motor {} - Recorded {} positions: {:?}",
+            motor_id,
+            positions.len(),
+            positions
+        );
 
         let arc = calibrate::calculate_arc(positions);
 
@@ -801,12 +1035,18 @@ impl ST3215Calibrator {
         let offset = (midpoint as i32 - 2048) as i16;
         let offset_clamped = offset.clamp(-2047, 2047);
 
-        info!("Motor {} - Arc: min={}, max={}, midpoint={}, range={}, offset={}",
-            motor_id, arc.min, arc.max, midpoint, range, offset_clamped);
+        info!(
+            "Motor {} - Arc: min={}, max={}, midpoint={}, range={}, offset={}",
+            motor_id, arc.min, arc.max, midpoint, range, offset_clamped
+        );
 
         // Write offset to EEPROM to center the arc at 2048
-        self.send_eeprom_write_verified(motor_id, EepromRegister::Offset.address(),
-            offset_clamped.to_le_bytes().to_vec()).await?;
+        self.send_eeprom_write_verified(
+            motor_id,
+            EepromRegister::Offset.address(),
+            offset_clamped.to_le_bytes().to_vec(),
+        )
+        .await?;
 
         // Calculate goal position in the new offset coordinate system
         // float_pos = 0.5 -> 2048 (center)
@@ -815,7 +1055,10 @@ impl ST3215Calibrator {
         let goal_offset = ((float_pos - 0.5) * range as f32) as i32;
         let goal_pos = ((2048 + goal_offset) & 0xFFF) as u16;
 
-        info!("Motor {} - Float position {} -> goal position {}", motor_id, float_pos, goal_pos);
+        info!(
+            "Motor {} - Float position {} -> goal position {}",
+            motor_id, float_pos, goal_pos
+        );
 
         self.set_position(motor_id, goal_pos).await?;
 

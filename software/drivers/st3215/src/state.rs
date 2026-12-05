@@ -4,9 +4,9 @@ use log::warn;
 use normfs::NormFS;
 use normfs::UintN;
 use prost::Message;
-use std::{collections::HashMap, sync::Arc};
+use station_iface::{enqueue_with, try_enqueue_with, Backpressure, SnapshotGate, WRITE_TIMEOUT};
 use std::sync::atomic::AtomicBool;
-use station_iface::{Backpressure, SnapshotGate, WRITE_TIMEOUT, enqueue_with, try_enqueue_with};
+use std::{collections::HashMap, sync::Arc};
 
 type MotorBounds = HashMap<String, HashMap<u32, (u32, u32, bool)>>;
 type CalibrationStops = HashMap<String, Arc<AtomicBool>>;
@@ -68,7 +68,9 @@ impl ST3215BusCommunicator {
     }
 
     pub fn set_calibration_stop(&self, bus_serial: &str, stop_flag: Arc<AtomicBool>) {
-        self.calibration_stops.write().insert(bus_serial.to_string(), stop_flag);
+        self.calibration_stops
+            .write()
+            .insert(bus_serial.to_string(), stop_flag);
     }
 
     pub fn get_calibration_stop(&self, bus_serial: &str) -> Option<Arc<AtomicBool>> {
@@ -90,7 +92,10 @@ impl ST3215BusCommunicator {
     ) {
         log::info!(
             "update_calibration_progress called: bus='{}', status={:?}, step={}/{}",
-            bus_serial, status, current_step, total_steps
+            bus_serial,
+            status,
+            current_step,
+            total_steps
         );
 
         // Update InferenceState with calibration progress
@@ -98,21 +103,37 @@ impl ST3215BusCommunicator {
             let mut state = self.state.write();
             log::info!(
                 "InferenceState has {} buses, looking for '{}'",
-                state.state.buses.len(), bus_serial
+                state.state.buses.len(),
+                bus_serial
             );
-            if let Some(bus_state) = state.state.buses.iter_mut().find(|b| {
-                b.bus.as_ref().map(|b| b.serial_number.as_str()) == Some(bus_serial)
-            }) {
+            if let Some(bus_state) = state
+                .state
+                .buses
+                .iter_mut()
+                .find(|b| b.bus.as_ref().map(|b| b.serial_number.as_str()) == Some(bus_serial))
+            {
                 log::info!(
                     "Updating auto_calibration for bus '{}': status={:?}, step={}/{}, phase='{}'",
-                    bus_serial, status, current_step, total_steps, phase
+                    bus_serial,
+                    status,
+                    current_step,
+                    total_steps,
+                    phase
                 );
                 bus_state.auto_calibration = Some(st3215_proto::AutoCalibrationState {
                     status: match status {
-                        CalibrationStatus::InProgress => st3215_proto::auto_calibration_state::Status::InProgress as i32,
-                        CalibrationStatus::Done => st3215_proto::auto_calibration_state::Status::Done as i32,
-                        CalibrationStatus::Failed => st3215_proto::auto_calibration_state::Status::Failed as i32,
-                        CalibrationStatus::Stopped => st3215_proto::auto_calibration_state::Status::Stopped as i32,
+                        CalibrationStatus::InProgress => {
+                            st3215_proto::auto_calibration_state::Status::InProgress as i32
+                        }
+                        CalibrationStatus::Done => {
+                            st3215_proto::auto_calibration_state::Status::Done as i32
+                        }
+                        CalibrationStatus::Failed => {
+                            st3215_proto::auto_calibration_state::Status::Failed as i32
+                        }
+                        CalibrationStatus::Stopped => {
+                            st3215_proto::auto_calibration_state::Status::Stopped as i32
+                        }
                     },
                     current_step,
                     total_steps,
@@ -120,7 +141,10 @@ impl ST3215BusCommunicator {
                     error_message: error_message.unwrap_or("").to_string(),
                 });
             } else {
-                warn!("Bus '{}' not found in InferenceState when updating calibration progress", bus_serial);
+                warn!(
+                    "Bus '{}' not found in InferenceState when updating calibration progress",
+                    bus_serial
+                );
             }
             state.state.last_inference_queue_ptr = self.get_last_inference_id_bytes();
         }
@@ -133,9 +157,12 @@ impl ST3215BusCommunicator {
         // Update InferenceState to set auto_calibration to None
         {
             let mut state = self.state.write();
-            if let Some(bus_state) = state.state.buses.iter_mut().find(|b| {
-                b.bus.as_ref().map(|b| b.serial_number.as_str()) == Some(bus_serial)
-            }) {
+            if let Some(bus_state) = state
+                .state
+                .buses
+                .iter_mut()
+                .find(|b| b.bus.as_ref().map(|b| b.serial_number.as_str()) == Some(bus_serial))
+            {
                 bus_state.auto_calibration = None;
             }
             state.state.last_inference_queue_ptr = self.get_last_inference_id_bytes();
@@ -391,9 +418,7 @@ impl ST3215BusCommunicator {
         range_freezed: bool,
     ) {
         let mut bounds = self.bounds.write();
-        let bus_bounds = bounds
-            .entry(bus_serial.to_string())
-            .or_default();
+        let bus_bounds = bounds.entry(bus_serial.to_string()).or_default();
         bus_bounds.insert(motor_id, (min_angle, max_angle, range_freezed));
     }
 
@@ -444,7 +469,11 @@ impl ST3215BusCommunicator {
                     .find(|b| b.bus.as_ref().map(|b| &b.port_name) == Some(&bus_info.port_name))
                 {
                     for motor_write in &sync_write.motors {
-                        if let Some(motor_state) = bus_state.motors.iter_mut().find(|m| m.id == motor_write.motor_id) {
+                        if let Some(motor_state) = bus_state
+                            .motors
+                            .iter_mut()
+                            .find(|m| m.id == motor_write.motor_id)
+                        {
                             motor_state.last_command = Some(st3215_proto::InferenceCommandState {
                                 command: Some(command.clone()),
                                 result: result as i32,

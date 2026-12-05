@@ -14,7 +14,6 @@ class TestFieldBuilder(unittest.TestCase):
         self.fields_list = []
         self.src = parser.Message(start=0, end=0, name=parser.ScopedName("TestMessage"))
         self.scope = {"TestScope"}
-        self.wire_name = "TestWire"
         self.writer_struct_name = "TestWriter"
         self.reader_struct_name = "TestReader"
 
@@ -30,7 +29,6 @@ class TestFieldBuilder(unittest.TestCase):
             self.fields_list,
             self.src,
             self.scope,
-            self.wire_name,
             self.writer_struct_name,
             self.reader_struct_name,
         )
@@ -50,7 +48,6 @@ class TestFieldBuilder(unittest.TestCase):
             self.fields_list,
             self.src,
             self.scope,
-            self.wire_name,
             self.writer_struct_name,
             self.reader_struct_name,
         )
@@ -71,7 +68,6 @@ class TestFieldBuilder(unittest.TestCase):
             self.fields_list,
             self.src,
             self.scope,
-            self.wire_name,
             self.writer_struct_name,
             self.reader_struct_name,
         )
@@ -91,7 +87,6 @@ class TestFieldBuilder(unittest.TestCase):
             self.fields_list,
             self.src,
             self.scope,
-            self.wire_name,
             self.writer_struct_name,
             self.reader_struct_name,
         )
@@ -103,10 +98,9 @@ class TestFieldBuilder(unittest.TestCase):
         field = parser.fields.NormalField(start=0, end=0, repeated=False, optional=False, required=False, f_type=None, f_name="", index=0)
         field.f_name = "test_field"
         field.f_type = parser.FieldType(src="unknown", is_scalar=False, is_bytes=False, name=None, scope=parser.ScopedName(""))
-        with self.assertRaises(TypeError):
+        with self.assertRaisesRegex(TypeError, "Unsupported repeated field type"):
             FieldBuilder.create_repeated_field(
                 field,
-                self.wire_name,
                 self.scope,
                 self.writer_struct_name,
                 self.reader_struct_name,
@@ -116,10 +110,9 @@ class TestFieldBuilder(unittest.TestCase):
         field = parser.fields.NormalField(start=0, end=0, repeated=False, optional=False, required=False, f_type=None, f_name="", index=0)
         field.f_name = "test_field"
         field.f_type = parser.FieldType(src="unknown", is_scalar=False, is_bytes=False, name=None, scope=parser.ScopedName(""))
-        with self.assertRaises(TypeError):
+        with self.assertRaisesRegex(TypeError, "Unsupported field type"):
             FieldBuilder.create_single_field(
                 field,
-                self.wire_name,
                 self.scope,
                 self.writer_struct_name,
                 self.reader_struct_name,
@@ -129,10 +122,9 @@ class TestFieldBuilder(unittest.TestCase):
         field = parser.fields.OneOfField(start=0, end=0, f_type=None, f_name="", index=0)
         field.f_name = "test_field"
         field.f_type = parser.FieldType(src="unknown", is_scalar=False, is_bytes=False, name=None, scope=parser.ScopedName(""))
-        with self.assertRaises(TypeError):
+        with self.assertRaisesRegex(TypeError, "Unsupported oneof field type"):
             FieldBuilder.create_one_of_field(
                 field,
-                self.wire_name,
                 self.scope,
                 self.writer_struct_name,
                 self.reader_struct_name,

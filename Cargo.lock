@@ -48,7 +48,7 @@ dependencies = [
 
 [[package]]
 name = "airgradient-open-air-o-1pst"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.12"
 dependencies = [
  "bytes",
  "log",
@@ -128,7 +128,7 @@ dependencies = [
 
 [[package]]
 name = "arduino-nicla-sense-env"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.12"
 dependencies = [
  "bytes",
  "i2c-async",
@@ -143,7 +143,7 @@ dependencies = [
 
 [[package]]
 name = "arduino-nicla-sense-me"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.12"
 dependencies = [
  "bytes",
  "log",
@@ -290,6 +290,12 @@ name = "cfg-if"
 version = "1.0.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2fd1289c04a9ea8cb22300a459a72a385d7c73d3259e2ed7dcb2af674838cfa9"
+
+[[package]]
+name = "cfg_aliases"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fd16c4719339c4530435d38e511904438d07cce7950afa3718a84ac36c10e89e"
 
 [[package]]
 name = "cfg_aliases"
@@ -583,7 +589,7 @@ dependencies = [
 
 [[package]]
 name = "dmesg"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.12"
 dependencies = [
  "bytes",
  "libc",
@@ -626,6 +632,17 @@ name = "either"
 version = "1.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "48c757948c5ede0e46177b7add2e67155f70e33c07fea8284df6576da70b3719"
+
+[[package]]
+name = "enumn"
+version = "0.1.14"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2f9ed6b3789237c8a0c1c505af1c7eb2c560df6186f01b098c3a1064ea532f38"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.106",
+]
 
 [[package]]
 name = "env_logger"
@@ -926,7 +943,7 @@ checksum = "7f24254aa9a54b5c858eaee2f5bccdb46aaf0e486a595ed5fd8f86ba55232a70"
 
 [[package]]
 name = "hikmicro-thermal"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.12"
 dependencies = [
  "bytes",
  "libc",
@@ -1228,7 +1245,7 @@ dependencies = [
 
 [[package]]
 name = "ina226"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.12"
 dependencies = [
  "bytes",
  "i2c-async",
@@ -1253,7 +1270,7 @@ dependencies = [
 
 [[package]]
 name = "inferences"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.12"
 dependencies = [
  "bytes",
  "lazy_static",
@@ -1532,7 +1549,7 @@ dependencies = [
 
 [[package]]
 name = "motors-mirroring"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.12"
 dependencies = [
  "bytes",
  "log",
@@ -1565,13 +1582,25 @@ dependencies = [
 
 [[package]]
 name = "nix"
+version = "0.28.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ab2156c4fce2f8df6c499cc1c763e4394b7482525bf2a9701c9d79d215f519e4"
+dependencies = [
+ "bitflags 2.9.4",
+ "cfg-if",
+ "cfg_aliases 0.1.1",
+ "libc",
+]
+
+[[package]]
+name = "nix"
 version = "0.29.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "71e2746dc3a24dd78b3cfcb7be93368c6de9963d30f43a6a73998a9cf4b17b46"
 dependencies = [
  "bitflags 2.9.4",
  "cfg-if",
- "cfg_aliases",
+ "cfg_aliases 0.2.1",
  "libc",
 ]
 
@@ -1587,9 +1616,9 @@ dependencies = [
 
 [[package]]
 name = "norm-uvc-src"
-version = "0.3.0-nc"
+version = "0.4.0-nc"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b1a6f448c5f1b7dcce6912046ae1f1b882c3609a4ddd0604de0cba001a21be70"
+checksum = "e042c7aceb91db96ff27c98bef61442b9067ead6603ab7b75e85170959c982d9"
 dependencies = [
  "cc",
  "libusb1-sys",
@@ -1597,9 +1626,9 @@ dependencies = [
 
 [[package]]
 name = "norm-uvc-sys"
-version = "0.3.0-nc"
+version = "0.4.0-nc"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "30b9613350adb12df332766a9c427c2320fc2dbe4a02795452b26946246b2771"
+checksum = "361918355d89b39b8fa4ed4831c9c912d74620905d9473c01c7e50f52e6310a6"
 dependencies = [
  "bindgen",
  "norm-uvc-src",
@@ -1853,6 +1882,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "pastey"
+version = "0.2.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "2ee67f1008b1ba2321834326597b8e186293b049a023cdef258527550b9935b4"
+
+[[package]]
 name = "percent-encoding"
 version = "2.3.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2025,7 +2060,7 @@ dependencies = [
 
 [[package]]
 name = "pwm-output"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.12"
 dependencies = [
  "bytes",
  "log",
@@ -2064,7 +2099,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b9e20a958963c291dc322d98411f541009df2ced7b5a4f2bd52337638cfccf20"
 dependencies = [
  "bytes",
- "cfg_aliases",
+ "cfg_aliases 0.2.1",
  "pin-project-lite",
  "quinn-proto",
  "quinn-udp",
@@ -2104,7 +2139,7 @@ version = "0.5.14"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "addec6a0dcad8a8d96a771f815f0eaf55f9d1805756410b39f5fa81332574cbd"
 dependencies = [
- "cfg_aliases",
+ "cfg_aliases 0.2.1",
  "libc",
  "once_cell",
  "socket2",
@@ -2600,7 +2635,7 @@ dependencies = [
 
 [[package]]
 name = "st3215"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.12"
 dependencies = [
  "bytes",
  "log",
@@ -2628,7 +2663,7 @@ checksum = "a2eb9349b6444b326872e140eb1cf5e7c522154d69e7a0ffb0fb81c06b37543f"
 
 [[package]]
 name = "station"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.12"
 dependencies = [
  "airgradient-open-air-o-1pst",
  "anyhow",
@@ -2665,12 +2700,13 @@ dependencies = [
  "usbvideo",
  "vesc-trampa",
  "victron-smartsolar-mppt",
+ "wifi-lamp",
  "yahboom-dogzilla-lite",
 ]
 
 [[package]]
 name = "station_iface"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.12"
 dependencies = [
  "bytes",
  "humantime-serde",
@@ -2751,7 +2787,7 @@ dependencies = [
 
 [[package]]
 name = "sysinfod"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.12"
 dependencies = [
  "bytes",
  "i2c-async",
@@ -3156,7 +3192,7 @@ checksum = "daf8dba3b7eb870caf1ddeed7bc9d2a049f3cfdfae7cb521b087cc33ae4c49da"
 
 [[package]]
 name = "usbvideo"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.12"
 dependencies = [
  "bytes",
  "cc",
@@ -3173,6 +3209,7 @@ dependencies = [
  "station_iface",
  "tokio",
  "turbojpeg",
+ "v4l2r",
  "zune-jpeg",
 ]
 
@@ -3195,6 +3232,22 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "06abde3611657adf66d383f00b093d7faecc7fa57071cce2578660c9f1010821"
 
 [[package]]
+name = "v4l2r"
+version = "0.0.8"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "67d06043afd259b7e3f0b70bb8cc590b35c99006abc595399956392b4ebbe717"
+dependencies = [
+ "anyhow",
+ "bindgen",
+ "bitflags 2.9.4",
+ "enumn",
+ "log",
+ "nix 0.28.0",
+ "pastey",
+ "thiserror 1.0.69",
+]
+
+[[package]]
 name = "vcpkg"
 version = "0.2.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3208,7 +3261,7 @@ checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
 name = "vesc-trampa"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.12"
 dependencies = [
  "bytes",
  "log",
@@ -3224,7 +3277,7 @@ dependencies = [
 
 [[package]]
 name = "victron-smartsolar-mppt"
-version = "0.1.0-beta.11"
+version = "0.1.0-beta.12"
 dependencies = [
  "bytes",
  "log",
@@ -3392,6 +3445,26 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "22cfaf3c063993ff62e73cb4311efde4db1efb31ab78a3e5c457939ad5cc0bed"
 dependencies = [
  "rustls-pki-types",
+]
+
+[[package]]
+name = "wifi-lamp"
+version = "0.1.0-beta.12"
+dependencies = [
+ "bytes",
+ "http-body-util",
+ "hyper",
+ "hyper-util",
+ "log",
+ "normfs",
+ "normfs-time",
+ "parking_lot",
+ "prost",
+ "prost-build",
+ "serde",
+ "serde_json",
+ "station_iface",
+ "tokio",
 ]
 
 [[package]]

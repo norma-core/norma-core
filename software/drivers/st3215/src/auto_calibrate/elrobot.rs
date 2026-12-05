@@ -1,13 +1,12 @@
 /// ElRobot-specific auto-calibration using the generic ST3215Calibrator
-
 use super::calibrator::ST3215Calibrator;
 use crate::protocol::EepromRegister;
 use crate::st3215_proto::InferenceState;
 use crate::state::ST3215BusCommunicator;
 use log::info;
 use prost::Message;
-use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
+use std::sync::Arc;
 use tokio::sync::watch;
 
 pub async fn auto_calibrate(
@@ -15,7 +14,10 @@ pub async fn auto_calibrate(
     _found_motors: Vec<u8>,
     comm: Arc<ST3215BusCommunicator>,
 ) -> Result<Arc<AtomicBool>, Box<dyn std::error::Error>> {
-    info!("Starting ElRobot auto-calibration for bus {}", target_bus_serial);
+    info!(
+        "Starting ElRobot auto-calibration for bus {}",
+        target_bus_serial
+    );
 
     // Create watch channel with empty initial state
     let initial_state = InferenceState::default();
@@ -76,7 +78,10 @@ async fn run_elrobot_calibration(
     comm.reset_bounds(&target_bus_serial);
 
     let mut calibrator = ST3215Calibrator::new(
-        target_bus_serial.clone(), comm.clone(), inference_rx, stop_requested,
+        target_bus_serial.clone(),
+        comm.clone(),
+        inference_rx,
+        stop_requested,
     );
 
     calibrator.set_active_motors(vec![1, 2, 3, 4, 5, 6, 7, 8]);
@@ -115,7 +120,6 @@ async fn run_elrobot_calibration(
 async fn run_calibration_sequence(
     calibrator: &mut ST3215Calibrator,
 ) -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-
     // ── Step 1: Prepare all 8 motors ─────────────────────────────────────
     calibrator.next_step("Preparing all motors").await?;
     for motor_id in 1..=8 {
@@ -136,11 +140,13 @@ async fn run_calibration_sequence(
     ];
 
     for (motor_id, current_limit) in current_limits {
-        calibrator.send_eeprom_write_verified(
-            motor_id,
-            EepromRegister::ProtectionCurrent.address(),
-            current_limit.to_le_bytes().to_vec(),
-        ).await?;
+        calibrator
+            .send_eeprom_write_verified(
+                motor_id,
+                EepromRegister::ProtectionCurrent.address(),
+                current_limit.to_le_bytes().to_vec(),
+            )
+            .await?;
         info!("Motor {} current limit set to {}", motor_id, current_limit);
     }
 
@@ -161,9 +167,13 @@ async fn run_calibration_sequence(
     calibrator.shift(1, -1000, 1).await?;
 
     // ── Steps 8-9: Motor 6 find temporary range + shift ──────────────────────────────
-    calibrator.next_step("Motor 6: Find temporary minimum").await?;
+    calibrator
+        .next_step("Motor 6: Find temporary minimum")
+        .await?;
     calibrator.find_min(6, 0).await?;
-    calibrator.next_step("Motor 6: Find temporary maximum").await?;
+    calibrator
+        .next_step("Motor 6: Find temporary maximum")
+        .await?;
     calibrator.find_max(6, 0).await?;
     calibrator.go_to_float_position(6, 0.5, 1).await?;
 

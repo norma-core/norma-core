@@ -1,6 +1,6 @@
-use std::sync::Arc;
 use normfs::NormFS;
 use normfs::UintN;
+use std::sync::Arc;
 
 mod normvla;
 

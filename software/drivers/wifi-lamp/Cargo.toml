@@ -1,0 +1,29 @@
+[package]
+name = "wifi-lamp"
+version.workspace = true
+edition = "2024"
+description = "Robot desk lamp (XIAO ESP32-S3 head) over its WiFi REST API, for NormaCore Station"
+repository = "https://github.com/norma-core/norma-core/"
+license = "MIT OR Apache-2.0"
+keywords = ["lamp", "esp32", "servo", "robotics"]
+
+[dependencies]
+normfs = { workspace = true }
+station_iface = { path = "../../station/shared/station-iface" }
+normfs-time = { workspace = true }
+prost = { workspace = true }
+bytes = { workspace = true }
+log = { workspace = true }
+parking_lot = { workspace = true }
+tokio = { workspace = true }
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+hyper = { version = "1.7.0", features = ["client", "http1"] }
+hyper-util = { version = "0.1.6", features = ["client-legacy", "http1", "tokio"] }
+http-body-util = "0.1"
+
+[lib]
+path = "src/lib.rs"
+
+[build-dependencies]
+prost-build = { workspace = true }

@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { airgradient_open_air_o_1pst, arduino_nicla_sense_env, dmesg, hikmicro, ina226, usbvideo, st3215, motors_mirroring, sysinfo, yahboom_dogzilla_lite, normvla, vesc_trampa, victron_smartsolar_mppt, arduino_nicla_sense_me } from '@/api/proto.js';
+import { airgradient_open_air_o_1pst, arduino_nicla_sense_env, dmesg, hikmicro, ina226, usbvideo, st3215, motors_mirroring, sysinfo, yahboom_dogzilla_lite, normvla, vesc_trampa, victron_smartsolar_mppt, arduino_nicla_sense_me, wifi_lamp } from '@/api/proto.js';
 import ArduinoNiclaSenseEnvExpanded from '@/components/history/ArduinoNiclaSenseEnvExpanded';
 import ArduinoNiclaSenseMeExpanded from '@/components/history/ArduinoNiclaSenseMeExpanded';
 import Ina226Expanded from '@/components/history/Ina226Expanded';
 import VictronSmartSolarExpanded from '@/components/history/VictronSmartSolarExpanded';
 import VescTrampaExpanded from '@/components/history/VescTrampaExpanded';
+import WifiLampExpanded from '@/components/history/WifiLampExpanded';
 import { parseVescTrampaValuesPayload } from '@/devices/vesc-trampa/values-parser';
 import { airGradientDeviceLabel, airGradientLineText, readAirGradientValues } from '@/devices/airgradient-open-air-o-1pst/values';
 import { createCroppedHikmicroJson, createCroppedJson } from '@/components/history/history-utils';
@@ -22,7 +23,7 @@ import HikmicroThermalLiveView from '@/devices/hikmicro-thermal/ui/HikmicroTherm
 type DataTab = 'visual' | 'json' | 'raw';
 
 interface ExpandedViewProps {
-  data: usbvideo.IRxEnvelope | usbvideo.ITxEnvelope | hikmicro.IRxEnvelope | st3215.IInferenceState | st3215.ITxEnvelope | motors_mirroring.IRxEnvelope | sysinfo.IEnvelope | arduino_nicla_sense_env.IRxEnvelope | arduino_nicla_sense_me.IRxEnvelope | ina226.IRxEnvelope | airgradient_open_air_o_1pst.IRxEnvelope | victron_smartsolar_mppt.IRxEnvelope | yahboom_dogzilla_lite.IInferenceState | vesc_trampa.IInferenceState | vesc_trampa.IRxEnvelope | vesc_trampa.ITxEnvelope | normvla.IFrame | Uint8Array;
+  data: usbvideo.IRxEnvelope | usbvideo.ITxEnvelope | hikmicro.IRxEnvelope | st3215.IInferenceState | st3215.ITxEnvelope | motors_mirroring.IRxEnvelope | sysinfo.IEnvelope | arduino_nicla_sense_env.IRxEnvelope | arduino_nicla_sense_me.IRxEnvelope | ina226.IRxEnvelope | airgradient_open_air_o_1pst.IRxEnvelope | victron_smartsolar_mppt.IRxEnvelope | yahboom_dogzilla_lite.IInferenceState | vesc_trampa.IInferenceState | vesc_trampa.IRxEnvelope | vesc_trampa.ITxEnvelope | wifi_lamp.IRxEnvelope | wifi_lamp.ITxEnvelope | normvla.IFrame | Uint8Array;
   type: string | undefined;
   rawData?: Uint8Array | null;
   queueId?: string;
@@ -54,6 +55,8 @@ function tryDecodeProtobuf(rawData: Uint8Array): { decoded: unknown; typeName: s
     { name: 'yahboom_dogzilla_lite.InferenceState', decode: () => yahboom_dogzilla_lite.InferenceState.decode(rawData) },
     { name: 'st3215.InferenceState', decode: () => st3215.InferenceState.decode(rawData) },
     { name: 'normvla.Frame', decode: () => normvla.Frame.decode(rawData) },
+    { name: 'wifi_lamp.RxEnvelope', decode: () => wifi_lamp.RxEnvelope.decode(rawData) },
+    { name: 'wifi_lamp.TxEnvelope', decode: () => wifi_lamp.TxEnvelope.decode(rawData) },
   ];
 
   for (const { name, decode } of decoders) {
@@ -96,10 +99,12 @@ function getAvailableTabs(
   const isVictronSmartSolar = type === 'victron-smartsolar-mppt' && data instanceof victron_smartsolar_mppt.RxEnvelope;
   const isYahboomDogzillaLite = type === 'yahboom_dogzilla_lite' && data instanceof yahboom_dogzilla_lite.InferenceState;
   const isNormvla = type === 'normvla' && data instanceof normvla.Frame;
+  const isWifiLamp = (type === 'wifi-lamp' && data instanceof wifi_lamp.RxEnvelope)
+    || (type === 'wifi-lamp-tx' && data instanceof wifi_lamp.TxEnvelope);
   const isVescTrampa = (type === 'vesc-trampa-rx' && data instanceof vesc_trampa.RxEnvelope)
     || (type === 'vesc-trampa' && data instanceof vesc_trampa.InferenceState);
 
-  if (isUsbVideo || isUsbVideoTx || isHikmicroThermal || isSt3215 || isSt3215Tx || isMirroring || isVescTrampaTx || isSysinfo || isArduinoNiclaSenseEnv || isArduinoNiclaSenseMe || isIna226 || isAirGradient || isVictronSmartSolar || isYahboomDogzillaLite || isNormvla) {
+  if (isUsbVideo || isUsbVideoTx || isHikmicroThermal || isSt3215 || isSt3215Tx || isMirroring || isVescTrampaTx || isSysinfo || isArduinoNiclaSenseEnv || isArduinoNiclaSenseMe || isIna226 || isAirGradient || isVictronSmartSolar || isYahboomDogzillaLite || isNormvla || isWifiLamp) {
     return ['visual', 'json', 'raw'];
   }
 
@@ -160,6 +165,10 @@ export default function ExpandedView({ data, type, rawData, queueId, entryId }: 
     if ((type === 'vesc-trampa' && data instanceof vesc_trampa.InferenceState)
       || (type === 'vesc-trampa-rx' && data instanceof vesc_trampa.RxEnvelope)) {
       return <VescTrampaExpanded data={data} />;
+    }
+    if ((type === 'wifi-lamp' && data instanceof wifi_lamp.RxEnvelope)
+      || (type === 'wifi-lamp-tx' && data instanceof wifi_lamp.TxEnvelope)) {
+      return <WifiLampExpanded data={data} />;
     }
     if (type === 'usbvideo' && data instanceof usbvideo.RxEnvelope) {
       return <UsbVideoExpanded data={data} queueId={queueId} entryId={entryId} onImageClick={(src, alt) => setFullscreenImage({ src, alt })} />;

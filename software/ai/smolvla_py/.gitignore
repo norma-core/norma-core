@@ -1,0 +1,3 @@
+# Output of scripts/build_bundle.sh and of training runs.
+/smolvla-bundle.zip
+/checkpoints/

@@ -128,6 +128,10 @@ pub struct Drivers {
 
     #[serde(rename = "dmesg", default, skip_serializing_if = "Option::is_none")]
     pub dmesg: Option<DmesgConfig>,
+
+    /// Robot desk lamp with the XIAO ESP32-S3 head, over its WiFi REST API
+    #[serde(rename = "wifi-lamp", default, skip_serializing_if = "Option::is_none")]
+    pub wifi_lamp: Option<WifiLampConfig>,
 }
 
 /// ST3215 servo bus configuration
@@ -578,6 +582,36 @@ impl Default for AirGradientOpenAirO1pstConfig {
     }
 }
 
+/// Robot desk lamp (XIAO ESP32-S3 head) read and driven over its WiFi REST API.
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct WifiLampConfig {
+    #[serde(default)]
+    pub enabled: bool,
+
+    /// The lamps to read and drive. Needed only when the driver is enabled.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lamps: Vec<WifiLampDeviceConfig>,
+
+    /// How often the lamp state is read and recorded. Default 15s, at least 1s.
+    #[serde(
+        rename = "update-interval",
+        with = "humantime_serde",
+        default = "default_wifi_lamp_update_interval"
+    )]
+    pub update_interval: std::time::Duration,
+}
+
+#[derive(Debug, Serialize, Deserialize, Clone)]
+pub struct WifiLampDeviceConfig {
+    /// Lamp address, e.g. `192.168.0.56` (optionally `host:port`; plain http).
+    /// It is also the lamp's id: in its queue name and as a command target.
+    pub ip: String,
+}
+
+fn default_wifi_lamp_update_interval() -> std::time::Duration {
+    std::time::Duration::from_secs(15)
+}
+
 /// Victron SmartSolar MPPT solar charge controller (VE.Direct over USB).
 /// The charger is located by USB auto-detection.
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -652,6 +686,7 @@ impl Default for Drivers {
             airgradient_open_air_o_1pst: None,
             victron_smartsolar_mppt: None,
             dmesg: None,
+            wifi_lamp: None,
         }
     }
 }
@@ -739,6 +774,39 @@ mod config_tests {
         assert!(victron.enabled);
         assert_eq!(victron.read_timeout, std::time::Duration::from_secs(30));
         assert_eq!(cfg.inference.as_ref().map(Vec::len), Some(0));
+    }
+
+    #[test]
+    fn parses_wifi_lamp_config() {
+        let cfg: Config = serde_yaml::from_str(
+            "drivers:\n  system-info: true\n  wifi-lamp:\n    enabled: true\n    lamps:\n      - ip: 192.168.0.56\n      - ip: 192.168.0.57\ninference:\n",
+        )
+        .unwrap();
+        let lamp = cfg.drivers.wifi_lamp.unwrap();
+        assert!(lamp.enabled);
+        let ips: Vec<_> = lamp.lamps.iter().map(|lamp| lamp.ip.as_str()).collect();
+        assert_eq!(ips, ["192.168.0.56", "192.168.0.57"]);
+        assert_eq!(lamp.update_interval, std::time::Duration::from_secs(15));
+
+        let cfg: Config = serde_yaml::from_str(
+            "drivers:\n  system-info: true\n  wifi-lamp:\n    enabled: true\n    lamps:\n      - ip: 192.168.0.56\n    update-interval: 5s\n",
+        )
+        .unwrap();
+        assert_eq!(
+            cfg.drivers.wifi_lamp.unwrap().update_interval,
+            std::time::Duration::from_secs(5)
+        );
+    }
+
+    #[test]
+    fn a_disabled_wifi_lamp_needs_no_address() {
+        let cfg: Config = serde_yaml::from_str(
+            "drivers:\n  system-info: true\n  wifi-lamp:\n    enabled: false\n",
+        )
+        .unwrap();
+        let lamp = cfg.drivers.wifi_lamp.unwrap();
+        assert!(!lamp.enabled);
+        assert!(lamp.lamps.is_empty());
     }
 
     #[test]

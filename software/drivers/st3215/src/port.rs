@@ -22,6 +22,7 @@ use tokio_serial::SerialPortInfo;
 
 pub const ST3215_TIMEOUT_MS: u64 = 20;
 pub const ST3215_COMMAND_TIMEOUT_MS: u64 = 20;
+pub const ST3215_EEPROM_TIMEOUT_MS: u64 = 60;
 pub const ST3215_SLOW_READ_WARN_MS: u128 = 10;
 
 const NO_COMMAND_SEARCH_DELAY_MS: u64 = 500;
@@ -319,7 +320,10 @@ impl St3215Port {
                         read_data
                     };
 
-                    if Self::send_drive_state_envelope(com, bus_info, motor_id, final_data).await.is_err() {
+                    if Self::send_drive_state_envelope(com, bus_info, motor_id, final_data)
+                        .await
+                        .is_err()
+                    {
                         return false;
                     }
                 }
@@ -328,34 +332,28 @@ impl St3215Port {
                     if let protocol::Error::Servo { ref data, .. } = e {
                         currently_seen_motors.insert(motor_id);
                         if !data.is_empty() {
-                            let final_data =
-                                if data.len() >= full_size {
-                                    // Full read (eeprom + ram)
-                                    data.clone()
-                                } else if data.len() >= ram_size {
-                                    if let Some(eeprom) = cached_eeprom {
-                                        // RAM only - prepend cached eeprom
-                                        let mut combined =
-                                            BytesMut::with_capacity(eeprom.len() + data.len());
-                                        combined.extend_from_slice(&eeprom);
-                                        combined.extend_from_slice(data);
-                                        combined.freeze()
-                                    } else {
-                                        error!("Motor {}: servo error with RAM-only data but no EEPROM cache, sending empty. Data: {:02x?}", motor_id, data.as_ref());
-                                        Bytes::new()
-                                    }
+                            let final_data = if data.len() >= full_size {
+                                // Full read (eeprom + ram)
+                                data.clone()
+                            } else if data.len() >= ram_size {
+                                if let Some(eeprom) = cached_eeprom {
+                                    // RAM only - prepend cached eeprom
+                                    let mut combined =
+                                        BytesMut::with_capacity(eeprom.len() + data.len());
+                                    combined.extend_from_slice(&eeprom);
+                                    combined.extend_from_slice(data);
+                                    combined.freeze()
                                 } else {
-                                    error!("Motor {}: servo error with unexpected data size {}, sending empty. Data: {:02x?}", motor_id, data.len(), data.as_ref());
+                                    error!("Motor {}: servo error with RAM-only data but no EEPROM cache, sending empty. Data: {:02x?}", motor_id, data.as_ref());
                                     Bytes::new()
-                                };
-                            if Self::send_drive_state_envelope(
-                                com,
-                                bus_info,
-                                motor_id,
-                                final_data,
-                            )
-                            .await
-                            .is_err()
+                                }
+                            } else {
+                                error!("Motor {}: servo error with unexpected data size {}, sending empty. Data: {:02x?}", motor_id, data.len(), data.as_ref());
+                                Bytes::new()
+                            };
+                            if Self::send_drive_state_envelope(com, bus_info, motor_id, final_data)
+                                .await
+                                .is_err()
                             {
                                 return false;
                             }
@@ -515,7 +513,10 @@ impl St3215Port {
         let result = read_req.async_readwrite(port, ST3215_TIMEOUT_MS).await;
         let elapsed_ms = started.elapsed().as_millis();
         if elapsed_ms >= ST3215_SLOW_READ_WARN_MS {
-            warn!("ST3215 slow read_motor_config: bus={} motor={} elapsed={}ms", bus_serial, motor_id, elapsed_ms);
+            warn!(
+                "ST3215 slow read_motor_config: bus={} motor={} elapsed={}ms",
+                bus_serial, motor_id, elapsed_ms
+            );
         }
         match result? {
             protocol::ST3215Response::Read { data, .. } => Ok(data),
@@ -540,7 +541,10 @@ impl St3215Port {
         let result = read_req.async_readwrite(port, ST3215_TIMEOUT_MS).await;
         let elapsed_ms = started.elapsed().as_millis();
         if elapsed_ms >= ST3215_SLOW_READ_WARN_MS {
-            warn!("ST3215 slow read_motor_ram: bus={} motor={} elapsed={}ms", bus_serial, motor_id, elapsed_ms);
+            warn!(
+                "ST3215 slow read_motor_ram: bus={} motor={} elapsed={}ms",
+                bus_serial, motor_id, elapsed_ms
+            );
         }
         match result? {
             protocol::ST3215Response::Read { data, .. } => Ok(data),
@@ -684,7 +688,7 @@ impl St3215Port {
 
             // Use async_readwrite which handles response type validation
             let response = request
-                .async_readwrite(port, ST3215_COMMAND_TIMEOUT_MS)
+                .async_readwrite(port, ST3215_EEPROM_TIMEOUT_MS)
                 .await?;
             info!(
                 "ST3215 Write command completed - Motor: {}, Response: {:?}",
@@ -724,7 +728,7 @@ impl St3215Port {
 
             // Use async_readwrite which handles response type validation
             let response = request
-                .async_readwrite(port, ST3215_COMMAND_TIMEOUT_MS)
+                .async_readwrite(port, ST3215_EEPROM_TIMEOUT_MS)
                 .await?;
             info!(
                 "ST3215 Action command completed - Motor: {}, Response: {:?}",
@@ -773,7 +777,7 @@ impl St3215Port {
             // Write Reset and read its ack in a single round-trip — sharing the timeout
             // window keeps the request/response pairing intact.
             let response = request
-                .async_readwrite(port, ST3215_COMMAND_TIMEOUT_MS)
+                .async_readwrite(port, ST3215_EEPROM_TIMEOUT_MS)
                 .await?;
             info!(
                 "ST3215 Reset command completed - Motor: {}, Response: {:?}",
@@ -849,12 +853,16 @@ impl St3215Port {
 
             // Extract midpoints from provided arcs if available
             let freeze_cmd = command.freeze_calibration.as_ref().unwrap();
-            let mut midpoints: std::collections::HashMap<u8, u16> = std::collections::HashMap::new();
+            let mut midpoints: std::collections::HashMap<u8, u16> =
+                std::collections::HashMap::new();
 
             for arc in &freeze_cmd.arcs {
                 if arc.midpoint > 0 {
                     midpoints.insert(arc.motor_id as u8, arc.midpoint as u16);
-                    info!("Motor {}: Using provided midpoint from command: {}", arc.motor_id, arc.midpoint);
+                    info!(
+                        "Motor {}: Using provided midpoint from command: {}",
+                        arc.motor_id, arc.midpoint
+                    );
                 }
             }
 
@@ -868,14 +876,29 @@ impl St3215Port {
             for motor_id in 1..=max_motors_cnt {
                 // Send hardware reset without unlocking EEPROM
                 let reset_req = protocol::ST3215Request::Reset { motor: motor_id };
-                if let Err(e) = reset_req.async_readwrite(port, ST3215_COMMAND_TIMEOUT_MS).await {
+                if let Err(e) = reset_req
+                    .async_readwrite(port, ST3215_EEPROM_TIMEOUT_MS)
+                    .await
+                {
                     warn!("Failed to send reset to motor {}: {}", motor_id, e);
                 } else {
-                    info!("FreezeCalibration: Hardware reset completed for motor {}", motor_id);
+                    info!(
+                        "FreezeCalibration: Hardware reset completed for motor {}",
+                        motor_id
+                    );
                 }
-                
+
                 let provided_midpoint = midpoints.get(&motor_id).copied();
-                match Self::freeze_calibration(port, motor_id, meta, bus_info, provided_midpoint, max_motors_cnt).await {
+                match Self::freeze_calibration(
+                    port,
+                    motor_id,
+                    meta,
+                    bus_info,
+                    provided_midpoint,
+                    max_motors_cnt,
+                )
+                .await
+                {
                     Ok(verified) => {
                         if !verified {
                             warn!(
@@ -949,7 +972,11 @@ impl St3215Port {
         for attempt in 1..=MAX_RETRIES {
             info!(
                 "EEPROM write motor {}: 0x{:02X} = {:02x?} (attempt {}/{})",
-                motor_id, register.address(), data.as_ref(), attempt, MAX_RETRIES
+                motor_id,
+                register.address(),
+                data.as_ref(),
+                attempt,
+                MAX_RETRIES
             );
 
             let reg_write_req = protocol::ST3215Request::RegWrite {
@@ -963,7 +990,11 @@ impl St3215Port {
             {
                 warn!(
                     "EEPROM RegWrite failed motor {}: 0x{:02X}: {} (attempt {}/{})",
-                    motor_id, register.address(), e, attempt, MAX_RETRIES
+                    motor_id,
+                    register.address(),
+                    e,
+                    attempt,
+                    MAX_RETRIES
                 );
                 Self::drain_serial(port).await;
                 continue;
@@ -971,12 +1002,16 @@ impl St3215Port {
 
             let action_req = protocol::ST3215Request::Action { motor: motor_id };
             if let Err(e) = action_req
-                .async_readwrite(port, ST3215_COMMAND_TIMEOUT_MS)
+                .async_readwrite(port, ST3215_EEPROM_TIMEOUT_MS)
                 .await
             {
                 warn!(
                     "EEPROM Action failed motor {}: 0x{:02X}: {} (attempt {}/{})",
-                    motor_id, register.address(), e, attempt, MAX_RETRIES
+                    motor_id,
+                    register.address(),
+                    e,
+                    attempt,
+                    MAX_RETRIES
                 );
                 Self::drain_serial(port).await;
                 continue;
@@ -988,12 +1023,17 @@ impl St3215Port {
                 address: register.address(),
                 length: register.size(),
             };
-            match read_req.async_readwrite(port, ST3215_COMMAND_TIMEOUT_MS).await {
+            match read_req
+                .async_readwrite(port, ST3215_COMMAND_TIMEOUT_MS)
+                .await
+            {
                 Ok(protocol::ST3215Response::Read { data: readback, .. }) => {
                     if readback.as_ref() == data.as_ref() {
                         info!(
                             "EEPROM write verified motor {}: 0x{:02X} = {:02x?}",
-                            motor_id, register.address(), data.as_ref()
+                            motor_id,
+                            register.address(),
+                            data.as_ref()
                         );
                         return Ok(true);
                     }
@@ -1005,13 +1045,20 @@ impl St3215Port {
                 Ok(_) => {
                     warn!(
                         "EEPROM verify unexpected response motor {}: 0x{:02X} (attempt {}/{})",
-                        motor_id, register.address(), attempt, MAX_RETRIES
+                        motor_id,
+                        register.address(),
+                        attempt,
+                        MAX_RETRIES
                     );
                 }
                 Err(e) => {
                     warn!(
                         "EEPROM verify read failed motor {}: 0x{:02X}: {} (attempt {}/{})",
-                        motor_id, register.address(), e, attempt, MAX_RETRIES
+                        motor_id,
+                        register.address(),
+                        e,
+                        attempt,
+                        MAX_RETRIES
                     );
                     Self::drain_serial(port).await;
                 }
@@ -1020,7 +1067,10 @@ impl St3215Port {
 
         error!(
             "EEPROM write failed after {} retries motor {}: 0x{:02X} = {:02x?}",
-            MAX_RETRIES, motor_id, register.address(), data.as_ref()
+            MAX_RETRIES,
+            motor_id,
+            register.address(),
+            data.as_ref()
         );
         Ok(false)
     }
@@ -1038,7 +1088,11 @@ impl St3215Port {
         for attempt in 1..=MAX_RETRIES {
             info!(
                 "RAM write motor {}: 0x{:02X} = {:02x?} (attempt {}/{})",
-                motor_id, register.address(), data.as_ref(), attempt, MAX_RETRIES
+                motor_id,
+                register.address(),
+                data.as_ref(),
+                attempt,
+                MAX_RETRIES
             );
 
             let write_req = protocol::ST3215Request::Write {
@@ -1052,7 +1106,11 @@ impl St3215Port {
             {
                 warn!(
                     "RAM Write failed motor {}: 0x{:02X}: {} (attempt {}/{})",
-                    motor_id, register.address(), e, attempt, MAX_RETRIES
+                    motor_id,
+                    register.address(),
+                    e,
+                    attempt,
+                    MAX_RETRIES
                 );
                 Self::drain_serial(port).await;
                 continue;
@@ -1060,12 +1118,16 @@ impl St3215Port {
 
             let action_req = protocol::ST3215Request::Action { motor: motor_id };
             if let Err(e) = action_req
-                .async_readwrite(port, ST3215_COMMAND_TIMEOUT_MS)
+                .async_readwrite(port, ST3215_EEPROM_TIMEOUT_MS)
                 .await
             {
                 warn!(
                     "RAM Action failed motor {}: 0x{:02X}: {} (attempt {}/{})",
-                    motor_id, register.address(), e, attempt, MAX_RETRIES
+                    motor_id,
+                    register.address(),
+                    e,
+                    attempt,
+                    MAX_RETRIES
                 );
                 Self::drain_serial(port).await;
                 continue;
@@ -1076,12 +1138,17 @@ impl St3215Port {
                 address: register.address(),
                 length: register.size(),
             };
-            match read_req.async_readwrite(port, ST3215_COMMAND_TIMEOUT_MS).await {
+            match read_req
+                .async_readwrite(port, ST3215_COMMAND_TIMEOUT_MS)
+                .await
+            {
                 Ok(protocol::ST3215Response::Read { data: readback, .. }) => {
                     if readback.as_ref() == data.as_ref() {
                         info!(
                             "RAM write verified motor {}: 0x{:02X} = {:02x?}",
-                            motor_id, register.address(), data.as_ref()
+                            motor_id,
+                            register.address(),
+                            data.as_ref()
                         );
                         return Ok(true);
                     }
@@ -1093,13 +1160,20 @@ impl St3215Port {
                 Ok(_) => {
                     warn!(
                         "RAM verify unexpected response motor {}: 0x{:02X} (attempt {}/{})",
-                        motor_id, register.address(), attempt, MAX_RETRIES
+                        motor_id,
+                        register.address(),
+                        attempt,
+                        MAX_RETRIES
                     );
                 }
                 Err(e) => {
                     warn!(
                         "RAM verify read failed motor {}: 0x{:02X}: {} (attempt {}/{})",
-                        motor_id, register.address(), e, attempt, MAX_RETRIES
+                        motor_id,
+                        register.address(),
+                        e,
+                        attempt,
+                        MAX_RETRIES
                     );
                     Self::drain_serial(port).await;
                 }
@@ -1108,7 +1182,10 @@ impl St3215Port {
 
         error!(
             "RAM write failed after {} retries motor {}: 0x{:02X} = {:02x?}",
-            MAX_RETRIES, motor_id, register.address(), data.as_ref()
+            MAX_RETRIES,
+            motor_id,
+            register.address(),
+            data.as_ref()
         );
         Ok(false)
     }
@@ -1137,21 +1214,21 @@ impl St3215Port {
         // action
         let action_req = protocol::ST3215Request::Action { motor: motor_id };
         action_req
-            .async_readwrite(port, ST3215_COMMAND_TIMEOUT_MS)
+            .async_readwrite(port, ST3215_EEPROM_TIMEOUT_MS)
             .await?;
 
         // Step 2: Reset
         info!("ResetCalibration: Resetting motor {}", motor_id);
         let reset_req = protocol::ST3215Request::Reset { motor: motor_id };
         reset_req
-            .async_readwrite(port, ST3215_COMMAND_TIMEOUT_MS)
+            .async_readwrite(port, ST3215_EEPROM_TIMEOUT_MS)
             .await?;
         info!("ResetCalibration: Motor {} reset", motor_id);
 
         // action
         let action_req = protocol::ST3215Request::Action { motor: motor_id };
         action_req
-            .async_readwrite(port, ST3215_COMMAND_TIMEOUT_MS)
+            .async_readwrite(port, ST3215_EEPROM_TIMEOUT_MS)
             .await?;
 
         // write zero offset
@@ -1180,7 +1257,7 @@ impl St3215Port {
         info!("ResetCalibration: Triggering action for motor {}", motor_id);
         let action_req = protocol::ST3215Request::Action { motor: motor_id };
         action_req
-            .async_readwrite(port, ST3215_COMMAND_TIMEOUT_MS)
+            .async_readwrite(port, ST3215_EEPROM_TIMEOUT_MS)
             .await?;
         info!("ResetCalibration: Action triggered for motor {}", motor_id);
 
@@ -1196,7 +1273,9 @@ impl St3215Port {
         bus_info: &St3215BusProto,
         meta: &St3215PortMeta,
     ) -> Result<(), protocol::Error> {
-        crate::auto_calibrate::calibrate(port, bus_info, meta).await.map(|_| ())
+        crate::auto_calibrate::calibrate(port, bus_info, meta)
+            .await
+            .map(|_| ())
     }
 
     pub async fn freeze_calibration(
@@ -1365,7 +1444,7 @@ impl St3215Port {
         );
         let action_req = protocol::ST3215Request::Action { motor: motor_id };
         action_req
-            .async_readwrite(port, ST3215_COMMAND_TIMEOUT_MS)
+            .async_readwrite(port, ST3215_EEPROM_TIMEOUT_MS)
             .await?;
         info!("FreezeCalibration: Action triggered for motor {}", motor_id);
 

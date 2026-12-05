@@ -10,8 +10,8 @@ Download pre-built binaries from the [latest release page](https://github.com/no
 
 - **macOS ARM64** (Apple Silicon): `station-macos-arm64.dmg` - Desktop app with bundled station binary
 - **macOS ARM64** (Apple Silicon): `station-macos-arm64.zip` - Command-line binaries archive
-- **Linux ARM64** (Raspberry Pi): `station-linux-aarch64.tar.gz`
-- **Linux AMD64** (Intel/AMD): `station-linux-x86_64.tar.gz`
+- **Linux ARM64** (Raspberry Pi): `station-linux-arm64.tar.gz`
+- **Linux AMD64** (Intel/AMD): `station-linux-amd64.tar.gz`
 
 **macOS Desktop App:**
 ```bash
@@ -34,13 +34,36 @@ unzip station-macos-arm64.zip
 
 ### Linux: USB Access Setup
 
-On Linux, you need to add your user to the `dialout` group to access USB devices (servos, cameras, etc.) without sudo:
+Linux permissions depend on which device interface the driver uses:
+
+- **Serial devices**, such as servo adapters on `/dev/ttyUSB*` or `/dev/ttyACM*`,
+  commonly use the `dialout` group.
+- **V4L2 cameras** need read/write access to `/dev/videoN`. An active desktop
+  session may already grant access through an ACL. Headless users and services
+  may need the device's group, commonly `video`, or a suitable udev rule.
+- **Direct USB capture** through libuvc, including the separate Hikmicro driver,
+  needs read/write access to `/dev/bus/usb/<bus>/<device>` through the system's
+  device permissions or udev rules. Serial group membership does not grant it.
+
+Rules vary by distribution; upstream examples are systemd's
+[device groups](https://github.com/systemd/systemd/blob/main/rules.d/50-udev-default.rules.in)
+and [desktop access tags](https://github.com/systemd/systemd/blob/main/rules.d/70-uaccess.rules.in).
+
+Check the device's ownership and existing access before changing groups. On a
+system using these groups, add the account that runs Station as needed:
 
 ```bash
-sudo usermod -a -G dialout $USER
+# For serial devices owned by dialout:
+sudo usermod -a -G dialout "$USER"
+
+# For video devices owned by video, when no session ACL already grants access:
+sudo usermod -a -G video "$USER"
 ```
 
-Then **log out and log back in** for the group change to take effect.
+Log out and back in after changing your account's groups; restart a service
+after updating its account or supplementary groups. With the default camera
+features, Station automatically uses V4L2 when direct USB access is unavailable.
+See [Linux USB cameras](#linux-usb-cameras) for backend behavior and filtering.
 
 ### Running Station
 
@@ -157,10 +180,12 @@ asyncio.run(main())
 |  | [Arduino Nicla Sense ME](../../../drivers/arduino-nicla-sense-me) | ✅ Supported |
 |  | [INA226 power/current monitor](../../../drivers/ina226) | ✅ Linux supported |
 |  | [HIKMICRO thermal sensors](../../../drivers/hikmicro-thermal) | ✅ Linux supported |
+|  | [Kernel log (dmesg)](../../../drivers/dmesg) | ✅ Linux supported |
 | **Cameras & Devices** | [UVC USB cameras](../../../drivers/usbvideo) | ✅ Supported |
 |  | [Raspberry Pi OV5647 camera](../../../drivers/ov5647) | ✅ Supported |
 |  | [VESC Trampa motor controllers](../../../drivers/vesc-trampa) | ✅ Supported |
 |  | [Victron SmartSolar MPPT](../../../drivers/victron-smartsolar-mppt) | ✅ Supported |
+|  | [PWM output](../../../drivers/pwm-output) | ✅ Linux supported |
 |  | IP cameras | 🚧 Work in Progress |
 | **Client Libraries** | Golang | 🚧 Work in Progress ([examples available](../../shared/station/)) |
 |  | Python | 🚧 Work in Progress ([examples available](../../shared/station_py/)) |
@@ -169,6 +194,65 @@ asyncio.run(main())
 | **Robotics Frameworks** | ROS | 📋 Planned |
 
 Some supported integrations are optional Cargo features when building from source.
+
+### WiFi lamp
+
+The robot desk lamp with the XIAO ESP32-S3 head is read and driven over WiFi:
+
+```yaml
+drivers:
+  wifi-lamp:
+    enabled: true
+    update-interval: 15s   # default
+    lamps:
+      - ip: 192.168.0.56
+```
+
+See [software/drivers/wifi-lamp](../../../drivers/wifi-lamp/README.md).
+
+### Linux USB cameras
+
+On Linux, the default `libuvc` and `v4l2` Cargo features enable direct USB and
+kernel-backed USB camera capture. The V4L2 backend uses `v4l2r`. Station checks
+access per camera: it uses libuvc when direct USB access is available, and V4L2
+through `/dev/video*` otherwise.
+If direct capture fails before producing frames and V4L2 supports an equivalent
+mode, Station can fall back to V4L2 in a new queue. No camera-backend configuration
+option is needed. Other platforms do not build this backend or its dependency.
+
+Each Linux USB video backend can also be disabled at build time. With only
+`v4l2` enabled, USB video discovery and capture use `/dev/video*` exclusively,
+including when running as root. This does not disable libuvc in the separate
+Hikmicro driver. With neither feature enabled, Linux USB video discovers no
+cameras. macOS continues to use AVFoundation independently of these features.
+
+The initial V4L2 backend supports single-planar MJPEG, YUYV, RGB24 and BGR24
+with discrete resolutions and frame intervals. Both Linux backends exclude
+built-in cameras when every USB connection up to the root hub is known to be
+`fixed`. A fixed port inside an external composite camera, such as Orbbec RGB,
+does not establish that the camera is built into the host. A removable, unknown,
+or missing classification anywhere on the upstream path keeps it eligible.
+Hikmicro cameras use their dedicated driver.
+Device permissions still apply; an active capture by another application may
+make a camera busy.
+It does not detach the kernel driver when using V4L2.
+
+Libuvc cameras retain their `vendorId:productId:busNumber:deviceNumber` IDs.
+V4L2 cameras use their device node path (for example, `/dev/video0`) as
+`camera.uniqueId`. Every format on that node shares the ID; additional capture
+nodes have their own IDs. The queue ID is `usbvideo/<md5(camera.uniqueId)>`.
+Node numbering can change after reconnect or reboot. USB vendor, product,
+serial, bus and device metadata remain available, and automatic backend
+matching uses the USB identity to avoid duplicate cameras. A fallback closes
+the libuvc queue before publishing the V4L2 ID and queue. Manual format choices
+are mapped to the equivalent V4L2 format; disabled capture remains disabled.
+Once selected, the backend stays selected while the device is present, avoiding
+simultaneous capture if permissions change. Reconnection allows a fresh choice.
+
+The active backend and device path are logged when capture starts. V4L2 leaves
+the format `guid` empty because the kernel API does not provide the UVC format
+GUID; exact frame intervals stay inside the driver. V4L2 metadata-node payloads
+are not captured.
 
 **Want integration for your robot, sensor, or device?** [Open an issue](https://github.com/norma-core/norma-core/issues) with your hardware details!
 
@@ -188,14 +272,20 @@ Options:
           Maximum queue disk size, e.g. `2G`, `512M`, or a plain byte count [default: 2G]
       --max-memory-usage <MAX_MEMORY_USAGE>
           Maximum in-memory buffer size, e.g. `256M`, `1.5G`, or a plain byte count [default: 256M]
+      --normfs-file-size <NORMFS_FILE_SIZE>
+          Maximum NormFS WAL file size before rotation, e.g. `128M`, `1G`, or a plain byte count [default: 4M]
       --normfs-base-folder <NORMFS_BASE_FOLDER>
           Base folder for normfs storage [default: ./station_data]
+      --normfs-persistence-mode <NORMFS_PERSISTENCE_MODE>
+          NormFS persistence mode: durable writes WAL/store files (video and thermal store only); cloud-only sends every queue's pages straight to the configured bucket, or keeps them in memory without one; memory-only keeps every queue in memory (NormFS's own normfs/system aside) and ignores cloud-offload [default: durable] [possible values: durable, cloud-only, memory-only]
   -c, --config <CONFIG>
           Path to configuration file [default: station.yaml]
   -t, --tcp [<TCP>]
           Addr to listen for normfs TCP server. If provided without a value, it will listen on 0.0.0.0:8888
       --web [<WEB>]
           Addr to listen for websocket server. If provided without a value, it will listen on 0.0.0.0:8889
+      --static-path <STATIC_PATH>
+          Local filesystem directory whose contents are served in place of the matching path embedded into this binary at build time (e.g. an override at `<DIR>/devices/elrobot/elrobot_follower.urdf` replaces the baked-in ElRobot URDF). Useful for iterating on any robot's assets (URDFs, meshes, ...) without rebuilding station-viewer and station
   -h, --help
           Print help
   -V, --version
@@ -226,38 +316,75 @@ station \
 
 ## 📝 Configuration
 
-Station uses YAML configuration. On first run, a default `station.yaml` is created:
+Station uses YAML configuration. When the file named by `--config` does not
+exist, Station writes a default one on first run. This is that default as
+written on Linux; on macOS the inference shared-memory file is `/tmp/normvla`
+instead:
 
 ```yaml
 drivers:
-  # ST3215 servo bus
   st3215:
     enabled: true
-    current-threshold: 100     # Current limit for safety (mA)
-    deadband: 20               # Minimum movement threshold
-    motor-current-thresholds:  # Per-motor overrides
-      8: 40
-      5: 60
-
-  # System resource monitoring
+    current-threshold: 100
+    deadband: 20
+  vesc-trampa:
+    enabled: true
+    port-baud-rate: 115200
   system-info: true
-
-  # USB video capture
   usb-video:
     enabled: true
-    resolution: auto      # Capture format: "auto" or "<width>x<height>", e.g. "1280x720"
-    resize_target: 224    # Resize shortest dimension of stored frames to 224px
-    frame-skip: 0         # Drop N frames after each kept frame; 0 records every frame
-    codec: vp8            # How kept frames are stored: "vp8" or "jpeg"
-    keyframe-interval: 1s # vp8 only: longest gap between keyframes, up to 5s
+    resize_target: 224
+    formats: []
+    frame-skip: 0
+    codec: vp8
+    keyframe-interval: 1s
+inference:
+- queue-id: inference/normvla
+  shm: /dev/shm/normvla
+  shm-size-mb: 12
+  format: normvla
+  st3215-bus: auto
+  update-interval: 100ms
 ```
 
-`resolution` chooses which camera format to open. With `auto` the best available
-format is picked automatically. When an explicit `<width>x<height>` is requested,
-only formats at exactly that resolution are used — a camera that does not offer
-it logs a warning and is ignored rather than capturing at a different resolution.
-It is independent of `resize_target`, which controls the size of the stored
-frames: you can capture at `1280x720` and store at `224`.
+`st3215.current-threshold` (default `100`) and `deadband` (default `20`) apply
+to leader → follower mirroring: while a follower motor's current reading is at
+or above the threshold, mirroring holds it where it is instead of moving it
+further toward the leader. Per-motor values override the default:
+
+```yaml
+drivers:
+  st3215:
+    motor-current-thresholds:  # Per-motor overrides, by motor ID
+      8: 40
+      5: 60
+```
+
+`usb-video.formats` is an ordered list of complete capture preferences, each
+written `<resolution>@<fps>,<format>`, for example `1024x768@20fps,mjpeg` or
+`max@minfps,jpeg`. The resolution is `max` or an exact `<width>x<height>`; the
+frame rate is `minfps`, `maxfps` or an exact `<fps>fps`; the format is a pixel
+format such as `mjpeg`, `yuyv`, `i420`, `420v`, `rgb`, `bgr`, `rgba` or `bgra`.
+
+```yaml
+drivers:
+  usb-video:
+    formats:
+      - format: "1280x720@30fps,mjpeg"
+      - format: "max@minfps,mjpeg"
+```
+
+Preferences are tried in list order. Exact selectors are strict: a camera that
+offers none of the listed formats logs a warning and is ignored rather than
+captured in a format you did not ask for. Leave the list empty to pick the best
+available format automatically. A malformed entry disables the usb-video driver
+for every camera instead of falling back to automatic selection. `formats` is
+independent of `resize_target`, which controls the size of the stored frames:
+you can capture at `1280x720` and store at `224`.
+
+A `format` such as `"320x240@maxfps,mjpeg"` selects MJPEG capture at exactly
+320×240 and prefers the highest frame rate available at that resolution. An
+empty list prefers MJPEG, then higher frame rates, then lower resolutions.
 
 `frame-skip` thins the recorded stream — `frame-skip: 2` drops two frames after
 each frame it keeps, recording one of every three. Skipped frames are discarded
@@ -265,26 +392,17 @@ before any image conversion, so this reduces CPU load. Note that the live camera
 view in `station-viewer` reads the same queue as the recorder, so `frame-skip`
 also thins the live preview by the same factor.
 
-`codec` picks how each kept frame is stored. `jpeg` (the default) writes one
-JPEG per entry. `vp8` writes one VP8 frame per entry with a keyframe every
-`keyframe-interval` (default `1s`); each entry points at its keyframe, so a frame
-is read by id from that keyframe forward. VP8 entries take about a quarter of the
-space; normvla still gets JPEG, and station-viewer decodes them in the browser.
+`codec` picks how each kept frame is stored. `vp8` (the default) writes one
+VP8 frame per entry with a keyframe every `keyframe-interval` (default `1s`);
+each entry points at its keyframe, so a frame is read by id from that keyframe
+forward. `jpeg` writes one JPEG per entry.
+VP8 entries take about a quarter of the space; normvla still gets JPEG, and station-viewer decodes them in the browser.
 A longer `keyframe-interval` stores less, since a keyframe is several times the
 size of the frames after it, but a jump to a frame decodes more of its chain.
 Values above `5s` are taken as `5s`, so the viewer can still decode a chain in
 time. Each file still opens on a keyframe.
 
 ```yaml
-# ML inference integration
-inference:
-  - queue-id: "inference/normvla"
-    shm: "/tmp/normvla"
-    shm-size-mb: 12
-    format: "normvla"
-    st3215-bus: "auto"  # Auto-detect or specify bus ID
-    update-interval: "100ms"
-
 # Optional: S3-compatible cloud offload, on once a bucket is set here or in the
 # environment. Without a bucket station warns once and keeps queues on disk
 # (durable) or in memory only (cloud-only); a bucket without an endpoint is an
@@ -333,20 +451,70 @@ See [station-viewer](../../clients/station-viewer) for details.
 
 ## 🔧 Building
 
+The binary embeds the Web UI. Building it needs Rust (CI uses 1.99), a C
+compiler, CMake, Protocol Buffers' `protoc` on `PATH`, and Node 22 with npm for
+the Web UI. Install NASM for x86_64 and macOS builds. Linux targets also need
+libclang and Linux UAPI headers for the default V4L2 backend.
+
+On Debian/Ubuntu, install the native build dependencies with:
+
 ```bash
-# Building for host OS/arch
+sudo apt-get install build-essential cmake nasm protobuf-compiler libclang-dev linux-libc-dev
+```
+
+On macOS, install CMake, NASM and Protobuf with `brew install cmake nasm protobuf`.
+Native macOS builds use AVFoundation. Cross-compiling to Linux also requires
+libclang and Linux headers, including their target-specific dependencies; build
+on a Linux host/container or provide a Linux sysroot. These build dependencies
+are not required when using a prebuilt Station binary.
+
+Run the following from `software/station/bin/station`:
+
+```bash
+# Building for host OS/arch: builds the Web UI first, then station
 make build
 
 # Binary location
 {REPO_ROOT}/target/release/station
 
 # Cross-compile for Linux ARM64 (e.g., Raspberry Pi)
+make client                               # Web UI, needed once
 cargo zigbuild --target aarch64-unknown-linux-gnu --release -p station
 
-# Cross-compile for Linux AMD64 (on macOS, requires NASM)
-brew install nasm  # Required for turbojpeg on macOS
+# Cross-compile for Linux AMD64 with the Linux build dependencies above
 cargo zigbuild --target x86_64-unknown-linux-gnu --release -p station
 ```
+
+`cargo zigbuild` comes from [cargo-zigbuild](https://github.com/rust-cross/cargo-zigbuild)
+and needs Zig. `make build-arm64` and `make build-amd64` wrap the same
+cross-compilation, including the Web UI; pass `FEATURES=ov5647` for the
+Raspberry Pi camera. See `make help`.
+The Makefile's `FEATURES=...` adds features to the default set; use Cargo's
+`--no-default-features` when selecting just one USB video backend.
+
+For a nonstandard header location, set `V4L2R_VIDEODEV2_H_PATH` to the directory
+containing `videodev2.h`; cross builds must supply headers usable for the target.
+To select one USB video backend while retaining the other default integrations:
+
+```bash
+# V4L2 only: no direct USB access by usbvideo (also useful for hardware tests).
+cargo build --release -p station --no-default-features --features arduino,ina226,v4l2
+
+# libuvc only: omit V4L2.
+cargo build --release -p station --no-default-features --features arduino,ina226,libuvc
+```
+
+The camera capture smoke test is opt-in and requires an explicitly selected
+device. Run it as the intended unprivileged user to check capture, decoding and
+reopening without direct USB access:
+
+```bash
+NORMA_V4L2_TEST_DEVICE=/dev/video0 cargo test -p usbvideo --no-default-features --features v4l2 \
+  linux::v4l2::tests::hardware_capture_and_reopen -- --ignored --nocapture
+```
+
+This test opens only the explicitly selected node and bypasses discovery,
+including the built-in camera filter.
 
 ## 📖 License
 

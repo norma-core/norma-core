@@ -8,7 +8,7 @@ edition = "2024"
 station_iface = { path = "../../station/shared/station-iface" }
 normfs = { workspace = true }
 normfs-time = { workspace = true }
-usbvideo = { path = "../usbvideo" }
+usbvideo = { path = "../usbvideo", default-features = false }
 
 # Async runtime
 tokio = { version = "1", features = ["io-util", "time", "sync", "rt"] }

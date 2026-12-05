@@ -316,7 +316,10 @@ impl SystemMonitor {
 
                 ProcessInfo {
                     pid: process.pid().as_u32(),
-                    parent_pid: process.parent().map(|pid| pid.as_u32() as i64).unwrap_or(-1),
+                    parent_pid: process
+                        .parent()
+                        .map(|pid| pid.as_u32() as i64)
+                        .unwrap_or(-1),
                     name: process.name().to_string_lossy().into_owned(),
                     exe: process
                         .exe()

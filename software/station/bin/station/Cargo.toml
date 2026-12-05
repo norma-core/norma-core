@@ -4,9 +4,11 @@ version.workspace = true
 edition = "2024"
 
 [features]
-default = ["arduino", "ina226"]
+default = ["arduino", "ina226", "libuvc", "v4l2"]
 arduino = ["dep:arduino-nicla-sense-env", "dep:arduino-nicla-sense-me"]
 ina226 = ["dep:ina226"]
+libuvc = ["usbvideo/libuvc"]
+v4l2 = ["usbvideo/v4l2"]
 ov5647 = ["dep:ov5647"]
 yahboom-dogzilla-lite = ["dep:yahboom-dogzilla-lite"]
 
@@ -23,11 +25,12 @@ airgradient-open-air-o-1pst = { path = "../../../drivers/airgradient-open-air-o-
 arduino-nicla-sense-me = { path = "../../../drivers/arduino-nicla-sense-me", optional = true }
 victron-smartsolar-mppt = { path = "../../../drivers/victron-smartsolar-mppt" }
 pwm-output = { path = "../../../drivers/pwm-output" }
+wifi-lamp = { path = "../../../drivers/wifi-lamp" }
 dmesg = { path = "../../../drivers/dmesg" }
 yahboom-dogzilla-lite = { path = "../../../drivers/yahboom-dogzilla-lite", optional = true }
 ov5647 = { path = "../../../drivers/ov5647", optional = true }
 normfs-time = { workspace = true }
-usbvideo = { path = "../../../drivers/usbvideo" }
+usbvideo = { path = "../../../drivers/usbvideo", default-features = false }
 sysinfod = { path = "../../../drivers/sysinfod" }
 motors-mirroring = { path = "../../../drivers/motors-mirroring" }
 inferences = { path = "../../../drivers/inferences" }

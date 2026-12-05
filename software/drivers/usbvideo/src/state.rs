@@ -133,6 +133,27 @@ impl<T: StationEngine> StateTracker<T> {
         bump_format_revision(&mut state, &camera_unique_id)
     }
 
+    #[cfg(all(target_os = "linux", feature = "libuvc", feature = "v4l2"))]
+    pub(crate) fn transfer_format_control(
+        &self,
+        from: &str,
+        to: &str,
+        remap: impl FnOnce(CameraFormat) -> CameraFormat,
+    ) {
+        let mut state = self.format_control.lock();
+        let mode = state
+            .modes
+            .get(from)
+            .cloned()
+            .unwrap_or(FormatControlMode::Auto);
+        let mode = match mode {
+            FormatControlMode::Manual(format) => FormatControlMode::Manual(remap(format)),
+            mode => mode,
+        };
+        state.modes.insert(to.to_owned(), mode);
+        bump_format_revision(&mut state, to);
+    }
+
     pub fn set_camera_formats(&self, camera_unique_id: String, formats: Vec<CameraFormat>) {
         self.camera_formats.lock().insert(camera_unique_id, formats);
     }
