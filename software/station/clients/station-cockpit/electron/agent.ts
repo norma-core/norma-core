@@ -9,8 +9,11 @@
  *     (`site`) and say when its change is to be made (`atMs`);
  *   - `POST /mcp`: the methods as tools of the Model Context Protocol, over
  *     its Streamable HTTP transport (`mcp.ts`), for any MCP client;
- *   - `GET /agent/<token>`: a Markdown guide to the console, with its API,
- *     its MCP entry and what to read first, for a coding agent's chat.
+ *   - `GET /mcp.md`: a Markdown guide to the console, with its API, its MCP
+ *     entry and what to read first, for a coding agent on this machine. It
+ *     holds no key, and says where the key is kept;
+ *   - `GET /agent/<token>`: the same guide with the token in it, for an agent
+ *     that cannot read that file, on another machine through a forwarded port.
  *
  * It is on unless the app is started with `COCKPIT_AGENT=0`.
  *
@@ -18,11 +21,11 @@
  * in a file only its user may read (`agent.token`), and never written to the
  * console's log: a client's configuration quotes it, and has to keep working
  * from one run to the next, as does the port. The console's own Agent card
- * shows the guide URL, which carries the token, to the person at the screen
- * to copy; that is the one place the console shows it. The address, the
- * token, the guide URL and a ready-made MCP entry are written to `agent.json`
- * in the user data. An agent finds them there, as it finds a door where the
- * key was left.
+ * shows the guide URL that carries the token to the person at the screen to
+ * copy; that is the one place the console shows it. The address, the token,
+ * both guide URLs and a ready-made MCP entry are written to `agent.json` in
+ * the user data. An agent finds them there, as it finds a door where the key
+ * was left: `/mcp.md` tells it which door.
  *
  * The link itself decides nothing about what a call does: it carries the call
  * to the console's renderer, which answers it, and carries the answer back.
@@ -30,7 +33,8 @@
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http';
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, unlinkSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { homedir } from 'node:os';
+import { join, sep } from 'node:path';
 import type { AgentAnswer } from '../shared/bridge';
 import { ANSWER_MS, answerMsOf, METHODS, PANEL_ASK } from '../shared/agent-methods';
 import { agentGuide } from './agent-guide';
@@ -70,8 +74,10 @@ export interface AgentLink {
   port: number;
   /** The MCP endpoint, for a client's configuration. */
   mcp: { type: 'http'; url: string; headers: { Authorization: string } };
-  /** The guide URL, for a coding agent's chat; it carries the token. */
+  /** The guide URL that carries the token, for an agent that cannot read `agent.json`. */
   guide: string;
+  /** The guide URL that holds no key, for a coding agent on this machine: `/mcp.md`. */
+  start: string;
   /** Tells whoever waits on events. */
   event(name: string, detail: unknown): void;
   close(): void;
@@ -97,6 +103,14 @@ export interface AgentLinkOptions {
 
 /** Where the token is kept, for `scripts/agent.mjs` and any other agent to find. */
 export const agentFile = (userData: string): string => join(userData, 'agent.json');
+
+/** A path as a person writes it, `~` for the home folder: a page anything on this machine may read names no user. */
+export function asWritten(file: string, home: string = homedir()): string {
+  if (home === '' || !file.startsWith(home + sep)) {
+    return file;
+  }
+  return `~/${file.slice(home.length + 1).split(sep).join('/')}`;
+}
 
 /**
  * The token, made the first time the link starts and kept after: random, in
@@ -206,11 +220,29 @@ const versionOf = (request: IncomingMessage): string | undefined => {
 
 export function startAgentLink(options: AgentLinkOptions): Promise<AgentLink> {
   const token = tokenOf(options.userData);
-  /** The guide as it is served: made once the port is known. */
+  /** The guide as it is served, with the token and without: made once the port is known. */
   let guideText = '';
+  let keylessText = '';
+  /** The names this link is reached by, `host:port`: a request that names another came by a name some page made point here. */
+  let ownHosts: string[] = [];
   const streams = new Set<ServerResponse>();
   const server: Server = createServer((request, response) => {
     const path = new URL(request.url ?? '/', 'http://localhost').pathname;
+    if (path === '/mcp.md') {
+      // No token is asked: the page holds none. A page in a browser is refused all the same, and so is a request by a name
+      // that is not this machine's, as a page that made its own name point here would send: the page says where the key is.
+      if (request.headers.origin !== undefined || !ownHosts.includes(request.headers.host ?? '')) {
+        send(response, 403, { ok: false, error: { message: 'the link is not for a page in a browser' } });
+        return;
+      }
+      if (request.method !== 'GET') {
+        response.writeHead(405, { allow: 'GET', 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' });
+        response.end(JSON.stringify({ ok: false, error: { message: 'the guide is read with GET' } }));
+        return;
+      }
+      sendGuide(response, keylessText);
+      return;
+    }
     if (path === '/agent' || path.startsWith('/agent/')) {
       // The guide carries the token, so a page in a browser that somehow named it is refused as the rest of the link is.
       if (request.headers.origin !== undefined) {
@@ -399,18 +431,23 @@ export function startAgentLink(options: AgentLinkOptions): Promise<AgentLink> {
     const port = await stand(Date.now() + (options.portWaitMs ?? PORT_WAIT_MS));
     const url = `http://127.0.0.1:${port}`;
     const guide = `${url}/agent/${token}`;
+    const start = `${url}/mcp.md`;
     const mcp = { type: 'http' as const, url: `${url}/mcp`, headers: { Authorization: `Bearer ${token}` } };
-    // The guide says the same methods the server answers: made once the address is known, and served as it is.
-    guideText = agentGuide({ url, token, server: options.server ?? { name: 'station-cockpit', version: '' } });
     const file = agentFile(options.userData);
+    ownHosts = [`127.0.0.1:${port}`, `localhost:${port}`];
+    // The guide says the same methods the server answers: made once the address is known, and served as it is.
+    const said = options.server ?? { name: 'station-cockpit', version: '' };
+    guideText = agentGuide({ url, key: { token }, server: said });
+    keylessText = agentGuide({ url, key: { file: asWritten(file) }, server: said });
     mkdirSync(options.userData, { recursive: true });
-    writeFileSync(file, JSON.stringify({ url, token, guide, mcp }), { mode: 0o600 });
+    writeFileSync(file, JSON.stringify({ url, token, guide, start, mcp }), { mode: 0o600 });
     return {
       url,
       token,
       port,
       mcp,
       guide,
+      start,
       event: (name: string, detail: unknown) => {
         const line = `event: ${name}\ndata: ${JSON.stringify(detail)}\n\n`;
         for (const stream of streams) {

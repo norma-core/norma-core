@@ -7,7 +7,7 @@ import type { AgentAnswer, AgentCall, AgentLinkInfo, CockpitAgent, CockpitBridge
 const AGENT_FLAG = '--cockpit-agent';
 
 const bridge: CockpitBridge = {
-  version: 5,
+  version: 6,
   platform: process.platform,
   chrome: process.versions.chrome ?? '',
   electron: process.versions.electron ?? '',

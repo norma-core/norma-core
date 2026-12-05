@@ -1,12 +1,17 @@
 /**
- * The page at `GET /agent/<token>`: what the console is, how to connect to
- * it, and what an agent may ask of it. It is written from the methods
- * themselves (`METHODS`) and from the MCP server's resources, so the page
- * says what the console says.
+ * The guide: what the console is, how to connect to it, and what an agent may
+ * ask of it. It is written from the methods themselves (`METHODS`) and from
+ * the MCP server's resources, so the page says what the console says.
  *
- * The page carries the link's token: it is the key the person copied into
- * their agent's chat. The link serves it only on this machine, and only to a
- * request that holds the token.
+ * It is served twice, the same but for the key:
+ *
+ *   - `GET /mcp.md` holds no key, and says only where it is kept: in
+ *     `agent.json`, which only this machine's user may read. It is the URL a
+ *     person gives a coding agent on this machine, and the tray copies.
+ *   - `GET /agent/<token>` carries the token, for an agent that cannot read
+ *     that file: one on another machine, reaching the link through a
+ *     forwarded port. The link serves it only to a request that holds the
+ *     token.
  */
 import { METHODS, MOST_AHEAD_MS, MOST_HELD } from '../shared/agent-methods';
 import { COLOUR_WORDS, MATERIAL_FIELDS, stylesWords } from '../shared/materials';
@@ -15,7 +20,11 @@ import { INSTRUCTIONS, resourcesOf } from './mcp';
 export interface GuideInput {
   /** The link's address, without a path: `http://127.0.0.1:47632`. */
   url: string;
-  token: string;
+  /**
+   * The key as the page gives it: the token itself, or only the file it is kept in, written as a person would
+   * (`~/…` under the home folder, so the page names no user).
+   */
+  key: { token: string } | { file: string };
   /** What the console calls itself, as the MCP server says it. */
   server?: { name: string; version: string };
 }
@@ -28,13 +37,18 @@ const toolName = (method: string): string => method.replace('.', '_');
  * resource from the MCP server, so a method added or reworded is in the page
  * the next time it is read.
  */
-export function agentGuide({ url, token, server }: GuideInput): string {
+export function agentGuide({ url, key, server }: GuideInput): string {
   const mcpUrl = `${url}/mcp`;
-  const authorization = `Bearer ${token}`;
+  const file = 'file' in key ? key.file : undefined;
+  // Where the page holds no key, it writes where the token goes, and says where to read it.
+  const authorization = `Bearer ${'token' in key ? key.token : '<token>'}`;
   const entry = { type: 'http' as const, url: mcpUrl, headers: { Authorization: authorization } };
   const config = JSON.stringify({ mcpServers: { 'station-cockpit': entry } }, null, 2);
   const zcode = JSON.stringify({ mcp: { servers: { 'station-cockpit': entry } } }, null, 2);
   const remote = `npx -y mcp-remote ${mcpUrl} --header "Authorization: ${authorization}"`;
+  // A shell reads the token from the file as the client is added, so the key is never written in a chat.
+  const inShell = file === undefined ? '' : file.startsWith('~/') ? `"$HOME/${file.slice(2)}"` : `"${file}"`;
+  const added = `claude mcp add --transport http station-cockpit ${mcpUrl} --header "Authorization: ${file === undefined ? authorization : `Bearer $(node -p 'require(process.argv[1]).token' ${inShell})`}"`;
   const named = server === undefined || server.version === '' ? '' : ` (${server.name} ${server.version})`;
   const lines: string[] = [];
   const add = (...said: string[]): void => {
@@ -50,6 +64,12 @@ export function agentGuide({ url, token, server }: GuideInput): string {
     '',
     '## Connect',
     '',
+    ...(file === undefined
+      ? []
+      : [
+          `This page holds no key. The key is kept in \`${file}\`, a file only this computer's user can read, as its \`token\`, beside the link's address (\`url\`) and the MCP entry ready to add (\`mcp\`, its header and all). Read it there: where this page writes \`<token>\`, the file's \`token\` goes. The file is written afresh at every start of the console.`,
+          '',
+        ]),
     '### MCP (recommended)',
     '',
     'The console speaks the Model Context Protocol over Streamable HTTP:',
@@ -61,6 +81,12 @@ export function agentGuide({ url, token, server }: GuideInput): string {
     '',
     '```json',
     config,
+    '```',
+    '',
+    'Claude Code adds it with:',
+    '',
+    '```bash',
+    added,
     '```',
     '',
     'ZCode keeps the same entry under `mcp.servers` in `~/.zcode/cli/config.json`, or it can be added through Settings -> MCP:',
@@ -303,9 +329,17 @@ export function agentGuide({ url, token, server }: GuideInput): string {
     '',
     INSTRUCTIONS,
     '',
-    '## This page is a key',
-    '',
-    'The URL contains the token. It is reachable only from this machine, but anyone on this machine who holds it can arrange the console and, on sites where Motion is allowed, move servos. Paste it only into an agent you trust, and do not share it.',
+    ...(file === undefined
+      ? [
+          '## This page is a key',
+          '',
+          'The URL contains the token. It is reachable only from this machine, but anyone on this machine who holds it can arrange the console and, on sites where Motion is allowed, move servos. Paste it only into an agent you trust, and do not share it.',
+        ]
+      : [
+          '## This page holds no key',
+          '',
+          'Anything on this machine may read this page, and it says only where the key is kept. Whoever holds the key can arrange the console and, on sites where Motion is allowed, move servos: give it only to an agent you trust, and do not share it.',
+        ]),
     '',
   );
   return lines.join('\n');

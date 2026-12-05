@@ -24,13 +24,14 @@ interface CockpitAgent {
 interface AgentLinkInfo {
   state: 'starting' | 'on' | 'off' | 'failed';
   url?: string;
+  start?: string;
   guide?: string;
   mcp?: { type: 'http'; url: string; headers: { Authorization: string } };
   problem?: string;
 }
 
 interface CockpitBridge {
-  version: 5;
+  version: 6;
   platform: string;
   chrome: string;
   electron: string;

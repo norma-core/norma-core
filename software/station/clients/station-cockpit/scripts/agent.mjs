@@ -83,7 +83,7 @@ The console has to be running, and not started with COCKPIT_AGENT=0; it writes i
 (Pass --userData <dir> where it keeps another profile.)`);
   process.exit(2);
 }
-const { url, token, mcp, guide } = JSON.parse(fs.readFileSync(file, 'utf8'));
+const { url, token, mcp, guide, start } = JSON.parse(fs.readFileSync(file, 'utf8'));
 const headers = { authorization: `Bearer ${token}` };
 
 // The console as an MCP server, written as a client's configuration has it. It carries the token: it is
@@ -91,14 +91,15 @@ const headers = { authorization: `Bearer ${token}` };
 if (method === 'mcp-config') {
   const server = 'station-cockpit';
   const entry = { type: 'http', url: mcp.url, headers: mcp.headers };
-  const guideLine = typeof guide === 'string' ? `\nFor a coding agent's chat, paste this URL (it carries the token):\n${guide}\n` : '';
+  const startLine = typeof start === 'string' ? `\nFor a coding agent on this machine, this URL (it holds no key, and says where the key is kept):\n${start}\n` : '';
+  const guideLine = typeof guide === 'string' ? `\nFor one on another machine, this URL (it carries the token):\n${guide}\n` : '';
   console.log(JSON.stringify({ mcpServers: { [server]: entry } }, null, 2));
   console.error(`
 Claude Desktop, or an .agents/mcp.json: the "mcpServers" object above, as it is.
 ZCode: the same entry under "mcp.servers" in ~/.zcode/cli/config.json (or Settings -> MCP):
     "mcp": { "servers": { "${server}": ${JSON.stringify(entry)} } }
 A client that only speaks to a server over its input and output: npx -y mcp-remote ${mcp.url} --header "Authorization: ${mcp.headers.Authorization}"
-The console is speaking at ${mcp.url} while it runs; the address and the token stay the same from one run to the next.${guideLine}`);
+The console is speaking at ${mcp.url} while it runs; the address and the token stay the same from one run to the next.${startLine}${guideLine}`);
   process.exit(0);
 }
 

@@ -48,15 +48,18 @@ export interface CockpitAgent {
 }
 
 /**
- * Where the agent link is, as the page shows it. `guide` and `mcp` carry the
- * token: the guide URL is what a person pastes into a coding agent's chat,
- * and the MCP entry is what a client's configuration has.
+ * Where the agent link is, as the page shows it. `start` is the guide that
+ * holds no key, what a person gives a coding agent on this machine; `guide`
+ * and `mcp` carry the token: the guide URL for an agent that cannot read the
+ * key's file, and the MCP entry a client's configuration has.
  */
 export interface AgentLinkInfo {
   state: 'starting' | 'on' | 'off' | 'failed';
   /** The link's address, without a path. */
   url?: string;
-  /** The URL to paste into a coding agent's chat; it carries the token. */
+  /** The guide that holds no key and says where it is kept (`/mcp.md`), for a coding agent on this machine. */
+  start?: string;
+  /** The guide that carries the token, for an agent that cannot read the key's file. */
   guide?: string;
   /** The MCP endpoint and the header a client needs; it carries the token. */
   mcp?: { type: 'http'; url: string; headers: { Authorization: string } };
@@ -66,7 +69,7 @@ export interface AgentLinkInfo {
 
 export interface CockpitBridge {
   /** Changes when a field is added, removed or changes meaning. */
-  version: 5;
+  version: 6;
   /** `darwin`, `win32` or `linux`. */
   platform: string;
   /** Chromium version the renderer runs on. */

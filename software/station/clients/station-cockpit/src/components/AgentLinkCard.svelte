@@ -1,9 +1,10 @@
 <script lang="ts">
   /**
    * Where the console tells a person how to hand it to a coding agent: the
-   * guide URL to paste into the agent's chat, the MCP endpoint and a ready
-   * client entry, and what the agent may ask of the console. The URL carries
-   * the link's token, so the card says plainly that it is a key.
+   * guide URL to give the agent, which holds no key and tells it where the key
+   * is kept; then, asked for, the MCP endpoint, a ready client entry, and the
+   * guide URL that carries the token, for an agent on another computer. That
+   * one is a key, and the card says so plainly.
    *
    * It says what the link is doing too: starting, on, off because the app was
    * started with COCKPIT_AGENT=0, or failed with what stopped it.
@@ -63,16 +64,16 @@
 
 <section class="agent-card" class:compact aria-labelledby="agent-card-title">
   <p class="eyebrow">Coding agent</p>
-  <h2 id="agent-card-title">{info.state === 'on' && info.guide ? 'Give this URL to your agent' : 'Agent link'}</h2>
+  <h2 id="agent-card-title">{info.state === 'on' && info.start ? 'Give this URL to your agent' : 'Agent link'}</h2>
 
   {#if info.state === 'on'}
-    {#if info.guide}
-      <p class="lead">Paste it into your coding agent's chat. The page it returns describes this console's API, how to connect over MCP, and what to read first.</p>
+    {#if info.start}
+      <p class="lead">Give it to a coding agent on this computer. The page it returns describes this console's API, how to connect over MCP, and what to read first.</p>
       <div class="field">
-        <textarea readonly rows="2" value={info.guide} aria-label="Agent link URL" spellcheck="false" onfocus={select}></textarea>
-        <button class="copy" onclick={() => copy(info.guide, 'url')}>{copied === 'url' ? 'Copied' : 'Copy URL'}</button>
+        <textarea readonly rows="1" value={info.start} aria-label="Agent URL" spellcheck="false" onfocus={select}></textarea>
+        <button class="copy" onclick={() => copy(info.start, 'url')}>{copied === 'url' ? 'Copied' : 'Copy URL'}</button>
       </div>
-      <p class="secret">This URL is the key to this console. It works only on this machine; anyone who holds it can arrange the screen and, on sites where Motion is allowed, move servos.</p>
+      <p class="note">The URL holds no key: the page tells the agent where the key is kept, in a file only you can read on this computer.</p>
 
       <button class="show-mcp" aria-expanded={mcpOpen} onclick={() => (mcpOpen = !mcpOpen)}>
         {mcpOpen ? 'Hide MCP info' : 'Show MCP info'}
@@ -80,6 +81,14 @@
 
       {#if mcpOpen}
         <div class="mcp-info">
+          {#if info.guide}
+            <p class="label">For an agent on another computer</p>
+            <div class="field">
+              <textarea readonly rows="2" value={info.guide} aria-label="Agent link URL with the key" spellcheck="false" onfocus={select}></textarea>
+              <button class="copy" onclick={() => copy(info.guide, 'keyed')}>{copied === 'keyed' ? 'Copied' : 'Copy URL'}</button>
+            </div>
+            <p class="secret">This URL is the key to this console. Anyone who holds it and reaches this machine's link can arrange the screen and, on sites where Motion is allowed, move servos.</p>
+          {/if}
           <p class="label">Endpoint</p>
           <div class="field">
             <input readonly value={endpoint} aria-label="MCP endpoint" spellcheck="false" onfocus={select} />

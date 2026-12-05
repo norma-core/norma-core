@@ -3,8 +3,9 @@ import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { answerAll, answerTo, callOf, INSTRUCTIONS, parseError, pictureSaid, readMessage, resourcesOf, SITED, toolResult, toolsOf, type Capture, type RpcResponse } from '../electron/mcp.ts';
-import { agentFile, DEFAULT_PORT, mcpAnswerMs, startAgentLink, tokenFile } from '../electron/agent.ts';
+import { agentFile, asWritten, DEFAULT_PORT, mcpAnswerMs, startAgentLink, tokenFile } from '../electron/agent.ts';
 import { createServer } from 'node:net';
+import { request as httpRequest } from 'node:http';
 import { ANSWER_MS, answerMsOf, METHODS, MOTION, TIMED, WAIT_MARGIN_MS } from '../shared/agent-methods.ts';
 import type { AgentAnswer } from '../shared/bridge';
 
@@ -899,7 +900,8 @@ describe('the link as an HTTP endpoint', () => {
     expect(kept).toBe(first.token);
     expect(statSync(tokenFile(userData)).mode & 0o077).toBe(0);
     expect(statSync(agentFile(userData)).mode & 0o077).toBe(0);
-    expect(JSON.parse(readFileSync(agentFile(userData), 'utf8'))).toEqual({ url: first.url, token: first.token, guide: first.guide, mcp: first.mcp });
+    expect(JSON.parse(readFileSync(agentFile(userData), 'utf8'))).toEqual({ url: first.url, token: first.token, guide: first.guide, start: first.start, mcp: first.mcp });
+    expect(first.start).toBe(`${first.url}/mcp.md`);
     expect(first.mcp).toMatchObject({ type: 'http', url: `${first.url}/mcp`, headers: { Authorization: `Bearer ${first.token}` } });
     expect(first.guide).toBe(`${first.url}/agent/${first.token}`);
     first.close();
@@ -968,6 +970,54 @@ describe('the link as an HTTP endpoint', () => {
     expect((await fetch(`${link.url}/agent/${'0'.repeat(48)}`)).status).toBe(404);
     expect((await fetch(link.guide, { headers: { origin: 'https://evil.example' } })).status).toBe(403);
     expect((await fetch(link.guide, { method: 'POST' })).status).toBe(405);
+  });
+
+  it('serves the guide without the key to anything on this machine, and says where the key is kept', async () => {
+    const userData = profile();
+    const link = await start(userData, 0);
+    const keyless = await fetch(link.start);
+    expect(keyless.status).toBe(200);
+    expect(keyless.headers.get('content-type')).toContain('text/markdown');
+    expect(keyless.headers.get('cache-control')).toBe('no-store');
+    const text = await keyless.text();
+    // The same guide, but the key is nowhere in it: only the file it is kept in, and where it goes.
+    expect(text).toContain('# NormaCore Cockpit: an agent guide');
+    expect(text).toContain('sites_add');
+    expect(text).toContain(link.mcp.url);
+    expect(text).not.toContain(link.token);
+    expect(text).toContain('This page holds no key');
+    expect(text).toContain(agentFile(userData));
+    expect(text).toContain('Authorization: Bearer <token>');
+    expect(text).toContain(`claude mcp add --transport http station-cockpit ${link.mcp.url}`);
+    // The page with the key says how to add it too, and is a key.
+    const keyed = await (await fetch(link.guide)).text();
+    expect(keyed).toContain(`claude mcp add --transport http station-cockpit ${link.mcp.url} --header "Authorization: Bearer ${link.token}"`);
+    expect(keyed).toContain('## This page is a key');
+    // Read with GET, never by a page in a browser, and never by a name that is not this machine's: a page that made its own name
+    // point here would send its name as the host.
+    expect((await fetch(link.start, { method: 'POST' })).status).toBe(405);
+    expect((await fetch(link.start, { headers: { origin: 'https://evil.example' } })).status).toBe(403);
+    const byName = (host: string): Promise<number> =>
+      new Promise((resolve, reject) => {
+        const asked = httpRequest(link.start, { headers: { host } }, (answer) => {
+          answer.resume();
+          resolve(answer.statusCode ?? 0);
+        });
+        asked.on('error', reject);
+        asked.end();
+      });
+    expect(await byName(`evil.example:${link.port}`)).toBe(403);
+    expect(await byName(`localhost:${link.port}`)).toBe(200);
+    // Nothing else is answered without the token.
+    expect((await fetch(`${link.url}/mcp.md/`)).status).toBe(404);
+  });
+
+  it('writes a path under the home folder as a person does, naming no user', () => {
+    const home = path.join(path.sep, 'home', 'someone');
+    const file = path.join(home, 'Library', 'Application Support', 'NormaCore Cockpit', 'agent.json');
+    expect(asWritten(file, home)).toBe('~/Library/Application Support/NormaCore Cockpit/agent.json');
+    expect(asWritten(path.join(`${home}2`, 'agent.json'), home)).toBe(path.join(`${home}2`, 'agent.json'));
+    expect(asWritten(file, '')).toBe(file);
   });
 
   it('stands on the port it is given, and on any free one where that is taken for good', async () => {

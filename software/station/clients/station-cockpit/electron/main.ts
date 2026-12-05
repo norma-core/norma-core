@@ -179,7 +179,7 @@ function startTheAgentLink(): void {
   startAgentLink({ userData, call, port: agentPort, server: { name: 'station-cockpit', version: consoleVersion() }, capture: captureScreen })
     .then((link) => {
       agentLink = link;
-      agentInfo = { state: 'on', url: link.url, guide: link.guide, mcp: link.mcp };
+      agentInfo = { state: 'on', url: link.url, guide: link.guide, start: link.start, mcp: link.mcp };
       tellEveryWindow();
       // Neither the token nor the guide URL, which carries it, is printed: both are in the file, for whoever runs this app to give to a client or paste into an agent's chat (`scripts/agent.mjs mcp-config` writes the entry).
       console.info(`[agent] link on ${link.url}, MCP at ${link.mcp.url}; a client's entry and the agent guide URL are in ${path.join(userData, 'agent.json')}`);

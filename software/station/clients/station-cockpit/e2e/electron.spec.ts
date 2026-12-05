@@ -1226,22 +1226,26 @@ test('the first screen gives a coding agent the URL, and an agent attaches and r
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Connect to a station');
     const file = path.join(userData, 'agent.json');
     await expect.poll(() => fs.existsSync(file), { timeout: 10_000 }).toBe(true);
-    const { guide, mcp } = JSON.parse(fs.readFileSync(file, 'utf8')) as { guide: string; mcp: { url: string; headers: Record<string, string> } };
-    await expect(page.getByLabel('Agent link URL')).toHaveValue(guide);
-    // The agent card is only the URL and its warning; what the agent can do and the MCP details wait.
+    const { guide, start, token, mcp } = JSON.parse(fs.readFileSync(file, 'utf8')) as { guide: string; start: string; token: string; mcp: { url: string; headers: Record<string, string> } };
+    await expect(page.getByLabel('Agent URL', { exact: true })).toHaveValue(start);
+    // The agent card is only the URL that holds no key; what the agent can do, the MCP details and the URL with the key wait.
     await expect(page.getByText('Your agent can')).toHaveCount(0);
     await expect(page.getByLabel('MCP endpoint')).toHaveCount(0);
+    await expect(page.getByLabel('Agent link URL with the key')).toHaveCount(0);
     await shot(page, '15-agent-first-screen.png');
     await page.getByRole('button', { name: 'Show MCP info' }).click();
     await expect(page.getByLabel('MCP endpoint')).toHaveValue(mcp.url);
+    await expect(page.getByLabel('Agent link URL with the key')).toHaveValue(guide);
 
-    // The URL is the key: fetching it returns the API description and how to connect, with no header.
-    const instruction = await fetch(guide);
+    // The URL returns the API description and how to connect, with no header, and holds no key; the other is the key.
+    const instruction = await fetch(start);
     expect(instruction.status).toBe(200);
     const text = await instruction.text();
     expect(text).toContain('sites_add');
     expect(text).toContain(mcp.url);
+    expect(text).not.toContain(token);
     expect(text).not.toContain('<!doctype html>');
+    expect(await (await fetch(guide)).text()).toContain(token);
 
     // An MCP client uses the entry the page tells, and attaches a station from the empty console.
     const client = new Client({ name: 'cockpit-e2e-first-screen', version: '0' }, { capabilities: {} });
@@ -1256,7 +1260,7 @@ test('the first screen gives a coding agent the URL, and an agent attaches and r
 
     // The bar keeps the card, with the same URL.
     await page.getByRole('button', { name: 'Agent' }).click();
-    await expect(page.getByLabel('Agent link URL')).toHaveValue(guide);
+    await expect(page.getByLabel('Agent URL', { exact: true })).toHaveValue(start);
     await shot(page, '16-agent-console.png');
 
     // Taking the site out returns the console to the first screen; the link is still there.
