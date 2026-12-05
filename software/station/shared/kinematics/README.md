@@ -244,6 +244,7 @@ verified. 🟡 means partial or conditional coverage; 🚧 means work in progres
 | Applying FK error bounds at call sites | 🟡 Conditional | The mathematics requires matching FK/budget traces and validated inputs. Proving every caller supplies them remains open. |
 | Acceptance error-bound calculation | ✅ Component proved | **28 functions / 1,718 obligations**, including **819** for the acceptance function, establish its executed trace and returned-bound contracts. The conditional position/angle theorem is linked to that C witness. |
 | Moving the acceptance trace to the result | ✅ Rules proved | **5 theorems** show that the validated error bounds carry over when the solver returns the same joint values and preserves the model and poses. The solver call sites still need to establish those premises. See the [proof scope](research/acceptance-trace-transport.json). |
+| Validator output and acceptance input | ✅ Rules proved | Validated target poses, joint origins, and tool transforms meet the error-bound routine’s numeric domain. CI replays these rules, the acceptance trace transfer, and their dependencies. |
 | Final IK pose acceptance | 🟡 Caller proofs open | The solver must supply matching FK and acceptance traces, validated inputs, and correct tolerance comparisons. Proving all those call sites remains unfinished. |
 | Solver search, statuses, and joint limits | 🟡 Partial | Helper proofs exist; the complete solver proof, including successful results, limits, and status meanings, is still open. |
 | Collision geometry and scene decisions | 🟡 Partial | Numerical separation helpers and supporting mathematics have proofs. Complete support, simplex, and scene/collision acceptance proofs remain open. |
@@ -309,6 +310,15 @@ job and needs only Python.
 These structural checks do not prove C execution or the mathematical theorems;
 those require the separate WP and Lean proofs. Use `--build` with a fresh output
 directory when rerunning a structural check.
+
+🔁 Replay the acceptance trace and validator lemmas with the configured WP provers:
+
+```sh
+python3 software/station/shared/kinematics/research/check_acceptance_transport.py
+```
+
+The replay checks 12 lemmas and one deliberately invalid statement. It verifies dependencies
+before using them and writes its report under `target/ik-c/research-acceptance-transport`.
 
 Use the Lean and mathlib versions pinned in
 [proof/math/toolchain.json](proof/math/toolchain.json):

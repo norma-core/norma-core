@@ -397,6 +397,16 @@ double nc_chord_angle_bound(double chord) {
       acceptance_row_inner(p,i,j) == pose_row_inner(p,i,j);
 */
 
+/*@ check lemma validated_pose_in_acceptance_domain{L}: \forall nc_pose *p;
+      pose_quality(p) ==> acceptance_pose_domain(p);
+*/
+
+/*@ check lemma validated_model_in_acceptance_domain{L}: \forall nc_model *m;
+      model_quality(m) ==> acceptance_pose_domain(&m->tip) &&
+        (\forall integer k; 0 <= k < m->count ==>
+          acceptance_pose_domain(&m->joints[k].origin));
+*/
+
 /* Isolate the exact definition equivalence from the model/budget context. */
 /*@ ghost
 /@ requires pose_quality(pose);

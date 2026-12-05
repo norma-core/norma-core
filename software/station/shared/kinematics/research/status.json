@@ -1,6 +1,6 @@
 {
   "status": "experimental research snapshot",
-  "recorded_utc": "2026-12-05T21:18:25.908493+00:00",
+  "recorded_utc": "2026-12-05T21:33:25.424510+00:00",
   "full_core_proof_complete": false,
   "maintained_core": "../src",
   "experimental_candidate": "candidate",
@@ -80,7 +80,11 @@
     "acceptance_trace_transport_theorems": 5,
     "acceptance_trace_transport_induction_proved": true,
     "acceptance_trace_transport_numeric_negative_control": true,
-    "acceptance_trace_transport_callers_proved": false
+    "acceptance_trace_transport_callers_proved": false,
+    "acceptance_validator_domain_lemmas": 2,
+    "acceptance_trace_replay_lemmas": 12,
+    "acceptance_trace_replay_negative_controls": 1,
+    "acceptance_validator_caller_integration_complete": false
   },
   "limitations": [
     "Counts describe local proof runs; this snapshot does not contain their full generated evidence or constitute full-core certification.",
@@ -122,7 +126,8 @@
     "Added six checked array-layout and target/workspace separation rules, including offset and missing-separation negative controls. Executed C and existing function write ranges are unchanged in this publication.",
     "Published the proved rotation-error contract, loop/assertion annotations, explicit scalar initialization and return temporary, qualified external libm declarations, and stock WP strategies. A fresh optimized build is byte-identical to the measured candidate.",
     "Updated the internal and public FK write frames and proved that public FK success establishes the computed link and tip traces. The forward pass also preserves model quality and input initialization. The generated library is byte-identical to the timed candidate.",
-    "Proved five rules for transferring the executed chain budget and acceptance trace to value-identical joint arrays. The runtime binary is unchanged."
+    "Proved five rules for transferring the executed chain budget and acceptance trace to value-identical joint arrays. The runtime binary is unchanged.",
+    "Added a reproducible WP replay for the acceptance trace transfer, validator domain rules, and their dependencies. The CI proof job runs the replay and tests a statement with the joint equality premise removed."
   ],
   "commands": {
     "native": "make -C software/station/shared/kinematics all test resources format-check",
@@ -132,7 +137,8 @@
     "budget_trace_definition": "python3 software/station/shared/kinematics/research/check_budget_trace.py",
     "budget_math_interface": "python3 software/station/shared/kinematics/research/check_budget_math_interface.py",
     "acceptance_math_interface": "python3 software/station/shared/kinematics/research/check_acceptance_math_interface.py",
-    "vector_numeric_bounds": "python3 software/station/shared/kinematics/research/check_norm_contracts.py --library target/ik-c/research-candidate/libnc_ik.so"
+    "vector_numeric_bounds": "python3 software/station/shared/kinematics/research/check_norm_contracts.py --library target/ik-c/research-candidate/libnc_ik.so",
+    "acceptance_trace_replay": "python3 software/station/shared/kinematics/research/check_acceptance_transport.py"
   },
   "publication_policy": {
     "publish_verified_significant_milestones": true,
@@ -141,7 +147,7 @@
     "create_pull_request": false
   },
   "documentation": "../README.md",
-  "documentation_updated_utc": "2026-12-05T21:18:25.908493+00:00",
+  "documentation_updated_utc": "2026-12-05T21:33:25.424510+00:00",
   "performance_documentation": "../README.md#measured-ik-performance",
   "verification_documentation": "../README.md#verification-status"
 }
