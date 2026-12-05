@@ -39,6 +39,8 @@ import type { AgentAnswer } from '../shared/bridge';
 import { ANSWER_MS, answerMsOf, METHODS, PANEL_ASK } from '../shared/agent-methods';
 import { agentGuide } from './agent-guide';
 import { answerAll, callOf, parseError, PROTOCOL_VERSIONS, type Capture, type RpcResponse } from './mcp';
+import type { AgentCaller } from '../shared/callers';
+import { Callers, nameOf, productOf, Sessions } from './callers';
 
 /** The most a call's body may hold: a layout is a few kilobytes. */
 const MOST_BYTES = 1 << 20;
@@ -80,6 +82,8 @@ export interface AgentLink {
   start: string;
   /** Tells whoever waits on events. */
   event(name: string, detail: unknown): void;
+  /** Who called lately, and what each is calling now. */
+  callers(): AgentCaller[];
   close(): void;
 }
 
@@ -99,6 +103,8 @@ export interface AgentLinkOptions {
   server?: { name: string; version: string };
   /** How the console takes a picture of its window, for the `screenshot` tool and `cockpit://screen`; without it both say there is none. */
   capture?: Capture;
+  /** Told whenever who calls, or what they call, changes. */
+  onCallers?: (callers: AgentCaller[]) => void;
 }
 
 /** Where the token is kept, for `scripts/agent.mjs` and any other agent to find. */
@@ -181,9 +187,9 @@ async function readEvents(request: IncomingMessage): Promise<unknown> {
   return messages.length === 1 ? JSON.parse(messages[0]!) : messages.map((message) => JSON.parse(message));
 }
 
-function send(response: ServerResponse, status: number, body: unknown): void {
+function send(response: ServerResponse, status: number, body: unknown, headers: Record<string, string> = {}): void {
   const text = JSON.stringify(body);
-  response.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': Buffer.byteLength(text), 'cache-control': 'no-store' });
+  response.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'content-length': Buffer.byteLength(text), 'cache-control': 'no-store', ...headers });
   response.end(text);
 }
 
@@ -218,11 +224,31 @@ const versionOf = (request: IncomingMessage): string | undefined => {
   return typeof said === 'string' && said !== '' ? said : undefined;
 };
 
+/** What an MCP body says of its caller: the name it gives in `initialize` (empty where none), and the tools it calls, in order. */
+export function mcpSaid(body: unknown): { introduced: string; tools: string[] } {
+  let introduced = '';
+  const tools: string[] = [];
+  for (const message of Array.isArray(body) ? body : [body]) {
+    const asked = message as { method?: unknown; params?: { name?: unknown; clientInfo?: { name?: unknown } | null } | null } | null;
+    if (asked?.method === 'initialize') {
+      introduced = introduced || nameOf(asked.params?.clientInfo?.name);
+    } else if (asked?.method === 'tools/call') {
+      const tool = nameOf(asked.params?.name);
+      if (tool !== '') {
+        tools.push(tool);
+      }
+    }
+  }
+  return { introduced, tools };
+}
+
 export function startAgentLink(options: AgentLinkOptions): Promise<AgentLink> {
   const token = tokenOf(options.userData);
   /** The guide as it is served, with the token and without: made once the port is known. */
   let guideText = '';
   let keylessText = '';
+  const sessions = new Sessions();
+  const callers = new Callers(() => options.onCallers?.(callers.recent()));
   /** The names this link is reached by, `host:port`: a request that names another came by a name some page made point here. */
   let ownHosts: string[] = [];
   const streams = new Set<ServerResponse>();
@@ -341,9 +367,12 @@ export function startAgentLink(options: AgentLinkOptions): Promise<AgentLink> {
       return;
     }
     const waitMs = answerMsOf(call.method, call.params);
+    // Named as it names itself, for the tray: `X-Cockpit-Caller`, or its user agent.
+    const ended = callers.begin(nameOf(request.headers['x-cockpit-caller']) || productOf(request.headers['user-agent']) || 'RPC client', call.method);
     // A call the console could not carry is answered too, in its words: left to reject, the request was never answered.
     const asked = options.call(call.method, call.params, call.site, call.atMs).catch((error: unknown): AgentAnswer => ({ ok: false, error: { message: error instanceof Error ? error.message : String(error) } }));
     const answered = await Promise.race([asked, late({ ok: false, error: { message: `the console did not answer in ${waitMs / 1000} seconds` } } as AgentAnswer, waitMs)]);
+    ended();
     send(response, 200, answered);
   }
 
@@ -363,6 +392,12 @@ export function startAgentLink(options: AgentLinkOptions): Promise<AgentLink> {
       return;
     }
     const batch = Array.isArray(body);
+    // Who is calling, for the tray: the name a client gave in `initialize`, carried to its later requests by the session id
+    // given in that answer, else its user agent. The id only names; one the link does not know is answered all the same.
+    const { introduced, tools } = mcpSaid(body);
+    const name = introduced || sessions.nameOf(request.headers['mcp-session-id']) || productOf(request.headers['user-agent']) || 'MCP client';
+    const named: Record<string, string> = introduced === '' ? {} : { 'mcp-session-id': sessions.open(name) };
+    const ended = tools.length > 0 ? callers.begin(name, tools.join(', ')) : (callers.saw(name), () => {});
     // A console that has not answered in time says so to an agent; an MCP client is told the same, as the protocol's own error.
     const LATE = Symbol('late');
     const waitMs = mcpAnswerMs(body);
@@ -370,6 +405,7 @@ export function startAgentLink(options: AgentLinkOptions): Promise<AgentLink> {
       answerAll(body, options.call, { ...(options.server ?? { name: 'station-cockpit', version: '' }), capture: options.capture }, METHODS).catch((error: unknown) => (error instanceof Error ? error : new Error(String(error)))),
       late(LATE, waitMs),
     ]);
+    ended();
     if (answered === LATE || answered instanceof Error) {
       send(response, 500, { jsonrpc: '2.0', id: null, error: { code: -32603, message: answered === LATE ? `the console did not answer in ${waitMs / 1000} seconds` : answered.message } });
       return;
@@ -381,7 +417,7 @@ export function startAgentLink(options: AgentLinkOptions): Promise<AgentLink> {
       response.end();
       return;
     }
-    send(response, 200, batch ? answers : (answers[0] as RpcResponse));
+    send(response, 200, batch ? answers : (answers[0] as RpcResponse), named);
   }
 
   /** Resolves with what an agent is told when the console has not answered in `ms` (`what`); the timer must not keep the app alive for it. */
@@ -448,6 +484,7 @@ export function startAgentLink(options: AgentLinkOptions): Promise<AgentLink> {
       mcp,
       guide,
       start,
+      callers: () => callers.recent(),
       event: (name: string, detail: unknown) => {
         const line = `event: ${name}\ndata: ${JSON.stringify(detail)}\n\n`;
         for (const stream of streams) {

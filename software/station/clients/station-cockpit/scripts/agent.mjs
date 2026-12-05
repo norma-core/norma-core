@@ -84,7 +84,8 @@ The console has to be running, and not started with COCKPIT_AGENT=0; it writes i
   process.exit(2);
 }
 const { url, token, mcp, guide, start } = JSON.parse(fs.readFileSync(file, 'utf8'));
-const headers = { authorization: `Bearer ${token}` };
+// The link names its callers for the tray by this header; an MCP client is named by what it says in `initialize`.
+const headers = { authorization: `Bearer ${token}`, 'x-cockpit-caller': 'agent.mjs' };
 
 // The console as an MCP server, written as a client's configuration has it. It carries the token: it is
 // printed for whoever runs this, to paste into a client, and by nothing else.

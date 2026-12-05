@@ -1101,6 +1101,41 @@ describe('the link as an HTTP endpoint', () => {
     await stream.body!.cancel();
   });
 
+  it('names who calls, by what an MCP client says in initialize, the header on /rpc, or the user agent', async () => {
+    const told: unknown[] = [];
+    const { call } = consoleAnswering();
+    let release = (): void => {};
+    const slow = async (method: string, params: unknown, site?: string, atMs?: unknown): Promise<AgentAnswer> => {
+      if (method === 'servos.pose') {
+        await new Promise<void>((done) => (release = done));
+      }
+      return call(method, params, site, atMs);
+    };
+    const link = await startAgentLink({ userData: profile(), call: slow, port: 0, server, portWaitMs: 0, onCallers: (callers) => told.push(callers) });
+    links.push(link);
+    const auth = { authorization: `Bearer ${link.token}` };
+    // The name an MCP client gives comes back as a session id, which names its later requests.
+    const hello = await post(`${link.url}/mcp`, JSON.stringify({ jsonrpc: '2.0', id: 0, method: 'initialize', params: { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'claude-code', version: '2' } } }), auth);
+    const session = hello.headers.get('mcp-session-id');
+    expect(session).toMatch(/^[0-9a-f]{32}$/);
+    expect(link.callers()).toEqual([{ name: 'claude-code', lastMs: expect.any(Number), calling: [] }]);
+    // While a call is answered its caller is calling it, by the tool's name.
+    const moving = post(`${link.url}/mcp`, JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'servos_pose', arguments: { robot: 'Lamp', poses: [] } } }), { ...auth, 'mcp-session-id': session! });
+    await vi.waitFor(() => expect(link.callers()[0]).toMatchObject({ name: 'claude-code', calling: ['servos_pose'] }));
+    release();
+    await moving;
+    expect(link.callers()[0]).toMatchObject({ name: 'claude-code', calling: [] });
+    // An id the link does not know, or none, is answered all the same, and named by its user agent.
+    const stranger = await post(`${link.url}/mcp`, JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'ping' }), { ...auth, 'mcp-session-id': 'f'.repeat(32), 'user-agent': 'some-client/1.0' });
+    expect(stranger.status).toBe(200);
+    expect(stranger.headers.get('mcp-session-id')).toBeNull();
+    // On /rpc a caller names itself in a header.
+    await post(`${link.url}/rpc`, JSON.stringify({ method: 'layout.get', params: null }), { ...auth, 'x-cockpit-caller': 'agent.mjs' });
+    expect(link.callers().map((one) => one.name).sort()).toEqual(['agent.mjs', 'claude-code', 'some-client']);
+    // Whoever listens is told each time.
+    expect(told.length).toBeGreaterThanOrEqual(5);
+  });
+
   it('carries a picture of the screen to whoever holds the token, and says where there is none to carry', async () => {
     const link = await start(profile(), 0, {}, 0, async (asked) => ({ data: Buffer.from('a picture').toString('base64'), mimeType: asked.format === 'jpeg' ? 'image/jpeg' : 'image/png', width: 808, height: 508 }));
     const call = (arguments_: unknown) => post(`${link.url}/mcp`, JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'screenshot', arguments: arguments_ } }), { authorization: `Bearer ${link.token}` });
