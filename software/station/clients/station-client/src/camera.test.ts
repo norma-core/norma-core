@@ -508,4 +508,48 @@ describe('a camera stream', () => {
     expect(statuses.at(-1)).toBe("retrying: the station stopped following the camera's queue");
     stream.close();
   });
+
+  it('lets a dropped connection go with what was pending on it: a read left unanswered there does not start the next one over', async () => {
+    const station = new MockStation();
+    openCamera(station);
+    station.append(QUEUE, keyframe(NS));
+    // The first connection answers the handshake and never the read of the newest frame; then the network drops it.
+    const slow = new FakeSocket(station);
+    const answer = slow.send.bind(slow);
+    slow.send = (data) => {
+      if (normfs.ClientRequest.decode(data).setup) {
+        answer(data);
+      } else {
+        slow.sent.push(data);
+      }
+    };
+    FakeSocket.reset();
+    const decoder = fakeDecoder();
+    let sockets = 0;
+    const stream = new CameraStream(QUEUE, {
+      socketFactory: () => (sockets++ === 0 ? slow : new FakeSocket(station)),
+      decoder: async () => decoder.api,
+      // Long enough that nothing but the unanswered read could start the stream over in the half minute below.
+      timings: { ...TIMINGS, deadlineMs: 60_000, maxSilenceMs: 60_000 },
+    });
+    const statuses: string[] = [];
+    stream.on('status', (status) => statuses.push(`${status.state}${status.reason ? `: ${status.reason}` : ''}`));
+    stream.start(ADDRESS);
+    await flush();
+    slow.open();
+    await flush();
+    expect(slow.sent.map((bytes) => normfs.ClientRequest.decode(bytes).read?.limit?.toString())).toContain('1');
+    slow.drop();
+    await tick(TIMINGS.firstRetryMs);
+    FakeSocket.latest().open();
+    await flush();
+    decoder.emit(2000);
+    await flush();
+    expect(statuses.at(-1)).toBe('live');
+    const live = statuses.length;
+    // The dropped connection's read would time out half a minute after it was sent, and start the live one over.
+    await tick(31_000);
+    expect(statuses.slice(live)).toEqual([]);
+    stream.close();
+  });
 });

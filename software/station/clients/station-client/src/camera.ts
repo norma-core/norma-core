@@ -388,9 +388,16 @@ export class CameraStream extends Emitter<CameraEvents> {
       void this.follow(entry);
     });
     tail.on('error', (error) => {
+      // A connection let go fails what was pending on it, and has said why already: the connection now is another's.
+      if (this.transport !== transport) {
+        return;
+      }
       this.restart(`the camera's queue could not be read: ${error.message}`);
     });
     tail.on('end', () => {
+      if (this.transport !== transport) {
+        return;
+      }
       // A tail read that ends before its entry found nothing, as for a camera that has not recorded yet.
       if (!found) {
         this.restart('the camera has recorded nothing yet');
@@ -448,9 +455,15 @@ export class CameraStream extends Emitter<CameraEvents> {
     const follow = normfs.read(this.queueId, { id: idToBytes(from), limit: 0 });
     follow.on('data', (entry) => this.onEntry(entry));
     follow.on('error', (error) => {
+      if (this.transport !== transport) {
+        return;
+      }
       this.restart(`following the camera's queue failed: ${error.message}`);
     });
     follow.on('end', () => {
+      if (this.transport !== transport) {
+        return;
+      }
       // A follow never ends; one that did means the connection is gone.
       this.restart('the station stopped following the camera\'s queue');
     });
@@ -766,8 +779,12 @@ export class CameraStream extends Emitter<CameraEvents> {
   private stop(): void {
     clearTimeout(this.retry);
     const transport = this.transport;
+    const normfs = this.normfs;
     this.transport = null;
     this.normfs = null;
+    // What was pending on it fails at once, to handlers that see the connection is no longer the stream's. Left to its
+    // timeout, a read of a dropped connection failed half a minute later and started the next connection over.
+    normfs?.close();
     if (transport) {
       // Closing silences its own close event, which would start a retry.
       transport.close();
