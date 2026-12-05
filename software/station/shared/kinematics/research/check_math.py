@@ -79,6 +79,27 @@ def acceptance_negative_controls(gate, mathlib, source, acceptance, build):
     )
 
 
+def collision_negative_controls(gate, mathlib, collision, build):
+    """Check that the proof requires opposite directions, a gap, and pose padding."""
+    mutations = {
+        "collision_wrong_direction": (
+            "dot (-direction) p ≤ bUpper",
+            "dot direction p ≤ bUpper",
+        ),
+        "collision_touching_gap": (
+            "hGap : aUpper+bUpper < 0) :\n    Disjoint a b := by\n  apply Set.disjoint_left",
+            "hGap : aUpper+bUpper ≤ 0) :\n    Disjoint a b := by\n  apply Set.disjoint_left",
+        ),
+        "collision_omitted_position_budget": (
+            "radius * (rotError * directionNorm + dotError) +\n      posError * directionNorm := by",
+            "radius * (rotError * directionNorm + dotError) := by",
+        ),
+    }
+    return theorem_negative_controls(
+        gate, mathlib, collision, collision, build, mutations, "Collision"
+    )
+
+
 def theorem_negative_controls(gate, mathlib, source, fragment, build, mutations, label):
     if source.count(fragment.strip()) != 1:
         raise ValueError(
@@ -135,6 +156,7 @@ def main():
         (HERE / "math/FKTrace.lean", "NormaFKTrace"),
         (HERE / "math/BudgetTrace.lean", "NormaFKTrace"),
         (HERE / "math/AcceptanceTrace.lean", "NormaAcceptanceTrace"),
+        (HERE / "math/CollisionProjection.lean", "NormaCollision"),
     ]
     inputs = {
         str(p): sha(p)
@@ -191,6 +213,16 @@ def main():
         if result.returncode == 0
         else {}
     )
+    collision_controls = (
+        collision_negative_controls(
+            gate,
+            args.mathlib.resolve(),
+            (HERE / "math/CollisionProjection.lean").read_text(),
+            args.build,
+        )
+        if result.returncode == 0
+        else {}
+    )
     unchanged = all(sha(Path(p)) == digest for p, digest in inputs.items())
     report = {
         "passed": result.returncode == 0 and unchanged,
@@ -201,6 +233,7 @@ def main():
         "kernel_axioms": axioms,
         "budget_negative_controls": controls,
         "acceptance_negative_controls": acceptance_controls,
+        "collision_negative_controls": collision_controls,
         "trust_level": 0,
         "warnings_as_errors": True,
         "dependencies": dependencies,
