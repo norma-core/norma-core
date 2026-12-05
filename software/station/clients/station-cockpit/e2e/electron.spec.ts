@@ -1213,8 +1213,78 @@ test('the agent link is on by default, and off where the app is started with COC
     await expect.poll(() => fs.existsSync(path.join(userData, 'agent.token')), { timeout: 1500 }).toBe(false);
     // With no agent to work while nobody looks, the page rests where its window cannot be seen, as any page does: only with the link does it draw on.
     expect(await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.backgroundThrottling)).toBe(true);
+    // No tray: nothing to keep the console for, so closing the window closes it, as it always did.
+    expect(await page.evaluate(() => 'tray' in ((window as unknown as { cockpit?: object }).cockpit ?? {}))).toBe(false);
+    if (process.platform === 'darwin') {
+      // macOS keeps the app after its last window, as any app there does; elsewhere it quits, and there is nothing left to ask.
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.close());
+      await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().length)).toBe(0);
+    }
   } finally {
     await app.close();
+  }
+});
+
+test('closing the window keeps the console for its agents, in the tray, and quitting ends it', async () => {
+  const station = await startStation();
+  const { app, page, userData } = await launch({ COCKPIT_AGENT: '1' }, ['--station', station.url]);
+  try {
+    // The tray's pictures as the main process gets them from the page.
+    await app.evaluate(({ ipcMain }) => {
+      const kept: unknown[] = [];
+      (globalThis as unknown as { trayPictures: unknown[] }).trayPictures = kept;
+      ipcMain.on('cockpit:tray', (_event, picture: unknown) => kept.push(picture));
+    });
+    await expect(page.locator('.state')).toHaveText('live', { timeout: 20_000 });
+    const file = path.join(userData, 'agent.json');
+    await expect.poll(() => fs.existsSync(file), { timeout: 10_000 }).toBe(true);
+    const { start, token, mcp } = JSON.parse(fs.readFileSync(file, 'utf8')) as { start: string; token: string; mcp: { url: string; headers: Record<string, string> } };
+    const client = new Client({ name: 'cockpit-e2e-tray', version: '0' }, { capabilities: {} });
+    await client.connect(new StreamableHTTPClientTransport(new URL(mcp.url), { requestInit: { headers: mcp.headers } }));
+    type Answer = { isError?: boolean; content: Array<{ type: string; text?: string }> };
+    expect(((await client.callTool({ name: 'console_describe', arguments: {} })) as Answer).isError).toBeFalsy();
+
+    // The tray says what the console is doing: its station connected, the agent that just called by the name it gave, and Motion off.
+    // Read in the main process, where the pictures are: their bytes counted there.
+    const lastPicture = (): Promise<{ shape: string; tooltip: string; labels: string[]; bytes: number[] } | null> =>
+      app.evaluate(() => {
+        type Row = { kind: 'item'; label: string } | { kind: 'separator' };
+        const last = (globalThis as unknown as { trayPictures: Array<{ shape: string; tooltip: string; menu: Row[]; icon: { x1: Uint8Array; x2: Uint8Array } }> }).trayPictures.at(-1);
+        return last === undefined
+          ? null
+          : { shape: last.shape, tooltip: last.tooltip, labels: last.menu.flatMap((row) => (row.kind === 'item' ? [row.label] : [])), bytes: [last.icon.x1.length, last.icon.x2.length] };
+      });
+    await expect.poll(async () => (await lastPicture())?.tooltip, { timeout: 10_000 }).toBe('NormaCore Cockpit · 1 station · 1 agent · motion off');
+    const picture = (await lastPicture())!;
+    expect(picture.shape).toBe(process.platform === 'darwin' ? 'bar' : 'square');
+    // A picture at the screen's scale and one at twice it, the second the larger.
+    expect(picture.bytes[0]).toBeGreaterThan(0);
+    expect(picture.bytes[1]).toBeGreaterThan(picture.bytes[0]!);
+    const labels = picture.labels;
+    expect(labels[0]).toBe(`Copy agent URL — ${start}`);
+    expect(labels).toContain('Stations, all connected');
+    expect(labels.some((label) => label.startsWith('cockpit-e2e-tray · '))).toBe(true);
+    expect(labels).toContain('Motion: off');
+    expect(labels.slice(-2)).toEqual(['Show console', 'Quit NormaCore Cockpit']);
+
+    // What the menu chooses that only the page can do is handed to it: here, the Agent drawer opens.
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.send('cockpit:tray-action', { do: 'open', drawer: 'agent' }));
+    await expect(page.getByLabel('Agent URL', { exact: true })).toHaveValue(start);
+
+    // Closed, the window hides: the console goes on, and its link answers, with a picture of the screen and with its guide.
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.close());
+    await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((window) => ({ visible: window.isVisible(), destroyed: window.isDestroyed() })))).toEqual([{ visible: false, destroyed: false }]);
+    const pictured = (await client.callTool({ name: 'screenshot', arguments: { scale: 0.25 } })) as Answer;
+    expect(pictured.isError, pictured.content[0]?.text).toBeFalsy();
+    expect(pictured.content.some((part) => part.type === 'image')).toBe(true);
+    const guide = await fetch(start);
+    expect(guide.status).toBe(200);
+    expect(await guide.text()).not.toContain(token);
+    await client.close();
+  } finally {
+    // Playwright quits the app as its menu does: a hidden window is closed then, not hidden again, and the app ends.
+    await app.close();
+    station.stop();
   }
 });
 
@@ -2150,6 +2220,7 @@ test('an agent works where nobody sees the window: behind another window, or hid
     const changes: Array<[tool: string, args: () => Record<string, unknown>]> = [
       ['layout_resize', () => ({ panel: 'timeline', weight: 3 })],
       ['console_restore', () => ({ to: grew - 1 })],
+      ['layout_resize', () => ({ panel: 'timeline', weight: 3 })],
     ];
     const change = (a: number[], b: number[]): number => Math.max(...a.map((channel, at) => Math.abs(channel - b[at]!)));
     let last = seen.picture;
@@ -2205,6 +2276,17 @@ test('an agent works where nobody sees the window: behind another window, or hid
     await unseen.main(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.hide());
     await expect.poll(() => unseen.main(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.isVisible())).toBe(false);
     await worksUnseen('hidden');
+
+    // Closed to the tray and left alone past the wake of the last call, it draws a few times a second; the next call
+    // wakes it, and the change is drawn, waited for and pictured as before.
+    await unseen.main(({ BrowserWindow }) => {
+      const shown = BrowserWindow.getAllWindows()[0]!;
+      shown.show();
+      shown.close();
+    });
+    await expect.poll(() => unseen.main(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((window) => window.isVisible()))).toEqual([false]);
+    await new Promise((resolve) => setTimeout(resolve, 7000));
+    await worksUnseen('closed to the tray, after resting');
     await client.close();
   } finally {
     await unseen.close();

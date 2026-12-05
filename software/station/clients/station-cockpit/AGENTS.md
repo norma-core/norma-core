@@ -103,21 +103,28 @@ must stay apart.
 
 ```
 electron/
-  main.ts            the window, the menu, the screen capture; keeps drawing unseen while the link is on
+  main.ts            the window, the menu, the screen capture, the tray; keeps drawing unseen while the link is on,
+                     and hides the window on close
   agent.ts           the agent link: /rpc, /events, /mcp and the guide, on 127.0.0.1 behind a token
   mcp.ts             the MCP server the link carries, written by hand
-  agent-guide.ts     the Markdown guide at GET /agent/<token>, made from the methods
+  agent-guide.ts     the Markdown guide, made from the methods: GET /mcp.md without the key, GET /agent/<token> with it
+  callers.ts         who calls the link, by name, and what each is calling
+  tray.ts            the tray: shows what the page painted, pulses, and turns a choice into an action
+  tray-menu.ts       the tray's menu as Electron builds it, pure
   stations.ts        the stations asked for with --station and COCKPIT_STATION
   window-state.ts    where the window was and how big, kept between runs
   preload.ts         the bridge to the page; requires nothing but Electron at run time
 shared/
   bridge.ts          what the preload exposes
+  callers.ts         an agent that called, as the page is told of it
+  tray.ts            the tray's picture and menu, and the actions it hands back
   agent-methods.ts   every method an agent may call and what it takes, read by the page and the main process
   console-stamp.ts   when an answer is, and which change the screen has drawn
   materials.ts       what a material says, and what each style shows of it
   window-frame.ts    where the window's buttons stand in the page (macOS), and the room they take
 scripts/             agent.mjs (the link from a terminal), dev, the boards and their capture, look-station,
-                     make-ghosts, profile-hud
+                     make-ghosts, profile-hud, tray-mark.py (the tray's pictures, cut from the app's icon)
+public/tray/         the app's mark for the tray, in a band and square, at 1x and 2x; made by tray-mark.py
 src/
   agent/             the link's half in the page: methods.ts answers calls from a World and link.ts binds it to
                      the console; names.ts (the bench's words), reads.ts (narrowing), problems.ts, bench.ts,
@@ -125,7 +132,8 @@ src/
                      picture.ts (a panel's picture)
   console/           ConsoleModel and its sites; the log of changes (changes.ts, changed.ts); the arrangement
                      kept after each (arrangement.ts); the panels as a call names them (panels.ts); a lane
-                     resampled for the GPU (trace.ts)
+                     resampled for the GPU (trace.ts); how often to draw while nobody looks (pace.ts)
+  tray/              what the tray says (view.ts, pure, from facts.ts), painted (paint.ts), kept up to date (run.ts)
   layout/            the tree (tree.ts), the library of kinds (kinds.ts), the default tree, the edits under the
                      verbs, kinds made on the way (custom.ts, parts.ts), view cameras, orbits and shots, and the
                      screen moving between arrangements (motion.ts)
@@ -151,9 +159,32 @@ design/out/          captured boards; generated and not kept
 - **The preload cannot import anything at run time.** A sandboxed preload can
   only require Electron's own modules. It imports the bridge type with
   `import type` and repeats the version literal: keep it in step with
-  `shared/bridge.ts`. It exposes `cockpit.agent` only where the main process put
-  `--cockpit-agent` in the page's arguments, and `onAgentLink` always, replaying
-  the link's last state.
+  `shared/bridge.ts`. It exposes `cockpit.agent` and `cockpit.tray` only where
+  the main process put `--cockpit-agent` in the page's arguments, and
+  `onAgentLink` always, replaying the link's last state.
+- **Bridge 6 is how the tray works.** The main process tells the page whether
+  the window can be seen (`cockpit:seen`, shown and not minimised) and who calls
+  the link (`cockpit:callers`), each replayed to a late subscriber; the page
+  sends the tray's picture (`cockpit:tray`) and is handed what the menu chose
+  that only it can do (`cockpit:tray-action`: Motion off, a drawer, a site).
+  Copying the URL, showing the window and quitting are the main process's own.
+- **The page paints the tray; the main process shows it.** The main process
+  cannot draw text, and the page has the console's state: `src/tray/view.ts`
+  works out what the tray says, `paint.ts` paints it on an `OffscreenCanvas`
+  (the bar at 1x and 2x, its pulse frame, the menu's chips and dots), and
+  `run.ts` publishes a picture only when what it says changed. Until the page
+  has painted, or after it went, `electron/tray.ts` shows the square icon and a
+  plain menu (`fallbackRows`). Every touch of the tray goes through
+  `CockpitTray.change`, which lets a destroyed tray be: a quit asked over Node's
+  inspector (Playwright's, the e2e's) interrupts whatever JavaScript is running,
+  and destroyed the tray between two lines of a paint, ending in a dialog.
+- **Closing the window hides it while the link is on** (`hidesOnClose`): the
+  page is what answers the link, so a closed window answered nothing. Only
+  quitting (`before-quit` sets `quitting`) closes it. Not on Linux, where an
+  app cannot tell whether its tray is shown and the window could be lost; and
+  not with `COCKPIT_AGENT=0`, which has no tray. Hiding changes nothing about
+  Motion. The tray allows no motion: it turns it off (`withdrawMotion`, as the
+  Motion panel does) and opens the panel where a person allows it.
 - **The content security policy has no `unsafe-eval`; do not loosen it.**
   `renderer.ts` imports `pixi.js/unsafe-eval`, and `hud/ubo.ts` completes
   PixiJS's two stand-ins for `eval` (uniform buffers, which WebGPU draws
@@ -294,8 +325,18 @@ design/out/          captured boards; generated and not kept
   while the link is on or starting (`drawsUnseen`), and gives it back if the
   link fails; with `COCKPIT_AGENT=0` the page rests. That one preference covers
   all three states, frames and timers; the Chromium switches often named beside
-  it each miss one. Drawing unseen costs what drawing seen does (see
-  Measurements).
+  it each miss one.
+- **Unseen, it draws a few times a second until an agent calls**
+  (`src/console/pace.ts`). Drawing unseen at full rate cost what drawing seen
+  does. The page loop builds a scene every `UNSEEN_MS` and tells the HUD to draw
+  no more often (`Hud.pace`, the worker's ticker `maxFPS`) where the window
+  cannot be seen, no call is running and none was answered in the last
+  `WAKE_MS`. A call wakes it at once (`attachAgentLink`), before it is answered,
+  so `console.wait` and a picture behave as in front of a person; agents at work
+  call every few seconds, and stay inside the wake. The page cannot tell for
+  itself: with throttling off, the Page Visibility API says visible always, so
+  the main process says (`cockpit:seen`). A covered window is still seen:
+  Electron reports no occlusion.
 - **Playwright hides this**: it emulates focus on every page it drives, and such
   a page keeps drawing while hidden. The e2e for the rule starts Electron itself
   (`launchUnwatched`) and reaches only its main process. On macOS a window of
@@ -668,6 +709,20 @@ design/out/          captured boards; generated and not kept
   because a client's configuration quotes them, so a taken port is waited for
   (`PORT_WAIT_MS`) before another is used. The link decides nothing: it carries
   a call to the page over IPC and the answer back.
+- **`GET /mcp.md` is the guide without the key**, the URL the console shows
+  first. It says where the key is (`agent.json`, the path written with `~` so
+  the user's name is not in it) and how to send it. It answers without the token,
+  so it is refused for an `Origin` and for a `Host` other than `127.0.0.1:<port>`
+  or `localhost:<port>`: a rebinding page reaches the link under a name of its
+  own. `GET /agent/<token>` is the same guide with the key in it, for an agent
+  that cannot read the file.
+- **The link knows who calls it, and only to say so** (`electron/callers.ts`).
+  An MCP client is named by the `clientInfo.name` it gives in `initialize`,
+  whose answer carries an `Mcp-Session-Id` that names its later requests; a
+  call on `/rpc` by its `X-Cockpit-Caller` header, else its user agent's
+  product. A name is printable and at most 40 characters. The tray shows the
+  callers of the last five minutes (`CALLERS_RECENT_MS`) and what each is
+  calling. A name decides nothing.
 - **Calls are answered in the page, by plain code.** `App.svelte` attaches the
   link (`attachAgentLink`), not the console component, so a call is answered on
   the first screen too. `src/agent/methods.ts` is pure: it reads and changes the
@@ -743,7 +798,9 @@ design/out/          captured boards; generated and not kept
   with a flat schema. `callOf` lifts `site` and `atMs` out of a tool's
   arguments. A refusal is the tool's error (`isError`), in words. The server is
   stateless: notifications alone get 202, `GET` and `DELETE` 405, an unknown
-  `MCP-Protocol-Version` 400. `@modelcontextprotocol/sdk` is a dev dependency
+  `MCP-Protocol-Version` 400. The session id that `initialize` answers with
+  only names the client (the latest 64 are kept): an unknown or missing one is
+  never refused. `@modelcontextprotocol/sdk` is a dev dependency
   only: `e2e/electron.spec.ts` drives the built app through the official client,
   and `e2e/mcp.test.ts` holds the protocol alone.
 - **The MCP server shows the screen.** `screenshot` is the one tool that is no
@@ -975,7 +1032,10 @@ needs the protocol uses `MockStation` from the client's `testing` entry.
   and degrees in `bench/degrees.test.ts`, `agent/names.test.ts` and
   `agent/servos.test.ts` (a servo that obeys, `paced` as a real one is).
   `e2e/mcp.test.ts` holds each tool's schema and what is lifted out of its
-  arguments.
+  arguments. The tray's words in `tray/view.test.ts`, which holds the boards'
+  scenarios; its menu as Electron builds it in `e2e/tray.test.ts`; who calls
+  the link in `e2e/callers.test.ts`; the pace in `console/pace.test.ts`, and a
+  call waking it in `agent/link.test.ts`.
 
 The end-to-end tests drive the built app in Electron against a mock station over
 a real WebSocket on loopback, and assert on the DOM and on what the link
@@ -1028,4 +1088,14 @@ robots is judged on all of them.
   2×, a minute each, all the console's processes from `cumulativeCPUUsage`):
   seen, 33 % of one core; hidden and drawing on, as with a link, 30 %; hidden
   and resting, as with `COCKPIT_AGENT=0`, 4 %. `percentCPUUsage` from the same
-  call is a share of all the machine's cores, not of one.
+  call is a share of all the machine's cores, not of one; `cumulativeCPUUsage`
+  is in seconds, so a difference over a stretch is a fraction of a core.
+- **Paced** (the same, 30 s each, alternated so that the sample station's own
+  drift shows, the window closed to the tray): seen, 18 % of one core; hidden
+  and resting, 9.5 % and 8.4 % (the renderer 5 to 6, the GPU 1.7, the network
+  service 1.1: the station's data still arrives and is read); hidden with an
+  agent calling every 4 s, 18.5 % and 17 %, as seen. A call after 7 s at rest
+  was answered and drawn in 73 ms. A pace that only lowered the ticker's
+  `maxFPS` and kept the page's loop on `requestAnimationFrame` rested at 9.6 %
+  and 18.7 % in two stretches: the display refreshes 120 times a second here,
+  and both loops ran with it.

@@ -173,13 +173,20 @@ behind a token: `http://127.0.0.1:47632` unless that port is taken. The token is
 made on the first run and kept, so a client's configuration stays the same from
 one run to the next.
 
-**Give a coding agent the URL.** The console shows its guide URL on its first
-screen and under **Agent** in the bar: `http://127.0.0.1:<port>/agent/<token>`.
-Paste it into a coding agent's chat. The page it returns is the console's API,
-the ready MCP entry, and what to read first. The URL carries the token, and is
-the key to the console: it is reachable only from this machine, but anyone who
-holds it can arrange the screen and, on sites where Motion is allowed, move
-servos.
+**Give a coding agent the URL.** The console shows its agent URL on its first
+screen, under **Agent** in the bar and at the top of its tray menu:
+`http://127.0.0.1:<port>/mcp.md`. Paste it into a coding agent's chat. The page
+it returns is the console's API, the MCP entry, and what to read first. It holds
+no key: it says where the key is kept on this machine (`agent.json` in the app's
+data folder, written with `~` for the home folder) and how to send it, so an
+agent on this machine reads it from there. The page answers only a request made
+to `127.0.0.1` or `localhost` with no `Origin`, so a web page cannot read it.
+
+The key is the token. Anyone who holds it can arrange the screen and, on sites
+where Motion is allowed, move servos. For an agent that cannot read the file,
+**Show MCP info** under the URL gives the guide URL with the key in it,
+`http://127.0.0.1:<port>/agent/<token>`, which is reachable only from this
+machine as well.
 
 **Or add it as an MCP server.** With the console running,
 
@@ -187,8 +194,8 @@ servos.
 node scripts/agent.mjs mcp-config
 ```
 
-prints a ready entry with the token in it, as Claude Desktop takes it, to paste
-into the client's configuration as it is:
+prints the agent URL and a ready entry with the token in it, as Claude Desktop
+takes it, to paste into the client's configuration as it is:
 
 ```json
 {
@@ -221,8 +228,10 @@ guide URL.
   `views.view`, …).
 - **See the screen.** `screenshot` returns a picture of the window, or of one
   panel (a camera's panel is its frame at full size). It works with the window
-  minimised, hidden or covered: while the link is on, the console keeps drawing
-  where nobody can see it.
+  closed to the tray, minimised or covered: while the link is on, the console
+  keeps drawing where nobody can see it. Unseen it draws four times a second,
+  and at full rate from the moment an agent calls until five seconds after the
+  answer, so an agent at work finds it as a person in front of it would.
 - **Attach and remove stations** (`sites.add`, `sites.remove`). Neither sends
   the station anything.
 - **Change, wait and go back.** Every change answers with a numbered receipt.
@@ -237,6 +246,10 @@ description": where the servo sits in its calibrated range, laid over the
 joint's range in the robot's description. That is the angle the joint is drawn
 at, never a measurement.
 
+The tray says which agents called in the last five minutes and what each is
+calling: an MCP client by the name it gives when it starts (`clientInfo`), a
+call on `/rpc` by its `X-Cockpit-Caller` header or its user agent.
+
 `node scripts/agent.mjs agent.describe` lists every method with what it takes,
 and the guide page says the same. From a terminal:
 
@@ -250,6 +263,37 @@ node scripts/agent.mjs console.restore '{"to":0}'             # the screen as th
 node scripts/agent.mjs --site bench-b-lan sites.remove        # a call about one site names it
 node scripts/agent.mjs screenshot screen.png --panel "Top camera"
 ```
+
+## In the menu bar
+
+While the agent link is on, closing the window does not quit the console: the
+window hides, and the console goes on answering agents, with its stations,
+bench and Motion as they were. Hiding changes nothing about Motion. **Quit**
+(⌘Q, or in the tray's menu) ends it.
+
+On macOS the console's tray sits in the menu bar as a small bar: the app's mark
+(grey while no station is connected), then **S**, **A** and **M**.
+
+- **S** is the stations attached: green while all are connected, orange with
+  the count of connected ones while one is lost. It is left out with none.
+- **A** is the agents that called in the last five minutes: blue while one is
+  calling. It is left out with none.
+- **M** is Motion: grey while off, yellow while a person allows it on a site,
+  red and pulsing while servos move, with a red ring round the whole bar.
+
+Its menu copies the agent URL, lists each station with its buses and Motion,
+each agent with what it is calling, and says what moves the servos. It turns
+Motion off, everywhere or on one site; it never allows it.
+**Allow motion in the console…** opens the Motion panel, where a person does.
+**Show console** brings the window back, as do the Dock icon and starting the
+app again.
+
+On Windows and Linux the tray is the app's square icon, with a dot in its
+corner: red and pulsing while servos move, yellow while Motion is allowed,
+orange while a station is lost; its tooltip says the rest. On Linux, where an
+app cannot tell whether its tray is shown, closing the window still quits.
+Neither has been tried. With `COCKPIT_AGENT=0` there is no tray, and closing
+the window quits.
 
 ## Servo motion
 
@@ -340,7 +384,7 @@ and 129 MB zipped, nearly all of it Electron.
 ## How it is put together
 
 ```
-electron/          the main process: the window, the agent link (agent.ts), the MCP server (mcp.ts) and its guide
+electron/          the main process: the window, the agent link (agent.ts), the MCP server (mcp.ts) and its guide, the tray
 shared/            what the main process and the page both read: the bridge, the agent's methods
 src/
   console/         what a console shows: its sites, the one tree, the numbered changes and going back
@@ -351,6 +395,7 @@ src/
   robot/           robot descriptions and meshes as data; which robot a bus is; the ghosts
   hud/             the interface as data (scene.ts), and PixiJS drawing it; the bench in 3D
   agent/           the agent link's half in the page: every method, answered through the console's model
+  tray/            what the tray says, worked out from the console and painted
   components/      the DOM: the form, the console, the signal list, the Motion panel, the agent card
 e2e/               end-to-end tests, the MCP tests, and the mock station
 ```
