@@ -221,6 +221,7 @@ export const commands = $root.commands = (() => {
                 case 5:
                 case 6:
                 case 7:
+                case 8:
                     break;
                 }
             if (message.body != null && Object.hasOwnProperty.call(message, "body"))
@@ -290,6 +291,10 @@ export const commands = $root.commands = (() => {
             case "STC_USB_VIDEO_COMMAND":
             case 7:
                 message.type = 7;
+                break;
+            case "STC_WIFI_LAMP_COMMAND":
+            case 8:
+                message.type = 8;
                 break;
             }
             if (object.body != null)
@@ -787,6 +792,8 @@ export const drivers = $root.drivers = (() => {
      * @property {number} QDT_PWM_OUTPUT_RX=56 QDT_PWM_OUTPUT_RX value
      * @property {number} QDT_DMESG_RX=57 QDT_DMESG_RX value
      * @property {number} QDT_ARDUINO_NICLA_SENSE_ME_RX=59 QDT_ARDUINO_NICLA_SENSE_ME_RX value
+     * @property {number} QDT_WIFI_LAMP_TX=60 QDT_WIFI_LAMP_TX value
+     * @property {number} QDT_WIFI_LAMP_RX=61 QDT_WIFI_LAMP_RX value
      */
     drivers.QueueDataType = (function() {
         const valuesById = {}, values = Object.create(valuesById);
@@ -820,6 +827,8 @@ export const drivers = $root.drivers = (() => {
         values[valuesById[56] = "QDT_PWM_OUTPUT_RX"] = 56;
         values[valuesById[57] = "QDT_DMESG_RX"] = 57;
         values[valuesById[59] = "QDT_ARDUINO_NICLA_SENSE_ME_RX"] = 59;
+        values[valuesById[60] = "QDT_WIFI_LAMP_TX"] = 60;
+        values[valuesById[61] = "QDT_WIFI_LAMP_RX"] = 61;
         return values;
     })();
 
@@ -835,6 +844,7 @@ export const drivers = $root.drivers = (() => {
      * @property {number} STC_ARDUINO_NICLA_SENSE_ENV_COMMAND=5 STC_ARDUINO_NICLA_SENSE_ENV_COMMAND value
      * @property {number} STC_PWM_OUTPUT_COMMAND=6 STC_PWM_OUTPUT_COMMAND value
      * @property {number} STC_USB_VIDEO_COMMAND=7 STC_USB_VIDEO_COMMAND value
+     * @property {number} STC_WIFI_LAMP_COMMAND=8 STC_WIFI_LAMP_COMMAND value
      */
     drivers.StationCommandType = (function() {
         const valuesById = {}, values = Object.create(valuesById);
@@ -846,6 +856,7 @@ export const drivers = $root.drivers = (() => {
         values[valuesById[5] = "STC_ARDUINO_NICLA_SENSE_ENV_COMMAND"] = 5;
         values[valuesById[6] = "STC_PWM_OUTPUT_COMMAND"] = 6;
         values[valuesById[7] = "STC_USB_VIDEO_COMMAND"] = 7;
+        values[valuesById[8] = "STC_WIFI_LAMP_COMMAND"] = 8;
         return values;
     })();
 
@@ -1470,6 +1481,8 @@ export const inference = $root.inference = (() => {
                     case 56:
                     case 57:
                     case 59:
+                    case 60:
+                    case 61:
                         break;
                     }
                 return null;
@@ -1626,6 +1639,14 @@ export const inference = $root.inference = (() => {
                 case "QDT_ARDUINO_NICLA_SENSE_ME_RX":
                 case 59:
                     message.type = 59;
+                    break;
+                case "QDT_WIFI_LAMP_TX":
+                case 60:
+                    message.type = 60;
+                    break;
+                case "QDT_WIFI_LAMP_RX":
+                case 61:
+                    message.type = 61;
                     break;
                 }
                 return message;
