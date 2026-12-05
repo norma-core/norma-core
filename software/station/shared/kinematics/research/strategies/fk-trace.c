@@ -2113,3 +2113,8 @@
         \select(chosen), \children(frame_origin_row_witness)),
       step_focus;
 */
+
+/*@ proof fk_quality_pose_transport: fk_model_quality_preserved; */
+/*@ proof fk_model_pose_transport: fk_model_init_preserved; */
+/*@ proof fk_q_pose_transport: fk_q_init_preserved; */
+/*@ proof fk_vector_bound_pose_transport: fk_q_domain_preserved; */

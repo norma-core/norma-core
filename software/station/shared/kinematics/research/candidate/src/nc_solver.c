@@ -819,8 +819,12 @@ static void fk_trace_result_configuration(const nc_model *m,const double *source
     requires \separated(q+(0..15),w->axes[0..15]+(0..2));
     requires \separated(q+(0..15),w->origins[0..15]+(0..2));
     terminates \true; exits \false;
-    assigns w->links[0..m->count-1],w->end,w->axes[0..m->count-1][0..2],
-        w->origins[0..m->count-1][0..2];
+    assigns w->links[0..m->count-1],w->end,((double *)w->axes)[0..3*m->count-1],
+        ((double *)w->origins)[0..3*m->count-1];
+    ensures fk_model_quality_preserved: model_quality(m);
+    ensures fk_model_init_preserved: fk_model_initialized(m,m->count);
+    ensures fk_q_init_preserved: fk_configuration_initialized(q,m->count);
+    ensures fk_q_domain_preserved: fk_vector_bounded(q,m->count,1e6);
     ensures \initialized(&w->end);
     ensures fk_cache_initialized(w,m->count);
     ensures fk_end_rotation_output: \forall integer k; 0 <= k < 9 ==> \is_finite(w->end.r[k]) && -1e30 <= w->end.r[k] <= 1e30;
@@ -1336,9 +1340,14 @@ static void forward(const nc_model *m, const double *q, nc_ik_workspace *w) {
     requires w != \null ==> \separated(q+(0..15),&w->end);
     requires w != \null ==> \separated(q+(0..15),w->axes[0..15]+(0..2));
     requires w != \null ==> \separated(q+(0..15),w->origins[0..15]+(0..2));
-    assigns w->links[0..15],w->end,w->axes[0..15][0..2],w->origins[0..15][0..2];
+    terminates \true;
+    exits \false;
+    assigns w->links[0..15],w->end,
+        ((double *)w->axes)[0..47],((double *)w->origins)[0..47];
     ensures \result == 0 || \result == 1;
     ensures \result == 1 ==> m != \null && q != \null && w != \null && \at(model_quality(m),Pre);
+    ensures public_fk_trace_links: \result == 1 ==> fk_trace_prefix(m,q,w,m->count);
+    ensures public_fk_trace_tip: \result == 1 ==> fk_trace_compose(w->links[m->count-1],m->tip,w->end);
     ensures \result == 1 ==> (\forall integer j; 0 <= j < \at(m->count,Pre) ==>
         \at(\is_finite(q[j]) && m->joints[j].lower <= q[j] <= m->joints[j].upper,Pre));
     ensures \result == 1 ==> \initialized(&w->end);

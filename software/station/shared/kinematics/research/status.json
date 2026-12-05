@@ -1,6 +1,6 @@
 {
   "status": "experimental research snapshot",
-  "recorded_utc": "2026-12-05T20:46:36.223578+00:00",
+  "recorded_utc": "2026-12-05T21:00:55.027017+00:00",
   "full_core_proof_complete": false,
   "maintained_core": "../src",
   "experimental_candidate": "candidate",
@@ -15,7 +15,7 @@
   ],
   "local_proof_progress": {
     "fk_contract_closure_functions": 35,
-    "fk_function_obligations": 3335,
+    "fk_function_obligations": 3357,
     "geometry_budget_root_obligations": 291,
     "geometry_budget_update_obligations": 133,
     "lean_theorems_with_dependencies": 133,
@@ -70,7 +70,13 @@
     "rotation_search_negative_controls": 7,
     "rotation_search_owned_lemma_assumptions": 0,
     "rotation_search_upstream_callers_proved": false,
-    "rotation_search_libm_full_platform_qualification": false
+    "rotation_search_libm_full_platform_qualification": false,
+    "fk_forward_obligations": 507,
+    "fk_public_obligations": 121,
+    "fk_public_trace_contract_proved": true,
+    "fk_contiguous_frame_proved": true,
+    "fk_public_preservation_dependency_audit_complete": true,
+    "fk_public_tip_negative_runtime_witness": true
   },
   "limitations": [
     "Counts describe local proof runs; this snapshot does not contain their full generated evidence or constitute full-core certification.",
@@ -91,7 +97,7 @@
     "software/station/shared/kinematics/research/candidate/src/nc_internal.h": "ad27bc7606b168331f52f40209c4d2686f2c6a0b5b18d7a36a5c851230395689",
     "software/station/shared/kinematics/research/candidate/src/nc_libm.h": "c61d0396ab2a1b243e516dbbaa8c53efbfc8e049c462a0c9ecad8ca89d8ee04f",
     "software/station/shared/kinematics/research/candidate/src/nc_math.c": "f59b729438f4520aeceb96f92636194e79330c7424e3edc9de79d15652dca66b",
-    "software/station/shared/kinematics/research/candidate/src/nc_solver.c": "8ac84f248ec70aefbf78a1fcbcdc7cf1629135087cccdc3ffc15c7f1907c124d",
+    "software/station/shared/kinematics/research/candidate/src/nc_solver.c": "3499d4865433c811e7be0f86568dba0f47841157fa58fa8c6a64bcb4dbe31543",
     "software/station/shared/kinematics/research/candidate/include/nc_batch.h": "14e16f4780874e79f489e59488eaa5bd3d6c470584b5c62395b72405825a3152",
     "software/station/shared/kinematics/research/candidate/include/nc_ik.h": "ba44810d0153c18bc103689a2b0a916f20c7df203fe177ec30dafc98b189d3b3",
     "software/station/shared/kinematics/research/math/Predicates.lean": "117b9a8c0b3d5f90907fcd294cb836fd3d8033a956b8ea989d4e8df96deb021f",
@@ -110,7 +116,8 @@
     "Added one proved ghost-only FK result-transfer helper and its stock WP strategy. Its local proof uses no owned ordinary lemma assumptions or external function contracts; runtime binary identity was checked.",
     "Added one checked model-quality transport theorem and its stock WP strategy. Its two owned lemma dependencies have prior closure evidence, and removing the model-equality premise fails the negative control. No executed C code changed.",
     "Added six checked array-layout and target/workspace separation rules, including offset and missing-separation negative controls. Executed C and existing function write ranges are unchanged in this publication.",
-    "Published the proved rotation-error contract, loop/assertion annotations, explicit scalar initialization and return temporary, qualified external libm declarations, and stock WP strategies. A fresh optimized build is byte-identical to the measured candidate."
+    "Published the proved rotation-error contract, loop/assertion annotations, explicit scalar initialization and return temporary, qualified external libm declarations, and stock WP strategies. A fresh optimized build is byte-identical to the measured candidate.",
+    "Updated the internal and public FK write frames and proved that public FK success establishes the computed link and tip traces. The forward pass also preserves model quality and input initialization. The generated library is byte-identical to the timed candidate."
   ],
   "commands": {
     "native": "make -C software/station/shared/kinematics all test resources format-check",
@@ -129,7 +136,7 @@
     "create_pull_request": false
   },
   "documentation": "../README.md",
-  "documentation_updated_utc": "2026-12-05T20:46:36.223578+00:00",
+  "documentation_updated_utc": "2026-12-05T21:00:55.027017+00:00",
   "performance_documentation": "../README.md#measured-ik-performance",
   "verification_documentation": "../README.md#verification-status"
 }
