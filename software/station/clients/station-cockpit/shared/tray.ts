@@ -29,6 +29,8 @@ export interface TrayItem {
   label: string;
   /** A small picture before the label: a section's chip, a dot. */
   icon?: TrayPng;
+  /** False for a line that only says something (a bus, a note): the system greys it, and it cannot be chosen. */
+  enabled?: boolean;
   /** What choosing it does; an item without one does nothing. */
   action?: TrayAction | TrayOwnAction;
   /** The key shown beside it (Electron's accelerator words); shown only, never bound. */

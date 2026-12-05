@@ -6,6 +6,7 @@
   import { agentScreen, agentWorld, attachAgentLink } from './agent/link.ts';
   import { ConsoleModel } from './console/model.svelte.ts';
   import { withdrawMotion } from './console/site.svelte.ts';
+  import { runTray } from './tray/run.ts';
   import { themeFromParams } from './hud/themes.ts';
   import { parseTree } from './layout/tree.ts';
   import { loadSites, saveSites } from './lib/sites.ts';
@@ -69,6 +70,19 @@
   // The console's sites are kept from one run to the next, in their order.
   $effect(() => {
     saveSites(model.sites.map((site) => site.address));
+  });
+
+  // The tray, where there is a link: what it shows is worked out here and painted here, and the main process shows it.
+  $effect(() => {
+    const bridge = window.cockpit;
+    if (!bridge?.tray || !bridge.agent) {
+      return;
+    }
+    const link = () => {
+      const info = agentLink ?? { state: 'starting' as const };
+      return info.start === undefined ? { state: info.state } : { state: info.state, start: info.start };
+    };
+    return untrack(() => runTray(model, link, { platform: bridge.platform, agent: bridge.agent!, tray: bridge.tray! }));
   });
 
   // What a person chooses in the tray that is the console's to do: Motion off, as the Motion panel turns it off, or a site shown.

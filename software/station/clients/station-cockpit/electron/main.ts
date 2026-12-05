@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, Menu, session, shell } from 'electron';
+import { app, BrowserWindow, clipboard, ipcMain, Menu, session, shell } from 'electron';
 import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
@@ -8,6 +8,8 @@ import type { AgentCaller } from '../shared/callers';
 import { BUTTONS_AT, buttonsInPage } from '../shared/window-frame';
 import type { Capture } from './mcp';
 import { stationsIn } from './stations';
+import { CockpitTray } from './tray';
+import type { TrayAction, TrayOwnAction } from '../shared/tray';
 import { loadWindowState, saveWindowState, type WindowState } from './window-state';
 
 const WEBSITE = 'https://normacore.dev/';
@@ -61,6 +63,60 @@ let agentInfo: AgentLinkInfo = agentWanted ? { state: 'starting' } : { state: 'o
  * lands on the moment only while the page's timers keep time unseen.
  */
 const drawsUnseen = (): boolean => agentInfo.state === 'starting' || agentInfo.state === 'on';
+
+/**
+ * The tray, with the link: it says what the console does while its window is hidden, and is the way back to it and
+ * out. While the link is on, closing the window hides it, and only quitting ends the console, so an agent keeps it;
+ * on Linux, where the app cannot tell whether a tray is shown at all, closing still quits.
+ */
+let tray: CockpitTray | null = null;
+/** Whether the app is quitting: a window closed then is closed, not hidden. */
+let quitting = false;
+const hidesOnClose = (): boolean => agentInfo.state === 'on' && process.platform !== 'linux';
+
+/** The console's window, shown and in front: made again where there is none. */
+function showWindow(): BrowserWindow {
+  const window = BrowserWindow.getAllWindows().find((at) => !at.isDestroyed()) ?? createWindow(loadWindowState(MIN_WIDTH, MIN_HEIGHT));
+  if (window.isMinimized()) {
+    window.restore();
+  }
+  window.show();
+  window.focus();
+  if (process.platform === 'darwin') {
+    // Chosen from the menu bar, the app is not the active one: the window would come up behind the one in front.
+    app.focus({ steal: true });
+  }
+  return window;
+}
+
+/** What a choice in the tray does: copying, showing and quitting here, the rest in the page, which is shown first where it opens something. */
+function trayAct(action: TrayAction | TrayOwnAction): void {
+  switch (action.do) {
+    case 'copy':
+      // The link's own URL, whatever the page wrote: it is the one thing the tray copies.
+      if (agentInfo.start !== undefined) {
+        clipboard.writeText(agentInfo.start);
+      }
+      return;
+    case 'show':
+      showWindow();
+      return;
+    case 'quit':
+      app.quit();
+      return;
+    case 'motion-off': {
+      const window = BrowserWindow.getAllWindows().find((at) => !at.isDestroyed());
+      window?.webContents.send('cockpit:tray-action', action);
+      return;
+    }
+    default:
+      showWindow().webContents.send('cockpit:tray-action', action);
+  }
+}
+
+ipcMain.on('cockpit:tray', (_event, picture: unknown) => {
+  tray?.show(picture);
+});
 
 function askConsole(window: BrowserWindow, method: string, params: unknown, site?: string, atMs?: unknown): Promise<AgentAnswer> {
   return new Promise((resolve) => {
@@ -204,6 +260,7 @@ function startTheAgentLink(): void {
       agentLink = link;
       agentInfo = { state: 'on', url: link.url, guide: link.guide, start: link.start, mcp: link.mcp };
       tellEveryWindow();
+      tray?.plain(link.start);
       // Neither the token nor the guide URL, which carries it, is printed: both are in the file, for whoever runs this app to give to a client or paste into an agent's chat (`scripts/agent.mjs mcp-config` writes the entry).
       console.info(`[agent] link on ${link.url}, MCP at ${link.mcp.url}; a client's entry and the agent guide URL are in ${path.join(userData, 'agent.json')}`);
     })
@@ -363,12 +420,25 @@ function createWindow(initial: WindowState, stations: string[] = stationsIn(proc
   window.once('ready-to-show', () => {
     window.show();
   });
-  window.on('close', () => {
+  window.on('close', (event) => {
     saveWindowState(captureState(window));
+    if (!quitting && hidesOnClose()) {
+      // Hidden, not closed: the page is what answers the link, and its sites, bench and Motion stay as they are.
+      event.preventDefault();
+      if (window.isFullScreen()) {
+        // A full-screen window hidden on macOS leaves its space black: it leaves full screen first.
+        window.once('leave-full-screen', () => window.hide());
+        window.setFullScreen(false);
+      } else {
+        window.hide();
+      }
+    }
   });
   window.on('closed', () => {
     forgetCallsOf(window);
   });
+  // A page that went paints no tray: it shows the plain one until a page paints again.
+  window.webContents.on('render-process-gone', () => tray?.plain(agentInfo.start, true));
 
   // Where the link is, and whether the window is full screen, to the page; told again at every load, so that a reload knows it too.
   window.webContents.on('did-finish-load', () => {
@@ -423,10 +493,8 @@ if (gotLock) {
       if (stations.length > 0) {
         window.webContents.send('cockpit:open-sites', stations);
       }
-      if (window.isMinimized()) {
-        window.restore();
-      }
-      window.focus();
+      // Hidden in the tray or minimised, launching it again brings it back.
+      showWindow();
       return;
     }
     createWindow(loadWindowState(MIN_WIDTH, MIN_HEIGHT), stations);
@@ -443,13 +511,22 @@ if (gotLock) {
 
     createWindow(loadWindowState(MIN_WIDTH, MIN_HEIGHT));
     if (agentWanted) {
+      // Windows shows the window for a click on the tray, as its tray icons do; elsewhere a click opens the menu.
+      tray = new CockpitTray(trayAct, () => {
+        if (process.platform === 'win32') {
+          showWindow();
+        }
+      });
+      tray.plain(undefined);
       startTheAgentLink();
     }
 
-    // macOS keeps apps running without windows and reopens them from the Dock.
+    // macOS keeps apps running without windows and reopens them from the Dock; a window hidden in the tray comes back the same way.
     app.on('activate', () => {
       if (BrowserWindow.getAllWindows().length === 0) {
         createWindow(loadWindowState(MIN_WIDTH, MIN_HEIGHT));
+      } else {
+        showWindow();
       }
     });
   });
@@ -467,6 +544,9 @@ if (gotLock) {
   });
 
   app.on('before-quit', () => {
+    quitting = true;
+    tray?.destroy();
+    tray = null;
     agentLink?.close();
     agentLink = null;
   });
