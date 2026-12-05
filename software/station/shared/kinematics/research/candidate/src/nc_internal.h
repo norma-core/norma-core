@@ -1148,6 +1148,10 @@ int nc_box_step_seeded(uint32_t n, nc_ik_workspace *w, const int guess[NC_IK_MAX
       \forall integer j; 0 <= j < n ==>
         fk_trace_equal(\at(w->links[j],A),\at(w->links[j],B));
 */
+/*@ check lemma trace_model_quality_transport{A,B}: \forall nc_model *m,double *q,integer n;
+      \at(m->count,A) == n && fk_trace_model_equal{A,B}(m,q,n) &&
+      model_quality{A}(m) ==> model_quality{B}(m);
+*/
 /*@ check lemma trace_cache_equal_transitive{A,B,C}: \forall nc_ik_workspace *w,integer n;
       fk_trace_cache_equal{A,B}(w,n) && fk_trace_cache_equal{B,C}(w,n) ==>
       fk_trace_cache_equal{A,C}(w,n);
