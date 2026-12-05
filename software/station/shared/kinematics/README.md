@@ -4,8 +4,9 @@ An allocation-free C99 core for forward kinematics, inverse kinematics, collisio
 queries, and sampled joint-space path checks. It is intended for embedding in
 Station and is currently an experimental standalone library.
 
-**Full-core formal verification is incomplete.** The current progress and
-remaining obligations are recorded in [research/status.json](research/status.json).
+🚧 **Full-core formal verification is incomplete.** See the
+[verification status table](#verification-status) below; detailed progress is
+recorded in [research/status.json](research/status.json).
 
 ## Measured IK performance
 
@@ -199,6 +200,38 @@ contact returns `NC_PATH_BLOCKED`; insufficient sampling budget returns
 `NC_PATH_BUDGET`.
 
 ## Formal verification
+
+### Verification status
+
+**Audited snapshot: 2026-12-05.** ✅ means the listed component's contracts are
+proved under their stated assumptions. It does not mean the whole library is
+verified. 🟡 means partial or conditional coverage; 🚧 means work in progress;
+⬜ means the required proof is still missing; 📌 marks a trusted assumption.
+
+| Area | State | What this means |
+| --- | --- | --- |
+| **Whole library** | 🔴 **Incomplete** | Full verification requires every shipped C function and its callers. That gate is not satisfied. |
+| Forward kinematics: executed C | ✅ Component proved | **35 functions / 3,335 proof obligations** cover the declared FK execution-trace contracts and their helper dependencies. |
+| Geometry error-budget calculation | ✅ Component proved | **15 functions / 972 obligations** establish the budget updates actually executed for each origin, joint motion, and local transform. |
+| Geometry and FK error-bound mathematics | ✅ Theorems proved | **129 Lean theorems**, including dependencies, pass kernel checking. These include the conditional link and endpoint bounds in [BudgetTrace.lean](research/math/BudgetTrace.lean). |
+| Applying FK error bounds at call sites | 🟡 Conditional | The mathematics requires matching FK/budget traces and validated inputs. Proving every caller supplies them remains open. |
+| Final IK pose acceptance | 🚧 In progress | Residual and range proofs exist. The separate acceptance-budget loop and its connection to the returned position/angle bounds are being completed. |
+| Solver search, statuses, and joint limits | 🟡 Partial | Helper proofs exist; the complete solver proof, including successful results, limits, and status meanings, is still open. |
+| Collision geometry and scene decisions | 🟡 Partial | Numerical separation helpers and supporting mathematics have proofs. Complete support, simplex, and scene/collision acceptance proofs remain open. |
+| Collision-free motion between samples | ⬜ Not proved | There is no whole-transition certificate yet. Clear samples with nonempty collision-pair lists return `NC_PATH_INDETERMINATE`. |
+| Memory, initialization, IEEE arithmetic, and termination | 🟡 Component coverage | These checks are included in the closed C components. Coverage of the entire library is unfinished. |
+| Platform math library | 📌 Trusted assumptions | Bounds for external math functions are documented in [trusted-base.json](proof/trusted-base.json). Their platform implementations are not proved here. |
+| Whole-library CI proof gate | 🔴 Blocked by missing proofs | The gate intentionally fails until all required contracts and obligations are complete. Passing component checks cannot make it green. |
+
+Counts describe audited local research runs recorded in
+[status.json](research/status.json), rather than a passing whole-library CI run.
+Components share helpers, so their counts must not be added together. The
+maintained implementation and experimental candidate also have separate coverage.
+
+🧪 **Tests are separate evidence:** native tests, sanitizer runs, independent
+numerical checks, and ARM64 build/QEMU checks exercise behavior; they do not prove
+all inputs. ⚡ **Performance is separate too:** the measurements near the top of
+this README establish neither correctness nor formal verification.
 
 Frama-C/WP checks C execution contracts, including memory, initialization,
 floating-point operations, loops, and frame conditions. Lean checks the underlying

@@ -69,6 +69,7 @@
     "create_pull_request": false
   },
   "documentation": "../README.md",
-  "documentation_updated_utc": "2026-12-05T17:47:21.210087+00:00",
-  "performance_documentation": "../README.md#measured-ik-performance"
+  "documentation_updated_utc": "2026-12-05T18:05:07.539670+00:00",
+  "performance_documentation": "../README.md#measured-ik-performance",
+  "verification_documentation": "../README.md#verification-status"
 }
