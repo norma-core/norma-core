@@ -766,6 +766,24 @@ static void fk_trace_first(nc_pose before,nc_pose origin,nc_joint_kind kind,
     double a,double b,double c,double q,nc_pose after) {}
 */
 
+/* Transfer the FK witness to the returned configuration after its value copy.
+ * This ghost helper proves a predicate consequence; it does not compute FK. */
+/*@ ghost
+/@ requires 0 <= n <= 16;
+   requires \valid_read(m) && \valid_read(w);
+   requires \valid_read(source+(0..15)) && \valid_read(result+(0..15));
+   requires \initialized(source+(0..n-1)) && \initialized(result+(0..n-1));
+   requires \initialized(m->joints+(0..n-1)) && \initialized(w->links+(0..n-1));
+   requires trace_retarget_values: \forall integer j; 0 <= j < n ==>
+     (real)source[j] == (real)result[j];
+   requires trace_retarget_input: fk_trace_prefix(m,source,w,n);
+   terminates \true; exits \false; assigns \nothing;
+   ensures trace_retarget_result: fk_trace_prefix(m,result,w,n);
+@/
+static void fk_trace_result_configuration(const nc_model *m,const double *source,
+    const double *result,const nc_ik_workspace *w,uint32_t n) {}
+*/
+
 /* A proof-only finite envelope for at most 16 joint compositions.
  * Its factor covers validated origins and the conservative motion range. */
 /*@ logic real fk_scale(integer n) =

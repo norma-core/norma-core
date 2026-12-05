@@ -1,6 +1,6 @@
 {
   "status": "experimental research snapshot",
-  "recorded_utc": "2026-12-05T19:39:02.184471+00:00",
+  "recorded_utc": "2026-12-05T19:50:30.502879+00:00",
   "full_core_proof_complete": false,
   "maintained_core": "../src",
   "experimental_candidate": "candidate",
@@ -46,7 +46,12 @@
     "vector_range_numeric_cases": 6324,
     "rotation_search_function_proved": false,
     "norm_minimum_nonzero_result_proved": true,
-    "vector_range_proof_driver": "strategies/vector-ranges.drv"
+    "vector_range_proof_driver": "strategies/vector-ranges.drv",
+    "fk_result_transfer_ghost_functions": 1,
+    "fk_result_transfer_obligations": 2,
+    "fk_result_transfer_dependency_audit_complete": true,
+    "fk_result_transfer_negative_controls": 6,
+    "fk_result_transfer_caller_integration_proved": false
   },
   "limitations": [
     "Counts describe local proof runs; this snapshot does not contain their full generated evidence or constitute full-core certification.",
@@ -55,7 +60,8 @@
     "Complete solver success/status, collision/path contracts and CI promotion remain incomplete.",
     "The experimental candidate is not the maintained core. The full proof gate intentionally fails while complete contracts are missing.",
     "Lean is a development proof tool and adds no runtime dependency. The downloaded proof toolchains are not included.",
-    "The solver rotation-error and evaluation call sites are still being proved. A broad pure-frame atan2 assumption was rejected locally after an errno underflow counterexample; qualifying its actual call domain remains in progress."
+    "The solver rotation-error and evaluation call sites are still being proved. A broad pure-frame atan2 assumption was rejected locally after an errno underflow counterexample; qualifying its actual call domain remains in progress.",
+    "The FK result-transfer helper proves only that identical joint values preserve the trace. The solver copy and all helper call-site preconditions remain unproved."
   ],
   "original_source_sha256": {
     "software/station/shared/kinematics/research/candidate/src/nc_acceptance.c": "706f5cbd792a59e1994770e2f6a847f7ff21b92d164060e57fc33d9a958d402b",
@@ -64,7 +70,7 @@
     "software/station/shared/kinematics/research/candidate/src/nc_internal.h": "78d89e0a65317a338ab09ce500287936f40c62d01406e959ec45527c4e862e4d",
     "software/station/shared/kinematics/research/candidate/src/nc_libm.h": "abe469acdebf55470dc2e0e693a784a220183da64919b69ce4bb39adb35f94e4",
     "software/station/shared/kinematics/research/candidate/src/nc_math.c": "f59b729438f4520aeceb96f92636194e79330c7424e3edc9de79d15652dca66b",
-    "software/station/shared/kinematics/research/candidate/src/nc_solver.c": "2e03811ca21df18af91cd51b603526669ee3045bb7bfe125028cf8d708cdea3b",
+    "software/station/shared/kinematics/research/candidate/src/nc_solver.c": "74bd779239208bd7ec17745e2549c03dea905c8d7d75407bc1a59491308f1c7a",
     "software/station/shared/kinematics/research/candidate/include/nc_batch.h": "14e16f4780874e79f489e59488eaa5bd3d6c470584b5c62395b72405825a3152",
     "software/station/shared/kinematics/research/candidate/include/nc_ik.h": "ba44810d0153c18bc103689a2b0a916f20c7df203fe177ec30dafc98b189d3b3",
     "software/station/shared/kinematics/research/math/Predicates.lean": "117b9a8c0b3d5f90907fcd294cb836fd3d8033a956b8ea989d4e8df96deb021f",
@@ -79,7 +85,8 @@
     "Trailing whitespace and one extra final blank line were normalized; C tokens and Lean theorem text are otherwise preserved.",
     "Only 16 independently proved lemmas needed by the acceptance caller are active assumptions in this candidate; the other 174 remain check-only and retain their separate local proof evidence.",
     "The widened dot/norm contracts preserve the previous caller guarantees, checked by two compatibility wrappers. Executed C is unchanged; the dedicated helper proof used no owned lemma assumptions.",
-    "The norm positive-result gap is proved using the existing IEEE representability rule in a project-owned Why3 driver. Frama-C sources and installed models remain unchanged."
+    "The norm positive-result gap is proved using the existing IEEE representability rule in a project-owned Why3 driver. Frama-C sources and installed models remain unchanged.",
+    "Added one proved ghost-only FK result-transfer helper and its stock WP strategy. Its local proof uses no owned ordinary lemma assumptions or external function contracts; runtime binary identity was checked."
   ],
   "commands": {
     "native": "make -C software/station/shared/kinematics all test resources format-check",
@@ -98,7 +105,7 @@
     "create_pull_request": false
   },
   "documentation": "../README.md",
-  "documentation_updated_utc": "2026-12-05T19:39:02.184471+00:00",
+  "documentation_updated_utc": "2026-12-05T19:50:30.502879+00:00",
   "performance_documentation": "../README.md#measured-ik-performance",
   "verification_documentation": "../README.md#verification-status"
 }
