@@ -1,0 +1,193 @@
+# Kinematics
+
+An allocation-free C99 core for forward kinematics, inverse kinematics, collision
+queries, and sampled joint-space path checks. It is intended for embedding in
+Station and is currently an experimental standalone library.
+
+**Full-core formal verification is incomplete.** The current progress and
+remaining obligations are recorded in [research/status.json](research/status.json).
+
+## Layout
+
+| Path | Contents |
+| --- | --- |
+| [include/nc_ik.h](include/nc_ik.h) | Public API, types, ownership rules, and status semantics |
+| `src/` | Maintained implementation |
+| `tests/` | Native kinematics, geometry, invalid-input, and path regressions |
+| `proof/` | Frama-C/WP gates, resource checks, and trusted assumptions |
+| `proof/math/` | Lean geometry and error-bound proofs, with pinned toolchain metadata |
+| `research/candidate/` | Experimental solver and extended C proof annotations |
+| `research/math/` | Additional trigonometric, motion, and FK trace theorems |
+| `research/strategies/` | Frama-C/WP strategies for the experimental proof work |
+
+The maintained implementation and experimental candidate build separately. Do
+not link both libraries into the same program; they export overlapping symbols.
+
+## Build and test
+
+Run these commands from the repository root. Native builds require a C99 compiler,
+Make, an archiver, and the platform math library. Resource checks use Python 3;
+the formatting check uses `clang-format`.
+
+```sh
+make -C software/station/shared/kinematics all test resources format-check
+make -C software/station/shared/kinematics CC=clang sanitize
+```
+
+The static and shared libraries are written to `target/ik-c/`. Build and test the
+experimental candidate independently:
+
+```sh
+make -C software/station/shared/kinematics/research/candidate all test
+make -C software/station/shared/kinematics/research/candidate CC=clang sanitize
+```
+
+Its outputs are written to `target/ik-c/research-candidate/`. Both implementations
+use the native tests in `tests/`. The resource report describes the maintained
+core's allocation symbols, call graph, and compiler-reported stack bounds; it
+excludes stack used inside external libraries.
+
+Compile without fast-math or floating-point contraction. The supplied Makefiles
+set `-fno-fast-math -ffp-contract=off`.
+
+## Model and memory ownership
+
+- A model is an independent serial chain with 1–16 active joints. Revolute and
+  prismatic joints are supported, including mixed chains.
+- The caller supplies parsed model data. There is no URDF parser in this library.
+  Fold fixed joints into the following joint's `origin` or the final `tip`, and
+  reduce coupled or mimic joints before constructing `nc_model`.
+- Use radians for revolute joints and metres for translations and prismatic
+  joints. Rotation matrices use row-major storage.
+- Joint axes must be near unit length. FK normalizes accepted axes before use.
+  An accepted near-orthogonal pose matrix represents its closest proper rotation;
+  acceptance budgets account for the difference from that rigid interpretation.
+- Callers own models, geometry, full-capacity joint arrays, result objects, and
+  workspaces. Mutable workspaces and outputs must not overlap inputs or each other.
+  Use separate workspaces for concurrent queries and keep query inputs immutable.
+- The core does not allocate, recurse, create threads, or use variable-length
+  arrays or mutable global state. It uses caller storage and bounded stack locals.
+
+Inputs must satisfy the finite domains and object extents documented in
+[nc_ik.h](include/nc_ik.h) and the C contracts. Numerical guarantees require IEEE
+binary64 with round-to-nearest/ties-to-even and gradual underflow. The library's
+`sqrt`, `sin`, and `cos` assumptions are detailed in
+[src/nc_libm.h](src/nc_libm.h) and [proof/trusted-base.json](proof/trusted-base.json).
+Those platform assumptions are not proofs of a particular system's math library.
+
+## Minimal IK example
+
+This example solves a one-joint prismatic chain. Save it as `example.c` in the
+repository root after building the maintained library.
+
+```c
+#include "nc_ik.h"
+
+int main(void) {
+    nc_model model = {0};
+    nc_pose target;
+    nc_ik_options options;
+    nc_ik_workspace workspace;
+    nc_ik_result result;
+    double seed[NC_IK_MAX_DOF] = {0};
+
+    model.count = 1;
+    nc_pose_identity(&model.tip);
+    nc_pose_identity(&model.joints[0].origin);
+    model.joints[0].kind = NC_PRISMATIC;
+    model.joints[0].axis[0] = 1.0;
+    model.joints[0].lower = -1.0;
+    model.joints[0].upper = 1.0;
+
+    nc_pose_identity(&target);
+    target.p[0] = 0.25;
+    nc_ik_options_default(&options);
+
+    nc_ik_status status = nc_ik_solve(
+        &model, &target, seed, &options, &workspace, &result);
+    return status == NC_IK_CONVERGED ? 0 : 1;
+}
+```
+
+```sh
+cc -std=c99 -Isoftware/station/shared/kinematics/include \
+  example.c target/ik-c/libnc_ik.a -lm -o target/ik-c/example
+./target/ik-c/example
+```
+
+`nc_fk()` writes the computed link poses and endpoint into the supplied workspace.
+`nc_ik_options_default()` initializes iteration limits, tolerances, damping, and
+step sizes; callers can then adjust the options for their application.
+
+| IK status | Meaning |
+| --- | --- |
+| `NC_IK_CONVERGED` | The returned pose meets the acceptance bounds under the documented numerical assumptions. This does not certify a collision-free configuration or path. |
+| `NC_IK_NO_CONVERGENCE` | Search did not establish an acceptable solution, including insufficient numerical certainty. It does not prove that the target is unreachable. |
+| `NC_IK_INVALID` | An input failed validation. |
+| `NC_IK_NUMERIC` | A numerical failure prevented a successful solve. |
+
+The experimental candidate permits internal search configurations outside joint
+limits. Returned successful configurations still undergo limit and pose checks.
+
+## Geometry and paths
+
+Supported shapes are spheres, capsules, boxes, cylinders, and convex hulls of
+caller-owned vertices. Triangle-mesh fields reserve an extension point; mesh
+queries currently return `NC_COLLISION_UNSUPPORTED`.
+
+`nc_shapes_collide()` checks a pair at supplied world transforms.
+`nc_scene_check()` checks the caller's explicit pair list, including any desired
+self-collision and world-obstacle pairs. A shape's `link` is a joint/link index,
+or `-1` for world geometry. The library does not automatically generate pairs or
+decide which adjacent-link contacts to exclude.
+
+A `CLEAR` pair requires a separating projection bound that accounts for the
+implemented numerical uncertainty. Unsupported inputs, exhausted geometric
+budgets, or insufficient separation certainty must be handled through the returned
+status; they are not clearance results. Scene queries also propagate FK and local
+transform allowances for attached geometry. Complete verification of this logic
+and its callers remains unfinished.
+
+`nc_path_check()` samples joint-space interpolation, including both endpoints and
+the initial configuration. It does not silently exempt an initial contact or
+coarsen the requested spacing to fit the budget.
+
+**Clear samples do not certify the intervals between them.** With any collision
+pairs, the current checker returns `NC_PATH_INDETERMINATE` when all samples are
+clear. `NC_PATH_CLEAR` is currently possible only for a valid scene with an empty
+pair list, meaning the caller requested no collision restrictions. A detected
+contact returns `NC_PATH_BLOCKED`; insufficient sampling budget returns
+`NC_PATH_BUDGET`.
+
+## Formal verification
+
+Frama-C/WP checks C execution contracts, including memory, initialization,
+floating-point operations, loops, and frame conditions. Lean checks the underlying
+geometry and error-bound theorems. Lean is a development proof tool and adds no
+runtime dependency to the C library.
+
+With Frama-C and the configured provers available:
+
+```sh
+make -C software/station/shared/kinematics proof
+```
+
+The full gate intentionally fails while any required contract or proof is missing.
+Passing a helper proof or a mathematical theorem is not full-core certification.
+The remaining work includes connecting the executed error-budget traces to the
+ideal-FK theorem and completing solver, collision, and path contracts.
+
+Use the Lean and mathlib versions pinned in
+[proof/math/toolchain.json](proof/math/toolchain.json):
+
+```sh
+python3 software/station/shared/kinematics/proof/math/check.py \
+  --mathlib /path/to/pinned/mathlib
+python3 software/station/shared/kinematics/research/check_math.py \
+  --mathlib /path/to/pinned/mathlib
+```
+
+These commands check proofs with Lean's kernel, audit theorem axioms, and write
+local reports under `target/ik-c/`. The maintained geometry gate also runs negative
+controls. Tool installation and CI invocations are recorded in
+[the kinematics workflow](../../../../.github/workflows/station-kinematics-pr-check.yml).

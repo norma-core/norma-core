@@ -64,7 +64,7 @@ typedef struct {
     double q[NC_IK_MAX_DOF];
     /* CONVERGED reports conservative error budgets under the platform
      * requirements above; other statuses report best computed residuals.
-     * Full acceptance verification is still tracked in proof/acceptance-plan.json. */
+     * Full acceptance verification is still tracked in research/status.json. */
     double position_error, angle_error;
     uint32_t iterations;
     nc_ik_status status;

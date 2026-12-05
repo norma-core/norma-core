@@ -49,5 +49,13 @@
     "candidate": "make -C software/station/shared/kinematics/research/candidate all test",
     "lean": "python3 software/station/shared/kinematics/research/check_math.py --mathlib /path/to/pinned/mathlib",
     "full_proof": "make -C software/station/shared/kinematics proof"
-  }
+  },
+  "publication_policy": {
+    "publish_verified_significant_milestones": true,
+    "include_lean_sources": true,
+    "include_comparison_projects_scripts_results": false,
+    "create_pull_request": false
+  },
+  "documentation": "../README.md",
+  "documentation_updated_utc": "2026-12-05T17:43:01.605038+00:00"
 }
