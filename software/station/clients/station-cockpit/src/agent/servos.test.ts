@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { beforeEach, describe, expect, it } from 'vitest';
 import { commands, st3215 } from '@normacore/station-client';
 import type { StationFacts } from '../bench/facts.ts';
 import type { RobotDrawn } from './bench.ts';
@@ -8,6 +8,7 @@ import type { MotionTiming } from '../bench/motion.ts';
 import type { BenchWorld, SiteWorld, StationForAgent, ServoWorld, World } from './methods.ts';
 import type { NamedRobot } from './names.ts';
 import { servoCall } from './servos.ts';
+import { forgetPlans } from './plan.ts';
 import { ChangeLog } from '../console/changes.ts';
 import { Holding } from './held.ts';
 
@@ -66,13 +67,13 @@ function servosFor(allowed: boolean): ServoWorld & { notes: string[] } {
   };
 }
 
-function worldWith(servos: ServoWorld, changes = new ChangeLog()): World {
+function worldWith(servos: ServoWorld, changes = new ChangeLog(), drawn: readonly RobotDrawn[] = [LAMP_DRAWN]): World {
   const site: SiteWorld = {
     id: 'bench-a',
     label: 'bench-a.lan',
     station: () => ({}) as StationForAgent,
     // A bench with nothing placed on it, which draws the Lamp: what is wrong here is the servos' own.
-    bench: () => ({ describe: () => ({ robots: [], cameras: [], links: [], notes: [], problems: [] }), drawn: () => ({ robots: [LAMP_DRAWN], streams: [] }) }) as unknown as BenchWorld,
+    bench: () => ({ describe: () => ({ robots: [], cameras: [], links: [], notes: [], problems: [] }), drawn: () => ({ robots: drawn, streams: [] }) }) as unknown as BenchWorld,
     servos: () => servos,
     views: () => ({ views: () => [], cameras: () => [], setCamera: () => undefined, removeCamera: () => false, fieldOf: () => fieldOf(null), visibility: async () => ({ view: '', samples: 0, objects: [], overall: 0, min: 0, max: 0 }) }),
     signals: () => ({ find: () => [], lanes: () => [], room: 8, automatic: () => true, pin: () => false, unpin: () => undefined, leaveToConsole: () => false, extent: () => null, read: async (_ids, from, to) => ({ first: from, last: to, frames: [], series: new Map() }) }),
@@ -288,7 +289,7 @@ describe('servos.list, narrowed', () => {
     expect(await refused({ robot: 'Arm', joint: 3 })).toBe('Arm (bus:SER2|/dev/ttyACM1) has 2 joints, counted from 1 at the base');
     expect(await refused({ robot: 'Lamp', joint: 'elbow' })).toBe('Lamp\'s description has no joint "elbow"; its joints are shoulder');
     expect(await refused({ joint: 2 })).toBe('"joint" is a joint of a robot: name the robot too, as "robot"');
-    expect(await refused({ bus: 'SER' })).toBe('"servos.list" takes "site", "robot", "joint", "detail"; not "bus"');
+    expect(await refused({ bus: 'SER' })).toBe('"servos.list" takes "site", "robot", "joint", "detail", "towardX", "towardY", "towardZ"; not "bus"');
     expect(await refused({ detail: 'all' })).toContain('"detail" is how much to answer: "problems"');
     expect(await refused(null, 'nope')).toBe('there is no site "nope"; the console shows one: bench-a');
   });
@@ -493,15 +494,14 @@ describe('a servo in the bench\'s words', () => {
     const servos = obeying();
     const world = worldWith(servos);
     const posed = result(await servoCall('servos.pose', { robot: 'lamp', poses: [{ shoulder: 2030 }, { 1: 2050 }] }, world, undefined, FAST));
-    expect(posed).toMatchObject({ bus: 'SER', poses: 2, joints: [{ motor: 1, from: 2000, settled: 2050 }] });
-    // Each joint is answered by its name, with its step in the servo's degrees and its angles by the description.
-    expect(posed).toMatchObject({
-      robot: 'Lamp',
-      joints: [{ joint: 'shoulder', least: 2000, most: 2050, stepDeg: 4.395, byDescription: { fromDeg: 50, toDeg: 52.5, settledDeg: 52.5, leastDeg: 50, mostDeg: 52.5 } }],
-    });
-    const way = 'shoulder went 50 ticks, a step of 4.4°: from 50.0° to 52.5° by the description; on the way it was read from 2000 to 2050 ticks, 50.0° to 52.5° by the description';
-    expect(posed.words.startsWith(`Lamp: ${way}. bus SER, 2 poses in `), posed.words).toBe(true);
-    expect(posed.receipt.changed[0]).toMatchObject({ site: 'bench-a', robot: 'Lamp', said: expect.stringContaining(`${way}; bus SER, 2 poses in `) });
+    // Each joint is answered by its name, as a pose takes it: where it began, was asked to, settled, and its angle by the description.
+    expect(posed).toMatchObject({ robot: 'Lamp', bus: 'SER', poses: 2, from: { shoulder: 2000 }, asked: { shoulder: 2050 }, settled: { shoulder: 2050 }, settledDeg: { shoulder: 52.5 }, wentFurther: {}, holding: true });
+    // The servo's registers are a read's, not a move's.
+    expect(posed).not.toHaveProperty('joints');
+    const lines = posed.words.split('\n');
+    expect(lines[0]).toMatch(/^Lamp went through 2 poses in \d+\.\d s, and holds there with torque on; peak \d+ mA, hottest \d+ C\.$/);
+    expect(lines[1]).toBe('By the description: shoulder 50.0° to 52.5° (2050 ticks).');
+    expect(posed.receipt.changed[0]).toEqual({ site: 'bench-a', robot: 'Lamp', said: 'shoulder 50.0° to 52.5° (2050 ticks)' });
     const released = result(await servoCall('servos.release', { robot: 'Lamp', joint: 'shoulder' }, world, undefined, FAST));
     expect(released).toMatchObject({ bus: 'SER', motors: [{ id: 1, torque: false }] });
     expect(released).toMatchObject({ robot: 'Lamp', motors: [{ joint: 'shoulder', byDescription: { fromDeg: 52.5, afterDeg: 52.5 } }] });
@@ -567,13 +567,14 @@ describe('servos.pose', () => {
     const servos = obeying();
     const world = worldWith(servos);
     const there = result(await servoCall('servos.pose', { robot: 'Lamp', poses: [{ shoulder: 2040 }, { shoulder: 2000 }] }, world, undefined, FAST));
-    expect(there.joints).toMatchObject([{ joint: 'shoulder', from: 2000, settled: 2000, least: 2000, most: 2040, byDescription: { leastDeg: 50, mostDeg: 52 } }]);
-    const back = "shoulder came back to 2000 ticks, 50.0° by the description; on the way it was read from 2000 to 2040 ticks, 50.0° to 52.0° by the description";
-    expect(there.words.startsWith(`Lamp: ${back}. bus SER, 2 poses in `), there.words).toBe(true);
-    expect(there.receipt.changed[0].said.startsWith(`${back}; bus SER`), there.receipt.changed[0].said).toBe(true);
+    expect(there).toMatchObject({ from: { shoulder: 2000 }, settled: { shoulder: 2000 }, wentFurther: { shoulder: { least: 2000, most: 2040 } } });
+    const back = 'shoulder came back to 50.0° (2000 ticks), read from 50.0° to 52.0° on the way';
+    expect(there.words.split('\n')[1]).toBe(`By the description: ${back}.`);
+    expect(there.receipt.changed[0].said).toBe(back);
     // Never read anywhere else: it stayed.
     const still = result(await servoCall('servos.pose', { robot: 'Lamp', poses: [{ shoulder: 2000 }] }, world, undefined, FAST));
-    expect(still.words.startsWith('Lamp: shoulder stayed at 2000 ticks, 50.0° by the description. bus SER, 1 pose in '), still.words).toBe(true);
+    expect(still.words.split('\n')[1]).toBe('By the description: shoulder stayed at 50.0° (2000 ticks).');
+    expect(still.wentFurther).toEqual({});
   });
 
   it('takes its poses in degrees by the description, made ticks before the motion sees them', async () => {
@@ -582,7 +583,7 @@ describe('servos.pose', () => {
     const world = worldWith(servos);
     // 51° and 52.5° of the shoulder's 0° to 100° over 1000 to 3000 are 2020 and 2050.
     const posed = result(await servoCall('servos.pose', { robot: 'Lamp', posesDeg: [{ shoulder: 51 }, { Shoulder: 52.5 }] }, world, undefined, FAST));
-    expect(posed).toMatchObject({ poses: 2, joints: [{ joint: 'shoulder', from: 2000, to: 2050, settled: 2050, byDescription: { toDeg: 52.5, settledDeg: 52.5 } }] });
+    expect(posed).toMatchObject({ poses: 2, from: { shoulder: 2000 }, asked: { shoulder: 2050 }, settled: { shoulder: 2050 }, settledDeg: { shoulder: 52.5 } });
     expect(servos.position()).toBe(2050);
     // Said once: in ticks or in degrees, a robot's joints by name, each angle inside its joint's range, as "toDeg" is.
     expect(refused(await servoCall('servos.pose', { robot: 'Lamp', poses: [{ shoulder: 2060 }], posesDeg: [{ shoulder: 53 }] }, world))).toContain('a chain\'s poses are said once: "poses" in ticks');
@@ -610,10 +611,10 @@ describe('servos.pose', () => {
     const world = worldWith(servos);
     // Each step is from where the joint stood as the call began, not from the pose before: out 2°, out 4°, and back.
     const posed = result(await servoCall('servos.pose', { robot: 'Lamp', stepsDeg: [{ shoulder: 2 }, { Shoulder: 4 }, { shoulder: 0 }] }, world, undefined, FAST));
-    expect(posed).toMatchObject({ poses: 3, joints: [{ joint: 'shoulder', from: 2000, to: 2000, settled: 2000, least: 2000, most: 2046 }] });
+    expect(posed).toMatchObject({ poses: 3, from: { shoulder: 2000 }, asked: { shoulder: 2000 }, settled: { shoulder: 2000 }, wentFurther: { shoulder: { least: 2000, most: 2046 } } });
     expect(servos.position()).toBe(2000);
     // A step is signed as "byDeg" is: more degrees toward the joint's upper limit.
-    expect(result(await servoCall('servos.pose', { robot: 'Lamp', stepsDeg: [{ shoulder: -2 }] }, world, undefined, FAST))).toMatchObject({ joints: [{ settled: 1977 }] });
+    expect(result(await servoCall('servos.pose', { robot: 'Lamp', stepsDeg: [{ shoulder: -2 }] }, world, undefined, FAST))).toMatchObject({ settled: { shoulder: 1977 } });
     // The console spaces nothing: a pose too far from the one before is refused with the pose, the joint and its step in degrees, against the motion's bound in ticks.
     expect(refused(await servoCall('servos.pose', { robot: 'Lamp', stepsDeg: [{ shoulder: 3 }, { shoulder: -3 }] }, world, undefined, FAST))).toBe(
       "pose 2 steps shoulder -3.0° (-34 ticks) from where it stood, which is 68 ticks from where pose 1 left it, 2011; a pose may be at most 64 ticks from the last",
@@ -666,5 +667,168 @@ describe('servos.pose', () => {
       error: { message: 'pose 2 asks motor 1 to go 70 ticks from where pose 1 left it, 2040; a pose may be at most 64 ticks from the last.' },
     });
     expect(servos.notes).toEqual(['agent poses: pose 2 asks motor 1 to go 70 ticks from where pose 1 left it, 2040; a pose may be at most 64 ticks from the last']);
+  });
+});
+
+/**
+ * The Lamp drawn with a point: its head, whose +z runs on along the arm, out
+ * from the shoulder. At 50° the head is 30 cm out at 50° back from upright,
+ * x 0, y 0.193 (30 cos 50°), z -0.230 (30 sin 50°, away from the operator),
+ * and the axis points on out the same way, so it points through the shoulder.
+ */
+const LAMP_POINTED: RobotDrawn = {
+  ...LAMP_DRAWN,
+  device: { ...LAMP_DRAWN.device!, point: { link: 'head', axis: [0, 0, 1], word: 'tip', axisSaid: '+z' } },
+};
+
+describe('a robot\'s point', () => {
+  beforeEach(() => forgetPlans());
+
+  it('is said in servos.list, where it is and where it points, and how far a place is from its axis', async () => {
+    // Catches a goal an agent could check only by working the frames by hand: where the head is, and whether it points at a place.
+    const world = worldWith(obeying(), new ChangeLog(), [LAMP_POINTED]);
+    const read = result(await servoCall('servos.list', { robot: 'Lamp' }, world));
+    expect(read.words).toContain("Lamp's point, its head: at x 0.000, y 0.193, z -0.230 m on the bench, 0.193 m over its floor; its tip (the head's +z) points");
+    // 10 cm on along the axis, at 50° back: x 0, y 0.193 + 0.064, z -0.230 - 0.077.
+    const toward = result(await servoCall('servos.list', { robot: 'Lamp', towardX: 0, towardY: 0.2571, towardZ: -0.3064 }, world));
+    expect(toward.words).toContain('Toward x 0.000, y 0.257, z -0.306: 0.100 m away, its tip 0.0° off it');
+    const full = result(await servoCall('servos.list', { robot: 'Lamp', detail: 'full', towardX: 0, towardY: 0.2571, towardZ: -0.3064 }, world));
+    expect(full.sites[0].buses[0].point).toMatchObject({ link: 'head', axis: '+z', word: 'tip', at: { x: 0, y: 0.1928, z: -0.2298 }, toward: { distanceM: 0.1, offDeg: 0 } });
+    expect(refused(await servoCall('servos.list', { robot: 'Lamp', towardX: 0 }, world))).toContain('"towardX", "towardY" and "towardZ"');
+  });
+
+  it('is not said of a robot whose description names none', async () => {
+    const read = result(await servoCall('servos.list', { robot: 'Lamp' }, worldWith(obeying())));
+    expect(read.words).not.toContain('point');
+  });
+});
+
+describe('servos.plan', () => {
+  beforeEach(() => forgetPlans());
+
+  it('works out a chain of poses to a pose in degrees, moves nothing, and needs no motion allowed', async () => {
+    // Catches a plan that moves, or that a person must allow: it is a read.
+    const servos = obeying(false);
+    const world = worldWith(servos, new ChangeLog(), [LAMP_POINTED]);
+    const planned = result(await servoCall('servos.plan', { robot: 'Lamp', toDeg: { shoulder: 60 } }, world));
+    expect(servos.position()).toBe(2000);
+    expect(servos.notes).toEqual([]);
+    // 10° is 200 ticks: four poses of 50 ticks, under the motion's 64.
+    expect(planned).toMatchObject({
+      plan: 1,
+      robot: 'Lamp',
+      madeAtChange: 0,
+      poses: 4,
+      chains: 1,
+      reached: true,
+      fromTicks: { shoulder: 2000 },
+      from: { shoulder: 50 },
+      to: { shoulder: 60 },
+      steps: { shoulder: { totalDeg: 10, firstDeg: 2.5, largestDeg: 2.5 } },
+      posesDeg: [{ shoulder: 52.5 }, { shoulder: 55 }, { shoulder: 57.5 }, { shoulder: 60 }],
+      posesTicks: [{ shoulder: 2050 }, { shoulder: 2100 }, { shoulder: 2150 }, { shoulder: 2200 }],
+    });
+    expect(planned.receipt).toBeUndefined();
+    expect(planned.words.startsWith('Plan 1 for Lamp, from where it stands at change 0; nothing moved. 4 poses to the pose asked: servos_pose moves it by its number ("plan": 1).'), planned.words).toBe(true);
+    expect(planned.words).toContain('The servos settle up to about 4 ticks from where they are sent');
+    expect(planned.words).toContain('There: Lamp\'s point, its head: at');
+  });
+
+  it('is sent as it is to servos.pose, and takes the robot back to where it was first read', async () => {
+    const servos = obeying();
+    const world = worldWith(servos, new ChangeLog(), [LAMP_POINTED]);
+    const planned = result(await servoCall('servos.plan', { robot: 'Lamp', toDeg: { shoulder: 60 } }, world));
+    const moved = result(await servoCall('servos.pose', { robot: 'Lamp', posesDeg: planned.posesDeg }, world, undefined, FAST));
+    expect(servos.position()).toBe(2200);
+    // Back to as it was first read, and to as it stood after the move, by its change's number.
+    const home = result(await servoCall('servos.plan', { robot: 'Lamp', asAt: 0 }, world));
+    expect(home).toMatchObject({ plan: 2, from: { shoulder: 60 }, to: { shoulder: 50 } });
+    expect(home.words).toContain('to the pose it was first read in');
+    result(await servoCall('servos.pose', { robot: 'Lamp', posesDeg: home.posesDeg }, world, undefined, FAST));
+    expect(servos.position()).toBe(2000);
+    const again = result(await servoCall('servos.plan', { robot: 'Lamp', asAt: moved.receipt.change }, world));
+    expect(again).toMatchObject({ plan: 3, to: { shoulder: 60 } });
+  });
+
+  it('turns the point\'s axis onto a place', async () => {
+    // The head's axis runs out through the shoulder, so a place a metre out at 40° back is pointed at with the shoulder at 40°.
+    const world = worldWith(obeying(), new ChangeLog(), [LAMP_POINTED]);
+    const rad = (40 * Math.PI) / 180;
+    const planned = result(await servoCall('servos.plan', { robot: 'Lamp', lookX: 0, lookY: Math.cos(rad), lookZ: -Math.sin(rad) }, world));
+    expect(planned.reached).toBe(true);
+    expect(planned.aimOffDeg).toBeLessThan(1);
+    expect(planned.to.shoulder).toBeCloseTo(40, 0);
+    expect(planned.point.toward.offDeg).toBeLessThan(1);
+  });
+
+  it('refuses what it cannot plan, with why', async () => {
+    const world = worldWith(obeying(), new ChangeLog(), [LAMP_POINTED]);
+    expect(refused(await servoCall('servos.plan', { robot: 'Lamp', toDeg: { shoulder: 60 }, speed: 80 }, world))).toContain('"servos.plan" takes "robot", "x"');
+    expect(refused(await servoCall('servos.plan', { robot: 'Lamp' }, world))).toContain('say one goal');
+    expect(refused(await servoCall('servos.plan', { robot: 'Lamp', toDeg: { shoulder: 60 }, byX: 0.01 }, world))).toContain('one goal a plan');
+    expect(refused(await servoCall('servos.plan', { robot: 'Lamp', toDeg: { shoulder: 120 } }, world))).toContain('120.0° is outside that; nothing is planned');
+    expect(refused(await servoCall('servos.plan', { robot: 'Lamp', toDeg: { elbow: 10 } }, world))).toContain('"toDeg" is a pose: joints by name ("shoulder")');
+    expect(refused(await servoCall('servos.plan', { robot: 'Lamp', asAt: 7 }, world))).toBe('there is no change 7 yet: the latest is 0');
+    expect(refused(await servoCall('servos.plan', { robot: 'Lamp', x: 0, y: 0.2 }, world))).toContain('"x", "y" and "z"');
+    expect(refused(await servoCall('servos.plan', { robot: 'Lamp', fixed: ['elbow'], toDeg: { shoulder: 60 } }, world))).toContain('"fixed" lists joints');
+    // Without a point it plans joints alone.
+    const plain = worldWith(obeying());
+    expect(refused(await servoCall('servos.plan', { robot: 'Lamp', byX: 0.01 }, plain))).toBe("the console's description of Lamp names no point of it, so it plans for its joints alone (\"toDeg\", \"asAt\")");
+    expect(result(await servoCall('servos.plan', { robot: 'Lamp', toDeg: { shoulder: 55 } }, plain))).toMatchObject({ poses: 2, posesTicks: [{ shoulder: 2050 }, { shoulder: 2100 }] });
+  });
+});
+
+describe('servos.pose with a plan', () => {
+  beforeEach(() => forgetPlans());
+
+  it('moves a plan by its number, its robot the plan\'s, and says how far the point went from the plan\'s way and where it ended', async () => {
+    // Catches a plan's chain copied back by hand: two agents on the real lamp typed some 35 numbers a move, and read the servos after each.
+    const servos = obeying();
+    const world = worldWith(servos, new ChangeLog(), [LAMP_POINTED]);
+    const planned = result(await servoCall('servos.plan', { robot: 'Lamp', toDeg: { shoulder: 60 } }, world));
+    const moved = result(await servoCall('servos.pose', { plan: planned.plan }, world, undefined, FAST));
+    expect(servos.position()).toBe(2200);
+    expect(moved).toMatchObject({ robot: 'Lamp', plan: 1, chains: 1, poses: 4, from: { shoulder: 2000 }, settled: { shoulder: 2200 } });
+    // This servo is where it is sent on every frame, so the point never leaves the plan's way, and ends at its end.
+    expect(moved.way).toEqual({ offM: 0, end: { offM: 0, pastM: 0, sideM: 0 }, readings: moved.way.readings });
+    expect(moved.way.readings).toBeGreaterThan(0);
+    expect(moved.point).toMatchObject({ link: 'head' });
+    const lines = moved.words.split('\n');
+    expect(lines[2]).toBe(`Plan 1, as ${moved.way.readings} frames on the way read it: the head went less than 0.1 mm off the plan's way, and ended at the plan's end.`);
+    expect(lines[3]!.startsWith("Lamp's point, its head: at x 0.000, y 0.150, z -0.260 m on the bench")).toBe(true);
+    expect(moved.receipt.changed[0].said).toBe("shoulder 50.0° to 60.0° (2200 ticks); plan 1: less than 0.1 mm off its way, ended at the plan's end");
+  });
+
+  it('is refused once the robot has moved since the plan was made, with when, and moves nothing', async () => {
+    const servos = obeying();
+    const world = worldWith(servos, new ChangeLog(), [LAMP_POINTED]);
+    const planned = result(await servoCall('servos.plan', { robot: 'Lamp', toDeg: { shoulder: 60 } }, world));
+    const other = result(await servoCall('servos.pose', { robot: 'Lamp', posesDeg: [{ shoulder: 52.5 }] }, world, undefined, FAST));
+    expect(refused(await servoCall('servos.pose', { robot: 'Lamp', plan: planned.plan }, world, undefined, FAST))).toBe(
+      `plan 1 was made at change 0 for Lamp as it stood then, and change ${other.receipt.change} moved it since: shoulder is at 2050 ticks, not 2000. Plan again from where it stands`,
+    );
+    expect(servos.position()).toBe(2050);
+  });
+
+  it('goes in chains of 12, standing still between two, and says so', async () => {
+    // 36° of the shoulder is 720 ticks: thirteen poses of at most 56.
+    const servos = obeying();
+    const world = worldWith(servos, new ChangeLog(), [LAMP_POINTED]);
+    const planned = result(await servoCall('servos.plan', { robot: 'Lamp', toDeg: { shoulder: 86 } }, world));
+    expect(planned).toMatchObject({ poses: 13, chains: 2 });
+    expect(planned.words).toContain('servos_pose moves it by its number ("plan": 1), in 2 chains of at most 12 poses (the robot stands still a moment between two)');
+    const moved = result(await servoCall('servos.pose', { robot: 'Lamp', plan: 1 }, world, undefined, FAST));
+    expect(servos.position()).toBe(2720);
+    expect(moved).toMatchObject({ chains: 2, poses: 13, from: { shoulder: 2000 }, settled: { shoulder: 2720 }, wentFurther: {} });
+    expect(moved.words.split('\n')[0]).toMatch(/^Lamp went through 13 poses in \d+\.\d s, in 2 chains of at most 12, standing still once between them, and holds there with torque on;/);
+  });
+
+  it('refuses a plan with poses beside it, a plan not kept, and a plan of nothing', async () => {
+    const world = worldWith(obeying(), new ChangeLog(), [LAMP_POINTED]);
+    expect(refused(await servoCall('servos.pose', { plan: 1 }, world))).toBe('there is no plan 1: no plan has been made since the console started');
+    result(await servoCall('servos.plan', { robot: 'Lamp', toDeg: { shoulder: 55 } }, world));
+    expect(refused(await servoCall('servos.pose', { plan: 9 }, world))).toBe('there is no plan 9: the latest is plan 1');
+    expect(refused(await servoCall('servos.pose', { plan: 'one' }, world))).toBe('"plan" is a plan\'s number, as servos.plan gave it');
+    expect(refused(await servoCall('servos.pose', { robot: 'Lamp', plan: 1, posesDeg: [{ shoulder: 52 }] }, world))).toContain('not "posesDeg" and "plan"');
   });
 });

@@ -570,30 +570,30 @@ export function travelSaid(joint: NamedJoint, from: number, settled: number): st
     : `${went}: from ${degreesSaid(angleAt(from, lay.drive, lay.range))} to ${degreesSaid(angleAt(settled, lay.drive, lay.range))} by the description`;
 }
 
-/** The fewest ticks and the most a joint's servo was read at, and the angles by the description they are where it has them. */
-function spanSaid(joint: NamedJoint, least: number, most: number): string {
-  const ticks = `${least} to ${most} ticks`;
-  if (joint.mirror === null) {
-    return ticks;
-  }
-  const lay = layOf(joint);
-  return 'why' in lay ? ticks : `${ticks}, ${degreesSaid(angleAt(least, lay.drive, lay.range))} to ${degreesSaid(angleAt(most, lay.drive, lay.range))} by the description`;
+/**
+ * How far past its two ends a joint was read on the way, where that is more than `beyond` ticks: the fewest and the
+ * most ticks it was read at; null for a joint that went no further than where it began and where it settled.
+ */
+export function wentFurther(from: number, settled: number, least: number, most: number, beyond: number): { least: number; most: number } | null {
+  return least < Math.min(from, settled) - beyond || most > Math.max(from, settled) + beyond ? { least, most } : null;
 }
 
 /**
- * How far a joint's servo went over a chain of poses, as a sentence says it
- * after the joint's name: where it began and where it settled, as
- * `travelSaid` says them, and the fewest and the most ticks it was read at on
- * the way, with the angles by the description they are. Its two ends alone
- * said that a joint which went out and came back stayed: it "stayed" only
- * where it was never read anywhere else.
+ * Where a joint went over a chain of poses, in the few words of a move's answer, after the joint's name: the angles
+ * by the description it left and came to, with the ticks it settled at, what it was asked where it settled elsewhere,
+ * and where it was read on the way where that went past its two ends by more than `beyond` ticks (out and back). A
+ * joint the console has no angle for is said in ticks alone.
  */
-export function pathSaid(joint: NamedJoint, from: number, settled: number, least: number, most: number): string {
-  if (least === most && from === settled) {
-    return `stayed at ${placeSaid(joint, settled)}`;
+export function poseTravelSaid(joint: NamedJoint | null, from: number, asked: number, settled: number, least: number, most: number, beyond: number): string {
+  const lay = joint && joint.mirror !== null ? layOf(joint) : null;
+  const at = (ticks: number): string | null => (lay && !('why' in lay) ? degreesSaid(angleAt(ticks, lay.drive, lay.range)) : null);
+  const ticks = `${settled} ticks${asked === settled ? '' : `, asked ${asked}`}`;
+  const further = wentFurther(from, settled, least, most, beyond);
+  const way = further ? `, read from ${at(further.least) ?? further.least} to ${at(further.most) ?? `${further.most} ticks`} on the way` : '';
+  if (ticksBetween(from, settled) === 0) {
+    return `${further ? 'came back to' : 'stayed at'} ${at(settled) ?? ''}${at(settled) ? ` (${ticks})` : ticks}${way}`;
   }
-  const ends = ticksBetween(from, settled) === 0 ? `came back to ${placeSaid(joint, settled)}` : travelSaid(joint, from, settled);
-  return `${ends}; on the way it was read from ${spanSaid(joint, least, most)}`;
+  return at(from) ? `${at(from)} to ${at(settled)} (${ticks})${way}` : `${from} to ${ticks}${way}`;
 }
 
 /** Where a joint goes from and to by the description, the lesser angle first: "35.0° to 105.0°". Null where it has no angle to say that by: no description, one not read yet, or a joint that slides. */

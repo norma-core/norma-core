@@ -146,6 +146,7 @@ export const SITED: readonly string[] = [
   'servos.list',
   'servos.move',
   'servos.pose',
+  'servos.plan',
   'servos.release',
   'views.list',
   'views.camera',
@@ -156,6 +157,12 @@ export const SITED: readonly string[] = [
   'signals.unpin',
   'signals.history',
 ];
+/** A place in the bench's frame as three plain numbers, `<word>X`, `<word>Y` and `<word>Z` (or `x`, `y` and `z` for no word): all three, or none. */
+function placeOf(word: string, what: string): Record<string, Record<string, unknown>> {
+  const names = word === '' ? ['x', 'y', 'z'] : [`${word}X`, `${word}Y`, `${word}Z`];
+  const axes = ['x (to the operator\'s right)', 'y (up)', 'z (towards the operator)'];
+  return Object.fromEntries(names.map((name, i) => [name, { type: 'number', description: `${what}: its ${axes[i]} in metres in the bench's frame; all three of "${names.join('", "')}", or none` }]));
+}
 /** A robot, as the tools that take one name it: by what the screen calls it, or by its key. */
 const ROBOT: Record<string, unknown> = { type: 'string', description: 'the robot, by its label on the screen ("Lamp") or its key ("bus:…"), as `servos_list` gives both' };
 /** A joint of a robot, as the tools that take one name it: by its name, or by its number. */
@@ -456,7 +463,38 @@ function schemaOf(method: string, methods: Methods): Schema {
       return {
         type: 'object',
         description: said?.params ?? '',
-        properties: { site: SITE_OR_EVERY, robot: ROBOT_READ, joint: { ...JOINT, description: `with "robot", to read of one joint: ${JOINT.description as string}` }, detail: DETAIL },
+        properties: {
+          site: SITE_OR_EVERY,
+          robot: ROBOT_READ,
+          joint: { ...JOINT, description: `with "robot", to read of one joint: ${JOINT.description as string}` },
+          ...placeOf('toward', 'a place to say each robot\'s point against: how far it is, and how many degrees the point\'s axis is off it'),
+          detail: DETAIL,
+        },
+        additionalProperties: false,
+      };
+    case 'servos.plan':
+      return {
+        type: 'object',
+        description: said?.params ?? '',
+        properties: {
+          site: SITE,
+          robot: { ...ROBOT, description: `${ROBOT.description as string}; one whose description names its point, for a place or an aim` },
+          ...placeOf('', 'where the robot\'s point goes'),
+          byX: { type: 'number', description: 'a step for the robot\'s point from where it is, in metres along the bench\'s x (to the operator\'s right); with "byY" and "byZ", a step not said being 0; in place of "x", "y", "z"' },
+          byY: { type: 'number', description: 'the step along the bench\'s y (up)' },
+          byZ: { type: 'number', description: 'the step along the bench\'s z (towards the operator)' },
+          ...placeOf('look', 'a place the robot\'s axis points at; all the way where the point goes somewhere too'),
+          keepLook: { type: 'boolean', description: 'true: the axis kept pointing as it points now, all the way; not with "lookX"…' },
+          toDeg: {
+            type: 'object',
+            description: 'a pose: joints by name to angles in degrees by the description, as { "shoulder": 85, "elbow": -5 }; the joints left out stay; in place of a place or an aim',
+            additionalProperties: { type: 'number' },
+          },
+          asAt: { type: 'integer', minimum: 0, description: 'the pose the robot stood in after the change of this number, as its receipt gave it; 0 for as the console first read it for an agent; in place of a place or an aim' },
+          fixed: { type: 'array', items: { type: 'string' }, description: 'joints by name that stay as they are' },
+          straight: { type: 'boolean', description: 'for a place, true where not said: the point goes in a straight line; false: the joints go straight to the pose at the end, and the point\'s way between bends. With "asAt", true takes the point back in a straight line' },
+        },
+        required: ['robot'],
         additionalProperties: false,
       };
     case 'servos.move':
@@ -492,7 +530,7 @@ function schemaOf(method: string, methods: Methods): Schema {
             type: 'array',
             minItems: 1,
             maxItems: 12,
-            description: 'the poses in ticks, in order; a joint a pose leaves out stays where the pose before sent it; exactly one of "poses", "posesDeg" and "stepsDeg"',
+            description: 'the poses in ticks, in order; a joint a pose leaves out stays where the pose before sent it; exactly one of "poses", "posesDeg", "stepsDeg" and "plan"',
             items: {
               type: 'object',
               description:
@@ -522,6 +560,12 @@ function schemaOf(method: string, methods: Methods): Schema {
               description: 'a pose: joints, each by its name in the robot\'s description, to steps in degrees from where it stands, as { "shoulder": 5, "elbow": -3 }; out and back is [{ "shoulder": 5 }, { "shoulder": 0 }]',
               additionalProperties: { type: 'number' },
             },
+          },
+          plan: {
+            type: 'integer',
+            minimum: 1,
+            description:
+              'a plan\'s number, as `servos_plan` gave it, in place of the poses: its chain, in chains of at most 12 poses (the robot stands still a moment between two), at most 36 poses; the plan names its robot, so "robot" may be left out. Refused once the robot has moved since the plan was made',
           },
           speed: { type: 'integer', minimum: 10, maximum: 150, description: 'steps a second for the joint that goes furthest in the chain\'s longest step; every pose is given about the time that step takes, so poses spaced closer go slower and ease a gesture in and out, and in each the others go slower so they arrive together; 80 by default' },
           acceleration: { type: 'integer', minimum: 1, maximum: 20, description: '1 to 20; 6 by default' },
@@ -837,7 +881,7 @@ export function toolsOf(methods: Methods): Tool[] {
       .filter((method) => method !== 'agent.describe')
       .map((method) => {
         const { what } = methods[method]!;
-        const readOnly = ['describe', 'get', 'list', 'visibility', 'wait', 'changes', 'history'].some((word) => method.endsWith(word));
+        const readOnly = ['describe', 'get', 'list', 'visibility', 'wait', 'changes', 'history', 'plan'].some((word) => method.endsWith(word));
         const schema = schemaOf(method, methods);
         return {
           name: method.replace('.', '_'),

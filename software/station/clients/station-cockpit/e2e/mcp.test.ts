@@ -50,7 +50,7 @@ describe('the console as an MCP server', () => {
     // Forty-two in all. There is one way back, `console_restore`: no tool takes a tree's or a bench's last change back, under any name.
     // And one picture, `screenshot`: a view's picture is that with the view's panel, and no tool of its own.
     // A tool is one verb: none takes a list of edits or of operations, and a camera's orbit has the one tool, `views_camera`.
-    expect(said.result.tools).toHaveLength(42);
+    expect(said.result.tools).toHaveLength(43);
     for (const gone of ['layout_undo', 'layout_redo', 'bench_undo', 'bench_redo', 'view_snapshot', 'layout_apply', 'bench_apply', 'bench_orbit']) {
       expect(said.result.tools.map((tool) => tool.name), gone).not.toContain(gone);
     }
@@ -117,7 +117,7 @@ describe('the console as an MCP server', () => {
     expect(narrowing('bench_describe')).toEqual(['site', 'robot', 'link', 'detail']);
     expect(narrowing('layout_get')).toEqual(['site', 'detail']);
     expect(narrowing('library_list')).toEqual(['detail']);
-    expect(narrowing('servos_list')).toEqual(['site', 'robot', 'joint', 'detail']);
+    expect(narrowing('servos_list')).toEqual(['site', 'robot', 'joint', 'towardX', 'towardY', 'towardZ', 'detail']);
     for (const name of ['console_describe', 'layout_get', 'library_list', 'bench_describe', 'servos_list', 'signals_history']) {
       expect(said.result.tools.find((tool) => tool.name === name), name).toMatchObject({ inputSchema: { properties: { detail }, additionalProperties: false }, annotations: { readOnlyHint: true } });
       expect(said.result.tools.find((tool) => tool.name === name)!.inputSchema.description, name).toContain('"detail"?: "summary"');

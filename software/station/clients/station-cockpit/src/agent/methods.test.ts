@@ -891,6 +891,7 @@ const METHOD_NAMES = [
   'servos.list',
   'servos.move',
   'servos.pose',
+  'servos.plan',
   'servos.release',
   'views.list',
   'views.camera',

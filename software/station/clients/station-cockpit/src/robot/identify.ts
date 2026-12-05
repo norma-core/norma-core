@@ -32,6 +32,21 @@ export interface Stand {
   readonly front: Vec3;
 }
 
+/**
+ * A robot's own point: the link that is "it" when an agent says where the
+ * robot goes, and the axis of that link that points, with a word for what
+ * points (the Lamp's head, and its light along the head's -z). The axis is
+ * in the link's own frame.
+ */
+export interface RobotPoint {
+  readonly link: string;
+  readonly axis: Vec3;
+  /** What points along the axis, in a word: "light". */
+  readonly word: string;
+  /** The axis as it is written beside the link: "-z". */
+  readonly axisSaid: string;
+}
+
 /** A robot the console knows how to draw: where its description is, which joints each servo drives, and how it stands. */
 export interface RobotDevice {
   readonly id: string;
@@ -46,6 +61,8 @@ export interface RobotDevice {
    */
   readonly links: readonly string[];
   readonly stand: Stand;
+  /** Its own point, where its description names one; a robot without one is planned for and said by its joints alone. */
+  readonly point?: RobotPoint;
   /**
    * The robot a frame with that many servos is taken to be. A frame says
    * nothing about the arm's role, and a policy acts on the follower, as the

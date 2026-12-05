@@ -49,6 +49,8 @@ export const LAMP: RobotDevice = {
   links: ['base_link', 'turntable', 'upper_arm', 'forearm', 'neck', 'head'],
   // Its description stands it the robotics way, z upwards, on its base's underside at the origin; its head reaches out along +x.
   stand: { at: [0, 0, 0], up: [0, 0, 1], front: [1, 0, 0] },
+  // Its light shines out of the shade's opening, along the head's -z.
+  point: { link: 'head', axis: [0, 0, -1], word: 'light', axisSaid: '-z' },
   frames: false,
 };
 

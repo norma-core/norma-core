@@ -22,7 +22,7 @@
  * tuples.
  */
 
-import type { DrivenJoint, Drives, Stand } from '../robot/identify.ts';
+import type { DrivenJoint, Drives, RobotPoint, Stand } from '../robot/identify.ts';
 import { across, after, cross, frameTurn, fromRollPitchYaw, send, undo, unit, type Vec3 } from '../robot/kinematics.ts';
 import { driveOf, localFrame, type Drive, type Frame } from '../robot/pose.ts';
 import type { Joint } from '../robot/urdf.ts';
@@ -35,7 +35,7 @@ export interface PosedRobot {
   /** Where it is and which way it is turned, in the frame of what it is on. */
   place: Place;
   /** The console's description of it: the joints each servo drives, its links from the base outwards, and how it stands. Null where it has none. */
-  device: { motors: Drives; links: readonly string[]; stand: Stand } | null;
+  device: { motors: Drives; links: readonly string[]; stand: Stand; point?: RobotPoint } | null;
   /** The joints of the description the station serves, once a console has read it to draw the robot; null until then. */
   joints: readonly Joint[] | null;
   /** Where each servo is along its range, 0 at the bottom and 1 at the top, in the order of the description; a servo it leaves out is taken at the middle, as the view takes it. */
@@ -162,7 +162,7 @@ function describedFrames(joints: readonly Joint[], motors: Drives, pose: readonl
 }
 
 /** A robot as it stands on the bench: its own frame, and each link's, in the bench's; or why it stands nowhere the console can say. */
-type Standing = { own: Frame; links: Map<string, Frame> } | { why: string };
+type Standing = { own: Frame; described: Frame; links: Map<string, Frame> } | { why: string };
 
 /**
  * Where every robot stands on the bench, by its key: its own frame and its
@@ -214,7 +214,7 @@ function standings(robots: readonly PosedRobot[]): Map<string, Standing> {
       for (const [link, at] of describedFrames(robot.joints, robot.device.motors, robot.pose)) {
         links.set(link, within(described, at));
       }
-      return { own, links };
+      return { own, described, links };
     })();
     if (under.length === 0 || !('why' in found)) {
       standing.set(robot.key, found);
@@ -246,6 +246,32 @@ export function linkFrames(robots: readonly PosedRobot[]): Map<string, RobotFram
     frames.set(robot.key, { links: order.map((link) => frameOf(link, found.links.get(link)!)) });
   }
   return frames;
+}
+
+/**
+ * One robot's links on the bench for servos at any pose, taken or not: what
+ * a plan needs to know where a robot's point would be. Where the robot stands
+ * is found once, from the bench as it is; each pose then composes only the
+ * robot's own joints, as the view and `linkFrames` do. Why it cannot be said,
+ * where it cannot.
+ */
+export function linksAtPose(robots: readonly PosedRobot[], key: string): ((pose: readonly number[]) => Map<string, Frame>) | { why: string } {
+  const robot = robots.find((one) => one.key === key);
+  if (!robot) {
+    return { why: `there is no robot ${key} on the bench` };
+  }
+  const found = standings(robots).get(key)!;
+  if ('why' in found) {
+    return found;
+  }
+  const { joints, device } = robot;
+  return (pose) => {
+    const links = new Map<string, Frame>();
+    for (const [link, at] of describedFrames(joints!, device!.motors, pose)) {
+      links.set(link, within(found.described, at));
+    }
+    return links;
+  };
 }
 
 /** A link's axes on the bench, as unit vectors: x, y and z. */

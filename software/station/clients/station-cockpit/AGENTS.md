@@ -848,10 +848,11 @@ design/out/          captured boards; generated and not kept
   stops them all where they are; a joint still free is left free, since a
   goal write would arm it. As it watches, the chain keeps the fewest and the
   most ticks each joint was read at (`PosedJoint.least` and `most`, beside
-  `from` and `settled`), and the answer and its receipt say them in ticks and
-  degrees: a twelve-pose chain whose base went 15 degrees and came back was
-  answered by its ends alone, "stayed at 2048 ticks". A joint stayed only
-  where it was never read anywhere else. The console waits for a call's answer 15 s, for
+  `from` and `settled`), and the answer and its receipt say them where the
+  joint went past its two ends by more than `toleranceTicks` (`wentFurther`
+  in `agent/names.ts`): a twelve-pose chain whose base went 15 degrees and
+  came back was answered by its ends alone, "stayed at 2048 ticks". A joint
+  stayed only where it was never read past them. The console waits for a call's answer 15 s, for
   `servos.move` 30, for `servos.pose` 150 and for `console.wait` the time it
   was asked to last and 5 s more (`answerMsOf`, over HTTP and MCP alike): six poses on the lamp ran past 15 s and the agent was told the
   console had not answered while the joints went on, and twelve poses that
@@ -1055,6 +1056,69 @@ design/out/          captured boards; generated and not kept
   once at a robot's head that every joint holds or is free, to stay under
   2,000 characters. `placedFacing` says which way a placed camera looks, in
   the bench's words and in a robot's, by the same frames.
+- **A robot has a point, and a goal is planned before it is moved.** A
+  robot's device may name its point (`RobotDevice.point`: a link and an
+  axis of it, with the word for what goes along it; the Lamp's is its head's
+  -z, its light). `servos.list` gives a line a robot of where the point is
+  and where it points, and with `towardX`, `towardY`, `towardZ` how far a
+  place is and how many degrees the axis is off it (`pointLine` in
+  `agent/plan.ts`, from `linksAtPose` in `bench/frames.ts`, which stands the
+  robot once and walks its links at any pose). `servos.plan` takes one goal
+  (a place or a step for the point, a place to aim at or the aim kept, a
+  pose in degrees, or the pose after a change by its number) and answers a
+  chain of poses in degrees and ticks, with how near it keeps, each joint's
+  steps, the joints near a limit and where the point ends; it moves
+  nothing; `servos.pose` moves it by its number (`plan`).
+  The solver is `bench/reach.ts`: damped least squares from where the
+  servos read, inside the description's limits and the calibrated range
+  less the 8-tick margin, with a cost for moving and for nearing a limit; a
+  straight line is walked in steps of at most 5 mm and halved where a joint
+  would go more than 2 degrees, each pose found from the one before so the
+  arm keeps its shape, and checked between poses as the joints move. Two
+  agents on the real lamp with this in a kit moved each goal in one chain
+  and read its plan first; the readings on the way out of a 2.5 cm line at
+  full stretch stood 2.3 and 2.8 mm off where the plan said 0.2: the servos
+  stop two to five ticks short of a pose where a joint turns back, until the
+  next pose is sent. So a plan says how far four ticks on every joint move
+  its point (`settleM`), and calls itself the description's arithmetic. The
+  poses a robot stood in after each change are kept (`keepMoved`, the latest
+  500 of a robot; the latest 50 plans), so `asAt` can name them.
+- **A move takes a plan, and says where the point went.** `servos.pose`
+  takes `plan`, a plan's number, as a fourth way to say its chain; the plan
+  names its robot. It is refused once any joint stands more than 3 ticks
+  from where it stood when the plan was made, with the change that moved it
+  (`planSent` in `agent/plan.ts`), and nothing moves. A plan of more than 12
+  poses goes as several chains of `movePoses`, one after another, standing
+  still between two: the motion's cap of 12 a chain stays; at most 36 poses
+  a call, so the move is answered within the 150 s the console waits for
+  it. While it moves, `PosesAsked.watch` is shown every new frame (it judges
+  nothing), and the robot's ticks are kept; after it, each frame's point is
+  measured against the plan's way (`wayThrough`, `offWayOn` in
+  `bench/reach.ts`), going on past the way's end along it not counted, and
+  the last against the way's end (`againstEnd`: how far, past or short of
+  it along the way, and to the side); the answer and the receipt say both
+  (`way.offM`, `way.end`, `readings`) and how many times it stood still
+  between chains. One number for both misled an agent on the real lamp:
+  servos that settle a few ticks short left the head 3.3 mm past a line's
+  end and 0.2 mm off it, read as "3.3 mm off the way", and the line was
+  scored failed. Every `servos.pose` of a robot with a point ends with the point's
+  line. The answer is a move's, not a read's: four lines (the move; each
+  joint's angles from and to, with the ticks it settled at; the plan's way;
+  the point), and beside them its poses in the shape a pose is said in, each
+  joint by name to its ticks (`from`, `asked`, `settled`, `settledDeg`,
+  `wentFurther`); a servo's registers are `servos.list`'s. With every joint's
+  registers and two sentences a joint it ran 6,200 characters, and agents
+  cut it with `grep`; it is about 2,600. Two agents on the real lamp with rules 8 and 9 alone (each chain
+  typed back as `posesDeg`) made 24 and 29 calls and wrote 26k and 31k
+  tokens for five problems where a kit that moved plans by number made 17
+  and 18 and wrote 21k: typing chains back, digging them out of a 4,000
+  character answer, and a `servos.list` after every move. With `plan` and
+  the shorter answer they made 19 and 21 calls and wrote 22k and 21k.
+  Count calls and output, not seconds: the same kit run again two hours
+  later took 194 s where it had taken 137 and 151, with the same work; the
+  model was slower between calls and the servos slower to settle. The station keeps
+  only the last few minutes of its recording, so a move's way is read as it
+  happens, not after.
 - **Every change to what the console shows is numbered, where it is made.**
   `ChangeLog` (`src/console/changes.ts`, a plain module) counts changes from
   1, 0 being the console as found, and keeps the latest 500 (`since` says
@@ -1268,11 +1332,11 @@ design/out/          captured boards; generated and not kept
   fields it must have required and no others allowed; a tool the console
   has no more is refused with the verbs that took its place. A tool
   about one site (`SITED`: `console.describe`, `layout.get`, the verbs of the tree, `bench.*`, `sites_remove`, `servos.list`,
-  `servos.move`, `servos.pose`, `servos.release`, `views.*` and `signals.*`) takes `site` beside its parameters, and
+  `servos.move`, `servos.pose`, `servos.plan`, `servos.release`, `views.*` and `signals.*`) takes `site` beside its parameters, and
   `callOf` lifts it out to travel beside the call; a tool over several sites
   (`sites_seek`, `sites_live`) takes their ids in its parameters, as a list;
   `sites_add` takes the station's address as its one argument. A method's
-  refusal is the tool's error (`isError`), in words. `servos_list`,
+  refusal is the tool's error (`isError`), in words. `servos_list`, `servos_plan`,
   `signals_history`, `console_wait` and `console_changes` are read-only by the
   name heuristic; the move, the release and the pins are not. `cockpit://library` is `library.list` in full, with the kinds and the orbit presets; `cockpit://bench` tells every site's bench in full, one call each. The server is
   stateless: it sets no session, answers a POST with `application/json` (a
