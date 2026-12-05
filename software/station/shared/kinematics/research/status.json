@@ -1,6 +1,6 @@
 {
   "status": "experimental research snapshot",
-  "recorded_utc": "2026-12-05T17:57:21.381804+00:00",
+  "recorded_utc": "2026-12-05T18:35:49.933660+00:00",
   "full_core_proof_complete": false,
   "maintained_core": "../src",
   "experimental_candidate": "candidate",
@@ -10,14 +10,15 @@
     "math/BoundedMotion.lean",
     "math/Predicates.lean",
     "math/FKTrace.lean",
-    "math/BudgetTrace.lean"
+    "math/BudgetTrace.lean",
+    "math/AcceptanceTrace.lean"
   ],
   "local_proof_progress": {
     "fk_contract_closure_functions": 35,
     "fk_function_obligations": 3335,
     "geometry_budget_root_obligations": 291,
     "geometry_budget_update_obligations": 133,
-    "lean_theorems_with_dependencies": 129,
+    "lean_theorems_with_dependencies": 133,
     "geometry_budget_closure_functions": 15,
     "geometry_budget_component_obligations": 972,
     "geometry_budget_dependency_audit_complete": true,
@@ -25,11 +26,16 @@
     "geometry_budget_new_math_theorems": 7,
     "all_fk_certificate_callers_proved": false,
     "geometry_budget_math_negative_controls": 5,
-    "geometry_budget_interface_negative_controls": 7
+    "geometry_budget_interface_negative_controls": 7,
+    "acceptance_new_math_theorems": 4,
+    "acceptance_math_negative_controls": 5,
+    "acceptance_conditional_endpoint_theorem_proved": true,
+    "acceptance_execution_witness_proved": false
   },
   "limitations": [
     "Counts describe local proof runs; this snapshot does not contain their full generated evidence or constitute full-core certification.",
     "The geometry budget execution trace, its 15-function dependency closure, and its conditional mathematical link/endpoint bounds are proved locally. Applying these certificates at collision/solver call sites remains unfinished.",
+    "The final mathematical acceptance theorem requires matching FK and acceptance traces. The published C candidate does not yet expose the new acceptance witness; proving its execution and upstream solver preconditions remains unfinished.",
     "The acceptance budget loop, solver success/status, collision/path contracts and CI promotion remain incomplete.",
     "The experimental candidate is not the maintained core. The full proof gate intentionally fails while complete contracts are missing.",
     "Lean is a development proof tool and adds no runtime dependency. The downloaded proof toolchains are not included."
@@ -48,7 +54,8 @@
     "software/station/shared/kinematics/research/math/FKTrace.lean": "102e3932c116d8866c58778079f660a842abd22dce8f46acc754dde5bc29521f",
     "software/station/shared/kinematics/research/math/BoundedTrig.lean": "484fd23b60fb14488af575f2935a63647fed0d4f7eda36a9b97fd32565d2ac98",
     "software/station/shared/kinematics/research/math/BoundedMotion.lean": "63f17dee3d77d49ee749322e07b71f98620883010ec3bdd1675154ae6191d592",
-    "software/station/shared/kinematics/research/math/BudgetTrace.lean": "dfc438436baf1c9f92d9980431d5b6939bc8cc811b3ed1d3f20a24d9b611c4c6"
+    "software/station/shared/kinematics/research/math/BudgetTrace.lean": "dfc438436baf1c9f92d9980431d5b6939bc8cc811b3ed1d3f20a24d9b611c4c6",
+    "software/station/shared/kinematics/research/math/AcceptanceTrace.lean": "f74df76040868552ad3242120fc8a95c5124e8cda9194968f2b2151c1b0eb5a5"
   },
   "publication_changes": [
     "The experimental C solver has documentation-only edits and a relocated license notice. Its executed C tokens are preserved.",
@@ -69,7 +76,7 @@
     "create_pull_request": false
   },
   "documentation": "../README.md",
-  "documentation_updated_utc": "2026-12-05T18:05:07.539670+00:00",
+  "documentation_updated_utc": "2026-12-05T18:35:49.933660+00:00",
   "performance_documentation": "../README.md#measured-ik-performance",
   "verification_documentation": "../README.md#verification-status"
 }

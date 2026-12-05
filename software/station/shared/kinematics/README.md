@@ -57,7 +57,7 @@ outside this publication branch.
 | `proof/` | Frama-C/WP gates, resource checks, and trusted assumptions |
 | `proof/math/` | Lean geometry and error-bound proofs, with pinned toolchain metadata |
 | `research/candidate/` | Experimental solver and extended C proof annotations |
-| `research/math/` | Additional trigonometric, motion, and FK trace theorems |
+| `research/math/` | Additional trigonometric, motion, FK, and acceptance theorems |
 | `research/strategies/` | Frama-C/WP strategies for the experimental proof work |
 
 The maintained implementation and experimental candidate build separately. Do
@@ -213,9 +213,9 @@ verified. 🟡 means partial or conditional coverage; 🚧 means work in progres
 | **Whole library** | 🔴 **Incomplete** | Full verification requires every shipped C function and its callers. That gate is not satisfied. |
 | Forward kinematics: executed C | ✅ Component proved | **35 functions / 3,335 proof obligations** cover the declared FK execution-trace contracts and their helper dependencies. |
 | Geometry error-budget calculation | ✅ Component proved | **15 functions / 972 obligations** establish the budget updates actually executed for each origin, joint motion, and local transform. |
-| Geometry and FK error-bound mathematics | ✅ Theorems proved | **129 Lean theorems**, including dependencies, pass kernel checking. These include the conditional link and endpoint bounds in [BudgetTrace.lean](research/math/BudgetTrace.lean). |
+| Geometry, FK, and acceptance mathematics | ✅ Theorems proved | **133 Lean theorems**, including dependencies, pass kernel checking. They include conditional chain bounds and the final position/angle theorem in [AcceptanceTrace.lean](research/math/AcceptanceTrace.lean). |
 | Applying FK error bounds at call sites | 🟡 Conditional | The mathematics requires matching FK/budget traces and validated inputs. Proving every caller supplies them remains open. |
-| Final IK pose acceptance | 🚧 In progress | Residual and range proofs exist. The separate acceptance-budget loop and its connection to the returned position/angle bounds are being completed. |
+| Final IK pose acceptance | 🚧 In progress | The mathematical position/angle bound is proved given a matching acceptance witness. Proving the C acceptance loop and all its callers supply that witness remains unfinished. |
 | Solver search, statuses, and joint limits | 🟡 Partial | Helper proofs exist; the complete solver proof, including successful results, limits, and status meanings, is still open. |
 | Collision geometry and scene decisions | 🟡 Partial | Numerical separation helpers and supporting mathematics have proofs. Complete support, simplex, and scene/collision acceptance proofs remain open. |
 | Collision-free motion between samples | ⬜ Not proved | There is no whole-transition certificate yet. Clear samples with nonempty collision-pair lists return `NC_PATH_INDETERMINATE`. |
@@ -246,7 +246,9 @@ make -C software/station/shared/kinematics proof
 
 The full gate intentionally fails while any required contract or proof is missing.
 Passing a helper proof or a mathematical theorem is not full-core certification.
-The geometry budget trace now has conditional link and endpoint error theorems.
+The geometry budget trace has conditional link and endpoint error theorems. The
+acceptance theorem also bounds ideal pose error when supplied with its complete
+trace witness; the published C candidate does not yet expose that witness.
 The remaining work includes proving the separate acceptance-budget loop, applying
 the FK certificates at their callers, and completing solver, collision, and path
 contracts.
@@ -280,6 +282,7 @@ python3 software/station/shared/kinematics/research/check_math.py \
 ```
 
 These commands check proofs with Lean's kernel, audit theorem axioms, and write
-local reports under `target/ik-c/`. The maintained geometry gate also runs negative
-controls. Tool installation and CI invocations are recorded in
+local reports under `target/ik-c/`. Both mathematical gates also run negative
+controls; the research gate checks missing budget updates and weakened acceptance
+bounds. Tool installation and CI invocations are recorded in
 [the kinematics workflow](../../../../.github/workflows/station-kinematics-pr-check.yml).

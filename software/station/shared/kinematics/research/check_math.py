@@ -1,10 +1,11 @@
-"""Check the experimental FK mathematics with the pinned Lean kernel.
+"""Check the experimental kinematics mathematics with the pinned Lean kernel.
 
 This verifies the mathematical layer only. It does not establish that all C
 callers discharge its premises or certify the complete kinematics core.
 """
 
 import argparse
+import concurrent.futures
 import hashlib
 import importlib.util
 import json
@@ -44,22 +45,60 @@ def budget_negative_controls(gate, mathlib, source, budget, build):
             "True ∧",
         ),
     }
-    if source.count(budget.strip()) != 1:
-        raise ValueError("The compiled source must contain the actual budget proof")
-    controls = {}
-    for name, (original, replacement) in mutations.items():
-        if budget.count(original) != 1:
-            raise ValueError("Budget control does not target one premise: " + name)
-        changed = budget.replace(original, replacement)
-        mutated = source.replace(budget.strip(), changed.strip())
+    return theorem_negative_controls(
+        gate, mathlib, source, budget, build, mutations, "Budget"
+    )
+
+
+def acceptance_negative_controls(gate, mathlib, source, acceptance, build):
+    """The pose theorem must retain every budget and both angle branches."""
+    mutations = {
+        "omitted_position_budget": (
+            "0 ≤ position-cp ∧ PositionSquare actual target ≤ (position-cp)*(position-cp) ∧",
+            "0 ≤ position ∧ PositionSquare actual target ≤ position*position ∧",
+        ),
+        "omitted_chain_rotation_budget": (
+            "0 ≤ chord-cr-tr ∧ RotationSquare actual target ≤ (chord-cr-tr)*(chord-cr-tr) ∧",
+            "0 ≤ chord-tr ∧ RotationSquare actual target ≤ (chord-tr)*(chord-tr) ∧",
+        ),
+        "omitted_target_rotation_budget": (
+            "0 ≤ chord-cr-tr ∧ RotationSquare actual target ≤ (chord-cr-tr)*(chord-cr-tr) ∧",
+            "0 ≤ chord-cr ∧ RotationSquare actual target ≤ (chord-cr)*(chord-cr) ∧",
+        ),
+        "understated_target_gram_budget": (
+            "∀ i j : Fin 3, 4*|rowMajor p.r i 0*rowMajor p.r j 0+",
+            "∀ i j : Fin 3, 3*|rowMajor p.r i 0*rowMajor p.r j 0+",
+        ),
+        "false_large_angle_branch": (
+            "(2 < chord → angle = 3537118876014221/1125899906842624)",
+            "(2 < chord → angle = 0)",
+        ),
+    }
+    return theorem_negative_controls(
+        gate, mathlib, source, acceptance, build, mutations, "Acceptance"
+    )
+
+
+def theorem_negative_controls(gate, mathlib, source, fragment, build, mutations, label):
+    if source.count(fragment.strip()) != 1:
+        raise ValueError(
+            "The compiled source must contain the actual " + label + " proof"
+        )
+
+    def run(item):
+        name, (original, replacement) = item
+        if fragment.count(original) != 1:
+            raise ValueError("Control does not target one premise: " + name)
+        changed = fragment.replace(original, replacement)
+        mutated = source.replace(fragment.strip(), changed.strip())
         path = build / ("negative-" + name + ".lean")
         path.write_text(mutated)
         result = gate.run_lean(mathlib, mutated)
         log = path.with_suffix(".log")
         log.write_text(result.stdout)
         if result.returncode == 0 or "error:" not in result.stdout:
-            raise ValueError("Budget theorem accepted a weakened premise: " + name)
-        controls[name] = {
+            raise ValueError(label + " theorem accepted a weakened premise: " + name)
+        report = {
             "rejected": True,
             "exit_code": result.returncode,
             "original": original,
@@ -67,8 +106,11 @@ def budget_negative_controls(gate, mathlib, source, budget, build):
             "source": {"path": str(path), "sha256": sha(path)},
             "log": {"path": str(log), "sha256": sha(log)},
         }
-        print("Budget math control rejected: " + name, flush=True)
-    return controls
+        print(label + " math control rejected: " + name, flush=True)
+        return name, report
+
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as pool:
+        return dict(pool.map(run, mutations.items()))
 
 
 def main():
@@ -92,6 +134,7 @@ def main():
         (HERE / "math/Predicates.lean", "NormaFKTrace"),
         (HERE / "math/FKTrace.lean", "NormaFKTrace"),
         (HERE / "math/BudgetTrace.lean", "NormaFKTrace"),
+        (HERE / "math/AcceptanceTrace.lean", "NormaAcceptanceTrace"),
     ]
     inputs = {
         str(p): sha(p)
@@ -137,6 +180,17 @@ def main():
         if result.returncode == 0
         else {}
     )
+    acceptance_controls = (
+        acceptance_negative_controls(
+            gate,
+            args.mathlib.resolve(),
+            source,
+            (HERE / "math/AcceptanceTrace.lean").read_text(),
+            args.build,
+        )
+        if result.returncode == 0
+        else {}
+    )
     unchanged = all(sha(Path(p)) == digest for p, digest in inputs.items())
     report = {
         "passed": result.returncode == 0 and unchanged,
@@ -146,6 +200,7 @@ def main():
         "checked_theorems": len(axioms),
         "kernel_axioms": axioms,
         "budget_negative_controls": controls,
+        "acceptance_negative_controls": acceptance_controls,
         "trust_level": 0,
         "warnings_as_errors": True,
         "dependencies": dependencies,
