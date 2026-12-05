@@ -57,5 +57,6 @@
     "create_pull_request": false
   },
   "documentation": "../README.md",
-  "documentation_updated_utc": "2026-12-05T17:43:01.605038+00:00"
+  "documentation_updated_utc": "2026-12-05T17:47:21.210087+00:00",
+  "performance_documentation": "../README.md#measured-ik-performance"
 }
