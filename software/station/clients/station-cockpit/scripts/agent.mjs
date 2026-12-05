@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Calls the console's agent link from a terminal, as an agent does that has no tool for it yet.
+// Calls the console's agent link from a terminal: for a person, a script, or an agent whose client has not been
+// given the console's MCP server. Every method is also an MCP tool; `mcp-config` prints a client's configuration for it.
 //
 //   node scripts/agent.mjs agent.describe
 //   node scripts/agent.mjs console.describe                  # a few lines a site, and what is wrong on the console
