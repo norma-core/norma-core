@@ -80,8 +80,10 @@ export interface AgentLink {
 export interface AgentLinkOptions {
   /** Where the console keeps its settings: the token is written in a file there. */
   userData: string;
-  /** Carries a call to the console and resolves with its answer; a rejection is the agent's to see, as words. */
-  /** Asks the console: `site` is the site a call about one is for, where the call named one, and `atMs` when its change is to be made, where the call said. */
+  /**
+   * Asks the console and resolves with its answer: `site` is the site a call about one is for, where the call named one,
+   * and `atMs` when its change is to be made, where the call said. A rejection is the agent's to see, as words.
+   */
   call: (method: string, params: unknown, site?: string, atMs?: unknown) => Promise<AgentAnswer>;
   /** The port to stand on; where it is taken it is waited for a moment (a client's configuration names it), then any free one is, and `agent.json` says which. */
   port?: number;
@@ -307,7 +309,9 @@ export function startAgentLink(options: AgentLinkOptions): Promise<AgentLink> {
       return;
     }
     const waitMs = answerMsOf(call.method, call.params);
-    const answered = await Promise.race([options.call(call.method, call.params, call.site, call.atMs), late({ ok: false, error: { message: `the console did not answer in ${waitMs / 1000} seconds` } } as AgentAnswer, waitMs)]);
+    // A call the console could not carry is answered too, in its words: left to reject, the request was never answered.
+    const asked = options.call(call.method, call.params, call.site, call.atMs).catch((error: unknown): AgentAnswer => ({ ok: false, error: { message: error instanceof Error ? error.message : String(error) } }));
+    const answered = await Promise.race([asked, late({ ok: false, error: { message: `the console did not answer in ${waitMs / 1000} seconds` } } as AgentAnswer, waitMs)]);
     send(response, 200, answered);
   }
 

@@ -1155,6 +1155,16 @@ describe('the link as an HTTP endpoint', () => {
     }
   });
 
+  // The bug it guards: a call the console could not carry was never answered over /rpc, and the agent's request hung.
+  it('answers a call the console could not carry, in the words it failed with', async () => {
+    const call = (): Promise<AgentAnswer> => Promise.reject(new Error('the window went away before the call reached it'));
+    const link = await startAgentLink({ userData: profile(), call, port: 0, server, portWaitMs: 0 });
+    links.push(link);
+    const answer = await post(`${link.url}/rpc`, JSON.stringify({ method: 'console.describe' }), { authorization: `Bearer ${link.token}` });
+    expect(answer.status).toBe(200);
+    expect(await answer.json()).toEqual({ ok: false, error: { message: 'the window went away before the call reached it' } });
+  });
+
   // After each test the servers are closed and the profiles taken away: a link left open keeps the process up.
   afterEach(() => {
     for (const link of links.splice(0)) {
