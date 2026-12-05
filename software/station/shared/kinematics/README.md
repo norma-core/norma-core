@@ -1,4 +1,4 @@
-# Kinematics
+# 🤖 Kinematics
 
 An allocation-free C99 core for forward kinematics, inverse kinematics, collision
 queries, and sampled joint-space path checks. It is intended for embedding in
@@ -8,7 +8,12 @@ Station and is currently an experimental standalone library.
 [verification status table](#verification-status) below; detailed progress is
 recorded in [research/status.json](research/status.json).
 
-## Measured IK performance
+[⚡ Performance](#measured-ik-performance) · [🛠️ Build and test](#build-and-test) ·
+[🧭 Geometry and paths](#geometry-and-paths) · [🔬 Proof status](#verification-status)
+
+<a id="measured-ik-performance"></a>
+
+## ⚡ Measured IK performance
 
 The **experimental candidate** in `research/candidate/` was measured on
 2026-12-05 using the ElRobot seven-joint arm. These are native solver latencies
@@ -47,7 +52,7 @@ for arbitrary URDFs. They do not measure collision checks, complete motion paths
 Station integration, or ARM hardware. The benchmark harness and raw runs remain
 outside this publication branch.
 
-## Layout
+## 🗂️ Layout
 
 | Path | Contents |
 | --- | --- |
@@ -63,7 +68,9 @@ outside this publication branch.
 The maintained implementation and experimental candidate build separately. Do
 not link both libraries into the same program; they export overlapping symbols.
 
-## Build and test
+<a id="build-and-test"></a>
+
+## 🛠️ Build and test
 
 Run these commands from the repository root. Native builds require a C99 compiler,
 Make, an archiver, and the platform math library. Resource checks use Python 3;
@@ -90,7 +97,7 @@ excludes stack used inside external libraries.
 Compile without fast-math or floating-point contraction. The supplied Makefiles
 set `-fno-fast-math -ffp-contract=off`.
 
-## Model and memory ownership
+## 🧩 Model and memory ownership
 
 - A model is an independent serial chain with 1–16 active joints. Revolute and
   prismatic joints are supported, including mixed chains.
@@ -115,7 +122,7 @@ binary64 with round-to-nearest/ties-to-even and gradual underflow. The library's
 [src/nc_libm.h](src/nc_libm.h) and [proof/trusted-base.json](proof/trusted-base.json).
 Those platform assumptions are not proofs of a particular system's math library.
 
-## Minimal IK example
+## 💻 Minimal IK example
 
 This example solves a one-joint prismatic chain. Save it as `example.c` in the
 repository root after building the maintained library.
@@ -169,7 +176,9 @@ step sizes; callers can then adjust the options for their application.
 The experimental candidate permits internal search configurations outside joint
 limits. Returned successful configurations still undergo limit and pose checks.
 
-## Geometry and paths
+<a id="geometry-and-paths"></a>
+
+## 🧭 Geometry and paths
 
 Supported shapes are spheres, capsules, boxes, cylinders, and convex hulls of
 caller-owned vertices. Triangle-mesh fields reserve an extension point; mesh
@@ -199,9 +208,11 @@ pair list, meaning the caller requested no collision restrictions. A detected
 contact returns `NC_PATH_BLOCKED`; insufficient sampling budget returns
 `NC_PATH_BUDGET`.
 
-## Formal verification
+## 🔬 Formal verification
 
-### Verification status
+<a id="verification-status"></a>
+
+### 🚦 Verification status
 
 **Audited snapshot: 2026-12-05.** ✅ means the listed component's contracts are
 proved under their stated assumptions. It does not mean the whole library is
