@@ -1,6 +1,6 @@
 {
   "status": "experimental research snapshot",
-  "recorded_utc": "2026-12-05T19:26:12.525905+00:00",
+  "recorded_utc": "2026-12-05T19:39:02.184471+00:00",
   "full_core_proof_complete": false,
   "maintained_core": "../src",
   "experimental_candidate": "candidate",
@@ -38,13 +38,15 @@
     "acceptance_interface_negative_controls": 8,
     "acceptance_upstream_solver_preconditions_proved": false,
     "vector_range_functions": 2,
-    "vector_range_function_obligations": 59,
+    "vector_range_function_obligations": 63,
     "vector_range_compatibility_obligations": 29,
     "vector_range_dependency_audit_complete": true,
     "vector_range_old_contracts_refined": true,
-    "vector_range_negative_controls": 6,
-    "vector_range_numeric_cases": 6196,
-    "rotation_search_function_proved": false
+    "vector_range_negative_controls": 7,
+    "vector_range_numeric_cases": 6324,
+    "rotation_search_function_proved": false,
+    "norm_minimum_nonzero_result_proved": true,
+    "vector_range_proof_driver": "strategies/vector-ranges.drv"
   },
   "limitations": [
     "Counts describe local proof runs; this snapshot does not contain their full generated evidence or constitute full-core certification.",
@@ -52,7 +54,8 @@
     "The C acceptance function establishes its budget/residual witness, and that witness is linked to the conditional ideal position/angle theorem. Every upstream solver caller must still provide matching FK traces, validated inputs and correct tolerance comparisons.",
     "Complete solver success/status, collision/path contracts and CI promotion remain incomplete.",
     "The experimental candidate is not the maintained core. The full proof gate intentionally fails while complete contracts are missing.",
-    "Lean is a development proof tool and adds no runtime dependency. The downloaded proof toolchains are not included."
+    "Lean is a development proof tool and adds no runtime dependency. The downloaded proof toolchains are not included.",
+    "The solver rotation-error and evaluation call sites are still being proved. A broad pure-frame atan2 assumption was rejected locally after an errno underflow counterexample; qualifying its actual call domain remains in progress."
   ],
   "original_source_sha256": {
     "software/station/shared/kinematics/research/candidate/src/nc_acceptance.c": "706f5cbd792a59e1994770e2f6a847f7ff21b92d164060e57fc33d9a958d402b",
@@ -60,7 +63,7 @@
     "software/station/shared/kinematics/research/candidate/src/nc_collision.c": "57fd84c85f64efdf2060018b875ba36e5ff96279d7cfda7c2f464641844d75bd",
     "software/station/shared/kinematics/research/candidate/src/nc_internal.h": "78d89e0a65317a338ab09ce500287936f40c62d01406e959ec45527c4e862e4d",
     "software/station/shared/kinematics/research/candidate/src/nc_libm.h": "abe469acdebf55470dc2e0e693a784a220183da64919b69ce4bb39adb35f94e4",
-    "software/station/shared/kinematics/research/candidate/src/nc_math.c": "ffe8306053be226bc451505324c4710e289eff27875cac82cd038c14038d5a99",
+    "software/station/shared/kinematics/research/candidate/src/nc_math.c": "f59b729438f4520aeceb96f92636194e79330c7424e3edc9de79d15652dca66b",
     "software/station/shared/kinematics/research/candidate/src/nc_solver.c": "2e03811ca21df18af91cd51b603526669ee3045bb7bfe125028cf8d708cdea3b",
     "software/station/shared/kinematics/research/candidate/include/nc_batch.h": "14e16f4780874e79f489e59488eaa5bd3d6c470584b5c62395b72405825a3152",
     "software/station/shared/kinematics/research/candidate/include/nc_ik.h": "ba44810d0153c18bc103689a2b0a916f20c7df203fe177ec30dafc98b189d3b3",
@@ -75,7 +78,8 @@
     "The experimental C solver has documentation-only edits and a relocated license notice. Its executed C tokens are preserved.",
     "Trailing whitespace and one extra final blank line were normalized; C tokens and Lean theorem text are otherwise preserved.",
     "Only 16 independently proved lemmas needed by the acceptance caller are active assumptions in this candidate; the other 174 remain check-only and retain their separate local proof evidence.",
-    "The widened dot/norm contracts preserve the previous caller guarantees, checked by two compatibility wrappers. Executed C is unchanged; the dedicated helper proof used no owned lemma assumptions."
+    "The widened dot/norm contracts preserve the previous caller guarantees, checked by two compatibility wrappers. Executed C is unchanged; the dedicated helper proof used no owned lemma assumptions.",
+    "The norm positive-result gap is proved using the existing IEEE representability rule in a project-owned Why3 driver. Frama-C sources and installed models remain unchanged."
   ],
   "commands": {
     "native": "make -C software/station/shared/kinematics all test resources format-check",
@@ -94,7 +98,7 @@
     "create_pull_request": false
   },
   "documentation": "../README.md",
-  "documentation_updated_utc": "2026-12-05T19:26:12.525905+00:00",
+  "documentation_updated_utc": "2026-12-05T19:39:02.184471+00:00",
   "performance_documentation": "../README.md#measured-ik-performance",
   "verification_documentation": "../README.md#verification-status"
 }

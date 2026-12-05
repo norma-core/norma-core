@@ -29,6 +29,7 @@ def cases():
     rng = random.Random(SEED)
     edge = math.nextafter(1e50, 0.0)
     tiny = math.ulp(0.0)
+    transition = math.ldexp(math.sqrt(0.5), -537)
     values = [
         0.0,
         -0.0,
@@ -44,6 +45,10 @@ def cases():
         -math.nextafter(1e30, 0.0),
         edge,
         -edge,
+        math.nextafter(transition, 0.0),
+        math.nextafter(transition, math.inf),
+        math.ldexp(1.0, -537),
+        -math.ldexp(1.0, -537),
     ]
     for a in values:
         for b in values:
@@ -96,6 +101,10 @@ def check(library):
             norm = lib.nc_norm(array(*a))
             require(math.isfinite(norm) and norm >= 0, f"Case {index}: norm range")
             dnorm = Decimal.from_float(norm)
+            require(
+                norm == 0.0 or dnorm >= Decimal("1e-200"),
+                f"Case {index}: norm positive-result gap",
+            )
             squared = sum((x * x for x in da), Decimal(0))
             require(dnorm <= Decimal("2e50"), f"Case {index}: norm upper bound")
             require(
@@ -110,7 +119,7 @@ def check(library):
                 old_norm += 1
                 require(dnorm <= Decimal("2e30"), f"Case {index}: old norm range")
             count += 1
-    require(count == 6196, "Incomplete fixed dataset")
+    require(count == 6324, "Incomplete fixed dataset")
     return {
         "passed": True,
         "cases": count,

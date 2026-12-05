@@ -169,14 +169,18 @@ void nc_cross(const double a[3], const double b[3], double out[3]) {
     ensures \is_finite(\result) && 0.0 <= \result <= 2e50;
     ensures \abs((real)\result * \result - ((real)a[0]*a[0]+(real)a[1]*a[1]+(real)a[2]*a[2])) <=
         1e-15 * ((real)a[0]*a[0]+(real)a[1]*a[1]+(real)a[2]*a[2]) + 1e-321;
+    ensures norm_nonzero_lower: \result == 0.0 || 1e-200 <= \result;
     ensures norm_legacy_range: -1e30 <= a[0] <= 1e30 && -1e30 <= a[1] <= 1e30 && -1e30 <= a[2] <= 1e30 ==> \result <= 2e30;
 */
 double nc_norm(const double a[3]) {
     /* Explicit initialization also makes scalar-call initialization visible to WP. */
     double squared = 0.0;
     squared = nc_dot(a, a);
+    /*@ assert norm_representable: (real)squared == (real)\round_double(\NearestEven,(real)squared); */
+    /*@ assert norm_squared_gap: squared == 0.0 || 4e-324 <= squared; */
     double result = 0.0;
     result = sqrt(squared);
+    /*@ assert norm_result_gap: result == 0.0 || 1e-200 <= result; */
     /*@ assert \sqrt((real)squared)*\sqrt((real)squared) == (real)squared; */
     /*@ assert \abs((real)result - \sqrt((real)squared)) <=
         1.12e-16 * \sqrt((real)squared) + 1e-323; */

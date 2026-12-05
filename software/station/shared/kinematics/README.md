@@ -89,7 +89,7 @@ make -C software/station/shared/kinematics/research/candidate all test
 make -C software/station/shared/kinematics/research/candidate CC=clang sanitize
 ```
 
-Check its vector arithmetic against 6,196 deterministic high-precision cases:
+Check its vector arithmetic against 6,324 deterministic high-precision cases:
 
 ```sh
 python3 software/station/shared/kinematics/research/check_norm_contracts.py \
@@ -233,7 +233,7 @@ verified. 🟡 means partial or conditional coverage; 🚧 means work in progres
 | Area | State | What this means |
 | --- | --- | --- |
 | **Whole library** | 🔴 **Incomplete** | Full verification requires every shipped C function and its callers. That gate is not satisfied. |
-| Vector dot product and norm | ✅ Extended ranges proved | **2 functions / 59 obligations** cover larger finite search inputs; **29 compatibility obligations** retain the previous caller guarantees. Executable code is unchanged. |
+| Vector dot product and norm | ✅ Extended ranges proved | **2 functions / 63 obligations** cover larger finite search inputs and a lower bound for nonzero norms; **29 compatibility obligations** retain the previous caller guarantees. Executable code is unchanged. |
 | Forward kinematics: executed C | ✅ Component proved | **35 functions / 3,335 proof obligations** cover the declared FK execution-trace contracts and their helper dependencies. |
 | Geometry error-budget calculation | ✅ Component proved | **15 functions / 972 obligations** establish the budget updates actually executed for each origin, joint motion, and local transform. |
 | Geometry, FK, and acceptance mathematics | ✅ Theorems proved | **133 Lean theorems**, including dependencies, pass kernel checking. They include conditional chain bounds and the final position/angle theorem in [AcceptanceTrace.lean](research/math/AcceptanceTrace.lean). |
