@@ -234,6 +234,7 @@ verified. 🟡 means partial or conditional coverage; 🚧 means work in progres
 | --- | --- | --- |
 | **Whole library** | 🔴 **Incomplete** | Full verification requires every shipped C function and its callers. That gate is not satisfied. |
 | Vector dot product and norm | ✅ Extended ranges proved | **2 functions / 63 obligations** cover larger finite search inputs and a lower bound for nonzero norms; **29 compatibility obligations** retain the previous caller guarantees. Executable code is unchanged. |
+| Rotation-error calculation | ✅ Component proved | **4 functions / 1,229 obligations**, including **1,123** for the rotation helper, establish finite execution, output validation, and memory effects under [explicit math-library assumptions](research/search-math-assumptions.json). Ideal rotation-logarithm accuracy and complete solver acceptance remain outside this component. |
 | Forward kinematics: executed C | ✅ Component proved | **35 functions / 3,335 proof obligations** cover the declared FK execution-trace contracts and their helper dependencies. |
 | Copying the FK trace to a result | ✅ Helper proved | **1 proof-only helper / 2 obligations** show that equal joint values preserve the FK trace. Proving the solver copies those values and uses this helper correctly remains open. |
 | Preserving model validity | ✅ Mathematical rule proved | **1 new theorem**, using two previously proved rules, shows that unchanged model values retain their validation guarantees. Proving that every solver call preserves those values remains open. |

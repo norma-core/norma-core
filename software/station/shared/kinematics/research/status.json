@@ -1,6 +1,6 @@
 {
   "status": "experimental research snapshot",
-  "recorded_utc": "2026-12-05T20:43:22.283714+00:00",
+  "recorded_utc": "2026-12-05T20:46:36.223578+00:00",
   "full_core_proof_complete": false,
   "maintained_core": "../src",
   "experimental_candidate": "candidate",
@@ -44,7 +44,7 @@
     "vector_range_old_contracts_refined": true,
     "vector_range_negative_controls": 7,
     "vector_range_numeric_cases": 6324,
-    "rotation_search_function_proved": false,
+    "rotation_search_function_proved": true,
     "norm_minimum_nonzero_result_proved": true,
     "vector_range_proof_driver": "strategies/vector-ranges.drv",
     "fk_result_transfer_ghost_functions": 1,
@@ -61,7 +61,16 @@
     "workspace_frame_owned_lemma_assumptions": 0,
     "workspace_frame_dependency_audit_complete": true,
     "workspace_frame_negative_controls": 2,
-    "workspace_frame_caller_revalidation_complete": false
+    "workspace_frame_caller_revalidation_complete": false,
+    "rotation_search_closure_functions": 4,
+    "rotation_search_function_obligations": 1229,
+    "rotation_search_root_obligations": 1123,
+    "rotation_search_helper_obligations": 106,
+    "rotation_search_dependency_audit_complete": true,
+    "rotation_search_negative_controls": 7,
+    "rotation_search_owned_lemma_assumptions": 0,
+    "rotation_search_upstream_callers_proved": false,
+    "rotation_search_libm_full_platform_qualification": false
   },
   "limitations": [
     "Counts describe local proof runs; this snapshot does not contain their full generated evidence or constitute full-core certification.",
@@ -70,19 +79,19 @@
     "Complete solver success/status, collision/path contracts and CI promotion remain incomplete.",
     "The experimental candidate is not the maintained core. The full proof gate intentionally fails while complete contracts are missing.",
     "Lean is a development proof tool and adds no runtime dependency. The downloaded proof toolchains are not included.",
-    "The solver rotation-error and evaluation call sites are still being proved. A broad pure-frame atan2 assumption was rejected locally after an errno underflow counterexample; qualifying its actual call domain remains in progress.",
     "The FK result-transfer helper proves only that identical joint values preserve the trace. The solver copy and all helper call-site preconditions remain unproved.",
     "Model-quality transport is a proved conditional theorem; it does not prove that the solver preserves model values at each call site.",
-    "The six workspace layout/separation rules are proved without owned lemma assumptions. Applying the equivalent write ranges requires fresh FK and complete solver caller proofs; those changes are not promoted by this theorem-only publication."
+    "The six workspace layout/separation rules are proved without owned lemma assumptions. Applying the equivalent write ranges requires fresh FK and complete solver caller proofs; those changes are not promoted by this theorem-only publication.",
+    "The rotation-error execution component is closed under the restricted external atan2/fmax contracts. The recorded libm tests are sampled platform evidence, not universal qualification or a proof of ideal rotation-logarithm accuracy. Evaluation and solver call-site preconditions remain open."
   ],
   "original_source_sha256": {
     "software/station/shared/kinematics/research/candidate/src/nc_acceptance.c": "706f5cbd792a59e1994770e2f6a847f7ff21b92d164060e57fc33d9a958d402b",
     "software/station/shared/kinematics/research/candidate/src/nc_box.c": "e3f06738d2dcfd5c0f0348dcd165251a3a3835fdb20f09f2724e793379266b0a",
     "software/station/shared/kinematics/research/candidate/src/nc_collision.c": "57fd84c85f64efdf2060018b875ba36e5ff96279d7cfda7c2f464641844d75bd",
     "software/station/shared/kinematics/research/candidate/src/nc_internal.h": "ad27bc7606b168331f52f40209c4d2686f2c6a0b5b18d7a36a5c851230395689",
-    "software/station/shared/kinematics/research/candidate/src/nc_libm.h": "abe469acdebf55470dc2e0e693a784a220183da64919b69ce4bb39adb35f94e4",
+    "software/station/shared/kinematics/research/candidate/src/nc_libm.h": "c61d0396ab2a1b243e516dbbaa8c53efbfc8e049c462a0c9ecad8ca89d8ee04f",
     "software/station/shared/kinematics/research/candidate/src/nc_math.c": "f59b729438f4520aeceb96f92636194e79330c7424e3edc9de79d15652dca66b",
-    "software/station/shared/kinematics/research/candidate/src/nc_solver.c": "74bd779239208bd7ec17745e2549c03dea905c8d7d75407bc1a59491308f1c7a",
+    "software/station/shared/kinematics/research/candidate/src/nc_solver.c": "8ac84f248ec70aefbf78a1fcbcdc7cf1629135087cccdc3ffc15c7f1907c124d",
     "software/station/shared/kinematics/research/candidate/include/nc_batch.h": "14e16f4780874e79f489e59488eaa5bd3d6c470584b5c62395b72405825a3152",
     "software/station/shared/kinematics/research/candidate/include/nc_ik.h": "ba44810d0153c18bc103689a2b0a916f20c7df203fe177ec30dafc98b189d3b3",
     "software/station/shared/kinematics/research/math/Predicates.lean": "117b9a8c0b3d5f90907fcd294cb836fd3d8033a956b8ea989d4e8df96deb021f",
@@ -100,7 +109,8 @@
     "The norm positive-result gap is proved using the existing IEEE representability rule in a project-owned Why3 driver. Frama-C sources and installed models remain unchanged.",
     "Added one proved ghost-only FK result-transfer helper and its stock WP strategy. Its local proof uses no owned ordinary lemma assumptions or external function contracts; runtime binary identity was checked.",
     "Added one checked model-quality transport theorem and its stock WP strategy. Its two owned lemma dependencies have prior closure evidence, and removing the model-equality premise fails the negative control. No executed C code changed.",
-    "Added six checked array-layout and target/workspace separation rules, including offset and missing-separation negative controls. Executed C and existing function write ranges are unchanged in this publication."
+    "Added six checked array-layout and target/workspace separation rules, including offset and missing-separation negative controls. Executed C and existing function write ranges are unchanged in this publication.",
+    "Published the proved rotation-error contract, loop/assertion annotations, explicit scalar initialization and return temporary, qualified external libm declarations, and stock WP strategies. A fresh optimized build is byte-identical to the measured candidate."
   ],
   "commands": {
     "native": "make -C software/station/shared/kinematics all test resources format-check",
@@ -119,7 +129,7 @@
     "create_pull_request": false
   },
   "documentation": "../README.md",
-  "documentation_updated_utc": "2026-12-05T20:43:22.283714+00:00",
+  "documentation_updated_utc": "2026-12-05T20:46:36.223578+00:00",
   "performance_documentation": "../README.md#measured-ik-performance",
   "verification_documentation": "../README.md#verification-status"
 }

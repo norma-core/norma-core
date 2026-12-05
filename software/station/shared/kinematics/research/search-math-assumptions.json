@@ -1,0 +1,29 @@
+{
+  "scope": "External assumptions used by the experimental rotation-error execution proof; not proof of a platform math library.",
+  "declarations": "candidate/src/nc_libm.h",
+  "rounding": "IEEE binary64, round-to-nearest/ties-to-even, gradual underflow; no fast-math or floating-point contraction.",
+  "atan2": {
+    "proved_call_domain": "Finite y in {0} union [1e-200, 2e50]; finite x in [-1e47, 1e47]. Either zero sign is allowed.",
+    "trusted_behavior": "Terminates normally, returns a finite value in [-3.142, 3.142], and changes no memory including errno.",
+    "accuracy_claim": "No ideal rotation-logarithm accuracy or solver-convergence claim is made by this component.",
+    "reason_for_domain": "The broader pure-frame finite-input contract is false on the tested platform: atan2(minimum positive subnormal, DBL_MAX) sets errno to ERANGE. The proved nonzero norm gap excludes that tiny-ratio case."
+  },
+  "fmax": {
+    "proved_call_domain": "Both inputs finite.",
+    "trusted_behavior": "Terminates normally, returns a finite maximum equal to one of the inputs, and changes no memory including errno. Either sign of an equal zero is allowed."
+  },
+  "other_external_functions": "sqrt, fabs, and the finite classifier retain the existing declared value/frame assumptions.",
+  "sampled_platform_evidence": {
+    "platform": "glibc 2.43-9.fc44, x86-64 Linux",
+    "atan2_input_pairs": 12090,
+    "atan2_calls": 24180,
+    "fmax_input_pairs": 12100,
+    "fmax_calls": 24200,
+    "errno_sentinels": [
+      0,
+      33
+    ],
+    "meaning": "All sampled range/value/errno checks passed. Sampling does not establish the contract for every input or another platform."
+  },
+  "full_platform_qualification": false
+}

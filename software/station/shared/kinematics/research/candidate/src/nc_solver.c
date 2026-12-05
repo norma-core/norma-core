@@ -1359,47 +1359,121 @@ int nc_fk(const nc_model *m, const double q[NC_IK_MAX_DOF], nc_ik_workspace *w) 
 /* SO(3) logarithm via a stable quaternion extraction, including rotations
  * around pi. The Jacobian below uses its right-Jacobian inverse.
  */
+/*@ requires \valid_read(target) && \valid_read(actual) && \valid(e+(0..2));
+    requires \initialized(target->r+(0..8)) && \initialized(actual->r+(0..8));
+    requires \forall integer t; 0 <= t < 9 ==>
+      \is_finite(target->r[t]) && -2 <= target->r[t] <= 2 &&
+      \is_finite(actual->r[t]) && -1e30 <= actual->r[t] <= 1e30;
+    requires \separated(e+(0..2),target) && \separated(e+(0..2),actual);
+    requires \separated(target+(..),&__fc_errno) && \separated(actual+(..),&__fc_errno) && \separated(e+(..),&__fc_errno);
+    terminates \true; exits \false;
+    assigns e[0..2];
+    ensures rotation_status: \result == 0 || \result == 1;
+    ensures rotation_initialized: \result == 1 ==> \initialized(e+(0..2));
+    ensures rotation_success_range: \result == 1 ==>
+      (\forall integer t; 0 <= t < 3 ==> \is_finite(e[t]) && -1e6 <= e[t] <= 1e6);
+*/
 static int rotation_error(const nc_pose *target, const nc_pose *actual, double e[3]) {
-    double r[9], v[3] = {0, 0, 0}, qw, s, n, angle;
+    double r[9], v[3] = {0, 0, 0}, qw, s, n = 0.0, angle;
+    int valid = 0;
     uint32_t i, j, k;
+    /*@ assert search_local_separation: \separated(target,r+(0..8),v+(0..2)) && \separated(actual,r+(0..8),v+(0..2)) && \separated(e+(0..2),r+(0..8),v+(0..2)); */
+    /*@ loop invariant 0 <= i <= 3;
+        loop invariant \forall integer t; 0 <= t < 3*i ==>
+          \initialized(r+t) && \is_finite(r[t]) && -6.1e30 <= r[t] <= 6.1e30;
+        loop assigns i,j,r[0..8]; loop variant 3-i; */
     for (i = 0; i < 3; i++)
+        /*@ loop invariant 0 <= j <= 3;
+            loop invariant \forall integer t; 0 <= t < 3*i+j ==>
+              \initialized(r+t) && \is_finite(r[t]) && -6.1e30 <= r[t] <= 6.1e30;
+            loop assigns j,r[0..8]; loop variant 3-j; */
         for (j = 0; j < 3; j++)
             r[3 * i + j] = target->r[3 * i] * actual->r[3 * j] +
                            target->r[3 * i + 1] * actual->r[3 * j + 1] +
                            target->r[3 * i + 2] * actual->r[3 * j + 2];
+    /*@ assert search_matrix_complete: \initialized(r+(0..8)) &&
+          (\forall integer t; 0 <= t < 9 ==> \is_finite(r[t]) && -6.1e30 <= r[t] <= 6.1e30); */
+    /*@ assert search_entry_0: \is_finite(r[0]) && -6.1e30 <= r[0] <= 6.1e30; */
+    /*@ assert search_entry_1: \is_finite(r[1]) && -6.1e30 <= r[1] <= 6.1e30; */
+    /*@ assert search_entry_2: \is_finite(r[2]) && -6.1e30 <= r[2] <= 6.1e30; */
+    /*@ assert search_entry_3: \is_finite(r[3]) && -6.1e30 <= r[3] <= 6.1e30; */
+    /*@ assert search_entry_4: \is_finite(r[4]) && -6.1e30 <= r[4] <= 6.1e30; */
+    /*@ assert search_entry_5: \is_finite(r[5]) && -6.1e30 <= r[5] <= 6.1e30; */
+    /*@ assert search_entry_6: \is_finite(r[6]) && -6.1e30 <= r[6] <= 6.1e30; */
+    /*@ assert search_entry_7: \is_finite(r[7]) && -6.1e30 <= r[7] <= 6.1e30; */
+    /*@ assert search_entry_8: \is_finite(r[8]) && -6.1e30 <= r[8] <= 6.1e30; */
     if (r[0] + r[4] + r[8] > 0.0) {
         s = 2.0 * sqrt(fmax(0.0, 1.0 + r[0] + r[4] + r[8]));
         if (!(s > 1e-15))
             return 0;
+        /*@ assert search_scale: \is_finite(s) && 1e-15 < s <= 1e16; */
         qw = 0.25 * s;
         v[0] = (r[7] - r[5]) / s;
         v[1] = (r[2] - r[6]) / s;
         v[2] = (r[3] - r[1]) / s;
+        /*@ assert search_vector_0: \is_finite(v[0]) && -1e47 <= v[0] <= 1e47; */
+        /*@ assert search_vector_1: \is_finite(v[1]) && -1e47 <= v[1] <= 1e47; */
+        /*@ assert search_vector_2: \is_finite(v[2]) && -1e47 <= v[2] <= 1e47; */
+
     } else {
         i = r[0] > r[4] ? 0u : 1u;
         if (r[8] > r[3 * i + i])
             i = 2u;
         j = (i + 1u) % 3u;
         k = (i + 2u) % 3u;
+        /*@ assert search_diagonal_indices: 0 <= i < 3 && 0 <= j < 3 && 0 <= k < 3; */
+        /*@ assert search_diagonal_i: \is_finite(r[3*i+i]) && -6.1e30 <= r[3*i+i] <= 6.1e30; */
+        /*@ assert search_diagonal_j: \is_finite(r[3*j+j]) && -6.1e30 <= r[3*j+j] <= 6.1e30; */
+        /*@ assert search_diagonal_k: \is_finite(r[3*k+k]) && -6.1e30 <= r[3*k+k] <= 6.1e30; */
         s = 2.0 * sqrt(fmax(0.0, 1.0 + r[3 * i + i] - r[3 * j + j] - r[3 * k + k]));
         if (!(s > 1e-15))
             return 0;
+        /*@ assert search_scale: \is_finite(s) && 1e-15 < s <= 1e16; */
         v[i] = 0.25 * s;
         v[j] = (r[3 * i + j] + r[3 * j + i]) / s;
         v[k] = (r[3 * i + k] + r[3 * k + i]) / s;
         qw = (r[3 * k + j] - r[3 * j + k]) / s;
+        /*@ assert search_vector_i: \is_finite(v[i]) && -1e47 <= v[i] <= 1e47; */
+        /*@ assert search_vector_j: \is_finite(v[j]) && -1e47 <= v[j] <= 1e47; */
+        /*@ assert search_vector_k: \is_finite(v[k]) && -1e47 <= v[k] <= 1e47; */
+
     }
+    /*@ assert search_scalar: \is_finite(qw) && -1e47 <= qw <= 1e47; */
+    /*@ assert search_quaternion: \is_finite(qw) && -1e47 <= qw <= 1e47 &&
+          \initialized(v+(0..2)) &&
+          (\forall integer t; 0 <= t < 3 ==> \is_finite(v[t]) && -1e47 <= v[t] <= 1e47); */
     if (qw < 0.0) {
         qw = -qw;
+        /*@ loop invariant 0 <= i <= 3;
+            loop invariant \initialized(v+(0..2));
+            loop invariant \forall integer t; 0 <= t < 3 ==>
+              \is_finite(v[t]) && -1e47 <= v[t] <= 1e47;
+            loop assigns i,v[0..2]; loop variant 3-i; */
         for (i = 0; i < 3; i++)
             v[i] = -v[i];
     }
+    /*@ assert search_norm_inputs: \initialized(v+(0..2)) &&
+          (\forall integer t; 0 <= t < 3 ==> \is_finite(v[t]) && -1e47 <= v[t] <= 1e47); */
     n = nc_norm(v);
+    /*@ assert search_norm_initialized: \initialized(&n); */
     angle = 2.0 * atan2(n, qw);
+    /*@ assert search_angle: \is_finite(angle) && -6.3 <= angle <= 6.3; */
     s = n > 1e-12 ? angle / n : 2.0;
-    for (i = 0; i < 3; i++)
+    /*@ assert search_multiplier: \is_finite(s) && -7e12 <= s <= 7e12; */
+    /*@ loop invariant 0 <= i <= 3;
+        loop invariant \initialized(e+(0..i-1));
+        loop invariant \initialized(v+(0..2));
+        loop invariant \forall integer t; 0 <= t < 3 ==>
+          \is_finite(v[t]) && -1e47 <= v[t] <= 1e47;
+        loop assigns i,e[0..2]; loop variant 3-i; */
+    for (i = 0; i < 3; i++) {
+        /*@ assert search_output_operand: \is_finite(v[i]) && -1e47 <= v[i] <= 1e47; */
+        /*@ assert search_output_multiplier: \is_finite(s) && -7e12 <= s <= 7e12; */
         e[i] = s * v[i];
-    return nc_vector_finite(e, 3);
+    }
+    valid = nc_vector_finite(e, 3);
+    /*@ assert search_return_initialized: \initialized(&valid); */
+    return valid;
 }
 
 
