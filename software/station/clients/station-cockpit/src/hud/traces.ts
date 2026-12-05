@@ -232,6 +232,11 @@ export class Traces {
     const geometry = new MeshGeometry({});
     this.mesh = new Mesh<MeshGeometry, Shader>({ geometry });
     this.mesh.state.blendMode = 'normal';
+    // Never seen without its own shader. A mesh PixiJS has drawn once without one, it takes for a batched mesh of
+    // its white texture, and when it is next made visible and given a shader in one update, it builds that
+    // frame's drawing without asking the mesh again (8.23: a change of structure skips the check of what
+    // changed): the quad stayed a white strip over every lane, under their text, for as long as the console ran.
+    this.mesh.visible = false;
   }
 
   /** The mesh as the renderer adds it to the stage. A shader of its own, so PixiJS draws it on its own, not batched. */
@@ -244,7 +249,6 @@ export class Traces {
       this.mesh.visible = false;
       return;
     }
-    this.mesh.visible = true;
     // The quad covers the lanes, and the reach of a trace beyond them, and nothing else: every pixel of it is
     // the shader's work, and in the rest of the HUD there is no trace to find.
     let left = Number.POSITIVE_INFINITY;
@@ -290,6 +294,8 @@ export class Traces {
       });
       this.mesh.shader = this.shader;
     }
+    // Shown only now that it has its shader: what fails before this leaves the lanes empty, not white.
+    this.mesh.visible = true;
     // The grid comes as a new array with every scene: its values are copied into the texture's own, as far as a lane reads them.
     const read = Math.min(rowsRead, rows) * traces.count;
     toHalf(this.halves.subarray(0, read), traces.values);
