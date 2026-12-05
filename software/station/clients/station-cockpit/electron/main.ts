@@ -115,7 +115,10 @@ function trayAct(action: TrayAction | TrayOwnAction): void {
 }
 
 ipcMain.on('cockpit:tray', (_event, picture: unknown) => {
-  tray?.show(picture);
+  // A picture painted as the app quits is for a tray that is going.
+  if (!quitting) {
+    tray?.show(picture);
+  }
 });
 
 function askConsole(window: BrowserWindow, method: string, params: unknown, site?: string, atMs?: unknown): Promise<AgentAnswer> {

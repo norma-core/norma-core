@@ -53,8 +53,19 @@ export class CockpitTray {
     this.tray.on('click', onClick);
   }
 
+  /**
+   * Whether the tray is still there. Electron destroys a tray itself as the app goes, and a picture the page sent
+   * just before can arrive after: a tray it destroyed threw ("Tray is destroyed") in a dialog over the quitting app.
+   */
+  private get gone(): boolean {
+    return this.tray.isDestroyed();
+  }
+
   /** Shows what the page painted. */
   show(picture: unknown): void {
+    if (this.gone) {
+      return;
+    }
     if (!isPicture(picture)) {
       console.warn('[tray] the page sent no picture it could show');
       return;
@@ -69,9 +80,9 @@ export class CockpitTray {
     this.tray.setContextMenu(Menu.buildFromTemplate(templateOf(shown.menu, imageOf, this.act)));
   }
 
-  /** Shows the app's own icon and the plainest menu: before the page has painted, and (`gone`) after the page went. */
-  plain(start: string | undefined, gone = false): void {
-    if (this.painted && !gone) {
+  /** Shows the app's own icon and the plainest menu: before the page has painted, and (`pageGone`) after the page went. */
+  plain(start: string | undefined, pageGone = false): void {
+    if (this.gone || (this.painted && !pageGone)) {
       return;
     }
     this.painted = false;
@@ -84,7 +95,9 @@ export class CockpitTray {
 
   destroy(): void {
     this.pulse(false);
-    this.tray.destroy();
+    if (!this.gone) {
+      this.tray.destroy();
+    }
   }
 
   /** Turns from one frame to the other while something pulses. */
@@ -95,6 +108,10 @@ export class CockpitTray {
     }
     if (on) {
       this.timer = setInterval(() => {
+        if (this.gone) {
+          this.pulse(false);
+          return;
+        }
         this.shown = (this.shown + 1) % this.frames.length;
         this.tray.setImage(this.frames[this.shown]!);
       }, PULSE_MS);
