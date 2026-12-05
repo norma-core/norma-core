@@ -1271,6 +1271,15 @@ test('closing the window keeps the console for its agents, in the tray, and quit
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.webContents.send('cockpit:tray-action', { do: 'open', drawer: 'agent' }));
     await expect(page.getByLabel('Agent URL', { exact: true })).toHaveValue(start);
 
+    if (process.platform === 'linux') {
+      // On Linux, where an app cannot tell whether its tray is shown, closing the window quits, as it always did.
+      const gone = new Promise<void>((resolve) => app.process().once('exit', () => resolve()));
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.close());
+      await gone;
+      // Its server went with the app.
+      await client.close().catch(() => {});
+      return;
+    }
     // Closed, the window hides: the console goes on, and its link answers, with a picture of the screen and with its guide.
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.close());
     await expect.poll(() => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((window) => ({ visible: window.isVisible(), destroyed: window.isDestroyed() })))).toEqual([{ visible: false, destroyed: false }]);
@@ -1282,8 +1291,10 @@ test('closing the window keeps the console for its agents, in the tray, and quit
     expect(await guide.text()).not.toContain(token);
     await client.close();
   } finally {
-    // Playwright quits the app as its menu does: a hidden window is closed then, not hidden again, and the app ends.
-    await app.close();
+    // Playwright quits the app as its menu does: a hidden window is closed then, not hidden again, and the app ends. An app that ended already is not asked.
+    if (app.process().exitCode === null && app.process().signalCode === null) {
+      await app.close();
+    }
     station.stop();
   }
 });
@@ -2277,16 +2288,18 @@ test('an agent works where nobody sees the window: behind another window, or hid
     await expect.poll(() => unseen.main(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.isVisible())).toBe(false);
     await worksUnseen('hidden');
 
-    // Closed to the tray and left alone past the wake of the last call, it draws a few times a second; the next call
-    // wakes it, and the change is drawn, waited for and pictured as before.
-    await unseen.main(({ BrowserWindow }) => {
-      const shown = BrowserWindow.getAllWindows()[0]!;
-      shown.show();
-      shown.close();
-    });
+    // Closed to the tray (on Linux, where closing quits, left hidden) and left alone past the wake of the last call, it
+    // draws a few times a second; the next call wakes it, and the change is drawn, waited for and pictured as before.
+    if (process.platform !== 'linux') {
+      await unseen.main(({ BrowserWindow }) => {
+        const shown = BrowserWindow.getAllWindows()[0]!;
+        shown.show();
+        shown.close();
+      });
+    }
     await expect.poll(() => unseen.main(({ BrowserWindow }) => BrowserWindow.getAllWindows().map((window) => window.isVisible()))).toEqual([false]);
     await new Promise((resolve) => setTimeout(resolve, 7000));
-    await worksUnseen('closed to the tray, after resting');
+    await worksUnseen('hidden, after resting');
     await client.close();
   } finally {
     await unseen.close();
