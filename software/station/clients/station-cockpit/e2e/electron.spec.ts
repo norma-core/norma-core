@@ -2510,7 +2510,9 @@ test('two stations are two sites of one console: each with its own bench and its
     const firstWrong = await call('console.describe', { detail: 'problems' }, first.id);
     expect(firstWrong.result!.words, JSON.stringify(firstWrong)).toMatch(new RegExp(`^What is wrong on site ${first.id}:\\n- `));
     expect(firstWrong.result!.words).not.toContain('Thermal 1');
-    expect(firstWrong.result!.words).toMatch(/\n\d+ more things are wrong elsewhere: console\.describe with "detail": "problems" lists them\.$/);
+    // The list ends the answer, unless the screen has not drawn the latest change yet, which a slower machine says on
+    // the line after it.
+    expect(firstWrong.result!.words).toMatch(/\n\d+ more things are wrong elsewhere: console\.describe with "detail": "problems" lists them\.(\nThe screen shows change \d+: change \d+ is not drawn yet\.)?$/);
 
     // The screen is divided by one tree: a bench for each site, over its own timeline.
     const regions = async (): Promise<{ recordings: { x: number; y: number; w: number; h: number } | null; sites: Array<{ site: string; bench: { x: number; y: number; w: number; h: number } | null; timeline: { x: number; y: number; w: number; h: number } | null }>; benches: unknown }> =>
