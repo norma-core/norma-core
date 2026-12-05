@@ -216,6 +216,17 @@ Passing a helper proof or a mathematical theorem is not full-core certification.
 The remaining work includes connecting the executed error-budget traces to the
 ideal-FK theorem and completing solver, collision, and path contracts.
 
+The experimental budget trace has a separate read-only definition check:
+
+```sh
+python3 software/station/shared/kinematics/research/check_budget_trace.py
+```
+
+It uses Frama-C 32.1 to inspect both inductive constructors and reject missing
+updates, skipped indices, or negative recursion in the parsed definition. This
+structural check does not prove that the C loop constructs the trace or that the
+trace bounds ideal FK; those require the separate WP and mathematical proofs.
+
 Use the Lean and mathlib versions pinned in
 [proof/math/toolchain.json](proof/math/toolchain.json):
 

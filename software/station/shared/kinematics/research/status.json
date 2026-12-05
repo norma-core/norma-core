@@ -1,6 +1,6 @@
 {
   "status": "experimental research snapshot",
-  "recorded_utc": "2026-12-05T17:37:19.802901+00:00",
+  "recorded_utc": "2026-12-05T17:51:57.250437+00:00",
   "full_core_proof_complete": false,
   "maintained_core": "../src",
   "experimental_candidate": "candidate",
@@ -16,11 +16,14 @@
     "fk_function_obligations": 3335,
     "geometry_budget_root_obligations": 291,
     "geometry_budget_update_obligations": 133,
-    "lean_theorems_with_dependencies": 122
+    "lean_theorems_with_dependencies": 122,
+    "geometry_budget_closure_functions": 15,
+    "geometry_budget_component_obligations": 972,
+    "geometry_budget_dependency_audit_complete": true
   },
   "limitations": [
     "Counts describe local proof runs; this snapshot does not contain their full generated evidence or constitute full-core certification.",
-    "The geometry budget execution trace is proved locally. Its complete callee audit and connection to the ideal-FK theorem remain unfinished.",
+    "The geometry budget execution trace and its 15-function dependency closure are proved locally. Connecting that trace to the ideal-FK theorem remains unfinished.",
     "The acceptance budget loop, solver success/status, collision/path contracts and CI promotion remain incomplete.",
     "The experimental candidate is not the maintained core. The full proof gate intentionally fails while complete contracts are missing.",
     "Lean is a development proof tool and adds no runtime dependency. The downloaded proof toolchains are not included."
@@ -48,7 +51,8 @@
     "native": "make -C software/station/shared/kinematics all test resources format-check",
     "candidate": "make -C software/station/shared/kinematics/research/candidate all test",
     "lean": "python3 software/station/shared/kinematics/research/check_math.py --mathlib /path/to/pinned/mathlib",
-    "full_proof": "make -C software/station/shared/kinematics proof"
+    "full_proof": "make -C software/station/shared/kinematics proof",
+    "budget_trace_definition": "python3 software/station/shared/kinematics/research/check_budget_trace.py"
   },
   "publication_policy": {
     "publish_verified_significant_milestones": true,
