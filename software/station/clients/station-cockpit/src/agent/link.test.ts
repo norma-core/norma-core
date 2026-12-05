@@ -5,6 +5,7 @@ import lamp from '../../../../../../hardware/lamp/simulation/nc_lamp.urdf?raw';
 import type { FrameLike } from '../bench/facts.ts';
 import { ChangeLog } from '../console/changes.ts';
 import { ConsoleModel } from '../console/model.svelte.ts';
+import { pace, WAKE_MS } from '../console/pace.ts';
 import { SiteModel } from '../console/site.svelte.ts';
 import { DEFAULT_THEME } from '../hud/themes.ts';
 import { componentsOf, treeToJson } from '../layout/tree.ts';
@@ -356,5 +357,58 @@ describe('what the link tells whoever waits on events', () => {
       vi.unstubAllGlobals();
       vi.useRealTimers();
     }
+  });
+});
+
+describe('a console nobody sees, and the agent that calls it', () => {
+  it('draws a few times a second until a call, at full rate while it is answered, and a while after', async () => {
+    const { model } = consoleOf();
+    let toldSeen: ((seen: boolean) => void) | null = null;
+    let handler: ((call: AgentCall) => void) | null = null;
+    const replies = new Map<number, () => void>();
+    vi.stubGlobal('window', {
+      cockpit: {
+        agent: {
+          onCall: (one: (call: AgentCall) => void) => {
+            handler = one;
+            return () => {
+              handler = null;
+            };
+          },
+          onSeen: (told: (seen: boolean) => void) => {
+            toldSeen = told;
+            return () => {
+              toldSeen = null;
+            };
+          },
+          reply: (id: number) => replies.get(id)?.(),
+          event: () => {},
+        },
+      },
+    });
+    const detach = attachAgentLink(agentWorld(model), agentScreen(model));
+    try {
+      toldSeen!(false);
+      // Past the wake of calls answered before (the page has one pace).
+      const rested = performance.now() + WAKE_MS;
+      expect(pace.full(rested)).toBe(false);
+      const answered = new Promise<void>((resolve) => replies.set(1, resolve));
+      handler!({ id: 1, method: 'layout.get', params: null } as AgentCall);
+      // Woken the moment the call arrives, before it is answered, for as long as it takes.
+      expect(pace.full(rested + WAKE_MS * 10)).toBe(true);
+      await answered;
+      const then = performance.now();
+      expect(pace.full(then)).toBe(true);
+      expect(pace.full(then + WAKE_MS + 1)).toBe(false);
+      // Seen again, it draws at full rate whatever the agents do.
+      toldSeen!(true);
+      expect(pace.full(then + WAKE_MS + 1)).toBe(true);
+    } finally {
+      detach();
+      vi.unstubAllGlobals();
+    }
+    // Let go, nothing holds the console back.
+    expect(toldSeen).toBeNull();
+    expect(pace.full(performance.now() + WAKE_MS * 10)).toBe(true);
   });
 });

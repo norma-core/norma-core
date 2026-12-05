@@ -26,6 +26,7 @@ import { panelAsked, type Screen } from './picture.ts';
 import { panelsOf, type Panel } from '../console/panels.ts';
 import { qualified } from '../console/sites.ts';
 import { PANEL_ASK } from '../../shared/agent-methods.ts';
+import { pace } from '../console/pace.ts';
 
 /**
  * The panels of the screen as the console last drew it: the tree's
@@ -404,17 +405,27 @@ export function attachAgentLink(world: World, screen: Screen): () => void {
     }
     return answer;
   };
+  // A call wakes the screen while nobody sees it: it draws at full rate until a while after the answer (`console/pace.ts`).
+  const stopSeen = agent.onSeen?.((seen) => pace.see(seen)) ?? (() => {});
   const stop = agent.onCall((call) => {
+    const answered = pace.call();
     void (async () => {
-      // Every call is answered, whatever happened in answering it: an agent left waiting learns nothing.
-      // One that says when is answered by the holding: at once, and its change is made at its moment as it is made here.
-      const answer = call.atMs === undefined ? await made(call) : await world.held().answer(call, () => made(call));
-      // Every answer says when it is and what state it shows, as it stands once the call is answered.
-      agent.reply(call.id, stamped(answer, world.stamp()));
+      try {
+        // Every call is answered, whatever happened in answering it: an agent left waiting learns nothing.
+        // One that says when is answered by the holding: at once, and its change is made at its moment as it is made here.
+        const answer = call.atMs === undefined ? await made(call) : await world.held().answer(call, () => made(call));
+        // Every answer says when it is and what state it shows, as it stands once the call is answered.
+        agent.reply(call.id, stamped(answer, world.stamp()));
+      } finally {
+        answered();
+      }
     })();
   });
   return () => {
     stop();
+    stopSeen();
+    // Nothing says any more whether the window is seen: the console draws as it does without the link.
+    pace.see(true);
     // What is held is the link's to make: with nobody answering, it is let go.
     world.held().drop();
   };

@@ -547,6 +547,11 @@ export class HudRenderer {
     this.onTrouble?.(trouble, this.trouble.total);
   }
 
+  /** Frames a second at most: the full rate, or a few where nobody sees the screen (`console/pace.ts`). */
+  pace(fps: number): void {
+    this.app.ticker.maxFPS = fps;
+  }
+
   resize(width: number, height: number, dpr: number): void {
     if (this.app.renderer.resolution !== dpr) {
       this.app.renderer.resolution = dpr;

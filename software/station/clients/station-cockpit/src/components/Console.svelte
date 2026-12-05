@@ -1,6 +1,7 @@
 <script lang="ts">
   import type { ConsoleModel, SiteModel } from '../console/model.svelte.ts';
   import { Hud, SCENE_INTERVAL_MS } from '../hud/client.ts';
+  import { FULL_FPS, pace, UNSEEN_FPS, UNSEEN_MS } from '../console/pace.ts';
   import { buildScene, recordingsMoment, recordingsTrack, type Rect, type Regions, type SiteRegions } from '../hud/scene.ts';
   import { settle } from '../hud/settle.ts';
   import type { StationEndpoint } from '@normacore/station-client';
@@ -196,11 +197,19 @@
     // A scene at most as often as the HUD draws one. The page's own loop runs at the
     // display's rate, which can be four times that: scenes built in between were thrown away.
     let lastScene = -Infinity;
+    /** The HUD told how fast to draw, and whether at full rate: a new HUD is told again. */
+    let paced: { hud: Hud; full: boolean } | null = null;
     const loop = (now: number): void => {
       frame = requestAnimationFrame(loop);
       fit(now);
+      // Where nobody sees the window and no agent is working with it, a few scenes a second, and the HUD draws no more.
+      const full = pace.full(now);
+      if (local && (paced?.hud !== local || paced.full !== full)) {
+        paced = { hud: local, full };
+        local.pace(full ? FULL_FPS : UNSEEN_FPS);
+      }
       // While the screen goes from one arrangement to another, a scene is built as often as the display draws.
-      if (now - lastScene >= (model.assembling(now) ? 0 : SCENE_INTERVAL_MS)) {
+      if (now - lastScene >= (!full ? UNSEEN_MS : model.assembling(now) ? 0 : SCENE_INTERVAL_MS)) {
         lastScene = now;
         tick();
       }

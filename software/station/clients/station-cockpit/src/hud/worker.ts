@@ -52,6 +52,7 @@ const handled: { [K in HudCommand['type']]: Handler<K> } = {
     }
   },
   resize: (command) => renderer?.resize(command.width, command.height, command.dpr),
+  pace: (command) => renderer?.pace(command.fps),
   scene: (command) => renderer?.update(command.scene, command.change),
   robot: (command) => renderer?.describeRobot(command.spec),
   'robot.mesh': (command) => renderer?.robotMesh(command.id, command.file, command.buffer),
