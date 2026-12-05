@@ -1,6 +1,6 @@
 {
   "status": "experimental research snapshot",
-  "recorded_utc": "2026-12-05T22:16:01.389488+00:00",
+  "recorded_utc": "2026-12-05T22:25:30.890905+00:00",
   "full_core_proof_complete": false,
   "maintained_core": "../src",
   "experimental_candidate": "candidate",
@@ -144,7 +144,8 @@
     "Proved five rules for transferring the executed chain budget and acceptance trace to value-identical joint arrays. The runtime binary is unchanged.",
     "Added a reproducible WP replay for the acceptance trace transfer, validator domain rules, and their dependencies. The CI proof job runs the replay and tests a statement with the joint equality premise removed.",
     "Proved the binary64 grid planner and interpolator in both source variants and added a CI replay. The audited optimized candidate is byte-identical to the timed library.",
-    "Proved geometric shape validation in both source variants. Zero-sample path results now report indeterminate collision status. Native and ARM64 emulation regressions passed."
+    "Proved geometric shape validation in both source variants. Zero-sample path results now report indeterminate collision status. Native and ARM64 emulation regressions passed.",
+    "Updated the README with C-only timings for the published zero-sample status fix. Both runs replayed the frozen workload and validated accepted outputs independently."
   ],
   "commands": {
     "native": "make -C software/station/shared/kinematics all test resources format-check",
@@ -165,7 +166,7 @@
     "create_pull_request": false
   },
   "documentation": "../README.md",
-  "documentation_updated_utc": "2026-12-05T22:16:01.389488+00:00",
+  "documentation_updated_utc": "2026-12-05T22:25:30.890905+00:00",
   "performance_documentation": "../README.md#measured-ik-performance",
   "verification_documentation": "../README.md#verification-status",
   "path_status_runtime_requalification": {
@@ -173,7 +174,11 @@
     "continuation_replay_queries": 11852,
     "continuation_replay_exact": true,
     "native_sha256": "8e74298cdb2eb98a5a3940cdba642160dec033142b47c0ce2f07b895e0139788",
-    "latency_remeasured": false,
-    "previous_measurement_commit": "2ff2f2dcf7a04e9fc6380c018373e20c87a78588"
+    "latency_remeasured": true,
+    "previous_measurement_commit": "2ff2f2dcf7a04e9fc6380c018373e20c87a78588",
+    "measured_commit": "aaf914b3a3e648711adda04739e96fc3dcc318e9",
+    "measured_library_sha256": "8e74298cdb2eb98a5a3940cdba642160dec033142b47c0ce2f07b895e0139788",
+    "measured_rounds_per_run": 7,
+    "measured_runs": 2
   }
 }

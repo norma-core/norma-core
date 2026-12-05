@@ -15,42 +15,37 @@ recorded in [research/status.json](research/status.json).
 
 ## ⚡ Measured IK performance
 
-The **experimental candidate** in `research/candidate/` at commit `2ff2f2d` was
-measured on 2026-12-05 using the ElRobot seven-joint arm. These are native solver latencies
-across two runs, each with seven interleaved rounds:
+The **experimental candidate** in `research/candidate/` at commit `aaf914b` was
+measured on 2026-12-05 using the ElRobot seven-joint arm. Each of the two runs had
+seven interleaved rounds.
 
 | Query | Median | p95 | p99 |
 | --- | ---: | ---: | ---: |
-| Nearby pose, one seed | 1.60–1.65 µs | **2.19–2.29 µs** | 2.73–3.09 µs |
-| Full query, all 11 seeds plus conditional recovery | 60.25–60.60 µs | **88.28–89.53 µs** | 345.54–355.91 µs |
+| Nearby pose, one seed | 1.64–1.78 µs | **2.28–2.88 µs** | 3.55–3.71 µs |
+| Full query, all 11 seeds plus conditional recovery | 60.31–65.54 µs | **89.57–104.69 µs** | 331.89–419.02 µs |
 
-The ranges show the two runs' statistics, not confidence intervals. Each round
-used the same frozen inputs: 100 nearby-pose queries for the one-seed measurement,
-and 300 full queries split equally between nearby, cold-start, and near-limit
-cases. Native timing includes solver work and batch-state initialization, but
-excludes seed generation, Python/FFI, and common result ranking. Including one
-prepared Python/FFI call and ranking, p95 was **17.98–18.61 µs** for a nearby pose
-and **386.04–388.99 µs** for a full query.
+Each range gives the two runs' statistics. Each round used the same 100
+nearby-pose queries for the one-seed measurement and 300 full queries split
+equally among nearby, cold-start, and near-limit cases. Native timing covers
+solver work and batch-state initialization. With the prepared Python/FFI call
+and shared ranking included, p95 was **18.29–29.44 µs**
+for a nearby pose and **401.36–642.61 µs** for a full query.
 
-All queries, including failures, contribute to the table. The solver accepted
-100/100 nearby queries and 299/300 full queries in every round, with no invalid
-accepted outputs under the independent FK, joint-limit, **3 mm position / 2°
-orientation** checks. Successful full queries had native p95 **87.11–88.34 µs**;
-the one unsolved case, repeated seven times per run, had p95 **465.33–476.17 µs**.
-That failure sample is too small to characterize failures generally.
+The table includes all queries, including failures. The solver accepted 100/100
+nearby queries and 299/300 full queries in each round. Every accepted output
+passed independent FK, joint-limit, **3 mm position / 2° orientation** checks.
+Successful full queries had native p95 **88.58–103.33 µs**. The one unsolved
+case, repeated seven times per run, had p95 **471.69–637.49 µs**.
 
 Host: AMD Ryzen AI 9 HX 370, x86-64 Linux, GCC 16.2.1, with `-O3 -flto
--fno-semantic-interposition -fno-fast-math -ffp-contract=off`. Runs used CPU 0
-affinity with low observed host load and no concurrent proof jobs; CPU ownership
-and frequency were not fixed. The default Makefile uses `-O2`, so these numbers
-describe the optimized measured build, not the default build. The measured
+-fno-semantic-interposition -fno-fast-math -ffp-contract=off`. Runs used CPU 0 with
+low observed host load and idle proof processes. CPU scheduling and frequency
+could vary between rounds. The default Makefile uses `-O2`. The measured
 library SHA-256 is
-`fc4d037f53ab17f5639eededae09dae6c79b61acfb6e45923010a177dd8de14a`.
+`8e74298cdb2eb98a5a3940cdba642160dec033142b47c0ce2f07b895e0139788`.
 
-These are local measurements for this model and workload, not latency guarantees
-for arbitrary URDFs. They do not measure collision checks, complete motion paths,
-Station integration, or ARM hardware. The benchmark harness and raw runs remain
-outside this publication branch.
+These measurements cover local IK workloads. Collision checks, complete motion
+paths, Station integration, and ARM hardware require separate measurements.
 
 ## 🗂️ Layout
 
