@@ -117,6 +117,12 @@ static double row_error_bound(const double a[3], const double b[3], int same) {
         (real)p->r[3*i+2]*p->r[3*j+2];
 */
 
+/* The target allowance is kept as one proposition across input-frame changes. */
+/*@ predicate acceptance_target_bound{L}(nc_pose *p, real bound) =
+      \forall integer i,j; 0 <= i < 3 && 0 <= j < 3 ==>
+        4*\abs(acceptance_row_inner(p,i,j)-(i==j ? 1 : 0)) <= bound;
+*/
+
 /* Frobenius distance to the closest proper rotation, for a validated pose.
  * If delta bounds every entry of A*A^T-I and delta <= 1e-3, singular-value
  * bounds give ||A-polar(A)||_F <= 4*delta. Positive determinant is checked by
@@ -132,6 +138,7 @@ static double row_error_bound(const double a[3], const double b[3], int same) {
     ensures \is_finite(\result) && 0 <= \result <= 4.1e-6;
     ensures \forall integer i,j; 0 <= i < 3 && 0 <= j < 3 ==>
         \result >= 4*\abs(acceptance_row_inner(pose,i,j)-(i==j ? 1 : 0));
+    ensures target_allowance: acceptance_target_bound((nc_pose*)pose,(real)\result);
 */
 static double rotation_uncertainty(const nc_pose *pose) {
     double delta = 0.0;
@@ -482,40 +489,44 @@ int nc_geometry_pose_budget(const nc_model *model, const double q[NC_IK_MAX_DOF]
       0 <= n <= 9 && (\forall integer k; 0 <= k < n ==>
         \is_finite(p->r[k]) && -2 <= p->r[k] <= 2);
 */
-/*@ check lemma acceptance_position_prefix_frame{A,B}: \forall nc_pose *p,integer n;
+/*@ lemma acceptance_position_prefix_frame{A,B}: \forall nc_pose *p,integer n;
       fk_pose_numeric_equal{A,B}(p) && acceptance_position_prefix{A}(p,n) ==>
       acceptance_position_prefix{B}(p,n);
 */
-/*@ check lemma acceptance_rotation_prefix_frame{A,B}: \forall nc_pose *p,integer n;
+/*@ lemma acceptance_rotation_prefix_frame{A,B}: \forall nc_pose *p,integer n;
       fk_pose_numeric_equal{A,B}(p) && acceptance_rotation_prefix{A}(p,n) ==>
       acceptance_rotation_prefix{B}(p,n);
 */
-/*@ check lemma acceptance_pose_frame_transitive{A,B,C}: \forall nc_pose *p;
+/*@ lemma acceptance_pose_frame_transitive{A,B,C}: \forall nc_pose *p;
       fk_pose_numeric_equal{A,B}(p) && fk_pose_numeric_equal{B,C}(p) ==>
       fk_pose_numeric_equal{A,C}(p);
 */
-/*@ check lemma acceptance_row_inner_frame{A,B}: \forall nc_pose *p,integer i,j;
+/*@ lemma acceptance_target_bound_frame{A,B}: \forall nc_pose *p,real bound;
+      fk_pose_numeric_equal{B,A}(p) && acceptance_target_bound{A}(p,bound) ==>
+      acceptance_target_bound{B}(p,bound);
+*/
+/*@ lemma acceptance_row_inner_frame{A,B}: \forall nc_pose *p,integer i,j;
       fk_pose_numeric_equal{A,B}(p) && 0 <= i < 3 && 0 <= j < 3 ==>
       acceptance_row_inner{A}(p,i,j) == acceptance_row_inner{B}(p,i,j);
 */
-/*@ check lemma acceptance_actual_domain_frame{A,B}: \forall nc_pose *p;
+/*@ lemma acceptance_actual_domain_frame{A,B}: \forall nc_pose *p;
       fk_pose_numeric_equal{A,B}(p) ==>
       (acceptance_actual_domain{A}(p) <==> acceptance_actual_domain{B}(p));
 */
-/*@ check lemma acceptance_pose_domain_frame{A,B}: \forall nc_pose *p;
+/*@ lemma acceptance_pose_domain_frame{A,B}: \forall nc_pose *p;
       fk_pose_numeric_equal{A,B}(p) ==>
       (acceptance_pose_domain{A}(p) <==> acceptance_pose_domain{B}(p));
 */
-/*@ check lemma acceptance_position_square_frame{A,B}: \forall nc_pose *a,nc_pose *t;
+/*@ lemma acceptance_position_square_frame{A,B}: \forall nc_pose *a,nc_pose *t;
       fk_pose_numeric_equal{A,B}(a) && fk_pose_numeric_equal{A,B}(t) ==>
       acceptance_position_square{A}(a,t) == acceptance_position_square{B}(a,t);
 */
-/*@ check lemma acceptance_position_l1_successor{L}: \forall double *r,nc_pose *a,nc_pose *t,integer n;
+/*@ lemma acceptance_position_l1_successor{L}: \forall double *r,nc_pose *a,nc_pose *t,integer n;
       0 <= n < 3 ==>
       acceptance_position_l1(r,a,t,n+1) == acceptance_position_l1(r,a,t,n) +
         \abs((real)r[n]-((real)a->p[n]-t->p[n]));
 */
-/*@ check lemma acceptance_position_l1_frame{A,B}: \forall double *r,nc_pose *a,nc_pose *t,integer n;
+/*@ lemma acceptance_position_l1_frame{A,B}: \forall double *r,nc_pose *a,nc_pose *t,integer n;
       0 <= n <= 3 && fk_pose_numeric_equal{A,B}(a) && fk_pose_numeric_equal{A,B}(t) &&
       (\forall integer k; 0 <= k < n ==> \at((real)r[k],A) == \at((real)r[k],B)) ==>
       acceptance_position_l1{A}(r,a,t,n) == acceptance_position_l1{B}(r,a,t,n);
@@ -536,17 +547,17 @@ int nc_geometry_pose_budget(const nc_model *model, const double q[NC_IK_MAX_DOF]
       (n > 7 ? \abs(acceptance_rotation_rounded(a,t,7)-((real)a->r[7]-t->r[7])) : 0) +
       (n > 8 ? \abs(acceptance_rotation_rounded(a,t,8)-((real)a->r[8]-t->r[8])) : 0);
 */
-/*@ check lemma acceptance_rotation_l1_successor{L}: \forall nc_pose *a,nc_pose *t,integer n;
+/*@ lemma acceptance_rotation_l1_successor{L}: \forall nc_pose *a,nc_pose *t,integer n;
       0 <= n < 9 ==>
       acceptance_rotation_l1(a,t,n+1) == acceptance_rotation_l1(a,t,n) +
         \abs(acceptance_rotation_rounded(a,t,n)-((real)a->r[n]-t->r[n]));
 */
-/*@ check lemma acceptance_rotation_l1_frame{A,B}: \forall nc_pose *a,nc_pose *t,integer n;
+/*@ lemma acceptance_rotation_l1_frame{A,B}: \forall nc_pose *a,nc_pose *t,integer n;
       0 <= n <= 9 && fk_pose_numeric_equal{A,B}(a) && fk_pose_numeric_equal{A,B}(t) ==>
       acceptance_rotation_l1{A}(a,t,n) == acceptance_rotation_l1{B}(a,t,n);
 */
 
-/*@ check lemma acceptance_rotation_rounded_frame{A,B}: \forall nc_pose *a,nc_pose *t,integer k;
+/*@ lemma acceptance_rotation_rounded_frame{A,B}: \forall nc_pose *a,nc_pose *t,integer k;
       0 <= k < 9 && fk_pose_numeric_equal{A,B}(a) && fk_pose_numeric_equal{A,B}(t) ==>
       acceptance_rotation_rounded{A}(a,t,k) == acceptance_rotation_rounded{B}(a,t,k);
 */
@@ -568,7 +579,32 @@ int nc_geometry_pose_budget(const nc_model *model, const double q[NC_IK_MAX_DOF]
       acceptance_rotation_rounded(a,t,3*i+1)*acceptance_rotation_rounded(a,t,3*i+1) +
       acceptance_rotation_rounded(a,t,3*i+2)*acceptance_rotation_rounded(a,t,3*i+2);
 */
-/*@ check lemma acceptance_rotation_row_square_frame{A,B}: \forall nc_pose *a,nc_pose *t,integer i;
+/*@ lemma acceptance_rotation_square_frame{A,B}: \forall nc_pose *a,nc_pose *t;
+      fk_pose_numeric_equal{A,B}(a) && fk_pose_numeric_equal{A,B}(t) ==>
+      acceptance_rotation_square{A}(a,t) == acceptance_rotation_square{B}(a,t);
+*/
+
+/* The result keeps the actual executed chain budget, represented residual
+ * margins, target rotation allowance and the executed angle-helper contract.
+ * The interpretation as ideal pose error is established by separate math. */
+/*@ predicate acceptance_result_trace{L}(nc_model *model, double *q,
+      nc_pose *target, nc_pose *actual, real chain_rotation, real chain_position,
+      real target_rotation, real chord, real position, real angle) =
+      budget_trace_complete{L}(model,q,model->count,&model->tip,chain_rotation,chain_position) &&
+      0 <= chain_rotation && 0 <= chain_position && 0 <= target_rotation &&
+      acceptance_target_bound(target,target_rotation) &&
+      0 <= position-chain_position &&
+      acceptance_position_square(actual,target) <=
+        (position-chain_position)*(position-chain_position) &&
+      0 <= chord-chain_rotation-target_rotation &&
+      acceptance_rotation_square(actual,target) <=
+        (chord-chain_rotation-target_rotation)*(chord-chain_rotation-target_rotation) &&
+      (chord <= 2 ==> chord*(6369051672525773.0/9007199254740992.0)*
+        (1+chord*chord*(3002399751580331.0/72057594037927936.0)) <= angle) &&
+      (chord > 2 ==> angle == 3537118876014221.0/1125899906842624.0);
+*/
+
+/*@ lemma acceptance_rotation_row_square_frame{A,B}: \forall nc_pose *a,nc_pose *t,integer i;
       0 <= i < 3 && fk_pose_numeric_equal{A,B}(a) && fk_pose_numeric_equal{A,B}(t) ==>
       acceptance_rotation_row_square{A}(a,t,i) == acceptance_rotation_row_square{B}(a,t,i);
 */
@@ -1042,6 +1078,10 @@ static void acceptance_rotation_allowance_range(double chain, double target, dou
 
     ensures result_initialization_preserved: \forall nc_ik_result *r; \valid_read{Pre}(r) &&
         \separated(r,position) && \separated(r,angle) && control_out_init{Pre}(r) ==> control_out_init(r);
+    ensures acceptance_trace_certificate: \result == 1 ==>
+        \exists real cr,cp,tr,ch;
+          acceptance_result_trace{Pre}((nc_model*)model,(double*)q,(nc_pose*)target,(nc_pose*)actual,
+            cr,cp,tr,ch,(real)*position,(real)*angle);
     behavior rejected_actual:
         assumes !acceptance_actual_domain(actual);
         assigns \nothing;
@@ -1056,7 +1096,9 @@ int nc_pose_error_bound(const nc_model *model, const double q[NC_IK_MAX_DOF], co
     uint32_t i, j;
     /*@ assert actual_local_separation: \separated(actual,&budget,&residual[0]+(0..2),&rows[0]+(0..2)); */
     /*@ assert target_local_separation: \separated(target,&budget,&residual[0]+(0..2),&rows[0]+(0..2)); */
-    /*@ loop invariant budget_actual_numeric_frame: fk_pose_numeric_equal{Pre,Here}((nc_pose*)actual);
+    /*@ loop invariant acceptance_chain_trace:
+          budget_trace_chain{Pre}((nc_model*)model,(double*)q,i,budget);
+        loop invariant budget_actual_numeric_frame: fk_pose_numeric_equal{Pre,Here}((nc_pose*)actual);
         loop invariant budget_target_numeric_frame: fk_pose_numeric_equal{Pre,Here}((nc_pose*)target);
         loop invariant budget_input_initialization: \initialized(actual->p+(0..2)) && \initialized(actual->r+(0..8)) && \initialized(target->p+(0..2)) && \initialized(target->r+(0..8));
         loop invariant budget_actual_domain: acceptance_actual_domain{Pre}((nc_pose*)actual) <==> acceptance_actual_domain((nc_pose*)actual);
@@ -1072,6 +1114,10 @@ int nc_pose_error_bound(const nc_model *model, const double q[NC_IK_MAX_DOF], co
         /*@ assert acceptance_pose_domain(&model->joints[i].origin); */
         extend_budget(&budget, rotation_uncertainty(&model->joints[i].origin), 0.0,
                       translation_bound(&model->joints[i].origin));
+        /*@ assert acceptance_origin_trace:
+              budget_trace_origin{Pre}((nc_pose*)&model->joints[i].origin,
+                                       \at(budget,LoopCurrent),budget); */
+        /*@ ghost AcceptanceAfterOrigin: ; */
         if (model->joints[i].kind == NC_PRISMATIC) {
             /* Normalized axis component error <= 4e-15, plus rounded q*axis. */
             extend_budget(&budget, 0.0,
@@ -1081,9 +1127,22 @@ int nc_pose_error_bound(const nc_model *model, const double q[NC_IK_MAX_DOF], co
             /* Rodrigues, normalized axis, libm and IEEE operation errors. */
             extend_budget(&budget, 9.094947017729282379150390625e-13, 0.0, 0.0);
         }
+        /*@ assert acceptance_motion_trace:
+              budget_trace_motion(model->joints[i].kind,(real)q[i],
+                                  \at(budget,AcceptanceAfterOrigin),budget); */
+        /*@ assert acceptance_chain_extended:
+              budget_trace_chain{Pre}((nc_model*)model,(double*)q,i+1,budget); */
     }
+    /*@ ghost AcceptanceBeforeTip: ; */
     extend_budget(&budget, rotation_uncertainty(&model->tip), 0.0, translation_bound(&model->tip));
-    /*@ loop invariant position_actual_numeric_frame: fk_pose_numeric_equal{Pre,Here}((nc_pose*)actual);
+    /*@ assert acceptance_tip_trace:
+          budget_trace_origin{Pre}((nc_pose*)&model->tip,\at(budget,AcceptanceBeforeTip),budget); */
+    /*@ assert acceptance_complete_trace:
+          budget_trace_complete{Pre}((nc_model*)model,(double*)q,model->count,(nc_pose*)&model->tip,
+                                    (real)budget.rotation,(real)budget.position); */
+    /*@ loop invariant position_chain_trace: budget_trace_complete{Pre}((nc_model*)model,(double*)q,model->count,(nc_pose*)&model->tip,
+                                    (real)budget.rotation,(real)budget.position);
+        loop invariant position_actual_numeric_frame: fk_pose_numeric_equal{Pre,Here}((nc_pose*)actual);
         loop invariant position_target_numeric_frame: fk_pose_numeric_equal{Pre,Here}((nc_pose*)target);
         loop invariant position_input_initialization: \initialized(actual->p+(0..2)) && \initialized(actual->r+(0..8)) && \initialized(target->p+(0..2)) && \initialized(target->r+(0..8));
         loop invariant position_actual_domain: acceptance_actual_domain{Pre}((nc_pose*)actual) <==> acceptance_actual_domain((nc_pose*)actual);
@@ -1187,8 +1246,18 @@ int nc_pose_error_bound(const nc_model *model, const double q[NC_IK_MAX_DOF], co
     /*@ assert position_residual_covered:
         acceptance_position_square(actual,target) <= (real)position_bound*position_bound; */
 
+    /*@ assert acceptance_position_margin_pre:
+          0 <= (real)position_bound-budget.position &&
+          acceptance_position_square{Pre}((nc_pose*)actual,(nc_pose*)target) <=
+            ((real)position_bound-budget.position)*((real)position_bound-budget.position); */
     subtraction = 0.0;
-    /*@ loop invariant rotation_position_certificate: acceptance_position_square((nc_pose*)actual,(nc_pose*)target) <= (real)position_bound*position_bound;
+    /*@ loop invariant rotation_chain_trace: budget_trace_complete{Pre}((nc_model*)model,(double*)q,model->count,(nc_pose*)&model->tip,
+                                    (real)budget.rotation,(real)budget.position);
+        loop invariant rotation_position_budget_margin:
+          0 <= (real)position_bound-budget.position &&
+          acceptance_position_square{Pre}((nc_pose*)actual,(nc_pose*)target) <=
+            ((real)position_bound-budget.position)*((real)position_bound-budget.position);
+        loop invariant rotation_position_certificate: acceptance_position_square((nc_pose*)actual,(nc_pose*)target) <= (real)position_bound*position_bound;
         loop invariant rotation_actual_numeric_frame: fk_pose_numeric_equal{Pre,Here}((nc_pose*)actual);
         loop invariant rotation_target_numeric_frame: fk_pose_numeric_equal{Pre,Here}((nc_pose*)target);
         loop invariant rotation_input_initialization: \initialized(actual->p+(0..2)) && \initialized(actual->r+(0..8)) && \initialized(target->p+(0..2)) && \initialized(target->r+(0..8));
@@ -1207,7 +1276,13 @@ int nc_pose_error_bound(const nc_model *model, const double q[NC_IK_MAX_DOF], co
         loop assigns i,j,residual[0..2],rows[0..2],subtraction; loop variant 3-i; */
     for (i = 0; i < 3; i++) {
         double row_norm = 0.0;
-        /*@ loop invariant row_position_certificate: acceptance_position_square((nc_pose*)actual,(nc_pose*)target) <= (real)position_bound*position_bound;
+        /*@ loop invariant row_chain_trace: budget_trace_complete{Pre}((nc_model*)model,(double*)q,model->count,(nc_pose*)&model->tip,
+                                    (real)budget.rotation,(real)budget.position);
+        loop invariant row_position_budget_margin:
+          0 <= (real)position_bound-budget.position &&
+          acceptance_position_square{Pre}((nc_pose*)actual,(nc_pose*)target) <=
+            ((real)position_bound-budget.position)*((real)position_bound-budget.position);
+        loop invariant row_position_certificate: acceptance_position_square((nc_pose*)actual,(nc_pose*)target) <= (real)position_bound*position_bound;
         loop invariant row_actual_numeric_frame: fk_pose_numeric_equal{Pre,Here}((nc_pose*)actual);
             loop invariant row_target_numeric_frame: fk_pose_numeric_equal{Pre,Here}((nc_pose*)target);
             loop invariant row_input_initialization: \initialized(actual->p+(0..2)) && \initialized(actual->r+(0..8)) && \initialized(target->p+(0..2)) && \initialized(target->r+(0..8));
@@ -1366,6 +1441,18 @@ int nc_pose_error_bound(const nc_model *model, const double q[NC_IK_MAX_DOF], co
     angle_bound = nc_chord_angle_bound(chord);
     /*@ assert \is_finite(angle_bound) && 0 <= angle_bound <= 3.141593; */
     /*@ assert position_certificate_before_store: acceptance_position_square((nc_pose*)actual,(nc_pose*)target) <= (real)position_bound*position_bound; */
+    /*@ assert acceptance_current_target_rotation_bound:
+          acceptance_target_bound((nc_pose*)target,(real)target_rotation_error); */
+    /*@ assert acceptance_target_rotation_trace:
+          acceptance_target_bound{Pre}((nc_pose*)target,(real)target_rotation_error); */
+    /*@ assert acceptance_rotation_margin_pre:
+          0 <= (real)chord-budget.rotation-target_rotation_error &&
+          acceptance_rotation_square{Pre}((nc_pose*)actual,(nc_pose*)target) <=
+            ((real)chord-budget.rotation-target_rotation_error)*((real)chord-budget.rotation-target_rotation_error); */
+    /*@ assert acceptance_final_witness:
+          acceptance_result_trace{Pre}((nc_model*)model,(double*)q,(nc_pose*)target,(nc_pose*)actual,
+            (real)budget.rotation,(real)budget.position,(real)target_rotation_error,(real)chord,
+            (real)position_bound,(real)angle_bound); */
     /* Publish both budgets only after every input and calculation succeeds. */
     /*@ assert result_initialization_before_publish:
           \forall nc_ik_result *r; \valid_read{Pre}(r) &&
@@ -1388,5 +1475,9 @@ int nc_pose_error_bound(const nc_model *model, const double q[NC_IK_MAX_DOF], co
           \is_finite(*position) && (real)*position == (real)position_bound; */
     /*@ assert publication_position_certificate:
           acceptance_position_square(actual,target) <= (real)*position * *position; */
+    /*@ assert acceptance_publication_witness:
+          acceptance_result_trace{Pre}((nc_model*)model,(double*)q,(nc_pose*)target,(nc_pose*)actual,
+            (real)budget.rotation,(real)budget.position,(real)target_rotation_error,(real)chord,
+            (real)*position,(real)*angle); */
     return isfinite(*position) && isfinite(*angle);
 }

@@ -335,12 +335,12 @@ extern int __finite(double d);
   179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368.0
 /*@ predicate guard_round_order(real x, real y) =
       (0 <= x <= y <= LDL_MAX ==> (real)(double)x <= (real)(double)y);
-    lemma finite_round_monotonic64:
+    check lemma finite_round_monotonic64:
       \forall real x,y; guard_round_order(x,y);
 */
 /*@ predicate guard_product_order(real x, real y, real z) =
       (0 < z && x < y ==> x*z < y*z);
-    lemma exact_product_monotonic:
+    check lemma exact_product_monotonic:
       \forall real x,y,z; guard_product_order(x,y,z);
 */
 /*@ requires \is_finite(a) && \is_finite(b) && b > 0;
@@ -526,10 +526,10 @@ void nc_ik_options_default(nc_ik_options *o) {
         \abs((real)d.r[7]-(z*y*(1-cw)+x*sw)) <= 8e-15 &&
         \abs((real)d.r[8]-(cw+z*z*(1-cw))) <= 8e-15));
 */
-/*@ lemma trace_motion_congruence: \forall nc_joint_kind kind; \forall real x,y,z,q; \forall nc_pose a,b;
+/*@ check lemma trace_motion_congruence: \forall nc_joint_kind kind; \forall real x,y,z,q; \forall nc_pose a,b;
       fk_trace_motion(kind,x,y,z,q,a) && fk_trace_equal(a,b) ==> fk_trace_motion(kind,x,y,z,q,b);
 */
-/*@ lemma trace_motion_projection{L}: \forall nc_joint_kind kind,real x,y,z,q,nc_pose *p;
+/*@ check lemma trace_motion_projection{L}: \forall nc_joint_kind kind,real x,y,z,q,nc_pose *p;
       ((kind == NC_PRISMATIC && p->r[0] == 1 && p->r[1] == 0 && p->r[2] == 0 && p->r[3] == 0 && p->r[4] == 1 && p->r[5] == 0 && p->r[6] == 0 && p->r[7] == 0 && p->r[8] == 1 &&
       \abs((real)p->p[0]-x*q) <= 3e-16*\abs(q)+1e-323 &&
       \abs((real)p->p[1]-y*q) <= 3e-16*\abs(q)+1e-323 &&
@@ -546,7 +546,7 @@ void nc_ik_options_default(nc_ik_options *o) {
         \abs((real)p->r[7]-(z*y*(1-cw)+x*sw)) <= 8e-15 &&
         \abs((real)p->r[8]-(cw+z*z*(1-cw))) <= 8e-15))) ==> fk_trace_motion(kind,x,y,z,q,*p);
 */
-/*@ lemma trace_revolute_projection{L}: \forall real x,y,z,q,sw,cw,nc_pose *p;
+/*@ check lemma trace_revolute_projection{L}: \forall real x,y,z,q,sw,cw,nc_pose *p;
       ( p->p[0] == 0 && p->p[1] == 0 && p->p[2] == 0 &&
         (motion_trig_certificate(q,sw,cw) &&
         \abs((real)p->r[0]-(cw+x*x*(1-cw))) <= 8e-15 &&
@@ -700,13 +700,13 @@ static inline void fk_store_link(nc_pose *out, const nc_pose *source) {
         fk_trace_compose(before,origin,middle) &&
         fk_trace_compose(middle,delta,after);
 */
-/*@ lemma trace_step_congruence: \forall nc_pose before,origin,after,new_before,new_origin,new_after;
+/*@ check lemma trace_step_congruence: \forall nc_pose before,origin,after,new_before,new_origin,new_after;
       \forall nc_joint_kind kind; \forall real a,b,c,q;
       fk_trace_step(before,origin,kind,a,b,c,q,after) &&
       fk_trace_equal(before,new_before) && fk_trace_equal(origin,new_origin) && fk_trace_equal(after,new_after) ==>
       fk_trace_step(new_before,new_origin,kind,a,b,c,q,new_after);
 */
-/*@ lemma trace_step_before_equal: \forall nc_pose before,origin,after,new_before;
+/*@ check lemma trace_step_before_equal: \forall nc_pose before,origin,after,new_before;
       \forall nc_joint_kind kind; \forall real a,b,c,q;
       fk_trace_step(before,origin,kind,a,b,c,q,after) && fk_trace_equal(before,new_before) ==>
       fk_trace_step(new_before,origin,kind,a,b,c,q,after);
@@ -734,7 +734,7 @@ static void fk_trace_join(nc_pose before,nc_pose origin,nc_pose middle,nc_pose d
           (real)m->joints[j].axis[0],(real)m->joints[j].axis[1],(real)m->joints[j].axis[2],
           (real)q[j],w->links[j]));
 */
-/*@ lemma trace_prefix_extend{L}: \forall nc_model *m,double *q,nc_ik_workspace *w,integer n;
+/*@ check lemma trace_prefix_extend{L}: \forall nc_model *m,double *q,nc_ik_workspace *w,integer n;
       0 <= n < 16 && fk_trace_prefix(m,q,w,n) &&
       (n == 0 ? fk_trace_initial_step(m->joints[n].origin,m->joints[n].kind,
           (real)m->joints[n].axis[0],(real)m->joints[n].axis[1],(real)m->joints[n].axis[2],
@@ -744,13 +744,13 @@ static void fk_trace_join(nc_pose before,nc_pose origin,nc_pose middle,nc_pose d
           (real)q[n],w->links[n])) ==>
       fk_trace_prefix(m,q,w,n+1);
 */
-/*@ lemma trace_initial_congruence: \forall nc_pose origin,after,new_origin,new_after;
+/*@ check lemma trace_initial_congruence: \forall nc_pose origin,after,new_origin,new_after;
       \forall nc_joint_kind kind; \forall real a,b,c,q;
       fk_trace_initial_step(origin,kind,a,b,c,q,after) &&
       fk_trace_equal(origin,new_origin) && fk_trace_equal(after,new_after) ==>
       fk_trace_initial_step(new_origin,kind,a,b,c,q,new_after);
 */
-/*@ lemma trace_prefix_transport{A,B}: \forall nc_model *m,double *q,nc_ik_workspace *w,integer n,count;
+/*@ check lemma trace_prefix_transport{A,B}: \forall nc_model *m,double *q,nc_ik_workspace *w,integer n,count;
       0 <= n <= count <= 16 && fk_trace_prefix{A}(m,q,w,n) &&
       fk_trace_model_equal{A,B}(m,q,count) && fk_trace_cache_equal{A,B}(w,n) ==>
       fk_trace_prefix{B}(m,q,w,n);

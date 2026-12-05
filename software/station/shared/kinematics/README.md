@@ -215,7 +215,8 @@ verified. 🟡 means partial or conditional coverage; 🚧 means work in progres
 | Geometry error-budget calculation | ✅ Component proved | **15 functions / 972 obligations** establish the budget updates actually executed for each origin, joint motion, and local transform. |
 | Geometry, FK, and acceptance mathematics | ✅ Theorems proved | **133 Lean theorems**, including dependencies, pass kernel checking. They include conditional chain bounds and the final position/angle theorem in [AcceptanceTrace.lean](research/math/AcceptanceTrace.lean). |
 | Applying FK error bounds at call sites | 🟡 Conditional | The mathematics requires matching FK/budget traces and validated inputs. Proving every caller supplies them remains open. |
-| Final IK pose acceptance | 🚧 In progress | The mathematical position/angle bound is proved given a matching acceptance witness. Proving the C acceptance loop and all its callers supply that witness remains unfinished. |
+| Acceptance error-bound calculation | ✅ Component proved | **28 functions / 1,718 obligations**, including **819** for the acceptance function, establish its executed trace and returned-bound contracts. The conditional position/angle theorem is linked to that C witness. |
+| Final IK pose acceptance | 🟡 Caller proofs open | The solver must supply matching FK and acceptance traces, validated inputs, and correct tolerance comparisons. Proving all those call sites remains unfinished. |
 | Solver search, statuses, and joint limits | 🟡 Partial | Helper proofs exist; the complete solver proof, including successful results, limits, and status meanings, is still open. |
 | Collision geometry and scene decisions | 🟡 Partial | Numerical separation helpers and supporting mathematics have proofs. Complete support, simplex, and scene/collision acceptance proofs remain open. |
 | Collision-free motion between samples | ⬜ Not proved | There is no whole-transition certificate yet. Clear samples with nonempty collision-pair lists return `NC_PATH_INDETERMINATE`. |
@@ -248,10 +249,10 @@ The full gate intentionally fails while any required contract or proof is missin
 Passing a helper proof or a mathematical theorem is not full-core certification.
 The geometry budget trace has conditional link and endpoint error theorems. The
 acceptance theorem also bounds ideal pose error when supplied with its complete
-trace witness; the published C candidate does not yet expose that witness.
-The remaining work includes proving the separate acceptance-budget loop, applying
-the FK certificates at their callers, and completing solver, collision, and path
-contracts.
+trace witness. The experimental C candidate now establishes that witness, and
+its helper and lemma dependencies are closed. The remaining work includes
+proving that every solver caller supplies matching traces and validated inputs,
+then completing the solver, collision, and path contracts.
 
 The experimental budget trace has a separate read-only definition check:
 
@@ -267,9 +268,19 @@ the C/Lean predicate correspondence, including arithmetic and state indices, wit
 python3 software/station/shared/kinematics/research/check_budget_math_interface.py
 ```
 
+Check the acceptance contract's C/Lean correspondence with:
+
+```sh
+python3 software/station/shared/kinematics/research/check_acceptance_math_interface.py
+```
+
+This check also rejects eight deliberate changes to budgets, state labels,
+chain length, matrix components, and angle constants. It runs in the CI quality
+job and needs only Python.
+
 These structural checks do not prove C execution or the mathematical theorems;
 those require the separate WP and Lean proofs. Use `--build` with a fresh output
-directory when rerunning either structural check.
+directory when rerunning a structural check.
 
 Use the Lean and mathlib versions pinned in
 [proof/math/toolchain.json](proof/math/toolchain.json):

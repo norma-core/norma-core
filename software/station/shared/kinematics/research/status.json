@@ -1,6 +1,6 @@
 {
   "status": "experimental research snapshot",
-  "recorded_utc": "2026-12-05T18:35:49.933660+00:00",
+  "recorded_utc": "2026-12-05T19:08:45.610452+00:00",
   "full_core_proof_complete": false,
   "maintained_core": "../src",
   "experimental_candidate": "candidate",
@@ -30,24 +30,30 @@
     "acceptance_new_math_theorems": 4,
     "acceptance_math_negative_controls": 5,
     "acceptance_conditional_endpoint_theorem_proved": true,
-    "acceptance_execution_witness_proved": false
+    "acceptance_execution_witness_proved": true,
+    "acceptance_closure_functions": 28,
+    "acceptance_function_obligations": 1718,
+    "acceptance_root_obligations": 819,
+    "acceptance_dependency_audit_complete": true,
+    "acceptance_interface_negative_controls": 8,
+    "acceptance_upstream_solver_preconditions_proved": false
   },
   "limitations": [
     "Counts describe local proof runs; this snapshot does not contain their full generated evidence or constitute full-core certification.",
     "The geometry budget execution trace, its 15-function dependency closure, and its conditional mathematical link/endpoint bounds are proved locally. Applying these certificates at collision/solver call sites remains unfinished.",
-    "The final mathematical acceptance theorem requires matching FK and acceptance traces. The published C candidate does not yet expose the new acceptance witness; proving its execution and upstream solver preconditions remains unfinished.",
-    "The acceptance budget loop, solver success/status, collision/path contracts and CI promotion remain incomplete.",
+    "The C acceptance function establishes its budget/residual witness, and that witness is linked to the conditional ideal position/angle theorem. Every upstream solver caller must still provide matching FK traces, validated inputs and correct tolerance comparisons.",
+    "Complete solver success/status, collision/path contracts and CI promotion remain incomplete.",
     "The experimental candidate is not the maintained core. The full proof gate intentionally fails while complete contracts are missing.",
     "Lean is a development proof tool and adds no runtime dependency. The downloaded proof toolchains are not included."
   ],
   "original_source_sha256": {
-    "software/station/shared/kinematics/research/candidate/src/nc_acceptance.c": "17d377bd6a49f7bb3c65bc54655cfaccab3c31b578e598b14b215b7f350ed728",
+    "software/station/shared/kinematics/research/candidate/src/nc_acceptance.c": "706f5cbd792a59e1994770e2f6a847f7ff21b92d164060e57fc33d9a958d402b",
     "software/station/shared/kinematics/research/candidate/src/nc_box.c": "e3f06738d2dcfd5c0f0348dcd165251a3a3835fdb20f09f2724e793379266b0a",
     "software/station/shared/kinematics/research/candidate/src/nc_collision.c": "57fd84c85f64efdf2060018b875ba36e5ff96279d7cfda7c2f464641844d75bd",
-    "software/station/shared/kinematics/research/candidate/src/nc_internal.h": "310b074318c0a1e6046e873212c52584e8d9be593583be738dcea691daa275ef",
+    "software/station/shared/kinematics/research/candidate/src/nc_internal.h": "78d89e0a65317a338ab09ce500287936f40c62d01406e959ec45527c4e862e4d",
     "software/station/shared/kinematics/research/candidate/src/nc_libm.h": "abe469acdebf55470dc2e0e693a784a220183da64919b69ce4bb39adb35f94e4",
     "software/station/shared/kinematics/research/candidate/src/nc_math.c": "36c376d7ea2e8afd2ccfd028eca80624873f2a5b3a2807f42daf01864357b1b6",
-    "software/station/shared/kinematics/research/candidate/src/nc_solver.c": "e479acd94ff659b414c346959e70a14087f3cada30fb24a3019cc75b0d55c8ef",
+    "software/station/shared/kinematics/research/candidate/src/nc_solver.c": "2e03811ca21df18af91cd51b603526669ee3045bb7bfe125028cf8d708cdea3b",
     "software/station/shared/kinematics/research/candidate/include/nc_batch.h": "14e16f4780874e79f489e59488eaa5bd3d6c470584b5c62395b72405825a3152",
     "software/station/shared/kinematics/research/candidate/include/nc_ik.h": "ba44810d0153c18bc103689a2b0a916f20c7df203fe177ec30dafc98b189d3b3",
     "software/station/shared/kinematics/research/math/Predicates.lean": "117b9a8c0b3d5f90907fcd294cb836fd3d8033a956b8ea989d4e8df96deb021f",
@@ -59,7 +65,8 @@
   },
   "publication_changes": [
     "The experimental C solver has documentation-only edits and a relocated license notice. Its executed C tokens are preserved.",
-    "Trailing whitespace and one extra final blank line were normalized; C tokens and Lean theorem text are otherwise preserved."
+    "Trailing whitespace and one extra final blank line were normalized; C tokens and Lean theorem text are otherwise preserved.",
+    "Only 16 independently proved lemmas needed by the acceptance caller are active assumptions in this candidate; the other 174 remain check-only and retain their separate local proof evidence."
   ],
   "commands": {
     "native": "make -C software/station/shared/kinematics all test resources format-check",
@@ -67,7 +74,8 @@
     "lean": "python3 software/station/shared/kinematics/research/check_math.py --mathlib /path/to/pinned/mathlib",
     "full_proof": "make -C software/station/shared/kinematics proof",
     "budget_trace_definition": "python3 software/station/shared/kinematics/research/check_budget_trace.py",
-    "budget_math_interface": "python3 software/station/shared/kinematics/research/check_budget_math_interface.py"
+    "budget_math_interface": "python3 software/station/shared/kinematics/research/check_budget_math_interface.py",
+    "acceptance_math_interface": "python3 software/station/shared/kinematics/research/check_acceptance_math_interface.py"
   },
   "publication_policy": {
     "publish_verified_significant_milestones": true,
@@ -76,7 +84,7 @@
     "create_pull_request": false
   },
   "documentation": "../README.md",
-  "documentation_updated_utc": "2026-12-05T18:35:49.933660+00:00",
+  "documentation_updated_utc": "2026-12-05T19:08:45.610452+00:00",
   "performance_documentation": "../README.md#measured-ik-performance",
   "verification_documentation": "../README.md#verification-status"
 }

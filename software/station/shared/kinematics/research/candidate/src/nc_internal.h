@@ -29,27 +29,27 @@
       0 <= n <= 16 && \initialized(q+(0..n-1));
 */
 
-/*@ lemma pose_frame_model_initialization{L1,L2}: \forall nc_model *m, nc_pose *out, integer n;
+/*@ check lemma pose_frame_model_initialization{L1,L2}: \forall nc_model *m, nc_pose *out, integer n;
       pose_initialization_frame{L1,L2}(out) && fk_model_initialized{L1}(m,n) ==>
         fk_model_initialized{L2}(m,n);
 */
-/*@ lemma pose_frame_configuration_initialization{L1,L2}: \forall double *q, nc_pose *out, integer n;
+/*@ check lemma pose_frame_configuration_initialization{L1,L2}: \forall double *q, nc_pose *out, integer n;
       pose_initialization_frame{L1,L2}(out) && fk_configuration_initialized{L1}(q,n) ==>
         fk_configuration_initialized{L2}(q,n);
 */
-/*@ lemma pose_frame_pose_initialization{L1,L2}: \forall nc_pose *p, nc_pose *out;
+/*@ check lemma pose_frame_pose_initialization{L1,L2}: \forall nc_pose *p, nc_pose *out;
       pose_initialization_frame{L1,L2}(out) && \initialized{L1}(p) ==>
         \initialized{L2}(p);
 */
-/*@ lemma vector3_frame_model_initialization{L1,L2}: \forall nc_model *m, double *out, integer n;
+/*@ check lemma vector3_frame_model_initialization{L1,L2}: \forall nc_model *m, double *out, integer n;
       vector3_initialization_frame{L1,L2}(out) && fk_model_initialized{L1}(m,n) ==>
         fk_model_initialized{L2}(m,n);
 */
-/*@ lemma vector3_frame_configuration_initialization{L1,L2}: \forall double *q, double *out, integer n;
+/*@ check lemma vector3_frame_configuration_initialization{L1,L2}: \forall double *q, double *out, integer n;
       vector3_initialization_frame{L1,L2}(out) && fk_configuration_initialized{L1}(q,n) ==>
         fk_configuration_initialized{L2}(q,n);
 */
-/*@ lemma vector3_frame_pose_initialization{L1,L2}: \forall nc_pose *p, double *out;
+/*@ check lemma vector3_frame_pose_initialization{L1,L2}: \forall nc_pose *p, double *out;
       vector3_initialization_frame{L1,L2}(out) && \initialized{L1}(p) ==>
         \initialized{L2}(p);
 */
@@ -94,19 +94,19 @@
         \forall integer k; 0 <= k < 3 ==>
             \is_finite(pose->p[k]) && -bound <= pose->p[k] <= bound;
 */
-/*@ lemma pose_frame_rotation_bound{L1,L2}: \forall nc_pose *p, nc_pose *out, real bound;
+/*@ check lemma pose_frame_rotation_bound{L1,L2}: \forall nc_pose *p, nc_pose *out, real bound;
       (\forall integer k; 0 <= k < 9 ==> \at(\valid_read(&p->r[k]),L1)) && \separated(p,out) && pose_numeric_frame{L1,L2}(out) &&
       rotation_bounded{L1}(p,bound) ==> rotation_bounded{L2}(p,bound);
 */
-/*@ lemma pose_frame_translation_bound{L1,L2}: \forall nc_pose *p, nc_pose *out, real bound;
+/*@ check lemma pose_frame_translation_bound{L1,L2}: \forall nc_pose *p, nc_pose *out, real bound;
       (\forall integer k; 0 <= k < 3 ==> \at(\valid_read(&p->p[k]),L1)) && \separated(p,out) && pose_numeric_frame{L1,L2}(out) &&
       translation_bounded{L1}(p,bound) ==> translation_bounded{L2}(p,bound);
 */
-/*@ lemma vector3_frame_rotation_bound{L1,L2}: \forall nc_pose *p, double *out, real bound;
+/*@ check lemma vector3_frame_rotation_bound{L1,L2}: \forall nc_pose *p, double *out, real bound;
       \separated(p,out+(0..2)) && vector3_numeric_frame{L1,L2}(out) &&
       rotation_bounded{L1}(p,bound) ==> rotation_bounded{L2}(p,bound);
 */
-/*@ lemma vector3_frame_translation_bound{L1,L2}: \forall nc_pose *p, double *out, real bound;
+/*@ check lemma vector3_frame_translation_bound{L1,L2}: \forall nc_pose *p, double *out, real bound;
       \separated(p,out+(0..2)) && vector3_numeric_frame{L1,L2}(out) &&
       translation_bounded{L1}(p,bound) ==> translation_bounded{L2}(p,bound);
 */
@@ -184,10 +184,10 @@ int nc_geometry_pose_budget(const nc_model *model, const double q[NC_IK_MAX_DOF]
       fk_trace_compose(a,b,c) && fk_trace_equal(a,x) &&
       fk_trace_equal(b,y) && fk_trace_equal(c,z);
 */
-/*@ lemma trace_identity_projection{L}: \forall nc_pose *p;
+/*@ check lemma trace_identity_projection{L}: \forall nc_pose *p;
       (p->r[0] == 1 && p->r[1] == 0 && p->r[2] == 0 && p->r[3] == 0 && p->r[4] == 1 && p->r[5] == 0 && p->r[6] == 0 && p->r[7] == 0 && p->r[8] == 1 && p->p[0] == 0 && p->p[1] == 0 && p->p[2] == 0) ==> fk_trace_identity(*p);
 */
-/*@ lemma trace_composition_projection{Before,After}: \forall nc_pose *a,*b,*c;
+/*@ check lemma trace_composition_projection{Before,After}: \forall nc_pose *a,*b,*c;
       (\abs((real)\at(c->r[0],After)-((real)\at(a->r[0],Before)*\at(b->r[0],Before)+(real)\at(a->r[1],Before)*\at(b->r[3],Before)+(real)\at(a->r[2],Before)*\at(b->r[6],Before))) <= 4e-16*(\abs((real)\at(a->r[0],Before)*\at(b->r[0],Before))+\abs((real)\at(a->r[1],Before)*\at(b->r[3],Before))+\abs((real)\at(a->r[2],Before)*\at(b->r[6],Before)))+1e-322 &&
       \abs((real)\at(c->r[1],After)-((real)\at(a->r[0],Before)*\at(b->r[1],Before)+(real)\at(a->r[1],Before)*\at(b->r[4],Before)+(real)\at(a->r[2],Before)*\at(b->r[7],Before))) <= 4e-16*(\abs((real)\at(a->r[0],Before)*\at(b->r[1],Before))+\abs((real)\at(a->r[1],Before)*\at(b->r[4],Before))+\abs((real)\at(a->r[2],Before)*\at(b->r[7],Before)))+1e-322 &&
       \abs((real)\at(c->r[2],After)-((real)\at(a->r[0],Before)*\at(b->r[2],Before)+(real)\at(a->r[1],Before)*\at(b->r[5],Before)+(real)\at(a->r[2],Before)*\at(b->r[8],Before))) <= 4e-16*(\abs((real)\at(a->r[0],Before)*\at(b->r[2],Before))+\abs((real)\at(a->r[1],Before)*\at(b->r[5],Before))+\abs((real)\at(a->r[2],Before)*\at(b->r[8],Before)))+1e-322 &&
@@ -201,28 +201,28 @@ int nc_geometry_pose_budget(const nc_model *model, const double q[NC_IK_MAX_DOF]
       \abs((real)\at(c->r[8],After)-((real)\at(a->r[6],Before)*\at(b->r[2],Before)+(real)\at(a->r[7],Before)*\at(b->r[5],Before)+(real)\at(a->r[8],Before)*\at(b->r[8],Before))) <= 4e-16*(\abs((real)\at(a->r[6],Before)*\at(b->r[2],Before))+\abs((real)\at(a->r[7],Before)*\at(b->r[5],Before))+\abs((real)\at(a->r[8],Before)*\at(b->r[8],Before)))+1e-322 &&
       \abs((real)\at(c->p[2],After)-((real)\at(a->p[2],Before)+(real)\at(a->r[6],Before)*\at(b->p[0],Before)+(real)\at(a->r[7],Before)*\at(b->p[1],Before)+(real)\at(a->r[8],Before)*\at(b->p[2],Before))) <= 5e-16*(\abs((real)\at(a->p[2],Before))+\abs((real)\at(a->r[6],Before)*\at(b->p[0],Before))+\abs((real)\at(a->r[7],Before)*\at(b->p[1],Before))+\abs((real)\at(a->r[8],Before)*\at(b->p[2],Before)))+1e-322) ==> fk_trace_compose(\at(*a,Before),\at(*b,Before),\at(*c,After));
 */
-/*@ lemma trace_pose_numeric_frame{Before,After}: \forall nc_pose *changed,*p;
+/*@ check lemma trace_pose_numeric_frame{Before,After}: \forall nc_pose *changed,*p;
       pose_numeric_frame{Before,After}(changed) && \valid_read{Before}(p) &&
       \separated(p,changed) ==>
       fk_trace_equal(\at(*p,Before),\at(*p,After));
 */
-/*@ lemma trace_vector_numeric_frame{Before,After}: \forall double *changed,nc_pose *p;
+/*@ check lemma trace_vector_numeric_frame{Before,After}: \forall double *changed,nc_pose *p;
       vector3_numeric_frame{Before,After}(changed) && \valid_read{Before}(p) &&
       \separated(p,changed+(0..2)) ==>
       fk_trace_equal(\at(*p,Before),\at(*p,After));
 */
-/*@ lemma trace_compose_congruence: \forall nc_pose a,b,c,x,y,z;
+/*@ check lemma trace_compose_congruence: \forall nc_pose a,b,c,x,y,z;
       fk_trace_equal(a,x) && fk_trace_equal(b,y) && fk_trace_equal(c,z) &&
       fk_trace_compose(a,b,c) ==> fk_trace_compose(x,y,z);
 */
-/*@ lemma trace_equal_symmetric: \forall nc_pose a,b;
+/*@ check lemma trace_equal_symmetric: \forall nc_pose a,b;
       fk_trace_equal(a,b) ==> fk_trace_equal(b,a);
 */
-/*@ lemma trace_equal_transitive: \forall nc_pose a,b,c;
+/*@ check lemma trace_equal_transitive: \forall nc_pose a,b,c;
       fk_trace_equal(a,b) && fk_trace_equal(b,c) ==> fk_trace_equal(a,c);
 */
 
-/*@ lemma trace_workspace_axes_member{L}: \forall nc_ik_workspace *w,integer j,k;
+/*@ check lemma trace_workspace_axes_member{L}: \forall nc_ik_workspace *w,integer j,k;
       \valid_read{L}(w) && 0 <= j < 16 && 0 <= k < 3 ==> \valid_read{L}(&w->axes[j][k]);
 */
 #endif
@@ -257,7 +257,7 @@ int nc_box_step_seeded(uint32_t n, nc_ik_workspace *w, const int guess[NC_IK_MAX
         \forall integer j; 0 <= j < n ==> \is_finite(q[j]) && -1e6 <= q[j] <= 1e6;
 */
 
-/*@ lemma normalization_result_init_monotone{L1,L2}:
+/*@ check lemma normalization_result_init_monotone{L1,L2}:
       \forall nc_ik_result *r;
       \valid_read{L1}(r) &&
       (\forall char *p; \valid_read{L1}(p) && \initialized{L1}(p) ==> \initialized{L2}(p)) &&
@@ -312,36 +312,36 @@ int nc_box_step_seeded(uint32_t n, nc_ik_workspace *w, const int guess[NC_IK_MAX
 */
 
 /*@
-    lemma jacobian_cross_component_0{L}:
+    check lemma jacobian_cross_component_0{L}:
       \forall nc_ik_workspace *w, integer j;
         jacobian_cross(w,j,0) ==
           (real)w->axes[j][1] * ((real)w->end.p[2] - w->origins[j][2]) -
           (real)w->axes[j][2] * ((real)w->end.p[1] - w->origins[j][1]);
-    lemma jacobian_budget_component_0{L}:
+    check lemma jacobian_budget_component_0{L}:
       \forall nc_ik_workspace *w, integer j;
         jacobian_cross_budget(w,j,0) ==
           1e-15 * (\abs((real)w->axes[j][1]) *
             (\abs((real)w->end.p[2]) + \abs((real)w->origins[j][2])) +
             \abs((real)w->axes[j][2]) *
             (\abs((real)w->end.p[1]) + \abs((real)w->origins[j][1]))) + 1e-290;
-    lemma jacobian_cross_component_1{L}:
+    check lemma jacobian_cross_component_1{L}:
       \forall nc_ik_workspace *w, integer j;
         jacobian_cross(w,j,1) ==
           (real)w->axes[j][2] * ((real)w->end.p[0] - w->origins[j][0]) -
           (real)w->axes[j][0] * ((real)w->end.p[2] - w->origins[j][2]);
-    lemma jacobian_budget_component_1{L}:
+    check lemma jacobian_budget_component_1{L}:
       \forall nc_ik_workspace *w, integer j;
         jacobian_cross_budget(w,j,1) ==
           1e-15 * (\abs((real)w->axes[j][2]) *
             (\abs((real)w->end.p[0]) + \abs((real)w->origins[j][0])) +
             \abs((real)w->axes[j][0]) *
             (\abs((real)w->end.p[2]) + \abs((real)w->origins[j][2]))) + 1e-290;
-    lemma jacobian_cross_component_2{L}:
+    check lemma jacobian_cross_component_2{L}:
       \forall nc_ik_workspace *w, integer j;
         jacobian_cross(w,j,2) ==
           (real)w->axes[j][0] * ((real)w->end.p[1] - w->origins[j][1]) -
           (real)w->axes[j][1] * ((real)w->end.p[0] - w->origins[j][0]);
-    lemma jacobian_budget_component_2{L}:
+    check lemma jacobian_budget_component_2{L}:
       \forall nc_ik_workspace *w, integer j;
         jacobian_cross_budget(w,j,2) ==
           1e-15 * (\abs((real)w->axes[j][0]) *
@@ -350,7 +350,7 @@ int nc_box_step_seeded(uint32_t n, nc_ik_workspace *w, const int guess[NC_IK_MAX
             (\abs((real)w->end.p[0]) + \abs((real)w->origins[j][0]))) + 1e-290;
 */
 
-/*@ lemma jacobian_absolute_product:
+/*@ check lemma jacobian_absolute_product:
       \forall real a,b; \abs(a*b) == \abs(a)*\abs(b);
 */
 
@@ -359,11 +359,11 @@ int nc_box_step_seeded(uint32_t n, nc_ik_workspace *w, const int guess[NC_IK_MAX
         \at((real)w->axes[j][k],A) == \at((real)w->axes[j][k],B) &&
         \at((real)w->origins[j][k],A) == \at((real)w->origins[j][k],B) &&
         \at((real)w->end.p[k],A) == \at((real)w->end.p[k],B);
-    lemma jacobian_cross_frame{A,B}:
+    check lemma jacobian_cross_frame{A,B}:
       \forall nc_ik_workspace *w, integer j,k;
         0 <= k < 3 && jacobian_inputs_equal{A,B}(w,j) ==>
         jacobian_cross{A}(w,j,k) == jacobian_cross{B}(w,j,k);
-    lemma jacobian_budget_frame{A,B}:
+    check lemma jacobian_budget_frame{A,B}:
       \forall nc_ik_workspace *w, integer j,k;
         0 <= k < 3 && jacobian_inputs_equal{A,B}(w,j) ==>
         jacobian_cross_budget{A}(w,j,k) == jacobian_cross_budget{B}(w,j,k);
@@ -384,7 +384,7 @@ int nc_box_step_seeded(uint32_t n, nc_ik_workspace *w, const int guess[NC_IK_MAX
       \initialized{A}(&w->jacobian[k][j]) ==> (real)w->jacobian[k][j] == \at((real)w->jacobian[k][j],A)),B);
 */
 
-/*@ lemma jacobian_angular_reference_frame{A,B}:
+/*@ check lemma jacobian_angular_reference_frame{A,B}:
       \forall nc_ik_options *o, nc_ik_workspace *w, integer j,k;
         0 <= k < 3 &&
         \at(o->position_only,A) == \at(o->position_only,B) &&
@@ -392,7 +392,7 @@ int nc_box_step_seeded(uint32_t n, nc_ik_workspace *w, const int guess[NC_IK_MAX
         jacobian_inputs_equal{A,B}(w,j) ==>
         \at((o->position_only ? 0 : (real)o->orientation_scale) * w->axes[j][k],A) ==
         \at((o->position_only ? 0 : (real)o->orientation_scale) * w->axes[j][k],B);
-    lemma geometric_values_to_column{A,B}:
+    check lemma geometric_values_to_column{A,B}:
       \forall nc_model *m, nc_ik_options *o, nc_ik_workspace *w,
               integer j,k, double linear,angular;
         0 <= j < 16 && 0 <= k < 3 &&
@@ -408,7 +408,7 @@ int nc_box_step_seeded(uint32_t n, nc_ik_workspace *w, const int guess[NC_IK_MAX
         \at((real)w->jacobian[k][j],B) == (real)linear &&
         \at((real)w->jacobian[k+3][j],B) == (real)angular ==>
         geometric_column{B}(m,o,w,j,k);
-    lemma geometric_column_transport{A,B}:
+    check lemma geometric_column_transport{A,B}:
       \forall nc_model *m, nc_ik_options *o, nc_ik_workspace *w, integer j,k;
         0 <= j < 16 && 0 <= k < 3 &&
         \at(m->joints[j].kind,A) == \at(m->joints[j].kind,B) &&
@@ -437,15 +437,15 @@ int nc_box_step_seeded(uint32_t n, nc_ik_workspace *w, const int guess[NC_IK_MAX
                                   nc_ik_workspace *w, integer count) =
       \forall integer j,k; 0 <= j < count && 0 <= k < 3 ==>
         geometric_column(m,o,w,j,k);
-    lemma geometric_prefix_empty{L}:
+    check lemma geometric_prefix_empty{L}:
       \forall nc_model *m, nc_ik_options *o, nc_ik_workspace *w;
         geometric_prefix(m,o,w,0);
-    lemma geometric_prefix_member{L}:
+    check lemma geometric_prefix_member{L}:
       \forall nc_model *m, nc_ik_options *o, nc_ik_workspace *w,
                integer count,j,k;
         geometric_prefix(m,o,w,count) && 0 <= j < count && 0 <= k < 3 ==>
         geometric_column(m,o,w,j,k);
-    lemma geometric_prefix_extend{L}:
+    check lemma geometric_prefix_extend{L}:
       \forall nc_model *m, nc_ik_options *o, nc_ik_workspace *w, integer count;
         0 <= count < 16 && geometric_prefix(m,o,w,count) &&
         geometric_column(m,o,w,count,0) &&
@@ -468,19 +468,19 @@ int nc_box_step_seeded(uint32_t n, nc_ik_workspace *w, const int guess[NC_IK_MAX
         nc_ik_workspace *w, integer count) =
       \forall integer j,k; 0 <= j < count && 0 <= k < 3 &&
         geometric_column{A}(m,o,w,j,k) ==> geometric_column{B}(m,o,w,j,k);
-    lemma geometric_columns_transport{A,B}:
+    check lemma geometric_columns_transport{A,B}:
       \forall nc_model *m, nc_ik_options *o, nc_ik_workspace *w, integer count;
         geometric_inputs_preserved{A,B}(m,o,w,count) &&
         jacobian_prefix_storage_frame{A,B}(w,count) ==>
         geometric_columns_preserved{A,B}(m,o,w,count);
-    lemma geometric_prefix_transport{A,B}:
+    check lemma geometric_prefix_transport{A,B}:
       \forall nc_model *m, nc_ik_options *o, nc_ik_workspace *w, integer count;
         geometric_prefix{A}(m,o,w,count) &&
         geometric_columns_preserved{A,B}(m,o,w,count) ==>
         geometric_prefix{B}(m,o,w,count);
 */
 
-/*@ lemma geometric_values_frame{A,B}:
+/*@ check lemma geometric_values_frame{A,B}:
       \forall nc_model *m, nc_ik_options *o, nc_ik_workspace *w,
               integer j,k, double linear,angular;
         0 <= j < 16 && 0 <= k < 3 &&
@@ -494,84 +494,84 @@ int nc_box_step_seeded(uint32_t n, nc_ik_workspace *w, const int guess[NC_IK_MAX
         geometric_values{B}(m,o,w,j,k,linear,angular);
 */
 
-/*@ lemma pose_rotation_members_readable{L}: \forall nc_pose *p; \valid_read{L}(p) ==>
+/*@ check lemma pose_rotation_members_readable{L}: \forall nc_pose *p; \valid_read{L}(p) ==>
       (\forall integer k; 0 <= k < 9 ==> \at(\valid_read(&p->r[k]),L));
 */
 
-/*@ lemma pose_translation_members_readable{L}: \forall nc_pose *p; \valid_read{L}(p) ==>
+/*@ check lemma pose_translation_members_readable{L}: \forall nc_pose *p; \valid_read{L}(p) ==>
       (\forall integer k; 0 <= k < 3 ==> \at(\valid_read(&p->p[k]),L));
 */
 
-/*@ lemma pose_frame_rotation_whole{L1,L2}: \forall nc_pose *p, nc_pose *out, real bound;
+/*@ check lemma pose_frame_rotation_whole{L1,L2}: \forall nc_pose *p, nc_pose *out, real bound;
       \valid_read{L1}(p) && \separated(p,out) && pose_numeric_frame{L1,L2}(out) &&
       rotation_bounded{L1}(p,bound) ==> rotation_bounded{L2}(p,bound);
 */
 
-/*@ lemma pose_frame_translation_whole{L1,L2}: \forall nc_pose *p, nc_pose *out, real bound;
+/*@ check lemma pose_frame_translation_whole{L1,L2}: \forall nc_pose *p, nc_pose *out, real bound;
       \valid_read{L1}(p) && \separated(p,out) && pose_numeric_frame{L1,L2}(out) &&
       translation_bounded{L1}(p,bound) ==> translation_bounded{L2}(p,bound);
 */
 
-/*@ lemma joint_origin_rotation_bound{L}: \forall nc_joint *j;
+/*@ check lemma joint_origin_rotation_bound{L}: \forall nc_joint *j;
       \at(joint_quality(j),L) ==> \at(rotation_bounded(&j->origin,1.01),L);
 */
-/*@ lemma joint_origin_translation_bound{L}: \forall nc_joint *j;
+/*@ check lemma joint_origin_translation_bound{L}: \forall nc_joint *j;
       \at(joint_quality(j),L) ==> \at(translation_bounded(&j->origin,1e6),L);
 */
-/*@ lemma model_joint_quality_member{L}: \forall nc_model *m, integer j;
+/*@ check lemma model_joint_quality_member{L}: \forall nc_model *m, integer j;
       \at(model_quality(m) && 0 <= j < m->count,L) ==>
       \at(joint_quality(&m->joints[j]),L);
 */
-/*@ lemma model_origin_rotation_bound{L}: \forall nc_model *m, integer j;
+/*@ check lemma model_origin_rotation_bound{L}: \forall nc_model *m, integer j;
       \at(model_quality(m) && 0 <= j < m->count,L) ==>
       \at(rotation_bounded(&m->joints[j].origin,1.01),L);
 */
 
-/*@ lemma model_origin_translation_bound{L}: \forall nc_model *m, integer j;
+/*@ check lemma model_origin_translation_bound{L}: \forall nc_model *m, integer j;
       \at(model_quality(m) && 0 <= j < m->count,L) ==>
       \at(translation_bounded(&m->joints[j].origin,1e6),L);
 */
 
-/*@ lemma rotation_bounded_member{L}: \forall nc_pose *p, real bound, integer k;
+/*@ check lemma rotation_bounded_member{L}: \forall nc_pose *p, real bound, integer k;
       rotation_bounded{L}(p,bound) && 0 <= k < 9 ==>
       \at(\is_finite(p->r[k]) && -bound <= p->r[k] <= bound,L);
 */
 
-/*@ lemma translation_bounded_member{L}: \forall nc_pose *p, real bound, integer k;
+/*@ check lemma translation_bounded_member{L}: \forall nc_pose *p, real bound, integer k;
       translation_bounded{L}(p,bound) && 0 <= k < 3 ==>
       \at(\is_finite(p->p[k]) && -bound <= p->p[k] <= bound,L);
 */
 
-/*@ lemma compose_origin_rotation_envelope: \forall real x,y,z,o,s;
+/*@ check lemma compose_origin_rotation_envelope: \forall real x,y,z,o,s;
       1 <= s && -(s) <= x <= (s) && -(s) <= y <= (s) && -(s) <= z <= (s) &&
       \abs(o) <= 1.02*(\abs(x)+\abs(y)+\abs(z))+1e-300 ==> -(3.1*s) <= o <= (3.1*s);
 */
-/*@ lemma compose_motion_rotation_envelope: \forall real x,y,z,o,s;
+/*@ check lemma compose_motion_rotation_envelope: \forall real x,y,z,o,s;
       1 <= s && -(3.1*s) <= x <= (3.1*s) && -(3.1*s) <= y <= (3.1*s) && -(3.1*s) <= z <= (3.1*s) &&
       \abs(o) <= 3.11*(\abs(x)+\abs(y)+\abs(z))+1e-300 ==> -(29*s) <= o <= (29*s);
 */
-/*@ lemma compose_origin_translation_envelope: \forall real x,y,z,p,o,s;
+/*@ check lemma compose_origin_translation_envelope: \forall real x,y,z,p,o,s;
       1 <= s && -(s) <= x <= (s) && -(s) <= y <= (s) && -(s) <= z <= (s) && -(500000*s) <= p <= (500000*s) &&
       \abs(o) <= 1.000001*\abs(p)+1.000001e6*(\abs(x)+\abs(y)+\abs(z))+1e-300 ==> -(3.6e6*s) <= o <= (3.6e6*s);
 */
-/*@ lemma compose_motion_translation_envelope: \forall real x,y,z,p,o,s;
+/*@ check lemma compose_motion_translation_envelope: \forall real x,y,z,p,o,s;
       1 <= s && -(3.1*s) <= x <= (3.1*s) && -(3.1*s) <= y <= (3.1*s) && -(3.1*s) <= z <= (3.1*s) && -(3.6e6*s) <= p <= (3.6e6*s) &&
       \abs(o) <= 1.000001*\abs(p)+1.1000011e6*(\abs(x)+\abs(y)+\abs(z))+1e-300 ==> -(14.5e6*s) <= o <= (14.5e6*s);
 */
 
-/*@ lemma compose_origin_rotation_apply{L1,L2}: \forall nc_pose *p, real bound;
+/*@ check lemma compose_origin_rotation_apply{L1,L2}: \forall nc_pose *p, real bound;
       (\forall real s; 1 <= s && rotation_bounded{L1}(p,s) ==> rotation_bounded{L2}(p,3.1*s)) &&
       1 <= bound && rotation_bounded{L1}(p,bound) ==> rotation_bounded{L2}(p,3.1*bound);
 */
-/*@ lemma compose_origin_translation_apply{L1,L2}: \forall nc_pose *p, real bound;
+/*@ check lemma compose_origin_translation_apply{L1,L2}: \forall nc_pose *p, real bound;
       (\forall real s; 1 <= s && rotation_bounded{L1}(p,s) && translation_bounded{L1}(p,500000*s) ==> translation_bounded{L2}(p,3.6e6*s)) &&
       1 <= bound && rotation_bounded{L1}(p,bound) && translation_bounded{L1}(p,500000*bound) ==> translation_bounded{L2}(p,3.6e6*bound);
 */
-/*@ lemma compose_motion_rotation_apply{L1,L2}: \forall nc_pose *p, real bound;
+/*@ check lemma compose_motion_rotation_apply{L1,L2}: \forall nc_pose *p, real bound;
       (\forall real s; 1 <= s && rotation_bounded{L1}(p,3.1*s) ==> rotation_bounded{L2}(p,29*s)) &&
       1 <= bound && rotation_bounded{L1}(p,3.1*bound) ==> rotation_bounded{L2}(p,29*bound);
 */
-/*@ lemma compose_motion_translation_apply{L1,L2}: \forall nc_pose *p, real bound;
+/*@ check lemma compose_motion_translation_apply{L1,L2}: \forall nc_pose *p, real bound;
       (\forall real s; 1 <= s && rotation_bounded{L1}(p,3.1*s) && translation_bounded{L1}(p,3.6e6*s) ==> translation_bounded{L2}(p,14.5e6*s)) &&
       1 <= bound && rotation_bounded{L1}(p,3.1*bound) && translation_bounded{L1}(p,3.6e6*bound) ==> translation_bounded{L2}(p,14.5e6*bound);
 */
@@ -638,130 +638,130 @@ int nc_box_step_seeded(uint32_t n, nc_ik_workspace *w, const int guess[NC_IK_MAX
       (-1.1e6 <= \at(b->p[0],L1) <= 1.1e6 && -1.1e6 <= \at(b->p[1],L1) <= 1.1e6 && -1.1e6 <= \at(b->p[2],L1) <= 1.1e6 ==>
         \abs((real)\at(out->p[2],L2)) <= 1.000001*\abs(\at((real)a->p[2],L1))+1.1000011e6*(\abs(\at((real)a->r[6],L1))+\abs(\at((real)a->r[7],L1))+\abs(\at((real)a->r[8],L1)))+1e-300);
 */
-/*@ lemma compose_origin_rotation_bound{L1,L2}: \forall nc_pose *a,*b,*out,real s;
+/*@ check lemma compose_origin_rotation_bound{L1,L2}: \forall nc_pose *a,*b,*out,real s;
       compose_envelope{L1,L2}(a,b,out) && 1 <= s && rotation_bounded{L1}(a,s) && rotation_bounded{L1}(b,1.01) ==> rotation_bounded{L2}(out,3.1*s);
 */
-/*@ lemma compose_origin_translation_bound{L1,L2}: \forall nc_pose *a,*b,*out,real s;
+/*@ check lemma compose_origin_translation_bound{L1,L2}: \forall nc_pose *a,*b,*out,real s;
       compose_envelope{L1,L2}(a,b,out) && 1 <= s && rotation_bounded{L1}(a,s) && translation_bounded{L1}(b,1e6) && translation_bounded{L1}(a,500000*s) ==> translation_bounded{L2}(out,3.6e6*s);
 */
-/*@ lemma compose_motion_rotation_bound{L1,L2}: \forall nc_pose *a,*b,*out,real s;
+/*@ check lemma compose_motion_rotation_bound{L1,L2}: \forall nc_pose *a,*b,*out,real s;
       compose_envelope{L1,L2}(a,b,out) && 1 <= s && rotation_bounded{L1}(a,3.1*s) && rotation_bounded{L1}(b,3.1) ==> rotation_bounded{L2}(out,29*s);
 */
-/*@ lemma compose_motion_translation_bound{L1,L2}: \forall nc_pose *a,*b,*out,real s;
+/*@ check lemma compose_motion_translation_bound{L1,L2}: \forall nc_pose *a,*b,*out,real s;
       compose_envelope{L1,L2}(a,b,out) && 1 <= s && rotation_bounded{L1}(a,3.1*s) && translation_bounded{L1}(b,1.1e6) && translation_bounded{L1}(a,3.6e6*s) ==> translation_bounded{L2}(out,14.5e6*s);
 */
 
-/*@ lemma model_tip_rotation_bound{L}: \forall nc_model *m;
+/*@ check lemma model_tip_rotation_bound{L}: \forall nc_model *m;
       model_quality{L}(m) ==> rotation_bounded{L}(&m->tip,1.01);
 */
-/*@ lemma model_tip_translation_bound{L}: \forall nc_model *m;
+/*@ check lemma model_tip_translation_bound{L}: \forall nc_model *m;
       model_quality{L}(m) ==> translation_bounded{L}(&m->tip,1e6);
 */
-/*@ lemma rotation_bound_weaken{L}: \forall nc_pose *p,real smaller,larger;
+/*@ check lemma rotation_bound_weaken{L}: \forall nc_pose *p,real smaller,larger;
       smaller <= larger && rotation_bounded{L}(p,smaller) ==>
       rotation_bounded{L}(p,larger);
 */
-/*@ lemma translation_bound_weaken{L}: \forall nc_pose *p,real smaller,larger;
+/*@ check lemma translation_bound_weaken{L}: \forall nc_pose *p,real smaller,larger;
       smaller <= larger && translation_bounded{L}(p,smaller) ==>
       translation_bounded{L}(p,larger);
 */
 
-/*@ lemma fk_pose_rotation_initialized{L}: \forall nc_pose *p;
+/*@ check lemma fk_pose_rotation_initialized{L}: \forall nc_pose *p;
       \initialized{L}(p) ==> \initialized{L}(p->r+(0..8));
 */
-/*@ lemma fk_pose_translation_initialized{L}: \forall nc_pose *p;
+/*@ check lemma fk_pose_translation_initialized{L}: \forall nc_pose *p;
       \initialized{L}(p) ==> \initialized{L}(p->p+(0..2));
 */
-/*@ lemma fk_model_origin_initialized{L}: \forall nc_model *m,integer n,j;
+/*@ check lemma fk_model_origin_initialized{L}: \forall nc_model *m,integer n,j;
       fk_model_initialized{L}(m,n) && 0 <= j < n ==>
       \initialized{L}(&m->joints[j].origin);
 */
-/*@ lemma fk_model_axis_initialized{L}: \forall nc_model *m,integer n,j;
+/*@ check lemma fk_model_axis_initialized{L}: \forall nc_model *m,integer n,j;
       fk_model_initialized{L}(m,n) && 0 <= j < n ==>
       \initialized{L}(m->joints[j].axis+(0..2));
 */
-/*@ lemma fk_model_tip_initialized{L}: \forall nc_model *m,integer n;
+/*@ check lemma fk_model_tip_initialized{L}: \forall nc_model *m,integer n;
       fk_model_initialized{L}(m,n) ==> \initialized{L}(&m->tip);
 */
-/*@ lemma fk_configuration_element_initialized{L}: \forall double *q,integer n,j;
+/*@ check lemma fk_configuration_element_initialized{L}: \forall double *q,integer n,j;
       fk_configuration_initialized{L}(q,n) && 0 <= j < n ==>
       \initialized{L}(q+j);
 */
-/*@ lemma fk_workspace_slot_valid{L}: \forall nc_ik_workspace *w,integer j;
+/*@ check lemma fk_workspace_slot_valid{L}: \forall nc_ik_workspace *w,integer j;
       \valid{L}(w) && 0 <= j < 16 ==>
       \valid{L}(w->links+j) && \valid{L}(w->axes[j]+(0..2)) &&
       \valid{L}(w->origins[j]+(0..2)) && \valid{L}(&w->end);
 */
-/*@ lemma fk_model_slot_readable{L}: \forall nc_model *m,integer j;
+/*@ check lemma fk_model_slot_readable{L}: \forall nc_model *m,integer j;
       \valid_read{L}(m) && 0 <= j < 16 ==>
       \valid_read{L}(&m->joints[j].origin) && \valid_read{L}(m->joints[j].axis+(0..2)) &&
       \valid_read{L}(&m->tip);
 */
-/*@ lemma fk_model_joint_kind{L}: \forall nc_model *m,integer j;
+/*@ check lemma fk_model_joint_kind{L}: \forall nc_model *m,integer j;
       model_quality{L}(m) && 0 <= j < \at(m->count,L) ==>
       \at(m->joints[j].kind,L) == NC_REVOLUTE || \at(m->joints[j].kind,L) == NC_PRISMATIC;
 */
 
-/*@ lemma fk_rotation_pair_contract{L}: \forall nc_pose *a,*b,real bound;
+/*@ check lemma fk_rotation_pair_contract{L}: \forall nc_pose *a,*b,real bound;
       (\forall integer k; 0 <= k < 9 ==>
           \is_finite(a->r[k]) && -bound <= a->r[k] <= bound &&
           \is_finite(b->r[k]) && -bound <= b->r[k] <= bound)
       <==> (rotation_bounded(a,bound) && rotation_bounded(b,bound));
 */
 
-/*@ lemma fk_translation_pair_contract{L}: \forall nc_pose *a,*b,real bound;
+/*@ check lemma fk_translation_pair_contract{L}: \forall nc_pose *a,*b,real bound;
       (\forall integer k; 0 <= k < 3 ==>
           \is_finite(a->p[k]) && -bound <= a->p[k] <= bound &&
           \is_finite(b->p[k]) && -bound <= b->p[k] <= bound)
       <==> (translation_bounded(a,bound) && translation_bounded(b,bound));
 */
 
-/*@ lemma fk_vector3_contract{L}: \forall double *v,real bound;
+/*@ check lemma fk_vector3_contract{L}: \forall double *v,real bound;
       (\forall integer k; 0 <= k < 3 ==> \is_finite(v[k]) && -bound <= v[k] <= bound)
       <==> (\is_finite(v[0]) && -bound <= v[0] <= bound &&
              \is_finite(v[1]) && -bound <= v[1] <= bound &&
              \is_finite(v[2]) && -bound <= v[2] <= bound);
 */
 
-/*@ lemma fk_origin_r_initialized_member{L}: \forall nc_model *m,integer n,j,k;
+/*@ check lemma fk_origin_r_initialized_member{L}: \forall nc_model *m,integer n,j,k;
       fk_model_initialized{L}(m,n) && 0 <= j < n && 0 <= k < 9 ==>
       \initialized{L}(m->joints[j].origin.r+k);
 */
 
-/*@ lemma fk_pose_r_initialized_member{L}: \forall nc_pose *p,integer k;
+/*@ check lemma fk_pose_r_initialized_member{L}: \forall nc_pose *p,integer k;
       \initialized{L}(p) && 0 <= k < 9 ==>
       \initialized{L}(p->r+k);
 */
 
-/*@ lemma fk_origin_p_initialized_member{L}: \forall nc_model *m,integer n,j,k;
+/*@ check lemma fk_origin_p_initialized_member{L}: \forall nc_model *m,integer n,j,k;
       fk_model_initialized{L}(m,n) && 0 <= j < n && 0 <= k < 3 ==>
       \initialized{L}(m->joints[j].origin.p+k);
 */
 
-/*@ lemma fk_pose_p_initialized_member{L}: \forall nc_pose *p,integer k;
+/*@ check lemma fk_pose_p_initialized_member{L}: \forall nc_pose *p,integer k;
       \initialized{L}(p) && 0 <= k < 3 ==>
       \initialized{L}(p->p+k);
 */
 
-/*@ lemma fk_joint_axis_near_unit{L}: \forall nc_model *m,integer j;
+/*@ check lemma fk_joint_axis_near_unit{L}: \forall nc_model *m,integer j;
       model_quality{L}(m) && 0 <= j < \at(m->count,L) ==>
       0.999998 <= (real)\at(m->joints[j].axis[0],L)*\at(m->joints[j].axis[0],L)+
           (real)\at(m->joints[j].axis[1],L)*\at(m->joints[j].axis[1],L)+
           (real)\at(m->joints[j].axis[2],L)*\at(m->joints[j].axis[2],L) <= 1.000002;
 */
-/*@ lemma fk_workspace_link_separation{L}: \forall nc_ik_workspace *w,nc_pose *p,integer j;
+/*@ check lemma fk_workspace_link_separation{L}: \forall nc_ik_workspace *w,nc_pose *p,integer j;
       \valid{L}(w) && \separated(w,p) && 0 <= j < 16 ==>
       \valid{L}(w->links+j) && \separated(w->links+j,p);
 */
 
-/*@ lemma fk_motion_rotation_call_bound{L}: \forall nc_pose *p;
+/*@ check lemma fk_motion_rotation_call_bound{L}: \forall nc_pose *p;
       rotation_bounded{L}(p,3.1) ==> rotation_bounded{L}(p,1e30);
 */
-/*@ lemma fk_motion_translation_call_bound{L}: \forall nc_pose *p;
+/*@ check lemma fk_motion_translation_call_bound{L}: \forall nc_pose *p;
       translation_bounded{L}(p,1.1e6) ==> translation_bounded{L}(p,1e30);
 */
 
-/*@ lemma fk_rotation_array_initialized_member{L}: \forall nc_pose *p,integer k;
+/*@ check lemma fk_rotation_array_initialized_member{L}: \forall nc_pose *p,integer k;
       \initialized{L}(p->r+(0..8)) && 0 <= k < 9 ==>
       \initialized{L}(p->r+k);
 */
@@ -770,131 +770,131 @@ int nc_box_step_seeded(uint32_t n, nc_ik_workspace *w, const int guess[NC_IK_MAX
       0 <= n <= 16 && (\forall integer k; 0 <= k < n ==>
       \is_finite(v[k]) && -bound <= v[k] <= bound);
 */
-/*@ lemma fk_vector_bounded_member{L}: \forall double *v,integer n,real bound,integer k;
+/*@ check lemma fk_vector_bounded_member{L}: \forall double *v,integer n,real bound,integer k;
       fk_vector_bounded{L}(v,n,bound) && 0 <= k < n ==>
       \is_finite(\at(v[k],L)) && -bound <= \at(v[k],L) <= bound;
 */
-/*@ lemma pose_frame_vector_bound{L1,L2}: \forall double *v,nc_pose *out,integer n,real bound;
+/*@ check lemma pose_frame_vector_bound{L1,L2}: \forall double *v,nc_pose *out,integer n,real bound;
       (\forall integer k; 0 <= k < n ==> \valid_read{L1}(v+k)) && \separated(v+(0..n-1),out) &&
       pose_numeric_frame{L1,L2}(out) && fk_vector_bounded{L1}(v,n,bound) ==>
       fk_vector_bounded{L2}(v,n,bound);
 */
-/*@ lemma vector3_frame_vector_bound{L1,L2}: \forall double *v,*out,integer n,real bound;
+/*@ check lemma vector3_frame_vector_bound{L1,L2}: \forall double *v,*out,integer n,real bound;
       \separated(v+(0..n-1),out+(0..2)) &&
       vector3_numeric_frame{L1,L2}(out) && fk_vector_bounded{L1}(v,n,bound) ==>
       fk_vector_bounded{L2}(v,n,bound);
 */
 
-/*@ lemma fk_axis_unit_members{L}: \forall double *v;
+/*@ check lemma fk_axis_unit_members{L}: \forall double *v;
       fk_vector_bounded{L}(v,3,1.01) ==>
       \is_finite(v[0]) && -1.01 <= v[0] <= 1.01 && \is_finite(v[1]) && -1.01 <= v[1] <= 1.01 && \is_finite(v[2]) && -1.01 <= v[2] <= 1.01;
 */
 
-/*@ lemma fk_axis_input_members{L}: \forall double *v;
+/*@ check lemma fk_axis_input_members{L}: \forall double *v;
       fk_vector_bounded{L}(v,3,1.01) ==>
       \is_finite(v[0]) && -1e30 <= v[0] <= 1e30 && \is_finite(v[1]) && -1e30 <= v[1] <= 1e30 && \is_finite(v[2]) && -1e30 <= v[2] <= 1e30;
 */
 
-/*@ lemma fk_vector_members_readable{L}: \forall double *q,integer n;
+/*@ check lemma fk_vector_members_readable{L}: \forall double *q,integer n;
       0 <= n <= 16 && \valid_read(q+(0..15)) ==>
       (\forall integer k; 0 <= k < n ==> \valid_read(q+k));
 */
-/*@ lemma fk_configuration_three_initialized{L}: \forall double *v;
+/*@ check lemma fk_configuration_three_initialized{L}: \forall double *v;
       fk_configuration_initialized(v,3) ==> \initialized(v+(0..2));
 */
 
-/*@ lemma fk_configuration_axes_member: \forall double *q,nc_ik_workspace *w,integer row,column,index;
+/*@ check lemma fk_configuration_axes_member: \forall double *q,nc_ik_workspace *w,integer row,column,index;
       0 <= row < 16 && 0 <= column < 3 && 0 <= index < 16 &&
       \separated(q+(0..15),w->axes[0..15]+(0..2)) ==>
       q+index != &w->axes[row][column];
 */
-/*@ lemma fk_configuration_axes_separated: \forall double *q,nc_ik_workspace *w,integer n,j;
+/*@ check lemma fk_configuration_axes_separated: \forall double *q,nc_ik_workspace *w,integer n,j;
       0 <= n <= 16 && 0 <= j < 16 && \separated(q+(0..15),w->axes[0..15]+(0..2)) ==>
       \separated(q+(0..n-1),w->axes[j]+(0..2));
 */
 
-/*@ lemma fk_configuration_origins_member: \forall double *q,nc_ik_workspace *w,integer row,column,index;
+/*@ check lemma fk_configuration_origins_member: \forall double *q,nc_ik_workspace *w,integer row,column,index;
       0 <= row < 16 && 0 <= column < 3 && 0 <= index < 16 &&
       \separated(q+(0..15),w->origins[0..15]+(0..2)) ==>
       q+index != &w->origins[row][column];
 */
-/*@ lemma fk_configuration_origins_separated: \forall double *q,nc_ik_workspace *w,integer n,j;
+/*@ check lemma fk_configuration_origins_separated: \forall double *q,nc_ik_workspace *w,integer n,j;
       0 <= n <= 16 && 0 <= j < 16 && \separated(q+(0..15),w->origins[0..15]+(0..2)) ==>
       \separated(q+(0..n-1),w->origins[j]+(0..2));
 */
 
-/*@ lemma fk_configuration_links_separated: \forall double *q,nc_ik_workspace *w,integer n,j;
+/*@ check lemma fk_configuration_links_separated: \forall double *q,nc_ik_workspace *w,integer n,j;
       0 <= n <= 16 && 0 <= j < 16 && \separated(q+(0..15),w->links+(0..15)) ==>
       \separated(q+(0..n-1),&w->links[j]);
 */
 
-/*@ lemma fk_configuration_three_array_initialized{L}: \forall double *v;
+/*@ check lemma fk_configuration_three_array_initialized{L}: \forall double *v;
       fk_configuration_initialized(v+0,3) ==> \initialized(v+(0..2));
 */
 
-/*@ lemma fk_vector_member_readable{L}: \forall double *q,integer n,k;
+/*@ check lemma fk_vector_member_readable{L}: \forall double *q,integer n,k;
       0 <= k < n <= 16 && \valid_read(q+(0..15)) ==> \valid_read(q+k);
 */
-/*@ lemma fk_configuration_three_array_member{L}: \forall double *v,integer k;
+/*@ check lemma fk_configuration_three_array_member{L}: \forall double *v,integer k;
       fk_configuration_initialized(v+0,3) && 0 <= k < 3 ==> \initialized(v+k);
 */
 
-/*@ lemma fk_workspace_origin_member_valid{L}: \forall nc_ik_workspace *w,integer j,k;
+/*@ check lemma fk_workspace_origin_member_valid{L}: \forall nc_ik_workspace *w,integer j,k;
       \valid(w) && 0 <= j < 16 && 0 <= k < 3 ==> \valid(&w->origins[j][k]);
 */
-/*@ lemma fk_model_kind_readable{L}: \forall nc_model *m,integer j;
+/*@ check lemma fk_model_kind_readable{L}: \forall nc_model *m,integer j;
       \valid_read(m) && 0 <= j < 16 ==> \valid_read(&m->joints[j].kind);
 */
-/*@ lemma fk_model_kind_initialized{L}: \forall nc_model *m,integer n,j;
+/*@ check lemma fk_model_kind_initialized{L}: \forall nc_model *m,integer n,j;
       fk_model_initialized(m,n) && 0 <= j < n ==> \initialized(&m->joints[j].kind);
 */
 
 /*@ predicate fk_current_vectors_initialized{L}(nc_ik_workspace *w, integer j) =
       \initialized(w->axes[j]+(0..2)) && \initialized(w->origins[j]+(0..2));
 */
-/*@ lemma pose_frame_current_vectors_initialization{L1,L2}: \forall nc_ik_workspace *w,nc_pose *out,integer j;
+/*@ check lemma pose_frame_current_vectors_initialization{L1,L2}: \forall nc_ik_workspace *w,nc_pose *out,integer j;
       pose_initialization_frame{L1,L2}(out) && fk_current_vectors_initialized{L1}(w,j) ==>
       fk_current_vectors_initialized{L2}(w,j);
 */
-/*@ lemma fk_cache_initialized_member{L}: \forall nc_ik_workspace *w,integer n,j;
+/*@ check lemma fk_cache_initialized_member{L}: \forall nc_ik_workspace *w,integer n,j;
       fk_cache_initialized(w,n) && 0 <= j < n ==>
       \initialized(w->links+j) && fk_current_vectors_initialized(w,j);
 */
-/*@ lemma vector3_frame_current_vectors_initialization{L1,L2}: \forall nc_ik_workspace *w,double *out,integer j;
+/*@ check lemma vector3_frame_current_vectors_initialization{L1,L2}: \forall nc_ik_workspace *w,double *out,integer j;
       vector3_initialization_frame{L1,L2}(out) && fk_current_vectors_initialized{L1}(w,j) ==>
       fk_current_vectors_initialized{L2}(w,j);
 */
-/*@ lemma pose_frame_cache_initialization{L1,L2}: \forall nc_ik_workspace *w,nc_pose *out,integer n;
+/*@ check lemma pose_frame_cache_initialization{L1,L2}: \forall nc_ik_workspace *w,nc_pose *out,integer n;
       pose_initialization_frame{L1,L2}(out) && fk_cache_initialized{L1}(w,n) ==>
       fk_cache_initialized{L2}(w,n);
 */
-/*@ lemma vector3_frame_cache_initialization{L1,L2}: \forall nc_ik_workspace *w,double *out,integer n;
+/*@ check lemma vector3_frame_cache_initialization{L1,L2}: \forall nc_ik_workspace *w,double *out,integer n;
       vector3_initialization_frame{L1,L2}(out) && fk_cache_initialized{L1}(w,n) ==>
       fk_cache_initialized{L2}(w,n);
 */
 
-/*@ lemma fk_cache_initialization_extend{L}: \forall nc_ik_workspace *w,integer n;
+/*@ check lemma fk_cache_initialization_extend{L}: \forall nc_ik_workspace *w,integer n;
       0 <= n < 16 && fk_cache_initialized(w,n) && fk_current_vectors_initialized(w,n) &&
       \initialized(w->links+n) ==> fk_cache_initialized(w,n+1);
 */
 
-/*@ lemma fk_vector3_initialized_member{L}: \forall double *v,integer k;
+/*@ check lemma fk_vector3_initialized_member{L}: \forall double *v,integer k;
       \initialized(v+(0..2)) && 0 <= k < 3 ==> \initialized(v+k);
 */
-/*@ lemma fk_current_vectors_from_members{L}: \forall nc_ik_workspace *w,integer j;
+/*@ check lemma fk_current_vectors_from_members{L}: \forall nc_ik_workspace *w,integer j;
       \initialized(&w->axes[j][0]) && \initialized(&w->axes[j][1]) && \initialized(&w->axes[j][2]) &&
       \initialized(&w->origins[j][0]) && \initialized(&w->origins[j][1]) && \initialized(&w->origins[j][2]) ==>
       fk_current_vectors_initialized(w,j);
 */
 
-/*@ lemma fk_rotation_row_range: \forall real a0,a1,a2,value,bound;
+/*@ check lemma fk_rotation_row_range: \forall real a0,a1,a2,value,bound;
       1 <= bound <= 1e23 && -bound <= a0 <= bound &&
       -bound <= a1 <= bound && -bound <= a2 <= bound &&
       \abs(value) <= 1.02*(\abs(a0)+\abs(a1)+\abs(a2))+1e-300 ==>
       -1e30 <= value <= 1e30;
 */
 
-/*@ lemma fk_rotation_scale_domain: \forall real scale;
+/*@ check lemma fk_rotation_scale_domain: \forall real scale;
       1 <= scale <= 1e22 ==> 1 <= 3.1*scale <= 1e23;
 */
 
@@ -914,84 +914,84 @@ int nc_box_step_seeded(uint32_t n, nc_ik_workspace *w, const int guess[NC_IK_MAX
         \valid_read(&w->links[j].p[k]) && \valid_read(&w->axes[j][k]) &&
         \valid_read(&w->origins[j][k]));
 */
-/*@ lemma fk_cache_readable_workspace{L}: \forall nc_ik_workspace *w,integer n;
+/*@ check lemma fk_cache_readable_workspace{L}: \forall nc_ik_workspace *w,integer n;
       0 <= n <= 16 && \valid_read(w) ==> fk_cache_readable(w,n);
 */
-/*@ lemma fk_cache_numeric_local_pose{L1,L2}: \forall nc_ik_workspace *w,nc_pose *out,integer n;
+/*@ check lemma fk_cache_numeric_local_pose{L1,L2}: \forall nc_ik_workspace *w,nc_pose *out,integer n;
       0 <= n <= 16 && fk_cache_readable{L1}(w,n) && \separated(w,out) &&
       pose_numeric_frame{L1,L2}(out) && fk_cache_numeric{L1}(w,n) ==>
       fk_cache_numeric{L2}(w,n);
 */
-/*@ lemma fk_cache_numeric_local_vector{L1,L2}: \forall nc_ik_workspace *w,double *out,integer n;
+/*@ check lemma fk_cache_numeric_local_vector{L1,L2}: \forall nc_ik_workspace *w,double *out,integer n;
       0 <= n <= 16 && \separated(w,out+(0..2)) &&
       vector3_numeric_frame{L1,L2}(out) && fk_cache_numeric{L1}(w,n) ==>
       fk_cache_numeric{L2}(w,n);
 */
-/*@ lemma fk_cache_numeric_axes_write{L1,L2}: \forall nc_ik_workspace *w,integer n;
+/*@ check lemma fk_cache_numeric_axes_write{L1,L2}: \forall nc_ik_workspace *w,integer n;
       0 <= n < 16 && vector3_numeric_frame{L1,L2}(\at(&w->axes[n][0],L1)) &&
       fk_cache_numeric{L1}(w,n) ==> fk_cache_numeric{L2}(w,n);
 */
-/*@ lemma fk_cache_numeric_origins_write{L1,L2}: \forall nc_ik_workspace *w,integer n;
+/*@ check lemma fk_cache_numeric_origins_write{L1,L2}: \forall nc_ik_workspace *w,integer n;
       0 <= n < 16 && vector3_numeric_frame{L1,L2}(\at(&w->origins[n][0],L1)) &&
       fk_cache_numeric{L1}(w,n) ==> fk_cache_numeric{L2}(w,n);
 */
-/*@ lemma fk_cache_numeric_link_write{L1,L2}: \forall nc_ik_workspace *w,integer n;
+/*@ check lemma fk_cache_numeric_link_write{L1,L2}: \forall nc_ik_workspace *w,integer n;
       0 <= n < 16 && fk_cache_readable{L1}(w,n) && pose_numeric_frame{L1,L2}(\at(&w->links[n],L1)) &&
       fk_cache_numeric{L1}(w,n) ==> fk_cache_numeric{L2}(w,n);
 */
-/*@ lemma fk_cache_numeric_end_write{L1,L2}: \forall nc_ik_workspace *w,integer n;
+/*@ check lemma fk_cache_numeric_end_write{L1,L2}: \forall nc_ik_workspace *w,integer n;
       0 <= n <= 16 && fk_cache_readable{L1}(w,n) && pose_numeric_frame{L1,L2}(\at(&w->end,L1)) &&
       fk_cache_numeric{L1}(w,n) ==> fk_cache_numeric{L2}(w,n);
 */
-/*@ lemma fk_cache_numeric_extend{L}: \forall nc_ik_workspace *w,integer n;
+/*@ check lemma fk_cache_numeric_extend{L}: \forall nc_ik_workspace *w,integer n;
       0 <= n < 16 && fk_cache_numeric(w,n) &&
       rotation_bounded(&w->links[n],1e30) && translation_bounded(&w->links[n],1e30) &&
       fk_vector_bounded(&w->axes[n][0],3,1e30) && fk_vector_bounded(&w->origins[n][0],3,1e30) ==>
       fk_cache_numeric(w,n+1);
 */
-/*@ lemma fk_cache_numeric_rotation_member{L}: \forall nc_ik_workspace *w,integer n,j,k;
+/*@ check lemma fk_cache_numeric_rotation_member{L}: \forall nc_ik_workspace *w,integer n,j,k;
       fk_cache_numeric(w,n) && 0 <= j < n && 0 <= k < 9 ==>
       \is_finite(w->links[j].r[k]) && -1e30 <= w->links[j].r[k] <= 1e30;
 */
-/*@ lemma fk_cache_numeric_vectors_member{L}: \forall nc_ik_workspace *w,integer n,j,k;
+/*@ check lemma fk_cache_numeric_vectors_member{L}: \forall nc_ik_workspace *w,integer n,j,k;
       fk_cache_numeric(w,n) && 0 <= j < n && 0 <= k < 3 ==>
       \is_finite(w->links[j].p[k]) && -1e30 <= w->links[j].p[k] <= 1e30 &&
       \is_finite(w->axes[j][k]) && -1e30 <= w->axes[j][k] <= 1e30 &&
       \is_finite(w->origins[j][k]) && -1e30 <= w->origins[j][k] <= 1e30;
 */
 
-/*@ lemma fk_vector_three_from_members{L}: \forall double *v,real bound;
+/*@ check lemma fk_vector_three_from_members{L}: \forall double *v,real bound;
       \is_finite(v[0]) && -bound <= v[0] <= bound &&
       \is_finite(v[1]) && -bound <= v[1] <= bound &&
       \is_finite(v[2]) && -bound <= v[2] <= bound ==>
       fk_vector_bounded(v,3,bound);
 */
 
-/*@ lemma fk_row_region_self: \forall integer n;
+/*@ check lemma fk_row_region_self: \forall integer n;
       0 <= n <= 16 ==>
       (\forall integer row,col; 0 <= row < n && 0 <= col <= 2 ==>
         (\exists integer witness; 0 <= witness < n &&
           3*witness <= col+3*row <= 2+3*witness));
 */
-/*@ lemma fk_row_region_cell: \forall integer n,row,col;
+/*@ check lemma fk_row_region_cell: \forall integer n,row,col;
       0 <= row < n && 0 <= col <= 2 ==>
       (\exists integer witness; 0 <= witness < n &&
         3*witness <= col+3*row <= 2+3*witness);
 */
-/*@ lemma fk_completed_row_member: \forall integer n,completed;
+/*@ check lemma fk_completed_row_member: \forall integer n,completed;
       1 <= completed <= n ==>
       (\exists integer witness; 0 <= witness < completed && witness < n &&
         completed <= 1+witness);
 */
 
-/*@ lemma fk_initialized_configuration_domain{L}: \forall nc_model *m, double *q, integer n;
+/*@ check lemma fk_initialized_configuration_domain{L}: \forall nc_model *m, double *q, integer n;
       fk_model_initialized(m,n) && fk_vector_bounded(q,n,1e6) ==>
       (\forall integer j; 0 <= j < n ==>
         \initialized(m->joints[j].axis+(0..2)) &&
         \is_finite(q[j]) && -1e6 <= q[j] <= 1e6);
 */
 
-/*@ lemma fk_initialized_configuration_domain_member{L}: \forall nc_model *m, double *q, integer n,j;
+/*@ check lemma fk_initialized_configuration_domain_member{L}: \forall nc_model *m, double *q, integer n,j;
       fk_model_initialized(m,n) && fk_vector_bounded(q,n,1e6) && 0 <= j < n ==>
       \initialized(m->joints[j].axis+(0..2)) &&
       \is_finite(q[j]) && -1e6 <= q[j] <= 1e6;
@@ -1008,28 +1008,28 @@ int nc_box_step_seeded(uint32_t n, nc_ik_workspace *w, const int guess[NC_IK_MAX
       (\forall integer k; 0 <= k < 9 ==> \valid_read(&p->r[k])) &&
       (\forall integer k; 0 <= k < 3 ==> \valid_read(&p->p[k]));
 */
-/*@ lemma fk_pose_equal_rows{A,B}: \forall nc_pose *p, integer i,j;
+/*@ check lemma fk_pose_equal_rows{A,B}: \forall nc_pose *p, integer i,j;
       fk_pose_numeric_equal{A,B}(p) && 0 <= i < 3 && 0 <= j < 3 ==>
       pose_row_inner{A}(p,i,j) == pose_row_inner{B}(p,i,j);
 */
-/*@ lemma fk_pose_equal_determinant{A,B}: \forall nc_pose *p;
+/*@ check lemma fk_pose_equal_determinant{A,B}: \forall nc_pose *p;
       fk_pose_numeric_equal{A,B}(p) ==>
       pose_determinant{A}(p) == pose_determinant{B}(p);
 */
-/*@ lemma fk_pose_equal_bounded{A,B}: \forall nc_pose *p;
+/*@ check lemma fk_pose_equal_bounded{A,B}: \forall nc_pose *p;
       fk_pose_numeric_equal{A,B}(p) && pose_bounded{A}(p) ==> pose_bounded{B}(p);
 */
-/*@ lemma fk_pose_equal_quality{A,B}: \forall nc_pose *p;
+/*@ check lemma fk_pose_equal_quality{A,B}: \forall nc_pose *p;
       fk_pose_numeric_equal{A,B}(p) && pose_quality{A}(p) ==> pose_quality{B}(p);
 */
-/*@ lemma fk_pose_readable_from_object{L}: \forall nc_pose *p;
+/*@ check lemma fk_pose_readable_from_object{L}: \forall nc_pose *p;
       \valid_read(p) ==> fk_pose_numeric_readable(p);
 */
-/*@ lemma fk_pose_frame_pose_equal{A,B}: \forall nc_pose *p, nc_pose *out;
+/*@ check lemma fk_pose_frame_pose_equal{A,B}: \forall nc_pose *p, nc_pose *out;
       fk_pose_numeric_readable{A}(p) && \separated(p,out) &&
       pose_numeric_frame{A,B}(out) ==> fk_pose_numeric_equal{A,B}(p);
 */
-/*@ lemma fk_vector_frame_pose_equal{A,B}: \forall nc_pose *p, double *out;
+/*@ check lemma fk_vector_frame_pose_equal{A,B}: \forall nc_pose *p, double *out;
       \separated(p,out+(0..2)) && vector3_numeric_frame{A,B}(out) ==>
       fk_pose_numeric_equal{A,B}(p);
 */
@@ -1049,48 +1049,48 @@ int nc_box_step_seeded(uint32_t n, nc_ik_workspace *w, const int guess[NC_IK_MAX
       (\forall integer k; 0 <= k < 3 ==> \valid_read(&j->axis[k])) &&
       \valid_read(&j->lower) && \valid_read(&j->upper);
 */
-/*@ lemma fk_joint_equal_quality{A,B}: \forall nc_joint *j;
+/*@ check lemma fk_joint_equal_quality{A,B}: \forall nc_joint *j;
       fk_joint_numeric_equal{A,B}(j) && joint_quality{A}(j) ==> joint_quality{B}(j);
 */
-/*@ lemma fk_joint_readable_from_object{L}: \forall nc_joint *j;
+/*@ check lemma fk_joint_readable_from_object{L}: \forall nc_joint *j;
       \valid_read(j) ==> fk_joint_numeric_readable(j);
 */
-/*@ lemma fk_pose_frame_joint_equal{A,B}: \forall nc_joint *j, nc_pose *out;
+/*@ check lemma fk_pose_frame_joint_equal{A,B}: \forall nc_joint *j, nc_pose *out;
       fk_joint_numeric_readable{A}(j) && \separated(j,out) &&
       \at(j->kind,A) == \at(j->kind,B) && pose_numeric_frame{A,B}(out) ==>
       fk_joint_numeric_equal{A,B}(j);
 */
-/*@ lemma fk_vector_frame_joint_equal{A,B}: \forall nc_joint *j, double *out;
+/*@ check lemma fk_vector_frame_joint_equal{A,B}: \forall nc_joint *j, double *out;
       \separated(j,out+(0..2)) && \at(j->kind,A) == \at(j->kind,B) &&
       vector3_numeric_frame{A,B}(out) ==> fk_joint_numeric_equal{A,B}(j);
 */
 
 
-/*@ lemma fk_pose_frame_pose_quality{A,B}: \forall nc_pose *p, nc_pose *out;
+/*@ check lemma fk_pose_frame_pose_quality{A,B}: \forall nc_pose *p, nc_pose *out;
       \valid_read{A}(p) && \separated(p,out) && pose_numeric_frame{A,B}(out) &&
       pose_quality{A}(p) ==> pose_quality{B}(p);
 */
-/*@ lemma fk_vector_frame_pose_quality{A,B}: \forall nc_pose *p, double *out;
+/*@ check lemma fk_vector_frame_pose_quality{A,B}: \forall nc_pose *p, double *out;
       \separated(p,out+(0..2)) && vector3_numeric_frame{A,B}(out) &&
       pose_quality{A}(p) ==> pose_quality{B}(p);
 */
-/*@ lemma fk_pose_frame_joint_quality{A,B}: \forall nc_joint *j, nc_pose *out;
+/*@ check lemma fk_pose_frame_joint_quality{A,B}: \forall nc_joint *j, nc_pose *out;
       \valid_read{A}(j) && \separated(j,out) &&
       \at(j->kind,A) == \at(j->kind,B) && pose_numeric_frame{A,B}(out) &&
       joint_quality{A}(j) ==> joint_quality{B}(j);
 */
-/*@ lemma fk_vector_frame_joint_quality{A,B}: \forall nc_joint *j, double *out;
+/*@ check lemma fk_vector_frame_joint_quality{A,B}: \forall nc_joint *j, double *out;
       \separated(j,out+(0..2)) && \at(j->kind,A) == \at(j->kind,B) &&
       vector3_numeric_frame{A,B}(out) && joint_quality{A}(j) ==> joint_quality{B}(j);
 */
 
-/*@ lemma fk_model_readable_member{L}: \forall nc_model *m, integer j;
+/*@ check lemma fk_model_readable_member{L}: \forall nc_model *m, integer j;
       \valid_read(m) && 0 <= j < 16 ==> fk_joint_numeric_readable(&m->joints[j]);
 */
-/*@ lemma fk_model_readable_tip{L}: \forall nc_model *m;
+/*@ check lemma fk_model_readable_tip{L}: \forall nc_model *m;
       \valid_read(m) ==> fk_pose_numeric_readable(&m->tip);
 */
-/*@ lemma fk_pose_frame_model_quality{A,B}: \forall nc_model *m, nc_pose *out;
+/*@ check lemma fk_pose_frame_model_quality{A,B}: \forall nc_model *m, nc_pose *out;
       \valid_read{A}(m) && \separated(m,out) &&
       \at(m->count,A) == \at(m->count,B) &&
       (\forall integer j; 0 <= j < \at(m->count,A) ==>
@@ -1098,7 +1098,7 @@ int nc_box_step_seeded(uint32_t n, nc_ik_workspace *w, const int guess[NC_IK_MAX
       pose_numeric_frame{A,B}(out) && model_quality{A}(m) ==>
       model_quality{B}(m);
 */
-/*@ lemma fk_vector_frame_model_quality{A,B}: \forall nc_model *m, double *out;
+/*@ check lemma fk_vector_frame_model_quality{A,B}: \forall nc_model *m, double *out;
       \valid_read{A}(m) && \separated(m,out+(0..2)) &&
       \at(m->count,A) == \at(m->count,B) &&
       (\forall integer j; 0 <= j < \at(m->count,A) ==>
@@ -1107,17 +1107,17 @@ int nc_box_step_seeded(uint32_t n, nc_ik_workspace *w, const int guess[NC_IK_MAX
       model_quality{B}(m);
 */
 
-/*@ lemma fk_model_axes_separated{L}: \forall nc_model *m, nc_ik_workspace *w, integer j;
+/*@ check lemma fk_model_axes_separated{L}: \forall nc_model *m, nc_ik_workspace *w, integer j;
       \separated(m,w) && 0 <= j < 16 ==> \separated(m,w->axes[j]+(0..2));
 */
-/*@ lemma fk_model_origins_separated{L}: \forall nc_model *m, nc_ik_workspace *w, integer j;
+/*@ check lemma fk_model_origins_separated{L}: \forall nc_model *m, nc_ik_workspace *w, integer j;
       \separated(m,w) && 0 <= j < 16 ==> \separated(m,w->origins[j]+(0..2));
 */
-/*@ lemma fk_model_link_separated{L}: \forall nc_model *m, nc_ik_workspace *w, integer j;
+/*@ check lemma fk_model_link_separated{L}: \forall nc_model *m, nc_ik_workspace *w, integer j;
       \separated(m,w) && 0 <= j < 16 ==> \separated(m,&w->links[j]);
 */
 
-/*@ lemma fk_identity_rotation_member{L}: \forall nc_pose *p, integer k;
+/*@ check lemma fk_identity_rotation_member{L}: \forall nc_pose *p, integer k;
       (\forall integer j; 0 <= j < 9 ==> \is_finite(p->r[j])) &&
       (\forall integer j; 0 <= j < 9 ==> p->r[j] == (j % 4 == 0 ? 1.0 : 0.0)) &&
       0 <= k < 9 ==>
@@ -1148,21 +1148,21 @@ int nc_box_step_seeded(uint32_t n, nc_ik_workspace *w, const int guess[NC_IK_MAX
       \forall integer j; 0 <= j < n ==>
         fk_trace_equal(\at(w->links[j],A),\at(w->links[j],B));
 */
-/*@ lemma trace_cache_equal_transitive{A,B,C}: \forall nc_ik_workspace *w,integer n;
+/*@ check lemma trace_cache_equal_transitive{A,B,C}: \forall nc_ik_workspace *w,integer n;
       fk_trace_cache_equal{A,B}(w,n) && fk_trace_cache_equal{B,C}(w,n) ==>
       fk_trace_cache_equal{A,C}(w,n);
 */
-/*@ lemma trace_cache_pose_frame{A,B}: \forall nc_ik_workspace *w,nc_pose *out,integer n;
+/*@ check lemma trace_cache_pose_frame{A,B}: \forall nc_ik_workspace *w,nc_pose *out,integer n;
       0 <= n <= 16 && \valid_read{A}(w) &&
       \separated(\at(&w->links[0],A)+(0..n-1),out) && pose_numeric_frame{A,B}(out) ==>
       fk_trace_cache_equal{A,B}(w,n);
 */
-/*@ lemma trace_cache_vector_frame{A,B}: \forall nc_ik_workspace *w,double *out,integer n;
+/*@ check lemma trace_cache_vector_frame{A,B}: \forall nc_ik_workspace *w,double *out,integer n;
       0 <= n <= 16 && \valid_read{A}(w) &&
       \separated(\at(&w->links[0],A)+(0..n-1),out+(0..2)) && vector3_numeric_frame{A,B}(out) ==>
       fk_trace_cache_equal{A,B}(w,n);
 */
-/*@ lemma trace_model_equal_projection{A,B}: \forall nc_model *m,double *q,integer n,j;
+/*@ check lemma trace_model_equal_projection{A,B}: \forall nc_model *m,double *q,integer n,j;
       fk_trace_model_equal{A,B}(m,q,n) && 0 <= j < n ==>
       fk_trace_equal(\at(m->joints[j].origin,A),\at(m->joints[j].origin,B)) &&
       \at((real)m->joints[j].axis[0],A) == \at((real)m->joints[j].axis[0],B) &&
@@ -1171,24 +1171,24 @@ int nc_box_step_seeded(uint32_t n, nc_ik_workspace *w, const int guess[NC_IK_MAX
       \at(m->joints[j].kind,A) == \at(m->joints[j].kind,B) &&
       \at((real)q[j],A) == \at((real)q[j],B);
 */
-/*@ lemma trace_model_equal_transitive{A,B,C}: \forall nc_model *m,double *q,integer n;
+/*@ check lemma trace_model_equal_transitive{A,B,C}: \forall nc_model *m,double *q,integer n;
       fk_trace_model_equal{A,B}(m,q,n) && fk_trace_model_equal{B,C}(m,q,n) ==>
       fk_trace_model_equal{A,C}(m,q,n);
 */
-/*@ lemma trace_model_pose_frame{A,B}: \forall nc_model *m,double *q,nc_pose *out,integer n;
+/*@ check lemma trace_model_pose_frame{A,B}: \forall nc_model *m,double *q,nc_pose *out,integer n;
       0 <= n <= 16 && \valid_read{A}(m) && \valid_read{A}(q+(0..15)) &&
       \separated(m,out) && \separated(q+(0..15),out) &&
       fk_trace_model_ints{A,B}(m,n) && pose_numeric_frame{A,B}(out) ==>
       fk_trace_model_equal{A,B}(m,q,n);
 */
-/*@ lemma trace_model_vector_frame{A,B}: \forall nc_model *m,double *q,*out,integer n;
+/*@ check lemma trace_model_vector_frame{A,B}: \forall nc_model *m,double *q,*out,integer n;
       0 <= n <= 16 && \valid_read{A}(m) && \valid_read{A}(q+(0..15)) &&
       \separated(m,out+(0..2)) && \separated(q+(0..15),out+(0..2)) &&
       fk_trace_model_ints{A,B}(m,n) && vector3_numeric_frame{A,B}(out) ==>
       fk_trace_model_equal{A,B}(m,q,n);
 */
 
-/*@ lemma trace_cache_equal_member{A,B}: \forall nc_ik_workspace *w,integer n,j;
+/*@ check lemma trace_cache_equal_member{A,B}: \forall nc_ik_workspace *w,integer n,j;
       fk_trace_cache_equal{A,B}(w,n) && 0 <= j < n ==>
       fk_trace_equal(\at(w->links[j],A),\at(w->links[j],B));
 */
@@ -1198,18 +1198,18 @@ int nc_box_step_seeded(uint32_t n, nc_ik_workspace *w, const int guess[NC_IK_MAX
       \at((real)p[1],A) == \at((real)p[1],B) &&
       \at((real)p[2],A) == \at((real)p[2],B);
 */
-/*@ lemma trace_axis_pose_frame{A,B}: \forall double *p,nc_pose *out;
+/*@ check lemma trace_axis_pose_frame{A,B}: \forall double *p,nc_pose *out;
       \valid_read{A}(p+(0..2)) && \separated(p+(0..2),out) && pose_numeric_frame{A,B}(out) ==>
       fk_trace_axis_equal{A,B}(p);
 */
-/*@ lemma trace_axis_vector_frame{A,B}: \forall double *p,*out;
+/*@ check lemma trace_axis_vector_frame{A,B}: \forall double *p,*out;
       \separated(p+(0..2),out+(0..2)) && vector3_numeric_frame{A,B}(out) ==>
       fk_trace_axis_equal{A,B}(p);
 */
-/*@ lemma trace_axis_equal_transitive{A,B,C}: \forall double *p;
+/*@ check lemma trace_axis_equal_transitive{A,B,C}: \forall double *p;
       fk_trace_axis_equal{A,B}(p) && fk_trace_axis_equal{B,C}(p) ==> fk_trace_axis_equal{A,C}(p);
 */
 
-/*@ lemma trace_pose_separation_symmetric: \forall nc_pose *a,*b;
+/*@ check lemma trace_pose_separation_symmetric: \forall nc_pose *a,*b;
       \separated(a,b) ==> \separated(b,a);
 */
