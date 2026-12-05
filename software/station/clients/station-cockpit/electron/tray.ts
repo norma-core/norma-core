@@ -54,50 +54,58 @@ export class CockpitTray {
   }
 
   /**
-   * Whether the tray is still there. Electron destroys a tray itself as the app goes, and a picture the page sent
-   * just before can arrive after: a tray it destroyed threw ("Tray is destroyed") in a dialog over the quitting app.
+   * Changes the tray, unless it is gone. The app destroys it as it quits (`before-quit`), and a quit asked over Node's
+   * inspector, as Playwright and the e2e ask it, runs where it interrupts the JavaScript running: between two lines of
+   * a paint. The paint then met a destroyed tray, and the quit ended in a dialog ("Tray is destroyed").
    */
-  private get gone(): boolean {
-    return this.tray.isDestroyed();
+  private change(make: (tray: Tray) => void): void {
+    try {
+      if (!this.tray.isDestroyed()) {
+        make(this.tray);
+      }
+    } catch (error) {
+      if (!this.tray.isDestroyed()) {
+        throw error;
+      }
+    }
   }
 
   /** Shows what the page painted. */
   show(picture: unknown): void {
-    if (this.gone) {
-      return;
-    }
     if (!isPicture(picture)) {
       console.warn('[tray] the page sent no picture it could show');
       return;
     }
     const shown = picture as TrayPicture;
-    this.painted = true;
-    this.frames = [imageOf(shown.icon), ...(shown.pulse === undefined ? [] : [imageOf(shown.pulse)])];
-    this.shown = 0;
-    this.tray.setImage(this.frames[0]!);
-    this.pulse(this.frames.length > 1);
-    this.tray.setToolTip(shown.tooltip);
-    this.tray.setContextMenu(Menu.buildFromTemplate(templateOf(shown.menu, imageOf, this.act)));
+    this.change((tray) => {
+      this.painted = true;
+      this.frames = [imageOf(shown.icon), ...(shown.pulse === undefined ? [] : [imageOf(shown.pulse)])];
+      this.shown = 0;
+      tray.setImage(this.frames[0]!);
+      this.pulse(this.frames.length > 1);
+      tray.setToolTip(shown.tooltip);
+      tray.setContextMenu(Menu.buildFromTemplate(templateOf(shown.menu, imageOf, this.act)));
+    });
   }
 
   /** Shows the app's own icon and the plainest menu: before the page has painted, and (`pageGone`) after the page went. */
   plain(start: string | undefined, pageGone = false): void {
-    if (this.gone || (this.painted && !pageGone)) {
+    if (this.painted && !pageGone) {
       return;
     }
-    this.painted = false;
-    this.frames = [];
-    this.pulse(false);
-    this.tray.setImage(squareIcon());
-    this.tray.setToolTip('NormaCore Cockpit');
-    this.tray.setContextMenu(Menu.buildFromTemplate(templateOf(fallbackRows(start), imageOf, this.act)));
+    this.change((tray) => {
+      this.painted = false;
+      this.frames = [];
+      this.pulse(false);
+      tray.setImage(squareIcon());
+      tray.setToolTip('NormaCore Cockpit');
+      tray.setContextMenu(Menu.buildFromTemplate(templateOf(fallbackRows(start), imageOf, this.act)));
+    });
   }
 
   destroy(): void {
     this.pulse(false);
-    if (!this.gone) {
-      this.tray.destroy();
-    }
+    this.change((tray) => tray.destroy());
   }
 
   /** Turns from one frame to the other while something pulses. */
@@ -108,12 +116,12 @@ export class CockpitTray {
     }
     if (on) {
       this.timer = setInterval(() => {
-        if (this.gone) {
+        if (this.tray.isDestroyed()) {
           this.pulse(false);
           return;
         }
         this.shown = (this.shown + 1) % this.frames.length;
-        this.tray.setImage(this.frames[this.shown]!);
+        this.change((tray) => tray.setImage(this.frames[this.shown]!));
       }, PULSE_MS);
       this.timer.unref();
     }
