@@ -14,6 +14,7 @@ import {
   usbvideo,
   vesc_trampa,
   victron_smartsolar_mppt,
+  wifi_lamp,
   yahboom_dogzilla_lite,
 } from './proto/proto.js';
 import { leaveOut, type LeftOut } from './fields.js';
@@ -92,6 +93,10 @@ export function decodeQueueData(
       return pwm_output.RxEnvelope.decode(data);
     case drivers.QueueDataType.QDT_PWM_OUTPUT_TX:
       return pwm_output.TxEnvelope.decode(data);
+    case drivers.QueueDataType.QDT_WIFI_LAMP_RX:
+      return wifi_lamp.RxEnvelope.decode(data);
+    case drivers.QueueDataType.QDT_WIFI_LAMP_TX:
+      return wifi_lamp.TxEnvelope.decode(data);
     default:
       if (isNormvlaQueue(queueId)) {
         return normvla.Frame.decode(data);

@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { BULK_QUEUE_TYPES } from './frame.js';
 import { decodeQueueData } from './decoders.js';
-import { drivers, normvla, st3215, sysinfo } from './proto/proto.js';
+import { drivers, normvla, st3215, sysinfo, wifi_lamp } from './proto/proto.js';
+import { extractSignals } from './signals.js';
 
 describe('decodeQueueData', () => {
   it("reads the arm's inference frames under the queue name the station gives them, with or without a prefix", () => {
@@ -47,6 +48,29 @@ describe('decodeQueueData', () => {
     expect(brief.data?.processes ?? []).toEqual([]);
     const whole = decodeQueueData('/7f3a/system/rx', drivers.QueueDataType.QDT_SYSTEM, payload, { systemLists: true }) as sysinfo.Envelope;
     expect(whole.data?.processes?.map((process) => process.name)).toEqual(['systemd']);
+  });
+
+  it("reads the Wi-Fi lamp's state and the commands sent to it, and the numbers in them become signals", () => {
+    // Catches a client without these decoders: a station with the lamp then had a queue in every frame that the console
+    // called "of a kind this console cannot decode", and nothing of the lamp was shown.
+    const rx = Uint8Array.from(
+      wifi_lamp.RxEnvelope.encode(
+        wifi_lamp.RxEnvelope.fromObject({
+          signalType: wifi_lamp.WifiLampSignalType.WIFI_LAMP_STATE,
+          address: '192.0.2.10',
+          online: true,
+          state: { torque: true, joints: [{ name: 'yaw', id: 1, ok: true, deg: 12.5, temp: 31 }], light: { ok: true, bri: 128 }, chipTemp: 41.5 },
+        }),
+      ).finish(),
+    );
+    const read = decodeQueueData('/7f3a/wifi-lamp/192.0.2.10/rx', drivers.QueueDataType.QDT_WIFI_LAMP_RX, rx);
+    expect(read).toMatchObject({ address: '192.0.2.10', online: true, state: { torque: true, joints: [{ name: 'yaw', deg: 12.5 }], light: { bri: 128 } } });
+    const signals = new Map(extractSignals(read).map((signal) => [signal.path, signal.value]));
+    expect(signals.get('state.joints[0].deg')).toBe(12.5);
+    expect(signals.get('state.chipTemp')).toBe(41.5);
+
+    const tx = Uint8Array.from(wifi_lamp.TxEnvelope.encode(wifi_lamp.TxEnvelope.fromObject({ target: '192.0.2.10' })).finish());
+    expect(decodeQueueData('/7f3a/wifi-lamp/tx', drivers.QueueDataType.QDT_WIFI_LAMP_TX, tx)).toMatchObject({ target: '192.0.2.10' });
   });
 
   it("reads a servo bus's raw receive traffic when it is asked for, and leaves it alone otherwise", () => {
