@@ -879,3 +879,15 @@ function timelineInput(timeline: Timeline): TimelineInput {
     loading: timeline.loading,
   };
 }
+
+/**
+ * Withdraws agent motion from one site, or from every site where none is named: a person's change, from the Motion
+ * panel or the tray, logged as each site's.
+ */
+export function withdrawMotion(sites: readonly SiteModel[], site?: string): void {
+  for (const each of sites) {
+    if (site === undefined || each.id === site) {
+      each.allowMotion(false);
+    }
+  }
+}

@@ -129,6 +129,17 @@
       agentOpen = false;
     }
   }
+
+  // The tray's Agents and Motion lines open their drawers, with the window shown.
+  $effect(() =>
+    window.cockpit?.tray?.onAction((action) => {
+      if (action.do === 'open') {
+        signalsOpen = false;
+        agentOpen = action.drawer === 'agent';
+        motionOpen = action.drawer === 'motion';
+      }
+    }),
+  );
   // The numbers an operator glances at, as the bar shows them.
   const numbers = $derived({
     fps: status?.fps === null || status === undefined ? '—' : (status.fps ?? NaN).toFixed(1),

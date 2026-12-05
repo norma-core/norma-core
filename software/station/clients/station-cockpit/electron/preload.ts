@@ -1,7 +1,9 @@
 import { contextBridge, ipcRenderer } from 'electron';
 // Type only: a sandboxed preload cannot load other files, so nothing may be
 // imported here at run time. Keep the shape in step with shared/bridge.ts.
-import type { AgentAnswer, AgentCall, AgentLinkInfo, CockpitAgent, CockpitBridge } from '../shared/bridge';
+import type { AgentAnswer, AgentCall, AgentLinkInfo, CockpitAgent, CockpitBridge, CockpitTray } from '../shared/bridge';
+import type { AgentCaller } from '../shared/callers';
+import type { TrayAction, TrayPicture } from '../shared/tray';
 
 /** The main process names the link in the renderer's arguments, where nothing else may tell the preload of it. */
 const AGENT_FLAG = '--cockpit-agent';
@@ -70,7 +72,34 @@ if (process.argv.includes(AGENT_FLAG)) {
   // the moment it is up, and the console takes a moment to start.
   let listening: ((call: AgentCall) => void) | null = null;
   const early: AgentCall[] = [];
+  // Whether the window can be seen, and who calls: kept for a page that asks after they were told.
+  let seen = true;
+  let seenHandler: ((seen: boolean) => void) | null = null;
+  ipcRenderer.on('cockpit:seen', (_event, now: boolean) => {
+    seen = now;
+    seenHandler?.(now);
+  });
+  let callers: AgentCaller[] = [];
+  let callersHandler: ((callers: AgentCaller[]) => void) | null = null;
+  ipcRenderer.on('cockpit:callers', (_event, now: AgentCaller[]) => {
+    callers = now;
+    callersHandler?.(now);
+  });
   const agent: CockpitAgent = {
+    onSeen: (handler) => {
+      seenHandler = handler;
+      handler(seen);
+      return () => {
+        seenHandler = null;
+      };
+    },
+    onCallers: (handler) => {
+      callersHandler = handler;
+      handler(callers);
+      return () => {
+        callersHandler = null;
+      };
+    },
     onCall: (handler) => {
       listening = handler;
       for (const call of early.splice(0)) {
@@ -95,6 +124,26 @@ if (process.argv.includes(AGENT_FLAG)) {
     }
   });
   bridge.agent = agent;
+
+  // The tray: the page publishes what it is to show, and is handed what is chosen in it that is the page's to do.
+  const acting = new Set<(action: TrayAction) => void>();
+  ipcRenderer.on('cockpit:tray-action', (_event, action: TrayAction) => {
+    for (const handler of acting) {
+      handler(action);
+    }
+  });
+  const tray: CockpitTray = {
+    publish: (picture: TrayPicture) => {
+      ipcRenderer.send('cockpit:tray', picture);
+    },
+    onAction: (handler) => {
+      acting.add(handler);
+      return () => {
+        acting.delete(handler);
+      };
+    },
+  };
+  bridge.tray = tray;
 }
 
 contextBridge.exposeInMainWorld('cockpit', bridge);

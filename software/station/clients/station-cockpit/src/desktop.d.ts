@@ -15,6 +15,15 @@ interface CockpitAgent {
   onCall(handler: (call: AgentCall) => void): () => void;
   reply(id: number, answer: AgentAnswer): void;
   event(name: string, detail: unknown): void;
+  /** Whether the window can be seen (shown, and not minimised), at once and when it changes. */
+  onSeen(handler: (seen: boolean) => void): () => void;
+  /** Who has called the link lately, at once and when it changes. */
+  onCallers(handler: (callers: import('../shared/callers.ts').AgentCaller[]) => void): () => void;
+}
+
+interface CockpitTray {
+  publish(picture: import('../shared/tray.ts').TrayPicture): void;
+  onAction(handler: (action: import('../shared/tray.ts').TrayAction) => void): () => void;
 }
 
 /**
@@ -43,6 +52,8 @@ interface CockpitBridge {
   onFullScreen?(handler: (full: boolean) => void): () => void;
   /** Present only where the agent link is on: always, unless the app is started with `COCKPIT_AGENT=0`. */
   agent?: CockpitAgent;
+  /** Present with the agent link: the tray comes with it. */
+  tray?: CockpitTray;
 }
 
 interface Window {

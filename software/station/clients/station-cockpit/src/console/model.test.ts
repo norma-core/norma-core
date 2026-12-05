@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { drivers, History, NormFsClient, type Frame, type IndexEntry, type StationStats } from '@normacore/station-client';
 import { MockStation, appendSyntheticFrame } from '@normacore/station-client/testing';
 import { ConsoleModel } from './model.svelte.ts';
-import { SiteModel } from './site.svelte.ts';
+import { SiteModel, withdrawMotion } from './site.svelte.ts';
 import { StationSession } from '../session/station.svelte.ts';
 import { DEFAULT_THEME } from '../hud/themes.ts';
 import type { HudTheme } from '../hud/theme.ts';
@@ -438,6 +438,25 @@ describe('every change to what the console shows is logged where it is made', ()
     expect(change).toMatchObject({ change: 3, by: 'agent' });
     expect(change!.changed.map((changed) => changed.camera ?? changed.panel)).toEqual(expect.arrayContaining(['close', 'bench close']));
     benchA!.stop();
+  });
+
+  it('withdraws Motion from one site or from every site, as a person, and logs only what it changed', () => {
+    const { sites, changes } = consoleOf('bench-a', 'bench-b');
+    const [benchA, benchB] = sites;
+    benchA!.allowMotion(true);
+    benchB!.allowMotion(true);
+    // The tray's line for one site turns that site's off.
+    withdrawMotion(sites, 'bench-b');
+    expect([benchA!.motionAllowed, benchB!.motionAllowed]).toEqual([true, false]);
+    // The tray's line for every site, and the Motion panel's button, turn off what is on; a site already off is no change.
+    withdrawMotion(sites);
+    expect(benchA!.motionAllowed).toBe(false);
+    expect(changes().map((change) => [change.by, change.changed[0]!.site, change.changed[0]!.said])).toEqual([
+      ['person', 'bench-a', 'Motion is allowed: an agent may move its servos'],
+      ['person', 'bench-b', 'Motion is allowed: an agent may move its servos'],
+      ['person', 'bench-b', 'Motion is withdrawn: an agent may not move its servos'],
+      ['person', 'bench-a', 'Motion is withdrawn: an agent may not move its servos'],
+    ]);
   });
 
   it('logs lanes, the bench and the library where each is changed', () => {

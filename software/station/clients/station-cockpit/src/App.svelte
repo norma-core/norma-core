@@ -5,6 +5,7 @@
   import Connect from './components/Connect.svelte';
   import { agentScreen, agentWorld, attachAgentLink } from './agent/link.ts';
   import { ConsoleModel } from './console/model.svelte.ts';
+  import { withdrawMotion } from './console/site.svelte.ts';
   import { themeFromParams } from './hud/themes.ts';
   import { parseTree } from './layout/tree.ts';
   import { loadSites, saveSites } from './lib/sites.ts';
@@ -69,6 +70,17 @@
   $effect(() => {
     saveSites(model.sites.map((site) => site.address));
   });
+
+  // What a person chooses in the tray that is the console's to do: Motion off, as the Motion panel turns it off, or a site shown.
+  $effect(() =>
+    window.cockpit?.tray?.onAction((action) => {
+      if (action.do === 'motion-off') {
+        withdrawMotion(model.sites, action.site);
+      } else if (action.do === 'site' && model.site(action.site) !== undefined) {
+        model.currentId = action.site;
+      }
+    }),
+  );
 
   // The app launched again with a station names it as another site of this console, where its window is still open.
   $effect(() => window.cockpit?.openSites?.((addresses: string[]) => {

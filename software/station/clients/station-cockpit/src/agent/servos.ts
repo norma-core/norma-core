@@ -69,6 +69,32 @@ import {
 
 /** Sites with a move or a release in flight: one at a time, so two agents cannot interleave writes on one bus. */
 const busy = new Set<string>();
+const busyTold = new Set<() => void>();
+
+/** Notes that a site's move or release began or ended, and tells whoever watches (the tray). */
+function markBusy(site: string, running: boolean): void {
+  if (running) {
+    busy.add(site);
+  } else {
+    busy.delete(site);
+  }
+  for (const told of busyTold) {
+    told();
+  }
+}
+
+/** The sites with a move or a release running now, by their ids. */
+export function movesRunning(): ReadonlySet<string> {
+  return busy;
+}
+
+/** Told whenever a move or a release begins or ends on any site; returns what stops it. */
+export function onMovesRunning(told: () => void): () => void {
+  busyTold.add(told);
+  return () => {
+    busyTold.delete(told);
+  };
+}
 
 const ok = (result: unknown): AgentAnswer => ({ ok: true, result });
 const fail = (message: string): AgentAnswer => ({ ok: false, error: { message } });
@@ -689,7 +715,7 @@ async function move(world: World, params: unknown, site?: string, timing?: Motio
     return fail(`a servo move is already running on site ${at.id}; wait for it to finish or turn motion off`);
   }
   const { asked, inDegrees } = named;
-  busy.add(at.id);
+  markBusy(at.id, true);
   const startedMs = world.changes().now();
   try {
     const outcome = await moveMotor(stationOf(servos), asked, timing);
@@ -725,7 +751,7 @@ async function move(world: World, params: unknown, site?: string, timing?: Motio
       ...(receipt ? { receipt } : {}),
     });
   } finally {
-    busy.delete(at.id);
+    markBusy(at.id, false);
   }
 }
 
@@ -747,7 +773,7 @@ async function pose(world: World, params: unknown, site?: string, timing?: Motio
     return fail(`a servo move is already running on site ${at.id}; wait for it to finish or turn motion off`);
   }
   const { asked, plan } = named;
-  busy.add(at.id);
+  markBusy(at.id, true);
   const startedMs = world.changes().now();
   try {
     // A plan goes in its chains, one after another; poses said go as one.
@@ -833,7 +859,7 @@ async function pose(world: World, params: unknown, site?: string, timing?: Motio
       ...(receipt ? { receipt } : {}),
     });
   } finally {
-    busy.delete(at.id);
+    markBusy(at.id, false);
   }
 }
 
@@ -899,7 +925,7 @@ async function release(world: World, params: unknown, site?: string, timing?: Mo
     return fail(`a servo move is already running on site ${at.id}; wait for it to finish or turn motion off`);
   }
   const { asked } = named;
-  busy.add(at.id);
+  markBusy(at.id, true);
   const startedMs = world.changes().now();
   try {
     const outcome = await releaseMotors(stationOf(servos), asked, timing);
@@ -929,7 +955,7 @@ async function release(world: World, params: unknown, site?: string, timing?: Mo
       ...(receipt ? { receipt } : {}),
     });
   } finally {
-    busy.delete(at.id);
+    markBusy(at.id, false);
   }
 }
 

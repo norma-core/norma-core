@@ -4,6 +4,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { DEFAULT_PORT, startAgentLink, type AgentLink } from './agent';
 import type { AgentAnswer, AgentLinkInfo } from '../shared/bridge';
+import type { AgentCaller } from '../shared/callers';
 import { BUTTONS_AT, buttonsInPage } from '../shared/window-frame';
 import type { Capture } from './mcp';
 import { stationsIn } from './stations';
@@ -103,6 +104,23 @@ function tellFullScreen(window: BrowserWindow): void {
   }
 }
 
+/**
+ * Tells the page whether its window can be seen: shown and not minimised. The page cannot tell for itself, since a page
+ * that draws unseen is told it is visible; it draws less while unseen, and at once more when an agent calls.
+ */
+function tellSeen(window: BrowserWindow): void {
+  if (!window.isDestroyed()) {
+    window.webContents.send('cockpit:seen', window.isVisible() && !window.isMinimized());
+  }
+}
+
+/** Tells the page who has called the link lately, for the tray. */
+function tellCallers(window: BrowserWindow, callers: AgentCaller[] = agentLink?.callers() ?? []): void {
+  if (!window.isDestroyed()) {
+    window.webContents.send('cockpit:callers', callers);
+  }
+}
+
 function tellEveryWindow(): void {
   for (const window of BrowserWindow.getAllWindows()) {
     tellAgentLink(window);
@@ -176,7 +194,12 @@ function startTheAgentLink(): void {
     const window = BrowserWindow.getAllWindows().find((at) => !at.isDestroyed());
     return window ? askConsole(window, method, params, site, atMs) : Promise.resolve({ ok: false, error: { message: 'the console has no window open' } });
   };
-  startAgentLink({ userData, call, port: agentPort, server: { name: 'station-cockpit', version: consoleVersion() }, capture: captureScreen })
+  const onCallers = (callers: AgentCaller[]): void => {
+    for (const window of BrowserWindow.getAllWindows()) {
+      tellCallers(window, callers);
+    }
+  };
+  startAgentLink({ userData, call, port: agentPort, server: { name: 'station-cockpit', version: consoleVersion() }, capture: captureScreen, onCallers })
     .then((link) => {
       agentLink = link;
       agentInfo = { state: 'on', url: link.url, guide: link.guide, start: link.start, mcp: link.mcp };
@@ -351,7 +374,13 @@ function createWindow(initial: WindowState, stations: string[] = stationsIn(proc
   window.webContents.on('did-finish-load', () => {
     tellAgentLink(window);
     tellFullScreen(window);
+    tellSeen(window);
+    tellCallers(window);
   });
+  window.on('show', () => tellSeen(window));
+  window.on('hide', () => tellSeen(window));
+  window.on('minimize', () => tellSeen(window));
+  window.on('restore', () => tellSeen(window));
   window.on('enter-full-screen', () => tellFullScreen(window));
   window.on('leave-full-screen', () => tellFullScreen(window));
 

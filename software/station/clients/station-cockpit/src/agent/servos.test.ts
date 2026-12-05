@@ -7,7 +7,7 @@ import { placeOf } from '../bench/place.ts';
 import type { MotionTiming } from '../bench/motion.ts';
 import type { BenchWorld, SiteWorld, StationForAgent, ServoWorld, World } from './methods.ts';
 import type { NamedRobot } from './names.ts';
-import { servoCall } from './servos.ts';
+import { movesRunning, onMovesRunning, servoCall } from './servos.ts';
 import { forgetPlans } from './plan.ts';
 import { ChangeLog } from '../console/changes.ts';
 import { Holding } from './held.ts';
@@ -376,7 +376,32 @@ describe('servos.move and servos.release', () => {
     expect(there).not.toHaveProperty('receipt');
     expect(there.words).toContain('already at 2000');
   });
+
+  it('says which sites have a move running while it runs, for the tray, and tells whoever watches as it begins and ends', async () => {
+    const seen: string[][] = [];
+    const stop = onMovesRunning(() => seen.push([...movesRunning()]));
+    let during: string[] = [];
+    const servos: ServoWorld = {
+      ...servosFor(true),
+      enqueue: async () => {
+        during = [...movesRunning()];
+        return [];
+      },
+    };
+    await servoCall('servos.release', { bus: 'SER', motor: 1 }, worldWith({ ...servos, facts: () => heldFacts() }));
+    stop();
+    expect(during).toEqual(['bench-a']);
+    expect(seen).toEqual([['bench-a'], []]);
+    expect(movesRunning().size).toBe(0);
+  });
 });
+
+/** The sample facts with motor 1 holding, so that letting it go writes to it. */
+function heldFacts(): StationFacts {
+  const held = structuredClone(facts);
+  held.servoDevices[0]!.buses[0]!.motors[0]!.live!.torque = true;
+  return held;
+}
 
 /** Fast enough to test with, for a station that is where it is sent the moment it is written to. */
 const FAST: MotionTiming = { pollMs: 1, armMs: 50, writeMs: 1, settleMs: 500, holdMs: 50, releaseMs: 50, nudgeLimit: 3, travelScale: 0 };

@@ -11,7 +11,7 @@
    * what would be allowed, the second confirms it.
    */
   import { onDestroy } from 'svelte';
-  import type { SiteModel } from '../console/site.svelte.ts';
+  import { withdrawMotion, type SiteModel } from '../console/site.svelte.ts';
 
   let { sites }: { sites: SiteModel[] } = $props();
 
@@ -40,9 +40,7 @@
   }
 
   function refuseAll(): void {
-    for (const site of sites) {
-      site.allowMotion(false);
-    }
+    withdrawMotion(sites);
     arming = null;
     clearTimeout(timer);
   }

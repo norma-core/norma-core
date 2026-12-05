@@ -10,6 +10,8 @@
  * The main process decides who may call; the renderer only answers.
  */
 import type { ConsoleStamp } from './console-stamp.ts';
+import type { AgentCaller } from './callers.ts';
+import type { TrayAction, TrayPicture } from './tray.ts';
 
 export interface AgentCall {
   id: number;
@@ -45,6 +47,21 @@ export interface CockpitAgent {
   reply(id: number, answer: AgentAnswer): void;
   /** Tells whoever waits on the link's events that something happened. */
   event(name: string, detail: unknown): void;
+  /**
+   * Whether the window can be seen (shown, and not minimised), at once and when it changes; returns what stops
+   * listening. The page cannot tell by itself: a page that draws unseen is told it is visible.
+   */
+  onSeen(handler: (seen: boolean) => void): () => void;
+  /** Who has called the link lately, and what each is calling, at once and when it changes; returns what stops listening. */
+  onCallers(handler: (callers: AgentCaller[]) => void): () => void;
+}
+
+/** The page's half of the tray, where there is a link and so a tray. */
+export interface CockpitTray {
+  /** What the tray is to show now. */
+  publish(picture: TrayPicture): void;
+  /** An action chosen in the tray that is the page's to take; returns what stops listening. Several may listen. */
+  onAction(handler: (action: TrayAction) => void): () => void;
 }
 
 /**
@@ -83,4 +100,6 @@ export interface CockpitBridge {
   onFullScreen?(handler: (full: boolean) => void): () => void;
   /** Present only where the link was started. */
   agent?: CockpitAgent;
+  /** Present only where the link was started: the tray comes with it. */
+  tray?: CockpitTray;
 }
