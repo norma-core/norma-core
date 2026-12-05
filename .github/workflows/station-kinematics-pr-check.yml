@@ -1,0 +1,189 @@
+name: Station C Kinematics Check
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/station-kinematics-pr-check.yml"
+      - "software/station/shared/kinematics/**"
+  push:
+    branches: [dev, main]
+    paths:
+      - ".github/workflows/station-kinematics-pr-check.yml"
+      - "software/station/shared/kinematics/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: c-kinematics-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    name: ${{ matrix.runner }} (${{ matrix.compiler }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+        compiler: [gcc, clang]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Build and test
+        run: make -C software/station/shared/kinematics CC=${{ matrix.compiler }} all test resources
+      - name: Build and test experimental candidate
+        run: make -C software/station/shared/kinematics/research/candidate CC=${{ matrix.compiler }} all test
+      - name: Address and undefined behavior sanitizers
+        run: |
+          make -C software/station/shared/kinematics CC=${{ matrix.compiler }} sanitize
+          make -C software/station/shared/kinematics/research/candidate CC=${{ matrix.compiler }} sanitize
+      - name: Resource evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: kinematics-resources-${{ matrix.runner }}-${{ matrix.compiler }}
+          path: |
+            target/ik-c/resources.json
+            target/ik-c/*.su
+
+  quality:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - name: Python lint and formatting
+        run: |
+          uv tool run --from ruff==0.17.6 ruff check software/station/shared/kinematics/proof software/station/shared/kinematics/research/check_math.py
+          uv tool run --from ruff==0.17.6 ruff format --check software/station/shared/kinematics/proof software/station/shared/kinematics/research/check_math.py
+      - name: Maintained C formatting
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends clang-format
+          make -C software/station/shared/kinematics format-check
+
+  geometry-math:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Restore pinned geometric proof tools
+        id: math-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: |
+            target/lean-math
+            target/mathlib
+          key: kinematics-math-ubuntu24-${{ hashFiles('software/station/shared/kinematics/proof/math/toolchain.json') }}
+      - name: Install pinned Lean and mathlib
+        if: steps.math-cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p target/lean-math
+          curl --fail --location https://github.com/leanprover/lean4/releases/download/v4.36.0/lean-4.36.0-linux.tar.zst --output target/lean-math.tar.zst
+          echo '2b7ab1ed8b92d2e6abfaf41344823b510064dbc9c0260cac73eb496ab2dea6eb  target/lean-math.tar.zst' | sha256sum --check -
+          tar --zstd -xf target/lean-math.tar.zst --strip-components=1 -C target/lean-math
+          git clone --filter=blob:none --no-checkout https://github.com/leanprover-community/mathlib4.git target/mathlib
+          git -C target/mathlib checkout --detach fc4f59e577feb1a4956671bc04ac18aaaf8cd842
+          export PATH="$GITHUB_WORKSPACE/target/lean-math/bin:$PATH"
+          cd target/mathlib
+          lake exe cache get Mathlib/Analysis/Matrix/Normed.lean Mathlib/Analysis/Matrix/PosDef.lean Mathlib/Tactic.lean Mathlib/Analysis/SpecialFunctions/Trigonometric/Bounds.lean Mathlib/Analysis/SpecialFunctions/Trigonometric/Inverse.lean Mathlib/Analysis/Real/Pi/Bounds.lean
+      - name: Kernel check, axiom audit and negative controls
+        run: |
+          export PATH="$GITHUB_WORKSPACE/target/lean-math/bin:$PATH"
+          python3 software/station/shared/kinematics/proof/math/check.py --mathlib target/mathlib
+      - name: Experimental FK mathematics
+        run: |
+          export PATH="$GITHUB_WORKSPACE/target/lean-math/bin:$PATH"
+          python3 software/station/shared/kinematics/research/check_math.py --mathlib target/mathlib
+      - name: Geometric proof evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: kinematics-geometric-proof
+          path: |
+            target/ik-c/geometry-math-proof*
+            target/ik-c/research-math/proof.json
+            target/ik-c/research-math/proof.log
+
+  proof:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      OPAMROOT: ${{ github.workspace }}/target/kinematics-opam
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - name: Proof tool system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends opam z3 clang build-essential pkg-config libgmp-dev libmpfr-dev libboost-dev libgtksourceview-3.0-dev graphviz
+      - name: Restore proof toolchain
+        id: proof-cache
+        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        with:
+          path: ${{ env.OPAMROOT }}
+          key: kinematics-proof-workspace-ubuntu24-ocaml4142-framac321-why3182-altergo263
+      - name: Install pinned OCaml proof tools
+        if: steps.proof-cache.outputs.cache-hit != 'true'
+        run: |
+          opam init --bare --no-setup --disable-sandboxing --yes
+          opam switch create proof ocaml-base-compiler.4.14.2 --yes
+          opam install --switch proof --yes frama-c.32.1 why3.1.8.2 alt-ergo.2.6.3
+      - name: Build pinned arithmetic prover
+        run: |
+          mkdir -p target/gappa-source target/ik-proof-tools
+          curl --fail --location https://gappa.gitlabpages.inria.fr/releases/gappa-1.8.3.tar.gz --output target/gappa.tar.gz
+          echo '9b3e14e95a5b6aa0ee909b1d1e5c1fac04042024f29b66377cfb9e1923b25f5c  target/gappa.tar.gz' | sha256sum --check -
+          tar -xzf target/gappa.tar.gz --strip-components=1 -C target/gappa-source
+          cd target/gappa-source
+          ./configure --prefix="$GITHUB_WORKSPACE/target/ik-proof-tools"
+          ./remake -j2
+          ./remake install
+      - name: Configure provers
+        run: |
+          opam exec --switch proof -- why3 config detect
+          python3 - <<'PY'
+          import json
+          import shlex
+          from pathlib import Path
+          binary = Path('target/ik-proof-tools/bin/gappa').resolve()
+          adapter = Path('software/station/shared/kinematics/proof/gappa.py').resolve()
+          driver = Path('software/station/shared/kinematics/proof/gappa_ieee.drv').resolve()
+          command = json.dumps(shlex.join(['env', f'GAPPA={binary}', 'python3', str(adapter), '-Eprecision=70']))
+          Path('target/ik-gappa.conf').write_text(
+              '[prover]\nname = "Gappa"\nversion = "1.8.3"\nshortcut = "gappa"\n'
+              f'driver = {json.dumps(str(driver))}\ninteractive = false\nin_place = false\n'
+              f'command = {command}\n'
+          )
+          PY
+          opam exec --switch proof -- frama-c -version
+          opam exec --switch proof -- why3 --version
+          opam exec --switch proof -- alt-ergo --version
+          z3 --version
+          target/ik-proof-tools/bin/gappa --version
+      - name: Proof gate and prover adapter negative controls
+        run: GAPPA="$GITHUB_WORKSPACE/target/ik-proof-tools/bin/gappa" python3 -m unittest discover -s software/station/shared/kinematics/proof -p 'test_*.py' -v
+      - name: External libm model dependency controls
+        run: opam exec --switch proof -- python3 software/station/shared/kinematics/proof/check_libm_model.py --build target/ik-c
+      - name: Parsed global logic gate controls
+        run: opam exec --switch proof -- python3 software/station/shared/kinematics/proof/check_logic_gate.py --build target/ik-c
+      - name: Strict subset proof evidence
+        run: opam exec --switch proof -- python3 software/station/shared/kinematics/proof/check.py --scope foundation --build target/ik-c --provers alt-ergo,z3,gappa --why3-config target/ik-gappa.conf
+      - name: Full proof acceptance gate
+        if: ${{ !cancelled() }}
+        # Intentionally blocks while any function lacks contracts or proved goals.
+        # A passing subset must never turn this job green.
+        run: opam exec --switch proof -- python3 software/station/shared/kinematics/proof/check.py --build target/ik-c --provers alt-ergo,z3,gappa --why3-config target/ik-gappa.conf
+      - name: Proof evidence
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: kinematics-proof
+          path: |
+            target/ik-c/*-proof*.json
+            target/ik-c/*-proof.log
+            target/ik-c/*-proof.logic.log
+            target/ik-c/*-proof.lemmas.log
+            target/ik-c/logic-gate-controls/report.json
+            target/ik-c/logic-gate-controls/*/run.log

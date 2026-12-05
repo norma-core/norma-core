@@ -1,0 +1,544 @@
+#include "nc_internal.h"
+
+static void copy3(double out[3], const double in[3]) {
+  out[0] = in[0];
+  out[1] = in[1];
+  out[2] = in[2];
+}
+static void subtract(const double a[3], const double b[3], double out[3]) {
+  out[0] = a[0] - b[0];
+  out[1] = a[1] - b[1];
+  out[2] = a[2] - b[2];
+}
+static void negate(const double a[3], double out[3]) {
+  out[0] = -a[0];
+  out[1] = -a[1];
+  out[2] = -a[2];
+}
+static void triple(const double a[3], const double b[3], const double c[3],
+                   double out[3]) {
+  double t[3];
+  nc_cross(a, b, t);
+  nc_cross(t, c, out);
+}
+
+static nc_collision_status shape_valid(const nc_shape *s) {
+  uint32_t i;
+  if (!s || !nc_pose_valid(&s->local))
+    return NC_COLLISION_INVALID;
+  switch (s->kind) {
+  case NC_SPHERE:
+  case NC_CAPSULE:
+    if (!nc_vector_finite(s->a, 3) || !nc_vector_finite(s->b, 3) ||
+        !(s->radius >= 0.0 && s->radius <= 1e6))
+      return NC_COLLISION_INVALID;
+    break;
+  case NC_BOX:
+    for (i = 0; i < 3; i++)
+      if (!(s->half_extents[i] >= 0.0 && s->half_extents[i] <= 1e6))
+        return NC_COLLISION_INVALID;
+    break;
+  case NC_CYLINDER:
+    if (!(s->radius >= 0.0 && s->radius <= 1e6) ||
+        !(s->half_extents[2] >= 0.0 && s->half_extents[2] <= 1e6))
+      return NC_COLLISION_INVALID;
+    break;
+  case NC_CONVEX:
+    if (!s->mesh.vertices || !s->mesh.vertex_count ||
+        s->mesh.vertex_count > 65536u)
+      return NC_COLLISION_INVALID;
+    for (i = 0; i < s->mesh.vertex_count; i++)
+      if (!nc_vector_finite(s->mesh.vertices[i], 3))
+        return NC_COLLISION_INVALID;
+    break;
+  case NC_TRIANGLE_MESH:
+    return NC_COLLISION_UNSUPPORTED;
+  default:
+    return NC_COLLISION_INVALID;
+  }
+  return NC_COLLISION_CLEAR;
+}
+
+static void support(const nc_shape *s, const nc_pose *t,
+                    const double direction[3], double out[3]) {
+  double d[3], p[3];
+  uint32_t i;
+  for (i = 0; i < 3; i++)
+    d[i] = t->r[i] * direction[0] + t->r[3 + i] * direction[1] +
+           t->r[6 + i] * direction[2];
+  if (s->kind == NC_BOX) {
+    for (i = 0; i < 3; i++)
+      p[i] = d[i] >= 0.0 ? s->half_extents[i] : -s->half_extents[i];
+  } else if (s->kind == NC_CYLINDER) {
+    const double radial = sqrt(d[0] * d[0] + d[1] * d[1]);
+    p[0] = radial > 1e-30 ? s->radius * d[0] / radial : 0.0;
+    p[1] = radial > 1e-30 ? s->radius * d[1] / radial : 0.0;
+    p[2] = d[2] >= 0.0 ? s->half_extents[2] : -s->half_extents[2];
+  } else if (s->kind == NC_CONVEX) {
+    uint32_t best = 0;
+    double value = nc_dot(d, s->mesh.vertices[0]);
+    for (i = 1; i < s->mesh.vertex_count; i++) {
+      double next = nc_dot(d, s->mesh.vertices[i]);
+      if (next > value) {
+        best = i;
+        value = next;
+      }
+    }
+    copy3(p, s->mesh.vertices[best]);
+  } else {
+    const double *end = s->a;
+    double length = nc_norm(d);
+    if (s->kind == NC_CAPSULE && nc_dot(d, s->b) > nc_dot(d, s->a))
+      end = s->b;
+    for (i = 0; i < 3; i++)
+      p[i] = end[i] + (length > 1e-30 ? s->radius * d[i] / length : 0.0);
+  }
+  nc_rotate(t, p, out);
+  for (i = 0; i < 3; i++)
+    out[i] += t->p[i];
+}
+
+static void difference_support(const nc_shape *a, const nc_pose *ta,
+                               const nc_shape *b, const nc_pose *tb,
+                               const double d[3], double out[3]) {
+  double sa[3], sb[3], negative[3];
+  negate(d, negative);
+  support(a, ta, d, sa);
+  support(b, tb, negative, sb);
+  subtract(sa, sb, out);
+}
+
+/* GJK proposes a separating direction. CLEAR additionally requires an
+ * upper bound on the exact support projection of both rigid shapes. This
+ * check does not trust the rounded support-point selection or normalize the
+ * near-orthogonal input matrices as if they were exact rotations.
+ *
+ * The scalar ranges below keep every certificate operation within the
+ * existing upper-arithmetic domains. Larger finite geometry is inconclusive,
+ * never clear. Full C/WP geometry coverage remains an acceptance requirement.
+ */
+/*@ requires \valid_read(v+(0..2)) && \initialized(v+(0..2));
+    terminates \true; exits \false; assigns \nothing;
+    ensures \result == 0 || \result == 1;
+    ensures (\result == 1) <==>
+      (\is_finite(v[0]) && \is_finite(v[1]) && \is_finite(v[2]) &&
+       -1e12 <= v[0] <= 1e12 && -1e12 <= v[1] <= 1e12 && -1e12 <= v[2] <= 1e12);
+*/
+static int projection_vector_bounded(const double v[3]) {
+  return isfinite(v[0]) && isfinite(v[1]) && isfinite(v[2]) &&
+         fabs(v[0]) <= 1e12 && fabs(v[1]) <= 1e12 && fabs(v[2]) <= 1e12;
+}
+
+/*@ requires \is_finite(a) && \is_finite(b);
+    requires -1e25 <= a <= 1e25 && -1e25 <= b <= 1e25;
+    terminates \true; exits \false; assigns \nothing;
+    ensures \is_finite(\result) && -2.1e25 <= \result <= 2.1e25;
+    ensures signed_sum_upper: (real)a+b <= \result;
+*/
+static double projection_add_upper(double a, double b) {
+  double sum = 0.0, magnitude = 0.0, padding = 0.0;
+  double abs_a = 0.0, abs_b = 0.0;
+  sum = a + b;
+  abs_a = fabs(a);
+  abs_b = fabs(b);
+  magnitude = nc_upper_add(abs_a, abs_b);
+  padding = nc_upper_mul(8.8817841970012523233890533447265625e-16, magnitude);
+  /*@ assert sum_rounding:
+        \abs((real)sum-((real)a+b)) <=
+          2e-16*(\abs((real)a)+\abs((real)b))+1e-322; */
+  /*@ assert magnitude_lower: \abs((real)a)+\abs((real)b) <= magnitude; */
+  /*@ assert sum_magnitude: \abs((real)sum) <= (real)magnitude*1.01+1e-300; */
+  /*@ assert padding_upper: padding <= (real)magnitude*9e-16+1e-299; */
+  /*@ assert final_rounding:
+        \abs((real)\add_double(sum,padding)-((real)sum+padding)) <=
+          2e-16*(\abs((real)sum)+padding)+1e-322; */
+  /*@ assert signed_sum_majorant: (real)a+b <= \add_double(sum,padding); */
+  return sum + padding;
+}
+
+/*@ logic real projection_abs_products{L}(double *a, double *b, integer count) =
+      (count >= 1 ? \abs((real)a[0]*b[0]) : 0) +
+      (count >= 2 ? \abs((real)a[1]*b[1]) : 0) +
+      (count >= 3 ? \abs((real)a[2]*b[2]) : 0);
+*/
+/*@ requires \valid_read(a+(0..2)) && \valid_read(b+(0..2));
+    requires \initialized(a+(0..2)) && \initialized(b+(0..2));
+    requires \forall integer k; 0 <= k < 3 ==>
+      \is_finite(a[k]) && \is_finite(b[k]) && -1e12 <= a[k] <= 1e12 && -1e12 <= b[k] <= 1e12;
+    terminates \true; exits \false; assigns \nothing;
+    ensures \is_finite(\result) && 0 <= \result <= 4e9;
+    ensures \result >= 4e-16 * projection_abs_products((double*)a,(double*)b,3) + 1e-322;
+*/
+static double projection_dot_error(const double a[3], const double b[3]) {
+  double magnitude = 0.0;
+  uint32_t i;
+  /*@ loop invariant 0 <= i <= 3;
+      loop invariant \is_finite(magnitude) && 0 <= magnitude <= 1.1e24*i;
+      loop invariant magnitude >= projection_abs_products((double*)a,(double*)b,i);
+      loop assigns i,magnitude; loop variant 3-i;
+  */
+  for (i = 0; i < 3; i++) {
+    /*@ assert product_nonnegative: 0 <= \abs((real)a[i]*b[i]); */
+    /*@ assert product_absolute: \abs((real)a[i]*b[i]) == \abs((real)a[i])*\abs((real)b[i]); */
+    /*@ assert product_prefix: projection_abs_products((double*)a,(double*)b,i+1) ==
+          projection_abs_products((double*)a,(double*)b,i) + \abs((real)a[i]*b[i]); */
+    magnitude = nc_upper_add(magnitude, nc_upper_mul(fabs(a[i]), fabs(b[i])));
+  }
+  return nc_upper_mul(8.8817841970012523233890533447265625e-16, magnitude);
+}
+
+/*@ requires \valid_read(a+(0..2)) && \valid_read(b+(0..2));
+    requires \initialized(a+(0..2)) && \initialized(b+(0..2));
+    requires \forall integer k; 0 <= k < 3 ==>
+      \is_finite(a[k]) && \is_finite(b[k]) && -1e12 <= a[k] <= 1e12 && -1e12 <= b[k] <= 1e12;
+    terminates \true; exits \false; assigns \nothing;
+    ensures \is_finite(\result) && -2.1e25 <= \result <= 2.1e25;
+    ensures exact_projection_upper: \result >= (real)a[0]*b[0]+(real)a[1]*b[1]+(real)a[2]*b[2];
+*/
+static double projection_dot_upper(const double a[3], const double b[3]) {
+  return projection_add_upper(nc_dot(a, b), projection_dot_error(a, b));
+}
+
+static int shape_projection_upper(const nc_shape *s, const nc_pose *t,
+                                  const double direction[3], double rotation_error,
+                                  double position_error, double *bound) {
+  double d[3], errors[3], column[3];
+  double local = 0.0, radius = 0.0, direction_error, padding;
+  uint32_t i, j;
+  if (!isfinite(rotation_error) || rotation_error < 0.0 || rotation_error > 1.0 ||
+      !isfinite(position_error) || position_error < 0.0 || position_error > 1e9)
+    return 0;
+  for (i = 0; i < 3; i++) {
+    if (!isfinite(direction[i]) || fabs(direction[i]) > 2.0)
+      return 0;
+  }
+  for (i = 0; i < 3; i++) {
+    for (j = 0; j < 3; j++)
+      column[j] = t->r[3u * j + i];
+    d[i] = nc_dot(column, direction);
+    errors[i] = projection_dot_error(column, direction);
+  }
+  if (s->kind == NC_BOX) {
+    for (i = 0; i < 3; i++)
+      local = nc_upper_add(local, nc_upper_mul(s->half_extents[i], fabs(d[i])));
+    radius = nc_upper_norm(s->half_extents);
+  } else if (s->kind == NC_CYLINDER) {
+    const double radial[3] = {d[0], d[1], 0.0};
+    const double extents[3] = {s->radius, s->half_extents[2], 0.0};
+    local = nc_upper_add(nc_upper_mul(s->radius, nc_upper_norm(radial)),
+                         nc_upper_mul(s->half_extents[2], fabs(d[2])));
+    radius = nc_upper_norm(extents);
+  } else if (s->kind == NC_CONVEX) {
+    if (!projection_vector_bounded(s->mesh.vertices[0]))
+      return 0;
+    local = projection_dot_upper(d, s->mesh.vertices[0]);
+    radius = nc_upper_norm(s->mesh.vertices[0]);
+    for (i = 1; i < s->mesh.vertex_count; i++) {
+      double next, next_radius;
+      if (!projection_vector_bounded(s->mesh.vertices[i]))
+        return 0;
+      next = projection_dot_upper(d, s->mesh.vertices[i]);
+      next_radius = nc_upper_norm(s->mesh.vertices[i]);
+      if (next > local)
+        local = next;
+      if (next_radius > radius)
+        radius = next_radius;
+    }
+  } else if (s->kind == NC_SPHERE || s->kind == NC_CAPSULE) {
+    if (!projection_vector_bounded(s->a))
+      return 0;
+    local = projection_dot_upper(d, s->a);
+    radius = nc_upper_norm(s->a);
+    if (s->kind == NC_CAPSULE) {
+      double next, next_radius;
+      if (!projection_vector_bounded(s->b))
+        return 0;
+      next = projection_dot_upper(d, s->b);
+      next_radius = nc_upper_norm(s->b);
+      if (next > local)
+        local = next;
+      if (next_radius > radius)
+        radius = next_radius;
+    }
+    local =
+        projection_add_upper(local, nc_upper_mul(s->radius, nc_upper_norm(d)));
+    radius = nc_upper_add(radius, s->radius);
+  } else {
+    return 0;
+  }
+  /* ||R_polar^T d - computed(R^T d)|| is bounded by the matrix
+   * uncertainty times ||d|| plus the three dot-product rounding errors. */
+  direction_error = nc_upper_add(
+      nc_upper_norm(errors),
+      nc_upper_mul(nc_upper_add(nc_pose_rotation_bound(t), rotation_error),
+                     nc_upper_norm(direction)));
+  padding = nc_upper_add(nc_upper_mul(radius, direction_error),
+                         nc_upper_mul(position_error, nc_upper_norm(direction)));
+  *bound = projection_add_upper(
+      projection_add_upper(local, projection_dot_upper(t->p, direction)),
+      padding);
+  return isfinite(*bound);
+}
+
+static int separating_projection_certified(const nc_shape *a, const nc_pose *ta,
+                                           const nc_shape *b, const nc_pose *tb,
+                                           const double direction[3], double a_rotation, double a_position,
+                                            double b_rotation, double b_position) {
+  double negative[3], first, second;
+  negate(direction, negative);
+  if (!shape_projection_upper(a, ta, direction, a_rotation, a_position, &first) ||
+      !shape_projection_upper(b, tb, negative, b_rotation, b_position, &second))
+    return 0;
+  return projection_add_upper(first, second) < 0.0;
+}
+
+/* Simplex points are ordered oldest-to-newest. Degenerate searches are never
+ * reported clear: the iteration/degeneracy exits return INDETERMINATE.
+ */
+static void line(double (*p)[3], uint32_t *n, double d[3]) {
+  double a[3], ab[3], ao[3];
+  copy3(a, p[1]);
+  subtract(p[0], a, ab);
+  negate(a, ao);
+  if (nc_dot(ab, ao) > 0.0)
+    triple(ab, ao, ab, d);
+  else {
+    copy3(p[0], a);
+    *n = 1;
+    copy3(d, ao);
+  }
+}
+
+static void triangle(double (*p)[3], uint32_t *n, double d[3]) {
+  double a[3], b[3], c[3], ab[3], ac[3], ao[3], normal[3], outside[3];
+  copy3(a, p[2]);
+  copy3(b, p[1]);
+  copy3(c, p[0]);
+  subtract(b, a, ab);
+  subtract(c, a, ac);
+  negate(a, ao);
+  nc_cross(ab, ac, normal);
+  nc_cross(normal, ac, outside);
+  if (nc_dot(outside, ao) > 0.0) {
+    if (nc_dot(ac, ao) > 0.0) {
+      copy3(p[0], c);
+      copy3(p[1], a);
+      *n = 2;
+      triple(ac, ao, ac, d);
+    } else {
+      copy3(p[0], b);
+      copy3(p[1], a);
+      *n = 2;
+      line(p, n, d);
+    }
+    return;
+  }
+  nc_cross(ab, normal, outside);
+  if (nc_dot(outside, ao) > 0.0) {
+    copy3(p[0], b);
+    copy3(p[1], a);
+    *n = 2;
+    line(p, n, d);
+    return;
+  }
+  if (nc_dot(normal, ao) > 0.0)
+    copy3(d, normal);
+  else {
+    copy3(p[0], b);
+    copy3(p[1], c);
+    negate(normal, d);
+  }
+}
+
+static int tetrahedron(double (*p)[3], uint32_t *n, double direction[3]) {
+  double a[3], edges[3][3], ao[3];
+  uint32_t face;
+  copy3(a, p[3]);
+  negate(a, ao);
+  for (face = 0; face < 3; face++)
+    subtract(p[face], a, edges[face]);
+  for (face = 0; face < 3; face++) {
+    uint32_t j = (face + 1u) % 3u, k = (face + 2u) % 3u;
+    double normal[3];
+    nc_cross(edges[face], edges[j], normal);
+    if (nc_dot(normal, edges[k]) > 0.0)
+      negate(normal, normal);
+    if (nc_dot(normal, ao) > 0.0) {
+      double b[3], c[3];
+      copy3(b, p[face]);
+      copy3(c, p[j]);
+      copy3(p[0], c);
+      copy3(p[1], b);
+      copy3(p[2], a);
+      *n = 3;
+      triangle(p, n, direction);
+      return 0;
+    }
+  }
+  return 1;
+}
+
+static nc_collision_status shapes_collide_with_budget(
+    const nc_shape *a, const nc_pose *ta, const nc_shape *b, const nc_pose *tb,
+    double a_rotation, double a_position, double b_rotation, double b_position,
+    nc_collision_workspace *w) {
+  double direction[3], point[3], epsilon;
+  uint32_t n = 1, iteration, i;
+  nc_collision_status status;
+  if (!w || !nc_pose_valid(ta) || !nc_pose_valid(tb))
+    return NC_COLLISION_INVALID;
+  status = shape_valid(a);
+  if (status != NC_COLLISION_CLEAR)
+    return status;
+  status = shape_valid(b);
+  if (status != NC_COLLISION_CLEAR)
+    return status;
+  epsilon = 1e-9 * (1.0 + nc_norm(ta->p) + nc_norm(tb->p));
+  subtract(tb->p, ta->p, direction);
+  if (nc_norm(direction) < 1e-12) {
+    direction[0] = 1;
+    direction[1] = 0;
+    direction[2] = 0;
+  }
+  difference_support(a, ta, b, tb, direction, w->simplex[0]);
+  negate(w->simplex[0], direction);
+  for (iteration = 0; iteration < 64; iteration++) {
+    double length = nc_norm(direction);
+    if (!isfinite(length))
+      return NC_COLLISION_INDETERMINATE;
+    if (length <= epsilon)
+      return NC_COLLISION_HIT;
+    for (i = 0; i < 3; i++)
+      direction[i] /= length;
+    difference_support(a, ta, b, tb, direction, point);
+    if (!nc_vector_finite(point, 3))
+      return NC_COLLISION_INDETERMINATE;
+    if (nc_dot(point, direction) < -epsilon)
+      return separating_projection_certified(a, ta, b, tb, direction,
+                                             a_rotation, a_position, b_rotation, b_position)
+                 ? NC_COLLISION_CLEAR
+                 : NC_COLLISION_INDETERMINATE;
+    for (i = 0; i < n; i++) {
+      double delta[3];
+      subtract(point, w->simplex[i], delta);
+      if (nc_norm(delta) <= epsilon)
+        return NC_COLLISION_INDETERMINATE;
+    }
+    if (n >= 4)
+      return NC_COLLISION_INDETERMINATE;
+    copy3(w->simplex[n], point);
+    n++;
+    if (n == 2)
+      line(w->simplex, &n, direction);
+    else if (n == 3)
+      triangle(w->simplex, &n, direction);
+    else if (tetrahedron(w->simplex, &n, direction))
+      return NC_COLLISION_HIT;
+  }
+  return NC_COLLISION_INDETERMINATE;
+}
+
+nc_collision_status nc_shapes_collide(const nc_shape *a, const nc_pose *ta,
+                                      const nc_shape *b, const nc_pose *tb,
+                                      nc_collision_workspace *w) {
+    return shapes_collide_with_budget(a, ta, b, tb, 0.0, 0.0, 0.0, 0.0, w);
+}
+
+static int shape_pose(const nc_model *m, const nc_shape *s,
+                      const nc_ik_workspace *w, nc_pose *out) {
+  if (!nc_pose_valid(&s->local))
+    return 0;
+  if (s->link == -1) {
+    *out = s->local;
+    return 1;
+  }
+  if (s->link < 0 || (uint32_t)s->link >= m->count)
+    return 0;
+  nc_compose(&w->links[(uint32_t)s->link], &s->local, out);
+  return 1;
+}
+
+nc_collision_status nc_scene_check(const nc_model *m, const nc_scene *scene,
+                                   const double q[NC_IK_MAX_DOF],
+                                   nc_ik_workspace *kinematics,
+                                   nc_collision_workspace *geometry,
+                                   uint32_t *pair_index) {
+  uint32_t i;
+  if (pair_index)
+    *pair_index = UINT32_MAX;
+  if (!scene || !geometry || scene->shape_count > 1024u ||
+      scene->pair_count > 65536u || (scene->shape_count && !scene->shapes) ||
+      (scene->pair_count && !scene->pairs) || !nc_fk(m, q, kinematics))
+    return NC_COLLISION_INVALID;
+  for (i = 0; i < scene->pair_count; i++) {
+    const nc_collision_pair *pair = &scene->pairs[i];
+    nc_collision_status status;
+    double a_rotation = 0.0, a_position = 0.0, b_rotation = 0.0, b_position = 0.0;
+    if (pair_index)
+      *pair_index = i;
+    if (pair->a >= scene->shape_count || pair->b >= scene->shape_count ||
+        pair->a == pair->b)
+      return NC_COLLISION_INVALID;
+    if (!shape_pose(m, &scene->shapes[pair->a], kinematics, &geometry->a) ||
+        !shape_pose(m, &scene->shapes[pair->b], kinematics, &geometry->b))
+      return NC_COLLISION_INVALID;
+    if ((scene->shapes[pair->a].link >= 0 &&
+         !nc_geometry_pose_budget(m, q, (uint32_t)scene->shapes[pair->a].link + 1u,
+                                  &scene->shapes[pair->a].local, &a_rotation, &a_position)) ||
+        (scene->shapes[pair->b].link >= 0 &&
+         !nc_geometry_pose_budget(m, q, (uint32_t)scene->shapes[pair->b].link + 1u,
+                                  &scene->shapes[pair->b].local, &b_rotation, &b_position)))
+      return NC_COLLISION_INDETERMINATE;
+    status = shapes_collide_with_budget(&scene->shapes[pair->a], &geometry->a,
+        &scene->shapes[pair->b], &geometry->b, a_rotation, a_position,
+        b_rotation, b_position, geometry);
+    if (status != NC_COLLISION_CLEAR)
+      return status;
+  }
+  if (pair_index)
+    *pair_index = UINT32_MAX;
+  return NC_COLLISION_CLEAR;
+}
+
+nc_path_status nc_path_check(const nc_model *m, const nc_scene *scene,
+                             const double start[NC_IK_MAX_DOF],
+                             const double goal[NC_IK_MAX_DOF],
+                             const double max_step[NC_IK_MAX_DOF],
+                             uint32_t budget, nc_ik_workspace *kinematics,
+                             nc_collision_workspace *geometry,
+                             nc_path_result *out) {
+  double q[NC_IK_MAX_DOF];
+  uint32_t i;
+  if (!out)
+    return NC_PATH_INVALID;
+  *out = (nc_path_result){0};
+  out->failing_pair = UINT32_MAX;
+  out->failing_sample = UINT32_MAX;
+  if (!kinematics || !geometry || !max_step || !nc_model_valid(m) ||
+      !nc_configuration_valid(m, start) || !nc_configuration_valid(m, goal) ||
+      budget == 0 || budget > NC_PATH_MAX_STEPS)
+    return NC_PATH_INVALID;
+  for (i = 0; i < m->count; i++)
+    if (!isfinite(max_step[i]) || max_step[i] <= 0.0)
+      return NC_PATH_INVALID;
+  out->steps = nc_path_steps(m->count, start, goal, max_step, budget);
+  if (out->steps == 0)
+    return NC_PATH_BUDGET;
+  for (i = 0; i <= out->steps; i++) {
+    nc_path_interpolate(m->count, start, goal, i, out->steps, q);
+    out->collision =
+        nc_scene_check(m, scene, q, kinematics, geometry, &out->failing_pair);
+    out->checked = i + 1u;
+    if (out->collision != NC_COLLISION_CLEAR) {
+      out->failing_sample = i;
+      if (out->collision == NC_COLLISION_HIT)
+        return NC_PATH_BLOCKED;
+      if (out->collision == NC_COLLISION_INVALID)
+        return NC_PATH_INVALID;
+      return NC_PATH_INDETERMINATE;
+    }
+  }
+  /* A finite set of clear configurations is not a continuous-path certificate.
+   */
+  return scene->pair_count == 0 ? NC_PATH_CLEAR : NC_PATH_INDETERMINATE;
+}

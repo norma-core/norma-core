@@ -1,0 +1,53 @@
+{
+  "status": "experimental research snapshot",
+  "recorded_utc": "2026-12-05T17:37:19.802901+00:00",
+  "full_core_proof_complete": false,
+  "maintained_core": "../src",
+  "experimental_candidate": "candidate",
+  "lean_sources": [
+    "../proof/math/PolarBound.lean",
+    "math/BoundedTrig.lean",
+    "math/BoundedMotion.lean",
+    "math/Predicates.lean",
+    "math/FKTrace.lean"
+  ],
+  "local_proof_progress": {
+    "fk_contract_closure_functions": 35,
+    "fk_function_obligations": 3335,
+    "geometry_budget_root_obligations": 291,
+    "geometry_budget_update_obligations": 133,
+    "lean_theorems_with_dependencies": 122
+  },
+  "limitations": [
+    "Counts describe local proof runs; this snapshot does not contain their full generated evidence or constitute full-core certification.",
+    "The geometry budget execution trace is proved locally. Its complete callee audit and connection to the ideal-FK theorem remain unfinished.",
+    "The acceptance budget loop, solver success/status, collision/path contracts and CI promotion remain incomplete.",
+    "The experimental candidate is not the maintained core. The full proof gate intentionally fails while complete contracts are missing.",
+    "Lean is a development proof tool and adds no runtime dependency. The downloaded proof toolchains are not included."
+  ],
+  "original_source_sha256": {
+    "software/station/shared/kinematics/research/candidate/src/nc_acceptance.c": "17d377bd6a49f7bb3c65bc54655cfaccab3c31b578e598b14b215b7f350ed728",
+    "software/station/shared/kinematics/research/candidate/src/nc_box.c": "e3f06738d2dcfd5c0f0348dcd165251a3a3835fdb20f09f2724e793379266b0a",
+    "software/station/shared/kinematics/research/candidate/src/nc_collision.c": "57fd84c85f64efdf2060018b875ba36e5ff96279d7cfda7c2f464641844d75bd",
+    "software/station/shared/kinematics/research/candidate/src/nc_internal.h": "310b074318c0a1e6046e873212c52584e8d9be593583be738dcea691daa275ef",
+    "software/station/shared/kinematics/research/candidate/src/nc_libm.h": "abe469acdebf55470dc2e0e693a784a220183da64919b69ce4bb39adb35f94e4",
+    "software/station/shared/kinematics/research/candidate/src/nc_math.c": "36c376d7ea2e8afd2ccfd028eca80624873f2a5b3a2807f42daf01864357b1b6",
+    "software/station/shared/kinematics/research/candidate/src/nc_solver.c": "e479acd94ff659b414c346959e70a14087f3cada30fb24a3019cc75b0d55c8ef",
+    "software/station/shared/kinematics/research/candidate/include/nc_batch.h": "14e16f4780874e79f489e59488eaa5bd3d6c470584b5c62395b72405825a3152",
+    "software/station/shared/kinematics/research/candidate/include/nc_ik.h": "ba44810d0153c18bc103689a2b0a916f20c7df203fe177ec30dafc98b189d3b3",
+    "software/station/shared/kinematics/research/math/Predicates.lean": "117b9a8c0b3d5f90907fcd294cb836fd3d8033a956b8ea989d4e8df96deb021f",
+    "software/station/shared/kinematics/research/math/FKTrace.lean": "102e3932c116d8866c58778079f660a842abd22dce8f46acc754dde5bc29521f",
+    "software/station/shared/kinematics/research/math/BoundedTrig.lean": "484fd23b60fb14488af575f2935a63647fed0d4f7eda36a9b97fd32565d2ac98",
+    "software/station/shared/kinematics/research/math/BoundedMotion.lean": "63f17dee3d77d49ee749322e07b71f98620883010ec3bdd1675154ae6191d592"
+  },
+  "publication_changes": [
+    "The experimental C solver has documentation-only edits and a relocated license notice. Its executed C tokens are preserved.",
+    "Trailing whitespace and one extra final blank line were normalized; C tokens and Lean theorem text are otherwise preserved."
+  ],
+  "commands": {
+    "native": "make -C software/station/shared/kinematics all test resources format-check",
+    "candidate": "make -C software/station/shared/kinematics/research/candidate all test",
+    "lean": "python3 software/station/shared/kinematics/research/check_math.py --mathlib /path/to/pinned/mathlib",
+    "full_proof": "make -C software/station/shared/kinematics proof"
+  }
+}

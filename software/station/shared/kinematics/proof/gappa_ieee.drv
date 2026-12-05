@@ -1,0 +1,7 @@
+(* Extend Why3 1.8.2's Gappa driver using its existing IEEE square-root rule.
+   No new axiom or implementation substitute is introduced. *)
+import "gappa.drv"
+
+theory ieee_float.GenericFloat
+  meta "instantiate:auto" prop sqrt_finite
+end
