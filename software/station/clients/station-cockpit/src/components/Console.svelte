@@ -954,6 +954,8 @@
     outline-offset: 2px;
   }
 
+  /* The window's top edge: where the window's buttons stand in the page (macOS), they stand at the bar's left, which starts
+     after them (`--window-buttons`), and the bar moves the window as a title bar would, but for what takes a click in it. */
   .bar {
     position: absolute;
     top: 0;
@@ -963,11 +965,19 @@
     display: flex;
     align-items: center;
     gap: var(--space-4);
-    padding: 0 var(--space-5) 0 28px;
+    padding: 0 var(--space-5) 0 max(28px, var(--window-buttons));
     background: var(--panel);
     border-bottom: 1px solid var(--panel-edge);
     color: var(--ink);
     white-space: nowrap;
+    -webkit-app-region: drag;
+  }
+
+  .bar button,
+  .bar select,
+  .bar label,
+  .sites {
+    -webkit-app-region: no-drag;
   }
 
   /* The signal list drops from the bar, over the canvas, and takes nothing from it while closed. Wide enough for a name to be read whole: a servo's is its port, its motor and its register. */

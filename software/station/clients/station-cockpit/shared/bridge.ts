@@ -66,7 +66,7 @@ export interface AgentLinkInfo {
 
 export interface CockpitBridge {
   /** Changes when a field is added, removed or changes meaning. */
-  version: 4;
+  version: 5;
   /** `darwin`, `win32` or `linux`. */
   platform: string;
   /** Chromium version the renderer runs on. */
@@ -76,6 +76,8 @@ export interface CockpitBridge {
   openSites?(handler: (addresses: string[]) => void): () => void;
   /** Tells the page where the agent link is, and when it changes; returns what stops listening. */
   onAgentLink?(handler: (info: AgentLinkInfo) => void): () => void;
+  /** Tells the page whether the window is full screen, at once and when it changes; returns what stops listening. */
+  onFullScreen?(handler: (full: boolean) => void): () => void;
   /** Present only where the link was started. */
   agent?: CockpitAgent;
 }

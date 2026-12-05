@@ -4,6 +4,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { DEFAULT_PORT, startAgentLink, type AgentLink } from './agent';
 import type { AgentAnswer, AgentLinkInfo } from '../shared/bridge';
+import { BUTTONS_AT, buttonsInPage } from '../shared/window-frame';
 import type { Capture } from './mcp';
 import { stationsIn } from './stations';
 import { loadWindowState, saveWindowState, type WindowState } from './window-state';
@@ -92,6 +93,13 @@ function forgetCallsOf(window: BrowserWindow): void {
 function tellAgentLink(window: BrowserWindow): void {
   if (!window.isDestroyed()) {
     window.webContents.send('cockpit:agent-link', agentInfo);
+  }
+}
+
+/** Tells the page whether the window is full screen, where macOS hides its buttons and the page takes back their room. */
+function tellFullScreen(window: BrowserWindow): void {
+  if (!window.isDestroyed()) {
+    window.webContents.send('cockpit:full-screen', window.isFullScreen());
   }
 }
 
@@ -310,6 +318,8 @@ function createWindow(initial: WindowState, stations: string[] = stationsIn(proc
     minHeight: MIN_HEIGHT,
     title: 'NormaCore Cockpit',
     backgroundColor: '#05080f',
+    // On macOS the page runs to the top edge and the window's buttons stand in its bar (shared/window-frame.ts).
+    ...(buttonsInPage(process.platform) ? { titleBarStyle: 'hidden' as const, trafficLightPosition: BUTTONS_AT } : {}),
     show: false,
     // The renderer needs nothing from Node: it is a client of remote stations.
     webPreferences: {
@@ -337,10 +347,13 @@ function createWindow(initial: WindowState, stations: string[] = stationsIn(proc
     forgetCallsOf(window);
   });
 
-  // Where the link is, to the page; told again at every load, so that a reload knows it too.
+  // Where the link is, and whether the window is full screen, to the page; told again at every load, so that a reload knows it too.
   window.webContents.on('did-finish-load', () => {
     tellAgentLink(window);
+    tellFullScreen(window);
   });
+  window.on('enter-full-screen', () => tellFullScreen(window));
+  window.on('leave-full-screen', () => tellFullScreen(window));
 
   // The app has no reason to navigate or open windows; links go to the browser.
   window.webContents.setWindowOpenHandler(({ url }) => {

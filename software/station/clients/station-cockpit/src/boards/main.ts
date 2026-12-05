@@ -4,6 +4,7 @@ import { mount } from 'svelte';
 import '../app.css';
 import { FONT_FACE_CSS } from '../hud/fonts.ts';
 import { themeFromParams } from '../hud/themes.ts';
+import { frameWindow } from '../lib/window-frame.ts';
 import DirectionBoard from './DirectionBoard.svelte';
 import RobotBoard from './RobotBoard.svelte';
 
@@ -12,6 +13,9 @@ import RobotBoard from './RobotBoard.svelte';
 const faces = document.createElement('style');
 faces.textContent = FONT_FACE_CSS;
 document.head.append(faces);
+
+// Opened in the app's window (`npm run board -- --open`), a board is framed as the app is.
+frameWindow();
 
 const params = new URLSearchParams(location.search);
 const target = document.getElementById('board');

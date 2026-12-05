@@ -43,6 +43,9 @@
   --radius-panel: 18px;
   --radius-lane: 16px;
   --radius-small: 8px;
+
+  /* What the window's buttons take of the bar's left, where they stand in the page; set by `frameWindow`. */
+  --window-buttons: 0px;
 }
 
 *,
@@ -68,6 +71,18 @@ body {
 
 #app {
   height: 100%;
+}
+
+/* Where the window's buttons stand in the page (macOS), a strip along its top moves the window as a title bar would, on a
+   screen that has no bar of its own: the console's bar lies over it and says itself what in it takes a click. */
+:root[data-frame='page'] body::before {
+  content: '';
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 44px;
+  -webkit-app-region: drag;
 }
 
 h1,

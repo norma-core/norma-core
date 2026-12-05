@@ -30,7 +30,7 @@ interface AgentLinkInfo {
 }
 
 interface CockpitBridge {
-  version: 4;
+  version: 5;
   platform: string;
   chrome: string;
   electron: string;
@@ -38,6 +38,8 @@ interface CockpitBridge {
   openSites?(handler: (addresses: string[]) => void): () => void;
   /** Tells the page where the agent link is, and when it changes; returns what stops listening. */
   onAgentLink?(handler: (info: AgentLinkInfo) => void): () => void;
+  /** Tells the page whether the window is full screen, at once and when it changes; returns what stops listening. */
+  onFullScreen?(handler: (full: boolean) => void): () => void;
   /** Present only where the agent link is on: always, unless the app is started with `COCKPIT_AGENT=0`. */
   agent?: CockpitAgent;
 }

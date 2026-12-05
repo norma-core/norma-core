@@ -115,6 +115,7 @@ shared/
   agent-methods.ts   every method an agent may call and what it takes, read by the page and the main process
   console-stamp.ts   when an answer is, and which change the screen has drawn
   materials.ts       what a material says, and what each style shows of it
+  window-frame.ts    where the window's buttons stand in the page (macOS), and the room they take
 scripts/             agent.mjs (the link from a terminal), dev, the boards and their capture, look-station,
                      make-ghosts, profile-hud
 src/
@@ -165,6 +166,15 @@ design/out/          captured boards; generated and not kept
 - **The main process has no dependencies.** It cannot import `src/`, whose
   modules import with `.ts` extensions; what both sides need is in `shared/`.
   That is why the MCP server is written by hand.
+- **On macOS the window has no title bar; the page is its top edge.** The window
+  is made with `titleBarStyle: 'hidden'`, its buttons standing in the console's
+  bar (`shared/window-frame.ts`). `frameWindow` (`lib/window-frame.ts`) sets
+  `data-frame="page"` and `--window-buttons`, the room the bar leaves them, 0 in
+  full screen, which the main process tells the page (`onFullScreen`). The bar
+  moves the window (`-webkit-app-region: drag`): anything in it that takes a
+  click is `no-drag`, or a click on it moves the window instead. A screen
+  without the bar has a strip along the top for it (`body::before` in
+  `app.css`). Elsewhere the system draws the frame and none of this is set.
 - **Robots' files pass CORS by exception.** A station's web interface sends no
   CORS headers, so `electron/main.ts` lets responses under `/devices/` through
   to the renderer, and nothing else.

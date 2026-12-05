@@ -7,7 +7,7 @@ import type { AgentAnswer, AgentCall, AgentLinkInfo, CockpitAgent, CockpitBridge
 const AGENT_FLAG = '--cockpit-agent';
 
 const bridge: CockpitBridge = {
-  version: 4,
+  version: 5,
   platform: process.platform,
   chrome: process.versions.chrome ?? '',
   electron: process.versions.electron ?? '',
@@ -47,6 +47,21 @@ bridge.onAgentLink = (handler) => {
   }
   return () => {
     agentLinkHandler = null;
+  };
+};
+
+// Whether the window is full screen, where macOS hides the window's buttons: the page takes back the room it left them.
+let fullScreenHandler: ((full: boolean) => void) | null = null;
+let fullScreen = false;
+ipcRenderer.on('cockpit:full-screen', (_event, full: boolean) => {
+  fullScreen = full;
+  fullScreenHandler?.(full);
+});
+bridge.onFullScreen = (handler) => {
+  fullScreenHandler = handler;
+  handler(fullScreen);
+  return () => {
+    fullScreenHandler = null;
   };
 };
 
