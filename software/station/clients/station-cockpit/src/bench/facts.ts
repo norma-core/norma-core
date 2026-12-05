@@ -1,0 +1,293 @@
+import { drivers, isNormvlaQueue } from '@normacore/station-client';
+import { decodeServo, servoRange, type ServoRange, type ServoState } from './servo.ts';
+
+/**
+ * What a station has, read from one frame and nothing else: its servo buses
+ * and the motors on them, the mirroring it is configured for, its cameras and
+ * what became of each queue. Plain data, so it can be described to a person or
+ * an agent, kept, compared and tested without a station.
+ *
+ * A bus is the station's own way of grouping servos: one serial port with the
+ * motors it found on it. The station lists a bus's motors in the order it
+ * found them, which is no order at all, so they are kept by id.
+ */
+
+/** What became of a queue's payload in a frame. */
+export type QueueState = 'read' | 'skipped' | 'undecodable' | 'failed';
+
+export interface QueueFacts {
+  /** The queue's address on the station. */
+  id: string;
+  /** The queue's type, as the protocol names it. */
+  type: string;
+  state: QueueState;
+  error: string | null;
+}
+
+export interface MotorFacts {
+  id: number;
+  range: ServoRange;
+  /** The servo's registers as they were read; null where none came. */
+  live: ServoState | null;
+  /** How old the servo's reading was when the bus reported it, in milliseconds. */
+  ageMs: number | null;
+  error: string | null;
+}
+
+export interface BusFacts {
+  /** What the bus goes by: its adapter and its port, which stay put while the station runs. The station's own order of its buses does not. */
+  key: string;
+  device: string;
+  port: string;
+  adapter: string | null;
+  vid: number | null;
+  pid: number | null;
+  baud: number | null;
+  product: string | null;
+  /** The motors by id. */
+  motors: MotorFacts[];
+  /** The motor ids in the order the station listed them. */
+  listed: number[];
+  /** The highest voltage a motor on the bus reports, in tenths of a volt; null without a reading. */
+  voltageDecivolts: number | null;
+}
+
+export interface ServoDevice {
+  /** The device the buses belong to, as the station names it in their addresses. */
+  id: string;
+  buses: BusFacts[];
+}
+
+/** An arm described joint by joint, as some devices report one. */
+export interface JointQueueFacts {
+  id: string;
+  servos: number;
+}
+
+export interface MirroringFacts {
+  /** How the station names the bus in its mirroring configuration. */
+  uniqueId: string;
+  mode: 'leader' | 'follower' | 'unknown';
+  busType: number | null;
+}
+
+/** What a camera records, told by the queue it records to: pictures of light, or heat. */
+export type CameraStream = 'video' | 'thermal';
+
+/**
+ * What a camera records, told by the queue it records to: heat where its
+ * type says so, light where its frames are as the usbvideo driver writes
+ * them, and nothing where the stream is of a kind no component shows: the
+ * console has none for it, and says so rather than placing one that would
+ * show no picture.
+ */
+export function streamOf(camera: Pick<CameraFacts, 'type'>): CameraStream | null {
+  return /THERMAL$/.test(camera.type) ? 'thermal' : /USB_VIDEO_FRAMES$/.test(camera.type) ? 'video' : null;
+}
+
+export interface CameraFacts {
+  /** The queue the frames are recorded to. */
+  id: string;
+  device: string;
+  type: string;
+  /** The queue's newest entry as the index pointed at it, in hex; null when the frame does not say. It moves with every frame the camera records. */
+  pointer: string | null;
+}
+
+export interface StationFacts {
+  frameId: string | null;
+  /** Station wall-clock time of the frame, in milliseconds. */
+  timeMs: number | null;
+  servoDevices: ServoDevice[];
+  jointQueues: JointQueueFacts[];
+  mirroring: MirroringFacts[];
+  cameras: CameraFacts[];
+  queues: QueueFacts[];
+}
+
+/** A frame as this file reads it: the protocol client's, or the same as plain JSON. */
+export interface FrameLike {
+  id?: unknown;
+  localStampNs?: unknown;
+  entries: ReadonlyArray<{ queueId: string; queueType: number | string; skipped?: boolean; error?: unknown; data?: unknown; ptr?: unknown }>;
+}
+
+type Record_ = Record<string, unknown>;
+
+export const NO_FACTS: StationFacts = { frameId: null, timeMs: null, servoDevices: [], jointQueues: [], mirroring: [], cameras: [], queues: [] };
+
+function record(value: unknown): Record_ {
+  return typeof value === 'object' && value !== null ? (value as Record_) : {};
+}
+
+function numberOf(value: unknown): number | null {
+  return typeof value === 'number' && Number.isFinite(value) ? value : null;
+}
+
+function textOf(value: unknown): string | null {
+  return typeof value === 'string' && value !== '' ? value : null;
+}
+
+/** Bytes as a line of hex, for comparing and showing; null for none. */
+function hexOf(value: unknown): string | null {
+  const bytes = bytesOf(value);
+  return bytes ? [...bytes].map((byte) => byte.toString(16).padStart(2, '0')).join('') : null;
+}
+
+/** Bytes as the client holds them, or as JSON keeps them. */
+export function bytesOf(value: unknown): Uint8Array | null {
+  if (value instanceof Uint8Array) {
+    return value;
+  }
+  if (typeof value !== 'string') {
+    return null;
+  }
+  return Uint8Array.from(atob(value), (character) => character.charCodeAt(0));
+}
+
+/** A count of nanoseconds as the client holds it, or as JSON keeps it. */
+export function nanosOf(value: unknown): bigint | null {
+  if (typeof value === 'bigint') {
+    return value;
+  }
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return BigInt(Math.trunc(value));
+  }
+  if (typeof value === 'string' && /^-?\d+$/.test(value)) {
+    return BigInt(value);
+  }
+  const converted = (value as { toBigInt?: () => bigint } | null | undefined)?.toBigInt;
+  return typeof converted === 'function' ? converted.call(value) : null;
+}
+
+/** A queue's type as the station names it, `QDT_` and all. */
+export function typeName(queueType: number | string): string {
+  if (typeof queueType === 'string') {
+    return queueType;
+  }
+  return (drivers.QueueDataType[queueType] as string | undefined) ?? `type ${queueType}`;
+}
+
+/** The device a queue belongs to: the station names it in the queue's address, `/device/rest`. */
+export function deviceOf(queueId: string): string {
+  return queueId.split('/')[1] ?? '';
+}
+
+const CAMERA_TYPES = /VIDEO_FRAMES|VIDEO_STREAM_RX|THERMAL$/;
+
+/** What became of one entry's payload: read, skipped, of a type this console has no decoder for, or failed. The screen and the reads both judge an entry by this. */
+export function queueState(entry: Pick<FrameLike['entries'][number], 'skipped' | 'error'>): QueueState {
+  if (entry.skipped) {
+    return 'skipped';
+  }
+  if (!entry.error) {
+    return 'read';
+  }
+  return String((entry.error as { message?: unknown } | null)?.message ?? entry.error).includes('no decoder') ? 'undecodable' : 'failed';
+}
+
+function readMotor(motor: Record_, busStampNs: bigint | null): MotorFacts {
+  const stampNs = nanosOf(motor.monotonicStampNs);
+  const table = bytesOf(motor.state);
+  const failure = record(motor.error);
+  return {
+    id: numberOf(motor.id) ?? 0,
+    range: servoRange(numberOf(motor.rangeMin), numberOf(motor.rangeMax)),
+    live: table ? decodeServo(table) : null,
+    ageMs: stampNs !== null && busStampNs !== null ? Number(busStampNs - stampNs) / 1e6 : null,
+    error: textOf(failure.description) ?? (failure.kind !== undefined && failure.kind !== null ? `error ${String(failure.kind)}` : null),
+  };
+}
+
+function readBus(bus: Record_, device: string): BusFacts {
+  const info = record(bus.bus);
+  const port = textOf(info.portName) ?? '';
+  const adapter = textOf(info.serialNumber);
+  const stampNs = nanosOf(bus.monotonicStampNs);
+  const motors = (Array.isArray(bus.motors) ? bus.motors : []).map((motor: unknown) => readMotor(record(motor), stampNs));
+  const voltages = motors.map((motor) => motor.live?.voltageDecivolts).filter((voltage): voltage is number => voltage !== undefined);
+  return {
+    key: `${adapter ?? device}|${port}`,
+    device,
+    port,
+    adapter,
+    vid: numberOf(info.vid),
+    pid: numberOf(info.pid),
+    baud: numberOf(info.portBaudRate),
+    product: textOf(info.product),
+    motors: motors.toSorted((first, second) => first.id - second.id),
+    listed: motors.map((motor) => motor.id),
+    voltageDecivolts: voltages.length > 0 ? Math.max(...voltages) : null,
+  };
+}
+
+function readMirroring(data: Record_): MirroringFacts[] {
+  const state = record(data.state);
+  const out: MirroringFacts[] = [];
+  for (const list of [state.modes, state.mirroring]) {
+    for (const item of Array.isArray(list) ? list : []) {
+      const entry = record(item);
+      const bus = record(entry.bus);
+      const mode = entry.mode ?? bus.type;
+      out.push({
+        uniqueId: textOf(bus.uniqueId) ?? textOf(entry.uniqueId) ?? '',
+        mode: mode === 1 ? 'leader' : mode === 2 ? 'follower' : 'unknown',
+        busType: numberOf(bus.type),
+      });
+    }
+  }
+  return out;
+}
+
+/** Everything a frame says about the station. */
+export function readFacts(frame: FrameLike): StationFacts {
+  const stampNs = nanosOf(frame.localStampNs);
+  const servo = new Map<string, Record_[]>();
+  const jointQueues: JointQueueFacts[] = [];
+  const mirroring: MirroringFacts[] = [];
+  const cameras: CameraFacts[] = [];
+  const queues: QueueFacts[] = [];
+
+  for (const entry of frame.entries) {
+    const type = typeName(entry.queueType);
+    const error = entry.error ? String((entry.error as { message?: unknown } | null)?.message ?? entry.error) : null;
+    queues.push({ id: entry.queueId, type, state: queueState(entry), error });
+    const data = record(entry.data);
+    if (type === 'QDT_ST3215_INFERENCE' && Array.isArray(data.buses)) {
+      servo.set(entry.queueId, data.buses as Record_[]);
+    } else if (type === 'QDT_MOTOR_MIRRORING_RX') {
+      mirroring.push(...readMirroring(data));
+    } else if (CAMERA_TYPES.test(type)) {
+      cameras.push({ id: entry.queueId, device: deviceOf(entry.queueId), type, pointer: hexOf(entry.ptr) });
+    } else if (entry.data && isNormvlaQueue(entry.queueId)) {
+      jointQueues.push({ id: entry.queueId, servos: Array.isArray(data.joints) ? data.joints.length : 0 });
+    }
+  }
+
+  const devices = new Map<string, BusFacts[]>();
+  for (const [queueId, buses] of servo) {
+    const device = deviceOf(queueId);
+    devices.set(device, buses.map((bus) => readBus(bus, device)));
+  }
+
+  return {
+    frameId: frame.id === undefined || frame.id === null ? null : String(frame.id),
+    timeMs: stampNs !== null ? Number(stampNs / 1_000_000n) : null,
+    servoDevices: [...devices].map(([id, buses]) => ({ id, buses })).toSorted((first, second) => (first.id < second.id ? -1 : 1)),
+    jointQueues,
+    mirroring,
+    cameras,
+    queues,
+  };
+}
+
+/** What of the facts takes work to change: the buses and their motors, the mirroring and the cameras. The readings are left out. */
+export function structureOf(facts: StationFacts): string {
+  const buses = facts.servoDevices.flatMap((device) => device.buses).map((bus) => `${bus.key}:${bus.listed.toSorted((a, b) => a - b).join(',')}|${bus.voltageDecivolts === null ? '-' : bus.voltageDecivolts < 90 ? 'l' : 'f'}`);
+  return [
+    `servo:${buses.join(';')}`,
+    `joints:${facts.jointQueues.map((queue) => `${queue.id}=${queue.servos}`).join(';')}`,
+    `mirroring:${facts.mirroring.map((entry) => `${entry.uniqueId}=${entry.mode}`).join(';')}`,
+    `cameras:${facts.cameras.map((camera) => camera.id).join(';')}`,
+  ].join(' ');
+}
