@@ -307,6 +307,41 @@ describe('buildScene', () => {
     expect(scene.lines.some((line) => line.key.startsWith('lane.bench-a.'))).toBe(false);
   });
 
+  it('tells the shader each trace\'s own row of the grid: a lane without samples before it, or a site before its own, does not move it', () => {
+    // Catches a line drawn from another lane's samples. The grid has a row for every lane of every site, the sites'
+    // grids one after another; the shader reads the row a trace names, not the trace's place among those drawn.
+    const grid = new Float32Array(16 * TRACE_SAMPLES);
+    const siteWith = (id: string, lanes: LaneInput[], firstRow: number): SiteInput => ({
+      id,
+      label: id,
+      status,
+      clockOffsetMs: 0,
+      lanes,
+      traces: grid.subarray(firstRow * TRACE_SAMPLES, (firstRow + 8) * TRACE_SAMPLES),
+      robots: [],
+      cameras: [],
+      thermals: [],
+      timeline: timeline(),
+    });
+    const scene = buildScene({
+      width: 1600,
+      height: 1000,
+      theme: DEFAULT_THEME,
+      sites: [
+        siteWith('bench-a', [lane('a'), lane('b', { hasTrace: true })], 0),
+        siteWith('bench-b', [lane('c', { hasTrace: true }), lane('d'), lane('e', { hasTrace: true })], 8),
+      ],
+      traces: grid,
+    });
+    expect(scene.traces!.lanes.map((trace) => trace.row)).toEqual([1, 8, 10]);
+    // Each is drawn in its own lane, in its own site.
+    const [b, c, e] = scene.traces!.lanes;
+    const inside = (trace: typeof b, panel: Rect): boolean => trace!.rect.x > panel.x && trace!.rect.y > panel.y && trace!.rect.x + trace!.rect.w < panel.x + panel.w && trace!.rect.y + trace!.rect.h < panel.y + panel.h;
+    expect(inside(b, scene.regions.sites[0]!.lanes[1]!)).toBe(true);
+    expect(inside(c, scene.regions.sites[1]!.lanes[0]!)).toBe(true);
+    expect(inside(e, scene.regions.sites[1]!.lanes[2]!)).toBe(true);
+  });
+
   it('keeps a lane value inside its card, shrinking it where the card is narrow', () => {
     // A lane in the side column is narrower than the value it would set at its height alone.
     const narrow = sceneOf({

@@ -127,6 +127,11 @@ export interface TimelineInput {
 
 /** A lane's trace: where it is drawn and how it looks. Its values are the lane's row of the scene's traces. */
 export interface SceneTrace {
+  /**
+   * The lane's row of the scene's traces: its site's first row there, and its own place among the site's lanes,
+   * whether the lanes before it have samples or not.
+   */
+  row: number;
   rect: Rect;
   color: number;
   /** The line's width, in CSS pixels. */
@@ -806,7 +811,12 @@ export function buildScene(input: SceneInput): Scene {
 
   // Lanes: one panel per pinned signal, placed automatically.
   // One site's traces are in the traces' rectangle the tree gives that site.
+  // Its grid follows the grids of the sites before it in the scene's, a row to a lane in the lanes' order: a lane's row
+  // there is where its site's grid starts, and its own place.
+  let gridRows = 0;
   for (const [siteIndex, site] of sites.entries()) {
+  const firstRow = gridRows;
+  gridRows += site.traces.length / TRACE_SAMPLES;
   site.lanes.forEach((lane, index) => {
     const rect = regions.sites[siteIndex]!.lanes[index];
     if (!rect) {
@@ -847,6 +857,7 @@ export function buildScene(input: SceneInput): Scene {
     }
     if (lane.hasTrace) {
       traces.push({
+        row: firstRow + index,
         rect: plotRect,
         color: lane.color,
         width: trace.width,

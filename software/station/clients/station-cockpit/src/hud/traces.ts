@@ -17,8 +17,9 @@ import { toHalf } from './half.ts';
 
 
 /**
- * Lanes drawn at once; the grid has a row each. Eight to a site, and room for
- * four sites: the shader's arrays are sized once, at this.
+ * Lanes drawn at once: eight to a site, and room for four sites. The shader's
+ * arrays are sized once, at this; the grid has a row for every lane of every
+ * site, and each lane says which row is its own.
  */
 const MAX_TRACES = 32;
 
@@ -75,6 +76,8 @@ const TRACE_BIT = {
             for (var lane = 0; lane < laneCount; lane = lane + 1) {
                 let rect = laneUniforms.laneRect[lane];
                 let shape = laneUniforms.laneShape[lane];
+                // The lane's own row of the grid, which lanes without samples before it do not move.
+                let row = i32(shape.w);
                 let halfWidth = shape.x * 0.5;
                 // How far from the lane a pixel can still be touched: by the line, its light, and a pixel to spare.
                 let reach = halfWidth + shape.z + 2.0;
@@ -92,8 +95,8 @@ const TRACE_BIT = {
                     if (i < 0 || i >= count - 1) {
                         continue;
                     }
-                    let first = textureLoad(uSamples, vec2<i32>(i, lane), 0).r;
-                    let second = textureLoad(uSamples, vec2<i32>(i + 1, lane), 0).r;
+                    let first = textureLoad(uSamples, vec2<i32>(i, row), 0).r;
+                    let second = textureLoad(uSamples, vec2<i32>(i + 1, row), 0).r;
                     // A sample below zero is a gap, which is what the grid's NaN becomes on its way to the texture:
                     // nothing is drawn from one side of it to the other. Not a NaN here: in a loop, the shader
                     // compiler takes a comparison of a value with itself for false.
@@ -158,6 +161,7 @@ const TRACE_BIT_GL = {
             for (int lane = 0; lane < laneCount; lane++) {
                 vec4 rect = laneRect[lane];
                 vec4 shape = laneShape[lane];
+                int row = int(shape.w);
                 float halfWidth = shape.x * 0.5;
                 float reach = halfWidth + shape.z + 2.0;
                 vec2 local = pixel - rect.xy;
@@ -174,8 +178,8 @@ const TRACE_BIT_GL = {
                     if (i < 0 || i >= count - 1) {
                         continue;
                     }
-                    float first = texelFetch(uSamples, ivec2(i, lane), 0).r;
-                    float second = texelFetch(uSamples, ivec2(i + 1, lane), 0).r;
+                    float first = texelFetch(uSamples, ivec2(i, row), 0).r;
+                    float second = texelFetch(uSamples, ivec2(i + 1, row), 0).r;
                     if (first < 0.0 || second < 0.0) {
                         continue;
                     }
@@ -248,12 +252,15 @@ export class Traces {
     let right = Number.NEGATIVE_INFINITY;
     let bottom = Number.NEGATIVE_INFINITY;
     let reach = 0;
+    // The rows of the grid as far as the last one a lane draws from: the rows past it are not read.
+    let rowsRead = 0;
     for (const lane of traces.lanes) {
       left = Math.min(left, lane.rect.x);
       top = Math.min(top, lane.rect.y);
       right = Math.max(right, lane.rect.x + lane.rect.w);
       bottom = Math.max(bottom, lane.rect.y + lane.rect.h);
       reach = Math.max(reach, lane.width * 0.5 + lane.haloSpread + 2);
+      rowsRead = Math.max(rowsRead, lane.row + 1);
     }
     left = Math.max(0, left - reach);
     top = Math.max(0, top - reach);
@@ -262,15 +269,17 @@ export class Traces {
     this.mesh.position.set(left, top);
     this.mesh.scale.set(right - left, bottom - top);
 
-    if (!this.source || this.source.width !== traces.count) {
+    // A row for every lane of every site, as the grid has: a site's lanes are read from its own rows, wherever it is.
+    const rows = Math.max(1, Math.ceil(traces.values.length / traces.count));
+    if (!this.source || this.source.width !== traces.count || this.source.height !== rows) {
       this.source?.destroy();
-      this.halves = new Uint16Array(MAX_TRACES * traces.count);
+      this.halves = new Uint16Array(rows * traces.count);
       // A buffer source, not a plain one: a plain source has no upload method, so its texture is made and never written.
       this.source = new BufferImageSource({
         resource: this.halves,
         format: 'r16float',
         width: traces.count,
-        height: MAX_TRACES,
+        height: rows,
         scaleMode: 'nearest',
       });
       this.shader?.destroy();
@@ -281,10 +290,10 @@ export class Traces {
       });
       this.mesh.shader = this.shader;
     }
-    // The grid comes as a new array with every scene: its values are copied into the texture's own.
-    toHalf(this.halves, traces.values);
-    // Only the rows with a lane in them are uploaded.
-    this.source.update(0, traces.lanes.length * traces.count);
+    // The grid comes as a new array with every scene: its values are copied into the texture's own, as far as a lane reads them.
+    const read = Math.min(rowsRead, rows) * traces.count;
+    toHalf(this.halves.subarray(0, read), traces.values);
+    this.source.update(0, read);
 
     const trace = this.traceUniforms.uniforms;
     trace.uSize[0] = right - left;
@@ -309,7 +318,7 @@ export class Traces {
       shape[at] = lane.width;
       shape[at + 1] = lane.haloAlpha;
       shape[at + 2] = lane.haloSpread;
-      shape[at + 3] = 0;
+      shape[at + 3] = lane.row;
     }
     this.laneUniforms.update();
   }
