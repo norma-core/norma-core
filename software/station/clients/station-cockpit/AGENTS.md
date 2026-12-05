@@ -257,6 +257,12 @@ design/out/          captured boards; generated and not kept
   `settleOnceDrawing` waits for a screen not yet drawing, each frame request
   gets the caller's remaining time, and a renderer silent at the deadline is
   `HUD_BUSY` in `still`, not a failure (`hud/client.test.ts`).
+- **A worker that runs is waited for.** The worker says `started` once its
+  script has run, and `ready` once its fonts and graphics device are; it has
+  10 s for the first and a minute for the second (`START_TIMEOUT_MS`,
+  `READY_TIMEOUT_MS`). Only then does drawing move to the main thread, which
+  costs the page seconds of its own, and it says why: `Hud.why`, in the notice
+  and the log.
 - **Every trace is one draw.** Each lane is resampled into a fixed grid
   (`TRACE_SAMPLES`, `console/trace.ts`), posted as one typed array, and
   `hud/traces.ts` draws one quad whose shader measures each pixel's distance to

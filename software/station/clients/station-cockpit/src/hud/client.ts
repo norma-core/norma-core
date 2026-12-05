@@ -7,7 +7,13 @@ import { HUD_BUSY, type FrameReport } from './settle.ts';
 import type { TroubleKind } from './trouble.ts';
 import type { ViewVisibilityReport } from './visibility.ts';
 
-const INIT_TIMEOUT_MS = 10_000;
+/**
+ * How long the worker has to say it runs (`started`), and then to have its renderer ready. Its script is loaded and run
+ * in the first; the second is the fonts and the graphics device, which take seconds where software draws. Drawing on
+ * the main thread instead costs the page seconds of its own, so a worker that runs is waited for.
+ */
+const START_TIMEOUT_MS = 10_000;
+const READY_TIMEOUT_MS = 60_000;
 /** A local-storage setting of `main` forces drawing on the main thread; used to exercise the fallback. */
 const MODE_KEY = 'normacore-cockpit.hud';
 /** A local-storage setting of `webgl` forces the older graphics interface; for the same reason. */
@@ -54,6 +60,8 @@ export { SCENE_INTERVAL_MS };
 export class Hud {
   readonly mode: 'worker' | 'main';
   readonly backend: string | null = null;
+  /** Why the HUD draws on the main thread, in words that follow "Drawing on the main thread: "; null in the worker. */
+  readonly why: string | null = null;
   /** What each camera's stream says of itself: its state at once, its frame rate and lag a few times a second. */
   onCamera: ((id: string, status: CameraStatus, info: CameraInfo) => void) | null = null;
   /** What each thermal camera's stream says of itself: its state at once, its frame rate and whether it is calibrated; and whether its picture is held at a frame as it was recorded. */
@@ -111,10 +119,11 @@ export class Hud {
   private commandFailures = 0;
   private drawingTroubles = 0;
 
-  private constructor(mode: 'worker' | 'main', worker: Worker | null, backend: string | null) {
+  private constructor(mode: 'worker' | 'main', worker: Worker | null, backend: string | null, why: string | null = null) {
     this.mode = mode;
     this.worker = worker;
     this.backend = backend;
+    this.why = why;
   }
 
   /**
@@ -130,19 +139,22 @@ export class Hud {
     const options: HudOptions = { ...size, backend: storedBackend(), ...(collector ? { collector } : {}) };
     const forcedInline = typeof localStorage !== 'undefined' && localStorage.getItem(MODE_KEY) === 'main';
     const inWorker = !forcedInline && typeof Worker !== 'undefined' && 'transferControlToOffscreen' in canvas;
+    let why = forcedInline ? `local storage asks for it (${MODE_KEY})` : 'this window cannot hand its canvas to a worker';
     if (inWorker) {
       try {
         const hud = await Hud.inWorker(canvas, options);
         return { hud, canvas };
-      } catch {
-        // Fall through to drawing on the main thread.
+      } catch (error) {
+        // Drawing goes on on the main thread, and says why: that is all there is to go on when it happens on one machine.
+        why = error instanceof Error ? error.message : String(error);
+        console.warn(`Drawing on the main thread: ${why}.`);
       }
     }
     const fresh = canvas.isConnected ? canvas.cloneNode(false) as HTMLCanvasElement : canvas;
     if (fresh !== canvas) {
       canvas.replaceWith(fresh);
     }
-    const hud = await Hud.onMainThread(fresh, options);
+    const hud = await Hud.onMainThread(fresh, options, why);
     return { hud, canvas: fresh };
   }
 
@@ -150,18 +162,25 @@ export class Hud {
     return new Promise<Hud>((resolve, reject) => {
       const offscreen = canvas.transferControlToOffscreen();
       const worker = new Worker(new URL('./worker.ts', import.meta.url), { type: 'module' });
+      let timeout: ReturnType<typeof setTimeout> | undefined;
       const fail = (reason: string): void => {
+        clearTimeout(timeout);
         worker.terminate();
-        reject(new Error(`HUD worker: ${reason}`));
+        reject(new Error(reason));
       };
-      const timeout = setTimeout(() => fail('did not start in time'), INIT_TIMEOUT_MS);
+      timeout = setTimeout(() => fail(`the background renderer did not start in ${START_TIMEOUT_MS / 1000} s`), START_TIMEOUT_MS);
       // The HUD exists only once the worker is ready; a camera status that comes first is for the same console.
       let ready: Hud | null = null;
       const pendingHud: Hud | null = null;
-      worker.onerror = (event) => fail(event.message || 'error');
-      worker.onmessageerror = () => fail('message could not be read');
+      worker.onerror = (event) => fail(`the background renderer failed: ${event.message || 'an error it did not name'}`);
+      worker.onmessageerror = () => fail('a message from the background renderer could not be read');
       worker.onmessage = (event: MessageEvent<HudEvent>) => {
         const message = event.data;
+        if (message?.type === 'started') {
+          clearTimeout(timeout);
+          timeout = setTimeout(() => fail(`the background renderer started, but was not ready in ${READY_TIMEOUT_MS / 1000} s`), READY_TIMEOUT_MS);
+          return;
+        }
         if (message?.type === 'camera.status') {
           // Before the renderer is ready too: a stream's first words are that it is connecting.
           const hud = ready ?? pendingHud;
@@ -206,8 +225,7 @@ export class Hud {
         } else if (message?.type === 'failed' && message.kind) {
           console.error(`${TROUBLE_SAID[message.kind]}:`, message.message);
         } else if (message?.type === 'failed') {
-          clearTimeout(timeout);
-          fail(message.message);
+          fail(`the background renderer failed: ${message.message}`);
         }
       };
       const init: HudCommand = {
@@ -223,14 +241,14 @@ export class Hud {
     });
   }
 
-  private static async onMainThread(canvas: HTMLCanvasElement, options: HudOptions): Promise<Hud> {
+  private static async onMainThread(canvas: HTMLCanvasElement, options: HudOptions, why: string): Promise<Hud> {
     const { HudRenderer } = await import('./renderer.ts');
     const { loadFonts } = await import('./fonts.ts');
     await loadFonts();
     // The renderer reports cameras into the HUD, which exists once the renderer does.
     let hud: Hud;
     const renderer = await HudRenderer.create({ canvas, ...options });
-    hud = new Hud('main', null, renderer.backend);
+    hud = new Hud('main', null, renderer.backend, why);
     renderer.onThermalReads = (id, temperatures) => hud.onThermalReads?.(id, temperatures);
     renderer.onTrouble = (trouble, total) => hud.failed({ type: 'failed', kind: trouble.kind, message: trouble.message, total });
     renderer.onDrawn = (change, atMs) => hud.noteDrawn(change, atMs);

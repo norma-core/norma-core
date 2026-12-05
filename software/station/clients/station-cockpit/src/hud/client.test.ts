@@ -4,6 +4,10 @@ import type { FrameImage } from './frame.ts';
 import type { HudCommand, HudEvent } from './protocol.ts';
 import { HUD_BUSY, settle, type Screen } from './settle.ts';
 
+// Drawing on the main thread, where the worker is given up on, without a graphics device or fonts to load.
+vi.mock('./renderer.ts', () => ({ HudRenderer: { create: async () => ({ backend: 'WebGL', destroy: () => {} }) } }));
+vi.mock('./fonts.ts', () => ({ loadFonts: async () => {} }));
+
 /** A worker whose next frame takes a known time, without a graphics device or a real wait. */
 class DrawingWorker {
   static frameMs = 2500;
@@ -15,11 +19,25 @@ class DrawingWorker {
   /** The frame each camera is showing, by its key; a camera with none says why, and one named `slow` never answers. */
   static frames: Record<string, Omit<FrameImage, 'bytes' | 'mimeType' | 'width' | 'height'>> = {};
   static frameAsks: Extract<HudCommand, { type: 'frame' }>[] = [];
+  /** How long the worker takes to say it runs, and then to have its renderer ready: at once where 0, never where null. */
+  static startMs: number | null = 0;
+  static readyMs: number | null = 0;
+  static terminated = 0;
   onmessage: ((event: MessageEvent<HudEvent>) => void) | null = null;
 
   postMessage(command: HudCommand): void {
     if (command.type === 'init') {
-      this.answer({ type: 'ready', backend: 'webgl' });
+      const after = (ms: number | null, then: () => void): void => {
+        if (ms === 0) {
+          then();
+        } else if (ms !== null) {
+          setTimeout(then, ms);
+        }
+      };
+      after(DrawingWorker.startMs, () => {
+        this.answer({ type: 'started' });
+        after(DrawingWorker.readyMs, () => this.answer({ type: 'ready', backend: 'webgl' }));
+      });
     } else if (command.type === 'settle') {
       setTimeout(() => this.answer({ type: 'settle', requestId: command.requestId, still: [], failing: DrawingWorker.failing, frameAtMs: DrawingWorker.frameAtMs }), DrawingWorker.frameMs);
     } else if (command.type === 'scene') {
@@ -51,7 +69,9 @@ class DrawingWorker {
     this.onmessage?.({ data } as MessageEvent<HudEvent>);
   }
 
-  terminate(): void {}
+  terminate(): void {
+    DrawingWorker.terminated += 1;
+  }
 }
 
 let hud: Hud | undefined;
@@ -79,6 +99,9 @@ beforeEach(() => {
   DrawingWorker.draws = true;
   DrawingWorker.frames = {};
   DrawingWorker.frameAsks = [];
+  DrawingWorker.startMs = 0;
+  DrawingWorker.readyMs = 0;
+  DrawingWorker.terminated = 0;
 });
 
 afterEach(() => {
@@ -87,6 +110,53 @@ afterEach(() => {
   vi.clearAllTimers();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+describe('starting the HUD worker', () => {
+  const canvas = (): HTMLCanvasElement => ({ transferControlToOffscreen: () => ({}) }) as unknown as HTMLCanvasElement;
+  const size = { width: 100, height: 100, dpr: 1 };
+
+  // The bug it guards: a worker that ran but took over ten seconds to start its renderer (the fonts, the graphics device)
+  // was given up on, and drawing on the main thread instead held the page for seconds more.
+  it('waits for a worker that runs, though its renderer is slow to be ready', async () => {
+    DrawingWorker.startMs = 200;
+    DrawingWorker.readyMs = 30_000;
+    const created = Hud.create(canvas(), size);
+    await vi.advanceTimersByTimeAsync(31_000);
+    ({ hud } = await created);
+    expect(hud.mode).toBe('worker');
+    expect(hud.why).toBeNull();
+    expect(DrawingWorker.terminated).toBe(0);
+  });
+
+  it('draws on the main thread, and says why, where the worker never runs', async () => {
+    DrawingWorker.startMs = null;
+    const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    const created = Hud.create(canvas(), size);
+    await vi.advanceTimersByTimeAsync(10_000);
+    ({ hud } = await created);
+    expect(hud.mode).toBe('main');
+    expect(hud.why).toBe('the background renderer did not start in 10 s');
+    expect(warned).toHaveBeenCalledWith('Drawing on the main thread: the background renderer did not start in 10 s.');
+    expect(DrawingWorker.terminated).toBe(1);
+  });
+
+  it('gives a worker that runs a minute to be ready, and no more', async () => {
+    DrawingWorker.startMs = 200;
+    DrawingWorker.readyMs = null;
+    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    let done = false;
+    const created = Hud.create(canvas(), size).finally(() => {
+      done = true;
+    });
+    await vi.advanceTimersByTimeAsync(59_000);
+    expect(done).toBe(false);
+    await vi.advanceTimersByTimeAsync(2_000);
+    ({ hud } = await created);
+    expect(hud.mode).toBe('main');
+    expect(hud.why).toBe('the background renderer started, but was not ready in 60 s');
+  });
 });
 
 describe('waiting for the HUD worker to draw', () => {

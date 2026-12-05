@@ -88,6 +88,8 @@
   let root: HTMLElement | undefined = $state();
   let hud: Hud | null = null;
   let hudMode = $state<'starting' | 'worker' | 'main' | 'failed'>('starting');
+  /** Why the HUD draws on the main thread, as `Hud.create` found it. */
+  let hudWhy = $state<string | null>(null);
   /** Which graphics API drew the HUD, as the renderer reports it: `WebGPU` or `WebGL`. */
   let backend = $state('');
   /** How many things went wrong in the HUD since it started: commands it could not carry out, and frames the drawing lost. */
@@ -275,6 +277,7 @@
         };
         local.onDrawn = (change, atMs) => model.noteDrawn(change, atMs);
         hudMode = created.hud.mode;
+        hudWhy = created.hud.why;
         backend = created.hud.backend ?? '';
         onHud?.(created.hud.mode);
         if (created.canvas !== element) {
@@ -891,40 +894,38 @@
     </div>
   {/if}
 
-  {#each model.sites as site (site.id)}
-    {#if site.session.problem || site.timeline.error || site.session.frame?.failed || site.session.frame?.undecodable}
-      <div class="notices" data-site={site.id}>
-        {#if site.session.problem}
-          <p class="problem" class:fatal={site.session.problem.fatal} role="status">
-            {model.sites.length > 1 ? `${site.label}: ` : ''}{site.session.problem.message}{site.session.problem.fatal ? '' : site.session.status === 'reconnecting' ? ' Retrying…' : ''}
-          </p>
-        {/if}
-        {#if site.timeline.error}
-          <p class="notice" role="status">{model.sites.length > 1 ? `${site.label}: ` : ''}{site.timeline.error}</p>
-        {/if}
-        {#if site.session.frame?.failed}
-          <p class="notice" role="status">
-            {model.sites.length > 1 ? `${site.label}: ` : ''}{site.session.frame.failed} queue{site.session.frame.failed === 1 ? '' : 's'} could not be read in the latest frame.
-          </p>
-        {/if}
-        {#if site.session.frame?.undecodable}
-          <p class="notice" role="status">
-            {model.sites.length > 1 ? `${site.label}: ` : ''}{site.session.frame.undecodable} queue{site.session.frame.undecodable === 1 ? ' is' : 's are'} of a kind this console cannot decode: what {site.session.frame.undecodable === 1 ? 'it carries' : 'they carry'} is not shown.
-          </p>
-        {/if}
-      </div>
-    {/if}
-  {/each}
-
-  {#if hudMode === 'failed' || hudMode === 'main'}
-    <div class="notices">
-      {#if hudMode === 'failed'}
-        <p class="problem fatal" role="alert">The graphics layer could not start. Check that hardware acceleration is enabled.</p>
-      {:else if hudMode === 'main'}
-        <p class="notice" role="status">Drawing on the main thread: the background renderer did not start.</p>
+  <!-- One column of notices: each site's, then the drawing's, under one another. -->
+  <div class="notices">
+    {#each model.sites as site (site.id)}
+      {#if site.session.problem || site.timeline.error || site.session.frame?.failed || site.session.frame?.undecodable}
+        <div class="site-notices" data-site={site.id}>
+          {#if site.session.problem}
+            <p class="problem" class:fatal={site.session.problem.fatal} role="status">
+              {model.sites.length > 1 ? `${site.label}: ` : ''}{site.session.problem.message}{site.session.problem.fatal ? '' : site.session.status === 'reconnecting' ? ' Retrying…' : ''}
+            </p>
+          {/if}
+          {#if site.timeline.error}
+            <p class="notice" role="status">{model.sites.length > 1 ? `${site.label}: ` : ''}{site.timeline.error}</p>
+          {/if}
+          {#if site.session.frame?.failed}
+            <p class="notice" role="status">
+              {model.sites.length > 1 ? `${site.label}: ` : ''}{site.session.frame.failed} queue{site.session.frame.failed === 1 ? '' : 's'} could not be read in the latest frame.
+            </p>
+          {/if}
+          {#if site.session.frame?.undecodable}
+            <p class="notice" role="status">
+              {model.sites.length > 1 ? `${site.label}: ` : ''}{site.session.frame.undecodable} queue{site.session.frame.undecodable === 1 ? ' is' : 's are'} of a kind this console cannot decode: what {site.session.frame.undecodable === 1 ? 'it carries' : 'they carry'} is not shown.
+            </p>
+          {/if}
+        </div>
       {/if}
-    </div>
-  {/if}
+    {/each}
+    {#if hudMode === 'failed'}
+      <p class="problem fatal" role="alert">The graphics layer could not start. Check that hardware acceleration is enabled.</p>
+    {:else if hudMode === 'main'}
+      <p class="notice" role="status">Drawing on the main thread: {hudWhy ?? 'the background renderer did not start'}.</p>
+    {/if}
+  </div>
 
   {#if current}
     <aside id="signals" class="drawer" class:open={signalsOpen} aria-label="Signals" inert={!signalsOpen}>
@@ -1059,13 +1060,18 @@
     overflow-y: auto;
   }
 
+  /* Every notice stands in this one column, so that two never lie over one another. */
+  .notices,
+  .site-notices {
+    display: grid;
+    gap: var(--space-2);
+  }
+
   .notices {
     position: absolute;
     top: 52px;
     left: 28px;
     max-width: min(720px, calc(100% - 64px));
-    display: grid;
-    gap: var(--space-2);
     z-index: 2;
   }
 

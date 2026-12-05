@@ -146,3 +146,7 @@ scope.onmessage = async (event) => {
     scope.postMessage({ type: 'failed', message: error instanceof Error ? error.message : String(error) });
   }
 };
+
+// Said as soon as the script has run, before the fonts and the graphics device: a worker alive but slow to start its
+// renderer is waited for, where one that never ran is given up on.
+scope.postMessage({ type: 'started' });

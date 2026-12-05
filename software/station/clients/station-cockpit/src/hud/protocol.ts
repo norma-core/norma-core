@@ -86,6 +86,8 @@ export interface Collector {
 
 /** Worker to main thread. */
 export type HudEvent =
+  /** The worker's script has run: the worker is alive, and its renderer is starting. */
+  | { type: 'started' }
   | { type: 'ready'; backend: string }
   /**
    * Something went wrong: a command that threw (`kind` absent; before `ready`, the HUD's start), or the drawing
