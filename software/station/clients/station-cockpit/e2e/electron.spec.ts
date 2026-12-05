@@ -65,6 +65,19 @@ async function startStation(version = 1, profile: 'plain' | 'rich' = 'plain', en
  */
 const ciFlags = process.env.CI === 'true' ? ['--no-sandbox', '--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : [];
 
+/**
+ * How long the screen is given to draw what it was sent, in seconds, where a test waits on it to settle or on a
+ * picture to change. A GPU draws a frame in milliseconds; software on a CI machine takes seconds a frame, and on a
+ * slower runner, with two bench views on the screen, more than ten.
+ */
+const drawS = process.env.CI === 'true' ? 30 : 10;
+
+/** How long a screenshot may take, in milliseconds: the picture waits for the device to finish what the HUD sent it. */
+const pictureMs = 2 * drawS * 1000;
+
+/** A test that draws much is given three times as long where software draws it, as its waits are. */
+const drawsMuch = (): void => test.slow(process.env.CI === 'true', 'software draws the HUD here, seconds a frame');
+
 /** The built app, with a profile of its own so the test leaves the developer's settings alone. `args` follow the app's main script, as a station to open on does. */
 async function launch(withEnv: NodeJS.ProcessEnv = {}, args: string[] = []): Promise<{ app: ElectronApplication; page: Page; userData: string }> {
   const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'cockpit-e2e-'));
@@ -176,7 +189,7 @@ function jsonIn(text: string): Record<string, any> {
 }
 
 async function shot(page: Page, name: string): Promise<void> {
-  await page.screenshot({ path: path.join(shots, name) });
+  await page.screenshot({ path: path.join(shots, name), timeout: pictureMs });
 }
 
 /** The console has drawn its first regions: what the tests read from `data-regions` is there before they read it. */
@@ -764,6 +777,7 @@ test('an agent rearranges the screen through the link, and the screen goes there
 // and the WebGL path, which parks views the same way, everywhere.
 for (const backend of ['webgpu', 'webgl'] as const) {
   test(`a bench view taken off the screen and shown again after the collector has run is drawn, and nothing fails (${backend})`, async () => {
+    drawsMuch();
     const station = await startStation(1, 'rich', { MOCK_ARM_SOURCE: 'bus', MOCK_DEVICES_DIR: path.join(packageRoot, '..', 'station-viewer', 'public') });
     const { app, page, userData } = await launch({ COCKPIT_AGENT: '1' });
     const faults: string[] = [];
@@ -773,7 +787,7 @@ for (const backend of ['webgpu', 'webgl'] as const) {
       }
     });
     // How long the screen is given to settle, in seconds: and so how long any one frame may take.
-    const settleS = 10;
+    const settleS = drawS;
     // The collector frees what was not drawn for as long, and looks every second: in place of a minute and half a
     // minute. PixiJS marks what a frame uses with the time the frame began, and looks once it has ended, so a frame
     // slower than the time unused has what it just drew freed under it. Where software draws, as on CI, a frame takes
@@ -831,7 +845,7 @@ for (const backend of ['webgpu', 'webgl'] as const) {
       const regions = JSON.parse((await page.locator('.console').getAttribute('data-regions'))!) as { sites: Array<{ benches: Array<{ x: number; y: number; w: number; h: number }> }> };
       expect(regions.sites[0]!.benches).toHaveLength(2);
       // At the page's own scale: the rectangles are in its pixels, and a display at twice its density gives twice as many.
-      const screen = (await page.screenshot({ scale: 'css' })).toString('base64');
+      const screen = (await page.screenshot({ scale: 'css', timeout: pictureMs })).toString('base64');
       await shot(page, `05-bench-shown-again-${backend}.png`);
       for (const bench of regions.sites[0]!.benches) {
         // oxlint-disable-next-line no-await-in-loop
@@ -849,6 +863,7 @@ for (const backend of ['webgpu', 'webgl'] as const) {
 // that moment: a robot described with its bench on the screen had an empty tile, and one described without stayed out
 // of the bench added later.
 test('a robot stands wherever the tree places it now: in a tile after the bench, and on a bench added after it was described', async () => {
+  drawsMuch();
   const station = await startStation(1, 'rich', { MOCK_ARM_SOURCE: 'bus', MOCK_DEVICES_DIR: path.join(packageRoot, '..', 'station-viewer', 'public') });
   const { app, page, userData } = await launch({ COCKPIT_AGENT: '1' });
   try {
@@ -865,7 +880,7 @@ test('a robot stands wherever the tree places it now: in a tile after the bench,
     const { id: siteId, robots } = await site();
     const key = robots[0].key as string;
     const settled = async (when: string): Promise<void> => {
-      const answer = await call('console.wait', { timeout: 10 });
+      const answer = await call('console.wait', { timeout: drawS });
       expect(answer.result, `${when}: ${JSON.stringify(answer)}`).toMatchObject({ done: true, still: [] });
     };
     // Described with the default tree's bench on the screen, it stands there; then the tree puts it in a tile alone.
@@ -877,7 +892,7 @@ test('a robot stands wherever the tree places it now: in a tile after the bench,
     expect(regions.robots).toHaveLength(1);
     const tile = regions.robots[0]!;
     // The robot is drawn in the middle of its tile; an empty tile there is the dark floor alone.
-    const middle = await regionOf(app, (await page.screenshot({ scale: 'css' })).toString('base64'), { x: tile.x + tile.w * 0.4, y: tile.y + tile.h * 0.15, w: tile.w * 0.2, h: tile.h * 0.7 });
+    const middle = await regionOf(app, (await page.screenshot({ scale: 'css', timeout: pictureMs })).toString('base64'), { x: tile.x + tile.w * 0.4, y: tile.y + tile.h * 0.15, w: tile.w * 0.2, h: tile.h * 0.7 });
     expect(middle.spread, 'the tile shows its robot').toBeGreaterThan(3);
 
     // Hidden on the bench and shown again, it is forgotten and described afresh, now with no bench on the screen.
@@ -2229,6 +2244,7 @@ function regionOf(app: ElectronApplication, data: string, region: { x: number; y
 }
 
 test('a thermal camera is a component of its own: followed, drawn in a palette an agent sets, held at a recorded frame while paused, and told to an agent as a camera that records heat', async () => {
+  drawsMuch();
   // The sample station writes a HikMicro thermal queue as the driver does, with a device record that holds no calibration.
   const station = await startStation(1, 'rich', { MOCK_ARM_SOURCE: 'bus', MOCK_THERMAL: '1' });
   const { app, page, userData } = await launch({ COCKPIT_AGENT: '1' });
@@ -2355,14 +2371,14 @@ test('a thermal camera is a component of its own: followed, drawn in a palette a
     // A palette set through the link is drawn at once: the picture on screen is drawn again in it, as it was.
     // The panel by the title it shows, as its picture was asked for.
     expect((await call('layout_options', { panel: 'Thermal 1', options: { palette: 'arctic' } })).isError, 'the palette set').toBeFalsy();
-    await expect.poll(async () => (await pictureNow()).mean[2], { timeout: 5000 }).toBeGreaterThan(iron.mean[2] + 30);
+    await expect.poll(async () => (await pictureNow()).mean[2], { timeout: drawS * 1000 }).toBeGreaterThan(iron.mean[2] + 30);
     // And the frame handed back is the frame as it is drawn: in the palette just set.
-    await expect.poll(async () => (await framed({ panel: 'Thermal 1' })).whole!.mean[2], { timeout: 5000 }).toBeGreaterThan(frame.whole!.mean[2] + 30);
+    await expect.poll(async () => (await framed({ panel: 'Thermal 1' })).whole!.mean[2], { timeout: drawS * 1000 }).toBeGreaterThan(frame.whole!.mean[2] + 30);
     const arctic = await pictureNow('11-thermal-arctic.png');
     expect(json(await call('layout_get', FULL)).tree).toMatchObject({ column: [{ column: [{ row: [{}, { column: [{}, { kind: 'thermal', key, options: { palette: 'arctic' } }] }] }, { kind: 'signals' }] }, {}] });
     // And back again by a call that gives the panel no options at all: without "merge" they are all it has.
     expect((await call('layout_options', { panel: 'thermal', options: {} })).isError, 'the options taken back').toBeFalsy();
-    await expect.poll(async () => (await pictureNow()).mean[2], { timeout: 5000 }).toBeLessThan(arctic.mean[2] - 30);
+    await expect.poll(async () => (await pictureNow()).mean[2], { timeout: drawS * 1000 }).toBeLessThan(arctic.mean[2] - 30);
 
     // Pausing the timeline holds the picture at the frame recorded at the moment shown: a click on the band, a moment
     // the camera had recorded by. The tile says it is a recorded frame, an agent is told so, and the picture stands still.
@@ -2379,7 +2395,7 @@ test('a thermal camera is a component of its own: followed, drawn in a palette a
     expect(still.fingerprint).toBe(held.fingerprint);
     expect(held.spread).toBeGreaterThan(12);
     // The panel's picture is that recorded frame, and says so, with the moment the frame is from; and it stands still too.
-    await expect.poll(async () => (await framed({ panel: 'Thermal 1' })).text, { timeout: 10_000 }).toMatch(/It is the frame recorded at the moment the timeline is paused on, from \d\d:\d\d:\d\d by the station's clock \(\d+ ms\)\./);
+    await expect.poll(async () => (await framed({ panel: 'Thermal 1' })).text, { timeout: drawS * 1000 }).toMatch(/It is the frame recorded at the moment the timeline is paused on, from \d\d:\d\d:\d\d by the station's clock \(\d+ ms\)\./);
     const heldFrame = await framed({ panel: 'Thermal 1' });
     expect([heldFrame.picture!.width, heldFrame.picture!.height]).toEqual([256, 192]);
     await page.waitForTimeout(700);
@@ -2389,10 +2405,10 @@ test('a thermal camera is a component of its own: followed, drawn in a palette a
     await page.keyboard.press('Space');
     await expect(page.locator('.state')).toHaveText('live');
     await expect.poll(showing, { timeout: 5000 }).toBe('live');
-    await expect.poll(async () => (await pictureNow()).fingerprint, { timeout: 5000 }).not.toBe(held.fingerprint);
+    await expect.poll(async () => (await pictureNow()).fingerprint, { timeout: drawS * 1000 }).not.toBe(held.fingerprint);
     // The panel's picture is live again, and of another frame than the one it was held at.
-    await expect.poll(async () => (await framed({ panel: 'Thermal 1' })).text, { timeout: 5000 }).toContain("It is live: the newest frame the camera's stream gave");
-    await expect.poll(async () => (await framed({ panel: 'Thermal 1' })).whole!.fingerprint, { timeout: 5000 }).not.toBe(heldFrame.whole!.fingerprint);
+    await expect.poll(async () => (await framed({ panel: 'Thermal 1' })).text, { timeout: drawS * 1000 }).toContain("It is live: the newest frame the camera's stream gave");
+    await expect.poll(async () => (await framed({ panel: 'Thermal 1' })).whole!.fingerprint, { timeout: drawS * 1000 }).not.toBe(heldFrame.whole!.fingerprint);
     await client.close();
     // Nothing was left unread, and the HUD said nothing of a fault.
     expect(faults).toEqual([]);
