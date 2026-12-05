@@ -14,25 +14,27 @@
 export const WAKE_MS = 5_000;
 /** How long between scenes while nobody sees the console and no agent is working with it. */
 export const UNSEEN_MS = 250;
-/** Frames a second the screen draws at most at full rate, and unseen. */
-export const FULL_FPS = 60;
-export const UNSEEN_FPS = 1000 / UNSEEN_MS;
 
 export class Pace {
   private seen = true;
   private running = 0;
   private answeredAt = -Infinity;
+  private readonly woken = new Set<() => void>();
 
   constructor(private readonly now: () => number = () => performance.now()) {}
 
   /** Whether the window can be seen: shown and not minimised. Until the main process says, it can. */
   see(seen: boolean): void {
+    const was = this.full();
     this.seen = seen;
+    this.tellIfWoken(was);
   }
 
   /** An agent's call began; what is returned says it was answered (once, however often it is called). */
   call(): () => void {
+    const was = this.full();
     this.running += 1;
+    this.tellIfWoken(was);
     let answered = false;
     return () => {
       if (answered) {
@@ -47,6 +49,23 @@ export class Pace {
   /** Whether the console draws at full rate now. */
   full(now: number = this.now()): boolean {
     return this.seen || this.running > 0 || now - this.answeredAt < WAKE_MS;
+  }
+
+  /**
+   * Told the moment the console goes back to full rate: a call arrived or the window was shown. Resting, the
+   * drawing waits on a timer a quarter of a second long, which a call should not wait out. Returns what stops it.
+   */
+  onWake(told: () => void): () => void {
+    this.woken.add(told);
+    return () => this.woken.delete(told);
+  }
+
+  private tellIfWoken(was: boolean): void {
+    if (!was && this.full()) {
+      for (const told of [...this.woken]) {
+        told();
+      }
+    }
   }
 }
 

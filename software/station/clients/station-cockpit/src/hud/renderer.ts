@@ -455,19 +455,22 @@ export class HudRenderer {
     app.ticker.maxFPS = 60;
     // The ticker goes on ticking, but a frame is drawn only when there is one to draw (see `tick`).
     app.ticker.remove(app.render, app);
-    app.ticker.add(() => {
-      // PixiJS asks for the next frame only once this one returns: a frame that threw stopped the drawing for good, in silence.
-      try {
-        this.tick();
-      } catch (error) {
-        // The frame that failed is still wanted.
-        this.frameWanted = true;
-        this.noteTrouble('frame', error instanceof Error ? error.message : String(error));
-      }
-      this.tellTrouble(performance.now());
-      this.tellSettled();
-    });
+    app.ticker.add(this.ticked);
   }
+
+  /** Each turn of the ticker, or of the timer while the HUD rests (`pace`). */
+  private readonly ticked = (): void => {
+    // PixiJS asks for the next frame only once this one returns: a frame that threw stopped the drawing for good, in silence.
+    try {
+      this.tick();
+    } catch (error) {
+      // The frame that failed is still wanted.
+      this.frameWanted = true;
+      this.noteTrouble('frame', error instanceof Error ? error.message : String(error));
+    }
+    this.tellTrouble(performance.now());
+    this.tellSettled();
+  };
   static async create(options: RendererOptions): Promise<HudRenderer> {
     // Before the first renderer: it changes how every one after uploads uniforms.
     completeUniformUpload();
@@ -547,9 +550,25 @@ export class HudRenderer {
     this.onTrouble?.(trouble, this.trouble.total);
   }
 
-  /** Frames a second at most: the full rate, or a few where nobody sees the screen (`console/pace.ts`). */
-  pace(fps: number): void {
-    this.app.ticker.maxFPS = fps;
+  /** The timer the HUD ticks on while it rests. */
+  private resting: ReturnType<typeof setInterval> | null = null;
+
+  /**
+   * With the display (`restMs` null), or resting where nobody sees the screen (`console/pace.ts`): the ticker
+   * stopped, and a tick every `restMs`. A ticker kept running and told to draw less still woke with the display,
+   * 120 times a second on a display that refreshes so.
+   */
+  pace(restMs: number | null): void {
+    if (this.resting !== null) {
+      clearInterval(this.resting);
+      this.resting = null;
+    }
+    if (restMs === null) {
+      this.app.ticker.start();
+      return;
+    }
+    this.app.ticker.stop();
+    this.resting = setInterval(this.ticked, restMs);
   }
 
   resize(width: number, height: number, dpr: number): void {
@@ -1458,6 +1477,10 @@ export class HudRenderer {
 
   destroy(): void {
     this.destroyed = true;
+    if (this.resting !== null) {
+      clearInterval(this.resting);
+      this.resting = null;
+    }
     for (const view of this.robots.values()) {
       view.destroy();
     }

@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { ConsoleModel, SiteModel } from '../console/model.svelte.ts';
   import { Hud, SCENE_INTERVAL_MS } from '../hud/client.ts';
-  import { FULL_FPS, pace, UNSEEN_FPS, UNSEEN_MS } from '../console/pace.ts';
+  import { pace, UNSEEN_MS } from '../console/pace.ts';
   import { buildScene, recordingsMoment, recordingsTrack, type Rect, type Regions, type SiteRegions } from '../hud/scene.ts';
   import { settle } from '../hud/settle.ts';
   import type { StationEndpoint } from '@normacore/station-client';
@@ -199,21 +199,42 @@
     let lastScene = -Infinity;
     /** The HUD told how fast to draw, and whether at full rate: a new HUD is told again. */
     let paced: { hud: Hud; full: boolean } | null = null;
+    /** The timer the loop rests on, where it does. */
+    let resting: ReturnType<typeof setTimeout> | null = null;
+    /**
+     * At full rate the loop runs with the display; where nobody sees the window and no agent is working with it
+     * (`console/pace.ts`), on a timer a quarter of a second long, and a scene each time: a loop that ran with the
+     * display there still had the page make a frame 120 times a second for nothing.
+     */
     const loop = (now: number): void => {
-      frame = requestAnimationFrame(loop);
-      fit(now);
-      // Where nobody sees the window and no agent is working with it, a few scenes a second, and the HUD draws no more.
       const full = pace.full(now);
+      if (full) {
+        frame = requestAnimationFrame(loop);
+      } else {
+        resting = setTimeout(() => {
+          resting = null;
+          loop(performance.now());
+        }, UNSEEN_MS);
+      }
+      fit(now);
       if (local && (paced?.hud !== local || paced.full !== full)) {
         paced = { hud: local, full };
-        local.pace(full ? FULL_FPS : UNSEEN_FPS);
+        local.pace(full ? null : UNSEEN_MS);
       }
       // While the screen goes from one arrangement to another, a scene is built as often as the display draws.
-      if (now - lastScene >= (!full ? UNSEEN_MS : model.assembling(now) ? 0 : SCENE_INTERVAL_MS)) {
+      if (!full || now - lastScene >= (model.assembling(now) ? 0 : SCENE_INTERVAL_MS)) {
         lastScene = now;
         tick();
       }
     };
+    // A call does not wait out the rest: the loop goes back to the display's rate at once.
+    const stopWaking = pace.onWake(() => {
+      if (resting !== null) {
+        clearTimeout(resting);
+        resting = null;
+        frame = requestAnimationFrame(loop);
+      }
+    });
 
     void (async () => {
       try {
@@ -270,6 +291,10 @@
     return () => {
       disposed = true;
       cancelAnimationFrame(frame);
+      if (resting !== null) {
+        clearTimeout(resting);
+      }
+      stopWaking();
       observer.disconnect();
       local?.destroy();
       hud = null;

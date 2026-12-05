@@ -20,8 +20,8 @@ export const SCENE_INTERVAL_MS = 1000 / 30;
 export type HudCommand =
   | { type: 'init'; canvas: OffscreenCanvas; width: number; height: number; dpr: number; backend: 'webgpu' | 'webgl'; collector?: Collector }
   | { type: 'resize'; width: number; height: number; dpr: number }
-  /** Frames a second to draw at most: the full rate, or a few where nobody sees the screen. */
-  | { type: 'pace'; fps: number }
+  /** Draw with the display (`restMs` null), or rest where nobody sees the screen: a tick every `restMs`. */
+  | { type: 'pace'; restMs: number | null }
   /** A scene to draw, and the number of the latest change it was built at: what the frame drawn of it shows. */
   | { type: 'scene'; scene: Scene; change: number }
   /** A robot to draw, from its description; it appears with the next scene that names it: on its site's bench views, with the others in one scene, and in a tile of its own, filling it, wherever a scene places it. */

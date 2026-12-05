@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Pace, UNSEEN_FPS, UNSEEN_MS, WAKE_MS } from './pace.ts';
+import { Pace, WAKE_MS } from './pace.ts';
 
 describe('how often the console draws', () => {
   it('draws at full rate while it is seen, as it always did', () => {
@@ -48,7 +48,31 @@ describe('how often the console draws', () => {
     expect(pace.full()).toBe(true);
   });
 
-  it('draws unseen as often as it builds scenes', () => {
-    expect(UNSEEN_FPS * UNSEEN_MS).toBe(1000);
+  it('says so the moment it wakes, and only then: a call or a look at a resting console', () => {
+    let now = 0;
+    const pace = new Pace(() => now);
+    let woken = 0;
+    const stop = pace.onWake(() => (woken += 1));
+    // Seen, it is awake already.
+    pace.call()();
+    expect(woken).toBe(0);
+    pace.see(false);
+    // Hidden within the wake of that call: still awake.
+    expect(woken).toBe(0);
+    now += WAKE_MS;
+    const answered = pace.call();
+    expect(woken).toBe(1);
+    // A second call while one runs wakes nothing that was asleep.
+    pace.call()();
+    answered();
+    expect(woken).toBe(1);
+    now += WAKE_MS;
+    pace.see(true);
+    expect(woken).toBe(2);
+    stop();
+    pace.see(false);
+    now += WAKE_MS;
+    pace.see(true);
+    expect(woken).toBe(2);
   });
 });

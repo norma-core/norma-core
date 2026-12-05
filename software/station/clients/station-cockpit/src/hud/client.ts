@@ -76,7 +76,7 @@ export class Hud {
   private inline: {
     update(scene: Scene, change: number): void;
     resize(w: number, h: number, dpr: number): void;
-    pace(fps: number): void;
+    pace(restMs: number | null): void;
     robot(spec: RobotSpec): void;
     robotMesh(id: string, file: string, buffer: ArrayBuffer): void;
     robotSettled(id: string): void;
@@ -237,7 +237,7 @@ export class Hud {
     hud.inline = {
       update: (scene, change) => renderer.update(scene, change),
       resize: (width, height, dpr) => renderer.resize(width, height, dpr),
-      pace: (fps) => renderer.pace(fps),
+      pace: (restMs) => renderer.pace(restMs),
       robot: (spec) => renderer.describeRobot(spec),
       robotMesh: (id, file, buffer) => renderer.robotMesh(id, file, buffer),
       robotSettled: (id) => renderer.robotSettled(id),
@@ -274,15 +274,15 @@ export class Hud {
     }
   }
 
-  /** Draws at most `fps` frames a second: the full rate, or a few where nobody sees the screen (`console/pace.ts`). */
-  pace(fps: number): void {
+  /** Draws with the display (`restMs` null), or rests where nobody sees the screen: a tick every `restMs` (`console/pace.ts`). */
+  pace(restMs: number | null): void {
     if (this.disposed) {
       return;
     }
     if (this.worker) {
-      this.worker.postMessage({ type: 'pace', fps } satisfies HudCommand);
+      this.worker.postMessage({ type: 'pace', restMs } satisfies HudCommand);
     } else {
-      this.inline?.pace(fps);
+      this.inline?.pace(restMs);
     }
   }
 
