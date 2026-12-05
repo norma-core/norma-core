@@ -213,8 +213,10 @@ make -C software/station/shared/kinematics proof
 
 The full gate intentionally fails while any required contract or proof is missing.
 Passing a helper proof or a mathematical theorem is not full-core certification.
-The remaining work includes connecting the executed error-budget traces to the
-ideal-FK theorem and completing solver, collision, and path contracts.
+The geometry budget trace now has conditional link and endpoint error theorems.
+The remaining work includes proving the separate acceptance-budget loop, applying
+the FK certificates at their callers, and completing solver, collision, and path
+contracts.
 
 The experimental budget trace has a separate read-only definition check:
 
@@ -223,9 +225,16 @@ python3 software/station/shared/kinematics/research/check_budget_trace.py
 ```
 
 It uses Frama-C 32.1 to inspect both inductive constructors and reject missing
-updates, skipped indices, or negative recursion in the parsed definition. This
-structural check does not prove that the C loop constructs the trace or that the
-trace bounds ideal FK; those require the separate WP and mathematical proofs.
+updates, skipped indices, or negative recursion in the parsed definition. Check
+the C/Lean predicate correspondence, including arithmetic and state indices, with:
+
+```sh
+python3 software/station/shared/kinematics/research/check_budget_math_interface.py
+```
+
+These structural checks do not prove C execution or the mathematical theorems;
+those require the separate WP and Lean proofs. Use `--build` with a fresh output
+directory when rerunning either structural check.
 
 Use the Lean and mathlib versions pinned in
 [proof/math/toolchain.json](proof/math/toolchain.json):

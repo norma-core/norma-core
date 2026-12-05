@@ -1,6 +1,6 @@
 {
   "status": "experimental research snapshot",
-  "recorded_utc": "2026-12-05T17:51:57.250437+00:00",
+  "recorded_utc": "2026-12-05T17:57:21.381804+00:00",
   "full_core_proof_complete": false,
   "maintained_core": "../src",
   "experimental_candidate": "candidate",
@@ -9,21 +9,27 @@
     "math/BoundedTrig.lean",
     "math/BoundedMotion.lean",
     "math/Predicates.lean",
-    "math/FKTrace.lean"
+    "math/FKTrace.lean",
+    "math/BudgetTrace.lean"
   ],
   "local_proof_progress": {
     "fk_contract_closure_functions": 35,
     "fk_function_obligations": 3335,
     "geometry_budget_root_obligations": 291,
     "geometry_budget_update_obligations": 133,
-    "lean_theorems_with_dependencies": 122,
+    "lean_theorems_with_dependencies": 129,
     "geometry_budget_closure_functions": 15,
     "geometry_budget_component_obligations": 972,
-    "geometry_budget_dependency_audit_complete": true
+    "geometry_budget_dependency_audit_complete": true,
+    "geometry_budget_mathematical_interpretation_proved": true,
+    "geometry_budget_new_math_theorems": 7,
+    "all_fk_certificate_callers_proved": false,
+    "geometry_budget_math_negative_controls": 5,
+    "geometry_budget_interface_negative_controls": 7
   },
   "limitations": [
     "Counts describe local proof runs; this snapshot does not contain their full generated evidence or constitute full-core certification.",
-    "The geometry budget execution trace and its 15-function dependency closure are proved locally. Connecting that trace to the ideal-FK theorem remains unfinished.",
+    "The geometry budget execution trace, its 15-function dependency closure, and its conditional mathematical link/endpoint bounds are proved locally. Applying these certificates at collision/solver call sites remains unfinished.",
     "The acceptance budget loop, solver success/status, collision/path contracts and CI promotion remain incomplete.",
     "The experimental candidate is not the maintained core. The full proof gate intentionally fails while complete contracts are missing.",
     "Lean is a development proof tool and adds no runtime dependency. The downloaded proof toolchains are not included."
@@ -41,7 +47,8 @@
     "software/station/shared/kinematics/research/math/Predicates.lean": "117b9a8c0b3d5f90907fcd294cb836fd3d8033a956b8ea989d4e8df96deb021f",
     "software/station/shared/kinematics/research/math/FKTrace.lean": "102e3932c116d8866c58778079f660a842abd22dce8f46acc754dde5bc29521f",
     "software/station/shared/kinematics/research/math/BoundedTrig.lean": "484fd23b60fb14488af575f2935a63647fed0d4f7eda36a9b97fd32565d2ac98",
-    "software/station/shared/kinematics/research/math/BoundedMotion.lean": "63f17dee3d77d49ee749322e07b71f98620883010ec3bdd1675154ae6191d592"
+    "software/station/shared/kinematics/research/math/BoundedMotion.lean": "63f17dee3d77d49ee749322e07b71f98620883010ec3bdd1675154ae6191d592",
+    "software/station/shared/kinematics/research/math/BudgetTrace.lean": "dfc438436baf1c9f92d9980431d5b6939bc8cc811b3ed1d3f20a24d9b611c4c6"
   },
   "publication_changes": [
     "The experimental C solver has documentation-only edits and a relocated license notice. Its executed C tokens are preserved.",
@@ -52,7 +59,8 @@
     "candidate": "make -C software/station/shared/kinematics/research/candidate all test",
     "lean": "python3 software/station/shared/kinematics/research/check_math.py --mathlib /path/to/pinned/mathlib",
     "full_proof": "make -C software/station/shared/kinematics proof",
-    "budget_trace_definition": "python3 software/station/shared/kinematics/research/check_budget_trace.py"
+    "budget_trace_definition": "python3 software/station/shared/kinematics/research/check_budget_trace.py",
+    "budget_math_interface": "python3 software/station/shared/kinematics/research/check_budget_math_interface.py"
   },
   "publication_policy": {
     "publish_verified_significant_milestones": true,

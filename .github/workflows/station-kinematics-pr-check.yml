@@ -106,6 +106,8 @@ jobs:
             target/ik-c/geometry-math-proof*
             target/ik-c/research-math/proof.json
             target/ik-c/research-math/proof.log
+            target/ik-c/research-math/negative-*.lean
+            target/ik-c/research-math/negative-*.log
 
   proof:
     runs-on: ubuntu-24.04
@@ -170,6 +172,8 @@ jobs:
         run: opam exec --switch proof -- python3 software/station/shared/kinematics/proof/check_logic_gate.py --build target/ik-c
       - name: Experimental budget trace definition
         run: opam exec --switch proof -- python3 software/station/shared/kinematics/research/check_budget_trace.py
+      - name: Budget trace mathematical interface
+        run: opam exec --switch proof -- python3 software/station/shared/kinematics/research/check_budget_math_interface.py
       - name: Strict subset proof evidence
         run: opam exec --switch proof -- python3 software/station/shared/kinematics/proof/check.py --scope foundation --build target/ik-c --provers alt-ergo,z3,gappa --why3-config target/ik-gappa.conf
       - name: Full proof acceptance gate
@@ -192,3 +196,6 @@ jobs:
             target/ik-c/research-budget-trace/report.json
             target/ik-c/research-budget-trace/inductive.json
             target/ik-c/research-budget-trace/commands.log
+            target/ik-c/research-budget-math-interface/report.json
+            target/ik-c/research-budget-math-interface/parsed/*.json
+            target/ik-c/research-budget-math-interface/parsed/commands.log

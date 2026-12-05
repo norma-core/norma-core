@@ -20,6 +20,57 @@ def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def budget_negative_controls(gate, mathlib, source, budget, build):
+    """The endpoint proof must reject missing or weakened executed-budget steps."""
+    mutations = {
+        "halved_rounding_budget": (
+            "(1/70368744177664)*(1+before.rotation)*(1+r)",
+            "(1/140737488355328)*(1+before.rotation)*(1+r)",
+        ),
+        "omitted_origin_update": (
+            "(origin : BudgetOriginStep (origins n.toNat) before middle)",
+            "(origin : True)",
+        ),
+        "skipped_origin_budget_in_motion": (
+            "(motion : BudgetMotionStep (kinds n.toNat) (q n.toNat) middle after)",
+            "(motion : BudgetMotionStep (kinds n.toNat) (q n.toNat) before after)",
+        ),
+        "skipped_trace_index": (
+            "BudgetTrace count origins kinds q (n+1) after",
+            "BudgetTrace count origins kinds q (n+2) after",
+        ),
+        "omitted_final_local_update": (
+            "BudgetOriginStep offsetPose prefixBudget finished ∧",
+            "True ∧",
+        ),
+    }
+    if source.count(budget.strip()) != 1:
+        raise ValueError("The compiled source must contain the actual budget proof")
+    controls = {}
+    for name, (original, replacement) in mutations.items():
+        if budget.count(original) != 1:
+            raise ValueError("Budget control does not target one premise: " + name)
+        changed = budget.replace(original, replacement)
+        mutated = source.replace(budget.strip(), changed.strip())
+        path = build / ("negative-" + name + ".lean")
+        path.write_text(mutated)
+        result = gate.run_lean(mathlib, mutated)
+        log = path.with_suffix(".log")
+        log.write_text(result.stdout)
+        if result.returncode == 0 or "error:" not in result.stdout:
+            raise ValueError("Budget theorem accepted a weakened premise: " + name)
+        controls[name] = {
+            "rejected": True,
+            "exit_code": result.returncode,
+            "original": original,
+            "replacement": replacement,
+            "source": {"path": str(path), "sha256": sha(path)},
+            "log": {"path": str(log), "sha256": sha(log)},
+        }
+        print("Budget math control rejected: " + name, flush=True)
+    return controls
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--mathlib", type=Path, required=True)
@@ -40,6 +91,7 @@ def main():
         (HERE / "math/BoundedMotion.lean", "NormaMotion"),
         (HERE / "math/Predicates.lean", "NormaFKTrace"),
         (HERE / "math/FKTrace.lean", "NormaFKTrace"),
+        (HERE / "math/BudgetTrace.lean", "NormaFKTrace"),
     ]
     inputs = {
         str(p): sha(p)
@@ -74,6 +126,17 @@ def main():
         if result.returncode == 0
         else {}
     )
+    controls = (
+        budget_negative_controls(
+            gate,
+            args.mathlib.resolve(),
+            source,
+            (HERE / "math/BudgetTrace.lean").read_text(),
+            args.build,
+        )
+        if result.returncode == 0
+        else {}
+    )
     unchanged = all(sha(Path(p)) == digest for p, digest in inputs.items())
     report = {
         "passed": result.returncode == 0 and unchanged,
@@ -82,6 +145,7 @@ def main():
         "source_unchanged": unchanged,
         "checked_theorems": len(axioms),
         "kernel_axioms": axioms,
+        "budget_negative_controls": controls,
         "trust_level": 0,
         "warnings_as_errors": True,
         "dependencies": dependencies,
