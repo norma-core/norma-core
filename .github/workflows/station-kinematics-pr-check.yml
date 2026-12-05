@@ -181,6 +181,8 @@ jobs:
         run: opam exec --switch proof -- python3 software/station/shared/kinematics/research/check_budget_math_interface.py
       - name: Acceptance trace transport and validator proofs
         run: opam exec --switch proof -- python3 software/station/shared/kinematics/research/check_acceptance_transport.py --why3-config target/ik-gappa.conf
+      - name: Path planning and interpolation proofs
+        run: opam exec --switch proof -- python3 software/station/shared/kinematics/research/check_path_sampling.py --why3-config target/ik-gappa.conf
       - name: Strict subset proof evidence
         run: opam exec --switch proof -- python3 software/station/shared/kinematics/proof/check.py --scope foundation --build target/ik-c --provers alt-ergo,z3,gappa --why3-config target/ik-gappa.conf
       - name: Full proof acceptance gate
@@ -205,6 +207,9 @@ jobs:
             target/ik-c/research-budget-trace/commands.log
             target/ik-c/research-budget-math-interface/report.json
             target/ik-c/research-acceptance-transport/report.json
+            target/ik-c/path-sampling/report.json
+            target/ik-c/path-sampling/*/goals.json
+            target/ik-c/path-sampling/*/run.log
             target/ik-c/research-acceptance-transport/*/run.log
             target/ik-c/research-budget-math-interface/parsed/*.json
             target/ik-c/research-budget-math-interface/parsed/commands.log

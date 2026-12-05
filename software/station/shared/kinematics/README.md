@@ -208,9 +208,11 @@ status; they are not clearance results. Scene queries also propagate FK and loca
 transform allowances for attached geometry. Complete verification of this logic
 and its callers remains unfinished.
 
-`nc_path_check()` samples joint-space interpolation, including both endpoints and
-the initial configuration. It does not silently exempt an initial contact or
-coarsen the requested spacing to fit the budget.
+`nc_path_check()` samples joint-space interpolation and checks both endpoints,
+including any initial contact. The planner doubles the number of intervals until
+the rounded per-joint spacing meets the supplied limits or the budget runs out.
+The spacing check uses binary64 arithmetic. The computed sample coordinates also
+round individually.
 
 **Clear samples do not certify the intervals between them.** With any collision
 pairs, the current checker returns `NC_PATH_INDETERMINATE` when all samples are
@@ -248,6 +250,7 @@ verified. 🟡 means partial or conditional coverage; 🚧 means work in progres
 | Final IK pose acceptance | 🟡 Caller proofs open | The solver must supply matching FK and acceptance traces, validated inputs, and correct tolerance comparisons. Proving all those call sites remains unfinished. |
 | Solver search, statuses, and joint limits | 🟡 Partial | Helper proofs exist; the complete solver proof, including successful results, limits, and status meanings, is still open. |
 | Collision geometry and scene decisions | 🟡 Partial | Numerical separation helpers and supporting mathematics have proofs. Complete support, simplex, and scene/collision acceptance proofs remain open. |
+| Path step planning and interpolation | ✅ Helper contracts proved | The step planner checks binary64 spacing and returns a budget failure if its final grid does not fit. The sampler copies endpoints and follows the specified binary64 formula for interior samples. **214** obligations for step planning and **105** for sampling. CI [replays both functions and the two subdivision lemmas](research/check_path_sampling.py). |
 | Collision-free motion between samples | ⬜ Not proved | There is no whole-transition certificate yet. Clear samples with nonempty collision-pair lists return `NC_PATH_INDETERMINATE`. |
 | Memory, initialization, IEEE arithmetic, and termination | 🟡 Component coverage | These checks are included in the closed C components. Coverage of the entire library is unfinished. |
 | Platform math library | 📌 Trusted assumptions | Bounds for external math functions are documented in [trusted-base.json](proof/trusted-base.json). Their platform implementations are not proved here. |

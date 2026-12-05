@@ -899,74 +899,205 @@ int nc_configuration_valid(const nc_model *m, const double q[NC_IK_MAX_DOF]) {
     return 1;
 }
 
-/* Power-of-two subdivision avoids float-to-integer conversions. A budget
- * exhaustion returns zero; it NEVER makes a coarser successful plan.
- */
+/* Power-of-two subdivision avoids float-to-integer conversions. The
+ * spacing predicate describes the rounded arithmetic used in this function. */
+/*@ logic integer path_grid_at(integer pass) = 1 << pass;
+    logic real path_grid_spacing(real start,real goal,integer count) =
+        (real)\round_double(\NearestEven,
+            \abs((real)\round_double(\NearestEven,goal-start))/(real)count);
+    predicate path_grid_inputs{L}(double *start,double *goal,double *limit,integer count) =
+        \forall integer j; 0 <= j < count ==>
+            \is_finite(start[j]) && -1e6 <= start[j] <= 1e6 &&
+            \is_finite(goal[j]) && -1e6 <= goal[j] <= 1e6 &&
+            \is_finite(limit[j]) && 0 < limit[j];
+    predicate path_grid_fits{L}(double *start,double *goal,double *limit,integer count,integer steps) =
+        \forall integer j; 0 <= j < count ==>
+            path_grid_spacing((real)start[j],(real)goal[j],steps) <= (real)limit[j];
+*/
+/*@ lemma path_grid_double:
+      \forall integer pass; 0 <= pass < 21 ==>
+        path_grid_at(pass+1) == 2*path_grid_at(pass);
+*/
+/*@ lemma path_grid_end:
+      path_grid_at(21) == 2097152;
+*/
 /*@ requires count <= 16;
     requires \valid_read(start+(0..count-1)) && \valid_read(goal+(0..count-1));
     requires \valid_read(max_step+(0..count-1));
+    requires \initialized(start+(0..count-1)) && \initialized(goal+(0..count-1));
+    requires \initialized(max_step+(0..count-1));
+    requires \separated(start+(..),&__fc_errno) && \separated(goal+(..),&__fc_errno);
+    requires \separated(max_step+(..),&__fc_errno);
+    terminates \true;
+    exits \false;
     assigns \nothing;
-    ensures \result == 0 || (1 <= \result <= budget && \result <= NC_PATH_MAX_STEPS);
+    ensures path_grid_budget: \result == 0 || (1 <= \result <= budget && \result <= NC_PATH_MAX_STEPS);
+    ensures path_grid_accepted: \result > 0 ==> count > 0 && budget > 0 &&
+        path_grid_inputs(start,goal,max_step,count) &&
+        path_grid_fits(start,goal,max_step,count,\result);
+    ensures path_grid_power_of_two: \result > 0 ==>
+        (\exists integer pass; 0 <= pass < 21 && \result == path_grid_at(pass));
+    ensures path_grid_exhausted: \result == 0 && count > 0 && 1 <= budget <= NC_PATH_MAX_STEPS &&
+        path_grid_inputs(start,goal,max_step,count) ==>
+        (\exists integer pass; 0 <= pass < 21 &&
+            1 <= path_grid_at(pass) <= budget &&
+            budget/2 < path_grid_at(pass) &&
+            !path_grid_fits(start,goal,max_step,count,path_grid_at(pass)));
 */
 uint32_t nc_path_steps(uint32_t count, const double *start, const double *goal,
                        const double *max_step, uint32_t budget) {
     uint32_t n = 1, i, pass;
     if (count == 0 || count > NC_IK_MAX_DOF || budget == 0 || budget > NC_PATH_MAX_STEPS)
         return 0;
-    /*@ loop invariant 0 <= i <= count; loop assigns i; loop variant count-i; */
-    for (i = 0; i < count; i++)
+    /*@ loop invariant 0 <= i <= count;
+        loop invariant path_grid_inputs(start,goal,max_step,i);
+        loop assigns i; loop variant count-i; */
+    for (i = 0; i < count; i++) {
         if (!isfinite(start[i]) || !isfinite(goal[i]) || !isfinite(max_step[i]) ||
             fabs(start[i]) > 1e6 || fabs(goal[i]) > 1e6 || max_step[i] <= 0)
             return 0;
+        /*@ assert grid_validated_slot:
+            \is_finite(start[i]) && -1e6 <= start[i] <= 1e6 &&
+            \is_finite(goal[i]) && -1e6 <= goal[i] <= 1e6 &&
+            \is_finite(max_step[i]) && 0 < max_step[i]; */
+    }
+    /*@ assert grid_input_domain: path_grid_inputs(start,goal,max_step,count); */
+    /*@ assert grid_budget_positive: 1 <= budget <= NC_PATH_MAX_STEPS; */
     /*@ loop invariant 0 <= pass <= 21;
-        loop invariant 1 <= n <= budget && n <= NC_PATH_MAX_STEPS;
+        loop invariant grid_available: 1 <= n <= budget;
+        loop invariant grid_maximum: n <= NC_PATH_MAX_STEPS;
+        loop invariant grid_resolution: n == path_grid_at(pass);
         loop assigns pass,n,i; loop variant 21-pass; */
     for (pass = 0; pass < 21; pass++) {
         int fits = 1;
-        /*@ loop invariant 0 <= i <= count; loop assigns i,fits; loop variant count-i; */
-        for (i = 0; i < count; i++)
-            if (fabs(goal[i] - start[i]) / (double)n > max_step[i])
+        /*@ loop invariant 0 <= i <= count;
+            loop invariant fits == 0 || fits == 1;
+            loop invariant (fits == 1) <==> path_grid_fits(start,goal,max_step,i,n);
+            loop assigns i,fits; loop variant count-i; */
+        for (i = 0; i < count; i++) {
+            /*@ assert grid_operands: \is_finite(start[i]) && -1e6 <= start[i] <= 1e6 &&
+                \is_finite(goal[i]) && -1e6 <= goal[i] <= 1e6 &&
+                \is_finite(max_step[i]) && 0 < max_step[i]; */
+            const double delta = goal[i] - start[i];
+            /*@ assert grid_delta: \is_finite(delta) && -2e6 <= delta <= 2e6; */
+            double distance = 0.0;
+            distance = fabs(delta);
+            /*@ assert grid_distance: \is_finite(distance) && 0 <= distance <= 2e6 &&
+                (real)distance == \abs((real)delta); */
+            const double divisor = (double)n;
+            /*@ assert grid_divisor: \is_finite(divisor) && (real)divisor == n && 1 <= divisor <= 1048576; */
+            /*@ assert grid_division_range: 0 <= (real)distance/(real)divisor <= 2e6; */
+            const double spacing = distance / divisor;
+            /*@ assert grid_spacing_evaluated: \is_finite(spacing) &&
+                (real)spacing == path_grid_spacing((real)start[i],(real)goal[i],n); */
+            if (spacing > max_step[i])
                 fits = 0;
+        }
         if (fits)
             return n;
         if (n > budget / 2u)
             return 0;
+        /*@ assert grid_next_resolution: path_grid_at(pass+1) == 2*path_grid_at(pass); */
         n *= 2u;
     }
+    /*@ assert grid_last_pass: pass == 21; */
+    /*@ assert grid_last_count: path_grid_at(21) == 2097152; */
+    /*@ assert grid_iteration_limit_impossible: \false; */
     return 0;
 }
 
+/* The endpoints use a direct copy. The interior contract describes the
+ * executed binary64 operations. Sampling does not certify the intervals. */
+/*@ logic real path_fraction(integer index, integer steps) =
+        (real)\round_double(\NearestEven,(real)index / (real)steps);
+    logic real path_sample(real start, real goal, real fraction) =
+        (real)\round_double(\NearestEven,start+(real)\round_double(\NearestEven,
+            (real)\round_double(\NearestEven,goal-start)*fraction));
+*/
 /*@ requires count <= 16 && 1 <= steps <= NC_PATH_MAX_STEPS && index <= steps;
     requires \valid_read(start+(0..count-1)) && \valid_read(goal+(0..count-1));
-    requires \forall integer j; 0 <= j < count ==> (\is_finite(start[j]) && \is_finite(goal[j]));
+    requires \initialized(start+(0..count-1)) && \initialized(goal+(0..count-1));
+    requires \forall integer j; 0 <= j < count ==>
+        \is_finite(start[j]) && -1e6 <= start[j] <= 1e6 &&
+        \is_finite(goal[j]) && -1e6 <= goal[j] <= 1e6;
     requires \valid(out+(0..count-1));
     requires \separated(out+(0..count-1),start+(0..count-1));
     requires \separated(out+(0..count-1),goal+(0..count-1));
+    terminates \true;
+    exits \false;
     assigns out[0..count-1];
-    ensures index == 0 ==> (\forall integer j; 0 <= j < count ==> out[j] == \at(start[j],Pre));
-    ensures index == steps ==> (\forall integer j; 0 <= j < count ==> out[j] == \at(goal[j],Pre));
+    ensures path_ready: \initialized(out+(0..count-1));
+    ensures path_finite: \forall integer j; 0 <= j < count ==>
+        \is_finite(out[j]) && -4e6 <= out[j] <= 4e6;
+    ensures path_start_exact: index == 0 ==> (\forall integer j; 0 <= j < count ==>
+        (real)out[j] == \old((real)start[j]));
+    ensures path_goal_exact: index == steps ==> (\forall integer j; 0 <= j < count ==>
+        (real)out[j] == \old((real)goal[j]));
+    ensures path_interior_binary64: 0 < index < steps ==> (\forall integer j; 0 <= j < count ==>
+        (real)out[j] == path_sample(\old((real)start[j]),\old((real)goal[j]),path_fraction(index,steps)));
 */
 void nc_path_interpolate(uint32_t count, const double *start, const double *goal, uint32_t index,
                          uint32_t steps, double *out) {
     uint32_t i;
     if (index == 0) {
         /*@ loop invariant 0 <= i <= count;
-            loop invariant \forall integer j; 0 <= j < i ==> out[j] == \at(start[j],Pre);
+            loop invariant \initialized(out+(0..i-1));
+            loop invariant \forall integer j; 0 <= j < i ==>
+                \is_finite(out[j]) && -1e6 <= out[j] <= 1e6 &&
+                (real)out[j] == \at((real)start[j],Pre);
             loop assigns i,out[0..count-1]; loop variant count-i; */
-        for (i = 0; i < count; i++)
+        for (i = 0; i < count; i++) {
+            /*@ assert path_start_operand: \is_finite(start[i]) && -1e6 <= start[i] <= 1e6 &&
+                (real)start[i] == \at((real)start[\at(i,Here)],Pre); */
             out[i] = start[i];
+        }
     } else if (index == steps) {
         /*@ loop invariant 0 <= i <= count;
-            loop invariant \forall integer j; 0 <= j < i ==> out[j] == \at(goal[j],Pre);
+            loop invariant \initialized(out+(0..i-1));
+            loop invariant \forall integer j; 0 <= j < i ==>
+                \is_finite(out[j]) && -1e6 <= out[j] <= 1e6 &&
+                (real)out[j] == \at((real)goal[j],Pre);
             loop assigns i,out[0..count-1]; loop variant count-i; */
-        for (i = 0; i < count; i++)
+        for (i = 0; i < count; i++) {
+            /*@ assert path_goal_operand: \is_finite(goal[i]) && -1e6 <= goal[i] <= 1e6 &&
+                (real)goal[i] == \at((real)goal[\at(i,Here)],Pre); */
             out[i] = goal[i];
+        }
     } else {
-        const double t = (double)index / (double)steps;
+        /*@ assert path_fraction_index_range: 1 <= index < steps && index <= 1048576; */
+        const double numerator = (double)index, denominator = (double)steps;
+        /*@ assert path_fraction_numerator_finite: \is_finite(numerator); */
+        /*@ assert path_fraction_numerator_exact: (real)numerator == index; */
+        /*@ assert path_fraction_numerator: 0 <= numerator <= 1048576; */
+        /*@ assert path_fraction_denominator: \is_finite(denominator) && (real)denominator == steps &&
+            1 <= denominator <= 1048576; */
+        /*@ assert path_fraction_order: 0 <= numerator <= denominator; */
+        /*@ assert path_fraction_real_range: 0 <= (real)numerator / (real)denominator <= 1; */
+        const double t = numerator / denominator;
+        /*@ assert path_fraction_bounds: \is_finite(t) && 0 <= t <= 1; */
+        /*@ assert path_fraction_rounding: (real)t == path_fraction(index,steps); */
         /*@ loop invariant 0 <= i <= count;
+            loop invariant \initialized(out+(0..i-1));
+            loop invariant \forall integer j; 0 <= j < i ==>
+                \is_finite(out[j]) && -4e6 <= out[j] <= 4e6 &&
+                (real)out[j] == path_sample(\at((real)start[j],Pre),\at((real)goal[j],Pre),
+                                             path_fraction(index,steps));
             loop assigns i,out[0..count-1]; loop variant count-i; */
-        for (i = 0; i < count; i++)
-            out[i] = start[i] + (goal[i] - start[i]) * t;
+        for (i = 0; i < count; i++) {
+            /*@ assert path_interior_operands: \is_finite(start[i]) && \is_finite(goal[i]) &&
+                -1e6 <= start[i] <= 1e6 && -1e6 <= goal[i] <= 1e6 &&
+                (real)start[i] == \at((real)start[\at(i,Here)],Pre) &&
+                (real)goal[i] == \at((real)goal[\at(i,Here)],Pre); */
+            const double initial = start[i];
+            const double delta = goal[i] - initial;
+            /*@ assert path_delta_range: \is_finite(delta) && -2e6 <= delta <= 2e6; */
+            const double shift = delta * t;
+            /*@ assert path_shift_range: \is_finite(shift) && -2e6 <= shift <= 2e6; */
+            out[i] = initial + shift;
+            /*@ assert path_calculated_coordinate: \is_finite(out[i]) && -4e6 <= out[i] <= 4e6 &&
+                (real)out[i] == path_sample(\at((real)start[\at(i,Here)],Pre),
+                    \at((real)goal[\at(i,Here)],Pre),path_fraction(index,steps)); */
+        }
     }
 }
 

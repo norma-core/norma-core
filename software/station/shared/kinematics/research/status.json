@@ -1,6 +1,6 @@
 {
   "status": "experimental research snapshot",
-  "recorded_utc": "2026-12-05T21:33:25.424510+00:00",
+  "recorded_utc": "2026-12-05T22:04:04.095853+00:00",
   "full_core_proof_complete": false,
   "maintained_core": "../src",
   "experimental_candidate": "candidate",
@@ -84,7 +84,13 @@
     "acceptance_validator_domain_lemmas": 2,
     "acceptance_trace_replay_lemmas": 12,
     "acceptance_trace_replay_negative_controls": 1,
-    "acceptance_validator_caller_integration_complete": false
+    "acceptance_validator_caller_integration_complete": false,
+    "path_step_planner_obligations": 214,
+    "path_interpolation_obligations": 105,
+    "path_planner_checked_arithmetic_lemmas": 2,
+    "path_helper_replay_complete": true,
+    "whole_transition_collision_proof_complete": false,
+    "public_path_caller_proof_complete": false
   },
   "limitations": [
     "Counts describe local proof runs; this snapshot does not contain their full generated evidence or constitute full-core certification.",
@@ -104,7 +110,7 @@
     "software/station/shared/kinematics/research/candidate/src/nc_collision.c": "57fd84c85f64efdf2060018b875ba36e5ff96279d7cfda7c2f464641844d75bd",
     "software/station/shared/kinematics/research/candidate/src/nc_internal.h": "a3073f1898289a3c1b44563fbdd5052600caa4ea8c74ccf4a0ee0531d839dec0",
     "software/station/shared/kinematics/research/candidate/src/nc_libm.h": "c61d0396ab2a1b243e516dbbaa8c53efbfc8e049c462a0c9ecad8ca89d8ee04f",
-    "software/station/shared/kinematics/research/candidate/src/nc_math.c": "f59b729438f4520aeceb96f92636194e79330c7424e3edc9de79d15652dca66b",
+    "software/station/shared/kinematics/research/candidate/src/nc_math.c": "207c016a786481ba745bfae72743516b32fea73bfe48d7aaafaece1a06f826c1",
     "software/station/shared/kinematics/research/candidate/src/nc_solver.c": "3499d4865433c811e7be0f86568dba0f47841157fa58fa8c6a64bcb4dbe31543",
     "software/station/shared/kinematics/research/candidate/include/nc_batch.h": "14e16f4780874e79f489e59488eaa5bd3d6c470584b5c62395b72405825a3152",
     "software/station/shared/kinematics/research/candidate/include/nc_ik.h": "ba44810d0153c18bc103689a2b0a916f20c7df203fe177ec30dafc98b189d3b3",
@@ -113,7 +119,8 @@
     "software/station/shared/kinematics/research/math/BoundedTrig.lean": "484fd23b60fb14488af575f2935a63647fed0d4f7eda36a9b97fd32565d2ac98",
     "software/station/shared/kinematics/research/math/BoundedMotion.lean": "63f17dee3d77d49ee749322e07b71f98620883010ec3bdd1675154ae6191d592",
     "software/station/shared/kinematics/research/math/BudgetTrace.lean": "dfc438436baf1c9f92d9980431d5b6939bc8cc811b3ed1d3f20a24d9b611c4c6",
-    "software/station/shared/kinematics/research/math/AcceptanceTrace.lean": "f74df76040868552ad3242120fc8a95c5124e8cda9194968f2b2151c1b0eb5a5"
+    "software/station/shared/kinematics/research/math/AcceptanceTrace.lean": "f74df76040868552ad3242120fc8a95c5124e8cda9194968f2b2151c1b0eb5a5",
+    "software/station/shared/kinematics/src/nc_math.c": "2f7bf6475f1b7bd7c9edd23733750994b718fc70ec4c1bad47c76cd1f7c87067"
   },
   "publication_changes": [
     "The experimental C solver has documentation-only edits and a relocated license notice. Its executed C tokens are preserved.",
@@ -127,7 +134,8 @@
     "Published the proved rotation-error contract, loop/assertion annotations, explicit scalar initialization and return temporary, qualified external libm declarations, and stock WP strategies. A fresh optimized build is byte-identical to the measured candidate.",
     "Updated the internal and public FK write frames and proved that public FK success establishes the computed link and tip traces. The forward pass also preserves model quality and input initialization. The generated library is byte-identical to the timed candidate.",
     "Proved five rules for transferring the executed chain budget and acceptance trace to value-identical joint arrays. The runtime binary is unchanged.",
-    "Added a reproducible WP replay for the acceptance trace transfer, validator domain rules, and their dependencies. The CI proof job runs the replay and tests a statement with the joint equality premise removed."
+    "Added a reproducible WP replay for the acceptance trace transfer, validator domain rules, and their dependencies. The CI proof job runs the replay and tests a statement with the joint equality premise removed.",
+    "Proved the binary64 grid planner and interpolator in both source variants and added a CI replay. The audited optimized candidate is byte-identical to the timed library."
   ],
   "commands": {
     "native": "make -C software/station/shared/kinematics all test resources format-check",
@@ -138,7 +146,8 @@
     "budget_math_interface": "python3 software/station/shared/kinematics/research/check_budget_math_interface.py",
     "acceptance_math_interface": "python3 software/station/shared/kinematics/research/check_acceptance_math_interface.py",
     "vector_numeric_bounds": "python3 software/station/shared/kinematics/research/check_norm_contracts.py --library target/ik-c/research-candidate/libnc_ik.so",
-    "acceptance_trace_replay": "python3 software/station/shared/kinematics/research/check_acceptance_transport.py"
+    "acceptance_trace_replay": "python3 software/station/shared/kinematics/research/check_acceptance_transport.py",
+    "path_sampling_replay": "python3 software/station/shared/kinematics/research/check_path_sampling.py"
   },
   "publication_policy": {
     "publish_verified_significant_milestones": true,
@@ -147,7 +156,7 @@
     "create_pull_request": false
   },
   "documentation": "../README.md",
-  "documentation_updated_utc": "2026-12-05T21:33:25.424510+00:00",
+  "documentation_updated_utc": "2026-12-05T22:04:04.095853+00:00",
   "performance_documentation": "../README.md#measured-ik-performance",
   "verification_documentation": "../README.md#verification-status"
 }
