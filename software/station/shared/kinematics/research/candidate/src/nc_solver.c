@@ -1352,6 +1352,7 @@ static void forward(const nc_model *m, const double *q, nc_ik_workspace *w) {
         \at(\is_finite(q[j]) && m->joints[j].lower <= q[j] <= m->joints[j].upper,Pre));
     ensures \result == 1 ==> \initialized(&w->end);
     ensures \result == 1 ==> fk_cache_initialized(w,\at(m->count,Pre));
+    ensures scene_fk_links_numeric: \result == 1 ==> fk_cache_numeric(w,\at(m->count,Pre));
     ensures \result == 1 ==> (\forall integer k; 0 <= k < 9 ==>
         \is_finite(w->end.r[k]) && -1e6 <= w->end.r[k] <= 1e6);
     ensures \result == 1 ==> (\forall integer k; 0 <= k < 3 ==>

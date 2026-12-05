@@ -1,0 +1,38 @@
+{
+  "scope": "Executed world-pose copies and link-attached binary64 composition in the experimental C candidate.",
+  "wp": {
+    "version": "32.1",
+    "model": "Typed+float",
+    "wp_rte": true,
+    "initialization_checks": true,
+    "unsigned_overflow_checks": true,
+    "nonfinite_checks": true,
+    "strategy": "shape_pose_core",
+    "strategy_file": "strategies/shape-transform.c",
+    "property_filter": null
+  },
+  "function_obligations": 77,
+  "direct_callees": {
+    "nc_pose_valid": {
+      "contract_and_body_sha256": "a3ec15691e068862a7af406b369fe898ff1675b41791caad063c86e1f49824fd",
+      "function_obligations": 137
+    },
+    "nc_compose": {
+      "contract_and_body_sha256": "160ecad21155ef2f3f9c1138d599a3e3400c204ac28e80e2ae0c46efb6cee8a1",
+      "function_obligations": 360
+    }
+  },
+  "owned_layout_lemma": {
+    "name": "pose_translation_slots_initialized",
+    "checked_obligations": 1,
+    "statement_sha256": "792bb2ae932119200ff8c208a7936d4f2a8c016c70794b7931f8103113cd348a"
+  },
+  "public_fk_workspace_numeric_contract": true,
+  "public_fk_obligations": 127,
+  "source_sha256": {
+    "src/nc_collision.c": "61f430f5cb3d932f632a70b2b8fd129af107eed3443749e0e5615cfad5128275",
+    "src/nc_solver.c": "3cba8fb988015e661d7f08946b0a9526452982f4c781f8cb8b262823564a08d3"
+  },
+  "caller_proof_complete": false,
+  "full_core_proof_complete": false
+}

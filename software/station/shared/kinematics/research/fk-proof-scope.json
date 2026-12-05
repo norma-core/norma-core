@@ -10,7 +10,7 @@
     "nc_fk": {
       "strategy": "fk_buffer_access",
       "depth": 256,
-      "obligations": 121
+      "obligations": 127
     }
   },
   "wp_settings": {
@@ -205,11 +205,12 @@
     "vector3_frame_pose_initialization",
     "vector3_frame_rotation_bound",
     "vector3_frame_translation_bound",
-    "vector3_frame_vector_bound"
+    "vector3_frame_vector_bound",
+    "pose_translation_slots_initialized"
   ],
   "function_obligations": {
     "forward": 507,
-    "nc_fk": 121,
+    "nc_fk": 127,
     "nc_compose": 360,
     "motion": 85,
     "nc_normalize_axis": 67,
@@ -265,5 +266,6 @@
     "corrupted_success_status": 1
   },
   "full_core_proof_complete": false,
-  "ideal_chain_accuracy_proved_by_this_audit": false
+  "ideal_chain_accuracy_proved_by_this_audit": false,
+  "scene_link_numeric_guarantee": true
 }

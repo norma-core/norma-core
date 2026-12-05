@@ -497,18 +497,60 @@ nc_collision_status nc_shapes_collide(const nc_shape *a, const nc_pose *ta,
     return shapes_collide_with_budget(a, ta, b, tb, 0.0, 0.0, 0.0, 0.0, w);
 }
 
-static int shape_pose(const nc_model *m, const nc_shape *s,
-                      const nc_ik_workspace *w, nc_pose *out) {
-  if (!nc_pose_valid(&s->local))
-    return 0;
-  if (s->link == -1) {
-    *out = s->local;
+/*@ lemma pose_translation_slots_initialized:
+      \forall nc_pose *p, integer i;
+        \valid_read(p) && \initialized(p->p+(0..2)) && 0 <= i < 3 ==>
+        \initialized(((double *)p)+(9+i));
+*/
+
+/*@ requires \valid_read(m) && \initialized(&m->count) && 1 <= m->count <= 16;
+    requires \valid_read(s) && \initialized(&s->link) && \initialized(&s->local);
+    requires \initialized(s->local.r+(0..8)) && \initialized(s->local.p+(0..2));
+    requires \valid_read(w) && \valid(out) && \separated(out,m) && \separated(out,s) &&
+        \separated(out,w);
+    requires 0 <= s->link < m->count ==>
+        \initialized(w->links[s->link].r+(0..8)) &&
+        \initialized(w->links[s->link].p+(0..2)) &&
+        rotation_bounded(&w->links[s->link],1e30) &&
+        translation_bounded(&w->links[s->link],1e30);
+    terminates \true;
+    exits \false;
+    assigns *out;
+    ensures attachment_status: \result == 0 || \result == 1;
+    ensures attachment_failed_frame: \result == 0 ==> *out == \old(*out);
+    ensures attachment_pose_ready: \result == 1 ==> \initialized(out) &&
+        \initialized(out->r+(0..8)) && \initialized(out->p+(0..2));
+    ensures attachment_kind: \result == 1 ==>
+        \old(s->link) == -1 || 0 <= \old(s->link) < \old(m->count);
+    ensures attachment_world_value: \result == 1 && \old(s->link) == -1 ==>
+        *out == \old(s->local);
+    ensures attachment_link_value: \result == 1 && 0 <= \old(s->link) ==>
+        fk_trace_compose(\old(w->links[s->link]),\old(s->local),*out);
+*/
+static int shape_pose(const nc_model *m, const nc_shape *s, const nc_ik_workspace *w,
+                      nc_pose *out) {
+    if (!nc_pose_valid(&s->local))
+        return 0;
+    if (s->link == -1) {
+        /*@ assert shape_world_source_translation:
+            \initialized(((double *)&s->local)+9) &&
+            \initialized(((double *)&s->local)+10) &&
+            \initialized(((double *)&s->local)+11); */
+        *out = s->local;
+        /*@ assert shape_world_rotation_ready: \initialized(out->r+(0..8)); */
+        /*@ assert shape_world_translation_ready: \initialized(out->p+(0..2)); */
+        return 1;
+    }
+    if (s->link < 0 || (uint32_t)s->link >= m->count)
+        return 0;
+    /*@ assert shape_attachment_range: 0 <= s->link < m->count; */
+    /*@ assert shape_local_domain:
+        rotation_bounded(&s->local,1e30) && translation_bounded(&s->local,1e30); */
+    const uint32_t index = (uint32_t)s->link;
+    /*@ assert shape_link_index_exact: index == \at(s->link,Pre); */
+    /*@ assert shape_link_value_same: w->links[index] == \at(w->links[s->link],Pre); */
+    nc_compose(&w->links[index], &s->local, out);
     return 1;
-  }
-  if (s->link < 0 || (uint32_t)s->link >= m->count)
-    return 0;
-  nc_compose(&w->links[(uint32_t)s->link], &s->local, out);
-  return 1;
 }
 
 nc_collision_status nc_scene_check(const nc_model *m, const nc_scene *scene,
