@@ -2218,6 +2218,12 @@ test('an agent works where nobody sees the window: behind another window, or hid
     // Nothing drives the page here: the console is on its station once it tells an agent of the station's arm, and has
     // started once the screen is at rest, which where software draws may take more than one asking.
     await expect.poll(async () => (jsonOf(await call('console_describe', FULL)) as { sites: Array<{ robots: unknown[] }> }).sites[0]?.robots.length ?? 0, { timeout: 20_000 }).toBeGreaterThan(0);
+    // The console pins the lanes itself once it has seen enough of the station's frames, and that is a change too, the
+    // station's. It is waited for here: made while a change below was waited for, it put the console a change ahead of it.
+    type Logged = { by: string; changed: Array<{ lanes?: unknown[] }> };
+    await expect
+      .poll(async () => ((jsonOf(await call('console_changes')).changes ?? []) as Logged[]).some((one) => one.by === 'station' && one.changed.some((what) => (what.lanes?.length ?? 0) > 0)), { timeout: 30_000 })
+      .toBe(true);
     await expect.poll(async () => (await wait()).done, { timeout: 40_000 }).toBe(true);
     const seen = await take();
 
