@@ -169,7 +169,7 @@ export interface ViewForAgent {
   camera: string;
   /** Where the view is on the screen, where a scene has given it a rectangle. */
   rect: { x: number; y: number; w: number; h: number } | null;
-  /** The other views whose frustums this view draws, as `"all"` or a list of view or camera names. */
+  /** The frustums this view is asked to draw, as the tree says them: `"all"`, a list of names, or nothing. What they come to is `frustumsOf`. */
   frustums: unknown;
 }
 

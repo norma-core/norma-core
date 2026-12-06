@@ -158,7 +158,11 @@ to the station. A camera holds still by default; it can follow an **orbit**
 (viewpoints, how long to rest at each and how long to travel between them) or a
 **cinematic shot** (`arc`, `close-up`, `crane`, `dolly-in` and others, around
 the bench or one robot), and several views can share it. A view with
-`"frustums": "all"` draws where every other camera stands and what it sees.
+`"frustums": "all"` draws the frustum of every other view of its site: where
+that view's camera stands, with the view's name at its eye, and what it takes
+in. It stands back to keep those eyes in frame. A station camera's frustum is
+drawn where it is named (`"frustums": ["Camera 1"]`). A view never draws its
+own, so `"all"` on a site's only view draws nothing, and the console says so.
 However the tree changes, the screen travels from one arrangement to the next
 instead of jumping.
 

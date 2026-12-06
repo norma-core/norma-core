@@ -647,11 +647,47 @@ design/out/          captured boards; generated and not kept
   robot could reach, the named viewpoints stand at about `0.7`. A view of the
   whole bench is held far enough back to keep every camera's stand
   (`BenchView.held`). The bench lens is 30° (`BENCH_LENS`).
-- **A view draws the frustums it is told to** (`views.view`; `frustumWrong`
-  refuses a name that is no view, view camera or placed station camera). A
-  station camera's field is `bench/field.ts`: 60° across, assumed, in the shape
-  of its frames, and the receipt says it was assumed. `views.camera` with
-  `through` stands a view camera at a station camera's lens
+- **What a view's frustums come to is worked out in one place**
+  (`layout/frustums.ts`, `frustumsOf`): what it draws, and what it was asked
+  for that draws nothing, with why. A tree keeps what was said of a view
+  whatever it comes to, and four calls can say it (`views.view`,
+  `layout.options`, `layout.place`, a whole tree), so nothing is checked at one
+  call and trusted after. The scene draws that list (`SceneBench.draws`) and
+  the renderer derives nothing. Every change an agent makes says what it did to
+  the frustums a view draws, whichever call made it (`asAgent`,
+  `frustumChanges`); `views.list` gives each view `draws` and `undrawn`; and a
+  frustum asked for that draws nothing is on the one list of what is wrong
+  (`frustumProblems`). The words agents are told are one constant
+  (`FRUSTUM_WORDS`, `FRUSTUMS_ASKED` in `shared/agent-methods.ts`). An agent
+  once asked a site's only view for every frustum, was told the option was set,
+  and took the empty view for a fault of the drawing: five texts said three
+  different things of "all".
+- **"all" is the site's other views; a view never draws its own.** A view is
+  named by its own name or by the camera it looks through. A station camera is
+  drawn only by name: its field is `bench/field.ts`, 60° across, assumed, in
+  the shape of its frames, and the receipt says it was assumed. `views.view`
+  refuses a name of nothing the site has, a label two station cameras share,
+  and a station camera the bench does not draw; what is there and has no
+  frustum to draw now is kept and said.
+- **A view keeps in frame the eyes it draws** (`BenchView.eyeReach`,
+  `setFrustums`, `whole`). It frames the bench and those eyes as one box, each
+  eye's box holding it the whole way round its orbit, so the view does not
+  move in and out as the other camera walks; it glides there, and
+  `console.wait` waits for it. Not for a close look at a robot or a place, and
+  not the eye of a view that draws a view's frustum itself: two views cannot
+  each stand back far enough to show where the other stands, and asked of
+  both, each went on standing back for the other. The resolver says which
+  (`eyeKept`). A frustum whose eye is out of frame is a tint over the floor.
+- **A frustum is one shape, moved** (`BenchView.putFrustum`): a unit pyramid
+  shared by every frustum of a view, put at the eye, turned and scaled. Built
+  for each pose, the volume and its edges were made and destroyed with every
+  scene while a camera walked. Each has its view's name at its eye
+  (`EyeTag`); a station camera's has the camera's own name.
+- **Sampling an orbit does not touch a move under way** (`stanceAt` with
+  `atRest`). Asked for a moment after a reframe's end, `stanceAt` ended the
+  reframe; `views.visibility` did that once a call, and an eye's box is asked
+  for with every scene.
+- `views.camera` with `through` stands a view camera at a station camera's lens
   (`ViewCamera.through`), with the station camera's own body left undrawn.
 
 ### Cameras

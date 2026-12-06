@@ -35,6 +35,24 @@ const READING_WORDS = 'one servo\'s reading among the call\'s own fields, as { "
 const POINT_WORDS =
   "A robot's point is the link its description names as the robot's own, with the axis of it that points: the Lamp's is its head, and its light shines along the head's -z, the way the shade opens.";
 
+/**
+ * How a view is asked for frustums: said once, for every text that takes
+ * "frustums". "all" was said three ways (every view, every view camera, every
+ * other camera), and only the bench kind's own option said what is drawn.
+ */
+export const FRUSTUMS_ASKED =
+  '"all" (every other view of the site), a list of names (another view of the site, a camera another view looks through, or a station camera on the bench by its label or its key), or null for none';
+
+/**
+ * What a frustum is, whose a view draws and whose it does not, and what the
+ * view does to show them: said once, for every text that tells of frustums.
+ */
+export const FRUSTUM_WORDS =
+  'A frustum is what a camera takes in, drawn in another view: a faint volume from the camera\'s eye out past what it looks at, its edges as lines, and at the eye the name of the view it is of. ' +
+  'A view draws the frustums of its site\'s other views, each named by its own name or by the camera it looks through, and of station cameras on the bench, which are drawn only where they are named, since what each takes in is assumed. ' +
+  'A view never draws its own, which is the whole of what it shows: "all" on a site\'s only view, the view itself, and a camera no other view looks through, draw nothing, and the receipt, views.list and what is wrong say so with why. ' +
+  'A view that looks at the bench as a whole stands back to keep in frame the eye of each view whose frustum it draws, the whole way round that camera\'s orbit; not where it looks closely at a robot or a place, and not the eye of a view that draws a view\'s frustum itself, since two views cannot each show where the other stands (`eyeKept` in views.list). views.visibility says whether each eye is in frame';
+
 /** How many changes the console holds for a later moment at once; one more is refused. */
 export const MOST_HELD = 32;
 
@@ -56,7 +74,7 @@ export const METHODS = {
     params: `{ "robot"?: one of the site's robots, by its label or its key, "camera"?: in place of a robot, one of the site's station cameras, by its label (its panel's title) or its key, ${DETAIL_WORDS} }; the site travels beside the call, and every site is told of where none is named`,
     what:
       'the console. In "summary": for each site a line of its station (connected or not, how old its readings are), whether Motion is allowed and where its timeline is; its robots by label with what each is, its cameras with what each shows (a thermal one with what its picture measures: "16.8 to 58.9 °C, centre 19.5 °C", or "no temperatures: not calibrated"), and its lanes; the screen in a line; and what is wrong. With a robot named, the site\'s line and that robot; with a camera, the site\'s line and that camera, and in full that camera alone. ' +
-      'What is wrong is one list, the same whichever read answers it, each read narrowing it to what it read: a sentence a problem, and in `wrong` what each is about as a read names it ("site", and "robot", "joint", "camera" or "panel"), so that the next read is of exactly that thing. It is what the console itself judges: a station not connected, readings gone stale, a queue that could not be read or is of a kind it cannot decode, what the bench warns of, a robot not drawn and why, what keeps a servo from being moved (an error, a fault, a voltage under its floor, heat, current at rest, no calibrated range, an old reading), a camera nothing places on the bench or whose panel shows no frame, a panel that shows nothing, a panel that shows less than it holds (smaller than the least its kind needs, or a signals panel with lanes it has no height to draw), with both sizes, a site the tree places nowhere. "problems" is only that list, or that nothing is wrong. ' +
+      'What is wrong is one list, the same whichever read answers it, each read narrowing it to what it read: a sentence a problem, and in `wrong` what each is about as a read names it ("site", and "robot", "joint", "camera" or "panel"), so that the next read is of exactly that thing. It is what the console itself judges: a station not connected, readings gone stale, a queue that could not be read or is of a kind it cannot decode, what the bench warns of, a robot not drawn and why, what keeps a servo from being moved (an error, a fault, a voltage under its floor, heat, current at rest, no calibrated range, an old reading), a camera nothing places on the bench or whose panel shows no frame, a panel that shows nothing, a panel that shows less than it holds (smaller than the least its kind needs, or a signals panel with lanes it has no height to draw), with both sizes, a bench view asked for a frustum it does not draw, with why, a site the tree places nowhere. "problems" is only that list, or that nothing is wrong. ' +
       '"full" is everything: its sites (each a station with its own bench and recording, by its id and label: its endpoint, every queue it showed in its latest frame, its robots and where they stand, its cameras and what each records (light, placed as a `camera`; heat, placed as a `thermal`; or a stream no component shows, placed as nothing), whether each shows live frames or, while the timeline is paused, a recorded one, and what a thermal camera\'s picture measures: the least, the most, the centre and the average of it in degrees Celsius where the camera is calibrated, with the moment of its frame, its signals, the lanes its `signals` component shows, each by its signal\'s id and by the name the lane shows it by (a servo\'s reading by its robot and joint: "Lamp shoulder"), and whether they are the console\'s own choice or as said (`lanesAutomatic`), and what is read off each servo bus: position, place, goal, speed, current, voltage, temperature, a motor at a time), the window, and the layout as it is. A site\'s recording says whether its timeline follows live, the window and cursor, `extent` (the history the console knows) with `extentKnown`, `shapeSampling` (the console is still sampling the shape of that history; it says nothing of what the station writes), and the station\'s clock offset',
   },
   'console.wait': {
@@ -121,7 +139,7 @@ export const METHODS = {
   },
   'layout.options': {
     params: `{ "panel", "options": { name: value, ... } as the panel's kind takes them (library.list in full says which), "merge"?: true to add them to the options the panel has; without it they are all it has }. ${PANEL_WORDS}`,
-    what: 'gives a panel its options: a thermal camera its palette, the recordings band its sites. A bench view\'s camera and frustums are options too, and views.view sets them by the view\'s name',
+    what: 'gives a panel its options: a thermal camera its palette, the recordings band its sites. A bench view\'s camera and frustums are options too, and views.view sets them by the view\'s name; what its frustums come to is said in the receipt, whichever call sets them',
   },
   'layout.replace': {
     params: `{ "panel": the panel that goes, "withKind": the kind that comes in its place, "withKey"?: which one, as layout.place takes "key", "withOptions"?: { name: value, ... } as that kind takes them, "withSite"?: the site the new component is in; the call's where none is said }. ${PANEL_WORDS}`,
@@ -251,7 +269,10 @@ export const METHODS = {
   },
   'views.list': {
     params: 'nothing; the site travels beside the call, and every site is listed where none is named',
-    what: 'the named view cameras of each site and the bench views that look through them: each view\'s name, camera, rectangle and frustum overlay, and each camera\'s orbit (or the cinematic shot it came from)',
+    what:
+      'the named view cameras of each site and the bench views that look through them: each view\'s name, camera and rectangle, the frustums it is asked for (`frustums`) and what those come to as the site stands ' +
+      '(`draws`: each view whose frustum it draws, with its camera and whether its eye is kept in frame, `eyeKept`, and each station camera by its label and key; `undrawn`: what it is asked for that draws nothing, each with why), ' +
+      'and each camera\'s orbit (or the cinematic shot it came from). An option set is not a frustum drawn: `draws` is what the screen shows',
   },
   'views.camera': {
     params:
@@ -262,8 +283,13 @@ export const METHODS = {
     what: 'puts a named camera in the site, or changes its orbit or cinematic shot, or stands it at a station camera; a camera can be used by several views and switched between them. The camera glides to the first point of its orbit over "travel", and its first rest starts there. With "through" it stands at the station camera at once, looks the way it looks with its field of view (the view shows at least all of it), and goes where an arm carries it; the receipt says the field of view and what was assumed of it, as views.view does. An orbit or a shot said of it again takes it back to walking. A station camera the bench does not draw (placed nowhere, or hidden) is refused, with why. A shot is expanded into an orbit around the whole bench or one robot, fitted to what is actually on the bench. What is wrong with the orbit or shot is said in `problems`, and the part that could be read is kept: a target whose robot is not on the bench, or is hidden on it (the camera looks at the middle of the bench there), and a link the robot has not, with the links it has (the camera looks at the robot as a whole)',
   },
   'views.view': {
-    params: '{ "view": "close", "camera"?: "main", "frustums"?: "all" | ["view", ...] | null }; "view" is the key of a bench component, or "default" for the unkeyed one; each frustum is one of the site\'s views, a view camera, or a station camera on the bench, by its name ("all" is every view)',
-    what: 'points a view at another named camera, and chooses whose frustums it draws: the view\'s rectangle, aspect and framing stay its own, and a camera shared by two views moves both. A station camera\'s frustum is drawn from where it is, in its own colour, with its field of view: nothing a station sends says a camera\'s own, so 60° across, assumed, and the shape of its frames (4:3 before it has shown one); the receipt says the angles, the shape, and that the angle was assumed. A station camera the bench does not draw (placed nowhere, or hidden) is refused, with why; any other name that is no view and no view camera, with the ones there are',
+    params: `{ "view": "close", "camera"?: "main", "frustums"?: "all" | ["view", ...] | null }; "view" is the key of a bench component, or "default" for the unkeyed one; "frustums" is ${FRUSTUMS_ASKED}`,
+    what:
+      'points a view at another named camera, and chooses whose frustums it draws: the view\'s rectangle, aspect and framing stay its own, and a camera shared by two views moves both. ' +
+      `${FRUSTUM_WORDS}. ` +
+      'A station camera\'s frustum is drawn from where it is, in its own colour, with its field of view: nothing a station sends says a camera\'s own, so 60° across, assumed, and the shape of its frames (4:3 before it has shown one); the receipt says the angles, the shape, and that the angle was assumed. ' +
+      'Refused, with why: a name that is nothing of the site, with what there is to name; a label two station cameras share, with their keys; and a station camera the bench does not draw (placed nowhere, or hidden). ' +
+      'The receipt says what the view draws now, and so does the receipt of any other change that alters it: a view placed or taken away, a station camera put on the bench or hidden, and layout.options, layout.place and layout.set, which take "frustums" among a bench\'s options as a tree says them and refuse no name',
   },
   'views.remove': {
     params: '{ "camera": "close" }',
@@ -271,7 +297,7 @@ export const METHODS = {
   },
   'views.visibility': {
     params: '{ "view": "close", "samples"?: 16 }; "samples" is 1 to 64; a still orbit has one moment, so it is sampled once and the report says `samples: 1`',
-    what: 'what a view has in frame over its camera\'s orbit: each robot\'s box, sampled across the orbit, with `seen` (samples in which it was at least partly in frame) and `visible` (that as a fraction, 0..1), and the mean, least and most fraction of objects in frame over the samples. It is a framing aid, not a pixel measure: an object counts as seen when its centre or a corner is in frame, and occlusion is not considered. A view whose camera stands at a station camera is sampled once, from that camera\'s lens as it is now, and `through` says which; where it is missing, the view walks its orbit (a camera stood at a station camera whose robot is not drawn yet walks it until the robot is)',
+    what: 'what a view has in frame over its camera\'s orbit: each robot\'s box, sampled across the orbit, with `seen` (samples in which it was at least partly in frame) and `visible` (that as a fraction, 0..1), and the mean, least and most fraction of objects in frame over the samples. It is a framing aid, not a pixel measure: an object counts as seen when its centre or a corner is in frame, and occlusion is not considered. A view whose camera stands at a station camera is sampled once, from that camera\'s lens as it is now, and `through` says which; where it is missing, the view walks its orbit (a camera stood at a station camera whose robot is not drawn yet walks it until the robot is). `frustums` says the same of the eye of each frustum the view draws, by the name of the view or the station camera it is of, where that eye is now: a frustum whose eye is out of frame shows as a tint over the floor at most. It is left out where the view draws none, and is no part of the fractions',
   },
 } as const;
 

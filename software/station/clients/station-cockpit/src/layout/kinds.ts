@@ -8,6 +8,7 @@
 
 import { THERMAL_PALETTES } from '@normacore/station-client';
 import type { LayoutNode } from './tree.ts';
+import { FRUSTUMS_ASKED } from '../../shared/agent-methods.ts';
 
 /**
  * What a kind makes of the component it is placed as, beyond its key: one
@@ -79,7 +80,7 @@ export const KINDS: readonly Kind[] = [
     options: {
       orbit: { what: 'the orbit this view walks where it names no camera', default: null },
       camera: { what: 'the named camera this view looks through; "main" where none is named', default: 'main' },
-      frustums: { what: "the other views' frustums to draw in this one, as \"all\" or a list of view or camera names", default: null },
+      frustums: { what: `whose frustums this view draws: ${FRUSTUMS_ASKED}. A view never draws its own; views.list says what this comes to`, default: null },
     },
   },
   {
