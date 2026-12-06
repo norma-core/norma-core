@@ -18,7 +18,7 @@ import { SignalCatalogue, lanesByThemselves, stampToMs, type SignalInfo } from '
 import { SeriesBuffer } from './live-buffer.ts';
 import { probeStation, stationCandidates, type ProbeRun } from './probe.ts';
 import { pickReading } from './readings.ts';
-import { queueState } from '../bench/facts.ts';
+import { queueState, queuesSaid, typeName, undecodableSaid, type QueueSaid } from '../bench/facts.ts';
 import { signalLabel } from '../agent/names.ts';
 import type { ThermalHeld, ThermalPicture } from '../hud/protocol.ts';
 
@@ -76,10 +76,10 @@ export interface FrameInfo {
   /** Station wall-clock time, in milliseconds. */
   timeMs: number;
   entries: number;
-  /** Entries whose pointer changed but whose payload could not be read. */
-  failed: number;
-  /** Entries of a type this console has no decoder for: what they carry is not shown, and nothing failed. */
-  undecodable: number;
+  /** What is said of the entries whose pointer changed but whose payload could not be read, each by its name; null where there is none. */
+  failed: string | null;
+  /** What is said of the entries of a type this console has no decoder for, each by its name: what they carry is not shown, and nothing failed. Null where there is none. */
+  undecodable: string | null;
 }
 
 /**
@@ -463,15 +463,15 @@ export class StationSession {
     // and what was said about the bench may change on its own.
     this.followBench();
 
-    let failed = 0;
-    let undecodable = 0;
+    const failed: QueueSaid[] = [];
+    const undecodable: QueueSaid[] = [];
     for (const entry of frame.entries) {
       // Judged as the agent's reads judge it (`queueState`), so the screen and what is wrong say the same.
       const state = queueState(entry);
       if (state === 'failed') {
-        failed += 1;
+        failed.push({ id: entry.queueId, type: typeName(entry.queueType) });
       } else if (state === 'undecodable') {
-        undecodable += 1;
+        undecodable.push({ id: entry.queueId, type: typeName(entry.queueType) });
       }
       if (!entry.data) {
         continue;
@@ -502,7 +502,15 @@ export class StationSession {
       }
     }
 
-    this.frame = { id: frame.id, timeMs, entries: frame.entries.length, failed, undecodable };
+    // Each is said by its name among the station's queues, and in the words what is wrong has for it.
+    const among = failed.length + undecodable.length > 0 ? frame.entries.map((entry) => entry.queueId) : [];
+    this.frame = {
+      id: frame.id,
+      timeMs,
+      entries: frame.entries.length,
+      failed: failed.length > 0 ? `${queuesSaid(failed, among)} could not be read in the latest frame` : null,
+      undecodable: undecodable.length > 0 ? undecodableSaid(undecodable, among) : null,
+    };
     this.framesSeen += 1;
     // The console chooses once it has seen enough, where the lanes are its to choose: nobody has said them, or they were left to it again.
     if (this.framesSeen === AUTO_PIN_AFTER_FRAMES && this.lanesAutomatic) {

@@ -21,7 +21,7 @@
  * narrower read is that list narrowed and never another judgement.
  */
 
-import type { BusFacts, MotorFacts, QueueFacts } from '../bench/facts.ts';
+import { queueNames, undecodableSaid, type BusFacts, type MotorFacts, type QueueFacts } from '../bench/facts.ts';
 import { motorTroubles, voltageFloorDecivolts, type MotorTroubleKind } from '../bench/motion.ts';
 import { panelSaid, type Panel } from '../console/panels.ts';
 import { asksFrustums, benchViewsOf, frustumsOf } from '../layout/frustums.ts';
@@ -161,20 +161,18 @@ export function siteProblems(seen: SiteSeen, shows: (camera: string) => boolean 
       said: seen.frameAgeMs === null ? 'the station is connected and has sent no frame yet' : `the station's readings are ${Math.round(seen.frameAgeMs)} ms old: not fresh enough to move a joint from`,
     });
   }
+  const queues = seen.queues.map((queue) => queue.id);
+  const name = queueNames(queues);
   for (const queue of seen.queues) {
     if (queue.state === 'failed') {
-      problems.push({ site, said: `the station's queue ${queue.id} (${queue.type}) could not be read${queue.error ? `: ${queue.error}` : ''}` });
+      problems.push({ site, said: `the station's queue ${name(queue.id)} (${queue.type}) could not be read${queue.error ? `: ${queue.error}` : ''}` });
     }
   }
-  // The screen says these too: a station may send queues of a kind no decoder here knows, and what they carry is not
-  // shown anywhere. One line for them all, as the screen has.
+  // The screen says these too, in the same words: a station may send queues of a kind no decoder here knows, and what
+  // they carry is not shown anywhere. One line for them all, each by its name and its type.
   const undecodable = seen.queues.filter((queue) => queue.state === 'undecodable');
   if (undecodable.length > 0) {
-    const kinds = [...new Set(undecodable.map((queue) => queue.type))].join(', ');
-    problems.push({
-      site,
-      said: `${undecodable.length} of the station's queues ${undecodable.length === 1 ? 'is' : 'are'} of a kind this console cannot decode (${kinds}): what ${undecodable.length === 1 ? 'it carries' : 'they carry'} is not shown`,
-    });
+    problems.push({ site, said: `the station's ${undecodableSaid(undecodable, queues)}` });
   }
   for (const problem of seen.configProblems) {
     problems.push({ site, said: `the configuration kept for the bench: ${problem}` });

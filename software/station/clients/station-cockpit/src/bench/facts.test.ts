@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { deviceOf, nanosOf, readFacts, streamOf, structureOf, type FrameLike, type StationFacts } from './facts.ts';
+import { deviceOf, nanosOf, queueNames, queuesSaid, readFacts, streamOf, structureOf, undecodableSaid, type FrameLike, type StationFacts } from './facts.ts';
 
 /** One frame from a real station with five servo buses, as the client decoded it. */
 const recorded = JSON.parse(readFileSync(new URL('./fixtures/five-buses.json', import.meta.url), 'utf8')) as {
@@ -182,5 +182,44 @@ describe('what a camera records', () => {
     const read = readFacts(frameWith([{ queueId: '/d/ffmpeg-video/9', queueType: 'QDT_FFMPEG_VIDEO_STREAM_RX', ptr: Uint8Array.of(1, 0, 0, 0, 0, 0, 0, 0) }]));
     expect(read.cameras).toEqual([{ id: '/d/ffmpeg-video/9', device: 'd', type: 'QDT_FFMPEG_VIDEO_STREAM_RX', pointer: '0100000000000000' }]);
     expect(streamOf(read.cameras[0]!)).toBeNull();
+  });
+});
+
+describe('how a station\'s queues are named and said', () => {
+  const DEVICE = '/0123456789abcdef';
+
+  it('names a queue by its address without the device the station puts first', () => {
+    const name = queueNames([`${DEVICE}/system/rx`, `${DEVICE}/usbvideo/EA0000001`, 'st3215/inference']);
+    expect(name(`${DEVICE}/system/rx`)).toBe('system/rx');
+    expect(name(`${DEVICE}/usbvideo/EA0000001`)).toBe('usbvideo/EA0000001');
+    // An address with no device before it is the name already, and one that is a device and no more stays whole.
+    expect(name('st3215/inference')).toBe('st3215/inference');
+    expect(name('/alone')).toBe('/alone');
+  });
+
+  it('names by the whole address the queues of two devices that would be named alike, and no other', () => {
+    const name = queueNames(['/a/system/rx', '/b/system/rx', '/a/st3215/inference', '/a/system/rx']);
+    expect(name('/a/system/rx')).toBe('/a/system/rx');
+    expect(name('/b/system/rx')).toBe('/b/system/rx');
+    expect(name('/a/st3215/inference')).toBe('st3215/inference');
+  });
+
+  it('says one queue or several, each with its type', () => {
+    const among = [`${DEVICE}/desk-fan/rx`, `${DEVICE}/desk-fan/tx`, `${DEVICE}/st3215/rx`];
+    const fan = { id: `${DEVICE}/desk-fan/rx`, type: 'type 99' };
+    const back = { id: `${DEVICE}/desk-fan/tx`, type: 'type 98' };
+    const serial = { id: `${DEVICE}/st3215/rx`, type: 'QDT_ST3215_SERIAL_RX' };
+    expect(queuesSaid([fan], among)).toBe('queue desk-fan/rx (type 99)');
+    expect(queuesSaid([fan, back], among)).toBe('queues desk-fan/rx (type 99) and desk-fan/tx (type 98)');
+    expect(queuesSaid([fan, back, serial], among)).toBe('queues desk-fan/rx (type 99), desk-fan/tx (type 98) and st3215/rx (QDT_ST3215_SERIAL_RX)');
+  });
+
+  it('says which queues the console cannot decode, not how many', () => {
+    // Catches the notice that only counted them: "1 queue is of a kind this console cannot decode" named nothing to look for.
+    const among = [`${DEVICE}/desk-fan/rx`, `${DEVICE}/desk-fan/tx`];
+    const fan = { id: `${DEVICE}/desk-fan/rx`, type: 'type 99' };
+    const back = { id: `${DEVICE}/desk-fan/tx`, type: 'type 98' };
+    expect(undecodableSaid([fan], among)).toBe('queue desk-fan/rx (type 99) is of a kind this console cannot decode: what it carries is not shown');
+    expect(undecodableSaid([fan, back], among)).toBe('queues desk-fan/rx (type 99) and desk-fan/tx (type 98) are of a kind this console cannot decode: what they carry is not shown');
   });
 });

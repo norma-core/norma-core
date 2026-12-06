@@ -23,6 +23,27 @@ function sessionWithFrame(): StationSession {
   return session;
 }
 
+describe('what a session says of a frame\'s queues', () => {
+  it('names the queue it has no decoder for, and says nothing of a failure where none failed', () => {
+    // The recorded frame carries the raw serial traffic, which nothing here decodes.
+    const { frame } = sessionWithFrame();
+    expect(frame!.undecodable).toBe('queue st3215/rx (QDT_ST3215_SERIAL_RX) is of a kind this console cannot decode: what it carries is not shown');
+    expect(frame!.failed).toBeNull();
+  });
+
+  it('names a queue that could not be read, apart from one it cannot decode', () => {
+    const session = new StationSession();
+    const entry = (queueId: string, queueType: number, error: string | null) => ({ queueId, queueType, skipped: false, error, data: null });
+    (session as unknown as { onFrame(frame: unknown): void }).onFrame({
+      id: 1n,
+      localStampNs: 1795977431749430149n,
+      entries: [entry('/dev-a/usbvideo/EA0000001', 21, 'a frame of 3 bytes'), entry('/dev-a/desk-fan/rx', 99, 'queue /dev-a/desk-fan/rx has no decoder for data type 99')],
+    });
+    expect(session.frame!.failed).toBe('queue usbvideo/EA0000001 (QDT_USB_VIDEO_FRAMES) could not be read in the latest frame');
+    expect(session.frame!.undecodable).toBe('queue desk-fan/rx (type 99) is of a kind this console cannot decode: what it carries is not shown');
+  });
+});
+
 describe('the robots a session draws', () => {
   it('follow a change to the bench at once, not with the station next frame', () => {
     const session = sessionWithFrame();

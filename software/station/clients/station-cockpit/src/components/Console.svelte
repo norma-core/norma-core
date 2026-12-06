@@ -94,6 +94,8 @@
   let hudWhy = $state<string | null>(null);
   /** Whether the HUD has been starting for longer than it should: said, so that an empty screen is not taken for a broken one. */
   let hudSlow = $state(false);
+  /** What a site says of its queues, as a notice: after the site's name where the console shows more than one. */
+  const queuesNotice = (label: string, said: string): string => `${model.sites.length > 1 ? `${label}: ${said}` : said.charAt(0).toUpperCase() + said.slice(1)}.`;
   /** Which graphics API drew the HUD, as the renderer reports it: `WebGPU` or `WebGL`. */
   let backend = $state('');
   /** How many things went wrong in the HUD since it started: commands it could not carry out, and frames the drawing lost. */
@@ -921,14 +923,10 @@
             <p class="notice" role="status">{model.sites.length > 1 ? `${site.label}: ` : ''}{site.timeline.error}</p>
           {/if}
           {#if site.session.frame?.failed}
-            <p class="notice" role="status">
-              {model.sites.length > 1 ? `${site.label}: ` : ''}{site.session.frame.failed} queue{site.session.frame.failed === 1 ? '' : 's'} could not be read in the latest frame.
-            </p>
+            <p class="notice" role="status">{queuesNotice(site.label, site.session.frame.failed)}</p>
           {/if}
           {#if site.session.frame?.undecodable}
-            <p class="notice" role="status">
-              {model.sites.length > 1 ? `${site.label}: ` : ''}{site.session.frame.undecodable} queue{site.session.frame.undecodable === 1 ? ' is' : 's are'} of a kind this console cannot decode: what {site.session.frame.undecodable === 1 ? 'it carries' : 'they carry'} is not shown.
-            </p>
+            <p class="notice" role="status">{queuesNotice(site.label, site.session.frame.undecodable)}</p>
           {/if}
         </div>
       {/if}
@@ -1082,11 +1080,13 @@
     gap: var(--space-2);
   }
 
+  /* Wide enough for a notice that names what it is about, a queue by its name and type, to stay on its one line
+     between the bar and the panels: a second line lies over the top of the panel under it. */
   .notices {
     position: absolute;
     top: 52px;
     left: 28px;
-    max-width: min(720px, calc(100% - 64px));
+    max-width: min(960px, calc(100% - 64px));
     z-index: 2;
   }
 

@@ -77,8 +77,22 @@ describe('what is wrong on a site', () => {
         ],
       }),
     );
-    expect(said(problems)).toEqual(["3 of the station's queues are of a kind this console cannot decode (60, 61): what they carry is not shown"]);
+    expect(said(problems)).toEqual(["the station's queues home/lights-a (60), home/lights-b (61) and home/lights-c (60) are of a kind this console cannot decode: what they carry is not shown"]);
     expect(problems[0]).toEqual({ site: 'bench-a', said: expect.any(String) });
+  });
+
+  it('names a queue by its address without the device, as the screen does', () => {
+    // Catches a notice that only counted: "1 queue is of a kind this console cannot decode" left a person to ask which, twice.
+    const device = '/0123456789abcdef';
+    const queues = [
+      { id: `${device}/st3215/inference`, type: 'QDT_ST3215_INFERENCE', state: 'read' as const, error: null },
+      { id: `${device}/desk-fan/rx`, type: 'type 99', state: 'undecodable' as const, error: 'no decoder for data type 99' },
+      { id: `${device}/usbvideo/EA0000001`, type: 'QDT_USB_VIDEO_FRAMES', state: 'failed' as const, error: 'a frame of 3 bytes' },
+    ];
+    expect(said(siteProblems(site({ queues })))).toEqual([
+      "the station's queue usbvideo/EA0000001 (QDT_USB_VIDEO_FRAMES) could not be read: a frame of 3 bytes",
+      "the station's queue desk-fan/rx (type 99) is of a kind this console cannot decode: what it carries is not shown",
+    ]);
   });
 
   it('says the bench\'s notes that cannot be right or probably are not, about the thing each is about, and none it only assumed', () => {

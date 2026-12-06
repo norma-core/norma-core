@@ -186,6 +186,41 @@ export function queueState(entry: Pick<FrameLike['entries'][number], 'skipped' |
   return String((entry.error as { message?: unknown } | null)?.message ?? entry.error).includes('no decoder') ? 'undecodable' : 'failed';
 }
 
+/** A queue as it is said: by its address and its type. */
+export type QueueSaid = Pick<QueueFacts, 'id' | 'type'>;
+
+/**
+ * How a station's queues are named to a person or an agent: a queue's address
+ * without the device the station puts first (`/device/name`), which is long
+ * and tells nothing; its whole address where two of the station's queues
+ * would then be named alike. `among` is every queue of the station.
+ */
+export function queueNames(among: readonly string[]): (id: string) => string {
+  const short = (id: string): string => (id.startsWith('/') ? id.split('/').slice(2).join('/') || id : id);
+  const named = new Map<string, number>();
+  for (const id of new Set(among)) {
+    named.set(short(id), (named.get(short(id)) ?? 0) + 1);
+  }
+  return (id) => ((named.get(short(id)) ?? 0) > 1 ? id : short(id));
+}
+
+/** Queues in words, each by its name and its type: "queue a (T)", "queues a (T), b (U) and c (V)". */
+export function queuesSaid(queues: readonly QueueSaid[], among: readonly string[]): string {
+  const name = queueNames(among);
+  const each = queues.map((queue) => `${name(queue.id)} (${queue.type})`);
+  return `queue${each.length === 1 ? '' : 's'} ${each.length <= 1 ? each.join('') : `${each.slice(0, -1).join(', ')} and ${each.at(-1)}`}`;
+}
+
+/**
+ * What is said of the queues of a kind no decoder here knows, on the screen
+ * and in what is wrong alike: which they are, and that what they carry is not
+ * shown. A notice that only counted them left a person to ask which.
+ */
+export function undecodableSaid(queues: readonly QueueSaid[], among: readonly string[]): string {
+  const one = queues.length === 1;
+  return `${queuesSaid(queues, among)} ${one ? 'is' : 'are'} of a kind this console cannot decode: what ${one ? 'it carries' : 'they carry'} is not shown`;
+}
+
 function readMotor(motor: Record_, busStampNs: bigint | null): MotorFacts {
   const stampNs = nanosOf(motor.monotonicStampNs);
   const table = bytesOf(motor.state);
