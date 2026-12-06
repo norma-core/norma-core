@@ -1,6 +1,8 @@
 /**
- * How a robot's drawn joints follow its readings. A station reports its
- * servos a few times a second, and an arm drawn at each reading as it comes
+ * How a robot's drawn joints follow its readings. The console's live feed
+ * takes the newest of a station's frames at each poll, a few a second from a
+ * station far away, however often the station writes them; and an arm drawn
+ * at each reading as it comes
  * steps from one to the next, as a film shown at two or three frames a
  * second does, though the arm itself moves smoothly. Followed live, each
  * reading is a mark the drawn joints go to in a straight line, over about as
@@ -8,9 +10,9 @@
  * reaches the newest as the next comes in. At rest, what is drawn is the
  * reading, exactly.
  *
- * How far apart the readings come is measured as they come, so that a
- * station that reports thirty times a second is drawn with no more lag than
- * a thirtieth of a second, and one that reports twice a second with half a
+ * How far apart the readings come is measured as they come, so that
+ * readings that come thirty times a second are drawn with no more lag than
+ * a thirtieth of a second, and ones that come twice a second with half a
  * second. A reading that is not followed is drawn at once: the first, and
  * one the paused timeline is held at, which is a moment of the recording,
  * not a step of a motion.

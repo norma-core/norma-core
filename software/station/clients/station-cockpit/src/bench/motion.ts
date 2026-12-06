@@ -71,9 +71,10 @@ export const MOTION = {
    */
   confirmFrames: 2,
   /**
-   * How long a move goes on through a station whose frames are late, in milliseconds, before it stops for want of
-   * them. A station that reports a few times a second is now and then a second and a half late; the joint goes on to
-   * the goal it was given meanwhile, a step of at most `mostTicks`.
+   * How long a move goes on while no new frame of the station reaches the console, in milliseconds, before it stops
+   * for want of one. The station writes its frames far more often than the console's live feed takes them, a few a
+   * second from a station far away, and now and then the next is a second and a half late; the joint goes on to the
+   * goal it was given meanwhile, a step of at most `mostTicks`.
    */
   quietMs: 3000,
   leastSpeed: 10,
@@ -95,7 +96,7 @@ export const MOTION = {
   voltageClassDecivolts: 90,
   /** A servo configured for at least this maximum voltage is a 12 V one, whatever a sagging bus reads. */
   voltageConfigured12Decivolts: 130,
-  /** A servo reading older than this is not acted on; a busy station may report but a few times a second. */
+  /** A servo reading older than this is not acted on; the console's live feed may take a far station's frames but a few times a second. */
   oldestReadingMs: 1500,
   /** A motor that moved this far while another was driven is named in the answer. */
   otherMovedTicks: 25,
@@ -228,7 +229,8 @@ export interface PosedJoint {
   /**
    * The fewest ticks and the most it was read at from the chain's start to where it settled, its start and its end among
    * them: how far it went on the way, which its two ends do not say of a chain that goes out and comes back. As the
-   * station's frames read it, a few a second, so a turn between two frames may have gone a little further.
+   * frames the console took read it, a few a second of the many the station writes, so a turn between two of them may
+   * have gone a little further.
    */
   least: number;
   most: number;

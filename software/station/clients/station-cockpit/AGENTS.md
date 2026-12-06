@@ -952,8 +952,10 @@ is not a safety system: a person must watch.
   `servos.release` writes the measured pose and switches torque off. The voltage
   floor is the servo's own where higher, otherwise 4.5 V on a 5 V bus and 11 V
   on a 12 V one.
-- **A joint is judged at rest on frames, not polls.** A station reports two to
-  four times a second and the move polls ten times: a joint is at rest when
+- **A joint is judged at rest on frames, not polls.** The console's live feed
+  takes the newest of a station's frames at each poll, two to four a second
+  from a station far away (the station writes them far more often, one for
+  every entry), and the move polls ten times: a joint is at rest when
   three frames not seen before, all after the step could have been travelled
   (`travelMs`), read the same. Each nudge adds at most six ticks to the goal
   before it.
