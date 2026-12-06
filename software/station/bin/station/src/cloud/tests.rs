@@ -342,3 +342,99 @@ fn rejects_ambiguous_origins_and_redacts_credentials() {
     let error = Client::new(&config).err().unwrap().to_string();
     assert!(!error.contains(&config.token));
 }
+
+#[tokio::test]
+async fn reconnect_reuses_registration_and_does_not_repeat_device_writes() {
+    let (listener, client) = fixture().await;
+    let (_dir, fs) = fs().await;
+    let task = tokio::spawn(client.run(fs.clone()));
+    let (stream, _, registration) = request(&listener).await;
+    reply(stream, 200, &registration_response(&registration)).await;
+    let path = format!("/stations/{}", fs.get_instance_id());
+    let mut control = accept_ws(&listener, &format!("{path}/connect")).await;
+    let id = Uuid::new_v4();
+    control
+        .write_frame(Frame::binary(
+            proto::CloudMessage {
+                open: Some(proto::OpenConnection {
+                    id: Bytes::copy_from_slice(id.as_bytes()),
+                    read_only: false,
+                }),
+            }
+            .encode_to_vec()
+            .into(),
+        ))
+        .await
+        .unwrap();
+    let mut data = accept_ws(&listener, &format!("{path}/channels/{id}")).await;
+    data.write_frame(Frame::binary(
+        fs_proto::ClientRequest {
+            write: Some(fs_proto::WriteRequest {
+                write_id: 1,
+                queue_id: "device/commands".into(),
+                packets: vec![Bytes::from_static(b"once")],
+            }),
+            ..Default::default()
+        }
+        .encode_to_vec()
+        .into(),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(fs_response(&mut data).await.write.unwrap().result, 0);
+    drop(control);
+    let closed = tokio::time::timeout(Duration::from_secs(5), data.read_frame())
+        .await
+        .unwrap();
+    assert!(closed.is_err() || closed.unwrap().opcode == OpCode::Close);
+    // The next HTTP request must be the new control upgrade, not registration.
+    let mut control = accept_ws(&listener, &format!("{path}/connect")).await;
+    let id = Uuid::new_v4();
+    control
+        .write_frame(Frame::binary(
+            proto::CloudMessage {
+                open: Some(proto::OpenConnection {
+                    id: Bytes::copy_from_slice(id.as_bytes()),
+                    read_only: true,
+                }),
+            }
+            .encode_to_vec()
+            .into(),
+        ))
+        .await
+        .unwrap();
+    let mut data = accept_ws(&listener, &format!("{path}/channels/{id}")).await;
+    data.write_frame(Frame::binary(
+        fs_proto::ClientRequest {
+            read: Some(fs_proto::ReadRequest {
+                read_id: 2,
+                queue_id: "device/commands".into(),
+                step: 1,
+                limit: 10,
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+        .encode_to_vec()
+        .into(),
+    ))
+    .await
+    .unwrap();
+    let mut entries = 0;
+    loop {
+        let response = fs_response(&mut data).await.read.unwrap();
+        match fs_proto::read_response::Result::try_from(response.result).unwrap() {
+            fs_proto::read_response::Result::RrStart => {}
+            fs_proto::read_response::Result::RrEntry => {
+                assert_eq!(response.data, b"once"[..]);
+                entries += 1;
+            }
+            fs_proto::read_response::Result::RrEnd => break,
+            other => panic!("unexpected read result: {other:?}"),
+        }
+    }
+    assert_eq!(entries, 1);
+    task.abort();
+    assert!(task.await.unwrap_err().is_cancelled());
+    fs.close().await.unwrap();
+}
