@@ -117,6 +117,26 @@ def motion_negative_controls(gate, mathlib, source, motion, build):
     )
 
 
+def swept_chain_negative_controls(gate, mathlib, source, chain, build):
+    """Check that the trace accounts for both reach contributions."""
+    mutations = {
+        "swept_chain_omitted_prismatic_reach": (
+            (
+                "oldReach + norm (joints j).origin.p +\n"
+                "        (if (joints j).kind = 1 then max |(joints j).start| |(joints j).goal| else 0) ≤ reach"
+            ),
+            "oldReach + norm (joints j).origin.p ≤ reach",
+        ),
+        "swept_chain_omitted_attachment_translation": (
+            "hSeed : attachmentRadius + norm attachment.p ≤ seed",
+            "hSeed : attachmentRadius ≤ seed",
+        ),
+    }
+    return theorem_negative_controls(
+        gate, mathlib, source, chain, build, mutations, "Swept chain"
+    )
+
+
 def theorem_negative_controls(gate, mathlib, source, fragment, build, mutations, label):
     if source.count(fragment.strip()) != 1:
         raise ValueError(
@@ -175,6 +195,7 @@ def main():
         (HERE / "math/AcceptanceTrace.lean", "NormaAcceptanceTrace"),
         (HERE / "math/CollisionProjection.lean", "NormaCollision"),
         (HERE / "math/MotionEnvelope.lean", "NormaCollision"),
+        (HERE / "math/SweptChainTrace.lean", "NormaCollision"),
     ]
     inputs = {
         str(p): sha(p)
@@ -252,6 +273,17 @@ def main():
         if result.returncode == 0
         else {}
     )
+    swept_chain_controls = (
+        swept_chain_negative_controls(
+            gate,
+            args.mathlib.resolve(),
+            source,
+            (HERE / "math/SweptChainTrace.lean").read_text(),
+            args.build,
+        )
+        if result.returncode == 0
+        else {}
+    )
     unchanged = all(sha(Path(p)) == digest for p, digest in inputs.items())
     report = {
         "passed": result.returncode == 0 and unchanged,
@@ -264,6 +296,7 @@ def main():
         "acceptance_negative_controls": acceptance_controls,
         "collision_negative_controls": collision_controls,
         "motion_negative_controls": motion_controls,
+        "swept_chain_negative_controls": swept_chain_controls,
         "trust_level": 0,
         "warnings_as_errors": True,
         "dependencies": dependencies,

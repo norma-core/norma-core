@@ -1,6 +1,6 @@
 {
   "status": "experimental research snapshot",
-  "recorded_utc": "2026-12-06T17:02:19.680421+00:00",
+  "recorded_utc": "2026-12-06T17:24:25.345951+00:00",
   "full_core_proof_complete": false,
   "maintained_core": "../src",
   "experimental_candidate": "candidate",
@@ -13,7 +13,8 @@
     "math/BudgetTrace.lean",
     "math/AcceptanceTrace.lean",
     "math/CollisionProjection.lean",
-    "math/MotionEnvelope.lean"
+    "math/MotionEnvelope.lean",
+    "math/SweptChainTrace.lean"
   ],
   "local_proof_progress": {
     "fk_contract_closure_functions": 35,
@@ -107,7 +108,11 @@
     "collision_projection_lean_theorems": 24,
     "collision_projection_c_witness_linkage_complete": false,
     "swept_motion_lean_theorems": 10,
-    "swept_motion_c_witness_linkage_complete": false
+    "swept_motion_c_witness_linkage_complete": false,
+    "lean_math_gate_checked_theorems": 187,
+    "swept_chain_lean_theorems": 20,
+    "swept_chain_negative_controls": 2,
+    "swept_chain_c_witness_linkage_complete": false
   },
   "limitations": [
     "Counts describe local proof runs; this snapshot does not contain their full generated evidence or constitute full-core certification.",
@@ -147,8 +152,9 @@
     "software/station/shared/kinematics/research/check_projection_arithmetic.py": "f73a18a4a0a41480ec39109d03443c0f1e4c778eced0e775a89c36739ca7be39",
     "software/station/shared/kinematics/research/projection-arithmetic.json": "2c38a39bba1957c4a83b42ab87d113059ac2d77a04da4c96525c29db96fc9c06",
     "software/station/shared/kinematics/research/math/CollisionProjection.lean": "698914fe9498c0ffc411469e9aaeac4f85ed987221f179b38fb56f41d58a4e4b",
-    "software/station/shared/kinematics/research/check_math.py": "d67e9a0b3b0d6763b60bad58577fb4c36f47d14d65ac413f2b3df06fe8fecfc5",
-    "software/station/shared/kinematics/research/math/MotionEnvelope.lean": "36ce76ec552e8d7ff071618a3d47d1873f97f2157b8dfd7e5c43d455c7fb43a6"
+    "software/station/shared/kinematics/research/check_math.py": "67bb93ff0f80cea08a87b6f8a1fb6bb131da5514067b2f5fcf12a411dba95dbf",
+    "software/station/shared/kinematics/research/math/MotionEnvelope.lean": "36ce76ec552e8d7ff071618a3d47d1873f97f2157b8dfd7e5c43d455c7fb43a6",
+    "software/station/shared/kinematics/research/math/SweptChainTrace.lean": "970f7b9641220eea64bb86a6f85a6cb04957ef445428aa00a75d42b28a617e77"
   },
   "publication_changes": [
     "The experimental C solver has documentation-only edits and a relocated license notice. Its executed C tokens are preserved.",
@@ -166,7 +172,8 @@
     "Proved the binary64 grid planner and interpolator in both source variants and added a CI replay. The audited optimized candidate is byte-identical to the timed library.",
     "Proved geometric shape validation in both source variants. Zero-sample path results now report indeterminate collision status. Native and ARM64 emulation regressions passed.",
     "Updated the README with C-only timings for the published zero-sample status fix. Both runs replayed the frozen workload and validated accepted outputs independently.",
-    "Proved experimental world-pose copies and link-attached pose composition. Expanded public FK to expose finite cached link bounds. The measured optimized library is byte-identical."
+    "Proved experimental world-pose copies and link-attached pose composition. Expanded public FK to expose finite cached link bounds. The measured optimized library is byte-identical.",
+    "Proved the backwards swept reach recurrence against forward ideal FK, including fixed attachment offsets. CI replays all 187 Lean statements and rejects two weakened reach premises. Executed C is unchanged."
   ],
   "commands": {
     "native": "make -C software/station/shared/kinematics all test resources format-check",
@@ -187,7 +194,7 @@
     "create_pull_request": false
   },
   "documentation": "../README.md",
-  "documentation_updated_utc": "2026-12-05T22:29:47.258056+00:00",
+  "documentation_updated_utc": "2026-12-06T17:24:25.345951+00:00",
   "performance_documentation": "../README.md#measured-ik-performance",
   "verification_documentation": "../README.md#verification-status",
   "path_status_runtime_requalification": {
