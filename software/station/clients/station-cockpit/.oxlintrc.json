@@ -1,0 +1,25 @@
+{
+  "$schema": "./node_modules/oxlint/configuration_schema.json",
+  "plugins": ["import", "node"],
+  "env": {
+    "browser": true
+  },
+  "ignorePatterns": ["dist", "dist-electron", "test-support", "test-results", "playwright-report"],
+  "categories": {
+    "correctness": "error",
+    "suspicious": "warn",
+    "perf": "warn"
+  },
+  "rules": {
+    "import/no-duplicates": "warn"
+  },
+  "overrides": [
+    {
+      "files": ["electron/**", "shared/**", "scripts/**", "e2e/**", "*.mts", "*.ts"],
+      "env": {
+        "browser": false,
+        "node": true
+      }
+    }
+  ]
+}

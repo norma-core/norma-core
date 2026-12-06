@@ -1,0 +1,50 @@
+{
+  "name": "@normacore/station-cockpit",
+  "version": "0.1.0-beta.12",
+  "description": "NormaCore Cockpit: desktop operator console and observability timeline for remote stations",
+  "author": "NormaCore.Dev <hello@normacore.dev>",
+  "license": "MIT",
+  "private": true,
+  "main": "dist-electron/electron/main.js",
+  "scripts": {
+    "install:electron": "node node_modules/electron/install.js",
+    "dev": "npm run build:electron && node scripts/dev.mjs",
+    "build": "npm run build:electron && npm run build:renderer",
+    "build:electron": "tsc -p tsconfig.electron.json",
+    "build:renderer": "vite build",
+    "start": "npm run build && electron .",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "test:e2e": "npm run build && npm run build:e2e && playwright test",
+    "type-check": "svelte-check --tsconfig ./tsconfig.app.json && tsc --noEmit -p tsconfig.electron.json && tsc --noEmit -p tsconfig.node.json",
+    "lint": "oxlint",
+    "package:dir": "npm run build && electron-builder --dir -c.mac.identity=- -c.mac.notarize=false -c.mac.hardenedRuntime=false",
+    "build:e2e": "vite build --config e2e/vite.mock.config.mts",
+    "make:ghosts": "node scripts/make-ghosts.mjs",
+    "board": "npm run build:e2e && npm run build:electron && node scripts/board.mjs",
+    "board:capture": "npm run build:e2e && npm run build:electron && node scripts/capture-board.mjs",
+    "profile": "npm run build:electron && node scripts/profile-hud.mjs"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/sdk": "1.32.2",
+    "@pixi/3d": "0.1.0",
+    "@playwright/test": "1.65.1",
+    "@sveltejs/vite-plugin-svelte": "7.3.2",
+    "@types/node": "22.20.7",
+    "@types/ws": "8.18.2",
+    "electron": "45.5.0",
+    "electron-builder": "26.18.0",
+    "oxlint": "1.95.0",
+    "pixi.js": "8.23.0",
+    "svelte": "5.59.2",
+    "svelte-check": "4.7.8",
+    "typescript": "6.0.3",
+    "vite": "8.4.0",
+    "vitest": "5.1.2",
+    "ws": "8.23.1"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "packageManager": "npm@11"
+}

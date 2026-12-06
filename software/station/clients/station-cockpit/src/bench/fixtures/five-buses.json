@@ -1,0 +1,448 @@
+{
+ "note": "One frame from a real station with five servo buses, as the protocol client decoded it. Adapter serial numbers and the device hash are replaced; the system entry is left out.",
+ "frameId": "1991012",
+ "entries": [
+  {
+   "queue": "/<device>/system/rx",
+   "type": "QDT_SYSTEM",
+   "skipped": false,
+   "error": null,
+   "data": null
+  },
+  {
+   "queue": "/<device>/inference/mirroring",
+   "type": "QDT_MOTOR_MIRRORING_RX",
+   "skipped": false,
+   "error": null,
+   "data": {
+    "monotonicStampNs": "2612848613051",
+    "localStampNs": "1795977431749430149",
+    "appStartId": "1795977431",
+    "state": {}
+   }
+  },
+  {
+   "queue": "/<device>/st3215/rx",
+   "type": "QDT_ST3215_SERIAL_RX",
+   "skipped": false,
+   "error": "queue /<device>/st3215/rx: Error: queue /<device>/st3215/rx has no decoder for data type 11",
+   "data": null
+  },
+  {
+   "queue": "/<device>/st3215/inference",
+   "type": "QDT_ST3215_INFERENCE",
+   "skipped": false,
+   "error": null,
+   "data": {
+    "lastInferenceQueuePtr": "Y2EeAA==",
+    "buses": [
+     {
+      "bus": {
+       "portName": "/dev/ttyACM4",
+       "vid": 6790,
+       "pid": 21971,
+       "serialNumber": "ADAPTER-A",
+       "product": "USB Single Serial",
+       "portBaudRate": 1000000
+      },
+      "monotonicStampNs": "2638993856345",
+      "systemStampNs": "1795977457894673277",
+      "appStartId": "1795977431",
+      "motors": [
+       {
+        "id": 4,
+        "rxPointer": "C5omAA==",
+        "monotonicStampNs": "2638993856345",
+        "systemStampNs": "1795977457894673277",
+        "state": "AwoACQMEAAABAAD/D0aMKPQBDCwvEAAAEAABAfQBAfv7ABTIGQrIyAAAAAAAAAAA9AEAAAAAAAEtDAAAAAB5HQAAAC0MAAA=",
+        "appStartId": "1795977431",
+        "rangeMin": 2088,
+        "rangeMax": 2088
+       },
+       {
+        "id": 8,
+        "rxPointer": "CZomAA==",
+        "monotonicStampNs": "2638991846252",
+        "systemStampNs": "1795977457892663129",
+        "state": "AwoACQMIAAABAAD/D0aMKPQBDCwvEAAAEAABAfQBAYkCABTIGQrIyAAAAAAAAAAA9AEAAAAAAAF6CAAAAAB5HgAAAHoIAAA=",
+        "appStartId": "1795977431",
+        "rangeMin": 2819,
+        "rangeMax": 2819
+       },
+       {
+        "id": 5,
+        "rxPointer": "35kmAA==",
+        "monotonicStampNs": "2638971849527",
+        "systemStampNs": "1795977457872666440",
+        "state": "AwoACQMFAAABAAD/D0aMKPQBDCwvEAAAEAABAfQBAan/ABTIGQrIyAAAAAAAAAAA9AEAAAAAAAFEBwAAAAB4HgAAAEQHAAA=",
+        "appStartId": "1795977431",
+        "rangeMin": 1773,
+        "rangeMax": 1773
+       },
+       {
+        "id": 3,
+        "rxPointer": "/ZkmAA==",
+        "monotonicStampNs": "2638988865613",
+        "systemStampNs": "1795977457889682545",
+        "state": "AwoACQMDAAABAAD/D0aMKPQBDCwvEAAAEAABAfQBAS4EABTIGQrIyAAAAAAAAAAA9AEAAAAAAAH9BwAAAAB4HQAAAP0HAAA=",
+        "appStartId": "1795977431",
+        "rangeMin": 3115,
+        "rangeMax": 3115
+       },
+       {
+        "id": 7,
+        "rxPointer": "+ZkmAA==",
+        "monotonicStampNs": "2638987849604",
+        "systemStampNs": "1795977457888666535",
+        "state": "AwoACQMHAAABAAD/D0aMKPQBDCwvEAAAEAABAfQBAVj7ABTIGQrIyAAAAAAAAAAA9AEAAAAAAAGMCAAAAAB6HgAAAIwIAAA=",
+        "appStartId": "1795977431",
+        "rangeMin": 996,
+        "rangeMax": 996
+       },
+       {
+        "id": 2,
+        "rxPointer": "A5omAA==",
+        "monotonicStampNs": "2638990025713",
+        "systemStampNs": "1795977457890842608",
+        "state": "AwoACQMCAAABAAD/D0aMKPQBDCwvEAAAEAABAfQBASL8ABTIGQrIyAAAAAAAAAAA9AEAAAAAAAHlAwAAAAB5IgAAAOUDAAA=",
+        "appStartId": "1795977431",
+        "rangeMin": 7,
+        "rangeMax": 7
+       },
+       {
+        "id": 1,
+        "rxPointer": "CpomAA==",
+        "monotonicStampNs": "2638992856891",
+        "systemStampNs": "1795977457893673786",
+        "state": "AwoACQMBAAABAAD/D0aMKPQBDCwvEAAAEAABAfQBAaL4ABTIGQrIyAAAAAAAAAAA9AEAAAAAAAE/CAAAAAB5IAAAAD8IAAA=",
+        "appStartId": "1795977431",
+        "rangeMin": 225,
+        "rangeMax": 225
+       },
+       {
+        "id": 6,
+        "rxPointer": "1ZkmAA==",
+        "monotonicStampNs": "2638967847267",
+        "systemStampNs": "1795977457868664162",
+        "state": "AwoACQMGAAABAAD/D0aMKPQBDCwvEAAAEAABAfQBARAEABTIGQrIyAAAAAAAAAAA9AEAAAAAAAENCQAAAAB4HgAAAA0JAAA=",
+        "appStartId": "1795977431",
+        "rangeMin": 3357,
+        "rangeMax": 3357
+       }
+      ]
+     },
+     {
+      "bus": {
+       "portName": "/dev/ttyACM2",
+       "vid": 6790,
+       "pid": 21971,
+       "serialNumber": "ADAPTER-B",
+       "product": "USB Single Serial",
+       "portBaudRate": 1000000
+      },
+      "monotonicStampNs": "2638991579792",
+      "systemStampNs": "1795977457892396668",
+      "appStartId": "1795977431",
+      "motors": [
+       {
+        "id": 2,
+        "rxPointer": "9ZkmAA==",
+        "monotonicStampNs": "2638986968149",
+        "systemStampNs": "1795977457887785043",
+        "state": "AwoACQMCAAABAAD/D1B4KPQBXCwvEAAAAAABAfQBAbgDABTIGQr6yAAAAAAAAAAA9AEAAAAAAAHtAwAAAAAzGgAAAO0DAAA=",
+        "appStartId": "1795977431",
+        "rangeMin": 1957,
+        "rangeMax": 1957
+       },
+       {
+        "id": 4,
+        "rxPointer": "AJomAA==",
+        "monotonicStampNs": "2638989310868",
+        "systemStampNs": "1795977457890127781",
+        "state": "AwoACQMEAAABAAD/D1B4KPQBXCwvEAAAAAABAfQBAUoAABTIGQr6yAAAAAAAAAAA9AEAAAAAAAE3DAAAAAAyGgAAADcMAAA=",
+        "appStartId": "1795977431",
+        "rangeMin": 3201,
+        "rangeMax": 3201
+       },
+       {
+        "id": 5,
+        "rxPointer": "CJomAA==",
+        "monotonicStampNs": "2638991579792",
+        "systemStampNs": "1795977457892396668",
+        "state": "AwoACQMFAAABAAD/D1B4KPQBXCwvEAAAAAABAfQBAecCABTIGQr6yAAAAAAAAAAA9AEAAAAAAAFNBwAAAAAyGgAAAE0HAAA=",
+        "appStartId": "1795977431",
+        "rangeMin": 2612,
+        "rangeMax": 2612
+       },
+       {
+        "id": 6,
+        "rxPointer": "+JkmAA==",
+        "monotonicStampNs": "2638987687587",
+        "systemStampNs": "1795977457888504537",
+        "state": "AwoACQMGAAABAAD/D1B4KPQBXCwvEAAAAAABAfQBAYL7ABTIGQr6yAAAAAAAAAAA9AEAAAAAAAEVCAAAAAAyGQAAABUIAAA=",
+        "appStartId": "1795977431",
+        "rangeMin": 919,
+        "rangeMax": 919
+       },
+       {
+        "id": 3,
+        "rxPointer": "BpomAA==",
+        "monotonicStampNs": "2638990864113",
+        "systemStampNs": "1795977457891681026",
+        "state": "AwoACQMDAAABAAD/D1B4KPQBXCwvEAAAAAABAfQBASz9ABTIGQr6yAAAAAAAAAAA9AEAAAAAAAHzBwAAAAAzGgAAAPMHAAA=",
+        "appStartId": "1795977431",
+        "rangeMin": 1311,
+        "rangeMax": 1311
+       },
+       {
+        "id": 1,
+        "rxPointer": "85kmAA==",
+        "monotonicStampNs": "2638986231600",
+        "systemStampNs": "1795977457887048569",
+        "state": "AwoACQMBAAABAAD/D1B4KPQBXCwvEAAAAAABAfQBAT0DABTIGQr6yAAAAAAAAAAA9AEAAAAAAAHqBwAAAAAyGQAAAOoHAAA=",
+        "appStartId": "1795977431",
+        "rangeMin": 2855,
+        "rangeMax": 2855
+       },
+       {
+        "id": 7,
+        "rxPointer": "BJomAA==",
+        "monotonicStampNs": "2638990137101",
+        "systemStampNs": "1795977457890954014",
+        "state": "AwoACQMHAAABAAD/D1B4KPQBXCwvEAAAAAABAfQBAf8EABTIGQr6yAAAAAAAAAAA9AEAAAAAAAEkAwAAAAAzGgAAACQDAAA=",
+        "appStartId": "1795977431",
+        "rangeMin": 2083,
+        "rangeMax": 2083
+       },
+       {
+        "id": 8,
+        "rxPointer": "/JkmAA==",
+        "monotonicStampNs": "2638988436469",
+        "systemStampNs": "1795977457889253363",
+        "state": "AwoACQMIAAABAAD/D1B4KPQBXCwvEAAAAAABAfQBAbH+ABTIGQr6yAAAAAAAAAAA9AEAAAAAAAH9CAAAAAAyGwAAAP0IAAA=",
+        "appStartId": "1795977431",
+        "rangeMin": 1966,
+        "rangeMax": 1966
+       }
+      ]
+     },
+     {
+      "bus": {
+       "portName": "/dev/ttyACM0",
+       "vid": 6790,
+       "pid": 21971,
+       "serialNumber": "ADAPTER-C",
+       "product": "USB Single Serial",
+       "portBaudRate": 1000000
+      },
+      "monotonicStampNs": "2638989888418",
+      "systemStampNs": "1795977457890705369",
+      "appStartId": "1795977431",
+      "motors": [
+       {
+        "id": 6,
+        "rxPointer": "8pkmAA==",
+        "monotonicStampNs": "2638986165249",
+        "systemStampNs": "1795977457886982291",
+        "state": "AwoACQMGAAABAAD/D0aMKPQBDCwvEAAAEAABAfQBAQsBABTIGQrIyAAAAAAAAAAA9AEAAAAAAAHRCgAAAAB5IQAAANEKAAA=",
+        "appStartId": "1795977431",
+        "rangeMin": 3036,
+        "rangeMax": 3036
+       },
+       {
+        "id": 1,
+        "rxPointer": "/5kmAA==",
+        "monotonicStampNs": "2638989143407",
+        "systemStampNs": "1795977457889960283",
+        "state": "AwoACQMBAAABAAD/D0aMKPQBDCwvEAAAEAABAfQBAUD4ABTIGQrIyAAAAAAAAAAA9AEAAAAAAAHKBwAAAAB5HwAAAMoHAAA=",
+        "appStartId": "1795977431",
+        "rangeMin": 10,
+        "rangeMax": 10
+       },
+       {
+        "id": 2,
+        "rxPointer": "ApomAA==",
+        "monotonicStampNs": "2638989888418",
+        "systemStampNs": "1795977457890705369",
+        "state": "AwoACQMCAAABAAD/D0aMKPQBDCwvEAAAEAABAfQBAWz8ABTIGQrIyAAAAAAAAAAA9AEAAAAAAAFhAwAAAAB6IAAAAGEDAAA=",
+        "appStartId": "1795977431",
+        "rangeMin": 4045,
+        "rangeMax": 4045
+       },
+       {
+        "id": 4,
+        "rxPointer": "95kmAA==",
+        "monotonicStampNs": "2638987635457",
+        "systemStampNs": "1795977457888452371",
+        "state": "AwoACQMEAAABAAD/D0aMKPQBDCwvEAAAEAABAfQBAYb4ABTIGQrIyAAAAAAAAAAA9AEAAAAAAAG+CgAAAAB4HQAAAL4KAAA=",
+        "appStartId": "1795977431",
+        "rangeMin": 836,
+        "rangeMax": 836
+       },
+       {
+        "id": 5,
+        "rxPointer": "9JkmAA==",
+        "monotonicStampNs": "2638986891298",
+        "systemStampNs": "1795977457887708229",
+        "state": "AwoACQMFAAABAAD/D0aMKPQBDCwvEAAAEAABAfQBAT/6ABTIGQrIyAAAAAAAAAAA9AEAAAAAAAFZDAAAAAB5IAAAAFkMAAA=",
+        "appStartId": "1795977431",
+        "rangeMin": 1688,
+        "rangeMax": 1688
+       },
+       {
+        "id": 3,
+        "rxPointer": "+5kmAA==",
+        "monotonicStampNs": "2638988363155",
+        "systemStampNs": "1795977457889180068",
+        "state": "AwoACQMDAAABAAD/D0aMKPQBDCwvEAAAEAABAfQBASIHABTIGQrIyAAAAAAAAAAA9AEAAAAAAAE1DAAAAAB5IAAAADUMAAA=",
+        "appStartId": "1795977431",
+        "rangeMin": 855,
+        "rangeMax": 855
+       }
+      ]
+     },
+     {
+      "bus": {
+       "portName": "/dev/ttyACM3",
+       "vid": 6790,
+       "pid": 21971,
+       "serialNumber": "ADAPTER-D",
+       "product": "USB Single Serial",
+       "portBaudRate": 1000000
+      },
+      "monotonicStampNs": "2638991234406",
+      "systemStampNs": "1795977457892051338",
+      "appStartId": "1795977431",
+      "motors": [
+       {
+        "id": 1,
+        "rxPointer": "+pkmAA==",
+        "monotonicStampNs": "2638988262711",
+        "systemStampNs": "1795977457889079661",
+        "state": "AwoACQMBAAABAAD/D1B4KPQBXCwvEAAAAAABAfQBAfL6ABTIGQr6yAAAAAAAAAAA9AEAAAAAAAHQBwAAAAAzGQAAANAHAAA=",
+        "appStartId": "1795977431",
+        "rangeMin": 706,
+        "rangeMax": 706
+       },
+       {
+        "id": 2,
+        "rxPointer": "/pkmAA==",
+        "monotonicStampNs": "2638989024389",
+        "systemStampNs": "1795977457889841284",
+        "state": "AwoACQMCAAABAAD/D0ZQKPQBDCwvEAAAEAABAfQBAVn7ABTIGQrIyAAAAAAAAAAA9AEAAAAAAAFjAwAAAAA0GgAAAGMDAAA=",
+        "appStartId": "1795977431",
+        "rangeMin": 3772,
+        "rangeMax": 3772
+       },
+       {
+        "id": 6,
+        "rxPointer": "B5omAA==",
+        "monotonicStampNs": "2638991234406",
+        "systemStampNs": "1795977457892051338",
+        "state": "AwoACQMGAAABAAD/D1B4KPQBXCwvEAAAAAABAfQBASr7ABTIGQr6yAAAAAAAAAAA9AEAAAAAAAHRCAAAAAA0GgAAANEIAAA=",
+        "appStartId": "1795977431",
+        "rangeMin": 1019,
+        "rangeMax": 1019
+       },
+       {
+        "id": 5,
+        "rxPointer": "BZomAA==",
+        "monotonicStampNs": "2638990528653",
+        "systemStampNs": "1795977457891345585",
+        "state": "AwoACQMFAAABAAD/D1B4KPQBXCwvEAAAAAABAfQBAdIHABTIGQr6yAAAAAAAAAAA9AEAAAAAAAEPCAAAAAAyGgAAAA8IAAA=",
+        "appStartId": "1795977431",
+        "rangeMin": 4065,
+        "rangeMax": 4065
+       },
+       {
+        "id": 4,
+        "rxPointer": "AZomAA==",
+        "monotonicStampNs": "2638989733605",
+        "systemStampNs": "1795977457890550518",
+        "state": "AwoACQMEAAABAAD/D1B4KPQBXCwvEAAAAAABAfQBAaX6ABTIGQr6yAAAAAAAAAAA9AEAAAAAAAFqCgAAAAAyGgAAAGoKAAA=",
+        "appStartId": "1795977431",
+        "rangeMin": 1295,
+        "rangeMax": 1295
+       },
+       {
+        "id": 3,
+        "rxPointer": "9pkmAA==",
+        "monotonicStampNs": "2638987531329",
+        "systemStampNs": "1795977457888348279",
+        "state": "AwoACQMDAAABAAD/D1B4KPQBXCwvEAAAAAABAfQBAS4BABTIGQr6yAAAAAAAAAAA9AEAAAAAAAFQDAAAAAAyGgAAAFAMAAA=",
+        "appStartId": "1795977431",
+        "rangeMin": 3454,
+        "rangeMax": 3454
+       }
+      ]
+     },
+     {
+      "bus": {
+       "portName": "/dev/ttyACM1",
+       "vid": 6790,
+       "pid": 21971,
+       "serialNumber": "ADAPTER-E",
+       "product": "USB Single Serial",
+       "portBaudRate": 1000000
+      },
+      "monotonicStampNs": "2638979860250",
+      "systemStampNs": "1795977457880677182",
+      "appStartId": "1795977431",
+      "motors": [
+       {
+        "id": 3,
+        "rxPointer": "75kmAA==",
+        "monotonicStampNs": "2638977849880",
+        "systemStampNs": "1795977457878666756",
+        "state": "AwoACQMDAAABAAD/D0aMKOgDDCwvICAAEAABATYBAbwNABTIUArIyAAAAAAAAAAA6AMAAAAAAAE5AwAAAAB5IQAAADkDAAA=",
+        "appStartId": "1795977431",
+        "rangeMin": 245,
+        "rangeMax": 245
+       },
+       {
+        "id": 4,
+        "rxPointer": "7JkmAA==",
+        "monotonicStampNs": "2638976877444",
+        "systemStampNs": "1795977457877694339",
+        "state": "AwoACQMEAAABAAD/D0aMKOgDDCwvICAAEAABATYBAWsPABTIUArIyAAAAAAAAAAA6AMAAAAAAAFlBwAAAAB5IQAAAGUHAAA=",
+        "appStartId": "1795977431",
+        "rangeMin": 1744,
+        "rangeMax": 1744
+       },
+       {
+        "id": 5,
+        "rxPointer": "8ZkmAA==",
+        "monotonicStampNs": "2638979860250",
+        "systemStampNs": "1795977457880677182",
+        "state": "AwoACQMFAAABAAD/D0aMKOgDDCwvICAAEAABATYBAbgOABTIUArIyAAAAAAAAAAA6AMAAAAAAAHUBwAAAAB5IgAAANQHAAA=",
+        "appStartId": "1795977431",
+        "rangeMin": 1676,
+        "rangeMax": 1676
+       },
+       {
+        "id": 2,
+        "rxPointer": "8JkmAA==",
+        "monotonicStampNs": "2638978841112",
+        "systemStampNs": "1795977457879658025",
+        "state": "AwoACQMCAAABAAD/D0aMKOgDDCwvICAAEAABATYBAWcLABTIUArIyAAAAAAAAAAA6AMAAAAAAAGuCQAAAAB3IAAAAK4JAAA=",
+        "appStartId": "1795977431",
+        "rangeMin": 1301,
+        "rangeMax": 1301
+       },
+       {
+        "id": 1,
+        "rxPointer": "6ZkmAA==",
+        "monotonicStampNs": "2638975874564",
+        "systemStampNs": "1795977457876691459",
+        "state": "AwoACQMBAAABAAD/D0aMKOgDDCwvICAAEAABATYBAeAKABTIUArIyAAAAAAAAAAA6AMAAAAAAAH+BwAAAAB7IAAAAP4HAAA=",
+        "appStartId": "1795977431",
+        "rangeMin": 734,
+        "rangeMax": 734
+       }
+      ]
+     }
+    ]
+   }
+  }
+ ]
+}

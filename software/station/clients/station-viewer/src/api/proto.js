@@ -29077,7 +29077,7 @@ export const sysinfo = $root.sysinfo = (() => {
          * @property {string|null} [name] CPU name
          * @property {string|null} [vendorId] CPU vendorId
          * @property {string|null} [brand] CPU brand
-         * @property {Long|null} [frequency] CPU frequency
+         * @property {Long|null} [frequencyMhz] CPU frequencyMhz
          * @property {number|null} [usage] CPU usage
          */
 
@@ -29121,12 +29121,12 @@ export const sysinfo = $root.sysinfo = (() => {
         CPU.prototype.brand = "";
 
         /**
-         * CPU frequency.
-         * @member {Long} frequency
+         * CPU frequencyMhz.
+         * @member {Long} frequencyMhz
          * @memberof sysinfo.CPU
          * @instance
          */
-        CPU.prototype.frequency = $util.Long ? $util.Long.fromBits(0,0,true) : 0;
+        CPU.prototype.frequencyMhz = $util.Long ? $util.Long.fromBits(0,0,true) : 0;
 
         /**
          * CPU usage.
@@ -29166,8 +29166,8 @@ export const sysinfo = $root.sysinfo = (() => {
                 writer.uint32(/* id 2, wireType 2 =*/18).string(message.vendorId);
             if (message.brand != null && Object.hasOwnProperty.call(message, "brand"))
                 writer.uint32(/* id 3, wireType 2 =*/26).string(message.brand);
-            if (message.frequency != null && Object.hasOwnProperty.call(message, "frequency"))
-                writer.uint32(/* id 4, wireType 0 =*/32).uint64(message.frequency);
+            if (message.frequencyMhz != null && Object.hasOwnProperty.call(message, "frequencyMhz"))
+                writer.uint32(/* id 4, wireType 0 =*/32).uint64(message.frequencyMhz);
             if (message.usage != null && Object.hasOwnProperty.call(message, "usage"))
                 writer.uint32(/* id 10, wireType 5 =*/85).float(message.usage);
             return writer;
@@ -29223,7 +29223,7 @@ export const sysinfo = $root.sysinfo = (() => {
                         break;
                     }
                 case 4: {
-                        message.frequency = reader.uint64();
+                        message.frequencyMhz = reader.uint64();
                         break;
                     }
                 case 10: {
@@ -29278,9 +29278,9 @@ export const sysinfo = $root.sysinfo = (() => {
             if (message.brand != null && message.hasOwnProperty("brand"))
                 if (!$util.isString(message.brand))
                     return "brand: string expected";
-            if (message.frequency != null && message.hasOwnProperty("frequency"))
-                if (!$util.isInteger(message.frequency) && !(message.frequency && $util.isInteger(message.frequency.low) && $util.isInteger(message.frequency.high)))
-                    return "frequency: integer|Long expected";
+            if (message.frequencyMhz != null && message.hasOwnProperty("frequencyMhz"))
+                if (!$util.isInteger(message.frequencyMhz) && !(message.frequencyMhz && $util.isInteger(message.frequencyMhz.low) && $util.isInteger(message.frequencyMhz.high)))
+                    return "frequencyMhz: integer|Long expected";
             if (message.usage != null && message.hasOwnProperty("usage"))
                 if (typeof message.usage !== "number")
                     return "usage: number expected";
@@ -29309,15 +29309,15 @@ export const sysinfo = $root.sysinfo = (() => {
                 message.vendorId = String(object.vendorId);
             if (object.brand != null)
                 message.brand = String(object.brand);
-            if (object.frequency != null)
+            if (object.frequencyMhz != null)
                 if ($util.Long)
-                    (message.frequency = $util.Long.fromValue(object.frequency)).unsigned = true;
-                else if (typeof object.frequency === "string")
-                    message.frequency = parseInt(object.frequency, 10);
-                else if (typeof object.frequency === "number")
-                    message.frequency = object.frequency;
-                else if (typeof object.frequency === "object")
-                    message.frequency = new $util.LongBits(object.frequency.low >>> 0, object.frequency.high >>> 0).toNumber(true);
+                    (message.frequencyMhz = $util.Long.fromValue(object.frequencyMhz)).unsigned = true;
+                else if (typeof object.frequencyMhz === "string")
+                    message.frequencyMhz = parseInt(object.frequencyMhz, 10);
+                else if (typeof object.frequencyMhz === "number")
+                    message.frequencyMhz = object.frequencyMhz;
+                else if (typeof object.frequencyMhz === "object")
+                    message.frequencyMhz = new $util.LongBits(object.frequencyMhz.low >>> 0, object.frequencyMhz.high >>> 0).toNumber(true);
             if (object.usage != null)
                 message.usage = Number(object.usage);
             return message;
@@ -29342,9 +29342,9 @@ export const sysinfo = $root.sysinfo = (() => {
                 object.brand = "";
                 if ($util.Long) {
                     let long = new $util.Long(0, 0, true);
-                    object.frequency = options.longs === String ? long.toString() : options.longs === Number ? long.toNumber() : long;
+                    object.frequencyMhz = options.longs === String ? long.toString() : options.longs === Number ? long.toNumber() : long;
                 } else
-                    object.frequency = options.longs === String ? "0" : 0;
+                    object.frequencyMhz = options.longs === String ? "0" : 0;
                 object.usage = 0;
             }
             if (message.name != null && message.hasOwnProperty("name"))
@@ -29353,11 +29353,11 @@ export const sysinfo = $root.sysinfo = (() => {
                 object.vendorId = message.vendorId;
             if (message.brand != null && message.hasOwnProperty("brand"))
                 object.brand = message.brand;
-            if (message.frequency != null && message.hasOwnProperty("frequency"))
-                if (typeof message.frequency === "number")
-                    object.frequency = options.longs === String ? String(message.frequency) : message.frequency;
+            if (message.frequencyMhz != null && message.hasOwnProperty("frequencyMhz"))
+                if (typeof message.frequencyMhz === "number")
+                    object.frequencyMhz = options.longs === String ? String(message.frequencyMhz) : message.frequencyMhz;
                 else
-                    object.frequency = options.longs === String ? $util.Long.prototype.toString.call(message.frequency) : options.longs === Number ? new $util.LongBits(message.frequency.low >>> 0, message.frequency.high >>> 0).toNumber(true) : message.frequency;
+                    object.frequencyMhz = options.longs === String ? $util.Long.prototype.toString.call(message.frequencyMhz) : options.longs === Number ? new $util.LongBits(message.frequencyMhz.low >>> 0, message.frequencyMhz.high >>> 0).toNumber(true) : message.frequencyMhz;
             if (message.usage != null && message.hasOwnProperty("usage"))
                 object.usage = options.json && !isFinite(message.usage) ? String(message.usage) : message.usage;
             return object;

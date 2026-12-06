@@ -56,10 +56,10 @@ message Memory {
 }
 
 message CPU {
-    string name      = 1;
-    string vendor_id = 2;
-    string brand     = 3;
-    uint64 frequency = 4;
+    string name          = 1;
+    string vendor_id     = 2;
+    string brand         = 3;
+    uint64 frequency_mhz = 4;
 
     float  usage = 10;
 }
