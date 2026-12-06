@@ -137,6 +137,23 @@ def swept_chain_negative_controls(gate, mathlib, source, chain, build):
     )
 
 
+def world_projection_negative_controls(gate, mathlib, source, certificate, build):
+    """Check that the world projection uses translation and the reported radius."""
+    mutations = {
+        "world_projection_omitted_position_error": (
+            "posError*directionNorm ≤ upper) :",
+            "0 ≤ upper) :",
+        ),
+        "world_projection_enlarged_radius": (
+            "(hNominal : shape.NominalBound rounded nominal) (hRadius : shape.RadiusBound radius)",
+            "(hNominal : shape.NominalBound rounded nominal) (hRadius : shape.RadiusBound (radius + 1))",
+        ),
+    }
+    return theorem_negative_controls(
+        gate, mathlib, source, certificate, build, mutations, "World projection"
+    )
+
+
 def theorem_negative_controls(gate, mathlib, source, fragment, build, mutations, label):
     if source.count(fragment.strip()) != 1:
         raise ValueError(
@@ -196,6 +213,7 @@ def main():
         (HERE / "math/CollisionProjection.lean", "NormaCollision"),
         (HERE / "math/MotionEnvelope.lean", "NormaCollision"),
         (HERE / "math/SweptChainTrace.lean", "NormaCollision"),
+        (HERE / "math/CollisionCertificate.lean", "NormaCollision"),
     ]
     inputs = {
         str(p): sha(p)
@@ -284,6 +302,17 @@ def main():
         if result.returncode == 0
         else {}
     )
+    world_projection_controls = (
+        world_projection_negative_controls(
+            gate,
+            args.mathlib.resolve(),
+            source,
+            (HERE / "math/CollisionCertificate.lean").read_text(),
+            args.build,
+        )
+        if result.returncode == 0
+        else {}
+    )
     unchanged = all(sha(Path(p)) == digest for p, digest in inputs.items())
     report = {
         "passed": result.returncode == 0 and unchanged,
@@ -297,6 +326,7 @@ def main():
         "collision_negative_controls": collision_controls,
         "motion_negative_controls": motion_controls,
         "swept_chain_negative_controls": swept_chain_controls,
+        "world_projection_negative_controls": world_projection_controls,
         "trust_level": 0,
         "warnings_as_errors": True,
         "dependencies": dependencies,
