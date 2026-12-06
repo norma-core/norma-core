@@ -308,6 +308,45 @@ static void paths(void) {
     assert(result.checked == 0 && result.collision == NC_COLLISION_INDETERMINATE);
 }
 
+static void later_pair_at_path_endpoints(void) {
+    nc_model m = model(1, NC_PRISMATIC);
+    nc_shape shapes[] = {shape(NC_SPHERE), shape(NC_SPHERE), shape(NC_SPHERE)};
+    const nc_collision_pair pairs[] = {{0, 1}, {0, 2}};
+    const nc_scene scene = {shapes, 3, pairs, 2};
+    const double start[NC_IK_MAX_DOF] = {-1}, goal[NC_IK_MAX_DOF] = {1};
+    double step[NC_IK_MAX_DOF] = {2};
+    nc_ik_workspace w;
+    nc_collision_workspace geometry;
+    nc_path_result result;
+    shapes[0].link = 0;
+    shapes[1].local.p[1] = 16;
+
+    for (uint32_t sample = 0; sample < 2; ++sample) {
+        shapes[2].local.p[0] = sample == 0 ? start[0] : goal[0];
+        assert(nc_path_check(&m, &scene, start, goal, step, 1, &w, &geometry, &result) ==
+               NC_PATH_BLOCKED);
+        assert(result.steps == 1 && result.checked == sample + 1);
+        assert(result.collision == NC_COLLISION_HIT);
+        assert(result.failing_sample == sample && result.failing_pair == 1);
+    }
+
+    /* A rejected step limit clears the previous result without checking either endpoint. */
+    const double invalid_steps[] = {0.0, -0.0, -1.0, NAN, INFINITY, -INFINITY};
+    for (size_t j = 0; j < sizeof(invalid_steps) / sizeof(invalid_steps[0]); ++j) {
+        step[0] = invalid_steps[j];
+        result = (nc_path_result){.steps = 1,
+                                  .checked = 2,
+                                  .failing_sample = 1,
+                                  .failing_pair = 1,
+                                  .collision = NC_COLLISION_HIT};
+        assert(nc_path_check(&m, &scene, start, goal, step, 1, &w, &geometry, &result) ==
+               NC_PATH_INVALID);
+        assert(result.steps == 0 && result.checked == 0);
+        assert(result.collision == NC_COLLISION_INDETERMINATE);
+        assert(result.failing_sample == UINT32_MAX && result.failing_pair == UINT32_MAX);
+    }
+}
+
 static void subdivision(void) {
     double a[16] = {-1}, b[16] = {1}, step[16] = {0.125}, q[16];
     assert(nc_path_steps(1, a, b, step, 16) == 16);
@@ -470,6 +509,7 @@ int main(void) {
     pose_bound_domain();
     geometry();
     paths();
+    later_pair_at_path_endpoints();
     subdivision();
     quadratic_step();
     printf("C IK, geometry and intermediate-path collision tests passed; workspace %zu bytes\n",
