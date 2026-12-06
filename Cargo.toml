@@ -38,3 +38,14 @@ log = "0.4.28"
 parking_lot = "0.12"
 lazy_static = "1.5"
 tokio-serial = "5.4.5"
+
+[patch.crates-io]
+normfs = { git = "https://github.com/batsuev/normfs", rev = "1c657303305923961107ccc71379b4d6edd25baa" }
+normfs-types = { git = "https://github.com/batsuev/normfs", rev = "1c657303305923961107ccc71379b4d6edd25baa" }
+normfs-time = { git = "https://github.com/batsuev/normfs", rev = "1c657303305923961107ccc71379b4d6edd25baa" }
+normfs-cloud = { git = "https://github.com/batsuev/normfs", rev = "1c657303305923961107ccc71379b4d6edd25baa" }
+normfs-crypto = { git = "https://github.com/batsuev/normfs", rev = "1c657303305923961107ccc71379b4d6edd25baa" }
+normfs-fs = { git = "https://github.com/batsuev/normfs", rev = "1c657303305923961107ccc71379b4d6edd25baa" }
+normfs-store = { git = "https://github.com/batsuev/normfs", rev = "1c657303305923961107ccc71379b4d6edd25baa" }
+normfs-wal = { git = "https://github.com/batsuev/normfs", rev = "1c657303305923961107ccc71379b4d6edd25baa" }
+uintn = { git = "https://github.com/batsuev/normfs", rev = "1c657303305923961107ccc71379b4d6edd25baa" }

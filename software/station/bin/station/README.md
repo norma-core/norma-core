@@ -519,3 +519,52 @@ including the built-in camera filter.
 ## 📖 License
 
 MIT - See [LICENSE](LICENSE)
+
+## NormaCore Cloud connection
+
+Station can register its NormFS identity and maintain an outbound WebSocket to
+NormaCore Cloud. No inbound port or VPN to the station is required. Add this to
+its existing YAML configuration:
+
+```yaml
+cloud:
+  origin: https://cloud.normacore.dev
+  token: <saved API token>
+  name: Workshop station
+  upload: true
+  exclude: []
+```
+
+The token needs **Station read-write** permission. Registration assigns the station
+to the token's team and proves ownership using the existing NormFS identity;
+keep the station data directory when restarting. Optional `upload: true` also
+requires the token's **Storage** permission. It uploads through
+`/s/storage/v1/` using that same token, without S3 gateway credentials. Protect
+the local YAML file as a credential. The token is omitted from diagnostic output.
+
+`upload` defaults to false. With upload enabled, the existing durable/cloud-only
+persistence and queue exclusion rules apply. Memory-only mode never uploads.
+Do not enable both `cloud.upload` and an active `cloud-offload` S3 backend.
+Existing local TCP/WebSocket access and legacy S3 configurations keep working.
+
+Other applications connect to `wss://cloud.normacore.dev/stations/<station-id>`
+with `Authorization: Bearer <their saved API token>`. The station ID is its existing
+64-character hexadecimal NormFS identity, also shown in the cloud station list.
+Client tokens must belong to the same team and have Station read-only or
+read-write permission. These sockets carry the normal binary NormFS protocol;
+cloud rejects write messages on read-only connections. This does not add remote
+login to the browser station viewer, whose WebSocket API cannot set that header.
+
+Station reconnects after transport failures with backoff from one to thirty
+seconds. Registration retries reuse the exact signed request and transaction UUID
+for up to 23 hours. Complete registration errors or revoked control access stop
+cloud connection attempts; correct access/configuration and restart Station.
+Losing the control connection closes its data channels. Reconnection does not
+replay NormFS commands, and local station operation continues while cloud is down.
+Use HTTPS outside a trusted local test network; certificate validation is enabled.
+
+The cloud client schema in `protobufs/cloud/station.proto` is the consumed subset
+of NormaCore Cloud's public registration and relay contracts. Its field IDs and
+result values come from those contracts; it does not define a second server API.
+The NormFS dependency patch is pinned to the companion cloud-authentication change
+until an upstream release includes it.

@@ -3,6 +3,9 @@ use std::path::{Path, PathBuf};
 
 #[derive(Debug, Serialize, Deserialize, Clone)]
 pub struct Config {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cloud: Option<CloudConfig>,
+
     pub drivers: Drivers,
 
     #[serde(
@@ -32,7 +35,30 @@ impl Default for Config {
             drivers: Drivers::default(),
             inference: Some(vec![Inference::default_normvla()]),
             cloud_offload: None,
+            cloud: None,
         }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(deny_unknown_fields)]
+pub struct CloudConfig {
+    pub origin: String,
+    pub token: String,
+    pub name: String,
+    #[serde(default)]
+    pub upload: bool,
+    #[serde(default)]
+    pub exclude: Vec<String>,
+}
+
+impl std::fmt::Debug for CloudConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("CloudConfig")
+            .field("name", &self.name)
+            .field("upload", &self.upload)
+            .field("exclude", &self.exclude)
+            .finish_non_exhaustive()
     }
 }
 

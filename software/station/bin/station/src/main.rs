@@ -1,7 +1,8 @@
 use crate::queues::MainQueue;
 use clap::{Parser, ValueEnum};
 use normfs::{
-    CloudSettings, NormFS, NormFsSettings, Persist, PoolKind, QueueConfig, QueueSettings,
+    BearerSettings, CloudSettings, NormFS, NormFsSettings, Persist, PoolKind, QueueConfig,
+    QueueSettings, S3Settings,
 };
 use normfs_types::{CompressionType, EncryptionType};
 use parking_lot::Mutex;
@@ -34,6 +35,7 @@ pub mod station_proto {
     }
 }
 
+mod cloud;
 mod inference;
 mod queues;
 mod size;
@@ -192,6 +194,7 @@ fn parse_existing_dir(s: &str) -> Result<PathBuf, String> {
 }
 
 struct Station {
+    cloud: Option<Arc<cloud::Client>>,
     normfs: Arc<NormFS>,
     config: station_iface::config::Config,
     base_path: PathBuf,
@@ -254,14 +257,17 @@ fn cloud_settings(
     }
 
     log::info!("Cloud offload enabled for bucket: {}", bucket);
-    Ok(Some(CloudSettings {
-        endpoint,
-        bucket,
-        region: get_or_env(&config.region, "AWS_REGION"),
-        access_key: get_or_env(&config.access_key_id, "AWS_ACCESS_KEY_ID"),
-        secret_key: get_or_env(&config.secret_access_key, "AWS_SECRET_ACCESS_KEY"),
-        prefix: String::new(), // NormFS will use instance_id as prefix automatically
-    }))
+    Ok(Some(
+        S3Settings {
+            endpoint,
+            bucket,
+            region: get_or_env(&config.region, "AWS_REGION"),
+            access_key: get_or_env(&config.access_key_id, "AWS_ACCESS_KEY_ID"),
+            secret_key: get_or_env(&config.secret_access_key, "AWS_SECRET_ACCESS_KEY"),
+            prefix: String::new(), // NormFS will use instance_id as prefix automatically
+        }
+        .into(),
+    ))
 }
 
 /// The bucket settings, and a warning to log once when there is no bucket, so an
@@ -294,6 +300,55 @@ fn offload_settings(
         (NormFsPersistenceMode::MemoryOnly, ..) => None,
     };
     Ok((cloud, warning))
+}
+
+struct UploadSettings<'a> {
+    settings: Option<CloudSettings>,
+    exclude: &'a [String],
+    warning: Option<&'static str>,
+}
+
+fn upload_settings(
+    mode: NormFsPersistenceMode,
+    config: &station_iface::config::Config,
+) -> Result<UploadSettings<'_>, Box<dyn std::error::Error>> {
+    let (legacy, warning) = offload_settings(mode, config.cloud_offload.as_ref())?;
+    if matches!(mode, NormFsPersistenceMode::MemoryOnly) {
+        return Ok(UploadSettings {
+            settings: None,
+            exclude: &[],
+            warning,
+        });
+    }
+    if let Some(cloud) = config.cloud.as_ref().filter(|cloud| cloud.upload) {
+        if legacy.is_some() {
+            return Err(
+                "cloud.upload and cloud-offload cannot both select an upload backend".into(),
+            );
+        }
+        return Ok(UploadSettings {
+            settings: Some(
+                BearerSettings {
+                    endpoint: url::Url::parse(&cloud.origin)?
+                        .join("/s/storage/v1/")?
+                        .to_string(),
+                    token: cloud.token.clone(),
+                    prefix: String::new(),
+                }
+                .into(),
+            ),
+            exclude: &cloud.exclude,
+            warning: None,
+        });
+    }
+    Ok(UploadSettings {
+        settings: legacy,
+        exclude: config
+            .cloud_offload
+            .as_ref()
+            .map_or(&[], |cloud| &cloud.exclude),
+        warning,
+    })
 }
 
 /// Queues of the rules named in `exclude` stay off the bucket: stored locally in durable,
@@ -441,11 +496,18 @@ impl Station {
         let config = station_iface::config::Config::load_or_default(&args.config)?;
         log::info!("Loaded configuration from: {:?}", args.config);
 
+        let cloud = config
+            .cloud
+            .as_ref()
+            .map(cloud::Client::new)
+            .transpose()?
+            .map(Arc::new);
         let (normfs, flush_to_cloud) = Self::initialize_normfs(args, &config).await?;
 
         log::info!("Station ID: {}", normfs.get_instance_id());
 
         Ok(Station {
+            cloud,
             normfs,
             config,
             base_path: args.normfs_base_folder.clone(),
@@ -487,17 +549,13 @@ impl Station {
             .write_buffer_size
             .min(args.normfs_file_size);
 
-        let (cloud_settings, warning) =
-            offload_settings(args.normfs_persistence_mode, config.cloud_offload.as_ref())?;
-        if let Some(warning) = warning {
+        let upload = upload_settings(args.normfs_persistence_mode, config)?;
+        settings.cloud_settings = upload.settings;
+        let exclude = upload.exclude;
+        let cloud = settings.cloud_settings.is_some();
+        if let Some(warning) = upload.warning {
             log::warn!("{warning}");
         }
-        settings.cloud_settings = cloud_settings;
-        let exclude = match (args.normfs_persistence_mode, &config.cloud_offload) {
-            (NormFsPersistenceMode::MemoryOnly, _) | (_, None) => &[][..],
-            (_, Some(cloud)) => &cloud.exclude[..],
-        };
-        let cloud = settings.cloud_settings.is_some();
         let (persist, frames_persist) = args.normfs_persistence_mode.persist(cloud);
         settings.queue_settings = queue_settings(persist, frames_persist, exclude)?;
 
@@ -1253,6 +1311,7 @@ fn listen_for_shutdown() -> Arc<tokio::sync::Notify> {
 }
 
 struct Services {
+    cloud: Option<tokio::task::JoinHandle<()>>,
     server: Option<tokio::task::JoinHandle<()>>,
     web: Option<tokio::task::JoinHandle<()>>,
     web_shutdown: Arc<AtomicBool>,
@@ -1326,7 +1385,13 @@ async fn start_services(
         }));
     }
 
+    let cloud = station.cloud.as_ref().map(|client| {
+        let client = client.clone();
+        let normfs = station.normfs.clone();
+        tokio::spawn(client.run(normfs))
+    });
     Ok(Services {
+        cloud,
         server: server_handle,
         web: web_server_handle,
         web_shutdown,
@@ -1339,6 +1404,14 @@ async fn shutdown_station(
     services: Option<Services>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if let Some(services) = services {
+        if let Some(handle) = services.cloud {
+            handle.abort();
+            if let Err(error) = handle.await {
+                if !error.is_cancelled() {
+                    log::error!("Cloud connector task failed: {error}");
+                }
+            }
+        }
         if let Some(handle) = services.web {
             log::info!("Shutting down web server...");
             services.web_shutdown.store(true, Ordering::Relaxed);
@@ -1366,6 +1439,45 @@ async fn shutdown_station(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn token_upload_selects_one_backend_and_preserves_memory_only() {
+        let mut config = station_iface::config::Config::default();
+        config.cloud = Some(station_iface::config::CloudConfig {
+            origin: "https://cloud.example".into(),
+            token: "saved-token".into(),
+            name: "Station".into(),
+            upload: true,
+            exclude: vec!["*/system/rx".into()],
+        });
+        let selected = upload_settings(NormFsPersistenceMode::CloudOnly, &config).unwrap();
+        assert!(selected.warning.is_none());
+        assert_eq!(selected.exclude, ["*/system/rx"]);
+        let Some(CloudSettings::Bearer(settings)) = selected.settings else {
+            panic!("expected Bearer backend")
+        };
+        assert_eq!(settings.endpoint, "https://cloud.example/s/storage/v1/");
+        assert_eq!(settings.token, "saved-token");
+        config.cloud_offload = Some(station_iface::config::CloudOffloadConfig {
+            bucket: "existing".into(),
+            region: "test".into(),
+            access_key_id: "test".into(),
+            secret_access_key: "test".into(),
+            endpoint: Some("http://localhost:9000".into()),
+            exclude: vec![],
+        });
+        assert!(upload_settings(NormFsPersistenceMode::Durable, &config).is_err());
+        let memory = upload_settings(NormFsPersistenceMode::MemoryOnly, &config).unwrap();
+        assert!(memory.settings.is_none());
+        assert!(memory.exclude.is_empty());
+        config.cloud.as_mut().unwrap().upload = false;
+        assert!(matches!(
+            upload_settings(NormFsPersistenceMode::Durable, &config)
+                .unwrap()
+                .settings,
+            Some(CloudSettings::S3(_))
+        ));
+    }
 
     fn pool_for(queue_path: &str) -> PoolKind {
         let (persist, frames) = NormFsPersistenceMode::Durable.persist(false);

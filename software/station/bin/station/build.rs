@@ -5,6 +5,12 @@ use std::process::Command;
 fn main() -> Result<()> {
     let out_dir = PathBuf::from("src/proto");
 
+    prost_build::Config::new().bytes(["."]).compile_protos(
+        &["../../../../protobufs/cloud/station.proto"],
+        &["../../../../protobufs/cloud"],
+    )?;
+    println!("cargo:rerun-if-changed=../../../../protobufs/cloud/station.proto");
+
     // Build station protobufs
     prost_build::Config::new()
         .out_dir(&out_dir)
