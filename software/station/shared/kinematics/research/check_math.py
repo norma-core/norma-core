@@ -154,6 +154,23 @@ def world_projection_negative_controls(gate, mathlib, source, certificate, build
     )
 
 
+def swept_pair_negative_controls(gate, mathlib, source, certificate, build):
+    """Check that the gap covers both shapes' motion and excludes contact."""
+    mutations = {
+        "swept_pair_omitted_second_travel": (
+            "hGap : anchorSum + (aTravel+bTravel)*directionNorm < 0",
+            "hGap : anchorSum + aTravel*directionNorm < 0",
+        ),
+        "swept_pair_touching_gap": (
+            "hGap : anchorSum + (aTravel+bTravel)*directionNorm < 0",
+            "hGap : anchorSum + (aTravel+bTravel)*directionNorm ≤ 0",
+        ),
+    }
+    return theorem_negative_controls(
+        gate, mathlib, source, certificate, build, mutations, "Swept pair"
+    )
+
+
 def theorem_negative_controls(gate, mathlib, source, fragment, build, mutations, label):
     if source.count(fragment.strip()) != 1:
         raise ValueError(
@@ -214,6 +231,7 @@ def main():
         (HERE / "math/MotionEnvelope.lean", "NormaCollision"),
         (HERE / "math/SweptChainTrace.lean", "NormaCollision"),
         (HERE / "math/CollisionCertificate.lean", "NormaCollision"),
+        (HERE / "math/SweptCertificate.lean", "NormaCollision"),
     ]
     inputs = {
         str(p): sha(p)
@@ -313,6 +331,17 @@ def main():
         if result.returncode == 0
         else {}
     )
+    swept_pair_controls = (
+        swept_pair_negative_controls(
+            gate,
+            args.mathlib.resolve(),
+            source,
+            (HERE / "math/SweptCertificate.lean").read_text(),
+            args.build,
+        )
+        if result.returncode == 0
+        else {}
+    )
     unchanged = all(sha(Path(p)) == digest for p, digest in inputs.items())
     report = {
         "passed": result.returncode == 0 and unchanged,
@@ -327,6 +356,7 @@ def main():
         "motion_negative_controls": motion_controls,
         "swept_chain_negative_controls": swept_chain_controls,
         "world_projection_negative_controls": world_projection_controls,
+        "swept_pair_negative_controls": swept_pair_controls,
         "trust_level": 0,
         "warnings_as_errors": True,
         "dependencies": dependencies,

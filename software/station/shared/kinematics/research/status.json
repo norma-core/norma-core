@@ -1,6 +1,6 @@
 {
   "status": "experimental research snapshot",
-  "recorded_utc": "2026-12-06T17:40:45.418452+00:00",
+  "recorded_utc": "2026-12-06T17:53:42.548994+00:00",
   "full_core_proof_complete": false,
   "maintained_core": "../src",
   "experimental_candidate": "candidate",
@@ -15,7 +15,8 @@
     "math/CollisionProjection.lean",
     "math/MotionEnvelope.lean",
     "math/SweptChainTrace.lean",
-    "math/CollisionCertificate.lean"
+    "math/CollisionCertificate.lean",
+    "math/SweptCertificate.lean"
   ],
   "local_proof_progress": {
     "fk_contract_closure_functions": 35,
@@ -110,13 +111,16 @@
     "collision_projection_c_witness_linkage_complete": false,
     "swept_motion_lean_theorems": 10,
     "swept_motion_c_witness_linkage_complete": false,
-    "lean_math_gate_checked_theorems": 191,
+    "lean_math_gate_checked_theorems": 199,
     "swept_chain_lean_theorems": 20,
     "swept_chain_negative_controls": 2,
     "swept_chain_c_witness_linkage_complete": false,
     "world_projection_lean_theorems": 4,
     "world_projection_math_negative_controls": 2,
-    "world_projection_c_witness_linkage_complete": false
+    "world_projection_c_witness_linkage_complete": false,
+    "swept_pair_lean_theorems": 8,
+    "swept_pair_math_negative_controls": 2,
+    "swept_pair_c_witness_linkage_complete": false
   },
   "limitations": [
     "Counts describe local proof runs; this snapshot does not contain their full generated evidence or constitute full-core certification.",
@@ -156,10 +160,11 @@
     "software/station/shared/kinematics/research/check_projection_arithmetic.py": "f73a18a4a0a41480ec39109d03443c0f1e4c778eced0e775a89c36739ca7be39",
     "software/station/shared/kinematics/research/projection-arithmetic.json": "2c38a39bba1957c4a83b42ab87d113059ac2d77a04da4c96525c29db96fc9c06",
     "software/station/shared/kinematics/research/math/CollisionProjection.lean": "698914fe9498c0ffc411469e9aaeac4f85ed987221f179b38fb56f41d58a4e4b",
-    "software/station/shared/kinematics/research/check_math.py": "c903bba95af9edcd59896c0128ff4ab0d9e4bb9b3f020956eb66bdd50566e5ef",
+    "software/station/shared/kinematics/research/check_math.py": "0d687e1d196cd47753c5d493a6388d4bf5c56fc1a6cd284ea95f4357a785a156",
     "software/station/shared/kinematics/research/math/MotionEnvelope.lean": "36ce76ec552e8d7ff071618a3d47d1873f97f2157b8dfd7e5c43d455c7fb43a6",
     "software/station/shared/kinematics/research/math/SweptChainTrace.lean": "970f7b9641220eea64bb86a6f85a6cb04957ef445428aa00a75d42b28a617e77",
-    "software/station/shared/kinematics/research/math/CollisionCertificate.lean": "80bb689dcc679fa7baf879f22f0d7c89982bd53aa91382196bbf820e6e3e2893"
+    "software/station/shared/kinematics/research/math/CollisionCertificate.lean": "80bb689dcc679fa7baf879f22f0d7c89982bd53aa91382196bbf820e6e3e2893",
+    "software/station/shared/kinematics/research/math/SweptCertificate.lean": "203b0c4278167d603528add8fe8a9ea6649e7afe3130268566a7f26dda00a174"
   },
   "publication_changes": [
     "The experimental C solver has documentation-only edits and a relocated license notice. Its executed C tokens are preserved.",
@@ -179,7 +184,8 @@
     "Updated the README with C-only timings for the published zero-sample status fix. Both runs replayed the frozen workload and validated accepted outputs independently.",
     "Proved experimental world-pose copies and link-attached pose composition. Expanded public FK to expose finite cached link bounds. The measured optimized library is byte-identical.",
     "Proved the backwards swept reach recurrence against forward ideal FK, including fixed attachment offsets. CI replays all 187 Lean statements and rejects two weakened reach premises. Executed C is unchanged.",
-    "Proved the world-space projection bound for every supported shape from the local shape, Gram, FK and rounding inequalities. The Lean replay checks 191 statements and rejects weakened world-space position and radius bounds."
+    "Proved the world-space projection bound for every supported shape from the local shape, Gram, FK and rounding inequalities. The Lean replay checks 191 statements and rejects weakened world-space position and radius bounds.",
+    "Proved whole-interval pair separation from the exact goal-anchor shape projections, stationary or attached pose bounds, and each shape's swept travel. The Lean replay checks 199 statements and rejects two weakened gaps."
   ],
   "commands": {
     "native": "make -C software/station/shared/kinematics all test resources format-check",
@@ -200,7 +206,7 @@
     "create_pull_request": false
   },
   "documentation": "../README.md",
-  "documentation_updated_utc": "2026-12-06T17:40:45.418452+00:00",
+  "documentation_updated_utc": "2026-12-06T17:53:42.548994+00:00",
   "performance_documentation": "../README.md#measured-ik-performance",
   "verification_documentation": "../README.md#verification-status",
   "path_status_runtime_requalification": {
