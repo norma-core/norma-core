@@ -1540,13 +1540,26 @@ describe('an agent changing the screen', () => {
     // A second view placed beside it: the first now draws its frustum, and the change that placed it says so, though it named no frustum.
     const placed = changed(call('layout.place', { kind: 'bench', key: 'top', options: { camera: 'top' }, beside: 'bench', side: 'right' }, at));
     expect(placed.receipt.changed).toContainEqual({ site: 'bench-a', view: 'default', said: 'draws the frustum of view top (through camera top)' });
-    expect(result(await viewsCall('views.list', null, at)).sites[0].views[0]).toMatchObject({ draws: [{ view: 'top', camera: 'top' }] });
+    expect(result(await viewsCall('views.list', null, at)).sites[0].views[0]).toMatchObject({ draws: [{ view: 'top', camera: 'top', eyeKept: true }] });
     expect(result(call('console.describe', { detail: 'problems' }, at)).wrong).not.toContainEqual(expect.objectContaining({ said: expect.stringContaining('frustum') }));
     // A name that is nothing of the site is kept by the tree's verb, which takes a tree as it is said, and is said to draw none.
+    // The second view now draws the first's frustum as the first draws its: neither can keep the other's eye in frame, and
+    // the change says so of both, the one it named and the one it did not. Before, a view that had shown where another
+    // stood silently no longer did.
     const stray = changed(call('layout.options', { panel: 'bench top', options: { frustums: ['default', 'nowhere'] }, merge: true }, at));
-    expect(stray.receipt.changed).toContainEqual({ site: 'bench-a', view: 'top', said: 'draws the frustum of view default (through camera main)' });
+    expect(stray.receipt.changed).toContainEqual({
+      site: 'bench-a',
+      view: 'top',
+      said: 'draws the frustum of view default (through camera main), without keeping the eye of default in frame: it draws frustums itself',
+    });
+    expect(stray.receipt.changed).toContainEqual({
+      site: 'bench-a',
+      view: 'default',
+      said: 'draws the frustum of view top (through camera top), without keeping the eye of top in frame: it draws frustums itself',
+    });
     expect(stray.receipt.changed).toContainEqual({ site: 'bench-a', view: 'top', said: expect.stringContaining('draws no frustum for "nowhere": site bench-a has no view or view camera "nowhere"') });
     expect(result(call('console.describe', { detail: 'problems' }, at)).wrong).toContainEqual({ site: 'bench-a', panel: 'bench top', said: expect.stringContaining('view top draws no frustum for "nowhere"') });
+    expect(result(await viewsCall('views.list', null, at)).sites[0].views[1]).toMatchObject({ view: 'top', draws: [{ view: 'default', camera: 'main', eyeKept: false }] });
     // The other view taken away: the one left is alone again, and the change that took it says what became of its frustums.
     const taken = changed(call('layout.remove', { panel: 'bench top' }, at));
     expect(taken.receipt.changed).toContainEqual({ site: 'bench-a', view: 'default', said: none });

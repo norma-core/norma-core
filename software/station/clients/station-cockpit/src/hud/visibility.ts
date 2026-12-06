@@ -42,6 +42,14 @@ export interface ViewVisibilityReport {
   max: number;
   /** The station camera the view stood at and looked through, by its key on the bench, where it did: the report is then of that one moment. */
   through?: string;
+  /**
+   * The frustums the view draws, each by the name of the view or the station
+   * camera it is of: the samples that had its eye in frame, where that eye
+   * is now. A frustum whose eye is out of frame shows as a tint over the
+   * floor at most. Left out where the view draws none, and counted apart
+   * from `objects`, which stay the robots.
+   */
+  frustums?: ViewVisibilityObject[];
 }
 
 /** An object the camera may see, as a box about it. */
@@ -83,8 +91,13 @@ export function sees(pose: VisibilityPose, sight: Sight): boolean {
   return false;
 }
 
-/** The report over a set of sampled poses: each object's visible samples, and the mean, least and most fraction in frame. */
-export function visibilityReport(view: string, boxes: readonly VisibilityBox[], poses: readonly VisibilityPose[]): ViewVisibilityReport {
+/**
+ * The report over a set of sampled poses: each object's visible samples, and
+ * the mean, least and most fraction in frame. `eyes` are the eyes of the
+ * frustums the view draws, each a point: they are said beside the objects,
+ * and are no part of the fractions.
+ */
+export function visibilityReport(view: string, boxes: readonly VisibilityBox[], poses: readonly VisibilityPose[], eyes: readonly VisibilityBox[] = []): ViewVisibilityReport {
   const count = Math.max(1, poses.length);
   const seenSamples = new Map<string, number>(boxes.map((box) => [box.id, 0]));
   let sum = 0;
@@ -113,5 +126,13 @@ export function visibilityReport(view: string, boxes: readonly VisibilityBox[], 
     overall: boxes.length === 0 ? 0 : sum / count,
     min: boxes.length === 0 ? 0 : least,
     max: boxes.length === 0 ? 0 : most,
+    ...(eyes.length === 0
+      ? {}
+      : {
+          frustums: eyes.map((eye) => {
+            const seen = poses.filter((pose) => sees(pose, eye.sight)).length;
+            return { id: eye.id, label: eye.label, seen, visible: seen / count };
+          }),
+        }),
   };
 }

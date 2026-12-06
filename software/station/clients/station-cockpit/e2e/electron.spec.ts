@@ -619,6 +619,9 @@ test('an agent rearranges the screen through the link, and the screen goes there
     expect(inspect.orbit.points).toHaveLength(3);
     const placedView = await call('layout.place', { kind: 'bench', key: 'inspect', options: { camera: 'inspect', frustums: 'all' }, side: 'right', weight: 1 });
     expect(placedView.ok, JSON.stringify(placedView)).toBe(true);
+    // The tree's own verb says what the option comes to, as `views.view` would: an agent once set it this way, was told
+    // only that a panel was placed, and saw no frustum.
+    expect(placedView.result!.receipt.changed, JSON.stringify(placedView)).toContainEqual({ site: shown.id, view: 'inspect', said: 'draws the frustum of view default (through camera main)' });
     const viewsOnScreen = async (): Promise<Array<Record<string, any>>> => {
       const said = await call('views.list');
       return (said.result as { sites?: Array<{ views: Array<Record<string, any>> }> } | undefined)?.sites?.[0]?.views ?? [];
@@ -634,6 +637,13 @@ test('an agent rearranges the screen through the link, and the screen goes there
     expect(drawn.result!.failing, JSON.stringify(drawn)).toBeUndefined();
     await expect(page.locator('.console')).toHaveAttribute('data-backend', /^(webgpu|webgl)$/);
     await expect(page.locator('.console')).not.toHaveAttribute('data-hud-errors');
+    // The frustum is there to be seen: the view that draws it keeps the other view's eye in frame at every moment of its
+    // own walk, and both reads say so. A frustum drawn from an eye out of frame was a tint over the floor, and no read
+    // told it from one drawn in full.
+    expect((await viewsOnScreen())[1]).toMatchObject({ draws: [{ view: 'default', camera: 'main', eyeKept: true }] });
+    const eyes = await call('views.visibility', { view: 'inspect', samples: 8 });
+    expect(eyes.ok, JSON.stringify(eyes)).toBe(true);
+    expect(eyes.result!.frustums, JSON.stringify(eyes)).toEqual([{ id: 'default', label: 'default', seen: eyes.result!.samples, visible: 1 }]);
     // The same camera can be used by both: switching the first view moves it, and the camera keeps one orbit for both.
     expect((await call('views.view', { view: 'default', camera: 'inspect' })).ok).toBe(true);
     await expect.poll(viewsOnScreen, { timeout: 3000 }).toEqual([
@@ -954,8 +964,21 @@ test('a robot stands wherever the tree places it now: in a tile after the bench,
     expect(through.ok, JSON.stringify(through)).toBe(true);
     expect(through.result!.receipt, JSON.stringify(through)).toMatchObject({
       doneAtMs: through.result!.receipt.atMs,
-      changed: [{ site: siteId, view: 'default', camera: 'main', said: expect.stringContaining(`looks through main, which stands at station camera ${camera.label} and looks the way it looks, seeing 60° across and `) }],
+      // The view was drawing that camera's frustum, and now stands at it: it draws none of it, and the call that brought
+      // that about says so, though it named no frustum. A frustum that stopped being drawn without a word was once the
+      // way a view came to show nothing of what it was asked for.
+      changed: [
+        { site: siteId, view: 'default', camera: 'main', said: expect.stringContaining(`looks through main, which stands at station camera ${camera.label} and looks the way it looks, seeing 60° across and `) },
+        {
+          site: siteId,
+          view: 'default',
+          said: `draws no frustum for ${JSON.stringify(camera.label)}: default looks through station camera ${camera.label}: a view never draws its own frustum, which is the whole of what it shows`,
+        },
+      ],
     });
+    expect((await call('console.describe')).result!.wrong, 'a frustum asked for and not drawn is among what is wrong').toContainEqual(
+      expect.objectContaining({ site: siteId, said: expect.stringContaining(`view default draws no frustum for ${JSON.stringify(camera.label)}: default looks through station camera ${camera.label}`) }),
+    );
     await settled('looking through the camera');
     // What the view has in frame is from the camera's lens, once, and it says so: a view whose camera's robot was not drawn
     // would walk its orbit, and say nothing of the station camera.

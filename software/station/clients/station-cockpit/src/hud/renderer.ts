@@ -118,6 +118,21 @@ interface BenchName {
   hidden: boolean;
   seen: number;
 }
+/**
+ * The name at the eye of a frustum a bench view draws of another view: whose frustum it is, in the frustum's colour.
+ * A station camera's frustum has its camera's name already (`CameraTag`).
+ */
+interface EyeTag {
+  object: BitmapText;
+  style: string;
+  said: string;
+  /** The view that draws the frustum, and the view the frustum is of, by their ids. */
+  benchId: string;
+  eyeId: string;
+  on: boolean;
+  hidden: boolean;
+  seen: number;
+}
 /** What a robot is drawn with until a scene brings its direction's style. */
 /** How plainly a robot's name is written over its place while the robot is still coming. */
 const NAME_COMING = 0.45;
@@ -377,6 +392,8 @@ export class HudRenderer {
   /** When the names were last placed: a name's fade goes on by the time since. */
   private namesAt = 0;
   private readonly cameraTags = new Map<string, CameraTag>();
+  /** The names at the eyes of the frustums the bench views draw of other views, by the drawing view's id and the other's. */
+  private readonly eyeTags = new Map<string, EyeTag>();
   /** Where each robot was last stood, as it was said: a robot is stood again only when that changes. */
   private readonly lastPlaces = new Map<string, string>();
   /** What each robot was last said to be made of, as written: a robot is painted again only when that changes. */
@@ -645,6 +662,7 @@ export class HudRenderer {
     // The cameras that are on a bench are kept apart, to take the others off it afterwards.
     const onBench = new Set<string>();
     const labelsOn = new Set<string>();
+    const eyesOn = new Set<string>();
     const benched = new Set<string>();
     for (const bench of scene.benches) {
       benched.add(bench.id);
@@ -670,10 +688,23 @@ export class HudRenderer {
           continue;
         }
         const color = FRUSTUM_COLORS[colour++ % FRUSTUM_COLORS.length]!;
-        const pose = this.benches.get(drawn.view)?.view.cameraPose();
-        if (pose) {
-          peers.push({ id: drawn.view, label: drawn.label, pose, color });
+        const peer = this.benches.get(drawn.view)?.view;
+        const pose = peer?.cameraPose();
+        if (!peer || !pose) {
+          continue;
         }
+        // The eye is kept in frame where the scene says so (`layout/frustums.ts`): not that of a view which keeps eyes itself.
+        const hold = drawn.eyeKept ? peer.eyeReach() : null;
+        peers.push({ id: drawn.view, label: drawn.label, pose, color, ...(hold ? { hold } : {}) });
+        // Whose frustum it is, at its eye, in its colour: a frustum without a name is anyone's.
+        const tagKey = `${bench.id}>${drawn.view}`;
+        eyesOn.add(tagKey);
+        const tag = this.eyeTag(tagKey, bench.id, drawn.view, { ...bench.label, color });
+        if (tag.said !== drawn.label) {
+          tag.said = drawn.label;
+          tag.object.text = drawn.label;
+        }
+        tag.on = true;
       }
       for (const robot of bench.robots) {
         labelsOn.add(`${bench.id}:${robot.id}`);
@@ -772,6 +803,12 @@ export class HudRenderer {
       if (!labelsOn.has(key)) {
         label.on = false;
         label.object.visible = false;
+      }
+    }
+    for (const [key, tag] of this.eyeTags) {
+      if (!eyesOn.has(key)) {
+        tag.on = false;
+        tag.object.visible = false;
       }
     }
 
@@ -1157,6 +1194,12 @@ export class HudRenderer {
           this.cameraTags.delete(key);
         }
       }
+      for (const [key, tag] of [...this.eyeTags]) {
+        if (tag.benchId === id || tag.eyeId === id) {
+          tag.object.destroy();
+          this.eyeTags.delete(key);
+        }
+      }
       for (const key of [...this.lastPlaces.keys()]) {
         if (key.startsWith(`${id}:`)) {
           this.lastPlaces.delete(key);
@@ -1234,6 +1277,25 @@ export class HudRenderer {
     return label;
   }
 
+  /** The name at the eye of a frustum one bench view draws of another; made the first time it is wanted, and set again when how it is written changes. */
+  private eyeTag(key: string, benchId: string, eyeId: string, style: BenchLabelStyle): EyeTag {
+    const look = `${style.font}/${style.size}/${style.weight}/${style.color}/${style.tracking}`;
+    let tag = this.eyeTags.get(key);
+    if (!tag) {
+      const object = new BitmapText({ text: '', style: new TextStyle() });
+      // The name hangs from above the eye.
+      object.anchor.set(0.5, 1);
+      this.layers.texts.addChild(object);
+      tag = { object, style: '', said: '', benchId, eyeId, on: false, hidden: false, seen: 1 };
+      this.eyeTags.set(key, tag);
+    }
+    if (tag.style !== look) {
+      tag.object.style = new TextStyle({ fontFamily: style.font, fontSize: style.size, fontWeight: String(style.weight) as TextStyleFontWeight, fill: style.color, letterSpacing: style.tracking });
+      tag.style = look;
+    }
+    return tag;
+  }
+
   /** A camera's name over it on one bench view, and the ring at its lens; made the first time they are wanted. */
   private cameraTag(key: string, benchId: string, cameraKey: string, style: BenchLabelStyle, site: string): CameraTag {
     const look = `${style.font}/${style.size}/${style.weight}/${style.color}/${style.tracking}`;
@@ -1282,8 +1344,9 @@ export class HudRenderer {
   }
 
   /** How much of a name written at `spot` is behind a robot nearer the camera than what it names (`hud/behind.ts`). */
-  private behind(view: BenchView, name: BenchName | CameraTag, spot: NameSpot): number {
-    return 'robotId' in name ? view.nameHidden(name.robotId, spot) : view.cameraNameHidden(name.cameraKey, spot, CAMERA_NAME_GAP);
+  private behind(view: BenchView, name: BenchName | CameraTag | EyeTag, spot: NameSpot): number {
+    // An eye stands back from the bench, with nothing of a robot between it and the camera that shows it: its name is never behind one.
+    return 'robotId' in name ? view.nameHidden(name.robotId, spot) : 'cameraKey' in name ? view.cameraNameHidden(name.cameraKey, spot, CAMERA_NAME_GAP) : 0;
   }
 
   /** A bench's corner, in the corner's own hand; set again only when how it is written changes. */
@@ -1358,7 +1421,7 @@ export class HudRenderer {
     // the lamp in front of its robot.
     const sinceNames = this.namesAt === 0 ? 0 : Math.min(100, now - this.namesAt);
     this.namesAt = now;
-    const hung: Array<{ name: BenchName | CameraTag; x: number; y: number }> = [];
+    const hung: Array<{ name: BenchName | CameraTag | EyeTag; x: number; y: number }> = [];
     for (const label of this.benchLabels.values()) {
       const anchor = label.on ? (this.benches.get(label.benchId)?.view.anchorOf(label.robotId, this.anchor) ?? null) : null;
       if (anchor) {
@@ -1376,8 +1439,17 @@ export class HudRenderer {
         tag.object.visible = false;
       }
     }
-    const namesByView = new Map<string, Array<{ name: BenchName | CameraTag; spot: NameSpot }>>();
-    const shown: Array<BenchName | CameraTag> = [];
+    // The name of a frustum's eye goes where the eye has walked to.
+    for (const tag of this.eyeTags.values()) {
+      const anchor = tag.on ? (this.benches.get(tag.benchId)?.view.frustumPoint(tag.eyeId, this.anchor, CAMERA_NAME_GAP) ?? null) : null;
+      if (anchor) {
+        hung.push({ name: tag, x: anchor.x, y: anchor.y });
+      } else {
+        tag.object.visible = false;
+      }
+    }
+    const namesByView = new Map<string, Array<{ name: BenchName | CameraTag | EyeTag; spot: NameSpot }>>();
+    const shown: Array<BenchName | CameraTag | EyeTag> = [];
     for (const { name, x, y } of hung) {
       const at = this.benches.get(name.benchId);
       const panel = at?.panel ?? null;
@@ -1497,6 +1569,10 @@ export class HudRenderer {
       tag.ring.destroy();
     }
     this.cameraTags.clear();
+    for (const tag of this.eyeTags.values()) {
+      tag.object.destroy();
+    }
+    this.eyeTags.clear();
     this.traces.destroy();
     this.app.destroy(true);
   }

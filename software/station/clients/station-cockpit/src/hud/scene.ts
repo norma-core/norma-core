@@ -352,8 +352,11 @@ export interface SceneBench {
   ring: BenchRingStyle;
 }
 
-/** A frustum a bench view draws: another view's of its site, by that view's id and its name, or a station camera's on its bench, by its key in `cameras`. */
-export type SceneFrustum = { view: string; label: string } | { camera: string };
+/**
+ * A frustum a bench view draws: another view's of its site, by that view's id and its name, with whether this view
+ * keeps that view's eye in frame; or a station camera's on its bench, by its key in `cameras`.
+ */
+export type SceneFrustum = { view: string; label: string; eyeKept: boolean } | { camera: string };
 
 /** A camera on the bench, as the scene says of it: on the bench, on a robot, or on one of a robot's links. */
 export interface SceneBenchCamera {
@@ -1393,7 +1396,7 @@ export function buildScene(input: SceneInput): Scene {
       view,
       camera: cameraName,
       frustums: component.options?.frustums ?? null,
-      draws: drawn.map((one) => ('view' in one ? { view: `${site.id}:${one.view}`, label: one.view } : { camera: qualified(site.id, one.station) })),
+      draws: drawn.map((one) => ('view' in one ? { view: `${site.id}:${one.view}`, label: one.view, eyeKept: one.eyeKept } : { camera: qualified(site.id, one.station) })),
       rect,
       radius: shape.lane,
       look: { style: input.theme.robot, field: colors.field, floor: input.theme.robot.floor, line: input.theme.robot.floorLine, step: BENCH_GRID_METRES },

@@ -157,6 +157,27 @@ export interface ViewFrustum {
   color: number;
   /** The camera's own up, where it has one: a station camera may be turned about where it looks. The world's up where not said. */
   up?: Vec3;
+  /** The box its eye stays in over its orbit, where this view is to keep that in frame (`BenchView.eyeReach`). */
+  hold?: Reach;
+}
+
+/**
+ * A frustum drawn in a view: one shape, shared by them all, put where its
+ * camera is, turned the way it looks and scaled to what it takes in. The
+ * camera of another view walks its orbit, and a station camera rides an arm:
+ * built anew for each place, the volume and its edges were made and thrown
+ * away with every scene.
+ */
+interface DrawnFrustum {
+  color: number;
+  /** Whose it is, as a read says it: the view's name, or the station camera's label. */
+  label: string;
+  /** At the eye, looking along its +z, as wide and as deep as the camera takes in. */
+  at: Container3D;
+  volume: Mesh3D;
+  edges: Mesh3D;
+  /** Where the eye is, in the bench's frame: its name hangs there. */
+  eye: Vec3;
 }
 
 /** Where a station camera on the bench is, as drawn: its lens, the way it looks and its up, all in the bench's frame, with what it takes in. */
@@ -237,6 +258,12 @@ const FOOT = 0.03;
 const PLATE = { radius: 0.075, thick: 0.006, under: 0.001 } as const;
 /** Room about a stand, in metres, for the bench's camera to keep in view. */
 const STAND_ROOM = 0.06;
+/** The room about another view's eye that a view which draws its frustum keeps in frame, in metres: the eye is not left on the view's very edge. */
+const EYE_ROOM = 0.08;
+/** How many moments of its orbit a view's eye is found at, for the box that holds it all the way round. */
+const EYE_SAMPLES = 24;
+/** A frustum's near end as a share of its far one: a point at the eye, to the size the view draws it at. */
+const FRUSTUM_NEAR = 1 / 200;
 /** How strong the lines of the grid are, beside the floor. */
 const LINE_ALPHA = 0.8;
 /**
@@ -256,8 +283,13 @@ export class BenchView {
   private readonly robots = new Map<string, Standing>();
   /** The cameras fixed to the bench or to robots on it, by key. */
   private readonly cameras = new Map<string, Fixed>();
-  /** The other views' frustums drawn here, by their id: the volume and its edges. */
-  private readonly frustums = new Map<string, { key: string; volume: Mesh3D; edges: Mesh3D }>();
+  /** The frustums drawn here, by the id of the view or the station camera each is of. */
+  private readonly frustums = new Map<string, DrawnFrustum>();
+  /** The one shape every frustum is drawn with: a pyramid from the origin along +z, one deep and two across at its far end; made the first time one is drawn. */
+  private frustumShape: { volume: Geometry3D; edges: Geometry3D } | null = null;
+  /** The boxes other views' eyes stay in, which this view keeps in frame while it takes in the bench as a whole; and those as written, to tell when they change. */
+  private eyes: Reach[] = [];
+  private eyesKey = '[]';
   /** The shapes of a camera's parts, each made the first time it is drawn and shared by every camera. */
   private readonly cameraShape: Partial<CameraShapes> = {};
   /** How a camera is drawn in each colour: made the first time a camera wants it, and shared by every camera in that colour. */
@@ -438,63 +470,88 @@ export class BenchView {
     };
   }
 
-  /** Draws the other views' frustums in this one; none takes them all away. */
-  setFrustums(frustums: readonly ViewFrustum[]): void {
+  /**
+   * Draws the frustums given, each where its camera now is; none takes them
+   * all away. A frustum is made once and moved after. The eyes it is given to
+   * hold are kept in frame from then on (`held`): where they change, the
+   * camera goes to take them in, as it does for a changed bench.
+   */
+  setFrustums(frustums: readonly ViewFrustum[], now: number = performance.now()): void {
     const wanted = new Set<string>();
     for (const frustum of frustums) {
       wanted.add(frustum.id);
-      // A station camera turned about where it looks has the same pose and another up.
-      const key = JSON.stringify([frustum.pose, frustum.up ?? null]);
-      const kept = this.frustums.get(frustum.id);
-      if (kept?.key === key) {
-        continue;
+      let drawn = this.frustums.get(frustum.id);
+      if (drawn && drawn.color !== frustum.color) {
+        this.dropFrustum(drawn);
+        drawn = undefined;
       }
-      if (kept) {
-        kept.volume.destroy({ geometry: true, material: true });
-        kept.edges.destroy({ geometry: true, material: true });
-        this.frustums.delete(frustum.id);
+      if (!drawn) {
+        drawn = this.drawFrustum(frustum.color);
+        this.frustums.set(frustum.id, drawn);
       }
-      this.frustums.set(frustum.id, { key, ...this.frustumMeshes(frustum) });
+      this.putFrustum(drawn, frustum);
     }
-    for (const [id, kept] of [...this.frustums]) {
+    for (const [id, drawn] of [...this.frustums]) {
       if (!wanted.has(id)) {
-        kept.volume.destroy({ geometry: true, material: true });
-        kept.edges.destroy({ geometry: true, material: true });
+        this.dropFrustum(drawn);
         this.frustums.delete(id);
+      }
+    }
+    const eyes = frustums.flatMap((frustum) => (frustum.hold ? [frustum.hold] : []));
+    // To the centimetre: a box that differs by less is the same box, and the camera is not sent after it.
+    const key = JSON.stringify(eyes.map((eye) => [...eye.centre, ...eye.half].map((metres) => Math.round(metres * 100))));
+    if (key !== this.eyesKey) {
+      const before = this.farthest();
+      this.eyesKey = key;
+      this.eyes = eyes;
+      this.sizeFloor();
+      if (this.placed) {
+        this.go(now, Math.min(REFRAME_MS.most, REFRAME_MS.base + Math.abs(this.farthest() - before) * REFRAME_MS.perMetre), settle);
       }
     }
   }
 
   /**
-   * What this view has in frame over its camera's orbit: every robot's box,
-   * sampled across one round, with no occlusion. A report is a framing aid,
-   * not a pixel measure: an object counts as seen when its centre or a corner
-   * is inside the frame.
+   * Where a frustum's eye is on the HUD, or a point `above` it in metres,
+   * for its name. Null where this view draws no such frustum, and while the
+   * eye is behind the camera.
    */
-  visibility(viewId: string, samples = 16): ViewVisibilityReport {
-    const boxes: VisibilityBox[] = [...this.robots]
-      .filter(([, standing]) => standing.placed && (standing.shown || standing.model.ghosted))
-      .map(([id, standing]) => ({ id, label: id, sight: sightOf([standing.model]) }));
+  frustumPoint(id: string, out: Point, above = 0): Point | null {
+    const eye = this.frustums.get(id)?.eye;
+    if (!eye) {
+      return null;
+    }
+    this.scratch.set(eye[0], eye[1] + above, eye[2]);
+    return this.view.worldToScreen(this.scratch, out);
+  }
+
+  /**
+   * The box this view's eye stays in over its orbit, with a little room: what
+   * another view keeps in frame to show where this one's camera stands, the
+   * whole way round, so that it does not move in and out as this camera
+   * walks. Sampled across one round, as `visibility` samples it; one moment
+   * for a camera that holds still, or stands at a station camera. Null
+   * before the camera is placed.
+   */
+  eyeReach(): Reach | null {
+    if (!this.placed) {
+      return null;
+    }
+    const standing = this.through === null ? null : this.stationPose(this.through);
+    const eyes: Vec3[] = standing ? [standing.position] : this.orbitPoses(EYE_SAMPLES).map((pose) => pose.position);
+    return sightOf(eyes.map((centre) => ({ centre, half: [EYE_ROOM, EYE_ROOM, EYE_ROOM] })));
+  }
+
+  /** Where the camera is at moments spread evenly across one round of its orbit; the one moment of an orbit that holds still. */
+  private orbitPoses(samples: number): VisibilityPose[] {
     const points = this.orbit.points;
     const still = points.length <= 1 || (this.orbit.dwell <= 0 && this.orbit.travel <= 0);
     const laps = this.orbit.loop && this.orbit.repeat === 'forever' ? points.length : Math.max(1, points.length - 1);
     const cycle = still ? 0 : laps * (Math.max(0, this.orbit.dwell) + Math.max(0, this.orbit.travel));
     const count = still ? 1 : Math.max(2, Math.min(64, Math.trunc(samples)));
-    // A view that looks through a station camera sees from there alone, as it stands now.
-    const standing = this.through === null ? null : this.stationPose(this.through);
-    if (standing && this.placed) {
-      const { position, forward } = standing;
-      const at = this.placed;
-      return {
-        ...visibilityReport(viewId, boxes, [
-          { position, direction: [-forward[0], -forward[1], -forward[2]], lens: at.lens, aspect: this.rect.w / Math.max(1, this.rect.h), near: 0.005, far: at.back * 40 },
-        ]),
-        through: this.through!,
-      };
-    }
     const poses: VisibilityPose[] = [];
     for (let index = 0; index < count; index += 1) {
-      const at = this.stanceAt(this.started + (still ? 0 : (cycle * index) / count) * 1000);
+      const at = this.stanceAt(this.started + (still ? 0 : (cycle * index) / count) * 1000, true);
       poses.push({
         position: [at.look[0] + at.direction[0] * at.back, at.look[1] + at.direction[1] * at.back, at.look[2] + at.direction[2] * at.back],
         direction: at.direction,
@@ -504,50 +561,103 @@ export class BenchView {
         far: at.back * 40,
       });
     }
-    return visibilityReport(viewId, boxes, poses);
+    return poses;
   }
 
-  /** A frustum to look at: a faint volume from the eye to beyond what it looks at, and its twelve edges. */
-  private frustumMeshes(frustum: ViewFrustum): { volume: Mesh3D; edges: Mesh3D } {
-    const { pose, color } = frustum;
-    const forward: Vec3 = [-pose.direction[0], -pose.direction[1], -pose.direction[2]];
-    const { right, up } = frustum.up ? basisWith(forward, frustum.up) : cameraBasis(pose.direction);
-    const far = Math.max(0.5, Math.min(pose.far, Math.max(0.5, pose.back * 1.6)));
-    const near = Math.max(0.01, far / 200);
-    const tanUp = Math.tan((pose.lens * Math.PI) / 360);
-    const tanSide = tanUp * Math.max(0.1, pose.aspect);
-    const corner = (depth: number, sx: number, sy: number): [number, number, number] => [
-      pose.position[0] + forward[0] * depth + right[0] * sx * depth * tanSide + up[0] * sy * depth * tanUp,
-      pose.position[1] + forward[1] * depth + right[1] * sx * depth * tanSide + up[1] * sy * depth * tanUp,
-      pose.position[2] + forward[2] * depth + right[2] * sx * depth * tanSide + up[2] * sy * depth * tanUp,
-    ];
-    const square = [
-      [-1, -1],
-      [1, -1],
-      [1, 1],
-      [-1, 1],
-    ] as const;
-    const nearPoints = square.map(([x, y]) => corner(near, x, y));
-    const farPoints = square.map(([x, y]) => corner(far, x, y));
-    const positions = new Float32Array([...nearPoints, ...farPoints].flat());
-    // 0..3 the near corners, 4..7 the far ones: the sides, the near face and the far one.
-    const volumeIndices = new Uint16Array([0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 0, 4, 5, 0, 5, 1, 1, 5, 6, 1, 6, 2, 2, 6, 7, 2, 7, 3, 3, 7, 4, 3, 4, 0]);
-    const edgeIndices = new Uint16Array([0, 1, 1, 2, 2, 3, 3, 0, 4, 5, 5, 6, 6, 7, 7, 4, 0, 4, 1, 5, 2, 6, 3, 7]);
+  /**
+   * What this view has in frame over its camera's orbit: every robot's box,
+   * and beside them the eye of each frustum it draws,
+   * sampled across one round, with no occlusion. A report is a framing aid,
+   * not a pixel measure: an object counts as seen when its centre or a corner
+   * is inside the frame.
+   */
+  visibility(viewId: string, samples = 16): ViewVisibilityReport {
+    const boxes: VisibilityBox[] = [...this.robots]
+      .filter(([, standing]) => standing.placed && (standing.shown || standing.model.ghosted))
+      .map(([id, standing]) => ({ id, label: id, sight: sightOf([standing.model]) }));
+    // The eyes of the frustums it draws, each where it is now: a point, in frame or not.
+    const eyes: VisibilityBox[] = [...this.frustums.values()].map((drawn) => ({ id: drawn.label, label: drawn.label, sight: { centre: drawn.eye, half: [0, 0, 0] } }));
+    // A view that looks through a station camera sees from there alone, as it stands now.
+    const standing = this.through === null ? null : this.stationPose(this.through);
+    if (standing && this.placed) {
+      const { position, forward } = standing;
+      const at = this.placed;
+      return {
+        ...visibilityReport(
+          viewId,
+          boxes,
+          [{ position, direction: [-forward[0], -forward[1], -forward[2]], lens: at.lens, aspect: this.rect.w / Math.max(1, this.rect.h), near: 0.005, far: at.back * 40 }],
+          eyes,
+        ),
+        through: this.through!,
+      };
+    }
+    return visibilityReport(viewId, boxes, this.orbitPoses(samples), eyes);
+  }
+
+  /** A frustum to look at: a faint volume from the eye to beyond what it looks at, and its twelve edges, in one colour. Put nowhere yet. */
+  private drawFrustum(color: number): DrawnFrustum {
+    if (!this.frustumShape) {
+      const square = [
+        [-1, -1],
+        [1, -1],
+        [1, 1],
+        [-1, 1],
+      ] as const;
+      // 0..3 the near corners, 4..7 the far ones: the sides, the near face and the far one.
+      const positions = new Float32Array([...square.map(([x, y]) => [x * FRUSTUM_NEAR, y * FRUSTUM_NEAR, FRUSTUM_NEAR]), ...square.map(([x, y]) => [x, y, 1])].flat());
+      this.frustumShape = {
+        volume: new Geometry3D({
+          positions,
+          indices: new Uint16Array([0, 1, 2, 0, 2, 3, 4, 6, 5, 4, 7, 6, 0, 4, 5, 0, 5, 1, 1, 5, 6, 1, 6, 2, 2, 6, 7, 2, 7, 3, 3, 7, 4, 3, 4, 0]),
+          topology: 'triangle-list',
+        }),
+        edges: new Geometry3D({ positions, indices: new Uint16Array([0, 1, 1, 2, 2, 3, 3, 0, 4, 5, 5, 6, 6, 7, 7, 4, 0, 4, 1, 5, 2, 6, 3, 7]), topology: 'line-list' }),
+      };
+    }
+    const at = new Container3D({ parent: this.stage });
     const volume = new Mesh3D({
-      geometry: new Geometry3D({ positions, indices: volumeIndices, topology: 'triangle-list' }),
+      geometry: this.frustumShape.volume,
       material: new FlatMaterial({ baseColor: color, alphaMode: 'blend', alpha: 0.08, doubleSided: true }),
       castShadow: false,
       receiveShadow: false,
-      parent: this.stage,
+      parent: at,
     });
     const edges = new Mesh3D({
-      geometry: new Geometry3D({ positions, indices: edgeIndices, topology: 'line-list' }),
+      geometry: this.frustumShape.edges,
       material: new FlatMaterial({ baseColor: color, alphaMode: 'blend', alpha: 0.8 }),
       castShadow: false,
       receiveShadow: false,
-      parent: this.stage,
+      parent: at,
     });
-    return { volume, edges };
+    return { color, label: '', at, volume, edges, eye: [0, 0, 0] };
+  }
+
+  /**
+   * Puts a frustum where its camera is: at the eye, turned the way the
+   * camera looks with its own up, as wide as its lens and its frame and as
+   * deep as to beyond what it looks at.
+   */
+  private putFrustum(drawn: DrawnFrustum, frustum: ViewFrustum): void {
+    const { pose } = frustum;
+    const forward: Vec3 = [-pose.direction[0], -pose.direction[1], -pose.direction[2]];
+    const { up } = frustum.up ? basisWith(forward, frustum.up) : cameraBasis(pose.direction);
+    const far = Math.max(0.5, Math.min(pose.far, Math.max(0.5, pose.back * 1.6)));
+    const tanUp = Math.tan((pose.lens * Math.PI) / 360);
+    const tanSide = tanUp * Math.max(0.1, pose.aspect);
+    const [x, y, z, w] = frameTurn(up, forward);
+    drawn.at.position.set(pose.position[0], pose.position[1], pose.position[2]);
+    drawn.at.quaternion.set(x, y, z, w);
+    drawn.at.scale.set(far * tanSide, far * tanUp, far);
+    drawn.eye = pose.position;
+    drawn.label = frustum.label ?? frustum.id;
+  }
+
+  /** Takes a frustum off the bench: its own colours with it, and not the shape, which the others share. */
+  private dropFrustum(drawn: DrawnFrustum): void {
+    drawn.volume.destroy({ material: true });
+    drawn.edges.destroy({ material: true });
+    drawn.at.destroy();
   }
 
   /**
@@ -1005,11 +1115,13 @@ export class BenchView {
 
   destroy(): void {
     this.view.passes = [];
-    for (const kept of this.frustums.values()) {
-      kept.volume.destroy({ geometry: true, material: true });
-      kept.edges.destroy({ geometry: true, material: true });
+    for (const drawn of this.frustums.values()) {
+      this.dropFrustum(drawn);
     }
     this.frustums.clear();
+    this.frustumShape?.volume.destroy();
+    this.frustumShape?.edges.destroy();
+    this.frustumShape = null;
     for (const pass of this.passes) {
       pass.destroy();
     }
@@ -1189,7 +1301,29 @@ export class BenchView {
    */
   private held(): Sight | null {
     const stands = this.stands();
-    return stands.length === 0 ? null : holdingOf(stands, this.sight.centre);
+    return stands.length === 0 ? null : holdingOf(stands, this.whole().centre);
+  }
+
+  /**
+   * What a view of the bench as a whole takes in: the bench, and with it the
+   * eyes this view keeps in frame, in the one box that holds them all. The
+   * camera looks at the middle of that box: looking at the middle of the
+   * bench with an eye far to one side, half the view was empty floor on the
+   * other, and the robots a quarter of the size.
+   */
+  private whole(bench: Sight = this.sight): Sight {
+    return this.eyes.length === 0 ? bench : sightOf([bench, ...this.eyes]);
+  }
+
+  /**
+   * The box, about the middle of what the camera looks at, that holds every
+   * eye whose frustum this view draws and is given to hold (`setFrustums`).
+   * An eye is a thing drawn in the view, as a camera on a stand is: a frustum
+   * whose eye is out of frame shows as a tint over the floor, and is read as
+   * nothing. Null where there is none.
+   */
+  private eyesHeld(): Sight | null {
+    return this.eyes.length === 0 ? null : holdingOf(this.eyes, this.whole().centre);
   }
 
   /** What the cameras standing on the bench take up, for the bench's camera to keep in view. */
@@ -1209,7 +1343,7 @@ export class BenchView {
    */
   private frame(snap = false): void {
     const before = this.sight;
-    const farBefore = this.farthest(before);
+    const farBefore = this.farthest(this.whole(before));
     this.sight = sightOf([...this.standing().map((standing) => standing.model), ...this.stands()]);
     this.sizeFloor();
 
@@ -1254,15 +1388,17 @@ export class BenchView {
   }
 
   /** The farthest the camera stands from what it looks at, over the orbit's points, with the bench as it is or as it was. */
-  private farthest(sight = this.sight): number {
+  private farthest(sight = this.whole()): number {
     let far = 0;
-    const held = this.held();
+    const kept = [this.held(), this.eyesHeld()].filter((held): held is Sight => held !== null);
     for (const point of this.orbit.points) {
       const direction = directionOf(point.azimuth, point.elevation);
       const lens = point.lens ?? BENCH_LENS;
       far = Math.max(far, ROOM * point.distance * fitDistance(point.target ? this.sightFor(point.target) : sight, direction, lens, this.rect.w, this.rect.h));
-      if (held && !point.target) {
-        far = Math.max(far, ROOM * fitDistance(held, direction, lens, this.rect.w, this.rect.h));
+      if (!point.target) {
+        for (const held of kept) {
+          far = Math.max(far, ROOM * fitDistance(held, direction, lens, this.rect.w, this.rect.h));
+        }
       }
     }
     return far;
@@ -1274,7 +1410,7 @@ export class BenchView {
    * in something new. It stands far enough back for the box it looks at to
    * fit the view from where it is.
    */
-  private stanceAt(time: number): Placed {
+  private stanceAt(time: number, atRest = false): Placed {
     const seconds = (time - this.started) / 1000;
     const pose = poseAt(orbitMoment(this.orbit, seconds));
     const lens = pose.lens ?? BENCH_LENS;
@@ -1299,7 +1435,9 @@ export class BenchView {
     let stance = fresh;
     let was: Placed | null = null;
     let along = 1;
-    const move = this.reframe;
+    // Asked where the orbit has the camera at rest (`orbitPoses`), a move under way is neither followed nor ended: the
+    // moments asked of are not now, and a move was once ended by being asked of one after it.
+    const move = atRest ? null : this.reframe;
     if (move && time - move.at < move.over) {
       // From where the camera was towards where the orbit has it now.
       along = move.curve((time - move.at) / move.over);
@@ -1330,6 +1468,13 @@ export class BenchView {
     if (held) {
       back = Math.max(back, hold * ROOM * fitDistance(held, direction, stance.lens, this.rect.w, this.rect.h));
     }
+    // An eye whose frustum the view draws is kept in frame as a stand is. It may be far outside what the bench needs, so
+    // the camera goes back to it from where it stood: the view does not jump as a frustum is asked for.
+    const eyes = this.eyesHeld();
+    if (eyes) {
+      const needed = hold * ROOM * fitDistance(eyes, direction, stance.lens, this.rect.w, this.rect.h);
+      back = Math.max(back, was && along < 1 ? Math.min(needed, was.back + (needed - was.back) * along) : needed);
+    }
     return { ...stance, back, hold };
   }
 
@@ -1342,8 +1487,9 @@ export class BenchView {
     camera.far = back * 40;
     camera.position.set(look[0] + direction[0] * back, look[1] + direction[1] * back, look[2] + direction[2] * back);
     camera.lookAt({ x: look[0], y: look[1], z: look[2] });
-    // The bench's own fit sets the scale, whether the camera looks at all of it or at one robot: the floor ends as far off either way.
-    const scale = fitDistance(this.sight, direction, at.lens, this.rect.w, this.rect.h);
+    // The bench's own fit sets the scale, whether the camera looks at all of it or at one robot: the floor ends as far off
+    // either way. A view that keeps other views' eyes in frame takes its scale from them too, so that none is in the fog.
+    const scale = fitDistance(this.whole(), direction, at.lens, this.rect.w, this.rect.h);
     this.haze.near = back + scale * FOG_NEAR;
     this.haze.far = back + scale * FOG_FAR;
     this.placed = at;
@@ -1417,7 +1563,7 @@ export class BenchView {
     if (target?.at) {
       return [target.at.x, target.at.y, target.at.z];
     }
-    return this.sight.centre;
+    return this.whole().centre;
   }
 
   /** What the view holds for a viewpoint: the robot it names, a little room about a link of it or about a place, or the whole bench. */
@@ -1430,7 +1576,7 @@ export class BenchView {
     if (target?.at) {
       return { centre: [target.at.x, target.at.y, target.at.z], half: [PLACE_ROOM, PLACE_ROOM, PLACE_ROOM] };
     }
-    return this.sight;
+    return this.whole();
   }
 
   /**

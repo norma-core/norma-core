@@ -32,4 +32,20 @@ describe('whether a box is in a camera\'s frame', () => {
     expect(report.objects).toEqual([{ id: 'bench-a:bus:A|0', label: 'Arm', seen: 1, visible: 0.5 }]);
     expect(visibilityReport('default', [], [near])).toMatchObject({ objects: [], overall: 0, min: 0, max: 0 });
   });
+
+  it('says of each frustum the view draws whether its eye is in frame, apart from the objects', () => {
+    // Catches a frustum drawn with its eye out of frame, which shows as a tint over the floor and nothing told it from
+    // one not drawn. The eyes are no part of the fractions: those stay the robots'.
+    const away: VisibilityPose = { ...pose, direction: [0, 0, 1], position: [0, 0, -10] };
+    const arm = { id: 'bench-a:bus:A|0', label: 'Arm', sight: box([0, 0, 0]) };
+    const eye = (id: string, centre: [number, number, number]) => ({ id, label: id, sight: { centre, half: [0, 0, 0] as [number, number, number] } });
+    const report = visibilityReport('top', [arm], [pose, away], [eye('default', [1, 0, 0]), eye('close', [4, 0, 0])]);
+    expect(report.frustums).toEqual([
+      { id: 'default', label: 'default', seen: 1, visible: 0.5 },
+      { id: 'close', label: 'close', seen: 0, visible: 0 },
+    ]);
+    expect(report).toMatchObject({ overall: 0.5, min: 0, max: 1 });
+    // A view that draws none says nothing of frustums.
+    expect(visibilityReport('top', [arm], [pose])).not.toHaveProperty('frustums');
+  });
 });

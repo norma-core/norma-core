@@ -1075,7 +1075,7 @@ describe('several sites', () => {
       [`${SITE}:close`, SITE, 'close', 'close', null],
     ]);
     // What "all" comes to is worked out here, for the renderer to draw as it is: the other view of the site, by its id.
-    expect(scene.benches.map((bench) => bench.draws)).toEqual([[{ view: `${SITE}:close`, label: 'close' }], []]);
+    expect(scene.benches.map((bench) => bench.draws)).toEqual([[{ view: `${SITE}:close`, label: 'close', eyeKept: true }], []]);
     // The camera's orbit comes from the site's registry, not the tree, and a robot target is qualified as the scene keys robots.
     expect(scene.benches[0]!.orbit.points[0]).toMatchObject({ name: 'overhead', elevation: 78 });
     expect(scene.benches[1]!.orbit.points[0]!.target).toEqual({ robot: q('bus:A|0') });

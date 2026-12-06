@@ -47,8 +47,14 @@ export interface FrustumSite {
   stations: readonly FrustumStation[];
 }
 
-/** A frustum a view draws: another view's, or a station camera's by its key. */
-export type FrustumDrawn = { view: string; camera: string } | { station: string; label: string };
+/**
+ * A frustum a view draws: another view's, or a station camera's by its key.
+ * `eyeKept` says whether the view keeps that other view's eye in frame, to
+ * show where its camera stands: it does, unless the other draws a view's
+ * frustum itself. Two views cannot each stand back far enough to show where
+ * the other stands, so the eye of a view that keeps eyes is kept by none.
+ */
+export type FrustumDrawn = { view: string; camera: string; eyeKept: boolean } | { station: string; label: string };
 
 /**
  * Why something asked for draws nothing: `form` is not a way to ask at all,
@@ -102,6 +108,14 @@ export const asksFrustums = (frustums: unknown): boolean => frustums !== null &&
  * stands: nothing where it asks for none, or where the site has no such view.
  */
 export function frustumsOf(view: string, site: FrustumSite): Frustums {
+  const made = resolved(view, site);
+  // An eye is kept in frame unless its own view draws a view's frustum, and so keeps eyes itself.
+  const keeps = (other: string): boolean => resolved(other, site).drawn.some((one) => 'view' in one);
+  return { drawn: made.drawn.map((one) => ('view' in one ? { ...one, eyeKept: !keeps(one.view) } : one)), undrawn: made.undrawn };
+}
+
+/** What a view's frustums come to, before whose eyes are kept in frame is said: that is of what the other views come to. */
+function resolved(view: string, site: FrustumSite): Frustums {
   const own = site.views.find((entry) => entry.view === view);
   if (!own || !asksFrustums(own.frustums)) {
     return { drawn: [], undrawn: [] };
@@ -109,7 +123,7 @@ export function frustumsOf(view: string, site: FrustumSite): Frustums {
   const others = site.views.filter((entry) => entry.view !== view);
   if (own.frustums === 'all') {
     return others.length > 0
-      ? { drawn: others.map((entry) => ({ view: entry.view, camera: entry.camera })), undrawn: [] }
+      ? { drawn: others.map((entry) => ({ view: entry.view, camera: entry.camera, eyeKept: true })), undrawn: [] }
       : { drawn: [], undrawn: [{ asked: 'all', kind: 'alone', why: `"all" is the site's other views, and site ${site.id} has no view but ${view}: ${OWN}` }] };
   }
   if (!Array.isArray(own.frustums)) {
@@ -169,7 +183,7 @@ export function frustumsOf(view: string, site: FrustumSite): Frustums {
   return {
     // The views in the tree's order, each once, however often it was named.
     drawn: [
-      ...others.filter((other) => views.has(other.view)).map((other) => ({ view: other.view, camera: other.camera })),
+      ...others.filter((other) => views.has(other.view)).map((other) => ({ view: other.view, camera: other.camera, eyeKept: true })),
       ...[...stations].map(([station, label]) => ({ station, label })),
     ],
     undrawn,
@@ -186,13 +200,19 @@ export function benchViewsOf(tree: LayoutNode, site: string, first: string | und
     });
 }
 
-/** The words for what a view draws: its views with their cameras, then its station cameras, as a list a sentence can end with. */
+/**
+ * The words for what a view draws, as a sentence may end with them: its views
+ * with their cameras, then its station cameras; and after them the views
+ * whose eye it does not keep in frame, with why.
+ */
 export function drawnSaid(drawn: readonly FrustumDrawn[]): string {
+  const and = (names: readonly string[]): string => (names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
   const views = drawn.flatMap((one) => ('view' in one ? [`${one.view} (through camera ${one.camera})`] : []));
   const stations = drawn.flatMap((one) => ('station' in one ? [one.label] : []));
-  const and = (names: readonly string[]): string => (names.length <= 1 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names[names.length - 1]}`);
-  return [
+  const unkept = drawn.flatMap((one) => ('view' in one && !one.eyeKept ? [one.view] : []));
+  const said = [
     ...(views.length === 0 ? [] : [`view${views.length === 1 ? '' : 's'} ${and(views)}`]),
     ...(stations.length === 0 ? [] : [`station camera${stations.length === 1 ? '' : 's'} ${and(stations)}`]),
   ].join(', and of ');
+  return unkept.length === 0 ? said : `${said}, without keeping the eye of ${and(unkept)} in frame: ${unkept.length === 1 ? 'it draws' : 'they draw'} frustums ${unkept.length === 1 ? 'itself' : 'themselves'}`;
 }

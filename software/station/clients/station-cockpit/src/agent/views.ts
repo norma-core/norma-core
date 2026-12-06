@@ -49,10 +49,13 @@ function cameraForAgent(camera: ViewCamera): Record<string, unknown> {
   };
 }
 
-/** What a view draws by way of frustums, as a read gives it: each view with its camera, each station camera by its label and its key. */
+/**
+ * What a view draws by way of frustums, as a read gives it: each view with its camera and whether its eye is kept in
+ * frame (`eyeKept`), each station camera by its label and its key.
+ */
 function drawsForAgent(made: Frustums): Record<string, unknown> {
   return {
-    draws: made.drawn.map((one) => ('view' in one ? { view: one.view, camera: one.camera } : { stationCamera: one.label, key: one.station })),
+    draws: made.drawn.map((one) => ('view' in one ? { view: one.view, camera: one.camera, eyeKept: one.eyeKept } : { stationCamera: one.label, key: one.station })),
     ...(made.undrawn.length === 0 ? {} : { undrawn: made.undrawn.map(({ asked, why }) => ({ asked, why })) }),
   };
 }

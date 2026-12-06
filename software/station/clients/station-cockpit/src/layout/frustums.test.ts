@@ -22,8 +22,8 @@ describe('what a view draws by way of frustums', () => {
   it('takes "all" as the site\'s other views, in the tree\'s order', () => {
     const at = site([view('default', 'main'), view('top', 'top', 'all'), view('close', 'main')]);
     expect(frustumsOf('top', at).drawn).toEqual([
-      { view: 'default', camera: 'main' },
-      { view: 'close', camera: 'main' },
+      { view: 'default', camera: 'main', eyeKept: true },
+      { view: 'close', camera: 'main', eyeKept: true },
     ]);
   });
 
@@ -45,8 +45,8 @@ describe('what a view draws by way of frustums', () => {
     const at = site([view('default', 'main'), view('close', 'main'), view('top', 'above', ['main', 'close', 'default'])]);
     expect(frustumsOf('top', at)).toEqual({
       drawn: [
-        { view: 'default', camera: 'main' },
-        { view: 'close', camera: 'main' },
+        { view: 'default', camera: 'main', eyeKept: true },
+        { view: 'close', camera: 'main', eyeKept: true },
       ],
       undrawn: [],
     });
@@ -66,7 +66,22 @@ describe('what a view draws by way of frustums', () => {
 
   it('draws the frustum of another view that shares its camera', () => {
     const at = site([view('default', 'main', ['main']), view('close', 'main')]);
-    expect(frustumsOf('default', at)).toEqual({ drawn: [{ view: 'close', camera: 'main' }], undrawn: [] });
+    expect(frustumsOf('default', at)).toEqual({ drawn: [{ view: 'close', camera: 'main', eyeKept: true }], undrawn: [] });
+  });
+
+  it('keeps in frame the eye of a view that draws no view\'s frustum, and of no view that does', () => {
+    // Two views cannot each stand back far enough to show where the other stands: asked of both, each went on standing
+    // back for the other. A station camera's frustum keeps no eye, so a view that draws only those is kept like any.
+    const stations = [{ key: 'camera:1', label: 'Camera 1', undrawn: null }];
+    const at = site([view('default', 'main', 'all'), view('top', 'above', 'all'), view('close', 'near', ['Camera 1'])], { stations });
+    expect(frustumsOf('default', at).drawn).toEqual([
+      { view: 'top', camera: 'above', eyeKept: false },
+      { view: 'close', camera: 'near', eyeKept: true },
+    ]);
+    expect(frustumsOf('top', at).drawn).toEqual([
+      { view: 'default', camera: 'main', eyeKept: false },
+      { view: 'close', camera: 'near', eyeKept: true },
+    ]);
   });
 
   it('draws a station camera on the bench by its label or its key, and says why of one it does not draw', () => {
@@ -136,14 +151,25 @@ describe('the bench views of a tree', () => {
 
 describe('what a view draws, in words', () => {
   it('says the views with their cameras, then the station cameras', () => {
-    expect(drawnSaid([{ view: 'default', camera: 'main' }])).toBe('view default (through camera main)');
+    expect(drawnSaid([{ view: 'default', camera: 'main', eyeKept: true }])).toBe('view default (through camera main)');
     expect(
       drawnSaid([
-        { view: 'default', camera: 'main' },
-        { view: 'close', camera: 'near' },
+        { view: 'default', camera: 'main', eyeKept: true },
+        { view: 'close', camera: 'near', eyeKept: true },
         { station: 'camera:1', label: 'Camera 1' },
       ]),
     ).toBe('views default (through camera main) and close (through camera near), and of station camera Camera 1');
     expect(drawnSaid([{ station: 'camera:1', label: 'Camera 1' }])).toBe('station camera Camera 1');
+  });
+
+  it('says whose eye is not kept in frame, and why', () => {
+    expect(drawnSaid([{ view: 'top', camera: 'above', eyeKept: false }])).toBe('view top (through camera above), without keeping the eye of top in frame: it draws frustums itself');
+    expect(
+      drawnSaid([
+        { view: 'top', camera: 'above', eyeKept: false },
+        { view: 'close', camera: 'near', eyeKept: true },
+        { view: 'far', camera: 'far', eyeKept: false },
+      ]),
+    ).toBe('views top (through camera above), close (through camera near) and far (through camera far), without keeping the eye of top and far in frame: they draw frustums themselves');
   });
 });
