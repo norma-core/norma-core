@@ -28,7 +28,7 @@ def sha256(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def run(args, build, sources, function=None):
+def run(args, build, sources, function=None, property_name=None):
     build.mkdir()
     raw = build / "goals.json"
     log = build / "run.log"
@@ -68,6 +68,8 @@ def run(args, build, sources, function=None):
         command.extend(["-wp-fct", function, "-rte-initialized", function])
     else:
         command.extend(["-wp-prop", ",".join(LEMMAS)])
+    if property_name:
+        command.extend(["-wp-prop", property_name])
     with log.open("w") as stream:
         try:
             code = subprocess.run(
@@ -86,10 +88,15 @@ def run(args, build, sources, function=None):
         else sorted(row["property"] for row in rows)
         == sorted(f"check_lemma_{name}" for name in LEMMAS)
     )
+    if property_name:
+        selected = selected and {row["property"] for row in rows} == {
+            f"{function}_ensures_{property_name}"
+        }
     proved = sum(row["passed"] and row["verdict"] == "valid" for row in rows)
     return {
         "passed": code == 0 and bool(rows) and selected and proved == len(rows),
         "goals": len(rows),
+        "selected": bool(rows) and selected,
         "proved": proved,
         "command": command,
         "exit_code": code,
@@ -123,12 +130,17 @@ def main():
     checked_source.write_text("\n\n".join(lemmas) + "\n")
 
     # Keep unrelated matrix and geometry lemmas out of Gappa's float goals.
-    # This kernel uses no types, macros, globals, or functions from the headers.
     math_source = CANDIDATE / "src/nc_math.c"
     header = CANDIDATE / "src/nc_internal.h"
     dot_declaration = "double nc_dot(const double a[3], const double b[3])"
     declaration = r"/*@ terminates \true; exits \false; */" + "\n" + dot_declaration
-    if header.read_text().count(declaration + ";") != 1:
+    header_text = header.read_text()
+    dot_logic = re.findall(
+        r"(?ms)^/\*@ logic double dot_binary64\b.*?^\*/$", header_text
+    )
+    if len(dot_logic) != 1:
+        raise ValueError("Expected one definition of dot_binary64")
+    if header_text.count(declaration + ";") != 1:
         raise ValueError("Check the nc_dot declaration and contract before replaying")
     dot_body = re.findall(
         rf"(?ms)^/\*@(?:(?!\*/).)*\*/\n{re.escape(dot_declaration)} \{{\n.*?^\}}",
@@ -137,13 +149,23 @@ def main():
     if len(dot_body) != 1:
         raise ValueError("Expected one self-contained nc_dot body and contract")
     dot_source = build / "dot-kernel.c"
-    dot_source.write_text(declaration + ";\n\n" + dot_body[0] + "\n")
+    dot_source.write_text(
+        dot_logic[0] + "\n" + declaration + ";\n\n" + dot_body[0] + "\n"
+    )
+    third_product = r"\mul_double(a[2],b[2])"
+    if dot_logic[0].count(third_product) != 1:
+        raise ValueError("Expected one third product in dot_binary64")
+    negative_dot = build / "dot-wrong-component.c"
+    negative_dot.write_text(
+        dot_source.read_text().replace(third_product, r"\mul_double(a[2],b[1])", 1)
+    )
     inputs = [
         *sources,
         *sorted(CANDIDATE.glob("*/*.h")),
         Path(__file__),
         checked_source,
         dot_source,
+        negative_dot,
     ]
     if args.why3_config:
         inputs.append(args.why3_config.resolve())
@@ -154,9 +176,19 @@ def main():
         for name in FUNCTIONS:
             proof_sources = [dot_source] if name == "nc_dot" else sources
             results[name] = run(args, build / name, proof_sources, function=name)
+    negative_result = run(
+        args, build / "dot-wrong-component", [negative_dot], "nc_dot", "dot_evaluation"
+    )
+    negative_rejected = (
+        negative_result["exit_code"] == 0
+        and negative_result["selected"]
+        and negative_result["goals"] == 1
+        and negative_result["proved"] == 0
+    )
     unchanged = all(sha256(Path(path)) == digest for path, digest in hashes.items())
     passed = (
         unchanged
+        and negative_rejected
         and arithmetic["passed"]
         and set(results) == set(FUNCTIONS)
         and all(result["passed"] for result in results.values())
@@ -167,6 +199,7 @@ def main():
         "whole_core_proof": False,
         "lemmas": arithmetic,
         "functions": results,
+        "dot_wrong_component": {"rejected": negative_rejected, **negative_result},
         "input_sha256": hashes,
         "assumptions": [
             "Stock Frama-C binary64 and fabs models",

@@ -112,6 +112,10 @@
 */
 
 double nc_clamp(double x, double low, double high);
+/*@ logic double dot_binary64{L}(double *a,double *b) =
+      \add_double(\add_double(\mul_double(a[0],b[0]),\mul_double(a[1],b[1])),
+                  \mul_double(a[2],b[2]));
+*/
 /*@ terminates \true; exits \false; */
 double nc_dot(const double a[3], const double b[3]);
 void nc_cross(const double a[3], const double b[3], double out[3]);

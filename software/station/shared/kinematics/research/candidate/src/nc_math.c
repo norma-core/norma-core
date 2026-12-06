@@ -87,6 +87,7 @@ double nc_clamp(double x, double low, double high) {
     assigns \nothing;
     ensures \is_finite(\result);
     ensures -3.1e100 <= \result <= 3.1e100;
+    ensures dot_evaluation: \result == dot_binary64((double*)a,(double*)b);
     ensures a == b ==> \result >= 0.0;
     ensures \abs((real)\result - ((real)a[0]*b[0]+(real)a[1]*b[1]+(real)a[2]*b[2])) <=
         4e-16 * (\abs((real)a[0]*b[0])+\abs((real)a[1]*b[1])+\abs((real)a[2]*b[2])) + 1e-322;

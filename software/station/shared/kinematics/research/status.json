@@ -1,6 +1,6 @@
 {
   "status": "experimental research snapshot",
-  "recorded_utc": "2026-12-06T18:29:59.683462+00:00",
+  "recorded_utc": "2026-12-06T19:01:57.759371+00:00",
   "full_core_proof_complete": false,
   "maintained_core": "../src",
   "experimental_candidate": "candidate",
@@ -106,7 +106,7 @@
     "scene_link_pose_layout_lemmas": 1,
     "scene_link_pose_caller_complete": false,
     "projection_helper_obligations": 136,
-    "projection_arithmetic_callee_obligations": 58,
+    "projection_arithmetic_callee_obligations": 59,
     "projection_checked_scalar_lemmas": 3,
     "projection_caller_proof_complete": false,
     "collision_projection_lean_theorems": 24,
@@ -128,7 +128,9 @@
     "projection_layout_c_execution_linkage_complete": false,
     "swept_scene_lean_theorems": 5,
     "swept_scene_math_negative_controls": 2,
-    "swept_scene_c_execution_linkage_complete": false
+    "swept_scene_c_execution_linkage_complete": false,
+    "dot_binary64_execution_contract_proved": true,
+    "dot_binary64_negative_controls": 1
   },
   "limitations": [
     "Counts describe local proof runs; this snapshot does not contain their full generated evidence or constitute full-core certification.",
@@ -146,9 +148,9 @@
     "software/station/shared/kinematics/research/candidate/src/nc_acceptance.c": "dc84d77de3d59481c9473bcb5224a562242662c08f26911e1d8eb1732ad2e3c6",
     "software/station/shared/kinematics/research/candidate/src/nc_box.c": "e3f06738d2dcfd5c0f0348dcd165251a3a3835fdb20f09f2724e793379266b0a",
     "software/station/shared/kinematics/research/candidate/src/nc_collision.c": "d52cc369b74a16f8d3f8eb0defbcfd50a94371d2214937b36f8e999802ca6f85",
-    "software/station/shared/kinematics/research/candidate/src/nc_internal.h": "a3073f1898289a3c1b44563fbdd5052600caa4ea8c74ccf4a0ee0531d839dec0",
+    "software/station/shared/kinematics/research/candidate/src/nc_internal.h": "578de8d9c12f23c61de27c197ffb0d9e09e6990db59470a132394af573aa97f9",
     "software/station/shared/kinematics/research/candidate/src/nc_libm.h": "c61d0396ab2a1b243e516dbbaa8c53efbfc8e049c462a0c9ecad8ca89d8ee04f",
-    "software/station/shared/kinematics/research/candidate/src/nc_math.c": "207c016a786481ba745bfae72743516b32fea73bfe48d7aaafaece1a06f826c1",
+    "software/station/shared/kinematics/research/candidate/src/nc_math.c": "81b415d88895a0bca535a2c211c47c9d3986fb2f5f422b00abb64d36c40b92f0",
     "software/station/shared/kinematics/research/candidate/src/nc_solver.c": "3cba8fb988015e661d7f08946b0a9526452982f4c781f8cb8b262823564a08d3",
     "software/station/shared/kinematics/research/candidate/include/nc_batch.h": "14e16f4780874e79f489e59488eaa5bd3d6c470584b5c62395b72405825a3152",
     "software/station/shared/kinematics/research/candidate/include/nc_ik.h": "8f73be0f351a7403d21b8d7922958a6b832f0b342b7ec89cb2e4b4e5e5cda1e5",
@@ -165,8 +167,8 @@
     "software/station/shared/kinematics/research/strategies/shape-validation.c": "9627b79b95a6d98925b055c4b07f6a326f4e9b967841b486b0d133909f7d19ca",
     "software/station/shared/kinematics/research/shape-transform.json": "027d0af4edd528c5681133a391195ebe6cebc448eeb0a0835945853b9233fb45",
     "software/station/shared/kinematics/research/strategies/shape-transform.c": "eaf1487f8cb74a81a899d9078a7f2d6384872cd0b67c6d3406d43b933cb7d623",
-    "software/station/shared/kinematics/research/check_projection_arithmetic.py": "f73a18a4a0a41480ec39109d03443c0f1e4c778eced0e775a89c36739ca7be39",
-    "software/station/shared/kinematics/research/projection-arithmetic.json": "2c38a39bba1957c4a83b42ab87d113059ac2d77a04da4c96525c29db96fc9c06",
+    "software/station/shared/kinematics/research/check_projection_arithmetic.py": "b7302529e55ba33e4d349e2218e142283a54c63c52a90142e58cefcfe7308794",
+    "software/station/shared/kinematics/research/projection-arithmetic.json": "45e2c0f7edd09feeb583dce527ca65d689e036783085f0afb8d7a9338142ddfa",
     "software/station/shared/kinematics/research/math/CollisionProjection.lean": "698914fe9498c0ffc411469e9aaeac4f85ed987221f179b38fb56f41d58a4e4b",
     "software/station/shared/kinematics/research/check_math.py": "ed3cdf47af92fecf07ef0d62f046b567e0f2f13feb502587e71339a6613cb04a",
     "software/station/shared/kinematics/research/math/MotionEnvelope.lean": "36ce76ec552e8d7ff071618a3d47d1873f97f2157b8dfd7e5c43d455c7fb43a6",
@@ -197,7 +199,8 @@
     "Proved the world-space projection bound for every supported shape from the local shape, Gram, FK and rounding inequalities. The Lean replay checks 191 statements and rejects weakened world-space position and radius bounds.",
     "Proved whole-interval pair separation from the exact goal-anchor shape projections, stationary or attached pose bounds, and each shape's swept travel. The Lean replay checks 199 statements and rejects two weakened gaps.",
     "Proved the scalar row-major projection model matches the geometric anchor witness for every supported shape. The Lean replay checks 206 statements and rejects a wrong column index and missing rounding component.",
-    "Proved that adding a checked pair preserves the certified scene prefix and that a complete prefix rules out contact for every requested pair throughout the interval. The Lean replay checks 211 statements and rejects extending the prefix without a certificate or allowing a shape to be paired with itself."
+    "Proved that adding a checked pair preserves the certified scene prefix and that a complete prefix rules out contact for every requested pair throughout the interval. The Lean replay checks 211 statements and rejects extending the prefix without a certificate or allowing a shape to be paired with itself.",
+    "Proved the exact binary64 evaluation order of the candidate dot product. The projection replay checks all 34 dot obligations and rejects a wrong third component. The optimized candidate library is byte-identical across this change."
   ],
   "commands": {
     "native": "make -C software/station/shared/kinematics all test resources format-check",
@@ -218,7 +221,7 @@
     "create_pull_request": false
   },
   "documentation": "../README.md",
-  "documentation_updated_utc": "2026-12-06T18:29:59.683462+00:00",
+  "documentation_updated_utc": "2026-12-06T19:01:57.759371+00:00",
   "performance_documentation": "../README.md#measured-ik-performance",
   "verification_documentation": "../README.md#verification-status",
   "path_status_runtime_requalification": {

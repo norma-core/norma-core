@@ -19,18 +19,18 @@
   "function_obligations": {
     "nc_upper_add": 12,
     "nc_upper_mul": 13,
-    "nc_dot": 33,
+    "nc_dot": 34,
     "projection_add_upper": 39,
     "projection_dot_error": 68,
     "projection_dot_upper": 29
   },
   "source_sha256": {
     "candidate/src/nc_collision.c": "d52cc369b74a16f8d3f8eb0defbcfd50a94371d2214937b36f8e999802ca6f85",
-    "candidate/src/nc_math.c": "207c016a786481ba745bfae72743516b32fea73bfe48d7aaafaece1a06f826c1",
-    "candidate/src/nc_internal.h": "a7629d80caf44e63f451ee2a59dcfe23b13201bb61c554333bee6edacdf78d6a",
+    "candidate/src/nc_math.c": "81b415d88895a0bca535a2c211c47c9d3986fb2f5f422b00abb64d36c40b92f0",
+    "candidate/src/nc_internal.h": "578de8d9c12f23c61de27c197ffb0d9e09e6990db59470a132394af573aa97f9",
     "candidate/src/nc_acceptance.c": "e40b6c85610abbfa18983f93a596f0c3097e09281f8927af44bacf308e5222cb",
     "candidate/src/nc_libm.h": "c61d0396ab2a1b243e516dbbaa8c53efbfc8e049c462a0c9ecad8ca89d8ee04f",
-    "check_projection_arithmetic.py": "f73a18a4a0a41480ec39109d03443c0f1e4c778eced0e775a89c36739ca7be39"
+    "check_projection_arithmetic.py": "b7302529e55ba33e4d349e2218e142283a54c63c52a90142e58cefcfe7308794"
   },
   "external_assumptions": [
     "Stock Frama-C binary64 and fabs models",
@@ -41,5 +41,11 @@
   "native_tests_passed": true,
   "asan_ubsan_tests_passed": true,
   "shape_projection_caller_proof_complete": false,
-  "full_core_proof_complete": false
+  "full_core_proof_complete": false,
+  "dot_execution_contract": {
+    "rounding": "binary64 round to nearest, ties to even",
+    "association": "sum the first two rounded products, then add the third rounded product",
+    "wrong_component_negative_control_rejected": true,
+    "runtime_binary_identical": true
+  }
 }
