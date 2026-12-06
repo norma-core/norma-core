@@ -12,9 +12,9 @@ import { applyEdit } from '../layout/edits.ts';
 import { orbitToJson, parseOrbit } from '../layout/orbit.ts';
 import { parseShot, shotToJson } from '../layout/shots.ts';
 import { DEFAULT_CAMERA, defaultViewCamera, type ViewCamera } from '../layout/views.ts';
-import { fieldSaid } from '../bench/field.ts';
-import { asAgent, receiptAnswer, type AgentAnswer, type SiteWorld, type World } from './methods.ts';
-import type { CameraForAgent } from './bench.ts';
+import { FRUSTUM_FORM, asksFrustums, drawnSaid, frustumsOf, type Frustums, type UndrawnKind } from '../layout/frustums.ts';
+import { asAgent, receiptAnswer, type AgentAnswer, type SiteWorld, type ViewForAgent, type World } from './methods.ts';
+import { frustumSite, undrawn } from './frustums.ts';
 import { stationCameraNamed, targetsNamed } from './names.ts';
 import { unqualified } from '../console/sites.ts';
 
@@ -22,6 +22,14 @@ const ok = (result: unknown): AgentAnswer => ({ ok: true, result });
 const fail = (message: string, problems?: string[]): AgentAnswer => ({ ok: false, error: problems && problems.length > 0 ? { message, problems } : { message } });
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*$/;
+
+/**
+ * What `views.view` refuses a name for: nothing the site has, a label two
+ * station cameras share, and a station camera the bench does not draw. What
+ * is there and has no frustum to draw now (the view itself, a camera no
+ * other view looks through) is kept as said, and the receipt says so.
+ */
+const REFUSED: readonly UndrawnKind[] = ['form', 'unknown', 'ambiguous', 'off bench'];
 
 /** The words for a site a call names and the console does not show. */
 function noSite(world: World, site?: string): string {
@@ -41,33 +49,28 @@ function cameraForAgent(camera: ViewCamera): Record<string, unknown> {
   };
 }
 
-/**
- * Why the bench does not draw a station camera, where it does not: placed
- * nowhere, hidden, or of a stream no component shows. A frustum is drawn
- * from where it is drawn, and a view stands where it is, so neither can be
- * of one the bench does not draw.
- */
-function undrawn(camera: CameraForAgent): string | null {
-  if (!camera.place) {
-    return 'it is placed nowhere, so the bench does not draw it (bench.place places it)';
-  }
-  if (camera.hidden) {
-    return 'it is hidden, so the bench does not draw it (bench.set with "hidden": false shows it)';
-  }
-  if (camera.stream === null) {
-    return 'its stream is of a kind no component shows, so the bench does not draw it';
-  }
-  return null;
+/** What a view draws by way of frustums, as a read gives it: each view with its camera, each station camera by its label and its key. */
+function drawsForAgent(made: Frustums): Record<string, unknown> {
+  return {
+    draws: made.drawn.map((one) => ('view' in one ? { view: one.view, camera: one.camera } : { stationCamera: one.label, key: one.station })),
+    ...(made.undrawn.length === 0 ? {} : { undrawn: made.undrawn.map(({ asked, why }) => ({ asked, why })) }),
+  };
+}
+
+/** A site's views, each with what it draws by way of frustums as the site stands; the bench is read only where a view asks for some. */
+function viewsWithFrustums(at: SiteWorld): { view: ViewForAgent; made: Frustums }[] {
+  const views = at.views().views();
+  const site = views.some((view) => asksFrustums(view.frustums)) ? frustumSite(at) : null;
+  return views.map((view) => ({ view, made: site ? frustumsOf(view.view, site) : { drawn: [], undrawn: [] } }));
 }
 
 /** A site's views and cameras as an agent is told of them. */
 function siteForAgent(at: SiteWorld): Record<string, unknown> {
-  const views = at.views();
   return {
     site: at.id,
     label: at.label,
-    views: views.views(),
-    cameras: views.cameras().map(cameraForAgent),
+    views: viewsWithFrustums(at).map(({ view, made }) => ({ ...view, ...drawsForAgent(made) })),
+    cameras: at.views().cameras().map(cameraForAgent),
   };
 }
 
@@ -78,14 +81,22 @@ function list(world: World, site?: string): AgentAnswer {
     return fail(noSite(world, site));
   }
   const said = sites.map((at) => {
-    const views = at.views().views();
+    const views = viewsWithFrustums(at);
     const cameras = at.views().cameras();
     const stations = cameras.some((camera) => camera.through !== undefined) ? at.bench().describe().cameras : [];
     const standing = (camera: ViewCamera): string =>
       camera.through === undefined ? camera.name : `${camera.name} (at station camera ${stations.find((station) => station.key === camera.through)?.label ?? camera.through})`;
+    // A view that asks for frustums is said with what that comes to: an option set is not a frustum drawn.
+    const drawing = ({ view, made }: { view: ViewForAgent; made: Frustums }): string => {
+      if (!asksFrustums(view.frustums)) {
+        return '';
+      }
+      const drawn = made.drawn.length === 0 ? 'asked for frustums and drawing none' : `drawing the frustum${made.drawn.length === 1 ? '' : 's'} of ${drawnSaid(made.drawn)}`;
+      return `, ${drawn}${made.undrawn.length === 0 ? '' : ` (${made.undrawn.map((one) => one.why).join('; ')})`}`;
+    };
     return (
       `site ${at.id} (${at.label}): ${views.length} view${views.length === 1 ? '' : 's'}` +
-      (views.length === 0 ? '' : ` — ${views.map((view) => `${view.view} through ${view.camera}`).join(', ')}`) +
+      (views.length === 0 ? '' : ` — ${views.map((entry) => `${entry.view.view} through ${entry.view.camera}${drawing(entry)}`).join('; ')}`) +
       `; cameras ${cameras.map(standing).join(', ') || 'none'}`
     );
   });
@@ -172,28 +183,6 @@ function setCamera(world: World, params: unknown, site?: string): AgentAnswer {
 }
 
 /**
- * What is wrong with a name a view is asked to draw the frustum of: nothing
- * where it is a view of the site or a view camera, which are what the bench
- * draws frustums of. A station camera is said so, with how the bench shows
- * it: as a small camera with an arrow along where it looks, where it is
- * placed, and with no frustum; any other name, with what there is to name.
- */
-function frustumWrong(name: string, at: SiteWorld): string | null {
-  const views = at.views().views();
-  const cameras = at.views().cameras();
-  if (views.some((entry) => entry.view === name) || cameras.some((entry) => entry.name === name)) {
-    return null;
-  }
-  const station = stationCameraNamed(name, at.bench().describe().cameras, at.id);
-  if ('camera' in station) {
-    const why = undrawn(station.camera);
-    return why === null ? null : `the bench draws no frustum of station camera ${JSON.stringify(name)}: ${why}`;
-  }
-  const there = `a frustum is of one of the site's views (${views.map((entry) => entry.view).join(', ') || 'none'}), of a camera they may look through (${cameras.map((entry) => entry.name).join(', ') || 'none'}), or of a station camera on the bench`;
-  return `site ${at.id} has no view or view camera ${JSON.stringify(name)}; ${there}`;
-}
-
-/**
  * `views.camera` with `through`: the camera stands at a station camera on
  * the bench and looks the way it looks, with its field of view, going
  * where an arm carries it. Its orbit is kept, unwalked, for the next views.camera
@@ -215,19 +204,6 @@ function standAt(world: World, at: SiteWorld, name: string, asked: Record<string
   const was = at.views().cameras().find((camera) => camera.name === name) ?? { ...defaultViewCamera(), name };
   const camera: ViewCamera = { name, orbit: was.orbit, ...(was.shot === undefined ? {} : { shot: was.shot }), through: station.camera.key };
   return receiptAnswer(asAgent(world, () => at.views().setCamera(camera)).receipt);
-}
-
-/** The station cameras among the frustums a view is asked to draw, by their labels, with what each takes in, in words. */
-function stationFrustums(names: readonly string[], at: SiteWorld): { label: string; field: string }[] {
-  const views = at.views();
-  const stations = at.bench().describe().cameras;
-  return names.flatMap((name) => {
-    if (views.views().some((entry) => entry.view === name) || views.cameras().some((entry) => entry.name === name)) {
-      return [];
-    }
-    const station = stationCameraNamed(name, stations, at.id);
-    return 'camera' in station ? [{ label: station.camera.label, field: fieldSaid(views.fieldOf(station.camera.key)) }] : [];
-  });
 }
 
 /** `views.view`: which camera a view looks through, and whose frustums it draws. */
@@ -266,14 +242,21 @@ function setView(world: World, params: unknown, site?: string): AgentAnswer {
       frustums = asked.frustums;
     } else if (Array.isArray(asked.frustums) && asked.frustums.every((entry) => typeof entry === 'string' && entry.trim() !== '')) {
       const names = asked.frustums.map((entry) => (entry as string).trim());
-      // A name that is no view and no view camera of the site would draw nothing, in silence.
-      const wrong = names.flatMap((name) => frustumWrong(name, at) ?? []);
+      // What the names would come to, with the view looking through the camera this call gives it. A name of nothing
+      // the site has would draw nothing whatever came after, and one the call can write rightly is to be: these are
+      // refused. A name of something that has no frustum to draw now is kept, and the receipt says it draws none.
+      const standing = frustumSite(at);
+      const would = frustumsOf(view, {
+        ...standing,
+        views: standing.views.map((entry) => (entry.view === view ? { ...entry, camera: camera ?? entry.camera, frustums: names } : entry)),
+      });
+      const wrong = would.undrawn.filter((one) => REFUSED.includes(one.kind)).map((one) => one.why);
       if (wrong.length > 0) {
-        return fail(wrong.length === 1 ? wrong[0]! : `"frustums" names ${wrong.length} things that are no view or view camera of site ${at.id}`, wrong.length === 1 ? undefined : wrong);
+        return fail(wrong.length === 1 ? wrong[0]! : `"frustums" names ${wrong.length} things site ${at.id} has no frustum to draw of`, wrong.length === 1 ? undefined : wrong);
       }
       frustums = names;
     } else {
-      return fail('"frustums" is "all", a list of view or camera names, or null');
+      return fail(FRUSTUM_FORM);
     }
   }
   if (camera === undefined && asked.frustums === undefined) {
@@ -296,17 +279,9 @@ function setView(world: World, params: unknown, site?: string): AgentAnswer {
   if (after === tree) {
     return fail('the view was not changed', problems);
   }
-  // A station camera's frustum is drawn as wide as it takes in, which is said, with what was assumed of it.
-  const stations = Array.isArray(frustums) ? stationFrustums(frustums as string[], at) : [];
-  return receiptAnswer(
-    asAgent(world, () => {
-      state.set(after);
-      for (const station of stations) {
-        world.changes().record({ site: at.id, view, said: `draws station camera ${station.label}'s frustum ${station.field}` });
-      }
-    }).receipt,
-    { problems },
-  );
+  // What the view draws now is said in the receipt, as every change that alters it says it (`frustumChanges`): each
+  // view's frustum, each station camera's with what it takes in and what was assumed of it, and what draws none.
+  return receiptAnswer(asAgent(world, () => state.set(after)).receipt, { problems });
 }
 
 /** `views.remove`: take a named camera out of a site, when no view uses it. */

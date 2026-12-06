@@ -6,6 +6,7 @@ import { defaultTree } from '../layout/default.ts';
 import { kindOf } from '../layout/kinds.ts';
 import { parseOrbit, type Orbit } from '../layout/orbit.ts';
 import { DEFAULT_VIEW, cameraNameFor, type ViewCamera } from '../layout/views.ts';
+import { frustumsOf, type FrustumView } from '../layout/frustums.ts';
 import { isComponent, resolveTree, sketchTree, type ComponentRef, type LayoutNode, type Placed } from '../layout/tree.ts';
 import { drawComponent } from './components.ts';
 import { steady } from './steady.ts';
@@ -331,8 +332,10 @@ export interface SceneBench {
   view: string;
   /** The named camera the view looks through. */
   camera: string;
-  /** The other views whose frustums it draws, as "all" or a list of view or camera names. */
+  /** The frustums it is asked to draw, as the tree says them: "all", a list of view or camera names, or nothing. */
   frustums: unknown;
+  /** The frustums it draws, which is what `frustums` comes to on its site as it stands (`layout/frustums.ts`). */
+  draws: SceneFrustum[];
   rect: Rect;
   /** Its corners, as round as a panel's. */
   radius: number;
@@ -348,6 +351,9 @@ export interface SceneBench {
   /** The ring drawn round a camera on the bench, at its lens. */
   ring: BenchRingStyle;
 }
+
+/** A frustum a bench view draws: another view's of its site, by that view's id and its name, or a station camera's on its bench, by its key in `cameras`. */
+export type SceneFrustum = { view: string; label: string } | { camera: string };
 
 /** A camera on the bench, as the scene says of it: on the bench, on a robot, or on one of a robot's links. */
 export interface SceneBenchCamera {
@@ -1346,6 +1352,15 @@ export function buildScene(input: SceneInput): Scene {
   // The bench: one 3D scene for each bench view the tree gives, with every robot of that site on it, at the place each was
   // given, its own camera on the orbit that camera walks. Two views of one site are two scenes of the same robots.
   const benches: SceneBench[] = [];
+  // Each site's views as the screen has them, for what a view's frustums come to: the other views are the ones drawn beside it.
+  const viewsOn = new Map<string, FrustumView[]>();
+  for (const { component } of regions.placed) {
+    const site = component.kind === 'bench' ? siteOf(component) : undefined;
+    if (site) {
+      const view = component.key ?? DEFAULT_VIEW;
+      viewsOn.set(site.id, [...(viewsOn.get(site.id) ?? []), { view, camera: cameraNameFor(view, component.options), frustums: component.options?.frustums ?? null }]);
+    }
+  }
   for (const { component, rect } of regions.placed) {
     if (component.kind !== 'bench') {
       continue;
@@ -1365,12 +1380,20 @@ export function buildScene(input: SceneInput): Scene {
         : [],
     );
     const through = viewCamera?.through === undefined ? null : qualified(site.id, viewCamera.through);
+    // What its frustums come to here: the views beside it, and the station cameras this bench draws.
+    const { drawn } = frustumsOf(view, {
+      id: site.id,
+      views: viewsOn.get(site.id) ?? [],
+      cameras: [...(input.viewCameras?.get(site.id)?.values() ?? [])],
+      stations: [...site.cameras, ...site.thermals].filter(onBench).map((camera) => ({ key: camera.key, label: camera.label, undrawn: null })),
+    });
     benches.push({
       id: `${site.id}:${view}`,
       site: site.id,
       view,
       camera: cameraName,
       frustums: component.options?.frustums ?? null,
+      draws: drawn.map((one) => ('view' in one ? { view: `${site.id}:${one.view}`, label: one.view } : { camera: qualified(site.id, one.station) })),
       rect,
       radius: shape.lane,
       look: { style: input.theme.robot, field: colors.field, floor: input.theme.robot.floor, line: input.theme.robot.floorLine, step: BENCH_GRID_METRES },

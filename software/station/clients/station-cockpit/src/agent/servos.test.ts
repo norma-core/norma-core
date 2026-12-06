@@ -95,7 +95,7 @@ function worldWith(servos: ServoWorld, changes = new ChangeLog(), drawn: readonl
     panels: () => [],
     layout: () => ({
       tree: null,
-      defaultTree: () => ({ kind: 'bench' }) as never,
+      defaultTree: () => ({ component: { kind: 'bench' } }),
       set: () => undefined,
     }),
   };

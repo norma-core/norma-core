@@ -12,8 +12,9 @@
  * be right or probably are not, and what was wrong in the configuration kept
  * for it; a robot not drawn is told by how far the console got reading it; a
  * camera by what its stream says of itself and by whether anything places
- * it; a panel by whether the scene draws anything in it; a site by whether
- * the tree places any of it. No threshold is kept here.
+ * it; a panel by whether the scene draws anything in it; a bench view by
+ * what the frustums it is asked for come to; a site by whether the tree
+ * places any of it. No threshold is kept here.
  *
  * Nothing here reads the console: each function takes plain data its caller
  * holds. Every read narrows the same list (`narrowed`), so `problems` on a
@@ -23,7 +24,9 @@
 import type { BusFacts, MotorFacts, QueueFacts } from '../bench/facts.ts';
 import { motorTroubles, voltageFloorDecivolts, type MotorTroubleKind } from '../bench/motion.ts';
 import { panelSaid, type Panel } from '../console/panels.ts';
-import { componentsOf, type LayoutNode } from '../layout/tree.ts';
+import { asksFrustums, benchViewsOf, frustumsOf } from '../layout/frustums.ts';
+import { componentsOf, panelName, type LayoutNode } from '../layout/tree.ts';
+import { DEFAULT_VIEW } from '../layout/views.ts';
 import { jointGiven, jointOfMotor, nameFor, ofRobot, robotOfBus, type Labelled, type NamedRobot } from './names.ts';
 
 /** One thing that is wrong: what it is about, as a read names it, and the sentence. */
@@ -63,6 +66,8 @@ export interface CameraSeen extends Labelled {
   showing: 'live' | 'recorded' | 'nothing';
   /** What its stream says of itself, and why where it gives a reason; null where no stream of it runs. */
   stream: { state: string; reason: string | null } | null;
+  /** Why the bench does not draw it, in words, where it does not; a frustum is drawn from where its camera is drawn. Taken as drawn where not said. */
+  undrawn?: string | null;
 }
 
 /** One site as its judgements need it: everything here is what the console already holds of it. */
@@ -87,6 +92,8 @@ export interface SiteSeen {
   notes: readonly { level: string; about: string; text: string }[];
   /** What was wrong in the configuration kept for the bench. */
   configProblems: readonly string[];
+  /** Its view cameras by name, each with the station camera it stands at where it stands at one; none where not said. */
+  viewCameras?: readonly { name: string; through?: string }[];
 }
 
 /**
@@ -238,6 +245,34 @@ export function screenProblems(panels: readonly Panel[], tree: LayoutNode, sites
 }
 
 /**
+ * The frustums a site's bench views are asked for and do not draw, each with
+ * why, as `layout/frustums.ts` works out what a view's frustums come to. A
+ * tree keeps what was said of a view whatever it comes to, so that a frustum
+ * asked for draws nothing is a thing wrong with the view's panel, for as
+ * long as it is so: an agent told only that the option was set took the
+ * empty view for a fault of the drawing.
+ */
+export function frustumProblems(seen: SiteSeen, tree: LayoutNode, first: string | undefined): Problem[] {
+  const views = benchViewsOf(tree, seen.id, first);
+  if (!views.some((view) => asksFrustums(view.frustums))) {
+    return [];
+  }
+  const site = {
+    id: seen.id,
+    views,
+    cameras: seen.viewCameras ?? [],
+    stations: seen.cameras.map((camera) => ({ key: camera.key, label: camera.label, undrawn: camera.undrawn ?? null })),
+  };
+  return views.flatMap((view) =>
+    frustumsOf(view.view, site).undrawn.map((one) => ({
+      site: seen.id,
+      panel: panelName({ kind: 'bench', ...(view.view === DEFAULT_VIEW ? {} : { key: view.view }) }),
+      said: `view ${view.view} draws no frustum for ${JSON.stringify(one.asked)}: ${one.why}`,
+    })),
+  );
+}
+
+/**
  * Everything that is wrong on the console: each site's own problems and the
  * screen's, a site at a time in the console's order. This is the one list;
  * a read answers it narrowed.
@@ -246,7 +281,7 @@ export function problemsOf(sites: readonly SiteSeen[], panels: readonly Panel[],
   const ids = sites.map((site) => site.id);
   const screen = screenProblems(panels, tree, ids);
   const shows = (site: string) => (camera: string) => panels.some((panel) => panel.site === site && panel.key === camera && (panel.kind === 'camera' || panel.kind === 'thermal'));
-  return sites.flatMap((site) => [...siteProblems(site, shows(site.id)), ...screen.filter((problem) => problem.site === site.id)]);
+  return sites.flatMap((site) => [...siteProblems(site, shows(site.id)), ...screen.filter((problem) => problem.site === site.id), ...frustumProblems(site, tree, ids[0])]);
 }
 
 /** What a read narrows the list by: a site, a robot of it, a joint of the robot, or a station camera of the site, each as a problem names it. */

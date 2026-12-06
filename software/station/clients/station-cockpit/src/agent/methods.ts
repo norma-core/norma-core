@@ -49,6 +49,7 @@ import { callSaid, spanSaid, type Holding, type Waiting } from './held.ts';
 import { LAYOUT_VERBS, broughtBy, editOf, onScreen } from './layout.ts';
 import { robotNamed, stationCameraNamed, type NamedRobot } from './names.ts';
 import { sitesPlacedNowhere as placedNowhere } from './problems.ts';
+import { frustumChanges, frustumsNow } from './frustums.ts';
 import { benchFull, benchSummary, consoleSummary, layoutSummary, librarySummary, linkSummary, scopeAsked, type Scope } from './reads.ts';
 // The methods and what each takes are said once, where the MCP server in the main process reads them too.
 export { METHODS } from '../../shared/agent-methods.ts';
@@ -332,18 +333,22 @@ const fail = (message: string, problems?: string[]): AgentAnswer => ({ ok: false
  * and the change as logged; null where nothing was altered. A panel the
  * change leaves showing less than it holds, or less than it did, is said in
  * it too (`Panel.short`): a pinned lane was hidden and a panel landed too
- * small to show anything, and no receipt said so.
+ * small to show anything, and no receipt said so. So is what a bench view
+ * draws by way of frustums, where the change alters it, whatever the change
+ * was of (`frustumChanges`).
  */
 export function asAgent<T>(world: World, work: () => T): { made: T; receipt: Change | null } {
   const log = world.changes();
   const { made, change } = log.together(() => {
     const before = new Map(world.panels().map((panel) => [`${panel.site}\n${panel.name}`, panel.short]));
-    return log.followedBy(work, () =>
-      world
+    const drew = frustumsNow(world);
+    return log.followedBy(work, () => [
+      ...world
         .panels()
         .filter((panel) => panel.short !== undefined && before.get(`${panel.site}\n${panel.name}`) !== panel.short)
         .map((panel) => ({ site: panel.site, panel: panel.name, said: `shows less than it holds: ${panel.short}` })),
-    );
+      ...frustumChanges(drew, world),
+    ]);
   }, 'agent');
   return { made, receipt: change };
 }

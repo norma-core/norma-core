@@ -661,23 +661,18 @@ export class HudRenderer {
       at.name = bench.view;
       at.camera = bench.camera;
       at.frustums = bench.frustums;
-      // The frustums another view asks to see: its site's other views, by name or all, in colours of their own.
-      const wanted = bench.frustums;
+      // The frustums it draws, as the scene worked them out: another view's from where that view's camera now is, in a colour
+      // of its own; a station camera's is added below, once the cameras are where they are.
       const peers: ViewFrustum[] = [];
-      const named = Array.isArray(wanted) ? (wanted as unknown[]).filter((entry): entry is string => typeof entry === 'string') : null;
-      if (wanted === 'all' || named) {
-        let colour = 0;
-        for (const peer of scene.benches) {
-          if (peer.site !== bench.site || peer.id === bench.id) {
-            continue;
-          }
-          if (named && !named.includes(peer.view) && !named.includes(peer.camera)) {
-            continue;
-          }
-          const pose = this.benches.get(peer.id)?.view.cameraPose();
-          if (pose) {
-            peers.push({ id: peer.id, label: peer.view, pose, color: FRUSTUM_COLORS[colour++ % FRUSTUM_COLORS.length]! });
-          }
+      let colour = 0;
+      for (const drawn of bench.draws) {
+        if (!('view' in drawn)) {
+          continue;
+        }
+        const color = FRUSTUM_COLORS[colour++ % FRUSTUM_COLORS.length]!;
+        const pose = this.benches.get(drawn.view)?.view.cameraPose();
+        if (pose) {
+          peers.push({ id: drawn.view, label: drawn.label, pose, color });
         }
       }
       for (const robot of bench.robots) {
@@ -719,12 +714,10 @@ export class HudRenderer {
       // A view may stand at a station camera and look through it; and draw a station camera's frustum, named, in that camera's own colour,
       // from where the camera is drawn. Not the one it looks through: that frustum is the whole of the view.
       at.view.setThrough(bench.through);
-      for (const camera of bench.cameras) {
-        if (!named || camera.key === bench.through || !(named.includes(camera.label) || named.includes(unqualified(camera.key)?.key ?? camera.key))) {
-          continue;
-        }
-        const frustum = at.view.stationFrustum(camera.key);
-        if (frustum) {
+      for (const drawn of bench.draws) {
+        const camera = 'camera' in drawn ? bench.cameras.find((one) => one.key === drawn.camera) : undefined;
+        const frustum = camera ? at.view.stationFrustum(camera.key) : null;
+        if (camera && frustum) {
           peers.push({ id: camera.key, label: camera.label, pose: frustum.pose, up: frustum.up, color: camera.color });
         }
       }

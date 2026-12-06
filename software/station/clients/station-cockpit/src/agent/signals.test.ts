@@ -187,7 +187,7 @@ function site(options: { extent?: boolean; read?: SignalWorld['read']; described
     // A bench with nothing placed on it and nothing drawn.
     bench: () => ({ describe: () => ({ robots: [], cameras: [], links: [], notes: [], problems: [] }), drawn: () => ({ robots: [], streams: [] }) }) as unknown as BenchWorld,
     servos: () => servos,
-    views: () => ({}) as ViewWorld,
+    views: () => ({ views: () => [], cameras: () => [] }) as unknown as ViewWorld,
     signals: () => signals,
   };
   // The console's clock stands a second past the recording's end, as it does while its station is heard.
@@ -197,7 +197,7 @@ function site(options: { extent?: boolean; read?: SignalWorld['read']; described
     site: (id?: string) => (id === undefined || id === 'bench-a' ? at : null),
     changes: () => changes,
     stamp: () => ({ nowMs, change: changes.latest, drawn: changes.latest }),
-    layout: () => ({ tree: { kind: 'bench', site: 'bench-a' }, defaultTree: () => ({ kind: 'bench', site: 'bench-a' }) }),
+    layout: () => ({ tree: { component: { kind: 'bench', site: 'bench-a' } }, defaultTree: () => ({ component: { kind: 'bench', site: 'bench-a' } }) }),
     panels: () => [],
   } as unknown as World;
   return { world, lanes, reads, changes, nowMs, call: (method: string, params: unknown) => signalsCall(method, params, world) };

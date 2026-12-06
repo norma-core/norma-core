@@ -41,6 +41,7 @@ import { celsiusSaid, type Celsius } from '../../shared/agent-methods.ts';
 import type { ServoWorld, SiteWorld, StationForAgent, World } from './methods.ts';
 import { jointGiven, jointNamed, linkNamed, nameFor, ofRobot, robotNamed, stationCameraNamed, type NamedJoint, type NamedRobot } from './names.ts';
 import { narrowed, problemsOf, wrongSaid, type Problem, type SiteSeen, type Subject } from './problems.ts';
+import { undrawn } from './frustums.ts';
 
 /** How much a read answers: only what is wrong, what is needed to decide what to read next, or everything. */
 export const DETAILS = ['problems', 'summary', 'full'] as const;
@@ -186,10 +187,12 @@ function seenOf(at: SiteWorld): SiteSeen {
         hidden: camera.hidden,
         showing: stream?.showing ?? 'nothing',
         stream: stream && stream.state !== null ? { state: stream.state, reason: stream.reason } : null,
+        undrawn: undrawn(camera),
       };
     }),
     notes: said.notes,
     configProblems: said.problems,
+    viewCameras: at.views().cameras(),
   };
 }
 

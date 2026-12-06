@@ -8,6 +8,7 @@ import { defaultTree } from '../layout/default.ts';
 import { treeToJson, type LayoutNode } from '../layout/tree.ts';
 import { defaultOrbit, orbitToJson } from '../layout/orbit.ts';
 import type { ViewCamera } from '../layout/views.ts';
+import { benchViewsOf, type FrustumView } from '../layout/frustums.ts';
 import { applyOperations, EMPTY_BENCH, type BenchConfig } from '../bench/document.ts';
 import { fieldOf } from '../bench/field.ts';
 import { placeOf } from '../bench/place.ts';
@@ -181,11 +182,17 @@ const fakeSignals = (): SignalWorld => ({
   read: async (_ids, from, to) => ({ first: from, last: to, frames: [], series: new Map() }),
 });
 
-/** A site's views and cameras as these tests do not lay out a bench: one default view through main. */
-const fakeViews = (note: Note = () => undefined, site = 'bench-a'): ViewWorld => {
+/**
+ * A site's views and cameras as these tests do not lay out a bench: the bench views the tree gives the site
+ * (`inTree`), with no rectangle, and one default view through main where it gives none.
+ */
+const fakeViews = (note: Note = () => undefined, site = 'bench-a', inTree: () => FrustumView[] = () => []): ViewWorld => {
   const cameras = new Map<string, ViewCamera>([['main', { name: 'main', orbit: defaultOrbit() }]]);
   return {
-    views: () => [{ view: 'default', camera: 'main', rect: null, frustums: null }],
+    views: () => {
+      const found = inTree();
+      return found.length > 0 ? found.map((view) => ({ ...view, rect: null })) : [{ view: 'default', camera: 'main', rect: null, frustums: null }];
+    },
     cameras: () => [...cameras.values()],
     // The station's one camera has shown frames 1280 × 720; any other none yet.
     fieldOf: (key) => fieldOf(key === 'camera:1' ? { width: 1280, height: 720 } : null),
@@ -272,10 +279,10 @@ function world(others: string[] = []): World & {
   });
   const stood = new Map<number, Arrangement>([[0, arrangement()]]);
   changes.onMade = (change) => void stood.set(change.change, arrangement());
-  const siteViews = fakeViews(note);
+  const siteViews = fakeViews(note, 'bench-a', () => benchViewsOf(tree ?? made(), 'bench-a', 'bench-a'));
   const site: SiteWorld = { id: 'bench-a', label: 'bench-a.lan', station: () => station, bench: () => bench, servos: fakeServos, views: () => siteViews, signals: fakeSignals };
   const rest: SiteWorld[] = others.map((id, index) => {
-    const views = fakeViews(note, id);
+    const views = fakeViews(note, id, () => benchViewsOf(tree ?? made(), id, 'bench-a'));
     return {
       id,
       label: `${id}.lan`,
@@ -1492,11 +1499,16 @@ describe('an agent changing the screen', () => {
     const latest = at.changes().latest;
     expect(await viewsCall('views.view', { view: 'default', frustums: ['main', 'close', 'top'] }, at)).toEqual({
       ok: false,
-      error: { message: '"frustums" names 2 things that are no view or view camera of site bench-a', problems: [`site bench-a has no view or view camera "close"; ${there}`, `site bench-a has no view or view camera "top"; ${there}`] },
+      error: { message: '"frustums" names 2 things site bench-a has no frustum to draw of', problems: [`site bench-a has no view or view camera "close"; ${there}`, `site bench-a has no view or view camera "top"; ${there}`] },
     });
     expect(at.changes().latest).toBe(latest);
-    // A view camera of the site is a frustum the bench draws.
-    expect(changed(await viewsCall('views.view', { view: 'default', frustums: ['main'] }, at)).receipt.change).toBe(latest + 1);
+    // The camera the view itself looks through is there, and has no frustum for this view to draw: kept as said, and the
+    // receipt says it draws none. It was once answered as done, with nothing drawn.
+    const own = "draws no frustum for \"main\": no other view looks through camera main: default does, and a view never draws its own frustum, which is the whole of what it shows";
+    const alone = changed(await viewsCall('views.view', { view: 'default', frustums: ['main'] }, at));
+    expect(alone.receipt.change).toBe(latest + 1);
+    expect(alone.receipt.changed).toContainEqual({ site: 'bench-a', view: 'default', said: own });
+    expect(alone.words).toContain('draws no frustum for "main"');
     // And a placed station camera, by its label or its key: drawn as wide as its frames are, 60° across where nothing says its own, and said so.
     const drawn = changed(await viewsCall('views.view', { view: 'default', frustums: ['main', 'Camera 1'] }, at));
     expect(drawn.receipt.changed).toContainEqual({
@@ -1504,9 +1516,40 @@ describe('an agent changing the screen', () => {
       view: 'default',
       said: "draws station camera Camera 1's frustum 60° across and 36° down (the shape of its 1280 × 720 frames); the 60° across is assumed: nothing the console reads says this camera's own",
     });
+    expect(drawn.receipt.changed).toContainEqual({ site: 'bench-a', view: 'default', said: own });
     expect(drawn.words).toContain('60° across is assumed');
     // The tree keeps what was said, as it keeps a view's name.
     expect(JSON.stringify(layoutOf(at).tree)).toContain('"options":{"frustums":["main","Camera 1"]}');
+  });
+
+  it('says what a view\'s frustums come to, whichever call asks for them, and lists what is asked for and draws nothing as wrong', async () => {
+    // Catches the trial's silence: an agent asked a site's only view for every frustum, was told the option was set, and
+    // took the empty view for a fault of the drawing. Only views.view checked a name at all; a tree took any.
+    const at = world();
+    const none = 'draws no frustum for "all": "all" is the site\'s other views, and site bench-a has no view but default: a view never draws its own frustum, which is the whole of what it shows';
+    // Asked through the tree's own verb, on the only view: kept as said, and said to draw none.
+    const asked = changed(call('layout.options', { panel: 'bench', options: { frustums: 'all' }, merge: true }, at));
+    expect(asked.receipt.changed).toContainEqual({ site: 'bench-a', view: 'default', said: none });
+    expect(asked.words).toContain('draws no frustum for "all"');
+    // A read says what the option comes to, and it is on the one list of what is wrong, for as long as it is so.
+    const listed = result(await viewsCall('views.list', null, at));
+    expect(listed.sites[0].views[0]).toMatchObject({ frustums: 'all', draws: [], undrawn: [{ asked: 'all', why: expect.stringContaining('has no view but default') }] });
+    expect(listed.words).toContain('default through main, asked for frustums and drawing none');
+    const wrong = result(call('console.describe', { detail: 'problems' }, at));
+    expect(wrong.wrong).toContainEqual({ site: 'bench-a', panel: 'bench', said: `view default ${none}` });
+    // A second view placed beside it: the first now draws its frustum, and the change that placed it says so, though it named no frustum.
+    const placed = changed(call('layout.place', { kind: 'bench', key: 'top', options: { camera: 'top' }, beside: 'bench', side: 'right' }, at));
+    expect(placed.receipt.changed).toContainEqual({ site: 'bench-a', view: 'default', said: 'draws the frustum of view top (through camera top)' });
+    expect(result(await viewsCall('views.list', null, at)).sites[0].views[0]).toMatchObject({ draws: [{ view: 'top', camera: 'top' }] });
+    expect(result(call('console.describe', { detail: 'problems' }, at)).wrong).not.toContainEqual(expect.objectContaining({ said: expect.stringContaining('frustum') }));
+    // A name that is nothing of the site is kept by the tree's verb, which takes a tree as it is said, and is said to draw none.
+    const stray = changed(call('layout.options', { panel: 'bench top', options: { frustums: ['default', 'nowhere'] }, merge: true }, at));
+    expect(stray.receipt.changed).toContainEqual({ site: 'bench-a', view: 'top', said: 'draws the frustum of view default (through camera main)' });
+    expect(stray.receipt.changed).toContainEqual({ site: 'bench-a', view: 'top', said: expect.stringContaining('draws no frustum for "nowhere": site bench-a has no view or view camera "nowhere"') });
+    expect(result(call('console.describe', { detail: 'problems' }, at)).wrong).toContainEqual({ site: 'bench-a', panel: 'bench top', said: expect.stringContaining('view top draws no frustum for "nowhere"') });
+    // The other view taken away: the one left is alone again, and the change that took it says what became of its frustums.
+    const taken = changed(call('layout.remove', { panel: 'bench top' }, at));
+    expect(taken.receipt.changed).toContainEqual({ site: 'bench-a', view: 'default', said: none });
   });
 
   it('stands a view camera at a placed station camera, looking through it, and says so in its receipt', async () => {
@@ -1539,7 +1582,7 @@ describe('an agent changing the screen', () => {
   it('lists a site\'s views and cameras, defines a named camera, and keeps main', async () => {
     const at = world();
     const listed = result(await viewsCall('views.list', null, at));
-    expect(listed.sites[0].views).toEqual([{ view: 'default', camera: 'main', rect: null, frustums: null }]);
+    expect(listed.sites[0].views).toEqual([{ view: 'default', camera: 'main', rect: null, frustums: null, draws: [] }]);
     expect(listed.sites[0].cameras.map((camera: { name: string }) => camera.name)).toEqual(['main']);
 
     const set = changed(await viewsCall('views.camera', { camera: 'close', orbit: { preset: 'close' } }, at));
