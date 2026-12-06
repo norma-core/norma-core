@@ -1,6 +1,6 @@
 {
   "status": "experimental research snapshot",
-  "recorded_utc": "2026-12-05T23:08:08.122901+00:00",
+  "recorded_utc": "2026-12-06T17:02:19.680421+00:00",
   "full_core_proof_complete": false,
   "maintained_core": "../src",
   "experimental_candidate": "candidate",
@@ -12,7 +12,8 @@
     "math/FKTrace.lean",
     "math/BudgetTrace.lean",
     "math/AcceptanceTrace.lean",
-    "math/CollisionProjection.lean"
+    "math/CollisionProjection.lean",
+    "math/MotionEnvelope.lean"
   ],
   "local_proof_progress": {
     "fk_contract_closure_functions": 35,
@@ -104,7 +105,9 @@
     "projection_checked_scalar_lemmas": 3,
     "projection_caller_proof_complete": false,
     "collision_projection_lean_theorems": 24,
-    "collision_projection_c_witness_linkage_complete": false
+    "collision_projection_c_witness_linkage_complete": false,
+    "swept_motion_lean_theorems": 10,
+    "swept_motion_c_witness_linkage_complete": false
   },
   "limitations": [
     "Counts describe local proof runs; this snapshot does not contain their full generated evidence or constitute full-core certification.",
@@ -144,7 +147,8 @@
     "software/station/shared/kinematics/research/check_projection_arithmetic.py": "f73a18a4a0a41480ec39109d03443c0f1e4c778eced0e775a89c36739ca7be39",
     "software/station/shared/kinematics/research/projection-arithmetic.json": "2c38a39bba1957c4a83b42ab87d113059ac2d77a04da4c96525c29db96fc9c06",
     "software/station/shared/kinematics/research/math/CollisionProjection.lean": "698914fe9498c0ffc411469e9aaeac4f85ed987221f179b38fb56f41d58a4e4b",
-    "software/station/shared/kinematics/research/check_math.py": "e0bd89d25918a1ee5b24513e7352199bf325686411993c77521a603ee5757d80"
+    "software/station/shared/kinematics/research/check_math.py": "d67e9a0b3b0d6763b60bad58577fb4c36f47d14d65ac413f2b3df06fe8fecfc5",
+    "software/station/shared/kinematics/research/math/MotionEnvelope.lean": "36ce76ec552e8d7ff071618a3d47d1873f97f2157b8dfd7e5c43d455c7fb43a6"
   },
   "publication_changes": [
     "The experimental C solver has documentation-only edits and a relocated license notice. Its executed C tokens are preserved.",

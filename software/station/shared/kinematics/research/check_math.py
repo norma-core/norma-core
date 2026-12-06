@@ -100,6 +100,23 @@ def collision_negative_controls(gate, mathlib, collision, build):
     )
 
 
+def motion_negative_controls(gate, mathlib, source, motion, build):
+    """Check that the interval proof requires the available travel padding."""
+    mutations = {
+        "motion_omitted_swept_padding": (
+            "firstUpper + secondUpper + norm d * (firstTravel + secondTravel) < 0",
+            "firstUpper + secondUpper < 0",
+        ),
+        "motion_omitted_joint_travel": (
+            "SerialTravel (anchor a) (moved b) (joint+downstream)",
+            "SerialTravel (anchor a) (moved b) downstream",
+        ),
+    }
+    return theorem_negative_controls(
+        gate, mathlib, source, motion, build, mutations, "Motion"
+    )
+
+
 def theorem_negative_controls(gate, mathlib, source, fragment, build, mutations, label):
     if source.count(fragment.strip()) != 1:
         raise ValueError(
@@ -157,6 +174,7 @@ def main():
         (HERE / "math/BudgetTrace.lean", "NormaFKTrace"),
         (HERE / "math/AcceptanceTrace.lean", "NormaAcceptanceTrace"),
         (HERE / "math/CollisionProjection.lean", "NormaCollision"),
+        (HERE / "math/MotionEnvelope.lean", "NormaCollision"),
     ]
     inputs = {
         str(p): sha(p)
@@ -223,6 +241,17 @@ def main():
         if result.returncode == 0
         else {}
     )
+    motion_controls = (
+        motion_negative_controls(
+            gate,
+            args.mathlib.resolve(),
+            source,
+            (HERE / "math/MotionEnvelope.lean").read_text(),
+            args.build,
+        )
+        if result.returncode == 0
+        else {}
+    )
     unchanged = all(sha(Path(p)) == digest for p, digest in inputs.items())
     report = {
         "passed": result.returncode == 0 and unchanged,
@@ -234,6 +263,7 @@ def main():
         "budget_negative_controls": controls,
         "acceptance_negative_controls": acceptance_controls,
         "collision_negative_controls": collision_controls,
+        "motion_negative_controls": motion_controls,
         "trust_level": 0,
         "warnings_as_errors": True,
         "dependencies": dependencies,
