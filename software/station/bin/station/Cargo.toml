@@ -66,4 +66,4 @@ prost-build = { workspace = true }
 
 [dev-dependencies]
 tempfile = "3"
-ed25519-dalek = "2"
+normfs-crypto.workspace = true

@@ -1,8 +1,8 @@
 use super::*;
 use bytes::Bytes;
-use ed25519_dalek::{Signature, VerifyingKey};
 use fastwebsockets::{Frame, Role, WebSocket};
 use normfs::{NormFsSettings, proto as fs_proto};
+use normfs_crypto::{PublicSigningKey, SigningKeyType, TypedSignature};
 use sha1::Sha1;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -79,20 +79,29 @@ async fn reply(mut stream: TcpStream, status: u16, body: &[u8]) {
 fn registration_response(body: &[u8]) -> Vec<u8> {
     let request = proto::ClientRequest::decode(body).unwrap();
     let station = request.station.unwrap().register.unwrap();
-    let key = VerifyingKey::from_bytes(station.public_key.as_ref().try_into().unwrap()).unwrap();
-    assert_eq!(
-        Sha256::digest(key.as_bytes()).as_slice(),
-        station.id.as_ref()
-    );
-    let mut proof = b"norm-cloud.station.register.v1\0".to_vec();
+    assert_eq!(station.key_type, proto::StationKeyType::SktMlDsa65 as i32);
+    let mut id_hash = Sha256::new();
+    id_hash.update(b"norm-cloud.station.id.v2\0");
+    id_hash.update([station.key_type as u8]);
+    id_hash.update(&station.public_key);
+    assert_eq!(id_hash.finalize().as_slice(), station.id.as_ref());
+    let mut proof = b"norm-cloud.station.register.v2\0".to_vec();
+    proof.push(station.key_type as u8);
     proof.extend_from_slice(&request.trx);
     proof.extend_from_slice(&Sha256::digest([42; 64]));
     proof.extend_from_slice(&station.id);
     proof.extend_from_slice(&Sha256::digest(station.name.as_bytes()));
-    let signature = Signature::from_slice(&station.signature).unwrap();
-    key.verify_strict(&proof, &signature).unwrap();
+    let key = PublicSigningKey {
+        kind: SigningKeyType::MlDsa65,
+        bytes: station.public_key,
+    };
+    let signature = TypedSignature {
+        kind: SigningKeyType::MlDsa65,
+        bytes: station.signature,
+    };
+    key.verify(&proof, &signature).unwrap();
     proof[30] ^= 1;
-    assert!(key.verify_strict(&proof, &signature).is_err());
+    assert!(key.verify(&proof, &signature).is_err());
     let hex: String = station.id.iter().map(|b| format!("{b:02x}")).collect();
     proto::ServerResponse {
         trx: request.trx,
@@ -113,7 +122,7 @@ fn registration_response(body: &[u8]) -> Vec<u8> {
 async fn registration_retries_frozen_proof_and_stops_on_complete_bad_response() {
     let (listener, client) = fixture().await;
     let (_dir, fs) = fs().await;
-    let registration = register::Registration::new(&client, &fs);
+    let registration = register::Registration::new(&client, &fs).unwrap();
     let server = tokio::spawn(async move {
         let (stream, head, original) = request(&listener).await;
         assert_eq!(
@@ -140,7 +149,7 @@ async fn registration_retries_frozen_proof_and_stops_on_complete_bad_response() 
 async fn interrupted_registration_body_can_retry_but_application_denial_cannot() {
     let (listener, client) = fixture().await;
     let (_dir, fs) = fs().await;
-    let registration = register::Registration::new(&client, &fs);
+    let registration = register::Registration::new(&client, &fs).unwrap();
     let server = tokio::spawn(async move {
         let (mut stream, _, original) = request(&listener).await;
         stream
@@ -191,12 +200,13 @@ async fn fs_response(ws: &mut WebSocket<TcpStream>) -> fs_proto::ServerResponse 
 async fn outbound_channel_serves_real_normfs_and_control_loss_closes_channels() {
     let (listener, client) = fixture().await;
     let (_dir, fs) = fs().await;
+    let path = register::Registration::new(&client, &fs).unwrap().path;
     let connection = tokio::spawn({
         let client = client.clone();
         let fs = fs.clone();
-        async move { client.control(fs).await }
+        let path = path.clone();
+        async move { client.control(fs, &path).await }
     });
-    let path = format!("/stations/{}", fs.get_instance_id());
     let mut control = accept_ws(&listener, &format!("{path}/connect")).await;
     let channel = Uuid::new_v4();
     control
@@ -347,10 +357,13 @@ fn rejects_ambiguous_origins_and_redacts_credentials() {
 async fn reconnect_reuses_registration_and_does_not_repeat_device_writes() {
     let (listener, client) = fixture().await;
     let (_dir, fs) = fs().await;
+    let client_for_path = client.clone();
     let task = tokio::spawn(client.run(fs.clone()));
     let (stream, _, registration) = request(&listener).await;
     reply(stream, 200, &registration_response(&registration)).await;
-    let path = format!("/stations/{}", fs.get_instance_id());
+    let path = register::Registration::new(&client_for_path, &fs)
+        .unwrap()
+        .path;
     let mut control = accept_ws(&listener, &format!("{path}/connect")).await;
     let id = Uuid::new_v4();
     control

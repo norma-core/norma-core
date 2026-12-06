@@ -169,6 +169,29 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c08606f8c3cbf4ce6ec8e28fb0014a2c086708fe954eaa885384a6165172e7e8"
 
 [[package]]
+name = "aws-lc-rs"
+version = "1.19.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "048006790404103c488e6c5616b3e7e702a71292aadda08e8f7698a9e0d2eb53"
+dependencies = [
+ "aws-lc-sys",
+ "zeroize",
+]
+
+[[package]]
+name = "aws-lc-sys"
+version = "0.47.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8bfbe32ac36b3c428696ce315464181bc4029d689fd58e3f2a4e58c252242f52"
+dependencies = [
+ "cc",
+ "cmake",
+ "dunce",
+ "fs_extra",
+ "pkg-config",
+]
+
+[[package]]
 name = "base64"
 version = "0.21.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -603,6 +626,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "dunce"
+version = "1.0.5"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
+
+[[package]]
 name = "ed25519"
 version = "2.2.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -731,6 +760,12 @@ checksum = "cb4cb245038516f5f85277875cdaa4f7d2c9a0fa0468de06ed190163b1581fcf"
 dependencies = [
  "percent-encoding",
 ]
+
+[[package]]
+name = "fs_extra"
+version = "1.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "42703706b716c37f96a77aea830392ad231f44c9e9a67872fa5548707e11b11c"
 
 [[package]]
 name = "futures"
@@ -1648,7 +1683,7 @@ dependencies = [
 [[package]]
 name = "normfs"
 version = "0.4.12"
-source = "git+https://github.com/batsuev/normfs?rev=1c657303305923961107ccc71379b4d6edd25baa#1c657303305923961107ccc71379b4d6edd25baa"
+source = "git+https://github.com/batsuev/normfs?rev=d1d242f9cc8d83f08718677435d3a83f70e51fce#d1d242f9cc8d83f08718677435d3a83f70e51fce"
 dependencies = [
  "bytes",
  "cc",
@@ -1676,7 +1711,7 @@ dependencies = [
 [[package]]
 name = "normfs-cloud"
 version = "0.4.12"
-source = "git+https://github.com/batsuev/normfs?rev=1c657303305923961107ccc71379b4d6edd25baa#1c657303305923961107ccc71379b4d6edd25baa"
+source = "git+https://github.com/batsuev/normfs?rev=d1d242f9cc8d83f08718677435d3a83f70e51fce#d1d242f9cc8d83f08718677435d3a83f70e51fce"
 dependencies = [
  "bytes",
  "futures-core",
@@ -1697,9 +1732,10 @@ dependencies = [
 [[package]]
 name = "normfs-crypto"
 version = "0.4.12"
-source = "git+https://github.com/batsuev/normfs?rev=1c657303305923961107ccc71379b4d6edd25baa#1c657303305923961107ccc71379b4d6edd25baa"
+source = "git+https://github.com/batsuev/normfs?rev=d1d242f9cc8d83f08718677435d3a83f70e51fce#d1d242f9cc8d83f08718677435d3a83f70e51fce"
 dependencies = [
  "aes-gcm",
+ "aws-lc-rs",
  "bytes",
  "cc",
  "ed25519-dalek",
@@ -1715,7 +1751,7 @@ dependencies = [
 [[package]]
 name = "normfs-fs"
 version = "0.4.12"
-source = "git+https://github.com/batsuev/normfs?rev=1c657303305923961107ccc71379b4d6edd25baa#1c657303305923961107ccc71379b4d6edd25baa"
+source = "git+https://github.com/batsuev/normfs?rev=d1d242f9cc8d83f08718677435d3a83f70e51fce#d1d242f9cc8d83f08718677435d3a83f70e51fce"
 dependencies = [
  "bytes",
  "cc",
@@ -1729,7 +1765,7 @@ dependencies = [
 [[package]]
 name = "normfs-store"
 version = "0.4.12"
-source = "git+https://github.com/batsuev/normfs?rev=1c657303305923961107ccc71379b4d6edd25baa#1c657303305923961107ccc71379b4d6edd25baa"
+source = "git+https://github.com/batsuev/normfs?rev=d1d242f9cc8d83f08718677435d3a83f70e51fce#d1d242f9cc8d83f08718677435d3a83f70e51fce"
 dependencies = [
  "bytes",
  "cc",
@@ -1748,7 +1784,7 @@ dependencies = [
 [[package]]
 name = "normfs-time"
 version = "0.4.12"
-source = "git+https://github.com/batsuev/normfs?rev=1c657303305923961107ccc71379b4d6edd25baa#1c657303305923961107ccc71379b4d6edd25baa"
+source = "git+https://github.com/batsuev/normfs?rev=d1d242f9cc8d83f08718677435d3a83f70e51fce#d1d242f9cc8d83f08718677435d3a83f70e51fce"
 dependencies = [
  "libc",
  "windows-sys 0.61.1",
@@ -1757,7 +1793,7 @@ dependencies = [
 [[package]]
 name = "normfs-types"
 version = "0.4.12"
-source = "git+https://github.com/batsuev/normfs?rev=1c657303305923961107ccc71379b4d6edd25baa#1c657303305923961107ccc71379b4d6edd25baa"
+source = "git+https://github.com/batsuev/normfs?rev=d1d242f9cc8d83f08718677435d3a83f70e51fce#d1d242f9cc8d83f08718677435d3a83f70e51fce"
 dependencies = [
  "bytes",
  "cc",
@@ -1767,7 +1803,7 @@ dependencies = [
 [[package]]
 name = "normfs-wal"
 version = "0.4.12"
-source = "git+https://github.com/batsuev/normfs?rev=1c657303305923961107ccc71379b4d6edd25baa#1c657303305923961107ccc71379b4d6edd25baa"
+source = "git+https://github.com/batsuev/normfs?rev=d1d242f9cc8d83f08718677435d3a83f70e51fce#d1d242f9cc8d83f08718677435d3a83f70e51fce"
 dependencies = [
  "bytes",
  "cc",
@@ -2684,7 +2720,6 @@ dependencies = [
  "clap",
  "dashmap",
  "dmesg",
- "ed25519-dalek",
  "env_logger",
  "fastwebsockets",
  "hikmicro-thermal",
@@ -2697,6 +2732,7 @@ dependencies = [
  "mime_guess",
  "motors-mirroring",
  "normfs",
+ "normfs-crypto",
  "normfs-time",
  "normfs-types",
  "ov5647",
@@ -3140,7 +3176,7 @@ checksum = "1dccffe3ce07af9386bfd29e80c0ab1a8205a2fc34e4bcd40364df902cfa8f3f"
 [[package]]
 name = "uintn"
 version = "0.4.12"
-source = "git+https://github.com/batsuev/normfs?rev=1c657303305923961107ccc71379b4d6edd25baa#1c657303305923961107ccc71379b4d6edd25baa"
+source = "git+https://github.com/batsuev/normfs?rev=d1d242f9cc8d83f08718677435d3a83f70e51fce#d1d242f9cc8d83f08718677435d3a83f70e51fce"
 dependencies = [
  "bytes",
  "cc",

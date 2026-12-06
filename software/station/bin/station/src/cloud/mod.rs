@@ -106,7 +106,13 @@ impl Client {
     }
 
     pub async fn run(self: Arc<Self>, normfs: Arc<NormFS>) {
-        let registration = register::Registration::new(&self, &normfs);
+        let registration = match register::Registration::new(&self, &normfs) {
+            Ok(registration) => registration,
+            Err(error) => {
+                log::error!("Cloud station could not sign registration: {error}");
+                return;
+            }
+        };
         let mut delay = Duration::from_secs(1);
         loop {
             match self.register(&registration).await {
@@ -132,7 +138,7 @@ impl Client {
         delay = Duration::from_secs(1);
         loop {
             let started = Instant::now();
-            let failure = self.control(normfs.clone()).await;
+            let failure = self.control(normfs.clone(), &registration.path).await;
             if !failure.retry {
                 log::error!(
                     "Cloud connection stopped; check access and restart: {}",
@@ -153,17 +159,13 @@ impl Client {
         }
     }
 
-    async fn control(self: &Arc<Self>, normfs: Arc<NormFS>) -> Failure {
-        let path = format!("/stations/{}", normfs.get_instance_id());
+    async fn control(self: &Arc<Self>, normfs: Arc<NormFS>, path: &str) -> Failure {
         let mut control = match self.connect(&format!("{path}/connect")).await {
             Ok(control) => control,
             Err(failure) => return failure,
         };
         control.set_max_message_size(1024);
-        log::info!(
-            "Cloud station connected (station_id: {})",
-            normfs.get_instance_id()
-        );
+        log::info!("Cloud station connected (path: {path})");
         let mut channels = JoinSet::new();
         loop {
             let frame = match tokio::time::timeout(READ_TIMEOUT, control.read_frame()).await {

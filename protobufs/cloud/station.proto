@@ -11,11 +11,17 @@ message StationRequest {
 	RegisterRequest register = 3;
 }
 
+enum StationKeyType {
+	SKT_UNSPECIFIED = 0;
+	SKT_ML_DSA_65   = 2;
+}
+
 message RegisterRequest {
-	bytes  id         = 1;
-	string name       = 2;
-	bytes  public_key = 3;
-	bytes  signature  = 4;
+	bytes          id         = 1;
+	string         name       = 2;
+	bytes          public_key = 3;
+	bytes          signature  = 4;
+	StationKeyType key_type   = 5;
 }
 
 message ServerResponse {

@@ -8,38 +8,56 @@ use uuid::Uuid;
 pub(super) struct Registration {
     trx: Uuid,
     id: bytes::Bytes,
-    path: String,
+    pub(super) path: String,
     body: Vec<u8>,
     started: Instant,
 }
 
 impl Registration {
-    pub(super) fn new(client: &Client, fs: &NormFS) -> Self {
+    pub(super) fn new(client: &Client, fs: &NormFS) -> anyhow::Result<Self> {
         let trx = Uuid::new_v4();
-        let id = fs.get_instance_id_bytes();
-        let mut proof = b"norm-cloud.station.register.v1\0".to_vec();
+        let key = fs.get_instance_signing_key();
+        let key_type = match key.kind {
+            normfs_types::SigningKeyType::MlDsa65 => proto::StationKeyType::SktMlDsa65,
+            other => anyhow::bail!("unsupported station signing key type: {other:?}"),
+        };
+        let mut id_hash = Sha256::new();
+        id_hash.update(b"norm-cloud.station.id.v2\0");
+        id_hash.update([key_type as u8]);
+        id_hash.update(&key.bytes);
+        let id = bytes::Bytes::copy_from_slice(&id_hash.finalize());
+        let hex: String = id.iter().map(|byte| format!("{byte:02x}")).collect();
+        let path = format!("/stations/{hex}");
+        let mut proof = b"norm-cloud.station.register.v2\0".to_vec();
+        proof.push(key_type as u8);
         proof.extend_from_slice(trx.as_bytes());
         proof.extend_from_slice(&client.digest);
         proof.extend_from_slice(&id);
         proof.extend_from_slice(&Sha256::digest(client.name.as_bytes()));
+        let signature = fs.sign_instance_message(&proof)?;
+        anyhow::ensure!(
+            signature.kind == key.kind,
+            "station signature type mismatch"
+        );
         let request = proto::ClientRequest {
             trx: bytes::Bytes::copy_from_slice(trx.as_bytes()),
             station: Some(proto::StationRequest {
                 register: Some(proto::RegisterRequest {
                     id: id.clone(),
                     name: client.name.clone(),
-                    public_key: bytes::Bytes::copy_from_slice(&fs.get_instance_public_key()),
-                    signature: bytes::Bytes::copy_from_slice(&fs.sign_instance_message(&proof)),
+                    public_key: key.bytes,
+                    signature: signature.bytes,
+                    key_type: key_type as i32,
                 }),
             }),
         };
-        Self {
+        Ok(Self {
             trx,
             id,
-            path: format!("/stations/{}", fs.get_instance_id()),
+            path,
             body: request.encode_to_vec(),
             started: Instant::now(),
-        }
+        })
     }
 }
 
