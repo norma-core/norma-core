@@ -171,6 +171,23 @@ def swept_pair_negative_controls(gate, mathlib, source, certificate, build):
     )
 
 
+def projection_layout_negative_controls(gate, mathlib, source, layout, build):
+    """Reject transposed storage indexes and omitted rounding components."""
+    mutations = {
+        "projection_layout_wrong_column_index": (
+            "entries ⟨6+k.val, by omega⟩ * u 2",
+            "entries ⟨5+k.val, by omega⟩ * u 2",
+        ),
+        "projection_layout_omitted_rounding_component": (
+            "|v 2-cProjectionColumn r u 2|",
+            "0",
+        ),
+    }
+    return theorem_negative_controls(
+        gate, mathlib, source, layout, build, mutations, "Projection layout"
+    )
+
+
 def theorem_negative_controls(gate, mathlib, source, fragment, build, mutations, label):
     if source.count(fragment.strip()) != 1:
         raise ValueError(
@@ -232,6 +249,7 @@ def main():
         (HERE / "math/SweptChainTrace.lean", "NormaCollision"),
         (HERE / "math/CollisionCertificate.lean", "NormaCollision"),
         (HERE / "math/SweptCertificate.lean", "NormaCollision"),
+        (HERE / "math/ProjectionLayout.lean", "NormaCollision"),
     ]
     inputs = {
         str(p): sha(p)
@@ -342,6 +360,17 @@ def main():
         if result.returncode == 0
         else {}
     )
+    projection_layout_controls = (
+        projection_layout_negative_controls(
+            gate,
+            args.mathlib.resolve(),
+            source,
+            (HERE / "math/ProjectionLayout.lean").read_text(),
+            args.build,
+        )
+        if result.returncode == 0
+        else {}
+    )
     unchanged = all(sha(Path(p)) == digest for p, digest in inputs.items())
     report = {
         "passed": result.returncode == 0 and unchanged,
@@ -357,6 +386,7 @@ def main():
         "swept_chain_negative_controls": swept_chain_controls,
         "world_projection_negative_controls": world_projection_controls,
         "swept_pair_negative_controls": swept_pair_controls,
+        "projection_layout_negative_controls": projection_layout_controls,
         "trust_level": 0,
         "warnings_as_errors": True,
         "dependencies": dependencies,
