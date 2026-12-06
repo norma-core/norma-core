@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { BusFacts, MotorFacts } from '../bench/facts.ts';
+import type { BusFacts, LampFacts, MotorFacts } from '../bench/facts.ts';
 import { MOTION } from '../bench/motion.ts';
 import type { Panel } from '../console/panels.ts';
 import { component, row } from '../layout/tree.ts';
@@ -187,6 +187,47 @@ describe('what is wrong on a site', () => {
       }),
     );
     expect(problems).toEqual([{ site: 'bench-a', robot: `bus:${BUS}`, said: 'Arm is not drawn: reading its description' }]);
+  });
+});
+
+describe('what is wrong with a site\'s Wi-Fi lamps', () => {
+  const lamp = (address: string, change: Partial<LampFacts> = {}): LampFacts => ({
+    id: `wifi-lamp/${address}/rx`,
+    device: '',
+    address,
+    online: true,
+    signal: 'state',
+    command: null,
+    error: null,
+    light: { ok: true, mode: 'solid', color: '#ffaa00', brightness: 40, modes: ['off', 'solid'] },
+    ...change,
+  });
+
+  it('is nothing of a lamp its station reaches, whatever its light is', () => {
+    // Catches a lamp that is off, or dark, told as a fault: an unlit lamp is a lamp doing as it was asked.
+    expect(siteProblems(site({ lamps: [lamp('192.0.2.10'), lamp('192.0.2.11', { light: { ok: true, mode: 'off', color: '', brightness: 0, modes: [] } })] }))).toEqual([]);
+  });
+
+  it('says a lamp the station cannot reach, and one whose light does not work, each about that lamp', () => {
+    // Catches a light told as it was hours ago with nothing to say so: a lamp that went away keeps its last reading.
+    const problems = siteProblems(
+      site({
+        lamps: [
+          lamp('192.0.2.10', { online: false, signal: 'unreachable', error: 'connection timed out' }),
+          lamp('192.0.2.11', { light: { ok: false, mode: 'solid', color: '#ffaa00', brightness: 40, modes: [] } }),
+        ],
+      }),
+    );
+    expect(problems).toEqual([
+      { site: 'bench-a', lamp: '192.0.2.10', said: 'the station cannot reach Wi-Fi lamp 192.0.2.10 (connection timed out): what is told of it is as it was last read' },
+      { site: 'bench-a', lamp: '192.0.2.11', said: 'Wi-Fi lamp 192.0.2.11 says its light does not work' },
+    ]);
+    // A read of a robot's servos, or of a camera, has nothing of a lamp; a read of the whole site has.
+    expect(narrowed(problems, { site: 'bench-a' }, ['robot', 'joint'])).toEqual([]);
+    expect(narrowed(problems, { site: 'bench-a', robot: 'Arm' })).toEqual([]);
+    expect(narrowed(problems, { site: 'bench-a', camera: 'Camera 1' })).toEqual([]);
+    expect(narrowed(problems, { site: 'bench-a' })).toHaveLength(2);
+    expect(narrowed(problems, { site: 'bench-a' }, ['lamp'])).toHaveLength(2);
   });
 });
 

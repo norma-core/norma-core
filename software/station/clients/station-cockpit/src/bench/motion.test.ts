@@ -185,6 +185,7 @@ class FakeStation implements MotionStation {
       jointQueues: [],
       mirroring: [],
       cameras: [],
+      lamps: [],
       queues: [{ id: '/ns/st3215/inference', type: 'QDT_ST3215_INFERENCE', state: 'read', error: null }],
     };
   }

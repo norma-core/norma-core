@@ -21,7 +21,7 @@
  * narrower read is that list narrowed and never another judgement.
  */
 
-import { queueNames, undecodableSaid, type BusFacts, type MotorFacts, type QueueFacts } from '../bench/facts.ts';
+import { queueNames, undecodableSaid, type BusFacts, type LampFacts, type MotorFacts, type QueueFacts } from '../bench/facts.ts';
 import { motorTroubles, voltageFloorDecivolts, type MotorTroubleKind } from '../bench/motion.ts';
 import { panelSaid, type Panel } from '../console/panels.ts';
 import { asksFrustums, benchViewsOf, frustumsOf } from '../layout/frustums.ts';
@@ -39,16 +39,18 @@ export interface Problem {
   joint?: string | number;
   /** The station camera it is about, by its label, or its key where another has the same label. */
   camera?: string;
+  /** The Wi-Fi lamp it is about, by its address. */
+  lamp?: string;
   /** The panel it is about, as the line drawing names it: its kind, and its key where it has one. */
   panel?: string;
   said: string;
 }
 
 /** What a problem is about beyond its site, the narrowest thing it names; a problem that names none is the site's own. */
-export type Subject = 'robot' | 'joint' | 'camera' | 'panel';
+export type Subject = 'robot' | 'joint' | 'camera' | 'lamp' | 'panel';
 
 const subjectOf = (problem: Problem): Subject | null =>
-  problem.joint !== undefined ? 'joint' : problem.robot !== undefined ? 'robot' : problem.camera !== undefined ? 'camera' : problem.panel !== undefined ? 'panel' : null;
+  problem.joint !== undefined ? 'joint' : problem.robot !== undefined ? 'robot' : problem.camera !== undefined ? 'camera' : problem.lamp !== undefined ? 'lamp' : problem.panel !== undefined ? 'panel' : null;
 
 /** A robot of a site as the console draws it, as far as judging it needs. */
 export interface RobotSeen extends Labelled {
@@ -88,6 +90,8 @@ export interface SiteSeen {
   /** How far the console has got drawing each of them. */
   drawn: readonly RobotSeen[];
   cameras: readonly CameraSeen[];
+  /** The station's Wi-Fi lamps as the latest frame reads them; none where not said. */
+  lamps?: readonly LampFacts[];
   /** What the bench says of itself (`ResolvedBench.notes`). */
   notes: readonly { level: string; about: string; text: string }[];
   /** What was wrong in the configuration kept for the bench. */
@@ -146,7 +150,8 @@ function servoProblems(site: string, bus: BusFacts, robots: readonly NamedRobot[
 
 /**
  * What is wrong on one site, the gravest first: its station, its readings,
- * its queues, its bench, then each robot and its servos, and its cameras.
+ * its queues, its bench, then each robot and its servos, its cameras, and
+ * its Wi-Fi lamps.
  * `shows` says whether a panel of the screen shows a camera, by its key: a
  * camera no panel shows has no picture to miss.
  */
@@ -208,6 +213,14 @@ export function siteProblems(seen: SiteSeen, shows: (camera: string) => boolean 
     if (shows(camera.key) && camera.showing === 'nothing') {
       const stream = camera.stream;
       problems.push({ ...about, said: `${camera.label} shows no frame: ${stream ? `its stream is ${stream.state}${stream.reason ? ` (${stream.reason})` : ''}` : 'no stream of it runs yet'}` });
+    }
+  }
+  // A lamp the station could not reach is told as it was last read, and takes no command.
+  for (const lamp of seen.lamps ?? []) {
+    if (!lamp.online) {
+      problems.push({ site, lamp: lamp.address, said: `the station cannot reach Wi-Fi lamp ${lamp.address}${lamp.error ? ` (${lamp.error})` : ''}: what is told of it is as it was last read` });
+    } else if (lamp.light && !lamp.light.ok) {
+      problems.push({ site, lamp: lamp.address, said: `Wi-Fi lamp ${lamp.address} says its light does not work` });
     }
   }
   return problems;

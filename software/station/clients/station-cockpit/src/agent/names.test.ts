@@ -94,6 +94,7 @@ const facts: StationFacts = {
     { id: 'usbvideo/EA0000001/frames', device: 'usbvideo', type: 'QDT_USB_VIDEO_FRAMES', pointer: null },
     { id: 'hikmicro-thermal/EA0000002', device: 'hikmicro-thermal', type: 'QDT_HIKMICRO_THERMAL', pointer: null },
   ],
+  lamps: [],
   queues: [],
 };
 

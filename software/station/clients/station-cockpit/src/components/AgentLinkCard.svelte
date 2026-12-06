@@ -87,7 +87,7 @@
               <textarea readonly rows="2" value={info.guide} aria-label="Agent link URL with the key" spellcheck="false" onfocus={select}></textarea>
               <button class="copy" onclick={() => copy(info.guide, 'keyed')}>{copied === 'keyed' ? 'Copied' : 'Copy URL'}</button>
             </div>
-            <p class="secret">This URL is the key to this console. Anyone who holds it and reaches this machine's link can arrange the screen and, on sites where Motion is allowed, move servos.</p>
+            <p class="secret">This URL is the key to this console. Anyone who holds it and reaches this machine's link can arrange the screen and, on sites where Motion is allowed, move servos and set the light of a Wi-Fi lamp.</p>
           {/if}
           <p class="label">Endpoint</p>
           <div class="field">

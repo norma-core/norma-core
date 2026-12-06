@@ -140,7 +140,8 @@ export class Holding {
       return fail('"atMs" is when a change is to be made: a moment on the console\'s clock, in milliseconds since the epoch, as "console.nowMs" in every answer gives it');
     }
     if (isMotion(method)) {
-      return fail(`${method} takes no "atMs": motion is made at once, and is never set for a later moment`);
+      // A lamp's light moves nothing, and is a command to a station all the same.
+      return fail(`${method} takes no "atMs": ${method.startsWith('servos.') ? 'motion' : 'a command to a station'} is made at once, and is never set for a later moment`);
     }
     if (!isTimed(method)) {
       return fail(`${method} takes no "atMs": it changes nothing the console shows, so there is nothing to make at a later moment`);

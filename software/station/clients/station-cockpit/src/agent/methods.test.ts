@@ -36,6 +36,7 @@ const station: StationForAgent = {
     { key: 'bus:A|1', label: 'SO-101 leader', model: 'so101', role: 'leader', place: placeOf({ at: { x: 0.4, y: 0, z: 0.35 } }), hidden: false },
   ],
   cameras: [{ key: 'camera:1', label: 'Camera 1', stream: 'video', state: 'live', hidden: false, showing: 'live', picture: null }],
+  lamps: [],
   signals: [{ id: 'system/rx.cpu[0].usage', path: 'system/rx.cpu[0].usage', last: 0.2, min: 0, max: 1 }],
   servos: [],
   lanes: [{ id: 'system/rx.cpu[0].usage' }],
@@ -163,9 +164,10 @@ const fakeServos = (): ServoWorld => ({
   station: () => 'connected',
   frameAgeMs: () => 0,
   fresh: () => true,
-  facts: () => ({ frameId: null, timeMs: null, servoDevices: [], jointQueues: [], mirroring: [], cameras: [], queues: [] }),
+  facts: () => ({ frameId: null, timeMs: null, servoDevices: [], jointQueues: [], mirroring: [], cameras: [], lamps: [], queues: [] }),
   robots: () => station.robots.map((robot) => ({ key: robot.key, label: robot.label, jointMotors: [], device: LINKS.has(robot.key) ? { links: LINKS.get(robot.key)!, motors: [] } : null })),
   enqueue: async () => [],
+  entriesAfter: async () => [],
   note: () => undefined,
 });
 
@@ -900,6 +902,8 @@ const METHOD_NAMES = [
   'servos.pose',
   'servos.plan',
   'servos.release',
+  'lamps.list',
+  'lamps.light',
   'views.list',
   'views.camera',
   'views.view',

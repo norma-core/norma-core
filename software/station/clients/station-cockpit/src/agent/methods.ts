@@ -81,6 +81,12 @@ export interface StationForAgent {
     calibrated?: boolean | null;
   }[];
   /**
+   * Its Wi-Fi lamps: lamps with a controller of their own, which the station
+   * reads and drives over the network. Each by its address, with whether the
+   * station reached it at its last try and its light as last read.
+   */
+  lamps: { lamp: string; online: boolean; light: { mode: string; color: string; brightness: number } | null }[];
+  /**
    * The signals there are, the ones that move most first; a servo's readings
    * are not among them, but in `servos`, a bus at a time: there are many of
    * them, and they would leave no room for the station's own.
@@ -159,6 +165,14 @@ export interface ServoWorld {
   robots(): NamedRobot[];
   /** Appends a command pack to the station's queue. */
   enqueue(queueId: string, packets: readonly Uint8Array[]): Promise<Uint8Array[]>;
+  /**
+   * Every entry a queue of the station was written after the entry `after`,
+   * oldest first, as the station recorded them; with `after` null, its newest
+   * entry alone. What a driver answers a command with is read here: the
+   * frames are the newest at each poll of the live feed, and may hold none of
+   * it.
+   */
+  entriesAfter(queueId: string, after: bigint | null): Promise<{ id: bigint; data: Uint8Array }[]>;
   /** Leaves a line for the person watching, of what an agent just did. */
   note(text: string): void;
 }

@@ -7,6 +7,9 @@
    * new moves and stops one running; it does not release torque, because a
    * joint let go under gravity can fall.
    *
+   * The same switch lets an agent set the light of a Wi-Fi lamp the site's
+   * station reaches: that too is a command to the station, and moves nothing.
+   *
    * Asking is two steps, so a stray click cannot allow motion: the first says
    * what would be allowed, the second confirms it.
    */
@@ -56,6 +59,10 @@
     through a chain of up to 12 poses, at most 64 ticks from one to the next, slowly, inside their calibrated ranges. Allowing it
     moves nothing by itself. Turning it off refuses new moves and stops one running; it does not
     release torque.
+  </p>
+  <p class="lead">
+    Where the site's station reaches a Wi-Fi lamp, allowing motion also lets an agent set that lamp's light: its mode, colour
+    and brightness. It moves nothing of the lamp.
   </p>
 
   <ul class="sites">

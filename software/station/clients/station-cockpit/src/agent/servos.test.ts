@@ -46,6 +46,7 @@ const facts: StationFacts = {
   jointQueues: [],
   mirroring: [],
   cameras: [],
+  lamps: [],
   queues: [{ id: '/ns/st3215/inference', type: 'QDT_ST3215_INFERENCE', state: 'read', error: null }],
 };
 
@@ -61,6 +62,7 @@ function servosFor(allowed: boolean): ServoWorld & { notes: string[] } {
     facts: () => facts,
     robots: () => [{ key: 'bus:SER|/dev/ttyACM0', label: 'Lamp', jointMotors: [1] }],
     enqueue: async () => [],
+    entriesAfter: async () => [],
     note: (text) => {
       notes.push(text);
     },

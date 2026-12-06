@@ -154,6 +154,36 @@ describe('History', () => {
     expect(head).toEqual([null, null, null, 1, 1]);
   });
 
+  it('reads every entry a queue was written after one, in order, and none where there is none', async () => {
+    // Catches an answer missed: a driver writes that it took a command, what became of it, and a reading after, and a
+    // client that looks at the newest entry alone sees the reading and nothing of the command.
+    const station = new MockStation();
+    const queue = 'wifi-lamp/192.0.2.10/rx';
+    const write = (text: string): bigint => station.append(queue, new TextEncoder().encode(text));
+    const said = (entries: { id: bigint; data: Uint8Array }[]): [bigint, string][] => entries.map((entry) => [entry.id, new TextDecoder().decode(entry.data)]);
+    write('reading');
+    const history = new History(await connect(station));
+
+    // Where to read on from: the newest entry alone.
+    expect(said(await history.entriesAfter(queue, null))).toEqual([[0n, 'reading']]);
+    expect(await history.entriesAfter(queue, 0n)).toEqual([]);
+    write('taken');
+    expect(said(await history.entriesAfter(queue, 0n))).toEqual([[1n, 'taken']]);
+    write('succeeded');
+    write('reading after');
+    expect(said(await history.entriesAfter(queue, 0n))).toEqual([
+      [1n, 'taken'],
+      [2n, 'succeeded'],
+      [3n, 'reading after'],
+    ]);
+    // Far behind, the newest are answered, and never an id the queue has not.
+    expect(said(await history.entriesAfter(queue, 0n, 2))).toEqual([
+      [2n, 'succeeded'],
+      [3n, 'reading after'],
+    ]);
+    expect(await history.entriesAfter(queue, 3n)).toEqual([]);
+  });
+
   it('reports a station that has recorded nothing yet', async () => {
     const history = new History(await connect(new MockStation()));
     await expect(history.lastFrameId()).rejects.toMatchObject({ code: 'entry-not-found' });

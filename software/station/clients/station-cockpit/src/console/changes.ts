@@ -32,8 +32,8 @@ export type Maker = 'agent' | 'person' | 'station';
  * plain sentence of what became of it. Only the fields that name the thing
  * are there: a robot by its label where no other of its site has the same
  * and by its key where one has, a station camera likewise, a view and its
- * camera by name, a panel as the tree's line drawing has it (its kind and
- * key), the lanes by their signals' ids (the sentence names them as the
+ * camera by name, a Wi-Fi lamp by its address, a panel as the tree's line
+ * drawing has it (its kind and key), the lanes by their signals' ids (the sentence names them as the
  * lanes show them), a kind of the library by its name.
  */
 export interface Changed {
@@ -41,6 +41,8 @@ export interface Changed {
   robot?: string;
   view?: string;
   camera?: string;
+  /** A Wi-Fi lamp of the site's station, by its address. */
+  lamp?: string;
   panel?: string;
   lanes?: string[];
   kind?: string;
@@ -370,6 +372,7 @@ export function thingSaid(changed: Changed): string {
     changed.robot === undefined ? undefined : `robot ${changed.robot}`,
     changed.view === undefined ? undefined : `view ${changed.view}`,
     changed.camera === undefined ? undefined : `camera ${changed.camera}`,
+    changed.lamp === undefined ? undefined : `lamp ${changed.lamp}`,
     // A bench's panel is its view, which is said already.
     changed.panel === undefined || changed.view !== undefined ? undefined : `panel ${changed.panel}`,
     changed.lanes === undefined ? undefined : changed.lanes.length === 1 ? `lane ${changed.lanes[0]}` : `lanes ${changed.lanes.join(', ')}`,

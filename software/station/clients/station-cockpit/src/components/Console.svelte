@@ -893,7 +893,7 @@
           data-on={model.sites.some((site) => site.motionAllowed) ? 'true' : undefined}
           aria-expanded={motionOpen}
           aria-controls="motion"
-          title="Allow agents to move this console's servos"
+          title="Allow agents to move this console's servos and set its Wi-Fi lamps' light"
           onclick={toggleMotion}>Motion</button>
         <button class="signals" aria-expanded={signalsOpen} aria-controls="signals" onclick={toggleSignals}>
           Signals

@@ -9,6 +9,10 @@ const SIGNAL_WORDS =
   'A signal is its id as console.describe gives it (a servo\'s reading is `<queueId>#buses[<bus>].motors[<id>].<field>`), or the name its lane shows it by ("Lamp shoulder", "Lamp shoulder · current"), or a servo\'s reading as { "robot": "Lamp", "joint": "shoulder", "field"? }, or as { "bus", "motor", "field"? }, "bus" as servos.list shows it (its adapter serial, its key or its port) and "motor" the servo\'s id on it. ' +
   `${ROBOT_WORDS}. "field" is position, place, goal, speed, current, voltage or temperature; position where none is said`;
 
+/** What a Wi-Fi lamp is, and how a call names one: said once, for every method that tells of one. */
+const LAMP_WORDS =
+  'A Wi-Fi lamp is a lamp with a controller of its own, which its station reads and drives over the network. It is named by its address, as its station names it, and is no robot of the bench, whatever a robot there is called';
+
 /** How a call names a panel on the screen: said once, for every verb of the tree that takes one. */
 const PANEL_WORDS =
   'A panel is named as screenshot takes it: by its kind and its key, as a receipt and the line drawing of layout.get name it ("bench", "bench close", "camera camera:top"), by the title it shows on the screen ("Lamp"), or by its kind alone where its site has one of that kind ("timeline"). It is looked for in the site the call names, which travels beside the parameters as "site", and in the first site where it names none';
@@ -26,7 +30,7 @@ const DETAIL_WORDS =
 
 /** What a read's summary and its problems carry beside their words: said once, for every read that has them. */
 const WRONG_WORDS =
-  'what is wrong is console.describe\'s one list narrowed to what this read is about, with how many more things are wrong elsewhere; beside the words, `wrong` has each problem with what it is about as a read names it ("site", and "robot", "joint", "camera" or "panel")';
+  'what is wrong is console.describe\'s one list narrowed to what this read is about, with how many more things are wrong elsewhere; beside the words, `wrong` has each problem with what it is about as a read names it ("site", and "robot", "joint", "camera", "lamp" or "panel")';
 
 /** One servo's reading named among a call's own fields, for every method that takes a signal. */
 const READING_WORDS = 'one servo\'s reading among the call\'s own fields, as { "robot": "Lamp", "joint": "shoulder", "field"? }';
@@ -68,14 +72,14 @@ export const MOST_AHEAD_MS = 10 * 60_000;
 export const METHODS = {
   'agent.describe': {
     params: 'nothing',
-    what: `the methods there are, with what each takes and does. A site is a station with its own bench and recording; the site a call about one is for travels beside its parameters as "site" (an id from console.describe), and where none is named it is the first site's. A call that changes what the console shows answers with the change's receipt, and with nothing of the state after: { "receipt": { "change": its number, "by": "agent", "atMs": when it was made, "doneAtMs": when the screen shows it at rest, "changed": [each thing it altered, named as a read names it, with what became of it] }, "words": the same in a sentence }, and what it could not do in "problems" or "warnings"; what the console is now is read with a read. A call that changed nothing answers no receipt, and says so. A call that changes what the console shows may say when its change is to be made, as "atMs" beside its parameters where "site" is, never among them: a moment on the console's clock in milliseconds since the epoch, as "console.nowMs" gives it, ${MOST_AHEAD_MS / 60_000} minutes ahead at most. It is then held, and answered at once with no receipt: { "waiting": { "atMs", "method", "site"? }, "words" }. At its moment it is made as a call made then would be, checked then and not before, and gets its number then: console.changes lists what is held and says what became of each, console.wait with no change named waits for them, and console.restore drops them. At most ${MOST_HELD} are held, and none outlives the console reloading or restarting. A moment already past is made at once, with a warning of how long ago it was. A read takes no "atMs", and motion never does: servos.move, servos.pose and servos.release are made at once or not at all. Every answer, a refusal too, says beside its result when it is and what state the screen shows: "console": { "nowMs": the console's clock, "change": the number of the latest change, "drawn": the number of the change the screen has drawn, "waiting"?: how many changes are held, where any is }`,
+    what: `the methods there are, with what each takes and does. A site is a station with its own bench and recording; the site a call about one is for travels beside its parameters as "site" (an id from console.describe), and where none is named it is the first site's. A call that changes what the console shows answers with the change's receipt, and with nothing of the state after: { "receipt": { "change": its number, "by": "agent", "atMs": when it was made, "doneAtMs": when the screen shows it at rest, "changed": [each thing it altered, named as a read names it, with what became of it] }, "words": the same in a sentence }, and what it could not do in "problems" or "warnings"; what the console is now is read with a read. A call that changed nothing answers no receipt, and says so. A call that changes what the console shows may say when its change is to be made, as "atMs" beside its parameters where "site" is, never among them: a moment on the console's clock in milliseconds since the epoch, as "console.nowMs" gives it, ${MOST_AHEAD_MS / 60_000} minutes ahead at most. It is then held, and answered at once with no receipt: { "waiting": { "atMs", "method", "site"? }, "words" }. At its moment it is made as a call made then would be, checked then and not before, and gets its number then: console.changes lists what is held and says what became of each, console.wait with no change named waits for them, and console.restore drops them. At most ${MOST_HELD} are held, and none outlives the console reloading or restarting. A moment already past is made at once, with a warning of how long ago it was. A read takes no "atMs", and a command to a station never does: servos.move, servos.pose, servos.release and lamps.light are made at once or not at all. Every answer, a refusal too, says beside its result when it is and what state the screen shows: "console": { "nowMs": the console's clock, "change": the number of the latest change, "drawn": the number of the change the screen has drawn, "waiting"?: how many changes are held, where any is }`,
   },
   'console.describe': {
     params: `{ "robot"?: one of the site's robots, by its label or its key, "camera"?: in place of a robot, one of the site's station cameras, by its label (its panel's title) or its key, ${DETAIL_WORDS} }; the site travels beside the call, and every site is told of where none is named`,
     what:
-      'the console. In "summary": for each site a line of its station (connected or not, how old its readings are), whether Motion is allowed and where its timeline is; its robots by label with what each is, its cameras with what each shows (a thermal one with what its picture measures: "16.8 to 58.9 °C, centre 19.5 °C", or "no temperatures: not calibrated"), and its lanes; the screen in a line; and what is wrong. With a robot named, the site\'s line and that robot; with a camera, the site\'s line and that camera, and in full that camera alone. ' +
-      'What is wrong is one list, the same whichever read answers it, each read narrowing it to what it read: a sentence a problem, and in `wrong` what each is about as a read names it ("site", and "robot", "joint", "camera" or "panel"), so that the next read is of exactly that thing. It is what the console itself judges: a station not connected, readings gone stale, a queue that could not be read or is of a kind it cannot decode, what the bench warns of, a robot not drawn and why, what keeps a servo from being moved (an error, a fault, a voltage under its floor, heat, current at rest, no calibrated range, an old reading), a camera nothing places on the bench or whose panel shows no frame, a panel that shows nothing, a panel that shows less than it holds (smaller than the least its kind needs, or a signals panel with lanes it has no height to draw), with both sizes, a bench view asked for a frustum it does not draw, with why, a site the tree places nowhere. "problems" is only that list, or that nothing is wrong. ' +
-      '"full" is everything: its sites (each a station with its own bench and recording, by its id and label: its endpoint, every queue it showed in its latest frame, its robots and where they stand, its cameras and what each records (light, placed as a `camera`; heat, placed as a `thermal`; or a stream no component shows, placed as nothing), whether each shows live frames or, while the timeline is paused, a recorded one, and what a thermal camera\'s picture measures: the least, the most, the centre and the average of it in degrees Celsius where the camera is calibrated, with the moment of its frame, its signals, the lanes its `signals` component shows, each by its signal\'s id and by the name the lane shows it by (a servo\'s reading by its robot and joint: "Lamp shoulder"), and whether they are the console\'s own choice or as said (`lanesAutomatic`), and what is read off each servo bus: position, place, goal, speed, current, voltage, temperature, a motor at a time), the window, and the layout as it is. A site\'s recording says whether its timeline follows live, the window and cursor, `extent` (the history the console knows) with `extentKnown`, `shapeSampling` (the console is still sampling the shape of that history; it says nothing of what the station writes), and the station\'s clock offset',
+      'the console. In "summary": for each site a line of its station (connected or not, how old its readings are), whether Motion is allowed and where its timeline is; its robots by label with what each is, its cameras with what each shows (a thermal one with what its picture measures: "16.8 to 58.9 °C, centre 19.5 °C", or "no temperatures: not calibrated"), its Wi-Fi lamps with each one\'s light where it has any, and its lanes; the screen in a line; and what is wrong. With a robot named, the site\'s line and that robot; with a camera, the site\'s line and that camera, and in full that camera alone. ' +
+      'What is wrong is one list, the same whichever read answers it, each read narrowing it to what it read: a sentence a problem, and in `wrong` what each is about as a read names it ("site", and "robot", "joint", "camera" or "panel"), so that the next read is of exactly that thing. It is what the console itself judges: a station not connected, readings gone stale, a queue that could not be read or is of a kind it cannot decode, what the bench warns of, a robot not drawn and why, what keeps a servo from being moved (an error, a fault, a voltage under its floor, heat, current at rest, no calibrated range, an old reading), a camera nothing places on the bench or whose panel shows no frame, a Wi-Fi lamp its station cannot reach, a panel that shows nothing, a panel that shows less than it holds (smaller than the least its kind needs, or a signals panel with lanes it has no height to draw), with both sizes, a bench view asked for a frustum it does not draw, with why, a site the tree places nowhere. "problems" is only that list, or that nothing is wrong. ' +
+      '"full" is everything: its sites (each a station with its own bench and recording, by its id and label: its endpoint, every queue it showed in its latest frame, its robots and where they stand, its cameras and what each records (light, placed as a `camera`; heat, placed as a `thermal`; or a stream no component shows, placed as nothing), whether each shows live frames or, while the timeline is paused, a recorded one, and what a thermal camera\'s picture measures: the least, the most, the centre and the average of it in degrees Celsius where the camera is calibrated, with the moment of its frame, its signals, the lanes its `signals` component shows, each by its signal\'s id and by the name the lane shows it by (a servo\'s reading by its robot and joint: "Lamp shoulder"), and whether they are the console\'s own choice or as said (`lanesAutomatic`), and what is read off each servo bus: position, place, goal, speed, current, voltage, temperature, a motor at a time; and its Wi-Fi lamps (`lamps`), each by its address with whether its station reaches it and its light), the window, and the layout as it is. A site\'s recording says whether its timeline follows live, the window and cursor, `extent` (the history the console knows) with `extentKnown`, `shapeSampling` (the console is still sampling the shape of that history; it says nothing of what the station writes), and the station\'s clock offset',
   },
   'console.wait': {
     params: '{ "change"?: the number of a change, as its receipt gives it; where none is named, the latest and every change held for a later moment, "timeout"?: seconds; 5 by default, 0.1 to 120: enough for a change held, or a camera\'s walk to its point, that far ahead }',
@@ -267,6 +271,24 @@ export const METHODS = {
     params: '{ "robot": "Lamp", "joint"?: "shoulder" } or { "bus": "5A00000001", "motor"?: 1 }, named as for servos.move; every servo of the robot, or on the bus, where no joint or motor is named',
     what: 'lets go of a servo: the measured pose is written as the goal, then torque is switched off; the joint may move under gravity after. A motor already free is left alone, since a goal write would arm it. Refused where a person has not allowed motion for the site. The answer names the robot and each joint, with where it was let go in ticks and in degrees by the description (`byDescription`: `fromDeg`, `afterDeg`)',
   },
+  'lamps.list': {
+    params: `{ "lamp"?: one of the site's Wi-Fi lamps, by its address, ${DETAIL_WORDS} }; the site travels beside the call, and every site is listed where none is named`,
+    what:
+      `the Wi-Fi lamps of the site, or of every site where none is named; with a lamp named, that lamp alone. ${LAMP_WORDS}. ` +
+      'In "summary": a line a site (whether Motion is allowed, its station\'s connection, how old its readings are, how many lamps it has), and for each lamp its address and its light: its mode ("off", or the look it shows), its colour and its brightness of 255; or that its station cannot reach it, with what its light last read. Then the modes the lamp knows, which are what lamps.light takes as "mode"; and what is wrong with the lamps. ' +
+      `${WRONG_WORDS}. "problems" is only that. ` +
+      '"full" has beside the words each site with its lamps: `lamp` (the address), `queue` (where its station records it), `online`, and `light` with `ok`, `mode`, `color`, `brightness` and `modes`. A station reads its lamps every few seconds (15 where nothing else is configured), so a light changed at the lamp itself is told after the next reading. A lamp\'s numbers (its joints, temperatures, signal strength) are signals of its queue, read with signals.history',
+  },
+  'lamps.light': {
+    params:
+      '{ "lamp"?: "192.0.2.10", "mode"?: "off", "color"?: "#ffaa00", "brightness"?: 120 }: the lamp by its address, as lamps.list gives it, which may be left out where the site has one lamp; and what its light is to be, one of the three at least. ' +
+      '"mode" is "off", or another of the lamp\'s modes, which turns it on ("solid" is a steady light in its colour; lamps.list gives them all); "color" is "#rrggbb"; "brightness" is 0..255. What is left out stays as the lamp has it: a lamp turned off keeps its colour and brightness for when it is lit again',
+    what:
+      `sets the light of a Wi-Fi lamp: turns it off or on, or gives it a look, a colour or a brightness. ${LAMP_WORDS}. ` +
+      'It is a command to the lamp\'s station, made by a person\'s leave as a move is: refused where a person has not allowed motion for the site. It is made at once, and takes no "atMs". ' +
+      'The console waits for what became of it, 8 s at most. The answer says what the light is now and what it was (`light`, `was`: `mode`, `color`, `brightness`) as the lamp itself answered the command, and anything the lamp took otherwise than asked. A light that changed has a receipt; one that was so already has none, and says so. ' +
+      'Refused, with why, where the station cannot reach the lamp, the lamp has no such mode, the station rejected the command, the lamp did not take it, or the station recorded no answer to it in that time. Only the light is set: nothing here moves a lamp',
+  },
   'views.list': {
     params: 'nothing; the site travels beside the call, and every site is listed where none is named',
     what:
@@ -302,16 +324,18 @@ export const METHODS = {
 } as const;
 
 /**
- * The methods that move servos. Motion is made at once, by a person's leave
- * and under the motion guard: it is never set for a later moment.
+ * The methods that command a station, each made by a person's leave (Motion,
+ * allowed a site at a time): the ones that move servos, under the motion
+ * guard, and the one that sets a lamp's light. Each is made at once: it is
+ * never set for a later moment.
  */
-export const MOTION: readonly (keyof typeof METHODS)[] = ['servos.move', 'servos.pose', 'servos.release'];
+export const MOTION: readonly (keyof typeof METHODS)[] = ['servos.move', 'servos.pose', 'servos.release', 'lamps.light'];
 
 /**
  * The methods that change what the console shows, each answering a receipt:
  * the ones a call may say a moment for ("atMs", beside its parameters), to
- * have its change made then. Every method is one of these, motion, or a
- * read; a new method that changes the screen goes here, or it cannot be
+ * have its change made then. Every method is one of these, a command to a
+ * station (`MOTION`), or a read; a new method that changes the screen goes here, or it cannot be
  * asked for ahead of time.
  */
 export const TIMED: readonly (keyof typeof METHODS)[] = [
@@ -345,7 +369,7 @@ export const TIMED: readonly (keyof typeof METHODS)[] = [
   'views.remove',
 ];
 
-/** Whether a method moves servos. */
+/** Whether a method commands a station, and so is made by a person's leave and at once. */
 export const isMotion = (method: string): boolean => (MOTION as readonly string[]).includes(method);
 
 /** Whether a call of a method may say when its change is to be made. */

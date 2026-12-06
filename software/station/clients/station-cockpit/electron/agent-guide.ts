@@ -280,6 +280,16 @@ export function agentGuide({ url, key, server }: GuideInput): string {
     '',
     'The console is not a safety system: a person must watch anything that moves. Motion is off again whenever the site\'s station is not connected, and after the console is restarted.',
     '',
+    '## Wi-Fi lamps',
+    '',
+    'A station may have Wi-Fi lamps: lamps with a controller of their own, which the station reads and drives over the network. A Wi-Fi lamp is named by its address, as its station names it (`192.0.2.10`). It is no robot of the bench: a robot there may be called "Lamp" and be another thing, an arm on a servo bus that `servos_list` tells of.',
+    '',
+    '- `lamps_list` says each lamp of a site, or of every site: whether its station reaches it, its light (its mode, colour and brightness of 255) and the modes it knows; then what is wrong with the lamps. A station reads a lamp every few seconds, so a light changed at the lamp itself is told after the next reading.',
+    '- `lamps_light` sets a light: `{ "mode": "off" }` turns it off, another of its modes turns it on (`{ "mode": "solid" }` is a steady light in its colour), and `"color"` (`"#rrggbb"`) and `"brightness"` (0-255) give it those; what is left out stays, and an unlit lamp keeps its colour and brightness for when it is lit again. `"lamp"` names the lamp, and may be left out where the site has one.',
+    '- It is a command to a station, so it stands behind Motion as a move does: refused, in words, on a site where a person has not allowed motion. It is made at once and takes no `atMs`.',
+    '- The console waits for what became of the command, 8 s at most, and answers what the light is now and what it was, as the lamp itself answered the command. Refused, with why, where the station cannot reach the lamp, the lamp has no such mode, the lamp did not take the command, or the station recorded no answer to it in that time.',
+    '- Only the light is set. Nothing in the console moves a Wi-Fi lamp: its joints, where it has them, are numbers to read (`signals_history`), and its gestures, poses and torque are not sent.',
+    '',
     '## Views and cameras',
     '',
     "A site's bench can be shown more than once: each view is a bench component with its own key, rectangle and named camera. A camera belongs to the console, not the station; it holds an orbit, or a cinematic shot expanded into one, and any number of views may look through it. Changing the camera moves every view that uses it; a view's own rectangle only changes what that view frames.",
@@ -333,12 +343,12 @@ export function agentGuide({ url, key, server }: GuideInput): string {
       ? [
           '## This page is a key',
           '',
-          'The URL contains the token. It is reachable only from this machine, but anyone on this machine who holds it can arrange the console and, on sites where Motion is allowed, move servos. Paste it only into an agent you trust, and do not share it.',
+          'The URL contains the token. It is reachable only from this machine, but anyone on this machine who holds it can arrange the console and, on sites where Motion is allowed, move servos and set the light of a Wi-Fi lamp. Paste it only into an agent you trust, and do not share it.',
         ]
       : [
           '## This page holds no key',
           '',
-          'Anything on this machine may read this page, and it says only where the key is kept. Whoever holds the key can arrange the console and, on sites where Motion is allowed, move servos: give it only to an agent you trust, and do not share it.',
+          'Anything on this machine may read this page, and it says only where the key is kept. Whoever holds the key can arrange the console and, on sites where Motion is allowed, move servos and set the light of a Wi-Fi lamp: give it only to an agent you trust, and do not share it.',
         ]),
     '',
   );

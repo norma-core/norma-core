@@ -100,7 +100,7 @@ const ok = (result: unknown): AgentAnswer => ({ ok: true, result });
 const fail = (message: string): AgentAnswer => ({ ok: false, error: { message } });
 
 /** The words for a site a call names and the console does not show. */
-function noSite(world: World, site?: string): string {
+export function noSite(world: World, site?: string): string {
   const sites = world.sites().map((entry) => entry.id);
   return site === undefined
     ? 'the console has no site attached; attach a station first'
@@ -690,7 +690,7 @@ function listServos(world: World, params: unknown, site?: string): AgentAnswer {
 }
 
 /** What a call is refused with while a person has not allowed motion for the site. */
-const notAllowed = (at: SiteWorld): string => `motion is not allowed for site ${at.id}; a person must turn it on in the console's Motion panel`;
+export const notAllowed = (at: SiteWorld): string => `motion is not allowed for site ${at.id}; a person must turn it on in the console's Motion panel`;
 
 /**
  * Moves one servo a little, on a site whose motion a person has allowed.

@@ -2,7 +2,7 @@ import { decodeQueueData, type Decoded, type DecodeOptions } from './decoders.js
 import { parseFrame, type Frame, type ParseFrameOptions } from './frame.js';
 import { bytesToId, idToBytes, longToBigint } from './ids.js';
 import { INFERENCE_STATES_QUEUE } from './live.js';
-import { NormFsError, normFsErrorCode, type NormFsClient } from './normfs.js';
+import { NormFsError, normFsErrorCode, type NormFsClient, type ReadEntry } from './normfs.js';
 import { drivers, inference, startups } from './proto/proto.js';
 
 export { INFERENCE_STATES_QUEUE };
@@ -233,6 +233,34 @@ export class History {
   ): Promise<(number | null)[]> {
     const payloads = await this.readPayloads(queueId, queueType, pointers, concurrency);
     return payloads.map((payload) => (payload ? pick(payload) : null));
+  }
+
+  /**
+   * The entries of a queue written after the entry `after`, oldest first, as
+   * the station recorded them: every one, in order. The live feed gives only
+   * the newest frame at each of its polls, so an entry written and followed
+   * by another between two polls is in no frame a client was handed; it is
+   * here. With `after` null, the queue's newest entry alone: where to read on
+   * from.
+   *
+   * The newest entry is read first and then exactly the ids up to it, so
+   * nothing is asked for that the queue does not hold. More than `most`
+   * entries behind, the newest `most` are answered.
+   */
+  async entriesAfter(queueId: string, after: bigint | null, most = 256): Promise<ReadEntry[]> {
+    const last = await this.normfs.readLast(queueId);
+    if (after === null) {
+      return [last];
+    }
+    if (last.id <= after) {
+      return [];
+    }
+    if (last.id === after + 1n) {
+      return [last];
+    }
+    const kept = BigInt(Math.max(1, Math.trunc(most)));
+    const from = last.id - after > kept ? last.id - kept + 1n : after + 1n;
+    return this.normfs.readRange(queueId, idToBytes(from), Number(last.id - from + 1n));
   }
 
   /** The most recent station starts, oldest first. */

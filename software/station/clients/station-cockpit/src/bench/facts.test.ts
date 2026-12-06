@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { deviceOf, nanosOf, queueNames, queuesSaid, readFacts, streamOf, structureOf, undecodableSaid, type FrameLike, type StationFacts } from './facts.ts';
+import { wifi_lamp } from '@normacore/station-client';
+import { deviceOf, lampAddressOf, nanosOf, queueNames, queuesSaid, readFacts, streamOf, structureOf, undecodableSaid, type FrameLike, type StationFacts } from './facts.ts';
 
 /** One frame from a real station with five servo buses, as the client decoded it. */
 const recorded = JSON.parse(readFileSync(new URL('./fixtures/five-buses.json', import.meta.url), 'utf8')) as {
@@ -221,5 +222,63 @@ describe('how a station\'s queues are named and said', () => {
     const back = { id: `${DEVICE}/desk-fan/tx`, type: 'type 98' };
     expect(undecodableSaid([fan], among)).toBe('queue desk-fan/rx (type 99) is of a kind this console cannot decode: what it carries is not shown');
     expect(undecodableSaid([fan, back], among)).toBe('queues desk-fan/rx (type 99) and desk-fan/tx (type 98) are of a kind this console cannot decode: what they carry is not shown');
+  });
+});
+
+describe('a station\'s Wi-Fi lamps', () => {
+  const QUEUE = '/7f3a/wifi-lamp/192.0.2.10/rx';
+  const light = { ok: true, mode: 'solid', color: '#FFAA00', bri: 40, modes: ['off', 'solid', 'breathe'] };
+  /** An entry of a lamp's queue as the client decodes it: a message, with its enum a number and its command's id bytes. */
+  const decoded = (entry: Record<string, unknown>): unknown => wifi_lamp.RxEnvelope.decode(wifi_lamp.RxEnvelope.encode(wifi_lamp.RxEnvelope.fromObject(entry)).finish());
+  const lampOf = (data: unknown, queueId = QUEUE) => readFacts(frameWith([{ queueId, queueType: 'QDT_WIFI_LAMP_RX', data }])).lamps;
+
+  it('reads a lamp from the newest entry of its queue: its address, that it is reached, and its light', () => {
+    const [lamp] = lampOf(decoded({ signalType: 'WIFI_LAMP_STATE', address: '192.0.2.10', online: true, state: { light } }));
+    expect(lamp).toEqual({
+      id: QUEUE,
+      device: '7f3a',
+      address: '192.0.2.10',
+      online: true,
+      signal: 'state',
+      command: null,
+      error: null,
+      // A colour is told in lower case, however the lamp wrote it: what is asked is compared with it.
+      light: { ok: true, mode: 'solid', color: '#ffaa00', brightness: 40, modes: ['off', 'solid', 'breathe'] },
+    });
+  });
+
+  it('says which command an entry is about, and what became of it', () => {
+    const command = { commandId: Uint8Array.from([0, 1, 0xab, 0xff]), target: '192.0.2.10' };
+    const [took] = lampOf(decoded({ signalType: 'WIFI_LAMP_COMMAND_SUCCESS', address: '192.0.2.10', online: true, state: { light }, command }));
+    expect(took).toMatchObject({ signal: 'success', command: '0001abff', error: null });
+    const [failed] = lampOf(decoded({ signalType: 'WIFI_LAMP_COMMAND_FAILED', address: '192.0.2.10', online: false, state: { light }, command, error: 'timed out' }));
+    expect(failed).toMatchObject({ signal: 'failed', command: '0001abff', error: 'timed out', online: false });
+  });
+
+  it('reads the same entry kept as plain JSON, its enum by name and its bytes in base64', () => {
+    // A frame kept in a fixture, or sent across the bridge, is JSON: the facts are the same of it.
+    const [lamp] = lampOf({ signalType: 'WIFI_LAMP_COMMAND_REJECTED', address: '192.0.2.10', online: true, state: { light }, command: { commandId: 'AAGr/w==' }, error: 'invalid light mode' });
+    expect(lamp).toMatchObject({ signal: 'rejected', command: '0001abff', error: 'invalid light mode' });
+  });
+
+  it('has a lamp the station never reached without a light, by the address its queue is named for', () => {
+    // An entry before the first good reading carries no state, and may carry no address.
+    const [lamp] = lampOf(decoded({ signalType: 'WIFI_LAMP_UNREACHABLE', online: false, error: 'connection refused' }));
+    expect(lamp).toMatchObject({ address: '192.0.2.10', online: false, signal: 'unreachable', light: null, error: 'connection refused' });
+    expect(lampAddressOf('wifi-lamp/lamp.local:8080/rx')).toBe('lamp.local:8080');
+    expect(lampAddressOf('/7f3a/wifi-lamp/tx')).toBeNull();
+  });
+
+  it('lists the lamps by address, and none for a station that has none', () => {
+    const both = readFacts(
+      frameWith([
+        { queueId: '/7f3a/wifi-lamp/192.0.2.11/rx', queueType: 'QDT_WIFI_LAMP_RX', data: decoded({ signalType: 'WIFI_LAMP_STATE', address: '192.0.2.11', online: true, state: { light } }) },
+        { queueId: QUEUE, queueType: 'QDT_WIFI_LAMP_RX', data: decoded({ signalType: 'WIFI_LAMP_STATE', address: '192.0.2.10', online: true, state: { light } }) },
+        // What the station recorded of the commands it took is another queue, and no lamp.
+        { queueId: '/7f3a/wifi-lamp/tx', queueType: 'QDT_WIFI_LAMP_TX', data: { target: '192.0.2.10' } },
+      ]),
+    );
+    expect(both.lamps.map((lamp) => lamp.address)).toEqual(['192.0.2.10', '192.0.2.11']);
+    expect(facts.lamps).toEqual([]);
   });
 });

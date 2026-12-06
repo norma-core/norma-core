@@ -33,7 +33,8 @@ station over a real socket and prints its address. `MOCK_PROFILE=rich` gives it
 forty minutes of history and an arm moving, and only then are the rest read:
 `MOCK_ARM_SOURCE=bus` reports the arm through its servo bus as a real station
 does (`MOCK_DEVICES_DIR` serves the robot's files); `MOCK_THERMAL=1` adds a
-thermal camera; `MOCK_STATION_ID` makes a second station differ from the first;
+thermal camera; `MOCK_LAMP=1` adds a Wi-Fi lamp that answers light commands;
+`MOCK_STATION_ID` makes a second station differ from the first;
 `BOARD_ARM=elrobot npm run board` reports the ElRobot instead of the SO-101.
 
 `node scripts/look-station.mjs <station URL> <out dir>` opens the built app
@@ -128,8 +129,8 @@ public/tray/         the app's mark for the tray, in a band and square, at 1x an
 src/
   agent/             the link's half in the page: methods.ts answers calls from a World and link.ts binds it to
                      the console; names.ts (the bench's words), reads.ts (narrowing), problems.ts, bench.ts,
-                     layout.ts, views.ts, servos.ts, plan.ts, signals.ts, held.ts (changes asked ahead),
-                     picture.ts (a panel's picture)
+                     layout.ts, views.ts, servos.ts, plan.ts, lamps.ts, signals.ts, held.ts (changes asked
+                     ahead), picture.ts (a panel's picture)
   console/           ConsoleModel and its sites; the log of changes (changes.ts, changed.ts); the arrangement
                      kept after each (arrangement.ts); the panels as a call names them (panels.ts); a lane
                      resampled for the GPU (trace.ts); how often to draw while nobody looks (pace.ts)
@@ -140,7 +141,8 @@ src/
   session/           StationSession: connecting (probe.ts), the catalogue of signals, live buffers, readings
   bench/             what is on a station, read (facts.ts, models.ts, defaults.ts) and said (document.ts,
                      place.ts, materials.ts); the bench as frames come (bench.ts); degrees, link frames, the
-                     planner (reach.ts), a camera's field, and the guarded servo motion (motion.ts)
+                     planner (reach.ts), a camera's field, the guarded servo motion (motion.ts), and a Wi-Fi
+                     lamp's light (lamp.ts)
   timeline/          the time axis, windows, history reads, the Timeline store; recordings on one clock (merge.ts)
   robot/             URDF and STL readers, which robot a frame is from (identify.ts), posing, following the
                      readings, loading from a station, the ghosts (ghosts/ is generated)
@@ -930,9 +932,9 @@ design/out/          captured boards; generated and not kept
 
 ### Servo motion
 
-The console observes; the one command it sends is a guarded servo move, on a
-site where a person has allowed it. It is not a safety system: a person must
-watch.
+The console observes; the commands it sends are a guarded servo move and a
+Wi-Fi lamp's light (below), each on a site where a person has allowed it. It
+is not a safety system: a person must watch.
 
 - **Motion is a person's to allow, per site.** The Motion panel sets
   `SiteModel.motionAllowed`; it is off at every start and off again whenever the
@@ -985,6 +987,49 @@ watch.
 - **`servos.list` in full** keeps the station's own connection (`station`) apart
   from the freshness of its readings (`readings`, `frameAgeMs`), and reports
   `goal: null` while torque is off, since the goal register is stale then.
+
+### Wi-Fi lamps
+
+A Wi-Fi lamp is a lamp with a controller of its own, which the station's
+`wifi-lamp` driver reads and drives over the network. It is no robot of the
+bench, whatever a robot there is called, and it is named by its address, as
+the station's configuration writes it.
+
+- **A lamp is read from the newest entry of its queue.** `readFacts` makes a
+  `LampFacts` of each `QDT_WIFI_LAMP_RX` entry (`wifi-lamp/<address>/rx`):
+  whether the station reached it, its light, and what the entry is (a reading,
+  a command taken, what became of one). Every entry carries the lamp's whole
+  state. Its numbers are signals like any queue's; its mode and colour are
+  text, and are told by `lamps.list` and `console.describe` only.
+- **Only the light is set, and behind Motion.** `lamps.light` is in `MOTION`
+  (`shared/agent-methods.ts`): the methods that command a station, made by a
+  person's leave and at once, never held for a later moment. The station's
+  queue also takes a gesture, a pose and torque for a lamp, which move it; no
+  code here builds one. Adding any of them is a motion feature, with a guard of
+  its own, and not a field more on `lamps.light`.
+- **The command is confirmed by its id.** `src/bench/lamp.ts` (`setLight`)
+  writes one `STC_WIFI_LAMP_COMMAND` to the `commands` queue beside the lamp's
+  own, with an id of its own, and waits up to `replyMs` (8 s) for the entry of
+  the lamp's queue that carries that id: taken, then succeeded, rejected or
+  failed. The answer is the lamp's, not what was asked.
+- **The answer is read from the lamp's queue, never from the frames.** A
+  station writes a frame for every entry of every queue and skips none. It is
+  the console's live feed (`LiveFeed`, station-client) that takes the newest
+  frame at each of its polls, a few a second from a station far away, so the
+  frames a console was handed need not hold an entry that another followed:
+  the driver reads the lamp again a second after a command. `setLight` reads
+  where the lamp's queue stands, sends the command, and reads every entry
+  written after (`History.entriesAfter`, `ServoWorld.entriesAfter`), in
+  order. A reading that happens to be as asked is not the answer: only the
+  entry with the command's id is. Anything else that must see each entry of a
+  queue reads it the same way.
+- **A lamp the station cannot reach takes no command**, and is a problem of the
+  console's one list, about that lamp (`Problem.lamp`). No other read's
+  problems are of lamps: `narrowed` keeps them out of a read of servos, of the
+  bench, or of a camera.
+- **The sample station has one with `MOCK_LAMP=1`** (`e2e/rich-station.ts`): it
+  reads the commands queue each frame and answers a light command an entry a
+  frame, as the driver does.
 
 ### History reads
 

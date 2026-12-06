@@ -1,6 +1,8 @@
 import { FakeSocket } from '@normacore/station-client/testing';
-import { StationClient, extractSignals, normvla, st3215 } from '@normacore/station-client';
+import { StationClient, extractSignals, normvla, st3215, wifi_lamp } from '@normacore/station-client';
 import { describe, expect, it } from 'vitest';
+import { readFacts } from '../src/bench/facts.ts';
+import { lampCommandsQueue, lightPack } from '../src/bench/lamp.ts';
 import { decodeServo, servoNorm, servoRange } from '../src/bench/servo.ts';
 import { RichStation } from './rich-station.js';
 
@@ -86,5 +88,50 @@ describe('the rich sample station', () => {
     expect(base.rangeMin).toBeGreaterThan(0);
     expect(base.rangeMax).toBeLessThan(4095);
     expect(base.rangeMin).toBeLessThan(base.rangeMax);
+  });
+
+  it('has a Wi-Fi lamp where it is asked to, which takes a light command as a station\'s driver does', async () => {
+    // Catches the sample lamp drifting from what the console reads and writes: its queue, its command and its answer
+    // are the ones a real station's are.
+    const rich = new RichStation(undefined, false, false, true);
+    const at = (n: number): bigint => BigInt(Date.now() + n * 40) * 1_000_000n;
+    const queue = (): string => rich.station.queueIds().find((id) => id.includes('wifi-lamp'))!;
+    /** The lamp as each entry of its queue after one tells of it, oldest first. */
+    const writtenAfter = (after: bigint) => {
+      const told = [];
+      for (let id = after + 1n; id <= rich.station.lastId(queue())!; id += 1n) {
+        told.push(readFacts({ entries: [{ queueId: queue(), queueType: 'QDT_WIFI_LAMP_RX', data: wifi_lamp.RxEnvelope.decode(rich.station.entry(queue(), id)!) }] }).lamps[0]!);
+      }
+      return told;
+    };
+    rich.frame(5 * MINUTE, 1 / 25, { kind: 'take', since: 60 }, at(0));
+    const frame = await firstFrameOf(rich);
+    expect(frame.entries.filter((entry) => entry.error).map((entry) => entry.queueId)).toEqual([]);
+    const lamp = readFacts(frame).lamps[0]!;
+    expect(lamp).toMatchObject({ address: '192.0.2.10', online: true, signal: 'state', light: { mode: 'solid', color: '#ffaa00', brightness: 40 } });
+    expect(lamp.light!.modes).toContain('off');
+
+    // The command as the console writes it, to the queue the console finds for it. By the next frame the queue holds
+    // that it was taken, what became of it and a reading after, and the frame points at the reading: the answer is
+    // the queue's to give.
+    const id = Uint8Array.from([1, 2, 3, 4, 5, 6, 7, 8]);
+    let before = rich.station.lastId(queue())!;
+    rich.station.append(lampCommandsQueue(lamp), lightPack(lamp.address, { mode: 'off', brightness: 12 }, id));
+    rich.frame(5 * MINUTE + 0.04, 1 / 25, { kind: 'take', since: 60 }, at(1));
+    expect(writtenAfter(before)).toMatchObject([
+      { signal: 'command', command: '0102030405060708', light: { mode: 'solid' } },
+      { signal: 'success', command: '0102030405060708', light: { mode: 'off', color: '#ffaa00', brightness: 12 } },
+      { signal: 'state', command: null, light: { mode: 'off', color: '#ffaa00', brightness: 12 } },
+    ]);
+
+    // A mode the lamp has not is the lamp's to refuse, and its light stays.
+    before = rich.station.lastId(queue())!;
+    rich.station.append(lampCommandsQueue(lamp), lightPack(lamp.address, { mode: 'disco' }, Uint8Array.from([9])));
+    rich.frame(5 * MINUTE + 0.08, 1 / 25, { kind: 'take', since: 60 }, at(2));
+    expect(writtenAfter(before)).toMatchObject([
+      { signal: 'command', command: '09' },
+      { signal: 'failed', command: '09', error: "the lamp answered 400: unknown mode 'disco'", light: { mode: 'off' } },
+      { signal: 'state', command: null, light: { mode: 'off' } },
+    ]);
   });
 });

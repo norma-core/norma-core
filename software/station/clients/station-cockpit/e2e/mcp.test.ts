@@ -48,10 +48,10 @@ describe('the console as an MCP server', () => {
     const said = (await answerTo({ jsonrpc: '2.0', id: 3, method: 'tools/list' }, call, server, METHODS)) as { result: { tools: ReturnType<typeof toolsOf> } };
     // Every method but the one that tells of the methods, which MCP has its own way of; and the picture of the screen, which is no method's.
     expect(said.result.tools.map((tool) => tool.name)).toEqual([...Object.keys(METHODS).filter((method) => method !== 'agent.describe').map((method) => method.replace('.', '_')), 'screenshot']);
-    // Forty-two in all. There is one way back, `console_restore`: no tool takes a tree's or a bench's last change back, under any name.
+    // Forty-five in all. There is one way back, `console_restore`: no tool takes a tree's or a bench's last change back, under any name.
     // And one picture, `screenshot`: a view's picture is that with the view's panel, and no tool of its own.
     // A tool is one verb: none takes a list of edits or of operations, and a camera's orbit has the one tool, `views_camera`.
-    expect(said.result.tools).toHaveLength(43);
+    expect(said.result.tools).toHaveLength(45);
     for (const gone of ['layout_undo', 'layout_redo', 'bench_undo', 'bench_redo', 'view_snapshot', 'layout_apply', 'bench_apply', 'bench_orbit']) {
       expect(said.result.tools.map((tool) => tool.name), gone).not.toContain(gone);
     }
@@ -212,6 +212,24 @@ describe('the console as an MCP server', () => {
       annotations: { readOnlyHint: false },
     });
     expect(said.result.tools.find((tool) => tool.name === 'servos_move')!.inputSchema).not.toHaveProperty('required');
+    // A lamp's light is what it is to be, each a plain value, and none required: what is left out stays as the lamp has it.
+    // It is no read, and takes no moment: it is a command to a station, made at once.
+    const lightTool = said.result.tools.find((tool) => tool.name === 'lamps_light')!;
+    expect(lightTool).toMatchObject({
+      inputSchema: {
+        type: 'object',
+        properties: { site, lamp: { type: 'string' }, mode: { type: 'string' }, color: { type: 'string' }, brightness: { type: 'integer', minimum: 0, maximum: 255 } },
+        additionalProperties: false,
+      },
+      annotations: { readOnlyHint: false },
+    });
+    expect(lightTool.inputSchema).not.toHaveProperty('required');
+    expect(lightTool.inputSchema.properties).not.toHaveProperty('atMs');
+    expect(lightTool.description).toContain('refused where a person has not allowed motion for the site');
+    expect(said.result.tools.find((tool) => tool.name === 'lamps_list')).toMatchObject({
+      inputSchema: { type: 'object', properties: { lamp: { type: 'string' }, detail: { enum: ['problems', 'summary', 'full'] } }, additionalProperties: false },
+      annotations: { readOnlyHint: true },
+    });
     expect(said.result.tools.find((tool) => tool.name === 'servos_pose')).toMatchObject({
       inputSchema: {
         type: 'object',
@@ -423,6 +441,11 @@ describe('the console as an MCP server', () => {
     // A robot and a joint by their names, and a step in degrees, travel as they were written: the console finds what they name.
     await callTool('servos_move', { site: 'bench-a', robot: 'Lamp', joint: 'shoulder', byDeg: 5 });
     expect(asked.at(-1)).toEqual({ method: 'servos.move', params: { robot: 'Lamp', joint: 'shoulder', byDeg: 5 }, site: 'bench-a' });
+    // The lamp tools take the site out too; the lamp and what its light is to be travel as parameters.
+    await callTool('lamps_list', { site: 'bench-a' });
+    expect(asked.at(-1)).toEqual({ method: 'lamps.list', params: null, site: 'bench-a' });
+    await callTool('lamps_light', { site: 'bench-a', lamp: '192.0.2.10', mode: 'off' });
+    expect(asked.at(-1)).toEqual({ method: 'lamps.light', params: { lamp: '192.0.2.10', mode: 'off' }, site: 'bench-a' });
     // The view tools take the site out too; the camera and view travel as parameters.
     await callTool('views_list', { site: 'bench-a' });
     expect(asked.at(-1)).toEqual({ method: 'views.list', params: null, site: 'bench-a' });

@@ -48,6 +48,11 @@ export class MockStation {
     return this.tails.get(queueId) ?? null;
   }
 
+  /** One entry of a queue as it was written; undefined where the queue holds none of that id. A mock driver reads what a client wrote with it. */
+  entry(queueId: string, id: bigint): Uint8Array | undefined {
+    return this.queues.get(queueId)?.get(id);
+  }
+
   /** Creates a queue with no entries, as a station does before its first write. */
   ensureQueue(queueId: string): void {
     if (!this.queues.has(queueId)) {

@@ -41,6 +41,7 @@ import { celsiusSaid, type Celsius } from '../../shared/agent-methods.ts';
 import type { ServoWorld, SiteWorld, StationForAgent, World } from './methods.ts';
 import { jointGiven, jointNamed, linkNamed, nameFor, ofRobot, robotNamed, stationCameraNamed, type NamedJoint, type NamedRobot } from './names.ts';
 import { narrowed, problemsOf, wrongSaid, type Problem, type SiteSeen, type Subject } from './problems.ts';
+import { lightSaid } from '../bench/lamp.ts';
 import { undrawn } from './frustums.ts';
 
 /** How much a read answers: only what is wrong, what is needed to decide what to read next, or everything. */
@@ -190,6 +191,7 @@ function seenOf(at: SiteWorld): SiteSeen {
         undrawn: undrawn(camera),
       };
     }),
+    lamps: facts.lamps,
     notes: said.notes,
     configProblems: said.problems,
     viewCameras: at.views().cameras(),
@@ -317,6 +319,11 @@ export function consoleSummary(world: World, scope: Scope): Record<string, unkno
       continue;
     }
     lines.push(`  cameras: ${cameras.join(', ') || 'none'}`);
+    // A station's Wi-Fi lamps, where it has any: most have none, and say nothing of them.
+    const lamps = servos.facts().lamps;
+    if (lamps.length > 0) {
+      lines.push(`  Wi-Fi lamps: ${lamps.map((lamp) => `${lamp.address} (${lamp.online ? '' : 'not reached; last read '}${lamp.light ? `light ${lightSaid(lamp.light)}` : 'light not read yet'})`).join(', ')}`);
+    }
     lines.push(`  lanes${station.lanesAutomatic ? ", the console's choice" : ''}: ${station.lanes.map(laneSaid).join(', ') || 'none'}`);
   }
   if (sites.length === 0) {

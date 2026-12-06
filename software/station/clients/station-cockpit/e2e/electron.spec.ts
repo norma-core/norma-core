@@ -1597,6 +1597,108 @@ test('a person allows agent motion for a site, and the agent lists its servos an
   }
 });
 
+test('an agent reads a Wi-Fi lamp, and sets its light once a person allows motion for the site', async () => {
+  // The sample station has a Wi-Fi lamp, whose driver answers a light command as a station's does: an entry that the
+  // command was taken, then the lamp's answer. Nothing here asks a servo to move.
+  const station = await startStation(1, 'rich', { MOCK_LAMP: '1' });
+  const { app, page, userData } = await launch({ COCKPIT_AGENT: '1' });
+  try {
+    await page.getByLabel('Station address').fill(station.url);
+    await page.getByRole('button', { name: 'Connect' }).click();
+    await expect(page.locator('.state')).toHaveText('live', { timeout: 20_000 });
+
+    const file = path.join(userData, 'agent.json');
+    await expect.poll(() => fs.existsSync(file), { timeout: 10_000 }).toBe(true);
+    const { mcp } = JSON.parse(fs.readFileSync(file, 'utf8')) as { mcp: { url: string; headers: Record<string, string> } };
+    const client = new Client({ name: 'cockpit-e2e-lamp', version: '0' }, { capabilities: {} });
+    await client.connect(new StreamableHTTPClientTransport(new URL(mcp.url), { requestInit: { headers: mcp.headers } }));
+    type Answer = { isError?: boolean; content: { type: string; text?: string }[] };
+    const call = async (name: string, args?: Record<string, unknown>): Promise<Answer> => (await client.callTool({ name, arguments: args })) as Answer;
+    const says = (answer: Answer): string => answer.content[0]?.text ?? '';
+    const jsonOf = (answer: Answer): Record<string, any> => jsonIn(says(answer));
+    const LAMP = '192.0.2.10';
+    type Listed = { sites: { id: string; motion: string; lamps: { lamp: string; online: boolean; light: { mode: string; color: string; brightness: number; modes: string[] } | null }[] }[] };
+
+    // The lamp is read while Motion is off, as every reading is: its address, its light, and the modes it may be asked for.
+    // Its queue is read once its first entry has come, which the first live frame brings.
+    await expect.poll(async () => (jsonOf(await call('lamps_list', FULL)) as Listed).sites[0]?.lamps.length, { timeout: 10_000 }).toBe(1);
+    const listed = await call('lamps_list', FULL);
+    expect(listed.isError, says(listed)).toBeFalsy();
+    expect(says(listed)).toContain(`lamp ${LAMP}: light solid, #ffaa00, brightness 40 of 255`);
+    expect(says(listed)).toContain('its modes: off, solid, breathe, rainbow');
+    const before = (jsonOf(listed) as Listed).sites[0]!;
+    expect(before.motion).toBe('off');
+    expect(before.lamps).toMatchObject([{ lamp: LAMP, online: true, light: { mode: 'solid', color: '#ffaa00', brightness: 40, modes: ['off', 'solid', 'breathe', 'rainbow'] } }]);
+    const site = before.id;
+    // The console's own description says the lamp too, and finds nothing wrong with it.
+    expect(says(await call('console_describe'))).toContain(`Wi-Fi lamps: ${LAMP} (light solid, #ffaa00, brightness 40 of 255)`);
+    expect(jsonOf(await call('lamps_list', { detail: 'problems' })).wrong).toEqual([]);
+
+    // A light is a command to the station: it is refused in words while the person has not allowed motion.
+    const refused = await call('lamps_light', { site, mode: 'off' });
+    expect(refused.isError).toBe(true);
+    expect(says(refused)).toContain('motion is not allowed');
+    // What a call asks is judged before Motion is asked for, since judging sends nothing: a mode the lamp has not is
+    // said with the modes it has, and a way to say "off" that is no field of the call with the way that is.
+    const noMode = await call('lamps_light', { site, mode: 'disco' });
+    expect(noMode.isError).toBe(true);
+    expect(says(noMode)).toContain(`lamp ${LAMP} has no mode "disco"; it has off, solid, breathe, rainbow`);
+    const noLamp = await call('lamps_light', { site, lamp: '192.0.2.99', mode: 'off' });
+    expect(noLamp.isError).toBe(true);
+    expect(says(noLamp)).toContain(`there is no Wi-Fi lamp "192.0.2.99"`);
+    // Nothing was sent: the light reads as it did.
+    expect((jsonOf(await call('lamps_list', FULL)) as Listed).sites[0]!.lamps[0]!.light).toMatchObject({ mode: 'solid', brightness: 40 });
+
+    // The person allows it, in two steps, where they are told what the switch lets an agent do.
+    await page.getByRole('button', { name: 'Motion' }).click();
+    await expect(page.getByText("allowing motion also lets an agent set that lamp's light", { exact: false })).toBeVisible();
+    await page.locator(`[data-site="${site}"]`).getByRole('button', { name: 'Allow motion' }).click();
+    await page.locator(`[data-site="${site}"]`).getByRole('button', { name: 'Confirm allow motion' }).click();
+    await expect(page.locator(`[data-site="${site}"]`).getByRole('button', { name: 'Motion allowed, turn off' })).toBeVisible();
+
+    // The light goes off: the answer is the lamp's own, with what the light was, and the change has a receipt.
+    const off = await call('lamps_light', { site, mode: 'off' });
+    expect(off.isError, says(off)).toBeFalsy();
+    expect(says(off)).toContain(`the light of lamp ${LAMP} is off`);
+    expect(says(off)).toContain('it was solid, #ffaa00, brightness 40 of 255');
+    const wentOff = jsonOf(off);
+    expect(wentOff).toMatchObject({ site, lamp: LAMP, light: { mode: 'off', color: '#ffaa00', brightness: 40 }, was: { mode: 'solid' } });
+    expect(typeof wentOff.receipt?.change).toBe('number');
+    // What the station reads of the lamp after is what the answer said.
+    await expect.poll(async () => (jsonOf(await call('lamps_list', FULL)) as Listed).sites[0]!.lamps[0]!.light?.mode, { timeout: 10_000 }).toBe('off');
+
+    // On again, another colour and dimmer, in one call; what is left out stays, and a light asked to be what it is makes no change.
+    const on = await call('lamps_light', { site, lamp: LAMP, mode: 'solid', color: '#00AAFF', brightness: 12 });
+    expect(on.isError, says(on)).toBeFalsy();
+    expect(jsonOf(on)).toMatchObject({ light: { mode: 'solid', color: '#00aaff', brightness: 12 } });
+    const same = await call('lamps_light', { site, brightness: 12 });
+    expect(same.isError, says(same)).toBeFalsy();
+    expect(says(same)).toContain(`the light of lamp ${LAMP} was already solid, #00aaff, brightness 12 of 255`);
+    expect(jsonOf(same)).not.toHaveProperty('receipt');
+
+    // The log has the two changes, as the agent's, each naming the lamp.
+    const loggedAnswer = await call('console_changes', { since: (wentOff.receipt.change as number) - 1 });
+    const logged = jsonOf(loggedAnswer);
+    const lit = (logged.changes as { by: string; changed: { lamp?: string; said: string }[] }[]).filter((one) => one.changed.some((thing) => thing.lamp === LAMP));
+    expect(lit.map((one) => one.by), says(loggedAnswer)).toEqual(['agent', 'agent']);
+    expect(lit[0]!.changed[0]!.said).toContain('its light is off');
+
+    // It is made at once or not at all, and turning Motion off refuses the next one.
+    const later = await call('lamps_light', { site, mode: 'off', atMs: (logged.console.nowMs as number) + 60_000 });
+    expect(later.isError).toBe(true);
+    expect(says(later)).toContain('lamps.light takes no "atMs": a command to a station is made at once');
+    await page.locator(`[data-site="${site}"]`).getByRole('button', { name: 'Motion allowed, turn off' }).click();
+    const offAgain = await call('lamps_light', { site, mode: 'off' });
+    expect(offAgain.isError).toBe(true);
+    expect(says(offAgain)).toContain('motion is not allowed');
+    expect((jsonOf(await call('lamps_list', FULL)) as Listed).sites[0]!.lamps[0]!.light).toMatchObject({ mode: 'solid', color: '#00aaff', brightness: 12 });
+    await shot(page, '17b-agent-lamp.png');
+  } finally {
+    await app.close();
+    station.stop();
+  }
+});
+
 test('the console is an MCP server: the official client connects, lists the tools, reads the layout, changes the screen and takes it back', async () => {
   // The server is written by hand against the specification; this is the proof that a real client is answered as it expects.
   const station = await startStation(1, 'rich');
@@ -1669,6 +1771,8 @@ test('the console is an MCP server: the official client connects, lists the tool
       'servos_pose',
       'servos_plan',
       'servos_release',
+      'lamps_list',
+      'lamps_light',
       'views_list',
       'views_camera',
       'views_view',
@@ -1676,9 +1780,9 @@ test('the console is an MCP server: the official client connects, lists the tool
       'views_visibility',
       'screenshot',
     ]);
-    // Forty-two, and one way back among them: it takes the number of a change and nothing else. One picture too: a view's is `screenshot` with the view's panel.
+    // Forty-four methods, and one way back among them: it takes the number of a change and nothing else. One picture too: a view's is `screenshot` with the view's panel.
     // Each is one verb: the tree and the bench are changed a verb a call, and no tool takes edits or operations as data.
-    expect(tools).toHaveLength(43);
+    expect(tools).toHaveLength(45);
     for (const verb of tools.filter((tool) => /^(layout|bench)_/.test(tool.name) && tool.name !== 'layout_set')) {
       expect(verb.inputSchema.additionalProperties, verb.name).toBe(false);
       expect(Object.keys(verb.inputSchema.properties ?? {}), verb.name).not.toEqual(expect.arrayContaining(['op']));

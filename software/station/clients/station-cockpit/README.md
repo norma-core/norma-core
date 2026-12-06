@@ -73,6 +73,9 @@ arrange the screen, say what is on the bench, and see the result.
 - **Moves a servo, when a person allows it.** On a site where a person has
   switched Motion on, an agent can move servos a few degrees at a time, slowly
   and under watch. See [Servo motion](#servo-motion).
+- **Sets a Wi-Fi lamp's light, when a person allows it.** Behind the same Motion
+  switch, an agent can turn a lamp's light off or on and give it a colour and a
+  brightness. See [Wi-Fi lamps](#wi-fi-lamps).
 - **Tells you when it cannot.** A station of another protocol version, an
   address that is not one, a station that is unreachable: each is said in words,
   and nothing is retried that cannot succeed.
@@ -95,7 +98,9 @@ platform and offline.
 - Let a person correct what the bench is taken to be on the screen. For now that
   goes through the agent link.
 - Let what one station reports make another act, or link sites in any other way.
-- Send a station anything but the guarded servo move.
+- Send a station anything but the guarded servo move and a Wi-Fi lamp's light.
+- Show a Wi-Fi lamp on the screen, or move one. Its light is read and set over
+  the agent link; its numbers are signals like any other.
 - Change a robot's description; it uses what the station serves. There is no
   description of the Dogzilla in the repository, so it is not drawn.
 - Find stations on the network; you type an address.
@@ -187,7 +192,8 @@ agent on this machine reads it from there. The page answers only a request made
 to `127.0.0.1` or `localhost` with no `Origin`, so a web page cannot read it.
 
 The key is the token. Anyone who holds it can arrange the screen and, on sites
-where Motion is allowed, move servos. For an agent that cannot read the file,
+where Motion is allowed, move servos and set the light of a Wi-Fi lamp. For an
+agent that cannot read the file,
 **Show MCP info** under the URL gives the guide URL with the key in it,
 `http://127.0.0.1:<port>/agent/<token>`, which is reachable only from this
 machine as well.
@@ -320,6 +326,18 @@ says where each joint is, which way more ticks move it, and what keeps a servo
 from being moved. A move is refused on a site where motion is not allowed.
 
 The console is not a safety system: a person must watch.
+
+## Wi-Fi lamps
+
+A station with the `wifi-lamp` driver has lamps with a controller of their own,
+each named by its address. `lamps.list` says each one's light and the modes it
+knows, and `lamps.light` sets it: `{ "mode": "off" }` turns it off, another
+mode turns it on, and a colour and a brightness may be given with either.
+
+Setting a light is a command to the station, so it stands behind the same
+**Motion** switch as a move, and is refused where that is off. The console waits
+for the lamp's answer and says what the light is now and what it was. Only the
+light is set: nothing here moves a Wi-Fi lamp.
 
 ## Develop
 

@@ -64,6 +64,7 @@ const facts = {
   jointQueues: [],
   mirroring: [],
   cameras: [],
+  lamps: [],
   queues: [],
 } as unknown as StationFacts;
 

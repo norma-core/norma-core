@@ -3,9 +3,10 @@ import { decodeServo, servoRange, type ServoRange, type ServoState } from './ser
 
 /**
  * What a station has, read from one frame and nothing else: its servo buses
- * and the motors on them, the mirroring it is configured for, its cameras and
- * what became of each queue. Plain data, so it can be described to a person or
- * an agent, kept, compared and tested without a station.
+ * and the motors on them, the mirroring it is configured for, its cameras,
+ * its Wi-Fi lamps and what became of each queue. Plain data, so it can be
+ * described to a person or an agent, kept, compared and tested without a
+ * station.
  *
  * A bus is the station's own way of grouping servos: one serial port with the
  * motors it found on it. The station lists a bus's motors in the order it
@@ -94,6 +95,48 @@ export interface CameraFacts {
   pointer: string | null;
 }
 
+/**
+ * What the newest entry of a lamp's queue is: a reading of the lamp, a command
+ * the station took for it, what became of a command, or a read that failed.
+ */
+export type LampSignal = 'state' | 'command' | 'success' | 'rejected' | 'failed' | 'unreachable' | 'unknown';
+
+/** A lamp's light as the lamp says it. */
+export interface LampLightFacts {
+  /** Whether the lamp's ring answers its controller. */
+  ok: boolean;
+  /** The look it shows: "off", "solid", or another of the lamp's own modes. */
+  mode: string;
+  /** Its colour as "#rrggbb", in lower case; "" where the lamp says none. */
+  color: string;
+  /** From 0 to 255. */
+  brightness: number;
+  /** The modes the lamp knows, as it lists them; none where it lists none. */
+  modes: string[];
+}
+
+/**
+ * A lamp with a controller of its own, which the station reads and drives over
+ * the network (the `wifi-lamp` driver). Every entry of its queue carries its
+ * whole state, so the newest one is the lamp as the station last knew it.
+ */
+export interface LampFacts {
+  /** The queue its readings and the answers to its commands are recorded to. */
+  id: string;
+  device: string;
+  /** Its address as the station's configuration writes it: what the station names it by, and what a command for it says. */
+  address: string;
+  /** Whether the station reached it the last time it tried. */
+  online: boolean;
+  signal: LampSignal;
+  /** The command the newest entry is about, by its id in hex; null for a reading. */
+  command: string | null;
+  /** What went wrong, as the station says it; null where nothing did. */
+  error: string | null;
+  /** Its light as last read; null until the station has read the lamp once. */
+  light: LampLightFacts | null;
+}
+
 export interface StationFacts {
   frameId: string | null;
   /** Station wall-clock time of the frame, in milliseconds. */
@@ -102,6 +145,7 @@ export interface StationFacts {
   jointQueues: JointQueueFacts[];
   mirroring: MirroringFacts[];
   cameras: CameraFacts[];
+  lamps: LampFacts[];
   queues: QueueFacts[];
 }
 
@@ -114,7 +158,7 @@ export interface FrameLike {
 
 type Record_ = Record<string, unknown>;
 
-export const NO_FACTS: StationFacts = { frameId: null, timeMs: null, servoDevices: [], jointQueues: [], mirroring: [], cameras: [], queues: [] };
+export const NO_FACTS: StationFacts = { frameId: null, timeMs: null, servoDevices: [], jointQueues: [], mirroring: [], cameras: [], lamps: [], queues: [] };
 
 function record(value: unknown): Record_ {
   return typeof value === 'object' && value !== null ? (value as Record_) : {};
@@ -274,6 +318,50 @@ function readMirroring(data: Record_): MirroringFacts[] {
   return out;
 }
 
+/** The names of a lamp's signals, as the protocol numbers them. */
+const LAMP_SIGNALS: readonly LampSignal[] = ['unknown', 'state', 'command', 'success', 'rejected', 'failed', 'unreachable'];
+const LAMP_SIGNAL_NAMES: Record<string, LampSignal> = {
+  WIFI_LAMP_STATE: 'state',
+  WIFI_LAMP_COMMAND: 'command',
+  WIFI_LAMP_COMMAND_SUCCESS: 'success',
+  WIFI_LAMP_COMMAND_REJECTED: 'rejected',
+  WIFI_LAMP_COMMAND_FAILED: 'failed',
+  WIFI_LAMP_UNREACHABLE: 'unreachable',
+};
+
+/** A lamp's address as its queue is named for it: `wifi-lamp/<address>/rx`; null for a queue named another way. */
+export function lampAddressOf(queueId: string): string | null {
+  return /(?:^|\/)wifi-lamp\/(.+)\/rx$/.exec(queueId)?.[1] ?? null;
+}
+
+/** A lamp as one entry of its queue tells of it, decoded: a frame's newest, or any other the station recorded. */
+export function readLamp(queueId: string, data: Record_): LampFacts {
+  const state = record(data.state);
+  const light = record(state.light);
+  const signal = typeof data.signalType === 'string' ? LAMP_SIGNAL_NAMES[data.signalType] : LAMP_SIGNALS[numberOf(data.signalType) ?? 0];
+  return {
+    id: queueId,
+    device: deviceOf(queueId),
+    address: textOf(data.address) ?? lampAddressOf(queueId) ?? queueId,
+    online: data.online === true,
+    signal: signal ?? 'unknown',
+    // An entry that is about no command carries none, or an empty id.
+    command: hexOf(record(data.command).commandId) || null,
+    error: textOf(data.error),
+    // A lamp the station has not read yet has no state, and so no light to tell of.
+    light:
+      data.state === undefined || data.state === null || state.light === undefined || state.light === null
+        ? null
+        : {
+            ok: light.ok === true,
+            mode: textOf(light.mode) ?? '',
+            color: (textOf(light.color) ?? '').toLowerCase(),
+            brightness: numberOf(light.bri) ?? 0,
+            modes: (Array.isArray(light.modes) ? light.modes : []).filter((mode): mode is string => typeof mode === 'string' && mode !== ''),
+          },
+  };
+}
+
 /** Everything a frame says about the station. */
 export function readFacts(frame: FrameLike): StationFacts {
   const stampNs = nanosOf(frame.localStampNs);
@@ -281,6 +369,7 @@ export function readFacts(frame: FrameLike): StationFacts {
   const jointQueues: JointQueueFacts[] = [];
   const mirroring: MirroringFacts[] = [];
   const cameras: CameraFacts[] = [];
+  const lamps: LampFacts[] = [];
   const queues: QueueFacts[] = [];
 
   for (const entry of frame.entries) {
@@ -294,6 +383,8 @@ export function readFacts(frame: FrameLike): StationFacts {
       mirroring.push(...readMirroring(data));
     } else if (CAMERA_TYPES.test(type)) {
       cameras.push({ id: entry.queueId, device: deviceOf(entry.queueId), type, pointer: hexOf(entry.ptr) });
+    } else if (type === 'QDT_WIFI_LAMP_RX' && entry.data) {
+      lamps.push(readLamp(entry.queueId, data));
     } else if (entry.data && isNormvlaQueue(entry.queueId)) {
       jointQueues.push({ id: entry.queueId, servos: Array.isArray(data.joints) ? data.joints.length : 0 });
     }
@@ -312,6 +403,7 @@ export function readFacts(frame: FrameLike): StationFacts {
     jointQueues,
     mirroring,
     cameras,
+    lamps: lamps.toSorted((first, second) => (first.address < second.address ? -1 : first.address > second.address ? 1 : 0)),
     queues,
   };
 }

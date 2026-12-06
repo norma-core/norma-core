@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises';
 import { createServer, type RequestListener } from 'node:http';
 import path from 'node:path';
 import { WebSocketServer } from 'ws';
-import { drivers, hikmicro, idToUintN, ina226, normvla, st3215, startups, sysinfo } from '@normacore/station-client';
+import { commands, drivers, hikmicro, idToUintN, ina226, normvla, st3215, startups, sysinfo, wifi_lamp } from '@normacore/station-client';
 import { MockStation, indexFrame } from '@normacore/station-client/testing';
 import { ARMS, ArmMotion, type Arm, type ArmId, type ServoState } from './robot-arm.js';
 
@@ -30,6 +30,14 @@ function pack<M extends { fromObject(object: Record<string, unknown>): T; encode
  * With `MOCK_THERMAL=1` a HikMicro thermal camera records too, as a real
  * station with one does: one raw frame, stored with its runtime block, every
  * few live frames, and a record of the device that holds no calibration.
+ *
+ * With `MOCK_LAMP=1` a Wi-Fi lamp records too, as a station with one does: a
+ * reading of it every so many frames (every two seconds while live), and an
+ * answer to each light command written to the station's commands queue, as
+ * the `wifi-lamp` driver answers one. The answer and a reading after it are
+ * written before the next frame, so no frame points at the answer: it is in
+ * the lamp's queue, where a client must read it. A light is all it takes:
+ * this lamp has no joints.
  *
  * With `MOCK_STATION_ID=<name>` the station has an instance id, as a real one
  * does: its device queues are named `/<name>/…`, and its bus adapter and its
@@ -70,6 +78,15 @@ const THERMAL_RUNTIME_BYTES = 2048;
 /** A live thermal frame goes in every so many live frames. */
 const THERMAL_EVERY = 5;
 const POWER = inStation('ina226');
+/** A Wi-Fi lamp, as the station names its queue: by the address its configuration writes. The address is one kept for examples. */
+const LAMP_ADDRESS = '192.0.2.10';
+const LAMP = inStation(`wifi-lamp/${LAMP_ADDRESS}/rx`);
+/** Where a station's drivers take commands from. */
+const COMMANDS = inStation('commands');
+/** The looks the sample lamp knows: a few of a real lamp's. */
+const LAMP_MODES = ['off', 'solid', 'breathe', 'rainbow'];
+/** A reading of the lamp goes in every so many frames: every two seconds while live. */
+const LAMP_EVERY = 50;
 const INDEX = 'inference-states';
 const STARTUPS = 'startups';
 
@@ -160,6 +177,8 @@ export class RichStation {
     readonly armOnBus = false,
     /** Whether a thermal camera records too, as a real station with a HikMicro one does: while live only, its frames being large. */
     readonly thermal = false,
+    /** Whether a Wi-Fi lamp records too, and takes light commands. */
+    readonly lamp = false,
   ) {
     this.motion = new ArmMotion(arm);
   }
@@ -206,6 +225,76 @@ export class RichStation {
       }),
     );
     return this.thermalNewest;
+  }
+
+  /** The sample lamp's light, as the lamp would say it. */
+  private readonly lampLight = { ok: true, mode: 'solid', color: '#ffaa00', bri: 40 };
+  /** The newest entry of the lamp's queue, which every live frame points at. */
+  private lampNewest: bigint | null = null;
+  /** The newest entry of the commands queue this lamp has taken. */
+  private lampTaken: bigint | null = null;
+  /** What the lamp's driver writes before the next frame: that it took a command, and what became of it. */
+  private readonly lampToWrite: Array<(stamp: string) => Record<string, unknown>> = [];
+
+  /** An entry of the lamp's queue: every one carries the lamp's whole state. */
+  private lampEntry(stamp: string, signalType: wifi_lamp.WifiLampSignalType, more: Record<string, unknown> = {}): Record<string, unknown> {
+    return {
+      monotonicStampNs: stamp,
+      localStampNs: stamp,
+      appStartId: '2',
+      signalType,
+      address: LAMP_ADDRESS,
+      online: true,
+      state: { torque: false, light: { ...this.lampLight, modes: LAMP_MODES }, wifiRssi: -52, uptimeS: Math.round(this.frames / LIVE_FPS), appVersion: '1.0.0' },
+      ...more,
+    };
+  }
+
+  /**
+   * The light commands written to the commands queue since the last frame,
+   * answered as the `wifi-lamp` driver answers one: an entry that the command
+   * was taken, then what became of it, each with the command's id. A mode the
+   * lamp has not is refused by the lamp; a command that sets no light is
+   * rejected, since this lamp takes nothing else.
+   */
+  private takeLampCommands(): void {
+    const station = this.station;
+    const last = station.lastId(COMMANDS);
+    if (last === null) {
+      return;
+    }
+    for (let id = (this.lampTaken ?? -1n) + 1n; id <= last; id += 1n) {
+      const data = station.entry(COMMANDS, id);
+      if (!data) {
+        continue;
+      }
+      for (const command of commands.StationCommandsPack.decode(data).commands) {
+        if (command.type !== drivers.StationCommandType.STC_WIFI_LAMP_COMMAND || !command.body) {
+          continue;
+        }
+        const asked = wifi_lamp.Command.decode(command.body);
+        if (asked.target !== '' && asked.target !== LAMP_ADDRESS) {
+          continue;
+        }
+        const sent = { commandId: command.commandId, target: LAMP_ADDRESS, command: asked.toJSON() };
+        this.lampToWrite.push((stamp) => this.lampEntry(stamp, wifi_lamp.WifiLampSignalType.WIFI_LAMP_COMMAND, { command: sent }));
+        this.lampToWrite.push((stamp) => {
+          const light = asked.light;
+          if (!light) {
+            return this.lampEntry(stamp, wifi_lamp.WifiLampSignalType.WIFI_LAMP_COMMAND_REJECTED, { command: sent, error: 'the sample lamp takes a light and nothing else' });
+          }
+          const mode = light.mode ?? '';
+          if (mode !== '' && !LAMP_MODES.includes(mode)) {
+            return this.lampEntry(stamp, wifi_lamp.WifiLampSignalType.WIFI_LAMP_COMMAND_FAILED, { command: sent, error: `the lamp answered 400: unknown mode '${mode}'` });
+          }
+          this.lampLight.mode = mode === '' ? this.lampLight.mode : mode;
+          this.lampLight.color = (light.color ?? '') === '' ? this.lampLight.color : (light.color ?? '');
+          this.lampLight.bri = light.setBri ? (light.bri ?? 0) : this.lampLight.bri;
+          return this.lampEntry(stamp, wifi_lamp.WifiLampSignalType.WIFI_LAMP_COMMAND_SUCCESS, { command: sent });
+        });
+      }
+    }
+    this.lampTaken = last;
   }
 
   private noise(): number {
@@ -343,6 +432,22 @@ export class RichStation {
       }
     }
 
+    // A Wi-Fi lamp is read by its driver now and then, and answers a command in between. A command's entries and the
+    // reading the driver takes after it are all written before this frame, which points at the newest: the reading.
+    // A real station writes a frame for each, and a client's live feed takes the newest at each poll, which comes to
+    // the same: the answer is in the queue, and need be in no frame a client was handed.
+    if (this.lamp) {
+      this.takeLampCommands();
+      const answered = this.lampToWrite.splice(0);
+      const reading = (at: string) => this.lampEntry(at, wifi_lamp.WifiLampSignalType.WIFI_LAMP_STATE);
+      for (const write of [...answered, ...(answered.length > 0 || this.lampNewest === null || this.frames % LAMP_EVERY === 0 ? [reading] : [])]) {
+        this.lampNewest = station.append(LAMP, pack(wifi_lamp.RxEnvelope, write(stamp)));
+      }
+      if (this.lampNewest !== null) {
+        pointers.push({ queueId: LAMP, queueType: Q.QDT_WIFI_LAMP_RX, ptr: this.lampNewest });
+      }
+    }
+
     const index = station.append(INDEX, indexFrame(pointers, stampNs));
     this.frames += 1;
 
@@ -437,7 +542,7 @@ export async function serveRichStation(port = 0): Promise<() => Promise<void>> {
   if (!(requested in ARMS)) {
     throw new Error(`MOCK_ARM=${process.env.MOCK_ARM} is not a robot the viewer describes; one of: ${Object.keys(ARMS).join(', ')}`);
   }
-  const rich = new RichStation(ARMS[requested], process.env.MOCK_ARM_SOURCE === 'bus', process.env.MOCK_THERMAL === '1');
+  const rich = new RichStation(ARMS[requested], process.env.MOCK_ARM_SOURCE === 'bus', process.env.MOCK_THERMAL === '1', process.env.MOCK_LAMP === '1');
   rich.recordHistory();
 
   const files = process.env.MOCK_DEVICES_DIR ? createServer(serveViewerFiles(path.resolve(process.env.MOCK_DEVICES_DIR))) : undefined;
