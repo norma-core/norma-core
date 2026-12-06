@@ -1,3 +1,4 @@
+use crate::cloud::enrollment::Enrollment;
 use crate::web::content_encoding;
 use bytes::Bytes;
 use http_body_util::{BodyExt, Empty, Full, combinators::BoxBody};
@@ -22,7 +23,7 @@ fn empty() -> BoxBody<Bytes, hyper::Error> {
         .boxed()
 }
 
-fn full<T: Into<Bytes>>(chunk: T) -> BoxBody<Bytes, hyper::Error> {
+pub(super) fn full<T: Into<Bytes>>(chunk: T) -> BoxBody<Bytes, hyper::Error> {
     Full::new(chunk.into())
         .map_err(|never| match never {})
         .boxed()
@@ -31,12 +32,14 @@ fn full<T: Into<Bytes>>(chunk: T) -> BoxBody<Bytes, hyper::Error> {
 struct WebServer {
     normfs: Arc<NormFS>,
     static_path_override: Option<PathBuf>,
+    enrollment: Enrollment,
 }
 
 // Routes taken from `software/station/clients/station-viewer/src/App.tsx`.
-const SPA_ROUTE_ALLOWLIST: [&str; 4] = [
+const SPA_ROUTE_ALLOWLIST: [&str; 5] = [
     "/",
     "/history",
+    "/cloud-setup",
     "/st3215-bus-calibration",
     "/st3215-bind-motors",
 ];
@@ -77,7 +80,11 @@ impl WebServer {
     async fn handle_client(
         self: Arc<Self>,
         mut req: Request<Incoming>,
+        local: std::net::SocketAddr,
     ) -> Result<Response<BoxBody<Bytes, hyper::Error>>, Box<dyn Error + Send + Sync>> {
+        if req.uri().path() == "/api/cloud-setup" {
+            return Ok(super::enrollment::handle(&self.enrollment, req, local).await);
+        }
         if fastwebsockets::upgrade::is_upgrade_request(&req) {
             let (response, fut) = fastwebsockets::upgrade::upgrade(&mut req)?;
             let normfs = self.normfs.clone();
@@ -245,11 +252,13 @@ pub async fn start_server(
     normfs: Arc<NormFS>,
     shutdown: Arc<AtomicBool>,
     static_path_override: Option<PathBuf>,
+    enrollment: Enrollment,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
     log::info!("WebSocket server listening on {}", listener.local_addr()?);
     let server = Arc::new(WebServer {
         normfs,
         static_path_override,
+        enrollment,
     });
 
     loop {
@@ -270,9 +279,16 @@ pub async fn start_server(
                     if let Err(e) = stream.set_nodelay(true) {
                         log::warn!("failed to set TCP_NODELAY: {e}");
                     }
+                    let local = match stream.local_addr() {
+                        Ok(local) => local,
+                        Err(error) => {
+                            log::warn!("Could not identify station listener address: {error}");
+                            continue;
+                        }
+                    };
                     let server = server.clone();
                     let hyper_service =
-                        hyper::service::service_fn(move |req: Request<Incoming>| server.clone().handle_client(req));
+                        hyper::service::service_fn(move |req: Request<Incoming>| server.clone().handle_client(req, local));
 
                     tokio::spawn(async move {
                         if let Err(e) = auto::Builder::new(TokioExecutor::new())

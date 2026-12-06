@@ -118,6 +118,10 @@ struct Args {
     #[arg(long, num_args = 0..=1, default_missing_value = "0.0.0.0:8889")]
     web: Option<String>,
 
+    /// NormaCore Cloud origin for local sign-in and station setup.
+    #[arg(long, default_value = cloud::enrollment::CLOUD_ORIGIN)]
+    cloud_origin: String,
+
     /// Local filesystem directory whose contents are served in place of the
     /// matching path embedded into this binary at build time (e.g. an
     /// override at `<DIR>/devices/elrobot/elrobot_follower.urdf` replaces the
@@ -1375,10 +1379,17 @@ async fn start_services(
         let normfs_clone = station.normfs.clone();
         let web_shutdown_clone = web_shutdown.clone();
         let static_path = args.static_path.clone();
+        let enrollment =
+            cloud::enrollment::Enrollment::new(args.config.clone(), &args.cloud_origin)?;
         web_server_handle = Some(tokio::spawn(async move {
-            if let Err(e) =
-                web::server::start_server(listener, normfs_clone, web_shutdown_clone, static_path)
-                    .await
+            if let Err(e) = web::server::start_server(
+                listener,
+                normfs_clone,
+                web_shutdown_clone,
+                static_path,
+                enrollment,
+            )
+            .await
             {
                 log::error!("Web server error: {}", e);
             }

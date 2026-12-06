@@ -45,7 +45,7 @@ function Navigation() {
             className="h-8 logo-first-load logo-invert opacity-80 transition-opacity duration-200 group-hover:opacity-100"
           />
         </Link>
-        <nav className="flex gap-4">
+        <nav className="flex gap-1 sm:gap-4">
           <Link
             to="/"
             className={`px-3 py-1 rounded text-sm font-medium transition-colors ${
@@ -66,6 +66,18 @@ function Navigation() {
           >
             History
           </Link>
+          {!isElectron() && (
+            <Link
+              to="/cloud-setup"
+              className={`px-3 py-1 rounded text-sm font-medium transition-colors ${
+                isActive("/cloud-setup")
+                  ? "bg-accent-success-bg text-text-primary"
+                  : "text-text-secondary hover:text-text-primary hover:bg-surface-tertiary"
+              }`}
+            >
+              Cloud
+            </Link>
+          )}
         </nav>
 
         <button

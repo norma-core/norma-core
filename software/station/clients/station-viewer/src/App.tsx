@@ -7,6 +7,7 @@ import { isElectron } from '@/utils/platform';
 const Router = isElectron() ? HashRouter : BrowserRouter;
 
 const HomePage = lazy(() => import('./pages/HomePage'));
+const CloudSetupPage = lazy(() => import('./pages/CloudSetupPage'));
 const HistoryPage = lazy(() => import('./pages/HistoryPage'));
 const St3215MotorConfigPage = lazy(() => import('./pages/St3215MotorConfigPage'));
 const St3215BusCalibrationPage = lazy(() => import('./pages/St3215BusCalibrationPage'));
@@ -19,6 +20,7 @@ function App() {
         <Routes>
           <Route element={<MainLayout />}>
             <Route path="/" element={<HomePage />} />
+            <Route path="/cloud-setup" element={<CloudSetupPage />} />
             <Route path="/history" element={<HistoryPage />} />
           </Route>
           <Route path="/st3215-bus-calibration" element={<St3215BusCalibrationPage />} />

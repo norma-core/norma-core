@@ -1,4 +1,7 @@
 mod connect;
+pub(crate) mod enrollment;
+#[cfg(test)]
+mod enrollment_tests;
 mod register;
 
 use std::sync::Arc;

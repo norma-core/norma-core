@@ -522,9 +522,19 @@ MIT - See [LICENSE](LICENSE)
 
 ## NormaCore Cloud connection
 
-Station can register its NormFS identity and maintain an outbound WebSocket to
-NormaCore Cloud. No inbound port or VPN to the station is required. Add this to
-its existing YAML configuration:
+Open the station web interface using its IP address and choose **Cloud**. Sign
+in with the code sent to your Cloud account email. If you have more than one
+eligible workspace, select the workspace for this station. Setup creates a
+`station`-tagged token with station read-write access and adds storage access
+if you enabled cloud storage. Restart the station after it saves the settings.
+
+If setup loses the token response, use **Resume setup**. The station saves the
+original request next to its configuration with private file permissions and
+recovers for up to 23 hours. If recovery expires, check and revoke any token
+issued for that setup in Cloud before removing the pending setup file.
+
+Station maintains an outbound WebSocket to NormaCore Cloud. Existing installations
+can also configure the same settings directly in YAML:
 
 ```yaml
 cloud:
@@ -536,7 +546,7 @@ cloud:
 ```
 
 The token needs **Station read-write** permission. Registration assigns the station
-to the token's team and proves ownership using the existing NormFS identity;
+to the token's team and proves ownership with the station's ML-DSA-65 key;
 keep the station data directory when restarting. Optional `upload: true` also
 requires the token's **Storage** permission. It uploads through
 `/s/storage/v1/` using that same token, without S3 gateway credentials. Protect
@@ -548,8 +558,9 @@ Do not enable both `cloud.upload` and an active `cloud-offload` S3 backend.
 Existing local TCP/WebSocket access and legacy S3 configurations keep working.
 
 Other applications connect to `wss://cloud.normacore.dev/stations/<station-id>`
-with `Authorization: Bearer <their saved API token>`. The station ID is its existing
-64-character hexadecimal NormFS identity, also shown in the cloud station list.
+with `Authorization: Bearer <their saved API token>`. The relay ID is derived from the station’s ML-DSA public key and appears as 64
+lowercase hexadecimal characters in the cloud station list. NormFS still uses
+its existing instance ID for local queues and stored files.
 Client tokens must belong to the same team and have Station read-only or
 read-write permission. These sockets carry the normal binary NormFS protocol;
 cloud rejects write messages on read-only connections. This does not add remote
