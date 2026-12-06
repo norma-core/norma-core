@@ -188,6 +188,23 @@ def projection_layout_negative_controls(gate, mathlib, source, layout, build):
     )
 
 
+def swept_scene_negative_controls(gate, mathlib, source, scene, build):
+    """Reject omitted pairs and self-pair indexes in the scene certificate."""
+    mutations = {
+        "swept_scene_omitted_new_pair": (
+            "hPair : scene.PairCertified scene.pairs[n]",
+            "hPair : True",
+        ),
+        "swept_scene_allowed_self_pair": (
+            "    pair.1 ≠ pair.2 ∧",
+            "    True ∧",
+        ),
+    }
+    return theorem_negative_controls(
+        gate, mathlib, source, scene, build, mutations, "Swept scene"
+    )
+
+
 def theorem_negative_controls(gate, mathlib, source, fragment, build, mutations, label):
     if source.count(fragment.strip()) != 1:
         raise ValueError(
@@ -250,6 +267,7 @@ def main():
         (HERE / "math/CollisionCertificate.lean", "NormaCollision"),
         (HERE / "math/SweptCertificate.lean", "NormaCollision"),
         (HERE / "math/ProjectionLayout.lean", "NormaCollision"),
+        (HERE / "math/SweptScene.lean", "NormaCollision"),
     ]
     inputs = {
         str(p): sha(p)
@@ -371,6 +389,17 @@ def main():
         if result.returncode == 0
         else {}
     )
+    swept_scene_controls = (
+        swept_scene_negative_controls(
+            gate,
+            args.mathlib.resolve(),
+            source,
+            (HERE / "math/SweptScene.lean").read_text(),
+            args.build,
+        )
+        if result.returncode == 0
+        else {}
+    )
     unchanged = all(sha(Path(p)) == digest for p, digest in inputs.items())
     report = {
         "passed": result.returncode == 0 and unchanged,
@@ -387,6 +416,7 @@ def main():
         "world_projection_negative_controls": world_projection_controls,
         "swept_pair_negative_controls": swept_pair_controls,
         "projection_layout_negative_controls": projection_layout_controls,
+        "swept_scene_negative_controls": swept_scene_controls,
         "trust_level": 0,
         "warnings_as_errors": True,
         "dependencies": dependencies,
