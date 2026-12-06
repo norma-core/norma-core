@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import re
+import shlex
 import subprocess
 from pathlib import Path
 
@@ -21,20 +22,27 @@ FUNCTIONS = (
     "projection_add_upper",
     "projection_dot_error",
     "projection_dot_upper",
+    "extend_support_prefix",
+    "convex_support_index",
 )
+SUPPORT_FUNCTIONS = {"extend_support_prefix", "convex_support_index"}
+SUPPORT_STRATEGY = HERE / "strategies/convex-support.c"
 
 
 def sha256(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def run(args, build, sources, function=None, property_name=None):
+def run(
+    args, build, sources, function=None, property_name=None, property_kind="ensures"
+):
     build.mkdir()
     raw = build / "goals.json"
     log = build / "run.log"
+    include_args = shlex.join([f"-I{CANDIDATE / 'include'}", f"-I{CANDIDATE / 'src'}"])
     command = [
         args.frama_c,
-        f"-cpp-extra-args=-I{CANDIDATE / 'include'}",
+        f"-cpp-extra-args={include_args}",
         *map(str, sources),
         "-generated-spec-mode",
         "safe",
@@ -56,6 +64,8 @@ def run(args, build, sources, function=None, property_name=None):
         "-wp-split",
         "-wp-cache",
         "none",
+        "-wp-session",
+        str(build / "wp-session"),
         "-wp-report-json",
         str(raw),
     ]
@@ -63,6 +73,17 @@ def run(args, build, sources, function=None, property_name=None):
     if args.why3_config and function in {"nc_dot", "nc_upper_add", "nc_upper_mul"}:
         provers += ",gappa"
         command.extend(["-wp-why3-extra-config", str(args.why3_config.resolve())])
+    if function in SUPPORT_FUNCTIONS:
+        command.extend(
+            [
+                str(SUPPORT_STRATEGY),
+                "-wp-strategy",
+                "gjk_argmax",
+                "-wp-auto-depth",
+                "12",
+            ]
+        )
+        provers = "qed,tip"
     command.extend(["-wp-prover", provers])
     if function:
         command.extend(["-wp-fct", function, "-rte-initialized", function])
@@ -90,7 +111,7 @@ def run(args, build, sources, function=None, property_name=None):
     )
     if property_name:
         selected = selected and {row["property"] for row in rows} == {
-            f"{function}_ensures_{property_name}"
+            f"{function}_{property_kind}_{property_name}"
         }
     proved = sum(row["passed"] and row["verdict"] == "valid" for row in rows)
     return {
@@ -159,8 +180,17 @@ def main():
     negative_dot.write_text(
         dot_source.read_text().replace(third_product, r"\mul_double(a[2],b[1])", 1)
     )
+    better_score = "    if (next > value) {\n      /*@ assert better_support_score:"
+    if collision.read_text().count(better_score) != 1:
+        raise ValueError("Expected one strict support comparison")
+    negative_support = build / "convex-support-minimum.c"
+    negative_support.write_text(
+        collision.read_text().replace(better_score, better_score.replace(">", "<"), 1)
+    )
     inputs = [
         *sources,
+        SUPPORT_STRATEGY,
+        negative_support,
         *sorted(CANDIDATE.glob("*/*.h")),
         Path(__file__),
         checked_source,
@@ -185,10 +215,25 @@ def main():
         and negative_result["goals"] == 1
         and negative_result["proved"] == 0
     )
+    negative_support_result = run(
+        args,
+        build / "convex-support-minimum",
+        [negative_support if path == collision else path for path in sources],
+        "convex_support_index",
+        "better_support_score",
+        "assert",
+    )
+    support_control_rejected = (
+        negative_support_result["exit_code"] == 0
+        and negative_support_result["selected"]
+        and negative_support_result["goals"] == 1
+        and negative_support_result["proved"] == 0
+    )
     unchanged = all(sha256(Path(path)) == digest for path, digest in hashes.items())
     passed = (
         unchanged
         and negative_rejected
+        and support_control_rejected
         and arithmetic["passed"]
         and set(results) == set(FUNCTIONS)
         and all(result["passed"] for result in results.values())
@@ -200,6 +245,10 @@ def main():
         "lemmas": arithmetic,
         "functions": results,
         "dot_wrong_component": {"rejected": negative_rejected, **negative_result},
+        "convex_support_minimum": {
+            "rejected": support_control_rejected,
+            **negative_support_result,
+        },
         "input_sha256": hashes,
         "assumptions": [
             "Stock Frama-C binary64 and fabs models",

@@ -112,6 +112,66 @@ static nc_collision_status shape_valid(const nc_shape *s) {
     return NC_COLLISION_CLEAR;
 }
 
+/*@ predicate gjk_vector_bounded{L}(double *v,real bound) =
+      \forall integer j; 0 <= j < 3 ==> \is_finite(v[j]) && -bound <= v[j] <= bound;
+*/
+/*@ predicate convex_support_prefix{L}(nc_shape *s,double *d,integer length,real bound) =
+      \forall integer j; 0 <= j < length ==>
+        dot_binary64(d,s->mesh.vertices[j]+0) <= bound;
+*/
+/*@ ghost
+/@ requires convex_support_prefix(s,d,index,previous);
+   requires (real)previous <= current;
+   requires dot_binary64(d,s->mesh.vertices[index]+0) <= current;
+   terminates \true; exits \false; assigns \nothing;
+   ensures convex_support_prefix_extended: convex_support_prefix(s,d,index+1,current);
+@/
+static void extend_support_prefix(nc_shape *s,double *d,uint32_t index,
+                                  double previous,double current) {}
+*/
+/*@ requires \valid_read(s) && \initialized(s) && s->kind == NC_CONVEX;
+    requires readable_convex_vertices(s);
+    requires \forall integer j; 0 <= j < s->mesh.vertex_count ==>
+        shape_coordinate_vector(s->mesh.vertices[j]+0);
+    requires \valid_read(d+(0..2)) && \initialized(d+(0..2));
+    requires gjk_vector_bounded((double*)d,1e9);
+    terminates \true; exits \false; assigns \nothing;
+    ensures convex_support_index: 0 <= \result < s->mesh.vertex_count;
+    ensures convex_support_maximum: \forall integer j; 0 <= j < s->mesh.vertex_count ==>
+        dot_binary64((double*)d,s->mesh.vertices[j]+0) <=
+        dot_binary64((double*)d,s->mesh.vertices[\result]+0);
+*/
+static uint32_t convex_support_index(const nc_shape *s, const double d[3]) {
+  uint32_t i, best = 0;
+  double value = 0.0;
+  value = nc_dot(d, s->mesh.vertices[0]);
+  /*@ loop invariant support_prefix: 1 <= i <= s->mesh.vertex_count;
+      loop invariant support_best_index: 0 <= best < i;
+      loop invariant support_value: \is_finite(value) &&
+          (real)value == dot_binary64((double*)d,s->mesh.vertices[best]+0);
+      loop invariant support_prefix_maximum:
+          convex_support_prefix((nc_shape*)s,(double*)d,i,value);
+      loop assigns i,best,value;
+      loop variant s->mesh.vertex_count-i;
+  */
+  for (i = 1; i < s->mesh.vertex_count; i++) {
+    const double *vertex = s->mesh.vertices[i];
+    /*@ assert support_vertex_memory: \valid_read(vertex+(0..2)) && \initialized(vertex+(0..2)); */
+    /*@ assert support_vertex_numeric: shape_coordinate_vector((double*)vertex); */
+    double next = 0.0;
+    next = nc_dot(d, vertex);
+    /*@ ghost double previous_support = value; */
+    if (next > value) {
+      /*@ assert better_support_score: (real)previous_support < (real)next; */
+      best = i;
+      value = next;
+    }
+    /*@ assert convex_support_nondecreasing: (real)previous_support <= (real)value; */
+    /*@ ghost extend_support_prefix((nc_shape*)s,(double*)d,i,previous_support,value); */
+  }
+  return best;
+}
+
 static void support(const nc_shape *s, const nc_pose *t,
                     const double direction[3], double out[3]) {
   double d[3], p[3];
@@ -128,16 +188,7 @@ static void support(const nc_shape *s, const nc_pose *t,
     p[1] = radial > 1e-30 ? s->radius * d[1] / radial : 0.0;
     p[2] = d[2] >= 0.0 ? s->half_extents[2] : -s->half_extents[2];
   } else if (s->kind == NC_CONVEX) {
-    uint32_t best = 0;
-    double value = nc_dot(d, s->mesh.vertices[0]);
-    for (i = 1; i < s->mesh.vertex_count; i++) {
-      double next = nc_dot(d, s->mesh.vertices[i]);
-      if (next > value) {
-        best = i;
-        value = next;
-      }
-    }
-    copy3(p, s->mesh.vertices[best]);
+    copy3(p, s->mesh.vertices[convex_support_index(s, d)]);
   } else {
     const double *end = s->a;
     double length = nc_norm(d);
