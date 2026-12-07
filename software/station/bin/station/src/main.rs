@@ -375,20 +375,14 @@ fn upload_settings(
     })
 }
 
-/// Queues of the rules named in `exclude` stay off the bucket: stored locally in durable,
-/// kept in memory only in cloud-only. Only whole rules can be named: NormFS takes the
-/// first matching pattern, so any other glob would split a rule.
-fn queue_settings(
-    persist: Persist,
-    frames_persist: Persist,
-    exclude: &[String],
-) -> Result<QueueSettings, Box<dyn std::error::Error>> {
+type QueueRule = (&'static str, PoolKind, CompressionType, bool, bool);
+
+fn queue_rules() -> &'static [QueueRule] {
     use CompressionType::{None as Raw, Zstd};
     use PoolKind::{Active, Passive};
 
-    // Matched against the absolute id `/<instance_id>/<path>`, first match wins, so every
-    // pattern starts with `*`. Active pages are `ACTIVE_PAGE_SIZE`, passive 32 KiB.
-    let rules = [
+    // First match wins on the full queue ID, including the instance prefix.
+    &[
         // (pattern, pool, compression, fsync, frames)
         // Before `*video/*`, which would match it.
         ("*/usbvideo/tx", Passive, Zstd, true, false),
@@ -438,7 +432,14 @@ fn queue_settings(
         ("*/motors_mirroring/modes", Passive, Zstd, true, false),
         ("*/wifi-lamp/*/rx", Passive, Zstd, true, false),
         ("*/wifi-lamp/tx", Passive, Zstd, true, false),
-    ];
+    ]
+}
+
+fn upload_filter(exclude: &[String]) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    if exclude.is_empty() {
+        return Ok(Vec::new());
+    }
+    let rules = queue_rules();
 
     if let Some(glob) = exclude
         .iter()
@@ -452,13 +453,27 @@ fn queue_settings(
         .into());
     }
 
+    Ok(rules
+        .iter()
+        .map(|&(pattern, _, _, _, _)| {
+            if exclude.iter().any(|glob| glob == pattern) {
+                pattern.to_owned()
+            } else {
+                format!("!{pattern}")
+            }
+        })
+        .collect())
+}
+
+fn queue_settings(
+    persist: Persist,
+    frames_persist: Persist,
+) -> Result<QueueSettings, Box<dyn std::error::Error>> {
+    let rules = queue_rules();
     let patterns = rules
         .iter()
         .map(|&(pattern, pool, compression_type, enable_fsync, frames)| {
-            let mut persist = if frames { frames_persist } else { persist };
-            if exclude.iter().any(|glob| glob == pattern) {
-                persist.cloud = false;
-            }
+            let persist = if frames { frames_persist } else { persist };
             let config = QueueConfig {
                 compression_type,
                 enable_fsync,
@@ -574,10 +589,12 @@ impl Station {
             .min(args.normfs_file_size);
 
         let upload = upload_settings(args.normfs_persistence_mode, config)?;
-        settings.live_offload =
-            matches!(args.normfs_persistence_mode, NormFsPersistenceMode::Durable);
+        settings.live_offload = !matches!(
+            args.normfs_persistence_mode,
+            NormFsPersistenceMode::MemoryOnly
+        );
         settings.cloud_settings = upload.settings;
-        let exclude = upload.exclude;
+        settings.cloud_exclude = upload_filter(upload.exclude)?;
         let cloud = settings.cloud_settings.is_some();
         if let Some(warning) = upload.warning {
             log::warn!("{warning}");
@@ -585,15 +602,14 @@ impl Station {
         let (persist, frames_persist) = args
             .normfs_persistence_mode
             .persist(cloud || settings.live_offload);
-        settings.queue_settings = queue_settings(persist, frames_persist, exclude)?;
+        settings.queue_settings = queue_settings(persist, frames_persist)?;
 
         let normfs = NormFS::new(args.normfs_base_folder.clone(), settings).await?;
 
-        let flush = cloud
-            && matches!(
-                args.normfs_persistence_mode,
-                NormFsPersistenceMode::CloudOnly
-            );
+        let flush = matches!(
+            args.normfs_persistence_mode,
+            NormFsPersistenceMode::CloudOnly
+        );
         Ok((Arc::new(normfs), flush))
     }
 
@@ -1546,7 +1562,7 @@ mod tests {
 
     fn pool_for(queue_path: &str) -> PoolKind {
         let (persist, frames) = NormFsPersistenceMode::Durable.persist(false);
-        queue_settings(persist, frames, &[])
+        queue_settings(persist, frames)
             .unwrap()
             .get_config(queue_path)
             .pool
@@ -1554,7 +1570,7 @@ mod tests {
 
     fn persist_for(mode: NormFsPersistenceMode, cloud: bool, queue_path: &str) -> Persist {
         let (persist, frames) = mode.persist(cloud);
-        queue_settings(persist, frames, &[])
+        queue_settings(persist, frames)
             .unwrap()
             .get_config(queue_path)
             .persist
@@ -1728,49 +1744,18 @@ mod tests {
     }
 
     #[test]
-    fn excluded_rules_stay_off_the_bucket() {
-        let exclude = ["*video/*".to_string(), "*/hikmicro-thermal/*".to_string()];
-        let excluded = [
-            "/inst123/usbvideo/9f86d081884c7d65",
-            "/inst123/video/ov5647",
-            "/inst123/hikmicro-thermal/E12345",
-        ];
-        let uploaded = [
-            "/inst123/usbvideo/tx",
-            "/inst123/hikmicro-thermal/device-info/E12345",
-            "/inst123/vesc-trampa/rx",
-            "/inst123/main",
-            "/inst123/new-driver/rx",
-        ];
-        for (mode, kept) in [
-            (NormFsPersistenceMode::Durable, Persist::STORE),
-            (NormFsPersistenceMode::CloudOnly, Persist::MEMORY),
-        ] {
-            let (persist, frames) = mode.persist(true);
-            let settings = queue_settings(persist, frames, &exclude).unwrap();
-            let unlisted = queue_settings(persist, frames, &[]).unwrap();
-            for queue in excluded {
-                let config = settings.get_config(queue);
-                assert_eq!(config.persist, kept, "{mode:?} {queue}");
-                assert_eq!(config.pool, unlisted.get_config(queue).pool, "{queue}");
-            }
-            for queue in uploaded {
-                let config = settings.get_config(queue);
-                assert_eq!(
-                    config.persist,
-                    unlisted.get_config(queue).persist,
-                    "{queue}"
-                );
-                assert!(config.persist.cloud, "{mode:?} {queue}");
-            }
-        }
+    fn upload_filter_preserves_specific_rules_before_broad_exclusions() {
+        let filter = upload_filter(&["*video/*".into(), "*/hikmicro-thermal/*".into()]).unwrap();
+        let position = |pattern: &str| filter.iter().position(|rule| rule == pattern).unwrap();
+        assert!(position("!*/usbvideo/tx") < position("*video/*"));
+        assert!(position("!*/hikmicro-thermal/device-info/*") < position("*/hikmicro-thermal/*"));
+        assert!(upload_filter(&[]).unwrap().is_empty());
     }
 
     #[test]
     fn exclude_rejects_anything_but_a_rule_pattern() {
-        let (persist, frames) = NormFsPersistenceMode::Durable.persist(true);
         for glob in ["*/rx", "?/main", "*/usbvideo/*", "[video", ""] {
-            let Err(err) = queue_settings(persist, frames, &[glob.to_string()]) else {
+            let Err(err) = upload_filter(&[glob.to_string()]) else {
                 panic!("{glob:?} accepted");
             };
             assert!(

@@ -1684,7 +1684,7 @@ dependencies = [
 [[package]]
 name = "normfs"
 version = "0.4.12"
-source = "git+https://github.com/batsuev/normfs?rev=c8a17107cd253b19d76eb97b79df43a231fcd9e9#c8a17107cd253b19d76eb97b79df43a231fcd9e9"
+source = "git+https://github.com/batsuev/normfs?rev=5d6d424ed0a64e44ea431a4ae7fd0707e67743e2#5d6d424ed0a64e44ea431a4ae7fd0707e67743e2"
 dependencies = [
  "bytes",
  "cc",
@@ -1712,7 +1712,7 @@ dependencies = [
 [[package]]
 name = "normfs-cloud"
 version = "0.4.12"
-source = "git+https://github.com/batsuev/normfs?rev=c8a17107cd253b19d76eb97b79df43a231fcd9e9#c8a17107cd253b19d76eb97b79df43a231fcd9e9"
+source = "git+https://github.com/batsuev/normfs?rev=5d6d424ed0a64e44ea431a4ae7fd0707e67743e2#5d6d424ed0a64e44ea431a4ae7fd0707e67743e2"
 dependencies = [
  "bytes",
  "futures-core",
@@ -1733,7 +1733,7 @@ dependencies = [
 [[package]]
 name = "normfs-crypto"
 version = "0.4.12"
-source = "git+https://github.com/batsuev/normfs?rev=c8a17107cd253b19d76eb97b79df43a231fcd9e9#c8a17107cd253b19d76eb97b79df43a231fcd9e9"
+source = "git+https://github.com/batsuev/normfs?rev=5d6d424ed0a64e44ea431a4ae7fd0707e67743e2#5d6d424ed0a64e44ea431a4ae7fd0707e67743e2"
 dependencies = [
  "aes-gcm",
  "aws-lc-rs",
@@ -1752,7 +1752,7 @@ dependencies = [
 [[package]]
 name = "normfs-fs"
 version = "0.4.12"
-source = "git+https://github.com/batsuev/normfs?rev=c8a17107cd253b19d76eb97b79df43a231fcd9e9#c8a17107cd253b19d76eb97b79df43a231fcd9e9"
+source = "git+https://github.com/batsuev/normfs?rev=5d6d424ed0a64e44ea431a4ae7fd0707e67743e2#5d6d424ed0a64e44ea431a4ae7fd0707e67743e2"
 dependencies = [
  "bytes",
  "cc",
@@ -1766,10 +1766,11 @@ dependencies = [
 [[package]]
 name = "normfs-store"
 version = "0.4.12"
-source = "git+https://github.com/batsuev/normfs?rev=c8a17107cd253b19d76eb97b79df43a231fcd9e9#c8a17107cd253b19d76eb97b79df43a231fcd9e9"
+source = "git+https://github.com/batsuev/normfs?rev=5d6d424ed0a64e44ea431a4ae7fd0707e67743e2#5d6d424ed0a64e44ea431a4ae7fd0707e67743e2"
 dependencies = [
  "bytes",
  "cc",
+ "globset",
  "log",
  "lzma-rust2",
  "normfs-crypto",
@@ -1785,7 +1786,7 @@ dependencies = [
 [[package]]
 name = "normfs-time"
 version = "0.4.12"
-source = "git+https://github.com/batsuev/normfs?rev=c8a17107cd253b19d76eb97b79df43a231fcd9e9#c8a17107cd253b19d76eb97b79df43a231fcd9e9"
+source = "git+https://github.com/batsuev/normfs?rev=5d6d424ed0a64e44ea431a4ae7fd0707e67743e2#5d6d424ed0a64e44ea431a4ae7fd0707e67743e2"
 dependencies = [
  "libc",
  "windows-sys 0.61.1",
@@ -1794,7 +1795,7 @@ dependencies = [
 [[package]]
 name = "normfs-types"
 version = "0.4.12"
-source = "git+https://github.com/batsuev/normfs?rev=c8a17107cd253b19d76eb97b79df43a231fcd9e9#c8a17107cd253b19d76eb97b79df43a231fcd9e9"
+source = "git+https://github.com/batsuev/normfs?rev=5d6d424ed0a64e44ea431a4ae7fd0707e67743e2#5d6d424ed0a64e44ea431a4ae7fd0707e67743e2"
 dependencies = [
  "bytes",
  "cc",
@@ -1804,7 +1805,7 @@ dependencies = [
 [[package]]
 name = "normfs-wal"
 version = "0.4.12"
-source = "git+https://github.com/batsuev/normfs?rev=c8a17107cd253b19d76eb97b79df43a231fcd9e9#c8a17107cd253b19d76eb97b79df43a231fcd9e9"
+source = "git+https://github.com/batsuev/normfs?rev=5d6d424ed0a64e44ea431a4ae7fd0707e67743e2#5d6d424ed0a64e44ea431a4ae7fd0707e67743e2"
 dependencies = [
  "bytes",
  "cc",
@@ -3232,7 +3233,7 @@ checksum = "1dccffe3ce07af9386bfd29e80c0ab1a8205a2fc34e4bcd40364df902cfa8f3f"
 [[package]]
 name = "uintn"
 version = "0.4.12"
-source = "git+https://github.com/batsuev/normfs?rev=c8a17107cd253b19d76eb97b79df43a231fcd9e9#c8a17107cd253b19d76eb97b79df43a231fcd9e9"
+source = "git+https://github.com/batsuev/normfs?rev=5d6d424ed0a64e44ea431a4ae7fd0707e67743e2#5d6d424ed0a64e44ea431a4ae7fd0707e67743e2"
 dependencies = [
  "bytes",
  "cc",

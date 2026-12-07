@@ -32,6 +32,7 @@ impl From<&CloudConfig> for RelayIdentity {
 struct Applied {
     relay: Option<RelayIdentity>,
     uploads: Option<CloudSettings>,
+    excluded: Vec<String>,
 }
 
 struct Candidate {
@@ -45,7 +46,6 @@ pub(crate) struct Configuration {
     mode: NormFsPersistenceMode,
     normfs: Arc<NormFS>,
     connector: watch::Sender<Option<Arc<Client>>>,
-    excluded: Vec<String>,
     applied: Mutex<Applied>,
 }
 
@@ -62,9 +62,9 @@ impl Configuration {
             path,
             mode,
             connector,
-            excluded: upload.exclude.to_vec(),
             applied: Mutex::new(Applied {
                 relay: initial.cloud.as_ref().map(RelayIdentity::from),
+                excluded: upload.exclude.to_vec(),
                 uploads: if normfs.offload_active() {
                     upload.settings
                 } else {
@@ -120,7 +120,7 @@ impl Configuration {
             "cloud configuration already exists"
         );
         if cloud.upload {
-            cloud.exclude.clone_from(&self.excluded);
+            cloud.exclude.clone_from(&applied.excluded);
         }
         mapping.insert(field, serde_yaml::to_value(cloud)?);
         let config = serde_yaml::from_value(yaml.clone())
@@ -145,24 +145,18 @@ impl Configuration {
         let selected =
             upload_settings(self.mode, &config).map_err(|error| anyhow!(error.to_string()))?;
         let mut uploads = None;
-        let next_upload = if matches!(self.mode, NormFsPersistenceMode::Durable) {
-            if selected.settings.is_some() {
-                ensure!(
-                    selected.exclude == self.excluded,
-                    "Changed upload exclusions require reopening the queues"
-                );
-            }
-            if selected.settings != current.uploads {
-                uploads = Some(
-                    self.normfs
-                        .prepare_offload(selected.settings.as_ref())
-                        .await?,
-                );
-            }
-            selected.settings
-        } else {
-            current.uploads.clone()
-        };
+        let next_excluded = selected.exclude.to_vec();
+        let exclusions_changed = next_excluded != current.excluded;
+        if selected.settings != current.uploads || exclusions_changed && selected.settings.is_some()
+        {
+            let filter =
+                crate::upload_filter(&next_excluded).map_err(|error| anyhow!(error.to_string()))?;
+            uploads = Some(
+                self.normfs
+                    .prepare_offload_excluding(selected.settings.as_ref(), &filter)
+                    .await?,
+            );
+        }
         let identity = config.cloud.as_ref().map(RelayIdentity::from);
         let relay = if identity == current.relay {
             None
@@ -180,7 +174,8 @@ impl Configuration {
         Ok(Candidate {
             applied: Applied {
                 relay: identity,
-                uploads: next_upload,
+                uploads: selected.settings,
+                excluded: next_excluded,
             },
             relay,
             uploads,

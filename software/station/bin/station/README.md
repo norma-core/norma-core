@@ -527,8 +527,8 @@ in with the code sent to your Cloud account email. If you have more than one
 eligible workspace, select the workspace for this station. Setup creates a
 `station`-tagged token with station read-write access and adds storage access
 if you enabled cloud storage. The relay starts as soon as setup saves the
-settings. In durable mode, setup also activates the validated upload destination
-for queues that are already running.
+settings. In durable and cloud-only modes, setup also activates the validated
+upload destination for queues that are already running.
 
 If setup loses the token response, use **Resume setup**. The station saves the
 original request next to its configuration with private file permissions and
@@ -562,7 +562,7 @@ station uses its configured S3 backend. Cloud and S3 endpoints require HTTPS.
 A trailing slash is added to the S3 base URL when needed.
 Existing local TCP/WebSocket access and legacy S3 configurations keep working.
 
-In durable mode, Station checks saved YAML changes every few seconds. A new
+Station checks saved YAML changes every few seconds. A new
 destination must support create-only writes, reads and listings. Station tests
 those operations using one empty object per instance and destination. Failed
 checks leave the active upload destination and relay usable. Already attempted
@@ -572,8 +572,13 @@ keeps pending files until their remote copies are verified and retains the lates
 local store file per queue for ID recovery. The disk target may be exceeded while
 uploads are pending.
 
-Queue exclusions and cloud-only upload selection still use startup settings.
-With memory-only persistence, saved relay credentials can change live.
+Cloud-only queues keep entries in memory while uploads are disabled, and can
+start uploading without reopening the queue. Files already accepted for upload
+finish when their destination is available. Queue exclusions also reload. An
+excluded queue keeps new entries in memory in cloud-only mode and on local disk
+in durable mode. Durable queues that previously allowed uploads can exceed
+their disk target while files are pending. With memory-only persistence, saved
+relay credentials can change live while storage stays in memory.
 
 Other applications connect to `wss://cloud.normacore.dev/stations/<station-id>`
 with `Authorization: Bearer <their saved API token>`. The relay ID is derived from the station’s ML-DSA public key and appears as 64

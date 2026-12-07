@@ -28,7 +28,7 @@ version = "0.1.0-beta.12"
 
 [workspace.dependencies]
 normfs = "0.4.12"
-normfs-crypto = { git = "https://github.com/batsuev/normfs", rev = "c8a17107cd253b19d76eb97b79df43a231fcd9e9" }
+normfs-crypto = { git = "https://github.com/batsuev/normfs", rev = "5d6d424ed0a64e44ea431a4ae7fd0707e67743e2" }
 normfs-types = "0.4.12"
 normfs-time = "0.4.12"
 tokio = { version = "1.49", features = ["full"] }
@@ -41,11 +41,11 @@ lazy_static = "1.5"
 tokio-serial = "5.4.5"
 
 [patch.crates-io]
-normfs = { git = "https://github.com/batsuev/normfs", rev = "c8a17107cd253b19d76eb97b79df43a231fcd9e9" }
-normfs-types = { git = "https://github.com/batsuev/normfs", rev = "c8a17107cd253b19d76eb97b79df43a231fcd9e9" }
-normfs-time = { git = "https://github.com/batsuev/normfs", rev = "c8a17107cd253b19d76eb97b79df43a231fcd9e9" }
-normfs-cloud = { git = "https://github.com/batsuev/normfs", rev = "c8a17107cd253b19d76eb97b79df43a231fcd9e9" }
-normfs-fs = { git = "https://github.com/batsuev/normfs", rev = "c8a17107cd253b19d76eb97b79df43a231fcd9e9" }
-normfs-store = { git = "https://github.com/batsuev/normfs", rev = "c8a17107cd253b19d76eb97b79df43a231fcd9e9" }
-normfs-wal = { git = "https://github.com/batsuev/normfs", rev = "c8a17107cd253b19d76eb97b79df43a231fcd9e9" }
-uintn = { git = "https://github.com/batsuev/normfs", rev = "c8a17107cd253b19d76eb97b79df43a231fcd9e9" }
+normfs = { git = "https://github.com/batsuev/normfs", rev = "5d6d424ed0a64e44ea431a4ae7fd0707e67743e2" }
+normfs-types = { git = "https://github.com/batsuev/normfs", rev = "5d6d424ed0a64e44ea431a4ae7fd0707e67743e2" }
+normfs-time = { git = "https://github.com/batsuev/normfs", rev = "5d6d424ed0a64e44ea431a4ae7fd0707e67743e2" }
+normfs-cloud = { git = "https://github.com/batsuev/normfs", rev = "5d6d424ed0a64e44ea431a4ae7fd0707e67743e2" }
+normfs-fs = { git = "https://github.com/batsuev/normfs", rev = "5d6d424ed0a64e44ea431a4ae7fd0707e67743e2" }
+normfs-store = { git = "https://github.com/batsuev/normfs", rev = "5d6d424ed0a64e44ea431a4ae7fd0707e67743e2" }
+normfs-wal = { git = "https://github.com/batsuev/normfs", rev = "5d6d424ed0a64e44ea431a4ae7fd0707e67743e2" }
+uintn = { git = "https://github.com/batsuev/normfs", rev = "5d6d424ed0a64e44ea431a4ae7fd0707e67743e2" }
