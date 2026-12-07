@@ -412,10 +412,123 @@ static inline void support_cylinder_point(double radius,double half_height,
       \initialized(p+(0..2)) && support_vector_bounded(p+0,2.1e6); */
 }
 
+/*@ ghost
+/@ requires \is_finite(x) && \is_finite(y) && \is_finite(z) && \is_finite(length);
+   requires length > (double)1e-30 ==>
+      (real)x*x+(real)y*y+(real)z*z-(real)length*length <=
+      1e-15*((real)x*x+(real)y*y+(real)z*z)+1e-321;
+   terminates \true; exits \false; assigns \nothing;
+   ensures active_xyz_component_bounds: length > (double)1e-30 ==>
+      support_norm_component_range((real)x,(real)length) &&
+      support_norm_component_range((real)y,(real)length) &&
+      support_norm_component_range((real)z,(real)length);
+@/
+static void confirm_support_spatial_components(double x,double y,double z,double length) {
+  if (length > 1e-30) {
+    /@ assert active_xyz_norm_floor: (real)length > 1e-30 && 1e-321 <= (real)length*length; @/
+    /@ assert active_xyz_sum_upper: (real)x*x+(real)y*y+(real)z*z <= 3*(real)length*length; @/
+    /@ assert active_xyz_x_square: (real)x*x <= 3*(real)length*length; @/
+    /@ assert active_xyz_y_square: (real)y*y <= 3*(real)length*length; @/
+    /@ assert active_xyz_z_square: (real)z*z <= 3*(real)length*length; @/
+    /@ assert active_xyz_x_bound: support_norm_component_range((real)x,(real)length); @/
+    /@ assert active_xyz_y_bound: support_norm_component_range((real)y,(real)length); @/
+    /@ assert active_xyz_z_bound: support_norm_component_range((real)z,(real)length); @/
+  }
+}
+*/
+
+/*@ requires \is_finite(a) && \is_finite(b) && \is_finite(c) &&
+            -1.01 <= a <= 1.01 && -1.01 <= b <= 1.01 && -1.01 <= c <= 1.01;
+    requires \is_finite(x) && \is_finite(y) && \is_finite(z) &&
+            -3.2e6 <= x <= 3.2e6 && -3.2e6 <= y <= 3.2e6 && -3.2e6 <= z <= 3.2e6;
+    requires \is_finite(offset) && -1e6 <= offset <= 1e6;
+    terminates \true; exits \false; assigns \nothing;
+    ensures world_entry_bounded: \is_finite(\result) && -1.1e7 <= \result <= 1.1e7;
+    ensures world_entry_evaluation:
+        \result == \add_double(
+          \add_double(\add_double(\mul_double(a,x),\mul_double(b,y)),\mul_double(c,z)),offset);
+*/
+static inline double support_world_entry(double a,double b,double c,
+                                         double x,double y,double z,double offset) {
+  const double ax = a*x, by = b*y, cz = c*z;
+  /*@ assert world_entry_x_range: -3.24e6 <= ax <= 3.24e6; */
+  /*@ assert world_entry_y_range: -3.24e6 <= by <= 3.24e6; */
+  /*@ assert world_entry_z_range: -3.24e6 <= cz <= 3.24e6; */
+  const double xy = ax+by;
+  /*@ assert world_entry_partial_range: -6.49e6 <= xy <= 6.49e6; */
+  const double rotated = xy+cz;
+  /*@ assert world_entry_rotation_range: -9.74e6 <= rotated <= 9.74e6; */
+  return rotated + offset;
+}
+
+/*@ logic double support_world_evaluated{L}(nc_pose *t,double *p,integer j) =
+      \add_double(\add_double(
+        \add_double(\mul_double(t->r[3*j],p[0]),\mul_double(t->r[3*j+1],p[1])),
+        \mul_double(t->r[3*j+2],p[2])), t->p[j]);
+*/
+/*@ requires \valid_read(t) && \initialized(t->r+(0..8)) && \initialized(t->p+(0..2));
+    requires rotation_bounded((nc_pose*)t,1.01) && translation_bounded((nc_pose*)t,1e6);
+    requires \valid_read(p+(0..2)) && \initialized(p+(0..2));
+    requires support_vector_bounded((double*)p,3.2e6);
+    requires \valid(out+(0..2));
+    requires \separated(out+(0..2),t) && \separated(out+(0..2),p+(0..2));
+    requires \separated(t,&__fc_errno) && \separated(p+(0..2),&__fc_errno) &&
+        \separated(out+(0..2),&__fc_errno);
+    terminates \true; exits \false;
+    assigns out[0..2];
+    ensures support_world_point_ready:
+        \initialized(out+(0..2)) && support_vector_bounded(out,1.1e7);
+    ensures support_world_point_evaluated: \forall integer j; 0 <= j < 3 ==>
+      (real)out[j] == \old((real)support_world_evaluated((nc_pose*)t,(double*)p,j));
+*/
+static inline void support_to_world(const nc_pose *t,const double p[3],double out[3]) {
+  double x = 0.0, y = 0.0, z = 0.0;
+  x = support_world_entry(t->r[0],t->r[1],t->r[2],
+                          p[0],p[1],p[2],t->p[0]);
+  /*@ assert world_point_x_evaluated: \initialized(&x) &&
+      (real)x == \at((real)support_world_evaluated((nc_pose*)t,(double*)p,0),Pre); */
+  y = support_world_entry(t->r[3],t->r[4],t->r[5],
+                          p[0],p[1],p[2],t->p[1]);
+  /*@ assert world_point_y_evaluated: \initialized(&y) &&
+      (real)y == \at((real)support_world_evaluated((nc_pose*)t,(double*)p,1),Pre); */
+  z = support_world_entry(t->r[6],t->r[7],t->r[8],
+                          p[0],p[1],p[2],t->p[2]);
+  /*@ assert world_point_z_evaluated: \initialized(&z) &&
+      (real)z == \at((real)support_world_evaluated((nc_pose*)t,(double*)p,2),Pre); */
+  out[0] = x;
+  out[1] = y;
+  out[2] = z;
+}
+
+/*@ requires shape_extent(radius);
+    requires \valid_read(end+(0..2)) && \initialized(end+(0..2));
+    requires shape_coordinate_vector((double*)end);
+    requires \valid_read(d+(0..2)) && \initialized(d+(0..2));
+    requires support_vector_bounded((double*)d,7e6);
+    requires \is_finite(length) && 0.0 <= length <= 2e50;
+    requires length > (double)1e-30 ==>
+        (real)d[0]*d[0] + (real)d[1]*d[1] + (real)d[2]*d[2] - (real)length*length <=
+        1e-15*((real)d[0]*d[0] + (real)d[1]*d[1] + (real)d[2]*d[2]) + 1e-321;
+    requires \valid(p+(0..2)) && \separated(p+(0..2),end+(0..2)) &&
+      \separated(p+(0..2),d+(0..2));
+    terminates \true; exits \false; assigns p[0..2];
+    ensures support_round_point_ready: \initialized(p+(0..2)) && support_vector_bounded(p,3.2e6);
+*/
+static inline void support_round_point(double radius,const double end[3],
+                                       const double d[3],double length,double p[3]) {
+  /*@ ghost confirm_support_spatial_components(d[0],d[1],d[2],length); */
+  double x = 0.0, y = 0.0, z = 0.0;
+  x = support_radial_offset(radius,d[0],length);
+  y = support_radial_offset(radius,d[1],length);
+  z = support_radial_offset(radius,d[2],length);
+  p[0] = end[0]+x;
+  p[1] = end[1]+y;
+  p[2] = end[2]+z;
+}
+
 static void support(const nc_shape *s, const nc_pose *t,
                     const double direction[3], double out[3]) {
   double d[3], p[3];
-  uint32_t i;
   support_rotate_direction(t, direction, d);
   if (s->kind == NC_BOX) {
     support_box_point(s->half_extents, d, p);
@@ -428,12 +541,9 @@ static void support(const nc_shape *s, const nc_pose *t,
     double length = nc_norm(d);
     if (s->kind == NC_CAPSULE && nc_dot(d, s->b) > nc_dot(d, s->a))
       end = s->b;
-    for (i = 0; i < 3; i++)
-      p[i] = end[i] + support_radial_offset(s->radius, d[i], length);
+    support_round_point(s->radius, end, d, length, p);
   }
-  nc_rotate(t, p, out);
-  for (i = 0; i < 3; i++)
-    out[i] += t->p[i];
+  support_to_world(t, p, out);
 }
 
 static void difference_support(const nc_shape *a, const nc_pose *ta,

@@ -30,6 +30,10 @@ FUNCTIONS = (
     "support_radial_length",
     "confirm_support_radial_components",
     "support_cylinder_point",
+    "confirm_support_spatial_components",
+    "support_round_point",
+    "support_world_entry",
+    "support_to_world",
     "extend_support_prefix",
     "convex_support_index",
 )
@@ -93,7 +97,10 @@ def run(
             ]
         )
         provers = "qed,tip"
-    if function == "confirm_support_radial_components":
+    if function in {
+        "confirm_support_radial_components",
+        "confirm_support_spatial_components",
+    }:
         command.append(str(RADIAL_COMPONENT_STRATEGY))
         provers += ",tip"
     command.extend(["-wp-prover", provers])
