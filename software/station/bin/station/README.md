@@ -403,18 +403,13 @@ Values above `5s` are taken as `5s`, so the viewer can still decode a chain in
 time. Each file still opens on a keyframe.
 
 ```yaml
-# Optional: S3-compatible cloud offload, on once a bucket is set here or in the
-# environment. Without a bucket station warns once and keeps queues on disk
-# (durable) or in memory only (cloud-only); a bucket without an endpoint is an
-# error. Durable mode starts without a network and uploads once the link is up;
-# cloud-only with a bucket also needs it reachable and accepting its keys at
-# startup, as opening a queue lists it (until NormFS 0.4.2). cloud-only uploads
-# the open pages every minute, so a slow queue lands within a minute rather than
-# once a 4 MiB page fills; there --max-queue-disk-size bounds NormFS's own
-# normfs/system, the one queue it keeps on disk. --normfs-persistence-mode
-# memory-only keeps every queue but normfs/system in memory and ignores this
-# section, exclude included, so the bucket can be turned off for a run without
-# editing it.
+# Optional S3-compatible upload destination, used when Cloud upload is disabled.
+# Without an available destination, durable mode keeps writing locally and
+# cloud-only mode keeps new records in memory. Cloud-only mode flushes open
+# pages every minute so a sparse queue can upload without filling a 4 MiB page.
+# In cloud-only and memory-only, --max-queue-disk-size applies to NormFS's own
+# normfs/system, the one queue those modes keep on disk.
+# Memory-only ignores the storage section, including exclusions.
 cloud-offload:
   bucket: "my-robot-data"  # leave empty to use env: AWS_S3_BUCKET
   region: "us-east-1"  # leave empty to use env: AWS_REGION
@@ -426,16 +421,14 @@ cloud-offload:
     - "*/hikmicro-thermal/*"
 ```
 
-`exclude` lists queues that are not uploaded. Each entry must be one of the
-patterns in station's queue rules (`queue_settings` in `src/main.rs`), such as
-`*video/*` (camera frames, but not `usbvideo/tx`) or `*/hikmicro-thermal/*`; any
-other entry stops station with an error naming it. The queues of a listed
-pattern keep their page settings. In durable mode they stay on the local disk,
-capped by `--max-queue-disk-size` like queues without a bucket, so their oldest
-files are deleted. In cloud-only mode they are kept in memory only: the live
-view works, nothing is stored or uploaded. Use it for queues too large for the
-uplink, such as camera and thermal frames on LTE, and for the commands and tx
-queues, so that driving never waits for the bucket.
+`exclude` lists queue rules to keep off the active bucket. Use one of the
+patterns in `queue_rules` in `src/main.rs`. For example, `*video/*` excludes
+camera frames while the more specific `usbvideo/tx` rule stays enabled. An
+unknown pattern rejects the settings. Queues keep their page settings when
+the list changes. Excluded durable queues write to local disk. The ordinary
+disk cap applies to queues that have always been excluded. For queues that
+previously uploaded, cleanup protects files that may still be pending. In
+cloud-only mode, excluded queues use bounded memory for the live view.
 
 ## 🌐 Web Interface
 
