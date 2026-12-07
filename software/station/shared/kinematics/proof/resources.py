@@ -1,14 +1,16 @@
 """Conservative build resource gate; not a replacement for the WP safety proof.
 
 Reject indirect/recursive calls, unexpected runtime dependencies, and unbounded
-compiler stack reports. Sum every emitted function frame as a conservative bound
-for this acyclic C core. External library/loader stack is not covered by that sum.
+compiler stack reports. Use the longest emitted GCC call path when requested,
+or sum every emitted frame. Both bounds exclude external library and loader stack.
 """
 
 import argparse
 import hashlib
 import json
+import re
 import subprocess
+from functools import cache
 from pathlib import Path
 
 EXTERNAL = {
@@ -42,17 +44,110 @@ def nodes(node):
         yield from nodes(child)
 
 
+GCC_NODE = re.compile(
+    r'^node: \{ title: "([^"]+)" label: "([^"]+)"(?: shape : ellipse)? \}$'
+)
+GCC_EDGE = re.compile(
+    r'^edge: \{ sourcename: "([^"]+)" targetname: "([^"]+)"(?: label: "[^"]+")? \}$'
+)
+
+
+def gcc_stack_bound(build, archive, sources, external):
+    members = subprocess.check_output(["ar", "t", str(archive)], text=True).splitlines()
+    if sorted(members) != sorted(f"{source.stem}.o" for source in sources):
+        raise SystemExit("GCC call graphs must cover every archive member")
+
+    frames, edges, evidence = {}, {}, {}
+    for member in members:
+        obj = build / member
+        if obj.read_bytes() != subprocess.check_output(
+            ["ar", "p", str(archive), member]
+        ):
+            raise SystemExit(f"Object differs from archived member: {member}")
+        usage_path, graph_path = obj.with_suffix(".su"), obj.with_suffix(".ci")
+        usage = {}
+        for line in usage_path.read_text().splitlines():
+            context, size, qualifier = line.split("\t")
+            if context in usage or qualifier not in ("static", "dynamic,bounded"):
+                raise SystemExit(f"Invalid GCC stack record: {line}")
+            usage[context] = f"{size} bytes ({qualifier})"
+
+        object_functions = set()
+        for line in graph_path.read_text().splitlines():
+            if line.startswith("graph: { title: ") or line == "}":
+                continue
+            node = GCC_NODE.fullmatch(line)
+            if node:
+                name, label = node.groups()
+                parts = label.split(r"\n")
+                if len(parts) == 2 and line.endswith(" shape : ellipse }"):
+                    continue
+                if len(parts) != 3 or name in frames:
+                    raise SystemExit(f"Invalid GCC function record: {line}")
+                symbol, location, size = parts
+                if usage.pop(f"{location}:{symbol}", None) != size:
+                    raise SystemExit(f"GCC graph and stack report disagree: {name}")
+                frames[name] = int(size.split()[0])
+                object_functions.add(name.rsplit(":", 1)[-1])
+                continue
+            edge = GCC_EDGE.fullmatch(line)
+            if not edge:
+                raise SystemExit(f"Unrecognized GCC call graph record: {line}")
+            caller, callee = edge.groups()
+            edges.setdefault(caller, set()).add(callee)
+
+        symbols = subprocess.check_output(["nm", "--defined-only", str(obj)], text=True)
+        text_symbols = {
+            fields[-1]
+            for line in symbols.splitlines()
+            if len(fields := line.split()) == 3 and fields[1] in ("t", "T")
+        }
+        if usage or object_functions != text_symbols:
+            raise SystemExit(
+                f"GCC graph does not cover every emitted frame in {member}"
+            )
+        for path in (obj, usage_path, graph_path):
+            evidence[path.name] = hashlib.sha256(path.read_bytes()).hexdigest()
+
+    if not frames or edges.keys() - frames.keys():
+        raise SystemExit("GCC call graph contains a caller without a core frame")
+    missing = {callee for calls in edges.values() for callee in calls} - frames.keys()
+    if missing - external:
+        raise SystemExit(
+            f"Unresolved GCC call graph targets: {sorted(missing - external)}"
+        )
+
+    active = set()
+
+    @cache
+    def longest(name):
+        if name in active:
+            raise SystemExit(f"Recursive GCC call path at {name}")
+        active.add(name)
+        child_size, path = max(
+            (longest(child) for child in edges.get(name, ()) if child in frames),
+            default=(0, ()),
+        )
+        active.remove(name)
+        return frames[name] + child_size, (name, *path)
+
+    bound, path = max(map(longest, frames))
+    return bound, [{"function": name, "bytes": frames[name]} for name in path], evidence
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build", type=Path, required=True)
     parser.add_argument(
         "--core", type=Path, default=Path(__file__).resolve().parents[1]
     )
+    parser.add_argument("--gcc-callgraph", action="store_true")
     args = parser.parse_args()
     core = args.core.resolve()
     build = args.build.resolve()
     graph, frames = {}, {}
-    for source in sorted((core / "src").glob("*.c")):
+    sources = sorted((core / "src").glob("*.c"))
+    for source in sources:
         tree = json.loads(
             subprocess.check_output(
                 [
@@ -122,19 +217,33 @@ def main():
     unexpected = external - EXTERNAL - {"__stack_chk_guard"}
     if unexpected:
         raise SystemExit(f"Unexpected runtime symbols: {unexpected}")
-    if not graph or not frames or sum(frames.values()) > 8192:
-        raise SystemExit(f"Missing analysis or core stack budget exceeded: {frames}")
+    if not graph or not frames:
+        raise SystemExit("Missing source or compiler stack evidence")
+    bound = sum(frames.values())
+    method = "sum_of_emitted_frames"
+    extra = {}
+    if args.gcc_callgraph:
+        bound, path, evidence = gcc_stack_bound(build, archive, sources, external)
+        method = "longest_gcc_call_path"
+        extra = {"longest_call_path": path, "compiler_evidence_sha256": evidence}
+    if bound > 8192:
+        raise SystemExit(
+            f"Core stack bound {bound} bytes exceeds 8192 bytes using {method}"
+        )
     report = {
         "allocation_symbols_present": False,
         "recursive_or_indirect_calls_present": False,
         "source_functions": len(graph),
-        "core_stack_upper_bound_bytes": sum(frames.values()),
+        "core_stack_upper_bound_bytes": bound,
+        "stack_bound_method": method,
+        "sum_of_compiler_stack_frames_bytes": sum(frames.values()),
         "core_stack_budget_bytes": 8192,
         "external_library_stack_included": False,
         "external_symbols": sorted(external),
         "compiler_stack_frames": frames,
         "archive_sha256": hashlib.sha256(archive.read_bytes()).hexdigest(),
         "scope": "Object symbols, acyclic source calls, compiler stack bounds; not full formal verification.",
+        **extra,
     }
     (build / "resources.json").write_text(json.dumps(report, indent=2) + "\n")
     print(json.dumps(report, indent=2))

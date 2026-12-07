@@ -100,8 +100,9 @@ matrix job. It tests numerical bounds; it does not measure solver latency.
 
 The candidate libraries are written to `target/ik-c/research-candidate/`. Both implementations
 use the native tests in `tests/`. CI audits allocation symbols, the call graph,
-and compiler-reported stack bounds for both C builds. The reports exclude
-stack used inside external libraries.
+and compiler-reported stack bounds for both C builds. The experimental GCC
+build uses the longest path in the emitted call graph. The other builds sum
+emitted frames. The 8 KiB bound excludes external library stack.
 
 Compile without fast-math or floating-point contraction. The supplied Makefiles
 set `-fno-fast-math -ffp-contract=off`.
