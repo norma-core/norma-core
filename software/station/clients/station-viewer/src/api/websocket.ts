@@ -10,7 +10,7 @@ import { createLiveCameraMetadataEnvelope, shouldLoadLiveCameraFrame } from "@/u
 import { resolveCaptureSession } from "@/usbvideo/capture-session.js";
 import { getLiveVideoEnvelope, isLiveVideoFollowing, syncLiveVideoStreams } from "@/usbvideo/live-video-stream.js";
 
-import { cloudViewerBase } from "@/utils/platform";
+import { cloudViewerSocket, openStationSocket } from "@/utils/platform";
 
 export const ErrConnectionNotOpen = new Error("WebSocket: Connection not open.");
 
@@ -306,7 +306,7 @@ class WebSocketManager extends EventTarget {
   public connect() {
     this.emitStats({ status: 'connecting' });
     
-    this.ws = new WebSocket(this.url);
+    this.ws = openStationSocket(this.url);
     this.ws.binaryType = "arraybuffer";
 
     this.ws.onopen = () => {
@@ -400,7 +400,7 @@ class WebSocketManager extends EventTarget {
 // With file:// protocol, window.location.host is empty — fall back to localhost
 const host = window.location.host;
 const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
-const wsUrl = window.stationDesktop?.backendUrl ?? (host ? `${protocol}//${host}${cloudViewerBase() ?? "/"}api` : 'ws://127.0.0.1:8889/api');
+const wsUrl = window.stationDesktop?.backendUrl ?? (host ? `${protocol}//${host}${cloudViewerSocket()?.path ?? "/api"}` : 'ws://127.0.0.1:8889/api');
 const webSocketManager = new WebSocketManager(wsUrl);
 
 export default webSocketManager;

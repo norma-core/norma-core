@@ -6,6 +6,19 @@ export function isElectron(): boolean {
   return window.location.protocol === 'file:';
 }
 
+const viewerBase = /^\/stations\/([a-f0-9]{64})\/viewer\/([a-f0-9]{64})\//;
+
 export function cloudViewerBase(): string | undefined {
-  return /^\/stations\/[a-f0-9]{64}\/viewer\/[a-f0-9]{64}\//.exec(window.location.pathname)?.[0];
+  return viewerBase.exec(new URL(document.baseURI).pathname)?.[0];
+}
+
+export function cloudViewerSocket(): { path: string; protocols: string[] } | undefined {
+  const match = viewerBase.exec(cloudViewerBase() || '');
+  if (!match) return undefined;
+  return { path: `/stations/${match[1]}/viewer/ws`, protocols: ['norm-station-viewer', match[2]] };
+}
+
+export function openStationSocket(url: string): WebSocket {
+  const viewer = cloudViewerSocket();
+  return viewer ? new WebSocket(url, viewer.protocols) : new WebSocket(url);
 }
