@@ -20,7 +20,7 @@ function App() {
         <Routes>
           <Route element={<MainLayout />}>
             <Route path="/" element={<HomePage />} />
-            {!cloudViewer && (
+            {!cloudViewer && !isElectron() && (
               <>
                 <Route path="/cloud/" element={<CloudSetupPage />} />
                 <Route path="/cloud-setup" element={<CloudSetupPage />} />

@@ -67,6 +67,12 @@ struct Selection {
 }
 
 #[derive(Serialize)]
+pub(crate) struct ConnectionDetails {
+    station_url: String,
+    relay: super::RelayState,
+}
+
+#[derive(Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub(crate) enum Status {
     Ready,
@@ -74,8 +80,8 @@ pub(crate) enum Status {
     Expired {
         station_name: String,
     },
-    Configured,
-    Saved,
+    Configured(ConnectionDetails),
+    Saved(ConnectionDetails),
     Select {
         flow_id: String,
         workspaces: Vec<Workspace>,
@@ -234,12 +240,33 @@ impl Enrollment {
         })
     }
 
+    fn connection_details(&self) -> ConnectionDetails {
+        let id: String = self
+            .station_id
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect();
+        let client = self.configuration.as_ref().and_then(|cfg| cfg.relay());
+        let mut url = client
+            .as_ref()
+            .map(|client| &client.origin)
+            .unwrap_or(&self.origin)
+            .clone();
+        url.set_path(&format!("/stations/{id}"));
+        ConnectionDetails {
+            station_url: url.into(),
+            relay: client
+                .map(|client| *client.state.lock())
+                .unwrap_or(super::RelayState::Connecting),
+        }
+    }
+
     pub(crate) fn status(&self) -> Result<Status> {
         if self.configured()? {
             return Ok(if self.existing_cloud {
-                Status::Configured
+                Status::Configured(self.connection_details())
             } else {
-                Status::Saved
+                Status::Saved(self.connection_details())
             });
         }
         Ok(match self.pending()? {
@@ -275,7 +302,7 @@ impl Enrollment {
                     &flow.session,
                 )
                 .await?;
-                Ok(Status::Saved)
+                Ok(Status::Saved(self.connection_details()))
             }
             _ => {
                 let id = Uuid::new_v4();
@@ -319,7 +346,7 @@ impl Enrollment {
         )
         .await?;
         *selection = None;
-        Ok(Status::Saved)
+        Ok(Status::Saved(self.connection_details()))
     }
 
     pub(crate) async fn recover(&self) -> Result<Status> {
@@ -331,7 +358,7 @@ impl Enrollment {
             .pending()?
             .context("no pending station token request")?;
         self.finish(pending).await?;
-        Ok(Status::Saved)
+        Ok(Status::Saved(self.connection_details()))
     }
 
     pub(crate) async fn restart_expired(&self) -> Result<Status> {

@@ -180,7 +180,10 @@ async fn one_workspace_recovers_the_same_write_after_station_restart() {
     *cloud.fail.lock().unwrap() = false;
     let reopened =
         Enrollment::with_origin(path.clone(), origin, Bytes::from_static(&[5; 32])).unwrap();
-    assert!(matches!(reopened.recover().await.unwrap(), Status::Saved));
+    assert!(matches!(
+        reopened.recover().await.unwrap(),
+        Status::Saved(_)
+    ));
     let writes = cloud.writes.lock().unwrap();
     assert_eq!(writes.len(), 4);
     assert!(writes.iter().all(|body| body == &writes[0]));
@@ -224,7 +227,7 @@ async fn no_workspaces_does_not_issue_and_multiple_require_an_eligible_selection
     assert!(cloud.writes.lock().unwrap().is_empty());
     assert!(matches!(
         enrollment.select(flow_id, &workspaces[1].id).await.unwrap(),
-        Status::Saved
+        Status::Saved(_)
     ));
     let writes = cloud.writes.lock().unwrap();
     assert_eq!(writes.len(), 1);
@@ -267,7 +270,7 @@ async fn expired_enrollment_can_start_again_with_a_fresh_transaction() {
     *cloud.fail.lock().unwrap() = false;
     assert!(matches!(
         authenticate(&enrollment, false).await.unwrap(),
-        Status::Saved
+        Status::Saved(_)
     ));
     let writes = cloud.writes.lock().unwrap();
     let first = wire::ClientRequest::decode(writes[0].as_slice()).unwrap();

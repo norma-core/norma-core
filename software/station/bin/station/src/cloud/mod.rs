@@ -27,7 +27,17 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const READ_TIMEOUT: Duration = Duration::from_secs(60);
 const MAX_REQUEST: usize = 16 * 1024 * 1024;
 
+#[derive(Clone, Copy, PartialEq, Eq, Debug, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum RelayState {
+    Connecting,
+    Online,
+    Retrying,
+    Stopped,
+}
+
 pub struct Client {
+    state: parking_lot::Mutex<RelayState>,
     origin: url::Url,
     authorization: hyper::header::HeaderValue,
     digest: [u8; 32],
@@ -111,6 +121,7 @@ impl Client {
         .with_root_certificates(roots)
         .with_no_client_auth();
         Ok(Self {
+            state: parking_lot::Mutex::new(RelayState::Connecting),
             origin,
             authorization,
             digest: Sha256::digest(&token).into(),
@@ -129,6 +140,7 @@ impl Client {
         let mut registration = match register::Registration::new(&self, &normfs) {
             Ok(registration) => registration,
             Err(error) => {
+                *self.state.lock() = RelayState::Stopped;
                 log::error!("Cloud station could not sign registration: {error}");
                 return;
             }
@@ -136,12 +148,14 @@ impl Client {
         let mut delay = Duration::from_secs(1);
         loop {
             if let Err(error) = registration.refresh_if_expired(&self, &normfs, Instant::now()) {
+                *self.state.lock() = RelayState::Stopped;
                 log::error!("Cloud station could not renew registration: {error}");
                 return;
             }
             match self.register(&registration).await {
                 Ok(()) => break,
                 Err(failure) if !failure.retry => {
+                    *self.state.lock() = RelayState::Stopped;
                     log::error!(
                         "Cloud registration stopped; check the saved configuration: {}",
                         failure.error
@@ -149,6 +163,7 @@ impl Client {
                     return;
                 }
                 Err(failure) => {
+                    *self.state.lock() = RelayState::Retrying;
                     log::warn!(
                         "Cloud registration failed; retry in {} seconds: {}",
                         delay.as_secs(),
@@ -164,12 +179,14 @@ impl Client {
             let started = Instant::now();
             let failure = self.control(normfs.clone(), &registration.path).await;
             if !failure.retry {
+                *self.state.lock() = RelayState::Stopped;
                 log::error!(
                     "Cloud connection stopped; check access and restart: {}",
                     failure.error
                 );
                 return;
             }
+            *self.state.lock() = RelayState::Retrying;
             if started.elapsed() > Duration::from_secs(60) {
                 delay = Duration::from_secs(1);
             }
@@ -189,6 +206,7 @@ impl Client {
             Err(failure) => return failure,
         };
         control.set_max_message_size(1024);
+        *self.state.lock() = RelayState::Online;
         log::info!("Cloud station connected (path: {path})");
         let mut channels = JoinSet::new();
         loop {

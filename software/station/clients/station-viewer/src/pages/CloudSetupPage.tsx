@@ -1,29 +1,14 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useRef, useState, type FormEvent } from "react";
+import { Navigate, useOutletContext } from "react-router-dom";
+import { setup, type Status, type CloudSetup } from "@/api/cloudSetup";
 
-type Workspace = { id: string; name: string };
-type Status =
-  | { state: "ready" | "recover" | "configured" | "saved" | "no_workspaces" }
-  | { state: "expired"; station_name: string }
-  | { state: "select"; flow_id: string; workspaces: Workspace[] };
 type Challenge = { id: string; expires_at_ms: number; next_try_at_ms: number };
 
 const button = "rounded bg-accent-success-bg px-4 py-2 text-sm font-medium text-text-primary disabled:opacity-50";
 const field = "w-full rounded border border-border-default bg-surface-base px-3 py-2 text-text-primary";
 
-async function setup<T>(command?: Record<string, unknown>): Promise<T> {
-  const response = await fetch("/api/cloud-setup", {
-    method: command ? "POST" : "GET",
-    headers: command ? { "Content-Type": "application/json" } : undefined,
-    body: command ? JSON.stringify(command) : undefined,
-    cache: "no-store",
-  });
-  const result = await response.json();
-  if (!response.ok) throw new Error(result.error || "Station setup failed.");
-  return result as T;
-}
-
 export default function CloudSetupPage() {
-  const [status, setStatus] = useState<Status>();
+  const { status, setStatus, loadError, retry } = useOutletContext<CloudSetup>();
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
   const [upload, setUpload] = useState(false);
@@ -32,15 +17,6 @@ export default function CloudSetupPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const running = useRef(false);
-
-  useEffect(() => {
-    let active = true;
-    setup<Status>().then(
-      (value) => { if (active) setStatus(value); },
-      (failure: Error) => { if (active) setError(failure.message); },
-    );
-    return () => { active = false; };
-  }, []);
 
   async function act(command: Record<string, unknown>) {
     if (running.current) return;
@@ -75,16 +51,15 @@ export default function CloudSetupPage() {
     }
   }
 
+  if (status?.state === "saved" || status?.state === "configured") return <Navigate to="/" replace />;
+
   return (
     <main className="mx-auto w-full max-w-xl px-4 py-6 sm:py-10">
       <section className="space-y-5 rounded-xl border border-border-default bg-surface-primary p-4 sm:p-6">
         <h1 className="text-xl font-semibold text-text-primary">Connect to NormaCore Cloud</h1>
         {error && <p role="alert" className="text-sm text-text-primary">{error}</p>}
-        {!status && !error && <p role="status">Loading station setup…</p>}
-        {status?.state === "configured" && <p>This station has Cloud configured.</p>}
-        {status?.state === "saved" && (
-          <p>Cloud settings saved. The station is starting its outbound connection. Check the Stations page in NormaCore Cloud for its online status.</p>
-        )}
+        {loadError && <div role="alert">{loadError} <button type="button" className="underline" onClick={retry}>Retry</button></div>}
+        {!status && !loadError && <p role="status">Loading station setup…</p>}
         {status?.state === "recover" && (
           <>
             <p>A token request is pending. Resume it to finish this setup.</p>

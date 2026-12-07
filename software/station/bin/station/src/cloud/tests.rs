@@ -225,6 +225,7 @@ async fn outbound_channel_serves_real_normfs_and_control_loss_closes_channels() 
         .await
         .unwrap();
     let mut data = accept_ws(&listener, &format!("{path}/channels/{channel}")).await;
+    assert_eq!(*client.state.lock(), super::RelayState::Online);
     data.write_frame(Frame::binary(
         fs_proto::ClientRequest {
             setup: Some(fs_proto::SetupRequest { version: 1 }),

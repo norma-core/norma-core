@@ -75,6 +75,10 @@ impl Configuration {
         })
     }
 
+    pub(super) fn relay(&self) -> Option<Arc<Client>> {
+        self.connector.borrow().clone()
+    }
+
     pub(crate) async fn watch(&self) {
         let mut interval = tokio::time::interval(Duration::from_secs(3));
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
