@@ -15,6 +15,7 @@ LEMMAS = (
     "projection_signed_sum_size",
     "projection_dot_size",
     "support_norm_square_bound",
+    "radial_relative_product_bound",
     "collision_norm_squared_sum_bound",
     "collision_norm_axis_bound",
 )
@@ -33,6 +34,7 @@ FUNCTIONS = (
     "support_cylinder_point",
     "confirm_support_spatial_components",
     "support_round_point",
+    "support_round_coordinate",
     "support_world_entry",
     "support",
     "shape_valid",
@@ -45,6 +47,8 @@ FUNCTIONS = (
     "collision_seed_support",
     "normalize_collision_axis",
     "normalize_collision_direction",
+    "simplex_point_distance",
+    "repeats_simplex_point",
     "negate",
     "support_capsule_endpoint",
     "support_local_point",
@@ -59,6 +63,7 @@ SUPPORT_WRAPPER_STRATEGY = HERE / "strategies/support-wrapper.c"
 PAIRED_SUPPORT_STRATEGY = HERE / "strategies/paired-support.c"
 SHAPE_VALIDATION_STRATEGY = HERE / "strategies/shape-validation.c"
 SEARCH_COMPONENT_STRATEGY = HERE / "strategies/search_components.c"
+CURVED_SUPPORT_STRATEGY = HERE / "strategies/support-float-components.c"
 SEARCH_COMPONENTS = {
     "confirm_search_operand",
     "collision_contact_epsilon",
@@ -66,6 +71,8 @@ SEARCH_COMPONENTS = {
     "collision_seed_support",
     "normalize_collision_axis",
     "normalize_collision_direction",
+    "simplex_point_distance",
+    "repeats_simplex_point",
     "negate",
 }
 
@@ -160,8 +167,18 @@ def run(
             ]
         )
         provers = "qed,tip"
-    if function in SEARCH_COMPONENTS:
+    if (
+        function in SEARCH_COMPONENTS
+        or standalone_lemma == "no_simplex_match_prefix_extend"
+    ):
         command.append(str(SEARCH_COMPONENT_STRATEGY))
+        provers += ",tip,cvc5"
+    if function in {
+        "support_radial_length",
+        "support_round_coordinate",
+        "support_round_point",
+    }:
+        command.append(str(CURVED_SUPPORT_STRATEGY))
         provers += ",tip,cvc5"
     command.extend(["-wp-prover", provers])
     if function:
@@ -293,6 +310,7 @@ def main():
         PAIRED_SUPPORT_STRATEGY,
         SHAPE_VALIDATION_STRATEGY,
         SEARCH_COMPONENT_STRATEGY,
+        CURVED_SUPPORT_STRATEGY,
         negative_support,
         negative_output,
         *sorted(CANDIDATE.glob("*/*.h")),
@@ -311,8 +329,14 @@ def main():
         sources,
         standalone_lemma="paired_shape_initialized_frame",
     )
+    repeat_prefix = run(
+        args,
+        build / "repeated-point-prefix",
+        sources,
+        standalone_lemma="no_simplex_match_prefix_extend",
+    )
     results = {}
-    if arithmetic["passed"] and shape_frame["passed"]:
+    if arithmetic["passed"] and shape_frame["passed"] and repeat_prefix["passed"]:
         for name in FUNCTIONS:
             proof_sources = [dot_source] if name == "nc_dot" else sources
             results[name] = run(args, build / name, proof_sources, function=name)
@@ -361,6 +385,7 @@ def main():
         and output_control_rejected
         and arithmetic["passed"]
         and shape_frame["passed"]
+        and repeat_prefix["passed"]
         and set(results) == set(FUNCTIONS)
         and all(result["passed"] for result in results.values())
     )
@@ -370,6 +395,7 @@ def main():
         "whole_core_proof": False,
         "lemmas": arithmetic,
         "paired_shape_initialization": shape_frame,
+        "repeated_point_prefix": repeat_prefix,
         "functions": results,
         "dot_wrong_component": {"rejected": negative_rejected, **negative_result},
         "convex_support_minimum": {

@@ -310,6 +310,12 @@ static inline double support_radial_offset(double radius, double component, doub
 }
 
 /* The cylinder uses a two-dimensional norm with the same cutoff as the other curved shapes. */
+/*@ lemma radial_relative_product_bound:
+      \forall real root, estimate;
+        0 <= root && estimate+root <= 2.01*root ==>
+        (1.2e-16*root)*(estimate+root) <= (1.2e-16*root)*(2.01*root);
+*/
+
 /*@ requires \is_finite(x) && -7e6 <= x <= 7e6;
     requires \is_finite(y) && -7e6 <= y <= 7e6;
     terminates \true; exits \false;
@@ -482,6 +488,16 @@ static inline double support_world_entry(double a,double b,double c,
   return rotated + offset;
 }
 
+/*@ requires \is_finite(center) && -1e6 <= center <= 1e6;
+    requires \is_finite(offset) && -2.1e6 <= offset <= 2.1e6;
+    terminates \true; exits \false; assigns \nothing;
+    ensures round_coordinate_range: \is_finite(\result) && -3.2e6 <= \result <= 3.2e6;
+    ensures round_coordinate_value: \result == \add_double(center,offset);
+*/
+static inline double support_round_coordinate(double center,double offset) {
+  return center + offset;
+}
+
 /*@ requires shape_extent(radius);
     requires \valid_read(end+(0..2)) && \initialized(end+(0..2));
     requires shape_coordinate_vector((double*)end);
@@ -503,9 +519,15 @@ static inline void support_round_point(double radius,const double end[3],
   x = support_radial_offset(radius,d[0],length);
   y = support_radial_offset(radius,d[1],length);
   z = support_radial_offset(radius,d[2],length);
-  p[0] = end[0]+x;
-  p[1] = end[1]+y;
-  p[2] = end[2]+z;
+  double px = 0.0, py = 0.0, pz = 0.0;
+  px = support_round_coordinate(end[0],x);
+  py = support_round_coordinate(end[1],y);
+  pz = support_round_coordinate(end[2],z);
+  p[0] = px;
+  p[1] = py;
+  p[2] = pz;
+  /*@ assert round_support_output_bound:
+        \initialized(p+(0..2)) && support_vector_bounded(p,3.2e6); */
 }
 
 /*@ requires \valid_read(a+(0..2)) && \initialized(a+(0..2)) &&
@@ -1354,7 +1376,7 @@ static inline double normalize_collision_axis(double value,double length) {
 
 /*@ requires \valid(direction+(0..2)) && \initialized(direction+(0..2));
     requires \separated(direction+(0..2),&__fc_errno);
-    requires support_vector_bounded(direction,1e9);
+    requires support_vector_bounded(direction,1e30);
     requires \is_finite(epsilon) && 1e-10 <= epsilon;
     terminates \true; exits \false; assigns direction[0..2];
     ensures normalized_direction_search_status:
@@ -1366,9 +1388,9 @@ static inline double normalize_collision_axis(double value,double length) {
 static inline direction_search_status normalize_collision_direction(double direction[3],
                                                                     double epsilon) {
   /*@ assert direction_length_operand_components:
-        \is_finite(direction[0]) && -1e9 <= direction[0] <= 1e9 &&
-        \is_finite(direction[1]) && -1e9 <= direction[1] <= 1e9 &&
-        \is_finite(direction[2]) && -1e9 <= direction[2] <= 1e9; */
+        \is_finite(direction[0]) && -1e30 <= direction[0] <= 1e30 &&
+        \is_finite(direction[1]) && -1e30 <= direction[1] <= 1e30 &&
+        \is_finite(direction[2]) && -1e30 <= direction[2] <= 1e30; */
   double length = 0.0;
   length = nc_norm(direction);
   if (!isfinite(length))
@@ -1395,12 +1417,100 @@ static inline direction_search_status normalize_collision_direction(double direc
   return NC_DIRECTION_PROPOSED;
 }
 
+/*@ predicate simplex_input{L}(double (*points)[3], integer count) =
+      \forall integer row; 0 <= row < count ==>
+        \initialized(points[row]+(0..2)) && support_vector_bounded(points[row]+0,1e9);
+*/
+
+/*@ logic real repeated_point_squared_distance{L}(double *point,double *vertex) =
+      \let x = (real)\round_double(\NearestEven,(real)point[0]-vertex[0]);
+      \let y = (real)\round_double(\NearestEven,(real)point[1]-vertex[1]);
+      \let z = (real)\round_double(\NearestEven,(real)point[2]-vertex[2]);
+      x*x + y*y + z*z;
+*/
+/*@ predicate no_simplex_match_prefix{L}(double (*simplex)[3],double *point,
+                                         integer count,real epsilon) =
+        \forall integer row; 0 <= row < count ==>
+          epsilon*epsilon < (1+1e-15)*repeated_point_squared_distance(point,simplex[row]+0) + 1e-321;
+*/
+/*@ lemma no_simplex_match_prefix_extend{L}:
+      \forall double (*simplex)[3], double *point, integer count, real epsilon;
+        no_simplex_match_prefix(simplex,point,count,epsilon) &&
+        epsilon*epsilon < (1+1e-15)*repeated_point_squared_distance(point,simplex[count]+0) + 1e-321 ==>
+        no_simplex_match_prefix(simplex,point,count+1,epsilon);
+*/
+/*@ requires \valid_read(first+(0..2)) && \initialized(first+(0..2));
+    requires \valid_read(second+(0..2)) && \initialized(second+(0..2));
+    requires support_vector_bounded((double*)first,1e9) && support_vector_bounded((double*)second,1e9);
+    terminates \true; exits \false; assigns \nothing;
+    ensures simplex_point_distance_range: \is_finite(\result) && 0 <= \result <= 2e50;
+    ensures simplex_point_distance_error:
+      \abs((real)\result * \result - repeated_point_squared_distance((double*)first,(double*)second)) <=
+        1e-15 * repeated_point_squared_distance((double*)first,(double*)second) + 1e-321;
+*/
+static inline double simplex_point_distance(const double first[3],const double second[3]) {
+  double delta[3];
+  subtract(first,second,delta);
+  /*@ assert prior_point_delta: \initialized(delta+(0..2)) && support_vector_bounded(delta+0,2.1e9); */
+  /*@ assert prior_point_delta_components:
+        \is_finite(delta[0]) && -2.1e9 <= delta[0] <= 2.1e9 &&
+        \is_finite(delta[1]) && -2.1e9 <= delta[1] <= 2.1e9 &&
+        \is_finite(delta[2]) && -2.1e9 <= delta[2] <= 2.1e9; */
+  /*@ assert prior_point_squared_delta:
+        repeated_point_squared_distance((double*)first,(double*)second) ==
+          (real)delta[0]*delta[0] + (real)delta[1]*delta[1] + (real)delta[2]*delta[2]; */
+  return nc_norm(delta);
+}
+
+/*@ requires 1 <= count <= 3;
+    requires \valid_read(simplex+(0..count-1)) && simplex_input(simplex,count);
+    requires \valid_read(point+(0..2)) && \initialized(point+(0..2));
+    requires support_vector_bounded((double*)point,1e9);
+    requires \is_finite(epsilon) && 0 <= epsilon;
+    terminates \true; exits \false; assigns \nothing;
+    ensures prior_point_status: \result == 0 || \result == 1;
+    ensures prior_point_match: \result == 1 ==>
+      (\exists integer row; 0 <= row < count &&
+        (1-1e-15)*repeated_point_squared_distance((double*)point,simplex[row]+0) <=
+          (real)epsilon*epsilon + 1e-321);
+    ensures prior_point_no_match: \result == 0 ==>
+      no_simplex_match_prefix(simplex,(double*)point,count,(real)epsilon);
+*/
+static inline int repeats_simplex_point(double (*simplex)[3],uint32_t count,
+                                        const double point[3],double epsilon) {
+  uint32_t i;
+  /*@ loop invariant prior_point_index: 0 <= i <= count;
+      loop invariant prior_point_prefix:
+          no_simplex_match_prefix(simplex,(double*)point,i,(real)epsilon);
+      loop assigns i;
+      loop variant count-i;
+  */
+  for (i = 0; i < count; ++i) {
+    /*@ assert prior_point_input: \initialized(simplex[i]+(0..2)) &&
+          support_vector_bounded(simplex[i]+0,1e9); */
+    double distance = 0.0;
+    distance = simplex_point_distance(point,simplex[i]);
+    if (distance <= epsilon) {
+      /*@ assert prior_point_close_bound:
+            (1-1e-15)*repeated_point_squared_distance((double*)point,simplex[i]+0) <=
+              (real)epsilon*epsilon + 1e-321; */
+      return 1;
+    }
+    /*@ assert prior_point_far_bound:
+          (real)epsilon*epsilon <
+            (1+1e-15)*repeated_point_squared_distance((double*)point,simplex[i]+0) + 1e-321; */
+    /*@ assert prior_point_prefix_extended:
+          no_simplex_match_prefix(simplex,(double*)point,i+1,(real)epsilon); */
+  }
+  return 0;
+}
+
 static nc_collision_status shapes_collide_with_budget(
     const nc_shape *a, const nc_pose *ta, const nc_shape *b, const nc_pose *tb,
     double a_rotation, double a_position, double b_rotation, double b_position,
     nc_collision_workspace *w) {
   double direction[3], point[3], epsilon = 0.0;
-  uint32_t n = 1, iteration, i;
+  uint32_t n = 1, iteration;
   nc_collision_status status;
   if (!w || !nc_pose_valid(ta) || !nc_pose_valid(tb))
     return NC_COLLISION_INVALID;
@@ -1426,12 +1536,8 @@ static nc_collision_status shapes_collide_with_budget(
                                              a_rotation, a_position, b_rotation, b_position)
                  ? NC_COLLISION_CLEAR
                  : NC_COLLISION_INDETERMINATE;
-    for (i = 0; i < n; i++) {
-      double delta[3];
-      subtract(point, w->simplex[i], delta);
-      if (nc_norm(delta) <= epsilon)
-        return NC_COLLISION_INDETERMINATE;
-    }
+    if (repeats_simplex_point(w->simplex,n,point,epsilon))
+      return NC_COLLISION_INDETERMINATE;
     if (n >= 4)
       return NC_COLLISION_INDETERMINATE;
     copy3(w->simplex[n], point);

@@ -30,3 +30,41 @@
 /*@ proof difference_direction: direction_length_operand_components,normalized_direction_search_ready; */
 /*@ proof difference_direction: axis_seed_norm_components; */
 /*@ proof difference_direction: normalized_direction_output; */
+
+/*@ strategy simplex_point_ready:
+      \tactic("Wp.unfold", \pattern(P_simplex_input((..))), \children(simplex_point_ready)),
+      \tactic("Wp.filter", \children(search_initial_smt)),
+      search_initial_smt;
+*/
+/*@ proof simplex_point_ready: prior_point_input; */
+/*@ proof difference_direction: prior_point_delta_components; */
+/*@ strategy simplex_seed_range:
+      \tactic("Wp.unfold", \pattern(P_simplex_input((..))), \children(simplex_seed_range)),
+      \tactic("Wp.unfold", \pattern(P_support_vector_bounded((..))), \children(simplex_seed_range)),
+      \tactic("Wp.filter", \children(search_initial_smt)),
+      search_initial_smt;
+*/
+/*@ proof simplex_seed_range: search_simplex_seed_input; */
+/*@ proof difference_direction: search_seed_direction_domain,search_normalized_direction_domain; */
+/*@ strategy simplex_match_numbers:
+      \tactic("Wp.unfold", \pattern(L_repeated_point_squared_distance((..))), \children(simplex_match_numbers)),
+      \tactic("Wp.filter", \children(search_initial_smt)),
+      \prover("z3","cvc5","alt-ergo",5);
+*/
+/*@ proof simplex_match_numbers: prior_point_squared_delta,prior_point_close_bound,prior_point_far_bound; */
+/*@ strategy simplex_match_prefix:
+      \tactic("Wp.unfold", \pattern(P_no_simplex_match_prefix((..))), \children(simplex_match_prefix)),
+      \tactic("Wp.filter", \children(search_initial_smt)),
+      \prover("z3","cvc5","alt-ergo",5);
+*/
+/*@ proof simplex_match_prefix: no_simplex_match_prefix_extend; */
+/*@ strategy simplex_match_use_prefix:
+      \tactic("Wp.lemma",
+        \goal(P_no_simplex_match_prefix(mem,rows,point,next,eps)),
+        \incontext(P_no_simplex_match_prefix(mem,rows,point,index,eps)),
+        \param("lemma","no_simplex_match_prefix_extend"),
+        \param("P1",mem), \param("P2",rows), \param("P3",point),
+        \param("P4",index), \param("P5",eps), \children(search_initial_smt)),
+      simplex_match_prefix;
+*/
+/*@ proof simplex_match_use_prefix: prior_point_prefix_extended; */
