@@ -26,6 +26,7 @@ FUNCTIONS = (
     "support_rotate_direction",
     "support_box_point",
     "support_radial_offset",
+    "support_radial_length",
     "extend_support_prefix",
     "convex_support_index",
 )

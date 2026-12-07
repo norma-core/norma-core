@@ -199,6 +199,10 @@ static inline double support_column_dot(double r0, double r1, double r2,
       \is_finite(v[1]) && -bound <= v[1] <= bound &&
       \is_finite(v[2]) && -bound <= v[2] <= bound;
 */
+/*@ logic double support_rotated_coordinate{L}(nc_pose *t,double *u,integer j) =
+      \add_double(\add_double(\mul_double(t->r[j],u[0]),\mul_double(t->r[3+j],u[1])),
+                  \mul_double(t->r[6+j],u[2]));
+*/
 /*@ requires \valid_read(t) && \initialized(t->r+(0..8));
     requires rotation_bounded((nc_pose*)t,1.01);
     requires \valid_read(direction+(0..2)) && \initialized(direction+(0..2));
@@ -209,49 +213,27 @@ static inline double support_column_dot(double r0, double r1, double r2,
     assigns d[0..2];
     ensures support_rotated_direction_ready:
         \initialized(d+(0..2)) && support_vector_bounded(d,7e6);
+    ensures support_rotated_direction_evaluation: \forall integer j; 0 <= j < 3 ==>
+      (real)d[j] == \old((real)support_rotated_coordinate((nc_pose*)t,(double*)direction,j));
 */
 static inline void support_rotate_direction(const nc_pose *t,
                                             const double direction[3], double d[3]) {
-  d[0] = 0.0;
-  d[1] = 0.0;
-  d[2] = 0.0;
-  uint32_t i;
-  /*@ loop invariant 0 <= i <= 3;
-      loop invariant support_local_storage:
-        \separated(d+(0..2),t) && \separated(d+(0..2),direction+(0..2));
-      loop invariant support_rotation_retained:
-        rotation_bounded((nc_pose*)t,1.01);
-      loop invariant support_world_direction_retained:
-        support_vector_bounded((double*)direction,2.1e6);
-      loop invariant support_direction_initialized: \initialized(d+(0..2));
-      loop invariant support_direction_bounded:
-        \forall integer j; 0 <= j < i ==> \is_finite(d[j]) && -7e6 <= d[j] <= 7e6;
-      loop assigns i,d[0..2];
-      loop variant 3-i; */
-  for (i = 0; i < 3; i++) {
-    /*@ assert support_column_inputs:
-        \is_finite(t->r[i]) && -1.01 <= t->r[i] <= 1.01 &&
-        \is_finite(t->r[3+i]) && -1.01 <= t->r[3+i] <= 1.01 &&
-        \is_finite(t->r[6+i]) && -1.01 <= t->r[6+i] <= 1.01; */
-    double component = 0.0;
-    component = support_column_dot(t->r[i], t->r[3 + i], t->r[6 + i],
-                                   direction[0], direction[1], direction[2]);
-    /*@ assert support_column_scalar_initialized: \initialized(&component); */
-    /*@ ghost BeforeSupportColumnStore: ; */
-    d[i] = component;
-    /*@ assert support_rotation_values_unchanged:
-        \forall integer j; 0 <= j < 9 ==>
-          (\at(\is_finite(t->r[j]),BeforeSupportColumnStore) <==> \is_finite(t->r[j])) &&
-          \at((real)t->r[j],BeforeSupportColumnStore) == (real)t->r[j]; */
-    /*@ assert support_world_direction_values_unchanged:
-        \forall integer j; 0 <= j < 3 ==>
-          (\at(\is_finite(direction[j]),BeforeSupportColumnStore) <==> \is_finite(direction[j])) &&
-          \at((real)direction[j],BeforeSupportColumnStore) == (real)direction[j]; */
-    /*@ assert support_column_result:
-        \is_finite(d[i]) && -7e6 <= d[i] <= 7e6; */
-  }
-  /*@ assert support_local_direction:
-      \initialized(d+(0..2)) && support_vector_bounded(d+0,7e6); */
+  double x = 0.0, y = 0.0, z = 0.0;
+  x = support_column_dot(t->r[0], t->r[3], t->r[6],
+                         direction[0], direction[1], direction[2]);
+  /*@ assert support_rotation_x_evaluated: \initialized(&x) &&
+      (real)x == \at((real)support_rotated_coordinate((nc_pose*)t,(double*)direction,0),Pre); */
+  y = support_column_dot(t->r[1], t->r[4], t->r[7],
+                         direction[0], direction[1], direction[2]);
+  /*@ assert support_rotation_y_evaluated: \initialized(&y) &&
+      (real)y == \at((real)support_rotated_coordinate((nc_pose*)t,(double*)direction,1),Pre); */
+  z = support_column_dot(t->r[2], t->r[5], t->r[8],
+                         direction[0], direction[1], direction[2]);
+  /*@ assert support_rotation_z_evaluated: \initialized(&z) &&
+      (real)z == \at((real)support_rotated_coordinate((nc_pose*)t,(double*)direction,2),Pre); */
+  d[0] = x;
+  d[1] = y;
+  d[2] = z;
 }
 
 /*@ predicate support_box_axis{L}(double *extent,double *direction,double *point,integer j) =
@@ -306,6 +288,62 @@ static inline double support_radial_offset(double radius, double component, doub
   return numerator / length;
 }
 
+/* The cylinder uses a two-dimensional norm with the same cutoff as the other curved shapes. */
+/*@ requires \is_finite(x) && -7e6 <= x <= 7e6;
+    requires \is_finite(y) && -7e6 <= y <= 7e6;
+    terminates \true; exits \false;
+    assigns \nothing;
+    ensures radial_length_range: \is_finite(\result) && 0.0 <= \result <= 1e7;
+    ensures radial_length_square_error:
+        \abs((real)\result*\result-((real)x*x+(real)y*y)) <=
+        1e-15*((real)x*x+(real)y*y)+1e-321;
+*/
+static inline double support_radial_length(double x,double y) {
+  const double xx = x*x, yy = y*y;
+  /*@ assert radial_x_square: 0.0 <= xx <= 4.91e13; */
+  /*@ assert radial_y_square: 0.0 <= yy <= 4.91e13; */
+  /*@ assert radial_x_square_error:
+      \abs((real)xx-(real)x*x) <= 1.12e-16*(real)x*x+1e-323; */
+  /*@ assert radial_y_square_error:
+      \abs((real)yy-(real)y*y) <= 1.12e-16*(real)y*y+1e-323; */
+  const double squared = xx+yy;
+  /*@ assert radial_squared_range: 0.0 <= squared <= 9.83e13; */
+  /*@ assert radial_sum_error:
+      \abs((real)squared-((real)xx+yy)) <= 1.12e-16*((real)xx+yy)+1e-323; */
+  /*@ assert radial_squared_error:
+      \abs((real)squared-((real)x*x+(real)y*y)) <=
+        3e-16*((real)x*x+(real)y*y)+4e-323; */
+  /*@ assert radial_squared_gap: squared == 0.0 || 4e-324 <= squared; */
+  double result = 0.0;
+  result = sqrt(squared);
+  /*@ assert radial_square_root_exact: \sqrt((real)squared)*\sqrt((real)squared)==(real)squared; */
+  /*@ assert radial_square_root_error:
+      \abs((real)result-\sqrt((real)squared)) <=
+      1.12e-16*\sqrt((real)squared)+1e-323; */
+  /*@ assert radial_root_gap:
+      squared == 0.0 || 1e-200 <= \sqrt((real)squared); */
+  /*@ assert radial_root_zero: squared == 0.0 ==> result == 0.0; */
+  /*@ assert radial_root_relative_error:
+      \abs((real)result-\sqrt((real)squared)) <= 1.2e-16*\sqrt((real)squared); */
+  /*@ assert radial_root_sum:
+      0 <= (real)result+\sqrt((real)squared) <= 2.01*\sqrt((real)squared); */
+  /*@ assert radial_root_square_factor:
+      \abs((real)result*result-(real)squared) ==
+        \abs((real)result-\sqrt((real)squared))*((real)result+\sqrt((real)squared)); */
+  /*@ assert radial_root_error_times_sum:
+      \abs((real)result-\sqrt((real)squared))*((real)result+\sqrt((real)squared)) <=
+      (1.2e-16*\sqrt((real)squared))*((real)result+\sqrt((real)squared)); */
+  /*@ assert radial_root_sum_times_relative:
+      (1.2e-16*\sqrt((real)squared))*((real)result+\sqrt((real)squared)) <=
+      (1.2e-16*\sqrt((real)squared))*(2.01*\sqrt((real)squared)); */
+  /*@ assert radial_root_product_constant:
+      (1.2e-16*\sqrt((real)squared))*(2.01*\sqrt((real)squared)) <=
+      3e-16*(real)squared; */
+  /*@ assert radial_rounded_root_square_error:
+      \abs((real)result*result-(real)squared) <= 4e-16*squared+1e-323; */
+  return result;
+}
+
 static void support(const nc_shape *s, const nc_pose *t,
                     const double direction[3], double out[3]) {
   double d[3], p[3];
@@ -314,7 +352,7 @@ static void support(const nc_shape *s, const nc_pose *t,
   if (s->kind == NC_BOX) {
     support_box_point(s->half_extents, d, p);
   } else if (s->kind == NC_CYLINDER) {
-    const double radial = sqrt(d[0] * d[0] + d[1] * d[1]);
+    const double radial = support_radial_length(d[0], d[1]);
     p[0] = support_radial_offset(s->radius, d[0], radial);
     p[1] = support_radial_offset(s->radius, d[1], radial);
     p[2] = d[2] >= 0.0 ? s->half_extents[2] : -s->half_extents[2];
