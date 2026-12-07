@@ -13,6 +13,14 @@ pub(super) struct Registration {
     started: Instant,
 }
 
+pub(super) fn station_id(key: &[u8], kind: proto::StationKeyType) -> bytes::Bytes {
+    let mut hash = Sha256::new();
+    hash.update(b"norm-cloud.station.id.v2\0");
+    hash.update([kind as u8]);
+    hash.update(key);
+    bytes::Bytes::copy_from_slice(&hash.finalize())
+}
+
 impl Registration {
     pub(super) fn new(client: &Client, fs: &NormFS) -> anyhow::Result<Self> {
         let trx = Uuid::new_v4();
@@ -21,11 +29,7 @@ impl Registration {
             normfs_types::SigningKeyType::MlDsa65 => proto::StationKeyType::SktMlDsa65,
             other => anyhow::bail!("unsupported station signing key type: {other:?}"),
         };
-        let mut id_hash = Sha256::new();
-        id_hash.update(b"norm-cloud.station.id.v2\0");
-        id_hash.update([key_type as u8]);
-        id_hash.update(&key.bytes);
-        let id = bytes::Bytes::copy_from_slice(&id_hash.finalize());
+        let id = station_id(&key.bytes, key_type);
         let hex: String = id.iter().map(|byte| format!("{byte:02x}")).collect();
         let path = format!("/stations/{hex}");
         let mut proof = b"norm-cloud.station.register.v2\0".to_vec();

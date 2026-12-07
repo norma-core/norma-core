@@ -19,10 +19,10 @@ fn config(origin: String) -> CloudConfig {
 
 async fn fixture() -> (TcpListener, Arc<Client>) {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-    let client = Client::new(&config(format!(
-        "http://{}",
-        listener.local_addr().unwrap()
-    )))
+    let client = Client::new_inner(
+        &config(format!("http://{}", listener.local_addr().unwrap())),
+        true,
+    )
     .unwrap();
     (listener, Arc::new(client))
 }
@@ -343,6 +343,7 @@ fn rejects_ambiguous_origins_and_redacts_credentials() {
         "https://cloud.example/path",
         "https://cloud.example?token=secret",
         "file:///tmp/cloud",
+        "http://127.0.0.1:8000",
     ] {
         config.origin = origin.into();
         assert!(Client::new(&config).is_err());

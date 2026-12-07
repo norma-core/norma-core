@@ -121,6 +121,7 @@ impl Cloud {
                         team_id: create.team_id,
                         permissions: create.permissions,
                         tags: create.tags,
+                        station_id: create.station_id,
                     }),
                     secret: Bytes::from_static(&SECRET),
                 });
@@ -167,14 +168,17 @@ async fn one_workspace_recovers_the_same_write_after_station_restart() {
     let (cloud, origin) = Cloud::start(1).await;
     let (_dir, path) = config();
     *cloud.fail.lock().unwrap() = true;
-    let enrollment = Enrollment::with_origin(path.clone(), origin.clone()).unwrap();
+    let enrollment =
+        Enrollment::with_origin(path.clone(), origin.clone(), Bytes::from_static(&[5; 32]))
+            .unwrap();
     assert!(authenticate(&enrollment, true).await.is_err());
     assert!(matches!(enrollment.status().unwrap(), Status::Recover));
     assert!(!enrollment.configured().unwrap());
     drop(enrollment);
 
     *cloud.fail.lock().unwrap() = false;
-    let reopened = Enrollment::with_origin(path.clone(), origin).unwrap();
+    let reopened =
+        Enrollment::with_origin(path.clone(), origin, Bytes::from_static(&[5; 32])).unwrap();
     assert!(matches!(reopened.recover().await.unwrap(), Status::Saved));
     let writes = cloud.writes.lock().unwrap();
     assert_eq!(writes.len(), 4);
@@ -190,7 +194,8 @@ async fn one_workspace_recovers_the_same_write_after_station_restart() {
 async fn no_workspaces_does_not_issue_and_multiple_require_an_eligible_selection() {
     let (_dir, path) = config();
     let (empty, origin) = Cloud::start(0).await;
-    let enrollment = Enrollment::with_origin(path.clone(), origin).unwrap();
+    let enrollment =
+        Enrollment::with_origin(path.clone(), origin, Bytes::from_static(&[5; 32])).unwrap();
     assert!(matches!(
         authenticate(&enrollment, false).await.unwrap(),
         Status::NoWorkspaces
@@ -198,7 +203,7 @@ async fn no_workspaces_does_not_issue_and_multiple_require_an_eligible_selection
     assert!(empty.writes.lock().unwrap().is_empty());
 
     let (cloud, origin) = Cloud::start(2).await;
-    let enrollment = Enrollment::with_origin(path, origin).unwrap();
+    let enrollment = Enrollment::with_origin(path, origin, Bytes::from_static(&[5; 32])).unwrap();
     let Status::Select {
         flow_id,
         workspaces,

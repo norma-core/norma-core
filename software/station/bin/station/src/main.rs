@@ -260,6 +260,7 @@ fn cloud_settings(
         );
     }
 
+    let endpoint = s3_endpoint(&endpoint)?;
     log::info!("Cloud offload enabled for bucket: {}", bucket);
     Ok(Some(
         S3Settings {
@@ -272,6 +273,27 @@ fn cloud_settings(
         }
         .into(),
     ))
+}
+
+fn s3_endpoint(endpoint: &str) -> Result<String, String> {
+    let mut url = url::Url::parse(endpoint).map_err(|_| "S3 endpoint must be a valid HTTPS URL")?;
+    if url.scheme() != "https"
+        || url.host().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(
+            "S3 endpoint must use HTTPS and contain no credentials, query or fragment".into(),
+        );
+    }
+    if !url.path().ends_with('/') {
+        url.path_segments_mut()
+            .map_err(|_| "S3 endpoint must accept path segments")?
+            .push("");
+    }
+    Ok(url.into())
 }
 
 /// The bucket settings, and a warning to log once when there is no bucket, so an
@@ -316,20 +338,17 @@ fn upload_settings(
     mode: NormFsPersistenceMode,
     config: &station_iface::config::Config,
 ) -> Result<UploadSettings<'_>, Box<dyn std::error::Error>> {
-    let (legacy, warning) = offload_settings(mode, config.cloud_offload.as_ref())?;
     if matches!(mode, NormFsPersistenceMode::MemoryOnly) {
         return Ok(UploadSettings {
             settings: None,
             exclude: &[],
-            warning,
+            warning: config
+                .cloud_offload
+                .as_ref()
+                .map(|_| "memory-only; cloud-offload is ignored"),
         });
     }
     if let Some(cloud) = config.cloud.as_ref().filter(|cloud| cloud.upload) {
-        if legacy.is_some() {
-            return Err(
-                "cloud.upload and cloud-offload cannot both select an upload backend".into(),
-            );
-        }
         return Ok(UploadSettings {
             settings: Some(
                 BearerSettings {
@@ -345,6 +364,7 @@ fn upload_settings(
             warning: None,
         });
     }
+    let (legacy, warning) = offload_settings(mode, config.cloud_offload.as_ref())?;
     Ok(UploadSettings {
         settings: legacy,
         exclude: config
@@ -1363,6 +1383,7 @@ async fn start_services(
         server_handle = Some(station.start_server(tcp_addr).await?);
     }
 
+    let (cloud_updates, cloud_clients) = tokio::sync::watch::channel(station.cloud.clone());
     let web_shutdown = Arc::new(AtomicBool::new(false));
     let mut web_server_handle: Option<tokio::task::JoinHandle<()>> = None;
     if let Some(web_addr_str) = args.web.as_deref() {
@@ -1379,8 +1400,12 @@ async fn start_services(
         let normfs_clone = station.normfs.clone();
         let web_shutdown_clone = web_shutdown.clone();
         let static_path = args.static_path.clone();
-        let enrollment =
-            cloud::enrollment::Enrollment::new(args.config.clone(), &args.cloud_origin)?;
+        let enrollment = cloud::enrollment::Enrollment::new(
+            args.config.clone(),
+            &args.cloud_origin,
+            &station.normfs,
+        )?
+        .with_live_connector(cloud_updates.clone());
         web_server_handle = Some(tokio::spawn(async move {
             if let Err(e) = web::server::start_server(
                 listener,
@@ -1396,13 +1421,14 @@ async fn start_services(
         }));
     }
 
-    let cloud = station.cloud.as_ref().map(|client| {
-        let client = client.clone();
-        let normfs = station.normfs.clone();
-        tokio::spawn(client.run(normfs))
+    let normfs_for_cloud = station.normfs.clone();
+    let cloud = tokio::spawn(async move {
+        // Keep a sender while the station runs without a local setup listener.
+        let _cloud_updates = cloud_updates;
+        cloud::run_configured(normfs_for_cloud, cloud_clients).await;
     });
     Ok(Services {
-        cloud,
+        cloud: Some(cloud),
         server: server_handle,
         web: web_server_handle,
         web_shutdown,
@@ -1452,6 +1478,15 @@ mod tests {
     use super::*;
 
     #[test]
+    fn s3_endpoint_preserves_the_path_prefix_and_requires_tls() {
+        assert_eq!(
+            s3_endpoint("https://s3.example/storage%20gateway").unwrap(),
+            "https://s3.example/storage%20gateway/"
+        );
+        assert!(s3_endpoint("http://s3.example/storage").is_err());
+    }
+
+    #[test]
     fn token_upload_selects_one_backend_and_preserves_memory_only() {
         let mut config = station_iface::config::Config::default();
         config.cloud = Some(station_iface::config::CloudConfig {
@@ -1474,10 +1509,15 @@ mod tests {
             region: "test".into(),
             access_key_id: "test".into(),
             secret_access_key: "test".into(),
-            endpoint: Some("http://localhost:9000".into()),
+            endpoint: Some("https://localhost:9000".into()),
             exclude: vec![],
         });
-        assert!(upload_settings(NormFsPersistenceMode::Durable, &config).is_err());
+        assert!(matches!(
+            upload_settings(NormFsPersistenceMode::Durable, &config)
+                .unwrap()
+                .settings,
+            Some(CloudSettings::Bearer(_))
+        ));
         let memory = upload_settings(NormFsPersistenceMode::MemoryOnly, &config).unwrap();
         assert!(memory.settings.is_none());
         assert!(memory.exclude.is_empty());

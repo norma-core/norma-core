@@ -526,7 +526,8 @@ Open the station web interface using its IP address and choose **Cloud**. Sign
 in with the code sent to your Cloud account email. If you have more than one
 eligible workspace, select the workspace for this station. Setup creates a
 `station`-tagged token with station read-write access and adds storage access
-if you enabled cloud storage. Restart the station after it saves the settings.
+if you enabled cloud storage. The relay starts as soon as setup saves the
+settings. Upload settings still apply at station startup.
 
 If setup loses the token response, use **Resume setup**. The station saves the
 original request next to its configuration with private file permissions and
@@ -545,7 +546,8 @@ cloud:
   exclude: []
 ```
 
-The token needs **Station read-write** permission. Registration assigns the station
+The token needs **Station read-write** permission and must be bound to this
+station’s relay ID. Registration assigns the station
 to the token's team and proves ownership with the station's ML-DSA-65 key;
 keep the station data directory when restarting. Optional `upload: true` also
 requires the token's **Storage** permission. It uploads through
@@ -554,7 +556,9 @@ the local YAML file as a credential. The token is omitted from diagnostic output
 
 `upload` defaults to false. With upload enabled, the existing durable/cloud-only
 persistence and queue exclusion rules apply. Memory-only mode never uploads.
-Do not enable both `cloud.upload` and an active `cloud-offload` S3 backend.
+Cloud storage takes priority when `cloud.upload` is enabled. Otherwise the
+station uses its configured S3 backend. Cloud and S3 endpoints require HTTPS.
+A trailing slash is added to the S3 base URL when needed.
 Existing local TCP/WebSocket access and legacy S3 configurations keep working.
 
 Other applications connect to `wss://cloud.normacore.dev/stations/<station-id>`

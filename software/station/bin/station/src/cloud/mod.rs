@@ -54,19 +54,44 @@ impl Failure {
     }
 }
 
+pub(crate) async fn run_configured(
+    normfs: Arc<NormFS>,
+    mut clients: tokio::sync::watch::Receiver<Option<Arc<Client>>>,
+) {
+    loop {
+        let client = clients.borrow_and_update().clone();
+        if let Some(client) = client {
+            tokio::select! {
+                result = clients.changed() => {
+                    if result.is_err() { return; }
+                    continue;
+                }
+                () = client.run(normfs.clone()) => {}
+            }
+        }
+        if clients.changed().await.is_err() {
+            return;
+        }
+    }
+}
+
 impl Client {
     pub fn new(config: &CloudConfig) -> anyhow::Result<Self> {
+        Self::new_inner(config, false)
+    }
+
+    fn new_inner(config: &CloudConfig, allow_plaintext: bool) -> anyhow::Result<Self> {
         let origin = url::Url::parse(&config.origin)
-            .map_err(|_| anyhow::anyhow!("cloud.origin must be an HTTP(S) origin"))?;
+            .map_err(|_| anyhow::anyhow!("cloud.origin must be an HTTPS origin"))?;
         anyhow::ensure!(
-            matches!(origin.scheme(), "http" | "https")
+            (origin.scheme() == "https" || (allow_plaintext && origin.scheme() == "http"))
                 && origin.host_str().is_some()
                 && origin.path() == "/"
                 && origin.query().is_none()
                 && origin.fragment().is_none()
                 && origin.username().is_empty()
                 && origin.password().is_none(),
-            "cloud.origin must contain only an HTTP(S) scheme, host and optional port"
+            "cloud.origin must contain only an HTTPS scheme, host and optional port"
         );
         anyhow::ensure!(
             !config.name.is_empty()
@@ -85,9 +110,10 @@ impl Client {
         let mut authorization =
             hyper::header::HeaderValue::from_str(&format!("Bearer {}", config.token))?;
         authorization.set_sensitive(true);
-        let roots = tokio_rustls::rustls::RootCertStore::from_iter(
+        let mut roots = tokio_rustls::rustls::RootCertStore::from_iter(
             webpki_roots::TLS_SERVER_ROOTS.iter().cloned(),
         );
+        roots.add_parsable_certificates(rustls_native_certs::load_native_certs().certs);
         let tls = tokio_rustls::rustls::ClientConfig::builder_with_provider(Arc::new(
             tokio_rustls::rustls::crypto::ring::default_provider(),
         ))
@@ -100,6 +126,7 @@ impl Client {
             digest: Sha256::digest(&token).into(),
             name: config.name.clone(),
             http: reqwest::Client::builder()
+                .https_only(!allow_plaintext)
                 .redirect(reqwest::redirect::Policy::none())
                 .connect_timeout(CONNECT_TIMEOUT)
                 .timeout(Duration::from_secs(30))

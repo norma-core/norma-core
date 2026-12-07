@@ -81,7 +81,7 @@ export default function CloudSetupPage() {
         {!status && !error && <p role="status">Loading station setup…</p>}
         {status?.state === "configured" && <p>This station has Cloud configured.</p>}
         {status?.state === "saved" && (
-          <p>Cloud settings saved. Restart the station to use them.</p>
+          <p>Cloud settings saved. The relay is starting. Upload settings take effect after restart.</p>
         )}
         {status?.state === "recover" && (
           <>

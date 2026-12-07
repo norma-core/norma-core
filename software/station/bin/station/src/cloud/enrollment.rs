@@ -22,6 +22,8 @@ pub(crate) struct Enrollment {
     pending_path: PathBuf,
     origin: url::Url,
     existing_cloud: bool,
+    live_connector: Option<tokio::sync::watch::Sender<Option<std::sync::Arc<super::Client>>>>,
+    station_id: Bytes,
     http: reqwest::Client,
     lock: Mutex<()>,
     selection: Mutex<Option<Selection>>,
@@ -79,28 +81,35 @@ pub(crate) enum Status {
 }
 
 impl Enrollment {
-    pub(crate) fn new(config_path: PathBuf, origin: &str) -> Result<Self> {
+    pub(crate) fn new(config_path: PathBuf, origin: &str, fs: &normfs::NormFS) -> Result<Self> {
+        let origin = url::Url::parse(origin).context("invalid Cloud origin")?;
+        ensure!(origin.scheme() == "https", "Cloud origin must use HTTPS");
         Self::with_origin(
             config_path,
-            url::Url::parse(origin).context("invalid Cloud origin")?,
+            origin,
+            super::register::station_id(
+                &fs.get_instance_signing_key().bytes,
+                super::proto::StationKeyType::SktMlDsa65,
+            ),
         )
     }
 
-    pub(super) fn with_origin(config_path: PathBuf, origin: url::Url) -> Result<Self> {
-        let loopback = match origin.host() {
-            Some(url::Host::Ipv4(ip)) => ip.is_loopback(),
-            Some(url::Host::Ipv6(ip)) => ip.is_loopback(),
-            _ => false,
-        };
+    pub(super) fn with_origin(
+        config_path: PathBuf,
+        origin: url::Url,
+        station_id: Bytes,
+    ) -> Result<Self> {
+        let allow_plaintext =
+            cfg!(test) && matches!(origin.host(), Some(url::Host::Ipv4(ip)) if ip.is_loopback());
         ensure!(
-            (origin.scheme() == "https" || (origin.scheme() == "http" && loopback))
+            (origin.scheme() == "https" || (allow_plaintext && origin.scheme() == "http"))
                 && origin.host().is_some()
                 && origin.path() == "/"
                 && origin.username().is_empty()
                 && origin.password().is_none()
                 && origin.query().is_none()
                 && origin.fragment().is_none(),
-            "Cloud origin must use HTTPS or a loopback HTTP address"
+            "Cloud origin must use HTTPS"
         );
         let mut pending = config_path.as_os_str().to_os_string();
         pending.push(".cloud-enrollment");
@@ -115,7 +124,10 @@ impl Enrollment {
             pending_path: pending.into(),
             origin,
             existing_cloud,
+            live_connector: None,
+            station_id,
             http: reqwest::Client::builder()
+                .https_only(!allow_plaintext)
                 .redirect(reqwest::redirect::Policy::none())
                 .connect_timeout(Duration::from_secs(5))
                 .timeout(Duration::from_secs(10))
@@ -123,6 +135,14 @@ impl Enrollment {
             lock: Mutex::new(()),
             selection: Mutex::new(None),
         })
+    }
+
+    pub(crate) fn with_live_connector(
+        mut self,
+        updates: tokio::sync::watch::Sender<Option<std::sync::Arc<super::Client>>>,
+    ) -> Self {
+        self.live_connector = Some(updates);
+        self
     }
 
     async fn call(&self, user: wire::UserRequest, session: &[u8]) -> Result<wire::UserResponse> {
@@ -239,15 +259,6 @@ impl Enrollment {
             "finish the existing station setup first"
         );
         validate_name(&name)?;
-        if upload {
-            ensure!(
-                !self
-                    .read_config()?
-                    .get("cloud-offload")
-                    .is_some_and(|value| !value.is_null()),
-                "disable the existing S3 offload before enabling Cloud storage"
-            );
-        }
         let flow = self.sign_in(email, challenge, code).await?;
         match flow.workspaces.as_slice() {
             [] => Ok(Status::NoWorkspaces),
@@ -395,7 +406,14 @@ impl Enrollment {
             self.pending()?.is_none(),
             "recover the previous station token request first"
         );
-        let pending = Pending::new(self.origin.as_str(), name, upload, team, session)?;
+        let pending = Pending::new(
+            self.origin.as_str(),
+            name,
+            upload,
+            team,
+            session,
+            &self.station_id,
+        )?;
         write_yaml(&self.pending_path, &pending, false)
             .context("cannot save pending cloud enrollment")?;
         self.finish(pending).await
@@ -411,6 +429,17 @@ impl Enrollment {
             "station token recovery expired"
         );
         let request = wire::ClientRequest::decode(pending.request.as_slice())?;
+        let requested_id = request
+            .user
+            .as_ref()
+            .and_then(|user| user.api_token.as_ref())
+            .and_then(|token| token.create.as_ref())
+            .map(|create| &create.station_id);
+        ensure!(
+            requested_id == Some(&self.station_id),
+            "station identity changed during setup"
+        );
+
         let response = self
             .send(&pending.request, &request.trx, &pending.session)
             .await?
@@ -428,6 +457,7 @@ impl Enrollment {
         ensure!(
             response.secret.len() == 64
                 && token.team_id.as_ref() == pending.team_id
+                && token.station_id == self.station_id
                 && token.tags.as_slice() == ["station"]
                 && actual_permissions == permissions,
             "Cloud returned an unexpected station credential"
@@ -439,7 +469,18 @@ impl Enrollment {
             upload: pending.upload,
             exclude: Vec::new(),
         };
+        let client = self
+            .live_connector
+            .as_ref()
+            .map(|updates| {
+                super::Client::new(&config).map(|client| (updates, std::sync::Arc::new(client)))
+            })
+            .transpose()?;
         self.save_config(&config)?;
+        if let Some((updates, client)) = client {
+            updates.send_replace(Some(client));
+        }
+
         if let Err(error) = self.remove_pending() {
             log::warn!("Could not remove completed station enrollment: {error}");
         }
@@ -490,6 +531,7 @@ impl Pending {
         upload: bool,
         team_id: Vec<u8>,
         session: &[u8],
+        station_id: &Bytes,
     ) -> Result<Self> {
         validate_name(&name)?;
         ensure!(valid_uuid(&team_id), "invalid workspace identity");
@@ -502,6 +544,7 @@ impl Pending {
                         permissions: station_permissions(upload),
                         tags: vec!["station".into()],
                         team_id: team_id.clone().into(),
+                        station_id: station_id.clone(),
                     }),
                 }),
                 ..Default::default()
