@@ -352,7 +352,7 @@ fn upload_settings(
         return Ok(UploadSettings {
             settings: Some(
                 BearerSettings {
-                    endpoint: url::Url::parse(&cloud.origin)?
+                    endpoint: cloud::parse_origin(&cloud.origin, false)?
                         .join("/s/storage/v1/")?
                         .to_string(),
                     token: cloud.token.clone(),

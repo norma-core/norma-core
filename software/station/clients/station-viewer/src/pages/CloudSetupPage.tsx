@@ -3,6 +3,7 @@ import { useEffect, useRef, useState, type FormEvent } from "react";
 type Workspace = { id: string; name: string };
 type Status =
   | { state: "ready" | "recover" | "configured" | "saved" | "no_workspaces" }
+  | { state: "expired"; station_name: string }
   | { state: "select"; flow_id: string; workspaces: Workspace[] };
 type Challenge = { id: string; expires_at_ms: number; next_try_at_ms: number };
 
@@ -53,11 +54,12 @@ export default function CloudSetupPage() {
         const next = await setup<Status>(command);
         setStatus(next);
         setCode("");
+        if (next.state === "ready") setChallenge(undefined);
       }
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Station setup failed.");
       const next = await setup<Status>().catch(() => undefined);
-      if (next?.state === "recover" || next?.state === "configured" || next?.state === "saved") setStatus(next);
+      if (next?.state === "recover" || next?.state === "expired" || next?.state === "configured" || next?.state === "saved") setStatus(next);
     } finally {
       running.current = false;
       setBusy(false);
@@ -81,12 +83,18 @@ export default function CloudSetupPage() {
         {!status && !error && <p role="status">Loading station setup…</p>}
         {status?.state === "configured" && <p>This station has Cloud configured.</p>}
         {status?.state === "saved" && (
-          <p>Cloud settings saved. The relay is starting. Upload settings take effect after restart.</p>
+          <p>Cloud settings applied. The relay is starting.</p>
         )}
         {status?.state === "recover" && (
           <>
             <p>A token request is pending. Resume it to finish this setup.</p>
             <button type="button" className={button} disabled={busy} onClick={() => void act({ action: "recover" })}>Resume setup</button>
+          </>
+        )}
+        {status?.state === "expired" && (
+          <>
+            <p>The previous setup expired. Check your workspace’s API tokens for <strong>{status.station_name}</strong>. Revoke it if it was created during the previous setup.</p>
+            <button type="button" className={button} disabled={busy} onClick={() => void act({ action: "restart_expired" })}>Start setup again</button>
           </>
         )}
         {status?.state === "no_workspaces" && (

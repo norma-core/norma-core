@@ -71,6 +71,9 @@ struct Selection {
 pub(crate) enum Status {
     Ready,
     Recover,
+    Expired {
+        station_name: String,
+    },
     Configured,
     Saved,
     Select {
@@ -239,10 +242,12 @@ impl Enrollment {
                 Status::Saved
             });
         }
-        Ok(if self.pending()?.is_some() {
-            Status::Recover
-        } else {
-            Status::Ready
+        Ok(match self.pending()? {
+            Some(pending) if pending.expired(now_ms()?) => Status::Expired {
+                station_name: pending.name,
+            },
+            Some(_) => Status::Recover,
+            None => Status::Ready,
         })
     }
 
@@ -327,6 +332,16 @@ impl Enrollment {
             .context("no pending station token request")?;
         self.finish(pending).await?;
         Ok(Status::Saved)
+    }
+
+    pub(crate) async fn restart_expired(&self) -> Result<Status> {
+        let mut selection = self.selection.lock().await;
+        let _guard = self.lock.lock().await;
+        if matches!(self.status()?, Status::Expired { .. }) {
+            self.remove_pending()?;
+            *selection = None;
+        }
+        self.status()
     }
 
     async fn sign_in(&self, email: String, id: &str, code: String) -> Result<Flow> {
@@ -425,7 +440,7 @@ impl Enrollment {
             "restore the original Cloud origin to recover setup"
         );
         ensure!(
-            now_ms()?.saturating_sub(pending.started_at_ms) < RECOVERY_MS,
+            !pending.expired(now_ms()?),
             "station token recovery expired"
         );
         let request = wire::ClientRequest::decode(pending.request.as_slice())?;
@@ -520,6 +535,10 @@ impl Enrollment {
 }
 
 impl Pending {
+    fn expired(&self, now: u64) -> bool {
+        now.saturating_sub(self.started_at_ms) >= RECOVERY_MS
+    }
+
     fn new(
         origin: &str,
         name: String,

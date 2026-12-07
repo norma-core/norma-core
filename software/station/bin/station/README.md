@@ -526,7 +526,7 @@ upload destination for queues that are already running.
 If setup loses the token response, use **Resume setup**. The station saves the
 original request next to its configuration with private file permissions and
 recovers for up to 23 hours. If recovery expires, check and revoke any token
-issued for that setup in Cloud before removing the pending setup file.
+issued for that setup in Cloud, then select **Start setup again**.
 
 Station maintains an outbound WebSocket to NormaCore Cloud. Existing installations
 can also configure the same settings directly in YAML:
@@ -584,7 +584,8 @@ login to the browser station viewer, whose WebSocket API cannot set that header.
 
 Station reconnects after transport failures with backoff from one to thirty
 seconds. Registration retries reuse the exact signed request and transaction UUID
-for up to 23 hours. Complete registration errors or revoked control access stop
+for up to 23 hours. After that, Station signs a fresh request and continues retrying.
+Complete registration errors or revoked control access stop
 cloud connection attempts. A valid replacement credential saved in YAML starts a
 new relay connection, and a rejected credential leaves the current connection
 running.

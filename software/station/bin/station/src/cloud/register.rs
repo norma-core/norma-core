@@ -63,15 +63,22 @@ impl Registration {
             started: Instant::now(),
         })
     }
+
+    pub(super) fn refresh_if_expired(
+        &mut self,
+        client: &Client,
+        fs: &NormFS,
+        now: Instant,
+    ) -> anyhow::Result<()> {
+        if now.duration_since(self.started) >= Duration::from_secs(23 * 60 * 60) {
+            *self = Self::new(client, fs)?;
+        }
+        Ok(())
+    }
 }
 
 impl Client {
     pub(super) async fn register(&self, registration: &Registration) -> Result<(), Failure> {
-        if registration.started.elapsed() > Duration::from_secs(23 * 60 * 60) {
-            return Err(Failure::stop(anyhow::anyhow!(
-                "registration recovery window expired"
-            )));
-        }
         let mut response = self
             .http
             .post(self.origin.join("/exec").unwrap())

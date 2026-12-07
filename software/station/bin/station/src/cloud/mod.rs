@@ -82,18 +82,7 @@ impl Client {
     }
 
     fn new_inner(config: &CloudConfig, allow_plaintext: bool) -> anyhow::Result<Self> {
-        let origin = url::Url::parse(&config.origin)
-            .map_err(|_| anyhow::anyhow!("cloud.origin must be an HTTPS origin"))?;
-        anyhow::ensure!(
-            (origin.scheme() == "https" || (allow_plaintext && origin.scheme() == "http"))
-                && origin.host_str().is_some()
-                && origin.path() == "/"
-                && origin.query().is_none()
-                && origin.fragment().is_none()
-                && origin.username().is_empty()
-                && origin.password().is_none(),
-            "cloud.origin must contain only an HTTPS scheme, host and optional port"
-        );
+        let origin = parse_origin(&config.origin, allow_plaintext)?;
         anyhow::ensure!(
             !config.name.is_empty()
                 && config.name.trim() == config.name
@@ -137,7 +126,7 @@ impl Client {
     }
 
     pub async fn run(self: Arc<Self>, normfs: Arc<NormFS>) {
-        let registration = match register::Registration::new(&self, &normfs) {
+        let mut registration = match register::Registration::new(&self, &normfs) {
             Ok(registration) => registration,
             Err(error) => {
                 log::error!("Cloud station could not sign registration: {error}");
@@ -146,6 +135,10 @@ impl Client {
         };
         let mut delay = Duration::from_secs(1);
         loop {
+            if let Err(error) = registration.refresh_if_expired(&self, &normfs, Instant::now()) {
+                log::error!("Cloud station could not renew registration: {error}");
+                return;
+            }
             match self.register(&registration).await {
                 Ok(()) => break,
                 Err(failure) if !failure.retry => {
@@ -249,6 +242,22 @@ impl Client {
             });
         }
     }
+}
+
+pub(crate) fn parse_origin(raw: &str, allow_plaintext: bool) -> anyhow::Result<url::Url> {
+    let origin = url::Url::parse(raw)
+        .map_err(|_| anyhow::anyhow!("cloud.origin must be an HTTPS origin"))?;
+    anyhow::ensure!(
+        (origin.scheme() == "https" || (allow_plaintext && origin.scheme() == "http"))
+            && origin.host_str().is_some()
+            && origin.path() == "/"
+            && origin.query().is_none()
+            && origin.fragment().is_none()
+            && origin.username().is_empty()
+            && origin.password().is_none(),
+        "cloud.origin must contain only an HTTPS scheme, host and optional port"
+    );
+    Ok(origin)
 }
 
 fn valid_uuid(id: Uuid) -> bool {

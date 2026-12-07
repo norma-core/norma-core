@@ -236,3 +236,41 @@ async fn no_workspaces_does_not_issue_and_multiple_require_an_eligible_selection
         [wire::TokenPermission::AtpStationWrite as i32]
     );
 }
+
+#[tokio::test]
+async fn expired_enrollment_can_start_again_with_a_fresh_transaction() {
+    let (cloud, origin) = Cloud::start(1).await;
+    let (_dir, path) = config();
+    let pending_path = path.with_extension("yaml.cloud-enrollment");
+    let enrollment = Enrollment::with_origin(path, origin, Bytes::from_static(&[5; 32])).unwrap();
+    *cloud.fail.lock().unwrap() = true;
+    assert!(authenticate(&enrollment, false).await.is_err());
+    assert!(matches!(
+        enrollment.restart_expired().await.unwrap(),
+        Status::Recover
+    ));
+
+    let mut pending: serde_yaml::Value =
+        serde_yaml::from_slice(&std::fs::read(&pending_path).unwrap()).unwrap();
+    pending["started_at_ms"] = serde_yaml::to_value(0).unwrap();
+    std::fs::write(&pending_path, serde_yaml::to_string(&pending).unwrap()).unwrap();
+    assert!(
+        matches!(enrollment.status().unwrap(), Status::Expired { station_name } if station_name == "Lab station")
+    );
+    assert!(enrollment.recover().await.is_err());
+    assert_eq!(cloud.writes.lock().unwrap().len(), 3);
+    assert!(matches!(
+        enrollment.restart_expired().await.unwrap(),
+        Status::Ready
+    ));
+
+    *cloud.fail.lock().unwrap() = false;
+    assert!(matches!(
+        authenticate(&enrollment, false).await.unwrap(),
+        Status::Saved
+    ));
+    let writes = cloud.writes.lock().unwrap();
+    let first = wire::ClientRequest::decode(writes[0].as_slice()).unwrap();
+    let last = wire::ClientRequest::decode(writes[3].as_slice()).unwrap();
+    assert_ne!(first.trx, last.trx);
+}

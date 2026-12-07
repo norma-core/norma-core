@@ -200,3 +200,54 @@ fn parse<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T> {
         None => anyhow!("Invalid Station configuration"),
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn reload_rejects_http_before_contacting_the_upload_endpoint() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("station.yaml");
+        let fs = NormFS::new(
+            dir.path().join("data"),
+            normfs::NormFsSettings {
+                live_offload: true,
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let (connector, _) = watch::channel(None);
+        let mut config = Config::default();
+        let configuration = Configuration::new(
+            path.clone(),
+            NormFsPersistenceMode::Durable,
+            Arc::new(fs),
+            connector,
+            &config,
+        )
+        .unwrap();
+        config.cloud = Some(CloudConfig {
+            origin: format!("http://{}", listener.local_addr().unwrap()),
+            token: "fixture-token".into(),
+            name: "Test station".into(),
+            upload: true,
+            exclude: Vec::new(),
+        });
+        write_yaml(&path, &config, false).unwrap();
+        tokio::select! {
+            result = configuration.reload() => {
+                let error = result.unwrap_err();
+                assert!(error.to_string().contains("HTTPS"));
+            }
+            result = listener.accept() => panic!("rejected config contacted HTTP listener: {result:?}"),
+        }
+        assert!(
+            tokio::time::timeout(Duration::from_millis(50), listener.accept())
+                .await
+                .is_err()
+        );
+    }
+}

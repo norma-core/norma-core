@@ -453,3 +453,30 @@ async fn reconnect_reuses_registration_and_does_not_repeat_device_writes() {
     assert!(task.await.unwrap_err().is_cancelled());
     fs.close().await.unwrap();
 }
+
+#[tokio::test]
+async fn expired_registration_can_retry_with_a_fresh_signed_request() {
+    let (listener, client) = fixture().await;
+    let (_dir, fs) = fs().await;
+    let mut registration = register::Registration::new(&client, &fs).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(23 * 60 * 60);
+    let server = tokio::spawn(async move {
+        let (stream, _, first) = request(&listener).await;
+        reply(stream, 503, &[]).await;
+        let (stream, _, renewed) = request(&listener).await;
+        let first = proto::ClientRequest::decode(first.as_slice()).unwrap();
+        let next = proto::ClientRequest::decode(renewed.as_slice()).unwrap();
+        assert_ne!(first.trx, next.trx);
+        assert_eq!(
+            first.station.unwrap().register.unwrap().id,
+            next.station.unwrap().register.unwrap().id
+        );
+        reply(stream, 200, &registration_response(&renewed)).await;
+    });
+    assert!(client.register(&registration).await.err().unwrap().retry);
+    registration
+        .refresh_if_expired(&client, &fs, deadline)
+        .unwrap();
+    client.register(&registration).await.ok().unwrap();
+    server.await.unwrap();
+}

@@ -26,6 +26,7 @@ enum Command {
         team_id: String,
     },
     Recover,
+    RestartExpired,
 }
 
 pub(super) async fn handle(
@@ -75,6 +76,10 @@ pub(super) async fn handle(
                 .and_then(|status| Ok(serde_json::to_value(status)?)),
             Command::Select { flow_id, team_id } => enrollment
                 .select(flow_id, &team_id)
+                .await
+                .and_then(|status| Ok(serde_json::to_value(status)?)),
+            Command::RestartExpired => enrollment
+                .restart_expired()
                 .await
                 .and_then(|status| Ok(serde_json::to_value(status)?)),
             Command::Recover => enrollment
