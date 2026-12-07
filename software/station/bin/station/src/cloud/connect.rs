@@ -41,7 +41,7 @@ impl Client {
         let expected = STANDARD.encode(Sha1::digest(format!(
             "{key}258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
         )));
-        let request = Request::builder()
+        let mut request = Request::builder()
             .method("GET")
             .uri(url.as_str())
             .header(
@@ -54,6 +54,12 @@ impl Client {
             .header("Sec-WebSocket-Version", "13")
             .header("Authorization", self.authorization.clone())
             .body(Empty::<Bytes>::new())?;
+        if path.ends_with("/connect") {
+            request.headers_mut().insert(
+                "x-norm-station-viewer",
+                hyper::header::HeaderValue::from_static("1"),
+            );
+        }
         let (mut ws, response) = if url.scheme() == "https" {
             let name = tokio_rustls::rustls::pki_types::ServerName::try_from(host.to_owned())?;
             let stream = self.tls.connect(name, stream).await?;

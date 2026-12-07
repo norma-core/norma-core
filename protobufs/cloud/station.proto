@@ -47,7 +47,8 @@ message CloudMessage {
 
 message OpenConnection {
 	bytes id        = 1;
-	bool  read_only = 2;
+	bool   read_only  = 2;
+	string asset_path = 3;
 }
 
 enum ResponseStatus {

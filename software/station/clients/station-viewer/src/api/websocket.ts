@@ -397,7 +397,8 @@ class WebSocketManager extends EventTarget {
 // Use desktop preload API if available (Electron), otherwise derive from page host
 // With file:// protocol, window.location.host is empty — fall back to localhost
 const host = window.location.host;
-const wsUrl = window.stationDesktop?.backendUrl ?? (host ? `ws://${host}/api` : 'ws://127.0.0.1:8889/api');
+const protocol = window.location.protocol === "https:" ? "wss:" : "ws:";
+const wsUrl = window.stationDesktop?.backendUrl ?? (host ? `${protocol}//${host}/api` : 'ws://127.0.0.1:8889/api');
 const webSocketManager = new WebSocketManager(wsUrl);
 
 export default webSocketManager;
