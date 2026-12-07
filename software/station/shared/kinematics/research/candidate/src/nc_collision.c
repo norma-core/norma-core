@@ -172,13 +172,35 @@ static uint32_t convex_support_index(const nc_shape *s, const double d[3]) {
   return best;
 }
 
+/* Bounds for one column of the inverse rotation used by the direction search. */
+/*@ requires \is_finite(r0) && \is_finite(r1) && \is_finite(r2);
+    requires \is_finite(x) && \is_finite(y) && \is_finite(z);
+    requires -1.01 <= r0 <= 1.01 && -1.01 <= r1 <= 1.01 && -1.01 <= r2 <= 1.01;
+    requires -2.1e6 <= x <= 2.1e6 && -2.1e6 <= y <= 2.1e6 && -2.1e6 <= z <= 2.1e6;
+    terminates \true; exits \false;
+    assigns \nothing;
+    ensures support_column_dot_bounded: \is_finite(\result) && -7e6 <= \result <= 7e6;
+    ensures support_column_dot_evaluation:
+        \result == \add_double(\add_double(\mul_double(r0,x),\mul_double(r1,y)),\mul_double(r2,z));
+*/
+static inline double support_column_dot(double r0, double r1, double r2,
+                                        double x, double y, double z) {
+  const double a = r0 * x, b = r1 * y, c = r2 * z;
+  /*@ assert support_column_first_product: -2.13e6 <= a <= 2.13e6; */
+  /*@ assert support_column_second_product: -2.13e6 <= b <= 2.13e6; */
+  /*@ assert support_column_third_product: -2.13e6 <= c <= 2.13e6; */
+  const double sum = a + b;
+  /*@ assert support_column_first_sum: -4.27e6 <= sum <= 4.27e6; */
+  return sum + c;
+}
+
 static void support(const nc_shape *s, const nc_pose *t,
                     const double direction[3], double out[3]) {
   double d[3], p[3];
   uint32_t i;
   for (i = 0; i < 3; i++)
-    d[i] = t->r[i] * direction[0] + t->r[3 + i] * direction[1] +
-           t->r[6 + i] * direction[2];
+    d[i] = support_column_dot(t->r[i], t->r[3 + i], t->r[6 + i], direction[0],
+                              direction[1], direction[2]);
   if (s->kind == NC_BOX) {
     for (i = 0; i < 3; i++)
       p[i] = d[i] >= 0.0 ? s->half_extents[i] : -s->half_extents[i];

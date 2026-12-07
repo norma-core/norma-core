@@ -22,6 +22,7 @@ FUNCTIONS = (
     "projection_add_upper",
     "projection_dot_error",
     "projection_dot_upper",
+    "support_column_dot",
     "extend_support_prefix",
     "convex_support_index",
 )
