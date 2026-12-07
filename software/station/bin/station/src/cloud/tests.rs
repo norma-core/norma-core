@@ -3,6 +3,7 @@ use bytes::Bytes;
 use fastwebsockets::{Frame, Role, WebSocket};
 use normfs::{NormFsSettings, proto as fs_proto};
 use normfs_crypto::{PublicSigningKey, SigningKeyType, TypedSignature};
+use normfs_prost::Message as _;
 use sha1::Sha1;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
