@@ -23,6 +23,9 @@ FUNCTIONS = (
     "projection_dot_error",
     "projection_dot_upper",
     "support_column_dot",
+    "support_rotate_direction",
+    "support_box_point",
+    "support_radial_offset",
     "extend_support_prefix",
     "convex_support_index",
 )

@@ -194,20 +194,129 @@ static inline double support_column_dot(double r0, double r1, double r2,
   return sum + c;
 }
 
+/*@ predicate support_vector_bounded{L}(double *v,real bound) =
+      \is_finite(v[0]) && -bound <= v[0] <= bound &&
+      \is_finite(v[1]) && -bound <= v[1] <= bound &&
+      \is_finite(v[2]) && -bound <= v[2] <= bound;
+*/
+/*@ requires \valid_read(t) && \initialized(t->r+(0..8));
+    requires rotation_bounded((nc_pose*)t,1.01);
+    requires \valid_read(direction+(0..2)) && \initialized(direction+(0..2));
+    requires support_vector_bounded((double*)direction,2.1e6);
+    requires \valid(d+(0..2));
+    requires \separated(d+(0..2),t) && \separated(d+(0..2),direction+(0..2));
+    terminates \true; exits \false;
+    assigns d[0..2];
+    ensures support_rotated_direction_ready:
+        \initialized(d+(0..2)) && support_vector_bounded(d,7e6);
+*/
+static inline void support_rotate_direction(const nc_pose *t,
+                                            const double direction[3], double d[3]) {
+  d[0] = 0.0;
+  d[1] = 0.0;
+  d[2] = 0.0;
+  uint32_t i;
+  /*@ loop invariant 0 <= i <= 3;
+      loop invariant support_local_storage:
+        \separated(d+(0..2),t) && \separated(d+(0..2),direction+(0..2));
+      loop invariant support_rotation_retained:
+        rotation_bounded((nc_pose*)t,1.01);
+      loop invariant support_world_direction_retained:
+        support_vector_bounded((double*)direction,2.1e6);
+      loop invariant support_direction_initialized: \initialized(d+(0..2));
+      loop invariant support_direction_bounded:
+        \forall integer j; 0 <= j < i ==> \is_finite(d[j]) && -7e6 <= d[j] <= 7e6;
+      loop assigns i,d[0..2];
+      loop variant 3-i; */
+  for (i = 0; i < 3; i++) {
+    /*@ assert support_column_inputs:
+        \is_finite(t->r[i]) && -1.01 <= t->r[i] <= 1.01 &&
+        \is_finite(t->r[3+i]) && -1.01 <= t->r[3+i] <= 1.01 &&
+        \is_finite(t->r[6+i]) && -1.01 <= t->r[6+i] <= 1.01; */
+    double component = 0.0;
+    component = support_column_dot(t->r[i], t->r[3 + i], t->r[6 + i],
+                                   direction[0], direction[1], direction[2]);
+    /*@ assert support_column_scalar_initialized: \initialized(&component); */
+    /*@ ghost BeforeSupportColumnStore: ; */
+    d[i] = component;
+    /*@ assert support_rotation_values_unchanged:
+        \forall integer j; 0 <= j < 9 ==>
+          (\at(\is_finite(t->r[j]),BeforeSupportColumnStore) <==> \is_finite(t->r[j])) &&
+          \at((real)t->r[j],BeforeSupportColumnStore) == (real)t->r[j]; */
+    /*@ assert support_world_direction_values_unchanged:
+        \forall integer j; 0 <= j < 3 ==>
+          (\at(\is_finite(direction[j]),BeforeSupportColumnStore) <==> \is_finite(direction[j])) &&
+          \at((real)direction[j],BeforeSupportColumnStore) == (real)direction[j]; */
+    /*@ assert support_column_result:
+        \is_finite(d[i]) && -7e6 <= d[i] <= 7e6; */
+  }
+  /*@ assert support_local_direction:
+      \initialized(d+(0..2)) && support_vector_bounded(d+0,7e6); */
+}
+
+/*@ predicate support_box_axis{L}(double *extent,double *direction,double *point,integer j) =
+      \initialized(point+j) && \is_finite(point[j]) &&
+      (real)point[j] == ((real)direction[j] >= 0 ? (real)extent[j] : -(real)extent[j]);
+*/
+/*@ requires \valid_read(extent+(0..2)) && \initialized(extent+(0..2));
+    requires \valid_read(direction+(0..2)) && \initialized(direction+(0..2));
+    requires \forall integer j; 0 <= j < 3 ==> shape_extent(extent[j]);
+    requires support_vector_bounded((double*)direction,7e6);
+    requires \valid(point+(0..2));
+    requires \separated(point+(0..2),extent+(0..2)) &&
+      \separated(point+(0..2),direction+(0..2));
+    terminates \true; exits \false;
+    assigns point[0..2];
+    ensures box_point_selected: \forall integer j; 0 <= j < 3 ==>
+      support_box_axis((double*)extent,(double*)direction,point,j);
+*/
+static inline void support_box_point(const double extent[3], const double direction[3],
+                                     double point[3]) {
+  point[0] = direction[0] >= 0.0 ? extent[0] : -extent[0];
+  point[1] = direction[1] >= 0.0 ? extent[1] : -extent[1];
+  point[2] = direction[2] >= 0.0 ? extent[2] : -extent[2];
+}
+
+/* The norm-component precondition is used only above the numerical cutoff. */
+/*@ requires shape_extent(radius);
+    requires \is_finite(component) && -7e6 <= component <= 7e6;
+    requires \is_finite(length) && 0.0 <= length <= 2e50;
+    requires length > (double)1e-30 ==> -2*(real)length <= component <= 2*(real)length;
+    terminates \true; exits \false;
+    assigns \nothing;
+    ensures radial_offset_range: \is_finite(\result) && -2.1e6 <= \result <= 2.1e6;
+    ensures radial_offset_small_norm: length <= (double)1e-30 ==> \result == 0.0;
+    ensures radial_offset_evaluation: length > (double)1e-30 ==>
+        \result == \div_double(\mul_double(radius,component),length);
+*/
+static inline double support_radial_offset(double radius, double component, double length) {
+  if (length <= 1e-30)
+    return 0.0;
+  /*@ assert radial_offset_floor: (real)length > 1e-30; */
+  /*@ assert radial_offset_exact_product:
+      -2e6*(real)length <= (real)radius*component <= 2e6*(real)length; */
+  const double numerator = radius * component;
+  /*@ assert radial_offset_product_error:
+      \abs((real)numerator-(real)radius*component) <=
+        1.12e-16*\abs((real)radius*component)+1e-323; */
+  /*@ assert radial_offset_product_range:
+      -2.01e6*(real)length <= numerator <= 2.01e6*(real)length; */
+  /*@ assert radial_offset_quotient:
+      -2.01e6 <= (real)numerator/length <= 2.01e6; */
+  return numerator / length;
+}
+
 static void support(const nc_shape *s, const nc_pose *t,
                     const double direction[3], double out[3]) {
   double d[3], p[3];
   uint32_t i;
-  for (i = 0; i < 3; i++)
-    d[i] = support_column_dot(t->r[i], t->r[3 + i], t->r[6 + i], direction[0],
-                              direction[1], direction[2]);
+  support_rotate_direction(t, direction, d);
   if (s->kind == NC_BOX) {
-    for (i = 0; i < 3; i++)
-      p[i] = d[i] >= 0.0 ? s->half_extents[i] : -s->half_extents[i];
+    support_box_point(s->half_extents, d, p);
   } else if (s->kind == NC_CYLINDER) {
     const double radial = sqrt(d[0] * d[0] + d[1] * d[1]);
-    p[0] = radial > 1e-30 ? s->radius * d[0] / radial : 0.0;
-    p[1] = radial > 1e-30 ? s->radius * d[1] / radial : 0.0;
+    p[0] = support_radial_offset(s->radius, d[0], radial);
+    p[1] = support_radial_offset(s->radius, d[1], radial);
     p[2] = d[2] >= 0.0 ? s->half_extents[2] : -s->half_extents[2];
   } else if (s->kind == NC_CONVEX) {
     copy3(p, s->mesh.vertices[convex_support_index(s, d)]);
@@ -217,7 +326,7 @@ static void support(const nc_shape *s, const nc_pose *t,
     if (s->kind == NC_CAPSULE && nc_dot(d, s->b) > nc_dot(d, s->a))
       end = s->b;
     for (i = 0; i < 3; i++)
-      p[i] = end[i] + (length > 1e-30 ? s->radius * d[i] / length : 0.0);
+      p[i] = end[i] + support_radial_offset(s->radius, d[i], length);
   }
   nc_rotate(t, p, out);
   for (i = 0; i < 3; i++)
