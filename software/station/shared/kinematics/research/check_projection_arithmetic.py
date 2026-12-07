@@ -10,6 +10,10 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 CANDIDATE = HERE / "candidate"
+CROSS_LEMMAS = (
+    "simplex_cross_first_component_range",
+    "simplex_cross_second_component_range",
+)
 LEMMAS = (
     "projection_magnitude_scale",
     "projection_signed_sum_size",
@@ -18,11 +22,14 @@ LEMMAS = (
     "radial_relative_product_bound",
     "collision_norm_squared_sum_bound",
     "collision_norm_axis_bound",
-)
+) + CROSS_LEMMAS
 FUNCTIONS = (
     "nc_upper_add",
     "nc_upper_mul",
     "nc_dot",
+    "difference_of_products",
+    "nc_cross",
+    "triple",
     "projection_add_upper",
     "projection_dot_error",
     "projection_dot_upper",
@@ -64,6 +71,7 @@ PAIRED_SUPPORT_STRATEGY = HERE / "strategies/paired-support.c"
 SHAPE_VALIDATION_STRATEGY = HERE / "strategies/shape-validation.c"
 SEARCH_COMPONENT_STRATEGY = HERE / "strategies/search_components.c"
 CURVED_SUPPORT_STRATEGY = HERE / "strategies/support-float-components.c"
+SIMPLEX_TRIPLE_STRATEGY = HERE / "strategies/simplex-triple.c"
 SEARCH_COMPONENTS = {
     "confirm_search_operand",
     "collision_contact_epsilon",
@@ -126,6 +134,7 @@ def run(
     provers = "qed,alt-ergo,z3"
     if args.why3_config and function in {
         "nc_dot",
+        "difference_of_products",
         "nc_upper_add",
         "nc_upper_mul",
         "collision_contact_epsilon",
@@ -180,6 +189,11 @@ def run(
     }:
         command.append(str(CURVED_SUPPORT_STRATEGY))
         provers += ",tip,cvc5"
+    if function == "triple":
+        command.append(str(SIMPLEX_TRIPLE_STRATEGY))
+        provers += ",tip,cvc5"
+    if function in {"difference_of_products", "nc_cross"}:
+        provers += ",cvc5"
     command.extend(["-wp-prover", provers])
     if function:
         command.extend(["-wp-fct", function, "-rte-initialized", function])
@@ -240,14 +254,18 @@ def main():
     collision = CANDIDATE / "src/nc_collision.c"
     checked_source = build / "projection-lemmas.c"
     text = collision.read_text()
+    math_text = (CANDIDATE / "src/nc_math.c").read_text()
     lemmas = []
     for name in LEMMAS:
         declaration = f"/*@ lemma {name}:"
-        if text.count(declaration) != 1:
+        source_text = math_text if name in CROSS_LEMMAS else text
+        if source_text.count(declaration) != 1:
             raise ValueError(f"Expected one definition of {name}")
-        start = text.index(declaration)
-        end = text.index("*/", start) + len("*/")
-        lemmas.append(text[start:end].replace("/*@ lemma ", "/*@ check lemma ", 1))
+        start = source_text.index(declaration)
+        end = source_text.index("*/", start) + len("*/")
+        lemmas.append(
+            source_text[start:end].replace("/*@ lemma ", "/*@ check lemma ", 1)
+        )
     norm_range = re.findall(
         r"(?ms)^/\*@ predicate support_norm_component_range\b.*?^\*/$", text
     )
@@ -256,7 +274,6 @@ def main():
     checked_source.write_text("\n\n".join([norm_range[0], *lemmas]) + "\n")
 
     # Keep unrelated matrix and geometry lemmas out of Gappa's float goals.
-    math_source = CANDIDATE / "src/nc_math.c"
     header = CANDIDATE / "src/nc_internal.h"
     dot_declaration = "double nc_dot(const double a[3], const double b[3])"
     declaration = r"/*@ terminates \true; exits \false; */" + "\n" + dot_declaration
@@ -270,7 +287,7 @@ def main():
         raise ValueError("Check the nc_dot declaration and contract before replaying")
     dot_body = re.findall(
         rf"(?ms)^/\*@(?:(?!\*/).)*\*/\n{re.escape(dot_declaration)} \{{\n.*?^\}}",
-        math_source.read_text(),
+        math_text,
     )
     if len(dot_body) != 1:
         raise ValueError("Expected one self-contained nc_dot body and contract")
@@ -278,6 +295,17 @@ def main():
     dot_source.write_text(
         dot_logic[0] + "\n" + declaration + ";\n\n" + dot_body[0] + "\n"
     )
+    products_source = build / "difference-of-products-kernel.c"
+    products_start = math_text.index(f"/*@ lemma {CROSS_LEMMAS[0]}:")
+    products_body = math_text.index(
+        "static double difference_of_products(", products_start
+    )
+    products_end = math_text.index("\n}", products_body) + 2
+    products_source.write_text(math_text[products_start:products_end] + "\n")
+    isolated_sources = {
+        "nc_dot": [dot_source],
+        "difference_of_products": [products_source],
+    }
     third_product = r"\mul_double(a[2],b[2])"
     if dot_logic[0].count(third_product) != 1:
         raise ValueError("Expected one third product in dot_binary64")
@@ -311,12 +339,14 @@ def main():
         SHAPE_VALIDATION_STRATEGY,
         SEARCH_COMPONENT_STRATEGY,
         CURVED_SUPPORT_STRATEGY,
+        SIMPLEX_TRIPLE_STRATEGY,
         negative_support,
         negative_output,
         *sorted(CANDIDATE.glob("*/*.h")),
         Path(__file__),
         checked_source,
         dot_source,
+        products_source,
         negative_dot,
     ]
     if args.why3_config:
@@ -338,7 +368,7 @@ def main():
     results = {}
     if arithmetic["passed"] and shape_frame["passed"] and repeat_prefix["passed"]:
         for name in FUNCTIONS:
-            proof_sources = [dot_source] if name == "nc_dot" else sources
+            proof_sources = isolated_sources.get(name, sources)
             results[name] = run(args, build / name, proof_sources, function=name)
     negative_result = run(
         args, build / "dot-wrong-component", [negative_dot], "nc_dot", "dot_evaluation"

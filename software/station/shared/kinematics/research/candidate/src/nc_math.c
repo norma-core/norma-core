@@ -109,6 +109,19 @@ double nc_dot(const double a[3], const double b[3]) {
     return result;
 }
 
+/*@ lemma simplex_cross_first_component_range:
+      \forall real a,b,c,d,out;
+      \abs(a) <= 3e9 && \abs(b) <= 3e9 && \abs(c) <= 3e9 && \abs(d) <= 3e9 &&
+      \abs(out-(a*b-c*d)) <= 3e-16*(\abs(a*b)+\abs(c*d))+1e-322 ==>
+      -2e19 <= out <= 2e19;
+*/
+/*@ lemma simplex_cross_second_component_range:
+      \forall real a,b,c,d,out;
+      \abs(a) <= 2e19 && \abs(b) <= 3e9 && \abs(c) <= 2e19 && \abs(d) <= 3e9 &&
+      \abs(out-(a*b-c*d)) <= 3e-16*(\abs(a*b)+\abs(c*d))+1e-322 ==>
+      -1.3e29 <= out <= 1.3e29;
+*/
+
 /*@ requires \is_finite(a) && \is_finite(b) && \is_finite(c) && \is_finite(d);
     requires -3e30 <= a <= 3e30 && -3e30 <= b <= 3e30;
     requires -3e30 <= c <= 3e30 && -3e30 <= d <= 3e30;
@@ -117,6 +130,10 @@ double nc_dot(const double a[3], const double b[3]) {
     ensures \is_finite(\result) && -1.9e61 <= \result <= 1.9e61;
     ensures \abs((real)\result - ((real)a*b-(real)c*d)) <=
         3e-16 * (\abs((real)a*b)+\abs((real)c*d)) + 1e-322;
+    ensures cross_product_small: \abs((real)a) <= 3e9 && \abs((real)b) <= 3e9 &&
+        \abs((real)c) <= 3e9 && \abs((real)d) <= 3e9 ==> -2e19 <= \result <= 2e19;
+    ensures cross_product_mixed: \abs((real)a) <= 2e19 && \abs((real)b) <= 3e9 &&
+        \abs((real)c) <= 2e19 && \abs((real)d) <= 3e9 ==> -1.3e29 <= \result <= 1.3e29;
 */
 static double difference_of_products(double a, double b, double c, double d) {
     const double ab = a * b, cd = c * d;
@@ -150,6 +167,14 @@ static double difference_of_products(double a, double b, double c, double d) {
         3e-16 * \at(\abs((real)a[2]*b[0])+\abs((real)a[0]*b[2]),Pre) + 1e-322;
     ensures \abs((real)out[2] - \at((real)a[0]*b[1]-(real)a[1]*b[0],Pre)) <=
         3e-16 * \at(\abs((real)a[0]*b[1])+\abs((real)a[1]*b[0]),Pre) + 1e-322;
+    ensures cross_small: \old(\abs((real)a[0]) <= 3e9 && \abs((real)a[1]) <= 3e9 &&
+        \abs((real)a[2]) <= 3e9 && \abs((real)b[0]) <= 3e9 && \abs((real)b[1]) <= 3e9 &&
+        \abs((real)b[2]) <= 3e9) ==> -2e19 <= out[0] <= 2e19 &&
+        -2e19 <= out[1] <= 2e19 && -2e19 <= out[2] <= 2e19;
+    ensures cross_mixed: \old(\abs((real)a[0]) <= 2e19 && \abs((real)a[1]) <= 2e19 &&
+        \abs((real)a[2]) <= 2e19 && \abs((real)b[0]) <= 3e9 && \abs((real)b[1]) <= 3e9 &&
+        \abs((real)b[2]) <= 3e9) ==> -1.3e29 <= out[0] <= 1.3e29 &&
+        -1.3e29 <= out[1] <= 1.3e29 && -1.3e29 <= out[2] <= 1.3e29;
 */
 void nc_cross(const double a[3], const double b[3], double out[3]) {
     double x = 0.0, y = 0.0, z = 0.0;

@@ -62,11 +62,43 @@ static void negate(const double input[3], double out[3]) {
   out[1] = -input[1];
   out[2] = -input[2];
 }
+/*@ requires \valid_read(a+(0..2)) && \initialized(a+(0..2));
+    requires \valid_read(b+(0..2)) && \initialized(b+(0..2));
+    requires \valid_read(c+(0..2)) && \initialized(c+(0..2));
+    requires \valid(out+(0..2));
+    requires \separated(out+(0..2),a+(0..2)) &&
+        \separated(out+(0..2),b+(0..2)) && \separated(out+(0..2),c+(0..2));
+    requires support_vector_bounded((double*)a,3e9) && support_vector_bounded((double*)b,3e9) &&
+        support_vector_bounded((double*)c,3e9);
+    terminates \true; exits \false; assigns out[0..2];
+    ensures triple_ready: \initialized(out+(0..2));
+    ensures triple_bounded: support_vector_bounded(out,1.3e29);
+*/
 static void triple(const double a[3], const double b[3], const double c[3],
                    double out[3]) {
-  double t[3];
+  /*@ assert triple_first_input_components:
+        \is_finite(a[0]) && -3e9 <= a[0] <= 3e9 &&
+        \is_finite(a[1]) && -3e9 <= a[1] <= 3e9 &&
+        \is_finite(a[2]) && -3e9 <= a[2] <= 3e9; */
+  /*@ assert triple_second_input_components:
+        \is_finite(b[0]) && -3e9 <= b[0] <= 3e9 &&
+        \is_finite(b[1]) && -3e9 <= b[1] <= 3e9 &&
+        \is_finite(b[2]) && -3e9 <= b[2] <= 3e9; */
+  double t[3] = {0.0, 0.0, 0.0};
   nc_cross(a, b, t);
+  /*@ assert triple_intermediate_components:
+        \is_finite(t[0]) && -2e19 <= t[0] <= 2e19 &&
+        \is_finite(t[1]) && -2e19 <= t[1] <= 2e19 &&
+        \is_finite(t[2]) && -2e19 <= t[2] <= 2e19; */
+  /*@ assert triple_third_input_components:
+        \is_finite(c[0]) && -3e9 <= c[0] <= 3e9 &&
+        \is_finite(c[1]) && -3e9 <= c[1] <= 3e9 &&
+        \is_finite(c[2]) && -3e9 <= c[2] <= 3e9; */
   nc_cross(t, c, out);
+  /*@ assert triple_result_components:
+        \is_finite(out[0]) && -1.3e29 <= out[0] <= 1.3e29 &&
+        \is_finite(out[1]) && -1.3e29 <= out[1] <= 1.3e29 &&
+        \is_finite(out[2]) && -1.3e29 <= out[2] <= 1.3e29; */
 }
 
 /*@ predicate shape_extent(double v) = \is_finite(v) && 0 <= v <= 1e6;
