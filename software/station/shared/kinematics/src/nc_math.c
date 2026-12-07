@@ -841,6 +841,8 @@ uint32_t nc_path_steps(uint32_t count, const double *start, const double *goal,
     exits \false;
     assigns out[0..count-1];
     ensures path_ready: \initialized(out+(0..count-1));
+    ensures path_interpolation_init_frame:
+        \forall char *p; \initialized{Pre}(p) ==> \initialized(p);
     ensures path_finite: \forall integer j; 0 <= j < count ==>
         \is_finite(out[j]) && -4e6 <= out[j] <= 4e6;
     ensures path_start_exact: index == 0 ==> (\forall integer j; 0 <= j < count ==>
@@ -856,6 +858,8 @@ void nc_path_interpolate(uint32_t count, const double *start, const double *goal
     if (index == 0) {
         /*@ loop invariant 0 <= i <= count;
             loop invariant \initialized(out+(0..i-1));
+            loop invariant path_initialized_prefix_frame:
+                \forall char *p; \initialized{Pre}(p) ==> \initialized(p);
             loop invariant \forall integer j; 0 <= j < i ==>
                 \is_finite(out[j]) && -1e6 <= out[j] <= 1e6 &&
                 (real)out[j] == \at((real)start[j],Pre);
@@ -868,6 +872,8 @@ void nc_path_interpolate(uint32_t count, const double *start, const double *goal
     } else if (index == steps) {
         /*@ loop invariant 0 <= i <= count;
             loop invariant \initialized(out+(0..i-1));
+            loop invariant path_initialized_prefix_frame:
+                \forall char *p; \initialized{Pre}(p) ==> \initialized(p);
             loop invariant \forall integer j; 0 <= j < i ==>
                 \is_finite(out[j]) && -1e6 <= out[j] <= 1e6 &&
                 (real)out[j] == \at((real)goal[j],Pre);
@@ -892,6 +898,8 @@ void nc_path_interpolate(uint32_t count, const double *start, const double *goal
         /*@ assert path_fraction_rounding: (real)t == path_fraction(index,steps); */
         /*@ loop invariant 0 <= i <= count;
             loop invariant \initialized(out+(0..i-1));
+            loop invariant path_initialized_prefix_frame:
+                \forall char *p; \initialized{Pre}(p) ==> \initialized(p);
             loop invariant \forall integer j; 0 <= j < i ==>
                 \is_finite(out[j]) && -4e6 <= out[j] <= 4e6 &&
                 (real)out[j] == path_sample(\at((real)start[j],Pre),\at((real)goal[j],Pre),
