@@ -26,9 +26,14 @@ $(BUILD)/libnc_ik.so: $(SOURCES) $(HEADERS) Makefile | $(BUILD)
 $(BUILD)/test_%: ../../tests/test_%.c $(SOURCES) $(HEADERS) Makefile | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -UNDEBUG $(SOURCES) $< -lm -o $@
 
-test: $(BUILD)/test_ik $(BUILD)/test_geometry_polar
+$(BUILD)/abi_lp64: ../../tests/abi_lp64.c $(HEADERS) $(BUILD)/libnc_ik.a Makefile
+	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 -UNDEBUG $< $(BUILD)/libnc_ik.a -lm -o $@
+
+test: $(BUILD)/test_ik $(BUILD)/test_geometry_polar $(BUILD)/abi_lp64
 	$(BUILD)/test_ik
 	$(BUILD)/test_geometry_polar
+	$(BUILD)/abi_lp64 > $(BUILD)/abi-layout.txt
+	diff -u ../../tests/abi_lp64.txt $(BUILD)/abi-layout.txt
 
 sanitize: | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -UNDEBUG -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer $(SOURCES) ../../tests/test_ik.c -lm -o $(BUILD)/test_ik_sanitize

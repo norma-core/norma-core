@@ -30,9 +30,14 @@ $(BUILD)/test_ik: $(SOURCES) tests/test_ik.c include/nc_ik.h src/nc_internal.h s
 $(BUILD)/test_geometry_polar: $(SOURCES) tests/test_geometry_polar.c include/nc_ik.h src/nc_internal.h src/nc_libm.h Makefile | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -UNDEBUG $(SOURCES) tests/test_geometry_polar.c -lm -o $@
 
-test: $(BUILD)/test_ik $(BUILD)/test_geometry_polar
+$(BUILD)/abi_lp64: tests/abi_lp64.c include/nc_ik.h $(BUILD)/libnc_ik.a Makefile
+	$(CC) $(CPPFLAGS) $(CFLAGS) -std=c11 -UNDEBUG $< $(BUILD)/libnc_ik.a -lm -o $@
+
+test: $(BUILD)/test_ik $(BUILD)/test_geometry_polar $(BUILD)/abi_lp64
 	$(BUILD)/test_ik
 	$(BUILD)/test_geometry_polar
+	$(BUILD)/abi_lp64 > $(BUILD)/abi-layout.txt
+	diff -u tests/abi_lp64.txt $(BUILD)/abi-layout.txt
 
 sanitize: | $(BUILD)
 	$(CC) $(CPPFLAGS) $(CFLAGS) -UNDEBUG -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer $(SOURCES) tests/test_ik.c -lm -o $(BUILD)/test_ik_sanitize
@@ -56,4 +61,4 @@ format-check:
 	clang-format --dry-run --Werror include/nc_ik.h src/*.h src/*.c tests/*.c proof/math/*.c
 
 clean:
-	$(RM) $(OBJECTS) $(OBJECTS:.o=.su) $(BUILD)/libnc_ik.a $(BUILD)/libnc_ik.so $(BUILD)/test_ik $(BUILD)/test_ik_sanitize $(BUILD)/test_geometry_polar $(BUILD)/test_geometry_polar_sanitize
+	$(RM) $(OBJECTS) $(OBJECTS:.o=.su) $(BUILD)/libnc_ik.a $(BUILD)/libnc_ik.so $(BUILD)/test_ik $(BUILD)/test_ik_sanitize $(BUILD)/test_geometry_polar $(BUILD)/test_geometry_polar_sanitize $(BUILD)/abi_lp64 $(BUILD)/abi-layout.txt

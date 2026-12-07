@@ -1,0 +1,35 @@
+nc_pose size=96 alignment=8
+nc_pose.p offset=72
+nc_joint size=144 alignment=8
+nc_joint.axis offset=96
+nc_joint.kind offset=136
+nc_model size=2408 alignment=8
+nc_model.joints offset=8
+nc_model.tip offset=2312
+nc_ik_options size=176 alignment=8
+nc_ik_options.max_step offset=40
+nc_ik_options.position_only offset=168
+nc_ik_result size=152 alignment=8
+nc_ik_result.position_error offset=128
+nc_ik_result.status offset=148
+nc_ik_workspace size=6032 alignment=8
+nc_ik_workspace.end offset=1536
+nc_ik_workspace.jacobian offset=2400
+nc_ik_workspace.high offset=5904
+nc_mesh size=32 alignment=8
+nc_mesh.vertex_count offset=8
+nc_mesh.triangles offset=16
+nc_shape size=216 alignment=8
+nc_shape.local offset=8
+nc_shape.mesh offset=184
+nc_collision_pair size=8 alignment=4
+nc_scene size=32 alignment=8
+nc_scene.pairs offset=16
+nc_collision_workspace size=288 alignment=8
+nc_collision_workspace.a offset=96
+nc_path_result size=20 alignment=4
+nc_path_result.failing_pair offset=12
+nc_path_result.collision offset=16
+nc_ik_status size=4 alignment=4
+nc_collision_status size=4 alignment=4
+nc_path_status size=4 alignment=4

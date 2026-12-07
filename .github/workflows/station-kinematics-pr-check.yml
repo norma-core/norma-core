@@ -50,6 +50,8 @@ jobs:
             target/ik-c/resources.json
             target/ik-c/norm-contracts.json
             target/ik-c/*.su
+            target/ik-c/abi-layout.txt
+            target/ik-c/research-candidate/abi-layout.txt
 
   quality:
     runs-on: ubuntu-24.04

@@ -76,8 +76,11 @@ make -C software/station/shared/kinematics all test resources format-check
 make -C software/station/shared/kinematics CC=clang sanitize
 ```
 
-The static and shared libraries are written to `target/ik-c/`. Build and test the
-experimental candidate independently:
+The static and shared libraries are written to `target/ik-c/`. The `test` target
+links the ABI smoke test against the static library and checks its public type
+layout against `tests/abi_lp64.txt`. CI runs the same check on x86-64 and ARM64.
+
+Build and test the experimental candidate independently:
 
 ```sh
 make -C software/station/shared/kinematics/research/candidate all test
