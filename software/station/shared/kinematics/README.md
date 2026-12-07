@@ -45,7 +45,7 @@ library SHA-256 is
 `8e74298cdb2eb98a5a3940cdba642160dec033142b47c0ce2f07b895e0139788`.
 
 These measurements cover local IK workloads. Collision checks, complete motion
-paths, Station integration, and ARM hardware require separate measurements.
+paths, and Station integration require separate measurements.
 
 ## 🗂️ Layout
 
@@ -78,7 +78,9 @@ make -C software/station/shared/kinematics CC=clang sanitize
 
 The static and shared libraries are written to `target/ik-c/`. The `test` target
 links the ABI smoke test against the static library and checks its public type
-layout against `tests/abi_lp64.txt`. CI runs this check on x86-64 with GCC and Clang.
+layout against `tests/abi_lp64.txt`. The current milestone covers x86-64
+Linux. CI checks the build, public ABI, native tests, sanitizers, and resource
+bounds with GCC and Clang.
 
 Build and test the experimental candidate independently:
 
