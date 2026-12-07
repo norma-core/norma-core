@@ -189,10 +189,10 @@ def run(
     }:
         command.append(str(CURVED_SUPPORT_STRATEGY))
         provers += ",tip,cvc5"
-    if function == "triple":
+    if function in {"nc_cross", "triple"}:
         command.append(str(SIMPLEX_TRIPLE_STRATEGY))
         provers += ",tip,cvc5"
-    if function in {"difference_of_products", "nc_cross"}:
+    if function == "difference_of_products":
         provers += ",cvc5"
     command.extend(["-wp-prover", provers])
     if function:
@@ -301,7 +301,15 @@ def main():
         "static double difference_of_products(", products_start
     )
     products_end = math_text.index("\n}", products_body) + 2
-    products_source.write_text(math_text[products_start:products_end] + "\n")
+    cross_logic = re.findall(
+        r"(?ms)^/\*@ logic double cross_binary64_component\b.*?^\*/$",
+        header.read_text(),
+    )
+    if len(cross_logic) != 1:
+        raise ValueError("Expected one definition of cross_binary64_component")
+    products_source.write_text(
+        cross_logic[0] + "\n" + math_text[products_start:products_end] + "\n"
+    )
     isolated_sources = {
         "nc_dot": [dot_source],
         "difference_of_products": [products_source],

@@ -117,7 +117,8 @@ double nc_dot(const double a[3], const double b[3]) {
 */
 /*@ lemma simplex_cross_second_component_range:
       \forall real a,b,c,d,out;
-      \abs(a) <= 2e19 && \abs(b) <= 3e9 && \abs(c) <= 2e19 && \abs(d) <= 3e9 &&
+      ((\abs(a) <= 2e19 && \abs(b) <= 3e9 && \abs(c) <= 2e19 && \abs(d) <= 3e9) ||
+       (\abs(a) <= 3e9 && \abs(b) <= 2e19 && \abs(c) <= 3e9 && \abs(d) <= 2e19)) &&
       \abs(out-(a*b-c*d)) <= 3e-16*(\abs(a*b)+\abs(c*d))+1e-322 ==>
       -1.3e29 <= out <= 1.3e29;
 */
@@ -128,12 +129,15 @@ double nc_dot(const double a[3], const double b[3]) {
     terminates \true; exits \false;
     assigns \nothing;
     ensures \is_finite(\result) && -1.9e61 <= \result <= 1.9e61;
+    ensures products_binary64: \result == cross_binary64_component(a,b,c,d);
     ensures \abs((real)\result - ((real)a*b-(real)c*d)) <=
         3e-16 * (\abs((real)a*b)+\abs((real)c*d)) + 1e-322;
     ensures cross_product_small: \abs((real)a) <= 3e9 && \abs((real)b) <= 3e9 &&
         \abs((real)c) <= 3e9 && \abs((real)d) <= 3e9 ==> -2e19 <= \result <= 2e19;
     ensures cross_product_mixed: \abs((real)a) <= 2e19 && \abs((real)b) <= 3e9 &&
         \abs((real)c) <= 2e19 && \abs((real)d) <= 3e9 ==> -1.3e29 <= \result <= 1.3e29;
+    ensures cross_product_mixed_reverse: \abs((real)a) <= 3e9 && \abs((real)b) <= 2e19 &&
+        \abs((real)c) <= 3e9 && \abs((real)d) <= 2e19 ==> -1.3e29 <= \result <= 1.3e29;
 */
 static double difference_of_products(double a, double b, double c, double d) {
     const double ab = a * b, cd = c * d;
@@ -155,6 +159,16 @@ static double difference_of_products(double a, double b, double c, double d) {
     requires -3e30 <= a[2] <= 3e30 && -3e30 <= b[2] <= 3e30;
     terminates \true; exits \false;
     assigns out[0..2];
+    ensures cross_finite_frame:
+        \forall double *p; \valid_read{Pre}(p) && \initialized{Pre}(p) &&
+          \is_finite(\old(*p)) && \separated(p,out+(0..2)) ==>
+          \initialized(p) && \is_finite(*p) && (real)*p == \old((real)*p);
+    ensures cross_binary64_x: out[0] ==
+        \old(cross_binary64_component(a[1],b[2],a[2],b[1]));
+    ensures cross_binary64_y: out[1] ==
+        \old(cross_binary64_component(a[2],b[0],a[0],b[2]));
+    ensures cross_binary64_z: out[2] ==
+        \old(cross_binary64_component(a[0],b[1],a[1],b[0]));
     ensures \initialized(out+(0..2));
     ensures \initialized(out+2) && \is_finite(out[2]) && -1.9e61 <= out[2] <= 1.9e61;
     ensures \initialized(out+1) && \is_finite(out[1]) && -1.9e61 <= out[1] <= 1.9e61;
@@ -174,6 +188,10 @@ static double difference_of_products(double a, double b, double c, double d) {
     ensures cross_mixed: \old(\abs((real)a[0]) <= 2e19 && \abs((real)a[1]) <= 2e19 &&
         \abs((real)a[2]) <= 2e19 && \abs((real)b[0]) <= 3e9 && \abs((real)b[1]) <= 3e9 &&
         \abs((real)b[2]) <= 3e9) ==> -1.3e29 <= out[0] <= 1.3e29 &&
+        -1.3e29 <= out[1] <= 1.3e29 && -1.3e29 <= out[2] <= 1.3e29;
+    ensures cross_mixed_reverse: \old(\abs((real)a[0]) <= 3e9 && \abs((real)a[1]) <= 3e9 &&
+        \abs((real)a[2]) <= 3e9 && \abs((real)b[0]) <= 2e19 && \abs((real)b[1]) <= 2e19 &&
+        \abs((real)b[2]) <= 2e19) ==> -1.3e29 <= out[0] <= 1.3e29 &&
         -1.3e29 <= out[1] <= 1.3e29 && -1.3e29 <= out[2] <= 1.3e29;
 */
 void nc_cross(const double a[3], const double b[3], double out[3]) {
