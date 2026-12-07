@@ -1284,47 +1284,6 @@ static void line(double (*p)[3], uint32_t *n, double d[3]) {
   d[2] = dz;
 }
 
-static void triangle(double (*p)[3], uint32_t *n, double d[3]) {
-  double a[3], b[3], c[3], ab[3], ac[3], ao[3], normal[3], outside[3];
-  copy3(a, p[2]);
-  copy3(b, p[1]);
-  copy3(c, p[0]);
-  subtract(b, a, ab);
-  subtract(c, a, ac);
-  negate(a, ao);
-  nc_cross(ab, ac, normal);
-  nc_cross(normal, ac, outside);
-  if (nc_dot(outside, ao) > 0.0) {
-    if (nc_dot(ac, ao) > 0.0) {
-      copy3(p[0], c);
-      copy3(p[1], a);
-      *n = 2;
-      triple(ac, ao, ac, d);
-    } else {
-      copy3(p[0], b);
-      copy3(p[1], a);
-      *n = 2;
-      line(p, n, d);
-    }
-    return;
-  }
-  nc_cross(ab, normal, outside);
-  if (nc_dot(outside, ao) > 0.0) {
-    copy3(p[0], b);
-    copy3(p[1], a);
-    *n = 2;
-    line(p, n, d);
-    return;
-  }
-  if (nc_dot(normal, ao) > 0.0)
-    copy3(d, normal);
-  else {
-    copy3(p[0], b);
-    copy3(p[1], c);
-    negate(normal, d);
-  }
-}
-
 /*@ logic real simplex_rounded_dot(real x,real y,real z,real u,real v,real w) =
         \let first = (real)\round_double(\NearestEven,x*u);
         \let second = (real)\round_double(\NearestEven,y*v);
@@ -1349,6 +1308,198 @@ static inline double simplex_dot_values(double x,double y,double z,
   const double sum = first + second;
   /*@ assert simplex_dot_partial_range: \is_finite(sum) && -8.7e38 <= sum <= 8.7e38; */
   return sum + third;
+}
+
+typedef enum {
+  NC_TRIANGLE_EDGE_AB,
+  NC_TRIANGLE_EDGE_AC,
+  NC_TRIANGLE_FRONT,
+  NC_TRIANGLE_BACK,
+} triangle_region;
+
+/*@ logic real triangle_dot{L}(double *direction, double *origin) =
+      simplex_rounded_dot(direction[0],direction[1],direction[2],origin[0],origin[1],origin[2]);
+    logic real triangle_cross_dot{L}(double *a, double *b, double *origin) =
+      simplex_rounded_dot(
+        cross_binary64_component(a[1],b[2],a[2],b[1]),
+        cross_binary64_component(a[2],b[0],a[0],b[2]),
+        cross_binary64_component(a[0],b[1],a[1],b[0]),
+        origin[0],origin[1],origin[2]);
+    logic integer triangle_rounded_region{L}(double *ab,double *ac,double *ao,double *face) =
+      triangle_cross_dot(face,ac,ao) > 0.0 ?
+        (triangle_dot(ac,ao) > 0.0 ? NC_TRIANGLE_EDGE_AC : NC_TRIANGLE_EDGE_AB) :
+        (triangle_cross_dot(ab,face,ao) > 0.0 ? NC_TRIANGLE_EDGE_AB :
+          (triangle_dot(face,ao) > 0.0 ? NC_TRIANGLE_FRONT : NC_TRIANGLE_BACK));
+*/
+/*@ requires \valid_read(ab+(0..2)) && \initialized(ab+(0..2));
+    requires \valid_read(ac+(0..2)) && \initialized(ac+(0..2));
+    requires \valid_read(ao+(0..2)) && \initialized(ao+(0..2));
+    requires support_vector_bounded((double*)ab,2.1e9) && support_vector_bounded((double*)ac,2.1e9);
+    requires support_vector_bounded((double*)ao,1e9);
+    requires \valid_read(face+(0..2)) && \initialized(face+(0..2));
+    requires support_vector_bounded((double*)face,2e19);
+    terminates \true; exits \false; assigns \nothing;
+    ensures triangle_region_evaluated: \result ==
+      triangle_rounded_region((double*)ab,(double*)ac,(double*)ao,(double*)face);
+    ensures triangle_region_domain: NC_TRIANGLE_EDGE_AB <= \result <= NC_TRIANGLE_BACK;
+*/
+static triangle_region choose_triangle(const double ab[3], const double ac[3],
+                                       const double ao[3], const double face[3]) {
+  /*@ assert triangle_ab_components:
+        \is_finite(ab[0]) && -2.1e9 <= ab[0] <= 2.1e9 &&
+        \is_finite(ab[1]) && -2.1e9 <= ab[1] <= 2.1e9 &&
+        \is_finite(ab[2]) && -2.1e9 <= ab[2] <= 2.1e9; */
+  /*@ assert triangle_ac_components:
+        \is_finite(ac[0]) && -2.1e9 <= ac[0] <= 2.1e9 &&
+        \is_finite(ac[1]) && -2.1e9 <= ac[1] <= 2.1e9 &&
+        \is_finite(ac[2]) && -2.1e9 <= ac[2] <= 2.1e9; */
+  /*@ assert triangle_ao_components:
+        \is_finite(ao[0]) && -1e9 <= ao[0] <= 1e9 &&
+        \is_finite(ao[1]) && -1e9 <= ao[1] <= 1e9 &&
+        \is_finite(ao[2]) && -1e9 <= ao[2] <= 1e9; */
+  const double ax = ao[0], ay = ao[1], az = ao[2];
+  const double cx = ac[0], cy = ac[1], cz = ac[2];
+  double outside[3] = {0.0};
+  /*@ assert triangle_face_components:
+        \is_finite(face[0]) && -2e19 <= face[0] <= 2e19 &&
+        \is_finite(face[1]) && -2e19 <= face[1] <= 2e19 &&
+        \is_finite(face[2]) && -2e19 <= face[2] <= 2e19; */
+  const double nx = face[0], ny = face[1], nz = face[2];
+  /*@ assert triangle_normal_snapshot_range:
+        \is_finite(nx) && -2e19 <= nx <= 2e19 &&
+        \is_finite(ny) && -2e19 <= ny <= 2e19 &&
+        \is_finite(nz) && -2e19 <= nz <= 2e19; */
+  /*@ assert triangle_normal_dot_range:
+        -2e29 <= nx <= 2e29 && -2e29 <= ny <= 2e29 && -2e29 <= nz <= 2e29; */
+  triangle_region region = NC_TRIANGLE_EDGE_AB;
+  nc_cross(face, ac, outside);
+  /*@ assert triangle_forward_components:
+        \is_finite(outside[0]) && -1.3e29 <= outside[0] <= 1.3e29 &&
+        \is_finite(outside[1]) && -1.3e29 <= outside[1] <= 1.3e29 &&
+        \is_finite(outside[2]) && -1.3e29 <= outside[2] <= 1.3e29; */
+  double forward = 0.0;
+  forward = simplex_dot_values(outside[0], outside[1], outside[2], ax, ay, az);
+  /*@ assert triangle_forward_score: (real)forward ==
+        triangle_cross_dot{Pre}((double*)face,(double*)ac,(double*)ao); */
+  if (forward > 0.0) {
+    double edge = 0.0;
+    edge = simplex_dot_values(cx, cy, cz, ax, ay, az);
+    /*@ assert triangle_edge_score: (real)edge == triangle_dot{Pre}((double*)ac,(double*)ao); */
+    if (edge > 0.0)
+      region = NC_TRIANGLE_EDGE_AC;
+  } else {
+    /*@ assert triangle_reverse_input_ranges:
+          \abs((real)ab[0]) <= 3e9 && \abs((real)ab[1]) <= 3e9 && \abs((real)ab[2]) <= 3e9 &&
+          \abs((real)face[0]) <= 2e19 && \abs((real)face[1]) <= 2e19 && \abs((real)face[2]) <= 2e19; */
+    nc_cross(ab, face, outside);
+    /*@ assert triangle_reverse_components:
+          \is_finite(outside[0]) && -1.3e29 <= outside[0] <= 1.3e29 &&
+          \is_finite(outside[1]) && -1.3e29 <= outside[1] <= 1.3e29 &&
+          \is_finite(outside[2]) && -1.3e29 <= outside[2] <= 1.3e29; */
+    /*@ assert triangle_reverse_dot_inputs:
+          -2e29 <= outside[0] <= 2e29 && -2e29 <= outside[1] <= 2e29 && -2e29 <= outside[2] <= 2e29; */
+    double reverse = 0.0;
+    reverse = simplex_dot_values(outside[0], outside[1], outside[2], ax, ay, az);
+    /*@ assert triangle_reverse_score: (real)reverse ==
+          triangle_cross_dot{Pre}((double*)ab,(double*)face,(double*)ao); */
+    if (reverse <= 0.0) {
+      /*@ assert triangle_final_normal_bounds:
+            -2e29 <= nx <= 2e29 && -2e29 <= ny <= 2e29 && -2e29 <= nz <= 2e29; */
+      double plane = 0.0;
+      plane = simplex_dot_values(nx, ny, nz, ax, ay, az);
+      /*@ assert triangle_plane_score: (real)plane == triangle_dot{Pre}((double*)face,(double*)ao); */
+      region = plane > 0.0 ? NC_TRIANGLE_FRONT : NC_TRIANGLE_BACK;
+    }
+  }
+  return region;
+}
+
+/*@ requires \valid(p+(0..2));
+    requires \valid(n);
+    requires \valid(d+(0..2));
+    requires \initialized(n) && *n == 3;
+    requires \initialized(p[0]+(0..2)) && support_vector_bounded(p[0]+0,1e9);
+    requires \initialized(p[1]+(0..2)) && support_vector_bounded(p[1]+0,1e9);
+    requires \initialized(p[2]+(0..2)) && support_vector_bounded(p[2]+0,1e9);
+    requires \separated(p+(0..2),n,d+(0..2),&__fc_errno);
+    terminates \true; exits \false;
+    assigns ((double *)p)[0..5],*n,d[0..2];
+    ensures triangle_count: 1 <= *n <= 3;
+    ensures triangle_direction: \initialized(d+(0..2)) && support_vector_bounded(d,1.3e29);
+    ensures triangle_points: simplex_input(p,*n);
+    ensures triangle_newest_point:
+      \forall integer j; 0 <= j < 3 ==> p[*n-1][j] == \old(p[2][j]);
+    ensures triangle_edge_retains_old_point:
+      *n == 2 ==> (\exists integer row; 0 <= row <= 1 &&
+        (\forall integer j; 0 <= j < 3 ==> p[0][j] == \old(p[row][j])));
+    ensures triangle_singleton_direction: *n == 1 ==>
+      (\forall integer j; 0 <= j < 3 ==> (real)d[j] == -\old((real)p[2][j]));
+*/
+static void triangle(double (*p)[3], uint32_t *n, double d[3]) {
+  const double ab[3] = {p[1][0] - p[2][0], p[1][1] - p[2][1], p[1][2] - p[2][2]};
+  const double ac[3] = {p[0][0] - p[2][0], p[0][1] - p[2][1], p[0][2] - p[2][2]};
+  const double ao[3] = {-p[2][0], -p[2][1], -p[2][2]};
+  /*@ assert triangle_edges_ready:
+        support_vector_bounded((double*)ab,2.1e9) && support_vector_bounded((double*)ac,2.1e9) &&
+        support_vector_bounded((double*)ao,1e9); */
+  /*@ assert triangle_normal_ab_components:
+        \is_finite(ab[0]) && -2.1e9 <= ab[0] <= 2.1e9 &&
+        \is_finite(ab[1]) && -2.1e9 <= ab[1] <= 2.1e9 &&
+        \is_finite(ab[2]) && -2.1e9 <= ab[2] <= 2.1e9; */
+  /*@ assert triangle_normal_ac_components:
+        \is_finite(ac[0]) && -2.1e9 <= ac[0] <= 2.1e9 &&
+        \is_finite(ac[1]) && -2.1e9 <= ac[1] <= 2.1e9 &&
+        \is_finite(ac[2]) && -2.1e9 <= ac[2] <= 2.1e9; */
+  double normal[3] = {0.0};
+  nc_cross(ab, ac, normal);
+  /*@ assert triangle_normal_ready:
+        \initialized(normal+(0..2)) && support_vector_bounded(normal+0,2e19); */
+  triangle_region region = NC_TRIANGLE_EDGE_AB;
+  region = choose_triangle(ab, ac, ao, normal);
+  const double nx = normal[0], ny = normal[1], nz = normal[2];
+  /*@ assert triangle_after_classifier_storage:
+        \valid(p+(0..2)) && \valid(n) && \valid(d+(0..2)) && *n == 3; */
+  /*@ assert triangle_after_classifier_points: simplex_input(p,3); */
+  if (region == NC_TRIANGLE_EDGE_AB) {
+    p[0][0] = p[1][0];
+    p[0][1] = p[1][1];
+    p[0][2] = p[1][2];
+    p[1][0] = p[2][0];
+    p[1][1] = p[2][1];
+    p[1][2] = p[2][2];
+    *n = 2;
+    /*@ assert triangle_ab_point_storage: simplex_input(p,2); */
+    line(p, n, d);
+    return;
+  }
+  if (region == NC_TRIANGLE_EDGE_AC) {
+    p[1][0] = p[2][0];
+    p[1][1] = p[2][1];
+    p[1][2] = p[2][2];
+    *n = 2;
+    /*@ assert triangle_ac_point_storage: simplex_input(p,2); */
+    /*@ assert triangle_ac_for_triple:
+          \initialized(ac+(0..2)) && support_vector_bounded((double*)ac,3e9) &&
+          \initialized(ao+(0..2)) && support_vector_bounded((double*)ao,3e9); */
+    triple(ac, ao, ac, d);
+    return;
+  }
+  if (region == NC_TRIANGLE_FRONT) {
+    d[0] = nx;
+    d[1] = ny;
+    d[2] = nz;
+  } else {
+    const double cx = p[0][0], cy = p[0][1], cz = p[0][2];
+    p[0][0] = p[1][0];
+    p[0][1] = p[1][1];
+    p[0][2] = p[1][2];
+    p[1][0] = cx;
+    p[1][1] = cy;
+    p[1][2] = cz;
+    d[0] = -nx;
+    d[1] = -ny;
+    d[2] = -nz;
+  }
 }
 
 /*@ predicate tetrahedron_edge{L}(double *e) =

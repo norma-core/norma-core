@@ -24,6 +24,7 @@ LEMMAS = (
     "collision_norm_axis_bound",
 ) + CROSS_LEMMAS
 FUNCTIONS = (
+    "choose_triangle",
     "simplex_dot_values",
     "tetrahedron_face_is_outside",
     "tetrahedron_outside_face",
@@ -79,6 +80,7 @@ SEARCH_COMPONENT_STRATEGY = HERE / "strategies/search_components.c"
 CURVED_SUPPORT_STRATEGY = HERE / "strategies/support-float-components.c"
 SIMPLEX_TRIPLE_STRATEGY = HERE / "strategies/simplex-triple.c"
 TETRAHEDRON_FACE_STRATEGY = HERE / "strategies/tetrahedron-face.c"
+TRIANGLE_STRATEGY = HERE / "strategies/triangle-region.c"
 SEARCH_COMPONENTS = {
     "confirm_search_operand",
     "collision_contact_epsilon",
@@ -125,7 +127,7 @@ def run(
         "non-finite",
         "-warn-unsigned-overflow",
         "-wp-timeout",
-        "15",
+        "4" if function == "choose_triangle" else "15",
         "-wp-par",
         "2",
         "-wp-unfold-assigns",
@@ -216,6 +218,9 @@ def run(
     }:
         command.append(str(TETRAHEDRON_FACE_STRATEGY))
         provers += ",tip,cvc5"
+    if function == "choose_triangle":
+        command.extend([str(TRIANGLE_STRATEGY), "-wp-script", "init"])
+        provers = "qed,tip,alt-ergo,z3,cvc5"
     command.extend(["-wp-prover", provers])
     if function:
         command.extend(["-wp-fct", function, "-rte-initialized", function])
@@ -231,7 +236,7 @@ def run(
                 command,
                 stdout=stream,
                 stderr=subprocess.STDOUT,
-                timeout=180,
+                timeout=300 if function == "choose_triangle" else 180,
                 check=False,
             ).returncode
         except subprocess.TimeoutExpired:
@@ -368,6 +373,17 @@ def main():
     negative_output.write_text(
         text[:start] + wrapper.replace(last_store, "  out[1] = z;", 1) + text[end:]
     )
+    face_branch = "region = plane > 0.0 ? NC_TRIANGLE_FRONT : NC_TRIANGLE_BACK;"
+    if text.count(face_branch) != 1:
+        raise ValueError("Expected one triangle face classification branch")
+    negative_triangle = build / "triangle-reversed-faces.c"
+    negative_triangle.write_text(
+        text.replace(
+            face_branch,
+            "region = plane > 0.0 ? NC_TRIANGLE_BACK : NC_TRIANGLE_FRONT;",
+            1,
+        )
+    )
     inputs = [
         *sources,
         SUPPORT_STRATEGY,
@@ -379,6 +395,8 @@ def main():
         CURVED_SUPPORT_STRATEGY,
         SIMPLEX_TRIPLE_STRATEGY,
         TETRAHEDRON_FACE_STRATEGY,
+        TRIANGLE_STRATEGY,
+        negative_triangle,
         negative_support,
         negative_output,
         *sorted(CANDIDATE.glob("*/*.h")),
@@ -447,12 +465,25 @@ def main():
         and negative_output_result["goals"] == 1
         and negative_output_result["proved"] == 0
     )
+    negative_triangle_result = run(
+        args,
+        build / "triangle-reversed-faces",
+        [negative_triangle if path == collision else path for path in sources],
+        "choose_triangle",
+        "triangle_region_evaluated",
+    )
+    triangle_control_rejected = (
+        negative_triangle_result["exit_code"] == 0
+        and negative_triangle_result["selected"]
+        and bool(negative_triangle_result["unproved"])
+    )
     unchanged = all(sha256(Path(path)) == digest for path, digest in hashes.items())
     passed = (
         unchanged
         and negative_rejected
         and support_control_rejected
         and output_control_rejected
+        and triangle_control_rejected
         and arithmetic["passed"]
         and shape_frame["passed"]
         and repeat_prefix["passed"]
@@ -475,6 +506,10 @@ def main():
         "support_missing_output": {
             "rejected": output_control_rejected,
             **negative_output_result,
+        },
+        "triangle_reversed_faces": {
+            "rejected": triangle_control_rejected,
+            **negative_triangle_result,
         },
         "input_sha256": hashes,
         "assumptions": [
