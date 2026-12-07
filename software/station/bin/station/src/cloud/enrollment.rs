@@ -434,9 +434,9 @@ impl Enrollment {
             .as_ref()
             .and_then(|user| user.api_token.as_ref())
             .and_then(|token| token.create.as_ref())
-            .map(|create| &create.station_id);
+            .map(|create| create.station_ids.as_slice());
         ensure!(
-            requested_id == Some(&self.station_id),
+            requested_id == Some(std::slice::from_ref(&self.station_id)),
             "station identity changed during setup"
         );
 
@@ -457,7 +457,8 @@ impl Enrollment {
         ensure!(
             response.secret.len() == 64
                 && token.team_id.as_ref() == pending.team_id
-                && token.station_id == self.station_id
+                && token.station_scoped
+                && token.station_ids.as_slice() == std::slice::from_ref(&self.station_id)
                 && token.tags.as_slice() == ["station"]
                 && actual_permissions == permissions,
             "Cloud returned an unexpected station credential"
@@ -544,7 +545,7 @@ impl Pending {
                         permissions: station_permissions(upload),
                         tags: vec!["station".into()],
                         team_id: team_id.clone().into(),
-                        station_id: station_id.clone(),
+                        station_ids: vec![station_id.clone()],
                     }),
                 }),
                 ..Default::default()

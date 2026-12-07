@@ -121,7 +121,8 @@ impl Cloud {
                         team_id: create.team_id,
                         permissions: create.permissions,
                         tags: create.tags,
-                        station_id: create.station_id,
+                        station_ids: create.station_ids,
+                        station_scoped: true,
                     }),
                     secret: Bytes::from_static(&SECRET),
                 });

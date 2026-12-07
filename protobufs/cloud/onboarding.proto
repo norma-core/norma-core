@@ -95,7 +95,7 @@ message CreateTokenRequest {
 	repeated TokenPermission permissions = 3;
 	repeated string          tags        = 4;
 	bytes                    team_id     = 5;
-	bytes                    station_id  = 6;
+	repeated bytes           station_ids = 6;
 }
 
 enum TokenPermission {
@@ -111,8 +111,9 @@ message ApiTokenResponse {
 }
 
 message TokenInfo {
-	repeated TokenPermission permissions = 7;
-	bytes                    team_id     = 8;
-	repeated string          tags        = 10;
-	bytes                    station_id  = 11;
+	repeated TokenPermission permissions    = 7;
+	bytes                    team_id        = 8;
+	repeated string          tags           = 10;
+	repeated bytes           station_ids    = 11;
+	bool                     station_scoped = 12;
 }
