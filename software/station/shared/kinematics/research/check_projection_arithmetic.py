@@ -24,6 +24,9 @@ LEMMAS = (
     "collision_norm_axis_bound",
 ) + CROSS_LEMMAS
 FUNCTIONS = (
+    "simplex_dot_values",
+    "tetrahedron_face_is_outside",
+    "tetrahedron_outside_face",
     "nc_upper_add",
     "nc_upper_mul",
     "nc_dot",
@@ -75,6 +78,7 @@ SHAPE_VALIDATION_STRATEGY = HERE / "strategies/shape-validation.c"
 SEARCH_COMPONENT_STRATEGY = HERE / "strategies/search_components.c"
 CURVED_SUPPORT_STRATEGY = HERE / "strategies/support-float-components.c"
 SIMPLEX_TRIPLE_STRATEGY = HERE / "strategies/simplex-triple.c"
+TETRAHEDRON_FACE_STRATEGY = HERE / "strategies/tetrahedron-face.c"
 SEARCH_COMPONENTS = {
     "confirm_search_operand",
     "collision_contact_epsilon",
@@ -138,6 +142,7 @@ def run(
     if args.why3_config and function in {
         "nc_dot",
         "difference_of_products",
+        "simplex_dot_values",
         "nc_upper_add",
         "nc_upper_mul",
         "collision_contact_epsilon",
@@ -204,6 +209,13 @@ def run(
         provers += ",tip,cvc5"
     if function == "difference_of_products":
         provers += ",cvc5"
+    if function in {
+        "simplex_dot_values",
+        "tetrahedron_face_is_outside",
+        "tetrahedron_outside_face",
+    }:
+        command.append(str(TETRAHEDRON_FACE_STRATEGY))
+        provers += ",tip,cvc5"
     command.extend(["-wp-prover", provers])
     if function:
         command.extend(["-wp-fct", function, "-rte-initialized", function])
@@ -320,9 +332,17 @@ def main():
     products_source.write_text(
         cross_logic[0] + "\n" + math_text[products_start:products_end] + "\n"
     )
+    simplex_dot_source = build / "simplex-dot-kernel.c"
+    simplex_dot_start = text.index("/*@ logic real simplex_rounded_dot")
+    simplex_dot_body = text.index(
+        "static inline double simplex_dot_values(", simplex_dot_start
+    )
+    simplex_dot_end = text.index("\n}", simplex_dot_body) + 2
+    simplex_dot_source.write_text(text[simplex_dot_start:simplex_dot_end] + "\n")
     isolated_sources = {
         "nc_dot": [dot_source],
         "difference_of_products": [products_source],
+        "simplex_dot_values": [simplex_dot_source],
     }
     third_product = r"\mul_double(a[2],b[2])"
     if dot_logic[0].count(third_product) != 1:
@@ -358,6 +378,7 @@ def main():
         SEARCH_COMPONENT_STRATEGY,
         CURVED_SUPPORT_STRATEGY,
         SIMPLEX_TRIPLE_STRATEGY,
+        TETRAHEDRON_FACE_STRATEGY,
         negative_support,
         negative_output,
         *sorted(CANDIDATE.glob("*/*.h")),
@@ -365,6 +386,7 @@ def main():
         checked_source,
         dot_source,
         products_source,
+        simplex_dot_source,
         negative_dot,
     ]
     if args.why3_config:

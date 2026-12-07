@@ -1325,6 +1325,145 @@ static void triangle(double (*p)[3], uint32_t *n, double d[3]) {
   }
 }
 
+/*@ logic real simplex_rounded_dot(real x,real y,real z,real u,real v,real w) =
+        \let first = (real)\round_double(\NearestEven,x*u);
+        \let second = (real)\round_double(\NearestEven,y*v);
+        \let third = (real)\round_double(\NearestEven,z*w);
+        \let sum = (real)\round_double(\NearestEven,first+second);
+        (real)\round_double(\NearestEven,sum+third);
+*/
+/*@ requires \is_finite(x) && \is_finite(y) && \is_finite(z) &&
+        \is_finite(u) && \is_finite(v) && \is_finite(w);
+    requires -2e29 <= x <= 2e29 && -2e29 <= y <= 2e29 && -2e29 <= z <= 2e29;
+    requires -2.1e9 <= u <= 2.1e9 && -2.1e9 <= v <= 2.1e9 && -2.1e9 <= w <= 2.1e9;
+    terminates \true; exits \false; assigns \nothing;
+    ensures simplex_dot_result: \is_finite(\result) &&
+        (real)\result == simplex_rounded_dot(x,y,z,u,v,w);
+*/
+static inline double simplex_dot_values(double x,double y,double z,
+                                            double u,double v,double w) {
+  const double first = x*u, second = y*v, third = z*w;
+  /*@ assert simplex_dot_first_range: \is_finite(first) && -4.3e38 <= first <= 4.3e38; */
+  /*@ assert simplex_dot_second_range: \is_finite(second) && -4.3e38 <= second <= 4.3e38; */
+  /*@ assert simplex_dot_third_range: \is_finite(third) && -4.3e38 <= third <= 4.3e38; */
+  const double sum = first + second;
+  /*@ assert simplex_dot_partial_range: \is_finite(sum) && -8.7e38 <= sum <= 8.7e38; */
+  return sum + third;
+}
+
+/*@ predicate tetrahedron_edge{L}(double *e) =
+      \valid_read(e+(0..2)) && \initialized(e+(0..2)) &&
+      support_vector_bounded(e,2.1e9);
+*/
+/*@ logic real tetrahedron_oriented_score(real x,real y,real z,real u,real v,real w,
+        real tx,real ty,real tz) =
+      simplex_rounded_dot(x,y,z,u,v,w) > 0.0 ?
+        simplex_rounded_dot(-x,-y,-z,tx,ty,tz) :
+        simplex_rounded_dot(x,y,z,tx,ty,tz);
+    logic real tetrahedron_score{L}(double *a,double *b,double *opposite,double *ao) =
+      tetrahedron_oriented_score(
+        cross_binary64_component(a[1],b[2],a[2],b[1]),
+        cross_binary64_component(a[2],b[0],a[0],b[2]),
+        cross_binary64_component(a[0],b[1],a[1],b[0]),
+        opposite[0],opposite[1],opposite[2],ao[0],ao[1],ao[2]);
+    predicate tetrahedron_outside{L}(double (*edges)[3],double *ao,integer face) =
+      tetrahedron_score(edges[face]+0,edges[(face+1)%3]+0,edges[(face+2)%3]+0,ao) > 0.0;
+*/
+/*@ requires tetrahedron_edge((double*)a) && tetrahedron_edge((double*)b) &&
+        tetrahedron_edge((double*)opposite);
+    requires \valid_read(ao+(0..2)) && \initialized(ao+(0..2)) &&
+        support_vector_bounded((double*)ao,1e9);
+    terminates \true; exits \false; assigns \nothing;
+    ensures tetrahedron_face_boolean: 0 <= \result <= 1;
+    ensures tetrahedron_face_evaluated: (\result == 1) <==>
+        tetrahedron_score((double*)a,(double*)b,(double*)opposite,(double*)ao) > 0.0;
+*/
+static int tetrahedron_face_is_outside(const double a[3], const double b[3],
+                                       const double opposite[3], const double ao[3]) {
+  /*@ assert tetrahedron_first_edge_components:
+        \is_finite(a[0]) && -2.1e9 <= a[0] <= 2.1e9 &&
+        \is_finite(a[1]) && -2.1e9 <= a[1] <= 2.1e9 &&
+        \is_finite(a[2]) && -2.1e9 <= a[2] <= 2.1e9; */
+  /*@ assert tetrahedron_second_edge_components:
+        \is_finite(b[0]) && -2.1e9 <= b[0] <= 2.1e9 &&
+        \is_finite(b[1]) && -2.1e9 <= b[1] <= 2.1e9 &&
+        \is_finite(b[2]) && -2.1e9 <= b[2] <= 2.1e9; */
+  const double u = opposite[0], v = opposite[1], w = opposite[2];
+  const double tx = ao[0], ty = ao[1], tz = ao[2];
+  double normal[3] = {0.0};
+  nc_cross(a, b, normal);
+  const double x = normal[0], y = normal[1], z = normal[2];
+  /*@ assert tetrahedron_cross_values:
+        x == cross_binary64_component(a[1],b[2],a[2],b[1]) &&
+        y == cross_binary64_component(a[2],b[0],a[0],b[2]) &&
+        z == cross_binary64_component(a[0],b[1],a[1],b[0]); */
+  /*@ assert tetrahedron_face_inputs:
+        u == opposite[0] && v == opposite[1] && w == opposite[2] &&
+        tx == ao[0] && ty == ao[1] && tz == ao[2]; */
+  /*@ assert tetrahedron_face_expanded_score:
+        tetrahedron_score((double*)a,(double*)b,(double*)opposite,(double*)ao) ==
+        tetrahedron_oriented_score(x,y,z,u,v,w,tx,ty,tz); */
+  /*@ assert tetrahedron_normal_values:
+        \is_finite(x) && -2e19 <= x <= 2e19 &&
+        \is_finite(y) && -2e19 <= y <= 2e19 &&
+        \is_finite(z) && -2e19 <= z <= 2e19; */
+  /*@ assert tetrahedron_origin_bounds:
+        \is_finite(tx) && -1e9 <= tx <= 1e9 &&
+        \is_finite(ty) && -1e9 <= ty <= 1e9 &&
+        \is_finite(tz) && -1e9 <= tz <= 1e9; */
+  double orientation = 0.0;
+  orientation = simplex_dot_values(x, y, z, u, v, w);
+  double score = 0.0;
+  if (orientation > 0.0) {
+    const double nx = -x, ny = -y, nz = -z;
+    /*@ assert tetrahedron_negated_normal:
+        \is_finite(nx) && (real)nx == -(real)x &&
+        \is_finite(ny) && (real)ny == -(real)y &&
+        \is_finite(nz) && (real)nz == -(real)z; */
+    score = simplex_dot_values(nx, ny, nz, tx, ty, tz);
+  } else {
+    score = simplex_dot_values(x, y, z, tx, ty, tz);
+  }
+  /*@ assert tetrahedron_oriented_value:
+        (real)score == tetrahedron_oriented_score(x,y,z,u,v,w,tx,ty,tz); */
+  /*@ assert tetrahedron_face_score:
+        (real)score == tetrahedron_score((double*)a,(double*)b,(double*)opposite,(double*)ao); */
+  return score > 0.0;
+}
+
+/*@ requires \valid_read(edges+(0..2)) &&
+      (\forall integer i; 0 <= i < 3 ==> tetrahedron_edge((double*)&edges[i][0]));
+    requires \valid_read(ao+(0..2)) && \initialized(ao+(0..2));
+    requires support_vector_bounded((double*)ao,1e9);
+    terminates \true; exits \false; assigns \nothing;
+    ensures tetrahedron_face_index: 0 <= \result <= 3;
+    ensures tetrahedron_prior_faces: \forall integer i; 0 <= i < \result ==>
+        !tetrahedron_outside((double(*)[3])edges,(double*)ao,i);
+    ensures tetrahedron_selected_face: \result < 3 ==>
+        tetrahedron_outside((double(*)[3])edges,(double*)ao,\result);
+*/
+static uint32_t tetrahedron_outside_face(const double (*edges)[3], const double ao[3]) {
+  uint32_t face;
+  /*@ loop invariant 0 <= face <= 3;
+      loop invariant tetrahedron_face_prefix: \forall integer i; 0 <= i < face ==>
+          !tetrahedron_outside((double(*)[3])edges,(double*)ao,i);
+      loop assigns face;
+      loop variant 3 - face;
+  */
+  for (face = 0; face < 3; face++) {
+    const uint32_t j = (face + 1u) % 3u, k = (face + 2u) % 3u;
+    /*@ assert tetrahedron_face_rows:
+          tetrahedron_edge((double*)&edges[face][0]) &&
+          tetrahedron_edge((double*)&edges[j][0]) &&
+          tetrahedron_edge((double*)&edges[k][0]); */
+    if (tetrahedron_face_is_outside(edges[face], edges[j], edges[k], ao))
+      return face;
+    /*@ assert tetrahedron_face_rejected:
+          !tetrahedron_outside((double(*)[3])edges,(double*)ao,face); */
+  }
+  return 3;
+}
+
 static int tetrahedron(double (*p)[3], uint32_t *n, double direction[3]) {
   double a[3], edges[3][3], ao[3];
   uint32_t face;
@@ -1332,25 +1471,20 @@ static int tetrahedron(double (*p)[3], uint32_t *n, double direction[3]) {
   negate(a, ao);
   for (face = 0; face < 3; face++)
     subtract(p[face], a, edges[face]);
-  for (face = 0; face < 3; face++) {
-    uint32_t j = (face + 1u) % 3u, k = (face + 2u) % 3u;
-    double normal[3];
-    nc_cross(edges[face], edges[j], normal);
-    if (nc_dot(normal, edges[k]) > 0.0)
-      negate(normal, normal);
-    if (nc_dot(normal, ao) > 0.0) {
-      double b[3], c[3];
-      copy3(b, p[face]);
-      copy3(c, p[j]);
-      copy3(p[0], c);
-      copy3(p[1], b);
-      copy3(p[2], a);
-      *n = 3;
-      triangle(p, n, direction);
-      return 0;
-    }
-  }
-  return 1;
+  face = tetrahedron_outside_face((const double (*)[3])edges, ao);
+  if (face == 3)
+    return 1;
+
+  const uint32_t j = (face + 1u) % 3u;
+  double b[3], c[3];
+  copy3(b, p[face]);
+  copy3(c, p[j]);
+  copy3(p[0], c);
+  copy3(p[1], b);
+  copy3(p[2], a);
+  *n = 3;
+  triangle(p, n, direction);
+  return 0;
 }
 
 /*@ predicate projection_shape_input{L}(nc_shape *s,nc_pose *t) =
