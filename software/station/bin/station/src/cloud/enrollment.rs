@@ -22,7 +22,7 @@ pub(crate) struct Enrollment {
     pending_path: PathBuf,
     origin: url::Url,
     existing_cloud: bool,
-    live_connector: Option<tokio::sync::watch::Sender<Option<std::sync::Arc<super::Client>>>>,
+    configuration: Option<std::sync::Arc<super::configuration::Configuration>>,
     station_id: Bytes,
     http: reqwest::Client,
     lock: Mutex<()>,
@@ -124,7 +124,7 @@ impl Enrollment {
             pending_path: pending.into(),
             origin,
             existing_cloud,
-            live_connector: None,
+            configuration: None,
             station_id,
             http: reqwest::Client::builder()
                 .https_only(!allow_plaintext)
@@ -137,11 +137,11 @@ impl Enrollment {
         })
     }
 
-    pub(crate) fn with_live_connector(
+    pub(crate) fn with_configuration(
         mut self,
-        updates: tokio::sync::watch::Sender<Option<std::sync::Arc<super::Client>>>,
+        configuration: std::sync::Arc<super::configuration::Configuration>,
     ) -> Self {
-        self.live_connector = Some(updates);
+        self.configuration = Some(configuration);
         self
     }
 
@@ -470,16 +470,10 @@ impl Enrollment {
             upload: pending.upload,
             exclude: Vec::new(),
         };
-        let client = self
-            .live_connector
-            .as_ref()
-            .map(|updates| {
-                super::Client::new(&config).map(|client| (updates, std::sync::Arc::new(client)))
-            })
-            .transpose()?;
-        self.save_config(&config)?;
-        if let Some((updates, client)) = client {
-            updates.send_replace(Some(client));
+        if let Some(configuration) = &self.configuration {
+            configuration.enroll(config).await?;
+        } else {
+            self.save_config(&config)?;
         }
 
         if let Err(error) = self.remove_pending() {
@@ -604,7 +598,7 @@ fn has_cloud(config: &serde_yaml::Value) -> bool {
     config.get("cloud").is_some_and(|value| !value.is_null())
 }
 
-fn write_yaml(path: &Path, value: &impl Serialize, replace: bool) -> Result<()> {
+pub(super) fn write_yaml(path: &Path, value: &impl Serialize, replace: bool) -> Result<()> {
     let dir = path
         .parent()
         .filter(|path| !path.as_os_str().is_empty())

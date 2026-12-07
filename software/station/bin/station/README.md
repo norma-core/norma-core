@@ -527,7 +527,8 @@ in with the code sent to your Cloud account email. If you have more than one
 eligible workspace, select the workspace for this station. Setup creates a
 `station`-tagged token with station read-write access and adds storage access
 if you enabled cloud storage. The relay starts as soon as setup saves the
-settings. Upload settings still apply at station startup.
+settings. In durable mode, setup also activates the validated upload destination
+for queues that are already running.
 
 If setup loses the token response, use **Resume setup**. The station saves the
 original request next to its configuration with private file permissions and
@@ -561,6 +562,19 @@ station uses its configured S3 backend. Cloud and S3 endpoints require HTTPS.
 A trailing slash is added to the S3 base URL when needed.
 Existing local TCP/WebSocket access and legacy S3 configurations keep working.
 
+In durable mode, Station checks saved YAML changes every few seconds. A new
+destination must support create-only writes, reads and listings. Station tests
+those operations using one empty object per instance and destination. Failed
+checks leave the active upload destination and relay usable. Already attempted
+uploads finish on their original destination, and later files go to the
+replacement. Earlier files may remain at the old destination. Local disk cleanup
+keeps pending files until their remote copies are verified and retains the latest
+local store file per queue for ID recovery. The disk target may be exceeded while
+uploads are pending.
+
+Queue exclusions and cloud-only upload selection still use startup settings.
+With memory-only persistence, saved relay credentials can change live.
+
 Other applications connect to `wss://cloud.normacore.dev/stations/<station-id>`
 with `Authorization: Bearer <their saved API token>`. The relay ID is derived from the station’s ML-DSA public key and appears as 64
 lowercase hexadecimal characters in the cloud station list. NormFS still uses
@@ -573,7 +587,9 @@ login to the browser station viewer, whose WebSocket API cannot set that header.
 Station reconnects after transport failures with backoff from one to thirty
 seconds. Registration retries reuse the exact signed request and transaction UUID
 for up to 23 hours. Complete registration errors or revoked control access stop
-cloud connection attempts; correct access/configuration and restart Station.
+cloud connection attempts. A valid replacement credential saved in YAML starts a
+new relay connection, and a rejected credential leaves the current connection
+running.
 Losing the control connection closes its data channels. Reconnection does not
 replay NormFS commands, and local station operation continues while cloud is down.
 Use HTTPS outside a trusted local test network; certificate validation is enabled.

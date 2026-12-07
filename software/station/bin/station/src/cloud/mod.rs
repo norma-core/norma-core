@@ -1,3 +1,4 @@
+pub(crate) mod configuration;
 mod connect;
 pub(crate) mod enrollment;
 #[cfg(test)]
@@ -149,7 +150,7 @@ impl Client {
                 Ok(()) => break,
                 Err(failure) if !failure.retry => {
                     log::error!(
-                        "Cloud registration stopped; check configuration and restart: {}",
+                        "Cloud registration stopped; check the saved configuration: {}",
                         failure.error
                     );
                     return;

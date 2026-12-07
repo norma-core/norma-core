@@ -574,13 +574,17 @@ impl Station {
             .min(args.normfs_file_size);
 
         let upload = upload_settings(args.normfs_persistence_mode, config)?;
+        settings.live_offload =
+            matches!(args.normfs_persistence_mode, NormFsPersistenceMode::Durable);
         settings.cloud_settings = upload.settings;
         let exclude = upload.exclude;
         let cloud = settings.cloud_settings.is_some();
         if let Some(warning) = upload.warning {
             log::warn!("{warning}");
         }
-        let (persist, frames_persist) = args.normfs_persistence_mode.persist(cloud);
+        let (persist, frames_persist) = args
+            .normfs_persistence_mode
+            .persist(cloud || settings.live_offload);
         settings.queue_settings = queue_settings(persist, frames_persist, exclude)?;
 
         let normfs = NormFS::new(args.normfs_base_folder.clone(), settings).await?;
@@ -1336,6 +1340,7 @@ fn listen_for_shutdown() -> Arc<tokio::sync::Notify> {
 
 struct Services {
     cloud: Option<tokio::task::JoinHandle<()>>,
+    cloud_configuration: tokio::task::JoinHandle<()>,
     server: Option<tokio::task::JoinHandle<()>>,
     web: Option<tokio::task::JoinHandle<()>>,
     web_shutdown: Arc<AtomicBool>,
@@ -1384,6 +1389,13 @@ async fn start_services(
     }
 
     let (cloud_updates, cloud_clients) = tokio::sync::watch::channel(station.cloud.clone());
+    let configuration = Arc::new(cloud::configuration::Configuration::new(
+        args.config.clone(),
+        args.normfs_persistence_mode,
+        station.normfs.clone(),
+        cloud_updates,
+        &station.config,
+    )?);
     let web_shutdown = Arc::new(AtomicBool::new(false));
     let mut web_server_handle: Option<tokio::task::JoinHandle<()>> = None;
     if let Some(web_addr_str) = args.web.as_deref() {
@@ -1405,7 +1417,7 @@ async fn start_services(
             &args.cloud_origin,
             &station.normfs,
         )?
-        .with_live_connector(cloud_updates.clone());
+        .with_configuration(configuration.clone());
         web_server_handle = Some(tokio::spawn(async move {
             if let Err(e) = web::server::start_server(
                 listener,
@@ -1423,12 +1435,12 @@ async fn start_services(
 
     let normfs_for_cloud = station.normfs.clone();
     let cloud = tokio::spawn(async move {
-        // Keep a sender while the station runs without a local setup listener.
-        let _cloud_updates = cloud_updates;
         cloud::run_configured(normfs_for_cloud, cloud_clients).await;
     });
+    let cloud_configuration = tokio::spawn(async move { configuration.watch().await });
     Ok(Services {
         cloud: Some(cloud),
+        cloud_configuration,
         server: server_handle,
         web: web_server_handle,
         web_shutdown,
@@ -1441,6 +1453,8 @@ async fn shutdown_station(
     services: Option<Services>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if let Some(services) = services {
+        services.cloud_configuration.abort();
+        let _ = services.cloud_configuration.await;
         if let Some(handle) = services.cloud {
             handle.abort();
             if let Err(error) = handle.await {
