@@ -192,6 +192,8 @@ static void geometry(void) {
                                    {0.1, 0.1, -0.1},   {0.1, 0.1, 0.1}};
     tb.p[0] = 0.3;
     assert(nc_shapes_collide(&a, &ta, &b, &tb, &w) == NC_COLLISION_CLEAR);
+    assert(nc_shapes_collide(&a, &a.local, &a, &tb, &w) == NC_COLLISION_CLEAR);
+    assert(nc_shapes_collide(&a, &a.local, &a, &a.local, &w) == NC_COLLISION_HIT);
     tb.p[0] = 0.19;
     assert(nc_shapes_collide(&a, &ta, &b, &tb, &w) != NC_COLLISION_CLEAR);
     tb.p[0] = 0.2;

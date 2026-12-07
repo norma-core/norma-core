@@ -584,7 +584,9 @@ static inline void support_local_point(const nc_shape *s,const double d[3],doubl
         \separated(s->mesh.vertices[j]+(0..2), &__fc_errno));
     requires \valid_read(direction+(0..2)) && \initialized(direction+(0..2));
     requires support_vector_bounded((double*)direction,2.1e6);
-    requires \valid(out+(0..2)) && \separated(out+(0..2),s,t,direction+(0..2),&__fc_errno);
+    requires \valid(out+(0..2));
+    requires \separated(out+(0..2),s) && \separated(out+(0..2),t) &&
+        \separated(out+(0..2),direction+(0..2)) && \separated(out+(0..2),&__fc_errno);
     requires s->kind == NC_CONVEX ==> (\forall integer j; 0 <= j < s->mesh.vertex_count ==>
         \separated(out+(0..2),s->mesh.vertices[j]+(0..2)));
     terminates \true; exits \false;
