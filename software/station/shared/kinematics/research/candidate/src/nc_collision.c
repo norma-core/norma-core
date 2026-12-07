@@ -33,6 +33,9 @@ static void copy3(double out[3], const double input[3]) {
     ensures subtract_world_support_bounded:
       \old(support_vector_bounded((double*)a,1.1e7) && support_vector_bounded((double*)b,1.1e7)) ==>
         support_vector_bounded(out,2.3e7);
+    ensures subtract_pose_offset_bounded:
+      \old(support_vector_bounded((double*)a,1e6) && support_vector_bounded((double*)b,1e6)) ==>
+        support_vector_bounded(out,2.1e6);
     ensures subtract_components: \forall integer j; 0 <= j < 3 ==>
         (real)out[j] == \old((real)\round_double(\NearestEven,(real)a[j]-b[j]));
 */
@@ -41,10 +44,23 @@ static void subtract(const double a[3], const double b[3], double out[3]) {
   out[1] = a[1] - b[1];
   out[2] = a[2] - b[2];
 }
-static void negate(const double a[3], double out[3]) {
-  out[0] = -a[0];
-  out[1] = -a[1];
-  out[2] = -a[2];
+/*@ requires \valid_read(input+(0..2)) && \initialized(input+(0..2));
+    requires \valid(out+(0..2));
+    requires out == input || \separated(out+(0..2),input+(0..2));
+    requires support_vector_bounded((double*)input,1e100);
+    terminates \true; exits \false; assigns out[0..2];
+    ensures negate_ready: \initialized(out+(0..2));
+    ensures negate_support_direction_range:
+      \old(support_vector_bounded((double*)input,2.1e6)) ==> support_vector_bounded(out,2.1e6);
+    ensures negate_1e9: \old(support_vector_bounded((double*)input,1e9)) ==>
+        support_vector_bounded(out,1e9);
+    ensures negate_components: \forall integer j; 0 <= j < 3 ==>
+        \is_finite(out[j]) && (real)out[j] == -\old((real)input[j]);
+*/
+static void negate(const double input[3], double out[3]) {
+  out[0] = -input[0];
+  out[1] = -input[1];
+  out[2] = -input[2];
 }
 static void triple(const double a[3], const double b[3], const double c[3],
                    double out[3]) {
@@ -1186,11 +1202,204 @@ static int tetrahedron(double (*p)[3], uint32_t *n, double direction[3]) {
   return 1;
 }
 
+/*@ predicate projection_shape_input{L}(nc_shape *s,nc_pose *t) =
+        \valid_read(t) && \initialized(t->r+(0..8)) && \initialized(t->p+(0..2)) &&
+        pose_quality(t) &&
+        \valid_read(s) && \initialized(s) && shape_parameters_valid(s) &&
+        \separated(s, &__fc_errno) &&
+        (s->kind == NC_CONVEX ==>
+          (\forall integer j; 0 <= j < s->mesh.vertex_count ==>
+            \separated(s->mesh.vertices[j]+(0..2), &__fc_errno)));
+*/
+
+typedef enum {
+  NC_DIRECTION_INDETERMINATE,
+  NC_DIRECTION_CONTACT,
+  NC_DIRECTION_PROPOSED,
+} direction_search_status;
+
+/*@ ghost
+/@ requires projection_shape_input(shape,pose);
+   terminates \true; exits \false; assigns \nothing;
+   ensures search_operand_pose_storage: \valid_read(pose) &&
+        \initialized(pose->r+(0..8)) && \initialized(pose->p+(0..2));
+   ensures search_operand_rotation: rotation_bounded(pose,1.01);
+   ensures search_operand_translation: translation_bounded(pose,1e6);
+   ensures search_operand_translation_vector: support_vector_bounded(pose->p+0,1e6);
+   ensures search_operand_shape: \valid_read(shape) && \initialized(shape) &&
+        shape_parameters_numeric(shape);
+   ensures search_operand_convex_storage:
+        shape->kind == NC_CONVEX ==> readable_convex_vertices(shape);
+@/
+static void confirm_search_operand(nc_shape *shape,nc_pose *pose) {
+  (void)shape;
+  (void)pose;
+}
+*/
+
+/*@ requires \is_finite(from_length) && 0.0 <= from_length <= 2e50;
+    requires \is_finite(to_length) && 0.0 <= to_length <= 2e50;
+    terminates \true; exits \false; assigns \nothing;
+    ensures contact_epsilon_bounded:
+        \is_finite(\result) && 1e-10 <= \result <= 5e41;
+    ensures contact_epsilon_evaluated:
+        \result == \mul_double((double)1e-9,\add_double(\add_double((double)1.0,from_length),to_length));
+*/
+static inline double collision_contact_epsilon(double from_length,double to_length) {
+  const double partial = 1.0 + from_length;
+  /*@ assert axis_seed_partial_range: 1.0 <= partial <= 2.1e50; */
+  const double total = partial + to_length;
+  /*@ assert axis_seed_total_range: 1.0 <= total <= 4.2e50; */
+  return 1e-9 * total;
+}
+
+/*@ requires \valid_read(from+(0..2)) && \initialized(from+(0..2));
+    requires \valid_read(to+(0..2)) && \initialized(to+(0..2));
+    requires support_vector_bounded((double*)from,1e6) && support_vector_bounded((double*)to,1e6);
+    requires \valid(direction+(0..2));
+    requires \separated(direction+(0..2),from+(0..2)) &&
+      \separated(direction+(0..2),to+(0..2)) &&
+      \separated(direction+(0..2),&__fc_errno);
+    requires \separated(from+(0..2),&__fc_errno) && \separated(to+(0..2),&__fc_errno);
+    terminates \true; exits \false; assigns direction[0..2];
+    ensures axis_seed_direction_ready:
+      \initialized(direction+(0..2)) && support_vector_bounded(direction,2.1e6);
+    ensures axis_seed_epsilon_bounds:
+      \is_finite(\result) && 1e-10 <= \result <= 5e41;
+*/
+static inline double collision_seed_axis(const double from[3],const double to[3],
+                                         double direction[3]) {
+  /*@ assert axis_seed_operand_components:
+        (\forall integer j; 0 <= j < 3 ==> \is_finite(from[j]) && -1e6 <= from[j] <= 1e6) &&
+        (\forall integer j; 0 <= j < 3 ==> \is_finite(to[j]) && -1e6 <= to[j] <= 1e6); */
+  double from_length = 0.0, to_length = 0.0;
+  from_length = nc_norm(from);
+  to_length = nc_norm(to);
+  /*@ assert axis_seed_length_inputs:
+        \is_finite(from_length) && 0.0 <= from_length <= 2e50 &&
+        \is_finite(to_length) && 0.0 <= to_length <= 2e50; */
+  double epsilon = 0.0;
+  epsilon = collision_contact_epsilon(from_length,to_length);
+  subtract(to, from, direction);
+  /*@ assert axis_seed_before_norm:
+        \initialized(direction+(0..2)) && support_vector_bounded(direction+0,2.1e6); */
+  /*@ assert axis_seed_norm_components:
+        \is_finite(direction[0]) && -2.1e6 <= direction[0] <= 2.1e6 &&
+        \is_finite(direction[1]) && -2.1e6 <= direction[1] <= 2.1e6 &&
+        \is_finite(direction[2]) && -2.1e6 <= direction[2] <= 2.1e6; */
+  if (nc_norm(direction) < 1e-12) {
+    direction[0] = 1;
+    direction[1] = 0;
+    direction[2] = 0;
+  }
+  return epsilon;
+}
+
+/*@ requires projection_shape_input(a,ta) && projection_shape_input(b,tb);
+    requires \valid(seed+(0..2)) && \valid(direction+(0..2)) &&
+      \initialized(direction+(0..2)) && support_vector_bounded(direction,2.1e6);
+    requires \separated(seed+(0..2),direction+(0..2));
+    requires \separated(seed+(0..2),a) && \separated(seed+(0..2),ta) &&
+      \separated(seed+(0..2),b) && \separated(seed+(0..2),tb) &&
+      \separated(seed+(0..2),&__fc_errno);
+    requires \separated(direction+(0..2),a) && \separated(direction+(0..2),ta) &&
+      \separated(direction+(0..2),b) && \separated(direction+(0..2),tb) &&
+      \separated(direction+(0..2),&__fc_errno);
+    requires a->kind == NC_CONVEX ==> (\forall integer j; 0 <= j < a->mesh.vertex_count ==>
+      \separated(seed+(0..2),a->mesh.vertices[j]+(0..2)) &&
+      \separated(direction+(0..2),a->mesh.vertices[j]+(0..2)));
+    requires b->kind == NC_CONVEX ==> (\forall integer j; 0 <= j < b->mesh.vertex_count ==>
+      \separated(seed+(0..2),b->mesh.vertices[j]+(0..2)) &&
+      \separated(direction+(0..2),b->mesh.vertices[j]+(0..2)));
+    terminates \true; exits \false; assigns seed[0..2],direction[0..2];
+    ensures simplex_seed_ready: \initialized(seed+(0..2)) && support_vector_bounded(seed,2.3e7);
+    ensures simplex_seed_direction_ready:
+      \initialized(direction+(0..2)) && support_vector_bounded(direction,1e9);
+*/
+static inline void collision_seed_support(const nc_shape *a,const nc_pose *ta,
+                                          const nc_shape *b,const nc_pose *tb,
+                                          double seed[3],double direction[3]) {
+  /*@ ghost confirm_search_operand((nc_shape*)a,(nc_pose*)ta); */
+  /*@ ghost confirm_search_operand((nc_shape*)b,(nc_pose*)tb); */
+  difference_support(a, ta, b, tb, direction, seed);
+  /*@ assert simplex_seed_support_point:
+        \initialized(seed+(0..2)) && support_vector_bounded(seed+0,2.3e7); */
+  negate(seed, direction);
+}
+
+/*@ requires \is_finite(value) && \is_finite(length);
+    requires 1e-10 < length;
+    requires -2 <= (real)value / length <= 2;
+    terminates \true; exits \false; assigns \nothing;
+    ensures normalized_direction_component_bound: \is_finite(\result) && -2.1 <= \result <= 2.1;
+    ensures normalized_direction_component_evaluation: \result == \div_double(value,length);
+*/
+static inline double normalize_collision_axis(double value,double length) {
+  return value / length;
+}
+
+/*@ lemma collision_norm_squared_sum_bound:
+      \forall real length,sum;
+        1e-10 < length && 0 <= sum &&
+        \abs(length*length - sum) <= 1e-15*sum + 1e-321 ==>
+        sum <= 2*length*length;
+*/
+
+/*@ lemma collision_norm_axis_bound:
+      \forall real length,x,y,z;
+        0 < length && x*x + y*y + z*z <= 2*length*length ==>
+        -2*length <= x <= 2*length &&
+        -2*length <= y <= 2*length && -2*length <= z <= 2*length;
+*/
+
+/*@ requires \valid(direction+(0..2)) && \initialized(direction+(0..2));
+    requires \separated(direction+(0..2),&__fc_errno);
+    requires support_vector_bounded(direction,1e9);
+    requires \is_finite(epsilon) && 1e-10 <= epsilon;
+    terminates \true; exits \false; assigns direction[0..2];
+    ensures normalized_direction_search_status:
+        NC_DIRECTION_INDETERMINATE <= \result <= NC_DIRECTION_PROPOSED;
+    ensures normalized_direction_search_ready:
+        \result == NC_DIRECTION_PROPOSED ==>
+          \initialized(direction+(0..2)) && support_vector_bounded(direction,2.1);
+*/
+static inline direction_search_status normalize_collision_direction(double direction[3],
+                                                                    double epsilon) {
+  /*@ assert direction_length_operand_components:
+        \is_finite(direction[0]) && -1e9 <= direction[0] <= 1e9 &&
+        \is_finite(direction[1]) && -1e9 <= direction[1] <= 1e9 &&
+        \is_finite(direction[2]) && -1e9 <= direction[2] <= 1e9; */
+  double length = 0.0;
+  length = nc_norm(direction);
+  if (!isfinite(length))
+    return NC_DIRECTION_INDETERMINATE;
+  if (length <= epsilon)
+    return NC_DIRECTION_CONTACT;
+  const double x = direction[0], y = direction[1], z = direction[2];
+  /*@ assert normalization_sum_bound:
+        (real)x*x + (real)y*y + (real)z*z <= 2*(real)length*length; */
+  /*@ assert normalization_axis_x: -2*length <= x <= 2*length; */
+  /*@ assert normalization_axis_y: -2*length <= y <= 2*length; */
+  /*@ assert normalization_axis_z: -2*length <= z <= 2*length; */
+  /*@ assert normalization_axis_ratios:
+        -2 <= (real)x/length <= 2 && -2 <= (real)y/length <= 2 && -2 <= (real)z/length <= 2; */
+  double nx = 0.0, ny = 0.0, nz = 0.0;
+  nx = normalize_collision_axis(x,length);
+  ny = normalize_collision_axis(y,length);
+  nz = normalize_collision_axis(z,length);
+  direction[0] = nx;
+  direction[1] = ny;
+  direction[2] = nz;
+  /*@ assert normalized_direction_output:
+        \initialized(direction+(0..2)) && support_vector_bounded(direction+0,2.1); */
+  return NC_DIRECTION_PROPOSED;
+}
+
 static nc_collision_status shapes_collide_with_budget(
     const nc_shape *a, const nc_pose *ta, const nc_shape *b, const nc_pose *tb,
     double a_rotation, double a_position, double b_rotation, double b_position,
     nc_collision_workspace *w) {
-  double direction[3], point[3], epsilon;
+  double direction[3], point[3], epsilon = 0.0;
   uint32_t n = 1, iteration, i;
   nc_collision_status status;
   if (!w || !nc_pose_valid(ta) || !nc_pose_valid(tb))
@@ -1201,23 +1410,14 @@ static nc_collision_status shapes_collide_with_budget(
   status = shape_valid(b);
   if (status != NC_COLLISION_CLEAR)
     return status;
-  epsilon = 1e-9 * (1.0 + nc_norm(ta->p) + nc_norm(tb->p));
-  subtract(tb->p, ta->p, direction);
-  if (nc_norm(direction) < 1e-12) {
-    direction[0] = 1;
-    direction[1] = 0;
-    direction[2] = 0;
-  }
-  difference_support(a, ta, b, tb, direction, w->simplex[0]);
-  negate(w->simplex[0], direction);
+  epsilon = collision_seed_axis(ta->p, tb->p, direction);
+  collision_seed_support(a, ta, b, tb, w->simplex[0], direction);
   for (iteration = 0; iteration < 64; iteration++) {
-    double length = nc_norm(direction);
-    if (!isfinite(length))
-      return NC_COLLISION_INDETERMINATE;
-    if (length <= epsilon)
+    const direction_search_status normalized = normalize_collision_direction(direction,epsilon);
+    if (normalized == NC_DIRECTION_CONTACT)
       return NC_COLLISION_HIT;
-    for (i = 0; i < 3; i++)
-      direction[i] /= length;
+    if (normalized == NC_DIRECTION_INDETERMINATE)
+      return NC_COLLISION_INDETERMINATE;
     difference_support(a, ta, b, tb, direction, point);
     if (!nc_vector_finite(point, 3))
       return NC_COLLISION_INDETERMINATE;

@@ -15,6 +15,8 @@ LEMMAS = (
     "projection_signed_sum_size",
     "projection_dot_size",
     "support_norm_square_bound",
+    "collision_norm_squared_sum_bound",
+    "collision_norm_axis_bound",
 )
 FUNCTIONS = (
     "nc_upper_add",
@@ -37,6 +39,13 @@ FUNCTIONS = (
     "subtract",
     "confirm_convex_coordinate_domains",
     "difference_support",
+    "confirm_search_operand",
+    "collision_contact_epsilon",
+    "collision_seed_axis",
+    "collision_seed_support",
+    "normalize_collision_axis",
+    "normalize_collision_direction",
+    "negate",
     "support_capsule_endpoint",
     "support_local_point",
     "copy3",
@@ -49,6 +58,16 @@ RADIAL_COMPONENT_STRATEGY = HERE / "strategies/radial-component.c"
 SUPPORT_WRAPPER_STRATEGY = HERE / "strategies/support-wrapper.c"
 PAIRED_SUPPORT_STRATEGY = HERE / "strategies/paired-support.c"
 SHAPE_VALIDATION_STRATEGY = HERE / "strategies/shape-validation.c"
+SEARCH_COMPONENT_STRATEGY = HERE / "strategies/search_components.c"
+SEARCH_COMPONENTS = {
+    "confirm_search_operand",
+    "collision_contact_epsilon",
+    "collision_seed_axis",
+    "collision_seed_support",
+    "normalize_collision_axis",
+    "normalize_collision_direction",
+    "negate",
+}
 
 
 def sha256(path):
@@ -98,7 +117,13 @@ def run(
         str(raw),
     ]
     provers = "qed,alt-ergo,z3"
-    if args.why3_config and function in {"nc_dot", "nc_upper_add", "nc_upper_mul"}:
+    if args.why3_config and function in {
+        "nc_dot",
+        "nc_upper_add",
+        "nc_upper_mul",
+        "collision_contact_epsilon",
+        "normalize_collision_axis",
+    }:
         provers += ",gappa"
         command.extend(["-wp-why3-extra-config", str(args.why3_config.resolve())])
     if function in SUPPORT_FUNCTIONS:
@@ -135,6 +160,9 @@ def run(
             ]
         )
         provers = "qed,tip"
+    if function in SEARCH_COMPONENTS:
+        command.append(str(SEARCH_COMPONENT_STRATEGY))
+        provers += ",tip,cvc5"
     command.extend(["-wp-prover", provers])
     if function:
         command.extend(["-wp-fct", function, "-rte-initialized", function])
@@ -264,6 +292,7 @@ def main():
         SUPPORT_WRAPPER_STRATEGY,
         PAIRED_SUPPORT_STRATEGY,
         SHAPE_VALIDATION_STRATEGY,
+        SEARCH_COMPONENT_STRATEGY,
         negative_support,
         negative_output,
         *sorted(CANDIDATE.glob("*/*.h")),
