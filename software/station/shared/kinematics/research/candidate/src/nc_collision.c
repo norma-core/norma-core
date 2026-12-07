@@ -1,9 +1,26 @@
 #include "nc_internal.h"
 
-static void copy3(double out[3], const double in[3]) {
-  out[0] = in[0];
-  out[1] = in[1];
-  out[2] = in[2];
+/*@ predicate support_vector_bounded{L}(double *v,real bound) =
+      \is_finite(v[0]) && -bound <= v[0] <= bound &&
+      \is_finite(v[1]) && -bound <= v[1] <= bound &&
+      \is_finite(v[2]) && -bound <= v[2] <= bound;
+*/
+
+/*@ requires \valid_read(input+(0..2)) && \initialized(input+(0..2));
+    requires \valid(out+(0..2));
+    requires out == input || \separated(out+(0..2),input+(0..2));
+    requires support_vector_bounded((double*)input,1e100);
+    terminates \true; exits \false; assigns out[0..2];
+    ensures copy_ready: \initialized(out+(0..2));
+    ensures copy_1e9: \old(support_vector_bounded((double*)input,1e9)) ==>
+        support_vector_bounded(out,1e9);
+    ensures copy_components: \forall integer j; 0 <= j < 3 ==>
+        \is_finite(out[j]) && (real)out[j] == \old((real)input[j]);
+*/
+static void copy3(double out[3], const double input[3]) {
+  out[0] = input[0];
+  out[1] = input[1];
+  out[2] = input[2];
 }
 static void subtract(const double a[3], const double b[3], double out[3]) {
   out[0] = a[0] - b[0];
@@ -194,11 +211,6 @@ static inline double support_column_dot(double r0, double r1, double r2,
   return sum + c;
 }
 
-/*@ predicate support_vector_bounded{L}(double *v,real bound) =
-      \is_finite(v[0]) && -bound <= v[0] <= bound &&
-      \is_finite(v[1]) && -bound <= v[1] <= bound &&
-      \is_finite(v[2]) && -bound <= v[2] <= bound;
-*/
 /*@ logic double support_rotated_coordinate{L}(nc_pose *t,double *u,integer j) =
       \add_double(\add_double(\mul_double(t->r[j],u[0]),\mul_double(t->r[3+j],u[1])),
                   \mul_double(t->r[6+j],u[2]));
@@ -251,6 +263,8 @@ static inline void support_rotate_direction(const nc_pose *t,
     assigns point[0..2];
     ensures box_point_selected: \forall integer j; 0 <= j < 3 ==>
       support_box_axis((double*)extent,(double*)direction,point,j);
+    ensures box_point_bounded:
+        \initialized(point+(0..2)) && support_vector_bounded(point,1e6);
 */
 static inline void support_box_point(const double extent[3], const double direction[3],
                                      double point[3]) {
@@ -526,23 +540,115 @@ static inline void support_round_point(double radius,const double end[3],
   p[2] = end[2]+z;
 }
 
+/*@ requires \valid_read(a+(0..2)) && \initialized(a+(0..2)) &&
+      shape_coordinate_vector((double*)a);
+    requires \valid_read(b+(0..2)) && \initialized(b+(0..2)) &&
+      shape_coordinate_vector((double*)b);
+    requires \valid_read(d+(0..2)) && \initialized(d+(0..2)) &&
+      support_vector_bounded((double*)d,7e6);
+    terminates \true; exits \false; assigns \nothing;
+    ensures capsule_endpoint_choice: \result == a || \result == b;
+    ensures capsule_endpoint_ready: \valid_read(\result+(0..2)) &&
+      \initialized(\result+(0..2)) && shape_coordinate_vector((double*)\result);
+    ensures capsule_endpoint_strict_order:
+      dot_binary64((double*)d,(double*)b) > dot_binary64((double*)d,(double*)a) ==>
+        \result == b;
+    ensures capsule_endpoint_tie:
+      dot_binary64((double*)d,(double*)b) <= dot_binary64((double*)d,(double*)a) ==>
+        \result == a;
+*/
+static inline const double *support_capsule_endpoint(const double a[3],const double b[3],
+                                                     const double d[3]) {
+  double first = 0.0, second = 0.0;
+  second = nc_dot(d,b);
+  first = nc_dot(d,a);
+  return second > first ? b : a;
+}
+
+/*@ requires \valid_read(s) && \initialized(s) && shape_parameters_valid((nc_shape*)s);
+    requires \valid_read(d+(0..2)) && \initialized(d+(0..2)) && support_vector_bounded((double*)d,7e6);
+    requires \valid(p+(0..2));
+    requires \separated(p+(0..2),s) && \separated(p+(0..2),d+(0..2));
+    requires \separated(s,&__fc_errno) && \separated(d+(0..2),&__fc_errno) &&
+        \separated(p+(0..2),&__fc_errno);
+    requires s->kind == NC_CONVEX ==> (\forall integer j; 0 <= j < s->mesh.vertex_count ==>
+        \separated(p+(0..2),s->mesh.vertices[j]+(0..2)) &&
+        \separated(s->mesh.vertices[j]+(0..2),&__fc_errno));
+    terminates \true; exits \false; assigns p[0..2];
+    ensures support_local_point_ready: \initialized(p+(0..2)) && support_vector_bounded(p,3.2e6);
+*/
+static inline void support_local_point(const nc_shape *s,const double d[3],double p[3]) {
+  if (s->kind == NC_BOX) {
+    /*@ assert support_box_inputs:
+        \valid_read(s->half_extents+(0..2)) && \initialized(s->half_extents+(0..2)) &&
+        (\forall integer j; 0 <= j < 3 ==> shape_extent(s->half_extents[j])) &&
+        \valid_read(d+(0..2)) && \initialized(d+(0..2)) && support_vector_bounded(d+0,7e6) &&
+        \valid(p+(0..2)) && \separated(p+(0..2),d+(0..2)) &&
+        \separated(p+(0..2),s->half_extents+(0..2)); */
+    support_box_point(s->half_extents, d, p);
+    /*@ assert support_box_output:
+      \forall integer j; 0 <= j < 3 ==> support_box_axis((double*)s->half_extents,d+0,p+0,j); */
+    /*@ assert support_box_extent_after_selection:
+        \forall integer j; 0 <= j < 3 ==> shape_extent(s->half_extents[j]); */
+    /*@ assert support_box_components:
+        \forall integer j; 0 <= j < 3 ==> \initialized(p+j) &&
+          \is_finite(p[j]) && -1e6 <= p[j] <= 1e6; */
+  } else if (s->kind == NC_CYLINDER) {
+    /*@ assert support_cylinder_parameters:
+        \initialized(&s->radius) && \initialized(s->half_extents+2) &&
+        shape_extent(s->radius) && shape_extent(s->half_extents[2]); */
+    /*@ assert support_cylinder_direction:
+        \initialized(d+(0..2)) && support_vector_bounded(d+0,7e6); */
+    /*@ assert support_cylinder_storage:
+        \valid_read(d+(0..2)) && \valid(p+(0..2)) &&
+        \separated(p+(0..2),d+(0..2)) &&
+        \separated(d+(0..2),&__fc_errno) && \separated(p+(0..2),&__fc_errno); */
+    support_cylinder_point(s->radius, s->half_extents[2], d, p);
+    /*@ assert support_cylinder_point_result:
+        \initialized(p+(0..2)) && support_vector_bounded(p+0,2.1e6); */
+  } else if (s->kind == NC_CONVEX) {
+    /*@ assert support_convex_shape_input:
+      \valid_read(s) && \initialized(s) && readable_convex_vertices((nc_shape*)s) &&
+      (\forall integer j; 0 <= j < s->mesh.vertex_count ==>
+        shape_coordinate_vector(s->mesh.vertices[j]+0)); */
+    /*@ assert support_convex_direction_input:
+      \valid_read(d+(0..2)) && \initialized(d+(0..2)) && support_vector_bounded(d+0,1e9); */
+    uint32_t index = 0;
+    index = convex_support_index(s, d);
+    /*@ assert support_selected_index: index < s->mesh.vertex_count; */
+    /*@ assert support_selected_vertex_input:
+      \valid_read(s->mesh.vertices[index]+(0..2)) &&
+      \initialized(s->mesh.vertices[index]+(0..2)) &&
+      shape_coordinate_vector(s->mesh.vertices[index]+0); */
+    copy3(p, s->mesh.vertices[index]);
+    /*@ assert support_convex_output:
+      \initialized(p+(0..2)) && shape_coordinate_vector(p+0); */
+  } else {
+    /*@ assert support_rounded_shape_kind: s->kind == NC_SPHERE || s->kind == NC_CAPSULE; */
+    /*@ assert support_rounded_shape_parameters:
+        \initialized(&s->radius) && shape_extent(s->radius) &&
+        \initialized(s->a+(0..2)) && shape_coordinate_vector(s->a+0) &&
+        \initialized(s->b+(0..2)) && shape_coordinate_vector(s->b+0); */
+    /*@ assert support_rounded_shape_direction:
+        \initialized(d+(0..2)) && support_vector_bounded(d+0,7e6); */
+    const double *end = s->a;
+    double length = 0.0;
+    length = nc_norm(d);
+    /*@ assert support_rounded_shape_norm_ready:
+        \initialized(&length) && \is_finite(length) && 0.0 <= length <= 2e50; */
+    if (s->kind == NC_CAPSULE)
+      end = support_capsule_endpoint(s->a, s->b, d);
+    /*@ assert support_rounded_shape_end_ready:
+        \initialized(end+(0..2)) && shape_coordinate_vector((double*)end); */
+    support_round_point(s->radius, end, d, length, p);
+  }
+}
+
 static void support(const nc_shape *s, const nc_pose *t,
                     const double direction[3], double out[3]) {
   double d[3], p[3];
   support_rotate_direction(t, direction, d);
-  if (s->kind == NC_BOX) {
-    support_box_point(s->half_extents, d, p);
-  } else if (s->kind == NC_CYLINDER) {
-    support_cylinder_point(s->radius, s->half_extents[2], d, p);
-  } else if (s->kind == NC_CONVEX) {
-    copy3(p, s->mesh.vertices[convex_support_index(s, d)]);
-  } else {
-    const double *end = s->a;
-    double length = nc_norm(d);
-    if (s->kind == NC_CAPSULE && nc_dot(d, s->b) > nc_dot(d, s->a))
-      end = s->b;
-    support_round_point(s->radius, end, d, length, p);
-  }
+  support_local_point(s, d, p);
   support_to_world(t, p, out);
 }
 

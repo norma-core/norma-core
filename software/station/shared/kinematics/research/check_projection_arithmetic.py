@@ -34,6 +34,9 @@ FUNCTIONS = (
     "support_round_point",
     "support_world_entry",
     "support_to_world",
+    "support_capsule_endpoint",
+    "support_local_point",
+    "copy3",
     "extend_support_prefix",
     "convex_support_index",
 )
