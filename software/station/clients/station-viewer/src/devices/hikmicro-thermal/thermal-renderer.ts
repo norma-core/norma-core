@@ -1,4 +1,5 @@
-import ThermalWorker from "./thermal.worker?worker&inline";
+// oxlint-disable-next-line import/default -- Vite generates the constructor for an inline worker.
+import ThermalWorker from './thermal.worker?worker&inline';
 import type { hikmicro } from '@/api/proto.js';
 import type { ThermalFrameData, ThermalPalette, ThermalRenderResult } from './thermal';
 import type { ThermalRenderRequest, ThermalRenderResponse } from './thermal-worker-protocol';

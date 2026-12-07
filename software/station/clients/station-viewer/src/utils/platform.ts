@@ -9,6 +9,7 @@ export function isElectron(): boolean {
 const viewerBase = /^\/stations\/([a-f0-9]{64})\/viewer\/([a-f0-9]{64})\//;
 
 export function cloudViewerBase(): string | undefined {
+  if (typeof document === 'undefined') return undefined;
   return viewerBase.exec(new URL(document.baseURI).pathname)?.[0];
 }
 
