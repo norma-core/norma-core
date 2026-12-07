@@ -111,8 +111,10 @@ def main():
         if len(fields) >= 2:
             (undefined if fields[-2] == "U" else defined).add(fields[-1])
     external = undefined - defined
-    if external - EXTERNAL:
-        raise SystemExit(f"Unexpected runtime symbols: {external - EXTERNAL}")
+    # Some toolchains load the stack canary from this runtime data symbol.
+    unexpected = external - EXTERNAL - {"__stack_chk_guard"}
+    if unexpected:
+        raise SystemExit(f"Unexpected runtime symbols: {unexpected}")
     if not graph or not frames or sum(frames.values()) > 8192:
         raise SystemExit(f"Missing analysis or core stack budget exceeded: {frames}")
     report = {

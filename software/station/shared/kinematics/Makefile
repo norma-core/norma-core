@@ -40,9 +40,9 @@ test: $(BUILD)/test_ik $(BUILD)/test_geometry_polar $(BUILD)/abi_lp64
 	diff -u tests/abi_lp64.txt $(BUILD)/abi-layout.txt
 
 sanitize: | $(BUILD)
-	$(CC) $(CPPFLAGS) $(CFLAGS) -UNDEBUG -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer $(SOURCES) tests/test_ik.c -lm -o $(BUILD)/test_ik_sanitize
+	$(CC) $(CPPFLAGS) $(CFLAGS) -UNDEBUG -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer $(SANITIZE_CFLAGS) $(SOURCES) tests/test_ik.c -lm -o $(BUILD)/test_ik_sanitize
 	ASAN_OPTIONS=detect_leaks=0 $(BUILD)/test_ik_sanitize
-	$(CC) $(CPPFLAGS) $(CFLAGS) -UNDEBUG -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer $(SOURCES) tests/test_geometry_polar.c -lm -o $(BUILD)/test_geometry_polar_sanitize
+	$(CC) $(CPPFLAGS) $(CFLAGS) -UNDEBUG -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer $(SANITIZE_CFLAGS) $(SOURCES) tests/test_geometry_polar.c -lm -o $(BUILD)/test_geometry_polar_sanitize
 	ASAN_OPTIONS=detect_leaks=0 $(BUILD)/test_geometry_polar_sanitize
 
 proof: | $(BUILD)

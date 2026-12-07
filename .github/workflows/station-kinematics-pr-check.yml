@@ -38,6 +38,9 @@ jobs:
       - name: Experimental vector numerical bounds
         run: python3 software/station/shared/kinematics/research/check_norm_contracts.py --library target/ik-c/research-candidate/libnc_ik.so
       - name: Address and undefined behavior sanitizers
+        env:
+          # GCC 13 misdiagnoses the inlined GJK simplex copies in sanitizer builds.
+          SANITIZE_CFLAGS: ${{ matrix.compiler == 'gcc' && '-fno-inline-functions-called-once' || '' }}
         run: |
           make -C software/station/shared/kinematics CC=${{ matrix.compiler }} sanitize
           make -C software/station/shared/kinematics/research/candidate CC=${{ matrix.compiler }} sanitize
@@ -83,7 +86,7 @@ jobs:
           path: |
             target/lean-math
             target/mathlib
-          key: kinematics-math-ubuntu24-${{ hashFiles('software/station/shared/kinematics/proof/math/toolchain.json') }}
+          key: kinematics-math-ubuntu24-${{ hashFiles('software/station/shared/kinematics/proof/math/toolchain.json', 'software/station/shared/kinematics/proof/math/*.lean', 'software/station/shared/kinematics/research/math/*.lean') }}
       - name: Install pinned Lean and mathlib
         if: steps.math-cache.outputs.cache-hit != 'true'
         run: |
@@ -94,8 +97,10 @@ jobs:
           git clone --filter=blob:none --no-checkout https://github.com/leanprover-community/mathlib4.git target/mathlib
           git -C target/mathlib checkout --detach fc4f59e577feb1a4956671bc04ac18aaaf8cd842
           export PATH="$GITHUB_WORKSPACE/target/lean-math/bin:$PATH"
+          imports=$(git grep -h -E '^import Mathlib\.' -- 'software/station/shared/kinematics/proof/math/*.lean' 'software/station/shared/kinematics/research/math/*.lean')
+          mapfile -t modules < <(awk '{gsub(/\./, "/", $2); print $2 ".lean"}' <<< "$imports" | sort -u)
           cd target/mathlib
-          lake exe cache get Mathlib/Analysis/Matrix/Normed.lean Mathlib/Analysis/Matrix/PosDef.lean Mathlib/Tactic.lean Mathlib/Analysis/SpecialFunctions/Trigonometric/Bounds.lean Mathlib/Analysis/SpecialFunctions/Trigonometric/Inverse.lean Mathlib/Analysis/Real/Pi/Bounds.lean
+          lake exe cache get "${modules[@]}"
       - name: Kernel check, axiom audit and negative controls
         run: |
           export PATH="$GITHUB_WORKSPACE/target/lean-math/bin:$PATH"
