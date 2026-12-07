@@ -34,3 +34,20 @@
     triangle_normal_snapshot_range,triangle_reverse_input_ranges;
 */
 /*@ proof simplex_context: triangle_normal_dot_range,triangle_final_normal_bounds; */
+
+/*@ proof simplex_context:
+    triangle_edges_ready,triangle_normal_ab_components,triangle_normal_ac_components,
+    triangle_normal_ready,triangle_ac_for_triple,triangle_next_components,
+    triangle_plan_x,triangle_plan_y,triangle_plan_z,
+    triangle_direction,triangle_points,triangle_newest_point,
+    triangle_edge_retains_old_point,triangle_singleton_direction;
+*/
+/*@ proof simplex_context:
+    triangle_ab_after_normal,triangle_ac_after_normal,triangle_ao_after_normal,
+    triangle_classifier_edges,triangle_classifier_origin;
+*/
+/*@ strategy triangle_storage:
+      \tactic("Wp.filter", \children(simplex_smt)),
+      simplex_smt;
+*/
+/*@ proof triangle_storage: triangle_plan_storage; */

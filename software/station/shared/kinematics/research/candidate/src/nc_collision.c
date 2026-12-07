@@ -1414,6 +1414,78 @@ static triangle_region choose_triangle(const double ab[3], const double ac[3],
   return region;
 }
 
+/*@ requires \valid_read(oldest+(0..2)) && \initialized(oldest+(0..2));
+    requires \valid_read(middle+(0..2)) && \initialized(middle+(0..2));
+    requires \valid_read(newest+(0..2)) && \initialized(newest+(0..2));
+    requires support_vector_bounded((double*)oldest,1e9) &&
+        support_vector_bounded((double*)middle,1e9) && support_vector_bounded((double*)newest,1e9);
+    requires \valid(x) && \valid(y) && \valid(z) && \separated(x,y,z);
+    terminates \true; exits \false; assigns *x,*y,*z;
+    ensures triangle_plan_region: NC_TRIANGLE_EDGE_AB <= \result <= NC_TRIANGLE_BACK;
+    ensures triangle_plan_x: \initialized(x) && \is_finite(*x) && -1.3e29 <= *x <= 1.3e29;
+    ensures triangle_plan_y: \initialized(y) && \is_finite(*y) && -1.3e29 <= *y <= 1.3e29;
+    ensures triangle_plan_z: \initialized(z) && \is_finite(*z) && -1.3e29 <= *z <= 1.3e29;
+*/
+static triangle_region plan_triangle(const double oldest[3], const double middle[3],
+                                     const double newest[3], double *x, double *y, double *z) {
+  const double ab[3] = {middle[0] - newest[0], middle[1] - newest[1], middle[2] - newest[2]};
+  const double ac[3] = {oldest[0] - newest[0], oldest[1] - newest[1], oldest[2] - newest[2]};
+  const double ao[3] = {-newest[0], -newest[1], -newest[2]};
+  /*@ assert triangle_edges_ready:
+        support_vector_bounded((double*)ab,2.1e9) && support_vector_bounded((double*)ac,2.1e9) &&
+        support_vector_bounded((double*)ao,1e9); */
+  /*@ assert triangle_normal_ab_components:
+        \is_finite(ab[0]) && -2.1e9 <= ab[0] <= 2.1e9 &&
+        \is_finite(ab[1]) && -2.1e9 <= ab[1] <= 2.1e9 &&
+        \is_finite(ab[2]) && -2.1e9 <= ab[2] <= 2.1e9; */
+  /*@ assert triangle_normal_ac_components:
+        \is_finite(ac[0]) && -2.1e9 <= ac[0] <= 2.1e9 &&
+        \is_finite(ac[1]) && -2.1e9 <= ac[1] <= 2.1e9 &&
+        \is_finite(ac[2]) && -2.1e9 <= ac[2] <= 2.1e9; */
+  double next[3] = {0.0};
+  /*@ assert triangle_plan_storage: \valid(x) && \valid(y) && \valid(z); */
+  nc_cross(ab, ac, next);
+  /*@ assert triangle_normal_ready:
+        \initialized(next+(0..2)) && support_vector_bounded(next+0,2e19); */
+  /*@ assert triangle_ab_after_normal:
+        \is_finite(ab[0]) && -2.1e9 <= ab[0] <= 2.1e9 &&
+        \is_finite(ab[1]) && -2.1e9 <= ab[1] <= 2.1e9 &&
+        \is_finite(ab[2]) && -2.1e9 <= ab[2] <= 2.1e9; */
+  /*@ assert triangle_ac_after_normal:
+        \is_finite(ac[0]) && -2.1e9 <= ac[0] <= 2.1e9 &&
+        \is_finite(ac[1]) && -2.1e9 <= ac[1] <= 2.1e9 &&
+        \is_finite(ac[2]) && -2.1e9 <= ac[2] <= 2.1e9; */
+  /*@ assert triangle_ao_after_normal:
+        \is_finite(ao[0]) && -1e9 <= ao[0] <= 1e9 &&
+        \is_finite(ao[1]) && -1e9 <= ao[1] <= 1e9 &&
+        \is_finite(ao[2]) && -1e9 <= ao[2] <= 1e9; */
+  /*@ assert triangle_classifier_edges:
+        support_vector_bounded((double*)ab,2.1e9) && support_vector_bounded((double*)ac,2.1e9); */
+  /*@ assert triangle_classifier_origin: support_vector_bounded((double*)ao,1e9); */
+  triangle_region region = NC_TRIANGLE_EDGE_AB;
+  region = choose_triangle(ab, ac, ao, next);
+  if (region == NC_TRIANGLE_EDGE_AC) {
+    /*@ assert triangle_ac_for_triple:
+          \initialized(ac+(0..2)) && support_vector_bounded((double*)ac,3e9) &&
+          \initialized(ao+(0..2)) && support_vector_bounded((double*)ao,3e9); */
+    triple(ac, ao, ac, next);
+  }
+  /*@ assert triangle_next_components:
+        \is_finite(next[0]) && -1.3e29 <= next[0] <= 1.3e29 &&
+        \is_finite(next[1]) && -1.3e29 <= next[1] <= 1.3e29 &&
+        \is_finite(next[2]) && -1.3e29 <= next[2] <= 1.3e29; */
+  double nx = next[0], ny = next[1], nz = next[2];
+  if (region == NC_TRIANGLE_BACK) {
+    nx = -nx;
+    ny = -ny;
+    nz = -nz;
+  }
+  *x = nx;
+  *y = ny;
+  *z = nz;
+  return region;
+}
+
 /*@ requires \valid(p+(0..2));
     requires \valid(n);
     requires \valid(d+(0..2));
@@ -1436,70 +1508,39 @@ static triangle_region choose_triangle(const double ab[3], const double ac[3],
       (\forall integer j; 0 <= j < 3 ==> (real)d[j] == -\old((real)p[2][j]));
 */
 static void triangle(double (*p)[3], uint32_t *n, double d[3]) {
-  const double ab[3] = {p[1][0] - p[2][0], p[1][1] - p[2][1], p[1][2] - p[2][2]};
-  const double ac[3] = {p[0][0] - p[2][0], p[0][1] - p[2][1], p[0][2] - p[2][2]};
-  const double ao[3] = {-p[2][0], -p[2][1], -p[2][2]};
-  /*@ assert triangle_edges_ready:
-        support_vector_bounded((double*)ab,2.1e9) && support_vector_bounded((double*)ac,2.1e9) &&
-        support_vector_bounded((double*)ao,1e9); */
-  /*@ assert triangle_normal_ab_components:
-        \is_finite(ab[0]) && -2.1e9 <= ab[0] <= 2.1e9 &&
-        \is_finite(ab[1]) && -2.1e9 <= ab[1] <= 2.1e9 &&
-        \is_finite(ab[2]) && -2.1e9 <= ab[2] <= 2.1e9; */
-  /*@ assert triangle_normal_ac_components:
-        \is_finite(ac[0]) && -2.1e9 <= ac[0] <= 2.1e9 &&
-        \is_finite(ac[1]) && -2.1e9 <= ac[1] <= 2.1e9 &&
-        \is_finite(ac[2]) && -2.1e9 <= ac[2] <= 2.1e9; */
-  double normal[3] = {0.0};
-  nc_cross(ab, ac, normal);
-  /*@ assert triangle_normal_ready:
-        \initialized(normal+(0..2)) && support_vector_bounded(normal+0,2e19); */
+  const double cx = p[0][0], cy = p[0][1], cz = p[0][2];
+  const double bx = p[1][0], by = p[1][1], bz = p[1][2];
+  const double ax = p[2][0], ay = p[2][1], az = p[2][2];
+  double dx = 0.0, dy = 0.0, dz = 0.0;
   triangle_region region = NC_TRIANGLE_EDGE_AB;
-  region = choose_triangle(ab, ac, ao, normal);
-  const double nx = normal[0], ny = normal[1], nz = normal[2];
-  /*@ assert triangle_after_classifier_storage:
-        \valid(p+(0..2)) && \valid(n) && \valid(d+(0..2)) && *n == 3; */
-  /*@ assert triangle_after_classifier_points: simplex_input(p,3); */
+  region = plan_triangle(p[0], p[1], p[2], &dx, &dy, &dz);
   if (region == NC_TRIANGLE_EDGE_AB) {
-    p[0][0] = p[1][0];
-    p[0][1] = p[1][1];
-    p[0][2] = p[1][2];
-    p[1][0] = p[2][0];
-    p[1][1] = p[2][1];
-    p[1][2] = p[2][2];
+    p[0][0] = bx;
+    p[0][1] = by;
+    p[0][2] = bz;
+    p[1][0] = ax;
+    p[1][1] = ay;
+    p[1][2] = az;
     *n = 2;
-    /*@ assert triangle_ab_point_storage: simplex_input(p,2); */
     line(p, n, d);
     return;
   }
   if (region == NC_TRIANGLE_EDGE_AC) {
-    p[1][0] = p[2][0];
-    p[1][1] = p[2][1];
-    p[1][2] = p[2][2];
+    p[1][0] = ax;
+    p[1][1] = ay;
+    p[1][2] = az;
     *n = 2;
-    /*@ assert triangle_ac_point_storage: simplex_input(p,2); */
-    /*@ assert triangle_ac_for_triple:
-          \initialized(ac+(0..2)) && support_vector_bounded((double*)ac,3e9) &&
-          \initialized(ao+(0..2)) && support_vector_bounded((double*)ao,3e9); */
-    triple(ac, ao, ac, d);
-    return;
-  }
-  if (region == NC_TRIANGLE_FRONT) {
-    d[0] = nx;
-    d[1] = ny;
-    d[2] = nz;
-  } else {
-    const double cx = p[0][0], cy = p[0][1], cz = p[0][2];
-    p[0][0] = p[1][0];
-    p[0][1] = p[1][1];
-    p[0][2] = p[1][2];
+  } else if (region == NC_TRIANGLE_BACK) {
+    p[0][0] = bx;
+    p[0][1] = by;
+    p[0][2] = bz;
     p[1][0] = cx;
     p[1][1] = cy;
     p[1][2] = cz;
-    d[0] = -nx;
-    d[1] = -ny;
-    d[2] = -nz;
   }
+  d[0] = dx;
+  d[1] = dy;
+  d[2] = dz;
 }
 
 /*@ predicate tetrahedron_edge{L}(double *e) =
@@ -1615,24 +1656,75 @@ static uint32_t tetrahedron_outside_face(const double (*edges)[3], const double 
   return 3;
 }
 
+/*@ requires \valid_read(p+(0..3));
+    requires \initialized(p[0]+(0..2)) && support_vector_bounded((double*)&p[0][0],1e9);
+    requires \initialized(p[1]+(0..2)) && support_vector_bounded((double*)&p[1][0],1e9);
+    requires \initialized(p[2]+(0..2)) && support_vector_bounded((double*)&p[2][0],1e9);
+    requires \initialized(p[3]+(0..2)) && support_vector_bounded((double*)&p[3][0],1e9);
+    terminates \true; exits \false; assigns \nothing;
+    ensures tetrahedron_reduction_face: 0 <= \result <= 3;
+*/
+static uint32_t tetrahedron_reduction(const double (*p)[3]) {
+  const double ax = p[3][0], ay = p[3][1], az = p[3][2];
+  const double edges[3][3] = {{p[0][0] - ax, p[0][1] - ay, p[0][2] - az},
+                              {p[1][0] - ax, p[1][1] - ay, p[1][2] - az},
+                              {p[2][0] - ax, p[2][1] - ay, p[2][2] - az}};
+  const double ao[3] = {-ax, -ay, -az};
+  /*@ assert tetrahedron_first_edge_ready: tetrahedron_edge((double*)&edges[0][0]); */
+  /*@ assert tetrahedron_second_edge_ready: tetrahedron_edge((double*)&edges[1][0]); */
+  /*@ assert tetrahedron_third_edge_ready: tetrahedron_edge((double*)&edges[2][0]); */
+  /*@ assert tetrahedron_edges_ready:
+        \forall integer i; 0 <= i < 3 ==> tetrahedron_edge((double*)&edges[i][0]); */
+  /*@ assert tetrahedron_origin_ready:
+        \initialized(ao+(0..2)) && support_vector_bounded((double*)ao,1e9); */
+  return tetrahedron_outside_face(edges, ao);
+}
+
+/*@ requires \valid(p+(0..3)) && \valid(n) && \valid(direction+(0..2));
+    requires \initialized(n) && *n == 4;
+    requires \initialized(p[0]+(0..2)) && support_vector_bounded(p[0]+0,1e9);
+    requires \initialized(p[1]+(0..2)) && support_vector_bounded(p[1]+0,1e9);
+    requires \initialized(p[2]+(0..2)) && support_vector_bounded(p[2]+0,1e9);
+    requires \initialized(p[3]+(0..2)) && support_vector_bounded(p[3]+0,1e9);
+    requires \separated(p+(0..3),n,direction+(0..2),&__fc_errno);
+    terminates \true; exits \false;
+    assigns ((double *)p)[0..8],*n,direction[0..2];
+    ensures tetrahedron_status: 0 <= \result <= 1;
+    ensures tetrahedron_contact_count: \result == 1 ==> *n == 4;
+    ensures tetrahedron_contact_points: \result == 1 ==>
+      (\forall integer i,j; 0 <= i < 4 && 0 <= j < 3 ==> p[i][j] == \old(p[i][j]));
+    ensures tetrahedron_count: \result == 0 ==> 1 <= *n <= 3;
+    ensures tetrahedron_direction: \result == 0 ==>
+      \initialized(direction+(0..2)) && support_vector_bounded(direction,1.3e29);
+    ensures tetrahedron_points: \result == 0 ==> simplex_input(p,*n);
+    ensures tetrahedron_newest_point: \result == 0 ==>
+      (\forall integer j; 0 <= j < 3 ==> p[*n-1][j] == \old(p[3][j]));
+    ensures tetrahedron_singleton_direction: \result == 0 && *n == 1 ==>
+      (\forall integer j; 0 <= j < 3 ==> (real)direction[j] == -\old((real)p[3][j]));
+*/
 static int tetrahedron(double (*p)[3], uint32_t *n, double direction[3]) {
-  double a[3], edges[3][3], ao[3];
-  uint32_t face;
-  copy3(a, p[3]);
-  negate(a, ao);
-  for (face = 0; face < 3; face++)
-    subtract(p[face], a, edges[face]);
-  face = tetrahedron_outside_face((const double (*)[3])edges, ao);
+  uint32_t face = 0;
+  face = tetrahedron_reduction((const double (*)[3])p);
   if (face == 3)
     return 1;
 
   const uint32_t j = (face + 1u) % 3u;
-  double b[3], c[3];
-  copy3(b, p[face]);
-  copy3(c, p[j]);
-  copy3(p[0], c);
-  copy3(p[1], b);
-  copy3(p[2], a);
+  /*@ assert tetrahedron_next_vertex: 0 <= face < 3 && 0 <= j < 3; */
+  /*@ assert tetrahedron_retained_rows:
+        \initialized(p[face]+(0..2)) && support_vector_bounded(p[face]+0,1e9) &&
+        \initialized(p[j]+(0..2)) && support_vector_bounded(p[j]+0,1e9); */
+  const double ax = p[3][0], ay = p[3][1], az = p[3][2];
+  const double bx = p[face][0], by = p[face][1], bz = p[face][2];
+  const double cx = p[j][0], cy = p[j][1], cz = p[j][2];
+  p[0][0] = cx;
+  p[0][1] = cy;
+  p[0][2] = cz;
+  p[1][0] = bx;
+  p[1][1] = by;
+  p[1][2] = bz;
+  p[2][0] = ax;
+  p[2][1] = ay;
+  p[2][2] = az;
   *n = 3;
   triangle(p, n, direction);
   return 0;
@@ -1934,6 +2026,40 @@ static void append_simplex_point(double (*simplex)[3],uint32_t count,const doubl
   /*@ assert append_existing_prefix: simplex_input(simplex,count); */
 }
 
+/*@ requires \valid(p+(0..3)) && \valid(n) && \valid(direction+(0..2));
+    requires \initialized(n) && 2 <= *n <= 4;
+    requires simplex_input(p,*n);
+    requires \separated(p+(0..3),n,direction+(0..2),&__fc_errno);
+    terminates \true; exits \false;
+    assigns ((double *)p)[0..8],*n,direction[0..2];
+    ensures advance_status: 0 <= \result <= 1;
+    ensures advance_contact_size: \result == 1 ==> \old(*n) == 4;
+    ensures advance_count: \result == 0 ==> 1 <= *n <= 3;
+    ensures advance_points: \result == 0 ==> simplex_input(p,*n);
+    ensures advance_direction: \result == 0 ==>
+      \initialized(direction+(0..2)) && support_vector_bounded(direction,1.3e29);
+*/
+static int advance_simplex(double (*p)[3], uint32_t *n, double direction[3]) {
+  /*@ assert advance_first_points:
+        \initialized(p[0]+(0..2)) && support_vector_bounded(p[0]+0,1e9) &&
+        \initialized(p[1]+(0..2)) && support_vector_bounded(p[1]+0,1e9); */
+  if (*n == 2) {
+    line(p, n, direction);
+    return 0;
+  }
+  /*@ assert advance_third_point:
+        \initialized(p[2]+(0..2)) && support_vector_bounded(p[2]+0,1e9); */
+  if (*n == 3) {
+    triangle(p, n, direction);
+    return 0;
+  }
+  /*@ assert advance_fourth_point:
+        \initialized(p[3]+(0..2)) && support_vector_bounded(p[3]+0,1e9); */
+  int contact = 0;
+  contact = tetrahedron(p, n, direction);
+  return contact;
+}
+
 static nc_collision_status shapes_collide_with_budget(
     const nc_shape *a, const nc_pose *ta, const nc_shape *b, const nc_pose *tb,
     double a_rotation, double a_position, double b_rotation, double b_position,
@@ -1971,11 +2097,7 @@ static nc_collision_status shapes_collide_with_budget(
       return NC_COLLISION_INDETERMINATE;
     append_simplex_point(w->simplex, n, point);
     n++;
-    if (n == 2)
-      line(w->simplex, &n, direction);
-    else if (n == 3)
-      triangle(w->simplex, &n, direction);
-    else if (tetrahedron(w->simplex, &n, direction))
+    if (advance_simplex(w->simplex, &n, direction))
       return NC_COLLISION_HIT;
   }
   return NC_COLLISION_INDETERMINATE;

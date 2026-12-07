@@ -53,3 +53,12 @@
 /*@ proof simplex_return:
     tetrahedron_face_evaluated;
 */
+
+/*@ proof simplex_context:
+    tetrahedron_first_edge_ready,tetrahedron_second_edge_ready,tetrahedron_third_edge_ready,
+    tetrahedron_origin_ready,tetrahedron_retained_rows,
+    tetrahedron_direction,tetrahedron_points,tetrahedron_newest_point,
+    tetrahedron_singleton_direction,tetrahedron_contact_points;
+*/
+/*@ strategy tetrahedron_rows: \tactic("Wp.filter", \children(simplex_smt)), simplex_smt; */
+/*@ proof tetrahedron_rows: tetrahedron_edges_ready,tetrahedron_next_vertex; */

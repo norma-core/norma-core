@@ -25,9 +25,14 @@ LEMMAS = (
 ) + CROSS_LEMMAS
 FUNCTIONS = (
     "choose_triangle",
+    "plan_triangle",
+    "triangle",
     "simplex_dot_values",
     "tetrahedron_face_is_outside",
     "tetrahedron_outside_face",
+    "tetrahedron_reduction",
+    "tetrahedron",
+    "advance_simplex",
     "nc_upper_add",
     "nc_upper_mul",
     "nc_dot",
@@ -81,6 +86,9 @@ CURVED_SUPPORT_STRATEGY = HERE / "strategies/support-float-components.c"
 SIMPLEX_TRIPLE_STRATEGY = HERE / "strategies/simplex-triple.c"
 TETRAHEDRON_FACE_STRATEGY = HERE / "strategies/tetrahedron-face.c"
 TRIANGLE_STRATEGY = HERE / "strategies/triangle-region.c"
+SIMPLEX_SEARCH_STRATEGY = HERE / "strategies/simplex-search.c"
+TRIANGLE_FUNCTIONS = {"choose_triangle", "plan_triangle", "triangle"}
+TETRAHEDRON_UPDATES = {"tetrahedron_reduction", "tetrahedron"}
 SEARCH_COMPONENTS = {
     "confirm_search_operand",
     "collision_contact_epsilon",
@@ -106,6 +114,7 @@ def run(
     property_name=None,
     property_kind="ensures",
     standalone_lemma=None,
+    tactics=True,
 ):
     build.mkdir()
     raw = build / "goals.json"
@@ -218,9 +227,17 @@ def run(
     }:
         command.append(str(TETRAHEDRON_FACE_STRATEGY))
         provers += ",tip,cvc5"
-    if function == "choose_triangle":
+    if function in TRIANGLE_FUNCTIONS:
         command.extend([str(TRIANGLE_STRATEGY), "-wp-script", "init"])
         provers = "qed,tip,alt-ergo,z3,cvc5"
+    if function in TETRAHEDRON_UPDATES:
+        command.extend([str(TETRAHEDRON_FACE_STRATEGY), "-wp-script", "init"])
+        provers = "qed,tip,alt-ergo,z3,cvc5"
+    if function == "advance_simplex":
+        command.extend([str(SIMPLEX_SEARCH_STRATEGY), "-wp-script", "init"])
+        provers = "qed,tip,alt-ergo,z3,cvc5"
+    if not tactics:
+        provers = "qed,alt-ergo,z3,cvc5"
     command.extend(["-wp-prover", provers])
     if function:
         command.extend(["-wp-fct", function, "-rte-initialized", function])
@@ -236,7 +253,7 @@ def run(
                 command,
                 stdout=stream,
                 stderr=subprocess.STDOUT,
-                timeout=300 if function == "choose_triangle" else 180,
+                timeout=300 if function in TRIANGLE_FUNCTIONS else 180,
                 check=False,
             ).returncode
         except subprocess.TimeoutExpired:
@@ -384,6 +401,19 @@ def main():
             1,
         )
     )
+    # Each update must keep the newest support point in the reduced simplex.
+    update_mutations = {
+        "triangle": ("    p[1][2] = az;\n    *n = 2;\n  } else", "az", "bz"),
+        "tetrahedron": ("  p[2][2] = az;\n  *n = 3;", "az", "cz"),
+    }
+    negative_updates = {}
+    for name, (store, kept, replacement) in update_mutations.items():
+        if text.count(store) != 1:
+            raise ValueError(f"Expected one newest-point store in {name}")
+        negative_updates[name] = build / f"{name}-drops-newest-point.c"
+        negative_updates[name].write_text(
+            text.replace(store, store.replace(kept, replacement), 1)
+        )
     inputs = [
         *sources,
         SUPPORT_STRATEGY,
@@ -396,7 +426,9 @@ def main():
         SIMPLEX_TRIPLE_STRATEGY,
         TETRAHEDRON_FACE_STRATEGY,
         TRIANGLE_STRATEGY,
+        SIMPLEX_SEARCH_STRATEGY,
         negative_triangle,
+        *negative_updates.values(),
         negative_support,
         negative_output,
         *sorted(CANDIDATE.glob("*/*.h")),
@@ -477,6 +509,32 @@ def main():
         and negative_triangle_result["selected"]
         and bool(negative_triangle_result["unproved"])
     )
+    # Tactic search is slow on false goals. Use only the solvers, and require the
+    # unchanged source to pass with the same settings.
+    update_controls = {}
+    for name, mutated in negative_updates.items():
+        original, mutant = (
+            run(
+                args,
+                build / f"{name}-{label}-newest-point",
+                [path if source == collision else source for source in sources],
+                name,
+                f"{name}_newest_point",
+                tactics=False,
+            )
+            for label, path in (("keeps", collision), ("drops", mutated))
+        )
+        rejected = (
+            original["passed"]
+            and mutant["exit_code"] == 0
+            and mutant["selected"]
+            and bool(mutant["unproved"])
+        )
+        update_controls[name] = {
+            "rejected": rejected,
+            "original": original,
+            "mutant": mutant,
+        }
     unchanged = all(sha256(Path(path)) == digest for path, digest in hashes.items())
     passed = (
         unchanged
@@ -484,6 +542,7 @@ def main():
         and support_control_rejected
         and output_control_rejected
         and triangle_control_rejected
+        and all(control["rejected"] for control in update_controls.values())
         and arithmetic["passed"]
         and shape_frame["passed"]
         and repeat_prefix["passed"]
@@ -511,6 +570,7 @@ def main():
             "rejected": triangle_control_rejected,
             **negative_triangle_result,
         },
+        "simplex_drops_newest_point": update_controls,
         "input_sha256": hashes,
         "assumptions": [
             "Stock Frama-C binary64 and fabs models",
