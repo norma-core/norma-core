@@ -515,8 +515,8 @@ MIT - See [LICENSE](LICENSE)
 
 ## NormaCore Cloud connection
 
-Open the station web interface using its IP address and choose **Cloud**. Sign
-in with the code sent to your Cloud account email. If you have more than one
+Open `/cloud/` on the Station web interface and sign in with the code sent to
+your Cloud account email. If you have more than one
 eligible workspace, select the workspace for this station. Setup creates a
 `station`-tagged token with station read-write access and adds storage access
 if you enabled cloud storage. The relay starts as soon as setup saves the

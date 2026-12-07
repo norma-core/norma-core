@@ -20,6 +20,7 @@ function App() {
         <Routes>
           <Route element={<MainLayout />}>
             <Route path="/" element={<HomePage />} />
+            <Route path="/cloud/" element={<CloudSetupPage />} />
             <Route path="/cloud-setup" element={<CloudSetupPage />} />
             <Route path="/history" element={<HistoryPage />} />
           </Route>

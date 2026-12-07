@@ -68,9 +68,9 @@ function Navigation() {
           </Link>
           {!isElectron() && (
             <Link
-              to="/cloud-setup"
+              to="/cloud/"
               className={`px-3 py-1 rounded text-sm font-medium transition-colors ${
-                isActive("/cloud-setup")
+                isActive("/cloud") || isActive("/cloud/") || isActive("/cloud-setup")
                   ? "bg-accent-success-bg text-text-primary"
                   : "text-text-secondary hover:text-text-primary hover:bg-surface-tertiary"
               }`}

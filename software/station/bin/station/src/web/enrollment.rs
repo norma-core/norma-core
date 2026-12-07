@@ -3,7 +3,6 @@ use bytes::Bytes;
 use http_body_util::{BodyExt, Limited, combinators::BoxBody};
 use hyper::{Method, Request, Response, StatusCode, body::Incoming, header};
 use serde::Deserialize;
-use std::net::{IpAddr, SocketAddr};
 use uuid::Uuid;
 
 const REQUEST_LIMIT: usize = 4096;
@@ -32,14 +31,7 @@ enum Command {
 pub(super) async fn handle(
     enrollment: &Enrollment,
     req: Request<Incoming>,
-    local: SocketAddr,
 ) -> Response<BoxBody<Bytes, hyper::Error>> {
-    if !local_host(&req, local) {
-        return error(
-            StatusCode::FORBIDDEN,
-            "Open setup using the station IP address.",
-        );
-    }
     let body = if req.method() == Method::GET {
         enrollment
             .status()
@@ -98,31 +90,6 @@ pub(super) async fn handle(
             error(StatusCode::BAD_REQUEST, &message)
         }
     }
-}
-
-fn local_host(req: &Request<Incoming>, local: SocketAddr) -> bool {
-    let Some(host) = req
-        .headers()
-        .get(header::HOST)
-        .and_then(|host| host.to_str().ok())
-    else {
-        return false;
-    };
-    let Ok(authority) = host.parse::<hyper::http::uri::Authority>() else {
-        return false;
-    };
-    if authority.port_u16().unwrap_or(80) != local.port() {
-        return false;
-    }
-    let name = authority
-        .host()
-        .trim_start_matches('[')
-        .trim_end_matches(']');
-    if name.eq_ignore_ascii_case("localhost") {
-        return local.ip().is_loopback();
-    }
-    name.parse::<IpAddr>()
-        .is_ok_and(|address| address == local.ip())
 }
 
 fn same_origin(req: &Request<Incoming>) -> bool {

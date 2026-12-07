@@ -83,7 +83,7 @@ export default function CloudSetupPage() {
         {!status && !error && <p role="status">Loading station setup…</p>}
         {status?.state === "configured" && <p>This station has Cloud configured.</p>}
         {status?.state === "saved" && (
-          <p>Cloud settings applied. The relay is starting.</p>
+          <p>Cloud settings saved. The station is starting its outbound connection. Check the Stations page in NormaCore Cloud for its online status.</p>
         )}
         {status?.state === "recover" && (
           <>
@@ -120,6 +120,9 @@ export default function CloudSetupPage() {
         )}
         {status?.state === "ready" && (
           <form onSubmit={submit} className="space-y-4">
+            <p className="text-sm text-text-primary">
+              Sign in with an emailed code. This station will connect to NormaCore Cloud and wait for requests from authorized clients.
+            </p>
             <label className="block space-y-1">
               <span>Station name</span>
               <input className={field} required disabled={busy} maxLength={100} value={name} onChange={(event) => setName(event.target.value)} />

@@ -36,9 +36,10 @@ struct WebServer {
 }
 
 // Routes taken from `software/station/clients/station-viewer/src/App.tsx`.
-const SPA_ROUTE_ALLOWLIST: [&str; 5] = [
+const SPA_ROUTE_ALLOWLIST: [&str; 6] = [
     "/",
     "/history",
+    "/cloud",
     "/cloud-setup",
     "/st3215-bus-calibration",
     "/st3215-bind-motors",
@@ -80,10 +81,9 @@ impl WebServer {
     async fn handle_client(
         self: Arc<Self>,
         mut req: Request<Incoming>,
-        local: std::net::SocketAddr,
     ) -> Result<Response<BoxBody<Bytes, hyper::Error>>, Box<dyn Error + Send + Sync>> {
         if req.uri().path() == "/api/cloud-setup" {
-            return Ok(super::enrollment::handle(&self.enrollment, req, local).await);
+            return Ok(super::enrollment::handle(&self.enrollment, req).await);
         }
         if fastwebsockets::upgrade::is_upgrade_request(&req) {
             let (response, fut) = fastwebsockets::upgrade::upgrade(&mut req)?;
@@ -279,16 +279,9 @@ pub async fn start_server(
                     if let Err(e) = stream.set_nodelay(true) {
                         log::warn!("failed to set TCP_NODELAY: {e}");
                     }
-                    let local = match stream.local_addr() {
-                        Ok(local) => local,
-                        Err(error) => {
-                            log::warn!("Could not identify station listener address: {error}");
-                            continue;
-                        }
-                    };
                     let server = server.clone();
                     let hyper_service =
-                        hyper::service::service_fn(move |req: Request<Incoming>| server.clone().handle_client(req, local));
+                        hyper::service::service_fn(move |req: Request<Incoming>| server.clone().handle_client(req));
 
                     tokio::spawn(async move {
                         if let Err(e) = auto::Builder::new(TokioExecutor::new())
