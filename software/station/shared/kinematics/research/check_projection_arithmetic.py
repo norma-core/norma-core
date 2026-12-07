@@ -14,6 +14,7 @@ LEMMAS = (
     "projection_magnitude_scale",
     "projection_signed_sum_size",
     "projection_dot_size",
+    "support_norm_square_bound",
 )
 FUNCTIONS = (
     "nc_upper_add",
@@ -27,11 +28,14 @@ FUNCTIONS = (
     "support_box_point",
     "support_radial_offset",
     "support_radial_length",
+    "confirm_support_radial_components",
+    "support_cylinder_point",
     "extend_support_prefix",
     "convex_support_index",
 )
 SUPPORT_FUNCTIONS = {"extend_support_prefix", "convex_support_index"}
 SUPPORT_STRATEGY = HERE / "strategies/convex-support.c"
+RADIAL_COMPONENT_STRATEGY = HERE / "strategies/radial-component.c"
 
 
 def sha256(path):
@@ -89,6 +93,9 @@ def run(
             ]
         )
         provers = "qed,tip"
+    if function == "confirm_support_radial_components":
+        command.append(str(RADIAL_COMPONENT_STRATEGY))
+        provers += ",tip"
     command.extend(["-wp-prover", provers])
     if function:
         command.extend(["-wp-fct", function, "-rte-initialized", function])
@@ -153,7 +160,12 @@ def main():
         start = text.index(declaration)
         end = text.index("*/", start) + len("*/")
         lemmas.append(text[start:end].replace("/*@ lemma ", "/*@ check lemma ", 1))
-    checked_source.write_text("\n\n".join(lemmas) + "\n")
+    norm_range = re.findall(
+        r"(?ms)^/\*@ predicate support_norm_component_range\b.*?^\*/$", text
+    )
+    if len(norm_range) != 1:
+        raise ValueError("Expected one definition of support_norm_component_range")
+    checked_source.write_text("\n\n".join([norm_range[0], *lemmas]) + "\n")
 
     # Keep unrelated matrix and geometry lemmas out of Gappa's float goals.
     math_source = CANDIDATE / "src/nc_math.c"
@@ -195,6 +207,7 @@ def main():
     inputs = [
         *sources,
         SUPPORT_STRATEGY,
+        RADIAL_COMPONENT_STRATEGY,
         negative_support,
         *sorted(CANDIDATE.glob("*/*.h")),
         Path(__file__),

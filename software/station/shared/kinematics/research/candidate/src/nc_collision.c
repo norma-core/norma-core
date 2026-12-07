@@ -344,6 +344,74 @@ static inline double support_radial_length(double x,double y) {
   return result;
 }
 
+/*@ predicate support_norm_component_range(real component, real length) =
+        -2*length <= component <= 2*length;
+*/
+
+/*@ lemma support_norm_square_bound:
+      \forall real component, length;
+        0 < length && component*component <= 3*(length*length) ==>
+        support_norm_component_range(component,length);
+*/
+
+/*@ ghost
+/@ requires \is_finite(x) && \is_finite(y) && \is_finite(length);
+   requires length > (double)1e-30 ==>
+      (real)x*x+(real)y*y-(real)length*length <=
+      1e-15*((real)x*x+(real)y*y)+1e-321;
+   terminates \true; exits \false;
+   assigns \nothing;
+   ensures active_xy_component_bounds: length > (double)1e-30 ==>
+      support_norm_component_range((real)x,(real)length) &&
+      support_norm_component_range((real)y,(real)length);
+@/
+static void confirm_support_radial_components(double x,double y,double length) {
+  if (length > 1e-30) {
+    /@ assert active_xy_norm_floor: (real)length > 1e-30 && 1e-321 <= (real)length*length; @/
+    /@ assert active_xy_sum_upper: (real)x*x+(real)y*y <= 3*(real)length*length; @/
+    /@ assert active_xy_x_square: (real)x*x <= 3*(real)length*length; @/
+    /@ assert active_xy_y_square: (real)y*y <= 3*(real)length*length; @/
+    /@ assert active_xy_x_bound: support_norm_component_range((real)x,(real)length); @/
+    /@ assert active_xy_y_bound: support_norm_component_range((real)y,(real)length); @/
+  }
+}
+*/
+/*@ requires shape_extent(radius) && shape_extent(half_height);
+    requires \valid_read(d+(0..2)) && \initialized(d+(0..2));
+    requires support_vector_bounded((double*)d,7e6);
+    requires \valid(p+(0..2)) && \separated(p+(0..2),d+(0..2));
+    requires \separated(d+(0..2),&__fc_errno) && \separated(p+(0..2),&__fc_errno);
+    terminates \true; exits \false;
+    assigns p[0..2];
+    ensures support_cylinder_vertex_ready:
+        \initialized(p+(0..2)) && support_vector_bounded(p,2.1e6);
+    ensures support_cylinder_vertex_axial:
+        (real)p[2] == ((real)d[2] >= 0 ? (real)half_height : -(real)half_height);
+*/
+static inline void support_cylinder_point(double radius,double half_height,
+                                          const double d[3],double p[3]) {
+  double radial = 0.0;
+  radial = support_radial_length(d[0], d[1]);
+  /*@ assert support_cylinder_norm_inputs_and_bound:
+      \initialized(&radial) && \is_finite(radial) && 0.0 <= radial <= 1e7 &&
+      \is_finite(d[0]) && \is_finite(d[1]) &&
+      (radial > (double)1e-30 ==>
+        (real)d[0]*d[0] + (real)d[1]*d[1] - (real)radial*radial <=
+        1e-15*((real)d[0]*d[0] + (real)d[1]*d[1]) + 1e-321); */
+  /*@ ghost confirm_support_radial_components(d[0], d[1], radial); */
+  /*@ assert radial_component_arguments_bounded: radial > (double)1e-30 ==>
+      -2*(real)radial <= d[0] <= 2*(real)radial &&
+      -2*(real)radial <= d[1] <= 2*(real)radial; */
+  double px = 0.0, py = 0.0;
+  px = support_radial_offset(radius, d[0], radial);
+  py = support_radial_offset(radius, d[1], radial);
+  p[0] = px;
+  p[1] = py;
+  p[2] = d[2] >= 0.0 ? half_height : -half_height;
+  /*@ assert support_cylinder_output:
+      \initialized(p+(0..2)) && support_vector_bounded(p+0,2.1e6); */
+}
+
 static void support(const nc_shape *s, const nc_pose *t,
                     const double direction[3], double out[3]) {
   double d[3], p[3];
@@ -352,10 +420,7 @@ static void support(const nc_shape *s, const nc_pose *t,
   if (s->kind == NC_BOX) {
     support_box_point(s->half_extents, d, p);
   } else if (s->kind == NC_CYLINDER) {
-    const double radial = support_radial_length(d[0], d[1]);
-    p[0] = support_radial_offset(s->radius, d[0], radial);
-    p[1] = support_radial_offset(s->radius, d[1], radial);
-    p[2] = d[2] >= 0.0 ? s->half_extents[2] : -s->half_extents[2];
+    support_cylinder_point(s->radius, s->half_extents[2], d, p);
   } else if (s->kind == NC_CONVEX) {
     copy3(p, s->mesh.vertices[convex_support_index(s, d)]);
   } else {
