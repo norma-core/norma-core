@@ -47,16 +47,19 @@ static void triple(const double a[3], const double b[3], const double c[3],
         (\forall integer row; 0 <= row < s->mesh.vertex_count ==>
             \valid_read(s->mesh.vertices[row]+(0..2)) &&
             \initialized(s->mesh.vertices[row]+(0..2)));
-    predicate shape_parameters_valid{L}(nc_shape *s) =
+    predicate shape_parameters_numeric{L}(nc_shape *s) =
         ((s->kind == NC_SPHERE || s->kind == NC_CAPSULE) &&
             shape_coordinate_vector(s->a+0) && shape_coordinate_vector(s->b+0) &&
             shape_extent(s->radius)) ||
         (s->kind == NC_BOX &&
             (\forall integer j; 0 <= j < 3 ==> shape_extent(s->half_extents[j]))) ||
         (s->kind == NC_CYLINDER && shape_extent(s->radius) && shape_extent(s->half_extents[2])) ||
-        (s->kind == NC_CONVEX && readable_convex_vertices(s) &&
+        (s->kind == NC_CONVEX &&
             (\forall integer row; 0 <= row < s->mesh.vertex_count ==>
                 shape_coordinate_vector(s->mesh.vertices[row]+0)));
+    predicate shape_parameters_valid{L}(nc_shape *s) =
+        shape_parameters_numeric(s) &&
+        (s->kind == NC_CONVEX ==> readable_convex_vertices(s));
 */
 /*@ requires s == \null || (\valid_read(s) && \initialized(s));
     requires s != \null && s->kind == NC_CONVEX &&
@@ -209,43 +212,6 @@ static inline double support_column_dot(double r0, double r1, double r2,
   const double sum = a + b;
   /*@ assert support_column_first_sum: -4.27e6 <= sum <= 4.27e6; */
   return sum + c;
-}
-
-/*@ logic double support_rotated_coordinate{L}(nc_pose *t,double *u,integer j) =
-      \add_double(\add_double(\mul_double(t->r[j],u[0]),\mul_double(t->r[3+j],u[1])),
-                  \mul_double(t->r[6+j],u[2]));
-*/
-/*@ requires \valid_read(t) && \initialized(t->r+(0..8));
-    requires rotation_bounded((nc_pose*)t,1.01);
-    requires \valid_read(direction+(0..2)) && \initialized(direction+(0..2));
-    requires support_vector_bounded((double*)direction,2.1e6);
-    requires \valid(d+(0..2));
-    requires \separated(d+(0..2),t) && \separated(d+(0..2),direction+(0..2));
-    terminates \true; exits \false;
-    assigns d[0..2];
-    ensures support_rotated_direction_ready:
-        \initialized(d+(0..2)) && support_vector_bounded(d,7e6);
-    ensures support_rotated_direction_evaluation: \forall integer j; 0 <= j < 3 ==>
-      (real)d[j] == \old((real)support_rotated_coordinate((nc_pose*)t,(double*)direction,j));
-*/
-static inline void support_rotate_direction(const nc_pose *t,
-                                            const double direction[3], double d[3]) {
-  double x = 0.0, y = 0.0, z = 0.0;
-  x = support_column_dot(t->r[0], t->r[3], t->r[6],
-                         direction[0], direction[1], direction[2]);
-  /*@ assert support_rotation_x_evaluated: \initialized(&x) &&
-      (real)x == \at((real)support_rotated_coordinate((nc_pose*)t,(double*)direction,0),Pre); */
-  y = support_column_dot(t->r[1], t->r[4], t->r[7],
-                         direction[0], direction[1], direction[2]);
-  /*@ assert support_rotation_y_evaluated: \initialized(&y) &&
-      (real)y == \at((real)support_rotated_coordinate((nc_pose*)t,(double*)direction,1),Pre); */
-  z = support_column_dot(t->r[2], t->r[5], t->r[8],
-                         direction[0], direction[1], direction[2]);
-  /*@ assert support_rotation_z_evaluated: \initialized(&z) &&
-      (real)z == \at((real)support_rotated_coordinate((nc_pose*)t,(double*)direction,2),Pre); */
-  d[0] = x;
-  d[1] = y;
-  d[2] = z;
 }
 
 /*@ predicate support_box_axis{L}(double *extent,double *direction,double *point,integer j) =
@@ -475,45 +441,6 @@ static inline double support_world_entry(double a,double b,double c,
   return rotated + offset;
 }
 
-/*@ logic double support_world_evaluated{L}(nc_pose *t,double *p,integer j) =
-      \add_double(\add_double(
-        \add_double(\mul_double(t->r[3*j],p[0]),\mul_double(t->r[3*j+1],p[1])),
-        \mul_double(t->r[3*j+2],p[2])), t->p[j]);
-*/
-/*@ requires \valid_read(t) && \initialized(t->r+(0..8)) && \initialized(t->p+(0..2));
-    requires rotation_bounded((nc_pose*)t,1.01) && translation_bounded((nc_pose*)t,1e6);
-    requires \valid_read(p+(0..2)) && \initialized(p+(0..2));
-    requires support_vector_bounded((double*)p,3.2e6);
-    requires \valid(out+(0..2));
-    requires \separated(out+(0..2),t) && \separated(out+(0..2),p+(0..2));
-    requires \separated(t,&__fc_errno) && \separated(p+(0..2),&__fc_errno) &&
-        \separated(out+(0..2),&__fc_errno);
-    terminates \true; exits \false;
-    assigns out[0..2];
-    ensures support_world_point_ready:
-        \initialized(out+(0..2)) && support_vector_bounded(out,1.1e7);
-    ensures support_world_point_evaluated: \forall integer j; 0 <= j < 3 ==>
-      (real)out[j] == \old((real)support_world_evaluated((nc_pose*)t,(double*)p,j));
-*/
-static inline void support_to_world(const nc_pose *t,const double p[3],double out[3]) {
-  double x = 0.0, y = 0.0, z = 0.0;
-  x = support_world_entry(t->r[0],t->r[1],t->r[2],
-                          p[0],p[1],p[2],t->p[0]);
-  /*@ assert world_point_x_evaluated: \initialized(&x) &&
-      (real)x == \at((real)support_world_evaluated((nc_pose*)t,(double*)p,0),Pre); */
-  y = support_world_entry(t->r[3],t->r[4],t->r[5],
-                          p[0],p[1],p[2],t->p[1]);
-  /*@ assert world_point_y_evaluated: \initialized(&y) &&
-      (real)y == \at((real)support_world_evaluated((nc_pose*)t,(double*)p,1),Pre); */
-  z = support_world_entry(t->r[6],t->r[7],t->r[8],
-                          p[0],p[1],p[2],t->p[2]);
-  /*@ assert world_point_z_evaluated: \initialized(&z) &&
-      (real)z == \at((real)support_world_evaluated((nc_pose*)t,(double*)p,2),Pre); */
-  out[0] = x;
-  out[1] = y;
-  out[2] = z;
-}
-
 /*@ requires shape_extent(radius);
     requires \valid_read(end+(0..2)) && \initialized(end+(0..2));
     requires shape_coordinate_vector((double*)end);
@@ -576,6 +503,9 @@ static inline const double *support_capsule_endpoint(const double a[3],const dou
         \separated(s->mesh.vertices[j]+(0..2),&__fc_errno));
     terminates \true; exits \false; assigns p[0..2];
     ensures support_local_point_ready: \initialized(p+(0..2)) && support_vector_bounded(p,3.2e6);
+    ensures support_local_point_coordinate_0: \initialized(p+0);
+    ensures support_local_point_coordinate_1: \initialized(p+1);
+    ensures support_local_point_coordinate_2: \initialized(p+2);
 */
 static inline void support_local_point(const nc_shape *s,const double d[3],double p[3]) {
   if (s->kind == NC_BOX) {
@@ -644,12 +574,86 @@ static inline void support_local_point(const nc_shape *s,const double d[3],doubl
   }
 }
 
+/*@ requires \valid_read(t) && \initialized(t->r+(0..8)) && \initialized(t->p+(0..2));
+    requires pose_quality((nc_pose*)t);
+    requires \valid_read(s) && \initialized(s);
+    requires shape_parameters_numeric((nc_shape*)s);
+    requires s->kind == NC_CONVEX ==> readable_convex_vertices((nc_shape*)s);
+    requires \separated(s,&__fc_errno);
+    requires s->kind == NC_CONVEX ==> (\forall integer j; 0 <= j < s->mesh.vertex_count ==>
+        \separated(s->mesh.vertices[j]+(0..2), &__fc_errno));
+    requires \valid_read(direction+(0..2)) && \initialized(direction+(0..2));
+    requires support_vector_bounded((double*)direction,2.1e6);
+    requires \valid(out+(0..2)) && \separated(out+(0..2),s,t,direction+(0..2),&__fc_errno);
+    requires s->kind == NC_CONVEX ==> (\forall integer j; 0 <= j < s->mesh.vertex_count ==>
+        \separated(out+(0..2),s->mesh.vertices[j]+(0..2)));
+    terminates \true; exits \false;
+    assigns out[0..2];
+    ensures support_output_initialized: \initialized(out+(0..2));
+    ensures support_output_bounded: support_vector_bounded(out,1.1e7);
+*/
 static void support(const nc_shape *s, const nc_pose *t,
                     const double direction[3], double out[3]) {
-  double d[3], p[3];
-  support_rotate_direction(t, direction, d);
+  /*@ assert support_rotation_domain: rotation_bounded((nc_pose*)t,1.01); */
+  /*@ assert support_world_translation_input:
+        \initialized(t->p+(0..2)) && translation_bounded((nc_pose*)t,1e6); */
+  /*@ assert support_pose_input_readable: \valid_read(t) && \initialized(t->r+(0..8)); */
+  const double r00 = t->r[0], r01 = t->r[1], r02 = t->r[2];
+  const double r10 = t->r[3], r11 = t->r[4], r12 = t->r[5];
+  const double r20 = t->r[6], r21 = t->r[7], r22 = t->r[8];
+  const double tx = t->p[0], ty = t->p[1], tz = t->p[2];
+  const double dx = direction[0], dy = direction[1], dz = direction[2];
+  double x_local = 0.0, y_local = 0.0, z_local = 0.0;
+  x_local = support_column_dot(r00,r10,r20,dx,dy,dz);
+  /*@ assert support_local_x_initialized: \initialized(&x_local); */
+  y_local = support_column_dot(r01,r11,r21,dx,dy,dz);
+  /*@ assert support_local_y_initialized: \initialized(&y_local); */
+  z_local = support_column_dot(r02,r12,r22,dx,dy,dz);
+  /*@ assert support_local_z_initialized: \initialized(&z_local); */
+  const double d[3] = {x_local, y_local, z_local};
+  double p[3];
+  /*@ assert support_local_direction_ready:
+        \initialized(d+(0..2)) && support_vector_bounded((double*)d,7e6); */
+  /*@ assert support_shape_still_readable: \valid_read(s); */
+  /*@ assert support_shape_still_initialized: \initialized(s); */
+  /*@ assert support_numeric_parameters_retained: shape_parameters_numeric((nc_shape*)s); */
+  /*@ assert support_convex_layout_retained:
+      s->kind == NC_CONVEX ==>
+        s->mesh.vertices == \at(s->mesh.vertices,Pre) &&
+        s->mesh.vertex_count == \at(s->mesh.vertex_count,Pre); */
+  /*@ assert support_convex_row_readability_retained:
+      s->kind == NC_CONVEX ==>
+        (\forall integer j; 0 <= j < s->mesh.vertex_count ==>
+          \valid_read{Pre}(s->mesh.vertices[j]+(0..2)) ==>
+          \valid_read(s->mesh.vertices[j]+(0..2))); */
+  /*@ assert support_convex_row_initialization_retained:
+      s->kind == NC_CONVEX ==>
+        (\forall integer j; 0 <= j < s->mesh.vertex_count ==>
+          \initialized{Pre}(s->mesh.vertices[j]+(0..2)) ==>
+          \initialized(s->mesh.vertices[j]+(0..2))); */
+  /*@ assert support_convex_memory_retained:
+      s->kind == NC_CONVEX ==> readable_convex_vertices((nc_shape*)s); */
+  /*@ assert support_shape_parameters_retained: shape_parameters_valid((nc_shape*)s); */
+  /*@ ghost BeforeSupportPointSelection: ; */
   support_local_point(s, d, p);
-  support_to_world(t, p, out);
+  /*@ assert support_world_point_input:
+        \initialized(p+(0..2)) && support_vector_bounded(p+0,3.2e6); */
+  /*@ assert support_local_world_components:
+        \is_finite(p[0]) && -3.2e6 <= p[0] <= 3.2e6 &&
+        \is_finite(p[1]) && -3.2e6 <= p[1] <= 3.2e6 &&
+        \is_finite(p[2]) && -3.2e6 <= p[2] <= 3.2e6; */
+  /*@ assert support_local_point_initialized_per_coordinate:
+        \initialized(p+0) && \initialized(p+1) && \initialized(p+2); */
+  const double px = p[0], py = p[1], pz = p[2];
+  double x = 0.0, y = 0.0, z = 0.0;
+  x = support_world_entry(r00,r01,r02,px,py,pz,tx);
+  y = support_world_entry(r10,r11,r12,px,py,pz,ty);
+  z = support_world_entry(r20,r21,r22,px,py,pz,tz);
+  out[0] = x;
+  out[1] = y;
+  out[2] = z;
+  /*@ assert support_world_result:
+        \initialized(out+(0..2)) && support_vector_bounded(out,1.1e7); */
 }
 
 static void difference_support(const nc_shape *a, const nc_pose *ta,

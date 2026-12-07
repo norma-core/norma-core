@@ -24,7 +24,6 @@ FUNCTIONS = (
     "projection_dot_error",
     "projection_dot_upper",
     "support_column_dot",
-    "support_rotate_direction",
     "support_box_point",
     "support_radial_offset",
     "support_radial_length",
@@ -33,7 +32,7 @@ FUNCTIONS = (
     "confirm_support_spatial_components",
     "support_round_point",
     "support_world_entry",
-    "support_to_world",
+    "support",
     "support_capsule_endpoint",
     "support_local_point",
     "copy3",
@@ -43,6 +42,7 @@ FUNCTIONS = (
 SUPPORT_FUNCTIONS = {"extend_support_prefix", "convex_support_index"}
 SUPPORT_STRATEGY = HERE / "strategies/convex-support.c"
 RADIAL_COMPONENT_STRATEGY = HERE / "strategies/radial-component.c"
+SUPPORT_WRAPPER_STRATEGY = HERE / "strategies/support-wrapper.c"
 
 
 def sha256(path):
@@ -105,6 +105,9 @@ def run(
         "confirm_support_spatial_components",
     }:
         command.append(str(RADIAL_COMPONENT_STRATEGY))
+        provers += ",tip"
+    if function == "support":
+        command.append(str(SUPPORT_WRAPPER_STRATEGY))
         provers += ",tip"
     command.extend(["-wp-prover", provers])
     if function:
@@ -214,11 +217,23 @@ def main():
     negative_support.write_text(
         collision.read_text().replace(better_score, better_score.replace(">", "<"), 1)
     )
+    negative_output = build / "support-missing-output.c"
+    start = text.index("static void support(")
+    end = text.index("static void difference_support(", start)
+    wrapper = text[start:end]
+    last_store = "  out[2] = z;"
+    if wrapper.count(last_store) != 1:
+        raise ValueError("Expected one third-coordinate store in support")
+    negative_output.write_text(
+        text[:start] + wrapper.replace(last_store, "  out[1] = z;", 1) + text[end:]
+    )
     inputs = [
         *sources,
         SUPPORT_STRATEGY,
         RADIAL_COMPONENT_STRATEGY,
+        SUPPORT_WRAPPER_STRATEGY,
         negative_support,
+        negative_output,
         *sorted(CANDIDATE.glob("*/*.h")),
         Path(__file__),
         checked_source,
@@ -257,11 +272,23 @@ def main():
         and negative_support_result["goals"] == 1
         and negative_support_result["proved"] == 0
     )
+    negative_output_result = run(
+        args, build / "support-missing-output",
+        [negative_output if path == collision else path for path in sources],
+        "support", "support_world_result", "assert",
+    )
+    output_control_rejected = (
+        negative_output_result["exit_code"] == 0
+        and negative_output_result["selected"]
+        and negative_output_result["goals"] == 1
+        and negative_output_result["proved"] == 0
+    )
     unchanged = all(sha256(Path(path)) == digest for path, digest in hashes.items())
     passed = (
         unchanged
         and negative_rejected
         and support_control_rejected
+        and output_control_rejected
         and arithmetic["passed"]
         and set(results) == set(FUNCTIONS)
         and all(result["passed"] for result in results.values())
@@ -277,6 +304,7 @@ def main():
             "rejected": support_control_rejected,
             **negative_support_result,
         },
+        "support_missing_output": {"rejected": output_control_rejected, **negative_output_result},
         "input_sha256": hashes,
         "assumptions": [
             "Stock Frama-C binary64 and fabs models",
