@@ -35,6 +35,7 @@ pub mod station_proto {
 }
 
 mod inference;
+mod kinematics;
 mod queues;
 mod size;
 mod tags;
@@ -1260,6 +1261,11 @@ async fn start_services(
     station: &Station,
     args: &Args,
 ) -> Result<Services, Box<dyn std::error::Error>> {
+    let web = args
+        .web
+        .as_deref()
+        .map(|address| kinematics::Catalogue::load().map(|catalogue| (address, catalogue)))
+        .transpose()?;
     station.start_drivers().await?;
     log::info!("Drivers started");
 
@@ -1275,7 +1281,7 @@ async fn start_services(
 
     let web_shutdown = Arc::new(AtomicBool::new(false));
     let mut web_server_handle: Option<tokio::task::JoinHandle<()>> = None;
-    if let Some(web_addr_str) = args.web.as_deref() {
+    if let Some((web_addr_str, catalogue)) = web {
         let web_addr: SocketAddr = web_addr_str
             .parse()
             .or_else(|_| format!("0.0.0.0:{}", web_addr_str).parse())
@@ -1290,9 +1296,14 @@ async fn start_services(
         let web_shutdown_clone = web_shutdown.clone();
         let static_path = args.static_path.clone();
         web_server_handle = Some(tokio::spawn(async move {
-            if let Err(e) =
-                web::server::start_server(listener, normfs_clone, web_shutdown_clone, static_path)
-                    .await
+            if let Err(e) = web::server::start_server(
+                listener,
+                normfs_clone,
+                web_shutdown_clone,
+                static_path,
+                catalogue,
+            )
+            .await
             {
                 log::error!("Web server error: {}", e);
             }

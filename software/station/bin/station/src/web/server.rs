@@ -1,3 +1,5 @@
+use super::kinematics::IkApi;
+use crate::kinematics::Catalogue;
 use crate::web::content_encoding;
 use bytes::Bytes;
 use http_body_util::{BodyExt, Empty, Full, combinators::BoxBody};
@@ -22,13 +24,14 @@ fn empty() -> BoxBody<Bytes, hyper::Error> {
         .boxed()
 }
 
-fn full<T: Into<Bytes>>(chunk: T) -> BoxBody<Bytes, hyper::Error> {
+pub(super) fn full<T: Into<Bytes>>(chunk: T) -> BoxBody<Bytes, hyper::Error> {
     Full::new(chunk.into())
         .map_err(|never| match never {})
         .boxed()
 }
 
 struct WebServer {
+    ik: IkApi,
     normfs: Arc<NormFS>,
     static_path_override: Option<PathBuf>,
 }
@@ -78,6 +81,9 @@ impl WebServer {
         self: Arc<Self>,
         mut req: Request<Incoming>,
     ) -> Result<Response<BoxBody<Bytes, hyper::Error>>, Box<dyn Error + Send + Sync>> {
+        if IkApi::handles(req.uri().path()) {
+            return Ok(self.ik.handle(req).await);
+        }
         if fastwebsockets::upgrade::is_upgrade_request(&req) {
             let (response, fut) = fastwebsockets::upgrade::upgrade(&mut req)?;
             let normfs = self.normfs.clone();
@@ -245,9 +251,11 @@ pub async fn start_server(
     normfs: Arc<NormFS>,
     shutdown: Arc<AtomicBool>,
     static_path_override: Option<PathBuf>,
+    catalogue: Catalogue,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
     log::info!("WebSocket server listening on {}", listener.local_addr()?);
     let server = Arc::new(WebServer {
+        ik: IkApi::new(catalogue),
         normfs,
         static_path_override,
     });

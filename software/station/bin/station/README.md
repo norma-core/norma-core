@@ -52,6 +52,53 @@ Open your browser at **http://localhost:8889** to see the web interface.
 
 ![Station Web Interface](images/screenshot.png)
 
+## Inverse kinematics API
+
+Start Station with `--web` to use the JSON API on the same address as the
+Station Viewer. Station parses the built-in URDFs and prepares their IK chains
+before accepting requests. The catalogue includes each distinct tracked robot
+URDF. The ElRobot Viewer assets duplicate the hardware URDFs.
+
+| Model ID | Base link | IK tip link |
+| --- | --- | --- |
+| `elrobot-follower` | `base_link` | `Gripper_Base_v1_1` |
+| `elrobot-leader` | `base_link` | `Wrist_Roll_SO101_1` |
+| `nc-lamp` | `base_link` | `head` |
+| `so101-follower` | `base` | `gripperframe` |
+| `so101-leader` | `base` | `gripperframe` |
+
+- `GET /api/ik/models` lists the model IDs, selected frames, and ordered joint
+  names, types, and limits.
+- `GET /api/ik/models/{id}/urdf` returns the XML used to prepare that model.
+- `POST /api/ik/models/{id}/solve` solves for the selected tip in the model's
+  base frame. Supply `position_m` as three metres and optionally supply a unit
+  `quaternion_xyzw` for orientation. Omit the quaternion for position-only IK.
+  An optional `seed` contains one value per joint in catalogue order, in
+  radians for revolute joints and metres for prismatic joints. The default
+  seed uses zero clamped to each joint's limits.
+
+```sh
+curl -sS http://localhost:8889/api/ik/models
+curl -sS http://localhost:8889/api/ik/models/nc-lamp/solve \
+  -H 'Content-Type: application/json' \
+  -d '{"position_m":[0.24367,0,0.30058]}'
+```
+
+A `converged` response includes `joints` in catalogue order, with a default
+position tolerance of 3 mm and an orientation tolerance of 2° when requested.
+`no_convergence` means the solver exhausted its search without an accepted
+solution. Both `no_convergence` and `numeric_failure` return null joint
+positions. Solve results are pose queries. Collision checks and motion
+execution are separate operations.
+
+Run the same live HTTP regression used in x86-64 CI after building Station
+from the repository root:
+
+```sh
+cargo build -p station --locked
+python3 software/station/bin/station/tests/check_ik_urdfs.py
+```
+
 ## 🐍 Python Examples
 
 Control your robots with just a few lines of Python - **no dependencies needed!**

@@ -2,7 +2,46 @@ use std::io::Result;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+fn build_kinematics() -> Result<()> {
+    let core = Path::new("../../shared/kinematics");
+    let header = core.join("include/nc_ik.h");
+    let mut compiler = cc::Build::new();
+    compiler
+        .include(core.join("include"))
+        .std("c99")
+        .flag_if_supported("-fno-fast-math")
+        .flag_if_supported("-ffp-contract=off");
+    for name in ["nc_math.c", "nc_solver.c", "nc_box.c", "nc_acceptance.c"] {
+        let path = core.join("src").join(name);
+        println!("cargo:rerun-if-changed={}", path.display());
+        compiler.file(path);
+    }
+    for path in [
+        &header,
+        &core.join("src/nc_internal.h"),
+        &core.join("src/nc_libm.h"),
+    ] {
+        println!("cargo:rerun-if-changed={}", path.display());
+    }
+    compiler.compile("station_ik");
+    println!("cargo:rustc-link-lib=m");
+
+    bindgen::Builder::default()
+        .header(header.to_string_lossy())
+        .allowlist_type(
+            "nc_(model|pose|joint|joint_kind|ik_status|ik_options|ik_workspace|ik_result)",
+        )
+        .allowlist_function("nc_(model_valid|pose_valid|ik_options_default|ik_solve|fk)")
+        .allowlist_var("NC_IK_MAX_DOF")
+        .prepend_enum_name(false)
+        .derive_default(true)
+        .generate()
+        .map_err(std::io::Error::other)?
+        .write_to_file(PathBuf::from(std::env::var_os("OUT_DIR").unwrap()).join("station_ik.rs"))
+}
+
 fn main() -> Result<()> {
+    build_kinematics()?;
     let out_dir = PathBuf::from("src/proto");
 
     // Build station protobufs
