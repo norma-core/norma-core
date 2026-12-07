@@ -30,6 +30,8 @@ FUNCTIONS = (
     "difference_of_products",
     "nc_cross",
     "triple",
+    "choose_line",
+    "line",
     "projection_add_upper",
     "projection_dot_error",
     "projection_dot_upper",
@@ -189,7 +191,7 @@ def run(
     }:
         command.append(str(CURVED_SUPPORT_STRATEGY))
         provers += ",tip,cvc5"
-    if function in {"nc_cross", "triple"}:
+    if function in {"nc_cross", "triple", "choose_line", "line"}:
         command.append(str(SIMPLEX_TRIPLE_STRATEGY))
         provers += ",tip,cvc5"
     if function == "difference_of_products":

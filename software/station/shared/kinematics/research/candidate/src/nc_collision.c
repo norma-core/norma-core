@@ -71,8 +71,18 @@ static void negate(const double input[3], double out[3]) {
     requires support_vector_bounded((double*)a,3e9) && support_vector_bounded((double*)b,3e9) &&
         support_vector_bounded((double*)c,3e9);
     terminates \true; exits \false; assigns out[0..2];
+    ensures triple_finite_frame:
+        \forall double *p; \valid_read{Pre}(p) && \initialized{Pre}(p) &&
+          \is_finite(\old(*p)) && \separated(p,out+(0..2)) ==>
+          \initialized(p) && \is_finite(*p) && (real)*p == \old((real)*p);
     ensures triple_ready: \initialized(out+(0..2));
+    ensures triple_scalar_ready:
+        \initialized(out+0) && \initialized(out+1) && \initialized(out+2);
     ensures triple_bounded: support_vector_bounded(out,1.3e29);
+    ensures triple_result_numeric:
+        \is_finite(out[0]) && -1.3e29 <= out[0] <= 1.3e29 &&
+        \is_finite(out[1]) && -1.3e29 <= out[1] <= 1.3e29 &&
+        \is_finite(out[2]) && -1.3e29 <= out[2] <= 1.3e29;
 */
 static void triple(const double a[3], const double b[3], const double c[3],
                    double out[3]) {
@@ -94,6 +104,10 @@ static void triple(const double a[3], const double b[3], const double c[3],
         \is_finite(c[0]) && -3e9 <= c[0] <= 3e9 &&
         \is_finite(c[1]) && -3e9 <= c[1] <= 3e9 &&
         \is_finite(c[2]) && -3e9 <= c[2] <= 3e9; */
+  /*@ assert triple_local_cross_frame:
+        \forall double *p; \valid_read{Pre}(p) && \initialized{Pre}(p) &&
+           \is_finite(\at(*p,Pre)) ==> \valid_read(p) && \initialized(p) &&
+           \is_finite(*p) && (real)*p == \at((real)*p,Pre); */
   nc_cross(t, c, out);
   /*@ assert triple_result_components:
         \is_finite(out[0]) && -1.3e29 <= out[0] <= 1.3e29 &&
@@ -1173,18 +1187,90 @@ static int separating_projection_certified(const nc_shape *a, const nc_pose *ta,
 /* Simplex points are ordered oldest-to-newest. Degenerate searches are never
  * reported clear: the iteration/degeneracy exits return INDETERMINATE.
  */
-static void line(double (*p)[3], uint32_t *n, double d[3]) {
-  double a[3], ab[3], ao[3];
-  copy3(a, p[1]);
-  subtract(p[0], a, ab);
-  negate(a, ao);
-  if (nc_dot(ab, ao) > 0.0)
-    triple(ab, ao, ab, d);
-  else {
-    copy3(p[0], a);
-    *n = 1;
-    copy3(d, ao);
+/*@ requires \valid_read(older+(0..2)) && \initialized(older+(0..2));
+    requires \valid_read(newest+(0..2)) && \initialized(newest+(0..2));
+    requires support_vector_bounded((double*)older,1e9) && support_vector_bounded((double*)newest,1e9);
+    requires \valid(x) && \valid(y) && \valid(z);
+    requires \separated(x,y,z) && \separated(older+(0..2),x) && \separated(older+(0..2),y) &&
+        \separated(older+(0..2),z) && \separated(newest+(0..2),x) &&
+        \separated(newest+(0..2),y) && \separated(newest+(0..2),z);
+    terminates \true; exits \false; assigns *x,*y,*z;
+    ensures line_choice_count: 1 <= \result <= 2;
+    ensures line_choice_x: \initialized(x) && \is_finite(*x) && -1.3e29 <= *x <= 1.3e29;
+    ensures line_choice_y: \initialized(y) && \is_finite(*y) && -1.3e29 <= *y <= 1.3e29;
+    ensures line_choice_z: \initialized(z) && \is_finite(*z) && -1.3e29 <= *z <= 1.3e29;
+    ensures line_choice_vertex_direction: \result == 1 ==>
+        (real)*x == -\old((real)newest[0]) &&
+        (real)*y == -\old((real)newest[1]) &&
+        (real)*z == -\old((real)newest[2]);
+*/
+static uint32_t choose_line(const double older[3], const double newest[3],
+                            double *x, double *y, double *z) {
+  const double to_origin[3] = {-newest[0], -newest[1], -newest[2]};
+  double edge[3] = {0.0};
+  subtract(older, newest, edge);
+  /*@ assert line_edge_components: \is_finite(edge[0]) && -2.1e9 <= edge[0] <= 2.1e9 &&
+        \is_finite(edge[1]) && -2.1e9 <= edge[1] <= 2.1e9 &&
+        \is_finite(edge[2]) && -2.1e9 <= edge[2] <= 2.1e9; */
+  /*@ assert line_to_origin_components: \is_finite(to_origin[0]) && -1e9 <= to_origin[0] <= 1e9 &&
+        \is_finite(to_origin[1]) && -1e9 <= to_origin[1] <= 1e9 &&
+        \is_finite(to_origin[2]) && -1e9 <= to_origin[2] <= 1e9; */
+  if (nc_dot(edge, to_origin) <= 0.0) {
+    *x = to_origin[0];
+    *y = to_origin[1];
+    *z = to_origin[2];
+    return 1;
   }
+
+  double next[3] = {0.0};
+  /*@ assert line_edge_reusable: \initialized(edge+(0..2)) && support_vector_bounded(edge+0,3e9); */
+  /*@ assert line_origin_reusable:
+        \initialized(to_origin+(0..2)) && support_vector_bounded((double*)to_origin,3e9); */
+  triple(edge, to_origin, edge, next);
+  /*@ assert line_out_components: \is_finite(next[0]) && -1.3e29 <= next[0] <= 1.3e29 &&
+        \is_finite(next[1]) && -1.3e29 <= next[1] <= 1.3e29 &&
+        \is_finite(next[2]) && -1.3e29 <= next[2] <= 1.3e29; */
+  *x = next[0];
+  *y = next[1];
+  *z = next[2];
+  return 2;
+}
+
+/*@ requires \valid(p+(0..1)) && \valid(n) && \valid(d+(0..2));
+    requires \initialized(n) && *n == 2;
+    requires \initialized(p[0]+(0..2)) && support_vector_bounded(p[0]+0,1e9);
+    requires \initialized(p[1]+(0..2)) && support_vector_bounded(p[1]+0,1e9);
+    requires \separated(p+(0..1),n,d+(0..2),&__fc_errno);
+    terminates \true; exits \false;
+    assigns ((double *)p)[0..2],*n,d[0..2];
+    ensures line_count: 1 <= *n <= 2;
+    ensures line_first_point: \initialized(p[0]+(0..2)) && support_vector_bounded(p[0]+0,1e9);
+    ensures line_second_point: *n == 2 ==>
+      \initialized(p[1]+(0..2)) && support_vector_bounded(p[1]+0,1e9);
+    ensures line_direction: \initialized(d+(0..2)) && support_vector_bounded(d,1.3e29);
+    ensures line_keeps_segment: *n == 2 ==>
+        (\forall integer i,j; 0 <= i < 2 && 0 <= j < 3 ==> p[i][j] == \old(p[i][j]));
+    ensures line_keeps_newest_vertex: *n == 1 ==>
+        (\forall integer j; 0 <= j < 3 ==> p[0][j] == \old(p[1][j]));
+    ensures line_vertex_direction: *n == 1 ==>
+        (real)d[0] == -\old((real)p[1][0]) &&
+        (real)d[1] == -\old((real)p[1][1]) &&
+        (real)d[2] == -\old((real)p[1][2]);
+*/
+static void line(double (*p)[3], uint32_t *n, double d[3]) {
+  const double ax = p[1][0], ay = p[1][1], az = p[1][2];
+  double dx = 0.0, dy = 0.0, dz = 0.0;
+  uint32_t count = 0;
+  count = choose_line(p[0], p[1], &dx, &dy, &dz);
+  if (count == 1) {
+    p[0][0] = ax;
+    p[0][1] = ay;
+    p[0][2] = az;
+    *n = 1;
+  }
+  d[0] = dx;
+  d[1] = dy;
+  d[2] = dz;
 }
 
 static void triangle(double (*p)[3], uint32_t *n, double d[3]) {
