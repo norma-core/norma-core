@@ -13,7 +13,7 @@ contracts are tracked in the [verification status table](../README.md#verificati
 | --- | --- | --- | --- |
 | 1 | Simplex updates | `line`, `triangle`, `tetrahedron`, and their helpers pass the replay | ✅ Proved |
 | 2 | Simplex dispatch | One contract covers the update for two, three, or four points | ✅ Proved |
-| 3 | Search loop | Initialization, bounds, frames, and termination are proved for at most 64 iterations | In progress |
+| 3 | Search loop | Initialization, bounds, frames, and termination are proved for at most 64 iterations | ✅ Proved |
 | 4 | Shape projection | `shape_projection_upper` is proved to bound the projection of every supported shape | Open |
 | 5 | Separation certificate | `separating_projection_certified` returns 1 only when the summed upper bounds are negative | Open |
 | 6 | Pair decision | `nc_shapes_collide` is proved, and `CLEAR` implies the milestone 5 certificate | Open |
@@ -58,3 +58,19 @@ still unproved, and whether the next milestone is still the right one.
 - The first full replay failed because tactic search on the mutated `tetrahedron`
   exceeded its time limit. A timeout is not a rejection. The new controls use only
   the solvers, and the unchanged source must pass with the same settings.
+
+### 2026-12-08: search loop
+
+- Two goals failed because contracts were incomplete. The search did not require
+  the point count to be separate from poses and mesh vertices. The simplex updates
+  did not state that the count stays initialized. Check the contract before tuning
+  a strategy.
+- WP stops tactics at depth 5 by default, so some goals never reached a solver
+  fully unfolded. Z3 reports "failed" when it exceeds the memory limit. A frame
+  predicate over every address caused that.
+- For calls with several writes, prove that each operand cell is unchanged with
+  `Wp.havoc`, then apply a transfer lemma. The lemma does not expose the write terms.
+- `collision_seed_support` is gone. Its two writes are now separate statements, and
+  each has a simple frame. Clang's stack bound fell to 7,936 bytes.
+- Milestone 4 is next. It carries the soundness of `CLEAR`. The search only
+  proposes a direction, so its remaining gaps cannot cause a false `CLEAR`.

@@ -33,6 +33,11 @@ FUNCTIONS = (
     "tetrahedron_reduction",
     "tetrahedron",
     "advance_simplex",
+    "probe_collision_direction",
+    "insert_support_point",
+    "seed_collision_search",
+    "step_collision_search",
+    "search_collision_direction",
     "nc_upper_add",
     "nc_upper_mul",
     "nc_dot",
@@ -63,7 +68,6 @@ FUNCTIONS = (
     "confirm_search_operand",
     "collision_contact_epsilon",
     "collision_seed_axis",
-    "collision_seed_support",
     "normalize_collision_axis",
     "normalize_collision_direction",
     "simplex_point_distance",
@@ -87,13 +91,25 @@ SIMPLEX_TRIPLE_STRATEGY = HERE / "strategies/simplex-triple.c"
 TETRAHEDRON_FACE_STRATEGY = HERE / "strategies/tetrahedron-face.c"
 TRIANGLE_STRATEGY = HERE / "strategies/triangle-region.c"
 SIMPLEX_SEARCH_STRATEGY = HERE / "strategies/simplex-search.c"
+COLLISION_SEARCH_STRATEGY = HERE / "strategies/collision-search.c"
+COLLISION_SEARCH = {
+    "probe_collision_direction",
+    "insert_support_point",
+    "seed_collision_search",
+    "step_collision_search",
+    "search_collision_direction",
+}
+TRANSFER_LEMMAS = (
+    "search_pose_transfer",
+    "search_numeric_transfer",
+    "search_vertex_transfer",
+)
 TRIANGLE_FUNCTIONS = {"choose_triangle", "plan_triangle", "triangle"}
 TETRAHEDRON_UPDATES = {"tetrahedron_reduction", "tetrahedron"}
 SEARCH_COMPONENTS = {
     "confirm_search_operand",
     "collision_contact_epsilon",
     "collision_seed_axis",
-    "collision_seed_support",
     "normalize_collision_axis",
     "normalize_collision_direction",
     "simplex_point_distance",
@@ -138,7 +154,7 @@ def run(
         "-wp-timeout",
         "4" if function == "choose_triangle" else "15",
         "-wp-par",
-        "2",
+        "4" if function in COLLISION_SEARCH else "2",
         "-wp-unfold-assigns",
         "2",
         "-wp-split",
@@ -236,6 +252,21 @@ def run(
     if function == "advance_simplex":
         command.extend([str(SIMPLEX_SEARCH_STRATEGY), "-wp-script", "init"])
         provers = "qed,tip,alt-ergo,z3,cvc5"
+    if function in COLLISION_SEARCH or standalone_lemma in TRANSFER_LEMMAS:
+        command.extend(
+            [
+                str(COLLISION_SEARCH_STRATEGY),
+                "-wp-script",
+                "init",
+                "-wp-strategy",
+                "search_default",
+                "-wp-auto-depth",
+                "40",
+                "-wp-auto-width",
+                "200",
+            ]
+        )
+        provers = "qed,tip"
     if not tactics:
         provers = "qed,alt-ergo,z3,cvc5"
     command.extend(["-wp-prover", provers])
@@ -247,13 +278,18 @@ def run(
         command.extend(["-wp-prop", ",".join(LEMMAS)])
     if property_name:
         command.extend(["-wp-prop", property_name])
+    limit = 180
+    if function in TRIANGLE_FUNCTIONS:
+        limit = 300
+    if function in COLLISION_SEARCH:
+        limit = 900
     with log.open("w") as stream:
         try:
             code = subprocess.run(
                 command,
                 stdout=stream,
                 stderr=subprocess.STDOUT,
-                timeout=300 if function in TRIANGLE_FUNCTIONS else 180,
+                timeout=limit,
                 check=False,
             ).returncode
         except subprocess.TimeoutExpired:
@@ -401,19 +437,30 @@ def main():
             1,
         )
     )
-    # Each update must keep the newest support point in the reduced simplex.
-    update_mutations = {
-        "triangle": ("    p[1][2] = az;\n    *n = 2;\n  } else", "az", "bz"),
-        "tetrahedron": ("  p[2][2] = az;\n  *n = 3;", "az", "cz"),
+    # Updates keep the newest support point. An exhausted search proposes nothing.
+    mutations = {
+        "triangle": (
+            "triangle_newest_point",
+            "    p[1][2] = az;\n    *n = 2;\n  } else",
+            "    p[1][2] = bz;\n    *n = 2;\n  } else",
+        ),
+        "tetrahedron": (
+            "tetrahedron_newest_point",
+            "  p[2][2] = az;\n  *n = 3;",
+            "  p[2][2] = cz;\n  *n = 3;",
+        ),
+        "search_collision_direction": (
+            "direction_search_ready",
+            "      return status;\n  }\n  return NC_DIRECTION_INDETERMINATE;",
+            "      return status;\n  }\n  return NC_DIRECTION_PROPOSED;",
+        ),
     }
-    negative_updates = {}
-    for name, (store, kept, replacement) in update_mutations.items():
-        if text.count(store) != 1:
-            raise ValueError(f"Expected one newest-point store in {name}")
-        negative_updates[name] = build / f"{name}-drops-newest-point.c"
-        negative_updates[name].write_text(
-            text.replace(store, store.replace(kept, replacement), 1)
-        )
+    mutants = {}
+    for name, (_, original_text, mutated_text) in mutations.items():
+        if text.count(original_text) != 1:
+            raise ValueError(f"Expected one mutation site in {name}")
+        mutants[name] = build / f"{name}-mutant.c"
+        mutants[name].write_text(text.replace(original_text, mutated_text, 1))
     inputs = [
         *sources,
         SUPPORT_STRATEGY,
@@ -427,8 +474,9 @@ def main():
         TETRAHEDRON_FACE_STRATEGY,
         TRIANGLE_STRATEGY,
         SIMPLEX_SEARCH_STRATEGY,
+        COLLISION_SEARCH_STRATEGY,
         negative_triangle,
-        *negative_updates.values(),
+        *mutants.values(),
         negative_support,
         negative_output,
         *sorted(CANDIDATE.glob("*/*.h")),
@@ -455,8 +503,18 @@ def main():
         sources,
         standalone_lemma="no_simplex_match_prefix_extend",
     )
+    transfers = {
+        name: run(args, build / name, sources, standalone_lemma=name)
+        for name in TRANSFER_LEMMAS
+    }
+    transfers_passed = all(result["passed"] for result in transfers.values())
     results = {}
-    if arithmetic["passed"] and shape_frame["passed"] and repeat_prefix["passed"]:
+    if (
+        arithmetic["passed"]
+        and shape_frame["passed"]
+        and repeat_prefix["passed"]
+        and transfers_passed
+    ):
         for name in FUNCTIONS:
             proof_sources = isolated_sources.get(name, sources)
             results[name] = run(args, build / name, proof_sources, function=name)
@@ -511,18 +569,18 @@ def main():
     )
     # Tactic search is slow on false goals. Use only the solvers, and require the
     # unchanged source to pass with the same settings.
-    update_controls = {}
-    for name, mutated in negative_updates.items():
+    mutation_controls = {}
+    for name, mutated in mutants.items():
         original, mutant = (
             run(
                 args,
-                build / f"{name}-{label}-newest-point",
+                build / f"{name}-{label}",
                 [path if source == collision else source for source in sources],
                 name,
-                f"{name}_newest_point",
+                mutations[name][0],
                 tactics=False,
             )
-            for label, path in (("keeps", collision), ("drops", mutated))
+            for label, path in (("original", collision), ("mutated", mutated))
         )
         rejected = (
             original["passed"]
@@ -530,7 +588,7 @@ def main():
             and mutant["selected"]
             and bool(mutant["unproved"])
         )
-        update_controls[name] = {
+        mutation_controls[name] = {
             "rejected": rejected,
             "original": original,
             "mutant": mutant,
@@ -542,10 +600,11 @@ def main():
         and support_control_rejected
         and output_control_rejected
         and triangle_control_rejected
-        and all(control["rejected"] for control in update_controls.values())
+        and all(control["rejected"] for control in mutation_controls.values())
         and arithmetic["passed"]
         and shape_frame["passed"]
         and repeat_prefix["passed"]
+        and transfers_passed
         and set(results) == set(FUNCTIONS)
         and all(result["passed"] for result in results.values())
     )
@@ -556,6 +615,7 @@ def main():
         "lemmas": arithmetic,
         "paired_shape_initialization": shape_frame,
         "repeated_point_prefix": repeat_prefix,
+        "search_transfers": transfers,
         "functions": results,
         "dot_wrong_component": {"rejected": negative_rejected, **negative_result},
         "convex_support_minimum": {
@@ -570,7 +630,7 @@ def main():
             "rejected": triangle_control_rejected,
             **negative_triangle_result,
         },
-        "simplex_drops_newest_point": update_controls,
+        "mutation_controls": mutation_controls,
         "input_sha256": hashes,
         "assumptions": [
             "Stock Frama-C binary64 and fabs models",

@@ -1253,7 +1253,7 @@ static uint32_t choose_line(const double older[3], const double newest[3],
     requires \separated(p+(0..1),n,d+(0..2),&__fc_errno);
     terminates \true; exits \false;
     assigns ((double *)p)[0..2],*n,d[0..2];
-    ensures line_count: 1 <= *n <= 2;
+    ensures line_count: \initialized(n) && 1 <= *n <= 2;
     ensures line_first_point: \initialized(p[0]+(0..2)) && support_vector_bounded(p[0]+0,1e9);
     ensures line_second_point: *n == 2 ==>
       \initialized(p[1]+(0..2)) && support_vector_bounded(p[1]+0,1e9);
@@ -1496,7 +1496,7 @@ static triangle_region plan_triangle(const double oldest[3], const double middle
     requires \separated(p+(0..2),n,d+(0..2),&__fc_errno);
     terminates \true; exits \false;
     assigns ((double *)p)[0..5],*n,d[0..2];
-    ensures triangle_count: 1 <= *n <= 3;
+    ensures triangle_count: \initialized(n) && 1 <= *n <= 3;
     ensures triangle_direction: \initialized(d+(0..2)) && support_vector_bounded(d,1.3e29);
     ensures triangle_points: simplex_input(p,*n);
     ensures triangle_newest_point:
@@ -1693,7 +1693,7 @@ static uint32_t tetrahedron_reduction(const double (*p)[3]) {
     ensures tetrahedron_contact_count: \result == 1 ==> *n == 4;
     ensures tetrahedron_contact_points: \result == 1 ==>
       (\forall integer i,j; 0 <= i < 4 && 0 <= j < 3 ==> p[i][j] == \old(p[i][j]));
-    ensures tetrahedron_count: \result == 0 ==> 1 <= *n <= 3;
+    ensures tetrahedron_count: \result == 0 ==> \initialized(n) && 1 <= *n <= 3;
     ensures tetrahedron_direction: \result == 0 ==>
       \initialized(direction+(0..2)) && support_vector_bounded(direction,1.3e29);
     ensures tetrahedron_points: \result == 0 ==> simplex_input(p,*n);
@@ -1744,7 +1744,68 @@ typedef enum {
   NC_DIRECTION_INDETERMINATE,
   NC_DIRECTION_CONTACT,
   NC_DIRECTION_PROPOSED,
+  NC_DIRECTION_CONTINUE,
 } direction_search_status;
+
+/*@ predicate search_pose{L}(nc_pose *t) =
+        \valid_read(t) && \initialized(t->r+(0..8)) && \initialized(t->p+(0..2)) &&
+        rotation_bounded(t,1.01) && translation_bounded(t,1e6);
+    predicate search_shape{L}(nc_shape *s) =
+        \valid_read(s) && \initialized(s) && shape_parameters_numeric(s) &&
+        (s->kind == NC_CONVEX ==> readable_convex_vertices(s)) &&
+        \separated(s,&__fc_errno) &&
+        (s->kind == NC_CONVEX ==> (\forall integer j; 0 <= j < s->mesh.vertex_count ==>
+          \separated(s->mesh.vertices[j]+(0..2),&__fc_errno)));
+    predicate search_layout{Before,After}(nc_shape *s) =
+        \at(s->kind,After) == \at(s->kind,Before) &&
+        \at(s->mesh.vertices,After) == \at(s->mesh.vertices,Before) &&
+        \at(s->mesh.vertex_count,After) == \at(s->mesh.vertex_count,Before);
+    predicate search_cell_kept{Before,After}(double *p) =
+        (\at(\is_finite(*p),After) <==> \at(\is_finite(*p),Before)) &&
+        \at((real)*p,After) == \at((real)*p,Before) &&
+        (\initialized{Before}(p) ==> \initialized{After}(p));
+    predicate search_pose_cells{Before,After}(nc_pose *t) =
+        (\valid_read{Before}(t) ==> \valid_read{After}(t)) &&
+        (\forall integer j; 0 <= j < 9 ==> search_cell_kept{Before,After}(\at(&t->r[j],Before))) &&
+        (\forall integer j; 0 <= j < 3 ==> search_cell_kept{Before,After}(\at(&t->p[j],Before)));
+    predicate search_shape_cells{Before,After}(nc_shape *s) =
+        search_layout{Before,After}(s) &&
+        search_cell_kept{Before,After}(\at(&s->radius,Before)) &&
+        (\forall integer j; 0 <= j < 3 ==> search_cell_kept{Before,After}(\at(&s->half_extents[j],Before))) &&
+        (\forall integer j; 0 <= j < 3 ==> search_cell_kept{Before,After}(\at(&s->a[j],Before))) &&
+        (\forall integer j; 0 <= j < 3 ==> search_cell_kept{Before,After}(\at(&s->b[j],Before))) &&
+        (\forall integer i,j; \at(s->kind,Before) == NC_CONVEX &&
+          0 <= i < \at(s->mesh.vertex_count,Before) && 0 <= j < 3 ==>
+          search_cell_kept{Before,After}(\at((double*)&s->mesh.vertices[i][j],Before))) &&
+        (\forall integer i; \at(s->kind,Before) == NC_CONVEX &&
+          0 <= i < \at(s->mesh.vertex_count,Before) ==>
+          \valid_read{Before}(\at(s->mesh.vertices[i]+(0..2),Before)) ==>
+          \valid_read{After}(\at(s->mesh.vertices[i]+(0..2),Before)));
+    predicate search_direction_separated{L}(nc_shape *s,nc_pose *t,double *direction) =
+        \separated(direction+(0..2),s) && \separated(direction+(0..2),t) &&
+        (s->kind == NC_CONVEX ==> (\forall integer j; 0 <= j < s->mesh.vertex_count ==>
+          \separated(direction+(0..2),s->mesh.vertices[j]+(0..2))));
+    predicate search_count_separated{L}(nc_shape *s,nc_pose *t,uint32_t *n) =
+        \separated(n,s) && \separated(n,t) &&
+        (s->kind == NC_CONVEX ==> (\forall integer j; 0 <= j < s->mesh.vertex_count ==>
+          \separated(n,s->mesh.vertices[j]+(0..2))));
+    predicate search_simplex_separated{L}(nc_shape *s,nc_pose *t,double (*simplex)[3]) =
+        \separated(simplex+(0..3),s) && \separated(simplex+(0..3),t) &&
+        (s->kind == NC_CONVEX ==> (\forall integer j; 0 <= j < s->mesh.vertex_count ==>
+          \separated(simplex+(0..3),s->mesh.vertices[j]+(0..2))));
+*/
+
+/*@ lemma search_pose_transfer{Before,After}: \forall nc_pose *t;
+      search_pose_cells{Before,After}(t) && search_pose{Before}(t) ==> search_pose{After}(t);
+*/
+/*@ lemma search_numeric_transfer{Before,After}: \forall nc_shape *s;
+      search_shape_cells{Before,After}(s) && shape_parameters_numeric{Before}(s) ==>
+      shape_parameters_numeric{After}(s);
+*/
+/*@ lemma search_vertex_transfer{Before,After}: \forall nc_shape *s;
+      search_shape_cells{Before,After}(s) && \at(s->kind,Before) == NC_CONVEX &&
+      readable_convex_vertices{Before}(s) ==> readable_convex_vertices{After}(s);
+*/
 
 /*@ ghost
 /@ requires projection_shape_input(shape,pose);
@@ -1821,38 +1882,6 @@ static inline double collision_seed_axis(const double from[3],const double to[3]
     direction[2] = 0;
   }
   return epsilon;
-}
-
-/*@ requires projection_shape_input(a,ta) && projection_shape_input(b,tb);
-    requires \valid(seed+(0..2)) && \valid(direction+(0..2)) &&
-      \initialized(direction+(0..2)) && support_vector_bounded(direction,2.1e6);
-    requires \separated(seed+(0..2),direction+(0..2));
-    requires \separated(seed+(0..2),a) && \separated(seed+(0..2),ta) &&
-      \separated(seed+(0..2),b) && \separated(seed+(0..2),tb) &&
-      \separated(seed+(0..2),&__fc_errno);
-    requires \separated(direction+(0..2),a) && \separated(direction+(0..2),ta) &&
-      \separated(direction+(0..2),b) && \separated(direction+(0..2),tb) &&
-      \separated(direction+(0..2),&__fc_errno);
-    requires a->kind == NC_CONVEX ==> (\forall integer j; 0 <= j < a->mesh.vertex_count ==>
-      \separated(seed+(0..2),a->mesh.vertices[j]+(0..2)) &&
-      \separated(direction+(0..2),a->mesh.vertices[j]+(0..2)));
-    requires b->kind == NC_CONVEX ==> (\forall integer j; 0 <= j < b->mesh.vertex_count ==>
-      \separated(seed+(0..2),b->mesh.vertices[j]+(0..2)) &&
-      \separated(direction+(0..2),b->mesh.vertices[j]+(0..2)));
-    terminates \true; exits \false; assigns seed[0..2],direction[0..2];
-    ensures simplex_seed_ready: \initialized(seed+(0..2)) && support_vector_bounded(seed,2.3e7);
-    ensures simplex_seed_direction_ready:
-      \initialized(direction+(0..2)) && support_vector_bounded(direction,1e9);
-*/
-static inline void collision_seed_support(const nc_shape *a,const nc_pose *ta,
-                                          const nc_shape *b,const nc_pose *tb,
-                                          double seed[3],double direction[3]) {
-  /*@ ghost confirm_search_operand((nc_shape*)a,(nc_pose*)ta); */
-  /*@ ghost confirm_search_operand((nc_shape*)b,(nc_pose*)tb); */
-  difference_support(a, ta, b, tb, direction, seed);
-  /*@ assert simplex_seed_support_point:
-        \initialized(seed+(0..2)) && support_vector_bounded(seed+0,2.3e7); */
-  negate(seed, direction);
 }
 
 /*@ requires \is_finite(value) && \is_finite(length);
@@ -2034,7 +2063,7 @@ static void append_simplex_point(double (*simplex)[3],uint32_t count,const doubl
     assigns ((double *)p)[0..8],*n,direction[0..2];
     ensures advance_status: 0 <= \result <= 1;
     ensures advance_contact_size: \result == 1 ==> \old(*n) == 4;
-    ensures advance_count: \result == 0 ==> 1 <= *n <= 3;
+    ensures advance_count: \result == 0 ==> \initialized(n) && 1 <= *n <= 3;
     ensures advance_points: \result == 0 ==> simplex_input(p,*n);
     ensures advance_direction: \result == 0 ==>
       \initialized(direction+(0..2)) && support_vector_bounded(direction,1.3e29);
@@ -2060,12 +2089,305 @@ static int advance_simplex(double (*p)[3], uint32_t *n, double direction[3]) {
   return contact;
 }
 
+/*@ requires search_pose((nc_pose*)ta) && search_shape((nc_shape*)a);
+    requires search_pose((nc_pose*)tb) && search_shape((nc_shape*)b);
+    requires \valid(direction+(0..2)) && \initialized(direction+(0..2));
+    requires support_vector_bounded(direction,2.1);
+    requires \valid(point+(0..2)) && \separated(point+(0..2),direction+(0..2));
+    requires \separated(direction+(0..2),&__fc_errno) && \separated(point+(0..2),&__fc_errno);
+    requires search_direction_separated(a,ta,point) && search_direction_separated(b,tb,point);
+    requires \is_finite(epsilon) && 1e-10 <= epsilon <= 5e41;
+    terminates \true; exits \false; assigns point[0..2];
+    ensures probe_status: \result == NC_DIRECTION_INDETERMINATE ||
+        \result == NC_DIRECTION_PROPOSED || \result == NC_DIRECTION_CONTINUE;
+    ensures probe_point: \result == NC_DIRECTION_CONTINUE ==>
+        \initialized(point+(0..2)) && support_vector_bounded(point,1e9);
+*/
+static direction_search_status probe_collision_direction(
+    const nc_shape *a, const nc_pose *ta, const nc_shape *b, const nc_pose *tb,
+    const double direction[3], double epsilon, double point[3]) {
+  /*@ assert probe_direction_domain: support_vector_bounded((double*)direction,2.1e6); */
+  difference_support(a, ta, b, tb, direction, point);
+  /*@ assert probe_point_ready:
+        \initialized(point+(0..2)) && support_vector_bounded(point,1e9); */
+  if (!nc_vector_finite(point, 3))
+    return NC_DIRECTION_INDETERMINATE;
+  /*@ assert probe_direction_components:
+        \is_finite(direction[0]) && -2.1 <= direction[0] <= 2.1 &&
+        \is_finite(direction[1]) && -2.1 <= direction[1] <= 2.1 &&
+        \is_finite(direction[2]) && -2.1 <= direction[2] <= 2.1; */
+  if (nc_dot(point, direction) < -epsilon)
+    return NC_DIRECTION_PROPOSED;
+  return NC_DIRECTION_CONTINUE;
+}
+
+/*@ requires \valid(simplex+(0..3)) && \valid(n) && \valid(direction+(0..2));
+    requires \initialized(n) && 1 <= *n <= 3 && simplex_input(simplex,*n);
+    requires \valid_read(point+(0..2)) && \initialized(point+(0..2)) &&
+        support_vector_bounded((double*)point,1e9);
+    requires \is_finite(epsilon) && 1e-10 <= epsilon <= 5e41;
+    requires \separated(simplex+(0..3),n,direction+(0..2),&__fc_errno);
+    requires \separated(simplex+(0..3),point+(0..2)) && \separated(n,point+(0..2));
+    terminates \true; exits \false;
+    assigns ((double *)simplex)[0..11],*n,direction[0..2];
+    ensures insertion_status: \result == NC_DIRECTION_INDETERMINATE ||
+        \result == NC_DIRECTION_CONTACT || \result == NC_DIRECTION_CONTINUE;
+    ensures insertion_count: \result == NC_DIRECTION_CONTINUE ==>
+        \initialized(n) && 1 <= *n <= 3;
+    ensures insertion_points: \result == NC_DIRECTION_CONTINUE ==> simplex_input(simplex,*n);
+    ensures insertion_direction: \result == NC_DIRECTION_CONTINUE ==>
+        \initialized(direction+(0..2)) && support_vector_bounded(direction,1e30);
+*/
+static direction_search_status insert_support_point(double (*simplex)[3], uint32_t *n,
+                                                    const double point[3], double epsilon,
+                                                    double direction[3]) {
+  const uint32_t count = *n;
+  if (repeats_simplex_point(simplex, count, point, epsilon))
+    return NC_DIRECTION_INDETERMINATE;
+  append_simplex_point(simplex, count, point);
+  *n = count + 1u;
+  /*@ assert insertion_extended: simplex_input(simplex,*n); */
+  if (advance_simplex(simplex, n, direction))
+    return NC_DIRECTION_CONTACT;
+  return NC_DIRECTION_CONTINUE;
+}
+
+/*@ requires search_pose((nc_pose*)ta) && search_shape((nc_shape*)a);
+    requires search_pose((nc_pose*)tb) && search_shape((nc_shape*)b);
+    requires \valid(simplex+(0..3)) && \valid(direction+(0..2));
+    requires search_simplex_separated(a,ta,simplex) && search_simplex_separated(b,tb,simplex);
+    requires search_direction_separated(a,ta,direction) && search_direction_separated(b,tb,direction);
+    requires \separated(simplex+(0..3),direction+(0..2),&__fc_errno);
+    requires \separated(ta,&__fc_errno) && \separated(tb,&__fc_errno);
+    terminates \true; exits \false; assigns simplex[0][0..2],direction[0..2];
+    ensures seed_tolerance: \is_finite(\result) && 1e-10 <= \result <= 5e41;
+    ensures seed_points: simplex_input(simplex,1);
+    ensures seed_direction: \initialized(direction+(0..2)) && support_vector_bounded(direction,1e30);
+    ensures seed_keeps_first: search_pose((nc_pose*)ta) && search_shape((nc_shape*)a);
+    ensures seed_keeps_second: search_pose((nc_pose*)tb) && search_shape((nc_shape*)b);
+*/
+static double seed_collision_search(const nc_shape *a, const nc_pose *ta, const nc_shape *b,
+                                    const nc_pose *tb, double (*simplex)[3],
+                                    double direction[3]) {
+  double epsilon = 0.0;
+  /*@ assert seed_translations:
+        support_vector_bounded((double*)ta->p,1e6) && support_vector_bounded((double*)tb->p,1e6); */
+  epsilon = collision_seed_axis(ta->p, tb->p, direction);
+  /*@ assert seed_axis_first_pose: search_pose((nc_pose*)ta); */
+  /*@ assert seed_axis_first_initialized: \initialized(a); */
+  /*@ assert seed_axis_first_vertices:
+        a->kind == NC_CONVEX ==> readable_convex_vertices((nc_shape*)a); */
+  /*@ assert seed_axis_first_numeric: shape_parameters_numeric((nc_shape*)a); */
+  /*@ assert seed_axis_first_shape: search_shape((nc_shape*)a); */
+  /*@ assert seed_axis_second_pose: search_pose((nc_pose*)tb); */
+  /*@ assert seed_axis_second_initialized: \initialized(b); */
+  /*@ assert seed_axis_second_vertices:
+        b->kind == NC_CONVEX ==> readable_convex_vertices((nc_shape*)b); */
+  /*@ assert seed_axis_second_numeric: shape_parameters_numeric((nc_shape*)b); */
+  /*@ assert seed_axis_second_shape: search_shape((nc_shape*)b); */
+  difference_support(a, ta, b, tb, direction, simplex[0]);
+  /*@ assert seed_point:
+        \initialized(simplex[0]+(0..2)) && support_vector_bounded(simplex[0]+0,1e9); */
+  /*@ assert seed_support_first_pose: search_pose((nc_pose*)ta); */
+  /*@ assert seed_support_first_initialized: \initialized(a); */
+  /*@ assert seed_support_first_vertices:
+        a->kind == NC_CONVEX ==> readable_convex_vertices((nc_shape*)a); */
+  /*@ assert seed_support_first_numeric: shape_parameters_numeric((nc_shape*)a); */
+  /*@ assert seed_support_first_shape: search_shape((nc_shape*)a); */
+  /*@ assert seed_support_second_pose: search_pose((nc_pose*)tb); */
+  /*@ assert seed_support_second_initialized: \initialized(b); */
+  /*@ assert seed_support_second_vertices:
+        b->kind == NC_CONVEX ==> readable_convex_vertices((nc_shape*)b); */
+  /*@ assert seed_support_second_numeric: shape_parameters_numeric((nc_shape*)b); */
+  /*@ assert seed_support_second_shape: search_shape((nc_shape*)b); */
+  negate(simplex[0], direction);
+  /*@ assert seed_negated_first_pose: search_pose((nc_pose*)ta); */
+  /*@ assert seed_negated_first_initialized: \initialized(a); */
+  /*@ assert seed_negated_first_vertices:
+        a->kind == NC_CONVEX ==> readable_convex_vertices((nc_shape*)a); */
+  /*@ assert seed_negated_first_numeric: shape_parameters_numeric((nc_shape*)a); */
+  /*@ assert seed_negated_first_shape: search_shape((nc_shape*)a); */
+  /*@ assert seed_negated_second_pose: search_pose((nc_pose*)tb); */
+  /*@ assert seed_negated_second_initialized: \initialized(b); */
+  /*@ assert seed_negated_second_vertices:
+        b->kind == NC_CONVEX ==> readable_convex_vertices((nc_shape*)b); */
+  /*@ assert seed_negated_second_numeric: shape_parameters_numeric((nc_shape*)b); */
+  /*@ assert seed_negated_second_shape: search_shape((nc_shape*)b); */
+  return epsilon;
+}
+
+/*@ requires search_pose((nc_pose*)ta) && search_shape((nc_shape*)a);
+    requires search_pose((nc_pose*)tb) && search_shape((nc_shape*)b);
+    requires \valid(simplex+(0..3)) && \valid(direction+(0..2));
+    requires search_simplex_separated(a,ta,simplex) && search_simplex_separated(b,tb,simplex);
+    requires search_direction_separated(a,ta,direction) && search_direction_separated(b,tb,direction);
+    requires \valid(point+(0..2)) && \valid(n);
+    requires search_count_separated(a,ta,n) && search_count_separated(b,tb,n);
+    requires search_direction_separated(a,ta,point) && search_direction_separated(b,tb,point);
+    requires \separated(simplex+(0..3),point+(0..2),direction+(0..2),n,&__fc_errno);
+    requires \initialized(n) && 1 <= *n <= 3 && simplex_input(simplex,*n);
+    requires \initialized(direction+(0..2)) && support_vector_bounded(direction,1e30);
+    requires \is_finite(epsilon) && 1e-10 <= epsilon <= 5e41;
+    terminates \true; exits \false;
+    assigns ((double *)simplex)[0..11],direction[0..2],point[0..2],*n;
+    ensures step_status: NC_DIRECTION_INDETERMINATE <= \result <= NC_DIRECTION_CONTINUE;
+    ensures step_proposed: \result == NC_DIRECTION_PROPOSED ==>
+        \initialized(direction+(0..2)) && support_vector_bounded(direction,2.1);
+    ensures step_count: \result == NC_DIRECTION_CONTINUE ==> \initialized(n) && 1 <= *n <= 3;
+    ensures step_points: \result == NC_DIRECTION_CONTINUE ==> simplex_input(simplex,*n);
+    ensures step_direction: \result == NC_DIRECTION_CONTINUE ==>
+        \initialized(direction+(0..2)) && support_vector_bounded(direction,1e30);
+    ensures step_keeps_first: \result == NC_DIRECTION_CONTINUE ==>
+        search_pose((nc_pose*)ta) && search_shape((nc_shape*)a);
+    ensures step_keeps_second: \result == NC_DIRECTION_CONTINUE ==>
+        search_pose((nc_pose*)tb) && search_shape((nc_shape*)b);
+*/
+static direction_search_status step_collision_search(
+    const nc_shape *a, const nc_pose *ta, const nc_shape *b, const nc_pose *tb,
+    double (*simplex)[3], uint32_t *n, double point[3], double direction[3], double epsilon) {
+  /*@ assert step_first_pose_disjoint:
+        \separated((double*)simplex+(0..11),ta) && \separated(direction+(0..2),ta); */
+  /*@ assert step_first_shape_disjoint:
+        \separated((double*)simplex+(0..11),a) && \separated(direction+(0..2),a) && \separated(n,a); */
+  /*@ assert step_second_pose_disjoint:
+        \separated((double*)simplex+(0..11),tb) && \separated(direction+(0..2),tb); */
+  /*@ assert step_second_shape_disjoint:
+        \separated((double*)simplex+(0..11),b) && \separated(direction+(0..2),b) && \separated(n,b); */
+  direction_search_status status = NC_DIRECTION_INDETERMINATE;
+  status = normalize_collision_direction(direction, epsilon);
+  if (status != NC_DIRECTION_PROPOSED)
+    return status;
+  /*@ assert step_normalized_points: simplex_input(simplex,*n); */
+  /*@ assert step_normalized_first_pose: search_pose((nc_pose*)ta); */
+  /*@ assert step_normalized_first_initialized: \initialized(a); */
+  /*@ assert step_normalized_first_vertices:
+        a->kind == NC_CONVEX ==> readable_convex_vertices((nc_shape*)a); */
+  /*@ assert step_normalized_first_numeric: shape_parameters_numeric((nc_shape*)a); */
+  /*@ assert step_normalized_first_shape: search_shape((nc_shape*)a); */
+  /*@ assert step_normalized_second_pose: search_pose((nc_pose*)tb); */
+  /*@ assert step_normalized_second_initialized: \initialized(b); */
+  /*@ assert step_normalized_second_vertices:
+        b->kind == NC_CONVEX ==> readable_convex_vertices((nc_shape*)b); */
+  /*@ assert step_normalized_second_numeric: shape_parameters_numeric((nc_shape*)b); */
+  /*@ assert step_normalized_second_shape: search_shape((nc_shape*)b); */
+  status = probe_collision_direction(a, ta, b, tb, direction, epsilon, point);
+  if (status != NC_DIRECTION_CONTINUE)
+    return status;
+  /*@ assert step_probed_points: simplex_input(simplex,*n); */
+  /*@ assert step_probed_first_pose: search_pose((nc_pose*)ta); */
+  /*@ assert step_probed_first_initialized: \initialized(a); */
+  /*@ assert step_probed_first_vertices:
+        a->kind == NC_CONVEX ==> readable_convex_vertices((nc_shape*)a); */
+  /*@ assert step_probed_first_numeric: shape_parameters_numeric((nc_shape*)a); */
+  /*@ assert step_probed_first_shape: search_shape((nc_shape*)a); */
+  /*@ assert step_probed_second_pose: search_pose((nc_pose*)tb); */
+  /*@ assert step_probed_second_initialized: \initialized(b); */
+  /*@ assert step_probed_second_vertices:
+        b->kind == NC_CONVEX ==> readable_convex_vertices((nc_shape*)b); */
+  /*@ assert step_probed_second_numeric: shape_parameters_numeric((nc_shape*)b); */
+  /*@ assert step_probed_second_shape: search_shape((nc_shape*)b); */
+  /*@ ghost BeforeInsertion: ; */
+  status = insert_support_point(simplex, n, point, epsilon, direction);
+  /*@ assert step_first_rotation_cells: \forall integer j; 0 <= j < 9 ==> search_cell_kept{BeforeInsertion,Here}((double*)&ta->r[j]); */
+  /*@ assert step_first_translation_cells: \forall integer j; 0 <= j < 3 ==> search_cell_kept{BeforeInsertion,Here}((double*)&ta->p[j]); */
+  /*@ assert step_first_pose_kept: search_pose_cells{BeforeInsertion,Here}((nc_pose*)ta); */
+  /*@ assert step_inserted_first_pose: search_pose((nc_pose*)ta); */
+  /*@ assert step_first_layout: search_layout{BeforeInsertion,Here}((nc_shape*)a); */
+  /*@ assert step_first_radius_cell: search_cell_kept{BeforeInsertion,Here}((double*)&a->radius); */
+  /*@ assert step_first_extent_cells: \forall integer j; 0 <= j < 3 ==> search_cell_kept{BeforeInsertion,Here}((double*)&a->half_extents[j]); */
+  /*@ assert step_first_start_cells: \forall integer j; 0 <= j < 3 ==> search_cell_kept{BeforeInsertion,Here}((double*)&a->a[j]); */
+  /*@ assert step_first_end_cells: \forall integer j; 0 <= j < 3 ==> search_cell_kept{BeforeInsertion,Here}((double*)&a->b[j]); */
+  /*@ assert step_first_vertex_cells: \forall integer i,j; a->kind == NC_CONVEX &&
+        0 <= i < a->mesh.vertex_count && 0 <= j < 3 ==>
+        search_cell_kept{BeforeInsertion,Here}((double*)&a->mesh.vertices[i][j]); */
+  /*@ assert step_first_shape_kept: search_shape_cells{BeforeInsertion,Here}((nc_shape*)a); */
+  /*@ assert step_inserted_first_initialized: \initialized(a); */
+  /*@ assert step_inserted_first_vertices:
+        a->kind == NC_CONVEX ==> readable_convex_vertices((nc_shape*)a); */
+  /*@ assert step_inserted_first_numeric: shape_parameters_numeric((nc_shape*)a); */
+  /*@ assert step_inserted_first_shape: search_shape((nc_shape*)a); */
+  /*@ assert step_second_rotation_cells: \forall integer j; 0 <= j < 9 ==> search_cell_kept{BeforeInsertion,Here}((double*)&tb->r[j]); */
+  /*@ assert step_second_translation_cells: \forall integer j; 0 <= j < 3 ==> search_cell_kept{BeforeInsertion,Here}((double*)&tb->p[j]); */
+  /*@ assert step_second_pose_kept: search_pose_cells{BeforeInsertion,Here}((nc_pose*)tb); */
+  /*@ assert step_inserted_second_pose: search_pose((nc_pose*)tb); */
+  /*@ assert step_second_layout: search_layout{BeforeInsertion,Here}((nc_shape*)b); */
+  /*@ assert step_second_radius_cell: search_cell_kept{BeforeInsertion,Here}((double*)&b->radius); */
+  /*@ assert step_second_extent_cells: \forall integer j; 0 <= j < 3 ==> search_cell_kept{BeforeInsertion,Here}((double*)&b->half_extents[j]); */
+  /*@ assert step_second_start_cells: \forall integer j; 0 <= j < 3 ==> search_cell_kept{BeforeInsertion,Here}((double*)&b->a[j]); */
+  /*@ assert step_second_end_cells: \forall integer j; 0 <= j < 3 ==> search_cell_kept{BeforeInsertion,Here}((double*)&b->b[j]); */
+  /*@ assert step_second_vertex_cells: \forall integer i,j; b->kind == NC_CONVEX &&
+        0 <= i < b->mesh.vertex_count && 0 <= j < 3 ==>
+        search_cell_kept{BeforeInsertion,Here}((double*)&b->mesh.vertices[i][j]); */
+  /*@ assert step_second_shape_kept: search_shape_cells{BeforeInsertion,Here}((nc_shape*)b); */
+  /*@ assert step_inserted_second_initialized: \initialized(b); */
+  /*@ assert step_inserted_second_vertices:
+        b->kind == NC_CONVEX ==> readable_convex_vertices((nc_shape*)b); */
+  /*@ assert step_inserted_second_numeric: shape_parameters_numeric((nc_shape*)b); */
+  /*@ assert step_inserted_second_shape: search_shape((nc_shape*)b); */
+  return status;
+}
+
+/*@ requires search_pose((nc_pose*)ta) && search_shape((nc_shape*)a);
+    requires search_pose((nc_pose*)tb) && search_shape((nc_shape*)b);
+    requires \valid(simplex+(0..3)) && \valid(direction+(0..2));
+    requires search_simplex_separated(a,ta,simplex) && search_simplex_separated(b,tb,simplex);
+    requires search_direction_separated(a,ta,direction) && search_direction_separated(b,tb,direction);
+    requires \valid(point+(0..2)) && \valid(n);
+    requires search_count_separated(a,ta,n) && search_count_separated(b,tb,n);
+    requires search_direction_separated(a,ta,point) && search_direction_separated(b,tb,point);
+    requires \separated(simplex+(0..3),point+(0..2),direction+(0..2),n,&__fc_errno);
+    requires \separated(ta,&__fc_errno) && \separated(tb,&__fc_errno);
+    requires \initialized(n) && *n == 1;
+    terminates \true; exits \false;
+    assigns ((double *)simplex)[0..11],direction[0..2],point[0..2],*n;
+    ensures direction_search_domain:
+        NC_DIRECTION_INDETERMINATE <= \result <= NC_DIRECTION_PROPOSED;
+    ensures direction_search_ready: \result == NC_DIRECTION_PROPOSED ==>
+        \initialized(direction+(0..2)) && support_vector_bounded(direction,2.1);
+*/
+static direction_search_status search_collision_direction(
+    const nc_shape *a, const nc_pose *ta, const nc_shape *b, const nc_pose *tb,
+    double (*simplex)[3], uint32_t *n, double point[3], double direction[3]) {
+  double epsilon = 0.0;
+  uint32_t iteration;
+  epsilon = seed_collision_search(a, ta, b, tb, simplex, direction);
+  /*@ loop invariant search_iteration: 0 <= iteration <= 64;
+      loop invariant search_count: \initialized(n) && 1 <= *n <= 3;
+      loop invariant search_points: simplex_input(simplex,*n);
+      loop invariant search_direction:
+          \initialized(direction+(0..2)) && support_vector_bounded(direction,1e30);
+      loop invariant search_first_pose: search_pose((nc_pose*)ta);
+      loop invariant search_first_shape: search_shape((nc_shape*)a);
+      loop invariant search_second_pose: search_pose((nc_pose*)tb);
+      loop invariant search_second_shape: search_shape((nc_shape*)b);
+      loop invariant search_first_layout: search_layout{Pre,Here}((nc_shape*)a);
+      loop invariant search_second_layout: search_layout{Pre,Here}((nc_shape*)b);
+      loop assigns iteration,*n,point[0..2],((double *)simplex)[0..11],direction[0..2];
+      loop variant 64 - iteration;
+  */
+  for (iteration = 0; iteration < 64; iteration++) {
+    direction_search_status status = NC_DIRECTION_INDETERMINATE;
+    /*@ assert search_simplex_disjoint:
+          search_simplex_separated(a,ta,simplex) && search_simplex_separated(b,tb,simplex); */
+    /*@ assert search_direction_disjoint:
+          search_direction_separated(a,ta,direction) && search_direction_separated(b,tb,direction); */
+    /*@ assert search_count_disjoint:
+          search_count_separated(a,ta,n) && search_count_separated(b,tb,n); */
+    /*@ assert search_point_disjoint:
+          search_direction_separated(a,ta,point) && search_direction_separated(b,tb,point); */
+    status = step_collision_search(a, ta, b, tb, simplex, n, point, direction, epsilon);
+    if (status != NC_DIRECTION_CONTINUE)
+      return status;
+  }
+  return NC_DIRECTION_INDETERMINATE;
+}
+
 static nc_collision_status shapes_collide_with_budget(
     const nc_shape *a, const nc_pose *ta, const nc_shape *b, const nc_pose *tb,
     double a_rotation, double a_position, double b_rotation, double b_position,
     nc_collision_workspace *w) {
-  double direction[3], point[3], epsilon = 0.0;
-  uint32_t n = 1, iteration;
+  double direction[3], point[3];
+  uint32_t n = 1;
   nc_collision_status status;
   if (!w || !nc_pose_valid(ta) || !nc_pose_valid(tb))
     return NC_COLLISION_INVALID;
@@ -2075,32 +2397,16 @@ static nc_collision_status shapes_collide_with_budget(
   status = shape_valid(b);
   if (status != NC_COLLISION_CLEAR)
     return status;
-  epsilon = collision_seed_axis(ta->p, tb->p, direction);
-  collision_seed_support(a, ta, b, tb, w->simplex[0], direction);
-  for (iteration = 0; iteration < 64; iteration++) {
-    const direction_search_status normalized = normalize_collision_direction(direction,epsilon);
-    if (normalized == NC_DIRECTION_CONTACT)
-      return NC_COLLISION_HIT;
-    if (normalized == NC_DIRECTION_INDETERMINATE)
-      return NC_COLLISION_INDETERMINATE;
-    difference_support(a, ta, b, tb, direction, point);
-    if (!nc_vector_finite(point, 3))
-      return NC_COLLISION_INDETERMINATE;
-    if (nc_dot(point, direction) < -epsilon)
-      return separating_projection_certified(a, ta, b, tb, direction,
-                                             a_rotation, a_position, b_rotation, b_position)
-                 ? NC_COLLISION_CLEAR
-                 : NC_COLLISION_INDETERMINATE;
-    if (repeats_simplex_point(w->simplex,n,point,epsilon))
-      return NC_COLLISION_INDETERMINATE;
-    if (n >= 4)
-      return NC_COLLISION_INDETERMINATE;
-    append_simplex_point(w->simplex, n, point);
-    n++;
-    if (advance_simplex(w->simplex, &n, direction))
-      return NC_COLLISION_HIT;
-  }
-  return NC_COLLISION_INDETERMINATE;
+  const direction_search_status proposed =
+      search_collision_direction(a, ta, b, tb, w->simplex, &n, point, direction);
+  if (proposed == NC_DIRECTION_CONTACT)
+    return NC_COLLISION_HIT;
+  if (proposed != NC_DIRECTION_PROPOSED)
+    return NC_COLLISION_INDETERMINATE;
+  return separating_projection_certified(a, ta, b, tb, direction, a_rotation, a_position,
+                                         b_rotation, b_position)
+             ? NC_COLLISION_CLEAR
+             : NC_COLLISION_INDETERMINATE;
 }
 
 nc_collision_status nc_shapes_collide(const nc_shape *a, const nc_pose *ta,
