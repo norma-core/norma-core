@@ -1,6 +1,6 @@
 import { Link, useLocation } from "react-router-dom";
 import { useTheme } from "@/hooks/useTheme";
-import { isElectron } from "@/utils/platform";
+import { cloudViewerBase, isElectron } from "@/utils/platform";
 import { Laptop, Moon, Sun } from "lucide-react";
 
 const THEME_OPTIONS = ['auto', 'light', 'dark'] as const;
@@ -32,7 +32,8 @@ function Navigation() {
   const nextThemePreference = THEME_OPTIONS[(THEME_OPTIONS.indexOf(themePreference) + 1) % THEME_OPTIONS.length];
   const ThemeIcon = THEME_ICONS[themePreference];
 
-  const logoSrc = isElectron() ? './logo.svg' : '/logo.svg';
+  const cloudBase = cloudViewerBase();
+  const logoSrc = `${cloudBase ?? (isElectron() ? './' : '/')}logo.svg`;
 
   return (
     <div className="relative z-40 bg-surface-primary border-b-2 border-border-default">
@@ -66,7 +67,7 @@ function Navigation() {
           >
             History
           </Link>
-          {!isElectron() && (
+          {!isElectron() && !cloudBase && (
             <Link
               to="/cloud/"
               className={`px-3 py-1 rounded text-sm font-medium transition-colors ${

@@ -3,6 +3,7 @@ import * as polyfill from 'libavjs-webcodecs-polyfill';
 import { usbvideo } from '@/api/proto.js';
 import type { NormFsClient } from '@/api/normfs.js';
 import { DecoderLateError, type ChainEntry, type DecoderApi, Vp8ChainReader, idFromBytes, idToBytes } from './vp8-chain.js';
+import { cloudViewerBase } from "@/utils/platform";
 
 type Frame = VideoFrame;
 
@@ -176,7 +177,7 @@ async function loadDecoderApi(attempt: number, signal: AbortSignal): Promise<Dec
   if (signal.aborted) {
     throw new Error('decoder load abandoned');
   }
-  await polyfill.load({ polyfill: false, LibAV: quiet, libavOptions: { base } });
+  await polyfill.load({ polyfill: false, LibAV: quiet, libavOptions: { base, noworker: Boolean(cloudViewerBase()) } });
   return {
     createDecoder: (init) => new polyfill.VideoDecoder(init),
     createChunk: (init) => new polyfill.EncodedVideoChunk(init),

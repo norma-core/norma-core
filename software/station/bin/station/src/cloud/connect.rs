@@ -57,7 +57,7 @@ impl Client {
         if path.ends_with("/connect") {
             request.headers_mut().insert(
                 "x-norm-station-viewer",
-                hyper::header::HeaderValue::from_static("1"),
+                hyper::header::HeaderValue::from_static("2"),
             );
         }
         let (mut ws, response) = if url.scheme() == "https" {

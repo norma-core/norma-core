@@ -1,10 +1,10 @@
 import { lazy, Suspense } from 'react';
 import { BrowserRouter, HashRouter, Routes, Route } from 'react-router-dom';
 import MainLayout from './components/MainLayout';
-import { isElectron } from '@/utils/platform';
+import { cloudViewerBase, isElectron } from '@/utils/platform';
 
-// Use HashRouter for Electron (file:// protocol) — BrowserRouter for web
-const Router = isElectron() ? HashRouter : BrowserRouter;
+const cloudViewer = Boolean(cloudViewerBase());
+const Router = isElectron() || cloudViewer ? HashRouter : BrowserRouter;
 
 const HomePage = lazy(() => import('./pages/HomePage'));
 const CloudSetupPage = lazy(() => import('./pages/CloudSetupPage'));
@@ -20,8 +20,12 @@ function App() {
         <Routes>
           <Route element={<MainLayout />}>
             <Route path="/" element={<HomePage />} />
-            <Route path="/cloud/" element={<CloudSetupPage />} />
-            <Route path="/cloud-setup" element={<CloudSetupPage />} />
+            {!cloudViewer && (
+              <>
+                <Route path="/cloud/" element={<CloudSetupPage />} />
+                <Route path="/cloud-setup" element={<CloudSetupPage />} />
+              </>
+            )}
             <Route path="/history" element={<HistoryPage />} />
           </Route>
           <Route path="/st3215-bus-calibration" element={<St3215BusCalibrationPage />} />

@@ -1,3 +1,4 @@
+import ThermalWorker from "./thermal.worker?worker&inline";
 import type { hikmicro } from '@/api/proto.js';
 import type { ThermalFrameData, ThermalPalette, ThermalRenderResult } from './thermal';
 import type { ThermalRenderRequest, ThermalRenderResponse } from './thermal-worker-protocol';
@@ -56,7 +57,7 @@ export class ThermalFrameRenderer {
     if (this.disposed || this.busy || !this.pending) return;
     try {
       if (!this.worker) {
-        const worker = new Worker(new URL('./thermal.worker.ts', import.meta.url), { type: 'module' });
+        const worker = new ThermalWorker();
         this.worker = worker;
         const fail = (message: string) => {
           if (this.worker !== worker || this.disposed) return;

@@ -1,4 +1,5 @@
 import { createContext, useContext, useEffect, useLayoutEffect, useMemo, useState, useCallback, type ReactNode } from 'react';
+import { cloudViewerBase } from "@/utils/platform";
 
 export type Theme = 'dark' | 'light';
 export type ThemePreference = 'auto' | Theme;
@@ -20,7 +21,7 @@ function getSystemTheme(): Theme {
 export function resolveThemePreference(): ThemePreference {
   if (typeof window === 'undefined') return 'auto';
 
-  const stored = window.localStorage.getItem(STORAGE_KEY);
+  const stored = cloudViewerBase() ? null : window.localStorage.getItem(STORAGE_KEY);
   if (stored === 'auto' || stored === 'light' || stored === 'dark') {
     return stored;
   }
@@ -67,7 +68,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   useLayoutEffect(() => {
     applyTheme(theme);
-    window.localStorage.setItem(STORAGE_KEY, themePreference);
+    if (!cloudViewerBase()) window.localStorage.setItem(STORAGE_KEY, themePreference);
   }, [theme, themePreference]);
 
   const setThemePreference = useCallback((nextThemePreference: ThemePreference) => {
