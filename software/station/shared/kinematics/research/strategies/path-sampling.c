@@ -10,6 +10,16 @@
       \tactic("Wp.filter", \children(path_sampling_leaf)),
       \prover("alt-ergo","z3",6);
 */
+/* The IEEE spacing identity is the slowest planner assertion on CI runners. */
+/*@ strategy path_grid_spacing_leaf:
+      \prover("alt-ergo","z3","gappa",20);
+*/
+/*@ strategy path_grid_spacing_exact:
+      \tactic("Wp.unfold", \ingoal(L_path_grid_spacing((..))), \children(path_grid_spacing_exact)),
+      \tactic("Wp.filter", \children(path_grid_spacing_leaf)),
+      path_grid_spacing_leaf;
+*/
+/*@ proof path_grid_spacing_exact: grid_spacing_evaluated; */
 /*@ strategy path_sample_body:
       \prover("z3",1),
       \tactic("Wp.unfold", \ingoal(L_path_fraction((..))), \children(path_sample_body)),
