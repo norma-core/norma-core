@@ -13,6 +13,7 @@ from pathlib import Path
 
 EXTERNAL = {
     "atan2",
+    "ceil",
     "cos",
     "sin",
     "sincos",
@@ -21,11 +22,14 @@ EXTERNAL = {
     "fabs",
     "fmax",
     "fmin",
+    "fmod",
+    "round",
     "memcpy",
     "memmove",
     "memset",
     "__builtin_isfinite",
     "__builtin_fabs",
+    "__builtin_signbit",
     "__finite",
     "__stack_chk_fail",
     "_GLOBAL_OFFSET_TABLE_",
@@ -41,8 +45,11 @@ def nodes(node):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build", type=Path, required=True)
+    parser.add_argument(
+        "--core", type=Path, default=Path(__file__).resolve().parents[1]
+    )
     args = parser.parse_args()
-    core = Path(__file__).resolve().parents[1]
+    core = args.core.resolve()
     build = args.build.resolve()
     graph, frames = {}, {}
     for source in sorted((core / "src").glob("*.c")):

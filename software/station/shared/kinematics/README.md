@@ -99,9 +99,9 @@ input range, and the wider internal search range. It also runs in each native CI
 matrix job. It tests numerical bounds; it does not measure solver latency.
 
 The candidate libraries are written to `target/ik-c/research-candidate/`. Both implementations
-use the native tests in `tests/`. The resource report describes the maintained
-core's allocation symbols, call graph, and compiler-reported stack bounds; it
-excludes stack used inside external libraries.
+use the native tests in `tests/`. CI audits allocation symbols, the call graph,
+and compiler-reported stack bounds for both C builds. The reports exclude
+stack used inside external libraries.
 
 Compile without fast-math or floating-point contraction. The supplied Makefiles
 set `-fno-fast-math -ffp-contract=off`.
