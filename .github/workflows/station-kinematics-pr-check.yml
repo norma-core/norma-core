@@ -6,7 +6,7 @@ on:
       - ".github/workflows/station-kinematics-pr-check.yml"
       - "software/station/shared/kinematics/**"
   push:
-    branches: [dev, main]
+    branches: [dev, main, research/station-urdf-ik-core]
     paths:
       - ".github/workflows/station-kinematics-pr-check.yml"
       - "software/station/shared/kinematics/**"
