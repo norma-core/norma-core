@@ -55,7 +55,9 @@ static void triple(const double a[3], const double b[3], const double c[3],
 
 /*@ predicate shape_extent(double v) = \is_finite(v) && 0 <= v <= 1e6;
     predicate shape_coordinate_vector{L}(double *v) =
-        \forall integer j; 0 <= j < 3 ==> \is_finite(v[j]) && -1e6 <= v[j] <= 1e6;
+        \is_finite(v[0]) && -1e6 <= v[0] <= 1e6 &&
+        \is_finite(v[1]) && -1e6 <= v[1] <= 1e6 &&
+        \is_finite(v[2]) && -1e6 <= v[2] <= 1e6;
     predicate readable_convex_vertices{L}(nc_shape *s) =
         s->mesh.vertices != \null && 1 <= s->mesh.vertex_count <= 65536 &&
         (\forall integer row; 0 <= row < s->mesh.vertex_count ==>
@@ -101,6 +103,9 @@ static nc_collision_status shape_valid(const nc_shape *s) {
         if (!nc_vector_finite(s->a, 3) || !nc_vector_finite(s->b, 3) ||
             !(s->radius >= 0.0 && s->radius <= 1e6))
             return NC_COLLISION_INVALID;
+        /*@ assert shape_rounded_parameters:
+              shape_extent(s->radius) && shape_coordinate_vector(s->a+0) &&
+              shape_coordinate_vector(s->b+0); */
         break;
     case NC_BOX:
         /*@ loop invariant 0 <= i <= 3;
@@ -108,14 +113,20 @@ static nc_collision_status shape_valid(const nc_shape *s) {
             loop assigns i;
             loop variant 3-i;
         */
-        for (i = 0; i < 3; i++)
+        for (i = 0; i < 3; i++) {
             if (!(s->half_extents[i] >= 0.0 && s->half_extents[i] <= 1e6))
                 return NC_COLLISION_INVALID;
+            /*@ assert shape_box_current_extent: shape_extent(s->half_extents[i]); */
+        }
+        /*@ assert shape_box_parameters:
+              \forall integer j; 0 <= j < 3 ==> shape_extent(s->half_extents[j]); */
         break;
     case NC_CYLINDER:
         if (!(s->radius >= 0.0 && s->radius <= 1e6) ||
             !(s->half_extents[2] >= 0.0 && s->half_extents[2] <= 1e6))
             return NC_COLLISION_INVALID;
+        /*@ assert shape_cylinder_parameters:
+              shape_extent(s->radius) && shape_extent(s->half_extents[2]); */
         break;
     case NC_CONVEX:
         if (!s->mesh.vertices || !s->mesh.vertex_count || s->mesh.vertex_count > 65536u)
@@ -678,13 +689,161 @@ static void support(const nc_shape *s, const nc_pose *t,
         \initialized(out+(0..2)) && support_vector_bounded(out,1.1e7); */
 }
 
+/*@ lemma paired_shape_initialized_frame{Before,After}: \forall nc_shape *shape;
+      (\forall char *p; \initialized{Before}(p) ==> \initialized{After}(p)) &&
+      \initialized{Before}(shape) ==> \initialized{After}(shape);
+*/
+
+/*@ ghost
+/@ requires shape_parameters_numeric(shape);
+   terminates \true; exits \false; assigns \nothing;
+   ensures convex_coordinate_0_domain:
+      \forall integer j; shape->kind == NC_CONVEX && 0 <= j < shape->mesh.vertex_count ==>
+        \is_finite(shape->mesh.vertices[j][0]) &&
+        -1e6 <= shape->mesh.vertices[j][0] <= 1e6;
+   ensures convex_coordinate_1_domain:
+      \forall integer j; shape->kind == NC_CONVEX && 0 <= j < shape->mesh.vertex_count ==>
+        \is_finite(shape->mesh.vertices[j][1]) &&
+        -1e6 <= shape->mesh.vertices[j][1] <= 1e6;
+   ensures convex_coordinate_2_domain:
+      \forall integer j; shape->kind == NC_CONVEX && 0 <= j < shape->mesh.vertex_count ==>
+        \is_finite(shape->mesh.vertices[j][2]) &&
+        -1e6 <= shape->mesh.vertices[j][2] <= 1e6;
+@/
+static void confirm_convex_coordinate_domains(nc_shape *shape) {
+  (void)shape;
+}
+*/
+
+/*@ requires \valid_read(ta) && \initialized(ta->r+(0..8)) && \initialized(ta->p+(0..2));
+    requires rotation_bounded((nc_pose*)ta,1.01);
+    requires translation_bounded((nc_pose*)ta,1e6);
+    requires \valid_read(a) && \initialized(a) && shape_parameters_numeric((nc_shape*)a);
+    requires a->kind == NC_CONVEX ==> readable_convex_vertices((nc_shape*)a);
+    requires \separated(a, &__fc_errno);
+    requires a->kind == NC_CONVEX ==> (\forall integer j; 0 <= j < a->mesh.vertex_count ==>
+        \separated(a->mesh.vertices[j]+(0..2), &__fc_errno));
+    requires \valid_read(tb) && \initialized(tb->r+(0..8)) && \initialized(tb->p+(0..2));
+    requires rotation_bounded((nc_pose*)tb,1.01);
+    requires translation_bounded((nc_pose*)tb,1e6);
+    requires \valid_read(b) && \initialized(b) && shape_parameters_numeric((nc_shape*)b);
+    requires b->kind == NC_CONVEX ==> readable_convex_vertices((nc_shape*)b);
+    requires \separated(b, &__fc_errno);
+    requires b->kind == NC_CONVEX ==> (\forall integer j; 0 <= j < b->mesh.vertex_count ==>
+        \separated(b->mesh.vertices[j]+(0..2), &__fc_errno));
+    requires \valid_read(d+(0..2)) && \initialized(d+(0..2));
+    requires support_vector_bounded((double*)d,2.1e6);
+    requires \valid(out+(0..2));
+    requires \separated(out+(0..2),a) && \separated(out+(0..2),ta) &&
+        \separated(out+(0..2),b) && \separated(out+(0..2),tb) &&
+        \separated(out+(0..2),d+(0..2)) && \separated(out+(0..2),&__fc_errno);
+    requires a->kind == NC_CONVEX ==> (\forall integer j; 0 <= j < a->mesh.vertex_count ==>
+        \separated(out+(0..2),a->mesh.vertices[j]+(0..2)));
+    requires b->kind == NC_CONVEX ==> (\forall integer j; 0 <= j < b->mesh.vertex_count ==>
+        \separated(out+(0..2),b->mesh.vertices[j]+(0..2)));
+    terminates \true; exits \false;
+    assigns out[0..2];
+    ensures difference_support_initialized: \initialized(out+(0..2));
+    ensures difference_support_bounded: support_vector_bounded(out,2.3e7);
+*/
 static void difference_support(const nc_shape *a, const nc_pose *ta,
                                const nc_shape *b, const nc_pose *tb,
                                const double d[3], double out[3]) {
-  double sa[3], sb[3], negative[3];
-  negate(d, negative);
+  /*@ ghost confirm_convex_coordinate_domains((nc_shape*)b); */
+  double sa[3];
+  /*@ assert difference_first_output_separation:
+        \separated(sa+(0..2),b) && \separated(sa+(0..2),tb); */
+  /*@ assert difference_first_output_convex_separation:
+        b->kind == NC_CONVEX ==> (\forall integer j; 0 <= j < b->mesh.vertex_count ==>
+          \separated(sa+(0..2),b->mesh.vertices[j]+(0..2))); */
+  /*@ assert difference_second_convex_member_initialized:
+        \forall integer j,k; b->kind == NC_CONVEX &&
+          0 <= j < b->mesh.vertex_count && 0 <= k < 3 ==>
+          \valid_read(&b->mesh.vertices[j][k]) && \initialized(&b->mesh.vertices[j][k]); */
+  /*@ assert difference_convex_coordinate_disjoint:
+        \forall integer j,k; b->kind == NC_CONVEX &&
+          0 <= j < b->mesh.vertex_count && 0 <= k < 3 ==>
+          \separated(sa+(0..2),&b->mesh.vertices[j][k]); */
+  /*@ assert difference_convex_coordinate_0_domain:
+        \forall integer j; b->kind == NC_CONVEX && 0 <= j < b->mesh.vertex_count ==>
+          \is_finite(b->mesh.vertices[j][0]) && -1e6 <= b->mesh.vertices[j][0] <= 1e6; */
+  /*@ assert difference_convex_coordinate_1_domain:
+        \forall integer j; b->kind == NC_CONVEX && 0 <= j < b->mesh.vertex_count ==>
+          \is_finite(b->mesh.vertices[j][1]) && -1e6 <= b->mesh.vertices[j][1] <= 1e6; */
+  /*@ assert difference_convex_coordinate_2_domain:
+        \forall integer j; b->kind == NC_CONVEX && 0 <= j < b->mesh.vertex_count ==>
+          \is_finite(b->mesh.vertices[j][2]) && -1e6 <= b->mesh.vertices[j][2] <= 1e6; */
+  /*@ ghost BeforeDifferenceFirstSupport: ; */
   support(a, ta, d, sa);
+  /*@ assert difference_first_support_ready:
+        \initialized(sa+(0..2)) && support_vector_bounded(sa+0,1.1e7); */
+  const double negative[3] = {-d[0], -d[1], -d[2]};
+  double sb[3];
+  /*@ assert difference_negative_direction_ready:
+        \initialized(negative+(0..2)) && support_vector_bounded((double*)negative,2.1e6); */
+  /*@ assert difference_second_pose_input:
+        \valid_read(tb) && \initialized(tb->r+(0..8)) && \initialized(tb->p+(0..2)); */
+  /*@ assert difference_second_shape_input: \valid_read(b) && \initialized(b); */
+  /*@ assert difference_second_rotation_unchanged:
+        \forall integer j; 0 <= j < 9 ==>
+          \is_finite(tb->r[j]) && (real)tb->r[j] ==
+            \at((real)tb->r[j],BeforeDifferenceFirstSupport); */
+  /*@ assert difference_second_translation_unchanged:
+        \forall integer j; 0 <= j < 3 ==>
+          \is_finite(tb->p[j]) && (real)tb->p[j] ==
+            \at((real)tb->p[j],BeforeDifferenceFirstSupport); */
+  /*@ assert difference_second_rotation_bounded:
+        rotation_bounded((nc_pose*)tb,1.01); */
+  /*@ assert difference_second_translation_bounded:
+        translation_bounded((nc_pose*)tb,1e6); */
+  /*@ assert difference_second_shape_kind_retained:
+        b->kind == \at(b->kind,BeforeDifferenceFirstSupport); */
+  /*@ assert difference_second_shape_convex_layout:
+        b->kind == NC_CONVEX ==> b->mesh.vertices ==
+           \at(b->mesh.vertices,BeforeDifferenceFirstSupport) &&
+           b->mesh.vertex_count == \at(b->mesh.vertex_count,BeforeDifferenceFirstSupport); */
+  /*@ assert difference_second_shape_radius_retained:
+        (b->kind == NC_CYLINDER || b->kind == NC_SPHERE || b->kind == NC_CAPSULE) ==>
+         \is_finite(b->radius) && (real)b->radius == \at((real)b->radius,BeforeDifferenceFirstSupport); */
+  /*@ assert difference_second_extent_0_retained:
+        b->kind == NC_BOX ==> \is_finite(b->half_extents[0]) &&
+          (real)b->half_extents[0] == \at((real)b->half_extents[0],BeforeDifferenceFirstSupport); */
+  /*@ assert difference_second_extent_1_retained:
+        b->kind == NC_BOX ==> \is_finite(b->half_extents[1]) &&
+          (real)b->half_extents[1] == \at((real)b->half_extents[1],BeforeDifferenceFirstSupport); */
+  /*@ assert difference_second_extent_2_retained:
+        (b->kind == NC_BOX || b->kind == NC_CYLINDER) ==> \is_finite(b->half_extents[2]) &&
+          (real)b->half_extents[2] == \at((real)b->half_extents[2],BeforeDifferenceFirstSupport); */
+  /*@ assert difference_second_shape_endpoints_retained:
+        \forall integer j; 0 <= j < 3 && (b->kind == NC_SPHERE || b->kind == NC_CAPSULE) ==>
+          \is_finite(b->a[j]) && (real)b->a[j] == \at((real)b->a[j],BeforeDifferenceFirstSupport) &&
+          \is_finite(b->b[j]) && (real)b->b[j] == \at((real)b->b[j],BeforeDifferenceFirstSupport); */
+  /*@ assert difference_second_shape_vertex_0_retained:
+        \forall integer j; b->kind == NC_CONVEX && 0 <= j < b->mesh.vertex_count ==>
+          \is_finite(b->mesh.vertices[j][0]) && (real)b->mesh.vertices[j][0] ==
+            \at((real)b->mesh.vertices[j][0],BeforeDifferenceFirstSupport); */
+  /*@ assert difference_second_shape_vertex_1_retained:
+        \forall integer j; b->kind == NC_CONVEX && 0 <= j < b->mesh.vertex_count ==>
+          \is_finite(b->mesh.vertices[j][1]) && (real)b->mesh.vertices[j][1] ==
+            \at((real)b->mesh.vertices[j][1],BeforeDifferenceFirstSupport); */
+  /*@ assert difference_second_shape_vertex_2_retained:
+        \forall integer j; b->kind == NC_CONVEX && 0 <= j < b->mesh.vertex_count ==>
+          \is_finite(b->mesh.vertices[j][2]) && (real)b->mesh.vertices[j][2] ==
+            \at((real)b->mesh.vertices[j][2],BeforeDifferenceFirstSupport); */
+  /*@ assert difference_second_shape_vertex_bounds:
+        b->kind == NC_CONVEX ==> (\forall integer j; 0 <= j < b->mesh.vertex_count ==>
+          shape_coordinate_vector(b->mesh.vertices[j]+0)); */
+  /*@ assert difference_second_shape_numeric: shape_parameters_numeric((nc_shape*)b); */
+  /*@ assert difference_support_buffers_disjoint: \separated(sa+(0..2),sb+(0..2)); */
+  /*@ ghost BeforeDifferenceSecondSupport: ; */
   support(b, tb, negative, sb);
+  /*@ assert difference_first_support_value_retained:
+        \forall integer j; 0 <= j < 3 ==> \is_finite(sa[j]) && (real)sa[j] ==
+            \at((real)sa[j],BeforeDifferenceSecondSupport); */
+  /*@ assert difference_both_supports_bounded:
+        support_vector_bounded(sa+0,1.1e7) && support_vector_bounded(sb+0,1.1e7); */
+  /*@ assert difference_both_supports_wide:
+        support_vector_bounded(sa+0,1e9) && support_vector_bounded(sb+0,1e9); */
   subtract(sa, sb, out);
 }
 

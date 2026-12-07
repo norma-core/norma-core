@@ -33,7 +33,10 @@ FUNCTIONS = (
     "support_round_point",
     "support_world_entry",
     "support",
+    "shape_valid",
     "subtract",
+    "confirm_convex_coordinate_domains",
+    "difference_support",
     "support_capsule_endpoint",
     "support_local_point",
     "copy3",
@@ -44,6 +47,8 @@ SUPPORT_FUNCTIONS = {"extend_support_prefix", "convex_support_index"}
 SUPPORT_STRATEGY = HERE / "strategies/convex-support.c"
 RADIAL_COMPONENT_STRATEGY = HERE / "strategies/radial-component.c"
 SUPPORT_WRAPPER_STRATEGY = HERE / "strategies/support-wrapper.c"
+PAIRED_SUPPORT_STRATEGY = HERE / "strategies/paired-support.c"
+SHAPE_VALIDATION_STRATEGY = HERE / "strategies/shape-validation.c"
 
 
 def sha256(path):
@@ -51,7 +56,13 @@ def sha256(path):
 
 
 def run(
-    args, build, sources, function=None, property_name=None, property_kind="ensures"
+    args,
+    build,
+    sources,
+    function=None,
+    property_name=None,
+    property_kind="ensures",
+    standalone_lemma=None,
 ):
     build.mkdir()
     raw = build / "goals.json"
@@ -110,9 +121,25 @@ def run(
     if function in {"support", "subtract"}:
         command.append(str(SUPPORT_WRAPPER_STRATEGY))
         provers += ",tip"
+    if function in {"confirm_convex_coordinate_domains", "difference_support"}:
+        command.append(str(PAIRED_SUPPORT_STRATEGY))
+        provers += ",tip"
+    if function == "shape_valid":
+        command.extend(
+            [
+                str(SHAPE_VALIDATION_STRATEGY),
+                "-wp-strategy",
+                "shape_validation",
+                "-wp-auto-depth",
+                "12",
+            ]
+        )
+        provers = "qed,tip"
     command.extend(["-wp-prover", provers])
     if function:
         command.extend(["-wp-fct", function, "-rte-initialized", function])
+    elif standalone_lemma:
+        command.extend(["-wp-prop", standalone_lemma])
     else:
         command.extend(["-wp-prop", ",".join(LEMMAS)])
     if property_name:
@@ -135,6 +162,8 @@ def run(
         else sorted(row["property"] for row in rows)
         == sorted(f"check_lemma_{name}" for name in LEMMAS)
     )
+    if standalone_lemma:
+        selected = [row["property"] for row in rows] == [f"lemma_{standalone_lemma}"]
     if property_name:
         selected = selected and {row["property"] for row in rows} == {
             f"{function}_{property_kind}_{property_name}"
@@ -233,6 +262,8 @@ def main():
         SUPPORT_STRATEGY,
         RADIAL_COMPONENT_STRATEGY,
         SUPPORT_WRAPPER_STRATEGY,
+        PAIRED_SUPPORT_STRATEGY,
+        SHAPE_VALIDATION_STRATEGY,
         negative_support,
         negative_output,
         *sorted(CANDIDATE.glob("*/*.h")),
@@ -245,8 +276,14 @@ def main():
         inputs.append(args.why3_config.resolve())
     hashes = {str(path): sha256(path) for path in inputs}
     arithmetic = run(args, build / "lemmas", [checked_source])
+    shape_frame = run(
+        args,
+        build / "paired-shape-initialization",
+        sources,
+        standalone_lemma="paired_shape_initialized_frame",
+    )
     results = {}
-    if arithmetic["passed"]:
+    if arithmetic["passed"] and shape_frame["passed"]:
         for name in FUNCTIONS:
             proof_sources = [dot_source] if name == "nc_dot" else sources
             results[name] = run(args, build / name, proof_sources, function=name)
@@ -294,6 +331,7 @@ def main():
         and support_control_rejected
         and output_control_rejected
         and arithmetic["passed"]
+        and shape_frame["passed"]
         and set(results) == set(FUNCTIONS)
         and all(result["passed"] for result in results.values())
     )
@@ -302,6 +340,7 @@ def main():
         "scope": __doc__,
         "whole_core_proof": False,
         "lemmas": arithmetic,
+        "paired_shape_initialization": shape_frame,
         "functions": results,
         "dot_wrong_component": {"rejected": negative_rejected, **negative_result},
         "convex_support_minimum": {
