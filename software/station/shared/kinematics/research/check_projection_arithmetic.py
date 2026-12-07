@@ -273,9 +273,12 @@ def main():
         and negative_support_result["proved"] == 0
     )
     negative_output_result = run(
-        args, build / "support-missing-output",
+        args,
+        build / "support-missing-output",
         [negative_output if path == collision else path for path in sources],
-        "support", "support_world_result", "assert",
+        "support",
+        "support_world_result",
+        "assert",
     )
     output_control_rejected = (
         negative_output_result["exit_code"] == 0
@@ -304,7 +307,10 @@ def main():
             "rejected": support_control_rejected,
             **negative_support_result,
         },
-        "support_missing_output": {"rejected": output_control_rejected, **negative_output_result},
+        "support_missing_output": {
+            "rejected": output_control_rejected,
+            **negative_output_result,
+        },
         "input_sha256": hashes,
         "assumptions": [
             "Stock Frama-C binary64 and fabs models",
