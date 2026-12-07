@@ -25,3 +25,14 @@
 /*@ proof simplex_triple_component:
       line_choice_vertex_direction,line_keeps_segment,line_keeps_newest_vertex,line_vertex_direction;
 */
+
+/*@ strategy simplex_rows:
+      \tactic("Wp.unfold", \pattern(P_simplex_input((..))), \children(simplex_rows)),
+      \tactic("Wp.unfold", \pattern(P_support_vector_bounded((..))), \children(simplex_rows)),
+      \tactic("Wp.filter", \children(simplex_triple_smt)),
+      simplex_triple_smt;
+*/
+/*@ proof simplex_rows:
+      copy_unwritten_point,line_active_points,append_prior_blocks,
+      append_new_point,append_existing_prefix,appended_simplex;
+*/

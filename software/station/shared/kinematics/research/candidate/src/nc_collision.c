@@ -12,6 +12,11 @@
     requires support_vector_bounded((double*)input,1e100);
     terminates \true; exits \false; assigns out[0..2];
     ensures copy_ready: \initialized(out+(0..2));
+    ensures copy_unwritten_point:
+      \forall double *row; \valid_read{Pre}(row+(0..2)) &&
+        \initialized{Pre}(row+(0..2)) && support_vector_bounded{Pre}(row,1e9) &&
+        \separated(row+(0..2),out+(0..2)) ==>
+        \initialized(row+(0..2)) && support_vector_bounded(row,1e9);
     ensures copy_1e9: \old(support_vector_bounded((double*)input,1e9)) ==>
         support_vector_bounded(out,1e9);
     ensures copy_components: \forall integer j; 0 <= j < 3 ==>
@@ -1187,6 +1192,11 @@ static int separating_projection_certified(const nc_shape *a, const nc_pose *ta,
 /* Simplex points are ordered oldest-to-newest. Degenerate searches are never
  * reported clear: the iteration/degeneracy exits return INDETERMINATE.
  */
+/*@ predicate simplex_input{L}(double (*points)[3], integer count) =
+      \forall integer row; 0 <= row < count ==>
+        \initialized(points[row]+(0..2)) && support_vector_bounded(points[row]+0,1e9);
+*/
+
 /*@ requires \valid_read(older+(0..2)) && \initialized(older+(0..2));
     requires \valid_read(newest+(0..2)) && \initialized(newest+(0..2));
     requires support_vector_bounded((double*)older,1e9) && support_vector_bounded((double*)newest,1e9);
@@ -1248,6 +1258,7 @@ static uint32_t choose_line(const double older[3], const double newest[3],
     ensures line_second_point: *n == 2 ==>
       \initialized(p[1]+(0..2)) && support_vector_bounded(p[1]+0,1e9);
     ensures line_direction: \initialized(d+(0..2)) && support_vector_bounded(d,1.3e29);
+    ensures line_active_points: simplex_input(p,*n);
     ensures line_keeps_segment: *n == 2 ==>
         (\forall integer i,j; 0 <= i < 2 && 0 <= j < 3 ==> p[i][j] == \old(p[i][j]));
     ensures line_keeps_newest_vertex: *n == 1 ==>
@@ -1535,11 +1546,6 @@ static inline direction_search_status normalize_collision_direction(double direc
   return NC_DIRECTION_PROPOSED;
 }
 
-/*@ predicate simplex_input{L}(double (*points)[3], integer count) =
-      \forall integer row; 0 <= row < count ==>
-        \initialized(points[row]+(0..2)) && support_vector_bounded(points[row]+0,1e9);
-*/
-
 /*@ logic real repeated_point_squared_distance{L}(double *point,double *vertex) =
       \let x = (real)\round_double(\NearestEven,(real)point[0]-vertex[0]);
       \let y = (real)\round_double(\NearestEven,(real)point[1]-vertex[1]);
@@ -1623,6 +1629,26 @@ static inline int repeats_simplex_point(double (*simplex)[3],uint32_t count,
   return 0;
 }
 
+/*@ requires 1 <= count <= 3 && \valid(simplex+(0..count));
+    requires simplex_input(simplex,count);
+    requires \valid_read(point+(0..2)) && \initialized(point+(0..2)) &&
+      support_vector_bounded((double*)point,1e9);
+    requires \separated(simplex+(0..count),point+(0..2));
+    terminates \true; exits \false; assigns simplex[count][0..2];
+    ensures appended_simplex: simplex_input(simplex,count+1);
+*/
+static void append_simplex_point(double (*simplex)[3],uint32_t count,const double point[3]) {
+  /*@ assert append_prior_blocks:
+        \forall integer i; 0 <= i < count ==>
+          \valid_read(simplex[i]+(0..2)) &&
+          \separated(simplex[i]+(0..2),simplex[count]+(0..2)); */
+  copy3(simplex[count],point);
+  /*@ assert append_new_point:
+        \initialized(simplex[count]+(0..2)) &&
+        support_vector_bounded(simplex[count]+0,1e9); */
+  /*@ assert append_existing_prefix: simplex_input(simplex,count); */
+}
+
 static nc_collision_status shapes_collide_with_budget(
     const nc_shape *a, const nc_pose *ta, const nc_shape *b, const nc_pose *tb,
     double a_rotation, double a_position, double b_rotation, double b_position,
@@ -1658,7 +1684,7 @@ static nc_collision_status shapes_collide_with_budget(
       return NC_COLLISION_INDETERMINATE;
     if (n >= 4)
       return NC_COLLISION_INDETERMINATE;
-    copy3(w->simplex[n], point);
+    append_simplex_point(w->simplex, n, point);
     n++;
     if (n == 2)
       line(w->simplex, &n, direction);
