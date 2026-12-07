@@ -22,6 +22,20 @@ static void copy3(double out[3], const double input[3]) {
   out[1] = input[1];
   out[2] = input[2];
 }
+/*@ requires \valid_read(a+(0..2)) && \initialized(a+(0..2));
+    requires \valid_read(b+(0..2)) && \initialized(b+(0..2));
+    requires \valid(out+(0..2)) && \separated(out+(0..2),a+(0..2)) &&
+        \separated(out+(0..2),b+(0..2));
+    requires support_vector_bounded((double*)a,1e9) && support_vector_bounded((double*)b,1e9);
+    terminates \true; exits \false; assigns out[0..2];
+    ensures subtract_ready: \initialized(out+(0..2));
+    ensures subtract_bounded: support_vector_bounded(out,2.1e9);
+    ensures subtract_world_support_bounded:
+      \old(support_vector_bounded((double*)a,1.1e7) && support_vector_bounded((double*)b,1.1e7)) ==>
+        support_vector_bounded(out,2.3e7);
+    ensures subtract_components: \forall integer j; 0 <= j < 3 ==>
+        (real)out[j] == \old((real)\round_double(\NearestEven,(real)a[j]-b[j]));
+*/
 static void subtract(const double a[3], const double b[3], double out[3]) {
   out[0] = a[0] - b[0];
   out[1] = a[1] - b[1];
@@ -575,7 +589,8 @@ static inline void support_local_point(const nc_shape *s,const double d[3],doubl
 }
 
 /*@ requires \valid_read(t) && \initialized(t->r+(0..8)) && \initialized(t->p+(0..2));
-    requires pose_quality((nc_pose*)t);
+    requires rotation_bounded((nc_pose*)t,1.01);
+    requires translation_bounded((nc_pose*)t,1e6);
     requires \valid_read(s) && \initialized(s);
     requires shape_parameters_numeric((nc_shape*)s);
     requires s->kind == NC_CONVEX ==> readable_convex_vertices((nc_shape*)s);
@@ -591,6 +606,11 @@ static inline void support_local_point(const nc_shape *s,const double d[3],doubl
         \separated(out+(0..2),s->mesh.vertices[j]+(0..2)));
     terminates \true; exits \false;
     assigns out[0..2];
+    ensures support_initialization_frame: vector3_initialization_frame{Pre,Post}(out);
+    ensures support_finite_component_frame:
+        \forall double *p; \valid_read{Pre}(p) && \initialized{Pre}(p) &&
+          \is_finite(\old(*p)) && \separated(p,out+(0..2)) ==>
+          \initialized(p) && \is_finite(*p) && (real)*p == \old((real)*p);
     ensures support_output_initialized: \initialized(out+(0..2));
     ensures support_output_bounded: support_vector_bounded(out,1.1e7);
 */

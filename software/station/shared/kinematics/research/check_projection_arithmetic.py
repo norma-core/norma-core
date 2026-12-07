@@ -33,6 +33,7 @@ FUNCTIONS = (
     "support_round_point",
     "support_world_entry",
     "support",
+    "subtract",
     "support_capsule_endpoint",
     "support_local_point",
     "copy3",
@@ -106,7 +107,7 @@ def run(
     }:
         command.append(str(RADIAL_COMPONENT_STRATEGY))
         provers += ",tip"
-    if function == "support":
+    if function in {"support", "subtract"}:
         command.append(str(SUPPORT_WRAPPER_STRATEGY))
         provers += ",tip"
     command.extend(["-wp-prover", provers])
