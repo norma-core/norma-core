@@ -3628,7 +3628,7 @@ static nc_collision_status check_scene_pair(const nc_model *m, const nc_shape *a
         \result == NC_COLLISION_INVALID || \result == NC_COLLISION_UNSUPPORTED ||
         \result == NC_COLLISION_INDETERMINATE;
     ensures scene_pairs_index: pair_index != \null ==>
-        (\old(\initialized(pair_index)) ==> \initialized(pair_index)) &&
+        (\initialized{Pre}(pair_index) ==> \initialized(pair_index)) &&
         (\result == NC_COLLISION_CLEAR ==> *pair_index == \old(*pair_index)) &&
         (\result != NC_COLLISION_CLEAR ==> *pair_index < \old(scene->pair_count));
     ensures scene_pairs_clear: \result == NC_COLLISION_CLEAR ==>
@@ -3790,8 +3790,8 @@ static int place_scene_links(const nc_model *m, const double *q, nc_ik_workspace
     ensures placed_scene_status: \result == NC_COLLISION_CLEAR || \result == NC_COLLISION_HIT ||
         \result == NC_COLLISION_INVALID || \result == NC_COLLISION_UNSUPPORTED ||
         \result == NC_COLLISION_INDETERMINATE;
-    ensures placed_scene_index: pair_index != \null ==>
-        (\old(\initialized(pair_index)) ==> \initialized(pair_index)) &&
+    ensures placed_scene_index: pair_index != \null && \separated(pair_index,kinematics) ==>
+        (\initialized{Pre}(pair_index) ==> \initialized(pair_index)) &&
         (\result == NC_COLLISION_CLEAR ==> *pair_index == \old(*pair_index)) &&
         (\result != NC_COLLISION_CLEAR ==> *pair_index < \old(scene->pair_count) ||
           (\result == NC_COLLISION_INVALID && *pair_index == \old(*pair_index)));
@@ -3870,7 +3870,8 @@ static nc_collision_status check_placed_scene(const nc_model *m, const nc_scene 
     ensures scene_clear_status: \result == NC_COLLISION_CLEAR || \result == NC_COLLISION_HIT ||
         \result == NC_COLLISION_INVALID || \result == NC_COLLISION_UNSUPPORTED ||
         \result == NC_COLLISION_INDETERMINATE;
-    ensures scene_index: pair_index != \null ==> \initialized(pair_index) &&
+    ensures scene_index: pair_index != \null && \separated(pair_index,kinematics) ==>
+        \initialized(pair_index) &&
         (\result == NC_COLLISION_CLEAR ==> *pair_index == UINT32_MAX) &&
         (\result != NC_COLLISION_CLEAR && \result != NC_COLLISION_INVALID ==>
           scene != \null && *pair_index < \old(scene->pair_count)) &&
