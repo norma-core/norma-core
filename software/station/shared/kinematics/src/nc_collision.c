@@ -2420,7 +2420,7 @@ static uint32_t tetrahedron_reduction(const double (*p)[3]) {
 */
 static int tetrahedron(double (*p)[3], uint32_t *n, double direction[3]) {
     uint32_t face = 0;
-    face = tetrahedron_reduction((const double (*)[3])p);
+    face = tetrahedron_reduction((const double(*)[3])p);
     if (face == 3)
         return 1;
 

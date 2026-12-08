@@ -27,6 +27,7 @@ import argparse
 import hashlib
 import json
 import os
+import resource
 import shutil
 import subprocess
 from pathlib import Path
@@ -79,6 +80,15 @@ FOUNDATION = (
     "nc_configuration_valid",
     "nc_ik_options_default",
 )
+
+
+# Unguided lemma searches can exhaust a CI runner. Stop them as a failed gate.
+MEMORY_BYTES = 12 << 30
+LEMMA_SECONDS = 900
+
+
+def limit_memory():
+    resource.setrlimit(resource.RLIMIT_AS, (MEMORY_BYTES, MEMORY_BYTES))
 
 
 def inventory(sources):
@@ -357,13 +367,20 @@ def main():
         metadata["lemma_command"] = lemma_command
         metadata_file.write_text(json.dumps(metadata, indent=2) + "\n")
         with (build / f"{stem}.lemmas.log").open("w") as output:
-            result = subprocess.run(
-                lemma_command,
-                cwd=core,
-                stdout=output,
-                stderr=subprocess.STDOUT,
-                check=False,
-            )
+            try:
+                result = subprocess.run(
+                    lemma_command,
+                    cwd=core,
+                    stdout=output,
+                    stderr=subprocess.STDOUT,
+                    check=False,
+                    timeout=LEMMA_SECONDS,
+                    preexec_fn=limit_memory,
+                )
+            except subprocess.TimeoutExpired:
+                raise SystemExit(
+                    f"Global lemma proof exceeded {LEMMA_SECONDS} seconds"
+                ) from None
         if result.returncode or not lemma_report.exists():
             raise SystemExit("Frama-C global lemma proof failed")
         validate_lemma_report(json.loads(lemma_report.read_text()), logic["lemmas"])
@@ -383,6 +400,7 @@ def main():
             stdout=output,
             stderr=subprocess.STDOUT,
             check=False,
+            preexec_fn=limit_memory,
         )
     if result.returncode or not report.exists():
         raise SystemExit(f"Frama-C failed; inspect {log}")

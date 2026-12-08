@@ -114,7 +114,7 @@ static void batch(void) {
     nc_ik_batch_state state, before;
     double goal[NC_IK_MAX_DOF] = {0.3, -0.2, 0.4, 0.1, -0.3, 0.2};
     double values[3][NC_IK_MAX_DOF] = {{0}};
-    const double (*seeds)[NC_IK_MAX_DOF] = (const double (*)[NC_IK_MAX_DOF])values;
+    const double(*seeds)[NC_IK_MAX_DOF] = (const double(*)[NC_IK_MAX_DOF])values;
     uint32_t recovered, pending = 0, i, j;
     nc_pose target;
     nc_ik_options_default(&options);
