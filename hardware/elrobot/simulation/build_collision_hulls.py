@@ -8,8 +8,8 @@
 
 Each printed part becomes one convex hull of its URDF collision mesh. The gripper
 gear and jaws are swept over their full travel and fixed to the gripper base, so the
-shapes hold for every gripper opening. Servo housings are left out: each one sits
-inside its bracket.
+shapes hold for every gripper opening. Servo housings sit mostly inside their brackets
+and are checked only against the table.
 
 Hulls of neighbouring parts always overlap, so those pairs are not checked. A contact
 between two neighbours depends only on the joint between them. For those joints the
@@ -30,7 +30,7 @@ HERE = Path(__file__).resolve().parent
 URDF = HERE / "elrobot_follower.urdf"
 OUTPUT = HERE / "elrobot_follower.collision.json"
 TIP = "Gripper_Base_v1_1"
-IGNORED = ("ST3215",)
+SERVO = "ST3215"
 GRIPPER_JOINT = "rev_motor_08"
 # Parts on either side of one arm joint, and brackets that touch by design.
 NEIGHBOURS = {
@@ -99,7 +99,7 @@ class Robot:
         for link in root.findall("link"):
             name = link.get("name")
             collisions = link.findall("collision")
-            if name.startswith(IGNORED) or not collisions:
+            if not collisions:
                 continue
             points = []
             for collision in collisions:
@@ -157,7 +157,20 @@ def swept_box(points):
 def build_shapes(robot):
     lower, upper = robot.limits(GRIPPER_JOINT)
     shapes = []
+    chain = [TIP, *ancestors(robot, TIP)]
     for name, points in robot.meshes.items():
+        if name.startswith(SERVO):
+            link = name
+            while link not in chain:
+                joint = robot.parent_joint[link]
+                if joint.get("type") != "fixed":
+                    raise ValueError(f"{name} moves relative to the arm")
+                link = joint.find("parent").get("link")
+            corners = hull(apply(robot.relative(name, link, {}), points))
+            shapes.append(
+                {"part": name, "link": link, "table_only": True, "vertices": corners}
+            )
+            continue
         moving = name != TIP and TIP in ancestors(robot, name)
         if moving:
             swept = np.vstack(

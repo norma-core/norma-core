@@ -133,7 +133,8 @@ reports whether the check ran. **It covers the returned configuration only, not
 the motion towards it, and not other objects or a held load.**
 
 The shapes are convex hulls of the printed parts that cover every gripper
-opening. Servo housings, cables and contact inside the gripper are not checked.
+opening. Servo housings are checked against the table only. Cables and contact
+inside the gripper are not checked.
 Neighbouring parts are kept apart by reduced joint ranges where needed. After
 changing the follower URDF or its meshes, rebuild the shapes:
 

@@ -110,6 +110,8 @@ struct CollisionFile {
 struct ShapeFile {
     part: String,
     link: String,
+    #[serde(default)]
+    table_only: bool,
     vertices: Vec<[f64; 3]>,
 }
 
@@ -118,6 +120,7 @@ struct Part {
     /// Active joint that moves the part, or -1 for the base.
     link: i32,
     local: native::nc_pose,
+    table_only: bool,
     vertices: Vec<[f64; 3]>,
 }
 
@@ -161,6 +164,7 @@ impl Collision {
                     name: shape.part,
                     link,
                     local,
+                    table_only: shape.table_only,
                     vertices: shape.vertices,
                 })
             })
@@ -177,7 +181,8 @@ impl Collision {
                     (*x == first.name && *y == second.name)
                         || (*x == second.name && *y == first.name)
                 });
-                if first.link != second.link && !ignored {
+                if first.link != second.link && !ignored && !first.table_only && !second.table_only
+                {
                     self_pairs.push(native::nc_collision_pair {
                         a: a as u32,
                         b: b as u32,
