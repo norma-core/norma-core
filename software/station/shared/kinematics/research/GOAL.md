@@ -126,3 +126,22 @@ still unproved, and whether the next milestone is still the right one.
   `nc_collision.c` yet.
 - The solver changed as well. Its answers and timing were compared with the previous
   solver before the change; see the README. The complete solver is still unproved.
+
+### 2026-12-08: scene decision
+
+- `nc_scene_check` now has a contract. `CLEAR` means that each listed pair has a
+  separation certificate for shapes placed on the links returned by the same call.
+  `clear_scene_disjoint` in Lean turns this into disjoint ideal shapes.
+- The earlier pair contract excluded this caller, which keeps both poses inside the
+  collision workspace. Check a contract against its real callers before relying on it.
+- Frame goals were first attempted per field and mostly timed out. One predicate for
+  "memory outside the buffers is unchanged" closed them within seconds.
+- WP loads the lemmas of a block only when a goal mentions one of its predicates. A
+  missing lemma looks the same as a hard goal, so print the goal first.
+- WP lost the initialization of struct return values. Plain outputs avoid this. The
+  allowances now pass through the simplex scratch buffer, which keeps stack use
+  unchanged.
+- A negative control was first accepted because it named a property that the mutation
+  did not affect. Choose the property that carries the removed fact.
+- Still open: replaying the FK and error-budget proofs on the current source,
+  `nc_ik_solve_clear`, `nc_motion_check`, and motion between configurations.

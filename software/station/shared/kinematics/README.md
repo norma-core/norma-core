@@ -292,14 +292,14 @@ verified. 🟡 means partial or conditional coverage; 🚧 means work in progres
 | Shape projection bounds | ✅ Contracts proved | **1,185 obligations** in 19 functions cover an upper bound for boxes, cylinders, spheres, capsules, and convex meshes. The bound includes rounding, rotation, and position allowances. The contract states the scalar inequalities used by [ProjectionLayout.lean](research/math/ProjectionLayout.lean). CI rejects a mutation that drops the pose allowance. |
 | Separation certificate | ✅ Contract proved | **160 obligations** cover opposite projections of two validated shapes. The check succeeds only when their upper bounds have a negative sum. CI rejects a mutation that accepts a positive sum. |
 | Pair collision decision | ✅ Contract proved | **186 obligations** in three functions and **seven pose lemmas** cover `nc_shapes_collide`. `CLEAR` is returned only with a separation certificate. [CollisionPair.lean](research/math/CollisionPair.lean) proves that the certificate separates the ideal shapes, each placed at the closest proper rotation to its stored matrix. A [source audit](research/check_collision_math_interface.py) compares the C and Lean definitions. `HIT` is a rounded search result without a proof of ideal overlap. |
-| Collision geometry and scene decisions | 🟡 Partial | The paired support calculation and numerical separation helpers have proofs. The scene proofs remain open. |
+| Scene collision decision (`nc_scene_check`) | 🟡 Proved with recorded callee proofs | **1,003 obligations** in seven functions and **55 lemmas** show that `CLEAR` is returned only when every listed pair has a separation certificate for the link poses of the same call. [CollisionScene.lean](research/math/CollisionScene.lean) proves that the ideal shapes of every listed pair are then disjoint at that configuration. The [replay](research/check_scene.py) rejects three broken versions. It relies on the FK and error-budget contracts above, whose proofs are recorded local runs. Pairs that are not listed, motion between configurations, and `HIT` are not covered. |
 | Path step planning and interpolation | ✅ Helper contracts proved | The step planner checks binary64 spacing and returns a budget failure if its final grid does not fit. The sampler copies endpoints, follows the binary64 formula for interior samples, and preserves initialization of data the caller has already initialized. **214** obligations for step planning and **114** for sampling. CI [replays both functions and the two subdivision lemmas](research/check_path_sampling.py). |
 | Swept motion mathematics | ✅ Lean theorems proved | **10 theorems** bound ideal revolute and prismatic point motion, compose per-joint bounds, and prove separation across the whole interval when the anchor gap exceeds projected travel. The C path checker still needs to compute and apply the motion bounds. See [MotionEnvelope.lean](research/math/MotionEnvelope.lean). |
 | Swept reach and ideal FK | ✅ Lean theorems proved | **20 theorems** relate the backwards reach and travel trace to the forward model, including attached shape offsets. The final C collision certificate is under verification. See [SweptChainTrace.lean](research/math/SweptChainTrace.lean). |
 | World-space shape projection | ✅ Lean theorem proved | The reported local shape bounds, polar or FK rotation error, and translation error imply an upper bound on the projection of every material point. Integration with the verified C caller remains open. See [CollisionCertificate.lean](research/math/CollisionCertificate.lean). |
 | Whole-interval separation theorem | ✅ Lean theorem proved | A strictly positive separating gap at the goal, reduced by both shapes' maximum projected travel, separates the pair throughout the affine joint-space path. The theorem covers stationary and link-attached geometry. See [SweptCertificate.lean](research/math/SweptCertificate.lean). |
 | Row-major projection layout | ✅ Lean theorem proved | The scalar C inequalities for direction, Gram entries, support and radius yield the geometric projection witness once the goal-pose bounds are supplied. See [ProjectionLayout.lean](research/math/ProjectionLayout.lean). |
-| Scene pair coverage | ✅ Lean theorem proved | A certificate for every configured pair implies separation for all those pairs throughout the path. Pair indexes must be in range and distinct. The C scene loop still needs an end-to-end proof. See [SweptScene.lean](research/math/SweptScene.lean). |
+| Scene pair coverage | ✅ Lean theorem proved | A certificate for every configured pair implies separation for all those pairs throughout the path. Pair indexes must be in range and distinct. No C function computes this path certificate yet. See [SweptScene.lean](research/math/SweptScene.lean). |
 | Collision-filtered IK (`nc_ik_solve_clear`) | ⬜ Not proved | Tries several seeds and returns the first ranked solution that `nc_scene_check` reports clear. Covered by tests. |
 | Motion check (`nc_motion_check`) | ⬜ Not proved | Skips ahead using distance and travel bounds, and samples every millimetre near contact. Tests compare it with dense sampling. Rounding is covered by fixed allowances. |
 | Collision-free motion between samples | ⬜ Not proved | There is no whole-transition certificate yet. Clear samples with nonempty collision-pair lists return `NC_PATH_INDETERMINATE`. |
@@ -371,6 +371,12 @@ python3 software/station/shared/kinematics/research/check_acceptance_transport.p
 
 The replay checks 12 lemmas and one deliberately invalid statement. It verifies dependencies
 before using them and writes its report under `target/ik-c/research-acceptance-transport`.
+
+Replay the scene collision proof with:
+
+```sh
+python3 software/station/shared/kinematics/research/check_scene.py
+```
 
 Use the Lean and mathlib versions pinned in
 [proof/math/toolchain.json](proof/math/toolchain.json):

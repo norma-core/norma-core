@@ -87,6 +87,61 @@ C_STRUCTURED = {
     "pair_separated": r"""
         \exists real ux,uy,uz; pair_anchor_certificate(a,ta,b,tb,ux,uy,uz,ar,ap,br,bp)""",
 }
+C_SCENE = {
+    "scene_placement": r"""
+        pose_quality(&s->local) &&
+        (s->link == -1 || 0 <= s->link < m->count) &&
+        (s->link == -1 ==> fk_trace_equal(s->local,t) && rotation == 0 && position == 0) &&
+        (s->link != -1 ==> fk_trace_compose(w->links[s->link],s->local,t) &&
+          budget_trace_complete(m,q,s->link+1,&s->local,rotation,position))""",
+    "pair_value_separated": r"""
+        \exists real ux,uy,uz,upper_a,radius_a,upper_b,radius_b;
+          projection_value_certificate(a,ta,ux,uy,uz,ar,ap,upper_a,radius_a) &&
+          projection_value_certificate(b,tb,-ux,-uy,-uz,br,bp,upper_b,radius_b) &&
+          upper_a+upper_b < 0""",
+    "shapes_certified": r"""
+        \exists nc_pose ta,tb; \exists real ar,ap,br,bp;
+          scene_placement(m,q,w,a,ta,ar,ap) && scene_placement(m,q,w,b,tb,br,bp) &&
+          pair_value_separated(a,ta,b,tb,ar,ap,br,bp)""",
+    "scene_pair_certified": """
+        scene->pairs[i].a < scene->shape_count && scene->pairs[i].b < scene->shape_count &&
+        scene->pairs[i].a != scene->pairs[i].b &&
+        shapes_certified(m,q,w,&scene->shapes[scene->pairs[i].a],
+          &scene->shapes[scene->pairs[i].b])""",
+}
+LEAN_SCENE = {
+    "ScenePlacement": """
+        0 < determinantPolynomial s.attachment.r ∧
+        (s.link = -1 ∨ 0 ≤ s.link ∧ s.link < chain.count) ∧
+        (s.link = -1 → s.attachment = stored ∧ rotation = 0 ∧ position = 0) ∧
+        (s.link ≠ -1 → TraceCompose (chain.links s.link.toNat) s.attachment stored ∧
+          BudgetComplete chain.count chain.origins chain.kinds chain.q (s.link+1) s.attachment
+            rotation position)""",
+    "ScenePairCertified": """
+        ∃ (ha : pair.1 < count) (hb : pair.2 < count), pair.1 ≠ pair.2 ∧
+          ∃ (ta tb : CPose) (ar ap br bp : ℝ),
+            ScenePlacement chain (shapes ⟨pair.1, ha⟩) ta ar ap ∧
+            ScenePlacement chain (shapes ⟨pair.2, hb⟩) tb br bp ∧
+            ∃ u, CPairCertificate (shapes ⟨pair.1, ha⟩).shape ta (shapes ⟨pair.2, hb⟩).shape tb u
+              ar ap br bp""",
+}
+SCENE_POSTS = (
+    r"""ensures scene_clear_model: \result == NC_COLLISION_CLEAR ==>
+        \old(model_quality((nc_model*)m));""",
+    r"""ensures scene_clear_links: \result == NC_COLLISION_CLEAR ==>
+        fk_trace_prefix((nc_model*)m,(double*)q,kinematics,m->count);""",
+    r"""ensures scene_clear_pairs: \result == NC_COLLISION_CLEAR ==>
+        (\forall integer j; 0 <= j < scene->pair_count ==>
+          scene_pair_certified((nc_model*)m,(double*)q,kinematics,(nc_scene*)scene,j));""",
+)
+SCENE_THEOREM = """
+    (hTrace : TracePrefix reduced libmS libmC chain.count chain.origins chain.links chain.kinds
+      chain.axes chain.q)
+    (hAxis : ∀ j < chain.count, 0 < vectorSq (chain.axes j))
+    (hOrigin : ∀ j < chain.count, 0 < determinantPolynomial (chain.origins j).r)
+    (hClear : ∀ pair ∈ pairs, ScenePairCertified chain shapes pair) :
+    ∀ pair ∈ pairs, ∃ a b : Fin count, a.val = pair.1 ∧ b.val = pair.2 ∧ a ≠ b ∧
+      Disjoint (idealRegion chain (shapes a)) (idealRegion chain (shapes b)) := by"""
 LEAN_LAYOUT = {
     "cProjectionColumn": """
         entries ⟨k.val, by omega⟩ * u 0 + entries ⟨3+k.val, by omega⟩ * u 1 +
@@ -198,10 +253,19 @@ def scalar(text):
     return text
 
 
-def audit(c, layout, pair):
-    for name, expected in C_STRUCTURED.items():
+def contract_before(c, declaration):
+    start = c.index(declaration)
+    return compact(c[c.rindex("/*@", 0, start) : start])
+
+
+def audit(c, layout, pair, scene):
+    for name, expected in (C_STRUCTURED | C_SCENE).items():
         require(compact(c_body(c, name)) == compact(expected), "C differs: " + name)
-    for source, definitions in ((layout, LEAN_LAYOUT), (pair, LEAN_PAIR)):
+    for source, definitions in (
+        (layout, LEAN_LAYOUT),
+        (pair, LEAN_PAIR),
+        (scene, LEAN_SCENE),
+    ):
         for name, expected in definitions.items():
             require(
                 compact(lean_body(source, name)) == compact(expected),
@@ -221,13 +285,16 @@ def audit(c, layout, pair):
         translated == compact(lean_body(pair, "CProjectionTerms")),
         "Certificate inequalities differ",
     )
-    start = c.index("nc_collision_status nc_shapes_collide(")
-    contract = c[c.rindex("/*@", 0, start) : start]
-    require(compact(CLEAR_POST) in compact(contract), "Missing public postcondition")
+    contract = contract_before(c, "nc_collision_status nc_shapes_collide(")
+    require(compact(CLEAR_POST) in contract, "Missing public postcondition")
+    contract = contract_before(c, "\nnc_collision_status nc_scene_check(")
+    for post in SCENE_POSTS:
+        require(compact(post) in contract, "Missing scene postcondition")
+    require(compact(SCENE_THEOREM) in compact(scene), "Missing scene theorem")
     require(compact(CLEAR_THEOREM) in compact(pair), "Missing separation theorem")
 
 
-def negative_controls(c, layout, pair):
+def negative_controls(c, layout, pair, scene):
     mutations = {
         "touching_gap": ("c", "upper_a+upper_b < 0", "upper_a+upper_b <= 0"),
         "same_direction": (
@@ -255,6 +322,21 @@ def negative_controls(c, layout, pair):
             "cProjectionDot b u+r*Real.sqrt (cProjectionSquare u) ≤ upper",
             "cProjectionDot a u+r*Real.sqrt (cProjectionSquare u) ≤ upper",
         ),
+        "scene_previous_link_budget": (
+            "c",
+            "budget_trace_complete(m,q,s->link+1,&s->local,rotation,position)",
+            "budget_trace_complete(m,q,s->link,&s->local,rotation,position)",
+        ),
+        "scene_omitted_last_pair": (
+            "c",
+            "(\\forall integer j; 0 <= j < scene->pair_count ==>\n          scene_pair_certified(",
+            "(\\forall integer j; 0 <= j < scene->pair_count-1 ==>\n          scene_pair_certified(",
+        ),
+        "lean_scene_link_index": (
+            "scene",
+            "chain.links s.link.toNat",
+            "chain.links (s.link+1).toNat",
+        ),
         "lean_gram_factor": ("pair", "4*|cProjectionGram", "3*|cProjectionGram"),
         "lean_position_allowance": (
             "pair",
@@ -264,7 +346,7 @@ def negative_controls(c, layout, pair):
     }
     controls = {}
     for name, (target, old, new) in mutations.items():
-        texts = {"c": c, "layout": layout, "pair": pair}
+        texts = {"c": c, "layout": layout, "pair": pair, "scene": scene}
         require(texts[target].count(old) >= 1, "Missing mutation site: " + name)
         texts[target] = texts[target].replace(old, new)
         try:
@@ -290,6 +372,7 @@ def main():
         "c": args.core / "src/nc_collision.c",
         "layout": args.math / "ProjectionLayout.lean",
         "pair": args.math / "CollisionPair.lean",
+        "scene": args.math / "CollisionScene.lean",
     }
     texts = {name: path.read_text() for name, path in paths.items()}
     audit(**texts)

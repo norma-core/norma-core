@@ -202,6 +202,27 @@ def collision_pair_negative_controls(gate, mathlib, source, pair, build):
     )
 
 
+def collision_scene_negative_controls(gate, mathlib, source, scene, build):
+    """Reject an unchecked pair, a free world pose and an omitted link budget."""
+    mutations = {
+        "collision_scene_unchecked_pair": (
+            "(hClear : ∀ pair ∈ pairs, ScenePairCertified chain shapes pair)",
+            "(hClear : True)",
+        ),
+        "collision_scene_free_world_pose": (
+            "s.attachment = stored ∧ rotation = 0 ∧ position = 0",
+            "True ∧ rotation = 0 ∧ position = 0",
+        ),
+        "collision_scene_previous_link_budget": (
+            "BudgetComplete chain.count chain.origins chain.kinds chain.q (s.link+1) s.attachment",
+            "BudgetComplete chain.count chain.origins chain.kinds chain.q s.link s.attachment",
+        ),
+    }
+    return theorem_negative_controls(
+        gate, mathlib, source, scene, build, mutations, "Collision scene"
+    )
+
+
 def swept_scene_negative_controls(gate, mathlib, source, scene, build):
     """Reject omitted pairs and self-pair indexes in the scene certificate."""
     mutations = {
@@ -283,6 +304,7 @@ def main():
         (HERE / "math/ProjectionLayout.lean", "NormaCollision"),
         (HERE / "math/SweptScene.lean", "NormaCollision"),
         (HERE / "math/CollisionPair.lean", "NormaCollision"),
+        (HERE / "math/CollisionScene.lean", "NormaCollision"),
     ]
     inputs = {
         str(p): sha(p)
@@ -426,6 +448,17 @@ def main():
         if result.returncode == 0
         else {}
     )
+    collision_scene_controls = (
+        collision_scene_negative_controls(
+            gate,
+            args.mathlib.resolve(),
+            source,
+            (HERE / "math/CollisionScene.lean").read_text(),
+            args.build,
+        )
+        if result.returncode == 0
+        else {}
+    )
     unchanged = all(sha(Path(p)) == digest for p, digest in inputs.items())
     report = {
         "passed": result.returncode == 0 and unchanged,
@@ -444,6 +477,7 @@ def main():
         "projection_layout_negative_controls": projection_layout_controls,
         "swept_scene_negative_controls": swept_scene_controls,
         "collision_pair_negative_controls": collision_pair_controls,
+        "collision_scene_negative_controls": collision_scene_controls,
         "trust_level": 0,
         "warnings_as_errors": True,
         "dependencies": dependencies,

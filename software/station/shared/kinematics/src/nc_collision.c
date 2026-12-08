@@ -3930,6 +3930,7 @@ static int place_scene_links(const nc_model *m, const double *q, nc_ik_workspace
         \result == NC_COLLISION_INDETERMINATE;
     ensures placed_scene_inputs: \result == NC_COLLISION_CLEAR ==>
         m != \null && q != \null && scene != \null && kinematics != \null && geometry != \null;
+    ensures placed_scene_model: \result == NC_COLLISION_CLEAR ==> \old(model_quality((nc_model*)m));
     ensures placed_scene_links: \result == NC_COLLISION_CLEAR ==>
         fk_trace_prefix((nc_model*)m,(double*)q,kinematics,m->count);
     ensures placed_scene_pairs: \result == NC_COLLISION_CLEAR ==>
@@ -4004,6 +4005,7 @@ static nc_collision_status check_placed_scene(const nc_model *m, const nc_scene 
         \result == NC_COLLISION_INDETERMINATE;
     ensures scene_clear_inputs: \result == NC_COLLISION_CLEAR ==>
         m != \null && q != \null && scene != \null && kinematics != \null && geometry != \null;
+    ensures scene_clear_model: \result == NC_COLLISION_CLEAR ==> \old(model_quality((nc_model*)m));
     ensures scene_clear_links: \result == NC_COLLISION_CLEAR ==>
         fk_trace_prefix((nc_model*)m,(double*)q,kinematics,m->count);
     ensures scene_clear_pairs: \result == NC_COLLISION_CLEAR ==>
