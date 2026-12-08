@@ -153,6 +153,16 @@ static double seed_distance(const nc_model *m, const double q[NC_IK_MAX_DOF],
       (\forall integer s; 0 <= s < n ==>
         (clear_bit(mask,s) <==> results[s].status == NC_IK_CONVERGED)) ==>
       clear_converged(results,n) == clear_bits(mask,n);
+    lemma clear_bits_below{L}: \forall nc_ik_result *results, integer mask,n; 0 <= n <= 32 &&
+      (\forall integer s; 0 <= s < n && clear_bit(mask,s) ==>
+        results[s].status == NC_IK_CONVERGED) ==>
+      clear_bits(mask,n) <= clear_converged(results,n);
+    lemma clear_converged_bounded{L}: \forall nc_ik_result *results, integer n; 0 <= n <= 32 ==>
+      clear_converged(results,n) <= n;
+    lemma clear_converged_kept{A,B}: \forall nc_ik_result *results, integer n; 0 <= n <= 32 &&
+      (\forall integer s; 0 <= s < n ==>
+        \at(results[s].status,A) == \at(results[s].status,B)) ==>
+      clear_converged{A}(results,n) == clear_converged{B}(results,n);
     lemma clear_converged_none{L}: \forall nc_ik_result *results, integer n; 0 <= n <= 32 ==>
       0 <= clear_converged(results,n) &&
       (clear_converged(results,n) == 0 ==>
@@ -185,6 +195,16 @@ static double seed_distance(const nc_model *m, const double q[NC_IK_MAX_DOF],
     lemma clear_better_self: \forall double a,b; !clear_better(a,b,a,b);
     lemma clear_better_equal: \forall double a,b,c,d,e,f,g,h; \eq_double(a,e) && \eq_double(b,f) &&
       \eq_double(c,g) && \eq_double(d,h) ==> (clear_better(a,b,c,d) <==> clear_better(e,f,g,h));
+    predicate clear_exhausted{L}(nc_ik_result *results,integer count,integer rejected) =
+      \forall integer s; 0 <= s < count ==>
+        (clear_bit(rejected,s) <==> results[s].status == NC_IK_CONVERGED);
+    lemma clear_exhausted_left{L}: \forall nc_ik_result *results, integer count,rejected;
+      (\forall integer s; !clear_candidate(results,count,rejected,s)) &&
+      (\forall integer s; 0 <= s < count && clear_bit(rejected,s) ==>
+        results[s].status == NC_IK_CONVERGED) ==> clear_exhausted(results,count,rejected);
+    lemma clear_exhausted_count{L}: \forall nc_ik_result *results, integer count,rejected;
+      0 <= count <= 32 && clear_exhausted(results,count,rejected) ==>
+      clear_converged(results,count) == clear_bits(rejected,count);
     lemma clear_candidate_next{L}: \forall nc_ik_result *results, integer rejected,s,t; 0 <= s ==>
       (clear_candidate(results,s+1,rejected,t) <==> clear_candidate(results,s,rejected,t) ||
         (t == s && clear_candidate(results,s+1,rejected,s)));
@@ -312,6 +332,8 @@ static int record_check(nc_clear_result *out, uint32_t s, nc_collision_status co
           clear_shape_apart(&scene->shapes[j],w) && \separated(&scene->shapes[j],out)) &&
         (\forall integer j; 0 <= j < scene->pair_count ==>
           \separated(&scene->pairs[j],w) && \separated(&scene->pairs[j],out)));
+    lemma clear_shape_part{L}: \forall nc_shape *s, nc_clear_workspace *w, uint32_t *index;
+      clear_shape_apart(s,w) && \separated(s,index) ==> scene_shape_apart(s,&w->kinematics,index);
     lemma clear_model_limits{L}: \forall nc_model *m; clear_model(m) ==> clear_limits(m);
     predicate clear_outside_kept{A,B}(nc_clear_workspace *w) =
       (\forall double *p; \separated(p,w) ==> (\at(\is_finite(*p),A) <==> \at(\is_finite(*p),B)) &&
@@ -391,6 +413,9 @@ static int record_check(nc_clear_result *out, uint32_t s, nc_collision_status co
       clear_outside_kept{A,B}(w) && \separated(m,w) && clear_model{A}(m) && clear_model_layout{A,B}(m) &&
       clear_results_kept{A,B}(w) && 0 <= count <= 11 && \valid_read{B}(w) &&
       clear_results{A}(m,\at(&w->results[0],A),count) ==> clear_results{B}(m,\at(&w->results[0],A),count);
+    lemma clear_frame_total{A,B}: \forall nc_clear_workspace *w, integer n;
+      clear_results_kept{A,B}(w) && 0 <= n <= 11 ==>
+      clear_converged{A}(\at(&w->results[0],A),n) == clear_converged{B}(\at(&w->results[0],A),n);
     lemma clear_frame_operand{A,B}: \forall nc_shape *s, nc_clear_workspace *w;
       clear_outside_kept{A,B}(w) && clear_shape_layout{A,B}(s) && clear_shape_apart{A}(s,w) &&
       scene_operand{A}(s,\at(&w->geometry,A)) ==> scene_operand{B}(s,\at(&w->geometry,A));
@@ -428,6 +453,67 @@ static int record_check(nc_clear_result *out, uint32_t s, nc_collision_status co
       clear_certified{A}(m,q,w,scene) ==> clear_certified{B}(m,q,w,scene);
     }
 */
+
+/* Check solution s and store the result. Returns 1 when the search is finished. */
+/*@ requires step_model: clear_model((nc_model*)m);
+    requires step_outputs: \valid(w) && \valid(out) && \separated(w,out) &&
+        \separated(w+(..),&__fc_errno) && \separated(m+(..),&__fc_errno);
+    requires step_apart: \separated(m,w) && \separated(m,out) && \separated(scene,w) &&
+        \separated(scene,out);
+    requires step_scene: clear_scene((nc_scene*)scene,w,out);
+    requires step_solution: s < 11 && clear_configuration((nc_model*)m,&w->results[s].q[0]);
+    requires step_ready: \initialized(&out->checked) && \initialized(&out->status) &&
+        out->checked < 11;
+    terminates \true; exits \false;
+    assigns out->status,out->seed,out->collision,out->pair,out->checked,w->kinematics,w->geometry;
+    ensures step_result: \result == 0 || \result == 1;
+    ensures step_continues: \result == 0 ==> out->status == \old(out->status) &&
+        out->checked == \old(out->checked)+1 &&
+        (\old(out->checked) == 0 ==> out->seed == s && (out->collision == NC_COLLISION_HIT ||
+          out->collision == NC_COLLISION_UNSUPPORTED ||
+          out->collision == NC_COLLISION_INDETERMINATE)) &&
+        (\old(out->checked) != 0 ==> out->seed == \old(out->seed) &&
+          out->collision == \old(out->collision));
+    ensures step_finished: \result == 1 ==>
+        (out->collision == NC_COLLISION_CLEAR && out->status == NC_CLEAR_FOUND && out->seed == s &&
+          out->checked == \old(out->checked)+1) ||
+        (out->collision == NC_COLLISION_INVALID && out->status == \old(out->status) &&
+          out->seed == UINT32_MAX && out->checked == \old(out->checked));
+    ensures step_certified: \result == 1 && out->collision == NC_COLLISION_CLEAR ==>
+        clear_certified((nc_model*)m,&w->results[s].q[0],&w->kinematics,(nc_scene*)scene);
+    ensures step_stored: \initialized(&out->checked) && \initialized(&out->status);
+    ensures step_outside_kept: clear_outside_kept{Pre,Post}(w);
+    ensures step_results_kept: clear_results_kept{Pre,Post}(w);
+    ensures step_model_kept: clear_model_layout{Pre,Post}((nc_model*)m);
+    ensures step_scene_kept: clear_scene_layout{Pre,Post}((nc_scene*)scene);
+*/
+static int check_solution(const nc_model *m, const nc_scene *scene, uint32_t s,
+                          nc_clear_workspace *w, nc_clear_result *out) {
+    uint32_t pair = UINT32_MAX;
+    nc_collision_status collision = NC_COLLISION_INVALID;
+    int finished = 0;
+    /*@ assert start_outside: clear_outside_kept{Pre,Here}(w); */
+    /*@ assert start_scene_kept: clear_scene_layout{Pre,Here}((nc_scene*)scene); */
+    /*@ assert start_scene: clear_scene((nc_scene*)scene,w,out); */
+    /*@ assert goal_layout: scene_sizes((nc_scene*)scene) ==>
+        scene_layout((nc_scene*)scene,&w->geometry); */
+    /*@ assert goal_apart: scene_sizes((nc_scene*)scene) ==>
+        scene_apart((nc_scene*)scene,&w->kinematics,&pair); */
+    /*@ assert goal_inputs: control_model_init((nc_model*)m) && 1 <= m->count <= 16; */
+    collision = nc_scene_check(m, scene, w->results[s].q, &w->kinematics, &w->geometry, &pair);
+    /*@ assert goal_clear: collision == NC_COLLISION_CLEAR ==> clear_certified((nc_model*)m,
+        &w->results[s].q[0],&w->kinematics,(nc_scene*)scene); */
+    /*@ assert goal_sizes: collision == NC_COLLISION_CLEAR ==>
+        scene_sizes((nc_scene*)scene) && 1 <= m->count <= 16; */
+    /*@ ghost Checked: ; */
+    finished = record_check(out, s, collision, pair);
+    /*@ assert record_doubles: clear_doubles_kept{Checked,Here}; */
+    /*@ assert record_model: clear_model_layout{Checked,Here}((nc_model*)m); */
+    /*@ assert record_scene: clear_scene_layout{Checked,Here}((nc_scene*)scene); */
+    /*@ assert goal_certified: collision == NC_COLLISION_CLEAR ==>
+        clear_certified((nc_model*)m,&w->results[s].q[0],&w->kinematics,(nc_scene*)scene); */
+    return finished;
+}
 
 /* Check the goals only, in ranked order. */
 /*@ requires choose_model: clear_model((nc_model*)m);
@@ -467,8 +553,7 @@ static int record_check(nc_clear_result *out, uint32_t s, nc_collision_status co
 static nc_clear_status choose_clear_goal(const nc_model *m, const double first[NC_IK_MAX_DOF],
                                          uint32_t count, const nc_scene *scene,
                                          nc_clear_workspace *w, nc_clear_result *out) {
-    uint32_t rejected = 0, pair = UINT32_MAX, s = UINT32_MAX;
-    nc_collision_status collision = NC_COLLISION_INVALID;
+    uint32_t rejected = 0, s = UINT32_MAX;
     int finished = 0;
     s = best_solution(m, w->results, count, rejected, first);
     /*@ loop invariant goal_none: s == UINT32_MAX ==>
@@ -478,6 +563,7 @@ static nc_clear_status choose_clear_goal(const nc_model *m, const double first[N
         loop invariant goal_rejected: \forall integer t; 0 <= t < count && clear_bit(rejected,t) ==>
             w->results[t].status == NC_IK_CONVERGED;
         loop invariant goal_counted: out->checked == clear_bits(rejected,count);
+        loop invariant goal_total: out->converged == clear_converged(&w->results[0],count);
         loop invariant goal_status: out->status == NC_CLEAR_INVALID && \initialized(&out->status) &&
             \initialized(&out->checked);
         loop invariant goal_first: out->checked == 0 ==> out->seed == UINT32_MAX &&
@@ -491,32 +577,25 @@ static nc_clear_status choose_clear_goal(const nc_model *m, const double first[N
         loop invariant goal_scene: clear_scene((nc_scene*)scene,w,out);
         loop invariant goal_seed: clear_seed((nc_model*)m,(double*)first);
         loop invariant goal_results: clear_results((nc_model*)m,&w->results[0],count);
-        loop assigns s,rejected,pair,collision,finished,out->status,out->seed,out->collision,
-            out->pair,out->checked,w->kinematics,w->geometry;
+        loop assigns s,rejected,finished,out->status,out->seed,out->collision,out->pair,
+            out->checked,w->kinematics,w->geometry;
         loop variant UINT32_MAX - rejected;
     */
     while (s != UINT32_MAX) {
         /*@ ghost Ranked: ; */
         /*@ assert goal_index: s < count && w->results[s].status == NC_IK_CONVERGED; */
         /*@ assert goal_solution: clear_configuration((nc_model*)m,&w->results[s].q[0]); */
-        collision = nc_scene_check(m, scene, w->results[s].q, &w->kinematics, &w->geometry, &pair);
-        /*@ assert goal_clear: collision == NC_COLLISION_CLEAR ==> clear_certified((nc_model*)m,
-            &w->results[s].q[0],&w->kinematics,(nc_scene*)scene); */
-        /*@ ghost Checked: ; */
-        /*@ assert goal_sizes: collision == NC_COLLISION_CLEAR ==>
-            scene_sizes((nc_scene*)scene) && 1 <= m->count <= 16; */
-        finished = record_check(out, s, collision, pair);
-        /*@ assert record_doubles: clear_doubles_kept{Checked,Here}; */
-        /*@ assert record_model: clear_model_layout{Checked,Here}((nc_model*)m); */
-        /*@ assert record_scene: clear_scene_layout{Checked,Here}((nc_scene*)scene); */
-        /*@ assert goal_certified: collision == NC_COLLISION_CLEAR ==>
-            clear_certified((nc_model*)m,&w->results[s].q[0],&w->kinematics,(nc_scene*)scene); */
-        /*@ assert goal_outside: clear_outside_kept{Ranked,Here}(w); */
-        /*@ assert goal_results_kept: clear_results_kept{Ranked,Here}(w); */
-        /*@ assert goal_model_layout: clear_model_layout{Ranked,Here}((nc_model*)m); */
-        /*@ assert goal_scene_layout: clear_scene_layout{Ranked,Here}((nc_scene*)scene); */
+        /*@ assert goal_more: \forall integer t; 0 <= t < count &&
+            clear_bit(rejected | (1 << s),t) ==> w->results[t].status == NC_IK_CONVERGED; */
+        /*@ assert goal_more_counted: clear_bits(rejected | (1 << s),count) == out->checked+1; */
+        /*@ assert goal_room: out->checked < out->converged <= count; */
+        finished = check_solution(m, scene, s, w, out);
+        /*@ assert goal_kept: \forall integer t; 0 <= t < count ==>
+            w->results[t].status == \at(w->results[t].status,Ranked); */
+        /*@ assert goal_total_kept: out->converged == clear_converged(&w->results[0],count); */
         if (finished)
             return out->status;
+        /*@ assert goal_bit: (1 << s) <= UINT32_MAX; */
         rejected |= UINT32_C(1) << s;
         /*@ assert next_model: clear_model((nc_model*)m); */
         /*@ assert next_scene: clear_scene((nc_scene*)scene,w,out); */
@@ -524,6 +603,10 @@ static nc_clear_status choose_clear_goal(const nc_model *m, const double first[N
         /*@ assert next_results: clear_results((nc_model*)m,&w->results[0],count); */
         s = best_solution(m, w->results, count, rejected, first);
     }
+    /*@ assert all_exhausted: clear_exhausted(&w->results[0],count,rejected); */
+    /*@ assert all_counted: out->checked == out->converged; */
+    /*@ assert all_none: out->converged == 0 ==> (\forall integer t; 0 <= t < count ==>
+        w->results[t].status != NC_IK_CONVERGED); */
     out->status = out->converged ? NC_CLEAR_BLOCKED : NC_CLEAR_NO_CONVERGENCE;
     return out->status;
 }

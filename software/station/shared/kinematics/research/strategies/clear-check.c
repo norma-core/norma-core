@@ -25,6 +25,8 @@
       clear_default;
 */
 /*@ strategy clear_bit_values:
+      \tactic("Wp.range", \goal(lsl(1,s) <= 4294967295), \select(s), \param("inf",0), \param("sup",31),
+        \children(clear_smt)),
       \tactic("Wp.range", \goal(0 < lsl(1,s)), \select(s), \param("inf",0), \param("sup",31),
         \children(clear_smt)),
       clear_default;
@@ -56,7 +58,8 @@
 /*@ proof clear_bit_sum: clear_mask_grows; */
 /*@ proof clear_bit_values: clear_mask_bit; */
 /*@ proof clear_counting: clear_bits_empty, clear_bits_added, clear_bits_bounded,
-    clear_bits_converged, clear_converged_none; */
+    clear_bits_converged, clear_bits_below, clear_converged_bounded,
+    clear_converged_kept, clear_converged_none; */
 /*@ strategy clear_order:
       \prover("alt-ergo","cvc5","z3",4),
       \tactic("Wp.unfold", \goal(g:P_clear_best((..))), \select(g), \children(clear_order)),
@@ -277,3 +280,65 @@
 /*@ proof clear_shapes: clear_shapes_kept; */
 /*@ proof clear_pair: clear_pair_kept; */
 /*@ proof clear_evidence: clear_certified_kept; */
+/* The loop states differ only in the cells that a check may write. */
+/*@ strategy clear_state:
+      \tactic("Wp.unfold", \goal(g:P_clear_outside_kept((..))), \select(g), \children(clear_state)),
+      \tactic("Wp.unfold", \goal(g:P_clear_results_kept((..))), \select(g), \children(clear_state)),
+      \tactic("Wp.unfold", \goal(g:P_clear_doubles_kept((..))), \select(g), \children(clear_state)),
+      \tactic("Wp.unfold", \goal(g:P_clear_model_layout((..))), \select(g), \children(clear_state)),
+      \tactic("Wp.unfold", \goal(g:P_clear_scene_layout((..))), \select(g), \children(clear_state_scene)),
+      \tactic("Wp.unfold", \goal(g:P_clear_shape_layout((..))), \select(g), \children(clear_state)),
+      \prover("alt-ergo","cvc5","z3",3),
+      \tactic("Wp.split", \goal(g), \children(clear_state)),
+      clear_default;
+*/
+/*@ strategy clear_state_scene:
+      \tactic("Wp.unfold", \incontext(h:P_clear_scene((..))), \select(h), \children(clear_state_scene)),
+      \tactic("Wp.unfold", \pattern(P_scene_sizes((..))), \children(clear_state_scene)),
+      clear_state;
+*/
+/*@ strategy clear_state_apart:
+      \tactic("Wp.unfold", \incontext(h:P_clear_scene((..))), \select(h), \children(clear_state_apart)),
+      \tactic("Wp.unfold", \goal(g:P_scene_apart((..))), \select(g), \children(clear_state_apart)),
+      \prover("alt-ergo","cvc5","z3",3),
+      \tactic("Wp.split", \goal(g), \children(clear_state_apart)),
+      clear_default;
+*/
+/*@ strategy clear_state_inputs:
+      \tactic("Wp.unfold", \incontext(h:P_clear_model((..))), \select(h), \children(clear_state_inputs)),
+      \tactic("Wp.unfold", \incontext(h:P_model_quality((..))), \select(h), \children(clear_state_inputs)),
+      clear_default;
+*/
+/*@ strategy clear_state_candidate:
+      \tactic("Wp.unfold", \pattern(P_clear_candidate((..))), \children(clear_state_candidate)),
+      clear_state;
+*/
+/*@ strategy clear_state_kept:
+      \tactic("Wp.unfold", \incontext(h:P_clear_results_kept((..))), \select(h), \children(clear_state_kept)),
+      clear_state;
+*/
+/*@ proof clear_state: record_doubles, record_model, step_outside_kept, step_results_kept, step_model_kept,
+    goal_total_kept, goal_more, goal_more_counted, goal_room, all_counted, all_none, next_results; */
+/*@ proof clear_state_kept: goal_kept; */
+/*@ proof clear_state: start_outside; */
+/*@ proof clear_state_scene: start_scene_kept, record_scene, step_scene_kept; */
+/*@ proof clear_state_apart: goal_layout, goal_apart; */
+/*@ proof clear_state_inputs: goal_inputs; */
+/*@ proof clear_state_candidate: goal_index; */
+/*@ strategy clear_state_part:
+      \tactic("Wp.unfold", \pattern(P_clear_shape_apart((..))), \children(clear_state_part)),
+      \tactic("Wp.unfold", \pattern(P_scene_shape_apart((..))), \children(clear_state_part)),
+      \tactic("Wp.split", \goal(g), \children(clear_state_part)),
+      clear_default;
+*/
+/*@ proof clear_bit_values: goal_bit; */
+/*@ proof clear_state_part: clear_shape_part; */
+/*@ strategy clear_state_exhausted:
+      \tactic("Wp.unfold", \pattern(P_clear_exhausted((..))), \children(clear_state_exhausted)),
+      \prover("alt-ergo","cvc5","z3",4),
+      \tactic("Wp.split", \goal(g), \children(clear_state_exhausted)),
+      \tactic("Wp.unfold", \pattern(P_clear_candidate((..))), \children(clear_state_exhausted)),
+      clear_default;
+*/
+/*@ proof clear_state_exhausted: clear_exhausted_left, clear_exhausted_count; */
+/*@ proof clear_state_kept: clear_frame_total; */
