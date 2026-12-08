@@ -240,12 +240,23 @@ impl Enrollment {
         })
     }
 
-    fn connection_details(&self) -> ConnectionDetails {
-        let id: String = self
-            .station_id
+    fn station_id_hex(&self) -> String {
+        self.station_id
             .iter()
             .map(|byte| format!("{byte:02x}"))
-            .collect();
+            .collect()
+    }
+
+    pub(crate) fn direct_viewer_identity(&self) -> Option<(String, String)> {
+        let client = self.configuration.as_ref()?.relay()?;
+        Some((
+            client.origin.origin().ascii_serialization(),
+            self.station_id_hex(),
+        ))
+    }
+
+    fn connection_details(&self) -> ConnectionDetails {
+        let id = self.station_id_hex();
         let client = self.configuration.as_ref().and_then(|cfg| cfg.relay());
         let mut url = client
             .as_ref()

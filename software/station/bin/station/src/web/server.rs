@@ -2,7 +2,7 @@ use crate::cloud::enrollment::Enrollment;
 use crate::web::content_encoding;
 use bytes::Bytes;
 use http_body_util::{BodyExt, Empty, Full, combinators::BoxBody};
-use hyper::{Request, Response, body::Incoming};
+use hyper::{Method, Request, Response, StatusCode, body::Incoming, header};
 use hyper_util::rt::{TokioExecutor, TokioIo};
 use hyper_util::server::conn::auto;
 use normfs::NormFS;
@@ -73,6 +73,35 @@ pub(super) fn full<T: Into<Bytes>>(chunk: T) -> BoxBody<Bytes, hyper::Error> {
         .boxed()
 }
 
+fn viewer_page_request<B>(req: &Request<B>) -> bool {
+    req.uri().path() == "/" && matches!(*req.method(), Method::GET | Method::HEAD)
+}
+
+fn allow_cloud_viewer_check<B>(
+    response: &mut Response<B>,
+    caller: Option<&header::HeaderValue>,
+    identity: Option<(String, String)>,
+) {
+    if response.status() != StatusCode::OK {
+        return;
+    }
+    let headers = response.headers_mut();
+    headers.append(header::VARY, header::HeaderValue::from_static("Origin"));
+    let Some((origin, id)) = identity else { return };
+    let Some(allowed) = caller.filter(|value| value.as_bytes() == origin.as_bytes()) else {
+        return;
+    };
+    headers.insert(header::ACCESS_CONTROL_ALLOW_ORIGIN, allowed.clone());
+    headers.insert(
+        header::ACCESS_CONTROL_EXPOSE_HEADERS,
+        header::HeaderValue::from_static("X-Station-Id"),
+    );
+    headers.insert(
+        "x-station-id",
+        header::HeaderValue::from_str(&id).expect("hex station ID"),
+    );
+}
+
 struct WebServer {
     normfs: Arc<NormFS>,
     static_path_override: Option<PathBuf>,
@@ -123,6 +152,22 @@ impl WebServer {
     }
 
     async fn handle_client(
+        self: Arc<Self>,
+        req: Request<Incoming>,
+    ) -> Result<Response<BoxBody<Bytes, hyper::Error>>, Box<dyn Error + Send + Sync>> {
+        if viewer_page_request(&req) && !fastwebsockets::upgrade::is_upgrade_request(&req) {
+            let origin = req.headers().get(header::ORIGIN).cloned();
+            let identity = origin
+                .as_ref()
+                .and_then(|_| self.enrollment.direct_viewer_identity());
+            let mut response = self.serve_request(req).await?;
+            allow_cloud_viewer_check(&mut response, origin.as_ref(), identity);
+            return Ok(response);
+        }
+        self.serve_request(req).await
+    }
+
+    async fn serve_request(
         self: Arc<Self>,
         mut req: Request<Incoming>,
     ) -> Result<Response<BoxBody<Bytes, hyper::Error>>, Box<dyn Error + Send + Sync>> {
@@ -341,4 +386,71 @@ pub async fn start_server(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_configured_cloud_can_read_the_viewer_page_identity() {
+        let origin = "https://cloud.example";
+        let id = "11".repeat(32);
+        for (caller, configured, status, allowed) in [
+            (Some(origin), true, StatusCode::OK, true),
+            (Some(origin), true, StatusCode::NOT_FOUND, false),
+            (Some(origin), false, StatusCode::OK, false),
+            (
+                Some("https://cloud.example.invalid"),
+                true,
+                StatusCode::OK,
+                false,
+            ),
+            (None, true, StatusCode::OK, false),
+        ] {
+            let mut response = Response::builder()
+                .status(status)
+                .header(header::VARY, "Accept-Encoding")
+                .body(())
+                .unwrap();
+            let caller = caller.map(header::HeaderValue::from_static);
+            allow_cloud_viewer_check(
+                &mut response,
+                caller.as_ref(),
+                configured.then(|| (origin.to_owned(), id.clone())),
+            );
+            let headers = response.headers();
+            assert!(
+                headers
+                    .get_all(header::VARY)
+                    .iter()
+                    .any(|value| value == "Accept-Encoding")
+            );
+            if allowed {
+                assert_eq!(headers[header::ACCESS_CONTROL_ALLOW_ORIGIN], origin);
+                assert_eq!(
+                    headers[header::ACCESS_CONTROL_EXPOSE_HEADERS],
+                    "X-Station-Id"
+                );
+                assert_eq!(headers["x-station-id"], id.as_str());
+            } else {
+                assert!(!headers.contains_key("x-station-id"));
+                assert!(!headers.contains_key(header::ACCESS_CONTROL_ALLOW_ORIGIN));
+            }
+        }
+        for (method, path, eligible) in [
+            (Method::HEAD, "/", true),
+            (Method::GET, "/", true),
+            (Method::POST, "/", false),
+            (Method::GET, "/api/cloud-setup", false),
+            (Method::HEAD, "/logo.svg", false),
+        ] {
+            let request = Request::builder()
+                .method(method)
+                .uri(path)
+                .body(())
+                .unwrap();
+            assert_eq!(viewer_page_request(&request), eligible);
+        }
+    }
 }
