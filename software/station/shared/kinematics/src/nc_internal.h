@@ -2,6 +2,7 @@
 #define NC_INTERNAL_H
 #include "nc_ik.h"
 #include "nc_libm.h"
+#include "nc_trig.h"
 
 /*@ predicate pose_initialization_frame{Before,After}(nc_pose *out) =
       \forall char *p; \initialized{Before}(p) ==>
@@ -1267,4 +1268,113 @@ int nc_box_step_seeded(uint32_t n, nc_ik_workspace *w, const int guess[NC_IK_MAX
 
 /*@ check lemma acceptance_pose_numeric_symmetric{A,B}: \forall nc_pose *p;
       fk_pose_numeric_equal{A,B}(p) ==> fk_pose_numeric_equal{B,A}(p);
+*/
+
+/* Frama-C merges the inductive definition below only if this struct has a tag. */
+typedef struct pose_budget {
+    double rotation, position, travel;
+} pose_budget;
+
+/* A trace records the actual represented budget values and only the lower
+ * bounds already established by extend_budget. It is an inductive definition,
+ * not an assumption that the C loop constructs a trace. */
+/*@ predicate budget_trace_step(pose_budget before, real r, real p, real t,
+                              pose_budget after) =
+      (real)before.rotation+(1+(real)before.rotation)*r+
+        (1/70368744177664.0)*(1+(real)before.rotation)*(1+r) <= after.rotation &&
+      (real)before.position+(real)before.rotation*t+(1+(real)before.rotation)*p+
+        (1/70368744177664.0)*(1+(real)before.travel+(real)before.position+
+          (1+(real)before.rotation)*(t+p)) <= after.position &&
+      (real)before.travel+t <= after.travel;
+    predicate budget_trace_origin{L}(nc_pose *pose, pose_budget before, pose_budget after) =
+      \exists real r,t;
+        0 <= r && 0 <= t &&
+        (\forall integer i,j; 0 <= i < 3 && 0 <= j < 3 ==>
+          4*\abs(acceptance_row_inner(pose,i,j)-(i==j ? 1 : 0)) <= r) &&
+        \abs((real)pose->p[0])+\abs((real)pose->p[1])+\abs((real)pose->p[2]) <= t &&
+        budget_trace_step(before,r,0,t,after);
+    predicate budget_trace_motion(integer kind, real q, pose_budget before, pose_budget after) =
+      kind == 1 ? (\exists real p;
+        (1/70368744177664.0)*\abs(q)+1e-301 <= p &&
+        budget_trace_step(before,0,p,\abs(q),after)) :
+        budget_trace_step(before,1/1099511627776.0,0,0,after);
+*/
+/*@ inductive budget_trace_chain{L}(nc_model *model, double *q, integer n, pose_budget last) {
+      case budget_trace_empty{L}: \forall nc_model *model, double *q, pose_budget last;
+        last.rotation == 0 && last.position == 0 && last.travel == 0 ==>
+        budget_trace_chain(model,q,0,last);
+      case budget_trace_append{L}:
+        \forall nc_model *model, double *q, integer n, pose_budget before,middle,after;
+        0 <= n < model->count && n < 16 &&
+        budget_trace_chain(model,q,n,before) &&
+        budget_trace_origin(&model->joints[n].origin,before,middle) &&
+        budget_trace_motion(model->joints[n].kind,(real)q[n],middle,after) ==>
+        budget_trace_chain(model,q,n+1,after);
+    }
+*/
+/*@ predicate budget_trace_complete{L}(nc_model *model, double *q, integer n,
+                                      nc_pose *local, real rotation, real position) =
+      \exists pose_budget prefix,finished;
+        budget_trace_chain(model,q,n,prefix) &&
+        budget_trace_origin(local,prefix,finished) &&
+        rotation == (real)finished.rotation && position == (real)finished.position;
+*/
+
+/* Transport the executed chain budget across numerically equal inputs. */
+/*@ predicate budget_trace_inputs_match{A,B}(
+        nc_model *model, double *source, double *result) =
+      \at(model->count,A) == \at(model->count,B) &&
+      (\forall integer k; 0 <= k < \at(model->count,A) && k < 16 ==>
+         \at(model->joints[k].kind,A) == \at(model->joints[k].kind,B) &&
+         \at((real)source[k],A) == \at((real)result[k],B)) &&
+      (\forall integer k; 0 <= k < \at(model->count,A) && k < 16 ==>
+         \forall pose_budget before,after;
+           budget_trace_origin{A}(\at(&model->joints[k].origin,A),before,after) ==>
+           budget_trace_origin{B}(\at(&model->joints[k].origin,B),before,after));
+    predicate budget_trace_prefix_matches{A,B}(
+        nc_model *model, double *source, double *result, integer n) =
+      \forall pose_budget last;
+        budget_trace_chain{A}(model,source,n,last) ==>
+        budget_trace_chain{B}(model,result,n,last);
+*/
+
+/*@ predicate fk_trace_motion(nc_joint_kind kind, real x, real y, real z, real q, nc_pose d) =
+      (kind == NC_PRISMATIC && d.r[0] == 1 && d.r[1] == 0 && d.r[2] == 0 && d.r[3] == 0 && d.r[4] == 1 && d.r[5] == 0 && d.r[6] == 0 && d.r[7] == 0 && d.r[8] == 1 &&
+      \abs((real)d.p[0]-x*q) <= 3e-16*\abs(q)+1e-323 &&
+      \abs((real)d.p[1]-y*q) <= 3e-16*\abs(q)+1e-323 &&
+      \abs((real)d.p[2]-z*q) <= 3e-16*\abs(q)+1e-323) ||
+      (kind == NC_REVOLUTE && d.p[0] == 0 && d.p[1] == 0 && d.p[2] == 0 &&
+        (\exists real sw,cw; motion_trig_certificate(q,sw,cw) &&
+        \abs((real)d.r[0]-(cw+x*x*(1-cw))) <= 8e-15 &&
+        \abs((real)d.r[1]-(x*y*(1-cw)-z*sw)) <= 8e-15 &&
+        \abs((real)d.r[2]-(x*z*(1-cw)+y*sw)) <= 8e-15 &&
+        \abs((real)d.r[3]-(y*x*(1-cw)+z*sw)) <= 8e-15 &&
+        \abs((real)d.r[4]-(cw+y*y*(1-cw))) <= 8e-15 &&
+        \abs((real)d.r[5]-(y*z*(1-cw)-x*sw)) <= 8e-15 &&
+        \abs((real)d.r[6]-(z*x*(1-cw)-y*sw)) <= 8e-15 &&
+        \abs((real)d.r[7]-(z*y*(1-cw)+x*sw)) <= 8e-15 &&
+        \abs((real)d.r[8]-(cw+z*z*(1-cw))) <= 8e-15));
+*/
+
+/*@ predicate fk_trace_step(nc_pose before, nc_pose origin, nc_joint_kind kind,
+        real a, real b, real c, real q, nc_pose after) =
+      \exists nc_pose middle, delta; \exists real x,y,z;
+        fk_trace_axis(a,b,c,x,y,z) &&
+        fk_trace_motion(kind,x,y,z,q,delta) &&
+        fk_trace_compose(before,origin,middle) &&
+        fk_trace_compose(middle,delta,after);
+*/
+
+/*@ predicate fk_trace_initial_step(nc_pose origin,nc_joint_kind kind,
+        real a,real b,real c,real q,nc_pose after) =
+      \exists nc_pose before;
+        fk_trace_identity(before) && fk_trace_step(before,origin,kind,a,b,c,q,after);
+    predicate fk_trace_prefix{L}(nc_model *m,double *q,nc_ik_workspace *w,integer n) =
+      \forall integer j; 0 <= j < n ==>
+        (j == 0 ? fk_trace_initial_step(m->joints[j].origin,m->joints[j].kind,
+          (real)m->joints[j].axis[0],(real)m->joints[j].axis[1],(real)m->joints[j].axis[2],
+          (real)q[j],w->links[j]) :
+          fk_trace_step(w->links[j-1],m->joints[j].origin,m->joints[j].kind,
+          (real)m->joints[j].axis[0],(real)m->joints[j].axis[1],(real)m->joints[j].axis[2],
+          (real)q[j],w->links[j]));
 */

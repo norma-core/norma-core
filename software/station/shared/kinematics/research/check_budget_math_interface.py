@@ -106,9 +106,8 @@ LEAN_CONSTRUCTORS = """inductive BudgetTrace (count : ℕ) (origins : ℕ → CP
 
 
 def audit(csource, lean, raw_inductive):
-    if "typedefstruct{doublerotation,position,travel;}pose_budget;" not in compact(
-        csource
-    ):
+    fields = "typedefstructpose_budget{doublerotation,position,travel;}pose_budget;"
+    if fields not in compact(csource):
         raise ValueError("Represented budget fields differ")
     # No arbitrary renaming of a scalar state or error coefficient is allowed.
     if compact(scalar(cbody(csource, "budget_trace_step"))) != compact(
@@ -281,7 +280,10 @@ def main():
     # The header has a second Gram formula. Audit only the one used by the budget.
     shared = header.read_text()
     start = shared.index("/*@ logic real acceptance_row_inner{L}")
-    csource = cpath.read_text() + shared[start : shared.index("*/", start) + 2]
+    gram = shared[start : shared.index("*/", start) + 2]
+    start = shared.index("typedef struct pose_budget {")
+    end = shared.index("*/", shared.index("predicate budget_trace_complete{L}", start))
+    csource = cpath.read_text() + gram + shared[start : end + 2]
     result = audit(csource, leanpath.read_text(), raw)
     result["negative_controls"] = negative_controls(csource, leanpath.read_text(), raw)
     assert all(sha(Path(p)) == digest for p, digest in inputs.items())

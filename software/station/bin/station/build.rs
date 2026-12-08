@@ -31,6 +31,7 @@ fn build_kinematics() -> Result<()> {
         &core.join("include/nc_batch.h"),
         &core.join("src/nc_internal.h"),
         &core.join("src/nc_libm.h"),
+        &core.join("src/nc_trig.h"),
     ] {
         println!("cargo:rerun-if-changed={}", path.display());
     }

@@ -40,7 +40,7 @@ def proof_source(core, destination, selected, dependencies, negative):
         text = LEMMA.sub(set_mode, text)
         if re.search(r"\b(?:admit\s+lemma|axiom\s+\w+)\b", text):
             raise ValueError(f"Unproved logical assumptions in {path}")
-        if negative and path.name == "nc_acceptance.c":
+        if negative and path.name == "nc_internal.h":
             if text.count(MISSING_MATCH) != 1:
                 raise ValueError(
                     "The negative control must remove one joint-equality premise"

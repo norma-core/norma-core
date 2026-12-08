@@ -178,73 +178,6 @@ static double translation_bound(const nc_pose *pose) {
     return nc_upper_add(nc_upper_add(fabs(pose->p[0]), fabs(pose->p[1])), fabs(pose->p[2]));
 }
 
-typedef struct {
-    double rotation, position, travel;
-} pose_budget;
-
-/* A trace records the actual represented budget values and only the lower
- * bounds already established by extend_budget. It is an inductive definition,
- * not an assumption that the C loop constructs a trace. */
-/*@ predicate budget_trace_step(pose_budget before, real r, real p, real t,
-                              pose_budget after) =
-      (real)before.rotation+(1+(real)before.rotation)*r+
-        (1/70368744177664.0)*(1+(real)before.rotation)*(1+r) <= after.rotation &&
-      (real)before.position+(real)before.rotation*t+(1+(real)before.rotation)*p+
-        (1/70368744177664.0)*(1+(real)before.travel+(real)before.position+
-          (1+(real)before.rotation)*(t+p)) <= after.position &&
-      (real)before.travel+t <= after.travel;
-    predicate budget_trace_origin{L}(nc_pose *pose, pose_budget before, pose_budget after) =
-      \exists real r,t;
-        0 <= r && 0 <= t &&
-        (\forall integer i,j; 0 <= i < 3 && 0 <= j < 3 ==>
-          4*\abs(acceptance_row_inner(pose,i,j)-(i==j ? 1 : 0)) <= r) &&
-        \abs((real)pose->p[0])+\abs((real)pose->p[1])+\abs((real)pose->p[2]) <= t &&
-        budget_trace_step(before,r,0,t,after);
-    predicate budget_trace_motion(integer kind, real q, pose_budget before, pose_budget after) =
-      kind == 1 ? (\exists real p;
-        (1/70368744177664.0)*\abs(q)+1e-301 <= p &&
-        budget_trace_step(before,0,p,\abs(q),after)) :
-        budget_trace_step(before,1/1099511627776.0,0,0,after);
-*/
-/*@ inductive budget_trace_chain{L}(nc_model *model, double *q, integer n, pose_budget last) {
-      case budget_trace_empty{L}: \forall nc_model *model, double *q, pose_budget last;
-        last.rotation == 0 && last.position == 0 && last.travel == 0 ==>
-        budget_trace_chain(model,q,0,last);
-      case budget_trace_append{L}:
-        \forall nc_model *model, double *q, integer n, pose_budget before,middle,after;
-        0 <= n < model->count && n < 16 &&
-        budget_trace_chain(model,q,n,before) &&
-        budget_trace_origin(&model->joints[n].origin,before,middle) &&
-        budget_trace_motion(model->joints[n].kind,(real)q[n],middle,after) ==>
-        budget_trace_chain(model,q,n+1,after);
-    }
-*/
-/*@ predicate budget_trace_complete{L}(nc_model *model, double *q, integer n,
-                                      nc_pose *local, real rotation, real position) =
-      \exists pose_budget prefix,finished;
-        budget_trace_chain(model,q,n,prefix) &&
-        budget_trace_origin(local,prefix,finished) &&
-        rotation == (real)finished.rotation && position == (real)finished.position;
-*/
-
-/* Transport the executed chain budget across numerically equal inputs. */
-/*@ predicate budget_trace_inputs_match{A,B}(
-        nc_model *model, double *source, double *result) =
-      \at(model->count,A) == \at(model->count,B) &&
-      (\forall integer k; 0 <= k < \at(model->count,A) && k < 16 ==>
-         \at(model->joints[k].kind,A) == \at(model->joints[k].kind,B) &&
-         \at((real)source[k],A) == \at((real)result[k],B)) &&
-      (\forall integer k; 0 <= k < \at(model->count,A) && k < 16 ==>
-         \forall pose_budget before,after;
-           budget_trace_origin{A}(\at(&model->joints[k].origin,A),before,after) ==>
-           budget_trace_origin{B}(\at(&model->joints[k].origin,B),before,after));
-    predicate budget_trace_prefix_matches{A,B}(
-        nc_model *model, double *source, double *result, integer n) =
-      \forall pose_budget last;
-        budget_trace_chain{A}(model,source,n,last) ==>
-        budget_trace_chain{B}(model,result,n,last);
-*/
-
 /*@ check lemma budget_trace_chain_retarget{A,B}:
       \forall nc_model *model, double *source, double *result, integer n;
         0 <= n <= 16 && budget_trace_inputs_match{A,B}(model,source,result) ==>
@@ -432,7 +365,7 @@ double nc_pose_rotation_bound(const nc_pose *pose) {
  * FK composition is a separate required proof; it is not assumed by this contract. */
 /*@ requires \valid_read(model) && \initialized(&model->count);
     requires 1 <= model->count <= 16;
-    requires \forall integer k; 0 <= k < model->count ==>
+    requires geometry_origins_ready: \forall integer k; 0 <= k < model->count ==>
         \initialized(&model->joints[k].kind) &&
         \initialized(model->joints[k].origin.r+(0..8)) &&
         \initialized(model->joints[k].origin.p+(0..2)) &&

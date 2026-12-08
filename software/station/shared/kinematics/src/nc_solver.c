@@ -22,31 +22,13 @@ extern double sqrt(double x);
 #endif
 
 #include "nc_libm.h"
+#include "nc_trig.h"
 /* Benchmark-only paired trigonometric kernel; not shipped or proved.
  * Independent Taylor implementation, not copied from SLEEF/CORE-MATH.
  * RNE binary64, gradual underflow, no contraction or fast-math required.
  * Restrict custom reduction to |q| <= represented pi; retain libc otherwise.
  * Coefficients are nearest binary64 representations of +/-1/n!.
  */
-/*@ logic real kernel_sine_poly(real r) =
-      \let z = r*r;
-      r+r*z*(-1.0/6+z*(1.0/120+z*(-1.0/5040+z*(1.0/362880+
-      z*(-1.0/39916800+z*(1.0/6227020800+z*(-1.0/1307674368000+
-      z*(1.0/355687428096000))))))));
-    logic real kernel_cosine_h16(real t) = 1.0/20922789888000;
-    logic real kernel_cosine_h14(real t) = -1.0/87178291200+t*(1.0/20922789888000);
-    logic real kernel_cosine_h12(real t) = 1.0/479001600+t*(-1.0/87178291200+t*(1.0/20922789888000));
-    logic real kernel_cosine_h10(real t) = -1.0/3628800+t*(1.0/479001600+t*(-1.0/87178291200+t*(1.0/20922789888000)));
-    logic real kernel_cosine_h8(real t) = 1.0/40320+t*(-1.0/3628800+t*(1.0/479001600+t*(-1.0/87178291200+t*(1.0/20922789888000))));
-    logic real kernel_cosine_h6(real t) = -1.0/720+t*(1.0/40320+t*(-1.0/3628800+t*(1.0/479001600+t*(-1.0/87178291200+t*(1.0/20922789888000)))));
-    logic real kernel_cosine_h4(real t) = 1.0/24+t*(-1.0/720+t*(1.0/40320+t*(-1.0/3628800+t*(1.0/479001600+t*(-1.0/87178291200+t*(1.0/20922789888000))))));
-    logic real kernel_cosine_h2(real t) = -1.0/2+t*(1.0/24+t*(-1.0/720+t*(1.0/40320+t*(-1.0/3628800+t*(1.0/479001600+t*(-1.0/87178291200+t*(1.0/20922789888000)))))));
-    logic real kernel_cosine_tail(real z) =
-      -1.0/2+z*(1.0/24+z*(-1.0/720+z*(1.0/40320+
-      z*(-1.0/3628800+z*(1.0/479001600+z*(-1.0/87178291200+
-      z*(1.0/20922789888000)))))));
-    logic real kernel_cosine_poly(real r) = 1+r*r*kernel_cosine_tail(r*r);
-*/
 /*@
     logic double kernel_sine_fp(double r, double z) = \add_double(r,\mul_double(\mul_double(r,z),\add_double((double)(-0.1666666666666666574148081281236954964697360992431640625),\mul_double(z,\add_double((double)(0.00833333333333333321768510160154619370587170124053955078125),\mul_double(z,\add_double((double)(-0.0001984126984126984125263171154784913596813566982746124267578125),\mul_double(z,\add_double((double)(0.000002755731922398589251095059327045788677423843182623386383056640625),\mul_double(z,\add_double((double)(-0.0000000250521083854417202238661793213536643776251366944052278995513916015625),\mul_double(z,\add_double((double)(0.0000000001605904383682161334086291829494519585452838583705670316703617572784423828125),\mul_double(z,\add_double((double)(-0.000000000000764716373181981640551384421244277041630581226439034026043373160064220428466796875),\mul_double(z,(double)(0.0000000000000028114572543455205981105182743959940509838606355341728004759715986438095569610595703125)))))))))))))))));
     logic double kernel_cosine_tail_fp(double z) = \add_double((double)(-0.5),\mul_double(z,\add_double((double)(0.041666666666666664353702032030923874117434024810791015625),\mul_double(z,\add_double((double)(-0.00138888888888888894189432843262466121814213693141937255859375),\mul_double(z,\add_double((double)(0.0000248015873015873015657896394348114199601695872843265533447265625),\mul_double(z,\add_double((double)(-0.000000275573192239858882757858569989561914326259284280240535736083984375),\mul_double(z,\add_double((double)(0.000000002087675698786810018655514943446138698135428057867102324962615966796875),\mul_double(z,\add_double((double)(-0.00000000001147074559772972450729657045037464453175746204038887299248017370700836181640625),\mul_double(z,(double)(0.0000000000000477947733238738525344615263277673151019113266524396266277108225040137767791748046875)))))))))))))));
@@ -161,29 +143,6 @@ static inline void bounded_trig_store(double *sine, double *cosine, double s, do
     *cosine = c;
 }
 
-/*@
-    logic real kernel_reduced_angle(real a) =
-      a <= 0.78539816339744827899949086713604629039764404296875 ? a :
-      a <= 2.35619449019234483699847260140813887119293212890625 ? (real)\sub_double(\sub_double((double)a,(double)(1.5707963267948965579989817342720925807952880859375)),(double)(0.0000000000000000612323399573676603586882014729198302312846062338790031898128063403419218957424163818359375)) :
-      (real)\sub_double(\sub_double((double)a,(double)(3.141592653589793115997963468544185161590576171875)),(double)(0.000000000000000122464679914735320717376402945839660462569212467758006379625612680683843791484832763671875));
-    logic real kernel_positive_sine_reference(real a) =
-      \let r = kernel_reduced_angle(a);
-      a <= 0.78539816339744827899949086713604629039764404296875 ? kernel_sine_poly(r) :
-      a <= 2.35619449019234483699847260140813887119293212890625 ? kernel_cosine_poly(r) : -kernel_sine_poly(r);
-    logic real kernel_positive_cosine_reference(real a) =
-      \let r = kernel_reduced_angle(a);
-      a <= 0.78539816339744827899949086713604629039764404296875 ? kernel_cosine_poly(r) :
-      a <= 2.35619449019234483699847260140813887119293212890625 ? -kernel_sine_poly(r) : -kernel_cosine_poly(r);
-    logic real kernel_sine_reference(real q) =
-      \abs(q) > 3.141592653589793115997963468544185161590576171875 ? nc_libm_sin(q) :
-      \abs(q) < 0.000000007450580596923828125 ? q :
-      q < 0 ? -kernel_positive_sine_reference(\abs(q)) :
-      kernel_positive_sine_reference(\abs(q));
-    logic real kernel_cosine_reference(real q) =
-      \abs(q) > 3.141592653589793115997963468544185161590576171875 ? nc_libm_cos(q) :
-      \abs(q) < 0.000000007450580596923828125 ? 1 :
-      kernel_positive_cosine_reference(\abs(q));
-*/
 /*@ ghost
 /@ requires \is_finite(x);
    terminates \true; exits \false; assigns \nothing;
@@ -490,45 +449,6 @@ void nc_ik_options_default(nc_ik_options *o) {
         o->max_step[i] = 0.25;
 }
 
-/* Actual trig witnesses preserve the original Rodrigues rounding budget. */
-/*@ predicate motion_trig_certificate(real q, real s, real c) =
-      -1 <= s <= 1 &&
-      -1 <= c <= 1 &&
-      (0.000000007450580596923828125 <= \abs(q) <= 3.141592653589793115997963468544185161590576171875 ==>
-      -0.786 <= kernel_reduced_angle(\abs(q)) <= 0.786) &&
-      (0.000000007450580596923828125 <= \abs(q) <= 0.78539816339744827899949086713604629039764404296875 ==>
-      kernel_reduced_angle(\abs(q)) == \abs(q)) &&
-      (0.78539816339744827899949086713604629039764404296875 < \abs(q) <= 2.35619449019234483699847260140813887119293212890625 ==>
-      \abs(kernel_reduced_angle(\abs(q)) - (\abs(q)-(1.5707963267948965579989817342720925807952880859375+0.0000000000000000612323399573676603586882014729198302312846062338790031898128063403419218957424163818359375))) <= 1e-15) &&
-      (2.35619449019234483699847260140813887119293212890625 < \abs(q) <= 3.141592653589793115997963468544185161590576171875 ==>
-      \abs(kernel_reduced_angle(\abs(q)) - (\abs(q)-(3.141592653589793115997963468544185161590576171875+0.000000000000000122464679914735320717376402945839660462569212467758006379625612680683843791484832763671875))) <= 1e-15) &&
-      (\abs(q) > 3.141592653589793115997963468544185161590576171875 ==>
-      \abs(nc_libm_sin(q)-nc_ideal_sin(q)) <= 1e-14 &&
-      \abs(nc_libm_cos(q)-nc_ideal_cos(q)) <= 1e-14) &&
-      (\abs(q) > 3.141592653589793115997963468544185161590576171875 ==>
-      s == nc_libm_sin(q) && c == nc_libm_cos(q)) &&
-      (\abs(q) < 0.000000007450580596923828125 ==>
-      s == q && c == 1) &&
-      (\abs(s-kernel_sine_reference(q)) <= 1e-15) &&
-      (\abs(c-kernel_cosine_reference(q)) <= 1e-15);
-*/
-/*@ predicate fk_trace_motion(nc_joint_kind kind, real x, real y, real z, real q, nc_pose d) =
-      (kind == NC_PRISMATIC && d.r[0] == 1 && d.r[1] == 0 && d.r[2] == 0 && d.r[3] == 0 && d.r[4] == 1 && d.r[5] == 0 && d.r[6] == 0 && d.r[7] == 0 && d.r[8] == 1 &&
-      \abs((real)d.p[0]-x*q) <= 3e-16*\abs(q)+1e-323 &&
-      \abs((real)d.p[1]-y*q) <= 3e-16*\abs(q)+1e-323 &&
-      \abs((real)d.p[2]-z*q) <= 3e-16*\abs(q)+1e-323) ||
-      (kind == NC_REVOLUTE && d.p[0] == 0 && d.p[1] == 0 && d.p[2] == 0 &&
-        (\exists real sw,cw; motion_trig_certificate(q,sw,cw) &&
-        \abs((real)d.r[0]-(cw+x*x*(1-cw))) <= 8e-15 &&
-        \abs((real)d.r[1]-(x*y*(1-cw)-z*sw)) <= 8e-15 &&
-        \abs((real)d.r[2]-(x*z*(1-cw)+y*sw)) <= 8e-15 &&
-        \abs((real)d.r[3]-(y*x*(1-cw)+z*sw)) <= 8e-15 &&
-        \abs((real)d.r[4]-(cw+y*y*(1-cw))) <= 8e-15 &&
-        \abs((real)d.r[5]-(y*z*(1-cw)-x*sw)) <= 8e-15 &&
-        \abs((real)d.r[6]-(z*x*(1-cw)-y*sw)) <= 8e-15 &&
-        \abs((real)d.r[7]-(z*y*(1-cw)+x*sw)) <= 8e-15 &&
-        \abs((real)d.r[8]-(cw+z*z*(1-cw))) <= 8e-15));
-*/
 /*@ check lemma trace_motion_congruence: \forall nc_joint_kind kind; \forall real x,y,z,q; \forall nc_pose a,b;
       fk_trace_motion(kind,x,y,z,q,a) && fk_trace_equal(a,b) ==> fk_trace_motion(kind,x,y,z,q,b);
 */
@@ -694,14 +614,6 @@ static inline void fk_store_link(nc_pose *out, const nc_pose *source) {
       fk_trace_axis(a,b,c,x,y,z) && fk_trace_motion(kind,x,y,z,q,delta) &&
       fk_trace_compose(before,origin,middle) && fk_trace_compose(middle,delta,after);
 */
-/*@ predicate fk_trace_step(nc_pose before, nc_pose origin, nc_joint_kind kind,
-        real a, real b, real c, real q, nc_pose after) =
-      \exists nc_pose middle, delta; \exists real x,y,z;
-        fk_trace_axis(a,b,c,x,y,z) &&
-        fk_trace_motion(kind,x,y,z,q,delta) &&
-        fk_trace_compose(before,origin,middle) &&
-        fk_trace_compose(middle,delta,after);
-*/
 /*@ check lemma trace_step_congruence: \forall nc_pose before,origin,after,new_before,new_origin,new_after;
       \forall nc_joint_kind kind; \forall real a,b,c,q;
       fk_trace_step(before,origin,kind,a,b,c,q,after) &&
@@ -723,19 +635,6 @@ static void fk_trace_join(nc_pose before,nc_pose origin,nc_pose middle,nc_pose d
     nc_joint_kind kind,double a,double b,double c,double q,double x,double y,double z) {}
 */
 
-/*@ predicate fk_trace_initial_step(nc_pose origin,nc_joint_kind kind,
-        real a,real b,real c,real q,nc_pose after) =
-      \exists nc_pose before;
-        fk_trace_identity(before) && fk_trace_step(before,origin,kind,a,b,c,q,after);
-    predicate fk_trace_prefix{L}(nc_model *m,double *q,nc_ik_workspace *w,integer n) =
-      \forall integer j; 0 <= j < n ==>
-        (j == 0 ? fk_trace_initial_step(m->joints[j].origin,m->joints[j].kind,
-          (real)m->joints[j].axis[0],(real)m->joints[j].axis[1],(real)m->joints[j].axis[2],
-          (real)q[j],w->links[j]) :
-          fk_trace_step(w->links[j-1],m->joints[j].origin,m->joints[j].kind,
-          (real)m->joints[j].axis[0],(real)m->joints[j].axis[1],(real)m->joints[j].axis[2],
-          (real)q[j],w->links[j]));
-*/
 /*@ check lemma trace_prefix_extend{L}: \forall nc_model *m,double *q,nc_ik_workspace *w,integer n;
       0 <= n < 16 && fk_trace_prefix(m,q,w,n) &&
       (n == 0 ? fk_trace_initial_step(m->joints[n].origin,m->joints[n].kind,

@@ -25,7 +25,7 @@ def check_inductive(data, core):
     assert len(data["declarations"]) == 1
     definition = data["declarations"][0]
     assert definition["name"] == "budget_trace_chain"
-    assert Path(definition["file"]) == core / "src/nc_acceptance.c"
+    assert Path(definition["file"]) == core / "src/nc_internal.h"
     assert len(definition["cases"]) == 2
     empty, append = definition["cases"]
     for case in (empty, append):
@@ -79,7 +79,7 @@ def main():
     raw, log = build / "inductive.json", build / "commands.log"
     sources = sorted(core.glob("src/*.c"))
     tracked = sources + sorted(core.glob("src/*.h")) + sorted(core.glob("include/*.h"))
-    assert len(tracked) == 9
+    assert core / "src/nc_acceptance.c" in sources
     inputs = {str(p): sha(p) for p in [Path(__file__), original, *tracked]}
     commands = [
         [
