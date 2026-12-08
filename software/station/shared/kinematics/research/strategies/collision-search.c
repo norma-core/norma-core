@@ -5,9 +5,9 @@
       \tactic("Wp.filter", \children(search_smt)),
       search_smt;
 */
-/*@ strategy kept_smt: \prover("alt-ergo",15), \prover("z3","cvc5",5); */
+/*@ strategy kept_smt: \prover("alt-ergo",60), \prover("z3","cvc5",5); */
 /*@ strategy kept_parts: kept_smt, \tactic("Wp.split", \goal(g), \children(kept_part)); */
-/*@ strategy kept_bound_smt: \prover("alt-ergo",20); */
+/*@ strategy kept_bound_smt: \prover("alt-ergo",60); */
 /*@ strategy kept_bound_parts: \tactic("Wp.split", \goal(g), \children(kept_bound_smt)), kept_bound_smt; */
 /*@ strategy kept_bound:
       \tactic("Wp.unfold", \goal(g:P_rotation_bounded((..))), \select(g), \children(kept_bound_parts)),
@@ -18,7 +18,7 @@
         \select(h), \children(kept_bound)),
       \tactic("Wp.unfold", \goal(P_translation_bounded(memcpy(memcpy(before,d1,u1,s1,n1),d2,u2,s2,n2),t,b)), \incontext(h:P_translation_bounded(before,t,b)),
         \select(h), \children(kept_bound)),
-      \prover("alt-ergo",20);
+      \prover("alt-ergo",60);
 */
 /*@ strategy kept_pose:
       \tactic("Wp.unfold", \goal(P_search_pose(i,m,memcpy(before,d1,u1,s1,n1),t)),

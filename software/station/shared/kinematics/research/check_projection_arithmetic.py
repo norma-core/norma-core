@@ -23,6 +23,31 @@ LEMMAS = (
     "collision_norm_squared_sum_bound",
     "collision_norm_axis_bound",
 ) + CROSS_LEMMAS
+SHAPE_PROJECTION_STRATEGY = HERE / "strategies/shape-projection.c"
+SHAPE_PROJECTION = (
+    "confirm_projection_gram",
+    "project_rotation_column",
+    "project_local_box",
+    "project_local_cylinder",
+    "project_local_vertex",
+    "project_local_round_shape",
+    "project_local_convex",
+    "project_uncertainty_padding",
+    "project_local_shape",
+    "project_local_components",
+    "project_add_uncertainty",
+    "map_projection_columns",
+    "map_projection_gram_entry",
+    "map_projection_gram",
+    "map_projection_pose",
+    "pack_projection_certificate",
+    "confirm_projection_allowance",
+    "project_position_upper",
+    "shape_projection_upper",
+    "sum_anchor_projections",
+    "pack_anchor_pair",
+    "separating_projection_certified",
+)
 FUNCTIONS = (
     "choose_triangle",
     "plan_triangle",
@@ -38,6 +63,7 @@ FUNCTIONS = (
     "seed_collision_search",
     "step_collision_search",
     "search_collision_direction",
+    *SHAPE_PROJECTION,
     "nc_upper_add",
     "nc_upper_mul",
     "nc_dot",
@@ -104,6 +130,11 @@ TRANSFER_LEMMAS = (
     "search_numeric_transfer",
     "search_vertex_transfer",
 )
+SOLVER_SECONDS = {
+    "choose_triangle": "4",
+    "collision_seed_axis": "45",
+    "append_simplex_point": "45",
+}
 TRIANGLE_FUNCTIONS = {"choose_triangle", "plan_triangle", "triangle"}
 TETRAHEDRON_UPDATES = {"tetrahedron_reduction", "tetrahedron"}
 SEARCH_COMPONENTS = {
@@ -152,9 +183,9 @@ def run(
         "non-finite",
         "-warn-unsigned-overflow",
         "-wp-timeout",
-        "4" if function == "choose_triangle" else "15",
+        SOLVER_SECONDS.get(function, "15"),
         "-wp-par",
-        "4" if function in COLLISION_SEARCH else "2",
+        "4" if function in (*COLLISION_SEARCH, *SHAPE_PROJECTION) else "2",
         "-wp-unfold-assigns",
         "2",
         "-wp-split",
@@ -267,6 +298,21 @@ def run(
             ]
         )
         provers = "qed,tip"
+    if function in SHAPE_PROJECTION:
+        command.extend(
+            [
+                str(SHAPE_PROJECTION_STRATEGY),
+                "-wp-script",
+                "init",
+                "-wp-strategy",
+                "projection_default",
+                "-wp-auto-depth",
+                "40",
+                "-wp-auto-width",
+                "200",
+            ]
+        )
+        provers = "qed,tip"
     if not tactics:
         provers = "qed,alt-ergo,z3,cvc5"
     command.extend(["-wp-prover", provers])
@@ -281,7 +327,7 @@ def run(
     limit = 180
     if function in TRIANGLE_FUNCTIONS:
         limit = 300
-    if function in COLLISION_SEARCH:
+    if function in (*COLLISION_SEARCH, *SHAPE_PROJECTION):
         limit = 900
     with log.open("w") as stream:
         try:
@@ -438,6 +484,7 @@ def main():
         )
     )
     # Updates keep the newest support point. An exhausted search proposes nothing.
+    # Projections include pose uncertainty. Separation needs a negative sum.
     mutations = {
         "triangle": (
             "triangle_newest_point",
@@ -455,6 +502,16 @@ def main():
             "      return status;\n  }\n  return NC_DIRECTION_PROPOSED;",
         ),
     }
+    mutations["project_add_uncertainty"] = (
+        "final_projection_coverage",
+        "  return projection_add_upper(projected, padded);",
+        "  return projection_add_upper(projected, 0.0);",
+    )
+    mutations["separating_projection_certified"] = (
+        "negative_anchor_upper",
+        "  if (!(projection_sum < 0.0))",
+        "  if (!(projection_sum < 1.0))",
+    )
     mutants = {}
     for name, (_, original_text, mutated_text) in mutations.items():
         if text.count(original_text) != 1:
@@ -475,6 +532,7 @@ def main():
         TRIANGLE_STRATEGY,
         SIMPLEX_SEARCH_STRATEGY,
         COLLISION_SEARCH_STRATEGY,
+        SHAPE_PROJECTION_STRATEGY,
         negative_triangle,
         *mutants.values(),
         negative_support,
@@ -578,6 +636,7 @@ def main():
                 [path if source == collision else source for source in sources],
                 name,
                 mutations[name][0],
+                "assert" if name == "separating_projection_certified" else "ensures",
                 tactics=False,
             )
             for label, path in (("original", collision), ("mutated", mutated))
@@ -615,7 +674,7 @@ def main():
         "lemmas": arithmetic,
         "paired_shape_initialization": shape_frame,
         "repeated_point_prefix": repeat_prefix,
-        "search_transfers": transfers,
+        "standalone_lemmas": transfers,
         "functions": results,
         "dot_wrong_component": {"rejected": negative_rejected, **negative_result},
         "convex_support_minimum": {

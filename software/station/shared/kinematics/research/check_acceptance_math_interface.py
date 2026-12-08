@@ -53,7 +53,7 @@ def check_sources(header, c, lean):
         require(compact(lean_body(lean, lname)) == compact(translated), lname)
     expected_row = "(real)p->r[3*i]*p->r[3*j] + (real)p->r[3*i+1]*p->r[3*j+1] + (real)p->r[3*i+2]*p->r[3*j+2]"
     require(
-        compact(c_body(c, "acceptance_row_inner", "logic real"))
+        compact(c_body(header, "acceptance_row_inner", "logic real"))
         == compact(expected_row),
         "Acceptance representation differs",
     )

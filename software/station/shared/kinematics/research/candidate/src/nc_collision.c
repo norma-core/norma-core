@@ -1096,97 +1096,819 @@ static double projection_dot_upper(const double a[3], const double b[3]) {
   return upper;
 }
 
-static int shape_projection_upper(const nc_shape *s, const nc_pose *t,
-                                  const double direction[3], double rotation_error,
-                                  double position_error, double *bound) {
-  double d[3], errors[3], column[3];
-  double local = 0.0, radius = 0.0, direction_error, padding;
-  uint32_t i, j;
-  if (!isfinite(rotation_error) || rotation_error < 0.0 || rotation_error > 1.0 ||
-      !isfinite(position_error) || position_error < 0.0 || position_error > 1e9)
-    return 0;
-  for (i = 0; i < 3; i++) {
-    if (!isfinite(direction[i]) || fabs(direction[i]) > 2.0)
-      return 0;
-  }
-  for (i = 0; i < 3; i++) {
-    for (j = 0; j < 3; j++)
-      column[j] = t->r[3u * j + i];
-    d[i] = nc_dot(column, direction);
-    errors[i] = projection_dot_error(column, direction);
-  }
-  if (s->kind == NC_BOX) {
-    for (i = 0; i < 3; i++)
-      local = nc_upper_add(local, nc_upper_mul(s->half_extents[i], fabs(d[i])));
-    radius = nc_upper_norm(s->half_extents);
-  } else if (s->kind == NC_CYLINDER) {
-    const double radial[3] = {d[0], d[1], 0.0};
-    const double extents[3] = {s->radius, s->half_extents[2], 0.0};
-    local = nc_upper_add(nc_upper_mul(s->radius, nc_upper_norm(radial)),
-                         nc_upper_mul(s->half_extents[2], fabs(d[2])));
-    radius = nc_upper_norm(extents);
-  } else if (s->kind == NC_CONVEX) {
-    if (!projection_vector_bounded(s->mesh.vertices[0]))
-      return 0;
-    local = projection_dot_upper(d, s->mesh.vertices[0]);
-    radius = nc_upper_norm(s->mesh.vertices[0]);
-    for (i = 1; i < s->mesh.vertex_count; i++) {
-      double next, next_radius;
-      if (!projection_vector_bounded(s->mesh.vertices[i]))
-        return 0;
-      next = projection_dot_upper(d, s->mesh.vertices[i]);
-      next_radius = nc_upper_norm(s->mesh.vertices[i]);
-      if (next > local)
-        local = next;
-      if (next_radius > radius)
-        radius = next_radius;
-    }
-  } else if (s->kind == NC_SPHERE || s->kind == NC_CAPSULE) {
-    if (!projection_vector_bounded(s->a))
-      return 0;
-    local = projection_dot_upper(d, s->a);
-    radius = nc_upper_norm(s->a);
-    if (s->kind == NC_CAPSULE) {
-      double next, next_radius;
-      if (!projection_vector_bounded(s->b))
-        return 0;
-      next = projection_dot_upper(d, s->b);
-      next_radius = nc_upper_norm(s->b);
-      if (next > local)
-        local = next;
-      if (next_radius > radius)
-        radius = next_radius;
-    }
-    local =
-        projection_add_upper(local, nc_upper_mul(s->radius, nc_upper_norm(d)));
-    radius = nc_upper_add(radius, s->radius);
-  } else {
-    return 0;
-  }
-  /* ||R_polar^T d - computed(R^T d)|| is bounded by the matrix
-   * uncertainty times ||d|| plus the three dot-product rounding errors. */
-  direction_error = nc_upper_add(
-      nc_upper_norm(errors),
-      nc_upper_mul(nc_upper_add(nc_pose_rotation_bound(t), rotation_error),
-                     nc_upper_norm(direction)));
-  padding = nc_upper_add(nc_upper_mul(radius, direction_error),
-                         nc_upper_mul(position_error, nc_upper_norm(direction)));
-  *bound = projection_add_upper(
-      projection_add_upper(local, projection_dot_upper(t->p, direction)),
-      padding);
-  return isfinite(*bound);
+/*@ logic real exact_column_components{L}(nc_pose *t,integer k,real ux,real uy,real uz) =
+        (real)t->r[k]*ux+(real)t->r[3+k]*uy+(real)t->r[6+k]*uz;
+*/
+/*@ logic real projection_exact_column{L}(nc_pose *t,double *u,integer k) =
+        exact_column_components(t,k,(real)u[0],(real)u[1],(real)u[2]);
+*/
+/*@ requires i < 3;
+    requires \valid_read(t) && \initialized(t->r+(0..8));
+    requires rotation_bounded(t,2);
+    requires \valid_read(direction+(0..2)) && \initialized(direction+(0..2));
+    requires \forall integer k; 0 <= k < 3 ==>
+        \is_finite(direction[k]) && -2 <= direction[k] <= 2;
+    terminates \true; exits \false; assigns \nothing;
+    ensures \is_finite(\result) && -13 <= \result <= 13;
+    ensures column_error:
+        \abs((real)\result-projection_exact_column((nc_pose*)t,(double*)direction,i)) <= 4.9e-15;
+*/
+static double project_rotation_column(const nc_pose *t, const double direction[3], uint32_t i) {
+  /*@ assert rotation_column_inputs:
+        \is_finite(t->r[i]) && -2 <= t->r[i] <= 2 &&
+        \is_finite(t->r[3+i]) && -2 <= t->r[3+i] <= 2 &&
+        \is_finite(t->r[6+i]) && -2 <= t->r[6+i] <= 2; */
+  const double column[3] = {t->r[i], t->r[3u + i], t->r[6u + i]};
+  /*@ assert column_products: projection_abs_products((double*)column,(double*)direction,3) ==
+        \abs((real)column[0]*direction[0])+\abs((real)column[1]*direction[1])+
+        \abs((real)column[2]*direction[2]); */
+  /*@ assert column_terms:
+        \abs((real)column[0]*direction[0]) <= 4 &&
+        \abs((real)column[1]*direction[1]) <= 4 &&
+        \abs((real)column[2]*direction[2]) <= 4; */
+  /*@ assert exact_column: (real)column[0]*direction[0]+(real)column[1]*direction[1]+
+        (real)column[2]*direction[2] == projection_exact_column((nc_pose*)t,(double*)direction,i); */
+  double result = 0.0;
+  result = nc_dot(column, direction);
+  return result;
 }
 
+typedef struct {
+  double upper;
+  double radius;
+} local_projection;
+
+/*@ logic real represented_dot{L}(double *a,double *b) =
+        (real)a[0]*b[0]+(real)a[1]*b[1]+(real)a[2]*b[2];
+    logic real represented_norm{L}(double *a) = \sqrt(represented_dot(a,a));
+    predicate projection_center{L}(double *a) =
+        \valid_read(a+(0..2)) && \initialized(a+(0..2)) &&
+        \separated(a+(..), &__fc_errno) && shape_coordinate_vector(a);
+*/
+/*@ logic real box_projection_prefix{L}(double *extent,double *d,integer count) =
+        (count >= 1 ? (real)extent[0]*\abs((real)d[0]) : 0) +
+        (count >= 2 ? (real)extent[1]*\abs((real)d[1]) : 0) +
+        (count >= 3 ? (real)extent[2]*\abs((real)d[2]) : 0);
+*/
+/*@ requires \valid_read(extent+(0..2)) && \initialized(extent+(0..2));
+    requires \valid_read(d+(0..2)) && \initialized(d+(0..2));
+    requires \separated(extent+(..), &__fc_errno);
+    requires \forall integer k; 0 <= k < 3 ==>
+        \is_finite(extent[k]) && 0 <= extent[k] <= 1e6 &&
+        \is_finite(d[k]) && -13 <= d[k] <= 13;
+    requires \valid(out) && \separated(out,extent+(0..2)) && \separated(out,d+(0..2));
+    terminates \true; exits \false; assigns *out;
+    ensures \initialized(&out->upper) && \initialized(&out->radius);
+    ensures box_upper_range: \is_finite(out->upper) && 0 <= out->upper <= 4.2e7;
+    ensures box_upper: box_projection_prefix{Pre}((double*)extent,(double*)d,3) <= out->upper;
+    ensures box_radius_range: \is_finite(out->radius) && 0 <= out->radius <= 3.1e6;
+    ensures box_norm: represented_norm{Pre}((double*)extent) <= out->radius;
+*/
+static void project_local_box(const double extent[3], const double d[3], local_projection *out) {
+  uint32_t i;
+  double upper = 0.0, radius = 0.0;
+  radius = nc_upper_norm(extent);
+  /*@ assert box_radius_square: 0 <= represented_dot((double*)extent,(double*)extent) <= (real)radius*radius; */
+  /*@ assert box_radius_norm: represented_norm((double*)extent) <= radius; */
+  /*@ loop invariant box_index: 0 <= i <= 3;
+      loop invariant box_sum_range: \is_finite(upper) && 0 <= upper <= 1.4e7*i;
+      loop invariant box_sum_upper: box_projection_prefix((double*)extent,(double*)d,i) <= upper;
+      loop assigns i,upper;
+      loop variant 3-i;
+  */
+  for (i = 0; i < 3; i++) {
+    double term = 0.0;
+    term = nc_upper_mul(extent[i], fabs(d[i]));
+    /*@ assert box_term_domain: \is_finite(term) && 0 <= term <= 1.31e7; */
+    /*@ assert box_term_lower: (real)extent[i]*\abs((real)d[i]) <= term; */
+    /*@ assert box_prefix_step: box_projection_prefix((double*)extent,(double*)d,i+1) ==
+        box_projection_prefix((double*)extent,(double*)d,i)+(real)extent[i]*\abs((real)d[i]); */
+    upper = nc_upper_add(upper, term);
+  }
+  out->upper = upper;
+  out->radius = radius;
+}
+
+/*@ requires \valid_read(d+(0..2)) && \initialized(d+(0..2));
+    requires \is_finite(d[0]) && -13 <= d[0] <= 13 &&
+        \is_finite(d[1]) && -13 <= d[1] <= 13 &&
+        \is_finite(d[2]) && -13 <= d[2] <= 13;
+    requires \is_finite(radius) && 0 <= radius <= 1e6;
+    requires \is_finite(half_height) && 0 <= half_height <= 1e6;
+    requires \valid(out) && \separated(out,d+(0..2));
+    terminates \true; exits \false; assigns *out;
+    ensures \initialized(&out->upper) && \initialized(&out->radius);
+    ensures cylinder_upper_range: \is_finite(out->upper) && 0 <= out->upper <= 4.2e7;
+    ensures cylinder_upper:
+        \at((real)radius*\sqrt((real)d[0]*d[0]+(real)d[1]*d[1])+
+            (real)half_height*\abs((real)d[2]),Pre) <= out->upper;
+    ensures cylinder_radius_range: \is_finite(out->radius) && 0 <= out->radius <= 3.1e6;
+    ensures cylinder_radius: (real)radius*radius+(real)half_height*half_height
+          <= (real)out->radius*out->radius;
+*/
+static void project_local_cylinder(const double d[3], double radius,
+                                               double half_height, local_projection *out) {
+  const double radial[3] = {d[0], d[1], 0.0};
+  const double extents[3] = {radius, half_height, 0.0};
+  double radial_norm = 0.0, radial_upper = 0.0, axial_upper = 0.0;
+  double upper = 0.0, bound_radius = 0.0;
+  radial_norm = nc_upper_norm(radial);
+  /*@ assert radial_norm_range: 0 <= radial_norm <= 26.1; */
+  /*@ assert radial_norm_upper: \sqrt((real)d[0]*d[0]+(real)d[1]*d[1]) <= radial_norm; */
+  radial_upper = nc_upper_mul(radius, radial_norm);
+  /*@ assert radial_upper_domain: \is_finite(radial_upper) && 0 <= radial_upper <= 2.62e7; */
+  axial_upper = nc_upper_mul(half_height, fabs(d[2]));
+  /*@ assert axial_upper_domain: \is_finite(axial_upper) && 0 <= axial_upper <= 1.31e7; */
+  upper = nc_upper_add(radial_upper, axial_upper);
+  bound_radius = nc_upper_norm(extents);
+  out->upper = upper;
+  out->radius = bound_radius;
+}
+
+/* Bounds for one point, shared by round shapes and convex vertices. */
+/*@ requires \valid_read(d+(0..2)) && \initialized(d+(0..2));
+    requires \is_finite(d[0]) && -13 <= d[0] <= 13 &&
+        \is_finite(d[1]) && -13 <= d[1] <= 13 &&
+        \is_finite(d[2]) && -13 <= d[2] <= 13;
+    requires projection_center(p);
+    requires \valid(out) && \separated(out,d+(0..2)) && \separated(out,p+(0..2));
+    terminates \true; exits \false; assigns *out;
+    ensures \initialized(&out->upper) && \initialized(&out->radius);
+    ensures point_upper_domain: \is_finite(out->upper) && -4e7 <= out->upper <= 4e7;
+    ensures point_upper: represented_dot{Pre}((double*)p,(double*)d) <= out->upper;
+    ensures point_radius_domain: \is_finite(out->radius) && 0 <= out->radius <= 3.01e6;
+    ensures point_radius: represented_norm{Pre}((double*)p) <= out->radius;
+*/
+static void project_local_vertex(const double d[3], const double p[3], local_projection *out) {
+  /*@ assert vertex_coordinates:
+      \is_finite(p[0]) && -1e6 <= p[0] <= 1e6 &&
+      \is_finite(p[1]) && -1e6 <= p[1] <= 1e6 &&
+      \is_finite(p[2]) && -1e6 <= p[2] <= 1e6; */
+  /*@ assert vertex_bounded_terms:
+      \abs((real)d[0]*p[0]) <= 1.3e7 && \abs((real)d[1]*p[1]) <= 1.3e7 &&
+      \abs((real)d[2]*p[2]) <= 1.3e7; */
+  /*@ assert vertex_product_bound:
+      projection_abs_products((double*)d,(double*)p,3) <= 3.9e7; */
+  double upper = 0.0, norm = 0.0;
+  upper = projection_dot_upper(d, p);
+  norm = nc_upper_norm(p);
+  /*@ assert vertex_norm_domain: \is_finite(norm) && 0 <= norm <= 3.01e6; */
+  /*@ assert vertex_norm_squared: represented_dot((double*)p,(double*)p) <= (real)norm*norm; */
+  out->upper = upper;
+  out->radius = norm;
+}
+
+/*@ requires \valid_read(d+(0..2)) && \initialized(d+(0..2));
+    requires \separated(d+(..), &__fc_errno);
+    requires \is_finite(d[0]) && -13 <= d[0] <= 13 &&
+        \is_finite(d[1]) && -13 <= d[1] <= 13 &&
+        \is_finite(d[2]) && -13 <= d[2] <= 13;
+    requires projection_center(a) && (b == \null || projection_center(b));
+    requires \is_finite(radius) && 0 <= radius <= 1e6;
+    requires \valid(out) && \separated(out,d+(0..2)) && \separated(out,a+(0..2)) && (b == \null || \separated(out,b+(0..2)));
+    terminates \true; exits \false; assigns *out;
+    ensures \initialized(&out->upper) && \initialized(&out->radius);
+    ensures round_upper_range: \is_finite(out->upper) && -8.2e7 <= out->upper <= 8.2e7;
+    ensures round_upper_first: represented_dot{Pre}((double*)a,(double*)d)
+        + (real)radius*represented_norm{Pre}((double*)d) <= out->upper;
+    ensures round_upper_second: b != \null ==> represented_dot{Pre}((double*)b,(double*)d)
+        + (real)radius*represented_norm{Pre}((double*)d) <= out->upper;
+    ensures round_radius_range: \is_finite(out->radius) && 0 <= out->radius <= 5e6;
+    ensures round_radius_first: represented_norm{Pre}((double*)a)+(real)radius <= out->radius;
+    ensures round_radius_second: b != \null ==>
+        represented_norm{Pre}((double*)b)+(real)radius <= out->radius;
+*/
+static void project_local_round_shape(const double d[3], const double a[3],
+                                                  const double *b, double radius, local_projection *out) {
+  double direction_norm = 0.0, extra = 0.0;
+  direction_norm = nc_upper_norm(d);
+  /*@ assert round_direction_norm:
+      \is_finite(direction_norm) && represented_norm((double*)d) <= direction_norm <= 39.01; */
+  /*@ assert round_scale_upper:
+      (real)radius*represented_norm((double*)d) <= (real)radius*direction_norm; */
+  extra = nc_upper_mul(radius, direction_norm);
+  /*@ assert round_extra_range: \is_finite(extra) && 0 <= extra <= 4e7; */
+  /*@ assert round_extra_upper: (real)radius*represented_norm((double*)d) <= extra; */
+  local_projection result;
+  project_local_vertex(d, a, &result);
+  if (b) {
+    local_projection second;
+    project_local_vertex(d, b, &second);
+    if (second.upper > result.upper)
+      result.upper = second.upper;
+    if (second.radius > result.radius)
+      result.radius = second.radius;
+  }
+  /*@ assert round_center_domain: -4e7 <= result.upper <= 4e7 && 0 <= result.radius <= 3.01e6; */
+  double enlarged_upper = 0.0, enlarged_radius = 0.0;
+  enlarged_upper = projection_add_upper(result.upper, extra);
+  enlarged_radius = nc_upper_add(result.radius, radius);
+  out->upper = enlarged_upper;
+  out->radius = enlarged_radius;
+}
+
+/* Bound the support and radius of the convex hull of validated vertices. */
+/*@ requires \valid_read(d+(0..2)) && \initialized(d+(0..2));
+    requires \is_finite(d[0]) && -13 <= d[0] <= 13 &&
+        \is_finite(d[1]) && -13 <= d[1] <= 13 &&
+        \is_finite(d[2]) && -13 <= d[2] <= 13;
+    requires \valid_read(s) && \initialized(s) && s->kind == NC_CONVEX;
+    requires 1 <= s->mesh.vertex_count <= 65536 && s->mesh.vertices != \null;
+    requires \forall integer j; 0 <= j < s->mesh.vertex_count ==>
+        projection_center(s->mesh.vertices[j]+0);
+    requires \valid(out) && \separated(out,s) && \separated(out,d+(0..2));
+    requires \forall integer j; 0 <= j < s->mesh.vertex_count ==>
+        \separated(out,s->mesh.vertices[j]+(0..2));
+    terminates \true; exits \false; assigns *out;
+    ensures \initialized(&out->upper) && \initialized(&out->radius);
+    ensures convex_radius_domain: \is_finite(out->radius) && 0 <= out->radius <= 3.01e6;
+    ensures convex_upper_domain: \is_finite(out->upper) && -4e7 <= out->upper <= 4e7;
+    ensures convex_vertex_upper: (\forall integer j; 0 <= j < \old(s->mesh.vertex_count) ==>
+          represented_dot{Pre}(\old(s->mesh.vertices[j]+0),(double*)d) <= out->upper);
+    ensures convex_vertex_radius: (\forall integer j; 0 <= j < \old(s->mesh.vertex_count) ==>
+          represented_norm{Pre}(\old(s->mesh.vertices[j]+0)) <= out->radius);
+*/
+static void project_local_convex(const nc_shape *s, const double d[3], local_projection *out) {
+  local_projection result = {.upper = 0.0, .radius = 0.0};
+  local_projection point = {.upper = 0.0, .radius = 0.0};
+  project_local_vertex(d, s->mesh.vertices[0], &result);
+  uint32_t i;
+  /*@ loop invariant convex_index: 1 <= i <= s->mesh.vertex_count <= 65536;
+      loop invariant convex_initialized: \initialized(&result.upper) && \initialized(&result.radius);
+      loop invariant convex_value_domain: \is_finite(result.upper) && -4e7 <= result.upper <= 4e7;
+      loop invariant convex_radius: \is_finite(result.radius) && 0 <= result.radius <= 3.01e6;
+      loop invariant convex_prior_vertices_upper:
+          \forall integer j; 0 <= j < i ==>
+            represented_dot((double*)s->mesh.vertices[j],(double*)d) <= result.upper;
+      loop invariant convex_prior_vertices_radius:
+          \forall integer j; 0 <= j < i ==>
+            represented_norm((double*)s->mesh.vertices[j]) <= result.radius;
+      loop assigns i,result,point;
+      loop variant s->mesh.vertex_count-i;
+  */
+  for (i = 1; i < s->mesh.vertex_count; i++) {
+    /*@ assert convex_vertex_ready: projection_center(s->mesh.vertices[i]+0); */
+    /*@ assert convex_vertex_storage:
+        \valid_read(s->mesh.vertices[i]+(0..2)) && \initialized(s->mesh.vertices[i]+(0..2)); */
+    project_local_vertex(d, s->mesh.vertices[i], &point);
+    if (point.upper > result.upper)
+      result.upper = point.upper;
+    if (point.radius > result.radius)
+      result.radius = point.radius;
+  }
+  out->upper = result.upper;
+  out->radius = result.radius;
+}
+
+/*@ requires \is_finite(radius) && 0 <= radius <= 5e6;
+    requires \is_finite(direction_norm) && 0 <= direction_norm <= 6.1;
+    requires \is_finite(error_norm) && 0 <= error_norm <= 4e-14;
+    requires \is_finite(polar_error) && 0 <= polar_error <= 4.1e-6;
+    requires \is_finite(rotation_error) && 0 <= rotation_error <= 1;
+    requires \is_finite(position_error) && 0 <= position_error <= 1e9;
+    terminates \true; exits \false; assigns \nothing;
+    ensures padding_domain: \is_finite(\result) && 0 <= \result <= 6.2e9;
+    ensures padding_upper: (real)\result >=
+        (real)radius*(((real)polar_error+rotation_error)*direction_norm+error_norm)+
+        (real)position_error*direction_norm;
+*/
+static double project_uncertainty_padding(double radius, double direction_norm,
+                                          double error_norm, double polar_error,
+                                          double rotation_error, double position_error) {
+  double rotation = 0.0, propagated = 0.0, direction_error = 0.0;
+  double rotation_pad = 0.0, position_pad = 0.0;
+  rotation = nc_upper_add(polar_error, rotation_error);
+  /*@ assert rotation_range: 0 <= rotation <= 1.00001; */
+  propagated = nc_upper_mul(rotation, direction_norm);
+  /*@ assert propagated_range: 0 <= propagated <= 6.101; */
+  direction_error = nc_upper_add(error_norm, propagated);
+  /*@ assert direction_error_range: 0 <= direction_error <= 6.11; */
+  /*@ assert direction_error_upper: (real)direction_error >=
+      ((real)polar_error+rotation_error)*direction_norm+error_norm; */
+  rotation_pad = nc_upper_mul(radius, direction_error);
+  /*@ assert rotation_pad_range: 0 <= rotation_pad <= 3.1e7; */
+  /*@ assert rotation_pad_upper: (real)rotation_pad >=
+      (real)radius*(((real)polar_error+rotation_error)*direction_norm+error_norm); */
+  position_pad = nc_upper_mul(position_error, direction_norm);
+  /*@ assert position_pad_range: 0 <= position_pad <= 6.11e9; */
+  return nc_upper_add(rotation_pad, position_pad);
+}
+
+/*@ predicate shape_radius_covers{L}(nc_shape *s,real radius) =
+      0 <= radius &&
+      (s->kind == NC_BOX ==> represented_norm(s->half_extents+0) <= radius) &&
+      (s->kind == NC_CYLINDER ==>
+          \sqrt((real)s->radius*s->radius+
+              (real)s->half_extents[2]*s->half_extents[2]) <= radius) &&
+      (s->kind == NC_SPHERE || s->kind == NC_CAPSULE ==>
+          represented_norm(s->a+0)+(real)s->radius <= radius) &&
+      (s->kind == NC_CAPSULE ==> represented_norm(s->b+0)+(real)s->radius <= radius) &&
+      (s->kind == NC_CONVEX ==>
+          (\forall integer j; 0 <= j < s->mesh.vertex_count ==>
+            represented_norm(s->mesh.vertices[j]+0) <= radius));
+*/
+
+/* The certificate depends only on the rounded components, not their storage. */
+/*@ logic real project_components{L}(double *a,real x,real y,real z) =
+        (real)a[0]*x + (real)a[1]*y + (real)a[2]*z;
+    logic real component_square_sum(real x,real y,real z) =
+        x*x + y*y + z*z;
+    predicate nominal_projection_covers{L}(nc_shape *s,real x,real y,real z,real upper) =
+        (s->kind == NC_BOX ==>
+            (real)s->half_extents[0]*\abs(x) + (real)s->half_extents[1]*\abs(y) +
+                (real)s->half_extents[2]*\abs(z) <= upper) &&
+        (s->kind == NC_CYLINDER ==>
+            (real)s->radius*\sqrt(x*x+y*y) + (real)s->half_extents[2]*\abs(z) <= upper) &&
+        (s->kind == NC_SPHERE || s->kind == NC_CAPSULE ==>
+            project_components(s->a+0,x,y,z) +
+                (real)s->radius*\sqrt(component_square_sum(x,y,z)) <= upper) &&
+        (s->kind == NC_CAPSULE ==>
+            project_components(s->b+0,x,y,z) +
+                (real)s->radius*\sqrt(component_square_sum(x,y,z)) <= upper) &&
+        (s->kind == NC_CONVEX ==>
+            (\forall integer j; 0 <= j < s->mesh.vertex_count ==>
+                project_components(s->mesh.vertices[j]+0,x,y,z) <= upper));
+*/
+/*@ predicate local_projection_covers{L}(nc_shape *s,double *d,real upper,real radius) =
+        nominal_projection_covers(s,(real)d[0],(real)d[1],(real)d[2],upper) &&
+        shape_radius_covers(s,radius);
+*/
+
+/*@ requires \valid_read(s) && \initialized(s) && shape_parameters_valid(s);
+    requires \separated(s, &__fc_errno);
+    requires s->kind == NC_CONVEX ==>
+        (\forall integer j; 0 <= j < s->mesh.vertex_count ==>
+          \separated(s->mesh.vertices[j]+(0..2), &__fc_errno));
+    requires \valid_read(d+(0..2)) && \initialized(d+(0..2));
+    requires \separated(d+(..), &__fc_errno);
+    requires \is_finite(d[0]) && -13 <= d[0] <= 13 &&
+        \is_finite(d[1]) && -13 <= d[1] <= 13 &&
+        \is_finite(d[2]) && -13 <= d[2] <= 13;
+    requires \valid(out) && \separated(out,s) && \separated(out,d+(0..2));
+    requires s->kind == NC_CONVEX ==>
+        (\forall integer j; 0 <= j < s->mesh.vertex_count ==>
+          \separated(out,s->mesh.vertices[j]+(0..2)));
+    terminates \true; exits \false; assigns *out;
+    ensures \initialized(&out->upper) && \initialized(&out->radius);
+    ensures local_upper_range: \is_finite(out->upper) && -8.2e7 <= out->upper <= 8.2e7;
+    ensures local_radius_range: \is_finite(out->radius) &&
+        (out->radius == -1 || 0 <= out->radius <= 5e6);
+    ensures local_radius_covers: out->radius >= 0 ==>
+        shape_radius_covers{Pre}(s,out->radius);
+    ensures local_covered: out->radius >= 0 ==>
+        local_projection_covers{Pre}(s,(double*)d,out->upper,out->radius);
+*/
+static void project_local_shape(const nc_shape *s, const double d[3], local_projection *out) {
+  const local_projection invalid = {.upper = 0.0, .radius = -1.0};
+  if (s->kind == NC_BOX) {
+    project_local_box(s->half_extents, d, out);
+    return;
+  } else if (s->kind == NC_CYLINDER) {
+    project_local_cylinder(d, s->radius, s->half_extents[2], out);
+    return;
+  } else if (s->kind == NC_CONVEX) {
+    project_local_convex(s, d, out);
+    return;
+  } else if (s->kind == NC_SPHERE || s->kind == NC_CAPSULE) {
+    const double *second = s->kind == NC_CAPSULE ? s->b : NULL;
+    if (!projection_vector_bounded(s->a) || (second && !projection_vector_bounded(second))) {
+      *out = invalid;
+      return;
+    }
+    project_local_round_shape(d, s->a, second, s->radius, out);
+    return;
+  }
+  *out = invalid;
+}
+
+/*@ requires \valid_read(s) && \initialized(s) && shape_parameters_valid(s);
+    requires \separated(s,&__fc_errno);
+    requires \valid(out) && \separated(out,s);
+    requires s->kind == NC_CONVEX ==>
+        (\forall integer j; 0 <= j < s->mesh.vertex_count ==>
+          \separated(s->mesh.vertices[j]+(0..2),&__fc_errno) &&
+          \separated(out,s->mesh.vertices[j]+(0..2)));
+    requires \is_finite(x) && -13 <= x <= 13 &&
+          \is_finite(y) && -13 <= y <= 13 && \is_finite(z) && -13 <= z <= 13;
+    terminates \true; exits \false; assigns *out;
+    ensures components_initialized: \initialized(&out->upper) && \initialized(&out->radius);
+    ensures components_upper_range: \is_finite(out->upper) && -8.2e7 <= out->upper <= 8.2e7;
+    ensures components_radius_range: \is_finite(out->radius) &&
+        (out->radius == -1 || 0 <= out->radius <= 5e6);
+    ensures components_local_radius: out->radius >= 0 ==> shape_radius_covers{Pre}(s,out->radius);
+    ensures components_local_support: out->radius >= 0 ==>
+        nominal_projection_covers{Pre}(s,(real)x,(real)y,(real)z,out->upper);
+*/
+static void project_local_components(const nc_shape *s,double x,double y,double z,local_projection *out) {
+  const double direction[3] = {x, y, z};
+  /*@ assert local_direction_readable: \valid_read(direction+(0..2)); */
+  /*@ assert local_direction_initialized: \initialized(direction+(0..2)); */
+  /*@ assert local_shape_descriptor:
+        \valid_read(s) && \initialized(s) && shape_parameters_numeric(s); */
+  /*@ assert local_shape_convex_storage: s->kind == NC_CONVEX ==> readable_convex_vertices(s); */
+  /*@ assert local_shape_parameters_ready: shape_parameters_valid(s); */
+  project_local_shape(s, direction, out);
+}
+
+/* Exact hypotheses for the geometry theorem. Rounding is verified in the
+ * C body; these real quantities describe the represented values. */
+/*@ logic real component_column_error_sum{L}(nc_pose *t,real ux,real uy,real uz,real x,real y,real z) =
+        \abs(x-exact_column_components(t,0,ux,uy,uz)) +
+        \abs(y-exact_column_components(t,1,ux,uy,uz)) +
+        \abs(z-exact_column_components(t,2,ux,uy,uz));
+    logic real column_error_sum{L}(nc_pose *t,double *u,real x,real y,real z) =
+        component_column_error_sum(t,(real)u[0],(real)u[1],(real)u[2],x,y,z);
+*/
+/* The pose is a value so the evidence survives reuse of the pose buffers. */
+/*@ logic real pose_column_projection(nc_pose t,integer k,real ux,real uy,real uz) =
+        (real)t.r[k]*ux+(real)t.r[3+k]*uy+(real)t.r[6+k]*uz;
+    logic real pose_column_error_sum(nc_pose t,real ux,real uy,real uz,real x,real y,real z) =
+        \abs(x-pose_column_projection(t,0,ux,uy,uz)) +
+        \abs(y-pose_column_projection(t,1,ux,uy,uz)) +
+        \abs(z-pose_column_projection(t,2,ux,uy,uz));
+    logic real pose_value_row_inner(nc_pose t,integer i,integer j) =
+        (real)t.r[3*i]*t.r[3*j]+(real)t.r[3*i+1]*t.r[3*j+1]+(real)t.r[3*i+2]*t.r[3*j+2];
+    logic real pose_value_determinant(nc_pose t) =
+        (real)t.r[0]*((real)t.r[4]*t.r[8]-(real)t.r[5]*t.r[7]) +
+        (real)t.r[1]*((real)t.r[5]*t.r[6]-(real)t.r[3]*t.r[8]) +
+        (real)t.r[2]*((real)t.r[3]*t.r[7]-(real)t.r[4]*t.r[6]);
+    logic real pose_value_projection(nc_pose t,real ux,real uy,real uz) =
+        (real)t.p[0]*ux+(real)t.p[1]*uy+(real)t.p[2]*uz;
+*/
+/*@ predicate projection_value_terms{L}(nc_shape *s,nc_pose t,real ux,real uy,real uz,
+      real rotation_error,real position_error,real upper,real radius,
+      real x,real y,real z,real u_norm,real dot_error,real polar_error,
+      real nominal,real translation) =
+        0 <= rotation_error && 0 <= position_error &&
+        0 <= u_norm && 0 <= dot_error && 0 <= polar_error &&
+        shape_radius_covers(s,radius) &&
+        nominal_projection_covers(s,x,y,z,nominal) &&
+        component_square_sum(ux,uy,uz) <= u_norm*u_norm &&
+        pose_column_error_sum(t,ux,uy,uz,x,y,z) <= dot_error &&
+        (\forall integer i,j; 0 <= i < 3 && 0 <= j < 3 ==>
+            4*\abs(pose_value_row_inner(t,i,j)-(i == j ? 1 : 0)) <= polar_error) &&
+        pose_value_determinant(t) > 0 &&
+        pose_value_projection(t,ux,uy,uz) <= translation &&
+        nominal + translation +
+            radius*((polar_error+rotation_error)*u_norm+dot_error) +
+            position_error*u_norm <= upper;
+    predicate projection_value_certificate{L}(nc_shape *s,nc_pose t,real ux,real uy,real uz,
+      real rotation_error,real position_error,real upper,real radius) =
+        \exists real x,y,z,u_norm,dot_error,polar_error,nominal,translation;
+          projection_value_terms(s,t,ux,uy,uz,rotation_error,position_error,upper,radius,
+              x,y,z,u_norm,dot_error,polar_error,nominal,translation);
+    predicate projection_certificate_terms{L}(nc_shape *s,nc_pose *t,real ux,real uy,real uz,
+      real rotation_error,real position_error,real upper,real radius,
+      real x,real y,real z,real u_norm,real dot_error,real polar_error,
+      real nominal,real translation) =
+        projection_value_terms(s,*t,ux,uy,uz,rotation_error,position_error,upper,radius,
+              x,y,z,u_norm,dot_error,polar_error,nominal,translation);
+    predicate projection_certificate{L}(nc_shape *s,nc_pose *t,real ux,real uy,real uz,
+      real rotation_error,real position_error,real upper,real radius) =
+        projection_value_certificate(s,*t,ux,uy,uz,rotation_error,position_error,upper,radius);
+*/
+/*@ requires \is_finite(radius) && 0 <= radius <= 5e6;
+    requires \is_finite(direction_norm) && 0 <= direction_norm <= 6.1;
+    requires \is_finite(error_norm) && 0 <= error_norm <= 4e-14;
+    requires \is_finite(polar_error) && 0 <= polar_error <= 4.1e-6;
+    requires \is_finite(rotation_error) && 0 <= rotation_error <= 1;
+    requires \is_finite(position_error) && 0 <= position_error <= 1e9;
+    requires \is_finite(local_upper) && -8.2e7 <= local_upper <= 8.2e7;
+    requires \is_finite(translation) && -6.2e6 <= translation <= 6.2e6;
+    terminates \true; exits \false; assigns \nothing;
+    ensures final_projection_range: \is_finite(\result) && -7e9 <= \result <= 7e9;
+    ensures final_projection_coverage: (real)\result >= (real)local_upper+translation+
+        (real)radius*(((real)polar_error+rotation_error)*direction_norm+error_norm)+
+        (real)position_error*direction_norm;
+*/
+static double project_add_uncertainty(double local_upper, double translation, double radius,
+                                      double direction_norm, double error_norm, double polar_error,
+                                      double rotation_error, double position_error) {
+  double padded = 0.0, projected = 0.0;
+  padded = project_uncertainty_padding(radius, direction_norm, error_norm,
+                                       polar_error, rotation_error, position_error);
+  projected = projection_add_upper(local_upper, translation);
+  /*@ assert projection_sum_domain: \is_finite(projected) && -9e7 <= projected <= 9e7; */
+  return projection_add_upper(projected, padded);
+}
+
+/*@ ghost
+/@ requires \valid_read(t) && \initialized(t->r+(0..8));
+   terminates \true; exits \false; assigns \nothing;
+   ensures projection_column_value_map: pose_column_error_sum(*t,ux,uy,uz,x,y,z) ==
+       component_column_error_sum(t,ux,uy,uz,x,y,z);
+@/
+static void map_projection_columns(nc_pose *t,double ux,double uy,double uz,
+                                   double x,double y,double z) {}
+*/
+/*@ ghost
+/@ requires \valid_read(t) && \initialized(t->r+(0..8));
+   requires 0 <= row < 3 && 0 <= col < 3;
+   requires 4*\abs(pose_row_inner(t,row,col)-(row == col ? 1 : 0)) <= polar;
+   terminates \true; exits \false; assigns \nothing;
+   ensures projection_gram_entry_mapped:
+      4*\abs(pose_value_row_inner(*t,row,col)-(row == col ? 1 : 0)) <= polar;
+@/
+static void map_projection_gram_entry(nc_pose *t,double polar,uint32_t row,uint32_t col) {}
+*/
+/*@ predicate projection_gram_value_covers(nc_pose t,real polar) =
+      \forall integer i,j; 0 <= i < 3 && 0 <= j < 3 ==>
+        4*\abs(pose_value_row_inner(t,i,j)-(i == j ? 1 : 0)) <= polar;
+*/
+/*@ ghost
+/@ requires \valid_read(t) && \initialized(t->r+(0..8));
+   requires \forall integer i,j; 0 <= i < 3 && 0 <= j < 3 ==>
+      4*\abs(pose_row_inner(t,i,j)-(i == j ? 1 : 0)) <= polar;
+   terminates \true; exits \false; assigns \nothing;
+   ensures projection_gram_value_map: projection_gram_value_covers(*t,polar);
+@/
+static void map_projection_gram(nc_pose *t,double polar) {
+  uint32_t row, col;
+  /@ loop invariant 0 <= row <= 3;
+      loop invariant gram_checked_rows: \forall integer i,j; 0 <= i < row && 0 <= j < 3 ==>
+        4*\abs(pose_value_row_inner(*t,i,j)-(i == j ? 1 : 0)) <= polar;
+      loop assigns row,col;
+      loop variant 3-row;
+  @/
+  for (row = 0; row < 3; row++) {
+    /@ loop invariant 0 <= col <= 3;
+        loop invariant gram_checked_columns: \forall integer j; 0 <= j < col ==>
+          4*\abs(pose_value_row_inner(*t,row,j)-(row == j ? 1 : 0)) <= polar;
+        loop assigns col;
+        loop variant 3-col;
+    @/
+    for (col = 0; col < 3; col++)
+      map_projection_gram_entry(t,polar,row,col);
+  }
+}
+*/
+/*@ ghost
+/@ requires \valid_read(t) && \initialized(t->r+(0..8)) && \initialized(t->p+(0..2));
+   requires \valid_read(d+(0..2)) && \initialized(d+(0..2));
+   requires pose_determinant(t) > 0;
+   requires represented_dot(t->p+0,d) <= translation;
+   terminates \true; exits \false; assigns \nothing;
+   ensures projection_value_determinant_positive: pose_value_determinant(*t) > 0;
+   ensures projection_value_translation_upper:
+      pose_value_projection(*t,d[0],d[1],d[2]) <= translation;
+@/
+static void map_projection_pose(nc_pose *t,double *d,double translation) {}
+*/
+/*@ ghost
+/@ requires 0 <= rotation && 0 <= position && 0 <= direction_norm && 0 <= dot_error && 0 <= polar;
+   requires shape_radius_covers(s,radius) && nominal_projection_covers(s,x,y,z,nominal);
+   requires component_square_sum(ux,uy,uz) <= (real)direction_norm*direction_norm;
+   requires pose_column_error_sum(t,ux,uy,uz,x,y,z) <= dot_error;
+   requires projection_gram_value_covers(t,polar);
+   requires pose_value_determinant(t) > 0;
+   requires pose_value_projection(t,ux,uy,uz) <= translation;
+   requires (real)nominal + translation +
+      (real)radius*(((real)polar+rotation)*direction_norm+dot_error) +
+      (real)position*direction_norm <= upper;
+   terminates \true; exits \false; assigns \nothing;
+   ensures projection_packed: projection_value_certificate(s,t,ux,uy,uz,rotation,position,upper,radius);
+@/
+static void pack_projection_certificate(nc_shape *s,nc_pose t,double ux,double uy,double uz,double rotation,
+    double position,double upper,double radius,double x,double y,double z,double direction_norm,
+    double dot_error,double polar,double nominal,double translation) {
+  /@ assert projection_terms_match:
+      projection_value_terms(s,t,ux,uy,uz,rotation,position,upper,radius,
+          x,y,z,direction_norm,dot_error,polar,nominal,translation); @/
+}
+*/
+/*@ ghost
+/@ requires pose_quality(pose);
+   terminates \true; exits \false; assigns \nothing;
+   ensures projection_gram_ready: \forall integer i,j; 0 <= i < 3 && 0 <= j < 3 ==>
+      \abs(acceptance_row_inner(pose,i,j)-(i==j ? 1 : 0)) <= 1.00000001e-6;
+@/
+static void confirm_projection_gram(nc_pose *pose) {
+  /@ assert projection_gram_source: \forall integer i,j; 0 <= i < 3 && 0 <= j < 3 ==>
+      \abs(pose_row_inner(pose,i,j)-(i==j ? 1 : 0)) <= 1.00000001e-6; @/
+  /@ assert projection_gram_names: \forall integer i,j;
+      acceptance_row_inner(pose,i,j) == pose_row_inner(pose,i,j); @/
+}
+*/
+/*@ ghost
+/@ requires \forall integer i,j; 0 <= i < 3 && 0 <= j < 3 ==>
+      polar >= 4*\abs(acceptance_row_inner(pose,i,j)-(i==j ? 1 : 0));
+   terminates \true; exits \false; assigns \nothing;
+   ensures projection_gram_bounded: \forall integer i,j; 0 <= i < 3 && 0 <= j < 3 ==>
+      4*\abs(pose_row_inner(pose,i,j)-(i==j ? 1 : 0)) <= polar;
+@/
+static void confirm_projection_allowance(nc_pose *pose,double polar) {}
+*/
+/*@ requires \valid_read(position+(0..2)) && \initialized(position+(0..2));
+    requires \valid_read(direction+(0..2)) && \initialized(direction+(0..2));
+    requires \forall integer k; 0 <= k < 3 ==> \is_finite(position[k]) && -1e6 <= position[k] <= 1e6;
+    requires \forall integer k; 0 <= k < 3 ==> \is_finite(direction[k]) && -2 <= direction[k] <= 2;
+    terminates \true; exits \false; assigns \nothing;
+    ensures position_projection_domain: \is_finite(\result) && -6.2e6 <= \result <= 6.2e6;
+    ensures position_projection_upper: represented_dot((double*)position,(double*)direction) <= \result;
+*/
+static double project_position_upper(const double position[3], const double direction[3]) {
+  /*@ assert projection_translation_terms: \abs((real)position[0]*direction[0]) <= 2e6 &&
+      \abs((real)position[1]*direction[1]) <= 2e6 && \abs((real)position[2]*direction[2]) <= 2e6; */
+  /*@ assert projection_translation_products:
+      projection_abs_products((double*)position,(double*)direction,3) <= 6e6; */
+  return projection_dot_upper(position, direction);
+}
+
+/*@ requires \valid_read(t) && \initialized(t->r+(0..8)) && \initialized(t->p+(0..2));
+    requires pose_quality(t);
+    requires \valid_read(direction+(0..2)) && \initialized(direction+(0..2));
+    requires \valid_read(s) && \initialized(s) && shape_parameters_valid(s);
+    requires \separated(s, &__fc_errno) && \separated(direction+(..), &__fc_errno);
+    requires s->kind == NC_CONVEX ==>
+        (\forall integer j; 0 <= j < s->mesh.vertex_count ==>
+            \separated(s->mesh.vertices[j]+(0..2), &__fc_errno));
+    requires \valid(out) && \separated(out,s) && \separated(out,t) &&
+        \separated(out,direction+(0..2)) && \separated(out,&__fc_errno);
+    requires s->kind == NC_CONVEX ==>
+        (\forall integer j; 0 <= j < s->mesh.vertex_count ==>
+            \separated(out,s->mesh.vertices[j]+(0..2)));
+    terminates \true; exits \false; assigns *out;
+    ensures projection_status: \result == 0 || \result == 1;
+    ensures projection_result_initialized: \result == 1 ==>
+        \initialized(&out->upper) && \initialized(&out->radius);
+    ensures projection_radius_domain: \result == 1 ==> \is_finite(out->radius) && 0 <= out->radius <= 5e6;
+    ensures projection_radius_covers: \result == 1 ==> shape_radius_covers{Pre}(s,out->radius);
+    ensures projection_bound_domain: \result == 1 ==> \is_finite(out->upper) && -7e9 <= out->upper <= 7e9;
+    ensures projection_has_certificate: \result == 1 ==>
+        projection_certificate{Pre}(s,t,\at((real)direction[0],Pre),
+            \at((real)direction[1],Pre),\at((real)direction[2],Pre),
+            rotation_error,position_error,out->upper,out->radius);
+*/
+static int shape_projection_upper(const nc_shape *s,const nc_pose *t,
+                                  const double direction[3],double rotation_error,
+                                  double position_error, local_projection *out) {
+  double final = 0.0, direction_norm = 0.0, polar_error = 0.0, translation = 0.0;
+  if (!(0.0 <= rotation_error && rotation_error <= 1.0 &&
+        0.0 <= position_error && position_error <= 1e9))
+    return 0;
+  /*@ assert shape_uncertainty_input:
+      \is_finite(rotation_error) && 0 <= rotation_error <= 1 &&
+      \is_finite(position_error) && 0 <= position_error <= 1e9; */
+  if (!(-2.0 <= direction[0] && direction[0] <= 2.0 &&
+        -2.0 <= direction[1] && direction[1] <= 2.0 &&
+        -2.0 <= direction[2] && direction[2] <= 2.0))
+    return 0;
+  /*@ assert projection_rotation_domain: rotation_bounded(t,2); */
+  /*@ assert projection_direction_slots:
+      \is_finite(direction[0]) && -2 <= direction[0] <= 2 &&
+      \is_finite(direction[1]) && -2 <= direction[1] <= 2 &&
+      \is_finite(direction[2]) && -2 <= direction[2] <= 2; */
+  /*@ assert projection_position_slots:
+      \valid_read(t->p+(0..2)) && \initialized(t->p+(0..2)) &&
+      \is_finite(t->p[0]) && -1e6 <= t->p[0] <= 1e6 &&
+      \is_finite(t->p[1]) && -1e6 <= t->p[1] <= 1e6 &&
+      \is_finite(t->p[2]) && -1e6 <= t->p[2] <= 1e6; */
+  direction_norm = nc_upper_norm(direction);
+  /*@ assert projection_norm_range: \is_finite(direction_norm) && 0 <= direction_norm <= 6.1; */
+  /*@ assert projection_direction_norm_upper:
+      component_square_sum(direction[0],direction[1],direction[2]) <=
+          (real)direction_norm*direction_norm; */
+  /*@ ghost confirm_projection_gram((nc_pose*)t); */
+  polar_error = nc_pose_rotation_bound(t);
+  /*@ ghost confirm_projection_allowance((nc_pose*)t,polar_error); */
+  /*@ assert projection_gram_allowance:
+      0 <= polar_error && (\forall integer i,j; 0 <= i < 3 && 0 <= j < 3 ==>
+          4*\abs(pose_row_inner(t,i,j)-(i == j ? 1 : 0)) <= polar_error); */
+  /*@ ghost map_projection_gram((nc_pose*)t,polar_error); */
+  translation = project_position_upper(t->p, direction);
+  double x = 0.0, y = 0.0, z = 0.0;
+  x = project_rotation_column(t, direction, 0);
+  y = project_rotation_column(t, direction, 1);
+  z = project_rotation_column(t, direction, 2);
+  /*@ assert projection_component_bounds:
+      component_column_error_sum((nc_pose*)t,direction[0],direction[1],direction[2],x,y,z) <= 1.47e-14; */
+  /* The absolute component errors sum to at most 1.47e-14. */
+  const double error_norm = 1.5e-14;
+  /*@ assert projection_shape_ready: \valid_read(s) && \initialized(s) && shape_parameters_valid(s); */
+  local_projection local;
+  project_local_components(s, x, y, z, &local);
+  const double radius = local.radius;
+  const double nominal = local.upper;
+  if (radius == -1.0)
+    return 0;
+  /*@ assert projection_local_values:
+      \is_finite(local.radius) && 0 <= local.radius <= 5e6 &&
+      \is_finite(local.upper) && -8.2e7 <= local.upper <= 8.2e7; */
+  final = project_add_uncertainty(nominal, translation, radius,
+                                  direction_norm, error_norm, polar_error,
+                                  rotation_error, position_error);
+  if (!isfinite(final))
+    return 0;
+  /*@ assert projection_nominal_witness:
+      nominal_projection_covers((nc_shape*)s,(real)x,(real)y,(real)z,nominal); */
+  /*@ ghost map_projection_columns((nc_pose*)t,
+      direction[0],direction[1],direction[2],x,y,z); */
+  /*@ assert projection_pose_positive: pose_determinant(t) > 0; */
+  /*@ assert projection_translation_handoff:
+      represented_dot(t->p+0,(double*)direction) <= translation; */
+  /*@ ghost map_projection_pose((nc_pose*)t,(double*)direction,translation); */
+  /*@ ghost pack_projection_certificate((nc_shape*)s,*t,
+          direction[0],direction[1],direction[2],
+          rotation_error,position_error,final,radius,x,y,z,
+          direction_norm,error_norm,polar_error,nominal,translation); */
+  out->upper = final;
+  out->radius = radius;
+  /*@ assert world_projection_written: out->upper == final && out->radius == radius; */
+  return 1;
+}
+
+/*@ predicate projection_shape_input{L}(nc_shape *s,nc_pose *t) =
+        \valid_read(t) && \initialized(t->r+(0..8)) && \initialized(t->p+(0..2)) &&
+        pose_quality(t) &&
+        \valid_read(s) && \initialized(s) && shape_parameters_valid(s) &&
+        \separated(s, &__fc_errno) &&
+        (s->kind == NC_CONVEX ==>
+          (\forall integer j; 0 <= j < s->mesh.vertex_count ==>
+            \separated(s->mesh.vertices[j]+(0..2), &__fc_errno)));
+*/
+/*@ predicate opposite_projections{L}(nc_shape *a,nc_pose *ta,nc_shape *b,nc_pose *tb,
+        real ux,real uy,real uz,real ar,real ap,real br,real bp,
+        real upper_a,real radius_a,real upper_b,real radius_b) =
+        projection_certificate(a,ta,ux,uy,uz,ar,ap,upper_a,radius_a) &&
+        projection_certificate(b,tb,-ux,-uy,-uz,br,bp,upper_b,radius_b);
+    predicate pair_anchor_certificate{L}(nc_shape *a,nc_pose *ta,nc_shape *b,nc_pose *tb,
+        real ux,real uy,real uz,real ar,real ap,real br,real bp) =
+        \exists real upper_a,radius_a,upper_b,radius_b;
+          opposite_projections(a,ta,b,tb,ux,uy,uz,ar,ap,br,bp,upper_a,radius_a,upper_b,radius_b) &&
+          upper_a+upper_b < 0;
+*/
+/*@ ghost
+/@ requires projection_certificate(a,ta,ux,uy,uz,ar,ap,upper_a,radius_a);
+   requires projection_certificate(b,tb,bx,by,bz,br,bp,upper_b,radius_b);
+   requires (real)bx == -(real)ux && (real)by == -(real)uy && (real)bz == -(real)uz;
+   requires (real)upper_a+upper_b < 0;
+   terminates \true; exits \false; assigns \nothing;
+   ensures packed_anchor_pair: pair_anchor_certificate(a,ta,b,tb,ux,uy,uz,ar,ap,br,bp);
+@/
+static void pack_anchor_pair(nc_shape *a,nc_pose *ta,nc_shape *b,nc_pose *tb,
+    double ux,double uy,double uz,double bx,double by,double bz,
+    double ar,double ap,double br,double bp,
+    double upper_a,double radius_a,double upper_b,double radius_b) {
+  /@ assert pair_opposite_witness:
+      opposite_projections(a,ta,b,tb,ux,uy,uz,ar,ap,br,bp,upper_a,radius_a,upper_b,radius_b); @/
+}
+*/
+/*@ requires \is_finite(first) && -7e9 <= first <= 7e9;
+    requires \is_finite(second) && -7e9 <= second <= 7e9;
+    terminates \true; exits \false; assigns \nothing;
+    ensures pair_sum_finite: \is_finite(\result) && -1.4e10 <= \result;
+    ensures pair_sum_covers: (real)first+second <= \result;
+*/
+static double sum_anchor_projections(double first, double second) {
+  return projection_add_upper(first, second);
+}
+
+/*@ requires projection_shape_input((nc_shape*)a,(nc_pose*)ta) &&
+        projection_shape_input((nc_shape*)b,(nc_pose*)tb);
+    requires \valid_read(direction+(0..2)) && \initialized(direction+(0..2));
+    requires \separated(direction+(..),&__fc_errno);
+    terminates \true; exits \false; assigns \nothing;
+    ensures separation_status: \result == 0 || \result == 1;
+    ensures separation_certified: \result == 1 ==>
+        pair_anchor_certificate((nc_shape*)a,(nc_pose*)ta,(nc_shape*)b,(nc_pose*)tb,
+            (real)direction[0],(real)direction[1],(real)direction[2],
+            a_rotation,a_position,b_rotation,b_position);
+*/
 static int separating_projection_certified(const nc_shape *a, const nc_pose *ta,
                                            const nc_shape *b, const nc_pose *tb,
-                                           const double direction[3], double a_rotation, double a_position,
-                                            double b_rotation, double b_position) {
-  double negative[3], first, second;
-  negate(direction, negative);
-  if (!shape_projection_upper(a, ta, direction, a_rotation, a_position, &first) ||
-      !shape_projection_upper(b, tb, negative, b_rotation, b_position, &second))
+                                           const double direction[3], double a_rotation,
+                                           double a_position, double b_rotation,
+                                           double b_position) {
+  if (!isfinite(direction[0]) || fabs(direction[0]) > 2.0 ||
+      !isfinite(direction[1]) || fabs(direction[1]) > 2.0 ||
+      !isfinite(direction[2]) || fabs(direction[2]) > 2.0)
     return 0;
-  return projection_add_upper(first, second) < 0.0;
+  /*@ assert checked_projection_direction:
+      \is_finite(direction[0]) && -2 <= direction[0] <= 2 &&
+      \is_finite(direction[1]) && -2 <= direction[1] <= 2 &&
+      \is_finite(direction[2]) && -2 <= direction[2] <= 2; */
+  local_projection first = {.upper = 0.0, .radius = 0.0};
+  if (!shape_projection_upper(a, ta, direction, a_rotation, a_position, &first))
+    return 0;
+  const double negative[3] = {-direction[0], -direction[1], -direction[2]};
+  /*@ assert opposite_components:
+        (real)negative[0] == -(real)direction[0] &&
+        (real)negative[1] == -(real)direction[1] &&
+        (real)negative[2] == -(real)direction[2]; */
+  local_projection second = {.upper = 0.0, .radius = 0.0};
+  if (!shape_projection_upper(b, tb, negative, b_rotation, b_position, &second))
+    return 0;
+  double projection_sum = 0.0;
+  projection_sum = sum_anchor_projections(first.upper, second.upper);
+  if (!(projection_sum < 0.0))
+    return 0;
+  /*@ assert negative_anchor_upper: \is_finite(projection_sum) &&
+      -1.4e10 <= projection_sum < 0 && (real)first.upper+second.upper <= projection_sum; */
+  /*@ ghost pack_anchor_pair((nc_shape*)a,(nc_pose*)ta,(nc_shape*)b,(nc_pose*)tb,
+      direction[0],direction[1],direction[2],negative[0],negative[1],negative[2],
+      a_rotation,a_position,b_rotation,b_position,
+      first.upper,first.radius,second.upper,second.radius); */
+  return 1;
 }
 
 /* Simplex points are ordered oldest-to-newest. Degenerate searches are never
@@ -1729,16 +2451,6 @@ static int tetrahedron(double (*p)[3], uint32_t *n, double direction[3]) {
   triangle(p, n, direction);
   return 0;
 }
-
-/*@ predicate projection_shape_input{L}(nc_shape *s,nc_pose *t) =
-        \valid_read(t) && \initialized(t->r+(0..8)) && \initialized(t->p+(0..2)) &&
-        pose_quality(t) &&
-        \valid_read(s) && \initialized(s) && shape_parameters_valid(s) &&
-        \separated(s, &__fc_errno) &&
-        (s->kind == NC_CONVEX ==>
-          (\forall integer j; 0 <= j < s->mesh.vertex_count ==>
-            \separated(s->mesh.vertices[j]+(0..2), &__fc_errno)));
-*/
 
 typedef enum {
   NC_DIRECTION_INDETERMINATE,

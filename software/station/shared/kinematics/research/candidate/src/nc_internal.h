@@ -71,6 +71,11 @@
         pose_determinant(p) > 0.0;
 */
 
+/*@ logic real acceptance_row_inner{L}(nc_pose *p, integer i, integer j) =
+        (real)p->r[3*i]*p->r[3*j] + (real)p->r[3*i+1]*p->r[3*j+1] +
+        (real)p->r[3*i+2]*p->r[3*j+2];
+*/
+
 /*@ predicate joint_quality{L}(nc_joint *j) = pose_quality(&j->origin) &&
         \is_finite(j->axis[0]) && \is_finite(j->axis[1]) && \is_finite(j->axis[2]) &&
         -2.0 <= j->axis[0] <= 2.0 && -2.0 <= j->axis[1] <= 2.0 && -2.0 <= j->axis[2] <= 2.0 &&

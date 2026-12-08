@@ -259,9 +259,12 @@ def main():
     build.mkdir(parents=True, exist_ok=False)
     sha = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()
     cpath = here / "candidate/src/nc_acceptance.c"
+    header = here / "candidate/src/nc_internal.h"
     leanpath = here / "math/BudgetTrace.lean"
     checker = here / "check_budget_trace.py"
-    inputs = {str(p): sha(p) for p in [Path(__file__), cpath, leanpath, checker]}
+    inputs = {
+        str(p): sha(p) for p in [Path(__file__), header, cpath, leanpath, checker]
+    }
     subprocess.run(
         [
             sys.executable,
@@ -275,10 +278,12 @@ def main():
     )
     rawpath = build / "parsed/inductive.json"
     raw = json.loads(rawpath.read_text())
-    result = audit(cpath.read_text(), leanpath.read_text(), raw)
-    result["negative_controls"] = negative_controls(
-        cpath.read_text(), leanpath.read_text(), raw
-    )
+    # The header has a second Gram formula. Audit only the one used by the budget.
+    shared = header.read_text()
+    start = shared.index("/*@ logic real acceptance_row_inner{L}")
+    csource = cpath.read_text() + shared[start : shared.index("*/", start) + 2]
+    result = audit(csource, leanpath.read_text(), raw)
+    result["negative_controls"] = negative_controls(csource, leanpath.read_text(), raw)
     assert all(sha(Path(p)) == digest for p, digest in inputs.items())
     inputs[str(rawpath)] = sha(rawpath)
     result.update(

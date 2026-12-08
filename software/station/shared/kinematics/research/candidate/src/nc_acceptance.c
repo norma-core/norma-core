@@ -112,11 +112,6 @@ static double row_error_bound(const double a[3], const double b[3], int same) {
     return nc_upper_add(fabs(residual), 1e-14);
 }
 
-/*@ logic real acceptance_row_inner{L}(nc_pose *p, integer i, integer j) =
-        (real)p->r[3*i]*p->r[3*j] + (real)p->r[3*i+1]*p->r[3*j+1] +
-        (real)p->r[3*i+2]*p->r[3*j+2];
-*/
-
 /* The target allowance is kept as one proposition across input-frame changes. */
 /*@ predicate acceptance_target_bound{L}(nc_pose *p, real bound) =
       \forall integer i,j; 0 <= i < 3 && 0 <= j < 3 ==>

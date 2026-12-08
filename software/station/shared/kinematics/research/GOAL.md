@@ -14,8 +14,8 @@ contracts are tracked in the [verification status table](../README.md#verificati
 | 1 | Simplex updates | `line`, `triangle`, `tetrahedron`, and their helpers pass the replay | ✅ Proved |
 | 2 | Simplex dispatch | One contract covers the update for two, three, or four points | ✅ Proved |
 | 3 | Search loop | Initialization, bounds, frames, and termination are proved for at most 64 iterations | ✅ Proved |
-| 4 | Shape projection | `shape_projection_upper` is proved to bound the projection of every supported shape | Open |
-| 5 | Separation certificate | `separating_projection_certified` returns 1 only when the summed upper bounds are negative | Open |
+| 4 | Shape projection | `shape_projection_upper` is proved to bound the projection of every supported shape | ✅ Proved |
+| 5 | Separation certificate | `separating_projection_certified` returns 1 only when the summed upper bounds are negative | ✅ Proved |
 | 6 | Pair decision | `nc_shapes_collide` is proved, and `CLEAR` implies the milestone 5 certificate | Open |
 | 7 | Link to geometry | The C certificate supplies the premises of `math/CollisionCertificate.lean` | Open |
 
@@ -33,7 +33,8 @@ implies ideal overlap is outside this goal.
 4. If executed C changed: simplex results match the previous commit bit for bit,
    native tests pass with GCC and Clang, Clang sanitizers pass, and the stack
    bound stays within 8 KiB.
-5. The README states what the contract covers and what it leaves open.
+5. The other candidate checks in the CI workflow still pass.
+6. The README states what the contract covers and what it leaves open.
 
 Commit each milestone when it meets these conditions. Do not weaken a contract
 to close a proof without recording the change below.
@@ -74,3 +75,25 @@ still unproved, and whether the next milestone is still the right one.
   each has a simple frame. Clang's stack bound fell to 7,936 bytes.
 - Milestone 4 is next. It carries the soundness of `CLEAR`. The search only
   proposes a direction, so its remaining gaps cannot cause a false `CLEAR`.
+
+### 2026-12-08: shape projection and separation certificate
+
+- An earlier unpublished draft already split projection by shape. Isolating the Gram
+  inequality in ghost helpers and unfolding one definition at a time closed its
+  remaining goals.
+- The executed arithmetic changed. The dot-product rounding allowance is now the
+  constant 1.5e-14, and the contract proves that it covers the three column errors.
+  Vertex bounds come from shape validation, not from a second check. All 400,000
+  randomized pair decisions match the previous code.
+- WP smoke tests found no contradictory assumptions in the eight functions tested.
+  They reported three unreachable defensive exits, which stay in the code. A property
+  filter silently skips smoke tests, so check that the report contains them.
+- The first full replay failed. A new global square-root lemma slowed
+  `repeats_simplex_point` from 5 to about 100 seconds and made it unreliable. The
+  projection proofs did not need the lemma, so it is gone. Every global lemma is
+  visible to later proofs: avoid them, and always replay the earlier functions.
+- Some search goals needed 11 to 13 seconds of a 15-second limit. They now have 60.
+- `acceptance_row_inner` moved to the shared header. Two C and Lean correspondence
+  checks read it from the old file and failed. Run every candidate check in the CI
+  workflow before a commit, not only the projection replay.
+- Milestone 6 is next. Its open goals are memory frames across the search call.
