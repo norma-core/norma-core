@@ -9,6 +9,7 @@ import { useElementFullscreen } from '@/hooks/useElementFullscreen';
 import { motors_mirroring, st3215, usbvideo } from '@/api/proto.js';
 import { serverToLocal } from '@/api/timestamp-utils';
 import { getLatencyBgColor, getLatencyTextColor } from '@/utils/color-utils';
+import { cloudViewerBase } from "@/utils/platform";
 import CameraViewer from '@/usbvideo/CameraViewer';
 import { isVideoSourceFresh } from '@/usbvideo/camera-source';
 import RobotCameraView from '@/usbvideo/RobotCameraView';
@@ -16,6 +17,10 @@ import BusWebGLRenderer from '@/st3215/BusWebGLRenderer';
 import CameraHudControls, { type CameraLayoutMode } from '@/usbvideo/CameraHudControls';
 import MotorDataTable from '@/st3215/MotorDataTable';
 import { ADDR_GOAL_POSITION, getMotorPosition } from '@/st3215/motor-parser';
+
+function stationSessionStorage() {
+  return cloudViewerBase() ? undefined : window.sessionStorage;
+}
 
 interface LatencyReading {
   timestamp: number;
@@ -114,11 +119,11 @@ const BusCard: React.FC<BusCardProps> = ({
     setIsWebControlled(nextState);
     if (webControlledStorageKey) {
       if (!nextState) {
-        sessionStorage.removeItem(webControlledStorageKey);
+        stationSessionStorage()?.removeItem(webControlledStorageKey);
         return;
       }
 
-      sessionStorage.setItem(
+      stationSessionStorage()?.setItem(
         webControlledStorageKey,
         JSON.stringify({
           enabled: true,
@@ -161,7 +166,7 @@ const BusCard: React.FC<BusCardProps> = ({
       return;
     }
 
-    const persistedValue = sessionStorage.getItem(webControlledStorageKey);
+    const persistedValue = stationSessionStorage()?.getItem(webControlledStorageKey);
     if (!persistedValue) {
       setIsWebControlled(false);
       return;
@@ -175,11 +180,11 @@ const BusCard: React.FC<BusCardProps> = ({
 
       setIsWebControlled(isEnabled);
       if (!isEnabled) {
-        sessionStorage.removeItem(webControlledStorageKey);
+        stationSessionStorage()?.removeItem(webControlledStorageKey);
       }
     } catch {
       setIsWebControlled(false);
-      sessionStorage.removeItem(webControlledStorageKey);
+      stationSessionStorage()?.removeItem(webControlledStorageKey);
     }
   }, [webControlledStorageKey]);
 

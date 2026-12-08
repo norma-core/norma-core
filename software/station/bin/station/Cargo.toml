@@ -4,9 +4,11 @@ version.workspace = true
 edition = "2024"
 
 [features]
-default = ["arduino", "ina226"]
+default = ["arduino", "ina226", "libuvc", "v4l2"]
 arduino = ["dep:arduino-nicla-sense-env", "dep:arduino-nicla-sense-me"]
 ina226 = ["dep:ina226"]
+libuvc = ["usbvideo/libuvc"]
+v4l2 = ["usbvideo/v4l2"]
 ov5647 = ["dep:ov5647"]
 yahboom-dogzilla-lite = ["dep:yahboom-dogzilla-lite"]
 
@@ -23,11 +25,12 @@ airgradient-open-air-o-1pst = { path = "../../../drivers/airgradient-open-air-o-
 arduino-nicla-sense-me = { path = "../../../drivers/arduino-nicla-sense-me", optional = true }
 victron-smartsolar-mppt = { path = "../../../drivers/victron-smartsolar-mppt" }
 pwm-output = { path = "../../../drivers/pwm-output" }
+wifi-lamp = { path = "../../../drivers/wifi-lamp" }
 dmesg = { path = "../../../drivers/dmesg" }
 yahboom-dogzilla-lite = { path = "../../../drivers/yahboom-dogzilla-lite", optional = true }
 ov5647 = { path = "../../../drivers/ov5647", optional = true }
 normfs-time = { workspace = true }
-usbvideo = { path = "../../../drivers/usbvideo" }
+usbvideo = { path = "../../../drivers/usbvideo", default-features = false }
 sysinfod = { path = "../../../drivers/sysinfod" }
 motors-mirroring = { path = "../../../drivers/motors-mirroring" }
 inferences = { path = "../../../drivers/inferences" }
@@ -44,8 +47,19 @@ mime_guess = "2.0.5"
 parking_lot = { workspace = true }
 dashmap = "6.1"
 quick-xml = { version = "0.37", features = ["serialize", "overlapped-lists"] }
+base64 = "0.22"
+sha1 = "0.10"
+sha2 = "0.10"
+uuid = { version = "1", features = ["v4", "serde"] }
+url = "2.5"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "rustls-tls-native-roots", "stream"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+webpki-roots = "1"
+rustls-native-certs = "0.8"
 serde = { version = "1", features = ["derive"] }
+serde_yaml = "0.9"
 serde_json = "1"
+tempfile = "3"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 arduino-nicla-sense-env = { path = "../../../drivers/arduino-nicla-sense-env", optional = true }
@@ -56,3 +70,7 @@ ina226 = { path = "../../../drivers/ina226", optional = true }
 bindgen = "0.72"
 cc = "1.2"
 prost-build = { workspace = true }
+
+[dev-dependencies]
+normfs-crypto.workspace = true
+normfs-prost = { package = "prost", version = "0.14.6" }

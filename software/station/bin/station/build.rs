@@ -53,6 +53,16 @@ fn main() -> Result<()> {
     build_kinematics()?;
     let out_dir = PathBuf::from("src/proto");
 
+    prost_build::Config::new().bytes(["."]).compile_protos(
+        &[
+            "../../../../protobufs/cloud/station.proto",
+            "../../../../protobufs/cloud/onboarding.proto",
+        ],
+        &["../../../../protobufs/cloud"],
+    )?;
+    println!("cargo:rerun-if-changed=../../../../protobufs/cloud/station.proto");
+    println!("cargo:rerun-if-changed=../../../../protobufs/cloud/onboarding.proto");
+
     // Build station protobufs
     prost_build::Config::new()
         .out_dir(&out_dir)

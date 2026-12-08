@@ -211,8 +211,8 @@ jobs:
           tar xf /tmp/zig.tar.xz -C /tmp
           echo "/tmp/zig-x86_64-linux-${ZIG_VERSION}" >> "$GITHUB_PATH"
 
-      - name: Install nasm (required by turbojpeg-sys)
-        run: sudo apt-get update && sudo apt-get install -y nasm
+      - name: Install native build dependencies
+        run: sudo apt-get update && sudo apt-get install -y nasm libclang-dev linux-libc-dev
 
       - name: Install cargo-zigbuild
         run: cargo install cargo-zigbuild@0.23.0 --locked

@@ -1,4 +1,4 @@
-import { st3215, drivers, commands, motors_mirroring, inference_tags, vesc_trampa, pwm_output, yahboom_dogzilla_lite, usbvideo } from "./proto.js";
+import { st3215, drivers, commands, motors_mirroring, inference_tags, vesc_trampa, pwm_output, wifi_lamp, yahboom_dogzilla_lite, usbvideo } from "./proto.js";
 import webSocketManager from "./websocket.js";
 
 function commandIdToBytes(id: number): Uint8Array {
@@ -69,6 +69,11 @@ export class CommandManager {
     public async sendPwmOutputCommand(command: pwm_output.ICommand): Promise<void> {
         const body = pwm_output.Command.encode(command).finish();
         await this.sendCommand(drivers.StationCommandType.STC_PWM_OUTPUT_COMMAND, body);
+    }
+
+    public async sendWifiLampCommand(command: wifi_lamp.ICommand): Promise<void> {
+        const body = wifi_lamp.Command.encode(command).finish();
+        await this.sendCommand(drivers.StationCommandType.STC_WIFI_LAMP_COMMAND, body);
     }
 
     public async sendUsbVideoCommand(command: usbvideo.ICommand): Promise<void> {

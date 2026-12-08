@@ -1,0 +1,70 @@
+syntax = "proto3";
+
+package cloud_station;
+
+message ClientRequest {
+	bytes          trx     = 1;
+	StationRequest station = 11;
+}
+
+message StationRequest {
+	RegisterRequest register = 3;
+}
+
+enum StationKeyType {
+	SKT_UNSPECIFIED = 0;
+	SKT_ML_DSA_65   = 2;
+}
+
+message RegisterRequest {
+	bytes          id         = 1;
+	string         name       = 2;
+	bytes          public_key = 3;
+	bytes          signature  = 4;
+	StationKeyType key_type   = 5;
+}
+
+message ServerResponse {
+	bytes           trx     = 1;
+	ResponseStatus  status  = 2;
+	StationResponse station = 11;
+}
+
+message StationResponse {
+	StationResult result     = 1;
+	StationEntry  registered = 4;
+}
+
+message StationEntry {
+	bytes  id       = 1;
+	bytes  team_id  = 2;
+	string api_path = 4;
+}
+
+message CloudMessage {
+	OpenConnection open = 1;
+}
+
+message OpenConnection {
+	bytes id        = 1;
+	bool   read_only  = 2;
+	string asset_path = 3;
+}
+
+enum ResponseStatus {
+	RS_OK                     = 0;
+	RS_BAD_REQUEST            = 2;
+	RS_INTERNAL_ERROR         = 4;
+	RS_REQUEST_TOO_LARGE      = 5;
+	RS_UNSUPPORTED_MEDIA_TYPE = 6;
+	RS_UNAVAILABLE            = 7;
+	RS_FORBIDDEN              = 8;
+	RS_RATE_LIMITED           = 10;
+}
+
+enum StationResult {
+	STR_OK              = 0;
+	STR_INVALID_REQUEST = 1;
+	STR_ID_CLAIMED      = 2;
+	STR_FORBIDDEN       = 3;
+}

@@ -1,4 +1,5 @@
 use super::kinematics::IkApi;
+use crate::cloud::enrollment::Enrollment;
 use crate::kinematics::Catalogue;
 use crate::web::content_encoding;
 use bytes::Bytes;
@@ -18,6 +19,50 @@ use tokio::net::TcpListener;
 #[folder = "../../clients/station-viewer/dist"]
 struct Asset;
 
+pub(crate) async fn send_embedded_asset(
+    mut socket: fastwebsockets::WebSocket<hyper_util::rt::TokioIo<hyper::upgrade::Upgraded>>,
+    path: &str,
+) -> anyhow::Result<()> {
+    let path = path.trim_start_matches('/');
+    let asset = match path {
+        "index.html" => Asset::get("index.html"),
+        path if !path.ends_with(".gz")
+            && ["assets/", "devices/", "libav/"]
+                .iter()
+                .any(|prefix| path.starts_with(prefix))
+            && path
+                .split('/')
+                .all(|segment| !segment.is_empty() && segment != "." && segment != "..") =>
+        {
+            Asset::get(path)
+        }
+        path if [
+            "favicon.svg",
+            "favicon.ico",
+            "logo.svg",
+            "logo_with_text.svg",
+        ]
+        .contains(&path) =>
+        {
+            Asset::get(path)
+        }
+        _ => None,
+    };
+    let data = asset
+        .as_ref()
+        .map(|asset| asset.data.as_ref())
+        .unwrap_or_default();
+    let mut payload = Vec::with_capacity(data.len() + 1);
+    payload.push(u8::from(asset.is_some()));
+    payload.extend_from_slice(data);
+    tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        socket.write_frame(fastwebsockets::Frame::binary(payload.into())),
+    )
+    .await??;
+    Ok(())
+}
+
 fn empty() -> BoxBody<Bytes, hyper::Error> {
     Empty::<Bytes>::new()
         .map_err(|never| match never {})
@@ -34,12 +79,15 @@ struct WebServer {
     ik: IkApi,
     normfs: Arc<NormFS>,
     static_path_override: Option<PathBuf>,
+    enrollment: Enrollment,
 }
 
 // Routes taken from `software/station/clients/station-viewer/src/App.tsx`.
-const SPA_ROUTE_ALLOWLIST: [&str; 4] = [
+const SPA_ROUTE_ALLOWLIST: [&str; 6] = [
     "/",
     "/history",
+    "/cloud",
+    "/cloud-setup",
     "/st3215-bus-calibration",
     "/st3215-bind-motors",
 ];
@@ -83,6 +131,9 @@ impl WebServer {
     ) -> Result<Response<BoxBody<Bytes, hyper::Error>>, Box<dyn Error + Send + Sync>> {
         if IkApi::handles(req.uri().path()) {
             return Ok(self.ik.handle(req).await);
+        }
+        if req.uri().path() == "/api/cloud-setup" {
+            return Ok(super::enrollment::handle(&self.enrollment, req).await);
         }
         if fastwebsockets::upgrade::is_upgrade_request(&req) {
             let (response, fut) = fastwebsockets::upgrade::upgrade(&mut req)?;
@@ -252,12 +303,14 @@ pub async fn start_server(
     shutdown: Arc<AtomicBool>,
     static_path_override: Option<PathBuf>,
     catalogue: Catalogue,
+    enrollment: Enrollment,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
     log::info!("WebSocket server listening on {}", listener.local_addr()?);
     let server = Arc::new(WebServer {
         ik: IkApi::new(catalogue),
         normfs,
         static_path_override,
+        enrollment,
     });
 
     loop {
