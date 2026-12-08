@@ -88,8 +88,32 @@ A `converged` response includes `joints` in catalogue order, with a default
 position tolerance of 3 mm and an orientation tolerance of 2° when requested.
 `no_convergence` means the solver exhausted its search without an accepted
 solution. Both `no_convergence` and `numeric_failure` return null joint
-positions. Solve results are pose queries. Collision checks and motion
-execution are separate operations.
+positions.
+
+For `elrobot-follower`, the solver tries up to 11 starting configurations, ranks
+the solutions by distance from the joint limits and then by closeness to the
+seed, and returns the first one without a collision. Pass the current joint
+positions as `seed`. The optional `avoid` field selects the check:
+
+| `avoid` | Checks |
+| --- | --- |
+| `self_and_table` (default) | The arm against itself and against a table at `z = 0` |
+| `self` | The arm against itself |
+| `none` | Nothing. Other models support only this value. |
+
+`collision` means that solutions exist but every one found was rejected. The
+response then names the two parts that blocked the best one. `collision_checked`
+reports whether the check ran. **It covers the returned configuration only, not
+the motion towards it, and not other objects or a held load.**
+
+The shapes are convex hulls of the printed parts that cover every gripper
+opening. Servo housings, cables and contact inside the gripper are not checked.
+Neighbouring parts are kept apart by reduced joint ranges where needed. After
+changing the follower URDF or its meshes, rebuild the shapes:
+
+```sh
+uv run hardware/elrobot/simulation/build_collision_hulls.py
+```
 
 Run the same live HTTP regression used in x86-64 CI after building Station
 from the repository root:

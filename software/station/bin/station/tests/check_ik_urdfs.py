@@ -182,7 +182,7 @@ def exercise(base):
                 ("default_position", None, False),
                 ("default_pose", None, True),
             ):
-                payload = {"position_m": position}
+                payload = {"position_m": position, "avoid": "none"}
                 if seed is not None:
                     payload["seed"] = seed
                 if full:
@@ -255,6 +255,31 @@ def exercise(base):
     return results
 
 
+def exercise_collision(base):
+    """A pose below the table is reachable but must not be returned by default."""
+    model = next(m for m in get_json(base) if m["id"] == "elrobot-follower")
+    assert model["collision_checked"]
+    with urlopen(f"{base}/elrobot-follower/urdf", timeout=5) as response:
+        chain = chain_for(response.read(), model)
+    url = f"{base}/elrobot-follower/solve"
+    home = [0.0] * len(model["joints"])
+    result = get_json(url, {"position_m": forward(chain, home)[0]})
+    assert result["status"] == "converged" and result["collision_checked"], result
+    rng = Random(SEED)
+    for _ in range(1000):
+        low = [rng.uniform(j["lower"], j["upper"]) for j in model["joints"]]
+        position = forward(chain, low)[0]
+        if position[2] < -0.1:
+            break
+    else:
+        raise AssertionError("no pose below the table")
+    result = get_json(url, {"position_m": position, "seed": low})
+    assert result["status"] != "converged" and result["joints"] is None, result
+    result = get_json(url, {"position_m": position, "seed": low, "avoid": "none"})
+    assert result["status"] == "converged", result
+    assert not result["collision_checked"], result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--station", type=Path, default=ROOT / "target/debug/station")
@@ -303,6 +328,7 @@ def main():
                     log.seek(0)
                     raise RuntimeError(log.read())
                 results = exercise(base)
+                exercise_collision(base)
             finally:
                 if proc.poll() is None:
                     proc.terminate()

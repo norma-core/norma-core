@@ -8,12 +8,18 @@ mod native {
 }
 
 const MAX_JOINTS: usize = native::NC_IK_MAX_DOF as usize;
+const MAX_SEEDS: usize = native::NC_CLEAR_MAX_SEEDS as usize;
+/// Extra seeds stay within this fraction of each joint's range around its middle.
+const SEED_SPAN: f64 = 0.6;
+const TABLE: &str = "table";
 
 struct Builtin {
     id: &'static str,
     base_link: &'static str,
     tip_link: &'static str,
     urdf: &'static str,
+    /// Output of hardware/elrobot/simulation/build_collision_hulls.py.
+    collision: Option<&'static str>,
 }
 
 const BUILTINS: [Builtin; 5] = [
@@ -22,18 +28,23 @@ const BUILTINS: [Builtin; 5] = [
         base_link: "base_link",
         tip_link: "Gripper_Base_v1_1",
         urdf: include_str!("../../../../../hardware/elrobot/simulation/elrobot_follower.urdf"),
+        collision: Some(include_str!(
+            "../../../../../hardware/elrobot/simulation/elrobot_follower.collision.json"
+        )),
     },
     Builtin {
         id: "elrobot-leader",
         base_link: "base_link",
         tip_link: "Wrist_Roll_SO101_1",
         urdf: include_str!("../../../../../hardware/elrobot/simulation/elrobot_leader.urdf"),
+        collision: None,
     },
     Builtin {
         id: "nc-lamp",
         base_link: "base_link",
         tip_link: "head",
         urdf: include_str!("../../../../../hardware/lamp/simulation/nc_lamp.urdf"),
+        collision: None,
     },
     Builtin {
         id: "so101-follower",
@@ -42,6 +53,7 @@ const BUILTINS: [Builtin; 5] = [
         urdf: include_str!(
             "../../../clients/station-viewer/public/devices/so101/so101_robot_follower.urdf"
         ),
+        collision: None,
     },
     Builtin {
         id: "so101-leader",
@@ -50,6 +62,7 @@ const BUILTINS: [Builtin; 5] = [
         urdf: include_str!(
             "../../../clients/station-viewer/public/devices/so101/so101_robot_leader.urdf"
         ),
+        collision: None,
     },
 ];
 
@@ -81,6 +94,181 @@ pub struct Model {
     pub info: ModelInfo,
     pub urdf: &'static str,
     native: native::nc_model,
+    collision: Option<Collision>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CollisionFile {
+    ignored_pairs: Vec<[String; 2]>,
+    joint_ranges: HashMap<String, [f64; 2]>,
+    shapes: Vec<ShapeFile>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ShapeFile {
+    part: String,
+    link: String,
+    vertices: Vec<[f64; 3]>,
+}
+
+struct Part {
+    name: String,
+    /// Active joint that moves the part, or -1 for the base.
+    link: i32,
+    local: native::nc_pose,
+    vertices: Vec<[f64; 3]>,
+}
+
+struct Collision {
+    /// The model with joint ranges reduced to avoid contact between neighbouring parts.
+    model: native::nc_model,
+    parts: Vec<Part>,
+    self_pairs: Vec<native::nc_collision_pair>,
+    table_pairs: Vec<native::nc_collision_pair>,
+}
+
+impl Collision {
+    fn load(
+        text: &str,
+        mut model: native::nc_model,
+        joints: &[JointInfo],
+        frames: &HashMap<String, (i32, native::nc_pose)>,
+    ) -> Result<Self> {
+        let file: CollisionFile = serde_json::from_str(text).context("invalid collision file")?;
+        for (name, [lower, upper]) in &file.joint_ranges {
+            let index = joints
+                .iter()
+                .position(|joint| joint.name == *name)
+                .with_context(|| format!("unknown collision joint {name}"))?;
+            let joint = &mut model.joints[index];
+            ensure!(
+                joint.lower <= *lower && lower < upper && *upper <= joint.upper,
+                "collision range of {name} exceeds its limits"
+            );
+            (joint.lower, joint.upper) = (*lower, *upper);
+        }
+        let parts = file
+            .shapes
+            .into_iter()
+            .map(|shape| {
+                let (link, local) = *frames
+                    .get(&shape.link)
+                    .with_context(|| format!("collision link {} is off the chain", shape.link))?;
+                ensure!(!shape.vertices.is_empty(), "{} has no vertices", shape.part);
+                Ok(Part {
+                    name: shape.part,
+                    link,
+                    local,
+                    vertices: shape.vertices,
+                })
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let names: HashSet<_> = parts.iter().map(|part| part.name.as_str()).collect();
+        ensure!(names.len() == parts.len(), "duplicate collision part");
+        for name in file.ignored_pairs.iter().flatten() {
+            ensure!(names.contains(name.as_str()), "unknown ignored part {name}");
+        }
+        let (mut self_pairs, mut table_pairs) = (Vec::new(), Vec::new());
+        for (b, second) in parts.iter().enumerate() {
+            for (a, first) in parts[..b].iter().enumerate() {
+                let ignored = file.ignored_pairs.iter().any(|[x, y]| {
+                    (*x == first.name && *y == second.name)
+                        || (*x == second.name && *y == first.name)
+                });
+                if first.link != second.link && !ignored {
+                    self_pairs.push(native::nc_collision_pair {
+                        a: a as u32,
+                        b: b as u32,
+                    });
+                }
+            }
+            if second.link >= 0 {
+                // The table follows the parts in the scene.
+                table_pairs.push(native::nc_collision_pair {
+                    a: b as u32,
+                    b: parts.len() as u32,
+                });
+            }
+        }
+        Ok(Self {
+            model,
+            parts,
+            self_pairs,
+            table_pairs,
+        })
+    }
+
+    /// Shapes for the C scene. They borrow the vertices of `self`.
+    fn shapes(&self) -> Vec<native::nc_shape> {
+        let mut shapes: Vec<_> = self
+            .parts
+            .iter()
+            .map(|part| native::nc_shape {
+                kind: native::NC_CONVEX,
+                link: part.link,
+                local: part.local,
+                mesh: native::nc_mesh {
+                    vertices: part.vertices.as_ptr(),
+                    vertex_count: part.vertices.len() as u32,
+                    ..Default::default()
+                },
+                ..Default::default()
+            })
+            .collect();
+        let mut local = identity();
+        local.p[2] = -0.5;
+        shapes.push(native::nc_shape {
+            kind: native::NC_BOX,
+            link: -1,
+            local,
+            half_extents: [5., 5., 0.5],
+            ..Default::default()
+        });
+        shapes
+    }
+
+    fn pairs(&self, avoid: Avoid) -> Vec<native::nc_collision_pair> {
+        let mut pairs = self.self_pairs.clone();
+        if avoid == Avoid::SelfAndTable {
+            pairs.extend_from_slice(&self.table_pairs);
+        }
+        pairs
+    }
+
+    fn part_name(&self, index: u32) -> &str {
+        self.parts
+            .get(index as usize)
+            .map_or(TABLE, |part| part.name.as_str())
+    }
+}
+
+/// The request's seed, the zero configuration, and fixed quasi-random configurations.
+fn seeds(model: &native::nc_model, first: [f64; MAX_JOINTS]) -> [[f64; MAX_JOINTS]; MAX_SEEDS] {
+    const PRIMES: [u32; MAX_JOINTS] = [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53];
+    let joints = &model.joints[..model.count as usize];
+    let mut seeds = [[0.; MAX_JOINTS]; MAX_SEEDS];
+    for (s, seed) in seeds.iter_mut().enumerate() {
+        for (i, joint) in joints.iter().enumerate() {
+            seed[i] = match s {
+                0 => first[i],
+                1 => 0.,
+                _ => {
+                    let (mut n, mut scale, mut fraction) = (s as u32 - 1, 1., 0.);
+                    while n > 0 {
+                        scale /= f64::from(PRIMES[i]);
+                        fraction += scale * f64::from(n % PRIMES[i]);
+                        n /= PRIMES[i];
+                    }
+                    f64::midpoint(joint.lower, joint.upper)
+                        + (fraction - 0.5) * SEED_SPAN * (joint.upper - joint.lower)
+                }
+            }
+            .clamp(joint.lower, joint.upper);
+        }
+    }
+    seeds
 }
 
 #[derive(Serialize)]
@@ -89,6 +277,7 @@ pub struct ModelInfo {
     name: String,
     base_link: &'static str,
     tip_link: &'static str,
+    collision_checked: bool,
     joints: Vec<JointInfo>,
 }
 
@@ -267,10 +456,14 @@ impl Model {
         let mut model = native::nc_model::default();
         let mut joints = Vec::new();
         let mut fixed = identity();
+        let mut frames = HashMap::from([(entry.base_link.to_owned(), (-1, fixed))]);
         for joint in chain.into_iter().rev() {
             fixed = compose(fixed, origin_pose(joint.origin.as_ref())?);
             let kind = match joint.kind {
-                JointKind::Fixed => continue,
+                JointKind::Fixed => {
+                    frames.insert(joint.child.link.clone(), (joints.len() as i32 - 1, fixed));
+                    continue;
+                }
                 JointKind::Revolute => native::NC_REVOLUTE,
                 JointKind::Prismatic => native::NC_PRISMATIC,
                 JointKind::Unsupported => bail!("unsupported joint {}", joint.name),
@@ -315,6 +508,7 @@ impl Model {
                 upper,
             });
             fixed = identity();
+            frames.insert(joint.child.link.clone(), (joints.len() as i32 - 1, fixed));
         }
         model.count = joints.len() as u32;
         model.tip = fixed;
@@ -323,6 +517,10 @@ impl Model {
             unsafe { native::nc_model_valid(&model) } != 0,
             "chain is outside the IK model domain"
         );
+        let collision = entry
+            .collision
+            .map(|text| Collision::load(text, model, &joints, &frames))
+            .transpose()?;
 
         Ok(Self {
             info: ModelInfo {
@@ -330,10 +528,12 @@ impl Model {
                 name: robot.name,
                 base_link: entry.base_link,
                 tip_link: entry.tip_link,
+                collision_checked: collision.is_some(),
                 joints,
             },
             urdf: entry.urdf,
             native: model,
+            collision,
         })
     }
 
@@ -355,6 +555,23 @@ impl Model {
                 joint.name
             );
             seed[i] = value;
+        }
+
+        match (&self.collision, request.avoid) {
+            (Some(collision), None) => {
+                return self.solve_clear(collision, Avoid::SelfAndTable, &request, &target, seed);
+            }
+            (Some(collision), Some(avoid)) if avoid != Avoid::None => {
+                return self.solve_clear(collision, avoid, &request, &target, seed);
+            }
+            (None, Some(avoid)) => {
+                ensure!(
+                    avoid == Avoid::None,
+                    "{} has no collision shapes",
+                    self.info.id
+                );
+            }
+            _ => {}
         }
 
         let mut options = native::nc_ik_options::default();
@@ -390,6 +607,75 @@ impl Model {
                 && status != SolveStatus::NumericFailure)
                 .then_some(result.angle_error),
             iterations: result.iterations,
+            collision_checked: false,
+            collision: None,
+        })
+    }
+
+    fn solve_clear(
+        &self,
+        collision: &Collision,
+        avoid: Avoid,
+        request: &SolveRequest,
+        target: &native::nc_pose,
+        first: [f64; MAX_JOINTS],
+    ) -> Result<SolveResponse> {
+        let shapes = collision.shapes();
+        let pairs = collision.pairs(avoid);
+        let scene = native::nc_scene {
+            shapes: shapes.as_ptr(),
+            shape_count: shapes.len() as u32,
+            pairs: pairs.as_ptr(),
+            pair_count: pairs.len() as u32,
+        };
+        let seeds = seeds(&collision.model, first);
+        let mut options = native::nc_ik_options::default();
+        let mut workspace = Box::<native::nc_clear_workspace>::default();
+        let mut result = native::nc_clear_result::default();
+        // SAFETY: the scene borrows `shapes`, `pairs` and the hull vertices in `collision`,
+        // which all outlive the call. The workspace and result are distinct per call.
+        let outcome = unsafe {
+            native::nc_ik_options_default(&mut options);
+            options.position_only = i32::from(request.quaternion_xyzw.is_none());
+            native::nc_ik_solve_clear(
+                &collision.model,
+                target,
+                seeds.as_ptr(),
+                seeds.len() as u32,
+                &options,
+                &scene,
+                &mut *workspace,
+                &mut result,
+            )
+        };
+        let status = match outcome {
+            native::NC_CLEAR_FOUND => SolveStatus::Converged,
+            native::NC_CLEAR_BLOCKED => SolveStatus::Collision,
+            native::NC_CLEAR_NO_CONVERGENCE => SolveStatus::NoConvergence,
+            _ => bail!("collision scene was rejected"),
+        };
+        // Without a converged solution, report the attempt from the request's seed.
+        let best = &workspace.results[match status {
+            SolveStatus::NoConvergence => 0,
+            _ => result.seed as usize,
+        }];
+        let numeric = best.status == native::NC_IK_NUMERIC;
+        Ok(SolveResponse {
+            model_id: self.info.id,
+            status,
+            joints: (status == SolveStatus::Converged)
+                .then(|| best.q[..self.info.joints.len()].to_vec()),
+            position_error_m: (!numeric).then_some(best.position_error),
+            angle_error_rad: (request.quaternion_xyzw.is_some() && !numeric)
+                .then_some(best.angle_error),
+            iterations: best.iterations,
+            collision_checked: true,
+            collision: (status == SolveStatus::Collision)
+                .then(|| {
+                    let pair = pairs.get(result.pair as usize)?;
+                    Some([pair.a, pair.b].map(|index| collision.part_name(index).to_owned()))
+                })
+                .flatten(),
         })
     }
 }
@@ -400,6 +686,16 @@ pub struct SolveRequest {
     position_m: [f64; 3],
     quaternion_xyzw: Option<[f64; 4]>,
     seed: Option<Vec<f64>>,
+    avoid: Option<Avoid>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "snake_case")]
+enum Avoid {
+    None,
+    #[serde(rename = "self")]
+    SelfOnly,
+    SelfAndTable,
 }
 
 impl SolveRequest {
@@ -438,6 +734,8 @@ impl SolveRequest {
 #[serde(rename_all = "snake_case")]
 pub enum SolveStatus {
     Converged,
+    /// Solutions exist, but none was certified clear.
+    Collision,
     NoConvergence,
     NumericFailure,
 }
@@ -450,6 +748,10 @@ pub struct SolveResponse {
     position_error_m: Option<f64>,
     angle_error_rad: Option<f64>,
     iterations: u32,
+    /// Covers the returned configuration, not the motion towards it.
+    collision_checked: bool,
+    /// Parts that blocked the best solution.
+    collision: Option<[String; 2]>,
 }
 
 #[cfg(test)]
@@ -485,11 +787,75 @@ mod tests {
                     position_m: workspace.end.p,
                     quaternion_xyzw: None,
                     seed: Some(q[..count].to_vec()),
+                    avoid: Some(Avoid::None),
                 })
                 .unwrap();
             assert_eq!(result.status, SolveStatus::Converged, "{id}");
             assert_eq!(result.joints.unwrap(), q[..count], "{id}");
         }
+    }
+
+    #[test]
+    fn rejects_configurations_that_hit_the_table_or_the_arm() {
+        let catalogue = Catalogue::load().unwrap();
+        let model = catalogue.get("elrobot-follower").unwrap();
+        let collision = model.collision.as_ref().unwrap();
+        let joints = &collision.model.joints[..7];
+        let solve = |q: &[f64; MAX_JOINTS], avoid| {
+            let mut workspace = native::nc_ik_workspace::default();
+            // SAFETY: the model, complete joint array, and output workspace are distinct.
+            assert_ne!(
+                unsafe { native::nc_fk(&model.native, q.as_ptr(), &mut workspace) },
+                0
+            );
+            let request = SolveRequest {
+                position_m: workspace.end.p,
+                quaternion_xyzw: None,
+                seed: Some(q[..7].to_vec()),
+                avoid,
+            };
+            (workspace.end.p, model.solve(request).unwrap())
+        };
+        let (_, home) = solve(&[0.; MAX_JOINTS], None);
+        assert_eq!(home.status, SolveStatus::Converged);
+        assert!(home.collision_checked);
+
+        // Positions well below the table are reachable but must be refused.
+        let mut below = 0;
+        for i in 0..200 {
+            let mut candidate = [0.; MAX_JOINTS];
+            for (j, (value, joint)) in candidate.iter_mut().zip(joints).enumerate() {
+                let fraction =
+                    (f64::from(i) * [0.618, 0.414, 0.732, 0.236, 0.317, 0.146, 0.873][j]).fract();
+                *value = joint.lower + fraction * (joint.upper - joint.lower);
+            }
+            let (position, blocked) = solve(&candidate, None);
+            if position[2] >= -0.1 {
+                continue;
+            }
+            below += 1;
+            assert_ne!(blocked.status, SolveStatus::Converged);
+            assert!(blocked.joints.is_none());
+            if blocked.status == SolveStatus::Collision {
+                assert!(blocked.collision.is_some());
+            }
+            let (_, free) = solve(&candidate, Some(Avoid::None));
+            assert_eq!(free.status, SolveStatus::Converged);
+            assert!(!free.collision_checked);
+        }
+        assert!(below > 0);
+    }
+
+    #[test]
+    fn refuses_collision_checks_without_shapes() {
+        let catalogue = Catalogue::load().unwrap();
+        let request = SolveRequest {
+            position_m: [0.2, 0., 0.2],
+            quaternion_xyzw: None,
+            seed: None,
+            avoid: Some(Avoid::SelfAndTable),
+        };
+        assert!(catalogue.get("nc-lamp").unwrap().solve(request).is_err());
     }
 
     #[test]
@@ -515,6 +881,7 @@ mod tests {
                     <axis xyz="2 0 0"/><limit lower="-1" upper="1"/>
                 </joint>
             </robot>"#,
+            collision: None,
         };
         let model = Model::load(&entry).unwrap();
         assert_eq!(model.info.joints[0].name, "travel");
@@ -523,6 +890,7 @@ mod tests {
                 position_m: [0., 2.75, 3.],
                 quaternion_xyzw: Some([0., 0., 0.5_f64.sqrt(), 0.5_f64.sqrt()]),
                 seed: Some(vec![0.]),
+                avoid: None,
             })
             .unwrap();
         assert_eq!(result.status, SolveStatus::Converged);
