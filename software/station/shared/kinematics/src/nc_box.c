@@ -8,7 +8,7 @@
 static int solve_free(uint32_t n, const nc_ik_workspace *w, const int active[NC_IK_MAX_DOF],
                       double candidate[NC_IK_MAX_DOF]) {
     double factor[NC_IK_MAX_DOF][NC_IK_MAX_DOF], y[NC_IK_MAX_DOF];
-    uint32_t indices[NC_IK_MAX_DOF], count = 0, i, j, k;
+    uint32_t indices[NC_IK_MAX_DOF] = {0}, count = 0, i, j, k;
     for (i = 0; i < n; i++) {
         candidate[i] = w->step[i];
         if (!active[i])
@@ -20,23 +20,30 @@ static int solve_free(uint32_t n, const nc_ik_workspace *w, const int active[NC_
         for (j = 0; j < n; j++)
             if (active[j])
                 rhs -= w->h[row][j] * w->step[j];
-        for (j = 0; j < i; j++) {
-            double value = w->h[row][indices[j]];
-            for (k = 0; k < j; k++)
-                value -= factor[i][k] * factor[k][k] * factor[j][k];
-            factor[i][j] = value / factor[j][j];
-            rhs -= factor[i][j] * y[j];
-            if (!isfinite(factor[i][j]))
+        y[i] = rhs;
+        for (j = 0; j <= i; j++)
+            factor[i][j] = w->h[row][indices[j]];
+    }
+    /* Right-looking LDL: every cell still receives k=0,1,... updates
+     * in the original order. Diagonal products keep (L*L)*D, while
+     * off-diagonal products keep (L*D)*L. No reassociation or FMA. */
+    for (k = 0; k < count; k++) {
+        const double pivot = factor[k][k];
+        if (!(pivot > 0.0) || !isfinite(pivot) || !isfinite(y[k]))
+            return 0;
+        for (i = k + 1u; i < count; i++) {
+            factor[i][k] /= pivot;
+            if (!isfinite(factor[i][k]))
                 return 0;
+            y[i] -= factor[i][k] * y[k];
         }
-        {
-            double pivot = w->h[row][row];
-            for (j = 0; j < i; j++)
-                pivot -= factor[i][j] * factor[i][j] * factor[j][j];
-            if (!(pivot > 0.0) || !isfinite(pivot) || !isfinite(rhs))
-                return 0;
-            factor[i][i] = pivot;
-            y[i] = rhs;
+        for (i = k + 1u; i < count; i++) {
+            if (i > k + 1u) {
+                const double weighted = factor[i][k] * pivot;
+                for (j = k + 1u; j < i; j++)
+                    factor[i][j] -= weighted * factor[j][k];
+            }
+            factor[i][i] -= factor[i][k] * factor[i][k] * pivot;
         }
     }
     for (i = count; i > 0; i--) {
@@ -58,7 +65,7 @@ static int solve_free(uint32_t n, const nc_ik_workspace *w, const int active[NC_
  * partial step (iteration budget or residual accuracy not certified).
  * Neither 1 nor 2 certifies IK success or exact mathematical QP optimality.
  */
-int nc_box_step(uint32_t n, nc_ik_workspace *w) {
+int nc_box_step_seeded(uint32_t n, nc_ik_workspace *w, const int guess[NC_IK_MAX_DOF]) {
     int active[NC_IK_MAX_DOF] = {0}; /* -1 lower, +1 upper, +2 fixed, 0 free */
     double candidate[NC_IK_MAX_DOF];
     uint32_t i, j, iteration;
@@ -68,8 +75,13 @@ int nc_box_step(uint32_t n, nc_ik_workspace *w) {
         if (!isfinite(w->rhs[i]) || !isfinite(w->low[i]) || !isfinite(w->high[i]) ||
             w->low[i] > 0.0 || w->high[i] < 0.0)
             return 0;
-        w->step[i] = 0.0;
-        active[i] = w->low[i] == w->high[i] ? 2 : 0;
+        active[i] = w->low[i] == w->high[i]   ? 2
+                    : guess && guess[i] == -1 ? -1
+                    : guess && guess[i] == 1  ? 1
+                    : w->low[i] == 0.0        ? -1
+                    : w->high[i] == 0.0       ? 1
+                                              : 0;
+        w->step[i] = active[i] == -1 ? w->low[i] : active[i] == 1 ? w->high[i] : 0.0;
         for (j = 0; j < n; j++)
             if (!isfinite(w->h[i][j]) || w->h[i][j] != w->h[j][i])
                 return 0;
@@ -144,4 +156,8 @@ int nc_box_step(uint32_t n, nc_ik_workspace *w) {
         active[release] = 0;
     }
     return 2;
+}
+
+int nc_box_step(uint32_t n, nc_ik_workspace *w) {
+    return nc_box_step_seeded(n, w, NULL);
 }

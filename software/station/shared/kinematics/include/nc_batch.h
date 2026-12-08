@@ -27,20 +27,18 @@ extern "C" {
  * that no feasible motion exists. The caller retains its ranking policy.
  */
 typedef struct {
-  uint32_t count, budget, pending_mask;
-  uint32_t spent[NC_IK_BATCH_MAX_SEEDS];
+    uint32_t count, budget, pending_mask;
+    uint32_t spent[NC_IK_BATCH_MAX_SEEDS];
 } nc_ik_batch_state;
 
 nc_ik_status nc_ik_solve_batch(const nc_model *, const nc_pose *,
-                               const double seeds[][NC_IK_MAX_DOF],
-                               uint32_t count, const nc_ik_options *,
-                               nc_ik_workspace *, nc_ik_result *,
+                               const double seeds[][NC_IK_MAX_DOF], uint32_t count,
+                               const nc_ik_options *, nc_ik_workspace *, nc_ik_result *,
                                uint32_t *recovered);
 
 nc_ik_status nc_ik_batch_begin(const nc_model *, const nc_pose *,
-                               const double seeds[][NC_IK_MAX_DOF],
-                               uint32_t count, const nc_ik_options *,
-                               nc_ik_workspace *, nc_ik_result *,
+                               const double seeds[][NC_IK_MAX_DOF], uint32_t count,
+                               const nc_ik_options *, nc_ik_workspace *, nc_ik_result *,
                                uint32_t *recovered, nc_ik_batch_state *);
 
 /* Replaces only pending result slots, even if a replacement has a larger pose
@@ -50,9 +48,8 @@ nc_ik_status nc_ik_batch_begin(const nc_model *, const nc_pose *,
  * results; recovered is reset to zero. This does not authenticate caller data.
  */
 nc_ik_status nc_ik_batch_continue(const nc_model *, const nc_pose *,
-                                  const double seeds[][NC_IK_MAX_DOF],
-                                  uint32_t count, const nc_ik_options *,
-                                  nc_ik_workspace *, nc_ik_result *,
+                                  const double seeds[][NC_IK_MAX_DOF], uint32_t count,
+                                  const nc_ik_options *, nc_ik_workspace *, nc_ik_result *,
                                   uint32_t *recovered, nc_ik_batch_state *);
 
 #ifdef __cplusplus

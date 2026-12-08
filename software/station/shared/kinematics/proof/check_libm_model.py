@@ -15,6 +15,9 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+# Only sin and cos have an accuracy assumption. The solver search relies on range,
+# value, and frame assumptions for the others. Keep trusted-base.json in step.
+LIBRARY = {"cos", "sin", "atan2", "fmax", "fmod", "ceil", "round"}
 PARAMETERS = """/*@ axiomatic NcIdealTrigParameters {
     logic real nc_ideal_cos(real x);
     logic real nc_ideal_sin(real x);
@@ -51,10 +54,10 @@ def main():
     if (
         "{" in c_text
         or "}" in c_text
-        or set(re.findall(r"extern double (\w+)\(", c_text)) != {"cos", "sin"}
+        or set(re.findall(r"extern double (\w+)\(", c_text)) != LIBRARY
     ):
         raise SystemExit(
-            "The external model must only declare the two library functions"
+            "The external model must only declare the listed library functions"
         )
     before = fingerprint()
     frama = os.environ.get("FRAMA_C", "frama-c")

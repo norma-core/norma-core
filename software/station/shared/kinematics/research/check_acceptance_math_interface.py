@@ -205,7 +205,7 @@ def main():
 
     here = Path(__file__).resolve().parent
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--core", type=Path, default=here / "candidate")
+    parser.add_argument("--core", type=Path, default=here.parent)
     parser.add_argument("--math", type=Path, default=here / "math")
     parser.add_argument(
         "--build",

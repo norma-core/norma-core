@@ -57,7 +57,7 @@ def main():
     if sys.flags.optimize:
         raise SystemExit("Run this audit without Python assertion removal")
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--core", type=Path, default=HERE / "candidate")
+    parser.add_argument("--core", type=Path, default=HERE.parent)
     parser.add_argument("--frama-c", default="frama-c")
     parser.add_argument(
         "--build",

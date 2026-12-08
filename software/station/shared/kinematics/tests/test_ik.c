@@ -1,4 +1,5 @@
 #include "../src/nc_internal.h"
+#include "nc_batch.h"
 #include "nc_ik.h"
 #include <assert.h>
 #include <fenv.h>
@@ -103,6 +104,53 @@ static void kinematics(void) {
     m.joints[0].lower = -1;
     m.joints[0].upper = INFINITY;
     assert(!nc_configuration_valid(&m, q));
+}
+
+static void batch(void) {
+    nc_model m = model(6, NC_REVOLUTE);
+    nc_ik_options options;
+    nc_ik_workspace workspace;
+    nc_ik_result results[NC_IK_BATCH_MAX_SEEDS];
+    nc_ik_batch_state state, before;
+    double goal[NC_IK_MAX_DOF] = {0.3, -0.2, 0.4, 0.1, -0.3, 0.2};
+    double values[3][NC_IK_MAX_DOF] = {{0}};
+    const double (*seeds)[NC_IK_MAX_DOF] = (const double (*)[NC_IK_MAX_DOF])values;
+    uint32_t recovered, pending = 0, i, j;
+    nc_pose target;
+    nc_ik_options_default(&options);
+    assert(nc_fk(&m, goal, &workspace));
+    target = workspace.end;
+    for (j = 0; j < m.count; j++) {
+        values[0][j] = goal[j];
+        values[2][j] = j % 2u ? 1.0 : -1.0;
+    }
+    assert(nc_ik_batch_begin(&m, &target, seeds, 3, &options, &workspace, results, &recovered,
+                             &state) == NC_IK_CONVERGED);
+    for (i = 0; i < 3; i++)
+        pending += (state.pending_mask >> i) & 1u;
+    before = state;
+    assert(nc_ik_batch_continue(&m, &target, seeds, 2, &options, &workspace, results, &recovered,
+                                &state) == NC_IK_INVALID);
+    assert(recovered == 0 && state.pending_mask == before.pending_mask);
+    assert(nc_ik_batch_continue(&m, &target, seeds, 3, &options, &workspace, results, &recovered,
+                                &state) == NC_IK_CONVERGED);
+    assert(recovered == pending && state.pending_mask == 0);
+    for (i = 0; i < 3; i++) {
+        assert(results[i].iterations <= options.max_iterations);
+        if (results[i].status != NC_IK_CONVERGED)
+            continue;
+        assert(results[i].position_error <= options.position_tolerance);
+        assert(results[i].angle_error <= options.angle_tolerance);
+        for (j = 0; j < m.count; j++)
+            assert(m.joints[j].lower <= results[i].q[j] && results[i].q[j] <= m.joints[j].upper);
+        assert(nc_fk(&m, results[i].q, &workspace));
+        for (j = 0; j < 3; j++)
+            assert(fabs(workspace.end.p[j] - target.p[j]) <= options.position_tolerance);
+    }
+    assert(nc_ik_solve_batch(&m, &target, seeds, 3, &options, &workspace, results, &recovered) ==
+           NC_IK_CONVERGED);
+    assert(nc_ik_solve_batch(&m, &target, seeds, NC_IK_BATCH_MAX_SEEDS + 1u, &options, &workspace,
+                             results, &recovered) == NC_IK_INVALID);
 }
 
 static void axis_semantics(void) {
@@ -504,6 +552,7 @@ static void abi(void) {
 int main(void) {
     abi();
     kinematics();
+    batch();
     axis_semantics();
     rigid_frame_acceptance();
     chord_angle_bounds();

@@ -15,9 +15,34 @@ recorded in [research/status.json](research/status.json).
 
 ## ⚡ Measured IK performance
 
-The **experimental candidate** in `research/candidate/` at commit `aaf914b` was
-measured on 2026-12-05 using the ElRobot seven-joint arm. Each of the two runs had
-seven interleaved rounds.
+### One solve
+
+`nc_ik_solve()` with default options, as Station calls it. Each row has 3,000 random
+reachable full-pose targets. The seed is the zero configuration, clamped to the joint
+limits. "Previous" is the solver that this version replaced on 2026-12-08.
+
+| Robot | Converged | Median (previous) | p95 (previous) | p99 (previous) |
+| --- | ---: | ---: | ---: | ---: |
+| ElRobot follower, 7 joints | 77.6% | 8.9 µs (11.8) | **37.6 µs** (88.3) | 58.0 µs (202.1) |
+| NC lamp, 5 joints | 82.8% | 4.0 µs (4.6) | **15.7 µs** (38.2) | 20.5 µs (47.6) |
+| SO-101 follower, 5 joints | 84.6% | 5.2 µs (6.3) | **19.9 µs** (46.4) | 24.8 µs (58.0) |
+
+Each query counts its fastest of five repeats, on one pinned CPU of the host below,
+with GCC `-O3` and no LTO. From a nearby seed, every target converged with p95 at most
+2.2 µs. A single seed does not reach every target; a failed solve does not mean that the
+target is unreachable.
+
+Over 600,000 queries on the five built-in Station robots, both solvers returned the
+same status except for two targets that only the new solver reached. Joint values
+agreed within 3e-7. An independent FK confirmed the tolerances and joint limits of
+every converged result. Results of 400,000 pair and scene collision queries were
+identical.
+
+### Batch of seeds
+
+The batch solver in [nc_batch.h](include/nc_batch.h) was measured at commit `aaf914b` on
+2026-12-05 using the ElRobot seven-joint arm. Station does not use it. Each of the two
+runs had seven interleaved rounds.
 
 | Query | Median | p95 | p99 |
 | --- | ---: | ---: | ---: |
@@ -52,16 +77,13 @@ paths, and Station integration require separate measurements.
 | Path | Contents |
 | --- | --- |
 | [include/nc_ik.h](include/nc_ik.h) | Public API, types, ownership rules, and status semantics |
-| `src/` | Maintained implementation |
+| [include/nc_batch.h](include/nc_batch.h) | Experimental solver for several seeds |
+| `src/` | Implementation and C proof annotations |
 | `tests/` | Native kinematics, geometry, invalid-input, and path regressions |
 | `proof/` | Frama-C/WP gates, resource checks, and trusted assumptions |
 | `proof/math/` | Lean geometry and error-bound proofs, with pinned toolchain metadata |
-| `research/candidate/` | Experimental solver and extended C proof annotations |
 | `research/math/` | Additional trigonometric, motion, FK, and acceptance theorems |
-| `research/strategies/` | Frama-C/WP strategies for the experimental proof work |
-
-The maintained implementation and experimental candidate build separately. Do
-not link both libraries into the same program; they export overlapping symbols.
+| `research/strategies/` | Frama-C/WP strategies used by the C proofs |
 
 <a id="build-and-test"></a>
 
@@ -82,29 +104,20 @@ layout against `tests/abi_lp64.txt`. The current milestone covers x86-64
 Linux. CI checks the build, public ABI, native tests, sanitizers, and resource
 bounds with GCC and Clang.
 
-Build and test the experimental candidate independently:
-
-```sh
-make -C software/station/shared/kinematics/research/candidate all test
-make -C software/station/shared/kinematics/research/candidate CC=clang sanitize
-```
-
-Check its vector arithmetic against 6,324 deterministic high-precision cases:
+Check the vector arithmetic against 6,324 deterministic high-precision cases:
 
 ```sh
 python3 software/station/shared/kinematics/research/check_norm_contracts.py \
-  --library target/ik-c/research-candidate/libnc_ik.so
+  --library target/ik-c/libnc_ik.so
 ```
 
 This standard-library-only Python check covers subnormals, cancellation, the old
 input range, and the wider internal search range. It also runs in each native CI
 matrix job. It tests numerical bounds; it does not measure solver latency.
 
-The candidate libraries are written to `target/ik-c/research-candidate/`. Both implementations
-use the native tests in `tests/`. CI audits allocation symbols, the call graph,
-and compiler-reported stack bounds for both C builds. The experimental GCC
-build uses the longest path in the emitted call graph. The other builds sum
-emitted frames. The 8 KiB bound excludes external library stack.
+CI audits allocation symbols, the call graph, and compiler-reported stack bounds. The
+GCC build uses the longest path in the emitted call graph. The Clang build sums emitted
+frames. The 8 KiB bound excludes external library stack.
 
 Compile without fast-math or floating-point contraction. The supplied Makefiles
 set `-fno-fast-math -ffp-contract=off`.
@@ -137,7 +150,7 @@ Those platform assumptions are not proofs of a particular system's math library.
 ## 💻 Minimal IK example
 
 This example solves a one-joint prismatic chain. Save it as `example.c` in the
-repository root after building the maintained library.
+repository root after building the library.
 
 ```c
 #include "nc_ik.h"
@@ -185,7 +198,7 @@ step sizes; callers can then adjust the options for their application.
 | `NC_IK_INVALID` | An input failed validation. |
 | `NC_IK_NUMERIC` | A numerical failure prevented a successful solve. |
 
-The experimental candidate permits internal search configurations outside joint
+The experimental batch solver permits internal search configurations outside joint
 limits. Returned successful configurations still undergo limit and pose checks.
 
 <a id="geometry-and-paths"></a>
@@ -253,32 +266,32 @@ verified. 🟡 means partial or conditional coverage; 🚧 means work in progres
 | Validator output and acceptance input | ✅ Rules proved | Validated target poses, joint origins, and tool transforms meet the error-bound routine’s numeric domain. CI replays these rules, the acceptance trace transfer, and their dependencies. |
 | Final IK pose acceptance | 🟡 Caller proofs open | The solver must supply matching FK and acceptance traces, validated inputs, and correct tolerance comparisons. Proving all those call sites remains unfinished. |
 | Solver search, statuses, and joint limits | 🟡 Partial | Helper proofs exist; the complete solver proof, including successful results, limits, and status meanings, is still open. |
-| Shape validation | ✅ Helper contract proved | **264 maintained-core obligations** and **269 candidate obligations** cover shape bounds, initialized vertex access, and rejection of unsupported meshes. The [scope](research/shape-validation.json) records the verified pose and vector dependencies. |
-| Shape poses from world and link transforms | ✅ Candidate helper contract proved | **77 obligations** cover world-pose copies and link-attached binary64 composition. Public FK also proves finite cached link bounds for the scene caller. See the [proof scope](research/shape-transform.json). |
-| Collision projection arithmetic | ✅ Candidate helpers proved | **136 obligations** cover signed upper addition, bounded dot-product error, and conservative padded projections. The candidate dot product also has an exact binary64 evaluation contract. [CI replay](research/check_projection_arithmetic.py) checks all 34 dot obligations and rejects a wrong-component mutation. |
-| Support-direction arithmetic | ✅ Candidate helper proved | The scalar column dot product specifies the exact binary64 rounding and operation order. The [CI replay](research/check_projection_arithmetic.py) checks initialization and bounds when assembling the rotated direction. |
-| Box support point and curved radial offset | ✅ Candidate helpers proved | **146 reported obligations** cover the selected and bounded local box vertex, the guarded binary64 radial offset and the cylinder norm rounding bound. The [cylinder local support-point replay](research/check_projection_arithmetic.py) also checks **57** obligations, the **9** component-bound obligations and their real-arithmetic lemma. Full path verification remains open. |
-| Sphere and capsule local offsets | ✅ Candidate helpers proved | **65 obligations** cover the bounds on the three active norm components and the local support point for an already selected center or endpoint. |
-| Local support-point selection | ✅ Candidate helpers proved | **169 obligations** cover capability dispatch, initialized and bounded local points, and capsule endpoint choice using rounded dot scores. |
-| World-space support point | ✅ Candidate wrapper proved | **155 obligations** cover support-point computation from a validated shape and bounded pose components. The proof covers finite arithmetic, output initialization, and preservation of finite values and initialized storage outside the output. The scalar world transform specifies the binary64 operation order with contraction disabled. Read-only shape and pose inputs may share storage. CI rejects a mutation that omits an output coordinate. |
-| Support-vector subtraction | ✅ Candidate helper proved | **25 obligations** cover initialized output, the round-to-nearest binary64 difference, and the bounds used by the paired support check. |
-| Convex support vertex selection | ✅ Candidate helper contract proved | **91 obligations** cover the maximum rounded dot score, vertex access, and the prefix rule. Clearance requires its own projection certificate. [CI replay](research/check_projection_arithmetic.py) rejects a minimum-score mutation. |
+| Shape validation | ✅ Helper contract proved | **269 obligations** cover shape bounds, initialized vertex access, and rejection of unsupported meshes. The [scope](research/shape-validation.json) records the verified pose and vector dependencies. |
+| Shape poses from world and link transforms | ✅ Helper contract proved | **77 obligations** cover world-pose copies and link-attached binary64 composition. Public FK also proves finite cached link bounds for the scene caller. See the [proof scope](research/shape-transform.json). |
+| Collision projection arithmetic | ✅ Helpers proved | **136 obligations** cover signed upper addition, bounded dot-product error, and conservative padded projections. The dot product also has an exact binary64 evaluation contract. [CI replay](research/check_projection_arithmetic.py) checks all 34 dot obligations and rejects a wrong-component mutation. |
+| Support-direction arithmetic | ✅ Helper proved | The scalar column dot product specifies the exact binary64 rounding and operation order. The [CI replay](research/check_projection_arithmetic.py) checks initialization and bounds when assembling the rotated direction. |
+| Box support point and curved radial offset | ✅ Helpers proved | **146 reported obligations** cover the selected and bounded local box vertex, the guarded binary64 radial offset and the cylinder norm rounding bound. The [cylinder local support-point replay](research/check_projection_arithmetic.py) also checks **57** obligations, the **9** component-bound obligations and their real-arithmetic lemma. Full path verification remains open. |
+| Sphere and capsule local offsets | ✅ Helpers proved | **65 obligations** cover the bounds on the three active norm components and the local support point for an already selected center or endpoint. |
+| Local support-point selection | ✅ Helpers proved | **169 obligations** cover capability dispatch, initialized and bounded local points, and capsule endpoint choice using rounded dot scores. |
+| World-space support point | ✅ Wrapper proved | **155 obligations** cover support-point computation from a validated shape and bounded pose components. The proof covers finite arithmetic, output initialization, and preservation of finite values and initialized storage outside the output. The scalar world transform specifies the binary64 operation order with contraction disabled. Read-only shape and pose inputs may share storage. CI rejects a mutation that omits an output coordinate. |
+| Support-vector subtraction | ✅ Helper proved | **25 obligations** cover initialized output, the round-to-nearest binary64 difference, and the bounds used by the paired support check. |
+| Convex support vertex selection | ✅ Helper contract proved | **91 obligations** cover the maximum rounded dot score, vertex access, and the prefix rule. Clearance requires its own projection certificate. [CI replay](research/check_projection_arithmetic.py) rejects a minimum-score mutation. |
 | Shape bounds and separation mathematics | ✅ Lean theorems proved | **24 theorems** cover projection and radius bounds for all supported shapes, inflation for pose and rounding errors, and separation across a strictly positive gap. Proving that every C call supplies those bounds remains open. See [CollisionProjection.lean](research/math/CollisionProjection.lean). |
-| Paired support points | ✅ Candidate contracts proved | **97 function obligations** and **one initialization lemma** cover validation of convex coordinate bounds, preservation of read-only inputs, both support calls, and an initialized, bounded difference. The [CI replay](research/check_projection_arithmetic.py) verifies the functions and the lemma. |
-| Search initialization and direction normalization | ✅ Candidate helpers proved | **164 function obligations** and **two norm inequalities** cover the initial axis, the binary64 tolerance, and bounded direction normalization. The collision search loop uses these contracts. |
-| Repeated simplex points | ✅ Candidate helpers proved | **61 function obligations** and a prefix lemma cover the scan and the rounding error bounds for both outcomes. The search uses a detected repeat to return an indeterminate result. |
-| Simplex cross products | ✅ Candidate arithmetic proved | **118 function obligations** and **two real-arithmetic lemmas** cover the exact binary64 operation order, both mixed-range operand orders, and the two successive cross products used by simplex search. The geometric decision proofs remain open. |
-| Line simplex update | ✅ Candidate contracts proved | **137 function obligations** cover choosing the direction, retaining the segment or its newest vertex, and returning initialized, bounded outputs under the caller’s input conditions. |
-| Simplex point insertion | ✅ Candidate contracts proved | **16 copy and 12 insertion obligations** cover preserving earlier points and extending the initialized, bounded simplex by one point. |
-| Triangle region selection | ✅ Candidate classifier proved | **126 obligations** cover the binary64 calculations and the choice of edge or face orientation. Its role in the collision decision remains under verification. |
-| Triangle simplex update | ✅ Candidate contracts proved | **168 planning and 152 update obligations** cover keeping the newest point, retaining one to three initialized, bounded points, and returning a bounded direction. The contract does not state which region was selected or that the direction points toward the origin. CI rejects a mutation that loses a coordinate of the newest point. |
-| Tetrahedron face selection | ✅ Candidate contracts proved | **150 obligations** cover the binary64 arithmetic, normal orientation, and selection of the first face with a positive rounded score. Proving ideal containment remains open. |
-| Tetrahedron simplex update | ✅ Candidate contracts proved | **56 face-reduction and 115 update obligations** cover leaving the four points unchanged on reported contact, and otherwise keeping the newest point in a reduced, bounded simplex. The contract does not show that reported contact implies ideal containment of the origin. CI rejects a mutation that loses a coordinate of the newest point. |
-| Simplex update dispatch | ✅ Candidate contract proved | **75 obligations** cover the update for two, three, or four points. Contact is reported only from four points. Otherwise one to three initialized, bounded points and a bounded direction remain. |
-| Collision search loop | ✅ Candidate contracts proved | **434 obligations** in five functions and **three transfer lemmas** cover at most 64 iterations, initialized and bounded buffers, and unchanged shapes and poses. A proposed direction is initialized and bounded. The proof does not show that the search finds a separating direction when one exists. CI rejects a mutation that proposes a direction after the iteration limit. |
-| Shape projection bounds | ✅ Candidate contracts proved | **1,185 obligations** in 19 functions cover an upper bound for boxes, cylinders, spheres, capsules, and convex meshes. The bound includes rounding, rotation, and position allowances. The contract states the scalar inequalities used by [ProjectionLayout.lean](research/math/ProjectionLayout.lean). CI rejects a mutation that drops the pose allowance. |
-| Separation certificate | ✅ Candidate contract proved | **160 obligations** cover opposite projections of two validated shapes. The check succeeds only when their upper bounds have a negative sum. CI rejects a mutation that accepts a positive sum. |
-| Pair collision decision | ✅ Candidate contract proved | **186 obligations** in three functions and **seven pose lemmas** cover `nc_shapes_collide`. `CLEAR` is returned only with a separation certificate. [CollisionPair.lean](research/math/CollisionPair.lean) proves that the certificate separates the ideal shapes, each placed at the closest proper rotation to its stored matrix. A [source audit](research/check_collision_math_interface.py) compares the C and Lean definitions. `HIT` is a rounded search result without a proof of ideal overlap. |
+| Paired support points | ✅ Contracts proved | **97 function obligations** and **one initialization lemma** cover validation of convex coordinate bounds, preservation of read-only inputs, both support calls, and an initialized, bounded difference. The [CI replay](research/check_projection_arithmetic.py) verifies the functions and the lemma. |
+| Search initialization and direction normalization | ✅ Helpers proved | **164 function obligations** and **two norm inequalities** cover the initial axis, the binary64 tolerance, and bounded direction normalization. The collision search loop uses these contracts. |
+| Repeated simplex points | ✅ Helpers proved | **61 function obligations** and a prefix lemma cover the scan and the rounding error bounds for both outcomes. The search uses a detected repeat to return an indeterminate result. |
+| Simplex cross products | ✅ Arithmetic proved | **118 function obligations** and **two real-arithmetic lemmas** cover the exact binary64 operation order, both mixed-range operand orders, and the two successive cross products used by simplex search. The geometric decision proofs remain open. |
+| Line simplex update | ✅ Contracts proved | **137 function obligations** cover choosing the direction, retaining the segment or its newest vertex, and returning initialized, bounded outputs under the caller’s input conditions. |
+| Simplex point insertion | ✅ Contracts proved | **16 copy and 12 insertion obligations** cover preserving earlier points and extending the initialized, bounded simplex by one point. |
+| Triangle region selection | ✅ Classifier proved | **126 obligations** cover the binary64 calculations and the choice of edge or face orientation. Its role in the collision decision remains under verification. |
+| Triangle simplex update | ✅ Contracts proved | **168 planning and 152 update obligations** cover keeping the newest point, retaining one to three initialized, bounded points, and returning a bounded direction. The contract does not state which region was selected or that the direction points toward the origin. CI rejects a mutation that loses a coordinate of the newest point. |
+| Tetrahedron face selection | ✅ Contracts proved | **150 obligations** cover the binary64 arithmetic, normal orientation, and selection of the first face with a positive rounded score. Proving ideal containment remains open. |
+| Tetrahedron simplex update | ✅ Contracts proved | **56 face-reduction and 115 update obligations** cover leaving the four points unchanged on reported contact, and otherwise keeping the newest point in a reduced, bounded simplex. The contract does not show that reported contact implies ideal containment of the origin. CI rejects a mutation that loses a coordinate of the newest point. |
+| Simplex update dispatch | ✅ Contract proved | **75 obligations** cover the update for two, three, or four points. Contact is reported only from four points. Otherwise one to three initialized, bounded points and a bounded direction remain. |
+| Collision search loop | ✅ Contracts proved | **434 obligations** in five functions and **three transfer lemmas** cover at most 64 iterations, initialized and bounded buffers, and unchanged shapes and poses. A proposed direction is initialized and bounded. The proof does not show that the search finds a separating direction when one exists. CI rejects a mutation that proposes a direction after the iteration limit. |
+| Shape projection bounds | ✅ Contracts proved | **1,185 obligations** in 19 functions cover an upper bound for boxes, cylinders, spheres, capsules, and convex meshes. The bound includes rounding, rotation, and position allowances. The contract states the scalar inequalities used by [ProjectionLayout.lean](research/math/ProjectionLayout.lean). CI rejects a mutation that drops the pose allowance. |
+| Separation certificate | ✅ Contract proved | **160 obligations** cover opposite projections of two validated shapes. The check succeeds only when their upper bounds have a negative sum. CI rejects a mutation that accepts a positive sum. |
+| Pair collision decision | ✅ Contract proved | **186 obligations** in three functions and **seven pose lemmas** cover `nc_shapes_collide`. `CLEAR` is returned only with a separation certificate. [CollisionPair.lean](research/math/CollisionPair.lean) proves that the certificate separates the ideal shapes, each placed at the closest proper rotation to its stored matrix. A [source audit](research/check_collision_math_interface.py) compares the C and Lean definitions. `HIT` is a rounded search result without a proof of ideal overlap. |
 | Collision geometry and scene decisions | 🟡 Partial | The paired support calculation and numerical separation helpers have proofs. The scene proofs remain open. |
 | Path step planning and interpolation | ✅ Helper contracts proved | The step planner checks binary64 spacing and returns a budget failure if its final grid does not fit. The sampler copies endpoints, follows the binary64 formula for interior samples, and preserves initialization of data the caller has already initialized. **214** obligations for step planning and **114** for sampling. CI [replays both functions and the two subdivision lemmas](research/check_path_sampling.py). |
 | Swept motion mathematics | ✅ Lean theorems proved | **10 theorems** bound ideal revolute and prismatic point motion, compose per-joint bounds, and prove separation across the whole interval when the anchor gap exceeds projected travel. The C path checker still needs to compute and apply the motion bounds. See [MotionEnvelope.lean](research/math/MotionEnvelope.lean). |
@@ -294,8 +307,7 @@ verified. 🟡 means partial or conditional coverage; 🚧 means work in progres
 
 Counts describe audited local research runs recorded in
 [status.json](research/status.json), rather than a passing whole-library CI run.
-Components share helpers, so their counts must not be added together. The
-maintained implementation and experimental candidate also have separate coverage.
+Components share helpers, so their counts must not be added together.
 
 🧪 **Platform checks target x86-64.** Native tests, sanitizer runs, and ABI checks
 exercise the compiled library. Independent numerical checks provide additional
@@ -316,12 +328,12 @@ The full gate intentionally fails while any required contract or proof is missin
 Passing a helper proof or a mathematical theorem is not full-core certification.
 The geometry budget trace has conditional link and endpoint error theorems. The
 acceptance theorem also bounds ideal pose error when supplied with its complete
-trace witness. The experimental C candidate now establishes that witness, and
+trace witness. The C acceptance function establishes that witness, and
 its helper and lemma dependencies are closed. The remaining work includes
 proving that every solver caller supplies matching traces and validated inputs,
 then completing the solver, collision, and path contracts.
 
-The experimental budget trace has a separate read-only definition check:
+The budget trace has a separate read-only definition check:
 
 ```sh
 python3 software/station/shared/kinematics/research/check_budget_trace.py

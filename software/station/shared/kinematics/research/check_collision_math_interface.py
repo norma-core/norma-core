@@ -278,7 +278,7 @@ def negative_controls(c, layout, pair):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--core", type=Path, default=HERE / "candidate")
+    parser.add_argument("--core", type=Path, default=HERE.parent)
     parser.add_argument("--math", type=Path, default=HERE / "math")
     parser.add_argument(
         "--build",

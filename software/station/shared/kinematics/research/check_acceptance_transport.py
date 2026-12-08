@@ -57,7 +57,7 @@ def run_proof(
     core, build, frama_c, config, name, strategy, dependencies, *, negative=False
 ):
     build.mkdir()
-    snapshot = build / "candidate"
+    snapshot = build / "core"
     proof_source(core, snapshot, name, dependencies, negative)
     script, entry = strategy
     strategy_file = (HERE / script).resolve()
@@ -66,7 +66,7 @@ def run_proof(
     log, raw = build / "run.log", build / "goals.json"
     files = sorted(snapshot.glob("src/*.c"))
     if not files:
-        raise ValueError("No C sources in the candidate")
+        raise ValueError("No C sources in the core")
     command = [
         frama_c,
         "-cpp-extra-args=-Iinclude",
@@ -171,7 +171,7 @@ def run_proof(
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--core", type=Path, default=HERE / "candidate")
+    parser.add_argument("--core", type=Path, default=HERE.parent)
     parser.add_argument(
         "--build",
         type=Path,

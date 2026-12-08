@@ -1,7 +1,7 @@
-# Goal: verified collision decisions in the experimental candidate
+# Goal: verified collision decisions
 
 Prove the contracts of `nc_shapes_collide()` and every function it calls in
-`candidate/src/`, so that `NC_COLLISION_CLEAR` is returned only with a checked
+`../src/`, so that `NC_COLLISION_CLEAR` is returned only with a checked
 separating projection bound.
 
 This is one part of the whole-library proof. The solver, scene, and path
@@ -33,7 +33,7 @@ implies ideal overlap is outside this goal.
 4. If executed C changed: simplex results match the previous commit bit for bit,
    native tests pass with GCC and Clang, Clang sanitizers pass, and the stack
    bound stays within 8 KiB.
-5. The other candidate checks in the CI workflow still pass.
+5. The other research checks in the CI workflow still pass.
 6. The README states what the contract covers and what it leaves open.
 
 Commit each milestone when it meets these conditions. Do not weaken a contract
@@ -118,3 +118,11 @@ still unproved, and whether the next milestone is still the right one.
 - This goal is complete for the experimental candidate. It assumes the Frama-C
   binary64 model and the documented input conditions. Scene decisions, reported
   contact, the solver, and the maintained `src/` core are outside it.
+
+### 2026-12-08: one implementation
+
+- The candidate replaced the maintained `src/`, and `candidate/` was removed. The
+  proofs now run on the code that Station builds. Station does not build
+  `nc_collision.c` yet.
+- The solver changed as well. Its answers and timing were compared with the previous
+  solver before the change; see the README. The complete solver is still unproved.

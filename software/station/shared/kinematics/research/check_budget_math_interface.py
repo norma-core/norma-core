@@ -258,8 +258,8 @@ def main():
     build = args.build.resolve()
     build.mkdir(parents=True, exist_ok=False)
     sha = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()
-    cpath = here / "candidate/src/nc_acceptance.c"
-    header = here / "candidate/src/nc_internal.h"
+    cpath = here.parent / "src/nc_acceptance.c"
+    header = here.parent / "src/nc_internal.h"
     leanpath = here / "math/BudgetTrace.lean"
     checker = here / "check_budget_trace.py"
     inputs = {

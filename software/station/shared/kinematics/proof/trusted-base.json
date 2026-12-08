@@ -32,7 +32,7 @@
       "audit": "Frama-C libc contracts used. Generated default termination clauses are external assumptions, not proofs of libc implementations."
     },
     {
-      "component": "sin, cos/sincos, atan2, tan, fmin, fmax",
+      "component": "sin, cos/sincos, atan2, tan, fmin, fmax, fmod, ceil, round",
       "role": "System libm numerical primitives",
       "audit": "Pose-bound acceptance conditionally assumes absolute sin/cos/sincos error <=1e-14 for |q|<=1e6; this is not a universal C/libm guarantee. Native glibc 2.43 sampling covers 22024 outputs, but exhaustive platform qualification and ARM64/musl source/error audit remain open. atan2/tan influence search but are excluded from final pose certification.",
       "sources": [

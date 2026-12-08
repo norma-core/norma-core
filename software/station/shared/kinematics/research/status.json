@@ -3,7 +3,6 @@
   "recorded_utc": "2026-12-06T19:15:08.089041+00:00",
   "full_core_proof_complete": false,
   "maintained_core": "../src",
-  "experimental_candidate": "candidate",
   "lean_sources": [
     "../proof/math/PolarBound.lean",
     "math/BoundedTrig.lean",
@@ -141,7 +140,7 @@
     "The geometry budget execution trace, its 15-function dependency closure, and its conditional mathematical link/endpoint bounds are proved locally. Applying these certificates at collision/solver call sites remains unfinished.",
     "The C acceptance function establishes its budget/residual witness, and that witness is linked to the conditional ideal position/angle theorem. Every upstream solver caller must still provide matching FK traces, validated inputs and correct tolerance comparisons.",
     "Complete solver success/status, collision/path contracts and CI promotion remain incomplete.",
-    "The experimental candidate is not the maintained core. The full proof gate intentionally fails while complete contracts are missing.",
+    "The full proof gate intentionally fails while complete contracts are missing.",
     "Lean is a development proof tool and adds no runtime dependency. The downloaded proof toolchains are not included.",
     "The FK result-transfer helper proves only that identical joint values preserve the trace. The solver copy and all helper call-site preconditions remain unproved.",
     "Model-quality transport is a proved conditional theorem; it does not prove that the solver preserves model values at each call site.",
@@ -210,13 +209,12 @@
   ],
   "commands": {
     "native": "make -C software/station/shared/kinematics all test resources format-check",
-    "candidate": "make -C software/station/shared/kinematics/research/candidate all test",
     "lean": "python3 software/station/shared/kinematics/research/check_math.py --mathlib /path/to/pinned/mathlib",
     "full_proof": "make -C software/station/shared/kinematics proof",
     "budget_trace_definition": "python3 software/station/shared/kinematics/research/check_budget_trace.py",
     "budget_math_interface": "python3 software/station/shared/kinematics/research/check_budget_math_interface.py",
     "acceptance_math_interface": "python3 software/station/shared/kinematics/research/check_acceptance_math_interface.py",
-    "vector_numeric_bounds": "python3 software/station/shared/kinematics/research/check_norm_contracts.py --library target/ik-c/research-candidate/libnc_ik.so",
+    "vector_numeric_bounds": "python3 software/station/shared/kinematics/research/check_norm_contracts.py --library target/ik-c/libnc_ik.so",
     "acceptance_trace_replay": "python3 software/station/shared/kinematics/research/check_acceptance_transport.py",
     "path_sampling_replay": "python3 software/station/shared/kinematics/research/check_path_sampling.py"
   },

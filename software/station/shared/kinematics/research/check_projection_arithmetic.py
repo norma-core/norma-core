@@ -1,4 +1,4 @@
-"""Replay the candidate's projection arithmetic, including its owned callees."""
+"""Replay the core's projection arithmetic, including its owned callees."""
 
 import argparse
 import hashlib
@@ -9,7 +9,7 @@ import subprocess
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-CANDIDATE = HERE / "candidate"
+CORE = HERE.parent
 CROSS_LEMMAS = (
     "simplex_cross_first_component_range",
     "simplex_cross_second_component_range",
@@ -179,7 +179,7 @@ def run(
     build.mkdir()
     raw = build / "goals.json"
     log = build / "run.log"
-    include_args = shlex.join([f"-I{CANDIDATE / 'include'}", f"-I{CANDIDATE / 'src'}"])
+    include_args = shlex.join([f"-I{CORE / 'include'}", f"-I{CORE / 'src'}"])
     command = [
         args.frama_c,
         f"-cpp-extra-args={include_args}",
@@ -389,11 +389,11 @@ def main():
     args = parser.parse_args()
     build = args.build.resolve()
     build.mkdir(parents=True, exist_ok=True)
-    sources = sorted((CANDIDATE / "src").glob("*.c"))
-    collision = CANDIDATE / "src/nc_collision.c"
+    sources = sorted((CORE / "src").glob("*.c"))
+    collision = CORE / "src/nc_collision.c"
     checked_source = build / "projection-lemmas.c"
     text = collision.read_text()
-    math_text = (CANDIDATE / "src/nc_math.c").read_text()
+    math_text = (CORE / "src/nc_math.c").read_text()
     lemmas = []
     for name in LEMMAS:
         declaration = f"/*@ lemma {name}:"
@@ -413,7 +413,7 @@ def main():
     checked_source.write_text("\n\n".join([norm_range[0], *lemmas]) + "\n")
 
     # Keep unrelated matrix and geometry lemmas out of Gappa's float goals.
-    header = CANDIDATE / "src/nc_internal.h"
+    header = CORE / "src/nc_internal.h"
     dot_declaration = "double nc_dot(const double a[3], const double b[3])"
     declaration = r"/*@ terminates \true; exits \false; */" + "\n" + dot_declaration
     header_text = header.read_text()
@@ -468,7 +468,9 @@ def main():
     negative_dot.write_text(
         dot_source.read_text().replace(third_product, r"\mul_double(a[2],b[1])", 1)
     )
-    better_score = "    if (next > value) {\n      /*@ assert better_support_score:"
+    better_score = (
+        "        if (next > value) {\n            /*@ assert better_support_score:"
+    )
     if collision.read_text().count(better_score) != 1:
         raise ValueError("Expected one strict support comparison")
     negative_support = build / "convex-support-minimum.c"
@@ -479,11 +481,11 @@ def main():
     start = text.index("static void support(")
     end = text.index("static void difference_support(", start)
     wrapper = text[start:end]
-    last_store = "  out[2] = z;"
+    last_store = "    out[2] = z;"
     if wrapper.count(last_store) != 1:
         raise ValueError("Expected one third-coordinate store in support")
     negative_output.write_text(
-        text[:start] + wrapper.replace(last_store, "  out[1] = z;", 1) + text[end:]
+        text[:start] + wrapper.replace(last_store, "    out[1] = z;", 1) + text[end:]
     )
     face_branch = "region = plane > 0.0 ? NC_TRIANGLE_FRONT : NC_TRIANGLE_BACK;"
     if text.count(face_branch) != 1:
@@ -502,34 +504,34 @@ def main():
     mutations = {
         "triangle": (
             "triangle_newest_point",
-            "    p[1][2] = az;\n    *n = 2;\n  } else",
-            "    p[1][2] = bz;\n    *n = 2;\n  } else",
+            "        p[1][2] = az;\n        *n = 2;\n    } else",
+            "        p[1][2] = bz;\n        *n = 2;\n    } else",
         ),
         "tetrahedron": (
             "tetrahedron_newest_point",
-            "  p[2][2] = az;\n  *n = 3;",
-            "  p[2][2] = cz;\n  *n = 3;",
+            "    p[2][2] = az;\n    *n = 3;",
+            "    p[2][2] = cz;\n    *n = 3;",
         ),
         "search_collision_direction": (
             "direction_search_ready",
-            "      return status;\n  }\n  return NC_DIRECTION_INDETERMINATE;",
-            "      return status;\n  }\n  return NC_DIRECTION_PROPOSED;",
+            "            return status;\n    }\n    return NC_DIRECTION_INDETERMINATE;",
+            "            return status;\n    }\n    return NC_DIRECTION_PROPOSED;",
         ),
     }
     mutations["project_add_uncertainty"] = (
         "final_projection_coverage",
-        "  return projection_add_upper(projected, padded);",
-        "  return projection_add_upper(projected, 0.0);",
+        "    return projection_add_upper(projected, padded);",
+        "    return projection_add_upper(projected, 0.0);",
     )
     mutations["separating_projection_certified"] = (
         "negative_anchor_upper",
-        "  if (!(projection_sum < 0.0))",
-        "  if (!(projection_sum < 1.0))",
+        "    if (!(projection_sum < 0.0))",
+        "    if (!(projection_sum < 1.0))",
     )
     mutations["decide_collision_pair"] = (
         "pair_direction_witness",
-        "  if (!certified)",
-        "  if (certified < 0)",
+        "    if (!certified)",
+        "    if (certified < 0)",
     )
     mutants = {}
     for name, (_, original_text, mutated_text) in mutations.items():
@@ -556,7 +558,8 @@ def main():
         *mutants.values(),
         negative_support,
         negative_output,
-        *sorted(CANDIDATE.glob("*/*.h")),
+        *sorted((CORE / "src").glob("*.h")),
+        *sorted((CORE / "include").glob("*.h")),
         Path(__file__),
         checked_source,
         dot_source,

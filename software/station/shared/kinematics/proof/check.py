@@ -309,7 +309,7 @@ def main():
             "path": "src/nc_libm.h",
             "platform_qualified": False,
             "logic_axioms": [],
-            "scope": "Fixed qualified runtime/RNE library results, finite range, pure call frame, termination and absolute sin/cos error <=1e-14 for |q|<=1e6. Conditional external assumptions, not proved library implementations.",
+            "scope": "Fixed qualified runtime/RNE library results, finite range, pure call frame, termination and absolute sin/cos error <=1e-14 for |q|<=1e6. Solver search also assumes range, value and frame contracts for atan2, fmax, fmod, ceil and round. Conditional external assumptions, not proved library implementations.",
         },
     }
     metadata_file.write_text(json.dumps(metadata, indent=2) + "\n")

@@ -1,6 +1,6 @@
 {
   "scope": "External assumptions used by the experimental rotation-error execution proof; not proof of a platform math library.",
-  "declarations": "candidate/src/nc_libm.h",
+  "declarations": "../src/nc_libm.h",
   "rounding": "IEEE binary64, round-to-nearest/ties-to-even, gradual underflow; no fast-math or floating-point contraction.",
   "atan2": {
     "proved_call_domain": "Finite y in {0} union [1e-200, 2e50]; finite x in [-1e47, 1e47]. Either zero sign is allowed.",

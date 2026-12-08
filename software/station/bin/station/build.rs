@@ -18,6 +18,7 @@ fn build_kinematics() -> Result<()> {
     }
     for path in [
         &header,
+        &core.join("include/nc_batch.h"),
         &core.join("src/nc_internal.h"),
         &core.join("src/nc_libm.h"),
     ] {

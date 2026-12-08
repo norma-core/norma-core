@@ -31,26 +31,21 @@ jobs:
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
       - name: Build and test
-        run: make -C software/station/shared/kinematics CC=${{ matrix.compiler }} all test resources
-      - name: Build and test experimental candidate
         env:
-          CANDIDATE_CC: ${{ matrix.compiler == 'gcc' && 'gcc -fcallgraph-info=su' || 'clang' }}
-        run: make -C software/station/shared/kinematics/research/candidate CC="$CANDIDATE_CC" all test
-      - name: Experimental candidate resource bounds
+          CORE_CC: ${{ matrix.compiler == 'gcc' && 'gcc -fcallgraph-info=su' || 'clang' }}
+        run: make -C software/station/shared/kinematics CC="$CORE_CC" all test
+      - name: Resource bounds
         run: >-
           python3 software/station/shared/kinematics/proof/resources.py
-          --core software/station/shared/kinematics/research/candidate
-          --build target/ik-c/research-candidate
+          --build target/ik-c
           ${{ matrix.compiler == 'gcc' && '--gcc-callgraph' || '' }}
-      - name: Experimental vector numerical bounds
-        run: python3 software/station/shared/kinematics/research/check_norm_contracts.py --library target/ik-c/research-candidate/libnc_ik.so
+      - name: Vector numerical bounds
+        run: python3 software/station/shared/kinematics/research/check_norm_contracts.py --library target/ik-c/libnc_ik.so
       - name: Address and undefined behavior sanitizers
         env:
           # GCC 13 misdiagnoses the inlined GJK simplex copies in sanitizer builds.
           SANITIZE_CFLAGS: ${{ matrix.compiler == 'gcc' && '-fno-inline-functions-called-once' || '' }}
-        run: |
-          make -C software/station/shared/kinematics CC=${{ matrix.compiler }} sanitize
-          make -C software/station/shared/kinematics/research/candidate CC=${{ matrix.compiler }} sanitize
+        run: make -C software/station/shared/kinematics CC=${{ matrix.compiler }} sanitize
       - name: Resource evidence
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -61,10 +56,7 @@ jobs:
             target/ik-c/norm-contracts.json
             target/ik-c/*.su
             target/ik-c/abi-layout.txt
-            target/ik-c/research-candidate/abi-layout.txt
-            target/ik-c/research-candidate/resources.json
-            target/ik-c/research-candidate/*.su
-            target/ik-c/research-candidate/nc_*.ci
+            target/ik-c/nc_*.ci
 
   quality:
     runs-on: ubuntu-24.04
@@ -134,8 +126,13 @@ jobs:
             target/ik-c/research-math/negative-*.log
 
   proof:
+    name: proof (${{ matrix.suite }})
     runs-on: ubuntu-24.04
-    timeout-minutes: 60
+    timeout-minutes: ${{ matrix.suite == 'collision' && 150 || 60 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: [core, collision]
     env:
       OPAMROOT: ${{ github.workspace }}/target/kinematics-opam
     steps:
@@ -190,25 +187,34 @@ jobs:
           cvc5 --version
           target/ik-proof-tools/bin/gappa --version
       - name: Proof gate and prover adapter negative controls
+        if: matrix.suite == 'core'
         run: GAPPA="$GITHUB_WORKSPACE/target/ik-proof-tools/bin/gappa" python3 -m unittest discover -s software/station/shared/kinematics/proof -p 'test_*.py' -v
       - name: External libm model dependency controls
+        if: matrix.suite == 'core'
         run: opam exec --switch proof -- python3 software/station/shared/kinematics/proof/check_libm_model.py --build target/ik-c
       - name: Parsed global logic gate controls
+        if: matrix.suite == 'core'
         run: opam exec --switch proof -- python3 software/station/shared/kinematics/proof/check_logic_gate.py --build target/ik-c
-      - name: Experimental budget trace definition
+      - name: Budget trace definition
+        if: matrix.suite == 'core'
         run: opam exec --switch proof -- python3 software/station/shared/kinematics/research/check_budget_trace.py
       - name: Budget trace mathematical interface
+        if: matrix.suite == 'core'
         run: opam exec --switch proof -- python3 software/station/shared/kinematics/research/check_budget_math_interface.py
       - name: Acceptance trace transport and validator proofs
+        if: matrix.suite == 'core'
         run: opam exec --switch proof -- python3 software/station/shared/kinematics/research/check_acceptance_transport.py --why3-config target/ik-gappa.conf
       - name: Path planning and interpolation proofs
+        if: matrix.suite == 'core'
         run: opam exec --switch proof -- python3 software/station/shared/kinematics/research/check_path_sampling.py --why3-config target/ik-gappa.conf
-      - name: Collision projection arithmetic proofs
+      - name: Collision proofs
+        if: matrix.suite == 'collision'
         run: opam exec --switch proof -- python3 software/station/shared/kinematics/research/check_projection_arithmetic.py --why3-config target/ik-gappa.conf
       - name: Strict subset proof evidence
+        if: matrix.suite == 'core'
         run: opam exec --switch proof -- python3 software/station/shared/kinematics/proof/check.py --scope foundation --build target/ik-c --provers alt-ergo,z3,gappa --why3-config target/ik-gappa.conf
       - name: Full proof acceptance gate
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.suite == 'core' }}
         # Intentionally blocks while any function lacks contracts or proved goals.
         # A passing subset must never turn this job green.
         run: opam exec --switch proof -- python3 software/station/shared/kinematics/proof/check.py --build target/ik-c --provers alt-ergo,z3,gappa --why3-config target/ik-gappa.conf
@@ -216,7 +222,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: kinematics-proof
+          name: kinematics-proof-${{ matrix.suite }}
           path: |
             target/ik-c/*-proof*.json
             target/ik-c/*-proof.log

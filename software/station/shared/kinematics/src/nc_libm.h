@@ -34,5 +34,65 @@ extern double cos(double x);
 */
 extern double sin(double x);
 #endif
+
+#ifdef __FRAMAC__
+/* Qualified search-only libm assumption. Finite arguments alone are not
+ * enough for a pure frame: glibc atan2 can set errno on tiny-ratio underflow.
+ * nc_norm's proved positive-result gap and the quaternion bound qualify the
+ * narrower domain below. Here nonzero y / positive x is at least 1e-247.
+ * Range and frame remain external assumptions, not proofs of libm accuracy.
+ * Either sign of zero is permitted. Final physical pose acceptance does not
+ * use atan2's accuracy. Reference: https://man7.org/linux/man-pages/man3/atan2.3.html */
+/*@ requires \is_finite(y) && \is_finite(x);
+    requires 0 <= y <= 2e50 && (y == 0.0 || 1e-200 <= y);
+    requires -1e47 <= x <= 1e47;
+    terminates \true; exits \false;
+    assigns \result \from x,y;
+    ensures \is_finite(\result) && -3.142 <= \result <= 3.142;
+*/
+extern double atan2(double y, double x);
+/* Finite-input maximum is an external libm value/totality assumption.
+ * Either sign of an equal zero is permitted; no NaN-domain or exception-status
+ * guarantee is required. Stock Frama-C math.h declares only its memory frame.
+ * Reference: https://man7.org/linux/man-pages/man3/fmax.3.html */
+/*@ requires \is_finite(x) && \is_finite(y);
+    terminates \true; exits \false;
+    assigns \result \from x,y;
+    ensures \is_finite(\result);
+    ensures \result == x || \result == y;
+    ensures x <= \result && y <= \result;
+*/
+extern double fmax(double x, double y);
+#endif
+
 #include <math.h>
+#endif
+
+#ifdef __FRAMAC__
+/* Qualified finite-domain contracts for external libm, not implementation
+ * proofs. fmod's result has magnitude smaller than its nonzero divisor;
+ * ceil rounds upward and round rounds to nearest with ties away from zero.
+ * Only the range/error corollaries needed here are assumed. No floating
+ * exception-status preservation is claimed. */
+/*@ requires \is_finite(x) && -1e7 <= x <= 1e7;
+    requires \is_finite(y) && 1 <= y <= 10;
+    terminates \true; exits \false;
+    assigns \result \from x,y;
+    ensures \is_finite(\result) && -(real)y < (real)\result < (real)y;
+*/
+extern double fmod(double x, double y);
+/*@ requires \is_finite(x) && -1e7 <= x <= 1e7;
+    terminates \true; exits \false;
+    assigns \result \from x;
+    ensures \is_finite(\result);
+    ensures (real)x <= (real)\result <= (real)x+1;
+*/
+extern double ceil(double x);
+/*@ requires \is_finite(x) && -1e7 <= x <= 1e7;
+    terminates \true; exits \false;
+    assigns \result \from x;
+    ensures \is_finite(\result);
+    ensures \abs((real)\result-(real)x) <= 0.5;
+*/
+extern double round(double x);
 #endif

@@ -125,22 +125,8 @@ def main():
     args = parser.parse_args()
     args.strategy = HERE / "strategies/path-sampling.c"
     args.include = PROJECT / "include"
-    candidate = HERE / "candidate"
     block = extract(PROJECT)
-    if extract(candidate) != block:
-        raise ValueError("The maintained and experimental path-sampling sources differ")
     header = args.include / "nc_ik.h"
-    candidate_header = candidate / "include/nc_ik.h"
-    for macro in ("NC_IK_MAX_DOF", "NC_PATH_MAX_STEPS"):
-        pattern = rf"(?m)^#define\s+{macro}\s+[^\n]+"
-        definition = re.findall(pattern, header.read_text())
-        if (
-            len(definition) != 1
-            or re.findall(pattern, candidate_header.read_text()) != definition
-        ):
-            raise ValueError(
-                f"The two libraries must share the same {macro} definition"
-            )
     args.build = args.build.resolve()
     args.build.mkdir(parents=True)
     prefix = '#include "nc_ik.h"\n#include <math.h>\n\n'
@@ -171,9 +157,7 @@ def main():
     inputs = [
         Path(__file__).resolve(),
         PROJECT / "src/nc_math.c",
-        candidate / "src/nc_math.c",
         header,
-        candidate_header,
         args.strategy,
     ]
     if args.why3_config:
