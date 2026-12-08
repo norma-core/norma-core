@@ -89,13 +89,9 @@ VALUES = (
     "trace_pose_numeric_frame",
     "trace_revolute_projection",
 )
-MEMBERS = (
-    "fk_cache_initialization_extend",
-    "trace_cache_pose_frame",
-    "trace_cache_vector_frame",
-    "trace_step_before_equal",
-    "trace_step_congruence",
-)
+EXTEND = ("fk_cache_initialization_extend",)
+CACHE = ("trace_cache_pose_frame", "trace_cache_vector_frame")
+STEPS = ("trace_step_before_equal", "trace_step_congruence")
 LATE = ("trace_initial_congruence", "trace_prefix_transport", "trace_model_pose_frame")
 COMPOSE = (
     "compose_motion_rotation_bound",
@@ -268,7 +264,17 @@ def lemma_plan():
         for name in recorded["active_lemmas_for_root_runs"]
         if not name.startswith(UNRELATED)
     ]
-    special = {*SECOND, *THIRD, *FOURTH, *FIFTH, *VALUES, *MEMBERS, *LATE}
+    special = {
+        *SECOND,
+        *THIRD,
+        *FOURTH,
+        *FIFTH,
+        *VALUES,
+        *EXTEND,
+        *CACHE,
+        *STEPS,
+        *LATE,
+    }
     if special - set(names):
         raise ValueError("Unknown lemma in the proof plan")
     direct = tuple(name for name in names if name not in special)
@@ -293,18 +299,32 @@ def lemma_plan():
                 ),
             ),
         ),
-        "members": (
-            MEMBERS,
+        # More active lemmas make these three groups time out.
+        "extend": (
+            EXTEND,
+            Recipe(trace, depth=60, active=("fk_cache_initialized_member",)),
+        ),
+        "cache": (
+            CACHE,
             Recipe(
                 trace,
                 depth=60,
                 active=(
-                    "fk_cache_initialized_member",
+                    "fk_joint_readable_from_object",
+                    "fk_model_readable_member",
+                    "fk_model_readable_tip",
+                    "fk_pose_frame_joint_equal",
+                    "fk_pose_frame_pose_equal",
+                    "fk_pose_readable_from_object",
                     "trace_compose_congruence",
                     "trace_pose_numeric_frame",
                     "trace_vector_numeric_frame",
                 ),
             ),
+        ),
+        "steps": (
+            STEPS,
+            Recipe(trace, depth=60, active=("trace_compose_congruence",)),
         ),
         "initial": (
             LATE[:1],

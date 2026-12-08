@@ -69,6 +69,7 @@
       \tactic("Wp.unfold", \incontext(P_fk_trace_compose((..))), \children(lemma_compose)),
       \tactic("Wp.unfold", \incontext(P_fk_trace_equal((..))), \children(lemma_compose)),
       \tactic("Wp.split", \goal(g), \children(lemma_compose)),
+      \prover("gappa",20),
       lemma_smt;
 */
 /*@ strategy lemma_initial:
