@@ -3479,14 +3479,14 @@ static int shape_pose(const nc_model *m, const nc_shape *s, const nc_ik_workspac
 /*@ requires scene_chain((nc_model*)m,(double*)q,(nc_ik_workspace*)w);
     requires scene_local_pose((nc_shape*)s);
     requires \valid(out) && \valid(allowance+(0..1)) && \separated(out,allowance+(0..1));
-    requires \separated(out,m) && \separated(out,q+(0..15)) && \separated(out,s) &&
+    requires placement_apart: \separated(out,m) && \separated(out,q+(0..15)) && \separated(out,s) &&
         \separated(out,w) && \separated(out,&__fc_errno);
     terminates \true; exits \false;
     assigns *out,allowance[0..1];
     ensures placement_status: \result == NC_COLLISION_CLEAR || \result == NC_COLLISION_INVALID ||
         \result == NC_COLLISION_INDETERMINATE;
     ensures placement_ready: \result == NC_COLLISION_CLEAR ==>
-        \initialized(out) && \initialized(allowance+(0..1));
+        \initialized(out) && \initialized(&allowance[0]) && \initialized(&allowance[1]);
     ensures placement_traced: \result == NC_COLLISION_CLEAR ==>
         scene_placement{Pre}((nc_model*)m,(double*)q,(nc_ik_workspace*)w,(nc_shape*)s,
             \at(*out,Post),\at((real)allowance[0],Post),\at((real)allowance[1],Post));
@@ -3496,6 +3496,9 @@ static nc_collision_status place_scene_shape(const nc_model *m, const nc_shape *
                                              double allowance[2]) {
     double rotation, position;
     int bounded = 0;
+    /*@ assert placement_cells_apart:
+        (\forall integer k; 0 <= k < 9 ==> &out->r[k] != &allowance[0] && &out->r[k] != &allowance[1]) &&
+        (\forall integer k; 0 <= k < 3 ==> &out->p[k] != &allowance[0] && &out->p[k] != &allowance[1]); */
     if (s->link < 0) {
         if (!shape_pose(m, s, w, out))
             return NC_COLLISION_INVALID;
@@ -3519,9 +3522,15 @@ static nc_collision_status place_scene_shape(const nc_model *m, const nc_shape *
     if (!bounded)
         return NC_COLLISION_INDETERMINATE;
     /*@ ghost LinkPlaced: ; */
+    /*@ assert placement_pose_ready: \initialized(out); */
     allowance[0] = rotation;
+    /*@ assert placement_rotation_kept: *out == \at(*out,LinkPlaced); */
+    /*@ assert placement_stored:
+        fk_trace_compose(\at(w->links[s->link],Pre),\at(s->local,Pre),*out); */
+    /*@ ghost RotationStored: ; */
     allowance[1] = position;
-    /*@ assert placement_attached_kept: *out == \at(*out,LinkPlaced); */
+    /*@ assert placement_position_kept: *out == \at(*out,RotationStored); */
+    /*@ assert placement_pose_initialized: \initialized(out); */
     /*@ assert placement_attached:
         fk_trace_compose(\at(w->links[s->link],Pre),\at(s->local,Pre),*out); */
     return NC_COLLISION_CLEAR;
@@ -3665,6 +3674,55 @@ static nc_collision_status check_scene_pair(const nc_model *m, const nc_shape *a
         (\forall integer j; 0 <= j < scene->pair_count ==> \initialized(&scene->pairs[j]) &&
           \separated(&scene->pairs[j],g));
 */
+/*@ lemma scene_pair_parts{L}: \forall nc_model *m, double *q, nc_ik_workspace *w, nc_scene *scene,
+        integer j; scene_pair_certified(m,q,w,scene,j) ==>
+      scene->pairs[j].a < scene->shape_count && scene->pairs[j].b < scene->shape_count &&
+      scene->pairs[j].a != scene->pairs[j].b && shapes_certified(m,q,w,
+        &scene->shapes[scene->pairs[j].a],&scene->shapes[scene->pairs[j].b]);
+*/
+/*@ axiomatic SceneTrace {
+    predicate scene_axes_kept{A,B}(nc_model *m) = \forall integer k,i; 0 <= k < 16 && 0 <= i < 3 ==>
+      \at((real)m->joints[k].axis[i],A) == \at((real)m->joints[k].axis[i],B);
+    lemma scene_pose_value{A,B}: \forall nc_pose *p; fk_pose_numeric_equal{A,B}(p) ==>
+      fk_trace_equal(\at(*p,A),\at(*p,B));
+    lemma scene_compose_result: \forall nc_pose a,b,c,d;
+      fk_trace_compose(a,b,c) && fk_trace_equal(c,d) ==> fk_trace_compose(a,b,d);
+    lemma scene_equal_self: \forall nc_pose a; fk_trace_equal(a,a);
+    lemma scene_compose_inputs: \forall nc_pose a,b,c,x,y;
+      fk_trace_equal(a,x) && fk_trace_equal(b,y) && fk_trace_compose(a,b,c) ==>
+      fk_trace_compose(x,y,c);
+    lemma scene_step_values: \forall nc_pose a,b,c,x,y,z, nc_joint_kind kind, real u,v,w,q;
+      fk_trace_equal(a,x) && fk_trace_equal(b,y) && fk_trace_equal(c,z) &&
+      fk_trace_step(a,b,kind,u,v,w,q,c) ==> fk_trace_step(x,y,kind,u,v,w,q,z);
+    lemma scene_initial_values: \forall nc_pose b,c,y,z, nc_joint_kind kind, real u,v,w,q;
+      fk_trace_equal(b,y) && fk_trace_equal(c,z) &&
+      fk_trace_initial_step(b,kind,u,v,w,q,c) ==> fk_trace_initial_step(y,kind,u,v,w,q,z);
+    lemma scene_first_joint{A,B}: \forall nc_model *m, double *q, nc_ik_workspace *w;
+      scene_axes_kept{A,B}(m) && scene_chain_kept{A,B}(m,q,w) && 1 <= \at(m->count,A) <= 16 ==>
+      \at(m->joints[0].kind,A) == \at(m->joints[0].kind,B) && \at((real)q[0],A) == \at((real)q[0],B) &&
+      \at((real)m->joints[0].axis[0],A) == \at((real)m->joints[0].axis[0],B) &&
+      \at((real)m->joints[0].axis[1],A) == \at((real)m->joints[0].axis[1],B) &&
+      \at((real)m->joints[0].axis[2],A) == \at((real)m->joints[0].axis[2],B) &&
+      fk_trace_equal(\at(m->joints[0].origin,A),\at(m->joints[0].origin,B)) &&
+      fk_trace_equal(\at(w->links[0],A),\at(w->links[0],B));
+    predicate scene_prefix_at{L}(nc_model *m,double *q,nc_ik_workspace *w,integer j) =
+      (j == 0 ? fk_trace_initial_step(m->joints[j].origin,m->joints[j].kind,
+          (real)m->joints[j].axis[0],(real)m->joints[j].axis[1],(real)m->joints[j].axis[2],
+          (real)q[j],w->links[j]) :
+          fk_trace_step(w->links[j-1],m->joints[j].origin,m->joints[j].kind,
+          (real)m->joints[j].axis[0],(real)m->joints[j].axis[1],(real)m->joints[j].axis[2],
+          (real)q[j],w->links[j]));
+    lemma scene_prefix_member{L}: \forall nc_model *m, double *q, nc_ik_workspace *w, integer n,j;
+      0 <= j < n && fk_trace_prefix(m,q,w,n) ==> scene_prefix_at(m,q,w,j);
+    lemma scene_prefix_initial{L}: \forall nc_model *m, double *q, nc_ik_workspace *w, integer n;
+      0 < n && fk_trace_prefix(m,q,w,n) ==>
+      fk_trace_initial_step(m->joints[0].origin,m->joints[0].kind,(real)m->joints[0].axis[0],
+        (real)m->joints[0].axis[1],(real)m->joints[0].axis[2],(real)q[0],w->links[0]);
+    lemma scene_prefix_values{A,B}: \forall nc_model *m, double *q, nc_ik_workspace *w, integer n;
+      scene_axes_kept{A,B}(m) && scene_chain_kept{A,B}(m,q,w) && n <= \at(m->count,A) <= 16 &&
+      fk_trace_prefix{A}(m,q,w,n) ==> fk_trace_prefix{B}(m,q,w,n);
+    }
+*/
 /*@ axiomatic SceneResult {
     predicate scene_indices_kept{A,B}(nc_model *m,double *q,nc_ik_workspace *w,nc_scene *scene) =
       scene_model_layout{A,B}(m,q,w) &&
@@ -3681,12 +3739,12 @@ static nc_collision_status check_scene_pair(const nc_model *m, const nc_shape *a
     lemma scene_shape_forward{A,B}: \forall nc_shape *s, nc_collision_workspace *g;
       scene_operand{A}(s,g) && scene_outside_kept{A,B}(g) && scene_shape_layout{A,B}(s) ==>
       scene_shape_kept{A,B}(s);
-    lemma scene_result_transfer{A,B}: \forall nc_model *m, double *q, nc_ik_workspace *w,
-        nc_scene *scene, nc_collision_workspace *g, integer j;
-      scene_chain{A}(m,q,w) && scene_layout{A}(scene,g) && scene_buffers{A}(m,q,w,g) &&
-      scene_outside_kept{A,B}(g) && scene_indices_kept{A,B}(m,q,w,scene) &&
-      0 <= j < \at(scene->pair_count,A) && scene_pair_certified{A}(m,q,w,scene,j) ==>
-      scene_pair_certified{B}(m,q,w,scene,j);
+    lemma scene_chain_count{L}: \forall nc_model *m, double *q, nc_ik_workspace *w;
+      scene_chain(m,q,w) ==> m->count <= 16;
+    lemma scene_chain_carried{A,B}: \forall nc_model *m, double *q, nc_ik_workspace *w,
+        nc_collision_workspace *g;
+      scene_chain{A}(m,q,w) && scene_buffers{A}(m,q,w,g) && scene_outside_kept{A,B}(g) &&
+      scene_model_layout{A,B}(m,q,w) ==> scene_chain_kept{A,B}(m,q,w);
     }
 */
 /*@ requires scene_chain((nc_model*)m,(double*)q,(nc_ik_workspace*)w);
@@ -3702,7 +3760,8 @@ static nc_collision_status check_scene_pair(const nc_model *m, const nc_shape *a
         (\forall integer j; 0 <= j < scene->pair_count ==>
           scene_pair_certified((nc_model*)m,(double*)q,(nc_ik_workspace*)w,(nc_scene*)scene,j));
     ensures scene_pairs_outside: \result == NC_COLLISION_CLEAR ==> scene_outside_kept{Pre,Post}(g) &&
-        scene_indices_kept{Pre,Post}((nc_model*)m,(double*)q,(nc_ik_workspace*)w,(nc_scene*)scene);
+        scene_indices_kept{Pre,Post}((nc_model*)m,(double*)q,(nc_ik_workspace*)w,(nc_scene*)scene) &&
+        scene_chain_kept{Pre,Post}((nc_model*)m,(double*)q,(nc_ik_workspace*)w);
 */
 static nc_collision_status check_scene_pairs(const nc_model *m, const nc_scene *scene,
                                              const double *q, const nc_ik_workspace *w,
@@ -3711,6 +3770,12 @@ static nc_collision_status check_scene_pairs(const nc_model *m, const nc_scene *
     /*@ loop invariant scene_index: 0 <= i <= scene->pair_count;
         loop invariant scene_prefix_clear: \forall integer j; 0 <= j < i ==>
           scene_pair_certified{Pre}((nc_model*)m,(double*)q,(nc_ik_workspace*)w,(nc_scene*)scene,j);
+        loop invariant scene_prefix_indexes: \forall integer j; 0 <= j < i ==>
+          scene->pairs[j].a < scene->shape_count && scene->pairs[j].b < scene->shape_count &&
+          scene->pairs[j].a != scene->pairs[j].b;
+        loop invariant scene_prefix_shapes: \forall integer j; 0 <= j < i ==>
+          shapes_certified{Pre}((nc_model*)m,(double*)q,(nc_ik_workspace*)w,
+            \at(&scene->shapes[scene->pairs[j].a],Pre),\at(&scene->shapes[scene->pairs[j].b],Pre));
         loop assigns i,*g;
         loop variant scene->pair_count - i;
     */
@@ -3719,6 +3784,9 @@ static nc_collision_status check_scene_pairs(const nc_model *m, const nc_scene *
         nc_collision_status status = NC_COLLISION_INVALID;
         if (a < scene->shape_count && b < scene->shape_count && a != b) {
             const nc_shape *first = &scene->shapes[a], *second = &scene->shapes[b];
+            /*@ assert loop_outside: scene_outside_kept{Pre,Here}(g); */
+            /*@ assert loop_model:
+                scene_model_layout{Pre,Here}((nc_model*)m,(double*)q,(nc_ik_workspace*)w); */
             /*@ assert loop_chain_kept:
                 scene_chain_kept{Here,Pre}((nc_model*)m,(double*)q,(nc_ik_workspace*)w); */
             /*@ assert loop_chain_ready: scene_chain((nc_model*)m,(double*)q,(nc_ik_workspace*)w); */
@@ -3746,19 +3814,227 @@ static nc_collision_status check_scene_pairs(const nc_model *m, const nc_scene *
     /*@ assert ended_outside: scene_outside_kept{Pre,Here}(g); */
     /*@ assert ended_indices:
         scene_indices_kept{Pre,Here}((nc_model*)m,(double*)q,(nc_ik_workspace*)w,(nc_scene*)scene); */
+    /*@ assert ended_chain: scene_chain_kept{Pre,Here}((nc_model*)m,(double*)q,(nc_ik_workspace*)w); */
+    /*@ assert ended_inputs: \forall integer j; 0 <= j < scene->shape_count ==>
+        scene_operand{Pre}(&scene->shapes[j],g); */
+    /*@ assert ended_layouts: \forall integer j; 0 <= j < scene->shape_count ==>
+        scene_shape_layout{Pre,Here}(&scene->shapes[j]); */
+    /*@ assert ended_shapes: \forall integer j; 0 <= j < scene->shape_count ==>
+        scene_shape_kept{Pre,Here}(&scene->shapes[j]); */
+    /*@ assert ended_indexes: \forall integer j; 0 <= j < scene->pair_count ==>
+        scene->pairs[j].a < scene->shape_count && scene->pairs[j].b < scene->shape_count &&
+        scene->pairs[j].a != scene->pairs[j].b; */
+    /*@ assert ended_first: \forall integer j; 0 <= j < scene->pair_count ==>
+        scene_shape_kept{Pre,Here}(&scene->shapes[scene->pairs[j].a]); */
+    /*@ assert ended_second: \forall integer j; 0 <= j < scene->pair_count ==>
+        scene_shape_kept{Pre,Here}(&scene->shapes[scene->pairs[j].b]); */
+    /*@ assert ended_certified: \forall integer j; 0 <= j < scene->pair_count ==>
+        shapes_certified{Pre}((nc_model*)m,(double*)q,(nc_ik_workspace*)w,
+            &scene->shapes[scene->pairs[j].a],&scene->shapes[scene->pairs[j].b]); */
+    /*@ assert ended_count: \at(m->count,Pre) <= 16; */
+    /*@ assert ended_pairs: \forall integer j; 0 <= j < scene->pair_count ==>
+        scene_pair_certified((nc_model*)m,(double*)q,(nc_ik_workspace*)w,(nc_scene*)scene,j); */
     return NC_COLLISION_CLEAR;
 }
 
+/* FK writes only the kinematic workspace, so the listed shapes and pairs stay readable. */
+/*@ axiomatic SceneInput {
+    predicate scene_shape_apart{L}(nc_shape *s,nc_ik_workspace *w,uint32_t *index) =
+      \separated(s,w) && (s->kind == NC_CONVEX ==> (\forall integer j; 0 <= j < s->mesh.vertex_count ==>
+        \separated(s->mesh.vertices[j]+(0..2),w))) && (index == \null || \separated(s,index));
+    predicate scene_apart{L}(nc_scene *scene,nc_ik_workspace *w,uint32_t *index) =
+      \separated(scene,w) && (index == \null || \separated(scene,index)) &&
+      (\forall integer j; 0 <= j < scene->shape_count ==>
+        scene_shape_apart(&scene->shapes[j],w,index)) &&
+      (\forall integer j; 0 <= j < scene->pair_count ==> \separated(&scene->pairs[j],w) &&
+        (index == \null || \separated(&scene->pairs[j],index)));
+    predicate scene_fk_kept{A,B}(nc_ik_workspace *w) =
+      (\forall double *p; \separated(p,w) ==> (\at(\is_finite(*p),A) <==> \at(\is_finite(*p),B)) &&
+        \at((real)*p,A) == \at((real)*p,B)) &&
+      (\forall char *p; \separated(p,w) ==> \initialized{A}(p) ==> \initialized{B}(p));
+    predicate scene_sizes{L}(nc_scene *scene) =
+      scene->shape_count <= 1024 && scene->pair_count <= 65536 &&
+      (scene->shape_count > 0 ==> scene->shapes != \null) &&
+      (scene->pair_count > 0 ==> scene->pairs != \null);
+    lemma scene_fk_pose{A,B}: \forall nc_pose *p, nc_ik_workspace *w;
+      \separated(p,w) && scene_fk_kept{A,B}(w) ==> fk_pose_numeric_equal{B,A}(p);
+    lemma scene_fk_quality{A,B}: \forall nc_pose *p, nc_ik_workspace *w;
+      fk_pose_numeric_equal{B,A}(p) && scene_fk_kept{A,B}(w) && pose_quality{A}(p) ==>
+      pose_quality{B}(p);
+    lemma scene_joint_origin{L}: \forall nc_joint *j; joint_quality(j) ==> pose_quality(&j->origin);
+    lemma scene_model_origin{L}: \forall nc_model *m, integer k;
+      model_quality(m) && 0 <= k < m->count ==> pose_quality(&m->joints[k].origin);
+    lemma scene_model_count{L}: \forall nc_model *m; model_quality(m) ==> 1 <= m->count <= 16;
+    lemma scene_fk_model{A,B}: \forall nc_model *m, nc_ik_workspace *w;
+      \separated(m,w) && scene_fk_kept{A,B}(w) && \at(m->count,A) == \at(m->count,B) &&
+      model_quality{A}(m) ==> 1 <= \at(m->count,B) <= 16 &&
+      (\forall integer k; 0 <= k < \at(m->count,B) ==> pose_quality{B}(\at(&m->joints[k].origin,B)));
+    lemma scene_fk_limits{L}: \forall nc_model *m, double *q, integer k;
+      model_quality(m) && 0 <= k < m->count && \is_finite(q[k]) &&
+      m->joints[k].lower <= q[k] <= m->joints[k].upper ==> -1e6 <= q[k] <= 1e6;
+    lemma scene_fk_shape{A,B}: \forall nc_shape *s, nc_ik_workspace *w, nc_collision_workspace *g,
+        uint32_t *index;
+      scene_operand{A}(s,g) && scene_shape_apart{A}(s,w,index) && scene_fk_kept{A,B}(w) &&
+      scene_shape_layout{A,B}(s) ==> scene_operand{B}(s,g);
+    }
+*/
+/* Same as nc_fk, stated as one write to the whole workspace. */
+/*@ requires m == \null || \valid_read(m);
+    requires m == \null || \initialized(&m->count);
+    requires m != \null && 1 <= m->count <= 16 ==>
+        \initialized(&m->tip) && \initialized(m->joints+(0..m->count-1));
+    requires m != \null && 1 <= m->count <= 16 ==>
+        (\forall integer j; 0 <= j < m->count ==> \initialized(m->joints[j].axis+(0..2)));
+    requires q == \null || \valid_read(q+(0..15));
+    requires m != \null && q != \null && 1 <= m->count <= 16 ==> \initialized(q+(0..m->count-1));
+    requires kinematics == \null || \valid(kinematics);
+    requires \separated(m,kinematics) && \separated(m+(..),&__fc_errno) &&
+        \separated(kinematics+(..),&__fc_errno) && \separated(q+(..),&__fc_errno);
+    requires kinematics != \null ==> \separated(q+(0..15),kinematics);
+    terminates \true; exits \false;
+    assigns *kinematics;
+    ensures links_status: \result == 0 || \result == 1;
+    ensures links_inputs: \result == 1 ==> m != \null && q != \null && kinematics != \null;
+    ensures links_model: \result == 1 ==> \at(model_quality((nc_model*)m),Pre);
+    ensures links_limits: \result == 1 ==> (\forall integer k; 0 <= k < \at(m->count,Pre) ==>
+        \at(\is_finite(q[k]) && -1e6 <= q[k] <= 1e6,Pre));
+    ensures links_trace: \result == 1 ==> fk_trace_prefix((nc_model*)m,(double*)q,kinematics,m->count);
+    ensures links_ready: \result == 1 ==> fk_cache_initialized(kinematics,\at(m->count,Pre));
+    ensures links_numeric: \result == 1 ==> fk_cache_numeric(kinematics,\at(m->count,Pre));
+*/
+static int place_scene_links(const nc_model *m, const double *q, nc_ik_workspace *kinematics) {
+    return nc_fk(m, q, kinematics);
+}
+
+/*@ requires m == \null || \valid_read(m);
+    requires m == \null || \initialized(&m->count);
+    requires m != \null && 1 <= m->count <= 16 ==>
+        \initialized(&m->tip) && \initialized(m->joints+(0..m->count-1));
+    requires m != \null && 1 <= m->count <= 16 ==>
+        (\forall integer j; 0 <= j < m->count ==> \initialized(m->joints[j].axis+(0..2)));
+    requires q == \null || \valid_read(q+(0..15));
+    requires m != \null && q != \null && 1 <= m->count <= 16 ==> \initialized(q+(0..m->count-1));
+    requires kinematics == \null || \valid(kinematics);
+    requires \separated(m,kinematics) && \separated(m+(..),&__fc_errno) &&
+        \separated(kinematics+(..),&__fc_errno) && \separated(q+(..),&__fc_errno);
+    requires kinematics != \null ==> \separated(q+(0..15),kinematics);
+    requires pair_index == \null || (\valid(pair_index) && \separated(pair_index,geometry));
+    requires scene != \null && geometry != \null;
+    requires placed_scene_layout: scene_layout((nc_scene*)scene,geometry);
+    requires placed_scene_apart: scene_apart((nc_scene*)scene,kinematics,pair_index);
+    requires placed_scene_buffers: scene_buffers((nc_model*)m,(double*)q,kinematics,geometry);
+    terminates \true; exits \false;
+    assigns *kinematics,*geometry,*pair_index;
+    ensures placed_scene_status: \result == NC_COLLISION_CLEAR || \result == NC_COLLISION_HIT ||
+        \result == NC_COLLISION_INVALID || \result == NC_COLLISION_UNSUPPORTED ||
+        \result == NC_COLLISION_INDETERMINATE;
+    ensures placed_scene_inputs: \result == NC_COLLISION_CLEAR ==>
+        m != \null && q != \null && scene != \null && kinematics != \null && geometry != \null;
+    ensures placed_scene_links: \result == NC_COLLISION_CLEAR ==>
+        fk_trace_prefix((nc_model*)m,(double*)q,kinematics,m->count);
+    ensures placed_scene_pairs: \result == NC_COLLISION_CLEAR ==>
+        (\forall integer j; 0 <= j < scene->pair_count ==>
+          scene_pair_certified((nc_model*)m,(double*)q,kinematics,(nc_scene*)scene,j));
+*/
+static nc_collision_status check_placed_scene(const nc_model *m, const nc_scene *scene,
+                                              const double *q, nc_ik_workspace *kinematics,
+                                              nc_collision_workspace *geometry,
+                                              uint32_t *pair_index) {
+    nc_collision_status status = NC_COLLISION_INVALID;
+    /*@ assert fk_joint_inputs: m != \null && 1 <= m->count <= 16 ==>
+        (\forall integer k; 0 <= k < m->count ==>
+          \initialized(&m->joints[k].kind) && \initialized(m->joints[k].origin.r+(0..8)) &&
+          \initialized(m->joints[k].origin.p+(0..2))); */
+    if (!place_scene_links(m, q, kinematics))
+        return NC_COLLISION_INVALID;
+    /*@ ghost ChainPlaced: ; */
+    /*@ assert fk_outside: scene_fk_kept{Pre,Here}(kinematics); */
+    /*@ assert fk_layouts: \forall integer j; 0 <= j < scene->shape_count ==>
+        scene_shape_layout{Pre,Here}(&scene->shapes[j]); */
+    /*@ assert fk_operands: \forall integer j; 0 <= j < scene->shape_count ==>
+        scene_operand(&scene->shapes[j],geometry); */
+    /*@ assert fk_records: \initialized(scene) &&
+        (\forall integer j; 0 <= j < scene->pair_count ==> \initialized(&scene->pairs[j])); */
+    /*@ assert scene_fk_layout: scene_layout((nc_scene*)scene,geometry); */
+    /*@ assert fk_count: m->count == \at(m->count,Pre); */
+    /*@ assert fk_model: 1 <= m->count <= 16 &&
+        (\forall integer k; 0 <= k < m->count ==> pose_quality((nc_pose*)&m->joints[k].origin)); */
+    /*@ assert fk_joints: \forall integer k; 0 <= k < m->count ==>
+        \initialized(&m->joints[k].kind) && \initialized(m->joints[k].origin.r+(0..8)) &&
+        \initialized(m->joints[k].origin.p+(0..2)); */
+    /*@ assert fk_inputs: \initialized(q+(0..m->count-1)) && (\forall integer k; 0 <= k < m->count ==>
+        \is_finite(q[k]) && -1e6 <= q[k] <= 1e6); */
+    /*@ assert fk_links: \forall integer k; 0 <= k < m->count ==>
+        \initialized(kinematics->links[k].r+(0..8)) && \initialized(kinematics->links[k].p+(0..2)) &&
+        rotation_bounded(&kinematics->links[k],1e30) && translation_bounded(&kinematics->links[k],1e30); */
+    /*@ assert scene_fk_chain_ready: scene_chain((nc_model*)m,(double*)q,kinematics); */
+    status = check_scene_pairs(m, scene, q, kinematics, geometry, pair_index);
+    if (status != NC_COLLISION_CLEAR)
+        return status;
+    /*@ assert result_axes: scene_axes_kept{ChainPlaced,Here}((nc_model*)m); */
+    /*@ assert result_count: m->count == \at(m->count,ChainPlaced) && m->count <= 16; */
+    /*@ assert result_links: fk_trace_prefix((nc_model*)m,(double*)q,kinematics,m->count); */
+    return NC_COLLISION_CLEAR;
+}
+
+/*@ requires m == \null || \valid_read(m);
+    requires m == \null || \initialized(&m->count);
+    requires m != \null && 1 <= m->count <= 16 ==>
+        \initialized(&m->tip) && \initialized(m->joints+(0..m->count-1));
+    requires m != \null && 1 <= m->count <= 16 ==>
+        (\forall integer j; 0 <= j < m->count ==> \initialized(m->joints[j].axis+(0..2)));
+    requires q == \null || \valid_read(q+(0..15));
+    requires m != \null && q != \null && 1 <= m->count <= 16 ==> \initialized(q+(0..m->count-1));
+    requires kinematics == \null || \valid(kinematics);
+    requires \separated(m,kinematics) && \separated(m+(..),&__fc_errno) &&
+        \separated(kinematics+(..),&__fc_errno) && \separated(q+(..),&__fc_errno);
+    requires kinematics != \null ==> \separated(q+(0..15),kinematics);
+    requires scene == \null || (\valid_read(scene) && \initialized(scene));
+    requires pair_index == \null || (\valid(pair_index) && \separated(pair_index,m) &&
+        \separated(pair_index,geometry) && (scene == \null || \separated(pair_index,scene)));
+    requires scene_input_layout: scene != \null && geometry != \null && scene_sizes((nc_scene*)scene) ==>
+        scene_layout((nc_scene*)scene,geometry) &&
+        scene_apart((nc_scene*)scene,kinematics,pair_index);
+    requires scene_input_buffers: geometry != \null ==>
+        scene_buffers((nc_model*)m,(double*)q,kinematics,geometry);
+    terminates \true; exits \false;
+    assigns *kinematics,*geometry,*pair_index;
+    ensures scene_clear_status: \result == NC_COLLISION_CLEAR || \result == NC_COLLISION_HIT ||
+        \result == NC_COLLISION_INVALID || \result == NC_COLLISION_UNSUPPORTED ||
+        \result == NC_COLLISION_INDETERMINATE;
+    ensures scene_clear_inputs: \result == NC_COLLISION_CLEAR ==>
+        m != \null && q != \null && scene != \null && kinematics != \null && geometry != \null;
+    ensures scene_clear_links: \result == NC_COLLISION_CLEAR ==>
+        fk_trace_prefix((nc_model*)m,(double*)q,kinematics,m->count);
+    ensures scene_clear_pairs: \result == NC_COLLISION_CLEAR ==>
+        (\forall integer j; 0 <= j < scene->pair_count ==>
+          scene_pair_certified((nc_model*)m,(double*)q,kinematics,(nc_scene*)scene,j));
+*/
 nc_collision_status nc_scene_check(const nc_model *m, const nc_scene *scene,
                                    const double q[NC_IK_MAX_DOF], nc_ik_workspace *kinematics,
                                    nc_collision_workspace *geometry, uint32_t *pair_index) {
+    nc_collision_status status = NC_COLLISION_INVALID;
     if (pair_index)
         *pair_index = UINT32_MAX;
+    /*@ assert index_outside: scene_fk_kept{Pre,Here}(kinematics); */
+    /*@ assert index_model: m != \null ==> m->count == \at(m->count,Pre); */
+    /*@ assert index_joints: m != \null && 1 <= m->count <= 16 ==>
+        \initialized(&m->tip) && \initialized(m->joints+(0..m->count-1)); */
     if (!scene || !geometry || scene->shape_count > 1024u || scene->pair_count > 65536u ||
-        (scene->shape_count && !scene->shapes) || (scene->pair_count && !scene->pairs) ||
-        !nc_fk(m, q, kinematics))
+        (scene->shape_count && !scene->shapes) || (scene->pair_count && !scene->pairs))
         return NC_COLLISION_INVALID;
-    return check_scene_pairs(m, scene, q, kinematics, geometry, pair_index);
+    /*@ assert index_input: scene_layout{Pre}((nc_scene*)scene,geometry) &&
+        scene_apart{Pre}((nc_scene*)scene,kinematics,pair_index); */
+    /*@ assert index_layouts: \forall integer j; 0 <= j < scene->shape_count ==>
+        scene_shape_layout{Pre,Here}(&scene->shapes[j]); */
+    /*@ assert index_operands: \forall integer j; 0 <= j < scene->shape_count ==>
+        scene_operand(&scene->shapes[j],geometry); */
+    /*@ assert index_records: \initialized(scene) &&
+        (\forall integer j; 0 <= j < scene->pair_count ==> \initialized(&scene->pairs[j])); */
+    /*@ assert index_layout: scene_layout((nc_scene*)scene,geometry); */
+    /*@ assert index_apart: scene_apart((nc_scene*)scene,kinematics,pair_index); */
+    status = check_placed_scene(m, scene, q, kinematics, geometry, pair_index);
+    return status;
 }
 
 nc_path_status nc_path_check(const nc_model *m, const nc_scene *scene,

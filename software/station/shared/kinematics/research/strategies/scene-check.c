@@ -40,7 +40,8 @@
       \tactic("Wp.split", \goal(g), \children(scene_default)),
       scene_default;
 */
-/*@ proof scene_equal: placement_local_kept, placement_link_kept, placement_world_kept, placement_attached_kept; */
+/*@ proof scene_equal: placement_local_kept, placement_link_kept, placement_world_kept,
+    placement_rotation_kept, placement_position_kept; */
 /*@ strategy scene_bounds:
       \tactic("Wp.unfold", \incontext(h:P_scene_chain((..))), \select(h), \children(scene_bounds)),
       \tactic("Wp.split", \goal(g), \children(scene_bound)),
@@ -115,7 +116,7 @@
 /*@ proof budget_origin_witness: scene_budget_origin; */
 /*@ proof budget_transport: scene_budget_chain; */
 /*@ proof complete_budget: scene_budget_complete; */
-/*@ proof scene_pose_kept: scene_local_quality, scene_quality_restored; */
+/*@ proof scene_pose_kept: scene_local_quality, scene_quality_restored, scene_fk_quality; */
 /*@ proof scene_placement_kept: scene_placement_transfer; */
 /*@ proof scene_cover_kept: scene_radius_transfer, scene_nominal_transfer; */
 /*@ strategy scene_compose_kept:
@@ -151,7 +152,8 @@
       scene_default;
 */
 /*@ proof scene_allowance_kept: scene_allowance_transfer; */
-/*@ proof scene_compose_kept: scene_compose_values, scene_equal_values; */
+/*@ proof scene_compose_kept: scene_compose_values, scene_equal_values, scene_compose_result,
+    scene_compose_inputs; */
 /*@ proof scene_link_kept: scene_link_transfer; */
 /*@ proof scene_gram_case: scene_local_gram; */
 /*@ proof scene_terms_kept: scene_terms_transfer; */
@@ -214,13 +216,14 @@
       scene_default;
 */
 /*@ proof scene_vertices: scene_vertex_cells; */
-/*@ proof scene_untouched: loop_chain_ready, loop_chain_kept, loop_first_ready, loop_first_kept,
+/*@ proof scene_untouched: loop_first_ready, loop_first_kept,
     loop_second_ready, loop_second_kept; */
 /*@ strategy scene_pose_equal:
       \tactic("Wp.unfold", \incontext(h:P_scene_buffers((..))), \select(h), \children(scene_pose_equal)),
       \tactic("Wp.split", \goal(g), \children(scene_pose_equal)),
       \tactic("Wp.unfold", \goal(g:EqS1((..))), \select(g), \children(scene_pose_equal)),
       \tactic("Wp.unfold", \goal(g:EqArray_float64((..))), \select(g), \children(scene_pose_equal)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,n)[q]), \select(e), \children(scene_pose_equal)),
       scene_default;
 */
 /*@ strategy scene_pair_values:
@@ -245,8 +248,8 @@
 /*@ strategy scene_outside:
       \tactic("Wp.unfold", \goal(g:P_scene_outside_kept((..))), \select(g), \children(scene_outside)),
       \tactic("Wp.unfold", \incontext(h:P_scene_buffers((..))), \select(h), \children(scene_outside)),
-      \tactic("Wp.split", \goal(g), \children(scene_outside)),
       \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,n)[q]), \select(e), \children(scene_outside)),
+      \tactic("Wp.split", \goal(g), \children(scene_outside)),
       scene_default;
 */
 /*@ strategy scene_layout_kept:
@@ -263,8 +266,8 @@
       \tactic("Wp.unfold", \incontext(h:P_scene_chain((..))), \select(h), \children(scene_frame_lemma)),
       scene_untouched;
 */
-/*@ proof scene_outside: placed_outside, ready_outside, checked_outside, ended_outside; */
-/*@ proof scene_layout_kept: placed_model, placed_second, ready_first, ready_second, checked_first, checked_second; */
+/*@ proof scene_outside: placed_outside, ready_outside, checked_outside, ended_outside, loop_outside; */
+/*@ proof scene_layout_kept: loop_model, placed_model, placed_second, ready_first, ready_second, checked_first, checked_second; */
 /*@ strategy scene_frame_bounds:
       \tactic("Wp.unfold", \pattern(P_rotation_bounded((..))), \children(scene_frame_bounds)),
       \tactic("Wp.unfold", \pattern(P_translation_bounded((..))), \children(scene_frame_bounds)),
@@ -312,8 +315,8 @@
       \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,n)[q]), \select(e), \children(scene_default)),
       scene_default;
 */
-/*@ proof scene_output_apart: pair_second_output; */
-/*@ proof scene_first_ready: pair_first_initialized; */
+/*@ proof scene_output_apart: pair_second_output, placement_apart; */
+/*@ proof scene_first_ready: pair_first_initialized, placement_pose_initialized; */
 /*@ strategy scene_indices:
       \tactic("Wp.unfold", \goal(g:P_scene_indices_kept((..))), \select(g), \children(scene_indices)),
       \tactic("Wp.unfold", \goal(g:P_scene_model_layout((..))), \select(g), \children(scene_indices)),
@@ -330,14 +333,221 @@
       \tactic("Wp.unfold", \pattern(P_fk_trace_equal((..))), \children(scene_chain_symmetric)),
       scene_default;
 */
-/*@ strategy scene_result:
-      \tactic("Wp.unfold", \incontext(h:P_scene_pair_certified((..))), \select(h), \children(scene_result)),
-      \tactic("Wp.unfold", \goal(g:P_scene_pair_certified((..))), \select(g), \children(scene_result)),
-      \tactic("Wp.unfold", \incontext(h:P_scene_indices_kept((..))), \select(h), \children(scene_result)),
-      \tactic("Wp.unfold", \incontext(h:P_scene_layout((..))), \select(h), \children(scene_result)),
+/*@ strategy scene_ended_shapes:
+      \tactic("Wp.unfold", \incontext(h:P_scene_indices_kept((..))), \select(h), \children(scene_ended_shapes)),
+      \tactic("Wp.unfold", \incontext(h:P_scene_layout((..))), \select(h), \children(scene_ended_shapes)),
+      scene_default;
+*/
+/*@ strategy scene_ended_pair:
+      \tactic("Wp.unfold", \goal(g:P_scene_pair_certified((..))), \select(g), \children(scene_ended_pair)),
+      \tactic("Wp.unfold", \incontext(h:P_scene_pair_certified((..))), \select(h), \children(scene_ended_pair)),
+      \tactic("Wp.unfold", \incontext(h:P_scene_chain((..))), \select(h), \children(scene_ended_pair)),
       \tactic("Wp.split", \goal(g), \children(scene_default)),
       scene_default;
 */
 /*@ proof scene_indices: ended_indices; */
 /*@ proof scene_chain_symmetric: scene_chain_forward; */
-/*@ proof scene_result: scene_result_transfer; */
+/*@ proof scene_ended_shapes: ended_inputs, ended_layouts; */
+/*@ proof scene_ended_pair: ended_pairs; */
+/*@ strategy scene_parts:
+      \tactic("Wp.unfold", \incontext(h:P_scene_pair_certified((..))), \select(h), \children(scene_default)),
+      scene_default;
+*/
+/*@ strategy scene_values:
+      \tactic("Wp.unfold", \pattern(P_fk_trace_equal((..))), \children(scene_values)),
+      \tactic("Wp.unfold", \pattern(P_fk_pose_numeric_equal((..))), \children(scene_values)),
+      \tactic("Wp.unfold", \pattern(P_fk_trace_compose((..))), \children(scene_values)),
+      \tactic("Wp.split", \goal(g), \children(scene_default)),
+      scene_default;
+*/
+/*@ strategy scene_steps:
+      \tactic("Wp.unfold", \incontext(h:P_fk_trace_step((..))), \select(h), \children(scene_steps)),
+      \tactic("Wp.unfold", \goal(h:P_fk_trace_step((..))), \select(h), \children(scene_step_witness)),
+      scene_default;
+*/
+/*@ strategy scene_step_witness:
+      \tactic("Wp.instance", \goal(g), \when(P_fk_trace_motion(kind,x,y,z,q,delta)),
+        \when(P_fk_trace_compose(middle,delta,after)),
+        \param("P1",middle), \param("P2",delta), \param("P3",x), \param("P4",y), \param("P5",z),
+        \children(scene_step_part)),
+      scene_default;
+*/
+/*@ strategy scene_step_part:
+      \tactic("Wp.split", \goal(g), \children(scene_default)),
+      scene_default;
+*/
+/*@ strategy scene_initial:
+      \tactic("Wp.unfold", \incontext(h:P_fk_trace_initial_step((..))), \select(h), \children(scene_initial)),
+      \tactic("Wp.unfold", \goal(h:P_fk_trace_initial_step((..))), \select(h), \children(scene_initial)),
+      \tactic("Wp.instance", \goal(g), \when(P_fk_trace_identity(before)), \param("P1",before),
+        \children(scene_step_part)),
+      scene_default;
+*/
+/*@ strategy scene_prefixes:
+      \tactic("Wp.unfold", \goal(g:P_fk_trace_prefix((..))), \select(g), \children(scene_prefixes)),
+      \tactic("Wp.split", \goal(g), \children(scene_prefix_joint)),
+      scene_default;
+*/
+/*@ strategy scene_prefix_joint:
+      \prover("alt-ergo","z3","cvc5",5),
+      \tactic("Wp.unfold", \incontext(h:P_fk_trace_prefix((..))), \select(h), \children(scene_prefix_joint)),
+      \tactic("Wp.unfold", \incontext(h:P_scene_chain_kept((..))), \select(h), \children(scene_prefix_joint)),
+      \tactic("Wp.unfold", \incontext(h:P_scene_axes_kept((..))), \select(h), \children(scene_prefix_joint)),
+      scene_default;
+*/
+/*@ strategy scene_first_kept:
+      \tactic("Wp.unfold", \incontext(h:P_scene_chain_kept((..))), \select(h), \children(scene_first_kept)),
+      \tactic("Wp.unfold", \incontext(h:P_scene_axes_kept((..))), \select(h), \children(scene_first_kept)),
+      \tactic("Wp.split", \goal(g), \children(scene_default)),
+      scene_default;
+*/
+/*@ proof scene_first_kept: scene_first_joint; */
+/*@ proof scene_parts: scene_pair_parts; */
+/*@ proof scene_values: scene_pose_value, scene_equal_self; */
+/*@ proof scene_steps: scene_step_values; */
+/*@ proof scene_initial: scene_initial_values; */
+/*@ proof scene_prefixes: scene_prefix_values; */
+/*@ strategy scene_prefix_start:
+      \tactic("Wp.cut", \goal(P_fk_trace_initial_step(o,(..))), \when(P_fk_trace_prefix(f,k,m,q,w,n)), \select(o),
+        \param("clause",P_scene_prefix_at(f,k,m,q,w,0)), \child("Clause",scene_default),
+        \child("Assume",scene_prefix_open)),
+      scene_default;
+*/
+/*@ strategy scene_prefix_open:
+      \tactic("Wp.unfold", \incontext(h:P_scene_prefix_at((..))), \select(h), \children(scene_default)),
+      scene_default;
+*/
+/*@ strategy scene_prefix_any:
+      \tactic("Wp.unfold", \incontext(h:P_fk_trace_prefix((..))), \select(h), \children(scene_prefix_any)),
+      \tactic("Wp.unfold", \goal(g:P_scene_prefix_at((..))), \select(g), \children(scene_prefix_any)),
+      scene_default;
+*/
+/*@ proof scene_prefix_start: scene_prefix_initial; */
+/*@ proof scene_prefix_any: scene_prefix_member; */
+/*@ strategy scene_fk_operand:
+      \tactic("Wp.unfold", \incontext(h:P_scene_fk_kept((..))), \select(h), \children(scene_fk_operand)),
+      \tactic("Wp.unfold", \incontext(h:P_scene_shape_apart((..))), \select(h), \children(scene_fk_operand)),
+      \tactic("Wp.unfold", \incontext(h:P_scene_shape_layout((..))), \select(h), \children(scene_fk_operand)),
+      \tactic("Wp.unfold", \incontext(h:P_search_layout((..))), \select(h), \children(scene_fk_operand)),
+      scene_untouched;
+*/
+/*@ strategy scene_fk_outside:
+      \tactic("Wp.unfold", \goal(g:P_scene_fk_kept((..))), \select(g), \children(scene_fk_outside)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,n)[q]), \select(e), \children(scene_fk_outside)),
+      scene_default;
+*/
+/*@ strategy scene_fk_open:
+      \tactic("Wp.unfold", \goal(g:P_scene_fk_kept((..))), \select(g), \children(scene_fk_open)),
+      \tactic("Wp.unfold", \goal(g:P_scene_shape_layout((..))), \select(g), \children(scene_fk_open)),
+      \tactic("Wp.unfold", \goal(g:P_search_layout((..))), \select(g), \children(scene_fk_open)),
+      \tactic("Wp.unfold", \goal(g:P_scene_layout((..))), \select(g), \children(scene_fk_open)),
+      \tactic("Wp.unfold", \goal(g:P_scene_chain((..))), \select(g), \children(scene_fk_open)),
+      \tactic("Wp.unfold", \goal(g:P_scene_buffers((..))), \select(g), \children(scene_fk_open)),
+      \tactic("Wp.unfold", \goal(g:P_scene_axes_kept((..))), \select(g), \children(scene_fk_open)),
+      \tactic("Wp.unfold", \incontext(h:P_scene_layout((..))), \select(h), \children(scene_fk_open)),
+      \tactic("Wp.unfold", \incontext(h:P_scene_apart((..))), \select(h), \children(scene_fk_open)),
+      \tactic("Wp.split", \goal(g), \children(scene_default)),
+      scene_default;
+*/
+/*@ strategy scene_fk_chain:
+      \tactic("Wp.unfold", \goal(g:P_scene_chain((..))), \select(g), \children(scene_fk_chain)),
+      \tactic("Wp.unfold", \incontext(h:P_fk_cache_numeric((..))), \select(h), \children(scene_fk_chain)),
+      \tactic("Wp.unfold", \incontext(h:P_fk_cache_initialized((..))), \select(h), \children(scene_fk_chain)),
+      \tactic("Wp.split", \goal(g), \children(scene_fk_link)),
+      scene_default;
+*/
+/*@ strategy scene_fk_link:
+      \prover("alt-ergo","cvc5",4),
+      \tactic("Wp.unfold", \pattern(P_rotation_bounded((..))), \children(scene_fk_link)),
+      \tactic("Wp.unfold", \pattern(P_translation_bounded((..))), \children(scene_fk_link)),
+      scene_default;
+*/
+/*@ strategy scene_fk_values:
+      \tactic("Wp.unfold", \pattern(P_fk_pose_numeric_equal((..))), \children(scene_fk_values)),
+      \tactic("Wp.unfold", \pattern(P_scene_fk_kept((..))), \children(scene_fk_values)),
+      scene_default;
+*/
+/*@ strategy scene_fk_limit:
+      \tactic("Wp.unfold", \incontext(h:P_model_quality((..))), \select(h), \children(scene_fk_limit)),
+      \prover("alt-ergo","z3","cvc5",5),
+      \tactic("Wp.unfold", \pattern(P_joint_quality((..))), \children(scene_fk_limit)),
+      scene_default;
+*/
+/*@ strategy scene_fk_record:
+      \tactic("Wp.unfold", \incontext(h:P_scene_layout((..))), \select(h), \children(scene_fk_record)),
+      \tactic("Wp.unfold", \incontext(h:P_scene_apart((..))), \select(h), \children(scene_fk_record)),
+      \tactic("Wp.split", \goal(g), \children(scene_fk_record)),
+      \tactic("Wp.unfold", \pattern(IsInit_S10((..))), \children(scene_fk_record)),
+      \tactic("Wp.unfold", \pattern(IsInit_S9((..))), \children(scene_fk_record)),
+      scene_default;
+*/
+/*@ proof scene_fk_values: scene_fk_pose; */
+/*@ strategy scene_joint_parts:
+      \tactic("Wp.unfold", \incontext(h:P_joint_quality((..))), \select(h), \children(scene_default)),
+      \tactic("Wp.unfold", \incontext(h:P_model_quality((..))), \select(h), \children(scene_default)),
+      scene_default;
+*/
+/*@ strategy scene_model_kept:
+      \tactic("Wp.split", \goal(g), \children(scene_model_kept)),
+      \tactic("Wp.cut", \goal(P_pose_quality(f,p)), \when(P_scene_fk_kept(i,f,j,e,w)), \select(p),
+        \param("clause",separated(p,12,w,754)), \children(scene_default)),
+      scene_default;
+*/
+/*@ strategy scene_index_input:
+      \tactic("Wp.unfold", \incontext(h:P_scene_sizes((..))), \select(h), \children(scene_index_input)),
+      \tactic("Wp.unfold", \ingoal(h:P_scene_sizes((..))), \select(h), \children(scene_index_input)),
+      scene_default;
+*/
+/*@ strategy scene_index_apart:
+      \tactic("Wp.unfold", \pattern(P_scene_apart((..))), \children(scene_index_apart)),
+      \tactic("Wp.split", \goal(g), \children(scene_index_apart)),
+      \prover("alt-ergo","cvc5",4),
+      \tactic("Wp.unfold", \pattern(P_scene_shape_apart((..))), \children(scene_index_apart)),
+      scene_default;
+*/
+/*@ strategy scene_index_joints:
+      \tactic("Wp.split", \goal(g), \children(scene_index_joints)),
+      \tactic("Wp.unfold", \pattern(IsInit_S2((..))), \children(scene_index_joints)),
+      \tactic("Wp.unfold", \pattern(IsInit_S1((..))), \children(scene_index_joints)),
+      scene_default;
+*/
+/*@ strategy scene_limit_parts:
+      \tactic("Wp.cut", \ingoal(e:shift_float64(q,i)), \when(P_model_quality(f,k,m)), \select(e),
+        \param("clause",P_joint_quality(f,k,shift_S2(shiftfield_F3_joints(m),i))),
+        \child("Clause",scene_limit_model), \child("Assume",scene_limit_joint)),
+      scene_default;
+*/
+/*@ strategy scene_limit_model:
+      \tactic("Wp.unfold", \incontext(h:P_model_quality((..))), \select(h), \children(scene_default)),
+      scene_default;
+*/
+/*@ strategy scene_limit_joint:
+      \tactic("Wp.unfold", \incontext(h:P_joint_quality((..))), \select(h), \children(scene_default)),
+      scene_default;
+*/
+/*@ proof scene_limit_parts: links_limits; */
+/*@ proof scene_index_input: index_input; */
+/*@ proof scene_index_apart: index_apart; */
+/*@ proof scene_index_joints: index_joints; */
+/*@ strategy scene_joint_ready:
+      \tactic("Wp.unfold", \pattern(IsInit_S2((..))), \children(scene_joint_ready)),
+      \tactic("Wp.unfold", \pattern(IsInit_S1((..))), \children(scene_joint_ready)),
+      scene_default;
+*/
+/*@ strategy scene_joint_framed:
+      \tactic("Wp.unfold", \incontext(h:P_scene_fk_kept((..))), \select(h), \children(scene_joint_framed)),
+      \tactic("Wp.split", \goal(g), \children(scene_joint_framed)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,n)[q]), \select(e), \children(scene_default)),
+      scene_default;
+*/
+/*@ proof scene_fk_limit: scene_fk_limits; */
+/*@ proof scene_joint_parts: scene_joint_origin, scene_model_origin, scene_model_count; */
+/*@ proof scene_model_kept: scene_fk_model; */
+/*@ proof scene_joint_ready: fk_joint_inputs; */
+/*@ proof scene_joint_framed: fk_joints; */
+/*@ proof scene_fk_record: fk_records, index_records; */
+/*@ proof scene_fk_operand: scene_fk_shape; */
+/*@ proof scene_fk_open: fk_layouts, fk_operands, scene_fk_layout, result_axes, index_layouts,
+    index_operands, index_layout; */
+/*@ proof scene_fk_outside: fk_outside, index_outside; */
+/*@ proof scene_fk_chain: scene_fk_chain_ready, fk_links; */
