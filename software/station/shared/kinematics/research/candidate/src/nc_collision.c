@@ -2949,9 +2949,9 @@ static double seed_collision_search(const nc_shape *a, const nc_pose *ta, const 
     ensures step_points: \result == NC_DIRECTION_CONTINUE ==> simplex_input(simplex,*n);
     ensures step_direction: \result == NC_DIRECTION_CONTINUE ==>
         \initialized(direction+(0..2)) && support_vector_bounded(direction,1e30);
-    ensures step_keeps_first: \result == NC_DIRECTION_CONTINUE ==>
+    ensures step_keeps_first:
         search_pose((nc_pose*)ta) && search_shape((nc_shape*)a);
-    ensures step_keeps_second: \result == NC_DIRECTION_CONTINUE ==>
+    ensures step_keeps_second:
         search_pose((nc_pose*)tb) && search_shape((nc_shape*)b);
 */
 static direction_search_status step_collision_search(
@@ -2967,8 +2967,6 @@ static direction_search_status step_collision_search(
         \separated((double*)simplex+(0..11),b) && \separated(direction+(0..2),b) && \separated(n,b); */
   direction_search_status status = NC_DIRECTION_INDETERMINATE;
   status = normalize_collision_direction(direction, epsilon);
-  if (status != NC_DIRECTION_PROPOSED)
-    return status;
   /*@ assert step_normalized_points: simplex_input(simplex,*n); */
   /*@ assert step_normalized_first_pose: search_pose((nc_pose*)ta); */
   /*@ assert step_normalized_first_initialized: \initialized(a); */
@@ -2982,9 +2980,9 @@ static direction_search_status step_collision_search(
         b->kind == NC_CONVEX ==> readable_convex_vertices((nc_shape*)b); */
   /*@ assert step_normalized_second_numeric: shape_parameters_numeric((nc_shape*)b); */
   /*@ assert step_normalized_second_shape: search_shape((nc_shape*)b); */
-  status = probe_collision_direction(a, ta, b, tb, direction, epsilon, point);
-  if (status != NC_DIRECTION_CONTINUE)
+  if (status != NC_DIRECTION_PROPOSED)
     return status;
+  status = probe_collision_direction(a, ta, b, tb, direction, epsilon, point);
   /*@ assert step_probed_points: simplex_input(simplex,*n); */
   /*@ assert step_probed_first_pose: search_pose((nc_pose*)ta); */
   /*@ assert step_probed_first_initialized: \initialized(a); */
@@ -2998,6 +2996,8 @@ static direction_search_status step_collision_search(
         b->kind == NC_CONVEX ==> readable_convex_vertices((nc_shape*)b); */
   /*@ assert step_probed_second_numeric: shape_parameters_numeric((nc_shape*)b); */
   /*@ assert step_probed_second_shape: search_shape((nc_shape*)b); */
+  if (status != NC_DIRECTION_CONTINUE)
+    return status;
   /*@ ghost BeforeInsertion: ; */
   status = insert_support_point(simplex, n, point, epsilon, direction);
   /*@ assert step_first_rotation_cells: \forall integer j; 0 <= j < 9 ==> search_cell_kept{BeforeInsertion,Here}((double*)&ta->r[j]); */
@@ -3054,6 +3054,8 @@ static direction_search_status step_collision_search(
     assigns ((double *)simplex)[0..11],direction[0..2],point[0..2],*n;
     ensures direction_search_domain:
         NC_DIRECTION_INDETERMINATE <= \result <= NC_DIRECTION_PROPOSED;
+    ensures search_first_preserved: search_pose((nc_pose*)ta) && search_shape((nc_shape*)a);
+    ensures search_second_preserved: search_pose((nc_pose*)tb) && search_shape((nc_shape*)b);
     ensures direction_search_ready: \result == NC_DIRECTION_PROPOSED ==>
         \initialized(direction+(0..2)) && support_vector_bounded(direction,2.1);
 */
@@ -3094,13 +3096,132 @@ static direction_search_status search_collision_direction(
   return NC_DIRECTION_INDETERMINATE;
 }
 
+/*@ predicate pair_operand{L}(nc_shape *s,nc_pose *t,nc_collision_workspace *w) =
+        (t == \null || (\valid_read(t) && \initialized(t) && \separated(t,&__fc_errno) &&
+          \separated(t,w))) &&
+        (s == \null || (\valid_read(s) && \initialized(s) && \separated(s,&__fc_errno) &&
+          \separated(s,w) &&
+          (s->kind == NC_CONVEX && s->mesh.vertices != \null &&
+            1 <= s->mesh.vertex_count <= 65536 ==> readable_convex_vertices(s)) &&
+          (s->kind == NC_CONVEX ==> (\forall integer j; 0 <= j < s->mesh.vertex_count ==>
+            \separated(s->mesh.vertices[j]+(0..2),&__fc_errno) &&
+            \separated(s->mesh.vertices[j]+(0..2),w)))));
+    predicate pair_separated{L}(nc_shape *a,nc_pose *ta,nc_shape *b,nc_pose *tb,
+        real ar,real ap,real br,real bp) =
+        \exists real ux,uy,uz; pair_anchor_certificate(a,ta,b,tb,ux,uy,uz,ar,ap,br,bp);
+*/
+/* WP gives every top-level lemma to every proof. This block reaches only proofs that use
+   pose_transferred, and contains no axioms. */
+/*@ axiomatic PoseTransfer {
+    predicate pose_transferred{Before,After}(nc_pose *t) = search_pose_cells{Before,After}(t);
+    lemma search_rotation_transfer{Before,After}: \forall nc_pose *t, integer k;
+      search_pose_cells{Before,After}(t) && 0 <= k < 9 ==>
+      \at((real)t->r[k],After) == \at((real)t->r[k],Before);
+    lemma search_gram_transfer{Before,After}: \forall nc_pose *t, integer i,j;
+      search_pose_cells{Before,After}(t) && 0 <= i < 3 && 0 <= j < 3 ==>
+      pose_row_inner{After}(t,i,j) == pose_row_inner{Before}(t,i,j);
+    lemma search_gram_diagonal{Before,After}: \forall nc_pose *t, integer i;
+      search_pose_cells{Before,After}(t) && pose_quality{Before}(t) && 0 <= i < 3 ==>
+      \abs(pose_row_inner{After}(t,i,i)-1) <= 1.00000001e-6;
+    lemma search_gram_off_diagonal{Before,After}: \forall nc_pose *t, integer i,j;
+      search_pose_cells{Before,After}(t) && pose_quality{Before}(t) &&
+      0 <= i < 3 && 0 <= j < 3 && i != j ==>
+      \abs(pose_row_inner{After}(t,i,j)) <= 1.00000001e-6;
+    lemma search_bounds_transfer{Before,After}: \forall nc_pose *t;
+      search_pose_cells{Before,After}(t) && pose_bounded{Before}(t) ==> pose_bounded{After}(t);
+    lemma search_determinant_transfer{Before,After}: \forall nc_pose *t;
+      search_pose_cells{Before,After}(t) ==> pose_determinant{After}(t) == pose_determinant{Before}(t);
+    lemma search_quality_transfer{Before,After}: \forall nc_pose *t;
+      pose_transferred{Before,After}(t) && pose_quality{Before}(t) ==> pose_quality{After}(t);
+    }
+*/
+/*@ requires projection_shape_input((nc_shape*)a,(nc_pose*)ta) &&
+        projection_shape_input((nc_shape*)b,(nc_pose*)tb);
+    requires search_pose((nc_pose*)ta) && search_shape((nc_shape*)a);
+    requires search_pose((nc_pose*)tb) && search_shape((nc_shape*)b);
+    requires \valid(simplex+(0..3)) && \valid(direction+(0..2));
+    requires \valid(point+(0..2)) && \valid(n) && \initialized(n) && *n == 1;
+    requires search_simplex_separated((nc_shape*)a,(nc_pose*)ta,simplex) &&
+        search_simplex_separated((nc_shape*)b,(nc_pose*)tb,simplex);
+    requires search_direction_separated((nc_shape*)a,(nc_pose*)ta,direction) &&
+        search_direction_separated((nc_shape*)b,(nc_pose*)tb,direction);
+    requires search_direction_separated((nc_shape*)a,(nc_pose*)ta,point) &&
+        search_direction_separated((nc_shape*)b,(nc_pose*)tb,point);
+    requires search_count_separated((nc_shape*)a,(nc_pose*)ta,n) &&
+        search_count_separated((nc_shape*)b,(nc_pose*)tb,n);
+    requires \separated(simplex+(0..3),point+(0..2),direction+(0..2),n,&__fc_errno);
+    requires \separated(ta,&__fc_errno) && \separated(tb,&__fc_errno);
+    terminates \true; exits \false;
+    assigns ((double *)simplex)[0..11],direction[0..2],point[0..2],*n;
+    ensures decision_status: \result == NC_COLLISION_CLEAR || \result == NC_COLLISION_HIT ||
+        \result == NC_COLLISION_INDETERMINATE;
+    ensures decision_operands: projection_shape_input((nc_shape*)a,(nc_pose*)ta) &&
+        projection_shape_input((nc_shape*)b,(nc_pose*)tb);
+    ensures decision_certified: \result == NC_COLLISION_CLEAR ==>
+        pair_separated((nc_shape*)a,(nc_pose*)ta,(nc_shape*)b,(nc_pose*)tb,
+            a_rotation,a_position,b_rotation,b_position);
+*/
+static nc_collision_status decide_collision_pair(
+    const nc_shape *a, const nc_pose *ta, const nc_shape *b, const nc_pose *tb,
+    double a_rotation, double a_position, double b_rotation, double b_position,
+    double (*simplex)[3], uint32_t *n, double point[3], double direction[3]) {
+  direction_search_status proposed = NC_DIRECTION_INDETERMINATE;
+  int certified = 0;
+  /*@ ghost BeforeSearch: ; */
+  proposed = search_collision_direction(a, ta, b, tb, simplex, n, point, direction);
+  /*@ assert pair_first_rotation_cells: \forall integer j; 0 <= j < 9 ==> search_cell_kept{BeforeSearch,Here}((double*)&ta->r[j]); */
+  /*@ assert pair_first_translation_cells: \forall integer j; 0 <= j < 3 ==> search_cell_kept{BeforeSearch,Here}((double*)&ta->p[j]); */
+  /*@ assert pair_first_pose_kept: pose_transferred{BeforeSearch,Here}((nc_pose*)ta); */
+  /*@ assert pair_first_quality: pose_quality((nc_pose*)ta); */
+  /*@ assert pair_first_input: projection_shape_input((nc_shape*)a,(nc_pose*)ta); */
+  /*@ assert pair_second_rotation_cells: \forall integer j; 0 <= j < 9 ==> search_cell_kept{BeforeSearch,Here}((double*)&tb->r[j]); */
+  /*@ assert pair_second_translation_cells: \forall integer j; 0 <= j < 3 ==> search_cell_kept{BeforeSearch,Here}((double*)&tb->p[j]); */
+  /*@ assert pair_second_pose_kept: pose_transferred{BeforeSearch,Here}((nc_pose*)tb); */
+  /*@ assert pair_second_quality: pose_quality((nc_pose*)tb); */
+  /*@ assert pair_second_input: projection_shape_input((nc_shape*)b,(nc_pose*)tb); */
+  if (proposed == NC_DIRECTION_CONTACT)
+    return NC_COLLISION_HIT;
+  if (proposed != NC_DIRECTION_PROPOSED)
+    return NC_COLLISION_INDETERMINATE;
+  certified = separating_projection_certified(a, ta, b, tb, direction, a_rotation, a_position,
+                                              b_rotation, b_position);
+  if (!certified)
+    return NC_COLLISION_INDETERMINATE;
+  /*@ assert pair_direction_witness:
+        pair_anchor_certificate((nc_shape*)a,(nc_pose*)ta,(nc_shape*)b,(nc_pose*)tb,
+            (real)direction[0],(real)direction[1],(real)direction[2],
+            a_rotation,a_position,b_rotation,b_position); */
+  return NC_COLLISION_CLEAR;
+}
+
+/*@ requires pair_operand((nc_shape*)a,(nc_pose*)ta,w) && pair_operand((nc_shape*)b,(nc_pose*)tb,w);
+    requires w == \null || (\valid(w) && \separated(w,&__fc_errno));
+    terminates \true; exits \false;
+    assigns ((double *)w->simplex)[0..11];
+    ensures pair_status: \result == NC_COLLISION_CLEAR || \result == NC_COLLISION_HIT ||
+        \result == NC_COLLISION_INVALID || \result == NC_COLLISION_UNSUPPORTED ||
+        \result == NC_COLLISION_INDETERMINATE;
+    ensures pair_clear_operands: \result == NC_COLLISION_CLEAR ==>
+        w != \null && a != \null && b != \null && ta != \null && tb != \null &&
+        pose_quality((nc_pose*)ta) && shape_parameters_numeric((nc_shape*)a) &&
+        pose_quality((nc_pose*)tb) && shape_parameters_numeric((nc_shape*)b);
+    ensures pair_clear_certified: \result == NC_COLLISION_CLEAR ==>
+        pair_separated((nc_shape*)a,(nc_pose*)ta,(nc_shape*)b,(nc_pose*)tb,
+            a_rotation,a_position,b_rotation,b_position);
+*/
 static nc_collision_status shapes_collide_with_budget(
     const nc_shape *a, const nc_pose *ta, const nc_shape *b, const nc_pose *tb,
     double a_rotation, double a_position, double b_rotation, double b_position,
     nc_collision_workspace *w) {
   double direction[3], point[3];
   uint32_t n = 1;
-  nc_collision_status status;
+  nc_collision_status status = NC_COLLISION_INVALID;
+  /*@ assert pair_first_vertices_ready: a != \null && a->kind == NC_CONVEX &&
+        a->mesh.vertices != \null && 1 <= a->mesh.vertex_count <= 65536 ==>
+        readable_convex_vertices((nc_shape*)a); */
+  /*@ assert pair_second_vertices_ready: b != \null && b->kind == NC_CONVEX &&
+        b->mesh.vertices != \null && 1 <= b->mesh.vertex_count <= 65536 ==>
+        readable_convex_vertices((nc_shape*)b); */
   if (!w || !nc_pose_valid(ta) || !nc_pose_valid(tb))
     return NC_COLLISION_INVALID;
   status = shape_valid(a);
@@ -3109,18 +3230,43 @@ static nc_collision_status shapes_collide_with_budget(
   status = shape_valid(b);
   if (status != NC_COLLISION_CLEAR)
     return status;
-  const direction_search_status proposed =
-      search_collision_direction(a, ta, b, tb, w->simplex, &n, point, direction);
-  if (proposed == NC_DIRECTION_CONTACT)
-    return NC_COLLISION_HIT;
-  if (proposed != NC_DIRECTION_PROPOSED)
-    return NC_COLLISION_INDETERMINATE;
-  return separating_projection_certified(a, ta, b, tb, direction, a_rotation, a_position,
-                                         b_rotation, b_position)
-             ? NC_COLLISION_CLEAR
-             : NC_COLLISION_INDETERMINATE;
+  /*@ assert pair_first_ready: projection_shape_input((nc_shape*)a,(nc_pose*)ta); */
+  /*@ assert pair_second_ready: projection_shape_input((nc_shape*)b,(nc_pose*)tb); */
+  /*@ ghost confirm_search_operand((nc_shape*)a,(nc_pose*)ta); */
+  /*@ ghost confirm_search_operand((nc_shape*)b,(nc_pose*)tb); */
+  /*@ assert pair_first_search: search_pose((nc_pose*)ta) && search_shape((nc_shape*)a); */
+  /*@ assert pair_second_search: search_pose((nc_pose*)tb) && search_shape((nc_shape*)b); */
+  /*@ assert pair_first_simplex_disjoint: search_simplex_separated((nc_shape*)a,(nc_pose*)ta,&w->simplex[0]); */
+  /*@ assert pair_first_direction_disjoint: search_direction_separated((nc_shape*)a,(nc_pose*)ta,&direction[0]); */
+  /*@ assert pair_first_point_disjoint: search_direction_separated((nc_shape*)a,(nc_pose*)ta,&point[0]); */
+  /*@ assert pair_first_count_disjoint: search_count_separated((nc_shape*)a,(nc_pose*)ta,&n); */
+  /*@ assert pair_second_simplex_disjoint: search_simplex_separated((nc_shape*)b,(nc_pose*)tb,&w->simplex[0]); */
+  /*@ assert pair_second_direction_disjoint: search_direction_separated((nc_shape*)b,(nc_pose*)tb,&direction[0]); */
+  /*@ assert pair_second_point_disjoint: search_direction_separated((nc_shape*)b,(nc_pose*)tb,&point[0]); */
+  /*@ assert pair_second_count_disjoint: search_count_separated((nc_shape*)b,(nc_pose*)tb,&n); */
+  status = decide_collision_pair(a, ta, b, tb, a_rotation, a_position, b_rotation, b_position,
+                                 w->simplex, &n, point, direction);
+  /*@ assert pair_first_result: projection_shape_input((nc_shape*)a,(nc_pose*)ta); */
+  /*@ assert pair_first_parameters: pose_quality((nc_pose*)ta) && shape_parameters_numeric((nc_shape*)a); */
+  /*@ assert pair_second_result: projection_shape_input((nc_shape*)b,(nc_pose*)tb); */
+  /*@ assert pair_second_parameters: pose_quality((nc_pose*)tb) && shape_parameters_numeric((nc_shape*)b); */
+  return status;
 }
 
+/*@ requires pair_operand((nc_shape*)a,(nc_pose*)ta,w) && pair_operand((nc_shape*)b,(nc_pose*)tb,w);
+    requires w == \null || (\valid(w) && \separated(w,&__fc_errno));
+    terminates \true; exits \false;
+    assigns ((double *)w->simplex)[0..11];
+    ensures pair_status: \result == NC_COLLISION_CLEAR || \result == NC_COLLISION_HIT ||
+        \result == NC_COLLISION_INVALID || \result == NC_COLLISION_UNSUPPORTED ||
+        \result == NC_COLLISION_INDETERMINATE;
+    ensures pair_clear_operands: \result == NC_COLLISION_CLEAR ==>
+        w != \null && a != \null && b != \null && ta != \null && tb != \null &&
+        pose_quality((nc_pose*)ta) && shape_parameters_numeric((nc_shape*)a) &&
+        pose_quality((nc_pose*)tb) && shape_parameters_numeric((nc_shape*)b);
+    ensures pair_clear_certified: \result == NC_COLLISION_CLEAR ==>
+        pair_separated((nc_shape*)a,(nc_pose*)ta,(nc_shape*)b,(nc_pose*)tb,0,0,0,0);
+*/
 nc_collision_status nc_shapes_collide(const nc_shape *a, const nc_pose *ta,
                                       const nc_shape *b, const nc_pose *tb,
                                       nc_collision_workspace *w) {

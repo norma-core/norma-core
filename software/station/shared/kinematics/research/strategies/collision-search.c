@@ -70,7 +70,7 @@
       \tactic("Wp.unfold", \pattern(P_search_count_separated((..))), \children(kept_disjoint)),
       kept_smt;
 */
-/*@ strategy cell_smt: \prover("alt-ergo","z3","cvc5",10); */
+/*@ strategy cell_smt: \prover("alt-ergo",30), \prover("z3","cvc5",10); */
 /*@ strategy cell_kept:
       \tactic("Wp.unfold", \goal(g:P_search_cell_kept((..))), \select(g), \children(cell_kept)),
       \tactic("Wp.unfold", \incontext(h:P_search_direction_separated((..))), \select(h), \children(cell_kept)),
@@ -88,6 +88,8 @@
       \tactic("Wp.unfold", \pattern(P_search_shape_cells((..))), \children(transfer_lemma)),
       \tactic("Wp.unfold", \pattern(P_search_layout((..))), \children(transfer_lemma)),
       \tactic("Wp.unfold", \pattern(P_search_pose((..))), \children(transfer_lemma)),
+      \tactic("Wp.unfold", \pattern(P_pose_quality((..))), \children(transfer_lemma)),
+      \tactic("Wp.unfold", \pattern(P_pose_bounded((..))), \children(transfer_lemma)),
       \tactic("Wp.unfold", \pattern(P_rotation_bounded((..))), \children(transfer_lemma)),
       \tactic("Wp.unfold", \pattern(P_translation_bounded((..))), \children(transfer_lemma)),
       \tactic("Wp.unfold", \pattern(P_shape_parameters_numeric((..))), \children(transfer_lemma)),
@@ -95,6 +97,7 @@
       transfer_smt;
 */
 /*@ strategy transfer_pack:
+      \tactic("Wp.unfold", \goal(g:P_pose_transferred((..))), \select(g), \children(transfer_pack)),
       \tactic("Wp.unfold", \goal(g:P_search_pose_cells((..))), \select(g), \children(transfer_parts)),
       \tactic("Wp.unfold", \goal(g:P_search_shape_cells((..))), \select(g), \children(transfer_parts));
 */
@@ -134,6 +137,102 @@
       \prover("alt-ergo","z3","cvc5",5),
       \tactic("Wp.filter", \children(transfer_smt)),
       transfer_smt;
+*/
+/*@ strategy pair_unfold:
+      \tactic("Wp.unfold", \goal(g:P_readable_convex_vertices((..))), \select(g), \children(pair_unfold)),
+      \tactic("Wp.unfold", \goal(g:P_search_simplex_separated((..))), \select(g), \children(pair_unfold)),
+      \tactic("Wp.unfold", \goal(g:P_search_direction_separated((..))), \select(g), \children(pair_unfold)),
+      \tactic("Wp.unfold", \goal(g:P_search_count_separated((..))), \select(g), \children(pair_unfold)),
+      \tactic("Wp.unfold", \goal(g:P_projection_shape_input((..))), \select(g), \children(pair_unfold)),
+      \tactic("Wp.unfold", \goal(g:P_shape_parameters_valid((..))), \select(g), \children(pair_unfold)),
+      \tactic("Wp.unfold", \incontext(h:P_pair_operand((..))), \select(h), \children(pair_unfold)),
+      \tactic("Wp.unfold", \incontext(h:P_projection_shape_input((..))), \select(h), \children(pair_unfold)),
+      \tactic("Wp.unfold", \incontext(h:P_readable_convex_vertices((..))), \select(h), \children(pair_unfold)),
+      \tactic("Wp.unfold", \incontext(h:P_search_layout((..))), \select(h), \children(pair_unfold)),
+      \tactic("Wp.split", \goal(g), \children(pair_leaf)),
+      pair_leaf;
+*/
+/*@ strategy pair_leaf:
+      \prover("alt-ergo","z3","cvc5",5),
+      \tactic("Wp.filter", \children(transfer_smt)),
+      transfer_smt;
+*/
+/*@ strategy pair_cell_kept:
+      \tactic("Wp.unfold", \incontext(h:P_search_layout((..))), \select(h), \children(pair_cell_kept)),
+      \tactic("Wp.unfold", \goal(g:P_search_cell_kept((..))), \select(g), \children(pair_cell_kept)),
+      \tactic("Wp.unfold", \incontext(h:P_search_direction_separated((..))), \select(h), \children(pair_cell_kept)),
+      \tactic("Wp.unfold", \incontext(h:P_search_count_separated((..))), \select(h), \children(pair_cell_kept)),
+      \tactic("Wp.unfold", \incontext(h:P_search_simplex_separated((..))), \select(h), \children(pair_cell_kept)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,n)[q]), \select(e), \children(pair_cell_kept)),
+      \tactic("Wp.split", \goal(g), \children(pair_cell_kept)),
+      \tactic("Wp.array", \ingoal(e:memory[index[value]][other]), \select(e), \children(pair_cell_kept)),
+      \tactic("Wp.filter", \children(cell_smt)),
+      cell_smt;
+*/
+/*@ strategy pair_ready:
+      \tactic("Wp.unfold", \goal(g:P_projection_shape_input((..))), \select(g), \children(pair_ready)),
+      \tactic("Wp.unfold", \incontext(h:P_pair_operand((..))), \select(h), \children(pair_ready)),
+      \tactic("Wp.split", \goal(g), \children(pair_ready_leaf)),
+      pair_ready_leaf;
+*/
+/*@ strategy pair_ready_leaf:
+      \prover("alt-ergo","cvc5",3),
+      \tactic("Wp.unfold", \incontext(h:IsInit_S1((..))), \select(h), \children(pair_ready_leaf)),
+      \tactic("Wp.unfold", \incontext(h:IsInitArray_float64((..))), \select(h), \children(pair_ready_leaf)),
+      \tactic("Wp.filter", \children(transfer_smt)),
+      transfer_smt;
+*/
+/*@ strategy pair_parameters:
+      \tactic("Wp.unfold", \incontext(h:P_projection_shape_input((..))), \select(h), \children(pair_parameters)),
+      \tactic("Wp.unfold", \incontext(h:P_shape_parameters_valid((..))), \select(h), \children(pair_parameters)),
+      pair_leaf;
+*/
+/*@ strategy pose_lemma_smt: \prover("alt-ergo","z3","cvc5",45); */
+/*@ strategy pose_cells_lemma:
+      \tactic("Wp.unfold", \pattern(P_search_pose_cells((..))), \children(pose_cells_lemma)),
+      pose_lemma_smt;
+*/
+/*@ strategy pose_gram_lemma:
+      \tactic("Wp.unfold", \pattern(L_pose_row_inner((..))), \children(pose_gram_lemma)),
+      \tactic("Wp.unfold", \pattern(L_pose_determinant((..))), \children(pose_gram_lemma)),
+      pose_lemma_smt;
+*/
+/*@ strategy pose_quality_lemma:
+      \tactic("Wp.unfold", \incontext(h:P_pose_transferred((..))), \select(h), \children(pose_quality_lemma)),
+      \tactic("Wp.unfold", \goal(g:P_pose_quality((..))), \select(g), \children(pose_quality_split)),
+      pose_lemma_smt;
+*/
+/*@ strategy pose_quality_split:
+      \tactic("Wp.split", \goal(g), \children(pose_quality_first)),
+      pose_quality_first;
+*/
+/*@ strategy pose_quality_first:
+      \prover("alt-ergo","cvc5","z3",15),
+      \tactic("Wp.unfold", \incontext(h:P_pose_quality((..))), \select(h), \children(pose_quality_parts)),
+      pose_quality_parts;
+*/
+/*@ strategy pose_quality_parts:
+      \prover("alt-ergo",60),
+      pose_quality_scalar;
+*/
+/*@ strategy pose_quality_scalar:
+      \prover("alt-ergo","cvc5",10),
+      \tactic("Wp.unfold", \goal(g:P_pose_bounded((..))), \select(g), \children(pose_quality_bounds)),
+      pose_quality_bounds;
+*/
+/*@ strategy pose_quality_bounds:
+      \tactic("Wp.unfold", \pattern(P_pose_bounded((..))), \children(pose_quality_bounds)),
+      pose_lemma_smt;
+*/
+/*@ strategy pose_gram_case:
+      \tactic("Wp.unfold", \incontext(h:P_pose_quality((..))), \select(h), \children(pose_lemma_smt)),
+      pose_lemma_smt;
+*/
+/*@ strategy pose_bounds_lemma:
+      \tactic("Wp.unfold", \pattern(P_pose_bounded((..))), \children(pose_bounds_lemma)),
+      \tactic("Wp.unfold", \pattern(P_search_pose_cells((..))), \children(pose_bounds_lemma)),
+      \tactic("Wp.split", \goal(g), \children(pose_lemma_smt)),
+      pose_lemma_smt;
 */
 /*@ proof search_rows:
     probe_direction_domain, probe_point_ready, probe_direction_components, probe_point,
@@ -188,7 +287,8 @@
     search_pose_transfer, search_numeric_transfer, search_vertex_transfer;
 */
 /*@ proof transfer_pack:
-    step_first_pose_kept, step_first_shape_kept, step_second_pose_kept, step_second_shape_kept;
+    step_first_pose_kept, step_first_shape_kept, step_second_pose_kept, step_second_shape_kept,
+    pair_first_pose_kept, pair_second_pose_kept;
 */
 /*@ proof transfer_smt:
     step_inserted_first_pose, step_inserted_second_pose;
@@ -206,4 +306,35 @@
 */
 /*@ proof transfer_vertices:
     step_inserted_first_vertices, step_inserted_second_vertices;
+*/
+/*@ proof pair_unfold:
+    pair_first_vertices_ready, pair_second_vertices_ready, pair_first_simplex_disjoint,
+    pair_first_direction_disjoint, pair_first_point_disjoint, pair_first_count_disjoint,
+    pair_second_simplex_disjoint, pair_second_direction_disjoint, pair_second_point_disjoint,
+    pair_second_count_disjoint, pair_first_input, pair_second_input;
+*/
+/*@ proof pair_cell_kept:
+    pair_first_rotation_cells, pair_first_translation_cells, pair_second_rotation_cells,
+    pair_second_translation_cells;
+*/
+/*@ proof pair_ready:
+    pair_first_ready, pair_second_ready;
+*/
+/*@ proof pair_parameters:
+    pair_first_parameters, pair_second_parameters;
+*/
+/*@ proof pose_cells_lemma:
+    search_rotation_transfer;
+*/
+/*@ proof pose_gram_lemma:
+    search_gram_transfer, search_determinant_transfer;
+*/
+/*@ proof pose_quality_lemma:
+    search_quality_transfer;
+*/
+/*@ proof pose_gram_case:
+    search_gram_diagonal, search_gram_off_diagonal;
+*/
+/*@ proof pose_bounds_lemma:
+    search_bounds_transfer;
 */

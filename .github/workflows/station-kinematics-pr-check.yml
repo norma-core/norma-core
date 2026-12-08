@@ -78,6 +78,8 @@ jobs:
           uv tool run --from ruff==0.17.6 ruff format --check software/station/shared/kinematics/proof software/station/shared/kinematics/research
       - name: Acceptance C and Lean correspondence
         run: python3 software/station/shared/kinematics/research/check_acceptance_math_interface.py
+      - name: Collision C and Lean correspondence
+        run: python3 software/station/shared/kinematics/research/check_collision_math_interface.py
       - name: Maintained C formatting
         run: |
           sudo apt-get update

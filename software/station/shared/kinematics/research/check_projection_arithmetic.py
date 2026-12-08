@@ -63,6 +63,9 @@ FUNCTIONS = (
     "seed_collision_search",
     "step_collision_search",
     "search_collision_direction",
+    "decide_collision_pair",
+    "shapes_collide_with_budget",
+    "nc_shapes_collide",
     *SHAPE_PROJECTION,
     "nc_upper_add",
     "nc_upper_mul",
@@ -124,11 +127,21 @@ COLLISION_SEARCH = {
     "seed_collision_search",
     "step_collision_search",
     "search_collision_direction",
+    "decide_collision_pair",
+    "shapes_collide_with_budget",
+    "nc_shapes_collide",
 }
 TRANSFER_LEMMAS = (
     "search_pose_transfer",
     "search_numeric_transfer",
     "search_vertex_transfer",
+    "search_rotation_transfer",
+    "search_gram_transfer",
+    "search_gram_diagonal",
+    "search_gram_off_diagonal",
+    "search_bounds_transfer",
+    "search_determinant_transfer",
+    "search_quality_transfer",
 )
 SOLVER_SECONDS = {
     "choose_triangle": "4",
@@ -485,6 +498,7 @@ def main():
     )
     # Updates keep the newest support point. An exhausted search proposes nothing.
     # Projections include pose uncertainty. Separation needs a negative sum.
+    # A pair is clear only with a certificate.
     mutations = {
         "triangle": (
             "triangle_newest_point",
@@ -511,6 +525,11 @@ def main():
         "negative_anchor_upper",
         "  if (!(projection_sum < 0.0))",
         "  if (!(projection_sum < 1.0))",
+    )
+    mutations["decide_collision_pair"] = (
+        "pair_direction_witness",
+        "  if (!certified)",
+        "  if (certified < 0)",
     )
     mutants = {}
     for name, (_, original_text, mutated_text) in mutations.items():
@@ -636,7 +655,9 @@ def main():
                 [path if source == collision else source for source in sources],
                 name,
                 mutations[name][0],
-                "assert" if name == "separating_projection_certified" else "ensures",
+                "assert"
+                if name in ("separating_projection_certified", "decide_collision_pair")
+                else "ensures",
                 tactics=False,
             )
             for label, path in (("original", collision), ("mutated", mutated))

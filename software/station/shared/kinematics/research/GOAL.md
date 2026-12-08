@@ -16,8 +16,8 @@ contracts are tracked in the [verification status table](../README.md#verificati
 | 3 | Search loop | Initialization, bounds, frames, and termination are proved for at most 64 iterations | ✅ Proved |
 | 4 | Shape projection | `shape_projection_upper` is proved to bound the projection of every supported shape | ✅ Proved |
 | 5 | Separation certificate | `separating_projection_certified` returns 1 only when the summed upper bounds are negative | ✅ Proved |
-| 6 | Pair decision | `nc_shapes_collide` is proved, and `CLEAR` implies the milestone 5 certificate | Open |
-| 7 | Link to geometry | The C certificate supplies the premises of `math/CollisionCertificate.lean` | Open |
+| 6 | Pair decision | `nc_shapes_collide` is proved, and `CLEAR` implies the milestone 5 certificate | ✅ Proved |
+| 7 | Link to geometry | The C certificate supplies the premises of `math/CollisionCertificate.lean` | ✅ Proved and audited |
 
 Reported contact (`NC_COLLISION_HIT`) is a rounded search result. Proving that it
 implies ideal overlap is outside this goal.
@@ -97,3 +97,24 @@ still unproved, and whether the next milestone is still the right one.
   checks read it from the old file and failed. Run every candidate check in the CI
   workflow before a commit, not only the projection replay.
 - Milestone 6 is next. Its open goals are memory frames across the search call.
+
+### 2026-12-08: pair decision and link to geometry
+
+- The search loop already preserved the shapes and poses, but its contract did not
+  return that fact. Returning it removed every shape frame goal from the caller.
+  Strengthen the callee before proving the same frame twice.
+- The local buffers belong to a thin wrapper. `decide_collision_pair` receives them as
+  pointers, which kept its frame goals simple.
+- `decide_collision_pair` first passed with an unproved lemma in scope. A function
+  result does not count until every lemma it can use is checked.
+- The first full replay failed on nine goals in `step_collision_search`. WP gives every
+  top-level lemma to every proof, even a proof earlier in the file. Six new pose lemmas
+  caused the failures, and longer limits did not help. The lemmas now sit in a block that
+  only proofs using `pose_transferred` load. After adding a lemma, replay every function.
+- The public contract does not repeat memory validity after the call. Callers already
+  supply it as a precondition.
+- C and Lean meet in a textual audit, `check_collision_math_interface.py`. The mapping
+  from shape kinds to Lean constructors is reviewed by hand, not proved.
+- This goal is complete for the experimental candidate. It assumes the Frama-C
+  binary64 model and the documented input conditions. Scene decisions, reported
+  contact, the solver, and the maintained `src/` core are outside it.
