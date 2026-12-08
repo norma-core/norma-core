@@ -368,6 +368,7 @@ def main():
         default=HERE.parents[4] / "target/ik-c/research-collision-interface",
     )
     args = parser.parse_args()
+    header = args.core / "src/nc_scene.h"
     paths = {
         "c": args.core / "src/nc_collision.c",
         "layout": args.math / "ProjectionLayout.lean",
@@ -375,6 +376,7 @@ def main():
         "scene": args.math / "CollisionScene.lean",
     }
     texts = {name: path.read_text() for name, path in paths.items()}
+    texts["c"] = header.read_text() + texts["c"]
     audit(**texts)
     controls = negative_controls(**texts)
     report = {
@@ -382,7 +384,7 @@ def main():
         "negative_controls": controls,
         "input_sha256": {
             str(path): hashlib.sha256(path.read_bytes()).hexdigest()
-            for path in (Path(__file__), *paths.values())
+            for path in (Path(__file__), header, *paths.values())
         },
         "scope": __doc__,
         "proves_c_execution": False,
