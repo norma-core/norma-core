@@ -37,7 +37,13 @@
       \tactic("Wp.unfold", \goal(g:P_acceptance_pose_domain((..))), \select(g), \children(scene_domain)),
       \tactic("Wp.unfold", \incontext(h:P_pose_quality((..))), \select(h), \children(scene_domain)),
       \tactic("Wp.unfold", \incontext(h:P_pose_bounded((..))), \select(h), \children(scene_domain)),
-      \tactic("Wp.split", \goal(g), \children(scene_default)),
+      \tactic("Wp.split", \goal(g), \children(scene_domain_row)),
+      scene_domain_row;
+*/
+/*@ strategy scene_domain_row:
+      \tactic("Wp.cut", \ingoal(e:L_acceptance_row_inner(f,p,i,j)), \select(e),
+        \param("clause",L_pose_row_inner(f,p,i,j) == L_acceptance_row_inner(f,p,i,j)),
+        \children(scene_default)),
       scene_default;
 */
 /*@ proof scene_equal: placement_local_kept, placement_link_kept, placement_world_kept,
