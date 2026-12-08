@@ -1,8 +1,10 @@
 """Conservative build resource gate; not a replacement for the WP safety proof.
 
 Reject indirect/recursive calls, unexpected runtime dependencies, and unbounded
-compiler stack reports. Use the longest emitted GCC call path when requested,
-or sum every emitted frame. Both bounds exclude external library and loader stack.
+compiler stack reports. Use the longest emitted GCC call path when requested, or the
+longest source call path. The source path counts every emitted frame of each function
+on it, including compiler clones and copies that were also inlined. Both bounds exclude
+external library and loader stack.
 """
 
 import argparse
@@ -185,6 +187,8 @@ def main():
                 if len(callees) != 1:
                     raise SystemExit(f"Indirect/unknown call in {node['name']}")
                 calls.update(callees)
+            if node["name"] in graph:
+                raise SystemExit(f"Duplicate function name: {node['name']}")
             graph[node["name"]] = calls
         stack = build / f"{source.stem}.su"
         for line in stack.read_text().splitlines():
@@ -219,9 +223,25 @@ def main():
         raise SystemExit(f"Unexpected runtime symbols: {unexpected}")
     if not graph or not frames:
         raise SystemExit("Missing source or compiler stack evidence")
-    bound = sum(frames.values())
-    method = "sum_of_emitted_frames"
-    extra = {}
+    # Compiler clones add a suffix such as .part.0 to the source name.
+    weights = dict.fromkeys(graph, 0)
+    for symbol, size in frames.items():
+        name = symbol.rsplit(":", 1)[-1].split(".")[0]
+        if name not in weights:
+            raise SystemExit(f"Stack frame without a source function: {symbol}")
+        weights[name] += size
+
+    @cache
+    def deepest(name):
+        below = max(
+            (deepest(callee) for callee in graph[name] if callee in graph),
+            default=(0, ()),
+        )
+        return weights[name] + below[0], (name, *below[1])
+
+    bound, path = max(deepest(name) for name in graph)
+    method = "longest_source_call_path"
+    extra = {"longest_call_path": path}
     if args.gcc_callgraph:
         bound, path, evidence = gcc_stack_bound(build, archive, sources, external)
         method = "longest_gcc_call_path"

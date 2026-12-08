@@ -118,8 +118,8 @@ positions.
 
 For `elrobot-follower`, the solver tries up to 11 starting configurations, ranks
 the solutions by distance from the joint limits and then by closeness to the
-seed, and returns the first one without a collision. Pass the current joint
-positions as `seed`. The optional `avoid` field selects the check:
+seed, and returns the first one without a collision. The optional `avoid` field
+selects the check:
 
 | `avoid` | Checks |
 | --- | --- |
@@ -129,8 +129,20 @@ positions as `seed`. The optional `avoid` field selects the check:
 
 `collision` means that solutions exist but every one found was rejected. The
 response then names the two parts that blocked the best one. `collision_checked`
-reports whether the check ran. **It covers the returned configuration only, not
-the motion towards it, and not other objects or a held load.**
+reports whether the check ran. It does not cover other objects or a held load.
+
+**Pass the current joint positions as `start` to check the motion too.** A
+solution is then returned only if the straight joint-space motion towards it is
+clear, and `path_checked` is true. `start` also replaces the default seed. When
+the motion is blocked, `collision_at` says where, from 0 at the start to 1 at the
+solution. An arm that starts in contact may move out of it, but not deeper.
+A start that overlaps by more than 5 mm is refused. Until the parts have separated,
+contact of up to that depth is accepted.
+
+- The joints must move in proportion to each other. Sending every motor its final
+  goal with the same speed does not follow the checked motion.
+- Contact shallower than about half a millimetre can be missed.
+- Without `start`, only the returned configuration is checked.
 
 The shapes are convex hulls of the printed parts that cover every gripper
 opening. Servo housings are checked against the table only. Cables and contact

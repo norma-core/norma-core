@@ -55,12 +55,14 @@ int main(void) {
     }
 
     /* Without pairs, the solution closest to the first seed wins. */
-    assert(nc_ik_solve_clear(&m, &target, seeds, 3, &options, &scene, &w, &r) == NC_CLEAR_FOUND);
+    assert(nc_ik_solve_clear(&m, &target, seeds, 3, &options, &scene, NULL, NULL, &w, &r) ==
+           NC_CLEAR_FOUND);
     assert(r.converged == 3 && r.checked == 1 && w.results[r.seed].q[1] > 0.0);
 
     /* Blocking that elbow position selects the other one. */
     scene.pair_count = 1;
-    assert(nc_ik_solve_clear(&m, &target, seeds, 3, &options, &scene, &w, &r) == NC_CLEAR_FOUND);
+    assert(nc_ik_solve_clear(&m, &target, seeds, 3, &options, &scene, NULL, NULL, &w, &r) ==
+           NC_CLEAR_FOUND);
     assert(r.seed == 1 && r.checked == 3 && r.collision == NC_COLLISION_CLEAR);
     assert(w.results[1].q[1] < 0.0 && w.results[1].position_error <= options.position_tolerance);
     assert(nc_scene_check(&m, &scene, w.results[1].q, &w.kinematics, &w.geometry, NULL) ==
@@ -68,35 +70,41 @@ int main(void) {
 
     /* Blocking both reports the best ranked solution and its pair. */
     scene.pair_count = 2;
-    assert(nc_ik_solve_clear(&m, &target, seeds, 3, &options, &scene, &w, &r) == NC_CLEAR_BLOCKED);
+    assert(nc_ik_solve_clear(&m, &target, seeds, 3, &options, &scene, NULL, NULL, &w, &r) ==
+           NC_CLEAR_BLOCKED);
     assert(r.checked == 3 && r.collision == NC_COLLISION_HIT && r.pair == 0 && r.seed != 1);
 
     /* An unsupported shape must never count as clear. */
     scene.pair_count = 1;
     shapes[1].kind = NC_TRIANGLE_MESH;
-    assert(nc_ik_solve_clear(&m, &target, seeds, 3, &options, &scene, &w, &r) != NC_CLEAR_FOUND);
+    assert(nc_ik_solve_clear(&m, &target, seeds, 3, &options, &scene, NULL, NULL, &w, &r) !=
+           NC_CLEAR_FOUND);
     shapes[1].kind = NC_SPHERE;
 
     /* A solution at a joint limit ranks below one with more room. */
     scene.pair_count = 0;
     m.joints[1].upper = 1.6;
-    assert(nc_ik_solve_clear(&m, &target, seeds, 3, &options, &scene, &w, &r) == NC_CLEAR_FOUND);
+    assert(nc_ik_solve_clear(&m, &target, seeds, 3, &options, &scene, NULL, NULL, &w, &r) ==
+           NC_CLEAR_FOUND);
     assert(r.seed == 1);
     m.joints[1].upper = 3.0;
 
     target.p[0] = 5.0;
-    assert(nc_ik_solve_clear(&m, &target, seeds, 3, &options, &scene, &w, &r) ==
+    assert(nc_ik_solve_clear(&m, &target, seeds, 3, &options, &scene, NULL, NULL, &w, &r) ==
            NC_CLEAR_NO_CONVERGENCE);
     assert(r.seed == UINT32_MAX && r.checked == 0);
     target.p[0] = 1.0;
     pairs[0].b = 9;
     scene.pair_count = 1;
-    assert(nc_ik_solve_clear(&m, &target, seeds, 3, &options, &scene, &w, &r) == NC_CLEAR_INVALID);
+    assert(nc_ik_solve_clear(&m, &target, seeds, 3, &options, &scene, NULL, NULL, &w, &r) ==
+           NC_CLEAR_INVALID);
     assert(r.seed == UINT32_MAX);
-    assert(nc_ik_solve_clear(&m, &target, seeds, 0, &options, &scene, &w, &r) == NC_CLEAR_INVALID);
-    assert(nc_ik_solve_clear(&m, &target, seeds, NC_CLEAR_MAX_SEEDS + 1u, &options, &scene, &w,
-                             &r) == NC_CLEAR_INVALID);
-    assert(nc_ik_solve_clear(&m, &target, seeds, 3, &options, NULL, &w, &r) == NC_CLEAR_INVALID);
+    assert(nc_ik_solve_clear(&m, &target, seeds, 0, &options, &scene, NULL, NULL, &w, &r) ==
+           NC_CLEAR_INVALID);
+    assert(nc_ik_solve_clear(&m, &target, seeds, NC_CLEAR_MAX_SEEDS + 1u, &options, &scene, NULL,
+                             NULL, &w, &r) == NC_CLEAR_INVALID);
+    assert(nc_ik_solve_clear(&m, &target, seeds, 3, &options, NULL, NULL, NULL, &w, &r) ==
+           NC_CLEAR_INVALID);
     puts("Collision-filtered IK tests passed");
     return 0;
 }

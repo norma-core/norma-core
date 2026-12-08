@@ -49,12 +49,15 @@ static uint32_t best_solution(const nc_model *m, const nc_ik_result *results, ui
 nc_clear_status nc_ik_solve_clear(const nc_model *m, const nc_pose *target,
                                   const double seeds[][NC_IK_MAX_DOF], uint32_t count,
                                   const nc_ik_options *o, const nc_scene *scene,
+                                  const nc_model *motion_model, const double *start,
                                   nc_clear_workspace *w, nc_clear_result *out) {
     uint32_t rejected = 0;
     if (!out)
         return NC_CLEAR_INVALID;
-    *out = (nc_clear_result){NC_CLEAR_INVALID, UINT32_MAX, NC_COLLISION_INVALID, UINT32_MAX, 0, 0};
-    if (!w || !seeds || !scene || count == 0 || count > NC_CLEAR_MAX_SEEDS)
+    *out = (nc_clear_result){
+        NC_CLEAR_INVALID, UINT32_MAX, NC_COLLISION_INVALID, UINT32_MAX, 1.0, 0, 0};
+    if (!w || !seeds || !scene || count == 0 || count > NC_CLEAR_MAX_SEEDS ||
+        !motion_model != !start)
         return out->status;
     for (uint32_t s = 0; s < count; s++) {
         const nc_ik_status status =
@@ -66,10 +69,21 @@ nc_clear_status nc_ik_solve_clear(const nc_model *m, const nc_pose *target,
     for (uint32_t k = 0; k < out->converged; k++) {
         const uint32_t s = best_solution(m, w->results, count, rejected, seeds[0]);
         uint32_t pair = UINT32_MAX;
+        double fraction = 1.0;
         nc_collision_status collision;
         if (s == UINT32_MAX)
             break;
-        collision = nc_scene_check(m, scene, w->results[s].q, &w->kinematics, &w->geometry, &pair);
+        if (start) {
+            nc_motion_result motion;
+            const nc_motion_status status = nc_motion_check(
+                motion_model, scene, start, w->results[s].q, &w->kinematics, &w->geometry, &motion);
+            collision = status == NC_MOTION_INVALID ? NC_COLLISION_INVALID : motion.collision;
+            pair = motion.pair;
+            fraction = motion.fraction;
+        } else {
+            collision =
+                nc_scene_check(m, scene, w->results[s].q, &w->kinematics, &w->geometry, &pair);
+        }
         if (collision == NC_COLLISION_INVALID) {
             out->seed = UINT32_MAX;
             out->collision = collision;
@@ -81,6 +95,7 @@ nc_clear_status nc_ik_solve_clear(const nc_model *m, const nc_pose *target,
             out->seed = s;
             out->collision = collision;
             out->pair = pair;
+            out->fraction = fraction;
         }
         if (collision == NC_COLLISION_CLEAR) {
             out->status = NC_CLEAR_FOUND;

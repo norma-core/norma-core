@@ -144,7 +144,7 @@ def hull(points):
     return np.unique(corners.round(6), axis=0).tolist()
 
 
-def swept_box(points):
+def bounding_box(points):
     low, high = points.min(axis=0), points.max(axis=0)
     return [
         [x, y, z]
@@ -166,7 +166,10 @@ def build_shapes(robot):
                 if joint.get("type") != "fixed":
                     raise ValueError(f"{name} moves relative to the arm")
                 link = joint.find("parent").get("link")
-            corners = hull(apply(robot.relative(name, link, {}), points))
+            # A box is enough for the table and much cheaper than the detailed hull.
+            corners = np.round(
+                bounding_box(apply(robot.relative(name, link, {}), points)), 6
+            ).tolist()
             shapes.append(
                 {"part": name, "link": link, "table_only": True, "vertices": corners}
             )
@@ -179,7 +182,9 @@ def build_shapes(robot):
                     for value in np.linspace(lower, upper, SWEEP_STEPS + 1)
                 ]
             )
-            corners = swept_box(swept) if name == "Gripper_Gear_v1_1" else hull(swept)
+            corners = (
+                bounding_box(swept) if name == "Gripper_Gear_v1_1" else hull(swept)
+            )
             corners = np.round(corners, 6).tolist()
         else:
             corners = hull(points)

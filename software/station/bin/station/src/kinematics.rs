@@ -12,6 +12,8 @@ const MAX_SEEDS: usize = native::NC_CLEAR_MAX_SEEDS as usize;
 /// Extra seeds stay within this fraction of each joint's range around its middle.
 const SEED_SPAN: f64 = 0.6;
 const TABLE: &str = "table";
+/// Measured start positions may pass a joint limit by this much.
+const START_TOLERANCE: f64 = 0.1;
 
 struct Builtin {
     id: &'static str,
@@ -549,11 +551,26 @@ impl Model {
         if let Some(values) = &request.seed {
             ensure!(values.len() == count, "seed must have {count} values");
         }
-        for (i, joint) in self.info.joints.iter().enumerate() {
-            let value = request.seed.as_ref().map_or_else(
-                || 0.0_f64.clamp(joint.lower, joint.upper),
-                |values| values[i],
+        if let Some(values) = &request.start {
+            ensure!(values.len() == count, "start must have {count} values");
+            for (value, joint) in values.iter().zip(&self.info.joints) {
+                ensure!(
+                    (joint.lower - START_TOLERANCE..=joint.upper + START_TOLERANCE).contains(value),
+                    "start is outside the limits of {}",
+                    joint.name
+                );
+            }
+            ensure!(
+                self.collision.is_some() && request.avoid != Some(Avoid::None),
+                "start requires a collision check"
             );
+        }
+        for (i, joint) in self.info.joints.iter().enumerate() {
+            let value = match (&request.seed, &request.start) {
+                (Some(values), _) => values[i],
+                (None, Some(values)) => values[i].clamp(joint.lower, joint.upper),
+                (None, None) => 0.0_f64.clamp(joint.lower, joint.upper),
+            };
             ensure!(
                 (joint.lower..=joint.upper).contains(&value),
                 "seed is outside the limits of {}",
@@ -613,7 +630,9 @@ impl Model {
                 .then_some(result.angle_error),
             iterations: result.iterations,
             collision_checked: false,
+            path_checked: false,
             collision: None,
+            collision_at: None,
         })
     }
 
@@ -634,11 +653,22 @@ impl Model {
             pair_count: pairs.len() as u32,
         };
         let seeds = seeds(&collision.model, first);
+        // The start may lie outside the reduced ranges that apply to solutions.
+        let motion = request.start.as_ref().map(|values| {
+            let mut model = self.native;
+            let mut start = [0.; MAX_JOINTS];
+            for ((joint, value), start) in model.joints.iter_mut().zip(values).zip(&mut start) {
+                joint.lower = joint.lower.min(*value);
+                joint.upper = joint.upper.max(*value);
+                *start = *value;
+            }
+            (model, start)
+        });
         let mut options = native::nc_ik_options::default();
         let mut workspace = Box::<native::nc_clear_workspace>::default();
         let mut result = native::nc_clear_result::default();
         // SAFETY: the scene borrows `shapes`, `pairs` and the hull vertices in `collision`,
-        // which all outlive the call. The workspace and result are distinct per call.
+        // which all outlive the call, as does `motion`. The workspace and result are distinct per call.
         let outcome = unsafe {
             native::nc_ik_options_default(&mut options);
             options.position_only = i32::from(request.quaternion_xyzw.is_none());
@@ -649,6 +679,10 @@ impl Model {
                 seeds.len() as u32,
                 &options,
                 &scene,
+                motion.as_ref().map_or(std::ptr::null(), |(model, _)| model),
+                motion
+                    .as_ref()
+                    .map_or(std::ptr::null(), |(_, start)| start.as_ptr()),
                 &mut *workspace,
                 &mut result,
             )
@@ -675,6 +709,9 @@ impl Model {
                 .then_some(best.angle_error),
             iterations: best.iterations,
             collision_checked: true,
+            path_checked: motion.is_some(),
+            collision_at: (status == SolveStatus::Collision && motion.is_some())
+                .then_some(result.fraction),
             collision: (status == SolveStatus::Collision)
                 .then(|| {
                     let pair = pairs.get(result.pair as usize)?;
@@ -691,6 +728,8 @@ pub struct SolveRequest {
     position_m: [f64; 3],
     quaternion_xyzw: Option<[f64; 4]>,
     seed: Option<Vec<f64>>,
+    /// Current joint positions. Requests a check of the motion from here.
+    start: Option<Vec<f64>>,
     avoid: Option<Avoid>,
 }
 
@@ -753,10 +792,14 @@ pub struct SolveResponse {
     position_error_m: Option<f64>,
     angle_error_rad: Option<f64>,
     iterations: u32,
-    /// Covers the returned configuration, not the motion towards it.
+    /// Covers the returned configuration.
     collision_checked: bool,
+    /// Covers the straight joint-space motion from the start.
+    path_checked: bool,
     /// Parts that blocked the best solution.
     collision: Option<[String; 2]>,
+    /// Where they met, from 0 at the start to 1 at the solution.
+    collision_at: Option<f64>,
 }
 
 #[cfg(test)]
@@ -792,6 +835,7 @@ mod tests {
                     position_m: workspace.end.p,
                     quaternion_xyzw: None,
                     seed: Some(q[..count].to_vec()),
+                    start: None,
                     avoid: Some(Avoid::None),
                 })
                 .unwrap();
@@ -817,6 +861,7 @@ mod tests {
                 position_m: workspace.end.p,
                 quaternion_xyzw: None,
                 seed: Some(q[..7].to_vec()),
+                start: None,
                 avoid,
             };
             (workspace.end.p, model.solve(request).unwrap())
@@ -852,12 +897,104 @@ mod tests {
     }
 
     #[test]
+    fn checks_the_motion_from_the_start() {
+        let catalogue = Catalogue::load().unwrap();
+        let model = catalogue.get("elrobot-follower").unwrap();
+        let collision = model.collision.as_ref().unwrap();
+        let sample = |i: i32| {
+            let mut q = [0.; MAX_JOINTS];
+            let steps = [0.618, 0.414, 0.732, 0.236, 0.317, 0.146, 0.873];
+            for ((value, joint), step) in q.iter_mut().zip(&collision.model.joints).zip(steps) {
+                let fraction = (f64::from(i) * step).fract();
+                *value = joint.lower + fraction * (joint.upper - joint.lower);
+            }
+            q
+        };
+        let (shapes, pairs) = (collision.shapes(), collision.pairs(Avoid::SelfAndTable));
+        let scene = native::nc_scene {
+            shapes: shapes.as_ptr(),
+            shape_count: shapes.len() as u32,
+            pairs: pairs.as_ptr(),
+            pair_count: pairs.len() as u32,
+        };
+        let mut workspace = native::nc_ik_workspace::default();
+        let mut geometry = native::nc_collision_workspace::default();
+        // SAFETY: the scene borrows live vectors, and the workspaces are distinct.
+        let mut clear = |q: &[f64; MAX_JOINTS]| unsafe {
+            native::nc_scene_check(
+                &model.native,
+                &scene,
+                q.as_ptr(),
+                &mut workspace,
+                &mut geometry,
+                std::ptr::null_mut(),
+            ) == native::NC_COLLISION_CLEAR
+        };
+        let mut found = 0;
+        for i in 0..40 {
+            let (start, goal) = (sample(i), sample(i + 1));
+            if !clear(&start) {
+                continue;
+            }
+            let mut end = native::nc_ik_workspace::default();
+            // SAFETY: the model, complete joint array, and output workspace are distinct.
+            unsafe { native::nc_fk(&model.native, goal.as_ptr(), &mut end) };
+            let result = model
+                .solve(SolveRequest {
+                    position_m: end.end.p,
+                    quaternion_xyzw: None,
+                    seed: None,
+                    start: Some(start[..7].to_vec()),
+                    avoid: None,
+                })
+                .unwrap();
+            assert!(result.path_checked);
+            let Some(joints) = result.joints else {
+                continue;
+            };
+            found += 1;
+            for step in 0..=200 {
+                let mut q = [0.; MAX_JOINTS];
+                for j in 0..7 {
+                    let (low, high) = (start[j].min(joints[j]), start[j].max(joints[j]));
+                    let value = start[j] + (joints[j] - start[j]) * f64::from(step) / 200.;
+                    q[j] = value.clamp(low, high);
+                }
+                assert!(clear(&q), "motion {i} collides at step {step}");
+            }
+        }
+        assert!(found > 5);
+    }
+
+    #[test]
+    fn refuses_motion_checks_without_a_valid_start() {
+        let catalogue = Catalogue::load().unwrap();
+        for (id, start, avoid) in [
+            ("nc-lamp", vec![0.; 5], None),
+            ("elrobot-follower", vec![0.; 7], Some(Avoid::None)),
+            ("elrobot-follower", vec![0.; 6], None),
+            ("elrobot-follower", vec![9.; 7], None),
+            ("elrobot-follower", vec![f64::NAN; 7], None),
+        ] {
+            let request = SolveRequest {
+                position_m: [0.2, 0., 0.2],
+                quaternion_xyzw: None,
+                seed: None,
+                start: Some(start),
+                avoid,
+            };
+            assert!(catalogue.get(id).unwrap().solve(request).is_err());
+        }
+    }
+
+    #[test]
     fn refuses_collision_checks_without_shapes() {
         let catalogue = Catalogue::load().unwrap();
         let request = SolveRequest {
             position_m: [0.2, 0., 0.2],
             quaternion_xyzw: None,
             seed: None,
+            start: None,
             avoid: Some(Avoid::SelfAndTable),
         };
         assert!(catalogue.get("nc-lamp").unwrap().solve(request).is_err());
@@ -895,6 +1032,7 @@ mod tests {
                 position_m: [0., 2.75, 3.],
                 quaternion_xyzw: Some([0., 0., 0.5_f64.sqrt(), 0.5_f64.sqrt()]),
                 seed: Some(vec![0.]),
+                start: None,
                 avoid: None,
             })
             .unwrap();

@@ -265,6 +265,9 @@ def exercise_collision(base):
     home = [0.0] * len(model["joints"])
     result = get_json(url, {"position_m": forward(chain, home)[0]})
     assert result["status"] == "converged" and result["collision_checked"], result
+    assert not result["path_checked"], result
+    result = get_json(url, {"position_m": forward(chain, home)[0], "start": home})
+    assert result["status"] == "converged" and result["path_checked"], result
     rng = Random(SEED)
     for _ in range(1000):
         low = [rng.uniform(j["lower"], j["upper"]) for j in model["joints"]]

@@ -17,6 +17,7 @@ fn build_kinematics() -> Result<()> {
         "nc_box.c",
         "nc_acceptance.c",
         "nc_collision.c",
+        "nc_motion.c",
         "nc_clear.c",
     ] {
         let path = core.join("src").join(name);
@@ -26,6 +27,7 @@ fn build_kinematics() -> Result<()> {
     for path in [
         &header,
         &core.join("include/nc_ik.h"),
+        &core.join("include/nc_motion.h"),
         &core.join("include/nc_batch.h"),
         &core.join("src/nc_internal.h"),
         &core.join("src/nc_libm.h"),
