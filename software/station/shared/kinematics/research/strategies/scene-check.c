@@ -551,3 +551,9 @@
     index_operands, index_layout; */
 /*@ proof scene_fk_outside: fk_outside, index_outside; */
 /*@ proof scene_fk_chain: scene_fk_chain_ready, fk_links; */
+/*@ strategy scene_index_quality:
+      \tactic("Wp.unfold", \pattern(P_model_quality((..))), \children(scene_index_quality)),
+      \tactic("Wp.split", \goal(g), \children(scene_index_quality)),
+      scene_default;
+*/
+/*@ proof scene_index_quality: index_quality; */

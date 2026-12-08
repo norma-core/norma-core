@@ -3895,6 +3895,10 @@ nc_collision_status nc_scene_check(const nc_model *m, const nc_scene *scene,
         *pair_index = UINT32_MAX;
     /*@ assert index_outside: scene_fk_kept{Pre,Here}(kinematics); */
     /*@ assert index_model: m != \null ==> m->count == \at(m->count,Pre); */
+    /*@ assert index_kinds: m != \null ==> (\forall integer k; 0 <= k < 16 ==>
+        m->joints[k].kind == \at(m->joints[k].kind,Pre)); */
+    /*@ assert index_quality: m != \null && model_quality((nc_model*)m) ==>
+        model_quality{Pre}((nc_model*)m); */
     /*@ assert index_joints: m != \null && 1 <= m->count <= 16 ==>
         \initialized(&m->tip) && \initialized(m->joints+(0..m->count-1)); */
     if (!scene || !geometry || scene->shape_count > 1024u || scene->pair_count > 65536u ||
