@@ -7,7 +7,7 @@
 */
 
 /*@ strategy trig_polynomial_finish:
-      \prover("gappa","alt-ergo","z3","cvc5",10);
+      \prover("gappa","alt-ergo","z3","cvc5",20);
 */
 /*@ strategy trig_polynomial_expand:
       \tactic("Wp.unfold", \ingoal(L_kernel_sine_poly(r)), \children(trig_polynomial_finish)),
@@ -52,7 +52,7 @@
       \tactic("Wp.unfold", \ingoal(L_kernel_cosine_fp(z)), \children(trig_exact_expand)),
       \tactic("Wp.unfold", \ingoal(L_kernel_cosine_tail_fp(z)), \children(trig_exact_expand)),
       \tactic("Wp.unfold", \pattern(L_kernel_cosine_tail_fp(v)), \children(trig_exact_expand)),
-      \prover("gappa","alt-ergo","z3","cvc5",5);
+      \prover("gappa","alt-ergo","z3","cvc5",20);
 */
 /*@ proof trig_exact_expand: exact_sine, exact_cosine, exact_cosine_tail; */
 
@@ -62,25 +62,25 @@
       \tactic("Wp.unfold", \ingoal(L_kernel_cosine_reference(q)), \children(trig_certificate_expand)),
       \tactic("Wp.unfold", \ingoal(L_kernel_positive_sine_reference(a)), \children(trig_certificate_expand)),
       \tactic("Wp.unfold", \ingoal(L_kernel_positive_cosine_reference(a)), \children(trig_certificate_expand)),
-      \prover("gappa","alt-ergo","z3","cvc5",5);
+      \prover("gappa","alt-ergo","z3","cvc5",20);
 */
 /*@ proof trig_certificate_expand: kernel_sine_error, kernel_cosine_error, positive_sine_error, positive_cosine_error, signed_sine_error, signed_cosine_error, fallback_sine_reference, fallback_cosine_reference, tiny_sine_reference, tiny_cosine_reference; */
 
 /*@ strategy trig_reduction_expand:
       \tactic("Wp.unfold", \ingoal(L_kernel_reduced_angle(a)), \children(trig_reduction_expand)),
-      \prover("gappa","alt-ergo","z3","cvc5",5);
+      \prover("gappa","alt-ergo","z3","cvc5",20);
 */
 /*@ proof trig_reduction_expand: reduction_model; */
 
 /*@ strategy motion_certificate_expand:
       \tactic("Wp.unfold", \ingoal(P_motion_trig_certificate(q,s,c)), \children(motion_certificate_expand)),
       \tactic("Wp.unfold", \pattern(P_motion_trig_certificate(q,s,c)), \children(motion_certificate_expand)),
-      \prover("alt-ergo","z3","cvc5","gappa",5);
+      \prover("alt-ergo","z3","cvc5","gappa",20);
 */
 /*@ proof motion_certificate_expand: motion_trig_values; */
 
 /*@ strategy motion_fast_finish:
-      \prover("gappa","alt-ergo","z3","cvc5",5);
+      \prover("gappa","alt-ergo","z3","cvc5",20);
 */
 /*@ strategy motion_certificate_witness:
       \tactic("Wp.instance", \goal(g),
@@ -92,7 +92,7 @@
 /*@ strategy motion_initialization_unfold:
       \tactic("Wp.unfold", \ingoal(IsInit_S1(p,m)), \children(motion_initialization_unfold)),
       \tactic("Wp.unfold", \ingoal(IsInitArray_float64(p,n,m)), \children(motion_initialization_unfold)),
-      \prover("alt-ergo","z3","cvc5",10);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 /*@ proof motion_initialization_unfold: aggregate_initialized; */
 /*@ strategy motion_numeric_finish:
@@ -155,7 +155,7 @@
         \incontext(of_f64(value) == of_f64(memory[address])),
         \ingoal(of_f64(memory[address])),
         \children(fk_compose_output_values)),
-      \prover("alt-ergo","z3","cvc5",3);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 /*@ proof fk_compose_output_values: compose_finite_r0; */
 
@@ -172,12 +172,12 @@
       \tactic("Wp.unfold", \pattern(IsInit_S2((..))), \children(fk_initialization_transport)),
       \tactic("Wp.unfold", \pattern(IsInit_S1((..))), \children(fk_initialization_transport)),
       \tactic("Wp.unfold", \pattern(IsInitArray_float64((..))), \children(fk_initialization_transport)),
-      \prover("alt-ergo","z3","cvc5",5);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 /*@ proof fk_initialization_transport: pose_frame_model_initialization,pose_frame_configuration_initialization,pose_frame_pose_initialization,vector3_frame_model_initialization,vector3_frame_configuration_initialization,vector3_frame_pose_initialization; */
 
 /*@ strategy fk_transport_finish:
-      \prover("alt-ergo","z3","cvc5",5);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 /*@ strategy fk_model_pose_transport:
       \tactic("Wp.lemma",
@@ -213,7 +213,7 @@
       \tactic("Wp.unfold", \pattern(IsInitArray_float64((..))), \children(fk_link_copy)),
       \tactic("Wp.unfold", \pattern(P_pose_initialization_frame((..))), \children(fk_link_copy)),
       \tactic("Wp.unfold", \pattern(P_pose_numeric_frame((..))), \children(fk_link_copy)),
-      \prover("alt-ergo","z3","cvc5",5);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 
 /*@ strategy fk_model_vector_transport:
@@ -289,14 +289,14 @@
       \tactic("Wp.unfold", \pattern(P_vector3_numeric_frame((..))), \children(fk_numeric_transport_lemma)),
       \tactic("Wp.unfold", \pattern(P_rotation_bounded((..))), \children(fk_numeric_transport_lemma)),
       \tactic("Wp.unfold", \pattern(P_translation_bounded((..))), \children(fk_numeric_transport_lemma)),
-      \prover("alt-ergo","z3","cvc5",5);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 /*@ proof fk_numeric_transport_lemma: pose_frame_rotation_bound,pose_frame_translation_bound,vector3_frame_rotation_bound,vector3_frame_translation_bound; */
 
 /*@ proof fk_numeric_transport_lemma: pose_rotation_members_readable,pose_translation_members_readable; */
 
 /*@ strategy fk_numeric_finish:
-      \prover("alt-ergo","z3","cvc5",5);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 /*@ strategy fk_rotation_vector_transport:
       \tactic("Wp.lemma",
@@ -357,7 +357,7 @@
 
 /*@ strategy fk_origin_numeric_arrays:
       \tactic("Wp.array", \ingoal(memory[index[value]][other]), \children(fk_origin_numeric_arrays)),
-      \prover("alt-ergo","z3","cvc5",5);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 /*@ strategy fk_origin_numeric_filtered:
       \tactic("Wp.filter", \goal(g), \children(fk_origin_numeric_arrays));
@@ -387,7 +387,7 @@
       \tactic("Wp.unfold", \incontext(P_joint_quality((..))), \children(fk_input_bound_expand)),
       \tactic("Wp.unfold", \incontext(P_pose_quality((..))), \children(fk_input_bound_expand)),
       \tactic("Wp.unfold", \incontext(P_pose_bounded((..))), \children(fk_input_bound_expand)),
-      \prover("alt-ergo","z3","cvc5",5);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 /*@ proof fk_input_bound_expand: fk_origin_rotation_input,fk_origin_translation_input; */
 /*@ proof fk_rotation_vector_transport: fk_origin_rotation_normalized; */
@@ -403,7 +403,7 @@
 /*@ proof fk_input_bound_expand: joint_origin_rotation_bound,joint_origin_translation_bound,model_joint_quality_member; */
 
 /*@ strategy fk_coordinate_finish:
-      \prover("z3","alt-ergo","cvc5",5);
+      \prover("z3","alt-ergo","cvc5",20);
 */
 /*@ strategy fk_rotation_cases:
       \tactic("Wp.range", \ingoal(is_finite_f64(memory[shift_float64(shiftfield_F1_r(p),index)])),
@@ -436,7 +436,7 @@
 */
 /*@ strategy motion_rotation_finish:
       \tactic("Wp.unfold", \goal(P_rotation_bounded((..))), \children(motion_identity_cases)),
-      \prover("gappa","alt-ergo","z3","cvc5",5);
+      \prover("gappa","alt-ergo","z3","cvc5",20);
 */
 /*@ proof motion_rotation_finish: motion_rotation_summary; */
 /*@ proof fk_translation_explicit: motion_translation_summary; */
@@ -570,11 +570,11 @@
 
 /*@ strategy fk_end_rotation_output_expand:
       \tactic("Wp.unfold", \incontext(P_rotation_bounded(memory,shiftfield_F6_end(w),bound)), \children(fk_end_rotation_output_expand)),
-      \prover("alt-ergo","z3","cvc5",5);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 /*@ strategy fk_end_translation_output_expand:
       \tactic("Wp.unfold", \incontext(P_translation_bounded(memory,shiftfield_F6_end(w),bound)), \children(fk_end_translation_output_expand)),
-      \prover("alt-ergo","z3","cvc5",5);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 
 
@@ -630,13 +630,13 @@
         \param("lemma","fk_pose_translation_initialized"),
         \param("P1",p),
         \children(fk_input_bound_expand)),
-      \prover("alt-ergo","z3","cvc5",5);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 
 /*@ strategy fk_kind_direct:
       \tactic("Wp.unfold", \incontext(P_model_quality((..))), \children(fk_kind_direct)),
       \tactic("Wp.unfold", \incontext(P_joint_quality((..))), \children(fk_kind_direct)),
-      \prover("z3","alt-ergo","cvc5",15);
+      \prover("z3","alt-ergo","cvc5",20);
 */
 /*@ proof fk_kind_direct: motion_requires; */
 
@@ -648,7 +648,7 @@
       \tactic("Wp.unfold", \incontext(P_rotation_bounded((..))), \children(fk_callee_assertions)),
       \tactic("Wp.unfold", \incontext(P_translation_bounded((..))), \children(fk_callee_assertions)),
       \tactic("Wp.unfold", \incontext(P_pose_bounded((..))), \children(fk_callee_assertions)),
-      \prover("z3","alt-ergo","cvc5",15);
+      \prover("z3","alt-ergo","cvc5",20);
 */
 
 /*@ proof fk_numeric_transport_lemma: fk_rotation_pair_contract,fk_translation_pair_contract,fk_vector3_contract; */
@@ -669,7 +669,7 @@
       \tactic("Wp.clear", \when(h:P_fk_trace_axis_equal((..))), \select(h), \children(numeric_without_trace)),
       \tactic("Wp.clear", \when(h:P_fk_trace_model_ints((..))), \select(h), \children(numeric_without_trace)),
       \tactic("Wp.filter", \children(trace_logical_finish)),
-      \prover("alt-ergo","z3","cvc5",8);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 
 /*@ strategy fk_t_rot_bounded_1e30_weaken:
@@ -791,7 +791,7 @@
 
 /*@ strategy fk_joint_unit_expand:
       \tactic("Wp.unfold", \incontext(P_joint_quality((..))), \children(fk_joint_unit_expand)),
-      \prover("alt-ergo","z3","cvc5",5);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 /*@ strategy fk_joint_unit_member_use:
       \tactic("Wp.lemma",
@@ -857,7 +857,7 @@
       \tactic("Wp.unfold", \pattern(P_fk_vector_bounded((..))), \children(fk_vector_bound_expand)),
       \tactic("Wp.unfold", \pattern(P_pose_numeric_frame((..))), \children(fk_vector_bound_expand)),
       \tactic("Wp.unfold", \pattern(P_vector3_numeric_frame((..))), \children(fk_vector_bound_expand)),
-      \prover("alt-ergo","z3","cvc5",5);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 /*@ proof fk_vector_bound_expand: fk_vector_bounded_member,pose_frame_vector_bound,vector3_frame_vector_bound,fk_axis_unit_members,fk_axis_input_members; */
 /*@ proof fk_vector_bound_expand: fk_q_bound_before,fk_axis_domain_normalize,fk_q_vector_bound; */
@@ -1110,7 +1110,7 @@
       \tactic("Wp.unfold", \ingoal(P_fk_current_vectors_initialized((..))), \children(fk_current_vectors_local)),
       \tactic("Wp.unfold", \ingoal(IsInitArray_float64((..))), \children(fk_current_vectors_local)),
       \tactic("Wp.array", \ingoal(memory[index[value]][other]), \children(fk_current_vectors_local)),
-      \prover("alt-ergo","z3","cvc5",5);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 
 /*@ proof fk_numeric_finish: fk_cache_init; */
@@ -1118,7 +1118,7 @@
 /*@ strategy fk_cache_extend_lemma:
       \tactic("Wp.unfold", \pattern(P_fk_cache_initialized((..))), \children(fk_cache_extend_lemma)),
       \tactic("Wp.unfold", \pattern(P_fk_current_vectors_initialized((..))), \children(fk_cache_extend_lemma)),
-      \prover("alt-ergo","z3","cvc5",5);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 /*@ proof fk_cache_extend_lemma: fk_cache_initialization_extend; */
 /*@ proof fk_numeric_finish: fk_vector3_initialized_member; */
@@ -1157,7 +1157,7 @@
 /*@ strategy fk_rotated_axis_expand:
       \tactic("Wp.unfold", \incontext(P_fk_vector_bounded(memory,v,3,bound)), \children(fk_rotated_axis_expand)),
       \tactic("Wp.unfold", \incontext(P_rotation_bounded(memory,p,coefficient*L_fk_scale(i))), \children(fk_rotated_axis_expand)),
-      \prover("z3","alt-ergo","cvc5",5);
+      \prover("z3","alt-ergo","cvc5",20);
 */
 /*@ strategy fk_rotated_axis_cases:
       \tactic("Wp.range", \ingoal(is_finite_f64(memory[shift_float64(shift_A3_float64(shiftfield_F6_axes(w),j),k)])),
@@ -1213,7 +1213,7 @@
       \tactic("Wp.unfold", \pattern(P_rotation_bounded((..))), \children(fk_cache_numeric_lemma)),
       \tactic("Wp.unfold", \pattern(P_translation_bounded((..))), \children(fk_cache_numeric_lemma)),
       \tactic("Wp.unfold", \pattern(P_fk_vector_bounded((..))), \children(fk_cache_numeric_lemma)),
-      \prover("alt-ergo","z3","cvc5",5);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 /*@ proof fk_cache_numeric_lemma: fk_cache_numeric_local_pose,fk_cache_numeric_local_vector,fk_cache_numeric_axes_write,fk_cache_numeric_origins_write,fk_cache_numeric_link_write,fk_cache_numeric_end_write,fk_cache_numeric_extend,fk_cache_numeric_rotation_member,fk_cache_numeric_vectors_member; */
 
@@ -1321,13 +1321,13 @@
 /*@ strategy fk_new_origin_bounds:
       \tactic("Wp.unfold", \ingoal(P_fk_vector_bounded((..))), \children(fk_new_origin_bounds)),
       \tactic("Wp.unfold", \incontext(P_translation_bounded((..))), \children(fk_new_origin_bounds)),
-      \prover("alt-ergo","z3","cvc5",5);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 
 /*@ strategy fk_new_link_bounds:
       \tactic("Wp.unfold", \ingoal(P_rotation_bounded((..))), \children(fk_new_link_bounds)),
       \tactic("Wp.unfold", \ingoal(P_translation_bounded((..))), \children(fk_new_link_bounds)),
-      \prover("alt-ergo","z3","cvc5",5);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 /*@ proof fk_new_link_bounds: fk_numeric_link_rotation,fk_numeric_link_translation; */
 /*@ strategy fk_numeric_cache_extend_use:
@@ -1377,19 +1377,19 @@
 
 /*@ strategy fk_numeric_origin_copied_scalar:
       \tactic("Wp.array", \ingoal(memory[index[value]][other]), \children(fk_numeric_origin_copied_scalar)),
-      \prover("alt-ergo","z3","cvc5",5);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 /*@ proof fk_numeric_origin_copied_scalar: fk_numeric_origin_output_0,fk_numeric_origin_output_1,fk_numeric_origin_output_2; */
 
 /*@ strategy fk_link_output_bounds:
       \tactic("Wp.unfold", \pattern(P_rotation_bounded((..))), \children(fk_link_output_bounds)),
       \tactic("Wp.unfold", \pattern(P_translation_bounded((..))), \children(fk_link_output_bounds)),
-      \prover("alt-ergo","z3","cvc5",5);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 /*@ proof fk_link_output_bounds: link_rotation_bounded,link_translation_bounded; */
 
 /*@ strategy fk_write_frame_lemma:
-      \prover("alt-ergo","z3","cvc5",5);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 /*@ proof fk_write_frame_lemma: fk_row_region_self,fk_row_region_cell,fk_completed_row_member; */
 /*@ strategy fk_write_frames:
@@ -1408,13 +1408,13 @@
         \incontext(P_fk_model_initialized(init,m,count)),
         \param("lemma","fk_row_region_self"), \param("P1",count),
         \children(fk_numeric_finish)),
-      \prover("alt-ergo","z3","cvc5",5);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 
 /*@ strategy fk_q_domain_constructor:
       \tactic("Wp.unfold", \pattern(P_fk_model_initialized((..))), \children(fk_q_domain_constructor)),
       \tactic("Wp.unfold", \pattern(P_fk_vector_bounded((..))), \children(fk_q_domain_constructor)),
-      \prover("alt-ergo","z3","cvc5",5);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 /*@ proof fk_q_domain_constructor: fk_initialized_configuration_domain,fk_initialized_configuration_domain_member; */
 /*@ strategy fk_q_domain_use:
@@ -1432,7 +1432,7 @@
         \param("lemma","fk_initialized_configuration_domain"),
         \param("P1",init), \param("P2",floats), \param("P3",m), \param("P4",q), \param("P5",n),
         \children(fk_numeric_finish)),
-      \prover("alt-ergo","z3","cvc5",5);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 /*@ proof fk_q_domain_use: fk_q_domain; */
 
@@ -1445,9 +1445,9 @@
       \tactic("Wp.unfold", \pattern(P_vector3_numeric_frame((..))), \children(fk_quality_equal_leaf)),
       \tactic("Wp.unfold", \pattern(L_pose_row_inner((..))), \children(fk_quality_equal_leaf)),
       \tactic("Wp.unfold", \pattern(L_pose_determinant((..))), \children(fk_quality_equal_leaf)),
-      \prover("alt-ergo","z3","cvc5",5);
+      \prover("alt-ergo","z3","cvc5",20);
 */
-/*@ strategy fk_quality_equal_finish: \prover("alt-ergo","z3","cvc5",5); */
+/*@ strategy fk_quality_equal_finish: \prover("alt-ergo","z3","cvc5",20); */
 /*@ strategy fk_quality_equal_pose:
       \tactic("Wp.unfold", \pattern(P_pose_quality((..))), \children(fk_quality_equal_pose)),
       \tactic("Wp.split", \goal(g), \children(fk_quality_equal_pose)),
@@ -1457,7 +1457,7 @@
         \param("lemma","fk_pose_equal_rows"),
         \param("P1",first), \param("P2",second), \param("P3",p),
         \param("P4",i), \param("P5",j), \children(fk_quality_equal_finish)),
-      \prover("alt-ergo","z3","cvc5",5);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 /*@ proof fk_quality_equal_pose: fk_pose_equal_quality; */
 
@@ -1465,11 +1465,11 @@
       \tactic("Wp.unfold", \pattern(P_fk_joint_numeric_equal((..))), \children(fk_joint_equal_leaf)),
       \tactic("Wp.unfold", \pattern(P_fk_joint_numeric_readable((..))), \children(fk_joint_equal_leaf)),
       \tactic("Wp.unfold", \pattern(P_joint_quality((..))), \children(fk_joint_equal_leaf)),
-      \prover("alt-ergo","z3","cvc5",5);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 /*@ proof fk_joint_equal_leaf: fk_joint_equal_quality,fk_joint_readable_from_object,fk_pose_frame_joint_equal,fk_vector_frame_joint_equal; */
 
-/*@ strategy fk_quality_wrapper: \prover("alt-ergo","z3","cvc5",5); */
+/*@ strategy fk_quality_wrapper: \prover("alt-ergo","z3","cvc5",20); */
 /*@ strategy fk_model_equal_leaf:
       \tactic("Wp.unfold", \ingoal(P_model_quality((..))), \children(fk_model_equal_leaf)),
       \tactic("Wp.split", \goal(g), \children(fk_model_equal_leaf)),
@@ -1497,7 +1497,7 @@
         \param("P1",after), \param("P2",ints), \param("P3",before),
         \param("P4",old_ints), \param("P5",j), \param("P6",out),
         \children(fk_quality_wrapper)),
-      \prover("alt-ergo","z3","cvc5",5);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 /*@ proof fk_model_equal_leaf: fk_model_readable_member,fk_model_readable_tip,fk_pose_frame_model_quality,fk_vector_frame_model_quality; */
 
@@ -1587,14 +1587,14 @@
       \tactic("Wp.unfold", \ingoal(P_fk_trace_axis((..))), \children(trace_value_expand)),
       \tactic("Wp.unfold", \ingoal(P_fk_trace_equal((..))), \children(trace_value_expand)),
       \tactic("Wp.unfold", \ingoal(P_fk_trace_motion((..))), \children(trace_value_expand)),
-      \prover("alt-ergo","z3","cvc5",8);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 /*@ proof trace_value_expand: trace_axis_value,trace_link_copy_value; */
 
-/*@ strategy trace_join_finish: \prover("alt-ergo","z3","cvc5",8); */
+/*@ strategy trace_join_finish: \prover("alt-ergo","z3","cvc5",20); */
 /*@ strategy trace_join_leaf:
       \tactic("Wp.unfold", \incontext(P_fk_trace_witness((..))), \children(trace_join_finish)),
-      \prover("alt-ergo","z3","cvc5",8);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 /*@ strategy trace_join_witness:
       \tactic("Wp.instance", \goal(g),
@@ -1605,7 +1605,7 @@
 */
 /*@ strategy trace_join:
       \tactic("Wp.unfold", \ingoal(P_fk_trace_step((..))), \children(trace_join_witness)),
-      \prover("alt-ergo","z3","cvc5",8);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 /*@ proof trace_join: trace_step_joined; */
 
@@ -1615,7 +1615,7 @@
 */
 /*@ strategy trace_first:
       \tactic("Wp.unfold", \ingoal(P_fk_trace_initial_step((..))), \children(trace_first_witness)),
-      \prover("alt-ergo","z3","cvc5",8);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 /*@ proof trace_first: trace_initial_joined; */
 /*@ strategy trace_loop_values:
@@ -1630,7 +1630,7 @@
       \tactic("Wp.unfold", \ingoal(P_fk_trace_prefix((..))), \children(trace_loop_values)),
       \tactic("Wp.unfold", \incontext(P_fk_trace_prefix((..))), \children(trace_loop_values)),
       \tactic("Wp.split", \goal(g), \children(motion_fast_finish)),
-      \prover("alt-ergo","z3","cvc5",8);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 /*@ proof trace_loop_values: trace_links_prefix,
       trace_identity_cursor,trace_link_cursor,
@@ -1640,7 +1640,7 @@
       \tactic("Wp.lemma", \ingoal(P_fk_trace_identity(Load_S1(p,memory))),
         \param("lemma","trace_identity_projection"),
         \param("P1",memory), \param("P2",p), \children(motion_fast_finish)),
-      \prover("alt-ergo","z3","cvc5",8);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 /*@ proof trace_identity_use: trace_identity_value; */
 
@@ -1649,7 +1649,7 @@
         \param("lemma","trace_composition_projection"),
         \param("P1",before), \param("P2",after), \param("P3",a), \param("P4",b), \param("P5",c),
         \children(motion_fast_finish)),
-      \prover("alt-ergo","z3","cvc5",8);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 /*@ proof trace_composition_use: trace_composition_value; */
 /*@ strategy trace_motion_use:
@@ -1657,41 +1657,41 @@
         \param("lemma","trace_motion_projection"),
         \param("P1",memory), \param("P2",kind), \param("P3",x), \param("P4",y),
         \param("P5",z), \param("P6",q), \param("P7",p), \children(motion_fast_finish)),
-      \prover("alt-ergo","z3","cvc5",8);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 
 
 /*@ strategy trace_scalar_leaf:
       \tactic("Wp.filter", \children(motion_fast_finish)),
-      \prover("alt-ergo","z3","cvc5","gappa",8);
+      \prover("alt-ergo","z3","cvc5","gappa",20);
 */
 /*@ strategy trace_motion_scalar:
       \tactic("Wp.instance", \goal(g), \when(P_motion_trig_certificate(q,sw,cw)),
         \param("P1",sw), \param("P2",cw), \children(trace_motion_scalar)),
       \tactic("Wp.split", \goal(g), \children(trace_motion_scalar)),
       \tactic("Wp.filter", \children(motion_fast_finish)),
-      \prover("alt-ergo","z3","cvc5","gappa",8);
+      \prover("alt-ergo","z3","cvc5","gappa",20);
 */
 
 /*@ proof fk_compose_output_values: trace_compose_scalar_0,trace_compose_scalar_1,trace_compose_scalar_2,trace_compose_scalar_3,trace_compose_scalar_4,trace_compose_scalar_5,trace_compose_scalar_6,trace_compose_scalar_7,trace_compose_scalar_8,trace_compose_scalar_9,trace_compose_scalar_10,trace_compose_scalar_11; */
 
 /*@ strategy trace_value_filtered_finish:
       \tactic("Wp.filter", \children(motion_fast_finish)),
-      \prover("alt-ergo","z3","cvc5",8);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 /*@ strategy trace_motion_use_v9:
       \tactic("Wp.lemma", \ingoal(P_fk_trace_motion(kind,x,y,z,q,Load_S1(p,memory))),
         \param("lemma","trace_motion_projection"),
         \param("P1",memory), \param("P2",kind), \param("P3",x), \param("P4",y),
         \param("P5",z), \param("P6",q), \param("P7",p), \children(trace_value_filtered_finish)),
-      \prover("alt-ergo","z3","cvc5",8);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 /*@ strategy trace_motion_scalar_v9:
       \tactic("Wp.unfold", \incontext(P_fk_trace_identity((..))), \children(trace_motion_scalar_v9)),
       \tactic("Wp.instance", \goal(g), \when(P_motion_trig_certificate(q,sw,cw)),
         \param("P1",sw), \param("P2",cw), \children(trace_value_filtered_finish)),
       \tactic("Wp.split", \goal(g), \children(trace_value_filtered_finish)),
-      \prover("alt-ergo","z3","cvc5","gappa",8);
+      \prover("alt-ergo","z3","cvc5","gappa",20);
 */
 
 
@@ -1711,16 +1711,16 @@
         \param("lemma","trace_motion_projection"),
         \param("P1",memory), \param("P2",kind), \param("P3",x), \param("P4",y),
         \param("P5",z), \param("P6",q), \param("P7",p), \children(trace_value_filtered_finish)),
-      \prover("alt-ergo","z3","cvc5",8);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 /*@ proof trace_motion_use_v11: trace_motion_value; */
 
 /*@ strategy trace_logical_finish:
-      \prover("alt-ergo","z3","cvc5",5);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 /*@ strategy trace_frame_finish:
       \tactic("Wp.filter", \children(trace_logical_finish)),
-      \prover("alt-ergo","z3","cvc5",5);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 /*@ strategy trace_frame_values:
       \tactic("Wp.lemma",
@@ -1741,7 +1741,7 @@
         \param("lemma","trace_vector_numeric_frame"),
         \param("P1",alloc), \param("P2",before), \param("P3",after),
         \param("P4",out), \param("P5",p), \children(trace_frame_finish)),
-      \prover("alt-ergo","z3","cvc5",5);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 /*@ strategy trace_origin_transport:
       \tactic("Wp.lemma",
@@ -1750,7 +1750,7 @@
         \param("P1",Load_S1(output,before)), \param("P2",Load_S1(input_b,before)), \param("P3",z),
         \param("P4",x), \param("P5",y), \param("P6",z),
         \children(trace_frame_finish)),
-      \prover("alt-ergo","z3","cvc5",5);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 /*@ proof trace_frame_values: trace_normalized_cursor,trace_origin_operand; */
 /*@ proof trace_frame_finish: trace_origin_call; */
@@ -1776,7 +1776,7 @@
       \tactic("Wp.lemma", \goal(P_fk_trace_equal(a,c:Load_S1(p,before[out[_]][out1[_]][out2[_]]))),
         \param("lemma","trace_equal_transitive"),
         \param("P1",a), \param("P2",Load_S1(p,before)), \param("P3",c), \children(trace_frame_finish)),
-      \prover("alt-ergo","z3","cvc5",5);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 /*@ proof trace_frame_values: trace_middle_rotate,trace_origins_cursor,trace_motion_cursor,trace_motion_operand; */
 /*@ proof trace_chain_transport: trace_middle_origins,trace_middle_motion; */
@@ -1789,7 +1789,7 @@
 
 /*@ strategy trace_transport_finish:
       \tactic("Wp.unfold", \incontext(P_fk_trace_transport((..))), \children(trace_frame_finish)),
-      \prover("alt-ergo","z3","cvc5",5);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 /*@ strategy trace_transport_input:
       \tactic("Wp.unfold", \goal(P_fk_trace_transport((..))), \children(trace_frame_finish));
@@ -1819,7 +1819,7 @@
 /*@ proof trace_copy_cursor: trace_cursor_extended; */
 
 
-/*@ strategy trace_preserve_finish: \prover("alt-ergo","z3","cvc5",8); */
+/*@ strategy trace_preserve_finish: \prover("alt-ergo","z3","cvc5",20); */
 /*@ strategy trace_preserve_ints:
       \tactic("Wp.unfold", \ingoal(P_fk_trace_model_ints((..))), \children(trace_preserve_finish));
 */
@@ -1900,7 +1900,7 @@
 */
 /*@ proof trace_history_member: trace_link_history; */
 
-/*@ strategy trace_small_logic: \prover("alt-ergo","z3","cvc5",8); */
+/*@ strategy trace_small_logic: \prover("alt-ergo","z3","cvc5",20); */
 
 /*@ strategy trace_axis_frame_apply:
       \tactic("Wp.lemma", \goal(P_fk_trace_axis_equal(after:memcpy(update_before,out,stored,source,12),before,p)),
@@ -1913,7 +1913,7 @@
       \tactic("Wp.lemma", \goal(P_fk_trace_axis_equal(after:update_before[out[_]][out1[_]][out2[_]],before,p)),
         \param("lemma","trace_axis_vector_frame"), \param("P1",after), \param("P2",before),
         \param("P3",p), \param("P4",out), \children(trace_small_logic)),
-      \prover("alt-ergo","z3","cvc5",8);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 /*@ strategy trace_axis_chain_apply:
       \tactic("Wp.lemma", \goal(P_fk_trace_axis_equal(after:memcpy(middle,out,stored,source,size),before,p)),
@@ -1922,7 +1922,7 @@
       \tactic("Wp.lemma", \goal(P_fk_trace_axis_equal(after:middle[out[_]][out1[_]][out2[_]],before,p)),
         \param("lemma","trace_axis_equal_transitive"), \param("P1",after), \param("P2",middle), \param("P3",before),
         \param("P4",p), \children(trace_small_logic)),
-      \prover("alt-ergo","z3","cvc5",8);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 /*@ strategy trace_joint_projection_apply:
       \tactic("Wp.lemma", \ingoal(P_fk_trace_equal(Load_S1(shiftfield_F2_origin(shift_S2(shiftfield_F3_joints(m),i)),before),Load_S1(target_origin,after))),
@@ -1930,7 +1930,7 @@
         \param("lemma","trace_model_equal_projection"), \param("P1",after), \param("P2",ints),
         \param("P3",before), \param("P4",oldints), \param("P5",m), \param("P6",q), \param("P7",n), \param("P8",i),
         \children(trace_small_logic)),
-      \prover("alt-ergo","z3","cvc5",8);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 /*@ proof trace_axis_frame_apply: trace_axis_same_origin,trace_axis_same_rotate,trace_axis_same_origins,trace_axis_same_motion,trace_axis_same_compose,trace_axis_same_store; */
 /*@ proof trace_axis_chain_apply: trace_axis_all_rotate,trace_axis_all_origins,trace_axis_all_motion,trace_axis_all_compose,trace_axis_all_store; */
@@ -1953,7 +1953,7 @@
 */
 /*@ strategy trace_motion_snapshot_begin:
       \tactic("Wp.unfold", \incontext(P_fk_trace_axis_equal((..))), \children(trace_motion_snapshot_begin)),
-      \prover("alt-ergo","z3","cvc5",8);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 /*@ strategy trace_witness_join:
       \tactic("Wp.unfold", \goal(P_fk_trace_witness((..))), \children(trace_small_logic));
@@ -1986,7 +1986,7 @@
 */
 /*@ proof trace_pose_separation_reverse: trace_store_cursor_separated; */
 
-/*@ strategy trace_prefix_finish: \tactic("Wp.filter", \children(trace_preserve_finish)), \prover("alt-ergo","z3","cvc5",8); */
+/*@ strategy trace_prefix_finish: \tactic("Wp.filter", \children(trace_preserve_finish)), \prover("alt-ergo","z3","cvc5",20); */
 /*@ strategy trace_prefix_preserve:
       \tactic("Wp.unfold", \incontext(P_fk_trace_prefix(f,i,m,q,w,0)), \children(trace_prefix_preserve)),
       \tactic("Wp.lemma", \goal(P_fk_trace_prefix(after_f,after_i,m,q,w,n)),
@@ -2006,7 +2006,7 @@
 /*@ proof trace_prefix_extend_call: trace_prefix_extended; */
 /*@ strategy trace_prefix_next:
       \tactic("Wp.split", \goal(g), \children(trace_prefix_finish)),
-      \prover("alt-ergo","z3","cvc5",8);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 /*@ proof trace_prefix_next: trace_prefix_next_step; */
 /*@ proof trace_prefix_finish: trace_prefix_index_bound; */
@@ -2034,13 +2034,13 @@
 /*@ strategy fk_readable_cached_expand:
       \tactic("Wp.unfold", \incontext(P_fk_cache_readable((..))), \children(fk_readable_cached_expand)),
       \tactic("Wp.filter", \children(trace_logical_finish)),
-      \prover("alt-ergo","z3","cvc5",8);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 /*@ strategy fk_identity_rotation_expand:
       \tactic("Wp.unfold", \ingoal(L_fk_scale((..))), \children(fk_identity_rotation_expand)),
       \tactic("Wp.unfold", \ingoal(P_rotation_bounded((..))), \children(fk_identity_rotation_expand)),
       \tactic("Wp.filter", \children(trace_logical_finish)),
-      \prover("alt-ergo","z3","cvc5",8);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 /*@ proof fk_readable_cached_expand: fk_numeric_origins_readable; */
 /*@ proof fk_identity_rotation_expand: fk_rotation_bound; */
@@ -2054,7 +2054,7 @@
 
 /*@ strategy forward_filtered:
       \tactic("Wp.filter", \children(trace_logical_finish)),
-      \prover("alt-ergo","z3","cvc5",8);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 
 /*@ strategy fk_buffer_access:
@@ -2100,7 +2100,7 @@
       \tactic("Wp.valid", \goal(included((..))), \children(numeric_without_trace));
 */
 /*@ strategy forward_precise_frames:
-      \prover("alt-ergo","z3","cvc5",3),
+      \prover("alt-ergo","z3","cvc5",10),
       \tactic("Wp.lemma", \goal(g:a && b),
         \incontext(P_fk_model_initialized(init,m,count)),
         \param("lemma","fk_row_region_self"), \param("P1",count),
@@ -2118,3 +2118,9 @@
 /*@ proof fk_model_pose_transport: fk_model_init_preserved; */
 /*@ proof fk_q_pose_transport: fk_q_init_preserved; */
 /*@ proof fk_vector_bound_pose_transport: fk_q_domain_preserved; */
+
+/* Bounds on the pose become bounds on each dot product. */
+/*@ strategy rotate_operands_unfold:
+      \tactic("Wp.unfold", \incontext(P_rotation_bounded((..))), \children(motion_numeric_finish));
+*/
+/*@ proof rotate_operands_unfold: rotate_operands; */
