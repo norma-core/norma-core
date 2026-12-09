@@ -133,7 +133,9 @@ if result.get_status() == kinematics.Status.S_CONVERGED:
 ```
 
 `solve` also takes `quaternion_xyzw`, `seed`, `start`, `avoid` and `tool_offset_m`.
-See [example_kinematics.py](../../shared/station_py/example_kinematics.py).
+See [example_kinematics.py](../../shared/station_py/example_kinematics.py), and the
+[station_py guide](../../shared/station_py/README.md) for frames, statuses and the rules
+an agent should follow before moving an arm.
 
 An `S_CONVERGED` result includes `joints` in catalogue order, with a default
 position tolerance of 3 mm and an orientation tolerance of 2° when requested.

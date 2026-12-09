@@ -8,8 +8,63 @@ Station and is currently an experimental standalone library.
 [verification status table](#verification-status) below; detailed progress is
 recorded in [research/status.json](research/status.json).
 
-[⚡ Performance](#measured-ik-performance) · [🛠️ Build and test](#build-and-test) ·
+[🤝 Using the solver](#using-the-solver) · [⚡ Performance](#measured-ik-performance) · [🛠️ Build and test](#build-and-test) ·
 [🧭 Geometry and paths](#geometry-and-paths) · [🔬 Proof status](#verification-status)
+
+<a id="using-the-solver"></a>
+
+## 🤝 Using the solver
+
+For AI agents and people deciding how to call this code. There are two ways in, and
+most callers want the first.
+
+| You want | Use | Read |
+| --- | --- | --- |
+| Joint positions for a built-in robot, from any process or machine | Station's queues | [station_py README](../station_py/README.md) |
+| The solver inside your own C or Rust program, with your own model | This library | The rest of this file |
+
+**Through Station.** Station loads the built-in URDFs, owns the collision shapes
+and answers `STC_KINEMATICS_COMMAND` commands with one result each. You send a
+target and get joints back; you do not build models or scenes. The messages are in
+[kinematics.proto](../../../../protobufs/station/kinematics.proto), and the
+[Station README](../../bin/station/README.md#inverse-kinematics-queues) describes
+the queues.
+
+**Directly from C.** Pick the entry point by what must be guaranteed:
+
+| Function | Header | Returns a solution that |
+| --- | --- | --- |
+| `nc_ik_solve` | [nc_ik.h](include/nc_ik.h) | Reaches the target within the tolerances. No collision check |
+| `nc_ik_solve_clear` | [nc_clear.h](include/nc_clear.h) | Also passes `nc_scene_check` for the pairs you list, chosen from up to 11 seeds |
+| `nc_ik_solve_clear` with `motion_model` and `start` | [nc_clear.h](include/nc_clear.h) | Also has a straight joint-space motion from `start` that `nc_motion_check` certifies clear |
+
+Rules that callers get wrong:
+
+- **You supply everything.** The library has no URDF parser, no shapes and no pair
+  list of its own. Fold fixed joints into origins, reduce mimic joints, and list
+  every pair you want checked. Pairs you leave out are not checked.
+- **A status is the only result.** Read joints only after `NC_IK_CONVERGED` or
+  `NC_CLEAR_FOUND`. `NC_IK_NO_CONVERGENCE` does not prove a target unreachable, and
+  an indeterminate collision status is not clearance.
+- **`CLEAR` covers the listed pairs at that configuration, or along that one
+  motion.** The motion is the straight line in joint space with all joints moving
+  in proportion. Another trajectory between the same endpoints is not covered.
+- **The motion model may differ from the solving model.** Station widens its joint
+  limits to include a measured start that lies just outside the limits used for
+  solutions.
+- **Workspaces are scratch memory, one per thread.** `nc_clear_workspace` is
+  large; allocate it on the heap or statically, not on a small stack.
+- **The tip is part of the model.** To solve for a tool point, compose the offset
+  into `model.tip`. Collision shapes do not depend on it.
+
+[kinematics.rs](../../bin/station/src/kinematics.rs) in Station is a complete
+caller: it builds models from URDF, sets up the scene and pairs, and calls all
+three variants.
+
+Which of these guarantees are proved, and which are only tested, is in the
+[verification status table](#verification-status). At present the top-level
+functions `nc_ik_solve`, `nc_motion_check` and `nc_ik_solve_clear` are tested but
+have no proved contract.
 
 <a id="measured-ik-performance"></a>
 

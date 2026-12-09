@@ -1,0 +1,155 @@
+# Inverse kinematics with `station_py`
+
+A guide for AI agents, and people, that ask a running Station for joint positions
+that put a robot's tool at a target. Read it before sending the first command.
+
+**The solver answers questions. It never moves a robot.** A result is a list of
+joint values. Turning them into motor commands is a separate step that you perform
+and are responsible for.
+
+## What you need
+
+- A running Station with its TCP port open: `station --tcp` (port 8888). IK needs
+  no other flag.
+- This repository on `sys.path`, as in [example_kinematics.py](example_kinematics.py):
+  the client imports its message types from `target/gen_python`.
+
+```python
+from station_py import new_kinematics, new_station_client, read_models
+from target.gen_python.protobuf.station import kinematics
+
+client = await new_station_client("localhost", logger)
+models = await read_models(client)        # {"elrobot-follower": Model, ...}
+ik = await new_kinematics(client)         # ready when this returns
+
+result = await ik.solve("nc-lamp", [0.24367, 0.0, 0.30058])
+if result.get_status() == kinematics.Status.S_CONVERGED:
+    joints = result.get_joints()
+```
+
+Create one `Kinematics` helper per client and reuse it. Several `solve` calls may
+wait at the same time; each gets its own result.
+
+## Models
+
+`read_models` returns the catalogue. It takes about a second.
+
+| Model ID | Joints | Tip link (the solved frame) | Collision check |
+| --- | --- | --- | --- |
+| `elrobot-follower` | 7 | `Gripper_Base_v1_1` | Yes |
+| `elrobot-leader` | 7 | `Wrist_Roll_SO101_1` | No |
+| `nc-lamp` | 5 | `head` | No |
+| `so101-follower` | 5 | `gripperframe` | No |
+| `so101-leader` | 5 | `gripperframe` | No |
+
+For each model, `get_joints()` lists the joints in the order every joint array
+uses, with `get_name()`, `get_lower()` and `get_upper()`. `get_urdf()` is the URDF
+the model was built from. Do not hard-code joint counts or limits; read them.
+
+## Frames and units
+
+- **Positions are metres, angles are radians**, in the model's base link frame as
+  the URDF defines it.
+- **The target is the tip link's origin** unless you pass `tool_offset_m`.
+- **Orientation is a unit quaternion `[x, y, z, w]`** of the tip link. Leave it
+  out to solve for position only, which reaches more targets.
+
+For `elrobot-follower`:
+
+- The table is the plane `z = 0`. The arm faces `+Y` at its zero pose, and the
+  base yaw axis passes through `x = 0, y = 0.0425`.
+- The gripper's approach axis is the tip link's `+Y`.
+- To aim the centre of the closed jaw tips, pass
+  `tool_offset_m=[0.0018, 0.104, 0.0003]`.
+- The seven joints end at the wrist. The gripper's opening is an eighth motor
+  that the solver does not know about.
+
+## `solve` arguments
+
+| Argument | Meaning |
+| --- | --- |
+| `model_id` | An ID from the catalogue |
+| `position_m` | Three metres |
+| `quaternion_xyzw` | Optional orientation of the tip link |
+| `seed` | Optional starting guess, one value per joint. Pass the current joints to get a nearby solution |
+| `start` | The robot's current joints. Asks for a check of the whole motion from here, and replaces the default seed |
+| `avoid` | `A_SELF_AND_TABLE`, `A_SELF` or `A_NONE`. Leave it out for the model's default |
+| `tool_offset_m` | A point in the tip link's frame to use as the target point |
+| `timeout` | Seconds to wait for the result (default 10) |
+
+`seed` and `start` must lie within the joint limits. `start` may pass a limit by
+0.1 rad, because measured positions do.
+
+## Reading the result
+
+Every command gets exactly one result. Always check `get_status()` first.
+
+| Status | Meaning | What to do |
+| --- | --- | --- |
+| `S_CONVERGED` | `get_joints()` reaches the target within 3 mm, and within 2° if an orientation was given | Use the joints |
+| `S_COLLISION` | Solutions exist, but none passed the collision check. `get_collision()` names the two parts that blocked the best one | Choose another target, orientation or approach. Do not retry unchanged |
+| `S_NO_CONVERGENCE` | No accepted solution was found. This does not prove the target is unreachable | Try position only, a different seed, or a closer target |
+| `S_NUMERIC_FAILURE` | The solver could not compute | Report it; do not retry in a loop |
+| `S_REJECTED` | The command was invalid. `get_error()` says why | Fix the request |
+| `S_BUSY` | More than 32 commands were waiting | Wait briefly and send it again |
+
+`get_joints()` is empty for every status except `S_CONVERGED`.
+`get_collision_checked()` and `get_path_checked()` say which checks actually ran.
+A `KinematicsTimeout` means no result arrived; Station may be down.
+
+## Collision checks
+
+Only `elrobot-follower` has collision shapes. For it, the default is to return
+only solutions where the arm touches neither itself nor the table.
+
+- **Without `start`, only the final configuration is checked.** The way there is
+  not.
+- **With `start`, the whole straight joint-space motion is checked**, and
+  `get_path_checked()` is true. When that motion is blocked, `get_collision_at()`
+  says where, from 0 at the start to 1 at the solution.
+- **The checked motion is the one where all joints move in proportion**, each
+  covering the same fraction of its travel at every moment. Sending every motor
+  its goal at one common speed is a different motion and is not covered.
+- **The check knows the arm and the table. Nothing else.** Objects on the table, a
+  held load and cables are invisible to it. Plan around them yourself.
+- An arm resting on the table may start in contact of up to 5 mm. It must then
+  move away on the side it started.
+- Motions that pass within 0.1 mm of contact may be refused.
+- With the check on, three joints use slightly narrower ranges than the catalogue
+  lists, to keep neighbouring parts apart.
+
+Other models accept only `A_NONE` or the default, and `start` is rejected for
+them.
+
+## From joints to the robot
+
+The joint values are URDF angles. Motors take calibrated steps, and the mapping
+between the two differs per arm. Neither this client's kinematics helpers nor
+Station's solver do that conversion.
+
+## Rules for agents
+
+1. **Solve first, move later, and only move when the user asked for motion.**
+2. **Pass `start` whenever a real arm will move**, with joints read from the arm
+   just before. A solution found without `start` says nothing about the way there.
+3. **Read the current joints before every move.** A stale `start` checks a motion
+   the arm will not make.
+4. **Treat `S_COLLISION` and `S_NO_CONVERGENCE` as answers**, not as errors to
+   retry. Change the request.
+5. **Do not disable the check to get a solution.** `A_NONE` is for models without
+   shapes and for analysis, not for a way around `S_COLLISION`.
+6. **Approach objects in two moves**: a pose a few centimetres short along the
+   approach axis, then a short straight move in. The solver cannot see the object.
+7. **One command at a time per arm.** Wait for the result before deciding the next
+   step.
+
+## Known limits
+
+- A `seed`, `start`, `position_m` or `tool_offset_m` list with exactly one value
+  cannot be sent: the generated encoder fails on it. No built-in model has fewer
+  than five joints.
+- If Station runs with `--normfs-persistence-mode memory-only`, `read_models`
+  misses the first model, because the first entry of a queue cannot be read back
+  in that mode.
+- Collision checking in the C core is only partly proved. See the
+  [kinematics README](../kinematics/README.md#verification-status).
