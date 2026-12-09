@@ -36,3 +36,6 @@
       \prover("alt-ergo","z3","cvc5",30);
 */
 /*@ proof motion_ready: pair_ready; */
+/* Alt-Ergo needs 3-5 s for each part, too close to motion_default's first 5 s under load. */
+/*@ strategy motion_long: \prover("alt-ergo","z3","cvc5",60); */
+/*@ proof motion_long: trace_next; */
