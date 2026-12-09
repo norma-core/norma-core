@@ -10,6 +10,22 @@
 */
 /*@ strategy solver_frame:
       \prover("alt-ergo","z3","cvc5",3),
+      \tactic("Wp.unfold", \ingoal(P_solve_state_ok((..))), \children(solver_frame)),
+      \tactic("Wp.unfold", \ingoal(P_solve_modelled((..))), \children(solver_frame)),
+      \tactic("Wp.unfold", \ingoal(P_solve_cost_valid((..))), \children(solver_frame)),
+      \tactic("Wp.unfold", \ingoal(P_solve_state_init((..))), \children(solver_frame)),
+      \tactic("Wp.unfold", \ingoal(P_solve_stepped((..))), \children(solver_frame)),
+      \tactic("Wp.unfold", \ingoal(P_search_evaluated((..))), \children(solver_frame)),
+      \tactic("Wp.unfold", \ingoal(P_search_reused((..))), \children(solver_frame)),
+      \tactic("Wp.unfold", \ingoal(P_control_out_init((..))), \children(solver_frame)),
+      \tactic("Wp.unfold", \incontext(h:P_solve_state_ok((..))), \select(h), \children(solver_frame)),
+      \tactic("Wp.unfold", \incontext(h:P_solve_modelled((..))), \select(h), \children(solver_frame)),
+      \tactic("Wp.unfold", \incontext(h:P_solve_cost_valid((..))), \select(h), \children(solver_frame)),
+      \tactic("Wp.unfold", \incontext(h:P_solve_state_init((..))), \select(h), \children(solver_frame)),
+      \tactic("Wp.unfold", \incontext(h:P_solve_stepped((..))), \select(h), \children(solver_frame)),
+      \tactic("Wp.unfold", \incontext(h:P_search_evaluated((..))), \select(h), \children(solver_frame)),
+      \tactic("Wp.unfold", \incontext(h:P_search_reused((..))), \select(h), \children(solver_frame)),
+      \tactic("Wp.unfold", \incontext(h:P_control_out_init((..))), \select(h), \children(solver_frame)),
       \tactic("Wp.unfold", \ingoal(P_ldl_done((..))), \children(solver_frame)),
       \tactic("Wp.unfold", \ingoal(P_ldl_forward((..))), \children(solver_frame)),
       \tactic("Wp.unfold", \ingoal(P_ldl_pivots((..))), \children(solver_frame)),
@@ -106,3 +122,19 @@
       \prover("alt-ergo","z3","cvc5",30);
 */
 /*@ proof solve_pose_quality_use: solve_frame_origin_quality; */
+
+/* nc_ik_solve's phases: each goal is one clause, so dropping unrelated
+ * hypotheses before the provers is enough; the input frame is unfolded and
+ * split first, as each of its parts is a separate quantified fact. */
+/*@ strategy solve_phase_leaf:
+      \prover("alt-ergo","z3","cvc5",5),
+      \tactic("Wp.filter", \children(solve_phase_finish)),
+      \prover("alt-ergo","z3","cvc5",20);
+*/
+/*@ strategy solve_phase_finish: \prover("alt-ergo","z3","cvc5",20); */
+/*@ strategy solve_phase:
+      \prover("alt-ergo","z3","cvc5",3),
+      \tactic("Wp.unfold", \ingoal(P_solve_kept((..))), \children(solve_phase)),
+      \tactic("Wp.split", \goal(g), \children(solve_phase_leaf)),
+      solve_phase_leaf;
+*/
