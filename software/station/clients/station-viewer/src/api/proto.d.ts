@@ -1386,6 +1386,9 @@ export namespace kinematics {
 
         /** Model comment */
         comment?: (string|null);
+
+        /** Model webPath */
+        webPath?: (string|null);
     }
 
     /** Represents a Model. */
@@ -1423,6 +1426,9 @@ export namespace kinematics {
 
         /** Model comment. */
         public comment: string;
+
+        /** Model webPath. */
+        public webPath: string;
 
         /**
          * Creates a new Model instance using the specified properties.

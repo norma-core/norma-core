@@ -46,6 +46,10 @@ Each model says what its target point is: `get_comment()` in words, and
 `get_tip_point_m()` as a point in the tip link's frame. For the lamp it is the centre of
 the light, which shines along the head's -z; for the others it is the tip link's origin.
 
+`get_web_path()` is where Station's web interface (`--web`) serves that same URDF, with
+its meshes beside it, for example `/devices/lamp/nc_lamp.urdf`. A viewer can use it to
+draw the model the solver solves for.
+
 For each model, `get_joints()` lists the joints in the order every joint array
 uses, with `get_name()`, `get_lower()` and `get_upper()`. `get_urdf()` is the URDF
 the model was built from. Do not hard-code joint counts or limits; read them.

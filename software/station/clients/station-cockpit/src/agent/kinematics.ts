@@ -74,6 +74,7 @@ function modelGiven(model: KinematicsModel): Record<string, unknown> {
     tipLink: model.tipLink,
     tipPoint: { x: model.tipPoint[0], y: model.tipPoint[1], z: model.tipPoint[2] },
     comment: model.comment,
+    webPath: model.webPath,
     collisionChecked: model.collisionChecked,
     joints: model.joints.map((joint) => ({
       name: joint.name,

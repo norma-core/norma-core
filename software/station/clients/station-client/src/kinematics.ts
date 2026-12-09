@@ -52,6 +52,8 @@ export interface KinematicsModel {
   tipPoint: [number, number, number];
   /** What the point is and how the tip link's axes lie, in the station's words. */
   comment: string;
+  /** Where the station's web interface serves the model's URDF, its meshes beside it: `/devices/lamp/nc_lamp.urdf`. Empty where it serves none. */
+  webPath: string;
   /** Whether the station has collision shapes for it. Without them only "none" may be asked to be avoided. */
   collisionChecked: boolean;
   /** In the order every joint array of a command and a result uses. */
@@ -137,6 +139,7 @@ function modelOf(model: kinematics.IModel): KinematicsModel {
     tipLink: model.tipLink ?? '',
     tipPoint: [model.tipPointM?.[0] ?? 0, model.tipPointM?.[1] ?? 0, model.tipPointM?.[2] ?? 0],
     comment: model.comment ?? '',
+    webPath: model.webPath ?? '',
     collisionChecked: model.collisionChecked ?? false,
     joints: (model.joints ?? []).map((joint) => ({
       name: joint.name ?? '',

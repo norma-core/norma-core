@@ -24,6 +24,8 @@ struct Builtin {
     id: &'static str,
     base_link: &'static str,
     tip_link: &'static str,
+    /// Where Station's web interface serves this same URDF, with its meshes beside it.
+    web_path: &'static str,
     /// The point a target places, in the tip link's frame.
     tip_point: [f64; 3],
     /// What that point is and how the tip link's axes lie, for whoever chooses a target.
@@ -39,6 +41,7 @@ const LIGHT_CENTRE: [f64; 3] = [0.005, 0., -0.0895];
 const BUILTINS: [Builtin; 5] = [
     Builtin {
         id: "elrobot-follower",
+        web_path: "/devices/elrobot/elrobot_follower.urdf",
         base_link: "base_link",
         tip_link: "Gripper_Base_v1_1",
         tip_point: [0.; 3],
@@ -50,6 +53,7 @@ const BUILTINS: [Builtin; 5] = [
     },
     Builtin {
         id: "elrobot-leader",
+        web_path: "/devices/elrobot/elrobot_leader.urdf",
         base_link: "base_link",
         tip_link: "Wrist_Roll_SO101_1",
         tip_point: [0.; 3],
@@ -59,6 +63,7 @@ const BUILTINS: [Builtin; 5] = [
     },
     Builtin {
         id: "nc-lamp",
+        web_path: "/devices/lamp/nc_lamp.urdf",
         base_link: "base_link",
         tip_link: "head",
         tip_point: LIGHT_CENTRE,
@@ -68,6 +73,7 @@ const BUILTINS: [Builtin; 5] = [
     },
     Builtin {
         id: "so101-follower",
+        web_path: "/devices/so101/so101_robot_follower.urdf",
         base_link: "base",
         tip_link: "gripperframe",
         tip_point: [0.; 3],
@@ -79,6 +85,7 @@ const BUILTINS: [Builtin; 5] = [
     },
     Builtin {
         id: "so101-leader",
+        web_path: "/devices/so101/so101_robot_leader.urdf",
         base_link: "base",
         tip_link: "gripperframe",
         tip_point: [0.; 3],
@@ -307,6 +314,7 @@ pub struct ModelInfo {
     tip_link: &'static str,
     tip_point: [f64; 3],
     comment: &'static str,
+    web_path: &'static str,
     collision_checked: bool,
     joints: Vec<JointInfo>,
 }
@@ -569,6 +577,7 @@ impl Model {
                 tip_link: entry.tip_link,
                 tip_point: entry.tip_point,
                 comment: entry.comment,
+                web_path: entry.web_path,
                 collision_checked: collision.is_some(),
                 joints,
             },
@@ -863,6 +872,18 @@ mod tests {
     use super::*;
 
     #[test]
+    fn serves_each_model_on_the_web_as_the_solver_holds_it() {
+        let public = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../clients/station-viewer/public");
+        for entry in &BUILTINS {
+            let served =
+                std::fs::read_to_string(public.join(entry.web_path.trim_start_matches('/')))
+                    .unwrap_or_else(|error| panic!("{}: {error}", entry.web_path));
+            assert_eq!(served, entry.urdf, "{}", entry.id);
+        }
+    }
+
+    #[test]
     fn preloads_all_builtin_chains_and_solves_known_positions() {
         let catalogue = Catalogue::load().unwrap();
         let models = [
@@ -1138,6 +1159,7 @@ mod tests {
     fn folds_fixed_transforms_in_urdf_order() {
         let entry = Builtin {
             id: "fixture",
+            web_path: "",
             base_link: "base",
             tip_link: "tip",
             tip_point: [0.; 3],

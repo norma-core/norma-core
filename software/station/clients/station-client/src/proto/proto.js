@@ -4716,6 +4716,7 @@ export const kinematics = $root.kinematics = (() => {
          * @property {string|null} [urdf] Model urdf
          * @property {Array.<number>|null} [tipPointM] Model tipPointM
          * @property {string|null} [comment] Model comment
+         * @property {string|null} [webPath] Model webPath
          */
 
         /**
@@ -4808,6 +4809,14 @@ export const kinematics = $root.kinematics = (() => {
         Model.prototype.comment = "";
 
         /**
+         * Model webPath.
+         * @member {string} webPath
+         * @memberof kinematics.Model
+         * @instance
+         */
+        Model.prototype.webPath = "";
+
+        /**
          * Creates a new Model instance using the specified properties.
          * @function create
          * @memberof kinematics.Model
@@ -4858,6 +4867,8 @@ export const kinematics = $root.kinematics = (() => {
             }
             if (message.comment != null && Object.hasOwnProperty.call(message, "comment"))
                 writer.uint32(/* id 9, wireType 2 =*/74).string(message.comment);
+            if (message.webPath != null && Object.hasOwnProperty.call(message, "webPath"))
+                writer.uint32(/* id 10, wireType 2 =*/82).string(message.webPath);
             return writer;
         };
 
@@ -4959,6 +4970,10 @@ export const kinematics = $root.kinematics = (() => {
                         message.comment = reader.string();
                         break;
                     }
+                case 10: {
+                        message.webPath = reader.string();
+                        break;
+                    }
                 default:
                     reader.skipType(tag & 7, long);
                     break;
@@ -5040,6 +5055,9 @@ export const kinematics = $root.kinematics = (() => {
             if (message.comment != null && Object.hasOwnProperty.call(message, "comment"))
                 if (!$util.isString(message.comment))
                     return "comment: string expected";
+            if (message.webPath != null && Object.hasOwnProperty.call(message, "webPath"))
+                if (!$util.isString(message.webPath))
+                    return "webPath: string expected";
             return null;
         };
 
@@ -5092,6 +5110,8 @@ export const kinematics = $root.kinematics = (() => {
             }
             if (object.comment != null)
                 message.comment = String(object.comment);
+            if (object.webPath != null)
+                message.webPath = String(object.webPath);
             return message;
         };
 
@@ -5124,6 +5144,7 @@ export const kinematics = $root.kinematics = (() => {
                 object.collisionChecked = false;
                 object.urdf = "";
                 object.comment = "";
+                object.webPath = "";
             }
             if (message.id != null && Object.hasOwnProperty.call(message, "id"))
                 object.id = message.id;
@@ -5149,6 +5170,8 @@ export const kinematics = $root.kinematics = (() => {
             }
             if (message.comment != null && Object.hasOwnProperty.call(message, "comment"))
                 object.comment = message.comment;
+            if (message.webPath != null && Object.hasOwnProperty.call(message, "webPath"))
+                object.webPath = message.webPath;
             return object;
         };
 

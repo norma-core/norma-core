@@ -292,7 +292,7 @@ export const METHODS = {
   'kinematics.models': {
     params: 'nothing; the site travels beside the call',
     what:
-      'the models the site\'s station solves inverse kinematics for: each by its id, with its joints by name in the order of its description and the range of each (degrees for one that turns, metres for one that slides), the link that is its tip, the point of that link a place is for (`tipPoint`, with the station\'s words on what it is and how the link\'s axes lie, `comment`: a lamp\'s is the centre of its light), and whether the station has shapes to check it against itself and its table (`collisionChecked`). ' +
+      'the models the site\'s station solves inverse kinematics for: each by its id, with its joints by name in the order of its description and the range of each (degrees for one that turns, metres for one that slides), the link that is its tip, the point of that link a place is for (`tipPoint`, with the station\'s words on what it is and how the link\'s axes lie, `comment`: a lamp\'s is the centre of its light), where the station\'s web interface serves its description (`webPath`), and whether the station has shapes to check it against itself and its table (`collisionChecked`). ' +
       'A model is a robot\'s description as the station holds it, not a robot of the bench: the one that is a robot there has its joints\' names. A station without the solver has none',
   },
   'kinematics.solve': {

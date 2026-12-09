@@ -729,6 +729,7 @@ class Model:
     urdf: typing.Optional[bytes] = None
     tip_point_m: typing.Optional[list[float]] = None
     comment: typing.Optional[bytes] = None
+    web_path: typing.Optional[bytes] = None
 
     def calc_protobuf_size(self) -> int:
         res = 0
@@ -772,6 +773,10 @@ class Model:
                 res += 1 + (((packed_size | 1).bit_length() + 6) // 7) + packed_size
         if self.comment is not None and len(self.comment) > 0:
             bytes_len = len(self.comment)
+            bytes_len_size = ((bytes_len | 1).bit_length() + 6) // 7
+            res += 1 + bytes_len_size + bytes_len
+        if self.web_path is not None and len(self.web_path) > 0:
+            bytes_len = len(self.web_path)
             bytes_len_size = ((bytes_len | 1).bit_length() + 6) // 7
             res += 1 + bytes_len_size + bytes_len
         return res
@@ -818,6 +823,8 @@ class Model:
                     target.append_float64_without_tag(v)
         if self.comment is not None and len(self.comment) > 0:
             target.append_bytes(b'J', self.comment.encode('utf-8'))
+        if self.web_path is not None and len(self.web_path) > 0:
+            target.append_bytes(b'R', self.web_path.encode('utf-8'))
 
 
 class ModelReader:
@@ -832,6 +839,7 @@ class ModelReader:
         self._tip_point_m_offsets: typing.Optional[list[int]] = None
         self._tip_point_m_wires: typing.Optional[list[gremlin.ProtoWireType]] = None
         self._comment: typing.Optional[str] = None
+        self._web_path: typing.Optional[str] = None
 
         if not src:
             return
@@ -888,6 +896,10 @@ class ModelReader:
                     result = self._buf.read_bytes_view(offset)
                     offset += result.size
                     self._comment = result.value.tobytes().decode('utf-8')
+                case 10:
+                    result = self._buf.read_bytes_view(offset)
+                    offset += result.size
+                    self._web_path = result.value.tobytes().decode('utf-8')
                 case _:
                     offset = self._buf.skip_data(offset, tag.wire)
 
@@ -938,6 +950,9 @@ class ModelReader:
 
     def get_comment(self) -> str:
         return self._comment if self._comment is not None else ''
+
+    def get_web_path(self) -> str:
+        return self._web_path if self._web_path is not None else ''
 
 
 @dataclasses.dataclass
