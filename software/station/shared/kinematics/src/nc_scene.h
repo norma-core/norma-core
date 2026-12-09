@@ -84,6 +84,27 @@
               x,y,z,u_norm,dot_error,polar_error,nominal,translation);
 */
 
+/* Shape parameters that shape_valid accepts. */
+/*@ predicate shape_extent(double v) = \is_finite(v) && 0 <= v <= 1e6;
+    predicate shape_coordinate_vector{L}(double *v) =
+        \is_finite(v[0]) && -1e6 <= v[0] <= 1e6 &&
+        \is_finite(v[1]) && -1e6 <= v[1] <= 1e6 &&
+        \is_finite(v[2]) && -1e6 <= v[2] <= 1e6;
+    predicate shape_parameters_numeric{L}(nc_shape *s) =
+        ((s->kind == NC_SPHERE || s->kind == NC_CAPSULE) &&
+            shape_coordinate_vector(s->a+0) && shape_coordinate_vector(s->b+0) &&
+            shape_extent(s->radius)) ||
+        (s->kind == NC_BOX &&
+            (\forall integer j; 0 <= j < 3 ==> shape_extent(s->half_extents[j]))) ||
+        (s->kind == NC_CYLINDER && shape_extent(s->radius) && shape_extent(s->half_extents[2])) ||
+        (s->kind == NC_CONVEX &&
+            (\forall integer row; 0 <= row < s->mesh.vertex_count ==>
+                shape_coordinate_vector(s->mesh.vertices[row]+0)));
+    predicate shape_parameters_valid{L}(nc_shape *s) =
+        shape_parameters_numeric(s) &&
+        (s->kind == NC_CONVEX ==> readable_convex_vertices(s));
+*/
+
 /* Evidence for one placed shape. The pose is a value because the next pair reuses the buffers.
    World shapes use their stored pose. Attached shapes compose the link computed by forward
    kinematics with the local pose, and the two allowances bound the error of that chain. */
