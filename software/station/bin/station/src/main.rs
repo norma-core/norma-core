@@ -408,6 +408,8 @@ fn queue_rules() -> &'static [QueueRule] {
         ("*/*/inference", Active, Raw, false, false),
         ("*/system/rx", Active, Zstd, true, false),
         ("*/st3215/meta", Active, Zstd, true, false),
+        // One record holds every built-in URDF.
+        ("*/kinematics/models", Active, Zstd, true, false),
         // Streams.
         ("*/st3215/rx", Active, Zstd, true, false),
         ("*/st3215/tx", Active, Zstd, true, false),
@@ -434,7 +436,6 @@ fn queue_rules() -> &'static [QueueRule] {
         ("*/main", Passive, Zstd, true, false),
         ("*/startups", Passive, Zstd, true, false),
         ("*/inference-tags/rx", Passive, Zstd, true, false),
-        ("*/kinematics/models", Passive, Zstd, true, false),
         ("*/motors_mirroring/modes", Passive, Zstd, true, false),
         ("*/wifi-lamp/*/rx", Passive, Zstd, true, false),
         ("*/wifi-lamp/tx", Passive, Zstd, true, false),
@@ -1712,6 +1713,7 @@ mod tests {
             "/inst123/dmesg/rx",
             "/inst123/system/rx",
             "/inst123/st3215/meta",
+            "/inst123/kinematics/models",
             "/inst123/inference-states",
             "/inst123/inference/normvla",
             "/inst123/inference/mirroring",
@@ -1744,7 +1746,6 @@ mod tests {
             "/inst123/startups",
             "/inst123/inference-tags/rx",
             "/inst123/motors_mirroring/modes",
-            "/inst123/kinematics/models",
             "/inst123/wifi-lamp/192.168.0.56/rx",
             "/inst123/wifi-lamp/tx",
             "/inst123/usbvideo/tx",

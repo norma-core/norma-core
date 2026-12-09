@@ -72,18 +72,22 @@ message Joint {
     double    upper = 4;
 }
 
-// Stored in the kinematics/models queue (QDT_KINEMATICS_MODELS). Station writes every model
-// once per start; entries with the latest app_start_id are the current catalogue.
 message Model {
+    string id                = 1;
+    string name              = 2;
+    string base_link         = 3;
+    string tip_link          = 4;
+    bool   collision_checked = 5;
+    repeated Joint joints    = 6;
+    string urdf              = 7; // the XML used to prepare the model
+}
+
+// Stored in the kinematics/models queue (QDT_KINEMATICS_MODELS). The last entry is the
+// current catalogue. Station adds one at start only if its models differ from that entry.
+message Catalogue {
     uint64 monotonic_stamp_ns = 1;
     uint64 local_stamp_ns     = 2;
     uint64 app_start_id       = 3;
 
-    string id                = 10;
-    string name              = 11;
-    string base_link         = 12;
-    string tip_link          = 13;
-    bool   collision_checked = 14;
-    repeated Joint joints    = 15;
-    string urdf              = 16; // the XML used to prepare the model
+    repeated Model models = 10;
 }

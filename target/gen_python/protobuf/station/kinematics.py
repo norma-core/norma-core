@@ -667,9 +667,6 @@ class JointReader:
 @dataclasses.dataclass
 class Model:
     # fields
-    monotonic_stamp_ns: int = 0
-    local_stamp_ns: int = 0
-    app_start_id: int = 0
     id: typing.Optional[bytes] = None
     name: typing.Optional[bytes] = None
     base_link: typing.Optional[bytes] = None
@@ -680,12 +677,6 @@ class Model:
 
     def calc_protobuf_size(self) -> int:
         res = 0
-        if self.monotonic_stamp_ns != 0:
-            res += 1 + gremlin.sizes.size_varint(self.monotonic_stamp_ns)
-        if self.local_stamp_ns != 0:
-            res += 1 + gremlin.sizes.size_varint(self.local_stamp_ns)
-        if self.app_start_id != 0:
-            res += 1 + gremlin.sizes.size_varint(self.app_start_id)
         if self.id is not None and len(self.id) > 0:
             bytes_len = len(self.id)
             bytes_len_size = ((bytes_len | 1).bit_length() + 6) // 7
@@ -716,7 +707,7 @@ class Model:
         if self.urdf is not None and len(self.urdf) > 0:
             bytes_len = len(self.urdf)
             bytes_len_size = ((bytes_len | 1).bit_length() + 6) // 7
-            res += 2 + bytes_len_size + bytes_len
+            res += 1 + bytes_len_size + bytes_len
         return res
 
     def encode(self) -> bytes:
@@ -729,40 +720,31 @@ class Model:
         return bytes(buf)
 
     def encode_to(self, target: typing.Union[gremlin.Writer, gremlin.StreamingWriter]):
-        if self.monotonic_stamp_ns != 0:
-            target.append_uint64(b'\x08', self.monotonic_stamp_ns)
-        if self.local_stamp_ns != 0:
-            target.append_uint64(b'\x10', self.local_stamp_ns)
-        if self.app_start_id != 0:
-            target.append_uint64(b'\x18', self.app_start_id)
         if self.id is not None and len(self.id) > 0:
-            target.append_bytes(b'R', self.id.encode('utf-8'))
+            target.append_bytes(b'\n', self.id.encode('utf-8'))
         if self.name is not None and len(self.name) > 0:
-            target.append_bytes(b'Z', self.name.encode('utf-8'))
+            target.append_bytes(b'\x12', self.name.encode('utf-8'))
         if self.base_link is not None and len(self.base_link) > 0:
-            target.append_bytes(b'b', self.base_link.encode('utf-8'))
+            target.append_bytes(b'\x1a', self.base_link.encode('utf-8'))
         if self.tip_link is not None and len(self.tip_link) > 0:
-            target.append_bytes(b'j', self.tip_link.encode('utf-8'))
+            target.append_bytes(b'"', self.tip_link.encode('utf-8'))
         if self.collision_checked:
-            target.append_bool(b'p', self.collision_checked)
+            target.append_bool(b'(', self.collision_checked)
         if self.joints is not None:
             for v in self.joints:
                 if v is not None:
                     size = v.calc_protobuf_size()
-                    target.append_bytes_size_with_tag(b'z', size)
+                    target.append_bytes_size_with_tag(b'2', size)
                     v.encode_to(target)
                 else:
-                    target.append_bytes_size_with_tag(b'z', 0)
+                    target.append_bytes_size_with_tag(b'2', 0)
         
         if self.urdf is not None and len(self.urdf) > 0:
-            target.append_bytes(b'\x82\x01', self.urdf.encode('utf-8'))
+            target.append_bytes(b':', self.urdf.encode('utf-8'))
 
 
 class ModelReader:
     def __init__(self, src: memoryview):
-        self._monotonic_stamp_ns: int = 0
-        self._local_stamp_ns: int = 0
-        self._app_start_id: int = 0
         self._id: typing.Optional[str] = None
         self._name: typing.Optional[str] = None
         self._base_link: typing.Optional[str] = None
@@ -780,59 +762,38 @@ class ModelReader:
             offset += tag.size
             match tag.number:
                 case 1:
-                    result = self._buf.read_uint64(offset)
-                    offset += result.size
-                    self._monotonic_stamp_ns = result.value
-                case 2:
-                    result = self._buf.read_uint64(offset)
-                    offset += result.size
-                    self._local_stamp_ns = result.value
-                case 3:
-                    result = self._buf.read_uint64(offset)
-                    offset += result.size
-                    self._app_start_id = result.value
-                case 10:
                     result = self._buf.read_bytes_view(offset)
                     offset += result.size
                     self._id = result.value.tobytes().decode('utf-8')
-                case 11:
+                case 2:
                     result = self._buf.read_bytes_view(offset)
                     offset += result.size
                     self._name = result.value.tobytes().decode('utf-8')
-                case 12:
+                case 3:
                     result = self._buf.read_bytes_view(offset)
                     offset += result.size
                     self._base_link = result.value.tobytes().decode('utf-8')
-                case 13:
+                case 4:
                     result = self._buf.read_bytes_view(offset)
                     offset += result.size
                     self._tip_link = result.value.tobytes().decode('utf-8')
-                case 14:
+                case 5:
                     result = self._buf.read_bool(offset)
                     offset += result.size
                     self._collision_checked = result.value
-                case 15:
+                case 6:
                     result = self._buf.read_bytes_view(offset)
                     offset += result.size
                     if self._joints_bufs is None:
                         self._joints_bufs = []
                     self._joints_bufs.append(result.value)
             
-                case 16:
+                case 7:
                     result = self._buf.read_bytes_view(offset)
                     offset += result.size
                     self._urdf = result.value.tobytes().decode('utf-8')
                 case _:
                     offset = self._buf.skip_data(offset, tag.wire)
-
-    def get_monotonic_stamp_ns(self) -> int:
-        return self._monotonic_stamp_ns
-
-    def get_local_stamp_ns(self) -> int:
-        return self._local_stamp_ns
-
-    def get_app_start_id(self) -> int:
-        return self._app_start_id
 
     def get_id(self) -> str:
         return self._id if self._id is not None else ''
@@ -860,5 +821,115 @@ class ModelReader:
 
     def get_urdf(self) -> str:
         return self._urdf if self._urdf is not None else ''
+
+
+@dataclasses.dataclass
+class Catalogue:
+    # fields
+    monotonic_stamp_ns: int = 0
+    local_stamp_ns: int = 0
+    app_start_id: int = 0
+    models: list[Model | None] | None = None
+
+    def calc_protobuf_size(self) -> int:
+        res = 0
+        if self.monotonic_stamp_ns != 0:
+            res += 1 + gremlin.sizes.size_varint(self.monotonic_stamp_ns)
+        if self.local_stamp_ns != 0:
+            res += 1 + gremlin.sizes.size_varint(self.local_stamp_ns)
+        if self.app_start_id != 0:
+            res += 1 + gremlin.sizes.size_varint(self.app_start_id)
+        if self.models is not None:
+            for v in self.models:
+                res += 1
+                if v is not None:
+                    size = v.calc_protobuf_size()
+                    res += (((size | 1).bit_length() + 6) // 7) + size
+                else:
+                    res += 1
+        
+        return res
+
+    def encode(self) -> bytes:
+        size = self.calc_protobuf_size()
+        if size == 0:
+            return b''
+        buf = bytearray(size)
+        writer = gremlin.Writer(buf)
+        self.encode_to(writer)
+        return bytes(buf)
+
+    def encode_to(self, target: typing.Union[gremlin.Writer, gremlin.StreamingWriter]):
+        if self.monotonic_stamp_ns != 0:
+            target.append_uint64(b'\x08', self.monotonic_stamp_ns)
+        if self.local_stamp_ns != 0:
+            target.append_uint64(b'\x10', self.local_stamp_ns)
+        if self.app_start_id != 0:
+            target.append_uint64(b'\x18', self.app_start_id)
+        if self.models is not None:
+            for v in self.models:
+                if v is not None:
+                    size = v.calc_protobuf_size()
+                    target.append_bytes_size_with_tag(b'R', size)
+                    v.encode_to(target)
+                else:
+                    target.append_bytes_size_with_tag(b'R', 0)
+        
+
+
+class CatalogueReader:
+    def __init__(self, src: memoryview):
+        self._monotonic_stamp_ns: int = 0
+        self._local_stamp_ns: int = 0
+        self._app_start_id: int = 0
+        self._models_bufs: list[memoryview] | None = None
+
+        if not src:
+            return
+        self._buf = gremlin.Reader(src)
+        offset = 0
+        while offset < len(src):
+            tag = self._buf.read_tag_at(offset)
+            offset += tag.size
+            match tag.number:
+                case 1:
+                    result = self._buf.read_uint64(offset)
+                    offset += result.size
+                    self._monotonic_stamp_ns = result.value
+                case 2:
+                    result = self._buf.read_uint64(offset)
+                    offset += result.size
+                    self._local_stamp_ns = result.value
+                case 3:
+                    result = self._buf.read_uint64(offset)
+                    offset += result.size
+                    self._app_start_id = result.value
+                case 10:
+                    result = self._buf.read_bytes_view(offset)
+                    offset += result.size
+                    if self._models_bufs is None:
+                        self._models_bufs = []
+                    self._models_bufs.append(result.value)
+            
+                case _:
+                    offset = self._buf.skip_data(offset, tag.wire)
+
+    def get_monotonic_stamp_ns(self) -> int:
+        return self._monotonic_stamp_ns
+
+    def get_local_stamp_ns(self) -> int:
+        return self._local_stamp_ns
+
+    def get_app_start_id(self) -> int:
+        return self._app_start_id
+
+    def get_models(self) -> list[ModelReader]:
+        if self._models_bufs is not None:
+            result: list[ModelReader] = []
+            for buf in self._models_bufs:
+                result.append(ModelReader(buf))
+            return result
+        return []
+    
 
 

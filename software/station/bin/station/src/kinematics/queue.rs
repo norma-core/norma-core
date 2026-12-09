@@ -30,7 +30,7 @@ struct Results {
     runtime: tokio::runtime::Handle,
 }
 
-/// Publishes the catalogue and answers `STC_KINEMATICS_COMMAND` commands.
+/// Records the catalogue if it changed and answers `STC_KINEMATICS_COMMAND` commands.
 pub async fn start(normfs: &Arc<NormFS>, engine: &impl StationEngine) -> Result<()> {
     let catalogue = Arc::new(Catalogue::load()?);
     let models_queue_id = normfs.resolve(MODELS_QUEUE_ID);
@@ -38,15 +38,7 @@ pub async fn start(normfs: &Arc<NormFS>, engine: &impl StationEngine) -> Result<
         .ensure_queue_exists_for_write(&models_queue_id)
         .await?;
     engine.register_queue(&models_queue_id, QueueDataType::QdtKinematicsModels, vec![]);
-    for model in catalogue.models() {
-        normfs
-            .enqueue_timeout(
-                &models_queue_id,
-                Bytes::from(model_record(model).encode_to_vec()),
-                STARTUP_WRITE_TIMEOUT,
-            )
-            .await?;
-    }
+    record_catalogue(normfs, &catalogue, &models_queue_id).await?;
 
     let results = Arc::new(Results {
         normfs: normfs.clone(),
@@ -94,6 +86,43 @@ pub async fn start(normfs: &Arc<NormFS>, engine: &impl StationEngine) -> Result<
         }),
     )?;
     Ok(())
+}
+
+/// Appends the catalogue unless the last one stored has the same models.
+async fn record_catalogue(
+    normfs: &NormFS,
+    catalogue: &Catalogue,
+    models_queue_id: &normfs::QueueId,
+) -> Result<()> {
+    let models: Vec<_> = catalogue.models().map(model_record).collect();
+    if last_models(normfs, models_queue_id).await.as_ref() != Some(&models) {
+        let record = proto::Catalogue {
+            monotonic_stamp_ns: normfs_time::monotonic_stamp_ns(),
+            local_stamp_ns: normfs_time::local_stamp_ns(),
+            app_start_id: normfs_time::app_start_id(),
+            models,
+        };
+        normfs
+            .enqueue_timeout(
+                models_queue_id,
+                Bytes::from(record.encode_to_vec()),
+                STARTUP_WRITE_TIMEOUT,
+            )
+            .await?;
+    }
+    Ok(())
+}
+
+/// The models of the last catalogue in the queue, if it has one that can be read.
+async fn last_models(normfs: &NormFS, queue_id: &normfs::QueueId) -> Option<Vec<proto::Model>> {
+    let (entries, mut last) = tokio::sync::mpsc::channel(1);
+    let position = normfs::ReadPosition::ShiftFromTail(normfs::UintN::one());
+    if let Err(e) = normfs.read(queue_id, position, 1, 1, entries).await {
+        log::debug!("No stored kinematics catalogue: {e:?}");
+        return None;
+    }
+    let entry = last.recv().await?;
+    Some(proto::Catalogue::decode(entry.data.as_ref()).ok()?.models)
 }
 
 /// Called from a subscriber callback; must not block.
@@ -223,9 +252,6 @@ fn result_record(command_id: Bytes, response: SolveResponse) -> proto::Result {
 fn model_record(model: &Model) -> proto::Model {
     let info = &model.info;
     proto::Model {
-        monotonic_stamp_ns: normfs_time::monotonic_stamp_ns(),
-        local_stamp_ns: normfs_time::local_stamp_ns(),
-        app_start_id: normfs_time::app_start_id(),
         id: info.id.to_owned(),
         name: info.name.clone(),
         base_link: info.base_link.to_owned(),
@@ -270,7 +296,7 @@ impl Results {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use normfs::{NormFsSettings, Persist, QueueSettings};
+    use normfs::{NormFsSettings, Persist, QueueConfig, QueueSettings};
     use station_iface::iface_proto::commands::DriverCommand;
     use std::sync::mpsc::channel;
     use std::time::Duration;
@@ -293,8 +319,12 @@ mod tests {
 
     async fn memory_normfs() -> (tempfile::TempDir, Arc<NormFS>) {
         let dir = tempfile::tempdir().unwrap();
+        let pages = QueueConfig {
+            persist: Persist::MEMORY,
+            ..QueueConfig::active()
+        };
         let settings = NormFsSettings {
-            queue_settings: QueueSettings::default().with_default_persist(Persist::MEMORY),
+            queue_settings: QueueSettings::new(vec![], pages).unwrap(),
             ..Default::default()
         };
         let normfs = NormFS::new(dir.path().to_path_buf(), settings)
@@ -332,7 +362,7 @@ mod tests {
             .ensure_queue_exists_for_write(&models_queue)
             .await
             .unwrap();
-        let published = follow::<proto::Model>(&normfs, MODELS_QUEUE_ID);
+        let published = follow::<proto::Catalogue>(&normfs, MODELS_QUEUE_ID);
         let engine = Registered::default();
         start(&normfs, &engine).await.unwrap();
         let registered = engine.0.lock().clone();
@@ -349,7 +379,10 @@ mod tests {
                     && *kind == QueueDataType::QdtKinematicsResults)
         );
 
-        let models: Vec<proto::Model> = published.try_iter().collect();
+        let catalogues: Vec<proto::Catalogue> = published.try_iter().collect();
+        assert_eq!(catalogues.len(), 1);
+        assert_eq!(catalogues[0].app_start_id, normfs_time::app_start_id());
+        let models = &catalogues[0].models;
         assert_eq!(models.len(), 5);
         let lamp = models.iter().find(|model| model.id == "nc-lamp").unwrap();
         assert_eq!(
@@ -358,7 +391,12 @@ mod tests {
         );
         assert_eq!(lamp.joints[0].name, "base_yaw");
         assert!(lamp.urdf.starts_with("<?xml"));
-        assert_eq!(lamp.app_start_id, normfs_time::app_start_id());
+
+        // The same catalogue is already stored, so it is not written again.
+        record_catalogue(&normfs, &Catalogue::load().unwrap(), &models_queue)
+            .await
+            .unwrap();
+        assert!(published.try_recv().is_err());
 
         let results = follow::<proto::Result>(&normfs, RESULTS_QUEUE_ID);
         // The known lamp pose uses only the shoulder rotation. All three

@@ -85,7 +85,7 @@ these queues like any others.
 | --- | --- |
 | `commands` | A `DriverCommand` of type `STC_KINEMATICS_COMMAND` whose body is a `kinematics.Command` |
 | `kinematics/results` | One `kinematics.Result` per command, with the command's `command_id` |
-| `kinematics/models` | One `kinematics.Model` per built-in model, written at every start |
+| `kinematics/models` | A `kinematics.Catalogue` of the built-in models, added only when it changes |
 
 The messages are defined in
 [kinematics.proto](../../../../protobufs/station/kinematics.proto). The catalogue
@@ -100,9 +100,10 @@ hardware URDFs.
 | `so101-follower` | `base` | `gripperframe` |
 | `so101-leader` | `base` | `gripperframe` |
 
-- **Models:** each `Model` holds the selected frames, the ordered joint names, types
-  and limits, and the URDF used to prepare it. Entries with the latest `app_start_id`
-  are the current catalogue.
+- **Models:** the last entry of `kinematics/models` is the current catalogue. Each
+  `Model` in it holds the selected frames, the ordered joint names, types and limits,
+  and the URDF used to prepare it. At start, Station adds an entry only if its models
+  differ from the last one stored.
 - **Commands:** a `Command` names a `model_id` and gives `position_m` as three metres
   for the selected tip in the model's base frame. Add a unit `quaternion_xyzw` for
   orientation, or leave it empty for position-only IK. An optional `seed` has one value

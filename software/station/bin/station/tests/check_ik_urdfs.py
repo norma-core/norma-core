@@ -192,12 +192,10 @@ class Ik:
                     break
                 if entry is None:
                     break
-                found.append(kinematics.ModelReader(entry.Data))
+                found.append(kinematics.CatalogueReader(entry.Data))
             assert found, stream.err
             return found
 
-        found = self.run(read())
-        start = max(model.get_app_start_id() for model in found)
         return [
             {
                 "id": model.get_id(),
@@ -216,8 +214,7 @@ class Ik:
                     for joint in model.get_joints()
                 ],
             }
-            for model in found
-            if model.get_app_start_id() == start
+            for model in self.run(read())[-1].get_models()
         ]
 
     def solve(self, model_id, payload, timeout=30.0):
