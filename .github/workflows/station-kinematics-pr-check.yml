@@ -214,6 +214,7 @@ jobs:
         if: matrix.suite == 'collision'
         run: opam exec --switch proof -- python3 software/station/shared/kinematics/research/check_scene.py
       - name: Replay the goal choice of collision-filtered IK
+        if: matrix.suite == 'collision'
         run: opam exec --switch proof -- python3 software/station/shared/kinematics/research/check_clear.py
       - name: Strict subset proof evidence
         if: matrix.suite == 'core'
