@@ -561,14 +561,13 @@ impl Enrollment {
     fn save_config(&self, settings: &CloudConfig) -> Result<()> {
         let mut config = self.read_config()?;
         let mapping = config
-            .as_mapping_mut()
+            .as_object_mut()
             .context("station configuration must be a mapping")?;
-        let cloud = serde_yaml::Value::String("cloud".into());
         ensure!(
-            !mapping.get(&cloud).is_some_and(|value| !value.is_null()),
+            !mapping.get("cloud").is_some_and(|value| !value.is_null()),
             "cloud configuration already exists"
         );
-        mapping.insert(cloud, serde_yaml::to_value(settings)?);
+        mapping.insert("cloud".into(), serde_json::to_value(settings)?);
         write_yaml(&self.config_path, &config, true).context("cannot save cloud configuration")
     }
 
@@ -576,13 +575,13 @@ impl Enrollment {
         Ok(has_cloud(&self.read_config()?))
     }
 
-    fn read_config(&self) -> Result<serde_yaml::Value> {
+    fn read_config(&self) -> Result<serde_json::Value> {
         read_config(&self.config_path)
     }
 
     fn pending(&self) -> Result<Option<Pending>> {
         match std::fs::File::open(&self.pending_path) {
-            Ok(file) => serde_yaml::from_reader(file)
+            Ok(file) => serde_saphyr::from_reader(file)
                 .map(Some)
                 .map_err(|_| anyhow::anyhow!("could not read pending station enrollment")),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -668,13 +667,13 @@ fn now_ms() -> Result<u64> {
         .try_into()?)
 }
 
-fn read_config(path: &Path) -> Result<serde_yaml::Value> {
+fn read_config(path: &Path) -> Result<serde_json::Value> {
     let file = std::fs::File::open(path).context("cannot open station configuration")?;
-    serde_yaml::from_reader(file)
+    serde_saphyr::from_reader(file)
         .map_err(|_| anyhow::anyhow!("could not parse station configuration"))
 }
 
-fn has_cloud(config: &serde_yaml::Value) -> bool {
+fn has_cloud(config: &serde_json::Value) -> bool {
     config.get("cloud").is_some_and(|value| !value.is_null())
 }
 
@@ -684,7 +683,7 @@ pub(super) fn write_yaml(path: &Path, value: &impl Serialize, replace: bool) -> 
         .filter(|path| !path.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
     let mut temp = tempfile::NamedTempFile::new_in(dir)?;
-    serde_yaml::to_writer(&mut temp, value)?;
+    serde_saphyr::to_io_writer(&mut temp, value)?;
     temp.flush()?;
     temp.as_file().sync_all()?;
     if replace {

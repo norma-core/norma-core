@@ -20,7 +20,7 @@ const BusViewer = memo(function BusViewer({ inferenceState, videoSources, mirror
       <div className="grid w-full grid-cols-1 gap-4 md:grid-cols-2">
         {inferenceState.buses.map((bus, busIndex) => (
           <BusCard
-            key={busIndex}
+            key={`${bus.bus?.portName}:${bus.bus?.serialNumber}`}
             bus={bus}
             busIndex={busIndex}
             videoSources={videoSources}

@@ -1,3 +1,4 @@
+use jiff::fmt::serde::unsigned_duration::friendly::compact::required as duration_serde;
 use serde::{Deserialize, Deserializer, Serialize};
 use std::path::{Path, PathBuf};
 
@@ -304,7 +305,7 @@ pub struct Inference {
     /// Update interval for publishing (e.g., "100ms")
     #[serde(
         rename = "update-interval",
-        with = "humantime_serde",
+        with = "duration_serde",
         default = "default_update_interval"
     )]
     pub update_interval: std::time::Duration,
@@ -369,7 +370,7 @@ pub struct UsbVideoConfig {
     /// of its chain.
     #[serde(
         rename = "keyframe-interval",
-        with = "humantime_serde",
+        with = "duration_serde",
         default = "default_usb_video_keyframe_interval"
     )]
     pub keyframe_interval: std::time::Duration,
@@ -419,7 +420,7 @@ pub struct HikmicroThermalConfig {
 
     #[serde(
         rename = "frame-timeout",
-        with = "humantime_serde",
+        with = "duration_serde",
         default = "default_hikmicro_thermal_frame_timeout"
     )]
     pub frame_timeout: std::time::Duration,
@@ -487,7 +488,7 @@ pub struct Ov5647Config {
 
     #[serde(
         rename = "keyframe-interval",
-        with = "humantime_serde",
+        with = "duration_serde",
         default = "default_usb_video_keyframe_interval"
     )]
     pub keyframe_interval: std::time::Duration,
@@ -504,7 +505,7 @@ pub struct ArduinoNiclaSenseEnvConfig {
     #[serde(
         default = "default_arduino_nicla_sense_env_poll_interval",
         rename = "poll-interval",
-        with = "humantime_serde"
+        with = "duration_serde"
     )]
     pub poll_interval: std::time::Duration,
 }
@@ -541,7 +542,7 @@ pub struct ArduinoNiclaSenseMeConfig {
     pub enabled: bool,
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
+#[derive(Debug, Serialize, Deserialize, Clone, Default)]
 pub struct Ina226Config {
     #[serde(default)]
     pub enabled: bool,
@@ -571,15 +572,6 @@ pub struct Ina226DeviceConfig {
     pub shunt_resistance_ohms: Option<f64>,
 }
 
-impl Default for Ina226Config {
-    fn default() -> Self {
-        Self {
-            enabled: false,
-            devices: Vec::new(),
-        }
-    }
-}
-
 /// AirGradient Open Air O-1PST air-quality sensor (USB serial).
 /// The sensor is located by USB auto-detection.
 #[derive(Debug, Serialize, Deserialize, Clone)]
@@ -589,7 +581,7 @@ pub struct AirGradientOpenAirO1pstConfig {
 
     #[serde(
         rename = "read-timeout",
-        with = "humantime_serde",
+        with = "duration_serde",
         default = "default_airgradient_open_air_o_1pst_read_timeout"
     )]
     pub read_timeout: std::time::Duration,
@@ -621,7 +613,7 @@ pub struct WifiLampConfig {
     /// How often the lamp state is read and recorded. Default 15s, at least 1s.
     #[serde(
         rename = "update-interval",
-        with = "humantime_serde",
+        with = "duration_serde",
         default = "default_wifi_lamp_update_interval"
     )]
     pub update_interval: std::time::Duration,
@@ -647,7 +639,7 @@ pub struct VictronSmartSolarMpptConfig {
 
     #[serde(
         rename = "read-timeout",
-        with = "humantime_serde",
+        with = "duration_serde",
         default = "default_victron_smartsolar_mppt_read_timeout"
     )]
     pub read_timeout: std::time::Duration,
@@ -721,13 +713,13 @@ impl Config {
     /// Load configuration from a YAML file
     pub fn from_file<P: AsRef<Path>>(path: P) -> Result<Self, Box<dyn std::error::Error>> {
         let contents = std::fs::read_to_string(path)?;
-        let config: Config = serde_yaml::from_str(&contents)?;
+        let config: Config = serde_saphyr::from_str(&contents)?;
         Ok(config)
     }
 
     /// Save configuration to a YAML file
     pub fn to_file<P: AsRef<Path>>(&self, path: P) -> Result<(), Box<dyn std::error::Error>> {
-        let yaml = serde_yaml::to_string(self)?;
+        let yaml = serde_saphyr::to_string(self)?;
         std::fs::write(path, yaml)?;
         Ok(())
     }
@@ -753,22 +745,93 @@ mod config_tests {
     const MINIMAL_CONFIG: &str = "drivers:\n  system-info: true\n";
 
     #[test]
+    fn shipped_and_default_configs_round_trip() {
+        let shipped = include_str!("../../../bin/station/station.yaml");
+        for config in [
+            serde_saphyr::from_str::<Config>(shipped).unwrap(),
+            Config::default(),
+        ] {
+            let yaml = serde_saphyr::to_string(&config).unwrap();
+            let decoded: Config = serde_saphyr::from_str(&yaml).unwrap();
+            assert_eq!(serde_saphyr::to_string(&decoded).unwrap(), yaml);
+        }
+    }
+
+    #[test]
+    fn yaml_aliases_and_existing_duration_strings_still_parse() {
+        let yaml = "drivers:\n  system-info: true\n  usb-video:\n    enabled: true\n    keyframe-interval: &interval 1s 500ms\n    resize_target: 128\n  hikmicro-thermal:\n    enabled: true\n    frame-timeout: *interval\ninference: []\n";
+        let config: Config = serde_saphyr::from_str(yaml).unwrap();
+        let video = config.drivers.usb_video.unwrap();
+        let thermal = config.drivers.hikmicro_thermal.unwrap();
+        assert_eq!(
+            video.keyframe_interval,
+            std::time::Duration::from_millis(1500)
+        );
+        assert_eq!(thermal.frame_timeout, video.keyframe_interval);
+        assert_eq!(video.resize_target, 128);
+        assert!(config.inference.unwrap().is_empty());
+    }
+
+    #[test]
+    fn timeout_precision_and_compound_values_round_trip() {
+        use super::HikmicroThermalConfig;
+        use std::time::Duration;
+
+        for (text, expected) in [
+            ("0s", Duration::ZERO),
+            ("1ns", Duration::from_nanos(1)),
+            ("1us", Duration::from_micros(1)),
+            ("100ms", Duration::from_millis(100)),
+            ("1.5s", Duration::from_millis(1500)),
+            ("2s 500ms", Duration::from_millis(2500)),
+            ("1min 30s", Duration::from_secs(90)),
+        ] {
+            let config: HikmicroThermalConfig =
+                serde_saphyr::from_str(&format!("enabled: true\nframe-timeout: {text}\n")).unwrap();
+            assert_eq!(config.frame_timeout, expected, "{text}");
+            let yaml = serde_saphyr::to_string(&config).unwrap();
+            let decoded: HikmicroThermalConfig = serde_saphyr::from_str(&yaml).unwrap();
+            assert_eq!(decoded.frame_timeout, expected, "{yaml}");
+        }
+    }
+
+    #[test]
+    fn invalid_timeout_values_are_rejected() {
+        use super::HikmicroThermalConfig;
+
+        for text in [
+            "-1s",
+            "-0.1s",
+            "nonsense",
+            "1",
+            "1day",
+            "1month",
+            "18446744073709551616s",
+        ] {
+            let result = serde_saphyr::from_str::<HikmicroThermalConfig>(&format!(
+                "enabled: true\nframe-timeout: '{text}'\n"
+            ));
+            assert!(result.is_err(), "accepted invalid timeout {text}");
+        }
+    }
+
+    #[test]
     fn omitted_inference_config_stays_unspecified() {
-        let cfg: Config = serde_yaml::from_str(MINIMAL_CONFIG).unwrap();
+        let cfg: Config = serde_saphyr::from_str(MINIMAL_CONFIG).unwrap();
         assert!(cfg.inference.is_none());
     }
 
     #[test]
     fn bare_inference_config_is_explicitly_empty() {
         let cfg: Config =
-            serde_yaml::from_str("drivers:\n  system-info: true\ninference:\n").unwrap();
+            serde_saphyr::from_str("drivers:\n  system-info: true\ninference:\n").unwrap();
         assert_eq!(cfg.inference.as_ref().map(Vec::len), Some(0));
     }
 
     #[test]
     fn empty_inference_list_is_explicitly_empty() {
         let cfg: Config =
-            serde_yaml::from_str("drivers:\n  system-info: true\ninference: []\n").unwrap();
+            serde_saphyr::from_str("drivers:\n  system-info: true\ninference: []\n").unwrap();
         assert_eq!(cfg.inference.as_ref().map(Vec::len), Some(0));
     }
 
@@ -780,7 +843,7 @@ mod config_tests {
 
     #[test]
     fn parses_airgradient_open_air_o_1pst_config() {
-        let cfg: Config = serde_yaml::from_str(
+        let cfg: Config = serde_saphyr::from_str(
             "drivers:\n  system-info: true\n  airgradient-open-air-o-1pst:\n    enabled: true\ninference:\n",
         )
         .unwrap();
@@ -792,7 +855,7 @@ mod config_tests {
 
     #[test]
     fn parses_victron_smartsolar_mppt_config() {
-        let cfg: Config = serde_yaml::from_str(
+        let cfg: Config = serde_saphyr::from_str(
             "drivers:\n  system-info: true\n  victron-smartsolar-mppt:\n    enabled: true\n    read-timeout: 30s\ninference:\n",
         )
         .unwrap();
@@ -804,7 +867,7 @@ mod config_tests {
 
     #[test]
     fn parses_wifi_lamp_config() {
-        let cfg: Config = serde_yaml::from_str(
+        let cfg: Config = serde_saphyr::from_str(
             "drivers:\n  system-info: true\n  wifi-lamp:\n    enabled: true\n    lamps:\n      - ip: 192.168.0.56\n      - ip: 192.168.0.57\ninference:\n",
         )
         .unwrap();
@@ -814,7 +877,7 @@ mod config_tests {
         assert_eq!(ips, ["192.168.0.56", "192.168.0.57"]);
         assert_eq!(lamp.update_interval, std::time::Duration::from_secs(15));
 
-        let cfg: Config = serde_yaml::from_str(
+        let cfg: Config = serde_saphyr::from_str(
             "drivers:\n  system-info: true\n  wifi-lamp:\n    enabled: true\n    lamps:\n      - ip: 192.168.0.56\n    update-interval: 5s\n",
         )
         .unwrap();
@@ -826,7 +889,7 @@ mod config_tests {
 
     #[test]
     fn a_disabled_wifi_lamp_needs_no_address() {
-        let cfg: Config = serde_yaml::from_str(
+        let cfg: Config = serde_saphyr::from_str(
             "drivers:\n  system-info: true\n  wifi-lamp:\n    enabled: false\n",
         )
         .unwrap();
@@ -837,7 +900,7 @@ mod config_tests {
 
     #[test]
     fn parses_pwm_output_config() {
-        let cfg: Config = serde_yaml::from_str(
+        let cfg: Config = serde_saphyr::from_str(
             "drivers:\n  system-info: true\n  pwm-output:\n    enabled: true\n    device-path: /dev/x8h7_ui\n    outputs:\n      - id: steering\ninference:\n",
         )
         .unwrap();
@@ -853,7 +916,7 @@ mod config_tests {
     #[test]
     fn parses_cloud_offload_exclude() {
         let parse = |yaml: &str| {
-            serde_yaml::from_str::<Config>(&format!(
+            serde_saphyr::from_str::<Config>(&format!(
                 "drivers:\n  system-info: true\ncloud-offload:\n  bucket: \"\"\n  region: \"\"\n  access_key_id: \"\"\n  secret_access_key: \"\"\n{yaml}"
             ))
         };
@@ -875,7 +938,7 @@ mod usb_video_config_tests {
 
     #[test]
     fn test_defaults_when_only_enabled_is_given() {
-        let cfg: UsbVideoConfig = serde_yaml::from_str("enabled: true").unwrap();
+        let cfg: UsbVideoConfig = serde_saphyr::from_str("enabled: true").unwrap();
         assert!(cfg.enabled);
         assert_eq!(cfg.resize_target, 224);
         assert!(cfg.formats.is_empty());
@@ -885,7 +948,7 @@ mod usb_video_config_tests {
     #[test]
     fn test_parses_formats_and_frame_skip() {
         let yaml = "enabled: true\nformats:\n  - format: \"1280x720@30fps,mjpeg\"\nframe-skip: 2\n";
-        let cfg: UsbVideoConfig = serde_yaml::from_str(yaml).unwrap();
+        let cfg: UsbVideoConfig = serde_saphyr::from_str(yaml).unwrap();
         assert_eq!(
             cfg.formats,
             vec![UsbVideoFormatConfig {
@@ -897,21 +960,21 @@ mod usb_video_config_tests {
 
     #[test]
     fn test_codec_defaults_to_vp8_and_parses_jpeg() {
-        let cfg: UsbVideoConfig = serde_yaml::from_str("enabled: true\n").unwrap();
+        let cfg: UsbVideoConfig = serde_saphyr::from_str("enabled: true\n").unwrap();
         assert_eq!(cfg.codec, UsbVideoCodec::Vp8);
-        let cfg: UsbVideoConfig = serde_yaml::from_str("enabled: true\ncodec: jpeg\n").unwrap();
+        let cfg: UsbVideoConfig = serde_saphyr::from_str("enabled: true\ncodec: jpeg\n").unwrap();
         assert_eq!(cfg.codec, UsbVideoCodec::Jpeg);
-        assert!(serde_yaml::from_str::<UsbVideoConfig>("enabled: true\ncodec: h264\n").is_err());
+        assert!(serde_saphyr::from_str::<UsbVideoConfig>("enabled: true\ncodec: h264\n").is_err());
     }
 
     #[test]
     fn test_resize_target_accepts_both_spellings() {
         let snake: UsbVideoConfig =
-            serde_yaml::from_str("enabled: true\nresize_target: 128\n").unwrap();
+            serde_saphyr::from_str("enabled: true\nresize_target: 128\n").unwrap();
         assert_eq!(snake.resize_target, 128);
 
         let kebab: UsbVideoConfig =
-            serde_yaml::from_str("enabled: true\nresize-target: 128\n").unwrap();
+            serde_saphyr::from_str("enabled: true\nresize-target: 128\n").unwrap();
         assert_eq!(kebab.resize_target, 128);
     }
 
@@ -920,7 +983,7 @@ mod usb_video_config_tests {
         // Validation happens at the usbvideo boundary, not in serde,
         // so a typo must never block startup.
         let cfg: UsbVideoConfig =
-            serde_yaml::from_str("enabled: true\nformats:\n  - format: \"720p\"\n").unwrap();
+            serde_saphyr::from_str("enabled: true\nformats:\n  - format: \"720p\"\n").unwrap();
         assert_eq!(
             cfg.formats,
             vec![UsbVideoFormatConfig {
@@ -936,7 +999,7 @@ mod hikmicro_thermal_config_tests {
 
     #[test]
     fn test_defaults_when_only_enabled_is_given() {
-        let cfg: HikmicroThermalConfig = serde_yaml::from_str("enabled: true").unwrap();
+        let cfg: HikmicroThermalConfig = serde_saphyr::from_str("enabled: true").unwrap();
         assert!(cfg.enabled);
         assert_eq!(cfg.frame_timeout, std::time::Duration::from_secs(5));
         assert_eq!(cfg.frame_skip, 0);
@@ -945,7 +1008,7 @@ mod hikmicro_thermal_config_tests {
     #[test]
     fn test_parses_frame_timeout_and_frame_skip() {
         let yaml = "enabled: true\nframe-timeout: 2s\nframe-skip: 3\n";
-        let cfg: HikmicroThermalConfig = serde_yaml::from_str(yaml).unwrap();
+        let cfg: HikmicroThermalConfig = serde_saphyr::from_str(yaml).unwrap();
         assert_eq!(cfg.frame_timeout, std::time::Duration::from_secs(2));
         assert_eq!(cfg.frame_skip, 3);
     }
@@ -964,7 +1027,7 @@ system-info: false
 arduino-nicla-sense-me:
   enabled: true
 "#;
-        let drivers: Drivers = serde_yaml::from_str(yaml).expect("drivers block parses");
+        let drivers: Drivers = serde_saphyr::from_str(yaml).expect("drivers block parses");
         let me = drivers
             .arduino_nicla_sense_me
             .expect("nicla sense me block present");
@@ -978,7 +1041,7 @@ arduino-nicla-sense-me:
 system-info: false
 arduino-nicla-sense-me: {}
 "#;
-        let drivers: Drivers = serde_yaml::from_str(yaml).expect("drivers block parses");
+        let drivers: Drivers = serde_saphyr::from_str(yaml).expect("drivers block parses");
         assert_eq!(
             drivers.arduino_nicla_sense_me,
             Some(ArduinoNiclaSenseMeConfig { enabled: false })
