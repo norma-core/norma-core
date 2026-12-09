@@ -41,6 +41,12 @@ CONTROLS = {
         "(uint32_t)s->link + 1u, &s->local",
         "(uint32_t)s->link, &s->local",
     ),
+    "second_shape_unchecked": (
+        "check_scene_pairs",
+        "loop_shapes_valid",
+        "check_scene_pair(m, first, second, q, w, g)",
+        "check_scene_pair(m, first, first, q, w, g)",
+    ),
     "dropped_second_allowance": (
         "check_scene_pair",
         "pair_second_traced",
