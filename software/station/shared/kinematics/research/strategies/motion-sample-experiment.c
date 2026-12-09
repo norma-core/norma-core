@@ -223,3 +223,67 @@ int placement_value_experiment(const nc_model *m, const nc_shape *s, const doubl
           sample_placement{Pre}((nc_model*)m,\at(*v,Pre),(nc_shape*)s,t,allowance[0],allowance[1]); */
     return 1;
 }
+
+/* IntervalCertified of MotionCertificate.lean for one pair and [left, right]. Norms appear
+ * squared: 0 <= dn && |d|^2 <= dn^2 is norm d <= dn, and 0 <= dl && dl^2 <= |d|^2 is
+ * dl <= norm d. travel_norm(p,n) only bounds the norm of high->local.p from above, so the
+ * seed clause implies the Lean one. */
+/*@ predicate motion_interval_at{L}(nc_model *m, double *start, double *goal, nc_shape *low,
+        nc_shape *high, real depth, real left, real right, motion_sample v, real anchor,
+        nc_pose tl, nc_pose th, real rl, real pl, real rh, real ph, real dx, real dy, real dz,
+        real ul, real ral, real uh, real rah, real seed, real n, real reach, real rate,
+        real drift, real dn, real dl) =
+      sample_trace(m,v) && sample_model(m,v) &&
+      left <= anchor <= right &&
+      (\forall integer j; 0 <= j < m->count ==>
+        \abs(path_point(start[j],goal[j],anchor)-v.q[j]) <= path_slack(start[j],goal[j])) &&
+      sample_placement(m,v,low,tl,rl,pl) && sample_placement(m,v,high,th,rh,ph) &&
+      projection_value_certificate(low,tl,dx,dy,dz,rl,pl,ul,ral) &&
+      projection_value_certificate(high,th,-dx,-dy,-dz,rh,ph,uh,rah) &&
+      travel_norm(high->local.p[0],high->local.p[1],high->local.p[2],n) && rah+n <= seed &&
+      travel_trace(m,start,goal,high->link+1,seed,low->link+1,reach,rate,drift) &&
+      0 <= dn && dx*dx+dy*dy+dz*dz <= dn*dn && 0 <= dl && dl*dl <= dx*dx+dy*dy+dz*dz &&
+      ul+uh+((right-left)*rate+drift)*dn < depth*dl;
+    predicate motion_interval{L}(nc_model *m, double *start, double *goal, nc_shape *low,
+                                 nc_shape *high, real depth, real left, real right) =
+      \exists motion_sample v, real anchor, nc_pose tl, th, real rl, pl, rh, ph, dx, dy, dz,
+          ul, ral, uh, rah, seed, n, reach, rate, drift, dn, dl;
+        motion_interval_at(m,start,goal,low,high,depth,left,right,v,anchor,tl,th,rl,pl,rh,ph,
+          dx,dy,dz,ul,ral,uh,rah,seed,n,reach,rate,drift,dn,dl);
+*/
+
+/* What check_pair holds for one interval, each clause in the form its source ensures:
+ * sample_trace and sample_model from the FK copy, the path bound from sample_path with v.q
+ * equal to the sampled q, sample_placement from placement_value_experiment, the two
+ * certificates and ua+ub <= sum from nc_pair_projection, radius <= pair_radius from the
+ * check in check_pair, the seed and travel_trace from bound_travel, the norm of d from
+ * nc_upper_norm, the interval bound from interval_certified, and limit <= depth*dl from
+ * the phase (dl = 0 and limit = 0 when free). */
+/*@ axiomatic MotionInterval {
+    lemma motion_interval_parts{L}: \forall nc_model *m, double *start, *goal, *q,
+        nc_shape *low, *high, motion_sample v, nc_pose tl, th,
+        real depth, left, right, rl, pl, rh, ph, dx, dy, dz, ul, ral, uh, rah, sum, radius,
+          seed, n, reach, rate, drift, norm, limit, dl;
+      sample_trace(m,v) && sample_model(m,v) &&
+      0 <= left <= right &&
+      (\forall integer j; 0 <= j < m->count ==> (real)v.q[j] == q[j] &&
+        \abs(path_point(start[j],goal[j],left)-q[j]) <= path_slack(start[j],goal[j])) &&
+      sample_placement(m,v,low,tl,rl,pl) && sample_placement(m,v,high,th,rh,ph) &&
+      projection_value_certificate(low,tl,dx,dy,dz,rl,pl,ul,ral) &&
+      projection_value_certificate(high,th,-dx,-dy,-dz,rh,ph,uh,rah) && ul+uh <= sum &&
+      rah <= radius &&
+      travel_norm(high->local.p[0],high->local.p[1],high->local.p[2],n) && radius+n <= seed &&
+      travel_trace(m,start,goal,high->link+1,seed,low->link+1,reach,rate,drift) &&
+      0 <= norm && dx*dx+dy*dy+dz*dz <= norm*norm &&
+      sum+((right-left)*rate+drift)*norm < limit &&
+      0 <= dl && dl*dl <= dx*dx+dy*dy+dz*dz && limit <= depth*dl ==>
+      motion_interval_at(m,start,goal,low,high,depth,left,right,v,left,tl,th,rl,pl,rh,ph,
+        dx,dy,dz,ul,ral,uh,rah,seed,n,reach,rate,drift,norm,dl);
+    lemma motion_interval_intro{L}: \forall nc_model *m, double *start, *goal,
+        nc_shape *low, *high, motion_sample v, nc_pose tl, th, real depth, left, right, anchor,
+        rl, pl, rh, ph, dx, dy, dz, ul, ral, uh, rah, seed, n, reach, rate, drift, dn, dl;
+      motion_interval_at(m,start,goal,low,high,depth,left,right,v,anchor,tl,th,rl,pl,rh,ph,
+        dx,dy,dz,ul,ral,uh,rah,seed,n,reach,rate,drift,dn,dl) ==>
+      motion_interval(m,start,goal,low,high,depth,left,right);
+    }
+*/

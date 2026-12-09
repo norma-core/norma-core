@@ -3,7 +3,8 @@
 Covered: the by-value sample evidence (strategies/motion-sample-experiment.c states
 the FK trace of one sample by value and shows that it survives a second nc_fk call
 that overwrites the link poses; placement_value_experiment restates a shape placement,
-budget chain included, over those values) and the contracts of the nc_motion.c helpers and
+budget chain included, over those values; motion_interval states Lean IntervalCertified
+and motion_interval_parts derives it from the parts) and the contracts of the nc_motion.c helpers and
 nc_collision.c wrappers listed in FUNCTIONS. It relies on the contract of nc_fk,
 whose proof is recorded in fk-proof-scope.json and is not replayed here.
 nc_motion_check itself is not proved.
@@ -72,6 +73,14 @@ CONTROLS = {
         "budget_value_capture",
         "        budget_trace_motion(model->joints[n].kind,(real)v.q[n],middle,after) ==>\n",
         "        budget_trace_motion(model->joints[n].kind,(real)v.q[0],middle,after) ==>\n",
+    ),
+    "radius_not_bounded": (
+        EXPERIMENT,
+        SAMPLE,
+        None,
+        "motion_interval_parts",
+        "      rah <= radius &&\n",
+        "",
     ),
     "placement_on_first_link": (
         EXPERIMENT,

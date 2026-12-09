@@ -187,3 +187,14 @@
 /*@ proof sample_placed_part: placed_world, placed_compose, placed_budget; */
 
 /*@ proof sample_ctx: placed_copy; */
+/*@ strategy interval_parts:
+      \tactic("Wp.unfold", \goal(g:P_motion_interval_at((..))), \select(g), \children(interval_parts)),
+      \tactic("Wp.split", \goal(g), \children(sample_ctx)),
+      sample_ctx;
+*/
+/*@ proof interval_parts: motion_interval_parts; */
+/*@ strategy interval_intro:
+      \tactic("Wp.unfold", \goal(g:P_motion_interval((..))), \select(g), \children(sample_ctx)),
+      sample_ctx;
+*/
+/*@ proof interval_intro: motion_interval_intro; */
