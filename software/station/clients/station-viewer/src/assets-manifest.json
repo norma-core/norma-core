@@ -52,6 +52,11 @@
   "devices/so101/assets/motor_holder_so101_base_v1.stl": "aa2451ba",
   "devices/so101/assets/motor_holder_so101_wrist_v1.stl": "be6e4e89",
   "devices/so101/assets/moving_jaw_so101_v1.stl": "2e76e78b",
+  "devices/so101/assets/pgripper_Gripper_Base_v1_1.stl": "02b5d3ec",
+  "devices/so101/assets/pgripper_Gripper_Gear_v1_1.stl": "8eba3efd",
+  "devices/so101/assets/pgripper_Gripper_Jaw_01_v1_1.stl": "8e2d3e00",
+  "devices/so101/assets/pgripper_Gripper_Jaw_02_v1_1.stl": "2edfd8de",
+  "devices/so101/assets/pgripper_ST3215_8_v1_1.stl": "f588e5db",
   "devices/so101/assets/rotation_pitch_so101_v1.stl": "f765b3f3",
   "devices/so101/assets/sts3215_03a_no_horn_v1.stl": "1b76603d",
   "devices/so101/assets/sts3215_03a_v1.stl": "3288691d",
@@ -60,6 +65,7 @@
   "devices/so101/assets/waveshare_mounting_plate_so101_v2.stl": "f45b57b1",
   "devices/so101/assets/wrist_roll_follower_so101_v1.stl": "364b4ebd",
   "devices/so101/assets/wrist_roll_pitch_so101_v2.stl": "b4884621",
+  "devices/so101/so101_pgripper_follower.urdf": "75ee40e2",
   "devices/so101/so101_robot_follower.urdf": "9f6d1277",
   "devices/so101/so101_robot_leader.urdf": "d801886d"
 }
