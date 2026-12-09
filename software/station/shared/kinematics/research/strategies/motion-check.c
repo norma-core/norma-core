@@ -12,7 +12,8 @@
         \param("P1",x), \param("P2",y), \param("P3",z), \children(motion_default)),
       motion_default;
 */
-/*@ proof motion_part: start_part, goal_part, rate_term, drift_term, slack_term, gap_term; */
+/*@ proof motion_part: start_part, goal_part, rate_term, drift_term, slack_term, gap_term,
+    cylinder_mono_x, cylinder_mono_y; */
 /*@ strategy motion_product:
       \tactic("Wp.lemma", \goal(0 <= x*y), \param("lemma","path_product"),
         \param("P1",x), \param("P2",y), \children(motion_default)),
@@ -39,3 +40,26 @@
 /* Alt-Ergo needs 3-5 s for each part, too close to motion_default's first 5 s under load. */
 /*@ strategy motion_long: \prover("alt-ergo","z3","cvc5",60); */
 /*@ proof motion_long: trace_next; */
+/*@ strategy motion_root:
+      \tactic("Wp.lemma", \goal(b <= a), \param("lemma","motion_root_order"),
+        \param("P1",a), \param("P2",b), \children(motion_default)),
+      motion_default;
+*/
+/*@ proof motion_root: cylinder_x_root, cylinder_y_root; */
+/*@ strategy motion_quotient_next:
+      \tactic("Wp.lemma", \goal(x/r <= k), \param("lemma","motion_divided"), \param("P1",x),
+        \param("P2",r), \children(motion_default)),
+      motion_default;
+*/
+/*@ strategy motion_quotient:
+      \tactic("Wp.lemma", \goal(x/r <= k), \param("lemma","motion_strict"), \param("P1",k),
+        \param("P2",x/r), \param("P3",r), \children(motion_quotient_next)),
+      motion_default;
+*/
+/*@ proof motion_quotient: motion_quotient_upper; */
+/*@ strategy motion_divide:
+      \tactic("Wp.lemma", \goal(x/r <= k), \param("lemma","motion_quotient_upper"),
+        \param("P1",x), \param("P2",r), \param("P3",k), \children(motion_default)),
+      motion_default;
+*/
+/*@ proof motion_divide: cylinder_quotient_x, cylinder_quotient_y; */
