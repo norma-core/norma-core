@@ -552,7 +552,7 @@ mod tests {
         assert_eq!(converged.joints, seed);
         assert!(converged.position_error_m.is_some() && converged.angle_error_rad.is_none());
         assert!(converged.error.is_empty() && converged.collision.is_empty());
-        assert!(!converged.collision_checked && !converged.path_checked);
+        assert!(converged.collision_checked && !converged.path_checked);
 
         let unreachable = &answers[&vec![1]];
         assert_eq!(unreachable.status(), proto::Status::SNoConvergence);

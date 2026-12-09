@@ -142,17 +142,18 @@ position tolerance of 3 mm and an orientation tolerance of 2° when requested.
 `S_NO_CONVERGENCE` means the solver exhausted its search without an accepted
 solution. `joints` is empty for every status except `S_CONVERGED`.
 
-For `elrobot-follower`, the solver tries up to 11 starting configurations, ranks
+For a model with collision shapes, which every built-in one has, the solver tries up
+to 11 starting configurations, ranks
 the solutions by distance from the joint limits and then by closeness to the
 seed, and returns the first one without a collision. The optional `avoid` field
 selects the check:
 
 | `avoid` | Checks |
 | --- | --- |
-| `A_DEFAULT` | `A_SELF_AND_TABLE` for `elrobot-follower`, `A_NONE` for the other models |
-| `A_SELF_AND_TABLE` | The arm against itself and against a table at `z = 0` |
-| `A_SELF` | The arm against itself |
-| `A_NONE` | Nothing. Other models support only this value and the default. |
+| `A_DEFAULT` | `A_SELF_AND_TABLE` for a model with collision shapes, `A_NONE` for one without |
+| `A_SELF_AND_TABLE` | The robot against itself and against a table at `z = 0` |
+| `A_SELF` | The robot against itself |
+| `A_NONE` | Nothing. A model without shapes supports only this value and the default. |
 
 `S_COLLISION` means that solutions exist but every one found was rejected. The
 result then names the two parts that blocked the best one in `collision`. `collision_checked`
@@ -173,14 +174,17 @@ is accepted. They must separate on the side where they started.
 - Motions that pass within 0.1 mm of contact may be refused.
 - Without `start`, only the returned configuration is checked.
 
-The shapes are convex hulls of the printed parts that cover every gripper
-opening. Servo housings are checked against the table only. Cables and contact
-inside the gripper are not checked.
+Every built-in model has shapes: one convex hull for each link's collision meshes,
+covering every gripper opening. A hull with more than 256 corners is replaced by a
+polytope around it that stands at most 2 mm off. Where servo housings are links of
+their own, as on the ElRobot arms, they are checked against the table only. Cables
+and contact inside a gripper are not checked, and the ElRobot leader's handle has no
+collision mesh to build from.
 Neighbouring parts are kept apart by reduced joint ranges where needed. After
-changing the follower URDF or its meshes, rebuild the shapes:
+changing a URDF or its meshes, rebuild the shapes; `--check` compares without writing:
 
 ```sh
-uv run hardware/elrobot/simulation/build_collision_hulls.py
+uv run hardware/build_collision_hulls.py
 ```
 
 Run the same live regression used in x86-64 CI after building Station

@@ -31,7 +31,7 @@ struct Builtin {
     /// What that point is and how the tip link's axes lie, for whoever chooses a target.
     comment: &'static str,
     urdf: &'static str,
-    /// Output of hardware/elrobot/simulation/build_collision_hulls.py.
+    /// Output of hardware/build_collision_hulls.py.
     collision: Option<&'static str>,
 }
 
@@ -59,7 +59,9 @@ const BUILTINS: [Builtin; 5] = [
         tip_point: [0.; 3],
         comment: "The target point is the origin of the wrist roll link, which carries the leader's handle.",
         urdf: include_str!("../../../../../hardware/elrobot/simulation/elrobot_leader.urdf"),
-        collision: None,
+        collision: Some(include_str!(
+            "../../../../../hardware/elrobot/simulation/elrobot_leader.collision.json"
+        )),
     },
     Builtin {
         id: "nc-lamp",
@@ -69,7 +71,9 @@ const BUILTINS: [Builtin; 5] = [
         tip_point: LIGHT_CENTRE,
         comment: "The target point is the centre of the light, on the face of the lamp's head. The light shines along the head link's -z.",
         urdf: include_str!("../../../../../hardware/lamp/simulation/nc_lamp.urdf"),
-        collision: None,
+        collision: Some(include_str!(
+            "../../../../../hardware/lamp/simulation/nc_lamp.collision.json"
+        )),
     },
     Builtin {
         id: "so101-follower",
@@ -81,7 +85,9 @@ const BUILTINS: [Builtin; 5] = [
         urdf: include_str!(
             "../../../clients/station-viewer/public/devices/so101/so101_robot_follower.urdf"
         ),
-        collision: None,
+        collision: Some(include_str!(
+            "../../../clients/station-viewer/public/devices/so101/so101_robot_follower.collision.json"
+        )),
     },
     Builtin {
         id: "so101-leader",
@@ -93,7 +99,9 @@ const BUILTINS: [Builtin; 5] = [
         urdf: include_str!(
             "../../../clients/station-viewer/public/devices/so101/so101_robot_leader.urdf"
         ),
-        collision: None,
+        collision: Some(include_str!(
+            "../../../clients/station-viewer/public/devices/so101/so101_robot_leader.collision.json"
+        )),
     },
 ];
 
@@ -1142,17 +1150,11 @@ mod tests {
     }
 
     #[test]
-    fn refuses_collision_checks_without_shapes() {
+    fn checks_every_builtin_model_for_collisions() {
         let catalogue = Catalogue::load().unwrap();
-        let request = SolveRequest {
-            position_m: [0.2, 0., 0.2],
-            quaternion_xyzw: None,
-            seed: None,
-            start: None,
-            avoid: Some(Avoid::SelfAndTable),
-            tool_offset_m: None,
-        };
-        assert!(catalogue.get("nc-lamp").unwrap().solve(request).is_err());
+        for model in catalogue.models() {
+            assert!(model.info.collision_checked, "{}", model.info.id);
+        }
     }
 
     #[test]
@@ -1197,5 +1199,14 @@ mod tests {
             .unwrap();
         assert_eq!(result.status, SolveStatus::Converged);
         assert!((result.joints.unwrap()[0] - 0.25).abs() <= 0.003);
+        let checked = SolveRequest {
+            position_m: [0., 2.75, 3.],
+            quaternion_xyzw: None,
+            seed: None,
+            start: None,
+            avoid: Some(Avoid::SelfAndTable),
+            tool_offset_m: None,
+        };
+        assert!(model.solve(checked).is_err(), "no shapes to check against");
     }
 }

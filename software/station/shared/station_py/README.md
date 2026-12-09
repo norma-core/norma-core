@@ -37,10 +37,10 @@ wait at the same time; each gets its own result.
 | Model ID | Joints | Tip link (the solved frame) | Collision check |
 | --- | --- | --- | --- |
 | `elrobot-follower` | 7 | `Gripper_Base_v1_1` | Yes |
-| `elrobot-leader` | 7 | `Wrist_Roll_SO101_1` | No |
-| `nc-lamp` | 5 | `head`, at the centre of the light | No |
-| `so101-follower` | 5 | `gripperframe` | No |
-| `so101-leader` | 5 | `gripperframe` | No |
+| `elrobot-leader` | 7 | `Wrist_Roll_SO101_1` | Yes, without its handle |
+| `nc-lamp` | 5 | `head`, at the centre of the light | Yes |
+| `so101-follower` | 5 | `gripperframe` | Yes |
+| `so101-leader` | 5 | `gripperframe` | Yes |
 
 Each model says what its target point is: `get_comment()` in words, and
 `get_tip_point_m()` as a point in the tip link's frame. For the lamp it is the centre of
@@ -113,8 +113,14 @@ A `KinematicsTimeout` means no result arrived; Station may be down.
 
 ## Collision checks
 
-Only `elrobot-follower` has collision shapes. For it, the default is to return
-only solutions where the arm touches neither itself nor the table.
+Every built-in model has collision shapes, one convex hull for each link. The
+default is to return only solutions where the robot touches neither itself nor the
+table, the plane z = 0 of its base frame.
+
+- The ElRobot leader's handle and trigger have no collision meshes in its URDF and
+  are not covered.
+- The lamp's base and a robot's base link stand on the table and are not checked
+  against it.
 
 - **Without `start`, only the final configuration is checked.** The way there is
   not.
@@ -129,11 +135,8 @@ only solutions where the arm touches neither itself nor the table.
 - An arm resting on the table may start in contact of up to 5 mm. It must then
   move away on the side it started.
 - Motions that pass within 0.1 mm of contact may be refused.
-- With the check on, three joints use slightly narrower ranges than the catalogue
-  lists, to keep neighbouring parts apart.
-
-Other models accept only `A_NONE` or the default, and `start` is rejected for
-them.
+- With the check on, three joints of each ElRobot arm use slightly narrower ranges
+  than the catalogue lists, to keep neighbouring parts apart.
 
 ## From joints to the robot
 
