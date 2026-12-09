@@ -216,6 +216,9 @@ jobs:
       - name: Replay the goal choice of collision-filtered IK
         if: matrix.suite == 'collision'
         run: opam exec --switch proof -- python3 software/station/shared/kinematics/research/check_clear.py
+      - name: Replay the motion check helper proofs
+        if: matrix.suite == 'collision'
+        run: opam exec --switch proof -- python3 software/station/shared/kinematics/research/check_motion.py
       - name: Strict subset proof evidence
         if: matrix.suite == 'core'
         run: opam exec --switch proof -- python3 software/station/shared/kinematics/proof/check.py --scope foundation --build target/ik-c --provers alt-ergo,z3,gappa --why3-config target/ik-gappa.conf
