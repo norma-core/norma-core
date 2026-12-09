@@ -45,6 +45,7 @@ FUNCTIONS = {
     "world_point": MOTION,
     "shape_point": MOTION,
     "lowest_point": MOTION,
+    "projected_gap": MOTION,
     "interval_certified": MOTION,
     "nc_signed_upper_add": MOTION,
     "nc_place_shape": MOTION,
@@ -253,6 +254,14 @@ CONTROLS = {
         "placed_direction",
         "    local_direction(s->world.r, d, l);\n",
         "    local_direction(s->world.r, d, p);\n",
+    ),
+    "gap_point_doubled": (
+        MOTION_SOURCE,
+        MOTION,
+        "projected_gap",
+        "gap_built",
+        "        w[i] = difference;\n",
+        "        w[i] = difference * 2.0;\n",
     ),
     "rounded_signed_sum": (
         COLLISION_SOURCE,
