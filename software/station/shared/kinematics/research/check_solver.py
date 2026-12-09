@@ -7,8 +7,9 @@ same lemma discipline: a lemma is a hypothesis only after its own proof passed,
 and a saved proof script that cites any other lemma fails the run.
 
 Trusted: Frama-C and WP, the provers, the binary64 model, and the contracts of
-the external functions in EXTERNAL. tan is trusted only to terminate and change
-no memory for a finite argument within 1e6; linearize checks its value.
+the external functions in EXTERNAL. tan, called nc_libm_tan in the proof, is
+trusted only to terminate and change no memory for a finite argument within 1e6;
+linearize checks its value.
 """
 
 import argparse
@@ -24,7 +25,7 @@ import check_fk_budget as fk  # noqa: E402
 
 HERE, CORE = fk.HERE, fk.CORE
 ROOTS = ("nc_ik_solve",)
-EXTERNAL = {*fk.EXTERNAL, "atan2", "fmax", "fmin", "tan"}
+EXTERNAL = {*fk.EXTERNAL, "atan2", "fmax", "fmin", "nc_libm_tan"}
 SOLVER = ("solver.c", "solver_frame")
 SMT = fk.Recipe(provers="alt-ergo,z3,cvc5", timeout=20)
 
@@ -90,7 +91,7 @@ def solver_plan():
 # Each mutation must leave the named property unproved.
 CONTROLS = {
     "tangent_unchecked": (
-        "linearize",
+        "linearize_coefficient",
         "search_coefficient",
         "nc_solver.c",
         "if (isfinite(tangent) && fabs(tangent) >= 0.25 * theta)",

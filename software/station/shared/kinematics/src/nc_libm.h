@@ -73,14 +73,6 @@ extern double fmax(double x, double y);
     ensures \result <= x && \result <= y;
 */
 extern double fmin(double x, double y);
-/* Only the effects are assumed, as for sin and cos: termination and no
- * write to errno or other memory. The result may be any value, so callers
- * check its finiteness and range at run time. */
-/*@ requires \is_finite(x) && -1e6 <= x <= 1e6;
-    terminates \true; exits \false;
-    assigns \result \from x;
-*/
-extern double tan(double x);
 #endif
 
 #include <math.h>
@@ -113,4 +105,15 @@ extern double ceil(double x);
     ensures \abs((real)\result-(real)x) <= 0.5;
 */
 extern double round(double x);
+/* Only the effects of tan are assumed: termination and no write to errno or
+ * other memory. The result may be any value, so callers check its finiteness
+ * and range at run time. The proof calls it under another name because
+ * Frama-C merges a contract on tan with its libc one, whose errno behavior
+ * and finite-result clause would then enter the proof as well. */
+/*@ requires \is_finite(x) && -1e6 <= x <= 1e6;
+    terminates \true; exits \false;
+    assigns \result \from x;
+*/
+extern double nc_libm_tan(double x);
+#define tan nc_libm_tan
 #endif

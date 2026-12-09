@@ -78,7 +78,7 @@
     {
       "component": "tan",
       "role": "Coefficient of the rotation-error Jacobian in linearize",
-      "contract": "src/nc_libm.h: for finite x with |x| <= 1e6, terminates and assigns only its result. No value, range or accuracy is assumed.",
+      "contract": "src/nc_libm.h: for finite x with |x| <= 1e6, terminates and assigns only its result. No value, range or accuracy is assumed. Under Frama-C the call is renamed nc_libm_tan by a macro, so that this contract is not merged with the libc one, which allows errno to change and promises a finite result.",
       "audit": "linearize checks at run time that the result is finite and at least theta/4 in magnitude, and otherwise uses the small-angle coefficient, so no tan accuracy fact enters the proof. Not a proof of any libm implementation."
     }
   ],

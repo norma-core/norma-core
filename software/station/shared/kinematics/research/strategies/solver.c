@@ -1,4 +1,4 @@
-/* Solver frames: unfold the LDL, box, limit and pose predicates in the goal and hypotheses, split the
+/* Solver frames: unfold the LDL, box, search, limit and pose predicates in the goal and hypotheses, split the
  * conjunction, split reads over writes, and give each part to the solvers without unrelated hypotheses. */
 /*@ strategy solver_leaf:
       \prover("alt-ergo","z3","cvc5",20);
@@ -26,6 +26,14 @@
       \tactic("Wp.unfold", \ingoal(P_pose_quality((..))), \children(solver_frame)),
       \tactic("Wp.unfold", \ingoal(P_pose_bounded((..))), \children(solver_frame)),
       \tactic("Wp.unfold", \ingoal(P_fk_model_initialized((..))), \children(solver_frame)),
+      \tactic("Wp.unfold", \ingoal(P_search_jacobian_bounded((..))), \children(solver_frame)),
+      \tactic("Wp.unfold", \ingoal(P_search_column_bounded((..))), \children(solver_frame)),
+      \tactic("Wp.unfold", \ingoal(P_search_row_bounded((..))), \children(solver_frame)),
+      \tactic("Wp.unfold", \ingoal(P_search_system_bounded((..))), \children(solver_frame)),
+      \tactic("Wp.unfold", \ingoal(P_search_rows_bounded((..))), \children(solver_frame)),
+      \tactic("Wp.unfold", \ingoal(P_search_linear_inputs((..))), \children(solver_frame)),
+      \tactic("Wp.unfold", \ingoal(P_search_hessian_bounded((..))), \children(solver_frame)),
+      \tactic("Wp.unfold", \ingoal(P_search_diagonal_bounded((..))), \children(solver_frame)),
       \tactic("Wp.unfold", \incontext(h:P_ldl_done((..))), \select(h), \children(solver_frame)),
       \tactic("Wp.unfold", \incontext(h:P_ldl_forward((..))), \select(h), \children(solver_frame)),
       \tactic("Wp.unfold", \incontext(h:P_ldl_pivots((..))), \select(h), \children(solver_frame)),
@@ -41,6 +49,14 @@
       \tactic("Wp.unfold", \incontext(h:P_pose_quality((..))), \select(h), \children(solver_frame)),
       \tactic("Wp.unfold", \incontext(h:P_pose_bounded((..))), \select(h), \children(solver_frame)),
       \tactic("Wp.unfold", \incontext(h:P_control_model_init((..))), \select(h), \children(solver_frame)),
+      \tactic("Wp.unfold", \incontext(h:P_search_jacobian_bounded((..))), \select(h), \children(solver_frame)),
+      \tactic("Wp.unfold", \incontext(h:P_search_column_bounded((..))), \select(h), \children(solver_frame)),
+      \tactic("Wp.unfold", \incontext(h:P_search_row_bounded((..))), \select(h), \children(solver_frame)),
+      \tactic("Wp.unfold", \incontext(h:P_search_system_bounded((..))), \select(h), \children(solver_frame)),
+      \tactic("Wp.unfold", \incontext(h:P_search_rows_bounded((..))), \select(h), \children(solver_frame)),
+      \tactic("Wp.unfold", \incontext(h:P_search_linear_inputs((..))), \select(h), \children(solver_frame)),
+      \tactic("Wp.unfold", \incontext(h:P_search_hessian_bounded((..))), \select(h), \children(solver_frame)),
+      \tactic("Wp.unfold", \incontext(h:P_search_diagonal_bounded((..))), \select(h), \children(solver_frame)),
       \tactic("Wp.split", \goal(g), \children(solver_frame)),
       \prover("alt-ergo","z3","cvc5",15),
       \tactic("Wp.array", \ingoal(e:memory[index[value]][other]), \select(e), \children(solver_frame)),
