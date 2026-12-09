@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, ensure};
 use normfs::{CloudSettings, NormFS, PreparedOffload};
-use serde_yaml::Value;
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use station_iface::config::{CloudConfig, Config};
 use tokio::sync::{Mutex, watch};
@@ -220,11 +220,11 @@ impl Configuration {
             return Ok(());
         }
         let mut yaml: Value = parse(&bytes)?;
-        yaml.as_mapping_mut()
+        yaml.as_object_mut()
             .context("station configuration must be a mapping")?
-            .remove(Value::String("cloud".into()));
-        let config = serde_yaml::from_value(yaml.clone())
-            .map_err(|_| anyhow!("invalid Station configuration after release"))?;
+            .shift_remove("cloud");
+        let config =
+            typed(&yaml).map_err(|_| anyhow!("invalid Station configuration after release"))?;
         let candidate = self.prepare(config, &applied).await?;
         if self.read().await? != bytes {
             return Ok(());
@@ -265,19 +265,18 @@ impl Configuration {
         let bytes = self.read().await?;
         let mut yaml: Value = parse(&bytes)?;
         let mapping = yaml
-            .as_mapping_mut()
+            .as_object_mut()
             .context("station configuration must be a mapping")?;
-        let field = Value::String("cloud".into());
         ensure!(
-            !mapping.get(&field).is_some_and(|value| !value.is_null()),
+            !mapping.get("cloud").is_some_and(|value| !value.is_null()),
             "cloud configuration already exists"
         );
         if cloud.upload {
             cloud.exclude.clone_from(&applied.excluded);
         }
-        mapping.insert(field, serde_yaml::to_value(cloud)?);
-        let config = serde_yaml::from_value(yaml.clone())
-            .map_err(|_| anyhow!("Station configuration has invalid settings"))?;
+        mapping.insert("cloud".into(), serde_json::to_value(cloud)?);
+        let config =
+            typed(&yaml).map_err(|_| anyhow!("Station configuration has invalid settings"))?;
         let candidate = self.prepare(config, &applied).await?;
         ensure!(
             bytes == self.read().await?,
@@ -348,10 +347,15 @@ impl Configuration {
 }
 
 fn parse<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T> {
-    serde_yaml::from_slice(bytes).map_err(|error| match error.location() {
+    serde_saphyr::from_slice(bytes).map_err(|error| match error.location() {
         Some(at) => anyhow!("Invalid Station configuration on line {}", at.line()),
         None => anyhow!("Invalid Station configuration"),
     })
+}
+
+/// Reads the edited document the way the next load will: from the YAML it is saved as.
+fn typed(yaml: &Value) -> Result<Config> {
+    Ok(serde_saphyr::from_str(&serde_saphyr::to_string(yaml)?)?)
 }
 
 #[cfg(test)]

@@ -41,6 +41,7 @@ wait at the same time; each gets its own result.
 | `nc-lamp` | 5 | `head`, at the centre of the light | Yes |
 | `so101-follower` | 5 | `gripperframe` | Yes |
 | `so101-leader` | 5 | `gripperframe` | Yes |
+| `so101-pgripper-follower` | 5 | `gripperframe` | Yes |
 
 Each model says what its target point is: `get_comment()` in words, and
 `get_tip_point_m()` as a point in the tip link's frame. For the lamp it is the centre of

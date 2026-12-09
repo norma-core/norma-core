@@ -14,7 +14,7 @@ bytes = { workspace = true }
 parking_lot = { workspace = true }
 log = { workspace = true }
 lazy_static = { workspace = true }
-memmap2 = "0.9"
+memmap2 = "0.9.12"
 
 [lib]
 path = "src/lib.rs"

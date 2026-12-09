@@ -427,7 +427,7 @@ mod tests {
         );
 
         let events: Vec<proto::ModelEvent> = published.try_iter().collect();
-        assert_eq!(events.len(), 5);
+        assert_eq!(events.len(), 6);
         assert!(events.iter().all(|event| {
             event.r#type() == proto::ModelEventType::MetAdd
                 && event.app_start_id == normfs_time::app_start_id()

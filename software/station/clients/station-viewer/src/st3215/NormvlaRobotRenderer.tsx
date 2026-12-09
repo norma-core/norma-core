@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef } from 'react';
+import { useEffect, useEffectEvent, useLayoutEffect, useRef } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { STLLoader } from 'three/examples/jsm/loaders/STLLoader.js';
@@ -138,7 +138,7 @@ const NormvlaRobotRenderer = ({ joints }: NormvlaRobotRendererProps) => {
     return new THREE.GridHelper(2, 20, colors.gridPrimary, colors.gridSecondary);
   };
 
-  const applySceneTheme = () => {
+  const applySceneTheme = useEffectEvent(() => {
     if (!sceneRef.current) return;
 
     const colors = getRendererThemeColors(theme);
@@ -151,7 +151,7 @@ const NormvlaRobotRenderer = ({ joints }: NormvlaRobotRendererProps) => {
 
     sceneRef.current.gridHelper = createGridHelper();
     sceneRef.current.scene.add(sceneRef.current.gridHelper);
-  };
+  });
 
   useEffect(() => {
     jointsRef.current = joints;
@@ -176,12 +176,13 @@ const NormvlaRobotRenderer = ({ joints }: NormvlaRobotRendererProps) => {
   useEffect(() => {
     if (!deviceConfig || !mountRef.current || isInitializedRef.current) return;
     isInitializedRef.current = true;
+    const mountNode = mountRef.current;
 
     const scene = new THREE.Scene();
 
     const camera = new THREE.PerspectiveCamera(
       75,
-      mountRef.current.clientWidth / mountRef.current.clientHeight,
+      mountNode.clientWidth / mountNode.clientHeight,
       0.1,
       1000
     );
@@ -189,9 +190,9 @@ const NormvlaRobotRenderer = ({ joints }: NormvlaRobotRendererProps) => {
     camera.lookAt(0, 0, 0);
 
     const renderer = new THREE.WebGLRenderer({ antialias: true });
-    renderer.setSize(mountRef.current.clientWidth, mountRef.current.clientHeight);
+    renderer.setSize(mountNode.clientWidth, mountNode.clientHeight);
     renderer.setPixelRatio(window.devicePixelRatio);
-    mountRef.current.appendChild(renderer.domElement);
+    mountNode.appendChild(renderer.domElement);
 
     const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
     scene.add(ambientLight);
@@ -248,7 +249,7 @@ const NormvlaRobotRenderer = ({ joints }: NormvlaRobotRendererProps) => {
       appendHash(urdfPath),
       (result: unknown) => {
         const robot = result as THREE.Object3D;
-        if (!sceneRef.current) {
+        if (sceneRef.current?.scene !== scene) {
           disposeObject3D(robot);
           return;
         }
@@ -305,17 +306,15 @@ const NormvlaRobotRenderer = ({ joints }: NormvlaRobotRendererProps) => {
     animate();
 
     const resizeObserver = new ResizeObserver(() => {
-      if (!sceneRef.current || !mountRef.current) return;
-      const clientWidth = mountRef.current.clientWidth;
-      const clientHeight = mountRef.current.clientHeight;
+      if (!sceneRef.current) return;
+      const clientWidth = mountNode.clientWidth;
+      const clientHeight = mountNode.clientHeight;
       sceneRef.current.camera.aspect = clientWidth / clientHeight;
       sceneRef.current.camera.updateProjectionMatrix();
       sceneRef.current.renderer.setSize(clientWidth, clientHeight);
     });
 
-    if (mountRef.current) {
-      resizeObserver.observe(mountRef.current);
-    }
+    resizeObserver.observe(mountNode);
 
     return () => {
       resizeObserver.disconnect();
@@ -328,9 +327,7 @@ const NormvlaRobotRenderer = ({ joints }: NormvlaRobotRendererProps) => {
           sceneRef.current.robot = null;
         }
         sceneRef.current.renderer.dispose();
-        if (mountRef.current && sceneRef.current.renderer.domElement.parentNode) {
-          sceneRef.current.renderer.domElement.remove();
-        }
+        sceneRef.current.renderer.domElement.remove();
         sceneRef.current = null;
         isInitializedRef.current = false;
       }
