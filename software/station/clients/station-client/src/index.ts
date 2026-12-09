@@ -113,6 +113,23 @@ export {
   type DecoderApi,
   type Picture,
 } from './camera.js';
+export {
+  kinematicsModels,
+  kinematicsPack,
+  kinematicsQueues,
+  readKinematicsModels,
+  solveKinematics,
+  type KinematicsAsked,
+  type KinematicsAvoid,
+  type KinematicsJoint,
+  type KinematicsModel,
+  type KinematicsOutcome,
+  type KinematicsQueues,
+  type KinematicsResult,
+  type KinematicsStation,
+  type KinematicsStatus,
+  type KinematicsTiming,
+} from './kinematics.js';
 export { commands, drivers, frame, inference, normfs, startups, usbvideo } from './proto/proto.js';
 // Payload messages, for anything that has to encode what a station records. The mock station does.
-export { hikmicro, ina226, normvla, st3215, sysinfo, wifi_lamp } from './proto/proto.js';
+export { hikmicro, ina226, kinematics, normvla, st3215, sysinfo, wifi_lamp } from './proto/proto.js';

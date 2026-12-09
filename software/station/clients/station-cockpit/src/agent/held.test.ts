@@ -305,7 +305,7 @@ describe('changes held for a later moment', () => {
 describe('which calls may say when', () => {
   it('has every method as one of three: a read, a change that may say a moment, or a command to a station', () => {
     // A method added goes in one of them here too: a change left out of TIMED could not be asked for ahead of time.
-    const reads = ['agent.describe', 'console.describe', 'console.wait', 'console.changes', 'library.list', 'layout.get', 'signals.history', 'bench.describe', 'servos.list', 'servos.plan', 'lamps.list', 'views.list', 'views.visibility'];
+    const reads = ['agent.describe', 'console.describe', 'console.wait', 'console.changes', 'library.list', 'layout.get', 'signals.history', 'bench.describe', 'servos.list', 'servos.plan', 'lamps.list', 'kinematics.models', 'kinematics.solve', 'views.list', 'views.visibility'];
     expect([...reads, ...TIMED, ...MOTION].sort()).toEqual(Object.keys(METHODS).sort());
     // What commands a station is made by a person's leave and at once: the moves, and a lamp's light, which moves nothing.
     expect(MOTION).toEqual(['servos.move', 'servos.pose', 'servos.release', 'lamps.light']);

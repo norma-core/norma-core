@@ -17,6 +17,7 @@ import { MAX_LANES, type StationSession } from '../session/station.svelte.ts';
 import type { SignalTarget } from '../session/catalogue.ts';
 import { loadWindow } from '../timeline/history.ts';
 import { callAgent, consoleWait, servosOf, stamped, type AgentAnswer, type ServoWorld, type SignalWorld, type SiteWorld, type StationForAgent, type ViewWorld, type World } from './methods.ts';
+import { kinematicsCall } from './kinematics.ts';
 import { lampCall } from './lamps.ts';
 import { servoCall } from './servos.ts';
 import { signalsCall } from './signals.ts';
@@ -382,6 +383,8 @@ export function attachAgentLink(world: World, screen: Screen): () => void {
         ? await servoCall(method, params, world, site)
         : method.startsWith('lamps.')
           ? await lampCall(method, params, world, site)
+          : method.startsWith('kinematics.')
+            ? await kinematicsCall(method, params, world, site)
           : method.startsWith('views.')
             ? await viewsCall(method, params, world, site)
             : method.startsWith('signals.')

@@ -327,6 +327,22 @@ from being moved. A move is refused on a site where motion is not allowed.
 
 The console is not a safety system: a person must watch.
 
+## Inverse kinematics
+
+A station may solve inverse kinematics itself, for the robots it has
+descriptions of. `kinematics.models` says which, and `kinematics.solve` asks
+the station for the joints that put a model's tip at a place: `{ "model":
+"elrobot-follower", "x": 0, "y": 0.25, "z": 0.15, "robot": "Arm" }`. The place
+is in the frame of the model's base link, the robot's own and not the bench's.
+
+It is the station's solver, apart from the console's own planner
+(`servos.plan`). For a model the station has shapes for, it answers only joints
+at which the robot touches neither itself nor its table, and with a pose to
+start from (`robot`, as it stands, or `fromDeg`) it checks the whole motion from
+there. It knows nothing else on the bench. A solve moves nothing and needs no
+**Motion**: its answer gives the joints by name in degrees (`toDeg`), which
+`servos.plan` takes as a pose.
+
 ## Wi-Fi lamps
 
 A station with the `wifi-lamp` driver has lamps with a controller of their own,

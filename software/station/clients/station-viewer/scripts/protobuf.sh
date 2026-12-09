@@ -11,6 +11,7 @@ npm exec -- pbjs --wrap es6 --force-long -t static-module --es6 -l eslint-disabl
   ${SRC}/station/inference.proto \
   ${SRC}/station/startups.proto \
   ${SRC}/station/inference_tags.proto \
+  ${SRC}/station/kinematics.proto \
   ${SRC}/drivers/st3215/st3215.proto \
   ${SRC}/drivers/vesc-trampa/vesc_trampa.proto \
   ${SRC}/drivers/usbvideo/usbvideo.proto \

@@ -904,6 +904,8 @@ const METHOD_NAMES = [
   'servos.release',
   'lamps.list',
   'lamps.light',
+  'kinematics.models',
+  'kinematics.solve',
   'views.list',
   'views.camera',
   'views.view',
