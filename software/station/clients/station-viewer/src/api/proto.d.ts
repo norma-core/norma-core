@@ -1389,6 +1389,9 @@ export namespace kinematics {
 
         /** Model webPath */
         webPath?: (string|null);
+
+        /** Model collisionWebPath */
+        collisionWebPath?: (string|null);
     }
 
     /** Represents a Model. */
@@ -1429,6 +1432,9 @@ export namespace kinematics {
 
         /** Model webPath. */
         public webPath: string;
+
+        /** Model collisionWebPath. */
+        public collisionWebPath: string;
 
         /**
          * Creates a new Model instance using the specified properties.

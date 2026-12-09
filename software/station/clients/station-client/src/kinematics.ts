@@ -54,6 +54,8 @@ export interface KinematicsModel {
   comment: string;
   /** Where the station's web interface serves the model's URDF, its meshes beside it: `/devices/lamp/nc_lamp.urdf`. Empty where it serves none. */
   webPath: string;
+  /** Where it serves the shapes it checks: JSON with `shapes`, each a `part`, the `link` it is fixed to and hull `vertices` in that link's frame, in metres. Empty where it checks none. */
+  collisionWebPath: string;
   /** Whether the station has collision shapes for it. Without them only "none" may be asked to be avoided. */
   collisionChecked: boolean;
   /** In the order every joint array of a command and a result uses. */
@@ -140,6 +142,7 @@ function modelOf(model: kinematics.IModel): KinematicsModel {
     tipPoint: [model.tipPointM?.[0] ?? 0, model.tipPointM?.[1] ?? 0, model.tipPointM?.[2] ?? 0],
     comment: model.comment ?? '',
     webPath: model.webPath ?? '',
+    collisionWebPath: model.collisionWebPath ?? '',
     collisionChecked: model.collisionChecked ?? false,
     joints: (model.joints ?? []).map((joint) => ({
       name: joint.name ?? '',

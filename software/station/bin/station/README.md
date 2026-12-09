@@ -187,6 +187,10 @@ changing a URDF or its meshes, rebuild the shapes; `--check` compares without wr
 uv run hardware/build_collision_hulls.py
 ```
 
+The web interface serves each file beside its URDF, at the model's
+`collision_web_path`. The ElRobot and lamp files there are copies of the ones under
+`hardware/`; copy them again after a rebuild, and a Station test fails until you do.
+
 Run the same live regression used in x86-64 CI after building Station
 from the repository root:
 

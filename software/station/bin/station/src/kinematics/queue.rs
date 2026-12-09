@@ -302,6 +302,7 @@ fn model_record(model: &Model) -> proto::Model {
         tip_point_m: info.tip_point.to_vec(),
         comment: info.comment.to_owned(),
         web_path: info.web_path.to_owned(),
+        collision_web_path: info.collision_web_path.clone(),
         collision_checked: info.collision_checked,
         joints: info
             .joints

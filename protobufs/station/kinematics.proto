@@ -88,6 +88,9 @@ message Model {
     repeated double tip_point_m = 8; // the point a target places, in the tip link's frame
     string comment              = 9; // what that point is and how the tip link's axes lie
     string web_path             = 10; // where Station's web interface serves this URDF, meshes beside it
+    // Where it serves the checked shapes: JSON with `shapes`, each a `part`, the URDF `link`
+    // it is fixed to, and hull `vertices` in that link's frame in metres.
+    string collision_web_path   = 11;
 }
 
 enum ModelEventType {

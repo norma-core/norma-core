@@ -730,6 +730,7 @@ class Model:
     tip_point_m: typing.Optional[list[float]] = None
     comment: typing.Optional[bytes] = None
     web_path: typing.Optional[bytes] = None
+    collision_web_path: typing.Optional[bytes] = None
 
     def calc_protobuf_size(self) -> int:
         res = 0
@@ -779,6 +780,10 @@ class Model:
             bytes_len = len(self.web_path)
             bytes_len_size = ((bytes_len | 1).bit_length() + 6) // 7
             res += 1 + bytes_len_size + bytes_len
+        if self.collision_web_path is not None and len(self.collision_web_path) > 0:
+            bytes_len = len(self.collision_web_path)
+            bytes_len_size = ((bytes_len | 1).bit_length() + 6) // 7
+            res += 1 + bytes_len_size + bytes_len
         return res
 
     def encode(self) -> bytes:
@@ -825,6 +830,8 @@ class Model:
             target.append_bytes(b'J', self.comment.encode('utf-8'))
         if self.web_path is not None and len(self.web_path) > 0:
             target.append_bytes(b'R', self.web_path.encode('utf-8'))
+        if self.collision_web_path is not None and len(self.collision_web_path) > 0:
+            target.append_bytes(b'Z', self.collision_web_path.encode('utf-8'))
 
 
 class ModelReader:
@@ -840,6 +847,7 @@ class ModelReader:
         self._tip_point_m_wires: typing.Optional[list[gremlin.ProtoWireType]] = None
         self._comment: typing.Optional[str] = None
         self._web_path: typing.Optional[str] = None
+        self._collision_web_path: typing.Optional[str] = None
 
         if not src:
             return
@@ -900,6 +908,10 @@ class ModelReader:
                     result = self._buf.read_bytes_view(offset)
                     offset += result.size
                     self._web_path = result.value.tobytes().decode('utf-8')
+                case 11:
+                    result = self._buf.read_bytes_view(offset)
+                    offset += result.size
+                    self._collision_web_path = result.value.tobytes().decode('utf-8')
                 case _:
                     offset = self._buf.skip_data(offset, tag.wire)
 
@@ -953,6 +965,9 @@ class ModelReader:
 
     def get_web_path(self) -> str:
         return self._web_path if self._web_path is not None else ''
+
+    def get_collision_web_path(self) -> str:
+        return self._collision_web_path if self._collision_web_path is not None else ''
 
 
 @dataclasses.dataclass

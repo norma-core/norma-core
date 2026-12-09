@@ -105,6 +105,16 @@ const BUILTINS: [Builtin; 5] = [
     },
 ];
 
+impl Builtin {
+    /// The collision file is served beside the URDF.
+    fn collision_web_path(&self) -> String {
+        match (self.collision, self.web_path.strip_suffix(".urdf")) {
+            (Some(_), Some(stem)) => format!("{stem}.collision.json"),
+            _ => String::new(),
+        }
+    }
+}
+
 pub struct Catalogue(BTreeMap<&'static str, Model>);
 
 impl Catalogue {
@@ -323,6 +333,7 @@ pub struct ModelInfo {
     tip_point: [f64; 3],
     comment: &'static str,
     web_path: &'static str,
+    collision_web_path: String,
     collision_checked: bool,
     joints: Vec<JointInfo>,
 }
@@ -586,6 +597,7 @@ impl Model {
                 tip_point: entry.tip_point,
                 comment: entry.comment,
                 web_path: entry.web_path,
+                collision_web_path: entry.collision_web_path(),
                 collision_checked: collision.is_some(),
                 joints,
             },
@@ -884,10 +896,13 @@ mod tests {
         let public = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../clients/station-viewer/public");
         for entry in &BUILTINS {
-            let served =
-                std::fs::read_to_string(public.join(entry.web_path.trim_start_matches('/')))
-                    .unwrap_or_else(|error| panic!("{}: {error}", entry.web_path));
-            assert_eq!(served, entry.urdf, "{}", entry.id);
+            let read = |path: &str| {
+                std::fs::read_to_string(public.join(path.trim_start_matches('/')))
+                    .unwrap_or_else(|error| panic!("{path}: {error}"))
+            };
+            assert_eq!(read(entry.web_path), entry.urdf, "{}", entry.id);
+            let shapes = read(&entry.collision_web_path());
+            assert_eq!(Some(shapes.as_str()), entry.collision, "{}", entry.id);
         }
     }
 
