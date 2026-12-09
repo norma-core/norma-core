@@ -32,6 +32,7 @@
       \tactic("Wp.unfold", \ingoal(P_search_system_bounded((..))), \children(solver_frame)),
       \tactic("Wp.unfold", \ingoal(P_search_rows_bounded((..))), \children(solver_frame)),
       \tactic("Wp.unfold", \ingoal(P_search_linear_inputs((..))), \children(solver_frame)),
+      \tactic("Wp.unfold", \ingoal(P_evaluate_cache((..))), \children(solver_frame)),
       \tactic("Wp.unfold", \ingoal(P_search_column_inputs((..))), \children(solver_frame)),
       \tactic("Wp.unfold", \ingoal(P_search_hessian_bounded((..))), \children(solver_frame)),
       \tactic("Wp.unfold", \ingoal(P_search_diagonal_bounded((..))), \children(solver_frame)),
@@ -56,6 +57,8 @@
       \tactic("Wp.unfold", \incontext(h:P_search_system_bounded((..))), \select(h), \children(solver_frame)),
       \tactic("Wp.unfold", \incontext(h:P_search_rows_bounded((..))), \select(h), \children(solver_frame)),
       \tactic("Wp.unfold", \incontext(h:P_search_linear_inputs((..))), \select(h), \children(solver_frame)),
+      \tactic("Wp.unfold", \incontext(h:P_evaluate_cache((..))), \select(h), \children(solver_frame)),
+      \tactic("Wp.unfold", \incontext(h:P_fk_cache_initialized((..))), \select(h), \children(solver_frame)),
       \tactic("Wp.unfold", \incontext(h:P_search_column_inputs((..))), \select(h), \children(solver_frame)),
       \tactic("Wp.unfold", \incontext(h:P_search_hessian_bounded((..))), \select(h), \children(solver_frame)),
       \tactic("Wp.unfold", \incontext(h:P_search_diagonal_bounded((..))), \select(h), \children(solver_frame)),
@@ -65,3 +68,28 @@
       \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,n)[q]), \select(e), \children(solver_frame)),
       solver_part;
 */
+
+/* forward's postconditions are large: unfold only the evaluate facts, split, and
+ * filter the context before the solvers run. */
+/*@ strategy evaluate_forward_leaf:
+      \prover("alt-ergo","z3","cvc5",30);
+*/
+/*@ strategy evaluate_forward_frame:
+      \tactic("Wp.unfold", \ingoal(P_evaluate_cache((..))), \children(evaluate_forward_frame)),
+      \tactic("Wp.unfold", \incontext(h:P_pose_quality((..))), \select(h), \children(evaluate_forward_frame)),
+      \tactic("Wp.unfold", \incontext(h:P_pose_bounded((..))), \select(h), \children(evaluate_forward_frame)),
+      \tactic("Wp.unfold", \incontext(h:P_fk_cache_initialized((..))), \select(h), \children(evaluate_forward_frame)),
+      \tactic("Wp.unfold", \incontext(h:IsInit_S1((..))), \select(h), \children(evaluate_forward_frame)),
+      \tactic("Wp.unfold", \ingoal(IsInitArray_float64((..))), \children(evaluate_forward_frame)),
+      \tactic("Wp.unfold", \incontext(h:IsInitArray_float64((..))), \select(h), \children(evaluate_forward_frame)),
+      \tactic("Wp.split", \goal(g), \children(evaluate_forward_frame)),
+      \tactic("Wp.filter", \children(evaluate_forward_leaf)),
+      evaluate_forward_leaf;
+*/
+
+/* A sum of rounded nonnegative products: a range fact for gappa. */
+/*@ strategy solver_range:
+      \prover("gappa","alt-ergo","z3",20),
+      \tactic("Wp.split", \goal(g), \children(solver_range));
+*/
+/*@ proof solver_range: cost_total; */

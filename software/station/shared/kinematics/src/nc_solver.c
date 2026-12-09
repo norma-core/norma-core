@@ -1432,6 +1432,153 @@ static int rotation_error(const nc_pose *target, const nc_pose *actual, double e
         search_rows_bounded(w,n,n);
 */
 
+/*@ predicate evaluate_cache{L}(nc_ik_workspace *w, integer n) =
+        (\forall integer k; 0 <= k < 9 ==> \initialized(&w->end.r[k]) &&
+            \is_finite(w->end.r[k]) && -1e30 <= w->end.r[k] <= 1e30) &&
+        (\forall integer k; 0 <= k < 3 ==> \initialized(&w->end.p[k]) &&
+            \is_finite(w->end.p[k]) && -1e30 <= w->end.p[k] <= 1e30) &&
+        (\forall integer j,k; 0 <= j < n && 0 <= k < 3 ==>
+            \initialized(&w->axes[j][k]) && \is_finite(w->axes[j][k]) &&
+            -1e30 <= w->axes[j][k] <= 1e30 &&
+            \initialized(&w->origins[j][k]) && \is_finite(w->origins[j][k]) &&
+            -1e30 <= w->origins[j][k] <= 1e30);
+*/
+
+/* forward states initialization over whole objects; its readers need members. */
+/*@ ghost
+/@ requires \valid(w) && \initialized(&w->end);
+   terminates \true; exits \false;
+   assigns \nothing;
+   ensures members_end: \initialized(w->end.r+(0..8)) && \initialized(w->end.p+(0..2));
+@/
+static void evaluate_members_end(nc_ik_workspace *w) {}
+*/
+/*@ ghost
+/@ requires \valid(w) && n <= 16 && fk_cache_initialized(w,n);
+   terminates \true; exits \false;
+   assigns \nothing;
+   ensures members_cache: \forall integer j; 0 <= j < n ==>
+       \initialized(w->axes[j]+(0..2)) && \initialized(w->origins[j]+(0..2));
+@/
+static void evaluate_members_cache(nc_ik_workspace *w, uint32_t n) {}
+*/
+/*@ ghost
+/@ requires \valid(w) && n <= 16;
+   requires \forall integer j,k; 0 <= j < n && 0 <= k < 3 ==>
+       \is_finite(w->links[j].p[k]) && -1e30 <= w->links[j].p[k] <= 1e30 &&
+       \is_finite(w->axes[j][k]) && -1e30 <= w->axes[j][k] <= 1e30 &&
+       \is_finite(w->origins[j][k]) && -1e30 <= w->origins[j][k] <= 1e30;
+   terminates \true; exits \false;
+   assigns \nothing;
+   ensures vectors_bounded: \forall integer j,k; 0 <= j < n && 0 <= k < 3 ==>
+       \is_finite(w->axes[j][k]) && -1e30 <= w->axes[j][k] <= 1e30 &&
+       \is_finite(w->origins[j][k]) && -1e30 <= w->origins[j][k] <= 1e30;
+@/
+static void evaluate_vectors(nc_ik_workspace *w, uint32_t n) {}
+*/
+/*@ ghost
+/@ requires \valid(w) && n <= 16;
+   requires \initialized(w->end.r+(0..8)) && \initialized(w->end.p+(0..2));
+   requires \forall integer j; 0 <= j < n ==>
+       \initialized(w->axes[j]+(0..2)) && \initialized(w->origins[j]+(0..2));
+   requires \forall integer k; 0 <= k < 9 ==>
+       \is_finite(w->end.r[k]) && -1e30 <= w->end.r[k] <= 1e30;
+   requires \forall integer k; 0 <= k < 3 ==>
+       \is_finite(w->end.p[k]) && -1e30 <= w->end.p[k] <= 1e30;
+   requires \forall integer j,k; 0 <= j < n && 0 <= k < 3 ==>
+       \is_finite(w->axes[j][k]) && -1e30 <= w->axes[j][k] <= 1e30 &&
+       \is_finite(w->origins[j][k]) && -1e30 <= w->origins[j][k] <= 1e30;
+   terminates \true; exits \false;
+   assigns \nothing;
+   ensures members_ready: evaluate_cache(w,n);
+@/
+static void evaluate_members(nc_ik_workspace *w, uint32_t n) {}
+*/
+
+/*@ requires \valid_read(m) && \valid_read(q+(0..15)) && \valid(w);
+    requires \initialized(&m->count) && 1 <= m->count <= 16;
+    requires \initialized(&m->tip) && \initialized(m->joints+(0..m->count-1));
+    requires \forall integer j; 0 <= j < m->count ==> \initialized(m->joints[j].axis+(0..2));
+    requires \initialized(q+(0..m->count-1));
+    requires model_quality(m);
+    requires \forall integer j; 0 <= j < m->count ==> \is_finite(q[j]) && -1e6 <= q[j] <= 1e6;
+    requires \separated(m,w) && \separated(m+(..),&__fc_errno) && \separated(w+(..),&__fc_errno);
+    requires \separated(q+(..),&__fc_errno);
+    requires \separated(q+(0..15),w->links+(0..15));
+    requires \separated(q+(0..15),&w->end);
+    requires \separated(q+(0..15),w->axes[0..15]+(0..2));
+    requires \separated(q+(0..15),w->origins[0..15]+(0..2));
+    terminates \true; exits \false;
+    assigns w->links[0..m->count-1],w->end,((double *)w->axes)[0..3*m->count-1],
+        ((double *)w->origins)[0..3*m->count-1];
+    ensures forward_init: \initialized(&w->end) && fk_cache_initialized(w,m->count);
+    ensures forward_end_rotation: \forall integer k; 0 <= k < 9 ==>
+        \is_finite(w->end.r[k]) && -1e30 <= w->end.r[k] <= 1e30;
+    ensures forward_end_translation: \forall integer k; 0 <= k < 3 ==>
+        \is_finite(w->end.p[k]) && -1e30 <= w->end.p[k] <= 1e30;
+    ensures forward_vectors: \forall integer j,k; 0 <= j < m->count && 0 <= k < 3 ==>
+        \is_finite(w->links[j].p[k]) && -1e30 <= w->links[j].p[k] <= 1e30 &&
+        \is_finite(w->axes[j][k]) && -1e30 <= w->axes[j][k] <= 1e30 &&
+        \is_finite(w->origins[j][k]) && -1e30 <= w->origins[j][k] <= 1e30;
+*/
+static void evaluate_forward(const nc_model *m, const double *q, nc_ik_workspace *w) {
+    forward(m, q, w);
+}
+
+/* Writes only: every value was read before the call. */
+/*@ requires \valid(w) && 1 <= n <= 16 && evaluate_cache(w,n);
+    requires \is_finite(e0) && -1.0000001e30 <= e0 <= 1.0000001e30;
+    requires \is_finite(e1) && -1.0000001e30 <= e1 <= 1.0000001e30;
+    requires \is_finite(e2) && -1.0000001e30 <= e2 <= 1.0000001e30;
+    requires \is_finite(e3) && -1e6 <= e3 <= 1e6 && \is_finite(e4) && -1e6 <= e4 <= 1e6;
+    requires \is_finite(e5) && -1e6 <= e5 <= 1e6;
+    terminates \true; exits \false;
+    assigns w->error[0..5];
+    ensures errors_stored: evaluate_cache(w,n) && search_linear_inputs(w,n);
+*/
+static void evaluate_errors(nc_ik_workspace *w, double e0, double e1, double e2, double e3,
+                            double e4, double e5) /*@ ghost (uint32_t n) */ {
+    w->error[0] = e0;
+    w->error[1] = e1;
+    w->error[2] = e2;
+    w->error[3] = e3;
+    w->error[4] = e4;
+    w->error[5] = e5;
+}
+
+/*@ requires \valid_read(w) && 1 <= n <= 16 && evaluate_cache(w,n) && search_linear_inputs(w,n);
+    requires \valid(position) && \valid(angle) && \valid(cost);
+    requires \separated(position,angle,cost) && \separated(position,w) &&
+        \separated(angle,w) && \separated(cost,w);
+    requires \separated(w+(..),&__fc_errno) && \separated(position,angle,cost,&__fc_errno);
+    requires \is_finite(r0) && -1e6 <= r0 <= 1e6 && \is_finite(r1) && -1e6 <= r1 <= 1e6;
+    requires \is_finite(r2) && -1e6 <= r2 <= 1e6;
+    requires \is_finite(weight) && 0.0 <= weight <= 1e12;
+    terminates \true; exits \false;
+    assigns *position,*angle,*cost;
+    ensures cost_status: \result == 0 || \result == 1;
+    ensures cost_kept: evaluate_cache(w,n) && search_linear_inputs(w,n);
+    ensures cost_values: \result == 1 ==> \initialized(position) && \initialized(angle) &&
+        \initialized(cost) && \is_finite(*position) && 0 <= *position &&
+        \is_finite(*angle) && 0 <= *angle && \is_finite(*cost) && 0 <= *cost;
+*/
+static int evaluate_cost(const nc_ik_workspace *w, double r0, double r1, double r2, double weight,
+                         double *position, double *angle, double *cost)
+/*@ ghost (uint32_t n) */ {
+    const double v[3] = {r0, r1, r2};
+    double distance = 0.0, turn = 0.0, total = 0.0;
+    distance = nc_norm(w->error);
+    turn = nc_norm(v);
+    /*@ assert cost_terms: \is_finite(distance) && 0.0 <= distance <= 2e50 &&
+            \is_finite(turn) && 0.0 <= turn <= 2e30; */
+    total = distance * distance + weight * turn * turn;
+    /*@ assert cost_total: \is_finite(total) && 0.0 <= total; */
+    *position = distance;
+    *angle = turn;
+    *cost = total;
+    return isfinite(total) ? 1 : 0;
+}
+
 /* OPEN callee contract: execution/frame/initialization only. No relation to
  * ideal rigid FK or a successful physical pose is assumed by this contract. */
 /*@ requires \valid_read(m) && control_model_init(m) && model_quality(m);
@@ -1456,10 +1603,10 @@ static int rotation_error(const nc_pose *target, const nc_pose *actual, double e
     requires \separated(position,angle,cost,&__fc_errno);
     terminates \true;
     exits \false;
-    assigns w->links[0..m->count-1],w->end,w->axes[0..m->count-1][0..2],
-        w->origins[0..m->count-1][0..2],w->error[0..5],*position,*angle,*cost;
+    assigns w->links[0..m->count-1],w->end,((double *)w->axes)[0..3*m->count-1],
+        ((double *)w->origins)[0..3*m->count-1],w->error[0..5],*position,*angle,*cost;
     ensures \result == 0 || \result == 1;
-    ensures \initialized(&w->end) && fk_cache_initialized(w,m->count);
+    ensures evaluate_end_init: \initialized(w->end.r+(0..8)) && \initialized(w->end.p+(0..2));
     ensures \result == 1 ==> \initialized(position) && \initialized(angle) && \initialized(cost);
     ensures \result == 1 ==> \initialized(w->error+(0..5));
     ensures \result == 1 ==> \is_finite(*cost) && 0 <= *cost;
@@ -1467,35 +1614,32 @@ static int rotation_error(const nc_pose *target, const nc_pose *actual, double e
     ensures \result == 1 ==> \is_finite(*angle) && 0 <= *angle;
     ensures evaluate_linear_inputs: \result == 1 ==> search_linear_inputs(w,m->count);
 
-    ensures \forall nc_ik_result *r; \valid_read{Pre}(r) &&
-        \separated(r,w) && \separated(r,position) && \separated(r,angle) && \separated(r,cost) && control_out_init{Pre}(r) ==> control_out_init(r);
 */
 static int evaluate(const nc_model *m, const nc_pose *target, const double *q,
                     const nc_ik_options *o, nc_ik_workspace *w, double *position, double *angle,
                     double *cost) {
-    double rot[3];
-    uint32_t k;
-    forward(m, q, w);
-    if (!rotation_error(target, &w->end, rot))
+    /*@ ghost const uint32_t n = m->count; */
+    const double tx = target->p[0], ty = target->p[1], tz = target->p[2];
+    const double weight = o->position_only ? 0.0 : o->orientation_scale * o->orientation_scale;
+    const nc_pose goal = *target;
+    double rot[3], e0 = 0.0, e1 = 0.0, e2 = 0.0, r0 = 0.0, r1 = 0.0, r2 = 0.0;
+    int valid = 0;
+    evaluate_forward(m, q, w);
+    /*@ ghost evaluate_members_end(w); */
+    /*@ ghost evaluate_members_cache(w, n); */
+    /*@ ghost evaluate_vectors(w, n); */
+    /*@ ghost evaluate_members(w, n); */
+    if (!rotation_error(&goal, &w->end, rot))
         return 0;
-    /*@ loop invariant 0 <= k <= 3;
-        loop invariant evaluate_errors: \forall integer t; 0 <= t < k ==>
-            \initialized(&w->error[t]) && \is_finite(w->error[t]) &&
-            -1.0000001e30 <= w->error[t] <= 1.0000001e30 &&
-            \initialized(&w->error[t+3]) && \is_finite(w->error[t+3]) &&
-            -1e6 <= w->error[t+3] <= 1e6;
-        loop assigns k,w->error[0..5];
-        loop variant 3-k; */
-    for (k = 0; k < 3; k++) {
-        w->error[k] = target->p[k] - w->end.p[k];
-        w->error[k + 3] = rot[k];
-    }
-    *position = nc_norm(w->error);
-    *angle = nc_norm(rot);
-    *cost = (*position) * (*position) +
-            (o->position_only ? 0.0
-                              : o->orientation_scale * o->orientation_scale * (*angle) * (*angle));
-    return isfinite(*cost);
+    r0 = rot[0];
+    r1 = rot[1];
+    r2 = rot[2];
+    e0 = tx - w->end.p[0];
+    e1 = ty - w->end.p[1];
+    e2 = tz - w->end.p[2];
+    evaluate_errors(w, e0, e1, e2, r0, r1, r2) /*@ ghost (n) */;
+    valid = evaluate_cost(w, r0, r1, r2, weight, position, angle, cost) /*@ ghost (n) */;
+    return valid;
 }
 
 /*@ requires \is_finite(a) && \is_finite(b) && \is_finite(c) && \is_finite(d);
@@ -2165,7 +2309,7 @@ static void solve_model_domain(const nc_model *m) {
     requires \separated(m+(..),&__fc_errno) && \separated(target+(..),&__fc_errno);
     requires \separated(w+(..),&__fc_errno) && \separated(out+(..),&__fc_errno);
     requires \initialized(w->q+(0..m->count-1)) && control_q_limits(m,w->q+0,m->count);
-    requires \initialized(&w->end);
+    requires \initialized(w->end.r+(0..8)) && \initialized(w->end.p+(0..2));
     requires control_out_init(out);
     terminates \true; exits \false;
     assigns out->q[0..m->count-1],out->position_error,out->angle_error,out->status;
@@ -2288,6 +2432,81 @@ static void solve_take(const nc_model *m, nc_ik_workspace *w) {
         w->q[i] = w->trial[i];
 }
 
+/* nc_ik_solve rewrites *w and *out on every iteration while its callees read
+ * the inputs. These frames state once that memory outside both is unchanged,
+ * and the lemmas below carry each input predicate across them. */
+/*@ predicate solve_numeric_frame{A,B}(nc_ik_workspace *w, nc_ik_result *out) =
+      \forall double *p; \separated(p,w) && \separated(p,out) ==>
+        (\at(\is_finite(*p),B) <==> \at(\is_finite(*p),A)) &&
+        \at((real)*p,B) == \at((real)*p,A);
+    predicate solve_init_frame{A,B}(nc_ik_workspace *w, nc_ik_result *out) =
+      \forall char *p; \separated(p,w) && \separated(p,out) ==>
+        (\initialized{A}(p) ==> \initialized{B}(p));
+    predicate solve_int_frame{A,B}(nc_model *m, nc_ik_options *o) =
+      \at(m->count,A) == \at(m->count,B) &&
+      (\forall integer j; 0 <= j < 16 ==> \at(m->joints[j].kind,A) == \at(m->joints[j].kind,B)) &&
+      \at(o->max_iterations,A) == \at(o->max_iterations,B) &&
+      \at(o->position_only,A) == \at(o->position_only,B);
+    predicate solve_inputs{L}(nc_model *m, nc_pose *target, nc_ik_options *o) =
+      control_model_init(m) && model_quality(m) && \initialized(target) &&
+      pose_quality(target) && control_options_init(o,m->count) &&
+      control_options_quality(o,m->count);
+*/
+/*@ check lemma solve_frame_pose_equal{A,B}:
+      \forall nc_pose *p, nc_ik_workspace *w, nc_ik_result *out;
+      \separated(p,w) && \separated(p,out) && solve_numeric_frame{A,B}(w,out) ==>
+      fk_pose_numeric_equal{A,B}(p);
+*/
+/*@ check lemma solve_frame_joint_equal{A,B}:
+      \forall nc_joint *j, nc_ik_workspace *w, nc_ik_result *out;
+      \separated(j,w) && \separated(j,out) && \at(j->kind,A) == \at(j->kind,B) &&
+      solve_numeric_frame{A,B}(w,out) ==> fk_joint_numeric_equal{A,B}(j);
+*/
+/*@ check lemma solve_frame_pose_quality{A,B}:
+      \forall nc_pose *p, nc_ik_workspace *w, nc_ik_result *out;
+      \separated(p,w) && \separated(p,out) && solve_numeric_frame{A,B}(w,out) &&
+      pose_quality{A}(p) ==> pose_quality{B}(p);
+*/
+/*@ check lemma solve_frame_joint_quality{A,B}:
+      \forall nc_joint *j, nc_ik_workspace *w, nc_ik_result *out;
+      \separated(j,w) && \separated(j,out) && \at(j->kind,A) == \at(j->kind,B) &&
+      solve_numeric_frame{A,B}(w,out) && joint_quality{A}(j) ==> joint_quality{B}(j);
+*/
+/*@ check lemma solve_frame_model_quality{A,B}:
+      \forall nc_model *m, nc_ik_options *o, nc_ik_workspace *w, nc_ik_result *out;
+      \separated(m,w) && \separated(m,out) && solve_int_frame{A,B}(m,o) &&
+      solve_numeric_frame{A,B}(w,out) && model_quality{A}(m) ==> model_quality{B}(m);
+*/
+/*@ check lemma solve_frame_model_init{A,B}:
+      \forall nc_model *m, nc_ik_options *o, nc_ik_workspace *w, nc_ik_result *out;
+      \separated(m,w) && \separated(m,out) && solve_int_frame{A,B}(m,o) &&
+      solve_init_frame{A,B}(w,out) && control_model_init{A}(m) ==> control_model_init{B}(m);
+*/
+/*@ check lemma solve_frame_pose_init{A,B}:
+      \forall nc_pose *p, nc_ik_workspace *w, nc_ik_result *out;
+      \separated(p,w) && \separated(p,out) && solve_init_frame{A,B}(w,out) &&
+      \initialized{A}(p) ==> \initialized{B}(p);
+*/
+/*@ check lemma solve_frame_options_init{A,B}:
+      \forall nc_ik_options *o, nc_ik_workspace *w, nc_ik_result *out, integer n;
+      \separated(o,w) && \separated(o,out) && solve_init_frame{A,B}(w,out) &&
+      control_options_init{A}(o,n) ==> control_options_init{B}(o,n);
+*/
+/*@ check lemma solve_frame_options_quality{A,B}:
+      \forall nc_model *m, nc_ik_options *o, nc_ik_workspace *w, nc_ik_result *out, integer n;
+      \separated(o,w) && \separated(o,out) && solve_int_frame{A,B}(m,o) &&
+      solve_numeric_frame{A,B}(w,out) && control_options_quality{A}(o,n) ==>
+      control_options_quality{B}(o,n);
+*/
+/*@ check lemma solve_frame_inputs{A,B}:
+      \forall nc_model *m, nc_pose *target, nc_ik_options *o, nc_ik_workspace *w,
+              nc_ik_result *out;
+      \separated(m,w) && \separated(m,out) && \separated(target,w) &&
+      \separated(target,out) && \separated(o,w) && \separated(o,out) &&
+      solve_int_frame{A,B}(m,o) && solve_numeric_frame{A,B}(w,out) &&
+      solve_init_frame{A,B}(w,out) && solve_inputs{A}(m,target,o) ==>
+      solve_inputs{B}(m,target,o);
+*/
 /*@ predicate search_reused{L}(nc_ik_workspace *w, integer n) =
         search_jacobian_bounded(w,n) && search_box_bounded(w,n) &&
         (\forall integer r; 0 <= r < n ==> \initialized(&w->rhs[r]) && \is_finite(w->rhs[r])) &&
@@ -2359,14 +2578,25 @@ nc_ik_status nc_ik_solve(const nc_model *m, const nc_pose *target, const double 
     out->status = NC_IK_INVALID;
     if (!w || !seed || !nc_model_valid(m) || !nc_pose_valid(target) || !options_valid(o, m->count))
         return out->status;
+    /*@ assert solve_entry_frame: solve_numeric_frame{Pre,Here}(w,out) &&
+            solve_init_frame{Pre,Here}(w,out) &&
+            solve_int_frame{Pre,Here}((nc_model *)m,(nc_ik_options *)o); */
+    /*@ assert solve_entry_inputs: solve_inputs((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
+    /*@ ghost Valid:; */
     if (!solve_start(m, seed, w))
         return out->status;
+    /*@ assert solve_start_frame: solve_numeric_frame{Valid,Here}(w,out) && solve_init_frame{Valid,Here}(w,out) &&
+            solve_int_frame{Valid,Here}((nc_model *)m,(nc_ik_options *)o); */
+    /*@ assert solve_seed_valid: \forall integer j; 0 <= j < m->count ==>
+            \at(\is_finite(seed[j]),Valid); */
     damping = o->damping;
     out->status = NC_IK_NO_CONVERGENCE;
     /*@ loop invariant 0 <= iteration <= o->max_iterations;
-        loop invariant solve_inputs: model_quality(m) && pose_quality(target) &&
-            control_options_quality(o,m->count) &&
-            (\forall integer j; 0 <= j < m->count ==> \is_finite(seed[j]));
+        loop invariant solve_frame: solve_numeric_frame{Valid,Here}(w,out) && solve_init_frame{Valid,Here}(w,out) &&
+            solve_int_frame{Valid,Here}((nc_model *)m,(nc_ik_options *)o);
+        loop invariant solve_valid:
+            \at(solve_inputs((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o),Valid) &&
+            (\forall integer j; 0 <= j < \at(m->count,Valid) ==> \at(\is_finite(seed[j]),Valid));
         loop invariant solve_out: control_out_init(out) && out->status == NC_IK_NO_CONVERGENCE;
         loop invariant solve_current: \initialized(w->q+(0..m->count-1)) &&
             control_q_limits(m,w->q+0,m->count);
@@ -2389,6 +2619,9 @@ nc_ik_status nc_ik_solve(const nc_model *m, const nc_pose *target, const double 
         loop variant o->max_iterations-iteration; */
     for (iteration = 0; iteration <= o->max_iterations; iteration++) {
         out->iterations = iteration;
+        /*@ assert solve_head_frame: solve_numeric_frame{Valid,Here}(w,out) && solve_init_frame{Valid,Here}(w,out) &&
+                solve_int_frame{Valid,Here}((nc_model *)m,(nc_ik_options *)o); */
+        /*@ assert solve_head_inputs: solve_inputs((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
         if (!reuse_linearization || iteration == o->max_iterations) {
             /* Accepted trials already left matching FK/error data in the workspace.
              * Rejected trials overwrite it, so they require a fresh current-state
@@ -2398,15 +2631,27 @@ nc_ik_status nc_ik_solve(const nc_model *m, const nc_pose *target, const double 
                 return out->status;
             }
             /*@ assert solve_state: search_evaluated(w,m->count,position,angle,cost); */
+            /*@ assert solve_evaluated_frame: solve_numeric_frame{Valid,Here}(w,out) &&
+                    solve_init_frame{Valid,Here}(w,out) &&
+                    solve_int_frame{Valid,Here}((nc_model *)m,(nc_ik_options *)o); */
+            /*@ assert solve_evaluated_inputs: solve_inputs((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
             if (cost < best) {
                 best = cost;
                 out->position_error = position;
                 out->angle_error = angle;
                 solve_copy(m, w->q, out);
             }
+            /*@ assert solve_copied_frame: solve_numeric_frame{Valid,Here}(w,out) &&
+                    solve_init_frame{Valid,Here}(w,out) &&
+                    solve_int_frame{Valid,Here}((nc_model *)m,(nc_ik_options *)o); */
+            /*@ assert solve_copied_inputs: solve_inputs((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
             if (solve_converged(m, target, o, w, position, angle, out))
                 return out->status;
         }
+        /*@ assert solve_checked_frame: solve_numeric_frame{Valid,Here}(w,out) &&
+                solve_init_frame{Valid,Here}(w,out) &&
+                solve_int_frame{Valid,Here}((nc_model *)m,(nc_ik_options *)o); */
+        /*@ assert solve_checked_inputs: solve_inputs((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
         if (iteration == o->max_iterations)
             break;
         if (reuse_linearization) {
@@ -2419,6 +2664,10 @@ nc_ik_status nc_ik_solve(const nc_model *m, const nc_pose *target, const double 
             if (use_objective)
                 objective_hessian(m, o, w, damping, diagonal);
         }
+        /*@ assert solve_linearized_frame: solve_numeric_frame{Valid,Here}(w,out) &&
+                solve_init_frame{Valid,Here}(w,out) &&
+                solve_int_frame{Valid,Here}((nc_model *)m,(nc_ik_options *)o); */
+        /*@ assert solve_linearized_inputs: solve_inputs((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
         if (!nc_box_step_seeded(m->count, w, active_guess)) {
             /* A represented normal matrix can lose positive definiteness
              * when damping is small relative to J^T J. Retry with larger
@@ -2434,8 +2683,16 @@ nc_ik_status nc_ik_solve(const nc_model *m, const nc_pose *target, const double 
             out->status = NC_IK_NUMERIC;
             return out->status;
         }
+        /*@ assert solve_stepped_frame: solve_numeric_frame{Valid,Here}(w,out) &&
+                solve_init_frame{Valid,Here}(w,out) &&
+                solve_int_frame{Valid,Here}((nc_model *)m,(nc_ik_options *)o); */
+        /*@ assert solve_stepped_inputs: solve_inputs((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
         solve_guess(m->count, w, active_guess);
         solve_trial(m, w);
+        /*@ assert solve_tried_frame: solve_numeric_frame{Valid,Here}(w,out) &&
+                solve_init_frame{Valid,Here}(w,out) &&
+                solve_int_frame{Valid,Here}((nc_model *)m,(nc_ik_options *)o); */
+        /*@ assert solve_tried_inputs: solve_inputs((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
         {
             double trial_position, trial_angle, trial_cost;
             int trial_valid =
@@ -2444,6 +2701,11 @@ nc_ik_status nc_ik_solve(const nc_model *m, const nc_pose *target, const double 
              * not success or earlier termination. Preserve remaining budget. */
             int switch_model = !use_objective && trial_valid &&
                                fabs(trial_cost - cost) <= NC_HALF_EPSILON_ROOT * cost;
+            /*@ assert solve_trial_frame: solve_numeric_frame{Valid,Here}(w,out) &&
+                    solve_init_frame{Valid,Here}(w,out) &&
+                    solve_int_frame{Valid,Here}((nc_model *)m,(nc_ik_options *)o); */
+            /*@ assert solve_trial_inputs:
+                    solve_inputs((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
             if (trial_valid && trial_cost < cost && cost - trial_cost > 64.0 * NC_EPSILON * cost) {
                 solve_take(m, w);
                 position = trial_position;
