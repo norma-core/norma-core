@@ -1,0 +1,575 @@
+import { once } from 'node:events';
+import { readFile } from 'node:fs/promises';
+import { createServer, type RequestListener } from 'node:http';
+import path from 'node:path';
+import { WebSocketServer } from 'ws';
+import { commands, drivers, hikmicro, idToUintN, ina226, normvla, st3215, startups, sysinfo, wifi_lamp } from '@normacore/station-client';
+import { MockStation, indexFrame } from '@normacore/station-client/testing';
+import { ARMS, ArmMotion, type Arm, type ArmId, type ServoState } from './robot-arm.js';
+
+/** Encodes a message from plain values: 64-bit fields may be strings, bytes may be byte arrays. */
+function pack<M extends { fromObject(object: Record<string, unknown>): T; encode(message: T): { finish(): Uint8Array } }, T>(
+  message: M,
+  object: Record<string, unknown>,
+): Uint8Array {
+  return Uint8Array.from(message.encode(message.fromObject(object)).finish());
+}
+
+/**
+ * A station with enough going on to judge an interface by: six queues from
+ * five parts of the station, forty minutes of history with two working
+ * sessions and a restart in the middle, and a robot arm that keeps moving
+ * while it is live. The arm is a real one, taken from its description (see
+ * `robot-arm.ts`). The history is the same on every run, so two captures of it
+ * can be compared.
+ *
+ * Selected with `MOCK_PROFILE=rich`, and `MOCK_ARM=so101` (the default) or
+ * `elrobot`. Queue ids and payload shapes are the ones the station writes (see
+ * `protobufs/`); the values are invented.
+ *
+ * With `MOCK_THERMAL=1` a HikMicro thermal camera records too, as a real
+ * station with one does: one raw frame, stored with its runtime block, every
+ * few live frames, and a record of the device that holds no calibration.
+ *
+ * With `MOCK_LAMP=1` a Wi-Fi lamp records too, as a station with one does: a
+ * reading of it every so many frames (every two seconds while live), and an
+ * answer to each light command written to the station's commands queue, as
+ * the `wifi-lamp` driver answers one. The answer and a reading after it are
+ * written before the next frame, so no frame points at the answer: it is in
+ * the lamp's queue, where a client must read it. A light is all it takes:
+ * this lamp has no joints.
+ *
+ * With `MOCK_STATION_ID=<name>` the station has an instance id, as a real one
+ * does: its device queues are named `/<name>/…`, and its bus adapter and its
+ * host are called by it too. Two sample stations started with different ids
+ * differ as two stations do, which is what a console showing several sites
+ * needs to be tried against.
+ *
+ * With `MOCK_ARM_SOURCE=bus` the arm is reported the way a real station
+ * reports one: through its servo bus, every motor with its register table,
+ * and not as a queue of joints. The console then reads it off the bench, and
+ * poses it from its servos, as it does a real one's.
+ */
+const Q = drivers.QueueDataType;
+
+/**
+ * `MOCK_STATION_ID=<name>` gives the sample station an instance id, as a real
+ * station has: its device queues are then named `/<id>/…`, and its bus adapter
+ * and its host are called by it too, so that two sample stations differ from
+ * each other as two stations do (a robot's or a camera's key is unique within
+ * one station only). Without it the queues keep the bare names.
+ */
+const STATION_ID = process.env.MOCK_STATION_ID ?? '';
+const inStation = (id: string): string => (STATION_ID === '' ? id : `/${STATION_ID}/${id}`);
+
+const SYSTEM = inStation('system-info');
+const ARM = inStation('inference/normvla');
+const BUS = inStation('st3215/inference');
+const META = inStation('st3215/meta');
+const LINK = inStation('st3215/tx');
+const CAMERA = inStation('video/ov5647');
+/** A HikMicro thermal camera, as the station names its queues: one queue of frame blocks, and the device's record. */
+const THERMAL = inStation('hikmicro-thermal/EA0000001');
+const THERMAL_RECORD = inStation('hikmicro-thermal/device-info/EA0000001');
+/** The Mini2's sensor, and the runtime block each frame carries after its plane. */
+const THERMAL_WIDTH = 256;
+const THERMAL_HEIGHT = 192;
+const THERMAL_RUNTIME_BYTES = 2048;
+/** A live thermal frame goes in every so many live frames. */
+const THERMAL_EVERY = 5;
+const POWER = inStation('ina226');
+/** A Wi-Fi lamp, as the station names its queue: by the address its configuration writes. The address is one kept for examples. */
+const LAMP_ADDRESS = '192.0.2.10';
+const LAMP = inStation(`wifi-lamp/${LAMP_ADDRESS}/rx`);
+/** Where a station's drivers take commands from. */
+const COMMANDS = inStation('commands');
+/** The looks the sample lamp knows: a few of a real lamp's. */
+const LAMP_MODES = ['off', 'solid', 'breathe', 'rainbow'];
+/** A reading of the lamp goes in every so many frames: every two seconds while live. */
+const LAMP_EVERY = 50;
+const INDEX = 'inference-states';
+const STARTUPS = 'startups';
+
+const MINUTE = 60;
+const HISTORY_FPS = 10;
+const LIVE_FPS = 25;
+/** Four idle minutes, thirteen of takes, a restart, twelve more of takes, eleven idle. */
+const HISTORY_SECONDS = 40 * MINUTE;
+const RESTART_AT = 17 * MINUTE;
+const RESTART_GAP = 40;
+
+const STATION_UUID = '6c2e9f3a-1b47-4d5e-8a90-2f3c4d5e6a7b';
+const VERSION = '0.1.0-beta.11';
+
+/** The USB adapter the arm's servos hang off, as the bus state reports it. */
+const BUS_INFO = { portName: '/dev/ttyUSB0', vid: 1027, pid: 24577, serialNumber: STATION_ID === '' ? 'usb-serial-A' : `usb-serial-${STATION_ID}`, manufacturer: 'FTDI', product: 'FT232R', portBaudRate: 1_000_000 };
+
+type Phase = { kind: 'idle' } | { kind: 'take'; since: number } | { kind: 'down' };
+
+/** The addresses a servo's registers are read from (`bench/servo.ts` in the console reads the same). */
+const REGISTER = { torque: 0x28, goal: 0x2a, moving: 0x42, position: 0x38, velocity: 0x3a, voltage: 0x3e, temperature: 0x3f, status: 0x41, current: 0x45 } as const;
+/** A whole register table, from address 0. */
+const TABLE_BYTES = 0x47;
+
+/** One servo's register table, as a station reads it off the servo: where it is, where it was told to go, and what it runs on. */
+function registers(servo: ServoState): Uint8Array {
+  const table = new Uint8Array(TABLE_BYTES);
+  const word = (address: number, value: number): void => {
+    table[address] = value & 0xff;
+    table[address + 1] = (value >> 8) & 0xff;
+  };
+  table[REGISTER.torque] = 1;
+  table[REGISTER.moving] = servo.velocity === 0 ? 0 : 1;
+  // A follower's servos run from 12 V; the console reads an arm's role from that.
+  table[REGISTER.voltage] = 120;
+  table[REGISTER.temperature] = 34 + Math.round(Math.min(10, servo.currentMa / 200));
+  word(REGISTER.goal, servo.goal);
+  word(REGISTER.position, servo.position);
+  word(REGISTER.velocity, servo.velocity < 0 ? servo.velocity + 0x10000 : servo.velocity);
+  word(REGISTER.current, servo.currentMa);
+  return table;
+}
+
+function takeOrPause(seconds: number, take: number, pause: number): Phase {
+  const inCycle = seconds % (take + pause);
+  return inCycle < take ? { kind: 'take', since: inCycle } : { kind: 'idle' };
+}
+
+/** What the station is doing `seconds` into its recording. */
+function phaseAt(seconds: number): Phase {
+  if (seconds < 4 * MINUTE) {
+    return { kind: 'idle' };
+  }
+  if (seconds < RESTART_AT) {
+    return takeOrPause(seconds - 4 * MINUTE, 45, 15);
+  }
+  if (seconds < RESTART_AT + RESTART_GAP) {
+    return { kind: 'down' };
+  }
+  if (seconds < 29 * MINUTE) {
+    return takeOrPause(seconds - (RESTART_AT + RESTART_GAP), 42, 10);
+  }
+  return { kind: 'idle' };
+}
+
+/** Deterministic noise, so the history reads the same on every run. */
+function seeded(seed: number): () => number {
+  let state = seed | 0;
+  return () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+export class RichStation {
+  readonly station = new MockStation();
+  private readonly motion: ArmMotion;
+  private readonly random = seeded(0x9f3a6c2e);
+  /** Seconds of takes so far; the disk fills and the counters climb with them. */
+  private worked = 0;
+  private frames = 0;
+
+  constructor(
+    readonly arm: Arm = ARMS.so101,
+    /** Whether the arm is reported through its servo bus alone, as a real station reports one. */
+    readonly armOnBus = false,
+    /** Whether a thermal camera records too, as a real station with a HikMicro one does: while live only, its frames being large. */
+    readonly thermal = false,
+    /** Whether a Wi-Fi lamp records too, and takes light commands. */
+    readonly lamp = false,
+  ) {
+    this.motion = new ArmMotion(arm);
+  }
+
+  /** Whether frames are being recorded live, as against the history recorded before. */
+  private live = false;
+  private thermalRecord: bigint | null = null;
+  private thermalSequence = 0;
+  /** The newest thermal block, which every live frame points at, as a station's index points at each queue's newest entry. */
+  private thermalNewest: bigint | null = null;
+
+  /**
+   * A thermal camera's entry, as its driver writes one: a block of one frame,
+   * stored raw with its runtime block, pointing at the device's record. The
+   * record is written once and says there is no calibration, so a console
+   * shows the frame as raw values. The picture is a warm disc wandering over
+   * a cool field, so that a capture shows whether it arrived.
+   */
+  private thermalBlock(seconds: number, stamp: string): bigint {
+    const station = this.station;
+    if (this.thermalRecord === null) {
+      this.thermalRecord = station.append(
+        THERMAL_RECORD,
+        pack(hikmicro.RxEnvelope, { deviceInfo: { usb: { product: 'Thermal camera', serialNumber: 'EA0000001' }, calibration: { attempted: true, ok: false, error: 'the station did not read it' } } }),
+      );
+    }
+    const payload = new Uint8Array(THERMAL_WIDTH * THERMAL_HEIGHT * 2 + THERMAL_RUNTIME_BYTES);
+    const plane = new DataView(payload.buffer);
+    const centreX = THERMAL_WIDTH * (0.5 + 0.3 * Math.cos(seconds / 7));
+    const centreY = THERMAL_HEIGHT * (0.5 + 0.3 * Math.sin(seconds / 5));
+    for (let y = 0; y < THERMAL_HEIGHT; y += 1) {
+      for (let x = 0; x < THERMAL_WIDTH; x += 1) {
+        const distance = Math.hypot(x - centreX, y - centreY);
+        const warm = Math.max(0, 1 - distance / 40);
+        plane.setUint16((y * THERMAL_WIDTH + x) * 2, 6000 + Math.round(24000 * warm * warm) + ((x * 7 + y * 13) % 200), true);
+      }
+    }
+    this.thermalSequence += 1;
+    this.thermalNewest = station.append(
+      THERMAL,
+      pack(hikmicro.RxEnvelope, {
+        frames: { sequence: this.thermalSequence, frameCount: 1, frames: [{ monotonicStampNs: stamp, localStampNs: stamp, payload }] },
+        deviceInfoRef: { queue: THERMAL_RECORD, id: idToUintN(this.thermalRecord) },
+      }),
+    );
+    return this.thermalNewest;
+  }
+
+  /** The sample lamp's light, as the lamp would say it. */
+  private readonly lampLight = { ok: true, mode: 'solid', color: '#ffaa00', bri: 40 };
+  /** The newest entry of the lamp's queue, which every live frame points at. */
+  private lampNewest: bigint | null = null;
+  /** The newest entry of the commands queue this lamp has taken. */
+  private lampTaken: bigint | null = null;
+  /** What the lamp's driver writes before the next frame: that it took a command, and what became of it. */
+  private readonly lampToWrite: Array<(stamp: string) => Record<string, unknown>> = [];
+
+  /** An entry of the lamp's queue: every one carries the lamp's whole state. */
+  private lampEntry(stamp: string, signalType: wifi_lamp.WifiLampSignalType, more: Record<string, unknown> = {}): Record<string, unknown> {
+    return {
+      monotonicStampNs: stamp,
+      localStampNs: stamp,
+      appStartId: '2',
+      signalType,
+      address: LAMP_ADDRESS,
+      online: true,
+      state: { torque: false, light: { ...this.lampLight, modes: LAMP_MODES }, wifiRssi: -52, uptimeS: Math.round(this.frames / LIVE_FPS), appVersion: '1.0.0' },
+      ...more,
+    };
+  }
+
+  /**
+   * The light commands written to the commands queue since the last frame,
+   * answered as the `wifi-lamp` driver answers one: an entry that the command
+   * was taken, then what became of it, each with the command's id. A mode the
+   * lamp has not is refused by the lamp; a command that sets no light is
+   * rejected, since this lamp takes nothing else.
+   */
+  private takeLampCommands(): void {
+    const station = this.station;
+    const last = station.lastId(COMMANDS);
+    if (last === null) {
+      return;
+    }
+    for (let id = (this.lampTaken ?? -1n) + 1n; id <= last; id += 1n) {
+      const data = station.entry(COMMANDS, id);
+      if (!data) {
+        continue;
+      }
+      for (const command of commands.StationCommandsPack.decode(data).commands) {
+        if (command.type !== drivers.StationCommandType.STC_WIFI_LAMP_COMMAND || !command.body) {
+          continue;
+        }
+        const asked = wifi_lamp.Command.decode(command.body);
+        if (asked.target !== '' && asked.target !== LAMP_ADDRESS) {
+          continue;
+        }
+        const sent = { commandId: command.commandId, target: LAMP_ADDRESS, command: asked.toJSON() };
+        this.lampToWrite.push((stamp) => this.lampEntry(stamp, wifi_lamp.WifiLampSignalType.WIFI_LAMP_COMMAND, { command: sent }));
+        this.lampToWrite.push((stamp) => {
+          const light = asked.light;
+          if (!light) {
+            return this.lampEntry(stamp, wifi_lamp.WifiLampSignalType.WIFI_LAMP_COMMAND_REJECTED, { command: sent, error: 'the sample lamp takes a light and nothing else' });
+          }
+          const mode = light.mode ?? '';
+          if (mode !== '' && !LAMP_MODES.includes(mode)) {
+            return this.lampEntry(stamp, wifi_lamp.WifiLampSignalType.WIFI_LAMP_COMMAND_FAILED, { command: sent, error: `the lamp answered 400: unknown mode '${mode}'` });
+          }
+          this.lampLight.mode = mode === '' ? this.lampLight.mode : mode;
+          this.lampLight.color = (light.color ?? '') === '' ? this.lampLight.color : (light.color ?? '');
+          this.lampLight.bri = light.setBri ? (light.bri ?? 0) : this.lampLight.bri;
+          return this.lampEntry(stamp, wifi_lamp.WifiLampSignalType.WIFI_LAMP_COMMAND_SUCCESS, { command: sent });
+        });
+      }
+    }
+    this.lampTaken = last;
+  }
+
+  private noise(): number {
+    return this.random() * 2 - 1;
+  }
+
+  /** Appends one frame recorded `seconds` into the recording, `dt` after the previous one. */
+  frame(seconds: number, dt: number, phase: Phase, stampNs: bigint): void {
+    const station = this.station;
+    const stamp = stampNs.toString();
+    const pointers: Array<{ queueId: string; queueType: drivers.QueueDataType; ptr: bigint }> = [];
+    const moving = phase.kind === 'take';
+    if (moving) {
+      this.worked += dt;
+    }
+
+    // System: four cores, memory, two temperature sensors, one disk, one interface.
+    const usage = [0, 1, 2, 3].map((core) => 18 + 26 * (moving ? 1 : 0) + 5 * this.noise() + 6 * Math.sin(seconds / 7 + core));
+    const system = station.append(
+      SYSTEM,
+      pack(sysinfo.Envelope, {
+        localStampNs: stamp,
+        monotonicStampNs: stamp,
+        appStartId: seconds < RESTART_AT ? '1' : '2',
+        data: {
+          hostname: STATION_ID === '' ? 'bench-arm-01' : `${STATION_ID}-arm-01`,
+          name: STATION_ID === '' ? 'bench-arm-01' : `${STATION_ID}-arm-01`,
+          uniqueId: STATION_UUID,
+          cpuArch: 'aarch64',
+          physicalCoreCount: 4,
+          cpu: usage.map((value, core) => ({ name: `core${core}`, usage: Math.max(1, Math.min(99, value)) })),
+          memory: { totalBytes: '1073741824', usedBytes: String(Math.round(420_000_000 + 60_000_000 * ((seconds / 300) % 1))) },
+          temperatures: [
+            { id: 'cpu-thermal', name: 'cpu-thermal', value: 44 + 9 * (moving ? 1 : 0) + 1.5 * this.noise(), max: 85, critical: 95 },
+            { id: 'pmic-thermal', name: 'pmic-thermal', value: 38 + 3 * Math.sin(seconds / 40), max: 85, critical: 95 },
+          ],
+          disks: [
+            {
+              kind: 'disk',
+              name: 'mmcblk0',
+              mountPoint: '/',
+              totalSpaceBytes: '128000000000',
+              availableSpaceBytes: String(Math.round(61_000_000_000 - 1_600_000 * this.worked)),
+            },
+          ],
+          networks: [
+            {
+              iface: 'eth0',
+              macAddress: 'b8:27:eb:6c:2e:9f',
+              ips: [{ addr: '192.168.1.42' }],
+              bytesReceived: String(Math.round(2_400_000 * seconds + 18_000_000 * this.worked)),
+            },
+          ],
+        },
+      }),
+    );
+    pointers.push({ queueId: SYSTEM, queueType: Q.QDT_SYSTEM, ptr: system });
+
+    const servos = this.motion.servos(moving ? phase.since : null, dt, () => this.noise());
+
+    // The arm as a queue of joints: one servo per joint of its description, with position, goal, current and speed.
+    if (!this.armOnBus) {
+      const joints = servos.map((servo) => ({ ...servo, monotonicStampNs: stamp }));
+      const frame = station.append(ARM, pack(normvla.Frame, { monotonicStampNs: stamp, joints }));
+      pointers.push({ queueId: ARM, queueType: Q.QDT_INFERENCE_FRAMES, ptr: frame });
+    }
+
+    // The servo bus: each motor's calibrated range, and, where the arm is reported through it, its registers.
+    const bus = station.append(
+      BUS,
+      pack(st3215.InferenceState, {
+        buses: [
+          {
+            bus: BUS_INFO,
+            motors: this.arm.motors.map((motor, index) => ({ id: index + 1, rangeMin: motor.rangeMin, rangeMax: motor.rangeMax, ...(this.armOnBus ? { state: registers(servos[index]!) } : {}) })),
+          },
+        ],
+      }),
+    );
+    pointers.push({ queueId: BUS, queueType: Q.QDT_ST3215_INFERENCE, ptr: bus });
+
+    // The bus's meta entry, as a real station with a servo bus points at one in every frame: calibration freezes and the like.
+    // A client with no decoder for it read every frame as failing, and chained every frame to the one before it.
+    const meta = station.append(
+      META,
+      pack(st3215.MetaEnvelope, {
+        localStampNs: stamp,
+        monotonicStampNs: stamp,
+        type: st3215.MetaEnvelopeType.MET_FREEZE_CALIBRATION,
+        busSerial: BUS_INFO.serialNumber,
+        arcs: this.arm.motors.map((motor, index) => ({ motorId: index + 1, minAngle: motor.rangeMin, maxAngle: motor.rangeMax })),
+      }),
+    );
+    pointers.push({ queueId: META, queueType: Q.QDT_ST3215_META, ptr: meta });
+
+    if (moving) {
+      const camera = station.append(CAMERA, new Uint8Array(96));
+      pointers.push({ queueId: CAMERA, queueType: Q.QDT_USB_VIDEO_FRAMES, ptr: camera });
+      if (this.frames % 6 === 0) {
+        const link = station.append(
+          LINK,
+          pack(st3215.TxEnvelope, {
+            localStampNs: stamp,
+            monotonicStampNs: stamp,
+            targetBusSerial: BUS_INFO.serialNumber,
+            commandId: new Uint8Array([this.frames & 255]),
+          }),
+        );
+        pointers.push({ queueId: LINK, queueType: Q.QDT_ST3215_SERIAL_TX, ptr: link });
+      }
+    }
+
+    if (this.frames % 2 === 0) {
+      const power = station.append(
+        POWER,
+        pack(ina226.RxEnvelope, {
+          localStampNs: stamp,
+          monotonicStampNs: stamp,
+          signalType: 'INA226_REGISTERS_SNAPSHOT',
+          device: { id: 'arm', i2cBus: 1, i2cAddress: 64 },
+          data: new Uint8Array(20),
+        }),
+      );
+      pointers.push({ queueId: POWER, queueType: Q.QDT_INA226_RX, ptr: power });
+    }
+
+    // A thermal camera records while the station is live, a frame every so many; its frames are too large to hold in the
+    // history. Every live frame points at the newest block, as a station's index points at each queue's newest entry.
+    if (this.thermal && this.live) {
+      if (this.frames % THERMAL_EVERY === 0) {
+        this.thermalBlock(seconds, stamp);
+      }
+      if (this.thermalNewest !== null) {
+        pointers.push({ queueId: THERMAL, queueType: Q.QDT_HIKMICRO_THERMAL, ptr: this.thermalNewest });
+      }
+    }
+
+    // A Wi-Fi lamp is read by its driver now and then, and answers a command in between. A command's entries and the
+    // reading the driver takes after it are all written before this frame, which points at the newest: the reading.
+    // A real station writes a frame for each, and a client's live feed takes the newest at each poll, which comes to
+    // the same: the answer is in the queue, and need be in no frame a client was handed.
+    if (this.lamp) {
+      this.takeLampCommands();
+      const answered = this.lampToWrite.splice(0);
+      const reading = (at: string) => this.lampEntry(at, wifi_lamp.WifiLampSignalType.WIFI_LAMP_STATE);
+      for (const write of [...answered, ...(answered.length > 0 || this.lampNewest === null || this.frames % LAMP_EVERY === 0 ? [reading] : [])]) {
+        this.lampNewest = station.append(LAMP, pack(wifi_lamp.RxEnvelope, write(stamp)));
+      }
+      if (this.lampNewest !== null) {
+        pointers.push({ queueId: LAMP, queueType: Q.QDT_WIFI_LAMP_RX, ptr: this.lampNewest });
+      }
+    }
+
+    const index = station.append(INDEX, indexFrame(pointers, stampNs));
+    this.frames += 1;
+
+    // The station writes a startup marker with the first frame of each of its runs.
+    if (this.frames === 1 || (seconds >= RESTART_AT + RESTART_GAP && seconds - dt < RESTART_GAP)) {
+      station.append(
+        STARTUPS,
+        pack(startups.StationStartup, {
+          localStampNs: stamp,
+          monotonicStampNs: stamp,
+          appStartId: seconds < RESTART_AT ? '1' : '2',
+          stationUuid: new TextEncoder().encode(STATION_UUID),
+          version: VERSION,
+          gitHash: '79fd925',
+          inferenceQueuePtr: idToUintN(index),
+        }),
+      );
+    }
+  }
+
+  /** Records the last `seconds` of the schedule so that the recording ends at `nowMs`. The same on every run. */
+  recordHistory(nowMs = Date.now(), seconds = HISTORY_SECONDS): void {
+    const from = HISTORY_SECONDS - seconds;
+    const start = nowMs - seconds * 1000;
+    for (let n = 0; n < seconds * HISTORY_FPS; n += 1) {
+      const at = from + n / HISTORY_FPS;
+      const phase = phaseAt(at);
+      if (phase.kind === 'down') {
+        continue;
+      }
+      this.frame(at, 1 / HISTORY_FPS, phase, BigInt(Math.round(start + n * (1000 / HISTORY_FPS))) * 1_000_000n);
+    }
+  }
+
+  /** Keeps recording one long take, so a capture at any moment shows the arm moving. Returns what stops it. */
+  follow(nowMs = Date.now()): () => void {
+    this.live = true;
+    const timer = setInterval(() => {
+      const seconds = HISTORY_SECONDS + (Date.now() - nowMs) / 1000;
+      this.frame(seconds, 1 / LIVE_FPS, { kind: 'take', since: seconds - HISTORY_SECONDS }, BigInt(Date.now()) * 1_000_000n);
+    }, 1000 / LIVE_FPS);
+    return () => {
+      this.live = false;
+      clearInterval(timer);
+    };
+  }
+}
+
+const FILE_TYPES: Record<string, string> = {
+  '.urdf': 'application/xml',
+  '.stl': 'application/octet-stream',
+  '.dae': 'model/vnd.collada+xml',
+  '.png': 'image/png',
+  '.json': 'application/json',
+};
+
+/**
+ * Serves the web viewer's files, as a station does: the robots' descriptions
+ * and their meshes are among them. Only files under `root` are reachable.
+ */
+function serveViewerFiles(root: string): RequestListener {
+  return async (request, response) => {
+    try {
+      const pathname = decodeURIComponent(new URL(request.url ?? '/', 'http://station').pathname);
+      const file = path.resolve(root, `.${pathname}`);
+      if (file !== root && !file.startsWith(`${root}${path.sep}`)) {
+        response.writeHead(403).end();
+        return;
+      }
+      const body = await readFile(file);
+      response
+        .writeHead(200, {
+          'content-type': FILE_TYPES[path.extname(file)] ?? 'application/octet-stream',
+          'content-length': body.length,
+          // So that the board can be looked at in a browser; the app lets these files through itself.
+          'access-control-allow-origin': '*',
+        })
+        .end(body);
+    } catch {
+      response.writeHead(404).end('not found');
+    }
+  };
+}
+
+/**
+ * The rich profile of the mock station: its history, a WebSocket, and the live
+ * take; and, where `MOCK_DEVICES_DIR` names the web viewer's files, those
+ * files on the same port, as a station serves them. Returns what stops it.
+ */
+export async function serveRichStation(port = 0): Promise<() => Promise<void>> {
+  const requested = (process.env.MOCK_ARM ?? 'so101') as ArmId;
+  if (!(requested in ARMS)) {
+    throw new Error(`MOCK_ARM=${process.env.MOCK_ARM} is not a robot the viewer describes; one of: ${Object.keys(ARMS).join(', ')}`);
+  }
+  const rich = new RichStation(ARMS[requested], process.env.MOCK_ARM_SOURCE === 'bus', process.env.MOCK_THERMAL === '1', process.env.MOCK_LAMP === '1');
+  rich.recordHistory();
+
+  const files = process.env.MOCK_DEVICES_DIR ? createServer(serveViewerFiles(path.resolve(process.env.MOCK_DEVICES_DIR))) : undefined;
+  const sockets = new WebSocketServer(files ? { server: files } : { port, host: '127.0.0.1' });
+  sockets.on('connection', (socket) => {
+    socket.binaryType = 'arraybuffer';
+    socket.on('message', (data) => {
+      // A follow is answered as its entries are written, to the connection that asked: as a station answers one.
+      for (const reply of rich.station.handle(new Uint8Array(data as ArrayBuffer), (bytes) => socket.send(bytes), socket)) {
+        socket.send(reply);
+      }
+    });
+    socket.on('close', () => rich.station.disconnect(socket));
+  });
+  if (files) {
+    files.listen(port, '127.0.0.1');
+  }
+  await once(files ?? sockets, 'listening');
+  const bound = (files ?? sockets).address();
+  console.log(`MOCK_STATION_URL=ws://127.0.0.1:${typeof bound === 'object' && bound ? bound.port : port}/api`);
+
+  const stopFollowing = rich.follow();
+  return async () => {
+    stopFollowing();
+    sockets.close();
+    if (files) {
+      await new Promise<void>((done) => files.close(() => done()));
+    }
+  };
+}

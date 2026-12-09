@@ -1,0 +1,42 @@
+appId: dev.normacore.station-cockpit
+productName: NormaCore Cockpit
+copyright: Copyright © 2026 NormaCore
+electronLanguages:
+  - en
+directories:
+  output: release
+files:
+  - dist-electron/**/*
+  - dist/**/*
+  - package.json
+asar: true
+npmRebuild: false
+mac:
+  category: public.app-category.developer-tools
+  icon: build/icon.png
+  target:
+    - dmg
+    - zip
+  artifactName: ${productName}-${version}-${arch}.${ext}
+linux:
+  icon: build/icon.png
+  category: Development
+  executableName: normacore-cockpit
+  maintainer: NormaCore <hello@normacore.dev>
+  vendor: NormaCore
+  desktop:
+    entry:
+      Name: NormaCore Cockpit
+      Comment: Operator console for NormaCore stations
+      StartupWMClass: NormaCore Cockpit
+      Type: Application
+      Categories: Development;
+  target:
+    - AppImage
+    - tar.gz
+win:
+  icon: build/icon.png
+  target:
+    - nsis
+nsis:
+  artifactName: ${productName}-${version}-${arch}.${ext}
