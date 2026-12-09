@@ -263,10 +263,10 @@ static void bound_travel(const nc_model *m, const double *start, const double *g
         \separated(out+(0..2),s->shape->mesh.vertices[j]+(0..2)));
 */
 
-/*@ lemma motion_square_lower: \forall real x, c; 0 <= c <= \abs(x) ==> c*c <= x*x;
-    lemma motion_root_order: \forall real a, b; 0 <= a && 0 <= b && b*b <= a*a ==> b <= a;
-    lemma motion_quotient_upper: \forall real x, r, k; 0 < r && x <= k*r ==> x/r <= k;
-    lemma motion_quotient_lower: \forall real x, r, k; 0 < r && k*r <= x ==> k <= x/r;
+/* Stated over \abs and \sqrt so that the provers do not apply them to every product. */
+/*@ lemma motion_square_lower: \forall real x, c;
+      0 <= c <= \abs(x) ==> c*c <= \abs(x)*\abs(x);
+    lemma motion_root_lower: \forall real a, s; 0 <= a && 0 <= s && a*a <= s ==> a <= \sqrt(s);
 */
 
 /*@ requires \valid_read(r+(0..8)) && \initialized(r+(0..8)) &&
@@ -279,7 +279,7 @@ static void bound_travel(const nc_model *m, const double *start, const double *g
 */
 static void local_direction(const double *r, const double d[3], double l[3]) {
     /*@ loop invariant 0 <= i <= 3;
-        loop invariant \forall integer k; 0 <= k < i ==>
+        loop invariant local_built: \forall integer k; 0 <= k < i ==>
           \initialized(&l[k]) && \is_finite(l[k]) && \abs((real)l[k]) <= 6.1;
         loop assigns i, l[0..2];
         loop variant 3-i;
@@ -301,7 +301,7 @@ static void local_direction(const double *r, const double d[3], double l[3]) {
       \separated(l+(0..2),&__fc_errno);
     terminates \true; exits \false;
     assigns \nothing;
-    ensures \result == &shape->a[0] || \result == &shape->b[0];
+    ensures round_end_choice: \result == &shape->a[0] || \result == &shape->b[0];
 */
 static const double *round_end(const nc_shape *shape, const double l[3]) {
     return shape->kind == NC_CAPSULE && nc_dot(l, shape->b) < nc_dot(l, shape->a) ? shape->b
@@ -324,7 +324,7 @@ static void round_point(const nc_shape *shape, const double l[3], double p[3]) {
     const double *end = NULL;
     end = round_end(shape, l);
     /*@ loop invariant 0 <= i <= 3;
-        loop invariant \forall integer k; 0 <= k < i ==>
+        loop invariant round_built: \forall integer k; 0 <= k < i ==>
           \initialized(&p[k]) && \is_finite(p[k]) && \abs((real)p[k]) <= 7.2e6;
         loop invariant round_frame: -6.1 <= l[0] <= 6.1 && -6.1 <= l[1] <= 6.1 &&
           -6.1 <= l[2] <= 6.1 && \is_finite(shape->radius) && 0 <= shape->radius <= 1e6 &&
@@ -340,6 +340,66 @@ static void round_point(const nc_shape *shape, const double l[3], double p[3]) {
     }
 }
 
+/*@ requires \is_finite(x) && \abs((real)x) <= 6.1 && \is_finite(y) && \abs((real)y) <= 6.1;
+    terminates \true; exits \false;
+    assigns \nothing;
+    ensures radial_range: \is_finite(\result) && 0.0 <= \result <= 9;
+    ensures radial_ratio: \result > 0.0 ==> 2e-162 <= (real)\result &&
+      \abs((real)x) <= 10*(real)\result && \abs((real)y) <= 10*(real)\result;
+*/
+static double cylinder_radial(double x, double y) {
+    /*@ assert cylinder_direction: -6.1 <= x <= 6.1 && -6.1 <= y <= 6.1; */
+    const double squared = x * x + y * y;
+    /*@ assert cylinder_squared: \is_finite(squared) && 0 <= (real)squared && (real)squared <= 75; */
+    /*@ assert cylinder_gap: squared == 0.0 || 4e-324 <= squared; */
+    /*@ assert cylinder_square_error:
+          \abs((real)squared-((real)x*x+(real)y*y)) <= 3e-16*((real)x*x+(real)y*y)+1e-323; */
+    double radial = 0.0;
+    radial = sqrt(squared);
+    /*@ assert cylinder_root_exact: \sqrt((real)squared)*\sqrt((real)squared) == (real)squared; */
+    /*@ assert cylinder_root_error: \abs((real)radial-\sqrt((real)squared)) <=
+          1.12e-16*\sqrt((real)squared)+1e-323; */
+    /*@ assert cylinder_root_gap: squared == 0.0 || 2.2e-162 <= \sqrt((real)squared); */
+    /*@ assert cylinder_radial_gap: radial > 0.0 ==> 2e-162 <= (real)radial; */
+    /*@ assert cylinder_root_lower: radial > 0.0 ==> 0.9*\sqrt((real)squared) <= (real)radial; */
+    /*@ assert cylinder_x_square: 2e-161 < \abs((real)x) ==> 4e-322 <= \abs((real)x)*\abs((real)x); */
+    /*@ assert cylinder_x_sum: 2e-161 < \abs((real)x) ==>
+          (0.9*\abs((real)x))*(0.9*\abs((real)x)) <= (real)squared; */
+    /*@ assert cylinder_x_root: 2e-161 < \abs((real)x) ==> 0.9*\abs((real)x) <= \sqrt((real)squared); */
+    /*@ assert cylinder_ratio_x: radial > 0.0 ==> \abs((real)x) <= 10*(real)radial; */
+    /*@ assert cylinder_y_square: 2e-161 < \abs((real)y) ==> 4e-322 <= \abs((real)y)*\abs((real)y); */
+    /*@ assert cylinder_y_sum: 2e-161 < \abs((real)y) ==>
+          (0.9*\abs((real)y))*(0.9*\abs((real)y)) <= (real)squared; */
+    /*@ assert cylinder_y_root: 2e-161 < \abs((real)y) ==> 0.9*\abs((real)y) <= \sqrt((real)squared); */
+    /*@ assert cylinder_ratio_y: radial > 0.0 ==> \abs((real)y) <= 10*(real)radial; */
+    return radial;
+}
+
+/*@ requires shape_extent(radius) && \is_finite(c) && \abs((real)c) <= 6.1;
+    requires \is_finite(radial) && 2e-162 <= (real)radial <= 9 && \abs((real)c) <= 10*(real)radial;
+    terminates \true; exits \false;
+    assigns \nothing;
+    ensures coordinate_range: \is_finite(\result) && \abs((real)\result) <= 1.0001e7;
+*/
+static double cylinder_coordinate(double radius, double c, double radial) {
+    /*@ assert coordinate_inputs: -6.1 <= c <= 6.1 && 0.0 <= radius <= 1e6; */
+    /*@ assert coordinate_up: (real)c*radius <= (10*(real)radial)*radius; */
+    /*@ assert coordinate_lo: (-10*(real)radial)*radius <= (real)c*radius; */
+    /*@ assert coordinate_cap: (real)radius*(10*(real)radial) <= 1e6*(10*(real)radial); */
+    /*@ assert coordinate_exact: -1e7*(real)radial <= (real)radius*c <= 1e7*(real)radial; */
+    const double x = radius * c;
+    /*@ assert coordinate_product: \is_finite(x) && -6.2e6 <= x <= 6.2e6; */
+    /*@ assert coordinate_rounded: \abs((real)x-(real)radius*c) <=
+          1.12e-16*\abs((real)radius*c)+5e-324; */
+    /*@ assert coordinate_scaled:
+          -1.0000001e7*(real)radial <= (real)x <= 1.0000001e7*(real)radial; */
+    /*@ assert coordinate_upper: (real)x/(real)radial <= 1.0000001e7; */
+    /*@ assert coordinate_lower: -1.0000001e7 <= (real)x/(real)radial; */
+    const double q = x / radial;
+    /*@ assert coordinate_quotient: \is_finite(q) && -1.0001e7 <= q <= 1.0001e7; */
+    return q;
+}
+
 /*@ requires \valid_read(shape) && \initialized(shape);
     requires shape_extent(shape->radius) && shape_extent(shape->half_extents[2]);
     requires \valid_read(l+(0..2)) && motion_direction((double*)l,6.1);
@@ -350,61 +410,12 @@ static void round_point(const nc_shape *shape, const double l[3], double p[3]) {
     ensures cylinder_range: motion_direction(p,1.1e7);
 */
 static void cylinder_point(const nc_shape *shape, const double l[3], double p[3]) {
-    /*@ assert cylinder_direction: -6.1 <= l[0] <= 6.1 && -6.1 <= l[1] <= 6.1 &&
-          -6.1 <= l[2] <= 6.1; */
-    const double squared = l[0] * l[0] + l[1] * l[1];
-    /*@ assert cylinder_squared: \is_finite(squared) && 0 <= (real)squared && (real)squared <= 75; */
-    /*@ assert cylinder_gap: squared == 0.0 || 4e-324 <= squared; */
-    /*@ assert cylinder_square_error:
-          \abs((real)squared-((real)l[0]*l[0]+(real)l[1]*l[1])) <=
-          3e-16*((real)l[0]*l[0]+(real)l[1]*l[1])+1e-323; */
     double radial = 0.0;
-    radial = sqrt(squared);
-    /*@ assert cylinder_root_exact: \sqrt((real)squared)*\sqrt((real)squared) == (real)squared; */
-    /*@ assert cylinder_root_error: \abs((real)radial-\sqrt((real)squared)) <=
-          1.12e-16*\sqrt((real)squared)+1e-323; */
-    /*@ assert cylinder_root_gap: squared == 0.0 || 2.2e-162 <= \sqrt((real)squared); */
-    /*@ assert cylinder_radial_gap: radial > 0.0 ==> 2e-162 <= (real)radial; */
+    radial = cylinder_radial(l[0], l[1]);
     if (radial > 0.0) {
-        /*@ assert cylinder_root_lower: 0.9*\sqrt((real)squared) <= (real)radial; */
-        /*@ assert cylinder_x_square: 2e-161 < \abs((real)l[0]) ==> 4e-322 <= (real)l[0]*l[0]; */
-        /*@ assert cylinder_x_sum: 2e-161 < \abs((real)l[0]) ==>
-              (0.9*\abs((real)l[0]))*(0.9*\abs((real)l[0])) <=
-              \sqrt((real)squared)*\sqrt((real)squared); */
-        /*@ assert cylinder_x_root: 2e-161 < \abs((real)l[0]) ==>
-              0.9*\abs((real)l[0]) <= \sqrt((real)squared); */
-        /*@ assert cylinder_ratio_x: \abs((real)l[0]) <= 10*(real)radial; */
-        /*@ assert cylinder_y_square: 2e-161 < \abs((real)l[1]) ==> 4e-322 <= (real)l[1]*l[1]; */
-        /*@ assert cylinder_y_sum: 2e-161 < \abs((real)l[1]) ==>
-              (0.9*\abs((real)l[1]))*(0.9*\abs((real)l[1])) <=
-              \sqrt((real)squared)*\sqrt((real)squared); */
-        /*@ assert cylinder_y_root: 2e-161 < \abs((real)l[1]) ==>
-              0.9*\abs((real)l[1]) <= \sqrt((real)squared); */
-        /*@ assert cylinder_ratio_y: \abs((real)l[1]) <= 10*(real)radial; */
-        /*@ assert cylinder_up_x: (real)l[0]*shape->radius <= (10*(real)radial)*shape->radius; */
-        /*@ assert cylinder_lo_x: (-10*(real)radial)*shape->radius <= (real)l[0]*shape->radius; */
-        /*@ assert cylinder_up_y: (real)l[1]*shape->radius <= (10*(real)radial)*shape->radius; */
-        /*@ assert cylinder_lo_y: (-10*(real)radial)*shape->radius <= (real)l[1]*shape->radius; */
-        /*@ assert cylinder_cap: (real)shape->radius*(10*(real)radial) <= 1e6*(10*(real)radial); */
-        /*@ assert cylinder_exact: -1e7*(real)radial <= (real)shape->radius*l[0] <= 1e7*(real)radial &&
-              -1e7*(real)radial <= (real)shape->radius*l[1] <= 1e7*(real)radial; */
-        const double x = shape->radius * l[0], y = shape->radius * l[1];
-        /*@ assert cylinder_products: \is_finite(x) && \is_finite(y) &&
-              -6.2e6 <= x <= 6.2e6 && -6.2e6 <= y <= 6.2e6; */
-        /*@ assert cylinder_rounded_x: \abs((real)x-(real)shape->radius*l[0]) <=
-              1.12e-16*\abs((real)shape->radius*l[0])+5e-324; */
-        /*@ assert cylinder_rounded_y: \abs((real)y-(real)shape->radius*l[1]) <=
-              1.12e-16*\abs((real)shape->radius*l[1])+5e-324; */
-        /*@ assert cylinder_scaled: \is_finite(x) && \is_finite(y) &&
-              -1.0000001e7*(real)radial <= (real)x <= 1.0000001e7*(real)radial &&
-              -1.0000001e7*(real)radial <= (real)y <= 1.0000001e7*(real)radial; */
-        /*@ assert cylinder_upper_x: (real)x/(real)radial <= 1.0000001e7; */
-        /*@ assert cylinder_lower_x: -1.0000001e7 <= (real)x/(real)radial; */
-        /*@ assert cylinder_upper_y: (real)y/(real)radial <= 1.0000001e7; */
-        /*@ assert cylinder_lower_y: -1.0000001e7 <= (real)y/(real)radial; */
-        const double qx = x / radial, qy = y / radial;
-        /*@ assert cylinder_quotient: \is_finite(qx) && \is_finite(qy) &&
-              -1.0001e7 <= qx <= 1.0001e7 && -1.0001e7 <= qy <= 1.0001e7; */
+        double qx = 0.0, qy = 0.0;
+        qx = cylinder_coordinate(shape->radius, l[0], radial);
+        qy = cylinder_coordinate(shape->radius, l[1], radial);
         p[0] = -qx;
         p[1] = -qy;
     }
@@ -446,7 +457,7 @@ static void convex_point(const nc_shape *shape, const double l[3], double p[3]) 
         }
     }
     /*@ loop invariant 0 <= i <= 3;
-        loop invariant \forall integer k; 0 <= k < i ==>
+        loop invariant convex_copied: \forall integer k; 0 <= k < i ==>
           \initialized(&p[k]) && \is_finite(p[k]) && \abs((real)p[k]) <= 1e6;
         loop assigns i, p[0..2];
         loop variant 3-i;
@@ -456,7 +467,8 @@ static void convex_point(const nc_shape *shape, const double l[3], double p[3]) 
 }
 
 /*@ requires \valid_read(t) && \initialized(t->r+(0..8)) && \initialized(t->p+(0..2));
-    requires pose_quality((nc_pose*)t);
+    requires \forall integer k; 0 <= k < 9 ==> \is_finite(t->r[k]) && \abs((real)t->r[k]) <= 1.01;
+    requires \forall integer k; 0 <= k < 3 ==> \is_finite(t->p[k]) && \abs((real)t->p[k]) <= 1e6;
     requires \valid_read(p+(0..2)) && motion_direction((double*)p,1.1e7);
     requires \valid(out+(0..2)) && \separated(out+(0..2),t) && \separated(out+(0..2),p+(0..2));
     terminates \true; exits \false;
@@ -469,7 +481,7 @@ static void world_point(const nc_pose *t, const double p[3], double out[3]) {
     /*@ assert world_rows: \forall integer k; 0 <= k < 9 ==> -1.01 <= t->r[k] <= 1.01; */
     /*@ assert world_offset: \forall integer k; 0 <= k < 3 ==> -1e6 <= t->p[k] <= 1e6; */
     /*@ loop invariant 0 <= i <= 3;
-        loop invariant \forall integer k; 0 <= k < i ==>
+        loop invariant world_built: \forall integer k; 0 <= k < i ==>
           \initialized(&out[k]) && \is_finite(out[k]) && \abs((real)out[k]) <= 3.5e7;
         loop invariant world_frame: -1.1e7 <= p[0] <= 1.1e7 && -1.1e7 <= p[1] <= 1.1e7 &&
           -1.1e7 <= p[2] <= 1.1e7 && (\forall integer k; 0 <= k < 9 ==> -1.01 <= t->r[k] <= 1.01) &&
@@ -489,6 +501,51 @@ static void world_point(const nc_pose *t, const double p[3], double out[3]) {
     }
 }
 
+/*@ requires \valid_read(shape) && \initialized(shape) && \separated(shape,&__fc_errno);
+    requires shape_parameters_valid((nc_shape*)shape);
+    requires shape->kind == NC_CONVEX ==> \forall integer j; 0 <= j < shape->mesh.vertex_count ==>
+      \separated(p+(0..2),shape->mesh.vertices[j]+(0..2));
+    requires \valid_read(l+(0..2)) && motion_direction((double*)l,6.1) &&
+      \separated(l+(0..2),&__fc_errno);
+    requires \valid(p+(0..2)) && \separated(p+(0..2),shape) && \separated(p+(0..2),l+(0..2));
+    requires \initialized(p+(0..1)) && p[0] == 0.0 && p[1] == 0.0;
+    terminates \true; exits \false;
+    assigns p[0..2];
+    ensures shape_range: motion_direction(p,1.1e7);
+*/
+static void shape_point(const nc_shape *shape, const double l[3], double p[3]) {
+    switch (shape->kind) {
+    case NC_SPHERE:
+    case NC_CAPSULE:
+        /*@ assert round_shape: shape_coordinate_vector((double*)shape->a) &&
+              shape_coordinate_vector((double*)shape->b) && shape_extent(shape->radius); */
+        round_point(shape, l, p);
+        break;
+    case NC_BOX:
+        /*@ assert box_shape: \forall integer j; 0 <= j < 3 ==> shape_extent(shape->half_extents[j]); */
+        /*@ loop invariant 0 <= i <= 3;
+            loop invariant box_frame: \forall integer j; 0 <= j < 3 ==>
+              shape_extent(shape->half_extents[j]) && -6.1 <= l[j] <= 6.1;
+            loop invariant \forall integer k; 0 <= k < i ==>
+              \initialized(&p[k]) && \is_finite(p[k]) && \abs((real)p[k]) <= 1e6;
+            loop assigns i, p[0..2];
+            loop variant 3-i;
+        */
+        for (int i = 0; i < 3; i++)
+            p[i] = l[i] > 0.0 ? -shape->half_extents[i] : shape->half_extents[i];
+        break;
+    case NC_CYLINDER:
+        /*@ assert cylinder_shape: shape_extent(shape->radius) && shape_extent(shape->half_extents[2]); */
+        cylinder_point(shape, l, p);
+        break;
+    default:
+        /*@ assert convex_shape: shape->kind == NC_CONVEX && readable_convex_vertices((nc_shape*)shape) &&
+              \forall integer row; 0 <= row < shape->mesh.vertex_count ==>
+                shape_coordinate_vector((double*)shape->mesh.vertices[row]); */
+        convex_point(shape, l, p);
+    }
+}
+
 /*@ requires motion_placed((placed_shape*)s);
     requires \valid_read(d+(0..2)) && motion_direction((double*)d,2) &&
       \separated(d+(0..2),&__fc_errno);
@@ -502,28 +559,30 @@ static void world_point(const nc_pose *t, const double p[3], double out[3]) {
 static void lowest_point(const placed_shape *s, const double d[3], double out[3]) {
     const nc_shape *shape = s->shape;
     double l[3], p[3] = {0.0, 0.0, 0.0};
+    /*@ assert placed_apart: \separated(shape,l+(0..2)) && (shape->kind == NC_CONVEX ==>
+          \forall integer j; 0 <= j < shape->mesh.vertex_count ==>
+            \separated(shape->mesh.vertices[j]+(0..2),l+(0..2))); */
     local_direction(s->world.r, d, l);
-    switch (shape->kind) {
-    case NC_SPHERE:
-    case NC_CAPSULE:
-        round_point(shape, l, p);
-        break;
-    case NC_BOX:
-        /*@ loop invariant 0 <= i <= 3;
-            loop invariant \forall integer k; 0 <= k < i ==>
-              \is_finite(p[k]) && \abs((real)p[k]) <= 1e6;
-            loop assigns i, p[0..2];
-            loop variant 3-i;
-        */
-        for (int i = 0; i < 3; i++)
-            p[i] = l[i] > 0.0 ? -shape->half_extents[i] : shape->half_extents[i];
-        break;
-    case NC_CYLINDER:
-        cylinder_point(shape, l, p);
-        break;
-    default:
-        convex_point(shape, l, p);
-    }
+    /*@ assert placed_direction: motion_direction(&l[0],6.1); */
+    /*@ assert placed_valid: \valid_read(shape); */
+    /*@ assert placed_init: \initialized(shape); */
+    /*@ assert placed_errno: \separated(shape,&__fc_errno); */
+    /*@ assert placed_kind: shape->kind == NC_SPHERE || shape->kind == NC_CAPSULE ||
+          shape->kind == NC_BOX || shape->kind == NC_CYLINDER || shape->kind == NC_CONVEX; */
+    /*@ assert placed_round: shape->kind == NC_SPHERE || shape->kind == NC_CAPSULE ==>
+          shape_coordinate_vector((double*)shape->a) && shape_coordinate_vector((double*)shape->b) &&
+          shape_extent(shape->radius); */
+    /*@ assert placed_box: shape->kind == NC_BOX ==>
+          \forall integer j; 0 <= j < 3 ==> shape_extent(shape->half_extents[j]); */
+    /*@ assert placed_cylinder: shape->kind == NC_CYLINDER ==>
+          shape_extent(shape->radius) && shape_extent(shape->half_extents[2]); */
+    /*@ assert placed_convex: shape->kind == NC_CONVEX ==>
+          \forall integer row; 0 <= row < shape->mesh.vertex_count ==>
+            shape_coordinate_vector((double*)shape->mesh.vertices[row]); */
+    /*@ assert placed_descriptor: shape_parameters_numeric((nc_shape*)shape); */
+    /*@ assert placed_storage: shape->kind == NC_CONVEX ==> readable_convex_vertices((nc_shape*)shape); */
+    /*@ assert placed_shape: shape_parameters_valid((nc_shape*)shape); */
+    shape_point(shape, l, p);
     world_point(&s->world, p, out);
 }
 
