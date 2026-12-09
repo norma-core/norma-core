@@ -220,7 +220,7 @@ async fn one_workspace_recovers_the_same_write_after_station_restart() {
     let writes = cloud.writes.lock().unwrap();
     assert_eq!(writes.len(), 4);
     assert!(writes.iter().all(|body| body == &writes[0]));
-    let saved: serde_yaml::Value = serde_yaml::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let saved: serde_json::Value = serde_saphyr::from_slice(&std::fs::read(path).unwrap()).unwrap();
     assert_eq!(saved["other-setting"].as_str(), Some("keep"));
     let token = saved["cloud"]["token"].as_str().unwrap();
     assert_eq!(token, URL_SAFE_NO_PAD.encode(SECRET));
@@ -286,10 +286,10 @@ async fn expired_enrollment_can_start_again_with_a_fresh_transaction() {
         Status::Recover
     ));
 
-    let mut pending: serde_yaml::Value =
-        serde_yaml::from_slice(&std::fs::read(&pending_path).unwrap()).unwrap();
-    pending["started_at_ms"] = serde_yaml::to_value(0).unwrap();
-    std::fs::write(&pending_path, serde_yaml::to_string(&pending).unwrap()).unwrap();
+    let mut pending: serde_json::Value =
+        serde_saphyr::from_slice(&std::fs::read(&pending_path).unwrap()).unwrap();
+    pending["started_at_ms"] = 0.into();
+    std::fs::write(&pending_path, serde_saphyr::to_string(&pending).unwrap()).unwrap();
     assert!(
         matches!(enrollment.status().unwrap(), Status::Expired { station_name } if station_name == "Lab station")
     );
@@ -341,7 +341,8 @@ async fn pairing_survives_restart_and_waits_for_cloud_approval() {
     let restarted = open();
     restarted.advance_pairing().await.unwrap();
     assert!(matches!(restarted.status().unwrap(), Status::Saved(_)));
-    let config: serde_yaml::Value = serde_yaml::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    let config: serde_json::Value =
+        serde_saphyr::from_slice(&std::fs::read(path).unwrap()).unwrap();
     assert_eq!(config["cloud"]["name"], "Bench");
     assert_eq!(config["cloud"]["token"], URL_SAFE_NO_PAD.encode(SECRET));
 }
@@ -369,4 +370,30 @@ async fn cancelled_pairing_returns_to_setup_without_asking_cloud() {
     ));
     assert_eq!(cloud.writes.lock().unwrap().len(), asked);
     assert!(!enrollment.configured().unwrap());
+}
+
+#[test]
+fn rewriting_the_configuration_keeps_key_order_and_string_values() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("station.yaml");
+    std::fs::write(
+        &path,
+        "zeta: \"123\"\nalpha:\n  yes-no: \"true\"\n  empty: \"\"\n  nothing: \"null\"\n  beta: 1.5\nmiddle: [3, 1, 2]\nunset:\n",
+    )
+    .unwrap();
+    let read = || -> serde_json::Value {
+        serde_saphyr::from_slice(&std::fs::read(&path).unwrap()).unwrap()
+    };
+    let before = read();
+    super::enrollment::write_yaml(&path, &before, true).unwrap();
+    let after = read();
+    assert_eq!(after, before);
+    let keys: Vec<_> = after.as_object().unwrap().keys().collect();
+    assert_eq!(keys, ["zeta", "alpha", "middle", "unset"]);
+    let alpha: Vec<_> = after["alpha"].as_object().unwrap().keys().collect();
+    assert_eq!(alpha, ["yes-no", "empty", "nothing", "beta"]);
+    assert_eq!(after["zeta"], "123");
+    assert_eq!(after["alpha"]["yes-no"], "true");
+    assert_eq!(after["alpha"]["nothing"], "null");
+    assert!(after["unset"].is_null());
 }

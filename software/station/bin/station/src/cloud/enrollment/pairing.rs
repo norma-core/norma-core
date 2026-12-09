@@ -23,7 +23,7 @@ impl Enrollment {
     pub(super) fn pairing(&self) -> Result<Option<Pairing>> {
         match std::fs::File::open(self.pairing_path()) {
             Ok(file) => {
-                let pair: Pairing = serde_yaml::from_reader(file)
+                let pair: Pairing = serde_saphyr::from_reader(file)
                     .map_err(|_| anyhow::anyhow!("could not read station pairing"))?;
                 ensure!(
                     pair.origin == self.origin.as_str()
