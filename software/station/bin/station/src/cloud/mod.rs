@@ -254,7 +254,12 @@ impl Client {
                     .await
                     .map_err(|failure| failure.error)?;
                 if !open.asset_path.is_empty() {
-                    return crate::web::server::send_embedded_asset(ws, &open.asset_path).await;
+                    return crate::web::server::send_embedded_asset(
+                        ws,
+                        &open.asset_path,
+                        open.accept_gzip,
+                    )
+                    .await;
                 }
                 // Cloud enforces token access on every raw request; the same handler
                 // serves local sockets and carries the original NormFS protocol.

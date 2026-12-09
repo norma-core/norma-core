@@ -217,6 +217,7 @@ async fn outbound_channel_serves_real_normfs_and_control_loss_closes_channels() 
                     id: Bytes::copy_from_slice(channel.as_bytes()),
                     read_only: false,
                     asset_path: String::new(),
+                    accept_gzip: false,
                 }),
             }
             .encode_to_vec()
@@ -317,6 +318,7 @@ fn open_frame(id: Uuid) -> Frame<'static> {
                 id: Bytes::copy_from_slice(id.as_bytes()),
                 read_only: false,
                 asset_path: String::new(),
+                accept_gzip: false,
             }),
         }
         .encode_to_vec()
@@ -435,6 +437,7 @@ async fn reconnect_reuses_registration_and_does_not_repeat_device_writes() {
                     id: Bytes::copy_from_slice(id.as_bytes()),
                     read_only: false,
                     asset_path: String::new(),
+                    accept_gzip: false,
                 }),
             }
             .encode_to_vec()
@@ -473,6 +476,7 @@ async fn reconnect_reuses_registration_and_does_not_repeat_device_writes() {
                     id: Bytes::copy_from_slice(id.as_bytes()),
                     read_only: true,
                     asset_path: String::new(),
+                    accept_gzip: false,
                 }),
             }
             .encode_to_vec()

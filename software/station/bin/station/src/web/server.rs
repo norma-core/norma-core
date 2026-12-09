@@ -20,6 +20,7 @@ struct Asset;
 pub(crate) async fn send_embedded_asset<S>(
     mut socket: fastwebsockets::WebSocket<S>,
     path: &str,
+    accept_gzip: bool,
 ) -> anyhow::Result<()>
 where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
@@ -49,12 +50,17 @@ where
         }
         _ => None,
     };
-    let data = asset
-        .as_ref()
-        .map(|asset| asset.data.as_ref())
-        .unwrap_or_default();
+    let gzip = match asset {
+        Some(_) if accept_gzip => Asset::get(&format!("{path}.gz")),
+        _ => None,
+    };
+    let (found, data) = match (&gzip, &asset) {
+        (Some(gzip), _) => (2, gzip.data.as_ref()),
+        (None, Some(asset)) => (1, asset.data.as_ref()),
+        (None, None) => (0, [].as_slice()),
+    };
     let mut payload = Vec::with_capacity(data.len() + 1);
-    payload.push(u8::from(asset.is_some()));
+    payload.push(found);
     payload.extend_from_slice(data);
     tokio::time::timeout(std::time::Duration::from_secs(60), async {
         socket
@@ -376,6 +382,7 @@ mod tests {
         send_embedded_asset(
             WebSocket::after_handshake(station, Role::Client),
             "index.html",
+            false,
         )
         .await
         .unwrap();
@@ -399,6 +406,7 @@ mod tests {
             send_embedded_asset(
                 WebSocket::after_handshake(station, Role::Client),
                 "index.html",
+                false,
             )
             .await
         });
