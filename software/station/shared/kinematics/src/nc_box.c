@@ -465,6 +465,65 @@ static int box_initial(double low, double high, int hint) {
                          : 0;
 }
 
+/*@ requires i < n <= 16 && \valid_read(w);
+    requires \forall integer r,s; 0 <= r < n && 0 <= s < n ==>
+        \initialized(&w->h[r][s]) && \is_finite(w->h[r][s]);
+    terminates \true; exits \false;
+    assigns \nothing;
+    ensures row_status: \result == 0 || \result == 1;
+    ensures row_bounds: \result == 1 ==> \forall integer s; 0 <= s < n ==>
+        -1.0000001e130 <= w->h[i][s] <= 1.0000001e130 && w->h[i][s] == w->h[s][i];
+*/
+static int box_row_checked(uint32_t n, uint32_t i, const nc_ik_workspace *w) {
+    uint32_t j;
+    /*@ loop invariant 0 <= j <= n;
+        loop invariant \forall integer s; 0 <= s < j ==>
+            -1.0000001e130 <= w->h[i][s] <= 1.0000001e130 && w->h[i][s] == w->h[s][i];
+        loop assigns j;
+        loop variant n-j; */
+    for (j = 0; j < n; j++)
+        if (!(fabs(w->h[i][j]) <= 1e130) || w->h[i][j] != w->h[j][i])
+            return 0;
+    return 1;
+}
+
+/*@ requires i < n <= 16 && \valid(w) && \valid(active) && \separated(active,w);
+    requires \initialized(active);
+    requires \forall integer t; 0 <= t < n ==>
+        \initialized(&w->rhs[t]) && \is_finite(w->rhs[t]) &&
+        \initialized(&w->low[t]) && \is_finite(w->low[t]) &&
+        \initialized(&w->high[t]) && \is_finite(w->high[t]);
+    requires \forall integer r,s; 0 <= r < n && 0 <= s < n ==>
+        \initialized(&w->h[r][s]) && \is_finite(w->h[r][s]);
+    requires box_checked(w,i) && box_feasible(w,i);
+    terminates \true; exits \false;
+    assigns *active,w->step[i];
+    ensures start_entry_status: \result == 0 || \result == 1;
+    ensures start_entry_active: \initialized(active);
+    ensures start_entry_ready: \result == 1 ==> box_checked(w,i+1) && box_feasible(w,i+1);
+*/
+static int box_start_entry(uint32_t n, uint32_t i, int hint, nc_ik_workspace *w, int *active) {
+    int side = 0, checked = 0;
+    double initial = 0.0;
+    if (!box_entry_valid(w->rhs[i], w->low[i], w->high[i]))
+        return 0;
+    side = box_initial(w->low[i], w->high[i], hint);
+    *active = side;
+    initial = box_initial_step(side, w->low[i], w->high[i]);
+    w->step[i] = initial;
+    /*@ assert start_entry_step: \initialized(&w->step[i]) && \is_finite(w->step[i]) &&
+            w->low[i] <= w->step[i] <= w->high[i]; */
+    /*@ assert start_entry_kept: box_checked(w,i) && box_feasible(w,i); */
+    checked = box_row_checked(n, i, w);
+    if (!checked)
+        return 0;
+    /*@ assert start_entry_column: \forall integer t; 0 <= t < i ==>
+            -1.0000001e130 <= w->h[t][i] <= 1.0000001e130; */
+    /*@ assert start_entry_feasible: box_feasible(w,i+1); */
+    /*@ assert start_entry_checked: box_checked(w,i+1); */
+    return 1;
+}
+
 /*@ requires 1 <= n <= 16 && \valid(w) && \valid(active+(0..15));
     requires guess == \null || \valid_read(guess+(0..15));
     requires \separated(active+(0..15),w) && (guess == \null || \separated(guess+(0..15),w));
@@ -485,36 +544,21 @@ static int box_initial(double low, double high, int hint) {
 */
 static int box_start(uint32_t n, nc_ik_workspace *w, const int guess[NC_IK_MAX_DOF],
                      int active[NC_IK_MAX_DOF]) {
-    uint32_t i, j;
-    double initial = 0.0;
+    uint32_t i;
     /*@ loop invariant 0 <= i <= n;
         loop invariant box_checked(w,i) && box_feasible(w,i);
-        loop invariant \forall integer t; i <= t < n ==> \initialized(&w->rhs[t]) &&
-            \is_finite(w->rhs[t]);
         loop invariant \initialized(active+(0..15));
-        loop assigns i,j,initial,active[0..n-1],w->step[0..n-1];
+        loop assigns i,active[0..n-1],w->step[0..n-1];
         loop variant n-i; */
-    for (i = 0; i < n; i++) {
-        if (!box_entry_valid(w->rhs[i], w->low[i], w->high[i]))
+    for (i = 0; i < n; i++)
+        if (!box_start_entry(n, i, guess ? guess[i] : 0, w, &active[i]))
             return 0;
-        active[i] = box_initial(w->low[i], w->high[i], guess ? guess[i] : 0);
-        initial = box_initial_step(active[i], w->low[i], w->high[i]);
-        w->step[i] = initial;
-        /*@ loop invariant 0 <= j <= n;
-            loop invariant \forall integer s; 0 <= s < j ==>
-                -1.0000001e130 <= w->h[i][s] <= 1.0000001e130;
-            loop assigns j;
-            loop variant n-j; */
-        for (j = 0; j < n; j++)
-            if (!(fabs(w->h[i][j]) <= 1e130) || w->h[i][j] != w->h[j][i])
-                return 0;
-    }
     return 1;
 }
 
 /* A ratio above 2 can never be taken, so it is not computed: the quotient
  * could overflow. */
-/*@ requires \valid(hit) && \initialized(hit) && *hit == 1.0;
+/*@ requires \valid(hit) && \initialized(hit) && \is_finite(*hit) && *hit == 1.0;
     requires \is_finite(target) && -1.1e150 <= target <= 1.1e150;
     requires \is_finite(low) && \is_finite(high) && -1e6 <= low <= high <= 1e6;
     requires \is_finite(step) && low <= step <= high;
@@ -714,12 +758,12 @@ static int box_release(uint32_t n, const nc_ik_workspace *w, const int active[NC
             if (!isfinite(gradient) || !isfinite(scale))
                 return 0;
             if (!active[i]) {
-                if (fabs(gradient) > 64.0 * DBL_EPSILON * scale)
+                if (fabs(gradient) > 64.0 * NC_EPSILON * scale)
                     accurate = 0;
                 continue;
             }
             violation = active[i] < 0 ? -gradient : gradient;
-            if (violation > 64.0 * DBL_EPSILON * scale && violation > worst) {
+            if (violation > 64.0 * NC_EPSILON * scale && violation > worst) {
                 worst = violation;
                 index = i;
             }

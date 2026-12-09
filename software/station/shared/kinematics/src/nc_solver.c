@@ -1850,6 +1850,169 @@ static void objective_redamp(uint32_t count, nc_ik_workspace *w, double damping,
         w->h[i][i] = diagonal[i] + damping;
 }
 
+/* Each phase of nc_ik_solve is a helper, so that the outer loop's proof
+ * sees one call per phase instead of the havoc of an inner loop. */
+/*@ requires \valid_read(m) && control_model_init(m) && model_quality(m);
+    requires \valid_read(seed+(0..15)) && \initialized(seed+(0..m->count-1));
+    requires \valid(w) && \separated(w,m) && \separated(w,seed+(0..15));
+    terminates \true; exits \false;
+    assigns w->q[0..m->count-1];
+    ensures start_status: \result == 0 || \result == 1;
+    ensures start_seed: \result == 1 ==> \forall integer j; 0 <= j < m->count ==>
+        \is_finite(seed[j]);
+    ensures start_limits: \result == 1 ==> \initialized(w->q+(0..m->count-1)) &&
+        control_q_limits(m,w->q+0,m->count);
+*/
+static int solve_start(const nc_model *m, const double seed[NC_IK_MAX_DOF], nc_ik_workspace *w) {
+    uint32_t i;
+    /*@ loop invariant 0 <= i <= m->count;
+        loop invariant start_seed_prefix: \forall integer j; 0 <= j < i ==> \is_finite(seed[j]);
+        loop invariant start_prefix: \initialized(w->q+(0..i-1)) && control_q_limits(m,w->q+0,i);
+        loop assigns i,w->q[0..m->count-1];
+        loop variant m->count-i; */
+    for (i = 0; i < m->count; i++) {
+        double clamped = 0.0;
+        if (!isfinite(seed[i]))
+            return 0;
+        clamped = nc_clamp(seed[i], m->joints[i].lower, m->joints[i].upper);
+        w->q[i] = clamped;
+    }
+    return 1;
+}
+
+/*@ requires \valid_read(m) && control_model_init(m) && model_quality(m);
+    requires \valid(out) && \valid_read(q+(0..15)) && \separated(out,q+(0..15));
+    requires \separated(out,m);
+    requires \initialized(q+(0..m->count-1)) && control_q_limits(m,q,m->count);
+    requires control_out_init(out);
+    terminates \true; exits \false;
+    assigns out->q[0..m->count-1];
+    ensures copy_values: \forall integer j; 0 <= j < m->count ==> out->q[j] == q[j];
+    ensures copy_limits: control_q_limits(m,out->q+0,m->count);
+    ensures copy_initialized: control_out_init(out);
+*/
+static void solve_copy(const nc_model *m, const double q[NC_IK_MAX_DOF], nc_ik_result *out) {
+    uint32_t i;
+    /*@ loop invariant 0 <= i <= m->count;
+        loop invariant control_out_init(out);
+        loop invariant copy_prefix: \forall integer j; 0 <= j < i ==> out->q[j] == q[j];
+        loop invariant copy_prefix_limits: control_q_limits(m,out->q+0,i);
+        loop assigns i,out->q[0..m->count-1];
+        loop variant m->count-i; */
+    for (i = 0; i < m->count; i++)
+        out->q[i] = q[i];
+}
+
+/*@ requires \valid_read(m) && control_model_init(m) && model_quality(m);
+    requires \valid_read(target) && \initialized(target) && pose_quality(target);
+    requires \valid_read(o) && control_options_init(o,m->count) &&
+        control_options_quality(o,m->count);
+    requires \valid_read(w) && \valid(out);
+    requires \separated(out,w) && \separated(out,m) && \separated(out,target) &&
+        \separated(out,o);
+    requires \separated(m+(..),&__fc_errno) && \separated(target+(..),&__fc_errno);
+    requires \separated(w+(..),&__fc_errno) && \separated(out+(..),&__fc_errno);
+    requires \initialized(w->q+(0..m->count-1)) && control_q_limits(m,w->q+0,m->count);
+    requires \initialized(&w->end);
+    requires control_out_init(out);
+    terminates \true; exits \false;
+    assigns out->q[0..m->count-1],out->position_error,out->angle_error,out->status;
+    ensures converged_status: \result == 0 || \result == 1;
+    ensures converged_initialized: control_out_init(out);
+    ensures converged_unchanged: \result == 0 ==> out->status == \old(out->status);
+    ensures converged_result: \result == 1 ==> out->status == NC_IK_CONVERGED &&
+        control_q_limits(m,out->q+0,m->count) &&
+        (\forall integer j; 0 <= j < m->count ==> out->q[j] == w->q[j]) &&
+        \is_finite(out->position_error) && 0 <= out->position_error <= o->position_tolerance &&
+        \is_finite(out->angle_error) && 0 <= out->angle_error &&
+        (o->position_only == 0 ==> out->angle_error <= o->angle_tolerance);
+*/
+static int solve_converged(const nc_model *m, const nc_pose *target, const nc_ik_options *o,
+                           const nc_ik_workspace *w, double position, double angle,
+                           nc_ik_result *out) {
+    double position_bound = 0.0, angle_bound = 0.0;
+    if (!(position <= o->position_tolerance && (o->position_only || angle <= o->angle_tolerance) &&
+          nc_configuration_valid(m, w->q)))
+        return 0;
+    if (!(nc_pose_error_bound(m, w->q, target, &w->end, &position_bound, &angle_bound) &&
+          position_bound <= o->position_tolerance &&
+          (o->position_only || angle_bound <= o->angle_tolerance)))
+        return 0;
+    solve_copy(m, w->q, out);
+    out->position_error = position_bound;
+    out->angle_error = angle_bound;
+    out->status = NC_IK_CONVERGED;
+    return 1;
+}
+
+/*@ requires 1 <= n <= 16 && \valid(w) && \valid(guess+(0..15)) &&
+        \separated(guess+(0..15),w);
+    requires \forall integer j; 0 <= j < n ==> \initialized(&w->low[j]) &&
+        \initialized(&w->high[j]) && \initialized(&w->step[j]);
+    requires \initialized(guess+(0..15));
+    terminates \true; exits \false;
+    assigns guess[0..n-1];
+    ensures guess_initialized: \initialized(guess+(0..15));
+*/
+static void solve_guess(uint32_t n, const nc_ik_workspace *w, int guess[NC_IK_MAX_DOF]) {
+    uint32_t i;
+    /*@ loop invariant 0 <= i <= n;
+        loop invariant \initialized(guess+(0..15));
+        loop assigns i,guess[0..n-1];
+        loop variant n-i; */
+    for (i = 0; i < n; i++)
+        guess[i] = w->low[i] == w->high[i]    ? 2
+                   : w->step[i] == w->low[i]  ? -1
+                   : w->step[i] == w->high[i] ? 1
+                                              : 0;
+}
+
+/*@ requires \valid_read(m) && control_model_init(m) && model_quality(m);
+    requires \valid(w) && \separated(w,m);
+    requires \initialized(w->q+(0..m->count-1)) && control_q_limits(m,w->q+0,m->count);
+    requires search_box_bounded(w,m->count);
+    requires \forall integer j; 0 <= j < m->count ==> \initialized(&w->step[j]) &&
+        \is_finite(w->step[j]) && w->low[j] <= w->step[j] <= w->high[j];
+    terminates \true; exits \false;
+    assigns w->trial[0..m->count-1];
+    ensures trial_limits: \initialized(w->trial+(0..m->count-1)) &&
+        control_q_limits(m,w->trial+0,m->count);
+*/
+static void solve_trial(const nc_model *m, nc_ik_workspace *w) {
+    uint32_t i;
+    /*@ loop invariant 0 <= i <= m->count;
+        loop invariant trial_prefix: \initialized(w->trial+(0..i-1)) &&
+            control_q_limits(m,w->trial+0,i);
+        loop assigns i,w->trial[0..m->count-1];
+        loop variant m->count-i; */
+    for (i = 0; i < m->count; i++) {
+        double clamped = 0.0;
+        clamped = nc_clamp(w->q[i] + w->step[i], m->joints[i].lower, m->joints[i].upper);
+        w->trial[i] = clamped;
+    }
+}
+
+/*@ requires \valid_read(m) && control_model_init(m) && model_quality(m);
+    requires \valid(w) && \separated(w,m);
+    requires \initialized(w->trial+(0..m->count-1)) && control_q_limits(m,w->trial+0,m->count);
+    terminates \true; exits \false;
+    assigns w->q[0..m->count-1];
+    ensures take_values: \forall integer j; 0 <= j < m->count ==> w->q[j] == w->trial[j];
+    ensures take_limits: \initialized(w->q+(0..m->count-1)) &&
+        control_q_limits(m,w->q+0,m->count);
+*/
+static void solve_take(const nc_model *m, nc_ik_workspace *w) {
+    uint32_t i;
+    /*@ loop invariant 0 <= i <= m->count;
+        loop invariant take_prefix: \initialized(w->q+(0..i-1)) &&
+            (\forall integer j; 0 <= j < i ==> w->q[j] == w->trial[j]) &&
+            control_q_limits(m,w->q+0,i);
+        loop assigns i,w->q[0..m->count-1];
+        loop variant m->count-i; */
+    for (i = 0; i < m->count; i++)
+        w->q[i] = w->trial[i];
+}
+
 /*@ predicate search_reused{L}(nc_ik_workspace *w, integer n) =
         search_jacobian_bounded(w,n) && search_box_bounded(w,n) &&
         (\forall integer r; 0 <= r < n ==> \initialized(&w->rhs[r]) && \is_finite(w->rhs[r])) &&
@@ -1908,10 +2071,10 @@ static void objective_redamp(uint32_t count, nc_ik_workspace *w, double damping,
 */
 nc_ik_status nc_ik_solve(const nc_model *m, const nc_pose *target, const double seed[NC_IK_MAX_DOF],
                          const nc_ik_options *o, nc_ik_workspace *w, nc_ik_result *out) {
-    uint32_t i, iteration;
+    uint32_t iteration;
     int evaluate_current = 1;
     int reuse_linearization = 0;
-    double damping, position, angle, cost, best = DBL_MAX;
+    double damping, position, angle, cost, best = NC_DOUBLE_MAX;
     double diagonal[NC_IK_MAX_DOF];
     int use_objective = 0;
     int active_guess[NC_IK_MAX_DOF] = {0};
@@ -1921,17 +2084,8 @@ nc_ik_status nc_ik_solve(const nc_model *m, const nc_pose *target, const double 
     out->status = NC_IK_INVALID;
     if (!w || !seed || !nc_model_valid(m) || !nc_pose_valid(target) || !options_valid(o, m->count))
         return out->status;
-    /*@ loop invariant 0 <= i <= m->count;
-        loop invariant solve_seed_prefix: \forall integer j; 0 <= j < i ==> \is_finite(seed[j]);
-        loop invariant solve_start_prefix: \initialized(w->q+(0..i-1)) && control_q_limits(m,w->q+0,i);
-        loop invariant control_out_init(out) && out->status == NC_IK_INVALID;
-        loop assigns i,w->q[0..m->count-1];
-        loop variant m->count-i; */
-    for (i = 0; i < m->count; i++) {
-        if (!isfinite(seed[i]))
-            return out->status;
-        w->q[i] = nc_clamp(seed[i], m->joints[i].lower, m->joints[i].upper);
-    }
+    if (!solve_start(m, seed, w))
+        return out->status;
     damping = o->damping;
     out->status = NC_IK_NO_CONVERGENCE;
     /*@ loop invariant 0 <= iteration <= o->max_iterations;
@@ -1953,7 +2107,7 @@ nc_ik_status nc_ik_solve(const nc_model *m, const nc_pose *target, const double 
             search_diagonal_bounded(diagonal+0,m->count);
         loop invariant solve_guess: \initialized(active_guess+(0..15));
         loop invariant solve_best: \is_finite(best);
-        loop assigns iteration,i,evaluate_current,reuse_linearization,damping,position,angle,
+        loop assigns iteration,evaluate_current,reuse_linearization,damping,position,angle,
             cost,best,use_objective,active_guess[0..15],diagonal[0..15],*out,*w;
         loop variant o->max_iterations-iteration; */
     for (iteration = 0; iteration <= o->max_iterations; iteration++) {
@@ -1971,35 +2125,10 @@ nc_ik_status nc_ik_solve(const nc_model *m, const nc_pose *target, const double 
                 best = cost;
                 out->position_error = position;
                 out->angle_error = angle;
-                /*@ loop invariant 0 <= i <= m->count;
-                    loop invariant control_out_init(out) && out->status == NC_IK_NO_CONVERGENCE;
-                    loop assigns i,out->q[0..m->count-1];
-                    loop variant m->count-i; */
-                for (i = 0; i < m->count; i++)
-                    out->q[i] = w->q[i];
+                solve_copy(m, w->q, out);
             }
-            if (position <= o->position_tolerance &&
-                (o->position_only || angle <= o->angle_tolerance) &&
-                nc_configuration_valid(m, w->q)) {
-                double position_bound, angle_bound;
-                if (nc_pose_error_bound(m, w->q, target, &w->end, &position_bound, &angle_bound) &&
-                    position_bound <= o->position_tolerance &&
-                    (o->position_only || angle_bound <= o->angle_tolerance)) {
-                    /*@ loop invariant 0 <= i <= m->count;
-                        loop invariant control_out_init(out) && out->status == NC_IK_NO_CONVERGENCE;
-                        loop invariant solve_copied: \forall integer j; 0 <= j < i ==>
-                            \is_finite(out->q[j]) &&
-                            m->joints[j].lower <= out->q[j] <= m->joints[j].upper;
-                        loop assigns i,out->q[0..m->count-1];
-                        loop variant m->count-i; */
-                    for (i = 0; i < m->count; i++)
-                        out->q[i] = w->q[i];
-                    out->position_error = position_bound;
-                    out->angle_error = angle_bound;
-                    out->status = NC_IK_CONVERGED;
-                    return out->status;
-                }
-            }
+            if (solve_converged(m, target, o, w, position, angle, out))
+                return out->status;
         }
         if (iteration == o->max_iterations)
             break;
@@ -2028,39 +2157,18 @@ nc_ik_status nc_ik_solve(const nc_model *m, const nc_pose *target, const double 
             out->status = NC_IK_NUMERIC;
             return out->status;
         }
-        /*@ loop invariant 0 <= i <= m->count;
-            loop invariant \initialized(active_guess+(0..15));
-            loop assigns i,active_guess[0..m->count-1];
-            loop variant m->count-i; */
-        for (i = 0; i < m->count; i++)
-            active_guess[i] = w->low[i] == w->high[i]    ? 2
-                              : w->step[i] == w->low[i]  ? -1
-                              : w->step[i] == w->high[i] ? 1
-                                                         : 0;
-        /*@ loop invariant 0 <= i <= m->count;
-            loop invariant solve_trial_prefix: \initialized(w->trial+(0..i-1)) &&
-                control_q_limits(m,w->trial+0,i);
-            loop assigns i,w->trial[0..m->count-1];
-            loop variant m->count-i; */
-        for (i = 0; i < m->count; i++)
-            w->trial[i] = nc_clamp(w->q[i] + w->step[i], m->joints[i].lower, m->joints[i].upper);
+        solve_guess(m->count, w, active_guess);
+        solve_trial(m, w);
         {
             double trial_position, trial_angle, trial_cost;
             int trial_valid =
                 evaluate(m, target, w->trial, o, w, &trial_position, &trial_angle, &trial_cost);
             /* A sqrt-epsilon relative cost change requests a curvature model,
              * not success or earlier termination. Preserve remaining budget. */
-            int switch_model =
-                !use_objective && trial_valid && fabs(trial_cost - cost) <= 0x1p-26 * cost;
-            if (trial_valid && trial_cost < cost && cost - trial_cost > 64.0 * DBL_EPSILON * cost) {
-                /*@ loop invariant 0 <= i <= m->count;
-                    loop invariant solve_accept_prefix: \initialized(w->q+(0..m->count-1)) &&
-                        (\forall integer j; 0 <= j < i ==> w->q[j] == w->trial[j]) &&
-                        control_q_limits(m,w->q+0,m->count);
-                    loop assigns i,w->q[0..m->count-1];
-                    loop variant m->count-i; */
-                for (i = 0; i < m->count; i++)
-                    w->q[i] = w->trial[i];
+            int switch_model = !use_objective && trial_valid &&
+                               fabs(trial_cost - cost) <= NC_HALF_EPSILON_ROOT * cost;
+            if (trial_valid && trial_cost < cost && cost - trial_cost > 64.0 * NC_EPSILON * cost) {
+                solve_take(m, w);
                 position = trial_position;
                 angle = trial_angle;
                 cost = trial_cost;

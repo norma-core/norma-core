@@ -4,6 +4,13 @@
 #include "nc_libm.h"
 #include "nc_trig.h"
 
+/* Exact decimal forms of binary64 constants: WP cannot decode hexadecimal
+ * floating literals such as the DBL_EPSILON and DBL_MAX macros. */
+#define NC_EPSILON 2.220446049250313080847263336181640625e-16
+#define NC_HALF_EPSILON_ROOT 1.490116119384765625e-08
+#define NC_DOUBLE_MAX                                                                              \
+    179769313486231570814527423731704356798070567525844996598917476803157260780028538760589558632766878171540458953514382464234321326889464182768467546703537516986049910576551282076245490090389328944075868508455133942304583236903222948165808559332123348274797826204144723168738177180919299881250404026184124858368.0
+
 /*@ predicate pose_initialization_frame{Before,After}(nc_pose *out) =
       \forall char *p; \initialized{Before}(p) ==>
         \initialized{After}(p);
