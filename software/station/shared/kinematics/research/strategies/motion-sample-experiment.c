@@ -79,20 +79,30 @@ int sample_value_experiment(const nc_model *m, const double *q1, const double *q
         return 0;
     /*@ assert first_outside: motion_fk_kept{Pre,Here}(w); */
     /*@ ghost
-      /@ loop invariant 0 <= j <= m->count;
+      v.q[0] = q1[0];
+      v.links[0] = w->links[0];
+      v.origins[0] = m->joints[0].origin;
+      v.axes[0][0] = m->joints[0].axis[0];
+      v.axes[0][1] = m->joints[0].axis[1];
+      v.axes[0][2] = m->joints[0].axis[2];
+    */
+    /*@ assert first_joint: sample_joint((nc_model*)m,v,0); */
+    /*@ ghost
+      /@ loop invariant 1 <= j <= m->count;
+         loop invariant first_kept: sample_joint((nc_model*)m,v,0);
          loop invariant copied_q: \forall integer k; 0 <= k < j ==> v.q[k] == q1[k];
          loop invariant copied: \forall integer k; 0 <= k < j ==> v.links[k] == w->links[k];
          loop invariant copied_origin: \forall integer k; 0 <= k < j ==>
            v.origins[k] == m->joints[k].origin;
          loop invariant copied_axis: \forall integer k,i; 0 <= k < j && 0 <= i < 3 ==>
            v.axes[k][i] == m->joints[k].axis[i];
-         loop invariant traced: \forall integer k; 0 <= k < j ==> sample_joint((nc_model*)m,v,k);
+         loop invariant traced: \forall integer k; 1 <= k < j ==> sample_joint((nc_model*)m,v,k);
          loop invariant modeled: \forall integer k; 0 <= k < j ==>
            fk_trace_equal(v.origins[k],\at(m->joints[k].origin,Pre)) &&
            (\forall integer i; 0 <= i < 3 ==> (real)v.axes[k][i] == \at((real)m->joints[k].axis[i],Pre));
          loop assigns j, v;
          loop variant m->count - j; @/
-      for (int j = 0; j < m->count; j++) {
+      for (int j = 1; j < m->count; j++) {
         v.q[j] = q1[j];
         v.links[j] = w->links[j];
         v.origins[j] = m->joints[j].origin;

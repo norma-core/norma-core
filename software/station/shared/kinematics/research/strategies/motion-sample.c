@@ -57,14 +57,36 @@
       \tactic("Wp.lemma", \goal(P_fk_trace_initial_step((..))),
         \when(P_fk_trace_prefix(f,k,m,q,w,n)),
         \param("lemma","scene_prefix_initial"),
-        \param("P1",m), \param("P2",q), \param("P3",w), \param("P4",n),
+        \param("P1",f), \param("P2",k), \param("P3",m), \param("P4",q), \param("P5",w), \param("P6",n),
         \children(sample_default)),
       \tactic("Wp.lemma", \goal(P_fk_trace_step((..))),
         \when(P_fk_trace_prefix(f,k,m,q,w,n)), \when(P_sample_joint(ki,m,v,j)),
         \param("lemma","scene_prefix_member"),
-        \param("P1",m), \param("P2",q), \param("P3",w), \param("P4",n), \param("P5",j),
+        \param("P1",f), \param("P2",k), \param("P3",m), \param("P4",q), \param("P5",w), \param("P6",n), \param("P7",j),
         \children(sample_joint_member)),
       sample_default;
 */
 /*@ proof sample_from_memory: first_sample; */
 /*@ proof sample_joint: traced; */
+/*@ strategy sample_first:
+      \tactic("Wp.unfold", \goal(g:P_sample_joint((..))), \select(g), \children(sample_first)),
+      \tactic("Wp.lemma", \goal(P_fk_trace_initial_step((..))),
+        \when(P_fk_trace_prefix(f,k,m,q,w,n)),
+        \param("lemma","scene_prefix_initial"),
+        \param("P1",f), \param("P2",k), \param("P3",m), \param("P4",q), \param("P5",w), \param("P6",n),
+        \children(sample_default)),
+      sample_default;
+*/
+/*@ strategy sample_first_kept:
+      \tactic("Wp.unfold", \pattern(P_sample_joint((..))), \children(sample_default)),
+      sample_default;
+*/
+/*@ proof sample_first: first_joint; */
+/*@ proof sample_first_kept: first_kept; */
+/*@ strategy sample_modeled:
+      \tactic("Wp.split", \goal(g), \children(sample_modeled)),
+      \tactic("Wp.range", \ingoal(a[j<-l][i]), \select(i), \param("inf",0), \param("sup",15),
+        \children(sample_long)),
+      sample_long;
+*/
+/*@ proof sample_modeled: modeled; */
