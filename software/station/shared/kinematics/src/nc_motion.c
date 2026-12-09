@@ -26,6 +26,223 @@ typedef struct {
     double radius, rate, drift;
 } pair_motion;
 
+/*@ requires \is_finite(a) && \is_finite(b) && -1e6 <= a <= 1e6 && -1e6 <= b <= 1e6;
+    terminates \true; exits \false; assigns \nothing;
+    ensures \is_finite(\result) && 0 <= \result <= 2.0000001e6;
+    ensures gap_covers: \abs((real)a-b) <= \result;
+*/
+static double upper_gap(double a, double b) {
+    double size = 0.0;
+    size = fabs(a - b);
+    /* nc_upper_add(size, 0.0), whose contract leaves out the margin this bound needs. */
+    return size + (size * 3.552713678800500929355621337890625e-15 + 1e-300);
+}
+
+/*@ lemma path_product: \forall real x, y; 0 <= x && 0 <= y ==> 0 <= x*y;
+    lemma path_monotonic: \forall real a, b, c; 0 <= c && a <= b ==> a*c <= b*c;
+*/
+
+/*@ requires \is_finite(a) && \is_finite(b) && -4e6 <= a <= 4e6 && -4e6 <= b <= 4e6;
+    terminates \true; exits \false; assigns \nothing;
+    ensures \is_finite(\result);
+    ensures sum_rounding: \abs(\result-((real)a+b)) <= 1.12e-16*\abs((real)a+b)+5e-324;
+*/
+static double path_add(double a, double b) {
+    return a + b;
+}
+
+/*@ requires \is_finite(start) && \is_finite(goal) && -1e6 <= start <= 1e6 && -1e6 <= goal <= 1e6;
+    requires \is_finite(s) && 0 <= s <= 1;
+    terminates \true; exits \false; assigns \nothing;
+    ensures path_finite: \is_finite(\result);
+    ensures path_between: \min((real)start,(real)goal) <= \result <= \max((real)start,(real)goal);
+    ensures path_error: \abs(path_point(start,goal,s)-\result) <= path_slack(start,goal);
+*/
+static double path_value(double start, double goal, double s) {
+    const double change = goal - start;
+    /*@ assert change_rounding: \abs(change-((real)goal-start)) <= 1.12e-16*\abs((real)goal-start)+5e-324; */
+    const double step = change * s;
+    /*@ assert step_rounding: \abs(step-(real)change*s) <= 1.12e-16*\abs((real)change*s)+5e-324; */
+    /*@ assert change_error: \abs(change-((real)goal-start)) <= 2.24e-16*path_size(start,goal)+5e-324; */
+    /*@ assert change_factor: ((real)change-((real)goal-start))*s <= 2.24e-16*path_size(start,goal)+5e-324 &&
+          -(2.24e-16*path_size(start,goal)+5e-324) <= ((real)change-((real)goal-start))*s; */
+    /*@ assert change_scaled: \abs((real)change*s-((real)goal-start)*s) <= 2.24e-16*path_size(start,goal)+5e-324; */
+    /*@ assert change_abs: \abs((real)change) <= (2.0000001*path_size(start,goal)+5e-324); */
+    /*@ assert change_upper: 0 <= ((2.0000001*path_size(start,goal)+5e-324)-change)*s; */
+    /*@ assert change_lower: 0 <= ((2.0000001*path_size(start,goal)+5e-324)+change)*s; */
+    /*@ assert change_rest: 0 <= (2.0000001*path_size(start,goal)+5e-324)*(1-(real)s); */
+    /*@ assert change_size: \abs((real)change*s) <= 2.0000001*path_size(start,goal)+5e-324; */
+    /*@ assert step_error: \abs(step-(real)change*s) <= 2.3e-16*path_size(start,goal)+1e-323; */
+    /*@ assert step_range: -2.1e6 <= step <= 2.1e6; */
+    /*@ assert exact_mix: (real)start+((real)goal-start)*s == (1-(real)s)*start+(real)s*goal; */
+    /*@ assert size_bounds: \abs((real)start) <= path_size(start,goal) && \abs((real)goal) <= path_size(start,goal); */
+    /*@ assert start_part: -path_size(start,goal)*(1-(real)s) <= (real)start*(1-(real)s) <=
+          path_size(start,goal)*(1-(real)s); */
+    /*@ assert goal_low: 0 <= ((real)goal+path_size(start,goal))*s; */
+    /*@ assert goal_part: -path_size(start,goal)*s <= (real)goal*s <= path_size(start,goal)*s; */
+    /*@ assert exact_between: \abs((real)start+((real)goal-start)*s) <= path_size(start,goal); */
+    /*@ assert sum_error: \abs(((real)start+step)-path_point(start,goal,s)) <= 4.6e-16*path_size(start,goal)+2e-323; */
+    /*@ assert sum_range: -3.1e6 <= (real)start+step <= 3.1e6; */
+    double x = 0.0;
+    x = path_add(start, step);
+    /*@ assert point_error: \abs(x-((real)start+step)) <= 1.13e-16*path_size(start,goal)+1e-323; */
+    const double low = start < goal ? start : goal, high = start < goal ? goal : start;
+    /*@ assert span_low: 0 <= ((real)high-low)*s; */
+    /*@ assert span_high: 0 <= ((real)high-low)*(1-(real)s); */
+    /*@ assert exact_inside: low <= path_point(start,goal,s) <= high; */
+    /*@ assert path_rounding: \abs(path_point(start,goal,s)-x) <= path_slack(start,goal); */
+    return x < low ? low : (x > high ? high : x);
+}
+
+/*@ requires count <= 16;
+    requires \valid_read(start+(0..count-1)) && \initialized(start+(0..count-1));
+    requires \valid_read(goal+(0..count-1)) && \initialized(goal+(0..count-1));
+    requires \forall integer i; 0 <= i < count ==> \is_finite(start[i]) && \is_finite(goal[i]) &&
+      -1e6 <= start[i] <= 1e6 && -1e6 <= goal[i] <= 1e6;
+    requires \is_finite(s) && 0 <= s <= 1;
+    requires \valid(q+(0..15));
+    requires \separated(q+(0..15),start+(0..count-1)) &&
+      \separated(q+(0..15),goal+(0..count-1));
+    terminates \true; exits \false;
+    assigns q[0..15];
+    ensures path_sampled: \forall integer i; 0 <= i < count ==> \is_finite(q[i]) &&
+      \min((real)start[i],(real)goal[i]) <= q[i] <= \max((real)start[i],(real)goal[i]) &&
+      \abs(path_point(start[i],goal[i],s)-q[i]) <= path_slack(start[i],goal[i]);
+    ensures path_unused: \forall integer i; count <= i < 16 ==> q[i] == 0;
+*/
+static void sample_path(uint32_t count, const double *start, const double *goal, double s,
+                        double q[NC_IK_MAX_DOF]) {
+    /*@ loop invariant 0 <= i <= 16;
+        loop invariant sampled: \forall integer k; 0 <= k < i && k < count ==> \is_finite(q[k]) &&
+          \min((real)\at(start[k],Pre),(real)\at(goal[k],Pre)) <= q[k] <= \max((real)\at(start[k],Pre),(real)\at(goal[k],Pre)) &&
+          \abs(path_point(\at(start[k],Pre),\at(goal[k],Pre),s)-q[k]) <= path_slack(\at(start[k],Pre),\at(goal[k],Pre));
+        loop invariant \forall integer k; count <= k < i ==> q[k] == 0;
+        loop assigns i, q[0..15];
+        loop variant 16 - i; */
+    for (uint32_t i = 0; i < NC_IK_MAX_DOF; i++) {
+        double value = 0.0;
+        if (i < count)
+            value = path_value(start[i], goal[i], s);
+        q[i] = value;
+    }
+}
+
+/*@ requires \valid_read(pair) && \initialized(&pair->low) && \initialized(&pair->high);
+    requires \valid_read(pair->low) && \valid_read(pair->high);
+    requires \initialized(&pair->low->link) && \initialized(&pair->high->link);
+    requires -1 <= pair->low->link <= pair->high->link < 16;
+    requires \valid_read(start+(0..15)) && \valid_read(goal+(0..15));
+    requires \forall integer j; pair->low->link < j <= pair->high->link ==>
+      \initialized(start+j) && \initialized(goal+j) && \is_finite(start[j]) &&
+      \is_finite(goal[j]);
+    terminates \true; exits \false; assigns \nothing;
+    ensures still: \result == 0 ==> \forall integer j; pair->low->link < j <= pair->high->link ==>
+      (real)start[j] == goal[j];
+*/
+/* Only the joints between the two links move the shapes relative to each other. */
+static int moves(const pair_motion *pair, const double *start, const double *goal) {
+    /*@ loop invariant pair->low->link <= j <= pair->high->link;
+        loop invariant unmoved: \forall integer i; j < i <= pair->high->link ==>
+          (real)start[i] == goal[i];
+        loop assigns j;
+        loop variant j;
+    */
+    for (int32_t j = pair->high->link; j > pair->low->link; j--)
+        if (start[j] != goal[j])
+            return 1;
+    return 0;
+}
+
+/*@ requires \valid(pair) && \valid_read(pair->low) && \valid_read(pair->high);
+    requires \initialized(&pair->low) && \initialized(&pair->high) && \initialized(&pair->radius);
+    requires \initialized(&pair->low->link) && \initialized(&pair->high->link);
+    requires \initialized(pair->high->local.p+(0..2));
+    requires \valid_read(m) && \initialized(&m->count) && m->count <= 16;
+    requires -1 <= pair->low->link < pair->high->link < m->count;
+    requires \is_finite(pair->radius) && 0 <= pair->radius <= 5e6;
+    requires translation_bounded(&pair->high->local,1e6);
+    requires \forall integer j; pair->low->link < j <= pair->high->link ==>
+      \initialized(&m->joints[j].kind) && \initialized(m->joints[j].origin.p+(0..2)) &&
+      translation_bounded(&m->joints[j].origin,1e6);
+    requires \valid_read(start+(0..15)) && \valid_read(goal+(0..15));
+    requires \forall integer j; pair->low->link < j <= pair->high->link ==>
+      \initialized(start+j) && \initialized(goal+j) && \is_finite(start[j]) &&
+      \is_finite(goal[j]) && -1e6 <= start[j] <= 1e6 && -1e6 <= goal[j] <= 1e6;
+    requires \separated(pair,m) && \separated(pair,pair->low) && \separated(pair,pair->high) &&
+      \separated(pair,start+(0..15)) && \separated(pair,goal+(0..15));
+    requires \separated(m->joints+(0..15), &__fc_errno) &&
+      \separated(&pair->high->local, &__fc_errno);
+    terminates \true; exits \false;
+    assigns pair->rate, pair->drift;
+    ensures travel_bounds: \is_finite(pair->rate) && 0 <= pair->rate <= 4e15 &&
+      \is_finite(pair->drift) && 0 <= pair->drift <= 2;
+    ensures travel_traced: \exists real seed, n, reach;
+      travel_norm(pair->high->local.p[0],pair->high->local.p[1],pair->high->local.p[2],n) &&
+      pair->radius+n <= seed &&
+      travel_trace{Pre}((nc_model*)m,(double*)start,(double*)goal,pair->high->link+1,seed,
+        pair->low->link+1,reach,pair->rate,pair->drift);
+*/
+static void bound_travel(const nc_model *m, const double *start, const double *goal,
+                         pair_motion *pair) {
+    double origin = 0.0, reach = 0.0, rate = 0.0, drift = 0.0;
+    origin = nc_upper_norm(pair->high->local.p);
+    reach = nc_upper_add(pair->radius, origin);
+    /*@ ghost const double seed = reach; */
+    /*@ assert travel_seed: travel_norm(pair->high->local.p[0],pair->high->local.p[1],
+          pair->high->local.p[2],origin) && pair->radius+origin <= seed; */
+    /*@ loop invariant pair->low->link <= j <= pair->high->link;
+        loop invariant travel_range: \is_finite(reach) &&
+          0 <= reach <= 1e7+5e6*(pair->high->link-j) &&
+          \is_finite(rate) && 0 <= rate <= 2e14*(pair->high->link-j) &&
+          \is_finite(drift) && 0 <= drift <= 0.1*(pair->high->link-j);
+        loop invariant travel_loop: travel_trace{Pre}((nc_model*)m,(double*)start,(double*)goal,
+          pair->high->link+1,seed,j+1,reach,rate,drift);
+        loop assigns j, reach, rate, drift;
+        loop variant j - pair->low->link; */
+    for (int32_t j = pair->high->link; j > pair->low->link; j--) {
+        const double previous = reach;
+        const int slides = m->joints[j].kind == NC_PRISMATIC;
+        double lower = 0.0, upper = 0.0, size = 0.0, lever = 0.0, change = 0.0, offset = 0.0;
+        double scaled = 0.0, moved = 0.0, shifted = 0.0;
+        offset = nc_upper_norm(m->joints[j].origin.p);
+        /*@ assert origin_bounds: -1e6 <= m->joints[j].origin.p[0] <= 1e6 &&
+              -1e6 <= m->joints[j].origin.p[1] <= 1e6 && -1e6 <= m->joints[j].origin.p[2] <= 1e6; */
+        /*@ assert offset_norm: travel_norm(m->joints[j].origin.p[0],m->joints[j].origin.p[1],
+              m->joints[j].origin.p[2],offset) && offset <= 3.0000001e6; */
+        lower = fabs(start[j]);
+        upper = fabs(goal[j]);
+        size = lower > upper ? lower : upper;
+        lever = slides ? 1.0 : previous;
+        change = upper_gap(goal[j], start[j]);
+        /*@ assert travel_size: size == path_size(start[j],goal[j]); */
+        /*@ assert travel_lever: lever == travel_lever(m->joints[j].kind,previous); */
+        /*@ assert lever_range: 0 <= lever <= 8.5e7; */
+        /*@ assert rate_term: (real)change*lever <= 2.0000001e6*lever; */
+        scaled = nc_upper_mul(SAMPLE_ERROR, size);
+        /*@ assert slack_covered: path_slack(start[j],goal[j]) <= scaled <= 1.0000001e-9; */
+        /*@ assert drift_term: (real)scaled*lever <= 1.0000001e-9*lever; */
+        /*@ assert slack_term: path_slack(start[j],goal[j])*lever <= (real)scaled*lever; */
+        /*@ assert gap_term: \abs((real)goal[j]-start[j])*lever <= (real)change*lever; */
+        moved = nc_upper_mul(change, lever);
+        /*@ assert moved_range: (real)change*lever <= moved <= 1.71e14; */
+        shifted = nc_upper_mul(scaled, lever);
+        /*@ assert shifted_range: (real)scaled*lever <= shifted <= 0.086; */
+        rate = nc_upper_add(rate, moved);
+        drift = nc_upper_add(drift, shifted);
+        /*@ assert rate_next: rate <= 2e14*(pair->high->link-j+1); */
+        /*@ assert drift_next: drift <= 0.1*(pair->high->link-j+1); */
+        reach = nc_upper_add(reach, offset);
+        if (slides)
+            reach = nc_upper_add(reach, size);
+        /*@ assert reach_next: previous+offset+(slides ? size : 0) <= reach <=
+              1e7+5e6*(pair->high->link-j+1); */
+        /*@ assert trace_next: travel_trace{Pre}((nc_model*)m,(double*)start,(double*)goal,
+              pair->high->link+1,seed,j,reach,rate,drift); */
+    }
+    pair->rate = rate;
+    pair->drift = drift;
+}
+
 /* The shape and pose that the search helpers read. Only finiteness and size are claimed for
  * their results. */
 /*@ predicate motion_placed{L}(placed_shape *s) =
@@ -359,223 +576,6 @@ static void find_direction(const placed_shape *a, const placed_shape *b, double 
         for (int i = 0; i < 3; i++)
             d[i] = v[i];
     }
-}
-
-/*@ requires \is_finite(a) && \is_finite(b) && -1e6 <= a <= 1e6 && -1e6 <= b <= 1e6;
-    terminates \true; exits \false; assigns \nothing;
-    ensures \is_finite(\result) && 0 <= \result <= 2.0000001e6;
-    ensures gap_covers: \abs((real)a-b) <= \result;
-*/
-static double upper_gap(double a, double b) {
-    double size = 0.0;
-    size = fabs(a - b);
-    /* nc_upper_add(size, 0.0), whose contract leaves out the margin this bound needs. */
-    return size + (size * 3.552713678800500929355621337890625e-15 + 1e-300);
-}
-
-/*@ lemma path_product: \forall real x, y; 0 <= x && 0 <= y ==> 0 <= x*y;
-    lemma path_monotonic: \forall real a, b, c; 0 <= c && a <= b ==> a*c <= b*c;
-*/
-
-/*@ requires \is_finite(a) && \is_finite(b) && -4e6 <= a <= 4e6 && -4e6 <= b <= 4e6;
-    terminates \true; exits \false; assigns \nothing;
-    ensures \is_finite(\result);
-    ensures sum_rounding: \abs(\result-((real)a+b)) <= 1.12e-16*\abs((real)a+b)+5e-324;
-*/
-static double path_add(double a, double b) {
-    return a + b;
-}
-
-/*@ requires \is_finite(start) && \is_finite(goal) && -1e6 <= start <= 1e6 && -1e6 <= goal <= 1e6;
-    requires \is_finite(s) && 0 <= s <= 1;
-    terminates \true; exits \false; assigns \nothing;
-    ensures path_finite: \is_finite(\result);
-    ensures path_between: \min((real)start,(real)goal) <= \result <= \max((real)start,(real)goal);
-    ensures path_error: \abs(path_point(start,goal,s)-\result) <= path_slack(start,goal);
-*/
-static double path_value(double start, double goal, double s) {
-    const double change = goal - start;
-    /*@ assert change_rounding: \abs(change-((real)goal-start)) <= 1.12e-16*\abs((real)goal-start)+5e-324; */
-    const double step = change * s;
-    /*@ assert step_rounding: \abs(step-(real)change*s) <= 1.12e-16*\abs((real)change*s)+5e-324; */
-    /*@ assert change_error: \abs(change-((real)goal-start)) <= 2.24e-16*path_size(start,goal)+5e-324; */
-    /*@ assert change_factor: ((real)change-((real)goal-start))*s <= 2.24e-16*path_size(start,goal)+5e-324 &&
-          -(2.24e-16*path_size(start,goal)+5e-324) <= ((real)change-((real)goal-start))*s; */
-    /*@ assert change_scaled: \abs((real)change*s-((real)goal-start)*s) <= 2.24e-16*path_size(start,goal)+5e-324; */
-    /*@ assert change_abs: \abs((real)change) <= (2.0000001*path_size(start,goal)+5e-324); */
-    /*@ assert change_upper: 0 <= ((2.0000001*path_size(start,goal)+5e-324)-change)*s; */
-    /*@ assert change_lower: 0 <= ((2.0000001*path_size(start,goal)+5e-324)+change)*s; */
-    /*@ assert change_rest: 0 <= (2.0000001*path_size(start,goal)+5e-324)*(1-(real)s); */
-    /*@ assert change_size: \abs((real)change*s) <= 2.0000001*path_size(start,goal)+5e-324; */
-    /*@ assert step_error: \abs(step-(real)change*s) <= 2.3e-16*path_size(start,goal)+1e-323; */
-    /*@ assert step_range: -2.1e6 <= step <= 2.1e6; */
-    /*@ assert exact_mix: (real)start+((real)goal-start)*s == (1-(real)s)*start+(real)s*goal; */
-    /*@ assert size_bounds: \abs((real)start) <= path_size(start,goal) && \abs((real)goal) <= path_size(start,goal); */
-    /*@ assert start_part: -path_size(start,goal)*(1-(real)s) <= (real)start*(1-(real)s) <=
-          path_size(start,goal)*(1-(real)s); */
-    /*@ assert goal_low: 0 <= ((real)goal+path_size(start,goal))*s; */
-    /*@ assert goal_part: -path_size(start,goal)*s <= (real)goal*s <= path_size(start,goal)*s; */
-    /*@ assert exact_between: \abs((real)start+((real)goal-start)*s) <= path_size(start,goal); */
-    /*@ assert sum_error: \abs(((real)start+step)-path_point(start,goal,s)) <= 4.6e-16*path_size(start,goal)+2e-323; */
-    /*@ assert sum_range: -3.1e6 <= (real)start+step <= 3.1e6; */
-    double x = 0.0;
-    x = path_add(start, step);
-    /*@ assert point_error: \abs(x-((real)start+step)) <= 1.13e-16*path_size(start,goal)+1e-323; */
-    const double low = start < goal ? start : goal, high = start < goal ? goal : start;
-    /*@ assert span_low: 0 <= ((real)high-low)*s; */
-    /*@ assert span_high: 0 <= ((real)high-low)*(1-(real)s); */
-    /*@ assert exact_inside: low <= path_point(start,goal,s) <= high; */
-    /*@ assert path_rounding: \abs(path_point(start,goal,s)-x) <= path_slack(start,goal); */
-    return x < low ? low : (x > high ? high : x);
-}
-
-/*@ requires count <= 16;
-    requires \valid_read(start+(0..count-1)) && \initialized(start+(0..count-1));
-    requires \valid_read(goal+(0..count-1)) && \initialized(goal+(0..count-1));
-    requires \forall integer i; 0 <= i < count ==> \is_finite(start[i]) && \is_finite(goal[i]) &&
-      -1e6 <= start[i] <= 1e6 && -1e6 <= goal[i] <= 1e6;
-    requires \is_finite(s) && 0 <= s <= 1;
-    requires \valid(q+(0..15));
-    requires \separated(q+(0..15),start+(0..count-1)) &&
-      \separated(q+(0..15),goal+(0..count-1));
-    terminates \true; exits \false;
-    assigns q[0..15];
-    ensures path_sampled: \forall integer i; 0 <= i < count ==> \is_finite(q[i]) &&
-      \min((real)start[i],(real)goal[i]) <= q[i] <= \max((real)start[i],(real)goal[i]) &&
-      \abs(path_point(start[i],goal[i],s)-q[i]) <= path_slack(start[i],goal[i]);
-    ensures path_unused: \forall integer i; count <= i < 16 ==> q[i] == 0;
-*/
-static void sample_path(uint32_t count, const double *start, const double *goal, double s,
-                        double q[NC_IK_MAX_DOF]) {
-    /*@ loop invariant 0 <= i <= 16;
-        loop invariant sampled: \forall integer k; 0 <= k < i && k < count ==> \is_finite(q[k]) &&
-          \min((real)\at(start[k],Pre),(real)\at(goal[k],Pre)) <= q[k] <= \max((real)\at(start[k],Pre),(real)\at(goal[k],Pre)) &&
-          \abs(path_point(\at(start[k],Pre),\at(goal[k],Pre),s)-q[k]) <= path_slack(\at(start[k],Pre),\at(goal[k],Pre));
-        loop invariant \forall integer k; count <= k < i ==> q[k] == 0;
-        loop assigns i, q[0..15];
-        loop variant 16 - i; */
-    for (uint32_t i = 0; i < NC_IK_MAX_DOF; i++) {
-        double value = 0.0;
-        if (i < count)
-            value = path_value(start[i], goal[i], s);
-        q[i] = value;
-    }
-}
-
-/*@ requires \valid_read(pair) && \initialized(&pair->low) && \initialized(&pair->high);
-    requires \valid_read(pair->low) && \valid_read(pair->high);
-    requires \initialized(&pair->low->link) && \initialized(&pair->high->link);
-    requires -1 <= pair->low->link <= pair->high->link < 16;
-    requires \valid_read(start+(0..15)) && \valid_read(goal+(0..15));
-    requires \forall integer j; pair->low->link < j <= pair->high->link ==>
-      \initialized(start+j) && \initialized(goal+j) && \is_finite(start[j]) &&
-      \is_finite(goal[j]);
-    terminates \true; exits \false; assigns \nothing;
-    ensures still: \result == 0 ==> \forall integer j; pair->low->link < j <= pair->high->link ==>
-      (real)start[j] == goal[j];
-*/
-/* Only the joints between the two links move the shapes relative to each other. */
-static int moves(const pair_motion *pair, const double *start, const double *goal) {
-    /*@ loop invariant pair->low->link <= j <= pair->high->link;
-        loop invariant unmoved: \forall integer i; j < i <= pair->high->link ==>
-          (real)start[i] == goal[i];
-        loop assigns j;
-        loop variant j;
-    */
-    for (int32_t j = pair->high->link; j > pair->low->link; j--)
-        if (start[j] != goal[j])
-            return 1;
-    return 0;
-}
-
-/*@ requires \valid(pair) && \valid_read(pair->low) && \valid_read(pair->high);
-    requires \initialized(&pair->low) && \initialized(&pair->high) && \initialized(&pair->radius);
-    requires \initialized(&pair->low->link) && \initialized(&pair->high->link);
-    requires \initialized(pair->high->local.p+(0..2));
-    requires \valid_read(m) && \initialized(&m->count) && m->count <= 16;
-    requires -1 <= pair->low->link < pair->high->link < m->count;
-    requires \is_finite(pair->radius) && 0 <= pair->radius <= 5e6;
-    requires translation_bounded(&pair->high->local,1e6);
-    requires \forall integer j; pair->low->link < j <= pair->high->link ==>
-      \initialized(&m->joints[j].kind) && \initialized(m->joints[j].origin.p+(0..2)) &&
-      translation_bounded(&m->joints[j].origin,1e6);
-    requires \valid_read(start+(0..15)) && \valid_read(goal+(0..15));
-    requires \forall integer j; pair->low->link < j <= pair->high->link ==>
-      \initialized(start+j) && \initialized(goal+j) && \is_finite(start[j]) &&
-      \is_finite(goal[j]) && -1e6 <= start[j] <= 1e6 && -1e6 <= goal[j] <= 1e6;
-    requires \separated(pair,m) && \separated(pair,pair->low) && \separated(pair,pair->high) &&
-      \separated(pair,start+(0..15)) && \separated(pair,goal+(0..15));
-    requires \separated(m->joints+(0..15), &__fc_errno) &&
-      \separated(&pair->high->local, &__fc_errno);
-    terminates \true; exits \false;
-    assigns pair->rate, pair->drift;
-    ensures travel_bounds: \is_finite(pair->rate) && 0 <= pair->rate <= 4e15 &&
-      \is_finite(pair->drift) && 0 <= pair->drift <= 2;
-    ensures travel_traced: \exists real seed, n, reach;
-      travel_norm(pair->high->local.p[0],pair->high->local.p[1],pair->high->local.p[2],n) &&
-      pair->radius+n <= seed &&
-      travel_trace{Pre}((nc_model*)m,(double*)start,(double*)goal,pair->high->link+1,seed,
-        pair->low->link+1,reach,pair->rate,pair->drift);
-*/
-static void bound_travel(const nc_model *m, const double *start, const double *goal,
-                         pair_motion *pair) {
-    double origin = 0.0, reach = 0.0, rate = 0.0, drift = 0.0;
-    origin = nc_upper_norm(pair->high->local.p);
-    reach = nc_upper_add(pair->radius, origin);
-    /*@ ghost const double seed = reach; */
-    /*@ assert travel_seed: travel_norm(pair->high->local.p[0],pair->high->local.p[1],
-          pair->high->local.p[2],origin) && pair->radius+origin <= seed; */
-    /*@ loop invariant pair->low->link <= j <= pair->high->link;
-        loop invariant travel_range: \is_finite(reach) &&
-          0 <= reach <= 1e7+5e6*(pair->high->link-j) &&
-          \is_finite(rate) && 0 <= rate <= 2e14*(pair->high->link-j) &&
-          \is_finite(drift) && 0 <= drift <= 0.1*(pair->high->link-j);
-        loop invariant travel_loop: travel_trace{Pre}((nc_model*)m,(double*)start,(double*)goal,
-          pair->high->link+1,seed,j+1,reach,rate,drift);
-        loop assigns j, reach, rate, drift;
-        loop variant j - pair->low->link; */
-    for (int32_t j = pair->high->link; j > pair->low->link; j--) {
-        const double previous = reach;
-        const int slides = m->joints[j].kind == NC_PRISMATIC;
-        double lower = 0.0, upper = 0.0, size = 0.0, lever = 0.0, change = 0.0, offset = 0.0;
-        double scaled = 0.0, moved = 0.0, shifted = 0.0;
-        offset = nc_upper_norm(m->joints[j].origin.p);
-        /*@ assert origin_bounds: -1e6 <= m->joints[j].origin.p[0] <= 1e6 &&
-              -1e6 <= m->joints[j].origin.p[1] <= 1e6 && -1e6 <= m->joints[j].origin.p[2] <= 1e6; */
-        /*@ assert offset_norm: travel_norm(m->joints[j].origin.p[0],m->joints[j].origin.p[1],
-              m->joints[j].origin.p[2],offset) && offset <= 3.0000001e6; */
-        lower = fabs(start[j]);
-        upper = fabs(goal[j]);
-        size = lower > upper ? lower : upper;
-        lever = slides ? 1.0 : previous;
-        change = upper_gap(goal[j], start[j]);
-        /*@ assert travel_size: size == path_size(start[j],goal[j]); */
-        /*@ assert travel_lever: lever == travel_lever(m->joints[j].kind,previous); */
-        /*@ assert lever_range: 0 <= lever <= 8.5e7; */
-        /*@ assert rate_term: (real)change*lever <= 2.0000001e6*lever; */
-        scaled = nc_upper_mul(SAMPLE_ERROR, size);
-        /*@ assert slack_covered: path_slack(start[j],goal[j]) <= scaled <= 1.0000001e-9; */
-        /*@ assert drift_term: (real)scaled*lever <= 1.0000001e-9*lever; */
-        /*@ assert slack_term: path_slack(start[j],goal[j])*lever <= (real)scaled*lever; */
-        /*@ assert gap_term: \abs((real)goal[j]-start[j])*lever <= (real)change*lever; */
-        moved = nc_upper_mul(change, lever);
-        /*@ assert moved_range: (real)change*lever <= moved <= 1.71e14; */
-        shifted = nc_upper_mul(scaled, lever);
-        /*@ assert shifted_range: (real)scaled*lever <= shifted <= 0.086; */
-        rate = nc_upper_add(rate, moved);
-        drift = nc_upper_add(drift, shifted);
-        /*@ assert rate_next: rate <= 2e14*(pair->high->link-j+1); */
-        /*@ assert drift_next: drift <= 0.1*(pair->high->link-j+1); */
-        reach = nc_upper_add(reach, offset);
-        if (slides)
-            reach = nc_upper_add(reach, size);
-        /*@ assert reach_next: previous+offset+(slides ? size : 0) <= reach <=
-              1e7+5e6*(pair->high->link-j+1); */
-        /*@ assert trace_next: travel_trace{Pre}((nc_model*)m,(double*)start,(double*)goal,
-              pair->high->link+1,seed,j,reach,rate,drift); */
-    }
-    pair->rate = rate;
-    pair->drift = drift;
 }
 
 /* Upper bound on max(d.x) over low plus max(-d.x) over high. Below zero, the shapes are
