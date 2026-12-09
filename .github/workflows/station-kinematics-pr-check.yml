@@ -213,6 +213,8 @@ jobs:
       - name: Scene collision proofs
         if: matrix.suite == 'collision'
         run: opam exec --switch proof -- python3 software/station/shared/kinematics/research/check_scene.py
+      - name: Replay the goal choice of collision-filtered IK
+        run: opam exec --switch proof -- python3 software/station/shared/kinematics/research/check_clear.py
       - name: Strict subset proof evidence
         if: matrix.suite == 'core'
         run: opam exec --switch proof -- python3 software/station/shared/kinematics/proof/check.py --scope foundation --build target/ik-c --provers alt-ergo,z3,gappa --why3-config target/ik-gappa.conf

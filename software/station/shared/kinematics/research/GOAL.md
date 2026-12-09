@@ -159,3 +159,18 @@ still unproved, and whether the next milestone is still the right one.
   zero. Outward rounding never returns zero, so that test never succeeded.
 - Two tests that protect each other hide mutations: shortening the step and checking the
   interval each block an unsafe motion alone. Remove both to test either.
+
+### 2026-12-09: FK replay, goal choice, memory
+
+- `check_fk_budget.py` replays `nc_fk`, `nc_geometry_pose_budget` and the 41 functions
+  they reach: 4,183 goals and 155 lemmas. Several goals need 20 to 25 seconds, so its
+  limits are 60 seconds.
+- `Wp.lemma` can cite a `check lemma` proved in the same run, even in a circle. The
+  gate reads the saved proof scripts and fails on such a citation.
+- `check_clear.py` proves the choice among solved poses in `nc_ik_solve_clear`. The
+  function needs contracts for `nc_ik_solve` and `nc_motion_check` before it can be
+  proved. `solver-proof-plan.md` holds the plan for the solver.
+- One prover run without a memory limit grew to 19 GB and the kernel killed the whole
+  session. Every run now has a 6 GB limit. A run that reaches it needs a narrower goal.
+- A queue in front of the prover made gate scripts fail, because their time limits
+  include the wait. Limit memory per run instead of queueing.
