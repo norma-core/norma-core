@@ -1,6 +1,7 @@
 import { useRef, useState, type FormEvent } from "react";
 import { Navigate, useOutletContext } from "react-router-dom";
 import { setup, type Status, type CloudSetup } from "@/api/cloudSetup";
+import { copyToClipboard } from "@/api/clipboard-utils";
 
 type Challenge = { id: string; expires_at_ms: number; next_try_at_ms: number };
 
@@ -17,7 +18,22 @@ export default function CloudSetupPage() {
   const [code, setCode] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [copiedCode, setCopiedCode] = useState("");
   const running = useRef(false);
+  const pairingCode = status?.state === "pairing"
+    ? `${status.code.slice(0, 5)}-${status.code.slice(5)}`
+    : "";
+
+  async function copyPairingCode() {
+    setCopiedCode("");
+    setError("");
+    try {
+      await copyToClipboard(pairingCode);
+      setCopiedCode(pairingCode);
+    } catch {
+      setError("Could not copy the pairing code. You can select and copy it manually.");
+    }
+  }
 
   async function act(command: Record<string, unknown>) {
     if (running.current) return;
@@ -66,7 +82,11 @@ export default function CloudSetupPage() {
         {status?.state === "pairing" && (
           <div className="space-y-3">
             <p>Enter this code on NormaCore Cloud and approve access to your workspace.</p>
-            <p className="font-mono text-2xl tracking-wider">{status.code.slice(0, 5)}-{status.code.slice(5)}</p>
+            <div className="flex flex-wrap items-center gap-3">
+              <p className="font-mono text-2xl tracking-wider">{pairingCode}</p>
+              <button type="button" className={button} onClick={() => void copyPairingCode()}>Copy code</button>
+              {copiedCode === pairingCode && <span role="status">Code copied</span>}
+            </div>
             <a className="underline" href={status.verification_url} target="_blank" rel="noopener noreferrer">Open NormaCore Cloud</a>
             <p role="status">Waiting for approval. Code expires at {new Date(status.expires_at_ms).toLocaleTimeString()}. You can close this tab.</p>
           </div>
