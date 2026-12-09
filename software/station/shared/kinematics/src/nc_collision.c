@@ -3918,11 +3918,62 @@ nc_collision_status nc_scene_check(const nc_model *m, const nc_scene *scene,
     return status;
 }
 
+/*@ requires scene_chain((nc_model*)m,(double*)q,(nc_ik_workspace*)w);
+    requires scene_local_pose((nc_shape*)s);
+    requires \valid(out) && \valid(allowance+(0..1)) && \separated(out,allowance+(0..1));
+    requires \separated(out,m) && \separated(out,q+(0..15)) && \separated(out,s) &&
+        \separated(out,w) && \separated(out,&__fc_errno);
+    terminates \true; exits \false;
+    assigns *out,allowance[0..1];
+    ensures place_status: \result == 0 || \result == 1;
+    ensures place_ready: \result == 1 ==>
+        \initialized(out) && \initialized(&allowance[0]) && \initialized(&allowance[1]);
+    ensures place_traced: \result == 1 ==>
+        scene_placement{Pre}((nc_model*)m,(double*)q,(nc_ik_workspace*)w,(nc_shape*)s,
+            \at(*out,Post),\at((real)allowance[0],Post),\at((real)allowance[1],Post));
+*/
 int nc_place_shape(const nc_model *m, const nc_shape *s, const double q[NC_IK_MAX_DOF],
                    const nc_ik_workspace *w, nc_pose *out, double allowance[2]) {
     return place_scene_shape(m, s, q, w, out, allowance) == NC_COLLISION_CLEAR;
 }
 
+/*@ requires \valid_read(ta) && \initialized(ta->r+(0..8)) && \initialized(ta->p+(0..2));
+    requires \valid_read(tb) && \initialized(tb->r+(0..8)) && \initialized(tb->p+(0..2));
+    requires pose_quality(ta) && pose_quality(tb);
+    requires \valid_read(ea+(0..1)) && \initialized(ea+(0..1));
+    requires \valid_read(eb+(0..1)) && \initialized(eb+(0..1));
+    requires \valid_read(d+(0..2)) && \initialized(d+(0..2)) && \separated(d+(..), &__fc_errno);
+    requires \is_finite(d[0]) && \is_finite(d[1]) && \is_finite(d[2]);
+    requires \valid_read(a) && \initialized(a) && shape_parameters_valid(a);
+    requires \valid_read(b) && \initialized(b) && shape_parameters_valid(b);
+    requires \separated(a, &__fc_errno) && \separated(b, &__fc_errno);
+    requires a->kind == NC_CONVEX ==> (\forall integer j; 0 <= j < a->mesh.vertex_count ==>
+        \separated(a->mesh.vertices[j]+(0..2), &__fc_errno));
+    requires b->kind == NC_CONVEX ==> (\forall integer j; 0 <= j < b->mesh.vertex_count ==>
+        \separated(b->mesh.vertices[j]+(0..2), &__fc_errno));
+    requires \valid(sum) && \valid(radius) && \separated(sum, radius);
+    requires \separated(sum, a) && \separated(sum, b) && \separated(sum, ta) &&
+        \separated(sum, tb) && \separated(sum, ea+(0..1)) && \separated(sum, eb+(0..1)) &&
+        \separated(sum, d+(0..2)) && \separated(sum, &__fc_errno);
+    requires \separated(radius, a) && \separated(radius, b) && \separated(radius, ta) &&
+        \separated(radius, tb) && \separated(radius, ea+(0..1)) && \separated(radius, eb+(0..1)) &&
+        \separated(radius, d+(0..2)) && \separated(radius, &__fc_errno);
+    requires a->kind == NC_CONVEX ==> (\forall integer j; 0 <= j < a->mesh.vertex_count ==>
+        \separated(sum, a->mesh.vertices[j]+(0..2)) && \separated(radius, a->mesh.vertices[j]+(0..2)));
+    requires b->kind == NC_CONVEX ==> (\forall integer j; 0 <= j < b->mesh.vertex_count ==>
+        \separated(sum, b->mesh.vertices[j]+(0..2)) && \separated(radius, b->mesh.vertices[j]+(0..2)));
+    terminates \true; exits \false;
+    assigns *sum, *radius;
+    ensures pair_status: \result == 0 || \result == 1;
+    ensures pair_ready: \result == 1 ==> \initialized(sum) && \initialized(radius) &&
+        \is_finite(*sum) && -1.4e10 <= *sum && \is_finite(*radius) && 0 <= *radius <= 5e6;
+    ensures pair_certified: \result == 1 ==> \exists real ua, ra, ub;
+        projection_certificate{Pre}(a,ta,\at((real)d[0],Pre),\at((real)d[1],Pre),
+            \at((real)d[2],Pre),\at((real)ea[0],Pre),\at((real)ea[1],Pre),ua,ra) &&
+        projection_certificate{Pre}(b,tb,-\at((real)d[0],Pre),-\at((real)d[1],Pre),
+            -\at((real)d[2],Pre),\at((real)eb[0],Pre),\at((real)eb[1],Pre),ub,*radius) &&
+        ua+ub <= *sum;
+*/
 int nc_pair_projection(const nc_shape *a, const nc_pose *ta, const double ea[2], const nc_shape *b,
                        const nc_pose *tb, const double eb[2], const double d[3], double *sum,
                        double *radius) {
@@ -3931,11 +3982,19 @@ int nc_pair_projection(const nc_shape *a, const nc_pose *ta, const double ea[2],
     if (!shape_projection_upper(a, ta, d, ea[0], ea[1], &first) ||
         !shape_projection_upper(b, tb, opposite, eb[0], eb[1], &second))
         return 0;
-    *sum = sum_anchor_projections(first.upper, second.upper);
+    double total = 0.0;
+    total = sum_anchor_projections(first.upper, second.upper);
+    *sum = total;
     *radius = second.radius;
     return 1;
 }
 
+/*@ requires \is_finite(a) && \is_finite(b);
+    requires -1e25 <= a <= 1e25 && -1e25 <= b <= 1e25;
+    terminates \true; exits \false; assigns \nothing;
+    ensures \is_finite(\result) && -2.1e25 <= \result <= 2.1e25;
+    ensures signed_upper: (real)a+b <= \result;
+*/
 double nc_signed_upper_add(double a, double b) {
     return projection_add_upper(a, b);
 }
