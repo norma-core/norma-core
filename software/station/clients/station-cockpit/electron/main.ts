@@ -88,8 +88,13 @@ function watchTrayHost(): void {
   if (process.platform !== 'linux') {
     return;
   }
+  let told = false;
   const ask = (): void => {
     void trayHosted().then((hosted) => {
+      if (!hosted && !told) {
+        told = true;
+        console.warn('[tray] no panel shows tray icons, so closing the window quits; on GNOME that takes the AppIndicator extension (see "The tray on Linux" in the README)');
+      }
       const went = trayShown && !hosted;
       trayShown = hosted;
       if (went && !quitting && BrowserWindow.getAllWindows().some((window) => !window.isDestroyed() && !window.isVisible())) {

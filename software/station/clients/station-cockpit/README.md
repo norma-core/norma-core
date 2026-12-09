@@ -302,13 +302,41 @@ On Windows and Linux the tray is the app's square icon, with a dot in its
 corner: red and pulsing while servos move, yellow while Motion is allowed,
 orange while a station is lost; its tooltip says the rest.
 
-On Linux the icon is shown only where the desktop's panel shows tray icons.
-KDE's does. GNOME's does with the AppIndicator extension
-(`gnome-shell-extension-appindicator` on Fedora, then log in again and turn it
-on). The console asks the desktop every few seconds: while a panel shows tray
-icons, closing the window hides it as elsewhere, and without one closing quits,
-so that a window is never hidden where nothing leads back to it. A click on the
-icon shows the window. Neither Windows nor a Linux panel has been tried. With `COCKPIT_AGENT=0` there is no tray, and closing
+Neither Windows nor a Linux panel has been tried.
+
+### The tray on Linux
+
+The icon is shown only where the desktop's panel shows tray icons. The console
+cannot add that to a desktop; it can only tell whether it is there.
+
+| Desktop | What it needs |
+| --- | --- |
+| KDE Plasma, Xfce, Cinnamon, MATE, Budgie | Nothing: the panel shows tray icons |
+| GNOME | The AppIndicator extension, below |
+| Sway, Hyprland and the like | A bar that shows tray icons, such as Waybar with its `tray` module |
+
+On GNOME:
+
+```bash
+sudo dnf install gnome-shell-extension-appindicator       # Fedora
+sudo apt install gnome-shell-extension-appindicator       # Debian, Ubuntu (Ubuntu has it already)
+# log out and in again, then:
+gnome-extensions enable appindicatorsupport@rgcjonas.gmail.com
+```
+
+To see whether a panel shows tray icons, ask it what the console asks; `(<true>,)`
+is yes, and an error is no:
+
+```bash
+gdbus call --session --dest org.kde.StatusNotifierWatcher --object-path /StatusNotifierWatcher \
+  --method org.freedesktop.DBus.Properties.Get org.kde.StatusNotifierWatcher IsStatusNotifierHostRegistered
+```
+
+The console asks every few seconds, so the extension may be turned on while it
+runs. While a panel shows tray icons, closing the window hides it as elsewhere
+and a click on the icon shows it again. Without one, closing quits, so that a
+window is never hidden where nothing leads back to it, and the console says so
+once where it was started: `no panel shows tray icons`. With `COCKPIT_AGENT=0` there is no tray, and closing
 the window quits.
 
 ## Servo motion
