@@ -26,9 +26,14 @@ FUNCTIONS = {
     "motion_links": SAMPLE,
     "sample_value_experiment": SAMPLE,
     "upper_gap": MOTION,
+    "path_add": MOTION,
+    "path_value": MOTION,
+    "sample_path": MOTION,
+    "bound_travel": MOTION,
     "interval_certified": MOTION,
     "nc_signed_upper_add": MOTION,
     "nc_place_shape": MOTION,
+    "nc_pair_projection": MOTION,
 }
 LEMMA_BLOCK = "/*@ axiomatic SampleValue {"
 # Each mutation must leave the named property unproved. Properties are proved from the
@@ -66,6 +71,46 @@ CONTROLS = {
         "    return size + (size * 3.552713678800500929355621337890625e-15 + 1e-300);\n",
         "    return size;\n",
     ),
+    "rounding_offset": (
+        MOTION_SOURCE,
+        MOTION,
+        "path_add",
+        "sum_rounding",
+        "    return a + b;\n",
+        "    return a + b + 1e-300;\n",
+    ),
+    "clamp_to_wrong_end": (
+        MOTION_SOURCE,
+        MOTION,
+        "path_value",
+        "path_error",
+        "    return x < low ? low : (x > high ? high : x);\n",
+        "    return x < low ? high : (x > high ? high : x);\n",
+    ),
+    "reversed_path": (
+        MOTION_SOURCE,
+        MOTION,
+        "sample_path",
+        "path_sampled",
+        "            value = path_value(start[i], goal[i], s);\n",
+        "            value = path_value(goal[i], start[i], s);\n",
+    ),
+    "revolute_without_lever": (
+        MOTION_SOURCE,
+        MOTION,
+        "bound_travel",
+        "travel_traced",
+        "        const double lever = slides ? 1.0 : previous;\n",
+        "        const double lever = slides ? 1.0 : 1e-300;\n",
+    ),
+    "slide_not_reached": (
+        MOTION_SOURCE,
+        MOTION,
+        "bound_travel",
+        "travel_traced",
+        "        if (slides)\n            reach = nc_upper_add(reach, size);\n",
+        "",
+    ),
     "interval_without_drift": (
         MOTION_SOURCE,
         MOTION,
@@ -81,6 +126,14 @@ CONTROLS = {
         "signed_upper",
         "    return projection_add_upper(a, b);\n",
         "    return a + b;\n",
+    ),
+    "radius_of_wrong_shape": (
+        COLLISION_SOURCE,
+        MOTION,
+        "nc_pair_projection",
+        "pair_certified",
+        "    *radius = second.radius;\n",
+        "    *radius = first.radius;\n",
     ),
     "indeterminate_placement": (
         COLLISION_SOURCE,
@@ -194,6 +247,10 @@ def main():
     if re.search(r"\baxiom\b|\badmit\b", text):
         raise ValueError("Unexpected assumption in the motion proof")
     lemmas = re.findall(r"\blemma (\w+)", text)
+    motion_text = MOTION_SOURCE.read_text()
+    if re.search(r"\baxiom\b|\badmit\b", motion_text):
+        raise ValueError("Unexpected assumption in nc_motion.c")
+    motion_lemmas = re.findall(r"\blemma (\w+)", motion_text)
     inputs = [
         Path(__file__).resolve(),
         *sources,
@@ -204,15 +261,13 @@ def main():
     before = {str(path): sha256(path) for path in inputs}
 
     results = {
-        "lemmas": run(args, build / "lemmas", sources, SAMPLE, properties=lemmas)
+        "lemmas": run(args, build / "lemmas", sources, SAMPLE, properties=lemmas),
+        "motion_lemmas": run(
+            args, build / "motion_lemmas", sources, MOTION, properties=motion_lemmas
+        ),
     }
-    print(
-        "lemmas",
-        results["lemmas"]["proved"],
-        "of",
-        results["lemmas"]["goals"],
-        flush=True,
-    )
+    for name in ("lemmas", "motion_lemmas"):
+        print(name, results[name]["proved"], "of", results[name]["goals"], flush=True)
     for name, strategy in FUNCTIONS.items():
         results[name] = run(args, build / name, sources, strategy, name)
         print(name, results[name]["proved"], "of", results[name]["goals"], flush=True)
