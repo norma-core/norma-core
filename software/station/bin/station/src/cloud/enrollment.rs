@@ -171,8 +171,18 @@ impl Enrollment {
     }
 
     async fn send(&self, body: &[u8], trx: &[u8], session: &[u8]) -> Result<wire::UserResponse> {
+        Self::send_to(&self.http, &self.origin, body, trx, session).await
+    }
+
+    pub(super) async fn send_to(
+        http: &reqwest::Client,
+        origin: &url::Url,
+        body: &[u8],
+        trx: &[u8],
+        session: &[u8],
+    ) -> Result<wire::UserResponse> {
         for attempt in 0..3 {
-            match self.attempt(body, session).await {
+            match Self::attempt(http, origin, body, session).await {
                 Ok(Some(encoded)) => {
                     let response = wire::ServerResponse::decode(encoded.as_slice())
                         .context("invalid Cloud response")?;
@@ -193,10 +203,14 @@ impl Enrollment {
         unreachable!()
     }
 
-    async fn attempt(&self, body: &[u8], session: &[u8]) -> Result<Option<Vec<u8>>> {
-        let mut request = self
-            .http
-            .post(self.origin.join("/exec")?)
+    async fn attempt(
+        http: &reqwest::Client,
+        origin: &url::Url,
+        body: &[u8],
+        session: &[u8],
+    ) -> Result<Option<Vec<u8>>> {
+        let mut request = http
+            .post(origin.join("/exec")?)
             .header("Content-Type", "application/protobuf")
             .body(body.to_vec());
         if !session.is_empty() {

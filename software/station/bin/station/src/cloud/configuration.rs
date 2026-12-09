@@ -9,8 +9,14 @@ use sha2::{Digest, Sha256};
 use station_iface::config::{CloudConfig, Config};
 use tokio::sync::{Mutex, watch};
 
-use super::{Client, enrollment::write_yaml, register::Registration};
+use super::{
+    Client, RelayState,
+    enrollment::{Enrollment, wire, write_yaml},
+    register::{Registration, station_id},
+};
 use crate::{NormFsPersistenceMode, upload_settings};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use prost::Message;
 
 #[derive(PartialEq, Eq)]
 struct RelayIdentity {
@@ -80,6 +86,21 @@ impl Configuration {
     }
 
     pub(crate) async fn watch(&self) {
+        tokio::join!(self.watch_config(), self.watch_release());
+    }
+
+    async fn watch_release(&self) {
+        let mut interval = tokio::time::interval(Duration::from_secs(30));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            interval.tick().await;
+            if let Err(error) = self.check_release().await {
+                log::warn!("Could not check Cloud station release: {error}");
+            }
+        }
+    }
+
+    async fn watch_config(&self) {
         let mut interval = tokio::time::interval(Duration::from_secs(3));
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut last_error = None;
@@ -96,6 +117,80 @@ impl Configuration {
                 }
             }
         }
+    }
+
+    async fn check_release(&self) -> Result<()> {
+        let Some(client) = self.relay() else {
+            return Ok(());
+        };
+        if !matches!(
+            *client.state.lock(),
+            RelayState::Retrying | RelayState::Stopped
+        ) {
+            return Ok(());
+        }
+        let bytes = self.read().await?;
+        let config: Config = parse(&bytes)?;
+        let Some(cloud) = config.cloud else {
+            return Ok(());
+        };
+        let identity = RelayIdentity::from(&cloud);
+        if self.applied.lock().await.relay.as_ref() != Some(&identity) {
+            return Ok(());
+        }
+        let id = station_id(
+            &self.normfs.get_instance_signing_key().bytes,
+            super::proto::StationKeyType::SktMlDsa65,
+        );
+        let trx = bytes::Bytes::copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+        let request = wire::ClientRequest {
+            trx: trx.clone(),
+            user: Some(wire::UserRequest {
+                station_pair: Some(wire::StationPairRequest {
+                    action: wire::StationPairAction::SpaCheck as i32,
+                    station_id: id.clone(),
+                    device_secret: URL_SAFE_NO_PAD.decode(&cloud.token)?.into(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+        };
+        // Check the credential only with the HTTPS origin that issued it.
+        if super::parse_origin(&cloud.origin, false)? != client.origin {
+            return Ok(());
+        }
+        let response = Enrollment::send_to(
+            &client.http,
+            &client.origin,
+            &request.encode_to_vec(),
+            &trx,
+            &[],
+        )
+        .await?;
+        let released = response.station_pair.is_some_and(|r| {
+            r.result == wire::StationPairResult::SprReleased as i32 && r.station_id == id
+        });
+        if !released {
+            return Ok(());
+        }
+        let mut applied = self.applied.lock().await;
+        if applied.relay.as_ref() != Some(&identity) || self.read().await? != bytes {
+            return Ok(());
+        }
+        let mut yaml: Value = parse(&bytes)?;
+        yaml.as_mapping_mut()
+            .context("station configuration must be a mapping")?
+            .remove(Value::String("cloud".into()));
+        let config = serde_yaml::from_value(yaml.clone())
+            .map_err(|_| anyhow!("invalid Station configuration after release"))?;
+        let candidate = self.prepare(config, &applied).await?;
+        if self.read().await? != bytes {
+            return Ok(());
+        }
+        write_yaml(&self.path, &yaml, true)?;
+        self.publish(candidate, &mut applied);
+        log::info!("Cloud released this station; ready to pair");
+        Ok(())
     }
 
     async fn reload(&self) -> Result<()> {

@@ -20,6 +20,8 @@ enum StationPairAction {
 	SPA_INSPECT     = 2;
 	SPA_APPROVE     = 3;
 	SPA_POLL        = 4;
+	SPA_RELEASE     = 5;
+	SPA_CHECK       = 6;
 }
 
 enum StationPairResult {
@@ -30,6 +32,7 @@ enum StationPairResult {
 	SPR_DENIED           = 4;
 	SPR_RATE_LIMITED     = 5;
 	SPR_STORAGE_DISABLED = 6;
+	SPR_RELEASED         = 7;
 }
 
 message StationPairRequest {

@@ -521,7 +521,7 @@ sign in using any enabled method and enter the ten-character code within ten
 minutes. Review the station ID, requested access and selected workspace, then
 choose **Approve station**. Station checks for approval every five seconds and
 saves its station-scoped credential, including after a Station restart.
-The setup tab can be closed once the code is available. The relay starts as soon as setup saves the
+The setup tab can be closed once the code is available. To release the device, a workspace owner chooses **Unlink station** in its Cloud details. After reconnecting to Cloud and confirming the release, Station clears the old Cloud setting and offers pairing again. The relay starts as soon as setup saves the
 settings. In durable and cloud-only modes, setup also activates the validated
 upload destination for queues that are already running.
 
