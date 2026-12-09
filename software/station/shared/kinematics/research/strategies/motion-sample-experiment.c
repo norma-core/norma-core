@@ -52,6 +52,8 @@ typedef struct motion_sample {
     ensures \result == 1 ==> fk_trace_prefix((nc_model*)m,(double*)q,w,m->count);
 */
 static int motion_links(const nc_model *m, const double *q, nc_ik_workspace *w) {
+    /*@ assert fk_ready: \initialized(&m->tip) &&
+          \forall integer i; 0 <= i < m->count ==> \initialized(&m->joints[i]); */
     return nc_fk(m, q, w);
 }
 

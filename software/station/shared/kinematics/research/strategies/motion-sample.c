@@ -46,6 +46,7 @@
 /*@ proof sample_outside: first_outside; */
 /*@ proof sample_copy: copied, copied_origin; */
 /*@ proof sample_ready: links_ready; */
+/*@ proof sample_long: fk_ready; */
 /*@ proof sample_model: first_model; */
 /*@ strategy sample_from_memory:
       \tactic("Wp.unfold", \goal(g:P_sample_trace((..))), \select(g), \children(sample_default)),
