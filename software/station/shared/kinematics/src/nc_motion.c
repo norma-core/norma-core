@@ -511,7 +511,11 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
         } else {
             if (!(sum < -NC_MOTION_CLEARANCE))
                 return NC_MOTION_BLOCKED;
-            step = (-sum / norm - pair.drift) / pair.rate * (1.0 - 1e-9);
+            /* certified_end halves at most 4 times, so a step of 16 or more ends every attempt
+             * at 1. Past twice this bound the quotient below is at least 62, so 32 gives the
+             * same ends; below it the quotient is finite. */
+            const double far = (pair.rate * 64.0 + pair.drift * 2.0) * norm;
+            step = -sum > far ? 32.0 : (-sum / norm - pair.drift) / pair.rate * (1.0 - 1e-9);
         }
         end = certified_end(&pair, sum, norm, s, step, contact ? CONTACT_LIMIT : 0.0);
         if (!(end > s))
