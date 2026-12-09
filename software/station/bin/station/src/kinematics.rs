@@ -1,6 +1,9 @@
 use anyhow::{Context, Result, bail, ensure};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
+
+mod queue;
+pub use queue::start;
 
 #[allow(non_camel_case_types, dead_code)]
 mod native {
@@ -83,8 +86,8 @@ impl Catalogue {
         Ok(Self(models))
     }
 
-    pub fn models(&self) -> impl Iterator<Item = &ModelInfo> {
-        self.0.values().map(|model| &model.info)
+    fn models(&self) -> impl Iterator<Item = &Model> {
+        self.0.values()
     }
 
     pub fn get(&self, id: &str) -> Option<&Model> {
@@ -278,7 +281,6 @@ fn seeds(model: &native::nc_model, first: [f64; MAX_JOINTS]) -> [[f64; MAX_JOINT
     seeds
 }
 
-#[derive(Serialize)]
 pub struct ModelInfo {
     id: &'static str,
     name: String,
@@ -288,7 +290,6 @@ pub struct ModelInfo {
     joints: Vec<JointInfo>,
 }
 
-#[derive(Serialize)]
 struct JointInfo {
     name: String,
     kind: JointKind,
@@ -296,7 +297,7 @@ struct JointInfo {
     upper: f64,
 }
 
-#[derive(Clone, Copy, Deserialize, Serialize)]
+#[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum JointKind {
     Fixed,
@@ -722,8 +723,6 @@ impl Model {
     }
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct SolveRequest {
     position_m: [f64; 3],
     quaternion_xyzw: Option<[f64; 4]>,
@@ -733,11 +732,9 @@ pub struct SolveRequest {
     avoid: Option<Avoid>,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Avoid {
     None,
-    #[serde(rename = "self")]
     SelfOnly,
     SelfAndTable,
 }
@@ -774,8 +771,7 @@ impl SolveRequest {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SolveStatus {
     Converged,
     /// Solutions exist, but none was certified clear.
@@ -784,7 +780,6 @@ pub enum SolveStatus {
     NumericFailure,
 }
 
-#[derive(Serialize)]
 pub struct SolveResponse {
     model_id: &'static str,
     status: SolveStatus,

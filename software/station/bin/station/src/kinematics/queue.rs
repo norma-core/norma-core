@@ -1,0 +1,508 @@
+use super::{Avoid, Catalogue, JointKind, Model, SolveRequest, SolveResponse, SolveStatus};
+use crate::station_proto::kinematics as proto;
+use anyhow::{Result, ensure};
+use bytes::Bytes;
+use normfs::NormFS;
+use parking_lot::Mutex;
+use prost::Message;
+use station_iface::iface_proto::{
+    commands::StationCommandsPack,
+    drivers::{QueueDataType, StationCommandType},
+};
+use station_iface::{Backpressure, STARTUP_WRITE_TIMEOUT, StationEngine, enqueue_with};
+use std::sync::Arc;
+use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
+
+pub(crate) const RESULTS_QUEUE_ID: &str = "kinematics/results";
+pub(crate) const MODELS_QUEUE_ID: &str = "kinematics/models";
+const MAX_WORKERS: usize = 4;
+/// Commands waiting for a worker. Later ones are answered with `S_BUSY`.
+const MAX_WAITING: usize = 32;
+
+struct Job {
+    command_id: Bytes,
+    command: proto::Command,
+}
+
+struct Results {
+    normfs: Arc<NormFS>,
+    queue_id: normfs::QueueId,
+    runtime: tokio::runtime::Handle,
+}
+
+/// Publishes the catalogue and answers `STC_KINEMATICS_COMMAND` commands.
+pub async fn start(normfs: &Arc<NormFS>, engine: &impl StationEngine) -> Result<()> {
+    let catalogue = Arc::new(Catalogue::load()?);
+    let models_queue_id = normfs.resolve(MODELS_QUEUE_ID);
+    normfs
+        .ensure_queue_exists_for_write(&models_queue_id)
+        .await?;
+    engine.register_queue(&models_queue_id, QueueDataType::QdtKinematicsModels, vec![]);
+    for model in catalogue.models() {
+        normfs
+            .enqueue_timeout(
+                &models_queue_id,
+                Bytes::from(model_record(model).encode_to_vec()),
+                STARTUP_WRITE_TIMEOUT,
+            )
+            .await?;
+    }
+
+    let results = Arc::new(Results {
+        normfs: normfs.clone(),
+        queue_id: normfs.resolve(RESULTS_QUEUE_ID),
+        runtime: tokio::runtime::Handle::current(),
+    });
+    normfs
+        .ensure_queue_exists_for_write(&results.queue_id)
+        .await?;
+    engine.register_queue(
+        &results.queue_id,
+        QueueDataType::QdtKinematicsResults,
+        vec![],
+    );
+
+    let (jobs, waiting) = sync_channel(MAX_WAITING);
+    let waiting = Arc::new(Mutex::new(waiting));
+    let workers = std::thread::available_parallelism().map_or(1, |count| count.get());
+    for index in 0..workers.min(MAX_WORKERS) {
+        let (catalogue, results, waiting) = (catalogue.clone(), results.clone(), waiting.clone());
+        std::thread::Builder::new()
+            .name(format!("kinematics-{index}"))
+            .spawn(move || work(&catalogue, &results, &waiting))?;
+    }
+
+    let commands_queue_id = normfs.resolve(station_iface::COMMANDS_QUEUE_ID);
+    normfs.subscribe(
+        &commands_queue_id,
+        Box::new(move |entries: &[(normfs::UintN, Bytes)]| {
+            for (_, data) in entries {
+                let pack = match StationCommandsPack::decode(data.as_ref()) {
+                    Ok(pack) => pack,
+                    Err(e) => {
+                        log::error!("Failed to decode StationCommandsPack: {e}");
+                        continue;
+                    }
+                };
+                for command in pack.commands {
+                    if command.r#type() == StationCommandType::StcKinematicsCommand {
+                        accept(&jobs, &results, command.command_id, &command.body);
+                    }
+                }
+            }
+            true
+        }),
+    )?;
+    Ok(())
+}
+
+/// Called from a subscriber callback; must not block.
+fn accept(jobs: &SyncSender<Job>, results: &Arc<Results>, command_id: Bytes, body: &[u8]) {
+    let command = match proto::Command::decode(body) {
+        Ok(command) => command,
+        Err(e) => {
+            let error = format!("invalid kinematics command: {e}");
+            return results.publish(unsolved(command_id, "", proto::Status::SRejected, error));
+        }
+    };
+    match jobs.try_send(Job {
+        command_id,
+        command,
+    }) {
+        Ok(()) => {}
+        Err(TrySendError::Full(job)) => results.publish(unsolved(
+            job.command_id,
+            &job.command.model_id,
+            proto::Status::SBusy,
+            String::new(),
+        )),
+        Err(TrySendError::Disconnected(_)) => log::error!("Kinematics workers have stopped"),
+    }
+}
+
+fn work(catalogue: &Catalogue, results: &Arc<Results>, waiting: &Mutex<Receiver<Job>>) {
+    loop {
+        // The lock is released before solving, so the other workers can take the next job.
+        let job = waiting.lock().recv();
+        let Ok(job) = job else { return };
+        results.publish(answer(catalogue, job.command_id, job.command));
+    }
+}
+
+fn answer(catalogue: &Catalogue, command_id: Bytes, command: proto::Command) -> proto::Result {
+    let solved = catalogue
+        .get(&command.model_id)
+        .ok_or_else(|| anyhow::anyhow!("unknown model ID"))
+        .and_then(|model| model.solve(request(&command)?));
+    match solved {
+        Ok(response) => result_record(command_id, response),
+        Err(e) => unsolved(
+            command_id,
+            &command.model_id,
+            proto::Status::SRejected,
+            e.to_string(),
+        ),
+    }
+}
+
+fn request(command: &proto::Command) -> Result<SolveRequest> {
+    let position_m = <[f64; 3]>::try_from(command.position_m.as_slice())
+        .map_err(|_| anyhow::anyhow!("position_m must have 3 values"))?;
+    let quaternion_xyzw = match command.quaternion_xyzw.as_slice() {
+        [] => None,
+        values => Some(
+            <[f64; 4]>::try_from(values)
+                .map_err(|_| anyhow::anyhow!("quaternion_xyzw must have 4 values or none"))?,
+        ),
+    };
+    let avoid = match proto::Avoid::try_from(command.avoid) {
+        Ok(proto::Avoid::ADefault) => None,
+        Ok(proto::Avoid::ANone) => Some(Avoid::None),
+        Ok(proto::Avoid::ASelf) => Some(Avoid::SelfOnly),
+        Ok(proto::Avoid::ASelfAndTable) => Some(Avoid::SelfAndTable),
+        Err(_) => anyhow::bail!("unknown avoid value {}", command.avoid),
+    };
+    let joints = |values: &[f64]| (!values.is_empty()).then(|| values.to_vec());
+    ensure!(
+        command.seed.len() <= super::MAX_JOINTS && command.start.len() <= super::MAX_JOINTS,
+        "too many joint values"
+    );
+    Ok(SolveRequest {
+        position_m,
+        quaternion_xyzw,
+        seed: joints(&command.seed),
+        start: joints(&command.start),
+        avoid,
+    })
+}
+
+fn stamped(command_id: Bytes, model_id: &str, status: proto::Status) -> proto::Result {
+    proto::Result {
+        monotonic_stamp_ns: normfs_time::monotonic_stamp_ns(),
+        local_stamp_ns: normfs_time::local_stamp_ns(),
+        app_start_id: normfs_time::app_start_id(),
+        command_id,
+        model_id: model_id.to_owned(),
+        status: status as i32,
+        ..Default::default()
+    }
+}
+
+fn unsolved(
+    command_id: Bytes,
+    model_id: &str,
+    status: proto::Status,
+    error: String,
+) -> proto::Result {
+    proto::Result {
+        error,
+        ..stamped(command_id, model_id, status)
+    }
+}
+
+fn result_record(command_id: Bytes, response: SolveResponse) -> proto::Result {
+    let status = match response.status {
+        SolveStatus::Converged => proto::Status::SConverged,
+        SolveStatus::Collision => proto::Status::SCollision,
+        SolveStatus::NoConvergence => proto::Status::SNoConvergence,
+        SolveStatus::NumericFailure => proto::Status::SNumericFailure,
+    };
+    proto::Result {
+        joints: response.joints.unwrap_or_default(),
+        position_error_m: response.position_error_m,
+        angle_error_rad: response.angle_error_rad,
+        iterations: response.iterations,
+        collision_checked: response.collision_checked,
+        path_checked: response.path_checked,
+        collision: response.collision.map(Vec::from).unwrap_or_default(),
+        collision_at: response.collision_at,
+        ..stamped(command_id, response.model_id, status)
+    }
+}
+
+fn model_record(model: &Model) -> proto::Model {
+    let info = &model.info;
+    proto::Model {
+        monotonic_stamp_ns: normfs_time::monotonic_stamp_ns(),
+        local_stamp_ns: normfs_time::local_stamp_ns(),
+        app_start_id: normfs_time::app_start_id(),
+        id: info.id.to_owned(),
+        name: info.name.clone(),
+        base_link: info.base_link.to_owned(),
+        tip_link: info.tip_link.to_owned(),
+        collision_checked: info.collision_checked,
+        joints: info
+            .joints
+            .iter()
+            .map(|joint| proto::Joint {
+                name: joint.name.clone(),
+                kind: match joint.kind {
+                    JointKind::Fixed => proto::JointKind::JkFixed,
+                    JointKind::Revolute => proto::JointKind::JkRevolute,
+                    JointKind::Prismatic => proto::JointKind::JkPrismatic,
+                    JointKind::Unsupported => proto::JointKind::JkUnsupported,
+                } as i32,
+                lower: joint.lower,
+                upper: joint.upper,
+            })
+            .collect(),
+        urdf: model.urdf.to_owned(),
+    }
+}
+
+impl Results {
+    /// Workers and the subscriber callback publish at the same time, and a write that does
+    /// not wait is refused while another one is in progress. A task waits without blocking
+    /// the callback.
+    fn publish(self: &Arc<Self>, result: proto::Result) {
+        let results = self.clone();
+        self.runtime.spawn(async move {
+            let data = Bytes::from(result.encode_to_vec());
+            if let Err(e) =
+                enqueue_with(&results.normfs, &results.queue_id, data, Backpressure::Keep).await
+            {
+                log::error!("Failed to publish a kinematics result: {e:?}");
+            }
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use normfs::{NormFsSettings, Persist, QueueSettings};
+    use station_iface::iface_proto::commands::DriverCommand;
+    use std::sync::mpsc::channel;
+    use std::time::Duration;
+
+    #[derive(Default)]
+    struct Registered(Mutex<Vec<(String, QueueDataType)>>);
+
+    impl StationEngine for Registered {
+        fn register_queue(
+            &self,
+            queue_id: &normfs::QueueId,
+            queue_data_type: QueueDataType,
+            _opts: Vec<station_iface::iface_proto::envelope::QueueOpt>,
+        ) {
+            self.0
+                .lock()
+                .push((queue_id.as_str().to_owned(), queue_data_type));
+        }
+    }
+
+    async fn memory_normfs() -> (tempfile::TempDir, Arc<NormFS>) {
+        let dir = tempfile::tempdir().unwrap();
+        let settings = NormFsSettings {
+            queue_settings: QueueSettings::default().with_default_persist(Persist::MEMORY),
+            ..Default::default()
+        };
+        let normfs = NormFS::new(dir.path().to_path_buf(), settings)
+            .await
+            .unwrap();
+        (dir, Arc::new(normfs))
+    }
+
+    fn follow<T: Message + Default + Send + 'static>(normfs: &NormFS, queue: &str) -> Receiver<T> {
+        let (sender, receiver) = channel();
+        normfs
+            .subscribe(
+                &normfs.resolve(queue),
+                Box::new(move |entries: &[(normfs::UintN, Bytes)]| {
+                    for (_, data) in entries {
+                        let _ = sender.send(T::decode(data.as_ref()).unwrap());
+                    }
+                    true
+                }),
+            )
+            .unwrap();
+        receiver
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn publishes_the_catalogue_and_answers_commands_by_id() {
+        let (_dir, normfs) = memory_normfs().await;
+        let commands = normfs.resolve(station_iface::COMMANDS_QUEUE_ID);
+        normfs
+            .ensure_queue_exists_for_write(&commands)
+            .await
+            .unwrap();
+        let models_queue = normfs.resolve(MODELS_QUEUE_ID);
+        normfs
+            .ensure_queue_exists_for_write(&models_queue)
+            .await
+            .unwrap();
+        let published = follow::<proto::Model>(&normfs, MODELS_QUEUE_ID);
+        let engine = Registered::default();
+        start(&normfs, &engine).await.unwrap();
+        let registered = engine.0.lock().clone();
+        assert!(
+            registered
+                .iter()
+                .any(|(id, kind)| id.ends_with(MODELS_QUEUE_ID)
+                    && *kind == QueueDataType::QdtKinematicsModels)
+        );
+        assert!(
+            registered
+                .iter()
+                .any(|(id, kind)| id.ends_with(RESULTS_QUEUE_ID)
+                    && *kind == QueueDataType::QdtKinematicsResults)
+        );
+
+        let models: Vec<proto::Model> = published.try_iter().collect();
+        assert_eq!(models.len(), 5);
+        let lamp = models.iter().find(|model| model.id == "nc-lamp").unwrap();
+        assert_eq!(
+            (lamp.base_link.as_str(), lamp.tip_link.as_str()),
+            ("base_link", "head")
+        );
+        assert_eq!(lamp.joints[0].name, "base_yaw");
+        assert!(lamp.urdf.starts_with("<?xml"));
+        assert_eq!(lamp.app_start_id, normfs_time::app_start_id());
+
+        let results = follow::<proto::Result>(&normfs, RESULTS_QUEUE_ID);
+        // The known lamp pose uses only the shoulder rotation. All three
+        // downstream offsets along X rotate by this same angle.
+        let shoulder: f64 = 0.610865;
+        let seed = vec![0., shoulder, 0., 0., 0.];
+        let lamp_command = |position_m: Vec<f64>| proto::Command {
+            model_id: "nc-lamp".into(),
+            position_m,
+            seed: seed.clone(),
+            ..Default::default()
+        };
+        let sent = [
+            lamp_command(vec![
+                -0.031 + 0.3353 * shoulder.cos(),
+                0.,
+                0.10826 + 0.3353 * shoulder.sin(),
+            ]),
+            lamp_command(vec![20., 0., 0.]),
+            lamp_command(vec![0., 0.]),
+            proto::Command {
+                quaternion_xyzw: vec![0.; 4],
+                ..lamp_command(vec![0.; 3])
+            },
+            proto::Command {
+                seed: vec![0.],
+                ..lamp_command(vec![0.; 3])
+            },
+            proto::Command {
+                model_id: "missing".into(),
+                ..lamp_command(vec![0.; 3])
+            },
+        ];
+        let mut pack = StationCommandsPack {
+            commands: sent
+                .iter()
+                .enumerate()
+                .map(|(index, command)| DriverCommand {
+                    command_id: Bytes::from(vec![index as u8]),
+                    r#type: StationCommandType::StcKinematicsCommand as i32,
+                    body: Bytes::from(command.encode_to_vec()),
+                })
+                .collect(),
+            ..Default::default()
+        };
+        pack.commands.push(DriverCommand {
+            command_id: Bytes::from_static(b"undecodable"),
+            r#type: StationCommandType::StcKinematicsCommand as i32,
+            body: Bytes::from_static(&[0xff]),
+        });
+        pack.commands.push(DriverCommand {
+            command_id: Bytes::from_static(b"other driver"),
+            r#type: StationCommandType::StcSt3215Command as i32,
+            body: Bytes::new(),
+        });
+        normfs
+            .try_enqueue(&commands, Bytes::from(pack.encode_to_vec()))
+            .unwrap();
+
+        let mut answers = std::collections::BTreeMap::new();
+        while answers.len() < sent.len() + 1 {
+            let result = results
+                .recv_timeout(Duration::from_secs(30))
+                .unwrap_or_else(|_| panic!("answered so far: {:?}", answers.keys()));
+            assert!(
+                answers.insert(result.command_id.to_vec(), result).is_none(),
+                "one result per command"
+            );
+        }
+        assert!(results.recv_timeout(Duration::from_millis(200)).is_err());
+
+        let converged = &answers[&vec![0]];
+        assert_eq!(converged.status(), proto::Status::SConverged);
+        assert_eq!(converged.model_id, "nc-lamp");
+        assert_eq!(converged.joints, seed);
+        assert!(converged.position_error_m.is_some() && converged.angle_error_rad.is_none());
+        assert!(converged.error.is_empty() && converged.collision.is_empty());
+        assert!(!converged.collision_checked && !converged.path_checked);
+
+        let unreachable = &answers[&vec![1]];
+        assert_eq!(unreachable.status(), proto::Status::SNoConvergence);
+        assert!(unreachable.joints.is_empty());
+
+        for (id, error) in [
+            (vec![2], "position_m must have 3 values"),
+            (vec![3], "quaternion must have unit length"),
+            (vec![4], "seed must have 5 values"),
+            (vec![5], "unknown model ID"),
+        ] {
+            assert_eq!(answers[&id].status(), proto::Status::SRejected, "{id:?}");
+            assert_eq!(answers[&id].error, error);
+            assert!(answers[&id].joints.is_empty());
+        }
+        let undecodable = &answers[b"undecodable".as_slice()];
+        assert_eq!(undecodable.status(), proto::Status::SRejected);
+        assert!(undecodable.error.starts_with("invalid kinematics command"));
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn a_command_that_cannot_wait_is_answered_busy() {
+        let (_dir, normfs) = memory_normfs().await;
+        let results = Arc::new(Results {
+            normfs: normfs.clone(),
+            queue_id: normfs.resolve(RESULTS_QUEUE_ID),
+            runtime: tokio::runtime::Handle::current(),
+        });
+        normfs
+            .ensure_queue_exists_for_write(&results.queue_id)
+            .await
+            .unwrap();
+        let published = follow::<proto::Result>(&normfs, RESULTS_QUEUE_ID);
+        // No worker is receiving, so a channel without capacity refuses every job.
+        let (jobs, _waiting) = sync_channel(0);
+        let command = proto::Command {
+            model_id: "nc-lamp".into(),
+            ..Default::default()
+        };
+        accept(
+            &jobs,
+            &results,
+            Bytes::from_static(b"late"),
+            &command.encode_to_vec(),
+        );
+        let result = published.recv_timeout(Duration::from_secs(30)).unwrap();
+        assert_eq!(result.status(), proto::Status::SBusy);
+        assert_eq!(result.command_id.as_ref(), b"late");
+        assert_eq!(result.model_id, "nc-lamp");
+    }
+
+    #[test]
+    fn maps_every_avoid_value_and_rejects_unknown_ones() {
+        let command = |avoid| proto::Command {
+            position_m: vec![0.; 3],
+            avoid,
+            ..Default::default()
+        };
+        for (value, expected) in [
+            (proto::Avoid::ADefault, None),
+            (proto::Avoid::ANone, Some(Avoid::None)),
+            (proto::Avoid::ASelf, Some(Avoid::SelfOnly)),
+            (proto::Avoid::ASelfAndTable, Some(Avoid::SelfAndTable)),
+        ] {
+            assert_eq!(request(&command(value as i32)).unwrap().avoid, expected);
+        }
+        assert!(request(&command(99)).is_err());
+    }
+}

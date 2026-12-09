@@ -33,6 +33,9 @@ pub mod station_proto {
     pub mod inference_tags {
         include!("proto/inference_tags.rs");
     }
+    pub mod kinematics {
+        include!("proto/kinematics.rs");
+    }
 }
 
 mod cloud;
@@ -415,6 +418,7 @@ fn queue_rules() -> &'static [QueueRule] {
         ("*/pwm-output/rx", Active, Zstd, true, false),
         ("*/pwm-output/tx", Active, Zstd, true, false),
         ("*/commands", Active, Zstd, true, false),
+        ("*/kinematics/results", Active, Zstd, true, false),
         // 1 Hz sensors.
         ("*/arduino-nicla-sense-env/rx", Active, Zstd, true, false),
         ("*/ina226/*/rx", Active, Zstd, true, false),
@@ -430,6 +434,7 @@ fn queue_rules() -> &'static [QueueRule] {
         ("*/main", Passive, Zstd, true, false),
         ("*/startups", Passive, Zstd, true, false),
         ("*/inference-tags/rx", Passive, Zstd, true, false),
+        ("*/kinematics/models", Passive, Zstd, true, false),
         ("*/motors_mirroring/modes", Passive, Zstd, true, false),
         ("*/wifi-lamp/*/rx", Passive, Zstd, true, false),
         ("*/wifi-lamp/tx", Passive, Zstd, true, false),
@@ -1378,6 +1383,9 @@ async fn start_station(
 
     tags::start(station.normfs.clone()).await?;
 
+    kinematics::start(&station.normfs, station.engine.as_ref()).await?;
+    log::info!("Kinematics queues started");
+
     let inference =
         inference::Inference::start(station.normfs.clone(), station.engine.snapshot_gate.clone())
             .await;
@@ -1392,11 +1400,6 @@ async fn start_services(
     station: &Station,
     args: &Args,
 ) -> Result<Services, Box<dyn std::error::Error>> {
-    let web = args
-        .web
-        .as_deref()
-        .map(|address| kinematics::Catalogue::load().map(|catalogue| (address, catalogue)))
-        .transpose()?;
     station.start_drivers().await?;
     log::info!("Drivers started");
 
@@ -1420,7 +1423,7 @@ async fn start_services(
     )?);
     let web_shutdown = Arc::new(AtomicBool::new(false));
     let mut web_server_handle: Option<tokio::task::JoinHandle<()>> = None;
-    if let Some((web_addr_str, catalogue)) = web {
+    if let Some(web_addr_str) = args.web.as_deref() {
         let web_addr: SocketAddr = web_addr_str
             .parse()
             .or_else(|_| format!("0.0.0.0:{}", web_addr_str).parse())
@@ -1446,7 +1449,6 @@ async fn start_services(
                 normfs_clone,
                 web_shutdown_clone,
                 static_path,
-                catalogue,
                 enrollment,
             )
             .await
@@ -1725,6 +1727,7 @@ mod tests {
             "/inst123/pwm-output/rx",
             "/inst123/pwm-output/tx",
             "/inst123/commands",
+            "/inst123/kinematics/results",
             "/inst123/arduino-nicla-sense-env/rx",
             "/inst123/ina226/i2c-1-0x40/rx",
             "/inst123/airgradient-open-air-o-1pst/usb-1-2/rx",
@@ -1741,6 +1744,7 @@ mod tests {
             "/inst123/startups",
             "/inst123/inference-tags/rx",
             "/inst123/motors_mirroring/modes",
+            "/inst123/kinematics/models",
             "/inst123/wifi-lamp/192.168.0.56/rx",
             "/inst123/wifi-lamp/tx",
             "/inst123/usbvideo/tx",

@@ -75,15 +75,22 @@ Open your browser at **http://localhost:8889** to see the web interface.
 
 ![Station Web Interface](images/screenshot.png)
 
-## Inverse kinematics API
+## Inverse kinematics queues
 
-Start Station with `--web` to use the JSON API on the same address as the
-Station Viewer. Station parses the built-in URDFs and prepares their IK chains
-before accepting requests. The catalogue includes each distinct tracked robot
-URDF. The ElRobot Viewer assets duplicate the hardware URDFs.
+Station solves inverse kinematics for its built-in URDFs through NormFS queues, the
+same way drivers receive commands. No flag is needed, and the Cloud relay carries
+these queues like any others.
 
-The API is served on the local web address only. The Cloud relay carries NormFS
-traffic and Viewer files, not these requests.
+| Queue | Contents |
+| --- | --- |
+| `commands` | A `DriverCommand` of type `STC_KINEMATICS_COMMAND` whose body is a `kinematics.Command` |
+| `kinematics/results` | One `kinematics.Result` per command, with the command's `command_id` |
+| `kinematics/models` | One `kinematics.Model` per built-in model, written at every start |
+
+The messages are defined in
+[kinematics.proto](../../../../protobufs/station/kinematics.proto). The catalogue
+includes each distinct tracked robot URDF. The ElRobot Viewer assets duplicate the
+hardware URDFs.
 
 | Model ID | Base link | IK tip link |
 | --- | --- | --- |
@@ -93,28 +100,35 @@ traffic and Viewer files, not these requests.
 | `so101-follower` | `base` | `gripperframe` |
 | `so101-leader` | `base` | `gripperframe` |
 
-- `GET /api/ik/models` lists the model IDs, selected frames, and ordered joint
-  names, types, and limits.
-- `GET /api/ik/models/{id}/urdf` returns the XML used to prepare that model.
-- `POST /api/ik/models/{id}/solve` solves for the selected tip in the model's
-  base frame. Supply `position_m` as three metres and optionally supply a unit
-  `quaternion_xyzw` for orientation. Omit the quaternion for position-only IK.
-  An optional `seed` contains one value per joint in catalogue order, in
-  radians for revolute joints and metres for prismatic joints. The default
-  seed uses zero clamped to each joint's limits.
+- **Models:** each `Model` holds the selected frames, the ordered joint names, types
+  and limits, and the URDF used to prepare it. Entries with the latest `app_start_id`
+  are the current catalogue.
+- **Commands:** a `Command` names a `model_id` and gives `position_m` as three metres
+  for the selected tip in the model's base frame. Add a unit `quaternion_xyzw` for
+  orientation, or leave it empty for position-only IK. An optional `seed` has one value
+  per joint in catalogue order, in radians for revolute joints and metres for prismatic
+  joints. The default seed uses zero clamped to each joint's limits.
+- **Results:** set a unique `command_id` on the `DriverCommand` and follow
+  `kinematics/results` before sending. Every command gets exactly one result.
+  `S_REJECTED` carries the reason in `error`, for example an unknown model or a seed of
+  the wrong length. `S_BUSY` means more than 32 commands were waiting; send it again.
 
-```sh
-curl -sS http://localhost:8889/api/ik/models
-curl -sS http://localhost:8889/api/ik/models/nc-lamp/solve \
-  -H 'Content-Type: application/json' \
-  -d '{"position_m":[0.24367,0,0.30058]}'
+```python
+command = kinematics.Command(model_id="nc-lamp", position_m=[0.24367, 0.0, 0.30058])
+await send_commands(client, [commands.DriverCommand(
+    command_id=uuid.uuid4().bytes,
+    type=drivers.StationCommandType.STC_KINEMATICS_COMMAND,
+    body=command.encode(),
+)])
 ```
 
-A `converged` response includes `joints` in catalogue order, with a default
+[check_ik_urdfs.py](tests/check_ik_urdfs.py) has a complete client that matches
+results to commands.
+
+An `S_CONVERGED` result includes `joints` in catalogue order, with a default
 position tolerance of 3 mm and an orientation tolerance of 2° when requested.
-`no_convergence` means the solver exhausted its search without an accepted
-solution. Both `no_convergence` and `numeric_failure` return null joint
-positions.
+`S_NO_CONVERGENCE` means the solver exhausted its search without an accepted
+solution. `joints` is empty for every status except `S_CONVERGED`.
 
 For `elrobot-follower`, the solver tries up to 11 starting configurations, ranks
 the solutions by distance from the joint limits and then by closeness to the
@@ -123,12 +137,13 @@ selects the check:
 
 | `avoid` | Checks |
 | --- | --- |
-| `self_and_table` (default) | The arm against itself and against a table at `z = 0` |
-| `self` | The arm against itself |
-| `none` | Nothing. Other models support only this value. |
+| `A_DEFAULT` | `A_SELF_AND_TABLE` for `elrobot-follower`, `A_NONE` for the other models |
+| `A_SELF_AND_TABLE` | The arm against itself and against a table at `z = 0` |
+| `A_SELF` | The arm against itself |
+| `A_NONE` | Nothing. Other models support only this value and the default. |
 
-`collision` means that solutions exist but every one found was rejected. The
-response then names the two parts that blocked the best one. `collision_checked`
+`S_COLLISION` means that solutions exist but every one found was rejected. The
+result then names the two parts that blocked the best one in `collision`. `collision_checked`
 reports whether the check ran. It does not cover other objects or a held load.
 
 **Pass the current joint positions as `start` to check the motion too.** A
@@ -156,7 +171,7 @@ changing the follower URDF or its meshes, rebuild the shapes:
 uv run hardware/elrobot/simulation/build_collision_hulls.py
 ```
 
-Run the same live HTTP regression used in x86-64 CI after building Station
+Run the same live regression used in x86-64 CI after building Station
 from the repository root:
 
 ```sh

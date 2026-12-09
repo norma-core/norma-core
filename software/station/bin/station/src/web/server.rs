@@ -1,6 +1,4 @@
-use super::kinematics::IkApi;
 use crate::cloud::enrollment::Enrollment;
-use crate::kinematics::Catalogue;
 use crate::web::content_encoding;
 use bytes::Bytes;
 use http_body_util::{BodyExt, Empty, Full, combinators::BoxBody};
@@ -76,7 +74,6 @@ pub(super) fn full<T: Into<Bytes>>(chunk: T) -> BoxBody<Bytes, hyper::Error> {
 }
 
 struct WebServer {
-    ik: IkApi,
     normfs: Arc<NormFS>,
     static_path_override: Option<PathBuf>,
     enrollment: Enrollment,
@@ -129,9 +126,6 @@ impl WebServer {
         self: Arc<Self>,
         mut req: Request<Incoming>,
     ) -> Result<Response<BoxBody<Bytes, hyper::Error>>, Box<dyn Error + Send + Sync>> {
-        if IkApi::handles(req.uri().path()) {
-            return Ok(self.ik.handle(req).await);
-        }
         if req.uri().path() == "/api/cloud-setup" {
             return Ok(super::enrollment::handle(&self.enrollment, req).await);
         }
@@ -302,12 +296,10 @@ pub async fn start_server(
     normfs: Arc<NormFS>,
     shutdown: Arc<AtomicBool>,
     static_path_override: Option<PathBuf>,
-    catalogue: Catalogue,
     enrollment: Enrollment,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
     log::info!("WebSocket server listening on {}", listener.local_addr()?);
     let server = Arc::new(WebServer {
-        ik: IkApi::new(catalogue),
         normfs,
         static_path_override,
         enrollment,
