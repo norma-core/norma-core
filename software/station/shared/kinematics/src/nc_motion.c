@@ -18,6 +18,12 @@ typedef struct {
     double allowance[2]; /* rotation and position error of the pose */
 } placed_shape;
 
+/* Returned by value so that a caller's search loop keeps it out of memory. */
+typedef struct {
+    double gap;
+    double point[3];
+} motion_gap;
+
 /* Motion of one pair. `low` is on the link nearer to the base. */
 typedef struct {
     const nc_shape *low, *high;
@@ -623,19 +629,18 @@ static void lowest_point(const placed_shape *s, const double d[3], double out[3]
 /*@ requires motion_placed((placed_shape*)a) && motion_placed((placed_shape*)b);
     requires \valid_read(d+(0..2)) && motion_direction((double*)d,2) &&
       \separated(d+(0..2),&__fc_errno);
-    requires \valid(w+(0..2)) && motion_output((placed_shape*)a,w) &&
-      motion_output((placed_shape*)b,w) && \separated(w+(0..2),d+(0..2));
     terminates \true; exits \false;
-    assigns w[0..2];
-    ensures gap_point: motion_direction(w,7e7);
-    ensures gap_value: \is_finite(\result);
+    assigns \nothing;
+    ensures gap_point: \forall integer i; 0 <= i < 3 ==>
+      \is_finite(\result.point[i]) && \abs((real)\result.point[i]) <= 7e7;
+    ensures gap_value: \is_finite(\result.gap);
 */
-static double projected_gap(const placed_shape *a, const placed_shape *b, const double d[3],
-                            double w[3]) {
+static motion_gap projected_gap(const placed_shape *a, const placed_shape *b, const double d[3]) {
     /* Negated through locals: WP mistypes the negation of a double read from memory. */
     const double d0 = d[0], d1 = d[1], d2 = d[2];
     const double opposite[3] = {-d0, -d1, -d2};
     double p[3], q[3];
+    motion_gap result;
     /*@ assert gap_opposite: motion_direction(&opposite[0],2); */
     /*@ assert gap_first: motion_placed((placed_shape*)a) && motion_output((placed_shape*)a,&p[0]); */
     lowest_point(a, d, p);
@@ -644,19 +649,21 @@ static double projected_gap(const placed_shape *a, const placed_shape *b, const 
     lowest_point(b, opposite, q);
     /*@ loop invariant 0 <= i <= 3;
         loop invariant gap_built: \forall integer k; 0 <= k < i ==>
-          \initialized(&w[k]) && \is_finite(w[k]) && \abs((real)w[k]) <= 7e7;
+          \initialized(&result.point[k]) && \is_finite(result.point[k]) &&
+          \abs((real)result.point[k]) <= 7e7;
         loop invariant gap_frame: motion_direction(&p[0],3.5e7) && motion_direction(&q[0],3.5e7) &&
           motion_direction((double*)d,2);
-        loop assigns i, w[0..2];
+        loop assigns i, result.point[0..2];
         loop variant 3-i;
     */
     for (int i = 0; i < 3; i++) {
         /*@ assert gap_terms: -3.5e7 <= p[i] <= 3.5e7 && -3.5e7 <= q[i] <= 3.5e7; */
         const double difference = p[i] - q[i];
         /*@ assert gap_difference: \is_finite(difference) && -7e7 <= difference <= 7e7; */
-        w[i] = difference;
+        result.point[i] = difference;
     }
-    return nc_dot(d, w);
+    result.gap = nc_dot(d, result.point);
+    return result;
 }
 
 /* Search for a direction with a large gap, starting from the given one. A poor result costs
@@ -671,7 +678,10 @@ static void find_direction(const placed_shape *a, const placed_shape *b, double 
             break;
         for (int i = 0; i < 3; i++)
             d[i] /= length;
-        gap = projected_gap(a, b, d, w);
+        const motion_gap found = projected_gap(a, b, d);
+        gap = found.gap;
+        for (int i = 0; i < 3; i++)
+            w[i] = found.point[i];
         if (gap > best) {
             best = gap;
             for (int i = 0; i < 3; i++)
@@ -819,11 +829,9 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
             /* Start on the side with the larger gap. The search is slow to leave the wrong side
              * of a large shape such as a table. */
             const double up[3] = {0.0, 0.0, 1.0}, down[3] = {0.0, 0.0, -1.0};
-            double point[3];
-            direction[2] =
-                projected_gap(&low, &high, up, point) > projected_gap(&low, &high, down, point)
-                    ? 1.0
-                    : -1.0;
+            direction[2] = projected_gap(&low, &high, up).gap > projected_gap(&low, &high, down).gap
+                               ? 1.0
+                               : -1.0;
         }
         if (!contact)
             find_direction(&low, &high, direction);
