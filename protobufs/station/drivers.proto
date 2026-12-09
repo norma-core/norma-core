@@ -48,7 +48,7 @@ enum QueueDataType {
     QDT_WIFI_LAMP_RX = 61; // wifi_lamp.RxEnvelope
 
     QDT_KINEMATICS_RESULTS = 62; // kinematics.Result
-    QDT_KINEMATICS_MODELS  = 63; // kinematics.Catalogue
+    QDT_KINEMATICS_MODELS  = 63; // kinematics.ModelEvent
 }
 
 enum StationCommandType {

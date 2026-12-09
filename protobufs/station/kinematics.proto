@@ -82,12 +82,19 @@ message Model {
     string urdf              = 7; // the XML used to prepare the model
 }
 
-// Stored in the kinematics/models queue (QDT_KINEMATICS_MODELS). The last entry is the
-// current catalogue. Station adds one at start only if its models differ from that entry.
-message Catalogue {
+enum ModelEventType {
+    MET_ADD    = 0; // adds the model, or replaces the one with the same id
+    MET_REMOVE = 1; // removes the model; only model.id is set
+}
+
+// Stored in the kinematics/models queue (QDT_KINEMATICS_MODELS). Replaying the entries in
+// order gives the current catalogue. At start, Station adds entries only for the models
+// that differ from that replay.
+message ModelEvent {
     uint64 monotonic_stamp_ns = 1;
     uint64 local_stamp_ns     = 2;
     uint64 app_start_id       = 3;
 
-    repeated Model models = 10;
+    ModelEventType type  = 10;
+    Model          model = 11;
 }

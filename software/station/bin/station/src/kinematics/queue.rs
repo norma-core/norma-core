@@ -1,6 +1,6 @@
 use super::{Avoid, Catalogue, JointKind, Model, SolveRequest, SolveResponse, SolveStatus};
 use crate::station_proto::kinematics as proto;
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use bytes::Bytes;
 use normfs::NormFS;
 use parking_lot::Mutex;
@@ -10,6 +10,7 @@ use station_iface::iface_proto::{
     drivers::{QueueDataType, StationCommandType},
 };
 use station_iface::{Backpressure, STARTUP_WRITE_TIMEOUT, StationEngine, enqueue_with};
+use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 
@@ -30,7 +31,7 @@ struct Results {
     runtime: tokio::runtime::Handle,
 }
 
-/// Records the catalogue if it changed and answers `STC_KINEMATICS_COMMAND` commands.
+/// Records changes to the catalogue and answers `STC_KINEMATICS_COMMAND` commands.
 pub async fn start(normfs: &Arc<NormFS>, engine: &impl StationEngine) -> Result<()> {
     let catalogue = Arc::new(Catalogue::load()?);
     let models_queue_id = normfs.resolve(MODELS_QUEUE_ID);
@@ -38,7 +39,8 @@ pub async fn start(normfs: &Arc<NormFS>, engine: &impl StationEngine) -> Result<
         .ensure_queue_exists_for_write(&models_queue_id)
         .await?;
     engine.register_queue(&models_queue_id, QueueDataType::QdtKinematicsModels, vec![]);
-    record_catalogue(normfs, &catalogue, &models_queue_id).await?;
+    let models = catalogue.models().map(model_record).collect();
+    record_catalogue(normfs, models, &models_queue_id).await?;
 
     let results = Arc::new(Results {
         normfs: normfs.clone(),
@@ -88,24 +90,39 @@ pub async fn start(normfs: &Arc<NormFS>, engine: &impl StationEngine) -> Result<
     Ok(())
 }
 
-/// Appends the catalogue unless the last one stored has the same models.
+/// Appends what turns the stored catalogue into `models`: nothing if they are the same.
 async fn record_catalogue(
     normfs: &NormFS,
-    catalogue: &Catalogue,
+    models: Vec<proto::Model>,
     models_queue_id: &normfs::QueueId,
 ) -> Result<()> {
-    let models: Vec<_> = catalogue.models().map(model_record).collect();
-    if last_models(normfs, models_queue_id).await.as_ref() != Some(&models) {
-        let record = proto::Catalogue {
+    let stored = stored_models(normfs, models_queue_id).await?;
+    let removed = stored
+        .keys()
+        .filter(|id| models.iter().all(|model| &model.id != *id))
+        .map(|id| {
+            let model = proto::Model {
+                id: id.clone(),
+                ..Default::default()
+            };
+            (proto::ModelEventType::MetRemove, model)
+        });
+    let added = models
+        .iter()
+        .filter(|model| stored.get(&model.id) != Some(*model))
+        .map(|model| (proto::ModelEventType::MetAdd, model.clone()));
+    for (r#type, model) in removed.chain(added) {
+        let event = proto::ModelEvent {
             monotonic_stamp_ns: normfs_time::monotonic_stamp_ns(),
             local_stamp_ns: normfs_time::local_stamp_ns(),
             app_start_id: normfs_time::app_start_id(),
-            models,
+            r#type: r#type as i32,
+            model: Some(model),
         };
         normfs
             .enqueue_timeout(
                 models_queue_id,
-                Bytes::from(record.encode_to_vec()),
+                Bytes::from(event.encode_to_vec()),
                 STARTUP_WRITE_TIMEOUT,
             )
             .await?;
@@ -113,16 +130,34 @@ async fn record_catalogue(
     Ok(())
 }
 
-/// The models of the last catalogue in the queue, if it has one that can be read.
-async fn last_models(normfs: &NormFS, queue_id: &normfs::QueueId) -> Option<Vec<proto::Model>> {
-    let (entries, mut last) = tokio::sync::mpsc::channel(1);
-    let position = normfs::ReadPosition::ShiftFromTail(normfs::UintN::one());
-    if let Err(e) = normfs.read(queue_id, position, 1, 1, entries).await {
-        log::debug!("No stored kinematics catalogue: {e:?}");
-        return None;
-    }
-    let entry = last.recv().await?;
-    Some(proto::Catalogue::decode(entry.data.as_ref()).ok()?.models)
+/// The catalogue that the entries of the queue describe when replayed in order.
+async fn stored_models(
+    normfs: &NormFS,
+    queue_id: &normfs::QueueId,
+) -> Result<BTreeMap<String, proto::Model>> {
+    let count = match normfs.get_last_id(queue_id) {
+        Ok(last) => last.to_u64().context("too many catalogue entries")? + 1,
+        Err(normfs::Error::QueueEmpty) => return Ok(BTreeMap::new()),
+        Err(e) => return Err(e.into()),
+    };
+    let (entries, mut events) = tokio::sync::mpsc::channel(16);
+    let position = normfs::ReadPosition::Absolute(normfs::UintN::zero());
+    let read = normfs.read(queue_id, position, count, 1, entries);
+    let replay = async {
+        let mut models = BTreeMap::new();
+        while let Some(entry) = events.recv().await {
+            let event = proto::ModelEvent::decode(entry.data.as_ref())?;
+            let model = event.model.clone().unwrap_or_default();
+            match event.r#type() {
+                proto::ModelEventType::MetAdd => models.insert(model.id.clone(), model),
+                proto::ModelEventType::MetRemove => models.remove(&model.id),
+            };
+        }
+        anyhow::Ok(models)
+    };
+    let (read, models) = tokio::join!(read, replay);
+    read?;
+    models
 }
 
 /// Called from a subscriber callback; must not block.
@@ -362,7 +397,7 @@ mod tests {
             .ensure_queue_exists_for_write(&models_queue)
             .await
             .unwrap();
-        let published = follow::<proto::Catalogue>(&normfs, MODELS_QUEUE_ID);
+        let published = follow::<proto::ModelEvent>(&normfs, MODELS_QUEUE_ID);
         let engine = Registered::default();
         start(&normfs, &engine).await.unwrap();
         let registered = engine.0.lock().clone();
@@ -379,12 +414,14 @@ mod tests {
                     && *kind == QueueDataType::QdtKinematicsResults)
         );
 
-        let catalogues: Vec<proto::Catalogue> = published.try_iter().collect();
-        assert_eq!(catalogues.len(), 1);
-        assert_eq!(catalogues[0].app_start_id, normfs_time::app_start_id());
-        let models = &catalogues[0].models;
-        assert_eq!(models.len(), 5);
-        let lamp = models.iter().find(|model| model.id == "nc-lamp").unwrap();
+        let events: Vec<proto::ModelEvent> = published.try_iter().collect();
+        assert_eq!(events.len(), 5);
+        assert!(events.iter().all(|event| {
+            event.r#type() == proto::ModelEventType::MetAdd
+                && event.app_start_id == normfs_time::app_start_id()
+        }));
+        let built_in: Vec<_> = events.into_iter().filter_map(|event| event.model).collect();
+        let lamp = built_in.iter().find(|model| model.id == "nc-lamp").unwrap();
         assert_eq!(
             (lamp.base_link.as_str(), lamp.tip_link.as_str()),
             ("base_link", "head")
@@ -392,11 +429,37 @@ mod tests {
         assert_eq!(lamp.joints[0].name, "base_yaw");
         assert!(lamp.urdf.starts_with("<?xml"));
 
-        // The same catalogue is already stored, so it is not written again.
-        record_catalogue(&normfs, &Catalogue::load().unwrap(), &models_queue)
+        record_catalogue(&normfs, built_in.clone(), &models_queue)
             .await
             .unwrap();
-        assert!(published.try_recv().is_err());
+        assert!(published.try_recv().is_err(), "an unchanged catalogue");
+
+        let mut changed: Vec<_> = built_in
+            .iter()
+            .filter(|model| model.id != "nc-lamp")
+            .cloned()
+            .collect();
+        changed[0].tip_link = "elsewhere".into();
+        record_catalogue(&normfs, changed.clone(), &models_queue)
+            .await
+            .unwrap();
+        let events: Vec<_> = published
+            .try_iter()
+            .map(|event| (event.r#type(), event.model.unwrap()))
+            .collect();
+        let gone = proto::Model {
+            id: "nc-lamp".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            events,
+            [
+                (proto::ModelEventType::MetRemove, gone),
+                (proto::ModelEventType::MetAdd, changed[0].clone()),
+            ]
+        );
+        let replayed = stored_models(&normfs, &models_queue).await.unwrap();
+        assert_eq!(replayed.into_values().collect::<Vec<_>>(), changed);
 
         let results = follow::<proto::Result>(&normfs, RESULTS_QUEUE_ID);
         // The known lamp pose uses only the shoulder rotation. All three

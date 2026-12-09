@@ -192,10 +192,17 @@ class Ik:
                     break
                 if entry is None:
                     break
-                found.append(kinematics.CatalogueReader(entry.Data))
+                found.append(kinematics.ModelEventReader(entry.Data))
             assert found, stream.err
             return found
 
+        current = {}
+        for event in self.run(read()):
+            model = event.get_model()
+            if event.get_type() == kinematics.ModelEventType.MET_ADD:
+                current[model.get_id()] = model
+            else:
+                current.pop(model.get_id(), None)
         return [
             {
                 "id": model.get_id(),
@@ -214,7 +221,7 @@ class Ik:
                     for joint in model.get_joints()
                 ],
             }
-            for model in self.run(read())[-1].get_models()
+            for model in current.values()
         ]
 
     def solve(self, model_id, payload, timeout=30.0):

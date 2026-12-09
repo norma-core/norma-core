@@ -31,6 +31,10 @@ class JointKind(enum.IntEnum):
     JK_REVOLUTE = 2
     JK_PRISMATIC = 3
 
+class ModelEventType(enum.IntEnum):
+    MET_ADD = 0
+    MET_REMOVE = 1
+
 
 # messages
 @dataclasses.dataclass
@@ -824,12 +828,13 @@ class ModelReader:
 
 
 @dataclasses.dataclass
-class Catalogue:
+class ModelEvent:
     # fields
     monotonic_stamp_ns: int = 0
     local_stamp_ns: int = 0
     app_start_id: int = 0
-    models: list[Model | None] | None = None
+    type: ModelEventType = ModelEventType(0)
+    model: typing.Optional[Model] = None
 
     def calc_protobuf_size(self) -> int:
         res = 0
@@ -839,15 +844,12 @@ class Catalogue:
             res += 1 + gremlin.sizes.size_varint(self.local_stamp_ns)
         if self.app_start_id != 0:
             res += 1 + gremlin.sizes.size_varint(self.app_start_id)
-        if self.models is not None:
-            for v in self.models:
-                res += 1
-                if v is not None:
-                    size = v.calc_protobuf_size()
-                    res += (((size | 1).bit_length() + 6) // 7) + size
-                else:
-                    res += 1
-        
+        if self.type != ModelEventType(0):
+            res += 1 + (((self.type.value | 1).bit_length() + 6) // 7)
+        if self.model is not None:
+            size = self.model.calc_protobuf_size()
+            if size > 0:
+                res += 1 + (((size | 1).bit_length() + 6) // 7) + size
         return res
 
     def encode(self) -> bytes:
@@ -866,23 +868,22 @@ class Catalogue:
             target.append_uint64(b'\x10', self.local_stamp_ns)
         if self.app_start_id != 0:
             target.append_uint64(b'\x18', self.app_start_id)
-        if self.models is not None:
-            for v in self.models:
-                if v is not None:
-                    size = v.calc_protobuf_size()
-                    target.append_bytes_size_with_tag(b'R', size)
-                    v.encode_to(target)
-                else:
-                    target.append_bytes_size_with_tag(b'R', 0)
-        
+        if self.type != ModelEventType(0):
+            target.append_int32(b'P', self.type.value)
+        if self.model is not None:
+            size = self.model.calc_protobuf_size()
+            if size > 0:
+                target.append_bytes_size_with_tag(b'Z', size)
+                self.model.encode_to(target)
 
 
-class CatalogueReader:
+class ModelEventReader:
     def __init__(self, src: memoryview):
         self._monotonic_stamp_ns: int = 0
         self._local_stamp_ns: int = 0
         self._app_start_id: int = 0
-        self._models_bufs: list[memoryview] | None = None
+        self._type: ModelEventType = ModelEventType(0)
+        self._model_buf: typing.Optional[memoryview] = None
 
         if not src:
             return
@@ -905,12 +906,13 @@ class CatalogueReader:
                     offset += result.size
                     self._app_start_id = result.value
                 case 10:
+                    result = self._buf.read_int32(offset)
+                    offset += result.size
+                    self._type = ModelEventType(result.value)
+                case 11:
                     result = self._buf.read_bytes_view(offset)
                     offset += result.size
-                    if self._models_bufs is None:
-                        self._models_bufs = []
-                    self._models_bufs.append(result.value)
-            
+                    self._model_buf = result.value
                 case _:
                     offset = self._buf.skip_data(offset, tag.wire)
 
@@ -923,13 +925,12 @@ class CatalogueReader:
     def get_app_start_id(self) -> int:
         return self._app_start_id
 
-    def get_models(self) -> list[ModelReader]:
-        if self._models_bufs is not None:
-            result: list[ModelReader] = []
-            for buf in self._models_bufs:
-                result.append(ModelReader(buf))
-            return result
-        return []
-    
+    def get_type(self) -> ModelEventType:
+        return self._type
+
+    def get_model(self) -> ModelReader:
+        if self._model_buf is not None:
+            return ModelReader(self._model_buf)
+        return ModelReader(b'')
 
 
