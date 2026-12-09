@@ -99,6 +99,7 @@ hardware URDFs.
 | `nc-lamp` | `base_link` | `head` |
 | `so101-follower` | `base` | `gripperframe` |
 | `so101-leader` | `base` | `gripperframe` |
+| `so101-pgripper-follower` | `base` | `gripperframe` |
 
 - **Models:** replay `kinematics/models` from its first entry to get the current
   catalogue. `MET_ADD` adds a model or replaces the one with the same `id`;

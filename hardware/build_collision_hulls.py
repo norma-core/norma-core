@@ -66,6 +66,9 @@ MODELS = {
     "so101-follower": Model(
         SO101 / "so101_robot_follower.urdf", "gripper", gripper="6", touching=SO101_SEATED
     ),
+    "so101-pgripper-follower": Model(
+        SO101 / "so101_pgripper_follower.urdf", "gripper", gripper="6", touching=SO101_SEATED
+    ),
     "so101-leader": Model(
         SO101 / "so101_robot_leader.urdf", "gripper", gripper="6", touching=SO101_SEATED
     ),

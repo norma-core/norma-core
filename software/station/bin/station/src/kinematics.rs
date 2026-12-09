@@ -38,7 +38,7 @@ struct Builtin {
 /// Centre of the lamp's light disc in the head link's frame, from `meshes/disc.stl`.
 const LIGHT_CENTRE: [f64; 3] = [0.005, 0., -0.0895];
 
-const BUILTINS: [Builtin; 5] = [
+const BUILTINS: [Builtin; 6] = [
     Builtin {
         id: "elrobot-follower",
         web_path: "/devices/elrobot/elrobot_follower.urdf",
@@ -87,6 +87,20 @@ const BUILTINS: [Builtin; 5] = [
         ),
         collision: Some(include_str!(
             "../../../clients/station-viewer/public/devices/so101/so101_robot_follower.collision.json"
+        )),
+    },
+    Builtin {
+        id: "so101-pgripper-follower",
+        web_path: "/devices/so101/so101_pgripper_follower.urdf",
+        base_link: "base",
+        tip_link: "gripperframe",
+        tip_point: [0.; 3],
+        comment: "The SO-101 follower with the NormaCore parallel jaw gripper. The target point is the gripper frame of the description, 95 mm from the wrist roll joint along the gripper.",
+        urdf: include_str!(
+            "../../../clients/station-viewer/public/devices/so101/so101_pgripper_follower.urdf"
+        ),
+        collision: Some(include_str!(
+            "../../../clients/station-viewer/public/devices/so101/so101_pgripper_follower.collision.json"
         )),
     },
     Builtin {
@@ -915,6 +929,7 @@ mod tests {
             ("nc-lamp", 5),
             ("so101-follower", 5),
             ("so101-leader", 5),
+            ("so101-pgripper-follower", 5),
         ];
         assert_eq!(catalogue.models().count(), models.len());
         for (id, count) in models {

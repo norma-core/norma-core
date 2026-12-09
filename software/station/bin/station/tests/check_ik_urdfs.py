@@ -30,6 +30,7 @@ DEFAULT_MINIMUM = {
     "nc-lamp": (16, 13),
     "so101-follower": (15, 14),
     "so101-leader": (15, 14),
+    "so101-pgripper-follower": (15, 14),
 }
 
 
