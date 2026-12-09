@@ -8,6 +8,7 @@ import {
 import { type ChainDecoder, type DecoderApi, idFromBytes, idToBytes, isVp8, keyframeOf } from './vp8-chain.js';
 import { decoderApi } from './vp8-frames.js';
 import { rememberCaptureSession, withCaptureSession } from './capture-session.js';
+import { openStationSocket } from "@/utils/platform";
 
 /** Behind this, a caught-up stream starts over from the latest keyframe. */
 const MAX_LAG_NS = 4_000_000_000;
@@ -133,7 +134,7 @@ class LiveVideoStream {
   }
 
   private connect(): void {
-    const ws = new WebSocket(this.url);
+    const ws = openStationSocket(this.url);
     ws.binaryType = 'arraybuffer';
     this.ws = ws;
     this.connectedAt = Date.now();
