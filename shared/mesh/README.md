@@ -1,11 +1,11 @@
 # mesh
 
-Layer 1 of NormaCore's secure peer-to-peer link: an authenticated, encrypted
-session between two endpoints that already know each other's public signing
+NormaCore's secure peer-to-peer link. Its first layer, the only one started,
+is an authenticated, encrypted session between two endpoints that already know each other's public signing
 key. It is meant for every endpoint that talks to a station directly: another
 station, the cockpit, or the cloud. Finding peers, exchanging keys and relaying
-packets belong to a separate discovery layer; this one never learns a key from
-the network.
+packets are a second layer of this library, not written yet; the session
+layer never learns a key from the network.
 
 The protocol is the R1 signed-KEM session profile: a four-flight handshake
 (ML-KEM-768, ML-DSA-65), ChaCha20-Poly1305 records, and rekeying by replacing
@@ -54,11 +54,22 @@ contracts state:
 contradictory preconditions and unreachable code, so that a contract cannot be
 proved by being unsatisfiable.
 
+**Symbolic model (`make symbolic`).** `proofs/handshake.spthy` models the
+four-flight handshake in Tamarin for any number of endpoints and concurrent
+runs, against a network attacker who can also reveal signing keys, ephemeral
+secrets and session roots. Proved: each side authenticates the other, the
+initiator gets key confirmation, a responder completes a session once, and the
+session root stays secret even if both signing keys leak later. Three
+negative controls show the attacker does win when the excluded secrets are
+given away. The model leaves out sequence numbers, retransmission, cookies,
+fragmentation and everything after the handshake.
+
 ## Limits of that evidence
 
-- The proofs cover this C code against its own contracts. Nothing yet connects
-  it to a symbolic model of the protocol; that is planned alongside the
-  handshake.
+- The two kinds of proof are not connected. WP covers the C code against its
+  contracts; Tamarin covers an idealised protocol whose handshake is not
+  implemented yet. Tamarin's cryptography is ideal and says nothing about
+  ML-KEM or ML-DSA.
 - There are no executable tests yet. The contracts are the only check.
 - Proofs use WP's typed memory model and hold for callers that meet the
   stated preconditions, including the separation of buffers.
@@ -74,6 +85,7 @@ proved by being unsatisfiable.
 ```
 include/mesh/mesh.h   interface and contracts
 src/                  implementation and loop invariants
+proofs/               Tamarin models
 ```
 
 Build output and every tool's temporary files stay under `build/`.

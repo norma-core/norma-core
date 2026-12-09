@@ -1,0 +1,193 @@
+theory Mesh_Handshake
+begin
+
+/*
+  Symbolic model of the four-flight signed-KEM handshake (R1 profile).
+
+  Scope: one handshake between two endpoints whose signing keys were pinned
+  out of band, for any number of endpoints and concurrent runs, against a
+  network attacker who may also reveal long-term signing keys, ephemeral KEM
+  secrets and established session roots.
+
+  Not modelled: sequence numbers and admission, retransmission caches,
+  cookies and fragmentation, the session lifecycle after completion, records.
+  Cryptography is ideal: this says nothing about ML-KEM, ML-DSA or the C code.
+*/
+
+builtins: signing, hashing
+functions: kem_pk/1, kem_ct/2, kem_dec/2, kdf/3, mac/2
+
+// Key transport abstraction of a KEM. The attacker may encapsulate a secret
+// of its own choice to any public key.
+equations: kem_dec(kem_ct(kem_pk(sk), ss), sk) = ss
+
+restriction Equality:
+  "All x y #i. Eq(x, y) @i ==> x = y"
+
+restriction Distinct:
+  "All x #i. Neq(x, x) @i ==> F"
+
+// ---------------------------------------------------------------- identities
+
+// An identity is the hash of its public key, never a free label.
+rule Identity:
+  let id = h(<'mesh-user-id-v1', pk(~sk)>) in
+  [ Fr(~sk) ]
+  -->
+  [ !Ltk(id, ~sk), !Pin(id, pk(~sk)), Out(<id, pk(~sk)>) ]
+
+rule Reveal_Identity:
+  [ !Ltk(A, sk) ] --[ RevealIdentity(A) ]-> [ Out(sk) ]
+
+// ----------------------------------------------------------------- handshake
+
+rule Initiator_M1:
+  let ek     = kem_pk(~esk)
+      header = <'mesh-session-r1', A, B, ~na, ek>
+      sig0   = sign(<'initiation', h(header)>, skA)
+      m1     = <header, sig0>
+  in
+  [ !Ltk(A, skA), !Pin(B, vkB), Fr(~esk), Fr(~na) ]
+  --[ Neq(A, B), Started(A, B, ~na) ]->
+  [ InitiatorWait(~na, A, B, skA, vkB, ~esk, m1)
+  , !EphemeralA(~na, ~esk)
+  , Out(<'m1', m1>) ]
+
+rule Responder_M2:
+  let header = <'mesh-session-r1', A, B, na, ek>
+      m1     = <header, sig0>
+      ct     = kem_ct(ek, ~ss)
+      t0     = <m1, ~nb, ct>
+      sid    = h(t0)
+      sigB   = sign(<'responder', sid>, skB)
+      finB   = mac(h(<t0, sigB>), kdf(~ss, 'finished-B', sid))
+      t1     = <t0, sigB, finB>
+  in
+  [ !Ltk(B, skB), !Pin(A, vkA), In(<'m1', m1>), Fr(~nb), Fr(~ss) ]
+  --[ Neq(A, B)
+    , Eq(verify(sig0, <'initiation', h(header)>, vkA), true)
+    , Responded(B, A, sid) ]->
+  [ ResponderWait(~nb, B, A, vkA, sid, ~ss, t1)
+  , !EphemeralB(sid, ~ss)
+  , Out(<'m2', na, ~nb, ct, sigB, finB>) ]
+
+rule Initiator_M3:
+  let t0   = <m1, nb, ct>
+      sid  = h(t0)
+      ss   = kem_dec(ct, esk)
+      t1   = <t0, sigB, finB>
+      sigA = sign(<'initiator', h(t1)>, skA)
+      finA = mac(h(<t1, sigA>), kdf(ss, 'finished-A', sid))
+      root = kdf(ss, 'session-root', h(<t1, sigA, finA>))
+  in
+  [ InitiatorWait(na, A, B, skA, vkB, esk, m1)
+  , In(<'m2', na, nb, ct, sigB, finB>) ]
+  --[ Eq(verify(sigB, <'responder', sid>, vkB), true)
+    , Eq(finB, mac(h(<t0, sigB>), kdf(ss, 'finished-B', sid)))
+    , AcceptedResponder(A, B, sid)
+    , Confirmed(A, B, sid, root)
+    , Secret(A, B, sid, na, root) ]->
+  [ InitiatorFinal(na, A, B, sid, root)
+  , !SessionRoot(sid, root)
+  , Out(<'m3', sid, sigA, finA>) ]
+
+rule Responder_M4:
+  let root = kdf(ss, 'session-root', h(<t1, sigA, finA>))
+      ack  = mac(<'accepted', sid>, kdf(root, 'confirm-B', sid))
+  in
+  [ ResponderWait(nb, B, A, vkA, sid, ss, t1)
+  , In(<'m3', sid, sigA, finA>) ]
+  --[ Eq(verify(sigA, <'initiator', h(t1)>, vkA), true)
+    , Eq(finA, mac(h(<t1, sigA>), kdf(ss, 'finished-A', sid)))
+    , CompleteB(B, A, sid, root) ]->
+  [ !SessionRoot(sid, root)
+  , Out(<'m4', sid, ack>) ]
+
+rule Initiator_Complete:
+  [ InitiatorFinal(na, A, B, sid, root)
+  , In(<'m4', sid, mac(<'accepted', sid>, kdf(root, 'confirm-B', sid))>) ]
+  --[ CompleteA(A, B, sid, na, root) ]->
+  [ ]
+
+// ---------------------------------------------------------------- compromise
+
+rule Reveal_Initiator_Ephemeral:
+  [ !EphemeralA(na, esk) ] --[ RevealEphemeralA(na) ]-> [ Out(esk) ]
+
+rule Reveal_Responder_Ephemeral:
+  [ !EphemeralB(sid, ss) ] --[ RevealEphemeralB(sid) ]-> [ Out(ss) ]
+
+rule Reveal_Session:
+  [ !SessionRoot(sid, root) ] --[ RevealSession(sid) ]-> [ Out(root) ]
+
+// -------------------------------------------------------------------- lemmas
+
+// The protocol can run to completion with no compromise at all.
+lemma honest_run_exists:
+  exists-trace
+  "Ex A B sid na k #i #j.
+      CompleteA(A, B, sid, na, k) @i & CompleteB(B, A, sid, k) @j
+    & not (Ex X #r. RevealIdentity(X) @r)
+    & not (Ex n #r. RevealEphemeralA(n) @r)
+    & not (Ex s #r. RevealEphemeralB(s) @r)
+    & not (Ex s #r. RevealSession(s) @r)"
+
+// The initiator accepts M2 only if that responder produced this transcript.
+lemma initiator_authenticates_responder:
+  "All A B sid #i. AcceptedResponder(A, B, sid) @i ==>
+      (Ex #j. Responded(B, A, sid) @j & j < i)
+    | (Ex #r. RevealIdentity(B) @r & r < i)"
+
+// The responder completes only if that initiator confirmed the same root.
+lemma responder_authenticates_initiator:
+  "All A B sid k #i. CompleteB(B, A, sid, k) @i ==>
+      (Ex #j. Confirmed(A, B, sid, k) @j & j < i)
+    | (Ex #r. RevealIdentity(A) @r & r < i)"
+
+// A responder completes a given session at most once.
+lemma responder_completes_once:
+  "All A B sid k #i #j.
+      CompleteB(B, A, sid, k) @i & CompleteB(B, A, sid, k) @j ==> #i = #j"
+
+// The initiator's final step proves the responder holds the same root.
+lemma initiator_key_confirmation:
+  "All A B sid na k #i. CompleteA(A, B, sid, na, k) @i ==>
+      (Ex #j. CompleteB(B, A, sid, k) @j & j < i)
+    | (Ex #r. RevealIdentity(B) @r & r < i)
+    | (Ex #r. RevealEphemeralA(na) @r & r < i)
+    | (Ex #r. RevealEphemeralB(sid) @r & r < i)
+    | (Ex #r. RevealSession(sid) @r & r < i)"
+
+// Forward secrecy: the root stays secret even if both signing keys leak after
+// the initiator accepted, unless this run's own secrets are revealed.
+lemma session_root_secrecy:
+  "All A B sid na k #i #j. Secret(A, B, sid, na, k) @i & K(k) @j ==>
+      (Ex #r. RevealIdentity(B) @r & r < i)
+    | (Ex #r. RevealEphemeralA(na) @r)
+    | (Ex #r. RevealEphemeralB(sid) @r)
+    | (Ex #r. RevealSession(sid) @r)"
+
+// Negative controls. Each shows that an exclusion above is necessary: the
+// attacker does win once the corresponding secret is given away.
+
+lemma control_ephemeral_reveal_breaks_secrecy:
+  exists-trace
+  "Ex A B sid na k #i #j #r.
+      Secret(A, B, sid, na, k) @i & K(k) @j & RevealEphemeralA(na) @r
+    & not (Ex X #x. RevealIdentity(X) @x)
+    & not (Ex s #x. RevealEphemeralB(s) @x)
+    & not (Ex s #x. RevealSession(s) @x)"
+
+lemma control_early_identity_reveal_breaks_authentication:
+  exists-trace
+  "Ex A B sid #i #r.
+      AcceptedResponder(A, B, sid) @i & RevealIdentity(B) @r & r < i
+    & not (Ex #j. Responded(B, A, sid) @j)"
+
+lemma control_late_identity_reveal_is_possible:
+  exists-trace
+  "Ex A B sid na k #i #r #s.
+      CompleteA(A, B, sid, na, k) @i
+    & RevealIdentity(A) @r & i < r & RevealIdentity(B) @s & i < s"
+
+end
