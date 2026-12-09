@@ -28,6 +28,15 @@ ROOTS = ("nc_ik_solve",)
 EXTERNAL = {*fk.EXTERNAL, "atan2", "fmax", "fmin", "nc_libm_tan"}
 SOLVER = ("solver.c", "solver_frame")
 SMT = fk.Recipe(provers="alt-ergo,z3,cvc5", timeout=20)
+CONVERGED = (
+    "fk_model_kind_initialized",
+    "fk_model_origin_initialized",
+    "fk_model_tip_initialized",
+    "fk_origin_p_initialized_member",
+    "fk_origin_r_initialized_member",
+    "fk_pose_rotation_initialized",
+    "fk_pose_translation_initialized",
+)
 
 
 def solver_plan():
@@ -46,6 +55,11 @@ def solver_plan():
             "damped_square_add",
             "form_term",
             "free_gather",
+            "linearize_row",
+            "objective_diagonal",
+            "objective_entry",
+            "objective_store",
+            "objective_term",
             "options_valid",
             "redamp",
             "scale_entry",
@@ -75,7 +89,15 @@ def solver_plan():
                 "nc_box_step_seeded",
                 "objective_hessian",
                 "objective_redamp",
+                "evaluate",
                 "linearize",
+                "linearize_coefficient",
+                "linearize_column",
+                "linearize_rotation_entry",
+                "linearize_store",
+                "search_cross_component",
+                "solve_pose_domain",
+                "solve_trial_entry",
                 "solve_copy",
                 "solve_converged",
                 "solve_free",
@@ -85,6 +107,8 @@ def solver_plan():
             frame,
         )
     )
+    plan["solve_model_domain"] = replace(frame, active=fk.GEOMETRY)
+    plan["solve_converged"] = replace(frame, active=CONVERGED)
     return plan
 
 
@@ -113,7 +137,7 @@ CONTROLS = {
     ),
     "unchecked_back_solution": (
         "back_start",
-        "back_quotient",
+        "start_value",
         "nc_box.c",
         "if (!(fabs(numerator) <= BOX_V * diagonal))",
         "if (!(fabs(numerator) <= 4.0 * BOX_V * diagonal))",
@@ -122,8 +146,8 @@ CONTROLS = {
         "solve_converged",
         "converged_result",
         "nc_solver.c",
-        "          position_bound <= o->position_tolerance &&\n",
-        "\n",
+        "&position_bound, &angle_bound) &&\n          position_bound <= o->position_tolerance &&\n",
+        "&position_bound, &angle_bound) &&\n",
     ),
 }
 

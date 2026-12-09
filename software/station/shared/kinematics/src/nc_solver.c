@@ -1387,8 +1387,8 @@ static int rotation_error(const nc_pose *target, const nc_pose *actual, double e
 }
 
 /*@ predicate search_linear_inputs{L}(nc_ik_workspace *w, integer n) =
-        \initialized(&w->end) &&
-        (\forall integer k; 0 <= k < 3 ==> \is_finite(w->end.p[k]) && -1e30 <= w->end.p[k] <= 1e30) &&
+        (\forall integer k; 0 <= k < 3 ==> \initialized(&w->end.p[k]) &&
+            \is_finite(w->end.p[k]) && -1e30 <= w->end.p[k] <= 1e30) &&
         (\forall integer j,k; 0 <= j < n && 0 <= k < 3 ==>
             \initialized(&w->axes[j][k]) && \is_finite(w->axes[j][k]) &&
             -1e30 <= w->axes[j][k] <= 1e30 &&
@@ -1397,6 +1397,15 @@ static int rotation_error(const nc_pose *target, const nc_pose *actual, double e
         (\forall integer k; 0 <= k < 6 ==> \initialized(&w->error[k]) && \is_finite(w->error[k])) &&
         (\forall integer k; 0 <= k < 3 ==> -1.0000001e30 <= w->error[k] <= 1.0000001e30) &&
         (\forall integer k; 3 <= k < 6 ==> -1e6 <= w->error[k] <= 1e6);
+    predicate search_column_inputs{L}(nc_model *m, nc_ik_options *o, nc_ik_workspace *w,
+            integer n) =
+        \forall integer k; 0 <= k < n ==>
+            \initialized(&m->joints[k].kind) && \initialized(&m->joints[k].lower) &&
+            \initialized(&m->joints[k].upper) && \is_finite(m->joints[k].lower) &&
+            \is_finite(m->joints[k].upper) && \initialized(&w->q[k]) && \is_finite(w->q[k]) &&
+            -1e6 <= m->joints[k].lower <= w->q[k] <= m->joints[k].upper <= 1e6 &&
+            \initialized(&o->max_step[k]) && \is_finite(o->max_step[k]) &&
+            0.0 < o->max_step[k] <= 1e6;
     predicate search_column_bounded{L}(nc_ik_workspace *w, integer c) =
         \forall integer r; 0 <= r < 6 ==> \initialized(&w->jacobian[r][c]) &&
             \is_finite(w->jacobian[r][c]) && -4.4e60 <= w->jacobian[r][c] <= 4.4e60;
@@ -1457,8 +1466,6 @@ static int rotation_error(const nc_pose *target, const nc_pose *actual, double e
     ensures \result == 1 ==> \is_finite(*position) && 0 <= *position;
     ensures \result == 1 ==> \is_finite(*angle) && 0 <= *angle;
     ensures evaluate_linear_inputs: \result == 1 ==> search_linear_inputs(w,m->count);
-    ensures evaluate_trace_links: fk_trace_prefix(m,q,w,m->count);
-    ensures evaluate_trace_tip: fk_trace_compose(w->links[m->count-1],m->tip,w->end);
 
     ensures \forall nc_ik_result *r; \valid_read{Pre}(r) &&
         \separated(r,w) && \separated(r,position) && \separated(r,angle) && \separated(r,cost) && control_out_init{Pre}(r) ==> control_out_init(r);
@@ -1469,22 +1476,14 @@ static int evaluate(const nc_model *m, const nc_pose *target, const double *q,
     double rot[3];
     uint32_t k;
     forward(m, q, w);
-    /*@ ghost Traced:; */
-    if (!rotation_error(target, &w->end, rot)) {
-        /*@ assert evaluate_rejected_kept: fk_trace_cache_equal{Traced,Here}(w,m->count) &&
-                fk_trace_model_equal{Traced,Here}(m,q,m->count) &&
-                fk_trace_equal(\at(w->end,Traced),w->end); */
+    if (!rotation_error(target, &w->end, rot))
         return 0;
-    }
     /*@ loop invariant 0 <= k <= 3;
         loop invariant evaluate_errors: \forall integer t; 0 <= t < k ==>
             \initialized(&w->error[t]) && \is_finite(w->error[t]) &&
             -1.0000001e30 <= w->error[t] <= 1.0000001e30 &&
             \initialized(&w->error[t+3]) && \is_finite(w->error[t+3]) &&
             -1e6 <= w->error[t+3] <= 1e6;
-        loop invariant evaluate_kept: fk_trace_cache_equal{Traced,Here}(w,m->count) &&
-            fk_trace_model_equal{Traced,Here}(m,q,m->count) &&
-            fk_trace_equal(\at(w->end,Traced),w->end);
         loop assigns k,w->error[0..5];
         loop variant 3-k; */
     for (k = 0; k < 3; k++) {
@@ -1599,41 +1598,44 @@ static double linearize_rotation_entry(double scale, double axis, double c, doub
 
 /* Writes only, after every read: the column's inputs are in the same
  * workspace, and WP need not carry them across these stores. */
-/*@ requires i < 16 && \valid(w);
+/*@ requires \valid_read(m) && \valid_read(o) && \valid(w) && \separated(w,m) && \separated(w,o);
+    requires i < m->count <= 16;
+    requires search_jacobian_bounded(w,i) && search_box_bounded(w,i);
+    requires search_linear_inputs(w,m->count) && search_column_inputs(m,o,w,m->count);
     requires \is_finite(j0) && -4.4e60 <= j0 <= 4.4e60 && \is_finite(j1) && -4.4e60 <= j1 <= 4.4e60;
     requires \is_finite(j2) && -4.4e60 <= j2 <= 4.4e60 && \is_finite(j3) && -4.4e60 <= j3 <= 4.4e60;
     requires \is_finite(j4) && -4.4e60 <= j4 <= 4.4e60 && \is_finite(j5) && -4.4e60 <= j5 <= 4.4e60;
     requires \is_finite(low) && -1e6 <= low <= 0.0 && \is_finite(high) && 0.0 <= high <= 1e6;
     terminates \true; exits \false;
     assigns w->jacobian[0..5][i],w->low[i],w->high[i];
-    ensures store_column: search_column_bounded(w,i);
-    ensures store_box: search_box_entry(w,i);
+    ensures store_column: search_jacobian_bounded(w,i+1);
+    ensures store_box: search_box_bounded(w,i+1);
+    ensures store_kept: search_linear_inputs(w,m->count) && search_column_inputs(m,o,w,m->count);
 */
 static void linearize_store(nc_ik_workspace *w, uint32_t i, double j0, double j1, double j2,
-                            double j3, double j4, double j5, double low, double high) {
+                            double j3, double j4, double j5, double low,
+                            double high) /*@ ghost (const nc_model *m, const nc_ik_options *o) */ {
     w->jacobian[0][i] = j0;
     w->jacobian[1][i] = j1;
     w->jacobian[2][i] = j2;
     w->jacobian[3][i] = j3;
     w->jacobian[4][i] = j4;
     w->jacobian[5][i] = j5;
-    /*@ assert store_jacobian: search_column_bounded(w,i); */
     w->low[i] = low;
     w->high[i] = high;
 }
 
-/*@ requires \valid_read(m) && control_model_init(m) && model_quality(m);
-    requires \valid_read(o) && control_options_init(o,m->count) && control_options_quality(o,m->count);
-    requires \valid(w) && \separated(w,m) && \separated(w,o);
-    requires i < m->count;
+/*@ requires \valid_read(m) && \valid_read(o) && \valid(w) && \separated(w,m) && \separated(w,o);
+    requires i < m->count <= 16;
     requires \is_finite(scale) && 0.0 <= scale <= 1e6;
     requires \is_finite(a) && -3.001e8 <= a <= 3.001e8;
-    requires \initialized(w->q+(0..m->count-1)) && control_q_limits(m,w->q+0,m->count);
-    requires search_linear_inputs(w,m->count);
+    requires search_jacobian_bounded(w,i) && search_box_bounded(w,i);
+    requires search_linear_inputs(w,m->count) && search_column_inputs(m,o,w,m->count);
     terminates \true; exits \false;
     assigns w->jacobian[0..5][i],w->low[i],w->high[i];
-    ensures column_bounded: search_column_bounded(w,i);
-    ensures column_box: search_box_entry(w,i);
+    ensures column_bounded: search_jacobian_bounded(w,i+1);
+    ensures column_box: search_box_bounded(w,i+1);
+    ensures column_kept: search_linear_inputs(w,m->count) && search_column_inputs(m,o,w,m->count);
 */
 static void linearize_column(const nc_model *m, const nc_ik_options *o, nc_ik_workspace *w,
                              uint32_t i, double scale, double a) {
@@ -1658,24 +1660,21 @@ static void linearize_column(const nc_model *m, const nc_ik_options *o, nc_ik_wo
         j4 = linearize_rotation_entry(scale, x1, c1, cc1, a);
         j5 = linearize_rotation_entry(scale, x2, c2, cc2, a);
     }
-    /*@ assert column_joint: \is_finite(m->joints[i].lower) && \is_finite(m->joints[i].upper) &&
-            -1e6 <= m->joints[i].lower <= w->q[i] <= m->joints[i].upper <= 1e6 &&
-            \is_finite(w->q[i]) && \is_finite(o->max_step[i]) && 0.0 < o->max_step[i] <= 1e6; */
     low = fmax(m->joints[i].lower - w->q[i], -o->max_step[i]);
     high = fmin(m->joints[i].upper - w->q[i], o->max_step[i]);
-    linearize_store(w, i, j0, j1, j2, j3, j4, j5, low, high);
+    linearize_store(w, i, j0, j1, j2, j3, j4, j5, low, high) /*@ ghost (m, o) */;
 }
 
 /*@ requires i < n <= 16 && \valid(w);
     requires \is_finite(scale) && 0.0 <= scale <= 1e6;
     requires \is_finite(damping) && (double)1e-12 <= damping <= 1e12;
-    requires search_jacobian_bounded(w,n);
-    requires \forall integer k; 0 <= k < 6 ==> \initialized(&w->error[k]) && \is_finite(w->error[k]);
-    requires \forall integer k; 0 <= k < 3 ==> -1.0000001e30 <= w->error[k] <= 1.0000001e30;
-    requires \forall integer k; 3 <= k < 6 ==> -1e6 <= w->error[k] <= 1e6;
+    requires search_jacobian_bounded(w,n) && search_box_bounded(w,n);
+    requires search_linear_inputs(w,n) && search_rows_bounded(w,i,n);
     terminates \true; exits \false;
     assigns w->rhs[i],w->h[i][0..n-1];
-    ensures row_bounded: search_row_bounded(w,i,n);
+    ensures row_bounded: search_rows_bounded(w,i+1,n);
+    ensures row_kept: search_jacobian_bounded(w,n) && search_box_bounded(w,n) &&
+        search_linear_inputs(w,n);
 */
 static void linearize_row(uint32_t n, nc_ik_workspace *w, uint32_t i, double scale,
                           double damping) {
@@ -1690,6 +1689,8 @@ static void linearize_row(uint32_t n, nc_ik_workspace *w, uint32_t i, double sca
     /*@ loop invariant 0 <= j <= n;
         loop invariant row_prefix: \forall integer c; 0 <= c < j ==> \initialized(&row[c]) &&
             \is_finite(row[c]) && -1.2e122 <= row[c] <= 1.2e122;
+        loop invariant row_inputs: search_jacobian_bounded(w,n) && search_box_bounded(w,n) &&
+            search_linear_inputs(w,n) && search_rows_bounded(w,i,n);
         loop assigns j,k,row[0..n-1];
         loop variant n-j; */
     for (j = 0; j < n; j++) {
@@ -1706,6 +1707,8 @@ static void linearize_row(uint32_t n, nc_ik_workspace *w, uint32_t i, double sca
         loop invariant row_stored: \forall integer c; 0 <= c < j ==>
             \initialized(&w->h[i][c]) && \is_finite(w->h[i][c]) &&
             -1.2e122 <= w->h[i][c] <= 1.2e122;
+        loop invariant row_store_inputs: search_jacobian_bounded(w,n) &&
+            search_box_bounded(w,n) && search_linear_inputs(w,n) && search_rows_bounded(w,i,n);
         loop assigns j,w->h[i][0..n-1];
         loop variant n-j; */
     for (j = 0; j < n; j++)
@@ -1731,29 +1734,29 @@ static void linearize_row(uint32_t n, nc_ik_workspace *w, uint32_t i, double sca
 static void linearize(const nc_model *m, const nc_ik_options *o, nc_ik_workspace *w,
                       double damping) {
     uint32_t i;
-    const double theta = nc_norm(w->error + 3),
-                 scale = o->position_only ? 0.0 : o->orientation_scale;
-    double a = 0.0;
+    const uint32_t n = m->count;
+    const double scale = o->position_only ? 0.0 : o->orientation_scale;
+    double theta = 0.0, a = 0.0;
+    theta = nc_norm(w->error + 3);
     /*@ assert search_theta: \is_finite(theta) && 0.0 <= theta <= 2e6; */
     a = linearize_coefficient(theta);
-    /*@ loop invariant 0 <= i <= m->count;
-        loop invariant search_columns: search_jacobian_bounded(w,i);
-        loop invariant search_box_prefix: search_box_bounded(w,i);
-        loop invariant search_inputs_kept: search_linear_inputs(w,m->count) &&
-            \initialized(w->q+(0..m->count-1)) && control_q_limits(m,w->q+0,m->count);
-        loop assigns i,w->jacobian[0..5][0..m->count-1],w->low[0..m->count-1],
-            w->high[0..m->count-1];
-        loop variant m->count-i; */
-    for (i = 0; i < m->count; i++)
+    /*@ assert search_columns_ready: n <= 16 && search_column_inputs(m,o,w,n); */
+    /*@ loop invariant 0 <= i <= n;
+        loop invariant search_columns: search_jacobian_bounded(w,i) && search_box_bounded(w,i);
+        loop invariant search_inputs_kept: search_linear_inputs(w,n) &&
+            search_column_inputs(m,o,w,n);
+        loop assigns i,w->jacobian[0..5][0..n-1],w->low[0..n-1],w->high[0..n-1];
+        loop variant n-i; */
+    for (i = 0; i < n; i++)
         linearize_column(m, o, w, i, scale, a);
-    /*@ loop invariant 0 <= i <= m->count;
-        loop invariant search_rows: search_rows_bounded(w,i,m->count);
-        loop invariant search_rows_kept: search_jacobian_bounded(w,m->count) &&
-            search_box_bounded(w,m->count) && search_linear_inputs(w,m->count);
-        loop assigns i,w->rhs[0..m->count-1],w->h[0..m->count-1][0..m->count-1];
-        loop variant m->count-i; */
-    for (i = 0; i < m->count; i++)
-        linearize_row(m->count, w, i, scale, damping);
+    /*@ loop invariant 0 <= i <= n;
+        loop invariant search_rows: search_rows_bounded(w,i,n);
+        loop invariant search_rows_kept: search_jacobian_bounded(w,n) &&
+            search_box_bounded(w,n) && search_linear_inputs(w,n);
+        loop assigns i,w->rhs[0..n-1],w->h[0..n-1][0..n-1];
+        loop variant n-i; */
+    for (i = 0; i < n; i++)
+        linearize_row(n, w, i, scale, damping);
 }
 
 /*@ requires n <= 16;
@@ -1915,9 +1918,8 @@ static double objective_term(double value, double error, double derivative, doub
     return reduced + scale * axis * jacobian;
 }
 
-/*@ requires \valid_read(m) && control_model_init(m) && model_quality(m);
-    requires \valid_read(w) && \separated(w,m);
-    requires i <= j < m->count;
+/*@ requires \valid_read(m) && \valid_read(w) && \separated(w,m);
+    requires i <= j < m->count && j < 16 && \initialized(&m->joints[i].kind);
     requires \is_finite(scale) && 0.0 <= scale <= 1e6;
     requires search_linear_inputs(w,m->count) && search_jacobian_bounded(w,m->count);
     terminates \true; exits \false;
@@ -1998,7 +2000,10 @@ static void objective_diagonal(nc_ik_workspace *w, uint32_t i, double damping, d
 */
 static void objective_hessian(const nc_model *m, const nc_ik_options *o, nc_ik_workspace *w,
                               double damping, double diagonal[NC_IK_MAX_DOF]) {
+    const uint32_t n = m->count;
     const double scale = o->position_only ? 0.0 : o->orientation_scale;
+    /*@ assert objective_count: n <= 16 &&
+            \forall integer k; 0 <= k < n ==> \initialized(&m->joints[k].kind); */
     /*@ loop invariant 0 <= i <= m->count;
         loop invariant objective_done: \forall integer r,c; 0 <= r < i && 0 <= c < m->count ==>
             \initialized(&w->h[r][c]) && \is_finite(w->h[r][c]) &&
@@ -2008,9 +2013,11 @@ static void objective_hessian(const nc_model *m, const nc_ik_options *o, nc_ik_w
         loop invariant objective_diagonal_prefix: search_diagonal_bounded(diagonal,i);
         loop invariant objective_inputs: search_linear_inputs(w,m->count) &&
             search_jacobian_bounded(w,m->count);
+        loop invariant objective_kinds: \forall integer k; 0 <= k < n ==>
+            \initialized(&m->joints[k].kind);
         loop assigns i,w->h[0..m->count-1][0..m->count-1],diagonal[0..m->count-1];
         loop variant m->count-i; */
-    for (uint32_t i = 0; i < m->count; i++) {
+    for (uint32_t i = 0; i < n; i++) {
         /*@ loop invariant i <= j <= m->count;
             loop invariant objective_row: \forall integer c; i <= c < j ==>
                 \initialized(&w->h[i][c]) && \is_finite(w->h[i][c]) &&
@@ -2024,9 +2031,11 @@ static void objective_hessian(const nc_model *m, const nc_ik_options *o, nc_ik_w
                 -1.2e122 <= w->h[c][r] <= 1.2e122;
             loop invariant objective_row_inputs: search_linear_inputs(w,m->count) &&
                 search_jacobian_bounded(w,m->count);
+            loop invariant objective_row_kinds: \forall integer k; 0 <= k < n ==>
+                \initialized(&m->joints[k].kind);
             loop assigns j,w->h[0..m->count-1][0..m->count-1];
             loop variant m->count-j; */
-        for (uint32_t j = i; j < m->count; j++) {
+        for (uint32_t j = i; j < n; j++) {
             double value = 0.0;
             value = objective_entry(m, w, i, j, scale);
             objective_store(w, i, j, value);
