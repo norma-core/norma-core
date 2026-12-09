@@ -1,3 +1,4 @@
+use crate::cloud::enrollment::Enrollment;
 use crate::web::content_encoding;
 use bytes::Bytes;
 use http_body_util::{BodyExt, Empty, Full, combinators::BoxBody};
@@ -16,13 +17,57 @@ use tokio::net::TcpListener;
 #[folder = "../../clients/station-viewer/dist"]
 struct Asset;
 
+pub(crate) async fn send_embedded_asset(
+    mut socket: fastwebsockets::WebSocket<hyper_util::rt::TokioIo<hyper::upgrade::Upgraded>>,
+    path: &str,
+) -> anyhow::Result<()> {
+    let path = path.trim_start_matches('/');
+    let asset = match path {
+        "index.html" => Asset::get("index.html"),
+        path if !path.ends_with(".gz")
+            && ["assets/", "devices/", "libav/"]
+                .iter()
+                .any(|prefix| path.starts_with(prefix))
+            && path
+                .split('/')
+                .all(|segment| !segment.is_empty() && segment != "." && segment != "..") =>
+        {
+            Asset::get(path)
+        }
+        path if [
+            "favicon.svg",
+            "favicon.ico",
+            "logo.svg",
+            "logo_with_text.svg",
+        ]
+        .contains(&path) =>
+        {
+            Asset::get(path)
+        }
+        _ => None,
+    };
+    let data = asset
+        .as_ref()
+        .map(|asset| asset.data.as_ref())
+        .unwrap_or_default();
+    let mut payload = Vec::with_capacity(data.len() + 1);
+    payload.push(u8::from(asset.is_some()));
+    payload.extend_from_slice(data);
+    tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        socket.write_frame(fastwebsockets::Frame::binary(payload.into())),
+    )
+    .await??;
+    Ok(())
+}
+
 fn empty() -> BoxBody<Bytes, hyper::Error> {
     Empty::<Bytes>::new()
         .map_err(|never| match never {})
         .boxed()
 }
 
-fn full<T: Into<Bytes>>(chunk: T) -> BoxBody<Bytes, hyper::Error> {
+pub(super) fn full<T: Into<Bytes>>(chunk: T) -> BoxBody<Bytes, hyper::Error> {
     Full::new(chunk.into())
         .map_err(|never| match never {})
         .boxed()
@@ -31,12 +76,15 @@ fn full<T: Into<Bytes>>(chunk: T) -> BoxBody<Bytes, hyper::Error> {
 struct WebServer {
     normfs: Arc<NormFS>,
     static_path_override: Option<PathBuf>,
+    enrollment: Enrollment,
 }
 
 // Routes taken from `software/station/clients/station-viewer/src/App.tsx`.
-const SPA_ROUTE_ALLOWLIST: [&str; 4] = [
+const SPA_ROUTE_ALLOWLIST: [&str; 6] = [
     "/",
     "/history",
+    "/cloud",
+    "/cloud-setup",
     "/st3215-bus-calibration",
     "/st3215-bind-motors",
 ];
@@ -78,6 +126,9 @@ impl WebServer {
         self: Arc<Self>,
         mut req: Request<Incoming>,
     ) -> Result<Response<BoxBody<Bytes, hyper::Error>>, Box<dyn Error + Send + Sync>> {
+        if req.uri().path() == "/api/cloud-setup" {
+            return Ok(super::enrollment::handle(&self.enrollment, req).await);
+        }
         if fastwebsockets::upgrade::is_upgrade_request(&req) {
             let (response, fut) = fastwebsockets::upgrade::upgrade(&mut req)?;
             let normfs = self.normfs.clone();
@@ -245,11 +296,28 @@ pub async fn start_server(
     normfs: Arc<NormFS>,
     shutdown: Arc<AtomicBool>,
     static_path_override: Option<PathBuf>,
+    enrollment: Enrollment,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
     log::info!("WebSocket server listening on {}", listener.local_addr()?);
     let server = Arc::new(WebServer {
         normfs,
         static_path_override,
+        enrollment,
+    });
+
+    let worker = server.clone();
+    let stopping = shutdown.clone();
+    let pairing = tokio::spawn(async move {
+        while !stopping.load(Ordering::Relaxed) {
+            let delay = match worker.enrollment.advance_pairing().await {
+                Ok(()) => 5,
+                Err(error) => {
+                    log::warn!("Station pairing could not finish: {error}");
+                    30
+                }
+            };
+            tokio::time::sleep(std::time::Duration::from_secs(delay)).await;
+        }
     });
 
     loop {
@@ -287,5 +355,6 @@ pub async fn start_server(
         }
     }
 
+    pairing.abort();
     Ok(())
 }

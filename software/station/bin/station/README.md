@@ -403,18 +403,13 @@ Values above `5s` are taken as `5s`, so the viewer can still decode a chain in
 time. Each file still opens on a keyframe.
 
 ```yaml
-# Optional: S3-compatible cloud offload, on once a bucket is set here or in the
-# environment. Without a bucket station warns once and keeps queues on disk
-# (durable) or in memory only (cloud-only); a bucket without an endpoint is an
-# error. Durable mode starts without a network and uploads once the link is up;
-# cloud-only with a bucket also needs it reachable and accepting its keys at
-# startup, as opening a queue lists it (until NormFS 0.4.2). cloud-only uploads
-# the open pages every minute, so a slow queue lands within a minute rather than
-# once a 4 MiB page fills; there --max-queue-disk-size bounds NormFS's own
-# normfs/system, the one queue it keeps on disk. --normfs-persistence-mode
-# memory-only keeps every queue but normfs/system in memory and ignores this
-# section, exclude included, so the bucket can be turned off for a run without
-# editing it.
+# Optional S3-compatible upload destination, used when Cloud upload is disabled.
+# Without an available destination, durable mode keeps writing locally and
+# cloud-only mode keeps new records in memory. Cloud-only mode flushes open
+# pages every minute so a sparse queue can upload without filling a 4 MiB page.
+# In cloud-only and memory-only, --max-queue-disk-size applies to NormFS's own
+# normfs/system, the one queue those modes keep on disk.
+# Memory-only ignores the storage section, including exclusions.
 cloud-offload:
   bucket: "my-robot-data"  # leave empty to use env: AWS_S3_BUCKET
   region: "us-east-1"  # leave empty to use env: AWS_REGION
@@ -426,16 +421,14 @@ cloud-offload:
     - "*/hikmicro-thermal/*"
 ```
 
-`exclude` lists queues that are not uploaded. Each entry must be one of the
-patterns in station's queue rules (`queue_settings` in `src/main.rs`), such as
-`*video/*` (camera frames, but not `usbvideo/tx`) or `*/hikmicro-thermal/*`; any
-other entry stops station with an error naming it. The queues of a listed
-pattern keep their page settings. In durable mode they stay on the local disk,
-capped by `--max-queue-disk-size` like queues without a bucket, so their oldest
-files are deleted. In cloud-only mode they are kept in memory only: the live
-view works, nothing is stored or uploaded. Use it for queues too large for the
-uplink, such as camera and thermal frames on LTE, and for the commands and tx
-queues, so that driving never waits for the bucket.
+`exclude` lists queue rules to keep off the active bucket. Use one of the
+patterns in `queue_rules` in `src/main.rs`. For example, `*video/*` excludes
+camera frames while the more specific `usbvideo/tx` rule stays enabled. An
+unknown pattern rejects the settings. Queues keep their page settings when
+the list changes. Excluded durable queues write to local disk. The ordinary
+disk cap applies to queues that have always been excluded. For queues that
+previously uploaded, cleanup protects files that may still be pending. In
+cloud-only mode, excluded queues use bounded memory for the live view.
 
 ## 🌐 Web Interface
 
@@ -519,3 +512,97 @@ including the built-in camera filter.
 ## 📖 License
 
 MIT - See [LICENSE](LICENSE)
+
+## NormaCore Cloud connection
+
+Open `/cloud/` on Station, enter its name, choose whether to enable workspace
+storage and select **Get pairing code**. On the linked NormaCore Cloud page,
+sign in using any enabled method and enter the ten-character code within ten
+minutes. Review the station ID, requested access and selected workspace, then
+choose **Approve station**. Station checks for approval every five seconds and
+saves its station-scoped credential, including after a Station restart.
+The setup tab can be closed once the code is available. **Cancel and get a new code** drops a code that was denied or can no longer be approved. To release the device, a workspace owner chooses **Unlink station** in its Cloud details. After reconnecting to Cloud and confirming the release, Station clears the old Cloud setting and offers pairing again. The relay starts as soon as setup saves the
+settings. In durable and cloud-only modes, setup also activates the validated
+upload destination for queues that are already running.
+
+For setup using the alternative **Use an email code** option, if Station loses the token response, use **Resume setup**. The station saves the
+original request next to its configuration with private file permissions and
+recovers for up to 23 hours. If recovery expires, check and revoke any token
+issued for that setup in Cloud, then select **Start setup again**.
+
+Station maintains an outbound WebSocket to NormaCore Cloud. Existing installations
+can also configure the same settings directly in YAML:
+
+```yaml
+cloud:
+  origin: https://cloud.normacore.dev
+  token: <saved API token>
+  name: Workshop station
+  upload: true
+  exclude: []
+```
+
+The token needs **Station read-write** permission and must be bound to this
+station’s relay ID. Registration assigns the station
+to the token's team and proves ownership with the station's ML-DSA-65 key;
+keep the station data directory when restarting. Optional `upload: true` also
+requires the token's **Storage** permission. It uploads through
+`/s/storage/v1/` using that same token, without S3 gateway credentials. Protect
+the local YAML file as a credential. The token is omitted from diagnostic output.
+
+`upload` defaults to false. With upload enabled, the existing durable/cloud-only
+persistence and queue exclusion rules apply. Memory-only mode never uploads.
+Cloud storage takes priority when `cloud.upload` is enabled. Otherwise the
+station uses its configured S3 backend. Cloud and S3 endpoints require HTTPS.
+A trailing slash is added to the S3 base URL when needed.
+Existing local TCP/WebSocket access and legacy S3 configurations keep working.
+
+Saving or releasing the Cloud setting rewrites the YAML file: comments and
+formatting are not kept, and the file becomes readable by its owner only.
+After a release, durable queues that uploaded keep their pending files on disk
+beyond the disk target until an upload destination is configured again.
+
+Station checks saved YAML changes every few seconds. Rejected settings are
+checked again after six seconds, then at doubling intervals up to a minute; an
+edit is checked at once. A new
+destination must support create-only writes, reads and listings. Station tests
+those operations using one empty object per instance and destination. Failed
+checks leave the active upload destination and relay usable. Already attempted
+uploads finish on their original destination, and later files go to the
+replacement. Earlier files may remain at the old destination. Local disk cleanup
+keeps pending files until their remote copies are verified and retains the latest
+local store file per queue for ID recovery. The disk target may be exceeded while
+uploads are pending.
+
+Cloud-only queues keep entries in memory while uploads are disabled, and can
+start uploading without reopening the queue. Files already accepted for upload
+finish when their destination is available. Queue exclusions also reload. An
+excluded queue keeps new entries in memory in cloud-only mode and on local disk
+in durable mode. Durable queues that previously allowed uploads can exceed
+their disk target while files are pending. With memory-only persistence, saved
+relay credentials can change live while storage stays in memory.
+
+Other applications connect to `wss://cloud.normacore.dev/stations/<station-id>`
+with `Authorization: Bearer <their saved API token>`. The relay ID is derived from the station’s ML-DSA public key and appears as 64
+lowercase hexadecimal characters in the cloud station list. NormFS still uses
+its existing instance ID for local queues and stored files.
+Client tokens must belong to the same team and have Station read-only or
+read-write permission. These sockets carry the normal binary NormFS protocol;
+cloud rejects write messages on read-only connections. The browser station
+viewer, whose WebSocket API cannot set that header, is opened from the
+station's page in Cloud instead.
+
+Station reconnects after transport failures with backoff from one to thirty
+seconds. Registration retries reuse the exact signed request and transaction UUID
+for up to 23 hours. After that, Station signs a fresh request and continues retrying.
+Complete registration errors or revoked control access stop
+cloud connection attempts. A valid replacement credential saved in YAML starts a
+new relay connection, and a rejected credential leaves the current connection
+running.
+Losing the control connection closes its data channels. Reconnection does not
+replay NormFS commands, and local station operation continues while cloud is down.
+Use HTTPS outside a trusted local test network; certificate validation is enabled.
+
+The cloud client schema in `protobufs/cloud/station.proto` is the consumed subset
+of NormaCore Cloud's public registration and relay contracts. Its field IDs and
+result values come from those contracts; it does not define a second server API.
