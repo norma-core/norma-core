@@ -21,21 +21,34 @@
         \is_finite(\round_double(\NearestEven,a/p)) &&
         \abs(\round_double(\NearestEven,a/p)) <= bound;
 */
-/*@ predicate ldl_done{L}(double (*f)[16], double *y, integer count, integer k) =
-        (\forall integer t,s; 0 <= s < k && s < t < count ==> \initialized(&f[t][s]) &&
-            \is_finite(f[t][s]) && -1.0000001e85 <= f[t][s] <= 1.0000001e85) &&
-        (\forall integer s; 0 <= s < k ==> \initialized(&f[s][s]) && \is_finite(f[s][s]) &&
-            0.0 < f[s][s] <= 1.0000001e130 && \initialized(&y[s]) && \is_finite(y[s]) &&
-            -1e200 <= y[s] <= 1e200);
-    predicate ldl_open_rows{L}(double (*f)[16], integer from, integer count, integer k, real grow) =
-        \forall integer t,s; k <= s <= t && from <= t < count ==> \initialized(&f[t][s]) &&
-            \is_finite(f[t][s]) && -1.0000001e130 - grow <= f[t][s] <= 1.0000001e130 + grow;
-    predicate ldl_open_rhs{L}(double *y, integer from, integer count, real grow) =
-        \forall integer t; from <= t < count ==> \initialized(&y[t]) && \is_finite(y[t]) &&
-            -1.7e137 - grow <= y[t] <= 1.7e137 + grow;
-    predicate ldl_column_scaled{L}(double (*f)[16], integer from, integer to, integer k) =
-        \forall integer t; from <= t < to ==> \initialized(&f[t][k]) && \is_finite(f[t][k]) &&
-            -1.0000001e85 <= f[t][k] <= 1.0000001e85;
+/* The factor and the forward values share one object, so their cells are
+ * distinct fields and need no separation argument. */
+typedef struct {
+    double factor[NC_IK_MAX_DOF][NC_IK_MAX_DOF];
+    double y[NC_IK_MAX_DOF];
+} box_system;
+
+/*@ predicate ldl_lower{L}(box_system *d, integer count, integer k) =
+        \forall integer t,s; 0 <= s < k && s < t < count ==> \initialized(&d->factor[t][s]) &&
+            \is_finite(d->factor[t][s]) && -1.0000001e85 <= d->factor[t][s] <= 1.0000001e85;
+    predicate ldl_pivots{L}(box_system *d, integer k) =
+        \forall integer s; 0 <= s < k ==> \initialized(&d->factor[s][s]) &&
+            \is_finite(d->factor[s][s]) && 0.0 < d->factor[s][s] <= 1.0000001e130;
+    predicate ldl_forward{L}(box_system *d, integer k) =
+        \forall integer s; 0 <= s < k ==> \initialized(&d->y[s]) && \is_finite(d->y[s]) &&
+            -1e200 <= d->y[s] <= 1e200;
+    predicate ldl_done{L}(box_system *d, integer count, integer k) =
+        ldl_lower(d,count,k) && ldl_pivots(d,k) && ldl_forward(d,k);
+    predicate ldl_open_rows{L}(box_system *d, integer from, integer count, integer k, real grow) =
+        \forall integer t,s; k <= s <= t && from <= t < count ==>
+            \initialized(&d->factor[t][s]) && \is_finite(d->factor[t][s]) &&
+            -1.0000001e130 - grow <= d->factor[t][s] <= 1.0000001e130 + grow;
+    predicate ldl_open_rhs{L}(box_system *d, integer from, integer count, real grow) =
+        \forall integer t; from <= t < count ==> \initialized(&d->y[t]) && \is_finite(d->y[t]) &&
+            -1.7e137 - grow <= d->y[t] <= 1.7e137 + grow;
+    predicate ldl_column_scaled{L}(box_system *d, integer from, integer to, integer k) =
+        \forall integer t; from <= t < to ==> \initialized(&d->factor[t][k]) &&
+            \is_finite(d->factor[t][k]) && -1.0000001e85 <= d->factor[t][k] <= 1.0000001e85;
 */
 
 /*@ requires 1 <= n <= 16;
@@ -89,53 +102,6 @@ static uint32_t free_gather(uint32_t n, const nc_ik_workspace *w, const int acti
 */
 static double form_term(double rhs, double entry, double step) {
     return rhs - entry * step;
-}
-
-/*@ requires 1 <= n <= 16 && count <= n;
-    requires \valid_read(w) && \valid_read(active+(0..15)) && \valid_read(indices+(0..15));
-    requires \valid(factor+(0..15)) && \valid(y+(0..15));
-    requires \separated(factor+(0..15),y+(0..15),w,active+(0..15),indices+(0..15));
-    requires \separated(y+(0..15),w,active+(0..15),indices+(0..15));
-    requires \initialized(active+(0..n-1));
-    requires \forall integer t; 0 <= t < 16 ==> \initialized(&indices[t]) && 0 <= indices[t] < n;
-    requires \forall integer i; 0 <= i < n ==> \initialized(&w->step[i]) &&
-        \is_finite(w->step[i]) && -1e6 <= w->step[i] <= 1e6;
-    requires \forall integer i; 0 <= i < n ==> \initialized(&w->rhs[i]) &&
-        \is_finite(w->rhs[i]) && -1.0000001e130 <= w->rhs[i] <= 1.0000001e130;
-    requires \forall integer i,j; 0 <= i < n && 0 <= j < n ==> \initialized(&w->h[i][j]) &&
-        \is_finite(w->h[i][j]) && -1.0000001e130 <= w->h[i][j] <= 1.0000001e130;
-    terminates \true; exits \false;
-    assigns factor[0..count-1][0..count-1],y[0..count-1];
-    ensures form_rows: ldl_open_rows(factor,0,count,0,0);
-    ensures form_rhs: ldl_open_rhs(y,0,count,0);
-*/
-static void free_form(uint32_t n, uint32_t count, const nc_ik_workspace *w,
-                      const int active[NC_IK_MAX_DOF], const uint32_t indices[NC_IK_MAX_DOF],
-                      double factor[][NC_IK_MAX_DOF], double y[NC_IK_MAX_DOF]) {
-    uint32_t i, j;
-    /*@ loop invariant 0 <= i <= count;
-        loop invariant ldl_open_rows(factor,0,i,0,0) && ldl_open_rhs(y,0,i,0);
-        loop assigns i,j,factor[0..count-1][0..count-1],y[0..count-1];
-        loop variant count-i; */
-    for (i = 0; i < count; i++) {
-        const uint32_t row = indices[i];
-        double rhs = w->rhs[row];
-        /*@ loop invariant 0 <= j <= n;
-            loop invariant \is_finite(rhs) && -1.0000001e130 - j*1.01e136 <= rhs <= 1.0000001e130 + j*1.01e136;
-            loop assigns j,rhs;
-            loop variant n-j; */
-        for (j = 0; j < n; j++)
-            if (active[j])
-                rhs = form_term(rhs, w->h[row][j], w->step[j]);
-        y[i] = rhs;
-        /*@ loop invariant 0 <= j <= i+1;
-            loop invariant \forall integer s; 0 <= s < j ==> \initialized(&factor[i][s]) &&
-                \is_finite(factor[i][s]) && -1.0000001e130 <= factor[i][s] <= 1.0000001e130;
-            loop assigns j,factor[i][0..i];
-            loop variant i+1-j; */
-        for (j = 0; j <= i; j++)
-            factor[i][j] = w->h[row][indices[j]];
-    }
 }
 
 /*@ requires \valid(cell) && \valid(rhs) && \separated(cell,rhs);
@@ -236,120 +202,116 @@ static double back_term(double value, double lower, double solved) {
     return value - lower * solved;
 }
 
-/*@ requires k < count <= 16;
-    requires \valid(factor+(0..15)) && \valid(y+(0..15)) && \separated(factor+(0..15),y+(0..15));
+/*@ requires k < count <= 16 && \valid(d);
     requires \is_finite(pivot) && 0.0 < pivot <= 1.0000001e130;
-    requires \initialized(&y[k]) && \is_finite(y[k]) && -1e200 <= y[k] <= 1e200;
-    requires ldl_open_rows(factor,k+1,count,k,k*1.01e300) && ldl_open_rhs(y,k+1,count,k*1.01e285);
-    requires ldl_done(factor,y,count,k) && \initialized(&factor[k][k]);
+    requires \initialized(&d->y[k]) && \is_finite(d->y[k]) && -1e200 <= d->y[k] <= 1e200;
+    requires ldl_open_rows(d,k+1,count,k,k*1.01e300) && ldl_open_rhs(d,k+1,count,k*1.01e285);
+    requires ldl_done(d,count,k) && \initialized(&d->factor[k][k]);
     terminates \true; exits \false;
-    assigns factor[k+1..count-1][k],y[k+1..count-1];
+    assigns d->factor[k+1..count-1][k],d->y[k+1..count-1];
     ensures scale_status: \result == 0 || \result == 1;
-    ensures scale_column: \result == 1 ==> ldl_column_scaled(factor,k+1,count,k);
-    ensures scale_rhs: \result == 1 ==> ldl_open_rhs(y,k+1,count,(k+1)*1.01e285);
-    ensures scale_rest: ldl_open_rows(factor,k+1,count,k+1,k*1.01e300);
-    ensures scale_prefix: ldl_done(factor,y,count,k) && \initialized(&factor[k][k]) &&
-        factor[k][k] == \old(factor[k][k]) && \initialized(&y[k]) && y[k] == \old(y[k]);
+    ensures scale_column: \result == 1 ==> ldl_column_scaled(d,k+1,count,k);
+    ensures scale_rhs: \result == 1 ==> ldl_open_rhs(d,k+1,count,(k+1)*1.01e285);
+    ensures scale_rest: ldl_open_rows(d,k+1,count,k+1,k*1.01e300);
+    ensures scale_prefix: ldl_done(d,count,k) && \initialized(&d->factor[k][k]) &&
+        d->factor[k][k] == \old(d->factor[k][k]) && \initialized(&d->y[k]) &&
+        d->y[k] == \old(d->y[k]);
 */
-static int free_scale(uint32_t count, uint32_t k, double pivot, double factor[][NC_IK_MAX_DOF],
-                      double y[NC_IK_MAX_DOF]) {
-    const double source = y[k];
+static int free_scale(uint32_t count, uint32_t k, double pivot, box_system *d) {
+    const double source = d->y[k];
     uint32_t i;
     /*@ loop invariant k+1 <= i <= count;
-        loop invariant ldl_column_scaled(factor,k+1,i,k);
-        loop invariant scale_kept: ldl_open_rows(factor,k+1,count,k+1,k*1.01e300);
-        loop invariant scale_prefix: ldl_done(factor,y,count,k) && \initialized(&factor[k][k]) &&
-            factor[k][k] == \at(factor[k][k],Pre) && \initialized(&y[k]) && y[k] == \at(y[k],Pre);
-        loop invariant ldl_open_rhs(y,k+1,i,(k+1)*1.01e285) && ldl_open_rhs(y,i,count,k*1.01e285);
-        loop invariant \forall integer t; i <= t < count ==> \initialized(&factor[t][k]) &&
-            \is_finite(factor[t][k]) && -1.0000001e130 - k*1.01e300 <= factor[t][k] <= 1.0000001e130 + k*1.01e300;
-        loop assigns i,factor[k+1..count-1][k],y[k+1..count-1];
+        loop invariant ldl_column_scaled(d,k+1,i,k);
+        loop invariant scale_kept: ldl_open_rows(d,k+1,count,k+1,k*1.01e300);
+        loop invariant scale_prefix: ldl_done(d,count,k) && \initialized(&d->factor[k][k]) &&
+            d->factor[k][k] == \at(d->factor[k][k],Pre) && \initialized(&d->y[k]) &&
+            d->y[k] == \at(d->y[k],Pre);
+        loop invariant ldl_open_rhs(d,k+1,i,(k+1)*1.01e285) && ldl_open_rhs(d,i,count,k*1.01e285);
+        loop invariant \forall integer t; i <= t < count ==> \initialized(&d->factor[t][k]) &&
+            \is_finite(d->factor[t][k]) &&
+            -1.0000001e130 - k*1.01e300 <= d->factor[t][k] <= 1.0000001e130 + k*1.01e300;
+        loop assigns i,d->factor[k+1..count-1][k],d->y[k+1..count-1];
         loop variant count-i; */
     for (i = k + 1u; i < count; i++) {
-        if (!scale_entry(pivot, source, &factor[i][k], &y[i]))
+        if (!scale_entry(pivot, source, &d->factor[i][k], &d->y[i]))
             return 0;
     }
     return 1;
 }
 
-/*@ requires k < i < 16;
-    requires \valid(factor+(0..15));
+/*@ requires k < i < 16 && \valid(d);
     requires \is_finite(pivot) && 0.0 < pivot <= 1.0000001e130;
-    requires ldl_column_scaled(factor,k+1,i+1,k);
-    requires ldl_open_rows(factor,k+1,i,k+1,(k+1)*1.01e300);
-    requires \forall integer s; k < s <= i ==> \initialized(&factor[i][s]) &&
-        \is_finite(factor[i][s]) && -1.0000001e130 - k*1.01e300 <= factor[i][s] <= 1.0000001e130 + k*1.01e300;
+    requires ldl_column_scaled(d,k+1,i+1,k);
+    requires ldl_open_rows(d,k+1,i,k+1,(k+1)*1.01e300);
+    requires \forall integer s; k < s <= i ==> \initialized(&d->factor[i][s]) &&
+        \is_finite(d->factor[i][s]) &&
+        -1.0000001e130 - k*1.01e300 <= d->factor[i][s] <= 1.0000001e130 + k*1.01e300;
     terminates \true; exits \false;
-    assigns factor[i][k+1..i];
-    ensures update_rows: ldl_open_rows(factor,k+1,i+1,k+1,(k+1)*1.01e300);
-    ensures update_row: \forall integer s; k < s <= i ==> \initialized(&factor[i][s]) &&
-        \is_finite(factor[i][s]) &&
-        -1.0000001e130 - (k+1)*1.01e300 <= factor[i][s] <= 1.0000001e130 + (k+1)*1.01e300;
+    assigns d->factor[i][k+1..i];
+    ensures update_rows: ldl_open_rows(d,k+1,i+1,k+1,(k+1)*1.01e300);
 */
-static void free_update_row(uint32_t k, uint32_t i, double pivot, double factor[][NC_IK_MAX_DOF]) {
-    const double lower = factor[i][k];
+static void free_update_row(uint32_t k, uint32_t i, double pivot, box_system *d) {
+    const double lower = d->factor[i][k];
     uint32_t j;
     if (i > k + 1u) {
-        const double weighted = update_weight(lower, pivot);
+        double weighted = 0.0;
+        weighted = update_weight(lower, pivot);
         /*@ loop invariant k+1 <= j <= i;
-            loop invariant \forall integer s; k < s < j ==> \initialized(&factor[i][s]) &&
-                \is_finite(factor[i][s]) &&
-                -1.0000001e130 - (k+1)*1.01e300 <= factor[i][s] <= 1.0000001e130 + (k+1)*1.01e300;
+            loop invariant update_done: \forall integer s; k < s < j ==>
+                \initialized(&d->factor[i][s]) && \is_finite(d->factor[i][s]) &&
+                -1.0000001e130 - (k+1)*1.01e300 <= d->factor[i][s] <= 1.0000001e130 + (k+1)*1.01e300;
             loop invariant update_pending: \forall integer s; j <= s <= i ==>
-                \initialized(&factor[i][s]) && \is_finite(factor[i][s]) &&
-                -1.0000001e130 - k*1.01e300 <= factor[i][s] <= 1.0000001e130 + k*1.01e300;
-            loop invariant update_column: ldl_column_scaled(factor,k+1,i+1,k);
-            loop assigns j,factor[i][k+1..i-1];
+                \initialized(&d->factor[i][s]) && \is_finite(d->factor[i][s]) &&
+                -1.0000001e130 - k*1.01e300 <= d->factor[i][s] <= 1.0000001e130 + k*1.01e300;
+            loop invariant update_column: ldl_column_scaled(d,k+1,i+1,k);
+            loop invariant update_earlier: ldl_open_rows(d,k+1,i,k+1,(k+1)*1.01e300);
+            loop assigns j,d->factor[i][k+1..i-1];
             loop variant i-j; */
         for (j = k + 1u; j < i; j++)
-            update_cell(weighted, factor[j][k], &factor[i][j]);
+            update_cell(weighted, d->factor[j][k], &d->factor[i][j]);
     }
-    update_diagonal(lower, pivot, &factor[i][i]);
+    update_diagonal(lower, pivot, &d->factor[i][i]);
 }
 
 /* Right-looking LDL: every cell still receives k=0,1,... updates
  * in the original order. Diagonal products keep (L*L)*D, while
  * off-diagonal products keep (L*D)*L. No reassociation or FMA. */
-/*@ requires k < count <= 16;
-    requires \valid(factor+(0..15)) && \valid(y+(0..15)) && \separated(factor+(0..15),y+(0..15));
-    requires ldl_done(factor,y,count,k) && ldl_open_rows(factor,k,count,k,k*1.01e300) &&
-        ldl_open_rhs(y,k,count,k*1.01e285);
+/*@ requires k < count <= 16 && \valid(d);
+    requires ldl_done(d,count,k) && ldl_open_rows(d,k,count,k,k*1.01e300) &&
+        ldl_open_rhs(d,k,count,k*1.01e285);
     terminates \true; exits \false;
-    assigns factor[0..15][0..15],y[0..15];
+    assigns d->factor[0..15][0..15],d->y[0..15];
     ensures column_status: \result == 0 || \result == 1;
-    ensures column_done: \result == 1 ==> ldl_done(factor,y,count,k+1) &&
-        ldl_open_rows(factor,k+1,count,k+1,(k+1)*1.01e300) &&
-        ldl_open_rhs(y,k+1,count,(k+1)*1.01e285);
+    ensures column_done: \result == 1 ==> ldl_done(d,count,k+1) &&
+        ldl_open_rows(d,k+1,count,k+1,(k+1)*1.01e300) && ldl_open_rhs(d,k+1,count,(k+1)*1.01e285);
 */
-static int free_column(uint32_t count, uint32_t k, double factor[][NC_IK_MAX_DOF],
-                       double y[NC_IK_MAX_DOF]) {
-    const double pivot = factor[k][k];
+static int free_column(uint32_t count, uint32_t k, box_system *d) {
+    const double pivot = d->factor[k][k];
     uint32_t i;
-    if (!(pivot > 0.0) || !(pivot <= BOX_PIVOT) || !(fabs(y[k]) <= BOX_Y))
+    if (!(pivot > 0.0) || !(pivot <= BOX_PIVOT) || !(fabs(d->y[k]) <= BOX_Y))
         return 0;
-    if (!free_scale(count, k, pivot, factor, y))
+    if (!free_scale(count, k, pivot, d))
         return 0;
     /*@ loop invariant k+1 <= i <= count;
-        loop invariant ldl_column_scaled(factor,k+1,count,k);
-        loop invariant column_kept: ldl_done(factor,y,count,k) && factor[k][k] == pivot &&
-            \initialized(&factor[k][k]) && \initialized(&y[k]) && \is_finite(y[k]) &&
-            -1e200 <= y[k] <= 1e200;
-        loop invariant ldl_open_rows(factor,k+1,i,k+1,(k+1)*1.01e300);
-        loop invariant ldl_open_rows(factor,i,count,k+1,k*1.01e300);
-        loop invariant column_rhs: ldl_open_rhs(y,k+1,count,(k+1)*1.01e285);
-        loop assigns i,factor[k+1..count-1][k+1..count-1];
+        loop invariant ldl_column_scaled(d,k+1,count,k);
+        loop invariant column_kept: ldl_done(d,count,k) && d->factor[k][k] == pivot &&
+            \initialized(&d->factor[k][k]) && \initialized(&d->y[k]) && \is_finite(d->y[k]) &&
+            -1e200 <= d->y[k] <= 1e200;
+        loop invariant ldl_open_rows(d,k+1,i,k+1,(k+1)*1.01e300);
+        loop invariant ldl_open_rows(d,i,count,k+1,k*1.01e300);
+        loop invariant column_rhs: ldl_open_rhs(d,k+1,count,(k+1)*1.01e285);
+        loop assigns i,d->factor[k+1..count-1][k+1..count-1];
         loop variant count-i; */
     for (i = k + 1u; i < count; i++)
-        free_update_row(k, i, pivot, factor);
+        free_update_row(k, i, pivot, d);
     return 1;
 }
 
 /*@ requires 1 <= n <= 16 && count <= n;
-    requires \valid(factor+(0..15)) && \valid(y+(0..15)) && \valid_read(indices+(0..15));
-    requires \valid(candidate+(0..15));
-    requires \separated(candidate+(0..15),factor+(0..15),y+(0..15),indices+(0..15));
+    requires \valid_read(d) && \valid_read(indices+(0..15)) && \valid(candidate+(0..15));
+    requires \separated(candidate+(0..15),d,indices+(0..15));
     requires \forall integer t; 0 <= t < 16 ==> \initialized(&indices[t]) && 0 <= indices[t] < n;
-    requires ldl_done(factor,y,count,count);
+    requires ldl_done(d,count,count);
     requires \forall integer t; 0 <= t < n ==> \initialized(&candidate[t]) &&
         \is_finite(candidate[t]) && -1.1e150 <= candidate[t] <= 1.1e150;
     terminates \true; exits \false;
@@ -358,23 +320,22 @@ static int free_column(uint32_t count, uint32_t k, double factor[][NC_IK_MAX_DOF
     ensures back_solution: \forall integer t; 0 <= t < n ==> \initialized(&candidate[t]) &&
         \is_finite(candidate[t]) && -1.1e150 <= candidate[t] <= 1.1e150;
 */
-static int free_back(uint32_t n, uint32_t count, double factor[][NC_IK_MAX_DOF],
-                     const double y[NC_IK_MAX_DOF], const uint32_t indices[NC_IK_MAX_DOF],
-                     double candidate[NC_IK_MAX_DOF]) {
+static int free_back(uint32_t n, uint32_t count, const box_system *d,
+                     const uint32_t indices[NC_IK_MAX_DOF], double candidate[NC_IK_MAX_DOF]) {
     uint32_t i, j;
     (void)n;
     /*@ loop invariant 0 <= i <= count;
-        loop invariant back_factor: ldl_done(factor,y,count,count);
+        loop invariant back_factor: ldl_done(d,count,count);
         loop invariant \forall integer t; 0 <= t < n ==> \initialized(&candidate[t]) &&
             \is_finite(candidate[t]) && -1.1e150 <= candidate[t] <= 1.1e150;
         loop assigns i,j,candidate[0..n-1];
         loop variant i; */
     for (i = count; i > 0; i--) {
         const uint32_t row = i - 1u;
-        const double diagonal = factor[row][row];
+        const double diagonal = d->factor[row][row];
         /*@ assert back_diagonal: \is_finite(diagonal) && 0.0 < diagonal <= 1.0000001e130; */
         double value;
-        if (!back_start(y[row], diagonal, &value))
+        if (!back_start(d->y[row], diagonal, &value))
             return 0;
         /*@ loop invariant i <= j <= count;
             loop invariant \is_finite(value) &&
@@ -382,7 +343,7 @@ static int free_back(uint32_t n, uint32_t count, double factor[][NC_IK_MAX_DOF],
             loop assigns j,value;
             loop variant count-j; */
         for (j = i; j < count; j++)
-            value = back_term(value, factor[j][row], candidate[indices[j]]);
+            value = back_term(value, d->factor[j][row], candidate[indices[j]]);
         if (!(fabs(value) <= BOX_V))
             return 0;
         candidate[indices[row]] = value;
@@ -410,24 +371,50 @@ static int free_back(uint32_t n, uint32_t count, double factor[][NC_IK_MAX_DOF],
 */
 static int solve_free(uint32_t n, const nc_ik_workspace *w, const int active[NC_IK_MAX_DOF],
                       double candidate[NC_IK_MAX_DOF]) {
-    double factor[NC_IK_MAX_DOF][NC_IK_MAX_DOF], y[NC_IK_MAX_DOF];
-    uint32_t indices[NC_IK_MAX_DOF], count = 0, k;
+    box_system system;
+    uint32_t indices[NC_IK_MAX_DOF], count = 0, i, j, k;
     int solved = 0;
     /* Initialized before each call so that WP sees the stored result as initialized. */
     count = free_gather(n, w, active, candidate, indices);
-    free_form(n, count, w, active, indices, factor, y);
+    /* Formed here rather than in a helper: system is a local, so WP knows that
+     * writing it cannot change *w. */
+    /*@ loop invariant 0 <= i <= count;
+        loop invariant ldl_open_rows(&system,0,i,0,0) && ldl_open_rhs(&system,0,i,0);
+        loop assigns i,j,system;
+        loop variant count-i; */
+    for (i = 0; i < count; i++) {
+        const uint32_t row = indices[i];
+        double rhs = w->rhs[row];
+        /*@ loop invariant 0 <= j <= n;
+            loop invariant \is_finite(rhs) &&
+                -1.0000001e130 - j*1.01e136 <= rhs <= 1.0000001e130 + j*1.01e136;
+            loop assigns j,rhs;
+            loop variant n-j; */
+        for (j = 0; j < n; j++)
+            if (active[j])
+                rhs = form_term(rhs, w->h[row][j], w->step[j]);
+        system.y[i] = rhs;
+        /*@ loop invariant 0 <= j <= i+1;
+            loop invariant \forall integer s; 0 <= s < j ==> \initialized(&system.factor[i][s]) &&
+                \is_finite(system.factor[i][s]) &&
+                -1.0000001e130 <= system.factor[i][s] <= 1.0000001e130;
+            loop assigns j,system.factor[i][0..i];
+            loop variant i+1-j; */
+        for (j = 0; j <= i; j++)
+            system.factor[i][j] = w->h[row][indices[j]];
+    }
     /*@ loop invariant 0 <= k <= count;
-        loop invariant ldl_done(&factor[0],&y[0],count,k) &&
-            ldl_open_rows(&factor[0],k,count,k,k*1.01e300) && ldl_open_rhs(&y[0],k,count,k*1.01e285);
+        loop invariant ldl_done(&system,count,k) && ldl_open_rows(&system,k,count,k,k*1.01e300) &&
+            ldl_open_rhs(&system,k,count,k*1.01e285);
         loop invariant solve_candidate: \forall integer t; 0 <= t < n ==>
             \initialized(&candidate[t]) && \is_finite(candidate[t]) &&
             -1.1e150 <= candidate[t] <= 1.1e150;
-        loop assigns k,factor[0..15][0..15],y[0..15];
+        loop assigns k,system;
         loop variant count-k; */
     for (k = 0; k < count; k++)
-        if (!free_column(count, k, factor, y))
+        if (!free_column(count, k, &system))
             return 0;
-    solved = free_back(n, count, factor, y, indices, candidate);
+    solved = free_back(n, count, &system, indices, candidate);
     return solved;
 }
 
@@ -443,6 +430,26 @@ static int solve_free(uint32_t n, const nc_ik_workspace *w, const int active[NC_
         \forall integer t; 0 <= t < n ==> \initialized(&w->step[t]) &&
             \is_finite(w->step[t]) && w->low[t] <= w->step[t] <= w->high[t];
 */
+
+/*@ requires \is_finite(rhs) && \is_finite(low) && \is_finite(high);
+    terminates \true; exits \false;
+    assigns \nothing;
+    ensures entry_valid: \result == 0 || \result == 1;
+    ensures entry_bounds: \result == 1 ==> -1.0000001e130 <= rhs <= 1.0000001e130 &&
+        -1e6 <= low <= 0.0 && 0.0 <= high <= 1e6;
+*/
+static int box_entry_valid(double rhs, double low, double high) {
+    return !(!(fabs(rhs) <= 1e130) || !(low >= -1e6) || !(high <= 1e6) || low > 0.0 || high < 0.0);
+}
+
+/*@ requires \is_finite(low) && \is_finite(high) && low <= 0.0 <= high;
+    terminates \true; exits \false;
+    assigns \nothing;
+    ensures initial_step: \is_finite(\result) && low <= \result <= high;
+*/
+static double box_initial_step(int side, double low, double high) {
+    return side == -1 ? low : side == 1 ? high : 0.0;
+}
 
 /*@ requires \is_finite(low) && \is_finite(high);
     terminates \true; exits \false;
@@ -479,19 +486,20 @@ static int box_initial(double low, double high, int hint) {
 static int box_start(uint32_t n, nc_ik_workspace *w, const int guess[NC_IK_MAX_DOF],
                      int active[NC_IK_MAX_DOF]) {
     uint32_t i, j;
+    double initial = 0.0;
     /*@ loop invariant 0 <= i <= n;
         loop invariant box_checked(w,i) && box_feasible(w,i);
         loop invariant \forall integer t; i <= t < n ==> \initialized(&w->rhs[t]) &&
             \is_finite(w->rhs[t]);
         loop invariant \initialized(active+(0..15));
-        loop assigns i,j,active[0..n-1],w->step[0..n-1];
+        loop assigns i,j,initial,active[0..n-1],w->step[0..n-1];
         loop variant n-i; */
     for (i = 0; i < n; i++) {
-        if (!(fabs(w->rhs[i]) <= 1e130) || !(w->low[i] >= -1e6) || !(w->high[i] <= 1e6) ||
-            w->low[i] > 0.0 || w->high[i] < 0.0)
+        if (!box_entry_valid(w->rhs[i], w->low[i], w->high[i]))
             return 0;
         active[i] = box_initial(w->low[i], w->high[i], guess ? guess[i] : 0);
-        w->step[i] = active[i] == -1 ? w->low[i] : active[i] == 1 ? w->high[i] : 0.0;
+        initial = box_initial_step(active[i], w->low[i], w->high[i]);
+        w->step[i] = initial;
         /*@ loop invariant 0 <= j <= n;
             loop invariant \forall integer s; 0 <= s < j ==>
                 -1.0000001e130 <= w->h[i][s] <= 1.0000001e130;
@@ -524,6 +532,7 @@ static int box_side(double target, double low, double high, double step, double 
         if (fabs(gap) <= -2.0 * direction) {
             /*@ assert side_low_gap: \abs(gap) <= -2.0 * direction; */
             /*@ assert side_low_real: \abs((real)gap / direction) <= 2.0; */
+            /*@ assert side_low_quotient: box_ratio(gap,direction,2.0000001); */
             *hit = gap / direction;
             side = -1;
         }
@@ -532,6 +541,7 @@ static int box_side(double target, double low, double high, double step, double 
         if (fabs(gap) <= 2.0 * direction) {
             /*@ assert side_high_gap: \abs(gap) <= 2.0 * direction; */
             /*@ assert side_high_real: \abs((real)gap / direction) <= 2.0; */
+            /*@ assert side_high_quotient: box_ratio(gap,direction,2.0000001); */
             *hit = gap / direction;
             side = 1;
         }
@@ -566,6 +576,9 @@ static int box_blocking(uint32_t n, const nc_ik_workspace *w, const int active[N
         loop variant n-i; */
     for (i = 0; i < n; i++) {
         if (!active[i]) {
+            /*@ assert blocking_inputs: \is_finite(candidate[i]) &&
+                    -1.1e150 <= candidate[i] <= 1.1e150 && \is_finite(w->step[i]) &&
+                    -1e6 <= w->low[i] <= w->step[i] <= w->high[i] <= 1e6; */
             const double direction = candidate[i] - w->step[i];
             double hit = 1.0;
             int side = 0;
@@ -582,6 +595,26 @@ static int box_blocking(uint32_t n, const nc_ik_workspace *w, const int active[N
     *blocking = index;
     *bound = found;
     *fraction = limit;
+    return 1;
+}
+
+/*@ requires \valid(step) && \initialized(step) && \is_finite(*step);
+    requires \is_finite(low) && \is_finite(high) && -1e6 <= low <= *step <= high <= 1e6;
+    requires \is_finite(target) && -1.1e150 <= target <= 1.1e150;
+    requires \is_finite(fraction) && 0.0 <= fraction <= 1.0;
+    terminates \true; exits \false;
+    assigns *step;
+    ensures move_entry_status: \result == 0 || \result == 1;
+    ensures move_entry_feasible: \initialized(step) && \is_finite(*step) && low <= *step <= high;
+*/
+static int box_move_entry(int full, double fraction, double target, double low, double high,
+                          double *step) {
+    double clamped = 0.0;
+    const double value = full ? target : *step + fraction * (target - *step);
+    if (!isfinite(value))
+        return 0;
+    clamped = nc_clamp(value, low, high);
+    *step = clamped;
     return 1;
 }
 
@@ -605,15 +638,10 @@ static int box_move(uint32_t n, nc_ik_workspace *w, const int active[NC_IK_MAX_D
         loop invariant box_feasible(w,n) && box_checked(w,n);
         loop assigns i,w->step[0..n-1];
         loop variant n-i; */
-    for (i = 0; i < n; i++) {
-        if (!active[i]) {
-            const double value =
-                blocking == n ? candidate[i] : w->step[i] + fraction * (candidate[i] - w->step[i]);
-            if (!isfinite(value))
-                return 0;
-            w->step[i] = nc_clamp(value, w->low[i], w->high[i]);
-        }
-    }
+    for (i = 0; i < n; i++)
+        if (!active[i] && !box_move_entry(blocking == n, fraction, candidate[i], w->low[i],
+                                          w->high[i], &w->step[i]))
+            return 0;
     return 1;
 }
 
@@ -635,6 +663,31 @@ static void box_accumulate(double entry, double step, double *gradient, double *
     *scale += fabs(term);
 }
 
+/*@ requires i < n <= 16 && \valid_read(w) && box_checked(w,n) && box_feasible(w,n);
+    requires \valid(gradient) && \valid(scale) && \separated(gradient,scale,w);
+    terminates \true; exits \false;
+    assigns *gradient,*scale;
+    ensures residual_gradient: \initialized(gradient) && \is_finite(*gradient) &&
+        -1.7e137 <= *gradient <= 1.7e137;
+    ensures residual_scale: \initialized(scale) && \is_finite(*scale) &&
+        0.0 <= *scale <= 1.7e137;
+*/
+static void box_residual(uint32_t n, uint32_t i, const nc_ik_workspace *w, double *gradient,
+                         double *scale) {
+    double sum = -w->rhs[i], size = 1.0 + fabs(w->rhs[i]);
+    uint32_t j;
+    /*@ loop invariant 0 <= j <= n;
+        loop invariant \is_finite(sum) &&
+            -1.0000001e130 - j*1.01e136 <= sum <= 1.0000001e130 + j*1.01e136;
+        loop invariant \is_finite(size) && 0.0 <= size <= 2e130 + j*1.02e136;
+        loop assigns j,sum,size;
+        loop variant n-j; */
+    for (j = 0; j < n; j++)
+        box_accumulate(w->h[i][j], w->step[j], &sum, &size);
+    *gradient = sum;
+    *scale = size;
+}
+
 /*@ requires 1 <= n <= 16 && \valid_read(w) && \valid_read(active+(0..15));
     requires \valid(release) && \valid(residual_ok);
     requires \separated(release,residual_ok,w,active+(0..15));
@@ -647,24 +700,17 @@ static void box_accumulate(double entry, double step, double *gradient, double *
 */
 static int box_release(uint32_t n, const nc_ik_workspace *w, const int active[NC_IK_MAX_DOF],
                        uint32_t *release, int *residual_ok) {
-    uint32_t i, j, index = n;
+    uint32_t i, index = n;
     int accurate = 1;
     double worst = 0.0;
     /*@ loop invariant 0 <= i <= n && 0 <= index <= n;
         loop invariant \is_finite(worst) && 0.0 <= worst;
-        loop assigns i,j,index,worst,accurate;
+        loop assigns i,index,worst,accurate;
         loop variant n-i; */
     for (i = 0; i < n; i++) {
         if (active[i] != 2) {
-            double gradient = -w->rhs[i], scale = 1.0 + fabs(w->rhs[i]), violation;
-            /*@ loop invariant 0 <= j <= n;
-                loop invariant \is_finite(gradient) &&
-                    -1.0000001e130 - j*1.01e136 <= gradient <= 1.0000001e130 + j*1.01e136;
-                loop invariant \is_finite(scale) && 0.0 <= scale <= 2e130 + j*1.02e136;
-                loop assigns j,gradient,scale;
-                loop variant n-j; */
-            for (j = 0; j < n; j++)
-                box_accumulate(w->h[i][j], w->step[j], &gradient, &scale);
+            double gradient = 0.0, scale = 0.0, violation;
+            box_residual(n, i, w, &gradient, &scale);
             if (!isfinite(gradient) || !isfinite(scale))
                 return 0;
             if (!active[i]) {
