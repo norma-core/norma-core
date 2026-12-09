@@ -1,8 +1,9 @@
 """Replay the motion-check proofs that exist so far.
 
-Only the by-value sample evidence is covered: strategies/motion-sample-experiment.c
-states the FK trace of one sample by value and shows that it survives a second
-nc_fk call that overwrites the link poses. It relies on the contract of nc_fk,
+Covered: the by-value sample evidence (strategies/motion-sample-experiment.c states
+the FK trace of one sample by value and shows that it survives a second nc_fk call
+that overwrites the link poses) and the contracts of the nc_motion.c helpers and
+nc_collision.c wrappers listed in FUNCTIONS. It relies on the contract of nc_fk,
 whose proof is recorded in fk-proof-scope.json and is not replayed here.
 nc_motion_check itself is not proved.
 """
@@ -18,31 +19,76 @@ HERE = Path(__file__).resolve().parent
 CORE = HERE.parent
 EXPERIMENT = HERE / "strategies/motion-sample-experiment.c"
 SAMPLE = (HERE / "strategies/motion-sample.c", "sample_default")
+MOTION = (HERE / "strategies/motion-check.c", "motion_default")
+MOTION_SOURCE = CORE / "src/nc_motion.c"
+COLLISION_SOURCE = CORE / "src/nc_collision.c"
 FUNCTIONS = {
     "motion_links": SAMPLE,
     "sample_value_experiment": SAMPLE,
+    "upper_gap": MOTION,
+    "interval_certified": MOTION,
+    "nc_signed_upper_add": MOTION,
+    "nc_place_shape": MOTION,
 }
 LEMMA_BLOCK = "/*@ axiomatic SampleValue {"
 # Each mutation must leave the named property unproved. Properties are proved from the
 # others, so each control names the first one its mutation breaks.
 CONTROLS = {
     "link_from_wrong_joint": (
+        EXPERIMENT,
+        SAMPLE,
         "sample_value_experiment",
         "copied",
         "        v.links[j] = w->links[j];\n",
         "        v.links[j] = w->links[0];\n",
     ),
     "origin_not_captured": (
+        EXPERIMENT,
+        SAMPLE,
         "sample_value_experiment",
         "copied_origin",
         "        v.origins[j] = m->joints[j].origin;\n",
         "        v.origins[j] = m->tip;\n",
     ),
     "second_configuration_claimed": (
+        EXPERIMENT,
+        SAMPLE,
         "sample_value_experiment",
         "kept_sample",
         "v.q[j] == \\at(q1[j],Pre)",
         "v.q[j] == \\at(q2[j],Pre)",
+    ),
+    "gap_without_margin": (
+        MOTION_SOURCE,
+        MOTION,
+        "upper_gap",
+        "gap_covers",
+        "    return size + (size * 3.552713678800500929355621337890625e-15 + 1e-300);\n",
+        "    return size;\n",
+    ),
+    "interval_without_drift": (
+        MOTION_SOURCE,
+        MOTION,
+        "interval_certified",
+        "interval_bound",
+        "    travel = nc_upper_add(nc_upper_mul(width, pair->rate), pair->drift);\n",
+        "    travel = nc_upper_mul(width, pair->rate);\n",
+    ),
+    "rounded_signed_sum": (
+        COLLISION_SOURCE,
+        MOTION,
+        "nc_signed_upper_add",
+        "signed_upper",
+        "    return projection_add_upper(a, b);\n",
+        "    return a + b;\n",
+    ),
+    "indeterminate_placement": (
+        COLLISION_SOURCE,
+        MOTION,
+        "nc_place_shape",
+        "place_traced",
+        "    return place_scene_shape(m, s, q, w, out, allowance) == NC_COLLISION_CLEAR;\n",
+        "    return place_scene_shape(m, s, q, w, out, allowance) != NC_COLLISION_INVALID;\n",
     ),
 }
 
@@ -172,16 +218,25 @@ def main():
         print(name, results[name]["proved"], "of", results[name]["goals"], flush=True)
 
     controls = {}
-    for name, (function, prop, original, replacement) in CONTROLS.items():
-        if text.count(original) != 1:
+    for name, (
+        source,
+        strategy,
+        function,
+        prop,
+        original,
+        replacement,
+    ) in CONTROLS.items():
+        original_text = source.read_text()
+        if original_text.count(original) != 1:
             raise ValueError("Expected one mutation site: " + name)
-        mutant = build / f"{name}.c"
-        mutant.write_text(text.replace(original, replacement))
+        mutant = build / name / source.name
+        mutant.parent.mkdir(parents=True)
+        mutant.write_text(original_text.replace(original, replacement))
         result = run(
             args,
-            build / name,
-            [mutant if path == EXPERIMENT else path for path in sources],
-            SAMPLE,
+            build / name / "run",
+            [mutant if path == source else path for path in sources],
+            strategy,
             function,
             [prop],
         )

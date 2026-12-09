@@ -3918,6 +3918,20 @@ nc_collision_status nc_scene_check(const nc_model *m, const nc_scene *scene,
     return status;
 }
 
+/*@ requires scene_chain((nc_model*)m,(double*)q,(nc_ik_workspace*)w);
+    requires scene_local_pose((nc_shape*)s);
+    requires \valid(out) && \valid(allowance+(0..1)) && \separated(out,allowance+(0..1));
+    requires \separated(out,m) && \separated(out,q+(0..15)) && \separated(out,s) &&
+        \separated(out,w) && \separated(out,&__fc_errno);
+    terminates \true; exits \false;
+    assigns *out,allowance[0..1];
+    ensures place_status: \result == 0 || \result == 1;
+    ensures place_ready: \result == 1 ==>
+        \initialized(out) && \initialized(&allowance[0]) && \initialized(&allowance[1]);
+    ensures place_traced: \result == 1 ==>
+        scene_placement{Pre}((nc_model*)m,(double*)q,(nc_ik_workspace*)w,(nc_shape*)s,
+            \at(*out,Post),\at((real)allowance[0],Post),\at((real)allowance[1],Post));
+*/
 int nc_place_shape(const nc_model *m, const nc_shape *s, const double q[NC_IK_MAX_DOF],
                    const nc_ik_workspace *w, nc_pose *out, double allowance[2]) {
     return place_scene_shape(m, s, q, w, out, allowance) == NC_COLLISION_CLEAR;
@@ -3936,6 +3950,12 @@ int nc_pair_projection(const nc_shape *a, const nc_pose *ta, const double ea[2],
     return 1;
 }
 
+/*@ requires \is_finite(a) && \is_finite(b);
+    requires -1e25 <= a <= 1e25 && -1e25 <= b <= 1e25;
+    terminates \true; exits \false; assigns \nothing;
+    ensures \is_finite(\result) && -2.1e25 <= \result <= 2.1e25;
+    ensures signed_upper: (real)a+b <= \result;
+*/
 double nc_signed_upper_add(double a, double b) {
     return projection_add_upper(a, b);
 }

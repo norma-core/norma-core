@@ -128,6 +128,18 @@ static void find_direction(const placed_shape *a, const placed_shape *b, double 
     }
 }
 
+/*@ requires \is_finite(a) && \is_finite(b) && -1e6 <= a <= 1e6 && -1e6 <= b <= 1e6;
+    terminates \true; exits \false; assigns \nothing;
+    ensures \is_finite(\result) && 0 <= \result <= 2.0000001e6;
+    ensures gap_covers: \abs((real)a-b) <= \result;
+*/
+static double upper_gap(double a, double b) {
+    double size = 0.0;
+    size = fabs(a - b);
+    /* nc_upper_add(size, 0.0), whose contract leaves out the margin this bound needs. */
+    return size + (size * 3.552713678800500929355621337890625e-15 + 1e-300);
+}
+
 static void sample_path(uint32_t count, const double *start, const double *goal, double s,
                         double q[NC_IK_MAX_DOF]) {
     for (uint32_t i = 0; i < NC_IK_MAX_DOF; i++)
@@ -153,7 +165,7 @@ static void bound_travel(const nc_model *m, const double *start, const double *g
         const double size = fmax(fabs(start[j]), fabs(goal[j]));
         const int slides = m->joints[j].kind == NC_PRISMATIC;
         const double lever = slides ? 1.0 : reach;
-        const double change = nc_upper_add(fabs(goal[j] - start[j]), 0.0);
+        const double change = upper_gap(goal[j], start[j]);
         pair->rate = nc_upper_add(pair->rate, nc_upper_mul(change, lever));
         pair->drift =
             nc_upper_add(pair->drift, nc_upper_mul(nc_upper_mul(SAMPLE_ERROR, size), lever));
@@ -171,13 +183,26 @@ static int pair_gap(const placed_shape *low, const placed_shape *high, const dou
                               high->allowance, d, sum, radius);
 }
 
+/*@ requires \valid_read(pair) && \initialized(&pair->rate) && \initialized(&pair->drift);
+    requires \is_finite(pair->rate) && 0 <= pair->rate <= 4e15;
+    requires \is_finite(pair->drift) && 0 <= pair->drift <= 2;
+    requires \is_finite(sum) && -1e11 <= sum <= 1e11;
+    requires \is_finite(norm) && 0 <= norm <= 1e3;
+    requires \is_finite(from) && \is_finite(to) && 0 <= from <= to <= 1;
+    requires \is_finite(limit);
+    terminates \true; exits \false; assigns \nothing;
+    ensures interval_bound: \result != 0 ==>
+      (real)sum+(((real)to-from)*pair->rate+pair->drift)*norm < limit;
+*/
 /* The guarantee rests on this test. If it holds for a sample in [from, to], the shapes
  * overlap by less than `limit` along the direction everywhere in that interval. */
 static int interval_certified(const pair_motion *pair, double sum, double norm, double from,
                               double to, double limit) {
-    const double width = nc_upper_add(to - from, 0.0);
-    const double travel = nc_upper_add(nc_upper_mul(width, pair->rate), pair->drift);
-    return nc_signed_upper_add(sum, nc_upper_mul(travel, norm)) < limit;
+    double width = 0.0, travel = 0.0, reach = 0.0;
+    width = upper_gap(to, from);
+    travel = nc_upper_add(nc_upper_mul(width, pair->rate), pair->drift);
+    reach = nc_upper_mul(travel, norm);
+    return nc_signed_upper_add(sum, reach) < limit;
 }
 
 /* Replace d by the direction of least overlap among 54 fixed to the shapes, if that is better.
