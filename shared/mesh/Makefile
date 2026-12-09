@@ -8,7 +8,7 @@
 # Nothing here writes to /tmp: every tool gets a TMPDIR under build/.
 
 BUILD := build
-SRC := src/bytes.c src/tuple.c src/wire.c src/state.c
+SRC := src/bytes.c src/tuple.c src/wire.c src/flight.c src/state.c
 HDR := include/mesh/mesh.h
 
 export TMPDIR := $(abspath $(BUILD))/tmp

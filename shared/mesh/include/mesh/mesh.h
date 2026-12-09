@@ -501,6 +501,309 @@ mesh_status mesh_data_header_encode(uint8_t *out, uint64_t base, uint32_t total,
                                 uint32_t index, uint64_t limit, uint32_t mtu,
                                 mesh_data *info);
 
+/* ---------------------------------------------------- handshake flights */
+
+/* The four logical handshake messages and the transcript values built from
+   them. Every field has a fixed size, so each message is one fixed layout:
+   the canonical tuple framing at constant offsets with the fields between.
+   Nothing here hashes, signs or decrypts; a message that passes a check has
+   the right shape and the expected public fields, and is not authenticated. */
+
+#define MESH_ID_SIZE 48u
+#define MESH_MAC_SIZE 48u
+#define MESH_KEM_PK_SIZE 1184u
+#define MESH_KEM_CT_SIZE 1088u
+#define MESH_SIG_SIZE 3309u
+
+/* header = E("mesh-session-r1","suite-1",association,A,B,u64be(seq),na,ek) */
+#define MESH_HEADER_SIZE 1424u
+#define MESH_HEADER_ASSOCIATION_OFFSET 36u
+#define MESH_HEADER_A_OFFSET 88u
+#define MESH_HEADER_B_OFFSET 140u
+#define MESH_HEADER_SEQ_OFFSET 192u
+#define MESH_HEADER_NA_OFFSET 204u
+#define MESH_HEADER_EK_OFFSET 240u
+
+/* M1 = E("m1",header,sig0) */
+#define MESH_M1_SIZE 4749u
+#define MESH_M1_HEADER_OFFSET 12u
+#define MESH_M1_SIG_OFFSET 1440u
+
+/* M2 = E("m2",na,nb,ct,sigB,finB) */
+#define MESH_M2_SIZE 4537u
+#define MESH_M2_NA_OFFSET 12u
+#define MESH_M2_NB_OFFSET 48u
+#define MESH_M2_CT_OFFSET 84u
+#define MESH_M2_SIG_OFFSET 1176u
+#define MESH_M2_FIN_OFFSET 4489u
+
+/* M3 = E("m3",sid,sigA,finA) */
+#define MESH_M3_SIZE 3425u
+#define MESH_M3_SID_OFFSET 12u
+#define MESH_M3_SIG_OFFSET 64u
+#define MESH_M3_FIN_OFFSET 3377u
+
+/* M4 = E("m4",sid,ack) */
+#define MESH_M4_SIZE 112u
+#define MESH_M4_SID_OFFSET 12u
+#define MESH_M4_ACK_OFFSET 64u
+
+/* Transcript values, each hashed or carried into the next one. */
+#define MESH_M1_INNER_SIZE 4743u  /* E(header,sig0) */
+#define MESH_T0_SIZE 5877u        /* E(m1_inner,nb,ct) */
+#define MESH_T0_SIGNED_SIZE 9196u /* E(t0,sigB) */
+#define MESH_T1_SIZE 9248u        /* E(t0,sigB,finB) */
+#define MESH_T1_SIGNED_SIZE 12567u /* E(t1,sigA) */
+#define MESH_T1_FINAL_SIZE 12619u /* E(t1,sigA,finA) */
+
+/*@
+  predicate mesh_bytes_eq{L}(uint8_t *a, uint8_t *b, integer n) =
+    \forall integer i; 0 <= i < n ==> a[i] == b[i];
+
+  predicate mesh_header_session{L}(uint8_t *h) =
+    h[0] == 0 && h[1] == 8 && mesh_be32(h + 2) == 15 &&
+    h[6] == 0x6d && h[7] == 0x65 && h[8] == 0x73 && h[9] == 0x68 && h[10] == 0x2d &&
+    h[11] == 0x73 && h[12] == 0x65 && h[13] == 0x73 && h[14] == 0x73 && h[15] == 0x69 &&
+    h[16] == 0x6f && h[17] == 0x6e && h[18] == 0x2d && h[19] == 0x72 && h[20] == 0x31;
+
+  predicate mesh_header_suite{L}(uint8_t *h) =
+    mesh_be32(h + 21) == 7 &&
+    h[25] == 0x73 && h[26] == 0x75 && h[27] == 0x69 && h[28] == 0x74 &&
+    h[29] == 0x65 && h[30] == 0x2d && h[31] == 0x31;
+
+  predicate mesh_header_lengths{L}(uint8_t *h) =
+    mesh_be32(h + 32) == 48 && mesh_be32(h + 84) == 48 &&
+    mesh_be32(h + 136) == 48 && mesh_be32(h + 188) == 8 &&
+    mesh_be32(h + 200) == 32 && mesh_be32(h + 236) == 1184;
+
+  predicate mesh_header_frame{L}(uint8_t *h) =
+    mesh_header_session(h) && mesh_header_suite(h) && mesh_header_lengths(h);
+
+  predicate mesh_m1_frame{L}(uint8_t *d) =
+    d[0] == 0 && d[1] == 3 && mesh_be32(d + 2) == 2 &&
+    d[6] == 0x6d && d[7] == 0x31 && mesh_be32(d + 8) == 1424 &&
+    mesh_be32(d + 1436) == 3309;
+
+  predicate mesh_m2_frame{L}(uint8_t *d) =
+    d[0] == 0 && d[1] == 6 && mesh_be32(d + 2) == 2 &&
+    d[6] == 0x6d && d[7] == 0x32 && mesh_be32(d + 8) == 32 &&
+    mesh_be32(d + 44) == 32 && mesh_be32(d + 80) == 1088 &&
+    mesh_be32(d + 1172) == 3309 && mesh_be32(d + 4485) == 48;
+
+  predicate mesh_m3_frame{L}(uint8_t *d) =
+    d[0] == 0 && d[1] == 4 && mesh_be32(d + 2) == 2 &&
+    d[6] == 0x6d && d[7] == 0x33 && mesh_be32(d + 8) == 48 &&
+    mesh_be32(d + 60) == 3309 && mesh_be32(d + 3373) == 48;
+
+  predicate mesh_m4_frame{L}(uint8_t *d) =
+    d[0] == 0 && d[1] == 3 && mesh_be32(d + 2) == 2 &&
+    d[6] == 0x6d && d[7] == 0x34 && mesh_be32(d + 8) == 48 &&
+    mesh_be32(d + 60) == 48;
+*/
+
+/* A handshake sequence number is 1 .. UINT64_MAX - 1. */
+/*@ requires \valid(out + (0 .. 1423));
+    requires \valid_read(association + (0 .. 47));
+    requires \valid_read(a_id + (0 .. 47));
+    requires \valid_read(b_id + (0 .. 47));
+    requires \valid_read(na + (0 .. 31));
+    requires \valid_read(ek + (0 .. 1183));
+    requires \separated(out + (0 .. 1423), association + (0 .. 47));
+    requires \separated(out + (0 .. 1423), a_id + (0 .. 47));
+    requires \separated(out + (0 .. 1423), b_id + (0 .. 47));
+    requires \separated(out + (0 .. 1423), na + (0 .. 31));
+    requires \separated(out + (0 .. 1423), ek + (0 .. 1183));
+    assigns out[0 .. 1423];
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures \result == MESH_OK <==> 0 < seq < 18446744073709551615;
+    ensures \result == MESH_OK ==> mesh_header_frame(out);
+    ensures \result == MESH_OK ==> mesh_be64(out + 192) == seq;
+    ensures \result == MESH_OK ==> mesh_bytes_eq(out + 36, association, 48);
+    ensures \result == MESH_OK ==> mesh_bytes_eq(out + 88, a_id, 48);
+    ensures \result == MESH_OK ==> mesh_bytes_eq(out + 140, b_id, 48);
+    ensures \result == MESH_OK ==> mesh_bytes_eq(out + 204, na, 32);
+    ensures \result == MESH_OK ==> mesh_bytes_eq(out + 240, ek, 1184); */
+mesh_status mesh_header_encode(uint8_t *out, const uint8_t *association,
+                               const uint8_t *a_id, const uint8_t *b_id,
+                               uint64_t seq, const uint8_t *na,
+                               const uint8_t *ek);
+
+/*@ requires \valid(out + (0 .. 4748));
+    requires \valid_read(header + (0 .. 1423));
+    requires \valid_read(sig0 + (0 .. 3308));
+    requires \separated(out + (0 .. 4748), header + (0 .. 1423));
+    requires \separated(out + (0 .. 4748), sig0 + (0 .. 3308));
+    assigns out[0 .. 4748];
+    ensures mesh_m1_frame(out);
+    ensures mesh_bytes_eq(out + 12, header, 1424);
+    ensures mesh_bytes_eq(out + 1440, sig0, 3309); */
+void mesh_m1_encode(uint8_t *out, const uint8_t *header, const uint8_t *sig0);
+
+/* Accepts M1 only with the exact layout, the expected association and
+   identities, and a sequence number in range. The nonce, KEM key and
+   signature are at their fixed offsets and still unchecked. */
+/*@ requires \valid_read(d + (0 .. len - 1));
+    requires \valid_read(association + (0 .. 47));
+    requires \valid_read(a_id + (0 .. 47));
+    requires \valid_read(b_id + (0 .. 47));
+    requires \valid(seq);
+    requires \separated(seq, d + (0 .. len - 1));
+    assigns *seq;
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures \result == MESH_OK <==>
+      (len == MESH_M1_SIZE && mesh_m1_frame(d) && mesh_header_frame(d + 12) &&
+       mesh_bytes_eq(d + 48, association, 48) &&
+       mesh_bytes_eq(d + 100, a_id, 48) && mesh_bytes_eq(d + 152, b_id, 48) &&
+       0 < mesh_be64(d + 204) < 18446744073709551615);
+    ensures \result == MESH_OK ==> *seq == mesh_be64(d + 204);
+    ensures \result == MESH_REJECT ==> *seq == \old(*seq); */
+mesh_status mesh_m1_check(const uint8_t *d, uint32_t len,
+                          const uint8_t *association, const uint8_t *a_id,
+                          const uint8_t *b_id, uint64_t *seq);
+
+/*@ requires \valid(out + (0 .. 4536));
+    requires \valid_read(na + (0 .. 31));
+    requires \valid_read(nb + (0 .. 31));
+    requires \valid_read(ct + (0 .. 1087));
+    requires \valid_read(sig + (0 .. 3308));
+    requires \valid_read(fin + (0 .. 47));
+    requires \separated(out + (0 .. 4536), na + (0 .. 31));
+    requires \separated(out + (0 .. 4536), nb + (0 .. 31));
+    requires \separated(out + (0 .. 4536), ct + (0 .. 1087));
+    requires \separated(out + (0 .. 4536), sig + (0 .. 3308));
+    requires \separated(out + (0 .. 4536), fin + (0 .. 47));
+    assigns out[0 .. 4536];
+    ensures mesh_m2_frame(out);
+    ensures mesh_bytes_eq(out + 12, na, 32);
+    ensures mesh_bytes_eq(out + 48, nb, 32);
+    ensures mesh_bytes_eq(out + 84, ct, 1088);
+    ensures mesh_bytes_eq(out + 1176, sig, 3309);
+    ensures mesh_bytes_eq(out + 4489, fin, 48); */
+void mesh_m2_encode(uint8_t *out, const uint8_t *na, const uint8_t *nb,
+                    const uint8_t *ct, const uint8_t *sig, const uint8_t *fin);
+
+/* Accepts M2 only with the exact layout and the pending attempt's nonce. */
+/*@ requires \valid_read(d + (0 .. len - 1));
+    requires \valid_read(na + (0 .. 31));
+    assigns \nothing;
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures \result == MESH_OK <==>
+      (len == MESH_M2_SIZE && mesh_m2_frame(d) &&
+       mesh_bytes_eq(d + 12, na, 32)); */
+mesh_status mesh_m2_check(const uint8_t *d, uint32_t len, const uint8_t *na);
+
+/*@ requires \valid(out + (0 .. 3424));
+    requires \valid_read(sid + (0 .. 47));
+    requires \valid_read(sig + (0 .. 3308));
+    requires \valid_read(fin + (0 .. 47));
+    requires \separated(out + (0 .. 3424), sid + (0 .. 47));
+    requires \separated(out + (0 .. 3424), sig + (0 .. 3308));
+    requires \separated(out + (0 .. 3424), fin + (0 .. 47));
+    assigns out[0 .. 3424];
+    ensures mesh_m3_frame(out);
+    ensures mesh_bytes_eq(out + 12, sid, 48);
+    ensures mesh_bytes_eq(out + 64, sig, 3309);
+    ensures mesh_bytes_eq(out + 3377, fin, 48); */
+void mesh_m3_encode(uint8_t *out, const uint8_t *sid, const uint8_t *sig,
+                    const uint8_t *fin);
+
+/* Accepts M3 only with the exact layout and the pending session id. */
+/*@ requires \valid_read(d + (0 .. len - 1));
+    requires \valid_read(sid + (0 .. 47));
+    assigns \nothing;
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures \result == MESH_OK <==>
+      (len == MESH_M3_SIZE && mesh_m3_frame(d) &&
+       mesh_bytes_eq(d + 12, sid, 48)); */
+mesh_status mesh_m3_check(const uint8_t *d, uint32_t len, const uint8_t *sid);
+
+/*@ requires \valid(out + (0 .. 111));
+    requires \valid_read(sid + (0 .. 47));
+    requires \valid_read(ack + (0 .. 47));
+    requires \separated(out + (0 .. 111), sid + (0 .. 47));
+    requires \separated(out + (0 .. 111), ack + (0 .. 47));
+    assigns out[0 .. 111];
+    ensures mesh_m4_frame(out);
+    ensures mesh_bytes_eq(out + 12, sid, 48);
+    ensures mesh_bytes_eq(out + 64, ack, 48); */
+void mesh_m4_encode(uint8_t *out, const uint8_t *sid, const uint8_t *ack);
+
+/* Accepts M4 only with the exact layout and the pending session id. */
+/*@ requires \valid_read(d + (0 .. len - 1));
+    requires \valid_read(sid + (0 .. 47));
+    assigns \nothing;
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures \result == MESH_OK <==>
+      (len == MESH_M4_SIZE && mesh_m4_frame(d) &&
+       mesh_bytes_eq(d + 12, sid, 48)); */
+mesh_status mesh_m4_check(const uint8_t *d, uint32_t len, const uint8_t *sid);
+
+/* ------------------------------------------------------------ transcript */
+
+/* E(a,b) or E(a,b,c) for the fixed-size transcript values. `cn == 0` with a
+   null c writes the two-field form. The sizes are checked against the
+   transcript cap; these values never travel on the network as they are. */
+/*@ requires 0 < an && 0 < bn;
+    requires an + bn + cn <= MESH_TRANSCRIPT_CAP;
+    requires \valid(out + (0 .. 10 + an + bn + (cn == 0 ? 0 : 4 + cn) - 1));
+    requires \valid_read(a + (0 .. an - 1));
+    requires \valid_read(b + (0 .. bn - 1));
+    requires cn > 0 ==> \valid_read(c + (0 .. cn - 1));
+    requires \separated(out + (0 .. 13 + an + bn + cn), a + (0 .. an - 1));
+    requires \separated(out + (0 .. 13 + an + bn + cn), b + (0 .. bn - 1));
+    requires cn > 0 ==>
+      \separated(out + (0 .. 13 + an + bn + cn), c + (0 .. cn - 1));
+    assigns out[0 .. 10 + an + bn + (cn == 0 ? 0 : 4 + cn) - 1];
+    ensures \result == 10 + an + bn + (cn == 0 ? 0 : 4 + cn);
+    ensures out[0] == 0 && out[1] == (cn == 0 ? 2 : 3);
+    ensures mesh_be32(out + 2) == an && mesh_bytes_eq(out + 6, a, an);
+    ensures mesh_be32(out + (6 + an)) == bn &&
+      mesh_bytes_eq(out + (10 + an), b, bn);
+    ensures cn > 0 ==> mesh_be32(out + (10 + an + bn)) == cn &&
+      mesh_bytes_eq(out + (14 + an + bn), c, cn); */
+uint32_t mesh_transcript_encode(uint8_t *out, const uint8_t *a, uint32_t an,
+                                const uint8_t *b, uint32_t bn,
+                                const uint8_t *c, uint32_t cn);
+
+/* m1_inner = E(header,sig0), taken from an M1 that passed mesh_m1_check. */
+/*@ requires \valid(out + (0 .. 4742));
+    requires \valid_read(m1 + (0 .. 4748));
+    requires \separated(out + (0 .. 4742), m1 + (0 .. 4748));
+    assigns out[0 .. 4742];
+    ensures out[0] == 0 && out[1] == 2;
+    ensures \forall integer i; 0 <= i < 4741 ==> out[2 + i] == m1[8 + i]; */
+void mesh_m1_inner(uint8_t *out, const uint8_t *m1);
+
+/* The byte strings that are signed or MACed under a label:
+   E("initiation",digest), E("responder",digest), E("initiator",digest) and
+   E("accepted",digest). Returns the length written, or zero for an unknown
+   label, in which case nothing useful was written. */
+#define MESH_BOUND_INITIATION 1u
+#define MESH_BOUND_RESPONDER 2u
+#define MESH_BOUND_INITIATOR 3u
+#define MESH_BOUND_ACCEPTED 4u
+#define MESH_BOUND_MAX_SIZE 68u
+
+/*@ requires \valid(out + (0 .. 67));
+    requires \valid_read(digest + (0 .. 47));
+    requires \separated(out + (0 .. 67), digest + (0 .. 47));
+    assigns out[0 .. 67];
+    ensures \result == (label == 1 ? 68 : (label == 2 || label == 3) ? 67 :
+                        label == 4 ? 66 : 0);
+    ensures \result > 0 ==> out[0] == 0 && out[1] == 2 &&
+      mesh_be32(out + 2) == \result - 58 &&
+      mesh_be32(out + (\result - 52)) == 48 &&
+      mesh_bytes_eq(out + (\result - 48), digest, 48);
+    ensures label == 1 ==> out[6] == 0x69 && out[7] == 0x6e && out[8] == 0x69 && out[9] == 0x74 &&
+      out[10] == 0x69 && out[11] == 0x61 && out[12] == 0x74 && out[13] == 0x69 && out[14] == 0x6f && out[15] == 0x6e;
+    ensures label == 2 ==> out[6] == 0x72 && out[7] == 0x65 && out[8] == 0x73 && out[9] == 0x70 &&
+      out[10] == 0x6f && out[11] == 0x6e && out[12] == 0x64 && out[13] == 0x65 && out[14] == 0x72;
+    ensures label == 3 ==> out[6] == 0x69 && out[7] == 0x6e && out[8] == 0x69 && out[9] == 0x74 &&
+      out[10] == 0x69 && out[11] == 0x61 && out[12] == 0x74 && out[13] == 0x6f && out[14] == 0x72;
+    ensures label == 4 ==> out[6] == 0x61 && out[7] == 0x63 && out[8] == 0x63 && out[9] == 0x65 &&
+      out[10] == 0x70 && out[11] == 0x74 && out[12] == 0x65 && out[13] == 0x64; */
+uint32_t mesh_bound_input(uint8_t *out, uint8_t label, const uint8_t *digest);
+
 /* ------------------------------------------------------- replay window */
 
 /* slot[n % WIDTH] holds n + 1 for the most recent accepted number n in that

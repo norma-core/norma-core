@@ -25,6 +25,7 @@ allocation, no I/O and no dependencies.
 | Bytes | Big-endian integers, bounded compare and copy |
 | Canonical tuple | `E(x1..xn)` encode and schema-checked decode |
 | Handshake datagrams | PROBE, COOKIE and FRAGMENT headers, fixed fragment geometry |
+| Handshake flights | M1 to M4 encode and shape checks, transcript values, signed and MACed inputs |
 | Records | The 66-byte record header (the AEAD associated data), nonce construction |
 | DATA envelope | The 14-byte fragment header of an application message |
 | Replay window | Accept each record number at most once within the last 1,024 |
@@ -43,6 +44,8 @@ contracts state:
 
 - the tuple decoder accepts only the single canonical layout of a schema;
 - header decoders return exactly the fields present in the accepted bytes;
+- a handshake flight is accepted exactly when it has the one fixed layout and
+  the expected public fields, and every encoder produces that layout;
 - field checks are equivalences, so both acceptance and rejection are specified;
 - the replay window refines a set of accepted numbers: a number is rejected
   exactly when it is at or above the limit, already accepted, or below the
