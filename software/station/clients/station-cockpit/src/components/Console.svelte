@@ -2,6 +2,7 @@
   import type { ConsoleModel, SiteModel } from '../console/model.svelte.ts';
   import { Hud, SCENE_INTERVAL_MS } from '../hud/client.ts';
   import { pace, UNSEEN_MS } from '../console/pace.ts';
+  import { buildLabel, stampOf } from '../../shared/build.ts';
   import { buildScene, recordingsMoment, recordingsTrack, type Rect, type Regions, type SiteRegions } from '../hud/scene.ts';
   import { settle } from '../hud/settle.ts';
   import type { StationEndpoint } from '@normacore/station-client';
@@ -947,7 +948,7 @@
         <span>Wheel zoom · drag the timeline to scrub · Shift-drag to pan · Space returns to live</span>
         {#if window.cockpit}
           <span class="num about" data-testid="about">
-            {__COCKPIT_VERSION__} · Chromium {window.cockpit?.chrome}
+            {buildLabel(stampOf(__COCKPIT_BUILD__, 'unknown'))} · Chromium {window.cockpit?.chrome}
           </span>
         {/if}
       </footer>

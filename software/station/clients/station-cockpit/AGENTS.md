@@ -121,14 +121,16 @@ electron/
   preload.ts         the bridge to the page; requires nothing but Electron at run time
 shared/
   bridge.ts          what the preload exposes
+  build.ts           what a console was built from (the stamp), and how it is said
   callers.ts         an agent that called, as the page is told of it
   tray.ts            the tray's picture and menu, and the actions it hands back
   agent-methods.ts   every method an agent may call and what it takes, read by the page and the main process
   console-stamp.ts   when an answer is, and which change the screen has drawn
   materials.ts       what a material says, and what each style shows of it
   window-frame.ts    where the window's buttons stand in the page (macOS), and the room they take
-scripts/             agent.mjs (the link from a terminal), dev, the boards and their capture, look-station,
-                     make-ghosts, profile-hud, tray-mark.py (the tray's pictures, cut from the app's icon)
+scripts/             agent.mjs (the link from a terminal), build-stamp.mjs (the commit a build is made from), dev,
+                     the boards and their capture, look-station, make-ghosts, profile-hud, tray-mark.py (the
+                     tray's pictures, cut from the app's icon)
 public/tray/         the app's mark for the tray, in a band and square, at 1x and 2x; made by tray-mark.py
 src/
   agent/             the link's half in the page: methods.ts answers calls from a World and link.ts binds it to
@@ -212,6 +214,16 @@ design/out/          captured boards; generated and not kept
   click is `no-drag`, or a click on it moves the window instead. A screen
   without the bar has a strip along the top for it (`body::before` in
   `app.css`). Elsewhere the system draws the frame and none of this is set.
+- **A console says which commit it is.** `scripts/build-stamp.mjs` writes the
+  package's version, the commit, whether the checkout held changes not
+  committed, and when, to `dist-electron/build.json`: `build:electron` runs it,
+  and `vite.config.mts` runs it again and takes it in as `__COCKPIT_BUILD__`, so
+  the page and the process say one commit. The main process reads it as it
+  starts (`BUILD`) for the first line it prints, the About panel, the tray's
+  menu (`withVersion`, before **Show console**, in the painted menu and the
+  plain one) and the MCP server's version, which the guide repeats. It is said
+  one way, from `shared/build.ts`: `0.1.0-beta.12+a8cc5ae`, with `.dirty` where
+  the checkout held changes. Do not read the version from anywhere else.
 - **Robots' files pass CORS by exception.** A station's web interface sends no
   CORS headers, so `electron/main.ts` lets responses under `/devices/` through
   to the renderer, and nothing else.
@@ -1128,7 +1140,8 @@ needs the protocol uses `MockStation` from the client's `testing` entry.
   `agent/servos.test.ts` (a servo that obeys, `paced` as a real one is).
   `e2e/mcp.test.ts` holds each tool's schema and what is lifted out of its
   arguments. The tray's words in `tray/view.test.ts`, which holds the boards'
-  scenarios; its menu as Electron builds it in `e2e/tray.test.ts`; who calls
+  scenarios; its menu as Electron builds it, the version row too, in `e2e/tray.test.ts`;
+  the build stamp in `e2e/build.test.ts`; who calls
   the link in `e2e/callers.test.ts`; the pace in `console/pace.test.ts`, and a
   call waking it in `agent/link.test.ts`.
 
