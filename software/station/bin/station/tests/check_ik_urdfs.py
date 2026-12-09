@@ -116,6 +116,10 @@ def chain_for(xml, model):
         chain.append(joint)
         link = joint.find("parent").get("link")
     chain.reverse()
+    # The point a target places is a fixed step from the tip link.
+    point = ET.Element("joint", type="fixed")
+    ET.SubElement(point, "origin", xyz=" ".join(map(repr, model["tip_point_m"])))
+    chain.append(point)
     active = [joint for joint in chain if joint.get("type") != "fixed"]
     actual = [
         {
@@ -175,6 +179,7 @@ class Ik:
                 "name": model.get_name(),
                 "base_link": model.get_base_link(),
                 "tip_link": model.get_tip_link(),
+                "tip_point_m": list(model.get_tip_point_m()),
                 "collision_checked": model.get_collision_checked(),
                 "urdf": model.get_urdf().encode(),
                 "joints": [

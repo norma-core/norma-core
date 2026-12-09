@@ -727,6 +727,8 @@ class Model:
     collision_checked: bool = False
     joints: list[Joint | None] | None = None
     urdf: typing.Optional[bytes] = None
+    tip_point_m: typing.Optional[list[float]] = None
+    comment: typing.Optional[bytes] = None
 
     def calc_protobuf_size(self) -> int:
         res = 0
@@ -759,6 +761,17 @@ class Model:
         
         if self.urdf is not None and len(self.urdf) > 0:
             bytes_len = len(self.urdf)
+            bytes_len_size = ((bytes_len | 1).bit_length() + 6) // 7
+            res += 1 + bytes_len_size + bytes_len
+        if self.tip_point_m:
+            arr = self.tip_point_m
+            if len(arr) == 1:
+                res += 1 + 8
+            elif len(arr) > 1:
+                packed_size = len(arr) * 8
+                res += 1 + (((packed_size | 1).bit_length() + 6) // 7) + packed_size
+        if self.comment is not None and len(self.comment) > 0:
+            bytes_len = len(self.comment)
             bytes_len_size = ((bytes_len | 1).bit_length() + 6) // 7
             res += 1 + bytes_len_size + bytes_len
         return res
@@ -794,6 +807,17 @@ class Model:
         
         if self.urdf is not None and len(self.urdf) > 0:
             target.append_bytes(b':', self.urdf.encode('utf-8'))
+        if self.tip_point_m:
+            arr = self.tip_point_m
+            if len(arr) == 1:
+                target.append_float64(8, arr[0])
+            elif len(arr) > 1:
+                packed_size = len(arr) * 8
+                target.append_bytes_tag(8, packed_size)
+                for v in arr:
+                    target.append_float64_without_tag(v)
+        if self.comment is not None and len(self.comment) > 0:
+            target.append_bytes(b'J', self.comment.encode('utf-8'))
 
 
 class ModelReader:
@@ -805,6 +829,9 @@ class ModelReader:
         self._collision_checked: bool = False
         self._joints_bufs: list[memoryview] | None = None
         self._urdf: typing.Optional[str] = None
+        self._tip_point_m_offsets: typing.Optional[list[int]] = None
+        self._tip_point_m_wires: typing.Optional[list[gremlin.ProtoWireType]] = None
+        self._comment: typing.Optional[str] = None
 
         if not src:
             return
@@ -845,6 +872,22 @@ class ModelReader:
                     result = self._buf.read_bytes_view(offset)
                     offset += result.size
                     self._urdf = result.value.tobytes().decode('utf-8')
+                case 8:
+                    if self._tip_point_m_offsets is None:
+                        self._tip_point_m_offsets = []
+                        self._tip_point_m_wires = []
+                    self._tip_point_m_offsets.append(offset)
+                    self._tip_point_m_wires.append(tag.wire)
+                    if tag.wire == gremlin.ProtoWireType.BYTES:
+                        length_result = self._buf.read_varint(offset)
+                        offset += length_result.size + length_result.value
+                    else:
+                        result = self._buf.read_float64(offset)
+                        offset += result.size
+                case 9:
+                    result = self._buf.read_bytes_view(offset)
+                    offset += result.size
+                    self._comment = result.value.tobytes().decode('utf-8')
                 case _:
                     offset = self._buf.skip_data(offset, tag.wire)
 
@@ -874,6 +917,27 @@ class ModelReader:
 
     def get_urdf(self) -> str:
         return self._urdf if self._urdf is not None else ''
+
+    def get_tip_point_m(self) -> list[float]:
+        if self._tip_point_m_offsets:
+            result: list[float] = []
+            for start_offset, wire_type in zip(self._tip_point_m_offsets, self._tip_point_m_wires):
+                if wire_type == gremlin.ProtoWireType.BYTES:
+                    length_result = self._buf.read_varint(start_offset)
+                    offset = start_offset + length_result.size
+                    end_offset = offset + length_result.value
+                    while offset < end_offset:
+                        value_result = self._buf.read_float64(offset)
+                        result.append(value_result.value)
+                        offset += value_result.size
+                else:
+                    value_result = self._buf.read_float64(start_offset)
+                    result.append(value_result.value)
+            return result
+        return []
+
+    def get_comment(self) -> str:
+        return self._comment if self._comment is not None else ''
 
 
 @dataclasses.dataclass

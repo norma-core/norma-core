@@ -31,7 +31,7 @@ async def main():
         logger.info(f"{model_id}: {model.get_base_link()} -> {model.get_tip_link()} ({joints})")
 
     ik = await new_kinematics(client)
-    result = await ik.solve("nc-lamp", [0.24367, 0.0, 0.30058])
+    result = await ik.solve("nc-lamp", [0.29909, 0.0, 0.23013])
     if result.get_status() == kinematics.Status.S_CONVERGED:
         logger.info(f"joints: {[round(value, 4) for value in result.get_joints()]}")
     else:

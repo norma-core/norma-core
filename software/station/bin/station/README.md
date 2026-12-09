@@ -127,7 +127,7 @@ from station_py import new_kinematics, new_station_client, read_models
 client = await new_station_client("localhost", logger)
 models = await read_models(client)          # {"nc-lamp": Model, ...}
 ik = await new_kinematics(client)
-result = await ik.solve("nc-lamp", [0.24367, 0.0, 0.30058])
+result = await ik.solve("nc-lamp", [0.29909, 0.0, 0.23013])
 if result.get_status() == kinematics.Status.S_CONVERGED:
     print(result.get_joints())
 ```

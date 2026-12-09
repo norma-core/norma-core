@@ -1380,6 +1380,12 @@ export namespace kinematics {
 
         /** Model urdf */
         urdf?: (string|null);
+
+        /** Model tipPointM */
+        tipPointM?: (number[]|null);
+
+        /** Model comment */
+        comment?: (string|null);
     }
 
     /** Represents a Model. */
@@ -1411,6 +1417,12 @@ export namespace kinematics {
 
         /** Model urdf. */
         public urdf: string;
+
+        /** Model tipPointM. */
+        public tipPointM: number[];
+
+        /** Model comment. */
+        public comment: string;
 
         /**
          * Creates a new Model instance using the specified properties.

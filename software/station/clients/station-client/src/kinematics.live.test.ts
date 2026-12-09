@@ -28,7 +28,7 @@ describe.skipIf(!address)('a live station\'s inverse kinematics', () => {
         expect(models.length).toBeGreaterThan(0);
         const lamp = models.find((model) => model.id === 'nc-lamp');
         if (lamp) {
-          const outcome = await solveKinematics(station, { model: lamp.id, position: [0.24367, 0, 0.30058] });
+          const outcome = await solveKinematics(station, { model: lamp.id, position: [0.29909, 0, 0.23013] });
           expect(outcome).toMatchObject({ ok: true, result: { status: 'converged', collisionChecked: false } });
         }
         const arm = models.find((model) => model.collisionChecked);

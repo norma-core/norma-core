@@ -299,6 +299,8 @@ fn model_record(model: &Model) -> proto::Model {
         name: info.name.clone(),
         base_link: info.base_link.to_owned(),
         tip_link: info.tip_link.to_owned(),
+        tip_point_m: info.tip_point.to_vec(),
+        comment: info.comment.to_owned(),
         collision_checked: info.collision_checked,
         joints: info
             .joints
@@ -470,8 +472,8 @@ mod tests {
         assert_eq!(replayed.into_values().collect::<Vec<_>>(), changed);
 
         let results = follow::<proto::Result>(&normfs, RESULTS_QUEUE_ID);
-        // The known lamp pose uses only the shoulder rotation. All three
-        // downstream offsets along X rotate by this same angle.
+        // The known lamp pose uses only the shoulder rotation. The downstream offsets along X
+        // and the light's centre, 5 mm along X and 89.5 mm along -Z of the head, rotate by it.
         let shoulder: f64 = 0.610865;
         let seed = vec![0., shoulder, 0., 0., 0.];
         let lamp_command = |position_m: Vec<f64>| proto::Command {
@@ -482,9 +484,9 @@ mod tests {
         };
         let sent = [
             lamp_command(vec![
-                -0.031 + 0.3353 * shoulder.cos(),
+                -0.031 + 0.3403 * shoulder.cos() + 0.0895 * shoulder.sin(),
                 0.,
-                0.10826 + 0.3353 * shoulder.sin(),
+                0.10826 + 0.3403 * shoulder.sin() - 0.0895 * shoulder.cos(),
             ]),
             lamp_command(vec![20., 0., 0.]),
             lamp_command(vec![0., 0.]),

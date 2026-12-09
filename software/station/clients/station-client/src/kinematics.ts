@@ -46,8 +46,12 @@ export interface KinematicsModel {
   id: string;
   name: string;
   baseLink: string;
-  /** The link whose origin a target places. */
+  /** The link a target places a point of. */
   tipLink: string;
+  /** That point in the tip link's frame, in metres: its origin, or as a lamp's light, a point that matters more. */
+  tipPoint: [number, number, number];
+  /** What the point is and how the tip link's axes lie, in the station's words. */
+  comment: string;
   /** Whether the station has collision shapes for it. Without them only "none" may be asked to be avoided. */
   collisionChecked: boolean;
   /** In the order every joint array of a command and a result uses. */
@@ -58,7 +62,7 @@ export type KinematicsAvoid = 'none' | 'self' | 'self-and-table';
 
 export interface KinematicsAsked {
   model: string;
-  /** Where the tip goes, in metres in the model's base link frame. */
+  /** Where the model's point goes (`tipPoint`), in metres in the model's base link frame. */
   position: readonly [number, number, number];
   /** The tip's orientation as a unit quaternion x, y, z, w; left out, only the position is solved for. */
   quaternion?: readonly [number, number, number, number];
@@ -68,7 +72,7 @@ export interface KinematicsAsked {
   start?: readonly number[];
   /** Left out, the model's own default: everything it has shapes for. */
   avoid?: KinematicsAvoid;
-  /** A point in the tip link's frame to place instead of its origin, in metres. */
+  /** A point to place instead, in metres from the model's point in the tip link's frame. */
   toolOffset?: readonly [number, number, number];
 }
 
@@ -131,6 +135,8 @@ function modelOf(model: kinematics.IModel): KinematicsModel {
     name: model.name ?? '',
     baseLink: model.baseLink ?? '',
     tipLink: model.tipLink ?? '',
+    tipPoint: [model.tipPointM?.[0] ?? 0, model.tipPointM?.[1] ?? 0, model.tipPointM?.[2] ?? 0],
+    comment: model.comment ?? '',
     collisionChecked: model.collisionChecked ?? false,
     joints: (model.joints ?? []).map((joint) => ({
       name: joint.name ?? '',

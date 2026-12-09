@@ -4714,6 +4714,8 @@ export const kinematics = $root.kinematics = (() => {
          * @property {boolean|null} [collisionChecked] Model collisionChecked
          * @property {Array.<kinematics.IJoint>|null} [joints] Model joints
          * @property {string|null} [urdf] Model urdf
+         * @property {Array.<number>|null} [tipPointM] Model tipPointM
+         * @property {string|null} [comment] Model comment
          */
 
         /**
@@ -4726,6 +4728,7 @@ export const kinematics = $root.kinematics = (() => {
          */
         function Model(properties) {
             this.joints = [];
+            this.tipPointM = [];
             if (properties)
                 for (let keys = Object.keys(properties), i = 0; i < keys.length; ++i)
                     if (properties[keys[i]] != null && keys[i] !== "__proto__")
@@ -4789,6 +4792,22 @@ export const kinematics = $root.kinematics = (() => {
         Model.prototype.urdf = "";
 
         /**
+         * Model tipPointM.
+         * @member {Array.<number>} tipPointM
+         * @memberof kinematics.Model
+         * @instance
+         */
+        Model.prototype.tipPointM = $util.emptyArray;
+
+        /**
+         * Model comment.
+         * @member {string} comment
+         * @memberof kinematics.Model
+         * @instance
+         */
+        Model.prototype.comment = "";
+
+        /**
          * Creates a new Model instance using the specified properties.
          * @function create
          * @memberof kinematics.Model
@@ -4831,6 +4850,14 @@ export const kinematics = $root.kinematics = (() => {
                     $root.kinematics.Joint.encode(message.joints[i], writer.uint32(/* id 6, wireType 2 =*/50).fork(), q + 1).ldelim();
             if (message.urdf != null && Object.hasOwnProperty.call(message, "urdf"))
                 writer.uint32(/* id 7, wireType 2 =*/58).string(message.urdf);
+            if (message.tipPointM != null && message.tipPointM.length) {
+                writer.uint32(/* id 8, wireType 2 =*/66).fork();
+                for (let i = 0; i < message.tipPointM.length; ++i)
+                    writer.double(message.tipPointM[i]);
+                writer.ldelim();
+            }
+            if (message.comment != null && Object.hasOwnProperty.call(message, "comment"))
+                writer.uint32(/* id 9, wireType 2 =*/74).string(message.comment);
             return writer;
         };
 
@@ -4911,6 +4938,27 @@ export const kinematics = $root.kinematics = (() => {
                         message.urdf = reader.string();
                         break;
                     }
+                case 8: {
+                        if (!(message.tipPointM && message.tipPointM.length))
+                            message.tipPointM = [];
+                        if ((tag & 7) === 2) {
+                            let end2 = reader.uint32() + reader.pos;
+                            if (end2 > reader.len)
+                                throw RangeError("index out of range");
+                            reader.len = end2;
+                            while (reader.pos < end2)
+                                message.tipPointM.push(reader.double());
+                            if (reader.pos !== end2)
+                                throw RangeError("index out of range");
+                            reader.len = end;
+                        } else
+                            message.tipPointM.push(reader.double());
+                        break;
+                    }
+                case 9: {
+                        message.comment = reader.string();
+                        break;
+                    }
                 default:
                     reader.skipType(tag & 7, long);
                     break;
@@ -4982,6 +5030,16 @@ export const kinematics = $root.kinematics = (() => {
             if (message.urdf != null && Object.hasOwnProperty.call(message, "urdf"))
                 if (!$util.isString(message.urdf))
                     return "urdf: string expected";
+            if (message.tipPointM != null && Object.hasOwnProperty.call(message, "tipPointM")) {
+                if (!Array.isArray(message.tipPointM))
+                    return "tipPointM: array expected";
+                for (let i = 0; i < message.tipPointM.length; ++i)
+                    if (typeof message.tipPointM[i] !== "number")
+                        return "tipPointM: number[] expected";
+            }
+            if (message.comment != null && Object.hasOwnProperty.call(message, "comment"))
+                if (!$util.isString(message.comment))
+                    return "comment: string expected";
             return null;
         };
 
@@ -5025,6 +5083,15 @@ export const kinematics = $root.kinematics = (() => {
             }
             if (object.urdf != null)
                 message.urdf = String(object.urdf);
+            if (object.tipPointM) {
+                if (!Array.isArray(object.tipPointM))
+                    throw TypeError(".kinematics.Model.tipPointM: array expected");
+                message.tipPointM = [];
+                for (let i = 0; i < object.tipPointM.length; ++i)
+                    message.tipPointM[i] = Number(object.tipPointM[i]);
+            }
+            if (object.comment != null)
+                message.comment = String(object.comment);
             return message;
         };
 
@@ -5045,8 +5112,10 @@ export const kinematics = $root.kinematics = (() => {
             if (q > $util.recursionLimit)
                 throw Error("max depth exceeded");
             let object = {};
-            if (options.arrays || options.defaults)
+            if (options.arrays || options.defaults) {
                 object.joints = [];
+                object.tipPointM = [];
+            }
             if (options.defaults) {
                 object.id = "";
                 object.name = "";
@@ -5054,6 +5123,7 @@ export const kinematics = $root.kinematics = (() => {
                 object.tipLink = "";
                 object.collisionChecked = false;
                 object.urdf = "";
+                object.comment = "";
             }
             if (message.id != null && Object.hasOwnProperty.call(message, "id"))
                 object.id = message.id;
@@ -5072,6 +5142,13 @@ export const kinematics = $root.kinematics = (() => {
             }
             if (message.urdf != null && Object.hasOwnProperty.call(message, "urdf"))
                 object.urdf = message.urdf;
+            if (message.tipPointM && message.tipPointM.length) {
+                object.tipPointM = [];
+                for (let j = 0; j < message.tipPointM.length; ++j)
+                    object.tipPointM[j] = options.json && !isFinite(message.tipPointM[j]) ? String(message.tipPointM[j]) : message.tipPointM[j];
+            }
+            if (message.comment != null && Object.hasOwnProperty.call(message, "comment"))
+                object.comment = message.comment;
             return object;
         };
 

@@ -24,16 +24,25 @@ struct Builtin {
     id: &'static str,
     base_link: &'static str,
     tip_link: &'static str,
+    /// The point a target places, in the tip link's frame.
+    tip_point: [f64; 3],
+    /// What that point is and how the tip link's axes lie, for whoever chooses a target.
+    comment: &'static str,
     urdf: &'static str,
     /// Output of hardware/elrobot/simulation/build_collision_hulls.py.
     collision: Option<&'static str>,
 }
+
+/// Centre of the lamp's light disc in the head link's frame, from `meshes/disc.stl`.
+const LIGHT_CENTRE: [f64; 3] = [0.005, 0., -0.0895];
 
 const BUILTINS: [Builtin; 5] = [
     Builtin {
         id: "elrobot-follower",
         base_link: "base_link",
         tip_link: "Gripper_Base_v1_1",
+        tip_point: [0.; 3],
+        comment: "The target point is the origin of the gripper base, behind the jaws. The gripper points along that link's +y; the centre of the closed jaw tips is tool offset [0.0018, 0.104, 0.0003]. The table is the plane z = 0 of the base frame, and the arm faces +y.",
         urdf: include_str!("../../../../../hardware/elrobot/simulation/elrobot_follower.urdf"),
         collision: Some(include_str!(
             "../../../../../hardware/elrobot/simulation/elrobot_follower.collision.json"
@@ -43,6 +52,8 @@ const BUILTINS: [Builtin; 5] = [
         id: "elrobot-leader",
         base_link: "base_link",
         tip_link: "Wrist_Roll_SO101_1",
+        tip_point: [0.; 3],
+        comment: "The target point is the origin of the wrist roll link, which carries the leader's handle.",
         urdf: include_str!("../../../../../hardware/elrobot/simulation/elrobot_leader.urdf"),
         collision: None,
     },
@@ -50,6 +61,8 @@ const BUILTINS: [Builtin; 5] = [
         id: "nc-lamp",
         base_link: "base_link",
         tip_link: "head",
+        tip_point: LIGHT_CENTRE,
+        comment: "The target point is the centre of the light, on the face of the lamp's head. The light shines along the head link's -z.",
         urdf: include_str!("../../../../../hardware/lamp/simulation/nc_lamp.urdf"),
         collision: None,
     },
@@ -57,6 +70,8 @@ const BUILTINS: [Builtin; 5] = [
         id: "so101-follower",
         base_link: "base",
         tip_link: "gripperframe",
+        tip_point: [0.; 3],
+        comment: "The target point is the gripper frame of the description, between the jaws.",
         urdf: include_str!(
             "../../../clients/station-viewer/public/devices/so101/so101_robot_follower.urdf"
         ),
@@ -66,6 +81,8 @@ const BUILTINS: [Builtin; 5] = [
         id: "so101-leader",
         base_link: "base",
         tip_link: "gripperframe",
+        tip_point: [0.; 3],
+        comment: "The target point is the gripper frame of the description, between the jaws.",
         urdf: include_str!(
             "../../../clients/station-viewer/public/devices/so101/so101_robot_leader.urdf"
         ),
@@ -288,6 +305,8 @@ pub struct ModelInfo {
     name: String,
     base_link: &'static str,
     tip_link: &'static str,
+    tip_point: [f64; 3],
+    comment: &'static str,
     collision_checked: bool,
     joints: Vec<JointInfo>,
 }
@@ -531,6 +550,7 @@ impl Model {
         }
         model.count = joints.len() as u32;
         model.tip = fixed;
+        let model = with_tool(model, entry.tip_point);
         // SAFETY: bindgen's model is fully initialized, without any interior pointers.
         ensure!(
             unsafe { native::nc_model_valid(&model) } != 0,
@@ -547,6 +567,8 @@ impl Model {
                 name: robot.name,
                 base_link: entry.base_link,
                 tip_link: entry.tip_link,
+                tip_point: entry.tip_point,
+                comment: entry.comment,
                 collision_checked: collision.is_some(),
                 joints,
             },
@@ -1118,6 +1140,8 @@ mod tests {
             id: "fixture",
             base_link: "base",
             tip_link: "tip",
+            tip_point: [0.; 3],
+            comment: "",
             urdf: r#"<robot name="fixture">
                 <link name="base"/>
                 <link name="slide"/>

@@ -84,6 +84,9 @@ message Model {
     bool   collision_checked = 5;
     repeated Joint joints    = 6;
     string urdf              = 7; // the XML used to prepare the model
+
+    repeated double tip_point_m = 8; // the point a target places, in the tip link's frame
+    string comment              = 9; // what that point is and how the tip link's axes lie
 }
 
 enum ModelEventType {

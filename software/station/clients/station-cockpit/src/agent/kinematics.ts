@@ -62,6 +62,7 @@ function modelLines(model: KinematicsModel): string[] {
   return [
     `  ${model.id} (${model.name}): ${model.joints.length} joints, its tip the link ${model.tipLink}; ${model.collisionChecked ? 'the station checks it against itself and its table' : 'the station has no shapes for it, and checks no collision'}`,
     `    ${model.joints.map((joint) => `${joint.name} ${valueSaid(joint.kind, joint.lower)} to ${valueSaid(joint.kind, joint.upper)}`).join(', ')}`,
+    ...(model.comment === '' ? [] : [`    ${model.comment}`]),
   ];
 }
 
@@ -71,6 +72,8 @@ function modelGiven(model: KinematicsModel): Record<string, unknown> {
     name: model.name,
     baseLink: model.baseLink,
     tipLink: model.tipLink,
+    tipPoint: { x: model.tipPoint[0], y: model.tipPoint[1], z: model.tipPoint[2] },
+    comment: model.comment,
     collisionChecked: model.collisionChecked,
     joints: model.joints.map((joint) => ({
       name: joint.name,
@@ -259,7 +262,7 @@ function checkedSaid(result: KinematicsResult): string {
 function answerOf(at: SiteWorld, asked: Asked, result: KinematicsResult): AgentAnswer {
   const { model, command } = asked;
   const place = `x ${fmt(command.position[0])}, y ${fmt(command.position[1])}, z ${fmt(command.position[2])}`;
-  const whose = `${model.id}'s ${command.toolOffset ? 'tool point' : `tip (${model.tipLink})`}`;
+  const whose = `${model.id}'s ${command.toolOffset ? 'tool point' : `point (on ${model.tipLink})`}`;
   if (result.status === 'rejected') {
     return fail(`the station rejected the command: ${result.error || 'it did not say why'}`);
   }

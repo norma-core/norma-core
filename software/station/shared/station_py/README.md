@@ -22,7 +22,7 @@ client = await new_station_client("localhost", logger)
 models = await read_models(client)        # {"elrobot-follower": Model, ...}
 ik = await new_kinematics(client)         # ready when this returns
 
-result = await ik.solve("nc-lamp", [0.24367, 0.0, 0.30058])
+result = await ik.solve("nc-lamp", [0.29909, 0.0, 0.23013])
 if result.get_status() == kinematics.Status.S_CONVERGED:
     joints = result.get_joints()
 ```
@@ -38,9 +38,13 @@ wait at the same time; each gets its own result.
 | --- | --- | --- | --- |
 | `elrobot-follower` | 7 | `Gripper_Base_v1_1` | Yes |
 | `elrobot-leader` | 7 | `Wrist_Roll_SO101_1` | No |
-| `nc-lamp` | 5 | `head` | No |
+| `nc-lamp` | 5 | `head`, at the centre of the light | No |
 | `so101-follower` | 5 | `gripperframe` | No |
 | `so101-leader` | 5 | `gripperframe` | No |
+
+Each model says what its target point is: `get_comment()` in words, and
+`get_tip_point_m()` as a point in the tip link's frame. For the lamp it is the centre of
+the light, which shines along the head's -z; for the others it is the tip link's origin.
 
 For each model, `get_joints()` lists the joints in the order every joint array
 uses, with `get_name()`, `get_lower()` and `get_upper()`. `get_urdf()` is the URDF
@@ -50,7 +54,8 @@ the model was built from. Do not hard-code joint counts or limits; read them.
 
 - **Positions are metres, angles are radians**, in the model's base link frame as
   the URDF defines it.
-- **The target is the tip link's origin** unless you pass `tool_offset_m`.
+- **The target is the model's point**, the tip link's origin for most models, unless
+  you pass `tool_offset_m`, which is measured from that point.
 - **Orientation is a unit quaternion `[x, y, z, w]`** of the tip link. Leave it
   out to solve for position only, which reaches more targets.
 
