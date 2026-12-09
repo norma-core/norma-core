@@ -46,7 +46,7 @@ message CloudMessage {
 }
 
 message OpenConnection {
-	bytes id        = 1;
+	bytes  id         = 1;
 	bool   read_only  = 2;
 	string asset_path = 3;
 }

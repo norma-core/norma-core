@@ -89,6 +89,7 @@ export default function CloudSetupPage() {
             </div>
             <a className="underline" href={status.verification_url} target="_blank" rel="noopener noreferrer">Open NormaCore Cloud</a>
             <p role="status">Waiting for approval. Code expires at {new Date(status.expires_at_ms).toLocaleTimeString()}. You can close this tab.</p>
+            <button type="button" className="block text-sm underline" disabled={busy} onClick={() => void act({ action: "cancel_pairing" })}>Cancel and get a new code</button>
           </div>
         )}
         {status?.state === "recover" && (

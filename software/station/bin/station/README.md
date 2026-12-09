@@ -521,7 +521,7 @@ sign in using any enabled method and enter the ten-character code within ten
 minutes. Review the station ID, requested access and selected workspace, then
 choose **Approve station**. Station checks for approval every five seconds and
 saves its station-scoped credential, including after a Station restart.
-The setup tab can be closed once the code is available. To release the device, a workspace owner chooses **Unlink station** in its Cloud details. After reconnecting to Cloud and confirming the release, Station clears the old Cloud setting and offers pairing again. The relay starts as soon as setup saves the
+The setup tab can be closed once the code is available. **Cancel and get a new code** drops a code that was denied or can no longer be approved. To release the device, a workspace owner chooses **Unlink station** in its Cloud details. After reconnecting to Cloud and confirming the release, Station clears the old Cloud setting and offers pairing again. The relay starts as soon as setup saves the
 settings. In durable and cloud-only modes, setup also activates the validated
 upload destination for queues that are already running.
 
@@ -557,7 +557,14 @@ station uses its configured S3 backend. Cloud and S3 endpoints require HTTPS.
 A trailing slash is added to the S3 base URL when needed.
 Existing local TCP/WebSocket access and legacy S3 configurations keep working.
 
-Station checks saved YAML changes every few seconds. A new
+Saving or releasing the Cloud setting rewrites the YAML file: comments and
+formatting are not kept, and the file becomes readable by its owner only.
+After a release, durable queues that uploaded keep their pending files on disk
+beyond the disk target until an upload destination is configured again.
+
+Station checks saved YAML changes every few seconds. Rejected settings are
+checked again after six seconds, then at doubling intervals up to a minute; an
+edit is checked at once. A new
 destination must support create-only writes, reads and listings. Station tests
 those operations using one empty object per instance and destination. Failed
 checks leave the active upload destination and relay usable. Already attempted
@@ -581,8 +588,9 @@ lowercase hexadecimal characters in the cloud station list. NormFS still uses
 its existing instance ID for local queues and stored files.
 Client tokens must belong to the same team and have Station read-only or
 read-write permission. These sockets carry the normal binary NormFS protocol;
-cloud rejects write messages on read-only connections. This does not add remote
-login to the browser station viewer, whose WebSocket API cannot set that header.
+cloud rejects write messages on read-only connections. The browser station
+viewer, whose WebSocket API cannot set that header, is opened from the
+station's page in Cloud instead.
 
 Station reconnects after transport failures with backoff from one to thirty
 seconds. Registration retries reuse the exact signed request and transaction UUID
@@ -598,5 +606,3 @@ Use HTTPS outside a trusted local test network; certificate validation is enable
 The cloud client schema in `protobufs/cloud/station.proto` is the consumed subset
 of NormaCore Cloud's public registration and relay contracts. Its field IDs and
 result values come from those contracts; it does not define a second server API.
-The NormFS dependency patch is pinned to the companion cloud-authentication change
-until an upstream release includes it.

@@ -96,6 +96,20 @@ impl Enrollment {
         self.status()
     }
 
+    /// Drops the saved code without asking Cloud, so a code that Cloud can no longer
+    /// answer for, or a file from another origin or identity, never blocks setup.
+    pub(crate) async fn cancel_pairing(&self) -> Result<Status> {
+        let _guard = self.lock.lock().await;
+        if !self.configured()? {
+            match std::fs::remove_file(self.pairing_path()) {
+                Ok(()) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+                Err(error) => return Err(error).context("cannot remove station pairing"),
+            }
+        }
+        self.status()
+    }
+
     pub(crate) async fn advance_pairing(&self) -> Result<()> {
         let _guard = self.lock.lock().await;
         let Some(pair) = self.pairing()? else {
@@ -112,7 +126,8 @@ impl Enrollment {
                 .await?;
             match StationPairResult::try_from(reply.result) {
                 Ok(StationPairResult::SprPending) => return Ok(()),
-                Ok(StationPairResult::SprInvalid) => (),
+                // Neither answer can turn into a grant: drop the code so setup can start over.
+                Ok(StationPairResult::SprInvalid | StationPairResult::SprDenied) => (),
                 Ok(StationPairResult::SprOk) => {
                     ensure!(
                         reply.station_id == self.station_id && valid_uuid(&reply.team_id),

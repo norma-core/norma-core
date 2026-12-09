@@ -345,3 +345,28 @@ async fn pairing_survives_restart_and_waits_for_cloud_approval() {
     assert_eq!(config["cloud"]["name"], "Bench");
     assert_eq!(config["cloud"]["token"], URL_SAFE_NO_PAD.encode(SECRET));
 }
+
+#[tokio::test]
+async fn cancelled_pairing_returns_to_setup_without_asking_cloud() {
+    let (cloud, origin) = Cloud::start(1).await;
+    let (_dir, path) = config();
+    let enrollment = Enrollment::with_origin(path, origin, Bytes::from_static(&[5; 32])).unwrap();
+    assert!(matches!(
+        enrollment
+            .begin_pairing("Bench".into(), false)
+            .await
+            .unwrap(),
+        Status::Pairing { .. }
+    ));
+    let asked = cloud.writes.lock().unwrap().len();
+    assert!(matches!(
+        enrollment.cancel_pairing().await.unwrap(),
+        Status::Ready
+    ));
+    assert!(matches!(
+        enrollment.cancel_pairing().await.unwrap(),
+        Status::Ready
+    ));
+    assert_eq!(cloud.writes.lock().unwrap().len(), asked);
+    assert!(!enrollment.configured().unwrap());
+}

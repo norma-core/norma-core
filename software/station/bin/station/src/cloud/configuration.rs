@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, ensure};
 use normfs::{CloudSettings, NormFS, PreparedOffload};
@@ -33,6 +33,15 @@ impl From<&CloudConfig> for RelayIdentity {
             name: config.name.clone(),
         }
     }
+}
+
+const FIRST_RETRY_DELAY: Duration = Duration::from_secs(6);
+const MAX_RETRY_DELAY: Duration = Duration::from_secs(60);
+
+struct Rejected {
+    bytes: Vec<u8>,
+    delay: Duration,
+    retry_at: Instant,
 }
 
 struct Applied {
@@ -104,16 +113,49 @@ impl Configuration {
         let mut interval = tokio::time::interval(Duration::from_secs(3));
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut last_error = None;
+        let mut rejected: Option<Rejected> = None;
         loop {
             interval.tick().await;
-            match self.reload().await {
-                Ok(()) => last_error = None,
+            let bytes = match self.read().await {
+                Ok(bytes) => bytes,
                 Err(error) => {
                     let error = error.to_string();
                     if last_error.as_ref() != Some(&error) {
                         log::warn!("Could not apply saved Cloud settings: {error}");
                     }
                     last_error = Some(error);
+                    continue;
+                }
+            };
+            // Rejected settings are checked again with backoff; an edit is checked at once.
+            if rejected
+                .as_ref()
+                .is_some_and(|failed| failed.bytes == bytes && Instant::now() < failed.retry_at)
+            {
+                continue;
+            }
+            match self.reload_from(&bytes).await {
+                Ok(()) => {
+                    last_error = None;
+                    rejected = None;
+                }
+                Err(error) => {
+                    let error = error.to_string();
+                    if last_error.as_ref() != Some(&error) {
+                        log::warn!("Could not apply saved Cloud settings: {error}");
+                    }
+                    last_error = Some(error);
+                    let delay = match rejected {
+                        Some(failed) if failed.bytes == bytes => {
+                            (failed.delay * 2).min(MAX_RETRY_DELAY)
+                        }
+                        _ => FIRST_RETRY_DELAY,
+                    };
+                    rejected = Some(Rejected {
+                        bytes,
+                        delay,
+                        retry_at: Instant::now() + delay,
+                    });
                 }
             }
         }
@@ -187,16 +229,28 @@ impl Configuration {
         if self.read().await? != bytes {
             return Ok(());
         }
+        let stops_uploads = applied.uploads.is_some() && candidate.applied.uploads.is_none();
         write_yaml(&self.path, &yaml, true)?;
         self.publish(candidate, &mut applied);
         log::info!("Cloud released this station; ready to pair");
+        if stops_uploads && matches!(self.mode, NormFsPersistenceMode::Durable) {
+            log::warn!(
+                "Cloud uploads stopped with the release. Queues that uploaded keep their pending \
+                 files on disk beyond --max-queue-disk-size until an upload destination is set again"
+            );
+        }
         Ok(())
     }
 
+    #[cfg(test)]
     async fn reload(&self) -> Result<()> {
-        let mut applied = self.applied.lock().await;
         let bytes = self.read().await?;
-        let config = parse(&bytes)?;
+        self.reload_from(&bytes).await
+    }
+
+    async fn reload_from(&self, bytes: &[u8]) -> Result<()> {
+        let mut applied = self.applied.lock().await;
+        let config = parse(bytes)?;
         let candidate = self.prepare(config, &applied).await?;
         if (candidate.relay.is_some() || candidate.uploads.is_some()) && self.read().await? != bytes
         {
