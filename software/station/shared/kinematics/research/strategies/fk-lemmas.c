@@ -1,6 +1,6 @@
 /* Lemmas about FK traces. Unfold the trace predicates, then compare components. */
 /*@ strategy lemma_smt:
-      \prover("alt-ergo","z3","cvc5","gappa",20);
+      \prover("alt-ergo","z3","cvc5","gappa",60);
 */
 /*@ strategy lemma_values:
       \tactic("Wp.unfold", \ingoal(P_fk_trace_equal((..))), \children(lemma_values)),

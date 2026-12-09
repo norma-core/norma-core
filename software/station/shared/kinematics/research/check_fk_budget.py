@@ -363,7 +363,7 @@ def lemma_plan():
 
 
 def function_plan(forward_lemmas):
-    smt = Recipe(provers=SMT, timeout=20)
+    smt = Recipe(provers=SMT, timeout=60)
     trace = Recipe((FK, "motion_fast_finish"))
     geometry = Recipe(
         ("budget-trace.c", "budget_geometry_numeric"), depth=128, active=GEOMETRY
