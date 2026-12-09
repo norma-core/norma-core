@@ -17,10 +17,13 @@ use tokio::net::TcpListener;
 #[folder = "../../clients/station-viewer/dist"]
 struct Asset;
 
-pub(crate) async fn send_embedded_asset(
-    mut socket: fastwebsockets::WebSocket<hyper_util::rt::TokioIo<hyper::upgrade::Upgraded>>,
+pub(crate) async fn send_embedded_asset<S>(
+    mut socket: fastwebsockets::WebSocket<S>,
     path: &str,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<()>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
     let path = path.trim_start_matches('/');
     let asset = match path {
         "index.html" => Asset::get("index.html"),
@@ -53,10 +56,12 @@ pub(crate) async fn send_embedded_asset(
     let mut payload = Vec::with_capacity(data.len() + 1);
     payload.push(u8::from(asset.is_some()));
     payload.extend_from_slice(data);
-    tokio::time::timeout(
-        std::time::Duration::from_secs(10),
-        socket.write_frame(fastwebsockets::Frame::binary(payload.into())),
-    )
+    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+        socket
+            .write_frame(fastwebsockets::Frame::binary(payload.into()))
+            .await?;
+        socket.flush().await
+    })
     .await??;
     Ok(())
 }
@@ -357,4 +362,30 @@ pub async fn start_server(
 
     pairing.abort();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fastwebsockets::{OpCode, Role, WebSocket};
+
+    #[tokio::test]
+    async fn embedded_asset_reaches_the_cloud_through_a_buffered_transport() {
+        let (station, cloud) = tokio::io::duplex(1 << 20);
+        let station = tokio::io::BufWriter::with_capacity(1 << 20, station);
+        send_embedded_asset(
+            WebSocket::after_handshake(station, Role::Client),
+            "index.html",
+        )
+        .await
+        .unwrap();
+
+        let mut cloud = WebSocket::after_handshake(cloud, Role::Server);
+        let frame = cloud.read_frame().await.unwrap();
+        let asset = Asset::get("index.html").unwrap();
+        assert_eq!(frame.opcode, OpCode::Binary);
+        assert!(frame.fin);
+        assert_eq!(frame.payload[0], 1);
+        assert_eq!(&frame.payload[1..], asset.data.as_ref());
+    }
 }
