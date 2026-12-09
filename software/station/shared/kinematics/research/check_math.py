@@ -240,6 +240,35 @@ def swept_scene_negative_controls(gate, mathlib, source, scene, build):
     )
 
 
+def motion_certificate_negative_controls(gate, mathlib, source, certificate, build):
+    """Reject missing travel, missing sampling error, contact and uncovered intervals."""
+    mutations = {
+        "motion_certificate_omitted_sampling_error": (
+            "((right-left)*rate+drift)*directionNorm < depth*directionLower",
+            "((right-left)*rate)*directionNorm < depth*directionLower",
+        ),
+        "motion_certificate_touching_gap": (
+            "((right-left)*rate+drift)*directionNorm < depth*directionLower",
+            "((right-left)*rate+drift)*directionNorm ≤ depth*directionLower",
+        ),
+        "motion_certificate_omitted_joint_travel": (
+            "oldRate + |goal j-start j| * jointLever (model.kinds j) oldReach ≤ rate",
+            "oldRate ≤ rate",
+        ),
+        "motion_certificate_skipped_first_joint": (
+            "(high.link+1).toNat seed (low.link+1).toNat reach rate drift ∧",
+            "(high.link+1).toNat seed (low.link+2).toNat reach rate drift ∧",
+        ),
+        "motion_certificate_unchecked_interval": (
+            "(interval : certified middle right)",
+            "(interval : middle ≤ right)",
+        ),
+    }
+    return theorem_negative_controls(
+        gate, mathlib, source, certificate, build, mutations, "Motion certificate"
+    )
+
+
 def theorem_negative_controls(gate, mathlib, source, fragment, build, mutations, label):
     if source.count(fragment.strip()) != 1:
         raise ValueError(
@@ -305,6 +334,7 @@ def main():
         (HERE / "math/SweptScene.lean", "NormaCollision"),
         (HERE / "math/CollisionPair.lean", "NormaCollision"),
         (HERE / "math/CollisionScene.lean", "NormaCollision"),
+        (HERE / "math/MotionCertificate.lean", "NormaCollision"),
     ]
     inputs = {
         str(p): sha(p)
@@ -459,6 +489,17 @@ def main():
         if result.returncode == 0
         else {}
     )
+    motion_certificate_controls = (
+        motion_certificate_negative_controls(
+            gate,
+            args.mathlib.resolve(),
+            source,
+            (HERE / "math/MotionCertificate.lean").read_text(),
+            args.build,
+        )
+        if result.returncode == 0
+        else {}
+    )
     unchanged = all(sha(Path(p)) == digest for p, digest in inputs.items())
     report = {
         "passed": result.returncode == 0 and unchanged,
@@ -478,6 +519,7 @@ def main():
         "swept_scene_negative_controls": swept_scene_controls,
         "collision_pair_negative_controls": collision_pair_controls,
         "collision_scene_negative_controls": collision_scene_controls,
+        "motion_certificate_negative_controls": motion_certificate_controls,
         "trust_level": 0,
         "warnings_as_errors": True,
         "dependencies": dependencies,

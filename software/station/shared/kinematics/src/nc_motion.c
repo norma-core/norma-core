@@ -3,15 +3,28 @@
 #include <float.h>
 
 #define SEARCH_STEPS 16
-#define MAX_SAMPLES 200000u
-/* Absolute and relative allowances for rounding and near-rigid transforms. */
-#define MARGIN 1e-5
-#define RELATIVE_MARGIN 1e-5
+#define MAX_HALVINGS 4
+/* From contact: distance between samples, and the growth of the overlap that a sample may
+ * show. With NC_MOTION_START_OVERLAP and rounding they add up to NC_MOTION_MAX_OVERLAP. */
+#define CONTACT_STEP 0.001
+#define CONTACT_GROWTH 0.0005
+#define CONTACT_LIMIT (NC_MOTION_START_OVERLAP + CONTACT_GROWTH + 1.01 * CONTACT_STEP)
+/* Upper bound on the relative error of a joint value computed by sample_path. */
+#define SAMPLE_ERROR 1e-15
 
 typedef struct {
     const nc_shape *shape;
     nc_pose world;
+    double allowance[2]; /* rotation and position error of the pose */
 } placed_shape;
+
+/* Motion of one pair. `low` is on the link nearer to the base. */
+typedef struct {
+    const nc_shape *low, *high;
+    /* Size of `high`, travel relative to `low` over the whole path, and displacement caused
+     * by the rounding of the joint values. All are upper bounds. */
+    double radius, rate, drift;
+} pair_motion;
 
 /* Point of the shape with the smallest projection on a unit direction. */
 static void lowest_point(const placed_shape *s, const double d[3], double out[3]) {
@@ -62,8 +75,8 @@ static void lowest_point(const placed_shape *s, const double d[3], double out[3]
         out[i] = r[3 * i] * p[0] + r[3 * i + 1] * p[1] + r[3 * i + 2] * p[2] + s->world.p[i];
 }
 
-/* Gap between the projections of a and b on a unit direction. Positive values bound
- * the distance from below. Also returns the point of a - b that defines it. */
+/* Approximate gap between the projections of a and b on a unit direction, and the point
+ * of a - b that defines it. */
 static double projected_gap(const placed_shape *a, const placed_shape *b, const double d[3],
                             double w[3]) {
     const double opposite[3] = {-d[0], -d[1], -d[2]};
@@ -75,8 +88,9 @@ static double projected_gap(const placed_shape *a, const placed_shape *b, const 
     return nc_dot(d, w);
 }
 
-/* Search for a direction with a large gap. The direction is also the starting guess. */
-static double distance_bound(const placed_shape *a, const placed_shape *b, double direction[3]) {
+/* Search for a direction with a large gap, starting from the given one. A poor result costs
+ * time or blocks the motion, but cannot make it clear: pair_gap measures the gap again. */
+static void find_direction(const placed_shape *a, const placed_shape *b, double direction[3]) {
     double d[3] = {direction[0], direction[1], direction[2]}, v[3] = {0.0, 0.0, 0.0};
     double best = -DBL_MAX;
     for (int step = 0; step < SEARCH_STEPS; step++) {
@@ -112,136 +126,187 @@ static double distance_bound(const placed_shape *a, const placed_shape *b, doubl
         for (int i = 0; i < 3; i++)
             d[i] = v[i];
     }
-    return best;
 }
 
-/* Estimate of the overlap as a negative gap, over directions fixed to each shape. This
- * includes the face normals of boxes, so the depth below a table is exact. */
-static double overlap(const placed_shape *a, const placed_shape *b) {
-    double best = -DBL_MAX;
+static void sample_path(uint32_t count, const double *start, const double *goal, double s,
+                        double q[NC_IK_MAX_DOF]) {
+    for (uint32_t i = 0; i < NC_IK_MAX_DOF; i++)
+        q[i] = i < count ? nc_clamp(start[i] + (goal[i] - start[i]) * s, fmin(start[i], goal[i]),
+                                    fmax(start[i], goal[i]))
+                         : 0.0;
+}
+
+/* Only the joints between the two links move the shapes relative to each other. */
+static int moves(const pair_motion *pair, const double *start, const double *goal) {
+    for (int32_t j = pair->high->link; j > pair->low->link; j--)
+        if (start[j] != goal[j])
+            return 1;
+    return 0;
+}
+
+static void bound_travel(const nc_model *m, const double *start, const double *goal,
+                         pair_motion *pair) {
+    double reach = nc_upper_add(pair->radius, nc_upper_norm(pair->high->local.p));
+    pair->rate = 0.0;
+    pair->drift = 0.0;
+    for (int32_t j = pair->high->link; j > pair->low->link; j--) {
+        const double size = fmax(fabs(start[j]), fabs(goal[j]));
+        const int slides = m->joints[j].kind == NC_PRISMATIC;
+        const double lever = slides ? 1.0 : reach;
+        const double change = nc_upper_add(fabs(goal[j] - start[j]), 0.0);
+        pair->rate = nc_upper_add(pair->rate, nc_upper_mul(change, lever));
+        pair->drift =
+            nc_upper_add(pair->drift, nc_upper_mul(nc_upper_mul(SAMPLE_ERROR, size), lever));
+        reach = nc_upper_add(reach, nc_upper_norm(m->joints[j].origin.p));
+        if (slides)
+            reach = nc_upper_add(reach, size);
+    }
+}
+
+/* Upper bound on max(d.x) over low plus max(-d.x) over high. Below zero, the shapes are
+ * disjoint. Also returns an upper bound on the size of `high`. */
+static int pair_gap(const placed_shape *low, const placed_shape *high, const double d[3],
+                    double *sum, double *radius) {
+    return nc_pair_projection(low->shape, &low->world, low->allowance, high->shape, &high->world,
+                              high->allowance, d, sum, radius);
+}
+
+/* The guarantee rests on this test. If it holds for a sample in [from, to], the shapes
+ * overlap by less than `limit` along the direction everywhere in that interval. */
+static int interval_certified(const pair_motion *pair, double sum, double norm, double from,
+                              double to, double limit) {
+    const double width = nc_upper_add(to - from, 0.0);
+    const double travel = nc_upper_add(nc_upper_mul(width, pair->rate), pair->drift);
+    return nc_signed_upper_add(sum, nc_upper_mul(travel, norm)) < limit;
+}
+
+/* Replace d by the direction of least overlap among 54 fixed to the shapes, if that is better.
+ * They include the face normals of boxes, so the depth below a table is accurate. */
+static void least_overlap(const placed_shape *low, const placed_shape *high, double d[3],
+                          double *sum) {
     for (int k = 0; k < 54; k++) {
         const int code = k % 27;
-        const double *r = k < 27 ? a->world.r : b->world.r;
+        const double *r = k < 27 ? low->world.r : high->world.r;
         const double l[3] = {code % 3 - 1, code / 3 % 3 - 1, code / 9 - 1};
         const double length = nc_norm(l);
-        double d[3], w[3];
+        double t[3], value, radius;
         if (code == 13)
             continue;
         for (int i = 0; i < 3; i++)
-            d[i] = nc_dot(r + 3 * i, l) / length;
-        best = fmax(best, projected_gap(a, b, d, w));
-    }
-    return best;
-}
-
-/* Largest distance from the link frame to a point of the shape. */
-static double link_extent(const nc_shape *s) {
-    const double(*points)[3] = s->mesh.vertices;
-    const double ends[2][3] = {{s->a[0], s->a[1], s->a[2]}, {s->b[0], s->b[1], s->b[2]}};
-    uint32_t count = s->mesh.vertex_count;
-    double extent = 0.0, radius = 0.0;
-    if (s->kind == NC_BOX)
-        return nc_norm(s->local.p) + nc_norm(s->half_extents);
-    if (s->kind == NC_CYLINDER)
-        return nc_norm(s->local.p) + s->radius + s->half_extents[2];
-    if (s->kind == NC_SPHERE || s->kind == NC_CAPSULE) {
-        points = ends;
-        count = s->kind == NC_CAPSULE ? 2 : 1;
-        radius = s->radius;
-    }
-    for (uint32_t i = 0; i < count; i++) {
-        double p[3];
-        for (int k = 0; k < 3; k++)
-            p[k] = nc_dot(s->local.r + 3 * k, points[i]) + s->local.p[k];
-        extent = fmax(extent, nc_dot(p, p));
-    }
-    return sqrt(extent) + radius;
-}
-
-/* Upper bound on the travel of any point of the shape relative to a lower link. */
-static double relative_travel(const nc_model *m, int32_t base, int32_t link, double extent,
-                              const double *start, const double *goal) {
-    double travel = 0.0;
-    for (int32_t j = link; j > base; j--) {
-        const double change = fabs(goal[j] - start[j]);
-        if (m->joints[j].kind == NC_PRISMATIC) {
-            travel += change;
-            extent += fmax(fabs(start[j]), fabs(goal[j]));
-        } else {
-            travel += change * extent;
+            t[i] = nc_dot(r + 3 * i, l) / length;
+        if (pair_gap(low, high, t, &value, &radius) && value < *sum) {
+            *sum = value;
+            for (int i = 0; i < 3; i++)
+                d[i] = t[i];
         }
-        extent += nc_norm(m->joints[j].origin.p);
     }
-    return travel * (1.0 + RELATIVE_MARGIN);
 }
 
-static void place(const nc_shape *s, const nc_ik_workspace *w, placed_shape *out) {
-    out->shape = s;
-    if (s->link < 0)
-        out->world = s->local;
-    else
-        nc_compose(&w->links[s->link], &s->local, &out->world);
+/* End of an interval from s that passes the test, or s if none was found. */
+static double certified_end(const pair_motion *pair, double sum, double norm, double s, double step,
+                            double limit) {
+    for (int i = 0; i <= MAX_HALVINGS; i++) {
+        const double end = fmin(1.0, s + step);
+        if (!(end > s))
+            return s;
+        if (interval_certified(pair, sum, norm, s, end, limit))
+            return end;
+        step *= 0.5;
+    }
+    return s;
 }
 
-static nc_motion_status check_pair(const nc_model *m, const nc_scene *scene, uint32_t index,
-                                   const double *start, const double *goal, nc_ik_workspace *k,
-                                   nc_collision_workspace *g, nc_motion_result *out) {
-    const nc_collision_pair *pair = &scene->pairs[index];
-    const nc_shape *a = &scene->shapes[pair->a], *b = &scene->shapes[pair->b];
-    const nc_scene single = {scene->shapes, scene->shape_count, pair, 1};
-    const double extent_a = link_extent(a), extent_b = link_extent(b);
-    const double margin = MARGIN + RELATIVE_MARGIN * (extent_a + extent_b);
-    const double travel = a->link < b->link
-                              ? relative_travel(m, a->link, b->link, extent_b, start, goal)
-                              : relative_travel(m, b->link, a->link, extent_a, start, goal);
-    double direction[3] = {0.0, 0.0, 1.0}, s = 0.0, least_overlap = 0.0;
+/* CLEAR and BLOCKED only. The goal check has validated the model and both shapes. */
+static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const nc_shape *b,
+                                   const double *start, const double *goal, nc_ik_workspace *w,
+                                   nc_motion_result *out) {
+    pair_motion pair = {a, b, 0.0, 0.0, 0.0};
+    placed_shape low, high;
+    /* `fixed` is the separating direction in the frame of the lower link during contact. */
+    double direction[3] = {0.0, 0.0, 1.0}, fixed[3] = {0.0, 0.0, 0.0};
+    double s = 0.0, least = 0.0;
     int contact = 0;
-    /* Without relative motion, the goal check covers the whole motion. */
-    if (travel == 0.0)
+    if (a->link > b->link) {
+        pair.low = b;
+        pair.high = a;
+    }
+    if (!moves(&pair, start, goal))
         return NC_MOTION_CLEAR;
-    out->pair = index;
-    for (uint32_t sample = 0; sample < MAX_SAMPLES; sample++) {
-        double q[NC_IK_MAX_DOF] = {0.0}, free_travel;
-        placed_shape pa, pb;
+    low.shape = pair.low;
+    high.shape = pair.high;
+    for (int first = 1; s < 1.0; first = 0) {
+        double q[NC_IK_MAX_DOF], d[3], sum, radius, norm, step, end;
+        const double *base;
         out->fraction = s;
-        for (uint32_t i = 0; i < m->count; i++)
-            q[i] = nc_clamp(start[i] + (goal[i] - start[i]) * s, fmin(start[i], goal[i]),
-                            fmax(start[i], goal[i]));
-        if (!nc_fk(m, q, k))
-            return NC_MOTION_INVALID;
-        place(a, k, &pa);
-        place(b, k, &pb);
-        free_travel = distance_bound(&pa, &pb, direction) - margin;
-        if (free_travel > 0.0) {
-            contact = 0;
-        } else {
-            out->collision = nc_scene_check(m, &single, q, k, g, NULL);
-            if (out->collision == NC_COLLISION_INVALID)
-                return NC_MOTION_INVALID;
-            if (out->collision == NC_COLLISION_CLEAR) {
-                contact = 0;
-            } else {
-                const double depth = overlap(&pa, &pb);
-                if (sample == 0) {
-                    contact = 1;
-                    least_overlap = depth;
-                }
-                if (!contact || !(depth >= -NC_MOTION_START_OVERLAP) ||
-                    !(depth >= least_overlap - 0.5 * NC_MOTION_RESOLUTION))
+        if (out->samples == NC_MOTION_MAX_SAMPLES)
+            return NC_MOTION_BLOCKED;
+        out->samples++;
+        sample_path(m->count, start, goal, s, q);
+        if (!nc_fk(m, q, w) || !nc_place_shape(m, low.shape, q, w, &low.world, low.allowance) ||
+            !nc_place_shape(m, high.shape, q, w, &high.world, high.allowance))
+            return NC_MOTION_BLOCKED;
+        base = low.shape->link < 0 ? NULL : w->links[low.shape->link].r;
+        if (first) {
+            /* Start on the side with the larger gap. The search is slow to leave the wrong side
+             * of a large shape such as a table. */
+            const double up[3] = {0.0, 0.0, 1.0}, down[3] = {0.0, 0.0, -1.0};
+            double point[3];
+            direction[2] =
+                projected_gap(&low, &high, up, point) > projected_gap(&low, &high, down, point)
+                    ? 1.0
+                    : -1.0;
+        }
+        if (!contact)
+            find_direction(&low, &high, direction);
+        for (int i = 0; i < 3; i++)
+            d[i] = !contact ? -direction[i] : base ? nc_dot(base + 3 * i, fixed) : fixed[i];
+        if (!pair_gap(&low, &high, d, &sum, &radius))
+            return NC_MOTION_BLOCKED;
+        if (first) {
+            pair.radius = radius;
+            bound_travel(m, start, goal, &pair);
+            if (!(sum < -NC_MOTION_CLEARANCE)) {
+                least_overlap(&low, &high, d, &sum);
+                if (!(sum <= NC_MOTION_START_OVERLAP))
                     return NC_MOTION_BLOCKED;
-                least_overlap = fmax(least_overlap, depth);
+                contact = !(sum < -NC_MOTION_CLEARANCE);
+                out->contacts += contact ? 1u : 0u;
+                least = sum;
+                for (int i = 0; i < 3; i++) {
+                    direction[i] = -d[i];
+                    fixed[i] =
+                        base ? base[i] * d[0] + base[3 + i] * d[1] + base[6 + i] * d[2] : d[i];
+                }
             }
         }
-        if (!(free_travel >= NC_MOTION_RESOLUTION)) {
-            free_travel = NC_MOTION_RESOLUTION;
-            out->sampled++;
+        if (contact && sum < -NC_MOTION_CLEARANCE) {
+            contact = 0;
+            out->release = fmax(out->release, s);
+            for (int i = 0; i < 3; i++)
+                direction[i] = -d[i];
         }
-        s += free_travel / travel;
-        if (s >= 1.0)
-            return NC_MOTION_CLEAR;
+        norm = nc_upper_norm(d);
+        if (!(radius <= pair.radius))
+            return NC_MOTION_BLOCKED;
+        if (contact) {
+            if (!(sum <= least + CONTACT_GROWTH) || !(nc_dot(d, d) >= 0.9995))
+                return NC_MOTION_BLOCKED;
+            least = fmin(least, sum);
+            step = CONTACT_STEP / pair.rate;
+        } else {
+            if (!(sum < -NC_MOTION_CLEARANCE))
+                return NC_MOTION_BLOCKED;
+            step = (-sum / norm - pair.drift) / pair.rate * (1.0 - 1e-9);
+        }
+        end = certified_end(&pair, sum, norm, s, step, contact ? CONTACT_LIMIT : 0.0);
+        if (!(end > s))
+            return NC_MOTION_BLOCKED;
+        s = end;
     }
-    out->collision = NC_COLLISION_INDETERMINATE;
-    return NC_MOTION_BLOCKED;
+    /* A pair still in its contact phase is only known to be apart at the goal. */
+    if (contact)
+        out->release = 1.0;
+    return NC_MOTION_CLEAR;
 }
 
 nc_motion_status nc_motion_check(const nc_model *m, const nc_scene *scene,
@@ -250,7 +315,8 @@ nc_motion_status nc_motion_check(const nc_model *m, const nc_scene *scene,
                                  nc_collision_workspace *g, nc_motion_result *out) {
     if (!out)
         return NC_MOTION_INVALID;
-    *out = (nc_motion_result){1.0, UINT32_MAX, NC_COLLISION_INVALID, 0};
+    *out =
+        (nc_motion_result){.fraction = 1.0, .pair = UINT32_MAX, .collision = NC_COLLISION_INVALID};
     if (!nc_model_valid(m) || !nc_configuration_valid(m, start))
         return NC_MOTION_INVALID;
     /* A clear goal also shows that every shape in a pair is valid and supported. */
@@ -258,12 +324,14 @@ nc_motion_status nc_motion_check(const nc_model *m, const nc_scene *scene,
     if (out->collision != NC_COLLISION_CLEAR)
         return out->collision == NC_COLLISION_INVALID ? NC_MOTION_INVALID : NC_MOTION_BLOCKED;
     for (uint32_t i = 0; i < scene->pair_count; i++) {
-        const nc_motion_status status = check_pair(m, scene, i, start, goal, k, g, out);
-        if (status != NC_MOTION_CLEAR)
-            return status;
+        const nc_collision_pair pair = scene->pairs[i];
+        if (check_pair(m, &scene->shapes[pair.a], &scene->shapes[pair.b], start, goal, k, out) !=
+            NC_MOTION_CLEAR) {
+            out->pair = i;
+            out->collision = NC_COLLISION_INDETERMINATE;
+            return NC_MOTION_BLOCKED;
+        }
     }
     out->fraction = 1.0;
-    out->pair = UINT32_MAX;
-    out->collision = NC_COLLISION_CLEAR;
     return NC_MOTION_CLEAR;
 }

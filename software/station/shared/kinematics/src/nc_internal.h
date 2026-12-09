@@ -144,6 +144,16 @@ int nc_box_step(uint32_t n, nc_ik_workspace *workspace);
 void nc_rotate(const nc_pose *pose, const double v[3], double out[3]);
 /*@ terminates \true; exits \false; */
 void nc_compose(const nc_pose *a, const nc_pose *b, nc_pose *out);
+/* Used by the motion check after nc_scene_check has validated the model and the shapes.
+ * nc_place_shape also bounds the rotation and position error of the pose. */
+int nc_place_shape(const nc_model *model, const nc_shape *shape, const double q[NC_IK_MAX_DOF],
+                   const nc_ik_workspace *workspace, nc_pose *out, double allowance[2]);
+/* Upper bounds on max(d.x) over a plus max(-d.x) over b, and on the size of b. */
+int nc_pair_projection(const nc_shape *a, const nc_pose *a_pose, const double a_allowance[2],
+                       const nc_shape *b, const nc_pose *b_pose, const double b_allowance[2],
+                       const double d[3], double *sum, double *radius);
+/* Upper bound on a + b for either sign. nc_upper_add requires nonnegative operands. */
+double nc_signed_upper_add(double a, double b);
 int nc_vector_finite(const double *v, uint32_t count);
 int nc_configuration_valid(const nc_model *model, const double q[NC_IK_MAX_DOF]);
 uint32_t nc_path_steps(uint32_t count, const double *start, const double *goal,

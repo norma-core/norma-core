@@ -145,3 +145,17 @@ still unproved, and whether the next milestone is still the right one.
   did not affect. Choose the property that carries the removed fact.
 - Still open: replaying the FK and error-budget proofs on the current source,
   `nc_ik_solve_clear`, `nc_motion_check`, and motion between configurations.
+
+### 2026-12-09: certified motion check
+
+- An audit found motions that `nc_motion_check` reported clear although the shapes
+  touched. Two were limits of sampling and of fixed rounding allowances. The third was a
+  bug: a pair that started in contact could pass through and leave on the far side.
+- The check now accepts an interval only if a certified gap exceeds a bound on the travel.
+  `MotionCertificate.lean` proves this method. The C code is tested but not proved.
+- State the theorem before optimising the code. The old check compared well with dense
+  sampling in tests, but no useful statement about it was true.
+- The prototype skipped pairs without relative motion by testing the travel bound for
+  zero. Outward rounding never returns zero, so that test never succeeded.
+- Two tests that protect each other hide mutations: shortening the step and checking the
+  interval each block an unsafe motion alone. Remove both to test either.
