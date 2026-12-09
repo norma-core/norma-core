@@ -1386,6 +1386,35 @@ static int rotation_error(const nc_pose *target, const nc_pose *actual, double e
     return valid;
 }
 
+/*@ predicate search_linear_inputs{L}(nc_ik_workspace *w, integer n) =
+        \initialized(&w->end) &&
+        (\forall integer k; 0 <= k < 3 ==> \is_finite(w->end.p[k]) && -1e30 <= w->end.p[k] <= 1e30) &&
+        (\forall integer j,k; 0 <= j < n && 0 <= k < 3 ==>
+            \initialized(&w->axes[j][k]) && \is_finite(w->axes[j][k]) &&
+            -1e30 <= w->axes[j][k] <= 1e30 &&
+            \initialized(&w->origins[j][k]) && \is_finite(w->origins[j][k]) &&
+            -1e30 <= w->origins[j][k] <= 1e30) &&
+        (\forall integer k; 0 <= k < 6 ==> \initialized(&w->error[k]) && \is_finite(w->error[k])) &&
+        (\forall integer k; 0 <= k < 3 ==> -1.0000001e30 <= w->error[k] <= 1.0000001e30) &&
+        (\forall integer k; 3 <= k < 6 ==> -1e6 <= w->error[k] <= 1e6);
+    predicate search_column_bounded{L}(nc_ik_workspace *w, integer c) =
+        \forall integer r; 0 <= r < 6 ==> \initialized(&w->jacobian[r][c]) &&
+            \is_finite(w->jacobian[r][c]) && -4.4e60 <= w->jacobian[r][c] <= 4.4e60;
+    predicate search_jacobian_bounded{L}(nc_ik_workspace *w, integer n) =
+        \forall integer c; 0 <= c < n ==> search_column_bounded(w,c);
+    predicate search_box_entry{L}(nc_ik_workspace *w, integer c) =
+        \initialized(&w->low[c]) && \is_finite(w->low[c]) && -1e6 <= w->low[c] <= 0.0 &&
+        \initialized(&w->high[c]) && \is_finite(w->high[c]) && 0.0 <= w->high[c] <= 1e6;
+    predicate search_box_bounded{L}(nc_ik_workspace *w, integer n) =
+        \forall integer c; 0 <= c < n ==> search_box_entry(w,c);
+    predicate search_row_bounded{L}(nc_ik_workspace *w, integer r, integer n) =
+        \initialized(&w->rhs[r]) && \is_finite(w->rhs[r]) && -2.7e91 <= w->rhs[r] <= 2.7e91 &&
+        (\forall integer c; 0 <= c < n ==> \initialized(&w->h[r][c]) &&
+            \is_finite(w->h[r][c]) && -1.2e122 <= w->h[r][c] <= 1.2e122);
+    predicate search_system_bounded{L}(nc_ik_workspace *w, integer n) =
+        \forall integer r; 0 <= r < n ==> search_row_bounded(w,r,n);
+*/
+
 /* OPEN callee contract: execution/frame/initialization only. No relation to
  * ideal rigid FK or a successful physical pose is assumed by this contract. */
 /*@ requires \valid_read(m) && control_model_init(m) && model_quality(m);
@@ -1419,6 +1448,9 @@ static int rotation_error(const nc_pose *target, const nc_pose *actual, double e
     ensures \result == 1 ==> \is_finite(*cost) && 0 <= *cost;
     ensures \result == 1 ==> \is_finite(*position) && 0 <= *position;
     ensures \result == 1 ==> \is_finite(*angle) && 0 <= *angle;
+    ensures evaluate_linear_inputs: \result == 1 ==> search_linear_inputs(w,m->count);
+    ensures evaluate_trace_links: fk_trace_prefix(m,q,w,m->count);
+    ensures evaluate_trace_tip: fk_trace_compose(w->links[m->count-1],m->tip,w->end);
 
     ensures \forall nc_ik_result *r; \valid_read{Pre}(r) &&
         \separated(r,w) && \separated(r,position) && \separated(r,angle) && \separated(r,cost) && control_out_init{Pre}(r) ==> control_out_init(r);
@@ -1443,26 +1475,107 @@ static int evaluate(const nc_model *m, const nc_pose *target, const double *q,
     return isfinite(*cost);
 }
 
+/* The arithmetic of nc_cross, with the operand ranges the solver's linear
+ * model needs. nc_cross itself only accepts operands up to 3e30. */
+/*@ requires \valid_read(a+(0..2)) && \valid_read(b+(0..2)) && \valid(out+(0..2));
+    requires \initialized(a+(0..2)) && \initialized(b+(0..2));
+    requires \separated(out+(0..2),a+(0..2)) && \separated(out+(0..2),b+(0..2));
+    requires \forall integer k; 0 <= k < 3 ==> \is_finite(a[k]) && -1e31 <= a[k] <= 1e31;
+    requires \forall integer k; 0 <= k < 3 ==> \is_finite(b[k]) && -1e70 <= b[k] <= 1e70;
+    terminates \true; exits \false;
+    assigns out[0..2];
+    ensures search_cross_initialized: \initialized(out+(0..2));
+    ensures search_cross_finite: \forall integer k; 0 <= k < 3 ==>
+        \is_finite(out[k]) && -2.1e101 <= out[k] <= 2.1e101;
+    ensures search_cross_offset: \old(\forall integer k; 0 <= k < 3 ==>
+        -1e30 <= a[k] <= 1e30 && -2.1e30 <= b[k] <= 2.1e30) ==>
+        \forall integer k; 0 <= k < 3 ==> -4.3e60 <= out[k] <= 4.3e60;
+    ensures search_cross_rotation: \old(\forall integer k; 0 <= k < 3 ==>
+        -1e6 <= a[k] <= 1e6 && -1e30 <= b[k] <= 1e30) ==>
+        \forall integer k; 0 <= k < 3 ==> -2.1e36 <= out[k] <= 2.1e36;
+    ensures search_cross_curl: \old(\forall integer k; 0 <= k < 3 ==>
+        -1e6 <= a[k] <= 1e6 && -2.1e36 <= b[k] <= 2.1e36) ==>
+        \forall integer k; 0 <= k < 3 ==> -4.3e42 <= out[k] <= 4.3e42;
+    ensures search_cross_velocity: \old(\forall integer k; 0 <= k < 3 ==>
+        -1e30 <= a[k] <= 1e30 && -4.4e60 <= b[k] <= 4.4e60) ==>
+        \forall integer k; 0 <= k < 3 ==> -8.9e90 <= out[k] <= 8.9e90;
+*/
+static void search_cross(const double a[3], const double b[3], double out[3]) {
+    out[0] = a[1] * b[2] - a[2] * b[1];
+    out[1] = a[2] * b[0] - a[0] * b[2];
+    out[2] = a[0] * b[1] - a[1] * b[0];
+}
+
+/* The tangent is only checked, never trusted: a value that is not finite or
+ * too small in magnitude falls back to the small-angle coefficient. */
+/*@ requires \valid_read(m) && control_model_init(m) && model_quality(m);
+    requires \valid_read(o) && control_options_init(o,m->count) && control_options_quality(o,m->count);
+    requires \valid(w) && \separated(w,m) && \separated(w,o);
+    requires \separated(m+(..),&__fc_errno) && \separated(o+(..),&__fc_errno);
+    requires \separated(w+(..),&__fc_errno);
+    requires \is_finite(damping) && (double)1e-12 <= damping <= 1e12;
+    requires \initialized(w->q+(0..m->count-1)) && control_q_limits(m,w->q+0,m->count);
+    requires search_linear_inputs(w,m->count);
+    terminates \true; exits \false;
+    assigns w->jacobian[0..5][0..m->count-1],w->low[0..m->count-1],w->high[0..m->count-1],
+        w->rhs[0..m->count-1],w->h[0..m->count-1][0..m->count-1];
+    ensures search_linear_jacobian: search_jacobian_bounded(w,m->count);
+    ensures search_linear_system: search_system_bounded(w,m->count);
+    ensures search_linear_box: search_box_bounded(w,m->count);
+*/
 static void linearize(const nc_model *m, const nc_ik_options *o, nc_ik_workspace *w,
                       double damping) {
     uint32_t i, j, k;
     double theta = nc_norm(w->error + 3), a = 1.0 / 12.0,
            scale = o->position_only ? 0.0 : o->orientation_scale;
-    if (theta > 1e-4)
-        a = (1.0 - 0.5 * theta / tan(0.5 * theta)) / (theta * theta);
+    /*@ assert search_theta: \is_finite(theta) && 0.0 <= theta <= 2e6; */
+    if (theta > 1e-4) {
+        double tangent = tan(0.5 * theta);
+        if (isfinite(tangent) && fabs(tangent) >= 0.25 * theta)
+            a = (1.0 - 0.5 * theta / tangent) / (theta * theta);
+    }
+    /*@ assert search_coefficient: \is_finite(a) && -3.001e8 <= a <= 3.001e8; */
+    /*@ loop invariant 0 <= i <= m->count;
+        loop invariant search_columns: \forall integer c; 0 <= c < i ==>
+            search_column_bounded(w,c);
+        loop invariant search_box_prefix: \forall integer c; 0 <= c < i ==>
+            search_box_entry(w,c);
+        loop assigns i,k,w->jacobian[0..5][0..m->count-1],w->low[0..m->count-1],
+            w->high[0..m->count-1];
+        loop variant m->count-i; */
     for (i = 0; i < m->count; i++) {
         double d[3], v[3], c[3], cc[3];
+        /*@ loop invariant 0 <= k <= 3;
+            loop invariant \forall integer t; 0 <= t < k ==>
+                \initialized(&d[t]) && \is_finite(d[t]) && -2.1e30 <= d[t] <= 2.1e30;
+            loop assigns k,d[0..2];
+            loop variant 3-k; */
         for (k = 0; k < 3; k++)
             d[k] = w->end.p[k] - w->origins[i][k];
         if (m->joints[i].kind == NC_REVOLUTE) {
-            nc_cross(w->axes[i], d, v);
-            nc_cross(w->error + 3, w->axes[i], c);
-            nc_cross(w->error + 3, c, cc);
+            search_cross(w->axes[i], d, v);
+            search_cross(w->error + 3, w->axes[i], c);
+            search_cross(w->error + 3, c, cc);
+            /*@ loop invariant 0 <= k <= 3;
+                loop invariant \forall integer t; 0 <= t < k ==>
+                    \initialized(&w->jacobian[t][i]) && \is_finite(w->jacobian[t][i]) &&
+                    -4.4e60 <= w->jacobian[t][i] <= 4.4e60 &&
+                    \initialized(&w->jacobian[t+3][i]) && \is_finite(w->jacobian[t+3][i]) &&
+                    -4.4e60 <= w->jacobian[t+3][i] <= 4.4e60;
+                loop assigns k,w->jacobian[0..5][i];
+                loop variant 3-k; */
             for (k = 0; k < 3; k++) {
                 w->jacobian[k][i] = v[k];
                 w->jacobian[k + 3][i] = scale * (w->axes[i][k] + 0.5 * c[k] + a * cc[k]);
             }
         } else {
+            /*@ loop invariant 0 <= k <= 3;
+                loop invariant \forall integer t; 0 <= t < k ==>
+                    \initialized(&w->jacobian[t][i]) && \is_finite(w->jacobian[t][i]) &&
+                    -4.4e60 <= w->jacobian[t][i] <= 4.4e60 &&
+                    \initialized(&w->jacobian[t+3][i]) && w->jacobian[t+3][i] == 0.0;
+                loop assigns k,w->jacobian[0..5][i];
+                loop variant 3-k; */
             for (k = 0; k < 3; k++) {
                 w->jacobian[k][i] = w->axes[i][k];
                 w->jacobian[k + 3][i] = 0.0;
@@ -1471,12 +1584,33 @@ static void linearize(const nc_model *m, const nc_ik_options *o, nc_ik_workspace
         w->low[i] = fmax(m->joints[i].lower - w->q[i], -o->max_step[i]);
         w->high[i] = fmin(m->joints[i].upper - w->q[i], o->max_step[i]);
     }
+    /*@ loop invariant 0 <= i <= m->count;
+        loop invariant search_rows: \forall integer r; 0 <= r < i ==> search_row_bounded(w,r,m->count);
+        loop assigns i,j,k,w->rhs[0..m->count-1],w->h[0..m->count-1][0..m->count-1];
+        loop variant m->count-i; */
     for (i = 0; i < m->count; i++) {
         w->rhs[i] = 0.0;
+        /*@ loop invariant 0 <= k <= 6;
+            loop invariant \initialized(&w->rhs[i]) && \is_finite(w->rhs[i]) &&
+                -k*4.5e90 <= w->rhs[i] <= k*4.5e90;
+            loop assigns k,w->rhs[i];
+            loop variant 6-k; */
         for (k = 0; k < 6; k++)
             w->rhs[i] += w->jacobian[k][i] * w->error[k] * (k < 3 ? 1.0 : scale);
+        /*@ loop invariant 0 <= j <= m->count;
+            loop invariant \initialized(&w->rhs[i]) && \is_finite(w->rhs[i]) &&
+                -2.7e91 <= w->rhs[i] <= 2.7e91;
+            loop invariant \forall integer c; 0 <= c < j ==> \initialized(&w->h[i][c]) &&
+                \is_finite(w->h[i][c]) && -1.2e122 <= w->h[i][c] <= 1.2e122;
+            loop assigns j,k,w->h[i][0..m->count-1];
+            loop variant m->count-j; */
         for (j = 0; j < m->count; j++) {
             w->h[i][j] = (i == j) ? damping : 0.0;
+            /*@ loop invariant 0 <= k <= 6;
+                loop invariant \initialized(&w->h[i][j]) && \is_finite(w->h[i][j]) &&
+                    -k*1.94e121 <= w->h[i][j] <= 1e12 + k*1.94e121;
+                loop assigns k,w->h[i][j];
+                loop variant 6-k; */
             for (k = 0; k < 6; k++)
                 w->h[i][j] += w->jacobian[k][i] * w->jacobian[k][j];
         }
@@ -1611,19 +1745,74 @@ static void redamp(uint32_t count, nc_ik_workspace *w, double damping) {
  * The formula concerns the smooth principal-log branch. Existing computed
  * Jacobian approximations and IEEE error still need quantitative proofs.
  * This model may be indefinite; it is not a certified convex-QP Hessian. */
+/*@ predicate search_hessian_bounded{L}(nc_ik_workspace *w, integer n) =
+        \forall integer r,c; 0 <= r < n && 0 <= c < n ==> \initialized(&w->h[r][c]) &&
+            \is_finite(w->h[r][c]) && -1.2e122 <= w->h[r][c] <= 1.2e122;
+    predicate search_diagonal_bounded{L}(double *diagonal, integer n) =
+        \forall integer r; 0 <= r < n ==> \initialized(&diagonal[r]) &&
+            \is_finite(diagonal[r]) && -1.2e122 <= diagonal[r] <= 1.2e122;
+*/
+/*@ requires \valid_read(m) && control_model_init(m) && model_quality(m);
+    requires \valid_read(o) && control_options_init(o,m->count) && control_options_quality(o,m->count);
+    requires \valid(w) && \valid(diagonal+(0..15));
+    requires \separated(w,m) && \separated(w,o) && \separated(diagonal+(0..15),w);
+    requires \separated(diagonal+(0..15),m) && \separated(diagonal+(0..15),o);
+    requires \is_finite(damping) && (double)1e-12 <= damping <= 1e12;
+    requires search_linear_inputs(w,m->count) && search_jacobian_bounded(w,m->count);
+    terminates \true; exits \false;
+    assigns w->h[0..m->count-1][0..m->count-1],diagonal[0..m->count-1];
+    ensures objective_system: search_hessian_bounded(w,m->count);
+    ensures objective_diagonal: search_diagonal_bounded(diagonal,m->count);
+*/
 static void objective_hessian(const nc_model *m, const nc_ik_options *o, nc_ik_workspace *w,
                               double damping, double diagonal[NC_IK_MAX_DOF]) {
     const double scale = o->position_only ? 0.0 : o->orientation_scale;
+    /*@ loop invariant 0 <= i <= m->count;
+        loop invariant objective_done: \forall integer r,c; 0 <= r < i && 0 <= c < m->count ==>
+            \initialized(&w->h[r][c]) && \is_finite(w->h[r][c]) &&
+            -1.2e122 <= w->h[r][c] <= 1.2e122 &&
+            \initialized(&w->h[c][r]) && \is_finite(w->h[c][r]) &&
+            -1.2e122 <= w->h[c][r] <= 1.2e122;
+        loop invariant objective_diagonal_prefix: search_diagonal_bounded(diagonal,i);
+        loop assigns i,w->h[0..m->count-1][0..m->count-1],diagonal[0..m->count-1];
+        loop variant m->count-i; */
     for (uint32_t i = 0; i < m->count; i++) {
+        /*@ loop invariant i <= j <= m->count;
+            loop invariant objective_row: \forall integer c; i <= c < j ==>
+                \initialized(&w->h[i][c]) && \is_finite(w->h[i][c]) &&
+                -8.6e121 <= w->h[i][c] <= 8.6e121 &&
+                \initialized(&w->h[c][i]) && \is_finite(w->h[c][i]) &&
+                -8.6e121 <= w->h[c][i] <= 8.6e121;
+            loop invariant objective_kept: \forall integer r,c; 0 <= r < i && 0 <= c < m->count ==>
+                \initialized(&w->h[r][c]) && \is_finite(w->h[r][c]) &&
+                -1.2e122 <= w->h[r][c] <= 1.2e122 &&
+                \initialized(&w->h[c][r]) && \is_finite(w->h[c][r]) &&
+                -1.2e122 <= w->h[c][r] <= 1.2e122;
+            loop assigns j,w->h[0..m->count-1][0..m->count-1];
+            loop variant m->count-j; */
         for (uint32_t j = i; j < m->count; j++) {
             double value = 0.0;
+            /*@ loop invariant 0 <= k <= 3;
+                loop invariant \is_finite(value) && -k*1.94e121 <= value <= k*1.94e121;
+                loop assigns k,value;
+                loop variant 3-k; */
             for (uint32_t k = 0; k < 3; k++)
                 value += w->jacobian[k][i] * w->jacobian[k][j];
             if (m->joints[i].kind == NC_REVOLUTE) {
                 double velocity[3], derivative[3];
+                /*@ loop invariant 0 <= k <= 3;
+                    loop invariant \forall integer t; 0 <= t < k ==> \initialized(&velocity[t]) &&
+                        \is_finite(velocity[t]) && -4.4e60 <= velocity[t] <= 4.4e60;
+                    loop assigns k,velocity[0..2];
+                    loop variant 3-k; */
                 for (uint32_t k = 0; k < 3; k++)
                     velocity[k] = w->jacobian[k][j];
-                nc_cross(w->axes[i], velocity, derivative);
+                search_cross(w->axes[i], velocity, derivative);
+                /*@ loop invariant 0 <= k <= 3;
+                    loop invariant \is_finite(value) &&
+                        -5.82e121 - k*9e120 <= value <= 5.82e121 + k*9e120;
+                    loop assigns k,value;
+                    loop variant 3-k; */
                 for (uint32_t k = 0; k < 3; k++) {
                     value -= w->error[k] * derivative[k];
                     value += scale * w->axes[i][k] * w->jacobian[k + 3u][j];
@@ -1637,12 +1826,86 @@ static void objective_hessian(const nc_model *m, const nc_ik_options *o, nc_ik_w
     }
 }
 
+/*@ requires count <= 16 && \valid(w) && \valid_read(diagonal+(0..15));
+    requires \separated(diagonal+(0..15),w);
+    requires \is_finite(damping) && (double)1e-12 <= damping <= 1e12;
+    requires search_diagonal_bounded(diagonal,count);
+    terminates \true; exits \false;
+    assigns w->h[0..count-1][0..count-1];
+    ensures redamp_diagonal: \forall integer r; 0 <= r < count ==>
+        \initialized(&w->h[r][r]) && \is_finite(w->h[r][r]) && -1.2e122 <= w->h[r][r] <= 1.2e122;
+    ensures redamp_off_diagonal: \forall integer r,c; 0 <= r < count && 0 <= c < count && r != c ==>
+        w->h[r][c] == \old(w->h[r][c]);
+*/
 static void objective_redamp(uint32_t count, nc_ik_workspace *w, double damping,
                              const double diagonal[NC_IK_MAX_DOF]) {
+    /*@ loop invariant 0 <= i <= count;
+        loop invariant \forall integer r; 0 <= r < i ==>
+            \initialized(&w->h[r][r]) && \is_finite(w->h[r][r]) && -1.2e122 <= w->h[r][r] <= 1.2e122;
+        loop invariant \forall integer r,c; 0 <= r < count && 0 <= c < count && r != c ==>
+            w->h[r][c] == \at(w->h[r][c],Pre);
+        loop assigns i,w->h[0..count-1][0..count-1];
+        loop variant count-i; */
     for (uint32_t i = 0; i < count; i++)
         w->h[i][i] = diagonal[i] + damping;
 }
 
+/*@ predicate search_reused{L}(nc_ik_workspace *w, integer n) =
+        search_jacobian_bounded(w,n) && search_box_bounded(w,n) &&
+        (\forall integer r; 0 <= r < n ==> \initialized(&w->rhs[r]) && \is_finite(w->rhs[r])) &&
+        (\forall integer r,c; 0 <= r < n && 0 <= c < n ==>
+            \initialized(&w->h[r][c]) && \is_finite(w->h[r][c]));
+    predicate search_evaluated{L}(nc_ik_workspace *w, integer n, double position,
+            double angle, double cost) =
+        search_linear_inputs(w,n) &&
+        \is_finite(position) && 0 <= position && \is_finite(angle) && 0 <= angle &&
+        \is_finite(cost) && 0 <= cost;
+*/
+/*@ requires m == \null || (\valid_read(m) && control_model_init(m));
+    requires target == \null || (\valid_read(target) && \initialized(target));
+    requires o == \null || \valid_read(o);
+    requires m != \null && o != \null && 1 <= m->count <= 16 ==> control_options_init(o,m->count);
+    requires seed == \null || \valid_read(seed+(0..15));
+    requires m != \null && seed != \null && 1 <= m->count <= 16 ==>
+        \initialized(seed+(0..m->count-1));
+    requires w == \null || \valid(w);
+    requires out == \null || \valid(out);
+    requires w == \null || out == \null || \separated(w,out);
+    requires (w == \null || m == \null || \separated(w,m)) &&
+        (w == \null || target == \null || \separated(w,target)) &&
+        (w == \null || o == \null || \separated(w,o)) &&
+        (w == \null || seed == \null || \separated(w,seed+(0..15)));
+    requires (out == \null || m == \null || \separated(out,m)) &&
+        (out == \null || target == \null || \separated(out,target)) &&
+        (out == \null || o == \null || \separated(out,o)) &&
+        (out == \null || seed == \null || \separated(out,seed+(0..15)));
+    requires (m == \null || \separated(m+(..),&__fc_errno)) &&
+        (target == \null || \separated(target+(..),&__fc_errno));
+    requires (o == \null || \separated(o+(..),&__fc_errno)) &&
+        (seed == \null || \separated(seed+(..),&__fc_errno));
+    requires (w == \null || \separated(w+(..),&__fc_errno)) &&
+        (out == \null || \separated(out+(..),&__fc_errno));
+    terminates \true;
+    exits \false;
+    assigns *out,*w;
+    ensures solve_status: \result == NC_IK_CONVERGED || \result == NC_IK_NO_CONVERGENCE ||
+        \result == NC_IK_INVALID || \result == NC_IK_NUMERIC;
+    ensures solve_no_result: out == \null ==> \result == NC_IK_INVALID;
+    ensures solve_result_status: out != \null ==>
+        \initialized(&out->status) && out->status == \result;
+    ensures solve_valid_inputs: \result != NC_IK_INVALID ==>
+        m != \null && o != \null && w != \null && seed != \null && target != \null &&
+        out != \null && model_quality(m) &&
+        (\forall integer j; 0 <= j < m->count ==> \is_finite(seed[j]));
+    ensures solve_converged_configuration: \result == NC_IK_CONVERGED ==>
+        \forall integer j; 0 <= j < m->count ==> \initialized(&out->q[j]) &&
+            \is_finite(out->q[j]) && m->joints[j].lower <= out->q[j] <= m->joints[j].upper;
+    ensures solve_converged_errors: \result == NC_IK_CONVERGED ==>
+        \initialized(&out->position_error) && \initialized(&out->angle_error) &&
+        \is_finite(out->position_error) && 0 <= out->position_error <= o->position_tolerance &&
+        \is_finite(out->angle_error) && 0 <= out->angle_error &&
+        (o->position_only == 0 ==> out->angle_error <= o->angle_tolerance);
+*/
 nc_ik_status nc_ik_solve(const nc_model *m, const nc_pose *target, const double seed[NC_IK_MAX_DOF],
                          const nc_ik_options *o, nc_ik_workspace *w, nc_ik_result *out) {
     uint32_t i, iteration;
@@ -1658,6 +1921,12 @@ nc_ik_status nc_ik_solve(const nc_model *m, const nc_pose *target, const double 
     out->status = NC_IK_INVALID;
     if (!w || !seed || !nc_model_valid(m) || !nc_pose_valid(target) || !options_valid(o, m->count))
         return out->status;
+    /*@ loop invariant 0 <= i <= m->count;
+        loop invariant solve_seed_prefix: \forall integer j; 0 <= j < i ==> \is_finite(seed[j]);
+        loop invariant solve_start_prefix: \initialized(w->q+(0..i-1)) && control_q_limits(m,w->q+0,i);
+        loop invariant control_out_init(out) && out->status == NC_IK_INVALID;
+        loop assigns i,w->q[0..m->count-1];
+        loop variant m->count-i; */
     for (i = 0; i < m->count; i++) {
         if (!isfinite(seed[i]))
             return out->status;
@@ -1665,6 +1934,28 @@ nc_ik_status nc_ik_solve(const nc_model *m, const nc_pose *target, const double 
     }
     damping = o->damping;
     out->status = NC_IK_NO_CONVERGENCE;
+    /*@ loop invariant 0 <= iteration <= o->max_iterations;
+        loop invariant solve_inputs: model_quality(m) && pose_quality(target) &&
+            control_options_quality(o,m->count) &&
+            (\forall integer j; 0 <= j < m->count ==> \is_finite(seed[j]));
+        loop invariant solve_out: control_out_init(out) && out->status == NC_IK_NO_CONVERGENCE;
+        loop invariant solve_current: \initialized(w->q+(0..m->count-1)) &&
+            control_q_limits(m,w->q+0,m->count);
+        loop invariant solve_damping: \is_finite(damping) && (double)1e-12 <= damping <= 1e12;
+        loop invariant solve_flags: (evaluate_current == 0 || evaluate_current == 1) &&
+            (reuse_linearization == 0 || reuse_linearization == 1) &&
+            (use_objective == 0 || use_objective == 1);
+        loop invariant solve_first: iteration == 0 ==> evaluate_current == 1 && reuse_linearization == 0;
+        loop invariant solve_evaluated: evaluate_current == 0 ==>
+            search_evaluated(w,m->count,position,angle,cost);
+        loop invariant solve_reused: reuse_linearization == 1 ==> search_reused(w,m->count);
+        loop invariant solve_objective: reuse_linearization == 1 && use_objective == 1 ==>
+            search_diagonal_bounded(diagonal+0,m->count);
+        loop invariant solve_guess: \initialized(active_guess+(0..15));
+        loop invariant solve_best: \is_finite(best);
+        loop assigns iteration,i,evaluate_current,reuse_linearization,damping,position,angle,
+            cost,best,use_objective,active_guess[0..15],diagonal[0..15],*out,*w;
+        loop variant o->max_iterations-iteration; */
     for (iteration = 0; iteration <= o->max_iterations; iteration++) {
         out->iterations = iteration;
         if (!reuse_linearization || iteration == o->max_iterations) {
@@ -1675,10 +1966,15 @@ nc_ik_status nc_ik_solve(const nc_model *m, const nc_pose *target, const double 
                 out->status = NC_IK_NUMERIC;
                 return out->status;
             }
+            /*@ assert solve_state: search_evaluated(w,m->count,position,angle,cost); */
             if (cost < best) {
                 best = cost;
                 out->position_error = position;
                 out->angle_error = angle;
+                /*@ loop invariant 0 <= i <= m->count;
+                    loop invariant control_out_init(out) && out->status == NC_IK_NO_CONVERGENCE;
+                    loop assigns i,out->q[0..m->count-1];
+                    loop variant m->count-i; */
                 for (i = 0; i < m->count; i++)
                     out->q[i] = w->q[i];
             }
@@ -1689,6 +1985,13 @@ nc_ik_status nc_ik_solve(const nc_model *m, const nc_pose *target, const double 
                 if (nc_pose_error_bound(m, w->q, target, &w->end, &position_bound, &angle_bound) &&
                     position_bound <= o->position_tolerance &&
                     (o->position_only || angle_bound <= o->angle_tolerance)) {
+                    /*@ loop invariant 0 <= i <= m->count;
+                        loop invariant control_out_init(out) && out->status == NC_IK_NO_CONVERGENCE;
+                        loop invariant solve_copied: \forall integer j; 0 <= j < i ==>
+                            \is_finite(out->q[j]) &&
+                            m->joints[j].lower <= out->q[j] <= m->joints[j].upper;
+                        loop assigns i,out->q[0..m->count-1];
+                        loop variant m->count-i; */
                     for (i = 0; i < m->count; i++)
                         out->q[i] = w->q[i];
                     out->position_error = position_bound;
@@ -1725,11 +2028,20 @@ nc_ik_status nc_ik_solve(const nc_model *m, const nc_pose *target, const double 
             out->status = NC_IK_NUMERIC;
             return out->status;
         }
+        /*@ loop invariant 0 <= i <= m->count;
+            loop invariant \initialized(active_guess+(0..15));
+            loop assigns i,active_guess[0..m->count-1];
+            loop variant m->count-i; */
         for (i = 0; i < m->count; i++)
             active_guess[i] = w->low[i] == w->high[i]    ? 2
                               : w->step[i] == w->low[i]  ? -1
                               : w->step[i] == w->high[i] ? 1
                                                          : 0;
+        /*@ loop invariant 0 <= i <= m->count;
+            loop invariant solve_trial_prefix: \initialized(w->trial+(0..i-1)) &&
+                control_q_limits(m,w->trial+0,i);
+            loop assigns i,w->trial[0..m->count-1];
+            loop variant m->count-i; */
         for (i = 0; i < m->count; i++)
             w->trial[i] = nc_clamp(w->q[i] + w->step[i], m->joints[i].lower, m->joints[i].upper);
         {
@@ -1741,6 +2053,12 @@ nc_ik_status nc_ik_solve(const nc_model *m, const nc_pose *target, const double 
             int switch_model =
                 !use_objective && trial_valid && fabs(trial_cost - cost) <= 0x1p-26 * cost;
             if (trial_valid && trial_cost < cost && cost - trial_cost > 64.0 * DBL_EPSILON * cost) {
+                /*@ loop invariant 0 <= i <= m->count;
+                    loop invariant solve_accept_prefix: \initialized(w->q+(0..m->count-1)) &&
+                        (\forall integer j; 0 <= j < i ==> w->q[j] == w->trial[j]) &&
+                        control_q_limits(m,w->q+0,m->count);
+                    loop assigns i,w->q[0..m->count-1];
+                    loop variant m->count-i; */
                 for (i = 0; i < m->count; i++)
                     w->q[i] = w->trial[i];
                 position = trial_position;

@@ -63,6 +63,24 @@ extern double atan2(double y, double x);
     ensures x <= \result && y <= \result;
 */
 extern double fmax(double x, double y);
+/* Finite-input minimum, the same external assumption as fmax.
+ * Reference: https://man7.org/linux/man-pages/man3/fmin.3.html */
+/*@ requires \is_finite(x) && \is_finite(y);
+    terminates \true; exits \false;
+    assigns \result \from x,y;
+    ensures \is_finite(\result);
+    ensures \result == x || \result == y;
+    ensures \result <= x && \result <= y;
+*/
+extern double fmin(double x, double y);
+/* Only the effects are assumed, as for sin and cos: termination and no
+ * write to errno or other memory. The result may be any value, so callers
+ * check its finiteness and range at run time. */
+/*@ requires \is_finite(x) && -1e6 <= x <= 1e6;
+    terminates \true; exits \false;
+    assigns \result \from x;
+*/
+extern double tan(double x);
 #endif
 
 #include <math.h>

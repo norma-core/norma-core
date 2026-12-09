@@ -1,0 +1,21 @@
+/* Box-solver frames: unfold the LDL predicates in the goal, split the
+ * conjunction, split reads over writes, and give each part to the solvers without unrelated hypotheses. */
+/*@ strategy solver_leaf:
+      \prover("alt-ergo","z3","cvc5",20);
+*/
+/*@ strategy solver_part:
+      \prover("alt-ergo","z3","cvc5",3),
+      \tactic("Wp.filter", \goal(g), \children(solver_leaf)),
+      solver_leaf;
+*/
+/*@ strategy solver_frame:
+      \prover("alt-ergo","z3","cvc5",3),
+      \tactic("Wp.unfold", \ingoal(P_ldl_done((..))), \children(solver_frame)),
+      \tactic("Wp.unfold", \ingoal(P_ldl_open_rows((..))), \children(solver_frame)),
+      \tactic("Wp.unfold", \ingoal(P_ldl_open_rhs((..))), \children(solver_frame)),
+      \tactic("Wp.unfold", \ingoal(P_ldl_column_scaled((..))), \children(solver_frame)),
+      \tactic("Wp.split", \goal(g), \children(solver_frame)),
+      \tactic("Wp.array", \ingoal(e:memory[index[value]][other]), \select(e), \children(solver_frame)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,n)[q]), \select(e), \children(solver_frame)),
+      solver_part;
+*/
