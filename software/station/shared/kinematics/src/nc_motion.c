@@ -229,8 +229,26 @@ static void sample_path(uint32_t count, const double *start, const double *goal,
     }
 }
 
+/*@ requires \valid_read(pair) && \initialized(&pair->low) && \initialized(&pair->high);
+    requires \valid_read(pair->low) && \valid_read(pair->high);
+    requires \initialized(&pair->low->link) && \initialized(&pair->high->link);
+    requires -1 <= pair->low->link <= pair->high->link < 16;
+    requires \valid_read(start+(0..15)) && \valid_read(goal+(0..15));
+    requires \forall integer j; pair->low->link < j <= pair->high->link ==>
+      \initialized(start+j) && \initialized(goal+j) && \is_finite(start[j]) &&
+      \is_finite(goal[j]);
+    terminates \true; exits \false; assigns \nothing;
+    ensures still: \result == 0 ==> \forall integer j; pair->low->link < j <= pair->high->link ==>
+      (real)start[j] == goal[j];
+*/
 /* Only the joints between the two links move the shapes relative to each other. */
 static int moves(const pair_motion *pair, const double *start, const double *goal) {
+    /*@ loop invariant pair->low->link <= j <= pair->high->link;
+        loop invariant unmoved: \forall integer i; j < i <= pair->high->link ==>
+          (real)start[i] == goal[i];
+        loop assigns j;
+        loop variant j;
+    */
     for (int32_t j = pair->high->link; j > pair->low->link; j--)
         if (start[j] != goal[j])
             return 1;
@@ -379,11 +397,31 @@ static void least_overlap(const placed_shape *low, const placed_shape *high, dou
     }
 }
 
-/* End of an interval from s that passes the test, or s if none was found. */
+/*@ requires \valid_read(pair) && \initialized(&pair->rate) && \initialized(&pair->drift);
+    requires \is_finite(pair->rate) && 0 <= pair->rate <= 4e15;
+    requires \is_finite(pair->drift) && 0 <= pair->drift <= 2;
+    requires \is_finite(sum) && -1e11 <= sum <= 1e11;
+    requires \is_finite(norm) && 0 <= norm <= 1e3;
+    requires \is_finite(s) && 0 <= s <= 1;
+    requires \is_finite(step) && -1e300 <= step <= 1e300;
+    requires \is_finite(limit);
+    terminates \true; exits \false; assigns \nothing;
+    ensures \is_finite(\result) && s <= \result <= 1;
+    ensures end_certified: \result > s ==>
+      (real)sum+(((real)\result-s)*pair->rate+pair->drift)*norm < limit;
+*/
+/* End of an interval from s that passes the test, or s if none was found. The ternary is
+ * fmin(1.0, s + step), which nc_libm.h has no contract for. */
 static double certified_end(const pair_motion *pair, double sum, double norm, double s, double step,
                             double limit) {
+    /*@ loop invariant 0 <= i <= MAX_HALVINGS+1;
+        loop invariant \is_finite(step) && -1e300 <= step <= 1e300;
+        loop assigns i, step;
+        loop variant MAX_HALVINGS+1-i;
+    */
     for (int i = 0; i <= MAX_HALVINGS; i++) {
-        const double end = fmin(1.0, s + step);
+        const double sum_step = s + step;
+        const double end = sum_step < 1.0 ? sum_step : 1.0;
         if (!(end > s))
             return s;
         if (interval_certified(pair, sum, norm, s, end, limit))
