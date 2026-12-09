@@ -1773,6 +1773,8 @@ test('the console is an MCP server: the official client connects, lists the tool
       'servos_release',
       'lamps_list',
       'lamps_light',
+      'kinematics_models',
+      'kinematics_solve',
       'views_list',
       'views_camera',
       'views_view',
@@ -1780,9 +1782,9 @@ test('the console is an MCP server: the official client connects, lists the tool
       'views_visibility',
       'screenshot',
     ]);
-    // Forty-four methods, and one way back among them: it takes the number of a change and nothing else. One picture too: a view's is `screenshot` with the view's panel.
+    // Forty-six methods, and one way back among them: it takes the number of a change and nothing else. One picture too: a view's is `screenshot` with the view's panel.
     // Each is one verb: the tree and the bench are changed a verb a call, and no tool takes edits or operations as data.
-    expect(tools).toHaveLength(45);
+    expect(tools).toHaveLength(47);
     for (const verb of tools.filter((tool) => /^(layout|bench)_/.test(tool.name) && tool.name !== 'layout_set')) {
       expect(verb.inputSchema.additionalProperties, verb.name).toBe(false);
       expect(Object.keys(verb.inputSchema.properties ?? {}), verb.name).not.toEqual(expect.arrayContaining(['op']));
