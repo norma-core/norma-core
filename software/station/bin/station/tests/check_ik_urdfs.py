@@ -19,8 +19,8 @@ from tempfile import TemporaryDirectory
 ROOT = Path(__file__).resolve().parents[5]
 sys.path[:0] = [str(ROOT), str(ROOT / "software/station/shared")]
 
-from station_py import new_station_client, send_commands  # noqa: E402
-from target.gen_python.protobuf.station import commands, drivers, kinematics  # noqa: E402
+from station_py import new_kinematics, new_station_client, read_models  # noqa: E402
+from target.gen_python.protobuf.station import kinematics  # noqa: E402
 
 SEED = 891639
 CASES = 16
@@ -151,23 +151,12 @@ KIND = {
 
 
 class Ik:
-    """Sends kinematics commands and matches the results by command ID."""
+    """Blocking calls to the station_py kinematics helpers, with results as dictionaries."""
 
     def __init__(self, address):
         self.loop = asyncio.new_event_loop()
         self.client = self.run(new_station_client(address, logging.getLogger("ik")))
-        self.entries = asyncio.Queue()
-
-        async def follow():
-            return self.client.follow("kinematics/results", self.entries)
-
-        self.errors = self.run(follow())
-        self.sent = 0
-        # A result written before the follow is established would be missed.
-        for _ in range(40):
-            if self.solve("probe", {"position_m": [0.0] * 3}, timeout=0.25):
-                return
-        raise RuntimeError("no kinematics result arrived")
+        self.helper = self.run(new_kinematics(self.client))
 
     def run(self, work):
         return self.loop.run_until_complete(work)
@@ -180,29 +169,6 @@ class Ik:
         self.loop.close()
 
     def models(self):
-        async def read():
-            stream = self.client.read_from_offset(
-                "kinematics/models", b"\x00", limit=64, step=1, buf_size=64
-            )
-            found = []
-            while True:
-                try:
-                    entry = await asyncio.wait_for(stream.data.get(), 1.0)
-                except asyncio.TimeoutError:
-                    break
-                if entry is None:
-                    break
-                found.append(kinematics.ModelEventReader(entry.Data))
-            assert found, stream.err
-            return found
-
-        current = {}
-        for event in self.run(read()):
-            model = event.get_model()
-            if event.get_type() == kinematics.ModelEventType.MET_ADD:
-                current[model.get_id()] = model
-            else:
-                current.pop(model.get_id(), None)
         return [
             {
                 "id": model.get_id(),
@@ -221,44 +187,22 @@ class Ik:
                     for joint in model.get_joints()
                 ],
             }
-            for model in current.values()
+            for model in self.run(read_models(self.client)).values()
         ]
 
-    def solve(self, model_id, payload, timeout=30.0):
-        """The result as a dictionary, or None if none arrived in time."""
-        self.sent += 1
-        command_id = self.sent.to_bytes(8, "big")
-        command = kinematics.Command(
-            model_id=model_id,
-            position_m=list(payload["position_m"]),
-            quaternion_xyzw=list(payload.get("quaternion_xyzw", ())),
-            seed=list(payload.get("seed", ())),
-            start=list(payload.get("start", ())),
-            avoid=AVOID[payload.get("avoid")],
-            tool_offset_m=list(payload.get("tool_offset_m", ())),
-        )
-
-        async def exchange():
-            await send_commands(
-                self.client,
-                [
-                    commands.DriverCommand(
-                        command_id=command_id,
-                        type=drivers.StationCommandType.STC_KINEMATICS_COMMAND,
-                        body=command.encode(),
-                    )
-                ],
+    def solve(self, model_id, payload):
+        result = self.run(
+            self.helper.solve(
+                model_id,
+                payload["position_m"],
+                quaternion_xyzw=payload.get("quaternion_xyzw"),
+                seed=payload.get("seed"),
+                start=payload.get("start"),
+                avoid=AVOID[payload.get("avoid")],
+                tool_offset_m=payload.get("tool_offset_m"),
+                timeout=30.0,
             )
-            while True:
-                entry = await self.entries.get()
-                result = kinematics.ResultReader(entry.Data)
-                if bytes(result.get_command_id()) == command_id:
-                    return result
-
-        try:
-            result = self.run(asyncio.wait_for(exchange(), timeout))
-        except asyncio.TimeoutError:
-            return None
+        )
         status = STATUS[result.get_status()]
         return {
             "model_id": result.get_model_id(),

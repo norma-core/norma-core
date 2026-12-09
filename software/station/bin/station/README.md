@@ -119,17 +119,21 @@ hardware URDFs.
   `S_REJECTED` carries the reason in `error`, for example an unknown model or a seed of
   the wrong length. `S_BUSY` means more than 32 commands were waiting; send it again.
 
+The Python client has helpers for both queues:
+
 ```python
-command = kinematics.Command(model_id="nc-lamp", position_m=[0.24367, 0.0, 0.30058])
-await send_commands(client, [commands.DriverCommand(
-    command_id=uuid.uuid4().bytes,
-    type=drivers.StationCommandType.STC_KINEMATICS_COMMAND,
-    body=command.encode(),
-)])
+from station_py import new_kinematics, new_station_client, read_models
+
+client = await new_station_client("localhost", logger)
+models = await read_models(client)          # {"nc-lamp": Model, ...}
+ik = await new_kinematics(client)
+result = await ik.solve("nc-lamp", [0.24367, 0.0, 0.30058])
+if result.get_status() == kinematics.Status.S_CONVERGED:
+    print(result.get_joints())
 ```
 
-[check_ik_urdfs.py](tests/check_ik_urdfs.py) has a complete client that matches
-results to commands.
+`solve` also takes `quaternion_xyzw`, `seed`, `start`, `avoid` and `tool_offset_m`.
+See [example_kinematics.py](../../shared/station_py/example_kinematics.py).
 
 An `S_CONVERGED` result includes `joints` in catalogue order, with a default
 position tolerance of 3 mm and an orientation tolerance of 2° when requested.
