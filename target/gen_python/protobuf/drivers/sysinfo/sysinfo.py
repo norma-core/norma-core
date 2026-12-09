@@ -879,7 +879,7 @@ class CPU:
     name: typing.Optional[bytes] = None
     vendor_id: typing.Optional[bytes] = None
     brand: typing.Optional[bytes] = None
-    frequency: int = 0
+    frequency_mhz: int = 0
     usage: float = 0.0
 
     def calc_protobuf_size(self) -> int:
@@ -896,8 +896,8 @@ class CPU:
             bytes_len = len(self.brand)
             bytes_len_size = ((bytes_len | 1).bit_length() + 6) // 7
             res += 1 + bytes_len_size + bytes_len
-        if self.frequency != 0:
-            res += 1 + gremlin.sizes.size_varint(self.frequency)
+        if self.frequency_mhz != 0:
+            res += 1 + gremlin.sizes.size_varint(self.frequency_mhz)
         if self.usage != 0.0:
             res += 5
         return res
@@ -918,8 +918,8 @@ class CPU:
             target.append_bytes(b'\x12', self.vendor_id.encode('utf-8'))
         if self.brand is not None and len(self.brand) > 0:
             target.append_bytes(b'\x1a', self.brand.encode('utf-8'))
-        if self.frequency != 0:
-            target.append_uint64(b' ', self.frequency)
+        if self.frequency_mhz != 0:
+            target.append_uint64(b' ', self.frequency_mhz)
         if self.usage != 0.0:
             target.append_float32(b'U', self.usage)
 
@@ -929,7 +929,7 @@ class CPUReader:
         self._name: typing.Optional[str] = None
         self._vendor_id: typing.Optional[str] = None
         self._brand: typing.Optional[str] = None
-        self._frequency: int = 0
+        self._frequency_mhz: int = 0
         self._usage: float = 0.0
 
         if not src:
@@ -955,7 +955,7 @@ class CPUReader:
                 case 4:
                     result = self._buf.read_uint64(offset)
                     offset += result.size
-                    self._frequency = result.value
+                    self._frequency_mhz = result.value
                 case 10:
                     result = self._buf.read_float32(offset)
                     offset += result.size
@@ -972,8 +972,8 @@ class CPUReader:
     def get_brand(self) -> str:
         return self._brand if self._brand is not None else ''
 
-    def get_frequency(self) -> int:
-        return self._frequency
+    def get_frequency_mhz(self) -> int:
+        return self._frequency_mhz
 
     def get_usage(self) -> float:
         return self._usage

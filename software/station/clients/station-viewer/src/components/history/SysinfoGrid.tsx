@@ -54,7 +54,7 @@ export default function SysinfoGrid({ data }: SysinfoGridProps) {
           <div key={idx} className="flex justify-between text-xs">
             <span className="text-accent-danger">C{idx}</span>
             <span className="text-accent-data">{cpu.usage?.toFixed(1)}%</span>
-            <span className="text-text-label">{cpu.frequency && Number(cpu.frequency) > 0 ? `${(Number(cpu.frequency) / 1000).toFixed(2)}GHz` : ''}</span>
+            <span className="text-text-label">{cpu.frequencyMhz && Number(cpu.frequencyMhz) > 0 ? `${(Number(cpu.frequencyMhz) / 1000).toFixed(2)}GHz` : ''}</span>
           </div>
         ))}
       </div>
