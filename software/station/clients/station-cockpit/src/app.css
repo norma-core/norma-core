@@ -1,0 +1,104 @@
+/* The look of the console outside the HUD: big type, a deep field, and one accent that means "live". */
+/* These are the defaults, for the connect screen and anything without a theme of its own; a console sets its theme's values on its own root (see `themeCss`). Keep them equal to the `carbon` direction. */
+
+:root {
+  color-scheme: dark;
+  --field: #05080f;
+  --field-image: none;
+  --panel: rgb(10 16 28 / 0.78);
+  --panel-edge: rgb(120 170 220 / 0.18);
+  --ink: #e8f2ff;
+  --ink-muted: #8ba2bd;
+  --ink-faint: #51677f;
+  --live: #4dffb8;
+  --pulse: #38d6ff;
+  --warn: #ffb443;
+  --danger: #ff5163;
+  --idle: #6f8197;
+  --on-accent: #04140c;
+  --control-bg: rgb(255 255 255 / 0.05);
+  --wash: rgb(56 214 255 / 0.1);
+  --wash-strong: rgb(56 214 255 / 0.14);
+  --warn-wash: rgb(255 180 67 / 0.12);
+  --danger-wash: rgb(255 81 99 / 0.14);
+
+  --font: 'Inter', 'SF Pro Display', 'Segoe UI Variable Display', 'Segoe UI', system-ui, sans-serif;
+  --mono: 'JetBrains Mono', 'SF Mono', 'Cascadia Mono', ui-monospace, 'Menlo', monospace;
+
+  /* Readable across a room on a laptop and on a wall display alike. */
+  --text: 18px;
+  --text-l: 24px;
+  --text-xl: 34px;
+  --text-display: clamp(44px, 6.2vw, 112px);
+
+  --space-2: 4px;
+  --space-3: 8px;
+  --space-4: 12px;
+  --space-5: 16px;
+  --space-6: 24px;
+  --space-7: 32px;
+  --space-8: 48px;
+
+  --radius: 14px;
+  --radius-panel: 18px;
+  --radius-lane: 16px;
+  --radius-small: 8px;
+
+  /* What the window's buttons take of the bar's left, where they stand in the page; set by `frameWindow`. */
+  --window-buttons: 0px;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  background: var(--field);
+  color: var(--ink);
+  font: 400 var(--text) / 1.45 var(--font);
+  -webkit-font-smoothing: antialiased;
+  overflow: hidden;
+  user-select: none;
+}
+
+#app {
+  height: 100%;
+}
+
+/* Where the window's buttons stand in the page (macOS), a strip along its top moves the window as a title bar would, on a
+   screen that has no bar of its own: the console's bar lies over it and says itself what in it takes a click. */
+:root[data-frame='page'] body::before {
+  content: '';
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: 44px;
+  -webkit-app-region: drag;
+}
+
+h1,
+h2,
+h3,
+p {
+  margin: 0;
+}
+
+button,
+input {
+  font: inherit;
+  color: inherit;
+}
+
+.num {
+  font-family: var(--mono);
+  font-variant-numeric: tabular-nums;
+}
