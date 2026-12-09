@@ -93,3 +93,16 @@
       \tactic("Wp.split", \goal(g), \children(solver_range));
 */
 /*@ proof solver_range: cost_total; */
+
+/* Provers do not chain a frame lemma into fk_pose_equal_quality by themselves;
+ * the instance puts the equality they need into the goal. */
+/*@ strategy solve_quality_finish: \prover("alt-ergo","z3","cvc5",30); */
+/*@ strategy solve_pose_quality_use:
+      \tactic("Wp.lemma", \goal(P_pose_quality(after,p)),
+        \incontext(P_pose_quality(before,p)),
+        \param("lemma","fk_pose_equal_quality"),
+        \param("P1",after), \param("P2",before), \param("P3",p),
+        \children(solve_quality_finish)),
+      \prover("alt-ergo","z3","cvc5",30);
+*/
+/*@ proof solve_pose_quality_use: solve_frame_origin_quality; */

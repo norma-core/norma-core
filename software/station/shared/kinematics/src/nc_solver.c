@@ -2433,78 +2433,152 @@ static void solve_take(const nc_model *m, nc_ik_workspace *w) {
 }
 
 /* nc_ik_solve rewrites *w and *out on every iteration while its callees read
- * the inputs. These frames state once that memory outside both is unchanged,
- * and the lemmas below carry each input predicate across them. */
-/*@ predicate solve_numeric_frame{A,B}(nc_ik_workspace *w, nc_ik_result *out) =
-      \forall double *p; \separated(p,w) && \separated(p,out) ==>
+ * the inputs. The frames state that the inputs' own bytes are unchanged; they
+ * are stated over each input's footprint because provers do not instantiate a
+ * frame stated as "everything outside *w and *out". */
+/*@ predicate solve_model_frame{A,B}(nc_model *m) =
+      \forall double *p; !\separated(p,m) ==>
         (\at(\is_finite(*p),B) <==> \at(\is_finite(*p),A)) &&
         \at((real)*p,B) == \at((real)*p,A);
-    predicate solve_init_frame{A,B}(nc_ik_workspace *w, nc_ik_result *out) =
-      \forall char *p; \separated(p,w) && \separated(p,out) ==>
-        (\initialized{A}(p) ==> \initialized{B}(p));
+    predicate solve_pose_frame{A,B}(nc_pose *t) =
+      \forall double *p; !\separated(p,t) ==>
+        (\at(\is_finite(*p),B) <==> \at(\is_finite(*p),A)) &&
+        \at((real)*p,B) == \at((real)*p,A);
+    predicate solve_options_frame{A,B}(nc_ik_options *o) =
+      \forall double *p; !\separated(p,o) ==>
+        (\at(\is_finite(*p),B) <==> \at(\is_finite(*p),A)) &&
+        \at((real)*p,B) == \at((real)*p,A);
+    predicate solve_model_init_frame{A,B}(nc_model *m) =
+      \forall char *p; !\separated(p,m) ==> (\initialized{A}(p) ==> \initialized{B}(p));
+    predicate solve_pose_init_frame{A,B}(nc_pose *t) =
+      \forall char *p; !\separated(p,t) ==> (\initialized{A}(p) ==> \initialized{B}(p));
+    predicate solve_options_init_frame{A,B}(nc_ik_options *o) =
+      \forall char *p; !\separated(p,o) ==> (\initialized{A}(p) ==> \initialized{B}(p));
     predicate solve_int_frame{A,B}(nc_model *m, nc_ik_options *o) =
       \at(m->count,A) == \at(m->count,B) &&
       (\forall integer j; 0 <= j < 16 ==> \at(m->joints[j].kind,A) == \at(m->joints[j].kind,B)) &&
       \at(o->max_iterations,A) == \at(o->max_iterations,B) &&
       \at(o->position_only,A) == \at(o->position_only,B);
+    predicate solve_kept{A,B}(nc_model *m, nc_pose *target, nc_ik_options *o) =
+      solve_model_frame{A,B}(m) && solve_pose_frame{A,B}(target) &&
+      solve_options_frame{A,B}(o) && solve_model_init_frame{A,B}(m) &&
+      solve_pose_init_frame{A,B}(target) && solve_options_init_frame{A,B}(o) &&
+      solve_int_frame{A,B}(m,o);
     predicate solve_inputs{L}(nc_model *m, nc_pose *target, nc_ik_options *o) =
       control_model_init(m) && model_quality(m) && \initialized(target) &&
       pose_quality(target) && control_options_init(o,m->count) &&
       control_options_quality(o,m->count);
 */
-/*@ check lemma solve_frame_pose_equal{A,B}:
-      \forall nc_pose *p, nc_ik_workspace *w, nc_ik_result *out;
-      \separated(p,w) && \separated(p,out) && solve_numeric_frame{A,B}(w,out) ==>
-      fk_pose_numeric_equal{A,B}(p);
+/*@ check lemma solve_frame_pose_equal{A,B}: \forall nc_pose *t;
+      solve_pose_frame{A,B}(t) ==> fk_pose_numeric_equal{A,B}(t);
 */
-/*@ check lemma solve_frame_joint_equal{A,B}:
-      \forall nc_joint *j, nc_ik_workspace *w, nc_ik_result *out;
-      \separated(j,w) && \separated(j,out) && \at(j->kind,A) == \at(j->kind,B) &&
-      solve_numeric_frame{A,B}(w,out) ==> fk_joint_numeric_equal{A,B}(j);
+/*@ check lemma solve_frame_tip_equal{A,B}: \forall nc_model *m;
+      solve_model_frame{A,B}(m) ==> fk_pose_numeric_equal{A,B}(\at(&m->tip,A));
 */
-/*@ check lemma solve_frame_pose_quality{A,B}:
-      \forall nc_pose *p, nc_ik_workspace *w, nc_ik_result *out;
-      \separated(p,w) && \separated(p,out) && solve_numeric_frame{A,B}(w,out) &&
-      pose_quality{A}(p) ==> pose_quality{B}(p);
+/*@ check lemma solve_frame_pose_quality{A,B}: \forall nc_pose *t;
+      solve_pose_frame{A,B}(t) && pose_quality{A}(t) ==> pose_quality{B}(t);
 */
-/*@ check lemma solve_frame_joint_quality{A,B}:
-      \forall nc_joint *j, nc_ik_workspace *w, nc_ik_result *out;
-      \separated(j,w) && \separated(j,out) && \at(j->kind,A) == \at(j->kind,B) &&
-      solve_numeric_frame{A,B}(w,out) && joint_quality{A}(j) ==> joint_quality{B}(j);
+/*@ check lemma solve_frame_tip_quality{A,B}: \forall nc_model *m;
+      solve_model_frame{A,B}(m) && pose_quality{A}(\at(&m->tip,A)) ==>
+      pose_quality{B}(\at(&m->tip,A));
 */
-/*@ check lemma solve_frame_model_quality{A,B}:
-      \forall nc_model *m, nc_ik_options *o, nc_ik_workspace *w, nc_ik_result *out;
-      \separated(m,w) && \separated(m,out) && solve_int_frame{A,B}(m,o) &&
-      solve_numeric_frame{A,B}(w,out) && model_quality{A}(m) ==> model_quality{B}(m);
+/*@ check lemma solve_frame_origin_equal{A,B}: \forall nc_model *m, integer j;
+      0 <= j < 16 && solve_model_frame{A,B}(m) ==>
+      fk_pose_numeric_equal{A,B}(\at(&m->joints[j].origin,A));
 */
-/*@ check lemma solve_frame_model_init{A,B}:
-      \forall nc_model *m, nc_ik_options *o, nc_ik_workspace *w, nc_ik_result *out;
-      \separated(m,w) && \separated(m,out) && solve_int_frame{A,B}(m,o) &&
-      solve_init_frame{A,B}(w,out) && control_model_init{A}(m) ==> control_model_init{B}(m);
+/*@ check lemma solve_frame_origin_quality{A,B}: \forall nc_model *m, integer j;
+      0 <= j < 16 && solve_model_frame{A,B}(m) &&
+      pose_quality{A}(\at(&m->joints[j].origin,A)) ==>
+      pose_quality{B}(\at(&m->joints[j].origin,A));
 */
-/*@ check lemma solve_frame_pose_init{A,B}:
-      \forall nc_pose *p, nc_ik_workspace *w, nc_ik_result *out;
-      \separated(p,w) && \separated(p,out) && solve_init_frame{A,B}(w,out) &&
-      \initialized{A}(p) ==> \initialized{B}(p);
+/*@ check lemma solve_frame_joint_fields_equal{A,B}: \forall nc_model *m, integer j;
+      0 <= j < 16 && solve_model_frame{A,B}(m) ==>
+      (\forall integer k; 0 <= k < 3 ==>
+        (\at(\is_finite(m->joints[j].axis[k]),A) <==> \at(\is_finite(m->joints[j].axis[k]),B)) &&
+        \at((real)m->joints[j].axis[k],A) == \at((real)m->joints[j].axis[k],B)) &&
+      (\at(\is_finite(m->joints[j].lower),A) <==> \at(\is_finite(m->joints[j].lower),B)) &&
+      (\at(\is_finite(m->joints[j].upper),A) <==> \at(\is_finite(m->joints[j].upper),B)) &&
+      \at((real)m->joints[j].lower,A) == \at((real)m->joints[j].lower,B) &&
+      \at((real)m->joints[j].upper,A) == \at((real)m->joints[j].upper,B);
 */
-/*@ check lemma solve_frame_options_init{A,B}:
-      \forall nc_ik_options *o, nc_ik_workspace *w, nc_ik_result *out, integer n;
-      \separated(o,w) && \separated(o,out) && solve_init_frame{A,B}(w,out) &&
-      control_options_init{A}(o,n) ==> control_options_init{B}(o,n);
+/*@ check lemma solve_frame_joint_quality{A,B}: \forall nc_model *m, integer j;
+      0 <= j < 16 && solve_model_frame{A,B}(m) &&
+      \at(m->joints[j].kind,A) == \at(m->joints[j].kind,B) &&
+      joint_quality{A}(\at(&m->joints[j],A)) ==> joint_quality{B}(\at(&m->joints[j],A));
+*/
+/*@ check lemma solve_frame_model_quality{A,B}: \forall nc_model *m, nc_ik_options *o;
+      solve_model_frame{A,B}(m) && solve_int_frame{A,B}(m,o) && model_quality{A}(m) ==>
+      model_quality{B}(m);
+*/
+/*@ check lemma solve_frame_count_init{A,B}: \forall nc_model *m;
+      solve_model_init_frame{A,B}(m) && \initialized{A}(\at(&m->count,A)) ==>
+      \initialized{B}(\at(&m->count,A));
+*/
+/*@ check lemma solve_frame_tip_init{A,B}: \forall nc_model *m;
+      solve_model_init_frame{A,B}(m) && \initialized{A}(\at(&m->tip,A)) ==>
+      \initialized{B}(\at(&m->tip,A));
+*/
+/*@ check lemma solve_frame_joint_init{A,B}: \forall nc_model *m, integer j;
+      0 <= j < 16 && solve_model_init_frame{A,B}(m) &&
+      \initialized{A}(\at(&m->joints[j],A)) ==> \initialized{B}(\at(&m->joints[j],A));
+*/
+/*@ check lemma solve_frame_axis_init{A,B}: \forall nc_model *m, integer j;
+      0 <= j < 16 && solve_model_init_frame{A,B}(m) &&
+      \initialized{A}(\at(&m->joints[j].axis[0],A)+(0..2)) ==>
+      \initialized{B}(\at(&m->joints[j].axis[0],A)+(0..2));
+*/
+/*@ check lemma solve_frame_model_init{A,B}: \forall nc_model *m, nc_ik_options *o;
+      solve_model_init_frame{A,B}(m) && solve_int_frame{A,B}(m,o) &&
+      control_model_init{A}(m) ==> control_model_init{B}(m);
+*/
+/*@ check lemma solve_frame_pose_init{A,B}: \forall nc_pose *t;
+      solve_pose_init_frame{A,B}(t) && \initialized{A}(t) ==> \initialized{B}(t);
+*/
+/*@ check lemma solve_frame_option_fields_init{A,B}: \forall nc_ik_options *o;
+      solve_options_init_frame{A,B}(o) &&
+      \initialized{A}(\at(&o->max_iterations,A)) &&
+      \initialized{A}(\at(&o->position_tolerance,A)) &&
+      \initialized{A}(\at(&o->angle_tolerance,A)) &&
+      \initialized{A}(\at(&o->orientation_scale,A)) &&
+      \initialized{A}(\at(&o->damping,A)) && \initialized{A}(\at(&o->position_only,A)) ==>
+      \initialized{B}(\at(&o->max_iterations,A)) &&
+      \initialized{B}(\at(&o->position_tolerance,A)) &&
+      \initialized{B}(\at(&o->angle_tolerance,A)) &&
+      \initialized{B}(\at(&o->orientation_scale,A)) &&
+      \initialized{B}(\at(&o->damping,A)) && \initialized{B}(\at(&o->position_only,A));
+*/
+/*@ check lemma solve_frame_step_init{A,B}: \forall nc_ik_options *o, integer j;
+      0 <= j < 16 && solve_options_init_frame{A,B}(o) &&
+      \initialized{A}(\at(&o->max_step[j],A)) ==> \initialized{B}(\at(&o->max_step[j],A));
+*/
+/*@ check lemma solve_frame_options_init{A,B}: \forall nc_ik_options *o, integer n;
+      n <= 16 && solve_options_init_frame{A,B}(o) && control_options_init{A}(o,n) ==>
+      control_options_init{B}(o,n);
+*/
+/*@ check lemma solve_frame_option_fields_equal{A,B}: \forall nc_ik_options *o;
+      solve_options_frame{A,B}(o) ==>
+      (\at(\is_finite(o->position_tolerance),A) <==> \at(\is_finite(o->position_tolerance),B)) &&
+      \at((real)o->position_tolerance,A) == \at((real)o->position_tolerance,B) &&
+      (\at(\is_finite(o->angle_tolerance),A) <==> \at(\is_finite(o->angle_tolerance),B)) &&
+      \at((real)o->angle_tolerance,A) == \at((real)o->angle_tolerance,B) &&
+      (\at(\is_finite(o->orientation_scale),A) <==> \at(\is_finite(o->orientation_scale),B)) &&
+      \at((real)o->orientation_scale,A) == \at((real)o->orientation_scale,B) &&
+      (\at(\is_finite(o->damping),A) <==> \at(\is_finite(o->damping),B)) &&
+      \at((real)o->damping,A) == \at((real)o->damping,B);
+*/
+/*@ check lemma solve_frame_step_equal{A,B}: \forall nc_ik_options *o, integer j;
+      0 <= j < 16 && solve_options_frame{A,B}(o) ==>
+      (\at(\is_finite(o->max_step[j]),A) <==> \at(\is_finite(o->max_step[j]),B)) &&
+      \at((real)o->max_step[j],A) == \at((real)o->max_step[j],B);
 */
 /*@ check lemma solve_frame_options_quality{A,B}:
-      \forall nc_model *m, nc_ik_options *o, nc_ik_workspace *w, nc_ik_result *out, integer n;
-      \separated(o,w) && \separated(o,out) && solve_int_frame{A,B}(m,o) &&
-      solve_numeric_frame{A,B}(w,out) && control_options_quality{A}(o,n) ==>
-      control_options_quality{B}(o,n);
+      \forall nc_model *m, nc_ik_options *o, integer n;
+      n <= 16 && solve_options_frame{A,B}(o) && solve_int_frame{A,B}(m,o) &&
+      control_options_quality{A}(o,n) ==> control_options_quality{B}(o,n);
 */
 /*@ check lemma solve_frame_inputs{A,B}:
-      \forall nc_model *m, nc_pose *target, nc_ik_options *o, nc_ik_workspace *w,
-              nc_ik_result *out;
-      \separated(m,w) && \separated(m,out) && \separated(target,w) &&
-      \separated(target,out) && \separated(o,w) && \separated(o,out) &&
-      solve_int_frame{A,B}(m,o) && solve_numeric_frame{A,B}(w,out) &&
-      solve_init_frame{A,B}(w,out) && solve_inputs{A}(m,target,o) ==>
+      \forall nc_model *m, nc_pose *target, nc_ik_options *o;
+      solve_kept{A,B}(m,target,o) && solve_inputs{A}(m,target,o) ==>
       solve_inputs{B}(m,target,o);
 */
 /*@ predicate search_reused{L}(nc_ik_workspace *w, integer n) =
@@ -2578,22 +2652,18 @@ nc_ik_status nc_ik_solve(const nc_model *m, const nc_pose *target, const double 
     out->status = NC_IK_INVALID;
     if (!w || !seed || !nc_model_valid(m) || !nc_pose_valid(target) || !options_valid(o, m->count))
         return out->status;
-    /*@ assert solve_entry_frame: solve_numeric_frame{Pre,Here}(w,out) &&
-            solve_init_frame{Pre,Here}(w,out) &&
-            solve_int_frame{Pre,Here}((nc_model *)m,(nc_ik_options *)o); */
+    /*@ assert solve_entry_frame: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
     /*@ assert solve_entry_inputs: solve_inputs((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
     /*@ ghost Valid:; */
     if (!solve_start(m, seed, w))
         return out->status;
-    /*@ assert solve_start_frame: solve_numeric_frame{Valid,Here}(w,out) && solve_init_frame{Valid,Here}(w,out) &&
-            solve_int_frame{Valid,Here}((nc_model *)m,(nc_ik_options *)o); */
+    /*@ assert solve_start_frame: solve_kept{Valid,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
     /*@ assert solve_seed_valid: \forall integer j; 0 <= j < m->count ==>
             \at(\is_finite(seed[j]),Valid); */
     damping = o->damping;
     out->status = NC_IK_NO_CONVERGENCE;
     /*@ loop invariant 0 <= iteration <= o->max_iterations;
-        loop invariant solve_frame: solve_numeric_frame{Valid,Here}(w,out) && solve_init_frame{Valid,Here}(w,out) &&
-            solve_int_frame{Valid,Here}((nc_model *)m,(nc_ik_options *)o);
+        loop invariant solve_frame: solve_kept{Valid,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
         loop invariant solve_valid:
             \at(solve_inputs((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o),Valid) &&
             (\forall integer j; 0 <= j < \at(m->count,Valid) ==> \at(\is_finite(seed[j]),Valid));
@@ -2619,8 +2689,7 @@ nc_ik_status nc_ik_solve(const nc_model *m, const nc_pose *target, const double 
         loop variant o->max_iterations-iteration; */
     for (iteration = 0; iteration <= o->max_iterations; iteration++) {
         out->iterations = iteration;
-        /*@ assert solve_head_frame: solve_numeric_frame{Valid,Here}(w,out) && solve_init_frame{Valid,Here}(w,out) &&
-                solve_int_frame{Valid,Here}((nc_model *)m,(nc_ik_options *)o); */
+        /*@ assert solve_head_frame: solve_kept{Valid,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
         /*@ assert solve_head_inputs: solve_inputs((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
         if (!reuse_linearization || iteration == o->max_iterations) {
             /* Accepted trials already left matching FK/error data in the workspace.
@@ -2631,9 +2700,7 @@ nc_ik_status nc_ik_solve(const nc_model *m, const nc_pose *target, const double 
                 return out->status;
             }
             /*@ assert solve_state: search_evaluated(w,m->count,position,angle,cost); */
-            /*@ assert solve_evaluated_frame: solve_numeric_frame{Valid,Here}(w,out) &&
-                    solve_init_frame{Valid,Here}(w,out) &&
-                    solve_int_frame{Valid,Here}((nc_model *)m,(nc_ik_options *)o); */
+            /*@ assert solve_evaluated_frame: solve_kept{Valid,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
             /*@ assert solve_evaluated_inputs: solve_inputs((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
             if (cost < best) {
                 best = cost;
@@ -2641,16 +2708,12 @@ nc_ik_status nc_ik_solve(const nc_model *m, const nc_pose *target, const double 
                 out->angle_error = angle;
                 solve_copy(m, w->q, out);
             }
-            /*@ assert solve_copied_frame: solve_numeric_frame{Valid,Here}(w,out) &&
-                    solve_init_frame{Valid,Here}(w,out) &&
-                    solve_int_frame{Valid,Here}((nc_model *)m,(nc_ik_options *)o); */
+            /*@ assert solve_copied_frame: solve_kept{Valid,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
             /*@ assert solve_copied_inputs: solve_inputs((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
             if (solve_converged(m, target, o, w, position, angle, out))
                 return out->status;
         }
-        /*@ assert solve_checked_frame: solve_numeric_frame{Valid,Here}(w,out) &&
-                solve_init_frame{Valid,Here}(w,out) &&
-                solve_int_frame{Valid,Here}((nc_model *)m,(nc_ik_options *)o); */
+        /*@ assert solve_checked_frame: solve_kept{Valid,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
         /*@ assert solve_checked_inputs: solve_inputs((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
         if (iteration == o->max_iterations)
             break;
@@ -2664,9 +2727,7 @@ nc_ik_status nc_ik_solve(const nc_model *m, const nc_pose *target, const double 
             if (use_objective)
                 objective_hessian(m, o, w, damping, diagonal);
         }
-        /*@ assert solve_linearized_frame: solve_numeric_frame{Valid,Here}(w,out) &&
-                solve_init_frame{Valid,Here}(w,out) &&
-                solve_int_frame{Valid,Here}((nc_model *)m,(nc_ik_options *)o); */
+        /*@ assert solve_linearized_frame: solve_kept{Valid,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
         /*@ assert solve_linearized_inputs: solve_inputs((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
         if (!nc_box_step_seeded(m->count, w, active_guess)) {
             /* A represented normal matrix can lose positive definiteness
@@ -2683,15 +2744,11 @@ nc_ik_status nc_ik_solve(const nc_model *m, const nc_pose *target, const double 
             out->status = NC_IK_NUMERIC;
             return out->status;
         }
-        /*@ assert solve_stepped_frame: solve_numeric_frame{Valid,Here}(w,out) &&
-                solve_init_frame{Valid,Here}(w,out) &&
-                solve_int_frame{Valid,Here}((nc_model *)m,(nc_ik_options *)o); */
+        /*@ assert solve_stepped_frame: solve_kept{Valid,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
         /*@ assert solve_stepped_inputs: solve_inputs((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
         solve_guess(m->count, w, active_guess);
         solve_trial(m, w);
-        /*@ assert solve_tried_frame: solve_numeric_frame{Valid,Here}(w,out) &&
-                solve_init_frame{Valid,Here}(w,out) &&
-                solve_int_frame{Valid,Here}((nc_model *)m,(nc_ik_options *)o); */
+        /*@ assert solve_tried_frame: solve_kept{Valid,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
         /*@ assert solve_tried_inputs: solve_inputs((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
         {
             double trial_position, trial_angle, trial_cost;
@@ -2701,9 +2758,7 @@ nc_ik_status nc_ik_solve(const nc_model *m, const nc_pose *target, const double 
              * not success or earlier termination. Preserve remaining budget. */
             int switch_model = !use_objective && trial_valid &&
                                fabs(trial_cost - cost) <= NC_HALF_EPSILON_ROOT * cost;
-            /*@ assert solve_trial_frame: solve_numeric_frame{Valid,Here}(w,out) &&
-                    solve_init_frame{Valid,Here}(w,out) &&
-                    solve_int_frame{Valid,Here}((nc_model *)m,(nc_ik_options *)o); */
+            /*@ assert solve_trial_frame: solve_kept{Valid,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
             /*@ assert solve_trial_inputs:
                     solve_inputs((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
             if (trial_valid && trial_cost < cost && cost - trial_cost > 64.0 * NC_EPSILON * cost) {
