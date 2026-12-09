@@ -310,15 +310,6 @@ double nc_chord_angle_bound(double chord) {
 /* Internal geometry caller uses the same Gram/polar error allowance as IK.
  * Functional linkage to the proper polar factor is tracked with the geometry
  * certificate proof; this wrapper does not change the IK calculation. */
-/*@ predicate acceptance_pose_domain{L}(nc_pose *p) =
-        (\forall integer k; 0 <= k < 9 ==> \is_finite(p->r[k]) && -2 <= p->r[k] <= 2) &&
-        (\forall integer k; 0 <= k < 3 ==> \is_finite(p->p[k]) && -1e6 <= p->p[k] <= 1e6) &&
-        (\forall integer i,j; 0 <= i < 3 && 0 <= j < 3 ==>
-            \abs(acceptance_row_inner(p,i,j)-(i==j ? 1 : 0)) <= 1.00000001e-6);
-    predicate acceptance_actual_domain{L}(nc_pose *p) =
-        (\forall integer k; 0 <= k < 9 ==> \is_finite(p->r[k]) && -2 <= p->r[k] <= 2) &&
-        (\forall integer k; 0 <= k < 3 ==> \is_finite(p->p[k]) && -1e9 <= p->p[k] <= 1e9);
-*/
 
 /*@ lemma geometry_row_inner_equivalence{L}: \forall nc_pose *p, integer i,j;
       acceptance_row_inner(p,i,j) == pose_row_inner(p,i,j);

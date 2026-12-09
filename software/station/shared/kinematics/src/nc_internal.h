@@ -84,6 +84,16 @@
         (real)p->r[3*i+2]*p->r[3*j+2];
 */
 
+/*@ predicate acceptance_pose_domain{L}(nc_pose *p) =
+        (\forall integer k; 0 <= k < 9 ==> \is_finite(p->r[k]) && -2 <= p->r[k] <= 2) &&
+        (\forall integer k; 0 <= k < 3 ==> \is_finite(p->p[k]) && -1e6 <= p->p[k] <= 1e6) &&
+        (\forall integer i,j; 0 <= i < 3 && 0 <= j < 3 ==>
+            \abs(acceptance_row_inner(p,i,j)-(i==j ? 1 : 0)) <= 1.00000001e-6);
+    predicate acceptance_actual_domain{L}(nc_pose *p) =
+        (\forall integer k; 0 <= k < 9 ==> \is_finite(p->r[k]) && -2 <= p->r[k] <= 2) &&
+        (\forall integer k; 0 <= k < 3 ==> \is_finite(p->p[k]) && -1e9 <= p->p[k] <= 1e9);
+*/
+
 /*@ predicate joint_quality{L}(nc_joint *j) = pose_quality(&j->origin) &&
         \is_finite(j->axis[0]) && \is_finite(j->axis[1]) && \is_finite(j->axis[2]) &&
         -2.0 <= j->axis[0] <= 2.0 && -2.0 <= j->axis[1] <= 2.0 && -2.0 <= j->axis[2] <= 2.0 &&

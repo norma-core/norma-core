@@ -1475,6 +1475,31 @@ static int evaluate(const nc_model *m, const nc_pose *target, const double *q,
     return isfinite(*cost);
 }
 
+/*@ requires \is_finite(a) && \is_finite(b) && \is_finite(c) && \is_finite(d);
+    requires -1e31 <= a <= 1e31 && -1e31 <= c <= 1e31;
+    requires -1e70 <= b <= 1e70 && -1e70 <= d <= 1e70;
+    terminates \true; exits \false;
+    assigns \nothing;
+    ensures component_finite: \is_finite(\result) && -2.1e101 <= \result <= 2.1e101;
+    ensures component_offset: \abs(a) <= 1e30 && \abs(c) <= 1e30 &&
+        \abs(b) <= 2.1e30 && \abs(d) <= 2.1e30 ==> -4.3e60 <= \result <= 4.3e60;
+    ensures component_rotation: \abs(a) <= 1e6 && \abs(c) <= 1e6 &&
+        \abs(b) <= 1e30 && \abs(d) <= 1e30 ==> -2.1e36 <= \result <= 2.1e36;
+    ensures component_curl: \abs(a) <= 1e6 && \abs(c) <= 1e6 &&
+        \abs(b) <= 2.1e36 && \abs(d) <= 2.1e36 ==> -4.3e42 <= \result <= 4.3e42;
+    ensures component_velocity: \abs(a) <= 1e30 && \abs(c) <= 1e30 &&
+        \abs(b) <= 4.4e60 && \abs(d) <= 4.4e60 ==> -8.9e90 <= \result <= 8.9e90;
+*/
+static double search_cross_component(double a, double b, double c, double d) {
+    const double ab = a * b, cd = c * d;
+    /*@ assert component_ab: \abs((real)ab - (real)a*b) <= 1.12e-16 * \abs((real)a*b) + 1e-323; */
+    /*@ assert component_cd: \abs((real)cd - (real)c*d) <= 1.12e-16 * \abs((real)c*d) + 1e-323; */
+    const double result = ab - cd;
+    /*@ assert component_difference: \abs((real)result - ((real)ab - cd)) <=
+            1.12e-16 * \abs((real)ab - cd) + 1e-323; */
+    return result;
+}
+
 /* The arithmetic of nc_cross, with the operand ranges the solver's linear
  * model needs. nc_cross itself only accepts operands up to 3e30. */
 /*@ requires \valid_read(a+(0..2)) && \valid_read(b+(0..2)) && \valid(out+(0..2));
@@ -1501,9 +1526,9 @@ static int evaluate(const nc_model *m, const nc_pose *target, const double *q,
         \forall integer k; 0 <= k < 3 ==> -8.9e90 <= out[k] <= 8.9e90;
 */
 static void search_cross(const double a[3], const double b[3], double out[3]) {
-    out[0] = a[1] * b[2] - a[2] * b[1];
-    out[1] = a[2] * b[0] - a[0] * b[2];
-    out[2] = a[0] * b[1] - a[1] * b[0];
+    out[0] = search_cross_component(a[1], b[2], a[2], b[1]);
+    out[1] = search_cross_component(a[2], b[0], a[0], b[2]);
+    out[2] = search_cross_component(a[0], b[1], a[1], b[0]);
 }
 
 /* The tangent is only checked, never trusted: a value that is not finite or
@@ -1833,7 +1858,7 @@ static void objective_hessian(const nc_model *m, const nc_ik_options *o, nc_ik_w
     terminates \true; exits \false;
     assigns w->h[0..count-1][0..count-1];
     ensures redamp_diagonal: \forall integer r; 0 <= r < count ==>
-        \initialized(&w->h[r][r]) && \is_finite(w->h[r][r]) && -1.2e122 <= w->h[r][r] <= 1.2e122;
+        \initialized(&w->h[r][r]) && \is_finite(w->h[r][r]) && -1.3e122 <= w->h[r][r] <= 1.3e122;
     ensures redamp_off_diagonal: \forall integer r,c; 0 <= r < count && 0 <= c < count && r != c ==>
         w->h[r][c] == \old(w->h[r][c]);
 */
@@ -1841,7 +1866,7 @@ static void objective_redamp(uint32_t count, nc_ik_workspace *w, double damping,
                              const double diagonal[NC_IK_MAX_DOF]) {
     /*@ loop invariant 0 <= i <= count;
         loop invariant \forall integer r; 0 <= r < i ==>
-            \initialized(&w->h[r][r]) && \is_finite(w->h[r][r]) && -1.2e122 <= w->h[r][r] <= 1.2e122;
+            \initialized(&w->h[r][r]) && \is_finite(w->h[r][r]) && -1.3e122 <= w->h[r][r] <= 1.3e122;
         loop invariant \forall integer r,c; 0 <= r < count && 0 <= c < count && r != c ==>
             w->h[r][c] == \at(w->h[r][c],Pre);
         loop assigns i,w->h[0..count-1][0..count-1];
@@ -1903,6 +1928,36 @@ static void solve_copy(const nc_model *m, const double q[NC_IK_MAX_DOF], nc_ik_r
         out->q[i] = q[i];
 }
 
+/* The validators' quality predicates imply the acceptance domain: the
+ * definitions differ only in the name of the row inner product. */
+/*@ ghost
+/@ requires \valid_read(pose) && pose_quality(pose);
+   terminates \true; exits \false; assigns \nothing;
+   ensures solve_pose_bridge: acceptance_pose_domain(pose);
+@/
+static void solve_pose_domain(const nc_pose *pose) {}
+*/
+/*@ ghost
+/@ requires \valid_read(m) && \initialized(&m->count) && model_quality(m);
+   terminates \true; exits \false; assigns \nothing;
+   ensures solve_tip_bridge: acceptance_pose_domain(&m->tip);
+   ensures solve_joint_bridge: \forall integer k; 0 <= k < m->count ==>
+       acceptance_pose_domain(&m->joints[k].origin);
+@/
+static void solve_model_domain(const nc_model *m) {
+    solve_pose_domain(&m->tip);
+    /@ loop invariant 0 <= k <= m->count;
+       loop invariant \forall integer j; 0 <= j < k ==>
+           acceptance_pose_domain(&m->joints[j].origin);
+       loop assigns k;
+       loop variant m->count-k; @/
+    for (uint32_t k = 0; k < m->count; k++) {
+        /@ assert solve_joint_quality: joint_quality(&m->joints[k]); @/
+        solve_pose_domain(&m->joints[k].origin);
+    }
+}
+*/
+
 /*@ requires \valid_read(m) && control_model_init(m) && model_quality(m);
     requires \valid_read(target) && \initialized(target) && pose_quality(target);
     requires \valid_read(o) && control_options_init(o,m->count) &&
@@ -1934,11 +1989,18 @@ static int solve_converged(const nc_model *m, const nc_pose *target, const nc_ik
     if (!(position <= o->position_tolerance && (o->position_only || angle <= o->angle_tolerance) &&
           nc_configuration_valid(m, w->q)))
         return 0;
+    /*@ assert converged_model_init: fk_model_initialized(m,m->count); */
+    /*@ ghost solve_pose_domain(target); */
+    /*@ ghost solve_model_domain(m); */
+    /*@ assert converged_q: \forall integer k; 0 <= k < m->count ==>
+            \is_finite(w->q[k]) && -1e6 <= w->q[k] <= 1e6; */
     if (!(nc_pose_error_bound(m, w->q, target, &w->end, &position_bound, &angle_bound) &&
           position_bound <= o->position_tolerance &&
           (o->position_only || angle_bound <= o->angle_tolerance)))
         return 0;
     solve_copy(m, w->q, out);
+    /*@ assert converged_copied: control_q_limits(m,out->q+0,m->count) &&
+            (\forall integer j; 0 <= j < m->count ==> out->q[j] == w->q[j]); */
     out->position_error = position_bound;
     out->angle_error = angle_bound;
     out->status = NC_IK_CONVERGED;
@@ -1967,6 +2029,18 @@ static void solve_guess(uint32_t n, const nc_ik_workspace *w, int guess[NC_IK_MA
                                               : 0;
 }
 
+/*@ requires \is_finite(q) && \is_finite(step) && -1e6 <= q <= 1e6 && -1e6 <= step <= 1e6;
+    requires \is_finite(lower) && \is_finite(upper) && lower <= upper;
+    terminates \true; exits \false;
+    assigns \nothing;
+    ensures trial_entry: \is_finite(\result) && lower <= \result <= upper;
+*/
+static double solve_trial_entry(double q, double step, double lower, double upper) {
+    double clamped = 0.0;
+    clamped = nc_clamp(q + step, lower, upper);
+    return clamped;
+}
+
 /*@ requires \valid_read(m) && control_model_init(m) && model_quality(m);
     requires \valid(w) && \separated(w,m);
     requires \initialized(w->q+(0..m->count-1)) && control_q_limits(m,w->q+0,m->count);
@@ -1987,7 +2061,11 @@ static void solve_trial(const nc_model *m, nc_ik_workspace *w) {
         loop variant m->count-i; */
     for (i = 0; i < m->count; i++) {
         double clamped = 0.0;
-        clamped = nc_clamp(w->q[i] + w->step[i], m->joints[i].lower, m->joints[i].upper);
+        /*@ assert trial_joint: \is_finite(m->joints[i].lower) &&
+                \is_finite(m->joints[i].upper) &&
+                -1e6 <= m->joints[i].lower <= m->joints[i].upper <= 1e6; */
+        /*@ assert trial_operands: -1e6 <= w->q[i] <= 1e6 && -1e6 <= w->step[i] <= 1e6; */
+        clamped = solve_trial_entry(w->q[i], w->step[i], m->joints[i].lower, m->joints[i].upper);
         w->trial[i] = clamped;
     }
 }
@@ -2102,6 +2180,8 @@ nc_ik_status nc_ik_solve(const nc_model *m, const nc_pose *target, const double 
         loop invariant solve_first: iteration == 0 ==> evaluate_current == 1 && reuse_linearization == 0;
         loop invariant solve_evaluated: evaluate_current == 0 ==>
             search_evaluated(w,m->count,position,angle,cost);
+        loop invariant solve_cost: iteration > 0 ==> \is_finite(position) && 0 <= position &&
+            \is_finite(angle) && 0 <= angle && \is_finite(cost) && 0 <= cost;
         loop invariant solve_reused: reuse_linearization == 1 ==> search_reused(w,m->count);
         loop invariant solve_objective: reuse_linearization == 1 && use_objective == 1 ==>
             search_diagonal_bounded(diagonal+0,m->count);
