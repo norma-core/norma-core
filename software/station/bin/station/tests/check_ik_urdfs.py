@@ -235,6 +235,7 @@ class Ik:
             seed=list(payload.get("seed", ())),
             start=list(payload.get("start", ())),
             avoid=AVOID[payload.get("avoid")],
+            tool_offset_m=list(payload.get("tool_offset_m", ())),
         )
 
         async def exchange():
@@ -415,6 +416,36 @@ def exercise_collision(ik):
     assert not result["collision_checked"], result
 
 
+def exercise_tool(ik):
+    """A target for the jaw tips is reached by the jaw tips, checked with independent FK."""
+    model = next(m for m in ik.models() if m["id"] == "elrobot-follower")
+    chain = chain_for(model["urdf"], model)
+    jaw_tips = (0.0018, 0.104, 0.0003)
+    rng = Random(SEED)
+    for full in (False, True):
+        for _ in range(CASES):
+            witness = [
+                rng.uniform(j["lower"] + 0.1 * (j["upper"] - j["lower"]),
+                            j["upper"] - 0.1 * (j["upper"] - j["lower"]))
+                for j in model["joints"]
+            ]
+            link, orientation = forward(chain, witness)
+            target = [a + b for a, b in zip(link, rotate(orientation, jaw_tips))]
+            payload = {
+                "position_m": target,
+                "seed": witness,
+                "avoid": "none",
+                "tool_offset_m": jaw_tips,
+            }
+            if full:
+                payload["quaternion_xyzw"] = orientation
+            result = ik.solve("elrobot-follower", payload)
+            assert result["status"] == "converged", result
+            link, orientation = forward(chain, result["joints"])
+            reached = [a + b for a, b in zip(link, rotate(orientation, jaw_tips))]
+            assert dist(target, reached) <= 0.003 + 1e-12, (target, reached)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--station", type=Path, default=ROOT / "target/debug/station")
@@ -462,6 +493,7 @@ def main():
                 ik = Ik(f"127.0.0.1:{port}")
                 results = exercise(ik)
                 exercise_collision(ik)
+                exercise_tool(ik)
                 rejected = ik.solve("nc-lamp", {"position_m": [0.0] * 3, "seed": [0.0] * 2})
                 assert rejected["status"] == "rejected", rejected
                 assert rejected["error"] == "seed must have 5 values", rejected

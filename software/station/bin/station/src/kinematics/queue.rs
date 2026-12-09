@@ -219,6 +219,13 @@ fn request(command: &proto::Command) -> Result<SolveRequest> {
                 .map_err(|_| anyhow::anyhow!("quaternion_xyzw must have 4 values or none"))?,
         ),
     };
+    let tool_offset_m = match command.tool_offset_m.as_slice() {
+        [] => None,
+        values => Some(
+            <[f64; 3]>::try_from(values)
+                .map_err(|_| anyhow::anyhow!("tool_offset_m must have 3 values or none"))?,
+        ),
+    };
     let avoid = match proto::Avoid::try_from(command.avoid) {
         Ok(proto::Avoid::ADefault) => None,
         Ok(proto::Avoid::ANone) => Some(Avoid::None),
@@ -237,6 +244,7 @@ fn request(command: &proto::Command) -> Result<SolveRequest> {
         seed: joints(&command.seed),
         start: joints(&command.start),
         avoid,
+        tool_offset_m,
     })
 }
 
@@ -492,6 +500,10 @@ mod tests {
                 model_id: "missing".into(),
                 ..lamp_command(vec![0.; 3])
             },
+            proto::Command {
+                tool_offset_m: vec![0.1],
+                ..lamp_command(vec![0.; 3])
+            },
         ];
         let mut pack = StationCommandsPack {
             commands: sent
@@ -548,6 +560,7 @@ mod tests {
             (vec![3], "quaternion must have unit length"),
             (vec![4], "seed must have 5 values"),
             (vec![5], "unknown model ID"),
+            (vec![6], "tool_offset_m must have 3 values or none"),
         ] {
             assert_eq!(answers[&id].status(), proto::Status::SRejected, "{id:?}");
             assert_eq!(answers[&id].error, error);

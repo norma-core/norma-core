@@ -110,6 +110,10 @@ hardware URDFs.
   orientation, or leave it empty for position-only IK. An optional `seed` has one value
   per joint in catalogue order, in radians for revolute joints and metres for prismatic
   joints. The default seed uses zero clamped to each joint's limits.
+- **Tool point:** `tool_offset_m` moves the target from the tip link's origin to a
+  point given in that link's frame, such as a gripper's jaw tips. For the ElRobot
+  follower's jaw tips use `[0.0018, 0.104, 0.0003]`. The orientation stays that of the
+  link. Collision checks are unaffected.
 - **Results:** set a unique `command_id` on the `DriverCommand` and follow
   `kinematics/results` before sending. Every command gets exactly one result.
   `S_REJECTED` carries the reason in `error`, for example an unknown model or a seed of

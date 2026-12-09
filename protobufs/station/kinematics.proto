@@ -40,6 +40,10 @@ message Command {
     repeated double start = 5;
 
     Avoid avoid = 6;
+
+    // Where the target point sits in the tip link's frame, three metres; empty for the
+    // link's origin. A gripper's jaw tips, for example. The orientation is the link's.
+    repeated double tool_offset_m = 7;
 }
 
 // Stored in the kinematics/results queue (QDT_KINEMATICS_RESULTS), one entry per command.

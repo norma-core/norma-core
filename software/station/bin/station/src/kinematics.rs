@@ -17,6 +17,8 @@ const SEED_SPAN: f64 = 0.6;
 const TABLE: &str = "table";
 /// Measured start positions may pass a joint limit by this much.
 const START_TOLERANCE: f64 = 0.1;
+/// Longest accepted distance from the tip link to the target point.
+const MAX_TOOL_OFFSET: f64 = 1.0;
 
 struct Builtin {
     id: &'static str,
@@ -381,6 +383,15 @@ fn vector(value: Option<&str>, default: [f64; 3]) -> Result<[f64; 3]> {
     Ok(components)
 }
 
+/// The model with its tip moved to a point given in the tip link's frame. Only the solved
+/// pose depends on the tip; collision shapes and the motion check do not.
+fn with_tool(mut model: native::nc_model, offset: [f64; 3]) -> native::nc_model {
+    let mut tool = identity();
+    tool.p = offset;
+    model.tip = compose(model.tip, tool);
+    model
+}
+
 fn identity() -> native::nc_pose {
     native::nc_pose {
         r: [1., 0., 0., 0., 1., 0., 0., 0., 1.],
@@ -547,6 +558,11 @@ impl Model {
 
     pub fn solve(&self, request: SolveRequest) -> Result<SolveResponse> {
         let target = request.target()?;
+        let tool = request.tool_offset_m.unwrap_or_default();
+        ensure!(
+            tool.iter().all(|value| value.abs() <= MAX_TOOL_OFFSET),
+            "tool_offset_m must be within {MAX_TOOL_OFFSET} m"
+        );
         let mut seed = [0.; MAX_JOINTS];
         let count = self.info.joints.len();
         if let Some(values) = &request.seed {
@@ -582,10 +598,17 @@ impl Model {
 
         match (&self.collision, request.avoid) {
             (Some(collision), None) => {
-                return self.solve_clear(collision, Avoid::SelfAndTable, &request, &target, seed);
+                return self.solve_clear(
+                    collision,
+                    Avoid::SelfAndTable,
+                    &request,
+                    &target,
+                    seed,
+                    tool,
+                );
             }
             (Some(collision), Some(avoid)) if avoid != Avoid::None => {
-                return self.solve_clear(collision, avoid, &request, &target, seed);
+                return self.solve_clear(collision, avoid, &request, &target, seed, tool);
             }
             (None, Some(avoid)) => {
                 ensure!(
@@ -606,7 +629,7 @@ impl Model {
             native::nc_ik_options_default(&mut options);
             options.position_only = i32::from(request.quaternion_xyzw.is_none());
             native::nc_ik_solve(
-                &self.native,
+                &with_tool(self.native, tool),
                 &target,
                 seed.as_ptr(),
                 &options,
@@ -644,6 +667,7 @@ impl Model {
         request: &SolveRequest,
         target: &native::nc_pose,
         first: [f64; MAX_JOINTS],
+        tool: [f64; 3],
     ) -> Result<SolveResponse> {
         let shapes = collision.shapes();
         let pairs = collision.pairs(avoid);
@@ -674,7 +698,7 @@ impl Model {
             native::nc_ik_options_default(&mut options);
             options.position_only = i32::from(request.quaternion_xyzw.is_none());
             native::nc_ik_solve_clear(
-                &collision.model,
+                &with_tool(collision.model, tool),
                 target,
                 seeds.as_ptr(),
                 seeds.len() as u32,
@@ -730,6 +754,8 @@ pub struct SolveRequest {
     /// Current joint positions. Requests a check of the motion from here.
     start: Option<Vec<f64>>,
     avoid: Option<Avoid>,
+    /// The target point in the tip link's frame, instead of the link's origin.
+    tool_offset_m: Option<[f64; 3]>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -832,10 +858,58 @@ mod tests {
                     seed: Some(q[..count].to_vec()),
                     start: None,
                     avoid: Some(Avoid::None),
+                    tool_offset_m: None,
                 })
                 .unwrap();
             assert_eq!(result.status, SolveStatus::Converged, "{id}");
             assert_eq!(result.joints.unwrap(), q[..count], "{id}");
+        }
+    }
+
+    #[test]
+    fn solves_for_a_point_offset_from_the_tip_link() {
+        let catalogue = Catalogue::load().unwrap();
+        let model = catalogue.get("elrobot-follower").unwrap();
+        let jaw_tips = [0.0018, 0.104, 0.0003];
+        let mut q = [0.; MAX_JOINTS];
+        for (value, joint) in q.iter_mut().zip(&model.info.joints) {
+            *value = f64::midpoint(joint.lower, joint.upper);
+        }
+        let pose_of = |model: &native::nc_model| {
+            let mut workspace = native::nc_ik_workspace::default();
+            // SAFETY: the model, complete joint array, and output workspace are distinct.
+            assert_ne!(
+                unsafe { native::nc_fk(model, q.as_ptr(), &mut workspace) },
+                0
+            );
+            workspace.end
+        };
+        let (link, tips) = (
+            pose_of(&model.native),
+            pose_of(&with_tool(model.native, jaw_tips)),
+        );
+        let apart = (0..3).map(|i| (tips.p[i] - link.p[i]).powi(2)).sum::<f64>();
+        assert!((apart.sqrt() - 0.104).abs() < 1e-3);
+        assert_eq!(tips.r, link.r);
+
+        let request = |tool_offset_m| SolveRequest {
+            position_m: tips.p,
+            quaternion_xyzw: None,
+            seed: Some(q[..7].to_vec()),
+            start: None,
+            avoid: Some(Avoid::None),
+            tool_offset_m,
+        };
+        let result = model.solve(request(Some(jaw_tips))).unwrap();
+        assert_eq!(result.status, SolveStatus::Converged);
+        assert_eq!(result.joints.unwrap(), q[..7]);
+        // The same target for the link origin needs another configuration.
+        let moved = model.solve(request(None)).unwrap();
+        assert_ne!(moved.joints.unwrap_or_default(), q[..7]);
+
+        for far in [[0., 1.5, 0.], [f64::NAN, 0., 0.]] {
+            let error = model.solve(request(Some(far))).err().unwrap();
+            assert_eq!(error.to_string(), "tool_offset_m must be within 1 m");
         }
     }
 
@@ -858,6 +932,7 @@ mod tests {
                 seed: Some(q[..7].to_vec()),
                 start: None,
                 avoid,
+                tool_offset_m: None,
             };
             (workspace.end.p, model.solve(request).unwrap())
         };
@@ -941,6 +1016,7 @@ mod tests {
                     seed: None,
                     start: Some(start[..7].to_vec()),
                     avoid: None,
+                    tool_offset_m: None,
                 })
                 .unwrap();
             assert!(result.path_checked);
@@ -977,6 +1053,7 @@ mod tests {
                 seed: None,
                 start: Some(start),
                 avoid,
+                tool_offset_m: None,
             };
             assert!(catalogue.get(id).unwrap().solve(request).is_err());
         }
@@ -991,6 +1068,7 @@ mod tests {
             seed: None,
             start: None,
             avoid: Some(Avoid::SelfAndTable),
+            tool_offset_m: None,
         };
         assert!(catalogue.get("nc-lamp").unwrap().solve(request).is_err());
     }
@@ -1029,6 +1107,7 @@ mod tests {
                 seed: Some(vec![0.]),
                 start: None,
                 avoid: None,
+                tool_offset_m: None,
             })
             .unwrap();
         assert_eq!(result.status, SolveStatus::Converged);
