@@ -9,6 +9,7 @@ const field = "w-full rounded border border-border-default bg-surface-base px-3 
 
 export default function CloudSetupPage() {
   const { status, setStatus, loadError, retry } = useOutletContext<CloudSetup>();
+  const [emailSetup, setEmailSetup] = useState(false);
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
   const [upload, setUpload] = useState(false);
@@ -35,7 +36,7 @@ export default function CloudSetupPage() {
     } catch (failure) {
       setError(failure instanceof Error ? failure.message : "Station setup failed.");
       const next = await setup<Status>().catch(() => undefined);
-      if (next?.state === "recover" || next?.state === "expired" || next?.state === "configured" || next?.state === "saved") setStatus(next);
+      if (next?.state === "pairing" || next?.state === "recover" || next?.state === "expired" || next?.state === "configured" || next?.state === "saved") setStatus(next);
     } finally {
       running.current = false;
       setBusy(false);
@@ -44,7 +45,9 @@ export default function CloudSetupPage() {
 
   function submit(event: FormEvent) {
     event.preventDefault();
-    if (challenge) {
+    if (!emailSetup) {
+      void act({ action: "pair", name, upload });
+    } else if (challenge) {
       void act({ action: "authenticate", email, challenge: challenge.id, code, name, upload });
     } else {
       void act({ action: "request_code", email });
@@ -60,6 +63,14 @@ export default function CloudSetupPage() {
         {error && <p role="alert" className="text-sm text-text-primary">{error}</p>}
         {loadError && <div role="alert">{loadError} <button type="button" className="underline" onClick={retry}>Retry</button></div>}
         {!status && !loadError && <p role="status">Loading station setup…</p>}
+        {status?.state === "pairing" && (
+          <div className="space-y-3">
+            <p>Enter this code on NormaCore Cloud and approve access to your workspace.</p>
+            <p className="font-mono text-2xl tracking-wider">{status.code.slice(0, 5)}-{status.code.slice(5)}</p>
+            <a className="underline" href={status.verification_url} target="_blank" rel="noopener noreferrer">Open NormaCore Cloud</a>
+            <p role="status">Waiting for approval. Code expires at {new Date(status.expires_at_ms).toLocaleTimeString()}. You can close this tab.</p>
+          </div>
+        )}
         {status?.state === "recover" && (
           <>
             <p>A token request is pending. Resume it to finish this setup.</p>
@@ -96,16 +107,16 @@ export default function CloudSetupPage() {
         {status?.state === "ready" && (
           <form onSubmit={submit} className="space-y-4">
             <p className="text-sm text-text-primary">
-              Sign in with an emailed code. This station will connect to NormaCore Cloud and wait for requests from authorized clients.
+              {emailSetup ? "Sign in with an emailed code." : "Get a pairing code, then sign in to NormaCore Cloud to choose your workspace."}
             </p>
             <label className="block space-y-1">
               <span>Station name</span>
               <input className={field} required disabled={busy} maxLength={100} value={name} onChange={(event) => setName(event.target.value)} />
             </label>
-            <label className="block space-y-1">
+            {emailSetup && <label className="block space-y-1">
               <span>Cloud account email</span>
               <input className={field} type="email" autoComplete="email" required disabled={busy} readOnly={!!challenge} value={email} onChange={(event) => setEmail(event.target.value)} />
-            </label>
+            </label>}
             <label className="flex items-center gap-2">
               <input type="checkbox" disabled={busy} checked={upload} onChange={(event) => setUpload(event.target.checked)} />
               <span>Enable cloud storage</span>
@@ -118,8 +129,9 @@ export default function CloudSetupPage() {
             )}
             <div className="flex flex-wrap gap-3">
               <button type="submit" className={button} disabled={busy}>
-                {challenge ? "Sign in" : "Email a code"}
+                {emailSetup ? (challenge ? "Sign in" : "Email a code") : "Get pairing code"}
               </button>
+              {!challenge && <button type="button" className="text-sm underline" disabled={busy} onClick={() => {setEmailSetup(!emailSetup); setError("");}}>{emailSetup ? "Use Cloud pairing" : "Use an email code"}</button>}
               {challenge && (
                 <button type="button" disabled={busy} className="text-sm underline" onClick={() => { setChallenge(undefined); setCode(""); setError(""); }}>
                   Back

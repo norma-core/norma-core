@@ -61,7 +61,40 @@ impl Cloud {
         let request = wire::ClientRequest::decode(body.clone()).unwrap();
         let user = request.user.unwrap();
         let mut reply = wire::UserResponse::default();
-        if let Some(email) = user.request_email_code {
+        if let Some(pair) = user.station_pair {
+            assert!(authorized.is_none());
+            let result = match wire::StationPairAction::try_from(pair.action).unwrap() {
+                wire::StationPairAction::SpaStart => {
+                    self.writes.lock().unwrap().push(body.to_vec());
+                    assert_eq!(pair.station_id.as_ref(), &[5; 32]);
+                    wire::StationPairResponse {
+                        code: "ABCDE23456".into(),
+                        pairing_id: self.teams[0].clone(),
+                        expires_at_ms: 1000,
+                        device_secret: Bytes::from_static(&SECRET),
+                        ..Default::default()
+                    }
+                }
+                wire::StationPairAction::SpaPoll => {
+                    assert_eq!(pair.device_secret.as_ref(), &SECRET);
+                    assert_eq!(pair.pairing_id, self.teams[0]);
+                    if *self.fail.lock().unwrap() {
+                        wire::StationPairResponse {
+                            result: wire::StationPairResult::SprPending as i32,
+                            ..Default::default()
+                        }
+                    } else {
+                        wire::StationPairResponse {
+                            station_id: Bytes::from_static(&[5; 32]),
+                            team_id: self.teams[0].clone(),
+                            ..Default::default()
+                        }
+                    }
+                }
+                _ => panic!("unexpected station pairing action"),
+            };
+            reply.station_pair = Some(result);
+        } else if let Some(email) = user.request_email_code {
             assert!(authorized.is_none());
             assert_eq!(email.email, "user@example.test");
             reply.request_email_code = Some(wire::EmailCodeResponse {
@@ -276,4 +309,39 @@ async fn expired_enrollment_can_start_again_with_a_fresh_transaction() {
     let first = wire::ClientRequest::decode(writes[0].as_slice()).unwrap();
     let last = wire::ClientRequest::decode(writes[3].as_slice()).unwrap();
     assert_ne!(first.trx, last.trx);
+}
+
+#[tokio::test]
+async fn pairing_survives_restart_and_waits_for_cloud_approval() {
+    let (cloud, origin) = Cloud::start(1).await;
+    let (_dir, path) = config();
+    let open = || {
+        Enrollment::with_origin(path.clone(), origin.clone(), Bytes::from_static(&[5; 32])).unwrap()
+    };
+    let first = open();
+    *cloud.fail.lock().unwrap() = true;
+    let (a, b) = tokio::join!(
+        first.begin_pairing("Bench".into(), false),
+        first.begin_pairing("Bench".into(), false)
+    );
+    for status in [a.unwrap(), b.unwrap()] {
+        let local = serde_json::to_value(status).unwrap();
+        assert_eq!(local["code"], "ABCDE23456");
+        assert_eq!(
+            local["verification_url"],
+            origin.join("/pair").unwrap().as_str()
+        );
+        assert_eq!(local.as_object().unwrap().len(), 4);
+    }
+    assert_eq!(cloud.writes.lock().unwrap().len(), 1);
+    first.advance_pairing().await.unwrap();
+    assert!(!first.configured().unwrap());
+    drop(first);
+    *cloud.fail.lock().unwrap() = false;
+    let restarted = open();
+    restarted.advance_pairing().await.unwrap();
+    assert!(matches!(restarted.status().unwrap(), Status::Saved(_)));
+    let config: serde_yaml::Value = serde_yaml::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(config["cloud"]["name"], "Bench");
+    assert_eq!(config["cloud"]["token"], URL_SAFE_NO_PAD.encode(SECRET));
 }

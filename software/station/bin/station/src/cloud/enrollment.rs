@@ -10,6 +10,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tokio::sync::Mutex;
 use uuid::Uuid;
 
+mod pairing;
+
 pub(super) mod wire {
     include!(concat!(env!("OUT_DIR"), "/cloud_onboarding.rs"));
 }
@@ -76,6 +78,11 @@ pub(crate) struct ConnectionDetails {
 #[serde(tag = "state", rename_all = "snake_case")]
 pub(crate) enum Status {
     Ready,
+    Pairing {
+        code: String,
+        verification_url: String,
+        expires_at_ms: u64,
+    },
     Recover,
     Expired {
         station_name: String,
@@ -269,6 +276,13 @@ impl Enrollment {
                 Status::Saved(self.connection_details())
             });
         }
+        if let Some(pair) = self.pairing()? {
+            return Ok(Status::Pairing {
+                code: pair.code,
+                verification_url: self.origin.join("/pair")?.into(),
+                expires_at_ms: pair.expires_at_ms,
+            });
+        }
         Ok(match self.pending()? {
             Some(pending) if pending.expired(now_ms()?) => Status::Expired {
                 station_name: pending.name,
@@ -445,7 +459,7 @@ impl Enrollment {
         let _guard = self.lock.lock().await;
         ensure!(!self.configured()?, "cloud is already configured");
         ensure!(
-            self.pending()?.is_none(),
+            self.pending()?.is_none() && self.pairing()?.is_none(),
             "recover the previous station token request first"
         );
         let pending = Pending::new(
@@ -505,11 +519,20 @@ impl Enrollment {
                 && actual_permissions == permissions,
             "Cloud returned an unexpected station credential"
         );
+        self.install_cloud(pending.name, pending.upload, &response.secret)
+            .await?;
+        if let Err(error) = self.remove_pending() {
+            log::warn!("Could not remove completed station enrollment: {error}");
+        }
+        Ok(())
+    }
+
+    async fn install_cloud(&self, name: String, upload: bool, secret: &[u8]) -> Result<()> {
         let config = CloudConfig {
             origin: self.origin.as_str().into(),
-            token: URL_SAFE_NO_PAD.encode(response.secret),
-            name: pending.name,
-            upload: pending.upload,
+            token: URL_SAFE_NO_PAD.encode(secret),
+            name,
+            upload,
             exclude: Vec::new(),
         };
         if let Some(configuration) = &self.configuration {
@@ -518,9 +541,6 @@ impl Enrollment {
             self.save_config(&config)?;
         }
 
-        if let Err(error) = self.remove_pending() {
-            log::warn!("Could not remove completed station enrollment: {error}");
-        }
         Ok(())
     }
 

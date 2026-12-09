@@ -14,7 +14,49 @@ message ServerResponse {
 	UserResponse user           = 10;
 }
 
+enum StationPairAction {
+	SPA_UNSPECIFIED = 0;
+	SPA_START       = 1;
+	SPA_INSPECT     = 2;
+	SPA_APPROVE     = 3;
+	SPA_POLL        = 4;
+}
+
+enum StationPairResult {
+	SPR_OK               = 0;
+	SPR_INVALID          = 1;
+	SPR_PENDING          = 2;
+	SPR_SESSION_REQUIRED = 3;
+	SPR_DENIED           = 4;
+	SPR_RATE_LIMITED     = 5;
+	SPR_STORAGE_DISABLED = 6;
+}
+
+message StationPairRequest {
+	StationPairAction action        = 1;
+	bytes             station_id    = 2;
+	string            name          = 3;
+	bool              upload        = 4;
+	string            code          = 5;
+	bytes             pairing_id    = 6;
+	bytes             team_id       = 7;
+	bytes             device_secret = 8;
+}
+
+message StationPairResponse {
+	StationPairResult result        = 1;
+	bytes             pairing_id    = 2;
+	string            code          = 3;
+	bytes             device_secret = 4;
+	bytes             station_id    = 5;
+	string            name          = 6;
+	bool              upload        = 7;
+	uint64            expires_at_ms = 8;
+	bytes             team_id       = 9;
+}
+
 message UserRequest {
+	StationPairRequest   station_pair       = 36;
 	EmailCodeRequest     request_email_code = 11;
 	ApiTokenRequest      api_token          = 23;
 	AuthenticateRequest  authenticate       = 24;
@@ -22,6 +64,7 @@ message UserRequest {
 }
 
 message UserResponse {
+	StationPairResponse   station_pair       = 36;
 	EmailCodeResponse     request_email_code = 11;
 	ApiTokenResponse      api_token          = 23;
 	AuthenticateResponse  authenticate       = 24;

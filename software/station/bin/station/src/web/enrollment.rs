@@ -10,6 +10,10 @@ const REQUEST_LIMIT: usize = 4096;
 #[derive(Deserialize)]
 #[serde(tag = "action", rename_all = "snake_case")]
 enum Command {
+    Pair {
+        name: String,
+        upload: bool,
+    },
     RequestCode {
         email: String,
     },
@@ -52,6 +56,10 @@ pub(super) async fn handle(
             Err(_) => return error(StatusCode::BAD_REQUEST, "Invalid setup request."),
         };
         match request {
+            Command::Pair { name, upload } => enrollment
+                .begin_pairing(name, upload)
+                .await
+                .and_then(|status| Ok(serde_json::to_value(status)?)),
             Command::RequestCode { email } => enrollment
                 .request_code(email)
                 .await

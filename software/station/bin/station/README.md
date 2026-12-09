@@ -515,15 +515,17 @@ MIT - See [LICENSE](LICENSE)
 
 ## NormaCore Cloud connection
 
-Open `/cloud/` on the Station web interface and sign in with the code sent to
-your Cloud account email. If you have more than one
-eligible workspace, select the workspace for this station. Setup creates a
-`station`-tagged token with station read-write access and adds storage access
-if you enabled cloud storage. The relay starts as soon as setup saves the
+Open `/cloud/` on Station, enter its name, choose whether to enable workspace
+storage and select **Get pairing code**. On the linked NormaCore Cloud page,
+sign in using any enabled method and enter the ten-character code within ten
+minutes. Review the station ID, requested access and selected workspace, then
+choose **Approve station**. Station checks for approval every five seconds and
+saves its station-scoped credential, including after a Station restart.
+The setup tab can be closed once the code is available. The relay starts as soon as setup saves the
 settings. In durable and cloud-only modes, setup also activates the validated
 upload destination for queues that are already running.
 
-If setup loses the token response, use **Resume setup**. The station saves the
+For setup using the alternative **Use an email code** option, if Station loses the token response, use **Resume setup**. The station saves the
 original request next to its configuration with private file permissions and
 recovers for up to 23 hours. If recovery expires, check and revoke any token
 issued for that setup in Cloud, then select **Start setup again**.

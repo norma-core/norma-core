@@ -305,6 +305,21 @@ pub async fn start_server(
         enrollment,
     });
 
+    let worker = server.clone();
+    let stopping = shutdown.clone();
+    let pairing = tokio::spawn(async move {
+        while !stopping.load(Ordering::Relaxed) {
+            let delay = match worker.enrollment.advance_pairing().await {
+                Ok(()) => 5,
+                Err(error) => {
+                    log::warn!("Station pairing could not finish: {error}");
+                    30
+                }
+            };
+            tokio::time::sleep(std::time::Duration::from_secs(delay)).await;
+        }
+    });
+
     loop {
         tokio::select! {
             biased;
@@ -340,5 +355,6 @@ pub async fn start_server(
         }
     }
 
+    pairing.abort();
     Ok(())
 }
