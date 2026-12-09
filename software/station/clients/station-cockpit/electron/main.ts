@@ -93,7 +93,9 @@ function watchTrayHost(): void {
     void trayHosted().then((hosted) => {
       if (!hosted && !told) {
         told = true;
-        console.warn('[tray] no panel shows tray icons, so closing the window quits; on GNOME that takes the AppIndicator extension (see "The tray on Linux" in the README)');
+        // Only GNOME is told of its extension: on another desktop it is the panel or the bar that lacks a tray.
+        const gnome = /gnome/i.test(process.env.XDG_CURRENT_DESKTOP ?? '');
+        console.warn(`[tray] no panel shows tray icons, so closing the window quits; ${gnome ? 'on GNOME that takes the AppIndicator extension' : 'that takes a panel or a bar with a tray'} (see "The tray on Linux" in the README)`);
       }
       const went = trayShown && !hosted;
       trayShown = hosted;
