@@ -300,9 +300,15 @@ app again.
 
 On Windows and Linux the tray is the app's square icon, with a dot in its
 corner: red and pulsing while servos move, yellow while Motion is allowed,
-orange while a station is lost; its tooltip says the rest. On Linux, where an
-app cannot tell whether its tray is shown, closing the window still quits.
-Neither has been tried. With `COCKPIT_AGENT=0` there is no tray, and closing
+orange while a station is lost; its tooltip says the rest.
+
+On Linux the icon is shown only where the desktop's panel shows tray icons.
+KDE's does. GNOME's does with the AppIndicator extension
+(`gnome-shell-extension-appindicator` on Fedora, then log in again and turn it
+on). The console asks the desktop every few seconds: while a panel shows tray
+icons, closing the window hides it as elsewhere, and without one closing quits,
+so that a window is never hidden where nothing leads back to it. A click on the
+icon shows the window. Neither Windows nor a Linux panel has been tried. With `COCKPIT_AGENT=0` there is no tray, and closing
 the window quits.
 
 ## Servo motion

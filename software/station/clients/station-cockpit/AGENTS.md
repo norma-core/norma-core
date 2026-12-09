@@ -112,6 +112,7 @@ electron/
   callers.ts         who calls the link, by name, and what each is calling
   tray.ts            the tray: shows what the page painted, pulses, and turns a choice into an action
   tray-menu.ts       the tray's menu as Electron builds it, pure
+  tray-host.ts       whether the desktop's panel shows tray icons, on Linux
   stations.ts        the stations asked for with --station and COCKPIT_STATION
   window-state.ts    where the window was and how big, kept between runs
   preload.ts         the bridge to the page; requires nothing but Electron at run time
@@ -182,9 +183,13 @@ design/out/          captured boards; generated and not kept
   and destroyed the tray between two lines of a paint, ending in a dialog.
 - **Closing the window hides it while the link is on** (`hidesOnClose`): the
   page is what answers the link, so a closed window answered nothing. Only
-  quitting (`before-quit` sets `quitting`) closes it. Not on Linux, where an
-  app cannot tell whether its tray is shown and the window could be lost; and
-  not with `COCKPIT_AGENT=0`, which has no tray. Hiding changes nothing about
+  quitting (`before-quit` sets `quitting`) closes it. On Linux only while a
+  panel is known to show tray icons: Electron's tray there is a
+  StatusNotifierItem, drawn only where a panel hosts such items, and
+  `electron/tray-host.ts` asks the session bus every few seconds whether one
+  does (KDE's always, GNOME's with the AppIndicator extension). With none,
+  closing quits; a window hidden when the host goes is shown again. Not with
+  `COCKPIT_AGENT=0`, which has no tray. Hiding changes nothing about
   Motion. The tray allows no motion: it turns it off (`withdrawMotion`, as the
   Motion panel does) and opens the panel where a person allows it.
 - **The content security policy has no `unsafe-eval`; do not loosen it.**
