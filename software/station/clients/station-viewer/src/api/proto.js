@@ -203,6 +203,7 @@ export const commands = $root.commands = (() => {
                 case 6:
                 case 7:
                 case 8:
+                case 9:
                     break;
                 }
             if (message.body != null && message.hasOwnProperty("body"))
@@ -274,6 +275,10 @@ export const commands = $root.commands = (() => {
             case "STC_WIFI_LAMP_COMMAND":
             case 8:
                 message.type = 8;
+                break;
+            case "STC_KINEMATICS_COMMAND":
+            case 9:
+                message.type = 9;
                 break;
             }
             if (object.body != null)
@@ -744,6 +749,8 @@ export const drivers = $root.drivers = (() => {
      * @property {number} QDT_ARDUINO_NICLA_SENSE_ME_RX=59 QDT_ARDUINO_NICLA_SENSE_ME_RX value
      * @property {number} QDT_WIFI_LAMP_TX=60 QDT_WIFI_LAMP_TX value
      * @property {number} QDT_WIFI_LAMP_RX=61 QDT_WIFI_LAMP_RX value
+     * @property {number} QDT_KINEMATICS_RESULTS=62 QDT_KINEMATICS_RESULTS value
+     * @property {number} QDT_KINEMATICS_MODELS=63 QDT_KINEMATICS_MODELS value
      */
     drivers.QueueDataType = (function() {
         const valuesById = {}, values = Object.create(valuesById);
@@ -779,6 +786,8 @@ export const drivers = $root.drivers = (() => {
         values[valuesById[59] = "QDT_ARDUINO_NICLA_SENSE_ME_RX"] = 59;
         values[valuesById[60] = "QDT_WIFI_LAMP_TX"] = 60;
         values[valuesById[61] = "QDT_WIFI_LAMP_RX"] = 61;
+        values[valuesById[62] = "QDT_KINEMATICS_RESULTS"] = 62;
+        values[valuesById[63] = "QDT_KINEMATICS_MODELS"] = 63;
         return values;
     })();
 
@@ -795,6 +804,7 @@ export const drivers = $root.drivers = (() => {
      * @property {number} STC_PWM_OUTPUT_COMMAND=6 STC_PWM_OUTPUT_COMMAND value
      * @property {number} STC_USB_VIDEO_COMMAND=7 STC_USB_VIDEO_COMMAND value
      * @property {number} STC_WIFI_LAMP_COMMAND=8 STC_WIFI_LAMP_COMMAND value
+     * @property {number} STC_KINEMATICS_COMMAND=9 STC_KINEMATICS_COMMAND value
      */
     drivers.StationCommandType = (function() {
         const valuesById = {}, values = Object.create(valuesById);
@@ -807,6 +817,7 @@ export const drivers = $root.drivers = (() => {
         values[valuesById[6] = "STC_PWM_OUTPUT_COMMAND"] = 6;
         values[valuesById[7] = "STC_USB_VIDEO_COMMAND"] = 7;
         values[valuesById[8] = "STC_WIFI_LAMP_COMMAND"] = 8;
+        values[valuesById[9] = "STC_KINEMATICS_COMMAND"] = 9;
         return values;
     })();
 
@@ -1383,6 +1394,8 @@ export const inference = $root.inference = (() => {
                     case 59:
                     case 60:
                     case 61:
+                    case 62:
+                    case 63:
                         break;
                     }
                 return null;
@@ -1545,6 +1558,14 @@ export const inference = $root.inference = (() => {
                 case "QDT_WIFI_LAMP_RX":
                 case 61:
                     message.type = 61;
+                    break;
+                case "QDT_KINEMATICS_RESULTS":
+                case 62:
+                    message.type = 62;
+                    break;
+                case "QDT_KINEMATICS_MODELS":
+                case 63:
+                    message.type = 63;
                     break;
                 }
                 return message;

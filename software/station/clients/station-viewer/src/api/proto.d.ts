@@ -264,7 +264,9 @@ export namespace drivers {
         QDT_DMESG_RX = 57,
         QDT_ARDUINO_NICLA_SENSE_ME_RX = 59,
         QDT_WIFI_LAMP_TX = 60,
-        QDT_WIFI_LAMP_RX = 61
+        QDT_WIFI_LAMP_RX = 61,
+        QDT_KINEMATICS_RESULTS = 62,
+        QDT_KINEMATICS_MODELS = 63
     }
 
     /** StationCommandType enum. */
@@ -277,7 +279,8 @@ export namespace drivers {
         STC_ARDUINO_NICLA_SENSE_ENV_COMMAND = 5,
         STC_PWM_OUTPUT_COMMAND = 6,
         STC_USB_VIDEO_COMMAND = 7,
-        STC_WIFI_LAMP_COMMAND = 8
+        STC_WIFI_LAMP_COMMAND = 8,
+        STC_KINEMATICS_COMMAND = 9
     }
 }
 

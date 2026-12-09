@@ -200,6 +200,8 @@ jobs:
       - name: Check Station IK against every tracked URDF
         run: |
           cargo build -p station --locked
+          # The cargo cache replaces target/, which also holds the tracked Python bindings.
+          git checkout -- target/gen_python
           python3 software/station/bin/station/tests/check_ik_urdfs.py
 
       # Each feature alone, and none, so the cfg branches off the default set compile.
