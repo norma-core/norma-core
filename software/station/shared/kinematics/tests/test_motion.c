@@ -56,7 +56,7 @@ static void random_shape(nc_shape *s, nc_shape_kind kind, int32_t link, double v
 /* Compare random motions with dense sampling, over all shape and joint kinds. */
 static void random_motions(void) {
     static const nc_shape_kind kinds[] = {NC_SPHERE, NC_CAPSULE, NC_BOX, NC_CONVEX, NC_CYLINDER};
-    uint32_t clear = 0, blocked = 0;
+    uint32_t clear = 0, blocked = 0, released = 0;
     for (int trial = 0; trial < 3000; trial++) {
         static double vertices[2][12][3];
         nc_model m = {0};
@@ -66,7 +66,6 @@ static void random_motions(void) {
         double start[NC_IK_MAX_DOF] = {0}, goal[NC_IK_MAX_DOF] = {0}, q[NC_IK_MAX_DOF] = {0};
         nc_motion_result r;
         nc_motion_status status;
-        int hit = 0;
         m.count = 4;
         nc_pose_identity(&m.tip);
         for (uint32_t i = 0; i < m.count; i++) {
@@ -81,45 +80,139 @@ static void random_motions(void) {
         }
         random_shape(&shapes[0], kinds[trial % 5], trial % 4 - 1, vertices[0]);
         random_shape(&shapes[1], kinds[trial / 5 % 5], 3, vertices[1]);
-        if (nc_scene_check(&m, &scene, start, &kinematics, &geometry, NULL) != NC_COLLISION_CLEAR)
-            continue;
+        /* If the start is in contact, move it towards the goal until the contact is shallow. */
+        if (nc_scene_check(&m, &scene, goal, &kinematics, &geometry, NULL) == NC_COLLISION_CLEAR &&
+            nc_scene_check(&m, &scene, start, &kinematics, &geometry, NULL) == NC_COLLISION_HIT) {
+            double free[NC_IK_MAX_DOF];
+            memcpy(free, goal, sizeof free);
+            for (int step = 0; step < 12; step++) {
+                for (uint32_t i = 0; i < m.count; i++)
+                    q[i] = 0.5 * (start[i] + free[i]);
+                memcpy(nc_scene_check(&m, &scene, q, &kinematics, &geometry, NULL) ==
+                               NC_COLLISION_HIT
+                           ? start
+                           : free,
+                       q, sizeof q);
+            }
+        }
         status = nc_motion_check(&m, &scene, start, goal, &kinematics, &geometry, &r);
         assert(status != NC_MOTION_INVALID);
-        for (int s = 0; s <= 2000 && !hit; s++) {
-            for (uint32_t i = 0; i < m.count; i++)
-                q[i] = s == 2000 ? goal[i] : start[i] + (goal[i] - start[i]) * s / 2000.0;
-            for (uint32_t i = 0; i < m.count; i++)
-                q[i] = fmin(m.joints[i].upper, fmax(m.joints[i].lower, q[i]));
-            hit = nc_scene_check(&m, &scene, q, &kinematics, &geometry, NULL) == NC_COLLISION_HIT;
-        }
-        if (status == NC_MOTION_CLEAR) {
-            /* Only contact shallower than the resolution may be missed. */
-            if (hit) {
-                for (int k = 0; k < 2; k++) {
-                    shapes[k].radius -= 0.001;
-                    for (int i = 0; i < 3; i++)
-                        shapes[k].half_extents[i] -= 0.001;
-                    for (int v = 0; v < 12; v++)
-                        for (int i = 0; i < 3; i++)
-                            vertices[k][v][i] *= 0.98;
-                }
-                assert(nc_scene_check(&m, &scene, q, &kinematics, &geometry, NULL) ==
-                       NC_COLLISION_CLEAR);
-            }
-            clear++;
-        } else {
-            assert(r.pair == 0 && r.fraction > 0.0 && r.fraction <= 1.0);
-            for (uint32_t i = 0; i < m.count; i++)
-                q[i] = r.fraction == 1.0 ? goal[i] : start[i] + (goal[i] - start[i]) * r.fraction;
-            for (uint32_t i = 0; i < m.count; i++)
-                q[i] = fmin(m.joints[i].upper, fmax(m.joints[i].lower, q[i]));
-            assert(nc_scene_check(&m, &scene, q, &kinematics, &geometry, NULL) !=
-                   NC_COLLISION_CLEAR);
+        if (status == NC_MOTION_BLOCKED) {
+            assert(r.pair == 0 && r.collision != NC_COLLISION_CLEAR);
+            assert(r.fraction >= 0.0 && r.fraction <= 1.0);
             blocked++;
+            continue;
+        }
+        assert(r.pair == UINT32_MAX && r.collision == NC_COLLISION_CLEAR && r.fraction == 1.0);
+        assert(r.release >= 0.0 && r.release <= 1.0 && (r.contacts == 0) == (r.release == 0.0));
+        for (int s = 0; s <= 2000; s++) {
+            const double at = r.release + (1.0 - r.release) * s / 2000.0;
+            for (uint32_t i = 0; i < m.count; i++)
+                q[i] = s == 2000 ? goal[i] : start[i] + (goal[i] - start[i]) * at;
+            for (uint32_t i = 0; i < m.count; i++)
+                q[i] = fmin(m.joints[i].upper, fmax(m.joints[i].lower, q[i]));
+            assert(nc_scene_check(&m, &scene, q, &kinematics, &geometry, NULL) != NC_COLLISION_HIT);
+        }
+        released += r.contacts;
+        clear++;
+    }
+    fprintf(stderr, "Random motions: %u clear, %u of them from contact, %u blocked\n", clear,
+            released, blocked);
+    assert(clear > 500 && released > 10 && blocked > 100);
+}
+
+static nc_model slider(uint32_t count, int axis) {
+    nc_model m = {0};
+    m.count = count;
+    nc_pose_identity(&m.tip);
+    for (uint32_t i = 0; i < count; i++) {
+        nc_pose_identity(&m.joints[i].origin);
+        m.joints[i].kind = NC_PRISMATIC;
+        m.joints[i].axis[axis] = 1.0;
+        m.joints[i].lower = -1.0;
+        m.joints[i].upper = 1.0;
+    }
+    return m;
+}
+
+/* Two plates of one thickness move along their normal, so every overlap is known exactly:
+ * the thickness minus the distance between the centres. */
+static nc_motion_status slide_plates(double thickness, double from, double to,
+                                     nc_motion_result *r) {
+    const nc_model m = slider(1, 0);
+    const nc_collision_pair pair = {0, 1};
+    const double start[NC_IK_MAX_DOF] = {from}, goal[NC_IK_MAX_DOF] = {to};
+    nc_shape s[2] = {{0}};
+    const nc_scene scene = {s, 2, &pair, 1};
+    for (int i = 0; i < 2; i++) {
+        s[i].kind = NC_BOX;
+        s[i].link = i - 1;
+        nc_pose_identity(&s[i].local);
+        s[i].half_extents[0] = 0.5 * thickness;
+        s[i].half_extents[1] = s[i].half_extents[2] = 0.1;
+    }
+    return nc_motion_check(&m, &scene, start, goal, &kinematics, &geometry, r);
+}
+
+static void plates(void) {
+    nc_motion_result r;
+    /* Thin plates may not cross, wherever the samples fall. */
+    for (int i = 0; i < 200; i++) {
+        const double from = -0.1 - i * 1e-5;
+        assert(slide_plates(3e-4, from, 0.1, &r) == NC_MOTION_BLOCKED);
+        const double stopped = from + r.fraction * (0.1 - from);
+        assert(stopped > -4.001e-4 && stopped < -3e-4);
+    }
+    /* From contact, they may leave on the near side but never on the far side. */
+    for (int mm = 1; mm <= 12; mm++) {
+        const double thickness = 1e-3 * mm;
+        for (double depth = 5e-5; depth < fmin(thickness, 0.0049); depth += 5e-5) {
+            const double from = depth - thickness;
+            const double gone = (thickness + NC_MOTION_CLEARANCE + from) / (0.1 + from);
+            assert(slide_plates(thickness, from, 0.1, &r) == NC_MOTION_BLOCKED);
+            assert(r.contacts == 1 && r.collision == NC_COLLISION_INDETERMINATE);
+            /* Stopped at the first 1 mm sample that is more than 0.5 mm deeper. */
+            assert(r.fraction * (0.1 - from) < 0.00151);
+            assert(slide_plates(thickness, from, -0.1, &r) == NC_MOTION_CLEAR);
+            assert(r.contacts == 1 && r.release >= gone && r.release < gone + 0.02);
+        }
+        if (mm > 5) {
+            assert(slide_plates(thickness, 0.0051 - thickness, -0.1, &r) == NC_MOTION_BLOCKED);
+            assert(r.fraction == 0.0);
         }
     }
-    fprintf(stderr, "Random motions: %u clear, %u blocked\n", clear, blocked);
-    assert(clear > 500 && blocked > 100);
+    /* Already closer than the required clearance, but not touching. */
+    assert(slide_plates(0.01, -0.01005, -0.1, &r) == NC_MOTION_CLEAR && r.contacts == 1);
+    assert(slide_plates(0.01, -0.01005, 0.1, &r) == NC_MOTION_BLOCKED);
+    /* The goal may be closer than the clearance if one interval covers the rest of the path. */
+    assert(slide_plates(0.01, -0.1, -0.01005, &r) == NC_MOTION_CLEAR && r.contacts == 0);
+    /* Without relative motion, the goal check is enough at any distance. */
+    assert(slide_plates(0.01, -0.01005, -0.01005, &r) == NC_MOTION_CLEAR && r.samples == 0);
+}
+
+/* The error of an accepted matrix grows with the length of the arm. The shapes overlap once
+ * the matrix is replaced by the closest rotation, although the stored one leaves a gap. */
+static void long_arm(void) {
+    const double error = 9e-7, start[NC_IK_MAX_DOF] = {0.0, -0.5}, goal[NC_IK_MAX_DOF] = {0.0, 0.5};
+    const nc_collision_pair pair = {0, 1};
+    for (double length = 50.0; length <= 1000.0; length *= 20.0) {
+        nc_model m = slider(2, 2);
+        nc_shape s[2] = {{0}};
+        const nc_scene scene = {s, 2, &pair, 1};
+        nc_motion_result r;
+        m.joints[0].origin.r[1] = error;
+        m.joints[0].origin.p[1] = -length;
+        m.joints[1].origin.p[1] = length;
+        for (int i = 0; i < 2; i++) {
+            s[i].kind = NC_SPHERE;
+            s[i].link = 1 - 2 * i;
+            nc_pose_identity(&s[i].local);
+            s[i].radius = 0.05;
+        }
+        s[1].a[0] = 0.75 * error * length - 0.1 - 1e-5;
+        assert(nc_motion_check(&m, &scene, start, goal, &kinematics, &geometry, &r) ==
+               NC_MOTION_BLOCKED);
+    }
 }
 
 int main(void) {
@@ -143,9 +236,10 @@ int main(void) {
     shapes[1].radius = 0.002;
 #define CHECK() nc_motion_check(&m, &scene, start, goal, &kinematics, &geometry, &r)
     assert(CHECK() == NC_MOTION_BLOCKED);
-    assert(r.pair == 0 && r.collision == NC_COLLISION_HIT && fabs(r.fraction - 0.5) < 0.01);
+    assert(r.pair == 0 && r.collision == NC_COLLISION_INDETERMINATE &&
+           fabs(r.fraction - 0.5) < 0.01);
     shapes[1].a[0] = 2.1;
-    assert(CHECK() == NC_MOTION_CLEAR && r.sampled == 0);
+    assert(CHECK() == NC_MOTION_CLEAR && r.contacts == 0 && r.release == 0.0);
     shapes[1].a[0] = 1.9;
 
     /* From contact, the arm may move away but not through the obstacle. */
@@ -227,6 +321,8 @@ int main(void) {
     shapes[1].kind = NC_SPHERE;
     goal[0] = NAN;
     assert(CHECK() == NC_MOTION_INVALID);
+    plates();
+    long_arm();
     random_motions();
     puts("Motion tests passed");
     return 0;

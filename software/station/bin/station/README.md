@@ -135,13 +135,15 @@ reports whether the check ran. It does not cover other objects or a held load.
 solution is then returned only if the straight joint-space motion towards it is
 clear, and `path_checked` is true. `start` also replaces the default seed. When
 the motion is blocked, `collision_at` says where, from 0 at the start to 1 at the
-solution. An arm that starts in contact may move out of it, but not deeper.
-A start that overlaps by more than 5 mm is refused. Until the parts have separated,
-contact of up to that depth is accepted.
+solution. The check covers the whole motion, not only samples of it.
+
+An arm may start in contact, for example resting on the table, if the overlap is at
+most 5 mm. Until those parts have separated, an overlap of up to 6.6 mm between them
+is accepted. They must separate on the side where they started.
 
 - The joints must move in proportion to each other. Sending every motor its final
   goal with the same speed does not follow the checked motion.
-- Contact shallower than about half a millimetre can be missed.
+- Motions that pass within 0.1 mm of contact may be refused.
 - Without `start`, only the returned configuration is checked.
 
 The shapes are convex hulls of the printed parts that cover every gripper

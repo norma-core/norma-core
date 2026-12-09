@@ -4039,6 +4039,28 @@ nc_collision_status nc_scene_check(const nc_model *m, const nc_scene *scene,
     return status;
 }
 
+int nc_place_shape(const nc_model *m, const nc_shape *s, const double q[NC_IK_MAX_DOF],
+                   const nc_ik_workspace *w, nc_pose *out, double allowance[2]) {
+    return place_scene_shape(m, s, q, w, out, allowance) == NC_COLLISION_CLEAR;
+}
+
+int nc_pair_projection(const nc_shape *a, const nc_pose *ta, const double ea[2], const nc_shape *b,
+                       const nc_pose *tb, const double eb[2], const double d[3], double *sum,
+                       double *radius) {
+    const double opposite[3] = {-d[0], -d[1], -d[2]};
+    local_projection first = {.upper = 0.0, .radius = 0.0}, second = {.upper = 0.0, .radius = 0.0};
+    if (!shape_projection_upper(a, ta, d, ea[0], ea[1], &first) ||
+        !shape_projection_upper(b, tb, opposite, eb[0], eb[1], &second))
+        return 0;
+    *sum = sum_anchor_projections(first.upper, second.upper);
+    *radius = second.radius;
+    return 1;
+}
+
+double nc_signed_upper_add(double a, double b) {
+    return projection_add_upper(a, b);
+}
+
 nc_path_status nc_path_check(const nc_model *m, const nc_scene *scene,
                              const double start[NC_IK_MAX_DOF], const double goal[NC_IK_MAX_DOF],
                              const double max_step[NC_IK_MAX_DOF], uint32_t budget,

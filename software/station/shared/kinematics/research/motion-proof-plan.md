@@ -1,14 +1,17 @@
 # Plan: prove the motion check
 
 Goal: `nc_motion_check` returns `NC_MOTION_CLEAR` only if no listed pair touches anywhere on the
-straight joint-space path from start to goal. The code in `../src/nc_motion.c` does not guarantee
-this today; section 1 explains why. Section 2 proposes a design that can, and section 3 lists the C
-functions to prove.
+straight joint-space path from start to goal. The first version of the code did not
+guarantee this; section 1 explains why. Section 2 describes the design that can, and section 3 lists
+the C functions to prove.
+
+**Status:** design A is implemented in `../src/nc_motion.c`. Its C proofs are open. Section 1 describes
+the code it replaced, and the costs in section 2 were measured with the prototype.
 
 "Ideal" means exact arithmetic with each stored matrix replaced by its closest proper rotation, as
 in `math/CollisionScene.lean`. "Gap" is the distance between two shapes.
 
-## 1. What the current code guarantees
+## 1. What the first version guaranteed
 
 | Step | Exact arithmetic | After rounding |
 | --- | --- | --- |
@@ -24,7 +27,7 @@ in `math/CollisionScene.lean`. "Gap" is the distance between two shapes.
 
 ### Inputs that return CLEAR despite contact
 
-The reproducer is `unsound.c`; its output is in `unsound.txt` (see [Files](#files)).
+All three are now regression tests in `../tests/test_motion.c`.
 
 1. **Thin shapes cross between samples.** Two plates, each 0.3 mm thick, pass through each other
    between a clear start and a clear goal. The 1 mm step jumps over the contact. The header
@@ -42,7 +45,7 @@ The reproducer is `unsound.c`; its output is in `unsound.txt` (see [Files](#file
 How likely these are in Station:
 
 - The only robot with collision shapes is the ElRobot follower. Its thinnest part measures about
-  8 mm and the next about 25 mm (sampled directions, `widths.py`). Case 1 needs two parts with a
+  8 mm and the next about 25 mm (sampled directions). Case 1 needs two parts with a
   combined thickness below 1 mm to cross completely, and case 2 about 11 mm. Neither can happen
   there, but a corner can still be clipped within the same depth limits.
 - Case 3 needs a very long arm or imprecise matrices. The ElRobot joint matrices are exact, and its
@@ -208,13 +211,15 @@ Items 5 to 8 also depend on the open FK and error-budget replay on the current s
 
 ## Next steps
 
-1. Fix the start-contact bug and correct the header. This does not depend on the proof.
-2. Try item 5 on its own: one sample, evidence by value, then a second sample that overwrites
+1. Try item 5 on its own: one sample, evidence by value, then a second sample that overwrites
    the buffers. If the first evidence survives, the remaining work follows known patterns.
-3. Implement design A in `src/nc_motion.c` with the reproducers as tests, then prove items 1 to 4.
+2. Prove items 1 to 4, then 6 to 9.
 
-## Files
+## Differences between the code and the drafts above
 
-The prototype, reproducers and measurements are not in the repository. They are in the task's output
-directory `out-motion`: `certified.h` (prototype), `unsound.c`, `compare.c`, `slide.c`, `random.c`,
-`widths.py` and their outputs. Move the three reproducers into `tests/test_motion.c` with the C change.
+| Draft | Code in `../src/` |
+| --- | --- |
+| `motion_sample`, `motion_travel` | `sample_path`, `bound_travel` |
+| `pair_projection_sum` | `nc_pair_projection`. `separating_projection_certified` is unchanged, so its proof still applies |
+| `certify_motion_sample`, `advance_motion_pair` | Both in `check_pair`. Split it when proving item 5 |
+| Size of the moving shape | Computed for each sample, and the motion is blocked if it exceeds the value used for the travel bound |
