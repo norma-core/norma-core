@@ -242,7 +242,8 @@ impl Client {
                 _ => return Failure::stop(anyhow::anyhow!("invalid cloud connection UUID")),
             };
             if channels.len() >= MAX_CHANNELS {
-                return Failure::retry(anyhow::anyhow!("cloud data channel capacity exceeded"));
+                log::warn!("Cloud data channel {id} skipped: {MAX_CHANNELS} channels already open");
+                continue;
             }
             let client = self.clone();
             let normfs = normfs.clone();

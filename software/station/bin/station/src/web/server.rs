@@ -56,7 +56,7 @@ where
     let mut payload = Vec::with_capacity(data.len() + 1);
     payload.push(u8::from(asset.is_some()));
     payload.extend_from_slice(data);
-    tokio::time::timeout(std::time::Duration::from_secs(10), async {
+    tokio::time::timeout(std::time::Duration::from_secs(60), async {
         socket
             .write_frame(fastwebsockets::Frame::binary(payload.into()))
             .await?;
@@ -385,6 +385,35 @@ mod tests {
         let asset = Asset::get("index.html").unwrap();
         assert_eq!(frame.opcode, OpCode::Binary);
         assert!(frame.fin);
+        assert_eq!(frame.payload[0], 1);
+        assert_eq!(&frame.payload[1..], asset.data.as_ref());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_cloud_reader_slower_than_ten_seconds_still_receives_the_whole_asset() {
+        use tokio::io::AsyncReadExt;
+        let path = Asset::iter()
+            .filter(|path| path.starts_with("assets/") && !path.ends_with(".gz"))
+            .max_by_key(|path| Asset::get(path).unwrap().data.len())
+            .unwrap();
+        let asset = Asset::get(&path).unwrap();
+        let chunk = asset.data.len() / 20 + 1;
+        let (station, mut cloud) = tokio::io::duplex(chunk);
+        let sent = tokio::spawn(async move {
+            send_embedded_asset(WebSocket::after_handshake(station, Role::Client), &path).await
+        });
+        let mut received = Vec::new();
+        let mut buffer = vec![0; chunk];
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            match cloud.read(&mut buffer).await.unwrap() {
+                0 => break,
+                n => received.extend_from_slice(&buffer[..n]),
+            }
+        }
+        sent.await.unwrap().unwrap();
+        let mut cloud = WebSocket::after_handshake(std::io::Cursor::new(received), Role::Server);
+        let frame = cloud.read_frame().await.unwrap();
         assert_eq!(frame.payload[0], 1);
         assert_eq!(&frame.payload[1..], asset.data.as_ref());
     }
