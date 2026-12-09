@@ -174,3 +174,13 @@ still unproved, and whether the next milestone is still the right one.
   session. Every run now has a 6 GB limit. A run that reaches it needs a narrower goal.
 - A queue in front of the prover made gate scripts fail, because their time limits
   include the wait. Limit memory per run instead of queueing.
+- `check_motion.py` replays the helpers of `nc_motion_check`: 955 goals. A control that
+  selected a postcondition was wrongly accepted, because WP derives the postcondition
+  from the loop invariant even when the loop body is wrong. Aim such a control at the
+  invariant.
+- Gappa exceeds the 6 GB limit on the rounding goals of `bound_travel`; Alt-Ergo proves
+  the same steps.
+- `proof/check.py --scope foundation` fails locally on the source from before this work
+  (`8d8e7ab`) and after it: the lemma `acceptance_pose_domain_frame` times out in
+  Alt-Ergo 2.6.3, Z3 4.16.0 and CVC5 1.3.4 at 150 seconds, and the lemma run then
+  exceeds 16 GB. CI installs another Z3. Whether CI proves the lemma is not known.
