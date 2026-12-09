@@ -2581,6 +2581,16 @@ static void solve_take(const nc_model *m, nc_ik_workspace *w) {
       solve_kept{A,B}(m,target,o) && solve_inputs{A}(m,target,o) ==>
       solve_inputs{B}(m,target,o);
 */
+/*@ requires \valid(out);
+    terminates \true; exits \false;
+    assigns *out;
+    ensures reset_out: control_out_init(out) && out->status == NC_IK_INVALID;
+*/
+static void solve_reset(nc_ik_result *out) {
+    *out = (nc_ik_result){0};
+    out->status = NC_IK_INVALID;
+}
+
 /*@ predicate search_reused{L}(nc_ik_workspace *w, integer n) =
         search_jacobian_bounded(w,n) && search_box_bounded(w,n) &&
         (\forall integer r; 0 <= r < n ==> \initialized(&w->rhs[r]) && \is_finite(w->rhs[r])) &&
@@ -2626,16 +2636,18 @@ static void solve_take(const nc_model *m, nc_ik_workspace *w) {
         \initialized(&out->status) && out->status == \result;
     ensures solve_valid_inputs: \result != NC_IK_INVALID ==>
         m != \null && o != \null && w != \null && seed != \null && target != \null &&
-        out != \null && model_quality(m) &&
-        (\forall integer j; 0 <= j < m->count ==> \is_finite(seed[j]));
+        out != \null && \old(model_quality(m)) &&
+        (\forall integer j; 0 <= j < \old(m->count) ==> \old(\is_finite(seed[j])));
     ensures solve_converged_configuration: \result == NC_IK_CONVERGED ==>
-        \forall integer j; 0 <= j < m->count ==> \initialized(&out->q[j]) &&
-            \is_finite(out->q[j]) && m->joints[j].lower <= out->q[j] <= m->joints[j].upper;
+        \forall integer j; 0 <= j < \old(m->count) ==> \initialized(&out->q[j]) &&
+            \is_finite(out->q[j]) &&
+            \old(m->joints[j].lower) <= out->q[j] <= \old(m->joints[j].upper);
     ensures solve_converged_errors: \result == NC_IK_CONVERGED ==>
         \initialized(&out->position_error) && \initialized(&out->angle_error) &&
-        \is_finite(out->position_error) && 0 <= out->position_error <= o->position_tolerance &&
+        \is_finite(out->position_error) &&
+        0 <= out->position_error <= \old(o->position_tolerance) &&
         \is_finite(out->angle_error) && 0 <= out->angle_error &&
-        (o->position_only == 0 ==> out->angle_error <= o->angle_tolerance);
+        (\old(o->position_only) == 0 ==> out->angle_error <= \old(o->angle_tolerance));
 */
 nc_ik_status nc_ik_solve(const nc_model *m, const nc_pose *target, const double seed[NC_IK_MAX_DOF],
                          const nc_ik_options *o, nc_ik_workspace *w, nc_ik_result *out) {
@@ -2646,27 +2658,29 @@ nc_ik_status nc_ik_solve(const nc_model *m, const nc_pose *target, const double 
     double diagonal[NC_IK_MAX_DOF];
     int use_objective = 0;
     int active_guess[NC_IK_MAX_DOF] = {0};
+    int valid;
     if (!out)
         return NC_IK_INVALID;
-    *out = (nc_ik_result){0};
-    out->status = NC_IK_INVALID;
-    if (!w || !seed || !nc_model_valid(m) || !nc_pose_valid(target) || !options_valid(o, m->count))
+    /* Validation reads only the inputs and w->q is scratch, so running it
+     * before *out is reset changes nothing observable; it lets the input
+     * facts be stated at Pre, where nothing has been written yet. */
+    valid = w && seed && nc_model_valid(m) && nc_pose_valid(target) && options_valid(o, m->count);
+    /*@ assert solve_entry_inputs: valid ==>
+            solve_inputs((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
+    valid = valid && solve_start(m, seed, w);
+    /*@ assert solve_seed_valid: valid ==> \forall integer j; 0 <= j < \at(m->count,Pre) ==>
+            \at(\is_finite(seed[j]),Pre); */
+    solve_reset(out);
+    if (!valid)
         return out->status;
-    /*@ assert solve_entry_frame: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
-    /*@ assert solve_entry_inputs: solve_inputs((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
-    /*@ ghost Valid:; */
-    if (!solve_start(m, seed, w))
-        return out->status;
-    /*@ assert solve_start_frame: solve_kept{Valid,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
-    /*@ assert solve_seed_valid: \forall integer j; 0 <= j < m->count ==>
-            \at(\is_finite(seed[j]),Valid); */
+    /*@ assert solve_start_frame: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
     damping = o->damping;
     out->status = NC_IK_NO_CONVERGENCE;
     /*@ loop invariant 0 <= iteration <= o->max_iterations;
-        loop invariant solve_frame: solve_kept{Valid,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
+        loop invariant solve_frame: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
         loop invariant solve_valid:
-            \at(solve_inputs((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o),Valid) &&
-            (\forall integer j; 0 <= j < \at(m->count,Valid) ==> \at(\is_finite(seed[j]),Valid));
+            \at(solve_inputs((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o),Pre) &&
+            (\forall integer j; 0 <= j < \at(m->count,Pre) ==> \at(\is_finite(seed[j]),Pre));
         loop invariant solve_out: control_out_init(out) && out->status == NC_IK_NO_CONVERGENCE;
         loop invariant solve_current: \initialized(w->q+(0..m->count-1)) &&
             control_q_limits(m,w->q+0,m->count);
@@ -2689,7 +2703,7 @@ nc_ik_status nc_ik_solve(const nc_model *m, const nc_pose *target, const double 
         loop variant o->max_iterations-iteration; */
     for (iteration = 0; iteration <= o->max_iterations; iteration++) {
         out->iterations = iteration;
-        /*@ assert solve_head_frame: solve_kept{Valid,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
+        /*@ assert solve_head_frame: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
         /*@ assert solve_head_inputs: solve_inputs((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
         if (!reuse_linearization || iteration == o->max_iterations) {
             /* Accepted trials already left matching FK/error data in the workspace.
@@ -2700,7 +2714,7 @@ nc_ik_status nc_ik_solve(const nc_model *m, const nc_pose *target, const double 
                 return out->status;
             }
             /*@ assert solve_state: search_evaluated(w,m->count,position,angle,cost); */
-            /*@ assert solve_evaluated_frame: solve_kept{Valid,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
+            /*@ assert solve_evaluated_frame: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
             /*@ assert solve_evaluated_inputs: solve_inputs((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
             if (cost < best) {
                 best = cost;
@@ -2708,12 +2722,12 @@ nc_ik_status nc_ik_solve(const nc_model *m, const nc_pose *target, const double 
                 out->angle_error = angle;
                 solve_copy(m, w->q, out);
             }
-            /*@ assert solve_copied_frame: solve_kept{Valid,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
+            /*@ assert solve_copied_frame: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
             /*@ assert solve_copied_inputs: solve_inputs((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
             if (solve_converged(m, target, o, w, position, angle, out))
                 return out->status;
         }
-        /*@ assert solve_checked_frame: solve_kept{Valid,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
+        /*@ assert solve_checked_frame: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
         /*@ assert solve_checked_inputs: solve_inputs((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
         if (iteration == o->max_iterations)
             break;
@@ -2727,7 +2741,7 @@ nc_ik_status nc_ik_solve(const nc_model *m, const nc_pose *target, const double 
             if (use_objective)
                 objective_hessian(m, o, w, damping, diagonal);
         }
-        /*@ assert solve_linearized_frame: solve_kept{Valid,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
+        /*@ assert solve_linearized_frame: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
         /*@ assert solve_linearized_inputs: solve_inputs((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
         if (!nc_box_step_seeded(m->count, w, active_guess)) {
             /* A represented normal matrix can lose positive definiteness
@@ -2744,11 +2758,11 @@ nc_ik_status nc_ik_solve(const nc_model *m, const nc_pose *target, const double 
             out->status = NC_IK_NUMERIC;
             return out->status;
         }
-        /*@ assert solve_stepped_frame: solve_kept{Valid,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
+        /*@ assert solve_stepped_frame: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
         /*@ assert solve_stepped_inputs: solve_inputs((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
         solve_guess(m->count, w, active_guess);
         solve_trial(m, w);
-        /*@ assert solve_tried_frame: solve_kept{Valid,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
+        /*@ assert solve_tried_frame: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
         /*@ assert solve_tried_inputs: solve_inputs((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
         {
             double trial_position, trial_angle, trial_cost;
@@ -2758,7 +2772,7 @@ nc_ik_status nc_ik_solve(const nc_model *m, const nc_pose *target, const double 
              * not success or earlier termination. Preserve remaining budget. */
             int switch_model = !use_objective && trial_valid &&
                                fabs(trial_cost - cost) <= NC_HALF_EPSILON_ROOT * cost;
-            /*@ assert solve_trial_frame: solve_kept{Valid,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
+            /*@ assert solve_trial_frame: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
             /*@ assert solve_trial_inputs:
                     solve_inputs((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
             if (trial_valid && trial_cost < cost && cost - trial_cost > 64.0 * NC_EPSILON * cost) {

@@ -21,7 +21,7 @@ from dataclasses import replace
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-import check_fk_budget as fk  # noqa: E402
+import check_fk_budget as fk
 
 HERE, CORE = fk.HERE, fk.CORE
 ROOTS = ("nc_ik_solve",)
@@ -39,6 +39,104 @@ CONVERGED = (
 )
 
 
+LEMMA = fk.Recipe(provers="alt-ergo,z3,cvc5", timeout=30)
+# nc_ik_solve's input frames, in proof order: each stage uses only earlier ones.
+FRAME_BASE = (
+    "solve_frame_axis_init",
+    "solve_frame_count_init",
+    "solve_frame_joint_fields_equal",
+    "solve_frame_joint_init",
+    "solve_frame_option_fields_equal",
+    "solve_frame_option_fields_init",
+    "solve_frame_origin_equal",
+    "solve_frame_pose_equal",
+    "solve_frame_pose_init",
+    "solve_frame_step_equal",
+    "solve_frame_step_init",
+    "solve_frame_tip_equal",
+    "solve_frame_tip_init",
+)
+
+
+def solver_stages():
+    """Return the frame lemma stages; they run after check_fk_budget's."""
+    return {
+        "frame-base": (FRAME_BASE, LEMMA),
+        "frame-pose-quality": (
+            ("solve_frame_pose_quality", "solve_frame_tip_quality"),
+            replace(
+                LEMMA,
+                active=(
+                    "fk_pose_equal_quality",
+                    "solve_frame_pose_equal",
+                    "solve_frame_tip_equal",
+                ),
+            ),
+        ),
+        "frame-origin-quality": (
+            ("solve_frame_origin_quality",),
+            fk.Recipe(
+                ("solver.c", "solve_pose_quality_use"),
+                depth=20,
+                active=("fk_pose_equal_quality", "solve_frame_origin_equal"),
+            ),
+        ),
+        "frame-model-init": (
+            ("solve_frame_model_init",),
+            replace(
+                LEMMA,
+                active=(
+                    "solve_frame_axis_init",
+                    "solve_frame_count_init",
+                    "solve_frame_joint_init",
+                    "solve_frame_tip_init",
+                ),
+            ),
+        ),
+        "frame-options-init": (
+            ("solve_frame_options_init",),
+            replace(
+                LEMMA,
+                active=("solve_frame_option_fields_init", "solve_frame_step_init"),
+            ),
+        ),
+        "frame-options-quality": (
+            ("solve_frame_options_quality",),
+            replace(
+                LEMMA,
+                active=("solve_frame_option_fields_equal", "solve_frame_step_equal"),
+            ),
+        ),
+        "frame-joint-quality": (
+            ("solve_frame_joint_quality",),
+            replace(
+                LEMMA,
+                active=("solve_frame_joint_fields_equal", "solve_frame_origin_quality"),
+            ),
+        ),
+        "frame-model-quality": (
+            ("solve_frame_model_quality",),
+            replace(
+                LEMMA, active=("solve_frame_joint_quality", "solve_frame_tip_quality")
+            ),
+        ),
+        "frame-inputs": (
+            ("solve_frame_inputs",),
+            replace(
+                LEMMA,
+                active=(
+                    "solve_frame_model_init",
+                    "solve_frame_model_quality",
+                    "solve_frame_options_init",
+                    "solve_frame_options_quality",
+                    "solve_frame_pose_init",
+                    "solve_frame_pose_quality",
+                ),
+            ),
+        ),
+    }
+
+
 def solver_plan():
     frame = fk.Recipe(SOLVER, depth=40)
     plan = dict.fromkeys(
@@ -53,6 +151,11 @@ def solver_plan():
             "box_row_checked",
             "box_side",
             "damped_square_add",
+            "evaluate_forward",
+            "evaluate_members",
+            "evaluate_members_cache",
+            "evaluate_members_end",
+            "evaluate_vectors",
             "form_term",
             "free_gather",
             "linearize_row",
@@ -65,6 +168,7 @@ def solver_plan():
             "scale_entry",
             "search_cross",
             "solve_guess",
+            "solve_reset",
             "solve_start",
             "solve_take",
             "update_cell",
@@ -90,6 +194,8 @@ def solver_plan():
                 "objective_hessian",
                 "objective_redamp",
                 "evaluate",
+                "evaluate_cost",
+                "evaluate_errors",
                 "linearize",
                 "linearize_coefficient",
                 "linearize_column",
@@ -109,6 +215,7 @@ def solver_plan():
     )
     plan["solve_model_domain"] = replace(frame, active=fk.GEOMETRY)
     plan["solve_converged"] = replace(frame, active=CONVERGED)
+    plan["nc_ik_solve"] = replace(frame, active=("solve_frame_inputs",))
     return plan
 
 
@@ -194,7 +301,9 @@ def main():
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--limit", type=int, default=3600, help="seconds per WP run")
     parser.add_argument("--build", type=Path, default=Path("target/ik-c/solver"))
-    parser.add_argument("--only", nargs="*", help="development: run only these functions")
+    parser.add_argument(
+        "--only", nargs="*", help="development: run only these functions"
+    )
     args = parser.parse_args()
     args.why3_config = args.why3_config.resolve(strict=True)
     build = args.build.resolve()
@@ -213,6 +322,7 @@ def main():
     before = {str(path): fk.sha256(path) for path in inputs}
 
     stages, forward_lemmas = fk.lemma_plan()
+    stages = {**stages, **solver_stages()}
     functions = {**fk.function_plan(forward_lemmas), **solver_plan()}
     reached = call_closure(args, build)
     functions = {name: recipe for name, recipe in functions.items() if name in reached}
@@ -251,7 +361,9 @@ def main():
         recipe = replace(functions[function])
         result = fk.run(args, build / name, recipe, function, (prop,), mutation)
         result["rejected"] = (
-            result["clean"] and result["selected"] and result["proved"] < result["goals"]
+            result["clean"]
+            and result["selected"]
+            and result["proved"] < result["goals"]
         )
         controls[name] = result
         print(name, "rejected" if result["rejected"] else "ACCEPTED", flush=True)
