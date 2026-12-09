@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import os
 import re
 import shlex
 import subprocess
@@ -143,6 +144,9 @@ TRANSFER_LEMMAS = (
     "search_determinant_transfer",
     "search_quality_transfer",
 )
+# Four parallel goals, each racing up to three provers, starve one another on a machine with
+# few cores: on a four-core runner three search goals timed out that pass with two jobs' load.
+WIDE_JOBS = "4" if (os.cpu_count() or 1) >= 8 else "2"
 SOLVER_SECONDS = {
     "choose_triangle": "4",
     "collision_seed_axis": "45",
@@ -198,7 +202,7 @@ def run(
         "-wp-timeout",
         SOLVER_SECONDS.get(function, "15"),
         "-wp-par",
-        "4" if function in (*COLLISION_SEARCH, *SHAPE_PROJECTION) else "2",
+        WIDE_JOBS if function in (*COLLISION_SEARCH, *SHAPE_PROJECTION) else "2",
         "-wp-unfold-assigns",
         "2",
         "-wp-split",
