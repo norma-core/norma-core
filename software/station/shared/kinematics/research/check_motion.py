@@ -2,7 +2,8 @@
 
 Covered: the by-value sample evidence (strategies/motion-sample-experiment.c states
 the FK trace of one sample by value and shows that it survives a second nc_fk call
-that overwrites the link poses) and the contracts of the nc_motion.c helpers and
+that overwrites the link poses; placement_value_experiment restates a shape placement,
+budget chain included, over those values) and the contracts of the nc_motion.c helpers and
 nc_collision.c wrappers listed in FUNCTIONS. It relies on the contract of nc_fk,
 whose proof is recorded in fk-proof-scope.json and is not replayed here.
 nc_motion_check itself is not proved.
@@ -25,6 +26,7 @@ COLLISION_SOURCE = CORE / "src/nc_collision.c"
 FUNCTIONS = {
     "motion_links": SAMPLE,
     "sample_value_experiment": SAMPLE,
+    "placement_value_experiment": SAMPLE,
     "upper_gap": MOTION,
     "path_add": MOTION,
     "path_value": MOTION,
@@ -60,8 +62,24 @@ CONTROLS = {
         SAMPLE,
         "sample_value_experiment",
         "kept_sample",
-        "v.q[j] == \\at(q1[j],Pre)",
-        "v.q[j] == \\at(q2[j],Pre)",
+        "sample_model{Pre}(m,v) &&\n      (\\forall integer j; 0 <= j < \\at(m->count,Pre) ==> v.q[j] == \\at(q1[j],Pre));",
+        "sample_model{Pre}(m,v) &&\n      (\\forall integer j; 0 <= j < \\at(m->count,Pre) ==> v.q[j] == \\at(q2[j],Pre));",
+    ),
+    "budget_from_first_joint": (
+        EXPERIMENT,
+        SAMPLE,
+        None,
+        "budget_value_capture",
+        "        budget_trace_motion(model->joints[n].kind,(real)v.q[n],middle,after) ==>\n",
+        "        budget_trace_motion(model->joints[n].kind,(real)v.q[0],middle,after) ==>\n",
+    ),
+    "placement_on_first_link": (
+        EXPERIMENT,
+        SAMPLE,
+        "placement_value_experiment",
+        "placed_value",
+        "      (s->link != -1 ==> fk_trace_compose(v.links[s->link],s->local,t) &&\n",
+        "      (s->link != -1 ==> fk_trace_compose(v.links[0],s->local,t) &&\n",
     ),
     "gap_without_margin": (
         MOTION_SOURCE,

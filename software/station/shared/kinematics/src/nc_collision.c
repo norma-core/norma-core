@@ -3918,7 +3918,7 @@ nc_collision_status nc_scene_check(const nc_model *m, const nc_scene *scene,
     return status;
 }
 
-/*@ requires scene_chain((nc_model*)m,(double*)q,(nc_ik_workspace*)w);
+/*@ requires place_chain: scene_chain((nc_model*)m,(double*)q,(nc_ik_workspace*)w);
     requires scene_local_pose((nc_shape*)s);
     requires \valid(out) && \valid(allowance+(0..1)) && \separated(out,allowance+(0..1));
     requires \separated(out,m) && \separated(out,q+(0..15)) && \separated(out,s) &&

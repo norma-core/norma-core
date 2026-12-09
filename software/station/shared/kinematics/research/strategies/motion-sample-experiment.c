@@ -1,7 +1,7 @@
 /* Experiment for the motion proof: the FK evidence of one sample, stated by value, still
  * holds after a second nc_fk call has overwritten the workspace it was read from.
  * Replayed by research/check_motion.py. */
-#include "nc_internal.h"
+#include "nc_scene.h"
 
 /* One sample of the path, by value: later FK calls overwrite the workspace it came from. */
 typedef struct motion_sample {
@@ -33,6 +33,64 @@ typedef struct motion_sample {
     lemma sample_axis_kept{A,B}: \forall nc_model *m, nc_ik_workspace *w, integer j,i;
       \separated(m,w) && motion_fk_kept{A,B}(w) && 0 <= j < 16 && 0 <= i < 3 ==>
       \at((real)m->joints[j].axis[i],A) == \at((real)m->joints[j].axis[i],B);
+    }
+*/
+
+/* budget_trace_chain over the joint values of a sample instead of a q array. */
+/*@ inductive budget_value_chain{L}(nc_model *model, motion_sample v, integer n, pose_budget last) {
+      case budget_value_empty{L}: \forall nc_model *model, motion_sample v, pose_budget last;
+        last.rotation == 0 && last.position == 0 && last.travel == 0 ==>
+        budget_value_chain(model,v,0,last);
+      case budget_value_append{L}:
+        \forall nc_model *model, motion_sample v, integer n, pose_budget before,middle,after;
+        0 <= n < model->count && n < 16 &&
+        budget_value_chain(model,v,n,before) &&
+        budget_trace_origin(&model->joints[n].origin,before,middle) &&
+        budget_trace_motion(model->joints[n].kind,(real)v.q[n],middle,after) ==>
+        budget_value_chain(model,v,n+1,after);
+    }
+    predicate budget_value_complete{L}(nc_model *model, motion_sample v, integer n,
+                                       nc_pose *local, real rotation, real position) =
+      \exists pose_budget prefix,finished;
+        budget_value_chain(model,v,n,prefix) &&
+        budget_trace_origin(local,prefix,finished) &&
+        rotation == (real)finished.rotation && position == (real)finished.position;
+    predicate budget_value_inputs{A,B}(nc_model *model, double *q, motion_sample v) =
+      \at(model->count,A) == \at(model->count,B) &&
+      (\forall integer k; 0 <= k < \at(model->count,A) && k < 16 ==>
+         \at(model->joints[k].kind,A) == \at(model->joints[k].kind,B) &&
+         \at((real)q[k],A) == (real)v.q[k]) &&
+      (\forall integer k; 0 <= k < \at(model->count,A) && k < 16 ==>
+         \forall pose_budget before,after;
+           budget_trace_origin{A}(\at(&model->joints[k].origin,A),before,after) ==>
+           budget_trace_origin{B}(\at(&model->joints[k].origin,B),before,after));
+    predicate budget_value_matches{A,B}(nc_model *model, double *q, motion_sample v, integer n) =
+      \forall pose_budget last;
+        budget_trace_chain{A}(model,q,n,last) ==> budget_value_chain{B}(model,v,n,last);
+*/
+
+/* scene_placement with the link pose and joint values of a sample in place of the
+ * workspace and the q array. */
+/*@ predicate sample_placement{L}(nc_model *m, motion_sample v, nc_shape *s, nc_pose t,
+                                 real rotation, real position) =
+      pose_quality(&s->local) &&
+      (s->link == -1 || 0 <= s->link < m->count) &&
+      (s->link == -1 ==> fk_trace_equal(s->local,t) && rotation == 0 && position == 0) &&
+      (s->link != -1 ==> fk_trace_compose(v.links[s->link],s->local,t) &&
+        budget_value_complete(m,v,s->link+1,&s->local,rotation,position));
+*/
+
+/*@ axiomatic SampleBudget {
+    lemma budget_value_capture{A,B}: \forall nc_model *model, double *q, motion_sample v,
+        integer n;
+      0 <= n <= 16 && budget_value_inputs{A,B}(model,q,v) ==>
+      budget_value_matches{A,B}(model,q,v,n);
+    lemma budget_value_complete_capture{A,B}: \forall nc_model *model, double *q,
+        motion_sample v, integer n, nc_pose *local, real rotation,position;
+      0 <= n <= 16 && budget_value_inputs{A,B}(model,q,v) &&
+      fk_pose_numeric_equal{A,B}(local) &&
+      budget_trace_complete{A}(model,q,n,local,rotation,position) ==>
+      budget_value_complete{B}(model,v,n,local,rotation,position);
     }
 */
 
@@ -118,5 +176,50 @@ int sample_value_experiment(const nc_model *m, const double *q1, const double *q
     if (!motion_links(m, q2, w))
         return 0;
     /*@ assert second_count: m->count == \at(m->count,Pre); */
+    return 1;
+}
+
+/* Placement of one shape at a sample, stated over the sample's values: it no longer reads the
+ * workspace or the q array that the next sample overwrites. */
+/*@ requires \valid_read(m) && \initialized(&m->count) && 1 <= m->count <= 16;
+    requires \forall integer k; 0 <= k < m->count ==>
+      pose_quality((nc_pose*)&m->joints[k].origin) && \initialized(&m->joints[k].kind) &&
+      \initialized(m->joints[k].origin.r+(0..8)) && \initialized(m->joints[k].origin.p+(0..2));
+    requires \valid_read(q+(0..15)) && \initialized(q+(0..m->count-1)) &&
+      (\forall integer k; 0 <= k < m->count ==> \is_finite(q[k]) && -1e6 <= q[k] <= 1e6);
+    requires \valid_read(w) && (\forall integer k; 0 <= k < m->count ==>
+      \initialized(w->links[k].r+(0..8)) && \initialized(w->links[k].p+(0..2)) &&
+      rotation_bounded(&w->links[k],1e30) && translation_bounded(&w->links[k],1e30));
+    requires \separated(m+(..),&__fc_errno) && \separated(q+(..),&__fc_errno);
+    requires scene_local_pose((nc_shape*)s);
+    requires \valid_read(v) && \initialized(v);
+    requires value_q: \forall integer k; 0 <= k < m->count ==> v->q[k] == q[k];
+    requires value_links: \forall integer k; 0 <= k < m->count ==>
+      fk_trace_equal(w->links[k],v->links[k]);
+    assigns \nothing;
+    ensures placement_value: \result == 1 ==> \exists nc_pose t, real r, p;
+      sample_placement{Pre}((nc_model*)m,\at(*v,Pre),(nc_shape*)s,t,r,p);
+*/
+int placement_value_experiment(const nc_model *m, const nc_shape *s, const double *q,
+                               const nc_ik_workspace *w, const motion_sample *v) {
+    nc_pose t;
+    double allowance[2];
+    /*@ assert placed_inputs: budget_value_inputs{Pre,Pre}((nc_model*)m,(double*)q,\at(*v,Pre)); */
+    /*@ assert placed_local: fk_pose_numeric_equal{Pre,Pre}(&s->local); */
+    /*@ assert placed_copy: 0 <= s->link < m->count ==>
+          fk_trace_equal(w->links[s->link],v->links[s->link]); */
+    if (!nc_place_shape(m, s, q, w, &t, allowance))
+        return 0;
+    /*@ assert placed_traced: scene_placement{Pre}((nc_model*)m,(double*)q,(nc_ik_workspace*)w,
+          (nc_shape*)s,t,allowance[0],allowance[1]); */
+    /*@ assert placed_world: \at(s->link,Pre) == -1 ==>
+          fk_trace_equal(\at(s->local,Pre),t) && allowance[0] == 0 && allowance[1] == 0; */
+    /*@ assert placed_compose: \at(s->link,Pre) != -1 ==>
+          fk_trace_compose(\at(v->links[s->link],Pre),\at(s->local,Pre),t); */
+    /*@ assert placed_budget: \at(s->link,Pre) != -1 ==>
+          budget_value_complete{Pre}((nc_model*)m,\at(*v,Pre),\at(s->link,Pre)+1,&s->local,
+            allowance[0],allowance[1]); */
+    /*@ assert placed_value:
+          sample_placement{Pre}((nc_model*)m,\at(*v,Pre),(nc_shape*)s,t,allowance[0],allowance[1]); */
     return 1;
 }

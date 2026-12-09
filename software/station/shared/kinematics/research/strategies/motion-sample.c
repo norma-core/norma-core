@@ -1,3 +1,4 @@
+/*@ strategy sample_ctx: \prover("alt-ergo","z3","cvc5",30); */
 /*@ strategy sample_long: \prover("alt-ergo","z3","cvc5",60); */
 /*@ strategy sample_smt: \prover("alt-ergo","z3","cvc5",15); */
 /*@ strategy sample_default:
@@ -91,3 +92,98 @@
       sample_long;
 */
 /*@ proof sample_modeled: modeled; */
+/*@ strategy value_leaf: \prover("alt-ergo","cvc5","z3",5); */
+/*@ strategy value_unfold:
+      \tactic("Wp.unfold", \ingoal(P_budget_value_matches((..))), \children(value_unfold)),
+      \tactic("Wp.unfold", \incontext(P_budget_value_inputs((..))), \children(value_unfold)),
+      \tactic("Wp.unfold", \pattern(P_budget_value_matches((..))), \children(value_unfold)),
+      \tactic("Wp.filter", \children(value_leaf)),
+      \prover("alt-ergo","cvc5","z3",5);
+*/
+/*@ strategy value_predecessor:
+      \tactic("Wp.cut", \goal(P_budget_value_matches(ma,ia,mb,ib,model,src,v,n)),
+        \select(n), \param("clause",P_budget_value_matches(ma,ia,mb,ib,model,src,v,n-1)),
+        \child("Clause",value_leaf),
+        \child("Assume",value_unfold)),
+      value_unfold;
+*/
+/*@ strategy value_capture:
+      \tactic("Wp.induction", \goal(P_budget_value_matches(ma,ia,mb,ib,model,src,v,n)),
+        \select(n), \param("base",0), \child("Induction (sup)",value_predecessor),
+        \children(value_unfold)),
+      \prover("alt-ergo","cvc5","z3",5);
+*/
+/*@ strategy value_complete_witness:
+      \tactic("Wp.unfold", \ingoal(P_budget_value_complete((..))),
+        \children(value_complete_witness)),
+      \tactic("Wp.unfold", \pattern(P_budget_trace_complete((..))),
+        \children(value_complete_witness)),
+      \tactic("Wp.instance", \goal(g),
+        \when(P_budget_trace_origin(f,local,prefix,finished)),
+        \select(g), \param("P1",prefix), \param("P2",finished),
+        \children(value_complete_finish)),
+      \prover("alt-ergo","cvc5","z3",5);
+*/
+/*@ strategy value_complete_finish:
+      \tactic("Wp.split", \goal(g), \children(value_complete_finish)),
+      \tactic("Wp.lemma", \goal(P_budget_trace_origin(fb,p,before,after)),
+        \when(P_fk_pose_numeric_equal(ma,mb,p)),
+        \param("lemma","scene_budget_origin"),
+        \param("P1",ma), \param("P2",mb), \param("P3",p), \param("P4",before),
+        \param("P5",after),
+        \children(value_leaf)),
+      \tactic("Wp.unfold", \pattern(P_budget_value_matches((..))),
+        \children(value_complete_finish)),
+      \tactic("Wp.filter", \children(value_leaf)),
+      \prover("alt-ergo","cvc5","z3",5);
+*/
+/*@ strategy value_complete:
+      \tactic("Wp.cut", \goal(P_budget_value_complete(fb,ib,m,v,n,local,r,p)),
+        \when(P_budget_value_inputs(fa,ia,fb,ib,m,src,v)),
+        \select(n),
+        \param("clause",P_budget_value_matches(fa,ia,fb,ib,m,src,v,n)),
+        \child("Clause",value_leaf), \child("Assume",value_complete_witness)),
+      value_complete_witness;
+*/
+/*@ proof value_capture: budget_value_capture; */
+/*@ proof value_complete: budget_value_complete_capture; */
+/*@ strategy sample_chain:
+      \tactic("Wp.unfold", \goal(g:P_scene_chain((..))), \select(g), \children(sample_chain)),
+      \tactic("Wp.split", \goal(g), \children(sample_default)),
+      sample_default;
+*/
+/*@ proof sample_chain: place_chain; */
+
+/*@ strategy sample_inputs:
+      \tactic("Wp.unfold", \goal(g:P_budget_value_inputs((..))), \select(g), \children(sample_inputs)),
+      \tactic("Wp.split", \goal(g), \children(sample_default)),
+      sample_default;
+*/
+/*@ proof sample_inputs: placed_inputs; */
+/*@ strategy sample_placed:
+      \tactic("Wp.unfold", \goal(g:P_sample_placement((..))), \select(g), \children(sample_placed)),
+      \tactic("Wp.split", \goal(g), \children(sample_default)),
+      sample_default;
+*/
+/*@ proof sample_placed: placed_value; */
+/*@ strategy sample_placed_part:
+      \tactic("Wp.unfold", \incontext(h:P_scene_placement((..))), \select(h), \children(sample_placed_part)),
+      \tactic("Wp.split", \goal(g), \children(sample_placed_part)),
+      \tactic("Wp.lemma", \goal(P_pose_quality(f,p)), \when(P_fk_pose_numeric_equal(f,g,p)),
+        \param("lemma","scene_quality_restored"), \param("P1",g), \param("P2",f), \param("P3",p),
+        \children(sample_ctx)),
+      \tactic("Wp.lemma", \goal(P_fk_trace_compose(x,y,c)), \when(P_fk_trace_compose(a,b,c)),
+        \param("lemma","scene_compose_values"), \param("P1",a), \param("P2",b), \param("P3",c),
+        \param("P4",x), \param("P5",y), \children(sample_ctx)),
+      \tactic("Wp.lemma", \goal(P_budget_value_complete(fb,ib,m,v,n,local,r,p)),
+        \when(P_budget_value_inputs(fa,ia,fb,ib,m,q,v)),
+        \param("lemma","budget_value_complete_capture"),
+        \param("P1",fb), \param("P2",ib), \param("P3",fa), \param("P4",ia),
+        \param("P5",m), \param("P6",q), \param("P7",v), \param("P8",n), \param("P9",local),
+        \param("P10",r), \children(sample_ctx)),
+      \tactic("Wp.unfold", \pattern(P_fk_trace_equal((..))), \children(sample_placed_part)),
+      sample_ctx;
+*/
+/*@ proof sample_placed_part: placed_world, placed_compose, placed_budget; */
+
+/*@ proof sample_ctx: placed_copy; */
