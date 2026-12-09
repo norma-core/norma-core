@@ -11,7 +11,7 @@ Only macOS is supported for packaging and distribution. Windows is not currently
 - While `main.ts` contains a `win32` branch for the backend binary name, no Windows packaging or signing configuration exists.
 
 ## Build, Test, and Development Commands
-Use Node `>=22` and npm `>=11`.
+Use Node `>=22.12` and npm `>=11`.
 
 - `npm ci` installs dependencies.
 - `npm run install:electron` downloads the Electron binary because install scripts are skipped by default.

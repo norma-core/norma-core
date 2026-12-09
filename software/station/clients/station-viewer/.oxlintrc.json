@@ -17,6 +17,9 @@
     "react/rules-of-hooks": "error",
     "react/exhaustive-deps": "warn",
     "react/react-in-jsx-scope": "off",
-    "import/no-duplicates": "warn"
+    "import/no-duplicates": "warn",
+    "import/no-unassigned-import": ["warn", {
+      "allow": ["**/*.css", "./api/websocket.ts"]
+    }]
   }
 }

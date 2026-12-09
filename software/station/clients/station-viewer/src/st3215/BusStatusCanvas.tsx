@@ -100,10 +100,7 @@ const BusStatusCanvas: React.FC<BusStatusCanvasProps> = ({ bus, size = 64 }) => 
       motor4Percentage,
       motor6Percentage
     };
-  }, [
-    // Create a string representation of motor states to detect changes
-    bus.motors?.map(m => `${m.id}:${m.state?.toString()}:${m.rangeMin}:${m.rangeMax}`).join(',')
-  ]);
+  }, [bus.motors]);
 
   useEffect(() => {
     const canvas = canvasRef.current;

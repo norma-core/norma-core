@@ -67,10 +67,6 @@ export class NormFsClient extends EventTarget {
     private nextReadId = 1;
     private pendingReads = new Map<number, PendingStreamRequest>();
 
-    constructor() {
-        super();
-    }
-
     public onOpen() {
         console.log("NormFsClient: WebSocket connection opened. Performing setup...");
         this.performInitialSetup().catch(err => {
