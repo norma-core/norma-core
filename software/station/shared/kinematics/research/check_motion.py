@@ -178,7 +178,7 @@ CONTROLS = {
         MOTION_SOURCE,
         MOTION,
         "local_direction",
-        "local_terms",
+        "local_z",
         "z = r[6 + i] * d[2];\n",
         "z = r[6 + i] * d[2] * 2.0;\n",
     ),

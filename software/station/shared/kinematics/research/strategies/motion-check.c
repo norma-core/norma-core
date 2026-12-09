@@ -37,9 +37,10 @@
       \prover("alt-ergo","z3","cvc5",30);
 */
 /*@ proof motion_ready: pair_ready; */
-/* Alt-Ergo needs 3-5 s for each part, too close to motion_default's first 5 s under load. */
+/* Alt-Ergo needs 3-12 s for each of these, too close to motion_default's limits under load. */
 /*@ strategy motion_long: \prover("alt-ergo","z3","cvc5",60); */
-/*@ proof motion_long: trace_next; */
+/*@ proof motion_long: trace_next, local_frame, world_frame, placed_world, placed_pose, placed_offset,
+    origin_bounds, reach_next, step_rounding; */
 /*@ strategy motion_root:
       \tactic("Wp.lemma", \goal(a <= \sqrt(s)), \param("lemma","motion_root_lower"),
         \param("P1",a), \param("P2",s), \children(motion_default)),

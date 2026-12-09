@@ -281,13 +281,16 @@ static void local_direction(const double *r, const double d[3], double l[3]) {
     /*@ loop invariant 0 <= i <= 3;
         loop invariant local_built: \forall integer k; 0 <= k < i ==>
           \initialized(&l[k]) && \is_finite(l[k]) && \abs((real)l[k]) <= 6.1;
+        loop invariant local_frame: (\forall integer k; 0 <= k < 9 ==> -1.01 <= r[k] <= 1.01) &&
+          -2 <= d[0] <= 2 && -2 <= d[1] <= 2 && -2 <= d[2] <= 2;
         loop assigns i, l[0..2];
         loop variant 3-i;
     */
     for (int i = 0; i < 3; i++) {
         const double x = r[i] * d[0], y = r[3 + i] * d[1], z = r[6 + i] * d[2];
-        /*@ assert local_terms: \is_finite(x) && \is_finite(y) && \is_finite(z) &&
-              -2.03 <= x <= 2.03 && -2.03 <= y <= 2.03 && -2.03 <= z <= 2.03; */
+        /*@ assert local_x: \is_finite(x) && -2.03 <= x <= 2.03; */
+        /*@ assert local_y: \is_finite(y) && -2.03 <= y <= 2.03; */
+        /*@ assert local_z: \is_finite(z) && -2.03 <= z <= 2.03; */
         const double xy = x + y;
         /*@ assert local_pair: \is_finite(xy) && -4.07 <= xy <= 4.07; */
         l[i] = xy + z;
@@ -583,6 +586,11 @@ static void lowest_point(const placed_shape *s, const double d[3], double out[3]
     /*@ assert placed_storage: shape->kind == NC_CONVEX ==> readable_convex_vertices((nc_shape*)shape); */
     /*@ assert placed_shape: shape_parameters_valid((nc_shape*)shape); */
     shape_point(shape, l, p);
+    /*@ assert placed_world: \initialized(s->world.r+(0..8)) && \initialized(s->world.p+(0..2)); */
+    /*@ assert placed_pose: \forall integer k; 0 <= k < 9 ==>
+          \is_finite(s->world.r[k]) && \abs((real)s->world.r[k]) <= 1.01; */
+    /*@ assert placed_offset: \forall integer k; 0 <= k < 3 ==>
+          \is_finite(s->world.p[k]) && \abs((real)s->world.p[k]) <= 1e6; */
     world_point(&s->world, p, out);
 }
 
