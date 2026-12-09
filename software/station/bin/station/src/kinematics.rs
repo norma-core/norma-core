@@ -692,25 +692,38 @@ impl Model {
         let mut options = native::nc_ik_options::default();
         let mut workspace = Box::<native::nc_clear_workspace>::default();
         let mut result = native::nc_clear_result::default();
-        // SAFETY: the scene borrows `shapes`, `pairs` and the hull vertices in `collision`,
-        // which all outlive the call, as does `motion`. The workspace and result are distinct per call.
-        let outcome = unsafe {
-            native::nc_ik_options_default(&mut options);
-            options.position_only = i32::from(request.quaternion_xyzw.is_none());
-            native::nc_ik_solve_clear(
-                &with_tool(collision.model, tool),
-                target,
-                seeds.as_ptr(),
-                seeds.len() as u32,
-                &options,
-                &scene,
-                motion.as_ref().map_or(std::ptr::null(), |(model, _)| model),
-                motion
-                    .as_ref()
-                    .map_or(std::ptr::null(), |(_, start)| start.as_ptr()),
-                &mut *workspace,
-                &mut result,
-            )
+        // SAFETY: the options are a plain struct the call fills.
+        unsafe { native::nc_ik_options_default(&mut options) };
+        options.position_only = i32::from(request.quaternion_xyzw.is_none());
+        let model = with_tool(collision.model, tool);
+        let mut solve = |count: usize| {
+            // SAFETY: the scene borrows `shapes`, `pairs` and the hull vertices in `collision`,
+            // which all outlive the call, as does `motion`. The workspace and result are
+            // distinct per call, and `count` is within `seeds`.
+            unsafe {
+                native::nc_ik_solve_clear(
+                    &model,
+                    target,
+                    seeds.as_ptr(),
+                    count as u32,
+                    &options,
+                    &scene,
+                    motion.as_ref().map_or(std::ptr::null(), |(model, _)| model),
+                    motion
+                        .as_ref()
+                        .map_or(std::ptr::null(), |(_, start)| start.as_ptr()),
+                    &mut *workspace,
+                    &mut result,
+                )
+            }
+        };
+        // Among clear solutions the core prefers the one farthest from joint limits, which
+        // can be far from where the arm stands. A caller that said where it stands gets the
+        // solution from that configuration if it is clear, and the wider search only if not.
+        let near = request.seed.is_some() || request.start.is_some();
+        let outcome = match near.then(|| solve(1)) {
+            Some(native::NC_CLEAR_FOUND) => native::NC_CLEAR_FOUND,
+            _ => solve(seeds.len()),
         };
         let status = match outcome {
             native::NC_CLEAR_FOUND => SolveStatus::Converged,
@@ -964,6 +977,32 @@ mod tests {
             assert!(!free.collision_checked);
         }
         assert!(below > 0);
+    }
+
+    #[test]
+    fn stays_with_a_clear_solution_near_the_start() {
+        // Recorded on an arm: two joints stand near their limits, and the start already
+        // reaches the target. The zero seed's solution is farther from every limit.
+        let start = vec![-0.05, -1.565, -0.214, 1.692, 0.077, 0.221, -2.952];
+        let catalogue = Catalogue::load().unwrap();
+        let model = catalogue.get("elrobot-follower").unwrap();
+        for (seed, from) in [(None, Some(start.clone())), (Some(start.clone()), None)] {
+            let response = model
+                .solve(SolveRequest {
+                    position_m: [0.002, 0.089, 0.121],
+                    quaternion_xyzw: None,
+                    seed,
+                    start: from,
+                    avoid: None,
+                    tool_offset_m: None,
+                })
+                .unwrap();
+            assert_eq!(response.status, SolveStatus::Converged);
+            assert!(response.collision_checked);
+            for (joint, was) in response.joints.unwrap().iter().zip(&start) {
+                assert!((joint - was).abs() < 0.05, "{joint} moved from {was}");
+            }
+        }
     }
 
     #[test]

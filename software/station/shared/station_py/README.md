@@ -77,6 +77,11 @@ For `elrobot-follower`:
 | `tool_offset_m` | A point in the tip link's frame to use as the target point |
 | `timeout` | Seconds to wait for the result (default 10) |
 
+With a `seed` or a `start`, the solution found from that configuration is returned
+whenever it passes the checks, so the answer stays close to where the arm is. Only if it
+does not pass does Station search from other configurations, and the answer may then be
+a very different arm shape. Compare the returned joints with `start` before moving.
+
 `seed` and `start` must lie within the joint limits. `start` may pass a limit by
 0.1 rad, because measured positions do.
 
