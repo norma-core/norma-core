@@ -265,11 +265,8 @@ static void bound_travel(const nc_model *m, const double *start, const double *g
 
 /*@ lemma motion_square_lower: \forall real x, c; 0 <= c <= \abs(x) ==> c*c <= x*x;
     lemma motion_root_order: \forall real a, b; 0 <= a && 0 <= b && b*b <= a*a ==> b <= a;
-    lemma motion_strict: \forall real a, b, c; 0 < c && a < b ==> a*c < b*c;
-    lemma motion_divided: \forall real x, r; 0 < r ==> (x/r)*r == x;
-    lemma motion_abs_product: \forall real a, c; 0 <= a ==> \abs(a*c) == a*\abs(c);
-    lemma motion_quotient_upper: \forall real x, r, k; 0 < r && 0 <= x <= k*r ==> x/r <= k;
-    lemma motion_abs_quotient: \forall real x, r; 0 < r ==> \abs(x/r) == \abs(x)/r;
+    lemma motion_quotient_upper: \forall real x, r, k; 0 < r && x <= k*r ==> x/r <= k;
+    lemma motion_quotient_lower: \forall real x, r, k; 0 < r && k*r <= x ==> k <= x/r;
 */
 
 /*@ requires \valid_read(r+(0..8)) && \initialized(r+(0..8)) &&
@@ -384,22 +381,27 @@ static void cylinder_point(const nc_shape *shape, const double l[3], double p[3]
         /*@ assert cylinder_y_root: 2e-161 < \abs((real)l[1]) ==>
               0.9*\abs((real)l[1]) <= \sqrt((real)squared); */
         /*@ assert cylinder_ratio_y: \abs((real)l[1]) <= 10*(real)radial; */
-        /*@ assert cylinder_abs_x: \abs((real)shape->radius*l[0]) ==
-              (real)shape->radius*\abs((real)l[0]); */
-        /*@ assert cylinder_mono_x: (real)shape->radius*\abs((real)l[0]) <= 1e6*\abs((real)l[0]); */
-        /*@ assert cylinder_exact_x: \abs((real)shape->radius*l[0]) <= 1e6*(10*(real)radial); */
-        /*@ assert cylinder_abs_y: \abs((real)shape->radius*l[1]) ==
-              (real)shape->radius*\abs((real)l[1]); */
-        /*@ assert cylinder_mono_y: (real)shape->radius*\abs((real)l[1]) <= 1e6*\abs((real)l[1]); */
-        /*@ assert cylinder_exact_y: \abs((real)shape->radius*l[1]) <= 1e6*(10*(real)radial); */
+        /*@ assert cylinder_up_x: (real)l[0]*shape->radius <= (10*(real)radial)*shape->radius; */
+        /*@ assert cylinder_lo_x: (-10*(real)radial)*shape->radius <= (real)l[0]*shape->radius; */
+        /*@ assert cylinder_up_y: (real)l[1]*shape->radius <= (10*(real)radial)*shape->radius; */
+        /*@ assert cylinder_lo_y: (-10*(real)radial)*shape->radius <= (real)l[1]*shape->radius; */
+        /*@ assert cylinder_cap: (real)shape->radius*(10*(real)radial) <= 1e6*(10*(real)radial); */
+        /*@ assert cylinder_exact: -1e7*(real)radial <= (real)shape->radius*l[0] <= 1e7*(real)radial &&
+              -1e7*(real)radial <= (real)shape->radius*l[1] <= 1e7*(real)radial; */
         const double x = shape->radius * l[0], y = shape->radius * l[1];
+        /*@ assert cylinder_products: \is_finite(x) && \is_finite(y) &&
+              -6.2e6 <= x <= 6.2e6 && -6.2e6 <= y <= 6.2e6; */
+        /*@ assert cylinder_rounded_x: \abs((real)x-(real)shape->radius*l[0]) <=
+              1.12e-16*\abs((real)shape->radius*l[0])+5e-324; */
+        /*@ assert cylinder_rounded_y: \abs((real)y-(real)shape->radius*l[1]) <=
+              1.12e-16*\abs((real)shape->radius*l[1])+5e-324; */
         /*@ assert cylinder_scaled: \is_finite(x) && \is_finite(y) &&
-              \abs((real)x) <= 1.0000001e7*(real)radial &&
-              \abs((real)y) <= 1.0000001e7*(real)radial; */
-        /*@ assert cylinder_quotient_x: \abs((real)x)/(real)radial <= 1.0000001e7; */
-        /*@ assert cylinder_quotient_y: \abs((real)y)/(real)radial <= 1.0000001e7; */
-        /*@ assert cylinder_ratio_bound: \abs((real)x/(real)radial) <= 1.0000001e7 &&
-              \abs((real)y/(real)radial) <= 1.0000001e7; */
+              -1.0000001e7*(real)radial <= (real)x <= 1.0000001e7*(real)radial &&
+              -1.0000001e7*(real)radial <= (real)y <= 1.0000001e7*(real)radial; */
+        /*@ assert cylinder_upper_x: (real)x/(real)radial <= 1.0000001e7; */
+        /*@ assert cylinder_lower_x: -1.0000001e7 <= (real)x/(real)radial; */
+        /*@ assert cylinder_upper_y: (real)y/(real)radial <= 1.0000001e7; */
+        /*@ assert cylinder_lower_y: -1.0000001e7 <= (real)y/(real)radial; */
         const double qx = x / radial, qy = y / radial;
         /*@ assert cylinder_quotient: \is_finite(qx) && \is_finite(qy) &&
               -1.0001e7 <= qx <= 1.0001e7 && -1.0001e7 <= qy <= 1.0001e7; */

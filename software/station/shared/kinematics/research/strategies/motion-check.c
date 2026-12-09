@@ -13,7 +13,7 @@
       motion_default;
 */
 /*@ proof motion_part: start_part, goal_part, rate_term, drift_term, slack_term, gap_term,
-    cylinder_mono_x, cylinder_mono_y; */
+    cylinder_up_x, cylinder_lo_x, cylinder_up_y, cylinder_lo_y, cylinder_cap; */
 /*@ strategy motion_product:
       \tactic("Wp.lemma", \goal(0 <= x*y), \param("lemma","path_product"),
         \param("P1",x), \param("P2",y), \children(motion_default)),
@@ -46,20 +46,19 @@
       motion_default;
 */
 /*@ proof motion_root: cylinder_x_root, cylinder_y_root; */
-/*@ strategy motion_quotient_next:
-      \tactic("Wp.lemma", \goal(x/r <= k), \param("lemma","motion_divided"), \param("P1",x),
-        \param("P2",r), \children(motion_default)),
-      motion_default;
-*/
 /*@ strategy motion_quotient:
-      \tactic("Wp.lemma", \goal(x/r <= k), \param("lemma","motion_strict"), \param("P1",k),
-        \param("P2",x/r), \param("P3",r), \children(motion_quotient_next)),
+      \tactic("Wp.lemma", \goal(x/r <= k), \param("lemma","path_monotonic"), \param("P1",x),
+        \param("P2",k*r), \param("P3",1/r), \children(motion_default)),
+      \tactic("Wp.lemma", \goal(k <= x/r), \param("lemma","path_monotonic"), \param("P1",k*r),
+        \param("P2",x), \param("P3",1/r), \children(motion_default)),
       motion_default;
 */
-/*@ proof motion_quotient: motion_quotient_upper; */
+/*@ proof motion_quotient: motion_quotient_upper, motion_quotient_lower; */
 /*@ strategy motion_divide:
       \tactic("Wp.lemma", \goal(x/r <= k), \param("lemma","motion_quotient_upper"),
         \param("P1",x), \param("P2",r), \param("P3",k), \children(motion_default)),
+      \tactic("Wp.lemma", \goal(k <= x/r), \param("lemma","motion_quotient_lower"),
+        \param("P1",x), \param("P2",r), \param("P3",k), \children(motion_default)),
       motion_default;
 */
-/*@ proof motion_divide: cylinder_quotient_x, cylinder_quotient_y; */
+/*@ proof motion_divide: cylinder_upper_x, cylinder_lower_x, cylinder_upper_y, cylinder_lower_y; */
