@@ -10,7 +10,7 @@
     "install:electron": "node node_modules/electron/install.js",
     "dev": "npm run build:electron && node scripts/dev.mjs",
     "build": "npm run build:electron && npm run build:renderer",
-    "build:electron": "tsc -p tsconfig.electron.json",
+    "build:electron": "tsc -p tsconfig.electron.json && node scripts/build-stamp.mjs",
     "build:renderer": "vite build",
     "start": "npm run build && electron .",
     "test": "vitest run",

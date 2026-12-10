@@ -260,7 +260,7 @@ test('connects to a remote station over the network and shows it live', async ()
     // The signal list drops from the bar.
     await page.getByRole('button', { name: 'Signals' }).click();
     // The preload reached the renderer: it knows which build and engine it runs on.
-    await expect(page.getByTestId('about')).toHaveText(/^0\.1\.0-beta\.\d+ \([0-9a-f]{7}\) · Chromium \d+/);
+    await expect(page.getByTestId('about')).toHaveText(/^0\.1\.0-beta\.\d+ · [0-9a-f]{7}( with uncommitted changes)? · Chromium \d+/);
 
     // Signals were discovered from what the station reports, and lanes were chosen by themselves.
     await expect(page.locator('[data-signal-id="system#data.cpu[0].usage"]')).toHaveAttribute('data-pinned', 'true', {
@@ -1722,9 +1722,11 @@ test('the console is an MCP server: the official client connects, lists the tool
     const client = new Client({ name: 'cockpit-e2e', version: '0' }, { capabilities: {} });
     const transport = new StreamableHTTPClientTransport(new URL(mcp.url), { requestInit: { headers: mcp.headers } });
     await client.connect(transport);
-    // The console's own version, as the package has it: run from source, Electron would answer with its own.
+    // The console's own version, as the package has it (run from source, Electron would answer with its own), and the
+    // commit it was built from, as the build wrote it beside the main process's code.
     const packageVersion = (JSON.parse(fs.readFileSync(path.join(packageRoot, 'package.json'), 'utf8')) as { version: string }).version;
-    expect(client.getServerVersion()).toEqual({ name: 'station-cockpit', version: packageVersion });
+    const stamp = JSON.parse(fs.readFileSync(path.join(packageRoot, 'dist-electron', 'build.json'), 'utf8')) as { commit: string; dirty: boolean };
+    expect(client.getServerVersion()).toEqual({ name: 'station-cockpit', version: `${packageVersion}+${stamp.commit.slice(0, 7)}${stamp.dirty ? '.dirty' : ''}` });
     expect(packageVersion).not.toBe(process.versions.electron);
     said.push(`protocol ${transport.protocolVersion}`);
     // A tool's answer as the client gives it: what it says, and whether it is an error.

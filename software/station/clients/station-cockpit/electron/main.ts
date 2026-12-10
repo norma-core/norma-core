@@ -4,6 +4,7 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { DEFAULT_PORT, startAgentLink, type AgentLink } from './agent';
 import type { AgentAnswer, AgentLinkInfo } from '../shared/bridge';
+import { buildLabel, buildVersion, commitOf, stampOf, type BuildStamp } from '../shared/build';
 import type { AgentCaller } from '../shared/callers';
 import { BUTTONS_AT, buttonsInPage } from '../shared/window-frame';
 import type { Capture } from './mcp';
@@ -205,6 +206,19 @@ function consoleVersion(): string {
 }
 
 /**
+ * What this console was built from: `scripts/build-stamp.mjs` writes it beside this code at every build, and the page
+ * was built with the same. It is what the console says it is wherever it says so: the first line it prints, the About
+ * panel, the tray's menu, the MCP server and the agent guide. A build without the file says its commit is not known.
+ */
+const BUILD: BuildStamp = (() => {
+  try {
+    return stampOf(JSON.parse(readFileSync(path.join(__dirname, '..', 'build.json'), 'utf8')), consoleVersion());
+  } catch {
+    return stampOf(null, consoleVersion());
+  }
+})();
+
+/**
  * A picture of the console's window for the agent link: the page as it
  * stands, whole, taken by the compositor at the screen's own density, and
  * only the copy is brought to the size asked for. Nothing about the window
@@ -258,7 +272,7 @@ function startTheAgentLink(): void {
       tellCallers(window, callers);
     }
   };
-  startAgentLink({ userData, call, port: agentPort, server: { name: 'station-cockpit', version: consoleVersion() }, capture: captureScreen, onCallers })
+  startAgentLink({ userData, call, port: agentPort, server: { name: 'station-cockpit', version: buildVersion(BUILD) }, capture: captureScreen, onCallers })
     .then((link) => {
       agentLink = link;
       agentInfo = { state: 'on', url: link.url, guide: link.guide, start: link.start, mcp: link.mcp };
@@ -504,6 +518,13 @@ if (gotLock) {
   });
 
   app.whenReady().then(() => {
+    console.info(`[cockpit] NormaCore Cockpit ${buildVersion(BUILD)}${BUILD.commit === null ? '' : `, commit ${BUILD.commit}`}${BUILD.builtAt === null ? '' : `, built ${BUILD.builtAt}`}`);
+    app.setAboutPanelOptions({
+      applicationName: 'NormaCore Cockpit',
+      applicationVersion: BUILD.version,
+      version: commitOf(BUILD) ?? 'commit unknown',
+      ...(BUILD.commit === null ? {} : { credits: `Built from ${BUILD.commit}${BUILD.dirty ? ' with uncommitted changes' : ''}${BUILD.builtAt === null ? '' : `, ${BUILD.builtAt}`}` }),
+    });
     // The console does not use the camera, microphone, geolocation or notifications.
     session.defaultSession.setPermissionRequestHandler((_contents, _permission, callback) => {
       callback(false);
@@ -515,11 +536,15 @@ if (gotLock) {
     createWindow(loadWindowState(MIN_WIDTH, MIN_HEIGHT));
     if (agentWanted) {
       // Windows shows the window for a click on the tray, as its tray icons do; elsewhere a click opens the menu.
-      tray = new CockpitTray(trayAct, () => {
-        if (process.platform === 'win32') {
-          showWindow();
-        }
-      });
+      tray = new CockpitTray(
+        trayAct,
+        () => {
+          if (process.platform === 'win32') {
+            showWindow();
+          }
+        },
+        { label: buildLabel(BUILD), text: buildVersion(BUILD) },
+      );
       tray.plain(undefined);
       startTheAgentLink();
     }

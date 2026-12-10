@@ -36,6 +36,25 @@ export function fallbackRows(start: string | undefined): TrayRow[] {
   ];
 }
 
+/** The console's version as the tray's menu says it, and what a click on it copies. */
+export interface TrayVersion {
+  label: string;
+  text: string;
+}
+
+/**
+ * The rows with the console's version before the way back to the window: which build is running is a glance at the
+ * menu, and a click copies it. It takes the next row's picture, so that its words stand in line with theirs.
+ */
+export function withVersion(rows: readonly TrayRow[], version: TrayVersion): TrayRow[] {
+  const found = rows.findIndex((row) => row.kind === 'item' && row.action?.do === 'show');
+  const at = found === -1 ? rows.length : found;
+  const next = rows[at];
+  const icon = next?.kind === 'item' ? next.icon : undefined;
+  const row: TrayRow = { kind: 'item', label: `Copy version — ${version.label}`, action: { do: 'copy', text: version.text }, ...(icon === undefined ? {} : { icon }) };
+  return [...rows.slice(0, at), row, ...rows.slice(at)];
+}
+
 /** Whether what the page sent is a picture the tray can show: the page is trusted, but a broken one should not break the tray. */
 export function isPicture(value: unknown): value is { icon: TrayPng; pulse?: TrayPng; tooltip: string; menu: TrayRow[]; shape: 'bar' | 'square' } {
   const picture = value as { icon?: Partial<TrayPng>; tooltip?: unknown; menu?: unknown } | null;
