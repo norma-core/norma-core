@@ -5,6 +5,7 @@
   import { component, row } from '../layout/tree.ts';
   import { themeCss, type HudTheme } from '../hud/theme.ts';
   import { DEFAULT_THEME } from '../hud/themes.ts';
+  import { DOGZILLA_LITE } from '../bench/models.ts';
   import { DEVICES, type RobotDevice } from '../robot/identify.ts';
   import { loadRobot } from '../robot/loader.ts';
   import { meshFiles } from '../robot/urdf.ts';
@@ -28,21 +29,24 @@
   let hud: Hud | null = null;
   const progress = $state<Record<string, { loaded: number; total: number; failed: string | null }>>({});
 
-  const columns = Math.max(1, DEVICES.length);
-  const rows = Math.ceil(DEVICES.length / columns);
+  /** Every robot the console knows how to draw: bus robots plus the DOGZILLA Lite. */
+  const ALL_DEVICES: readonly RobotDevice[] = [...DEVICES, DOGZILLA_LITE];
+
+  const columns = Math.max(1, ALL_DEVICES.length);
+  const rows = Math.ceil(ALL_DEVICES.length / columns);
   const width = MARGIN * 2 + columns * TILE.width + (columns - 1) * GAP;
   const height = MARGIN * 2 + rows * TILE.height + (rows - 1) * GAP;
   // Derived: it reads the progress, which changes as meshes arrive.
   const ready = $derived(
-    DEVICES.every((device) => {
+    ALL_DEVICES.every((device) => {
       const state = progress[device.id];
       return state !== undefined && state.total > 0 && state.loaded >= state.total;
     }),
   );
-  const report = $derived(JSON.stringify(DEVICES.map((device) => [device.id, progress[device.id] ?? null])));
+  const report = $derived(JSON.stringify(ALL_DEVICES.map((device) => [device.id, progress[device.id] ?? null])));
 
   function tiles(): Rect[] {
-    return DEVICES.map((_, index) => ({
+    return ALL_DEVICES.map((_, index) => ({
       x: MARGIN + (index % columns) * (TILE.width + GAP),
       y: MARGIN + Math.floor(index / columns) * (TILE.height + GAP),
       w: TILE.width,
@@ -66,7 +70,7 @@
     const rects: Scene['rects'] = [];
     const texts: Scene['texts'] = [];
     const robots: Scene['robots'] = [];
-    DEVICES.forEach((device, index) => {
+    ALL_DEVICES.forEach((device, index) => {
       const tile = tiles()[index]!;
       rects.push({
         key: `robot.${device.id}.panel`,
@@ -126,7 +130,7 @@
       texts,
       rings: [],
       regions: { recordings: null, sites: [{ site: BOARD, bench: null, benches: [], status: nothing, signals: null, lanes: [], timeline: nothing, overview: nothing }], robots: tiles(), cameras: [], thermals: [], placed: [] },
-      tree: row(DEVICES.map((device) => component('robot', device.id))),
+      tree: row(ALL_DEVICES.map((device) => component('robot', device.id))),
     };
   }
 
@@ -146,7 +150,7 @@
       hud = created.hud;
       const target = created.hud;
       const base = new URL(devices);
-      for (const device of DEVICES) {
+      for (const device of ALL_DEVICES) {
         progress[device.id] = { loaded: 0, total: 0, failed: null };
         void loadRobot(device.id, device, base, {
           description: (spec) => {

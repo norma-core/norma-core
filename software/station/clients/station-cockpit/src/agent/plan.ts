@@ -22,7 +22,7 @@
  */
 
 import { busesOf } from '../bench/motion.ts';
-import { robotKey } from '../bench/document.ts';
+import { isDogzillaKey, robotKey } from '../bench/document.ts';
 import { angleEnds } from '../bench/degrees.ts';
 import { directionSaid, linksAtPose, type PosedRobot } from '../bench/frames.ts';
 import { againstEnd, offWayOn, plan as planFor, pointAt, SETTLE_TICKS, wayThrough, type Angles, type Goal, type Planned, type Reach, type ReachJoint } from '../bench/reach.ts';
@@ -245,6 +245,9 @@ export function planServos(world: World, params: unknown, site?: string): AgentA
     return fail(named.problem);
   }
   const robot = named.robot;
+  if (isDogzillaKey(robot.key)) {
+    return fail(`${robot.label} is a DOGZILLA, whose servos are not ST3215 servos on a bus and cannot be planned one joint at a time; read it with dogzilla.list, or use dogzilla.action and dogzilla.stop`);
+  }
   const found = planning(at, robot);
   if ('problem' in found) {
     return fail(found.problem);

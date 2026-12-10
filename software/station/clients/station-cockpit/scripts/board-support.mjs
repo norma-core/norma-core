@@ -20,10 +20,12 @@ export function startStation() {
   const child = spawn(process.execPath, [path.join(packageRoot, 'test-support', 'mock-server.mjs'), '0'], {
     // The web viewer's files, served by the sample station as a real one serves them.
     // `BOARD_ARM=elrobot` has the sample station report that arm instead of the SO-101.
+    // `BOARD_DOGZILLA=1` adds a simulated DOGZILLA Lite to the sample station.
     env: {
       ...process.env,
       MOCK_PROFILE: 'rich',
       ...(process.env.BOARD_ARM ? { MOCK_ARM: process.env.BOARD_ARM } : {}),
+      ...(process.env.BOARD_DOGZILLA === '1' ? { MOCK_DOGZILLA: '1' } : {}),
       MOCK_DEVICES_DIR: path.join(packageRoot, '..', 'station-viewer', 'public'),
     },
     stdio: ['ignore', 'pipe', 'inherit'],

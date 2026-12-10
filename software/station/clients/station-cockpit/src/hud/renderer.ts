@@ -642,6 +642,7 @@ export class HudRenderer {
       if (robot.pose) {
         view.setPose(robot.pose, robot.live === true);
       }
+      view.setBody(robot.body, robot.live === true);
     }
     for (const camera of scene.cameras) {
       const view = this.cameras.get(camera.key);
@@ -726,6 +727,7 @@ export class HudRenderer {
         if (robot.pose) {
           model.setPose(robot.pose, robot.live === true);
         }
+        model.setBody(robot.body, robot.live === true);
         // The bench says a robot's name, and why it is not there where it could not be read: that it is still
         // arriving is plain from the parts of it that are, and the words would run into its neighbours'.
         const text = robot.failed && robot.note ? `${robot.label}: ${robot.note}` : robot.label;

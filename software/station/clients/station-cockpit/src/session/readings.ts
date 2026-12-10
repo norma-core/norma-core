@@ -1,6 +1,7 @@
 import { drivers, extractSignals, pickSignal, type Signal } from '@normacore/station-client';
 import { deviceOf } from '../bench/facts.ts';
 import { decodeServo, servoNorm, servoRange, type ServoRange, type ServoState } from '../bench/servo.ts';
+import { DOGZILLA_SERVOS, GRIPPER_SERVO_INDEX } from '../robot/devices.mjs';
 
 /**
  * How the payloads of the station's queues are turned into signals. Most are
@@ -14,6 +15,11 @@ import { decodeServo, servoNorm, servoRange, type ServoRange, type ServoState } 
 
 /** The queue a station reports its ST3215 servo buses on. */
 const SERVO_QUEUE: number = drivers.QueueDataType.QDT_ST3215_INFERENCE;
+/** The queue a station reports its Yahboom DOGZILLA devices on. */
+const DOGZILLA_QUEUE: number = drivers.QueueDataType.QDT_YAHBOOM_DOGZILLA_LITE_INFERENCE;
+
+/** What is read off a DOGZILLA device, by name. */
+export type DogzillaField = 'angle' | 'position' | 'gripper' | 'battery' | 'roll' | 'pitch' | 'yaw';
 
 /** What is read off a servo, by name. */
 export const SERVO_FIELDS = ['position', 'place', 'goal', 'speed', 'current', 'voltage', 'temperature'] as const;
@@ -45,6 +51,8 @@ export interface Reading extends Signal {
   unit?: string;
   /** A servo's register, read off its bus: such a signal is one device's detail, and is not picked for a lane by itself. */
   servo?: { bus: string; motor: number; field: ServoField };
+  /** A DOGZILLA reading, keyed by port so device list order never matters. */
+  dogzilla?: { port: string; field: DogzillaField; servo?: number };
 }
 
 type Record_ = Record<string, unknown>;
@@ -148,10 +156,131 @@ function pickServo(data: unknown, queueId: string, path: string): number | null 
   return null;
 }
 
-/** Every number a queue's payload holds, as signals: a servo bus's by what each motor is, any other queue's leaf by leaf. */
+/** Every reading on a DOGZILLA inference queue: each device keyed by port, with joint angles/positions, gripper, battery and attitude. */
+function dogzillaReadings(data: unknown): Reading[] {
+  const readings: Reading[] = [];
+  for (const raw of Array.isArray(record(data).devices) ? (record(data).devices as unknown[]) : []) {
+    const entry = record(raw);
+    const info = record(entry.device);
+    const status = record(entry.status);
+    const port = typeof info.portName === 'string' && info.portName !== '' ? info.portName : null;
+    if (port === null || !entry.status) {
+      continue;
+    }
+    const short = portName(port);
+    const angles = Array.isArray(status.servoAngles) ? (status.servoAngles as unknown[]) : [];
+    const positions = Array.isArray(status.servoPositions) ? (status.servoPositions as unknown[]) : [];
+    for (const servo of DOGZILLA_SERVOS) {
+      const pos = positions[servo.index];
+      if (servo.index === GRIPPER_SERVO_INDEX) {
+        if (typeof pos === 'number' && Number.isFinite(pos)) {
+          readings.push({
+            path: `devices[${port}].gripper`,
+            value: pos,
+            label: `${short} · gripper`,
+            dogzilla: { port, field: 'gripper', servo: servo.id },
+          });
+        }
+        continue;
+      }
+      const angle = angles[servo.index];
+      if (typeof angle === 'number' && Number.isFinite(angle)) {
+        readings.push({
+          path: `devices[${port}].servos[${servo.id}].angle`,
+          value: angle,
+          label: `${short} ${servo.label} · angle`,
+          unit: '°',
+          dogzilla: { port, field: 'angle', servo: servo.id },
+        });
+      }
+      if (typeof pos === 'number' && Number.isFinite(pos)) {
+        readings.push({
+          path: `devices[${port}].servos[${servo.id}].position`,
+          value: pos,
+          label: `${short} ${servo.label} · position`,
+          dogzilla: { port, field: 'position', servo: servo.id },
+        });
+      }
+    }
+    if (typeof status.batteryLevel === 'number' && Number.isFinite(status.batteryLevel)) {
+      readings.push({
+        path: `devices[${port}].battery`,
+        value: status.batteryLevel,
+        label: `${short} · battery`,
+        unit: '%',
+        dogzilla: { port, field: 'battery' },
+      });
+    }
+    const orientation = record(status.orientation);
+    if (status.orientation) {
+      for (const axis of ['roll', 'pitch', 'yaw'] as const) {
+        const val = orientation[axis];
+        if (typeof val === 'number' && Number.isFinite(val)) {
+          readings.push({
+            path: `devices[${port}].${axis}`,
+            value: val,
+            label: `${short} · ${axis}`,
+            unit: '°',
+            dogzilla: { port, field: axis },
+          });
+        }
+      }
+    }
+  }
+  return readings;
+}
+
+/** The value of one DOGZILLA reading in a payload, by its port-keyed path; null where absent. */
+function pickDogzilla(data: unknown, path: string): number | null {
+  const found = /^devices\[(.+)\]\.(?:servos\[(\d+)\]\.(angle|position)|(gripper|battery|roll|pitch|yaw))$/.exec(path);
+  if (!found) {
+    return null;
+  }
+  const port = found[1]!;
+  for (const raw of Array.isArray(record(data).devices) ? (record(data).devices as unknown[]) : []) {
+    const entry = record(raw);
+    const info = record(entry.device);
+    if (info.portName !== port || !entry.status) {
+      continue;
+    }
+    const status = record(entry.status);
+    if (found[2] !== undefined && found[3] !== undefined) {
+      const servoId = Number(found[2]);
+      const servo = DOGZILLA_SERVOS.find((item) => item.id === servoId);
+      if (!servo || servo.index === GRIPPER_SERVO_INDEX) {
+        return null;
+      }
+      const list = found[3] === 'angle' ? status.servoAngles : status.servoPositions;
+      const value = Array.isArray(list) ? list[servo.index] : undefined;
+      return typeof value === 'number' && Number.isFinite(value) ? value : null;
+    }
+    const scalar = found[4];
+    if (scalar === 'gripper') {
+      const list = status.servoPositions;
+      const value = Array.isArray(list) ? list[GRIPPER_SERVO_INDEX] : undefined;
+      return typeof value === 'number' && Number.isFinite(value) ? value : null;
+    }
+    if (scalar === 'battery') {
+      return typeof status.batteryLevel === 'number' && Number.isFinite(status.batteryLevel) ? status.batteryLevel : null;
+    }
+    if (scalar === 'roll' || scalar === 'pitch' || scalar === 'yaw') {
+      if (!status.orientation) {
+        return null;
+      }
+      const value = record(status.orientation)[scalar];
+      return typeof value === 'number' && Number.isFinite(value) ? value : null;
+    }
+  }
+  return null;
+}
+
+/** Every number a queue's payload holds, as signals: a servo bus's by what each motor is, a DOGZILLA's by port and joint, any other queue's leaf by leaf. */
 export function readingsOf(queueId: string, queueType: number | string, data: unknown): Reading[] {
-  if (queueType === SERVO_QUEUE) {
+  if (queueType === SERVO_QUEUE || queueType === 'QDT_ST3215_INFERENCE') {
     return servoReadings(queueId, data);
+  }
+  if (queueType === DOGZILLA_QUEUE || queueType === 'QDT_YAHBOOM_DOGZILLA_LITE_INFERENCE') {
+    return dogzillaReadings(data);
   }
   return extractSignals(data).map((signal) => {
     const unit = unitInName(signal.path);
@@ -178,5 +307,11 @@ export function unitInName(path: string): string | undefined {
 
 /** The value at a signal's path in a queue's payload; null where there is none there. */
 export function pickReading(queueId: string, queueType: number | string, data: unknown, path: string): number | null {
-  return queueType === SERVO_QUEUE ? pickServo(data, queueId, path) : pickSignal(data, path);
+  if (queueType === SERVO_QUEUE || queueType === 'QDT_ST3215_INFERENCE') {
+    return pickServo(data, queueId, path);
+  }
+  if (queueType === DOGZILLA_QUEUE || queueType === 'QDT_YAHBOOM_DOGZILLA_LITE_INFERENCE') {
+    return pickDogzilla(data, path);
+  }
+  return pickSignal(data, path);
 }

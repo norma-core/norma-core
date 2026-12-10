@@ -48,10 +48,10 @@ describe('the console as an MCP server', () => {
     const said = (await answerTo({ jsonrpc: '2.0', id: 3, method: 'tools/list' }, call, server, METHODS)) as { result: { tools: ReturnType<typeof toolsOf> } };
     // Every method but the one that tells of the methods, which MCP has its own way of; and the picture of the screen, which is no method's.
     expect(said.result.tools.map((tool) => tool.name)).toEqual([...Object.keys(METHODS).filter((method) => method !== 'agent.describe').map((method) => method.replace('.', '_')), 'screenshot']);
-    // Forty-five in all. There is one way back, `console_restore`: no tool takes a tree's or a bench's last change back, under any name.
+    // Forty-eight in all. There is one way back, `console_restore`: no tool takes a tree's or a bench's last change back, under any name.
     // And one picture, `screenshot`: a view's picture is that with the view's panel, and no tool of its own.
     // A tool is one verb: none takes a list of edits or of operations, and a camera's orbit has the one tool, `views_camera`.
-    expect(said.result.tools).toHaveLength(47);
+    expect(said.result.tools).toHaveLength(50);
     for (const gone of ['layout_undo', 'layout_redo', 'bench_undo', 'bench_redo', 'view_snapshot', 'layout_apply', 'bench_apply', 'bench_orbit']) {
       expect(said.result.tools.map((tool) => tool.name), gone).not.toContain(gone);
     }
@@ -177,6 +177,9 @@ describe('the console as an MCP server', () => {
     expect(taken('bench_link')).toEqual({ takes: ['site', 'from', 'to', 'atMs'], needs: ['from', 'to'], closed: true });
     expect(taken('bench_unlink')).toEqual({ takes: ['site', 'from', 'to', 'atMs'], needs: ['from', 'to'], closed: true });
     expect(taken('bench_reset')).toEqual({ takes: ['site', 'atMs'], needs: [], closed: true });
+    expect(taken('dogzilla_list')).toEqual({ takes: ['site', 'dogzilla', 'detail'], needs: [], closed: true });
+    expect(taken('dogzilla_action')).toEqual({ takes: ['site', 'dogzilla', 'action'], needs: ['action'], closed: true });
+    expect(taken('dogzilla_stop')).toEqual({ takes: ['site', 'dogzilla'], needs: [], closed: true });
     // A camera's orbit has the one tool: the camera by its name, the first view's where none is named.
     expect(schemaOf('views_camera').properties).toHaveProperty('site');
     expect(schemaOf('views_camera').properties).toHaveProperty('orbit');

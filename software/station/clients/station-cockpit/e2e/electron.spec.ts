@@ -1699,6 +1699,131 @@ test('an agent reads a Wi-Fi lamp, and sets its light once a person allows motio
   }
 });
 
+test('an agent reads a DOGZILLA Lite, sees it drawn, runs a built-in action to rest behind Motion, and sends stop', async () => {
+  drawsMuch();
+  const devicesDir = path.resolve(packageRoot, '..', 'station-viewer', 'public');
+  const station = await startStation(1, 'rich', { MOCK_DOGZILLA: '1', MOCK_ARM_SOURCE: 'bus', MOCK_DEVICES_DIR: devicesDir });
+  const { app, page, userData } = await launch({ COCKPIT_AGENT: '1' });
+  try {
+    await page.getByLabel('Station address').fill(station.url);
+    await page.getByRole('button', { name: 'Connect' }).click();
+    await expect(page.locator('.state')).toHaveText('live', { timeout: 20_000 });
+
+    const file = path.join(userData, 'agent.json');
+    await expect.poll(() => fs.existsSync(file), { timeout: 10_000 }).toBe(true);
+    const { mcp } = JSON.parse(fs.readFileSync(file, 'utf8')) as { mcp: { url: string; headers: Record<string, string> } };
+    const client = new Client({ name: 'cockpit-e2e-dogzilla', version: '0' }, { capabilities: {} });
+    await client.connect(new StreamableHTTPClientTransport(new URL(mcp.url), { requestInit: { headers: mcp.headers } }));
+    type Answer = { isError?: boolean; content: { type: string; text?: string; data?: string; mimeType?: string }[] };
+    const call = async (name: string, args?: Record<string, unknown>): Promise<Answer> => (await client.callTool({ name, arguments: args })) as Answer;
+    const says = (answer: Answer): string => answer.content[0]?.text ?? '';
+    const jsonOf = (answer: Answer): Record<string, any> => jsonIn(says(answer));
+
+    // The MCP tools list includes dogzilla_list, dogzilla_action and dogzilla_stop.
+    const tools = (await client.listTools()).tools.map((tool) => tool.name);
+    expect(tools).toContain('dogzilla_list');
+    expect(tools).toContain('dogzilla_action');
+    expect(tools).toContain('dogzilla_stop');
+
+    // DOGZILLA Lite is read while Motion is off, and appears in console_describe and bench_describe.
+    await expect.poll(async () => jsonOf(await call('dogzilla_list', FULL)).sites?.[0]?.dogzillas?.length, { timeout: 10_000 }).toBe(1);
+    const listed = await call('dogzilla_list', FULL);
+    expect(listed.isError, says(listed)).toBeFalsy();
+    expect(says(listed)).toContain('DOGZILLA Lite');
+    const site = jsonOf(listed).sites[0].id as string;
+    expect(says(await call('console_describe'))).toContain('DOGZILLA Lite');
+    expect(says(await call('bench_describe', { site }))).toContain('DOGZILLA Lite');
+
+    // Wait for meshes to finish loading and take a screenshot showing the robot on the bench.
+    await expect.poll(
+      async () => says(await call('console_describe', { detail: 'problems' })).includes('DOGZILLA Lite is not drawn'),
+      { timeout: pictureMs },
+    ).toBe(false);
+    await call('console_wait', { timeout: drawS });
+    const pictured = await call('screenshot');
+    expect(pictured.isError, says(pictured)).toBeFalsy();
+    const image = pictured.content.find((item) => item.type === 'image');
+    expect(image?.data?.length ?? 0).toBeGreaterThan(5_000);
+    await shot(page, '17c-agent-dogzilla.png');
+
+    // Refused while Motion is off, and unknown action is refused with the list before Motion is checked.
+    const denied = await call('dogzilla_action', { site, action: 'stand_up' });
+    expect(denied.isError).toBe(true);
+    expect(says(denied)).toContain('motion is not allowed');
+    const unknown = await call('dogzilla_action', { site, action: 'backflip' });
+    expect(unknown.isError).toBe(true);
+    expect(says(unknown)).toContain('stand_up');
+
+    // Enable Motion in the Motion panel (two-step confirmation) and check the DOGZILLA warning text.
+    await page.getByRole('button', { name: 'Motion' }).click();
+    await expect(page.getByText('allowing motion also lets an agent run its built-in actions', { exact: false })).toBeVisible();
+    await page.locator(`[data-site="${site}"]`).getByRole('button', { name: 'Allow motion' }).click();
+    await page.locator(`[data-site="${site}"]`).getByRole('button', { name: 'Confirm allow motion' }).click();
+    await expect(page.locator(`[data-site="${site}"]`).getByRole('button', { name: 'Motion allowed, turn off' })).toBeVisible();
+
+    // Run a built-in action: confirmed on rx and followed through scripted servo motion to rest.
+    const acted = await call('dogzilla_action', { site, action: 'wave' });
+    expect(acted.isError, says(acted)).toBeFalsy();
+    const actedData = jsonOf(acted);
+    expect(actedData).toMatchObject({ site, action: 'wave', motion: 'rest' });
+    expect(actedData.maxChangeDeg).toBeGreaterThan(1);
+    expect(typeof actedData.receipt?.change).toBe('number');
+
+    // Send neutral stop: confirmed on tx and followed to rest.
+    const stopped = await call('dogzilla_stop', { site });
+    expect(stopped.isError, says(stopped)).toBeFalsy();
+    expect(says(stopped)).toContain('cannot be confirmed');
+    expect(jsonOf(stopped)).toMatchObject({ site, motion: 'rest' });
+
+    // Recorded as agent changes in console_changes.
+    const logged = jsonOf(await call('console_changes', { since: (actedData.receipt.change as number) - 1 }));
+    const dogChanges = (logged.changes as Array<{ by: string; changed: Array<{ robot?: string; said: string }> }>).filter((one) =>
+      one.changed.some((thing) => thing.robot === 'DOGZILLA Lite'),
+    );
+    expect(dogChanges.map((one) => one.by)).toEqual(['agent', 'agent']);
+  } finally {
+    await app.close();
+    station.stop();
+  }
+});
+
+test('a DOGZILLA action the robot never answers times out in words', async () => {
+  const station = await startStation(1, 'rich', { MOCK_DOGZILLA: '1', MOCK_DOGZILLA_SILENT: '1' });
+  const { app, page, userData } = await launch({ COCKPIT_AGENT: '1' });
+  try {
+    await page.getByLabel('Station address').fill(station.url);
+    await page.getByRole('button', { name: 'Connect' }).click();
+    await expect(page.locator('.state')).toHaveText('live', { timeout: 20_000 });
+
+    const file = path.join(userData, 'agent.json');
+    await expect.poll(() => fs.existsSync(file), { timeout: 10_000 }).toBe(true);
+    const { mcp } = JSON.parse(fs.readFileSync(file, 'utf8')) as { mcp: { url: string; headers: Record<string, string> } };
+    const client = new Client({ name: 'cockpit-e2e-dogzilla-timeout', version: '0' }, { capabilities: {} });
+    await client.connect(new StreamableHTTPClientTransport(new URL(mcp.url), { requestInit: { headers: mcp.headers } }));
+    type Answer = { isError?: boolean; content: { type: string; text?: string }[] };
+    const call = async (name: string, args?: Record<string, unknown>): Promise<Answer> => (await client.callTool({ name, arguments: args })) as Answer;
+    const says = (answer: Answer): string => answer.content[0]?.text ?? '';
+    const jsonOf = (answer: Answer): Record<string, any> => jsonIn(says(answer));
+
+    await expect.poll(async () => jsonOf(await call('dogzilla_list', FULL)).sites?.[0]?.dogzillas?.length, { timeout: 10_000 }).toBe(1);
+    const site = jsonOf(await call('dogzilla_list', FULL)).sites[0].id as string;
+
+    await page.getByRole('button', { name: 'Motion' }).click();
+    await page.locator(`[data-site="${site}"]`).getByRole('button', { name: 'Allow motion' }).click();
+    await page.locator(`[data-site="${site}"]`).getByRole('button', { name: 'Confirm allow motion' }).click();
+    await expect(page.locator(`[data-site="${site}"]`).getByRole('button', { name: 'Motion allowed, turn off' })).toBeVisible();
+
+    const timedOut = await call('dogzilla_action', { site, action: 'stand_up' });
+    expect(timedOut.isError).toBe(true);
+    expect(says(timedOut)).toContain("reached the station's queue");
+    expect(says(timedOut)).toContain('the driver took it');
+    expect(says(timedOut)).toContain('within 8 s');
+  } finally {
+    await app.close();
+    station.stop();
+  }
+});
+
 test('the console is an MCP server: the official client connects, lists the tools, reads the layout, changes the screen and takes it back', async () => {
   // The server is written by hand against the specification; this is the proof that a real client is answered as it expects.
   const station = await startStation(1, 'rich');

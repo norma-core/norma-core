@@ -114,7 +114,7 @@ describe('the bench\'s words, where the console itself says them', () => {
     session.catalogue.ingest(wire());
     const robot = session.bench.resolved.robots.find((one) => one.model === 'lamp')!;
     const reading = (field: string): string =>
-      session.catalogue.find((signal) => signal.servo?.bus === robot.bus.key && signal.servo.motor === robot.jointMotors[1] && signal.servo.field === field)[0]!.id;
+      session.catalogue.find((signal) => signal.servo?.bus === robot.bus!.key && signal.servo.motor === robot.jointMotors[1] && signal.servo.field === field)[0]!.id;
     const latest = () => model.changes.since().changes.at(-1)!.changed;
 
     expect(session.pin(reading('position'))).toBe(true);

@@ -1,5 +1,6 @@
 import { AmbientLight, Container3D, CubeGeometry, DirectionalLight, Geometry3D, Material3D, Matrix4, Mesh3D, Quaternion, View3D, type BaseMaterial3D, type Box, type Camera3D, type Pass3D } from '@pixi/3d';
 import { BloomEffect, OutlinePass, ToonMaterial, solidMeshDescriptor } from '@pixi/3d/extras';
+import { bodyTurn, type RobotBody } from '../robot/dogzilla.ts';
 import { frameTurn, fromRollPitchYaw, send, undo, type Quat, type Vec3 } from '../robot/kinematics.ts';
 import type { MeshGeometry } from '../robot/stl.ts';
 import { smoothNormals } from '../robot/smooth.ts';
@@ -178,11 +179,15 @@ export class MeshGeometries {
  */
 export class RobotModel {
   /**
-   * The description's own frame, set in the robot's: its parent is the robot's
-   * own frame, with its origin at the base's underside, y up and z the way the
-   * robot faces. Where the robot is, is that parent's place in the scene.
+   * The robot's own frame: its origin at the base's underside (or on the floor
+   * under a quadruped's body), y up and z the way the robot faces. Where the
+   * robot is, is its parent's place in the scene.
    */
   readonly root = new Container3D();
+  /** Lifts and tilts the root link inside the robot's own frame (e.g. a quadruped's legs and IMU). */
+  private readonly base = new Container3D({ parent: this.root });
+  /** The description's own frame, with `stand` undone inside `base`. */
+  private readonly urdf = new Container3D({ parent: this.base });
   private readonly nodes = new Map<string, Container3D>();
   /** By servo: the joints it drives. */
   private readonly motors: Array<Moved[]> = [];
@@ -217,6 +222,9 @@ export class RobotModel {
   private readonly follow = new Follow();
   /** Whether the joints are on their way to the newest reading, to be drawn again on each tick. */
   private following = false;
+  /** Its body lift and IMU tilt as drawn, following readings smoothly as joints do. */
+  private readonly bodyFollow = new Follow();
+  private bodyFollowing = false;
   /** The centre of the box that holds the robot in every pose, in the scene's space, and half of each of its sides: what a camera keeps in view. */
   centre: Vec3 = [0, 0, 0];
   half: Vec3 = [0.6, 0.4, 0.6];
@@ -233,9 +241,9 @@ export class RobotModel {
     const { stand } = spec;
     const turn = undo(frameTurn(stand.up, stand.front));
     const at = send(turn, stand.at);
-    this.root.position.set(-at[0], -at[1], -at[2]);
-    this.turn(this.root, turn);
-    this.nodes.set(rootLink(spec.description).name, this.root);
+    this.urdf.position.set(-at[0], -at[1], -at[2]);
+    this.turn(this.urdf, turn);
+    this.nodes.set(rootLink(spec.description).name, this.urdf);
     this.build(spec.description, spec.motors);
     this.buildGhosts();
     this.remaining = meshFiles(spec.description).length;
@@ -319,15 +327,44 @@ export class RobotModel {
     this.drawPose(this.follow.at(now)!);
   }
 
-  /** Draws the joints where they have got to on their way to the newest reading; says whether they moved. */
-  tickPose(now: number): boolean {
-    if (!this.following) {
-      return false;
+  /**
+   * Lifts and tilts the robot's body inside its own frame (between the floor
+   * and its root link), following `live` readings smoothly as joints do.
+   * Undefined resets to no lift and no tilt.
+   */
+  setBody(body: RobotBody | undefined, live = false, now: number = performance.now()): void {
+    if (!body) {
+      this.bodyFollowing = false;
+      this.base.position.set(0, 0, 0);
+      this.base.quaternion.set(0, 0, 0, 1);
+      return;
     }
-    // The last tick of a step draws the reading itself.
-    this.following = this.follow.moving(now);
-    this.drawPose(this.follow.at(now)!);
-    return true;
+    this.bodyFollow.aim([body.liftM, body.rollDeg, body.pitchDeg], now, live);
+    this.bodyFollowing = this.bodyFollow.moving(now);
+    this.drawBody(this.bodyFollow.at(now)!);
+  }
+
+  /** Draws the joints and body where they have got to on their way to the newest reading; says whether either moved. */
+  tickPose(now: number): boolean {
+    let moved = false;
+    if (this.following) {
+      // The last tick of a step draws the reading itself.
+      this.following = this.follow.moving(now);
+      this.drawPose(this.follow.at(now)!);
+      moved = true;
+    }
+    if (this.bodyFollowing) {
+      this.bodyFollowing = this.bodyFollow.moving(now);
+      this.drawBody(this.bodyFollow.at(now)!);
+      moved = true;
+    }
+    return moved;
+  }
+
+  private drawBody(values: readonly number[]): void {
+    const [liftM = 0, rollDeg = 0, pitchDeg = 0] = values;
+    this.base.position.set(0, liftM, 0);
+    this.turn(this.base, bodyTurn(rollDeg, pitchDeg));
   }
 
   /** Puts the servos in a pose at once: each value from 0, at its joint's lower limit, to 1 at its upper. */
@@ -759,6 +796,11 @@ export class RobotView {
   /** Puts the servos where the station says they are, following a `live` reading from where they are drawn (`RobotModel.setPose`). */
   setPose(pose: readonly number[], live = false): void {
     this.model.setPose(pose, live);
+  }
+
+  /** Lifts and tilts the robot's body inside its own frame, following a `live` reading smoothly. */
+  setBody(body: RobotBody | undefined, live = false): void {
+    this.model.setBody(body, live);
   }
 
   /** Whether the robot is being shown: it stays out of sight, parts held back, until it can be shown whole. */

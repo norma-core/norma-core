@@ -132,4 +132,4 @@ export {
 } from './kinematics.js';
 export { commands, drivers, frame, inference, normfs, startups, usbvideo } from './proto/proto.js';
 // Payload messages, for anything that has to encode what a station records. The mock station does.
-export { hikmicro, ina226, kinematics, normvla, st3215, sysinfo, wifi_lamp } from './proto/proto.js';
+export { hikmicro, ina226, kinematics, normvla, st3215, sysinfo, wifi_lamp, yahboom_dogzilla_lite } from './proto/proto.js';
