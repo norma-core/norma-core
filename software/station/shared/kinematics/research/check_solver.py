@@ -60,10 +60,80 @@ FRAME_BASE = (
 )
 
 
+# The frame lemmas the acceptance closure may use, as in the candidate that
+# first proved it; the rest of nc_acceptance.c's lemmas stay check-only.
+ACCEPT_BASE = (
+    "acceptance_actual_domain_frame",
+    "acceptance_pose_domain_frame",
+    "acceptance_pose_frame_transitive",
+    "acceptance_position_l1_frame",
+    "acceptance_position_l1_successor",
+    "acceptance_position_prefix_frame",
+    "acceptance_rotation_l1_frame",
+    "acceptance_rotation_l1_successor",
+    "acceptance_rotation_prefix_frame",
+    "acceptance_rotation_rounded_frame",
+    "acceptance_rotation_row_square_frame",
+)
+ACCEPT_DEFINED = (
+    "acceptance_position_square_frame",
+    "acceptance_rotation_square_frame",
+    "acceptance_row_inner_frame",
+)
+ACCEPT = (
+    *ACCEPT_BASE,
+    *ACCEPT_DEFINED,
+    "acceptance_target_bound_frame",
+    "geometry_row_inner_equivalence",
+)
+CLOSURE = (
+    "acceptance_error_square",
+    "acceptance_norm_component",
+    "acceptance_residual_join",
+    "acceptance_residual_product",
+    "acceptance_rotation_accumulator_advance",
+    "acceptance_rotation_accumulator_range",
+    "acceptance_rotation_allowance_range",
+    "acceptance_rotation_certificate",
+    "acceptance_rotation_difference",
+    "acceptance_rotation_join",
+    "acceptance_rotation_norm_range",
+    "acceptance_rotation_subtraction",
+    "acceptance_squared_margin",
+    "acceptance_subtraction_error",
+    "acceptance_subtraction_step",
+    "acceptance_two_margins",
+    "nc_chord_angle_bound",
+    "nc_pose_error_bound",
+    "nc_upper_norm",
+    "upper_norm_margin",
+)
+
+
 def solver_stages():
     """Return the frame lemma stages; they run after check_fk_budget's."""
     return {
+        "accept-base": (ACCEPT_BASE, LEMMA),
+        "accept-defined": (
+            ACCEPT_DEFINED,
+            fk.Recipe(("acceptance-base-frames.c", "acceptance_frame_definitions")),
+        ),
+        "accept-target": (
+            ("acceptance_target_bound_frame",),
+            fk.Recipe(
+                ("acceptance-target-frame.c", "acceptance_frame_definitions"),
+                active=("acceptance_row_inner_frame",),
+            ),
+        ),
+        "accept-row": (
+            ("geometry_row_inner_equivalence",),
+            fk.Recipe(("acceptance-domain.c", "accept_domain_row_definition")),
+        ),
         "frame-base": (FRAME_BASE, LEMMA),
+        "frame-kept-limits": (
+            ("solve_kept_limits",),
+            replace(LEMMA, active=("solve_frame_joint_fields_equal",)),
+        ),
         "frame-pose-quality": (
             ("solve_frame_pose_quality", "solve_frame_tip_quality"),
             replace(
@@ -217,7 +287,6 @@ def solver_plan():
     )
     plan["solve_model_domain"] = replace(frame, active=fk.GEOMETRY)
     plan["solve_converged"] = replace(frame, active=CONVERGED)
-    plan["nc_ik_solve"] = replace(frame, active=("solve_frame_inputs",))
     # nc_ik_solve's phases and the wrappers that give them block footprints.
     inputs = ("solve_frame_inputs",)
     phase_lemmas = (*inputs, "solve_kept_trans", "solve_limits_domain")
@@ -228,13 +297,16 @@ def solver_plan():
         dict.fromkeys(
             (
                 "solve_accepts",
+                "solve_begin",
                 "solve_evaluate",
                 "solve_linearize",
                 "solve_switches",
                 "solve_conclude",
                 "solve_copy_kept",
                 "solve_fail",
+                "solve_mark",
                 "solve_keep",
+                "solve_reset_q",
             ),
             wrap,
         )
@@ -260,8 +332,25 @@ def solver_plan():
         )
     )
     plan["solve_step"] = cut
+    plan["nc_ik_solve"] = replace(
+        cut,
+        strategy=("solver.c", "solve_cut_long"),
+        depth=60,
+        active=(*phase_lemmas, "solve_kept_limits", "solve_frame_option_fields_equal"),
+    )
     plan.update(dict.fromkeys(("solve_iterate", "solve_try"), replace(cut, depth=60)))
-    plan["solve_mark"] = SMT
+    # nc_pose_error_bound and its helpers; acceptance-trace.c routes named
+    # properties to their own strategies with proof bindings.
+    accept = fk.Recipe(
+        ("acceptance-trace.c", "acceptance_caller"),
+        provers=fk.SMT,
+        timeout=10,
+        active=ACCEPT,
+    )
+    plan.update(dict.fromkeys(CLOSURE, accept))
+    plan["rotation_error"] = fk.Recipe(
+        ("rotation-search.c", "search_complete"), provers=fk.SMT
+    )
     return plan
 
 

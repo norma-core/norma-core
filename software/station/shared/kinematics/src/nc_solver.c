@@ -2233,19 +2233,19 @@ static void objective_redamp(uint32_t count, nc_ik_workspace *w, double damping,
     requires \valid_read(seed+(0..15)) && \initialized(seed+(0..m->count-1));
     requires \valid(w) && \separated(w,m) && \separated(w,seed+(0..15));
     terminates \true; exits \false;
-    assigns w->q[0..m->count-1];
+    assigns w->q[0..15];
     ensures start_status: \result == 0 || \result == 1;
     ensures start_seed: \result == 1 ==> \forall integer j; 0 <= j < m->count ==>
-        \is_finite(seed[j]);
+        \is_finite(\old(seed[j]));
     ensures start_limits: \result == 1 ==> \initialized(w->q+(0..m->count-1)) &&
         control_q_limits(m,w->q+0,m->count);
 */
 static int solve_start(const nc_model *m, const double seed[NC_IK_MAX_DOF], nc_ik_workspace *w) {
     uint32_t i;
     /*@ loop invariant 0 <= i <= m->count;
-        loop invariant start_seed_prefix: \forall integer j; 0 <= j < i ==> \is_finite(seed[j]);
+        loop invariant start_seed_prefix: \forall integer j; 0 <= j < i ==> \is_finite(\at(seed[j],Pre));
         loop invariant start_prefix: \initialized(w->q+(0..i-1)) && control_q_limits(m,w->q+0,i);
-        loop assigns i,w->q[0..m->count-1];
+        loop assigns i,w->q[0..15];
         loop variant m->count-i; */
     for (i = 0; i < m->count; i++) {
         double clamped = 0.0;
@@ -2478,6 +2478,12 @@ static void solve_take(const nc_model *m, nc_ik_workspace *w) {
 */
 /*@ check lemma solve_limits_domain{L}: \forall nc_model *m, double *q;
       model_quality(m) && control_q_limits(m,q,m->count) ==> control_q_domain(q,m->count);
+*/
+/*@ check lemma solve_kept_limits{A,B}: \forall nc_model *m, nc_pose *t, nc_ik_options *o, double *q;
+      \at(m->count,A) <= 16 && solve_kept{A,B}(m,t,o) &&
+      control_q_limits{B}(m,q,\at(m->count,B)) ==>
+      \forall integer j; 0 <= j < \at(m->count,A) ==> \at(\is_finite(q[j]),B) &&
+        \at(m->joints[j].lower,A) <= \at(q[j],B) <= \at(m->joints[j].upper,A);
 */
 /*@ check lemma solve_kept_trans{A,B,C}: \forall nc_model *m, nc_pose *t, nc_ik_options *o;
       solve_kept{A,B}(m,t,o) && solve_kept{B,C}(m,t,o) ==> solve_kept{A,C}(m,t,o);
@@ -2910,12 +2916,17 @@ static void solve_keep(solve_state *s, nc_ik_result *out)
     out->angle_error = s->current.angle;
 }
 
-/*@ requires \valid(out);
+/*@ requires \valid(out) && \valid_read(m) && \valid_read(target) && \valid_read(o);
+    requires \separated(out,m) && \separated(out,target) && \separated(out,o);
+    requires control_out_init(out);
     terminates \true; exits \false;
     assigns (&out->iterations)[0..0];
     ensures mark_value: \initialized(&out->iterations) && out->iterations == iteration;
+    ensures mark_out: control_out_init(out);
+    ensures mark_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
 */
-static void solve_mark(nc_ik_result *out, uint32_t iteration) {
+static void solve_mark(nc_ik_result *out, uint32_t iteration)
+/*@ ghost (const nc_model *m, const nc_pose *target, const nc_ik_options *o) */ {
     out->iterations = iteration;
 }
 
@@ -3692,6 +3703,51 @@ static int solve_iterate(const nc_model *m, const nc_pose *target, const nc_ik_o
     return 0;
 }
 
+/* solve_reset with the start configuration carried across, as a small
+ * goal of its own rather than a frame in nc_ik_solve's loop entry. */
+/*@ requires \valid(out) && \valid_read(m) && \valid_read(w) && \separated(out,m) &&
+        \separated(out,w);
+    requires 1 <= m->count <= 16;
+    requires reset_q: \initialized(w->q+(0..m->count-1)) && control_q_limits(m,w->q+0,m->count);
+    terminates \true; exits \false;
+    assigns *out;
+    ensures reset_out: control_out_init(out) && out->status == NC_IK_INVALID;
+    ensures reset_q: \initialized(w->q+(0..m->count-1)) && control_q_limits(m,w->q+0,m->count);
+*/
+static void solve_reset_q(nc_ik_result *out)
+/*@ ghost (const nc_model *m, const nc_ik_workspace *w) */ {
+    solve_reset(out);
+}
+
+/*@ requires \valid(s) && \valid(out) && \separated(s,out);
+    requires \valid_read(m) && \valid_read(target) && \valid_read(o);
+    requires \separated(s,m) && \separated(s,target) && \separated(s,o);
+    requires \separated(out,m) && \separated(out,target) && \separated(out,o);
+    requires \is_finite(damping) && (double)1e-12 <= damping <= 1e12;
+    requires \valid_read(w) && \separated(w,s) && \separated(w,out) && 1 <= m->count <= 16;
+    requires begin_q: \initialized(w->q+(0..m->count-1)) && control_q_limits(m,w->q+0,m->count);
+    terminates \true; exits \false;
+    assigns (&s->damping)[0..0],(&s->best)[0..0],(&s->evaluate_current)[0..0],
+        (&out->status)[0..0];
+    ensures begin_values: s->damping == damping && s->best == NC_DOUBLE_MAX &&
+        s->evaluate_current == 1 && out->status == NC_IK_NO_CONVERGENCE;
+    ensures begin_initialized: \initialized(&s->damping) && \initialized(&s->best) &&
+        \initialized(&s->evaluate_current) && \initialized(&out->status);
+    ensures begin_state: \is_finite(s->damping) && (double)1e-12 <= s->damping <= 1e12 &&
+        \is_finite(s->best) && s->evaluate_current == 1;
+    ensures begin_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
+    ensures begin_q: \initialized(w->q+(0..m->count-1)) && control_q_limits(m,w->q+0,m->count);
+*/
+static void solve_begin(solve_state *s, nc_ik_result *out, double damping)
+/*@ ghost (const nc_model *m, const nc_pose *target, const nc_ik_options *o,
+               const nc_ik_workspace *w) */
+{
+    s->damping = damping;
+    s->best = NC_DOUBLE_MAX;
+    s->evaluate_current = 1;
+    out->status = NC_IK_NO_CONVERGENCE;
+}
+
 /*@ requires m == \null || (\valid_read(m) && control_model_init(m));
     requires target == \null || (\valid_read(target) && \initialized(target));
     requires o == \null || \valid_read(o);
@@ -3756,14 +3812,13 @@ nc_ik_status nc_ik_solve(const nc_model *m, const nc_pose *target, const double 
     valid = valid && solve_start(m, seed, w);
     /*@ assert solve_seed_valid: valid ==> \forall integer j; 0 <= j < \at(m->count,Pre) ==>
             \at(\is_finite(seed[j]),Pre); */
-    solve_reset(out);
-    if (!valid)
+    if (!valid) {
+        solve_reset(out);
         return out->status;
+    }
+    solve_reset_q(out) /*@ ghost (m, w) */;
     /*@ assert solve_start_frame: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
-    s.damping = o->damping;
-    s.best = NC_DOUBLE_MAX;
-    s.evaluate_current = 1;
-    out->status = NC_IK_NO_CONVERGENCE;
+    solve_begin(&s, out, o->damping) /*@ ghost (m, target, o, w) */;
     /*@ loop invariant 0 <= iteration <= o->max_iterations;
         loop invariant solve_frame: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
         loop invariant solve_valid: \at(control_model_init(m) && model_quality(m) && \initialized(target) &&
@@ -3791,7 +3846,6 @@ nc_ik_status nc_ik_solve(const nc_model *m, const nc_pose *target, const double 
         loop assigns iteration,s,*out,*w;
         loop variant o->max_iterations-iteration; */
     for (iteration = 0; iteration <= o->max_iterations; iteration++) {
-        solve_mark(out, iteration);
         /*@ assert solve_head_frame: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
         /*@ assert solve_head_inputs: control_model_init(m) && model_quality(m) && \initialized(target) &&
             pose_quality(target) && control_options_init(o,m->count) &&
@@ -3799,6 +3853,15 @@ nc_ik_status nc_ik_solve(const nc_model *m, const nc_pose *target, const double 
         if (solve_iterate(m, target, o, w, out, &s, iteration == o->max_iterations))
             break;
     }
+    /* solve_iterate returns 1 on the last pass, so the loop only ends by the
+     * break and iteration is the pass that ended it. */
+    solve_mark(out, iteration) /*@ ghost (m, target, o) */;
+    /*@ assert solve_end_frame: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
+    /*@ assert solve_end_q: out->status == NC_IK_CONVERGED ==> control_q_limits(m,out->q+0,m->count); */
+    /*@ assert solve_end_count: 1 <= \at(m->count,Pre) <= 16; */
+    /*@ assert solve_end_limits: out->status == NC_IK_CONVERGED ==>
+            \forall integer j; 0 <= j < \at(m->count,Pre) ==> \is_finite(out->q[j]) &&
+            \at(m->joints[j].lower,Pre) <= out->q[j] <= \at(m->joints[j].upper,Pre); */
     return out->status;
 }
 
