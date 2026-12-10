@@ -118,18 +118,14 @@ impl<K: USBCameraDriver> USBVideoManager<K> {
             error!("Failed to start readonly video queues: {}", e);
         }
 
-        let command_subscription = match Self::subscribe_commands(
-            normfs.clone(),
-            tx_queue,
-            state_tracker.clone(),
-            driver_arc.clone(),
-        ) {
-            Ok(subscription) => Some(subscription),
-            Err(e) => {
-                error!("Failed to subscribe USB video commands: {}", e);
-                None
-            }
-        };
+        let command_subscription =
+            match Self::subscribe_commands(normfs.clone(), tx_queue, state_tracker.clone()) {
+                Ok(subscription) => Some(subscription),
+                Err(e) => {
+                    error!("Failed to subscribe USB video commands: {}", e);
+                    None
+                }
+            };
 
         let cameras = Arc::new(Mutex::new(JoinSet::new()));
         let watch_cameras = cameras.clone();
@@ -207,7 +203,6 @@ impl<K: USBCameraDriver> USBVideoManager<K> {
         normfs: Arc<NormFS>,
         tx_queue_id: Option<normfs::QueueId>,
         tracker: Arc<StateTracker<T>>,
-        driver: Arc<K>,
     ) -> Result<(normfs::QueueId, usize), normfs::Error> {
         let commands_queue_id = normfs.resolve(station_iface::COMMANDS_QUEUE_ID);
         let callback_normfs = normfs.clone();
@@ -253,11 +248,7 @@ impl<K: USBCameraDriver> USBVideoManager<K> {
                             error!("Failed to publish USB video TX command: {}", error);
                         }
 
-                        tokio::spawn(Self::process_command(
-                            tracker.clone(),
-                            driver.clone(),
-                            envelope,
-                        ));
+                        Self::process_command(&tracker, envelope);
                     }
                 }
                 true
@@ -272,9 +263,11 @@ impl<K: USBCameraDriver> USBVideoManager<K> {
         format!("usbvideo/{}", hash)
     }
 
-    async fn process_command<T: StationEngine + Send + Sync>(
-        tracker: Arc<StateTracker<T>>,
-        driver: Arc<K>,
+    /// Only records what the camera is to capture with. The camera's own task
+    /// sees its revision move and ends its capture or its wait; stopping the
+    /// driver here would end every other camera's capture too.
+    fn process_command<T: StationEngine + Send + Sync>(
+        tracker: &StateTracker<T>,
         envelope: TxEnvelope,
     ) {
         let target_camera_unique_id = envelope.target_camera_unique_id.trim().to_string();
@@ -344,8 +337,6 @@ impl<K: USBCameraDriver> USBVideoManager<K> {
                 );
             }
         }
-
-        driver.stop().await;
     }
 
     /// Returns once a format command for the camera has arrived or the driver
@@ -960,8 +951,10 @@ mod tests {
         cameras: Vec<String>,
         formats: Vec<usbvideo::CameraFormat>,
         stop_generation: AtomicU64,
+        stop_calls: AtomicUsize,
         formats_polled_tx: tokio::sync::mpsc::UnboundedSender<String>,
         sessions_tx: tokio::sync::mpsc::UnboundedSender<(String, usbvideo::CameraFormat)>,
+        capture_ends: Mutex<Vec<String>>,
     }
 
     impl FakeDriver {
@@ -979,8 +972,10 @@ mod tests {
                     cameras: cameras.iter().map(|&id| id.to_owned()).collect(),
                     formats: vec![mjpg_format(640, 480, 0), mjpg_format(1280, 720, 1)],
                     stop_generation: AtomicU64::new(0),
+                    stop_calls: AtomicUsize::new(0),
                     formats_polled_tx,
                     sessions_tx,
+                    capture_ends: Mutex::new(Vec::new()),
                 }),
             };
             (driver, formats_polled_rx, sessions_rx)
@@ -1046,6 +1041,10 @@ mod tests {
             {
                 tokio::time::sleep(Duration::from_millis(10)).await;
             }
+            self.inner
+                .capture_ends
+                .lock()
+                .push(camera.unique_id.clone());
             CaptureResult {
                 has_frames: true,
                 error_message: None,
@@ -1053,6 +1052,7 @@ mod tests {
         }
 
         async fn stop(&self) {
+            self.inner.stop_calls.fetch_add(1, Ordering::AcqRel);
             self.inner.stop_generation.fetch_add(1, Ordering::AcqRel);
         }
     }
@@ -1241,6 +1241,108 @@ mod tests {
         assert_eq!(resumed, ("cam-a".into(), wanted));
 
         manager.stop().await;
+        normfs.close().await.unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn format_command_for_one_camera_leaves_another_camera_untouched() {
+        let (driver, mut formats_polled_rx, mut sessions_rx) = FakeDriver::new(&["cam-a", "cam-b"]);
+        let (dir, normfs, registry, manager) = test_manager("two-cameras", driver.clone()).await;
+
+        let first = tokio::time::timeout(Duration::from_secs(5), sessions_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let second = tokio::time::timeout(Duration::from_secs(5), sessions_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let mut initial = vec![first, second];
+        initial.sort_by(|a, b| a.0.cmp(&b.0));
+        assert_eq!(
+            initial,
+            vec![
+                ("cam-a".into(), mjpg_format(640, 480, 0)),
+                ("cam-b".into(), mjpg_format(640, 480, 0)),
+            ]
+        );
+
+        let hd = mjpg_format(1280, 720, 1);
+        send_format_command(&normfs, "cam-a", SetFormatMode::Manual, Some(hd.clone())).await;
+        let switched = tokio::time::timeout(Duration::from_secs(5), sessions_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(switched, ("cam-a".into(), hd));
+
+        while formats_polled_rx.try_recv().is_ok() {}
+        send_format_command(&normfs, "cam-a", SetFormatMode::None, None).await;
+        loop {
+            let cam = tokio::time::timeout(Duration::from_secs(5), formats_polled_rx.recv())
+                .await
+                .unwrap()
+                .unwrap();
+            if cam == "cam-a" {
+                break;
+            }
+        }
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(sessions_rx.try_recv().is_err());
+
+        send_format_command(&normfs, "cam-a", SetFormatMode::Auto, None).await;
+        let auto_again = tokio::time::timeout(Duration::from_secs(5), sessions_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(auto_again, ("cam-a".into(), mjpg_format(640, 480, 0)));
+
+        // None of cam-a's format commands stopped the driver or cam-b's capture.
+        assert_eq!(driver.inner.stop_calls.load(Ordering::Acquire), 0);
+        assert!(
+            driver
+                .inner
+                .capture_ends
+                .lock()
+                .iter()
+                .all(|id| id == "cam-a")
+        );
+
+        let queue_b = normfs.resolve(&USBVideoManager::<FakeDriver>::generate_queue_id("cam-b"));
+        let queue_b_types: Vec<RxEnvelopeType> = read_envelopes(&normfs, &queue_b)
+            .await
+            .iter()
+            .map(RxEnvelope::r#type)
+            .collect();
+        assert_eq!(
+            queue_b_types,
+            vec![
+                RxEnvelopeType::EtDeviceConnected,
+                RxEnvelopeType::EtDeviceRecordingStart,
+                RxEnvelopeType::EtFrames,
+            ]
+        );
+        let queue_b_events: Vec<bool> = registry
+            .0
+            .lock()
+            .iter()
+            .filter(|(id, _)| *id == queue_b.to_string())
+            .map(|(_, registered)| *registered)
+            .collect();
+        assert_eq!(queue_b_events, vec![true]);
+
+        // Shutdown still stops the driver and closes both camera queues.
+        manager.stop().await;
+        assert_eq!(driver.inner.stop_calls.load(Ordering::Acquire), 1);
+        let queue_b_events_after_stop: Vec<bool> = registry
+            .0
+            .lock()
+            .iter()
+            .filter(|(id, _)| *id == queue_b.to_string())
+            .map(|(_, registered)| *registered)
+            .collect();
+        assert_eq!(queue_b_events_after_stop, vec![true, false]);
+
         normfs.close().await.unwrap();
         std::fs::remove_dir_all(dir).unwrap();
     }
