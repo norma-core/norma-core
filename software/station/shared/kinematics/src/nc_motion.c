@@ -338,6 +338,7 @@ static void local_direction(const double *r, const double d[3], double l[3]) {
     ensures round_end_choice: \result == &shape->a[0] || \result == &shape->b[0];
 */
 static const double *round_end(const nc_shape *shape, const double l[3]) {
+    /*@ assert round_init: \initialized(&shape->a[0]+(0..2)) && \initialized(&shape->b[0]+(0..2)); */
     return shape->kind == NC_CAPSULE && nc_dot(l, shape->b) < nc_dot(l, shape->a) ? shape->b
                                                                                   : shape->a;
 }
@@ -805,7 +806,7 @@ static void scale_direction(search_state *s, double length)
  * function's memory, so the kept facts cross only the write of w. */
 /*@ requires \valid(s) && \separated(s,&__fc_errno);
     requires search_keep_apart: search_outside(s,keep);
-    requires motion_direction(keep,2);
+    requires search_keep_range: motion_direction(keep,2);
     requires 0 <= step < SEARCH_STEPS && motion_direction(&s->v[0],7e7+step);
     requires motion_direction(&s->d[0],1.02);
     requires motion_placed((placed_shape*)a);

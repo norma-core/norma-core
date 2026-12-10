@@ -84,7 +84,7 @@
 */
 /*@ proof motion_kept: placed_init, placed_kind, placed_round, placed_box, placed_cylinder,
     placed_convex, placed_storage, placed_shape, gap_first, gap_second, gap_second_output,
-    find_entry_first, find_entry_second; */
+    find_entry_first, find_entry_second, round_init; */
 /* Locals that a loop leaves alone, carried past the havoc of what it writes. */
 /*@ strategy motion_frame:
       \prover("alt-ergo","z3","cvc5",3),

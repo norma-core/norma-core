@@ -79,13 +79,13 @@ CONTROLS = {
         "    requires point_keep_apart: search_outside(s,keep);\n",
         "",
     ),
-    "kept_vector_weakened": (
+    "kept_range_weakened": (
         MOTION_SOURCE,
         MOTION,
         "find_direction",
-        "difference_start",
-        "    ensures search_vector: motion_direction(&s->v[0],7e7+step);\n",
-        "    ensures search_vector: motion_direction(&s->v[0],7e7+step+1);\n",
+        "search_keep_range",
+        "    ensures scaled_kept: motion_direction(keep,2);\n",
+        "    ensures scaled_kept: motion_direction(keep,3);\n",
     ),
     "link_from_wrong_joint": (
         EXPERIMENT,
