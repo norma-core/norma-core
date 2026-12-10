@@ -1,4 +1,8 @@
-"""Exercise Station IK over its queues against every tracked URDF, with independent FK."""
+"""Exercise Station IK over its queues against every tracked URDF, with independent FK.
+
+The descriptions in NOT_SOLVED are left out by name, each with its reason. A
+new URDF is therefore either a model the Station solves or an entry there.
+"""
 
 import argparse
 import asyncio
@@ -221,6 +225,12 @@ class Ik:
         }
 
 
+# Tracked descriptions the Station does not solve inverse kinematics for.
+NOT_SOLVED = {
+    "software/station/clients/station-viewer/public/devices/yahboom-dogzilla-lite/lite3.urdf": "a quadruped: four legs from one body, so no one chain and tip for the solver",
+}
+
+
 def exercise(ik):
     tracked = (
         subprocess.check_output(
@@ -230,8 +240,11 @@ def exercise(ik):
         .rstrip("\0")
         .split("\0")
     )
+    assert NOT_SOLVED.keys() <= set(tracked)
     files_by_digest = defaultdict(list)
     for path in tracked:
+        if path in NOT_SOLVED:
+            continue
         files_by_digest[sha256((ROOT / path).read_bytes()).hexdigest()].append(path)
     models = ik.models()
     assert len(models) == len(files_by_digest)
@@ -375,8 +388,10 @@ def exercise_tool(ik):
     for full in (False, True):
         for _ in range(CASES):
             witness = [
-                rng.uniform(j["lower"] + 0.1 * (j["upper"] - j["lower"]),
-                            j["upper"] - 0.1 * (j["upper"] - j["lower"]))
+                rng.uniform(
+                    j["lower"] + 0.1 * (j["upper"] - j["lower"]),
+                    j["upper"] - 0.1 * (j["upper"] - j["lower"]),
+                )
                 for j in model["joints"]
             ]
             link, orientation = forward(chain, witness)
@@ -444,7 +459,9 @@ def main():
                 results = exercise(ik)
                 exercise_collision(ik)
                 exercise_tool(ik)
-                rejected = ik.solve("nc-lamp", {"position_m": [0.0] * 3, "seed": [0.0] * 2})
+                rejected = ik.solve(
+                    "nc-lamp", {"position_m": [0.0] * 3, "seed": [0.0] * 2}
+                )
                 assert rejected["status"] == "rejected", rejected
                 assert rejected["error"] == "seed must have 5 values", rejected
                 ik.close()

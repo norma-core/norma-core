@@ -30,7 +30,9 @@ class LemmaEvidenceTests(unittest.TestCase):
         self.names = check_lemmas.evidence_names(self.lemmas)
         self.build = self.root / "build"
 
-    def evidence(self, goals, passed=True, digest=None, key="input_sha256", sub="lemmas"):
+    def evidence(
+        self, goals, passed=True, digest=None, key="input_sha256", sub="lemmas"
+    ):
         (self.build / sub).mkdir(parents=True, exist_ok=True)
         (self.build / sub / "goals.json").write_text(json.dumps(goals))
         name = str(self.source) if key == "input_sha256" else "src/a.c"
