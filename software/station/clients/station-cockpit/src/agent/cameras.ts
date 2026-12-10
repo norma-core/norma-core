@@ -49,7 +49,7 @@ interface Listed {
 /** The cameras a read found, by site and then by queue: what names one the station no longer records. */
 const remembered = new Map<string, Map<string, CaptureKnown & { label: string }>>();
 
-/** The sites with a format command on its way: one at a time a site, since the station restarts every camera for one. */
+/** The sites with a format command on its way: one at a time a site, since an older station restarts every camera for one and the console cannot tell which it talks to. */
 const busy = new Set<string>();
 
 /** Forgets every camera kept; for a test that starts from nothing. */
@@ -132,7 +132,7 @@ function stateSaid(camera: CameraCapture): string {
     return 'not captured, and read as disabled by a command: its queue ends with the camera gone, and the newest format command for it in the station\'s present run asked for no capture. This is inferred, since the station records nothing of a camera it has disabled, and an unplugged camera reads the same; cameras.format with "automatic" or one of its formats starts it again';
   }
   return camera.recorded
-    ? 'not capturing: its queue ends with a capture over or the camera gone, as it does for a moment while the station restarts its cameras'
+    ? 'not capturing: its queue ends with a capture over or the camera gone, as it does for a moment while the station restarts a camera'
     : 'not captured: the station records nothing of it now, and its queue ends with a capture over or the camera gone. It reads as unplugged, or as not found again after a restart';
 }
 
@@ -279,7 +279,8 @@ function wantedOf(camera: Listed, name: string, called: string): CaptureWanted |
  * a camera that is not there, or a format it does not offer, is said so
  * whether or not motion is allowed, since judging reads the station and
  * sends nothing. A manual format the camera does not offer is never sent:
- * the station stops trying a camera whose manual format matches none.
+ * the camera cannot capture with it, and an older station stops trying a
+ * camera whose manual format matches none until it restarts.
  */
 async function setFormat(world: World, params: unknown, site?: string, timing?: CaptureTiming): Promise<AgentAnswer> {
   const at = world.site(site);

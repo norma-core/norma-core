@@ -56,8 +56,8 @@ function pack<M extends { fromObject(object: Record<string, unknown>): T; encode
  * later, finds the camera again and starts a capture in the format chosen;
  * told to capture nothing, the camera leaves the station's frames and
  * nothing is written of it; a command it refuses leaves no trace but the
- * copy; and a manual format the camera does not offer loses the camera for
- * the rest of the run. Its frames carry no picture.
+ * copy; and a manual format the camera does not offer stops its capture until
+ * another command. Its frames carry no picture.
  *
  * With `MOCK_STATION_ID=<name>` the station has an instance id, as a real one
  * does: its device queues are named `/<name>/…`, and its bus adapter and its
@@ -325,8 +325,8 @@ export class RichStation {
 
   /** What the USB camera was last told to capture with: the station's choice, one format, or nothing. */
   private cameraAsked: 'automatic' | 'none' | (typeof USB_CAMERA_FORMATS)[number] = 'automatic';
-  /** What the camera does: captures, is away for so many frames more while the driver restarts it, is disabled, or is lost to the driver for the rest of the run. */
-  private cameraState: 'capturing' | 'disabled' | 'lost' | number = 0;
+  /** What the camera does: captures, is away for so many frames more while the driver restarts it, is disabled, or waits after an unmatched manual format for another command. */
+  private cameraState: 'capturing' | 'disabled' | 'unmatched' | number = 0;
   private cameraNewest: bigint | null = null;
   private cameraSession: bigint | null = null;
   private cameraCopied: bigint | null = null;
@@ -377,13 +377,10 @@ export class RichStation {
             (one) =>
               one.fourcc === wanted.fourcc && one.index === wanted.index && one.width === wanted.width && one.height === wanted.height && Math.abs(one.framesPerSecond - (wanted.framesPerSecond ?? 0)) <= 0.05 && one.frameIndex === wanted.frameIndex && one.guid.join() === [...(wanted.guid ?? [])].join(),
           );
-          // The driver keeps what it was sent, and gives up on the camera when it finds no such format on it.
+          // The driver keeps what it was sent, and waits without capturing when it finds no such format on the camera.
           this.cameraAsked = offered ?? { ...USB_CAMERA_FORMATS[0]!, width: 0 };
         } else {
           this.cameraAsked = set.mode === usbvideo.SetFormatMode.SET_FORMAT_MODE_NONE ? 'none' : 'automatic';
-        }
-        if (this.cameraState === 'lost') {
-          continue;
         }
         if (this.cameraState === 'capturing') {
           this.cameraEntry(stamp, usbvideo.RxEnvelopeType.ET_DEVICE_DISCONNECTED, { formats: USB_CAMERA_FORMATS });
@@ -408,7 +405,7 @@ export class RichStation {
       }
       const format = this.cameraAsked === 'automatic' ? USB_CAMERA_FORMATS[0]! : this.cameraAsked;
       if (!USB_CAMERA_FORMATS.includes(format)) {
-        this.cameraState = 'lost';
+        this.cameraState = 'unmatched';
         return false;
       }
       this.cameraEntry(stamp, usbvideo.RxEnvelopeType.ET_DEVICE_CONNECTED, { formats: USB_CAMERA_FORMATS });

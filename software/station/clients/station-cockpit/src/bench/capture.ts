@@ -42,8 +42,9 @@ export interface CaptureTiming {
   pollMs: number;
   /**
    * How long to wait for the camera's queue to change, in milliseconds. The
-   * driver stops every stream it has, looks for cameras once a second, and
-   * opens the camera again: a few seconds where all goes well.
+   * driver ends the capture (on an older station, every stream it has),
+   * looks for cameras once a second, and opens the camera again: a few
+   * seconds where all goes well.
    */
   replyMs: number;
 }
@@ -278,7 +279,7 @@ export function captureProblem(camera: CameraCapture, wanted: CaptureWanted): st
     return `the console has not read what the station calls the camera of ${camera.queue}${camera.problem ? ` (${camera.problem})` : ''}; a command names a camera by that`;
   }
   if (!camera.recorded && !camera.disabled) {
-    return `the station records nothing of camera ${name} now, and no command of its present run that the console read disabled it: it reads as unplugged, and a command would only restart the station's other cameras`;
+    return `the station records nothing of camera ${name} now, and no command of its present run that the console read disabled it: it reads as unplugged, and on an older station a command would restart the station's other cameras`;
   }
   if (camera.disabled && wanted.mode === 'none') {
     return `camera ${name} reads as disabled already: its queue ends with the camera gone, and the newest format command for it asked for no capture`;

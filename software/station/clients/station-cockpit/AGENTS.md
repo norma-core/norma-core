@@ -1072,14 +1072,17 @@ and is its behaviour, not a contract: read it again before trusting any of it.
   Do not word it as a rejection, and do not report what was asked as what is.
 - **A manual format is one the camera offers, or it is not sent.** The driver
   matches a manual format on every field (`sameCaptureFormat` in
-  station-client mirrors its `same_camera_format`), and a camera whose manual
-  format matches none is given up on until the station restarts: nothing
-  after brings it back. `cameras.format` takes a format only by the name
-  `cameras.list` gave it, and sends the offered format itself, never one
-  built from a size.
-- **A format command restarts every camera of the station**, since the driver
-  stops all its streams for one. Each leaves the frames, and so the bench,
-  for a few seconds. One command is on its way a site at a time.
+  station-client mirrors its `same_camera_format`): a camera whose manual
+  format matches none waits without capturing until another command, and on
+  an older station is given up on until the station restarts. The console
+  cannot tell which station it talks to, so `cameras.format` takes a format
+  only by the name `cameras.list` gave it, and sends the offered format
+  itself, never one built from a size.
+- **A format command restarts the camera, and on an older station every
+  camera of the station**, since an older driver stops all its streams for
+  one. Each restarted camera leaves the frames, and so the bench, for a few
+  seconds. The console cannot tell which station it talks to, so one command
+  is on its way a site at a time.
 - **A camera disabled looks unplugged.** Told to capture nothing, the driver
   closes the camera's queue, takes it out of the station's frames and writes
   nothing more: its queue ends with the same entry an unplugged camera's
@@ -1108,9 +1111,10 @@ and is its behaviour, not a contract: read it again before trusting any of it.
   not offered is said so whether or not motion is allowed.
 - **The sample station has one with `MOCK_USB_CAMERA=1`**
   (`e2e/rich-station.ts`), which does as the driver was read to: the copy, no
-  answer, the restart, leaving the frames for none, and the camera lost to an
-  unmatched manual format. `e2e/rich-station.test.ts` reads it through
-  `readCapture`, so the two doubles of the driver tell one story.
+  answer, the restart, leaving the frames for none, and waiting without
+  capture after an unmatched manual format until another command.
+  `e2e/rich-station.test.ts` reads it through `readCapture`, so the two
+  doubles of the driver tell one story.
 - **No control on the screen sets a format**: the agent link only.
 
 ### History reads

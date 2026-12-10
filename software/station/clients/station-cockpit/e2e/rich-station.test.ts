@@ -283,7 +283,7 @@ describe('the rich station\'s USB camera', () => {
     expect(await camera()).toMatchObject({ recorded: true, state: 'capturing', frame: { width: 1280, height: 720 }, asked: { mode: 'automatic', format: null }, disabled: false });
   });
 
-  it('copies a command it refuses and does nothing more, and loses the camera to a manual format it does not offer', async () => {
+  it('copies a command it refuses and does nothing more, and waits after an unmatched manual format until another command starts it again', async () => {
     const { rich, step, camera, send } = started();
     const first = await camera();
     const copies = (): number => rich.station.count(besideCamera(first.queue, 'usbvideo/tx'));
@@ -293,13 +293,14 @@ describe('the rich station\'s USB camera', () => {
     expect(copies()).toBe(1);
     expect(await camera()).toMatchObject({ recorded: true, state: 'capturing', frame: { width: 1280, height: 720 } });
 
-    // A size it does not offer is taken, and the driver gives the camera up: not even the station's choice brings it back.
+    // A size it does not offer stops its capture until a later command chooses an available format again.
     send({ mode: 'manual', format: { ...first.offered[0]!.format, width: 1920, height: 1080 } }, 5);
     step(12);
+    expect(await camera()).toMatchObject({ recorded: false, state: 'stopped' });
     send({ mode: 'automatic' }, 6);
     step(12);
     expect(copies()).toBe(3);
-    expect(await camera()).toMatchObject({ recorded: false, state: 'stopped' });
+    expect(await camera()).toMatchObject({ recorded: true, state: 'capturing', frame: { width: 1280, height: 720 } });
   });
 });
 

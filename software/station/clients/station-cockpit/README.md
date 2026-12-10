@@ -363,7 +363,8 @@ Three things about it are the station's doing, and the console says each:
   a capture started again, with its format, or the queue closed. That is an
   observation, not tied to the command; a station that refused the command and
   one that is slow read the same.
-- **A format change restarts every camera of that station** for a few seconds.
+- **A format change restarts the camera** for a few seconds, and on an older
+  station every camera of that station.
 - **A disabled camera looks unplugged.** It leaves the station's frames, the
   bench and its panel, and the station records nothing that says why. The
   console says it is disabled as an inference, and keeps it listed, so that it
