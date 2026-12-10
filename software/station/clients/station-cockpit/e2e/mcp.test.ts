@@ -241,7 +241,7 @@ describe('the console as an MCP server', () => {
     });
     expect(formatTool.inputSchema.properties).not.toHaveProperty('atMs');
     expect(formatTool.description).toContain('refused where a person has not allowed motion for the site');
-    expect(formatTool.description).toContain('The station writes no answer to this command');
+    expect(formatTool.description).toContain('The driver answers every command by `command_id` on `usbvideo/rx`');
     expect(said.result.tools.find((tool) => tool.name === 'cameras_list')).toMatchObject({
       inputSchema: { type: 'object', properties: { camera: { type: 'string' }, detail: { enum: ['problems', 'summary', 'full'] } }, additionalProperties: false },
       annotations: { readOnlyHint: true },

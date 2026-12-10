@@ -69,6 +69,8 @@ export function decodeQueueData(
       return vesc_trampa.TxEnvelope.decode(data);
     case drivers.QueueDataType.QDT_USB_VIDEO_TX:
       return usbvideo.TxEnvelope.decode(data);
+    case drivers.QueueDataType.QDT_USB_VIDEO_RX:
+      return usbvideo.RxEnvelope.decode(data);
     case drivers.QueueDataType.QDT_HIKMICRO_THERMAL:
       return hikmicro.RxEnvelope.decode(data);
     case drivers.QueueDataType.QDT_MOTOR_MIRRORING_RX:

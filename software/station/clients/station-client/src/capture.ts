@@ -3,12 +3,10 @@
  * and as its queues tell of it.
  *
  * The driver takes a `usbvideo.Command` off the station's commands queue
- * (`STC_USB_VIDEO_COMMAND`), copies it with its command id to `usbvideo/tx`
- * before it judges it, and then acts: it stops capturing and starts over
- * with the format asked, or not at all. It writes no answer to the command.
- * What a client can read is the copy on `usbvideo/tx`, which says the
- * command was taken off the queue and nothing of whether it was obeyed, and
- * what the camera's own queue is written afterwards.
+ * (`STC_USB_VIDEO_COMMAND`), copies it with its command id to `usbvideo/tx`,
+ * and publishes device lifecycle events (connected, recording start/end,
+ * disabled, disconnected) and per-command outcomes (`ET_COMMAND_SUCCESS`,
+ * `ET_COMMAND_REJECTED`, `ET_COMMAND_FAILED`) to `usbvideo/rx`.
  */
 
 import { fourccToString } from './camera.js';
@@ -18,6 +16,9 @@ import { commands, drivers, usbvideo } from './proto/proto.js';
 
 /** Where the driver copies each command it takes, within its station. */
 export const CAPTURE_COMMANDS_TAKEN_QUEUE = 'usbvideo/tx';
+
+/** Where the driver publishes camera lifecycle and command-result events, within its station. */
+export const CAPTURE_EVENTS_QUEUE = 'usbvideo/rx';
 
 /** A format a camera offers, with every field the station tells one from another by. */
 export interface CaptureFormat {
@@ -102,14 +103,7 @@ export interface CaptureCommandTaken {
   appStartId: bigint | null;
 }
 
-/** An entry of `usbvideo/tx`; null for bytes that are none. */
-export function readCaptureCommand(data: Uint8Array): CaptureCommandTaken | null {
-  let envelope: usbvideo.TxEnvelope;
-  try {
-    envelope = usbvideo.TxEnvelope.decode(data);
-  } catch {
-    return null;
-  }
+function captureCommandOf(envelope: usbvideo.ITxEnvelope): CaptureCommandTaken {
   const set = envelope.command?.setFormat;
   const mode = !set ? null : set.mode === usbvideo.SetFormatMode.SET_FORMAT_MODE_MANUAL ? 'manual' : set.mode === usbvideo.SetFormatMode.SET_FORMAT_MODE_NONE ? 'none' : 'automatic';
   return {
@@ -121,19 +115,47 @@ export function readCaptureCommand(data: Uint8Array): CaptureCommandTaken | null
   };
 }
 
+/** An entry of `usbvideo/tx`; null for bytes that are none. */
+export function readCaptureCommand(data: Uint8Array): CaptureCommandTaken | null {
+  let envelope: usbvideo.TxEnvelope;
+  try {
+    envelope = usbvideo.TxEnvelope.decode(data);
+  } catch {
+    return null;
+  }
+  return captureCommandOf(envelope);
+}
+
 /**
- * What an entry of a camera's queue is. `connected` is the camera found, with
- * every format it offers; `started` a capture begun, with the one format it
- * is in; `ended` that capture over; `disconnected` the camera's queue closed,
- * which is written when it is unplugged and when it is restarted for another
- * format alike; `session` the record frames name for their camera.
+ * What an entry of a camera's queue or `usbvideo/rx` is. `connected` is the
+ * camera found, with every format it offers; `started` a capture begun, with
+ * the one format it is in; `ended` that capture over; `disabled` capture
+ * stopped by `none`, with the formats offered; `disconnected` the camera
+ * gone (or on a video queue, the queue closed); `session` the record frames
+ * name for their camera; `command_success`, `command_rejected` and
+ * `command_failed` are the driver's answers on `usbvideo/rx`.
  */
-export type CaptureEntryKind = 'frames' | 'connected' | 'started' | 'ended' | 'disconnected' | 'session' | 'error' | 'other';
+export type CaptureEntryKind =
+  | 'frames'
+  | 'connected'
+  | 'started'
+  | 'ended'
+  | 'disabled'
+  | 'disconnected'
+  | 'session'
+  | 'error'
+  | 'command'
+  | 'command_success'
+  | 'command_rejected'
+  | 'command_failed'
+  | 'other';
 
 export interface CaptureEntry {
   kind: CaptureEntryKind;
   uniqueId: string | null;
   product: string | null;
+  /** The camera's full video queue ID, populated on `usbvideo/rx` events; null on video-queue frames. */
+  queueId: string | null;
   /** The formats the entry carries: all the camera offers, or the one a capture is in, by its kind. */
   formats: CaptureFormat[];
   /** The size of the frames it carries, as they were stored. */
@@ -142,6 +164,8 @@ export interface CaptureEntry {
   sessionId: bigint | null;
   /** The run of the station that wrote it. */
   appStartId: bigint | null;
+  /** The command this `usbvideo/rx` entry answers, if any. */
+  command: CaptureCommandTaken | null;
   error: string;
 }
 
@@ -150,15 +174,20 @@ const KINDS: Partial<Record<usbvideo.RxEnvelopeType, CaptureEntryKind>> = {
   [usbvideo.RxEnvelopeType.ET_DEVICE_CONNECTED]: 'connected',
   [usbvideo.RxEnvelopeType.ET_DEVICE_RECORDING_START]: 'started',
   [usbvideo.RxEnvelopeType.ET_DEVICE_RECORDING_END]: 'ended',
+  [usbvideo.RxEnvelopeType.ET_DEVICE_DISABLED]: 'disabled',
   [usbvideo.RxEnvelopeType.ET_DEVICE_DISCONNECTED]: 'disconnected',
   [usbvideo.RxEnvelopeType.ET_CAPTURE_SESSION]: 'session',
   [usbvideo.RxEnvelopeType.ET_ERROR]: 'error',
+  [usbvideo.RxEnvelopeType.ET_COMMAND]: 'command',
+  [usbvideo.RxEnvelopeType.ET_COMMAND_SUCCESS]: 'command_success',
+  [usbvideo.RxEnvelopeType.ET_COMMAND_REJECTED]: 'command_rejected',
+  [usbvideo.RxEnvelopeType.ET_COMMAND_FAILED]: 'command_failed',
 };
 
 /** `RxEnvelope.frames` without the pictures: `linear_data` and `frames_data`. */
 const NO_PICTURES: LeftOut = new Map([[10, new Map([[11, null], [12, null]])]]);
 
-/** An entry of a camera's queue, read without its pictures; null for bytes that are none. */
+/** An entry of a camera's queue or `usbvideo/rx`, read without its pictures; null for bytes that are none. */
 export function readCaptureEntry(data: Uint8Array): CaptureEntry | null {
   let envelope: usbvideo.RxEnvelope;
   try {
@@ -172,10 +201,12 @@ export function readCaptureEntry(data: Uint8Array): CaptureEntry | null {
     kind: KINDS[envelope.type] ?? 'other',
     uniqueId: envelope.camera?.uniqueId || null,
     product: envelope.camera?.product || null,
+    queueId: envelope.queueId || null,
     formats: (envelope.formats ?? []).map(captureFormatOf),
     frame: format ? { width: format.width ?? 0, height: format.height ?? 0 } : null,
     sessionId: envelope.sessionPtr && envelope.sessionPtr.length > 0 ? bytesToId(envelope.sessionPtr) : null,
     appStartId: stamp ? longToBigint(stamp.appStartId) : null,
+    command: envelope.command ? captureCommandOf(envelope.command) : null,
     error: envelope.error ?? '',
   };
 }

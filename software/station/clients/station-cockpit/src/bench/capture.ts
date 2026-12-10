@@ -1,21 +1,16 @@
 /**
- * A USB camera's capture format, read and set: which format the station's
- * `usbvideo` driver captures a camera with, or that it captures none.
+ * A USB camera's capture format, read and set through the station's
+ * `usbvideo/rx` control queue.
  *
- * The driver writes no answer to a format command. It copies the command,
- * with its id, to `usbvideo/tx` as it takes it off the commands queue, before
- * it has judged it; a command it refuses is a line in the station's log and
- * nothing a client can read. One it obeys shows only in what the camera's own
- * queue is written next, which carries no command id: the queue is closed
- * (`disconnected`), and for a format the camera is found again and a capture
- * started in it (`started`, with the format), then frames. So what became of
- * a command is observed, not answered: taken is the copy with the command's
- * id, and the outcome is the queue changing afterwards.
+ * The station's `usbvideo` driver takes each `STC_USB_VIDEO_COMMAND` off the
+ * `commands` queue, copies it to `usbvideo/tx`, and publishes camera lifecycle
+ * events (`connected`, `started`, `ended`, `disabled`, `disconnected`) and
+ * per-command answers (`command_success`, `command_rejected`, `command_failed`,
+ * keyed by `command_id`) to `usbvideo/rx`.
  *
- * A camera told to capture nothing leaves the station's frames, and its queue
- * ends in the same `disconnected` an unplugged camera's does. That it was
- * disabled is inferred from the newest command the driver copied for it in
- * the station's present run.
+ * Stations without a `usbvideo/rx` queue do not support live USB camera format
+ * control: their cameras are listed for reading only and `setCapture` refuses
+ * before sending anything.
  *
  * Nothing here knows a console, a site or an agent: it is given the station's
  * latest facts, the person's leave, a way to enqueue one command pack and
@@ -23,38 +18,31 @@
  */
 
 import {
-  CAPTURE_COMMANDS_TAKEN_QUEUE,
+  CAPTURE_EVENTS_QUEUE,
   captureCommandPack,
   captureFormatSaid,
-  readCaptureCommand,
   readCaptureEntry,
   sameCaptureFormat,
-  type CaptureCommandTaken,
   type CaptureEntry,
   type CaptureFormat,
   type CaptureMode,
 } from '@normacore/station-client';
-import type { StationFacts } from './facts.ts';
+import { streamOf, type StationFacts } from './facts.ts';
 import type { QueueEntry } from './lamp.ts';
 
 export interface CaptureTiming {
-  /** How long to wait between reads of the queues for what became of a command. */
+  /** How long to wait between reads of `usbvideo/rx` for the driver's answer. */
   pollMs: number;
-  /**
-   * How long to wait for the camera's queue to change, in milliseconds. The
-   * driver ends the capture (on an older station, every stream it has),
-   * looks for cameras once a second, and opens the camera again: a few
-   * seconds where all goes well.
-   */
+  /** How long to wait for the driver's answer on `usbvideo/rx`, in milliseconds. */
   replyMs: number;
 }
 
 const TIMING: CaptureTiming = { pollMs: 200, replyMs: 12_000 };
 
-/** How many of the driver's newest copies of commands are read for the last one a camera was sent. */
-export const COMMANDS_READ = 64;
+/** How many of the newest entries of `usbvideo/rx` are read to reconstruct camera state. */
+export const EVENTS_READ = 256;
 
-/** The station as a format command needs it. */
+/** The station as format listing and commands need it. */
 export interface CaptureStation {
   facts(): StationFacts;
   /** True while the station is connected and its readings have arrived recently. */
@@ -76,34 +64,44 @@ export interface OfferedFormat {
 }
 
 /**
- * What a camera is doing, as its queue's newest entry says: `capturing`
- * where that is a frame; `starting` where the station has found the camera
- * or begun a capture and recorded no frame of it yet; `stopped` where the
- * queue ends with a capture over or the camera gone; `unread` where the
- * queue could not be read, or holds nothing this reads.
+ * What a camera is doing now: `capturing` where it is recording frames;
+ * `starting` where the station found it or started a session without a frame
+ * recorded yet; `stopped` where it is disabled, awaiting another format, or
+ * its capture ended; `unread` where its queue could not be read.
  */
 export type CaptureState = 'capturing' | 'starting' | 'stopped' | 'unread';
 
-/** A camera whose frames the `usbvideo` driver records, as its queue and the driver's copies of commands tell of it. */
+export type CommandOutcome = 'success' | 'rejected' | 'failed';
+
+export interface LastFormatCommand {
+  mode: CaptureMode;
+  format: string | null;
+  outcome: CommandOutcome;
+  error: string | null;
+}
+
+/** A camera whose frames the station records, or a USB camera reported on `usbvideo/rx`. */
 export interface CameraCapture {
   queue: string;
-  /** Whether the station's latest frame has the queue: a camera stopped or gone has left it. */
+  /** Whether the station's latest frame has the camera's video queue. */
   recorded: boolean;
-  /** Whether the queue is one the `usbvideo` driver names, and so whether a format command is for this camera at all. */
+  /** Whether the station has `usbvideo/rx` and this camera belongs to its `usbvideo` driver. */
   commandable: boolean;
+  /** Whether `usbvideo/rx` reports the camera as currently connected (including disabled). */
+  connected: boolean;
   /** What a command names the camera by; null until an entry that says it has been read. */
   uniqueId: string | null;
   product: string | null;
   offered: OfferedFormat[];
   state: CaptureState;
-  /** The size of the frames it records now, as they are stored. */
+  /** The exact format the driver is capturing with, as reported on `usbvideo/rx`; null when not capturing or unknown. */
+  activeFormat: CaptureFormat | null;
+  /** The size of the frames it records now, as stored (or from `activeFormat`). */
   frame: { width: number; height: number } | null;
-  /** The newest format command the driver copied for it in the station's present run, among the newest `COMMANDS_READ`; null where there is none, or the run is not known. */
-  asked: { mode: CaptureMode; format: string | null } | null;
-  /** Inferred: the queue ends with the camera gone, and the newest command for it in this run asked for no capture. An unplugged camera reads the same. */
+  /** The newest answered format command for this camera in the station's present run. */
+  asked: LastFormatCommand | null;
+  /** Whether `usbvideo/rx` explicitly reports the camera as disabled (`set_format none`). */
   disabled: boolean;
-  /** The id of the queue's newest entry. */
-  newest: bigint | null;
   /** Why it could not be read, in words. */
   problem: string | null;
 }
@@ -117,10 +115,10 @@ export function isUsbCameraQueue(queueId: string): boolean {
   return /(?:^|\/)usbvideo\/[0-9a-f]{32}$/.test(queueId);
 }
 
-/** A queue of the camera's station, beside the camera's own: the commands queue, or the driver's copies. */
-export function besideCamera(cameraQueue: string, name: string): string {
-  const at = cameraQueue.lastIndexOf('usbvideo/');
-  return `${at <= 0 ? '' : cameraQueue.slice(0, at)}${name}`;
+/** A queue of the camera's station, beside `usbvideo/*`: e.g. `commands` or `usbvideo/rx`. */
+export function besideCamera(queue: string, name: string): string {
+  const at = queue.lastIndexOf('usbvideo/');
+  return `${at <= 0 ? '' : queue.slice(0, at)}${name}`;
 }
 
 /** The formats a camera offers, each once, by name: two that read alike are told apart by their place among those that do ("… #2"). */
@@ -147,102 +145,282 @@ export function formatNamed(offered: readonly OfferedFormat[], format: CaptureFo
 /** VP8 stores an odd edge one short. */
 const stored = (edge: number): number => edge - (edge % 2);
 
-/** The formats a camera offers that give frames of a size: which of them it captures with, the frames do not say. */
+/** The formats a camera offers that give frames of a size. */
 export function formatsOfSize(offered: readonly OfferedFormat[], frame: { width: number; height: number }): OfferedFormat[] {
   return offered.filter((one) => stored(one.format.width) === stored(frame.width) && stored(one.format.height) === stored(frame.height));
 }
 
-/**
- * The driver's newest copies of the commands it took, oldest first; null
- * where its queue could not be read, which is so on a station whose
- * `usbvideo` driver is not running.
- */
-export async function commandsTaken(station: Pick<CaptureStation, 'tail'>, cameraQueue: string): Promise<CaptureCommandTaken[] | null> {
+/** Finds the station's `usbvideo/rx` queue id from its latest facts or beside a known USB camera queue. */
+export function findCaptureEventsQueue(facts: StationFacts, cameraQueues: readonly string[] = []): string | null {
+  const indexed = facts.queues.find((queue) => queue.type === 'QDT_USB_VIDEO_RX' || queue.id === CAPTURE_EVENTS_QUEUE || queue.id.endsWith(`/${CAPTURE_EVENTS_QUEUE}`));
+  if (indexed) {
+    return indexed.id;
+  }
+  const usbCamera = cameraQueues.find(isUsbCameraQueue) ?? facts.cameras.map((camera) => camera.id).find(isUsbCameraQueue);
+  return usbCamera ? besideCamera(usbCamera, CAPTURE_EVENTS_QUEUE) : null;
+}
+
+/** Reads the newest entries of `usbvideo/rx`; null where the station has no such queue. */
+export async function readCaptureEvents(station: Pick<CaptureStation, 'tail'>, rxQueue: string): Promise<CaptureEntry[] | null> {
   try {
-    const entries = await station.tail(besideCamera(cameraQueue, CAPTURE_COMMANDS_TAKEN_QUEUE), COMMANDS_READ);
-    return entries.map((entry) => readCaptureCommand(entry.data)).filter((taken): taken is CaptureCommandTaken => taken !== null);
+    const entries = await station.tail(rxQueue, EVENTS_READ);
+    return entries.map((entry) => readCaptureEntry(entry.data)).filter((one): one is CaptureEntry => one !== null);
   } catch {
     return null;
   }
 }
 
-/** What is known of a camera from an earlier read of it, for a queue whose newest entry no longer says. */
-export type CaptureKnown = Pick<CameraCapture, 'uniqueId' | 'product' | 'offered'>;
+interface RxCameraState {
+  uniqueId: string;
+  queue: string | null;
+  product: string | null;
+  offered: OfferedFormat[];
+  connected: boolean;
+  disabled: boolean;
+  state: CaptureState;
+  activeFormat: CaptureFormat | null;
+  asked: LastFormatCommand | null;
+}
 
-const STATES: Record<CaptureEntry['kind'], CaptureState> = {
+/** Folds chronological `usbvideo/rx` events of the station's current run into per-camera state. */
+export function foldCaptureEvents(events: readonly CaptureEntry[], run: string | null): Map<string, RxCameraState> {
+  const byId = new Map<string, RxCameraState>();
+  const ensure = (uniqueId: string): RxCameraState => {
+    let current = byId.get(uniqueId);
+    if (!current) {
+      current = { uniqueId, queue: null, product: null, offered: [], connected: true, disabled: false, state: 'starting', activeFormat: null, asked: null };
+      byId.set(uniqueId, current);
+    }
+    return current;
+  };
+  for (const event of events) {
+    if (run !== null && event.appStartId !== null && String(event.appStartId) !== run) {
+      continue;
+    }
+    const uniqueId = event.uniqueId ?? event.command?.camera ?? null;
+    if (!uniqueId) {
+      continue;
+    }
+    const cam = ensure(uniqueId);
+    if (event.queueId) {
+      cam.queue = event.queueId;
+    }
+    if (event.product) {
+      cam.product = event.product;
+    }
+    switch (event.kind) {
+      case 'connected':
+        cam.connected = true;
+        cam.disabled = false;
+        cam.state = 'starting';
+        cam.activeFormat = null;
+        if (event.formats.length > 0) {
+          cam.offered = offeredOf(event.formats);
+        }
+        break;
+      case 'started':
+        cam.connected = true;
+        cam.disabled = false;
+        cam.state = 'starting';
+        cam.activeFormat = event.formats[0] ?? null;
+        break;
+      case 'ended':
+        cam.state = 'stopped';
+        cam.activeFormat = null;
+        break;
+      case 'disabled':
+        cam.connected = true;
+        cam.disabled = true;
+        cam.state = 'stopped';
+        cam.activeFormat = null;
+        if (event.formats.length > 0) {
+          cam.offered = offeredOf(event.formats);
+        }
+        break;
+      case 'disconnected':
+        cam.connected = false;
+        cam.disabled = false;
+        cam.state = 'stopped';
+        cam.activeFormat = null;
+        if (event.formats.length > 0) {
+          cam.offered = offeredOf(event.formats);
+        }
+        break;
+      case 'command_success': {
+        const mode = event.command?.mode;
+        if (mode) {
+          cam.asked = {
+            mode,
+            format: event.command?.format ? formatNamed(cam.offered, event.command.format) : null,
+            outcome: 'success',
+            error: null,
+          };
+        }
+        if (mode === 'none') {
+          cam.connected = true;
+          cam.disabled = true;
+          cam.state = 'stopped';
+          cam.activeFormat = null;
+        } else if (event.formats[0]) {
+          cam.connected = true;
+          cam.disabled = false;
+          cam.state = 'capturing';
+          cam.activeFormat = event.formats[0];
+        }
+        break;
+      }
+      case 'command_rejected':
+      case 'command_failed': {
+        const mode = event.command?.mode;
+        if (event.formats.length > 0) {
+          cam.offered = offeredOf(event.formats);
+        }
+        if (mode) {
+          cam.asked = {
+            mode,
+            format: event.command?.format ? formatNamed(cam.offered, event.command.format) : null,
+            outcome: event.kind === 'command_rejected' ? 'rejected' : 'failed',
+            error: event.error || null,
+          };
+        }
+        break;
+      }
+      default:
+        break;
+    }
+  }
+  return byId;
+}
+
+const VIDEO_STATES: Record<CaptureEntry['kind'], CaptureState> = {
   frames: 'capturing',
   connected: 'starting',
   started: 'starting',
   session: 'starting',
   ended: 'stopped',
+  disabled: 'stopped',
   disconnected: 'stopped',
   error: 'stopped',
+  command: 'unread',
+  command_success: 'unread',
+  command_rejected: 'unread',
+  command_failed: 'unread',
   other: 'unread',
 };
 
-/**
- * A camera as the newest entry of its queue tells of it, with the session
- * record a frame names where the frame leaves the formats to it. `taken` is
- * the driver's copies of commands, and `known` what an earlier read said.
- */
-export async function readCapture(
-  station: Pick<CaptureStation, 'facts' | 'entriesAfter' | 'entry'>,
+/** Reads the newest entry of one video queue (plus its session record if the frame omits formats). */
+async function readVideoHead(
+  station: Pick<CaptureStation, 'entriesAfter' | 'entry'>,
   queue: string,
-  taken: readonly CaptureCommandTaken[] | null,
-  known: CaptureKnown | null = null,
-): Promise<CameraCapture> {
-  const facts = station.facts();
-  const camera: CameraCapture = {
-    queue,
-    recorded: facts.cameras.some((one) => one.id === queue),
-    commandable: isUsbCameraQueue(queue),
-    uniqueId: known?.uniqueId ?? null,
-    product: known?.product ?? null,
-    offered: known?.offered ?? [],
-    state: 'unread',
-    frame: null,
-    asked: null,
-    disabled: false,
-    newest: null,
-    problem: null,
-  };
-  let entry: CaptureEntry | null;
+): Promise<{ entry: CaptureEntry | null; problem: string | null }> {
   try {
     const newest = (await station.entriesAfter(queue, null)).at(-1);
     if (!newest) {
-      return { ...camera, problem: 'the station has recorded nothing of it' };
+      return { entry: null, problem: 'the station has recorded nothing of it' };
     }
-    camera.newest = newest.id;
-    entry = readCaptureEntry(newest.data);
-    // A frame leaves its camera's formats to the session record it names.
+    let entry = readCaptureEntry(newest.data);
     if (entry?.kind === 'frames' && entry.formats.length === 0 && entry.sessionId !== null) {
-      // A station keeps a queue for a time: a record no longer there leaves what an earlier read said.
       const session = await station.entry(queue, entry.sessionId).then(
         (record) => readCaptureEntry(record.data),
         () => null,
       );
       entry = { ...entry, uniqueId: entry.uniqueId ?? session?.uniqueId ?? null, product: entry.product ?? session?.product ?? null, formats: session?.formats ?? [] };
     }
+    if (!entry) {
+      return { entry: null, problem: 'the newest entry of its queue is none this console reads' };
+    }
+    return { entry, problem: null };
   } catch (error) {
-    return { ...camera, problem: `its queue could not be read: ${said(error)}` };
+    return { entry: null, problem: `its queue could not be read: ${said(error)}` };
   }
-  if (!entry) {
-    return { ...camera, problem: 'the newest entry of its queue is none this console reads' };
+}
+
+/**
+ * Reads every video camera of a station, combining `usbvideo/rx` (when present)
+ * with the live video queues in the station's latest frame.
+ *
+ * When `usbvideo/rx` exists, disabled USB cameras are discovered directly from
+ * it even if they were disabled before this console connected. When `usbvideo/rx`
+ * does not exist, USB cameras are still listed for reading but marked
+ * `commandable: false`.
+ */
+export async function readStationCaptures(station: Pick<CaptureStation, 'facts' | 'entriesAfter' | 'tail' | 'entry'>): Promise<{ rxQueue: string | null; hasControl: boolean; cameras: CameraCapture[] }> {
+  const facts = station.facts();
+  const recordedQueues = facts.cameras.filter((camera) => streamOf(camera) === 'video').map((camera) => camera.id);
+  const rxQueue = findCaptureEventsQueue(facts, recordedQueues);
+  const events = rxQueue === null ? null : await readCaptureEvents(station, rxQueue);
+  const hasControl = events !== null;
+  const rxById = events === null ? new Map<string, RxCameraState>() : foldCaptureEvents(events, facts.run);
+  const rxByQueue = new Map<string, RxCameraState>();
+  for (const cam of rxById.values()) {
+    if (cam.queue) {
+      rxByQueue.set(cam.queue, cam);
+    }
   }
-  camera.state = STATES[entry.kind];
-  camera.uniqueId = entry.uniqueId ?? camera.uniqueId;
-  camera.product = entry.product ?? camera.product;
-  camera.frame = entry.kind === 'frames' ? entry.frame : null;
-  // A capture's start and its end carry the one format of that capture, not what the camera offers.
-  if (entry.formats.length > 0 && entry.kind !== 'started' && entry.kind !== 'ended') {
-    camera.offered = offeredOf(entry.formats);
+
+  const seenQueues = new Set<string>();
+  const captures: CameraCapture[] = [];
+
+  // 1. Every live video camera in the station's latest frame.
+  const heads = await Promise.all(recordedQueues.map((queue) => readVideoHead(station, queue)));
+  for (let index = 0; index < recordedQueues.length; index += 1) {
+    const queue = recordedQueues[index]!;
+    const { entry, problem } = heads[index]!;
+    seenQueues.add(queue);
+    const usb = isUsbCameraQueue(queue);
+    const rx = rxByQueue.get(queue) ?? null;
+    const uniqueId = rx?.uniqueId ?? entry?.uniqueId ?? null;
+    const matchedRx = rx ?? (uniqueId ? (rxById.get(uniqueId) ?? null) : null);
+    const offered = matchedRx && matchedRx.offered.length > 0 ? matchedRx.offered : entry && entry.formats.length > 0 && entry.kind !== 'started' && entry.kind !== 'ended' ? offeredOf(entry.formats) : [];
+    const activeFormat = matchedRx?.activeFormat ?? (entry?.kind === 'started' ? (entry.formats[0] ?? null) : null);
+    const state: CaptureState = entry ? VIDEO_STATES[entry.kind] : matchedRx ? matchedRx.state : 'unread';
+    const frame = entry?.kind === 'frames' ? entry.frame : activeFormat && state === 'capturing' ? { width: activeFormat.width, height: activeFormat.height } : null;
+    captures.push({
+      queue,
+      recorded: true,
+      commandable: usb && hasControl,
+      connected: matchedRx ? matchedRx.connected : true,
+      uniqueId,
+      product: matchedRx?.product ?? entry?.product ?? null,
+      offered,
+      state,
+      activeFormat,
+      frame,
+      asked: matchedRx?.asked ?? null,
+      disabled: matchedRx?.disabled ?? false,
+      problem: entry ? null : problem,
+    });
   }
-  const last = camera.uniqueId === null || facts.run === null ? undefined : (taken ?? []).findLast((one) => one.camera === camera.uniqueId && one.mode !== null && String(one.appStartId) === facts.run);
-  if (last) {
-    camera.asked = { mode: last.mode!, format: last.format ? formatNamed(camera.offered, last.format) : null };
+
+  // 2. USB cameras reported as connected on `usbvideo/rx` whose video queue is not currently recording
+  //    (e.g. disabled via `none`, stopped after an unmatched command, or starting up).
+  for (const rx of rxById.values()) {
+    if (!rx.connected) {
+      continue;
+    }
+    const queue = rx.queue ?? `usbvideo/${rx.uniqueId}`;
+    if (seenQueues.has(queue)) {
+      continue;
+    }
+    seenQueues.add(queue);
+    captures.push({
+      queue,
+      recorded: false,
+      commandable: hasControl,
+      connected: true,
+      uniqueId: rx.uniqueId,
+      product: rx.product,
+      offered: rx.offered,
+      state: rx.state,
+      activeFormat: rx.activeFormat,
+      frame: null,
+      asked: rx.asked,
+      disabled: rx.disabled,
+      problem: null,
+    });
   }
-  camera.disabled = entry.kind === 'disconnected' && camera.asked?.mode === 'none';
-  return camera;
+
+  return { rxQueue: hasControl ? rxQueue : null, hasControl, cameras: captures };
 }
 
 /** What a camera is asked to capture with: the station's own choice, one format it offers, or nothing. */
@@ -252,17 +430,15 @@ export interface CaptureSet {
   /** The camera's unique id, as the command named it. */
   camera: string;
   mode: CaptureMode;
-  /** Whether the driver's copy of the command, with its id, was read: the station took it off its queue. */
-  taken: boolean;
   /** Whether the camera captures after it. */
   capturing: boolean;
-  /** The format the capture was started in, as the camera's queue says; null where it captures nothing. */
+  /** The format the station answered it is capturing in; null when disabled (`none`). */
   format: CaptureFormat | null;
-  /** The size of the first frame recorded after it. */
+  /** Frame dimensions of the active format; null when disabled. */
   frame: { width: number; height: number } | null;
-  /** For a format asked by name: whether the capture started in that one. */
+  /** For a format asked by name: whether the station started in that exact format. */
   asAsked: boolean | null;
-  /** What waiting cost: how long, and what was read of the camera's queue meanwhile, pictures and all. */
+  /** What waiting on `usbvideo/rx` cost: how long, and how many control entries/bytes were read. */
   waited: { ms: number; entries: number; bytes: number };
   said: string;
 }
@@ -273,16 +449,18 @@ export type CaptureOutcome = { ok: true; result: CaptureSet } | { ok: false; pro
 export function captureProblem(camera: CameraCapture, wanted: CaptureWanted): string | null {
   const name = camera.uniqueId ?? camera.queue;
   if (!camera.commandable) {
-    return `${camera.queue} is no queue of the station's usbvideo driver, which is what takes a format command`;
+    return isUsbCameraQueue(camera.queue)
+      ? `this station has no ${CAPTURE_EVENTS_QUEUE} queue; live USB camera format control is not supported by this station`
+      : `${camera.queue} is no queue of the station's usbvideo driver, which is what takes a format command`;
   }
   if (camera.uniqueId === null) {
     return `the console has not read what the station calls the camera of ${camera.queue}${camera.problem ? ` (${camera.problem})` : ''}; a command names a camera by that`;
   }
-  if (!camera.recorded && !camera.disabled) {
-    return `the station records nothing of camera ${name} now, and no command of its present run that the console read disabled it: it reads as unplugged, and on an older station a command would restart the station's other cameras`;
+  if (!camera.connected) {
+    return `camera ${name} is disconnected`;
   }
   if (camera.disabled && wanted.mode === 'none') {
-    return `camera ${name} reads as disabled already: its queue ends with the camera gone, and the newest format command for it asked for no capture`;
+    return `camera ${name} is disabled already`;
   }
   if (wanted.mode === 'manual' && !camera.offered.some((one) => one === wanted.format)) {
     return `camera ${name} does not offer ${wanted.format.name}`;
@@ -291,13 +469,19 @@ export function captureProblem(camera: CameraCapture, wanted: CaptureWanted): st
 }
 
 /**
- * Sends a camera one format command and watches for what becomes of it.
- * Refused, with nothing sent, where the camera cannot be sent it
- * (`captureProblem`), the station is away, a person has not given leave, or
- * the driver's copies of commands cannot be read, which is how a station
- * with no `usbvideo` driver is told.
+ * Sends a camera one format command and waits for the driver's answer with
+ * matching `command_id` on `usbvideo/rx`.
+ *
+ * Refused with nothing sent where `captureProblem` rejects it, the station is
+ * away, a person has not allowed motion, or `usbvideo/rx` is absent.
  */
-export async function setCapture(station: CaptureStation, camera: CameraCapture, wanted: CaptureWanted, timing: CaptureTiming = TIMING, commandId: Uint8Array = crypto.getRandomValues(new Uint8Array(8))): Promise<CaptureOutcome> {
+export async function setCapture(
+  station: CaptureStation,
+  camera: CameraCapture,
+  wanted: CaptureWanted,
+  timing: CaptureTiming = TIMING,
+  commandId: Uint8Array = crypto.getRandomValues(new Uint8Array(8)),
+): Promise<CaptureOutcome> {
   const refused = (problem: string): CaptureOutcome => ({ ok: false, problem, sent: false });
   const wrong = captureProblem(camera, wanted);
   if (wrong !== null) {
@@ -310,27 +494,18 @@ export async function setCapture(station: CaptureStation, camera: CameraCapture,
     return refused('motion is not allowed for this site; a person must turn it on in the console');
   }
   const uniqueId = camera.uniqueId!;
-  const copies = besideCamera(camera.queue, CAPTURE_COMMANDS_TAKEN_QUEUE);
-  // Where both queues stand before the command: what is written after is the command's, or newer than it.
-  let copiesAfter: bigint | null;
-  let after: bigint;
+  const rxQueue = findCaptureEventsQueue(station.facts(), [camera.queue]) ?? besideCamera(camera.queue, CAPTURE_EVENTS_QUEUE);
+  let rxAfter: bigint | null;
   try {
-    // The driver makes the queue as it starts and writes it only for a command: one that is there and empty is a driver never yet commanded.
-    copiesAfter = (await station.tail(copies, 1)).at(-1)?.id ?? null;
+    rxAfter = (await station.tail(rxQueue, 1)).at(-1)?.id ?? null;
   } catch (error) {
-    return refused(`the station's ${CAPTURE_COMMANDS_TAKEN_QUEUE} could not be read, where its usbvideo driver copies each command it takes: ${said(error)}`);
+    return refused(`this station has no readable ${CAPTURE_EVENTS_QUEUE} queue (${said(error)}); live USB camera format control is not supported`);
   }
   try {
-    const newest = (await station.entriesAfter(camera.queue, null)).at(-1);
-    if (!newest) {
-      return refused(`the station has recorded nothing of camera ${uniqueId}`);
-    }
-    after = newest.id;
-  } catch (error) {
-    return refused(`the queue of camera ${uniqueId} could not be read: ${said(error)}`);
-  }
-  try {
-    await station.enqueue(besideCamera(camera.queue, 'commands'), [captureCommandPack(uniqueId, wanted.mode === 'manual' ? { mode: 'manual', format: wanted.format.format } : { mode: wanted.mode }, commandId)]);
+    await station.enqueue(
+      besideCamera(rxQueue, 'commands'),
+      [captureCommandPack(uniqueId, wanted.mode === 'manual' ? { mode: 'manual', format: wanted.format.format } : { mode: wanted.mode }, commandId)],
+    );
   } catch (error) {
     return refused(`the station did not take the command: ${said(error)}`);
   }
@@ -339,53 +514,68 @@ export async function setCapture(station: CaptureStation, camera: CameraCapture,
   const sentAt = Date.now();
   const until = sentAt + timing.replyMs;
   const read = { entries: 0, bytes: 0 };
-  let taken = false;
-  // A queue already closed is written no second time: a camera stopped is started from where it is.
-  let gone = camera.state === 'stopped';
-  let started: CaptureFormat | null = null;
-  let ended: string | null = null;
   let unread: string | null = null;
-  const done = (set: Pick<CaptureSet, 'capturing' | 'format' | 'frame' | 'asAsked'>, words: string): CaptureOutcome => ({
-    ok: true,
-    result: { camera: uniqueId, mode: wanted.mode, taken, ...set, waited: { ms: Date.now() - sentAt, ...read }, said: `${words}${taken ? '' : `; the driver's copy of the command was not read on ${CAPTURE_COMMANDS_TAKEN_QUEUE}`}` },
-  });
+
   for (;;) {
     try {
       // oxlint-disable-next-line no-await-in-loop
-      const copied = copiesAfter === null ? await station.tail(copies, COMMANDS_READ) : await station.entriesAfter(copies, copiesAfter);
-      for (const entry of copied) {
-        copiesAfter = entry.id;
-        taken ||= readCaptureCommand(entry.data)?.commandId === id;
-      }
-      // oxlint-disable-next-line no-await-in-loop
-      const entries = await station.entriesAfter(camera.queue, after);
+      const entries = rxAfter === null ? await station.tail(rxQueue, EVENTS_READ) : await station.entriesAfter(rxQueue, rxAfter);
       unread = null;
       for (const entry of entries) {
-        after = entry.id;
+        rxAfter = entry.id;
         read.entries += 1;
         read.bytes += entry.data.byteLength;
-        const now = readCaptureEntry(entry.data);
-        if (!now) {
+        const parsed = readCaptureEntry(entry.data);
+        if (!parsed || parsed.command?.commandId !== id) {
           continue;
         }
-        if (now.kind === 'disconnected') {
-          gone = true;
-          started = null;
+        const waited = { ms: Date.now() - sentAt, ...read };
+        if (parsed.kind === 'command_success') {
           if (wanted.mode === 'none') {
-            return done({ capturing: false, format: null, frame: null, asAsked: null }, `camera ${uniqueId} is no longer captured: its queue was closed after the command`);
+            return {
+              ok: true,
+              result: {
+                camera: uniqueId,
+                mode: 'none',
+                capturing: false,
+                format: null,
+                frame: null,
+                asAsked: null,
+                waited,
+                said: `camera ${uniqueId} is now disabled: the station stopped its capture`,
+              },
+            };
           }
-        } else if (now.kind === 'started' && gone) {
-          started = now.formats[0] ?? null;
-        } else if (now.kind === 'ended' && started !== null) {
-          ended = `${formatNamed(camera.offered, started)}${now.error ? `: ${now.error}` : ''}`;
-          started = null;
-        } else if (now.kind === 'frames' && started !== null && wanted.mode !== 'none') {
-          const name = formatNamed(camera.offered, started);
-          const asAsked = wanted.mode === 'manual' ? sameCaptureFormat(started, wanted.format.format) : null;
-          return done(
-            { capturing: true, format: started, frame: now.frame, asAsked },
-            `camera ${uniqueId} captures with ${name}${wanted.mode === 'manual' && asAsked === false ? `, not ${wanted.format.name} as asked` : ''}${wanted.mode === 'automatic' ? ', the station\'s own choice' : ''}: its capture was started again after the command`,
-          );
+          const chosen = parsed.formats[0] ?? null;
+          const name = chosen ? formatNamed(camera.offered, chosen) : 'a format';
+          const asAsked = wanted.mode === 'manual' && chosen !== null ? sameCaptureFormat(chosen, wanted.format.format) : null;
+          return {
+            ok: true,
+            result: {
+              camera: uniqueId,
+              mode: wanted.mode,
+              capturing: true,
+              format: chosen,
+              frame: chosen ? { width: chosen.width, height: chosen.height } : null,
+              asAsked,
+              waited,
+              said: `camera ${uniqueId} captures with ${name}${wanted.mode === 'manual' && asAsked === false ? `, not ${wanted.format.name} as asked` : ''}${wanted.mode === 'automatic' ? ", the station's own choice" : ''}`,
+            },
+          };
+        }
+        if (parsed.kind === 'command_rejected') {
+          return {
+            ok: false,
+            sent: true,
+            problem: `the station rejected the format command${parsed.error ? `: ${parsed.error}` : ''}`,
+          };
+        }
+        if (parsed.kind === 'command_failed') {
+          return {
+            ok: false,
+            sent: true,
+            problem: `the station failed to apply the format command${parsed.error ? `: ${parsed.error}` : ''}`,
+          };
         }
       }
     } catch (error) {
@@ -397,20 +587,14 @@ export async function setCapture(station: CaptureStation, camera: CameraCapture,
     // oxlint-disable-next-line no-await-in-loop
     await sleep(timing.pollMs);
   }
-  const waited = `${(timing.replyMs / 1000).toFixed(0)} s`;
-  const seen =
-    unread !== null
-      ? `the camera's queue could not be read for what became of it: ${unread}`
-      : started !== null
-        ? `a capture was started with ${formatNamed(camera.offered, started)}, and no frame of it was recorded in ${waited}`
-        : ended !== null
-          ? `a capture with ${ended} ended, and none was recording after ${waited}`
-          : gone
-            ? `the camera's queue was closed, and no capture was started in ${waited}`
-            : `the camera's queue showed no change in ${waited}`;
+
+  const seconds = `${(timing.replyMs / 1000).toFixed(0)} s`;
   return {
     ok: false,
     sent: true,
-    problem: `${taken ? 'the station took the command off its queue' : `the command was sent, and the driver's copy of it was not read on ${CAPTURE_COMMANDS_TAKEN_QUEUE}`}; ${seen}. The station writes no answer to a format command, so one it refused and one it is slow with read the same: cameras.list says what the camera does now`,
+    problem:
+      unread !== null
+        ? `the command was sent, and ${CAPTURE_EVENTS_QUEUE} could not be read for the station's answer: ${unread}`
+        : `the command was sent, and the station did not answer it on ${CAPTURE_EVENTS_QUEUE} within ${seconds}`,
   };
 }

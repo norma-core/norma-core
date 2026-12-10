@@ -6,30 +6,24 @@
  *
  * Setting one is a command to a station, and stands behind the same leave
  * as a move does: it is refused unless a person has allowed motion for the
- * site. The station writes no answer to it, so what became of it is watched
- * for on the camera's own queue (`bench/capture.ts`).
- *
- * A camera that captures nothing has left its station's frames, and with
- * them the bench: it is kept here, for as long as the page runs, from the
- * last time a read found it, so that it can be named and started again. One
- * disabled before that, or by another client, is not known here.
+ * site. The driver publishes device lifecycle events (including disabled
+ * state) and per-command outcomes (`command_success`, `command_rejected`,
+ * `command_failed`) on `usbvideo/rx` (`bench/capture.ts`). Stations without
+ * `usbvideo/rx` do not support live USB camera format control.
  */
 
 import { besideSaid } from '../../shared/agent-methods.ts';
 import {
   captureProblem,
-  commandsTaken,
   formatNamed,
   formatsOfSize,
   isUsbCameraQueue,
-  readCapture,
+  readStationCaptures,
   setCapture,
   type CameraCapture,
-  type CaptureKnown,
   type CaptureTiming,
   type CaptureWanted,
 } from '../bench/capture.ts';
-import { streamOf } from '../bench/facts.ts';
 import type { AgentAnswer, SiteWorld, World } from './methods.ts';
 import { stationCameraNamed } from './names.ts';
 import { narrowed, wrongSaid } from './problems.ts';
@@ -46,42 +40,22 @@ interface Listed {
   capture: CameraCapture;
 }
 
-/** The cameras a read found, by site and then by queue: what names one the station no longer records. */
-const remembered = new Map<string, Map<string, CaptureKnown & { label: string }>>();
-
-/** The sites with a format command on its way: one at a time a site, since an older station restarts every camera for one and the console cannot tell which it talks to. */
+/** The sites with a format command in flight: one at a time per site. */
 const busy = new Set<string>();
 
-/** Forgets every camera kept; for a test that starts from nothing. */
+/** Clears in-flight command state; for tests. */
 export function forgetCameras(): void {
-  remembered.clear();
   busy.clear();
 }
 
-/** A site's memory is its station's: the same id on another address is another station. */
-const memoryOf = (at: SiteWorld): Map<string, CaptureKnown & { label: string }> => {
-  const key = `${at.id}\n${at.label}`;
-  const kept = remembered.get(key) ?? new Map<string, CaptureKnown & { label: string }>();
-  remembered.set(key, kept);
-  return kept;
-};
-
-/** Every camera of a site whose frames are video, read from its queue, and those kept from earlier that the station records no longer. */
+/** Every video camera of a site, including disabled USB cameras reported on `usbvideo/rx`. */
 async function survey(at: SiteWorld): Promise<Listed[]> {
   const servos = at.servos();
-  const kept = memoryOf(at);
   const labels = new Map(at.station().cameras.map((camera) => [camera.key, camera.label]));
-  const recorded = servos.facts().cameras.filter((camera) => streamOf(camera) === 'video').map((camera) => camera.id);
-  const queues = [...recorded, ...[...kept.keys()].filter((queue) => !recorded.includes(queue))];
-  const driven = queues.find(isUsbCameraQueue);
-  const taken = driven === undefined ? null : await commandsTaken(servos, driven);
-  const captures = await Promise.all(queues.map((queue) => readCapture(servos, queue, taken, kept.get(queue) ?? null)));
-  return captures.map((capture) => {
+  const { cameras } = await readStationCaptures(servos);
+  return cameras.map((capture) => {
     const key = `camera:${capture.queue}`;
-    const label = labels.get(key) ?? kept.get(capture.queue)?.label ?? capture.product ?? key;
-    if (capture.commandable && capture.uniqueId !== null) {
-      kept.set(capture.queue, { uniqueId: capture.uniqueId, product: capture.product, offered: capture.offered, label });
-    }
+    const label = labels.get(key) ?? capture.product ?? capture.uniqueId ?? key;
     return { key, label, capture };
   });
 }
@@ -112,44 +86,55 @@ function cameraAsked(said: unknown, cameras: readonly Listed[], site: string): {
 
 const sizeSaid = (frame: { width: number; height: number }): string => `${frame.width}x${frame.height}`;
 
-/** What a camera does now, in words: what its frames are, or why it has none. */
+/** What a camera does now, in words: what it captures with, or why it does not. */
 function stateSaid(camera: CameraCapture): string {
   if (camera.problem !== null) {
     return `not read: ${camera.problem}`;
   }
   if (camera.state === 'capturing') {
+    const active = camera.activeFormat ? formatNamed(camera.offered, camera.activeFormat) : null;
     const frame = camera.frame;
+    if (active) {
+      return frame ? `capturing with ${active} (frames ${sizeSaid(frame)})` : `capturing with ${active}`;
+    }
     if (!frame) {
       return 'capturing';
     }
     const fits = formatsOfSize(camera.offered, frame).map((one) => one.name);
-    return `capturing, its frames ${sizeSaid(frame)}${fits.length === 0 ? '' : fits.length === 1 ? `, which is its ${fits[0]}` : `, which ${fits.length} of its formats give (${fits.join(', ')}): the frames do not say which`}`;
+    return `capturing, its frames ${sizeSaid(frame)}${fits.length === 0 ? '' : fits.length === 1 ? `, which is its ${fits[0]}` : `, which ${fits.length} of its formats give (${fits.join(', ')})`}`;
   }
   if (camera.state === 'starting') {
-    return 'starting: the station has found it, and its queue holds no frame after that yet';
+    return 'starting: the station has found it and is starting capture';
   }
   if (camera.disabled) {
-    return 'not captured, and read as disabled by a command: its queue ends with the camera gone, and the newest format command for it in the station\'s present run asked for no capture. This is inferred, since the station records nothing of a camera it has disabled, and an unplugged camera reads the same; cameras.format with "automatic" or one of its formats starts it again';
+    return 'disabled by a format command; cameras.format with "automatic" or one of its formats starts it again';
   }
   return camera.recorded
-    ? 'not capturing: its queue ends with a capture over or the camera gone, as it does for a moment while the station restarts a camera'
-    : 'not captured: the station records nothing of it now, and its queue ends with a capture over or the camera gone. It reads as unplugged, or as not found again after a restart';
+    ? 'not capturing: its capture ended or is switching formats'
+    : 'not capturing: connected on usbvideo/rx, waiting for a valid format command';
 }
 
-/** The newest command a camera was sent, in words. */
+/** The newest answered format command for a camera, in words. */
 function askedSaid(camera: CameraCapture): string {
   const asked = camera.asked;
   if (!asked) {
-    return 'none among the newest the station kept a copy of: it chooses the format itself unless an older one said otherwise';
+    return 'none in the station\'s present run: it chooses the format itself';
   }
-  return asked.mode === 'manual' ? `${asked.format ?? 'a format'}` : asked.mode === 'automatic' ? 'automatic, the station\'s own choice' : 'none, which stops its capture';
+  const target = asked.mode === 'manual' ? `${asked.format ?? 'a format'}` : asked.mode === 'automatic' ? "automatic, the station's own choice" : 'none, which stops its capture';
+  if (asked.outcome === 'success') {
+    return target;
+  }
+  return `${target} (${asked.outcome}${asked.error ? `: ${asked.error}` : ''})`;
 }
 
 function cameraLines(camera: Listed, all: readonly Listed[]): string[] {
   const capture = camera.capture;
   const head = `  ${nameOf(camera, all)}${capture.uniqueId ? ` (unique id ${capture.uniqueId})` : ''}: `;
   if (!capture.commandable) {
-    return [`${head}${stateSaid(capture)}; it is no camera of the station's usbvideo driver, and its format is not set from here`];
+    const why = isUsbCameraQueue(capture.queue)
+      ? 'this station has no usbvideo/rx queue, so live format control is not available'
+      : "it is no camera of the station's usbvideo driver, and its format is not set from here";
+    return [`${head}${stateSaid(capture)}; ${why}`];
   }
   return [
     `${head}${stateSaid(capture)}`,
@@ -171,7 +156,8 @@ function cameraGiven(camera: Listed, all: readonly Listed[]): Record<string, unk
     settable: capture.commandable,
     recorded: capture.recorded,
     state: capture.state,
-    disabledInferred: capture.disabled,
+    disabled: capture.disabled,
+    activeFormat: capture.activeFormat ? formatNamed(capture.offered, capture.activeFormat) : null,
     frame: capture.frame,
     lastCommand: capture.asked,
     formats: capture.offered.map((one) => ({ name: one.name, width: one.format.width, height: one.format.height, framesPerSecond: one.format.framesPerSecond })),
@@ -278,9 +264,7 @@ function wantedOf(camera: Listed, name: string, called: string): CaptureWanted |
  * has allowed. What the call names and asks is judged before that is asked:
  * a camera that is not there, or a format it does not offer, is said so
  * whether or not motion is allowed, since judging reads the station and
- * sends nothing. A manual format the camera does not offer is never sent:
- * the camera cannot capture with it, and an older station stops trying a
- * camera whose manual format matches none until it restarts.
+ * sends nothing.
  */
 async function setFormat(world: World, params: unknown, site?: string, timing?: CaptureTiming): Promise<AgentAnswer> {
   const at = world.site(site);
@@ -346,12 +330,12 @@ async function setFormat(world: World, params: unknown, site?: string, timing?: 
       camera: called,
       uniqueId: set.camera,
       asked: wanted.mode === 'manual' ? wanted.format.name : wanted.mode,
-      taken: set.taken,
       capturing: set.capturing,
+      format,
       frame: set.frame,
       asAsked: set.asAsked,
       waited: set.waited,
-      words: `${words}. This is what the camera's queue showed after the command, not an answer to it: the station writes none.${set.capturing ? '' : ' It has left the station\'s frames and the bench, as an unplugged camera does; cameras.list keeps it, and cameras.format with "automatic" or one of its formats starts it again.'}`,
+      words: `${words}.${set.capturing ? '' : ' cameras.list keeps it as disabled, and cameras.format with "automatic" or one of its formats starts it again.'}`,
       ...(receipt ? { receipt } : {}),
     });
   } finally {
@@ -362,8 +346,8 @@ async function setFormat(world: World, params: unknown, site?: string, timing?: 
 /**
  * The methods that read a site's cameras' formats or set one. The link sends
  * these here, as it does the lamps': both read the station, and a format
- * command waits for the camera's queue to change. `timing` is how long it
- * waits: its own, unless a test hurries a station of its own.
+ * command waits for the driver's answer on `usbvideo/rx`. `timing` is how
+ * long it waits: its own, unless a test hurries a station of its own.
  */
 export async function cameraCall(method: string, params: unknown, world: World, site?: string, timing?: CaptureTiming): Promise<AgentAnswer> {
   switch (method) {

@@ -115,6 +115,7 @@ export {
 } from './camera.js';
 export {
   CAPTURE_COMMANDS_TAKEN_QUEUE,
+  CAPTURE_EVENTS_QUEUE,
   captureCommandPack,
   captureFormatOf,
   captureFormatSaid,

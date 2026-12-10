@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { commands, frame, usbvideo, type CaptureFormat } from '@normacore/station-client';
 import type { CaptureTiming } from '../bench/capture.ts';
-import { NO_FACTS, type CameraFacts, type StationFacts } from '../bench/facts.ts';
+import { NO_FACTS, type CameraFacts, type QueueFacts, type StationFacts } from '../bench/facts.ts';
 import { fieldOf } from '../bench/field.ts';
 import { ChangeLog } from '../console/changes.ts';
 import { cameraCall, forgetCameras } from './cameras.ts';
@@ -16,48 +16,84 @@ const VGA = format({ width: 640, height: 480, frameIndex: 1 });
 const RAW = format({ fourcc: YUYV, index: 2, width: 640, height: 480, frameIndex: 1 });
 
 const QUEUE = '/7f3a/usbvideo/0123456789abcdef0123456789abcdef';
-const COPIES = '/7f3a/usbvideo/tx';
+const RX = '/7f3a/usbvideo/rx';
 const UNIQUE = '0c45:6366:SN0001';
 const RUN = 77;
 const TYPE = usbvideo.RxEnvelopeType;
 const QUICK: CaptureTiming = { pollMs: 1, replyMs: 40 };
 
-/** How the station under test takes a command: obeys it, copies it and does nothing (as one it refuses), or is not there to take it. */
-type Driver = 'obeys' | 'refuses' | 'away';
+/** How the station under test handles commands on `usbvideo/rx`. */
+type Driver = 'obeys' | 'rejects' | 'fails' | 'silent' | 'no-rx';
+
+interface StationOptions {
+  driver?: Driver;
+  startsIn?: CaptureFormat | null;
+  initiallyDisabled?: boolean;
+}
 
 /**
- * A site's station with one USB camera, capturing with the first format it
- * offers. A command written to it is taken as the station's `usbvideo`
- * driver was read to take one: copied to `usbvideo/tx` with its id, and
- * then, with no answer, the camera's queue closed and, for a format, the
- * camera found again and a capture started. Told to capture nothing, the
- * camera leaves the station's frames. `startsIn` has the station start in
- * a format of its own choosing whatever was asked.
+ * A site's station with one USB camera, reporting device lifecycle and command
+ * outcomes on `usbvideo/rx` as the `usbvideo` driver does.
  */
-function stationOf(offered: CaptureFormat[], allowed: boolean, driver: Driver = 'obeys', startsIn: CaptureFormat | null = null) {
+function stationOf(offered: CaptureFormat[], allowed: boolean, options: StationOptions = {}) {
+  const { driver = 'obeys', startsIn = null, initiallyDisabled = false } = options;
   const camera: CameraFacts = { id: QUEUE, device: '7f3a', type: 'QDT_USB_VIDEO_FRAMES', pointer: null };
-  const facts: StationFacts = { ...NO_FACTS, run: String(RUN), cameras: [camera] };
-  const queues = new Map<string, Uint8Array[]>([[QUEUE, []], [COPIES, []]]);
-  const write = (type: usbvideo.RxEnvelopeType, more: Record<string, unknown> = {}): void => {
+  const rxQueueFact: QueueFacts = { id: RX, type: 'QDT_USB_VIDEO_RX', state: 'read', error: null };
+  const facts: StationFacts = {
+    ...NO_FACTS,
+    run: String(RUN),
+    cameras: initiallyDisabled ? [] : [camera],
+    queues: driver === 'no-rx' ? [] : [rxQueueFact],
+  };
+  const queues = new Map<string, Uint8Array[]>([[QUEUE, []]]);
+  if (driver !== 'no-rx') {
+    queues.set(RX, []);
+  }
+  const writeVideo = (type: usbvideo.RxEnvelopeType, more: Record<string, unknown> = {}): void => {
     queues.get(QUEUE)!.push(usbvideo.RxEnvelope.encode(usbvideo.RxEnvelope.fromObject({ type, camera: { uniqueId: UNIQUE, product: 'Sample camera' }, stamp: { appStartId: RUN }, ...more })).finish());
   };
-  const capture = (with_: CaptureFormat): void => {
-    write(TYPE.ET_DEVICE_CONNECTED, { formats: offered });
-    write(TYPE.ET_DEVICE_RECORDING_START, { formats: [with_] });
-    write(TYPE.ET_CAPTURE_SESSION, { formats: offered });
-    const session = queues.get(QUEUE)!.length - 1;
-    write(TYPE.ET_FRAMES, { sessionPtr: Uint8Array.of(session), frames: { format: { width: with_.width, height: with_.height, kind: frame.FrameFormatKind.FF_VP8 }, framesData: [new Uint8Array(2000)], stamps: [{ appStartId: RUN }] } });
+  const writeRx = (type: usbvideo.RxEnvelopeType, more: Record<string, unknown> = {}): void => {
+    const list = queues.get(RX);
+    if (!list) {
+      return;
+    }
+    list.push(
+      usbvideo.RxEnvelope.encode(
+        usbvideo.RxEnvelope.fromObject({ type, queueId: QUEUE, camera: { uniqueId: UNIQUE, product: 'Sample camera' }, stamp: { appStartId: RUN }, ...more }),
+      ).finish(),
+    );
   };
-  capture(offered[0]!);
+  const capture = (with_: CaptureFormat): void => {
+    writeVideo(TYPE.ET_DEVICE_CONNECTED, { formats: offered });
+    writeVideo(TYPE.ET_DEVICE_RECORDING_START, { formats: [with_] });
+    writeRx(TYPE.ET_DEVICE_RECORDING_START, { formats: [with_] });
+    writeVideo(TYPE.ET_CAPTURE_SESSION, { formats: offered });
+    const session = queues.get(QUEUE)!.length - 1;
+    writeVideo(TYPE.ET_FRAMES, { sessionPtr: Uint8Array.of(session), frames: { format: { width: with_.width, height: with_.height, kind: frame.FrameFormatKind.FF_VP8 }, framesData: [new Uint8Array(2000)], stamps: [{ appStartId: RUN }] } });
+  };
+
+  writeRx(TYPE.ET_DEVICE_CONNECTED, { formats: offered });
+  if (initiallyDisabled) {
+    writeRx(TYPE.ET_DEVICE_DISABLED, { formats: offered });
+  } else {
+    capture(offered[0]!);
+  }
+
   const notes: string[] = [];
   const sent: usbvideo.Command[] = [];
+  let videoReads = 0;
   const station = {
     notes,
     sent,
     facts,
-    /** The camera pulled out: its queue closed, and the station's frames without it. */
+    videoReads: () => videoReads,
+    resetVideoReads: () => {
+      videoReads = 0;
+    },
+    /** The camera pulled out: disconnected on both queues, and gone from the station's frames. */
     unplug: () => {
-      write(TYPE.ET_DEVICE_DISCONNECTED, { formats: offered });
+      writeVideo(TYPE.ET_DEVICE_DISCONNECTED, { formats: offered });
+      writeRx(TYPE.ET_DEVICE_DISCONNECTED, { formats: offered });
       facts.cameras = [];
     },
     allowed: () => allowed,
@@ -69,30 +105,56 @@ function stationOf(offered: CaptureFormat[], allowed: boolean, driver: Driver = 
       const command = commands.StationCommandsPack.decode(packets[0]!).commands[0]!;
       const asked = usbvideo.Command.decode(command.body!);
       sent.push(asked);
-      if (driver === 'away') {
+      const txObj = { appStartId: RUN, commandId: command.commandId, targetCameraUniqueId: asked.targetCameraUniqueId, command: asked.toJSON() };
+      if (driver === 'silent' || driver === 'no-rx') {
         return [];
       }
-      queues.get(COPIES)!.push(usbvideo.TxEnvelope.encode(usbvideo.TxEnvelope.fromObject({ appStartId: RUN, commandId: command.commandId, targetCameraUniqueId: asked.targetCameraUniqueId, command: asked.toJSON() })).finish());
-      if (driver === 'refuses') {
+      if (driver === 'rejects') {
+        writeRx(TYPE.ET_COMMAND_REJECTED, { error: 'requested format is not available for this camera', command: txObj });
+        return [];
+      }
+      if (driver === 'fails') {
+        writeRx(TYPE.ET_COMMAND_FAILED, { error: 'capture ended without producing any frames', command: txObj });
         return [];
       }
       const mode = asked.setFormat!.mode;
       if (facts.cameras.length > 0) {
-        write(TYPE.ET_DEVICE_DISCONNECTED, { formats: offered });
+        writeVideo(TYPE.ET_DEVICE_DISCONNECTED, { formats: offered });
+        writeRx(TYPE.ET_DEVICE_RECORDING_END, { formats: [offered[0]!] });
       }
       if (mode === usbvideo.SetFormatMode.SET_FORMAT_MODE_NONE) {
         facts.cameras = [];
+        writeRx(TYPE.ET_DEVICE_DISABLED, { formats: offered });
+        writeRx(TYPE.ET_COMMAND_SUCCESS, { formats: [], command: txObj });
       } else {
         facts.cameras = [camera];
-        capture(startsIn ?? (mode === usbvideo.SetFormatMode.SET_FORMAT_MODE_MANUAL ? (asked.setFormat!.format as CaptureFormat) : offered[0]!));
+        const chosen = startsIn ?? (mode === usbvideo.SetFormatMode.SET_FORMAT_MODE_MANUAL ? (asked.setFormat!.format as CaptureFormat) : offered[0]!);
+        capture(chosen);
+        writeRx(TYPE.ET_COMMAND_SUCCESS, { formats: [chosen], command: txObj });
       }
       return [];
     },
     entriesAfter: async (queue: string, after: bigint | null) => {
-      const all = (queues.get(queue) ?? []).map((data, index) => ({ id: BigInt(index), data }));
+      if (queue === QUEUE) {
+        videoReads += 1;
+      }
+      const raw = queues.get(queue);
+      if (!raw) {
+        throw new Error(`queue not found: ${queue}`);
+      }
+      const all = raw.map((data, index) => ({ id: BigInt(index), data }));
       return after === null ? all.slice(-1) : all.filter((one) => one.id > after);
     },
-    tail: async (queue: string, most: number) => (queues.get(queue) ?? []).map((data, index) => ({ id: BigInt(index), data })).slice(-most),
+    tail: async (queue: string, most: number) => {
+      if (queue === QUEUE) {
+        videoReads += 1;
+      }
+      const raw = queues.get(queue);
+      if (!raw) {
+        throw new Error(`queue not found: ${queue}`);
+      }
+      return raw.map((data, index) => ({ id: BigInt(index), data })).slice(-most);
+    },
     entry: async (queue: string, id: bigint) => ({ id, data: queues.get(queue)![Number(id)]! }),
     note: (text: string) => {
       notes.push(text);
@@ -151,18 +213,18 @@ describe('cameras.list', () => {
     expect(said.words).toBe(
       [
         'site bench-a (bench-a.lan): motion off; station connected; readings 120 ms old; 1 camera',
-        `  Camera 1 (unique id ${UNIQUE}): capturing, its frames 1280x720, which is its MJPG 1280x720 30 fps`,
-        "    last format command in the station's present run: none among the newest the station kept a copy of: it chooses the format itself unless an older one said otherwise",
+        `  Camera 1 (unique id ${UNIQUE}): capturing with MJPG 1280x720 30 fps (frames 1280x720)`,
+        "    last format command in the station's present run: none in the station's present run: it chooses the format itself",
         '    its formats: MJPG 1280x720 30 fps, MJPG 640x480 30 fps',
         'Nothing is wrong with the cameras on the console.',
       ].join('\n'),
     );
   });
 
-  it('does not guess which of two formats of one size a camera captures with, and gives each camera beside the words in full', async () => {
+  it('reports the exact active format from usbvideo/rx even when two formats share a size, and gives full fields', async () => {
     const world = worldOf([siteOf('bench-a', stationOf([VGA, RAW, HD], true))]);
     const said = result(await cameraCall('cameras.list', { camera: UNIQUE, detail: 'full' }, world));
-    expect(said.words).toContain('its frames 640x480, which 2 of its formats give (MJPG 640x480 30 fps, YUYV 640x480 30 fps): the frames do not say which');
+    expect(said.words).toContain('capturing with MJPG 640x480 30 fps (frames 640x480)');
     expect(said.sites[0].cameras).toEqual([
       expect.objectContaining({
         camera: 'Camera 1',
@@ -171,13 +233,31 @@ describe('cameras.list', () => {
         settable: true,
         recorded: true,
         state: 'capturing',
-        disabledInferred: false,
+        disabled: false,
+        activeFormat: 'MJPG 640x480 30 fps',
         frame: { width: 640, height: 480 },
         lastCommand: null,
         formatsOfFrameSize: ['MJPG 640x480 30 fps', 'YUYV 640x480 30 fps'],
       }),
     ]);
     expect(said.sites[0].cameras[0].formats.map((one: { name: string }) => one.name)).toEqual(['MJPG 640x480 30 fps', 'YUYV 640x480 30 fps', 'MJPG 1280x720 30 fps']);
+  });
+
+  it('discovers a camera that was disabled before this console connected via usbvideo/rx', async () => {
+    const station = stationOf([HD, VGA], true, { initiallyDisabled: true });
+    const world = worldOf([siteOf('bench-a', station)]);
+    const said = result(await cameraCall('cameras.list', { detail: 'full' }, world));
+    expect(said.sites[0].cameras).toEqual([
+      expect.objectContaining({
+        uniqueId: UNIQUE,
+        queue: QUEUE,
+        settable: true,
+        recorded: false,
+        state: 'stopped',
+        disabled: true,
+      }),
+    ]);
+    expect(said.words).toContain('disabled by a format command');
   });
 
   it('refuses a camera that is not there with those there are', async () => {
@@ -206,26 +286,29 @@ describe('cameras.format', () => {
     expect(station.sent).toEqual([]);
   });
 
-  it('sends the format with every field the camera offered it with, and reports the one the station started in', async () => {
+  it('sends the format with every field offered, waits on usbvideo/rx without reading video frames, and reports the station\'s answer', async () => {
     const station = stationOf([HD, VGA], true);
     const world = worldOf([siteOf('bench-a', station)]);
+    // Warm up list, then measure video reads during format change.
+    result(await cameraCall('cameras.list', null, world));
+    station.resetVideoReads();
     const set = result(await cameraCall('cameras.format', { camera: 'Camera 1', format: 'mjpg 640x480 30 fps' }, world, undefined, QUICK));
     expect(station.sent).toHaveLength(1);
     expect(station.sent[0]!.targetCameraUniqueId).toBe(UNIQUE);
     expect(station.sent[0]!.setFormat!.mode).toBe(usbvideo.SetFormatMode.SET_FORMAT_MODE_MANUAL);
     expect(station.sent[0]!.setFormat!.format).toMatchObject({ fourcc: MJPG, index: 1, width: 640, height: 480, framesPerSecond: 30, frameIndex: 1 });
     expect([...station.sent[0]!.setFormat!.format!.guid!]).toEqual([7, 7]);
-    expect(set).toMatchObject({ site: 'bench-a', camera: 'Camera 1', uniqueId: UNIQUE, asked: 'MJPG 640x480 30 fps', taken: true, capturing: true, frame: { width: 640, height: 480 }, asAsked: true });
-    expect(set.words).toBe(
-      "Camera 1 captures with MJPG 640x480 30 fps: its capture was started again after the command. This is what the camera's queue showed after the command, not an answer to it: the station writes none.",
-    );
+    expect(set).toMatchObject({ site: 'bench-a', camera: 'Camera 1', uniqueId: UNIQUE, asked: 'MJPG 640x480 30 fps', capturing: true, format: 'MJPG 640x480 30 fps', frame: { width: 640, height: 480 }, asAsked: true });
+    expect(set.words).toBe('Camera 1 captures with MJPG 640x480 30 fps.');
     expect(set.receipt.changed).toEqual([{ site: 'bench-a', camera: 'Camera 1', said: 'the station started its capture again with MJPG 640x480 30 fps' }]);
     expect(set.waited.entries).toBeGreaterThan(0);
+    // Only the initial survey read the video head once; waiting read usbvideo/rx alone.
+    expect(station.videoReads()).toBe(1);
     expect(station.notes).toEqual(['agent set the format of camera Camera 1: mjpg 640x480 30 fps']);
   });
 
   it('says so where the station started in another format than the one asked', async () => {
-    const world = worldOf([siteOf('bench-a', stationOf([HD, VGA], true, 'obeys', HD))]);
+    const world = worldOf([siteOf('bench-a', stationOf([HD, VGA], true, { startsIn: HD }))]);
     const set = result(await cameraCall('cameras.format', { format: 'MJPG 640x480 30 fps' }, world, undefined, QUICK));
     expect(set).toMatchObject({ asAsked: false, frame: { width: 1280, height: 720 } });
     expect(set.words).toContain('Camera 1 captures with MJPG 1280x720 30 fps, not MJPG 640x480 30 fps as asked');
@@ -242,61 +325,84 @@ describe('cameras.format', () => {
     expect(listed.words).toContain("last format command in the station's present run: automatic, the station's own choice");
   });
 
-  it('disables a camera with "none", keeps it listed as disabled by inference, and starts it again by its unique id', async () => {
+  it('disables a camera with "none", lists it as disabled from usbvideo/rx, and starts it again by its unique id', async () => {
     const station = stationOf([HD, VGA], true);
     const world = worldOf([siteOf('bench-a', station)]);
     const off = result(await cameraCall('cameras.format', { format: 'none' }, world, undefined, QUICK));
     expect(station.sent[0]!.setFormat).toMatchObject({ mode: usbvideo.SetFormatMode.SET_FORMAT_MODE_NONE });
-    expect(off).toMatchObject({ asked: 'none', taken: true, capturing: false, frame: null });
-    expect(off.words).toContain('Camera 1 is no longer captured: its queue was closed after the command');
+    expect(off).toMatchObject({ asked: 'none', capturing: false, format: null, frame: null });
+    expect(off.words).toContain('Camera 1 is now disabled: the station stopped its capture');
     expect(off.words).toContain('cameras.format with "automatic" or one of its formats starts it again');
     expect(off.receipt.changed[0].said).toBe('the station stopped capturing it');
 
-    // The station's frames no longer have the camera: it is listed from what was read of it before.
     expect(station.facts().cameras).toEqual([]);
     const listed = result(await cameraCall('cameras.list', { detail: 'full' }, world));
-    expect(listed.sites[0].cameras[0]).toMatchObject({ uniqueId: UNIQUE, recorded: false, state: 'stopped', disabledInferred: true, lastCommand: { mode: 'none', format: null } });
-    expect(listed.words).toContain('not captured, and read as disabled by a command');
-    expect(listed.words).toContain('This is inferred');
-    expect(listed.words).toContain('an unplugged camera reads the same');
+    expect(listed.sites[0].cameras[0]).toMatchObject({
+      uniqueId: UNIQUE,
+      recorded: false,
+      state: 'stopped',
+      disabled: true,
+      lastCommand: { mode: 'none', format: null, outcome: 'success', error: null },
+    });
+    expect(listed.words).toContain('disabled by a format command');
 
-    expect(refusal(await cameraCall('cameras.format', { format: 'none' }, world, undefined, QUICK))).toContain('reads as disabled already');
+    expect(refusal(await cameraCall('cameras.format', { format: 'none' }, world, undefined, QUICK))).toContain('is disabled already');
     expect(station.sent).toHaveLength(1);
 
     const on = result(await cameraCall('cameras.format', { camera: UNIQUE, format: 'MJPG 640x480 30 fps' }, world, undefined, QUICK));
     expect(on).toMatchObject({ capturing: true, asAsked: true, frame: { width: 640, height: 480 } });
-    expect(result(await cameraCall('cameras.list', null, world)).words).toContain('capturing, its frames 640x480');
+    expect(result(await cameraCall('cameras.list', null, world)).words).toContain('capturing with MJPG 640x480 30 fps');
   });
 
-  it('says a command the station took and did nothing about as that, and not as a rejection', async () => {
-    const station = stationOf([HD, VGA], true, 'refuses');
+  it('reports an explicit rejection from usbvideo/rx with its reason', async () => {
+    const station = stationOf([HD, VGA], true, { driver: 'rejects' });
     const world = worldOf([siteOf('bench-a', station)]);
     const said = refusal(await cameraCall('cameras.format', { format: 'MJPG 640x480 30 fps' }, world, undefined, QUICK));
-    expect(said).toContain("the station took the command off its queue; the camera's queue showed no change in");
-    expect(said).toContain('one it refused and one it is slow with read the same');
-    expect(said).not.toContain('nothing was sent');
+    expect(said).toBe('the station rejected the format command: requested format is not available for this camera');
     expect(station.sent).toHaveLength(1);
   });
 
-  it('says so where not even the station\'s copy of the command was read', async () => {
-    const world = worldOf([siteOf('bench-a', stationOf([HD], true, 'away'))]);
-    expect(refusal(await cameraCall('cameras.format', { format: 'automatic' }, world, undefined, QUICK))).toContain("the command was sent, and the driver's copy of it was not read on usbvideo/tx");
+  it('reports an explicit failure from usbvideo/rx with its reason', async () => {
+    const station = stationOf([HD, VGA], true, { driver: 'fails' });
+    const world = worldOf([siteOf('bench-a', station)]);
+    const said = refusal(await cameraCall('cameras.format', { format: 'MJPG 640x480 30 fps' }, world, undefined, QUICK));
+    expect(said).toBe('the station failed to apply the format command: capture ended without producing any frames');
+    expect(station.sent).toHaveLength(1);
   });
 
-  it('sends nothing to a camera that reads as unplugged', async () => {
+  it('reports a timeout when no answer arrives on usbvideo/rx', async () => {
+    const station = stationOf([HD], true, { driver: 'silent' });
+    const world = worldOf([siteOf('bench-a', station)]);
+    const said = refusal(await cameraCall('cameras.format', { format: 'automatic' }, world, undefined, QUICK));
+    expect(said).toContain('the command was sent, and the station did not answer it on usbvideo/rx within');
+    expect(station.sent).toHaveLength(1);
+  });
+
+  it('refuses with nothing sent when the station has no usbvideo/rx queue', async () => {
+    const station = stationOf([HD, VGA], true, { driver: 'no-rx' });
+    const world = worldOf([siteOf('bench-a', station)]);
+    const listed = result(await cameraCall('cameras.list', { detail: 'full' }, world));
+    expect(listed.sites[0].cameras[0]).toMatchObject({ settable: false, state: 'capturing' });
+    expect(listed.words).toContain('this station has no usbvideo/rx queue');
+    expect(refusal(await cameraCall('cameras.format', { format: 'automatic' }, world, undefined, QUICK))).toContain('this station has no usbvideo/rx queue');
+    expect(station.sent).toEqual([]);
+  });
+
+  it('drops an unplugged camera from the list once usbvideo/rx reports disconnected', async () => {
     const station = stationOf([HD], true);
     const world = worldOf([siteOf('bench-a', station)]);
     result(await cameraCall('cameras.list', null, world));
     station.unplug();
-    const listed = result(await cameraCall('cameras.list', null, world));
-    expect(listed.words).toContain('not captured: the station records nothing of it now');
-    expect(refusal(await cameraCall('cameras.format', { camera: UNIQUE, format: 'automatic' }, world, undefined, QUICK))).toContain('it reads as unplugged');
+    const listed = result(await cameraCall('cameras.list', { detail: 'full' }, world));
+    expect(listed.sites[0].cameras).toEqual([]);
+    expect(refusal(await cameraCall('cameras.format', { camera: UNIQUE, format: 'automatic' }, world, undefined, QUICK))).toContain('there is no station camera');
     expect(station.sent).toEqual([]);
   });
 
   it('has nothing to set on a camera the usbvideo driver does not record', async () => {
     const station = stationOf([HD], true);
     station.facts().cameras = [{ id: '/7f3a/video/ov5647', device: '7f3a', type: 'QDT_USB_VIDEO_FRAMES', pointer: null }];
+    station.facts().queues = [];
     const world = worldOf([siteOf('bench-a', station)]);
     expect(result(await cameraCall('cameras.list', null, world)).words).toContain("it is no camera of the station's usbvideo driver, and its format is not set from here");
     expect(refusal(await cameraCall('cameras.format', { format: 'automatic' }, world, undefined, QUICK))).toContain("is no queue of the station's usbvideo driver");

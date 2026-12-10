@@ -1719,7 +1719,7 @@ test('an agent reads a USB camera\'s formats, and sets, stops and starts its cap
     const says = (answer: Answer): string => answer.content[0]?.text ?? '';
     const jsonOf = (answer: Answer): Record<string, any> => jsonIn(says(answer));
     const CAMERA = 'usb-0c45:6366-SN0001';
-    type Camera = { camera: string; uniqueId: string | null; settable: boolean; recorded: boolean; state: string; disabledInferred: boolean; frame: { width: number; height: number } | null; lastCommand: { mode: string; format: string | null } | null; formats: { name: string }[] };
+    type Camera = { camera: string; uniqueId: string | null; settable: boolean; recorded: boolean; state: string; disabled: boolean; activeFormat: string | null; frame: { width: number; height: number } | null; lastCommand: { mode: string; format: string | null; outcome: string; error: string | null } | null; formats: { name: string }[] };
     type Listed = { sites: { id: string; motion: string; cameras: Camera[] }[] };
     const cameraNow = async (): Promise<Camera | undefined> => (jsonOf(await call('cameras_list', FULL)) as Listed).sites[0]?.cameras.find((one) => one.uniqueId === CAMERA);
 
@@ -1728,7 +1728,7 @@ test('an agent reads a USB camera\'s formats, and sets, stops and starts its cap
     const listed = await call('cameras_list', FULL);
     const before = (jsonOf(listed) as Listed).sites[0]!;
     const site = before.id;
-    expect(before.cameras.find((one) => one.uniqueId === CAMERA)).toMatchObject({ settable: true, recorded: true, frame: { width: 1280, height: 720 }, lastCommand: null, disabledInferred: false });
+    expect(before.cameras.find((one) => one.uniqueId === CAMERA)).toMatchObject({ settable: true, recorded: true, frame: { width: 1280, height: 720 }, activeFormat: 'MJPG 1280x720 30 fps', lastCommand: null, disabled: false });
     expect(before.cameras.find((one) => one.uniqueId === CAMERA)!.formats.map((one) => one.name)).toEqual(['MJPG 1280x720 30 fps', 'MJPG 640x480 30 fps', 'YUYV 640x480 30 fps']);
     // The sample station's other camera is no USB camera's queue, and has no format to set.
     expect(before.cameras.filter((one) => !one.settable).length).toBe(1);
@@ -1749,26 +1749,25 @@ test('an agent reads a USB camera\'s formats, and sets, stops and starts its cap
     await page.locator(`[data-site="${site}"]`).getByRole('button', { name: 'Confirm allow motion' }).click();
     await expect(page.locator(`[data-site="${site}"]`).getByRole('button', { name: 'Motion allowed, turn off' })).toBeVisible();
 
-    // Another format: the answer is what the camera's queue showed, with the format the station started in.
+    // Another format: the station answers on usbvideo/rx with the format it started in.
     const smaller = await call('cameras_format', { site, camera: CAMERA, format: 'MJPG 640x480 30 fps' });
     expect(smaller.isError, says(smaller)).toBeFalsy();
-    expect(jsonOf(smaller)).toMatchObject({ site, uniqueId: CAMERA, asked: 'MJPG 640x480 30 fps', taken: true, capturing: true, asAsked: true, frame: { width: 640, height: 480 } });
+    expect(jsonOf(smaller)).toMatchObject({ site, uniqueId: CAMERA, asked: 'MJPG 640x480 30 fps', capturing: true, format: 'MJPG 640x480 30 fps', asAsked: true, frame: { width: 640, height: 480 } });
     expect(says(smaller)).toContain('captures with MJPG 640x480 30 fps');
-    expect(says(smaller)).toContain('not an answer to it: the station writes none');
     expect(typeof jsonOf(smaller).receipt?.change).toBe('number');
     await expect.poll(async () => (await cameraNow())?.frame?.width, { timeout: 10_000 }).toBe(640);
-    expect((await cameraNow())!.lastCommand).toEqual({ mode: 'manual', format: 'MJPG 640x480 30 fps' });
+    expect((await cameraNow())!.lastCommand).toEqual({ mode: 'manual', format: 'MJPG 640x480 30 fps', outcome: 'success', error: null });
 
-    // None: the camera leaves the station's frames, and stays listed, as disabled by inference.
+    // None: the camera leaves the station's frames, and usbvideo/rx reports it as disabled.
     const off = await call('cameras_format', { site, camera: CAMERA, format: 'none' });
     expect(off.isError, says(off)).toBeFalsy();
-    expect(jsonOf(off)).toMatchObject({ asked: 'none', taken: true, capturing: false });
-    await expect.poll(async () => (await cameraNow())?.disabledInferred, { timeout: 10_000 }).toBe(true);
-    expect((await cameraNow())!).toMatchObject({ recorded: false, state: 'stopped', lastCommand: { mode: 'none' } });
-    expect(says(await call('cameras_list', { site, camera: CAMERA }))).toContain('read as disabled by a command');
+    expect(jsonOf(off)).toMatchObject({ asked: 'none', capturing: false });
+    await expect.poll(async () => (await cameraNow())?.disabled, { timeout: 10_000 }).toBe(true);
+    expect((await cameraNow())!).toMatchObject({ recorded: false, state: 'stopped', lastCommand: { mode: 'none', outcome: 'success' } });
+    expect(says(await call('cameras_list', { site, camera: CAMERA }))).toContain('disabled by a format command');
     const offTwice = await call('cameras_format', { site, camera: CAMERA, format: 'none' });
     expect(offTwice.isError).toBe(true);
-    expect(says(offTwice)).toContain('reads as disabled already');
+    expect(says(offTwice)).toContain('is disabled already');
 
     // The station's own choice starts it again, named by its unique id: the bench no longer has it to name.
     const on = await call('cameras_format', { site, camera: CAMERA, format: 'automatic' });

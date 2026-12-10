@@ -380,20 +380,20 @@ sets it: `{ "camera": "Camera 1", "format": "MJPG 1280x720 30 fps" }` is one of
 its formats by name, `"automatic"` leaves the choice to the station, and
 `"none"` stops the camera's capture until it is set again.
 
-It is a command to the station, behind the same **Motion** switch as a move.
-Three things about it are the station's doing, and the console says each:
+It is a command to the station, behind the same **Motion** switch as a move,
+backed by the `usbvideo` driver's `usbvideo/rx` control queue:
 
-- **The station writes no answer to the command.** The console reports that the
-  station took it off its queue, and then what the camera's own queue showed:
-  a capture started again, with its format, or the queue closed. That is an
-  observation, not tied to the command; a station that refused the command and
-  one that is slow read the same.
-- **A format change restarts the camera** for a few seconds, and on an older
-  station every camera of that station.
-- **A disabled camera looks unplugged.** It leaves the station's frames, the
-  bench and its panel, and the station records nothing that says why. The
-  console says it is disabled as an inference, and keeps it listed, so that it
-  can be started again, for as long as the console runs.
+- **Explicit answers on `usbvideo/rx`.** The driver answers each command by
+  `command_id` (`ET_COMMAND_SUCCESS`, `ET_COMMAND_REJECTED`, or
+  `ET_COMMAND_FAILED`), so the console waits on `usbvideo/rx` without reading
+  video frames. Stations without a `usbvideo/rx` queue list cameras for reading
+  only and refuse `cameras.format` before sending anything.
+- **Per-camera restart.** A format change restarts only the targeted camera for
+  a moment without interrupting other cameras on the station.
+- **Explicit disabled state.** Setting `"none"` stops the camera's capture and
+  publishes `ET_DEVICE_DISABLED` with its offered formats on `usbvideo/rx`, so
+  `cameras.list` keeps showing it as disabled (even after reconnecting) until it
+  is started again or the station restarts.
 
 ## Develop
 

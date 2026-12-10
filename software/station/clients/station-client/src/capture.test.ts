@@ -54,7 +54,18 @@ describe('an entry of a camera\'s queue', () => {
       sessionPtr: Uint8Array.of(0x05, 0x01),
       frames: { format: { width: 640, height: 480, kind: frame.FrameFormatKind.FF_VP8 }, framesData: [new Uint8Array(4096)], stamps: [{ appStartId: 77 }] },
     })).finish();
-    expect(readCaptureEntry(data)).toEqual({ kind: 'frames', uniqueId: 'cam-1', product: 'Sample camera', formats: [], frame: { width: 640, height: 480 }, sessionId: 261n, appStartId: 77n, error: '' });
+    expect(readCaptureEntry(data)).toEqual({
+      kind: 'frames',
+      uniqueId: 'cam-1',
+      product: 'Sample camera',
+      queueId: null,
+      formats: [],
+      frame: { width: 640, height: 480 },
+      sessionId: 261n,
+      appStartId: 77n,
+      command: null,
+      error: '',
+    });
   });
 
   it('says what a capture started in, and a camera gone with what it offered', () => {
@@ -62,5 +73,44 @@ describe('an entry of a camera\'s queue', () => {
     const entry = (type: usbvideo.RxEnvelopeType, formats: CaptureFormat[]): Uint8Array => usbvideo.RxEnvelope.encode(usbvideo.RxEnvelope.fromObject({ type, camera: { uniqueId: 'cam-1' }, formats, stamp: { appStartId: 3 } })).finish();
     expect(readCaptureEntry(entry(usbvideo.RxEnvelopeType.ET_DEVICE_RECORDING_START, [offered[1]!]))).toMatchObject({ kind: 'started', formats: [offered[1]], appStartId: 3n });
     expect(readCaptureEntry(entry(usbvideo.RxEnvelopeType.ET_DEVICE_DISCONNECTED, offered))).toMatchObject({ kind: 'disconnected', formats: offered });
+  });
+
+  it('reads usbvideo/rx disabled and command-result entries with queueId and command details', () => {
+    const offered = [format()];
+    const disabled = usbvideo.RxEnvelope.encode(usbvideo.RxEnvelope.fromObject({
+      type: usbvideo.RxEnvelopeType.ET_DEVICE_DISABLED,
+      queueId: '/7f3a/usbvideo/0123456789abcdef0123456789abcdef',
+      camera: { uniqueId: 'cam-1', product: 'WebCam' },
+      formats: offered,
+      stamp: { appStartId: 9 },
+    })).finish();
+    expect(readCaptureEntry(disabled)).toMatchObject({
+      kind: 'disabled',
+      queueId: '/7f3a/usbvideo/0123456789abcdef0123456789abcdef',
+      uniqueId: 'cam-1',
+      product: 'WebCam',
+      formats: offered,
+      appStartId: 9n,
+      command: null,
+    });
+
+    const rejected = usbvideo.RxEnvelope.encode(usbvideo.RxEnvelope.fromObject({
+      type: usbvideo.RxEnvelopeType.ET_COMMAND_REJECTED,
+      queueId: '/7f3a/usbvideo/0123456789abcdef0123456789abcdef',
+      camera: { uniqueId: 'cam-1' },
+      error: 'requested format is not available for this camera',
+      command: {
+        appStartId: 9,
+        commandId: Uint8Array.of(0xde, 0xad),
+        targetCameraUniqueId: 'cam-1',
+        command: { targetCameraUniqueId: 'cam-1', setFormat: { mode: usbvideo.SetFormatMode.SET_FORMAT_MODE_MANUAL, format: format() } },
+      },
+      stamp: { appStartId: 9 },
+    })).finish();
+    expect(readCaptureEntry(rejected)).toMatchObject({
+      kind: 'command_rejected',
+      error: 'requested format is not available for this camera',
+      command: { commandId: 'dead', camera: 'cam-1', mode: 'manual', appStartId: 9n },
+    });
   });
 });

@@ -7,7 +7,7 @@ import { FakeSocket } from '@normacore/station-client/testing';
 import { StationClient, captureCommandPack, commands, drivers, extractSignals, inference, normfs, normvla, st3215, wifi_lamp, type CaptureAsked } from '@normacore/station-client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readFacts } from '../src/bench/facts.ts';
-import { besideCamera, commandsTaken, isUsbCameraQueue, readCapture, type CameraCapture, type CaptureStation } from '../src/bench/capture.ts';
+import { besideCamera, isUsbCameraQueue, readStationCaptures, type CameraCapture, type CaptureStation } from '../src/bench/capture.ts';
 import { lampCommandsQueue, lightPack } from '../src/bench/lamp.ts';
 import lampUrdf from '../../../../../hardware/lamp/simulation/nc_lamp.urdf?raw';
 import { Bench } from '../src/bench/bench.ts';
@@ -247,10 +247,9 @@ describe('the rich station\'s USB camera', () => {
     };
     step();
     const queue = facts.cameras.find((camera) => isUsbCameraQueue(camera.id))!.id;
-    let known: CameraCapture | null = null;
     const camera = async (): Promise<CameraCapture> => {
-      known = await readCapture(world, queue, await commandsTaken(world, queue), known);
-      return known;
+      const { cameras } = await readStationCaptures(world);
+      return cameras.find((one) => one.queue === queue)!;
     };
     const send = (wanted: CaptureAsked, id: number): void => {
       rich.station.append(besideCamera(queue, 'commands'), captureCommandPack('usb-0c45:6366-SN0001', wanted, Uint8Array.of(id)));
@@ -258,49 +257,49 @@ describe('the rich station\'s USB camera', () => {
     return { rich, step, camera, send, recorded: (): boolean => facts.cameras.some((one) => one.id === queue) };
   };
 
-  it('captures by the station\'s choice, restarts in a format it is sent, and leaves the frames when told to capture nothing', async () => {
+  it('captures by the station\'s choice, restarts in a format it is sent, and reports disabled on usbvideo/rx for none', async () => {
     const { step, camera, send, recorded } = started();
     const first = await camera();
     expect(first).toMatchObject({ recorded: true, commandable: true, uniqueId: 'usb-0c45:6366-SN0001', state: 'capturing', frame: { width: 1280, height: 720 }, asked: null, disabled: false });
     expect(first.offered.map((one) => one.name)).toEqual(['MJPG 1280x720 30 fps', 'MJPG 640x480 30 fps', 'YUYV 640x480 30 fps']);
 
-    // A format it offers: the camera is away a moment, and back in that format; the copy of the command says what was asked.
+    // A format it offers: the camera is away a moment, and back in that format with command_success on usbvideo/rx.
     send({ mode: 'manual', format: first.offered[1]!.format }, 1);
     step();
     expect(recorded()).toBe(false);
     expect(await camera()).toMatchObject({ recorded: false, state: 'stopped', disabled: false });
     step(12);
-    expect(await camera()).toMatchObject({ recorded: true, state: 'capturing', frame: { width: 640, height: 480 }, asked: { mode: 'manual', format: 'MJPG 640x480 30 fps' } });
+    expect(await camera()).toMatchObject({ recorded: true, state: 'capturing', frame: { width: 640, height: 480 }, asked: { mode: 'manual', format: 'MJPG 640x480 30 fps', outcome: 'success', error: null } });
 
-    // Nothing: it leaves the frames for good, and all that says why is the copy of the command.
+    // Nothing: it leaves the frames and reports disabled + command_success on usbvideo/rx.
     send({ mode: 'none' }, 2);
     step(12);
-    expect(await camera()).toMatchObject({ recorded: false, state: 'stopped', disabled: true, asked: { mode: 'none', format: null } });
+    expect(await camera()).toMatchObject({ recorded: false, state: 'stopped', disabled: true, asked: { mode: 'none', format: null, outcome: 'success', error: null } });
 
     // The station's choice again starts it where it began.
     send({ mode: 'automatic' }, 3);
     step(12);
-    expect(await camera()).toMatchObject({ recorded: true, state: 'capturing', frame: { width: 1280, height: 720 }, asked: { mode: 'automatic', format: null }, disabled: false });
+    expect(await camera()).toMatchObject({ recorded: true, state: 'capturing', frame: { width: 1280, height: 720 }, asked: { mode: 'automatic', format: null, outcome: 'success', error: null }, disabled: false });
   });
 
-  it('copies a command it refuses and does nothing more, and waits after an unmatched manual format until another command starts it again', async () => {
+  it('reports rejected commands on usbvideo/rx and recovers after an unmatched manual format', async () => {
     const { rich, step, camera, send } = started();
     const first = await camera();
     const copies = (): number => rich.station.count(besideCamera(first.queue, 'usbvideo/tx'));
-    // A fourcc the driver does not capture is refused without a word: the copy is all there is.
+    // A fourcc the driver does not capture is rejected immediately on usbvideo/rx.
     send({ mode: 'manual', format: { ...first.offered[0]!.format, fourcc: 0x48323634 } }, 4);
     step(12);
     expect(copies()).toBe(1);
-    expect(await camera()).toMatchObject({ recorded: true, state: 'capturing', frame: { width: 1280, height: 720 } });
+    expect(await camera()).toMatchObject({ recorded: true, state: 'capturing', frame: { width: 1280, height: 720 }, asked: { outcome: 'rejected' } });
 
-    // A size it does not offer stops its capture until a later command chooses an available format again.
+    // A size it does not offer stops its capture and reports rejected on usbvideo/rx until another command arrives.
     send({ mode: 'manual', format: { ...first.offered[0]!.format, width: 1920, height: 1080 } }, 5);
     step(12);
-    expect(await camera()).toMatchObject({ recorded: false, state: 'stopped' });
+    expect(await camera()).toMatchObject({ recorded: false, state: 'stopped', asked: { outcome: 'rejected' } });
     send({ mode: 'automatic' }, 6);
     step(12);
     expect(copies()).toBe(3);
-    expect(await camera()).toMatchObject({ recorded: true, state: 'capturing', frame: { width: 1280, height: 720 } });
+    expect(await camera()).toMatchObject({ recorded: true, state: 'capturing', frame: { width: 1280, height: 720 }, asked: { mode: 'automatic', outcome: 'success' } });
   });
 });
 

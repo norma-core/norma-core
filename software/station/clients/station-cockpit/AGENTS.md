@@ -1099,67 +1099,41 @@ the station's configuration writes it.
 ### Camera formats
 
 A USB camera captures with one of the formats it offers, and the station's
-`usbvideo` driver takes a command that says which: one of them, its own
-choice, or none. `cameras.list` reads it and `cameras.format` sets it. What
-is below was read from the driver (`software/drivers/usbvideo/src/pipeline.rs`)
-and is its behaviour, not a contract: read it again before trusting any of it.
+`usbvideo` driver takes `STC_USB_VIDEO_COMMAND` on `commands`, copies it to
+`usbvideo/tx`, and publishes camera lifecycle events and per-command results on
+`usbvideo/rx` (`QDT_USB_VIDEO_RX`, Passive pool in `station`). `cameras.list`
+reads it and `cameras.format` sets it.
 
-- **The driver writes no answer to a format command.** The protocol names
-  `ET_COMMAND` and its outcomes, and no code writes them. The driver copies
-  each command, with its id, to `usbvideo/tx` as it takes it, before judging
-  it; one it refuses is a line in the station's log. So `setCapture`
-  (`src/bench/capture.ts`) confirms nothing by id but that the command was
-  taken (`taken`). The outcome is what the camera's own queue is written
-  next: `ET_DEVICE_DISCONNECTED`, then for a format `ET_DEVICE_RECORDING_START`
-  with the format the station started in, then a frame; for none, the
-  disconnect alone. It waits `replyMs` (12 s), and a queue that shows no such
-  change is said as that: a command refused and a station slow read the same.
-  Do not word it as a rejection, and do not report what was asked as what is.
+- **No `usbvideo/rx` queue, no live format control.** Stations without
+  `usbvideo/rx` still list their video cameras in `cameras.list` (`settable:
+  false`), and `cameras.format` refuses before sending anything.
+- **Per-command answers on `usbvideo/rx`.** The driver publishes
+  `ET_COMMAND_SUCCESS` (once a frame lands for `auto`/`manual`, or once capture
+  stops for `none`), `ET_COMMAND_REJECTED` (malformed command, unknown camera,
+  unsupported fourcc, or unmatched manual format), or `ET_COMMAND_FAILED`
+  (capture error, superseded, or driver stop), keyed by `command_id`.
+  `setCapture` (`src/bench/capture.ts`) polls only `usbvideo/rx` (up to
+  `replyMs`, 12 s) and never reads video frames while waiting.
 - **A manual format is one the camera offers, or it is not sent.** The driver
   matches a manual format on every field (`sameCaptureFormat` in
-  station-client mirrors its `same_camera_format`): a camera whose manual
-  format matches none waits without capturing until another command, and on
-  an older station is given up on until the station restarts. The console
-  cannot tell which station it talks to, so `cameras.format` takes a format
-  only by the name `cameras.list` gave it, and sends the offered format
-  itself, never one built from a size.
-- **A format command restarts the camera, and on an older station every
-  camera of the station**, since an older driver stops all its streams for
-  one. Each restarted camera leaves the frames, and so the bench, for a few
-  seconds. The console cannot tell which station it talks to, so one command
-  is on its way a site at a time.
-- **A camera disabled looks unplugged.** Told to capture nothing, the driver
-  closes the camera's queue, takes it out of the station's frames and writes
-  nothing more: its queue ends with the same entry an unplugged camera's
-  does. `CameraCapture.disabled` is an inference (that entry, and the newest
-  command the driver copied for the camera in the station's present run,
-  `StationFacts.run`, asking for none), and every text that tells of it says
-  it is inferred and that an unplugged camera reads the same.
-- **A camera that left the frames is kept by the agent's half, for the run.**
-  `src/agent/cameras.ts` remembers each USB camera a read found (its queue,
-  unique id, label and formats), so one disabled can be listed, named by its
-  unique id and started again. It is not kept across a reload, and a camera
-  disabled before the console started or by another client is not known:
-  finding one from `usbvideo/tx` alone would need its queue, which is named
-  by a hash of its unique id.
-- **Frames do not say their format.** They are stored as VP8 and say a size.
-  `cameras.list` says the size and which offered formats give it, and never
-  picks one of two.
-- **Reading is a few small reads a camera** (its queue's newest entry, the
-  session record a frame names, the newest `COMMANDS_READ` of `usbvideo/tx`),
-  decoded without the pictures (`readCaptureEntry`). Waiting for an outcome
-  reads every entry the camera's queue is written meanwhile, pictures and
-  all, and the answer says how much (`waited`): little while a camera
-  restarts, and the whole `replyMs` of video where the station does nothing.
+  `station-client` mirrors `same_camera_format`). `cameras.format` accepts a
+  format only by the name `cameras.list` gave it and sends the exact offered
+  `CameraFormat`.
+- **Per-camera restart.** A format command bumps only the targeted camera's
+  `format_revision`, ending only its capture loop without touching other cameras
+  or their queues. One command is in flight per site at a time.
+- **Explicit disabled state and active format.** `usbvideo/rx` publishes
+  `ET_DEVICE_CONNECTED`, `ET_DEVICE_RECORDING_START` (with the exact active
+  format), `ET_DEVICE_RECORDING_END`, `ET_DEVICE_DISABLED` (with all offered
+  formats and `queue_id`), and `ET_DEVICE_DISCONNECTED`. Disabled cameras are
+  discovered directly from `usbvideo/rx` even if disabled before this console
+  connected — no in-memory camera cache is needed.
 - **Behind Motion, as a lamp's light is** (`MOTION`): made by a person's
   leave and at once, never held. What is asked is judged first, so a format
-  not offered is said so whether or not motion is allowed.
+  not offered is refused whether or not motion is allowed.
 - **The sample station has one with `MOCK_USB_CAMERA=1`**
-  (`e2e/rich-station.ts`), which does as the driver was read to: the copy, no
-  answer, the restart, leaving the frames for none, and waiting without
-  capture after an unmatched manual format until another command.
-  `e2e/rich-station.test.ts` reads it through `readCapture`, so the two
-  doubles of the driver tell one story.
+  (`e2e/rich-station.ts`), mirroring `usbvideo/tx` and `usbvideo/rx`.
+  `e2e/rich-station.test.ts` reads it through `readStationCaptures`.
 - **No control on the screen sets a format**: the agent link only.
 
 ### History reads

@@ -73,7 +73,7 @@
   </p>
   <p class="lead">
     It also lets an agent set the format a USB camera of the station captures with, or stop its capture until it is set
-    again. A format change restarts the camera for a moment, and on an older station every camera of that station.
+    again. A format change restarts that camera for a moment without interrupting other cameras.
   </p>
 
   <ul class="sites">

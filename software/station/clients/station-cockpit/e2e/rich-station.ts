@@ -50,15 +50,13 @@ function pack<M extends { fromObject(object: Record<string, unknown>): T; encode
  * this lamp has no joints.
  *
  * With `MOCK_USB_CAMERA=1` a USB camera records too, and takes format
- * commands. It mirrors what the `usbvideo` driver was read to do
- * (`software/drivers/usbvideo/src/pipeline.rs`), which is behaviour observed
- * and no contract: the driver copies each command to `usbvideo/tx` and writes
- * no answer; a command it obeys closes the camera's queue and, a moment
- * later, finds the camera again and starts a capture in the format chosen;
- * told to capture nothing, the camera leaves the station's frames and
- * nothing is written of it; a command it refuses leaves no trace but the
- * copy; and a manual format the camera does not offer stops its capture until
- * another command. Its frames carry no picture.
+ * commands. It mirrors the `usbvideo` driver
+ * (`software/drivers/usbvideo/src/pipeline.rs`): each command is copied to
+ * `usbvideo/tx` and answered on `usbvideo/rx` (`ET_COMMAND_SUCCESS`,
+ * `ET_COMMAND_REJECTED`, `ET_COMMAND_FAILED`) alongside camera lifecycle
+ * events (`ET_DEVICE_CONNECTED`, `ET_DEVICE_RECORDING_START`,
+ * `ET_DEVICE_RECORDING_END`, `ET_DEVICE_DISABLED`). Its frames carry no
+ * picture.
  *
  * With `MOCK_STATION_ID=<name>` the station has an instance id, as a real one
  * does: its device queues are named `/<name>/…`, and its bus adapter and its
@@ -111,6 +109,8 @@ const USB_CAMERA_ID = 'usb-0c45:6366-SN0001';
 const USB_CAMERA = inStation(`usbvideo/${createHash('md5').update(USB_CAMERA_ID).digest('hex')}`);
 /** Where the `usbvideo` driver copies each command it takes. */
 const USB_CAMERA_TX = inStation('usbvideo/tx');
+/** Where the `usbvideo` driver publishes camera lifecycle and command results. */
+const USB_CAMERA_RX = inStation('usbvideo/rx');
 const MJPG = 0x4d4a5047;
 const YUYV = 0x59555956;
 /** What the sample camera offers, in the station's own order of preference: its first is its automatic choice. */
@@ -248,8 +248,9 @@ export class RichStation {
     }
     this.motion = new ArmMotion(arm);
     if (usbCamera) {
-      // The driver makes the queue as it starts, before any command.
+      // The driver makes both queues as it starts, before any command.
       this.station.ensureQueue(USB_CAMERA_TX);
+      this.station.ensureQueue(USB_CAMERA_RX);
     }
   }
 
@@ -342,6 +343,9 @@ export class RichStation {
   private cameraNewest: bigint | null = null;
   private cameraSession: bigint | null = null;
   private cameraCopied: bigint | null = null;
+  private cameraRxNewest: bigint | null = null;
+  private cameraAnnounced = false;
+  private cameraPendingCommand: Record<string, unknown> | null = null;
   /** The newest entry of the commands queue the camera's driver has taken. */
   private cameraTaken: bigint | null = null;
 
@@ -353,10 +357,24 @@ export class RichStation {
     return this.cameraNewest;
   }
 
+  private cameraRxEntry(stamp: string, type: usbvideo.RxEnvelopeType, more: Record<string, unknown> = {}): bigint {
+    this.cameraRxNewest = this.station.append(
+      USB_CAMERA_RX,
+      pack(usbvideo.RxEnvelope, {
+        type,
+        queueId: USB_CAMERA,
+        camera: { uniqueId: USB_CAMERA_ID, product: 'Sample USB camera', vendorId: 0x0c45, productId: 0x6366 },
+        stamp: { localStampNs: stamp, monotonicStampNs: stamp, appStartId: INDEX_RUN },
+        ...more,
+      }),
+    );
+    return this.cameraRxNewest;
+  }
+
   /**
    * The format commands written to the commands queue since the last frame,
-   * taken as the `usbvideo` driver takes one: copied with its id before it is
-   * judged, then obeyed without an answer, or refused without a trace.
+   * taken as the `usbvideo` driver takes one: copied to `usbvideo/tx` and
+   * answered on `usbvideo/rx`.
    */
   private takeCameraCommands(stamp: string): void {
     const station = this.station;
@@ -374,28 +392,35 @@ export class RichStation {
           continue;
         }
         const asked = usbvideo.Command.decode(command.body);
-        this.cameraCopied = station.append(
-          USB_CAMERA_TX,
-          pack(usbvideo.TxEnvelope, { localStampNs: stamp, monotonicStampNs: stamp, appStartId: INDEX_RUN, commandId: command.commandId, targetCameraUniqueId: asked.targetCameraUniqueId, command: asked.toJSON() }),
-        );
+        const txObject = { localStampNs: stamp, monotonicStampNs: stamp, appStartId: INDEX_RUN, commandId: command.commandId, targetCameraUniqueId: asked.targetCameraUniqueId, command: asked.toJSON() };
+        this.cameraCopied = station.append(USB_CAMERA_TX, pack(usbvideo.TxEnvelope, txObject));
         const set = asked.setFormat;
         const manual = set?.mode === usbvideo.SetFormatMode.SET_FORMAT_MODE_MANUAL;
-        if (asked.targetCameraUniqueId.trim() !== USB_CAMERA_ID || !set || (manual && (!set.format || !USB_CAMERA_CAPTURED.includes(set.format.fourcc ?? 0)))) {
+        if (asked.targetCameraUniqueId.trim() !== USB_CAMERA_ID) {
+          this.cameraRxEntry(stamp, usbvideo.RxEnvelopeType.ET_COMMAND_REJECTED, { camera: null, queueId: '', error: `camera ${asked.targetCameraUniqueId.trim()} is not connected`, command: txObject });
           continue;
         }
+        if (!set || (manual && (!set.format || !USB_CAMERA_CAPTURED.includes(set.format.fourcc ?? 0)))) {
+          this.cameraRxEntry(stamp, usbvideo.RxEnvelopeType.ET_COMMAND_REJECTED, { error: 'unsupported format command', command: txObject });
+          continue;
+        }
+        if (this.cameraPendingCommand !== null) {
+          this.cameraRxEntry(stamp, usbvideo.RxEnvelopeType.ET_COMMAND_FAILED, { error: 'superseded by a newer command', command: this.cameraPendingCommand });
+        }
+        this.cameraPendingCommand = txObject;
         if (manual) {
           const wanted = set.format!;
           const offered = USB_CAMERA_FORMATS.find(
             (one) =>
               one.fourcc === wanted.fourcc && one.index === wanted.index && one.width === wanted.width && one.height === wanted.height && Math.abs(one.framesPerSecond - (wanted.framesPerSecond ?? 0)) <= 0.05 && one.frameIndex === wanted.frameIndex && one.guid.join() === [...(wanted.guid ?? [])].join(),
           );
-          // The driver keeps what it was sent, and waits without capturing when it finds no such format on the camera.
           this.cameraAsked = offered ?? { ...USB_CAMERA_FORMATS[0]!, width: 0 };
         } else {
           this.cameraAsked = set.mode === usbvideo.SetFormatMode.SET_FORMAT_MODE_NONE ? 'none' : 'automatic';
         }
         if (this.cameraState === 'capturing') {
           this.cameraEntry(stamp, usbvideo.RxEnvelopeType.ET_DEVICE_DISCONNECTED, { formats: USB_CAMERA_FORMATS });
+          this.cameraRxEntry(stamp, usbvideo.RxEnvelopeType.ET_DEVICE_RECORDING_END, { formats: [this.cameraAsked === 'automatic' || this.cameraAsked === 'none' ? USB_CAMERA_FORMATS[0]! : this.cameraAsked] });
         }
         this.cameraState = USB_CAMERA_AWAY;
       }
@@ -405,6 +430,10 @@ export class RichStation {
 
   /** The camera's entries for one frame; whether the station's frame points at its queue. */
   private recordCamera(stamp: string): boolean {
+    if (!this.cameraAnnounced) {
+      this.cameraRxEntry(stamp, usbvideo.RxEnvelopeType.ET_DEVICE_CONNECTED, { formats: USB_CAMERA_FORMATS });
+      this.cameraAnnounced = true;
+    }
     this.takeCameraCommands(stamp);
     if (typeof this.cameraState === 'number') {
       if (this.cameraState > 0) {
@@ -413,15 +442,25 @@ export class RichStation {
       }
       if (this.cameraAsked === 'none') {
         this.cameraState = 'disabled';
+        this.cameraRxEntry(stamp, usbvideo.RxEnvelopeType.ET_DEVICE_DISABLED, { formats: USB_CAMERA_FORMATS });
+        if (this.cameraPendingCommand !== null) {
+          this.cameraRxEntry(stamp, usbvideo.RxEnvelopeType.ET_COMMAND_SUCCESS, { formats: [], command: this.cameraPendingCommand });
+          this.cameraPendingCommand = null;
+        }
         return false;
       }
       const format = this.cameraAsked === 'automatic' ? USB_CAMERA_FORMATS[0]! : this.cameraAsked;
       if (!USB_CAMERA_FORMATS.includes(format)) {
         this.cameraState = 'unmatched';
+        if (this.cameraPendingCommand !== null) {
+          this.cameraRxEntry(stamp, usbvideo.RxEnvelopeType.ET_COMMAND_REJECTED, { formats: USB_CAMERA_FORMATS, error: 'requested format is not available for this camera', command: this.cameraPendingCommand });
+          this.cameraPendingCommand = null;
+        }
         return false;
       }
       this.cameraEntry(stamp, usbvideo.RxEnvelopeType.ET_DEVICE_CONNECTED, { formats: USB_CAMERA_FORMATS });
       this.cameraEntry(stamp, usbvideo.RxEnvelopeType.ET_DEVICE_RECORDING_START, { formats: [format] });
+      this.cameraRxEntry(stamp, usbvideo.RxEnvelopeType.ET_DEVICE_RECORDING_START, { formats: [format] });
       this.cameraSession = this.cameraEntry(stamp, usbvideo.RxEnvelopeType.ET_CAPTURE_SESSION, { formats: USB_CAMERA_FORMATS });
       this.cameraState = 'capturing';
     }
@@ -434,6 +473,10 @@ export class RichStation {
       sessionPtr: idToUintN(this.cameraSession!),
       frames: { format: { width: format.width, height: format.height, kind: video.FrameFormatKind.FF_JPEG }, stamps: [{ localStampNs: stamp, monotonicStampNs: stamp, appStartId: INDEX_RUN }] },
     });
+    if (this.cameraPendingCommand !== null) {
+      this.cameraRxEntry(stamp, usbvideo.RxEnvelopeType.ET_COMMAND_SUCCESS, { formats: [format], command: this.cameraPendingCommand });
+      this.cameraPendingCommand = null;
+    }
     return true;
   }
 
@@ -791,6 +834,9 @@ export class RichStation {
       }
       if (this.cameraCopied !== null) {
         pointers.push({ queueId: USB_CAMERA_TX, queueType: Q.QDT_USB_VIDEO_TX, ptr: this.cameraCopied });
+      }
+      if (this.cameraRxNewest !== null) {
+        pointers.push({ queueId: USB_CAMERA_RX, queueType: Q.QDT_USB_VIDEO_RX, ptr: this.cameraRxNewest });
       }
     }
 
