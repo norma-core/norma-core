@@ -273,3 +273,12 @@
       \prover("alt-ergo","z3","cvc5",60),
       solve_cut_goal;
 */
+
+/* Acceptance frame lemmas whose definitions SMT does not unfold by itself;
+ * the frame predicates stay folded so the frame lemmas still match. */
+/*@ strategy accept_frame_unfold:
+      \tactic("Wp.unfold", \ingoal(L_acceptance_rotation_l1((..))), \children(accept_frame_unfold)),
+      \tactic("Wp.unfold", \ingoal(P_acceptance_pose_domain((..))), \children(accept_frame_unfold)),
+      \tactic("Wp.split", \goal(g), \children(accept_frame_unfold)),
+      \prover("alt-ergo","z3","cvc5",30);
+*/

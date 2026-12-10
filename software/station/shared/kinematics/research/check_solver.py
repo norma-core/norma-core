@@ -60,16 +60,15 @@ FRAME_BASE = (
 )
 
 
-# The frame lemmas the acceptance closure may use, as in the candidate that
-# first proved it; the rest of nc_acceptance.c's lemmas stay check-only.
+# The frame lemmas nc_pose_error_bound may use. acceptance_pose_domain_frame
+# and acceptance_rotation_l1_frame, which the earlier candidate also had
+# active, have no proof here and stay out.
 ACCEPT_BASE = (
     "acceptance_actual_domain_frame",
-    "acceptance_pose_domain_frame",
     "acceptance_pose_frame_transitive",
     "acceptance_position_l1_frame",
     "acceptance_position_l1_successor",
     "acceptance_position_prefix_frame",
-    "acceptance_rotation_l1_frame",
     "acceptance_rotation_l1_successor",
     "acceptance_rotation_prefix_frame",
     "acceptance_rotation_rounded_frame",
@@ -340,16 +339,19 @@ def solver_plan():
     )
     plan.update(dict.fromkeys(("solve_iterate", "solve_try"), replace(cut, depth=60)))
     # nc_pose_error_bound and its helpers; acceptance-trace.c routes named
-    # properties to their own strategies with proof bindings.
-    accept = fk.Recipe(
-        ("acceptance-trace.c", "acceptance_caller"),
-        provers=fk.SMT,
-        timeout=10,
-        active=ACCEPT,
+    # properties to their own strategies with proof bindings. Gappa exceeds
+    # the memory cap once any acceptance lemma is a hypothesis, so only the
+    # helpers, which need none, get it.
+    helper = fk.Recipe(
+        ("acceptance-trace.c", "acceptance_caller"), provers=fk.SMT, timeout=10
     )
-    plan.update(dict.fromkeys(CLOSURE, accept))
+    plan.update(dict.fromkeys(CLOSURE, helper))
+    plan["nc_upper_norm"] = replace(helper, timeout=30)
+    plan["nc_pose_error_bound"] = replace(
+        helper, provers="alt-ergo,z3,cvc5", active=ACCEPT
+    )
     plan["rotation_error"] = fk.Recipe(
-        ("rotation-search.c", "search_complete"), provers=fk.SMT
+        ("rotation-search.c", "search_complete"), provers=fk.SMT, timeout=20
     )
     return plan
 
