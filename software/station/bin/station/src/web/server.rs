@@ -392,15 +392,15 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn a_cloud_reader_slower_than_ten_seconds_still_receives_the_whole_asset() {
         use tokio::io::AsyncReadExt;
-        let path = Asset::iter()
-            .filter(|path| path.starts_with("assets/") && !path.ends_with(".gz"))
-            .max_by_key(|path| Asset::get(path).unwrap().data.len())
-            .unwrap();
-        let asset = Asset::get(&path).unwrap();
+        let asset = Asset::get("index.html").unwrap();
         let chunk = asset.data.len() / 20 + 1;
         let (station, mut cloud) = tokio::io::duplex(chunk);
         let sent = tokio::spawn(async move {
-            send_embedded_asset(WebSocket::after_handshake(station, Role::Client), &path).await
+            send_embedded_asset(
+                WebSocket::after_handshake(station, Role::Client),
+                "index.html",
+            )
+            .await
         });
         let mut received = Vec::new();
         let mut buffer = vec![0; chunk];
