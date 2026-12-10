@@ -13,7 +13,7 @@ import {
   type ThermalStatus,
 } from '@normacore/station-client';
 import { Bench, type BenchStorage } from '../bench/bench.ts';
-import { ROBOT_PREFIX } from '../bench/document.ts';
+import { isRobotKey } from '../bench/place.ts';
 import { SignalCatalogue, lanesByThemselves, stampToMs, type SignalInfo } from './catalogue.ts';
 import { SeriesBuffer } from './live-buffer.ts';
 import { probeStation, stationCandidates, type ProbeRun } from './probe.ts';
@@ -405,7 +405,7 @@ export class StationSession {
   private followBench(): void {
     const drawn = new Set(this.bench.resolved.robots.filter((robot) => robot.device && !robot.hidden).map((robot) => robot.key));
     for (const key of [...this.robots.keys()]) {
-      if (key.startsWith(ROBOT_PREFIX) && !drawn.has(key)) {
+      if (isRobotKey(key) && !drawn.has(key)) {
         this.robots.delete(key);
         this.robotVersion += 1;
       }
@@ -422,13 +422,13 @@ export class StationSession {
 
   private poseBench(): void {
     for (const key of this.robots.keys()) {
-      const robot = key.startsWith(ROBOT_PREFIX) ? this.bench.robot(key) : null;
-      if (!robot) {
+      const robot = isRobotKey(key) ? this.bench.robot(key) : null;
+      if (!robot || robot.bus === null) {
         continue;
       }
       this.robots.set(key, {
         joints: this.bench.poseOf(robot).map((positionNorm, joint) => {
-          const motor = robot.bus.motors.find((candidate) => candidate.id === robot.jointMotors[joint]);
+          const motor = robot.bus!.motors.find((candidate) => candidate.id === robot.jointMotors[joint]);
           return { positionNorm, position: motor?.live?.position ?? 0, rangeMin: motor?.range.min ?? 0, rangeMax: motor?.range.max ?? 0 };
         }),
       });

@@ -19,11 +19,12 @@
  */
 
 import { angleAt, angleEnds, positionAt, stepDegrees, stepTicks } from '../bench/degrees.ts';
-import { ROBOT_PREFIX } from '../bench/document.ts';
+import { DOGZILLA_PREFIX, isDogzillaKey, ROBOT_PREFIX } from '../bench/document.ts';
 import type { Turning } from '../bench/frames.ts';
 import { TICKS_A_TURN, type ServoRange } from '../bench/servo.ts';
 import type { Orbit } from '../layout/orbit.ts';
 import type { RobotDevice } from '../robot/identify.ts';
+import { DOGZILLA_SERVOS } from '../robot/devices.mjs';
 import { driveOf, type Drive } from '../robot/pose.ts';
 import type { Joint } from '../robot/urdf.ts';
 import { SERVO_FIELDS, type ServoField } from '../session/readings.ts';
@@ -47,8 +48,8 @@ export interface NamedRobot extends Labelled {
   jointMotors: readonly number[];
   /** The console's description of the robot: the joints each servo drives, and its links. Null, or left out, where it has none. */
   device?: Pick<RobotDevice, 'motors' | 'links'> | null;
-  /** The robot's bus as the station's latest frame reads it: each motor's range, in ticks. */
-  bus?: { motors: readonly { id: number; range: ServoRange }[] };
+  /** The robot's bus as the station's latest frame reads it: each motor's range, in ticks; null or left out for a robot not on a servo bus. */
+  bus?: { motors: readonly { id: number; range: ServoRange }[] } | null;
   /** The joints of the description the station serves (`RobotDescription.joints`), once it has been read: where each begins and ends. */
   joints?: readonly Joint[] | null;
 }
@@ -81,10 +82,11 @@ export interface SeenSignal {
   path?: string;
   label?: string;
   servo?: { bus: string; motor: number; field: string };
+  dogzilla?: { port: string; field: string; servo?: number };
 }
 
 /** What a call is told a thing may be named by, where what it said is no name at all. */
-const ROBOT_FORM = 'a robot is its label on the screen ("Lamp"), or its key ("bus:…")';
+const ROBOT_FORM = 'a robot is its label on the screen ("Lamp"), or its key ("bus:…", "dogzilla:…")';
 const JOINT_FORM = 'a joint is its name in its robot\'s description ("shoulder"), or its number counted from 1 at the base';
 const LINK_FORM = 'a link is its name in its robot\'s description ("head")';
 const CAMERA_FORM = 'a station camera is its label on the screen ("Camera 1"), or its key ("camera:…")';
@@ -128,7 +130,9 @@ export function robotNamed<T extends Labelled>(said: unknown, robots: readonly T
     return { problem: `${JSON.stringify(said)} is no robot: ${ROBOT_FORM}` };
   }
   // A key is one robot's own, so it is looked for before any label.
-  const byKey = robots.filter((robot) => robot.key === name || robot.key === `${ROBOT_PREFIX}${name}` || `${site}:${robot.key}` === name);
+  const byKey = robots.filter(
+    (robot) => robot.key === name || robot.key === `${ROBOT_PREFIX}${name}` || robot.key === `${DOGZILLA_PREFIX}${name}` || `${site}:${robot.key}` === name,
+  );
   const found = byKey.length > 0 ? byKey : called(name, robots, (robot) => robot.label);
   if (found.length === 1) {
     return { robot: found[0]! };
@@ -301,7 +305,7 @@ export function stationCameraNamed<T extends Labelled>(said: unknown, cameras: r
 
 /** What marks a key as a station camera's, as the bench writes one. */
 const CAMERA_PREFIX = 'camera:';
-const THING_FORM = 'a thing on the bench is a robot or a station camera, by its label on the screen ("Lamp", "Camera 1") or its key ("bus:…", "camera:…")';
+const THING_FORM = 'a thing on the bench is a robot or a station camera, by its label on the screen ("Lamp", "Camera 1") or its key ("bus:…", "dogzilla:…", "camera:…")';
 
 /**
  * The thing on a site's bench a call names, robot or station camera, one way
@@ -319,7 +323,9 @@ export function thingNamed(said: unknown, robots: readonly Labelled[], cameras: 
   }
   const all = [...robots.map((one) => ({ thing: 'robot' as const, key: one.key, label: one.label })), ...cameras.map((one) => ({ thing: 'camera' as const, key: one.key, label: one.label }))];
   // A key is one thing's own, so it is looked for before any label.
-  const byKey = all.filter((one) => one.key === name || (one.thing === 'robot' && (one.key === `${ROBOT_PREFIX}${name}` || `${site}:${one.key}` === name)));
+  const byKey = all.filter(
+    (one) => one.key === name || (one.thing === 'robot' && (one.key === `${ROBOT_PREFIX}${name}` || one.key === `${DOGZILLA_PREFIX}${name}` || `${site}:${one.key}` === name)),
+  );
   const found = byKey.length > 0 ? byKey : called(name, all, (one) => one.label);
   if (found.length === 1) {
     return { thing: found[0]!.thing, key: found[0]!.key };
@@ -327,7 +333,7 @@ export function thingNamed(said: unknown, robots: readonly Labelled[], cameras: 
   if (found.length > 1) {
     return { problem: `more than one thing on site ${site}'s bench is called ${JSON.stringify(name)}; name it by its key: ${withKeys(found)}` };
   }
-  for (const [prefix, thing] of [[ROBOT_PREFIX, 'robot'], [CAMERA_PREFIX, 'camera']] as const) {
+  for (const [prefix, thing] of [[ROBOT_PREFIX, 'robot'], [DOGZILLA_PREFIX, 'robot'], [CAMERA_PREFIX, 'camera']] as const) {
     if (name.startsWith(prefix) && name.length > prefix.length) {
       return { thing, key: name };
     }
@@ -372,6 +378,11 @@ export function readingNamed(
   if ('problem' in robot) {
     return robot;
   }
+  if (isDogzillaKey(robot.robot.key)) {
+    return {
+      problem: `${robot.robot.label} is a DOGZILLA, whose servos are not ST3215 servos on a bus; name its signals by label (such as "${robot.robot.label} FL thigh · angle" or "${robot.robot.label} · battery")`,
+    };
+  }
   const named = jointNamed(said.joint, robot.robot);
   if ('problem' in named) {
     return named;
@@ -395,6 +406,16 @@ export function jointSaid(joint: Pick<NamedJoint, 'name' | 'motor'>): string {
  * reading off a bus the bench has no robot on, keeps the name it has.
  */
 export function signalLabel(signal: SeenSignal, robots: readonly NamedRobot[]): string {
+  const dogzilla = signal.dogzilla;
+  if (dogzilla) {
+    const robot = robots.find((entry) => entry.key === `${DOGZILLA_PREFIX}${dogzilla.port}`);
+    const prefix = robot ? robot.label : dogzilla.port.slice(dogzilla.port.lastIndexOf('/') + 1);
+    if (dogzilla.field === 'angle' || dogzilla.field === 'position') {
+      const servo = DOGZILLA_SERVOS.find((item) => item.id === dogzilla.servo);
+      return `${prefix} ${servo?.label ?? `servo ${dogzilla.servo}`} · ${dogzilla.field}`;
+    }
+    return `${prefix} · ${dogzilla.field}`;
+  }
   const servo = signal.servo;
   const robot = servo ? robotOfBus(servo.bus, robots) : null;
   if (!servo || !robot) {

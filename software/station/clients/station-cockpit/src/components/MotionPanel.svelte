@@ -61,6 +61,11 @@
     release torque.
   </p>
   <p class="lead">
+    Where the site's station has a DOGZILLA, allowing motion also lets an agent run its built-in actions and send a
+    neutral stop command. Once a DOGZILLA takes an action, it runs to its end on the robot and cannot be cut short by
+    turning motion off or losing the station.
+  </p>
+  <p class="lead">
     Where the site's station reaches a Wi-Fi lamp, allowing motion also lets an agent set that lamp's light: its mode, colour
     and brightness. It moves nothing of the lamp.
   </p>

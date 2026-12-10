@@ -42,6 +42,8 @@ export const BULK_QUEUE_TYPES: ReadonlySet<drivers.QueueDataType> = new Set([
   drivers.QueueDataType.QDT_HIKMICRO_THERMAL,
   drivers.QueueDataType.QDT_FFMPEG_VIDEO_STREAM_RX,
   drivers.QueueDataType.QDT_ST3215_SERIAL_RX,
+  drivers.QueueDataType.QDT_YAHBOOM_DOGZILLA_LITE_SERIAL_RX,
+  drivers.QueueDataType.QDT_YAHBOOM_DOGZILLA_LITE_SERIAL_TX,
 ]);
 
 export interface ParseFrameOptions {

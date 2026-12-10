@@ -142,3 +142,15 @@ describe('servos turning', () => {
     expect(turningOf(facts(false, true, 400))).toBe(false);
   });
 });
+
+describe('DOGZILLA in the tray', () => {
+  it('lists each DOGZILLA under its site and pulses M red during dogzilla_action', () => {
+    const withDog: SiteFacts = { ...benchA, buses: [], dogzillas: ['DOGZILLA Lite'], allowed: true, moving: 'console' };
+    const view = trayView(input([withDog], [seen('claude-code', 0, 'dogzilla_action')]));
+    expect(segments(view)).toEqual(['S1 green', 'A1 blue', 'M red pulse']);
+    expect(lines(view.menu)).toContain('(ok) bench-a · DOGZILLA Lite ›');
+    expect(lines(view.menu)).toContain('dogzilla_action from claude-code (grey)');
+    expect(lines(submenuOf(view, 'bench-a'))).toContain('DOGZILLA Lite (grey)');
+    expect(lines(submenuOf(view, 'bench-a'))).toContain('dogzilla_action from claude-code (grey)');
+  });
+});

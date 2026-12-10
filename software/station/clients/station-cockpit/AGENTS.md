@@ -34,12 +34,15 @@ forty minutes of history and an arm moving, and only then are the rest read:
 `MOCK_ARM_SOURCE=bus` reports the arm through its servo bus as a real station
 does (`MOCK_DEVICES_DIR` serves the robot's files); `MOCK_THERMAL=1` adds a
 thermal camera; `MOCK_LAMP=1` adds a Wi-Fi lamp that answers light commands;
+`MOCK_DOGZILLA=1` adds a DOGZILLA Lite that answers built-in actions (with
+scripted servo motion) and neutral stop commands;
 `MOCK_ARM=lamp` makes the arm the Lamp, read off its bus alone (so with
 `MOCK_ARM_SOURCE=bus`) and standing straight up at home; `MOCK_ARM_OBEYS=1`
 has the arm rest free and do what its servos are told through the commands
 queue, which is what a move is tried on;
 `MOCK_STATION_ID` makes a second station differ from the first;
-`BOARD_ARM=elrobot npm run board` reports the ElRobot instead of the SO-101.
+`BOARD_ARM=elrobot npm run board` reports the ElRobot instead of the SO-101,
+and `BOARD_DOGZILLA=1 npm run board` includes the DOGZILLA Lite.
 
 `node scripts/look-station.mjs <station URL> <out dir>` opens the built app
 against a real station, read-only, and saves a picture and a report per
@@ -135,8 +138,8 @@ public/tray/         the app's mark for the tray, in a band and square, at 1x an
 src/
   agent/             the link's half in the page: methods.ts answers calls from a World and link.ts binds it to
                      the console; names.ts (the bench's words), reads.ts (narrowing), problems.ts, bench.ts,
-                     layout.ts, views.ts, servos.ts, plan.ts, lamps.ts, signals.ts, held.ts (changes asked
-                     ahead), picture.ts (a panel's picture)
+                     layout.ts, views.ts, servos.ts, plan.ts, lamps.ts, dogzilla.ts, signals.ts, held.ts (changes
+                     asked ahead), picture.ts (a panel's picture)
   console/           ConsoleModel and its sites; the log of changes (changes.ts, changed.ts); the arrangement
                      kept after each (arrangement.ts); the panels as a call names them (panels.ts); a lane
                      resampled for the GPU (trace.ts); how often to draw while nobody looks (pace.ts)
@@ -147,8 +150,8 @@ src/
   session/           StationSession: connecting (probe.ts), the catalogue of signals, live buffers, readings
   bench/             what is on a station, read (facts.ts, models.ts, defaults.ts) and said (document.ts,
                      place.ts, materials.ts); the bench as frames come (bench.ts); degrees, link frames, the
-                     planner (reach.ts), a camera's field, the guarded servo motion (motion.ts), and a Wi-Fi
-                     lamp's light (lamp.ts)
+                     planner (reach.ts), a camera's field, the guarded servo motion (motion.ts), a Wi-Fi
+                     lamp's light (lamp.ts), and DOGZILLA actions/stop (dogzilla.ts)
   timeline/          the time axis, windows, history reads, the Timeline store; recordings on one clock (merge.ts)
   robot/             URDF and STL readers, which robot a frame is from (identify.ts), posing, following the
                      readings, loading from a station, the ghosts (ghosts/ is generated)
@@ -540,10 +543,14 @@ design/out/          captured boards; generated and not kept
   `robot/identify.ts` keeps the arms' descriptions from the viewer's device
   configurations (`devices.mjs`, typed by hand in `devices.d.mts`: keep the two
   in step); the lamp's is in `bench/models.ts`.
-- **Robots come from the station's buses.** A station groups its servos by
-  serial port (`st3215/inference`: `buses[]`, each with `motors[]`). A joint is
-  bound to a motor by its id and a bus known by its adapter and port, never by a
-  place in a list. A motor's `state` is its register table from address 0
+- **Robots come from the station's buses, or from a dedicated robot driver.** A
+  station groups ST3215 servos by serial port (`st3215/inference`: `buses[]`,
+  each with `motors[]`), keyed `bus:<adapter>|<port>`. A DOGZILLA comes from
+  `yahboom-dogzilla-lite/inference`, keyed `dogzilla:<port>`, with `bus: null`
+  and `dogzilla: DogzillaFacts` on `ResolvedRobot`; its model comes from the
+  driver and is never guessed by servo count. A joint on a bus is bound to a
+  motor by its id and a bus known by its adapter and port, never by a place in
+  a list. A motor's `state` is its register table from address 0
   (`bench/servo.ts`). The mechanical reading is the web viewer's: six servos is
   an SO-101, eight an ElRobot, five the lamp; under 9 V a leader, over it a
   follower. It says how sure it is: it is a starting point, not an
@@ -1005,6 +1012,43 @@ is not a safety system: a person must watch.
 - **`servos.list` in full** keeps the station's own connection (`station`) apart
   from the freshness of its readings (`readings`, `frameAgeMs`), and reports
   `goal: null` while torque is off, since the goal register is stale then.
+
+### DOGZILLA
+
+A Yahboom DOGZILLA is reported by the station's `yahboom-dogzilla-lite` driver
+on `yahboom-dogzilla-lite/inference` (and its `rx`/`tx` queues), not on an
+ST3215 servo bus. It is a robot on the bench keyed `dogzilla:<port>`, never
+guessed by servo count.
+
+- **One servo-to-joint table.** `station-viewer/src/devices/yahboom-dogzilla-lite/config.ts`
+  holds the 15-servo table, foot geometry (`FOOT_CENTER_X`, `FOOT_CENTER_Y`,
+  `FOOT_RADIUS`, `BODY_BELLY_HEIGHT`) and default pose. Both the viewer's
+  `robot-model.ts` and the cockpit's `src/robot/devices.mjs` read it.
+- **Drawing, lift and tilt.** `DOGZILLA_LITE` (`src/bench/models.ts`) draws from
+  `devices/yahboom-dogzilla-lite/lite3.urdf` with its low-poly ghost in
+  `src/robot/ghosts/yahboom-dogzilla-lite.json`. `src/robot/dogzilla.ts` turns
+  the 15 angles into a clamped 0..1 pose (reporting `outOfLimits`), computes
+  `liftM` from the lowest foot, and builds `bodyTurn(rollDeg, pitchDeg)` (yaw is
+  never drawn). `RobotModel.setBody` eases lift and tilt between the robot's own
+  frame and its root link; `bench/frames.ts` applies the same transform for link
+  frames. Mini, Pro and Rider have no description: listed and read, not drawn.
+- **Signals and problems.** `session/readings.ts` keys DOGZILLA signals by port
+  (`devices[<port>].servos[<id>].angle|position`, `gripper`, `battery`, `roll`,
+  `pitch`, `yaw`), excluded from auto-pinned lanes for individual servos and
+  labelled by robot and joint (`names.ts`). `problems.ts` reports disconnected,
+  stale readings, missing model description (from `resolveBench` notes) and
+  out-of-limits joints, with no battery threshold.
+- **Actions and neutral stop behind Motion.** `dogzilla.action` and
+  `dogzilla.stop` are in `MOTION` and `SITED`, never take `atMs`, wait up to
+  45 s (`answerMsOf`), refuse ambiguous/shared serials (empty included), and
+  pulse the tray's **M** red while awaiting confirmation or rest. Non-neutral
+  walking commands are never built or sent. Confirmation and motion following
+  read `rx`, `tx` and `inference` in order via `entriesAfter` (`src/bench/dogzilla.ts`),
+  never from live frames. An action already taken runs to its end on the robot
+  and cannot be cut short by turning Motion off or losing the station.
+- **The sample station has one with `MOCK_DOGZILLA=1`** (`e2e/rich-station.ts`),
+  answering actions with `tx`, `COMMAND_SUCCESS` and scripted servo motion, and
+  answering neutral stop with `tx` only.
 
 ### Wi-Fi lamps
 

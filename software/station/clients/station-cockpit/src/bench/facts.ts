@@ -137,11 +137,47 @@ export interface LampFacts {
   light: LampLightFacts | null;
 }
 
+/** A DOGZILLA model as the driver reports it: only the Lite has a 3D description here. */
+export type DogzillaModel = 'dogzilla-lite' | 'dogzilla-mini' | 'dogzilla-rider' | 'dogzilla-unknown';
+
+/**
+ * One Yahboom DOGZILLA robot as the driver's inference queue reports it.
+ * Keyed by `port` (`port_name`), since `serial` is the host Raspberry Pi's CPU
+ * serial and empty on any other machine.
+ */
+export interface DogzillaFacts {
+  /** The inference queue its readings arrive on. */
+  id: string;
+  device: string;
+  /** The serial port the driver uses to tell devices apart. */
+  port: string;
+  /** Host CPU serial reported by the driver; empty on non-Pi machines and simulation. */
+  serial: string;
+  model: DogzillaModel;
+  firmware: string;
+  connected: boolean;
+  /** Battery level 0..100; null where not reported. */
+  battery: number | null;
+  /** IMU roll, pitch and yaw in degrees; null where not reported. */
+  roll: number | null;
+  pitch: number | null;
+  yaw: number | null;
+  /** Raw servo positions (0..255) in driver order (15 values). */
+  positions: number[];
+  /** Servo angles in degrees in driver order (15 values). */
+  angles: number[];
+  /** Station wall-clock time of the reading, in milliseconds; null where absent. */
+  stampMs: number | null;
+  /** Age of the reading relative to the frame, in milliseconds; null where not computable. */
+  ageMs: number | null;
+}
+
 export interface StationFacts {
   frameId: string | null;
   /** Station wall-clock time of the frame, in milliseconds. */
   timeMs: number | null;
   servoDevices: ServoDevice[];
+  dogzillas: DogzillaFacts[];
   jointQueues: JointQueueFacts[];
   mirroring: MirroringFacts[];
   cameras: CameraFacts[];
@@ -153,12 +189,13 @@ export interface StationFacts {
 export interface FrameLike {
   id?: unknown;
   localStampNs?: unknown;
+  monotonicStampNs?: unknown;
   entries: ReadonlyArray<{ queueId: string; queueType: number | string; skipped?: boolean; error?: unknown; data?: unknown; ptr?: unknown }>;
 }
 
 type Record_ = Record<string, unknown>;
 
-export const NO_FACTS: StationFacts = { frameId: null, timeMs: null, servoDevices: [], jointQueues: [], mirroring: [], cameras: [], lamps: [], queues: [] };
+export const NO_FACTS: StationFacts = { frameId: null, timeMs: null, servoDevices: [], dogzillas: [], jointQueues: [], mirroring: [], cameras: [], lamps: [], queues: [] };
 
 function record(value: unknown): Record_ {
   return typeof value === 'object' && value !== null ? (value as Record_) : {};
@@ -362,10 +399,79 @@ export function readLamp(queueId: string, data: Record_): LampFacts {
   };
 }
 
+/** The DOGZILLA model as the driver numbers or names it; Pro and anything else are unknown. */
+function readDogzillaModel(raw: unknown): DogzillaModel {
+  if (raw === 2 || raw === 'YAHBOOM_DOGZILLA_LITE') {
+    return 'dogzilla-lite';
+  }
+  if (raw === 1 || raw === 'YAHBOOM_DOGZILLA_LITE_MINI') {
+    return 'dogzilla-mini';
+  }
+  if (raw === 4 || raw === 'YAHBOOM_DOGZILLA_LITE_RIDER') {
+    return 'dogzilla-rider';
+  }
+  return 'dogzilla-unknown';
+}
+
+function numbersOf(value: unknown): number[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  return value.map((item) => (typeof item === 'number' && Number.isFinite(item) ? item : 0));
+}
+
+/**
+ * Every DOGZILLA in one `yahboom-dogzilla-lite/inference` entry, keyed by
+ * `port_name` and sorted by port so the driver's list order never matters.
+ */
+export function readDogzillaInference(queueId: string, data: Record_, frameMonotonicNs: bigint | null = null, frameLocalNs: bigint | null = null): DogzillaFacts[] {
+  const byPort = new Map<string, DogzillaFacts>();
+  const device = deviceOf(queueId);
+  for (const item of Array.isArray(data.devices) ? data.devices : []) {
+    const entry = record(item);
+    const info = record(entry.device);
+    const status = record(entry.status);
+    const port = textOf(info.portName);
+    if (port === null) {
+      continue;
+    }
+    const orientation = record(status.orientation);
+    const rawModel = info.model !== undefined && info.model !== null && info.model !== 0 && info.model !== 'YAHBOOM_DOGZILLA_LITE_MODEL_UNKNOWN' ? info.model : status.model;
+    const monoNs = nanosOf(entry.monotonicStampNs);
+    const sysNs = nanosOf(entry.systemStampNs);
+    let ageMs: number | null = null;
+    if (monoNs !== null && frameMonotonicNs !== null && monoNs > 0n) {
+      ageMs = Math.max(0, Number(frameMonotonicNs - monoNs) / 1e6);
+    } else if (sysNs !== null && frameLocalNs !== null && sysNs > 0n) {
+      ageMs = Math.max(0, Number(frameLocalNs - sysNs) / 1e6);
+    }
+    byPort.set(port, {
+      id: queueId,
+      device,
+      port,
+      serial: typeof info.serialNumber === 'string' ? info.serialNumber : '',
+      model: readDogzillaModel(rawModel),
+      firmware: textOf(info.firmwareVersion) ?? textOf(status.firmwareVersion) ?? '',
+      connected: entry.isConnected === true,
+      battery: entry.status ? numberOf(status.batteryLevel) : null,
+      roll: status.orientation ? numberOf(orientation.roll) : null,
+      pitch: status.orientation ? numberOf(orientation.pitch) : null,
+      yaw: status.orientation ? numberOf(orientation.yaw) : null,
+      positions: entry.status ? numbersOf(status.servoPositions) : [],
+      angles: entry.status ? numbersOf(status.servoAngles) : [],
+      stampMs: sysNs !== null && sysNs > 0n ? Number(sysNs / 1_000_000n) : null,
+      ageMs,
+    });
+  }
+  return [...byPort.values()].toSorted((first, second) => (first.port < second.port ? -1 : first.port > second.port ? 1 : 0));
+}
+
 /** Everything a frame says about the station. */
 export function readFacts(frame: FrameLike): StationFacts {
   const stampNs = nanosOf(frame.localStampNs);
+  const monotonicNs = nanosOf(frame.monotonicStampNs);
   const servo = new Map<string, Record_[]>();
+  const dogzillaByPort = new Map<string, DogzillaFacts>();
   const jointQueues: JointQueueFacts[] = [];
   const mirroring: MirroringFacts[] = [];
   const cameras: CameraFacts[] = [];
@@ -379,6 +485,10 @@ export function readFacts(frame: FrameLike): StationFacts {
     const data = record(entry.data);
     if (type === 'QDT_ST3215_INFERENCE' && Array.isArray(data.buses)) {
       servo.set(entry.queueId, data.buses as Record_[]);
+    } else if (type === 'QDT_YAHBOOM_DOGZILLA_LITE_INFERENCE' && entry.data) {
+      for (const dogzilla of readDogzillaInference(entry.queueId, data, monotonicNs, stampNs)) {
+        dogzillaByPort.set(dogzilla.port, dogzilla);
+      }
     } else if (type === 'QDT_MOTOR_MIRRORING_RX') {
       mirroring.push(...readMirroring(data));
     } else if (CAMERA_TYPES.test(type)) {
@@ -400,6 +510,7 @@ export function readFacts(frame: FrameLike): StationFacts {
     frameId: frame.id === undefined || frame.id === null ? null : String(frame.id),
     timeMs: stampNs !== null ? Number(stampNs / 1_000_000n) : null,
     servoDevices: [...devices].map(([id, buses]) => ({ id, buses })).toSorted((first, second) => (first.id < second.id ? -1 : 1)),
+    dogzillas: [...dogzillaByPort.values()].toSorted((first, second) => (first.port < second.port ? -1 : first.port > second.port ? 1 : 0)),
     jointQueues,
     mirroring,
     cameras,
@@ -408,11 +519,12 @@ export function readFacts(frame: FrameLike): StationFacts {
   };
 }
 
-/** What of the facts takes work to change: the buses and their motors, the mirroring and the cameras. The readings are left out. */
+/** What of the facts takes work to change: the buses and their motors, the DOGZILLAs, the mirroring and the cameras. The readings are left out. */
 export function structureOf(facts: StationFacts): string {
   const buses = facts.servoDevices.flatMap((device) => device.buses).map((bus) => `${bus.key}:${bus.listed.toSorted((a, b) => a - b).join(',')}|${bus.voltageDecivolts === null ? '-' : bus.voltageDecivolts < 90 ? 'l' : 'f'}`);
   return [
     `servo:${buses.join(';')}`,
+    ...(facts.dogzillas.length > 0 ? [`dogzilla:${facts.dogzillas.map((dogzilla) => `${dogzilla.id}|${dogzilla.port}=${dogzilla.model}`).join(';')}`] : []),
     `joints:${facts.jointQueues.map((queue) => `${queue.id}=${queue.servos}`).join(';')}`,
     `mirroring:${facts.mirroring.map((entry) => `${entry.uniqueId}=${entry.mode}`).join(';')}`,
     `cameras:${facts.cameras.map((camera) => camera.id).join(';')}`,

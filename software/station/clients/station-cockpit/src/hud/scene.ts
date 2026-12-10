@@ -17,6 +17,7 @@ import { isRobotKey, placeOf, type Place } from '../bench/place.ts';
 import { materialsOf, type Materials, type MaterialsSaid } from '../bench/materials.ts';
 import { fieldOf, type FieldOfView } from '../bench/field.ts';
 import type { ThemeColourName } from '../../shared/materials.ts';
+import type { RobotBody } from '../robot/dogzilla.ts';
 import type { BenchLook, BenchRingStyle } from './bench.ts';
 import type { HudTheme, RobotStyle } from './theme.ts';
 
@@ -157,6 +158,8 @@ export interface RobotInput {
   failed?: boolean;
   /** One value per servo, 0 at its joint's lower limit and 1 at its upper; null until a frame has arrived. */
   pose: readonly number[] | null;
+  /** Body lift above the floor and IMU roll/pitch in the robot's own frame; omitted for base-mounted robots. */
+  body?: RobotBody;
   /**
    * Whether the pose is the station's newest reading, as it comes: the joints are then drawn going smoothly from one
    * reading to the next (`robot/follow.ts`). Left out while the site's timeline is held at a moment, when the pose is
@@ -381,6 +384,8 @@ export interface SceneBenchRobot {
   note?: string;
   /** One value per servo; null until a frame has arrived. */
   pose: readonly number[] | null;
+  /** Body lift above the floor and IMU roll/pitch in the robot's own frame; omitted for base-mounted robots. */
+  body?: RobotBody;
   /** Whether the pose is the newest reading, followed as it comes (`RobotInput.live`). */
   live?: boolean;
   /** Where it is and which way it is turned; a robot it is on is named by its id as the console uses it across sites. */
@@ -1409,6 +1414,7 @@ export function buildScene(input: SceneInput): Scene {
         failed: robot.failed,
         note: robot.note,
         pose: robot.pose,
+        ...(robot.body ? { body: robot.body } : {}),
         ...(robot.live ? { live: true } : {}),
         place: onSite(site.id, robot.place ?? placeOf({})),
         materials: materialsOf(robot.materials ?? {}, themeColour),

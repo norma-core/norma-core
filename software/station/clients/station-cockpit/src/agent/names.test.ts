@@ -88,6 +88,7 @@ const facts: StationFacts = {
       ],
     },
   ],
+  dogzillas: [],
   jointQueues: [],
   mirroring: [],
   cameras: [
@@ -181,8 +182,8 @@ describe('a robot by what was said', () => {
   it('refuses what names none, with the labels there are', () => {
     expect(named('Lmap')).toBe('there is no robot "Lmap" on site bench-a; its robots are Lamp, SO-101 follower, ElRobot follower, Arm 1');
     expect(named('Lamp', [])).toBe('there is no robot "Lamp" on site bench-a; its robots are none');
-    expect(named(42)).toBe('42 is no robot: a robot is its label on the screen ("Lamp"), or its key ("bus:…")');
-    expect(named('  ')).toBe('"  " is no robot: a robot is its label on the screen ("Lamp"), or its key ("bus:…")');
+    expect(named(42)).toBe('42 is no robot: a robot is its label on the screen ("Lamp"), or its key ("bus:…", "dogzilla:…")');
+    expect(named('  ')).toBe('"  " is no robot: a robot is its label on the screen ("Lamp"), or its key ("bus:…", "dogzilla:…")');
   });
 
   it('is found again by its bus', () => {
@@ -372,7 +373,7 @@ describe('a thing on the bench by what was said', () => {
     // The key still finds the one.
     expect(named(THERMAL, { cameras: twins })).toBe(`camera ${THERMAL}`);
     expect(named('Crane')).toBe('there is no robot or station camera "Crane" on site bench-a; its robots are Lamp, SO-101 follower, ElRobot follower, Arm 1, and its station cameras Camera 1, Thermal 1');
-    expect(named(7)).toBe('7 is no thing on the bench: a thing on the bench is a robot or a station camera, by its label on the screen ("Lamp", "Camera 1") or its key ("bus:…", "camera:…")');
+    expect(named(7)).toBe('7 is no thing on the bench: a thing on the bench is a robot or a station camera, by its label on the screen ("Lamp", "Camera 1") or its key ("bus:…", "dogzilla:…", "camera:…")');
   });
 });
 
@@ -599,11 +600,11 @@ describe('a joint\'s line in a summary of servos', () => {
       place: placeOf({}),
       device: onBench.device,
       joints: lamp.joints!,
-      pose: onBench.bus.motors.map((motor) => servoNorm(motor.live!.position, motor.range)),
+      pose: onBench.bus!.motors.map((motor) => servoNorm(motor.live!.position, motor.range)),
     };
     const turnings = (jointTurnings([drawn]).get(drawn.key) as { joints: Turning[] }).joints;
     // Every servo at the middle of its range: the shoulder at 70° leans the Lamp forward, the elbow at -20° and the wrist at 35° bend it on.
-    expect(onBench.bus.motors.map((motor, index) => servoLine(jointOfMotor(motor.id, described)!, motor.live, turnings[index]!))).toEqual([
+    expect(onBench.bus!.motors.map((motor, index) => servoLine(jointOfMotor(motor.id, described)!, motor.live, turnings[index]!))).toEqual([
       "base_yaw: 2000 ticks, 0.0° by the description; free; more ticks and degrees turn the turntable and all it carries to the robot's left (counterclockwise seen from above), from where it stands now; it goes from -90.0° to 90.0° by the description",
       'shoulder: 2000 ticks, 70.0° by the description; free; more ticks and degrees tip the head back and a little up, from where it stands now; it goes from 35.0° to 105.0° by the description',
       'elbow: 2000 ticks, -20.0° by the description; free; more ticks and degrees tip the head back and a little up, from where it stands now; it goes from -80.0° to 40.0° by the description',

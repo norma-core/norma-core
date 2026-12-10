@@ -1,0 +1,505 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<!-- This URDF was automatically created by SolidWorks to URDF Exporter! Originally created by Stephen Brawner (brawner@gmail.com) 
+     Commit Version: 1.6.0-4-g7f85cfe  Build Version: 1.6.7995.38578
+     For more information, please see http://wiki.ros.org/sw_urdf_exporter -->
+<robot name="lite3">
+  <mujoco>
+    <compiler strippath="false" fusestatic="false" discardvisual="false" />
+  </mujoco>
+  <link name="body">
+    <inertial>
+      <origin xyz="0.0089518 -2.6845e-05 0.0018147" rpy="0 0 0" />
+      <mass value="0.15" />
+      <inertia ixx="3.33519892e-05" ixy="-3.579589814e-10" ixz="4.500397778e-07" iyy="0.0001170100331" iyz="-2.451462662e-08" izz="0.0001351679777" />
+    </inertial>
+    <visual name="body_visual">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/body.stl" />
+      </geometry>
+      <material name="body_visual_material">
+        <color rgba="1 1 1 1" />
+      </material>
+    </visual>
+    <collision name="body_collision">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/body.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <link name="mainarm">
+    <inertial>
+      <origin xyz="-0.0023546 0.0010091 0.026309" rpy="0 0 0" />
+      <mass value="0.015" />
+      <inertia ixx="3.504400152e-06" ixy="-2.051330586e-10" ixz="4.03390627e-10" iyy="3.708699794e-06" iyz="-2.043790979e-11" izz="4.85500054e-07" />
+    </inertial>
+    <visual name="mainarm_visual">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/mainarm.stl" />
+      </geometry>
+      <material name="mainarm_visual_material">
+        <color rgba="0.79216 0.81961 0.93333 1" />
+      </material>
+    </visual>
+    <collision name="mainarm_collision">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/mainarm.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="mainarm_joint" type="revolute">
+    <parent link="body" />
+    <child link="mainarm" />
+    <axis xyz="0 1 0" />
+    <limit lower="-1.6" upper="1.3" effort="0.31" velocity="0" />
+    <origin xyz="0.065016 -0.00075 0.03519" rpy="0 0 0" />
+    <dynamics damping="0.08" friction="0.001" />
+  </joint>
+  <link name="forearm">
+    <inertial>
+      <origin xyz="0.041203 0.0007728 0.0094318" rpy="0 0 0" />
+      <mass value="0.01" />
+      <inertia ixx="4.604525399e-06" ixy="-4.10311282e-07" ixz="1.032863274e-06" iyy="4.605993769e-06" iyz="1.07395806e-06" izz="2.408980832e-06" />
+    </inertial>
+    <visual name="forearm_visual">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/forearm.stl" />
+      </geometry>
+      <material name="forearm_visual_material">
+        <color rgba="0.79216 0.81961 0.93333 1" />
+      </material>
+    </visual>
+    <collision name="forearm_collision">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/forearm.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="forearm_joint" type="revolute">
+    <parent link="mainarm" />
+    <child link="forearm" />
+    <axis xyz="0 1 0" />
+    <limit lower="-1.47" upper="1.3" effort="0.31" velocity="0" />
+    <origin xyz="0 0 0.0599" rpy="0 0 0" />
+    <dynamics damping="0.08" friction="0.001" />
+  </joint>
+  <link name="L_calw">
+    <inertial>
+      <origin xyz="-0.0095549 0.011982 -0.0016877" rpy="0 0 0" />
+      <mass value="0.003" />
+      <inertia ixx="2.117e-07" ixy="0" ixz="0" iyy="2.6534e-07" iyz="0" izz="1.379e-07" />
+    </inertial>
+    <visual name="L_calw_visual">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/L_calw.stl" />
+      </geometry>
+      <material name="L_calw_visual_material">
+        <color rgba="1 1 1 1" />
+      </material>
+    </visual>
+    <collision name="L_calw_collision">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/L_calw.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="L_claw_joint" type="fixed">
+    <parent link="forearm" />
+    <child link="L_calw" />
+    <origin xyz="0.097841 0 -4.8373e-05" rpy="0 0 0" />
+  </joint>
+  <link name="R_claw">
+    <inertial>
+      <origin xyz="-0.0075056 -0.010482 0.006149" rpy="0 0 0" />
+      <mass value="0.003" />
+      <inertia ixx="2.117e-07" ixy="0" ixz="0" iyy="2.1809e-07" iyz="0" izz="1.8515e-07" />
+    </inertial>
+    <visual name="R_claw_visual">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/R_claw.stl" />
+      </geometry>
+      <material name="R_claw_visual_material">
+        <color rgba="1 1 1 1" />
+      </material>
+    </visual>
+    <collision name="R_claw_collision">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/R_claw.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="R_claw_joint" type="fixed">
+    <parent link="forearm" />
+    <child link="R_claw" />
+    <origin xyz="0.097841 0 -4.8373e-05" rpy="0 0 0" />
+  </joint>
+  <link name="FR_hip">
+    <inertial>
+      <origin xyz="-0.016365 -0.019585 0.0038725" rpy="0 0 0" />
+      <mass value="0.005" />
+      <inertia ixx="1.235595896e-06" ixy="1.733448117e-08" ixz="-2.139515329e-08" iyy="7.641199607e-07" iyz="2.347287789e-07" izz="1.430497144e-06" />
+    </inertial>
+    <visual name="FR_hip_visual">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/FR_hip.stl" />
+      </geometry>
+      <material name="FR_hip_visual_material">
+        <color rgba="1 1 1 1" />
+      </material>
+    </visual>
+    <collision name="FR_hip_collision">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/FR_hip.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="FR_hip_joint" type="revolute">
+    <parent link="body" />
+    <child link="FR_hip" />
+    <axis xyz="-1 0 0" />
+    <limit lower="-0.6" upper="0.9" effort="0.31" velocity="0" />
+    <origin xyz="0.08385 -0.0225 0" rpy="0 0 0" />
+    <dynamics damping="0.08" friction="0.001" />
+  </joint>
+  <link name="FR_thigh">
+    <inertial>
+      <origin xyz="-0.0027307 0.017449 -0.027452" rpy="0 0 0" />
+      <mass value="0.026" />
+      <inertia ixx="3.111300413e-06" ixy="2.57747006e-10" ixz="2.566303766e-10" iyy="3.262799561e-06" iyz="-6.983630902e-12" izz="5.339900256e-07" />
+    </inertial>
+    <visual name="FR_thigh_visual">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/FR_thigh.stl" />
+      </geometry>
+      <material name="FR_thigh_visual_material">
+        <color rgba="1 1 1 1" />
+      </material>
+    </visual>
+    <collision name="FR_thigh_collision">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/FR_thigh.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="FR_thigh_joint" type="revolute">
+    <parent link="FR_hip" />
+    <child link="FR_thigh" />
+    <axis xyz="0 1 0" />
+    <limit lower="-1.43" upper="1.76" effort="0.31" velocity="0" />
+    <origin xyz="-0.0169 -0.047399 0" rpy="0 0 0" />
+    <dynamics damping="0.08" friction="0.001" />
+  </joint>
+  <link name="FR_shank">
+    <inertial>
+      <origin xyz="0.027207 0.018103 -0.0051258" rpy="0 0 0" />
+      <mass value="0.01" />
+      <inertia ixx="7.33588587e-07" ixy="-2.90509213e-08" ixz="-6.001985912e-07" iyy="2.922697016e-06" iyz="7.836534952e-10" izz="2.995502396e-06" />
+    </inertial>
+    <visual name="FR_shank_visual">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/FR_shank.stl" />
+      </geometry>
+      <material name="FR_shank_visual_material">
+        <color rgba="1 1 1 1" />
+      </material>
+    </visual>
+    <collision name="FR_shank_collision">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/FR_shank.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="FR_shank_joint" type="revolute">
+    <parent link="FR_thigh" />
+    <child link="FR_shank" />
+    <axis xyz="0 -1 0" />
+    <limit lower="-2.26" upper="1.3" effort="0.31" velocity="0" />
+    <origin xyz="0 0 -0.0549" rpy="0 0 0" />
+    <dynamics damping="0.08" friction="0.001" />
+  </joint>
+  <link name="FL_hip">
+    <inertial>
+      <origin xyz="-0.016365 0.019585 0.0038725" rpy="0 0 0" />
+      <mass value="0.005" />
+      <inertia ixx="1.235595896e-06" ixy="-1.733448117e-08" ixz="-2.139515329e-08" iyy="7.641199607e-07" iyz="-2.347287789e-07" izz="1.430497144e-06" />
+    </inertial>
+    <visual name="FL_hip_visual">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/FL_hip.stl" />
+      </geometry>
+      <material name="FL_hip_visual_material">
+        <color rgba="0.86667 0.9098 1 1" />
+      </material>
+    </visual>
+    <collision name="FL_hip_collision">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/FL_hip.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="FL_hip_joint" type="revolute">
+    <parent link="body" />
+    <child link="FL_hip" />
+    <axis xyz="-1 0 0" />
+    <limit lower="-0.9" upper="0.6" effort="0.31" velocity="0" />
+    <origin xyz="0.08385 0.0225 0" rpy="0 0 0" />
+    <dynamics damping="0.08" friction="0.001" />
+  </joint>
+  <link name="FL_thigh">
+    <inertial>
+      <origin xyz="-0.0027306 -0.017449 -0.027452" rpy="0 0 0" />
+      <mass value="0.026" />
+      <inertia ixx="3.111300418e-06" ixy="-2.590325747e-10" ixz="2.508499932e-10" iyy="3.262799557e-06" iyz="7.742181015e-12" izz="5.339900244e-07" />
+    </inertial>
+    <visual name="FL_thigh_visual">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/FL_thigh.stl" />
+      </geometry>
+      <material name="FL_thigh_visual_material">
+        <color rgba="1 1 1 1" />
+      </material>
+    </visual>
+    <collision name="FL_thigh_collision">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/FL_thigh.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="FL_thigh_joint" type="revolute">
+    <parent link="FL_hip" />
+    <child link="FL_thigh" />
+    <axis xyz="0 1 0" />
+    <limit lower="-1.43" upper="1.76" effort="0.31" velocity="0" />
+    <origin xyz="-0.0169 0.047399 0" rpy="0 0 0" />
+    <dynamics damping="0.08" friction="0.001" />
+  </joint>
+  <link name="FL_shank">
+    <inertial>
+      <origin xyz="0.027208 -0.018103 -0.0051257" rpy="0 0 0" />
+      <mass value="0.01" />
+      <inertia ixx="7.335885958e-07" ixy="2.905174261e-08" ixz="-6.001985674e-07" iyy="2.922697005e-06" iyz="-7.83569823e-10" izz="2.995502399e-06" />
+    </inertial>
+    <visual name="FL_shank_visual">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/FL_shank.stl" />
+      </geometry>
+      <material name="FL_shank_visual_material">
+        <color rgba="0.86667 0.9098 1 1" />
+      </material>
+    </visual>
+    <collision name="FL_shank_collision">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/FL_shank.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="FL_shank_joint" type="revolute">
+    <parent link="FL_thigh" />
+    <child link="FL_shank" />
+    <axis xyz="0 -1 0" />
+    <limit lower="-2.26" upper="1.3" effort="0.31" velocity="0" />
+    <origin xyz="0 0 -0.0549" rpy="0 0 0" />
+    <dynamics damping="0.08" friction="0.001" />
+  </joint>
+  <link name="RR_hip">
+    <inertial>
+      <origin xyz="0.017318 -0.019585 0.0038725" rpy="0 0 0" />
+      <mass value="0.005" />
+      <inertia ixx="1.235595896e-06" ixy="1.733448117e-08" ixz="-2.139515329e-08" iyy="7.641199607e-07" iyz="2.347287789e-07" izz="1.430497144e-06" />
+    </inertial>
+    <visual name="RR_hip_visual">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/RR_hip.stl" />
+      </geometry>
+      <material name="RR_hip_visual_material">
+        <color rgba="1 1 1 1" />
+      </material>
+    </visual>
+    <collision name="RR_hip_collision">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/RR_hip.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="RR_hip_joint" type="revolute">
+    <parent link="body" />
+    <child link="RR_hip" />
+    <axis xyz="-1 0 0" />
+    <limit lower="-0.6" upper="0.9" effort="0.31" velocity="0" />
+    <origin xyz="-0.08385 -0.0225 0" rpy="0 0 0" />
+    <dynamics damping="0.08" friction="0.001" />
+  </joint>
+  <link name="RR_thigh">
+    <inertial>
+      <origin xyz="-0.0027307 0.017449 -0.027452" rpy="0 0 0" />
+      <mass value="0.026" />
+      <inertia ixx="3.111300413e-06" ixy="2.577470059e-10" ixz="2.566300131e-10" iyy="3.262799561e-06" iyz="-6.982472875e-12" izz="5.339900256e-07" />
+    </inertial>
+    <visual name="RR_thigh_visual">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/RR_thigh.stl" />
+      </geometry>
+      <material name="RR_thigh_visual_material">
+        <color rgba="1 1 1 1" />
+      </material>
+    </visual>
+    <collision name="RR_thigh_collision">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/RR_thigh.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="RR_thigh_joint" type="revolute">
+    <parent link="RR_hip" />
+    <child link="RR_thigh" />
+    <axis xyz="0 1 0" />
+    <limit lower="-1.43" upper="1.76" effort="0.31" velocity="0" />
+    <origin xyz="0.0169 -0.047399 0" rpy="0 0 0" />
+    <dynamics damping="0.08" friction="0.001" />
+  </joint>
+  <link name="RR_shank">
+    <inertial>
+      <origin xyz="0.027208 0.018103 -0.0051258" rpy="0 0 0" />
+      <mass value="0.01" />
+      <inertia ixx="7.335885726e-07" ixy="-2.905084473e-08" ixz="-6.001985691e-07" iyy="2.922697047e-06" iyz="7.84065736e-10" izz="2.99550238e-06" />
+    </inertial>
+    <visual name="RR_shank_visual">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/RR_shank.stl" />
+      </geometry>
+      <material name="RR_shank_visual_material">
+        <color rgba="1 1 1 1" />
+      </material>
+    </visual>
+    <collision name="RR_shank_collision">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/RR_shank.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="RR_shank_joint" type="revolute">
+    <parent link="RR_thigh" />
+    <child link="RR_shank" />
+    <axis xyz="0 -1 0" />
+    <limit lower="-2.26" upper="1.3" effort="0.31" velocity="0" />
+    <origin xyz="0 0 -0.0549" rpy="0 0 0" />
+    <dynamics damping="0.08" friction="0.001" />
+  </joint>
+  <link name="RL_hip">
+    <inertial>
+      <origin xyz="0.017318 0.019585 0.0038725" rpy="0 0 0" />
+      <mass value="0.005" />
+      <inertia ixx="1.235595896e-06" ixy="-1.733448117e-08" ixz="-2.139515329e-08" iyy="7.641199607e-07" iyz="-2.347287789e-07" izz="1.430497144e-06" />
+    </inertial>
+    <visual name="RL_hip_visual">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/RL_hip.stl" />
+      </geometry>
+      <material name="RL_hip_visual_material">
+        <color rgba="1 1 1 1" />
+      </material>
+    </visual>
+    <collision name="RL_hip_collision">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/RL_hip.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="RL_hip_joint" type="revolute">
+    <parent link="body" />
+    <child link="RL_hip" />
+    <axis xyz="-1 0 0" />
+    <limit lower="-0.9" upper="0.6" effort="0.31" velocity="0" />
+    <origin xyz="-0.08385 0.0225 0" rpy="0 0 0" />
+    <dynamics damping="0.08" friction="0.001" />
+  </joint>
+  <link name="RL_thigh">
+    <inertial>
+      <origin xyz="-0.0027306 -0.017449 -0.027452" rpy="0 0 0" />
+      <mass value="0.026" />
+      <inertia ixx="3.111300418e-06" ixy="-2.590325749e-10" ixz="2.508201025e-10" iyy="3.262799557e-06" iyz="7.74524426e-12" izz="5.339900244e-07" />
+    </inertial>
+    <visual name="RL_thigh_visual">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/RL_thigh.stl" />
+      </geometry>
+      <material name="RL_thigh_visual_material">
+        <color rgba="1 1 1 1" />
+      </material>
+    </visual>
+    <collision name="RL_thigh_collision">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/RL_thigh.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="RL_thigh_joint" type="revolute">
+    <parent link="RL_hip" />
+    <child link="RL_thigh" />
+    <axis xyz="0 1 0" />
+    <limit lower="-1.43" upper="1.76" effort="0.31" velocity="0" />
+    <origin xyz="0.0169 0.047399 0" rpy="0 0 0" />
+    <dynamics damping="0.08" friction="0.001" />
+  </joint>
+  <link name="RL_shank">
+    <inertial>
+      <origin xyz="0.027208 -0.018103 -0.0051257" rpy="0 0 0" />
+      <mass value="0.01" />
+      <inertia ixx="7.335885821e-07" ixy="2.905157295e-08" ixz="-6.00198551e-07" iyy="2.922697034e-06" iyz="-7.839409927e-10" izz="2.995502384e-06" />
+    </inertial>
+    <visual name="RL_shank_visual">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/RL_shank.stl" />
+      </geometry>
+      <material name="RL_shank_visual_material">
+        <color rgba="0.86667 0.9098 1 1" />
+      </material>
+    </visual>
+    <collision name="RL_shank_collision">
+      <origin xyz="0 0 0" rpy="0 0 0" />
+      <geometry>
+        <mesh filename="meshes/RL_shank.stl" />
+      </geometry>
+    </collision>
+  </link>
+  <joint name="RL_shank_joint" type="revolute">
+    <parent link="RL_thigh" />
+    <child link="RL_shank" />
+    <axis xyz="0 -1 0" />
+    <limit lower="-2.26" upper="1.3" effort="0.31" velocity="0" />
+    <origin xyz="0 0 -0.0549" rpy="0 0 0" />
+    <dynamics damping="0.08" friction="0.001" />
+  </joint>
+</robot>
