@@ -224,7 +224,7 @@ describe('the rich station\'s USB camera', () => {
   const at = (n: number): bigint => BigInt(Date.now() + n * 40) * 1_000_000n;
   /** A sample station with the camera, a frame recorded, and the camera read as the console reads one: from its queue, with what an earlier read said of it. */
   const started = () => {
-    const rich = new RichStation(undefined, false, false, false, false, true);
+    const rich = new RichStation(undefined, false, false, false, false, false, false, true);
     let n = 0;
     let facts = readFacts({ entries: [] });
     const entries = (queue: string): { id: bigint; data: Uint8Array }[] => {

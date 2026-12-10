@@ -163,6 +163,7 @@ class FakeStation implements MotionStation {
       frameId: String(this.frame),
       run: null,
       timeMs: Date.now(),
+      dogzillas: [],
       servoDevices: [
         {
           id: 'st3215',

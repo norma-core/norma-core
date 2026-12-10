@@ -73,6 +73,11 @@ arrange the screen, say what is on the bench, and see the result.
 - **Moves a servo, when a person allows it.** On a site where a person has
   switched Motion on, an agent can move servos a few degrees at a time, slowly
   and under watch. See [Servo motion](#servo-motion).
+- **Runs a DOGZILLA's built-in actions, when a person allows it.** A Yahboom
+  DOGZILLA Lite is drawn on the bench posed from its 15 servos and tilted by its
+  IMU, its numbers are signals named by joint, and behind the Motion switch an
+  agent can run built-in actions (`dogzilla.action`) and stop a walk
+  (`dogzilla.stop`). See [DOGZILLA](#dogzilla).
 - **Sets a Wi-Fi lamp's light, when a person allows it.** Behind the same Motion
   switch, an agent can turn a lamp's light off or on and give it a colour and a
   brightness. See [Wi-Fi lamps](#wi-fi-lamps).
@@ -102,14 +107,17 @@ platform and offline.
 - Let a person correct what the bench is taken to be on the screen. For now that
   goes through the agent link.
 - Let what one station reports make another act, or link sites in any other way.
-- Send a station anything but the guarded servo move, a Wi-Fi lamp's light and
-  a USB camera's capture format (which may be none).
+- Send a station anything but guarded servo moves, DOGZILLA built-in actions and
+  neutral stop, a Wi-Fi lamp's light, and a USB camera's capture format (which
+  may be none).
 - Let a person set a camera's format on the screen: that is over the agent link
   only.
 - Show a Wi-Fi lamp on the screen, or move one. Its light is read and set over
   the agent link; its numbers are signals like any other.
-- Change a robot's description; it uses what the station serves. There is no
-  description of the Dogzilla in the repository, so it is not drawn.
+- Change a robot's description; it uses what the station serves. DOGZILLA Lite
+  is drawn from `devices/yahboom-dogzilla-lite/lite3.urdf`; DOGZILLA Mini, Pro
+  and Rider have no description in the repository, so they are listed and read
+  but not drawn.
 - Find stations on the network; you type an address.
 - Authenticate or pair with a station. It tries `ws://` and `wss://` alike, and
   has no credentials of its own.
@@ -334,6 +342,23 @@ says where each joint is, which way more ticks move it, and what keeps a servo
 from being moved. A move is refused on a site where motion is not allowed.
 
 The console is not a safety system: a person must watch.
+
+## DOGZILLA
+
+A station with the `yahboom-dogzilla-lite` driver reports each DOGZILLA on its
+`yahboom-dogzilla-lite/inference` queue. A DOGZILLA Lite is drawn on the bench
+from `devices/yahboom-dogzilla-lite/lite3.urdf`, posed by its 15 servos, lifted
+onto its feet and tilted by its IMU roll and pitch (yaw is not drawn). Its
+readings are signals named by robot and joint (`DOGZILLA Lite FL thigh · angle`,
+`DOGZILLA Lite · battery`). DOGZILLA Mini, Pro and Rider are listed and read,
+not drawn.
+
+`dogzilla.list` reads each DOGZILLA's state and angles. Behind the site's
+**Motion** switch, `dogzilla.action` runs a built-in action (`stand_up`,
+`lie_down`, `wave`, `restore_default`, …) and follows the servos to rest, and
+`dogzilla.stop` sends a neutral stop command. The console never starts a walk;
+an action already taken runs to its end on the robot and cannot be cut short by
+turning Motion off or losing the station.
 
 ## Wi-Fi lamps
 

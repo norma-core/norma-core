@@ -21,7 +21,7 @@
  */
 
 import type { CameraStream, StationFacts } from '../bench/facts.ts';
-import type { Place } from '../bench/place.ts';
+import { isRobotKey, type Place } from '../bench/place.ts';
 import { componentsOf, describeComponent, duplicatesOf, parseTree, treeToJson, type LayoutNode } from '../layout/tree.ts';
 import { applyEdit } from '../layout/edits.ts';
 import { kindSaid } from '../layout/custom.ts';
@@ -889,7 +889,7 @@ function componentsNamed(said: unknown, world: World, unnamed: string[]): unknow
   }
   const station = at.station();
   const things = keyed === 'robot' ? station.robots : station.cameras;
-  if (things.some((thing) => thing.key === record.key) || record.key.startsWith(keyed === 'robot' ? 'bus:' : 'camera:')) {
+  if (things.some((thing) => thing.key === record.key) || (keyed === 'robot' ? isRobotKey(record.key) : record.key.startsWith('camera:'))) {
     return record;
   }
   const found = keyed === 'robot' ? robotNamed(record.key, station.robots, at.id) : stationCameraNamed(record.key, station.cameras, at.id);

@@ -45,6 +45,7 @@ const facts: StationFacts = {
     },
   ],
   jointQueues: [],
+  dogzillas: [],
   mirroring: [],
   cameras: [],
   lamps: [],

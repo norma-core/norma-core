@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BULK_QUEUE_TYPES } from './frame.js';
 import { decodeQueueData } from './decoders.js';
-import { drivers, normvla, st3215, sysinfo, wifi_lamp } from './proto/proto.js';
+import { drivers, normvla, st3215, sysinfo, wifi_lamp, yahboom_dogzilla_lite } from './proto/proto.js';
 import { extractSignals } from './signals.js';
 
 describe('decodeQueueData', () => {
@@ -80,5 +80,37 @@ describe('decodeQueueData', () => {
     expect(BULK_QUEUE_TYPES.has(drivers.QueueDataType.QDT_ST3215_SERIAL_RX)).toBe(true);
     // The arms' inference, which the signals and the poses are read from, is never left alone.
     expect(BULK_QUEUE_TYPES.has(drivers.QueueDataType.QDT_ST3215_INFERENCE)).toBe(false);
+  });
+
+  it("reads the DOGZILLA's rx and tx entries when asked for, and leaves both unread during frame polling", () => {
+    const rx = Uint8Array.from(
+      yahboom_dogzilla_lite.RxEnvelope.encode(
+        yahboom_dogzilla_lite.RxEnvelope.fromObject({
+          signalType: yahboom_dogzilla_lite.YahboomDogzillaLiteSignalType.YAHBOOM_DOGZILLA_LITE_COMMAND_SUCCESS,
+          device: { portName: '/dev/ttyAMA0', serialNumber: 'pi-01' },
+          command: { commandId: Uint8Array.of(1, 2, 3, 4), targetDeviceSerial: 'pi-01' },
+        }),
+      ).finish(),
+    );
+    expect(decodeQueueData('/7f3a/yahboom-dogzilla-lite/rx', drivers.QueueDataType.QDT_YAHBOOM_DOGZILLA_LITE_SERIAL_RX, rx)).toMatchObject({
+      signalType: yahboom_dogzilla_lite.YahboomDogzillaLiteSignalType.YAHBOOM_DOGZILLA_LITE_COMMAND_SUCCESS,
+      device: { portName: '/dev/ttyAMA0', serialNumber: 'pi-01' },
+    });
+    const tx = Uint8Array.from(
+      yahboom_dogzilla_lite.TxEnvelope.encode(
+        yahboom_dogzilla_lite.TxEnvelope.fromObject({
+          commandId: Uint8Array.of(1, 2, 3, 4),
+          targetDeviceSerial: 'pi-01',
+          command: { action: { action: yahboom_dogzilla_lite.ActionType.ACTION_STAND_UP } },
+        }),
+      ).finish(),
+    );
+    expect(decodeQueueData('/7f3a/yahboom-dogzilla-lite/tx', drivers.QueueDataType.QDT_YAHBOOM_DOGZILLA_LITE_SERIAL_TX, tx)).toMatchObject({
+      targetDeviceSerial: 'pi-01',
+      command: { action: { action: yahboom_dogzilla_lite.ActionType.ACTION_STAND_UP } },
+    });
+    expect(BULK_QUEUE_TYPES.has(drivers.QueueDataType.QDT_YAHBOOM_DOGZILLA_LITE_SERIAL_RX)).toBe(true);
+    expect(BULK_QUEUE_TYPES.has(drivers.QueueDataType.QDT_YAHBOOM_DOGZILLA_LITE_SERIAL_TX)).toBe(true);
+    expect(BULK_QUEUE_TYPES.has(drivers.QueueDataType.QDT_YAHBOOM_DOGZILLA_LITE_INFERENCE)).toBe(false);
   });
 });

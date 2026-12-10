@@ -152,6 +152,9 @@ export const SITED: readonly string[] = [
   'lamps.light',
   'cameras.list',
   'cameras.format',
+  'dogzilla.list',
+  'dogzilla.action',
+  'dogzilla.stop',
   'views.list',
   'views.camera',
   'views.view',
@@ -168,7 +171,7 @@ function placeOf(word: string, what: string): Record<string, Record<string, unkn
   return Object.fromEntries(names.map((name, i) => [name, { type: 'number', description: `${what}: its ${axes[i]} in metres in the bench's frame; all three of "${names.join('", "')}", or none` }]));
 }
 /** A robot, as the tools that take one name it: by what the screen calls it, or by its key. */
-const ROBOT: Record<string, unknown> = { type: 'string', description: 'the robot, by its label on the screen ("Lamp") or its key ("bus:…"), as `servos_list` gives both' };
+const ROBOT: Record<string, unknown> = { type: 'string', description: 'the robot, by its label on the screen ("Lamp", "DOGZILLA Lite") or its key ("bus:…", "dogzilla:…")' };
 /** A joint of a robot, as the tools that take one name it: by its name, or by its number. */
 const JOINT: Record<string, unknown> = {
   type: ['string', 'integer'],
@@ -179,6 +182,8 @@ const JOINT: Record<string, unknown> = {
 const CAPTURE_CAMERA: Record<string, unknown> = { type: 'string', description: 'the station camera, by its label on the screen, its key ("camera:…") or its unique id, as `cameras_list` gives all three' };
 /** A Wi-Fi lamp of a site's station, as the tools that take one name it: by its address. */
 const LAMP: Record<string, unknown> = { type: 'string', description: 'the Wi-Fi lamp, by its address, as `lamps_list` gives it' };
+/** A DOGZILLA of a site's station, as the tools that take one name it: by its label or key. */
+const DOGZILLA: Record<string, unknown> = { type: 'string', description: 'the DOGZILLA, by its label on the screen ("DOGZILLA Lite") or its key ("dogzilla:…"), as `dogzilla_list` gives both' };
 const FIELD: Record<string, unknown> = { type: 'string', description: 'position, place, goal, speed, current, voltage or temperature; position by default' };
 /** A signal, as the tools that take one name it: its id, the name its lane shows, or a servo's reading. The console checks the rest, and says in words what is wrong. */
 const SIGNAL: Record<string, unknown> = {
@@ -246,7 +251,7 @@ const weight = (what: string): Record<string, unknown> => ({ type: 'number', min
 /** What a kind takes by way of options: a flat map, a name to a value, which `library_list` in full says for each kind. */
 const options = (what: string): Record<string, unknown> => ({ type: 'object', description: `${what}: { name: value, ... }, as \`library_list\` in full says the kind takes them` });
 /** A thing of a site's bench, as the verbs of the bench name one. */
-const THING: Record<string, unknown> = { type: 'string', description: 'the robot or the station camera, by its label on the screen ("Lamp", "Camera 1") or its key ("bus:…", "camera:…"), as `bench_describe` lists them' };
+const THING: Record<string, unknown> = { type: 'string', description: 'the robot or the station camera, by its label on the screen ("Lamp", "DOGZILLA Lite", "Camera 1") or its key ("bus:…", "dogzilla:…", "camera:…"), as `bench_describe` lists them' };
 /** A point or a direction in the frame of what a thing is on. */
 const xyz = (what: string): Record<string, unknown> => ({
   type: 'object',
@@ -632,6 +637,35 @@ function schemaOf(method: string, methods: Methods): Schema {
           format: { type: 'string', description: 'one of the camera\'s formats by its name, as `cameras_list` gives them ("MJPG 1280x720 30 fps"); "automatic" leaves the choice to the station; "none" stops the camera\'s capture until it is set again' },
         },
         required: ['format'],
+        additionalProperties: false,
+      };
+    case 'dogzilla.list':
+      return {
+        type: 'object',
+        description: said?.params ?? '',
+        properties: { site: SITE_OR_EVERY, dogzilla: { ...DOGZILLA, description: `to read of one DOGZILLA: ${DOGZILLA.description as string}` }, detail: DETAIL },
+        additionalProperties: false,
+      };
+    case 'dogzilla.action':
+      return {
+        type: 'object',
+        description: said?.params ?? '',
+        properties: {
+          site: SITE,
+          dogzilla: { ...DOGZILLA, description: `${DOGZILLA.description as string}; may be left out where the site has one DOGZILLA` },
+          action: { type: 'string', description: 'the built-in action name in lower case ("stand_up", "lie_down", "wave", "restore_default", …); an unknown name is refused with the full list' },
+        },
+        required: ['action'],
+        additionalProperties: false,
+      };
+    case 'dogzilla.stop':
+      return {
+        type: 'object',
+        description: said?.params ?? '',
+        properties: {
+          site: SITE,
+          dogzilla: { ...DOGZILLA, description: `${DOGZILLA.description as string}; may be left out where the site has one DOGZILLA` },
+        },
         additionalProperties: false,
       };
     case 'views.list':

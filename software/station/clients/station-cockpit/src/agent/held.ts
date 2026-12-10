@@ -141,7 +141,7 @@ export class Holding {
     }
     if (isMotion(method)) {
       // A lamp's light and a camera's format move nothing, and are commands to a station all the same.
-      return fail(`${method} takes no "atMs": ${method.startsWith('servos.') ? 'motion' : 'a command to a station'} is made at once, and is never set for a later moment`);
+      return fail(`${method} takes no "atMs": ${method.startsWith('servos.') || method.startsWith('dogzilla.') ? 'motion' : 'a command to a station'} is made at once, and is never set for a later moment`);
     }
     if (!isTimed(method)) {
       return fail(`${method} takes no "atMs": it changes nothing the console shows, so there is nothing to make at a later moment`);
