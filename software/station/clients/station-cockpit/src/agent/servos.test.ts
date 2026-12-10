@@ -14,6 +14,7 @@ import { Holding } from './held.ts';
 
 const facts: StationFacts = {
   frameId: '1',
+  run: null,
   timeMs: 0,
   servoDevices: [
     {
@@ -63,6 +64,8 @@ function servosFor(allowed: boolean): ServoWorld & { notes: string[] } {
     robots: () => [{ key: 'bus:SER|/dev/ttyACM0', label: 'Lamp', jointMotors: [1] }],
     enqueue: async () => [],
     entriesAfter: async () => [],
+    tail: async () => [],
+    entry: async () => Promise.reject(new Error('not in this test')),
     note: (text) => {
       notes.push(text);
     },

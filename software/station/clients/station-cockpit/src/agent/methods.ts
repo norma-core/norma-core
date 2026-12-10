@@ -173,6 +173,10 @@ export interface ServoWorld {
    * it.
    */
   entriesAfter(queueId: string, after: bigint | null): Promise<{ id: bigint; data: Uint8Array }[]>;
+  /** The newest `most` entries of a queue of the station, oldest first. */
+  tail(queueId: string, most: number): Promise<{ id: bigint; data: Uint8Array }[]>;
+  /** One entry of a queue of the station, by its id. */
+  entry(queueId: string, id: bigint): Promise<{ id: bigint; data: Uint8Array }>;
   /** Leaves a line for the person watching, of what an agent just did. */
   note(text: string): void;
 }

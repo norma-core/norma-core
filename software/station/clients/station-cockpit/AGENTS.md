@@ -34,6 +34,7 @@ forty minutes of history and an arm moving, and only then are the rest read:
 `MOCK_ARM_SOURCE=bus` reports the arm through its servo bus as a real station
 does (`MOCK_DEVICES_DIR` serves the robot's files); `MOCK_THERMAL=1` adds a
 thermal camera; `MOCK_LAMP=1` adds a Wi-Fi lamp that answers light commands;
+`MOCK_USB_CAMERA=1` adds a USB camera that takes format commands;
 `MOCK_ARM=lamp` makes the arm the Lamp, read off its bus alone (so with
 `MOCK_ARM_SOURCE=bus`) and standing straight up at home; `MOCK_ARM_OBEYS=1`
 has the arm rest free and do what its servos are told through the commands
@@ -62,9 +63,9 @@ it.
 
 ## What this is
 
-A desktop console for remote stations. It observes, and commands only a small,
-guarded servo move that a person allows per site. It is built from parts that
-must stay apart.
+A desktop console for remote stations. It observes, and commands only what a
+person allows per site: a small, guarded servo move, a Wi-Fi lamp's light and
+a USB camera's capture format. It is built from parts that must stay apart.
 
 - **`station-client`** owns the protocol. This package imports it from source as
   `@normacore/station-client`, and its test doubles as
@@ -135,8 +136,8 @@ public/tray/         the app's mark for the tray, in a band and square, at 1x an
 src/
   agent/             the link's half in the page: methods.ts answers calls from a World and link.ts binds it to
                      the console; names.ts (the bench's words), reads.ts (narrowing), problems.ts, bench.ts,
-                     layout.ts, views.ts, servos.ts, plan.ts, lamps.ts, signals.ts, held.ts (changes asked
-                     ahead), picture.ts (a panel's picture)
+                     layout.ts, views.ts, servos.ts, plan.ts, lamps.ts, cameras.ts, signals.ts, held.ts
+                     (changes asked ahead), picture.ts (a panel's picture)
   console/           ConsoleModel and its sites; the log of changes (changes.ts, changed.ts); the arrangement
                      kept after each (arrangement.ts); the panels as a call names them (panels.ts); a lane
                      resampled for the GPU (trace.ts); how often to draw while nobody looks (pace.ts)
@@ -147,8 +148,8 @@ src/
   session/           StationSession: connecting (probe.ts), the catalogue of signals, live buffers, readings
   bench/             what is on a station, read (facts.ts, models.ts, defaults.ts) and said (document.ts,
                      place.ts, materials.ts); the bench as frames come (bench.ts); degrees, link frames, the
-                     planner (reach.ts), a camera's field, the guarded servo motion (motion.ts), and a Wi-Fi
-                     lamp's light (lamp.ts)
+                     planner (reach.ts), a camera's field, the guarded servo motion (motion.ts), a Wi-Fi
+                     lamp's light (lamp.ts), and a USB camera's capture format (capture.ts)
   timeline/          the time axis, windows, history reads, the Timeline store; recordings on one clock (merge.ts)
   robot/             URDF and STL readers, which robot a frame is from (identify.ts), posing, following the
                      readings, loading from a station, the ghosts (ghosts/ is generated)
@@ -948,9 +949,10 @@ design/out/          captured boards; generated and not kept
 
 ### Servo motion
 
-The console observes; the commands it sends are a guarded servo move and a
-Wi-Fi lamp's light (below), each on a site where a person has allowed it. It
-is not a safety system: a person must watch.
+The console observes; the commands it sends are a guarded servo move, a
+Wi-Fi lamp's light and a USB camera's capture format, which may be none
+(both below), each on a site where a person has allowed it. It is not a
+safety system: a person must watch.
 
 - **Motion is a person's to allow, per site.** The Motion panel sets
   `SiteModel.motionAllowed`; it is off at every start and off again whenever the
@@ -1048,6 +1050,68 @@ the station's configuration writes it.
 - **The sample station has one with `MOCK_LAMP=1`** (`e2e/rich-station.ts`): it
   reads the commands queue each frame and answers a light command an entry a
   frame, as the driver does.
+
+### Camera formats
+
+A USB camera captures with one of the formats it offers, and the station's
+`usbvideo` driver takes a command that says which: one of them, its own
+choice, or none. `cameras.list` reads it and `cameras.format` sets it. What
+is below was read from the driver (`software/drivers/usbvideo/src/pipeline.rs`)
+and is its behaviour, not a contract: read it again before trusting any of it.
+
+- **The driver writes no answer to a format command.** The protocol names
+  `ET_COMMAND` and its outcomes, and no code writes them. The driver copies
+  each command, with its id, to `usbvideo/tx` as it takes it, before judging
+  it; one it refuses is a line in the station's log. So `setCapture`
+  (`src/bench/capture.ts`) confirms nothing by id but that the command was
+  taken (`taken`). The outcome is what the camera's own queue is written
+  next: `ET_DEVICE_DISCONNECTED`, then for a format `ET_DEVICE_RECORDING_START`
+  with the format the station started in, then a frame; for none, the
+  disconnect alone. It waits `replyMs` (12 s), and a queue that shows no such
+  change is said as that: a command refused and a station slow read the same.
+  Do not word it as a rejection, and do not report what was asked as what is.
+- **A manual format is one the camera offers, or it is not sent.** The driver
+  matches a manual format on every field (`sameCaptureFormat` in
+  station-client mirrors its `same_camera_format`), and a camera whose manual
+  format matches none is given up on until the station restarts: nothing
+  after brings it back. `cameras.format` takes a format only by the name
+  `cameras.list` gave it, and sends the offered format itself, never one
+  built from a size.
+- **A format command restarts every camera of the station**, since the driver
+  stops all its streams for one. Each leaves the frames, and so the bench,
+  for a few seconds. One command is on its way a site at a time.
+- **A camera disabled looks unplugged.** Told to capture nothing, the driver
+  closes the camera's queue, takes it out of the station's frames and writes
+  nothing more: its queue ends with the same entry an unplugged camera's
+  does. `CameraCapture.disabled` is an inference (that entry, and the newest
+  command the driver copied for the camera in the station's present run,
+  `StationFacts.run`, asking for none), and every text that tells of it says
+  it is inferred and that an unplugged camera reads the same.
+- **A camera that left the frames is kept by the agent's half, for the run.**
+  `src/agent/cameras.ts` remembers each USB camera a read found (its queue,
+  unique id, label and formats), so one disabled can be listed, named by its
+  unique id and started again. It is not kept across a reload, and a camera
+  disabled before the console started or by another client is not known:
+  finding one from `usbvideo/tx` alone would need its queue, which is named
+  by a hash of its unique id.
+- **Frames do not say their format.** They are stored as VP8 and say a size.
+  `cameras.list` says the size and which offered formats give it, and never
+  picks one of two.
+- **Reading is a few small reads a camera** (its queue's newest entry, the
+  session record a frame names, the newest `COMMANDS_READ` of `usbvideo/tx`),
+  decoded without the pictures (`readCaptureEntry`). Waiting for an outcome
+  reads every entry the camera's queue is written meanwhile, pictures and
+  all, and the answer says how much (`waited`): little while a camera
+  restarts, and the whole `replyMs` of video where the station does nothing.
+- **Behind Motion, as a lamp's light is** (`MOTION`): made by a person's
+  leave and at once, never held. What is asked is judged first, so a format
+  not offered is said so whether or not motion is allowed.
+- **The sample station has one with `MOCK_USB_CAMERA=1`**
+  (`e2e/rich-station.ts`), which does as the driver was read to: the copy, no
+  answer, the restart, leaving the frames for none, and the camera lost to an
+  unmatched manual format. `e2e/rich-station.test.ts` reads it through
+  `readCapture`, so the two doubles of the driver tell one story.
+- **No control on the screen sets a format**: the agent link only.
 
 ### History reads
 

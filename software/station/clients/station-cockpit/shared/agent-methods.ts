@@ -9,6 +9,10 @@ const SIGNAL_WORDS =
   'A signal is its id as console.describe gives it (a servo\'s reading is `<queueId>#buses[<bus>].motors[<id>].<field>`), or the name its lane shows it by ("Lamp shoulder", "Lamp shoulder · current"), or a servo\'s reading as { "robot": "Lamp", "joint": "shoulder", "field"? }, or as { "bus", "motor", "field"? }, "bus" as servos.list shows it (its adapter serial, its key or its port) and "motor" the servo\'s id on it. ' +
   `${ROBOT_WORDS}. "field" is position, place, goal, speed, current, voltage or temperature; position where none is said`;
 
+/** Which cameras have a format to set, and how a call names one: said once, for both methods that tell of it. */
+const CAPTURE_WORDS =
+  'A station camera is its label on the screen ("Camera 1"), its key ("camera:…") or its unique id, as its station knows it. Only a USB camera has a format to set: one the station\'s usbvideo driver records';
+
 /** What a Wi-Fi lamp is, and how a call names one: said once, for every method that tells of one. */
 const LAMP_WORDS =
   'A Wi-Fi lamp is a lamp with a controller of its own, which its station reads and drives over the network. It is named by its address, as its station names it, and is no robot of the bench, whatever a robot there is called';
@@ -289,6 +293,28 @@ export const METHODS = {
       'The console waits for what became of it, 8 s at most. The answer says what the light is now and what it was (`light`, `was`: `mode`, `color`, `brightness`) as the lamp itself answered the command, and anything the lamp took otherwise than asked. A light that changed has a receipt; one that was so already has none, and says so. ' +
       'Refused, with why, where the station cannot reach the lamp, the lamp has no such mode, the station rejected the command, the lamp did not take it, or the station recorded no answer to it in that time. Only the light is set: nothing here moves a lamp',
   },
+  'cameras.list': {
+    params: `{ "camera"?: one of the site's station cameras, by its label on the screen, its key ("camera:…") or its unique id, ${DETAIL_WORDS} }; the site travels beside the call, and every site is listed where none is named`,
+    what:
+      `the format each station camera captures with, and the formats it offers: the cameras of the site, or of every site where none is named, whose frames are video; with a camera named, that camera alone. ${CAPTURE_WORDS}. ` +
+      'In "summary": a line a site (whether Motion is allowed, its station\'s connection, how old its readings are, how many cameras), and for each camera its name and unique id and what it does now: capturing, with the size of its frames and which of its formats give that size (frames are stored re-encoded, and say their size and nothing else of the format); starting; or not captured. Then the newest format command the station took for it in its present run, and the names of its formats, which are what cameras.format takes as "format"; and what is wrong with the cameras. ' +
+      'A camera told to capture nothing leaves its station\'s frames, and its queue ends as an unplugged camera\'s does: the station records nothing that says it was disabled. It is said to be disabled only as an inference, where its queue ends with the camera gone and the newest format command the station took for it in its present run asked for no capture; an unplugged camera whose last command was that reads the same. Such a camera is listed from what the console read of it earlier in this run, so one disabled before the console started, or by another client, is not listed. ' +
+      `${WRONG_WORDS}. "problems" is only that. ` +
+      '"full" has beside the words each site with its cameras: `camera` (its name), `key`, `label`, `queue`, `uniqueId`, `product`, `settable` (whether the station\'s usbvideo driver records it, which is what takes a format command), `recorded` (whether the station\'s latest frame has it), `state` ("capturing", "starting", "stopped" or "unread"), `disabledInferred`, `frame` (`width`, `height`), `lastCommand` (`mode`: "automatic", "manual" or "none", and `format`), `formats` (each with `name`, `width`, `height`, `framesPerSecond`) and `formatsOfFrameSize`. Each camera is read from its queue when this is called: a few small reads a camera',
+  },
+  'cameras.format': {
+    params:
+      '{ "camera"?: "Camera 1", "format": "MJPG 1280x720 30 fps" }: the camera by its label on the screen, its key or its unique id, as cameras.list gives them, which may be left out where the site has one camera; and what it is to capture with. ' +
+      '"format" is one of the camera\'s formats by its name, as cameras.list gives them; or "automatic", which leaves the choice to the station; or "none", which stops its capture',
+    what:
+      `sets the format a station camera captures with: one of the formats it offers, the station's own choice, or none. ${CAPTURE_WORDS}. ` +
+      'It is a command to the camera\'s station, made by a person\'s leave as a move is: refused where a person has not allowed motion for the site. It is made at once, and takes no "atMs". ' +
+      'A format change restarts every camera of that station for a moment, not only the one named: each leaves the bench and its picture stops until the station has found it again, a few seconds. ' +
+      '"none" disables the camera: the station stops capturing it and records nothing more of it, so it leaves the station\'s frames, the bench and its panel, as an unplugged camera does, until it is set again. It is undone with "automatic" or one of its formats, the camera named by its unique id or by the label it had: cameras.list keeps a camera this console read earlier in this run. The station keeps what was set in memory only, and captures every camera by its own choice after it restarts. ' +
+      'The station writes no answer to this command. The console watches for what became of it, 12 s at most: that the station took the command off its queue (`taken`: the station\'s copy of it, with the command\'s id), and then what the camera\'s own queue showed, which is not tied to the command\'s id: for a format or "automatic", a capture started again and its first frame, with the format the station says it started in (`format`), whether that is the one asked (`asAsked`) and the frames\' size (`frame`); for "none", the camera\'s queue closed (`capturing`: false). `waited` says how long that took and how much of the camera\'s queue was read meanwhile. The answer has a receipt. ' +
+      'Refused, with nothing sent, where the camera offers no such format (a format is matched on every field the station tells one from another by: a station sent a format its camera does not offer stops trying that camera), the camera is not one the station\'s usbvideo driver records, it reads as unplugged, or it reads as disabled already and "none" is asked. ' +
+      'Where the camera\'s queue showed no such change in that time, the answer says so and is no refusal by the station: a station that refuses a command writes nothing, so one that refused it and one that is slow read the same, and cameras.list says what the camera does afterwards',
+  },
   'views.list': {
     params: 'nothing; the site travels beside the call, and every site is listed where none is named',
     what:
@@ -326,10 +352,11 @@ export const METHODS = {
 /**
  * The methods that command a station, each made by a person's leave (Motion,
  * allowed a site at a time): the ones that move servos, under the motion
- * guard, and the one that sets a lamp's light. Each is made at once: it is
- * never set for a later moment.
+ * guard, the one that sets a lamp's light, and the one that sets the format a
+ * camera captures with. Each is made at once: it is never set for a later
+ * moment.
  */
-export const MOTION: readonly (keyof typeof METHODS)[] = ['servos.move', 'servos.pose', 'servos.release', 'lamps.light'];
+export const MOTION: readonly (keyof typeof METHODS)[] = ['servos.move', 'servos.pose', 'servos.release', 'lamps.light', 'cameras.format'];
 
 /**
  * The methods that change what the console shows, each answering a receipt:
@@ -431,7 +458,7 @@ export const ANSWER_MS = 15_000;
  * agent told the console was late while the joints still moved would not know how the move ended, so the console
  * waits for these as long as the guard may take.
  */
-const LONGER_ANSWER_MS: Partial<Record<keyof typeof METHODS, number>> = { 'servos.move': 30_000, 'servos.pose': 150_000 };
+const LONGER_ANSWER_MS: Partial<Record<keyof typeof METHODS, number>> = { 'servos.move': 30_000, 'servos.pose': 150_000, 'cameras.format': 25_000 };
 
 /**
  * How long `console.wait` waits where nothing is said, and the least and the most it may be asked to, in seconds.

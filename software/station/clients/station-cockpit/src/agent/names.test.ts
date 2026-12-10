@@ -76,6 +76,7 @@ const THERMAL = 'camera:hikmicro-thermal/EA0000002';
 
 const facts: StationFacts = {
   frameId: '1',
+  run: null,
   timeMs: 0,
   servoDevices: [
     {

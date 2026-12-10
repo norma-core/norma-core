@@ -290,6 +290,18 @@ export function agentGuide({ url, key, server }: GuideInput): string {
     '- The console waits for what became of the command, 8 s at most, and answers what the light is now and what it was, as the lamp itself answered the command. Refused, with why, where the station cannot reach the lamp, the lamp has no such mode, the lamp did not take the command, or the station recorded no answer to it in that time.',
     '- Only the light is set. Nothing in the console moves a Wi-Fi lamp: its joints, where it has them, are numbers to read (`signals_history`), and its gestures, poses and torque are not sent.',
     '',
+    '## Camera formats',
+    '',
+    'A station\'s USB cameras (the ones its `usbvideo` driver records) each capture with one of the formats they offer: a pixel format, a size and a rate. A station camera is named here by its label on the screen, its key (`camera:…`) or its unique id, as its station knows it.',
+    '',
+    '- `cameras_list` says, for each camera of a site or of every site, what it does now (capturing, with the size of its frames and which of its formats give that size; starting; or not captured), the newest format command its station took for it, and the names of the formats it offers. Frames are stored re-encoded and say only their size, so where two formats share a size the list says both.',
+    '- `cameras_format` sets it: `{ "camera": "Camera 1", "format": "MJPG 1280x720 30 fps" }` is one of its formats by name, `{ "format": "automatic" }` leaves the choice to the station, and `{ "format": "none" }` stops its capture. `"camera"` may be left out where the site has one.',
+    '- It is a command to a station, so it stands behind Motion as a move does: refused, in words, on a site where a person has not allowed motion. It is made at once and takes no `atMs`.',
+    '- A format change restarts every camera of that station for a moment, not only the one named: each leaves the bench and its picture stops for a few seconds.',
+    '- `"none"` disables the camera: it leaves the station\'s frames, the bench and its panel, as an unplugged camera does. Undo it with `"automatic"` or one of its formats, naming the camera by its unique id or the label it had; `cameras_list` keeps a camera the console read earlier in this run. The station records nothing that says a camera is disabled, so the list says it as an inference (its queue ends with the camera gone, and the newest format command for it asked for no capture), and an unplugged camera whose last command was that reads the same. A camera disabled before the console started, or by another client, is not listed. A station captures every camera by its own choice again after it restarts.',
+    '- The station writes no answer to this command. The console watches, 12 s at most, for the station\'s copy of the command (`taken`) and then for what the camera\'s own queue shows, which is not tied to the command\'s id: a capture started again and its first frame, with the format the station started it in, or for `"none"` the queue closed. Where the queue shows no such change in that time the answer says so: a station that refused the command and one that is slow read the same, so read `cameras_list` afterwards.',
+    '- A format the camera does not offer is refused before anything is sent, as is a camera that reads as unplugged.',
+    '',
     '## Views and cameras',
     '',
     "A site's bench can be shown more than once: each view is a bench component with its own key, rectangle and named camera. A camera belongs to the console, not the station; it holds an orbit, or a cinematic shot expanded into one, and any number of views may look through it. Changing the camera moves every view that uses it; a view's own rectangle only changes what that view frames.",
@@ -343,12 +355,12 @@ export function agentGuide({ url, key, server }: GuideInput): string {
       ? [
           '## This page is a key',
           '',
-          'The URL contains the token. It is reachable only from this machine, but anyone on this machine who holds it can arrange the console and, on sites where Motion is allowed, move servos and set the light of a Wi-Fi lamp. Paste it only into an agent you trust, and do not share it.',
+          'The URL contains the token. It is reachable only from this machine, but anyone on this machine who holds it can arrange the console and, on sites where Motion is allowed, move servos, set the light of a Wi-Fi lamp and set or stop the capture of a camera. Paste it only into an agent you trust, and do not share it.',
         ]
       : [
           '## This page holds no key',
           '',
-          'Anything on this machine may read this page, and it says only where the key is kept. Whoever holds the key can arrange the console and, on sites where Motion is allowed, move servos and set the light of a Wi-Fi lamp: give it only to an agent you trust, and do not share it.',
+          'Anything on this machine may read this page, and it says only where the key is kept. Whoever holds the key can arrange the console and, on sites where Motion is allowed, move servos, set the light of a Wi-Fi lamp and set or stop the capture of a camera: give it only to an agent you trust, and do not share it.',
         ]),
     '',
   );

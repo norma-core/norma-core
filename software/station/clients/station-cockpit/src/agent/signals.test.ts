@@ -51,6 +51,7 @@ const MOVED_AT = 17_345n;
 
 const facts = {
   frameId: null,
+  run: null,
   timeMs: null,
   servoDevices: [
     {

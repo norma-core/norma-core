@@ -8,7 +8,9 @@
    * joint let go under gravity can fall.
    *
    * The same switch lets an agent set the light of a Wi-Fi lamp the site's
-   * station reaches: that too is a command to the station, and moves nothing.
+   * station reaches, and the format a USB camera of the station captures
+   * with, or stop its capture: those too are commands to the station, and
+   * move nothing.
    *
    * Asking is two steps, so a stray click cannot allow motion: the first says
    * what would be allowed, the second confirms it.
@@ -63,6 +65,10 @@
   <p class="lead">
     Where the site's station reaches a Wi-Fi lamp, allowing motion also lets an agent set that lamp's light: its mode, colour
     and brightness. It moves nothing of the lamp.
+  </p>
+  <p class="lead">
+    It also lets an agent set the format a USB camera of the station captures with, or stop its capture until it is set
+    again. A format change restarts every camera of that station for a moment.
   </p>
 
   <ul class="sites">

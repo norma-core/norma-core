@@ -4,9 +4,10 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { FakeSocket } from '@normacore/station-client/testing';
-import { StationClient, commands, drivers, extractSignals, normfs, normvla, st3215, wifi_lamp } from '@normacore/station-client';
+import { StationClient, captureCommandPack, commands, drivers, extractSignals, inference, normfs, normvla, st3215, wifi_lamp, type CaptureAsked } from '@normacore/station-client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readFacts } from '../src/bench/facts.ts';
+import { besideCamera, commandsTaken, isUsbCameraQueue, readCapture, type CameraCapture, type CaptureStation } from '../src/bench/capture.ts';
 import { lampCommandsQueue, lightPack } from '../src/bench/lamp.ts';
 import lampUrdf from '../../../../../hardware/lamp/simulation/nc_lamp.urdf?raw';
 import { Bench } from '../src/bench/bench.ts';
@@ -217,6 +218,91 @@ describe('the rich sample station', () => {
 /** Where the Lamp stands at home, servo by servo from its base to its head, in ticks: straight up, by its description. */
 const LAMP_HOME_TICKS = [2048, 3071, 2048, 2047, 2048];
 /** Where the repository keeps the Lamp's description and meshes, and the web viewer the files a station serves. */
+describe('the rich station\'s USB camera', () => {
+  // Catches the sample camera drifting from what the console reads and writes: the test doubles for the usbvideo driver
+  // in `agent/cameras.test.ts` and this one must tell the same story, read through the same code.
+  const at = (n: number): bigint => BigInt(Date.now() + n * 40) * 1_000_000n;
+  /** A sample station with the camera, a frame recorded, and the camera read as the console reads one: from its queue, with what an earlier read said of it. */
+  const started = () => {
+    const rich = new RichStation(undefined, false, false, false, false, true);
+    let n = 0;
+    let facts = readFacts({ entries: [] });
+    const entries = (queue: string): { id: bigint; data: Uint8Array }[] => {
+      const last = rich.station.lastId(queue);
+      return last === null ? [] : Array.from({ length: Number(last) + 1 }, (_, id) => ({ id: BigInt(id), data: rich.station.entry(queue, BigInt(id))! }));
+    };
+    const world: Pick<CaptureStation, 'facts' | 'entriesAfter' | 'tail' | 'entry'> = {
+      facts: () => facts,
+      entriesAfter: async (queue, after) => (after === null ? entries(queue).slice(-1) : entries(queue).filter((one) => one.id > after)),
+      tail: async (queue, most) => entries(queue).slice(-most),
+      entry: async (queue, id) => ({ id, data: rich.station.entry(queue, id)! }),
+    };
+    const step = (frames = 1): void => {
+      for (let done = 0; done < frames; done += 1) {
+        rich.frame(5 * MINUTE + n / 25, 1 / 25, { kind: 'take', since: 60 }, at(n));
+        n += 1;
+      }
+      const index = inference.InferenceRx.decode(rich.station.entry('inference-states', rich.station.lastId('inference-states')!)!);
+      facts = readFacts({ appStartId: String(index.appStartId), entries: (index.entries ?? []).map((entry) => ({ queueId: entry.queue!, queueType: entry.type!, ptr: entry.ptr })) });
+    };
+    step();
+    const queue = facts.cameras.find((camera) => isUsbCameraQueue(camera.id))!.id;
+    let known: CameraCapture | null = null;
+    const camera = async (): Promise<CameraCapture> => {
+      known = await readCapture(world, queue, await commandsTaken(world, queue), known);
+      return known;
+    };
+    const send = (wanted: CaptureAsked, id: number): void => {
+      rich.station.append(besideCamera(queue, 'commands'), captureCommandPack('usb-0c45:6366-SN0001', wanted, Uint8Array.of(id)));
+    };
+    return { rich, step, camera, send, recorded: (): boolean => facts.cameras.some((one) => one.id === queue) };
+  };
+
+  it('captures by the station\'s choice, restarts in a format it is sent, and leaves the frames when told to capture nothing', async () => {
+    const { step, camera, send, recorded } = started();
+    const first = await camera();
+    expect(first).toMatchObject({ recorded: true, commandable: true, uniqueId: 'usb-0c45:6366-SN0001', state: 'capturing', frame: { width: 1280, height: 720 }, asked: null, disabled: false });
+    expect(first.offered.map((one) => one.name)).toEqual(['MJPG 1280x720 30 fps', 'MJPG 640x480 30 fps', 'YUYV 640x480 30 fps']);
+
+    // A format it offers: the camera is away a moment, and back in that format; the copy of the command says what was asked.
+    send({ mode: 'manual', format: first.offered[1]!.format }, 1);
+    step();
+    expect(recorded()).toBe(false);
+    expect(await camera()).toMatchObject({ recorded: false, state: 'stopped', disabled: false });
+    step(12);
+    expect(await camera()).toMatchObject({ recorded: true, state: 'capturing', frame: { width: 640, height: 480 }, asked: { mode: 'manual', format: 'MJPG 640x480 30 fps' } });
+
+    // Nothing: it leaves the frames for good, and all that says why is the copy of the command.
+    send({ mode: 'none' }, 2);
+    step(12);
+    expect(await camera()).toMatchObject({ recorded: false, state: 'stopped', disabled: true, asked: { mode: 'none', format: null } });
+
+    // The station's choice again starts it where it began.
+    send({ mode: 'automatic' }, 3);
+    step(12);
+    expect(await camera()).toMatchObject({ recorded: true, state: 'capturing', frame: { width: 1280, height: 720 }, asked: { mode: 'automatic', format: null }, disabled: false });
+  });
+
+  it('copies a command it refuses and does nothing more, and loses the camera to a manual format it does not offer', async () => {
+    const { rich, step, camera, send } = started();
+    const first = await camera();
+    const copies = (): number => rich.station.count(besideCamera(first.queue, 'usbvideo/tx'));
+    // A fourcc the driver does not capture is refused without a word: the copy is all there is.
+    send({ mode: 'manual', format: { ...first.offered[0]!.format, fourcc: 0x48323634 } }, 4);
+    step(12);
+    expect(copies()).toBe(1);
+    expect(await camera()).toMatchObject({ recorded: true, state: 'capturing', frame: { width: 1280, height: 720 } });
+
+    // A size it does not offer is taken, and the driver gives the camera up: not even the station's choice brings it back.
+    send({ mode: 'manual', format: { ...first.offered[0]!.format, width: 1920, height: 1080 } }, 5);
+    step(12);
+    send({ mode: 'automatic' }, 6);
+    step(12);
+    expect(copies()).toBe(3);
+    expect(await camera()).toMatchObject({ recorded: false, state: 'stopped' });
+  });
+});
+
 const LAMP_FILES = new URL('../../../../../hardware/lamp/simulation/', import.meta.url);
 const VIEWER_FILES = fileURLToPath(new URL('../../station-viewer/public', import.meta.url));
 

@@ -51,7 +51,7 @@ describe('the console as an MCP server', () => {
     // Forty-five in all. There is one way back, `console_restore`: no tool takes a tree's or a bench's last change back, under any name.
     // And one picture, `screenshot`: a view's picture is that with the view's panel, and no tool of its own.
     // A tool is one verb: none takes a list of edits or of operations, and a camera's orbit has the one tool, `views_camera`.
-    expect(said.result.tools).toHaveLength(45);
+    expect(said.result.tools).toHaveLength(47);
     for (const gone of ['layout_undo', 'layout_redo', 'bench_undo', 'bench_redo', 'view_snapshot', 'layout_apply', 'bench_apply', 'bench_orbit']) {
       expect(said.result.tools.map((tool) => tool.name), gone).not.toContain(gone);
     }
@@ -228,6 +228,19 @@ describe('the console as an MCP server', () => {
     expect(lightTool.description).toContain('refused where a person has not allowed motion for the site');
     expect(said.result.tools.find((tool) => tool.name === 'lamps_list')).toMatchObject({
       inputSchema: { type: 'object', properties: { lamp: { type: 'string' }, detail: { enum: ['problems', 'summary', 'full'] } }, additionalProperties: false },
+      annotations: { readOnlyHint: true },
+    });
+    // A camera's format is one name, and the one thing a call must say; no read, and no moment.
+    const formatTool = said.result.tools.find((tool) => tool.name === 'cameras_format')!;
+    expect(formatTool).toMatchObject({
+      inputSchema: { type: 'object', properties: { site, camera: { type: 'string' }, format: { type: 'string' } }, required: ['format'], additionalProperties: false },
+      annotations: { readOnlyHint: false },
+    });
+    expect(formatTool.inputSchema.properties).not.toHaveProperty('atMs');
+    expect(formatTool.description).toContain('refused where a person has not allowed motion for the site');
+    expect(formatTool.description).toContain('The station writes no answer to this command');
+    expect(said.result.tools.find((tool) => tool.name === 'cameras_list')).toMatchObject({
+      inputSchema: { type: 'object', properties: { camera: { type: 'string' }, detail: { enum: ['problems', 'summary', 'full'] } }, additionalProperties: false },
       annotations: { readOnlyHint: true },
     });
     expect(said.result.tools.find((tool) => tool.name === 'servos_pose')).toMatchObject({
@@ -446,6 +459,10 @@ describe('the console as an MCP server', () => {
     expect(asked.at(-1)).toEqual({ method: 'lamps.list', params: null, site: 'bench-a' });
     await callTool('lamps_light', { site: 'bench-a', lamp: '192.0.2.10', mode: 'off' });
     expect(asked.at(-1)).toEqual({ method: 'lamps.light', params: { lamp: '192.0.2.10', mode: 'off' }, site: 'bench-a' });
+    await callTool('cameras_list', { site: 'bench-a', camera: 'Camera 1' });
+    expect(asked.at(-1)).toEqual({ method: 'cameras.list', params: { camera: 'Camera 1' }, site: 'bench-a' });
+    await callTool('cameras_format', { site: 'bench-a', camera: 'Camera 1', format: 'none' });
+    expect(asked.at(-1)).toEqual({ method: 'cameras.format', params: { camera: 'Camera 1', format: 'none' }, site: 'bench-a' });
     // The view tools take the site out too; the camera and view travel as parameters.
     await callTool('views_list', { site: 'bench-a' });
     expect(asked.at(-1)).toEqual({ method: 'views.list', params: null, site: 'bench-a' });
@@ -1183,6 +1200,8 @@ describe('the link as an HTTP endpoint', () => {
     expect(answerMsOf('servos.pose')).toBeGreaterThanOrEqual(2_000 + (12 + 3) * 8_000 + 1_500);
     // One move: 2 s to arm, 8 s to settle with its nudges, 1.5 s to hold, and its stop.
     expect(answerMsOf('servos.move')).toBeGreaterThan(ANSWER_MS);
+    // A format command waits 12 s for the camera's queue, after reading the station's cameras.
+    expect(answerMsOf('cameras.format')).toBeGreaterThanOrEqual(12_000 + 10_000);
     // A restore answers at once: what it set gliding is waited for with console.wait.
     expect(answerMsOf('console.restore', { to: 0 })).toBe(ANSWER_MS);
     // A wait is given the time it was asked to last and the time to say how it ended, and never less than any other call.

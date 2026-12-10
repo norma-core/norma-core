@@ -164,10 +164,12 @@ const fakeServos = (): ServoWorld => ({
   station: () => 'connected',
   frameAgeMs: () => 0,
   fresh: () => true,
-  facts: () => ({ frameId: null, timeMs: null, servoDevices: [], jointQueues: [], mirroring: [], cameras: [], lamps: [], queues: [] }),
+  facts: () => ({ frameId: null, timeMs: null, run: null, servoDevices: [], jointQueues: [], mirroring: [], cameras: [], lamps: [], queues: [] }),
   robots: () => station.robots.map((robot) => ({ key: robot.key, label: robot.label, jointMotors: [], device: LINKS.has(robot.key) ? { links: LINKS.get(robot.key)!, motors: [] } : null })),
   enqueue: async () => [],
   entriesAfter: async () => [],
+  tail: async () => [],
+  entry: async () => Promise.reject(new Error('not in this test')),
   note: () => undefined,
 });
 
@@ -904,6 +906,8 @@ const METHOD_NAMES = [
   'servos.release',
   'lamps.list',
   'lamps.light',
+  'cameras.list',
+  'cameras.format',
   'views.list',
   'views.camera',
   'views.view',

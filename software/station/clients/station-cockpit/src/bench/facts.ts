@@ -141,6 +141,8 @@ export interface StationFacts {
   frameId: string | null;
   /** Station wall-clock time of the frame, in milliseconds. */
   timeMs: number | null;
+  /** The run of the station the frame is from (its app start id); null where the frame does not say. What a queue was written in another run says nothing of this one. */
+  run: string | null;
   servoDevices: ServoDevice[];
   jointQueues: JointQueueFacts[];
   mirroring: MirroringFacts[];
@@ -153,12 +155,13 @@ export interface StationFacts {
 export interface FrameLike {
   id?: unknown;
   localStampNs?: unknown;
+  appStartId?: unknown;
   entries: ReadonlyArray<{ queueId: string; queueType: number | string; skipped?: boolean; error?: unknown; data?: unknown; ptr?: unknown }>;
 }
 
 type Record_ = Record<string, unknown>;
 
-export const NO_FACTS: StationFacts = { frameId: null, timeMs: null, servoDevices: [], jointQueues: [], mirroring: [], cameras: [], lamps: [], queues: [] };
+export const NO_FACTS: StationFacts = { frameId: null, timeMs: null, run: null, servoDevices: [], jointQueues: [], mirroring: [], cameras: [], lamps: [], queues: [] };
 
 function record(value: unknown): Record_ {
   return typeof value === 'object' && value !== null ? (value as Record_) : {};
@@ -399,6 +402,7 @@ export function readFacts(frame: FrameLike): StationFacts {
   return {
     frameId: frame.id === undefined || frame.id === null ? null : String(frame.id),
     timeMs: stampNs !== null ? Number(stampNs / 1_000_000n) : null,
+    run: frame.appStartId === undefined || frame.appStartId === null ? null : String(frame.appStartId),
     servoDevices: [...devices].map(([id, buses]) => ({ id, buses })).toSorted((first, second) => (first.id < second.id ? -1 : 1)),
     jointQueues,
     mirroring,
