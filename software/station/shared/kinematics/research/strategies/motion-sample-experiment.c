@@ -20,6 +20,11 @@ typedef struct motion_sample {
     predicate sample_model{L}(nc_model *m, motion_sample v) =
       \forall integer j; 0 <= j < m->count ==> fk_trace_equal(v.origins[j],m->joints[j].origin) &&
         (\forall integer i; 0 <= i < 3 ==> (real)v.axes[j][i] == (real)m->joints[j].axis[i]);
+    predicate sample_model_kept{A,B}(nc_model *m) =
+      \forall integer j; 0 <= j < \at(m->count,B) ==>
+        fk_trace_equal(\at(m->joints[j].origin,A),\at(m->joints[j].origin,B)) &&
+        (\forall integer i; 0 <= i < 3 ==>
+          \at((real)m->joints[j].axis[i],B) == \at((real)m->joints[j].axis[i],A));
     predicate motion_fk_kept{A,B}(nc_ik_workspace *w) =
       (\forall double *p; \separated(p,w) ==> (\at(\is_finite(*p),A) <==> \at(\is_finite(*p),B)) &&
         \at((real)*p,A) == \at((real)*p,B)) &&
@@ -138,6 +143,8 @@ int sample_value_experiment(const nc_model *m, const double *q1, const double *q
     if (!motion_links(m, q1, w))
         return 0;
     /*@ assert first_outside: motion_fk_kept{Pre,Here}(w); */
+    /* Stated once here so that the copying loop below need not look back across motion_links. */
+    /*@ assert model_unchanged: sample_model_kept{Pre,Here}((nc_model*)m); */
     /*@ ghost
       v.q[0] = q1[0];
       v.links[0] = w->links[0];
@@ -173,6 +180,8 @@ int sample_value_experiment(const nc_model *m, const double *q1, const double *q
     */
     /*@ assert first_sample: sample_trace((nc_model*)m,v); */
     /*@ assert first_model: sample_model{Pre}((nc_model*)m,v); */
+    /*@ assert first_witness: sample_trace{Pre}((nc_model*)m,v) && sample_model{Pre}((nc_model*)m,v) &&
+          (\forall integer k; 0 <= k < \at(m->count,Pre) ==> v.q[k] == \at(q1[k],Pre)); */
     if (!motion_links(m, q2, w))
         return 0;
     /*@ assert second_count: m->count == \at(m->count,Pre); */

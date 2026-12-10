@@ -85,7 +85,14 @@
 */
 /*@ proof sample_first: first_joint; */
 /*@ proof sample_first_kept: first_kept; */
+/*@ strategy sample_unchanged:
+      \tactic("Wp.unfold", \goal(g:P_sample_model_kept((..))), \select(g), \children(sample_unchanged)),
+      \tactic("Wp.split", \goal(g), \children(sample_unchanged)),
+      sample_default;
+*/
+/*@ proof sample_unchanged: model_unchanged; */
 /*@ strategy sample_modeled:
+      \tactic("Wp.unfold", \incontext(h:P_sample_model_kept((..))), \select(h), \children(sample_modeled)),
       \tactic("Wp.split", \goal(g), \children(sample_modeled)),
       \tactic("Wp.range", \ingoal(a[j<-l][i]), \select(i), \param("inf",0), \param("sup",15),
         \children(sample_long)),
