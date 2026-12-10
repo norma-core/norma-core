@@ -439,12 +439,190 @@ static void test_handshake(void)
     CHECK(memcmp(alice2.root, bob2.root, 48) == 0);
 }
 
+/* Carries one record from a sender session to a receiver session. */
+static mesh_status pass(mesh_session *from, mesh_session *to, mesh_aggregate *budget,
+                        uint8_t type, const uint8_t *pt, uint32_t len, uint64_t now,
+                        uint8_t *event, mesh_record *rec, uint8_t *datagram,
+                        uint32_t *written)
+{
+    uint8_t plain[MESH_RECORD_MAX_PLAINTEXT];
+    if (mesh_session_seal(from, datagram, MESH_UDP_CAP, written, type, pt, len, now) !=
+        MESH_OK) {
+        return MESH_REJECT;
+    }
+    return mesh_session_open(to, budget, plain, sizeof plain, rec, event, datagram,
+                             *written, now);
+}
+
+static void test_session(void)
+{
+    static mesh_session a, b;
+    static uint8_t datagram[MESH_UDP_CAP], early[MESH_UDP_CAP], old[MESH_UDP_CAP];
+    uint8_t sid1[48], root1[48], sid2[48], root2[48], sid3[48], root3[48];
+    uint8_t data[20] = {1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6, 0, 1, 'p', 'a', 'c', 'k', 'e', 't'};
+    uint8_t plain[MESH_RECORD_MAX_PLAINTEXT], event = 9;
+    uint32_t written = 0, early_len = 0, old_len = 0;
+    mesh_aggregate budget;
+    mesh_record rec;
+
+    fill(sid1, 48, 0x11); fill(root1, 48, 0x21);
+    fill(sid2, 48, 0x12); fill(root2, 48, 0x22);
+    fill(sid3, 48, 0x13); fill(root3, 48, 0x23);
+    mesh_aggregate_init(&budget, 1000000);
+    mesh_session_init(&a, 1);
+    mesh_session_init(&b, 0);
+
+    /* Nothing can be sent or received without a session. */
+    CHECK(mesh_session_rekey_due(&a, 0) == 1);
+    CHECK(mesh_session_seal(&a, datagram, sizeof datagram, &written, MESH_RECORD_READY,
+                            NULL, 0, 0) == MESH_REJECT);
+
+    /* A installs after M4, B prepares after M3. An expired, future-dated or
+       non-increasing handshake is refused. */
+    CHECK(mesh_session_install(&a, sid1, root1, 1, 1000, 1000 + MESH_SESSION_HARD_MS) == MESH_REJECT);
+    CHECK(mesh_session_install(&a, sid1, root1, 1, 1000, 999) == MESH_REJECT);
+    CHECK(mesh_session_install(&a, sid1, root1, 0, 1000, 1000) == MESH_REJECT);
+    CHECK(mesh_session_install(&a, sid1, root1, 1, 1000, 1100) == MESH_OK);
+    CHECK(mesh_session_install(&a, sid2, root2, 1, 1000, 1100) == MESH_REJECT);
+    CHECK(mesh_session_install(&b, sid1, root1, 1, 1000, 1100) == MESH_OK);
+    CHECK(a.activated == 1 && b.activated == 0 && b.current == MESH_NO_SLOT);
+    CHECK(mesh_session_rekey_due(&a, 1100) == 0);
+
+    /* A must send READY first; B cannot send on a candidate. */
+    CHECK(mesh_session_seal(&a, datagram, sizeof datagram, &written, MESH_RECORD_DATA,
+                            data, sizeof data, 1100) == MESH_REJECT);
+    CHECK(mesh_session_seal(&b, datagram, sizeof datagram, &written,
+                            MESH_RECORD_READY_ACK, NULL, 0, 1100) == MESH_REJECT);
+
+    /* DATA overtakes READY: B drops it without consuming its number, then
+       READY activates, and the delayed DATA is accepted afterwards. */
+    CHECK(mesh_session_seal(&a, datagram, sizeof datagram, &written, MESH_RECORD_READY,
+                            NULL, 0, 1100) == MESH_OK);
+    CHECK(mesh_session_seal(&a, early, sizeof early, &early_len, MESH_RECORD_DATA, data,
+                            sizeof data, 1100) == MESH_OK);
+    CHECK(mesh_session_open(&b, &budget, plain, sizeof plain, &rec, &event, early,
+                            early_len, 1100) == MESH_REJECT);
+    CHECK(b.current == MESH_NO_SLOT);
+    datagram[70] ^= 1;
+    CHECK(mesh_session_open(&b, &budget, plain, sizeof plain, &rec, &event, datagram,
+                            written, 1100) == MESH_REJECT);
+    datagram[70] ^= 1;
+    CHECK(mesh_session_open(&b, &budget, plain, sizeof plain, &rec, &event, datagram,
+                            written, 1100) == MESH_OK);
+    CHECK(event == MESH_EVENT_ACTIVATED && b.activated == 1 && b.current != MESH_NO_SLOT);
+    CHECK(b.candidate == MESH_NO_SLOT);
+    CHECK(mesh_session_open(&b, &budget, plain, sizeof plain, &rec, &event, datagram,
+                            written, 1100) == MESH_REJECT);
+    CHECK(mesh_session_open(&b, &budget, plain, sizeof plain, &rec, &event, early,
+                            early_len, 1100) == MESH_OK);
+    CHECK(event == MESH_EVENT_RECORD && rec.type == MESH_RECORD_DATA);
+    CHECK(memcmp(plain, data, sizeof data) == 0);
+    CHECK(mesh_session_open(&b, &budget, plain, sizeof plain, &rec, &event, early,
+                            early_len, 1100) == MESH_REJECT);
+
+    /* A repeated READY is answered again without another activation; the
+       ACK confirms the peer and ends A's READY allowance. */
+    CHECK(pass(&a, &b, &budget, MESH_RECORD_READY, NULL, 0, 1200, &event, &rec, datagram,
+               &written) == MESH_OK);
+    CHECK(event == MESH_EVENT_READY && b.activated == 1);
+    CHECK(a.confirmed == 0);
+    CHECK(pass(&b, &a, &budget, MESH_RECORD_READY_ACK, NULL, 0, 1200, &event, &rec,
+               datagram, &written) == MESH_OK);
+    CHECK(event == MESH_EVENT_RECORD && rec.type == MESH_RECORD_READY_ACK && a.confirmed == 1);
+    CHECK(mesh_session_seal(&a, datagram, sizeof datagram, &written, MESH_RECORD_READY,
+                            NULL, 0, 1200) == MESH_REJECT);
+    CHECK(pass(&b, &a, &budget, MESH_RECORD_DATA, data, sizeof data, 1300, &event, &rec,
+               datagram, &written) == MESH_OK);
+    /* A record is never accepted by the side that sent it. */
+    CHECK(mesh_session_open(&b, &budget, plain, sizeof plain, &rec, &event, datagram,
+                            written, 1300) == MESH_REJECT);
+
+    /* Rekey. A switches at once; B keeps sending on the old session until
+       READY arrives. A still receives that old traffic during the grace. */
+    CHECK(mesh_session_rekey_due(&a, 1000 + MESH_SESSION_SOFT_MS - 1) == 0);
+    CHECK(mesh_session_rekey_due(&a, 1000 + MESH_SESSION_SOFT_MS) == 1);
+    CHECK(mesh_session_install(&b, sid2, root2, 2, 130000, 130100) == MESH_OK);
+    CHECK(mesh_session_install(&a, sid2, root2, 2, 130000, 130100) == MESH_OK);
+    CHECK(a.activated == 2 && a.previous != MESH_NO_SLOT);
+    CHECK(pass(&b, &a, &budget, MESH_RECORD_DATA, data, sizeof data, 130200, &event, &rec,
+               datagram, &written) == MESH_OK);
+    CHECK(mesh_session_seal(&b, old, sizeof old, &old_len, MESH_RECORD_DATA, data,
+                            sizeof data, 130200) == MESH_OK);
+    /* B's READY_ACK on the old session cannot confirm the new one. */
+    CHECK(pass(&b, &a, &budget, MESH_RECORD_READY_ACK, NULL, 0, 130200, &event, &rec,
+               datagram, &written) == MESH_REJECT);
+    CHECK(a.confirmed == 0);
+    /* At the grace deadline the previous session is gone. */
+    CHECK(mesh_session_open(&a, &budget, plain, sizeof plain, &rec, &event, old, old_len,
+                            130100 + MESH_SESSION_GRACE_MS) == MESH_REJECT);
+    CHECK(mesh_session_open(&a, &budget, plain, sizeof plain, &rec, &event, old, old_len,
+                            130100 + MESH_SESSION_GRACE_MS - 1) == MESH_OK);
+
+    CHECK(pass(&a, &b, &budget, MESH_RECORD_READY, NULL, 0, 130300, &event, &rec, datagram,
+               &written) == MESH_OK);
+    CHECK(event == MESH_EVENT_ACTIVATED && b.activated == 2 && b.previous != MESH_NO_SLOT);
+    /* A READY for the session B just left cannot bring it back. */
+    CHECK(mesh_session_install(&b, sid1, root1, 1, 130000, 130300) == MESH_REJECT);
+    CHECK(pass(&b, &a, &budget, MESH_RECORD_READY_ACK, NULL, 0, 130300, &event, &rec,
+               datagram, &written) == MESH_OK);
+    CHECK(a.confirmed == 1);
+
+    /* A newer handshake replaces an unused candidate; an older one cannot. */
+    CHECK(mesh_session_install(&b, sid3, root3, 4, 140000, 140000) == MESH_OK);
+    CHECK(mesh_session_install(&b, sid1, root1, 3, 140000, 140000) == MESH_REJECT);
+    CHECK(mesh_session_install(&b, sid1, root1, 5, 140000, 140000) == MESH_OK);
+    CHECK(b.activated == 2);
+
+    /* READY may be sent four times in all. */
+    CHECK(mesh_session_install(&a, sid3, root3, 6, 150000, 150000) == MESH_OK);
+    for (int i = 0; i < 4; i++) {
+        CHECK(mesh_session_seal(&a, datagram, sizeof datagram, &written,
+                                MESH_RECORD_READY, NULL, 0, 150000) == MESH_OK);
+    }
+    CHECK(mesh_session_seal(&a, datagram, sizeof datagram, &written, MESH_RECORD_READY,
+                            NULL, 0, 150000) == MESH_REJECT);
+
+    /* The hard deadline ends sending and receiving, with or without a tick. */
+    CHECK(mesh_session_seal(&a, datagram, sizeof datagram, &written, MESH_RECORD_DATA, data,
+                            sizeof data, 150000 + MESH_SESSION_HARD_MS - 1) == MESH_OK);
+    CHECK(mesh_session_seal(&a, datagram, sizeof datagram, &written, MESH_RECORD_DATA, data,
+                            sizeof data, 150000 + MESH_SESSION_HARD_MS) == MESH_REJECT);
+    mesh_session_tick(&a, 150000 + MESH_SESSION_HARD_MS);
+    mesh_session_tick(&b, 150000 + MESH_SESSION_HARD_MS);
+    CHECK(a.current == MESH_NO_SLOT && a.previous == MESH_NO_SLOT);
+    CHECK(b.current == MESH_NO_SLOT && b.candidate == MESH_NO_SLOT);
+    CHECK(a.activated == 6 && b.activated == 2);
+    CHECK(mesh_session_rekey_due(&a, 150000 + MESH_SESSION_HARD_MS) == 1);
+
+    /* Failed verifications are counted per key and stop at the budget. */
+    mesh_session_init(&a, 1);
+    mesh_session_init(&b, 0);
+    mesh_aggregate_init(&budget, 3);
+    CHECK(mesh_session_install(&a, sid1, root1, 1, 0, 0) == MESH_OK);
+    CHECK(mesh_session_install(&b, sid1, root1, 1, 0, 0) == MESH_OK);
+    CHECK(mesh_session_seal(&a, datagram, sizeof datagram, &written, MESH_RECORD_READY,
+                            NULL, 0, 0) == MESH_OK);
+    datagram[written - 1] ^= 1;
+    for (int i = 0; i < 3; i++) {
+        CHECK(mesh_session_open(&b, &budget, plain, sizeof plain, &rec, &event, datagram,
+                                written, 0) == MESH_REJECT);
+    }
+    CHECK(b.slot[b.candidate].verify.failed == 3 && budget.attempts == 3);
+    datagram[written - 1] ^= 1;
+    CHECK(mesh_session_open(&b, &budget, plain, sizeof plain, &rec, &event, datagram,
+                            written, 0) == MESH_REJECT);
+    mesh_aggregate_init(&budget, 10);
+    CHECK(mesh_session_open(&b, &budget, plain, sizeof plain, &rec, &event, datagram,
+                            written, 0) == MESH_OK);
+}
+
 int main(void)
 {
     test_derive();
     test_record();
     test_flights();
     test_handshake();
+    test_session();
     printf("%u checks passed\n", checks);
     return 0;
 }

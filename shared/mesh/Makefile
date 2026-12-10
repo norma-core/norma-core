@@ -11,7 +11,7 @@
 
 BUILD := build
 # SRC is proved. BACKEND is the trusted glue to libcrypto and is not.
-SRC := src/bytes.c src/tuple.c src/wire.c src/flight.c src/keys.c src/handshake.c src/state.c
+SRC := src/bytes.c src/tuple.c src/wire.c src/flight.c src/keys.c src/handshake.c src/state.c src/session.c
 BACKEND := src/backend_awslc.c
 HDR := include/mesh/mesh.h include/mesh/crypto.h src/internal.h
 

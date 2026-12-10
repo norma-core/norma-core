@@ -1231,6 +1231,180 @@ mesh_status mesh_verify_begin(mesh_verify *v, mesh_aggregate *a);
     ensures success == 0 ==> v->failed == \old(v->failed) + 1; */
 void mesh_verify_end(mesh_verify *v, int success);
 
+/* ---------------------------------------------------------------- session */
+
+/* The sessions of one association on this boot: at most one current session
+   that sends and receives, one candidate that only waits for READY (side B),
+   and one previous session that only receives until its grace ends.
+
+   Time is the caller's monotonic clock in milliseconds; it must include time
+   spent suspended. A deadline is exclusive: at the deadline the session is
+   already expired. The object is not thread-safe. */
+#define MESH_SESSION_HARD_MS 180000u
+#define MESH_SESSION_SOFT_MS 120000u
+#define MESH_SESSION_GRACE_MS 10000u
+#define MESH_SESSION_RECORDS 16777216u     /* 2^24 per direction */
+#define MESH_SESSION_SOFT_RECORDS 8388608u /* 2^23 */
+#define MESH_SESSION_VERIFY_FAILURES 1048576u
+#define MESH_READY_SENDS 4u                /* the first and three repeats */
+#define MESH_NO_SLOT 3u
+
+typedef struct {
+    uint8_t sid[MESH_SID_SIZE];
+    mesh_traffic keys;
+    mesh_send send;
+    mesh_replay replay;
+    mesh_verify verify;
+    uint64_t created;
+    uint64_t deadline;
+    uint64_t seq;
+} mesh_slot;
+
+typedef struct {
+    mesh_slot slot[3];
+    uint8_t current;   /* index into slot, or MESH_NO_SLOT */
+    uint8_t candidate;
+    uint8_t previous;
+    uint8_t local_is_a;
+    uint8_t ready_left;
+    uint8_t ready_sent;
+    uint8_t confirmed; /* side A: the peer has used the current session */
+    uint64_t activated; /* highest handshake sequence ever activated */
+} mesh_session;
+
+/*@
+  predicate mesh_slot_valid{L}(mesh_slot *t) =
+    mesh_send_valid(&t->send) && mesh_replay_valid(&t->replay) &&
+    mesh_verify_valid(&t->verify) && t->verify.pending == 0;
+
+  predicate mesh_session_valid{L}(mesh_session *s) =
+    \valid(s) && s->current <= 3 && s->candidate <= 3 && s->previous <= 3 &&
+    (s->current < 3 ==> s->current != s->candidate &&
+                        s->current != s->previous) &&
+    (s->candidate < 3 ==> s->candidate != s->previous) &&
+    (s->local_is_a == 0 || s->local_is_a == 1) &&
+    (s->local_is_a == 1 ==> s->candidate == 3) &&
+    mesh_slot_valid(&s->slot[0]) && mesh_slot_valid(&s->slot[1]) &&
+    mesh_slot_valid(&s->slot[2]);
+*/
+
+/* Also the way to discard every session, for example on restart. */
+/*@ requires \valid(s);
+    requires local_is_a == 0 || local_is_a == 1;
+    assigns *s;
+    ensures mesh_session_valid(s);
+    ensures s->current == 3 && s->candidate == 3 && s->previous == 3 &&
+      s->activated == 0 && s->local_is_a == local_is_a; */
+void mesh_session_init(mesh_session *s, uint8_t local_is_a);
+
+/* Hands a completed handshake to the session. `created` is when that
+   handshake attempt began (its M1 was created or admitted); the session's
+   hard deadline counts from there, not from now.
+
+   Side A: the session becomes current at once; the old current one keeps
+   receiving for the grace period. A READY must be sent before anything else.
+   Side B: the session becomes the candidate, replacing an unused one, and
+   takes over only when an authentic READY arrives.
+
+   A sequence number that is not above every sequence already activated or
+   prepared is refused, so a late completion cannot roll a session back. */
+/*@ requires mesh_session_valid(s);
+    requires \valid_read(sid + (0 .. 47));
+    requires \valid_read(root + (0 .. 47));
+    requires \separated(s, sid + (0 .. 47));
+    requires \separated(s, root + (0 .. 47));
+    assigns *s;
+    ensures mesh_session_valid(s);
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures s->activated >= \old(s->activated);
+    ensures \result == MESH_OK ==> seq > \old(s->activated);
+    ensures \result == MESH_OK ==> s->local_is_a == 1 ==>
+      s->current < 3 && s->activated == seq; */
+mesh_status mesh_session_install(mesh_session *s, const uint8_t *sid,
+                                 const uint8_t *root, uint64_t seq,
+                                 uint64_t created, uint64_t now);
+
+/* Discards every session whose deadline has passed. */
+/*@ requires mesh_session_valid(s);
+    assigns *s;
+    ensures mesh_session_valid(s);
+    ensures s->activated == \old(s->activated); */
+void mesh_session_tick(mesh_session *s, uint64_t now);
+
+/* Side A: 1 when a new handshake should be started: there is no current
+   session, or it has reached its soft age or record count. */
+/*@ requires mesh_session_valid(s);
+    assigns \nothing;
+    ensures \result == 0 || \result == 1; */
+int mesh_session_rekey_due(const mesh_session *s, uint64_t now);
+
+/* Seals one record on the current session with the next record number.
+   Side A may send READY at most MESH_READY_SENDS times per session and
+   nothing else before the first one. */
+/*@ requires mesh_session_valid(s);
+    requires \valid(out + (0 .. cap - 1));
+    requires \valid(written);
+    requires \valid_read(pt + (0 .. pt_len - 1));
+    requires \separated(s, out + (0 .. cap - 1));
+    requires \separated(s, written);
+    requires \separated(s, pt + (0 .. pt_len - 1));
+    requires \separated(out + (0 .. cap - 1), pt + (0 .. pt_len - 1));
+    requires \separated(written, out + (0 .. cap - 1));
+    assigns *s, out[0 .. cap - 1], *written;
+    ensures mesh_session_valid(s);
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures \result == MESH_OK ==>
+      *written == MESH_RECORD_OVERHEAD + pt_len && *written <= cap;
+    ensures s->activated == \old(s->activated); */
+mesh_status mesh_session_seal(mesh_session *s, uint8_t *out, uint32_t cap,
+                              uint32_t *written, uint8_t type,
+                              const uint8_t *pt, uint32_t pt_len,
+                              uint64_t now);
+
+/* What an accepted record means for the caller. */
+#define MESH_EVENT_RECORD 0u    /* rec and pt hold an accepted record */
+#define MESH_EVENT_ACTIVATED 1u /* side B switched to the candidate: send READY_ACK */
+#define MESH_EVENT_READY 2u     /* side B saw READY again: send READY_ACK */
+
+/* Receives one record datagram: selects the session by its id, checks the
+   deadline and the verification budget, authenticates, applies the replay
+   window and the rules of that session, all as one step. On success the
+   record number is committed and will never be accepted again. On rejection
+   nothing but the verification budgets has changed and pt holds no
+   plaintext. */
+/*@ requires mesh_session_valid(s);
+    requires mesh_aggregate_valid(aggregate);
+    requires \valid(pt + (0 .. cap - 1));
+    requires \valid(rec);
+    requires \valid(event);
+    requires \valid_read(d + (0 .. len - 1));
+    requires \separated(s, aggregate);
+    requires \separated(s, pt + (0 .. cap - 1));
+    requires \separated(s, rec);
+    requires \separated(s, event);
+    requires \separated(s, d + (0 .. len - 1));
+    requires \separated(aggregate, pt + (0 .. cap - 1));
+    requires \separated(aggregate, rec);
+    requires \separated(aggregate, event);
+    requires \separated(pt + (0 .. cap - 1), d + (0 .. len - 1));
+    requires \separated(pt + (0 .. cap - 1), rec);
+    requires \separated(pt + (0 .. cap - 1), event);
+    requires \separated(rec, d + (0 .. len - 1));
+    requires \separated(rec, event);
+    assigns *s, *aggregate, pt[0 .. cap - 1], *rec, *event;
+    ensures mesh_session_valid(s) && mesh_aggregate_valid(aggregate);
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures s->activated >= \old(s->activated);
+    ensures \result == MESH_OK ==> *event <= 2 && rec->plaintext_len <= cap &&
+      len == MESH_RECORD_OVERHEAD + rec->plaintext_len;
+    ensures \result == MESH_REJECT ==>
+      s->current == \old(s->current) && s->candidate == \old(s->candidate) &&
+      s->previous == \old(s->previous) && s->activated == \old(s->activated); */
+mesh_status mesh_session_open(mesh_session *s, mesh_aggregate *aggregate,
+                              uint8_t *pt, uint32_t cap, mesh_record *rec,
+                              uint8_t *event, const uint8_t *d, uint32_t len,
+                              uint64_t now);
+
 #ifdef __cplusplus
 }
 #endif

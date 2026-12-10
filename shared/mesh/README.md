@@ -11,10 +11,10 @@ The protocol is the R1 signed-KEM session profile: a four-flight handshake
 (ML-KEM-768, ML-DSA-65), ChaCha20-Poly1305 records, and rekeying by replacing
 the whole session with a freshly authenticated one.
 
-**Status: early, not usable yet.** Two endpoints can run the handshake, agree
-on a session and exchange sealed records, but only when a test hands the
-messages across. There is no session state machine (rekey, retransmission,
-admission), no socket and no discovery.
+**Status: early, not usable yet.** Two endpoints can run the handshake, switch
+to the new session, rekey and exchange sealed records, but only when a test
+hands the datagrams across. There is no socket, no retransmission or
+fragment reassembly, no admission control and no discovery.
 
 ## What is implemented
 
@@ -38,12 +38,13 @@ library does not store it and does not depend on NormFS for signing.
 | Handshake | Identities and roles, and the four steps of each side up to a shared session id and root |
 | Keys | `K(secret,label,context)` on HKDF-SHA-384, per-direction record keys and IVs |
 | Sealed records | Seal and open with ChaCha20-Poly1305 over the record header |
+| Session | Current, candidate and previous sessions; READY activation; rekey with a grace period; deadlines and budgets |
 | Replay window | Accept each record number at most once within the last 1,024 |
 | Counters | Send-number allocation, failed-verification budgets |
 
-A shape check or header decode is syntax only. Only `mesh_record_open`
-authenticates, and even then the caller must still commit the record number to
-the replay window before using the plaintext.
+A shape check or header decode is syntax only. `mesh_session_open` is the
+call that accepts a record: it selects the session, authenticates, commits the
+record number and applies the session's rules in one step.
 
 ## Evidence
 
@@ -62,7 +63,10 @@ contracts state:
   exactly when it is at or above the limit, already accepted, or below the
   window; accepting a number adds it and nothing else; a number leaves the set
   only by falling out of the window; a rejection changes nothing;
-- counters never exceed their limits and never wrap.
+- counters never exceed their limits and never wrap;
+- a session object stays well-formed through every call, the highest
+  activated handshake sequence never decreases, and a rejected record changes
+  no session role.
 
 `make smoke` adds WP's smoke tests, which look for
 contradictory preconditions and unreachable code, so that a contract cannot be
@@ -74,7 +78,10 @@ record, computed independently with Python's `hashlib`, `hmac` and the
 of every framing byte of a flight; round trips at the size limits; and a full
 handshake between two keys, where both sides must reach the session that an
 independent recomputation from the flights gives, forged flights are refused
-without cancelling the attempt, and flights from another run are refused.
+without cancelling the attempt, and flights from another run are refused; and
+the session rules: READY before data, data that overtakes READY, repeated
+READY, rekey with the old session still receiving until its grace ends, stale
+handshakes, deadlines at the exact boundary, and the verification budget.
 They run against AWS-LC 0.47.
 
 **Symbolic model (`make symbolic`).** `proofs/handshake.spthy` models the
@@ -106,7 +113,10 @@ fragmentation and everything after the handshake.
 - The replay window keeps one 8-byte slot per position (8 KiB per receive
   key) instead of a 128-byte bitmap. It was chosen because its correctness
   reduces to arithmetic the provers can discharge.
-- Replay and counter objects are not thread-safe. The caller serialises access.
+- No object is thread-safe. The caller serialises access.
+- The session rules implemented are the ones listed above. Path validation,
+  key-permission leases, policy epochs and the durable sequence store are not
+  implemented; the caller must reserve handshake sequence numbers durably.
 - The DATA envelope is R1's inner-IP adapter kind. Station will need its own
   message adapter, which is outside the existing protocol models.
 
