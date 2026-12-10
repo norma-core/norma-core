@@ -348,6 +348,21 @@ impl<K: USBCameraDriver> USBVideoManager<K> {
         driver.stop().await;
     }
 
+    /// Returns once a format command for the camera has arrived or the driver
+    /// is stopping.
+    async fn wait_for_format_command<T: StationEngine>(
+        stopped: &AtomicBool,
+        tracker: &StateTracker<T>,
+        camera_unique_id: &str,
+        format_revision: u64,
+    ) {
+        while !stopped.load(Ordering::Acquire)
+            && tracker.format_revision(camera_unique_id) == format_revision
+        {
+            tokio::time::sleep(tokio::time::Duration::from_millis(250)).await;
+        }
+    }
+
     async fn send_device_connected<T: StationEngine>(
         queue_id: &normfs::QueueId,
         tracker: &Arc<StateTracker<T>>,
@@ -557,13 +572,13 @@ impl<K: USBCameraDriver> USBVideoManager<K> {
                                     "Camera {} capture disabled by set_format none; waiting for auto/manual command",
                                     camera.unique_id,
                                 );
-                                while !cam_stopped.load(Ordering::Acquire)
-                                    && cam_tracker.format_revision(&camera.unique_id)
-                                        == format_revision
-                                {
-                                    tokio::time::sleep(tokio::time::Duration::from_millis(250))
-                                        .await;
-                                }
+                                Self::wait_for_format_command(
+                                    &cam_stopped,
+                                    &cam_tracker,
+                                    &camera.unique_id,
+                                    format_revision,
+                                )
+                                .await;
                                 continue;
                             }
                         };
@@ -576,11 +591,21 @@ impl<K: USBCameraDriver> USBVideoManager<K> {
                                 );
                             } else {
                                 warn!(
-                                    "Camera {}: none of the configured formats are available, ignoring camera",
+                                    "Camera {}: none of the configured formats are available, ignoring camera until a set_format command is sent",
                                     camera.unique_id,
                                 );
                             }
-                            return;
+                            // Returning here left the camera in `known_cameras` with no
+                            // task: no later command could reach it. Nothing is
+                            // registered while it waits, as for set_format none.
+                            Self::wait_for_format_command(
+                                &cam_stopped,
+                                &cam_tracker,
+                                &camera.unique_id,
+                                format_revision,
+                            )
+                            .await;
+                            continue;
                         }
 
                         let formats = selection.formats;
@@ -749,7 +774,9 @@ fn send_tx(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::sync::atomic::{AtomicU8, AtomicUsize};
+    use normfs::{ReadPosition, UintN};
+    use std::sync::atomic::{AtomicU8, AtomicU64, AtomicUsize};
+    use std::time::Duration;
 
     #[derive(Default)]
     struct QueueRegistry(Mutex<Vec<(String, bool)>>);
@@ -908,6 +935,312 @@ mod tests {
         }
         expected.extend([(new.clone(), true), (new, false)]);
         assert_eq!(*registry.0.lock(), expected);
+        normfs.close().await.unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    fn mjpg_format(width: u32, height: u32, frame_index: u32) -> usbvideo::CameraFormat {
+        usbvideo::CameraFormat {
+            fourcc: u32::from_be_bytes(*b"MJPG"),
+            index: 0,
+            frame_index,
+            width,
+            height,
+            frames_per_second: 30.0,
+            ..Default::default()
+        }
+    }
+
+    #[derive(Clone)]
+    struct FakeDriver {
+        inner: Arc<FakeDriverState>,
+    }
+
+    struct FakeDriverState {
+        cameras: Vec<String>,
+        formats: Vec<usbvideo::CameraFormat>,
+        stop_generation: AtomicU64,
+        formats_polled_tx: tokio::sync::mpsc::UnboundedSender<String>,
+        sessions_tx: tokio::sync::mpsc::UnboundedSender<(String, usbvideo::CameraFormat)>,
+    }
+
+    impl FakeDriver {
+        fn new(
+            cameras: &[&str],
+        ) -> (
+            Self,
+            tokio::sync::mpsc::UnboundedReceiver<String>,
+            tokio::sync::mpsc::UnboundedReceiver<(String, usbvideo::CameraFormat)>,
+        ) {
+            let (formats_polled_tx, formats_polled_rx) = tokio::sync::mpsc::unbounded_channel();
+            let (sessions_tx, sessions_rx) = tokio::sync::mpsc::unbounded_channel();
+            let driver = Self {
+                inner: Arc::new(FakeDriverState {
+                    cameras: cameras.iter().map(|&id| id.to_owned()).collect(),
+                    formats: vec![mjpg_format(640, 480, 0), mjpg_format(1280, 720, 1)],
+                    stop_generation: AtomicU64::new(0),
+                    formats_polled_tx,
+                    sessions_tx,
+                }),
+            };
+            (driver, formats_polled_rx, sessions_rx)
+        }
+    }
+
+    impl USBCameraDriver for FakeDriver {
+        async fn get_available_cameras(&self) -> Vec<usbvideo::Camera> {
+            self.inner
+                .cameras
+                .iter()
+                .map(|id| usbvideo::Camera {
+                    unique_id: id.clone(),
+                    ..Default::default()
+                })
+                .collect()
+        }
+
+        async fn get_camera_formats(
+            &self,
+            camera: &usbvideo::Camera,
+        ) -> Vec<usbvideo::CameraFormat> {
+            let _ = self.inner.formats_polled_tx.send(camera.unique_id.clone());
+            self.inner.formats.clone()
+        }
+
+        async fn run_capture<T: StationEngine + Send + Sync>(
+            &self,
+            tracker: Arc<StateTracker<T>>,
+            camera: &usbvideo::Camera,
+            format: &usbvideo::CameraFormat,
+            format_revision: u64,
+            queue_id: &normfs::QueueId,
+        ) -> CaptureResult {
+            let generation = self.inner.stop_generation.load(Ordering::Acquire);
+            if tracker.format_revision(&camera.unique_id) != format_revision {
+                return CaptureResult {
+                    has_frames: false,
+                    error_message: None,
+                };
+            }
+            tracker.enqueue_frame(
+                queue_id,
+                converters::FourCCFormat::Rgb,
+                camera,
+                FrameStamp {
+                    monotonic_stamp_ns: normfs_time::monotonic_stamp_ns(),
+                    local_stamp_ns: normfs_time::local_stamp_ns(),
+                    app_start_id: normfs_time::app_start_id(),
+                    index: 0,
+                },
+                format_revision,
+                16,
+                16,
+                Bytes::from_static(&[128u8; 16 * 16 * 3]),
+            );
+            let _ = self
+                .inner
+                .sessions_tx
+                .send((camera.unique_id.clone(), format.clone()));
+            while self.inner.stop_generation.load(Ordering::Acquire) == generation
+                && tracker.format_revision(&camera.unique_id) == format_revision
+            {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            CaptureResult {
+                has_frames: true,
+                error_message: None,
+            }
+        }
+
+        async fn stop(&self) {
+            self.inner.stop_generation.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+
+    async fn test_manager(
+        tag: &str,
+        driver: FakeDriver,
+    ) -> (
+        PathBuf,
+        Arc<NormFS>,
+        Arc<QueueRegistry>,
+        USBVideoManager<FakeDriver>,
+    ) {
+        static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "usbvideo-{tag}-{}-{}-{}",
+            std::process::id(),
+            normfs_time::local_stamp_ns(),
+            NEXT_ID.fetch_add(1, Ordering::Relaxed),
+        ));
+        let normfs = Arc::new(
+            NormFS::new(dir.clone(), normfs::NormFsSettings::default())
+                .await
+                .unwrap(),
+        );
+        let commands_queue = normfs.resolve(station_iface::COMMANDS_QUEUE_ID);
+        normfs
+            .ensure_queue_exists_for_write(&commands_queue)
+            .await
+            .unwrap();
+        let registry = Arc::new(QueueRegistry::default());
+        let manager = USBVideoManager::new(
+            driver,
+            normfs.clone(),
+            registry.clone(),
+            dir.clone(),
+            crate::USBVideoConfig {
+                resize_target: 0,
+                ..Default::default()
+            },
+        )
+        .await;
+        (dir, normfs, registry, manager)
+    }
+
+    async fn send_format_command(
+        normfs: &Arc<NormFS>,
+        target_camera_unique_id: &str,
+        mode: SetFormatMode,
+        format: Option<usbvideo::CameraFormat>,
+    ) {
+        let cmd = Command {
+            target_camera_unique_id: target_camera_unique_id.into(),
+            set_format: Some(usbvideo::SetFormatCommand {
+                mode: mode as i32,
+                format,
+            }),
+        };
+        let pack = commands::StationCommandsPack {
+            commands: vec![commands::DriverCommand {
+                command_id: Bytes::from_static(b"cmd"),
+                r#type: drivers::StationCommandType::StcUsbVideoCommand as i32,
+                body: Bytes::from(cmd.encode_to_vec()),
+            }],
+            ..Default::default()
+        };
+        let commands_queue = normfs.resolve(station_iface::COMMANDS_QUEUE_ID);
+        station_iface::enqueue_with(
+            normfs,
+            &commands_queue,
+            Bytes::from(pack.encode_to_vec()),
+            Backpressure::Keep,
+        )
+        .await
+        .unwrap();
+    }
+
+    async fn read_envelopes(normfs: &NormFS, queue: &normfs::QueueId) -> Vec<RxEnvelope> {
+        let Ok(last) = normfs.get_last_id(queue) else {
+            return Vec::new();
+        };
+        let last = last.to_u64().unwrap();
+        let (tx, mut rx) = tokio::sync::mpsc::channel(last as usize + 2);
+        normfs
+            .read(
+                queue,
+                ReadPosition::Absolute(UintN::from(0u64)),
+                last + 1,
+                1,
+                tx,
+            )
+            .await
+            .unwrap();
+        let mut out = Vec::new();
+        while let Some(entry) = rx.recv().await {
+            out.push(RxEnvelope::decode(entry.data).unwrap());
+        }
+        out
+    }
+
+    #[tokio::test]
+    async fn unmatched_manual_format_waits_for_next_command_and_captures_again() {
+        let (driver, mut formats_polled_rx, mut sessions_rx) = FakeDriver::new(&["cam-a"]);
+        let (dir, normfs, _registry, manager) = test_manager("unmatched-manual", driver).await;
+
+        let initial = tokio::time::timeout(Duration::from_secs(5), sessions_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(initial, ("cam-a".into(), mjpg_format(640, 480, 0)));
+
+        while formats_polled_rx.try_recv().is_ok() {}
+        send_format_command(
+            &normfs,
+            "cam-a",
+            SetFormatMode::Manual,
+            Some(mjpg_format(1920, 1080, 9)),
+        )
+        .await;
+
+        // Wait until the respawned task has read formats under the unmatched
+        // manual command and entered wait_for_format_command.
+        let polled = tokio::time::timeout(Duration::from_secs(5), formats_polled_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(polled, "cam-a");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(sessions_rx.try_recv().is_err());
+
+        send_format_command(&normfs, "cam-a", SetFormatMode::Auto, None).await;
+        let recovered = tokio::time::timeout(Duration::from_secs(5), sessions_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(recovered, ("cam-a".into(), mjpg_format(640, 480, 0)));
+
+        let queue = normfs.resolve(&USBVideoManager::<FakeDriver>::generate_queue_id("cam-a"));
+        let types: Vec<RxEnvelopeType> = read_envelopes(&normfs, &queue)
+            .await
+            .iter()
+            .map(RxEnvelope::r#type)
+            .collect();
+        assert!(types.contains(&RxEnvelopeType::EtDeviceDisconnected));
+        assert_eq!(types.last(), Some(&RxEnvelopeType::EtFrames));
+
+        manager.stop().await;
+        normfs.close().await.unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn none_then_manual_format_captures_requested_format() {
+        let (driver, mut formats_polled_rx, mut sessions_rx) = FakeDriver::new(&["cam-a"]);
+        let (dir, normfs, _registry, manager) = test_manager("none-then-manual", driver).await;
+
+        let initial = tokio::time::timeout(Duration::from_secs(5), sessions_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(initial, ("cam-a".into(), mjpg_format(640, 480, 0)));
+
+        while formats_polled_rx.try_recv().is_ok() {}
+        send_format_command(&normfs, "cam-a", SetFormatMode::None, None).await;
+
+        let polled = tokio::time::timeout(Duration::from_secs(5), formats_polled_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(polled, "cam-a");
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        assert!(sessions_rx.try_recv().is_err());
+
+        let wanted = mjpg_format(1280, 720, 1);
+        send_format_command(
+            &normfs,
+            "cam-a",
+            SetFormatMode::Manual,
+            Some(wanted.clone()),
+        )
+        .await;
+        let resumed = tokio::time::timeout(Duration::from_secs(5), sessions_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(resumed, ("cam-a".into(), wanted));
+
+        manager.stop().await;
         normfs.close().await.unwrap();
         std::fs::remove_dir_all(dir).unwrap();
     }
