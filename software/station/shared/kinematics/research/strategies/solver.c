@@ -123,18 +123,97 @@
 */
 /*@ proof solve_pose_quality_use: solve_frame_origin_quality; */
 
-/* nc_ik_solve's phases: each goal is one clause, so dropping unrelated
- * hypotheses before the provers is enough; the input frame is unfolded and
- * split first, as each of its parts is a separate quantified fact. */
-/*@ strategy solve_phase_leaf:
-      \prover("alt-ergo","z3","cvc5",5),
-      \tactic("Wp.filter", \children(solve_phase_finish)),
-      \prover("alt-ergo","z3","cvc5",20);
-*/
+/* nc_ik_solve's phases: a goal is one clause, about memory the phase's
+ * callees did not write. Unfold the clause and the matching hypotheses,
+ * step each read through the callees' block writes, and drop the rest of
+ * the context before the provers. The wrappers step the read before the split,
+ * so that both sides of an input frame's equivalence see the same memory; in the
+ * phases that order multiplies the branches past the memory cap. */
 /*@ strategy solve_phase_finish: \prover("alt-ergo","z3","cvc5",20); */
+/*@ strategy solve_phase_context:
+      \tactic("Wp.unfold", \incontext(h:P_solve_kept((..))), \select(h), \children(solve_phase_context)),
+      \tactic("Wp.unfold", \incontext(h:P_control_out_init((..))), \select(h), \children(solve_phase_context)),
+      \tactic("Wp.unfold", \incontext(h:P_control_q_limits((..))), \select(h), \children(solve_phase_context)),
+      \tactic("Wp.unfold", \incontext(h:P_search_evaluated((..))), \select(h), \children(solve_phase_context)),
+      \tactic("Wp.unfold", \incontext(h:P_search_reused((..))), \select(h), \children(solve_phase_context)),
+      \tactic("Wp.unfold", \incontext(h:P_search_linear_inputs((..))), \select(h), \children(solve_phase_context)),
+      \tactic("Wp.unfold", \incontext(h:P_search_jacobian_bounded((..))), \select(h), \children(solve_phase_context)),
+      \tactic("Wp.unfold", \incontext(h:P_search_box_bounded((..))), \select(h), \children(solve_phase_context)),
+      \tactic("Wp.unfold", \incontext(h:P_search_diagonal_bounded((..))), \select(h), \children(solve_phase_context)),
+      \tactic("Wp.unfold", \incontext(h:P_search_hessian_bounded((..))), \select(h), \children(solve_phase_context)),
+      \tactic("Wp.unfold", \incontext(h:P_search_system_bounded((..))), \select(h), \children(solve_phase_context)),
+      \tactic("Wp.unfold", \incontext(h:P_search_rows_bounded((..))), \select(h), \children(solve_phase_context)),
+      \tactic("Wp.unfold", \incontext(h:P_search_row_bounded((..))), \select(h), \children(solve_phase_context)),
+      \tactic("Wp.unfold", \incontext(h:P_search_box_entry((..))), \select(h), \children(solve_phase_context)),
+      \tactic("Wp.unfold", \incontext(h:P_solve_model_frame((..))), \select(h), \children(solve_phase_context)),
+      \tactic("Wp.unfold", \incontext(h:P_solve_pose_frame((..))), \select(h), \children(solve_phase_context)),
+      \tactic("Wp.unfold", \incontext(h:P_solve_options_frame((..))), \select(h), \children(solve_phase_context)),
+      \tactic("Wp.unfold", \incontext(h:P_solve_model_init_frame((..))), \select(h), \children(solve_phase_context)),
+      \tactic("Wp.unfold", \incontext(h:P_solve_pose_init_frame((..))), \select(h), \children(solve_phase_context)),
+      \tactic("Wp.unfold", \incontext(h:P_solve_options_init_frame((..))), \select(h), \children(solve_phase_context)),
+      \tactic("Wp.unfold", \incontext(h:P_solve_int_frame((..))), \select(h), \children(solve_phase_context)),
+      \tactic("Wp.filter", \children(solve_phase_finish)),
+      solve_phase_finish;
+*/
+/*@ strategy solve_phase_goal:
+      \tactic("Wp.unfold", \ingoal(P_solve_kept((..))), \children(solve_phase_goal)),
+      \tactic("Wp.unfold", \ingoal(P_control_out_init((..))), \children(solve_phase_goal)),
+      \tactic("Wp.unfold", \ingoal(P_control_q_limits((..))), \children(solve_phase_goal)),
+      \tactic("Wp.unfold", \ingoal(P_search_evaluated((..))), \children(solve_phase_goal)),
+      \tactic("Wp.unfold", \ingoal(P_search_reused((..))), \children(solve_phase_goal)),
+      \tactic("Wp.unfold", \ingoal(P_search_linear_inputs((..))), \children(solve_phase_goal)),
+      \tactic("Wp.unfold", \ingoal(P_search_jacobian_bounded((..))), \children(solve_phase_goal)),
+      \tactic("Wp.unfold", \ingoal(P_search_box_bounded((..))), \children(solve_phase_goal)),
+      \tactic("Wp.unfold", \ingoal(P_search_diagonal_bounded((..))), \children(solve_phase_goal)),
+      \tactic("Wp.unfold", \ingoal(P_search_hessian_bounded((..))), \children(solve_phase_goal)),
+      \tactic("Wp.unfold", \ingoal(P_search_system_bounded((..))), \children(solve_phase_goal)),
+      \tactic("Wp.unfold", \ingoal(P_search_rows_bounded((..))), \children(solve_phase_goal)),
+      \tactic("Wp.unfold", \ingoal(P_search_row_bounded((..))), \children(solve_phase_goal)),
+      \tactic("Wp.unfold", \ingoal(P_search_box_entry((..))), \children(solve_phase_goal)),
+      \tactic("Wp.unfold", \ingoal(P_solve_model_frame((..))), \children(solve_phase_goal)),
+      \tactic("Wp.unfold", \ingoal(P_solve_pose_frame((..))), \children(solve_phase_goal)),
+      \tactic("Wp.unfold", \ingoal(P_solve_options_frame((..))), \children(solve_phase_goal)),
+      \tactic("Wp.unfold", \ingoal(P_solve_model_init_frame((..))), \children(solve_phase_goal)),
+      \tactic("Wp.unfold", \ingoal(P_solve_pose_init_frame((..))), \children(solve_phase_goal)),
+      \tactic("Wp.unfold", \ingoal(P_solve_options_init_frame((..))), \children(solve_phase_goal)),
+      \tactic("Wp.unfold", \ingoal(P_solve_int_frame((..))), \children(solve_phase_goal)),
+      \tactic("Wp.split", \goal(g), \children(solve_phase_goal)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,n)[q]), \select(e), \children(solve_phase_goal)),
+      \prover("alt-ergo","z3","cvc5",5),
+      solve_phase_context;
+*/
+/*@ strategy solve_wrap_goal:
+      \tactic("Wp.unfold", \ingoal(P_solve_kept((..))), \children(solve_wrap_goal)),
+      \tactic("Wp.unfold", \ingoal(P_control_out_init((..))), \children(solve_wrap_goal)),
+      \tactic("Wp.unfold", \ingoal(P_control_q_limits((..))), \children(solve_wrap_goal)),
+      \tactic("Wp.unfold", \ingoal(P_search_evaluated((..))), \children(solve_wrap_goal)),
+      \tactic("Wp.unfold", \ingoal(P_search_reused((..))), \children(solve_wrap_goal)),
+      \tactic("Wp.unfold", \ingoal(P_search_linear_inputs((..))), \children(solve_wrap_goal)),
+      \tactic("Wp.unfold", \ingoal(P_search_jacobian_bounded((..))), \children(solve_wrap_goal)),
+      \tactic("Wp.unfold", \ingoal(P_search_box_bounded((..))), \children(solve_wrap_goal)),
+      \tactic("Wp.unfold", \ingoal(P_search_diagonal_bounded((..))), \children(solve_wrap_goal)),
+      \tactic("Wp.unfold", \ingoal(P_search_hessian_bounded((..))), \children(solve_wrap_goal)),
+      \tactic("Wp.unfold", \ingoal(P_search_system_bounded((..))), \children(solve_wrap_goal)),
+      \tactic("Wp.unfold", \ingoal(P_search_rows_bounded((..))), \children(solve_wrap_goal)),
+      \tactic("Wp.unfold", \ingoal(P_search_row_bounded((..))), \children(solve_wrap_goal)),
+      \tactic("Wp.unfold", \ingoal(P_search_box_entry((..))), \children(solve_wrap_goal)),
+      \tactic("Wp.unfold", \ingoal(P_solve_model_frame((..))), \children(solve_wrap_goal)),
+      \tactic("Wp.unfold", \ingoal(P_solve_pose_frame((..))), \children(solve_wrap_goal)),
+      \tactic("Wp.unfold", \ingoal(P_solve_options_frame((..))), \children(solve_wrap_goal)),
+      \tactic("Wp.unfold", \ingoal(P_solve_model_init_frame((..))), \children(solve_wrap_goal)),
+      \tactic("Wp.unfold", \ingoal(P_solve_pose_init_frame((..))), \children(solve_wrap_goal)),
+      \tactic("Wp.unfold", \ingoal(P_solve_options_init_frame((..))), \children(solve_wrap_goal)),
+      \tactic("Wp.unfold", \ingoal(P_solve_int_frame((..))), \children(solve_wrap_goal)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,n)[q]), \select(e), \children(solve_wrap_goal)),
+      \tactic("Wp.split", \goal(g), \children(solve_wrap_goal)),
+      \prover("alt-ergo","z3","cvc5",5),
+      solve_phase_context;
+*/
 /*@ strategy solve_phase:
-      \prover("alt-ergo","z3","cvc5",3),
-      \tactic("Wp.unfold", \ingoal(P_solve_kept((..))), \children(solve_phase)),
-      \tactic("Wp.split", \goal(g), \children(solve_phase_leaf)),
-      solve_phase_leaf;
+      \prover("alt-ergo","z3","cvc5",5),
+      solve_phase_goal;
+*/
+/*@ strategy solve_wrap:
+      \prover("alt-ergo","z3","cvc5",5),
+      solve_wrap_goal;
 */

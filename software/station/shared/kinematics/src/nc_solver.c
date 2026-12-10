@@ -1869,8 +1869,8 @@ static void linearize_row(uint32_t n, nc_ik_workspace *w, uint32_t i, double sca
     requires \initialized(w->q+(0..m->count-1)) && control_q_limits(m,w->q+0,m->count);
     requires search_linear_inputs(w,m->count);
     terminates \true; exits \false;
-    assigns w->jacobian[0..5][0..m->count-1],w->low[0..m->count-1],w->high[0..m->count-1],
-        w->rhs[0..m->count-1],w->h[0..m->count-1][0..m->count-1];
+    assigns ((double *)w->jacobian)[0..95],w->low[0..15],w->high[0..15],w->rhs[0..15],
+        ((double *)w->h)[0..255];
     ensures search_linear_jacobian: search_jacobian_bounded(w,m->count);
     ensures search_linear_system: search_system_bounded(w,m->count);
     ensures search_linear_box: search_box_bounded(w,m->count);
@@ -1973,6 +1973,8 @@ static inline double damped_square_add(double sum, double value) {
     requires \forall integer k,i; 0 <= k < 6 && 0 <= i < count ==> \initialized(&w->jacobian[k][i]);
     requires \forall integer k,i; 0 <= k < 6 && 0 <= i < count ==>
         \is_finite(w->jacobian[k][i]) && -1e100 <= w->jacobian[k][i] <= 1e100;
+    requires redamp_initialized: \forall integer r,c; 0 <= r < count && 0 <= c < count ==>
+        \initialized(&w->h[r][c]);
     terminates \true; exits \false;
     assigns w->h[0..count-1][0..count-1];
     ensures \forall integer i; 0 <= i < count ==>
@@ -1983,6 +1985,8 @@ static inline double damped_square_add(double sum, double value) {
         w->h[i][j] == \old(w->h[i][j]) &&
         (\old(\initialized(&w->h[i][j])) ==> \initialized(&w->h[i][j])) &&
         (\old(\is_finite(w->h[i][j])) ==> \is_finite(w->h[i][j]));
+    ensures redamp_all_initialized: \forall integer r,c; 0 <= r < count && 0 <= c < count ==>
+        \initialized(&w->h[r][c]);
 */
 static void redamp(uint32_t count, nc_ik_workspace *w, double damping) {
     uint32_t i, k;
@@ -2192,6 +2196,8 @@ static void objective_hessian(const nc_model *m, const nc_ik_options *o, nc_ik_w
     requires \separated(diagonal+(0..15),w);
     requires \is_finite(damping) && (double)1e-12 <= damping <= 1e12;
     requires search_diagonal_bounded(diagonal,count);
+    requires redamp_initialized: \forall integer r,c; 0 <= r < count && 0 <= c < count ==>
+        \initialized(&w->h[r][c]);
     terminates \true; exits \false;
     assigns w->h[0..count-1][0..count-1];
     ensures redamp_diagonal: \forall integer r; 0 <= r < count ==>
@@ -2200,6 +2206,8 @@ static void objective_hessian(const nc_model *m, const nc_ik_options *o, nc_ik_w
         w->h[r][c] == \old(w->h[r][c]) &&
         (\old(\initialized(&w->h[r][c])) ==> \initialized(&w->h[r][c])) &&
         (\old(\is_finite(w->h[r][c])) ==> \is_finite(w->h[r][c]));
+    ensures redamp_all_initialized: \forall integer r,c; 0 <= r < count && 0 <= c < count ==>
+        \initialized(&w->h[r][c]);
 */
 static void objective_redamp(uint32_t count, nc_ik_workspace *w, double damping,
                              const double diagonal[NC_IK_MAX_DOF]) {
@@ -2465,6 +2473,20 @@ static void solve_take(const nc_model *m, nc_ik_workspace *w) {
       solve_pose_init_frame{A,B}(target) && solve_options_init_frame{A,B}(o) &&
       solve_int_frame{A,B}(m,o);
 */
+/* Callees that assign partial rows of a 2-D workspace array leave a nested
+ * quantifier in their frame; these give provers the address facts it needs. */
+/*@ check lemma solve_apart_model: \forall nc_model *m, nc_ik_workspace *w, double *p, integer i,j;
+      \separated(m,w) && !\separated(p,m) && 0 <= i < 16 && 0 <= j < 16 ==>
+      \separated(p,w) && p != &w->h[i][j] && (i < 6 ==> p != &w->jacobian[i][j]);
+*/
+/*@ check lemma solve_apart_pose: \forall nc_pose *t, nc_ik_workspace *w, double *p, integer i,j;
+      \separated(t,w) && !\separated(p,t) && 0 <= i < 16 && 0 <= j < 16 ==>
+      \separated(p,w) && p != &w->h[i][j] && (i < 6 ==> p != &w->jacobian[i][j]);
+*/
+/*@ check lemma solve_apart_options: \forall nc_ik_options *o, nc_ik_workspace *w, double *p, integer i,j;
+      \separated(o,w) && !\separated(p,o) && 0 <= i < 16 && 0 <= j < 16 ==>
+      \separated(p,w) && p != &w->h[i][j] && (i < 6 ==> p != &w->jacobian[i][j]);
+*/
 /*@ check lemma solve_frame_pose_equal{A,B}: \forall nc_pose *t;
       solve_pose_frame{A,B}(t) ==> fk_pose_numeric_equal{A,B}(t);
 */
@@ -2612,6 +2634,8 @@ static void solve_reset(nc_ik_result *out) {
     requires \forall integer k,i; 0 <= k < 6 && 0 <= i < count ==> \initialized(&w->jacobian[k][i]);
     requires \forall integer k,i; 0 <= k < 6 && 0 <= i < count ==>
         \is_finite(w->jacobian[k][i]) && -1e100 <= w->jacobian[k][i] <= 1e100;
+    requires redamp_initialized: \forall integer r,c; 0 <= r < count && 0 <= c < count ==>
+        \initialized(&w->h[r][c]);
     terminates \true; exits \false;
     assigns ((double *)w->h)[0..255];
     ensures \forall integer i; 0 <= i < count ==>
@@ -2620,8 +2644,9 @@ static void solve_reset(nc_ik_result *out) {
         w->h[i][i] == redamp_prefix{Pre}(w,i,damping,6);
     ensures \forall integer i,j; 0 <= i < count && 0 <= j < count && i != j ==>
         w->h[i][j] == \old(w->h[i][j]) &&
-        (\old(\initialized(&w->h[i][j])) ==> \initialized(&w->h[i][j])) &&
         (\old(\is_finite(w->h[i][j])) ==> \is_finite(w->h[i][j]));
+    ensures redamp_all_initialized: \forall integer r,c; 0 <= r < count && 0 <= c < count ==>
+        \initialized(&w->h[r][c]);
 */
 static void solve_redamp(uint32_t count, nc_ik_workspace *w, double damping) {
     redamp(count, w, damping);
@@ -2631,14 +2656,17 @@ static void solve_redamp(uint32_t count, nc_ik_workspace *w, double damping) {
     requires \separated(diagonal+(0..15),w);
     requires \is_finite(damping) && (double)1e-12 <= damping <= 1e12;
     requires search_diagonal_bounded(diagonal,count);
+    requires redamp_initialized: \forall integer r,c; 0 <= r < count && 0 <= c < count ==>
+        \initialized(&w->h[r][c]);
     terminates \true; exits \false;
     assigns ((double *)w->h)[0..255];
     ensures redamp_diagonal: \forall integer r; 0 <= r < count ==>
         \initialized(&w->h[r][r]) && \is_finite(w->h[r][r]) && -1.3e122 <= w->h[r][r] <= 1.3e122;
     ensures redamp_off_diagonal: \forall integer r,c; 0 <= r < count && 0 <= c < count && r != c ==>
         w->h[r][c] == \old(w->h[r][c]) &&
-        (\old(\initialized(&w->h[r][c])) ==> \initialized(&w->h[r][c])) &&
         (\old(\is_finite(w->h[r][c])) ==> \is_finite(w->h[r][c]));
+    ensures redamp_all_initialized: \forall integer r,c; 0 <= r < count && 0 <= c < count ==>
+        \initialized(&w->h[r][c]);
 */
 static void solve_objective_redamp(uint32_t count, nc_ik_workspace *w, double damping,
                                    const double diagonal[NC_IK_MAX_DOF]) {
@@ -2653,15 +2681,17 @@ static void solve_objective_redamp(uint32_t count, nc_ik_workspace *w, double da
     requires \is_finite(damping) && (double)1e-12 <= damping <= 1e12;
     requires \initialized(w->q+(0..m->count-1)) && control_q_limits(m,w->q+0,m->count);
     requires search_linear_inputs(w,m->count);
+    requires \valid_read(target) && \separated(w,target);
     terminates \true; exits \false;
     assigns ((double *)w->jacobian)[0..95],w->low[0..15],w->high[0..15],w->rhs[0..15],
         ((double *)w->h)[0..255];
     ensures search_linear_jacobian: search_jacobian_bounded(w,m->count);
     ensures search_linear_system: search_system_bounded(w,m->count);
     ensures search_linear_box: search_box_bounded(w,m->count);
+    ensures linearize_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
 */
 static void solve_linearize(const nc_model *m, const nc_ik_options *o, nc_ik_workspace *w,
-                            double damping) {
+                            double damping) /*@ ghost (const nc_pose *target) */ {
     linearize(m, o, w, damping);
 }
 
@@ -2672,10 +2702,15 @@ static void solve_linearize(const nc_model *m, const nc_ik_options *o, nc_ik_wor
     requires \separated(diagonal+(0..15),m) && \separated(diagonal+(0..15),o);
     requires \is_finite(damping) && (double)1e-12 <= damping <= 1e12;
     requires search_linear_inputs(w,m->count) && search_jacobian_bounded(w,m->count);
+    requires search_box_bounded(w,m->count) &&
+        (\forall integer r; 0 <= r < m->count ==> \initialized(&w->rhs[r]) && \is_finite(w->rhs[r]));
     terminates \true; exits \false;
     assigns ((double *)w->h)[0..255],diagonal[0..15];
     ensures objective_system: search_hessian_bounded(w,m->count);
     ensures objective_diagonal: search_diagonal_bounded(diagonal,m->count);
+    ensures hessian_kept: search_box_bounded(w,m->count) && search_jacobian_bounded(w,m->count) &&
+        (\forall integer r; 0 <= r < m->count ==> \initialized(&w->rhs[r]) && \is_finite(w->rhs[r]));
+    ensures hessian_reused: search_reused(w,m->count);
 */
 static void solve_objective_hessian(const nc_model *m, const nc_ik_options *o, nc_ik_workspace *w,
                                     double damping, double diagonal[NC_IK_MAX_DOF]) {
@@ -2846,7 +2881,7 @@ static void solve_model(const nc_model *m, const nc_pose *target, const nc_ik_op
         else
             solve_redamp(n, w, damping);
     } else {
-        solve_linearize(m, o, w, damping);
+        solve_linearize(m, o, w, damping) /*@ ghost (target) */;
         /*@ assert model_linearized_frame: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
         /*@ assert model_linearized_inputs: control_model_init(m) && model_quality(m) && \initialized(target) &&
             pose_quality(target) && control_options_init(o,m->count) &&
