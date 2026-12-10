@@ -3,7 +3,6 @@ use bytes::Bytes;
 use fastwebsockets::{Frame, Role, WebSocket};
 use normfs::{NormFsSettings, proto as fs_proto};
 use normfs_crypto::{PublicSigningKey, SigningKeyType, TypedSignature};
-use normfs_prost::Message as _;
 use sha1::Sha1;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
@@ -194,7 +193,11 @@ async fn fs_response(ws: &mut WebSocket<TcpStream>) -> fs_proto::ServerResponse 
         .unwrap()
         .unwrap();
     assert_eq!(frame.opcode, OpCode::Binary);
-    fs_proto::ServerResponse::decode(frame.payload.as_ref()).unwrap()
+    fs_proto::ServerResponse::decode(Bytes::copy_from_slice(&frame.payload)).unwrap()
+}
+
+fn fs_request(request: fs_proto::Request<'_>) -> Frame<'static> {
+    Frame::binary(request.encode().unwrap().into())
 }
 
 #[tokio::test]
@@ -227,68 +230,50 @@ async fn outbound_channel_serves_real_normfs_and_control_loss_closes_channels() 
         .unwrap();
     let mut data = accept_ws(&listener, &format!("{path}/channels/{channel}")).await;
     assert_eq!(*client.state.lock(), super::RelayState::Online);
-    data.write_frame(Frame::binary(
-        fs_proto::ClientRequest {
-            setup: Some(fs_proto::SetupRequest { version: 1 }),
-            ..Default::default()
-        }
-        .encode_to_vec()
-        .into(),
-    ))
-    .await
-    .unwrap();
+    data.write_frame(fs_request(fs_proto::Request::Setup { version: 1 }))
+        .await
+        .unwrap();
     assert_eq!(
         fs_response(&mut data)
             .await
-            .setup
+            .setup()
             .unwrap()
-            .instance_id_bytes,
+            .instance_id_bytes(),
         fs.get_instance_id_bytes()
     );
-    data.write_frame(Frame::binary(
-        fs_proto::ClientRequest {
-            write: Some(fs_proto::WriteRequest {
-                write_id: 7,
-                queue_id: "relay/test".into(),
-                packets: vec![Bytes::from_static(b"through cloud")],
-            }),
-            ..Default::default()
-        }
-        .encode_to_vec()
-        .into(),
-    ))
+    data.write_frame(fs_request(fs_proto::Request::Write {
+        write_id: 7,
+        queue_id: "relay/test",
+        packets: &[Bytes::from_static(b"through cloud")],
+    }))
     .await
     .unwrap();
-    let write = fs_response(&mut data).await.write.unwrap();
-    assert_eq!(write.write_id, 7);
+    let response = fs_response(&mut data).await;
+    let write = response.write().unwrap();
+    assert_eq!(write.write_id(), 7);
     assert_eq!(
-        write.result,
+        write.result_value(),
         fs_proto::write_response::Result::WrDone as i32
     );
-    data.write_frame(Frame::binary(
-        fs_proto::ClientRequest {
-            read: Some(fs_proto::ReadRequest {
-                read_id: 8,
-                queue_id: "relay/test".into(),
-                step: 1,
-                limit: 1,
-                ..Default::default()
-            }),
-            ..Default::default()
-        }
-        .encode_to_vec()
-        .into(),
-    ))
+    data.write_frame(fs_request(fs_proto::Request::Read {
+        read_id: 8,
+        queue_id: "relay/test",
+        offset: None,
+        limit: 1,
+        step: 1,
+        accept_encodings: &[],
+    }))
     .await
     .unwrap();
     let mut found = false;
     loop {
-        let read = fs_response(&mut data).await.read.unwrap();
-        assert_eq!(read.read_id, 8);
-        match fs_proto::read_response::Result::try_from(read.result).unwrap() {
+        let response = fs_response(&mut data).await;
+        let read = response.read().unwrap();
+        assert_eq!(read.read_id(), 8);
+        match fs_proto::read_response::Result::try_from(read.result_value()).unwrap() {
             fs_proto::read_response::Result::RrStart => {}
             fs_proto::read_response::Result::RrEntry => {
-                assert_eq!(read.data, b"through cloud"[..]);
+                assert_eq!(read.data(), b"through cloud"[..]);
                 found = true;
             }
             fs_proto::read_response::Result::RrEnd => break,
@@ -446,21 +431,17 @@ async fn reconnect_reuses_registration_and_does_not_repeat_device_writes() {
         .await
         .unwrap();
     let mut data = accept_ws(&listener, &format!("{path}/channels/{id}")).await;
-    data.write_frame(Frame::binary(
-        fs_proto::ClientRequest {
-            write: Some(fs_proto::WriteRequest {
-                write_id: 1,
-                queue_id: "device/commands".into(),
-                packets: vec![Bytes::from_static(b"once")],
-            }),
-            ..Default::default()
-        }
-        .encode_to_vec()
-        .into(),
-    ))
+    data.write_frame(fs_request(fs_proto::Request::Write {
+        write_id: 1,
+        queue_id: "device/commands",
+        packets: &[Bytes::from_static(b"once")],
+    }))
     .await
     .unwrap();
-    assert_eq!(fs_response(&mut data).await.write.unwrap().result, 0);
+    assert_eq!(
+        fs_response(&mut data).await.write().unwrap().result_value(),
+        0
+    );
     drop(control);
     let closed = tokio::time::timeout(Duration::from_secs(5), data.read_frame())
         .await
@@ -485,29 +466,24 @@ async fn reconnect_reuses_registration_and_does_not_repeat_device_writes() {
         .await
         .unwrap();
     let mut data = accept_ws(&listener, &format!("{path}/channels/{id}")).await;
-    data.write_frame(Frame::binary(
-        fs_proto::ClientRequest {
-            read: Some(fs_proto::ReadRequest {
-                read_id: 2,
-                queue_id: "device/commands".into(),
-                step: 1,
-                limit: 10,
-                ..Default::default()
-            }),
-            ..Default::default()
-        }
-        .encode_to_vec()
-        .into(),
-    ))
+    data.write_frame(fs_request(fs_proto::Request::Read {
+        read_id: 2,
+        queue_id: "device/commands",
+        offset: None,
+        limit: 10,
+        step: 1,
+        accept_encodings: &[],
+    }))
     .await
     .unwrap();
     let mut entries = 0;
     loop {
-        let response = fs_response(&mut data).await.read.unwrap();
-        match fs_proto::read_response::Result::try_from(response.result).unwrap() {
+        let response = fs_response(&mut data).await;
+        let read = response.read().unwrap();
+        match fs_proto::read_response::Result::try_from(read.result_value()).unwrap() {
             fs_proto::read_response::Result::RrStart => {}
             fs_proto::read_response::Result::RrEntry => {
-                assert_eq!(response.data, b"once"[..]);
+                assert_eq!(read.data(), b"once"[..]);
                 entries += 1;
             }
             fs_proto::read_response::Result::RrEnd => break,
