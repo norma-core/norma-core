@@ -178,8 +178,8 @@ PATH=$PWD/build/tools/tamarin:$PWD/build/tools/maude:$PATH make symbolic
 |---|---|---|
 | `make test` | Builds AWS-LC on first use, then runs the C tests | seconds |
 | `make demo` | Two processes connect over loopback UDP (ports 47611 and 47612; `DEMO_PORT_A`, `DEMO_PORT_B`) | a second |
-| `make prove` | Proves every contract and the absence of runtime errors | about 25 minutes |
-| `make smoke` | The same plus the vacuity checks; this is the one to run before a push | 30 to 40 minutes |
+| `make prove` | Proves every contract and the absence of runtime errors | about 40 minutes |
+| `make smoke` | The same plus the vacuity checks; this is the one to run before a push | 40 to 60 minutes |
 | `make prove WP_FCT=mesh_slot_open,mesh_session_open` | Proves only the named functions, for work in progress | a minute or two |
 | `make symbolic` | Checks the Tamarin lemmas; needs about 16 GB of memory | about 2.5 minutes |
 
