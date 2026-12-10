@@ -824,6 +824,11 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
         if (!nc_fk(m, q, w) || !nc_place_shape(m, low.shape, q, w, &low.world, low.allowance) ||
             !nc_place_shape(m, high.shape, q, w, &high.world, high.allowance))
             return NC_MOTION_BLOCKED;
+        /* nc_pair_projection needs pose quality, which placement does not prove: checked as
+         * nc_scene_check does. A world-fixed shape has no link pose to check. */
+        if (!nc_pose_valid(&low.world) || !nc_pose_valid(&high.world) ||
+            (low.shape->link >= 0 && !nc_pose_valid(&w->links[low.shape->link])))
+            return NC_MOTION_BLOCKED;
         base = low.shape->link < 0 ? NULL : w->links[low.shape->link].r;
         if (first) {
             /* Start on the side with the larger gap. The search is slow to leave the wrong side
