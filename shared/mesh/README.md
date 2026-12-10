@@ -14,8 +14,8 @@ the whole session with a freshly authenticated one.
 **Status: early, not usable yet.** Every datagram of a connection can now be
 produced and consumed: probe, cookie, fragmented handshake flights, READY and
 data. A test passes them between two endpoints in memory. There is no socket
-loop, no retransmission timer, no table of pending attempts and assemblies,
-and no discovery or relay.
+loop, no table of pending attempts and assemblies, and no discovery or
+relay.
 
 ## What is implemented
 
@@ -38,6 +38,7 @@ library does not store it and does not depend on NormFS for signing.
 | Records | The 66-byte record header (the AEAD associated data), nonce construction |
 | DATA envelope | The 14-byte fragment header of an application message |
 | Handshake | Identities and roles, and the four steps of each side up to a shared session id and root |
+| Retransmission | Cached answer for an exact copy of an answered flight, at most three times; a send timer with doubling waits under a fixed deadline; wiping an attempt |
 | Keys | `K(secret,label,context)` on HKDF-SHA-384, per-direction record keys and IVs |
 | Sealed records | Seal and open with ChaCha20-Poly1305 over the record header |
 | Session | Current, candidate and previous sessions; READY activation; rekey with a grace period; deadlines and budgets |
@@ -90,7 +91,10 @@ For admission: known answers for the commitment, the path and a cookie;
 a cookie refused for another path, node, boot, nonce or commitment and after
 its generation's own deadline; fragments in any order with repeats accepted
 and conflicting bytes refused; a flight that does not match its commitment
-discarded whole. One test runs a whole connection as datagrams. They run
+discarded whole. One test runs a whole connection as datagrams. For
+retransmission: each lost flight in turn, the answer identical every time,
+refusal of a fourth repeat and of anything that is not an exact copy, and
+the timer at its boundaries. They run
 against AWS-LC 0.47.
 
 **Symbolic model (`make symbolic`).** `proofs/handshake.spthy` models the
@@ -103,8 +107,59 @@ negative controls show the attacker does win when the excluded secrets are
 given away. The model leaves out sequence numbers, retransmission, cookies,
 fragmentation and everything after the handshake.
 
+## Running the checks
+
+Everything is run by hand on a developer machine. Nothing here runs in CI:
+the proof needs more compute than the CI runners have. Run `make test` and
+`make smoke` before pushing a change to `src/` or `include/`, and
+`make symbolic` after a change to `proofs/handshake.spthy`.
+
+Tools, with the versions last used:
+
+| For | Tools |
+|---|---|
+| `make lib`, `make test` | a C11 compiler, CMake, Ninja, and the AWS-LC source that cargo downloads for `aws-lc-sys` (build Station once, or set `AWSLC_SRC`) |
+| `make prove`, `make smoke` | Frama-C 32.1 with WP, Why3 1.8.2, Alt-Ergo 2.6.3, Z3 4.16.0, cvc5 1.3.4 |
+| `make symbolic` | Tamarin 1.12.0 and Maude 3.5.1 on `PATH`, or `TAMARIN=/path/to/tamarin-prover` |
+
+Frama-C, Why3 and Alt-Ergo install with `opam install frama-c alt-ergo`; Z3
+and cvc5 come from the system packages or their release pages. After
+installing or changing a prover, run `why3 config detect` once.
+
+Tamarin and Maude are single binaries from their GitHub release pages
+(`tamarin-prover/tamarin-prover` and `maude-lang/Maude`). Unpack them
+anywhere, for example under `build/tools`, which git ignores, and put both
+directories on `PATH` for the run:
+
+```sh
+PATH=$PWD/build/tools/tamarin:$PWD/build/tools/maude:$PATH make symbolic
+```
+
+| Command | What it does | Time on 24 cores |
+|---|---|---|
+| `make test` | Builds AWS-LC on first use, then runs the C tests | seconds |
+| `make prove` | Proves every contract and the absence of runtime errors | about 25 minutes |
+| `make smoke` | The same plus the vacuity checks; this is the one to run before a push | 30 to 40 minutes |
+| `make prove WP_FCT=mesh_slot_open,mesh_session_open` | Proves only the named functions, for work in progress | a minute or two |
+| `make symbolic` | Checks the Tamarin lemmas; needs about 16 GB of memory | about 2.5 minutes |
+
+The run succeeds only if it ends with `Proved goals: N / N` and exit status
+0. Settings, all overridable on the command line:
+
+- `WP_PAR` (default 6): provers run in parallel. Raise it on an idle machine.
+- `WP_TIMEOUT` (default 60): seconds per obligation. On a loaded machine an
+  obligation can time out that passes otherwise; rerun with a larger value
+  before changing code.
+- `WP_PROVERS` (default `alt-ergo,z3,cvc5`).
+- `TAMARIN_RTS` (default `-N8 -M16G`): threads and memory limit for Tamarin.
+
+Temporary files go to `build/tmp`, not `/tmp`. `make clean` removes `build/`,
+including the AWS-LC build.
+
 ## Limits of that evidence
 
+- The proofs are not run in CI. They hold for the commit they were last run
+  on by hand; the pull request states the figures for its head.
 - The two kinds of proof are not connected. WP covers the C code against its
   contracts, which for the handshake are memory safety and the state it ends
   in; Tamarin covers an idealised protocol. That the C handshake follows the
@@ -115,8 +170,9 @@ fragmentation and everything after the handshake.
   library and the known-answer tests.
 - The backend allocates per call, and rebuilds the ML-DSA key from the seed
   for every signature.
-- Handshake objects are large (about 20 KiB each) and are not wiped when an
-  attempt is abandoned; the caller must do that.
+- Handshake objects are large (about 20 KiB each). The caller must call
+  `mesh_initiator_wipe` or `mesh_responder_wipe` when an attempt ends;
+  nothing is wiped automatically.
 - Proofs use WP's typed memory model and hold for callers that meet the
   stated preconditions, including the separation of buffers.
 - The replay window keeps one 8-byte slot per position (8 KiB per receive

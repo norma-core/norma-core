@@ -260,7 +260,8 @@ static mesh_status mesh_session_seal_slot(mesh_session *s, uint8_t k,
     requires \separated(pt + (0 .. cap - 1), rec);
     requires \separated(rec, d + (0 .. len - 1));
     assigns s->slot[k], *aggregate, pt[0 .. cap - 1], *rec;
-    ensures mesh_session_valid(s) && mesh_aggregate_valid(aggregate);
+    ensures mesh_session_valid(s);
+    ensures mesh_aggregate_valid(aggregate);
     ensures \result == MESH_OK || \result == MESH_REJECT;
     ensures \result == MESH_OK ==> rec->plaintext_len <= cap &&
       len == MESH_RECORD_OVERHEAD + rec->plaintext_len &&
@@ -274,11 +275,33 @@ static mesh_status mesh_session_open_slot(mesh_session *s, uint8_t k,
                                           uint32_t len, uint64_t now,
                                           uint8_t direction, uint8_t role)
 {
-    mesh_status status = mesh_slot_open(&s->slot[k], aggregate, pt, cap, rec, d,
-                                        len, now, direction, role);
-    /*@ assert mesh_slot_valid(&s->slot[0]); */
-    /*@ assert mesh_slot_valid(&s->slot[1]); */
-    /*@ assert mesh_slot_valid(&s->slot[2]); */
+    mesh_status status;
+
+    /* One call per constant index: the other two slots are then plainly
+       untouched, which the provers otherwise have to find out. */
+    if (k == 0) {
+        status = mesh_slot_open(&s->slot[0], aggregate, pt, cap, rec, d, len,
+                                now, direction, role);
+        /*@ assert mesh_slot_valid(&s->slot[1]); */
+        /*@ assert mesh_slot_valid(&s->slot[2]); */
+    } else if (k == 1) {
+        status = mesh_slot_open(&s->slot[1], aggregate, pt, cap, rec, d, len,
+                                now, direction, role);
+        /*@ assert mesh_slot_valid(&s->slot[0]); */
+        /*@ assert mesh_slot_valid(&s->slot[2]); */
+    } else {
+        status = mesh_slot_open(&s->slot[2], aggregate, pt, cap, rec, d, len,
+                                now, direction, role);
+        /*@ assert mesh_slot_valid(&s->slot[0]); */
+        /*@ assert mesh_slot_valid(&s->slot[1]); */
+    }
+    /*@ assert mesh_slot_valid(&s->slot[0]) && mesh_slot_valid(&s->slot[1]) &&
+               mesh_slot_valid(&s->slot[2]); */
+    /*@ assert s->current == \at(s->current, Pre) &&
+               s->candidate == \at(s->candidate, Pre) &&
+               s->previous == \at(s->previous, Pre) &&
+               s->local_is_a == \at(s->local_is_a, Pre); */
+    /*@ assert mesh_session_valid(s); */
     return status;
 }
 

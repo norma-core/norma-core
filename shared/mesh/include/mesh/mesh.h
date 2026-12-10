@@ -961,6 +961,8 @@ typedef struct {
     uint8_t root[MESH_ROOT_SIZE];
     uint8_t m1[MESH_M1_SIZE];
     uint8_t m3[MESH_M3_SIZE];
+    uint8_t seen[MESH_HASH_SIZE]; /* commitment of the accepted M2 */
+    uint8_t repeats;
     uint8_t transcript[MESH_TRANSCRIPT_SIZE];
 } mesh_initiator;
 
@@ -972,6 +974,8 @@ typedef struct {
     uint8_t root[MESH_ROOT_SIZE];
     uint8_t m2[MESH_M2_SIZE];
     uint8_t m4[MESH_M4_SIZE];
+    uint8_t seen[MESH_HASH_SIZE]; /* commitment of the accepted M1 or M3 */
+    uint8_t repeats;
     uint8_t transcript[MESH_TRANSCRIPT_SIZE];
 } mesh_responder;
 
@@ -1230,6 +1234,98 @@ mesh_status mesh_verify_begin(mesh_verify *v, mesh_aggregate *a);
     ensures success != 0 ==> v->failed == \old(v->failed);
     ensures success == 0 ==> v->failed == \old(v->failed) + 1; */
 void mesh_verify_end(mesh_verify *v, int success);
+
+/* ------------------------------------------------------ retransmission */
+
+/* Retransmission. A flight is resent as the same bytes, never rebuilt. The
+   side that already answered a flight recognises an exact copy of it by its
+   commitment and may send its cached answer again, at most
+   MESH_FLIGHT_REPEATS times, without any signature or KEM work and without
+   changing the attempt. Anything that is not an exact copy goes to the
+   normal step. */
+#define MESH_FLIGHT_REPEATS 3u
+
+/* An exact copy of the accepted M2: resend h->m3. */
+/*@ requires \valid(h);
+    requires \valid_read(m2 + (0 .. len - 1));
+    requires \separated(h, m2 + (0 .. len - 1));
+    assigns h->repeats;
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures \result == MESH_OK ==> h->state == MESH_HS_WAIT_M4 &&
+      h->repeats == \old(h->repeats) + 1 && h->repeats <= MESH_FLIGHT_REPEATS;
+    ensures \result == MESH_REJECT ==> h->repeats == \old(h->repeats); */
+mesh_status mesh_initiator_repeat(mesh_initiator *h, const uint8_t *m2,
+                                  uint32_t len);
+
+/* An exact copy of the accepted M1 (resend h->m2, *reply == 2) or of the
+   accepted M3 (resend h->m4, *reply == 4). */
+/*@ requires \valid(h);
+    requires \valid(reply);
+    requires \valid_read(flight + (0 .. len - 1));
+    requires \separated(h, flight + (0 .. len - 1));
+    requires \separated(h, reply);
+    assigns h->repeats, *reply;
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures \result == MESH_OK ==>
+      ((h->state == MESH_HS_WAIT_M3 && *reply == 2) ||
+       (h->state == MESH_HS_COMPLETE && *reply == 4)) &&
+      h->repeats == \old(h->repeats) + 1 && h->repeats <= MESH_FLIGHT_REPEATS;
+    ensures \result == MESH_REJECT ==> h->repeats == \old(h->repeats); */
+mesh_status mesh_responder_repeat(mesh_responder *h, const uint8_t *flight,
+                                  uint32_t len, uint8_t *reply);
+
+/* Ends an attempt and overwrites its secrets. Call it when the attempt
+   times out, is replaced, or after the session has been installed. */
+/*@ requires \valid(h);
+    assigns *h;
+    ensures h->state == MESH_HS_IDLE; */
+void mesh_initiator_wipe(mesh_initiator *h);
+
+/*@ requires \valid(h);
+    assigns *h;
+    ensures h->state == MESH_HS_IDLE; */
+void mesh_responder_wipe(mesh_responder *h);
+
+/* When to send a flight again while waiting for its answer: at most
+   MESH_FLIGHT_SENDS sends, the first at once, each wait twice the one
+   before, and nothing at or after the attempt's deadline. The deadline is
+   fixed at the start; nothing received extends it. */
+#define MESH_FLIGHT_SENDS 4u
+
+typedef struct {
+    uint8_t left;
+    uint64_t next;
+    uint64_t wait;
+    uint64_t deadline;
+} mesh_retry;
+
+/*@ predicate mesh_retry_valid{L}(mesh_retry *r) =
+      \valid(r) && r->left <= MESH_FLIGHT_SENDS && r->wait >= 1; */
+
+/*@ requires \valid(r);
+    requires wait >= 1;
+    assigns *r;
+    ensures mesh_retry_valid(r) && r->left == MESH_FLIGHT_SENDS &&
+      r->deadline == deadline; */
+void mesh_retry_start(mesh_retry *r, uint64_t now, uint64_t wait,
+                      uint64_t deadline);
+
+/* MESH_OK: send the flight now. This uses up one send. */
+/*@ requires mesh_retry_valid(r);
+    assigns *r;
+    ensures mesh_retry_valid(r) && r->deadline == \old(r->deadline);
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures \result == MESH_OK ==>
+      now < r->deadline && r->left == \old(r->left) - 1;
+    ensures \result == MESH_REJECT ==> r->left == \old(r->left); */
+mesh_status mesh_retry_due(mesh_retry *r, uint64_t now);
+
+/* 1 once the attempt is over, whether or not sends remain. */
+/*@ requires mesh_retry_valid(r);
+    assigns \nothing;
+    ensures \result == 1 <==> now >= r->deadline;
+    ensures \result == 0 || \result == 1; */
+int mesh_retry_expired(const mesh_retry *r, uint64_t now);
 
 /* ------------------------------------------------- handshake over UDP */
 

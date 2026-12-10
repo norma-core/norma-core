@@ -920,6 +920,112 @@ static void test_wire(void)
                datagram, &size) == MESH_OK);
 }
 
+/* Lost flights: the same bytes are sent again, an exact copy of an answered
+   flight gets the cached answer a bounded number of times, and nothing else
+   does. */
+static void test_retransmit(void)
+{
+    static mesh_initiator alice;
+    static mesh_responder bob;
+    static uint8_t pk1[MESH_PK_SIZE], pk2[MESH_PK_SIZE], copy[MESH_M1_SIZE];
+    static uint8_t m2[MESH_M2_SIZE], m4[MESH_M4_SIZE];
+    uint8_t seed1[32], seed2[32], reply = 0, root[MESH_ROOT_SIZE], zero[MESH_ROOT_SIZE] = {0};
+    const uint8_t *seed_a, *seed_b, *pk_a, *pk_b;
+    mesh_pair one, two, *pair_a, *pair_b;
+    mesh_retry timer;
+    uint64_t seq = 0;
+
+    fill(seed1, 32, 17); fill(seed2, 32, 18);
+    CHECK(mesh_crypto_sign_public_key(pk1, seed1) == MESH_OK);
+    CHECK(mesh_crypto_sign_public_key(pk2, seed2) == MESH_OK);
+    CHECK(mesh_pair_init(&one, pk1, pk2) == MESH_OK);
+    CHECK(mesh_pair_init(&two, pk2, pk1) == MESH_OK);
+    if (one.local_is_a) {
+        pair_a = &one; pair_b = &two; seed_a = seed1; seed_b = seed2; pk_a = pk1; pk_b = pk2;
+    } else {
+        pair_a = &two; pair_b = &one; seed_a = seed2; seed_b = seed1; pk_a = pk2; pk_b = pk1;
+    }
+
+    CHECK(mesh_initiator_start(&alice, pair_a, seed_a, 5) == MESH_OK);
+    CHECK(mesh_responder_repeat(&bob, alice.m1, MESH_M1_SIZE, &reply) == MESH_REJECT);
+    CHECK(mesh_responder_m1(&bob, pair_b, seed_b, pk_a, alice.m1, MESH_M1_SIZE, 1, &seq) == MESH_OK);
+    memcpy(m2, bob.m2, MESH_M2_SIZE);
+
+    /* M2 was lost: A resends M1, B answers with the identical M2, three times. */
+    for (int i = 0; i < 3; i++) {
+        CHECK(mesh_responder_repeat(&bob, alice.m1, MESH_M1_SIZE, &reply) == MESH_OK);
+        CHECK(reply == 2 && bob.state == MESH_HS_WAIT_M3);
+        CHECK(memcmp(bob.m2, m2, MESH_M2_SIZE) == 0);
+    }
+    CHECK(mesh_responder_repeat(&bob, alice.m1, MESH_M1_SIZE, &reply) == MESH_REJECT);
+    /* Not an exact copy, wrong length, wrong flight for the state. */
+    memcpy(copy, alice.m1, MESH_M1_SIZE);
+    copy[MESH_M1_SIZE - 1] ^= 1;
+    CHECK(mesh_responder_m1(&bob, pair_b, seed_b, pk_a, alice.m1, MESH_M1_SIZE, 1, &seq) == MESH_OK);
+    CHECK(mesh_responder_repeat(&bob, copy, MESH_M1_SIZE, &reply) == MESH_REJECT);
+    CHECK(mesh_responder_repeat(&bob, alice.m1, MESH_M1_SIZE - 1, &reply) == MESH_REJECT);
+    CHECK(mesh_responder_repeat(&bob, alice.m1, MESH_M3_SIZE, &reply) == MESH_REJECT);
+    CHECK(bob.repeats == 0);
+
+    /* M3 was lost: B resends M2, A answers with the identical M3. */
+    CHECK(mesh_initiator_repeat(&alice, bob.m2, MESH_M2_SIZE) == MESH_REJECT);
+    CHECK(mesh_initiator_m2(&alice, seed_a, pk_b, bob.m2, MESH_M2_SIZE) == MESH_OK);
+    memcpy(copy, alice.m3, MESH_M3_SIZE);
+    CHECK(mesh_initiator_repeat(&alice, bob.m2, MESH_M2_SIZE) == MESH_OK);
+    CHECK(alice.state == MESH_HS_WAIT_M4 && memcmp(alice.m3, copy, MESH_M3_SIZE) == 0);
+    memcpy(copy, bob.m2, MESH_M2_SIZE);
+    copy[100] ^= 1;
+    CHECK(mesh_initiator_repeat(&alice, copy, MESH_M2_SIZE) == MESH_REJECT);
+    CHECK(mesh_initiator_repeat(&alice, bob.m2, MESH_M2_SIZE) == MESH_OK);
+    CHECK(mesh_initiator_repeat(&alice, bob.m2, MESH_M2_SIZE) == MESH_OK);
+    CHECK(mesh_initiator_repeat(&alice, bob.m2, MESH_M2_SIZE) == MESH_REJECT);
+
+    /* M4 was lost: A resends M3, B answers with the identical M4 and does
+       not complete a second time. The old M1 no longer gets an answer. */
+    CHECK(mesh_responder_m3(&bob, pk_a, alice.m3, MESH_M3_SIZE) == MESH_OK);
+    memcpy(m4, bob.m4, MESH_M4_SIZE);
+    memcpy(root, bob.root, MESH_ROOT_SIZE);
+    CHECK(mesh_responder_m3(&bob, pk_a, alice.m3, MESH_M3_SIZE) == MESH_REJECT);
+    CHECK(mesh_responder_repeat(&bob, alice.m1, MESH_M1_SIZE, &reply) == MESH_REJECT);
+    for (int i = 0; i < 3; i++) {
+        CHECK(mesh_responder_repeat(&bob, alice.m3, MESH_M3_SIZE, &reply) == MESH_OK);
+        CHECK(reply == 4 && bob.state == MESH_HS_COMPLETE);
+    }
+    CHECK(mesh_responder_repeat(&bob, alice.m3, MESH_M3_SIZE, &reply) == MESH_REJECT);
+    CHECK(memcmp(bob.m4, m4, MESH_M4_SIZE) == 0 && memcmp(bob.root, root, MESH_ROOT_SIZE) == 0);
+    CHECK(mesh_initiator_m4(&alice, bob.m4, MESH_M4_SIZE) == MESH_OK);
+    CHECK(memcmp(alice.root, root, MESH_ROOT_SIZE) == 0);
+    CHECK(mesh_initiator_repeat(&alice, bob.m2, MESH_M2_SIZE) == MESH_REJECT);
+
+    /* Ending an attempt removes its secrets and its answers. */
+    mesh_initiator_wipe(&alice);
+    mesh_responder_wipe(&bob);
+    CHECK(alice.state == MESH_HS_IDLE && bob.state == MESH_HS_IDLE);
+    CHECK(memcmp(alice.root, zero, MESH_ROOT_SIZE) == 0 && memcmp(bob.root, zero, MESH_ROOT_SIZE) == 0);
+    CHECK(mesh_responder_repeat(&bob, alice.m3, MESH_M3_SIZE, &reply) == MESH_REJECT);
+
+    /* The timer: four sends, waits 100, 200, 400, nothing at the deadline. */
+    mesh_retry_start(&timer, 1000, 100, 2000);
+    CHECK(mesh_retry_due(&timer, 1000) == MESH_OK);
+    CHECK(mesh_retry_due(&timer, 1000) == MESH_REJECT);
+    CHECK(mesh_retry_due(&timer, 1099) == MESH_REJECT);
+    CHECK(mesh_retry_due(&timer, 1100) == MESH_OK);
+    CHECK(mesh_retry_due(&timer, 1299) == MESH_REJECT);
+    CHECK(mesh_retry_due(&timer, 1300) == MESH_OK);
+    CHECK(mesh_retry_due(&timer, 1699) == MESH_REJECT);
+    CHECK(mesh_retry_expired(&timer, 1999) == 0);
+    CHECK(mesh_retry_due(&timer, 1700) == MESH_OK);
+    CHECK(mesh_retry_due(&timer, 1999) == MESH_REJECT);
+    CHECK(timer.left == 0);
+    mesh_retry_start(&timer, 1000, 100, 1100);
+    CHECK(mesh_retry_due(&timer, 1000) == MESH_OK);
+    CHECK(mesh_retry_due(&timer, 1100) == MESH_REJECT);
+    CHECK(mesh_retry_expired(&timer, 1100) == 1 && timer.left == 3);
+    mesh_retry_start(&timer, UINT64_MAX - 5, UINT64_MAX, UINT64_MAX);
+    CHECK(mesh_retry_due(&timer, UINT64_MAX - 5) == MESH_OK);
+    CHECK(timer.next == UINT64_MAX && timer.wait == UINT64_MAX);
+}
+
 int main(void)
 {
     test_derive();
@@ -929,6 +1035,7 @@ int main(void)
     test_session();
     test_admission();
     test_wire();
+    test_retransmit();
     printf("%u checks passed\n", checks);
     return 0;
 }

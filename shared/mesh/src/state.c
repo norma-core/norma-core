@@ -94,3 +94,28 @@ void mesh_verify_end(mesh_verify *v, int success)
         v->failed += 1;
     }
 }
+
+void mesh_retry_start(mesh_retry *r, uint64_t now, uint64_t wait,
+                      uint64_t deadline)
+{
+    r->left = MESH_FLIGHT_SENDS;
+    r->next = now;
+    r->wait = wait;
+    r->deadline = deadline;
+}
+
+mesh_status mesh_retry_due(mesh_retry *r, uint64_t now)
+{
+    if (r->left == 0 || now >= r->deadline || now < r->next) {
+        return MESH_REJECT;
+    }
+    r->left -= 1;
+    r->next = now > UINT64_MAX - r->wait ? UINT64_MAX : now + r->wait;
+    r->wait = r->wait > UINT64_MAX / 2 ? UINT64_MAX : r->wait * 2;
+    return MESH_OK;
+}
+
+int mesh_retry_expired(const mesh_retry *r, uint64_t now)
+{
+    return now >= r->deadline ? 1 : 0;
+}

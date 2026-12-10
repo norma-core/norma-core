@@ -226,6 +226,41 @@ mesh_status mesh_pair_init(mesh_pair *out, const uint8_t *local_pk,
     return MESH_OK;
 }
 
+/* Remembers which flight was just accepted, for mesh_*_repeat. */
+/*@ requires 1 <= len <= MESH_FLIGHT_CAP;
+    requires \valid(seen + (0 .. 47));
+    requires \valid(repeats);
+    requires \valid_read(flight + (0 .. len - 1));
+    requires \separated(seen + (0 .. 47), flight + (0 .. len - 1));
+    requires \separated(repeats, seen + (0 .. 47));
+    assigns seen[0 .. 47], *repeats;
+    ensures *repeats == 0; */
+static void mesh_remember(uint8_t *seen, uint8_t *repeats, uint8_t number,
+                          const uint8_t *flight, uint32_t len)
+{
+    mesh_flight_commitment(seen, number, flight, len);
+    *repeats = 0;
+}
+
+/* 1 when `flight` is the remembered one and a repeat is still allowed. */
+/*@ requires 1 <= len <= MESH_FLIGHT_CAP;
+    requires \valid_read(seen + (0 .. 47));
+    requires \valid_read(flight + (0 .. len - 1));
+    assigns \nothing;
+    ensures \result == 0 || \result == 1;
+    ensures \result == 1 ==> repeats < MESH_FLIGHT_REPEATS; */
+static int mesh_is_repeat(const uint8_t *seen, uint8_t repeats, uint8_t number,
+                          const uint8_t *flight, uint32_t len)
+{
+    uint8_t digest[48];
+
+    if (repeats >= MESH_FLIGHT_REPEATS) {
+        return 0;
+    }
+    mesh_flight_commitment(digest, number, flight, len);
+    return mesh_equal(digest, seen, MESH_HASH_SIZE) ? 1 : 0;
+}
+
 /*@ requires \valid(h);
     requires \valid_read(pair);
     requires \valid_read(seed + (0 .. 31));
@@ -312,6 +347,7 @@ mesh_status mesh_initiator_m2(mesh_initiator *h, const uint8_t *seed,
     mesh_m3_encode(h->m3, h->sid, sig, mac);
     mesh_crypto_wipe(h->ss, 32);
     mesh_crypto_wipe(h->dk, 2400);
+    mesh_remember(h->seen, &h->repeats, 2, m2, len);
     h->state = MESH_HS_WAIT_M4;
     return MESH_OK;
 }
@@ -353,7 +389,8 @@ mesh_status mesh_initiator_m4(mesh_initiator *h, const uint8_t *m4,
     requires \separated(seq, pair);
     assigns *h, *seq;
     ensures \result == MESH_OK || \result == MESH_REJECT;
-    ensures \result == MESH_OK ==> floor <= *seq < 18446744073709551615; */
+    ensures \result == MESH_OK ==> floor <= *seq < 18446744073709551615;
+    ensures \result == MESH_OK ==> len == MESH_M1_SIZE; */
 static mesh_status mesh_responder_m1_steps(mesh_responder *h,
                                            const mesh_pair *pair,
                                            const uint8_t *seed,
@@ -412,6 +449,9 @@ mesh_status mesh_responder_m1(mesh_responder *h, const mesh_pair *pair,
 {
     mesh_status status =
         mesh_responder_m1_steps(h, pair, seed, peer_pk, m1, len, floor, seq);
+    if (status == MESH_OK) {
+        mesh_remember(h->seen, &h->repeats, 1, m1, len);
+    }
     h->state = status == MESH_OK ? MESH_HS_WAIT_M3 : MESH_HS_IDLE;
     return status;
 }
@@ -446,6 +486,57 @@ mesh_status mesh_responder_m3(mesh_responder *h, const uint8_t *peer_pk,
     mesh_keyed_mac(mac, h->root, MESH_ROOT_SIZE, MESH_LABEL_CONFIRM_B, h->sid,
                    input, n);
     mesh_m4_encode(h->m4, h->sid, mac);
+    mesh_remember(h->seen, &h->repeats, 3, m3, len);
     h->state = MESH_HS_COMPLETE;
     return MESH_OK;
+}
+
+mesh_status mesh_initiator_repeat(mesh_initiator *h, const uint8_t *m2,
+                                  uint32_t len)
+{
+    if (h->state != MESH_HS_WAIT_M4 || len != MESH_M2_SIZE ||
+        !mesh_is_repeat(h->seen, h->repeats, 2, m2, len)) {
+        return MESH_REJECT;
+    }
+    h->repeats += 1;
+    return MESH_OK;
+}
+
+mesh_status mesh_responder_repeat(mesh_responder *h, const uint8_t *flight,
+                                  uint32_t len, uint8_t *reply)
+{
+    uint8_t number;
+
+    if (h->state == MESH_HS_WAIT_M3 && len == MESH_M1_SIZE) {
+        number = 1;
+    } else if (h->state == MESH_HS_COMPLETE && len == MESH_M3_SIZE) {
+        number = 3;
+    } else {
+        return MESH_REJECT;
+    }
+    if (!mesh_is_repeat(h->seen, h->repeats, number, flight, len)) {
+        return MESH_REJECT;
+    }
+    h->repeats += 1;
+    *reply = (uint8_t)(number + 1);
+    return MESH_OK;
+}
+
+void mesh_initiator_wipe(mesh_initiator *h)
+{
+    mesh_crypto_wipe(h->dk, 2400);
+    mesh_crypto_wipe(h->ss, 32);
+    mesh_crypto_wipe(h->root, MESH_ROOT_SIZE);
+    mesh_crypto_wipe(h->seen, MESH_HASH_SIZE);
+    h->repeats = 0;
+    h->state = MESH_HS_IDLE;
+}
+
+void mesh_responder_wipe(mesh_responder *h)
+{
+    mesh_crypto_wipe(h->ss, 32);
+    mesh_crypto_wipe(h->root, MESH_ROOT_SIZE);
+    mesh_crypto_wipe(h->seen, MESH_HASH_SIZE);
+    h->repeats = 0;
+    h->state = MESH_HS_IDLE;
 }
