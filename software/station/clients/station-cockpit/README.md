@@ -296,7 +296,7 @@ each agent with what it is calling, and says what moves the servos. It turns
 Motion off, everywhere or on one site; it never allows it.
 **Allow motion in the console…** opens the Motion panel, where a person does.
 **Show console** brings the window back, as do the Dock icon and starting the
-app again.
+app again. **Copy version** above it says which build is running.
 
 On Windows and Linux the tray is the app's square icon, with a dot in its
 corner: red and pulsing while servos move, yellow while Motion is allowed,
@@ -405,6 +405,10 @@ address it prints:
 ```bash
 npm run build:e2e
 node test-support/mock-server.mjs     # prints MOCK_STATION_URL=ws://127.0.0.1:<port>/api
+MOCK_PROFILE=rich MOCK_ARM=lamp MOCK_ARM_SOURCE=bus MOCK_ARM_OBEYS=1 MOCK_DEVICES_DIR="$PWD/../station-viewer/public" \
+  node test-support/mock-server.mjs   # the fuller sample station with the Lamp for its arm (so101 and elrobot are the
+                                      # others), read off its servo bus and drawn from hardware/lamp/simulation; with
+                                      # MOCK_ARM_OBEYS=1 the arm rests free and does what its servos are told
 ```
 
 After a robot's meshes change, `npm run make:ghosts` makes the low-poly ghosts
@@ -443,6 +447,16 @@ The boards compare three visual directions on the same station at the same
 moment: `carbon` (the default), `daylight` and `cockpit`, and draw every known
 robot in the same poses. A direction can be used on its own with
 `?theme=daylight` in the renderer's address.
+
+### Which build is running
+
+Every build is stamped with the commit it was made from
+(`scripts/build-stamp.mjs`, run by `npm run build`): the tray's menu says it
+(**Copy version — 0.1.0-beta.12 · a8cc5ae**), as do the About panel, the
+first line the app prints, the version its MCP server gives
+(`0.1.0-beta.12+a8cc5ae`) and the line at the foot of the Signals drawer. A
+build from a checkout with uncommitted changes says so (`with uncommitted
+changes`, `.dirty`): its commit alone does not say what was built.
 
 ### Package
 
