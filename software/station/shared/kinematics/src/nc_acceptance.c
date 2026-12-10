@@ -561,7 +561,6 @@ int nc_geometry_pose_budget(const nc_model *model, const double q[NC_IK_MAX_DOF]
       acceptance_rotation_l1{A}(a,t,n) == acceptance_rotation_l1{B}(a,t,n);
 */
 
-
 /*@ logic real acceptance_rotation_square{L}(nc_pose *a,nc_pose *t) =
       ((real)a->r[0]-t->r[0])*((real)a->r[0]-t->r[0]) +
       ((real)a->r[1]-t->r[1])*((real)a->r[1]-t->r[1]) +
