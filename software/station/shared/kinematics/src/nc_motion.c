@@ -243,13 +243,37 @@ static void bound_travel(const nc_model *m, const double *start, const double *g
     pair->drift = drift;
 }
 
+/* shape_parameters_valid as a conjunction over the kind, so that a proof moving it across a
+ * write can split it into cells. */
+/*@ predicate motion_shape_cases{L}(nc_shape *s) =
+      (s->kind == NC_SPHERE || s->kind == NC_CAPSULE || s->kind == NC_BOX ||
+        s->kind == NC_CYLINDER || s->kind == NC_CONVEX) &&
+      (s->kind == NC_SPHERE || s->kind == NC_CAPSULE ==>
+        shape_coordinate_vector(s->a+0) && shape_coordinate_vector(s->b+0) &&
+        shape_extent(s->radius)) &&
+      (s->kind == NC_BOX ==> \forall integer j; 0 <= j < 3 ==> shape_extent(s->half_extents[j])) &&
+      (s->kind == NC_CYLINDER ==> shape_extent(s->radius) && shape_extent(s->half_extents[2])) &&
+      (s->kind == NC_CONVEX ==> readable_convex_vertices(s) &&
+        \forall integer row; 0 <= row < s->mesh.vertex_count ==>
+          shape_coordinate_vector(s->mesh.vertices[row]+0));
+    lemma motion_shape_valid{L}: \forall nc_shape *s;
+      motion_shape_cases(s) ==> shape_parameters_valid(s);
+    lemma motion_shape_cases_intro{L}: \forall nc_shape *s;
+      shape_parameters_valid(s) ==> motion_shape_cases(s);
+*/
+
 /* The shape and pose that the search helpers read. Only finiteness and size are claimed for
- * their results. */
+ * their results. The pose is bounded rather than orthonormal: the search needs no more, and
+ * pose_quality makes each transfer across a local write expensive. */
 /*@ predicate motion_placed{L}(placed_shape *s) =
       \valid_read(s) && \initialized(&s->shape) && \initialized(s->world.r+(0..8)) &&
-      \initialized(s->world.p+(0..2)) && pose_quality(&s->world) &&
+      \initialized(s->world.p+(0..2)) &&
+      (\forall integer k; 0 <= k < 9 ==>
+        \is_finite(s->world.r[k]) && \abs((real)s->world.r[k]) <= 1.01) &&
+      (\forall integer k; 0 <= k < 3 ==>
+        \is_finite(s->world.p[k]) && \abs((real)s->world.p[k]) <= 1e6) &&
       \valid_read(s->shape) && \initialized(s->shape) &&
-      shape_parameters_valid((nc_shape*)s->shape) &&
+      motion_shape_cases((nc_shape*)s->shape) &&
       \separated(s->shape,&__fc_errno) && \separated(&s->world,&__fc_errno) &&
       (s->shape->kind == NC_CONVEX ==> \forall integer j; 0 <= j < s->shape->mesh.vertex_count ==>
         \separated(s->shape->mesh.vertices[j]+(0..2),&__fc_errno));
@@ -596,14 +620,42 @@ static void lowest_point(const placed_shape *s, const double d[3], double out[3]
 
 /* Approximate gap between the projections of a and b on a unit direction, and the point
  * of a - b that defines it. */
+/*@ requires motion_placed((placed_shape*)a) && motion_placed((placed_shape*)b);
+    requires \valid_read(d+(0..2)) && motion_direction((double*)d,2) &&
+      \separated(d+(0..2),&__fc_errno);
+    requires \valid(w+(0..2)) && motion_output((placed_shape*)a,w) &&
+      motion_output((placed_shape*)b,w) && \separated(w+(0..2),d+(0..2));
+    terminates \true; exits \false;
+    assigns w[0..2];
+    ensures gap_point: motion_direction(w,7e7);
+    ensures gap_value: \is_finite(\result);
+*/
 static double projected_gap(const placed_shape *a, const placed_shape *b, const double d[3],
                             double w[3]) {
-    const double opposite[3] = {-d[0], -d[1], -d[2]};
+    /* Negated through locals: WP mistypes the negation of a double read from memory. */
+    const double d0 = d[0], d1 = d[1], d2 = d[2];
+    const double opposite[3] = {-d0, -d1, -d2};
     double p[3], q[3];
+    /*@ assert gap_opposite: motion_direction(&opposite[0],2); */
+    /*@ assert gap_first: motion_placed((placed_shape*)a) && motion_output((placed_shape*)a,&p[0]); */
     lowest_point(a, d, p);
+    /*@ assert gap_second: motion_placed((placed_shape*)b); */
+    /*@ assert gap_second_output: motion_output((placed_shape*)b,&q[0]); */
     lowest_point(b, opposite, q);
-    for (int i = 0; i < 3; i++)
-        w[i] = p[i] - q[i];
+    /*@ loop invariant 0 <= i <= 3;
+        loop invariant gap_built: \forall integer k; 0 <= k < i ==>
+          \initialized(&w[k]) && \is_finite(w[k]) && \abs((real)w[k]) <= 7e7;
+        loop invariant gap_frame: motion_direction(&p[0],3.5e7) && motion_direction(&q[0],3.5e7) &&
+          motion_direction((double*)d,2);
+        loop assigns i, w[0..2];
+        loop variant 3-i;
+    */
+    for (int i = 0; i < 3; i++) {
+        /*@ assert gap_terms: -3.5e7 <= p[i] <= 3.5e7 && -3.5e7 <= q[i] <= 3.5e7; */
+        const double difference = p[i] - q[i];
+        /*@ assert gap_difference: \is_finite(difference) && -7e7 <= difference <= 7e7; */
+        w[i] = difference;
+    }
     return nc_dot(d, w);
 }
 

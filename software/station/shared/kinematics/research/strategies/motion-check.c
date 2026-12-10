@@ -61,9 +61,12 @@
 /*@ strategy motion_kept:
       \prover("alt-ergo","z3","cvc5",3),
       \tactic("Wp.unfold", \incontext(h:P_motion_placed((..))), \select(h), \children(motion_kept)),
+      \tactic("Wp.unfold", \goal(g:P_motion_placed((..))), \select(g), \children(motion_kept)),
+      \tactic("Wp.unfold", \pattern(P_motion_output((..))), \children(motion_kept)),
       \tactic("Wp.unfold", \incontext(h:P_shape_parameters_valid((..))), \select(h),
         \children(motion_kept)),
       \tactic("Wp.unfold", \goal(g:P_shape_parameters_valid((..))), \select(g), \children(motion_kept)),
+      \tactic("Wp.unfold", \pattern(P_motion_shape_cases((..))), \children(motion_kept)),
       \tactic("Wp.unfold", \pattern(P_shape_parameters_numeric((..))), \children(motion_kept)),
       \tactic("Wp.unfold", \pattern(P_readable_convex_vertices((..))), \children(motion_kept)),
       \tactic("Wp.unfold", \pattern(P_shape_coordinate_vector((..))), \children(motion_kept)),
@@ -78,4 +81,14 @@
       motion_smt;
 */
 /*@ proof motion_kept: placed_init, placed_kind, placed_round, placed_box, placed_cylinder,
-    placed_convex, placed_storage, placed_shape; */
+    placed_convex, placed_storage, placed_shape, gap_first, gap_second, gap_second_output; */
+/* Locals that a loop leaves alone, carried past the havoc of what it writes. */
+/*@ strategy motion_frame:
+      \prover("alt-ergo","z3","cvc5",3),
+      \tactic("Wp.unfold", \pattern(P_motion_direction((..))), \children(motion_frame)),
+      \tactic("Wp.split", \goal(g), \children(motion_frame)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,n)[q]), \select(e), \children(motion_frame)),
+      \tactic("Wp.filter", \children(motion_smt)),
+      motion_smt;
+*/
+/*@ proof motion_frame: gap_frame, gap_built, gap_terms, gap_point; */
