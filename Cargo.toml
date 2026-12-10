@@ -27,10 +27,10 @@ members = [
 version = "0.1.0-beta.12"
 
 [workspace.dependencies]
-normfs = "0.5.2"
-normfs-crypto = "0.5.2"
-normfs-types = "0.5.2"
-normfs-time = "0.5.2"
+normfs = "0.6.0"
+normfs-crypto = "0.6.0"
+normfs-types = "0.6.0"
+normfs-time = "0.6.0"
 tokio = { version = "1.49", features = ["full"] }
 prost = "0.12"
 prost-build = "0.12"
