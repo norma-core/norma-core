@@ -260,8 +260,8 @@ CONTROLS = {
         MOTION,
         "projected_gap",
         "gap_built",
-        "        w[i] = difference;\n",
-        "        w[i] = difference * 2.0;\n",
+        "        result.point[i] = difference;\n",
+        "        result.point[i] = difference * 2.0;\n",
     ),
     "rounded_signed_sum": (
         COLLISION_SOURCE,
