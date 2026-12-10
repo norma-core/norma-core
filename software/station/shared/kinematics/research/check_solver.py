@@ -230,6 +230,7 @@ def solver_plan():
             "form_term",
             "free_gather",
             "linearize_row",
+            "nc_clamp",
             "objective_diagonal",
             "objective_entry",
             "objective_store",
