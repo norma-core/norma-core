@@ -74,7 +74,7 @@ class ProofGateTests(unittest.TestCase):
         self.compiler.write_text(FAKE_COMPILER)
         self.compiler.chmod(0o700)
 
-    def run_gate(self, goals, **settings):
+    def run_gate(self, goals, *arguments, **settings):
         environment = dict(os.environ)
         environment.update(
             {
@@ -96,6 +96,7 @@ class ProofGateTests(unittest.TestCase):
                 str(self.root / "build"),
                 "--why3-config",
                 str(self.config),
+                *arguments,
             ],
             env=environment,
             text=True,
@@ -181,6 +182,15 @@ class ProofGateTests(unittest.TestCase):
                 self.assertFalse((self.root / "build/full-proof.json").exists())
         result = self.run_gate([goal()], **settings, TEST_WP_LEMMAS=json.dumps([valid]))
         self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_lemmas_left_to_the_lemma_gate_are_said_to_be(self):
+        result = self.run_gate(
+            [goal()], "--lemmas", "separate", **self.logic_settings()
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("under lemmas left to proof/check_lemmas.py", result.stdout)
+        metadata = json.loads((self.root / "build/full-proof.meta.json").read_text())
+        self.assertIn("NOT proved by this run", metadata["lemmas"])
 
     def test_check_lemma_uses_its_distinct_property_id(self):
         result = self.run_gate(

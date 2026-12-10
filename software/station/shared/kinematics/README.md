@@ -428,6 +428,22 @@ python3 software/station/shared/kinematics/research/check_acceptance_transport.p
 The replay checks 12 lemmas and one deliberately invalid statement. It verifies dependencies
 before using them and writes its report under `target/ik-c/research-acceptance-transport`.
 
+Every lemma is a hypothesis of every function proof, so each must be proved
+somewhere. One unguided run over all of them does not finish, and the full gate
+above still attempts exactly that. The lemma gate takes each lemma either from
+a replay script's passing report on the same sources or from a direct run over
+the lemmas no script covers, and fails on any lemma left over:
+
+```sh
+python3 software/station/shared/kinematics/proof/check_lemmas.py --build target/ik-c \
+  --evidence target/ik-c/fk-budget --evidence target/ik-c/scene-check
+```
+
+Name the build directory of every replay script that has run. Evidence binds a
+lemma by name and source hash; a script that proves a lemma in its own
+snapshot of the sources is trusted to state it unchanged. In CI this is the
+`proof (lemmas)` job, which runs on the evidence of the three proof suites.
+
 Replay the scene collision proof with:
 
 ```sh

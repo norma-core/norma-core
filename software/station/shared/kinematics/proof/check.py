@@ -21,6 +21,10 @@ Public caller pointer extents, lifetimes and separation remain caller obligation
 
 Run with make proof FRAMA_C=/path/to/frama-c. Tool output and individual goals
 stay under target/ik-c for inspection; a successful tool exit alone is insufficient.
+
+By default the gate proves every own lemma itself, unguided, before any function.
+--lemmas separate skips that and says so in the report and on its last line: the
+result then holds only if proof/check_lemmas.py passes on the same sources.
 """
 
 import argparse
@@ -260,6 +264,12 @@ def main():
     parser.add_argument("--provers", default="alt-ergo,z3")
     parser.add_argument("--why3-config", type=Path)
     parser.add_argument("--audit", action="store_true")
+    parser.add_argument(
+        "--lemmas",
+        choices=("here", "separate"),
+        default="here",
+        help="separate: leave every lemma to proof/check_lemmas.py; this run then proves functions under lemmas it has not itself proved",
+    )
     args = parser.parse_args()
     build = args.build.resolve()
     build.mkdir(parents=True, exist_ok=True)
@@ -360,7 +370,11 @@ def main():
         command.extend(["-wp-why3-extra-config", str(args.why3_config.resolve())])
     # WP imports lemmas into implementation goals even when -wp-fct excludes
     # their proofs. Discharge every own lemma first, without a function filter.
-    if logic["lemmas"]:
+    if args.lemmas == "separate":
+        metadata["lemmas"] = (
+            "NOT proved by this run: proof/check_lemmas.py must pass on the same sources"
+        )
+    elif logic["lemmas"]:
         lemma_command = command.copy()
         lemma_command[lemma_command.index("-wp-report-json") + 1] = str(lemma_report)
         lemma_command.extend(["-wp-prop", "@lemma"])
@@ -423,7 +437,15 @@ def main():
     metadata["status"] = "proved_within_scope"
     metadata["goals"] = len(goals)
     metadata_file.write_text(json.dumps(metadata, indent=2) + "\n")
-    print(f"WP {args.scope}: {len(goals)}/{len(goals)} goals proved. Scope: {__file__}")
+    print(
+        f"WP {args.scope}: {len(goals)}/{len(goals)} goals proved"
+        + (
+            ", under lemmas left to proof/check_lemmas.py"
+            if args.lemmas == "separate"
+            else ""
+        )
+        + f". Scope: {__file__}"
+    )
 
 
 if __name__ == "__main__":
