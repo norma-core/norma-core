@@ -909,6 +909,158 @@ mesh_status mesh_record_open(uint8_t *pt, uint32_t cap, mesh_record *rec,
                              const uint8_t *sid, uint8_t expected_direction,
                              uint64_t limit);
 
+/* --------------------------------------------------------------- handshake */
+
+/* The two ends of one association. Identities are hashes of ML-DSA-65 public
+   keys from trusted configuration; the smaller identity is A, the only side
+   allowed to initiate. */
+#define MESH_PK_SIZE 1952u
+#define MESH_SEED_SIZE 32u
+#define MESH_TRANSCRIPT_SIZE 12619u
+
+typedef struct {
+    uint8_t association[MESH_ID_SIZE];
+    uint8_t a_id[MESH_ID_SIZE];
+    uint8_t b_id[MESH_ID_SIZE];
+    uint8_t local_is_a;
+} mesh_pair;
+
+/* id = SHA-384(E("mesh-user-id-v1","ML-DSA-65",public_key)) */
+/*@ requires \valid(out + (0 .. 47));
+    requires \valid_read(pk + (0 .. 1951));
+    requires \separated(out + (0 .. 47), pk + (0 .. 1951));
+    assigns out[0 .. 47]; */
+void mesh_identity(uint8_t *out, const uint8_t *pk);
+
+/* Rejects a peer whose identity equals the local one. */
+/*@ requires \valid(out);
+    requires \valid_read(local_pk + (0 .. 1951));
+    requires \valid_read(peer_pk + (0 .. 1951));
+    requires \separated(out, local_pk + (0 .. 1951));
+    requires \separated(out, peer_pk + (0 .. 1951));
+    assigns *out;
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures \result == MESH_OK ==> out->local_is_a == 0 || out->local_is_a == 1; */
+mesh_status mesh_pair_init(mesh_pair *out, const uint8_t *local_pk,
+                           const uint8_t *peer_pk);
+
+#define MESH_HS_IDLE 0u
+#define MESH_HS_WAIT_M2 1u     /* initiator: M1 is ready to send */
+#define MESH_HS_WAIT_M4 2u     /* initiator: M3 is ready to send */
+#define MESH_HS_WAIT_M3 3u     /* responder: M2 is ready to send */
+#define MESH_HS_COMPLETE 4u    /* sid and root are the session */
+
+/* One handshake attempt of the initiator. The flights it produces stay in
+   the object so that a retransmission resends the same bytes. */
+typedef struct {
+    uint8_t state;
+    uint8_t na[MESH_NONCE_SIZE];
+    uint8_t dk[2400];
+    uint8_t ss[32];
+    uint8_t sid[MESH_SID_SIZE];
+    uint8_t root[MESH_ROOT_SIZE];
+    uint8_t m1[MESH_M1_SIZE];
+    uint8_t m3[MESH_M3_SIZE];
+    uint8_t transcript[MESH_TRANSCRIPT_SIZE];
+} mesh_initiator;
+
+typedef struct {
+    uint8_t state;
+    uint8_t na[MESH_NONCE_SIZE];
+    uint8_t ss[32];
+    uint8_t sid[MESH_SID_SIZE];
+    uint8_t root[MESH_ROOT_SIZE];
+    uint8_t m2[MESH_M2_SIZE];
+    uint8_t m4[MESH_M4_SIZE];
+    uint8_t transcript[MESH_TRANSCRIPT_SIZE];
+} mesh_responder;
+
+/* Starts an attempt and writes M1 to h->m1. `seq` is a handshake sequence
+   number the caller reserved durably for this association; it must never be
+   reused. Only side A may call this. */
+/*@ requires \valid(h);
+    requires \valid_read(pair);
+    requires \valid_read(seed + (0 .. 31));
+    requires \separated(h, pair);
+    requires \separated(h, seed + (0 .. 31));
+    assigns *h;
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures \result == MESH_OK ==> h->state == MESH_HS_WAIT_M2;
+    ensures \result == MESH_REJECT ==> h->state == MESH_HS_IDLE; */
+mesh_status mesh_initiator_start(mesh_initiator *h, const mesh_pair *pair,
+                                 const uint8_t *seed, uint64_t seq);
+
+/* Processes M2 and writes M3 to h->m3. A rejected M2 leaves the attempt
+   waiting, so forged datagrams cannot cancel it. */
+/*@ requires \valid(h);
+    requires \valid_read(seed + (0 .. 31));
+    requires \valid_read(peer_pk + (0 .. 1951));
+    requires \valid_read(m2 + (0 .. len - 1));
+    requires \separated(h, seed + (0 .. 31));
+    requires \separated(h, peer_pk + (0 .. 1951));
+    requires \separated(h, m2 + (0 .. len - 1));
+    assigns *h;
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures \result == MESH_OK ==> h->state == MESH_HS_WAIT_M4;
+    ensures \result == MESH_REJECT ==> h->state == \old(h->state); */
+mesh_status mesh_initiator_m2(mesh_initiator *h, const uint8_t *seed,
+                              const uint8_t *peer_pk, const uint8_t *m2,
+                              uint32_t len);
+
+/* Processes M4. On success h->sid and h->root are the session and the
+   initiator may switch to it. */
+/*@ requires \valid(h);
+    requires \valid_read(m4 + (0 .. len - 1));
+    requires \separated(h, m4 + (0 .. len - 1));
+    assigns *h;
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures \result == MESH_OK ==> h->state == MESH_HS_COMPLETE;
+    ensures \result == MESH_REJECT ==> h->state == \old(h->state); */
+mesh_status mesh_initiator_m4(mesh_initiator *h, const uint8_t *m4,
+                              uint32_t len);
+
+/* Processes M1 and writes M2 to h->m2. Only side B may call this. `floor` is
+   the association's durable admission floor: a sequence number below it is
+   refused. On success the caller must durably raise the floor to *seq + 1
+   before sending M2. The signature is checked before any KEM work. */
+/*@ requires \valid(h);
+    requires \valid(seq);
+    requires \valid_read(pair);
+    requires \valid_read(seed + (0 .. 31));
+    requires \valid_read(peer_pk + (0 .. 1951));
+    requires \valid_read(m1 + (0 .. len - 1));
+    requires \separated(h, pair);
+    requires \separated(h, seq);
+    requires \separated(h, seed + (0 .. 31));
+    requires \separated(h, peer_pk + (0 .. 1951));
+    requires \separated(h, m1 + (0 .. len - 1));
+    requires \separated(seq, m1 + (0 .. len - 1));
+    requires \separated(seq, pair);
+    assigns *h, *seq;
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures \result == MESH_OK ==> h->state == MESH_HS_WAIT_M3 &&
+      floor <= *seq < 18446744073709551615;
+    ensures \result == MESH_REJECT ==> h->state == MESH_HS_IDLE; */
+mesh_status mesh_responder_m1(mesh_responder *h, const mesh_pair *pair,
+                              const uint8_t *seed, const uint8_t *peer_pk,
+                              const uint8_t *m1, uint32_t len, uint64_t floor,
+                              uint64_t *seq);
+
+/* Processes M3 and writes M4 to h->m4. On success h->sid and h->root are the
+   session; the responder may receive on it and switches its own sending only
+   after an authenticated READY. A rejected M3 leaves the attempt waiting. */
+/*@ requires \valid(h);
+    requires \valid_read(peer_pk + (0 .. 1951));
+    requires \valid_read(m3 + (0 .. len - 1));
+    requires \separated(h, peer_pk + (0 .. 1951));
+    requires \separated(h, m3 + (0 .. len - 1));
+    assigns *h;
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures \result == MESH_OK ==> h->state == MESH_HS_COMPLETE;
+    ensures \result == MESH_REJECT ==> h->state == \old(h->state); */
+mesh_status mesh_responder_m3(mesh_responder *h, const uint8_t *peer_pk,
+                              const uint8_t *m3, uint32_t len);
+
 /* ------------------------------------------------------- replay window */
 
 /* slot[n % WIDTH] holds n + 1 for the most recent accepted number n in that

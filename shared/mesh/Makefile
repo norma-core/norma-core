@@ -1,6 +1,7 @@
 # mesh: secure peer-to-peer link (R1 session profile).
 #
 #   make lib     static and shared libraries
+#   make awslc   build AWS-LC, needed by lib and test
 #   make test    executable tests against known answers
 #   make prove   Frama-C/WP proofs of every contract plus runtime-error guards
 #   make smoke   the same, plus checks that no contract is proved vacuously
@@ -10,13 +11,17 @@
 
 BUILD := build
 # SRC is proved. BACKEND is the trusted glue to libcrypto and is not.
-SRC := src/bytes.c src/tuple.c src/wire.c src/flight.c src/keys.c src/state.c
-BACKEND := src/backend_libcrypto.c
+SRC := src/bytes.c src/tuple.c src/wire.c src/flight.c src/keys.c src/handshake.c src/state.c
+BACKEND := src/backend_awslc.c
 HDR := include/mesh/mesh.h include/mesh/crypto.h src/internal.h
 
-# Any libcrypto with the EVP interface: AWS-LC (what Station ships) or OpenSSL.
-CRYPTO_CFLAGS ?=
-CRYPTO_LIBS ?= -lcrypto
+# The backend needs AWS-LC, the libcrypto Station ships. `make awslc` builds it
+# from the source that cargo already downloaded for aws-lc-sys; or point
+# CRYPTO_CFLAGS and CRYPTO_LIBS at another build.
+AWSLC_SRC ?= $(lastword $(sort $(wildcard $(HOME)/.cargo/registry/src/*/aws-lc-sys-*/aws-lc)))
+AWSLC := $(BUILD)/awslc
+CRYPTO_CFLAGS ?= -I$(AWSLC_SRC)/include
+CRYPTO_LIBS ?= $(AWSLC)/crypto/libcrypto.a -lpthread
 
 export TMPDIR := $(abspath $(BUILD))/tmp
 
@@ -31,19 +36,28 @@ WP_PAR ?= 6
 WP_FCT ?=
 WP_EXTRA ?=
 
-.PHONY: all lib test prove smoke symbolic clean
+.PHONY: all lib awslc test prove smoke symbolic clean
 
 all: lib
 
 $(BUILD)/tmp:
 	mkdir -p $@
 
+awslc: $(AWSLC)/crypto/libcrypto.a
+
+$(AWSLC)/crypto/libcrypto.a: | $(BUILD)/tmp
+	@test -n "$(AWSLC_SRC)" || { echo "AWS-LC source not found; set AWSLC_SRC"; exit 1; }
+	cmake -GNinja -S $(AWSLC_SRC) -B $(AWSLC) -DBUILD_TESTING=OFF \
+		-DBUILD_TOOL=OFF -DBUILD_LIBSSL=OFF -DCMAKE_BUILD_TYPE=Release \
+		-DDISABLE_GO=ON -DDISABLE_PERL=ON -DCMAKE_POSITION_INDEPENDENT_CODE=ON
+	ninja -C $(AWSLC) crypto
+
 lib: $(BUILD)/libmesh.a $(BUILD)/libmesh.so
 
-$(BUILD)/libmesh.so: $(SRC) $(BACKEND) $(HDR) | $(BUILD)/tmp
+$(BUILD)/libmesh.so: $(SRC) $(BACKEND) $(HDR) $(AWSLC)/crypto/libcrypto.a | $(BUILD)/tmp
 	$(CC) $(CFLAGS) $(CRYPTO_CFLAGS) -shared -o $@ $(SRC) $(BACKEND) $(CRYPTO_LIBS)
 
-$(BUILD)/libmesh.a: $(SRC) $(BACKEND) $(HDR) | $(BUILD)/tmp
+$(BUILD)/libmesh.a: $(SRC) $(BACKEND) $(HDR) $(AWSLC)/crypto/libcrypto.a | $(BUILD)/tmp
 	mkdir -p $(BUILD)/obj
 	for f in $(SRC) $(BACKEND); do \
 		$(CC) $(CFLAGS) $(CRYPTO_CFLAGS) -c $$f -o $(BUILD)/obj/$$(basename $$f .c).o || exit 1; \
@@ -51,7 +65,7 @@ $(BUILD)/libmesh.a: $(SRC) $(BACKEND) $(HDR) | $(BUILD)/tmp
 	ar rcs $@ $(BUILD)/obj/*.o
 
 # Undefined behaviour traps instead of continuing.
-test: $(SRC) $(BACKEND) $(HDR) tests/test_mesh.c | $(BUILD)/tmp
+test: $(SRC) $(BACKEND) $(HDR) tests/test_mesh.c $(AWSLC)/crypto/libcrypto.a | $(BUILD)/tmp
 	$(CC) $(CFLAGS) $(CRYPTO_CFLAGS) -O1 -g -fsanitize=undefined \
 		-fsanitize-undefined-trap-on-error -o $(BUILD)/test_mesh \
 		tests/test_mesh.c $(SRC) $(BACKEND) $(CRYPTO_LIBS)

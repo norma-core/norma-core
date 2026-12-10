@@ -256,11 +256,195 @@ static void test_flights(void)
     }
 }
 
+/* Recomputes the session from the flights alone, through the transcript
+   builders whose layouts are proved exactly, and without the handshake's own
+   transcript buffer. */
+static void independent_session(uint8_t *sid, uint8_t *root, const uint8_t *ss,
+                                const uint8_t *m1, const uint8_t *m2,
+                                const uint8_t *m3)
+{
+    static uint8_t inner[MESH_M1_INNER_SIZE], t0[MESH_T0_SIZE];
+    static uint8_t t1[MESH_T1_SIZE], last[MESH_T1_FINAL_SIZE];
+    uint8_t digest[48], key[48], mac[48];
+
+    mesh_m1_inner(inner, m1);
+    CHECK(mesh_transcript_encode(t0, inner, sizeof inner, m2 + MESH_M2_NB_OFFSET, 32,
+                                 m2 + MESH_M2_CT_OFFSET, MESH_KEM_CT_SIZE) == sizeof t0);
+    mesh_crypto_sha384(sid, t0, sizeof t0);
+
+    CHECK(mesh_transcript_encode(last, t0, sizeof t0, m2 + MESH_M2_SIG_OFFSET,
+                                 MESH_SIG_SIZE, NULL, 0) == MESH_T0_SIGNED_SIZE);
+    mesh_crypto_sha384(digest, last, MESH_T0_SIGNED_SIZE);
+    CHECK(mesh_derive(key, 48, ss, 32, MESH_LABEL_FINISHED_B, sid) == MESH_OK);
+    mesh_crypto_hmac_sha384(mac, key, 48, digest, 48);
+    CHECK(memcmp(mac, m2 + MESH_M2_FIN_OFFSET, 48) == 0);
+
+    CHECK(mesh_transcript_encode(t1, t0, sizeof t0, m2 + MESH_M2_SIG_OFFSET,
+                                 MESH_SIG_SIZE, m2 + MESH_M2_FIN_OFFSET, 48) == sizeof t1);
+    CHECK(mesh_transcript_encode(last, t1, sizeof t1, m3 + MESH_M3_SIG_OFFSET,
+                                 MESH_SIG_SIZE, NULL, 0) == MESH_T1_SIGNED_SIZE);
+    mesh_crypto_sha384(digest, last, MESH_T1_SIGNED_SIZE);
+    CHECK(mesh_derive(key, 48, ss, 32, MESH_LABEL_FINISHED_A, sid) == MESH_OK);
+    mesh_crypto_hmac_sha384(mac, key, 48, digest, 48);
+    CHECK(memcmp(mac, m3 + MESH_M3_FIN_OFFSET, 48) == 0);
+
+    CHECK(mesh_transcript_encode(last, t1, sizeof t1, m3 + MESH_M3_SIG_OFFSET,
+                                 MESH_SIG_SIZE, m3 + MESH_M3_FIN_OFFSET, 48) == sizeof last);
+    mesh_crypto_sha384(digest, last, sizeof last);
+    CHECK(mesh_derive(root, 48, ss, 32, MESH_LABEL_SESSION_ROOT, digest) == MESH_OK);
+}
+
+static void test_handshake(void)
+{
+    static mesh_initiator alice, alice2;
+    static mesh_responder bob, bob2;
+    static uint8_t pk1[MESH_PK_SIZE], pk2[MESH_PK_SIZE], pk3[MESH_PK_SIZE];
+    static uint8_t copy[MESH_M1_SIZE], datagram[MESH_UDP_CAP];
+    uint8_t seed1[32], seed2[32], seed3[32], id[48], ss[32], sid[48], root[48];
+    uint8_t plain[64];
+    const uint8_t *seed_a, *seed_b, *pk_a, *pk_b;
+    mesh_pair one, two, pair_a, pair_b;
+    mesh_traffic keys_a, keys_b;
+    mesh_record rec;
+    uint64_t seq = 0;
+    uint32_t written = 0;
+
+    fill(seed1, 32, 1);
+    fill(seed2, 32, 2);
+    fill(seed3, 32, 3);
+    CHECK(mesh_crypto_sign_public_key(pk1, seed1) == MESH_OK);
+    CHECK(mesh_crypto_sign_public_key(pk2, seed2) == MESH_OK);
+    CHECK(mesh_crypto_sign_public_key(pk3, seed3) == MESH_OK);
+
+    /* Both ends agree on the association and take opposite roles. */
+    CHECK(mesh_pair_init(&one, pk1, pk2) == MESH_OK);
+    CHECK(mesh_pair_init(&two, pk2, pk1) == MESH_OK);
+    CHECK(mesh_pair_init(&one, pk1, pk1) == MESH_REJECT);
+    CHECK(mesh_pair_init(&one, pk1, pk2) == MESH_OK);
+    CHECK(one.local_is_a + two.local_is_a == 1);
+    CHECK(memcmp(one.association, two.association, 48) == 0);
+    CHECK(memcmp(one.a_id, two.a_id, 48) == 0 && memcmp(one.b_id, two.b_id, 48) == 0);
+    CHECK(memcmp(one.a_id, one.b_id, 48) < 0);
+    mesh_identity(id, one.local_is_a ? pk1 : pk2);
+    CHECK(memcmp(id, one.a_id, 48) == 0);
+
+    if (one.local_is_a) {
+        pair_a = one; pair_b = two; seed_a = seed1; seed_b = seed2; pk_a = pk1; pk_b = pk2;
+    } else {
+        pair_a = two; pair_b = one; seed_a = seed2; seed_b = seed1; pk_a = pk2; pk_b = pk1;
+    }
+
+    /* Only A initiates, only B responds, and sequence numbers are bounded. */
+    CHECK(mesh_initiator_start(&alice, &pair_b, seed_b, 7) == MESH_REJECT);
+    CHECK(mesh_initiator_start(&alice, &pair_a, seed_a, 0) == MESH_REJECT);
+    CHECK(mesh_initiator_start(&alice, &pair_a, seed_a, 7) == MESH_OK);
+    CHECK(alice.state == MESH_HS_WAIT_M2);
+    CHECK(mesh_responder_m1(&bob, &pair_a, seed_a, pk_b, alice.m1, MESH_M1_SIZE, 1,
+                            &seq) == MESH_REJECT);
+
+    /* M1: the floor, the pinned key and every byte are enforced. */
+    CHECK(mesh_responder_m1(&bob, &pair_b, seed_b, pk_a, alice.m1, MESH_M1_SIZE, 8,
+                            &seq) == MESH_REJECT);
+    CHECK(mesh_responder_m1(&bob, &pair_b, seed_b, pk3, alice.m1, MESH_M1_SIZE, 1,
+                            &seq) == MESH_REJECT);
+    for (uint32_t i = 0; i < MESH_M1_SIZE; i += 97) {
+        memcpy(copy, alice.m1, MESH_M1_SIZE);
+        copy[i] ^= 1;
+        CHECK(mesh_responder_m1(&bob, &pair_b, seed_b, pk_a, copy, MESH_M1_SIZE, 1,
+                                &seq) == MESH_REJECT);
+        CHECK(bob.state == MESH_HS_IDLE);
+    }
+    CHECK(mesh_responder_m1(&bob, &pair_b, seed_b, pk_a, alice.m1, MESH_M1_SIZE, 7,
+                            &seq) == MESH_OK);
+    CHECK(seq == 7 && bob.state == MESH_HS_WAIT_M3);
+
+    /* The shared secret, taken here only to recompute the session below. */
+    CHECK(mesh_crypto_kem_decaps(ss, bob.m2 + MESH_M2_CT_OFFSET, alice.dk) == MESH_OK);
+
+    /* M2: a forged one is refused and does not cancel the attempt. */
+    CHECK(mesh_initiator_m4(&alice, bob.m4, MESH_M4_SIZE) == MESH_REJECT);
+    for (uint32_t i = 0; i < MESH_M2_SIZE; i += 89) {
+        memcpy(copy, bob.m2, MESH_M2_SIZE);
+        copy[i] ^= 1;
+        CHECK(mesh_initiator_m2(&alice, seed_a, pk_b, copy, MESH_M2_SIZE) == MESH_REJECT);
+        CHECK(alice.state == MESH_HS_WAIT_M2);
+    }
+    memcpy(copy, bob.m2, MESH_M2_SIZE);
+    copy[MESH_M2_SIZE - 1] ^= 1;
+    CHECK(mesh_initiator_m2(&alice, seed_a, pk_b, copy, MESH_M2_SIZE) == MESH_REJECT);
+    CHECK(mesh_initiator_m2(&alice, seed_a, pk3, bob.m2, MESH_M2_SIZE) == MESH_REJECT);
+    CHECK(mesh_initiator_m2(&alice, seed_a, pk_b, bob.m2, MESH_M2_SIZE) == MESH_OK);
+    CHECK(alice.state == MESH_HS_WAIT_M4);
+    CHECK(mesh_initiator_m2(&alice, seed_a, pk_b, bob.m2, MESH_M2_SIZE) == MESH_REJECT);
+
+    /* M3: likewise. */
+    for (uint32_t i = 0; i < MESH_M3_SIZE; i += 83) {
+        memcpy(copy, alice.m3, MESH_M3_SIZE);
+        copy[i] ^= 1;
+        CHECK(mesh_responder_m3(&bob, pk_a, copy, MESH_M3_SIZE) == MESH_REJECT);
+        CHECK(bob.state == MESH_HS_WAIT_M3);
+    }
+    memcpy(copy, alice.m3, MESH_M3_SIZE);
+    copy[MESH_M3_SIZE - 1] ^= 1;
+    CHECK(mesh_responder_m3(&bob, pk_a, copy, MESH_M3_SIZE) == MESH_REJECT);
+    CHECK(mesh_responder_m3(&bob, pk3, alice.m3, MESH_M3_SIZE) == MESH_REJECT);
+    CHECK(mesh_responder_m3(&bob, pk_a, alice.m3, MESH_M3_SIZE) == MESH_OK);
+    CHECK(bob.state == MESH_HS_COMPLETE);
+
+    /* M4: likewise. */
+    for (uint32_t i = 0; i < MESH_M4_SIZE; i++) {
+        memcpy(copy, bob.m4, MESH_M4_SIZE);
+        copy[i] ^= 1;
+        CHECK(mesh_initiator_m4(&alice, copy, MESH_M4_SIZE) == MESH_REJECT);
+        CHECK(alice.state == MESH_HS_WAIT_M4);
+    }
+    CHECK(mesh_initiator_m4(&alice, bob.m4, MESH_M4_SIZE) == MESH_OK);
+    CHECK(alice.state == MESH_HS_COMPLETE);
+
+    /* Both ends hold the same session, and it is the one the flights define. */
+    CHECK(memcmp(alice.sid, bob.sid, 48) == 0);
+    CHECK(memcmp(alice.root, bob.root, 48) == 0);
+    independent_session(sid, root, ss, alice.m1, bob.m2, alice.m3);
+    CHECK(memcmp(sid, alice.sid, 48) == 0);
+    CHECK(memcmp(root, alice.root, 48) == 0);
+
+    /* The session carries a record each way. */
+    mesh_traffic_derive(&keys_a, alice.root, alice.sid);
+    mesh_traffic_derive(&keys_b, bob.root, bob.sid);
+    CHECK(mesh_record_seal(datagram, sizeof datagram, &written, keys_a.key[0],
+                           keys_a.iv[0], alice.sid, MESH_RECORD_READY, 0, 0, NULL, 0,
+                           UINT64_C(1) << 24) == MESH_OK);
+    CHECK(mesh_record_open(plain, sizeof plain, &rec, datagram, written, keys_b.key[0],
+                           keys_b.iv[0], bob.sid, 0, UINT64_C(1) << 24) == MESH_OK);
+    CHECK(rec.type == MESH_RECORD_READY);
+    CHECK(mesh_record_seal(datagram, sizeof datagram, &written, keys_b.key[1],
+                           keys_b.iv[1], bob.sid, MESH_RECORD_READY_ACK, 1, 0, NULL, 0,
+                           UINT64_C(1) << 24) == MESH_OK);
+    CHECK(mesh_record_open(plain, sizeof plain, &rec, datagram, written, keys_a.key[1],
+                           keys_a.iv[1], alice.sid, 1, UINT64_C(1) << 24) == MESH_OK);
+
+    /* A second run between the same peers yields a different session, and
+       flights from one run are refused by the other. */
+    CHECK(mesh_initiator_start(&alice2, &pair_a, seed_a, 8) == MESH_OK);
+    CHECK(mesh_responder_m1(&bob2, &pair_b, seed_b, pk_a, alice2.m1, MESH_M1_SIZE, 8,
+                            &seq) == MESH_OK);
+    CHECK(mesh_initiator_m2(&alice2, seed_a, pk_b, bob.m2, MESH_M2_SIZE) == MESH_REJECT);
+    CHECK(mesh_initiator_m2(&alice2, seed_a, pk_b, bob2.m2, MESH_M2_SIZE) == MESH_OK);
+    CHECK(mesh_responder_m3(&bob2, pk_a, alice.m3, MESH_M3_SIZE) == MESH_REJECT);
+    CHECK(mesh_responder_m3(&bob2, pk_a, alice2.m3, MESH_M3_SIZE) == MESH_OK);
+    CHECK(mesh_initiator_m4(&alice2, bob.m4, MESH_M4_SIZE) == MESH_REJECT);
+    CHECK(mesh_initiator_m4(&alice2, bob2.m4, MESH_M4_SIZE) == MESH_OK);
+    CHECK(memcmp(alice2.sid, alice.sid, 48) != 0);
+    CHECK(memcmp(alice2.root, alice.root, 48) != 0);
+    CHECK(memcmp(alice2.root, bob2.root, 48) == 0);
+}
+
 int main(void)
 {
     test_derive();
     test_record();
     test_flights();
+    test_handshake();
     printf("%u checks passed\n", checks);
     return 0;
 }
