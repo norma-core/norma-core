@@ -46,6 +46,8 @@ FRAME_BASE = (
     "solve_frame_count_init",
     "solve_frame_joint_fields_equal",
     "solve_frame_joint_init",
+    "solve_kept_trans",
+    "solve_limits_domain",
     "solve_frame_option_fields_equal",
     "solve_frame_option_fields_init",
     "solve_frame_origin_equal",
@@ -216,6 +218,32 @@ def solver_plan():
     plan["solve_model_domain"] = replace(frame, active=fk.GEOMETRY)
     plan["solve_converged"] = replace(frame, active=CONVERGED)
     plan["nc_ik_solve"] = replace(frame, active=("solve_frame_inputs",))
+    # nc_ik_solve's phases and the wrappers that give them block footprints.
+    inputs = ("solve_frame_inputs",)
+    phase_lemmas = (*inputs, "solve_kept_trans", "solve_limits_domain")
+    wrap = fk.Recipe(("solver.c", "solve_wrap"), depth=30)
+    phase = fk.Recipe(("solver.c", "solve_phase"), depth=30)
+    cut = fk.Recipe(("solver.c", "solve_cut"), depth=30, active=phase_lemmas)
+    plan.update(
+        dict.fromkeys(
+            ("solve_accepts", "solve_evaluate", "solve_linearize", "solve_switches"),
+            wrap,
+        )
+    )
+    plan.update(
+        dict.fromkeys(
+            ("solve_objective_hessian", "solve_objective_redamp", "solve_redamp"), phase
+        )
+    )
+    plan.update(
+        dict.fromkeys(("solve_decide", "solve_model"), replace(phase, active=inputs))
+    )
+    plan.update(
+        dict.fromkeys(
+            ("solve_attempt", "solve_check"), replace(phase, active=phase_lemmas)
+        )
+    )
+    plan.update(dict.fromkeys(("solve_step", "solve_try"), cut))
     return plan
 
 
