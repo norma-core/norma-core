@@ -190,14 +190,21 @@ void mesh_cookie_keys_init(mesh_cookie_keys *k)
 
 mesh_status mesh_cookie_keys_refresh(mesh_cookie_keys *k, uint64_t now)
 {
-    if (k->live[1] && now >= k->expires[1]) {
-        mesh_crypto_wipe(k->secret[1], 32);
-        k->live[1] = 0;
-    }
-    if (k->live[0] && (now < k->born || now >= k->expires[0])) {
-        /* Expired, or the clock went backwards: this generation is over. */
+    if (k->live[0] && now < k->born) {
+        /* The clock went backwards: end every generation. */
         mesh_crypto_wipe(k->secret[0], 32);
+        mesh_crypto_wipe(k->secret[1], 32);
         k->live[0] = 0;
+        k->live[1] = 0;
+    } else {
+        if (k->live[1] && now >= k->expires[1]) {
+            mesh_crypto_wipe(k->secret[1], 32);
+            k->live[1] = 0;
+        }
+        if (k->live[0] && now >= k->expires[0]) {
+            mesh_crypto_wipe(k->secret[0], 32);
+            k->live[0] = 0;
+        }
     }
     if (k->live[0] && now - k->born < MESH_COOKIE_ROTATE_MS) {
         return MESH_OK;
@@ -214,6 +221,8 @@ mesh_status mesh_cookie_keys_refresh(mesh_cookie_keys *k, uint64_t now)
     }
     if (mesh_crypto_random(k->secret[0], 32) != MESH_OK) {
         mesh_crypto_wipe(k->secret[0], 32);
+        mesh_crypto_wipe(k->secret[1], 32);
+        k->live[1] = 0;
         return MESH_REJECT;
     }
     k->issued += 1;

@@ -12,9 +12,9 @@ The protocol is the R1 signed-KEM session profile: a four-flight handshake
 the whole session with a freshly authenticated one.
 
 **Status: early.** Two processes can connect over UDP, rekey and exchange
-sealed records with one configured peer (`make demo`). Not there yet: more
-than one peer per socket, finding a peer's address, relays, path changes
-after the handshake, and a binding for Station.
+sealed records (`make demo`), and one socket can serve several configured
+peers (`mesh_hub_receive`). Not there yet: finding a peer's address, relays,
+path changes after the handshake, and a binding for Station.
 
 ## Using it
 
@@ -47,6 +47,13 @@ disk before they are used: the handshake sequence A passes to
 `mesh_link_connect`, and `link.floor` on side B when `MESH_LINK_FLOOR` is
 reported. `tools/mesh-demo.c` is the complete version of the loop above.
 
+When one socket serves several peers, keep an array of `mesh_link`s and a
+shared `mesh_entry` pool for incoming M1 reassemblies, and pass each arriving
+datagram to `mesh_hub_receive` instead of `mesh_link_receive`. It dispatches
+records by session id, cookies and flights 2–4 by route and handshake nonce,
+and completed M1s by association, returning the link index in `*which` (or
+`MESH_NO_LINK` for probes and incomplete M1s).
+
 ## What is implemented
 
 `include/mesh/mesh.h` is the interface: plain C11 with no allocation and no
@@ -73,6 +80,7 @@ Nothing depends on NormFS for signing.
 | Keys | `K(secret,label,context)` on HKDF-SHA-384, per-direction record keys and IVs |
 | Sealed records | Seal and open with ChaCha20-Poly1305 over the record header |
 | Link | One peer end to end: the pending attempt, one reassembly, the timers and the sessions, driven by `mesh_link_receive` and `mesh_link_poll` |
+| Hub | Several peers on one socket: dispatch by session id, route and association, and a per-route pool of M1 reassemblies (`mesh_hub_receive`) |
 | Session | Current, candidate and previous sessions; READY activation; rekey with a grace period; deadlines and budgets |
 | Replay window | Accept each record number at most once within the last 1,024 |
 | Counters | Send-number allocation, failed-verification budgets |
@@ -103,7 +111,10 @@ contracts state:
   and the work budget never holds more than its capacity;
 - a session object stays well-formed through every call, the highest
   activated handshake sequence never decreases, and a rejected record changes
-  no session role.
+  no session role;
+- the hub keeps the node, every link and the M1 reassembly pool well-formed
+  across dispatch, bounds output lengths, and reports an in-range link index
+  whenever an event fires.
 
 `make smoke` adds WP's smoke tests, which look for
 contradictory preconditions and unreachable code, so that a contract cannot be
@@ -130,7 +141,11 @@ the timer at its boundaries. For the link: two links joined in memory
 connect, exchange data and rekey; with one datagram in five lost they
 still connect, by resending and by starting again; with everything lost the
 attempt ends at its deadline after four probes; cookies and fragments from
-another route are refused; a node out of work budget answers nothing.
+another route are refused; a node out of work budget answers nothing. For the
+hub: three parties with one socket each connect all three pairs at once, carry
+data each way, rekey under concurrent traffic, cap M1 reassemblies per route
+without evicting live ones, and keep an active mid-M3 handshake intact across
+forged M1s, cross-route M1 replays and cross-peer nonce collisions.
 
 **Demo (`make demo`).** Two processes on the loopback interface generate
 keys, connect over UDP and each print the other's message. They run
@@ -218,12 +233,18 @@ including the AWS-LC build.
 - The replay window keeps one 8-byte slot per position (8 KiB per receive
   key) instead of a 128-byte bitmap. It was chosen because its correctness
   reduces to arithmetic the provers can discharge.
-- A link serves one peer and has one reassembly. Anyone who can reach side B
-  can get a cookie and start an M1 reassembly with a made-up commitment,
-  which blocks the real one for up to three seconds, and can repeat that. A
-  forged M1 that completes also cancels B's pending attempt. Both are denial
-  of service by a reachable sender, the same class as draining the work
-  budget; a pool of reassemblies per route belongs to the multi-peer layer.
+- An unauthenticated or stale M1 does not cancel a responder's pending
+  attempt or disturb an M3 reassembly in progress. With `mesh_link_receive`
+  alone, one link still has one reassembly buffer, so a sender with a cookie
+  can hold it with a made-up M1 commitment for up to three seconds.
+  `mesh_hub_receive` moves M1 reassembly into a shared pool capped at
+  `per_path` entries per route; a sender that rotates source ports from one
+  address gets distinct `path` encodings and can still fill the pool for up
+  to three seconds per slot at the cost of cookies and the work budget.
+- `node.failures` is a node-wide horizon on failed AEAD verifications across
+  every link sharing the `mesh_node`, not a refilling bucket. Two peers that
+  share an identical canonical `path` must not collide on `na` during
+  concurrent handshakes.
 - With one datagram in five lost, a single attempt often fails and the
   caller's next `mesh_link_connect` succeeds: a flight is sent four times at
   most, and side B resends only when it receives a whole duplicate flight.

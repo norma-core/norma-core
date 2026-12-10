@@ -283,14 +283,17 @@ static mesh_status mesh_initiator_start_steps(mesh_initiator *h,
     }
     if (mesh_crypto_random(h->na, MESH_NONCE_SIZE) != MESH_OK ||
         mesh_crypto_kem_keygen(ek, h->dk) != MESH_OK) {
+        mesh_crypto_wipe(h->dk, 2400);
         return MESH_REJECT;
     }
     if (mesh_header_encode(header, pair->association, pair->a_id, pair->b_id,
                            seq, h->na, ek) != MESH_OK) {
+        mesh_crypto_wipe(h->dk, 2400);
         return MESH_REJECT;
     }
     mesh_crypto_sha384(digest, header, MESH_HEADER_SIZE);
     if (mesh_sign_bound(sig, seed, MESH_BOUND_INITIATION, digest) != MESH_OK) {
+        mesh_crypto_wipe(h->dk, 2400);
         return MESH_REJECT;
     }
     mesh_m1_encode(h->m1, header, sig);
@@ -373,36 +376,23 @@ mesh_status mesh_initiator_m4(mesh_initiator *h, const uint8_t *m4,
     return MESH_OK;
 }
 
-/* Everything but the state, which the caller sets from the result. */
-/*@ requires \valid(h);
-    requires \valid(seq);
+/* Checks M1 syntax, sequence floor and ML-DSA signature without touching h. */
+/*@ requires \valid(seq);
     requires \valid_read(pair);
-    requires \valid_read(seed + (0 .. 31));
     requires \valid_read(peer_pk + (0 .. 1951));
     requires \valid_read(m1 + (0 .. len - 1));
-    requires \separated(h, pair);
-    requires \separated(h, seq);
-    requires \separated(h, seed + (0 .. 31));
-    requires \separated(h, peer_pk + (0 .. 1951));
-    requires \separated(h, m1 + (0 .. len - 1));
     requires \separated(seq, m1 + (0 .. len - 1));
     requires \separated(seq, pair);
-    assigns *h, *seq;
+    assigns *seq;
     ensures \result == MESH_OK || \result == MESH_REJECT;
-    ensures \result == MESH_OK ==> floor <= *seq < 18446744073709551615;
-    ensures \result == MESH_OK ==> len == MESH_M1_SIZE; */
-static mesh_status mesh_responder_m1_steps(mesh_responder *h,
-                                           const mesh_pair *pair,
-                                           const uint8_t *seed,
-                                           const uint8_t *peer_pk,
-                                           const uint8_t *m1, uint32_t len,
-                                           uint64_t floor, uint64_t *seq)
+    ensures \result == MESH_OK ==> floor <= *seq < 18446744073709551615 &&
+      len == MESH_M1_SIZE && pair->local_is_a == 0; */
+static mesh_status mesh_responder_m1_auth(const mesh_pair *pair,
+                                          const uint8_t *peer_pk,
+                                          const uint8_t *m1, uint32_t len,
+                                          uint64_t floor, uint64_t *seq)
 {
     uint8_t digest[48];
-    uint8_t mac[48];
-    uint8_t nb[MESH_NONCE_SIZE];
-    uint8_t ct[MESH_KEM_CT_SIZE];
-    uint8_t sig[MESH_SIG_SIZE];
     uint64_t value = 0;
 
     if (pair->local_is_a != 0) {
@@ -418,7 +408,28 @@ static mesh_status mesh_responder_m1_steps(mesh_responder *h,
                           m1 + MESH_M1_SIG_OFFSET) != MESH_OK) {
         return MESH_REJECT;
     }
-    /* Authenticated from here on: only now is KEM and session state spent. */
+    *seq = value;
+    return MESH_OK;
+}
+
+/* Post-authentication responder work: KEM encapsulation, transcript and M2. */
+/*@ requires \valid(h);
+    requires \valid_read(seed + (0 .. 31));
+    requires \valid_read(m1 + (0 .. MESH_M1_SIZE - 1));
+    requires \separated(h, seed + (0 .. 31));
+    requires \separated(h, m1 + (0 .. MESH_M1_SIZE - 1));
+    assigns *h;
+    ensures \result == MESH_OK || \result == MESH_REJECT; */
+static mesh_status mesh_responder_m1_steps(mesh_responder *h,
+                                           const uint8_t *seed,
+                                           const uint8_t *m1)
+{
+    uint8_t digest[48];
+    uint8_t mac[48];
+    uint8_t nb[MESH_NONCE_SIZE];
+    uint8_t ct[MESH_KEM_CT_SIZE];
+    uint8_t sig[MESH_SIG_SIZE];
+
     if (mesh_crypto_kem_encaps(ct, h->ss,
                                m1 + MESH_M1_HEADER_OFFSET +
                                    MESH_HEADER_EK_OFFSET) != MESH_OK ||
@@ -438,7 +449,6 @@ static mesh_status mesh_responder_m1_steps(mesh_responder *h,
     mesh_keyed_mac(mac, h->ss, 32, MESH_LABEL_FINISHED_B, h->sid, digest, 48);
     mesh_tr_fin_b(h->transcript, digest, mac);
     mesh_m2_encode(h->m2, h->na, nb, ct, sig, mac);
-    *seq = value;
     return MESH_OK;
 }
 
@@ -447,13 +457,21 @@ mesh_status mesh_responder_m1(mesh_responder *h, const mesh_pair *pair,
                               const uint8_t *m1, uint32_t len, uint64_t floor,
                               uint64_t *seq)
 {
-    mesh_status status =
-        mesh_responder_m1_steps(h, pair, seed, peer_pk, m1, len, floor, seq);
-    if (status == MESH_OK) {
-        mesh_remember(h->seen, &h->repeats, 1, m1, len);
+    uint64_t value = 0;
+
+    if (mesh_responder_m1_auth(pair, peer_pk, m1, len, floor, &value) !=
+        MESH_OK) {
+        return MESH_REJECT;
     }
-    h->state = status == MESH_OK ? MESH_HS_WAIT_M3 : MESH_HS_IDLE;
-    return status;
+    /* Authenticated from here on: only now is KEM and session state spent. */
+    if (mesh_responder_m1_steps(h, seed, m1) != MESH_OK) {
+        mesh_responder_wipe(h);
+        return MESH_REJECT;
+    }
+    mesh_remember(h->seen, &h->repeats, 1, m1, MESH_M1_SIZE);
+    h->state = MESH_HS_WAIT_M3;
+    *seq = value;
+    return MESH_OK;
 }
 
 mesh_status mesh_responder_m3(mesh_responder *h, const uint8_t *peer_pk,

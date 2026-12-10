@@ -1026,7 +1026,8 @@ mesh_status mesh_initiator_m4(mesh_initiator *h, const uint8_t *m4,
 /* Processes M1 and writes M2 to h->m2. Only side B may call this. `floor` is
    the association's durable admission floor: a sequence number below it is
    refused. On success the caller must durably raise the floor to *seq + 1
-   before sending M2. The signature is checked before any KEM work. */
+   before sending M2. The signature is checked before any KEM work; an
+   unauthenticated or stale M1 leaves h untouched. */
 /*@ requires \valid(h);
     requires \valid(seq);
     requires \valid_read(pair);
@@ -1044,7 +1045,8 @@ mesh_status mesh_initiator_m4(mesh_initiator *h, const uint8_t *m4,
     ensures \result == MESH_OK || \result == MESH_REJECT;
     ensures \result == MESH_OK ==> h->state == MESH_HS_WAIT_M3 &&
       floor <= *seq < 18446744073709551615;
-    ensures \result == MESH_REJECT ==> h->state == MESH_HS_IDLE; */
+    ensures \result == MESH_REJECT ==>
+      h->state == \old(h->state) || h->state == MESH_HS_IDLE; */
 mesh_status mesh_responder_m1(mesh_responder *h, const mesh_pair *pair,
                               const uint8_t *seed, const uint8_t *peer_pk,
                               const uint8_t *m1, uint32_t len, uint64_t floor,
@@ -1762,8 +1764,8 @@ typedef struct {
     uint8_t node_id[MESH_ID_SIZE];
     uint8_t boot_id[MESH_BOOT_ID_SIZE];
     mesh_cookie_keys cookies;
-    mesh_bucket work;       /* cookie, signature and KEM operations */
-    mesh_aggregate failures; /* records that failed authentication */
+    mesh_bucket work;        /* cookie, signature and KEM operations */
+    mesh_aggregate failures; /* node-wide AEAD verification-attempt horizon */
 } mesh_node;
 
 /*@ predicate mesh_node_valid{L}(mesh_node *n) =
@@ -1920,6 +1922,7 @@ mesh_status mesh_link_poll(mesh_link *l, uint8_t *out, uint32_t *written,
     requires \separated(l, reply_len);
     requires \separated(l, event);
     requires \separated(pt + (0 .. cap - 1), d + (0 .. len - 1));
+    requires \separated(pt + (0 .. cap - 1), path + (0 .. path_len - 1));
     requires \separated(pt + (0 .. cap - 1), pt_len);
     requires \separated(pt + (0 .. cap - 1), reply_len);
     requires \separated(pt + (0 .. cap - 1), event);
@@ -1928,6 +1931,8 @@ mesh_status mesh_link_poll(mesh_link *l, uint8_t *out, uint32_t *written,
     requires \separated(reply + (0 .. 159), pt_len);
     requires \separated(reply + (0 .. 159), reply_len);
     requires \separated(reply + (0 .. 159), event);
+    requires \separated(d + (0 .. len - 1), pt_len, reply_len, event);
+    requires \separated(path + (0 .. path_len - 1), pt_len, reply_len, event);
     requires \separated(pt_len, reply_len);
     requires \separated(pt_len, event);
     requires \separated(reply_len, event);
@@ -1962,6 +1967,203 @@ mesh_status mesh_link_receive(mesh_node *n, mesh_link *l, const uint8_t *d,
 mesh_status mesh_link_send(mesh_link *l, uint8_t *out, uint32_t cap,
                            uint32_t *written, const uint8_t *pt,
                            uint32_t pt_len, uint64_t now);
+
+/* ------------------------------------------------------------ many peers */
+
+/* Several links on one socket. Nothing here owns the links: the caller keeps
+   them in an array and these functions say which one a datagram is for.
+
+     k = mesh_route(links, count, d, len, path, path_len);
+     if (k != MESH_NO_LINK)
+         mesh_link_receive(node, &links[k], ...);
+     else
+         mesh_hub_receive(node, links, count, pool, pool_count, ...);
+
+   mesh_hub_receive does both steps. An M1 names no link until it is whole,
+   so its fragments are reassembled in a pool shared by all links and bounded
+   per route; a probe is answered by the node alone. */
+#define MESH_NO_LINK 0xffffffffu
+
+/* 1 when the datagram is a record of one of this link's sessions, the
+   cookie for its pending probe on `path`, or a fragment of the flight its
+   pending attempt waits for on `path`. Syntax, route and nonce only;
+   nothing is authenticated. */
+/*@ requires mesh_link_valid(l);
+    requires 1 <= path_len <= MESH_PATH_MAX_SIZE;
+    requires \valid_read(d + (0 .. len - 1));
+    requires \valid_read(path + (0 .. path_len - 1));
+    assigns \nothing;
+    ensures \result == 0 || \result == 1; */
+int mesh_link_wants(const mesh_link *l, const uint8_t *d, uint32_t len,
+                    const uint8_t *path, uint32_t path_len);
+
+/*@ predicate mesh_links_valid{L}(mesh_link *links, integer count) =
+      \forall integer i; 0 <= i < count ==> mesh_link_valid(links + i); */
+
+/* The first link that wants the datagram, or MESH_NO_LINK. */
+/*@ requires mesh_links_valid(links, count);
+    requires 1 <= path_len <= MESH_PATH_MAX_SIZE;
+    requires \valid_read(d + (0 .. len - 1));
+    requires \valid_read(path + (0 .. path_len - 1));
+    assigns \nothing;
+    ensures \result == MESH_NO_LINK || \result < count; */
+uint32_t mesh_route(const mesh_link *links, uint32_t count, const uint8_t *d,
+                    uint32_t len, const uint8_t *path, uint32_t path_len);
+
+/* The answering link whose association a whole M1 names, or MESH_NO_LINK. */
+/*@ requires mesh_links_valid(links, count);
+    requires \valid_read(m1 + (0 .. MESH_M1_SIZE - 1));
+    assigns \nothing;
+    ensures \result == MESH_NO_LINK ||
+      (\result < count && links[\result].local_is_a == 0); */
+uint32_t mesh_route_m1(const mesh_link *links, uint32_t count,
+                       const uint8_t *m1);
+
+/* Answers a probe with a cookie for the route it came on. Syntax is checked
+   before taking one unit of work; keeps no state. */
+/*@ requires mesh_node_valid(n);
+    requires 1 <= path_len <= MESH_PATH_MAX_SIZE;
+    requires \valid_read(d + (0 .. len - 1));
+    requires \valid_read(path + (0 .. path_len - 1));
+    requires \valid(reply + (0 .. 159));
+    requires \valid(reply_len);
+    requires \separated(n, reply + (0 .. 159), reply_len);
+    requires \separated(d + (0 .. len - 1), n, reply + (0 .. 159), reply_len);
+    requires \separated(path + (0 .. path_len - 1), n, reply + (0 .. 159),
+                        reply_len);
+    assigns n->work, n->cookies, reply[0 .. 159], *reply_len;
+    ensures mesh_node_valid(n);
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures \result == MESH_OK ==> *reply_len == 160;
+    ensures \result == MESH_REJECT ==> *reply_len == \old(*reply_len); */
+mesh_status mesh_node_probe(mesh_node *n, const uint8_t *d, uint32_t len,
+                            const uint8_t *path, uint32_t path_len,
+                            uint8_t *reply, uint32_t *reply_len, uint64_t now);
+
+/* One M1 being reassembled, and the route its fragments come on. */
+typedef struct {
+    mesh_assembly a;
+    uint32_t path_len;
+    uint8_t path[MESH_PATH_MAX_SIZE];
+} mesh_entry;
+
+/*@ predicate mesh_entry_valid{L}(mesh_entry *e) =
+      \valid(e) && mesh_assembly_valid(&e->a) &&
+      e->path_len <= MESH_PATH_MAX_SIZE;
+    predicate mesh_pool_valid{L}(mesh_entry *pool, integer count) =
+      \valid(pool + (0 .. count - 1)) &&
+      (\forall integer i; 0 <= i < count ==> mesh_entry_valid(pool + i)); */
+
+/*@ requires \valid(pool + (0 .. count - 1));
+    assigns pool[0 .. count - 1];
+    ensures mesh_pool_valid(pool, count);
+    ensures \forall integer i; 0 <= i < count ==>
+      pool[i].a.active == 0 && pool[i].a.complete == 0 &&
+      pool[i].path_len == 0; */
+void mesh_pool_init(mesh_entry *pool, uint32_t count);
+
+#define MESH_NO_ENTRY 0xffffffffu
+
+/* Adds a fragment of an M1 whose cookie has been checked for `path`. It
+   joins the reassembly with the same route, nonce and commitment, or starts
+   one in an entry that is free, finished or expired, unless that route
+   already has `per_path` reassemblies in progress. Nothing in progress is
+   ever evicted, and a refused fragment never claims a fresh entry. Returns
+   the entry, or MESH_NO_ENTRY when the fragment was refused. When
+   pool[entry].a.complete is set, pool[entry].a.data holds the whole M1 and
+   the caller must release the entry after using it. */
+/*@ requires mesh_pool_valid(pool, count);
+    requires 1 <= path_len <= MESH_PATH_MAX_SIZE;
+    requires \valid_read(d + (0 .. len - 1));
+    requires \valid_read(path + (0 .. path_len - 1));
+    requires \separated(pool + (0 .. count - 1), d + (0 .. len - 1));
+    requires \separated(pool + (0 .. count - 1), path + (0 .. path_len - 1));
+    assigns pool[0 .. count - 1];
+    ensures mesh_pool_valid(pool, count);
+    ensures \result == MESH_NO_ENTRY ||
+      (\result < count && pool[\result].a.active == 1 &&
+       pool[\result].a.flight == 1); */
+uint32_t mesh_pool_add(mesh_entry *pool, uint32_t count, uint32_t per_path,
+                       const uint8_t *d, uint32_t len, const uint8_t *path,
+                       uint32_t path_len, uint64_t now);
+
+/*@ requires mesh_pool_valid(pool, count);
+    requires index < count;
+    assigns pool[index];
+    ensures mesh_pool_valid(pool, count);
+    ensures pool[index].a.active == 0 && pool[index].a.complete == 0 &&
+      pool[index].path_len == 0; */
+void mesh_pool_release(mesh_entry *pool, uint32_t count, uint32_t index);
+
+/* Hands a whole M1 that arrived on `path` to an answering link. On a fresh
+   authentic M1 *event is set to MESH_LINK_FLOOR; on a repeat or rejection
+   *event is untouched and any in-progress M3 reassembly or pending attempt
+   is left intact unless a post-authentication crypto failure occurred. */
+/*@ requires mesh_node_valid(n);
+    requires mesh_link_valid(l);
+    requires 1 <= path_len <= MESH_PATH_MAX_SIZE;
+    requires \valid_read(m1 + (0 .. MESH_M1_SIZE - 1));
+    requires \valid_read(path + (0 .. path_len - 1));
+    requires \valid(event);
+    requires \separated(n, l, event);
+    requires \separated(l, m1 + (0 .. MESH_M1_SIZE - 1));
+    requires \separated(l, path + (0 .. path_len - 1));
+    requires \separated(event, m1 + (0 .. MESH_M1_SIZE - 1));
+    requires \separated(event, path + (0 .. path_len - 1));
+    assigns n->work, *l, *event;
+    ensures mesh_node_valid(n);
+    ensures mesh_link_valid(l);
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures *event == \old(*event) || *event == MESH_LINK_FLOOR; */
+mesh_status mesh_link_accept_m1(mesh_node *n, mesh_link *l, const uint8_t *m1,
+                                const uint8_t *path, uint32_t path_len,
+                                uint8_t *event, uint64_t now);
+
+/*@ predicate mesh_hub_valid{L}(mesh_node *n, mesh_link *links, integer count,
+                                mesh_entry *pool, integer pool_count) =
+      mesh_node_valid(n) && \valid(links + (0 .. count - 1)) &&
+      mesh_links_valid(links, count) && mesh_pool_valid(pool, pool_count) &&
+      \separated(n, links + (0 .. count - 1), pool + (0 .. pool_count - 1)); */
+
+/* Receives one datagram for a set of links: routes it, answers a probe,
+   or feeds an M1 fragment to the pool and hands a whole M1 to the link it
+   names. *which is the link concerned, or MESH_NO_LINK. The other outputs
+   are those of mesh_link_receive. */
+/*@ requires mesh_hub_valid(n, links, count, pool, pool_count);
+    requires 1 <= path_len <= MESH_PATH_MAX_SIZE;
+    requires \valid_read(d + (0 .. len - 1));
+    requires \valid_read(path + (0 .. path_len - 1));
+    requires \valid(pt + (0 .. cap - 1));
+    requires \valid(pt_len);
+    requires \valid(reply + (0 .. 159));
+    requires \valid(reply_len);
+    requires \valid(event);
+    requires \valid(which);
+    requires \separated(n, links + (0 .. count - 1), pool + (0 .. pool_count - 1),
+                        pt + (0 .. cap - 1), pt_len, reply + (0 .. 159),
+                        reply_len, event, which);
+    requires \separated(d + (0 .. len - 1), n, links + (0 .. count - 1),
+                        pool + (0 .. pool_count - 1), pt + (0 .. cap - 1),
+                        pt_len, reply + (0 .. 159), reply_len, event, which);
+    requires \separated(path + (0 .. path_len - 1), n, links + (0 .. count - 1),
+                        pool + (0 .. pool_count - 1), pt + (0 .. cap - 1),
+                        pt_len, reply + (0 .. 159), reply_len, event, which);
+    assigns *n, links[0 .. count - 1], pool[0 .. pool_count - 1],
+            pt[0 .. cap - 1], *pt_len, reply[0 .. 159], *reply_len, *event,
+            *which;
+    ensures mesh_hub_valid(n, links, count, pool, pool_count);
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures *which == MESH_NO_LINK || *which < count;
+    ensures *reply_len == 0 || *reply_len == 160;
+    ensures *event <= 3 && *pt_len <= cap;
+    ensures *event != MESH_LINK_NONE ==> *which < count; */
+mesh_status mesh_hub_receive(mesh_node *n, mesh_link *links, uint32_t count,
+                             mesh_entry *pool, uint32_t pool_count,
+                             uint32_t per_path, const uint8_t *d, uint32_t len,
+                             const uint8_t *path, uint32_t path_len,
+                             uint8_t *pt, uint32_t cap, uint32_t *pt_len,
+                             uint8_t *reply, uint32_t *reply_len,
+                             uint8_t *event, uint32_t *which, uint64_t now);
 
 #ifdef __cplusplus
 }

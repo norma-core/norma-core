@@ -357,6 +357,18 @@ static void test_handshake(void)
     CHECK(mesh_responder_m1(&bob, &pair_b, seed_b, pk_a, alice.m1, MESH_M1_SIZE, 7,
                             &seq) == MESH_OK);
     CHECK(seq == 7 && bob.state == MESH_HS_WAIT_M3);
+    /* A stale or forged M1 does not cancel a responder waiting for M3. */
+    CHECK(mesh_responder_m1(&bob, &pair_a, seed_a, pk_b, alice.m1, MESH_M1_SIZE, 1,
+                            &seq) == MESH_REJECT);
+    CHECK(mesh_responder_m1(&bob, &pair_b, seed_b, pk_a, alice.m1, MESH_M1_SIZE, 8,
+                            &seq) == MESH_REJECT);
+    CHECK(mesh_responder_m1(&bob, &pair_b, seed_b, pk3, alice.m1, MESH_M1_SIZE, 1,
+                            &seq) == MESH_REJECT);
+    memcpy(copy, alice.m1, MESH_M1_SIZE);
+    copy[MESH_M1_SIG_OFFSET] ^= 1;
+    CHECK(mesh_responder_m1(&bob, &pair_b, seed_b, pk_a, copy, MESH_M1_SIZE, 1,
+                            &seq) == MESH_REJECT);
+    CHECK(bob.state == MESH_HS_WAIT_M3);
 
     /* The shared secret, taken here only to recompute the session below. */
     CHECK(mesh_crypto_kem_decaps(ss, bob.m2 + MESH_M2_CT_OFFSET, alice.dk) == MESH_OK);
@@ -749,7 +761,7 @@ static void test_admission(void)
                              1000 + MESH_COOKIE_VALID_MS) == MESH_REJECT);
     /* A clock that runs backwards ends every generation. */
     CHECK(mesh_cookie_keys_refresh(&keys, 5) == MESH_OK);
-    CHECK(keys.born == 5);
+    CHECK(keys.born == 5 && keys.live[0] == 1 && keys.live[1] == 0);
 
     /* Reassembly: any order, repeats accepted, conflicts refused. */
     mesh_assembly_reset(&assembly);
@@ -1221,6 +1233,25 @@ static void test_link(void)
         CHECK(mesh_link_receive(&w.node[1], &lb, out, n, w.path[1], w.path_len[1], pt,
                                 sizeof pt, &pt_len, reply, &reply_len, &event, now) == MESH_REJECT);
         CHECK(lb.phase == MESH_LINK_IDLE && lb.in.active == 0);
+        /* A malformed fragment for the flight A waits on does not lock A's assembly. */
+        out[5] = 2;
+        CHECK(mesh_link_receive(&w.node[0], &la, out, MESH_FRAGMENT_HEADER_SIZE,
+                                w.path[0], w.path_len[0], pt, sizeof pt, &pt_len,
+                                reply, &reply_len, &event, now) == MESH_REJECT);
+        CHECK(la.in.active == 0);
+        /* Malformed probes and fragments do not spend the responder's work budget. */
+        {
+            uint32_t before = w.node[1].work.tokens;
+            uint8_t short_probe[5] = {'M', 'R', '1', 0, MESH_KIND_PROBE};
+            uint8_t short_frag[5] = {'M', 'R', '1', 0, MESH_KIND_FRAGMENT};
+            CHECK(mesh_link_receive(&w.node[1], &lb, short_probe, 5, w.path[1],
+                                    w.path_len[1], pt, sizeof pt, &pt_len,
+                                    reply, &reply_len, &event, now) == MESH_REJECT);
+            CHECK(mesh_link_receive(&w.node[1], &lb, short_frag, 5, w.path[1],
+                                    w.path_len[1], pt, sizeof pt, &pt_len,
+                                    reply, &reply_len, &event, now) == MESH_REJECT);
+            CHECK(w.node[1].work.tokens == before);
+        }
         /* Garbage and a probe sent to A are dropped. */
         memset(out, 0xaa, sizeof out);
         CHECK(mesh_link_receive(&w.node[1], &lb, out, 300, w.path[1], w.path_len[1], pt,
@@ -1244,6 +1275,419 @@ static void test_link(void)
     CHECK(mesh_link_send(&la, out, sizeof out, &n, data, sizeof data, now) == MESH_REJECT);
 }
 
+/* Three parties, each with one socket and a link to each of the others.
+   Every datagram goes through mesh_hub_receive of the party it is for. */
+#define PARTIES 3
+typedef struct {
+    mesh_node node;
+    mesh_link link[PARTIES - 1]; /* to the other two, in order of their number */
+    mesh_entry pool[4];
+    uint8_t pk[MESH_PK_SIZE], seed[32];
+    uint32_t connected, floors, data, unrouted;
+    uint8_t heard_from[PARTIES];
+} party;
+
+static party town[PARTIES];
+
+/* The link of party `me` that leads to party `other`, and the reverse. */
+static uint32_t link_to(int me, int other) { return (uint32_t)(other < me ? other : other - 1); }
+static int peer_of(int me, uint32_t k) { return (int)k < me ? (int)k : (int)k + 1; }
+
+static uint32_t route_path(uint8_t *out, int me, int other)
+{
+    uint8_t socket_id[16], local[4] = {10, 0, 0, (uint8_t)(me + 1)};
+    uint8_t remote[4] = {10, 0, 0, (uint8_t)(other + 1)};
+    uint32_t n = 0;
+
+    fill(socket_id, 16, (uint8_t)(me + 1));
+    CHECK(mesh_path_encode(out, &n, socket_id, 1, 4, local, 5000, remote, 5000, NULL, 0) == MESH_OK);
+    return n;
+}
+
+static void town_deliver(int from, int to, const uint8_t *d, uint32_t len, uint64_t now)
+{
+    uint8_t pt[MESH_RECORD_MAX_PLAINTEXT], reply[160], path[MESH_PATH_MAX_SIZE], event = 9;
+    uint32_t pt_len = 9, reply_len = 9, which = 9;
+    uint32_t path_len = route_path(path, to, from);
+    party *p = &town[to];
+
+    mesh_status status =
+        mesh_hub_receive(&p->node, p->link, PARTIES - 1, p->pool, 4, 2, d, len, path, path_len,
+                         pt, sizeof pt, &pt_len, reply, &reply_len, &event, &which, now);
+    CHECK(which == MESH_NO_LINK || which < PARTIES - 1);
+    if (which == MESH_NO_LINK && status != MESH_OK) {
+        p->unrouted++; /* neither a link's, nor a probe, nor part of an M1 */
+    } else if (event != MESH_LINK_NONE) {
+        CHECK(peer_of(to, which) == from); /* the datagram reached the link of its sender */
+    }
+    if (event == MESH_LINK_CONNECTED) {
+        p->connected++;
+    } else if (event == MESH_LINK_FLOOR) {
+        p->floors++;
+    } else if (event == MESH_LINK_DATA) {
+        p->data++;
+        CHECK(pt_len == 20 && pt[19] == (uint8_t)from);
+        p->heard_from[from]++;
+    }
+    if (reply_len) {
+        town_deliver(to, from, reply, reply_len, now);
+    }
+}
+
+static void town_run(uint64_t *now, uint64_t ms)
+{
+    uint8_t out[MESH_UDP_CAP];
+    uint32_t n = 0;
+
+    for (uint64_t end = *now + ms; *now < end; *now += 50) {
+        for (int me = 0; me < PARTIES; me++) {
+            for (uint32_t k = 0; k < PARTIES - 1; k++) {
+                for (int guard = 0; guard < 64 && mesh_link_poll(&town[me].link[k], out, &n, *now) == MESH_OK; guard++) {
+                    town_deliver(me, peer_of(me, k), out, n, *now);
+                }
+            }
+        }
+    }
+}
+
+/* Probes `resp` on `path` and sends `m1` in five fragments with the cookie. */
+static mesh_status hub_send_m1(party *resp, const uint8_t *m1, const uint8_t *na,
+                               const uint8_t *path, uint32_t path_len,
+                               uint32_t *which_out, uint8_t *event_out,
+                               uint64_t now)
+{
+    uint8_t probe[160], cookie[160], reply[160], commitment[48];
+    uint8_t frag[MESH_FRAGMENT_MAX_SIZE], pt[MESH_RECORD_MAX_PLAINTEXT];
+    uint8_t event = 9;
+    uint32_t size = 0, pt_len = 9, reply_len = 9, which = 9;
+    mesh_status status = MESH_REJECT;
+
+    mesh_flight_commitment(commitment, 1, m1, MESH_M1_SIZE);
+    mesh_probe_encode(probe, na, commitment);
+    CHECK(mesh_hub_receive(&resp->node, resp->link, PARTIES - 1, resp->pool, 4,
+                           2, probe, 160, path, path_len, pt, sizeof pt,
+                           &pt_len, cookie, &reply_len, &event, &which,
+                           now) == MESH_OK);
+    CHECK(reply_len == 160 && pt_len == 0 && event == MESH_LINK_NONE &&
+          which == MESH_NO_LINK);
+    for (uint8_t i = 0; i < 5; i++) {
+        CHECK(mesh_fragment_encode(frag, &size, 1, i, m1, MESH_M1_SIZE, na,
+                                   commitment,
+                                   cookie + MESH_COOKIE_GENERATION_OFFSET,
+                                   cookie + MESH_COOKIE_TAG_OFFSET) == MESH_OK);
+        status = mesh_hub_receive(&resp->node, resp->link, PARTIES - 1,
+                                  resp->pool, 4, 2, frag, size, path, path_len,
+                                  pt, sizeof pt, &pt_len, reply, &reply_len,
+                                  &event, &which, now);
+        CHECK(reply_len == 0 && pt_len == 0 && event <= 3);
+        if (i < 4) {
+            CHECK(status == MESH_OK && which == MESH_NO_LINK &&
+                  event == MESH_LINK_NONE);
+        }
+    }
+    *which_out = which;
+    *event_out = event;
+    return status;
+}
+
+static void test_hub(void)
+{
+    uint8_t boot[32], path[MESH_PATH_MAX_SIZE], out[MESH_UDP_CAP];
+    uint8_t data[20] = {1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6, 0, 1, 'p', 'a', 'c', 'k', 'e', 0};
+    uint32_t n = 0, starters = 0;
+    uint64_t now = 1000;
+
+    memset(town, 0, sizeof town);
+    for (int me = 0; me < PARTIES; me++) {
+        fill(town[me].seed, 32, (uint8_t)(40 + me));
+        CHECK(mesh_crypto_sign_public_key(town[me].pk, town[me].seed) == MESH_OK);
+    }
+    for (int me = 0; me < PARTIES; me++) {
+        fill(boot, 32, (uint8_t)(60 + me));
+        mesh_node_init(&town[me].node, town[me].pk, boot, 64, 10, 1000, now);
+        mesh_pool_init(town[me].pool, 4);
+        for (int other = 0; other < PARTIES; other++) {
+            if (other != me) {
+                CHECK(mesh_link_init(&town[me].link[link_to(me, other)], town[me].seed,
+                                     town[me].pk, town[other].pk, 1) == MESH_OK);
+            }
+        }
+    }
+    /* All three pairs start at the same moment, so a party that answers two
+       peers has two M1s in its pool at once. */
+    for (int me = 0; me < PARTIES; me++) {
+        for (uint32_t k = 0; k < PARTIES - 1; k++) {
+            if (mesh_link_connect_due(&town[me].link[k], now)) {
+                uint32_t path_len = route_path(path, me, peer_of(me, k));
+                CHECK(mesh_link_connect(&town[me].link[k], 1, path, path_len, now) == MESH_OK);
+                starters++;
+            }
+        }
+    }
+    CHECK(starters == 3);
+    town_run(&now, 300);
+    for (int me = 0; me < PARTIES; me++) {
+        CHECK(town[me].connected == 2 && town[me].unrouted == 0);
+        for (uint32_t k = 0; k < PARTIES - 1; k++) {
+            CHECK(town[me].link[k].session.current < MESH_NO_SLOT);
+        }
+    }
+    CHECK(town[0].floors + town[1].floors + town[2].floors == 3);
+
+    /* Data on every pair, each way, reaches the right link. */
+    for (int me = 0; me < PARTIES; me++) {
+        for (uint32_t k = 0; k < PARTIES - 1; k++) {
+            data[19] = (uint8_t)me;
+            CHECK(mesh_link_send(&town[me].link[k], out, sizeof out, &n, data, sizeof data, now) == MESH_OK);
+            town_deliver(me, peer_of(me, k), out, n, now);
+        }
+    }
+    for (int me = 0; me < PARTIES; me++) {
+        CHECK(town[me].data == 2);
+        for (int other = 0; other < PARTIES; other++) {
+            CHECK(town[me].heard_from[other] == (other == me ? 0 : 1));
+        }
+    }
+
+    /* A record for a session nobody has, and garbage, reach no link. */
+    out[MESH_RECORD_SID_OFFSET] ^= 1;
+    town_deliver(0, 1, out, n, now);
+    memset(out, 0x55, sizeof out);
+    town_deliver(0, 1, out, 200, now);
+    CHECK(town[1].unrouted == 2 && town[1].data == 2);
+
+    /* Multi-peer rekey and isolation under attack: find the party that only
+       initiates (ia), the party that only responds (ib), and the third (ic). */
+    {
+        int ia = -1, ib = -1, ic = -1;
+        for (int me = 0; me < PARTIES; me++) {
+            if (town[me].link[0].local_is_a && town[me].link[1].local_is_a) {
+                ia = me;
+            } else if (!town[me].link[0].local_is_a && !town[me].link[1].local_is_a) {
+                ib = me;
+            } else {
+                ic = me;
+            }
+        }
+        CHECK(ia >= 0 && ib >= 0 && ic >= 0);
+
+        /* An initiator-only hub, empty hubs, and malformed headers spend no work. */
+        {
+            uint8_t probe[160], frag[MESH_FRAGMENT_MAX_SIZE], reply[160];
+            uint8_t pt[MESH_RECORD_MAX_PLAINTEXT], na[32] = {0}, com[48] = {0};
+            uint8_t short_probe[5] = {'M', 'R', '1', 0, MESH_KIND_PROBE};
+            uint8_t short_frag[5] = {'M', 'R', '1', 0, MESH_KIND_FRAGMENT};
+            uint8_t event = 9;
+            uint32_t path_len = route_path(path, ia, ib), fsize = 0;
+            uint32_t pt_len = 9, reply_len = 9, which = 9;
+            uint32_t before_a = town[ia].node.work.tokens;
+            uint32_t before_b = town[ib].node.work.tokens;
+
+            mesh_probe_encode(probe, na, com);
+            CHECK(mesh_fragment_encode(frag, &fsize, 1, 0, town[0].link[0].init.m1,
+                                       MESH_M1_SIZE, na, com, na, com) == MESH_OK);
+            CHECK(mesh_hub_receive(&town[ia].node, town[ia].link, PARTIES - 1,
+                                   town[ia].pool, 4, 2, probe, 160, path,
+                                   path_len, pt, sizeof pt, &pt_len, reply,
+                                   &reply_len, &event, &which, now) == MESH_REJECT);
+            CHECK(reply_len == 0 && pt_len == 0 && event == MESH_LINK_NONE &&
+                  which == MESH_NO_LINK);
+            CHECK(mesh_hub_receive(&town[ia].node, town[ia].link, PARTIES - 1,
+                                   town[ia].pool, 4, 2, frag, fsize, path,
+                                   path_len, pt, sizeof pt, &pt_len, reply,
+                                   &reply_len, &event, &which, now) == MESH_REJECT);
+            CHECK(town[ia].node.work.tokens == before_a);
+
+            CHECK(mesh_hub_receive(&town[ib].node, NULL, 0, town[ib].pool, 4, 2,
+                                   probe, 160, path, path_len, pt, sizeof pt,
+                                   &pt_len, reply, &reply_len, &event, &which,
+                                   now) == MESH_REJECT);
+            CHECK(mesh_hub_receive(&town[ib].node, town[ib].link, PARTIES - 1,
+                                   NULL, 0, 0, frag, fsize, path, path_len, pt,
+                                   sizeof pt, &pt_len, reply, &reply_len,
+                                   &event, &which, now) == MESH_REJECT);
+            /* Note: the empty-pool call above verified a bad cookie and spent 1 work token;
+               short datagrams below must spend 0. */
+            before_b = town[ib].node.work.tokens;
+            CHECK(mesh_hub_receive(&town[ib].node, town[ib].link, PARTIES - 1,
+                                   town[ib].pool, 4, 2, short_probe, 5, path,
+                                   path_len, pt, sizeof pt, &pt_len, reply,
+                                   &reply_len, &event, &which, now) == MESH_REJECT);
+            CHECK(mesh_hub_receive(&town[ib].node, town[ib].link, PARTIES - 1,
+                                   town[ib].pool, 4, 2, short_frag, 5, path,
+                                   path_len, pt, sizeof pt, &pt_len, reply,
+                                   &reply_len, &event, &which, now) == MESH_REJECT);
+            CHECK(town[ib].node.work.tokens == before_b);
+        }
+
+        /* Start a rekey from ia to ib and pause mid-M3 (2 of 4 fragments at ib). */
+        {
+            static uint8_t saved_m1[MESH_M1_SIZE], forged_m1[MESH_M1_SIZE];
+            static uint8_t m3_frag[4][MESH_FRAGMENT_MAX_SIZE];
+            uint32_t m3_len[4];
+            uint8_t saved_na[32], atk_na[32];
+            uint8_t path_ab[MESH_PATH_MAX_SIZE], path_ba[MESH_PATH_MAX_SIZE];
+            uint8_t path_bc[MESH_PATH_MAX_SIZE], atk_path[MESH_PATH_MAX_SIZE];
+            uint8_t socket_id[16], local_b[4] = {10, 0, 0, (uint8_t)(ib + 1)};
+            uint8_t remote_atk[4] = {10, 0, 9, 9};
+            uint8_t pt[MESH_RECORD_MAX_PLAINTEXT], reply[160], event = 9;
+            uint32_t ka = link_to(ia, ib), kb = link_to(ib, ia);
+            uint32_t path_ab_len = route_path(path_ab, ia, ib);
+            uint32_t path_ba_len = route_path(path_ba, ib, ia);
+            uint32_t path_bc_len = route_path(path_bc, ib, ic);
+            uint32_t atk_len = 0, pt_len = 0, reply_len = 0, which = 0;
+            mesh_link *la = &town[ia].link[ka];
+            mesh_link *lb = &town[ib].link[kb];
+
+            fill(socket_id, 16, (uint8_t)(ib + 1));
+            CHECK(mesh_path_encode(atk_path, &atk_len, socket_id, 1, 4, local_b,
+                                   5000, remote_atk, 5001, NULL, 0) == MESH_OK);
+
+            CHECK(mesh_link_connect(la, 2, path_ab, path_ab_len, now) == MESH_OK);
+            /* Probe -> cookie -> 5 M1 fragments. */
+            CHECK(mesh_link_poll(la, out, &n, now) == MESH_OK);
+            town_deliver(ia, ib, out, n, now);
+            memcpy(saved_m1, la->init.m1, MESH_M1_SIZE);
+            memcpy(saved_na, la->init.na, 32);
+            for (int i = 0; i < 5; i++) {
+                CHECK(mesh_link_poll(la, out, &n, now) == MESH_OK);
+                town_deliver(ia, ib, out, n, now);
+            }
+            CHECK(lb->phase == MESH_LINK_HANDSHAKE &&
+                  lb->resp.state == MESH_HS_WAIT_M3 && lb->floor == 3);
+            /* 5 M2 fragments back to ia. */
+            for (int i = 0; i < 5; i++) {
+                CHECK(mesh_link_poll(lb, out, &n, now) == MESH_OK);
+                town_deliver(ib, ia, out, n, now);
+            }
+            CHECK(la->init.state == MESH_HS_WAIT_M4 && la->out_flight == 3);
+            for (int i = 0; i < 4; i++) {
+                CHECK(mesh_link_poll(la, m3_frag[i], &m3_len[i], now) == MESH_OK);
+            }
+            /* Deliver only the first two M3 fragments to ib. */
+            town_deliver(ia, ib, m3_frag[0], m3_len[0], now);
+            town_deliver(ia, ib, m3_frag[1], m3_len[1], now);
+            CHECK(lb->in.active == 1 && lb->in.flight == 3 && lb->in.complete == 0);
+
+            /* Responder connect call does not cancel lb's active handshake. */
+            CHECK(mesh_link_connect(lb, 9, path_ba, path_ba_len, now) == MESH_REJECT);
+            CHECK(lb->phase == MESH_LINK_HANDSHAKE && lb->in.active == 1);
+
+            /* Cross-peer na collision: M3 fragment from ic's route is not routed to lb. */
+            CHECK(mesh_hub_receive(&town[ib].node, town[ib].link, PARTIES - 1,
+                                   town[ib].pool, 4, 2, m3_frag[2], m3_len[2],
+                                   path_bc, path_bc_len, pt, sizeof pt, &pt_len,
+                                   reply, &reply_len, &event, &which,
+                                   now) == MESH_REJECT);
+            CHECK(which == MESH_NO_LINK && lb->in.active == 1 &&
+                  lb->in.complete == 0);
+
+            /* Duplicate M1 from another route does not burn M2 repeat budget or touch M3. */
+            CHECK(hub_send_m1(&town[ib], saved_m1, saved_na, atk_path, atk_len,
+                              &which, &event, now) == MESH_REJECT);
+            CHECK(which == kb && event == MESH_LINK_NONE &&
+                  lb->resp.repeats == 0 && lb->in.active == 1);
+
+            /* Three duplicate M1s on the real route resend M2; a 4th is refused cleanly;
+               none of them clobber the in-progress M3 reassembly in lb->in. */
+            for (int r = 0; r < 3; r++) {
+                CHECK(hub_send_m1(&town[ib], saved_m1, saved_na, path_ba,
+                                  path_ba_len, &which, &event, now) == MESH_OK);
+                CHECK(which == kb && event == MESH_LINK_NONE &&
+                      lb->out_index == 0 && lb->in.active == 1);
+                for (int i = 0; i < 5; i++) {
+                    CHECK(mesh_link_poll(lb, out, &n, now) == MESH_OK);
+                }
+            }
+            CHECK(hub_send_m1(&town[ib], saved_m1, saved_na, path_ba,
+                              path_ba_len, &which, &event, now) == MESH_REJECT);
+            CHECK(which == kb && lb->phase == MESH_LINK_HANDSHAKE &&
+                  lb->resp.state == MESH_HS_WAIT_M3 && lb->in.active == 1);
+
+            /* Forged M1 with seq >= floor naming lb's association is rejected without
+               cancelling lb's pending attempt or touching lb->in. */
+            fill(atk_na, 32, 0x99);
+            memcpy(forged_m1, saved_m1, MESH_M1_SIZE);
+            forged_m1[MESH_M1_HEADER_OFFSET + MESH_HEADER_SEQ_OFFSET + 7] = 99;
+            CHECK(hub_send_m1(&town[ib], forged_m1, atk_na, atk_path, atk_len,
+                              &which, &event, now) == MESH_REJECT);
+            CHECK(which == kb && event == MESH_LINK_NONE &&
+                  lb->phase == MESH_LINK_HANDSHAKE &&
+                  lb->resp.state == MESH_HS_WAIT_M3 && lb->in.active == 1);
+
+            /* M1 for an unknown association reaches no link and releases its pool slot. */
+            forged_m1[MESH_M1_HEADER_OFFSET + MESH_HEADER_ASSOCIATION_OFFSET] ^= 1;
+            fill(atk_na, 32, 0xaa);
+            CHECK(hub_send_m1(&town[ib], forged_m1, atk_na, atk_path, atk_len,
+                              &which, &event, now) == MESH_REJECT);
+            CHECK(which == MESH_NO_LINK && event == MESH_LINK_NONE);
+            for (int i = 0; i < 4; i++) {
+                CHECK(town[ib].pool[i].a.active == 0);
+            }
+
+            /* The remaining two genuine M3 fragments finish the rekey while ic talks. */
+            data[19] = (uint8_t)ic;
+            CHECK(mesh_link_send(&town[ic].link[link_to(ic, ib)], out,
+                                 sizeof out, &n, data, sizeof data, now) == MESH_OK);
+            town_deliver(ic, ib, out, n, now);
+            CHECK(town[ib].data == 3);
+
+            town_deliver(ia, ib, m3_frag[2], m3_len[2], now);
+            town_deliver(ia, ib, m3_frag[3], m3_len[3], now);
+            town_run(&now, 200);
+            CHECK(town[ia].connected == 3 && town[ib].connected == 3);
+            CHECK(la->session.activated == 2 && lb->session.activated == 2 &&
+                  la->session.confirmed == 1);
+            data[19] = (uint8_t)ia;
+            CHECK(mesh_link_send(la, out, sizeof out, &n, data, sizeof data, now) == MESH_OK);
+            town_deliver(ia, ib, out, n, now);
+            CHECK(town[ib].data == 4);
+        }
+    }
+
+    /* The pool: a route may hold two reassemblies; the third is refused,
+       other routes are not affected, and nothing in progress is evicted. */
+    {
+        static mesh_entry pool[3];
+        static uint8_t flight[MESH_M1_SIZE], datagram[MESH_FRAGMENT_MAX_SIZE];
+        uint8_t na[32], commitment[48], zero[48] = {0}, other[MESH_PATH_MAX_SIZE];
+        uint32_t size = 0, index = 9, path_len = route_path(path, 0, 1);
+        uint32_t other_len = route_path(other, 0, 2);
+
+        mesh_pool_init(pool, 3);
+        fill(flight, MESH_M1_SIZE, 1);
+        mesh_flight_commitment(commitment, 1, flight, MESH_M1_SIZE);
+        for (uint8_t i = 0; i < 4; i++) {
+            fill(na, 32, i);
+            CHECK(mesh_fragment_encode(datagram, &size, 1, 0, flight, MESH_M1_SIZE, na,
+                                       commitment, zero, zero) == MESH_OK);
+            if (i < 2) {
+                CHECK((index = mesh_pool_add(pool, 3, 2, datagram, size, path, path_len, now)) != MESH_NO_ENTRY);
+                CHECK(index == i);
+                CHECK((index = mesh_pool_add(pool, 3, 2, datagram, size, path, path_len, now)) != MESH_NO_ENTRY);
+                CHECK(index == i); /* the same reassembly again */
+            } else if (i == 2) {
+                CHECK(mesh_pool_add(pool, 3, 2, datagram, size, path, path_len, now) == MESH_NO_ENTRY);
+                CHECK((index = mesh_pool_add(pool, 3, 2, datagram, size, other, other_len, now)) != MESH_NO_ENTRY);
+                CHECK(index == 2);
+            } else {
+                CHECK(mesh_pool_add(pool, 3, 2, datagram, size, other, other_len, now) == MESH_NO_ENTRY);
+                CHECK((index = mesh_pool_add(pool, 3, 2, datagram, size, other, other_len, now + MESH_ASSEMBLY_MS)) != MESH_NO_ENTRY);
+                CHECK(index == 0); /* the first entry had expired */
+            }
+        }
+        mesh_pool_release(pool, 3, 1);
+        CHECK(pool[1].a.active == 0);
+        /* Rejected fragments (wrong flight, truncated body, or expired clock) leak no slot. */
+        CHECK(mesh_pool_add(pool, 3, 2, datagram, size - 1, path, path_len, now) == MESH_NO_ENTRY);
+        CHECK(pool[1].a.active == 0);
+        CHECK(mesh_pool_add(pool, 3, 2, datagram, size, other, other_len, UINT64_MAX) == MESH_NO_ENTRY);
+        CHECK(pool[1].a.active == 0 && pool[1].path_len == 0);
+        datagram[5] = 2;
+        CHECK(mesh_pool_add(pool, 3, 2, datagram, size, path, path_len, now) == MESH_NO_ENTRY);
+    }
+}
+
 int main(void)
 {
     test_derive();
@@ -1255,6 +1699,7 @@ int main(void)
     test_wire();
     test_retransmit();
     test_link();
+    test_hub();
     printf("%u checks passed\n", checks);
     return 0;
 }

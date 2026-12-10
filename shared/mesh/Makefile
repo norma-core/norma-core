@@ -11,7 +11,7 @@
 
 BUILD := build
 # SRC is proved. BACKEND is the trusted glue to libcrypto and is not.
-SRC := src/bytes.c src/tuple.c src/wire.c src/flight.c src/keys.c src/handshake.c src/state.c src/session.c src/admission.c src/link.c
+SRC := src/bytes.c src/tuple.c src/wire.c src/flight.c src/keys.c src/handshake.c src/state.c src/session.c src/admission.c src/link.c src/hub.c
 BACKEND := src/backend_awslc.c
 HDR := include/mesh/mesh.h include/mesh/crypto.h src/internal.h
 
@@ -93,6 +93,7 @@ prove: | $(BUILD)/tmp
 		-wp-cache update -wp-cache-dir $(BUILD)/wp-cache \
 		-wp-status -then -report -report-no-proven \
 		| tee $(BUILD)/prove.log
+	@grep -q "^\[wp\] Proved goals:" $(BUILD)/prove.log
 	@! grep -qE "^ +To be validated:|^ +(Unknown|Timeout|Failed|Invalid|Alarms?):" \
 		$(BUILD)/prove.log || { echo "PROOF INCOMPLETE"; exit 1; }
 
