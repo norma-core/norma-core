@@ -11,14 +11,16 @@ The protocol is the R1 signed-KEM session profile: a four-flight handshake
 (ML-KEM-768, ML-DSA-65), ChaCha20-Poly1305 records, and rekeying by replacing
 the whole session with a freshly authenticated one.
 
-**Status: early, not usable yet.** Only the crypto-free core below exists.
-There is no handshake, no key schedule, no session state machine and no
-socket. Nothing here protects traffic.
+**Status: early, not usable yet.** The library can derive session keys and
+seal and open records, but nothing produces a session: there is no handshake,
+no session state machine and no socket.
 
 ## What is implemented
 
-`include/mesh/mesh.h` is the whole interface. It is plain C11 with no
-allocation, no I/O and no dependencies.
+`include/mesh/mesh.h` is the interface: plain C11 with no allocation and no
+I/O. Cryptographic primitives are reached only through the five functions of
+`include/mesh/crypto.h`, implemented in `src/backend_libcrypto.c` on the EVP
+interface shared by AWS-LC (what Station already links) and OpenSSL.
 
 | Part | Contents |
 |---|---|
@@ -28,11 +30,14 @@ allocation, no I/O and no dependencies.
 | Handshake flights | M1 to M4 encode and shape checks, transcript values, signed and MACed inputs |
 | Records | The 66-byte record header (the AEAD associated data), nonce construction |
 | DATA envelope | The 14-byte fragment header of an application message |
+| Keys | `K(secret,label,context)` on HKDF-SHA-384, per-direction record keys and IVs |
+| Sealed records | Seal and open with ChaCha20-Poly1305 over the record header |
 | Replay window | Accept each record number at most once within the last 1,024 |
 | Counters | Send-number allocation, failed-verification budgets |
 
-Decoding is syntax only. A decoded message has not been authenticated, has not
-passed replay, and authorises nothing.
+A shape check or header decode is syntax only. Only `mesh_record_open`
+authenticates, and even then the caller must still commit the record number to
+the replay window before using the plaintext.
 
 ## Evidence
 
@@ -57,6 +62,12 @@ contracts state:
 contradictory preconditions and unreachable code, so that a contract cannot be
 proved by being unsatisfiable.
 
+**Tests (`make test`).** Known answers for key derivation and a sealed
+record, computed independently with Python's `hashlib`, `hmac` and the
+`cryptography` package; rejection of every single flipped bit of a record and
+of every framing byte of a flight; round trips at the size limits. They pass
+against both OpenSSL 3.5 and AWS-LC 0.47.
+
 **Symbolic model (`make symbolic`).** `proofs/handshake.spthy` models the
 four-flight handshake in Tamarin for any number of endpoints and concurrent
 runs, against a network attacker who can also reveal signing keys, ephemeral
@@ -73,7 +84,10 @@ fragmentation and everything after the handshake.
   contracts; Tamarin covers an idealised protocol whose handshake is not
   implemented yet. Tamarin's cryptography is ideal and says nothing about
   ML-KEM or ML-DSA.
-- There are no executable tests yet. The contracts are the only check.
+- The backend is trusted, not proved. The proofs assume it writes only what
+  `crypto.h` states; whether it computes the right function rests on the
+  library and the known-answer tests.
+- The backend allocates a cipher context per record.
 - Proofs use WP's typed memory model and hold for callers that meet the
   stated preconditions, including the separation of buffers.
 - The replay window keeps one 8-byte slot per position (8 KiB per receive
@@ -87,7 +101,9 @@ fragmentation and everything after the handshake.
 
 ```
 include/mesh/mesh.h   interface and contracts
+include/mesh/crypto.h the primitives the library calls
 src/                  implementation and loop invariants
+tests/                executable tests
 proofs/               Tamarin models
 ```
 

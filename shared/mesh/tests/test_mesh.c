@@ -1,0 +1,266 @@
+/* Executable tests. The proofs cover memory safety and the stated contracts
+   of the C code; these cover what proofs cannot: that derived keys and sealed
+   records are the right bytes, and that tampering is rejected.
+
+   The expected values were computed independently with Python's hashlib and
+   hmac and the `cryptography` package's ChaCha20-Poly1305, from the formulas
+   in the protocol profile. */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "mesh/crypto.h"
+#include "mesh/mesh.h"
+
+static unsigned checks;
+
+#define CHECK(condition) \
+    do { \
+        checks++; \
+        if (!(condition)) { \
+            fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #condition); \
+            exit(1); \
+        } \
+    } while (0)
+
+static const uint8_t V_ROOT[48] = {
+    0x2c, 0x97, 0xf7, 0x04, 0xc1, 0xcb, 0xee, 0xe6, 0x4e, 0x2f, 0xd4, 0xd9,
+    0xb3, 0x03, 0xb8, 0x05, 0xd4, 0xac, 0x40, 0xee, 0x39, 0x50, 0x09, 0x33,
+    0xd9, 0x13, 0xfd, 0xfc, 0x33, 0xd2, 0x54, 0x55, 0xdf, 0x14, 0xe6, 0x4e,
+    0xb6, 0x07, 0x66, 0x82, 0x38, 0x99, 0x56, 0xad, 0xbc, 0xb8, 0xfc, 0x4e};
+static const uint8_t V_FIN_B[48] = {
+    0x82, 0xd7, 0x5b, 0x15, 0xbb, 0x27, 0x24, 0xfd, 0xea, 0xc0, 0x03, 0x6f,
+    0xde, 0x61, 0x82, 0x2a, 0xc6, 0xb4, 0xbe, 0xcd, 0xf1, 0xdf, 0x7e, 0x42,
+    0xdb, 0x11, 0x6c, 0x0f, 0xe5, 0xb9, 0x76, 0xf3, 0x1c, 0xce, 0xa2, 0x57,
+    0x1f, 0x56, 0x65, 0x2c, 0x54, 0x8e, 0xf8, 0x3f, 0x9b, 0x7a, 0x89, 0xf6};
+static const uint8_t V_KEY_AB[32] = {
+    0xc6, 0xeb, 0xa1, 0xfc, 0x1e, 0xed, 0x19, 0xc4, 0xac, 0xbe, 0x5f, 0xe5,
+    0x8f, 0x8c, 0xea, 0xfe, 0x86, 0xd3, 0xa2, 0xa0, 0xf8, 0x74, 0x3a, 0x49,
+    0x2c, 0xcb, 0x47, 0x75, 0xb0, 0x4d, 0x1e, 0xfd};
+static const uint8_t V_KEY_BA[32] = {
+    0x38, 0x5c, 0x71, 0xae, 0xb0, 0x7d, 0x25, 0xd1, 0x5a, 0xd5, 0xd1, 0x02,
+    0x3f, 0x23, 0x45, 0xc0, 0x9f, 0x1a, 0x47, 0x17, 0xd2, 0xaf, 0x83, 0x2e,
+    0x4f, 0x9b, 0x08, 0x26, 0x68, 0xf4, 0xec, 0x7a};
+static const uint8_t V_IV_AB[12] = {
+    0x6c, 0x5b, 0xa2, 0x11, 0x53, 0xe2, 0xea, 0x86, 0xd8, 0x27, 0x30, 0x33};
+static const uint8_t V_IV_BA[12] = {
+    0xa5, 0xf4, 0xed, 0x0e, 0x2b, 0xb6, 0xf3, 0x32, 0xdb, 0x5a, 0xc1, 0x1d};
+static const uint8_t V_FIN_A[48] = {
+    0x67, 0x54, 0x11, 0x38, 0x65, 0xb4, 0x5b, 0x50, 0x0a, 0x80, 0xea, 0x68,
+    0xdf, 0x9b, 0x0f, 0x22, 0xba, 0x13, 0x04, 0x0a, 0x31, 0x6c, 0x4e, 0xb1,
+    0xf8, 0x74, 0x5c, 0xe6, 0xae, 0xbe, 0x43, 0x52, 0x4d, 0xd6, 0xce, 0x2d,
+    0x51, 0xda, 0x10, 0x09, 0x24, 0xf6, 0x8d, 0xb4, 0x04, 0xd1, 0x3a, 0x7e};
+static const uint8_t V_CONFIRM[48] = {
+    0xb8, 0xe5, 0x0d, 0x66, 0xd8, 0x2c, 0x5e, 0xad, 0xf3, 0x85, 0xd0, 0x3e,
+    0x3b, 0xc8, 0x10, 0xd2, 0x2c, 0x53, 0x85, 0xe9, 0x0c, 0xac, 0x48, 0x04,
+    0x22, 0xc9, 0x76, 0x4a, 0x87, 0x9a, 0x1d, 0x95, 0x05, 0x17, 0x9d, 0x85,
+    0x97, 0xfb, 0x32, 0xac, 0x2b, 0x9b, 0x5f, 0x02, 0x73, 0x17, 0x7f, 0x56};
+static const uint8_t V_DATA_PT[20] = {
+    0x01, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05, 0x00, 0x06,
+    0x00, 0x01, 0x70, 0x61, 0x63, 0x6b, 0x65, 0x74};
+static const uint8_t V_RECORD[102] = {
+    0x4d, 0x52, 0x31, 0x00, 0x04, 0x03, 0x00, 0x00, 0x10, 0x11, 0x12, 0x13,
+    0x14, 0x15, 0x16, 0x17, 0x18, 0x19, 0x1a, 0x1b, 0x1c, 0x1d, 0x1e, 0x1f,
+    0x20, 0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x29, 0x2a, 0x2b,
+    0x2c, 0x2d, 0x2e, 0x2f, 0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37,
+    0x38, 0x39, 0x3a, 0x3b, 0x3c, 0x3d, 0x3e, 0x3f, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x05, 0x00, 0x14, 0x1b, 0x4f, 0xd3, 0xfe, 0xc7, 0xb4,
+    0x1d, 0xd0, 0xd8, 0x7b, 0x8e, 0xd1, 0x3e, 0x04, 0xbe, 0xbe, 0x2a, 0x00,
+    0xe4, 0xfc, 0xde, 0xfc, 0x1b, 0xca, 0xcd, 0x5f, 0xcc, 0x9e, 0x2b, 0x80,
+    0x31, 0xbb, 0xf1, 0x67, 0x17, 0xa4};
+
+static void fill(uint8_t *p, size_t n, uint8_t first)
+{
+    for (size_t i = 0; i < n; i++) {
+        p[i] = (uint8_t)(first + i);
+    }
+}
+
+static void test_derive(void)
+{
+    uint8_t ss[32], context[48], root[48], sid[48], out[48];
+    mesh_traffic keys;
+
+    fill(ss, 32, 0x00);
+    fill(context, 48, 0x40);
+    fill(root, 48, 0x80);
+    fill(sid, 48, 0x10);
+
+    CHECK(mesh_derive(out, 48, ss, 32, MESH_LABEL_SESSION_ROOT, context) == MESH_OK);
+    CHECK(memcmp(out, V_ROOT, 48) == 0);
+    CHECK(mesh_derive(out, 48, ss, 32, MESH_LABEL_FINISHED_B, context) == MESH_OK);
+    CHECK(memcmp(out, V_FIN_B, 48) == 0);
+    CHECK(mesh_derive(out, 48, ss, 32, MESH_LABEL_FINISHED_A, context) == MESH_OK);
+    CHECK(memcmp(out, V_FIN_A, 48) == 0);
+    CHECK(mesh_derive(out, 48, root, 48, MESH_LABEL_CONFIRM_B, sid) == MESH_OK);
+    CHECK(memcmp(out, V_CONFIRM, 48) == 0);
+
+    CHECK(mesh_derive(out, 0, ss, 32, MESH_LABEL_SESSION_ROOT, context) == MESH_REJECT);
+    CHECK(mesh_derive(out, 48, ss, 0, MESH_LABEL_SESSION_ROOT, context) == MESH_REJECT);
+    CHECK(mesh_derive(out, 48, ss, 32, 0, context) == MESH_REJECT);
+    CHECK(mesh_derive(out, 48, ss, 32, 9, context) == MESH_REJECT);
+
+    mesh_traffic_derive(&keys, root, sid);
+    CHECK(memcmp(keys.key[0], V_KEY_AB, 32) == 0);
+    CHECK(memcmp(keys.key[1], V_KEY_BA, 32) == 0);
+    CHECK(memcmp(keys.iv[0], V_IV_AB, 12) == 0);
+    CHECK(memcmp(keys.iv[1], V_IV_BA, 12) == 0);
+}
+
+static void test_record(void)
+{
+    const uint64_t limit = UINT64_C(1) << 24;
+    uint8_t sid[48], other[48], datagram[MESH_UDP_CAP], copy[MESH_UDP_CAP];
+    uint8_t plain[MESH_RECORD_MAX_PLAINTEXT];
+    uint32_t written = 0;
+    mesh_record rec;
+
+    fill(sid, 48, 0x10);
+    fill(other, 48, 0x11);
+
+    /* Known answer. */
+    CHECK(mesh_record_seal(datagram, sizeof datagram, &written, V_KEY_AB, V_IV_AB,
+                           sid, MESH_RECORD_DATA, 0, 5, V_DATA_PT,
+                           sizeof V_DATA_PT, limit) == MESH_OK);
+    CHECK(written == sizeof V_RECORD);
+    CHECK(memcmp(datagram, V_RECORD, written) == 0);
+
+    CHECK(mesh_record_open(plain, sizeof plain, &rec, datagram, written, V_KEY_AB,
+                           V_IV_AB, sid, 0, limit) == MESH_OK);
+    CHECK(rec.type == MESH_RECORD_DATA && rec.direction == 0 && rec.number == 5);
+    CHECK(rec.plaintext_len == sizeof V_DATA_PT);
+    CHECK(memcmp(plain, V_DATA_PT, sizeof V_DATA_PT) == 0);
+
+    /* Any single flipped bit anywhere in the datagram is rejected. */
+    for (uint32_t i = 0; i < written; i++) {
+        for (int bit = 0; bit < 8; bit++) {
+            memcpy(copy, datagram, written);
+            copy[i] ^= (uint8_t)(1u << bit);
+            CHECK(mesh_record_open(plain, sizeof plain, &rec, copy, written,
+                                   V_KEY_AB, V_IV_AB, sid, 0, limit) == MESH_REJECT);
+        }
+    }
+    /* Truncation and extension. */
+    CHECK(mesh_record_open(plain, sizeof plain, &rec, datagram, written - 1,
+                           V_KEY_AB, V_IV_AB, sid, 0, limit) == MESH_REJECT);
+    memcpy(copy, datagram, written);
+    copy[written] = 0;
+    CHECK(mesh_record_open(plain, sizeof plain, &rec, copy, written + 1,
+                           V_KEY_AB, V_IV_AB, sid, 0, limit) == MESH_REJECT);
+    /* Wrong key, IV, session, direction; number at the limit; small buffer. */
+    CHECK(mesh_record_open(plain, sizeof plain, &rec, datagram, written, V_KEY_BA,
+                           V_IV_AB, sid, 0, limit) == MESH_REJECT);
+    CHECK(mesh_record_open(plain, sizeof plain, &rec, datagram, written, V_KEY_AB,
+                           V_IV_BA, sid, 0, limit) == MESH_REJECT);
+    CHECK(mesh_record_open(plain, sizeof plain, &rec, datagram, written, V_KEY_AB,
+                           V_IV_AB, other, 0, limit) == MESH_REJECT);
+    CHECK(mesh_record_open(plain, sizeof plain, &rec, datagram, written, V_KEY_AB,
+                           V_IV_AB, sid, 1, limit) == MESH_REJECT);
+    CHECK(mesh_record_open(plain, sizeof plain, &rec, datagram, written, V_KEY_AB,
+                           V_IV_AB, sid, 0, 5) == MESH_REJECT);
+    CHECK(mesh_record_open(plain, sizeof V_DATA_PT - 1, &rec, datagram, written,
+                           V_KEY_AB, V_IV_AB, sid, 0, limit) == MESH_REJECT);
+
+    /* Sealing refuses what the record rules refuse. */
+    written = 7;
+    CHECK(mesh_record_seal(datagram, sizeof datagram, &written, V_KEY_AB, V_IV_AB,
+                           sid, MESH_RECORD_DATA, 0, limit, V_DATA_PT,
+                           sizeof V_DATA_PT, limit) == MESH_REJECT);
+    CHECK(mesh_record_seal(datagram, MESH_RECORD_OVERHEAD + sizeof V_DATA_PT - 1,
+                           &written, V_KEY_AB, V_IV_AB, sid, MESH_RECORD_DATA, 0,
+                           5, V_DATA_PT, sizeof V_DATA_PT, limit) == MESH_REJECT);
+    CHECK(mesh_record_seal(datagram, sizeof datagram, &written, V_KEY_AB, V_IV_AB,
+                           sid, MESH_RECORD_READY, 1, 0, NULL, 0, limit) == MESH_REJECT);
+    CHECK(written == 7);
+
+    /* Empty and largest records round-trip; each direction has its own key. */
+    CHECK(mesh_record_seal(datagram, sizeof datagram, &written, V_KEY_AB, V_IV_AB,
+                           sid, MESH_RECORD_READY, 0, 0, NULL, 0, limit) == MESH_OK);
+    CHECK(written == MESH_RECORD_OVERHEAD);
+    CHECK(mesh_record_open(plain, sizeof plain, &rec, datagram, written, V_KEY_AB,
+                           V_IV_AB, sid, 0, limit) == MESH_OK);
+    CHECK(rec.type == MESH_RECORD_READY && rec.plaintext_len == 0);
+
+    fill(copy, 1038, 3);
+    CHECK(mesh_record_seal(datagram, sizeof datagram, &written, V_KEY_BA, V_IV_BA,
+                           sid, MESH_RECORD_DATA, 1, 77, copy, 1038, limit) == MESH_OK);
+    CHECK(written == MESH_RECORD_OVERHEAD + 1038);
+    CHECK(mesh_record_open(plain, sizeof plain, &rec, datagram, written, V_KEY_BA,
+                           V_IV_BA, sid, 1, limit) == MESH_OK);
+    CHECK(rec.number == 77 && rec.plaintext_len == 1038);
+    CHECK(memcmp(plain, copy, 1038) == 0);
+    CHECK(mesh_record_open(plain, sizeof plain, &rec, datagram, written, V_KEY_AB,
+                           V_IV_AB, sid, 1, limit) == MESH_REJECT);
+}
+
+static void test_flights(void)
+{
+    static uint8_t header[MESH_HEADER_SIZE], m1[MESH_M1_SIZE], m2[MESH_M2_SIZE];
+    static uint8_t m3[MESH_M3_SIZE], m4[MESH_M4_SIZE], copy[MESH_M1_SIZE];
+    static uint8_t ek[MESH_KEM_PK_SIZE], ct[MESH_KEM_CT_SIZE], sig[MESH_SIG_SIZE];
+    uint8_t association[48], a[48], b[48], na[32], nb[32], sid[48], mac[48];
+    uint64_t seq = 0;
+
+    fill(association, 48, 1);
+    fill(a, 48, 2);
+    fill(b, 48, 3);
+    fill(na, 32, 4);
+    fill(nb, 32, 5);
+    fill(sid, 48, 6);
+    fill(mac, 48, 7);
+    fill(ek, sizeof ek, 8);
+    fill(ct, sizeof ct, 9);
+    fill(sig, sizeof sig, 10);
+
+    CHECK(mesh_header_encode(header, association, a, b, 0, na, ek) == MESH_REJECT);
+    CHECK(mesh_header_encode(header, association, a, b, UINT64_MAX, na, ek) == MESH_REJECT);
+    CHECK(mesh_header_encode(header, association, a, b, 42, na, ek) == MESH_OK);
+    mesh_m1_encode(m1, header, sig);
+    CHECK(mesh_m1_check(m1, sizeof m1, association, a, b, &seq) == MESH_OK);
+    CHECK(seq == 42);
+    CHECK(memcmp(m1 + MESH_M1_HEADER_OFFSET + MESH_HEADER_NA_OFFSET, na, 32) == 0);
+    CHECK(memcmp(m1 + MESH_M1_HEADER_OFFSET + MESH_HEADER_EK_OFFSET, ek, sizeof ek) == 0);
+    CHECK(memcmp(m1 + MESH_M1_SIG_OFFSET, sig, sizeof sig) == 0);
+    CHECK(mesh_m1_check(m1, sizeof m1 - 1, association, a, b, &seq) == MESH_REJECT);
+    CHECK(mesh_m1_check(m1, sizeof m1, association, b, a, &seq) == MESH_REJECT);
+    /* Every byte before the nonce is framing or a checked field. */
+    for (uint32_t i = 0; i < MESH_M1_HEADER_OFFSET + MESH_HEADER_SEQ_OFFSET; i++) {
+        memcpy(copy, m1, sizeof m1);
+        copy[i] ^= 0x80;
+        CHECK(mesh_m1_check(copy, sizeof m1, association, a, b, &seq) == MESH_REJECT);
+    }
+
+    mesh_m2_encode(m2, na, nb, ct, sig, mac);
+    CHECK(mesh_m2_check(m2, sizeof m2, na) == MESH_OK);
+    CHECK(mesh_m2_check(m2, sizeof m2, nb) == MESH_REJECT);
+    CHECK(memcmp(m2 + MESH_M2_CT_OFFSET, ct, sizeof ct) == 0);
+    CHECK(memcmp(m2 + MESH_M2_FIN_OFFSET, mac, 48) == 0);
+    for (uint32_t i = 0; i < MESH_M2_NB_OFFSET - 4; i++) {
+        memcpy(copy, m2, sizeof m2);
+        copy[i] ^= 0x80;
+        CHECK(mesh_m2_check(copy, sizeof m2, na) == MESH_REJECT);
+    }
+
+    mesh_m3_encode(m3, sid, sig, mac);
+    CHECK(mesh_m3_check(m3, sizeof m3, sid) == MESH_OK);
+    CHECK(mesh_m3_check(m3, sizeof m3, mac) == MESH_REJECT);
+    CHECK(memcmp(m3 + MESH_M3_SIG_OFFSET, sig, sizeof sig) == 0);
+
+    mesh_m4_encode(m4, sid, mac);
+    CHECK(mesh_m4_check(m4, sizeof m4, sid) == MESH_OK);
+    CHECK(mesh_m4_check(m4, sizeof m4 + 1, sid) == MESH_REJECT);
+    for (uint32_t i = 0; i < MESH_M4_ACK_OFFSET; i++) {
+        memcpy(copy, m4, sizeof m4);
+        copy[i] ^= 0x80;
+        CHECK(mesh_m4_check(copy, sizeof m4, sid) == MESH_REJECT);
+    }
+}
+
+int main(void)
+{
+    test_derive();
+    test_record();
+    test_flights();
+    printf("%u checks passed\n", checks);
+    return 0;
+}

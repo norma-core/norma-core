@@ -1,4 +1,4 @@
-#include "mesh/mesh.h"
+#include "internal.h"
 
 static const uint8_t MESH_L_SUITE[7] = {0x73, 0x75, 0x69, 0x74, 0x65, 0x2d, 0x31};
 static const uint8_t MESH_L_M1[2] = {0x6d, 0x31};
@@ -10,16 +10,7 @@ static const uint8_t MESH_L_RESPONDER[9] = {0x72, 0x65, 0x73, 0x70, 0x6f, 0x6e, 
 static const uint8_t MESH_L_INITIATOR[9] = {0x69, 0x6e, 0x69, 0x74, 0x69, 0x61, 0x74, 0x6f, 0x72};
 static const uint8_t MESH_L_ACCEPTED[8] = {0x61, 0x63, 0x63, 0x65, 0x70, 0x74, 0x65, 0x64};
 
-/* One tuple field: its four-byte length, then its bytes. */
-/*@ requires off <= 16384 && n <= 16384;
-    requires \valid(out + (off .. off + 4 + n - 1));
-    requires \valid_read(src + (0 .. n - 1));
-    requires \separated(out + (off .. off + 4 + n - 1), src + (0 .. n - 1));
-    assigns out[off .. off + 4 + n - 1];
-    ensures mesh_be32(out + off) == n;
-    ensures \forall integer i; 0 <= i < n ==> out[off + 4 + i] == src[i]; */
-static void mesh_put_field(uint8_t *out, uint32_t off, const uint8_t *src,
-                           uint32_t n)
+void mesh_put_field(uint8_t *out, uint32_t off, const uint8_t *src, uint32_t n)
 {
     mesh_put_u32(out + off, n);
     mesh_copy(out + off + 4, src, n);

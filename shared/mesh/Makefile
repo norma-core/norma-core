@@ -1,6 +1,7 @@
-# mesh: crypto-free core of the R1 session profile.
+# mesh: secure peer-to-peer link (R1 session profile).
 #
 #   make lib     static and shared libraries
+#   make test    executable tests against known answers
 #   make prove   Frama-C/WP proofs of every contract plus runtime-error guards
 #   make smoke   the same, plus checks that no contract is proved vacuously
 #   make symbolic  Tamarin proofs of the protocol models in proofs/
@@ -8,8 +9,14 @@
 # Nothing here writes to /tmp: every tool gets a TMPDIR under build/.
 
 BUILD := build
-SRC := src/bytes.c src/tuple.c src/wire.c src/flight.c src/state.c
-HDR := include/mesh/mesh.h
+# SRC is proved. BACKEND is the trusted glue to libcrypto and is not.
+SRC := src/bytes.c src/tuple.c src/wire.c src/flight.c src/keys.c src/state.c
+BACKEND := src/backend_libcrypto.c
+HDR := include/mesh/mesh.h include/mesh/crypto.h src/internal.h
+
+# Any libcrypto with the EVP interface: AWS-LC (what Station ships) or OpenSSL.
+CRYPTO_CFLAGS ?=
+CRYPTO_LIBS ?= -lcrypto
 
 export TMPDIR := $(abspath $(BUILD))/tmp
 
@@ -24,7 +31,7 @@ WP_PAR ?= 6
 WP_FCT ?=
 WP_EXTRA ?=
 
-.PHONY: all lib prove smoke symbolic clean
+.PHONY: all lib test prove smoke symbolic clean
 
 all: lib
 
@@ -33,15 +40,22 @@ $(BUILD)/tmp:
 
 lib: $(BUILD)/libmesh.a $(BUILD)/libmesh.so
 
-$(BUILD)/libmesh.so: $(SRC) $(HDR) | $(BUILD)/tmp
-	$(CC) $(CFLAGS) -shared -o $@ $(SRC)
+$(BUILD)/libmesh.so: $(SRC) $(BACKEND) $(HDR) | $(BUILD)/tmp
+	$(CC) $(CFLAGS) $(CRYPTO_CFLAGS) -shared -o $@ $(SRC) $(BACKEND) $(CRYPTO_LIBS)
 
-$(BUILD)/libmesh.a: $(SRC) $(HDR) | $(BUILD)/tmp
+$(BUILD)/libmesh.a: $(SRC) $(BACKEND) $(HDR) | $(BUILD)/tmp
 	mkdir -p $(BUILD)/obj
-	for f in $(SRC); do \
-		$(CC) $(CFLAGS) -c $$f -o $(BUILD)/obj/$$(basename $$f .c).o || exit 1; \
+	for f in $(SRC) $(BACKEND); do \
+		$(CC) $(CFLAGS) $(CRYPTO_CFLAGS) -c $$f -o $(BUILD)/obj/$$(basename $$f .c).o || exit 1; \
 	done
 	ar rcs $@ $(BUILD)/obj/*.o
+
+# Undefined behaviour traps instead of continuing.
+test: $(SRC) $(BACKEND) $(HDR) tests/test_mesh.c | $(BUILD)/tmp
+	$(CC) $(CFLAGS) $(CRYPTO_CFLAGS) -O1 -g -fsanitize=undefined \
+		-fsanitize-undefined-trap-on-error -o $(BUILD)/test_mesh \
+		tests/test_mesh.c $(SRC) $(BACKEND) $(CRYPTO_LIBS)
+	$(BUILD)/test_mesh
 
 prove: | $(BUILD)/tmp
 	frama-c -cpp-extra-args="-Iinclude" $(SRC) \

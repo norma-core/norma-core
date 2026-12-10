@@ -804,6 +804,111 @@ void mesh_m1_inner(uint8_t *out, const uint8_t *m1);
       out[10] == 0x70 && out[11] == 0x74 && out[12] == 0x65 && out[13] == 0x64; */
 uint32_t mesh_bound_input(uint8_t *out, uint8_t label, const uint8_t *digest);
 
+/* ------------------------------------------------- keys and sealed records */
+
+/* K(secret,label,context,L): HKDF-SHA-384 with salt
+   H(E("mesh-r1-extract",context)) and info E("mesh-r1-expand",label,context).
+   The context is a 48-byte hash or session id; the output is 1..48 bytes. */
+#define MESH_LABEL_FINISHED_B 1u
+#define MESH_LABEL_FINISHED_A 2u
+#define MESH_LABEL_SESSION_ROOT 3u
+#define MESH_LABEL_CONFIRM_B 4u
+#define MESH_LABEL_TRAFFIC_A_TO_B 5u
+#define MESH_LABEL_TRAFFIC_B_TO_A 6u
+#define MESH_LABEL_IV_A_TO_B 7u
+#define MESH_LABEL_IV_B_TO_A 8u
+
+#define MESH_ROOT_SIZE 48u
+#define MESH_KEY_SIZE 32u
+
+/*@ requires \valid(out + (0 .. out_len - 1));
+    requires \valid_read(secret + (0 .. secret_len - 1));
+    requires \valid_read(context + (0 .. 47));
+    requires \separated(out + (0 .. out_len - 1), secret + (0 .. secret_len - 1));
+    requires \separated(out + (0 .. out_len - 1), context + (0 .. 47));
+    assigns out[0 .. out_len - 1];
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures \result == MESH_OK <==>
+      (1 <= out_len <= 48 && 1 <= secret_len <= 48 && 1 <= label <= 8); */
+mesh_status mesh_derive(uint8_t *out, uint32_t out_len, const uint8_t *secret,
+                        uint32_t secret_len, uint8_t label,
+                        const uint8_t *context);
+
+/* The record keys of one session, indexed by record direction: 0 is from the
+   initiator (A) to the responder (B), 1 the reverse. */
+typedef struct {
+    uint8_t key[2][MESH_KEY_SIZE];
+    uint8_t iv[2][MESH_AEAD_NONCE_SIZE];
+} mesh_traffic;
+
+/*@ requires \valid(out);
+    requires \valid_read(root + (0 .. 47));
+    requires \valid_read(sid + (0 .. 47));
+    requires \separated(out, root + (0 .. 47));
+    requires \separated(out, sid + (0 .. 47));
+    assigns *out; */
+void mesh_traffic_derive(mesh_traffic *out, const uint8_t *root,
+                         const uint8_t *sid);
+
+/* Builds one record datagram: the 66-byte header, the ciphertext and the
+   tag. The caller owns the record number: it must come from mesh_send_reserve
+   for this key and never be used twice. */
+/*@ requires \valid(out + (0 .. cap - 1));
+    requires \valid(written);
+    requires \valid_read(key + (0 .. 31));
+    requires \valid_read(iv + (0 .. 11));
+    requires \valid_read(sid + (0 .. 47));
+    requires \valid_read(pt + (0 .. pt_len - 1));
+    requires \separated(out + (0 .. cap - 1), key + (0 .. 31));
+    requires \separated(out + (0 .. cap - 1), iv + (0 .. 11));
+    requires \separated(out + (0 .. cap - 1), sid + (0 .. 47));
+    requires \separated(out + (0 .. cap - 1), pt + (0 .. pt_len - 1));
+    requires \separated(written, out + (0 .. cap - 1));
+    assigns out[0 .. cap - 1], *written;
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures \result == MESH_OK ==>
+      *written == MESH_RECORD_OVERHEAD + pt_len && *written <= cap &&
+      mesh_record_fields_ok(type, direction, number, pt_len, limit);
+    ensures \result == MESH_REJECT ==> *written == \old(*written); */
+mesh_status mesh_record_seal(uint8_t *out, uint32_t cap, uint32_t *written,
+                             const uint8_t *key, const uint8_t *iv,
+                             const uint8_t *sid, uint8_t type,
+                             uint8_t direction, uint64_t number,
+                             const uint8_t *pt, uint32_t pt_len,
+                             uint64_t limit);
+
+/* Checks the syntax of a received record for one session slot, then verifies
+   and decrypts it. Success means the record is authentic for this key and
+   session id. It says nothing about replay: the caller must still commit
+   rec->number with mesh_replay_commit before using the plaintext, and must
+   charge the attempt to the key's verification budget. */
+/*@ requires \valid(pt + (0 .. cap - 1));
+    requires \valid(rec);
+    requires \valid_read(d + (0 .. len - 1));
+    requires \valid_read(key + (0 .. 31));
+    requires \valid_read(iv + (0 .. 11));
+    requires \valid_read(sid + (0 .. 47));
+    requires \separated(pt + (0 .. cap - 1), d + (0 .. len - 1));
+    requires \separated(pt + (0 .. cap - 1), key + (0 .. 31));
+    requires \separated(pt + (0 .. cap - 1), iv + (0 .. 11));
+    requires \separated(pt + (0 .. cap - 1), rec);
+    requires \separated(rec, d + (0 .. len - 1));
+    requires \separated(rec, sid + (0 .. 47));
+    requires \separated(rec, key + (0 .. 31));
+    requires \separated(rec, iv + (0 .. 11));
+    assigns pt[0 .. cap - 1], *rec;
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures \result == MESH_OK ==>
+      len == MESH_RECORD_OVERHEAD + rec->plaintext_len &&
+      rec->plaintext_len <= cap && rec->direction == expected_direction &&
+      mesh_record_fields_ok(rec->type, rec->direction, rec->number,
+                            rec->plaintext_len, limit); */
+mesh_status mesh_record_open(uint8_t *pt, uint32_t cap, mesh_record *rec,
+                             const uint8_t *d, uint32_t len,
+                             const uint8_t *key, const uint8_t *iv,
+                             const uint8_t *sid, uint8_t expected_direction,
+                             uint64_t limit);
+
 /* ------------------------------------------------------- replay window */
 
 /* slot[n % WIDTH] holds n + 1 for the most recent accepted number n in that
