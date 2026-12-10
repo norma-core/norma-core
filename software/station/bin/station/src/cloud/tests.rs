@@ -217,6 +217,7 @@ async fn outbound_channel_serves_real_normfs_and_control_loss_closes_channels() 
                     id: Bytes::copy_from_slice(channel.as_bytes()),
                     read_only: false,
                     asset_path: String::new(),
+                    accept_gzip: false,
                 }),
             }
             .encode_to_vec()
@@ -310,6 +311,65 @@ async fn outbound_channel_serves_real_normfs_and_control_loss_closes_channels() 
     fs.close().await.unwrap();
 }
 
+fn open_frame(id: Uuid) -> Frame<'static> {
+    Frame::binary(
+        proto::CloudMessage {
+            open: Some(proto::OpenConnection {
+                id: Bytes::copy_from_slice(id.as_bytes()),
+                read_only: false,
+                asset_path: String::new(),
+                accept_gzip: false,
+            }),
+        }
+        .encode_to_vec()
+        .into(),
+    )
+}
+
+#[tokio::test]
+async fn an_open_beyond_the_channel_limit_is_skipped_and_the_link_stays_up() {
+    let (listener, client) = fixture().await;
+    let (_dir, fs) = fs().await;
+    let path = register::Registration::new(&client, &fs).unwrap().path;
+    let connection = tokio::spawn({
+        let client = client.clone();
+        let fs = fs.clone();
+        let path = path.clone();
+        async move { client.control(fs, &path).await }
+    });
+    let mut control = accept_ws(&listener, &format!("{path}/connect")).await;
+    let mut channels = Vec::new();
+    for _ in 0..MAX_CHANNELS {
+        let id = Uuid::new_v4();
+        control.write_frame(open_frame(id)).await.unwrap();
+        channels.push(accept_ws(&listener, &format!("{path}/channels/{id}")).await);
+    }
+    control
+        .write_frame(open_frame(Uuid::new_v4()))
+        .await
+        .unwrap();
+    assert!(
+        tokio::time::timeout(Duration::from_millis(300), listener.accept())
+            .await
+            .is_err()
+    );
+    assert!(!connection.is_finished());
+    drop(channels.pop());
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let id = Uuid::new_v4();
+    control.write_frame(open_frame(id)).await.unwrap();
+    accept_ws(&listener, &format!("{path}/channels/{id}")).await;
+    drop(control);
+    assert!(
+        tokio::time::timeout(Duration::from_secs(5), connection)
+            .await
+            .unwrap()
+            .unwrap()
+            .retry
+    );
+    fs.close().await.unwrap();
+}
+
 #[tokio::test]
 async fn rejects_false_upgrade_and_stops_on_revoked_access() {
     let (listener, client) = fixture().await;
@@ -377,6 +437,7 @@ async fn reconnect_reuses_registration_and_does_not_repeat_device_writes() {
                     id: Bytes::copy_from_slice(id.as_bytes()),
                     read_only: false,
                     asset_path: String::new(),
+                    accept_gzip: false,
                 }),
             }
             .encode_to_vec()
@@ -415,6 +476,7 @@ async fn reconnect_reuses_registration_and_does_not_repeat_device_writes() {
                     id: Bytes::copy_from_slice(id.as_bytes()),
                     read_only: true,
                     asset_path: String::new(),
+                    accept_gzip: false,
                 }),
             }
             .encode_to_vec()
