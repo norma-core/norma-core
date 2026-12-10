@@ -37,6 +37,7 @@
       \tactic("Wp.unfold", \ingoal(P_box_checked((..))), \children(solver_frame)),
       \tactic("Wp.unfold", \ingoal(P_control_q_limits((..))), \children(solver_frame)),
       \tactic("Wp.unfold", \ingoal(P_search_box_bounded((..))), \children(solver_frame)),
+      \tactic("Wp.unfold", \ingoal(P_search_step_boxed((..))), \children(solver_frame)),
       \tactic("Wp.unfold", \ingoal(P_search_box_entry((..))), \children(solver_frame)),
       \tactic("Wp.unfold", \ingoal(P_acceptance_pose_domain((..))), \children(solver_frame)),
       \tactic("Wp.unfold", \ingoal(P_pose_quality((..))), \children(solver_frame)),
@@ -63,6 +64,7 @@
       \tactic("Wp.unfold", \incontext(h:P_box_checked((..))), \select(h), \children(solver_frame)),
       \tactic("Wp.unfold", \incontext(h:P_control_q_limits((..))), \select(h), \children(solver_frame)),
       \tactic("Wp.unfold", \incontext(h:P_search_box_bounded((..))), \select(h), \children(solver_frame)),
+      \tactic("Wp.unfold", \incontext(h:P_search_step_boxed((..))), \select(h), \children(solver_frame)),
       \tactic("Wp.unfold", \incontext(h:P_search_box_entry((..))), \select(h), \children(solver_frame)),
       \tactic("Wp.unfold", \incontext(h:P_pose_quality((..))), \select(h), \children(solver_frame)),
       \tactic("Wp.unfold", \incontext(h:P_pose_bounded((..))), \select(h), \children(solver_frame)),
@@ -140,6 +142,7 @@
       \tactic("Wp.unfold", \incontext(h:P_search_linear_inputs((..))), \select(h), \children(solve_phase_context)),
       \tactic("Wp.unfold", \incontext(h:P_search_jacobian_bounded((..))), \select(h), \children(solve_phase_context)),
       \tactic("Wp.unfold", \incontext(h:P_search_box_bounded((..))), \select(h), \children(solve_phase_context)),
+      \tactic("Wp.unfold", \incontext(h:P_search_step_boxed((..))), \select(h), \children(solve_phase_context)),
       \tactic("Wp.unfold", \incontext(h:P_search_diagonal_bounded((..))), \select(h), \children(solve_phase_context)),
       \tactic("Wp.unfold", \incontext(h:P_search_hessian_bounded((..))), \select(h), \children(solve_phase_context)),
       \tactic("Wp.unfold", \incontext(h:P_search_system_bounded((..))), \select(h), \children(solve_phase_context)),
@@ -167,6 +170,7 @@
       \tactic("Wp.unfold", \ingoal(P_search_linear_inputs((..))), \children(solve_phase_goal)),
       \tactic("Wp.unfold", \ingoal(P_search_jacobian_bounded((..))), \children(solve_phase_goal)),
       \tactic("Wp.unfold", \ingoal(P_search_box_bounded((..))), \children(solve_phase_goal)),
+      \tactic("Wp.unfold", \ingoal(P_search_step_boxed((..))), \children(solve_phase_goal)),
       \tactic("Wp.unfold", \ingoal(P_search_diagonal_bounded((..))), \children(solve_phase_goal)),
       \tactic("Wp.unfold", \ingoal(P_search_hessian_bounded((..))), \children(solve_phase_goal)),
       \tactic("Wp.unfold", \ingoal(P_search_system_bounded((..))), \children(solve_phase_goal)),
@@ -195,6 +199,7 @@
       \tactic("Wp.unfold", \ingoal(P_search_linear_inputs((..))), \children(solve_wrap_goal)),
       \tactic("Wp.unfold", \ingoal(P_search_jacobian_bounded((..))), \children(solve_wrap_goal)),
       \tactic("Wp.unfold", \ingoal(P_search_box_bounded((..))), \children(solve_wrap_goal)),
+      \tactic("Wp.unfold", \ingoal(P_search_step_boxed((..))), \children(solve_wrap_goal)),
       \tactic("Wp.unfold", \ingoal(P_search_diagonal_bounded((..))), \children(solve_wrap_goal)),
       \tactic("Wp.unfold", \ingoal(P_search_hessian_bounded((..))), \children(solve_wrap_goal)),
       \tactic("Wp.unfold", \ingoal(P_search_system_bounded((..))), \children(solve_wrap_goal)),
@@ -240,6 +245,7 @@
       \tactic("Wp.unfold", \ingoal(P_search_linear_inputs((..))), \children(solve_cut_goal)),
       \tactic("Wp.unfold", \ingoal(P_search_jacobian_bounded((..))), \children(solve_cut_goal)),
       \tactic("Wp.unfold", \ingoal(P_search_box_bounded((..))), \children(solve_cut_goal)),
+      \tactic("Wp.unfold", \ingoal(P_search_step_boxed((..))), \children(solve_cut_goal)),
       \tactic("Wp.unfold", \ingoal(P_search_diagonal_bounded((..))), \children(solve_cut_goal)),
       \tactic("Wp.unfold", \ingoal(P_search_hessian_bounded((..))), \children(solve_cut_goal)),
       \tactic("Wp.unfold", \ingoal(P_search_system_bounded((..))), \children(solve_cut_goal)),
@@ -261,5 +267,9 @@
 */
 /*@ strategy solve_cut:
       \prover("alt-ergo","z3","cvc5",5),
+      solve_cut_goal;
+*/
+/*@ strategy solve_cut_long:
+      \prover("alt-ergo","z3","cvc5",60),
       solve_cut_goal;
 */

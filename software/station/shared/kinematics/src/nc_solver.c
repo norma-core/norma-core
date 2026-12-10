@@ -1415,6 +1415,9 @@ static int rotation_error(const nc_pose *target, const nc_pose *actual, double e
     predicate search_box_entry{L}(nc_ik_workspace *w, integer c) =
         \initialized(&w->low[c]) && \is_finite(w->low[c]) && -1e6 <= w->low[c] <= 0.0 &&
         \initialized(&w->high[c]) && \is_finite(w->high[c]) && 0.0 <= w->high[c] <= 1e6;
+    predicate search_step_boxed{L}(nc_ik_workspace *w, integer n) =
+        \forall integer j; 0 <= j < n ==> \initialized(&w->step[j]) &&
+            \is_finite(w->step[j]) && w->low[j] <= w->step[j] <= w->high[j];
     predicate search_box_bounded{L}(nc_ik_workspace *w, integer n) =
         \forall integer c; 0 <= c < n ==>
             \initialized(&w->low[c]) && \is_finite(w->low[c]) && -1e6 <= w->low[c] <= 0.0 &&
@@ -2395,8 +2398,7 @@ static double solve_trial_entry(double q, double step, double lower, double uppe
     requires \valid(w) && \separated(w,m);
     requires \initialized(w->q+(0..m->count-1)) && control_q_limits(m,w->q+0,m->count);
     requires search_box_bounded(w,m->count);
-    requires \forall integer j; 0 <= j < m->count ==> \initialized(&w->step[j]) &&
-        \is_finite(w->step[j]) && w->low[j] <= w->step[j] <= w->high[j];
+    requires search_step_boxed(w,m->count);
     terminates \true; exits \false;
     assigns w->trial[0..m->count-1];
     ensures trial_limits: \initialized(w->trial+(0..m->count-1)) &&
@@ -3084,6 +3086,7 @@ static int solve_finish(const nc_model *m, const nc_pose *target, const nc_ik_op
     requires check_best: \is_finite(s->best);
     terminates \true; exits \false;
     assigns *w,*out,*s;
+    ensures check_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
     ensures check_status: \result == 0 || \result == 1;
     ensures check_out: \result == 0 ==> (control_out_init(out) && out->status == NC_IK_NO_CONVERGENCE);
     ensures check_q: \result == 0 ==> (\initialized(w->q+(0..m->count-1)) && control_q_limits(m,w->q+0,m->count));
@@ -3158,6 +3161,7 @@ static int solve_check(const nc_model *m, const nc_pose *target, const nc_ik_opt
         search_evaluated(w,m->count,s->current.position,s->current.angle,s->current.cost);
     terminates \true; exits \false;
     assigns *w,*s;
+    ensures model_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
     ensures model_out: control_out_init(out) && out->status == NC_IK_NO_CONVERGENCE;
     ensures model_q: \initialized(w->q+(0..m->count-1)) && control_q_limits(m,w->q+0,m->count);
     ensures model_init: \initialized(&s->damping) && \initialized(&s->current.position) &&
@@ -3240,6 +3244,7 @@ static void solve_model(const nc_model *m, const nc_pose *target, const nc_ik_op
     requires step_objective: s->use_objective == 1 ==> search_diagonal_bounded(s->diagonal+0,m->count);
     terminates \true; exits \false;
     assigns *w,*s;
+    ensures step_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
     ensures step_status: 0 <= \result <= 2;
     ensures step_out: \result == 0 ==> (control_out_init(out) && out->status == NC_IK_NO_CONVERGENCE);
     ensures step_q: \result == 0 ==> (\initialized(w->q+(0..m->count-1)) && control_q_limits(m,w->q+0,m->count));
@@ -3263,8 +3268,7 @@ static void solve_model(const nc_model *m, const nc_pose *target, const nc_ik_op
         0 <= s->current.angle && \is_finite(s->current.cost) && 0 <= s->current.cost);
     ensures step_system: \result == 0 ==> (search_reused(w,m->count));
     ensures step_objective: \result == 0 ==> (s->use_objective == 1 ==> search_diagonal_bounded(s->diagonal+0,m->count));
-    ensures step_taken: \result == 0 ==> \forall integer j; 0 <= j < m->count ==> \initialized(&w->step[j]) &&
-        \is_finite(w->step[j]) && w->low[j] <= w->step[j] <= w->high[j];
+    ensures step_taken: \result == 0 ==> search_step_boxed(w,m->count);
     ensures retry_out: \result == 1 ==> (control_out_init(out) && out->status == NC_IK_NO_CONVERGENCE);
     ensures retry_q: \result == 1 ==> (\initialized(w->q+(0..m->count-1)) && control_q_limits(m,w->q+0,m->count));
     ensures retry_init: \result == 1 ==> (\initialized(&s->damping) && \initialized(&s->current.position) &&
@@ -3291,9 +3295,7 @@ static int solve_step(const nc_model *m, const nc_pose *target, const nc_ik_opti
     const int reuse = s->reuse_linearization, evaluate_current = s->evaluate_current;
     (void)out;
     if (nc_box_step_seeded(m->count, w, s->active_guess)) {
-        /*@ assert step_boxed: 1 <= m->count <= 16 &&
-            \forall integer i; 0 <= i < m->count ==> \initialized(&w->step[i]) &&
-            \is_finite(w->step[i]) && w->low[i] <= w->step[i] <= w->high[i]; */
+        /*@ assert step_boxed: 1 <= m->count <= 16 && search_step_boxed(w,m->count); */
         return 0;
     }
     /*@ assert step_boxed_frame: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
@@ -3350,8 +3352,7 @@ static int solve_step(const nc_model *m, const nc_pose *target, const nc_ik_opti
         0 <= s->current.angle && \is_finite(s->current.cost) && 0 <= s->current.cost;
     requires attempt_system: search_reused(w,m->count);
     requires attempt_objective: s->use_objective == 1 ==> search_diagonal_bounded(s->diagonal+0,m->count);
-    requires attempt_step: \forall integer j; 0 <= j < m->count ==> \initialized(&w->step[j]) &&
-        \is_finite(w->step[j]) && w->low[j] <= w->step[j] <= w->high[j];
+    requires attempt_step: search_step_boxed(w,m->count);
     terminates \true; exits \false;
     assigns w->links[0..15],w->end,((double *)w->axes)[0..47],((double *)w->origins)[0..47],
         w->error[0..5],w->trial[0..15],s->active_guess[0..15],s->trial;
@@ -3461,6 +3462,7 @@ static int solve_switches(const solve_state *s, int trial_valid) {
         search_evaluated(w,m->count,s->trial.position,s->trial.angle,s->trial.cost));
     terminates \true; exits \false;
     assigns *w,*s;
+    ensures decide_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
     ensures attempt_status: \result == 0 || \result == 1;
     ensures attempt_out: control_out_init(out) && out->status == NC_IK_NO_CONVERGENCE;
     ensures attempt_q: \initialized(w->q+(0..m->count-1)) && control_q_limits(m,w->q+0,m->count);
@@ -3549,10 +3551,10 @@ static int solve_decide(const nc_model *m, const nc_pose *target, const nc_ik_op
         0 <= s->current.angle && \is_finite(s->current.cost) && 0 <= s->current.cost;
     requires attempt_system: search_reused(w,m->count);
     requires attempt_objective: s->use_objective == 1 ==> search_diagonal_bounded(s->diagonal+0,m->count);
-    requires attempt_step: \forall integer j; 0 <= j < m->count ==> \initialized(&w->step[j]) &&
-        \is_finite(w->step[j]) && w->low[j] <= w->step[j] <= w->high[j];
+    requires attempt_step: search_step_boxed(w,m->count);
     terminates \true; exits \false;
     assigns *w,*s;
+    ensures attempt_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
     ensures attempt_status: \result == 0 || \result == 1;
     ensures attempt_out: control_out_init(out) && out->status == NC_IK_NO_CONVERGENCE;
     ensures attempt_q: \initialized(w->q+(0..m->count-1)) && control_q_limits(m,w->q+0,m->count);
@@ -3581,6 +3583,18 @@ static int solve_attempt(const nc_model *m, const nc_pose *target, const nc_ik_o
         pose_quality(target) && control_options_init(o,m->count) &&
         control_options_quality(o,m->count); */
     return solve_decide(m, target, o, w, out, s, valid);
+}
+
+/*@ requires \valid(out) && \valid_read(m) && \valid_read(target) && \valid_read(o);
+    requires \separated(out,m) && \separated(out,target) && \separated(out,o);
+    terminates \true; exits \false;
+    assigns (&out->status)[0..0];
+    ensures fail_status: \initialized(&out->status) && out->status == NC_IK_NUMERIC;
+    ensures fail_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
+*/
+static void solve_fail(nc_ik_result *out)
+/*@ ghost (const nc_model *m, const nc_pose *target, const nc_ik_options *o) */ {
+    out->status = NC_IK_NUMERIC;
 }
 
 /*@ requires \valid_read(m) && \valid_read(target) && \valid_read(o);
@@ -3666,7 +3680,7 @@ static int solve_iterate(const nc_model *m, const nc_pose *target, const nc_ik_o
     if (action == 1)
         return 0;
     if (action == 2) {
-        out->status = NC_IK_NUMERIC;
+        solve_fail(out) /*@ ghost (m, target, o) */;
         return 1;
     }
     /*@ assert iterate_stepped_frame: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */

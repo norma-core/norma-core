@@ -233,6 +233,7 @@ def solver_plan():
                 "solve_switches",
                 "solve_conclude",
                 "solve_copy_kept",
+                "solve_fail",
                 "solve_keep",
             ),
             wrap,
@@ -252,14 +253,14 @@ def solver_plan():
                 "solve_attempt",
                 "solve_check",
                 "solve_finish",
-                "solve_iterate",
                 "solve_measure",
                 "solve_record",
             ),
             replace(phase, depth=60, active=phase_lemmas),
         )
     )
-    plan.update(dict.fromkeys(("solve_step", "solve_try"), cut))
+    plan["solve_step"] = cut
+    plan.update(dict.fromkeys(("solve_iterate", "solve_try"), replace(cut, depth=60)))
     plan["solve_mark"] = SMT
     return plan
 
