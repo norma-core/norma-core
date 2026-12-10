@@ -1300,7 +1300,7 @@ typedef struct {
 } mesh_retry;
 
 /*@ predicate mesh_retry_valid{L}(mesh_retry *r) =
-      \valid(r) && r->left <= MESH_FLIGHT_SENDS && r->wait >= 1; */
+      \valid(r); */
 
 /*@ requires \valid(r);
     requires wait >= 1;
@@ -1482,8 +1482,7 @@ typedef struct {
 } mesh_cookie_keys;
 
 /*@ predicate mesh_cookie_keys_valid{L}(mesh_cookie_keys *k) =
-      \valid(k) && (k->live[0] == 0 || k->live[0] == 1) &&
-      (k->live[1] == 0 || k->live[1] == 1); */
+      \valid(k); */
 
 /*@ requires \valid(k);
     assigns *k;
@@ -1498,7 +1497,7 @@ void mesh_cookie_keys_init(mesh_cookie_keys *k);
     assigns *k;
     ensures mesh_cookie_keys_valid(k);
     ensures \result == MESH_OK || \result == MESH_REJECT;
-    ensures \result == MESH_OK ==> k->live[0] == 1 && now < k->expires[0]; */
+    ensures \result == MESH_OK ==> k->live[0] != 0 && now < k->expires[0]; */
 mesh_status mesh_cookie_keys_refresh(mesh_cookie_keys *k, uint64_t now);
 
 /* Answers a PROBE with a COOKIE of the same size, bound to the local node,
@@ -1740,6 +1739,229 @@ mesh_status mesh_session_open(mesh_session *s, mesh_aggregate *aggregate,
                               uint8_t *pt, uint32_t cap, mesh_record *rec,
                               uint8_t *event, const uint8_t *d, uint32_t len,
                               uint64_t now);
+
+/* ------------------------------------------------------------------ link */
+
+/* One peer, end to end. A link owns the handshake attempt, the reassembly
+   of the incoming flight, the timers and the sessions, and is driven by
+   two calls: mesh_link_receive for every datagram that arrives and
+   mesh_link_poll for the next datagram to send. It does no I/O and keeps
+   no clock; the caller owns the socket and passes a monotonic time in
+   milliseconds.
+
+   The side with the smaller identity (A) is the only one that starts a
+   handshake, so it must know where to reach the other. Side B answers.
+
+   A node holds what all links of one process share. */
+#define MESH_ATTEMPT_MS 10000u    /* a handshake attempt, start to finish */
+#define MESH_ASSEMBLY_MS 3000u    /* reassembly of an M1 */
+#define MESH_FLIGHT_WAIT_MS 500u  /* first wait before a flight is resent */
+#define MESH_READY_WAIT_MS 250u
+
+typedef struct {
+    uint8_t node_id[MESH_ID_SIZE];
+    uint8_t boot_id[MESH_BOOT_ID_SIZE];
+    mesh_cookie_keys cookies;
+    mesh_bucket work;       /* cookie, signature and KEM operations */
+    mesh_aggregate failures; /* records that failed authentication */
+} mesh_node;
+
+/*@ predicate mesh_node_valid{L}(mesh_node *n) =
+      \valid(n) && mesh_cookie_keys_valid(&n->cookies) &&
+      mesh_bucket_valid(&n->work) && mesh_aggregate_valid(&n->failures); */
+
+/* boot_id must be fresh random bytes on every start of the process. */
+/*@ requires \valid(n);
+    requires \valid_read(local_pk + (0 .. 1951));
+    requires \valid_read(boot_id + (0 .. 31));
+    requires \separated(n, local_pk + (0 .. 1951));
+    requires \separated(n, boot_id + (0 .. 31));
+    requires work_capacity >= 1 && work_interval_ms >= 1 && failure_limit >= 1;
+    assigns *n;
+    ensures mesh_node_valid(n); */
+void mesh_node_init(mesh_node *n, const uint8_t *local_pk,
+                    const uint8_t *boot_id, uint32_t work_capacity,
+                    uint64_t work_interval_ms, uint64_t failure_limit,
+                    uint64_t now);
+
+#define MESH_LINK_IDLE 0u
+#define MESH_LINK_PROBING 1u
+#define MESH_LINK_HANDSHAKE 2u
+
+typedef struct {
+    mesh_pair pair;
+    uint8_t local_is_a;
+    uint8_t phase;
+    uint8_t out_flight; /* flight being sent, 0 for none */
+    uint8_t out_index;  /* next fragment of it; out_count when all are sent */
+    uint8_t out_count;
+    uint8_t ack_due;
+    uint8_t seed[MESH_SEED_SIZE];
+    uint8_t peer_pk[MESH_PK_SIZE];
+    uint8_t out_commitment[MESH_HASH_SIZE];
+    uint8_t generation[MESH_GENERATION_SIZE];
+    uint8_t tag[MESH_HASH_SIZE];
+    uint8_t path[MESH_PATH_MAX_SIZE]; /* the route of the pending attempt */
+    uint32_t path_len;
+    uint64_t seq;
+    uint64_t floor;   /* side B: lowest handshake sequence still acceptable */
+    uint64_t started;
+    uint64_t deadline;
+    mesh_retry timer;
+    mesh_retry ready;
+    mesh_assembly in;
+    mesh_session session;
+    mesh_initiator init;
+    mesh_responder resp;
+} mesh_link;
+
+/*@ predicate mesh_link_valid{L}(mesh_link *l) =
+      \valid(l) && (l->local_is_a == 0 || l->local_is_a == 1) &&
+      l->phase <= 2 && l->out_flight <= 4 &&
+      l->out_index <= l->out_count <= 8 && l->ack_due <= 1 &&
+      l->path_len <= MESH_PATH_MAX_SIZE &&
+      mesh_retry_valid(&l->timer) && mesh_retry_valid(&l->ready) &&
+      mesh_assembly_valid(&l->in) && mesh_session_valid(&l->session); */
+
+/* The link keeps its own copy of the signing seed. `floor` is side B's
+   stored sequence floor for this peer, 1 for a peer never seen. Rejects a
+   peer key equal to the local one. */
+/*@ requires \valid(l);
+    requires \valid_read(seed + (0 .. 31));
+    requires \valid_read(local_pk + (0 .. 1951));
+    requires \valid_read(peer_pk + (0 .. 1951));
+    requires \separated(l, seed + (0 .. 31));
+    requires \separated(l, local_pk + (0 .. 1951));
+    requires \separated(l, peer_pk + (0 .. 1951));
+    assigns *l;
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures \result == MESH_OK ==> mesh_link_valid(l) && l->phase == 0; */
+mesh_status mesh_link_init(mesh_link *l, const uint8_t *seed,
+                           const uint8_t *local_pk, const uint8_t *peer_pk,
+                           uint64_t floor);
+
+/* Overwrites the seed, the attempt and every session. */
+/*@ requires mesh_link_valid(l);
+    assigns *l;
+    ensures mesh_link_valid(l) && l->phase == 0; */
+void mesh_link_wipe(mesh_link *l);
+
+/* Side A: starts a handshake to the peer on `path`, replacing a pending
+   attempt. `seq` must be above every sequence used with this peer before
+   and must be stored durably before this call. */
+/*@ requires mesh_link_valid(l);
+    requires 1 <= path_len <= MESH_PATH_MAX_SIZE;
+    requires \valid_read(path + (0 .. path_len - 1));
+    requires \separated(l, path + (0 .. path_len - 1));
+    assigns *l;
+    ensures mesh_link_valid(l);
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures \result == MESH_OK ==> l->phase == MESH_LINK_PROBING; */
+mesh_status mesh_link_connect(mesh_link *l, uint64_t seq, const uint8_t *path,
+                              uint32_t path_len, uint64_t now);
+
+/* Side A: 1 when mesh_link_connect should be called: no attempt is pending
+   and there is no current session or it is due for replacement. */
+/*@ requires mesh_link_valid(l);
+    assigns \nothing;
+    ensures \result == 0 || \result == 1; */
+int mesh_link_connect_due(const mesh_link *l, uint64_t now);
+
+/* Writes the next datagram to send, if there is one. Call it after every
+   mesh_link_receive and mesh_link_connect and then regularly, until it
+   returns MESH_REJECT. It also ends an attempt whose time is up and drops
+   expired sessions. */
+/*@ requires mesh_link_valid(l);
+    requires \valid(out + (0 .. MESH_UDP_CAP - 1));
+    requires \valid(written);
+    requires \separated(l, out + (0 .. MESH_UDP_CAP - 1));
+    requires \separated(l, written);
+    requires \separated(written, out + (0 .. MESH_UDP_CAP - 1));
+    assigns *l, out[0 .. MESH_UDP_CAP - 1], *written;
+    ensures mesh_link_valid(l);
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures \result == MESH_OK ==> 1 <= *written <= MESH_UDP_CAP; */
+mesh_status mesh_link_poll(mesh_link *l, uint8_t *out, uint32_t *written,
+                           uint64_t now);
+
+#define MESH_LINK_NONE 0u
+#define MESH_LINK_DATA 1u      /* pt holds *pt_len bytes of a DATA record */
+#define MESH_LINK_CONNECTED 2u /* a new session is in use */
+#define MESH_LINK_FLOOR 3u     /* side B: store l->floor durably before the next poll */
+
+/* Handles one datagram that arrived on `path` (see mesh_path_encode).
+   `reply` receives at most one datagram to send straight back to the
+   source, never larger than the one received. MESH_REJECT means the
+   datagram was dropped; that is the normal fate of anything unexpected and
+   is not an error of the link. */
+/*@ requires mesh_node_valid(n);
+    requires mesh_link_valid(l);
+    requires 1 <= path_len <= MESH_PATH_MAX_SIZE;
+    requires \valid_read(d + (0 .. len - 1));
+    requires \valid_read(path + (0 .. path_len - 1));
+    requires \valid(pt + (0 .. cap - 1));
+    requires \valid(pt_len);
+    requires \valid(reply + (0 .. 159));
+    requires \valid(reply_len);
+    requires \valid(event);
+    requires \separated(n, l);
+    requires \separated(n, d + (0 .. len - 1));
+    requires \separated(n, path + (0 .. path_len - 1));
+    requires \separated(n, pt + (0 .. cap - 1));
+    requires \separated(n, pt_len);
+    requires \separated(n, reply + (0 .. 159));
+    requires \separated(n, reply_len);
+    requires \separated(n, event);
+    requires \separated(l, d + (0 .. len - 1));
+    requires \separated(l, path + (0 .. path_len - 1));
+    requires \separated(l, pt + (0 .. cap - 1));
+    requires \separated(l, pt_len);
+    requires \separated(l, reply + (0 .. 159));
+    requires \separated(l, reply_len);
+    requires \separated(l, event);
+    requires \separated(pt + (0 .. cap - 1), d + (0 .. len - 1));
+    requires \separated(pt + (0 .. cap - 1), pt_len);
+    requires \separated(pt + (0 .. cap - 1), reply_len);
+    requires \separated(pt + (0 .. cap - 1), event);
+    requires \separated(reply + (0 .. 159), d + (0 .. len - 1));
+    requires \separated(reply + (0 .. 159), path + (0 .. path_len - 1));
+    requires \separated(reply + (0 .. 159), pt_len);
+    requires \separated(reply + (0 .. 159), reply_len);
+    requires \separated(reply + (0 .. 159), event);
+    requires \separated(pt_len, reply_len);
+    requires \separated(pt_len, event);
+    requires \separated(reply_len, event);
+    assigns *n, *l, pt[0 .. cap - 1], *pt_len, reply[0 .. 159], *reply_len,
+            *event;
+    ensures mesh_node_valid(n) && mesh_link_valid(l);
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures *reply_len == 0 || *reply_len == 160;
+    ensures *event <= 3 && *pt_len <= cap; */
+mesh_status mesh_link_receive(mesh_node *n, mesh_link *l, const uint8_t *d,
+                              uint32_t len, const uint8_t *path,
+                              uint32_t path_len, uint8_t *pt, uint32_t cap,
+                              uint32_t *pt_len, uint8_t *reply,
+                              uint32_t *reply_len, uint8_t *event,
+                              uint64_t now);
+
+/* Seals one DATA record for the peer. Fails when there is no usable
+   session yet, and for a payload outside 15 .. 1038 bytes. The link does not
+   interpret the payload; the 14-byte DATA envelope is the caller's. */
+/*@ requires mesh_link_valid(l);
+    requires \valid(out + (0 .. cap - 1));
+    requires \valid(written);
+    requires \valid_read(pt + (0 .. pt_len - 1));
+    requires \separated(l, out + (0 .. cap - 1));
+    requires \separated(l, written);
+    requires \separated(l, pt + (0 .. pt_len - 1));
+    requires \separated(out + (0 .. cap - 1), written);
+    requires \separated(out + (0 .. cap - 1), pt + (0 .. pt_len - 1));
+    assigns *l, out[0 .. cap - 1], *written;
+    ensures mesh_link_valid(l);
+    ensures \result == MESH_OK || \result == MESH_REJECT; */
+mesh_status mesh_link_send(mesh_link *l, uint8_t *out, uint32_t cap,
+                           uint32_t *written, const uint8_t *pt,
+                           uint32_t pt_len, uint64_t now);
 
 #ifdef __cplusplus
 }

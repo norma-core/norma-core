@@ -11,7 +11,7 @@
 
 BUILD := build
 # SRC is proved. BACKEND is the trusted glue to libcrypto and is not.
-SRC := src/bytes.c src/tuple.c src/wire.c src/flight.c src/keys.c src/handshake.c src/state.c src/session.c src/admission.c
+SRC := src/bytes.c src/tuple.c src/wire.c src/flight.c src/keys.c src/handshake.c src/state.c src/session.c src/admission.c src/link.c
 BACKEND := src/backend_awslc.c
 HDR := include/mesh/mesh.h include/mesh/crypto.h src/internal.h
 
@@ -36,7 +36,7 @@ WP_PAR ?= 6
 WP_FCT ?=
 WP_EXTRA ?=
 
-.PHONY: all lib awslc test prove smoke symbolic clean
+.PHONY: all lib awslc test demo prove smoke symbolic clean
 
 all: lib
 
@@ -70,6 +70,20 @@ test: $(SRC) $(BACKEND) $(HDR) tests/test_mesh.c $(AWSLC)/crypto/libcrypto.a | $
 		-fsanitize-undefined-trap-on-error -o $(BUILD)/test_mesh \
 		tests/test_mesh.c $(SRC) $(BACKEND) $(CRYPTO_LIBS)
 	$(BUILD)/test_mesh
+
+# Two processes on the loopback interface connect and exchange a message.
+DEMO_PORT_A ?= 47611
+DEMO_PORT_B ?= 47612
+
+$(BUILD)/mesh-demo: $(SRC) $(BACKEND) $(HDR) tools/mesh-demo.c $(AWSLC)/crypto/libcrypto.a | $(BUILD)/tmp
+	$(CC) $(CFLAGS) $(CRYPTO_CFLAGS) -o $@ tools/mesh-demo.c $(SRC) $(BACKEND) $(CRYPTO_LIBS)
+
+demo: $(BUILD)/mesh-demo
+	rm -rf $(BUILD)/demo && mkdir -p $(BUILD)/demo
+	cd $(BUILD)/demo && ../mesh-demo keygen one && ../mesh-demo keygen two
+	cd $(BUILD)/demo && { ../mesh-demo run one two.pub $(DEMO_PORT_A) 127.0.0.1 $(DEMO_PORT_B) & \
+		../mesh-demo run two one.pub $(DEMO_PORT_B) 127.0.0.1 $(DEMO_PORT_A); second=$$?; \
+		wait $$!; first=$$?; [ $$first -eq 0 ] && [ $$second -eq 0 ]; }
 
 prove: | $(BUILD)/tmp
 	frama-c -cpp-extra-args="-Iinclude" $(SRC) \

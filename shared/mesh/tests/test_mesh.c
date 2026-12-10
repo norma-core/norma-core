@@ -1026,6 +1026,224 @@ static void test_retransmit(void)
     CHECK(timer.next == UINT64_MAX && timer.wait == UINT64_MAX);
 }
 
+/* Two links and the network between them, in memory. It can drop every
+   n-th datagram or a fixed share of them, in both directions. */
+typedef struct {
+    mesh_node node[2];
+    mesh_link *link[2];
+    uint8_t path[2][MESH_PATH_MAX_SIZE]; /* the route as each side sees it */
+    uint32_t path_len[2];
+    uint32_t sent, dropped, connected[2], floors, data[2];
+    uint32_t lose_every; /* 0: nothing is lost; 1: everything */
+    uint32_t lose_percent, chance;
+    uint8_t last[2][MESH_RECORD_MAX_PLAINTEXT];
+    uint32_t last_len[2];
+} net;
+
+static void deliver(net *w, int to, const uint8_t *d, uint32_t len, uint64_t now);
+
+/* Sends everything `from` has to send right now. */
+static void drain(net *w, int from, uint64_t now)
+{
+    uint8_t out[MESH_UDP_CAP];
+    uint32_t n = 0;
+
+    for (int guard = 0; guard < 64; guard++) {
+        if (mesh_link_poll(w->link[from], out, &n, now) != MESH_OK) {
+            return;
+        }
+        CHECK(n >= 1 && n <= MESH_UDP_CAP);
+        deliver(w, 1 - from, out, n, now);
+    }
+    CHECK(0); /* a link must not send without bound */
+}
+
+static void deliver(net *w, int to, const uint8_t *d, uint32_t len, uint64_t now)
+{
+    uint8_t pt[MESH_RECORD_MAX_PLAINTEXT], reply[160], event = 9;
+    uint32_t pt_len = 9, reply_len = 9;
+
+    w->sent++;
+    w->chance = w->chance * 1103515245u + 12345u;
+    if ((w->lose_every && w->sent % w->lose_every == 0) ||
+        (w->chance >> 16) % 100 < w->lose_percent) {
+        w->dropped++;
+        return;
+    }
+    (void)mesh_link_receive(&w->node[to], w->link[to], d, len, w->path[to], w->path_len[to],
+                            pt, sizeof pt, &pt_len, reply, &reply_len, &event, now);
+    CHECK(event <= 3 && (reply_len == 0 || reply_len == 160) && reply_len <= len);
+    if (event == MESH_LINK_CONNECTED) {
+        w->connected[to]++;
+    } else if (event == MESH_LINK_FLOOR) {
+        w->floors++;
+    } else if (event == MESH_LINK_DATA) {
+        w->data[to]++;
+        memcpy(w->last[to], pt, pt_len);
+        w->last_len[to] = pt_len;
+    }
+    if (reply_len) {
+        deliver(w, 1 - to, reply, reply_len, now);
+    }
+}
+
+/* Lets time pass in steps of 50 ms, each side sending what is due. */
+static void run(net *w, uint64_t *now, uint64_t ms)
+{
+    for (uint64_t end = *now + ms; *now < end; *now += 50) {
+        drain(w, 0, *now);
+        drain(w, 1, *now);
+    }
+}
+
+static void test_link(void)
+{
+    static mesh_link la, lb;
+    static net w;
+    static uint8_t pk1[MESH_PK_SIZE], pk2[MESH_PK_SIZE];
+    uint8_t seed1[32], seed2[32], socket_id[16], boot_a[32], boot_b[32];
+    uint8_t addr_a[4] = {192, 0, 2, 1}, addr_b[4] = {198, 51, 100, 9};
+    uint8_t other[MESH_PATH_MAX_SIZE], out[MESH_UDP_CAP];
+    uint8_t data[20] = {1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6, 0, 1, 'p', 'a', 'c', 'k', 'e', 't'};
+    const uint8_t *seed_a, *seed_b, *pk_a, *pk_b;
+    mesh_pair one;
+    uint32_t n = 0, other_len = 0;
+    uint64_t now = 1000, seq;
+
+    fill(seed1, 32, 27); fill(seed2, 32, 28); fill(socket_id, 16, 1);
+    fill(boot_a, 32, 3); fill(boot_b, 32, 4);
+    CHECK(mesh_crypto_sign_public_key(pk1, seed1) == MESH_OK);
+    CHECK(mesh_crypto_sign_public_key(pk2, seed2) == MESH_OK);
+    CHECK(mesh_pair_init(&one, pk1, pk2) == MESH_OK);
+    if (one.local_is_a) {
+        seed_a = seed1; seed_b = seed2; pk_a = pk1; pk_b = pk2;
+    } else {
+        seed_a = seed2; seed_b = seed1; pk_a = pk2; pk_b = pk1;
+    }
+    memset(&w, 0, sizeof w);
+    w.link[0] = &la;
+    w.link[1] = &lb;
+    mesh_node_init(&w.node[0], pk_a, boot_a, 64, 10, 1000, now);
+    mesh_node_init(&w.node[1], pk_b, boot_b, 64, 10, 1000, now);
+    CHECK(mesh_link_init(&la, seed_a, pk_a, pk_a, 1) == MESH_REJECT);
+    CHECK(mesh_link_init(&la, seed_a, pk_a, pk_b, 1) == MESH_OK);
+    CHECK(mesh_link_init(&lb, seed_b, pk_b, pk_a, 1) == MESH_OK);
+    CHECK(la.local_is_a == 1 && lb.local_is_a == 0);
+    CHECK(mesh_path_encode(w.path[0], &w.path_len[0], socket_id, 1, 4, addr_a, 6000, addr_b,
+                           7000, NULL, 0) == MESH_OK);
+    CHECK(mesh_path_encode(w.path[1], &w.path_len[1], socket_id, 1, 4, addr_b, 7000, addr_a,
+                           6000, NULL, 0) == MESH_OK);
+    CHECK(mesh_path_encode(other, &other_len, socket_id, 1, 4, addr_b, 7000, addr_a, 6001,
+                           NULL, 0) == MESH_OK);
+
+    /* Nothing to send or to seal before a connection; B never starts one. */
+    CHECK(mesh_link_poll(&la, out, &n, now) == MESH_REJECT);
+    CHECK(mesh_link_send(&la, out, sizeof out, &n, data, sizeof data, now) == MESH_REJECT);
+    CHECK(mesh_link_connect_due(&la, now) == 1 && mesh_link_connect_due(&lb, now) == 0);
+    CHECK(mesh_link_connect(&lb, 1, w.path[1], w.path_len[1], now) == MESH_REJECT);
+
+    /* A clean network: one pass connects both sides. */
+    CHECK(mesh_link_connect(&la, 1, w.path[0], w.path_len[0], now) == MESH_OK);
+    CHECK(mesh_link_connect_due(&la, now) == 0);
+    run(&w, &now, 200);
+    CHECK(w.connected[0] == 1 && w.connected[1] == 1 && w.floors == 1);
+    CHECK(w.sent == 1 + 1 + 5 + 5 + 4 + 1 + 1 + 1); /* probe, cookie, M1..M4, READY, READY_ACK */
+    CHECK(la.phase == MESH_LINK_IDLE && lb.phase == MESH_LINK_IDLE && lb.floor == 2);
+    CHECK(la.session.confirmed == 1 && mesh_link_connect_due(&la, now) == 0);
+    CHECK(la.init.state == MESH_HS_IDLE && lb.resp.state == MESH_HS_IDLE);
+    run(&w, &now, 2000);
+    CHECK(w.sent == 19); /* and then silence */
+
+    CHECK(mesh_link_send(&la, out, sizeof out, &n, data, sizeof data, now) == MESH_OK);
+    deliver(&w, 1, out, n, now);
+    CHECK(w.data[1] == 1 && w.last_len[1] == sizeof data && memcmp(w.last[1], data, sizeof data) == 0);
+    deliver(&w, 1, out, n, now); /* replayed */
+    CHECK(w.data[1] == 1);
+    CHECK(mesh_link_send(&lb, out, sizeof out, &n, data, sizeof data, now) == MESH_OK);
+    deliver(&w, 0, out, n, now);
+    CHECK(w.data[0] == 1);
+
+    /* Rekey over a network that loses every third datagram. The old session
+       keeps working until the new one is in use. */
+    CHECK(mesh_link_connect(&la, 1, w.path[0], w.path_len[0], now) == MESH_OK);
+    run(&w, &now, 100); /* the sequence was used before: B refuses it */
+    CHECK(w.connected[1] == 1 && w.floors == 1);
+    /* One datagram in five is lost. A flight is resent a few times; when
+       that is not enough the attempt ends and the caller starts another. */
+    w.lose_percent = 20;
+    w.chance = 7;
+    w.sent = 0;
+    for (seq = 2; seq < 12 && w.connected[1] < 2; seq++) {
+        CHECK(mesh_link_connect(&la, seq, w.path[0], w.path_len[0], now) == MESH_OK);
+        run(&w, &now, MESH_ATTEMPT_MS + 100);
+        CHECK(la.phase == MESH_LINK_IDLE);
+    }
+    CHECK(w.dropped > 5);
+    CHECK(w.connected[0] == 2 && w.connected[1] == 2 && lb.floor == la.session.activated + 1);
+    CHECK(lb.phase == MESH_LINK_IDLE && la.session.confirmed == 1);
+    w.lose_percent = 0;
+    CHECK(mesh_link_send(&la, out, sizeof out, &n, data, sizeof data, now) == MESH_OK);
+    deliver(&w, 1, out, n, now);
+    CHECK(w.data[1] == 2);
+
+    /* A network that delivers nothing: A gives up at the deadline, wipes the
+       attempt and may start again; it sent a bounded number of probes. */
+    w.lose_every = 1;
+    w.sent = 0;
+    CHECK(mesh_link_connect(&la, seq, w.path[0], w.path_len[0], now) == MESH_OK);
+    run(&w, &now, MESH_ATTEMPT_MS - 50);
+    CHECK(la.phase == MESH_LINK_PROBING && w.sent == MESH_FLIGHT_SENDS);
+    run(&w, &now, 100);
+    CHECK(la.phase == MESH_LINK_IDLE && la.init.state == MESH_HS_IDLE);
+    CHECK(w.connected[0] == 2);
+    w.lose_every = 0;
+
+    /* Datagrams from another route do not move a pending attempt. */
+    CHECK(mesh_link_connect(&la, seq + 1, w.path[0], w.path_len[0], now) == MESH_OK);
+    {
+        uint8_t pt[MESH_RECORD_MAX_PLAINTEXT], reply[160], cookie[160], event = 0;
+        uint32_t pt_len = 0, reply_len = 0;
+
+        CHECK(mesh_link_poll(&la, out, &n, now) == MESH_OK && n == 160);
+        /* B answers a probe from the other route with a cookie for that route. */
+        CHECK(mesh_link_receive(&w.node[1], &lb, out, n, other, other_len, pt, sizeof pt,
+                                &pt_len, cookie, &reply_len, &event, now) == MESH_OK);
+        CHECK(reply_len == 160);
+        /* A refuses a cookie that arrives on a route it did not use. */
+        CHECK(mesh_link_receive(&w.node[0], &la, cookie, 160, other, other_len, pt, sizeof pt,
+                                &pt_len, reply, &reply_len, &event, now) == MESH_REJECT);
+        CHECK(la.phase == MESH_LINK_PROBING);
+        /* It takes it on its own route, and then B refuses the fragments,
+           because that cookie was made for the other one. */
+        CHECK(mesh_link_receive(&w.node[0], &la, cookie, 160, w.path[0], w.path_len[0], pt,
+                                sizeof pt, &pt_len, reply, &reply_len, &event, now) == MESH_OK);
+        CHECK(mesh_link_poll(&la, out, &n, now) == MESH_OK && n == 1172);
+        CHECK(mesh_link_receive(&w.node[1], &lb, out, n, w.path[1], w.path_len[1], pt,
+                                sizeof pt, &pt_len, reply, &reply_len, &event, now) == MESH_REJECT);
+        CHECK(lb.phase == MESH_LINK_IDLE && lb.in.active == 0);
+        /* Garbage and a probe sent to A are dropped. */
+        memset(out, 0xaa, sizeof out);
+        CHECK(mesh_link_receive(&w.node[1], &lb, out, 300, w.path[1], w.path_len[1], pt,
+                                sizeof pt, &pt_len, reply, &reply_len, &event, now) == MESH_REJECT);
+        mesh_probe_encode(out, la.init.na, la.out_commitment);
+        CHECK(mesh_link_receive(&w.node[0], &la, out, 160, w.path[0], w.path_len[0], pt,
+                                sizeof pt, &pt_len, reply, &reply_len, &event, now) == MESH_REJECT);
+        CHECK(reply_len == 0);
+    }
+
+    /* The work budget: a B with one unit answers one probe and no more. */
+    mesh_node_init(&w.node[1], pk_b, boot_b, 1, 100000, 1000, now);
+    CHECK(mesh_link_connect(&la, seq + 2, w.path[0], w.path_len[0], now) == MESH_OK);
+    w.sent = 0;
+    run(&w, &now, 1000);
+    CHECK(la.phase == MESH_LINK_HANDSHAKE && lb.phase == MESH_LINK_IDLE && w.connected[1] == 2);
+
+    mesh_link_wipe(&la);
+    mesh_link_wipe(&lb);
+    CHECK(la.phase == MESH_LINK_IDLE && la.session.current == MESH_NO_SLOT);
+    CHECK(mesh_link_send(&la, out, sizeof out, &n, data, sizeof data, now) == MESH_REJECT);
+}
+
 int main(void)
 {
     test_derive();
@@ -1036,6 +1254,7 @@ int main(void)
     test_admission();
     test_wire();
     test_retransmit();
+    test_link();
     printf("%u checks passed\n", checks);
     return 0;
 }

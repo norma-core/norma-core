@@ -1,0 +1,1064 @@
+#include "internal.h"
+#include "mesh/crypto.h"
+
+/*@ assigns \nothing;
+    ensures \result >= now; */
+static uint64_t mesh_after(uint64_t now, uint64_t ms)
+{
+    return now > UINT64_MAX - ms ? UINT64_MAX : now + ms;
+}
+
+void mesh_node_init(mesh_node *n, const uint8_t *local_pk,
+                    const uint8_t *boot_id, uint32_t work_capacity,
+                    uint64_t work_interval_ms, uint64_t failure_limit,
+                    uint64_t now)
+{
+    mesh_identity(n->node_id, local_pk);
+    mesh_copy(n->boot_id, boot_id, MESH_BOOT_ID_SIZE);
+    mesh_cookie_keys_init(&n->cookies);
+    mesh_bucket_init(&n->work, work_capacity, work_interval_ms, now);
+    mesh_aggregate_init(&n->failures, failure_limit);
+}
+
+/* The helpers below each do one thing to a link that is well-formed and
+   leave it well-formed. They exist so that the larger functions are chains
+   of calls whose contracts carry that fact. */
+
+/*@ requires mesh_node_valid(n) && mesh_link_valid(l) && \valid(p);
+    requires \separated(p, n) && \separated(p, l);
+    assigns *p;
+    ensures mesh_node_valid(n) && mesh_link_valid(l) && *p == v; */
+static void mesh_link_put8(const mesh_node *n, const mesh_link *l, uint8_t *p,
+                           uint8_t v)
+{
+    (void)n;
+    (void)l;
+    *p = v;
+}
+
+/*@ requires mesh_node_valid(n) && mesh_link_valid(l) && \valid(p);
+    requires \separated(p, n) && \separated(p, l);
+    assigns *p;
+    ensures mesh_node_valid(n) && mesh_link_valid(l) && *p == v; */
+static void mesh_link_put32(const mesh_node *n, const mesh_link *l,
+                            uint32_t *p, uint32_t v)
+{
+    (void)n;
+    (void)l;
+    *p = v;
+}
+
+/*@ requires mesh_node_valid(n) && mesh_link_valid(l) && \valid(p);
+    requires \separated(p, n) && \separated(p, l);
+    assigns *p;
+    ensures mesh_node_valid(n) && mesh_link_valid(l) && *p == v; */
+static void mesh_link_put64(const mesh_node *n, const mesh_link *l,
+                            uint64_t *p, uint64_t v)
+{
+    (void)n;
+    (void)l;
+    *p = v;
+}
+
+/*@ requires mesh_link_valid(l) && \valid(p) && \separated(p, l);
+    assigns *p;
+    ensures mesh_link_valid(l) && *p == v; */
+static void mesh_link_written(const mesh_link *l, uint32_t *p, uint32_t v)
+{
+    (void)l;
+    *p = v;
+}
+
+/* Takes one unit of work. */
+/*@ requires mesh_node_valid(n) && mesh_link_valid(l) && \separated(n, l);
+    assigns n->work;
+    ensures mesh_node_valid(n) && mesh_link_valid(l);
+    ensures \result == MESH_OK || \result == MESH_REJECT; */
+static mesh_status mesh_link_pay(mesh_node *n, const mesh_link *l, uint64_t now)
+{
+    (void)l;
+    return mesh_bucket_take(&n->work, now);
+}
+
+/*@ requires mesh_link_valid(l);
+    assigns l->timer;
+    ensures mesh_link_valid(l);
+    ensures \result == MESH_OK || \result == MESH_REJECT; */
+static mesh_status mesh_link_timer_due(mesh_link *l, uint64_t now)
+{
+    return mesh_retry_due(&l->timer, now);
+}
+
+/*@ requires mesh_link_valid(l);
+    assigns l->ready;
+    ensures mesh_link_valid(l);
+    ensures \result == MESH_OK || \result == MESH_REJECT; */
+static mesh_status mesh_link_ready_due(mesh_link *l, uint64_t now)
+{
+    return mesh_retry_due(&l->ready, now);
+}
+
+/*@ requires mesh_link_valid(l) && v <= 1;
+    assigns l->ack_due;
+    ensures mesh_link_valid(l) && l->ack_due == v; */
+static void mesh_link_owe_ack(mesh_link *l, uint8_t v)
+{
+    l->ack_due = v;
+}
+
+/* Sends the flight being sent once more from its first fragment. */
+/*@ requires mesh_link_valid(l);
+    assigns l->out_index;
+    ensures mesh_link_valid(l) && l->out_index == 0; */
+static void mesh_link_rewind(mesh_link *l)
+{
+    l->out_index = 0;
+}
+
+/*@ requires mesh_link_valid(l);
+    assigns l->in;
+    ensures mesh_link_valid(l) && l->in.active == 0; */
+static void mesh_link_clear_in(mesh_link *l)
+{
+    mesh_assembly_reset(&l->in);
+}
+
+/* Records when and under which sequence the pending attempt began. */
+/*@ requires mesh_link_valid(l) && phase <= 2;
+    assigns l->seq, l->floor, l->started, l->deadline, l->phase;
+    ensures mesh_link_valid(l) && l->phase == phase; */
+static void mesh_link_begin(mesh_link *l, uint64_t seq, uint64_t floor,
+                            uint8_t phase, uint64_t now)
+{
+    l->seq = seq;
+    l->floor = floor;
+    l->started = now;
+    l->deadline = mesh_after(now, MESH_ATTEMPT_MS);
+    l->phase = phase;
+}
+
+/* A control record with no payload on the current session. */
+/*@ requires mesh_link_valid(l);
+    requires \valid(out + (0 .. MESH_UDP_CAP - 1));
+    requires \valid(written);
+    requires \separated(l, out + (0 .. MESH_UDP_CAP - 1));
+    requires \separated(l, written);
+    requires \separated(written, out + (0 .. MESH_UDP_CAP - 1));
+    assigns l->session, out[0 .. MESH_UDP_CAP - 1], *written;
+    ensures mesh_link_valid(l);
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures \result == MESH_OK ==> *written == MESH_RECORD_OVERHEAD; */
+static mesh_status mesh_link_seal(mesh_link *l, uint8_t *out, uint32_t *written,
+                                  uint8_t type, uint64_t now)
+{
+    uint8_t none[1] = {0};
+
+    return mesh_session_seal(&l->session, out, MESH_UDP_CAP, written, type,
+                             none, 0, now);
+}
+
+/*@ requires mesh_link_valid(l);
+    requires \valid(out + (0 .. MESH_PROBE_SIZE - 1));
+    requires \separated(l, out + (0 .. MESH_PROBE_SIZE - 1));
+    assigns out[0 .. MESH_PROBE_SIZE - 1];
+    ensures mesh_link_valid(l); */
+static void mesh_link_probe(const mesh_link *l, uint8_t *out)
+{
+    mesh_probe_encode(out, l->init.na, l->out_commitment);
+}
+
+/* Ends the pending attempt, if any. Sessions are not touched. */
+/*@ requires mesh_link_valid(l);
+    assigns l->init, l->resp, l->in, l->phase, l->out_flight, l->out_index,
+            l->out_count, l->generation[0 .. 7], l->tag[0 .. 47];
+    ensures mesh_link_valid(l) && l->phase == 0 && l->out_flight == 0;
+    ensures l->init.state == MESH_HS_IDLE && l->resp.state == MESH_HS_IDLE; */
+static void mesh_link_abandon(mesh_link *l)
+{
+    mesh_initiator_wipe(&l->init);
+    mesh_responder_wipe(&l->resp);
+    mesh_assembly_reset(&l->in);
+    mesh_crypto_wipe(l->generation, MESH_GENERATION_SIZE);
+    mesh_crypto_wipe(l->tag, MESH_HASH_SIZE);
+    l->phase = MESH_LINK_IDLE;
+    l->out_flight = 0;
+    l->out_index = 0;
+    l->out_count = 0;
+}
+
+mesh_status mesh_link_init(mesh_link *l, const uint8_t *seed,
+                           const uint8_t *local_pk, const uint8_t *peer_pk,
+                           uint64_t floor)
+{
+    if (mesh_pair_init(&l->pair, local_pk, peer_pk) != MESH_OK) {
+        return MESH_REJECT;
+    }
+    l->local_is_a = l->pair.local_is_a;
+    mesh_copy(l->seed, seed, MESH_SEED_SIZE);
+    mesh_copy(l->peer_pk, peer_pk, MESH_PK_SIZE);
+    l->ack_due = 0;
+    l->path_len = 0;
+    l->seq = 0;
+    l->floor = floor;
+    l->started = 0;
+    l->deadline = 0;
+    l->out_index = 0;
+    l->out_count = 0;
+    mesh_retry_start(&l->timer, 0, 1, 0);
+    mesh_retry_start(&l->ready, 0, 1, 0);
+    mesh_assembly_reset(&l->in);
+    mesh_session_init(&l->session, l->local_is_a);
+    l->phase = MESH_LINK_IDLE;
+    l->out_flight = 0;
+    /*@ assert mesh_link_valid(l); */
+    mesh_link_abandon(l);
+    return MESH_OK;
+}
+
+void mesh_link_wipe(mesh_link *l)
+{
+    mesh_link_abandon(l);
+    mesh_crypto_wipe(l->seed, MESH_SEED_SIZE);
+    mesh_session_init(&l->session, l->local_is_a);
+    l->ack_due = 0;
+}
+
+/* Remembers the route of the pending attempt. */
+/*@ requires mesh_link_valid(l);
+    requires 1 <= path_len <= MESH_PATH_MAX_SIZE;
+    requires \valid_read(path + (0 .. path_len - 1));
+    requires \separated(l, path + (0 .. path_len - 1));
+    assigns l->path[0 .. MESH_PATH_MAX_SIZE - 1], l->path_len;
+    ensures mesh_link_valid(l); */
+static void mesh_link_set_path(mesh_link *l, const uint8_t *path,
+                               uint32_t path_len)
+{
+    mesh_copy(l->path, path, path_len);
+    l->path_len = path_len;
+}
+
+/*@ requires mesh_link_valid(l);
+    requires 1 <= path_len <= MESH_PATH_MAX_SIZE;
+    requires \valid_read(path + (0 .. path_len - 1));
+    assigns \nothing;
+    ensures \result == 0 || \result == 1; */
+static int mesh_link_same_path(const mesh_link *l, const uint8_t *path,
+                               uint32_t path_len)
+{
+    if (path_len != l->path_len) {
+        return 0;
+    }
+    return mesh_equal(path, l->path, path_len) ? 1 : 0;
+}
+
+/* Makes `flight` the one being sent, starting with its first fragment. */
+/*@ requires mesh_link_valid(l);
+    requires 1 <= flight <= 4;
+    assigns l->out_commitment[0 .. 47], l->out_flight, l->out_index,
+            l->out_count;
+    ensures mesh_link_valid(l) && l->out_flight == flight; */
+static void mesh_link_out(mesh_link *l, uint8_t flight)
+{
+    uint8_t count;
+
+    if (flight == 1) {
+        mesh_flight_commitment(l->out_commitment, 1, l->init.m1, MESH_M1_SIZE);
+        count = 5;
+    } else if (flight == 2) {
+        mesh_flight_commitment(l->out_commitment, 2, l->resp.m2, MESH_M2_SIZE);
+        count = 5;
+    } else if (flight == 3) {
+        mesh_flight_commitment(l->out_commitment, 3, l->init.m3, MESH_M3_SIZE);
+        count = 4;
+    } else {
+        mesh_flight_commitment(l->out_commitment, 4, l->resp.m4, MESH_M4_SIZE);
+        count = 1;
+    }
+    l->out_flight = flight;
+    l->out_count = count;
+    l->out_index = 0;
+}
+
+/* Side A: arms the resend timer for the flight just queued. The first send
+   is the one that happens now. */
+/*@ requires mesh_link_valid(l);
+    assigns l->timer;
+    ensures mesh_link_valid(l); */
+static void mesh_link_arm(mesh_link *l, uint64_t now)
+{
+    mesh_retry_start(&l->timer, now, MESH_FLIGHT_WAIT_MS, l->deadline);
+    (void)mesh_retry_due(&l->timer, now);
+}
+
+mesh_status mesh_link_connect(mesh_link *l, uint64_t seq, const uint8_t *path,
+                              uint32_t path_len, uint64_t now)
+{
+    mesh_link_abandon(l);
+    if (l->local_is_a != 1 ||
+        mesh_initiator_start(&l->init, &l->pair, l->seed, seq) != MESH_OK) {
+        /*@ assert mesh_session_valid(&l->session); */
+        /*@ assert mesh_assembly_valid(&l->in); */
+        /*@ assert mesh_retry_valid(&l->timer) && mesh_retry_valid(&l->ready); */
+        return MESH_REJECT;
+    }
+    /*@ assert mesh_link_valid(l); */
+    mesh_link_set_path(l, path, path_len);
+    mesh_link_begin(l, seq, l->floor, MESH_LINK_PROBING, now);
+    mesh_flight_commitment(l->out_commitment, 1, l->init.m1, MESH_M1_SIZE);
+    mesh_retry_start(&l->timer, now, MESH_FLIGHT_WAIT_MS, l->deadline);
+    /*@ assert mesh_session_valid(&l->session); */
+    /*@ assert mesh_assembly_valid(&l->in); */
+    /*@ assert mesh_retry_valid(&l->timer) && mesh_retry_valid(&l->ready); */
+    return MESH_OK;
+}
+
+int mesh_link_connect_due(const mesh_link *l, uint64_t now)
+{
+    if (l->local_is_a != 1 || l->phase != MESH_LINK_IDLE) {
+        return 0;
+    }
+    return mesh_session_rekey_due(&l->session, now);
+}
+
+/* Writes fragment out_index of the flight being sent and moves on. */
+/*@ requires mesh_link_valid(l);
+    requires 1 <= l->out_flight <= 4 && l->out_index < l->out_count;
+    requires \valid(out + (0 .. MESH_UDP_CAP - 1));
+    requires \valid(written);
+    requires \separated(l, out + (0 .. MESH_UDP_CAP - 1));
+    requires \separated(l, written);
+    requires \separated(written, out + (0 .. MESH_UDP_CAP - 1));
+    assigns l->out_index, out[0 .. MESH_UDP_CAP - 1], *written;
+    ensures mesh_link_valid(l);
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures \result == MESH_OK ==> 1 <= *written <= MESH_UDP_CAP; */
+static mesh_status mesh_link_emit(mesh_link *l, uint8_t *out,
+                                  uint32_t *written)
+{
+    mesh_status status;
+    uint8_t index = l->out_index;
+
+    if (l->out_flight == 1) {
+        status = mesh_fragment_encode(out, written, 1, index, l->init.m1,
+                                      MESH_M1_SIZE, l->init.na,
+                                      l->out_commitment, l->generation, l->tag);
+    } else if (l->out_flight == 2) {
+        status = mesh_fragment_encode(out, written, 2, index, l->resp.m2,
+                                      MESH_M2_SIZE, l->resp.na,
+                                      l->out_commitment, l->generation, l->tag);
+    } else if (l->out_flight == 3) {
+        status = mesh_fragment_encode(out, written, 3, index, l->init.m3,
+                                      MESH_M3_SIZE, l->init.na,
+                                      l->out_commitment, l->generation, l->tag);
+    } else {
+        status = mesh_fragment_encode(out, written, 4, index, l->resp.m4,
+                                      MESH_M4_SIZE, l->resp.na,
+                                      l->out_commitment, l->generation, l->tag);
+    }
+    /*@ assert mesh_session_valid(&l->session); */
+    /*@ assert mesh_assembly_valid(&l->in); */
+    /*@ assert mesh_retry_valid(&l->timer) && mesh_retry_valid(&l->ready); */
+    l->out_index = (uint8_t)(index + 1);
+    /*@ assert mesh_session_valid(&l->session); */
+    /*@ assert mesh_assembly_valid(&l->in); */
+    /*@ assert mesh_retry_valid(&l->timer) && mesh_retry_valid(&l->ready); */
+    return status;
+}
+
+/* READY_ACK when one is owed, READY while side A waits for the peer. */
+/*@ requires mesh_link_valid(l);
+    requires \valid(out + (0 .. MESH_UDP_CAP - 1));
+    requires \valid(written);
+    requires \separated(l, out + (0 .. MESH_UDP_CAP - 1));
+    requires \separated(l, written);
+    requires \separated(written, out + (0 .. MESH_UDP_CAP - 1));
+    assigns l->ack_due, l->ready, l->session, out[0 .. MESH_UDP_CAP - 1],
+            *written;
+    ensures mesh_link_valid(l);
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures \result == MESH_OK ==> 1 <= *written <= MESH_UDP_CAP; */
+static mesh_status mesh_link_control(mesh_link *l, uint8_t *out,
+                                     uint32_t *written, uint64_t now)
+{
+    if (l->ack_due) {
+        mesh_link_owe_ack(l, 0);
+        if (mesh_link_seal(l, out, written, MESH_RECORD_READY_ACK, now) ==
+            MESH_OK) {
+            return MESH_OK;
+        }
+    }
+    if (l->local_is_a == 1 && l->session.current < MESH_NO_SLOT &&
+        l->session.confirmed == 0 && mesh_link_ready_due(l, now) == MESH_OK) {
+        return mesh_link_seal(l, out, written, MESH_RECORD_READY, now);
+    }
+    return MESH_REJECT;
+}
+
+/* Ends an attempt whose time is up and drops expired sessions. */
+/*@ requires mesh_link_valid(l);
+    assigns *l;
+    ensures mesh_link_valid(l); */
+static void mesh_link_expire(mesh_link *l, uint64_t now)
+{
+    if (l->phase != MESH_LINK_IDLE && now >= l->deadline) {
+        mesh_link_abandon(l);
+    }
+    mesh_session_tick(&l->session, now);
+}
+
+mesh_status mesh_link_poll(mesh_link *l, uint8_t *out, uint32_t *written,
+                           uint64_t now)
+{
+    mesh_link_expire(l, now);
+    if (mesh_link_control(l, out, written, now) == MESH_OK) {
+        return MESH_OK;
+    }
+    if (l->phase == MESH_LINK_PROBING) {
+        if (mesh_link_timer_due(l, now) != MESH_OK) {
+            return MESH_REJECT;
+        }
+        mesh_link_probe(l, out);
+        mesh_link_written(l, written, MESH_PROBE_SIZE);
+        return MESH_OK;
+    }
+    if (l->out_flight == 0) {
+        return MESH_REJECT;
+    }
+    if (l->out_index >= l->out_count) {
+        if (l->local_is_a != 1 || l->out_count == 0 ||
+            mesh_link_timer_due(l, now) != MESH_OK) {
+            return MESH_REJECT;
+        }
+        mesh_link_rewind(l);
+    }
+    return mesh_link_emit(l, out, written);
+}
+
+mesh_status mesh_link_send(mesh_link *l, uint8_t *out, uint32_t cap,
+                           uint32_t *written, const uint8_t *pt,
+                           uint32_t pt_len, uint64_t now)
+{
+    return mesh_session_seal(&l->session, out, cap, written, MESH_RECORD_DATA,
+                             pt, pt_len, now);
+}
+
+/* Rotates the cookie secrets if due and writes the cookie for a probe. */
+/*@ requires mesh_node_valid(n) && mesh_link_valid(l);
+    requires 1 <= path_len <= MESH_PATH_MAX_SIZE;
+    requires \valid_read(d + (0 .. len - 1));
+    requires \valid_read(path + (0 .. path_len - 1));
+    requires \valid(reply + (0 .. 159));
+    requires \separated(n, l);
+    requires \separated(n, reply + (0 .. 159));
+    requires \separated(l, reply + (0 .. 159));
+    requires \separated(reply + (0 .. 159), d + (0 .. len - 1));
+    assigns n->cookies, reply[0 .. 159];
+    ensures mesh_node_valid(n) && mesh_link_valid(l);
+    ensures \result == MESH_OK || \result == MESH_REJECT; */
+static mesh_status mesh_link_cookie(mesh_node *n, const mesh_link *l,
+                                    const uint8_t *d, uint32_t len,
+                                    const uint8_t *path, uint32_t path_len,
+                                    uint8_t *reply, uint64_t now)
+{
+    (void)l;
+    if (mesh_cookie_keys_refresh(&n->cookies, now) != MESH_OK) {
+        return MESH_REJECT;
+    }
+    /*@ assert mesh_node_valid(n); */
+    /*@ assert mesh_session_valid(&l->session); */
+    /*@ assert mesh_assembly_valid(&l->in); */
+    /*@ assert mesh_link_valid(l); */
+    return mesh_cookie_issue(&n->cookies, reply, d, len, n->node_id, n->boot_id,
+                             path, path_len, now);
+}
+
+/* Side B answers a probe with a cookie and keeps nothing. */
+/*@ requires mesh_node_valid(n);
+    requires mesh_link_valid(l);
+    requires 1 <= path_len <= MESH_PATH_MAX_SIZE;
+    requires \valid_read(d + (0 .. len - 1));
+    requires \valid_read(path + (0 .. path_len - 1));
+    requires \valid(reply + (0 .. 159));
+    requires \valid(reply_len);
+    requires \separated(n, reply + (0 .. 159));
+    requires \separated(n, reply_len);
+    requires \separated(reply + (0 .. 159), d + (0 .. len - 1));
+    requires \separated(reply + (0 .. 159), reply_len);
+    requires \separated(n, l);
+    requires \separated(l, reply + (0 .. 159));
+    requires \separated(l, reply_len);
+    assigns n->work, n->cookies, reply[0 .. 159], *reply_len;
+    ensures mesh_node_valid(n) && mesh_link_valid(l);
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures *reply_len == \old(*reply_len) || *reply_len == 160; */
+static mesh_status mesh_link_on_probe(mesh_node *n, const mesh_link *l,
+                                      const uint8_t *d, uint32_t len,
+                                      const uint8_t *path, uint32_t path_len,
+                                      uint8_t *reply, uint32_t *reply_len,
+                                      uint64_t now)
+{
+    if (l->local_is_a != 0 || mesh_link_pay(n, l, now) != MESH_OK ||
+        mesh_link_cookie(n, l, d, len, path, path_len, reply, now) != MESH_OK) {
+        return MESH_REJECT;
+    }
+    mesh_link_put32(n, l, reply_len, MESH_PROBE_SIZE);
+    return MESH_OK;
+}
+
+/* Side A got the cookie for its probe: start sending M1. */
+/*@ requires mesh_link_valid(l);
+    requires 1 <= path_len <= MESH_PATH_MAX_SIZE;
+    requires \valid_read(d + (0 .. len - 1));
+    requires \valid_read(path + (0 .. path_len - 1));
+    requires \separated(l, d + (0 .. len - 1));
+    assigns *l;
+    ensures mesh_link_valid(l);
+    ensures \result == MESH_OK || \result == MESH_REJECT; */
+static mesh_status mesh_link_on_cookie(mesh_link *l, const uint8_t *d,
+                                       uint32_t len, const uint8_t *path,
+                                       uint32_t path_len, uint64_t now)
+{
+    if (l->local_is_a != 1 || l->phase != MESH_LINK_PROBING ||
+        mesh_cookie_check(d, len) != MESH_OK ||
+        !mesh_link_same_path(l, path, path_len) ||
+        !mesh_equal(d + MESH_PROBE_NA_OFFSET, l->init.na, MESH_NONCE_SIZE) ||
+        !mesh_equal(d + MESH_PROBE_COMMITMENT_OFFSET, l->out_commitment,
+                    MESH_HASH_SIZE)) {
+        return MESH_REJECT;
+    }
+    mesh_copy(l->generation, d + MESH_COOKIE_GENERATION_OFFSET,
+              MESH_GENERATION_SIZE);
+    mesh_copy(l->tag, d + MESH_COOKIE_TAG_OFFSET, MESH_HASH_SIZE);
+    l->phase = MESH_LINK_HANDSHAKE;
+    /*@ assert mesh_link_valid(l); */
+    mesh_link_out(l, 1);
+    mesh_link_arm(l, now);
+    return MESH_OK;
+}
+
+/* Adds a fragment that passed admission to the one reassembly of the link,
+   starting it when none is in progress for that flight. */
+/*@ requires mesh_link_valid(l);
+    requires 1 <= flight <= 4;
+    requires MESH_FRAGMENT_HEADER_SIZE <= len;
+    requires \valid_read(d + (0 .. len - 1));
+    requires \separated(l, d + (0 .. len - 1));
+    assigns l->in;
+    ensures mesh_link_valid(l);
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures \result == MESH_OK ==> l->in.active == 1 && l->in.flight == flight; */
+static mesh_status mesh_link_admit(mesh_link *l, const uint8_t *d, uint32_t len,
+                                   uint8_t flight, uint64_t deadline,
+                                   uint64_t now)
+{
+    if (!l->in.active || l->in.complete || now >= l->in.deadline ||
+        l->in.flight != flight) {
+        /* Cannot fail: the flight number is one of the four. */
+        (void)mesh_assembly_start(&l->in, flight, d + MESH_FRAGMENT_NA_OFFSET,
+                                  d + MESH_FRAGMENT_COMMITMENT_OFFSET,
+                                  deadline);
+    }
+    return mesh_assembly_add(&l->in, d, len, now);
+}
+
+/* Side B, a whole M1 that is an exact copy of the one already answered:
+   send the same M2 again. */
+/*@ requires mesh_link_valid(l);
+    assigns *l;
+    ensures mesh_link_valid(l);
+    ensures \result == MESH_OK || \result == MESH_REJECT; */
+static mesh_status mesh_link_m1_repeat(mesh_link *l)
+{
+    uint8_t reply = 0;
+
+    if (mesh_responder_repeat(&l->resp, l->in.data, MESH_M1_SIZE, &reply) !=
+            MESH_OK ||
+        l->out_flight != 2) {
+        return MESH_REJECT;
+    }
+    mesh_link_rewind(l);
+    return MESH_OK;
+}
+
+/* Side B, a whole new M1. On success l->floor has moved and must be stored
+   before M2 leaves. */
+/*@ requires mesh_node_valid(n);
+    requires mesh_link_valid(l);
+    requires 1 <= path_len <= MESH_PATH_MAX_SIZE;
+    requires \valid_read(path + (0 .. path_len - 1));
+    requires \separated(n, l);
+    requires \separated(l, path + (0 .. path_len - 1));
+    assigns n->work, *l;
+    ensures mesh_node_valid(n) && mesh_link_valid(l);
+    ensures \result == MESH_OK || \result == MESH_REJECT; */
+static mesh_status mesh_link_m1_fresh(mesh_node *n, mesh_link *l,
+                                      const uint8_t *path, uint32_t path_len,
+                                      uint64_t now)
+{
+    uint64_t seq = 0;
+
+    if (mesh_link_pay(n, l, now) != MESH_OK) {
+        return MESH_REJECT;
+    }
+    if (mesh_responder_m1(&l->resp, &l->pair, l->seed, l->peer_pk, l->in.data,
+                          MESH_M1_SIZE, l->floor, &seq) != MESH_OK) {
+        /*@ assert mesh_link_valid(l); */
+        mesh_link_abandon(l);
+        return MESH_REJECT;
+    }
+    /*@ assert mesh_link_valid(l); */
+    mesh_link_set_path(l, path, path_len);
+    mesh_link_begin(l, seq, seq + 1, MESH_LINK_HANDSHAKE, now);
+    mesh_link_out(l, 2);
+    return MESH_OK;
+}
+
+/* Side A, a whole M2. */
+/*@ requires mesh_node_valid(n);
+    requires mesh_link_valid(l);
+    requires \separated(n, l);
+    assigns n->work, *l;
+    ensures mesh_node_valid(n) && mesh_link_valid(l);
+    ensures \result == MESH_OK || \result == MESH_REJECT; */
+static mesh_status mesh_link_m2(mesh_node *n, mesh_link *l, uint64_t now)
+{
+    if (mesh_link_pay(n, l, now) != MESH_OK ||
+        mesh_initiator_m2(&l->init, l->seed, l->peer_pk, l->in.data,
+                          MESH_M2_SIZE) != MESH_OK) {
+        /*@ assert mesh_session_valid(&l->session); */
+        /*@ assert mesh_assembly_valid(&l->in); */
+        /*@ assert mesh_retry_valid(&l->timer) && mesh_retry_valid(&l->ready); */
+        /*@ assert mesh_bucket_valid(&n->work); */
+        /*@ assert mesh_aggregate_valid(&n->failures); */
+        return MESH_REJECT;
+    }
+    /*@ assert mesh_link_valid(l); */
+    mesh_crypto_wipe(l->generation, MESH_GENERATION_SIZE);
+    mesh_crypto_wipe(l->tag, MESH_HASH_SIZE);
+    mesh_link_out(l, 3);
+    mesh_link_arm(l, now);
+    /*@ assert mesh_session_valid(&l->session); */
+    /*@ assert mesh_assembly_valid(&l->in); */
+    /*@ assert mesh_retry_valid(&l->timer) && mesh_retry_valid(&l->ready); */
+    /*@ assert mesh_bucket_valid(&n->work); */
+    /*@ assert mesh_aggregate_valid(&n->failures); */
+    return MESH_OK;
+}
+
+/* Side B, a whole M3. */
+/*@ requires mesh_node_valid(n);
+    requires mesh_link_valid(l);
+    requires \separated(n, l);
+    assigns n->work, *l;
+    ensures mesh_node_valid(n) && mesh_link_valid(l);
+    ensures \result == MESH_OK || \result == MESH_REJECT; */
+static mesh_status mesh_link_m3(mesh_node *n, mesh_link *l, uint64_t now)
+{
+    uint8_t reply = 0;
+
+    if (mesh_responder_repeat(&l->resp, l->in.data, MESH_M3_SIZE, &reply) ==
+        MESH_OK) {
+        if (l->out_flight != 4) {
+            return MESH_REJECT;
+        }
+        mesh_link_rewind(l);
+        return MESH_OK;
+    }
+    if (mesh_link_pay(n, l, now) != MESH_OK ||
+        mesh_responder_m3(&l->resp, l->peer_pk, l->in.data, MESH_M3_SIZE) !=
+            MESH_OK) {
+        /*@ assert mesh_session_valid(&l->session); */
+        /*@ assert mesh_assembly_valid(&l->in); */
+        /*@ assert mesh_retry_valid(&l->timer) && mesh_retry_valid(&l->ready); */
+        /*@ assert mesh_bucket_valid(&n->work); */
+        /*@ assert mesh_aggregate_valid(&n->failures); */
+        return MESH_REJECT;
+    }
+    /*@ assert mesh_link_valid(l); */
+    if (mesh_session_install(&l->session, l->resp.sid, l->resp.root, l->seq,
+                             l->started, now) != MESH_OK) {
+        /*@ assert mesh_link_valid(l); */
+        mesh_link_abandon(l);
+        /*@ assert mesh_session_valid(&l->session); */
+        /*@ assert mesh_assembly_valid(&l->in); */
+        /*@ assert mesh_retry_valid(&l->timer) && mesh_retry_valid(&l->ready); */
+        /*@ assert mesh_bucket_valid(&n->work); */
+        /*@ assert mesh_aggregate_valid(&n->failures); */
+        return MESH_REJECT;
+    }
+    /*@ assert mesh_link_valid(l); */
+    mesh_link_out(l, 4);
+    /*@ assert mesh_session_valid(&l->session); */
+    /*@ assert mesh_assembly_valid(&l->in); */
+    /*@ assert mesh_retry_valid(&l->timer) && mesh_retry_valid(&l->ready); */
+    /*@ assert mesh_bucket_valid(&n->work); */
+    /*@ assert mesh_aggregate_valid(&n->failures); */
+    return MESH_OK;
+}
+
+/* Side A, a whole M4: with it the attempt ends, whether or not the session
+   could be installed. */
+/*@ requires mesh_link_valid(l);
+    assigns *l;
+    ensures mesh_link_valid(l);
+    ensures \result == MESH_OK || \result == MESH_REJECT; */
+static mesh_status mesh_link_m4(mesh_link *l, uint64_t now)
+{
+    mesh_status status;
+
+    if (mesh_initiator_m4(&l->init, l->in.data, MESH_M4_SIZE) != MESH_OK) {
+        return MESH_REJECT;
+    }
+    /*@ assert mesh_link_valid(l); */
+    status = mesh_session_install(&l->session, l->init.sid, l->init.root,
+                                  l->seq, l->started, now);
+    /*@ assert mesh_link_valid(l); */
+    if (status == MESH_OK) {
+        mesh_retry_start(&l->ready, now, MESH_READY_WAIT_MS,
+                         mesh_after(now, MESH_ATTEMPT_MS));
+    }
+    /*@ assert mesh_link_valid(l); */
+    mesh_link_abandon(l);
+    return status;
+}
+
+/* 1 when a fragment of `flight` is what the pending attempt waits for. */
+/*@ requires mesh_link_valid(l);
+    requires 2 <= flight <= 4;
+    requires MESH_FRAGMENT_HEADER_SIZE <= len;
+    requires 1 <= path_len <= MESH_PATH_MAX_SIZE;
+    requires \valid_read(d + (0 .. len - 1));
+    requires \valid_read(path + (0 .. path_len - 1));
+    assigns \nothing;
+    ensures \result == 0 || \result == 1; */
+static int mesh_link_expects(const mesh_link *l, uint8_t flight,
+                             const uint8_t *d, uint32_t len,
+                             const uint8_t *path, uint32_t path_len)
+{
+    (void)len;
+    if (l->phase != MESH_LINK_HANDSHAKE ||
+        !mesh_link_same_path(l, path, path_len)) {
+        return 0;
+    }
+    if (flight == 3) {
+        return l->local_is_a == 0 && l->resp.state != MESH_HS_IDLE &&
+               mesh_equal(d + MESH_FRAGMENT_NA_OFFSET, l->resp.na,
+                          MESH_NONCE_SIZE)
+                   ? 1
+                   : 0;
+    }
+    if (l->local_is_a != 1 ||
+        l->init.state != (flight == 2 ? MESH_HS_WAIT_M2 : MESH_HS_WAIT_M4)) {
+        return 0;
+    }
+    return mesh_equal(d + MESH_FRAGMENT_NA_OFFSET, l->init.na, MESH_NONCE_SIZE)
+               ? 1
+               : 0;
+}
+
+/* A whole flight has been reassembled: run the step it belongs to. */
+/*@ requires mesh_node_valid(n);
+    requires mesh_link_valid(l);
+    requires 1 <= flight <= 4;
+    requires 1 <= path_len <= MESH_PATH_MAX_SIZE;
+    requires \valid_read(path + (0 .. path_len - 1));
+    requires \valid(event);
+    requires \separated(n, l);
+    requires \separated(n, event);
+    requires \separated(l, path + (0 .. path_len - 1));
+    requires \separated(l, event);
+    assigns n->work, *l, *event;
+    ensures mesh_node_valid(n) && mesh_link_valid(l);
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures *event == \old(*event) || *event == MESH_LINK_FLOOR ||
+      *event == MESH_LINK_CONNECTED; */
+static mesh_status mesh_link_complete(mesh_node *n, mesh_link *l,
+                                      uint8_t flight, const uint8_t *path,
+                                      uint32_t path_len, uint8_t *event,
+                                      uint64_t now)
+{
+    mesh_status status;
+
+    if (flight == 1) {
+        status = mesh_link_m1_repeat(l);
+        if (status != MESH_OK) {
+            status = mesh_link_m1_fresh(n, l, path, path_len, now);
+            if (status == MESH_OK) {
+                mesh_link_put8(n, l, event, MESH_LINK_FLOOR);
+            }
+        }
+    } else if (flight == 2) {
+        status = mesh_link_m2(n, l, now);
+    } else if (flight == 3) {
+        status = mesh_link_m3(n, l, now);
+    } else {
+        status = mesh_link_m4(l, now);
+        if (status == MESH_OK) {
+            mesh_link_put8(n, l, event, MESH_LINK_CONNECTED);
+        }
+    }
+    mesh_link_clear_in(l);
+    return status;
+}
+
+/*@ requires mesh_node_valid(n) && mesh_link_valid(l) && \separated(n, l);
+    assigns l->init, l->resp, l->in, l->phase, l->out_flight, l->out_index,
+            l->out_count, l->generation[0 .. 7], l->tag[0 .. 47];
+    ensures mesh_node_valid(n) && mesh_link_valid(l); */
+static void mesh_link_abandon_beside(const mesh_node *n, mesh_link *l)
+{
+    (void)n;
+    mesh_link_abandon(l);
+}
+
+/*@ requires mesh_node_valid(n) && mesh_link_valid(l) && \separated(n, l);
+    assigns l->ack_due;
+    ensures mesh_node_valid(n) && mesh_link_valid(l); */
+static void mesh_link_owe_ack_beside(const mesh_node *n, mesh_link *l)
+{
+    (void)n;
+    mesh_link_owe_ack(l, 1);
+}
+
+/*@ requires mesh_node_valid(n) && mesh_link_valid(l) && \separated(n, l);
+    requires 1 <= flight <= 4;
+    requires MESH_FRAGMENT_HEADER_SIZE <= len;
+    requires \valid_read(d + (0 .. len - 1));
+    requires \separated(l, d + (0 .. len - 1));
+    assigns l->in;
+    ensures mesh_node_valid(n) && mesh_link_valid(l);
+    ensures \result == MESH_OK || \result == MESH_REJECT; */
+static mesh_status mesh_link_admit_beside(const mesh_node *n, mesh_link *l,
+                                          const uint8_t *d, uint32_t len,
+                                          uint8_t flight, uint64_t deadline,
+                                          uint64_t now)
+{
+    (void)n;
+    return mesh_link_admit(l, d, len, flight, deadline, now);
+}
+
+/* Decides whether a fragment may enter the reassembly: an M1 needs a cookie
+   for this route, any other flight a pending attempt that waits for it.
+   Gives the flight number and the deadline its reassembly would get. */
+/*@ requires mesh_node_valid(n);
+    requires mesh_link_valid(l);
+    requires 1 <= path_len <= MESH_PATH_MAX_SIZE;
+    requires \valid_read(d + (0 .. len - 1));
+    requires \valid_read(path + (0 .. path_len - 1));
+    requires \valid(flight);
+    requires \valid(deadline);
+    requires \separated(n, l);
+    requires \separated(n, flight);
+    requires \separated(n, deadline);
+    requires \separated(l, flight);
+    requires \separated(l, deadline);
+    requires \separated(flight, deadline);
+    assigns n->work, *flight, *deadline;
+    ensures mesh_node_valid(n);
+    ensures mesh_link_valid(l);
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures \result == MESH_OK ==>
+      1 <= *flight <= 4 && MESH_FRAGMENT_HEADER_SIZE <= len; */
+static mesh_status mesh_link_gate(mesh_node *n, const mesh_link *l,
+                                  const uint8_t *d, uint32_t len,
+                                  const uint8_t *path, uint32_t path_len,
+                                  uint8_t *flight, uint64_t *deadline,
+                                  uint64_t now)
+{
+    uint8_t number;
+
+    /* Only the flight number is read here; the reassembly checks the whole
+       header before it uses a byte of the fragment. */
+    if (len < MESH_FRAGMENT_HEADER_SIZE || d[5] < 1 || d[5] > 4) {
+        return MESH_REJECT;
+    }
+    number = d[5];
+    mesh_link_put8(n, l, flight, number);
+    if (number == 1) {
+        /* The cookie check itself is paid for. */
+        mesh_link_put64(n, l, deadline, mesh_after(now, MESH_ASSEMBLY_MS));
+        if (l->local_is_a != 0 || mesh_link_pay(n, l, now) != MESH_OK) {
+            return MESH_REJECT;
+        }
+        return mesh_cookie_verify(&n->cookies, d, len, n->node_id, n->boot_id,
+                                  path, path_len, now);
+    }
+    mesh_link_put64(n, l, deadline, l->deadline);
+    return mesh_link_expects(l, number, d, len, path, path_len) ? MESH_OK
+                                                                : MESH_REJECT;
+}
+
+/* Gate, then the reassembly. */
+/*@ requires mesh_node_valid(n);
+    requires mesh_link_valid(l);
+    requires 1 <= path_len <= MESH_PATH_MAX_SIZE;
+    requires \valid_read(d + (0 .. len - 1));
+    requires \valid_read(path + (0 .. path_len - 1));
+    requires \valid(flight);
+    requires \separated(n, l);
+    requires \separated(n, flight);
+    requires \separated(l, flight);
+    requires \separated(l, d + (0 .. len - 1));
+    assigns n->work, l->in, *flight;
+    ensures mesh_node_valid(n);
+    ensures mesh_link_valid(l);
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures \result == MESH_OK ==> 1 <= *flight <= 4; */
+static mesh_status mesh_link_take(mesh_node *n, mesh_link *l, const uint8_t *d,
+                                  uint32_t len, const uint8_t *path,
+                                  uint32_t path_len, uint8_t *flight,
+                                  uint64_t now)
+{
+    uint64_t deadline = 0;
+
+    if (mesh_link_gate(n, l, d, len, path, path_len, flight, &deadline, now) !=
+        MESH_OK) {
+        return MESH_REJECT;
+    }
+    return mesh_link_admit_beside(n, l, d, len, *flight, deadline, now);
+}
+
+/*@ requires mesh_node_valid(n);
+    requires mesh_link_valid(l);
+    requires 1 <= path_len <= MESH_PATH_MAX_SIZE;
+    requires \valid_read(d + (0 .. len - 1));
+    requires \valid_read(path + (0 .. path_len - 1));
+    requires \valid(event);
+    requires \separated(n, l);
+    requires \separated(n, event);
+    requires \separated(l, d + (0 .. len - 1));
+    requires \separated(l, path + (0 .. path_len - 1));
+    requires \separated(l, event);
+    assigns n->work, *l, *event;
+    ensures mesh_node_valid(n);
+    ensures mesh_link_valid(l);
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures *event == \old(*event) || *event == MESH_LINK_FLOOR ||
+      *event == MESH_LINK_CONNECTED; */
+static mesh_status mesh_link_on_fragment(mesh_node *n, mesh_link *l,
+                                         const uint8_t *d, uint32_t len,
+                                         const uint8_t *path, uint32_t path_len,
+                                         uint8_t *event, uint64_t now)
+{
+    uint8_t flight = 0;
+
+    if (mesh_link_take(n, l, d, len, path, path_len, &flight, now) != MESH_OK) {
+        return MESH_REJECT;
+    }
+    if (!l->in.complete) {
+        return MESH_OK;
+    }
+    return mesh_link_complete(n, l, flight, path, path_len, event, now);
+}
+
+/* What an accepted record means for the link and for the caller. */
+/*@ requires mesh_node_valid(n);
+    requires mesh_link_valid(l);
+    requires what <= 2 && plaintext_len <= cap;
+    requires \valid(pt_len);
+    requires \valid(event);
+    requires \separated(n, l);
+    requires \separated(n, pt_len);
+    requires \separated(n, event);
+    requires \separated(l, pt_len);
+    requires \separated(l, event);
+    requires \separated(pt_len, event);
+    assigns *l, *pt_len, *event;
+    ensures mesh_node_valid(n);
+    ensures mesh_link_valid(l);
+    ensures *event == \old(*event) || *event == MESH_LINK_DATA ||
+      *event == MESH_LINK_CONNECTED;
+    ensures *pt_len == \old(*pt_len) || *pt_len <= cap; */
+static void mesh_link_accepted(const mesh_node *n, mesh_link *l, uint8_t what,
+                               uint8_t type, uint32_t plaintext_len,
+                               uint32_t cap, uint32_t *pt_len, uint8_t *event)
+{
+    (void)cap;
+    if (what == MESH_EVENT_ACTIVATED) {
+        /* The peer has M4 and uses the session: the attempt is over. */
+        mesh_link_put8(n, l, event, MESH_LINK_CONNECTED);
+        mesh_link_owe_ack(l, 1);
+        mesh_link_abandon_beside(n, l);
+    } else if (what == MESH_EVENT_READY) {
+        mesh_link_owe_ack_beside(n, l);
+    } else if (type == MESH_RECORD_DATA) {
+        mesh_link_put32(n, l, pt_len, plaintext_len);
+        mesh_link_put8(n, l, event, MESH_LINK_DATA);
+    }
+}
+
+/*@ requires mesh_node_valid(n);
+    requires mesh_link_valid(l);
+    requires \valid_read(d + (0 .. len - 1));
+    requires \valid(pt + (0 .. cap - 1));
+    requires \valid(pt_len);
+    requires \valid(event);
+    requires \separated(n, l);
+    requires \separated(n, pt + (0 .. cap - 1));
+    requires \separated(n, pt_len);
+    requires \separated(n, event);
+    requires \separated(l, d + (0 .. len - 1));
+    requires \separated(l, pt + (0 .. cap - 1));
+    requires \separated(l, pt_len);
+    requires \separated(l, event);
+    requires \separated(pt + (0 .. cap - 1), d + (0 .. len - 1));
+    requires \separated(pt + (0 .. cap - 1), pt_len);
+    requires \separated(pt + (0 .. cap - 1), event);
+    requires \separated(pt_len, event);
+    assigns n->failures, *l, pt[0 .. cap - 1], *pt_len, *event;
+    ensures mesh_node_valid(n);
+    ensures mesh_link_valid(l);
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures *event == \old(*event) || *event == MESH_LINK_DATA ||
+      *event == MESH_LINK_CONNECTED;
+    ensures *pt_len == \old(*pt_len) || *pt_len <= cap; */
+static mesh_status mesh_link_on_record(mesh_node *n, mesh_link *l,
+                                       const uint8_t *d, uint32_t len,
+                                       uint8_t *pt, uint32_t cap,
+                                       uint32_t *pt_len, uint8_t *event,
+                                       uint64_t now)
+{
+    mesh_record rec;
+    uint8_t what = 0;
+    mesh_status status = mesh_session_open(&l->session, &n->failures, pt, cap,
+                                           &rec, &what, d, len, now);
+    /*@ assert mesh_session_valid(&l->session); */
+    /*@ assert mesh_assembly_valid(&l->in); */
+    /*@ assert mesh_link_valid(l); */
+    /*@ assert mesh_bucket_valid(&n->work); */
+    /*@ assert mesh_node_valid(n); */
+    if (status != MESH_OK) {
+        return MESH_REJECT;
+    }
+    mesh_link_accepted(n, l, what, rec.type, rec.plaintext_len, cap, pt_len,
+                       event);
+    return MESH_OK;
+}
+
+mesh_status mesh_link_receive(mesh_node *n, mesh_link *l, const uint8_t *d,
+                              uint32_t len, const uint8_t *path,
+                              uint32_t path_len, uint8_t *pt, uint32_t cap,
+                              uint32_t *pt_len, uint8_t *reply,
+                              uint32_t *reply_len, uint8_t *event,
+                              uint64_t now)
+{
+    uint8_t kind = mesh_datagram_kind(d, len);
+
+    mesh_link_put8(n, l, event, MESH_LINK_NONE);
+    mesh_link_put32(n, l, reply_len, 0);
+    mesh_link_put32(n, l, pt_len, 0);
+    if (kind == MESH_KIND_PROBE) {
+        return mesh_link_on_probe(n, l, d, len, path, path_len, reply,
+                                  reply_len, now);
+    }
+    if (kind == MESH_KIND_COOKIE) {
+        return mesh_link_on_cookie(l, d, len, path, path_len, now);
+    }
+    if (kind == MESH_KIND_FRAGMENT) {
+        return mesh_link_on_fragment(n, l, d, len, path, path_len, event, now);
+    }
+    if (kind == MESH_KIND_RECORD) {
+        return mesh_link_on_record(n, l, d, len, pt, cap, pt_len, event, now);
+    }
+    return MESH_REJECT;
+}

@@ -11,11 +11,41 @@ The protocol is the R1 signed-KEM session profile: a four-flight handshake
 (ML-KEM-768, ML-DSA-65), ChaCha20-Poly1305 records, and rekeying by replacing
 the whole session with a freshly authenticated one.
 
-**Status: early, not usable yet.** Every datagram of a connection can now be
-produced and consumed: probe, cookie, fragmented handshake flights, READY and
-data. A test passes them between two endpoints in memory. There is no socket
-loop, no table of pending attempts and assemblies, and no discovery or
-relay.
+**Status: early.** Two processes can connect over UDP, rekey and exchange
+sealed records with one configured peer (`make demo`). Not there yet: more
+than one peer per socket, finding a peer's address, relays, path changes
+after the handshake, and a binding for Station.
+
+## Using it
+
+A `mesh_link` is one peer. It does no I/O and has no clock: the caller owns
+the socket and passes a monotonic time in milliseconds.
+
+```c
+mesh_node_init(&node, own_pk, boot_id, 64, 20, 1u << 20, now);
+mesh_link_init(&link, seed, own_pk, peer_pk, stored_floor);
+
+for (;;) {
+    if (mesh_link_connect_due(&link, now))            /* side A only */
+        mesh_link_connect(&link, next_seq(), path, path_len, now);
+    while (mesh_link_poll(&link, out, &n, now) == MESH_OK)
+        send(fd, out, n, 0);
+    if (a datagram arrived &&
+        mesh_link_receive(&node, &link, in, got, path, path_len, pt, sizeof pt,
+                          &pt_len, reply, &reply_len, &event, now) == MESH_OK) {
+        if (event == MESH_LINK_FLOOR) store(link.floor);   /* before the next poll */
+        if (event == MESH_LINK_DATA)  use(pt, pt_len);
+        if (reply_len) send(fd, reply, reply_len, 0);
+    }
+}
+mesh_link_send(&link, out, sizeof out, &n, payload, len, now);
+```
+
+The side with the smaller identity (A) is the only one that starts a
+handshake, so it must know the other side's address. Two numbers must be on
+disk before they are used: the handshake sequence A passes to
+`mesh_link_connect`, and `link.floor` on side B when `MESH_LINK_FLOOR` is
+reported. `tools/mesh-demo.c` is the complete version of the loop above.
 
 ## What is implemented
 
@@ -25,8 +55,9 @@ I/O. Cryptographic primitives are reached only through the functions of
 library Station already links. `make awslc` builds it from the source cargo
 downloaded for `aws-lc-sys`.
 
-The signing key is a 32-byte ML-DSA-65 seed that the caller passes in; the
-library does not store it and does not depend on NormFS for signing.
+The signing key is a 32-byte ML-DSA-65 seed. A link keeps its own copy until
+`mesh_link_wipe`; the lower-level handshake functions take it per call.
+Nothing depends on NormFS for signing.
 
 | Part | Contents |
 |---|---|
@@ -41,6 +72,7 @@ library does not store it and does not depend on NormFS for signing.
 | Retransmission | Cached answer for an exact copy of an answered flight, at most three times; a send timer with doubling waits under a fixed deadline; wiping an attempt |
 | Keys | `K(secret,label,context)` on HKDF-SHA-384, per-direction record keys and IVs |
 | Sealed records | Seal and open with ChaCha20-Poly1305 over the record header |
+| Link | One peer end to end: the pending attempt, one reassembly, the timers and the sessions, driven by `mesh_link_receive` and `mesh_link_poll` |
 | Session | Current, candidate and previous sessions; READY activation; rekey with a grace period; deadlines and budgets |
 | Replay window | Accept each record number at most once within the last 1,024 |
 | Counters | Send-number allocation, failed-verification budgets |
@@ -94,7 +126,14 @@ and conflicting bytes refused; a flight that does not match its commitment
 discarded whole. One test runs a whole connection as datagrams. For
 retransmission: each lost flight in turn, the answer identical every time,
 refusal of a fourth repeat and of anything that is not an exact copy, and
-the timer at its boundaries. They run
+the timer at its boundaries. For the link: two links joined in memory
+connect, exchange data and rekey; with one datagram in five lost they
+still connect, by resending and by starting again; with everything lost the
+attempt ends at its deadline after four probes; cookies and fragments from
+another route are refused; a node out of work budget answers nothing.
+
+**Demo (`make demo`).** Two processes on the loopback interface generate
+keys, connect over UDP and each print the other's message. They run
 against AWS-LC 0.47.
 
 **Symbolic model (`make symbolic`).** `proofs/handshake.spthy` models the
@@ -138,6 +177,7 @@ PATH=$PWD/build/tools/tamarin:$PWD/build/tools/maude:$PATH make symbolic
 | Command | What it does | Time on 24 cores |
 |---|---|---|
 | `make test` | Builds AWS-LC on first use, then runs the C tests | seconds |
+| `make demo` | Two processes connect over loopback UDP (ports 47611 and 47612; `DEMO_PORT_A`, `DEMO_PORT_B`) | a second |
 | `make prove` | Proves every contract and the absence of runtime errors | about 25 minutes |
 | `make smoke` | The same plus the vacuity checks; this is the one to run before a push | 30 to 40 minutes |
 | `make prove WP_FCT=mesh_slot_open,mesh_session_open` | Proves only the named functions, for work in progress | a minute or two |
@@ -178,12 +218,20 @@ including the AWS-LC build.
 - The replay window keeps one 8-byte slot per position (8 KiB per receive
   key) instead of a 128-byte bitmap. It was chosen because its correctness
   reduces to arithmetic the provers can discharge.
-- Admission is the per-datagram part only. The caller owns the tables: how
-  many assemblies exist, per path and in total, which flight a pending
-  attempt expects, and when a finished or expired entry may be reused. The
-  caller also takes a unit from the work budget before each cookie or
-  signature operation; the library does not do it implicitly.
-- The proofs for admission cover memory safety and well-formedness. That a
+- A link serves one peer and has one reassembly. Anyone who can reach side B
+  can get a cookie and start an M1 reassembly with a made-up commitment,
+  which blocks the real one for up to three seconds, and can repeat that. A
+  forged M1 that completes also cancels B's pending attempt. Both are denial
+  of service by a reachable sender, the same class as draining the work
+  budget; a pool of reassemblies per route belongs to the multi-peer layer.
+- With one datagram in five lost, a single attempt often fails and the
+  caller's next `mesh_link_connect` succeeds: a flight is sent four times at
+  most, and side B resends only when it receives a whole duplicate flight.
+- A link is about 72 KiB. Records are accepted from any route; only the
+  handshake is tied to one.
+- `mesh_link_send` takes 15 to 1038 bytes and does not interpret them.
+- The proofs for admission and the link cover memory safety and
+  well-formedness. That a
   cookie is accepted only for its own path, and that a completed assembly
   equals the committed flight, rest on the tests and on the trusted HMAC and
   hash, not on a proof.
@@ -203,6 +251,7 @@ include/mesh/mesh.h   interface and contracts
 include/mesh/crypto.h the primitives the library calls
 src/                  implementation and loop invariants
 tests/                executable tests
+tools/mesh-demo.c     two processes over UDP
 proofs/               Tamarin models
 ```
 
