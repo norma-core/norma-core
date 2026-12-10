@@ -21,19 +21,25 @@
       \prover("alt-ergo",60);
 */
 /*@ strategy kept_pose:
-      \tactic("Wp.unfold", \goal(P_search_pose(i,m,memcpy(before,d1,u1,s1,n1),t)),
-        \incontext(h:P_search_pose(i0,m0,before,t)), \select(h), \children(kept_pose_goal));
+      \tactic("Wp.unfold", \incontext(h:P_search_pose((..))), \select(h), \children(kept_pose_other));
+*/
+/*@ strategy kept_pose_other:
+      \tactic("Wp.unfold", \incontext(h:P_search_pose((..))), \select(h), \children(kept_pose_goal));
 */
 /*@ strategy kept_pose_goal:
       \tactic("Wp.unfold", \goal(g:P_search_pose((..))), \select(g), \children(kept_parts));
 */
 /*@ strategy kept_numeric:
-      \tactic("Wp.unfold", \goal(P_shape_parameters_numeric(p,memcpy(before,d1,u1,s1,n1),k,s)),
-        \incontext(h:P_search_shape(i0,m0,p0,before,k0,s)), \select(h), \children(kept_numeric_source));
+      \tactic("Wp.unfold", \incontext(h:P_search_shape((..))), \select(h), \children(kept_numeric_other));
+*/
+/*@ strategy kept_numeric_other:
+      \tactic("Wp.unfold", \incontext(h:P_search_shape((..))), \select(h), \children(kept_numeric_source));
 */
 /*@ strategy kept_numeric_source:
-      \tactic("Wp.unfold", \goal(P_shape_parameters_numeric(p,memcpy(before,d1,u1,s1,n1),k,s)),
-        \incontext(h:P_shape_parameters_numeric(p0,before,k0,s)), \select(h), \children(kept_numeric_goal));
+      \tactic("Wp.unfold", \incontext(h:P_shape_parameters_numeric((..))), \select(h), \children(kept_numeric_source_other));
+*/
+/*@ strategy kept_numeric_source_other:
+      \tactic("Wp.unfold", \incontext(h:P_shape_parameters_numeric((..))), \select(h), \children(kept_numeric_goal));
 */
 /*@ strategy kept_numeric_goal:
       \tactic("Wp.unfold", \goal(g:P_shape_parameters_numeric((..))), \select(g), \children(kept_smt));
@@ -107,12 +113,20 @@
         \incontext(h:P_search_shape(i0,m0,p0,before,k0,s)), \select(h), \children(transfer_numeric)),
       transfer_smt;
 */
+/* A pattern variable shared between \goal and \incontext is not held to one
+ * term, so the first shape's hypothesis used to be opened for the second
+ * shape's goal. Both are opened instead. */
 /*@ strategy peel_struct:
-      \tactic("Wp.unfold", \goal(IsInit_S8(s,i)), \incontext(h:P_search_shape(i0,m0,p0,f0,k0,s)),
-        \select(h), \children(peel_struct_source));
+      \tactic("Wp.unfold", \incontext(h:P_search_shape((..))), \select(h), \children(peel_struct_other));
+*/
+/*@ strategy peel_struct_other:
+      \tactic("Wp.unfold", \incontext(h:P_search_shape((..))), \select(h), \children(peel_struct_source));
 */
 /*@ strategy peel_struct_source:
-      \tactic("Wp.unfold", \goal(IsInit_S8(s,i)), \incontext(h:IsInit_S8(s,i0)), \select(h), \children(peel_struct_goal));
+      \tactic("Wp.unfold", \incontext(h:IsInit_S8((..))), \select(h), \children(peel_struct_source_other));
+*/
+/*@ strategy peel_struct_source_other:
+      \tactic("Wp.unfold", \incontext(h:IsInit_S8((..))), \select(h), \children(peel_struct_goal));
 */
 /*@ strategy peel_struct_goal:
       \tactic("Wp.unfold", \goal(g:IsInit_S8((..))), \select(g), \children(peel_struct_open));
