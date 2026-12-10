@@ -327,7 +327,7 @@ describe('the reads on the sample bench', () => {
   });
 
   it('keeps summaries under 2,000 characters with a DOGZILLA Lite on the bench', async () => {
-    const { site, client } = await siteOf('dog-site', new RichStation(ARMS.so101, true, false, false, true));
+    const { site, client } = await siteOf('dog-site', new RichStation(ARMS.so101, true, false, false, false, true));
     const model = new ConsoleModel([site], new ChangeLog());
     for (const [key, sample] of site.session.robots) {
       const entry = site.robotEntry(key, sample.joints.length);

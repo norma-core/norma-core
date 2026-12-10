@@ -10,7 +10,7 @@
 import { Menu, nativeImage, Tray, type NativeImage } from 'electron';
 import path from 'node:path';
 import type { TrayAction, TrayOwnAction, TrayPicture, TrayPng } from '../shared/tray';
-import { fallbackRows, isPicture, templateOf } from './tray-menu';
+import { fallbackRows, isPicture, templateOf, withVersion, type TrayVersion } from './tray-menu';
 
 /** How long each frame of a pulsing icon shows. */
 const PULSE_MS = 500;
@@ -48,6 +48,8 @@ export class CockpitTray {
     private readonly act: (action: TrayAction | TrayOwnAction) => void,
     /** What the main process does where the tray is clicked rather than its menu opened: Windows shows the window. */
     onClick: () => void,
+    /** Which build this is, said in every menu the tray shows. */
+    private readonly version: TrayVersion,
   ) {
     this.tray = new Tray(squareIcon());
     this.tray.on('click', onClick);
@@ -84,7 +86,7 @@ export class CockpitTray {
       tray.setImage(this.frames[0]!);
       this.pulse(this.frames.length > 1);
       tray.setToolTip(shown.tooltip);
-      tray.setContextMenu(Menu.buildFromTemplate(templateOf(shown.menu, imageOf, this.act)));
+      tray.setContextMenu(Menu.buildFromTemplate(templateOf(withVersion(shown.menu, this.version), imageOf, this.act)));
     });
   }
 
@@ -99,7 +101,7 @@ export class CockpitTray {
       this.pulse(false);
       tray.setImage(squareIcon());
       tray.setToolTip('NormaCore Cockpit');
-      tray.setContextMenu(Menu.buildFromTemplate(templateOf(fallbackRows(start), imageOf, this.act)));
+      tray.setContextMenu(Menu.buildFromTemplate(templateOf(withVersion(fallbackRows(start), this.version), imageOf, this.act)));
     });
   }
 

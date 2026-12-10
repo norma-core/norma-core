@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
 
-/** Set at build time: the workspace version and the commit, as the web viewer does it. */
+/** Set at build time: what the console was built from (`scripts/build-stamp.mjs`), or null; read it through `stampOf`. */
 // oxlint-disable-next-line no-underscore-dangle
-declare const __COCKPIT_VERSION__: string;
+declare const __COCKPIT_BUILD__: unknown;
