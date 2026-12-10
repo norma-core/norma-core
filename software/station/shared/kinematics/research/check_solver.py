@@ -221,12 +221,20 @@ def solver_plan():
     # nc_ik_solve's phases and the wrappers that give them block footprints.
     inputs = ("solve_frame_inputs",)
     phase_lemmas = (*inputs, "solve_kept_trans", "solve_limits_domain")
-    wrap = fk.Recipe(("solver.c", "solve_wrap"), depth=30)
+    wrap = fk.Recipe(("solver.c", "solve_wrap"), depth=40)
     phase = fk.Recipe(("solver.c", "solve_phase"), depth=30)
     cut = fk.Recipe(("solver.c", "solve_cut"), depth=30, active=phase_lemmas)
     plan.update(
         dict.fromkeys(
-            ("solve_accepts", "solve_evaluate", "solve_linearize", "solve_switches"),
+            (
+                "solve_accepts",
+                "solve_evaluate",
+                "solve_linearize",
+                "solve_switches",
+                "solve_conclude",
+                "solve_copy_kept",
+                "solve_keep",
+            ),
             wrap,
         )
     )
@@ -240,10 +248,19 @@ def solver_plan():
     )
     plan.update(
         dict.fromkeys(
-            ("solve_attempt", "solve_check"), replace(phase, active=phase_lemmas)
+            (
+                "solve_attempt",
+                "solve_check",
+                "solve_finish",
+                "solve_iterate",
+                "solve_measure",
+                "solve_record",
+            ),
+            replace(phase, depth=60, active=phase_lemmas),
         )
     )
     plan.update(dict.fromkeys(("solve_step", "solve_try"), cut))
+    plan["solve_mark"] = SMT
     return plan
 
 

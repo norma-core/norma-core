@@ -2320,7 +2320,8 @@ static void solve_model_domain(const nc_model *m) {
     requires \initialized(w->end.r+(0..8)) && \initialized(w->end.p+(0..2));
     requires control_out_init(out);
     terminates \true; exits \false;
-    assigns out->q[0..m->count-1],out->position_error,out->angle_error,out->status;
+    assigns out->q[0..m->count-1],(&out->position_error)[0..0],(&out->angle_error)[0..0],
+        (&out->status)[0..0];
     ensures converged_status: \result == 0 || \result == 1;
     ensures converged_initialized: control_out_init(out);
     ensures converged_unchanged: \result == 0 ==> out->status == \old(out->status);
@@ -2614,6 +2615,7 @@ static void solve_reset(nc_ik_result *out) {
     predicate search_evaluated{L}(nc_ik_workspace *w, integer n, double position,
             double angle, double cost) =
         search_linear_inputs(w,n) &&
+        \initialized(w->end.r+(0..8)) && \initialized(w->end.p+(0..2)) &&
         \is_finite(position) && 0 <= position && \is_finite(angle) && 0 <= angle &&
         \is_finite(cost) && 0 <= cost;
 */
@@ -2755,7 +2757,10 @@ static void solve_objective_hessian(const nc_model *m, const nc_ik_options *o, n
  * below is a call with one assigns clause; inline, the phases' branches
  * multiplied into more paths than the provers could take. */
 /* A call's result reaches s through an initialized local: WP does not mark a
- * cell initialized when a result is stored in it directly. */
+ * cell initialized when a result is stored in it directly. The phases write
+ * fields only through callees whose assigns are one-element ranges, which WP
+ * models as block writes that its havoc tactic can step past; a field store in
+ * the phase itself would stay in the memory term as an update it cannot. */
 typedef struct {
     solve_errors current, trial;
     double damping, best;
@@ -2799,10 +2804,25 @@ typedef struct {
         w->error[0..5],s->current;
     ensures measure_status: \result == 0 || \result == 1;
     ensures measure_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
-    ensures measure_evaluated: \result == 0 ==>
-        \initialized(&s->current.position) && \initialized(&s->current.angle) &&
-        \initialized(&s->current.cost) &&
-        search_evaluated(w,m->count,s->current.position,s->current.angle,s->current.cost);
+    ensures measure_out: control_out_init(out) && out->status == NC_IK_NO_CONVERGENCE;
+    ensures measure_q: \result == 0 ==> (\initialized(w->q+(0..m->count-1)) && control_q_limits(m,w->q+0,m->count));
+    ensures measure_init: \result == 0 ==> (\initialized(&s->damping) && \initialized(&s->current.position) &&
+        \initialized(&s->current.angle) && \initialized(&s->current.cost) && \initialized(&s->best) &&
+        \initialized(s->active_guess+(0..15)) && \initialized(&s->evaluate_current) &&
+        \initialized(&s->reuse_linearization) && \initialized(&s->use_objective));
+    ensures measure_damping: \result == 0 ==> (\is_finite(s->damping) && (double)1e-12 <= s->damping <= 1e12);
+    ensures measure_flags: \result == 0 ==> ((s->evaluate_current == 0 || s->evaluate_current == 1) &&
+        (s->reuse_linearization == 0 || s->reuse_linearization == 1) &&
+        (s->use_objective == 0 || s->use_objective == 1));
+    ensures measure_evaluated: \result == 0 ==> (s->evaluate_current == 0 ==>
+        search_evaluated(w,m->count,s->current.position,s->current.angle,s->current.cost));
+    ensures measure_reused: \result == 0 ==> (s->reuse_linearization == 1 ==> \is_finite(s->current.position) && 0 <= s->current.position && \is_finite(s->current.angle) &&
+        0 <= s->current.angle && \is_finite(s->current.cost) && 0 <= s->current.cost &&
+        search_reused(w,m->count));
+    ensures measure_diagonal: \result == 0 ==> (s->reuse_linearization == 1 && s->use_objective == 1 ==>
+        search_diagonal_bounded(s->diagonal+0,m->count));
+    ensures measure_best: \result == 0 ==> (\is_finite(s->best));
+    ensures measure_evaluated_state: \result == 0 ==> search_evaluated(w,m->count,s->current.position,s->current.angle,s->current.cost);
 */
 static int solve_measure(const nc_model *m, const nc_pose *target, const nc_ik_options *o,
                          nc_ik_workspace *w, nc_ik_result *out, solve_state *s) {
@@ -2812,29 +2832,224 @@ static int solve_measure(const nc_model *m, const nc_pose *target, const nc_ik_o
     return 0;
 }
 
+/* solve_converged with the input frame stated, so that solve_finish needs no
+ * frame of its own across the call. */
 /*@ requires \valid_read(m) && control_model_init(m) && model_quality(m);
-    requires \valid_read(w) && \valid(out) && \valid(s);
-    requires \separated(out,m) && \separated(out,w) && \separated(out,s);
-    requires \separated(s,m) && \separated(s,w);
+    requires \valid_read(target) && \initialized(target) && pose_quality(target);
+    requires \valid_read(o) && control_options_init(o,m->count) &&
+        control_options_quality(o,m->count);
+    requires \valid_read(w) && \valid(out);
+    requires \separated(out,w) && \separated(out,m) && \separated(out,target) &&
+        \separated(out,o);
+    requires \separated(m+(..),&__fc_errno) && \separated(target+(..),&__fc_errno);
+    requires \separated(w+(..),&__fc_errno) && \separated(out+(..),&__fc_errno);
     requires \initialized(w->q+(0..m->count-1)) && control_q_limits(m,w->q+0,m->count);
-    requires \initialized(&s->current.position) && \initialized(&s->current.angle) &&
-        \initialized(&s->current.cost) && \is_finite(s->current.position) &&
-        \is_finite(s->current.angle) && \is_finite(s->current.cost);
-    requires \initialized(&s->best) && \is_finite(s->best);
+    requires \initialized(w->end.r+(0..8)) && \initialized(w->end.p+(0..2));
     requires control_out_init(out);
     terminates \true; exits \false;
-    assigns s->best,out->position_error,out->angle_error,out->q[0..15];
-    ensures record_best: \initialized(&s->best) && \is_finite(s->best);
-    ensures record_out: control_out_init(out);
+    assigns out->q[0..m->count-1],(&out->position_error)[0..0],(&out->angle_error)[0..0],
+        (&out->status)[0..0];
+    ensures converged_status: \result == 0 || \result == 1;
+    ensures converged_initialized: control_out_init(out);
+    ensures converged_unchanged: \result == 0 ==> out->status == \old(out->status);
+    ensures converged_result: \result == 1 ==> out->status == NC_IK_CONVERGED &&
+        control_q_limits(m,out->q+0,m->count) &&
+        (\forall integer j; 0 <= j < m->count ==> out->q[j] == w->q[j]) &&
+        \is_finite(out->position_error) && 0 <= out->position_error <= o->position_tolerance &&
+        \is_finite(out->angle_error) && 0 <= out->angle_error &&
+        (o->position_only == 0 ==> out->angle_error <= o->angle_tolerance);
+    ensures conclude_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
 */
-static void solve_record(const nc_model *m, const nc_ik_workspace *w, nc_ik_result *out,
-                         solve_state *s) {
+static int solve_conclude(const nc_model *m, const nc_pose *target, const nc_ik_options *o,
+                          const nc_ik_workspace *w, double position, double angle,
+                          nc_ik_result *out) {
+    int converged = 0;
+    converged = solve_converged(m, target, o, w, position, angle, out);
+    return converged;
+}
+
+/* solve_copy with the input frame stated, as for solve_conclude. */
+/*@ requires \valid_read(m) && control_model_init(m) && model_quality(m);
+    requires \valid(out) && \valid_read(q+(0..15)) && \separated(out,q+(0..15));
+    requires \separated(out,m);
+    requires \valid_read(target) && \valid_read(o) && \separated(out,target) && \separated(out,o);
+    requires \initialized(q+(0..m->count-1)) && control_q_limits(m,q,m->count);
+    requires control_out_init(out);
+    terminates \true; exits \false;
+    assigns out->q[0..m->count-1];
+    ensures copy_values: \forall integer j; 0 <= j < m->count ==> out->q[j] == q[j];
+    ensures copy_limits: control_q_limits(m,out->q+0,m->count);
+    ensures copy_initialized: control_out_init(out);
+    ensures copy_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
+*/
+static void solve_copy_kept(const nc_model *m, const double *q, nc_ik_result *out)
+/*@ ghost (const nc_pose *target, const nc_ik_options *o) */ {
+    solve_copy(m, q, out);
+}
+
+/*@ requires \valid(s) && \valid(out) && \separated(s,out);
+    requires \valid_read(m) && \valid_read(target) && \valid_read(o);
+    requires \separated(s,m) && \separated(s,target) && \separated(s,o);
+    requires \separated(out,m) && \separated(out,target) && \separated(out,o);
+    requires \initialized(&s->current.position) && \initialized(&s->current.angle) &&
+        \initialized(&s->current.cost) && \is_finite(s->current.cost);
+    terminates \true; exits \false;
+    assigns (&s->best)[0..0],(&out->position_error)[0..0],(&out->angle_error)[0..0];
+    ensures keep_values: s->best == s->current.cost &&
+        out->position_error == s->current.position && out->angle_error == s->current.angle;
+    ensures keep_initialized: \initialized(&s->best) && \initialized(&out->position_error) &&
+        \initialized(&out->angle_error) && \is_finite(s->best);
+    ensures keep_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
+*/
+static void solve_keep(solve_state *s, nc_ik_result *out)
+/*@ ghost (const nc_model *m, const nc_pose *target, const nc_ik_options *o) */ {
+    s->best = s->current.cost;
+    out->position_error = s->current.position;
+    out->angle_error = s->current.angle;
+}
+
+/*@ requires \valid(out);
+    terminates \true; exits \false;
+    assigns (&out->iterations)[0..0];
+    ensures mark_value: \initialized(&out->iterations) && out->iterations == iteration;
+*/
+static void solve_mark(nc_ik_result *out, uint32_t iteration) {
+    out->iterations = iteration;
+}
+
+/*@ requires \valid_read(m) && \valid_read(target) && \valid_read(o);
+    requires \valid(w) && \valid(out) && \valid(s);
+    requires inputs: control_model_init(m) && model_quality(m) && \initialized(target) &&
+        pose_quality(target) && control_options_init(o,m->count) &&
+        control_options_quality(o,m->count);
+    requires \separated(w,m) && \separated(w,target) && \separated(w,o) && \separated(w,out);
+    requires \separated(out,m) && \separated(out,target) && \separated(out,o);
+    requires \separated(s,m) && \separated(s,target) && \separated(s,o) &&
+        \separated(s,w) && \separated(s,out);
+    requires \separated(m+(..),&__fc_errno) && \separated(target+(..),&__fc_errno);
+    requires \separated(o+(..),&__fc_errno) && \separated(w+(..),&__fc_errno);
+    requires \separated(out+(..),&__fc_errno) && \separated(s+(..),&__fc_errno);
+    requires record_out: control_out_init(out) && out->status == NC_IK_NO_CONVERGENCE;
+    requires record_q: \initialized(w->q+(0..m->count-1)) && control_q_limits(m,w->q+0,m->count);
+    requires record_init: \initialized(&s->damping) && \initialized(&s->current.position) &&
+        \initialized(&s->current.angle) && \initialized(&s->current.cost) && \initialized(&s->best) &&
+        \initialized(s->active_guess+(0..15)) && \initialized(&s->evaluate_current) &&
+        \initialized(&s->reuse_linearization) && \initialized(&s->use_objective);
+    requires record_damping: \is_finite(s->damping) && (double)1e-12 <= s->damping <= 1e12;
+    requires record_flags: (s->evaluate_current == 0 || s->evaluate_current == 1) &&
+        (s->reuse_linearization == 0 || s->reuse_linearization == 1) &&
+        (s->use_objective == 0 || s->use_objective == 1);
+    requires record_evaluated: s->evaluate_current == 0 ==>
+        search_evaluated(w,m->count,s->current.position,s->current.angle,s->current.cost);
+    requires record_reused: s->reuse_linearization == 1 ==> \is_finite(s->current.position) && 0 <= s->current.position && \is_finite(s->current.angle) &&
+        0 <= s->current.angle && \is_finite(s->current.cost) && 0 <= s->current.cost &&
+        search_reused(w,m->count);
+    requires record_diagonal: s->reuse_linearization == 1 && s->use_objective == 1 ==>
+        search_diagonal_bounded(s->diagonal+0,m->count);
+    requires record_best: \is_finite(s->best);
+    requires record_evaluated_state: search_evaluated(w,m->count,s->current.position,s->current.angle,s->current.cost);
+    terminates \true; exits \false;
+    assigns (&s->best)[0..0],(&out->position_error)[0..0],(&out->angle_error)[0..0],
+        out->q[0..15];
+    ensures record_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
+    ensures record_out: control_out_init(out) && out->status == NC_IK_NO_CONVERGENCE;
+    ensures record_q: \initialized(w->q+(0..m->count-1)) && control_q_limits(m,w->q+0,m->count);
+    ensures record_init: \initialized(&s->damping) && \initialized(&s->current.position) &&
+        \initialized(&s->current.angle) && \initialized(&s->current.cost) && \initialized(&s->best) &&
+        \initialized(s->active_guess+(0..15)) && \initialized(&s->evaluate_current) &&
+        \initialized(&s->reuse_linearization) && \initialized(&s->use_objective);
+    ensures record_damping: \is_finite(s->damping) && (double)1e-12 <= s->damping <= 1e12;
+    ensures record_flags: (s->evaluate_current == 0 || s->evaluate_current == 1) &&
+        (s->reuse_linearization == 0 || s->reuse_linearization == 1) &&
+        (s->use_objective == 0 || s->use_objective == 1);
+    ensures record_evaluated: s->evaluate_current == 0 ==>
+        search_evaluated(w,m->count,s->current.position,s->current.angle,s->current.cost);
+    ensures record_reused: s->reuse_linearization == 1 ==> \is_finite(s->current.position) && 0 <= s->current.position && \is_finite(s->current.angle) &&
+        0 <= s->current.angle && \is_finite(s->current.cost) && 0 <= s->current.cost &&
+        search_reused(w,m->count);
+    ensures record_diagonal: s->reuse_linearization == 1 && s->use_objective == 1 ==>
+        search_diagonal_bounded(s->diagonal+0,m->count);
+    ensures record_best: \is_finite(s->best);
+    ensures record_evaluated_state: search_evaluated(w,m->count,s->current.position,s->current.angle,s->current.cost);
+*/
+static void solve_record(const nc_model *m, const nc_pose *target, const nc_ik_options *o,
+                         nc_ik_workspace *w, nc_ik_result *out, solve_state *s) {
+    (void)target;
+    (void)o;
     if (s->current.cost < s->best) {
-        solve_copy(m, w->q, out);
-        s->best = s->current.cost;
-        out->position_error = s->current.position;
-        out->angle_error = s->current.angle;
+        solve_copy_kept(m, w->q, out) /*@ ghost (target, o) */;
+        solve_keep(s, out) /*@ ghost (m, target, o) */;
     }
+}
+
+/*@ requires \valid_read(m) && \valid_read(target) && \valid_read(o);
+    requires \valid(w) && \valid(out) && \valid(s);
+    requires inputs: control_model_init(m) && model_quality(m) && \initialized(target) &&
+        pose_quality(target) && control_options_init(o,m->count) &&
+        control_options_quality(o,m->count);
+    requires \separated(w,m) && \separated(w,target) && \separated(w,o) && \separated(w,out);
+    requires \separated(out,m) && \separated(out,target) && \separated(out,o);
+    requires \separated(s,m) && \separated(s,target) && \separated(s,o) &&
+        \separated(s,w) && \separated(s,out);
+    requires \separated(m+(..),&__fc_errno) && \separated(target+(..),&__fc_errno);
+    requires \separated(o+(..),&__fc_errno) && \separated(w+(..),&__fc_errno);
+    requires \separated(out+(..),&__fc_errno) && \separated(s+(..),&__fc_errno);
+    requires finish_out: control_out_init(out) && out->status == NC_IK_NO_CONVERGENCE;
+    requires finish_q: \initialized(w->q+(0..m->count-1)) && control_q_limits(m,w->q+0,m->count);
+    requires finish_init: \initialized(&s->damping) && \initialized(&s->current.position) &&
+        \initialized(&s->current.angle) && \initialized(&s->current.cost) && \initialized(&s->best) &&
+        \initialized(s->active_guess+(0..15)) && \initialized(&s->evaluate_current) &&
+        \initialized(&s->reuse_linearization) && \initialized(&s->use_objective);
+    requires finish_damping: \is_finite(s->damping) && (double)1e-12 <= s->damping <= 1e12;
+    requires finish_flags: (s->evaluate_current == 0 || s->evaluate_current == 1) &&
+        (s->reuse_linearization == 0 || s->reuse_linearization == 1) &&
+        (s->use_objective == 0 || s->use_objective == 1);
+    requires finish_evaluated: s->evaluate_current == 0 ==>
+        search_evaluated(w,m->count,s->current.position,s->current.angle,s->current.cost);
+    requires finish_reused: s->reuse_linearization == 1 ==> \is_finite(s->current.position) && 0 <= s->current.position && \is_finite(s->current.angle) &&
+        0 <= s->current.angle && \is_finite(s->current.cost) && 0 <= s->current.cost &&
+        search_reused(w,m->count);
+    requires finish_diagonal: s->reuse_linearization == 1 && s->use_objective == 1 ==>
+        search_diagonal_bounded(s->diagonal+0,m->count);
+    requires finish_best: \is_finite(s->best);
+    requires finish_evaluated_state: search_evaluated(w,m->count,s->current.position,s->current.angle,s->current.cost);
+    terminates \true; exits \false;
+    assigns out->q[0..15],(&out->position_error)[0..0],(&out->angle_error)[0..0],
+        (&out->status)[0..0];
+    ensures finish_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
+    ensures finish_status: \result == 0 || \result == 1;
+    ensures finish_out: \result == 0 ==> (control_out_init(out) && out->status == NC_IK_NO_CONVERGENCE);
+    ensures finish_q: \result == 0 ==> (\initialized(w->q+(0..m->count-1)) && control_q_limits(m,w->q+0,m->count));
+    ensures finish_init: \result == 0 ==> (\initialized(&s->damping) && \initialized(&s->current.position) &&
+        \initialized(&s->current.angle) && \initialized(&s->current.cost) && \initialized(&s->best) &&
+        \initialized(s->active_guess+(0..15)) && \initialized(&s->evaluate_current) &&
+        \initialized(&s->reuse_linearization) && \initialized(&s->use_objective));
+    ensures finish_damping: \result == 0 ==> (\is_finite(s->damping) && (double)1e-12 <= s->damping <= 1e12);
+    ensures finish_flags: \result == 0 ==> ((s->evaluate_current == 0 || s->evaluate_current == 1) &&
+        (s->reuse_linearization == 0 || s->reuse_linearization == 1) &&
+        (s->use_objective == 0 || s->use_objective == 1));
+    ensures finish_evaluated: \result == 0 ==> (s->evaluate_current == 0 ==>
+        search_evaluated(w,m->count,s->current.position,s->current.angle,s->current.cost));
+    ensures finish_reused: \result == 0 ==> (s->reuse_linearization == 1 ==> \is_finite(s->current.position) && 0 <= s->current.position && \is_finite(s->current.angle) &&
+        0 <= s->current.angle && \is_finite(s->current.cost) && 0 <= s->current.cost &&
+        search_reused(w,m->count));
+    ensures finish_diagonal: \result == 0 ==> (s->reuse_linearization == 1 && s->use_objective == 1 ==>
+        search_diagonal_bounded(s->diagonal+0,m->count));
+    ensures finish_best: \result == 0 ==> (\is_finite(s->best));
+    ensures finish_evaluated_state: \result == 0 ==>
+        search_evaluated(w,m->count,s->current.position,s->current.angle,s->current.cost);
+    ensures finish_return: \result == 1 ==> control_out_init(out) &&
+        (out->status == NC_IK_NUMERIC ||
+         (out->status == NC_IK_CONVERGED && control_q_limits(m,out->q+0,m->count) &&
+          \is_finite(out->position_error) && 0 <= out->position_error <= o->position_tolerance &&
+          \is_finite(out->angle_error) && 0 <= out->angle_error &&
+          (o->position_only == 0 ==> out->angle_error <= o->angle_tolerance)));
+*/
+static int solve_finish(const nc_model *m, const nc_pose *target, const nc_ik_options *o,
+                        nc_ik_workspace *w, nc_ik_result *out, solve_state *s) {
+    int converged = 0;
+    converged = solve_conclude(m, target, o, w, s->current.position, s->current.angle, out);
+    return converged;
 }
 
 /*@ requires \valid_read(m) && \valid_read(target) && \valid_read(o);
@@ -2899,20 +3114,14 @@ static void solve_record(const nc_model *m, const nc_ik_workspace *w, nc_ik_resu
 */
 static int solve_check(const nc_model *m, const nc_pose *target, const nc_ik_options *o,
                        nc_ik_workspace *w, nc_ik_result *out, solve_state *s) {
+    int finished = 0;
     if (solve_measure(m, target, o, w, out, s)) {
         out->status = NC_IK_NUMERIC;
         return 1;
     }
-    /*@ assert check_evaluated_frame: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
-    /*@ assert check_evaluated_inputs: control_model_init(m) && model_quality(m) && \initialized(target) &&
-        pose_quality(target) && control_options_init(o,m->count) &&
-        control_options_quality(o,m->count); */
-    solve_record(m, w, out, s);
-    /*@ assert check_copied_frame: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
-    /*@ assert check_copied_inputs: control_model_init(m) && model_quality(m) && \initialized(target) &&
-        pose_quality(target) && control_options_init(o,m->count) &&
-        control_options_quality(o,m->count); */
-    return solve_converged(m, target, o, w, s->current.position, s->current.angle, out);
+    solve_record(m, target, o, w, out, s);
+    finished = solve_finish(m, target, o, w, out, s);
+    return finished;
 }
 
 /*@ requires \valid_read(m) && \valid_read(target) && \valid_read(o);
@@ -3374,6 +3583,101 @@ static int solve_attempt(const nc_model *m, const nc_pose *target, const nc_ik_o
     return solve_decide(m, target, o, w, out, s, valid);
 }
 
+/*@ requires \valid_read(m) && \valid_read(target) && \valid_read(o);
+    requires \valid(w) && \valid(out) && \valid(s);
+    requires inputs: control_model_init(m) && model_quality(m) && \initialized(target) &&
+        pose_quality(target) && control_options_init(o,m->count) &&
+        control_options_quality(o,m->count);
+    requires \separated(w,m) && \separated(w,target) && \separated(w,o) && \separated(w,out);
+    requires \separated(out,m) && \separated(out,target) && \separated(out,o);
+    requires \separated(s,m) && \separated(s,target) && \separated(s,o) &&
+        \separated(s,w) && \separated(s,out);
+    requires \separated(m+(..),&__fc_errno) && \separated(target+(..),&__fc_errno);
+    requires \separated(o+(..),&__fc_errno) && \separated(w+(..),&__fc_errno);
+    requires \separated(out+(..),&__fc_errno) && \separated(s+(..),&__fc_errno);
+    requires iterate_out: control_out_init(out) && out->status == NC_IK_NO_CONVERGENCE;
+    requires iterate_q: \initialized(w->q+(0..m->count-1)) && control_q_limits(m,w->q+0,m->count);
+    requires iterate_init: \initialized(&s->damping) && \initialized(&s->current.position) &&
+        \initialized(&s->current.angle) && \initialized(&s->current.cost) && \initialized(&s->best) &&
+        \initialized(s->active_guess+(0..15)) && \initialized(&s->evaluate_current) &&
+        \initialized(&s->reuse_linearization) && \initialized(&s->use_objective);
+    requires iterate_damping: \is_finite(s->damping) && (double)1e-12 <= s->damping <= 1e12;
+    requires iterate_flags: (s->evaluate_current == 0 || s->evaluate_current == 1) &&
+        (s->reuse_linearization == 0 || s->reuse_linearization == 1) &&
+        (s->use_objective == 0 || s->use_objective == 1);
+    requires iterate_evaluated: s->evaluate_current == 0 ==>
+        search_evaluated(w,m->count,s->current.position,s->current.angle,s->current.cost);
+    requires iterate_reused: s->reuse_linearization == 1 ==> \is_finite(s->current.position) && 0 <= s->current.position && \is_finite(s->current.angle) &&
+        0 <= s->current.angle && \is_finite(s->current.cost) && 0 <= s->current.cost &&
+        search_reused(w,m->count);
+    requires iterate_diagonal: s->reuse_linearization == 1 && s->use_objective == 1 ==>
+        search_diagonal_bounded(s->diagonal+0,m->count);
+    requires iterate_best: \is_finite(s->best);
+    requires iterate_last: last == 0 || last == 1;
+    terminates \true; exits \false;
+    assigns *w,*out,*s;
+    ensures iterate_status: \result == 0 || \result == 1;
+    ensures iterate_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
+    ensures iterate_out: \result == 0 ==> (control_out_init(out) && out->status == NC_IK_NO_CONVERGENCE);
+    ensures iterate_q: \result == 0 ==> (\initialized(w->q+(0..m->count-1)) && control_q_limits(m,w->q+0,m->count));
+    ensures iterate_init: \result == 0 ==> (\initialized(&s->damping) && \initialized(&s->current.position) &&
+        \initialized(&s->current.angle) && \initialized(&s->current.cost) && \initialized(&s->best) &&
+        \initialized(s->active_guess+(0..15)) && \initialized(&s->evaluate_current) &&
+        \initialized(&s->reuse_linearization) && \initialized(&s->use_objective));
+    ensures iterate_damping: \result == 0 ==> (\is_finite(s->damping) && (double)1e-12 <= s->damping <= 1e12);
+    ensures iterate_flags: \result == 0 ==> ((s->evaluate_current == 0 || s->evaluate_current == 1) &&
+        (s->reuse_linearization == 0 || s->reuse_linearization == 1) &&
+        (s->use_objective == 0 || s->use_objective == 1));
+    ensures iterate_evaluated: \result == 0 ==> (s->evaluate_current == 0 ==>
+        search_evaluated(w,m->count,s->current.position,s->current.angle,s->current.cost));
+    ensures iterate_reused: \result == 0 ==> (s->reuse_linearization == 1 ==> \is_finite(s->current.position) && 0 <= s->current.position && \is_finite(s->current.angle) &&
+        0 <= s->current.angle && \is_finite(s->current.cost) && 0 <= s->current.cost &&
+        search_reused(w,m->count));
+    ensures iterate_diagonal: \result == 0 ==> (s->reuse_linearization == 1 && s->use_objective == 1 ==>
+        search_diagonal_bounded(s->diagonal+0,m->count));
+    ensures iterate_best: \result == 0 ==> (\is_finite(s->best));
+    ensures iterate_continue: \result == 0 ==> last == 0;
+    ensures iterate_stop: \result == 1 ==> control_out_init(out) &&
+        (out->status == NC_IK_NO_CONVERGENCE || out->status == NC_IK_NUMERIC ||
+         (out->status == NC_IK_CONVERGED && control_q_limits(m,out->q+0,m->count) &&
+          \is_finite(out->position_error) && 0 <= out->position_error <= o->position_tolerance &&
+          \is_finite(out->angle_error) && 0 <= out->angle_error &&
+          (o->position_only == 0 ==> out->angle_error <= o->angle_tolerance)));
+*/
+static int solve_iterate(const nc_model *m, const nc_pose *target, const nc_ik_options *o,
+                         nc_ik_workspace *w, nc_ik_result *out, solve_state *s, int last) {
+    int action = 0;
+    if (!s->reuse_linearization || last) {
+        if (solve_check(m, target, o, w, out, s))
+            return 1;
+        /*@ assert iterate_checked_frame: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
+        /*@ assert iterate_checked_inputs: control_model_init(m) && model_quality(m) && \initialized(target) &&
+            pose_quality(target) && control_options_init(o,m->count) &&
+            control_options_quality(o,m->count); */
+    }
+    if (last)
+        return 1;
+    solve_model(m, target, o, w, out, s);
+    /*@ assert iterate_modelled_frame: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
+    /*@ assert iterate_modelled_inputs: control_model_init(m) && model_quality(m) && \initialized(target) &&
+        pose_quality(target) && control_options_init(o,m->count) &&
+        control_options_quality(o,m->count); */
+    action = solve_step(m, target, o, w, out, s);
+    if (action == 1)
+        return 0;
+    if (action == 2) {
+        out->status = NC_IK_NUMERIC;
+        return 1;
+    }
+    /*@ assert iterate_stepped_frame: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
+    /*@ assert iterate_stepped_inputs: control_model_init(m) && model_quality(m) && \initialized(target) &&
+        pose_quality(target) && control_options_init(o,m->count) &&
+        control_options_quality(o,m->count); */
+    if (solve_attempt(m, target, o, w, out, s))
+        return 1;
+    return 0;
+}
+
 /*@ requires m == \null || (\valid_read(m) && control_model_init(m));
     requires target == \null || (\valid_read(target) && \initialized(target));
     requires o == \null || \valid_read(o);
@@ -3473,42 +3777,12 @@ nc_ik_status nc_ik_solve(const nc_model *m, const nc_pose *target, const double 
         loop assigns iteration,s,*out,*w;
         loop variant o->max_iterations-iteration; */
     for (iteration = 0; iteration <= o->max_iterations; iteration++) {
-        int action = 0;
-        out->iterations = iteration;
+        solve_mark(out, iteration);
         /*@ assert solve_head_frame: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
         /*@ assert solve_head_inputs: control_model_init(m) && model_quality(m) && \initialized(target) &&
             pose_quality(target) && control_options_init(o,m->count) &&
             control_options_quality(o,m->count); */
-        /* Accepted trials already left matching FK/error data in the workspace.
-         * Rejected trials overwrite it, so they require a fresh current-state
-         * evaluation. No pose evaluation or acceptance check is omitted. */
-        if (!s.reuse_linearization || iteration == o->max_iterations) {
-            if (solve_check(m, target, o, w, out, &s))
-                return out->status;
-            /*@ assert solve_checked_frame: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
-            /*@ assert solve_checked_inputs: control_model_init(m) && model_quality(m) && \initialized(target) &&
-            pose_quality(target) && control_options_init(o,m->count) &&
-            control_options_quality(o,m->count); */
-        }
-        if (iteration == o->max_iterations)
-            break;
-        solve_model(m, target, o, w, out, &s);
-        /*@ assert solve_modelled_frame: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
-        /*@ assert solve_modelled_inputs: control_model_init(m) && model_quality(m) && \initialized(target) &&
-            pose_quality(target) && control_options_init(o,m->count) &&
-            control_options_quality(o,m->count); */
-        action = solve_step(m, target, o, w, out, &s);
-        if (action == 1)
-            continue;
-        if (action == 2) {
-            out->status = NC_IK_NUMERIC;
-            return out->status;
-        }
-        /*@ assert solve_stepped_frame: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
-        /*@ assert solve_stepped_inputs: control_model_init(m) && model_quality(m) && \initialized(target) &&
-            pose_quality(target) && control_options_init(o,m->count) &&
-            control_options_quality(o,m->count); */
-        if (solve_attempt(m, target, o, w, out, &s))
+        if (solve_iterate(m, target, o, w, out, &s, iteration == o->max_iterations))
             break;
     }
     return out->status;
