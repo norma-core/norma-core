@@ -92,6 +92,7 @@ impl<K: StationEngine> StateTracker<K> {
             error: String::new(),
             command: None,
             session_ptr: Bytes::new(),
+            queue_id: String::new(),
         };
 
         let mut buf = BytesMut::new();
