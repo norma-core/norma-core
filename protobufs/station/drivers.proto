@@ -22,6 +22,7 @@ enum QueueDataType {
     QDT_INFERENCE_FRAMES       = 22; // inference frames (normvla, etc)
     QDT_HIKMICRO_THERMAL       = 23; // hikmicro.RxEnvelope
     QDT_USB_VIDEO_TX           = 24; // usbvideo.TxEnvelope
+    QDT_USB_VIDEO_RX           = 25; // usbvideo.RxEnvelope (control, command results, device state)
 
     QDT_MOTOR_MIRRORING_MODES = 30;
     QDT_MOTOR_MIRRORING_RX    = 32;

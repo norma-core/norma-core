@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use bytes::{Bytes, BytesMut};
@@ -6,7 +6,7 @@ use log::{error, info, warn};
 use normfs::NormFS;
 use parking_lot::Mutex;
 use prost::Message;
-use station_iface::{Backpressure, enqueue_with};
+use station_iface::{Backpressure, enqueue_with, try_enqueue_with};
 use station_iface::{StationEngine, iface_proto::drivers::QueueDataType};
 
 use crate::{
@@ -14,7 +14,7 @@ use crate::{
     converters::{self, FourCCFormat},
     usbvideo_proto::{
         frame::{self, FrameFormatKind, FrameStamp, FramesPack},
-        usbvideo::{Camera, CameraFormat, RxEnvelope, RxEnvelopeType},
+        usbvideo::{Camera, CameraFormat, RxEnvelope, RxEnvelopeType, TxEnvelope},
     },
 };
 
@@ -29,6 +29,10 @@ pub struct StateTracker<T: StationEngine> {
     station_engine: Arc<T>,
     config: crate::USBVideoConfig,
     inference_states_queue_id: normfs::QueueId,
+    /// Shared control/results queue (`usbvideo/rx`), when opened by the manager.
+    rx_queue_id: Mutex<Option<normfs::QueueId>>,
+    /// Cameras currently discovered and managed by a task, keyed by `Camera::unique_id`.
+    known_cameras: Mutex<HashSet<String>>,
     /// Per-camera frame counters, keyed by `Camera::unique_id`.
     /// One `StateTracker` is shared by every camera task, so a single
     /// global counter would let cameras thin each other unevenly.
@@ -53,10 +57,18 @@ struct CameraEncoder {
     chain_file: Option<normfs::FileRoom>,
 }
 
+#[derive(Clone)]
+pub struct PendingCommand {
+    pub revision: u64,
+    pub envelope: TxEnvelope,
+    pub active_format: Option<CameraFormat>,
+}
+
 #[derive(Default)]
 struct FormatControlState {
     modes: HashMap<String, FormatControlMode>,
     revisions: HashMap<String, u64>,
+    pending_commands: HashMap<String, PendingCommand>,
 }
 
 #[derive(Clone)]
@@ -74,11 +86,53 @@ impl<T: StationEngine> StateTracker<T> {
             station_engine,
             config,
             inference_states_queue_id,
+            rx_queue_id: Mutex::new(None),
+            known_cameras: Mutex::new(HashSet::new()),
             frame_counters: Mutex::new(HashMap::new()),
             format_control: Mutex::new(FormatControlState::default()),
             camera_formats: Mutex::new(HashMap::new()),
             encoders: Mutex::new(HashMap::new()),
             h1_failures: Mutex::new(HashMap::new()),
+        }
+    }
+
+    pub fn set_rx_queue(&self, queue_id: normfs::QueueId) {
+        *self.rx_queue_id.lock() = Some(queue_id);
+    }
+
+    pub fn mark_camera_known(&self, camera_unique_id: &str) {
+        self.known_cameras
+            .lock()
+            .insert(camera_unique_id.to_string());
+    }
+
+    pub fn mark_camera_gone(&self, camera_unique_id: &str) {
+        self.known_cameras.lock().remove(camera_unique_id);
+    }
+
+    pub fn is_camera_known(&self, camera_unique_id: &str) -> bool {
+        self.known_cameras.lock().contains(camera_unique_id)
+    }
+
+    pub async fn send_rx(&self, envelope: RxEnvelope) {
+        let Some(queue_id) = self.rx_queue_id.lock().clone() else {
+            return;
+        };
+        if let Err(e) = self.send_envelope(&queue_id, envelope).await {
+            error!("Failed to publish USB video RX event: {}", e);
+        }
+    }
+
+    /// Non-blocking publish to `usbvideo/rx`, safe from callbacks and capture threads.
+    pub fn send_rx_nonblocking(&self, envelope: &RxEnvelope) {
+        let Some(queue_id) = self.rx_queue_id.lock().clone() else {
+            return;
+        };
+        let mut buf = BytesMut::new();
+        envelope.encode(&mut buf).unwrap();
+        if let Err(e) = try_enqueue_with(&self.normfs, &queue_id, buf.freeze(), Backpressure::Keep)
+        {
+            error!("Failed to publish USB video RX event: {}", e);
         }
     }
 
@@ -112,25 +166,117 @@ impl<T: StationEngine> StateTracker<T> {
     }
 
     pub fn set_manual_format(&self, camera_unique_id: String, format: CameraFormat) -> u64 {
+        self.set_manual_format_with_command(camera_unique_id, format, None)
+            .0
+    }
+
+    pub fn set_manual_format_with_command(
+        &self,
+        camera_unique_id: String,
+        format: CameraFormat,
+        command: Option<TxEnvelope>,
+    ) -> (u64, Option<TxEnvelope>) {
         let mut state = self.format_control.lock();
         state
             .modes
             .insert(camera_unique_id.clone(), FormatControlMode::Manual(format));
-        bump_format_revision(&mut state, &camera_unique_id)
+        let revision = bump_format_revision(&mut state, &camera_unique_id);
+        let superseded = replace_pending_command(&mut state, &camera_unique_id, revision, command);
+        (revision, superseded)
     }
 
     pub fn set_auto_format(&self, camera_unique_id: &str) -> u64 {
+        self.set_auto_format_with_command(camera_unique_id, None).0
+    }
+
+    pub fn set_auto_format_with_command(
+        &self,
+        camera_unique_id: &str,
+        command: Option<TxEnvelope>,
+    ) -> (u64, Option<TxEnvelope>) {
         let mut state = self.format_control.lock();
         state.modes.remove(camera_unique_id);
-        bump_format_revision(&mut state, camera_unique_id)
+        let revision = bump_format_revision(&mut state, camera_unique_id);
+        let superseded = replace_pending_command(&mut state, camera_unique_id, revision, command);
+        (revision, superseded)
     }
 
     pub fn set_none_format(&self, camera_unique_id: String) -> u64 {
+        self.set_none_format_with_command(camera_unique_id, None).0
+    }
+
+    pub fn set_none_format_with_command(
+        &self,
+        camera_unique_id: String,
+        command: Option<TxEnvelope>,
+    ) -> (u64, Option<TxEnvelope>) {
         let mut state = self.format_control.lock();
         state
             .modes
             .insert(camera_unique_id.clone(), FormatControlMode::None);
-        bump_format_revision(&mut state, &camera_unique_id)
+        let revision = bump_format_revision(&mut state, &camera_unique_id);
+        let superseded = replace_pending_command(&mut state, &camera_unique_id, revision, command);
+        (revision, superseded)
+    }
+
+    pub fn set_pending_command_format(
+        &self,
+        camera_unique_id: &str,
+        format_revision: u64,
+        format: CameraFormat,
+    ) {
+        let mut state = self.format_control.lock();
+        if let Some(pending) = state.pending_commands.get_mut(camera_unique_id)
+            && pending.revision == format_revision
+        {
+            pending.active_format = Some(format);
+        }
+    }
+
+    pub fn take_pending_command(
+        &self,
+        camera_unique_id: &str,
+        format_revision: u64,
+    ) -> Option<PendingCommand> {
+        let mut state = self.format_control.lock();
+        let matches = state
+            .pending_commands
+            .get(camera_unique_id)
+            .is_some_and(|pending| pending.revision == format_revision);
+        if matches {
+            state.pending_commands.remove(camera_unique_id)
+        } else {
+            None
+        }
+    }
+
+    fn complete_pending_command_on_frame(
+        &self,
+        camera: &Camera,
+        queue_id: &normfs::QueueId,
+        format_revision: u64,
+    ) {
+        let Some(pending) = self.take_pending_command(&camera.unique_id, format_revision) else {
+            return;
+        };
+        let envelope = RxEnvelope {
+            r#type: RxEnvelopeType::EtCommandSuccess as i32,
+            camera: Some(camera.clone()),
+            formats: pending.active_format.into_iter().collect(),
+            error: String::new(),
+            frames: None,
+            last_inference_queue_ptr: self.get_last_inference_id_bytes(),
+            command: Some(pending.envelope),
+            session_ptr: Bytes::new(),
+            queue_id: queue_id.to_string(),
+            stamp: Some(FrameStamp {
+                monotonic_stamp_ns: normfs_time::monotonic_stamp_ns(),
+                local_stamp_ns: normfs_time::local_stamp_ns(),
+                app_start_id: normfs_time::app_start_id(),
+                index: 0,
+            }),
+        };
+        self.send_rx_nonblocking(&envelope);
     }
 
     #[cfg(all(target_os = "linux", feature = "libuvc", feature = "v4l2"))]
@@ -151,7 +297,12 @@ impl<T: StationEngine> StateTracker<T> {
             mode => mode,
         };
         state.modes.insert(to.to_owned(), mode);
-        bump_format_revision(&mut state, to);
+        let new_revision = bump_format_revision(&mut state, to);
+        if let Some(mut pending) = state.pending_commands.remove(from) {
+            pending.revision = new_revision;
+            pending.active_format = None;
+            state.pending_commands.insert(to.to_owned(), pending);
+        }
     }
 
     pub fn set_camera_formats(&self, camera_unique_id: String, formats: Vec<CameraFormat>) {
@@ -207,6 +358,7 @@ impl<T: StationEngine> StateTracker<T> {
         if let Some(state) = self.encoders.lock().get(camera_unique_id) {
             *state.lock() = None;
         }
+        self.frame_counters.lock().remove(camera_unique_id);
     }
 
     fn encoder_for(&self, camera_unique_id: &str) -> Arc<Mutex<Option<CameraEncoder>>> {
@@ -305,18 +457,21 @@ impl<T: StationEngine> StateTracker<T> {
             error: String::new(),
             command: None,
             session_ptr: Bytes::new(),
+            queue_id: String::new(),
         };
 
         let mut buf = BytesMut::new();
         envelope.encode(&mut buf).unwrap();
         // Runs on the capture thread; must not block.
-        if let Err(e) = self.normfs.try_enqueue(queue_id, buf.freeze())
-            && !matches!(e, normfs::Error::WouldBlock)
-        {
-            error!(
-                "Failed to enqueue envelope for camera {}: {}",
-                camera.unique_id, e
-            );
+        match self.normfs.try_enqueue(queue_id, buf.freeze()) {
+            Ok(_) => self.complete_pending_command_on_frame(camera, queue_id, format_revision),
+            Err(e) if !matches!(e, normfs::Error::WouldBlock) => {
+                error!(
+                    "Failed to enqueue envelope for camera {}: {}",
+                    camera.unique_id, e
+                );
+            }
+            Err(_) => {}
         }
     }
 
@@ -508,7 +663,10 @@ impl<T: StationEngine> StateTracker<T> {
         };
 
         match appended.map(|id| id.to_u64()) {
-            Ok(Ok(id)) => cam.policy.landed(id, keyframe, now_ns),
+            Ok(Ok(id)) => {
+                cam.policy.landed(id, keyframe, now_ns);
+                self.complete_pending_command_on_frame(camera, queue_id, format_revision);
+            }
             Ok(Err(_)) => cam.policy.lost(),
             Err(e) => {
                 cam.policy.lost();
@@ -608,6 +766,26 @@ fn bump_format_revision(state: &mut FormatControlState, camera_unique_id: &str) 
         .or_insert(0);
     *revision = revision.wrapping_add(1);
     *revision
+}
+
+fn replace_pending_command(
+    state: &mut FormatControlState,
+    camera_unique_id: &str,
+    revision: u64,
+    command: Option<TxEnvelope>,
+) -> Option<TxEnvelope> {
+    let prev = match command {
+        Some(envelope) => state.pending_commands.insert(
+            camera_unique_id.to_string(),
+            PendingCommand {
+                revision,
+                envelope,
+                active_format: None,
+            },
+        ),
+        None => state.pending_commands.remove(camera_unique_id),
+    };
+    prev.map(|pending| pending.envelope)
 }
 
 #[cfg(test)]
