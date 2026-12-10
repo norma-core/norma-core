@@ -22,6 +22,8 @@ export interface SignalInfo {
   readonly unit?: string;
   /** A servo's register, read off its bus. One device's detail: it is not picked for a lane by itself. */
   readonly servo?: { readonly bus: string; readonly motor: number; readonly field: string };
+  /** A DOGZILLA reading, keyed by port so device list order never matters. */
+  readonly dogzilla?: { readonly port: string; readonly field: string; readonly servo?: number };
 }
 
 export interface SignalTarget {
@@ -52,7 +54,7 @@ interface Tracked extends SignalInfo {
  * do, would take every lane from the station's own state.
  */
 export function lanesByThemselves(all: readonly SignalInfo[], count: number): SignalInfo[] {
-  const station = all.filter((signal) => signal.servo === undefined);
+  const station = all.filter((signal) => signal.servo === undefined && signal.dogzilla?.servo === undefined);
   const moving = station.filter((signal) => signal.activity > 0);
   return (moving.length >= count ? moving : station).slice(0, count);
 }
@@ -76,16 +78,18 @@ function copyInfo(tracked: Tracked | undefined): SignalInfo | undefined {
     ...(tracked.label === undefined ? {} : { label: tracked.label }),
     ...(tracked.unit === undefined ? {} : { unit: tracked.unit }),
     ...(tracked.servo === undefined ? {} : { servo: { ...tracked.servo } }),
+    ...(tracked.dogzilla === undefined ? {} : { dogzilla: { ...tracked.dogzilla } }),
   };
 }
 
 /** What a tracked signal keeps of where it was read. */
-type Origin = Pick<Reading, 'label' | 'unit' | 'servo'>;
+type Origin = Pick<Reading, 'label' | 'unit' | 'servo' | 'dogzilla'>;
 
 const originOf = (reading: Reading): Origin => ({
   ...(reading.label === undefined ? {} : { label: reading.label }),
   ...(reading.unit === undefined ? {} : { unit: reading.unit }),
   ...(reading.servo === undefined ? {} : { servo: { ...reading.servo } }),
+  ...(reading.dogzilla === undefined ? {} : { dogzilla: { ...reading.dogzilla } }),
 });
 
 const DEFAULT_MAX_SIGNALS = 2000;

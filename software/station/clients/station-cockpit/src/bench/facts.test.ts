@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { wifi_lamp } from '@normacore/station-client';
+import { wifi_lamp, yahboom_dogzilla_lite } from '@normacore/station-client';
 import { deviceOf, lampAddressOf, nanosOf, queueNames, queuesSaid, readFacts, streamOf, structureOf, undecodableSaid, type FrameLike, type StationFacts } from './facts.ts';
 
 /** One frame from a real station with five servo buses, as the client decoded it. */
@@ -280,5 +280,36 @@ describe('a station\'s Wi-Fi lamps', () => {
     );
     expect(both.lamps.map((lamp) => lamp.address)).toEqual(['192.0.2.10', '192.0.2.11']);
     expect(facts.lamps).toEqual([]);
+  });
+});
+
+describe('a station\'s DOGZILLA robots', () => {
+  const QUEUE = '/7f3a/yahboom-dogzilla-lite/inference';
+  const device = (portName: string, serialNumber: string, model: yahboom_dogzilla_lite.YahboomDogzillaLiteModel, batteryLevel: number) => ({
+    device: { portName, serialNumber, firmwareVersion: 'L3.1.9', model },
+    status: {
+      batteryLevel,
+      servoPositions: Array.from({ length: 15 }, (_, i) => 100 + i),
+      servoAngles: Array.from({ length: 15 }, (_, i) => i - 5),
+      orientation: { roll: 1.2, pitch: -2.3, yaw: 45 },
+    },
+    monotonicStampNs: '1000000000',
+    systemStampNs: '1700000000000000000',
+    isConnected: true,
+  });
+
+  it('keys devices by port_name and stays stable when the driver reorders devices', () => {
+    const a = device('/dev/ttyAMA0', 'pi-a', yahboom_dogzilla_lite.YahboomDogzillaLiteModel.YAHBOOM_DOGZILLA_LITE, 80);
+    const b = device('/dev/ttyUSB1', 'pi-b', yahboom_dogzilla_lite.YahboomDogzillaLiteModel.YAHBOOM_DOGZILLA_LITE_MINI, 60);
+    const first = readFacts({ id: 1n, monotonicStampNs: 1_050_000_000n, entries: [{ queueId: QUEUE, queueType: 'QDT_YAHBOOM_DOGZILLA_LITE_INFERENCE', skipped: false, error: null, data: { devices: [b, a] } }] });
+    const second = readFacts({ id: 2n, monotonicStampNs: 1_050_000_000n, entries: [{ queueId: QUEUE, queueType: 'QDT_YAHBOOM_DOGZILLA_LITE_INFERENCE', skipped: false, error: null, data: { devices: [a, b] } }] });
+    expect(first.dogzillas.map((d) => [d.port, d.model, d.battery])).toEqual([
+      ['/dev/ttyAMA0', 'dogzilla-lite', 80],
+      ['/dev/ttyUSB1', 'dogzilla-mini', 60],
+    ]);
+    expect(first.dogzillas[0]!.ageMs).toBeCloseTo(50, 3);
+    expect(second.dogzillas).toEqual(first.dogzillas);
+    expect(structureOf(first)).toBe(structureOf(second));
+    expect(structureOf(first)).toContain('/dev/ttyAMA0');
   });
 });

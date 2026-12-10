@@ -15,6 +15,7 @@ import type { SignalTarget } from '../session/catalogue.ts';
 import { StationSession } from '../session/station.svelte.ts';
 import { loadOverview, loadWindow } from '../timeline/history.ts';
 import { Timeline } from '../timeline/store.svelte.ts';
+import { dogzillaCall } from './dogzilla.ts';
 import { agentWorld } from './link.ts';
 import { callAgent, stamped, type AgentAnswer, type SiteWorld, type World } from './methods.ts';
 import { servoCall } from './servos.ts';
@@ -323,5 +324,34 @@ describe('the reads on the sample bench', () => {
     expect(said.signals[0].label).toBe('SO-101 follower joint 2');
     expect(said.words.split('\n')[1]).toMatch(/^SO-101 follower joint 2 \(angles by the description\): \d+ ticks \(-?\d+\.\d°\) at first/);
     expect(said.words).toContain("Nothing is wrong with SO-101 follower's joint 2 on site bench-a.");
+  });
+
+  it('keeps summaries under 2,000 characters with a DOGZILLA Lite on the bench', async () => {
+    const { site, client } = await siteOf('dog-site', new RichStation(ARMS.so101, true, false, false, true));
+    const model = new ConsoleModel([site], new ChangeLog());
+    for (const [key, sample] of site.session.robots) {
+      const entry = site.robotEntry(key, sample.joints.length);
+      site.loadRobot(entry, new URL('http://dog-site.test/'), { description: () => undefined, mesh: () => undefined });
+    }
+    await vi.waitFor(() => {
+      for (const key of site.session.robots.keys()) {
+        expect(site.robotWaiting(key)).toBeNull();
+      }
+    });
+    model.viewport.w = 1600;
+    model.viewport.h = 900;
+    const composed = model.compose({ width: 1600, height: 900 }, DEFAULT_THEME);
+    model.screen = { placed: buildScene(composed).regions.placed, sites: composed.sites };
+    const world = agentWorld(model);
+    const consoleText = textOf(stamped(callAgent('console.describe', {}, world), world.stamp()));
+    const benchText = textOf(stamped(callAgent('bench.describe', {}, world), world.stamp()));
+    const dogzillaText = textOf(stamped(await dogzillaCall('dogzilla.list', {}, world), world.stamp()));
+    expect(consoleText).toContain('DOGZILLA Lite');
+    expect(benchText).toContain('DOGZILLA Lite');
+    expect(dogzillaText).toContain('DOGZILLA Lite');
+    expect(consoleText.length).toBeLessThan(2000);
+    expect(benchText.length).toBeLessThan(2000);
+    expect(dogzillaText.length).toBeLessThan(2000);
+    client.disconnect();
   });
 });

@@ -9,6 +9,7 @@
 import type { ConsoleModel } from '../console/model.svelte.ts';
 import type { SiteModel } from '../console/site.svelte.ts';
 import { streamOf, typeName } from '../bench/facts.ts';
+import { dogzillaBody, dogzillaPose } from '../robot/dogzilla.ts';
 import { defaultTree } from '../layout/default.ts';
 import { componentsOf, treeToJson } from '../layout/tree.ts';
 import { DEFAULT_VIEW, cameraNameFor } from '../layout/views.ts';
@@ -17,6 +18,7 @@ import { MAX_LANES, type StationSession } from '../session/station.svelte.ts';
 import type { SignalTarget } from '../session/catalogue.ts';
 import { loadWindow } from '../timeline/history.ts';
 import { callAgent, consoleWait, servosOf, stamped, type AgentAnswer, type ServoWorld, type SignalWorld, type SiteWorld, type StationForAgent, type ViewWorld, type World } from './methods.ts';
+import { dogzillaCall } from './dogzilla.ts';
 import { lampCall } from './lamps.ts';
 import { servoCall } from './servos.ts';
 import { signalsCall } from './signals.ts';
@@ -115,7 +117,7 @@ export function agentWorld(model: ConsoleModel): World {
     const signals = session.catalogue.list().filter((signal) => signal.servo === undefined).slice(0, MOST_SIGNALS);
     const servos = servosOf(
       session.catalogue.find((signal) => signal.servo !== undefined),
-      session.bench.resolved.robots.map((robot) => ({ key: robot.key, bus: robot.bus.key })),
+      session.bench.resolved.robots.flatMap((robot) => (robot.bus !== null ? [{ key: robot.key, bus: robot.bus.key }] : [])),
     );
     // Every queue the station showed in its latest frame, by type and with what became of its payload. Before the first frame
     // there is only what the signals and the cameras name, as there was before the console had a frame to read.
@@ -250,16 +252,33 @@ export function agentWorld(model: ConsoleModel): World {
       materials: (key: string) => session.bench.config.things[key]?.materials ?? session.bench.config.cameras[key]?.materials ?? {},
       // Each robot as the scene poses it, with how far the console has got drawing it; and each camera's stream as it last said of itself.
       drawn: () => ({
-        robots: session.bench.resolved.robots.map((robot) => ({
-          key: robot.key,
-          label: robot.label,
-          place: robot.place,
-          device: robot.device,
-          joints: site.describedJoints(robot.key),
-          pose: session.robots.get(robot.key)?.joints.map((joint) => joint.positionNorm) ?? session.bench.poseOf(robot),
-          hidden: robot.hidden,
-          waiting: site.robotWaiting(robot.key),
-        })),
+        robots: session.bench.resolved.robots.map((robot) => {
+          const joints = site.describedJoints(robot.key);
+          if (robot.dogzilla) {
+            const computed = joints && robot.dogzilla.angles.length > 0 ? dogzillaPose(robot.dogzilla.angles, joints) : null;
+            return {
+              key: robot.key,
+              label: robot.label,
+              place: robot.place,
+              device: robot.device,
+              joints,
+              pose: computed ? computed.pose : [],
+              ...(computed && joints ? { body: dogzillaBody(robot.dogzilla, joints, computed.pose) } : {}),
+              hidden: robot.hidden,
+              waiting: site.robotWaiting(robot.key),
+            };
+          }
+          return {
+            key: robot.key,
+            label: robot.label,
+            place: robot.place,
+            device: robot.device,
+            joints,
+            pose: session.robots.get(robot.key)?.joints.map((joint) => joint.positionNorm) ?? session.bench.poseOf(robot),
+            hidden: robot.hidden,
+            waiting: site.robotWaiting(robot.key),
+          };
+        }),
         streams: cameras().flatMap((camera) => {
           if (camera.stream === null) {
             return [];
@@ -382,11 +401,13 @@ export function attachAgentLink(world: World, screen: Screen): () => void {
         ? await servoCall(method, params, world, site)
         : method.startsWith('lamps.')
           ? await lampCall(method, params, world, site)
-          : method.startsWith('views.')
-            ? await viewsCall(method, params, world, site)
-            : method.startsWith('signals.')
-              ? await signalsCall(method, params, world, site)
-              : callAgent(method, params, world, site);
+          : method.startsWith('dogzilla.')
+            ? await dogzillaCall(method, params, world, site)
+            : method.startsWith('views.')
+              ? await viewsCall(method, params, world, site)
+              : method.startsWith('signals.')
+                ? await signalsCall(method, params, world, site)
+                : callAgent(method, params, world, site);
     } catch (error) {
       return { ok: false, error: { message: `the console could not answer ${method}: ${error instanceof Error ? error.message : String(error)}` } };
     }

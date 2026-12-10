@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { drivers, inference } from '@normacore/station-client';
+import { signalLabel } from '../agent/names.ts';
 import { SignalCatalogue, lanesByThemselves } from './catalogue.ts';
 import { SERVO_FIELDS, pickReading, readingsOf, unitInName } from './readings.ts';
 
@@ -163,5 +164,50 @@ describe('the unit a field\'s name says', () => {
   it('is given to the signal read from that field', () => {
     const [clock] = readingsOf('q', 'system', { data: { scalingCurFreqKhz: 1_500_000 } });
     expect(clock).toMatchObject({ path: 'data.scalingCurFreqKhz', unit: 'kHz' });
+  });
+});
+
+describe('DOGZILLA readings as port-keyed signals', () => {
+  const DOG_TYPE = drivers.QueueDataType.QDT_YAHBOOM_DOGZILLA_LITE_INFERENCE;
+  const DOG_QUEUE = '/st/yahboom-dogzilla-lite/inference';
+  const payload = {
+    devices: [
+      {
+        device: { portName: '/dev/ttyAMA0', serialNumber: 'dog-1' },
+        status: {
+          batteryLevel: 77,
+          orientation: { roll: 2.5, pitch: -1.5, yaw: 30 },
+          servoPositions: [100, 120, 128, 100, 120, 128, 100, 120, 128, 100, 120, 128, 210, 128, 128],
+          servoAngles: [-35, 20, 0, -35, 20, 0, -35, 20, 0, -35, 20, 0, 0, 12, -8],
+        },
+      },
+    ],
+  };
+
+  it('extracts port-keyed servo angles/positions, gripper, battery, and attitude and picks them regardless of device order', () => {
+    const signals = readingsOf(DOG_QUEUE, DOG_TYPE, payload);
+    const flThigh = signals.find((s) => s.path === 'devices[/dev/ttyAMA0].servos[12].angle');
+    const gripper = signals.find((s) => s.path === 'devices[/dev/ttyAMA0].gripper');
+    const battery = signals.find((s) => s.path === 'devices[/dev/ttyAMA0].battery');
+    expect(flThigh).toMatchObject({ value: 20, unit: '°', dogzilla: { port: '/dev/ttyAMA0', field: 'angle', servo: 12 } });
+    expect(gripper).toMatchObject({ value: 210, dogzilla: { port: '/dev/ttyAMA0', field: 'gripper' } });
+    expect(battery).toMatchObject({ value: 77, unit: '%', dogzilla: { port: '/dev/ttyAMA0', field: 'battery' } });
+
+    // Reordering devices in the payload still picks the same device by portName.
+    const reordered = {
+      devices: [
+        { device: { portName: '/dev/ttyUSB9' }, status: { batteryLevel: 12, servoAngles: Array(15).fill(99) } },
+        payload.devices[0]!,
+      ],
+    };
+    expect(pickReading(DOG_QUEUE, DOG_TYPE, reordered, 'devices[/dev/ttyAMA0].servos[12].angle')).toBe(20);
+    expect(pickReading(DOG_QUEUE, DOG_TYPE, reordered, 'devices[/dev/ttyAMA0].battery')).toBe(77);
+    expect(pickReading(DOG_QUEUE, DOG_TYPE, reordered, 'devices[/dev/ttyAMA0].gripper')).toBe(210);
+
+    // Names follow the robot's bench label.
+    const robots = [{ key: 'dogzilla:/dev/ttyAMA0', label: 'Spot', jointMotors: [] }];
+    expect(signalLabel({ id: 'a', dogzilla: flThigh!.dogzilla }, robots)).toBe('Spot FL thigh · angle');
+    expect(signalLabel({ id: 'b', dogzilla: battery!.dogzilla }, robots)).toBe('Spot · battery');
+    expect(signalLabel({ id: 'c', dogzilla: gripper!.dogzilla }, robots)).toBe('Spot · gripper');
   });
 });

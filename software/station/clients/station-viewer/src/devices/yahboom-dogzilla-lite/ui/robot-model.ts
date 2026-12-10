@@ -1,37 +1,24 @@
 import * as THREE from 'three';
 import type { URDFRobot } from 'urdf-loader';
+import {
+  BODY_BELLY_HEIGHT,
+  DEFAULT_SERVO_ANGLES,
+  DEFAULT_SERVO_POSITIONS,
+  DOGZILLA_LEGS,
+  DOGZILLA_LITE_URDF,
+  DOGZILLA_SERVOS,
+  FOOT_CENTER_X,
+  FOOT_CENTER_Y,
+  FOOT_RADIUS,
+  GRIPPER_SERVO_INDEX,
+} from '../config';
 
-export const ROBOT_URDF = 'devices/yahboom-dogzilla-lite/lite3.urdf';
-
-export const DEFAULT_SERVO_POSITIONS = [
-  128, 200, 110, 128, 200, 110, 128, 200, 110, 128, 200, 110,
-  0, 255, 0
-];
-
-export const DEFAULT_SERVO_ANGLES = [
-  -10, 55, 0, -10, 55, 0, -10, 55, 0, -10, 55, 0,
-  0, 70, -85
-];
-
-const LEGS = [
-  { prefix: 'FL', hipSign: -1 },
-  { prefix: 'FR', hipSign: 1 },
-  { prefix: 'RR', hipSign: 1 },
-  { prefix: 'RL', hipSign: -1 }
-];
-
-const FOREARM_SERVO_INDEX = 13;
-const MAIN_ARM_SERVO_INDEX = 14;
-const GRIPPER_SERVO_INDEX = 12;
+export const ROBOT_URDF = DOGZILLA_LITE_URDF;
+export { DEFAULT_SERVO_ANGLES, DEFAULT_SERVO_POSITIONS };
 
 const GRIPPER_MIN_OPENING = 0.0144;
 const GRIPPER_MAX_OPENING = 0.0536;
 const GRIPPER_MESH_OPENING = 0.0303;
-
-const FOOT_CENTER_X = 0.0675;
-const FOOT_CENTER_Y = 0.0167;
-const FOOT_RADIUS = 0.0083;
-const BODY_BELLY_HEIGHT = 0.022;
 
 const SCREEN_WIDTH = 0.0408;
 const SCREEN_HEIGHT = 0.0306;
@@ -212,14 +199,11 @@ export function applyDogzillaLook(robot: URDFRobot): DogzillaLook {
 }
 
 export function applyServoState(robot: URDFRobot, positions: number[], angles: number[]) {
-  LEGS.forEach((leg, legIndex) => {
-    const base = legIndex * 3;
-    robot.setJointValue(`${leg.prefix}_shank_joint`, -angles[base] * DEG_TO_RAD);
-    robot.setJointValue(`${leg.prefix}_thigh_joint`, angles[base + 1] * DEG_TO_RAD);
-    robot.setJointValue(`${leg.prefix}_hip_joint`, leg.hipSign * angles[base + 2] * DEG_TO_RAD);
-  });
-  robot.setJointValue('mainarm_joint', angles[MAIN_ARM_SERVO_INDEX] * DEG_TO_RAD);
-  robot.setJointValue('forearm_joint', angles[FOREARM_SERVO_INDEX] * DEG_TO_RAD);
+  for (const servo of DOGZILLA_SERVOS) {
+    if (servo.joint !== null) {
+      robot.setJointValue(servo.joint, servo.sign * angles[servo.index] * DEG_TO_RAD);
+    }
+  }
 
   const raw = Math.min(255, Math.max(0, positions[GRIPPER_SERVO_INDEX]));
   const opening = GRIPPER_MIN_OPENING + (1 - raw / 255) * (GRIPPER_MAX_OPENING - GRIPPER_MIN_OPENING);
@@ -235,7 +219,7 @@ const footPoint = new THREE.Vector3();
 export function bodyHeightAboveGround(robot: URDFRobot): number {
   robot.updateMatrixWorld(true);
   let lowest = -BODY_BELLY_HEIGHT;
-  for (const leg of LEGS) {
+  for (const leg of DOGZILLA_LEGS) {
     const shank = robot.links[`${leg.prefix}_shank`];
     if (!shank) continue;
     footPoint.set(FOOT_CENTER_X, leg.hipSign * FOOT_CENTER_Y, 0);

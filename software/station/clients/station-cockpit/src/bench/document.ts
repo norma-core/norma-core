@@ -1,6 +1,6 @@
 import { article, defaultLabel, defaultPlacements, guessBus } from './defaults.ts';
-import { streamOf, type BusFacts, type CameraFacts, type StationFacts } from './facts.ts';
-import { deviceForModel, MODELS, roleByVoltage, type Origin, type Role, type RobotModel } from './models.ts';
+import { streamOf, type BusFacts, type CameraFacts, type DogzillaFacts, type StationFacts } from './facts.ts';
+import { deviceForModel, DOGZILLA_LABELS, modelLabel, MODELS, roleByVoltage, type BusRobotModel, type Origin, type Role, type RobotModel } from './models.ts';
 import type { RobotDevice } from '../robot/identify.ts';
 import { isRobotKey, ON_BENCH, oldMount, placeFromOld, placeOf, placeWords, readPlace, type Place, type PlaceSaid } from './place.ts';
 import { linkProblem, materialsWords, readMaterials, type MaterialsSaid } from './materials.ts';
@@ -59,9 +59,12 @@ export interface BenchConfig {
 
 export const EMPTY_BENCH: BenchConfig = { version: 2, things: {}, cameras: {}, links: [] };
 
-/** How a thing on the bench is named in the configuration: a robot by its bus, a camera by its queue. */
+/** How a thing on the bench is named in the configuration: a robot by its bus or DOGZILLA port, a camera by its queue. */
 export const ROBOT_PREFIX = 'bus:';
+export const DOGZILLA_PREFIX = 'dogzilla:';
 export const robotKey = (bus: Pick<BusFacts, 'key'>): string => `bus:${bus.key}`;
+export const dogzillaKey = (dogzilla: Pick<DogzillaFacts, 'port'>): string => `${DOGZILLA_PREFIX}${dogzilla.port}`;
+export const isDogzillaKey = (value: unknown): value is string => typeof value === 'string' && value.startsWith(DOGZILLA_PREFIX) && value.length > DOGZILLA_PREFIX.length;
 export const cameraKey = (camera: Pick<CameraFacts, 'id'>): string => `camera:${camera.id}`;
 
 /** One change, as data, so that a person, a script or an agent makes it the same way. */
@@ -74,12 +77,19 @@ export type Operation =
   | { op: 'unlink'; from: string; to: string }
   | { op: 'reset' };
 
+/** Where a robot on the bench comes from: a servo bus, or a Yahboom DOGZILLA driver. */
+export type RobotSource = { kind: 'bus'; bus: BusFacts } | { kind: 'dogzilla'; dogzilla: DogzillaFacts };
+
 export interface ResolvedRobot {
   key: string;
-  bus: BusFacts;
+  source: RobotSource;
+  /** The servo bus this robot lives on; null for a robot that is not on a bus (a DOGZILLA). */
+  bus: BusFacts | null;
+  /** The DOGZILLA device this robot is; null for a bus robot. */
+  dogzilla: DogzillaFacts | null;
   model: RobotModel | 'unknown' | 'none';
   role: Role | null;
-  /** High where every servo of the model answers; low where the bus shows fewer, or no known model. */
+  /** High where every servo of the model answers (or the driver names the robot); low where the bus shows fewer, or no known model. */
   confidence: 'high' | 'low';
   label: string;
   /** Where it is, as it is drawn: what was said, or where the console stands it. */
@@ -90,7 +100,7 @@ export interface ResolvedRobot {
   materials: MaterialsSaid;
   /** The console's description of the robot, where it has one for this model and role. */
   device: RobotDevice | null;
-  /** What the reading of the bus was made of. */
+  /** What the reading of the bus or driver was made of. */
   because: string;
   origins: { model: Origin; role: Origin; label: Origin; place: Origin; materials: Origin };
 }
@@ -136,8 +146,11 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function keyOf(value: unknown, prefix: 'bus:' | 'camera:'): string | null {
-  return typeof value === 'string' && value.startsWith(prefix) && value.length > prefix.length ? value : null;
+function keyOf(value: unknown, kind: 'robot' | 'camera'): string | null {
+  if (kind === 'robot') {
+    return isRobotKey(value) ? value : null;
+  }
+  return typeof value === 'string' && value.startsWith('camera:') && value.length > 'camera:'.length ? value : null;
 }
 
 function labelOf(value: unknown, problems: string[]): string | undefined {
@@ -296,7 +309,7 @@ export function applyOperations(
         break;
       case 'set':
       case 'setCamera': {
-        const key = keyOf(raw.key, raw.op === 'set' ? 'bus:' : 'camera:');
+        const key = keyOf(raw.key, raw.op === 'set' ? 'robot' : 'camera');
         if (key === null) {
           problems.push(`${at}: "key" is not the key of a ${raw.op === 'set' ? 'robot' : 'camera'}`);
           break;
@@ -306,6 +319,13 @@ export function applyOperations(
         if (fields.length > 0 || Object.keys(change).length === 0) {
           problems.push(`${at}: ${fields.length > 0 ? fields.join('; ') : 'nothing is said about it'}`);
           break;
+        }
+        if (raw.op === 'set' && isDogzillaKey(key)) {
+          const fixed = (['model', 'role', 'jointMotors'] as const).filter((field) => field in change);
+          if (fixed.length > 0) {
+            problems.push(`${at}: ${fixed.map((field) => `"${field}"`).join(', ')} cannot be set on a DOGZILLA: its model, role and joints come from its driver`);
+            break;
+          }
         }
         const wrong = (change.place ? placeProblem(key, change.place, things, linksOf) : null) ?? (change.materials ? linkProblem(key, change.materials, linksOf(key)) : null);
         if (wrong) {
@@ -331,7 +351,7 @@ export function applyOperations(
       }
       case 'remove':
       case 'removeCamera': {
-        const key = keyOf(raw.key, raw.op === 'remove' ? 'bus:' : 'camera:');
+        const key = keyOf(raw.key, raw.op === 'remove' ? 'robot' : 'camera');
         if (key === null) {
           problems.push(`${at}: "key" is not the key of a ${raw.op === 'remove' ? 'robot' : 'camera'}`);
           break;
@@ -345,10 +365,14 @@ export function applyOperations(
       }
       case 'link':
       case 'unlink': {
-        const from = keyOf(raw.from, 'bus:');
-        const to = keyOf(raw.to, 'bus:');
+        const from = keyOf(raw.from, 'robot');
+        const to = keyOf(raw.to, 'robot');
         if (from === null || to === null || from === to) {
           problems.push(`${at}: a link goes from one robot's key to another's`);
+          break;
+        }
+        if (isDogzillaKey(from) || isDogzillaKey(to)) {
+          problems.push(`${at}: a DOGZILLA is a standalone robot and cannot be linked to another robot`);
           break;
         }
         const same = (link: LinkConfig) => link.from === from && link.to === to;
@@ -406,7 +430,7 @@ export function parseBench(raw: unknown): { config: BenchConfig; problems: strin
   const things: Record<string, ThingConfig> = {};
   if (isRecord(value.things)) {
     for (const [key, thing] of Object.entries(value.things)) {
-      if (keyOf(key, 'bus:') === null) {
+      if (keyOf(key, 'robot') === null) {
         problems.push(`"${key}" is not the key of a robot`);
       } else {
         const checked = thingProblems(thing, problems);
@@ -419,7 +443,7 @@ export function parseBench(raw: unknown): { config: BenchConfig; problems: strin
   const cameras: Record<string, CameraConfig> = {};
   if (isRecord(value.cameras)) {
     for (const [key, camera] of Object.entries(value.cameras)) {
-      if (keyOf(key, 'camera:') === null) {
+      if (keyOf(key, 'camera') === null) {
         problems.push(`"${key}" is not the key of a camera`);
       } else {
         const checked = cameraProblems(camera, problems);
@@ -450,8 +474,12 @@ function namedBy(bus: BusFacts, uniqueId: string): boolean {
 export function resolveBench(facts: StationFacts, config: BenchConfig, seen: ReadonlyMap<string, ReadonlySet<number>> = new Map()): ResolvedBench {
   const notes: Note[] = [];
   const buses = facts.servoDevices.flatMap((device) => device.buses);
+  const dogzillas = facts.dogzillas ?? [];
   const guesses = new Map(buses.map((bus) => [bus.key, guessBus(bus, seen.get(bus.key))] as const));
-  const places = defaultPlacements(buses.map((bus) => ({ key: robotKey(bus), role: guesses.get(bus.key)!.role })));
+  const places = defaultPlacements([
+    ...buses.map((bus) => ({ key: robotKey(bus), role: guesses.get(bus.key)!.role })),
+    ...dogzillas.map((dogzilla) => ({ key: dogzillaKey(dogzilla), role: 'standalone' as const })),
+  ]);
 
   // Two things taken for the same robot are told apart by a number.
   const counts = new Map<string, number>();
@@ -460,9 +488,13 @@ export function resolveBench(facts: StationFacts, config: BenchConfig, seen: Rea
     const kind = `${guess.model}/${guess.role ?? ''}`;
     counts.set(kind, (counts.get(kind) ?? 0) + 1);
   }
+  for (const dogzilla of dogzillas) {
+    const kind = `${dogzilla.model}/standalone`;
+    counts.set(kind, (counts.get(kind) ?? 0) + 1);
+  }
   const numbered = new Map<string, number>();
 
-  const robots: ResolvedRobot[] = buses.map((bus) => {
+  const busRobots: ResolvedRobot[] = buses.map((bus) => {
     const key = robotKey(bus);
     const guess = guesses.get(bus.key)!;
     const said = config.things[key] ?? {};
@@ -477,7 +509,9 @@ export function resolveBench(facts: StationFacts, config: BenchConfig, seen: Rea
     const device = deviceForModel(model, role);
     return {
       key,
+      source: { kind: 'bus', bus },
       bus,
+      dogzilla: null,
       model,
       role,
       confidence: guess.confidence,
@@ -498,6 +532,40 @@ export function resolveBench(facts: StationFacts, config: BenchConfig, seen: Rea
       },
     };
   });
+
+  const dogzillaRobots: ResolvedRobot[] = dogzillas.map((dogzilla) => {
+    const key = dogzillaKey(dogzilla);
+    const said = config.things[key] ?? {};
+    const kind = `${dogzilla.model}/standalone`;
+    const index = numbered.get(kind) ?? 0;
+    numbered.set(kind, index + 1);
+    const device = deviceForModel(dogzilla.model, 'standalone');
+    return {
+      key,
+      source: { kind: 'dogzilla', dogzilla },
+      bus: null,
+      dogzilla,
+      model: dogzilla.model,
+      role: 'standalone',
+      confidence: 'high',
+      label: said.label ?? defaultLabel({ model: dogzilla.model, role: 'standalone' }, counts.get(kind) ?? 1, index),
+      place: placeOf(said.place ?? {}, (said.place?.on ?? ON_BENCH) === ON_BENCH ? places.get(key) : undefined),
+      jointMotors: [],
+      hidden: said.hidden ?? false,
+      materials: said.materials ?? {},
+      device,
+      because: `DOGZILLA driver on ${dogzilla.port}${dogzilla.firmware ? ` (firmware ${dogzilla.firmware})` : ''}`,
+      origins: {
+        model: 'station',
+        role: 'station',
+        label: said.label !== undefined ? 'config' : 'default',
+        place: said.place !== undefined ? 'config' : 'default',
+        materials: said.materials ? 'config' : 'default',
+      },
+    };
+  });
+
+  const robots: ResolvedRobot[] = [...busRobots, ...dogzillaRobots];
   const robotByKey = new Map(robots.map((robot) => [robot.key, robot]));
 
   const cameraCounts = new Map<string, number>();
@@ -575,23 +643,37 @@ export function resolveBench(facts: StationFacts, config: BenchConfig, seen: Rea
     }
   }
   for (const robot of robots) {
-    const name = `${robot.label} (${robot.bus.port})`;
+    if (robot.dogzilla !== null) {
+      if (robot.device === null) {
+        notes.push({
+          level: 'warn',
+          about: robot.key,
+          text: `${robot.label} (${robot.dogzilla.port}): the console has no description of ${DOGZILLA_LABELS[robot.dogzilla.model]}, so it is not drawn`,
+        });
+      }
+      continue;
+    }
+    const bus = robot.bus!;
+    const name = `${robot.label} (${bus.port})`;
     if (robot.model === 'unknown') {
       notes.push({ level: 'warn', about: robot.key, text: `${name}: ${robot.because}` });
     } else if (robot.confidence === 'low') {
-      notes.push({ level: 'warn', about: robot.key, text: `${name}: taken for ${article(MODELS[robot.model as RobotModel].label)} ${MODELS[robot.model as RobotModel].label} from the servos it has shown before, but ${robot.because}` });
+      notes.push({ level: 'warn', about: robot.key, text: `${name}: taken for ${article(MODELS[robot.model as BusRobotModel].label)} ${MODELS[robot.model as BusRobotModel].label} from the servos it has shown before, but ${robot.because}` });
     }
     if (robot.model === 'so101' || robot.model === 'elrobot') {
       if (robot.role === null) {
         notes.push({ level: 'info', about: robot.key, text: `${name}: no voltage reading yet, so whether it is a leader or a follower is not known` });
       }
-      const missing = robot.jointMotors.filter((id) => !robot.bus.motors.some((motor) => motor.id === id));
+      const missing = robot.jointMotors.filter((id) => !bus.motors.some((motor) => motor.id === id));
       if (missing.length > 0) {
         notes.push({ level: 'warn', about: robot.key, text: `${name}: no servo answers for motor ${missing.join(', ')}; the joints it drives hang still` });
       }
     }
   }
-  const uncalibrated = robots.filter((robot) => robot.model !== 'none').flatMap((robot) => robot.bus.motors).filter((motor) => !motor.range.calibrated).length;
+  const uncalibrated = robots
+    .filter((robot) => robot.model !== 'none' && robot.bus !== null)
+    .flatMap((robot) => robot.bus!.motors)
+    .filter((motor) => !motor.range.calibrated).length;
   if (uncalibrated > 0) {
     notes.push({ level: 'info', about: 'bench', text: `${uncalibrated} servos report no range of their own; each is taken to run over its whole turn` });
   }
@@ -614,28 +696,46 @@ export function describeBench(bench: ResolvedBench, facts: StationFacts): string
     const robot = bench.robots.find((each) => each.key === key);
     return robot ? `${robot.label} (${key})` : key;
   };
+  const busCount = bench.robots.filter((robot) => robot.bus !== null).length;
+  const dogzillaCount = bench.robots.filter((robot) => robot.dogzilla !== null).length;
   lines.push(
-    `The station has ${many(facts.servoDevices.length, 'servo device')}, ${many(bench.robots.length, 'bus')}, ` +
-      (facts.cameras.length > 0 ? many(facts.cameras.length, 'camera') : 'no cameras') +
+    `The station has ${many(facts.servoDevices.length, 'servo device')}, ${many(busCount, 'bus')}` +
+      (dogzillaCount > 0 ? `, ${many(dogzillaCount, 'DOGZILLA')}` : '') +
+      `, ${facts.cameras.length > 0 ? many(facts.cameras.length, 'camera') : 'no cameras'}` +
       (facts.mirroring.length > 0 ? `, mirroring for ${many(facts.mirroring.length, 'bus')}` : ', no mirroring configured') +
       (facts.jointQueues.length > 0 ? `, and ${many(facts.jointQueues.length, 'arm')} described joint by joint (${facts.jointQueues.map((queue) => queue.id).join(', ')})` : '') +
       '.',
   );
   bench.robots.forEach((robot, index) => {
-    const motors = robot.bus.motors;
-    const what = robot.model === 'unknown' || robot.model === 'none' ? robot.model : `${MODELS[robot.model].label}${robot.role === 'leader' || robot.role === 'follower' ? ` ${robot.role}` : ''}`;
+    const what = robot.model === 'unknown' || robot.model === 'none' ? robot.model : `${modelLabel(robot.model)}${robot.role === 'leader' || robot.role === 'follower' ? ` ${robot.role}` : ''}`;
     lines.push(
       `${index + 1}. ${robot.label}: ${what}; model ${SAID_BY(robot.origins.model)}, ` +
         (robot.role ? `role ${SAID_BY(robot.origins.role)}` : 'no role') +
         `, named ${SAID_BY(robot.origins.label)}, placed ${SAID_BY(robot.origins.place)}${robot.hidden ? '; hidden' : ''}`,
     );
-    lines.push(
-      `   bus ${robot.bus.port}${robot.bus.adapter ? ` on adapter ${robot.bus.adapter}` : ''}: ${motors.length} servos, ids ${motors.map((motor) => motor.id).join(' ')}, ` +
-        `${VOLTS(robot.bus.voltageDecivolts)}; read from ${robot.because}.`,
-    );
-    lines.push(`   ${placeWords(robot.place, nameOf)}.`);
-    lines.push(`   ${materialsWords(robot.materials)}.`);
-    lines.push(`   joints: ${robot.jointMotors.map((id, joint) => `${joint + 1} <- motor ${id}`).join(', ')}.`);
+    if (robot.bus !== null) {
+      const motors = robot.bus.motors;
+      lines.push(
+        `   bus ${robot.bus.port}${robot.bus.adapter ? ` on adapter ${robot.bus.adapter}` : ''}: ${motors.length} servos, ids ${motors.map((motor) => motor.id).join(' ')}, ` +
+          `${VOLTS(robot.bus.voltageDecivolts)}; read from ${robot.because}.`,
+      );
+      lines.push(`   ${placeWords(robot.place, nameOf)}.`);
+      lines.push(`   ${materialsWords(robot.materials)}.`);
+      lines.push(`   joints: ${robot.jointMotors.map((id, joint) => `${joint + 1} <- motor ${id}`).join(', ')}.`);
+    } else if (robot.dogzilla !== null) {
+      const dog = robot.dogzilla;
+      const details = [
+        `DOGZILLA on ${dog.port}`,
+        ...(dog.serial !== '' ? [`serial ${dog.serial}`] : []),
+        ...(dog.firmware !== '' ? [`firmware ${dog.firmware}`] : []),
+        dog.connected ? 'connected' : 'disconnected',
+        ...(dog.battery !== null ? [`battery ${dog.battery}%`] : []),
+        ...(robot.device === null ? ['no description (not drawn)'] : []),
+      ];
+      lines.push(`   ${details.join('; ')}.`);
+      lines.push(`   ${placeWords(robot.place, nameOf)}.`);
+      lines.push(`   ${materialsWords(robot.materials)}.`);
+    }
   });
   bench.cameras.forEach((camera, index) => {
     const named = `named ${SAID_BY(camera.origins.label)}${camera.hidden ? '; hidden' : ''}`;

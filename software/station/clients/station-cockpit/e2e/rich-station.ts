@@ -3,8 +3,9 @@ import { readFile } from 'node:fs/promises';
 import { createServer, type RequestListener } from 'node:http';
 import path from 'node:path';
 import { WebSocketServer } from 'ws';
-import { commands, drivers, hikmicro, idToUintN, ina226, normvla, st3215, startups, sysinfo, wifi_lamp } from '@normacore/station-client';
+import { commands, drivers, hikmicro, idToUintN, ina226, normvla, st3215, startups, sysinfo, wifi_lamp, yahboom_dogzilla_lite } from '@normacore/station-client';
 import { MockStation, indexFrame } from '@normacore/station-client/testing';
+import { DEFAULT_SERVO_ANGLES, DEFAULT_SERVO_POSITIONS } from '../src/robot/devices.mjs';
 import { ARMS, ArmMotion, type Arm, type ArmId, type ServoState } from './robot-arm.js';
 
 /** Encodes a message from plain values: 64-bit fields may be strings, bytes may be byte arrays. */
@@ -87,6 +88,13 @@ const COMMANDS = inStation('commands');
 const LAMP_MODES = ['off', 'solid', 'breathe', 'rainbow'];
 /** A reading of the lamp goes in every so many frames: every two seconds while live. */
 const LAMP_EVERY = 50;
+/** A DOGZILLA Lite, as the `yahboom-dogzilla-lite` driver names its queues. */
+const DOGZILLA_INFERENCE = inStation('yahboom-dogzilla-lite/inference');
+const DOGZILLA_RX = inStation('yahboom-dogzilla-lite/rx');
+const DOGZILLA_TX = inStation('yahboom-dogzilla-lite/tx');
+const DOGZILLA_PORT = '/dev/ttyAMA0';
+const DOGZILLA_SERIAL = process.env.MOCK_DOGZILLA_SERIAL ?? (STATION_ID === '' ? 'dogzilla-sim-01' : `dogzilla-sim-${STATION_ID}`);
+const DOGZILLA_FIRMWARE = 'L3.1.9';
 const INDEX = 'inference-states';
 const STARTUPS = 'startups';
 
@@ -179,6 +187,10 @@ export class RichStation {
     readonly thermal = false,
     /** Whether a Wi-Fi lamp records too, and takes light commands. */
     readonly lamp = false,
+    /** Whether a DOGZILLA Lite records too, and answers built-in action and stop commands. */
+    readonly dogzilla = false,
+    /** When true, the mock DOGZILLA logs commands on `tx` and never writes `rx` (for timeout tests). */
+    readonly dogzillaSilent = false,
   ) {
     this.motion = new ArmMotion(arm);
   }
@@ -295,6 +307,132 @@ export class RichStation {
       }
     }
     this.lampTaken = last;
+  }
+
+  /** The newest entries of the DOGZILLA queues and the command cursor. */
+  private dogzillaRxNewest: bigint | null = null;
+  private dogzillaTxNewest: bigint | null = null;
+  private dogzillaTaken: bigint | null = null;
+  /** Active scripted motion for a DOGZILLA action: elapsed seconds, total duration, and peak deltas per servo. */
+  private dogzillaScript: { elapsed: number; duration: number; from: number[]; peak: number[]; to: number[] } | null = null;
+  /** Current resting servo angles for the mock DOGZILLA. */
+  private dogzillaBaseAngles: number[] = [...DEFAULT_SERVO_ANGLES];
+
+  private dogzillaDeviceInfo(): Record<string, unknown> {
+    return {
+      portName: DOGZILLA_PORT,
+      baudRate: 115200,
+      serialNumber: DOGZILLA_SERIAL,
+      firmwareVersion: DOGZILLA_FIRMWARE,
+      model: yahboom_dogzilla_lite.YahboomDogzillaLiteModel.YAHBOOM_DOGZILLA_LITE,
+    };
+  }
+
+  private dogzillaAnglesNow(seconds: number, dt: number): { angles: number[]; positions: number[]; roll: number; pitch: number; yaw: number } {
+    let angles: number[];
+    let roll = 0.6 * Math.sin(seconds / 4);
+    let pitch = 0.4 * Math.cos(seconds / 5);
+    if (this.dogzillaScript) {
+      this.dogzillaScript.elapsed += dt;
+      const t = Math.min(1, this.dogzillaScript.elapsed / this.dogzillaScript.duration);
+      const bump = Math.sin(Math.PI * t);
+      angles = this.dogzillaScript.from.map((start, index) => {
+        const end = this.dogzillaScript!.to[index]!;
+        const peak = this.dogzillaScript!.peak[index]!;
+        return start + (end - start) * t + peak * bump;
+      });
+      pitch += 2.5 * bump;
+      if (t >= 1) {
+        this.dogzillaBaseAngles = [...this.dogzillaScript.to];
+        this.dogzillaScript = null;
+      }
+    } else {
+      // Subtle weight shift that stays under the 1° motion threshold while still visibly alive.
+      const shift = 0.5 * Math.sin(seconds / 3);
+      angles = this.dogzillaBaseAngles.map((base, index) => (index < 12 && index % 3 === 1 ? base + shift : base));
+    }
+    const positions = angles.map((angle, index) => {
+      if (index === 12) {
+        return DEFAULT_SERVO_POSITIONS[12]!;
+      }
+      const delta = angle - DEFAULT_SERVO_ANGLES[index]!;
+      return Math.max(0, Math.min(255, Math.round(DEFAULT_SERVO_POSITIONS[index]! + delta * 1.4)));
+    });
+    return { angles, positions, roll, pitch, yaw: 0 };
+  }
+
+  /** Reads DOGZILLA commands from `commands`, writes `tx` for every command, and `rx` + scripted motion for matching actions. */
+  private takeDogzillaCommands(stamp: string): void {
+    const station = this.station;
+    const last = station.lastId(COMMANDS);
+    if (last === null) {
+      return;
+    }
+    for (let id = (this.dogzillaTaken ?? -1n) + 1n; id <= last; id += 1n) {
+      const data = station.entry(COMMANDS, id);
+      if (!data) {
+        continue;
+      }
+      for (const command of commands.StationCommandsPack.decode(data).commands) {
+        if (command.type !== drivers.StationCommandType.STC_YAHBOOM_DOGZILLA_LITE_COMMAND || !command.body) {
+          continue;
+        }
+        const asked = yahboom_dogzilla_lite.Command.decode(command.body);
+        const txPayload = {
+          monotonicStampNs: stamp,
+          localStampNs: stamp,
+          appStartId: '2',
+          commandId: command.commandId,
+          targetDeviceSerial: asked.targetDeviceSerial,
+          command: asked.toJSON(),
+        };
+        // The driver writes every command it takes to `tx`, whatever its target serial.
+        this.dogzillaTxNewest = station.append(DOGZILLA_TX, pack(yahboom_dogzilla_lite.TxEnvelope, txPayload));
+        const target = asked.targetDeviceSerial ?? '';
+        if (target !== '' && target !== DOGZILLA_SERIAL) {
+          continue;
+        }
+        if (this.dogzillaSilent) {
+          continue;
+        }
+        if (asked.action) {
+          this.dogzillaRxNewest = station.append(
+            DOGZILLA_RX,
+            pack(yahboom_dogzilla_lite.RxEnvelope, {
+              monotonicStampNs: stamp,
+              localStampNs: stamp,
+              appStartId: '2',
+              signalType: yahboom_dogzilla_lite.YahboomDogzillaLiteSignalType.YAHBOOM_DOGZILLA_LITE_COMMAND_SUCCESS,
+              device: this.dogzillaDeviceInfo(),
+              command: txPayload,
+            }),
+          );
+          const from = [...this.dogzillaBaseAngles];
+          const to = [...DEFAULT_SERVO_ANGLES];
+          const peak = Array.from({ length: DEFAULT_SERVO_ANGLES.length }, () => 0);
+          if (asked.action.action === yahboom_dogzilla_lite.ActionType.ACTION_LIE_DOWN) {
+            for (const leg of [0, 3, 6, 9]) {
+              to[leg] = -60;
+              to[leg + 1] = 40;
+            }
+          } else {
+            for (const leg of [0, 3, 6, 9]) {
+              peak[leg] = -14;
+              peak[leg + 1] = 16;
+            }
+            if (asked.action.action === yahboom_dogzilla_lite.ActionType.ACTION_WAVE || asked.action.action === yahboom_dogzilla_lite.ActionType.ACTION_ARM_DEMO) {
+              peak[13] = 25;
+              peak[14] = -20;
+            }
+          }
+          this.dogzillaScript = { elapsed: 0, duration: 0.6, from, peak, to };
+        } else if (asked.movement) {
+          // Neutral stop gets no COMMAND_SUCCESS on `rx`, matching the real driver; stop any scripted motion.
+          this.dogzillaScript = null;
+        }
+      }
+    }
+    this.dogzillaTaken = last;
   }
 
   private noise(): number {
@@ -448,6 +586,52 @@ export class RichStation {
       }
     }
 
+    if (this.dogzilla) {
+      this.takeDogzillaCommands(stamp);
+      const state = this.dogzillaAnglesNow(seconds, dt);
+      const device = this.dogzillaDeviceInfo();
+      const status = {
+        batteryLevel: 84,
+        model: yahboom_dogzilla_lite.YahboomDogzillaLiteModel.YAHBOOM_DOGZILLA_LITE,
+        firmwareVersion: DOGZILLA_FIRMWARE,
+        servoPositions: state.positions,
+        servoAngles: state.angles,
+        orientation: { roll: state.roll, pitch: state.pitch, yaw: state.yaw },
+      };
+      const inference = station.append(
+        DOGZILLA_INFERENCE,
+        pack(yahboom_dogzilla_lite.InferenceState, {
+          devices: [
+            {
+              device,
+              status,
+              monotonicStampNs: stamp,
+              systemStampNs: stamp,
+              isConnected: true,
+            },
+          ],
+        }),
+      );
+      pointers.push({ queueId: DOGZILLA_INFERENCE, queueType: Q.QDT_YAHBOOM_DOGZILLA_LITE_INFERENCE, ptr: inference });
+      if (this.dogzillaRxNewest === null || this.frames % 50 === 0) {
+        this.dogzillaRxNewest = station.append(
+          DOGZILLA_RX,
+          pack(yahboom_dogzilla_lite.RxEnvelope, {
+            monotonicStampNs: stamp,
+            localStampNs: stamp,
+            appStartId: '2',
+            signalType: yahboom_dogzilla_lite.YahboomDogzillaLiteSignalType.YAHBOOM_DOGZILLA_LITE_STATUS_UPDATE,
+            device,
+            status,
+          }),
+        );
+      }
+      pointers.push({ queueId: DOGZILLA_RX, queueType: Q.QDT_YAHBOOM_DOGZILLA_LITE_SERIAL_RX, ptr: this.dogzillaRxNewest });
+      if (this.dogzillaTxNewest !== null) {
+        pointers.push({ queueId: DOGZILLA_TX, queueType: Q.QDT_YAHBOOM_DOGZILLA_LITE_SERIAL_TX, ptr: this.dogzillaTxNewest });
+      }
+    }
+
     const index = station.append(INDEX, indexFrame(pointers, stampNs));
     this.frames += 1;
 
@@ -542,7 +726,14 @@ export async function serveRichStation(port = 0): Promise<() => Promise<void>> {
   if (!(requested in ARMS)) {
     throw new Error(`MOCK_ARM=${process.env.MOCK_ARM} is not a robot the viewer describes; one of: ${Object.keys(ARMS).join(', ')}`);
   }
-  const rich = new RichStation(ARMS[requested], process.env.MOCK_ARM_SOURCE === 'bus', process.env.MOCK_THERMAL === '1', process.env.MOCK_LAMP === '1');
+  const rich = new RichStation(
+    ARMS[requested],
+    process.env.MOCK_ARM_SOURCE === 'bus',
+    process.env.MOCK_THERMAL === '1',
+    process.env.MOCK_LAMP === '1',
+    process.env.MOCK_DOGZILLA === '1',
+    process.env.MOCK_DOGZILLA_SILENT === '1',
+  );
   rich.recordHistory();
 
   const files = process.env.MOCK_DEVICES_DIR ? createServer(serveViewerFiles(path.resolve(process.env.MOCK_DEVICES_DIR))) : undefined;

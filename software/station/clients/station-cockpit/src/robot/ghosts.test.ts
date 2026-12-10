@@ -22,6 +22,7 @@ describe('the ghosts of the known models', () => {
       ghostOf('/devices/so101/', 'assets/base_so101_v2.stl'),
       ghostOf('/devices/elrobot/', 'assets/base_link.stl'),
       ghostOf('/devices/lamp/', 'meshes/base_cup.stl'),
+      ghostOf('/devices/yahboom-dogzilla-lite/', 'meshes/body.stl'),
     ];
     for (const ghost of said) {
       expect(ghost).not.toBeNull();
@@ -45,12 +46,15 @@ describe('the ghosts of the known models', () => {
     expect(base.triangles).toBeLessThan(1_000);
     // And a known model’s every ghost is a shape, not an empty file.
     for (const model of GHOST_MODELS) {
-      for (const file of ['assets/base_so101_v2.stl', 'assets/base_link.stl', 'meshes/base_cup.stl']) {
+      for (const file of ['assets/base_so101_v2.stl', 'assets/base_link.stl', 'meshes/base_cup.stl', 'meshes/body.stl']) {
         const ghost = ghostOf(`/devices/${model}/`, file);
         if (ghost) {
           expect(ghost.triangles, `${model}/${file}`).toBeGreaterThan(0);
         }
       }
     }
+    const dogzillaBody = ghostOf('yahboom-dogzilla-lite', 'meshes/body.stl')!;
+    expect(dogzillaBody.triangles).toBeGreaterThan(0);
+    expect(dogzillaBody.triangles).toBeLessThan(1_500);
   });
 });

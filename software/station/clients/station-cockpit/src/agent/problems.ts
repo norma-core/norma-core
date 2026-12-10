@@ -21,8 +21,10 @@
  * narrower read is that list narrowed and never another judgement.
  */
 
-import { queueNames, undecodableSaid, type BusFacts, type LampFacts, type MotorFacts, type QueueFacts } from '../bench/facts.ts';
-import { motorTroubles, voltageFloorDecivolts, type MotorTroubleKind } from '../bench/motion.ts';
+import { dogzillaKey } from '../bench/document.ts';
+import { queueNames, undecodableSaid, type BusFacts, type DogzillaFacts, type LampFacts, type MotorFacts, type QueueFacts } from '../bench/facts.ts';
+import { MOTION, motorTroubles, voltageFloorDecivolts, type MotorTroubleKind } from '../bench/motion.ts';
+import { dogzillaPose } from '../robot/dogzilla.ts';
 import { panelSaid, type Panel } from '../console/panels.ts';
 import { asksFrustums, benchViewsOf, frustumsOf } from '../layout/frustums.ts';
 import { componentsOf, panelName, type LayoutNode } from '../layout/tree.ts';
@@ -92,6 +94,8 @@ export interface SiteSeen {
   cameras: readonly CameraSeen[];
   /** The station's Wi-Fi lamps as the latest frame reads them; none where not said. */
   lamps?: readonly LampFacts[];
+  /** The station's DOGZILLA robots as the latest frame reads them; none where not said. */
+  dogzillas?: readonly DogzillaFacts[];
   /** What the bench says of itself (`ResolvedBench.notes`). */
   notes: readonly { level: string; about: string; text: string }[];
   /** What was wrong in the configuration kept for the bench. */
@@ -149,9 +153,44 @@ function servoProblems(site: string, bus: BusFacts, robots: readonly NamedRobot[
 }
 
 /**
+ * What is wrong with one DOGZILLA: its driver reports it disconnected, its
+ * readings have gone stale, or an angle reads outside its description's
+ * limits (and is drawn clamped). A model without a description is already a
+ * warn note from `resolveBench`. Battery has no threshold here: the driver
+ * judges none, so neither does the console.
+ */
+function dogzillaProblems(site: string, dogzilla: DogzillaFacts, robots: readonly NamedRobot[]): Problem[] {
+  const key = dogzillaKey(dogzilla);
+  const robot = robots.find((one) => one.key === key);
+  const label = robot ? robot.label : key;
+  const about = { site, robot: robot ? nameFor(robot.key, robots) : key };
+  const problems: Problem[] = [];
+  if (!dogzilla.connected) {
+    problems.push({ ...about, said: `${label}: its driver reports it disconnected; what is told of it is as it was last read` });
+  } else if (dogzilla.ageMs !== null && dogzilla.ageMs > MOTION.oldestReadingMs) {
+    problems.push({ ...about, said: `${label}: its readings are ${Math.round(dogzilla.ageMs)} ms old, gone stale` });
+  }
+  if (robot?.joints && dogzilla.angles.length > 0) {
+    const { outOfLimits } = dogzillaPose(dogzilla.angles, robot.joints);
+    for (const out of outOfLimits) {
+      const joint = out.servo.joint ?? out.servo.label;
+      const valDeg = ((out.jointRad * 180) / Math.PI).toFixed(1);
+      const lowDeg = ((out.lowerRad * 180) / Math.PI).toFixed(1);
+      const highDeg = ((out.upperRad * 180) / Math.PI).toFixed(1);
+      problems.push({
+        ...about,
+        joint,
+        said: `${label}'s ${joint}: its angle (${valDeg}°) is outside the description's limits (${lowDeg}° to ${highDeg}°), and is drawn at the limit`,
+      });
+    }
+  }
+  return problems;
+}
+
+/**
  * What is wrong on one site, the gravest first: its station, its readings,
- * its queues, its bench, then each robot and its servos, its cameras, and
- * its Wi-Fi lamps.
+ * its queues, its bench, then each robot and its servos, its DOGZILLAs, its
+ * cameras, and its Wi-Fi lamps.
  * `shows` says whether a panel of the screen shows a camera, by its key: a
  * camera no panel shows has no picture to miss.
  */
@@ -201,6 +240,9 @@ export function siteProblems(seen: SiteSeen, shows: (camera: string) => boolean 
   }
   for (const bus of seen.buses) {
     problems.push(...servoProblems(site, bus, seen.robots));
+  }
+  for (const dogzilla of seen.dogzillas ?? []) {
+    problems.push(...dogzillaProblems(site, dogzilla, seen.robots));
   }
   for (const camera of seen.cameras) {
     if (camera.hidden) {
