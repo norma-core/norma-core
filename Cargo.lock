@@ -54,8 +54,8 @@ dependencies = [
  "log",
  "normfs",
  "normfs-time",
- "prost 0.12.6",
- "prost-build 0.12.6",
+ "prost",
+ "prost-build",
  "station_iface",
  "tokio",
  "tokio-serial",
@@ -170,8 +170,8 @@ dependencies = [
  "log",
  "normfs",
  "normfs-time",
- "prost 0.12.6",
- "prost-build 0.12.6",
+ "prost",
+ "prost-build",
  "station_iface",
  "tokio",
 ]
@@ -184,8 +184,8 @@ dependencies = [
  "log",
  "normfs",
  "normfs-time",
- "prost 0.12.6",
- "prost-build 0.12.6",
+ "prost",
+ "prost-build",
  "station_iface",
  "tokio",
  "tokio-serial",
@@ -267,7 +267,7 @@ dependencies = [
  "clang-sys",
  "itertools",
  "log",
- "prettyplease 0.2.37",
+ "prettyplease",
  "proc-macro2",
  "quote",
  "regex",
@@ -699,8 +699,8 @@ dependencies = [
  "log",
  "normfs",
  "normfs-time",
- "prost 0.12.6",
- "prost-build 0.12.6",
+ "prost",
+ "prost-build",
  "station_iface",
  "tokio",
 ]
@@ -861,22 +861,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0ce7134b9999ecaf8bcd65542e436736ef32ddca1b3e06094cb6ec5755203b80"
 
 [[package]]
-name = "fixedbitset"
-version = "0.5.9"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5905ec755cc8386d7928353e4d356d2be3e89e81e5ca01fe630a1ca4d08dc175"
-
-[[package]]
 name = "fnv"
 version = "1.0.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3f9eec918d3f24069decb9af1554cad7c880e2da24a9afd88aca000531ab82c1"
-
-[[package]]
-name = "foldhash"
-version = "0.1.5"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d9c4f5dac5e15c24eb999c26181a6ca40b39fe946cbe4c263c7209467bc83af2"
 
 [[package]]
 name = "foldhash"
@@ -1110,9 +1098,6 @@ name = "hashbrown"
 version = "0.15.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9229cfe53dfd69f0609a49f65461bd93001ea1ef889cd5529dd176593f5338a1"
-dependencies = [
- "foldhash 0.1.5",
-]
 
 [[package]]
 name = "heck"
@@ -1137,8 +1122,8 @@ dependencies = [
  "md5",
  "norm-uvc-sys",
  "normfs",
- "prost 0.12.6",
- "prost-build 0.12.6",
+ "prost",
+ "prost-build",
  "station_iface",
  "tokio",
  "zstd",
@@ -1422,8 +1407,8 @@ dependencies = [
  "log",
  "normfs",
  "normfs-time",
- "prost 0.12.6",
- "prost-build 0.12.6",
+ "prost",
+ "prost-build",
  "station_iface",
  "tokio",
 ]
@@ -1448,8 +1433,8 @@ dependencies = [
  "memmap2",
  "normfs",
  "parking_lot",
- "prost 0.12.6",
- "prost-build 0.12.6",
+ "prost",
+ "prost-build",
  "st3215",
  "station_iface",
  "tokio",
@@ -1811,8 +1796,8 @@ dependencies = [
  "normfs",
  "normfs-time",
  "parking_lot",
- "prost 0.12.6",
- "prost-build 0.12.6",
+ "prost",
+ "prost-build",
  "st3215",
  "station_iface",
  "tokio",
@@ -1903,9 +1888,9 @@ dependencies = [
 
 [[package]]
 name = "normfs"
-version = "0.5.0"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "834a1456b7b4251fb66660a12793b4ca8d71d6ebcf4c14993e89e70a2804ffda"
+checksum = "702e35f2f82963474cdaaa5e38973c9cea8bd12022e4088c0a292ea9ba07a83b"
 dependencies = [
  "bytes",
  "cc",
@@ -1923,8 +1908,6 @@ dependencies = [
  "normfs-time",
  "normfs-types",
  "normfs-wal",
- "prost 0.14.6",
- "prost-build 0.14.6",
  "tokio",
  "uintn",
  "url",
@@ -1932,9 +1915,9 @@ dependencies = [
 
 [[package]]
 name = "normfs-cloud"
-version = "0.5.0"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c7ec629c487dbcca1facaa4a249c28d2060cc683fa10a904473c2c425aea6af7"
+checksum = "c658dd0ad8f60c5403c1b29dca83a732dd259c91629bd75412cd1faa4a55b149"
 dependencies = [
  "bytes",
  "futures-core",
@@ -1954,9 +1937,9 @@ dependencies = [
 
 [[package]]
 name = "normfs-crypto"
-version = "0.5.0"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0d3548713cee9626dc9e895f7b1f13e32276bf8fd1141cf90086d596a74ca942"
+checksum = "4ca9791f5ab3a1e811a607a399d2417e1fd965c178dfe640140ecd62a68ec1f6"
 dependencies = [
  "aes-gcm",
  "aws-lc-rs",
@@ -1974,9 +1957,9 @@ dependencies = [
 
 [[package]]
 name = "normfs-fs"
-version = "0.5.0"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cfa05a8bd2374a73fb5a6b8cd75223295138a0f2559da30d14743dac7ab18a7f"
+checksum = "b224c3a1eb4ba58e3ae301f75685bc2d15176c8958408e8ebc1e909704014e7d"
 dependencies = [
  "bytes",
  "cc",
@@ -1989,9 +1972,9 @@ dependencies = [
 
 [[package]]
 name = "normfs-store"
-version = "0.5.0"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "104f9a7db62b8134aa488d786494aa3b575eb98c911bc2553c2bdbeac6dea51a"
+checksum = "1ae79bf388c068125441479066a6ef841c1b17d02e61c0bbfea89beebfe4d367"
 dependencies = [
  "bytes",
  "cc",
@@ -2010,9 +1993,9 @@ dependencies = [
 
 [[package]]
 name = "normfs-time"
-version = "0.5.0"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a9223dae6ce5a132ecdf98c21d81ddeac531ac8307c9eea1e2c7a7c3afe3e142"
+checksum = "266dc328ad96e279607b8d5461a9118fa3e4edbc530a3b7849576c3b568eff4a"
 dependencies = [
  "libc",
  "windows-sys 0.101.0",
@@ -2020,9 +2003,9 @@ dependencies = [
 
 [[package]]
 name = "normfs-types"
-version = "0.5.0"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7ef9fc5b143affcaaa9c7c98beed5d3491860e052b289c4be246e4dc46c09044"
+checksum = "3604eec39bc395f0d0b6a191c40d7195ab79488627b235d2b4c06d551753ad51"
 dependencies = [
  "bytes",
  "cc",
@@ -2031,9 +2014,9 @@ dependencies = [
 
 [[package]]
 name = "normfs-wal"
-version = "0.5.0"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7f891fb8444c510ed966f679ea6bf249b9e72fe148b24277325ccb4193ef694d"
+checksum = "bb1a887da7b81a199d635fcc65d055fd74c9cc96a53c5b7341e86d2bdd702d78"
 dependencies = [
  "bytes",
  "cc",
@@ -2128,7 +2111,7 @@ dependencies = [
  "normfs",
  "normfs-time",
  "parking_lot",
- "prost 0.12.6",
+ "prost",
  "station_iface",
  "thiserror 2.0.16",
  "tokio",
@@ -2178,18 +2161,7 @@ version = "0.6.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b4c5cc86750666a3ed20bdaf5ca2a0344f9c67674cae0515bec2da16fbaa47db"
 dependencies = [
- "fixedbitset 0.4.2",
- "indexmap",
-]
-
-[[package]]
-name = "petgraph"
-version = "0.8.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8701b58ea97060d5e5b155d383a69952a60943f0e6dfe30b04c287beb0b27455"
-dependencies = [
- "fixedbitset 0.5.9",
- "hashbrown 0.15.5",
+ "fixedbitset",
  "indexmap",
 ]
 
@@ -2290,16 +2262,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "prettyplease"
-version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2bfe0f4c752e450fc2faf62654f1c134747922825d5b04ca717b8874f41a40c0"
-dependencies = [
- "proc-macro2",
- "syn 3.0.10",
-]
-
-[[package]]
 name = "proc-macro2"
 version = "1.0.101"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2315,17 +2277,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "deb1435c188b76130da55f17a466d252ff7b1418b2ad3e037d127b94e3411f29"
 dependencies = [
  "bytes",
- "prost-derive 0.12.6",
-]
-
-[[package]]
-name = "prost"
-version = "0.14.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3ef0b569d1d907ab3a28596aee62cf1f61dacb0529a4bedcd8e7460e2d5228b4"
-dependencies = [
- "bytes",
- "prost-derive 0.14.6",
+ "prost-derive",
 ]
 
 [[package]]
@@ -2340,31 +2292,12 @@ dependencies = [
  "log",
  "multimap",
  "once_cell",
- "petgraph 0.6.5",
- "prettyplease 0.2.37",
- "prost 0.12.6",
- "prost-types 0.12.6",
+ "petgraph",
+ "prettyplease",
+ "prost",
+ "prost-types",
  "regex",
  "syn 2.0.106",
- "tempfile",
-]
-
-[[package]]
-name = "prost-build"
-version = "0.14.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b6e4d69d0fa3e7f6f9cf6b53a0e83e4fc99ba3586f65ce166cff30bd13bb4ad2"
-dependencies = [
- "heck",
- "itertools",
- "log",
- "multimap",
- "petgraph 0.8.3",
- "prettyplease 0.3.0",
- "prost 0.14.6",
- "prost-types 0.14.6",
- "regex",
- "syn 3.0.10",
  "tempfile",
 ]
 
@@ -2382,34 +2315,12 @@ dependencies = [
 ]
 
 [[package]]
-name = "prost-derive"
-version = "0.14.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1ad9c5423459fa2f729b8d9235fab810aa29628b171467744fc86d21460ad70d"
-dependencies = [
- "anyhow",
- "itertools",
- "proc-macro2",
- "quote",
- "syn 2.0.106",
-]
-
-[[package]]
 name = "prost-types"
 version = "0.12.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9091c90b0a32608e984ff2fa4091273cbdd755d54935c51d520887f4a1dbd5b0"
 dependencies = [
- "prost 0.12.6",
-]
-
-[[package]]
-name = "prost-types"
-version = "0.14.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f29a7c4c7a84cef41a53d338a2d10d4f1b043ea5c3dde26db22ee2c9c1b1c75b"
-dependencies = [
- "prost 0.14.6",
+ "prost",
 ]
 
 [[package]]
@@ -2421,8 +2332,8 @@ dependencies = [
  "normfs",
  "normfs-time",
  "parking_lot",
- "prost 0.12.6",
- "prost-build 0.12.6",
+ "prost",
+ "prost-build",
  "station_iface",
 ]
 
@@ -2997,7 +2908,7 @@ version = "1.0.157"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "debc07d7854b58dfc9e9b75c1ed833dbc8fa7e5a1458fc0c7e33d217567eb9cc"
 dependencies = [
- "foldhash 0.2.0",
+ "foldhash",
  "indexmap",
  "itoa",
  "memchr",
@@ -3156,8 +3067,8 @@ dependencies = [
  "normfs",
  "normfs-time",
  "parking_lot",
- "prost 0.12.6",
- "prost-build 0.12.6",
+ "prost",
+ "prost-build",
  "station_iface",
  "tokio",
  "tokio-serial",
@@ -3207,9 +3118,8 @@ dependencies = [
  "normfs-types",
  "ov5647",
  "parking_lot",
- "prost 0.12.6",
- "prost 0.14.6",
- "prost-build 0.12.6",
+ "prost",
+ "prost-build",
  "pwm-output",
  "quick-xml 0.37.5",
  "reqwest 0.12.28",
@@ -3243,8 +3153,8 @@ dependencies = [
  "bytes",
  "jiff",
  "normfs",
- "prost 0.12.6",
- "prost-build 0.12.6",
+ "prost",
+ "prost-build",
  "serde",
  "serde-saphyr",
 ]
@@ -3326,8 +3236,8 @@ dependencies = [
  "libc",
  "normfs",
  "normfs-time",
- "prost 0.12.6",
- "prost-build 0.12.6",
+ "prost",
+ "prost-build",
  "station_iface",
  "sysinfo",
  "tokio",
@@ -3612,9 +3522,9 @@ checksum = "1dccffe3ce07af9386bfd29e80c0ab1a8205a2fc34e4bcd40364df902cfa8f3f"
 
 [[package]]
 name = "uintn"
-version = "0.5.0"
+version = "0.6.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ecb4e172c779a97170426c9317a2bf664b6cbaa5e8f5808540033642f34a7e55"
+checksum = "953b65a0ce83ba553aace9f9ac8027fabe2fb9c351af8bf58119ad95d861ba12"
 dependencies = [
  "bytes",
  "cc",
@@ -3697,8 +3607,8 @@ dependencies = [
  "normfs-time",
  "parking_lot",
  "pkg-config",
- "prost 0.12.6",
- "prost-build 0.12.6",
+ "prost",
+ "prost-build",
  "station_iface",
  "tokio",
  "turbojpeg",
@@ -3773,8 +3683,8 @@ dependencies = [
  "normfs",
  "normfs-time",
  "parking_lot",
- "prost 0.12.6",
- "prost-build 0.12.6",
+ "prost",
+ "prost-build",
  "station_iface",
  "tokio",
  "tokio-serial",
@@ -3788,8 +3698,8 @@ dependencies = [
  "log",
  "normfs",
  "normfs-time",
- "prost 0.12.6",
- "prost-build 0.12.6",
+ "prost",
+ "prost-build",
  "station_iface",
  "tokio",
  "tokio-serial",
@@ -3969,8 +3879,8 @@ dependencies = [
  "normfs",
  "normfs-time",
  "parking_lot",
- "prost 0.12.6",
- "prost-build 0.12.6",
+ "prost",
+ "prost-build",
  "serde",
  "serde_json",
  "station_iface",
@@ -4340,8 +4250,8 @@ dependencies = [
  "normfs",
  "normfs-time",
  "parking_lot",
- "prost 0.12.6",
- "prost-build 0.12.6",
+ "prost",
+ "prost-build",
  "station_iface",
  "tokio",
  "tokio-serial",

@@ -242,7 +242,8 @@ impl Client {
                 _ => return Failure::stop(anyhow::anyhow!("invalid cloud connection UUID")),
             };
             if channels.len() >= MAX_CHANNELS {
-                return Failure::retry(anyhow::anyhow!("cloud data channel capacity exceeded"));
+                log::warn!("Cloud data channel {id} skipped: {MAX_CHANNELS} channels already open");
+                continue;
             }
             let client = self.clone();
             let normfs = normfs.clone();
@@ -253,7 +254,12 @@ impl Client {
                     .await
                     .map_err(|failure| failure.error)?;
                 if !open.asset_path.is_empty() {
-                    return crate::web::server::send_embedded_asset(ws, &open.asset_path).await;
+                    return crate::web::server::send_embedded_asset(
+                        ws,
+                        &open.asset_path,
+                        open.accept_gzip,
+                    )
+                    .await;
                 }
                 // Cloud enforces token access on every raw request; the same handler
                 // serves local sockets and carries the original NormFS protocol.

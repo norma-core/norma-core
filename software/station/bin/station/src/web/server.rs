@@ -17,10 +17,14 @@ use tokio::net::TcpListener;
 #[folder = "../../clients/station-viewer/dist"]
 struct Asset;
 
-pub(crate) async fn send_embedded_asset(
-    mut socket: fastwebsockets::WebSocket<hyper_util::rt::TokioIo<hyper::upgrade::Upgraded>>,
+pub(crate) async fn send_embedded_asset<S>(
+    mut socket: fastwebsockets::WebSocket<S>,
     path: &str,
-) -> anyhow::Result<()> {
+    accept_gzip: bool,
+) -> anyhow::Result<()>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
     let path = path.trim_start_matches('/');
     let asset = match path {
         "index.html" => Asset::get("index.html"),
@@ -46,17 +50,24 @@ pub(crate) async fn send_embedded_asset(
         }
         _ => None,
     };
-    let data = asset
-        .as_ref()
-        .map(|asset| asset.data.as_ref())
-        .unwrap_or_default();
+    let gzip = match asset {
+        Some(_) if accept_gzip => Asset::get(&format!("{path}.gz")),
+        _ => None,
+    };
+    let (found, data) = match (&gzip, &asset) {
+        (Some(gzip), _) => (2, gzip.data.as_ref()),
+        (None, Some(asset)) => (1, asset.data.as_ref()),
+        (None, None) => (0, [].as_slice()),
+    };
     let mut payload = Vec::with_capacity(data.len() + 1);
-    payload.push(u8::from(asset.is_some()));
+    payload.push(found);
     payload.extend_from_slice(data);
-    tokio::time::timeout(
-        std::time::Duration::from_secs(10),
-        socket.write_frame(fastwebsockets::Frame::binary(payload.into())),
-    )
+    tokio::time::timeout(std::time::Duration::from_secs(60), async {
+        socket
+            .write_frame(fastwebsockets::Frame::binary(payload.into()))
+            .await?;
+        socket.flush().await
+    })
     .await??;
     Ok(())
 }
@@ -357,4 +368,61 @@ pub async fn start_server(
 
     pairing.abort();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fastwebsockets::{OpCode, Role, WebSocket};
+
+    #[tokio::test]
+    async fn embedded_asset_reaches_the_cloud_through_a_buffered_transport() {
+        let (station, cloud) = tokio::io::duplex(1 << 20);
+        let station = tokio::io::BufWriter::with_capacity(1 << 20, station);
+        send_embedded_asset(
+            WebSocket::after_handshake(station, Role::Client),
+            "index.html",
+            false,
+        )
+        .await
+        .unwrap();
+
+        let mut cloud = WebSocket::after_handshake(cloud, Role::Server);
+        let frame = cloud.read_frame().await.unwrap();
+        let asset = Asset::get("index.html").unwrap();
+        assert_eq!(frame.opcode, OpCode::Binary);
+        assert!(frame.fin);
+        assert_eq!(frame.payload[0], 1);
+        assert_eq!(&frame.payload[1..], asset.data.as_ref());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_cloud_reader_slower_than_ten_seconds_still_receives_the_whole_asset() {
+        use tokio::io::AsyncReadExt;
+        let asset = Asset::get("index.html").unwrap();
+        let chunk = asset.data.len() / 20 + 1;
+        let (station, mut cloud) = tokio::io::duplex(chunk);
+        let sent = tokio::spawn(async move {
+            send_embedded_asset(
+                WebSocket::after_handshake(station, Role::Client),
+                "index.html",
+                false,
+            )
+            .await
+        });
+        let mut received = Vec::new();
+        let mut buffer = vec![0; chunk];
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            match cloud.read(&mut buffer).await.unwrap() {
+                0 => break,
+                n => received.extend_from_slice(&buffer[..n]),
+            }
+        }
+        sent.await.unwrap().unwrap();
+        let mut cloud = WebSocket::after_handshake(std::io::Cursor::new(received), Role::Server);
+        let frame = cloud.read_frame().await.unwrap();
+        assert_eq!(frame.payload[0], 1);
+        assert_eq!(&frame.payload[1..], asset.data.as_ref());
+    }
 }
