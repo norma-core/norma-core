@@ -11,10 +11,11 @@ The protocol is the R1 signed-KEM session profile: a four-flight handshake
 (ML-KEM-768, ML-DSA-65), ChaCha20-Poly1305 records, and rekeying by replacing
 the whole session with a freshly authenticated one.
 
-**Status: early, not usable yet.** Two endpoints can run the handshake, switch
-to the new session, rekey and exchange sealed records, but only when a test
-hands the datagrams across. There is no socket, no retransmission or
-fragment reassembly, no admission control and no discovery.
+**Status: early, not usable yet.** Every datagram of a connection can now be
+produced and consumed: probe, cookie, fragmented handshake flights, READY and
+data. A test passes them between two endpoints in memory. There is no socket
+loop, no retransmission timer, no table of pending attempts and assemblies,
+and no discovery or relay.
 
 ## What is implemented
 
@@ -32,6 +33,7 @@ library does not store it and does not depend on NormFS for signing.
 | Bytes | Big-endian integers, bounded compare and copy |
 | Canonical tuple | `E(x1..xn)` encode and schema-checked decode |
 | Handshake datagrams | PROBE, COOKIE and FRAGMENT headers, fixed fragment geometry |
+| Admission | Flight commitment, fragmenting, bounded reassembly of one flight, the canonical path, cookie generations, cookie issue and check, a work budget |
 | Handshake flights | M1 to M4 encode and shape checks, transcript values, signed and MACed inputs |
 | Records | The 66-byte record header (the AEAD associated data), nonce construction |
 | DATA envelope | The 14-byte fragment header of an application message |
@@ -64,6 +66,8 @@ contracts state:
   window; accepting a number adds it and nothing else; a number leaves the set
   only by falling out of the window; a rejection changes nothing;
 - counters never exceed their limits and never wrap;
+- a reassembly never writes outside its buffer, whatever the fragments say,
+  and the work budget never holds more than its capacity;
 - a session object stays well-formed through every call, the highest
   activated handshake sequence never decreases, and a rejected record changes
   no session role.
@@ -82,7 +86,12 @@ without cancelling the attempt, and flights from another run are refused; and
 the session rules: READY before data, data that overtakes READY, repeated
 READY, rekey with the old session still receiving until its grace ends, stale
 handshakes, deadlines at the exact boundary, and the verification budget.
-They run against AWS-LC 0.47.
+For admission: known answers for the commitment, the path and a cookie;
+a cookie refused for another path, node, boot, nonce or commitment and after
+its generation's own deadline; fragments in any order with repeats accepted
+and conflicting bytes refused; a flight that does not match its commitment
+discarded whole. One test runs a whole connection as datagrams. They run
+against AWS-LC 0.47.
 
 **Symbolic model (`make symbolic`).** `proofs/handshake.spthy` models the
 four-flight handshake in Tamarin for any number of endpoints and concurrent
@@ -113,6 +122,17 @@ fragmentation and everything after the handshake.
 - The replay window keeps one 8-byte slot per position (8 KiB per receive
   key) instead of a 128-byte bitmap. It was chosen because its correctness
   reduces to arithmetic the provers can discharge.
+- Admission is the per-datagram part only. The caller owns the tables: how
+  many assemblies exist, per path and in total, which flight a pending
+  attempt expects, and when a finished or expired entry may be reused. The
+  caller also takes a unit from the work budget before each cookie or
+  signature operation; the library does not do it implicitly.
+- The proofs for admission cover memory safety and well-formedness. That a
+  cookie is accepted only for its own path, and that a completed assembly
+  equals the committed flight, rest on the tests and on the trusted HMAC and
+  hash, not on a proof.
+- `mesh_path_encode` checks the encoding, not the address class: rejecting
+  unspecified, multicast and mapped addresses is left to the socket adapter.
 - No object is thread-safe. The caller serialises access.
 - The session rules implemented are the ones listed above. Path validation,
   key-permission leases, policy epochs and the durable sequence store are not

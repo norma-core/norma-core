@@ -22,6 +22,16 @@ extern "C" {
     assigns out[0 .. 47]; */
 void mesh_crypto_sha384(uint8_t *out, const uint8_t *data, uint32_t len);
 
+/* SHA-384 of a followed by b. */
+/*@ requires \valid(out + (0 .. 47));
+    requires \valid_read(a + (0 .. a_len - 1));
+    requires \valid_read(b + (0 .. b_len - 1));
+    requires \separated(out + (0 .. 47), a + (0 .. a_len - 1));
+    requires \separated(out + (0 .. 47), b + (0 .. b_len - 1));
+    assigns out[0 .. 47]; */
+void mesh_crypto_sha384_2(uint8_t *out, const uint8_t *a, uint32_t a_len,
+                          const uint8_t *b, uint32_t b_len);
+
 /* HMAC-SHA-384 with the full 48-byte output. */
 /*@ requires \valid(out + (0 .. 47));
     requires \valid_read(key + (0 .. key_len - 1));

@@ -1231,6 +1231,246 @@ mesh_status mesh_verify_begin(mesh_verify *v, mesh_aggregate *a);
     ensures success == 0 ==> v->failed == \old(v->failed) + 1; */
 void mesh_verify_end(mesh_verify *v, int success);
 
+/* ------------------------------------------------- handshake over UDP */
+
+/* What a handshake flight needs to cross an untrusted network: a commitment
+   that binds its fragments, fragmenting and bounded reassembly, and cookies
+   that make a responder spend nothing on an unvalidated address. None of
+   this authenticates anything. A reassembled flight still goes through the
+   handshake's own checks. */
+
+/* commitment = SHA-384(E("mesh-flight-r1", u8(flight), logical)) */
+/*@ requires 1 <= len <= MESH_FLIGHT_CAP;
+    requires \valid(out + (0 .. 47));
+    requires \valid_read(logical + (0 .. len - 1));
+    requires \separated(out + (0 .. 47), logical + (0 .. len - 1));
+    assigns out[0 .. 47]; */
+void mesh_flight_commitment(uint8_t *out, uint8_t flight,
+                            const uint8_t *logical, uint32_t len);
+
+#define MESH_FRAGMENT_MAX_SIZE 1172u
+
+/* Writes fragment `index` of a whole logical flight as one datagram. The
+   generation and tag are the cookie's for flight 1 and zero otherwise. */
+/*@ requires \valid(out + (0 .. 1171));
+    requires \valid(written);
+    requires \valid_read(logical + (0 .. len - 1));
+    requires \valid_read(na + (0 .. 31));
+    requires \valid_read(commitment + (0 .. 47));
+    requires \valid_read(generation + (0 .. 7));
+    requires \valid_read(tag + (0 .. 47));
+    requires \separated(out + (0 .. 1171), logical + (0 .. len - 1));
+    requires \separated(out + (0 .. 1171), na + (0 .. 31));
+    requires \separated(out + (0 .. 1171), commitment + (0 .. 47));
+    requires \separated(out + (0 .. 1171), generation + (0 .. 7));
+    requires \separated(out + (0 .. 1171), tag + (0 .. 47));
+    requires \separated(written, out + (0 .. 1171));
+    assigns out[0 .. 1171], *written;
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures \result == MESH_OK ==>
+      MESH_FRAGMENT_HEADER_SIZE < *written <= MESH_FRAGMENT_MAX_SIZE; */
+mesh_status mesh_fragment_encode(uint8_t *out, uint32_t *written,
+                                 uint8_t flight, uint8_t index,
+                                 const uint8_t *logical, uint32_t len,
+                                 const uint8_t *na, const uint8_t *commitment,
+                                 const uint8_t *generation, const uint8_t *tag);
+
+/* Reassembly of one flight. The caller starts it only after admission: for
+   flight 1 a valid cookie for the observed path, for the others a pending
+   attempt that expects exactly that flight. The deadline is fixed at the
+   start; later fragments never extend it. */
+typedef struct {
+    uint8_t active;
+    uint8_t complete;
+    uint8_t flight;
+    uint8_t count;
+    uint16_t total;
+    uint8_t have[MESH_MAX_FRAGMENTS];
+    uint8_t na[MESH_NONCE_SIZE];
+    uint8_t commitment[MESH_HASH_SIZE];
+    uint64_t deadline;
+    uint8_t data[MESH_M1_SIZE];
+} mesh_assembly;
+
+/*@ predicate mesh_assembly_valid{L}(mesh_assembly *a) =
+      \valid(a) && (a->active == 0 || a->active == 1) &&
+      (a->complete == 0 || a->complete == 1) &&
+      (a->active == 1 ==> 1 <= a->flight <= 4 &&
+         a->total == mesh_flight_len(a->flight) &&
+         a->count == (a->total + 1023) / 1024); */
+
+/*@ requires \valid(a);
+    assigns *a;
+    ensures mesh_assembly_valid(a) && a->active == 0 && a->complete == 0; */
+void mesh_assembly_reset(mesh_assembly *a);
+
+/*@ requires \valid(a);
+    requires \valid_read(na + (0 .. 31));
+    requires \valid_read(commitment + (0 .. 47));
+    requires \separated(a, na + (0 .. 31));
+    requires \separated(a, commitment + (0 .. 47));
+    assigns *a;
+    ensures mesh_assembly_valid(a) && a->complete == 0;
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures \result == MESH_OK <==> 1 <= flight <= 4;
+    ensures \result == MESH_OK ==> a->active == 1 && a->flight == flight;
+    ensures \result == MESH_REJECT ==> a->active == 0; */
+mesh_status mesh_assembly_start(mesh_assembly *a, uint8_t flight,
+                                const uint8_t *na, const uint8_t *commitment,
+                                uint64_t deadline);
+
+/* Adds one fragment datagram. It must belong to the started flight: same
+   flight number, nonce and commitment. The first bytes received at a
+   position are kept; a repeat of the same bytes is accepted, different bytes
+   are refused. When the last position arrives the whole flight is checked
+   against the commitment: on success a->complete is set and a->data holds
+   a->total bytes; on failure the assembly is discarded. */
+/*@ requires mesh_assembly_valid(a);
+    requires \valid_read(d + (0 .. len - 1));
+    requires \separated(a, d + (0 .. len - 1));
+    assigns *a;
+    ensures mesh_assembly_valid(a);
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures \result == MESH_OK ==> a->active == 1 &&
+      a->flight == \old(a->flight); */
+mesh_status mesh_assembly_add(mesh_assembly *a, const uint8_t *d, uint32_t len,
+                              uint64_t now);
+
+/* The route a datagram really took, as the cookie binds it:
+   E("mesh-path-r1", socket_id[16], interface[4], local_address,
+     local_port[2], remote_address, remote_port[2], relay_label).
+   An address is the family byte (4 or 6) and its 4 or 16 bytes. An
+   IPv4-mapped IPv6 address must be given as IPv4. The relay label is 0..64
+   bytes from local configuration, never from the network. This function
+   checks the encoding only, not what kind of address it is. */
+#define MESH_PATH_MAX_SIZE 168u
+#define MESH_RELAY_LABEL_MAX 64u
+
+/*@ requires \valid(out + (0 .. 167));
+    requires \valid(written);
+    requires \valid_read(socket_id + (0 .. 15));
+    requires \valid_read(local + (0 .. 15));
+    requires \valid_read(remote + (0 .. 15));
+    requires \valid_read(label + (0 .. label_len - 1));
+    requires \separated(out + (0 .. 167), socket_id + (0 .. 15));
+    requires \separated(out + (0 .. 167), local + (0 .. 15));
+    requires \separated(out + (0 .. 167), remote + (0 .. 15));
+    requires \separated(out + (0 .. 167), label + (0 .. label_len - 1));
+    requires \separated(written, out + (0 .. 167));
+    assigns out[0 .. 167], *written;
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures \result == MESH_OK <==>
+      ((family == 4 || family == 6) && interface_index > 0 &&
+       local_port > 0 && remote_port > 0 && label_len <= 64);
+    ensures \result == MESH_OK ==> 80 <= *written <= MESH_PATH_MAX_SIZE; */
+mesh_status mesh_path_encode(uint8_t *out, uint32_t *written,
+                             const uint8_t *socket_id, uint32_t interface_index,
+                             uint8_t family, const uint8_t *local,
+                             uint16_t local_port, const uint8_t *remote,
+                             uint16_t remote_port, const uint8_t *label,
+                             uint32_t label_len);
+
+/* The responder's cookie secrets: a current and a previous generation, each
+   with its own deadline. Restart starts over with new secrets. */
+#define MESH_COOKIE_VALID_MS 10000u
+#define MESH_COOKIE_ROTATE_MS 5000u
+#define MESH_BOOT_ID_SIZE 32u
+
+typedef struct {
+    uint8_t secret[2][32]; /* 0 current, 1 previous */
+    uint8_t generation[2][MESH_GENERATION_SIZE];
+    uint8_t live[2];
+    uint64_t expires[2];
+    uint64_t born;
+    uint64_t issued;
+} mesh_cookie_keys;
+
+/*@ predicate mesh_cookie_keys_valid{L}(mesh_cookie_keys *k) =
+      \valid(k) && (k->live[0] == 0 || k->live[0] == 1) &&
+      (k->live[1] == 0 || k->live[1] == 1); */
+
+/*@ requires \valid(k);
+    assigns *k;
+    ensures mesh_cookie_keys_valid(k) && k->live[0] == 0 && k->live[1] == 0; */
+void mesh_cookie_keys_init(mesh_cookie_keys *k);
+
+/* Drops expired generations and creates a new current one when there is
+   none or the current one is due for rotation. Rotation never extends the
+   older generation's deadline. A clock that went backwards or a failing
+   random source leaves no usable generation. */
+/*@ requires mesh_cookie_keys_valid(k);
+    assigns *k;
+    ensures mesh_cookie_keys_valid(k);
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures \result == MESH_OK ==> k->live[0] == 1 && now < k->expires[0]; */
+mesh_status mesh_cookie_keys_refresh(mesh_cookie_keys *k, uint64_t now);
+
+/* Answers a PROBE with a COOKIE of the same size, bound to the local node,
+   this boot and the observed path. Spends no state and no KEM work. The
+   caller applies its work budget first. */
+/*@ requires mesh_cookie_keys_valid(k);
+    requires 1 <= path_len <= MESH_PATH_MAX_SIZE;
+    requires \valid(out + (0 .. 159));
+    requires \valid_read(probe + (0 .. len - 1));
+    requires \valid_read(node_id + (0 .. 47));
+    requires \valid_read(boot_id + (0 .. 31));
+    requires \valid_read(path + (0 .. path_len - 1));
+    requires \separated(out + (0 .. 159), k);
+    requires \separated(out + (0 .. 159), probe + (0 .. len - 1));
+    assigns out[0 .. 159];
+    ensures \result == MESH_OK || \result == MESH_REJECT; */
+mesh_status mesh_cookie_issue(const mesh_cookie_keys *k, uint8_t *out,
+                              const uint8_t *probe, uint32_t len,
+                              const uint8_t *node_id, const uint8_t *boot_id,
+                              const uint8_t *path, uint32_t path_len,
+                              uint64_t now);
+
+/* Checks the cookie carried by a fragment of flight 1 for the path it
+   arrived on. Success admits the address, not the peer. */
+/*@ requires mesh_cookie_keys_valid(k);
+    requires 1 <= path_len <= MESH_PATH_MAX_SIZE;
+    requires \valid_read(fragment + (0 .. len - 1));
+    requires \valid_read(node_id + (0 .. 47));
+    requires \valid_read(boot_id + (0 .. 31));
+    requires \valid_read(path + (0 .. path_len - 1));
+    assigns \nothing;
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures \result == MESH_OK ==>
+      MESH_FRAGMENT_HEADER_SIZE <= len <= MESH_UDP_CAP && fragment[5] == 1; */
+mesh_status mesh_cookie_verify(const mesh_cookie_keys *k,
+                               const uint8_t *fragment, uint32_t len,
+                               const uint8_t *node_id, const uint8_t *boot_id,
+                               const uint8_t *path, uint32_t path_len,
+                               uint64_t now);
+
+/* A shared allowance for expensive work: at most `capacity` units, one more
+   every `interval_ms`. A clock that goes backwards earns nothing. */
+typedef struct {
+    uint32_t capacity;
+    uint32_t tokens;
+    uint64_t interval_ms;
+    uint64_t last;
+} mesh_bucket;
+
+/*@ predicate mesh_bucket_valid{L}(mesh_bucket *b) =
+      \valid(b) && 1 <= b->capacity && b->tokens <= b->capacity &&
+      1 <= b->interval_ms; */
+
+/*@ requires \valid(b);
+    requires capacity >= 1 && interval_ms >= 1;
+    assigns *b;
+    ensures mesh_bucket_valid(b) && b->tokens == capacity; */
+void mesh_bucket_init(mesh_bucket *b, uint32_t capacity, uint64_t interval_ms,
+                      uint64_t now);
+
+/* Takes one unit, before the work it pays for. */
+/*@ requires mesh_bucket_valid(b);
+    assigns *b;
+    ensures mesh_bucket_valid(b);
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures b->capacity == \old(b->capacity); */
+mesh_status mesh_bucket_take(mesh_bucket *b, uint64_t now);
+
 /* ---------------------------------------------------------------- session */
 
 /* The sessions of one association on this boot: at most one current session

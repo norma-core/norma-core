@@ -20,6 +20,20 @@ void mesh_crypto_sha384(uint8_t *out, const uint8_t *data, uint32_t len)
     SHA384(len ? data : mesh_empty, len, out);
 }
 
+void mesh_crypto_sha384_2(uint8_t *out, const uint8_t *a, uint32_t a_len,
+                          const uint8_t *b, uint32_t b_len)
+{
+    SHA512_CTX ctx;
+    if (SHA384_Init(&ctx) != 1 ||
+        SHA384_Update(&ctx, a_len ? a : mesh_empty, a_len) != 1 ||
+        SHA384_Update(&ctx, b_len ? b : mesh_empty, b_len) != 1 ||
+        SHA384_Final(out, &ctx) != 1) {
+        /* An output that is not a digest must not look like one. */
+        OPENSSL_cleanse(out, 48);
+    }
+    OPENSSL_cleanse(&ctx, sizeof ctx);
+}
+
 void mesh_crypto_hmac_sha384(uint8_t *out, const uint8_t *key, uint32_t key_len,
                              const uint8_t *data, uint32_t len)
 {

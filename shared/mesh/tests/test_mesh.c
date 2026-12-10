@@ -616,6 +616,310 @@ static void test_session(void)
                             written, 0) == MESH_OK);
 }
 
+static const uint8_t V_COMMIT_M4[48] = {
+    0xfd, 0x9c, 0x96, 0x0f, 0xc8, 0xad, 0x16, 0x8e, 0xbc, 0x42, 0x02, 0x78,
+    0x88, 0xa9, 0x15, 0x5f, 0x13, 0x45, 0xf1, 0x6c, 0xbd, 0x91, 0x2e, 0x65,
+    0xaa, 0x2a, 0xe6, 0x6c, 0x8d, 0x27, 0x1a, 0xeb, 0x77, 0x8d, 0x68, 0xfb,
+    0x62, 0xcd, 0x69, 0xc9, 0xb7, 0x81, 0xf8, 0x9f, 0x24, 0x0d, 0x4a, 0x94};
+static const uint8_t V_PATH[87] = {
+    0x00, 0x08, 0x00, 0x00, 0x00, 0x0c, 0x6d, 0x65, 0x73, 0x68, 0x2d, 0x70,
+    0x61, 0x74, 0x68, 0x2d, 0x72, 0x31, 0x00, 0x00, 0x00, 0x10, 0x30, 0x31,
+    0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x3b, 0x3c, 0x3d,
+    0x3e, 0x3f, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x07, 0x00, 0x00,
+    0x00, 0x05, 0x04, 0xc0, 0x00, 0x02, 0x01, 0x00, 0x00, 0x00, 0x02, 0x0f,
+    0xa0, 0x00, 0x00, 0x00, 0x05, 0x04, 0xc6, 0x33, 0x64, 0x09, 0x00, 0x00,
+    0x00, 0x02, 0x13, 0x88, 0x00, 0x00, 0x00, 0x07, 0x72, 0x65, 0x6c, 0x61,
+    0x79, 0x2d, 0x37};
+static const uint8_t V_PATH6[104] = {
+    0x00, 0x08, 0x00, 0x00, 0x00, 0x0c, 0x6d, 0x65, 0x73, 0x68, 0x2d, 0x70,
+    0x61, 0x74, 0x68, 0x2d, 0x72, 0x31, 0x00, 0x00, 0x00, 0x10, 0x30, 0x31,
+    0x32, 0x33, 0x34, 0x35, 0x36, 0x37, 0x38, 0x39, 0x3a, 0x3b, 0x3c, 0x3d,
+    0x3e, 0x3f, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00,
+    0x00, 0x11, 0x06, 0x50, 0x51, 0x52, 0x53, 0x54, 0x55, 0x56, 0x57, 0x58,
+    0x59, 0x5a, 0x5b, 0x5c, 0x5d, 0x5e, 0x5f, 0x00, 0x00, 0x00, 0x02, 0x00,
+    0x01, 0x00, 0x00, 0x00, 0x11, 0x06, 0x70, 0x71, 0x72, 0x73, 0x74, 0x75,
+    0x76, 0x77, 0x78, 0x79, 0x7a, 0x7b, 0x7c, 0x7d, 0x7e, 0x7f, 0x00, 0x00,
+    0x00, 0x02, 0xff, 0xff, 0x00, 0x00, 0x00, 0x00};
+static const uint8_t V_COOKIE[160] = {
+    0x4d, 0x52, 0x31, 0x00, 0x02, 0x01, 0x12, 0x8d, 0x61, 0x62, 0x63, 0x64,
+    0x65, 0x66, 0x67, 0x68, 0x69, 0x6a, 0x6b, 0x6c, 0x6d, 0x6e, 0x6f, 0x70,
+    0x71, 0x72, 0x73, 0x74, 0x75, 0x76, 0x77, 0x78, 0x79, 0x7a, 0x7b, 0x7c,
+    0x7d, 0x7e, 0x7f, 0x80, 0x81, 0x82, 0x83, 0x84, 0x85, 0x86, 0x87, 0x88,
+    0x89, 0x8a, 0x8b, 0x8c, 0x8d, 0x8e, 0x8f, 0x90, 0x91, 0x92, 0x93, 0x94,
+    0x95, 0x96, 0x97, 0x98, 0x99, 0x9a, 0x9b, 0x9c, 0x9d, 0x9e, 0x9f, 0xa0,
+    0xa1, 0xa2, 0xa3, 0xa4, 0xa5, 0xa6, 0xa7, 0xa8, 0xa9, 0xaa, 0xab, 0xac,
+    0xad, 0xae, 0xaf, 0xb0, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01,
+    0x9b, 0x58, 0x33, 0x34, 0x59, 0xf6, 0x0e, 0x97, 0x35, 0x89, 0xae, 0x86,
+    0x37, 0x66, 0xd2, 0x4e, 0xbf, 0x84, 0x68, 0x16, 0x13, 0xd4, 0x3f, 0x4d,
+    0x88, 0x9a, 0xef, 0x16, 0xf4, 0x2a, 0xca, 0xfb, 0x21, 0x16, 0x54, 0xc8,
+    0x2a, 0x9c, 0x10, 0xd7, 0x79, 0x97, 0x97, 0xca, 0xcc, 0x0f, 0x18, 0x33,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00};
+
+static void test_admission(void)
+{
+    static uint8_t flight[MESH_M1_SIZE], datagram[5][MESH_FRAGMENT_MAX_SIZE];
+    static mesh_assembly assembly;
+    uint8_t path[MESH_PATH_MAX_SIZE], other_path[MESH_PATH_MAX_SIZE];
+    uint8_t socket_id[16], local[16], remote[16], digest[48], commitment[48];
+    uint8_t node[48], boot[32], na[32], com[48], cookie[160], probe[160];
+    uint8_t zero_generation[8] = {0}, zero_tag[48] = {0}, copy[MESH_FRAGMENT_MAX_SIZE];
+    uint32_t n = 0, other_len = 0, size[5];
+    mesh_cookie_keys keys;
+    mesh_bucket bucket;
+
+    /* Known answers: commitment, path, cookie. */
+    fill(flight, 112, 5);
+    mesh_flight_commitment(digest, 4, flight, 112);
+    CHECK(memcmp(digest, V_COMMIT_M4, 48) == 0);
+
+    fill(socket_id, 16, 0x30);
+    memcpy(local, (uint8_t[]){192, 0, 2, 1}, 4);
+    memcpy(remote, (uint8_t[]){198, 51, 100, 9}, 4);
+    CHECK(mesh_path_encode(path, &n, socket_id, 7, 4, local, 4000, remote, 5000,
+                           (const uint8_t *)"relay-7", 7) == MESH_OK);
+    CHECK(n == sizeof V_PATH && memcmp(path, V_PATH, n) == 0);
+    fill(local, 16, 0x50);
+    fill(remote, 16, 0x70);
+    CHECK(mesh_path_encode(other_path, &other_len, socket_id, 2, 6, local, 1, remote,
+                           65535, NULL, 0) == MESH_OK);
+    CHECK(other_len == sizeof V_PATH6 && memcmp(other_path, V_PATH6, other_len) == 0);
+    CHECK(mesh_path_encode(copy, &other_len, socket_id, 0, 4, local, 1, remote, 1, NULL, 0) == MESH_REJECT);
+    CHECK(mesh_path_encode(copy, &other_len, socket_id, 1, 5, local, 1, remote, 1, NULL, 0) == MESH_REJECT);
+    CHECK(mesh_path_encode(copy, &other_len, socket_id, 1, 4, local, 0, remote, 1, NULL, 0) == MESH_REJECT);
+    CHECK(mesh_path_encode(copy, &other_len, socket_id, 1, 4, local, 1, remote, 0, NULL, 0) == MESH_REJECT);
+    CHECK(mesh_path_encode(copy, &other_len, socket_id, 1, 4, local, 1, remote, 1, flight, 65) == MESH_REJECT);
+    other_len = sizeof V_PATH6;
+
+    fill(node, 48, 0x21); fill(boot, 32, 0x41); fill(na, 32, 0x61); fill(com, 48, 0x81);
+    mesh_cookie_keys_init(&keys);
+    mesh_probe_encode(probe, na, com);
+    CHECK(mesh_cookie_issue(&keys, cookie, probe, 160, node, boot, path, n, 0) == MESH_REJECT);
+    CHECK(mesh_cookie_keys_refresh(&keys, 1000) == MESH_OK);
+    fill(keys.secret[0], 32, 9); /* a fixed secret, for the known answer only */
+    CHECK(mesh_cookie_issue(&keys, cookie, probe, 160, node, boot, path, n, 1000) == MESH_OK);
+    CHECK(memcmp(cookie, V_COOKIE, 160) == 0);
+    CHECK(mesh_cookie_check(cookie, 160) == MESH_OK);
+    CHECK(mesh_cookie_issue(&keys, cookie, probe, 159, node, boot, path, n, 1000) == MESH_REJECT);
+    CHECK(mesh_cookie_issue(&keys, cookie, cookie, 160, node, boot, path, n, 1000) == MESH_REJECT);
+
+    /* A flight split into fragments that carry the cookie. */
+    fill(flight, MESH_M1_SIZE, 3);
+    mesh_flight_commitment(commitment, 1, flight, MESH_M1_SIZE);
+    mesh_probe_encode(probe, na, commitment);
+    CHECK(mesh_cookie_issue(&keys, cookie, probe, 160, node, boot, path, n, 1000) == MESH_OK);
+    for (uint8_t i = 0; i < 5; i++) {
+        CHECK(mesh_fragment_encode(datagram[i], &size[i], 1, i, flight, MESH_M1_SIZE, na,
+                                   commitment, cookie + MESH_COOKIE_GENERATION_OFFSET,
+                                   cookie + MESH_COOKIE_TAG_OFFSET) == MESH_OK);
+        CHECK(size[i] == (i < 4 ? 1172u : 148u + 4749u - 4096u));
+    }
+    CHECK(mesh_fragment_encode(copy, &size[0], 1, 5, flight, MESH_M1_SIZE, na, commitment,
+                               zero_generation, zero_tag) == MESH_REJECT);
+    CHECK(mesh_fragment_encode(copy, &size[0], 1, 0, flight, MESH_M1_SIZE - 1, na,
+                               commitment, zero_generation, zero_tag) == MESH_REJECT);
+    CHECK(mesh_fragment_encode(copy, &size[0], 2, 0, flight, MESH_M2_SIZE, na, commitment,
+                               cookie + MESH_COOKIE_GENERATION_OFFSET, zero_tag) == MESH_REJECT);
+    size[0] = 1172;
+
+    /* The cookie admits exactly this path, node, boot, nonce and commitment,
+       and only while its generation lives. */
+    CHECK(mesh_cookie_verify(&keys, datagram[0], size[0], node, boot, path, n, 1000) == MESH_OK);
+    CHECK(mesh_cookie_verify(&keys, datagram[4], size[4], node, boot, path, n, 1000) == MESH_OK);
+    CHECK(mesh_cookie_verify(&keys, datagram[0], size[0], node, boot, other_path, other_len, 1000) == MESH_REJECT);
+    CHECK(mesh_cookie_verify(&keys, datagram[0], size[0], boot, boot, path, n, 1000) == MESH_REJECT);
+    CHECK(mesh_cookie_verify(&keys, datagram[0], size[0], node, node, path, n, 1000) == MESH_REJECT);
+    for (uint32_t i = MESH_FRAGMENT_NA_OFFSET; i < MESH_FRAGMENT_HEADER_SIZE; i += 3) {
+        memcpy(copy, datagram[0], size[0]);
+        copy[i] ^= 1;
+        CHECK(mesh_cookie_verify(&keys, copy, size[0], node, boot, path, n, 1000) == MESH_REJECT);
+    }
+    /* Rotation keeps the old generation until its own deadline, no longer. */
+    CHECK(mesh_cookie_keys_refresh(&keys, 1000 + MESH_COOKIE_ROTATE_MS - 1) == MESH_OK);
+    CHECK(keys.live[1] == 0);
+    CHECK(mesh_cookie_keys_refresh(&keys, 1000 + MESH_COOKIE_ROTATE_MS) == MESH_OK);
+    CHECK(keys.live[1] == 1 && keys.expires[1] == 1000 + MESH_COOKIE_VALID_MS);
+    CHECK(mesh_cookie_verify(&keys, datagram[0], size[0], node, boot, path, n,
+                             1000 + MESH_COOKIE_VALID_MS - 1) == MESH_OK);
+    CHECK(mesh_cookie_verify(&keys, datagram[0], size[0], node, boot, path, n,
+                             1000 + MESH_COOKIE_VALID_MS) == MESH_REJECT);
+    CHECK(mesh_cookie_keys_refresh(&keys, 1000 + MESH_COOKIE_VALID_MS) == MESH_OK);
+    CHECK(keys.live[1] == 1); /* the second generation, now previous */
+    CHECK(mesh_cookie_verify(&keys, datagram[0], size[0], node, boot, path, n,
+                             1000 + MESH_COOKIE_VALID_MS) == MESH_REJECT);
+    /* A clock that runs backwards ends every generation. */
+    CHECK(mesh_cookie_keys_refresh(&keys, 5) == MESH_OK);
+    CHECK(keys.born == 5);
+
+    /* Reassembly: any order, repeats accepted, conflicts refused. */
+    mesh_assembly_reset(&assembly);
+    CHECK(mesh_assembly_add(&assembly, datagram[0], size[0], 0) == MESH_REJECT);
+    CHECK(mesh_assembly_start(&assembly, 5, na, commitment, 100) == MESH_REJECT);
+    CHECK(mesh_assembly_start(&assembly, 1, na, commitment, 100) == MESH_OK);
+    CHECK(mesh_assembly_add(&assembly, datagram[3], size[3], 0) == MESH_OK);
+    CHECK(mesh_assembly_add(&assembly, datagram[3], size[3], 0) == MESH_OK);
+    memcpy(copy, datagram[3], size[3]);
+    copy[500] ^= 1;
+    CHECK(mesh_assembly_add(&assembly, copy, size[3], 0) == MESH_REJECT);
+    memcpy(copy, datagram[1], size[1]);
+    copy[MESH_FRAGMENT_NA_OFFSET] ^= 1;
+    CHECK(mesh_assembly_add(&assembly, copy, size[1], 0) == MESH_REJECT);
+    memcpy(copy, datagram[1], size[1]);
+    copy[MESH_FRAGMENT_COMMITMENT_OFFSET] ^= 1;
+    CHECK(mesh_assembly_add(&assembly, copy, size[1], 0) == MESH_REJECT);
+    CHECK(mesh_assembly_add(&assembly, datagram[1], size[1] - 1, 0) == MESH_REJECT);
+    CHECK(mesh_assembly_add(&assembly, datagram[4], size[4], 0) == MESH_OK);
+    CHECK(mesh_assembly_add(&assembly, datagram[0], size[0], 0) == MESH_OK);
+    CHECK(mesh_assembly_add(&assembly, datagram[1], size[1], 0) == MESH_OK);
+    CHECK(assembly.complete == 0);
+    CHECK(mesh_assembly_add(&assembly, datagram[2], size[2], 100) == MESH_REJECT);
+    CHECK(mesh_assembly_add(&assembly, datagram[2], size[2], 99) == MESH_OK);
+    CHECK(assembly.complete == 1 && assembly.total == MESH_M1_SIZE);
+    CHECK(memcmp(assembly.data, flight, MESH_M1_SIZE) == 0);
+    CHECK(mesh_assembly_add(&assembly, datagram[2], size[2], 99) == MESH_REJECT);
+
+    /* A flight that does not match its commitment is discarded whole. */
+    CHECK(mesh_assembly_start(&assembly, 1, na, commitment, 100) == MESH_OK);
+    memcpy(copy, datagram[0], size[0]);
+    copy[200] ^= 1;
+    CHECK(mesh_assembly_add(&assembly, copy, size[0], 0) == MESH_OK);
+    for (int i = 1; i < 4; i++) {
+        CHECK(mesh_assembly_add(&assembly, datagram[i], size[i], 0) == MESH_OK);
+    }
+    CHECK(mesh_assembly_add(&assembly, datagram[4], size[4], 0) == MESH_REJECT);
+    CHECK(assembly.active == 0 && assembly.complete == 0);
+
+    /* The work budget refills by elapsed time only, up to its capacity. */
+    mesh_bucket_init(&bucket, 2, 100, 1000);
+    CHECK(mesh_bucket_take(&bucket, 1000) == MESH_OK);
+    CHECK(mesh_bucket_take(&bucket, 1000) == MESH_OK);
+    CHECK(mesh_bucket_take(&bucket, 1099) == MESH_REJECT);
+    CHECK(mesh_bucket_take(&bucket, 500) == MESH_REJECT);
+    CHECK(mesh_bucket_take(&bucket, 1100) == MESH_OK);
+    CHECK(mesh_bucket_take(&bucket, 1199) == MESH_REJECT);
+    CHECK(mesh_bucket_take(&bucket, 100000) == MESH_OK);
+    CHECK(mesh_bucket_take(&bucket, 100000) == MESH_OK);
+    CHECK(mesh_bucket_take(&bucket, 100000) == MESH_REJECT);
+}
+
+/* Sends one whole flight as fragment datagrams, last first and each twice,
+   into an assembly that the receiver started for it. */
+static void carry(mesh_assembly *to, uint8_t flight, const uint8_t *logical, uint32_t len,
+                  const uint8_t *na, const uint8_t *generation, const uint8_t *tag,
+                  uint64_t now)
+{
+    uint8_t commitment[48], datagram[MESH_FRAGMENT_MAX_SIZE];
+    uint32_t size = 0, count = (len + 1023) / 1024;
+
+    mesh_flight_commitment(commitment, flight, logical, len);
+    CHECK(mesh_assembly_start(to, flight, na, commitment, now + 1000) == MESH_OK);
+    for (uint32_t i = count; i-- > 0;) {
+        CHECK(mesh_fragment_encode(datagram, &size, flight, (uint8_t)i, logical, len, na,
+                                   commitment, generation, tag) == MESH_OK);
+        CHECK(mesh_datagram_kind(datagram, size) == MESH_KIND_FRAGMENT);
+        CHECK(mesh_assembly_add(to, datagram, size, now) == MESH_OK);
+        CHECK(mesh_assembly_add(to, datagram, size, now) == (i == 0 ? MESH_REJECT : MESH_OK));
+    }
+    CHECK(to->complete == 1 && to->total == len);
+}
+
+/* The whole exchange as datagrams: probe, cookie, four fragmented flights,
+   READY, READY_ACK and data in both directions. */
+static void test_wire(void)
+{
+    static mesh_initiator alice;
+    static mesh_responder bob;
+    static mesh_session sa, sb;
+    static mesh_assembly at_a, at_b;
+    static uint8_t pk1[MESH_PK_SIZE], pk2[MESH_PK_SIZE], datagram[MESH_UDP_CAP];
+    uint8_t seed1[32], seed2[32], socket_id[16], addr_a[4] = {192, 0, 2, 1};
+    uint8_t addr_b[4] = {198, 51, 100, 9}, path[MESH_PATH_MAX_SIZE], boot[32];
+    uint8_t probe[160], cookie[160], commitment[48], zero[48] = {0};
+    uint8_t data[20] = {1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6, 0, 1, 'p', 'a', 'c', 'k', 'e', 't'};
+    uint8_t plain[MESH_RECORD_MAX_PLAINTEXT], event = 9;
+    const uint8_t *seed_a, *seed_b, *pk_a, *pk_b;
+    mesh_pair one, two, *pair_a, *pair_b;
+    mesh_cookie_keys keys;
+    mesh_aggregate budget;
+    mesh_bucket bucket;
+    mesh_record rec;
+    uint32_t path_len = 0, size = 0;
+    uint64_t seq = 0, now = 50000;
+
+    fill(seed1, 32, 7); fill(seed2, 32, 8); fill(socket_id, 16, 1); fill(boot, 32, 2);
+    CHECK(mesh_crypto_sign_public_key(pk1, seed1) == MESH_OK);
+    CHECK(mesh_crypto_sign_public_key(pk2, seed2) == MESH_OK);
+    CHECK(mesh_pair_init(&one, pk1, pk2) == MESH_OK);
+    CHECK(mesh_pair_init(&two, pk2, pk1) == MESH_OK);
+    if (one.local_is_a) {
+        pair_a = &one; pair_b = &two; seed_a = seed1; seed_b = seed2; pk_a = pk1; pk_b = pk2;
+    } else {
+        pair_a = &two; pair_b = &one; seed_a = seed2; seed_b = seed1; pk_a = pk2; pk_b = pk1;
+    }
+    mesh_session_init(&sa, 1);
+    mesh_session_init(&sb, 0);
+    mesh_aggregate_init(&budget, 1000);
+    mesh_bucket_init(&bucket, 4, 1000, now);
+    mesh_cookie_keys_init(&keys);
+
+    /* B's view of the route A's datagrams arrive on. */
+    CHECK(mesh_path_encode(path, &path_len, socket_id, 1, 4, addr_b, 7000, addr_a, 6000,
+                           NULL, 0) == MESH_OK);
+
+    /* A: M1, then a probe for it. B: one unit of work, one cookie, no state. */
+    CHECK(mesh_initiator_start(&alice, pair_a, seed_a, 1) == MESH_OK);
+    mesh_flight_commitment(commitment, 1, alice.m1, MESH_M1_SIZE);
+    mesh_probe_encode(probe, alice.na, commitment);
+    CHECK(mesh_datagram_kind(probe, 160) == MESH_KIND_PROBE);
+    CHECK(mesh_bucket_take(&bucket, now) == MESH_OK);
+    CHECK(mesh_cookie_keys_refresh(&keys, now) == MESH_OK);
+    CHECK(mesh_cookie_issue(&keys, cookie, probe, 160, pair_b->b_id, boot, path, path_len,
+                            now) == MESH_OK);
+    CHECK(mesh_datagram_kind(cookie, 160) == MESH_KIND_COOKIE);
+    CHECK(mesh_cookie_check(cookie, 160) == MESH_OK);
+
+    /* A: M1 in fragments with the cookie. B checks the cookie of the first
+       one it sees before it reserves an assembly. */
+    CHECK(mesh_fragment_encode(datagram, &size, 1, 2, alice.m1, MESH_M1_SIZE, alice.na,
+                               commitment, cookie + MESH_COOKIE_GENERATION_OFFSET,
+                               cookie + MESH_COOKIE_TAG_OFFSET) == MESH_OK);
+    CHECK(mesh_cookie_verify(&keys, datagram, size, pair_b->b_id, boot, path, path_len,
+                             now) == MESH_OK);
+    CHECK(mesh_fragment_encode(datagram, &size, 1, 2, alice.m1, MESH_M1_SIZE, alice.na,
+                               commitment, zero, zero) == MESH_OK);
+    CHECK(mesh_cookie_verify(&keys, datagram, size, pair_b->b_id, boot, path, path_len,
+                             now) == MESH_REJECT);
+    carry(&at_b, 1, alice.m1, MESH_M1_SIZE, alice.na, cookie + MESH_COOKIE_GENERATION_OFFSET,
+          cookie + MESH_COOKIE_TAG_OFFSET, now);
+    CHECK(mesh_responder_m1(&bob, pair_b, seed_b, pk_a, at_b.data, at_b.total, 1, &seq) == MESH_OK);
+
+    /* The other flights carry no cookie; each side expects exactly one. */
+    carry(&at_a, 2, bob.m2, MESH_M2_SIZE, alice.na, zero, zero, now);
+    CHECK(mesh_initiator_m2(&alice, seed_a, pk_b, at_a.data, at_a.total) == MESH_OK);
+    carry(&at_b, 3, alice.m3, MESH_M3_SIZE, alice.na, zero, zero, now);
+    CHECK(mesh_responder_m3(&bob, pk_a, at_b.data, at_b.total) == MESH_OK);
+    CHECK(mesh_session_install(&sb, bob.sid, bob.root, seq, now, now) == MESH_OK);
+    carry(&at_a, 4, bob.m4, MESH_M4_SIZE, alice.na, zero, zero, now);
+    CHECK(mesh_initiator_m4(&alice, at_a.data, at_a.total) == MESH_OK);
+    CHECK(mesh_session_install(&sa, alice.sid, alice.root, 1, now, now) == MESH_OK);
+
+    /* Records. */
+    CHECK(pass(&sa, &sb, &budget, MESH_RECORD_READY, NULL, 0, now, &event, &rec, datagram,
+               &size) == MESH_OK);
+    CHECK(event == MESH_EVENT_ACTIVATED);
+    CHECK(mesh_datagram_kind(datagram, size) == MESH_KIND_RECORD);
+    CHECK(pass(&sb, &sa, &budget, MESH_RECORD_READY_ACK, NULL, 0, now, &event, &rec,
+               datagram, &size) == MESH_OK);
+    CHECK(sa.confirmed == 1);
+    CHECK(mesh_session_seal(&sa, datagram, sizeof datagram, &size, MESH_RECORD_DATA, data,
+                            sizeof data, now) == MESH_OK);
+    CHECK(mesh_session_open(&sb, &budget, plain, sizeof plain, &rec, &event, datagram, size,
+                            now) == MESH_OK);
+    CHECK(rec.type == MESH_RECORD_DATA && memcmp(plain, data, sizeof data) == 0);
+    CHECK(pass(&sb, &sa, &budget, MESH_RECORD_DATA, data, sizeof data, now, &event, &rec,
+               datagram, &size) == MESH_OK);
+}
+
 int main(void)
 {
     test_derive();
@@ -623,6 +927,8 @@ int main(void)
     test_flights();
     test_handshake();
     test_session();
+    test_admission();
+    test_wire();
     printf("%u checks passed\n", checks);
     return 0;
 }
