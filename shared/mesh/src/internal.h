@@ -38,21 +38,26 @@ mesh_status mesh_link_step(mesh_node *n, mesh_link *l, const uint8_t *d,
 /* Record datagram already routed to link l. */
 /*@ requires mesh_node_valid(n);
     requires mesh_link_valid(l);
+    requires 1 <= path_len <= MESH_PATH_MAX_SIZE;
     requires \valid_read(d + (0 .. len - 1));
+    requires \valid_read(path + (0 .. path_len - 1));
     requires \valid(pt + (0 .. cap - 1));
     requires \valid(pt_len);
     requires \valid(event);
     requires \separated(n, l, pt + (0 .. cap - 1), pt_len, event);
     requires \separated(d + (0 .. len - 1), n, l, pt + (0 .. cap - 1), pt_len,
                         event);
+    requires \separated(path + (0 .. path_len - 1), n, l, pt + (0 .. cap - 1),
+                        pt_len, event);
     assigns n->failures, *l, pt[0 .. cap - 1], *pt_len, *event;
     ensures mesh_node_valid(n) && mesh_link_valid(l);
     ensures \result == MESH_OK || \result == MESH_REJECT;
     ensures *event == \old(*event) || *event == MESH_LINK_DATA ||
-      *event == MESH_LINK_CONNECTED;
+      *event == MESH_LINK_CONNECTED || *event == MESH_LINK_MIGRATED;
     ensures *pt_len == \old(*pt_len) || *pt_len <= cap; */
 mesh_status mesh_link_record(mesh_node *n, mesh_link *l, const uint8_t *d,
-                             uint32_t len, uint8_t *pt, uint32_t cap,
+                             uint32_t len, const uint8_t *path,
+                             uint32_t path_len, uint8_t *pt, uint32_t cap,
                              uint32_t *pt_len, uint8_t *event, uint64_t now);
 
 #endif

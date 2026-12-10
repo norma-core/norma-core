@@ -1468,6 +1468,35 @@ mesh_status mesh_path_encode(uint8_t *out, uint32_t *written,
                              uint16_t remote_port, const uint8_t *label,
                              uint32_t label_len);
 
+typedef struct {
+    uint8_t socket_id[16];
+    uint32_t interface_index;
+    uint8_t family;
+    uint8_t local[16];
+    uint16_t local_port;
+    uint8_t remote[16];
+    uint16_t remote_port;
+    uint8_t label[MESH_RELAY_LABEL_MAX];
+    uint32_t label_len;
+} mesh_path;
+
+/* Inverse of mesh_path_encode: accepts only the canonical layout of a
+   route with matching address families, non-zero interface and ports, and a
+   relay label of at most 64 bytes. For IPv4, bytes 4..15 of local and
+   remote are zeroed. */
+/*@ requires \valid_read(d + (0 .. len - 1));
+    requires \valid(out);
+    requires \separated(out, d + (0 .. len - 1));
+    assigns *out;
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures \result == MESH_OK ==>
+      (out->family == 4 || out->family == 6) &&
+      out->interface_index > 0 && out->local_port > 0 &&
+      out->remote_port > 0 && out->label_len <= MESH_RELAY_LABEL_MAX &&
+      len == 72 + 2 * (out->family == 4 ? 4 : 16) + out->label_len &&
+      80 <= len <= MESH_PATH_MAX_SIZE; */
+mesh_status mesh_path_decode(const uint8_t *d, uint32_t len, mesh_path *out);
+
 /* The responder's cookie secrets: a current and a previous generation, each
    with its own deadline. Restart starts over with new secrets. */
 #define MESH_COOKIE_VALID_MS 10000u
@@ -1759,6 +1788,8 @@ mesh_status mesh_session_open(mesh_session *s, mesh_aggregate *aggregate,
 #define MESH_ASSEMBLY_MS 3000u    /* reassembly of an M1 */
 #define MESH_FLIGHT_WAIT_MS 500u  /* first wait before a flight is resent */
 #define MESH_READY_WAIT_MS 250u
+#define MESH_PATH_MS 3000u        /* validation of a post-handshake route */
+#define MESH_PATH_WAIT_MS 250u    /* first wait before PATH_CHALLENGE resend */
 
 typedef struct {
     uint8_t node_id[MESH_ID_SIZE];
@@ -1798,19 +1829,34 @@ typedef struct {
     uint8_t out_index;  /* next fragment of it; out_count when all are sent */
     uint8_t out_count;
     uint8_t ack_due;
+    uint8_t probing;      /* 1 while a PATH_CHALLENGE is live on probe_path */
+    uint8_t response_due; /* 1 when a PATH_RESPONSE is owed on response_path */
+    uint8_t tx_route;     /* route selected by the last mesh_link_poll */
     uint8_t seed[MESH_SEED_SIZE];
     uint8_t peer_pk[MESH_PK_SIZE];
     uint8_t out_commitment[MESH_HASH_SIZE];
     uint8_t generation[MESH_GENERATION_SIZE];
     uint8_t tag[MESH_HASH_SIZE];
-    uint8_t path[MESH_PATH_MAX_SIZE]; /* the route of the pending attempt */
+    uint8_t path[MESH_PATH_MAX_SIZE];          /* route of the pending attempt */
     uint32_t path_len;
+    uint8_t cand_path[MESH_PATH_MAX_SIZE];     /* side B: route of candidate session */
+    uint32_t cand_path_len;
+    uint8_t active_path[MESH_PATH_MAX_SIZE];   /* validated route of current session */
+    uint32_t active_path_len;
+    uint8_t probe_path[MESH_PATH_MAX_SIZE];    /* candidate route under PATH_CHALLENGE */
+    uint32_t probe_path_len;
+    uint8_t probe_token[MESH_NONCE_SIZE];
+    uint8_t response_path[MESH_PATH_MAX_SIZE]; /* route owed a PATH_RESPONSE */
+    uint32_t response_path_len;
+    uint8_t response_token[MESH_NONCE_SIZE];
+    uint64_t active_num; /* highest record number seen on active_path */
     uint64_t seq;
-    uint64_t floor;   /* side B: lowest handshake sequence still acceptable */
+    uint64_t floor;      /* side B: lowest handshake sequence still acceptable */
     uint64_t started;
     uint64_t deadline;
     mesh_retry timer;
     mesh_retry ready;
+    mesh_retry probe;
     mesh_assembly in;
     mesh_session session;
     mesh_initiator init;
@@ -1823,6 +1869,7 @@ typedef struct {
       l->out_index <= l->out_count <= 8 && l->ack_due <= 1 &&
       l->path_len <= MESH_PATH_MAX_SIZE &&
       mesh_retry_valid(&l->timer) && mesh_retry_valid(&l->ready) &&
+      mesh_retry_valid(&l->probe) &&
       mesh_assembly_valid(&l->in) && mesh_session_valid(&l->session); */
 
 /* The link keeps its own copy of the signing seed. `floor` is side B's
@@ -1871,8 +1918,8 @@ int mesh_link_connect_due(const mesh_link *l, uint64_t now);
 
 /* Writes the next datagram to send, if there is one. Call it after every
    mesh_link_receive and mesh_link_connect and then regularly, until it
-   returns MESH_REJECT. It also ends an attempt whose time is up and drops
-   expired sessions. */
+   returns MESH_REJECT. It also ends an attempt or path probe whose time is up
+   and drops expired sessions. */
 /*@ requires mesh_link_valid(l);
     requires \valid(out + (0 .. MESH_UDP_CAP - 1));
     requires \valid(written);
@@ -1882,14 +1929,61 @@ int mesh_link_connect_due(const mesh_link *l, uint64_t now);
     assigns *l, out[0 .. MESH_UDP_CAP - 1], *written;
     ensures mesh_link_valid(l);
     ensures \result == MESH_OK || \result == MESH_REJECT;
-    ensures \result == MESH_OK ==> 1 <= *written <= MESH_UDP_CAP; */
+    ensures \result == MESH_OK ==> 1 <= *written <= MESH_UDP_CAP &&
+      ((l->tx_route == 1 && 1 <= l->path_len <= MESH_PATH_MAX_SIZE) ||
+       (l->tx_route == 2 && 1 <= l->active_path_len <= MESH_PATH_MAX_SIZE) ||
+       (l->tx_route == 3 && 1 <= l->probe_path_len <= MESH_PATH_MAX_SIZE) ||
+       (l->tx_route == 4 && 1 <= l->response_path_len <= MESH_PATH_MAX_SIZE)); */
 mesh_status mesh_link_poll(mesh_link *l, uint8_t *out, uint32_t *written,
                            uint64_t now);
+
+/* Like mesh_link_poll, and also copies into `path` the route that this
+   datagram must be sent on (handshake, active, probed or response route). */
+/*@ requires mesh_link_valid(l);
+    requires \valid(out + (0 .. MESH_UDP_CAP - 1));
+    requires \valid(written);
+    requires \valid(path + (0 .. MESH_PATH_MAX_SIZE - 1));
+    requires \valid(path_len);
+    requires \separated(l, out + (0 .. MESH_UDP_CAP - 1), written,
+                        path + (0 .. MESH_PATH_MAX_SIZE - 1), path_len);
+    assigns *l, out[0 .. MESH_UDP_CAP - 1], *written,
+            path[0 .. MESH_PATH_MAX_SIZE - 1], *path_len;
+    ensures mesh_link_valid(l);
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures \result == MESH_OK ==> 1 <= *written <= MESH_UDP_CAP &&
+      1 <= *path_len <= MESH_PATH_MAX_SIZE; */
+mesh_status mesh_link_poll_to(mesh_link *l, uint8_t *out, uint32_t *written,
+                              uint8_t *path, uint32_t *path_len, uint64_t now);
+
+/* Copies the validated route of the current session into `path`. Fails when
+   there is no current session or no validated route for it. */
+/*@ requires mesh_link_valid(l);
+    requires \valid(path + (0 .. MESH_PATH_MAX_SIZE - 1));
+    requires \valid(path_len);
+    requires \separated(l, path + (0 .. MESH_PATH_MAX_SIZE - 1), path_len);
+    assigns path[0 .. MESH_PATH_MAX_SIZE - 1], *path_len;
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures \result == MESH_OK ==> 1 <= *path_len <= MESH_PATH_MAX_SIZE; */
+mesh_status mesh_link_route(const mesh_link *l, uint8_t *path,
+                            uint32_t *path_len);
+
+/* Starts a bounded PATH_CHALLENGE probe toward `path` on the current session
+   without changing active_path until a matching PATH_RESPONSE arrives. */
+/*@ requires mesh_link_valid(l);
+    requires 1 <= path_len <= MESH_PATH_MAX_SIZE;
+    requires \valid_read(path + (0 .. path_len - 1));
+    requires \separated(l, path + (0 .. path_len - 1));
+    assigns *l;
+    ensures mesh_link_valid(l);
+    ensures \result == MESH_OK || \result == MESH_REJECT; */
+mesh_status mesh_link_probe_path(mesh_link *l, const uint8_t *path,
+                                 uint32_t path_len, uint64_t now);
 
 #define MESH_LINK_NONE 0u
 #define MESH_LINK_DATA 1u      /* pt holds *pt_len bytes of a DATA record */
 #define MESH_LINK_CONNECTED 2u /* a new session is in use */
 #define MESH_LINK_FLOOR 3u     /* side B: store l->floor durably before the next poll */
+#define MESH_LINK_MIGRATED 4u  /* active_path changed after PATH_RESPONSE */
 
 /* Handles one datagram that arrived on `path` (see mesh_path_encode).
    `reply` receives at most one datagram to send straight back to the
@@ -1941,7 +2035,7 @@ mesh_status mesh_link_poll(mesh_link *l, uint8_t *out, uint32_t *written,
     ensures mesh_node_valid(n) && mesh_link_valid(l);
     ensures \result == MESH_OK || \result == MESH_REJECT;
     ensures *reply_len == 0 || *reply_len == 160;
-    ensures *event <= 3 && *pt_len <= cap; */
+    ensures *event <= 4 && *pt_len <= cap; */
 mesh_status mesh_link_receive(mesh_node *n, mesh_link *l, const uint8_t *d,
                               uint32_t len, const uint8_t *path,
                               uint32_t path_len, uint8_t *pt, uint32_t cap,
@@ -2155,7 +2249,7 @@ mesh_status mesh_link_accept_m1(mesh_node *n, mesh_link *l, const uint8_t *m1,
     ensures \result == MESH_OK || \result == MESH_REJECT;
     ensures *which == MESH_NO_LINK || *which < count;
     ensures *reply_len == 0 || *reply_len == 160;
-    ensures *event <= 3 && *pt_len <= cap;
+    ensures *event <= 4 && *pt_len <= cap;
     ensures *event != MESH_LINK_NONE ==> *which < count; */
 mesh_status mesh_hub_receive(mesh_node *n, mesh_link *links, uint32_t count,
                              mesh_entry *pool, uint32_t pool_count,

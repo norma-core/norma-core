@@ -71,19 +71,22 @@ test: $(SRC) $(BACKEND) $(HDR) tests/test_mesh.c $(AWSLC)/crypto/libcrypto.a | $
 		tests/test_mesh.c $(SRC) $(BACKEND) $(CRYPTO_LIBS)
 	$(BUILD)/test_mesh
 
-# Two processes on the loopback interface connect and exchange a message.
+# Three processes on the loopback interface connect all three pairs on one
+# socket each, migrate one peer's UDP port mid-session, and exchange messages.
 DEMO_PORT_A ?= 47611
 DEMO_PORT_B ?= 47612
+DEMO_PORT_C ?= 47613
 
 $(BUILD)/mesh-demo: $(SRC) $(BACKEND) $(HDR) tools/mesh-demo.c $(AWSLC)/crypto/libcrypto.a | $(BUILD)/tmp
 	$(CC) $(CFLAGS) $(CRYPTO_CFLAGS) -o $@ tools/mesh-demo.c $(SRC) $(BACKEND) $(CRYPTO_LIBS)
 
 demo: $(BUILD)/mesh-demo
 	rm -rf $(BUILD)/demo && mkdir -p $(BUILD)/demo
-	cd $(BUILD)/demo && ../mesh-demo keygen one && ../mesh-demo keygen two
-	cd $(BUILD)/demo && { ../mesh-demo run one two.pub $(DEMO_PORT_A) 127.0.0.1 $(DEMO_PORT_B) & \
-		../mesh-demo run two one.pub $(DEMO_PORT_B) 127.0.0.1 $(DEMO_PORT_A); second=$$?; \
-		wait $$!; first=$$?; [ $$first -eq 0 ] && [ $$second -eq 0 ]; }
+	cd $(BUILD)/demo && ../mesh-demo keygen one && ../mesh-demo keygen two && ../mesh-demo keygen three
+	cd $(BUILD)/demo && { ../mesh-demo run --roam one $(DEMO_PORT_A) two.pub@127.0.0.1:$(DEMO_PORT_B) three.pub@127.0.0.1:$(DEMO_PORT_C) & p1=$$!; \
+		../mesh-demo run --wait-roam two $(DEMO_PORT_B) one.pub@127.0.0.1:$(DEMO_PORT_A) three.pub@127.0.0.1:$(DEMO_PORT_C) & p2=$$!; \
+		../mesh-demo run --wait-roam three $(DEMO_PORT_C) one.pub@127.0.0.1:$(DEMO_PORT_A) two.pub@127.0.0.1:$(DEMO_PORT_B); s3=$$?; \
+		wait $$p1; s1=$$?; wait $$p2; s2=$$?; [ $$s1 -eq 0 ] && [ $$s2 -eq 0 ] && [ $$s3 -eq 0 ]; }
 
 prove: | $(BUILD)/tmp
 	frama-c -cpp-extra-args="-Iinclude" $(SRC) \
@@ -106,13 +109,17 @@ TAMARIN ?= tamarin-prover
 TAMARIN_RTS ?= -N8 -M16G
 
 symbolic: | $(BUILD)/tmp
-	$(TAMARIN) --prove proofs/handshake.spthy \
-		--output=$(BUILD)/handshake.proof.spthy +RTS $(TAMARIN_RTS) -RTS \
-		> $(BUILD)/symbolic.log 2>&1 || { cat $(BUILD)/symbolic.log; exit 1; }
-	@sed -n '/summary of summaries/,$$p' $(BUILD)/symbolic.log
-	@grep -q "verified" $(BUILD)/symbolic.log
-	@! grep -qE "falsified|analysis incomplete|wellformedness check failed" \
-		$(BUILD)/symbolic.log || { echo "SYMBOLIC PROOF INCOMPLETE"; exit 1; }
+	@: > $(BUILD)/symbolic.log
+	for m in handshake path; do \
+		$(TAMARIN) --prove proofs/$$m.spthy \
+			--output=$(BUILD)/$$m.proof.spthy +RTS $(TAMARIN_RTS) -RTS \
+			> $(BUILD)/$$m.symbolic.log 2>&1 || { cat $(BUILD)/$$m.symbolic.log; exit 1; }; \
+		cat $(BUILD)/$$m.symbolic.log >> $(BUILD)/symbolic.log; \
+		sed -n '/summary of summaries/,$$p' $(BUILD)/$$m.symbolic.log; \
+		grep -q "verified" $(BUILD)/$$m.symbolic.log || exit 1; \
+		! grep -qE "falsified|analysis incomplete|wellformedness check failed" \
+			$(BUILD)/$$m.symbolic.log || { echo "SYMBOLIC PROOF INCOMPLETE"; exit 1; }; \
+	done
 
 clean:
 	rm -rf $(BUILD)

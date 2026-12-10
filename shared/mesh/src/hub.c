@@ -443,6 +443,14 @@ static mesh_status mesh_hub_step(mesh_node *n, mesh_link *links, uint32_t count,
     /*@ assert \forall integer i; 0 <= i < count && i != k ==>
           mesh_assembly_valid(&links[i].in); */
     /*@ assert \forall integer i; 0 <= i < count && i != k ==>
+          links[i].local_is_a == \at(links[i].local_is_a, Pre) &&
+          links[i].phase == \at(links[i].phase, Pre) &&
+          links[i].out_flight == \at(links[i].out_flight, Pre) &&
+          links[i].out_index == \at(links[i].out_index, Pre) &&
+          links[i].out_count == \at(links[i].out_count, Pre) &&
+          links[i].ack_due == \at(links[i].ack_due, Pre) &&
+          links[i].path_len == \at(links[i].path_len, Pre); */
+    /*@ assert \forall integer i; 0 <= i < count && i != k ==>
           mesh_link_valid(links + i); */
     /*@ assert mesh_link_valid(links + k); */
     /*@ assert mesh_links_valid(links, count); */
@@ -456,7 +464,9 @@ static mesh_status mesh_hub_step(mesh_node *n, mesh_link *links, uint32_t count,
 /* A record datagram belongs to link k. */
 /*@ requires mesh_hub_valid(n, links, count, pool, pool_count);
     requires k < count;
+    requires 1 <= path_len <= MESH_PATH_MAX_SIZE;
     requires \valid_read(d + (0 .. len - 1));
+    requires \valid_read(path + (0 .. path_len - 1));
     requires \valid(pt + (0 .. cap - 1));
     requires \valid(pt_len);
     requires \valid(event);
@@ -465,16 +475,20 @@ static mesh_status mesh_hub_step(mesh_node *n, mesh_link *links, uint32_t count,
     requires \separated(d + (0 .. len - 1), n, links + (0 .. count - 1),
                         pool + (0 .. pool_count - 1), pt + (0 .. cap - 1),
                         pt_len, event);
+    requires \separated(path + (0 .. path_len - 1), n, links + (0 .. count - 1),
+                        pool + (0 .. pool_count - 1), pt + (0 .. cap - 1),
+                        pt_len, event);
     assigns n->failures, links[k], pt[0 .. cap - 1], *pt_len, *event;
     ensures mesh_hub_valid(n, links, count, pool, pool_count);
     ensures \result == MESH_OK || \result == MESH_REJECT;
     ensures *event == \old(*event) || *event == MESH_LINK_DATA ||
-      *event == MESH_LINK_CONNECTED;
+      *event == MESH_LINK_CONNECTED || *event == MESH_LINK_MIGRATED;
     ensures *pt_len == \old(*pt_len) || *pt_len <= cap; */
 static mesh_status mesh_hub_record(mesh_node *n, mesh_link *links,
         uint32_t count, mesh_entry *pool, uint32_t pool_count, uint32_t k,
-        const uint8_t *d, uint32_t len, uint8_t *pt, uint32_t cap,
-        uint32_t *pt_len, uint8_t *event, uint64_t now)
+        const uint8_t *d, uint32_t len, const uint8_t *path,
+        uint32_t path_len, uint8_t *pt, uint32_t cap, uint32_t *pt_len,
+        uint8_t *event, uint64_t now)
 {
     (void)pool;
     (void)pool_count;
@@ -513,8 +527,8 @@ static mesh_status mesh_hub_record(mesh_node *n, mesh_link *links,
           mesh_entry_sep_path(pool + j, links + k, n, pt_len); */
     /*@ assert \forall integer j; 0 <= j < pool_count ==>
           mesh_entry_sep_a(pool + j, links + k, pt, cap, event); */
-    mesh_status result = mesh_link_record(n, &links[k], d, len, pt, cap, pt_len,
-                                          event, now);
+    mesh_status result = mesh_link_record(n, &links[k], d, len, path, path_len,
+                                          pt, cap, pt_len, event, now);
     /*@ assert \forall integer i; 0 <= i < count && i != k ==>
           mesh_replay_same{Pre, Here}(&links[i].session.slot[0].replay); */
     /*@ assert \forall integer i; 0 <= i < count && i != k ==>
@@ -996,6 +1010,14 @@ static mesh_status mesh_hub_accept(mesh_node *n, mesh_link *links, uint32_t coun
     /*@ assert \forall integer i; 0 <= i < count && i != k ==>
           mesh_assembly_valid(&links[i].in); */
     /*@ assert \forall integer i; 0 <= i < count && i != k ==>
+          links[i].local_is_a == \at(links[i].local_is_a, Pre) &&
+          links[i].phase == \at(links[i].phase, Pre) &&
+          links[i].out_flight == \at(links[i].out_flight, Pre) &&
+          links[i].out_index == \at(links[i].out_index, Pre) &&
+          links[i].out_count == \at(links[i].out_count, Pre) &&
+          links[i].ack_due == \at(links[i].ack_due, Pre) &&
+          links[i].path_len == \at(links[i].path_len, Pre); */
+    /*@ assert \forall integer i; 0 <= i < count && i != k ==>
           mesh_link_valid(links + i); */
     /*@ assert mesh_link_valid(links + k); */
     /*@ assert mesh_links_valid(links, count); */
@@ -1092,7 +1114,8 @@ mesh_status mesh_hub_receive(mesh_node *n, mesh_link *links, uint32_t count,
     if (k != MESH_NO_LINK) {
         if (kind == MESH_KIND_RECORD) {
             status = mesh_hub_record(n, links, count, pool, pool_count, k, d,
-                                     len, pt, cap, pt_len, event, now);
+                                     len, path, path_len, pt, cap, pt_len,
+                                     event, now);
         } else {
             status = mesh_hub_step(n, links, count, pool, pool_count, k, d, len,
                                    path, path_len, event, now);

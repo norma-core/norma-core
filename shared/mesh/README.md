@@ -11,10 +11,10 @@ The protocol is the R1 signed-KEM session profile: a four-flight handshake
 (ML-KEM-768, ML-DSA-65), ChaCha20-Poly1305 records, and rekeying by replacing
 the whole session with a freshly authenticated one.
 
-**Status: early.** Two processes can connect over UDP, rekey and exchange
-sealed records (`make demo`), and one socket can serve several configured
-peers (`mesh_hub_receive`). Not there yet: finding a peer's address, relays,
-path changes after the handshake, and a binding for Station.
+**Status: early.** Several processes can connect on one UDP socket each,
+validate route changes (`PATH_CHALLENGE` / `PATH_RESPONSE`), rekey and exchange
+sealed records (`make demo`). Not there yet: finding a peer's address, relays,
+and a binding for Station.
 
 ## Using it
 
@@ -52,7 +52,12 @@ shared `mesh_entry` pool for incoming M1 reassemblies, and pass each arriving
 datagram to `mesh_hub_receive` instead of `mesh_link_receive`. It dispatches
 records by session id, cookies and flights 2–4 by route and handshake nonce,
 and completed M1s by association, returning the link index in `*which` (or
-`MESH_NO_LINK` for probes and incomplete M1s).
+`MESH_NO_LINK` for probes and incomplete M1s). On an unconnected socket,
+`mesh_link_poll_to` and `mesh_link_route` return the encoded route for each
+outgoing datagram (decoded back into addresses and ports with
+`mesh_path_decode`), and a route change on an active session is validated with
+`PATH_CHALLENGE` / `PATH_RESPONSE` before `MESH_LINK_MIGRATED` switches the
+active route.
 
 ## What is implemented
 
@@ -71,7 +76,7 @@ Nothing depends on NormFS for signing.
 | Bytes | Big-endian integers, bounded compare and copy |
 | Canonical tuple | `E(x1..xn)` encode and schema-checked decode |
 | Handshake datagrams | PROBE, COOKIE and FRAGMENT headers, fixed fragment geometry |
-| Admission | Flight commitment, fragmenting, bounded reassembly of one flight, the canonical path, cookie generations, cookie issue and check, a work budget |
+| Admission | Flight commitment, fragmenting, bounded reassembly of one flight, canonical path encode and decode, cookie generations, cookie issue and check, a work budget |
 | Handshake flights | M1 to M4 encode and shape checks, transcript values, signed and MACed inputs |
 | Records | The 66-byte record header (the AEAD associated data), nonce construction |
 | DATA envelope | The 14-byte fragment header of an application message |
@@ -79,7 +84,7 @@ Nothing depends on NormFS for signing.
 | Retransmission | Cached answer for an exact copy of an answered flight, at most three times; a send timer with doubling waits under a fixed deadline; wiping an attempt |
 | Keys | `K(secret,label,context)` on HKDF-SHA-384, per-direction record keys and IVs |
 | Sealed records | Seal and open with ChaCha20-Poly1305 over the record header |
-| Link | One peer end to end: the pending attempt, one reassembly, the timers and the sessions, driven by `mesh_link_receive` and `mesh_link_poll` |
+| Link | One peer end to end: the pending attempt, one reassembly, the timers, active/probed routes (`PATH_CHALLENGE` / `PATH_RESPONSE`) and the sessions, driven by `mesh_link_receive` and `mesh_link_poll` / `mesh_link_poll_to` |
 | Hub | Several peers on one socket: dispatch by session id, route and association, and a per-route pool of M1 reassemblies (`mesh_hub_receive`) |
 | Session | Current, candidate and previous sessions; READY activation; rekey with a grace period; deadlines and budgets |
 | Replay window | Accept each record number at most once within the last 1,024 |
@@ -145,28 +150,40 @@ another route are refused; a node out of work budget answers nothing. For the
 hub: three parties with one socket each connect all three pairs at once, carry
 data each way, rekey under concurrent traffic, cap M1 reassemblies per route
 without evicting live ones, and keep an active mid-M3 handshake intact across
-forged M1s, cross-route M1 replays and cross-peer nonce collisions.
+forged M1s, cross-route M1 replays and cross-peer nonce collisions. For path
+validation: canonical route decode round-trips and tamper checks, off-path
+reflection resistance, live-probe non-eviction under spoofed floods, delayed
+packet anti-rollback watermarks, previous-session isolation, spoofed-source
+`READY` resistance, proactive `mesh_link_probe_path` migration, and rekeying
+over a migrated route.
 
-**Demo (`make demo`).** Two processes on the loopback interface generate
-keys, connect over UDP and each print the other's message. They run
-against AWS-LC 0.47.
+**Demo (`make demo`).** Three processes on the loopback interface generate
+keys, connect all three pairs over unconnected UDP sockets via
+`mesh_hub_receive`, exchange messages, rebind one peer's UDP socket to a fresh
+ephemeral port mid-session, validate the new route with `PATH_CHALLENGE` /
+`PATH_RESPONSE`, and exchange post-migration messages. They run against AWS-LC
+0.47.
 
-**Symbolic model (`make symbolic`).** `proofs/handshake.spthy` models the
+**Symbolic models (`make symbolic`).** `proofs/handshake.spthy` models the
 four-flight handshake in Tamarin for any number of endpoints and concurrent
 runs, against a network attacker who can also reveal signing keys, ephemeral
 secrets and session roots. Proved: each side authenticates the other, the
 initiator gets key confirmation, a responder completes a session once, and the
-session root stays secret even if both signing keys leak later. Three
-negative controls show the attacker does win when the excluded secrets are
-given away. The model leaves out sequence numbers, retransmission, cookies,
-fragmentation and everything after the handshake.
+session root stays secret even if both signing keys leak later.
+`proofs/path.spthy` models post-handshake path validation over explicit routes
+against source spoofing, route eavesdropping, wormhole relays and session-key
+compromise, proving challenge-token secrecy, peer challenge-response
+authentication, and that an off-path third-party victim route is never
+activated even if session keys leak. Both models include negative controls
+showing the attacker wins when excluded secrets or wormhole observations are
+granted.
 
 ## Running the checks
 
 Everything is run by hand on a developer machine. Nothing here runs in CI:
 the proof needs more compute than the CI runners have. Run `make test` and
 `make smoke` before pushing a change to `src/` or `include/`, and
-`make symbolic` after a change to `proofs/handshake.spthy`.
+`make symbolic` after a change to `proofs/`.
 
 Tools, with the versions last used:
 
@@ -192,7 +209,7 @@ PATH=$PWD/build/tools/tamarin:$PWD/build/tools/maude:$PATH make symbolic
 | Command | What it does | Time on 24 cores |
 |---|---|---|
 | `make test` | Builds AWS-LC on first use, then runs the C tests | seconds |
-| `make demo` | Two processes connect over loopback UDP (ports 47611 and 47612; `DEMO_PORT_A`, `DEMO_PORT_B`) | a second |
+| `make demo` | Three processes connect over loopback UDP, migrate a port mid-session, and exchange messages | a second |
 | `make prove` | Proves every contract and the absence of runtime errors | about 40 minutes |
 | `make smoke` | The same plus the vacuity checks; this is the one to run before a push | 40 to 60 minutes |
 | `make prove WP_FCT=mesh_slot_open,mesh_session_open` | Proves only the named functions, for work in progress | a minute or two |
@@ -248,8 +265,11 @@ including the AWS-LC build.
 - With one datagram in five lost, a single attempt often fails and the
   caller's next `mesh_link_connect` succeeds: a flight is sent four times at
   most, and side B resends only when it receives a whole duplicate flight.
-- A link is about 72 KiB. Records are accepted from any route; only the
-  handshake is tied to one.
+- A link is about 73 KiB. Records are accepted from any route, while outgoing
+  traffic stays on the validated `active_path` until a `PATH_CHALLENGE` to a
+  new route gets its matching `PATH_RESPONSE` on that route (at most one live
+  probe of four sends over three seconds at a time; an on-path wormhole that
+  relays both directions can validate itself as a working route).
 - `mesh_link_send` takes 15 to 1038 bytes and does not interpret them.
 - The proofs for admission and the link cover memory safety and
   well-formedness. That a
@@ -259,9 +279,9 @@ including the AWS-LC build.
 - `mesh_path_encode` checks the encoding, not the address class: rejecting
   unspecified, multicast and mapped addresses is left to the socket adapter.
 - No object is thread-safe. The caller serialises access.
-- The session rules implemented are the ones listed above. Path validation,
-  key-permission leases, policy epochs and the durable sequence store are not
-  implemented; the caller must reserve handshake sequence numbers durably.
+- The session rules implemented are the ones listed above. Key-permission
+  leases, policy epochs and the durable sequence store are not implemented;
+  the caller must reserve handshake sequence numbers durably.
 - The DATA envelope is R1's inner-IP adapter kind. Station will need its own
   message adapter, which is outside the existing protocol models.
 
@@ -272,7 +292,7 @@ include/mesh/mesh.h   interface and contracts
 include/mesh/crypto.h the primitives the library calls
 src/                  implementation and loop invariants
 tests/                executable tests
-tools/mesh-demo.c     two processes over UDP
+tools/mesh-demo.c     multi-peer UDP mesh and port migration demo
 proofs/               Tamarin models
 ```
 

@@ -176,6 +176,68 @@ mesh_status mesh_path_encode(uint8_t *out, uint32_t *written,
     return MESH_OK;
 }
 
+/*@ requires \valid(p + (0 .. n - 1));
+    assigns p[0 .. n - 1];
+    ensures \forall integer i; 0 <= i < n ==> p[i] == 0; */
+static void mesh_zero(uint8_t *p, uint32_t n)
+{
+    /*@ loop invariant 0 <= i <= n;
+        loop invariant \forall integer j; 0 <= j < i ==> p[j] == 0;
+        loop assigns i, p[0 .. n - 1];
+        loop variant n - i; */
+    for (uint32_t i = 0; i < n; i++) {
+        p[i] = 0;
+    }
+}
+
+mesh_status mesh_path_decode(const uint8_t *d, uint32_t len, mesh_path *out)
+{
+    uint8_t family;
+    uint32_t n;
+    uint32_t if_idx;
+    uint16_t lport;
+    uint16_t rport;
+    uint32_t label_len;
+
+    if (len < 80 || len > MESH_PATH_MAX_SIZE || d[0] != 0 || d[1] != 8 ||
+        mesh_get_u32(d + 2) != 12 || !mesh_equal(d + 6, MESH_A_PATH, 12) ||
+        mesh_get_u32(d + 18) != 16 || mesh_get_u32(d + 38) != 4) {
+        return MESH_REJECT;
+    }
+    family = d[50];
+    if (family != 4 && family != 6) {
+        return MESH_REJECT;
+    }
+    n = family == 4 ? 4u : 16u;
+    if (len < 72u + 2u * n || mesh_get_u32(d + 46) != n + 1u ||
+        mesh_get_u32(d + 51 + n) != 2 ||
+        mesh_get_u32(d + 57 + n) != n + 1u || d[61 + n] != family ||
+        mesh_get_u32(d + 62 + 2u * n) != 2) {
+        return MESH_REJECT;
+    }
+    label_len = mesh_get_u32(d + 68 + 2u * n);
+    if_idx = mesh_get_u32(d + 42);
+    lport = mesh_get_u16(d + 55 + n);
+    rport = mesh_get_u16(d + 66 + 2u * n);
+    if (label_len > MESH_RELAY_LABEL_MAX || len != 72u + 2u * n + label_len ||
+        if_idx == 0 || lport == 0 || rport == 0) {
+        return MESH_REJECT;
+    }
+    mesh_zero(out->local, 16);
+    mesh_zero(out->remote, 16);
+    mesh_zero(out->label, MESH_RELAY_LABEL_MAX);
+    mesh_copy(out->socket_id, d + 22, 16);
+    out->interface_index = if_idx;
+    out->family = family;
+    mesh_copy(out->local, d + 51, n);
+    out->local_port = lport;
+    mesh_copy(out->remote, d + 62 + n, n);
+    out->remote_port = rport;
+    mesh_copy(out->label, d + 72 + 2u * n, label_len);
+    out->label_len = label_len;
+    return MESH_OK;
+}
+
 void mesh_cookie_keys_init(mesh_cookie_keys *k)
 {
     mesh_crypto_wipe(k->secret[0], 32);

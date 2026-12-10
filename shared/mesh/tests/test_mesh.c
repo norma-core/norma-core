@@ -702,6 +702,47 @@ static void test_admission(void)
     CHECK(mesh_path_encode(copy, &other_len, socket_id, 1, 4, local, 1, remote, 0, NULL, 0) == MESH_REJECT);
     CHECK(mesh_path_encode(copy, &other_len, socket_id, 1, 4, local, 1, remote, 1, flight, 65) == MESH_REJECT);
     other_len = sizeof V_PATH6;
+    {
+        mesh_path decoded;
+        uint8_t zero12[12] = {0};
+
+        CHECK(mesh_path_decode(path, n, &decoded) == MESH_OK);
+        CHECK(memcmp(decoded.socket_id, socket_id, 16) == 0 &&
+              decoded.interface_index == 7 && decoded.family == 4 &&
+              memcmp(decoded.local, (uint8_t[]){192, 0, 2, 1}, 4) == 0 &&
+              memcmp(decoded.local + 4, zero12, 12) == 0 &&
+              decoded.local_port == 4000 &&
+              memcmp(decoded.remote, (uint8_t[]){198, 51, 100, 9}, 4) == 0 &&
+              memcmp(decoded.remote + 4, zero12, 12) == 0 &&
+              decoded.remote_port == 5000 && decoded.label_len == 7 &&
+              memcmp(decoded.label, "relay-7", 7) == 0);
+        CHECK(mesh_path_decode(other_path, other_len, &decoded) == MESH_OK);
+        CHECK(decoded.interface_index == 2 && decoded.family == 6 &&
+              memcmp(decoded.local, local, 16) == 0 && decoded.local_port == 1 &&
+              memcmp(decoded.remote, remote, 16) == 0 &&
+              decoded.remote_port == 65535 && decoded.label_len == 0);
+        CHECK(mesh_path_decode(path, n - 1, &decoded) == MESH_REJECT);
+        memcpy(copy, path, n);
+        copy[n] = 0;
+        CHECK(mesh_path_decode(copy, n + 1, &decoded) == MESH_REJECT);
+        memcpy(copy, path, n);
+        copy[65] = 6; /* remote family != local family */
+        CHECK(mesh_path_decode(copy, n, &decoded) == MESH_REJECT);
+        memcpy(copy, path, n);
+        memset(copy + 42, 0, 4); /* interface_index == 0 */
+        CHECK(mesh_path_decode(copy, n, &decoded) == MESH_REJECT);
+        memcpy(copy, path, n);
+        memset(copy + 59, 0, 2); /* local_port == 0 */
+        CHECK(mesh_path_decode(copy, n, &decoded) == MESH_REJECT);
+        memcpy(copy, path, n);
+        memset(copy + 74, 0, 2); /* remote_port == 0 */
+        CHECK(mesh_path_decode(copy, n, &decoded) == MESH_REJECT);
+        for (uint32_t i = 0; i < 22; i++) {
+            memcpy(copy, path, n);
+            copy[i] ^= 1;
+            CHECK(mesh_path_decode(copy, n, &decoded) == MESH_REJECT);
+        }
+    }
 
     fill(node, 48, 0x21); fill(boot, 32, 0x41); fill(na, 32, 0x61); fill(com, 48, 0x81);
     mesh_cookie_keys_init(&keys);
@@ -1688,6 +1729,282 @@ static void test_hub(void)
     }
 }
 
+/* Post-handshake path validation: off-path reflection resistance, non-eviction
+   of live probes, reordered old-packet watermark, previous-session isolation,
+   spoofed-source READY, proactive mesh_link_probe_path, and rekey over the
+   newly validated route. */
+static void test_path_validation(void)
+{
+    static mesh_link la, lb;
+    static mesh_entry pool_a[2], pool_b[2];
+    static uint8_t pk1[MESH_PK_SIZE], pk2[MESH_PK_SIZE];
+    mesh_node na, nb;
+    mesh_pair one;
+    const uint8_t *seed_a, *seed_b, *pk_a, *pk_b;
+    uint8_t seed1[32], seed2[32], boot_a[32], boot_b[32], sid_a[16], sid_b[16];
+    uint8_t addr_a[4] = {10, 1, 0, 1}, addr_b[4] = {10, 1, 0, 2};
+    uint8_t addr_v[4] = {203, 0, 113, 77};
+    uint8_t pab1[MESH_PATH_MAX_SIZE], pba1[MESH_PATH_MAX_SIZE];
+    uint8_t pab2[MESH_PATH_MAX_SIZE], pba2[MESH_PATH_MAX_SIZE];
+    uint8_t pab3[MESH_PATH_MAX_SIZE], pba3[MESH_PATH_MAX_SIZE];
+    uint8_t pvic[MESH_PATH_MAX_SIZE], tx[MESH_PATH_MAX_SIZE];
+    uint8_t out[MESH_UDP_CAP], delayed[MESH_UDP_CAP], old_sess[MESH_UDP_CAP];
+    uint8_t pt[MESH_RECORD_MAX_PLAINTEXT], reply[160];
+    uint8_t data[20] = {1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6, 0, 1, 'm', 'o', 'v', 'e', 'd', '!'};
+    uint8_t event = 0;
+    uint32_t lab1 = 0, lba1 = 0, lab2 = 0, lba2 = 0, lab3 = 0, lba3 = 0;
+    uint32_t lvic = 0, tx_len = 0, n = 0, delayed_len = 0, old_len = 0;
+    uint32_t pt_len = 0, reply_len = 0, which = 0;
+    uint64_t now = 5000;
+
+    fill(seed1, 32, 71); fill(seed2, 32, 72);
+    fill(boot_a, 32, 81); fill(boot_b, 32, 82);
+    fill(sid_a, 16, 91); fill(sid_b, 16, 92);
+    CHECK(mesh_crypto_sign_public_key(pk1, seed1) == MESH_OK);
+    CHECK(mesh_crypto_sign_public_key(pk2, seed2) == MESH_OK);
+    CHECK(mesh_pair_init(&one, pk1, pk2) == MESH_OK);
+    if (one.local_is_a) {
+        seed_a = seed1; seed_b = seed2; pk_a = pk1; pk_b = pk2;
+    } else {
+        seed_a = seed2; seed_b = seed1; pk_a = pk2; pk_b = pk1;
+    }
+    mesh_node_init(&na, pk_a, boot_a, 64, 10, 1000, now);
+    mesh_node_init(&nb, pk_b, boot_b, 64, 10, 1000, now);
+    mesh_pool_init(pool_a, 2);
+    mesh_pool_init(pool_b, 2);
+    CHECK(mesh_link_init(&la, seed_a, pk_a, pk_b, 1) == MESH_OK);
+    CHECK(mesh_link_init(&lb, seed_b, pk_b, pk_a, 1) == MESH_OK);
+
+    CHECK(mesh_path_encode(pab1, &lab1, sid_a, 1, 4, addr_a, 6100, addr_b, 7100, NULL, 0) == MESH_OK);
+    CHECK(mesh_path_encode(pba1, &lba1, sid_b, 1, 4, addr_b, 7100, addr_a, 6100, NULL, 0) == MESH_OK);
+    CHECK(mesh_path_encode(pab2, &lab2, sid_a, 1, 4, addr_a, 6200, addr_b, 7100, NULL, 0) == MESH_OK);
+    CHECK(mesh_path_encode(pba2, &lba2, sid_b, 1, 4, addr_b, 7100, addr_a, 6200, NULL, 0) == MESH_OK);
+    CHECK(mesh_path_encode(pab3, &lab3, sid_a, 1, 4, addr_a, 6300, addr_b, 7100, NULL, 0) == MESH_OK);
+    CHECK(mesh_path_encode(pba3, &lba3, sid_b, 1, 4, addr_b, 7100, addr_a, 6300, NULL, 0) == MESH_OK);
+    CHECK(mesh_path_encode(pvic, &lvic, sid_b, 1, 4, addr_b, 7100, addr_v, 9999, NULL, 0) == MESH_OK);
+
+    /* Before a session exists, route lookup and path probing fail cleanly. */
+    CHECK(mesh_link_route(&la, tx, &tx_len) == MESH_REJECT);
+    CHECK(mesh_link_probe_path(&la, pab2, lab2, now) == MESH_REJECT);
+
+    /* Connect on route 1 through mesh_hub_receive and mesh_link_poll_to. */
+    CHECK(mesh_link_connect(&la, 1, pab1, lab1, now) == MESH_OK);
+    for (int step = 0; step < 8; step++) {
+        while (mesh_link_poll_to(&la, out, &n, tx, &tx_len, now) == MESH_OK) {
+            CHECK(tx_len == lab1 && memcmp(tx, pab1, lab1) == 0);
+            (void)mesh_hub_receive(&nb, &lb, 1, pool_b, 2, 2, out, n, pba1, lba1,
+                                   pt, sizeof pt, &pt_len, reply, &reply_len,
+                                   &event, &which, now);
+            if (reply_len) {
+                (void)mesh_hub_receive(&na, &la, 1, pool_a, 2, 2, reply,
+                                       reply_len, pab1, lab1, pt, sizeof pt,
+                                       &pt_len, out, &n, &event, &which, now);
+            }
+        }
+        while (mesh_link_poll_to(&lb, out, &n, tx, &tx_len, now) == MESH_OK) {
+            CHECK(tx_len == lba1 && memcmp(tx, pba1, lba1) == 0);
+            (void)mesh_hub_receive(&na, &la, 1, pool_a, 2, 2, out, n, pab1, lab1,
+                                   pt, sizeof pt, &pt_len, reply, &reply_len,
+                                   &event, &which, now);
+        }
+    }
+    CHECK(la.session.confirmed == 1);
+    CHECK(mesh_link_route(&la, tx, &tx_len) == MESH_OK &&
+          tx_len == lab1 && memcmp(tx, pab1, lab1) == 0);
+    CHECK(mesh_link_route(&lb, tx, &tx_len) == MESH_OK &&
+          tx_len == lba1 && memcmp(tx, pba1, lba1) == 0);
+    CHECK(mesh_link_probe_path(&la, pab1, lab1, now) == MESH_REJECT);
+
+    /* 1. Off-path source spoofing: an encrypted DATA record forwarded with
+       victim source pvic delivers DATA, keeps active_path == pba1, sends at
+       most 4 PATH_CHALLENGE probes to pvic, and expires cleanly at 3 s. */
+    CHECK(mesh_link_send(&la, out, sizeof out, &n, data, sizeof data, now) == MESH_OK);
+    CHECK(mesh_hub_receive(&nb, &lb, 1, pool_b, 2, 2, out, n, pvic, lvic, pt,
+                           sizeof pt, &pt_len, reply, &reply_len, &event,
+                           &which, now) == MESH_OK);
+    CHECK(event == MESH_LINK_DATA && which == 0 && lb.probing == 1);
+    CHECK(mesh_link_route(&lb, tx, &tx_len) == MESH_OK &&
+          tx_len == lba1 && memcmp(tx, pba1, lba1) == 0);
+    {
+        uint32_t challenges = 0;
+        for (uint64_t dt = 0; dt < MESH_PATH_MS; dt += 50) {
+            if (mesh_link_poll_to(&lb, out, &n, tx, &tx_len, now + dt) == MESH_OK) {
+                CHECK(n == MESH_RECORD_OVERHEAD + MESH_NONCE_SIZE);
+                CHECK(tx_len == lvic && memcmp(tx, pvic, lvic) == 0);
+                challenges++;
+            }
+        }
+        CHECK(challenges == MESH_FLIGHT_SENDS);
+        now += MESH_PATH_MS;
+        CHECK(mesh_link_poll_to(&lb, out, &n, tx, &tx_len, now) == MESH_REJECT);
+        CHECK(lb.probing == 0);
+        CHECK(mesh_link_route(&lb, tx, &tx_len) == MESH_OK &&
+              tx_len == lba1 && memcmp(tx, pba1, lba1) == 0);
+    }
+
+    /* Save one earlier packet on route 1 (delayed in the network) before A
+       moves to route 2. */
+    CHECK(mesh_link_send(&la, delayed, sizeof delayed, &delayed_len, data,
+                         sizeof data, now) == MESH_OK);
+
+    /* 2. Genuine roam to route 2 + non-eviction under spoofed flood:
+       A sends DATA from port 6200 (pba2); while B's probe of pba2 is live, an
+       attacker sends another valid record spoofed from pvic, which must NOT
+       evict B's probe of pba2. Both ends then validate route 2. */
+    {
+        uint8_t spoofed[MESH_UDP_CAP];
+        uint32_t spoofed_len = 0, mig_a = 0, mig_b = 0;
+
+        CHECK(mesh_link_send(&la, out, sizeof out, &n, data, sizeof data, now) == MESH_OK);
+        CHECK(mesh_link_send(&la, spoofed, sizeof spoofed, &spoofed_len, data,
+                             sizeof data, now) == MESH_OK);
+        CHECK(mesh_hub_receive(&nb, &lb, 1, pool_b, 2, 2, out, n, pba2, lba2,
+                               pt, sizeof pt, &pt_len, reply, &reply_len,
+                               &event, &which, now) == MESH_OK);
+        CHECK(lb.probing == 1 && lb.probe_path_len == lba2 &&
+              memcmp(lb.probe_path, pba2, lba2) == 0);
+        /* Spoofed packet from pvic arrives while pba2 probe is in progress. */
+        CHECK(mesh_hub_receive(&nb, &lb, 1, pool_b, 2, 2, spoofed, spoofed_len,
+                               pvic, lvic, pt, sizeof pt, &pt_len, reply,
+                               &reply_len, &event, &which, now) == MESH_OK);
+        CHECK(lb.probing == 1 && lb.probe_path_len == lba2 &&
+              memcmp(lb.probe_path, pba2, lba2) == 0);
+
+        /* Exchange PATH_CHALLENGE and PATH_RESPONSE on route 2. */
+        for (int round = 0; round < 4; round++) {
+            while (mesh_link_poll_to(&lb, out, &n, tx, &tx_len, now) == MESH_OK) {
+                CHECK(tx_len == lba2 && memcmp(tx, pba2, lba2) == 0);
+                CHECK(mesh_hub_receive(&na, &la, 1, pool_a, 2, 2, out, n, pab2,
+                                       lab2, pt, sizeof pt, &pt_len, reply,
+                                       &reply_len, &event, &which,
+                                       now) == MESH_OK);
+                if (event == MESH_LINK_MIGRATED) {
+                    mig_a++;
+                }
+            }
+            while (mesh_link_poll_to(&la, out, &n, tx, &tx_len, now) == MESH_OK) {
+                CHECK(tx_len == lab2 && memcmp(tx, pab2, lab2) == 0);
+                CHECK(mesh_hub_receive(&nb, &lb, 1, pool_b, 2, 2, out, n, pba2,
+                                       lba2, pt, sizeof pt, &pt_len, reply,
+                                       &reply_len, &event, &which,
+                                       now) == MESH_OK);
+                if (event == MESH_LINK_MIGRATED) {
+                    mig_b++;
+                }
+            }
+        }
+        CHECK(mig_a == 1 && mig_b == 1 && la.probing == 0 && lb.probing == 0);
+        CHECK(mesh_link_route(&la, tx, &tx_len) == MESH_OK &&
+              tx_len == lab2 && memcmp(tx, pab2, lab2) == 0);
+        CHECK(mesh_link_route(&lb, tx, &tx_len) == MESH_OK &&
+              tx_len == lba2 && memcmp(tx, pba2, lba2) == 0);
+    }
+
+    /* 3. Anti-rollback watermark: the delayed older packet arriving late on
+       old route pba1 still delivers DATA, but does NOT trigger a probe back
+       to pba1 because its record number is below lb.active_num. */
+    CHECK(mesh_hub_receive(&nb, &lb, 1, pool_b, 2, 2, delayed, delayed_len,
+                           pba1, lba1, pt, sizeof pt, &pt_len, reply,
+                           &reply_len, &event, &which, now) == MESH_OK);
+    CHECK(event == MESH_LINK_DATA && lb.probing == 0);
+    CHECK(mesh_link_route(&lb, tx, &tx_len) == MESH_OK &&
+          tx_len == lba2 && memcmp(tx, pba2, lba2) == 0);
+
+    /* Save one sealed DATA record from session 1 before rekeying to session 2,
+       to test previous-session isolation during the grace period. */
+    CHECK(mesh_link_send(&la, old_sess, sizeof old_sess, &old_len, data,
+                         sizeof data, now) == MESH_OK);
+
+    /* 4. Rekey over migrated route 2, with READY spoofed as coming from pvic:
+       B activates session 2 with active_path == pba2 (from cand_path, NOT pvic!),
+       sends READY_ACK to pba2, and only probes pvic. */
+    now += 100;
+    CHECK(mesh_link_route(&la, tx, &tx_len) == MESH_OK);
+    CHECK(mesh_link_connect(&la, 2, tx, tx_len, now) == MESH_OK);
+    for (int step = 0; step < 6 && la.phase != MESH_LINK_IDLE; step++) {
+        while (mesh_link_poll_to(&la, out, &n, tx, &tx_len, now) == MESH_OK) {
+            (void)mesh_hub_receive(&nb, &lb, 1, pool_b, 2, 2, out, n, pba2, lba2,
+                                   pt, sizeof pt, &pt_len, reply, &reply_len,
+                                   &event, &which, now);
+            if (reply_len) {
+                (void)mesh_hub_receive(&na, &la, 1, pool_a, 2, 2, reply,
+                                       reply_len, pab2, lab2, pt, sizeof pt,
+                                       &pt_len, out, &n, &event, &which, now);
+            }
+        }
+        while (mesh_link_poll_to(&lb, out, &n, tx, &tx_len, now) == MESH_OK) {
+            (void)mesh_hub_receive(&na, &la, 1, pool_a, 2, 2, out, n, pab2, lab2,
+                                   pt, sizeof pt, &pt_len, reply, &reply_len,
+                                   &event, &which, now);
+        }
+    }
+    /* First poll on la after M4 is READY: deliver it to lb with spoofed pvic! */
+    CHECK(mesh_link_poll_to(&la, out, &n, tx, &tx_len, now) == MESH_OK);
+    CHECK(tx_len == lab2 && memcmp(tx, pab2, lab2) == 0);
+    CHECK(mesh_hub_receive(&nb, &lb, 1, pool_b, 2, 2, out, n, pvic, lvic, pt,
+                           sizeof pt, &pt_len, reply, &reply_len, &event,
+                           &which, now) == MESH_OK);
+    CHECK(event == MESH_LINK_CONNECTED && lb.probing == 1);
+    /* B's active route is pba2 (validated handshake route), NOT pvic! */
+    CHECK(mesh_link_route(&lb, tx, &tx_len) == MESH_OK &&
+          tx_len == lba2 && memcmp(tx, pba2, lba2) == 0);
+    /* READY_ACK goes to pba2; expire the pvic probe afterwards. */
+    CHECK(mesh_link_poll_to(&lb, out, &n, tx, &tx_len, now) == MESH_OK);
+    CHECK(tx_len == lba2 && memcmp(tx, pba2, lba2) == 0);
+    CHECK(mesh_hub_receive(&na, &la, 1, pool_a, 2, 2, out, n, pab2, lab2, pt,
+                           sizeof pt, &pt_len, reply, &reply_len, &event,
+                           &which, now) == MESH_OK);
+    CHECK(la.session.confirmed == 1);
+    now += MESH_PATH_MS;
+    (void)mesh_link_poll_to(&lb, out, &n, tx, &tx_len, now);
+    CHECK(lb.probing == 0);
+
+    /* 5. Previous-session record arriving on old route pba1 during grace
+       delivers DATA without probing pba1 on the current session. */
+    CHECK(mesh_hub_receive(&nb, &lb, 1, pool_b, 2, 2, old_sess, old_len, pba1,
+                           lba1, pt, sizeof pt, &pt_len, reply, &reply_len,
+                           &event, &which, now) == MESH_OK);
+    CHECK(event == MESH_LINK_DATA && lb.probing == 0);
+
+    /* 6. Proactive mesh_link_probe_path migrates both ends to route 3 with no
+       application DATA sent. */
+    CHECK(mesh_link_probe_path(&la, pab3, lab3, now) == MESH_OK);
+    {
+        uint32_t mig_a = 0, mig_b = 0;
+        for (int round = 0; round < 4; round++) {
+            while (mesh_link_poll_to(&la, out, &n, tx, &tx_len, now) == MESH_OK) {
+                CHECK(tx_len == lab3 && memcmp(tx, pab3, lab3) == 0);
+                CHECK(mesh_hub_receive(&nb, &lb, 1, pool_b, 2, 2, out, n, pba3,
+                                       lba3, pt, sizeof pt, &pt_len, reply,
+                                       &reply_len, &event, &which,
+                                       now) == MESH_OK);
+                if (event == MESH_LINK_MIGRATED) {
+                    mig_b++;
+                }
+            }
+            while (mesh_link_poll_to(&lb, out, &n, tx, &tx_len, now) == MESH_OK) {
+                CHECK(tx_len == lba3 && memcmp(tx, pba3, lba3) == 0);
+                CHECK(mesh_hub_receive(&na, &la, 1, pool_a, 2, 2, out, n, pab3,
+                                       lab3, pt, sizeof pt, &pt_len, reply,
+                                       &reply_len, &event, &which,
+                                       now) == MESH_OK);
+                if (event == MESH_LINK_MIGRATED) {
+                    mig_a++;
+                }
+            }
+        }
+        CHECK(mig_a == 1 && mig_b == 1);
+        CHECK(mesh_link_route(&la, tx, &tx_len) == MESH_OK &&
+              tx_len == lab3 && memcmp(tx, pab3, lab3) == 0);
+        CHECK(mesh_link_route(&lb, tx, &tx_len) == MESH_OK &&
+              tx_len == lba3 && memcmp(tx, pba3, lba3) == 0);
+    }
+
+    mesh_link_wipe(&la);
+    mesh_link_wipe(&lb);
+    CHECK(mesh_link_route(&la, tx, &tx_len) == MESH_REJECT);
+}
+
 int main(void)
 {
     test_derive();
@@ -1700,6 +2017,7 @@ int main(void)
     test_retransmit();
     test_link();
     test_hub();
+    test_path_validation();
     printf("%u checks passed\n", checks);
     return 0;
 }
