@@ -18,12 +18,6 @@ typedef struct {
     double allowance[2]; /* rotation and position error of the pose */
 } placed_shape;
 
-/* Returned by value so that a caller's search loop keeps it out of memory. */
-typedef struct {
-    double gap;
-    double point[3];
-} motion_gap;
-
 /* Motion of one pair. `low` is on the link nearer to the base. */
 typedef struct {
     const nc_shape *low, *high;
@@ -291,11 +285,18 @@ static void bound_travel(const nc_model *m, const double *start, const double *g
       \separated(out+(0..2),&__fc_errno) &&
       (s->shape->kind == NC_CONVEX ==> \forall integer j; 0 <= j < s->shape->mesh.vertex_count ==>
         \separated(out+(0..2),s->shape->mesh.vertices[j]+(0..2)));
+    predicate motion_apart{L}(placed_shape *s, double *out) =
+      \separated(out+(0..2),s) && \separated(out+(0..2),s->shape) &&
+      \separated(out+(0..2),&__fc_errno) &&
+      (s->shape->kind == NC_CONVEX ==> \forall integer j; 0 <= j < s->shape->mesh.vertex_count ==>
+        \separated(out+(0..2),s->shape->mesh.vertices[j]+(0..2)));
 */
 
 /* Stated over \abs and \sqrt so that the provers do not apply them to every product. */
 /*@ lemma motion_square_lower: \forall real x, c;
       0 <= c <= \abs(x) ==> c*c <= \abs(x)*\abs(x);
+    lemma motion_abs_from_square: \forall real x, c;
+      0 <= c && \abs(x)*\abs(x) <= c*c ==> \abs(x) <= c;
     lemma motion_root_lower: \forall real a, s; 0 <= a && 0 <= s && a*a <= s ==> a <= \sqrt(s);
 */
 
@@ -337,6 +338,7 @@ static void local_direction(const double *r, const double d[3], double l[3]) {
     ensures round_end_choice: \result == &shape->a[0] || \result == &shape->b[0];
 */
 static const double *round_end(const nc_shape *shape, const double l[3]) {
+    /*@ assert round_init: \initialized(&shape->a[0]+(0..2)) && \initialized(&shape->b[0]+(0..2)); */
     return shape->kind == NC_CAPSULE && nc_dot(l, shape->b) < nc_dot(l, shape->a) ? shape->b
                                                                                   : shape->a;
 }
@@ -624,88 +626,470 @@ static void lowest_point(const placed_shape *s, const double d[3], double out[3]
     world_point(&s->world, p, out);
 }
 
-/* Approximate gap between the projections of a and b on a unit direction, and the point
- * of a - b that defines it. */
-/*@ requires motion_placed((placed_shape*)a) && motion_placed((placed_shape*)b);
-    requires \valid_read(d+(0..2)) && motion_direction((double*)d,2) &&
-      \separated(d+(0..2),&__fc_errno);
+/*@ requires \valid(point+(0..2)) && \valid_read(p+(0..2)) && \valid_read(q+(0..2));
+    requires \separated(point+(0..2),p+(0..2)) && \separated(point+(0..2),q+(0..2));
+    requires motion_direction((double*)p,3.5e7) && motion_direction((double*)q,3.5e7);
+    requires gap_keep_apart: \separated(point+(0..2),keep+(0..2));
+    requires motion_direction(keep,2);
     terminates \true; exits \false;
-    assigns \nothing;
-    ensures gap_point: \forall integer i; 0 <= i < 3 ==>
-      \is_finite(\result.point[i]) && \abs((real)\result.point[i]) <= 7e7;
-    ensures gap_value: \is_finite(\result.gap);
+    assigns point[0..2];
+    ensures difference_point_range: motion_direction(point,7e7);
+    ensures difference_point_kept: motion_direction(keep,2);
 */
-static motion_gap projected_gap(const placed_shape *a, const placed_shape *b, const double d[3]) {
-    /* Negated through locals: WP mistypes the negation of a double read from memory. */
-    const double d0 = d[0], d1 = d[1], d2 = d[2];
-    const double opposite[3] = {-d0, -d1, -d2};
-    double p[3], q[3];
-    motion_gap result;
-    /*@ assert gap_opposite: motion_direction(&opposite[0],2); */
-    /*@ assert gap_first: motion_placed((placed_shape*)a) && motion_output((placed_shape*)a,&p[0]); */
-    lowest_point(a, d, p);
-    /*@ assert gap_second: motion_placed((placed_shape*)b); */
-    /*@ assert gap_second_output: motion_output((placed_shape*)b,&q[0]); */
-    lowest_point(b, opposite, q);
+static void difference_point(double point[3], const double p[3], const double q[3])
+/*@ ghost (double *keep) */ {
     /*@ loop invariant 0 <= i <= 3;
         loop invariant gap_built: \forall integer k; 0 <= k < i ==>
-          \initialized(&result.point[k]) && \is_finite(result.point[k]) &&
-          \abs((real)result.point[k]) <= 7e7;
-        loop invariant gap_frame: motion_direction(&p[0],3.5e7) && motion_direction(&q[0],3.5e7) &&
-          motion_direction((double*)d,2);
-        loop assigns i, result.point[0..2];
+          \initialized(&point[k]) && \is_finite(point[k]) && \abs((real)point[k]) <= 7e7;
+        loop invariant gap_frame: motion_direction((double*)p,3.5e7) && motion_direction((double*)q,3.5e7);
+        loop invariant gap_kept: motion_direction(keep,2);
+        loop assigns i, point[0..2];
         loop variant 3-i;
     */
     for (int i = 0; i < 3; i++) {
         /*@ assert gap_terms: -3.5e7 <= p[i] <= 3.5e7 && -3.5e7 <= q[i] <= 3.5e7; */
         const double difference = p[i] - q[i];
         /*@ assert gap_difference: \is_finite(difference) && -7e7 <= difference <= 7e7; */
-        result.point[i] = difference;
+        point[i] = difference;
     }
-    result.gap = nc_dot(d, result.point);
-    return result;
+}
+
+/* Approximate gap between the projections of a and b on a unit direction, and the point
+ * of a - b that defines it. */
+/*@ requires motion_placed((placed_shape*)a) && motion_placed((placed_shape*)b);
+    requires \valid_read(d+(0..2)) && motion_direction((double*)d,2) &&
+      \separated(d+(0..2),&__fc_errno);
+    requires \valid(point+(0..2)) && \separated(point+(0..2),d+(0..2));
+    requires motion_apart((placed_shape*)a,point);
+    requires motion_apart((placed_shape*)b,point);
+    terminates \true; exits \false;
+    assigns point[0..2];
+    ensures gap_point: motion_direction(point,7e7);
+    ensures gap_value: \is_finite(\result);
+*/
+static double projected_gap(const placed_shape *a, const placed_shape *b, const double d[3],
+                            double point[3]) {
+    /* Negated through locals: WP mistypes the negation of a double read from memory. */
+    const double d0 = d[0], d1 = d[1], d2 = d[2];
+    const double opposite[3] = {-d0, -d1, -d2};
+    double p[3], q[3];
+    /*@ assert gap_opposite: motion_direction(&opposite[0],2); */
+    /*@ assert gap_first: motion_placed((placed_shape*)a) && motion_output((placed_shape*)a,&p[0]); */
+    lowest_point(a, d, p);
+    /*@ assert gap_second: motion_placed((placed_shape*)b); */
+    /*@ assert gap_second_output: motion_output((placed_shape*)b,&q[0]); */
+    lowest_point(b, opposite, q);
+    /*@ assert gap_inputs: motion_direction(&p[0],3.5e7) && motion_direction(&q[0],3.5e7); */
+    difference_point(point, p, q) /*@ ghost ((double*)d) */;
+    /*@ assert gap_after: motion_direction((double*)d,2) && motion_direction(point,7e7); */
+    return nc_dot(d, point);
+}
+
+/*@ requires \is_finite(c) && \is_finite(length) && 1e-9 < length <= 2e50;
+    requires \abs((real)c)*\abs((real)c) <= (1.01*(real)length)*(1.01*(real)length);
+    terminates \true; exits \false;
+    assigns \nothing;
+    ensures unit_range: \is_finite(\result) && \abs((real)\result) <= 1.02;
+*/
+static double unit_component(double c, double length) {
+    /*@ assert unit_abs: \abs((real)c) <= 1.01*(real)length; */
+    /*@ assert unit_upper: (real)c/(real)length <= 1.01; */
+    /*@ assert unit_lower: -1.01 <= (real)c/(real)length; */
+    return c / length;
+}
+
+/*@ requires \is_finite(w) && -7.1e7 <= w <= 7.1e7 && \is_finite(v) && -7.1e7 <= v <= 7.1e7;
+    terminates \true; exits \false;
+    assigns \nothing;
+    ensures difference_range: \is_finite(\result) && \abs((real)\result) <= 1.43e8;
+    ensures difference_rounding: \abs(\result-((real)w-v)) <= 1.12e-16*\abs((real)w-v)+5e-324;
+*/
+static double search_difference(double w, double v) {
+    return w - v;
+}
+
+/*@ requires \is_finite(t) && 0 <= t <= 1 && \is_finite(e) && -1.43e8 <= e <= 1.43e8;
+    terminates \true; exits \false;
+    assigns \nothing;
+    ensures product_range: \is_finite(\result) && -1.44e8 <= \result <= 1.44e8;
+    ensures product_rounding: \abs(\result-(real)t*e) <= 1.12e-16*\abs((real)t*e)+5e-324;
+*/
+static double search_product(double t, double e) {
+    /*@ assert product_up: (real)e*t <= 1.43e8*t; */
+    /*@ assert product_lo: (-1.43e8)*t <= (real)e*t; */
+    return t * e;
+}
+
+/*@ requires \is_finite(v) && -7.1e7 <= v <= 7.1e7 && \is_finite(te) && -1.44e8 <= te <= 1.44e8;
+    terminates \true; exits \false;
+    assigns \nothing;
+    ensures sum_range: \is_finite(\result);
+    ensures sum_rounding: \abs(\result-((real)v+te)) <= 1.12e-16*\abs((real)v+te)+5e-324;
+*/
+static double search_sum(double v, double te) {
+    return v + te;
+}
+
+/* One coordinate of v + t (w - v): between v and w, so within the bound of both, up to
+ * rounding. w is ghost because e already carries it. */
+/*@ requires \is_finite(v) && \abs((real)v) <= 7.1e7 && \is_finite(w) && \abs((real)w) <= 7e7;
+    requires \is_finite(t) && 0 <= t <= 1;
+    requires \is_finite(e) && \abs((real)e) <= 1.43e8 &&
+      \abs(e-((real)w-v)) <= 1.12e-16*\abs((real)w-v)+5e-324;
+    terminates \true; exits \false;
+    assigns \nothing;
+    ensures moved_range: \is_finite(\result) && \abs((real)\result) <= \max(\abs((real)v),7e7)+1;
+*/
+static double search_moved(double v, double e, double t) /*@ ghost (double w) */ {
+    /*@ assert moved_inputs: -7.1e7 <= v <= 7.1e7 && -1.43e8 <= e <= 1.43e8 && 0 <= t <= 1; */
+    /*@ assert moved_up: ((real)w-v)*t <= (\max(\abs((real)v),7e7)-v)*t; */
+    /*@ assert moved_lo: (-\max(\abs((real)v),7e7)-v)*t <= ((real)w-v)*t; */
+    /*@ assert moved_rest: 0 <= (\max(\abs((real)v),7e7)-v)*(1-(real)t) &&
+          0 <= (\max(\abs((real)v),7e7)+v)*(1-(real)t); */
+    /*@ assert moved_exact: -\max(\abs((real)v),7e7) <= (real)v+(real)t*((real)w-v) <=
+          \max(\abs((real)v),7e7); */
+    /*@ assert moved_gap: \abs(e-((real)w-v)) <= 1.6e-8; */
+    /*@ assert moved_scaled_up: (e-((real)w-v))*t <= 1.6e-8*t; */
+    /*@ assert moved_scaled_lo: (-1.6e-8)*t <= (e-((real)w-v))*t; */
+    /*@ assert moved_error: \abs((real)t*e-(real)t*((real)w-v)) <= 1.6e-8; */
+    double te = 0.0;
+    te = search_product(t, e);
+    double moved = 0.0;
+    moved = search_sum(v, te);
+    return moved;
+}
+
+/* The state of the direction search: start d, point v closest to the origin found so far,
+ * step e from v to the new point w. */
+typedef struct {
+    double d[3], v[3], e[3], w[3];
+} search_state;
+
+/*@ predicate search_outside(search_state *s, double *keep) = \separated(s,keep+(0..2)); */
+
+/* The writes of the search loop go through these helpers. Each one keeps, across its own
+ * stores, where the separation is a hypothesis, the shape facts of both operands (ghost a and
+ * b), the range of direction (ghost keep) and the ranges of the fields that are still read,
+ * so that the loop never moves a fact across a write. */
+/*@ requires \valid(s) && \separated(s,&__fc_errno);
+    requires scaled_keep_apart: search_outside(s,keep);
+    requires motion_direction(keep,2);
+    requires 0 <= step < SEARCH_STEPS && motion_direction(&s->v[0],7e7+step);
+    requires \is_finite(length) && 1e-9 < length <= 2e50;
+    requires \initialized(&s->d[0]+(0..2));
+    requires \forall integer i; 0 <= i < 3 ==> \is_finite(s->d[i]) &&
+      \abs((real)s->d[i])*\abs((real)s->d[i]) <= (1.01*(real)length)*(1.01*(real)length);
+    requires motion_placed(a);
+    requires motion_placed(b);
+    requires motion_apart(a,&s->d[0]);
+    requires motion_apart(b,&s->d[0]);
+    terminates \true; exits \false;
+    assigns s->d[0..2];
+    ensures scaled_range: motion_direction(&s->d[0],1.02);
+    ensures scaled_vector: motion_direction(&s->v[0],7e7+step);
+    ensures scaled_kept: motion_direction(keep,2);
+    ensures scaled_first: motion_placed(a);
+    ensures scaled_second: motion_placed(b);
+*/
+static void scale_direction(search_state *s, double length)
+/*@ ghost (double *keep, int step, placed_shape *a, placed_shape *b) */ {
+    double unit = 0.0;
+    unit = unit_component(s->d[0], length);
+    s->d[0] = unit;
+    unit = unit_component(s->d[1], length);
+    s->d[1] = unit;
+    unit = unit_component(s->d[2], length);
+    s->d[2] = unit;
+}
+
+/* projected_gap of the state's d into its w. projected_gap's locals do not reach this
+ * function's memory, so the kept facts cross only the write of w. */
+/*@ requires \valid(s) && \separated(s,&__fc_errno);
+    requires search_keep_apart: search_outside(s,keep);
+    requires search_keep_range: motion_direction(keep,2);
+    requires 0 <= step < SEARCH_STEPS && motion_direction(&s->v[0],7e7+step);
+    requires motion_direction(&s->d[0],1.02);
+    requires motion_placed((placed_shape*)a);
+    requires motion_placed((placed_shape*)b);
+    requires motion_apart((placed_shape*)a,&s->w[0]);
+    requires motion_apart((placed_shape*)b,&s->w[0]);
+    terminates \true; exits \false;
+    assigns s->w[0..2];
+    ensures search_point: motion_direction(&s->w[0],7e7);
+    ensures search_value: \is_finite(\result);
+    ensures search_start: motion_direction(&s->d[0],1.02);
+    ensures search_vector: motion_direction(&s->v[0],7e7+step);
+    ensures search_kept: motion_direction(keep,2);
+    ensures search_first: motion_placed((placed_shape*)a);
+    ensures search_second: motion_placed((placed_shape*)b);
+*/
+static double search_gap(const placed_shape *a, const placed_shape *b, search_state *s)
+/*@ ghost (double *keep, int step) */ {
+    double gap = 0.0;
+    gap = projected_gap(a, b, s->d, s->w);
+    return gap;
+}
+
+/*@ requires \valid(direction+(0..2)) && \valid_read(s);
+    requires best_apart: search_outside((search_state*)s,direction);
+    requires 0 <= step < SEARCH_STEPS && motion_direction((double*)&s->v[0],7e7+step);
+    requires motion_direction((double*)&s->d[0],1.02);
+    requires motion_direction((double*)&s->w[0],7e7);
+    requires motion_placed(a);
+    requires motion_placed(b);
+    requires motion_apart(a,direction);
+    requires motion_apart(b,direction);
+    terminates \true; exits \false;
+    assigns direction[0..2];
+    ensures best_range: motion_direction(direction,2);
+    ensures best_start: motion_direction((double*)&s->d[0],1.02);
+    ensures best_vector: motion_direction((double*)&s->v[0],7e7+step);
+    ensures best_point: motion_direction((double*)&s->w[0],7e7);
+    ensures best_first: motion_placed(a);
+    ensures best_second: motion_placed(b);
+*/
+static void copy_best(double direction[3], const search_state *s)
+/*@ ghost (int step, placed_shape *a, placed_shape *b) */ {
+    direction[0] = s->d[0];
+    direction[1] = s->d[1];
+    direction[2] = s->d[2];
+}
+
+/*@ requires \valid(s);
+    requires point_keep_apart: search_outside(s,keep);
+    requires motion_direction(keep,2);
+    requires 0 <= step < SEARCH_STEPS && motion_direction(&s->w[0],7e7);
+    requires motion_placed(a);
+    requires motion_placed(b);
+    requires motion_apart(a,&s->v[0]);
+    requires motion_apart(b,&s->v[0]);
+    terminates \true; exits \false;
+    assigns s->v[0..2];
+    ensures point_range: motion_direction(&s->v[0],7e7+step+1);
+    ensures point_cells: \initialized(&s->v[0]+(0..2)) && \is_finite(s->v[0]) && \is_finite(s->v[1]) &&
+      \is_finite(s->v[2]) && -7.1e7 <= s->v[0] <= 7.1e7 && -7.1e7 <= s->v[1] <= 7.1e7 &&
+      -7.1e7 <= s->v[2] <= 7.1e7;
+    ensures point_kept: motion_direction(keep,2);
+    ensures point_first: motion_placed(a);
+    ensures point_second: motion_placed(b);
+*/
+static void set_vector(search_state *s)
+/*@ ghost (double *keep, int step, placed_shape *a, placed_shape *b) */ {
+    s->v[0] = s->w[0];
+    s->v[1] = s->w[1];
+    s->v[2] = s->w[2];
+}
+
+/*@ predicate motion_difference(real e, real w, real v) =
+      \is_finite((double)e) && \abs(e) <= 1.43e8 && \abs(e-(w-v)) <= 1.12e-16*\abs(w-v)+5e-324;
+*/
+
+/*@ requires \valid(s);
+    requires difference_keep_apart: search_outside(s,keep);
+    requires motion_direction(keep,2);
+    requires difference_start: 0 <= step < SEARCH_STEPS && motion_direction(&s->v[0],7e7+step);
+    requires motion_direction(&s->w[0],7e7);
+    requires motion_placed(a);
+    requires motion_placed(b);
+    requires motion_apart(a,&s->e[0]);
+    requires motion_apart(b,&s->e[0]);
+    terminates \true; exits \false;
+    assigns s->e[0..2];
+    ensures difference_vector: motion_direction(&s->e[0],1.43e8);
+    ensures difference_terms: motion_difference(s->e[0],s->w[0],s->v[0]) &&
+      motion_difference(s->e[1],s->w[1],s->v[1]) && motion_difference(s->e[2],s->w[2],s->v[2]);
+    ensures difference_value: motion_direction(&s->v[0],7e7+step);
+    ensures difference_cells: \initialized(&s->e[0]+(0..2)) && \is_finite(s->e[0]) && \is_finite(s->e[1]) &&
+      \is_finite(s->e[2]) && -1.43e8 <= s->e[0] <= 1.43e8 && -1.43e8 <= s->e[1] <= 1.43e8 &&
+      -1.43e8 <= s->e[2] <= 1.43e8 &&
+      \initialized(&s->v[0]+(0..2)) && \is_finite(s->v[0]) && \is_finite(s->v[1]) &&
+      \is_finite(s->v[2]) && -7.1e7 <= s->v[0] <= 7.1e7 && -7.1e7 <= s->v[1] <= 7.1e7 &&
+      -7.1e7 <= s->v[2] <= 7.1e7;
+    ensures difference_point: motion_direction(&s->w[0],7e7);
+    ensures difference_kept: motion_direction(keep,2);
+    ensures difference_first: motion_placed(a);
+    ensures difference_second: motion_placed(b);
+*/
+static void difference_vector(search_state *s)
+/*@ ghost (double *keep, int step, placed_shape *a, placed_shape *b) */ {
+    double difference = 0.0;
+    difference = search_difference(s->w[0], s->v[0]);
+    s->e[0] = difference;
+    difference = search_difference(s->w[1], s->v[1]);
+    s->e[1] = difference;
+    difference = search_difference(s->w[2], s->v[2]);
+    s->e[2] = difference;
+}
+
+/*@ requires \valid(s);
+    requires moved_keep_apart: search_outside(s,keep);
+    requires motion_direction(keep,2);
+    requires 0 <= step < SEARCH_STEPS && motion_direction(&s->v[0],7e7+step);
+    requires motion_direction(&s->e[0],1.43e8) && motion_direction(&s->w[0],7e7);
+    requires \is_finite(t) && 0 <= t <= 1;
+    requires motion_difference(s->e[0],s->w[0],s->v[0]) &&
+      motion_difference(s->e[1],s->w[1],s->v[1]) && motion_difference(s->e[2],s->w[2],s->v[2]);
+    requires motion_placed(a);
+    requires motion_placed(b);
+    requires motion_apart(a,&s->v[0]);
+    requires motion_apart(b,&s->v[0]);
+    terminates \true; exits \false;
+    assigns s->v[0..2];
+    ensures moved_vector: motion_direction(&s->v[0],7e7+step+1);
+    ensures moved_cells: \initialized(&s->v[0]+(0..2)) && \is_finite(s->v[0]) && \is_finite(s->v[1]) &&
+      \is_finite(s->v[2]) && -7.1e7 <= s->v[0] <= 7.1e7 && -7.1e7 <= s->v[1] <= 7.1e7 &&
+      -7.1e7 <= s->v[2] <= 7.1e7;
+    ensures moved_kept: motion_direction(keep,2);
+    ensures moved_first: motion_placed(a);
+    ensures moved_second: motion_placed(b);
+*/
+static void move_vector(search_state *s, double t)
+/*@ ghost (double *keep, int step, placed_shape *a, placed_shape *b) */ {
+    double moved = 0.0;
+    moved = search_moved(s->v[0], s->e[0], t) /*@ ghost (s->w[0]) */;
+    s->v[0] = moved;
+    /*@ assert moved_x: \is_finite(s->v[0]) && \abs((real)s->v[0]) <= 7e7+step+1; */
+    /*@ assert moved_next: motion_difference(s->e[1],s->w[1],s->v[1]) &&
+          motion_difference(s->e[2],s->w[2],s->v[2]) && \is_finite(s->w[1]) &&
+          \abs((real)s->w[1]) <= 7e7 && \is_finite(s->w[2]) && \abs((real)s->w[2]) <= 7e7 &&
+          \is_finite(s->v[1]) && \abs((real)s->v[1]) <= 7.1e7 &&
+          \is_finite(s->v[2]) && \abs((real)s->v[2]) <= 7.1e7; */
+    moved = search_moved(s->v[1], s->e[1], t) /*@ ghost (s->w[1]) */;
+    s->v[1] = moved;
+    /*@ assert moved_y: \is_finite(s->v[0]) && \abs((real)s->v[0]) <= 7e7+step+1 &&
+          \is_finite(s->v[1]) && \abs((real)s->v[1]) <= 7e7+step+1; */
+    /*@ assert moved_last: motion_difference(s->e[2],s->w[2],s->v[2]) && \is_finite(s->w[2]) &&
+          \abs((real)s->w[2]) <= 7e7 && \is_finite(s->v[2]) && \abs((real)s->v[2]) <= 7.1e7; */
+    moved = search_moved(s->v[2], s->e[2], t) /*@ ghost (s->w[2]) */;
+    s->v[2] = moved;
+}
+
+/* Where along e the point closest to the origin lies, clamped to the segment. */
+/*@ requires \valid_read(s) && \separated(s,&__fc_errno);
+    requires \initialized(&s->e[0]+(0..2)) && \is_finite(s->e[0]) && \is_finite(s->e[1]) &&
+      \is_finite(s->e[2]) && -1.43e8 <= s->e[0] <= 1.43e8 && -1.43e8 <= s->e[1] <= 1.43e8 &&
+      -1.43e8 <= s->e[2] <= 1.43e8 &&
+      \initialized(&s->v[0]+(0..2)) && \is_finite(s->v[0]) && \is_finite(s->v[1]) &&
+      \is_finite(s->v[2]) && -7.1e7 <= s->v[0] <= 7.1e7 && -7.1e7 <= s->v[1] <= 7.1e7 &&
+      -7.1e7 <= s->v[2] <= 7.1e7;
+    requires \is_finite(squared) && 1e-18 < squared;
+    terminates \true; exits \false;
+    assigns \nothing;
+    ensures fraction_range: \is_finite(\result) && 0 <= \result <= 1;
+*/
+static double step_fraction(const search_state *s, double squared) {
+    double dot = 0.0;
+    dot = nc_dot(s->v, s->e);
+    const double toward = -dot;
+    /*@ assert fraction_upper: (real)toward/(real)squared <= 3.2e118; */
+    /*@ assert fraction_lower: -3.2e118 <= (real)toward/(real)squared; */
+    return nc_clamp(toward / squared, 0.0, 1.0);
+}
+
+/* Whether the best gap is already large against the distance of v from the origin. */
+/*@ requires \valid_read(s) && \separated(s,&__fc_errno);
+    requires \is_finite(best);
+    requires \initialized(&s->v[0]+(0..2)) && \is_finite(s->v[0]) && \is_finite(s->v[1]) &&
+      \is_finite(s->v[2]) && -7.1e7 <= s->v[0] <= 7.1e7 && -7.1e7 <= s->v[1] <= 7.1e7 &&
+      -7.1e7 <= s->v[2] <= 7.1e7;
+    terminates \true; exits \false;
+    assigns \nothing;
+*/
+static int search_done(double best, const search_state *s) {
+    return best > 0.0 && best > 0.6 * nc_norm(s->v);
+}
+
+/*@ requires \valid(s);
+    requires start_keep_apart: search_outside(s,keep);
+    requires motion_direction(keep,2);
+    requires 0 <= step < SEARCH_STEPS && motion_direction(&s->v[0],7e7+step+1);
+    requires motion_placed(a);
+    requires motion_placed(b);
+    requires motion_apart(a,&s->d[0]);
+    requires motion_apart(b,&s->d[0]);
+    terminates \true; exits \false;
+    assigns s->d[0..2];
+    ensures start_range: motion_direction(&s->d[0],7e7+step+1);
+    ensures start_vector: motion_direction(&s->v[0],7e7+step+1);
+    ensures start_kept: motion_direction(keep,2);
+    ensures start_first: motion_placed(a);
+    ensures start_second: motion_placed(b);
+*/
+static void copy_start(search_state *s)
+/*@ ghost (double *keep, int step, placed_shape *a, placed_shape *b) */ {
+    s->d[0] = s->v[0];
+    s->d[1] = s->v[1];
+    s->d[2] = s->v[2];
 }
 
 /* Search for a direction with a large gap, starting from the given one. A poor result costs
  * time or blocks the motion, but cannot make it clear: pair_gap measures the gap again. */
+/*@ requires motion_placed((placed_shape*)a);
+    requires motion_placed((placed_shape*)b);
+    requires \valid(direction+(0..2)) && motion_direction(direction,2) &&
+      motion_output((placed_shape*)a,direction) && motion_output((placed_shape*)b,direction);
+    terminates \true; exits \false;
+    assigns direction[0..2];
+    ensures find_range: motion_direction(direction,2);
+*/
 static void find_direction(const placed_shape *a, const placed_shape *b, double direction[3]) {
-    double d[3] = {direction[0], direction[1], direction[2]}, v[3] = {0.0, 0.0, 0.0};
-    double best = -DBL_MAX;
+    search_state s = {{direction[0], direction[1], direction[2]},
+                      {0.0, 0.0, 0.0},
+                      {0.0, 0.0, 0.0},
+                      {0.0, 0.0, 0.0}};
+    double best = -1.7976931348623157e308; /* -DBL_MAX, which WP cannot read in hexadecimal */
+    /*@ assert find_entry_first: motion_placed((placed_shape*)a); */
+    /*@ assert find_entry_second: motion_placed((placed_shape*)b); */
+    /*@ assert find_locals_first: motion_apart((placed_shape*)a,&s.d[0]) &&
+          motion_apart((placed_shape*)a,&s.v[0]) && motion_apart((placed_shape*)a,&s.e[0]) &&
+          motion_apart((placed_shape*)a,&s.w[0]); */
+    /*@ assert find_locals_second: motion_apart((placed_shape*)b,&s.d[0]) &&
+          motion_apart((placed_shape*)b,&s.v[0]) && motion_apart((placed_shape*)b,&s.e[0]) &&
+          motion_apart((placed_shape*)b,&s.w[0]); */
+    /*@ assert find_state_apart: search_outside(&s,direction); */
+    /*@ assert find_apart: motion_apart((placed_shape*)a,direction) &&
+          motion_apart((placed_shape*)b,direction); */
+    /*@ loop invariant 0 <= step <= SEARCH_STEPS;
+        loop invariant find_vector: motion_direction(&s.v[0],7e7+step);
+        loop invariant find_start: motion_direction(&s.d[0],7e7+step);
+        loop invariant find_best: \is_finite(best);
+        loop invariant find_result: motion_direction(direction,2);
+        loop invariant find_first: motion_placed((placed_shape*)a);
+        loop invariant find_second: motion_placed((placed_shape*)b);
+        loop assigns step, s, best, direction[0..2];
+        loop variant SEARCH_STEPS-step;
+    */
     for (int step = 0; step < SEARCH_STEPS; step++) {
-        const double length = nc_norm(d);
-        double w[3], gap;
+        double length = 0.0;
+        length = nc_norm(s.d);
         if (!(length > 1e-9))
             break;
-        for (int i = 0; i < 3; i++)
-            d[i] /= length;
-        const motion_gap found = projected_gap(a, b, d);
-        gap = found.gap;
-        for (int i = 0; i < 3; i++)
-            w[i] = found.point[i];
+        /*@ assert find_square: \forall integer i; 0 <= i < 3 ==>
+              \abs((real)s.d[i])*\abs((real)s.d[i]) <= (1.01*(real)length)*(1.01*(real)length); */
+        scale_direction(&s,
+                        length) /*@ ghost (direction, step, (placed_shape*)a, (placed_shape*)b) */;
+        double gap = 0.0;
+        gap = search_gap(a, b, &s) /*@ ghost (direction, step) */;
         if (gap > best) {
             best = gap;
-            for (int i = 0; i < 3; i++)
-                direction[i] = d[i];
+            copy_best(direction, &s) /*@ ghost (step, (placed_shape*)a, (placed_shape*)b) */;
         }
         if (step == 0) {
-            for (int i = 0; i < 3; i++)
-                v[i] = w[i];
+            set_vector(&s) /*@ ghost (direction, step, (placed_shape*)a, (placed_shape*)b) */;
         } else {
-            /* Move v to the point closest to the origin on the segment from v to w. */
-            double e[3], squared, t;
-            for (int i = 0; i < 3; i++)
-                e[i] = w[i] - v[i];
-            squared = nc_dot(e, e);
+            /* Move v to the point closest to the origin on the segment from v to the new point. */
+            double squared = 0.0, t = 0.0;
+            difference_vector(
+                &s) /*@ ghost (direction, step, (placed_shape*)a, (placed_shape*)b) */;
+            squared = nc_dot(s.e, s.e);
             if (!(squared > 1e-18))
                 break;
-            t = nc_clamp(-nc_dot(v, e) / squared, 0.0, 1.0);
-            for (int i = 0; i < 3; i++)
-                v[i] += t * e[i];
+            t = step_fraction(&s, squared);
+            move_vector(&s, t) /*@ ghost (direction, step, (placed_shape*)a, (placed_shape*)b) */;
         }
-        if (best > 0.0 && best > 0.6 * nc_norm(v))
+        if (search_done(best, &s))
             break;
-        for (int i = 0; i < 3; i++)
-            d[i] = v[i];
+        copy_start(&s) /*@ ghost (direction, step, (placed_shape*)a, (placed_shape*)b) */;
     }
 }
 
@@ -834,9 +1218,11 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
             /* Start on the side with the larger gap. The search is slow to leave the wrong side
              * of a large shape such as a table. */
             const double up[3] = {0.0, 0.0, 1.0}, down[3] = {0.0, 0.0, -1.0};
-            direction[2] = projected_gap(&low, &high, up).gap > projected_gap(&low, &high, down).gap
-                               ? 1.0
-                               : -1.0;
+            double point[3];
+            direction[2] =
+                projected_gap(&low, &high, up, point) > projected_gap(&low, &high, down, point)
+                    ? 1.0
+                    : -1.0;
         }
         if (!contact)
             find_direction(&low, &high, direction);
