@@ -7,6 +7,8 @@ pub const DEFAULT_HEIGHT: u32 = 240;
 pub struct CaptureConfig {
     pub width: u32,
     pub height: u32,
+    #[cfg(target_os = "linux")]
+    pub pixel_format: Option<crate::buffer::PixelFormat>,
     pub quality: Quality,
     pub raw_output_path: Option<PathBuf>,
 }
@@ -16,6 +18,8 @@ impl Default for CaptureConfig {
         Self {
             width: DEFAULT_WIDTH,
             height: DEFAULT_HEIGHT,
+            #[cfg(target_os = "linux")]
+            pixel_format: None,
             quality: Quality::MEDIUM,
             raw_output_path: None,
         }
