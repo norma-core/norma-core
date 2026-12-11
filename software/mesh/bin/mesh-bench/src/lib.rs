@@ -8,11 +8,13 @@ use mesh::chunk::{MessageReassembler, record_wire_meta};
 use mesh::{
     DATA_HEADER_SIZE, EncodedPath, Hub, LinkEvent, RECORD_MAX_PLAINTEXT, RELAY_BIND_SIZE,
     RELAY_HELLO_SIZE, RelayDatagramKind, RelayState, SigningSeed, UDP_CAP,
-    extract_single_chunk_message, relay_bind_encode, relay_challenge_check, relay_forward_unwrap,
-    relay_forward_wrap, relay_hello_encode, relay_peers_decode,
+    extract_single_chunk_message, read_relay_tcp_frame, relay_bind_encode, relay_challenge_check,
+    relay_forward_unwrap, relay_forward_wrap, relay_hello_encode, relay_peers_decode,
+    write_relay_tcp_frame,
 };
 use mesh_relay::{RelayConfig, RelayServer};
-use tokio::net::UdpSocket;
+use tokio::io::{AsyncWriteExt, BufReader, BufWriter};
+use tokio::net::{TcpStream, UdpSocket};
 use tokio::sync::oneshot;
 
 use crate::wg_baseline::{
@@ -1026,6 +1028,332 @@ async fn bench_mesh_udp_live(
     })
 }
 
+async fn bind_relay_over_udp(
+    sock: &UdpSocket,
+    r_addr: SocketAddr,
+    self_id: mesh::NodeId,
+    peer_id: mesh::NodeId,
+) -> Result<mesh::RelayPeers> {
+    let nonce = [0x55u8; 16];
+    let mut hello = [0u8; RELAY_HELLO_SIZE];
+    relay_hello_encode(&self_id, &nonce, &mut hello);
+    sock.send_to(&hello, r_addr).await?;
+    let mut rx = [0u8; UDP_CAP];
+    let (clen, _) = sock.recv_from(&mut rx).await?;
+    let mut bind = [0u8; RELAY_BIND_SIZE];
+    relay_bind_encode(&rx[..clen], &self_id, &nonce, &peer_id, &mut bind)?;
+    sock.send_to(&bind, r_addr).await?;
+    let (plen, _) = sock.recv_from(&mut rx).await?;
+    Ok(relay_peers_decode(&rx[..plen], &nonce)?)
+}
+
+async fn bind_relay_over_tcp<R, W>(
+    reader: &mut R,
+    writer: &mut W,
+    self_id: mesh::NodeId,
+    peer_id: mesh::NodeId,
+) -> Result<mesh::RelayPeers>
+where
+    R: tokio::io::AsyncRead + Unpin,
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    let nonce = [0x66u8; 16];
+    let mut hello = [0u8; RELAY_HELLO_SIZE];
+    relay_hello_encode(&self_id, &nonce, &mut hello);
+    write_relay_tcp_frame(writer, &hello).await?;
+    writer.flush().await?;
+    let mut rx = [0u8; UDP_CAP];
+    let clen = read_relay_tcp_frame(reader, &mut rx)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("unexpected EOF waiting for TCP relay CHALLENGE"))?;
+    let mut bind = [0u8; RELAY_BIND_SIZE];
+    relay_bind_encode(&rx[..clen], &self_id, &nonce, &peer_id, &mut bind)?;
+    write_relay_tcp_frame(writer, &bind).await?;
+    writer.flush().await?;
+    let plen = read_relay_tcp_frame(reader, &mut rx)
+        .await?
+        .ok_or_else(|| anyhow::anyhow!("unexpected EOF waiting for TCP relay PEERS"))?;
+    Ok(relay_peers_decode(&rx[..plen], &nonce)?)
+}
+
+enum PeerBEndpoint {
+    Udp {
+        sock: UdpSocket,
+        relay_udp_addr: SocketAddr,
+    },
+    Tcp {
+        reader: BufReader<tokio::net::tcp::OwnedReadHalf>,
+        writer: BufWriter<tokio::net::tcp::OwnedWriteHalf>,
+    },
+}
+
+impl PeerBEndpoint {
+    async fn recv_frame(&mut self, buf: &mut [u8; UDP_CAP]) -> Result<usize> {
+        match self {
+            Self::Udp { sock, .. } => {
+                let (n, _) = sock.recv_from(buf).await?;
+                Ok(n)
+            }
+            Self::Tcp { reader, .. } => read_relay_tcp_frame(reader, buf)
+                .await?
+                .ok_or_else(|| anyhow::anyhow!("unexpected EOF on Peer B TCP relay stream")),
+        }
+    }
+
+    async fn send_frame(&mut self, frame: &[u8]) -> Result<()> {
+        match self {
+            Self::Udp {
+                sock,
+                relay_udp_addr,
+            } => {
+                sock.send_to(frame, *relay_udp_addr).await?;
+                Ok(())
+            }
+            Self::Tcp { writer, .. } => {
+                write_relay_tcp_frame(writer, frame).await?;
+                writer.flush().await?;
+                Ok(())
+            }
+        }
+    }
+}
+
+async fn bench_mesh_tcp_relay_live(
+    both_tcp: bool,
+    rtt_iters: usize,
+    stream_pkts: usize,
+) -> Result<LiveUdpRow> {
+    let payload_len = 1024usize;
+    let server = RelayServer::bind(RelayConfig {
+        listen_addrs: vec!["127.0.0.1:0".parse()?],
+        tcp_listen_addrs: vec!["127.0.0.1:0".parse()?],
+        slots: 64,
+        per_ip: 8,
+        work_capacity: 256,
+        work_interval_ms: 1,
+        stats_interval: Duration::ZERO,
+    })
+    .await?;
+    let r_udp_addr = server.local_addrs()[0];
+    let r_tcp_addr = server.tcp_local_addrs()[0];
+    let (stop_tx, stop_rx) = oneshot::channel();
+    let relay_handle = tokio::spawn(async move {
+        server
+            .run(async {
+                let _ = stop_rx.await;
+            })
+            .await
+    });
+
+    let tcp_a = TcpStream::connect(r_tcp_addr).await?;
+    tcp_a.set_nodelay(true)?;
+    let addr_a = tcp_a.local_addr()?;
+    let (raw_ra, raw_wa) = tcp_a.into_split();
+    let mut reader_a = BufReader::with_capacity(32 * 1024, raw_ra);
+    let mut writer_a = BufWriter::with_capacity(32 * 1024, raw_wa);
+
+    let ack_sock_a = UdpSocket::bind("127.0.0.1:0").await?;
+    let ack_addr_a = ack_sock_a.local_addr()?;
+    let ack_sock_b = UdpSocket::bind("127.0.0.1:0").await?;
+
+    let s1 = SigningSeed::generate()?;
+    let p1 = s1.public_key()?;
+    let s2 = SigningSeed::generate()?;
+    let p2 = s2.public_key()?;
+    let (seed_a, pk_a, seed_b, pk_b) = if p1.node_id() < p2.node_id() {
+        (s1, p1, s2, p2)
+    } else {
+        (s2, p2, s1, p1)
+    };
+
+    let mut hub_a = Hub::new(pk_a, 8, 2, 1_000, 1, 10_000_000, 1_000)?;
+    let mut hub_b = Hub::new(pk_b, 8, 2, 1_000, 1, 10_000_000, 1_000)?;
+    let idx_a = hub_a.add_peer(&seed_a, &pk_b, 1)?;
+    let idx_b = hub_b.add_peer(&seed_b, &pk_a, 1)?;
+
+    let (mut ep_b, addr_b, r_b_addr, peers_b) = if both_tcp {
+        let tcp_b = TcpStream::connect(r_tcp_addr).await?;
+        tcp_b.set_nodelay(true)?;
+        let addr_b = tcp_b.local_addr()?;
+        let (raw_rb, raw_wb) = tcp_b.into_split();
+        let mut reader_b = BufReader::with_capacity(32 * 1024, raw_rb);
+        let mut writer_b = BufWriter::with_capacity(32 * 1024, raw_wb);
+        let peers_b =
+            bind_relay_over_tcp(&mut reader_b, &mut writer_b, pk_b.node_id(), pk_a.node_id())
+                .await?;
+        (
+            PeerBEndpoint::Tcp {
+                reader: reader_b,
+                writer: writer_b,
+            },
+            addr_b,
+            r_tcp_addr,
+            peers_b,
+        )
+    } else {
+        let sock_b = UdpSocket::bind("127.0.0.1:0").await?;
+        let addr_b = sock_b.local_addr()?;
+        let peers_b =
+            bind_relay_over_udp(&sock_b, r_udp_addr, pk_b.node_id(), pk_a.node_id()).await?;
+        (
+            PeerBEndpoint::Udp {
+                sock: sock_b,
+                relay_udp_addr: r_udp_addr,
+            },
+            addr_b,
+            r_udp_addr,
+            peers_b,
+        )
+    };
+
+    let peers_a =
+        bind_relay_over_tcp(&mut reader_a, &mut writer_a, pk_a.node_id(), pk_b.node_id()).await?;
+
+    let cid_b = peers_b.self_circuit;
+    let cid_a = peers_a.self_circuit;
+    let path_ab = EncodedPath::from_sockets(&[1u8; 16], 2, addr_a, r_tcp_addr, cid_b.as_bytes())?;
+    let path_ba = EncodedPath::from_sockets(
+        &[2u8; 16],
+        if both_tcp { 2 } else { 1 },
+        addr_b,
+        r_b_addr,
+        cid_a.as_bytes(),
+    )?;
+
+    let _ = run_direct_handshake_on_hubs(
+        &mut hub_a, idx_a, &path_ab, &mut hub_b, idx_b, &path_ba, 1, 1_000,
+    )?;
+
+    let echo_task = tokio::spawn(async move {
+        let mut rx = [0u8; UDP_CAP];
+        let mut pt = [0u8; RECORD_MAX_PLAINTEXT];
+        let mut reply = [0u8; 160];
+        let mut tx = [0u8; UDP_CAP];
+        let mut fwd = [0u8; UDP_CAP];
+        for _ in 0..rtt_iters {
+            let n = ep_b.recv_frame(&mut rx).await.unwrap();
+            let inner = relay_forward_unwrap(&rx[..n]).unwrap().1;
+            let out = hub_b
+                .receive(inner, &path_ba, &mut pt, &mut reply, 1_000)
+                .unwrap();
+            let plen = match out.event {
+                LinkEvent::Data(plen) => plen,
+                other => panic!("unexpected event {other:?}"),
+            };
+            let msg = extract_single_chunk_message(&pt[..plen]).unwrap();
+            let slen = hub_b.send_message(idx_b, msg, &mut tx, 1_000).unwrap();
+            let flen = relay_forward_wrap(&cid_a, &tx[..slen], &mut fwd).unwrap();
+            ep_b.send_frame(&fwd[..flen]).await.unwrap();
+        }
+        (ep_b, hub_b, path_ba)
+    });
+
+    let payload = [0x42u8; 1024];
+    let mut tx = [0u8; UDP_CAP];
+    let mut fwd = [0u8; UDP_CAP];
+    let mut rx = [0u8; UDP_CAP];
+    let mut pt = [0u8; RECORD_MAX_PLAINTEXT];
+    let mut reply = [0u8; 160];
+    let mut rtts = Vec::with_capacity(rtt_iters);
+
+    for _ in 0..rtt_iters {
+        let t0 = Instant::now();
+        let slen = hub_a.send_message(idx_a, &payload, &mut tx, 1_000)?;
+        let flen = relay_forward_wrap(&cid_b, &tx[..slen], &mut fwd)?;
+        write_relay_tcp_frame(&mut writer_a, &fwd[..flen]).await?;
+        writer_a.flush().await?;
+
+        let n = read_relay_tcp_frame(&mut reader_a, &mut rx)
+            .await?
+            .ok_or_else(|| anyhow::anyhow!("unexpected EOF on Peer A TCP relay stream"))?;
+        let inner = relay_forward_unwrap(&rx[..n])?.1;
+        let out = hub_a.receive(inner, &path_ab, &mut pt, &mut reply, 1_000)?;
+        match out.event {
+            LinkEvent::Data(plen) => {
+                ensure!(extract_single_chunk_message(&pt[..plen])?.len() == payload_len);
+            }
+            other => anyhow::bail!("unexpected echo event {other:?}"),
+        }
+        rtts.push(t0.elapsed().as_nanos());
+    }
+    let (mut ep_b, mut hub_b, path_ba) = echo_task.await?;
+    rtts.sort_unstable();
+
+    const WINDOW: usize = 32;
+    const ACK_BATCH: usize = 16;
+    let sink_task = tokio::spawn(async move {
+        let mut rx = [0u8; UDP_CAP];
+        let mut pt = [0u8; RECORD_MAX_PLAINTEXT];
+        let mut reply = [0u8; 160];
+        let mut got = 0usize;
+        while got < stream_pkts {
+            let n = ep_b.recv_frame(&mut rx).await.unwrap();
+            let inner = relay_forward_unwrap(&rx[..n]).unwrap().1;
+            let out = hub_b
+                .receive(inner, &path_ba, &mut pt, &mut reply, 1_000)
+                .unwrap();
+            if let LinkEvent::Data(plen) = out.event {
+                assert_eq!(
+                    extract_single_chunk_message(&pt[..plen]).unwrap().len(),
+                    1024
+                );
+                got += 1;
+                if got.is_multiple_of(ACK_BATCH) || got == stream_pkts {
+                    ack_sock_b
+                        .send_to(&(got as u64).to_be_bytes(), ack_addr_a)
+                        .await
+                        .unwrap();
+                }
+            }
+        }
+    });
+
+    let mut sent = 0usize;
+    let mut acked = 0usize;
+    let mut ack_buf = [0u8; 16];
+    let t_stream = Instant::now();
+    while acked < stream_pkts {
+        let mut burst = 0usize;
+        while sent < stream_pkts && sent - acked < WINDOW {
+            let slen = hub_a.send_message(idx_a, &payload, &mut tx, 1_000)?;
+            let flen = relay_forward_wrap(&cid_b, &tx[..slen], &mut fwd)?;
+            write_relay_tcp_frame(&mut writer_a, &fwd[..flen]).await?;
+            sent += 1;
+            burst += 1;
+        }
+        if burst > 0 {
+            writer_a.flush().await?;
+        }
+        let (n, _) = ack_sock_a.recv_from(&mut ack_buf).await?;
+        ensure!(n == 8);
+        acked = u64::from_be_bytes(ack_buf[..8].try_into().unwrap()) as usize;
+    }
+    let stream_elapsed = t_stream.elapsed();
+    sink_task.await?;
+
+    drop(writer_a);
+    drop(reader_a);
+    let _ = stop_tx.send(());
+    let _ = relay_handle.await?;
+
+    let secs = stream_elapsed.as_secs_f64();
+    let total_bytes = (stream_pkts * payload_len) as f64;
+    Ok(LiveUdpRow {
+        transport: if both_tcp {
+            "mesh R1 via Live mesh-relay (Tier-3 TCP, 2 TCP hops)"
+        } else {
+            "mesh R1 via Live mesh-relay (Tier-3 TCP <-> UDP)"
+        },
+        payload_bytes: payload_len,
+        rtt_p50_us: percentile_us(&rtts, 0.50),
+        rtt_p95_us: percentile_us(&rtts, 0.95),
+        rtt_p99_us: percentile_us(&rtts, 0.99),
+        stream_kpps: (stream_pkts as f64) / secs / 1_000.0,
+        stream_mib_s: total_bytes / (1024.0 * 1024.0) / secs,
+        stream_mbps: total_bytes * 8.0 / 1_000_000.0 / secs,
+    })
+}
+
 pub async fn run_benchmarks(cfg: BenchConfig) -> Result<BenchReport> {
     let handshakes = bench_handshakes(cfg.handshake_iters)?;
     let data_plane = bench_data_plane(cfg.mem_packets)?;
@@ -1034,6 +1362,8 @@ pub async fn run_benchmarks(cfg: BenchConfig) -> Result<BenchReport> {
         bench_wireguard_udp_live(cfg.udp_rtt_iters, cfg.udp_stream_packets).await?,
         bench_mesh_udp_live(false, cfg.udp_rtt_iters, cfg.udp_stream_packets).await?,
         bench_mesh_udp_live(true, cfg.udp_rtt_iters, cfg.udp_stream_packets).await?,
+        bench_mesh_tcp_relay_live(false, cfg.udp_rtt_iters, cfg.udp_stream_packets).await?,
+        bench_mesh_tcp_relay_live(true, cfg.udp_rtt_iters, cfg.udp_stream_packets).await?,
     ];
     Ok(BenchReport {
         handshakes,
@@ -1094,7 +1424,7 @@ pub fn format_markdown_report(report: &BenchReport) -> String {
 
     writeln!(
         out,
-        "\n### 3. Live `tokio::net::UdpSocket` End-to-End RTT & Goodput (1,024 B Payload)\n"
+        "\n### 3. Live Socket (`UDP` & Tier-3 `TCP`) End-to-End RTT & Goodput (1,024 B Payload)\n"
     )
     .unwrap();
     writeln!(

@@ -387,6 +387,8 @@ fn spawn_tcp_relay_connector(
     mut out_rx: mpsc::Receiver<Box<[u8]>>,
     in_tx: mpsc::Sender<InboundTcpRelayFrame>,
 ) -> tokio::task::JoinHandle<()> {
+    use tokio::io::{AsyncWriteExt, BufReader, BufWriter};
+
     let relay_canon = canonicalize_socket_addr(relay_addr);
     tokio::spawn(async move {
         loop {
@@ -397,13 +399,14 @@ fn spawn_tcp_relay_connector(
                 Ok(Ok(s)) => s,
                 _ => {
                     tokio::time::sleep(TCP_RELAY_RECONNECT_DELAY).await;
-                    // Drain stale queued control frames while disconnected so we send fresh HELLOs upon connect.
                     while out_rx.try_recv().is_ok() {}
                     continue;
                 }
             };
             let _ = stream.set_nodelay(true);
-            let (mut reader, mut writer) = stream.into_split();
+            let (raw_reader, raw_writer) = stream.into_split();
+            let mut reader = BufReader::with_capacity(32 * 1024, raw_reader);
+            let mut writer = BufWriter::with_capacity(32 * 1024, raw_writer);
 
             let mut rx_buf = [0u8; UDP_CAP];
             loop {
@@ -411,15 +414,20 @@ fn spawn_tcp_relay_connector(
                     biased;
                     maybe_out = out_rx.recv() => {
                         match maybe_out {
-                            Some(frame) => {
-                                match tokio::time::timeout(
-                                    TCP_RELAY_WRITE_TIMEOUT,
-                                    write_relay_tcp_frame(&mut writer, &frame),
-                                )
-                                .await
-                                {
-                                    Ok(Ok(())) => {}
-                                    _ => break,
+                            Some(first) => {
+                                let batch_res = tokio::time::timeout(TCP_RELAY_WRITE_TIMEOUT, async {
+                                    write_relay_tcp_frame(&mut writer, &first).await?;
+                                    for _ in 0..31 {
+                                        let Ok(more) = out_rx.try_recv() else {
+                                            break;
+                                        };
+                                        write_relay_tcp_frame(&mut writer, &more).await?;
+                                    }
+                                    writer.flush().await
+                                })
+                                .await;
+                                if !matches!(batch_res, Ok(Ok(()))) {
+                                    break;
                                 }
                             }
                             None => return,

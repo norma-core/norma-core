@@ -220,9 +220,13 @@ fn spawn_tcp_client_worker(
     permit: tokio::sync::OwnedSemaphorePermit,
     ev_tx: mpsc::Sender<InboundEvent>,
 ) {
+    use tokio::io::{AsyncWriteExt, BufReader, BufWriter};
+
     let peer_canon = canonicalize_socket_addr(peer_addr);
     let _ = stream.set_nodelay(true);
-    let (mut reader, mut writer) = stream.into_split();
+    let (raw_reader, raw_writer) = stream.into_split();
+    let mut reader = BufReader::with_capacity(32 * 1024, raw_reader);
+    let mut writer = BufWriter::with_capacity(32 * 1024, raw_writer);
     let (out_tx, mut out_rx) = mpsc::channel::<Box<[u8]>>(TCP_CLIENT_TX_QUEUE);
 
     tokio::spawn(async move {
@@ -241,15 +245,22 @@ fn spawn_tcp_client_worker(
         }
 
         let writer_task = tokio::spawn(async move {
-            while let Some(frame) = out_rx.recv().await {
-                match tokio::time::timeout(
-                    TCP_WRITE_TIMEOUT,
-                    write_relay_tcp_frame(&mut writer, &frame),
-                )
-                .await
-                {
-                    Ok(Ok(())) => {}
-                    _ => break,
+            while let Some(first) = out_rx.recv().await {
+                let batch_res = tokio::time::timeout(TCP_WRITE_TIMEOUT, async {
+                    write_relay_tcp_frame(&mut writer, &first).await?;
+                    // Coalesce any already-queued burst frames into a single kernel write
+                    // while flushing immediately when only 1 interactive packet is pending.
+                    for _ in 0..31 {
+                        let Ok(more) = out_rx.try_recv() else {
+                            break;
+                        };
+                        write_relay_tcp_frame(&mut writer, &more).await?;
+                    }
+                    writer.flush().await
+                })
+                .await;
+                if !matches!(batch_res, Ok(Ok(()))) {
+                    break;
                 }
             }
         });
