@@ -305,7 +305,11 @@ struct FormatControlState {
 #[derive(Clone)]
 pub enum FormatControlMode {
     Auto,
-    Manual(CameraFormat),
+    Manual {
+        format: CameraFormat,
+        frame_skip: u32,
+        resize_target: u32,
+    },
     None,
 }
 
@@ -435,20 +439,44 @@ impl<T: StationEngine> StateTracker<T> {
     }
 
     pub fn set_manual_format(&self, camera_unique_id: String, format: CameraFormat) -> u64 {
-        self.set_manual_format_with_command(camera_unique_id, format, None)
+        self.set_manual_format_with_command(camera_unique_id, format, 0, 0, None)
             .0
+    }
+
+    pub fn set_manual_format_with_options(
+        &self,
+        camera_unique_id: String,
+        format: CameraFormat,
+        frame_skip: u32,
+        resize_target: u32,
+    ) -> u64 {
+        self.set_manual_format_with_command(
+            camera_unique_id,
+            format,
+            frame_skip,
+            resize_target,
+            None,
+        )
+        .0
     }
 
     pub fn set_manual_format_with_command(
         &self,
         camera_unique_id: String,
         format: CameraFormat,
+        frame_skip: u32,
+        resize_target: u32,
         command: Option<TxEnvelope>,
     ) -> (u64, Option<TxEnvelope>) {
         let mut state = self.format_control.lock();
-        state
-            .modes
-            .insert(camera_unique_id.clone(), FormatControlMode::Manual(format));
+        state.modes.insert(
+            camera_unique_id.clone(),
+            FormatControlMode::Manual {
+                format,
+                frame_skip,
+                resize_target,
+            },
+        );
         let revision = bump_format_revision(&mut state, &camera_unique_id);
         let superseded = replace_pending_command(&mut state, &camera_unique_id, revision, command);
         (revision, superseded)
@@ -562,7 +590,15 @@ impl<T: StationEngine> StateTracker<T> {
             .cloned()
             .unwrap_or(FormatControlMode::Auto);
         let mode = match mode {
-            FormatControlMode::Manual(format) => FormatControlMode::Manual(remap(format)),
+            FormatControlMode::Manual {
+                format,
+                frame_skip,
+                resize_target,
+            } => FormatControlMode::Manual {
+                format: remap(format),
+                frame_skip,
+                resize_target,
+            },
             mode => mode,
         };
         state.modes.insert(to.to_owned(), mode);
@@ -650,7 +686,25 @@ impl<T: StationEngine> StateTracker<T> {
         height: u32,
         frame_data: Bytes,
     ) {
-        if self.format_revision(&camera.unique_id) != format_revision {
+        // Manual format selection overrides station config (`formats`,
+        // `resize_target`, `frame_skip`) with the command's own values (0 =
+        // keep every frame / no resize); switching back to Auto restores the
+        // station's configured values.
+        let (frame_skip, resize_target, revision_matches) = {
+            let state = self.format_control.lock();
+            let matches =
+                state.revisions.get(&camera.unique_id).copied().unwrap_or(0) == format_revision;
+            let (skip, resize) = match state.modes.get(&camera.unique_id) {
+                Some(FormatControlMode::Manual {
+                    frame_skip,
+                    resize_target,
+                    ..
+                }) => (*frame_skip, *resize_target),
+                _ => (self.config.frame_skip, self.config.resize_target),
+            };
+            (skip, resize, matches)
+        };
+        if !revision_matches {
             return;
         }
 
@@ -669,7 +723,7 @@ impl<T: StationEngine> StateTracker<T> {
             }
         };
 
-        if !should_keep(count, self.config.frame_skip) {
+        if !should_keep(count, frame_skip) {
             return;
         }
 
@@ -682,6 +736,7 @@ impl<T: StationEngine> StateTracker<T> {
                 format_revision,
                 width,
                 height,
+                resize_target,
                 frame_data,
             );
             return;
@@ -692,7 +747,7 @@ impl<T: StationEngine> StateTracker<T> {
             height as u16,
             format,
             frame_data,
-            self.config.resize_target,
+            resize_target,
         );
 
         let converted = match converted {
@@ -754,6 +809,7 @@ impl<T: StationEngine> StateTracker<T> {
         format_revision: u64,
         width: u32,
         height: u32,
+        resize_target: u32,
         frame_data: Bytes,
     ) {
         let frame = match converters::convert_frame_to_rgb(
@@ -761,7 +817,7 @@ impl<T: StationEngine> StateTracker<T> {
             height as u16,
             format,
             frame_data,
-            self.config.resize_target,
+            resize_target,
         ) {
             Ok(frame) => frame,
             Err(e) => {
@@ -1434,5 +1490,114 @@ mod tests {
     fn test_should_keep_skip_two_keeps_one_of_every_three() {
         let kept: Vec<u64> = (0..10).filter(|c| should_keep(*c, 2)).collect();
         assert_eq!(kept, vec![0, 3, 6, 9]);
+    }
+
+    async fn check_manual_bypasses_config(codec: VideoCodec, tag: &str) {
+        let dir = test_dir(tag);
+        let normfs = Arc::new(
+            NormFS::new(
+                dir.clone(),
+                NormFsSettings {
+                    queue_settings: QueueSettings::default().with_default_persist(Persist::MEMORY),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap(),
+        );
+        let tracker = StateTracker::new(
+            normfs.clone(),
+            Arc::new(NoopEngine),
+            crate::USBVideoConfig {
+                resize_target: 32,
+                frame_skip: 2,
+                codec,
+                ..Default::default()
+            },
+        );
+        let queue = normfs.resolve("usbvideo/cam");
+        normfs.ensure_queue_exists_for_write(&queue).await.unwrap();
+
+        // 1. Auto mode applies resize_target (96x64 -> 48x32) and frame_skip (2 -> 2 of 6 kept).
+        let auto_rev = tracker.format_revision("cam");
+        for t in 0..6 {
+            feed(&tracker, &queue, t, auto_rev);
+        }
+
+        // 2. Manual mode with defaults (0, 0) ignores config resize_target and frame_skip (all 4 frames at 96x64).
+        let manual_rev = tracker.set_manual_format(
+            "cam".to_string(),
+            CameraFormat {
+                width: W,
+                height: H,
+                frames_per_second: 30.0,
+                ..Default::default()
+            },
+        );
+        tracker.reset_encoder("cam");
+        for t in 6..10 {
+            feed(&tracker, &queue, t, manual_rev);
+        }
+
+        // 3. Manual mode with explicit frame_skip=1 and resize_target=48 applies them on the fly (2 of 4 at 72x48).
+        let custom_manual_rev = tracker.set_manual_format_with_options(
+            "cam".to_string(),
+            CameraFormat {
+                width: W,
+                height: H,
+                frames_per_second: 30.0,
+                ..Default::default()
+            },
+            1,
+            48,
+        );
+        tracker.reset_encoder("cam");
+        for t in 10..14 {
+            feed(&tracker, &queue, t, custom_manual_rev);
+        }
+
+        // 4. Switching back to Auto restores station config resize_target (48x32) and frame_skip (2 of 6 kept).
+        let back_auto_rev = tracker.set_auto_format("cam");
+        tracker.reset_encoder("cam");
+        for t in 14..20 {
+            feed(&tracker, &queue, t, back_auto_rev);
+        }
+
+        let sizes: Vec<(u32, u32)> = read_all(&normfs, &queue)
+            .await
+            .into_iter()
+            .filter_map(|(_, e)| {
+                let fmt = e.frames?.format?;
+                Some((fmt.width, fmt.height))
+            })
+            .collect();
+        assert_eq!(
+            sizes,
+            vec![
+                (48, 32),
+                (48, 32),
+                (W, H),
+                (W, H),
+                (W, H),
+                (W, H),
+                (72, 48),
+                (72, 48),
+                (48, 32),
+                (48, 32),
+            ]
+        );
+
+        normfs.close().await.unwrap();
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn manual_format_bypasses_resize_target_and_frame_skip_for_vp8() {
+        check_manual_bypasses_config(VideoCodec::Vp8, "manual-bypass-vp8").await;
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn manual_format_bypasses_resize_target_and_frame_skip_for_jpeg() {
+        check_manual_bypasses_config(VideoCodec::Jpeg, "manual-bypass-jpeg").await;
     }
 }

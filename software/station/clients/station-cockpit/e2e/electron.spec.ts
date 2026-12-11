@@ -1719,7 +1719,7 @@ test('an agent reads a USB camera\'s formats, and sets, stops and starts its cap
     const says = (answer: Answer): string => answer.content[0]?.text ?? '';
     const jsonOf = (answer: Answer): Record<string, any> => jsonIn(says(answer));
     const CAMERA = 'usb-0c45:6366-SN0001';
-    type Camera = { camera: string; uniqueId: string | null; settable: boolean; recorded: boolean; state: string; disabled: boolean; activeFormat: string | null; frame: { width: number; height: number } | null; lastCommand: { mode: string; format: string | null; outcome: string; error: string | null } | null; formats: { name: string }[] };
+    type Camera = { camera: string; uniqueId: string | null; settable: boolean; recorded: boolean; state: string; disabled: boolean; activeFormat: string | null; frame: { width: number; height: number } | null; lastCommand: { mode: string; format: string | null; frameSkip: number | null; resizeTarget: number | null; outcome: string; error: string | null } | null; formats: { name: string }[] };
     type Listed = { sites: { id: string; motion: string; cameras: Camera[] }[] };
     const cameraNow = async (): Promise<Camera | undefined> => (jsonOf(await call('cameras_list', FULL)) as Listed).sites[0]?.cameras.find((one) => one.uniqueId === CAMERA);
 
@@ -1756,7 +1756,7 @@ test('an agent reads a USB camera\'s formats, and sets, stops and starts its cap
     expect(says(smaller)).toContain('captures with MJPG 640x480 30 fps');
     expect(typeof jsonOf(smaller).receipt?.change).toBe('number');
     await expect.poll(async () => (await cameraNow())?.frame?.width, { timeout: 10_000 }).toBe(640);
-    expect((await cameraNow())!.lastCommand).toEqual({ mode: 'manual', format: 'MJPG 640x480 30 fps', outcome: 'success', error: null });
+    expect((await cameraNow())!.lastCommand).toEqual({ mode: 'manual', format: 'MJPG 640x480 30 fps', frameSkip: 0, resizeTarget: 0, outcome: 'success', error: null });
 
     // None: the camera leaves the station's frames, and usbvideo/rx reports it as disabled.
     const off = await call('cameras_format', { site, camera: CAMERA, format: 'none' });

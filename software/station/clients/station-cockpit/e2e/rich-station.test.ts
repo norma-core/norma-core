@@ -264,22 +264,38 @@ describe('the rich station\'s USB camera', () => {
     expect(first.offered.map((one) => one.name)).toEqual(['MJPG 1280x720 30 fps', 'MJPG 640x480 30 fps', 'YUYV 640x480 30 fps']);
 
     // A format it offers: the camera is away a moment, and back in that format with command_success on usbvideo/rx.
-    send({ mode: 'manual', format: first.offered[1]!.format }, 1);
+    send({ mode: 'manual', format: first.offered[1]!.format, frameSkip: 2, resizeTarget: 480 }, 1);
     step();
     expect(recorded()).toBe(false);
     expect(await camera()).toMatchObject({ recorded: false, state: 'stopped', disabled: false });
     step(12);
-    expect(await camera()).toMatchObject({ recorded: true, state: 'capturing', frame: { width: 640, height: 480 }, asked: { mode: 'manual', format: 'MJPG 640x480 30 fps', outcome: 'success', error: null } });
+    expect(await camera()).toMatchObject({
+      recorded: true,
+      state: 'capturing',
+      frame: { width: 640, height: 480 },
+      asked: { mode: 'manual', format: 'MJPG 640x480 30 fps', frameSkip: 2, resizeTarget: 480, outcome: 'success', error: null },
+    });
 
     // Nothing: it leaves the frames and reports disabled + command_success on usbvideo/rx.
     send({ mode: 'none' }, 2);
     step(12);
-    expect(await camera()).toMatchObject({ recorded: false, state: 'stopped', disabled: true, asked: { mode: 'none', format: null, outcome: 'success', error: null } });
+    expect(await camera()).toMatchObject({
+      recorded: false,
+      state: 'stopped',
+      disabled: true,
+      asked: { mode: 'none', format: null, frameSkip: null, resizeTarget: null, outcome: 'success', error: null },
+    });
 
     // The station's choice again starts it where it began.
     send({ mode: 'automatic' }, 3);
     step(12);
-    expect(await camera()).toMatchObject({ recorded: true, state: 'capturing', frame: { width: 1280, height: 720 }, asked: { mode: 'automatic', format: null, outcome: 'success', error: null }, disabled: false });
+    expect(await camera()).toMatchObject({
+      recorded: true,
+      state: 'capturing',
+      frame: { width: 1280, height: 720 },
+      asked: { mode: 'automatic', format: null, frameSkip: null, resizeTarget: null, outcome: 'success', error: null },
+      disabled: false,
+    });
   });
 
   it('reports rejected commands on usbvideo/rx and recovers after an unmatched manual format', async () => {

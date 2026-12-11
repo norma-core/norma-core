@@ -62,6 +62,16 @@ message SetFormatCommand {
     // Required for SET_FORMAT_MODE_MANUAL. Ignored for SET_FORMAT_MODE_AUTO
     // and SET_FORMAT_MODE_NONE.
     CameraFormat format = 2;
+
+    // Used for SET_FORMAT_MODE_MANUAL (0 keeps every frame).
+    // Ignored for SET_FORMAT_MODE_AUTO (which restores station config)
+    // and SET_FORMAT_MODE_NONE.
+    uint32 frame_skip = 3;
+
+    // Used for SET_FORMAT_MODE_MANUAL (0 disables resizing, recording the
+    // chosen format's full size). Ignored for SET_FORMAT_MODE_AUTO (which
+    // restores station config) and SET_FORMAT_MODE_NONE.
+    uint32 resize_target = 4;
 }
 
 message Command {

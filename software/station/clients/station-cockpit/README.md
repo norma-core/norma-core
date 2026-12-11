@@ -377,8 +377,10 @@ light is set: nothing here moves a Wi-Fi lamp.
 A station's USB cameras each capture with one of the formats they offer.
 `cameras.list` says what each offers and what it does now, and `cameras.format`
 sets it: `{ "camera": "Camera 1", "format": "MJPG 1280x720 30 fps" }` is one of
-its formats by name, `"automatic"` leaves the choice to the station, and
-`"none"` stops the camera's capture until it is set again.
+its formats by name (with optional `frameSkip` and `resizeTarget`, both
+defaulting to `0` and overriding the station config), `"automatic"` restores the
+station's configured format selection, resize target and frame skip, and `"none"`
+stops the camera's capture until it is set again.
 
 It is a command to the station, behind the same **Motion** switch as a move,
 backed by the `usbvideo` driver's `usbvideo/rx` control queue:
