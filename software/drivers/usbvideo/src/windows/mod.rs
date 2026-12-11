@@ -4,7 +4,7 @@ use bytes::Bytes;
 use station_iface::StationEngine;
 use std::ffi::{CStr, CString};
 use std::future::Future;
-use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 use tokio::sync::{Notify, broadcast};
@@ -302,49 +302,14 @@ fn fourcc_name(fourcc: u32) -> String {
     }
 }
 
-/// An open capture; the pointer is taken out before it is closed so the
-/// watchdog never interrupts a freed one.
-struct Open(Mutex<Option<*mut ffi::Capture>>);
+/// Closes the capture when it ends, unwinding included; declared after the
+/// MfThread, so it drops first.
+struct Open(*mut ffi::Capture);
 
-// SAFETY: Media Foundation sources are free-threaded, and the pointer is only
-// used under the mutex or by the thread that owns the capture.
-unsafe impl Send for Open {}
-unsafe impl Sync for Open {}
-
-impl Open {
-    fn take(&self) -> Option<*mut ffi::Capture> {
-        self.0.lock().unwrap_or_else(PoisonError::into_inner).take()
-    }
-
-    fn interrupt(&self) {
-        if let Some(c) = *self.0.lock().unwrap_or_else(PoisonError::into_inner) {
-            // SAFETY: c is open while it is in the mutex.
-            let hr = unsafe { ffi::nc_mf_interrupt(c) };
-            if hr < 0 {
-                log::error!("Failed to stop a blocked camera read: 0x{:08X}", hr as u32);
-            }
-        }
-    }
-}
-
-/// Stops the watchdog and closes the capture when the capture ends, unwinding
-/// included; declared after the MfThread, so it drops first.
-struct Teardown {
-    open: Arc<Open>,
-    done: Arc<AtomicBool>,
-    watchdog: Option<std::thread::JoinHandle<()>>,
-}
-
-impl Drop for Teardown {
+impl Drop for Open {
     fn drop(&mut self) {
-        self.done.store(true, Ordering::Release);
-        if let Some(watchdog) = self.watchdog.take() {
-            let _ = watchdog.join();
-        }
-        if let Some(c) = self.open.take() {
-            // SAFETY: the watchdog has exited, so nothing else uses c.
-            unsafe { ffi::nc_mf_close(c) };
-        }
+        // SAFETY: the pointer came from nc_mf_open and is closed only here.
+        unsafe { ffi::nc_mf_close(self.0) };
     }
 }
 
@@ -493,58 +458,18 @@ fn capture<K: StationEngine + Send + Sync>(
             camera.unique_id, err as u32
         ));
     }
-    let open = Arc::new(Open(Mutex::new(Some(c))));
+    let _open = Open(c);
 
-    // ReadSample blocks, so stop, a format command and a camera that sends
-    // nothing are noticed here.
-    let start = Instant::now();
-    let last_frame_ms = Arc::new(AtomicU64::new(0));
-    let has_frames = Arc::new(AtomicBool::new(false));
-    let timed_out = Arc::new(AtomicBool::new(false));
-    let done = Arc::new(AtomicBool::new(false));
-    let watchdog = {
-        let (open, last_frame_ms, has_frames, timed_out, done, stop) = (
-            open.clone(),
-            last_frame_ms.clone(),
-            has_frames.clone(),
-            timed_out.clone(),
-            done.clone(),
-            stop.clone(),
-        );
-        let (tracker, camera_id) = (tracker.clone(), camera.unique_id.clone());
-        std::thread::spawn(move || {
-            // The interrupt is a COM call too.
-            let _mf = MfThread::new();
-            while !done.load(Ordering::Acquire) {
-                let idle = (start.elapsed().as_millis() as u64)
-                    .saturating_sub(last_frame_ms.load(Ordering::Acquire));
-                let limit = if has_frames.load(Ordering::Acquire) {
-                    300_000
-                } else {
-                    5_000
-                };
-                let late = idle > limit;
-                let format_changed = tracker.format_revision(&camera_id) != format_revision;
-                if stop.load(Ordering::Acquire) || late || format_changed {
-                    timed_out.store(late, Ordering::Release);
-                    open.interrupt();
-                    return;
-                }
-                std::thread::sleep(Duration::from_millis(100));
-            }
-        })
-    };
-    let _teardown = Teardown {
-        open,
-        done,
-        watchdog: Some(watchdog),
-    };
-
+    // nc_mf_read returns at least every 100 ms, so stop, a format command and
+    // a camera that sends nothing are all noticed in this loop. No other
+    // thread touches the camera: a read blocked in Media Foundation cannot
+    // be ended from outside.
+    let mut last_frame = Instant::now();
     let mut frame_index = 0u64;
     let mut error_message = None;
     loop {
         let mut frame = ffi::Frame::default();
-        // SAFETY: c stays open until _teardown drops.
+        // SAFETY: c stays open until _open drops.
         let rc = unsafe { ffi::nc_mf_read(c, &mut frame) };
         if stop.load(Ordering::Acquire) {
             log::info!("Stop signal received for camera {}", camera.unique_id);
@@ -554,11 +479,12 @@ fn capture<K: StationEngine + Send + Sync>(
             log::info!("Format command received for camera {}", camera.unique_id);
             break;
         }
-        if rc == 1 {
+        let limit = Duration::from_secs(if frame_index > 0 { 300 } else { 5 });
+        if rc == 1 && last_frame.elapsed() <= limit {
             continue;
         }
         if rc != 0 {
-            error_message = Some(if !timed_out.load(Ordering::Acquire) {
+            error_message = Some(if rc != 1 {
                 format!("Camera read failed: 0x{:08X}", rc as u32)
             } else if frame_index > 0 {
                 "No frames received for 5 minutes".to_string()
@@ -572,8 +498,7 @@ fn capture<K: StationEngine + Send + Sync>(
             );
             break;
         }
-        last_frame_ms.store(start.elapsed().as_millis() as u64, Ordering::Release);
-        has_frames.store(true, Ordering::Release);
+        last_frame = Instant::now();
         let Some(fourcc) = FourCCFormat::from_fourcc_u32(frame.fourcc) else {
             error_message = Some(format!("Unsupported FourCC 0x{:08X}", frame.fourcc));
             break;
