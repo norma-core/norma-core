@@ -13,8 +13,12 @@ the whole session with a freshly authenticated one.
 
 **Status: early.** Several processes can connect on one UDP socket each,
 discover peers and bootstrap through an untrusted UDP relay, upgrade to direct
-peer-to-peer UDP (`PATH_CHALLENGE` / `PATH_RESPONSE`), rekey and exchange
-sealed records (`make demo`). Not there yet: a Rust binding for Station.
+peer-to-peer UDP (`PATH_CHALLENGE` / `PATH_RESPONSE`), rekey, close cleanly,
+and exchange sealed records (`make demo`, `cargo test -p mesh -p mesh-relay`).
+`rust/lib.rs` wraps this library as the safe Rust `mesh` crate (linking
+workspace `aws-lc-sys 0.47` directly), and `../../bin/mesh-relay` packages the
+standalone `"MRY\0"` UDP relay and discovery daemon for server deployment.
+Next: wiring the async peer driver into Station.
 
 ## Using it
 
@@ -303,8 +307,10 @@ include/mesh/mesh.h   interface and contracts
 include/mesh/crypto.h the primitives the library calls
 src/                  implementation and loop invariants
 tests/                executable tests
-tools/mesh-demo.c     multi-peer UDP mesh and port migration demo
+tools/mesh-demo.c     multi-peer UDP mesh, relay and port migration demo
 proofs/               Tamarin models
+rust/                 safe Rust crate (`mesh`) and C/Rust FFI layout checks
+build.rs              Cargo C11 build against workspace aws-lc-sys headers
 ```
 
 Build output and every tool's temporary files stay under `build/`.

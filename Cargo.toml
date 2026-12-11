@@ -19,6 +19,8 @@ members = [
   "software/drivers/ov5647",
   "software/drivers/pwm-output",
   "software/drivers/wifi-lamp",
+  "software/mesh/bin/mesh-relay",
+  "software/mesh/shared/mesh",
   "software/station/bin/station",
   "software/station/shared/station-iface",
 ]
