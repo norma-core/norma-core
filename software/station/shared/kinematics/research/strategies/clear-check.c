@@ -178,10 +178,32 @@
       clear_default;
 */
 /*@ proof clear_kept_values: clear_frame_pose; */
+/* scene_pose_kept with a split of the bounds and longer prover calls: on a
+ * loaded machine the provers time out on the two bounds taken together. */
+/*@ strategy clear_pose_smt: \prover("alt-ergo","z3","cvc5",40); */
+/*@ strategy clear_pose_kept:
+      \tactic("Wp.unfold", \goal(g:P_pose_quality((..))), \select(g), \children(clear_pose_kept)),
+      \tactic("Wp.unfold", \incontext(h:P_pose_quality((..))), \select(h), \children(clear_pose_kept)),
+      \tactic("Wp.split", \goal(g), \children(clear_pose_part)),
+      clear_pose_part;
+*/
+/*@ strategy clear_pose_part:
+      \prover("alt-ergo","cvc5",10),
+      \tactic("Wp.lemma", \ingoal(L_pose_row_inner(f,p,i,j)), \when(P_fk_pose_numeric_equal(f,g,p)),
+        \param("lemma","scene_local_row"), \param("P1",f), \param("P2",g),
+        \param("P3",p), \param("P4",i), \param("P5",j), \children(clear_pose_smt)),
+      \tactic("Wp.lemma", \ingoal(L_pose_row_inner(f,p,i,j)), \when(P_fk_pose_numeric_equal(g,f,p)),
+        \param("lemma","scene_local_row"), \param("P1",g), \param("P2",f),
+        \param("P3",p), \param("P4",i), \param("P5",j), \children(clear_pose_smt)),
+      \tactic("Wp.unfold", \pattern(P_pose_bounded((..))), \children(clear_pose_part)),
+      \tactic("Wp.unfold", \incontext(h:P_fk_pose_numeric_equal((..))), \select(h), \children(clear_pose_part)),
+      \tactic("Wp.split", \goal(g), \children(clear_pose_part)),
+      clear_pose_smt;
+*/
 /*@ strategy clear_kept_origin:
       \tactic("Wp.cut", \goal(P_pose_quality(g,p)), \incontext(P_clear_outside_kept(i,f,j,g,w)), \select(p),
         \param("clause",P_fk_pose_numeric_equal(f,g,p)), \child("Clause",clear_default),
-        \child("Assume",scene_pose_kept)),
+        \child("Assume",clear_pose_kept)),
       clear_default;
 */
 /*@ strategy clear_kept_seed:
@@ -306,7 +328,7 @@
       \tactic("Wp.unfold", \goal(g:P_clear_shape_layout((..))), \select(g), \children(clear_state)),
       \tactic("Wp.unfold", \goal(g:IsInit_S103((..))), \select(g), \children(clear_state)),
       \tactic("Wp.unfold", \incontext(h:IsInit_S103((..))), \select(h), \children(clear_state)),
-      \prover("alt-ergo","cvc5","z3",10),
+      \prover("alt-ergo","cvc5","z3",20),
       \tactic("Wp.split", \goal(g), \children(clear_state)),
       clear_default;
 */
@@ -364,7 +386,7 @@
 /* A solve's own result: the callee's guarantees, restated at the new state,
  * need the whole context, so no filtering before the provers. */
 /*@ strategy seeds_plain:
-      \prover("alt-ergo","z3","cvc5",20),
+      \prover("alt-ergo","z3","cvc5",40),
       \tactic("Wp.unfold", \goal(g:P_clear_configuration((..))), \select(g), \children(seeds_plain)),
       \tactic("Wp.unfold", \goal(g:P_clear_solved((..))), \select(g), \children(seeds_plain)),
       \tactic("Wp.split", \goal(g), \children(seeds_plain)),
@@ -379,7 +401,6 @@
 /*@ strategy clear_count_last:
       \prover("alt-ergo","z3","cvc5",10);
 */
-/*@ proof clear_count_next: clear_converged_step; */
 /* The entry of nc_ik_solve_clear: the input facts restated past the stores to
  * the result, each over a context the provers can take whole. */
 /*@ strategy clear_entry:

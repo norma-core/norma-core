@@ -84,7 +84,8 @@ CONTROLS = {
     "blocked_is_found": (
         "nc_ik_solve_clear",
         "goal_found",
-        "    return status;\n}",
+        "NC_IK_NUMERIC; */\n    return status;\n}",
+        "NC_IK_NUMERIC; */\n"
         "    if (status == NC_CLEAR_BLOCKED)\n"
         "        out->status = NC_CLEAR_FOUND;\n"
         "    return out->status;\n}",

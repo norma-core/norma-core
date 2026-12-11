@@ -678,9 +678,6 @@ static nc_clear_status choose_clear_motion(const nc_model *m, const double first
           \initialized{B}(\at(&w->results[s].angle_error,A)));
     lemma clear_layout_trans{A,B,C}: \forall nc_model *m;
       clear_model_layout{A,B}(m) && clear_model_layout{B,C}(m) ==> clear_model_layout{A,C}(m);
-    lemma clear_converged_step{L}: \forall nc_ik_result *results, integer n; 0 <= n ==>
-      clear_converged(results,n+1) ==
-        clear_converged(results,n) + (results[n].status == NC_IK_CONVERGED ? 1 : 0);
     lemma clear_results_extend{L}: \forall nc_model *m, nc_ik_result *results, integer n;
       0 <= n && clear_results(m,results,n) && \valid_read(results+n) &&
       \initialized(&results[n].status) &&
