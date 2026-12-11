@@ -1,0 +1,3 @@
+# Robot models are hashed into src/assets-manifest.json, so they must have
+# the same bytes on every OS: no CRLF on Windows checkouts.
+*.urdf text eol=lf
