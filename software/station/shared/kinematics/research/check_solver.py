@@ -430,11 +430,16 @@ def solver_plan():
     caller = replace(
         helper,
         provers="qed,tip",
-        active=(*ACCEPT, "acceptance_pose_domain_frame", "acceptance_rotation_l1_frame"),
+        active=(
+            *ACCEPT,
+            "acceptance_pose_domain_frame",
+            "acceptance_rotation_l1_frame",
+        ),
     )
     plan.update(
         dict.fromkeys(
-            ("acceptance_position", "acceptance_rotation", "nc_pose_error_bound"), caller
+            ("acceptance_position", "acceptance_rotation", "nc_pose_error_bound"),
+            caller,
         )
     )
     plan["acceptance_budget"] = fk.Recipe(

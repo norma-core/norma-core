@@ -1072,7 +1072,8 @@ static void acceptance_rotation_allowance_range(double chain, double target, dou
         budget_trace_complete{Pre}((nc_model*)model,(double*)q,model->count,(nc_pose*)&model->tip,
                                   (real)budget->rotation,(real)budget->position);
 */
-static void acceptance_budget(const nc_model *model, const double q[NC_IK_MAX_DOF], pose_budget *budget) {
+static void acceptance_budget(const nc_model *model, const double q[NC_IK_MAX_DOF],
+                              pose_budget *budget) {
     pose_budget chain = {0, 0, 0};
     uint32_t i;
     /*@ loop invariant budget_chain_trace:
@@ -1139,7 +1140,8 @@ static void acceptance_budget(const nc_model *model, const double q[NC_IK_MAX_DO
     ensures position_join: \result == 1 ==>
         acceptance_position_square(actual,target) <= ((real)*norm+*sub)*((real)*norm+*sub);
 */
-static int acceptance_position(const nc_pose *actual, const nc_pose *target, double *norm, double *sub) {
+static int acceptance_position(const nc_pose *actual, const nc_pose *target, double *norm,
+                               double *sub) {
     double residual[3] = {0}, subtraction = 0.0, position_norm = 0.0;
     uint32_t i;
     /*@ assert position_local_separation:
@@ -1260,7 +1262,8 @@ static int acceptance_position(const nc_pose *actual, const nc_pose *target, dou
     ensures rotation_subtraction_l1: \result == 1 ==>
         acceptance_rotation_l1((nc_pose*)actual,(nc_pose*)target,9) <= *sub;
 */
-static int acceptance_rotation(const nc_pose *actual, const nc_pose *target, double rows[3], double *sub) {
+static int acceptance_rotation(const nc_pose *actual, const nc_pose *target, double rows[3],
+                               double *sub) {
     double residual[3] = {0}, subtraction = 0.0;
     uint32_t i, j;
     /*@ assert rotation_local_separation:

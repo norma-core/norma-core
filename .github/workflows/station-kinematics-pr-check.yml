@@ -128,11 +128,11 @@ jobs:
   proof:
     name: proof (${{ matrix.suite }})
     runs-on: ubuntu-24.04
-    timeout-minutes: ${{ matrix.suite == 'fk' && 300 || matrix.suite == 'collision' && 150 || 60 }}
+    timeout-minutes: ${{ (matrix.suite == 'fk' || matrix.suite == 'solver') && 300 || matrix.suite == 'collision' && 150 || 60 }}
     strategy:
       fail-fast: false
       matrix:
-        suite: [core, fk, collision]
+        suite: [core, fk, collision, solver]
     env:
       OPAMROOT: ${{ github.workspace }}/target/kinematics-opam
     steps:
@@ -210,6 +210,10 @@ jobs:
       - name: Replay the FK and budget proofs
         if: matrix.suite == 'fk'
         run: opam exec --switch proof -- python3 software/station/shared/kinematics/research/check_fk_budget.py --why3-config target/ik-gappa.conf
+      - name: Replay the solver proofs
+        if: matrix.suite == 'solver'
+        # nc_ik_solve and every owned function it reaches, with the negative controls.
+        run: opam exec --switch proof -- python3 software/station/shared/kinematics/research/check_solver.py --why3-config target/ik-gappa.conf --limit 7200
       - name: Collision proofs
         if: matrix.suite == 'collision'
         run: opam exec --switch proof -- python3 software/station/shared/kinematics/research/check_projection_arithmetic.py --why3-config target/ik-gappa.conf
@@ -253,6 +257,9 @@ jobs:
             target/ik-c/research-acceptance-transport/*/run.log
             target/ik-c/research-budget-math-interface/parsed/*.json
             target/ik-c/research-budget-math-interface/parsed/commands.log
+            target/ik-c/solver/report.json
+            target/ik-c/solver/*/goals.json
+            target/ik-c/solver/*/run.log
             target/ik-c/fk-budget/report.json
             target/ik-c/fk-budget/*/goals.json
             target/ik-c/fk-budget/*/run.log
@@ -338,6 +345,7 @@ jobs:
           opam exec --switch proof -- python3 software/station/shared/kinematics/proof/check_lemmas.py
           --build target/ik-c
           --evidence target/ik-c/fk-budget
+          --evidence target/ik-c/solver
           --evidence target/ik-c/research-acceptance-transport
           --evidence target/ik-c/path-sampling
           --evidence target/ik-c/projection-arithmetic
@@ -354,6 +362,7 @@ jobs:
           --scope foundation --lemmas separate
           --evidence target/ik-c/fk-budget
           --evidence target/ik-c/projection-arithmetic
+          --evidence target/ik-c/solver
           --build target/ik-c --provers alt-ergo,z3,gappa --why3-config target/ik-gappa.conf
       - name: Lemma proof evidence
         if: always()
