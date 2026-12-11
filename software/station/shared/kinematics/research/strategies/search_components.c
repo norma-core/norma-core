@@ -51,7 +51,14 @@
       \tactic("Wp.filter", \children(search_initial_smt)),
       \prover("z3","cvc5","alt-ergo",5);
 */
-/*@ proof simplex_match_numbers: prior_point_squared_delta,prior_point_close_bound,prior_point_far_bound; */
+/*@ proof simplex_match_numbers: prior_point_squared_delta; */
+/* The squared distance stays folded here: with the two squares compared by
+ * their own assertions, these bounds are linear in it. */
+/*@ strategy simplex_match_linear:
+      \tactic("Wp.filter", \children(search_initial_smt)),
+      \prover("alt-ergo","z3","cvc5",5);
+*/
+/*@ proof simplex_match_linear: prior_point_close_bound,prior_point_far_bound; */
 /*@ strategy simplex_match_prefix:
       \tactic("Wp.unfold", \pattern(P_no_simplex_match_prefix((..))), \children(simplex_match_prefix)),
       \tactic("Wp.filter", \children(search_initial_smt)),

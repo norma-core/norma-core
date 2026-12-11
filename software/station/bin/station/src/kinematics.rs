@@ -1,6 +1,9 @@
 use anyhow::{Context, Result, bail, ensure};
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use std::collections::{BTreeMap, HashMap, HashSet};
+
+mod queue;
+pub use queue::start;
 
 #[allow(non_camel_case_types, dead_code)]
 mod native {
@@ -14,21 +17,35 @@ const SEED_SPAN: f64 = 0.6;
 const TABLE: &str = "table";
 /// Measured start positions may pass a joint limit by this much.
 const START_TOLERANCE: f64 = 0.1;
+/// Longest accepted distance from the tip link to the target point.
+const MAX_TOOL_OFFSET: f64 = 1.0;
 
 struct Builtin {
     id: &'static str,
     base_link: &'static str,
     tip_link: &'static str,
+    /// Where Station's web interface serves this same URDF, with its meshes beside it.
+    web_path: &'static str,
+    /// The point a target places, in the tip link's frame.
+    tip_point: [f64; 3],
+    /// What that point is and how the tip link's axes lie, for whoever chooses a target.
+    comment: &'static str,
     urdf: &'static str,
-    /// Output of hardware/elrobot/simulation/build_collision_hulls.py.
+    /// Output of hardware/build_collision_hulls.py.
     collision: Option<&'static str>,
 }
 
-const BUILTINS: [Builtin; 5] = [
+/// Centre of the lamp's light disc in the head link's frame, from `meshes/disc.stl`.
+const LIGHT_CENTRE: [f64; 3] = [0.005, 0., -0.0895];
+
+const BUILTINS: [Builtin; 6] = [
     Builtin {
         id: "elrobot-follower",
+        web_path: "/devices/elrobot/elrobot_follower.urdf",
         base_link: "base_link",
         tip_link: "Gripper_Base_v1_1",
+        tip_point: [0.; 3],
+        comment: "The target point is the origin of the gripper base, behind the jaws. The gripper points along that link's +y; the centre of the closed jaw tips is tool offset [0.0018, 0.104, 0.0003]. The table is the plane z = 0 of the base frame, and the arm faces +y.",
         urdf: include_str!("../../../../../hardware/elrobot/simulation/elrobot_follower.urdf"),
         collision: Some(include_str!(
             "../../../../../hardware/elrobot/simulation/elrobot_follower.collision.json"
@@ -36,37 +53,81 @@ const BUILTINS: [Builtin; 5] = [
     },
     Builtin {
         id: "elrobot-leader",
+        web_path: "/devices/elrobot/elrobot_leader.urdf",
         base_link: "base_link",
         tip_link: "Wrist_Roll_SO101_1",
+        tip_point: [0.; 3],
+        comment: "The target point is the origin of the wrist roll link, which carries the leader's handle.",
         urdf: include_str!("../../../../../hardware/elrobot/simulation/elrobot_leader.urdf"),
-        collision: None,
+        collision: Some(include_str!(
+            "../../../../../hardware/elrobot/simulation/elrobot_leader.collision.json"
+        )),
     },
     Builtin {
         id: "nc-lamp",
+        web_path: "/devices/lamp/nc_lamp.urdf",
         base_link: "base_link",
         tip_link: "head",
+        tip_point: LIGHT_CENTRE,
+        comment: "The target point is the centre of the light, on the face of the lamp's head. The light shines along the head link's -z.",
         urdf: include_str!("../../../../../hardware/lamp/simulation/nc_lamp.urdf"),
-        collision: None,
+        collision: Some(include_str!(
+            "../../../../../hardware/lamp/simulation/nc_lamp.collision.json"
+        )),
     },
     Builtin {
         id: "so101-follower",
+        web_path: "/devices/so101/so101_robot_follower.urdf",
         base_link: "base",
         tip_link: "gripperframe",
+        tip_point: [0.; 3],
+        comment: "The target point is the gripper frame of the description, between the jaws.",
         urdf: include_str!(
             "../../../clients/station-viewer/public/devices/so101/so101_robot_follower.urdf"
         ),
-        collision: None,
+        collision: Some(include_str!(
+            "../../../clients/station-viewer/public/devices/so101/so101_robot_follower.collision.json"
+        )),
+    },
+    Builtin {
+        id: "so101-pgripper-follower",
+        web_path: "/devices/so101/so101_pgripper_follower.urdf",
+        base_link: "base",
+        tip_link: "gripperframe",
+        tip_point: [0.; 3],
+        comment: "The SO-101 follower with the NormaCore parallel jaw gripper. The target point is the gripper frame of the description, 95 mm from the wrist roll joint along the gripper.",
+        urdf: include_str!(
+            "../../../clients/station-viewer/public/devices/so101/so101_pgripper_follower.urdf"
+        ),
+        collision: Some(include_str!(
+            "../../../clients/station-viewer/public/devices/so101/so101_pgripper_follower.collision.json"
+        )),
     },
     Builtin {
         id: "so101-leader",
+        web_path: "/devices/so101/so101_robot_leader.urdf",
         base_link: "base",
         tip_link: "gripperframe",
+        tip_point: [0.; 3],
+        comment: "The target point is the gripper frame of the description, between the jaws.",
         urdf: include_str!(
             "../../../clients/station-viewer/public/devices/so101/so101_robot_leader.urdf"
         ),
-        collision: None,
+        collision: Some(include_str!(
+            "../../../clients/station-viewer/public/devices/so101/so101_robot_leader.collision.json"
+        )),
     },
 ];
+
+impl Builtin {
+    /// The collision file is served beside the URDF.
+    fn collision_web_path(&self) -> String {
+        match (self.collision, self.web_path.strip_suffix(".urdf")) {
+            (Some(_), Some(stem)) => format!("{stem}.collision.json"),
+            _ => String::new(),
+        }
+    }
+}
 
 pub struct Catalogue(BTreeMap<&'static str, Model>);
 
@@ -83,8 +144,8 @@ impl Catalogue {
         Ok(Self(models))
     }
 
-    pub fn models(&self) -> impl Iterator<Item = &ModelInfo> {
-        self.0.values().map(|model| &model.info)
+    fn models(&self) -> impl Iterator<Item = &Model> {
+        self.0.values()
     }
 
     pub fn get(&self, id: &str) -> Option<&Model> {
@@ -278,17 +339,19 @@ fn seeds(model: &native::nc_model, first: [f64; MAX_JOINTS]) -> [[f64; MAX_JOINT
     seeds
 }
 
-#[derive(Serialize)]
 pub struct ModelInfo {
     id: &'static str,
     name: String,
     base_link: &'static str,
     tip_link: &'static str,
+    tip_point: [f64; 3],
+    comment: &'static str,
+    web_path: &'static str,
+    collision_web_path: String,
     collision_checked: bool,
     joints: Vec<JointInfo>,
 }
 
-#[derive(Serialize)]
 struct JointInfo {
     name: String,
     kind: JointKind,
@@ -296,7 +359,7 @@ struct JointInfo {
     upper: f64,
 }
 
-#[derive(Clone, Copy, Deserialize, Serialize)]
+#[derive(Clone, Copy, Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum JointKind {
     Fixed,
@@ -378,6 +441,15 @@ fn vector(value: Option<&str>, default: [f64; 3]) -> Result<[f64; 3]> {
         .map_err(|_| anyhow::anyhow!("expected three components in vector {value:?}"))?;
     ensure!(components.iter().all(|v| v.is_finite()), "nonfinite vector");
     Ok(components)
+}
+
+/// The model with its tip moved to a point given in the tip link's frame. Only the solved
+/// pose depends on the tip; collision shapes and the motion check do not.
+fn with_tool(mut model: native::nc_model, offset: [f64; 3]) -> native::nc_model {
+    let mut tool = identity();
+    tool.p = offset;
+    model.tip = compose(model.tip, tool);
+    model
 }
 
 fn identity() -> native::nc_pose {
@@ -519,6 +591,7 @@ impl Model {
         }
         model.count = joints.len() as u32;
         model.tip = fixed;
+        let model = with_tool(model, entry.tip_point);
         // SAFETY: bindgen's model is fully initialized, without any interior pointers.
         ensure!(
             unsafe { native::nc_model_valid(&model) } != 0,
@@ -535,6 +608,10 @@ impl Model {
                 name: robot.name,
                 base_link: entry.base_link,
                 tip_link: entry.tip_link,
+                tip_point: entry.tip_point,
+                comment: entry.comment,
+                web_path: entry.web_path,
+                collision_web_path: entry.collision_web_path(),
                 collision_checked: collision.is_some(),
                 joints,
             },
@@ -546,6 +623,11 @@ impl Model {
 
     pub fn solve(&self, request: SolveRequest) -> Result<SolveResponse> {
         let target = request.target()?;
+        let tool = request.tool_offset_m.unwrap_or_default();
+        ensure!(
+            tool.iter().all(|value| value.abs() <= MAX_TOOL_OFFSET),
+            "tool_offset_m must be within {MAX_TOOL_OFFSET} m"
+        );
         let mut seed = [0.; MAX_JOINTS];
         let count = self.info.joints.len();
         if let Some(values) = &request.seed {
@@ -581,10 +663,17 @@ impl Model {
 
         match (&self.collision, request.avoid) {
             (Some(collision), None) => {
-                return self.solve_clear(collision, Avoid::SelfAndTable, &request, &target, seed);
+                return self.solve_clear(
+                    collision,
+                    Avoid::SelfAndTable,
+                    &request,
+                    &target,
+                    seed,
+                    tool,
+                );
             }
             (Some(collision), Some(avoid)) if avoid != Avoid::None => {
-                return self.solve_clear(collision, avoid, &request, &target, seed);
+                return self.solve_clear(collision, avoid, &request, &target, seed, tool);
             }
             (None, Some(avoid)) => {
                 ensure!(
@@ -605,7 +694,7 @@ impl Model {
             native::nc_ik_options_default(&mut options);
             options.position_only = i32::from(request.quaternion_xyzw.is_none());
             native::nc_ik_solve(
-                &self.native,
+                &with_tool(self.native, tool),
                 &target,
                 seed.as_ptr(),
                 &options,
@@ -643,6 +732,7 @@ impl Model {
         request: &SolveRequest,
         target: &native::nc_pose,
         first: [f64; MAX_JOINTS],
+        tool: [f64; 3],
     ) -> Result<SolveResponse> {
         let shapes = collision.shapes();
         let pairs = collision.pairs(avoid);
@@ -667,25 +757,38 @@ impl Model {
         let mut options = native::nc_ik_options::default();
         let mut workspace = Box::<native::nc_clear_workspace>::default();
         let mut result = native::nc_clear_result::default();
-        // SAFETY: the scene borrows `shapes`, `pairs` and the hull vertices in `collision`,
-        // which all outlive the call, as does `motion`. The workspace and result are distinct per call.
-        let outcome = unsafe {
-            native::nc_ik_options_default(&mut options);
-            options.position_only = i32::from(request.quaternion_xyzw.is_none());
-            native::nc_ik_solve_clear(
-                &collision.model,
-                target,
-                seeds.as_ptr(),
-                seeds.len() as u32,
-                &options,
-                &scene,
-                motion.as_ref().map_or(std::ptr::null(), |(model, _)| model),
-                motion
-                    .as_ref()
-                    .map_or(std::ptr::null(), |(_, start)| start.as_ptr()),
-                &mut *workspace,
-                &mut result,
-            )
+        // SAFETY: the options are a plain struct the call fills.
+        unsafe { native::nc_ik_options_default(&mut options) };
+        options.position_only = i32::from(request.quaternion_xyzw.is_none());
+        let model = with_tool(collision.model, tool);
+        let mut solve = |count: usize| {
+            // SAFETY: the scene borrows `shapes`, `pairs` and the hull vertices in `collision`,
+            // which all outlive the call, as does `motion`. The workspace and result are
+            // distinct per call, and `count` is within `seeds`.
+            unsafe {
+                native::nc_ik_solve_clear(
+                    &model,
+                    target,
+                    seeds.as_ptr(),
+                    count as u32,
+                    &options,
+                    &scene,
+                    motion.as_ref().map_or(std::ptr::null(), |(model, _)| model),
+                    motion
+                        .as_ref()
+                        .map_or(std::ptr::null(), |(_, start)| start.as_ptr()),
+                    &mut *workspace,
+                    &mut result,
+                )
+            }
+        };
+        // Among clear solutions the core prefers the one farthest from joint limits, which
+        // can be far from where the arm stands. A caller that said where it stands gets the
+        // solution from that configuration if it is clear, and the wider search only if not.
+        let near = request.seed.is_some() || request.start.is_some();
+        let outcome = match near.then(|| solve(1)) {
+            Some(native::NC_CLEAR_FOUND) => native::NC_CLEAR_FOUND,
+            _ => solve(seeds.len()),
         };
         let status = match outcome {
             native::NC_CLEAR_FOUND => SolveStatus::Converged,
@@ -722,8 +825,6 @@ impl Model {
     }
 }
 
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct SolveRequest {
     position_m: [f64; 3],
     quaternion_xyzw: Option<[f64; 4]>,
@@ -731,13 +832,13 @@ pub struct SolveRequest {
     /// Current joint positions. Requests a check of the motion from here.
     start: Option<Vec<f64>>,
     avoid: Option<Avoid>,
+    /// The target point in the tip link's frame, instead of the link's origin.
+    tool_offset_m: Option<[f64; 3]>,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq)]
 enum Avoid {
     None,
-    #[serde(rename = "self")]
     SelfOnly,
     SelfAndTable,
 }
@@ -774,8 +875,7 @@ impl SolveRequest {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum SolveStatus {
     Converged,
     /// Solutions exist, but none was certified clear.
@@ -784,7 +884,6 @@ pub enum SolveStatus {
     NumericFailure,
 }
 
-#[derive(Serialize)]
 pub struct SolveResponse {
     model_id: &'static str,
     status: SolveStatus,
@@ -807,6 +906,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn serves_each_model_on_the_web_as_the_solver_holds_it() {
+        let public = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../clients/station-viewer/public");
+        for entry in &BUILTINS {
+            let read = |path: &str| {
+                std::fs::read_to_string(public.join(path.trim_start_matches('/')))
+                    .unwrap_or_else(|error| panic!("{path}: {error}"))
+            };
+            assert_eq!(read(entry.web_path), entry.urdf, "{}", entry.id);
+            let shapes = read(&entry.collision_web_path());
+            assert_eq!(Some(shapes.as_str()), entry.collision, "{}", entry.id);
+        }
+    }
+
+    #[test]
     fn preloads_all_builtin_chains_and_solves_known_positions() {
         let catalogue = Catalogue::load().unwrap();
         let models = [
@@ -815,6 +929,7 @@ mod tests {
             ("nc-lamp", 5),
             ("so101-follower", 5),
             ("so101-leader", 5),
+            ("so101-pgripper-follower", 5),
         ];
         assert_eq!(catalogue.models().count(), models.len());
         for (id, count) in models {
@@ -837,10 +952,58 @@ mod tests {
                     seed: Some(q[..count].to_vec()),
                     start: None,
                     avoid: Some(Avoid::None),
+                    tool_offset_m: None,
                 })
                 .unwrap();
             assert_eq!(result.status, SolveStatus::Converged, "{id}");
             assert_eq!(result.joints.unwrap(), q[..count], "{id}");
+        }
+    }
+
+    #[test]
+    fn solves_for_a_point_offset_from_the_tip_link() {
+        let catalogue = Catalogue::load().unwrap();
+        let model = catalogue.get("elrobot-follower").unwrap();
+        let jaw_tips = [0.0018, 0.104, 0.0003];
+        let mut q = [0.; MAX_JOINTS];
+        for (value, joint) in q.iter_mut().zip(&model.info.joints) {
+            *value = f64::midpoint(joint.lower, joint.upper);
+        }
+        let pose_of = |model: &native::nc_model| {
+            let mut workspace = native::nc_ik_workspace::default();
+            // SAFETY: the model, complete joint array, and output workspace are distinct.
+            assert_ne!(
+                unsafe { native::nc_fk(model, q.as_ptr(), &mut workspace) },
+                0
+            );
+            workspace.end
+        };
+        let (link, tips) = (
+            pose_of(&model.native),
+            pose_of(&with_tool(model.native, jaw_tips)),
+        );
+        let apart = (0..3).map(|i| (tips.p[i] - link.p[i]).powi(2)).sum::<f64>();
+        assert!((apart.sqrt() - 0.104).abs() < 1e-3);
+        assert_eq!(tips.r, link.r);
+
+        let request = |tool_offset_m| SolveRequest {
+            position_m: tips.p,
+            quaternion_xyzw: None,
+            seed: Some(q[..7].to_vec()),
+            start: None,
+            avoid: Some(Avoid::None),
+            tool_offset_m,
+        };
+        let result = model.solve(request(Some(jaw_tips))).unwrap();
+        assert_eq!(result.status, SolveStatus::Converged);
+        assert_eq!(result.joints.unwrap(), q[..7]);
+        // The same target for the link origin needs another configuration.
+        let moved = model.solve(request(None)).unwrap();
+        assert_ne!(moved.joints.unwrap_or_default(), q[..7]);
+
+        for far in [[0., 1.5, 0.], [f64::NAN, 0., 0.]] {
+            let error = model.solve(request(Some(far))).err().unwrap();
+            assert_eq!(error.to_string(), "tool_offset_m must be within 1 m");
         }
     }
 
@@ -863,6 +1026,7 @@ mod tests {
                 seed: Some(q[..7].to_vec()),
                 start: None,
                 avoid,
+                tool_offset_m: None,
             };
             (workspace.end.p, model.solve(request).unwrap())
         };
@@ -894,6 +1058,32 @@ mod tests {
             assert!(!free.collision_checked);
         }
         assert!(below > 0);
+    }
+
+    #[test]
+    fn stays_with_a_clear_solution_near_the_start() {
+        // Recorded on an arm: two joints stand near their limits, and the start already
+        // reaches the target. The zero seed's solution is farther from every limit.
+        let start = vec![-0.05, -1.565, -0.214, 1.692, 0.077, 0.221, -2.952];
+        let catalogue = Catalogue::load().unwrap();
+        let model = catalogue.get("elrobot-follower").unwrap();
+        for (seed, from) in [(None, Some(start.clone())), (Some(start.clone()), None)] {
+            let response = model
+                .solve(SolveRequest {
+                    position_m: [0.002, 0.089, 0.121],
+                    quaternion_xyzw: None,
+                    seed,
+                    start: from,
+                    avoid: None,
+                    tool_offset_m: None,
+                })
+                .unwrap();
+            assert_eq!(response.status, SolveStatus::Converged);
+            assert!(response.collision_checked);
+            for (joint, was) in response.joints.unwrap().iter().zip(&start) {
+                assert!((joint - was).abs() < 0.05, "{joint} moved from {was}");
+            }
+        }
     }
 
     #[test]
@@ -946,6 +1136,7 @@ mod tests {
                     seed: None,
                     start: Some(start[..7].to_vec()),
                     avoid: None,
+                    tool_offset_m: None,
                 })
                 .unwrap();
             assert!(result.path_checked);
@@ -982,30 +1173,29 @@ mod tests {
                 seed: None,
                 start: Some(start),
                 avoid,
+                tool_offset_m: None,
             };
             assert!(catalogue.get(id).unwrap().solve(request).is_err());
         }
     }
 
     #[test]
-    fn refuses_collision_checks_without_shapes() {
+    fn checks_every_builtin_model_for_collisions() {
         let catalogue = Catalogue::load().unwrap();
-        let request = SolveRequest {
-            position_m: [0.2, 0., 0.2],
-            quaternion_xyzw: None,
-            seed: None,
-            start: None,
-            avoid: Some(Avoid::SelfAndTable),
-        };
-        assert!(catalogue.get("nc-lamp").unwrap().solve(request).is_err());
+        for model in catalogue.models() {
+            assert!(model.info.collision_checked, "{}", model.info.id);
+        }
     }
 
     #[test]
     fn folds_fixed_transforms_in_urdf_order() {
         let entry = Builtin {
             id: "fixture",
+            web_path: "",
             base_link: "base",
             tip_link: "tip",
+            tip_point: [0.; 3],
+            comment: "",
             urdf: r#"<robot name="fixture">
                 <link name="base"/>
                 <link name="slide"/>
@@ -1034,9 +1224,19 @@ mod tests {
                 seed: Some(vec![0.]),
                 start: None,
                 avoid: None,
+                tool_offset_m: None,
             })
             .unwrap();
         assert_eq!(result.status, SolveStatus::Converged);
         assert!((result.joints.unwrap()[0] - 0.25).abs() <= 0.003);
+        let checked = SolveRequest {
+            position_m: [0., 2.75, 3.],
+            quaternion_xyzw: None,
+            seed: None,
+            start: None,
+            avoid: Some(Avoid::SelfAndTable),
+            tool_offset_m: None,
+        };
+        assert!(model.solve(checked).is_err(), "no shapes to check against");
     }
 }

@@ -1,7 +1,8 @@
-"""Inspect the budget trace's parsed inductive definition without modifying it.
+"""Inspect the core's parsed inductive definitions without modifying them.
 
-This checks the two constructor shapes and positive recursion, plus rejection
-controls. It is not a WP proof of the C loop or a theorem about ideal FK.
+This checks the budget trace's two constructor shapes and positive recursion, the
+shape of the motion check's travel trace, and that the core has no other inductive
+definition, plus rejection controls. It is not a WP proof of the C loop or a theorem about ideal FK.
 """
 
 import argparse
@@ -21,11 +22,41 @@ def sha(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
+def check_travel(definition):
+    """The motion check's trace: one base case, and one step whose only recursion is a premise."""
+    assert len(definition["cases"]) == 2
+    base, joint = definition["cases"]
+    for case in (base, joint):
+        assert case["labels"] == 1 and case["type_parameters"] == 0
+    assert base["name"] == "travel_base" and base["premise_conjuncts"] == []
+    assert base["self_premises"] == 0 and base["conclusion_is_self_application"]
+    assert base["conclusion"] == (
+        "travel_trace{L}(m, start, goal, far, seed, far, seed, 0, 0)"
+    )
+    assert joint["name"] == "travel_joint"
+    assert joint["premise_conjuncts"] == ["0 ≤ j", "j < far"]
+    # The parser reports this case as one implication chain. Its first link is the trace one
+    # joint further out, its last is the conclusion, and no link between mentions the trace.
+    chain = [" ".join(link.split()) for link in joint["conclusion"].split("⇒")]
+    assert len(chain) == 6
+    assert chain[0] == (
+        "travel_trace{L}(m, start, goal, far, seed, j + 1, old_reach, old_rate, old_drift)"
+    )
+    assert (
+        chain[-1] == "travel_trace{L}(m, start, goal, far, seed, j, reach, rate, drift)"
+    )
+    assert not any("travel_trace" in link for link in chain[1:-1])
+
+
 def check_inductive(data, core):
-    assert len(data["declarations"]) == 1
-    definition = data["declarations"][0]
-    assert definition["name"] == "budget_trace_chain"
-    assert Path(definition["file"]) == core / "src/nc_internal.h"
+    # Every inductive definition in the core is listed here, so a new one cannot arrive unseen.
+    found = {definition["name"]: definition for definition in data["declarations"]}
+    assert len(found) == len(data["declarations"])
+    assert sorted(found) == ["budget_trace_chain", "travel_trace"]
+    for definition in found.values():
+        assert Path(definition["file"]) == core / "src/nc_internal.h"
+    check_travel(found["travel_trace"])
+    definition = found["budget_trace_chain"]
     assert len(definition["cases"]) == 2
     empty, append = definition["cases"]
     for case in (empty, append):
@@ -114,15 +145,38 @@ def main():
     data = json.loads(raw.read_text())
     check_inductive(data, core)
     controls = {}
-    for name in ("missing_origin", "skipped_index", "negative_recursion"):
+
+    def by_name(changed, name):
+        return next(d for d in changed["declarations"] if d["name"] == name)
+
+    for name in (
+        "missing_origin",
+        "skipped_index",
+        "negative_recursion",
+        "unlisted_inductive",
+        "travel_skips_a_joint",
+        "travel_recursion_in_a_bound",
+    ):
         changed = copy.deepcopy(data)
-        case = changed["declarations"][0]["cases"][1]
+        case = by_name(changed, "budget_trace_chain")["cases"][1]
+        travel = by_name(changed, "travel_trace")["cases"][1]
         if name == "missing_origin":
             case["premise_conjuncts"].pop(4)
         elif name == "skipped_index":
             case["conclusion"] = "budget_trace_chain{L}(model, q, n + 2, after)"
-        else:
+        elif name == "negative_recursion":
             case["direct_self_premises"] = 0
+        elif name == "unlisted_inductive":
+            changed["declarations"].append(
+                {**by_name(changed, "travel_trace"), "name": "other"}
+            )
+        elif name == "travel_skips_a_joint":
+            travel["conclusion"] = travel["conclusion"].replace("j + 1", "j + 2")
+        else:
+            travel["conclusion"] = travel["conclusion"].replace(
+                "≤ reach",
+                "≤ reach ∧ travel_trace{L}(m, start, goal, far, seed, j, 0, 0, 0)",
+            )
         try:
             check_inductive(changed, core)
         except AssertionError:
@@ -147,7 +201,7 @@ def main():
     }
     (build / "report.json").write_text(json.dumps(report, indent=2) + "\n")
     print(
-        "Budget trace definition: two constructors and three rejection controls passed"
+        "Inductive definitions: budget trace, travel trace, and six rejection controls passed"
     )
 
 

@@ -1,9 +1,16 @@
-"""Exercise Station IK against every tracked URDF with independent forward kinematics."""
+"""Exercise Station IK over its queues against every tracked URDF, with independent FK.
+
+The descriptions in NOT_SOLVED are left out by name, each with its reason. A
+new URDF is therefore either a model the Station solves or an entry there.
+"""
 
 import argparse
+import asyncio
 import json
+import logging
 import socket
 import subprocess
+import sys
 import time
 import xml.etree.ElementTree as ET
 from collections import Counter, defaultdict
@@ -12,9 +19,13 @@ from math import acos, cos, dist, isfinite, pi, sin, sqrt
 from pathlib import Path
 from random import Random
 from tempfile import TemporaryDirectory
-from urllib.request import Request, urlopen
 
 ROOT = Path(__file__).resolve().parents[5]
+sys.path[:0] = [str(ROOT), str(ROOT / "software/station/shared")]
+
+from station_py import new_kinematics, new_station_client, read_models  # noqa: E402
+from target.gen_python.protobuf.station import kinematics  # noqa: E402
+
 SEED = 891639
 CASES = 16
 DEFAULT_MINIMUM = {
@@ -23,6 +34,7 @@ DEFAULT_MINIMUM = {
     "nc-lamp": (16, 13),
     "so101-follower": (15, 14),
     "so101-leader": (15, 14),
+    "so101-pgripper-follower": (15, 14),
 }
 
 
@@ -109,6 +121,10 @@ def chain_for(xml, model):
         chain.append(joint)
         link = joint.find("parent").get("link")
     chain.reverse()
+    # The point a target places is a fixed step from the tip link.
+    point = ET.Element("joint", type="fixed")
+    ET.SubElement(point, "origin", xyz=" ".join(map(repr, model["tip_point_m"])))
+    chain.append(point)
     active = [joint for joint in chain if joint.get("type") != "fixed"]
     actual = [
         {
@@ -123,20 +139,99 @@ def chain_for(xml, model):
     return chain
 
 
-def get_json(url, payload=None):
-    if payload is None:
-        request = url
-    else:
-        request = Request(
-            url,
-            data=json.dumps(payload).encode(),
-            headers={"Content-Type": "application/json"},
+STATUS = {
+    kinematics.Status.S_CONVERGED: "converged",
+    kinematics.Status.S_COLLISION: "collision",
+    kinematics.Status.S_NO_CONVERGENCE: "no_convergence",
+    kinematics.Status.S_NUMERIC_FAILURE: "numeric_failure",
+    kinematics.Status.S_REJECTED: "rejected",
+    kinematics.Status.S_BUSY: "busy",
+}
+AVOID = {
+    None: kinematics.Avoid.A_DEFAULT,
+    "none": kinematics.Avoid.A_NONE,
+    "self": kinematics.Avoid.A_SELF,
+    "self_and_table": kinematics.Avoid.A_SELF_AND_TABLE,
+}
+KIND = {
+    kinematics.JointKind.JK_REVOLUTE: "revolute",
+    kinematics.JointKind.JK_PRISMATIC: "prismatic",
+}
+
+
+class Ik:
+    """Blocking calls to the station_py kinematics helpers, with results as dictionaries."""
+
+    def __init__(self, address):
+        self.loop = asyncio.new_event_loop()
+        self.client = self.run(new_station_client(address, logging.getLogger("ik")))
+        self.helper = self.run(new_kinematics(self.client))
+
+    def run(self, work):
+        return self.loop.run_until_complete(work)
+
+    def close(self):
+        tasks = asyncio.all_tasks(self.loop)
+        for task in tasks:
+            task.cancel()
+        self.run(asyncio.gather(*tasks, return_exceptions=True))
+        self.loop.close()
+
+    def models(self):
+        return [
+            {
+                "id": model.get_id(),
+                "name": model.get_name(),
+                "base_link": model.get_base_link(),
+                "tip_link": model.get_tip_link(),
+                "tip_point_m": list(model.get_tip_point_m()),
+                "collision_checked": model.get_collision_checked(),
+                "urdf": model.get_urdf().encode(),
+                "joints": [
+                    {
+                        "name": joint.get_name(),
+                        "kind": KIND[joint.get_kind()],
+                        "lower": joint.get_lower(),
+                        "upper": joint.get_upper(),
+                    }
+                    for joint in model.get_joints()
+                ],
+            }
+            for model in self.run(read_models(self.client)).values()
+        ]
+
+    def solve(self, model_id, payload):
+        result = self.run(
+            self.helper.solve(
+                model_id,
+                payload["position_m"],
+                quaternion_xyzw=payload.get("quaternion_xyzw"),
+                seed=payload.get("seed"),
+                start=payload.get("start"),
+                avoid=AVOID[payload.get("avoid")],
+                tool_offset_m=payload.get("tool_offset_m"),
+                timeout=30.0,
+            )
         )
-    with urlopen(request, timeout=5) as response:
-        return json.load(response)
+        status = STATUS[result.get_status()]
+        return {
+            "model_id": result.get_model_id(),
+            "status": status,
+            "error": result.get_error(),
+            "joints": result.get_joints() if status == "converged" else None,
+            "collision_checked": result.get_collision_checked(),
+            "path_checked": result.get_path_checked(),
+            "collision": result.get_collision(),
+        }
 
 
-def exercise(base):
+# Tracked descriptions the Station does not solve inverse kinematics for.
+NOT_SOLVED = {
+    "software/station/clients/station-viewer/public/devices/yahboom-dogzilla-lite/lite3.urdf": "a quadruped: four legs from one body, so no one chain and tip for the solver",
+}
+
+
+def exercise(ik):
     tracked = (
         subprocess.check_output(
             ["git", "ls-files", "-z", "--", "*.urdf", "*.urdf.xml"], cwd=ROOT
@@ -145,17 +240,19 @@ def exercise(base):
         .rstrip("\0")
         .split("\0")
     )
+    assert NOT_SOLVED.keys() <= set(tracked)
     files_by_digest = defaultdict(list)
     for path in tracked:
+        if path in NOT_SOLVED:
+            continue
         files_by_digest[sha256((ROOT / path).read_bytes()).hexdigest()].append(path)
-    models = get_json(base)
+    models = ik.models()
     assert len(models) == len(files_by_digest)
     assert {model["id"] for model in models} == DEFAULT_MINIMUM.keys()
     results, distributed = {}, set()
     for model in models:
         key = model["id"]
-        with urlopen(f"{base}/{key}/urdf", timeout=5) as response:
-            xml = response.read()
+        xml = model["urdf"]
         digest = sha256(xml).hexdigest()
         assert digest in files_by_digest and digest not in distributed
         distributed.add(digest)
@@ -187,7 +284,7 @@ def exercise(base):
                     payload["seed"] = seed
                 if full:
                     payload["quaternion_xyzw"] = orientation
-                result = get_json(f"{base}/{key}/solve", payload)
+                result = ik.solve(key, payload)
                 assert result["model_id"] == key
                 status = result["status"]
                 modes[mode][status] += 1
@@ -255,18 +352,17 @@ def exercise(base):
     return results
 
 
-def exercise_collision(base):
+def exercise_collision(ik):
     """A pose below the table is reachable but must not be returned by default."""
-    model = next(m for m in get_json(base) if m["id"] == "elrobot-follower")
+    model = next(m for m in ik.models() if m["id"] == "elrobot-follower")
     assert model["collision_checked"]
-    with urlopen(f"{base}/elrobot-follower/urdf", timeout=5) as response:
-        chain = chain_for(response.read(), model)
-    url = f"{base}/elrobot-follower/solve"
+    chain = chain_for(model["urdf"], model)
+    url = "elrobot-follower"
     home = [0.0] * len(model["joints"])
-    result = get_json(url, {"position_m": forward(chain, home)[0]})
+    result = ik.solve(url, {"position_m": forward(chain, home)[0]})
     assert result["status"] == "converged" and result["collision_checked"], result
     assert not result["path_checked"], result
-    result = get_json(url, {"position_m": forward(chain, home)[0], "start": home})
+    result = ik.solve(url, {"position_m": forward(chain, home)[0], "start": home})
     assert result["status"] == "converged" and result["path_checked"], result
     rng = Random(SEED)
     for _ in range(1000):
@@ -276,11 +372,43 @@ def exercise_collision(base):
             break
     else:
         raise AssertionError("no pose below the table")
-    result = get_json(url, {"position_m": position, "seed": low})
+    result = ik.solve(url, {"position_m": position, "seed": low})
     assert result["status"] != "converged" and result["joints"] is None, result
-    result = get_json(url, {"position_m": position, "seed": low, "avoid": "none"})
+    result = ik.solve(url, {"position_m": position, "seed": low, "avoid": "none"})
     assert result["status"] == "converged", result
     assert not result["collision_checked"], result
+
+
+def exercise_tool(ik):
+    """A target for the jaw tips is reached by the jaw tips, checked with independent FK."""
+    model = next(m for m in ik.models() if m["id"] == "elrobot-follower")
+    chain = chain_for(model["urdf"], model)
+    jaw_tips = (0.0018, 0.104, 0.0003)
+    rng = Random(SEED)
+    for full in (False, True):
+        for _ in range(CASES):
+            witness = [
+                rng.uniform(
+                    j["lower"] + 0.1 * (j["upper"] - j["lower"]),
+                    j["upper"] - 0.1 * (j["upper"] - j["lower"]),
+                )
+                for j in model["joints"]
+            ]
+            link, orientation = forward(chain, witness)
+            target = [a + b for a, b in zip(link, rotate(orientation, jaw_tips))]
+            payload = {
+                "position_m": target,
+                "seed": witness,
+                "avoid": "none",
+                "tool_offset_m": jaw_tips,
+            }
+            if full:
+                payload["quaternion_xyzw"] = orientation
+            result = ik.solve("elrobot-follower", payload)
+            assert result["status"] == "converged", result
+            link, orientation = forward(chain, result["joints"])
+            reached = [a + b for a, b in zip(link, rotate(orientation, jaw_tips))]
+            assert dist(target, reached) <= 0.003 + 1e-12, (target, reached)
 
 
 def main():
@@ -302,24 +430,21 @@ def main():
                     str(station),
                     "--config",
                     str(config),
-                    "--web",
+                    "--tcp",
                     f"127.0.0.1:{port}",
                     "--normfs-base-folder",
                     str(sandbox / "data"),
-                    "--normfs-persistence-mode",
-                    "memory-only",
                 ],
                 cwd=sandbox,
                 stdout=log,
                 stderr=subprocess.STDOUT,
             )
             try:
-                base = f"http://127.0.0.1:{port}/api/ik/models"
-                for _ in range(60):
+                for _ in range(100):
                     if proc.poll() is not None:
                         break
                     try:
-                        get_json(base)
+                        socket.create_connection(("127.0.0.1", port), 1).close()
                     except OSError:
                         time.sleep(0.1)
                     else:
@@ -330,8 +455,16 @@ def main():
                 if proc.poll() is not None:
                     log.seek(0)
                     raise RuntimeError(log.read())
-                results = exercise(base)
-                exercise_collision(base)
+                ik = Ik(f"127.0.0.1:{port}")
+                results = exercise(ik)
+                exercise_collision(ik)
+                exercise_tool(ik)
+                rejected = ik.solve(
+                    "nc-lamp", {"position_m": [0.0] * 3, "seed": [0.0] * 2}
+                )
+                assert rejected["status"] == "rejected", rejected
+                assert rejected["error"] == "seed must have 5 values", rejected
+                ik.close()
             finally:
                 if proc.poll() is None:
                     proc.terminate()

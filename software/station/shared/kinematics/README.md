@@ -8,8 +8,63 @@ Station and is currently an experimental standalone library.
 [verification status table](#verification-status) below; detailed progress is
 recorded in [research/status.json](research/status.json).
 
-[⚡ Performance](#measured-ik-performance) · [🛠️ Build and test](#build-and-test) ·
+[🤝 Using the solver](#using-the-solver) · [⚡ Performance](#measured-ik-performance) · [🛠️ Build and test](#build-and-test) ·
 [🧭 Geometry and paths](#geometry-and-paths) · [🔬 Proof status](#verification-status)
+
+<a id="using-the-solver"></a>
+
+## 🤝 Using the solver
+
+For AI agents and people deciding how to call this code. There are two ways in, and
+most callers want the first.
+
+| You want | Use | Read |
+| --- | --- | --- |
+| Joint positions for a built-in robot, from any process or machine | Station's queues | [station_py README](../station_py/README.md) |
+| The solver inside your own C or Rust program, with your own model | This library | The rest of this file |
+
+**Through Station.** Station loads the built-in URDFs, owns the collision shapes
+and answers `STC_KINEMATICS_COMMAND` commands with one result each. You send a
+target and get joints back; you do not build models or scenes. The messages are in
+[kinematics.proto](../../../../protobufs/station/kinematics.proto), and the
+[Station README](../../bin/station/README.md#inverse-kinematics-queues) describes
+the queues.
+
+**Directly from C.** Pick the entry point by what must be guaranteed:
+
+| Function | Header | Returns a solution that |
+| --- | --- | --- |
+| `nc_ik_solve` | [nc_ik.h](include/nc_ik.h) | Reaches the target within the tolerances. No collision check |
+| `nc_ik_solve_clear` | [nc_clear.h](include/nc_clear.h) | Also passes `nc_scene_check` for the pairs you list, chosen from up to 11 seeds |
+| `nc_ik_solve_clear` with `motion_model` and `start` | [nc_clear.h](include/nc_clear.h) | Also has a straight joint-space motion from `start` that `nc_motion_check` certifies clear |
+
+Rules that callers get wrong:
+
+- **You supply everything.** The library has no URDF parser, no shapes and no pair
+  list of its own. Fold fixed joints into origins, reduce mimic joints, and list
+  every pair you want checked. Pairs you leave out are not checked.
+- **A status is the only result.** Read joints only after `NC_IK_CONVERGED` or
+  `NC_CLEAR_FOUND`. `NC_IK_NO_CONVERGENCE` does not prove a target unreachable, and
+  an indeterminate collision status is not clearance.
+- **`CLEAR` covers the listed pairs at that configuration, or along that one
+  motion.** The motion is the straight line in joint space with all joints moving
+  in proportion. Another trajectory between the same endpoints is not covered.
+- **The motion model may differ from the solving model.** Station widens its joint
+  limits to include a measured start that lies just outside the limits used for
+  solutions.
+- **Workspaces are scratch memory, one per thread.** `nc_clear_workspace` is
+  large; allocate it on the heap or statically, not on a small stack.
+- **The tip is part of the model.** To solve for a tool point, compose the offset
+  into `model.tip`. Collision shapes do not depend on it.
+
+[kinematics.rs](../../bin/station/src/kinematics.rs) in Station is a complete
+caller: it builds models from URDF, sets up the scene and pairs, and calls all
+three variants.
+
+Which of these guarantees are proved, and which are only tested, is in the
+[verification status table](#verification-status). At present the top-level
+functions `nc_ik_solve`, `nc_motion_check` and `nc_ik_solve_clear` are tested but
+have no proved contract.
 
 <a id="measured-ik-performance"></a>
 
@@ -292,7 +347,7 @@ verified. 🟡 means partial or conditional coverage; 🚧 means work in progres
 | Shape projection bounds | ✅ Contracts proved | **1,185 obligations** in 19 functions cover an upper bound for boxes, cylinders, spheres, capsules, and convex meshes. The bound includes rounding, rotation, and position allowances. The contract states the scalar inequalities used by [ProjectionLayout.lean](research/math/ProjectionLayout.lean). CI rejects a mutation that drops the pose allowance. |
 | Separation certificate | ✅ Contract proved | **160 obligations** cover opposite projections of two validated shapes. The check succeeds only when their upper bounds have a negative sum. CI rejects a mutation that accepts a positive sum. |
 | Pair collision decision | ✅ Contract proved | **186 obligations** in three functions and **seven pose lemmas** cover `nc_shapes_collide`. `CLEAR` is returned only with a separation certificate. [CollisionPair.lean](research/math/CollisionPair.lean) proves that the certificate separates the ideal shapes, each placed at the closest proper rotation to its stored matrix. A [source audit](research/check_collision_math_interface.py) compares the C and Lean definitions. `HIT` is a rounded search result without a proof of ideal overlap. |
-| Scene collision decision (`nc_scene_check`) | 🟡 Proved with recorded callee proofs | **1,003 obligations** in seven functions and **55 lemmas** show that `CLEAR` is returned only when every listed pair has a separation certificate for the link poses of the same call. [CollisionScene.lean](research/math/CollisionScene.lean) proves that the ideal shapes of every listed pair are then disjoint at that configuration. The [replay](research/check_scene.py) rejects three broken versions. It relies on the FK and error-budget contracts above, whose proofs are recorded local runs. Pairs that are not listed, motion between configurations, and `HIT` are not covered. |
+| Scene collision decision (`nc_scene_check`) | 🟡 Proved; callee replays are separate | **1,167 obligations** in seven functions and their lemmas show that `CLEAR` is returned only when every listed pair has valid shapes and a separation certificate for the link poses of the same call. [CollisionScene.lean](research/math/CollisionScene.lean) proves that the ideal shapes of every listed pair are then disjoint at that configuration. The [replay](research/check_scene.py) rejects four broken versions. It relies on the FK and error-budget contracts, which [check_fk_budget.py](research/check_fk_budget.py) replays (4,183 obligations, about two hours, not in CI). Pairs that are not listed, motion between configurations, and `HIT` are not covered. |
 | Path step planning and interpolation | ✅ Helper contracts proved | The step planner checks binary64 spacing and returns a budget failure if its final grid does not fit. The sampler copies endpoints, follows the binary64 formula for interior samples, and preserves initialization of data the caller has already initialized. **214** obligations for step planning and **114** for sampling. CI [replays both functions and the two subdivision lemmas](research/check_path_sampling.py). |
 | Swept motion mathematics | ✅ Lean theorems proved | **10 theorems** bound ideal revolute and prismatic point motion, compose per-joint bounds, and prove separation across the whole interval when the anchor gap exceeds projected travel. The C path checker still needs to compute and apply the motion bounds. See [MotionEnvelope.lean](research/math/MotionEnvelope.lean). |
 | Swept reach and ideal FK | ✅ Lean theorems proved | **20 theorems** relate the backwards reach and travel trace to the forward model, including attached shape offsets. The final C collision certificate is under verification. See [SweptChainTrace.lean](research/math/SweptChainTrace.lean). |
@@ -300,9 +355,9 @@ verified. 🟡 means partial or conditional coverage; 🚧 means work in progres
 | Whole-interval separation theorem | ✅ Lean theorem proved | A strictly positive separating gap at the goal, reduced by both shapes' maximum projected travel, separates the pair throughout the affine joint-space path. The theorem covers stationary and link-attached geometry. See [SweptCertificate.lean](research/math/SweptCertificate.lean). |
 | Row-major projection layout | ✅ Lean theorem proved | The scalar C inequalities for direction, Gram entries, support and radius yield the geometric projection witness once the goal-pose bounds are supplied. See [ProjectionLayout.lean](research/math/ProjectionLayout.lean). |
 | Scene pair coverage | ✅ Lean theorem proved | A certificate for every configured pair implies separation for all those pairs throughout the path. Pair indexes must be in range and distinct. No C function computes this path certificate yet. See [SweptScene.lean](research/math/SweptScene.lean). |
-| Collision-filtered IK (`nc_ik_solve_clear`) | ⬜ Not proved | Tries several seeds and returns the first ranked solution that `nc_scene_check` reports clear. Covered by tests. |
+| Collision-filtered IK (`nc_ik_solve_clear`) | 🟡 Goal choice proved | **621 obligations** in nine functions and their lemmas cover ranking and the choice among solved poses without a motion check. `NC_CLEAR_FOUND` then names a converged result whose listed pairs all have a separation certificate for exactly its joint values. The [replay](research/check_clear.py) rejects four broken versions. The function itself has no proved contract yet: `nc_ik_solve` and `nc_motion_check` have none. |
 | Certified motion method | ✅ Lean theorems proved | **26 theorems** show that intervals whose certified gap exceeds the bounded travel keep every listed pair disjoint from its release point to the goal, and bound the overlap before it. See [MotionCertificate.lean](research/math/MotionCertificate.lean). |
-| Motion check (`nc_motion_check`) | ⬜ C code not proved | Implements that method. Tests compare it with dense sampling and include three cases that the previous version wrongly reported clear. The [plan](research/motion-proof-plan.md) lists the remaining C proofs. |
+| Motion check (`nc_motion_check`) | 🟡 Helpers proved | Implements that method. **1,098 obligations** cover path sampling, the travel bound, the interval test, the search for an interval end, and the wrappers that place a shape and project a pair. A C predicate transcribes the Lean interval certificate by hand, and a proved lemma derives it from those facts. The [replay](research/check_motion.py) rejects 18 broken versions. `check_pair` and `nc_motion_check` have no proved contract yet, so nothing shows that the function establishes those facts together. Tests compare the check with dense sampling and include three cases that the previous version wrongly reported clear. The [plan](research/motion-proof-plan.md) lists the remaining C proofs. |
 | Sampled path check (`nc_path_check`) | ⬜ Not proved | Does not cover motion between samples; use `nc_motion_check` for that. Clear samples with nonempty collision-pair lists return `NC_PATH_INDETERMINATE`. |
 | Memory, initialization, IEEE arithmetic, and termination | 🟡 Component coverage | These checks are included in the closed C components. Coverage of the entire library is unfinished. |
 | Platform math library | 📌 Trusted assumptions | Bounds for external math functions are documented in [trusted-base.json](proof/trusted-base.json). Their platform implementations are not proved here. |
@@ -372,6 +427,30 @@ python3 software/station/shared/kinematics/research/check_acceptance_transport.p
 
 The replay checks 12 lemmas and one deliberately invalid statement. It verifies dependencies
 before using them and writes its report under `target/ik-c/research-acceptance-transport`.
+
+Every lemma is a hypothesis of every function proof, so each must be proved
+somewhere. One unguided run over all of them does not finish, and the full gate
+above still attempts exactly that. The lemma gate takes each lemma either from
+a replay script's passing report on the same sources or from a direct run over
+the lemmas no script covers, and fails on any lemma left over:
+
+```sh
+python3 software/station/shared/kinematics/proof/check_lemmas.py --build target/ik-c \
+  --evidence target/ik-c/fk-budget --evidence target/ik-c/scene-check
+```
+
+Name the build directory of every replay script that has run. Evidence binds a
+lemma by name and source hash; a script that proves a lemma in its own
+snapshot of the sources is trusted to state it unchanged. In CI this is the
+`proof (lemmas, strict subset)` job, which runs on the evidence of the three
+proof suites.
+
+The same job runs the strict subset, `proof/check.py --scope foundation
+--lemmas separate --evidence DIR ...`. One run over the whole subset exhausts
+the runner's memory, so a function that a replay script proved, for the
+current sources, is taken from that script's evidence and not rerun; the gate
+trusts the script's snapshot to keep the function's contract and code. Every
+other function of the subset is proved there, one process each.
 
 Replay the scene collision proof with:
 

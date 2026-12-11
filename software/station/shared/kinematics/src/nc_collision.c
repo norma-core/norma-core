@@ -119,25 +119,6 @@ static void triple(const double a[3], const double b[3], const double c[3], doub
         \is_finite(out[2]) && -1.3e29 <= out[2] <= 1.3e29; */
 }
 
-/*@ predicate shape_extent(double v) = \is_finite(v) && 0 <= v <= 1e6;
-    predicate shape_coordinate_vector{L}(double *v) =
-        \is_finite(v[0]) && -1e6 <= v[0] <= 1e6 &&
-        \is_finite(v[1]) && -1e6 <= v[1] <= 1e6 &&
-        \is_finite(v[2]) && -1e6 <= v[2] <= 1e6;
-    predicate shape_parameters_numeric{L}(nc_shape *s) =
-        ((s->kind == NC_SPHERE || s->kind == NC_CAPSULE) &&
-            shape_coordinate_vector(s->a+0) && shape_coordinate_vector(s->b+0) &&
-            shape_extent(s->radius)) ||
-        (s->kind == NC_BOX &&
-            (\forall integer j; 0 <= j < 3 ==> shape_extent(s->half_extents[j]))) ||
-        (s->kind == NC_CYLINDER && shape_extent(s->radius) && shape_extent(s->half_extents[2])) ||
-        (s->kind == NC_CONVEX &&
-            (\forall integer row; 0 <= row < s->mesh.vertex_count ==>
-                shape_coordinate_vector(s->mesh.vertices[row]+0)));
-    predicate shape_parameters_valid{L}(nc_shape *s) =
-        shape_parameters_numeric(s) &&
-        (s->kind == NC_CONVEX ==> readable_convex_vertices(s));
-*/
 /*@ requires s == \null || (\valid_read(s) && \initialized(s));
     requires s != \null && s->kind == NC_CONVEX &&
         s->mesh.vertices != \null && 1 <= s->mesh.vertex_count <= 65536 ==>
@@ -2646,11 +2627,15 @@ static inline int repeats_simplex_point(double (*simplex)[3], uint32_t count, co
         double distance = 0.0;
         distance = simplex_point_distance(point, simplex[i]);
         if (distance <= epsilon) {
+            /*@ assert prior_point_close_square:
+            (real)distance*distance <= (real)epsilon*epsilon; */
             /*@ assert prior_point_close_bound:
             (1-1e-15)*repeated_point_squared_distance((double*)point,simplex[i]+0) <=
               (real)epsilon*epsilon + 1e-321; */
             return 1;
         }
+        /*@ assert prior_point_far_square:
+          (real)epsilon*epsilon < (real)distance*distance; */
         /*@ assert prior_point_far_bound:
           (real)epsilon*epsilon <
             (1+1e-15)*repeated_point_squared_distance((double*)point,simplex[i]+0) + 1e-321; */
@@ -3124,6 +3109,9 @@ decide_collision_pair(const nc_shape *a, const nc_pose *ta, const nc_shape *b, c
     ensures pair_clear_certified: \result == NC_COLLISION_CLEAR ==>
         pair_separated((nc_shape*)a,(nc_pose*)ta,(nc_shape*)b,(nc_pose*)tb,
             a_rotation,a_position,b_rotation,b_position);
+    ensures pair_clear_vertices: \result == NC_COLLISION_CLEAR ==>
+        (a->kind == NC_CONVEX ==> a->mesh.vertices != \null && 1 <= a->mesh.vertex_count <= 65536) &&
+        (b->kind == NC_CONVEX ==> b->mesh.vertices != \null && 1 <= b->mesh.vertex_count <= 65536);
 */
 static nc_collision_status shapes_collide_with_budget(const nc_shape *a, const nc_pose *ta,
                                                       const nc_shape *b, const nc_pose *tb,
@@ -3476,6 +3464,12 @@ static nc_collision_status place_scene_shape(const nc_model *m, const nc_shape *
       scene_operand{B}(s,g);
     }
 */
+/*@ lemma scene_shape_numeric_kept{A,B}: \forall nc_shape *s;
+      shape_parameters_numeric{A}(s) && search_shape_cells{A,B}(s) ==>
+      shape_parameters_numeric{B}(s);
+    lemma scene_shape_valid_kept{A,B}: \forall nc_shape *s;
+      shape_parameters_valid{A}(s) && search_shape_cells{A,B}(s) ==> shape_parameters_valid{B}(s);
+*/
 /*@ requires scene_chain((nc_model*)m,(double*)q,(nc_ik_workspace*)w);
     requires scene_operand((nc_shape*)a,g) && scene_operand((nc_shape*)b,g);
     requires scene_buffers((nc_model*)m,(double*)q,(nc_ik_workspace*)w,g);
@@ -3486,6 +3480,8 @@ static nc_collision_status place_scene_shape(const nc_model *m, const nc_shape *
         \result == NC_COLLISION_INDETERMINATE;
     ensures scene_pair_clear: \result == NC_COLLISION_CLEAR ==>
         shapes_certified{Pre}((nc_model*)m,(double*)q,(nc_ik_workspace*)w,(nc_shape*)a,(nc_shape*)b);
+    ensures scene_pair_shapes: \result == NC_COLLISION_CLEAR ==>
+        shape_parameters_valid{Pre}((nc_shape*)a) && shape_parameters_valid{Pre}((nc_shape*)b);
 */
 static nc_collision_status check_scene_pair(const nc_model *m, const nc_shape *a, const nc_shape *b,
                                             const double *q, const nc_ik_workspace *w,
@@ -3538,6 +3534,8 @@ static nc_collision_status check_scene_pair(const nc_model *m, const nc_shape *a
     /*@ assert checked_second: scene_shape_layout{Pre,Here}((nc_shape*)b); */
     /*@ assert pair_first_unchanged: scene_shape_kept{Here,Pre}((nc_shape*)a); */
     /*@ assert pair_second_unchanged: scene_shape_kept{Here,Pre}((nc_shape*)b); */
+    /*@ assert pair_shapes_valid:
+        shape_parameters_valid{Pre}((nc_shape*)a) && shape_parameters_valid{Pre}((nc_shape*)b); */
     /*@ assert pair_values_separated: pair_value_separated((nc_shape*)a,g->a,(nc_shape*)b,g->b,
         a_rotation,a_position,b_rotation,b_position); */
     /*@ assert pair_inputs_separated: pair_value_separated{Pre}((nc_shape*)a,\at(g->a,Here),
@@ -3637,6 +3635,10 @@ static nc_collision_status check_scene_pair(const nc_model *m, const nc_shape *a
     ensures scene_pairs_outside: \result == NC_COLLISION_CLEAR ==> scene_outside_kept{Pre,Post}(g) &&
         scene_indices_kept{Pre,Post}((nc_model*)m,(double*)q,(nc_ik_workspace*)w,(nc_scene*)scene) &&
         scene_chain_kept{Pre,Post}((nc_model*)m,(double*)q,(nc_ik_workspace*)w);
+    ensures scene_pairs_shapes: \result == NC_COLLISION_CLEAR ==>
+        (\forall integer j; 0 <= j < scene->pair_count ==>
+          shape_parameters_valid(&scene->shapes[scene->pairs[j].a]) &&
+          shape_parameters_valid(&scene->shapes[scene->pairs[j].b]));
 */
 static nc_collision_status check_scene_pairs(const nc_model *m, const nc_scene *scene,
                                              const double *q, const nc_ik_workspace *w,
@@ -3651,6 +3653,9 @@ static nc_collision_status check_scene_pairs(const nc_model *m, const nc_scene *
         loop invariant scene_prefix_shapes: \forall integer j; 0 <= j < i ==>
           shapes_certified{Pre}((nc_model*)m,(double*)q,(nc_ik_workspace*)w,
             \at(&scene->shapes[scene->pairs[j].a],Pre),\at(&scene->shapes[scene->pairs[j].b],Pre));
+        loop invariant scene_prefix_valid: \forall integer j; 0 <= j < i ==>
+          shape_parameters_valid{Pre}(\at(&scene->shapes[scene->pairs[j].a],Pre)) &&
+          shape_parameters_valid{Pre}(\at(&scene->shapes[scene->pairs[j].b],Pre));
         loop assigns i,*g;
         loop variant scene->pair_count - i;
     */
@@ -3677,6 +3682,9 @@ static nc_collision_status check_scene_pairs(const nc_model *m, const nc_scene *
             /*@ assert loop_shapes_clear: status == NC_COLLISION_CLEAR ==>
                 shapes_certified{Pre}((nc_model*)m,(double*)q,(nc_ik_workspace*)w,
                     (nc_shape*)first,(nc_shape*)second); */
+            /*@ assert loop_shapes_valid: status == NC_COLLISION_CLEAR ==>
+                shape_parameters_valid{Pre}((nc_shape*)first) &&
+                shape_parameters_valid{Pre}((nc_shape*)second); */
         }
         if (status != NC_COLLISION_CLEAR) {
             if (pair_index)
@@ -3706,6 +3714,12 @@ static nc_collision_status check_scene_pairs(const nc_model *m, const nc_scene *
     /*@ assert ended_certified: \forall integer j; 0 <= j < scene->pair_count ==>
         shapes_certified{Pre}((nc_model*)m,(double*)q,(nc_ik_workspace*)w,
             &scene->shapes[scene->pairs[j].a],&scene->shapes[scene->pairs[j].b]); */
+    /*@ assert ended_valid_input: \forall integer j; 0 <= j < scene->pair_count ==>
+        shape_parameters_valid{Pre}(&scene->shapes[scene->pairs[j].a]) &&
+        shape_parameters_valid{Pre}(&scene->shapes[scene->pairs[j].b]); */
+    /*@ assert ended_valid: \forall integer j; 0 <= j < scene->pair_count ==>
+        shape_parameters_valid(&scene->shapes[scene->pairs[j].a]) &&
+        shape_parameters_valid(&scene->shapes[scene->pairs[j].b]); */
     /*@ assert ended_count: \at(m->count,Pre) <= 16; */
     /*@ assert ended_pairs: \forall integer j; 0 <= j < scene->pair_count ==>
         scene_pair_certified((nc_model*)m,(double*)q,(nc_ik_workspace*)w,(nc_scene*)scene,j); */
@@ -3803,6 +3817,10 @@ static int place_scene_links(const nc_model *m, const double *q, nc_ik_workspace
     ensures placed_scene_pairs: \result == NC_COLLISION_CLEAR ==>
         (\forall integer j; 0 <= j < scene->pair_count ==>
           scene_pair_certified((nc_model*)m,(double*)q,kinematics,(nc_scene*)scene,j));
+    ensures placed_scene_shapes: \result == NC_COLLISION_CLEAR ==>
+        (\forall integer j; 0 <= j < scene->pair_count ==>
+          shape_parameters_valid(&scene->shapes[scene->pairs[j].a]) &&
+          shape_parameters_valid(&scene->shapes[scene->pairs[j].b]));
 */
 static nc_collision_status check_placed_scene(const nc_model *m, const nc_scene *scene,
                                               const double *q, nc_ik_workspace *kinematics,
@@ -3886,6 +3904,10 @@ static nc_collision_status check_placed_scene(const nc_model *m, const nc_scene 
     ensures scene_clear_pairs: \result == NC_COLLISION_CLEAR ==>
         (\forall integer j; 0 <= j < scene->pair_count ==>
           scene_pair_certified((nc_model*)m,(double*)q,kinematics,(nc_scene*)scene,j));
+    ensures scene_clear_shapes: \result == NC_COLLISION_CLEAR ==>
+        (\forall integer j; 0 <= j < scene->pair_count ==>
+          shape_parameters_valid(&scene->shapes[scene->pairs[j].a]) &&
+          shape_parameters_valid(&scene->shapes[scene->pairs[j].b]));
 */
 nc_collision_status nc_scene_check(const nc_model *m, const nc_scene *scene,
                                    const double q[NC_IK_MAX_DOF], nc_ik_workspace *kinematics,
@@ -3918,11 +3940,62 @@ nc_collision_status nc_scene_check(const nc_model *m, const nc_scene *scene,
     return status;
 }
 
+/*@ requires place_chain: scene_chain((nc_model*)m,(double*)q,(nc_ik_workspace*)w);
+    requires scene_local_pose((nc_shape*)s);
+    requires \valid(out) && \valid(allowance+(0..1)) && \separated(out,allowance+(0..1));
+    requires \separated(out,m) && \separated(out,q+(0..15)) && \separated(out,s) &&
+        \separated(out,w) && \separated(out,&__fc_errno);
+    terminates \true; exits \false;
+    assigns *out,allowance[0..1];
+    ensures place_status: \result == 0 || \result == 1;
+    ensures place_ready: \result == 1 ==>
+        \initialized(out) && \initialized(&allowance[0]) && \initialized(&allowance[1]);
+    ensures place_traced: \result == 1 ==>
+        scene_placement{Pre}((nc_model*)m,(double*)q,(nc_ik_workspace*)w,(nc_shape*)s,
+            \at(*out,Post),\at((real)allowance[0],Post),\at((real)allowance[1],Post));
+*/
 int nc_place_shape(const nc_model *m, const nc_shape *s, const double q[NC_IK_MAX_DOF],
                    const nc_ik_workspace *w, nc_pose *out, double allowance[2]) {
     return place_scene_shape(m, s, q, w, out, allowance) == NC_COLLISION_CLEAR;
 }
 
+/*@ requires \valid_read(ta) && \initialized(ta->r+(0..8)) && \initialized(ta->p+(0..2));
+    requires \valid_read(tb) && \initialized(tb->r+(0..8)) && \initialized(tb->p+(0..2));
+    requires pose_quality(ta) && pose_quality(tb);
+    requires \valid_read(ea+(0..1)) && \initialized(ea+(0..1));
+    requires \valid_read(eb+(0..1)) && \initialized(eb+(0..1));
+    requires \valid_read(d+(0..2)) && \initialized(d+(0..2)) && \separated(d+(..), &__fc_errno);
+    requires \is_finite(d[0]) && \is_finite(d[1]) && \is_finite(d[2]);
+    requires \valid_read(a) && \initialized(a) && shape_parameters_valid(a);
+    requires \valid_read(b) && \initialized(b) && shape_parameters_valid(b);
+    requires \separated(a, &__fc_errno) && \separated(b, &__fc_errno);
+    requires a->kind == NC_CONVEX ==> (\forall integer j; 0 <= j < a->mesh.vertex_count ==>
+        \separated(a->mesh.vertices[j]+(0..2), &__fc_errno));
+    requires b->kind == NC_CONVEX ==> (\forall integer j; 0 <= j < b->mesh.vertex_count ==>
+        \separated(b->mesh.vertices[j]+(0..2), &__fc_errno));
+    requires \valid(sum) && \valid(radius) && \separated(sum, radius);
+    requires \separated(sum, a) && \separated(sum, b) && \separated(sum, ta) &&
+        \separated(sum, tb) && \separated(sum, ea+(0..1)) && \separated(sum, eb+(0..1)) &&
+        \separated(sum, d+(0..2)) && \separated(sum, &__fc_errno);
+    requires \separated(radius, a) && \separated(radius, b) && \separated(radius, ta) &&
+        \separated(radius, tb) && \separated(radius, ea+(0..1)) && \separated(radius, eb+(0..1)) &&
+        \separated(radius, d+(0..2)) && \separated(radius, &__fc_errno);
+    requires a->kind == NC_CONVEX ==> (\forall integer j; 0 <= j < a->mesh.vertex_count ==>
+        \separated(sum, a->mesh.vertices[j]+(0..2)) && \separated(radius, a->mesh.vertices[j]+(0..2)));
+    requires b->kind == NC_CONVEX ==> (\forall integer j; 0 <= j < b->mesh.vertex_count ==>
+        \separated(sum, b->mesh.vertices[j]+(0..2)) && \separated(radius, b->mesh.vertices[j]+(0..2)));
+    terminates \true; exits \false;
+    assigns *sum, *radius;
+    ensures pair_status: \result == 0 || \result == 1;
+    ensures pair_ready: \result == 1 ==> \initialized(sum) && \initialized(radius) &&
+        \is_finite(*sum) && -1.4e10 <= *sum && \is_finite(*radius) && 0 <= *radius <= 5e6;
+    ensures pair_certified: \result == 1 ==> \exists real ua, ra, ub;
+        projection_certificate{Pre}(a,ta,\at((real)d[0],Pre),\at((real)d[1],Pre),
+            \at((real)d[2],Pre),\at((real)ea[0],Pre),\at((real)ea[1],Pre),ua,ra) &&
+        projection_certificate{Pre}(b,tb,-\at((real)d[0],Pre),-\at((real)d[1],Pre),
+            -\at((real)d[2],Pre),\at((real)eb[0],Pre),\at((real)eb[1],Pre),ub,*radius) &&
+        ua+ub <= *sum;
+*/
 int nc_pair_projection(const nc_shape *a, const nc_pose *ta, const double ea[2], const nc_shape *b,
                        const nc_pose *tb, const double eb[2], const double d[3], double *sum,
                        double *radius) {
@@ -3931,11 +4004,19 @@ int nc_pair_projection(const nc_shape *a, const nc_pose *ta, const double ea[2],
     if (!shape_projection_upper(a, ta, d, ea[0], ea[1], &first) ||
         !shape_projection_upper(b, tb, opposite, eb[0], eb[1], &second))
         return 0;
-    *sum = sum_anchor_projections(first.upper, second.upper);
+    double total = 0.0;
+    total = sum_anchor_projections(first.upper, second.upper);
+    *sum = total;
     *radius = second.radius;
     return 1;
 }
 
+/*@ requires \is_finite(a) && \is_finite(b);
+    requires -1e25 <= a <= 1e25 && -1e25 <= b <= 1e25;
+    terminates \true; exits \false; assigns \nothing;
+    ensures \is_finite(\result) && -2.1e25 <= \result <= 2.1e25;
+    ensures signed_upper: (real)a+b <= \result;
+*/
 double nc_signed_upper_add(double a, double b) {
     return projection_add_upper(a, b);
 }

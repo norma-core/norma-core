@@ -1,16 +1,22 @@
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, ensure};
 use normfs::{CloudSettings, NormFS, PreparedOffload};
-use serde_yaml::Value;
+use serde_json::Value;
 use sha2::{Digest, Sha256};
 use station_iface::config::{CloudConfig, Config};
 use tokio::sync::{Mutex, watch};
 
-use super::{Client, enrollment::write_yaml, register::Registration};
+use super::{
+    Client, RelayState,
+    enrollment::{Enrollment, wire, write_yaml},
+    register::{Registration, station_id},
+};
 use crate::{NormFsPersistenceMode, upload_settings};
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use prost::Message;
 
 #[derive(PartialEq, Eq)]
 struct RelayIdentity {
@@ -27,6 +33,15 @@ impl From<&CloudConfig> for RelayIdentity {
             name: config.name.clone(),
         }
     }
+}
+
+const FIRST_RETRY_DELAY: Duration = Duration::from_secs(6);
+const MAX_RETRY_DELAY: Duration = Duration::from_secs(60);
+
+struct Rejected {
+    bytes: Vec<u8>,
+    delay: Duration,
+    retry_at: Instant,
 }
 
 struct Applied {
@@ -80,28 +95,162 @@ impl Configuration {
     }
 
     pub(crate) async fn watch(&self) {
+        tokio::join!(self.watch_config(), self.watch_release());
+    }
+
+    async fn watch_release(&self) {
+        let mut interval = tokio::time::interval(Duration::from_secs(30));
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            interval.tick().await;
+            if let Err(error) = self.check_release().await {
+                log::warn!("Could not check Cloud station release: {error}");
+            }
+        }
+    }
+
+    async fn watch_config(&self) {
         let mut interval = tokio::time::interval(Duration::from_secs(3));
         interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         let mut last_error = None;
+        let mut rejected: Option<Rejected> = None;
         loop {
             interval.tick().await;
-            match self.reload().await {
-                Ok(()) => last_error = None,
+            let bytes = match self.read().await {
+                Ok(bytes) => bytes,
                 Err(error) => {
                     let error = error.to_string();
                     if last_error.as_ref() != Some(&error) {
                         log::warn!("Could not apply saved Cloud settings: {error}");
                     }
                     last_error = Some(error);
+                    continue;
+                }
+            };
+            // Rejected settings are checked again with backoff; an edit is checked at once.
+            if rejected
+                .as_ref()
+                .is_some_and(|failed| failed.bytes == bytes && Instant::now() < failed.retry_at)
+            {
+                continue;
+            }
+            match self.reload_from(&bytes).await {
+                Ok(()) => {
+                    last_error = None;
+                    rejected = None;
+                }
+                Err(error) => {
+                    let error = error.to_string();
+                    if last_error.as_ref() != Some(&error) {
+                        log::warn!("Could not apply saved Cloud settings: {error}");
+                    }
+                    last_error = Some(error);
+                    let delay = match rejected {
+                        Some(failed) if failed.bytes == bytes => {
+                            (failed.delay * 2).min(MAX_RETRY_DELAY)
+                        }
+                        _ => FIRST_RETRY_DELAY,
+                    };
+                    rejected = Some(Rejected {
+                        bytes,
+                        delay,
+                        retry_at: Instant::now() + delay,
+                    });
                 }
             }
         }
     }
 
-    async fn reload(&self) -> Result<()> {
-        let mut applied = self.applied.lock().await;
+    async fn check_release(&self) -> Result<()> {
+        let Some(client) = self.relay() else {
+            return Ok(());
+        };
+        if !matches!(
+            *client.state.lock(),
+            RelayState::Retrying | RelayState::Stopped
+        ) {
+            return Ok(());
+        }
         let bytes = self.read().await?;
-        let config = parse(&bytes)?;
+        let config: Config = parse(&bytes)?;
+        let Some(cloud) = config.cloud else {
+            return Ok(());
+        };
+        let identity = RelayIdentity::from(&cloud);
+        if self.applied.lock().await.relay.as_ref() != Some(&identity) {
+            return Ok(());
+        }
+        let id = station_id(
+            &self.normfs.get_instance_signing_key().bytes,
+            super::proto::StationKeyType::SktMlDsa65,
+        );
+        let trx = bytes::Bytes::copy_from_slice(uuid::Uuid::new_v4().as_bytes());
+        let request = wire::ClientRequest {
+            trx: trx.clone(),
+            user: Some(wire::UserRequest {
+                station_pair: Some(wire::StationPairRequest {
+                    action: wire::StationPairAction::SpaCheck as i32,
+                    station_id: id.clone(),
+                    device_secret: URL_SAFE_NO_PAD.decode(&cloud.token)?.into(),
+                    ..Default::default()
+                }),
+                ..Default::default()
+            }),
+        };
+        // Check the credential only with the HTTPS origin that issued it.
+        if super::parse_origin(&cloud.origin, false)? != client.origin {
+            return Ok(());
+        }
+        let response = Enrollment::send_to(
+            &client.http,
+            &client.origin,
+            &request.encode_to_vec(),
+            &trx,
+            &[],
+        )
+        .await?;
+        let released = response.station_pair.is_some_and(|r| {
+            r.result == wire::StationPairResult::SprReleased as i32 && r.station_id == id
+        });
+        if !released {
+            return Ok(());
+        }
+        let mut applied = self.applied.lock().await;
+        if applied.relay.as_ref() != Some(&identity) || self.read().await? != bytes {
+            return Ok(());
+        }
+        let mut yaml: Value = parse(&bytes)?;
+        yaml.as_object_mut()
+            .context("station configuration must be a mapping")?
+            .shift_remove("cloud");
+        let config =
+            typed(&yaml).map_err(|_| anyhow!("invalid Station configuration after release"))?;
+        let candidate = self.prepare(config, &applied).await?;
+        if self.read().await? != bytes {
+            return Ok(());
+        }
+        let stops_uploads = applied.uploads.is_some() && candidate.applied.uploads.is_none();
+        write_yaml(&self.path, &yaml, true)?;
+        self.publish(candidate, &mut applied);
+        log::info!("Cloud released this station; ready to pair");
+        if stops_uploads && matches!(self.mode, NormFsPersistenceMode::Durable) {
+            log::warn!(
+                "Cloud uploads stopped with the release. Queues that uploaded keep their pending \
+                 files on disk beyond --max-queue-disk-size until an upload destination is set again"
+            );
+        }
+        Ok(())
+    }
+
+    #[cfg(test)]
+    async fn reload(&self) -> Result<()> {
+        let bytes = self.read().await?;
+        self.reload_from(&bytes).await
+    }
+
+    async fn reload_from(&self, bytes: &[u8]) -> Result<()> {
+        let mut applied = self.applied.lock().await;
+        let config = parse(bytes)?;
         let candidate = self.prepare(config, &applied).await?;
         if (candidate.relay.is_some() || candidate.uploads.is_some()) && self.read().await? != bytes
         {
@@ -116,19 +265,18 @@ impl Configuration {
         let bytes = self.read().await?;
         let mut yaml: Value = parse(&bytes)?;
         let mapping = yaml
-            .as_mapping_mut()
+            .as_object_mut()
             .context("station configuration must be a mapping")?;
-        let field = Value::String("cloud".into());
         ensure!(
-            !mapping.get(&field).is_some_and(|value| !value.is_null()),
+            !mapping.get("cloud").is_some_and(|value| !value.is_null()),
             "cloud configuration already exists"
         );
         if cloud.upload {
             cloud.exclude.clone_from(&applied.excluded);
         }
-        mapping.insert(field, serde_yaml::to_value(cloud)?);
-        let config = serde_yaml::from_value(yaml.clone())
-            .map_err(|_| anyhow!("Station configuration has invalid settings"))?;
+        mapping.insert("cloud".into(), serde_json::to_value(cloud)?);
+        let config =
+            typed(&yaml).map_err(|_| anyhow!("Station configuration has invalid settings"))?;
         let candidate = self.prepare(config, &applied).await?;
         ensure!(
             bytes == self.read().await?,
@@ -199,10 +347,15 @@ impl Configuration {
 }
 
 fn parse<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Result<T> {
-    serde_yaml::from_slice(bytes).map_err(|error| match error.location() {
+    serde_saphyr::from_slice(bytes).map_err(|error| match error.location() {
         Some(at) => anyhow!("Invalid Station configuration on line {}", at.line()),
         None => anyhow!("Invalid Station configuration"),
     })
+}
+
+/// Reads the edited document the way the next load will: from the YAML it is saved as.
+fn typed(yaml: &Value) -> Result<Config> {
+    Ok(serde_saphyr::from_str(&serde_saphyr::to_string(yaml)?)?)
 }
 
 #[cfg(test)]

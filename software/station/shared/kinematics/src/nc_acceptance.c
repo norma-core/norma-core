@@ -522,14 +522,40 @@ int nc_geometry_pose_budget(const nc_model *model, const double q[NC_IK_MAX_DOF]
       acceptance_rotation_l1(a,t,n+1) == acceptance_rotation_l1(a,t,n) +
         \abs(acceptance_rotation_rounded(a,t,n)-((real)a->r[n]-t->r[n]));
 */
-/*@ lemma acceptance_rotation_l1_frame{A,B}: \forall nc_pose *a,nc_pose *t,integer n;
-      0 <= n <= 9 && fk_pose_numeric_equal{A,B}(a) && fk_pose_numeric_equal{A,B}(t) ==>
-      acceptance_rotation_l1{A}(a,t,n) == acceptance_rotation_l1{B}(a,t,n);
-*/
-
 /*@ lemma acceptance_rotation_rounded_frame{A,B}: \forall nc_pose *a,nc_pose *t,integer k;
       0 <= k < 9 && fk_pose_numeric_equal{A,B}(a) && fk_pose_numeric_equal{A,B}(t) ==>
       acceptance_rotation_rounded{A}(a,t,k) == acceptance_rotation_rounded{B}(a,t,k);
+*/
+/* The nine-term frame is out of reach of the provers in one piece, so the
+ * sum is cut into three blocks whose frames are proved separately. */
+/*@ logic real acceptance_rotation_l1_block{L}(nc_pose *a,nc_pose *t,integer n,integer k) =
+      (n > k ? \abs(acceptance_rotation_rounded(a,t,k)-((real)a->r[k]-t->r[k])) : 0) +
+      (n > k+1 ? \abs(acceptance_rotation_rounded(a,t,k+1)-((real)a->r[k+1]-t->r[k+1])) : 0) +
+      (n > k+2 ? \abs(acceptance_rotation_rounded(a,t,k+2)-((real)a->r[k+2]-t->r[k+2])) : 0);
+*/
+/*@ logic real acceptance_rotation_l1_blocked{L}(nc_pose *a,nc_pose *t,integer n) =
+      acceptance_rotation_l1_block(a,t,n,0) + acceptance_rotation_l1_block(a,t,n,3) +
+      acceptance_rotation_l1_block(a,t,n,6);
+*/
+/*@ lemma acceptance_rotation_l1_block_sum{L}: \forall nc_pose *a,nc_pose *t,integer n;
+      acceptance_rotation_l1(a,t,n) ==
+        acceptance_rotation_l1_block(a,t,n,0) + acceptance_rotation_l1_block(a,t,n,3) +
+        acceptance_rotation_l1_block(a,t,n,6);
+*/
+/*@ lemma acceptance_rotation_l1_blocks{L}: \forall nc_pose *a,nc_pose *t,integer n;
+      acceptance_rotation_l1(a,t,n) == acceptance_rotation_l1_blocked(a,t,n);
+*/
+/*@ lemma acceptance_rotation_l1_block_frame{A,B}: \forall nc_pose *a,nc_pose *t,integer n,integer k;
+      0 <= k <= 6 && fk_pose_numeric_equal{A,B}(a) && fk_pose_numeric_equal{A,B}(t) ==>
+      acceptance_rotation_l1_block{A}(a,t,n,k) == acceptance_rotation_l1_block{B}(a,t,n,k);
+*/
+/*@ lemma acceptance_rotation_l1_blocked_frame{A,B}: \forall nc_pose *a,nc_pose *t,integer n;
+      fk_pose_numeric_equal{A,B}(a) && fk_pose_numeric_equal{A,B}(t) ==>
+      acceptance_rotation_l1_blocked{A}(a,t,n) == acceptance_rotation_l1_blocked{B}(a,t,n);
+*/
+/*@ lemma acceptance_rotation_l1_frame{A,B}: \forall nc_pose *a,nc_pose *t,integer n;
+      0 <= n <= 9 && fk_pose_numeric_equal{A,B}(a) && fk_pose_numeric_equal{A,B}(t) ==>
+      acceptance_rotation_l1{A}(a,t,n) == acceptance_rotation_l1{B}(a,t,n);
 */
 
 /*@ logic real acceptance_rotation_square{L}(nc_pose *a,nc_pose *t) =

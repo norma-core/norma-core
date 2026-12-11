@@ -8,19 +8,18 @@ async function computeHash(filePath) {
 }
 
 async function findFiles(dir, extensions) {
-  const files = [];
   const entries = await readdir(dir, { withFileTypes: true });
-  
-  for (const entry of entries) {
+  const files = await Promise.all(entries.map(async (entry) => {
     const fullPath = join(dir, entry.name);
     if (entry.isDirectory()) {
-      files.push(...await findFiles(fullPath, extensions));
+      return findFiles(fullPath, extensions);
     } else if (extensions.some(ext => entry.name.endsWith(ext))) {
-      files.push(fullPath);
+      return [fullPath];
     }
-  }
-  
-  return files;
+    return [];
+  }));
+
+  return files.flat();
 }
 
 async function main() {
@@ -28,14 +27,13 @@ async function main() {
   const extensions = ['.urdf', '.stl'];
   
   const files = await findFiles(publicDir, extensions);
-  const manifest = {};
-  
-  for (const file of files) {
+  const entries = await Promise.all(files.map(async (file) => {
     const relativePath = file.replace(publicDir + '/', '');
     const hash = await computeHash(file);
-    manifest[relativePath] = hash;
     console.log(`Hashed: ${relativePath} -> ${hash}`);
-  }
+    return [relativePath, hash];
+  }));
+  const manifest = Object.fromEntries(entries);
   
   const manifestPath = join(process.cwd(), 'src', 'assets-manifest.json');
   await writeFile(manifestPath, JSON.stringify(manifest, null, 2));

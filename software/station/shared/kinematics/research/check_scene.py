@@ -1,9 +1,9 @@
 """Replay the proof that a clear scene check certifies every listed pair.
 
 The proof uses the contracts of its callees. check_projection_arithmetic.py
-replays shapes_collide_with_budget. The proofs of nc_fk and
-nc_geometry_pose_budget are recorded local runs on earlier sources and are not
-replayed by any check.
+replays shapes_collide_with_budget. check_fk_budget.py replays
+nc_fk and nc_geometry_pose_budget. It takes about two hours and is not part of
+this check.
 """
 
 import argparse
@@ -40,6 +40,12 @@ CONTROLS = {
         "placement_traced",
         "(uint32_t)s->link + 1u, &s->local",
         "(uint32_t)s->link, &s->local",
+    ),
+    "second_shape_unchecked": (
+        "check_scene_pairs",
+        "loop_shapes_valid",
+        "check_scene_pair(m, first, second, q, w, g)",
+        "check_scene_pair(m, first, first, q, w, g)",
     ),
     "dropped_second_allowance": (
         "check_scene_pair",

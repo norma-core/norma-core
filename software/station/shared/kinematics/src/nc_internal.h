@@ -1405,3 +1405,31 @@ typedef struct pose_budget {
           (real)m->joints[j].axis[0],(real)m->joints[j].axis[1],(real)m->joints[j].axis[2],
           (real)q[j],w->links[j]));
 */
+
+/* The exact path point and the bound that sample_path keeps the joint value within. */
+/*@ logic real path_point(real start, real goal, real s) = start+s*(goal-start);
+    logic real path_size(real start, real goal) = \max(\abs(start),\abs(goal));
+    logic real path_slack(real start, real goal) = 1e-15*path_size(start,goal)+1e-301;
+*/
+
+/* TravelTrace of MotionCertificate.lean. A norm is any n with n*n above the squared length,
+ * so a trace here implies the Lean one. */
+/*@ predicate travel_norm(real x, real y, real z, real n) = 0 <= n && x*x+y*y+z*z <= n*n;
+    logic real travel_lever(integer kind, real reach) = kind == NC_PRISMATIC ? 1 : reach;
+    inductive travel_trace{L}(nc_model *m, double *start, double *goal, integer far, real seed,
+                              integer j, real reach, real rate, real drift) {
+      case travel_base{L}: \forall nc_model *m, double *start, *goal, integer far, real seed;
+        travel_trace(m,start,goal,far,seed,far,seed,0,0);
+      case travel_joint{L}: \forall nc_model *m, double *start, *goal, integer far, j,
+          real seed, old_reach, old_rate, old_drift, reach, rate, drift, n;
+        0 <= j < far ==>
+        travel_trace(m,start,goal,far,seed,j+1,old_reach,old_rate,old_drift) ==>
+        travel_norm(m->joints[j].origin.p[0],m->joints[j].origin.p[1],
+          m->joints[j].origin.p[2],n) ==>
+        old_reach+n+(m->joints[j].kind == NC_PRISMATIC ?
+          path_size(start[j],goal[j]) : 0) <= reach ==>
+        old_rate+\abs((real)goal[j]-start[j])*travel_lever(m->joints[j].kind,old_reach) <= rate ==>
+        old_drift+path_slack(start[j],goal[j])*travel_lever(m->joints[j].kind,old_reach) <= drift ==>
+        travel_trace(m,start,goal,far,seed,j,reach,rate,drift);
+    }
+*/

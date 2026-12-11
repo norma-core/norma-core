@@ -1,0 +1,111 @@
+syntax = "proto3";
+
+package kinematics;
+
+enum Avoid {
+    A_DEFAULT        = 0; // self and table where the model has collision shapes, else none
+    A_NONE           = 1;
+    A_SELF           = 2;
+    A_SELF_AND_TABLE = 3;
+}
+
+enum Status {
+    S_UNKNOWN         = 0;
+    S_CONVERGED       = 1;
+    S_COLLISION       = 2; // solutions exist, but none was certified clear
+    S_NO_CONVERGENCE  = 3;
+    S_NUMERIC_FAILURE = 4;
+    S_REJECTED        = 5; // the command was not solved; see Result.error
+    S_BUSY            = 6; // too many commands were waiting; send it again
+}
+
+enum JointKind {
+    JK_UNSUPPORTED = 0;
+    JK_FIXED       = 1;
+    JK_REVOLUTE    = 2;
+    JK_PRISMATIC   = 3;
+}
+
+// Routed via DriverCommand with type = STC_KINEMATICS_COMMAND. The pose is that of the
+// model's tip link in its base frame.
+message Command {
+    string model_id = 1;
+
+    repeated double position_m      = 2; // three metres
+    repeated double quaternion_xyzw = 3; // unit quaternion; empty for position-only IK
+
+    // One value per joint in the order of Model.joints, radians or metres; empty if absent.
+    repeated double seed  = 4;
+    // Current joint positions. Requests a check of the straight joint-space motion from here.
+    repeated double start = 5;
+
+    Avoid avoid = 6;
+
+    // Where the target point sits in the tip link's frame, three metres; empty for the
+    // link's origin. A gripper's jaw tips, for example. The orientation is the link's.
+    repeated double tool_offset_m = 7;
+}
+
+// Stored in the kinematics/results queue (QDT_KINEMATICS_RESULTS), one entry per command.
+message Result {
+    uint64 monotonic_stamp_ns = 1;
+    uint64 local_stamp_ns     = 2;
+    uint64 app_start_id       = 3;
+
+    bytes  command_id = 10; // DriverCommand.command_id
+    string model_id   = 11;
+    Status status     = 12;
+    string error      = 13; // set when status is S_REJECTED
+
+    repeated double joints           = 14; // empty unless S_CONVERGED
+    optional double position_error_m = 15;
+    optional double angle_error_rad  = 16;
+    uint32 iterations                = 17;
+
+    bool collision_checked = 18; // covers the returned configuration
+    bool path_checked      = 19; // covers the motion from Command.start
+
+    repeated string collision    = 20; // the two parts that blocked the best solution
+    optional double collision_at = 21; // from 0 at the start to 1 at the solution
+}
+
+message Joint {
+    string    name  = 1;
+    JointKind kind  = 2;
+    double    lower = 3;
+    double    upper = 4;
+}
+
+message Model {
+    string id                = 1;
+    string name              = 2;
+    string base_link         = 3;
+    string tip_link          = 4;
+    bool   collision_checked = 5;
+    repeated Joint joints    = 6;
+    string urdf              = 7; // the XML used to prepare the model
+
+    repeated double tip_point_m = 8; // the point a target places, in the tip link's frame
+    string comment              = 9; // what that point is and how the tip link's axes lie
+    string web_path             = 10; // where Station's web interface serves this URDF, meshes beside it
+    // Where it serves the checked shapes: JSON with `shapes`, each a `part`, the URDF `link`
+    // it is fixed to, and hull `vertices` in that link's frame in metres.
+    string collision_web_path   = 11;
+}
+
+enum ModelEventType {
+    MET_ADD    = 0; // adds the model, or replaces the one with the same id
+    MET_REMOVE = 1; // removes the model; only model.id is set
+}
+
+// Stored in the kinematics/models queue (QDT_KINEMATICS_MODELS). Replaying the entries in
+// order gives the current catalogue. At start, Station adds entries only for the models
+// that differ from that replay.
+message ModelEvent {
+    uint64 monotonic_stamp_ns = 1;
+    uint64 local_stamp_ns     = 2;
+    uint64 app_start_id       = 3;
+
+    ModelEventType type  = 10;
+    Model          model = 11;
+}
