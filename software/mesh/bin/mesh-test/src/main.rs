@@ -18,6 +18,8 @@ enum ScenarioFilter {
     MultiChunk8k,
     RelayUpgrade,
     ThreeNodeRestart,
+    SecurityRegressions,
+    Tier3TcpFallback,
     SubprocessE2e,
 }
 
@@ -29,6 +31,8 @@ impl ScenarioFilter {
             Self::MultiChunk8k => &[Scenario::MultiChunk8k],
             Self::RelayUpgrade => &[Scenario::RelayUpgrade],
             Self::ThreeNodeRestart => &[Scenario::ThreeNodeRestart],
+            Self::SecurityRegressions => &[Scenario::SecurityRegressions],
+            Self::Tier3TcpFallback => &[Scenario::Tier3TcpFallback],
             Self::SubprocessE2e => &[Scenario::SubprocessE2e],
         }
     }

@@ -1,4 +1,16 @@
+#define _GNU_SOURCE
+#define _DARWIN_C_SOURCE
+#define _POSIX_C_SOURCE 200809L
+
 #include <stddef.h>
+#include <stdint.h>
+
+#if defined(_WIN32)
+#include <windows.h>
+#else
+#include <time.h>
+#endif
+
 #include "mesh/crypto.h"
 #include "mesh/mesh.h"
 
@@ -41,4 +53,48 @@ void mesh_ffi_relay_wipe(mesh_relay *r, mesh_relay_slot *slots,
     for (uint32_t i = 0; i < slot_count; i++) {
         mesh_crypto_wipe((uint8_t *)&slots[i], (uint32_t)sizeof(slots[i]));
     }
+}
+
+void mesh_ffi_link_abort_attempt(mesh_link *l, uint64_t restore_floor)
+{
+    mesh_initiator_wipe(&l->init);
+    mesh_responder_wipe(&l->resp);
+    mesh_assembly_reset(&l->in);
+    mesh_crypto_wipe(l->generation, MESH_GENERATION_SIZE);
+    mesh_crypto_wipe(l->tag, MESH_HASH_SIZE);
+    l->phase = 0;
+    l->out_flight = 0;
+    l->out_index = 0;
+    l->out_count = 0;
+    l->floor = restore_floor;
+}
+
+int mesh_ffi_continuous_ms(uint64_t *out_ms)
+{
+    if (out_ms == NULL) {
+        return -1;
+    }
+#if defined(_WIN32)
+    *out_ms = (uint64_t)GetTickCount64();
+    return 0;
+#else
+    struct timespec ts;
+#if defined(CLOCK_BOOTTIME)
+    if (clock_gettime(CLOCK_BOOTTIME, &ts) == 0 && ts.tv_sec >= 0) {
+        *out_ms = (uint64_t)ts.tv_sec * 1000ULL +
+                  (uint64_t)(ts.tv_nsec / 1000000L);
+        return 0;
+    }
+#endif
+#if defined(CLOCK_MONOTONIC)
+    /* On macOS >= 10.12, CLOCK_MONOTONIC uses mach_continuous_time() and
+       continues advancing while the machine is suspended. */
+    if (clock_gettime(CLOCK_MONOTONIC, &ts) == 0 && ts.tv_sec >= 0) {
+        *out_ms = (uint64_t)ts.tv_sec * 1000ULL +
+                  (uint64_t)(ts.tv_nsec / 1000000L);
+        return 0;
+    }
+#endif
+    return -1;
+#endif
 }

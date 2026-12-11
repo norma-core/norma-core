@@ -790,6 +790,7 @@ async fn bench_mesh_udp_live(
     if via_relay {
         let server = RelayServer::bind(RelayConfig {
             listen_addrs: vec!["127.0.0.1:0".parse()?],
+            tcp_listen_addrs: Vec::new(),
             slots: 64,
             per_ip: 8,
             work_capacity: 256,

@@ -19,3 +19,13 @@ async fn relay_upgrade_scenario() {
 async fn three_node_restart_scenario() {
     run_scenario(Scenario::ThreeNodeRestart).await.unwrap();
 }
+
+#[tokio::test]
+async fn security_regressions_scenario() {
+    run_scenario(Scenario::SecurityRegressions).await.unwrap();
+}
+
+#[tokio::test]
+async fn tier3_tcp_fallback_scenario() {
+    run_scenario(Scenario::Tier3TcpFallback).await.unwrap();
+}

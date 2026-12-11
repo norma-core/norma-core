@@ -1,0 +1,328 @@
+theory Mesh_Lifecycle
+begin
+
+/*
+  Symbolic model of persistent client identities, durable monotonic handshake
+  sequence admission (`seq >= floor`), 3-role session slot lifecycle
+  (`Candidate` -> `Current` -> `Previous`), `REKEY_REQUEST`, `CLOSE`, and
+  explicit security-loophole proofs.
+
+  Scope: endpoints with persistent long-term ML-DSA-65 signing keys (!Ltk, !Pin)
+  establishing multiple sequential sessions (rekeys and post-restart reconnects)
+  against an active Dolev-Yao network attacker who records all past signed M1
+  flights and authenticated control records, and may selectively compromise old
+  (`Previous`) or active (`Current`) session keys or long-term signing keys.
+  (The 4-flight signed-KEM key derivation itself is proved separately in
+  `handshake.spthy` and `relay.spthy`.)
+
+  Security loopholes explicitly modeled and proved via `exists-trace` witness
+  lemmas alongside their `All`-traces defense theorems:
+    1. `UsedVolatileFloorLoophole`: proves that because client public keys are
+       persistent, losing responder `floor` across a crash/reboot lets an
+       attacker without `skA` replay a captured M1; durable `floor` prevents it.
+    2. `UsedPreviousCloseLoophole`: proves that accepting `CLOSE` on a retired
+       `Previous` session slot lets a compromised/delayed old session tear down
+       the active `Current` session; role isolation prevents it.
+*/
+
+builtins: signing, hashing
+functions: kdf/3, mac/2
+
+restriction Equality:
+  "All x y #i. Eq(x, y) @i ==> x = y"
+
+restriction Distinct:
+  "All x #i. Neq(x, x) @i ==> F"
+
+// Durable responder floor invariant (`value >= floor; floor = value + 1`):
+// Within any durable persistence epoch `ep`, responder B rejects duplicate or
+// replayed sequence numbers for initiator A across arbitrary rekeys, closes,
+// and durable restarts (`ep = 'ep0'`). Only an unpersisted volatile crash
+// (`Loophole_Volatile_Floor_Reboot`) creates a fresh unguarded epoch `'ep1'`.
+restriction Durable_Floor_Per_Epoch:
+  "All B A ep seq #i #j.
+      ResponderEpochAdmit(B, A, ep, seq) @i
+    & ResponderEpochAdmit(B, A, ep, seq) @j
+    ==> #i = #j"
+
+// -------------------------------------------------- persistent identities
+
+rule Register_Persistent_Identity:
+  let id = h(<'mesh_user_id_v1', pk(~sk)>) in
+  [ Fr(~sk) ]
+  --[ PersistentIdentity(id, pk(~sk)) ]->
+  [ !Ltk(id, ~sk), !Pin(id, pk(~sk)), Out(<id, pk(~sk)>) ]
+
+rule Reveal_Identity:
+  [ !Ltk(id, sk) ]
+  --[ RevealIdentity(id) ]->
+  [ Out(sk) ]
+
+// Durable restart preserves responder's persisted `<peer>.floor`.
+rule Durable_Responder_Restart:
+  [ !Ltk(idB, skB), !Pin(idA, vkA) ]
+  --[ Neq(idA, idB), DurableRestart(idB, idA) ]->
+  [ ]
+
+// LOOPHOLE 1 WITNESS RULE: Responder reboots with volatile (unpersisted) floor,
+// resetting its sequence memory to a wiped epoch `'ep1'`.
+rule Loophole_Volatile_Floor_Reboot:
+  [ !Ltk(idB, skB), !Pin(idA, vkA) ]
+  --[ Neq(idA, idB)
+    , UsedVolatileFloorLoophole() ]->
+  [ !VolatileWipedEpoch(idB, idA, 'ep1') ]
+
+// --------------- persistent-PK M1 admission & session slot establishment
+
+rule Initiator_Send_Signed_M1:
+  let header = <'mesh_session_r1', idA, idB, ~seq, ~na>
+      sig0   = sign(<'initiation', h(header)>, skA)
+      m1     = <header, sig0>
+  in
+  [ !Ltk(idA, skA), !Pin(idB, vkB), Fr(~seq), Fr(~na) ]
+  --[ Neq(idA, idB)
+    , InitIssuedSeq(idA, idB, ~seq) ]->
+  [ InitPending(idA, idB, ~seq, ~na, m1)
+  , Out(<'m1', m1>) ]
+
+// Responder verifies M1 under A's persistent public key and checks `seq >= floor`
+// in durable epoch `'ep0'` (surviving all durable restarts and session closes).
+rule Responder_Admit_M1:
+  let header = <'mesh_session_r1', idA, idB, seq, na>
+      m1     = <header, sig0>
+  in
+  [ !Ltk(idB, skB), !Pin(idA, vkA), In(<'m1', m1>) ]
+  --[ Neq(idA, idB)
+    , Eq(verify(sig0, <'initiation', h(header)>, vkA), true)
+    , ResponderEpochAdmit(idB, idA, 'ep0', seq)
+    , ResponderAdmittedSeq(idB, idA, seq) ]->
+  [ RespAdmitted(idB, idA, seq, na) ]
+
+// After a buggy volatile reboot (`Loophole_Volatile_Floor_Reboot`), responder's
+// wiped floor admits in `'ep1'` with no memory of `'ep0'`.
+rule Responder_Admit_M1_Volatile_Epoch:
+  let header = <'mesh_session_r1', idA, idB, seq, na>
+      m1     = <header, sig0>
+  in
+  [ !Ltk(idB, skB)
+  , !Pin(idA, vkA)
+  , !VolatileWipedEpoch(idB, idA, 'ep1')
+  , In(<'m1', m1>) ]
+  --[ Neq(idA, idB)
+    , Eq(verify(sig0, <'initiation', h(header)>, vkA), true)
+    , ResponderEpochAdmit(idB, idA, 'ep1', seq)
+    , ResponderAdmittedSeq(idB, idA, seq) ]->
+  [ RespAdmitted(idB, idA, seq, na) ]
+
+// Completion of the authenticated key exchange (proved in handshake.spthy) binds
+// fresh session keys (kAB, kBA) into responder's `Candidate` slot and initiator's
+// `Current` slot (emitting READY to activate the responder's Candidate).
+rule Complete_Handshake_Install_Candidate:
+  let sid   = h(<idA, idB, ~seq, ~na, ~nb>)
+      kAB   = kdf(~root, 'traffic_a_to_b', sid)
+      kBA   = kdf(~root, 'traffic_b_to_a', sid)
+      ready = <'rec_ready', '0', sid, mac(<'rec_ready', '0', sid>, kAB)>
+  in
+  [ InitPending(idA, idB, ~seq, ~na, m1)
+  , RespAdmitted(idB, idA, ~seq, ~na)
+  , Fr(~nb), Fr(~root) ]
+  --[ CandidateInstalled(idB, idA, ~seq, sid)
+    , InitiatorActivated(idA, idB, ~seq, sid) ]->
+  [ SlotCandidate(idB, idA, ~seq, sid, kAB, kBA)
+  , InitCurrent(idA, idB, ~seq, sid, kAB, kBA)
+  , InitCanClose(idA, idB, sid, kAB)
+  , !SessionSecret(sid, ~root)
+  , WireReady(idB, idA, sid, ready)
+  , Out(<sid, ready>) ]
+
+rule Reveal_Session:
+  [ !SessionSecret(sid, root) ]
+  --[ RevealSession(sid) ]->
+  [ Out(root) ]
+
+// --------------- 3-Role slot transitions: Candidate -> Current -> Previous
+
+rule Deliver_Ready_Net:
+  [ In(pkt) ] --> [ RecvReady(pkt) ]
+
+rule Deliver_Ready_Direct:
+  [ WireReady(idB, idA, sid, ready) ] --> [ RecvReady(ready) ]
+
+// Candidate promotes to Current ONLY upon receiving an authentic READY record.
+rule Responder_Activate_Candidate:
+  let ready = <'rec_ready', '0', sid, mac(<'rec_ready', '0', sid>, kAB)> in
+  [ SlotCandidate(idB, idA, seq, sid, kAB, kBA)
+  , RecvReady(ready) ]
+  --[ PromotedToCurrent(idB, idA, seq, sid) ]->
+  [ SlotCurrent(idB, idA, seq, sid, kAB, kBA)
+  , !Activated(idB, idA, seq, sid)
+  , RespCanRekeyReq(idB, idA, sid, kBA) ]
+
+// Live rekey retirement: once a newer session `new_sid` activates, the prior
+// Current session `old_sid` retires into `Previous` (grace period for DATA only).
+rule Responder_Retire_Current_To_Previous:
+  [ SlotCurrent(idB, idA, old_seq, old_sid, old_kAB, old_kBA)
+  , !Activated(idB, idA, new_seq, new_sid) ]
+  --[ Neq(old_sid, new_sid)
+    , RetiredToPrevious(idB, idA, old_sid, new_sid) ]->
+  [ SlotPrevious(idB, idA, old_seq, old_sid, old_kAB, old_kBA) ]
+
+// Side B hits soft age / record count / 50% verify.failed (F1) on Current:
+// emits authenticated REKEY_REQUEST.
+rule Responder_Send_Rekey_Request:
+  let req = <'rec_rekey_req', '1', sid, mac(<'rec_rekey_req', '1', sid>, kBA)> in
+  [ RespCanRekeyReq(idB, idA, sid, kBA) ]
+  --[ ResponderSentRekeyReq(idB, idA, sid) ]->
+  [ WireRekey(req), Out(req) ]
+
+rule Deliver_Rekey_Direct:
+  [ WireRekey(req) ] --> [ RecvRekey(req) ]
+
+rule Deliver_Rekey_Net:
+  [ In(pkt) ] --> [ RecvRekey(pkt) ]
+
+// Side A accepts REKEY_REQUEST ONLY on its active Current session.
+rule Initiator_Accept_Rekey_Request_On_Current:
+  let req = <'rec_rekey_req', '1', sid, mac(<'rec_rekey_req', '1', sid>, kBA)> in
+  [ InitCurrent(idA, idB, ~seq, sid, kAB, kBA)
+  , RecvRekey(req) ]
+  --[ RekeyTriggeredOnCurrent(idA, idB, sid) ]->
+  [ ]
+
+// Authentic initiator sends CLOSE(reason) on Current.
+rule Initiator_Send_Close:
+  let cls = <'rec_close', '0', sid, $reason,
+             mac(<'rec_close', '0', sid, $reason>, kAB)>
+  in
+  [ InitCanClose(idA, idB, sid, kAB) ]
+  --[ InitiatorSentClose(idA, idB, sid, $reason) ]->
+  [ WireClose(cls), Out(cls) ]
+
+rule Deliver_Close_Direct:
+  [ WireClose(cls) ] --> [ RecvClose(cls) ]
+
+rule Deliver_Close_Net:
+  [ In(pkt) ] --> [ RecvClose(pkt) ]
+
+// Responder accepts CLOSE ONLY on Current (wiping slots, keeping durable floor).
+rule Responder_Accept_Close_On_Current:
+  let cls = <'rec_close', '0', sid, reason,
+             mac(<'rec_close', '0', sid, reason>, kAB)>
+  in
+  [ SlotCurrent(idB, idA, seq, sid, kAB, kBA)
+  , RecvClose(cls) ]
+  --[ SessionClosed(idB, idA, sid, reason) ]->
+  [ ]
+
+// LOOPHOLE 2 WITNESS RULE: What happens if a CLOSE record arriving on a retired
+// `Previous` session slot were allowed to tear down the link's active `Current`!
+rule Loophole_Unisolated_Previous_Close:
+  let old_cls = <'rec_close', '0', old_sid, reason,
+                 mac(<'rec_close', '0', old_sid, reason>, old_kAB)>
+  in
+  [ SlotPrevious(idB, idA, old_seq, old_sid, old_kAB, old_kBA)
+  , SlotCurrent(idB, idA, new_seq, new_sid, new_kAB, new_kBA)
+  , RecvClose(old_cls) ]
+  --[ UsedPreviousCloseLoophole()
+    , SessionClosed(idB, idA, new_sid, reason) ]->
+  [ ]
+
+// ------------------------------------------------------------------ lemmas
+
+// 1. Complete honest lifecycle: Session 1 -> REKEY_REQUEST -> Session 2
+//    (retiring Session 1 to Previous) -> DurableRestart -> CLOSE on Session 2.
+lemma honest_rekey_retire_and_close_exists:
+  exists-trace
+  "Ex A B seq1 sid1 seq2 sid2 reason #p1 #r #t #p2 #ret #d #c.
+      PromotedToCurrent(B, A, seq1, sid1) @p1
+    & ResponderSentRekeyReq(B, A, sid1) @r
+    & RekeyTriggeredOnCurrent(A, B, sid1) @t
+    & PromotedToCurrent(B, A, seq2, sid2) @p2
+    & RetiredToPrevious(B, A, sid1, sid2) @ret
+    & DurableRestart(B, A) @d
+    & SessionClosed(B, A, sid2, reason) @c
+    & p1 < r & r < t & t < p2 & p2 < ret & ret < d & d < c
+    & not (Ex X #x. RevealIdentity(X) @x)
+    & not (Ex s #x. RevealSession(s) @x)
+    & not (Ex #x. UsedVolatileFloorLoophole() @x)
+    & not (Ex #x. UsedPreviousCloseLoophole() @x)"
+
+// 2. Persistent public key + durable floor prevents M1 replay across arbitrary
+//    rekeys, closes, and durable restarts.
+lemma durable_floor_prevents_persistent_pk_m1_replay:
+  "All B A seq #i #j.
+      ResponderAdmittedSeq(B, A, seq) @i
+    & ResponderAdmittedSeq(B, A, seq) @j
+    & not (Ex #l. UsedVolatileFloorLoophole() @l)
+    ==> #i = #j"
+
+// 3. LOOPHOLE 1 PROOF: Because client public keys are persistent, if responder
+//    floor is lost on reboot (`UsedVolatileFloorLoophole`), an attacker WITHOUT
+//    `skA` or any session secret replays a captured M1 and forces duplicate
+//    admission of the same initiator sequence `seq`!
+lemma loophole_volatile_floor_allows_persistent_pk_m1_replay:
+  exists-trace
+  "Ex B A seq #i #j.
+      ResponderAdmittedSeq(B, A, seq) @i
+    & ResponderAdmittedSeq(B, A, seq) @j
+    & i < j
+    & not (Ex X #r. RevealIdentity(X) @r)
+    & not (Ex s #r. RevealSession(s) @r)
+    & not (Ex #l. UsedPreviousCloseLoophole() @l)"
+
+// 4. Role isolation: compromising a retired `Previous` session key cannot close
+//    the active `Current` session (`sid_curr`).
+lemma previous_session_compromise_cannot_close_current:
+  "All B A sid_curr reason #i.
+      SessionClosed(B, A, sid_curr, reason) @i
+    & not (Ex #l. UsedPreviousCloseLoophole() @l)
+    ==>
+      (Ex #j. InitiatorSentClose(A, B, sid_curr, reason) @j & j < i)
+    | (Ex #r. RevealSession(sid_curr) @r & r < i)"
+
+// 5. LOOPHOLE 2 PROOF: Without `Previous`-session CLOSE isolation, revealing
+//    ONLY the retired `old_sid` key (`RevealSession(old_sid)`) lets an attacker
+//    tear down an uncompromised `new_sid` (`not RevealSession(new_sid)`,
+//    `not InitiatorSentClose(A, B, new_sid, ...)`).
+lemma loophole_unisolated_previous_close_kills_current:
+  exists-trace
+  "Ex B A old_sid new_sid reason #ret #cls.
+      RetiredToPrevious(B, A, old_sid, new_sid) @ret
+    & SessionClosed(B, A, new_sid, reason) @cls
+    & ret < cls
+    & not (Ex #s. InitiatorSentClose(A, B, new_sid, reason) @s)
+    & not (Ex #r. RevealSession(new_sid) @r)
+    & not (Ex X #r. RevealIdentity(X) @r)
+    & not (Ex #l. UsedVolatileFloorLoophole() @l)"
+
+// 6. Role isolation on REKEY_REQUEST: compromising an old session key cannot
+//    trigger a forced rekey on an uncompromised active `Current` session.
+lemma previous_session_compromise_cannot_rekey_current:
+  "All A B sid_curr #i.
+      RekeyTriggeredOnCurrent(A, B, sid_curr) @i
+    ==>
+      (Ex #j. ResponderSentRekeyReq(B, A, sid_curr) @j & j < i)
+    | (Ex #r. RevealSession(sid_curr) @r & r < i)"
+
+// 7. Candidate isolation: an unconfirmed Candidate session can never execute
+//    CLOSE before Side A activates it with READY.
+lemma candidate_never_closes_before_ready_activation:
+  "All B A sid reason #i.
+      SessionClosed(B, A, sid, reason) @i
+    & not (Ex #l. UsedPreviousCloseLoophole() @l)
+    ==>
+      (Ex seq #j. PromotedToCurrent(B, A, seq, sid) @j & j < i)"
+
+// 8. Post-CLOSE replay immunity: closing an active session preserves the
+//    durable floor so no pre-close M1 sequence can ever be re-admitted.
+lemma close_preserves_durable_floor_against_replay:
+  "All B A seq sid reason #adm1 #prom #cls #adm2.
+      ResponderAdmittedSeq(B, A, seq) @adm1
+    & PromotedToCurrent(B, A, seq, sid) @prom
+    & SessionClosed(B, A, sid, reason) @cls
+    & ResponderAdmittedSeq(B, A, seq) @adm2
+    & adm1 < prom & prom < cls
+    & not (Ex #l. UsedVolatileFloorLoophole() @l)
+    ==> #adm1 = #adm2"
+
+end

@@ -9,9 +9,13 @@ use mesh_relay::{RelayConfig, RelayServer};
 #[derive(Debug, Parser)]
 #[command(name = "mesh-relay", version, about)]
 struct Cli {
-    /// UDP socket address(es) to listen on (repeatable, e.g. -l 0.0.0.0:47620 -l [::]:47620).
+    /// Tier-2 UDP socket address(es) to listen on (repeatable, e.g. -l 0.0.0.0:47620 -l 0.0.0.0:443).
     #[arg(short = 'l', long = "listen", default_value = "0.0.0.0:47620")]
     listen: Vec<SocketAddr>,
+
+    /// Tier-3 TCP fallback listener address(es) for UDP-blocked firewalls (repeatable, e.g. -t 0.0.0.0:443).
+    #[arg(short = 't', long = "tcp-listen")]
+    tcp_listen: Vec<SocketAddr>,
 
     /// Maximum concurrent relay circuit slots (1..=65536).
     #[arg(long, default_value_t = 4096)]
@@ -63,6 +67,7 @@ async fn main() -> Result<()> {
     let cli = Cli::parse();
     let config = RelayConfig {
         listen_addrs: cli.listen,
+        tcp_listen_addrs: cli.tcp_listen,
         slots: cli.slots,
         per_ip: cli.per_ip,
         work_capacity: cli.work_capacity,

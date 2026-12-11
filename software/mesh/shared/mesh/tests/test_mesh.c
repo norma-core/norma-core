@@ -2591,6 +2591,121 @@ static void test_link_controls(void)
     mesh_link_wipe(&lb);
 }
 
+static void test_security_hardening(void)
+{
+    /* F1: mesh_session_rekey_due triggers at 50% verify.failed threshold. */
+    {
+        mesh_session s;
+        uint8_t sid[48] = {1};
+        uint8_t root[48] = {2};
+
+        mesh_session_init(&s, 1);
+        CHECK(mesh_session_install(&s, sid, root, 1, 1000, 1000) == MESH_OK);
+        CHECK(s.current < MESH_NO_SLOT);
+        CHECK(mesh_session_rekey_due(&s, 1500) == 0);
+        s.slot[s.current].verify.failed = (MESH_SESSION_VERIFY_FAILURES / 2u) - 1u;
+        CHECK(mesh_session_rekey_due(&s, 1500) == 0);
+        s.slot[s.current].verify.failed = MESH_SESSION_VERIFY_FAILURES / 2u;
+        CHECK(mesh_session_rekey_due(&s, 1500) == 1);
+    }
+
+    /* F2: (IP, node_id) squatting cap (<= 2 even when per_ip=16) + nonce-rotated
+       candidate window so slot[4] cannot be starved by slots[0..3]. */
+    {
+        mesh_relay relay;
+        mesh_relay_slot slots[8];
+        uint8_t rboot[32] = {0x99}, rsock[16] = {0x77};
+        uint8_t ip_r[16] = {198, 51, 100, 1};
+        uint8_t ip_squat[16] = {203, 0, 113, 10};
+        uint8_t target_id[48] = {0xaa};
+        uint8_t other_id[48] = {0xbb};
+        uint8_t querier_id[48] = {0xcc};
+        uint8_t zero_id[48] = {0};
+        uint8_t path[MESH_PATH_MAX_SIZE], dst[MESH_PATH_MAX_SIZE];
+        uint8_t hello[MESH_RELAY_HELLO_SIZE], chal[MESH_UDP_CAP];
+        uint8_t bind_pkt[MESH_RELAY_BIND_SIZE], peers_pkt[MESH_UDP_CAP];
+        mesh_relay_peers peers_out;
+        uint32_t plen = 0, out_len = 0, dst_len = 0;
+        uint64_t now = 5000;
+
+        mesh_relay_init(&relay, rboot, 256, 1, now);
+        mesh_relay_slots_init(slots, 8);
+
+        /* Same IP binds target_id on port 50001 and 50002 (allowed: NAT port roam),
+           but 3rd bind for target_id from same IP is rejected even with per_ip=16! */
+        CHECK(mesh_path_encode(path, &plen, rsock, 1, 4, ip_r, 3478, ip_squat,
+                               50001, NULL, 0) == MESH_OK);
+        relay_client_bind(&relay, slots, 8, 16, path, plen, target_id, zero_id,
+                          &peers_out, now);
+        CHECK(mesh_path_encode(path, &plen, rsock, 1, 4, ip_r, 3478, ip_squat,
+                               50002, NULL, 0) == MESH_OK);
+        relay_client_bind(&relay, slots, 8, 16, path, plen, target_id, zero_id,
+                          &peers_out, now);
+
+        CHECK(mesh_path_encode(path, &plen, rsock, 1, 4, ip_r, 3478, ip_squat,
+                               50003, NULL, 0) == MESH_OK);
+        {
+            uint8_t nonce[16] = {3};
+            mesh_relay_hello_encode(hello, target_id, nonce);
+            CHECK(mesh_relay_receive(&relay, slots, 8, 16, hello, sizeof hello,
+                                     path, plen, chal, &out_len, dst, &dst_len,
+                                     now) == MESH_OK);
+            CHECK(mesh_relay_bind_encode(bind_pkt, chal, out_len, target_id,
+                                         nonce, zero_id) == MESH_OK);
+            CHECK(mesh_relay_receive(&relay, slots, 8, 16, bind_pkt,
+                                     sizeof bind_pkt, path, plen, peers_pkt,
+                                     &out_len, dst, &dst_len,
+                                     now) == MESH_REJECT);
+        }
+        /* Different node_id from same IP IS still allowed under per_ip=16. */
+        relay_client_bind(&relay, slots, 8, 16, path, plen, other_id, zero_id,
+                          &peers_out, now);
+
+        /* Fill 5 distinct-IP slots for target_id (slots 0,1 already hold target_id;
+           add 3 more IPs -> 5 total > MESH_RELAY_MAX_CANDIDATES=4), and verify
+           varying query nonces surfaces the 5th candidate (port 60005). */
+        for (uint16_t k = 0; k < 3; k++) {
+            uint8_t ip_k[16] = {203, 0, 113, (uint8_t)(20 + k)};
+            CHECK(mesh_path_encode(path, &plen, rsock, 1, 4, ip_r, 3478, ip_k,
+                                   (uint16_t)(60003u + k), NULL, 0) == MESH_OK);
+            relay_client_bind(&relay, slots, 8, 16, path, plen, target_id,
+                              zero_id, &peers_out, now);
+        }
+
+        {
+            uint8_t ip_q[16] = {192, 0, 2, 77};
+            int saw_fifth = 0;
+            CHECK(mesh_path_encode(path, &plen, rsock, 1, 4, ip_r, 3478, ip_q,
+                                   44000, NULL, 0) == MESH_OK);
+            for (uint32_t off = 0; off < 8; off++) {
+                uint8_t nonce[16] = {0};
+                mesh_put_u32(nonce, off);
+                mesh_relay_hello_encode(hello, querier_id, nonce);
+                CHECK(mesh_relay_receive(&relay, slots, 8, 16, hello,
+                                         sizeof hello, path, plen, chal,
+                                         &out_len, dst, &dst_len,
+                                         now) == MESH_OK);
+                CHECK(mesh_relay_bind_encode(bind_pkt, chal, out_len,
+                                             querier_id, nonce,
+                                             target_id) == MESH_OK);
+                CHECK(mesh_relay_receive(&relay, slots, 8, 16, bind_pkt,
+                                         sizeof bind_pkt, path, plen,
+                                         peers_pkt, &out_len, dst, &dst_len,
+                                         now) == MESH_OK);
+                CHECK(mesh_relay_peers_decode(peers_pkt, out_len, nonce,
+                                              &peers_out) == MESH_OK);
+                CHECK(peers_out.count == 4);
+                for (uint8_t c = 0; c < peers_out.count; c++) {
+                    if (peers_out.candidates[c].port == 60005u) {
+                        saw_fifth = 1;
+                    }
+                }
+            }
+            CHECK(saw_fifth == 1);
+        }
+    }
+}
+
 int main(void)
 {
     test_derive();
@@ -2606,6 +2721,7 @@ int main(void)
     test_path_validation();
     test_relay();
     test_link_controls();
+    test_security_hardening();
     printf("%u checks passed\n", checks);
     return 0;
 }

@@ -8,6 +8,8 @@ pub mod sys;
 use std::fmt;
 use std::mem::MaybeUninit;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
 
 pub const UDP_CAP: usize = sys::MESH_UDP_CAP;
 pub const CHUNK_CAP: usize = sys::MESH_CHUNK;
@@ -19,6 +21,66 @@ pub const RELAY_FORWARD_HEADER_SIZE: usize = sys::MESH_RELAY_FORWARD_HEADER_SIZE
 pub const RELAY_MAX_INNER: usize = sys::MESH_RELAY_MAX_INNER;
 pub const RELAY_TTL_MS: u64 = sys::MESH_RELAY_TTL_MS;
 pub const RELAY_MAX_SLOTS: u32 = sys::MESH_RELAY_MAX_SLOTS;
+
+/// Default node-wide multi-key AEAD verification attempt horizon (`2^50` attempts).
+///
+/// `mesh_aggregate` counts every AEAD verification attempt across the lifetime of a
+/// `mesh_node` (including valid records) to bound multi-user ChaCha20-Poly1305 tag
+/// forgery advantage (`<= q / 2^128 < 2^-78` at `q = 2^50`) while supporting over
+/// `1.15 Exabytes` of traffic without process restart.
+pub const DEFAULT_VERIFY_HORIZON: u64 = 1u64 << 50;
+
+/// Suspend-aware monotonic millisecond clock (`>= 1`) satisfying `mesh.h`'s contract
+/// that elapsed session time includes time spent while the host OS is suspended
+/// (`CLOCK_BOOTTIME` on Linux, `mach_continuous_time`-backed `CLOCK_MONOTONIC` on macOS,
+/// `GetTickCount64` on Windows), clamped with an atomic high-water mark.
+pub struct MonotonicClock {
+    boot_origin_ms: Option<u64>,
+    fallback_origin: Instant,
+    extra_offset_ms: AtomicU64,
+    high_water_ms: AtomicU64,
+}
+
+impl MonotonicClock {
+    pub fn new() -> Self {
+        Self {
+            boot_origin_ms: Self::read_os_continuous_ms(),
+            fallback_origin: Instant::now(),
+            extra_offset_ms: AtomicU64::new(0),
+            high_water_ms: AtomicU64::new(1),
+        }
+    }
+
+    fn read_os_continuous_ms() -> Option<u64> {
+        let mut val = 0u64;
+        let rc = unsafe { sys::mesh_ffi_continuous_ms(&mut val) };
+        if rc == 0 { Some(val) } else { None }
+    }
+
+    /// Returns strictly non-decreasing elapsed milliseconds (`>= 1`) since clock creation,
+    /// including OS suspend/hibernate duration.
+    pub fn now_ms(&self) -> u64 {
+        let base_elapsed = match (self.boot_origin_ms, Self::read_os_continuous_ms()) {
+            (Some(origin), Some(cur)) => cur.saturating_sub(origin),
+            _ => u64::try_from(self.fallback_origin.elapsed().as_millis()).unwrap_or(u64::MAX - 1),
+        };
+        let offset = self.extra_offset_ms.load(Ordering::Relaxed);
+        let candidate = base_elapsed.saturating_add(offset).saturating_add(1);
+        let prev = self.high_water_ms.fetch_max(candidate, Ordering::AcqRel);
+        candidate.max(prev)
+    }
+
+    /// Advances the clock forward by `delta_ms` (e.g., to simulate OS suspend in tests).
+    pub fn advance_by_ms(&self, delta_ms: u64) {
+        self.extra_offset_ms.fetch_add(delta_ms, Ordering::AcqRel);
+    }
+}
+
+impl Default for MonotonicClock {
+    fn default() -> Self {
+        Self::new()
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MeshError {
@@ -578,6 +640,62 @@ pub fn relay_forward_unwrap(datagram: &[u8]) -> Result<(CircuitId, &[u8]), MeshE
     Ok((CircuitId(cid), &datagram[start..end]))
 }
 
+/// Idle timeout for Tier-3 `"MRY\0"`-over-TCP relay streams (`4.5x` the 10s keepalive).
+pub const RELAY_TCP_IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(45);
+
+/// Writes a single bounded `"MRY\0"` frame (`5..=1200` B) onto a Tier-3 TCP stream
+/// using a 2-byte big-endian length prefix (`[u16_be len][frame]`).
+pub async fn write_relay_tcp_frame<W>(writer: &mut W, frame: &[u8]) -> std::io::Result<()>
+where
+    W: tokio::io::AsyncWrite + Unpin,
+{
+    use tokio::io::AsyncWriteExt;
+
+    if frame.len() < 5 || frame.len() > UDP_CAP {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidInput,
+            "Tier-3 TCP relay frame must be 5..=1200 bytes",
+        ));
+    }
+    let len_be = (frame.len() as u16).to_be_bytes();
+    let mut combined = [0u8; 2 + UDP_CAP];
+    combined[..2].copy_from_slice(&len_be);
+    combined[2..2 + frame.len()].copy_from_slice(frame);
+    writer.write_all(&combined[..2 + frame.len()]).await?;
+    Ok(())
+}
+
+/// Reads the next `[u16_be len][frame]` `"MRY\0"` packet from a Tier-3 TCP stream into `buf`.
+/// Returns `Ok(None)` on clean EOF at a frame boundary, or `Err(InvalidData)` if `len`
+/// is outside `5..=1200` (zero dynamic heap allocation).
+pub async fn read_relay_tcp_frame<R>(
+    reader: &mut R,
+    buf: &mut [u8; UDP_CAP],
+) -> std::io::Result<Option<usize>>
+where
+    R: tokio::io::AsyncRead + Unpin,
+{
+    use tokio::io::AsyncReadExt;
+
+    let mut hdr = [0u8; 2];
+    match reader.read(&mut hdr[..1]).await? {
+        0 => return Ok(None),
+        1 => {
+            reader.read_exact(&mut hdr[1..2]).await?;
+        }
+        _ => unreachable!(),
+    }
+    let frame_len = usize::from(u16::from_be_bytes(hdr));
+    if !(5..=UDP_CAP).contains(&frame_len) {
+        return Err(std::io::Error::new(
+            std::io::ErrorKind::InvalidData,
+            format!("invalid Tier-3 TCP relay frame length {frame_len}"),
+        ));
+    }
+    reader.read_exact(&mut buf[..frame_len]).await?;
+    Ok(Some(frame_len))
+}
+
 /// Safe, heap-allocated `"MRY\0"` untrusted relay & reflexive discovery state.
 /// Cookie secrets and circuit slots are wiped on drop.
 pub struct RelayState {
@@ -907,6 +1025,53 @@ impl Hub {
             .get(peer_idx)
             .ok_or(MeshError::InvalidArgument("peer index out of range"))?;
         Ok(link.session.current < sys::MESH_NO_SLOT)
+    }
+
+    pub fn link_probing_started_ms(&self, peer_idx: usize) -> Result<Option<u64>, MeshError> {
+        let link = self
+            .links
+            .get(peer_idx)
+            .ok_or(MeshError::InvalidArgument("peer index out of range"))?;
+        if link.phase == sys::MESH_LINK_PHASE_PROBING {
+            Ok(Some(link.started))
+        } else {
+            Ok(None)
+        }
+    }
+
+    pub fn node_verify_attempts(&self) -> u64 {
+        self.node.failures.attempts
+    }
+
+    pub fn node_verify_limit(&self) -> u64 {
+        self.node.failures.limit
+    }
+
+    pub fn current_verify_failures(&self, peer_idx: usize) -> Result<u64, MeshError> {
+        let link = self
+            .links
+            .get(peer_idx)
+            .ok_or(MeshError::InvalidArgument("peer index out of range"))?;
+        let cur = usize::from(link.session.current);
+        if cur >= usize::from(sys::MESH_NO_SLOT) {
+            return Ok(0);
+        }
+        Ok(link.session.slot[cur].verify.failed)
+    }
+
+    pub fn abort_pending_handshake(
+        &mut self,
+        peer_idx: usize,
+        restore_floor: u64,
+    ) -> Result<(), MeshError> {
+        let link = self
+            .links
+            .get_mut(peer_idx)
+            .ok_or(MeshError::InvalidArgument("peer index out of range"))?;
+        unsafe {
+            sys::mesh_ffi_link_abort_attempt(link, restore_floor.max(1));
+        }
+        Ok(())
     }
 
     pub fn connect_due(&self, peer_idx: usize, now_ms: u64) -> Result<bool, MeshError> {

@@ -122,7 +122,7 @@ TAMARIN_DERIV_TIMEOUT ?= 30
 
 symbolic: | $(BUILD)/tmp
 	@: > $(BUILD)/symbolic.log
-	for m in handshake path relay; do \
+	for m in handshake path relay lifecycle; do \
 		$(TAMARIN) --derivcheck-timeout=$(TAMARIN_DERIV_TIMEOUT) --prove proofs/$$m.spthy \
 			--output=$(BUILD)/$$m.proof.spthy +RTS $(TAMARIN_RTS) -RTS \
 			> $(BUILD)/$$m.symbolic.log 2>&1 || { cat $(BUILD)/$$m.symbolic.log; exit 1; }; \

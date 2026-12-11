@@ -5,12 +5,15 @@ use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
-use mesh::NodeId;
 use mesh::chunk::MAX_MESSAGE_SIZE;
 use mesh::service::{
     MeshEvent, MeshHandle, MeshService, MeshServiceConfig, PeerConfig, TransportKind,
 };
-use mesh::store::DurableStore;
+use mesh::store::{DurableStore, SEQ_LEASE_BATCH};
+use mesh::{
+    DEFAULT_VERIFY_HORIZON, NodeId, RELAY_BIND_SIZE, RELAY_HELLO_SIZE, UDP_CAP, relay_bind_encode,
+    relay_challenge_check, relay_hello_encode, relay_peers_decode,
+};
 use mesh_relay::{RelayConfig, RelayServer};
 use tempfile::TempDir;
 use tokio::io::{AsyncBufReadExt, BufReader};
@@ -23,6 +26,8 @@ pub enum Scenario {
     MultiChunk8k,
     RelayUpgrade,
     ThreeNodeRestart,
+    SecurityRegressions,
+    Tier3TcpFallback,
     SubprocessE2e,
 }
 
@@ -32,6 +37,8 @@ impl Scenario {
         Scenario::MultiChunk8k,
         Scenario::RelayUpgrade,
         Scenario::ThreeNodeRestart,
+        Scenario::SecurityRegressions,
+        Scenario::Tier3TcpFallback,
         Scenario::SubprocessE2e,
     ];
 
@@ -41,6 +48,8 @@ impl Scenario {
             Scenario::MultiChunk8k => "multi-chunk-8k",
             Scenario::RelayUpgrade => "relay-upgrade",
             Scenario::ThreeNodeRestart => "three-node-restart",
+            Scenario::SecurityRegressions => "security-regressions",
+            Scenario::Tier3TcpFallback => "tier3-tcp-fallback",
             Scenario::SubprocessE2e => "subprocess-e2e",
         }
     }
@@ -53,6 +62,8 @@ pub async fn run_scenario(scenario: Scenario) -> Result<Duration> {
         Scenario::MultiChunk8k => scenario_multi_chunk_8k().await?,
         Scenario::RelayUpgrade => scenario_relay_upgrade().await?,
         Scenario::ThreeNodeRestart => scenario_three_node_restart().await?,
+        Scenario::SecurityRegressions => scenario_security_regressions().await?,
+        Scenario::Tier3TcpFallback => scenario_tier3_tcp_fallback().await?,
         Scenario::SubprocessE2e => scenario_subprocess_e2e().await?,
     }
     Ok(started.elapsed())
@@ -173,21 +184,38 @@ async fn scenario_durable_store() -> Result<()> {
         ensure!(store.load_floor(&peer)? == 1);
         ensure!(store.reserve_next_seq(&peer)? == 1);
         ensure!(store.reserve_next_seq(&peer)? == 2);
+        ensure!(
+            store.seq_disk_writes() == 1,
+            "expected single batched fsync for 2 reservations"
+        );
         store.raise_floor(&peer, 5)?;
         store.raise_floor(&peer, 3)?; // must never decrease
         ensure!(store.load_floor(&peer)? == 5);
+        store.flush_leases()?;
         pk.node_id()
     };
 
-    // Reopen from disk and verify continuity.
-    let store2 = DurableStore::open(dir.path())?;
-    let (_seed2, pk2) = store2.load_or_generate_identity()?;
+    // Reopen after graceful flush_leases() and verify exact continuity (3).
+    {
+        let store2 = DurableStore::open(dir.path())?;
+        let (_seed2, pk2) = store2.load_or_generate_identity()?;
+        ensure!(
+            pk2.node_id() == expected_id,
+            "identity changed across reopen"
+        );
+        ensure!(store2.reserve_next_seq(&peer)? == 3, "seq did not persist");
+        ensure!(store2.load_floor(&peer)? == 5, "floor did not persist");
+        // Drop `store2` WITHOUT calling `flush_leases()` to simulate sudden SIGKILL!
+    }
+
+    // Reopen after simulated SIGKILL: next seq must jump strictly past the 2+64=66 lease ceiling!
+    let store3 = DurableStore::open(dir.path())?;
+    let post_crash_seq = store3.reserve_next_seq(&peer)?;
     ensure!(
-        pk2.node_id() == expected_id,
-        "identity changed across reopen"
+        post_crash_seq == 2 + SEQ_LEASE_BATCH + 1,
+        "expected crash-safe jump to {}, got {post_crash_seq}",
+        2 + SEQ_LEASE_BATCH + 1
     );
-    ensure!(store2.reserve_next_seq(&peer)? == 3, "seq did not persist");
-    ensure!(store2.load_floor(&peer)? == 5, "floor did not persist");
     Ok(())
 }
 
@@ -273,6 +301,7 @@ async fn scenario_multi_chunk_8k() -> Result<()> {
 async fn scenario_relay_upgrade() -> Result<()> {
     let relay = RelayServer::bind(RelayConfig {
         listen_addrs: vec!["127.0.0.1:0".parse().unwrap()],
+        tcp_listen_addrs: Vec::new(),
         slots: 128,
         per_ip: 8,
         work_capacity: 128,
@@ -374,6 +403,7 @@ async fn scenario_relay_upgrade() -> Result<()> {
 async fn scenario_three_node_restart() -> Result<()> {
     let relay = RelayServer::bind(RelayConfig {
         listen_addrs: vec!["127.0.0.1:0".parse().unwrap()],
+        tcp_listen_addrs: Vec::new(),
         slots: 256,
         per_ip: 16,
         work_capacity: 256,
@@ -640,6 +670,311 @@ async fn scenario_subprocess_e2e() -> Result<()> {
         saw_direct.contains(&true),
         "expected at least one subprocess to upgrade to Direct UDP:\nA:\n{stdout_a}\nB:\n{stdout_b}"
     );
+    Ok(())
+}
+
+/// 5. Security regressions verifying F1 (`DEFAULT_VERIFY_HORIZON`), F2 (relay `node_id`
+///    squatting resistance + candidate rotation + authenticated-circuit direct upgrade),
+///    F4 (`CLOCK_BOOTTIME` suspend-aware session hard-deadline enforcement), and F6
+///    (`SEQ_LEASE_BATCH = 64` amortized `fsync` writes).
+async fn scenario_security_regressions() -> Result<()> {
+    // --- F6: 64 reservations consume 1 fsync; 65th consumes 2nd fsync ---
+    {
+        let dir = TempDir::new()?;
+        let store = DurableStore::open(dir.path())?;
+        let peer = NodeId([0x7a; 48]);
+        for expected in 1..=SEQ_LEASE_BATCH {
+            ensure!(store.reserve_next_seq(&peer)? == expected);
+        }
+        ensure!(
+            store.seq_disk_writes() == 1,
+            "expected 1 disk write for {SEQ_LEASE_BATCH} reservations, got {}",
+            store.seq_disk_writes()
+        );
+        ensure!(store.reserve_next_seq(&peer)? == SEQ_LEASE_BATCH + 1);
+        ensure!(store.seq_disk_writes() == 2);
+    }
+
+    // --- F1 + F2 + F4: Live relay squatting attack + suspend clock expiry ---
+    // Bind both IPv4 (`127.0.0.1`) and IPv6 (`[::1]`) on the relay so squatters on
+    // `127.0.0.1` have a distinct client IP from honest peers on `[::1]` across both
+    // Linux and macOS CI runners (where `127.0.0.2` is not assigned to `lo0` by default).
+    let relay_cfg = RelayConfig {
+        listen_addrs: vec!["127.0.0.1:0".parse().unwrap(), "[::1]:0".parse().unwrap()],
+        tcp_listen_addrs: Vec::new(),
+        slots: 64,
+        per_ip: 16,
+        work_capacity: 512,
+        work_interval_ms: 1,
+        stats_interval: Duration::ZERO,
+    };
+    let relay_srv = RelayServer::bind(relay_cfg).await?;
+    let relay_v4 = relay_srv.local_addrs()[0];
+    let relay_v6 = relay_srv.local_addrs()[1];
+    let (relay_stop_tx, relay_stop_rx) = oneshot::channel::<()>();
+    let relay_task = tokio::spawn(async move {
+        relay_srv
+            .run(async move {
+                let _ = relay_stop_rx.await;
+            })
+            .await
+    });
+
+    let dir_a = TempDir::new()?;
+    let dir_b = TempDir::new()?;
+    let (_, pk_a) = DurableStore::open(dir_a.path())?.load_or_generate_identity()?;
+    let (_, pk_b) = DurableStore::open(dir_b.path())?.load_or_generate_identity()?;
+
+    // Ensure `init` is Side A (`node_id < resp.node_id`) and `resp` is Side B so the
+    // squatter squats `resp`'s `node_id` in early relay slots 0 and 1 BEFORE `resp` starts!
+    let (dir_init, pk_init, dir_resp, pk_resp) = if pk_a.node_id() < pk_b.node_id() {
+        (dir_a, pk_a, dir_b, pk_b)
+    } else {
+        (dir_b, pk_b, dir_a, pk_a)
+    };
+    let id_init = pk_init.node_id();
+    let id_resp = pk_resp.node_id();
+
+    // Attacker squats `id_resp` into relay slots 0 and 1 from two IPv4 UDP sockets
+    // (which blackhole all forwarded packets), and verifies the 3rd squat from
+    // `127.0.0.1` is rejected by `mesh-relay` even with `per_ip = 16`!
+    let squatter1 = tokio::net::UdpSocket::bind("127.0.0.1:0").await?;
+    let squatter2 = tokio::net::UdpSocket::bind("127.0.0.1:0").await?;
+    let squatter3 = tokio::net::UdpSocket::bind("127.0.0.1:0").await?;
+    ensure!(
+        squat_node_id(&squatter1, relay_v4, &id_resp, 1).await?,
+        "squatter 1 bind unexpectedly failed"
+    );
+    ensure!(
+        squat_node_id(&squatter2, relay_v4, &id_resp, 2).await?,
+        "squatter 2 bind unexpectedly failed"
+    );
+    ensure!(
+        !squat_node_id(&squatter3, relay_v4, &id_resp, 3).await?,
+        "3rd same-IP squat for same node_id should have been rejected by relay"
+    );
+
+    let mut cfg_resp = MeshServiceConfig::new(dir_resp.path(), "[::1]:0".parse().unwrap());
+    ensure!(
+        cfg_resp.verify_horizon == DEFAULT_VERIFY_HORIZON,
+        "F1: expected DEFAULT_VERIFY_HORIZON"
+    );
+    cfg_resp.auto_connect = false; // disable auto-reconnect so we can test F4 suspend expiry cleanly
+    cfg_resp.relays = vec![relay_v6];
+    cfg_resp.tick_interval = Duration::from_millis(25);
+    cfg_resp.discovery_fast_interval = Duration::from_millis(100);
+    cfg_resp.peers.push(PeerConfig {
+        public_key: pk_init,
+        direct_addr: None,
+        name: Some("init".into()),
+    });
+
+    let mut cfg_init = MeshServiceConfig::new(dir_init.path(), "[::1]:0".parse().unwrap());
+    cfg_init.relays = vec![relay_v6];
+    cfg_init.tick_interval = Duration::from_millis(25);
+    cfg_init.discovery_fast_interval = Duration::from_millis(100);
+    cfg_init.peers.push(PeerConfig {
+        public_key: pk_resp,
+        direct_addr: None,
+        name: Some("resp".into()),
+    });
+
+    let (h_resp, mut ev_resp, j_resp) = MeshService::start(cfg_resp).await?;
+    let (h_init, ev_init, j_init) = MeshService::start(cfg_init).await?;
+
+    // Despite relay slots 0 & 1 being squatted by blackhole sockets for `id_resp`,
+    // `h_init` must deprioritize the dead squatted circuits, connect to honest `h_resp`,
+    // and upgrade to `h_resp`'s true direct UDP address (`127.0.0.2:*`)!
+    let direct_peer = wait_for_direct(&h_init, id_resp, Duration::from_secs(12)).await?;
+    ensure!(
+        direct_peer == h_resp.local_addr(),
+        "F2: expected direct upgrade to honest resp {}, got {direct_peer}",
+        h_resp.local_addr()
+    );
+
+    h_init
+        .send_message(id_resp, b"defeated-relay-squatter".to_vec())
+        .await?;
+    let got = recv_message_from(&mut ev_resp, id_init, Duration::from_secs(5)).await?;
+    ensure!(got == b"defeated-relay-squatter");
+
+    // --- F4: Simulate a 185-second OS suspend (> 180s MESH_SESSION_HARD_MS) on `h_resp` ---
+    h_resp.clock().advance_by_ms(185_000);
+    let post_suspend = h_resp
+        .peer_status(id_init)
+        .await
+        .ok_or_else(|| anyhow!("missing peer status"))?;
+    ensure!(
+        !post_suspend.connected,
+        "F4: session remained active after 185s simulated OS suspend!"
+    );
+    ensure!(
+        h_resp
+            .send_message(id_init, b"must-not-send-on-expired-key".to_vec())
+            .await
+            .is_err(),
+        "F4: send_message succeeded on an expired post-suspend session!"
+    );
+
+    drop(squatter1);
+    drop(squatter2);
+    drop(squatter3);
+    let _ = ev_init;
+    h_init.shutdown().await;
+    h_resp.shutdown().await;
+    let _ = j_init.await;
+    let _ = j_resp.await;
+    let _ = relay_stop_tx.send(());
+    let _ = relay_task.await??;
+    Ok(())
+}
+
+async fn squat_node_id(
+    sock: &tokio::net::UdpSocket,
+    relay_addr: SocketAddr,
+    target_id: &NodeId,
+    seed_byte: u8,
+) -> Result<bool> {
+    let nonce = [seed_byte; 16];
+    let mut hello = [0u8; RELAY_HELLO_SIZE];
+    relay_hello_encode(target_id, &nonce, &mut hello);
+    sock.send_to(&hello, relay_addr).await?;
+
+    let mut rx = [0u8; UDP_CAP];
+    let (clen, _) = tokio::time::timeout(Duration::from_secs(2), sock.recv_from(&mut rx))
+        .await
+        .context("squatter challenge timeout")??;
+    relay_challenge_check(&rx[..clen], target_id, &nonce)
+        .map_err(|e| anyhow!("challenge check failed: {e}"))?;
+
+    let mut bind = [0u8; RELAY_BIND_SIZE];
+    relay_bind_encode(&rx[..clen], target_id, &nonce, &NodeId::ZERO, &mut bind)
+        .map_err(|e| anyhow!("bind encode failed: {e}"))?;
+    sock.send_to(&bind, relay_addr).await?;
+
+    match tokio::time::timeout(Duration::from_millis(150), sock.recv_from(&mut rx)).await {
+        Ok(Ok((plen, _))) => Ok(relay_peers_decode(&rx[..plen], &nonce).is_ok()),
+        _ => Ok(false),
+    }
+}
+
+/// 6. Tier-2 / Tier-3 UDP-blocked firewall fallback & asymmetric `TCP <-> Relay <-> UDP`
+///    bridge:
+///    - `RelayServer` binds both Tier-2 UDP and Tier-3 TCP listeners.
+///    - Node A sits behind a simulated UDP-blocking firewall (`relays` points to a dead
+///      blackhole UDP socket, `tcp_relays` points to the relay's Tier-3 TCP port, and
+///      `auto_upgrade_direct = false` to model 100% blocked direct UDP).
+///    - Node B (e.g. a Station on LTE) connects over Tier-2 UDP (`relays = [relay_udp]`).
+///    - Verifies Node A connects via `TransportKind::RelayedTcp`, Node B connects via
+///      `TransportKind::Relayed`, both exchange bidirectional 8 KiB (8-chunk) post-quantum
+///      encrypted messages across the asymmetric `TCP <-> Relay <-> UDP` bridge, and
+///      Node A cleanly sends `CLOSE(reason=42)` over TCP to Node B over UDP.
+async fn scenario_tier3_tcp_fallback() -> Result<()> {
+    let blackhole_udp = tokio::net::UdpSocket::bind("127.0.0.1:0").await?;
+    let dead_udp_addr = blackhole_udp.local_addr()?;
+
+    let relay_srv = RelayServer::bind(RelayConfig {
+        listen_addrs: vec!["127.0.0.1:0".parse().unwrap()],
+        tcp_listen_addrs: vec!["127.0.0.1:0".parse().unwrap()],
+        slots: 64,
+        per_ip: 16,
+        work_capacity: 512,
+        work_interval_ms: 1,
+        stats_interval: Duration::ZERO,
+    })
+    .await?;
+    let relay_udp_addr = relay_srv.local_addrs()[0];
+    let relay_tcp_addr = relay_srv.tcp_local_addrs()[0];
+    let relay_stats = relay_srv.stats();
+
+    let (stop_tx, stop_rx) = oneshot::channel::<()>();
+    let relay_task = tokio::spawn(async move {
+        relay_srv
+            .run(async move {
+                let _ = stop_rx.await;
+            })
+            .await
+    });
+
+    let dir_a = TempDir::new()?;
+    let dir_b = TempDir::new()?;
+    let (_, pk_a) = DurableStore::open(dir_a.path())?.load_or_generate_identity()?;
+    let (_, pk_b) = DurableStore::open(dir_b.path())?.load_or_generate_identity()?;
+    let id_a = pk_a.node_id();
+    let id_b = pk_b.node_id();
+
+    // Node A: all UDP blocked (dead UDP relay + no direct UDP upgrade), falls back to Tier-3 TCP!
+    let mut cfg_a = MeshServiceConfig::new(dir_a.path(), "127.0.0.1:0".parse().unwrap());
+    cfg_a.relays = vec![dead_udp_addr];
+    cfg_a.tcp_relays = vec![relay_tcp_addr];
+    cfg_a.auto_upgrade_direct = false;
+    cfg_a.tick_interval = Duration::from_millis(25);
+    cfg_a.discovery_fast_interval = Duration::from_millis(100);
+    cfg_a.peers.push(PeerConfig {
+        public_key: pk_b,
+        direct_addr: None,
+        name: Some("station-udp".into()),
+    });
+
+    // Node B: LTE/NAT peer using Tier-2 UDP relay (`auto_upgrade_direct = false` since A's UDP is blocked).
+    let mut cfg_b = MeshServiceConfig::new(dir_b.path(), "127.0.0.1:0".parse().unwrap());
+    cfg_b.relays = vec![relay_udp_addr];
+    cfg_b.auto_upgrade_direct = false;
+    cfg_b.tick_interval = Duration::from_millis(25);
+    cfg_b.discovery_fast_interval = Duration::from_millis(100);
+    cfg_b.peers.push(PeerConfig {
+        public_key: pk_a,
+        direct_addr: None,
+        name: Some("client-tcp".into()),
+    });
+
+    let (h_a, mut ev_a, j_a) = MeshService::start(cfg_a).await?;
+    let (h_b, mut ev_b, j_b) = MeshService::start(cfg_b).await?;
+
+    let transport_a = wait_for_connected(&h_a, id_b, Duration::from_secs(8)).await?;
+    let transport_b = wait_for_connected(&h_b, id_a, Duration::from_secs(8)).await?;
+
+    ensure!(
+        matches!(transport_a, TransportKind::RelayedTcp { relay, .. } if relay == relay_tcp_addr),
+        "expected Node A to connect via Tier-3 RelayedTcp({relay_tcp_addr}), got {transport_a:?}"
+    );
+    ensure!(
+        matches!(transport_b, TransportKind::Relayed { relay, .. } if relay == relay_udp_addr),
+        "expected Node B to connect via Tier-2 Relayed({relay_udp_addr}), got {transport_b:?}"
+    );
+    ensure!(
+        relay_stats.snapshot().active_tcp_conns >= 1,
+        "expected active_tcp_conns >= 1 on RelayServer"
+    );
+
+    // Exchange full 8 KiB (8-chunk) messages in both directions across TCP <-> Relay <-> UDP!
+    let msg_ab: Vec<u8> = (0..MAX_MESSAGE_SIZE)
+        .map(|i| ((i * 7 + 3) & 0xff) as u8)
+        .collect();
+    let msg_ba: Vec<u8> = (0..MAX_MESSAGE_SIZE)
+        .map(|i| ((i * 13 + 9) & 0xff) as u8)
+        .collect();
+
+    h_a.send_message(id_b, msg_ab.clone()).await?;
+    let rx_b = recv_message_from(&mut ev_b, id_a, Duration::from_secs(5)).await?;
+    ensure!(rx_b == msg_ab, "8 KiB TCP->UDP payload mismatch");
+
+    h_b.send_message(id_a, msg_ba.clone()).await?;
+    let rx_a = recv_message_from(&mut ev_a, id_b, Duration::from_secs(5)).await?;
+    ensure!(rx_a == msg_ba, "8 KiB UDP->TCP payload mismatch");
+
+    // Node A sends authenticated CLOSE(42) over TCP -> Relay -> UDP Node B.
+    h_a.close_peer(id_b, 42).await?;
+    let reason = wait_for_closed(&mut ev_b, id_a, Duration::from_secs(5)).await?;
+    ensure!(reason == 42, "expected CLOSE reason 42, got {reason}");
+
+    drop(blackhole_udp);
+    h_a.shutdown().await;
+    h_b.shutdown().await;
+    let _ = j_a.await;
+    let _ = j_b.await;
+    let _ = stop_tx.send(());
+    let _ = relay_task.await??;
     Ok(())
 }
 

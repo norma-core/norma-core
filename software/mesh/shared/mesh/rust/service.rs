@@ -3,10 +3,10 @@ use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV6};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use log::{debug, info, warn};
-use tokio::net::UdpSocket;
+use tokio::net::{TcpStream, UdpSocket};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::chunk::{
@@ -14,16 +14,34 @@ use crate::chunk::{
 };
 use crate::store::DurableStore;
 use crate::{
-    CircuitId, EncodedPath, Hub, LinkEvent, MeshError, NodeId, PublicKey, RECORD_MAX_PLAINTEXT,
-    RELAY_BIND_SIZE, RELAY_HELLO_SIZE, RelayDatagramKind, SigningSeed, UDP_CAP,
-    canonicalize_socket_addr, random_bytes, relay_bind_encode, relay_challenge_check,
+    CircuitId, DEFAULT_VERIFY_HORIZON, EncodedPath, Hub, LinkEvent, MeshError, MonotonicClock,
+    NodeId, PublicKey, RECORD_MAX_PLAINTEXT, RELAY_BIND_SIZE, RELAY_HELLO_SIZE,
+    RELAY_TCP_IDLE_TIMEOUT, RelayDatagramKind, SigningSeed, UDP_CAP, canonicalize_socket_addr,
+    random_bytes, read_relay_tcp_frame, relay_bind_encode, relay_challenge_check,
     relay_forward_unwrap, relay_forward_wrap, relay_hello_encode, relay_peers_decode,
+    write_relay_tcp_frame,
 };
+
+const MAX_DISCOVERED_CANDIDATES: usize = 16;
+const CANDIDATE_STALE_MS: u64 = 35_000;
+const PROBING_FAILOVER_MS: u64 = 1_200;
+const TCP_RELAY_CONNECT_TIMEOUT: Duration = Duration::from_secs(2);
+const TCP_RELAY_RECONNECT_DELAY: Duration = Duration::from_millis(200);
+const TCP_RELAY_WRITE_TIMEOUT: Duration = Duration::from_secs(5);
+const TCP_RELAY_TX_QUEUE: usize = 64;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TransportKind {
+    /// Tier 1: Direct peer-to-peer UDP.
     Direct(SocketAddr),
+    /// Tier 2: Relayed UDP (`"MRY\0"` over UDP).
     Relayed {
+        relay: SocketAddr,
+        circuit_id: CircuitId,
+    },
+    /// Tier 3: Relayed TCP (`[u16_be len]["MRY\0"]` over `TCP_NODELAY` stream)
+    /// used automatically when outbound UDP is blocked by a restrictive firewall.
+    RelayedTcp {
         relay: SocketAddr,
         circuit_id: CircuitId,
     },
@@ -69,10 +87,14 @@ pub struct PeerConfig {
 pub struct MeshServiceConfig {
     pub state_dir: PathBuf,
     pub listen_addr: SocketAddr,
+    /// Tier-2 `"MRY\0"` UDP relay server addresses.
     pub relays: Vec<SocketAddr>,
+    /// Tier-3 `"MRY\0"`-over-TCP fallback relay server addresses for UDP-blocked networks.
+    pub tcp_relays: Vec<SocketAddr>,
     pub peers: Vec<PeerConfig>,
     pub auto_connect: bool,
     pub auto_upgrade_direct: bool,
+    pub verify_horizon: u64,
     pub tick_interval: Duration,
     pub discovery_fast_interval: Duration,
     pub discovery_keepalive_interval: Duration,
@@ -84,9 +106,11 @@ impl MeshServiceConfig {
             state_dir: state_dir.into(),
             listen_addr,
             relays: Vec::new(),
+            tcp_relays: Vec::new(),
             peers: Vec::new(),
             auto_connect: true,
             auto_upgrade_direct: true,
+            verify_horizon: DEFAULT_VERIFY_HORIZON,
             tick_interval: Duration::from_millis(50),
             discovery_fast_interval: Duration::from_millis(400),
             discovery_keepalive_interval: Duration::from_secs(10),
@@ -126,6 +150,7 @@ pub struct MeshHandle {
     local_addr: SocketAddr,
     local_pk: PublicKey,
     local_id: NodeId,
+    clock: Arc<MonotonicClock>,
     cmd_tx: mpsc::Sender<Command>,
 }
 
@@ -140,6 +165,10 @@ impl MeshHandle {
 
     pub fn local_node_id(&self) -> NodeId {
         self.local_id
+    }
+
+    pub fn clock(&self) -> &Arc<MonotonicClock> {
+        &self.clock
     }
 
     pub async fn send_message(&self, peer_id: NodeId, payload: Vec<u8>) -> Result<(), MeshError> {
@@ -217,32 +246,221 @@ impl MeshHandle {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct RelayEndpointKey {
+    addr: SocketAddr,
+    is_tcp: bool,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct DiscoveredCandidate {
+    relay: RelayEndpointKey,
+    circuit_id: CircuitId,
+    direct_addr: SocketAddr,
+    last_seen_ms: u64,
+    failures: u32,
+}
+
 struct PeerRuntime {
     peer_id: NodeId,
     name: String,
+    persisted_floor: u64,
     static_direct: Option<SocketAddr>,
-    discovered_direct: Option<SocketAddr>,
-    discovered_relay: Option<(SocketAddr, CircuitId)>,
+    candidates: Vec<DiscoveredCandidate>,
+    pending_attempt_relay: Option<(RelayEndpointKey, CircuitId)>,
     reassembler: MessageReassembler,
-    attempt_counter: u64,
+    attempt_counter: usize,
+    last_probed_direct: Option<SocketAddr>,
     last_direct_probe_ms: u64,
     direct_probes_sent: u32,
 }
 
+impl PeerRuntime {
+    fn prune_stale_candidates(&mut self, now: u64) {
+        self.candidates
+            .retain(|c| now.saturating_sub(c.last_seen_ms) <= CANDIDATE_STALE_MS);
+    }
+
+    fn record_failed_pending_attempt(&mut self) {
+        if let Some((relay, cid)) = self.pending_attempt_relay.take()
+            && let Some(cand) = self
+                .candidates
+                .iter_mut()
+                .find(|c| c.relay == relay && c.circuit_id == cid)
+        {
+            cand.failures = cand.failures.saturating_add(1);
+        }
+    }
+
+    fn mark_candidate_succeeded(&mut self, relay: RelayEndpointKey, cid: CircuitId) {
+        self.pending_attempt_relay = None;
+        if let Some(cand) = self
+            .candidates
+            .iter_mut()
+            .find(|c| c.relay == relay && c.circuit_id == cid)
+        {
+            cand.failures = 0;
+        }
+    }
+
+    fn upsert_candidate(
+        &mut self,
+        relay: RelayEndpointKey,
+        circuit_id: CircuitId,
+        direct_addr: SocketAddr,
+        now: u64,
+    ) -> bool {
+        self.prune_stale_candidates(now);
+        if let Some(existing) = self
+            .candidates
+            .iter_mut()
+            .find(|c| c.relay == relay && c.circuit_id == circuit_id)
+        {
+            let changed_direct = existing.direct_addr != direct_addr;
+            existing.direct_addr = direct_addr;
+            existing.last_seen_ms = now;
+            return changed_direct;
+        }
+
+        if self.candidates.len() >= MAX_DISCOVERED_CANDIDATES
+            && let Some((worst_idx, _)) = self.candidates.iter().enumerate().max_by_key(|(_, c)| {
+                (
+                    c.failures,
+                    c.relay.is_tcp,
+                    u64::MAX.saturating_sub(c.last_seen_ms),
+                )
+            })
+        {
+            self.candidates.swap_remove(worst_idx);
+        }
+
+        self.candidates.push(DiscoveredCandidate {
+            relay,
+            circuit_id,
+            direct_addr,
+            last_seen_ms: now,
+            failures: 0,
+        });
+        true
+    }
+
+    fn has_direct_for_circuit(&self, relay: RelayEndpointKey, cid: CircuitId) -> bool {
+        self.candidates
+            .iter()
+            .any(|c| c.relay == relay && c.circuit_id == cid)
+    }
+
+    /// Resolves the best direct UDP endpoint to probe when upgrading off a relay:
+    /// prefers the reflexive `IP:port` bound to the authenticated session's own
+    /// `(relay, circuit_id)` so squatted relay slots cannot poison direct upgrades.
+    fn direct_upgrade_target(
+        &self,
+        active_relay: RelayEndpointKey,
+        active_cid: CircuitId,
+    ) -> Option<SocketAddr> {
+        if let Some(matched) = self
+            .candidates
+            .iter()
+            .find(|c| c.relay == active_relay && c.circuit_id == active_cid)
+        {
+            return Some(matched.direct_addr);
+        }
+        self.static_direct
+    }
+}
+
 struct PendingRelayQuery {
-    relay_addr: SocketAddr,
+    relay: RelayEndpointKey,
     target_peer_id: NodeId,
     nonce: [u8; 16],
     sent_at_ms: u64,
 }
 
+struct InboundTcpRelayFrame {
+    relay_addr: SocketAddr,
+    len: usize,
+    buf: [u8; UDP_CAP],
+}
+
+fn spawn_tcp_relay_connector(
+    relay_addr: SocketAddr,
+    mut out_rx: mpsc::Receiver<Box<[u8]>>,
+    in_tx: mpsc::Sender<InboundTcpRelayFrame>,
+) -> tokio::task::JoinHandle<()> {
+    let relay_canon = canonicalize_socket_addr(relay_addr);
+    tokio::spawn(async move {
+        loop {
+            let connect_res =
+                tokio::time::timeout(TCP_RELAY_CONNECT_TIMEOUT, TcpStream::connect(relay_addr))
+                    .await;
+            let stream = match connect_res {
+                Ok(Ok(s)) => s,
+                _ => {
+                    tokio::time::sleep(TCP_RELAY_RECONNECT_DELAY).await;
+                    // Drain stale queued control frames while disconnected so we send fresh HELLOs upon connect.
+                    while out_rx.try_recv().is_ok() {}
+                    continue;
+                }
+            };
+            let _ = stream.set_nodelay(true);
+            let (mut reader, mut writer) = stream.into_split();
+
+            let mut rx_buf = [0u8; UDP_CAP];
+            loop {
+                tokio::select! {
+                    biased;
+                    maybe_out = out_rx.recv() => {
+                        match maybe_out {
+                            Some(frame) => {
+                                match tokio::time::timeout(
+                                    TCP_RELAY_WRITE_TIMEOUT,
+                                    write_relay_tcp_frame(&mut writer, &frame),
+                                )
+                                .await
+                                {
+                                    Ok(Ok(())) => {}
+                                    _ => break,
+                                }
+                            }
+                            None => return,
+                        }
+                    }
+                    read_res = tokio::time::timeout(
+                        RELAY_TCP_IDLE_TIMEOUT,
+                        read_relay_tcp_frame(&mut reader, &mut rx_buf),
+                    ) => {
+                        match read_res {
+                            Ok(Ok(Some(len))) => {
+                                let msg = InboundTcpRelayFrame {
+                                    relay_addr: relay_canon,
+                                    len,
+                                    buf: rx_buf,
+                                };
+                                if in_tx.send(msg).await.is_err() {
+                                    return;
+                                }
+                            }
+                            _ => break,
+                        }
+                    }
+                }
+            }
+            tokio::time::sleep(TCP_RELAY_RECONNECT_DELAY).await;
+        }
+    })
+}
+
 pub struct MeshService {
     config: MeshServiceConfig,
-    store: DurableStore,
+    store: Arc<DurableStore>,
     socket: Arc<UdpSocket>,
     local_addr: SocketAddr,
     socket_id: [u8; 16],
-    epoch: Instant,
+    tcp_socket_id: [u8; 16],
+    tcp_txs: HashMap<SocketAddr, mpsc::Sender<Box<[u8]>>>,
+    tcp_in_rx: mpsc::Receiver<InboundTcpRelayFrame>,
+    tcp_tasks: Vec<tokio::task::JoinHandle<()>>,
+    clock: Arc<MonotonicClock>,
     hub: Hub,
     seed: SigningSeed,
     peers: Vec<PeerRuntime>,
@@ -261,7 +479,7 @@ impl MeshService {
         mpsc::Receiver<MeshEvent>,
         tokio::task::JoinHandle<()>,
     )> {
-        let store = DurableStore::open(&config.state_dir)?;
+        let store = Arc::new(DurableStore::open(&config.state_dir)?);
         let (seed, local_pk) = store.load_or_generate_identity()?;
         let local_id = local_pk.node_id();
 
@@ -269,11 +487,42 @@ impl MeshService {
         let local_addr = socket.local_addr()?;
         let mut socket_id = [0u8; 16];
         random_bytes(&mut socket_id).map_err(|e| io::Error::other(e.to_string()))?;
+        let mut tcp_socket_id = [0u8; 16];
+        random_bytes(&mut tcp_socket_id).map_err(|e| io::Error::other(e.to_string()))?;
+        while tcp_socket_id == socket_id {
+            random_bytes(&mut tcp_socket_id).map_err(|e| io::Error::other(e.to_string()))?;
+        }
 
-        let epoch = Instant::now();
+        let (tcp_in_tx, tcp_in_rx) = mpsc::channel::<InboundTcpRelayFrame>(512);
+        let mut tcp_txs = HashMap::new();
+        let mut tcp_tasks = Vec::new();
+        for &tcp_relay_raw in &config.tcp_relays {
+            let tcp_canon = canonicalize_socket_addr(tcp_relay_raw);
+            if let std::collections::hash_map::Entry::Vacant(v) = tcp_txs.entry(tcp_canon) {
+                let (out_tx, out_rx) = mpsc::channel::<Box<[u8]>>(TCP_RELAY_TX_QUEUE);
+                v.insert(out_tx);
+                tcp_tasks.push(spawn_tcp_relay_connector(
+                    tcp_relay_raw,
+                    out_rx,
+                    tcp_in_tx.clone(),
+                ));
+            }
+        }
+        drop(tcp_in_tx);
+
+        let clock = Arc::new(MonotonicClock::new());
         let pool_cap = (config.peers.len() as u32 * 4).clamp(8, 256);
-        let mut hub = Hub::new(local_pk, pool_cap, 2, 128, 5, 1_048_576, 1)
-            .map_err(|e| io::Error::other(e.to_string()))?;
+        let verify_horizon = config.verify_horizon.max(1);
+        let mut hub = Hub::new(
+            local_pk,
+            pool_cap,
+            2,
+            128,
+            5,
+            verify_horizon,
+            clock.now_ms(),
+        )
+        .map_err(|e| io::Error::other(e.to_string()))?;
 
         let mut peers = Vec::with_capacity(config.peers.len());
         let mut peer_by_id = HashMap::with_capacity(config.peers.len());
@@ -296,11 +545,13 @@ impl MeshService {
             peers.push(PeerRuntime {
                 peer_id: pid,
                 name: label,
+                persisted_floor: floor,
                 static_direct: p.direct_addr.map(canonicalize_socket_addr),
-                discovered_direct: None,
-                discovered_relay: None,
+                candidates: Vec::new(),
+                pending_attempt_relay: None,
                 reassembler: MessageReassembler::new(DEFAULT_REASSEMBLY_SLOTS),
                 attempt_counter: 0,
+                last_probed_direct: None,
                 last_direct_probe_ms: 0,
                 direct_probes_sent: 0,
             });
@@ -313,6 +564,7 @@ impl MeshService {
             local_addr,
             local_pk,
             local_id,
+            clock: Arc::clone(&clock),
             cmd_tx,
         };
 
@@ -322,7 +574,11 @@ impl MeshService {
             socket: Arc::new(socket),
             local_addr,
             socket_id,
-            epoch,
+            tcp_socket_id,
+            tcp_txs,
+            tcp_in_rx,
+            tcp_tasks,
+            clock,
             hub,
             seed,
             peers,
@@ -337,22 +593,47 @@ impl MeshService {
     }
 
     fn now_ms(&self) -> u64 {
-        let ms = u64::try_from(self.epoch.elapsed().as_millis()).unwrap_or(u64::MAX - 1);
-        ms.saturating_add(1)
+        self.clock.now_ms()
+    }
+
+    fn encode_path_with_transport(
+        &self,
+        remote: SocketAddr,
+        label: &[u8],
+        is_tcp: bool,
+    ) -> Result<EncodedPath, MeshError> {
+        let remote_canon = canonicalize_socket_addr(remote);
+        let local_canon = if is_tcp {
+            match remote_canon {
+                SocketAddr::V4(_) => {
+                    SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), self.local_addr.port())
+                }
+                SocketAddr::V6(_) => SocketAddr::new(
+                    IpAddr::V6(std::net::Ipv6Addr::UNSPECIFIED),
+                    self.local_addr.port(),
+                ),
+            }
+        } else {
+            match (self.local_addr, remote_canon) {
+                (SocketAddr::V6(v6), SocketAddr::V4(_)) if v6.ip().is_unspecified() => {
+                    SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), v6.port())
+                }
+                (loc, _) => canonicalize_socket_addr(loc),
+            }
+        };
+        let sid = if is_tcp {
+            &self.tcp_socket_id
+        } else {
+            &self.socket_id
+        };
+        EncodedPath::from_sockets(sid, 1, local_canon, remote_canon, label)
     }
 
     fn encode_path(&self, remote: SocketAddr, label: &[u8]) -> Result<EncodedPath, MeshError> {
-        let remote_canon = canonicalize_socket_addr(remote);
-        let local_canon = match (self.local_addr, remote_canon) {
-            (SocketAddr::V6(v6), SocketAddr::V4(_)) if v6.ip().is_unspecified() => {
-                SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), v6.port())
-            }
-            (loc, _) => canonicalize_socket_addr(loc),
-        };
-        EncodedPath::from_sockets(&self.socket_id, 1, local_canon, remote_canon, label)
+        self.encode_path_with_transport(remote, label, false)
     }
 
-    async fn raw_send(&self, bytes: &[u8], dst: SocketAddr) {
+    async fn raw_send_udp(&self, bytes: &[u8], dst: SocketAddr) {
         let target = match (self.local_addr, dst) {
             (SocketAddr::V6(_), SocketAddr::V4(v4)) => {
                 SocketAddr::V6(SocketAddrV6::new(v4.ip().to_ipv6_mapped(), v4.port(), 0, 0))
@@ -364,17 +645,40 @@ impl MeshService {
         }
     }
 
+    fn raw_send_tcp(&self, bytes: &[u8], dst: SocketAddr) {
+        let dst_canon = canonicalize_socket_addr(dst);
+        if let Some(tx) = self.tcp_txs.get(&dst_canon) {
+            let boxed: Box<[u8]> = bytes.into();
+            if let Err(err) = tx.try_send(boxed) {
+                debug!("Tier-3 TCP relay queue full/disconnected for {dst_canon}: {err}");
+            }
+        }
+    }
+
+    async fn raw_send_relay(&self, bytes: &[u8], relay: RelayEndpointKey) {
+        if relay.is_tcp {
+            self.raw_send_tcp(bytes, relay.addr);
+        } else {
+            self.raw_send_udp(bytes, relay.addr).await;
+        }
+    }
+
     async fn send_on_path(&self, mr1_bytes: &[u8], tx_path: &EncodedPath) {
         let Ok(dec) = tx_path.decode() else {
             return;
         };
+        let is_tcp = dec.socket_id == self.tcp_socket_id;
         if let Some(cid) = dec.relay_circuit() {
             let mut wrapped = [0u8; UDP_CAP];
             if let Ok(wlen) = relay_forward_wrap(&cid, mr1_bytes, &mut wrapped) {
-                self.raw_send(&wrapped[..wlen], dec.remote).await;
+                if is_tcp {
+                    self.raw_send_tcp(&wrapped[..wlen], dec.remote);
+                } else {
+                    self.raw_send_udp(&wrapped[..wlen], dec.remote).await;
+                }
             }
         } else {
-            self.raw_send(mr1_bytes, dec.remote).await;
+            self.raw_send_udp(mr1_bytes, dec.remote).await;
         }
     }
 
@@ -382,12 +686,39 @@ impl MeshService {
         let path = self.hub.route(peer_idx).ok().flatten()?;
         let dec = path.decode().ok()?;
         if let Some(cid) = dec.relay_circuit() {
-            Some(TransportKind::Relayed {
-                relay: dec.remote,
-                circuit_id: cid,
-            })
+            if dec.socket_id == self.tcp_socket_id {
+                Some(TransportKind::RelayedTcp {
+                    relay: dec.remote,
+                    circuit_id: cid,
+                })
+            } else {
+                Some(TransportKind::Relayed {
+                    relay: dec.remote,
+                    circuit_id: cid,
+                })
+            }
         } else {
             Some(TransportKind::Direct(dec.remote))
+        }
+    }
+
+    fn active_relay_endpoint(&self, peer_idx: usize) -> Option<(RelayEndpointKey, CircuitId)> {
+        match self.classify_transport(peer_idx)? {
+            TransportKind::Relayed { relay, circuit_id } => Some((
+                RelayEndpointKey {
+                    addr: relay,
+                    is_tcp: false,
+                },
+                circuit_id,
+            )),
+            TransportKind::RelayedTcp { relay, circuit_id } => Some((
+                RelayEndpointKey {
+                    addr: relay,
+                    is_tcp: true,
+                },
+                circuit_id,
+            )),
+            TransportKind::Direct(_) => None,
         }
     }
 
@@ -395,8 +726,12 @@ impl MeshService {
         let _ = self.event_tx.send(ev).await;
     }
 
+    fn has_any_relays(&self) -> bool {
+        !self.config.relays.is_empty() || !self.config.tcp_relays.is_empty()
+    }
+
     async fn send_relay_hellos(&mut self, now: u64) {
-        if self.config.relays.is_empty() {
+        if !self.has_any_relays() {
             return;
         }
         self.pending_queries
@@ -409,9 +744,23 @@ impl MeshService {
             self.peers.iter().map(|p| p.peer_id).collect()
         };
 
+        let mut relay_endpoints =
+            Vec::with_capacity(self.config.relays.len() + self.config.tcp_relays.len());
+        for &r in &self.config.relays {
+            relay_endpoints.push(RelayEndpointKey {
+                addr: canonicalize_socket_addr(r),
+                is_tcp: false,
+            });
+        }
+        for &r in &self.config.tcp_relays {
+            relay_endpoints.push(RelayEndpointKey {
+                addr: canonicalize_socket_addr(r),
+                is_tcp: true,
+            });
+        }
+
         let mut hello = [0u8; RELAY_HELLO_SIZE];
-        for &relay_addr in &self.config.relays {
-            let relay_canon = canonicalize_socket_addr(relay_addr);
+        for relay in relay_endpoints {
             for &target_peer_id in &targets {
                 let mut nonce = [0u8; 16];
                 if random_bytes(&mut nonce).is_err() {
@@ -419,30 +768,33 @@ impl MeshService {
                 }
                 relay_hello_encode(&local_id, &nonce, &mut hello);
                 self.pending_queries.push(PendingRelayQuery {
-                    relay_addr: relay_canon,
+                    relay,
                     target_peer_id,
                     nonce,
                     sent_at_ms: now,
                 });
-                self.raw_send(&hello, relay_canon).await;
+                self.raw_send_relay(&hello, relay).await;
             }
         }
         self.last_discovery_ms = now;
     }
 
     async fn maybe_refresh_discovery(&mut self, now: u64) {
-        if self.config.relays.is_empty() {
+        if !self.has_any_relays() {
             return;
         }
         let needs_fast = self.peers.iter().enumerate().any(|(idx, p)| {
             let connected = self.hub.link_is_connected(idx).unwrap_or(false);
-            !connected
-                || (self.config.auto_upgrade_direct
-                    && matches!(
-                        self.classify_transport(idx),
-                        Some(TransportKind::Relayed { .. })
-                    )
-                    && p.discovered_direct.is_none())
+            if !connected {
+                return true;
+            }
+            if self.config.auto_upgrade_direct
+                && let Some((relay_ep, circuit_id)) = self.active_relay_endpoint(idx)
+            {
+                return !p.has_direct_for_circuit(relay_ep, circuit_id)
+                    && p.static_direct.is_none();
+            }
+            false
         });
         let interval_ms = if needs_fast {
             u64::try_from(self.config.discovery_fast_interval.as_millis()).unwrap_or(400)
@@ -455,44 +807,95 @@ impl MeshService {
         }
     }
 
-    fn select_connect_path(&mut self, peer_idx: usize) -> Option<EncodedPath> {
-        let p = &mut self.peers[peer_idx];
-        let direct_opt = p.discovered_direct.or(p.static_direct);
-        let relay_opt = p.discovered_relay;
+    /// Selects the next initial handshake path for `peer_idx`, ranking relay candidates
+    /// by `(failures, is_tcp)` so Tier-2 UDP always wins over Tier-3 TCP whenever UDP is
+    /// reachable, and Tier-3 TCP automatically takes over as soon as UDP is blocked.
+    fn select_connect_path(&mut self, peer_idx: usize, now: u64) -> Option<EncodedPath> {
+        let (chosen_target, chosen_relay_meta) = {
+            let p = &mut self.peers[peer_idx];
+            p.prune_stale_candidates(now);
 
-        match (direct_opt, relay_opt) {
-            (Some(d), Some((r, cid))) => {
-                // Alternate between relay and direct across attempts so NATted peers always
-                // succeed via relay while LAN peers can connect straight over UDP.
-                let use_relay = p.attempt_counter.is_multiple_of(2);
-                p.attempt_counter = p.attempt_counter.wrapping_add(1);
-                if use_relay {
-                    self.encode_path(r, cid.as_bytes()).ok()
-                } else {
-                    self.encode_path(d, &[]).ok()
+            let best_rank = p
+                .candidates
+                .iter()
+                .map(|c| (c.failures, c.relay.is_tcp))
+                .min();
+            let mut best_relays: Vec<(RelayEndpointKey, CircuitId, SocketAddr)> = match best_rank {
+                Some(rank) => p
+                    .candidates
+                    .iter()
+                    .filter(|c| (c.failures, c.relay.is_tcp) == rank)
+                    .map(|c| (c.relay, c.circuit_id, c.direct_addr))
+                    .collect(),
+                None => Vec::new(),
+            };
+            best_relays.sort_by(|a, b| {
+                a.0.addr
+                    .cmp(&b.0.addr)
+                    .then_with(|| a.0.is_tcp.cmp(&b.0.is_tcp))
+                    .then_with(|| a.1.0.cmp(&b.1.0))
+            });
+
+            let step = p.attempt_counter;
+            p.attempt_counter = p.attempt_counter.wrapping_add(1);
+
+            match (p.static_direct, best_relays.is_empty()) {
+                (None, false) => {
+                    let (r_ep, cid, _d_addr) = best_relays[step % best_relays.len()];
+                    ((r_ep.addr, Some((cid, r_ep.is_tcp))), Some((r_ep, cid)))
                 }
+                (Some(d), false) => {
+                    if step.is_multiple_of(2) {
+                        let (r_ep, cid, _d_addr) = best_relays[(step / 2) % best_relays.len()];
+                        ((r_ep.addr, Some((cid, r_ep.is_tcp))), Some((r_ep, cid)))
+                    } else {
+                        ((d, None), None)
+                    }
+                }
+                (Some(d), true) => ((d, None), None),
+                (None, true) => return None,
             }
-            (None, Some((r, cid))) => {
-                p.attempt_counter = p.attempt_counter.wrapping_add(1);
-                self.encode_path(r, cid.as_bytes()).ok()
-            }
-            (Some(d), None) => {
-                p.attempt_counter = p.attempt_counter.wrapping_add(1);
-                self.encode_path(d, &[]).ok()
-            }
-            (None, None) => None,
+        };
+
+        self.peers[peer_idx].pending_attempt_relay = chosen_relay_meta;
+        match chosen_target {
+            (r_addr, Some((cid, is_tcp))) => self
+                .encode_path_with_transport(r_addr, cid.as_bytes(), is_tcp)
+                .ok(),
+            (d_addr, None) => self.encode_path(d_addr, &[]).ok(),
         }
     }
 
     async fn drive_connects_and_upgrades(&mut self, now: u64) {
         let peer_count = self.peers.len();
         for idx in 0..peer_count {
-            if self.config.auto_connect && self.hub.connect_due(idx, now).unwrap_or(false) {
+            let connected = self.hub.link_is_connected(idx).unwrap_or(false);
+            let mut should_connect =
+                self.config.auto_connect && self.hub.connect_due(idx, now).unwrap_or(false);
+
+            if self.config.auto_connect
+                && !connected
+                && !should_connect
+                && let Ok(Some(started_ms)) = self.hub.link_probing_started_ms(idx)
+                && now.saturating_sub(started_ms) >= PROBING_FAILOVER_MS
+            {
+                self.peers[idx].prune_stale_candidates(now);
+                let alt_count = self.peers[idx].candidates.len()
+                    + usize::from(self.peers[idx].static_direct.is_some());
+                if alt_count > 1 {
+                    should_connect = true;
+                }
+            }
+
+            if should_connect {
+                if !connected {
+                    self.peers[idx].record_failed_pending_attempt();
+                }
                 let active_route = self.hub.route(idx).ok().flatten();
-                let connect_path = active_route.or_else(|| self.select_connect_path(idx));
+                let connect_path = active_route.or_else(|| self.select_connect_path(idx, now));
                 if let Some(path) = connect_path {
                     let pid = self.peers[idx].peer_id;
-                    match self.store.reserve_next_seq(&pid) {
+                    match self.store.reserve_next_seq_async(pid).await {
                         Ok(seq) => {
                             if let Err(err) = self.hub.connect(idx, seq, &path, now) {
                                 debug!(
@@ -513,16 +916,15 @@ impl MeshService {
 
             if self.config.auto_upgrade_direct
                 && self.hub.link_is_connected(idx).unwrap_or(false)
-                && matches!(
-                    self.classify_transport(idx),
-                    Some(TransportKind::Relayed { .. })
-                )
+                && let Some((relay_ep, circuit_id)) = self.active_relay_endpoint(idx)
+                && let Some(d_addr) = self.peers[idx].direct_upgrade_target(relay_ep, circuit_id)
             {
-                let direct_target = self.peers[idx]
-                    .discovered_direct
-                    .or(self.peers[idx].static_direct);
-                if let Some(d_addr) = direct_target
-                    && self.peers[idx].direct_probes_sent < 8
+                if self.peers[idx].last_probed_direct != Some(d_addr) {
+                    self.peers[idx].last_probed_direct = Some(d_addr);
+                    self.peers[idx].direct_probes_sent = 0;
+                    self.peers[idx].last_direct_probe_ms = 0;
+                }
+                if self.peers[idx].direct_probes_sent < 8
                     && (self.peers[idx].last_direct_probe_ms == 0
                         || now.saturating_sub(self.peers[idx].last_direct_probe_ms) >= 1_200)
                     && let Ok(direct_path) = self.encode_path(d_addr, &[])
@@ -544,15 +946,23 @@ impl MeshService {
         }
     }
 
-    async fn handle_relay_packet(&mut self, from: SocketAddr, raw: &[u8], kind: RelayDatagramKind) {
-        let from_canon = canonicalize_socket_addr(from);
+    async fn handle_relay_packet(
+        &mut self,
+        from: SocketAddr,
+        is_tcp: bool,
+        raw: &[u8],
+        kind: RelayDatagramKind,
+    ) {
+        let relay_ep = RelayEndpointKey {
+            addr: canonicalize_socket_addr(from),
+            is_tcp,
+        };
         let now = self.now_ms();
         match kind {
             RelayDatagramKind::Challenge => {
                 let local_id = self.hub.local_node_id();
                 let pos = self.pending_queries.iter().position(|q| {
-                    q.relay_addr == from_canon
-                        && relay_challenge_check(raw, &local_id, &q.nonce).is_ok()
+                    q.relay == relay_ep && relay_challenge_check(raw, &local_id, &q.nonce).is_ok()
                 });
                 if let Some(i) = pos {
                     let q = &self.pending_queries[i];
@@ -560,26 +970,30 @@ impl MeshService {
                     if relay_bind_encode(raw, &local_id, &q.nonce, &q.target_peer_id, &mut bind)
                         .is_ok()
                     {
-                        self.raw_send(&bind, from_canon).await;
+                        self.raw_send_relay(&bind, relay_ep).await;
                     }
                 }
             }
             RelayDatagramKind::Peers => {
-                let pos = self.pending_queries.iter().position(|q| {
-                    q.relay_addr == from_canon && relay_peers_decode(raw, &q.nonce).is_ok()
-                });
+                let pos = self
+                    .pending_queries
+                    .iter()
+                    .position(|q| q.relay == relay_ep && relay_peers_decode(raw, &q.nonce).is_ok());
                 if let Some(i) = pos {
                     let q = self.pending_queries.swap_remove(i);
                     if let Ok(peers_msg) = relay_peers_decode(raw, &q.nonce)
                         && let Some(&peer_idx) = self.peer_by_id.get(&peers_msg.peer_id)
-                        && let Some(cand) = peers_msg.candidates.first()
+                        && !peers_msg.candidates.is_empty()
                     {
                         let p = &mut self.peers[peer_idx];
-                        let prev_direct = p.discovered_direct;
-                        let direct_canon = canonicalize_socket_addr(cand.direct_addr);
-                        p.discovered_relay = Some((from_canon, cand.circuit_id));
-                        p.discovered_direct = Some(direct_canon);
-                        if prev_direct != Some(direct_canon) {
+                        let mut changed = false;
+                        for cand in &peers_msg.candidates {
+                            let direct_canon = canonicalize_socket_addr(cand.direct_addr);
+                            if p.upsert_candidate(relay_ep, cand.circuit_id, direct_canon, now) {
+                                changed = true;
+                            }
+                        }
+                        if changed {
                             p.direct_probes_sent = 0;
                             p.last_direct_probe_ms = 0;
                         }
@@ -590,7 +1004,8 @@ impl MeshService {
             }
             RelayDatagramKind::Forward => {
                 if let Ok((src_cid, inner)) = relay_forward_unwrap(raw)
-                    && let Ok(in_path) = self.encode_path(from_canon, src_cid.as_bytes())
+                    && let Ok(in_path) =
+                        self.encode_path_with_transport(relay_ep.addr, src_cid.as_bytes(), is_tcp)
                 {
                     self.handle_mr1_packet(inner, &in_path, now).await;
                 }
@@ -611,15 +1026,21 @@ impl MeshService {
             return;
         };
 
-        // Persist side B's sequence floor durably BEFORE emitting M2!
         if let (Some(idx), LinkEvent::Floor(floor)) = (outcome.peer_index, outcome.event) {
             let pid = self.peers[idx].peer_id;
-            if let Err(err) = self.store.raise_floor(&pid, floor) {
-                warn!(
-                    "failed to persist sequence floor={} for {}: {err}",
-                    floor, self.peers[idx].name
-                );
-                return;
+            match self.store.raise_floor_async(pid, floor).await {
+                Ok(()) => {
+                    self.peers[idx].persisted_floor = self.peers[idx].persisted_floor.max(floor);
+                }
+                Err(err) => {
+                    warn!(
+                        "failed to persist sequence floor={} for {}: {err}",
+                        floor, self.peers[idx].name
+                    );
+                    let prev = self.peers[idx].persisted_floor;
+                    let _ = self.hub.abort_pending_handshake(idx, prev);
+                    return;
+                }
             }
         }
 
@@ -635,7 +1056,13 @@ impl MeshService {
                 LinkEvent::Connected => {
                     self.peers[idx].direct_probes_sent = 0;
                     self.peers[idx].last_direct_probe_ms = 0;
+                    self.peers[idx].last_probed_direct = None;
                     if let Some(transport) = self.classify_transport(idx) {
+                        if let Some((relay_ep, cid)) = self.active_relay_endpoint(idx) {
+                            self.peers[idx].mark_candidate_succeeded(relay_ep, cid);
+                        } else {
+                            self.peers[idx].pending_attempt_relay = None;
+                        }
                         info!(
                             "mesh peer {} connected ({:?})",
                             self.peers[idx].name, transport
@@ -676,6 +1103,7 @@ impl MeshService {
                 }
                 LinkEvent::Closed(reason) => {
                     self.peers[idx].reassembler.clear();
+                    self.peers[idx].pending_attempt_relay = None;
                     info!(
                         "mesh peer {} closed session (reason={reason})",
                         self.peers[idx].name
@@ -701,6 +1129,7 @@ impl MeshService {
                 payload,
                 resp,
             } => {
+                self.poll_all_peers(now).await;
                 let res = async {
                     let &idx = self
                         .peer_by_id
@@ -731,11 +1160,12 @@ impl MeshService {
                     let path = self
                         .hub
                         .route(idx)?
-                        .or_else(|| self.select_connect_path(idx))
+                        .or_else(|| self.select_connect_path(idx, now))
                         .ok_or(MeshError::Rejected)?;
                     let seq = self
                         .store
-                        .reserve_next_seq(&peer_id)
+                        .reserve_next_seq_async(peer_id)
+                        .await
                         .map_err(|_| MeshError::Rejected)?;
                     self.hub.connect(idx, seq, &path, now)?;
                     self.poll_all_peers(now).await;
@@ -767,6 +1197,7 @@ impl MeshService {
                 false
             }
             Command::PeerStatus { peer_id, resp } => {
+                self.poll_all_peers(now).await;
                 let status = self.peer_by_id.get(&peer_id).map(|&idx| PeerStatus {
                     peer_id,
                     connected: self.hub.link_is_connected(idx).unwrap_or(false),
@@ -778,6 +1209,7 @@ impl MeshService {
                 false
             }
             Command::AllStatuses { resp } => {
+                self.poll_all_peers(now).await;
                 let mut out = Vec::with_capacity(self.peers.len());
                 for (idx, p) in self.peers.iter().enumerate() {
                     out.push(PeerStatus {
@@ -801,6 +1233,11 @@ impl MeshService {
                         self.send_on_path(&out[..n], &route).await;
                     }
                 }
+                // Give queued Tier-3 TCP CLOSE frames a brief moment to flush before aborting TCP tasks.
+                if !self.tcp_tasks.is_empty() {
+                    tokio::time::sleep(Duration::from_millis(15)).await;
+                }
+                let _ = self.store.flush_leases_async().await;
                 let _ = resp.send(());
                 true
             }
@@ -811,6 +1248,7 @@ impl MeshService {
         let _ = &self.seed;
         let mut rx_buf = [0u8; UDP_CAP + 1];
         let mut ticker = tokio::time::interval(self.config.tick_interval);
+        let has_tcp = !self.tcp_tasks.is_empty();
 
         let now = self.now_ms();
         self.maybe_refresh_discovery(now).await;
@@ -828,7 +1266,10 @@ impl MeshService {
                                 break;
                             }
                         }
-                        None => break,
+                        None => {
+                            let _ = self.store.flush_leases_async().await;
+                            break;
+                        }
                     }
                 }
                 res = sock.recv_from(&mut rx_buf) => {
@@ -837,20 +1278,33 @@ impl MeshService {
                     {
                         let pkt = &rx_buf[..len];
                         if let Some(kind) = RelayDatagramKind::classify(pkt) {
-                            self.handle_relay_packet(from, pkt, kind).await;
+                            self.handle_relay_packet(from, false, pkt, kind).await;
                         } else if let Ok(in_path) = self.encode_path(from, &[]) {
                             let t = self.now_ms();
                             self.handle_mr1_packet(pkt, &in_path, t).await;
                         }
                     }
                 }
+                maybe_tcp = self.tcp_in_rx.recv(), if has_tcp => {
+                    if let Some(frame) = maybe_tcp {
+                        let pkt = &frame.buf[..frame.len];
+                        if let Some(kind) = RelayDatagramKind::classify(pkt) {
+                            self.handle_relay_packet(frame.relay_addr, true, pkt, kind).await;
+                        }
+                    }
+                }
                 _ = ticker.tick() => {
                     let t = self.now_ms();
+                    self.poll_all_peers(t).await;
                     self.maybe_refresh_discovery(t).await;
                     self.drive_connects_and_upgrades(t).await;
                     self.poll_all_peers(t).await;
                 }
             }
+        }
+
+        for task in self.tcp_tasks {
+            task.abort();
         }
     }
 }

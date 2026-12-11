@@ -3,15 +3,17 @@ begin
 
 /*
   Symbolic model of Layer-2 untrusted UDP relay binding, reflexive endpoint
-  discovery, and relay-to-direct post-handshake path upgrade ("MRY\0").
+  discovery, complete 4-flight R1 session establishment + READY activation, and
+  relay-to-direct post-handshake path upgrade ("MRY\0").
 
-  Scope: endpoints with pre-configured long-term signing identities (pk(sk))
+  Scope: endpoints with persistent long-term signing identities (pk(sk))
   communicating through an untrusted UDP relay and over direct UDP routes
   (public IP/port values $P). The network attacker globally observes all public
   traffic, injects datagrams with arbitrary spoofed source routes, squats
-  arbitrary node_ids on the relay, acts as a malicious/compromised discovery
-  directory returning forged circuits and off-path victim addresses in PEERS
-  responses, and may reveal long-term signing keys or session roots.
+  arbitrary node_ids on the relay, swaps outer circuit_ids across flights, acts
+  as a malicious/compromised discovery directory returning forged circuits and
+  off-path victim addresses in PEERS responses, and may reveal long-term signing
+  keys or session roots.
 
   Return-routability challenges (relay CHALLENGE and session PATH_CHALLENGE)
   record ObservePath($P) when intercepted at destination route $P,
@@ -108,12 +110,12 @@ rule Relay_Reply_Candidate:
     , RelayDiscovered($p_r, $p_cli, idPeer, ~cidPeer, $p_peer) ]->
   [ Out(<$p_r, $p_cli, <'mry_peers_one', idPeer, ~cidPeer, $p_peer>>) ]
 
-// ------------------------------------ R1 authenticated session over a relay
+// -------------------------- Full 4-flight R1 + READY session over a relay
 
-// An initiator accepts an untrusted PEERS candidate (circuit cidB, advertised
-// direct route $p_adv) from any relay $p_r — honest or compromised — and runs
-// the R1 authenticated handshake through the relay.
-rule Initiator_Start_Over_Relay:
+// Flight 1: Initiator accepts an untrusted PEERS candidate (circuit cidB,
+// advertised direct route $p_adv) from any relay $p_r — honest or compromised —
+// and starts the 4-flight R1 signed-KEM handshake through the relay.
+rule Initiator_M1_Over_Relay:
   let ek     = kem_pk(~esk)
       header = <'mesh_session_r1', idA, idB, ~na, ek>
       sig0   = sign(<'initiation', h(header)>, skA)
@@ -125,15 +127,12 @@ rule Initiator_Start_Over_Relay:
   , In(<$p_r, $p_a, <'mry_peers_one', idB, cidB, $p_adv>>)
   , Fr(~na), Fr(~esk) ]
   --[ Neq(idA, idB) ]->
-  [ InitWaitM2(idA, idB, vkB, $p_a, $p_r, cidB, $p_adv, ~na, ~esk, m1)
-  , Out(<$p_a, $p_r, <'mry_fwd', cidB, m1>>) ]
+  [ InitWaitM2(idA, idB, skA, vkB, $p_a, $p_r, cidB, $p_adv, ~na, ~esk, m1)
+  , Out(<$p_a, $p_r, <'mry_fwd', cidB, 'm1', m1>>) ]
 
-// Forwarding through the untrusted relay is strictly subsumed by the
-// Dolev-Yao network (Out -> In): every relayed M1/M2 header and payload is
-// public to the relay and network attacker, who may forward honestly, drop,
-// reorder, rewrite circuit ids, or inject arbitrary forged frames.
-
-rule Responder_Answer_Over_Relay:
+// Flight 2: Responder verifies M1 under A's persistent public key, encapsulates
+// ~ss, signs sid, and waits for M3 before installing any candidate session.
+rule Responder_M2_Over_Relay:
   let header = <'mesh_session_r1', idA, idB, na, ek>
       m1     = <header, sig0>
       ct     = kem_ct(ek, ~ss)
@@ -141,33 +140,77 @@ rule Responder_Answer_Over_Relay:
       sid    = h(t0)
       sigB   = sign(<'responder', sid>, skB)
       finB   = mac(h(<t0, sigB>), kdf(~ss, 'finished_B', sid))
-      root   = kdf(~ss, 'session_root', sid)
+      t1     = <t0, sigB, finB>
   in
   [ !Ltk(idB, skB)
   , !Pin(idA, vkA)
   , !At(idB, $p_b)
-  , In(<$p_r, $p_b, <'mry_fwd', src_cid, m1>>)
+  , In(<$p_r, $p_b, <'mry_fwd', src_cid, 'm1', m1>>)
   , Fr(~nb), Fr(~ss) ]
   --[ Neq(idA, idB)
     , Eq(verify(sig0, <'initiation', h(header)>, vkA), true)
-    , ResponderRunning(idB, idA, na, ~nb, sid, root) ]->
-  [ !RespEndpoint(idB, idA, sid, root)
-  , !SessionRoot(sid, root)
-  , Out(<$p_b, $p_r, <'mry_fwd', src_cid, <na, ~nb, ct, sigB, finB>>>) ]
+    , ResponderResponded(idB, idA, na, ~nb, sid) ]->
+  [ RespWaitM3(idB, idA, vkA, $p_b, $p_r, src_cid, na, ~nb, sid, ~ss, t1)
+  , Out(<$p_b, $p_r, <'mry_fwd', src_cid, 'm2', na, ~nb, ct, sigB, finB>>) ]
 
-rule Initiator_Complete_Over_Relay:
+// Flight 3: Initiator authenticates B's M2, signs transcript t1, derives the
+// full 4-flight session root, sends M3, and waits for B's M4 confirmation.
+rule Initiator_M3_Over_Relay:
   let t0   = <m1, nb, ct>
       sid  = h(t0)
       ss   = kem_dec(ct, ~esk)
-      root = kdf(ss, 'session_root', sid)
+      t1   = <t0, sigB, finB>
+      sigA = sign(<'initiator', h(t1)>, skA)
+      finA = mac(h(<t1, sigA>), kdf(ss, 'finished_A', sid))
+      root = kdf(ss, 'session_root', h(<t1, sigA, finA>))
   in
-  [ InitWaitM2(idA, idB, vkB, $p_a, $p_r, cidB, $p_adv, ~na, ~esk, m1)
-  , In(<$p_r, $p_a, <'mry_fwd', cidB, <~na, nb, ct, sigB, finB>>>) ]
+  [ InitWaitM2(idA, idB, skA, vkB, $p_a, $p_r, cidB, $p_adv, ~na, ~esk, m1)
+  , In(<$p_r, $p_a, <'mry_fwd', rx_cid2, 'm2', ~na, nb, ct, sigB, finB>>) ]
   --[ Eq(verify(sigB, <'responder', sid>, vkB), true)
     , Eq(finB, mac(h(<t0, sigB>), kdf(ss, 'finished_B', sid)))
-    , InitiatorCommit(idA, idB, ~na, nb, sid, root)
+    , InitiatorConfirmed(idA, idB, ~na, nb, sid, root) ]->
+  [ InitWaitM4(idA, idB, $p_a, $p_r, cidB, $p_adv, ~na, nb, sid, root)
+  , !SessionRoot(sid, root)
+  , Out(<$p_a, $p_r, <'mry_fwd', cidB, 'm3', sid, sigA, finA>>) ]
+
+// Flight 4: Responder authenticates A's M3 (sigA + finA), derives the 4-flight
+// root, installs a Candidate session (waiting for READY), and sends M4.
+rule Responder_M4_Over_Relay:
+  let root = kdf(~ss, 'session_root', h(<t1, sigA, finA>))
+      ack  = mac(<'accepted', sid>, kdf(root, 'confirm_B', sid))
+  in
+  [ RespWaitM3(idB, idA, vkA, $p_b, $p_r, src_cid, na, ~nb, sid, ~ss, t1)
+  , In(<$p_r, $p_b, <'mry_fwd', rx_cid3, 'm3', sid, sigA, finA>>) ]
+  --[ Eq(verify(sigA, <'initiator', h(t1)>, vkA), true)
+    , Eq(finA, mac(h(<t1, sigA>), kdf(~ss, 'finished_A', sid)))
+    , ResponderComplete(idB, idA, sid, root) ]->
+  [ RespCandidate(idB, idA, sid, root)
+  , !SessionRoot(sid, root)
+  , Out(<$p_b, $p_r, <'mry_fwd', src_cid, 'm4', sid, ack>>) ]
+
+// Initiator verifies M4 key confirmation and transmits READY over the relay.
+rule Initiator_Complete_And_Ready_Over_Relay:
+  let kAB   = kdf(root, 'mesh_key_a_to_b', sid)
+      ready = <<'ready', '0', sid>, mac(<'ready', '0', sid>, kAB)>
+  in
+  [ InitWaitM4(idA, idB, $p_a, $p_r, cidB, $p_adv, ~na, nb, sid, root)
+  , In(<$p_r, $p_a, <'mry_fwd', rx_cid4, 'm4', sid,
+         mac(<'accepted', sid>, kdf(root, 'confirm_B', sid))>>) ]
+  --[ InitiatorComplete(idA, idB, ~na, nb, sid, root)
     , RelayedSessionEstablished(idA, idB, sid, $p_r, cidB) ]->
-  [ RelayedSession(idA, idB, $p_a, sid, root, $p_adv) ]
+  [ RelayedSession(idA, idB, $p_a, sid, root, $p_adv)
+  , Out(<$p_a, $p_r, <'mry_fwd', cidB, 'rec', ready>>) ]
+
+// Responder promotes Candidate -> Active only upon receiving authentic READY.
+rule Responder_Activate_On_Ready_Over_Relay:
+  let kAB   = kdf(root, 'mesh_key_a_to_b', sid)
+      ready = <<'ready', '0', sid>, mac(<'ready', '0', sid>, kAB)>
+  in
+  [ RespCandidate(idB, idA, sid, root)
+  , !At(idB, $p_b)
+  , In(<$p_r, $p_b, <'mry_fwd', rx_cid5, 'rec', ready>>) ]
+  --[ ResponderActivated(idB, idA, sid, root) ]->
+  [ !RespEndpoint(idB, idA, sid, root) ]
 
 rule Initiator_Probe_Direct:
   [ RelayedSession(idA, idB, $p_a, sid, root, $p_adv)
@@ -219,11 +262,12 @@ rule Initiator_Promote_Direct_Route:
 
 lemma honest_relay_bootstrap_and_direct_upgrade_exists:
   exists-trace
-  "Ex idA idB sid P_A P_R cidB P_B tok #h #i #j.
+  "Ex idA idB sid rk P_A P_R cidB P_B tok #h #i #a #j.
       RelayDiscovered(P_R, P_A, idB, cidB, P_B) @h
     & RelayedSessionEstablished(idA, idB, sid, P_R, cidB) @i
+    & ResponderActivated(idB, idA, sid, rk) @a
     & DirectRouteActivated(idA, idB, sid, P_B, tok) @j
-    & h < i & i < j
+    & h < i & i < a & a < j
     & not (P_B = P_R)
     & not (Ex id #r. RevealLtk(id) @r)
     & not (Ex s #r. RevealSession(s) @r)
@@ -235,15 +279,28 @@ lemma relay_bind_requires_return_routability:
       (Ex idPeer #j. PeerBound(idPeer, V) @j & j < i)
     | (Ex #r. ObservePath(V) @r & r < i)"
 
-lemma relay_squatting_cannot_break_auth:
+lemma relay_squatting_cannot_break_initiator_auth:
   "All idA idB na nb sid rk #i.
-      InitiatorCommit(idA, idB, na, nb, sid, rk) @i ==>
-      (Ex #j. ResponderRunning(idB, idA, na, nb, sid, rk) @j & j < i)
+      InitiatorConfirmed(idA, idB, na, nb, sid, rk) @i ==>
+      (Ex #j. ResponderResponded(idB, idA, na, nb, sid) @j & j < i)
     | (Ex #r. RevealLtk(idB) @r & r < i)"
+
+lemma relay_squatting_cannot_break_responder_auth:
+  "All idA idB sid rk #i.
+      ResponderComplete(idB, idA, sid, rk) @i ==>
+      (Ex na nb #j. InitiatorConfirmed(idA, idB, na, nb, sid, rk) @j & j < i)
+    | (Ex #r. RevealLtk(idA) @r & r < i)"
+
+lemma relay_squatting_cannot_break_key_confirmation:
+  "All idA idB na nb sid rk #i.
+      InitiatorComplete(idA, idB, na, nb, sid, rk) @i ==>
+      (Ex #j. ResponderComplete(idB, idA, sid, rk) @j & j < i)
+    | (Ex #r. RevealLtk(idB) @r & r < i)
+    | (Ex #r. RevealSession(sid) @r & r < i)"
 
 lemma relay_squatting_cannot_break_secrecy:
   "All idA idB na nb sid rk #i #k.
-      InitiatorCommit(idA, idB, na, nb, sid, rk) @i & K(rk) @k ==>
+      InitiatorConfirmed(idA, idB, na, nb, sid, rk) @i & K(rk) @k ==>
       (Ex #r. RevealLtk(idB) @r & r < i)
     | (Ex #r. RevealSession(sid) @r)"
 
@@ -263,7 +320,7 @@ lemma control_spoofed_hello_stops_at_challenge:
 lemma control_ltk_reveal_impersonates_over_relay:
   exists-trace
   "Ex idA idB na nb sid rk #i.
-      InitiatorCommit(idA, idB, na, nb, sid, rk) @i
-    & not (Ex #j. ResponderRunning(idB, idA, na, nb, sid, rk) @j)"
+      InitiatorConfirmed(idA, idB, na, nb, sid, rk) @i
+    & not (Ex #j. ResponderResponded(idB, idA, na, nb, sid) @j)"
 
 end

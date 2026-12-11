@@ -225,7 +225,11 @@ mesh_status mesh_relay_peers_decode(const uint8_t *d, uint32_t len,
     requires \separated(out + (0 .. MESH_RELAY_FORWARD_HEADER_SIZE + inner_len - 1),
                         circuit_id + (0 .. MESH_RELAY_CIRCUIT_SIZE - 1),
                         inner + (0 .. inner_len - 1));
-    assigns out[0 .. MESH_RELAY_FORWARD_HEADER_SIZE + inner_len - 1]; */
+    assigns out[0 .. MESH_RELAY_FORWARD_HEADER_SIZE + inner_len - 1];
+    ensures \forall integer i; 0 <= i < MESH_RELAY_CIRCUIT_SIZE ==>
+      out[8 + i] == circuit_id[i];
+    ensures \forall integer i; 0 <= i < inner_len ==>
+      out[MESH_RELAY_FORWARD_HEADER_SIZE + i] == inner[i]; */
 static void mesh_relay_write_forward(uint8_t *out, const uint8_t *circuit_id,
                                      const uint8_t *inner, uint32_t inner_len)
 {
@@ -253,6 +257,12 @@ mesh_status mesh_relay_forward_wrap(uint8_t *out, uint32_t cap,
     return MESH_OK;
 }
 
+/*@ ensures \result == MESH_OK ==>
+      *inner_off == MESH_RELAY_FORWARD_HEADER_SIZE &&
+      5 <= *inner_len <= MESH_RELAY_MAX_INNER &&
+      len == MESH_RELAY_FORWARD_HEADER_SIZE + *inner_len &&
+      (\forall integer i; 0 <= i < MESH_RELAY_CIRCUIT_SIZE ==>
+         circuit_id[i] == d[8 + i]); */
 mesh_status mesh_relay_forward_unwrap(const uint8_t *d, uint32_t len,
                                       uint8_t *circuit_id, uint32_t *inner_off,
                                       uint32_t *inner_len)
@@ -444,7 +454,12 @@ static uint32_t mesh_relay_find_exact(const mesh_relay_slot *slots,
     requires 1 <= path_len <= MESH_PATH_MAX_SIZE;
     requires \valid_read(path + (0 .. path_len - 1));
     assigns \nothing;
-    ensures \result == MESH_RELAY_NO_SLOT || \result < slot_count; */
+    ensures \result == MESH_RELAY_NO_SLOT || \result < slot_count;
+    ensures \result < slot_count ==>
+      slots[\result].active != 0 && now < slots[\result].expires &&
+      slots[\result].path_len == path_len &&
+      (\forall integer i; 0 <= i < path_len ==>
+         slots[\result].path[i] == path[i]); */
 static uint32_t mesh_relay_find_by_path(const mesh_relay_slot *slots,
                                         uint32_t slot_count,
                                         const uint8_t *path, uint32_t path_len,
@@ -467,7 +482,11 @@ static uint32_t mesh_relay_find_by_path(const mesh_relay_slot *slots,
     requires mesh_relay_slots_valid(slots, slot_count);
     requires \valid_read(cid + (0 .. MESH_RELAY_CIRCUIT_SIZE - 1));
     assigns \nothing;
-    ensures \result == MESH_RELAY_NO_SLOT || \result < slot_count; */
+    ensures \result == MESH_RELAY_NO_SLOT || \result < slot_count;
+    ensures \result < slot_count ==>
+      slots[\result].active != 0 && now < slots[\result].expires &&
+      (\forall integer i; 0 <= i < MESH_RELAY_CIRCUIT_SIZE ==>
+         slots[\result].circuit_id[i] == cid[i]); */
 static uint32_t mesh_relay_find_by_circuit(const mesh_relay_slot *slots,
                                            uint32_t slot_count,
                                            const uint8_t *cid, uint64_t now)
@@ -502,6 +521,33 @@ static uint32_t mesh_relay_count_ip(const mesh_relay_slot *slots,
     for (uint32_t i = 0; i < slot_count; i++) {
         if (mesh_relay_slot_live(&slots[i], now) && slots[i].family == family &&
             mesh_equal(slots[i].ip, ip, 16)) {
+            n += 1;
+        }
+    }
+    return n;
+}
+
+/*@ requires slot_count <= MESH_RELAY_MAX_SLOTS;
+    requires mesh_relay_slots_valid(slots, slot_count);
+    requires \valid_read(ip + (0 .. 15));
+    requires \valid_read(node_id + (0 .. MESH_ID_SIZE - 1));
+    assigns \nothing;
+    ensures \result <= slot_count; */
+static uint32_t mesh_relay_count_ip_node(const mesh_relay_slot *slots,
+                                         uint32_t slot_count, uint8_t family,
+                                         const uint8_t *ip,
+                                         const uint8_t *node_id, uint64_t now)
+{
+    uint32_t n = 0;
+
+    /*@ loop invariant 0 <= i <= slot_count;
+        loop invariant n <= i;
+        loop assigns i, n;
+        loop variant slot_count - i; */
+    for (uint32_t i = 0; i < slot_count; i++) {
+        if (mesh_relay_slot_live(&slots[i], now) && slots[i].family == family &&
+            mesh_equal(slots[i].ip, ip, 16) &&
+            mesh_equal(slots[i].node_id, node_id, MESH_ID_SIZE)) {
             n += 1;
         }
     }
@@ -563,14 +609,19 @@ static uint32_t mesh_relay_write_peers(uint8_t *out,
     mesh_ry_zero_range(out, 58, 64);
     mesh_copy(out + 64, peer_id, MESH_ID_SIZE);
 
-    if (!mesh_is_zero(peer_id, MESH_ID_SIZE)) {
-        /*@ loop invariant 0 <= j <= slot_count;
+    if (slot_count > 0 && !mesh_is_zero(peer_id, MESH_ID_SIZE)) {
+        uint32_t idx_scan = mesh_get_u32(nonce) % slot_count;
+
+        /*@ loop invariant 0 <= step <= slot_count;
+            loop invariant idx_scan < slot_count;
             loop invariant count <= MESH_RELAY_MAX_CANDIDATES;
-            loop assigns j, count,
+            loop assigns step, idx_scan, count,
               out[MESH_RELAY_PEERS_HEADER_SIZE .. MESH_RELAY_PEERS_MAX_SIZE - 1];
-            loop variant slot_count - j; */
-        for (uint32_t j = 0;
-             j < slot_count && count < MESH_RELAY_MAX_CANDIDATES; j++) {
+            loop variant slot_count - step; */
+        for (uint32_t step = 0;
+             step < slot_count && count < MESH_RELAY_MAX_CANDIDATES; step++) {
+            uint32_t j = idx_scan;
+            idx_scan = (j + 1u < slot_count) ? (j + 1u) : 0u;
             if (j != self_idx && mesh_relay_slot_live(&slots[j], now) &&
                 mesh_equal(slots[j].node_id, peer_id, MESH_ID_SIZE) &&
                 (slots[j].family == 4 || slots[j].family == 6) &&
@@ -715,7 +766,9 @@ static mesh_status mesh_relay_on_bind(const mesh_relay *r,
 
         if (per_ip == 0 ||
             mesh_relay_count_ip(slots, slot_count, client.family,
-                                client.remote, now) >= per_ip) {
+                                client.remote, now) >= per_ip ||
+            mesh_relay_count_ip_node(slots, slot_count, client.family,
+                                     client.remote, d + 8, now) >= 2u) {
             return MESH_REJECT;
         }
         idx = mesh_relay_find_free(slots, slot_count, now);
@@ -775,7 +828,21 @@ static mesh_status mesh_relay_on_bind(const mesh_relay *r,
     ensures \result == MESH_OK || \result == MESH_REJECT;
     ensures \result == MESH_OK ==>
       1 <= *out_len <= MESH_UDP_CAP &&
-      1 <= *dst_path_len <= MESH_PATH_MAX_SIZE;
+      1 <= *dst_path_len <= MESH_PATH_MAX_SIZE &&
+      (\exists integer s, t; 0 <= s < slot_count && 0 <= t < slot_count &&
+         s != t &&
+         slots[s].active != 0 && now < slots[s].expires &&
+         slots[s].path_len == path_len &&
+         (\forall integer i; 0 <= i < path_len ==>
+            slots[s].path[i] == path[i]) &&
+         slots[t].active != 0 && now < slots[t].expires &&
+         *dst_path_len == slots[t].path_len &&
+         (\forall integer i; 0 <= i < MESH_RELAY_CIRCUIT_SIZE ==>
+            slots[t].circuit_id[i] == d[8 + i]) &&
+         (\forall integer i; 0 <= i < MESH_RELAY_CIRCUIT_SIZE ==>
+            out[8 + i] == slots[s].circuit_id[i]) &&
+         (\forall integer i; 0 <= i < *dst_path_len ==>
+            dst_path[i] == slots[t].path[i]));
     ensures \result == MESH_REJECT ==>
       *out_len == \old(*out_len) && *dst_path_len == \old(*dst_path_len); */
 static mesh_status mesh_relay_on_forward(const mesh_relay_slot *slots,
@@ -814,6 +881,14 @@ static mesh_status mesh_relay_on_forward(const mesh_relay_slot *slots,
     *out_len = MESH_RELAY_FORWARD_HEADER_SIZE + inner_len;
     mesh_copy(dst_path, slots[dst_idx].path, dlen);
     *dst_path_len = dlen;
+    /*@ assert 0 <= src_idx < slot_count && 0 <= dst_idx < slot_count &&
+          src_idx != dst_idx &&
+          (\forall integer i; 0 <= i < MESH_RELAY_CIRCUIT_SIZE ==>
+             slots[dst_idx].circuit_id[i] == d[8 + i]) &&
+          (\forall integer i; 0 <= i < MESH_RELAY_CIRCUIT_SIZE ==>
+             out[8 + i] == slots[src_idx].circuit_id[i]) &&
+          (\forall integer i; 0 <= i < *dst_path_len ==>
+             dst_path[i] == slots[dst_idx].path[i]); */
     return MESH_OK;
 }
 

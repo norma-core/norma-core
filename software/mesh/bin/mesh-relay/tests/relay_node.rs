@@ -83,6 +83,7 @@ fn decode_inbound<'a>(
 async fn live_udp_relay_discovery_handshake_direct_upgrade_and_close() {
     let server = RelayServer::bind(RelayConfig {
         listen_addrs: vec!["127.0.0.1:0".parse().unwrap()],
+        tcp_listen_addrs: Vec::new(),
         slots: 64,
         per_ip: 4,
         work_capacity: 64,
@@ -369,6 +370,7 @@ async fn multi_listener_ipv4_and_ipv6_relay_bridge() {
 
     let server = RelayServer::bind(RelayConfig {
         listen_addrs: vec!["127.0.0.1:0".parse().unwrap(), "[::1]:0".parse().unwrap()],
+        tcp_listen_addrs: Vec::new(),
         slots: 32,
         per_ip: 4,
         work_capacity: 64,

@@ -45,6 +45,9 @@ pub const MESH_LINK_FLOOR: u8 = 3;
 pub const MESH_LINK_MIGRATED: u8 = 4;
 pub const MESH_LINK_CLOSED: u8 = 5;
 
+pub const MESH_LINK_PHASE_IDLE: u8 = 0;
+pub const MESH_LINK_PHASE_PROBING: u8 = 1;
+
 pub const MESH_RELAY_KIND_HELLO: u8 = 1;
 pub const MESH_RELAY_KIND_CHALLENGE: u8 = 2;
 pub const MESH_RELAY_KIND_BIND: u8 = 3;
@@ -594,4 +597,6 @@ unsafe extern "C" {
     pub fn mesh_ffi_alignof_relay() -> usize;
     pub fn mesh_ffi_node_wipe(n: *mut mesh_node);
     pub fn mesh_ffi_relay_wipe(r: *mut mesh_relay, slots: *mut mesh_relay_slot, slot_count: u32);
+    pub fn mesh_ffi_link_abort_attempt(l: *mut mesh_link, restore_floor: u64);
+    pub fn mesh_ffi_continuous_ms(out_ms: *mut u64) -> i32;
 }

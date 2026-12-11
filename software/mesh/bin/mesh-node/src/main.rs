@@ -42,9 +42,13 @@ enum Commands {
         #[arg(short = 'l', long, default_value = "0.0.0.0:0")]
         listen: SocketAddr,
 
-        /// Untrusted `mesh-relay` UDP server address(es) for discovery & NAT traversal.
+        /// Tier-2 untrusted `mesh-relay` UDP server address(es) for discovery & NAT traversal.
         #[arg(short = 'r', long = "relay")]
         relays: Vec<SocketAddr>,
+
+        /// Tier-3 untrusted `mesh-relay` TCP fallback address(es) when outbound UDP is blocked.
+        #[arg(short = 't', long = "tcp-relay")]
+        tcp_relays: Vec<SocketAddr>,
 
         /// Pinned peer public-key file with optional direct UDP address: `<PUB_PATH>[@HOST:PORT]`.
         #[arg(short = 'p', long = "peer")]
@@ -137,6 +141,7 @@ async fn main() -> Result<()> {
             state_dir,
             listen,
             relays,
+            tcp_relays,
             peers,
             send_message,
             send_interval_ms,
@@ -154,6 +159,7 @@ async fn main() -> Result<()> {
 
             let mut cfg = MeshServiceConfig::new(state_dir, listen);
             cfg.relays = relays;
+            cfg.tcp_relays = tcp_relays;
             cfg.peers = parsed_peers;
 
             let expected_peers: Vec<NodeId> =

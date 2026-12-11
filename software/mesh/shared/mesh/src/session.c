@@ -457,6 +457,13 @@ void mesh_session_close(mesh_session *s)
     s->confirmed = 0;
 }
 
+/*@ ensures \result == 1 <==>
+      (s->current >= MESH_NO_SLOT ||
+       now < s->slot[s->current].created ||
+       now - s->slot[s->current].created >= MESH_SESSION_SOFT_MS ||
+       s->slot[s->current].send.next >= MESH_SESSION_SOFT_RECORDS ||
+       s->slot[s->current].verify.failed >=
+         (MESH_SESSION_VERIFY_FAILURES / 2u)); */
 int mesh_session_rekey_due(const mesh_session *s, uint64_t now)
 {
     const mesh_slot *t;
@@ -468,7 +475,10 @@ int mesh_session_rekey_due(const mesh_session *s, uint64_t now)
     if (now < t->created || now - t->created >= MESH_SESSION_SOFT_MS) {
         return 1;
     }
-    return t->send.next >= MESH_SESSION_SOFT_RECORDS ? 1 : 0;
+    if (t->send.next >= MESH_SESSION_SOFT_RECORDS) {
+        return 1;
+    }
+    return t->verify.failed >= (MESH_SESSION_VERIFY_FAILURES / 2u) ? 1 : 0;
 }
 
 mesh_status mesh_session_seal(mesh_session *s, uint8_t *out, uint32_t cap,

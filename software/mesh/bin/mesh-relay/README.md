@@ -28,10 +28,12 @@ no camera, hardware, Web UI, or NormFS dependencies.
 # Default: 0.0.0.0:47620, 4096 circuit slots, 8 circuits/IP
 ./target/release/mesh-relay
 
-# Dual-listener IPv4 + IPv6 with custom limits
+# Dual-listener IPv4 + IPv6 + Tier-3 TCP fallback (e.g. UDP/443 + TCP/443)
 ./target/release/mesh-relay \
-  --listen 203.0.113.10:47620 \
-  --listen [2001:db8::10]:47620 \
+  --listen 203.0.113.10:443 \
+  --listen [2001:db8::10]:443 \
+  --tcp-listen 203.0.113.10:443 \
+  --tcp-listen [2001:db8::10]:443 \
   --slots 16384 \
   --per-ip 8 \
   --work-capacity 512 \
@@ -39,9 +41,11 @@ no camera, hardware, Web UI, or NormFS dependencies.
   --stats-interval-secs 60
 ```
 
-Open UDP port `47620` (or your chosen `--listen` port) inbound/outbound in your
-server firewall. Every `"MRY\0"` control and `"MR1\0"` forwarded datagram fits
-in `<= 1,200` bytes.
+Open UDP (and optional Tier-3 `--tcp-listen` TCP) port `47620` or `443`
+inbound/outbound in your server firewall. `mesh-relay` bridges asymmetrically
+across UDP and TCP (`TCP <-> mesh-relay <-> UDP`), so a peer on a UDP-blocked
+firewall can communicate directly with a Station on UDP/LTE. Every `"MRY\0"`
+control and `"MR1\0"` forwarded datagram fits in `<= 1,200` bytes.
 
 ## Example `systemd` Service
 
