@@ -114,6 +114,22 @@ export {
   type Picture,
 } from './camera.js';
 export {
+  CAPTURE_COMMANDS_TAKEN_QUEUE,
+  CAPTURE_EVENTS_QUEUE,
+  captureCommandPack,
+  captureFormatOf,
+  captureFormatSaid,
+  readCaptureCommand,
+  readCaptureEntry,
+  sameCaptureFormat,
+  type CaptureAsked,
+  type CaptureCommandTaken,
+  type CaptureEntry,
+  type CaptureEntryKind,
+  type CaptureFormat,
+  type CaptureMode,
+} from './capture.js';
+export {
   kinematicsModels,
   kinematicsPack,
   kinematicsQueues,

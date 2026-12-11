@@ -199,6 +199,7 @@ describe('changes held for a later moment', () => {
     }
     // A lamp's light moves nothing, and is a command to a station all the same: made at once, by a person's leave.
     expect(refusal(await holding.answer({ method: 'lamps.light', atMs: T0 + 1000 }, make))).toBe('lamps.light takes no "atMs": a command to a station is made at once, and is never set for a later moment');
+    expect(refusal(await holding.answer({ method: 'cameras.format', atMs: T0 + 1000 }, make))).toBe('cameras.format takes no "atMs": a command to a station is made at once, and is never set for a later moment');
     for (const method of ['console.changes', 'console.wait', 'console.describe', 'layout.get', 'servos.list', 'signals.history', 'views.visibility', 'agent.describe']) {
       // oxlint-disable-next-line no-await-in-loop
       expect(refusal(await holding.answer({ method, atMs: T0 + 1000 }, make))).toBe(`${method} takes no "atMs": it changes nothing the console shows, so there is nothing to make at a later moment`);
@@ -305,10 +306,10 @@ describe('changes held for a later moment', () => {
 describe('which calls may say when', () => {
   it('has every method as one of three: a read, a change that may say a moment, or a command to a station', () => {
     // A method added goes in one of them here too: a change left out of TIMED could not be asked for ahead of time.
-    const reads = ['agent.describe', 'console.describe', 'console.wait', 'console.changes', 'library.list', 'layout.get', 'signals.history', 'bench.describe', 'servos.list', 'servos.plan', 'lamps.list', 'dogzilla.list', 'kinematics.models', 'kinematics.solve', 'views.list', 'views.visibility'];
+    const reads = ['agent.describe', 'console.describe', 'console.wait', 'console.changes', 'library.list', 'layout.get', 'signals.history', 'bench.describe', 'servos.list', 'servos.plan', 'lamps.list', 'cameras.list', 'dogzilla.list', 'kinematics.models', 'kinematics.solve', 'views.list', 'views.visibility'];
     expect([...reads, ...TIMED, ...MOTION].sort()).toEqual(Object.keys(METHODS).sort());
-    // What commands a station is made by a person's leave and at once: the moves, a lamp's light, and DOGZILLA actions/stop.
-    expect(MOTION).toEqual(['servos.move', 'servos.pose', 'servos.release', 'lamps.light', 'dogzilla.action', 'dogzilla.stop']);
+    // What commands a station is made by a person's leave and at once: the moves, a lamp's light, a camera's format, and DOGZILLA actions/stop.
+    expect(MOTION).toEqual(['servos.move', 'servos.pose', 'servos.release', 'lamps.light', 'cameras.format', 'dogzilla.action', 'dogzilla.stop']);
     expect(TIMED).toContain('console.restore');
     // Every verb of the tree and of the bench is one change, so each may say a moment; reading either may not.
     const verbs = ['layout.place', 'layout.move', 'layout.swap', 'layout.remove', 'layout.resize', 'layout.options', 'layout.replace', 'bench.place', 'bench.set', 'bench.paint', 'bench.remove', 'bench.link', 'bench.unlink', 'bench.reset'];

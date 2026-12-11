@@ -548,7 +548,7 @@ cloud-offload:
 
 `exclude` lists queue rules to keep off the active bucket. Use one of the
 patterns in `queue_rules` in `src/main.rs`. For example, `*video/*` excludes
-camera frames while the more specific `usbvideo/tx` rule stays enabled. An
+camera frames while the more specific `usbvideo/tx` and `usbvideo/rx` rules stay enabled. An
 unknown pattern rejects the settings. Queues keep their page settings when
 the list changes. Excluded durable queues write to local disk. The ordinary
 disk cap applies to queues that have always been excluded. For queues that

@@ -20,6 +20,10 @@ enum RxEnvelopeType {
     // session_ptr. Written into each NormFS file just ahead of its first
     // frame that names it, so a file reads on its own.
     ET_CAPTURE_SESSION        = 11;
+    // Camera capture is disabled (set_format none). Written on usbvideo/rx
+    // with the camera and its offered formats so clients do not confuse a
+    // disabled camera with an unplugged one.
+    ET_DEVICE_DISABLED        = 12;
 }
 
 message RxEnvelope {
@@ -37,6 +41,11 @@ message RxEnvelope {
     bytes session_ptr = 9;
     
     frame.FramesPack frames = 10;
+
+    // Full queue ID of the camera's video queue (e.g. "/<id>/usbvideo/<md5>"),
+    // set on usbvideo/rx events so clients know the camera's queue without
+    // recomputing its hash. Empty on video-queue frames.
+    string queue_id = 11;
 
     TxEnvelope command = 20;
 }

@@ -81,6 +81,10 @@ arrange the screen, say what is on the bench, and see the result.
 - **Sets a Wi-Fi lamp's light, when a person allows it.** Behind the same Motion
   switch, an agent can turn a lamp's light off or on and give it a colour and a
   brightness. See [Wi-Fi lamps](#wi-fi-lamps).
+- **Sets a camera's capture format, when a person allows it.** Behind the same
+  Motion switch, an agent can have a USB camera capture with another of the
+  formats it offers, or stop its capture and start it again. See [Camera
+  formats](#camera-formats).
 - **Tells you when it cannot.** A station of another protocol version, an
   address that is not one, a station that is unreachable: each is said in words,
   and nothing is retried that cannot succeed.
@@ -104,7 +108,10 @@ platform and offline.
   goes through the agent link.
 - Let what one station reports make another act, or link sites in any other way.
 - Send a station anything but guarded servo moves, DOGZILLA built-in actions and
-  neutral stop, and a Wi-Fi lamp's light.
+  neutral stop, a Wi-Fi lamp's light, and a USB camera's capture format (which
+  may be none).
+- Let a person set a camera's format on the screen: that is over the agent link
+  only.
 - Show a Wi-Fi lamp on the screen, or move one. Its light is read and set over
   the agent link; its numbers are signals like any other.
 - Change a robot's description; it uses what the station serves. DOGZILLA Lite
@@ -200,7 +207,8 @@ agent on this machine reads it from there. The page answers only a request made
 to `127.0.0.1` or `localhost` with no `Origin`, so a web page cannot read it.
 
 The key is the token. Anyone who holds it can arrange the screen and, on sites
-where Motion is allowed, move servos and set the light of a Wi-Fi lamp. For an
+where Motion is allowed, move servos, set the light of a Wi-Fi lamp and set or
+stop a camera's capture. For an
 agent that cannot read the file,
 **Show MCP info** under the URL gives the guide URL with the key in it,
 `http://127.0.0.1:<port>/agent/<token>`, which is reachable only from this
@@ -413,6 +421,29 @@ Setting a light is a command to the station, so it stands behind the same
 **Motion** switch as a move, and is refused where that is off. The console waits
 for the lamp's answer and says what the light is now and what it was. Only the
 light is set: nothing here moves a Wi-Fi lamp.
+
+## Camera formats
+
+A station's USB cameras each capture with one of the formats they offer.
+`cameras.list` says what each offers and what it does now, and `cameras.format`
+sets it: `{ "camera": "Camera 1", "format": "MJPG 1280x720 30 fps" }` is one of
+its formats by name, `"automatic"` leaves the choice to the station, and
+`"none"` stops the camera's capture until it is set again.
+
+It is a command to the station, behind the same **Motion** switch as a move,
+backed by the `usbvideo` driver's `usbvideo/rx` control queue:
+
+- **Explicit answers on `usbvideo/rx`.** The driver answers each command by
+  `command_id` (`ET_COMMAND_SUCCESS`, `ET_COMMAND_REJECTED`, or
+  `ET_COMMAND_FAILED`), so the console waits on `usbvideo/rx` without reading
+  video frames. Stations without a `usbvideo/rx` queue list cameras for reading
+  only and refuse `cameras.format` before sending anything.
+- **Per-camera restart.** A format change restarts only the targeted camera for
+  a moment without interrupting other cameras on the station.
+- **Explicit disabled state.** Setting `"none"` stops the camera's capture and
+  publishes `ET_DEVICE_DISABLED` with its offered formats on `usbvideo/rx`, so
+  `cameras.list` keeps showing it as disabled (even after reconnecting) until it
+  is started again or the station restarts.
 
 ## Develop
 

@@ -76,6 +76,10 @@ function getDefaultTab(tabs: DataTab[]): DataTab {
   return tabs[0] ?? 'visual';
 }
 
+function isUsbVideoRx(data: ExpandedViewProps['data'], type: ExpandedViewProps['type']): data is usbvideo.RxEnvelope {
+  return (type === 'usbvideo' || type === 'usbvideo-rx') && data instanceof usbvideo.RxEnvelope;
+}
+
 function getAvailableTabs(
   data: ExpandedViewProps['data'],
   type: ExpandedViewProps['type']
@@ -84,7 +88,7 @@ function getAvailableTabs(
     return ['json', 'raw'];
   }
 
-  const isUsbVideo = type === 'usbvideo' && data instanceof usbvideo.RxEnvelope;
+  const isUsbVideo = isUsbVideoRx(data, type);
   const isUsbVideoTx = type === 'usbvideo-tx' && data instanceof usbvideo.TxEnvelope;
   const isHikmicroThermal = type === 'hikmicro-thermal' && data instanceof hikmicro.RxEnvelope;
   const isSt3215 = type === 'st3215' && data instanceof st3215.InferenceState;
@@ -170,7 +174,7 @@ export default function ExpandedView({ data, type, rawData, queueId, entryId }: 
       || (type === 'wifi-lamp-tx' && data instanceof wifi_lamp.TxEnvelope)) {
       return <WifiLampExpanded data={data} />;
     }
-    if (type === 'usbvideo' && data instanceof usbvideo.RxEnvelope) {
+    if (isUsbVideoRx(data, type)) {
       return <UsbVideoExpanded data={data} queueId={queueId} entryId={entryId} onImageClick={(src, alt) => setFullscreenImage({ src, alt })} />;
     }
     if (type === 'usbvideo-tx' && data instanceof usbvideo.TxEnvelope) {
@@ -363,7 +367,7 @@ export default function ExpandedView({ data, type, rawData, queueId, entryId }: 
         </div>
       );
     }
-    if (type === 'usbvideo' && data instanceof usbvideo.RxEnvelope) {
+    if (isUsbVideoRx(data, type)) {
       return (
         <div>
           <div className="text-xs text-text-label mb-1">USB Video RxEnvelope JSON (cropped data):</div>

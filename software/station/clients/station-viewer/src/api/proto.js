@@ -783,6 +783,7 @@ export const drivers = $root.drivers = (() => {
      * @property {number} QDT_INFERENCE_FRAMES=22 QDT_INFERENCE_FRAMES value
      * @property {number} QDT_HIKMICRO_THERMAL=23 QDT_HIKMICRO_THERMAL value
      * @property {number} QDT_USB_VIDEO_TX=24 QDT_USB_VIDEO_TX value
+     * @property {number} QDT_USB_VIDEO_RX=25 QDT_USB_VIDEO_RX value
      * @property {number} QDT_MOTOR_MIRRORING_MODES=30 QDT_MOTOR_MIRRORING_MODES value
      * @property {number} QDT_MOTOR_MIRRORING_RX=32 QDT_MOTOR_MIRRORING_RX value
      * @property {number} QDT_YAHBOOM_DOGZILLA_LITE_SERIAL_TX=40 QDT_YAHBOOM_DOGZILLA_LITE_SERIAL_TX value
@@ -820,6 +821,7 @@ export const drivers = $root.drivers = (() => {
         values[valuesById[22] = "QDT_INFERENCE_FRAMES"] = 22;
         values[valuesById[23] = "QDT_HIKMICRO_THERMAL"] = 23;
         values[valuesById[24] = "QDT_USB_VIDEO_TX"] = 24;
+        values[valuesById[25] = "QDT_USB_VIDEO_RX"] = 25;
         values[valuesById[30] = "QDT_MOTOR_MIRRORING_MODES"] = 30;
         values[valuesById[32] = "QDT_MOTOR_MIRRORING_RX"] = 32;
         values[valuesById[40] = "QDT_YAHBOOM_DOGZILLA_LITE_SERIAL_TX"] = 40;
@@ -1478,6 +1480,7 @@ export const inference = $root.inference = (() => {
                     case 22:
                     case 23:
                     case 24:
+                    case 25:
                     case 30:
                     case 32:
                     case 40:
@@ -1596,6 +1599,10 @@ export const inference = $root.inference = (() => {
                 case "QDT_USB_VIDEO_TX":
                 case 24:
                     message.type = 24;
+                    break;
+                case "QDT_USB_VIDEO_RX":
+                case 25:
+                    message.type = 25;
                     break;
                 case "QDT_MOTOR_MIRRORING_MODES":
                 case 30:
@@ -18565,6 +18572,7 @@ export const usbvideo = $root.usbvideo = (() => {
      * @property {number} ET_COMMAND_REJECTED=9 ET_COMMAND_REJECTED value
      * @property {number} ET_COMMAND_FAILED=10 ET_COMMAND_FAILED value
      * @property {number} ET_CAPTURE_SESSION=11 ET_CAPTURE_SESSION value
+     * @property {number} ET_DEVICE_DISABLED=12 ET_DEVICE_DISABLED value
      */
     usbvideo.RxEnvelopeType = (function() {
         const valuesById = {}, values = Object.create(valuesById);
@@ -18579,6 +18587,7 @@ export const usbvideo = $root.usbvideo = (() => {
         values[valuesById[9] = "ET_COMMAND_REJECTED"] = 9;
         values[valuesById[10] = "ET_COMMAND_FAILED"] = 10;
         values[valuesById[11] = "ET_CAPTURE_SESSION"] = 11;
+        values[valuesById[12] = "ET_DEVICE_DISABLED"] = 12;
         return values;
     })();
 
@@ -18596,6 +18605,7 @@ export const usbvideo = $root.usbvideo = (() => {
          * @property {Uint8Array|null} [lastInferenceQueuePtr] RxEnvelope lastInferenceQueuePtr
          * @property {Uint8Array|null} [sessionPtr] RxEnvelope sessionPtr
          * @property {frame.IFramesPack|null} [frames] RxEnvelope frames
+         * @property {string|null} [queueId] RxEnvelope queueId
          * @property {usbvideo.ITxEnvelope|null} [command] RxEnvelope command
          */
 
@@ -18680,6 +18690,14 @@ export const usbvideo = $root.usbvideo = (() => {
         RxEnvelope.prototype.frames = null;
 
         /**
+         * RxEnvelope queueId.
+         * @member {string} queueId
+         * @memberof usbvideo.RxEnvelope
+         * @instance
+         */
+        RxEnvelope.prototype.queueId = "";
+
+        /**
          * RxEnvelope command.
          * @member {usbvideo.ITxEnvelope|null|undefined} command
          * @memberof usbvideo.RxEnvelope
@@ -18732,6 +18750,8 @@ export const usbvideo = $root.usbvideo = (() => {
                 writer.uint32(/* id 9, wireType 2 =*/74).bytes(message.sessionPtr);
             if (message.frames != null && Object.hasOwnProperty.call(message, "frames"))
                 $root.frame.FramesPack.encode(message.frames, writer.uint32(/* id 10, wireType 2 =*/82).fork(), q + 1).ldelim();
+            if (message.queueId != null && Object.hasOwnProperty.call(message, "queueId"))
+                writer.uint32(/* id 11, wireType 2 =*/90).string(message.queueId);
             if (message.command != null && Object.hasOwnProperty.call(message, "command"))
                 $root.usbvideo.TxEnvelope.encode(message.command, writer.uint32(/* id 20, wireType 2 =*/162).fork(), q + 1).ldelim();
             return writer;
@@ -18818,6 +18838,10 @@ export const usbvideo = $root.usbvideo = (() => {
                         message.frames = $root.frame.FramesPack.decode(reader, reader.uint32(), undefined, long + 1);
                         break;
                     }
+                case 11: {
+                        message.queueId = reader.string();
+                        break;
+                    }
                 case 20: {
                         message.command = $root.usbvideo.TxEnvelope.decode(reader, reader.uint32(), undefined, long + 1);
                         break;
@@ -18881,6 +18905,7 @@ export const usbvideo = $root.usbvideo = (() => {
                 case 9:
                 case 10:
                 case 11:
+                case 12:
                     break;
                 }
             if (message.stamp != null && Object.hasOwnProperty.call(message, "stamp")) {
@@ -18916,6 +18941,9 @@ export const usbvideo = $root.usbvideo = (() => {
                 if (error)
                     return "frames." + error;
             }
+            if (message.queueId != null && Object.hasOwnProperty.call(message, "queueId"))
+                if (!$util.isString(message.queueId))
+                    return "queueId: string expected";
             if (message.command != null && Object.hasOwnProperty.call(message, "command")) {
                 let error = $root.usbvideo.TxEnvelope.verify(message.command, long + 1);
                 if (error)
@@ -18993,6 +19021,10 @@ export const usbvideo = $root.usbvideo = (() => {
             case 11:
                 message.type = 11;
                 break;
+            case "ET_DEVICE_DISABLED":
+            case 12:
+                message.type = 12;
+                break;
             }
             if (object.stamp != null) {
                 if (!$util.isObject(object.stamp))
@@ -19031,6 +19063,8 @@ export const usbvideo = $root.usbvideo = (() => {
                     throw TypeError(".usbvideo.RxEnvelope.frames: object expected");
                 message.frames = $root.frame.FramesPack.fromObject(object.frames, long + 1);
             }
+            if (object.queueId != null)
+                message.queueId = String(object.queueId);
             if (object.command != null) {
                 if (!$util.isObject(object.command))
                     throw TypeError(".usbvideo.RxEnvelope.command: object expected");
@@ -19078,6 +19112,7 @@ export const usbvideo = $root.usbvideo = (() => {
                         object.sessionPtr = $util.newBuffer(object.sessionPtr);
                 }
                 object.frames = null;
+                object.queueId = "";
                 object.command = null;
             }
             if (message.type != null && Object.hasOwnProperty.call(message, "type"))
@@ -19099,6 +19134,8 @@ export const usbvideo = $root.usbvideo = (() => {
                 object.sessionPtr = options.bytes === String ? $util.base64.encode(message.sessionPtr, 0, message.sessionPtr.length) : options.bytes === Array ? Array.prototype.slice.call(message.sessionPtr) : message.sessionPtr;
             if (message.frames != null && Object.hasOwnProperty.call(message, "frames"))
                 object.frames = $root.frame.FramesPack.toObject(message.frames, options, q + 1);
+            if (message.queueId != null && Object.hasOwnProperty.call(message, "queueId"))
+                object.queueId = message.queueId;
             if (message.command != null && Object.hasOwnProperty.call(message, "command"))
                 object.command = $root.usbvideo.TxEnvelope.toObject(message.command, options, q + 1);
             return object;

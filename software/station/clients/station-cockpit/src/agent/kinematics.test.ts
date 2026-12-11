@@ -86,6 +86,8 @@ function stationOf(answer?: (command: kinematics.Command) => kinematics.IResult,
       const all = (queues.get(queue) ?? []).map((data, index) => ({ id: BigInt(index), data }));
       return after === null ? all.slice(-1) : all.filter((one) => one.id > after);
     },
+    tail: async () => [],
+    entry: async () => Promise.reject(new Error('not in this test')),
     note: () => undefined,
   };
 }

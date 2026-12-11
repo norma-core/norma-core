@@ -113,6 +113,14 @@ function fakeWorld(
         }
         return after === null ? [list[list.length - 1]!] : list.filter((entry) => entry.id > after);
       },
+      tail: async (queueId, most) => (queues.get(queueId) ?? []).slice(-most),
+      entry: async (queueId, id) => {
+        const found = (queues.get(queueId) ?? []).find((entry) => entry.id === id);
+        if (!found) {
+          throw new Error(`entry-not-found: ${queueId}#${id}`);
+        }
+        return found;
+      },
       note: (text) => notes.push(text),
     }),
     views: () => ({

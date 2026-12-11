@@ -1699,6 +1699,97 @@ test('an agent reads a Wi-Fi lamp, and sets its light once a person allows motio
   }
 });
 
+test('an agent reads a USB camera\'s formats, and sets, stops and starts its capture once a person allows motion', async () => {
+  // The sample station has a USB camera whose driver takes a format command as a station's was read to: it copies the
+  // command, writes no answer, and the camera's queue is closed and, for a format, written again from a new capture.
+  const station = await startStation(1, 'rich', { MOCK_USB_CAMERA: '1' });
+  const { app, page, userData } = await launch({ COCKPIT_AGENT: '1' });
+  try {
+    await page.getByLabel('Station address').fill(station.url);
+    await page.getByRole('button', { name: 'Connect' }).click();
+    await expect(page.locator('.state')).toHaveText('live', { timeout: 20_000 });
+
+    const file = path.join(userData, 'agent.json');
+    await expect.poll(() => fs.existsSync(file), { timeout: 10_000 }).toBe(true);
+    const { mcp } = JSON.parse(fs.readFileSync(file, 'utf8')) as { mcp: { url: string; headers: Record<string, string> } };
+    const client = new Client({ name: 'cockpit-e2e-camera', version: '0' }, { capabilities: {} });
+    await client.connect(new StreamableHTTPClientTransport(new URL(mcp.url), { requestInit: { headers: mcp.headers } }));
+    type Answer = { isError?: boolean; content: { type: string; text?: string }[] };
+    const call = async (name: string, args?: Record<string, unknown>): Promise<Answer> => (await client.callTool({ name, arguments: args })) as Answer;
+    const says = (answer: Answer): string => answer.content[0]?.text ?? '';
+    const jsonOf = (answer: Answer): Record<string, any> => jsonIn(says(answer));
+    const CAMERA = 'usb-0c45:6366-SN0001';
+    type Camera = { camera: string; uniqueId: string | null; settable: boolean; recorded: boolean; state: string; disabled: boolean; activeFormat: string | null; frame: { width: number; height: number } | null; lastCommand: { mode: string; format: string | null; outcome: string; error: string | null } | null; formats: { name: string }[] };
+    type Listed = { sites: { id: string; motion: string; cameras: Camera[] }[] };
+    const cameraNow = async (): Promise<Camera | undefined> => (jsonOf(await call('cameras_list', FULL)) as Listed).sites[0]?.cameras.find((one) => one.uniqueId === CAMERA);
+
+    // The camera is read while Motion is off, as every reading is: what it captures, and the formats it may be asked for.
+    await expect.poll(async () => (await cameraNow())?.state, { timeout: 10_000 }).toBe('capturing');
+    const listed = await call('cameras_list', FULL);
+    const before = (jsonOf(listed) as Listed).sites[0]!;
+    const site = before.id;
+    expect(before.cameras.find((one) => one.uniqueId === CAMERA)).toMatchObject({ settable: true, recorded: true, frame: { width: 1280, height: 720 }, activeFormat: 'MJPG 1280x720 30 fps', lastCommand: null, disabled: false });
+    expect(before.cameras.find((one) => one.uniqueId === CAMERA)!.formats.map((one) => one.name)).toEqual(['MJPG 1280x720 30 fps', 'MJPG 640x480 30 fps', 'YUYV 640x480 30 fps']);
+    // The sample station's other camera is no USB camera's queue, and has no format to set.
+    expect(before.cameras.filter((one) => !one.settable).length).toBe(1);
+
+    // A format is a command to the station: refused in words while the person has not allowed motion; and one the
+    // camera does not offer is refused before that is asked, since judging sends nothing.
+    const refused = await call('cameras_format', { site, camera: CAMERA, format: 'MJPG 640x480 30 fps' });
+    expect(refused.isError).toBe(true);
+    expect(says(refused)).toContain('motion is not allowed');
+    const noFormat = await call('cameras_format', { site, camera: CAMERA, format: 'MJPG 1920x1080 30 fps' });
+    expect(noFormat.isError).toBe(true);
+    expect(says(noFormat)).toContain('offers no format "MJPG 1920x1080 30 fps"; it offers MJPG 1280x720 30 fps, MJPG 640x480 30 fps, YUYV 640x480 30 fps');
+    expect((await cameraNow())!).toMatchObject({ state: 'capturing', frame: { width: 1280, height: 720 }, lastCommand: null });
+
+    await page.getByRole('button', { name: 'Motion' }).click();
+    await expect(page.getByText('It also lets an agent set the format a USB camera of the station captures with', { exact: false })).toBeVisible();
+    await page.locator(`[data-site="${site}"]`).getByRole('button', { name: 'Allow motion' }).click();
+    await page.locator(`[data-site="${site}"]`).getByRole('button', { name: 'Confirm allow motion' }).click();
+    await expect(page.locator(`[data-site="${site}"]`).getByRole('button', { name: 'Motion allowed, turn off' })).toBeVisible();
+
+    // Another format: the station answers on usbvideo/rx with the format it started in.
+    const smaller = await call('cameras_format', { site, camera: CAMERA, format: 'MJPG 640x480 30 fps' });
+    expect(smaller.isError, says(smaller)).toBeFalsy();
+    expect(jsonOf(smaller)).toMatchObject({ site, uniqueId: CAMERA, asked: 'MJPG 640x480 30 fps', capturing: true, format: 'MJPG 640x480 30 fps', asAsked: true, frame: { width: 640, height: 480 } });
+    expect(says(smaller)).toContain('captures with MJPG 640x480 30 fps');
+    expect(typeof jsonOf(smaller).receipt?.change).toBe('number');
+    await expect.poll(async () => (await cameraNow())?.frame?.width, { timeout: 10_000 }).toBe(640);
+    expect((await cameraNow())!.lastCommand).toEqual({ mode: 'manual', format: 'MJPG 640x480 30 fps', outcome: 'success', error: null });
+
+    // None: the camera leaves the station's frames, and usbvideo/rx reports it as disabled.
+    const off = await call('cameras_format', { site, camera: CAMERA, format: 'none' });
+    expect(off.isError, says(off)).toBeFalsy();
+    expect(jsonOf(off)).toMatchObject({ asked: 'none', capturing: false });
+    await expect.poll(async () => (await cameraNow())?.disabled, { timeout: 10_000 }).toBe(true);
+    expect((await cameraNow())!).toMatchObject({ recorded: false, state: 'stopped', lastCommand: { mode: 'none', outcome: 'success' } });
+    expect(says(await call('cameras_list', { site, camera: CAMERA }))).toContain('disabled by a format command');
+    const offTwice = await call('cameras_format', { site, camera: CAMERA, format: 'none' });
+    expect(offTwice.isError).toBe(true);
+    expect(says(offTwice)).toContain('is disabled already');
+
+    // The station's own choice starts it again, named by its unique id: the bench no longer has it to name.
+    const on = await call('cameras_format', { site, camera: CAMERA, format: 'automatic' });
+    expect(on.isError, says(on)).toBeFalsy();
+    expect(jsonOf(on)).toMatchObject({ asked: 'automatic', capturing: true, frame: { width: 1280, height: 720 } });
+    await expect.poll(async () => (await cameraNow())?.state, { timeout: 10_000 }).toBe('capturing');
+
+    // It is made at once or not at all, and turning Motion off refuses the next one.
+    const later = await call('cameras_format', { site, camera: CAMERA, format: 'none', atMs: Date.now() + 60_000 });
+    expect(later.isError).toBe(true);
+    expect(says(later)).toContain('cameras.format takes no "atMs": a command to a station is made at once');
+    await page.locator(`[data-site="${site}"]`).getByRole('button', { name: 'Motion allowed, turn off' }).click();
+    const offAgain = await call('cameras_format', { site, camera: CAMERA, format: 'none' });
+    expect(offAgain.isError).toBe(true);
+    expect(says(offAgain)).toContain('motion is not allowed');
+    expect((await cameraNow())!.state).toBe('capturing');
+  } finally {
+    await app.close();
+    station.stop();
+  }
+});
+
 test('an agent reads a DOGZILLA Lite, sees it drawn, runs a built-in action to rest behind Motion, and sends stop', async () => {
   drawsMuch();
   const devicesDir = path.resolve(packageRoot, '..', 'station-viewer', 'public');
@@ -1900,6 +1991,8 @@ test('the console is an MCP server: the official client connects, lists the tool
       'servos_release',
       'lamps_list',
       'lamps_light',
+      'cameras_list',
+      'cameras_format',
       'kinematics_models',
       'kinematics_solve',
       'dogzilla_list',
@@ -1912,9 +2005,9 @@ test('the console is an MCP server: the official client connects, lists the tool
       'views_visibility',
       'screenshot',
     ]);
-    // Forty-nine methods, and one way back among them: it takes the number of a change and nothing else. One picture too: a view's is `screenshot` with the view's panel.
+    // Fifty-one methods, and one way back among them: it takes the number of a change and nothing else. One picture too: a view's is `screenshot` with the view's panel.
     // Each is one verb: the tree and the bench are changed a verb a call, and no tool takes edits or operations as data.
-    expect(tools).toHaveLength(50);
+    expect(tools).toHaveLength(52);
     for (const verb of tools.filter((tool) => /^(layout|bench)_/.test(tool.name) && tool.name !== 'layout_set')) {
       expect(verb.inputSchema.additionalProperties, verb.name).toBe(false);
       expect(Object.keys(verb.inputSchema.properties ?? {}), verb.name).not.toEqual(expect.arrayContaining(['op']));
