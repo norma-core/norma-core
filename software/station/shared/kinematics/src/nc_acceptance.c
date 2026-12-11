@@ -1396,6 +1396,13 @@ static int acceptance_rotation(const nc_pose *actual, const nc_pose *target, dou
     /*@ assert rotation_publish_frame:
           fk_pose_numeric_equal{RotationPublish,Here}((nc_pose*)actual) &&
           fk_pose_numeric_equal{RotationPublish,Here}((nc_pose*)target); */
+    /*@ assert rotation_publish_rows_frame: \forall integer row; 0 <= row < 3 ==>
+          (real)rows[row] == \at((real)rows[row],RotationPublish); */
+    /*@ assert rotation_publish_square_frame: \forall integer row; 0 <= row < 3 ==>
+          acceptance_rotation_row_square{RotationPublish}((nc_pose*)actual,(nc_pose*)target,row) ==
+          acceptance_rotation_row_square((nc_pose*)actual,(nc_pose*)target,row); */
+    /*@ assert rotation_publish_rows_certified: \forall integer row; 0 <= row < 3 ==>
+          acceptance_rotation_row_square((nc_pose*)actual,(nc_pose*)target,row) <= (real)rows[row]*rows[row]; */
     /*@ assert rotation_publish_checked: acceptance_rotation_prefix((nc_pose*)actual,9); */
     /*@ assert rotation_publish_l1:
           acceptance_rotation_l1{RotationPublish}((nc_pose*)actual,(nc_pose*)target,9) ==
