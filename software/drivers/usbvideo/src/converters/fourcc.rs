@@ -203,8 +203,10 @@ pub enum FourCCFormat {
     Yuv2,
     /// YUV 4:2:0 format (three-plane: I420, YV12)
     Yuv420,
-    /// Apple's YUV 4:2:0 format (two-plane: 420v)
+    /// YUV 4:2:0 format (two-plane: 420v / NV12, interleaved UV)
     Yuv420v,
+    /// YUV 4:2:0 format (two-plane: NV21, interleaved VU)
+    Nv21,
 
     /// RGB - Red, Green, Blue (3 bytes per pixel)
     Rgb,
@@ -228,7 +230,8 @@ impl FourCCFormat {
     pub fn from_fourcc(fourcc: &[u8; 4]) -> Option<Self> {
         match fourcc {
             b"YUY2" | b"YUYV" => Some(FourCCFormat::Yuv2),
-            b"420v" => Some(FourCCFormat::Yuv420v),
+            b"420v" | b"NV12" => Some(FourCCFormat::Yuv420v),
+            b"NV21" => Some(FourCCFormat::Nv21),
             b"I420" | b"YV12" => Some(FourCCFormat::Yuv420),
             b"RGB3" | b"RGB " => Some(FourCCFormat::Rgb),
             b"BGR3" | b"BGR " => Some(FourCCFormat::Bgr),
@@ -253,6 +256,7 @@ impl FourCCFormat {
             FourCCFormat::Yuv2 => "YUY2",
             FourCCFormat::Yuv420 => "I420",
             FourCCFormat::Yuv420v => "420v",
+            FourCCFormat::Nv21 => "NV21",
             FourCCFormat::Rgb => "RGB3",
             FourCCFormat::Bgr => "BGR3",
             FourCCFormat::Rgba => "RGBA",

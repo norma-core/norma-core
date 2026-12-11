@@ -562,7 +562,10 @@ design/out/          captured boards; generated and not kept
   an SO-101, eight an ElRobot, five the lamp; under 9 V a leader, over it a
   follower. It says how sure it is: it is a starting point, not an
   identification. A queue of joints (`inference/normvla`) is the sample
-  station's shape only, kept working for `e2e/` and the boards.
+  station's shape only, kept working for `e2e/` and the boards, whose bus gives
+  ranges and no registers. Once a station has read a servo off a bus, a queue
+  of joints is what a model infers, not an arm, and the scene leaves it out
+  (`StationSession.armsOnBuses`).
 - **The console assumes nothing about a bench beyond that reading.** Which arms,
   how many, where each stands, what it is called and which camera is on which
   arm are an agent's to say, through the verbs of the bench, and the defaults
@@ -1128,11 +1131,12 @@ the station's configuration writes it.
 
 ### Camera formats
 
-A USB camera captures with one of the formats it offers, and the station's
-`usbvideo` driver takes `STC_USB_VIDEO_COMMAND` on `commands`, copies it to
-`usbvideo/tx`, and publishes camera lifecycle events and per-command results on
-`usbvideo/rx` (`QDT_USB_VIDEO_RX`, Passive pool in `station`). `cameras.list`
-reads it and `cameras.format` sets it.
+A USB (`usbvideo`) or Raspberry Pi CSI (`ov5647`) camera captures with one of
+the formats it offers, and the station's shared `VideoControlHub` takes
+`STC_USB_VIDEO_COMMAND` on `commands`, copies it to `usbvideo/tx`, and publishes
+camera lifecycle events and per-command results on `usbvideo/rx`
+(`QDT_USB_VIDEO_RX`, Passive pool in `station`). `cameras.list` reads it and
+`cameras.format` sets it.
 
 - **No `usbvideo/rx` queue, no live format control.** Stations without
   `usbvideo/rx` still list their video cameras in `cameras.list` (`settable:

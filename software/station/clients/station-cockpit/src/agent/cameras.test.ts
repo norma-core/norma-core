@@ -467,11 +467,113 @@ describe('cameras.format', () => {
 
   it('has nothing to set on a camera the usbvideo driver does not record', async () => {
     const station = stationOf([HD], true);
-    station.facts().cameras = [{ id: '/7f3a/video/ov5647', device: '7f3a', type: 'QDT_USB_VIDEO_FRAMES', pointer: null }];
+    station.facts().cameras = [{ id: '/7f3a/rtsp/cam0', device: '7f3a', type: 'QDT_USB_VIDEO_FRAMES', pointer: null }];
     station.facts().queues = [];
     const world = worldOf([siteOf('bench-a', station)]);
     expect(result(await cameraCall('cameras.list', null, world)).words).toContain("it is no camera of the station's usbvideo driver, and its format is not set from here");
     expect(refusal(await cameraCall('cameras.format', { format: 'automatic' }, world, undefined, QUICK))).toContain("is no queue of the station's usbvideo driver");
     expect(station.sent).toEqual([]);
+  });
+
+  it('controls a Raspberry Pi OV5647 camera on video/ov5647 when it reports on usbvideo/rx', async () => {
+    const I420 = 0x49343230;
+    const OV_SMALL = format({ fourcc: I420, index: 0, width: 320, height: 240, framesPerSecond: 90, guid: new Uint8Array(), frameIndex: 0 });
+    const OV_HD = format({ fourcc: I420, index: 1, width: 1280, height: 720, framesPerSecond: 42, guid: new Uint8Array(), frameIndex: 0 });
+    const OV_QUEUE = '/7f3a/video/ov5647';
+    const OV_UID = 'ov5647:/base/axi/pcie@120000/rp1/i2c@88000/ov5647@36';
+    const facts: StationFacts = {
+      ...NO_FACTS,
+      run: String(RUN),
+      cameras: [{ id: OV_QUEUE, device: '7f3a', type: 'QDT_USB_VIDEO_FRAMES', pointer: null }],
+      queues: [{ id: RX, type: 'QDT_USB_VIDEO_RX', state: 'read', error: null }],
+    };
+    const queues = new Map<string, Uint8Array[]>([
+      [OV_QUEUE, []],
+      [RX, []],
+    ]);
+    const writeRx = (type: usbvideo.RxEnvelopeType, more: Record<string, unknown> = {}): void => {
+      queues.get(RX)!.push(
+        usbvideo.RxEnvelope.encode(
+          usbvideo.RxEnvelope.fromObject({ type, queueId: OV_QUEUE, camera: { uniqueId: OV_UID, product: 'OV5647' }, stamp: { appStartId: RUN }, ...more }),
+        ).finish(),
+      );
+    };
+    const writeVideo = (type: usbvideo.RxEnvelopeType, more: Record<string, unknown> = {}): void => {
+      queues.get(OV_QUEUE)!.push(
+        usbvideo.RxEnvelope.encode(
+          usbvideo.RxEnvelope.fromObject({ type, camera: { uniqueId: OV_UID, product: 'OV5647' }, stamp: { appStartId: RUN }, ...more }),
+        ).finish(),
+      );
+    };
+    const startCap = (with_: CaptureFormat): void => {
+      writeVideo(TYPE.ET_DEVICE_CONNECTED, { formats: [OV_SMALL, OV_HD] });
+      writeVideo(TYPE.ET_DEVICE_RECORDING_START, { formats: [with_] });
+      writeRx(TYPE.ET_DEVICE_RECORDING_START, { formats: [with_] });
+      writeVideo(TYPE.ET_FRAMES, { formats: [OV_SMALL, OV_HD], frames: { format: { width: with_.width, height: with_.height, kind: frame.FrameFormatKind.FF_VP8 }, framesData: [new Uint8Array(100)], stamps: [{ appStartId: RUN }] } });
+    };
+    writeRx(TYPE.ET_DEVICE_CONNECTED, { formats: [OV_SMALL, OV_HD] });
+    startCap(OV_SMALL);
+
+    const sent: usbvideo.Command[] = [];
+    const servos: ServoWorld = {
+      facts: () => facts,
+      allowed: () => true,
+      station: () => 'connected' as const,
+      frameAgeMs: () => 50,
+      fresh: () => true,
+      robots: () => [],
+      enqueue: async (_queue: string, packets: readonly Uint8Array[]) => {
+        const command = commands.StationCommandsPack.decode(packets[0]!).commands[0]!;
+        const asked = usbvideo.Command.decode(command.body!);
+        sent.push(asked);
+        const txObj = { appStartId: RUN, commandId: command.commandId, targetCameraUniqueId: asked.targetCameraUniqueId, command: asked.toJSON() };
+        const mode = asked.setFormat!.mode;
+        if (mode === usbvideo.SetFormatMode.SET_FORMAT_MODE_NONE) {
+          facts.cameras = [];
+          writeRx(TYPE.ET_DEVICE_DISABLED, { formats: [OV_SMALL, OV_HD] });
+          writeRx(TYPE.ET_COMMAND_SUCCESS, { formats: [], command: txObj });
+        } else {
+          facts.cameras = [{ id: OV_QUEUE, device: '7f3a', type: 'QDT_USB_VIDEO_FRAMES', pointer: null }];
+          const chosen = mode === usbvideo.SetFormatMode.SET_FORMAT_MODE_MANUAL ? (asked.setFormat!.format as CaptureFormat) : OV_SMALL;
+          startCap(chosen);
+          writeRx(TYPE.ET_COMMAND_SUCCESS, { formats: [chosen], command: txObj });
+        }
+        return [];
+      },
+      entriesAfter: async (queue: string, after: bigint | null) => {
+        const all = (queues.get(queue) ?? []).map((data, index) => ({ id: BigInt(index), data }));
+        return after === null ? all.slice(-1) : all.filter((one) => one.id > after);
+      },
+      tail: async (queue: string, most: number) => (queues.get(queue) ?? []).map((data, index) => ({ id: BigInt(index), data })).slice(-most),
+      entry: async (queue: string, id: bigint) => ({ id, data: queues.get(queue)![Number(id)]! }),
+      note: () => undefined,
+    };
+    const world = worldOf([siteOf('bench-a', servos)]);
+
+    const listed = result(await cameraCall('cameras.list', { detail: 'full' }, world));
+    expect(listed.sites[0].cameras[0]).toMatchObject({
+      queue: OV_QUEUE,
+      uniqueId: OV_UID,
+      settable: true,
+      state: 'capturing',
+      activeFormat: 'I420 320x240 90 fps',
+    });
+
+    const manual = result(await cameraCall('cameras.format', { format: 'I420 1280x720 42 fps', frameSkip: 1, resizeTarget: 0 }, world, undefined, QUICK));
+    expect(sent[0]!.targetCameraUniqueId).toBe(OV_UID);
+    expect(sent[0]!.setFormat).toMatchObject({ mode: usbvideo.SetFormatMode.SET_FORMAT_MODE_MANUAL, frameSkip: 1, resizeTarget: 0 });
+    expect(manual).toMatchObject({ capturing: true, format: 'I420 1280x720 42 fps', frameSkip: 1, resizeTarget: 0 });
+
+    const off = result(await cameraCall('cameras.format', { format: 'none' }, world, undefined, QUICK));
+    expect(off).toMatchObject({ capturing: false });
+    expect(result(await cameraCall('cameras.list', { detail: 'full' }, world)).sites[0].cameras[0]).toMatchObject({
+      queue: OV_QUEUE,
+      uniqueId: OV_UID,
+      settable: true,
+      disabled: true,
+    });
+
+    const auto = result(await cameraCall('cameras.format', { camera: OV_UID, format: 'automatic' }, world, undefined, QUICK));
+    expect(auto).toMatchObject({ capturing: true, format: 'I420 320x240 90 fps' });
   });
 });
