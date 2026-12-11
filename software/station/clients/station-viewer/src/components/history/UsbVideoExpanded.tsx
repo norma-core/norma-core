@@ -13,6 +13,7 @@ interface UsbVideoExpandedProps {
 }
 
 export default function UsbVideoExpanded({ data, queueId, entryId, onImageClick }: UsbVideoExpandedProps) {
+  const cameraId = data.camera?.uniqueId || data.command?.targetCameraUniqueId;
   const picture = useUsbVideoPicture(queueId, entryId, data);
   const fullscreenUrlRef = useRef<string | null>(null);
   const firstFrameData = data.frames?.framesData?.[0];
@@ -43,8 +44,9 @@ export default function UsbVideoExpanded({ data, queueId, entryId, onImageClick 
         <div className="text-xs text-text-label mb-1">USB Video Envelope:</div>
         <div className="bg-surface-primary p-2 rounded text-xs space-y-1">
           <div className="text-accent-secondary">
-            Type: {Object.keys(usbvideo.RxEnvelopeType)[data.type ?? 0]}
+            Type: {usbvideo.RxEnvelopeType[data.type] ?? data.type}
           </div>
+          {cameraId && <div className="text-text-secondary">Camera: {cameraId}</div>}
           {data.stamp && (
             <div className="text-accent-data">
               Envelope Timestamp: {formatTimestamp(data.stamp)}
