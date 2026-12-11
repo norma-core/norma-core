@@ -7,7 +7,7 @@ Guidelines for AI coding agents operating in this React/TypeScript project.
 ```bash
 npm run dev          # Start Vite dev server (http://localhost:5173)
 npm run build        # Full build: hashes, proto, type-check, and Vite build
-npm run build:proto  # Regenerate protobuf bindings from ../../../../../protobufs
+npm run build:proto  # Regenerate protobuf bindings from ../../../../protobufs
 npm run lint         # Run oxlint (Rust-based linter)
 npm run type-check   # Run TypeScript compiler without emitting
 npm test             # Run Vitest once

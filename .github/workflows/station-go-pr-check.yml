@@ -1,0 +1,91 @@
+name: Station Go PR Check
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/station-go-pr-check.yml"
+      - "**/*.go"
+      - "**/go.mod"
+      - "**/go.sum"
+      - "go.work"
+      - "go.work.sum"
+      - "protobufs/**"
+      - "shared/gremlin_go/example/proto/**"
+      - "Makefile"
+      - "shared/gremlin_go/example/Makefile"
+  # Direct pushes to the base branches get the same check as pull requests.
+  push:
+    branches: [dev, main]
+    paths:
+      - ".github/workflows/station-go-pr-check.yml"
+      - "**/*.go"
+      - "**/go.mod"
+      - "**/go.sum"
+      - "go.work"
+      - "go.work.sum"
+      - "protobufs/**"
+      - "shared/gremlin_go/example/proto/**"
+      - "Makefile"
+      - "shared/gremlin_go/example/Makefile"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: go-pr-check-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  vet-and-test:
+    name: Vet, staticcheck and test (every module in the workspace)
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - name: Setup Go
+        uses: actions/setup-go@924ae3a1cded613372ab5595356fb5720e22ba16 # v6.5.0
+        with:
+          go-version-file: go.mod
+          # The cache is keyed on one go.sum, and the workspace has several.
+          cache: false
+
+      # Two modules import generated code that git ignores: the root module
+      # norma_core/target/generated-sources/protobuf, written by `make protobuf`,
+      # and gremlin_go/example, which generates its own from its proto directory.
+      - name: Generate Go sources
+        run: |
+          make protobuf
+          make -C shared/gremlin_go/example generate
+
+      # staticcheck at the version the Makefile pins.
+      - name: Install staticcheck
+        run: make deps
+
+      # `make checks` and `make tests` only cover the root module; this walks
+      # every module go.work lists and continues to the next module on failure.
+      # Failures are advisory and do not fail the job.
+      - name: Vet, staticcheck and test every module in the workspace
+        continue-on-error: true
+        shell: bash
+        run: |
+          modules=$(go work edit -json | jq -r '.Use[] | (.DiskPath // .)')
+          # An empty list would pass without checking anything.
+          if [ -z "$modules" ]; then
+            echo "::error::go.work lists no modules"
+            exit 1
+          fi
+          result=0
+          while read -r module; do
+            echo "::group::$module"
+            if (cd "$module" && go vet ./... && staticcheck ./... && go test ./...); then
+              echo "::endgroup::"
+            else
+              echo "::endgroup::"
+              echo "::error::$module failed go vet, staticcheck or go test"
+              result=1
+            fi
+          done <<< "$modules"
+          exit "$result"

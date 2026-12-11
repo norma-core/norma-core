@@ -1,7 +1,8 @@
 use crate::queues::MainQueue;
 use clap::{Parser, ValueEnum};
 use normfs::{
-    CloudSettings, NormFS, NormFsSettings, Persist, PoolKind, QueueConfig, QueueSettings,
+    BearerSettings, CloudSettings, NormFS, NormFsSettings, Persist, PoolKind, QueueConfig,
+    QueueSettings, S3Settings,
 };
 use normfs_types::{CompressionType, EncryptionType};
 use parking_lot::Mutex;
@@ -34,6 +35,7 @@ pub mod station_proto {
     }
 }
 
+mod cloud;
 mod inference;
 mod queues;
 mod size;
@@ -116,6 +118,10 @@ struct Args {
     #[arg(long, num_args = 0..=1, default_missing_value = "0.0.0.0:8889")]
     web: Option<String>,
 
+    /// NormaCore Cloud origin for local sign-in and station setup.
+    #[arg(long, default_value = cloud::enrollment::CLOUD_ORIGIN)]
+    cloud_origin: String,
+
     /// Local filesystem directory whose contents are served in place of the
     /// matching path embedded into this binary at build time (e.g. an
     /// override at `<DIR>/devices/elrobot/elrobot_follower.urdf` replaces the
@@ -192,6 +198,7 @@ fn parse_existing_dir(s: &str) -> Result<PathBuf, String> {
 }
 
 struct Station {
+    cloud: Option<Arc<cloud::Client>>,
     normfs: Arc<NormFS>,
     config: station_iface::config::Config,
     base_path: PathBuf,
@@ -257,15 +264,40 @@ fn cloud_settings(
         );
     }
 
+    let endpoint = s3_endpoint(&endpoint)?;
     log::info!("Cloud offload enabled for bucket: {}", bucket);
-    Ok(Some(CloudSettings {
-        endpoint,
-        bucket,
-        region: get_or_env(&config.region, "AWS_REGION"),
-        access_key: get_or_env(&config.access_key_id, "AWS_ACCESS_KEY_ID"),
-        secret_key: get_or_env(&config.secret_access_key, "AWS_SECRET_ACCESS_KEY"),
-        prefix: String::new(), // NormFS will use instance_id as prefix automatically
-    }))
+    Ok(Some(
+        S3Settings {
+            endpoint,
+            bucket,
+            region: get_or_env(&config.region, "AWS_REGION"),
+            access_key: get_or_env(&config.access_key_id, "AWS_ACCESS_KEY_ID"),
+            secret_key: get_or_env(&config.secret_access_key, "AWS_SECRET_ACCESS_KEY"),
+            prefix: String::new(), // NormFS will use instance_id as prefix automatically
+        }
+        .into(),
+    ))
+}
+
+fn s3_endpoint(endpoint: &str) -> Result<String, String> {
+    let mut url = url::Url::parse(endpoint).map_err(|_| "S3 endpoint must be a valid HTTPS URL")?;
+    if url.scheme() != "https"
+        || url.host().is_none()
+        || !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(
+            "S3 endpoint must use HTTPS and contain no credentials, query or fragment".into(),
+        );
+    }
+    if !url.path().ends_with('/') {
+        url.path_segments_mut()
+            .map_err(|_| "S3 endpoint must accept path segments")?
+            .push("");
+    }
+    Ok(url.into())
 }
 
 /// The bucket settings, and a warning to log once when there is no bucket, so an
@@ -300,23 +332,65 @@ fn offload_settings(
     Ok((cloud, warning))
 }
 
-/// Queues of the rules named in `exclude` stay off the bucket: stored locally in durable,
-/// kept in memory only in cloud-only. Only whole rules can be named: NormFS takes the
-/// first matching pattern, so any other glob would split a rule.
-fn queue_settings(
-    persist: Persist,
-    frames_persist: Persist,
-    exclude: &[String],
-) -> Result<QueueSettings, Box<dyn std::error::Error>> {
+struct UploadSettings<'a> {
+    settings: Option<CloudSettings>,
+    exclude: &'a [String],
+    warning: Option<&'static str>,
+}
+
+fn upload_settings(
+    mode: NormFsPersistenceMode,
+    config: &station_iface::config::Config,
+) -> Result<UploadSettings<'_>, Box<dyn std::error::Error>> {
+    if matches!(mode, NormFsPersistenceMode::MemoryOnly) {
+        return Ok(UploadSettings {
+            settings: None,
+            exclude: &[],
+            warning: config
+                .cloud_offload
+                .as_ref()
+                .map(|_| "memory-only; cloud-offload is ignored"),
+        });
+    }
+    if let Some(cloud) = config.cloud.as_ref().filter(|cloud| cloud.upload) {
+        return Ok(UploadSettings {
+            settings: Some(
+                BearerSettings {
+                    endpoint: cloud::parse_origin(&cloud.origin, false)?
+                        .join("/s/storage/v1/")?
+                        .to_string(),
+                    token: cloud.token.clone(),
+                    prefix: String::new(),
+                }
+                .into(),
+            ),
+            exclude: &cloud.exclude,
+            warning: None,
+        });
+    }
+    let (legacy, warning) = offload_settings(mode, config.cloud_offload.as_ref())?;
+    Ok(UploadSettings {
+        settings: legacy,
+        exclude: config
+            .cloud_offload
+            .as_ref()
+            .map_or(&[], |cloud| &cloud.exclude),
+        warning,
+    })
+}
+
+type QueueRule = (&'static str, PoolKind, CompressionType, bool, bool);
+
+fn queue_rules() -> &'static [QueueRule] {
     use CompressionType::{None as Raw, Zstd};
     use PoolKind::{Active, Passive};
 
-    // Matched against the absolute id `/<instance_id>/<path>`, first match wins, so every
-    // pattern starts with `*`. Active pages are `ACTIVE_PAGE_SIZE`, passive 32 KiB.
-    let rules = [
+    // First match wins on the full queue ID, including the instance prefix.
+    &[
         // (pattern, pool, compression, fsync, frames)
-        // Before `*video/*`, which would match it.
+        // Before `*video/*`, which would match them.
         ("*/usbvideo/tx", Passive, Zstd, true, false),
+        ("*/usbvideo/rx", Passive, Zstd, true, false),
         // Before `*/hikmicro-thermal/*`. Frames refer to these per-session records, so they
         // keep their own pages and are still uploaded when the frames rule is excluded.
         (
@@ -361,7 +435,16 @@ fn queue_settings(
         ("*/startups", Passive, Zstd, true, false),
         ("*/inference-tags/rx", Passive, Zstd, true, false),
         ("*/motors_mirroring/modes", Passive, Zstd, true, false),
-    ];
+        ("*/wifi-lamp/*/rx", Passive, Zstd, true, false),
+        ("*/wifi-lamp/tx", Passive, Zstd, true, false),
+    ]
+}
+
+fn upload_filter(exclude: &[String]) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    if exclude.is_empty() {
+        return Ok(Vec::new());
+    }
+    let rules = queue_rules();
 
     if let Some(glob) = exclude
         .iter()
@@ -375,13 +458,27 @@ fn queue_settings(
         .into());
     }
 
+    Ok(rules
+        .iter()
+        .map(|&(pattern, _, _, _, _)| {
+            if exclude.iter().any(|glob| glob == pattern) {
+                pattern.to_owned()
+            } else {
+                format!("!{pattern}")
+            }
+        })
+        .collect())
+}
+
+fn queue_settings(
+    persist: Persist,
+    frames_persist: Persist,
+) -> Result<QueueSettings, Box<dyn std::error::Error>> {
+    let rules = queue_rules();
     let patterns = rules
         .iter()
         .map(|&(pattern, pool, compression_type, enable_fsync, frames)| {
-            let mut persist = if frames { frames_persist } else { persist };
-            if exclude.iter().any(|glob| glob == pattern) {
-                persist.cloud = false;
-            }
+            let persist = if frames { frames_persist } else { persist };
             let config = QueueConfig {
                 compression_type,
                 enable_fsync,
@@ -418,6 +515,12 @@ impl station_iface::StationEngine for Engine {
         }
     }
 
+    fn unregister_queue(&self, queue_id: &normfs::QueueId) {
+        if let Some(inference) = self.inference.lock().as_ref() {
+            inference.unregister_queue(queue_id);
+        }
+    }
+
     fn snapshot_gate(&self) -> station_iface::SnapshotGate {
         self.snapshot_gate.clone()
     }
@@ -437,11 +540,18 @@ impl Station {
         let config = station_iface::config::Config::load_or_default(&args.config)?;
         log::info!("Loaded configuration from: {:?}", args.config);
 
+        let cloud = config
+            .cloud
+            .as_ref()
+            .map(cloud::Client::new)
+            .transpose()?
+            .map(Arc::new);
         let (normfs, flush_to_cloud) = Self::initialize_normfs(args, &config).await?;
 
         log::info!("Station ID: {}", normfs.get_instance_id());
 
         Ok(Station {
+            cloud,
             normfs,
             config,
             base_path: args.normfs_base_folder.clone(),
@@ -483,27 +593,28 @@ impl Station {
             .write_buffer_size
             .min(args.normfs_file_size);
 
-        let (cloud_settings, warning) =
-            offload_settings(args.normfs_persistence_mode, config.cloud_offload.as_ref())?;
-        if let Some(warning) = warning {
+        let upload = upload_settings(args.normfs_persistence_mode, config)?;
+        settings.live_offload = !matches!(
+            args.normfs_persistence_mode,
+            NormFsPersistenceMode::MemoryOnly
+        );
+        settings.cloud_settings = upload.settings;
+        settings.cloud_exclude = upload_filter(upload.exclude)?;
+        let cloud = settings.cloud_settings.is_some();
+        if let Some(warning) = upload.warning {
             log::warn!("{warning}");
         }
-        settings.cloud_settings = cloud_settings;
-        let exclude = match (args.normfs_persistence_mode, &config.cloud_offload) {
-            (NormFsPersistenceMode::MemoryOnly, _) | (_, None) => &[][..],
-            (_, Some(cloud)) => &cloud.exclude[..],
-        };
-        let cloud = settings.cloud_settings.is_some();
-        let (persist, frames_persist) = args.normfs_persistence_mode.persist(cloud);
-        settings.queue_settings = queue_settings(persist, frames_persist, exclude)?;
+        let (persist, frames_persist) = args
+            .normfs_persistence_mode
+            .persist(cloud || settings.live_offload);
+        settings.queue_settings = queue_settings(persist, frames_persist)?;
 
         let normfs = NormFS::new(args.normfs_base_folder.clone(), settings).await?;
 
-        let flush = cloud
-            && matches!(
-                args.normfs_persistence_mode,
-                NormFsPersistenceMode::CloudOnly
-            );
+        let flush = matches!(
+            args.normfs_persistence_mode,
+            NormFsPersistenceMode::CloudOnly
+        );
         Ok((Arc::new(normfs), flush))
     }
 
@@ -719,6 +830,31 @@ impl Station {
                 }
             } else {
                 log::info!("PWM output driver disabled by configuration");
+            }
+        }
+
+        if let Some(wifi_lamp_config) = &self.config.drivers.wifi_lamp {
+            if wifi_lamp_config.enabled {
+                let config = wifi_lamp::WifiLampDriverConfig {
+                    ips: wifi_lamp_config
+                        .lamps
+                        .iter()
+                        .map(|lamp| lamp.ip.clone())
+                        .collect(),
+                    update_interval: wifi_lamp_config.update_interval,
+                };
+
+                if let Err(e) = wifi_lamp::start_wifi_lamp_driver(
+                    self.normfs.clone(),
+                    self.engine.clone(),
+                    config,
+                )
+                .await
+                {
+                    log::error!("Failed to start wifi lamp driver: {}", e);
+                }
+            } else {
+                log::info!("Wifi lamp driver disabled by configuration");
             }
         }
 
@@ -1247,6 +1383,8 @@ fn listen_for_shutdown() -> Arc<tokio::sync::Notify> {
 }
 
 struct Services {
+    cloud: Option<tokio::task::JoinHandle<()>>,
+    cloud_configuration: tokio::task::JoinHandle<()>,
     server: Option<tokio::task::JoinHandle<()>>,
     web: Option<tokio::task::JoinHandle<()>>,
     web_shutdown: Arc<AtomicBool>,
@@ -1294,6 +1432,14 @@ async fn start_services(
         server_handle = Some(station.start_server(tcp_addr).await?);
     }
 
+    let (cloud_updates, cloud_clients) = tokio::sync::watch::channel(station.cloud.clone());
+    let configuration = Arc::new(cloud::configuration::Configuration::new(
+        args.config.clone(),
+        args.normfs_persistence_mode,
+        station.normfs.clone(),
+        cloud_updates,
+        &station.config,
+    )?);
     let web_shutdown = Arc::new(AtomicBool::new(false));
     let mut web_server_handle: Option<tokio::task::JoinHandle<()>> = None;
     if let Some(web_addr_str) = args.web.as_deref() {
@@ -1310,17 +1456,35 @@ async fn start_services(
         let normfs_clone = station.normfs.clone();
         let web_shutdown_clone = web_shutdown.clone();
         let static_path = args.static_path.clone();
+        let enrollment = cloud::enrollment::Enrollment::new(
+            args.config.clone(),
+            &args.cloud_origin,
+            &station.normfs,
+        )?
+        .with_configuration(configuration.clone());
         web_server_handle = Some(tokio::spawn(async move {
-            if let Err(e) =
-                web::server::start_server(listener, normfs_clone, web_shutdown_clone, static_path)
-                    .await
+            if let Err(e) = web::server::start_server(
+                listener,
+                normfs_clone,
+                web_shutdown_clone,
+                static_path,
+                enrollment,
+            )
+            .await
             {
                 log::error!("Web server error: {}", e);
             }
         }));
     }
 
+    let normfs_for_cloud = station.normfs.clone();
+    let cloud = tokio::spawn(async move {
+        cloud::run_configured(normfs_for_cloud, cloud_clients).await;
+    });
+    let cloud_configuration = tokio::spawn(async move { configuration.watch().await });
     Ok(Services {
+        cloud: Some(cloud),
+        cloud_configuration,
         server: server_handle,
         web: web_server_handle,
         web_shutdown,
@@ -1333,6 +1497,16 @@ async fn shutdown_station(
     services: Option<Services>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if let Some(services) = services {
+        services.cloud_configuration.abort();
+        let _ = services.cloud_configuration.await;
+        if let Some(handle) = services.cloud {
+            handle.abort();
+            if let Err(error) = handle.await {
+                if !error.is_cancelled() {
+                    log::error!("Cloud connector task failed: {error}");
+                }
+            }
+        }
         if let Some(handle) = services.web {
             log::info!("Shutting down web server...");
             services.web_shutdown.store(true, Ordering::Relaxed);
@@ -1361,9 +1535,62 @@ async fn shutdown_station(
 mod tests {
     use super::*;
 
+    #[test]
+    fn s3_endpoint_preserves_the_path_prefix_and_requires_tls() {
+        assert_eq!(
+            s3_endpoint("https://s3.example/storage%20gateway").unwrap(),
+            "https://s3.example/storage%20gateway/"
+        );
+        assert!(s3_endpoint("http://s3.example/storage").is_err());
+    }
+
+    #[test]
+    fn token_upload_selects_one_backend_and_preserves_memory_only() {
+        let mut config = station_iface::config::Config::default();
+        config.cloud = Some(station_iface::config::CloudConfig {
+            origin: "https://cloud.example".into(),
+            token: "saved-token".into(),
+            name: "Station".into(),
+            upload: true,
+            exclude: vec!["*/system/rx".into()],
+        });
+        let selected = upload_settings(NormFsPersistenceMode::CloudOnly, &config).unwrap();
+        assert!(selected.warning.is_none());
+        assert_eq!(selected.exclude, ["*/system/rx"]);
+        let Some(CloudSettings::Bearer(settings)) = selected.settings else {
+            panic!("expected Bearer backend")
+        };
+        assert_eq!(settings.endpoint, "https://cloud.example/s/storage/v1/");
+        assert_eq!(settings.token, "saved-token");
+        config.cloud_offload = Some(station_iface::config::CloudOffloadConfig {
+            bucket: "existing".into(),
+            region: "test".into(),
+            access_key_id: "test".into(),
+            secret_access_key: "test".into(),
+            endpoint: Some("https://localhost:9000".into()),
+            exclude: vec![],
+        });
+        assert!(matches!(
+            upload_settings(NormFsPersistenceMode::Durable, &config)
+                .unwrap()
+                .settings,
+            Some(CloudSettings::Bearer(_))
+        ));
+        let memory = upload_settings(NormFsPersistenceMode::MemoryOnly, &config).unwrap();
+        assert!(memory.settings.is_none());
+        assert!(memory.exclude.is_empty());
+        config.cloud.as_mut().unwrap().upload = false;
+        assert!(matches!(
+            upload_settings(NormFsPersistenceMode::Durable, &config)
+                .unwrap()
+                .settings,
+            Some(CloudSettings::S3(_))
+        ));
+    }
+
     fn pool_for(queue_path: &str) -> PoolKind {
         let (persist, frames) = NormFsPersistenceMode::Durable.persist(false);
-        queue_settings(persist, frames, &[])
+        queue_settings(persist, frames)
             .unwrap()
             .get_config(queue_path)
             .pool
@@ -1371,7 +1598,7 @@ mod tests {
 
     fn persist_for(mode: NormFsPersistenceMode, cloud: bool, queue_path: &str) -> Persist {
         let (persist, frames) = mode.persist(cloud);
-        queue_settings(persist, frames, &[])
+        queue_settings(persist, frames)
             .unwrap()
             .get_config(queue_path)
             .persist
@@ -1396,6 +1623,7 @@ mod tests {
         }
         for queue in [
             "/inst123/usbvideo/tx",
+            "/inst123/usbvideo/rx",
             "/inst123/hikmicro-thermal/device-info/E12345",
             "/inst123/st3215/rx",
             "/inst123/new-driver/rx",
@@ -1535,7 +1763,10 @@ mod tests {
             "/inst123/startups",
             "/inst123/inference-tags/rx",
             "/inst123/motors_mirroring/modes",
+            "/inst123/wifi-lamp/192.168.0.56/rx",
+            "/inst123/wifi-lamp/tx",
             "/inst123/usbvideo/tx",
+            "/inst123/usbvideo/rx",
             "/inst123/hikmicro-thermal/device-info/E12345",
         ] {
             assert_eq!(pool_for(queue), PoolKind::Passive, "{queue}");
@@ -1543,49 +1774,19 @@ mod tests {
     }
 
     #[test]
-    fn excluded_rules_stay_off_the_bucket() {
-        let exclude = ["*video/*".to_string(), "*/hikmicro-thermal/*".to_string()];
-        let excluded = [
-            "/inst123/usbvideo/9f86d081884c7d65",
-            "/inst123/video/ov5647",
-            "/inst123/hikmicro-thermal/E12345",
-        ];
-        let uploaded = [
-            "/inst123/usbvideo/tx",
-            "/inst123/hikmicro-thermal/device-info/E12345",
-            "/inst123/vesc-trampa/rx",
-            "/inst123/main",
-            "/inst123/new-driver/rx",
-        ];
-        for (mode, kept) in [
-            (NormFsPersistenceMode::Durable, Persist::STORE),
-            (NormFsPersistenceMode::CloudOnly, Persist::MEMORY),
-        ] {
-            let (persist, frames) = mode.persist(true);
-            let settings = queue_settings(persist, frames, &exclude).unwrap();
-            let unlisted = queue_settings(persist, frames, &[]).unwrap();
-            for queue in excluded {
-                let config = settings.get_config(queue);
-                assert_eq!(config.persist, kept, "{mode:?} {queue}");
-                assert_eq!(config.pool, unlisted.get_config(queue).pool, "{queue}");
-            }
-            for queue in uploaded {
-                let config = settings.get_config(queue);
-                assert_eq!(
-                    config.persist,
-                    unlisted.get_config(queue).persist,
-                    "{queue}"
-                );
-                assert!(config.persist.cloud, "{mode:?} {queue}");
-            }
-        }
+    fn upload_filter_preserves_specific_rules_before_broad_exclusions() {
+        let filter = upload_filter(&["*video/*".into(), "*/hikmicro-thermal/*".into()]).unwrap();
+        let position = |pattern: &str| filter.iter().position(|rule| rule == pattern).unwrap();
+        assert!(position("!*/usbvideo/tx") < position("*video/*"));
+        assert!(position("!*/usbvideo/rx") < position("*video/*"));
+        assert!(position("!*/hikmicro-thermal/device-info/*") < position("*/hikmicro-thermal/*"));
+        assert!(upload_filter(&[]).unwrap().is_empty());
     }
 
     #[test]
     fn exclude_rejects_anything_but_a_rule_pattern() {
-        let (persist, frames) = NormFsPersistenceMode::Durable.persist(true);
         for glob in ["*/rx", "?/main", "*/usbvideo/*", "[video", ""] {
-            let Err(err) = queue_settings(persist, frames, &[glob.to_string()]) else {
+            let Err(err) = upload_filter(&[glob.to_string()]) else {
                 panic!("{glob:?} accepted");
             };
             assert!(

@@ -1,7 +1,8 @@
+import type { CloudSetup } from "@/api/cloudSetup";
 import { Link, useLocation } from "react-router-dom";
 import { useTheme } from "@/hooks/useTheme";
-import { isElectron } from "@/utils/platform";
-import { Laptop, Moon, Sun } from "lucide-react";
+import { cloudViewerBase, isElectron } from "@/utils/platform";
+import { Cloud, ExternalLink, Laptop, Moon, Sun } from "lucide-react";
 
 const THEME_OPTIONS = ['auto', 'light', 'dark'] as const;
 const THEME_LABELS = {
@@ -15,7 +16,45 @@ const THEME_ICONS = {
   dark: Moon,
 } as const;
 
-function Navigation() {
+function CloudAccess({ cloud, base }: { cloud: CloudSetup; base?: string }) {
+  const linkStyle = "inline-flex shrink-0 items-center gap-1.5 rounded px-2 py-1 text-xs font-medium text-text-secondary hover:bg-surface-tertiary hover:text-text-primary";
+  if (base) {
+    return <a className={linkStyle} href={base.split("/viewer/")[0]}><Cloud size={15} /> Back to Cloud</a>;
+  }
+  if (isElectron()) return null;
+  const status = cloud.status;
+  if (status?.state !== "configured" && status?.state !== "saved") {
+    return <Link className={linkStyle} to="/cloud/"><Cloud size={15} />{status?.state === "ready" ? "Connect Cloud" : "Cloud setup"}</Link>;
+  }
+  const state = cloud.loadError ? undefined : status.relay;
+  const labels = {
+    online: ["Online", "The outbound connection is open."],
+    connecting: ["Connecting", "Station is establishing its outbound connection."],
+    retrying: ["Reconnecting", "Station will retry automatically. Check its network connection if this persists."],
+    stopped: ["Needs attention", "Check the Station logs and Cloud access settings."],
+  };
+  const [label, detail] = state ? labels[state] : ["Status unavailable", cloud.loadError || "Open Cloud to check the connection."];
+  return <details className="relative shrink-0" onBlur={event => {
+    if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) event.currentTarget.open = false;
+  }} onKeyDown={event => {
+    if (event.key === "Escape") {
+      event.currentTarget.open = false;
+      event.currentTarget.querySelector("summary")?.focus();
+    }
+  }}>
+    <summary className={linkStyle + " cursor-pointer list-none"} aria-label={`Cloud ${label.toLowerCase()}, connection details`}>
+      <span aria-hidden="true" className={`h-2 w-2 rounded-full ${state === "online" ? "bg-green-500" : state === "stopped" || state === "retrying" ? "bg-amber-500" : "bg-current"}`} />
+      Cloud · {label}
+    </summary>
+    <div className="absolute left-0 top-full z-50 mt-2 w-56 space-y-3 rounded-lg border border-border-default bg-surface-primary p-3 text-sm shadow-lg">
+      <p>{detail}</p>
+      {status.station_url && <a className="inline-flex items-center gap-1 underline" href={status.station_url}>Open station in Cloud <ExternalLink size={13} /></a>}
+      {cloud.loadError && <button className="block underline" onClick={cloud.retry}>Refresh status</button>}
+    </div>
+  </details>;
+}
+
+function Navigation({ cloud }: { cloud: CloudSetup }) {
   const location = useLocation();
   const { themePreference, setThemePreference } = useTheme();
 
@@ -32,11 +71,12 @@ function Navigation() {
   const nextThemePreference = THEME_OPTIONS[(THEME_OPTIONS.indexOf(themePreference) + 1) % THEME_OPTIONS.length];
   const ThemeIcon = THEME_ICONS[themePreference];
 
-  const logoSrc = isElectron() ? './logo.svg' : '/logo.svg';
+  const cloudBase = cloudViewerBase();
+  const logoSrc = `${cloudBase ?? (isElectron() ? './' : '/')}logo.svg`;
 
   return (
     <div className="relative z-40 bg-surface-primary border-b-2 border-border-default">
-      <div className="px-4 py-2 flex items-center gap-4">
+      <div className="px-2 sm:px-4 py-2 flex flex-wrap items-center gap-1 sm:gap-4">
         <Link to="/" className="group">
           <img
             src={logoSrc}
@@ -45,7 +85,8 @@ function Navigation() {
             className="h-8 logo-first-load logo-invert opacity-80 transition-opacity duration-200 group-hover:opacity-100"
           />
         </Link>
-        <nav className="flex gap-4">
+        <CloudAccess cloud={cloud} base={cloudBase} />
+        <nav className="flex gap-1 sm:gap-4">
           <Link
             to="/"
             className={`px-3 py-1 rounded text-sm font-medium transition-colors ${

@@ -45,7 +45,7 @@ impl ST3215Request {
                     0
                 } else {
                     let data_len = data[0].1.len() as u8;
-                    2 + (data_len + 1) * (data.len() as u8)  // address + data_len + motor_data
+                    2 + (data_len + 1) * (data.len() as u8) // address + data_len + motor_data
                 }
             }
         }
@@ -243,10 +243,7 @@ impl ST3215Response {
                         reply_packet: source_bytes,
                     });
                 }
-                Ok(ST3215Response::Read {
-                    data,
-                    source_bytes,
-                })
+                Ok(ST3215Response::Read { data, source_bytes })
             }
         }
     }
@@ -323,10 +320,13 @@ impl ST3215Response {
         let full_packet = reply_buffer.freeze();
 
         if full_packet.len() < 6 {
-            return Err(Error::Io {  
+            return Err(Error::Io {
                 error: io::Error::new(
                     io::ErrorKind::InvalidData,
-                    format!("Invalid packet length: expected at least 6 bytes, got {}", full_packet.len())
+                    format!(
+                        "Invalid packet length: expected at least 6 bytes, got {}",
+                        full_packet.len()
+                    ),
                 ),
                 source_packet,
             });

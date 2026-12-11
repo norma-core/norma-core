@@ -39,8 +39,8 @@ the entire contract between the two commands.
 device-support/image-maker/image-maker build --image yahboom-dogzilla-lite
 ```
 
-Writes `target/images/yahboom-dogzilla-lite.img` — a credential-free golden
-image. Prerequisites for the bundled image:
+Writes `device-support/image-maker/images/yahboom-dogzilla-lite/golden-image.img`
+— a credential-free golden image. Prerequisites for the bundled image:
 
 - The station binary at `target/aarch64-unknown-linux-gnu/release/station`
   (override with `YAHBOOM_DOGZILLA_LITE_STATION_BINARY`).
@@ -51,8 +51,8 @@ image. Prerequisites for the bundled image:
 
 ```bash
 device-support/image-maker/image-maker customize \
-  --input yahboom-dogzilla-lite.img \
-  --output my-robot.img
+  --input-image device-support/image-maker/images/yahboom-dogzilla-lite/golden-image.img \
+  --output-image my-robot.img
 ```
 
 `customize` prompts for the per-device credentials:
@@ -68,8 +68,9 @@ Flash the resulting `my-robot.img` with Raspberry Pi Imager, balenaEtcher, or
 
 | Flag | Description |
 | --- | --- |
-| `-i, --input <img>` | Golden image to read (required). |
-| `-o, --output <img>` | Personalized image to write (required). |
+| `-n, --image <name>` | Shorthand: read `images/<name>/golden-image.img` and write `target/images/<name>.img`. |
+| `-i, --input-image <img>` | Golden image to read (required unless `--image`). |
+| `-o, --output-image <img>` | Personalized image to write (default: `target/images/<input filename>`). |
 | `--root-partition-number <n>` | ext4 root partition number (default `2`). |
 | `--reset-firstboot` | Also clear `/etc/.firstboot_done` so a reused card re-provisions. |
 | `--non-interactive` | Require credentials via env vars; never prompt. |
@@ -96,7 +97,7 @@ removed when the command exits.
 | `--image <name>` | Build the image defined in `images/<name>/image.conf`. |
 | `--config <path>` | Build from an explicit `image.conf` path (alternative to `--image`). |
 | `--base <raw-image>` | Use a local raw base image instead of downloading `BASE_IMAGE_URL`. |
-| `--output <image>` | Write the result to a custom path instead of `target/images/<name>.img`. |
+| `--output <image>` | Write the result to a custom path instead of `images/<name>/golden-image.img`. |
 
 ## Host platforms
 
@@ -138,7 +139,7 @@ Stages:
    `multi-user.target.wants` (including `firstboot-setup.service`).
 5. **Apply / pack** — run the privileged packer container to apply the overlay
    onto a copy of the base image (`apply-overlay`) or build a new image
-   (`pack-rootfs`), then write the result to `target/images/`.
+   (`pack-rootfs`), then write the result to `images/<name>/golden-image.img`.
 
 ## How `customize` works
 
@@ -230,5 +231,4 @@ To target, say, `linux/amd64` instead of the default arm64:
 5. Provide a device-appropriate `rootfs/` — the bundled image's Raspberry Pi
    bits (`boot/firmware/config.txt` device-tree overlays, `raspi-config` use in
    `firstboot.sh`) are device-specific, not shared framework.
-```
 

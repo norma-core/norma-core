@@ -4,14 +4,14 @@
 `src/` contains the Electron code: `main.ts` manages the app window and bundled backend process, `preload.ts` exposes the desktop bridge, and `types.d.ts` holds shared TS declarations. `scripts/generate-version.mjs` writes the generated version constant used at build time. `build/` stores platform icons, `dist/` is the TypeScript output, and `release/` is created by `electron-builder`. This package depends on sibling projects: `../station-viewer` for the UI bundle and the Rust `station` package at the repo root.
 
 ## Platform Support
-Only macOS and Linux are supported for packaging and distribution. Windows is not currently supported.
+Only macOS is supported for packaging and distribution. Windows is not currently supported.
 
-- `npm run package:mac` and `npm run package:linux` are the only working packaging commands.
+- `npm run package:mac` is the only working packaging command; `package:mac:unsigned` is the same build without signing or notarisation.
 - `electron-builder.yml` defines no `win:` target and the `extraResources` filter only matches the `station` binary (not `station.exe`).
 - While `main.ts` contains a `win32` branch for the backend binary name, no Windows packaging or signing configuration exists.
 
 ## Build, Test, and Development Commands
-Use Node `>=22` and npm `>=11`.
+Use Node `>=22.12` and npm `>=11`.
 
 - `npm ci` installs dependencies.
 - `npm run install:electron` downloads the Electron binary because install scripts are skipped by default.
@@ -19,7 +19,7 @@ Use Node `>=22` and npm `>=11`.
 - `npm run dev:tools` does the same with DevTools enabled.
 - `npm run build` regenerates version metadata and compiles TS into `dist/`.
 - `npm run start` builds the viewer and Rust backend, then runs the local production-style app.
-- `npm run package` or `npm run package:mac|linux` creates distributables in `release/`.
+- `npm run package:mac` creates distributables in `release/`.
 - `npm run lint` runs `oxlint src/`; `npm run type-check` runs `tsc --noEmit`.
 
 ## Coding Style & Naming Conventions

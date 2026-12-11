@@ -1,3 +1,4 @@
+use crate::cloud::enrollment::Enrollment;
 use crate::web::content_encoding;
 use bytes::Bytes;
 use http_body_util::{BodyExt, Empty, Full, combinators::BoxBody};
@@ -16,13 +17,68 @@ use tokio::net::TcpListener;
 #[folder = "../../clients/station-viewer/dist"]
 struct Asset;
 
+pub(crate) async fn send_embedded_asset<S>(
+    mut socket: fastwebsockets::WebSocket<S>,
+    path: &str,
+    accept_gzip: bool,
+) -> anyhow::Result<()>
+where
+    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    let path = path.trim_start_matches('/');
+    let asset = match path {
+        "index.html" => Asset::get("index.html"),
+        path if !path.ends_with(".gz")
+            && ["assets/", "devices/", "libav/"]
+                .iter()
+                .any(|prefix| path.starts_with(prefix))
+            && path
+                .split('/')
+                .all(|segment| !segment.is_empty() && segment != "." && segment != "..") =>
+        {
+            Asset::get(path)
+        }
+        path if [
+            "favicon.svg",
+            "favicon.ico",
+            "logo.svg",
+            "logo_with_text.svg",
+        ]
+        .contains(&path) =>
+        {
+            Asset::get(path)
+        }
+        _ => None,
+    };
+    let gzip = match asset {
+        Some(_) if accept_gzip => Asset::get(&format!("{path}.gz")),
+        _ => None,
+    };
+    let (found, data) = match (&gzip, &asset) {
+        (Some(gzip), _) => (2, gzip.data.as_ref()),
+        (None, Some(asset)) => (1, asset.data.as_ref()),
+        (None, None) => (0, [].as_slice()),
+    };
+    let mut payload = Vec::with_capacity(data.len() + 1);
+    payload.push(found);
+    payload.extend_from_slice(data);
+    tokio::time::timeout(std::time::Duration::from_secs(60), async {
+        socket
+            .write_frame(fastwebsockets::Frame::binary(payload.into()))
+            .await?;
+        socket.flush().await
+    })
+    .await??;
+    Ok(())
+}
+
 fn empty() -> BoxBody<Bytes, hyper::Error> {
     Empty::<Bytes>::new()
         .map_err(|never| match never {})
         .boxed()
 }
 
-fn full<T: Into<Bytes>>(chunk: T) -> BoxBody<Bytes, hyper::Error> {
+pub(super) fn full<T: Into<Bytes>>(chunk: T) -> BoxBody<Bytes, hyper::Error> {
     Full::new(chunk.into())
         .map_err(|never| match never {})
         .boxed()
@@ -31,12 +87,15 @@ fn full<T: Into<Bytes>>(chunk: T) -> BoxBody<Bytes, hyper::Error> {
 struct WebServer {
     normfs: Arc<NormFS>,
     static_path_override: Option<PathBuf>,
+    enrollment: Enrollment,
 }
 
 // Routes taken from `software/station/clients/station-viewer/src/App.tsx`.
-const SPA_ROUTE_ALLOWLIST: [&str; 4] = [
+const SPA_ROUTE_ALLOWLIST: [&str; 6] = [
     "/",
     "/history",
+    "/cloud",
+    "/cloud-setup",
     "/st3215-bus-calibration",
     "/st3215-bind-motors",
 ];
@@ -60,7 +119,10 @@ impl WebServer {
     /// rejecting anything that escapes it (e.g. `../../etc/passwd`) since
     /// unlike the old single-file `--elrobot-urdf-path` override, this is a
     /// whole directory tree exposed over HTTP.
-    async fn resolve_static_override(static_dir: &std::path::Path, asset_path: &str) -> Option<PathBuf> {
+    async fn resolve_static_override(
+        static_dir: &std::path::Path,
+        asset_path: &str,
+    ) -> Option<PathBuf> {
         let candidate = static_dir.join(asset_path);
         let canonical_dir = tokio::fs::canonicalize(static_dir).await.ok()?;
         let canonical_candidate = tokio::fs::canonicalize(&candidate).await.ok()?;
@@ -75,6 +137,9 @@ impl WebServer {
         self: Arc<Self>,
         mut req: Request<Incoming>,
     ) -> Result<Response<BoxBody<Bytes, hyper::Error>>, Box<dyn Error + Send + Sync>> {
+        if req.uri().path() == "/api/cloud-setup" {
+            return Ok(super::enrollment::handle(&self.enrollment, req).await);
+        }
         if fastwebsockets::upgrade::is_upgrade_request(&req) {
             let (response, fut) = fastwebsockets::upgrade::upgrade(&mut req)?;
             let normfs = self.normfs.clone();
@@ -124,7 +189,9 @@ impl WebServer {
                     // is to iterate on files on disk between reloads.
                     response.headers_mut().insert(
                         hyper::header::CACHE_CONTROL,
-                        hyper::header::HeaderValue::from_static("no-store, no-cache, must-revalidate"),
+                        hyper::header::HeaderValue::from_static(
+                            "no-store, no-cache, must-revalidate",
+                        ),
                     );
                     return Ok(response);
                 }
@@ -240,11 +307,28 @@ pub async fn start_server(
     normfs: Arc<NormFS>,
     shutdown: Arc<AtomicBool>,
     static_path_override: Option<PathBuf>,
+    enrollment: Enrollment,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
     log::info!("WebSocket server listening on {}", listener.local_addr()?);
     let server = Arc::new(WebServer {
         normfs,
         static_path_override,
+        enrollment,
+    });
+
+    let worker = server.clone();
+    let stopping = shutdown.clone();
+    let pairing = tokio::spawn(async move {
+        while !stopping.load(Ordering::Relaxed) {
+            let delay = match worker.enrollment.advance_pairing().await {
+                Ok(()) => 5,
+                Err(error) => {
+                    log::warn!("Station pairing could not finish: {error}");
+                    30
+                }
+            };
+            tokio::time::sleep(std::time::Duration::from_secs(delay)).await;
+        }
     });
 
     loop {
@@ -282,5 +366,63 @@ pub async fn start_server(
         }
     }
 
+    pairing.abort();
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use fastwebsockets::{OpCode, Role, WebSocket};
+
+    #[tokio::test]
+    async fn embedded_asset_reaches_the_cloud_through_a_buffered_transport() {
+        let (station, cloud) = tokio::io::duplex(1 << 20);
+        let station = tokio::io::BufWriter::with_capacity(1 << 20, station);
+        send_embedded_asset(
+            WebSocket::after_handshake(station, Role::Client),
+            "index.html",
+            false,
+        )
+        .await
+        .unwrap();
+
+        let mut cloud = WebSocket::after_handshake(cloud, Role::Server);
+        let frame = cloud.read_frame().await.unwrap();
+        let asset = Asset::get("index.html").unwrap();
+        assert_eq!(frame.opcode, OpCode::Binary);
+        assert!(frame.fin);
+        assert_eq!(frame.payload[0], 1);
+        assert_eq!(&frame.payload[1..], asset.data.as_ref());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_cloud_reader_slower_than_ten_seconds_still_receives_the_whole_asset() {
+        use tokio::io::AsyncReadExt;
+        let asset = Asset::get("index.html").unwrap();
+        let chunk = asset.data.len() / 20 + 1;
+        let (station, mut cloud) = tokio::io::duplex(chunk);
+        let sent = tokio::spawn(async move {
+            send_embedded_asset(
+                WebSocket::after_handshake(station, Role::Client),
+                "index.html",
+                false,
+            )
+            .await
+        });
+        let mut received = Vec::new();
+        let mut buffer = vec![0; chunk];
+        loop {
+            tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+            match cloud.read(&mut buffer).await.unwrap() {
+                0 => break,
+                n => received.extend_from_slice(&buffer[..n]),
+            }
+        }
+        sent.await.unwrap().unwrap();
+        let mut cloud = WebSocket::after_handshake(std::io::Cursor::new(received), Role::Server);
+        let frame = cloud.read_frame().await.unwrap();
+        assert_eq!(frame.payload[0], 1);
+        assert_eq!(&frame.payload[1..], asset.data.as_ref());
+    }
 }

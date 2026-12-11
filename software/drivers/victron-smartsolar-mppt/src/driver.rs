@@ -235,7 +235,11 @@ fn is_victron_device(port_info: &SerialPortInfo) -> bool {
 fn is_victron_cable(port_info: &SerialPortInfo) -> bool {
     match &port_info.port_type {
         SerialPortType::UsbPort(usb) => {
-            let product = usb.product.as_deref().unwrap_or_default().to_ascii_lowercase();
+            let product = usb
+                .product
+                .as_deref()
+                .unwrap_or_default()
+                .to_ascii_lowercase();
             let manufacturer = usb
                 .manufacturer
                 .as_deref()

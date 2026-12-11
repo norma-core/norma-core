@@ -257,9 +257,9 @@ Each tick:
    (padded by a small margin so a literal `0` or `255` is never commanded).
 
 As long as the **leader gripper is calibrated** on its own station (fully
-open/closed taught, e.g. via `st3215-calibration-dump-py` or the station's
-calibration flow), "leader fully closed" *should* map to "follower fully
-closed" regardless of how different the raw ranges are, on the assumption
+open/closed taught via the station's calibration flow), "leader fully closed"
+*should* map to "follower fully closed" regardless of how different the raw
+ranges are, on the assumption
 that the leader's calibrated `0%` and the dog's raw `0x00` both mean
 "closed." The follower side has no calibration to read -- `0x00`/`0xFF` are
 its actual fully-closed/fully-open endpoints by hardware design, not

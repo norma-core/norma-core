@@ -8,13 +8,13 @@ tokio = { workspace = true }
 normfs = { workspace = true }
 station_iface = { path = "../../station/shared/station-iface" }
 st3215 = { path = "../st3215" }
-usbvideo = { path = "../usbvideo" }
+usbvideo = { path = "../usbvideo", default-features = false }
 prost = { workspace = true }
 bytes = { workspace = true }
 parking_lot = { workspace = true }
 log = { workspace = true }
 lazy_static = { workspace = true }
-memmap2 = "0.9"
+memmap2 = "0.9.12"
 
 [lib]
 path = "src/lib.rs"

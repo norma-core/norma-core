@@ -135,7 +135,10 @@ async fn run_scan_loop<T: StationEngine>(
             }
 
             let device = create_device(&port_info);
-            info!("New AirGradient Open Air O-1PST USB candidate detected on {}", port_name);
+            info!(
+                "New AirGradient Open Air O-1PST USB candidate detected on {}",
+                port_name
+            );
             managed.write().await.insert(port_name.clone());
 
             let normfs = normfs.clone();
@@ -144,7 +147,10 @@ async fn run_scan_loop<T: StationEngine>(
             tokio::spawn(async move {
                 let port = AirGradientPort::new(normfs, station_engine, device, read_timeout);
                 if let Err(err) = port.open().await {
-                    warn!("Failed to open AirGradient Open Air O-1PST port {}: {}", port_name, err);
+                    warn!(
+                        "Failed to open AirGradient Open Air O-1PST port {}: {}",
+                        port_name, err
+                    );
                 }
                 managed.write().await.remove(&port_name);
                 info!(

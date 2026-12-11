@@ -1,9 +1,9 @@
-use crate::yahboom_dogzilla_lite_proto::{
-    Command, YahboomDogzillaLiteDevice, YahboomDogzillaLiteSignalType, YahboomDogzillaLiteStatus, ImuOrientation, RxEnvelope,
-    TxEnvelope, servo_speed_command,
-};
 use crate::protocol;
 use crate::state::YahboomDogzillaLiteCommunicator;
+use crate::yahboom_dogzilla_lite_proto::{
+    Command, ImuOrientation, RxEnvelope, TxEnvelope, YahboomDogzillaLiteDevice,
+    YahboomDogzillaLiteSignalType, YahboomDogzillaLiteStatus, servo_speed_command,
+};
 use log::warn;
 
 pub(crate) const SERVO_COUNT: usize = 15;
@@ -132,8 +132,12 @@ pub(crate) fn unsupported_command_message(command: &Command) -> Option<String> {
         fields.push("led");
     }
 
-    (!fields.is_empty())
-        .then(|| format!("Unsupported YAHBOOM_DOGZILLA_LITE command fields: {}", fields.join(", ")))
+    (!fields.is_empty()).then(|| {
+        format!(
+            "Unsupported YAHBOOM_DOGZILLA_LITE command fields: {}",
+            fields.join(", ")
+        )
+    })
 }
 
 pub(crate) fn should_report_command_success(command: &Command) -> bool {

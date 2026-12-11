@@ -1,0 +1,13 @@
+Language: Proto
+BasedOnStyle: LLVM
+UseTab: ForIndentation
+IndentWidth: 8
+TabWidth: 8
+ColumnLimit: 0
+BreakBeforeBraces: Attach
+AlignConsecutiveDeclarations: false
+AlignConsecutiveAssignments: false
+AllowShortBlocksOnASingleLine: Never
+AllowShortEnumsOnASingleLine: false
+AllowShortFunctionsOnASingleLine: None
+SortIncludes: Never

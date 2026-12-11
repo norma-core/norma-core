@@ -5,7 +5,7 @@ Self-contained desktop app for NormaCore Station. Electron shell, bundled statio
 ## Quick Start
 
 ```bash
-# prereqs: node >=22, npm >=11, Rust toolchain, cargo, station backend dependencies
+# prereqs: node >=22.12, npm >=11, Rust toolchain, cargo, station backend dependencies
 npm ci
 npm run install:electron   # required: .npmrc sets ignore-scripts=true, so Electron's
                            # postinstall (which downloads the platform binary) is skipped
@@ -29,7 +29,6 @@ npm run build          # generate station version + tsc → dist/
 npm run build:viewer   # builds ../station-viewer → ../station-viewer/dist
 npm run build:station  # cargo build --release --package=station → build/station/<arch>/station
 npm run package:mac    # builds viewer + station (arm64 and x64) + app, then electron-builder → release/
-npm run package        # same, all configured platforms
 ```
 
 ## Architecture
@@ -70,7 +69,11 @@ Backend defaults to `ws://127.0.0.1:8889/api` and NormFS TCP to `127.0.0.1:8888`
 
 ## Stack
 
-- Electron 41
-- TypeScript 5.9
+- Electron 45
+- TypeScript (version pinned in `package.json`)
 - electron-builder
 - Rust station backend
+
+The packaging dependencies still request affected minimatch 9/10 releases. The
+scoped npm override uses patched minimatch 11.0.8 until those dependencies update;
+it leaves the older, unaffected minimatch 3 API in place for its consumers.

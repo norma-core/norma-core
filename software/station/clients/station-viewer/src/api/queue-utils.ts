@@ -27,6 +27,8 @@ export function getQueueType(queueType: drivers.QueueDataType): string | undefin
       return 'usbvideo';
     case drivers.QueueDataType.QDT_USB_VIDEO_TX:
       return 'usbvideo-tx';
+    case drivers.QueueDataType.QDT_USB_VIDEO_RX:
+      return 'usbvideo-rx';
     case drivers.QueueDataType.QDT_HIKMICRO_THERMAL:
       return 'hikmicro-thermal';
     case drivers.QueueDataType.QDT_ST3215_INFERENCE:
@@ -57,6 +59,10 @@ export function getQueueType(queueType: drivers.QueueDataType): string | undefin
       return 'victron-smartsolar-mppt';
     case drivers.QueueDataType.QDT_DMESG_RX:
       return 'dmesg';
+    case drivers.QueueDataType.QDT_WIFI_LAMP_RX:
+      return 'wifi-lamp';
+    case drivers.QueueDataType.QDT_WIFI_LAMP_TX:
+      return 'wifi-lamp-tx';
     default:
       return undefined;
   }

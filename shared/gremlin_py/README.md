@@ -76,10 +76,14 @@ class UserReader:
 
 ## Running Tests
 
-To run the tests for `gremlin.py`, you can execute the following command from the root of the repository:
+To run the tests for `gremlin.py`, execute the following commands from the root
+of the repository. The package directories carry no consistent `__init__.py`,
+which `unittest discover` needs to walk them, so the modules are named instead:
 
 ```bash
-python -m unittest discover -p "*_test.py"
+modules=$(cd shared && find gremlin_py \( -name '*_test.py' -o -name '*_tests.py' \) -not -path 'gremlin_py/tests/*' | sort | sed -E 's#/#.#g; s#\.py$##; s#^#shared.#')
+python3 -m unittest $modules
 ```
 
-This will discover and run all the tests in the `tests` directory.
+This runs the test modules inside the package. The two modules under `tests/`
+are left out: they import `tests.gen.google`, which is not in the repository.

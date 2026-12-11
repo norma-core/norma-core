@@ -1,0 +1,180 @@
+syntax = "proto3";
+
+package wifi_lamp;
+
+// The robot desk lamp with the XIAO ESP32-S3 head (hardware/lamp, LED version),
+// read and driven over its WiFi REST API (`GET /api/lamp`, `GET /api/status`,
+// `POST /api/action`, `/api/led`, `/api/torque`, `/api/pose`).
+//
+// Every RxEnvelope carries the whole known state, so the latest entry alone is
+// enough to draw the lamp at any point in a recording.
+enum WifiLampSignalType {
+    WIFI_LAMP_SIGNAL_TYPE_UNSPECIFIED = 0;
+    WIFI_LAMP_STATE                   = 1; // poll result
+    WIFI_LAMP_COMMAND                 = 2; // command received from the commands queue
+    WIFI_LAMP_COMMAND_SUCCESS         = 3; // the lamp accepted it; state is the lamp's reply
+    WIFI_LAMP_COMMAND_REJECTED        = 4; // invalid command, nothing sent to the lamp
+    WIFI_LAMP_COMMAND_FAILED          = 5; // the lamp refused or could not be reached
+    WIFI_LAMP_UNREACHABLE             = 6; // a poll failed; state is the last known one
+}
+
+message Joint {
+    string name   = 1;
+    uint32 id     = 2;
+    bool   ok     = 3;
+    float  target = 4; // degrees
+    float  deg    = 5;
+    uint32 ticks  = 6;
+    sint32 load   = 7; // servo load, 0.1 % units
+    sint32 temp   = 8; // deg C
+    float  volts  = 9;
+    sint32 ma     = 10;
+    float  min    = 11; // software limits, degrees
+    float  max    = 12;
+}
+
+message Light {
+    bool   ok     = 1;
+    string mode   = 2;
+    string color  = 3; // "#rrggbb"
+    string color2 = 4;
+    uint32 bri    = 5; // 0-255
+    uint32 spd    = 6;
+    uint32 ct     = 7; // Kelvin
+    // Current ring pixels, 3 bytes (RGB) per LED.
+    bytes  pixels = 8;
+    repeated string modes = 9;
+    string idle_set = 10; // the look at power-on
+    string idle_now = 11;
+}
+
+message SafePose {
+    string name = 1;
+    repeated float q = 2; // yaw, shoulder, elbow, wrist, roll, degrees
+}
+
+message LampState {
+    bool   torque        = 1;
+    uint32 speed         = 2;
+    uint32 acc           = 3;
+    string action        = 4; // running gesture or pose move, "" when idle
+    bool   in_safe_pose  = 5;
+    bool   floor_blocked = 6;
+    repeated Joint joints = 7;
+    Light  light = 8;
+    repeated string actions = 9;
+    repeated SafePose safe_poses = 10;
+
+    // From GET /api/status.
+    uint32 uptime_s     = 20;
+    uint32 heap_free    = 21;
+    float  chip_temp    = 22; // deg C
+    string wifi_ssid    = 23;
+    sint32 wifi_rssi    = 24;
+    string app_version  = 25;
+    string app_slot     = 26;
+    string boot_reason  = 27;
+    bool   cam_present  = 28;
+    bool   search_on    = 29;
+    string search_state = 30;
+}
+
+// The actions the lamp firmware knows (hardware/lamp/firmware/esp32-s3,
+// ACTIONS in main/servo.cpp). The lamp takes them by name: the value name
+// without LAMP_ACTION_, in lower case.
+enum LampAction {
+    LAMP_ACTION_STOP = 0; // stops the running action
+
+    // Safe poses: the arm stands by itself there with the motors off.
+    LAMP_ACTION_DESK    = 1; // the default pose
+    LAMP_ACTION_REST    = 2;
+    LAMP_ACTION_CLOSE   = 3;
+    LAMP_ACTION_FAR     = 4;
+    LAMP_ACTION_DOWN    = 5;
+    LAMP_ACTION_AHEAD   = 6;
+    LAMP_ACTION_CEILING = 7;
+
+    // Poses that need the motors on.
+    LAMP_ACTION_UP       = 20;
+    LAMP_ACTION_LOOKDOWN = 21;
+    LAMP_ACTION_REACH    = 22;
+
+    // Gestures: they play and end in the desk pose.
+    LAMP_ACTION_WAKE     = 40;
+    LAMP_ACTION_SCAN     = 41;
+    LAMP_ACTION_SPIN     = 42;
+    LAMP_ACTION_BOUNCE   = 43;
+    LAMP_ACTION_NO       = 44;
+    LAMP_ACTION_YES      = 45;
+    LAMP_ACTION_PEEK     = 46;
+    LAMP_ACTION_WARNING  = 47;
+    LAMP_ACTION_RESOLVED = 48;
+}
+
+message SetAction {
+    LampAction action = 1;
+}
+
+message SetTorque {
+    bool on = 1;
+}
+
+message SetLight {
+    string mode    = 1; // "" = keep
+    string color   = 2; // "#rrggbb", "" = keep
+    bool   set_bri = 3; // false = keep the brightness
+    uint32 bri     = 4; // 0-255
+    uint32 spd     = 5; // 0 = keep
+}
+
+message JointTarget {
+    string name = 1; // yaw, shoulder, elbow, wrist, roll
+    float  deg  = 2;
+}
+
+// Joints left out keep their target. The lamp clamps each to its limits and
+// refuses a pose that would put the shade into the desk.
+message SetPose {
+    repeated JointTarget joints = 1;
+    uint32 speed = 2; // 0 = keep the lamp's speed
+}
+
+// Exactly one of action, torque, light, pose is set.
+message Command {
+    // The lamp's address as written in the station config ("192.168.0.56").
+    // May be empty while only one lamp is configured.
+    string target = 1;
+
+    SetAction action = 10;
+    SetTorque torque = 11;
+    SetLight  light  = 12;
+    SetPose   pose   = 13;
+}
+
+message TxEnvelope {
+    uint64 monotonic_stamp_ns = 1;
+    uint64 local_stamp_ns     = 2;
+    uint64 app_start_id       = 3;
+
+    bytes  command_id = 4;
+    // The lamp the command went to; as sent when it matched no lamp.
+    string target     = 5;
+
+    Command command = 10;
+}
+
+message RxEnvelope {
+    uint64 monotonic_stamp_ns = 1;
+    uint64 local_stamp_ns     = 2;
+    uint64 app_start_id       = 3;
+
+    WifiLampSignalType signal_type = 10;
+
+    string    address = 11; // the lamp's id: its address as in the station config
+    bool      online  = 12;
+    LampState state   = 13; // last known; absent until the first good poll
+
+    TxEnvelope command = 20;
+
+    string error = 50;
+}

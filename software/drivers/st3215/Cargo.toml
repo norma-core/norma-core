@@ -3,12 +3,11 @@ name = "st3215"
 version.workspace = true
 edition = "2021"
 authors = ["Alex Batsuev <ab@elrobot.eu>"]
-description = "ST3215 servo motor control library and CLI tool"
-repository = "https://github.com/norma_core/norma_core/"
+description = "ST3215 servo motor control library"
+repository = "https://github.com/norma-core/norma-core/"
 license = "MIT OR Apache-2.0"
-readme = "README.md"
 keywords = ["servo", "motor", "robotics", "st3215", "serial"]
-categories = ["hardware-support", "command-line-utilities"]
+categories = ["hardware-support"]
 
 [features]
 default = []

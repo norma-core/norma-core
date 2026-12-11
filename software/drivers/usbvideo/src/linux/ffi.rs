@@ -1,13 +1,10 @@
+use super::is_reserved_uvc_vendor;
 use crate::usbvideo_proto::usbvideo;
 use bytes::Bytes;
 use norm_uvc_sys::*;
+use std::collections::HashSet;
 use std::ffi::CStr;
-
-const HIKMICRO_VENDOR_ID: u16 = 0x2bdf;
-
-fn is_reserved_uvc_vendor(vendor_id: u16) -> bool {
-    vendor_id == HIKMICRO_VENDOR_ID
-}
+use std::{fs, path::Path};
 
 #[derive(Debug, Clone)]
 pub struct FrameInfo {
@@ -75,6 +72,24 @@ pub fn drop_uvc_context(context: *mut uvc_context) {
     }
 }
 
+fn fixed_usb_devices(usb_devices_path: &Path) -> HashSet<(u32, u32)> {
+    let Ok(entries) = fs::read_dir(usb_devices_path) else {
+        return HashSet::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|entry| {
+            let path = entry.path();
+            if !super::removability::is_fixed_to_host(&path) {
+                return None;
+            }
+            let bus = fs::read_to_string(path.join("busnum")).ok()?;
+            let device = fs::read_to_string(path.join("devnum")).ok()?;
+            Some((bus.trim().parse().ok()?, device.trim().parse().ok()?))
+        })
+        .collect()
+}
+
 pub fn get_available_cameras(context: *mut uvc_context) -> Vec<usbvideo::Camera> {
     let mut cameras = Vec::new();
 
@@ -82,6 +97,8 @@ pub fn get_available_cameras(context: *mut uvc_context) -> Vec<usbvideo::Camera>
         log::warn!("UVC context is null");
         return cameras;
     }
+
+    let fixed_devices = fixed_usb_devices(Path::new("/sys/bus/usb/devices"));
 
     unsafe {
         let mut device_list = std::mem::MaybeUninit::<*mut *mut uvc_device>::uninit();
@@ -104,6 +121,12 @@ pub fn get_available_cameras(context: *mut uvc_context) -> Vec<usbvideo::Camera>
                 break;
             }
 
+            let bus_number = uvc_get_bus_number(device_ptr) as u32;
+            let device_number = uvc_get_device_address(device_ptr) as u32;
+            if fixed_devices.contains(&(bus_number, device_number)) {
+                i += 1;
+                continue;
+            }
             let mut desc = std::mem::MaybeUninit::<*mut uvc_device_descriptor>::uninit();
             let desc_err = uvc_get_device_descriptor(device_ptr, desc.as_mut_ptr());
 
@@ -120,8 +143,6 @@ pub fn get_available_cameras(context: *mut uvc_context) -> Vec<usbvideo::Camera>
             }
 
             let desc_ref = &*desc;
-            let bus_number = uvc_get_bus_number(device_ptr) as u32;
-            let device_number = uvc_get_device_address(device_ptr) as u32;
 
             if is_reserved_uvc_vendor(desc_ref.idVendor) {
                 log::debug!(

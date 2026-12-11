@@ -1,0 +1,165 @@
+syntax = "proto3";
+
+package cloud_onboarding;
+
+message ClientRequest {
+	bytes       trx  = 1;
+	UserRequest user = 10;
+}
+
+message ServerResponse {
+	bytes        trx            = 1;
+	uint32       status         = 2;
+	uint64       next_try_at_ms = 4;
+	UserResponse user           = 10;
+}
+
+enum StationPairAction {
+	SPA_UNSPECIFIED = 0;
+	SPA_START       = 1;
+	SPA_INSPECT     = 2;
+	SPA_APPROVE     = 3;
+	SPA_POLL        = 4;
+	SPA_RELEASE     = 5;
+	SPA_CHECK       = 6;
+}
+
+enum StationPairResult {
+	SPR_OK               = 0;
+	SPR_INVALID          = 1;
+	SPR_PENDING          = 2;
+	SPR_SESSION_REQUIRED = 3;
+	SPR_DENIED           = 4;
+	SPR_RATE_LIMITED     = 5;
+	SPR_STORAGE_DISABLED = 6;
+	SPR_RELEASED         = 7;
+}
+
+message StationPairRequest {
+	StationPairAction action        = 1;
+	bytes             station_id    = 2;
+	string            name          = 3;
+	bool              upload        = 4;
+	string            code          = 5;
+	bytes             pairing_id    = 6;
+	bytes             team_id       = 7;
+	bytes             device_secret = 8;
+}
+
+message StationPairResponse {
+	StationPairResult result        = 1;
+	bytes             pairing_id    = 2;
+	string            code          = 3;
+	bytes             device_secret = 4;
+	bytes             station_id    = 5;
+	string            name          = 6;
+	bool              upload        = 7;
+	uint64            expires_at_ms = 8;
+	bytes             team_id       = 9;
+}
+
+message UserRequest {
+	StationPairRequest   station_pair       = 36;
+	EmailCodeRequest     request_email_code = 11;
+	ApiTokenRequest      api_token          = 23;
+	AuthenticateRequest  authenticate       = 24;
+	ListWorkspaceRequest workspaces         = 26;
+}
+
+message UserResponse {
+	StationPairResponse   station_pair       = 36;
+	EmailCodeResponse     request_email_code = 11;
+	ApiTokenResponse      api_token          = 23;
+	AuthenticateResponse  authenticate       = 24;
+	ListWorkspaceResponse workspaces         = 26;
+}
+
+message EmailCodeRequest {
+	string           email   = 1;
+	EmailCodePurpose purpose = 2;
+}
+
+enum EmailCodePurpose {
+	ECP_UNSPECIFIED  = 0;
+	ECP_AUTHENTICATE = 4;
+}
+
+enum EmailCodeResult {
+	ECR_UNSPECIFIED = 0;
+	ECR_ACCEPTED    = 1;
+}
+
+message EmailCodeResponse {
+	EmailCodeResult result         = 1;
+	bytes           challenge_id   = 2;
+	uint64          expires_at_ms  = 3;
+	uint64          next_try_at_ms = 4;
+}
+
+message AuthenticateRequest {
+	string email        = 1;
+	string code         = 2;
+	bytes  challenge_id = 3;
+}
+
+message AuthenticateResponse {
+	uint32  result         = 1;
+	Session session        = 3;
+	uint64  next_try_at_ms = 4;
+}
+
+message Session {
+	bytes token = 2;
+}
+
+message ListWorkspaceRequest {
+	bytes after_id = 1;
+}
+
+enum SessionResult {
+	SR_UNSPECIFIED = 0;
+	SR_OK          = 1;
+}
+
+message ListWorkspaceResponse {
+	SessionResult      result        = 1;
+	repeated Workspace list          = 2;
+	bytes              next_after_id = 3;
+}
+
+message Workspace {
+	bytes  id   = 1;
+	string name = 2;
+}
+
+message ApiTokenRequest {
+	CreateTokenRequest create = 1;
+}
+
+message CreateTokenRequest {
+	string                   name        = 1;
+	repeated TokenPermission permissions = 3;
+	repeated string          tags        = 4;
+	bytes                    team_id     = 5;
+	repeated bytes           station_ids = 6;
+}
+
+enum TokenPermission {
+	ATP_NONE          = 0;
+	ATP_STORAGE       = 3;
+	ATP_STATION_WRITE = 5;
+}
+
+message ApiTokenResponse {
+	uint32    result = 1;
+	TokenInfo token  = 2;
+	bytes     secret = 3;
+}
+
+message TokenInfo {
+	repeated TokenPermission permissions    = 7;
+	bytes                    team_id        = 8;
+	repeated string          tags           = 10;
+	repeated bytes           station_ids    = 11;
+	bool                     station_scoped = 12;
+}

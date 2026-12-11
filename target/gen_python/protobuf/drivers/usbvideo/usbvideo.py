@@ -23,6 +23,7 @@ class RxEnvelopeType(enum.IntEnum):
     ET_COMMAND_REJECTED = 9
     ET_COMMAND_FAILED = 10
     ET_CAPTURE_SESSION = 11
+    ET_DEVICE_DISABLED = 12
 
 class SetFormatMode(enum.IntEnum):
     SET_FORMAT_MODE_AUTO = 0
@@ -42,6 +43,7 @@ class RxEnvelope:
     last_inference_queue_ptr: typing.Optional[bytes] = None
     session_ptr: typing.Optional[bytes] = None
     frames: typing.Optional[frame.FramesPack] = None
+    queue_id: typing.Optional[bytes] = None
     command: typing.Optional[TxEnvelope] = None
 
     def calc_protobuf_size(self) -> int:
@@ -81,6 +83,10 @@ class RxEnvelope:
             size = self.frames.calc_protobuf_size()
             if size > 0:
                 res += 1 + (((size | 1).bit_length() + 6) // 7) + size
+        if self.queue_id is not None and len(self.queue_id) > 0:
+            bytes_len = len(self.queue_id)
+            bytes_len_size = ((bytes_len | 1).bit_length() + 6) // 7
+            res += 1 + bytes_len_size + bytes_len
         if self.command is not None:
             size = self.command.calc_protobuf_size()
             if size > 0:
@@ -129,6 +135,8 @@ class RxEnvelope:
             if size > 0:
                 target.append_bytes_size_with_tag(b'R', size)
                 self.frames.encode_to(target)
+        if self.queue_id is not None and len(self.queue_id) > 0:
+            target.append_bytes(b'Z', self.queue_id.encode('utf-8'))
         if self.command is not None:
             size = self.command.calc_protobuf_size()
             if size > 0:
@@ -146,6 +154,7 @@ class RxEnvelopeReader:
         self._last_inference_queue_ptr: typing.Optional[memoryview] = None
         self._session_ptr: typing.Optional[memoryview] = None
         self._frames_buf: typing.Optional[memoryview] = None
+        self._queue_id: typing.Optional[str] = None
         self._command_buf: typing.Optional[memoryview] = None
 
         if not src:
@@ -191,6 +200,10 @@ class RxEnvelopeReader:
                     result = self._buf.read_bytes_view(offset)
                     offset += result.size
                     self._frames_buf = result.value
+                case 11:
+                    result = self._buf.read_bytes_view(offset)
+                    offset += result.size
+                    self._queue_id = result.value.tobytes().decode('utf-8')
                 case 20:
                     result = self._buf.read_bytes_view(offset)
                     offset += result.size
@@ -234,6 +247,9 @@ class RxEnvelopeReader:
             return frame.FramesPackReader(self._frames_buf)
         return frame.FramesPackReader(b'')
 
+    def get_queue_id(self) -> str:
+        return self._queue_id if self._queue_id is not None else ''
+
     def get_command(self) -> TxEnvelopeReader:
         if self._command_buf is not None:
             return TxEnvelopeReader(self._command_buf)
@@ -245,6 +261,8 @@ class SetFormatCommand:
     # fields
     mode: SetFormatMode = SetFormatMode(0)
     format: typing.Optional[CameraFormat] = None
+    frame_skip: int = 0
+    resize_target: int = 0
 
     def calc_protobuf_size(self) -> int:
         res = 0
@@ -254,6 +272,10 @@ class SetFormatCommand:
             size = self.format.calc_protobuf_size()
             if size > 0:
                 res += 1 + (((size | 1).bit_length() + 6) // 7) + size
+        if self.frame_skip != 0:
+            res += 1 + gremlin.sizes.size_varint(self.frame_skip)
+        if self.resize_target != 0:
+            res += 1 + gremlin.sizes.size_varint(self.resize_target)
         return res
 
     def encode(self) -> bytes:
@@ -273,12 +295,18 @@ class SetFormatCommand:
             if size > 0:
                 target.append_bytes_size_with_tag(b'\x12', size)
                 self.format.encode_to(target)
+        if self.frame_skip != 0:
+            target.append_uint32(b'\x18', self.frame_skip)
+        if self.resize_target != 0:
+            target.append_uint32(b' ', self.resize_target)
 
 
 class SetFormatCommandReader:
     def __init__(self, src: memoryview):
         self._mode: SetFormatMode = SetFormatMode(0)
         self._format_buf: typing.Optional[memoryview] = None
+        self._frame_skip: int = 0
+        self._resize_target: int = 0
 
         if not src:
             return
@@ -296,6 +324,14 @@ class SetFormatCommandReader:
                     result = self._buf.read_bytes_view(offset)
                     offset += result.size
                     self._format_buf = result.value
+                case 3:
+                    result = self._buf.read_uint32(offset)
+                    offset += result.size
+                    self._frame_skip = result.value
+                case 4:
+                    result = self._buf.read_uint32(offset)
+                    offset += result.size
+                    self._resize_target = result.value
                 case _:
                     offset = self._buf.skip_data(offset, tag.wire)
 
@@ -306,6 +342,12 @@ class SetFormatCommandReader:
         if self._format_buf is not None:
             return CameraFormatReader(self._format_buf)
         return CameraFormatReader(b'')
+
+    def get_frame_skip(self) -> int:
+        return self._frame_skip
+
+    def get_resize_target(self) -> int:
+        return self._resize_target
 
 
 @dataclasses.dataclass

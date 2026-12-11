@@ -1,11 +1,13 @@
 use crate::command_inbox::{CommandReceiver, command_inbox};
-use crate::yahboom_dogzilla_lite_proto::{YahboomDogzillaLiteDevice, YahboomDogzillaLiteSignalType, ImuOrientation, TxEnvelope};
 use crate::shared::{
     CommandEffect, DEFAULT_SERVO_POSITIONS, build_status, compute_command_effect,
     send_command_result, send_status_update, should_report_command_success, target_matches,
     unsupported_command_message,
 };
 use crate::state::YahboomDogzillaLiteCommunicator;
+use crate::yahboom_dogzilla_lite_proto::{
+    ImuOrientation, TxEnvelope, YahboomDogzillaLiteDevice, YahboomDogzillaLiteSignalType,
+};
 use log::warn;
 use prost::Message;
 use std::sync::Arc;
@@ -47,7 +49,10 @@ pub(crate) struct YahboomDogzillaLiteSimulator {
 }
 
 impl YahboomDogzillaLiteSimulator {
-    pub(crate) fn new(device_info: YahboomDogzillaLiteDevice, com: Arc<YahboomDogzillaLiteCommunicator>) -> Self {
+    pub(crate) fn new(
+        device_info: YahboomDogzillaLiteDevice,
+        com: Arc<YahboomDogzillaLiteCommunicator>,
+    ) -> Self {
         Self {
             device_info,
             com,
@@ -178,7 +183,11 @@ impl YahboomDogzillaLiteSimulator {
         }
 
         if should_report_command_success(command) {
-            self.send_command_result(envelope, YahboomDogzillaLiteSignalType::YahboomDogzillaLiteCommandSuccess, None);
+            self.send_command_result(
+                envelope,
+                YahboomDogzillaLiteSignalType::YahboomDogzillaLiteCommandSuccess,
+                None,
+            );
         }
     }
 

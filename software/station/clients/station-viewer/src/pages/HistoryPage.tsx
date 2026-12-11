@@ -58,7 +58,7 @@ function HistoryPage() {
   const vescTrampaCount = parsedFrame?.vescTrampa ? 1 : 0;
   const vescTrampaRxCount = parsedFrame?.vescTrampaRx ? 1 : 0;
   const vescTrampaTxCount = parsedFrame?.vescTrampaTx ? 1 : 0;
-  const usbVideoTxCount = parsedFrame?.usbVideoTx ? 1 : 0;
+  const usbVideoControls = [parsedFrame?.usbVideoRx, parsedFrame?.usbVideoTx].filter(entry => entry !== undefined);
   const mirroringCount = parsedFrame?.mirroring ? 1 : 0;
   const sysinfoCount = parsedFrame?.sysinfo ? 1 : 0;
   const arduinoNiclaSenseEnvCount = parsedFrame?.arduinoNiclaSenseEnv ? 1 : 0;
@@ -70,11 +70,13 @@ function HistoryPage() {
   const yahboomDogzillaLiteCount = parsedFrame?.yahboom_dogzilla_lite ? 1 : 0;
   const normvlaCount = parsedFrame?.normvla ? 1 : 0;
   const st3215TxCount = parsedFrame?.st3215Tx ? 1 : 0;
+  const wifiLampRxCount = parsedFrame?.wifiLampRx?.length ?? 0;
+  const wifiLampTxCount = parsedFrame?.wifiLampTx ? 1 : 0;
   const vescTrampaIndex = st3215Count;
   const vescTrampaRxIndex = vescTrampaIndex + vescTrampaCount;
   const vescTrampaTxIndex = vescTrampaRxIndex + vescTrampaRxCount;
-  const usbVideoTxIndex = vescTrampaTxIndex + vescTrampaTxCount;
-  const videoQueuesIndex = usbVideoTxIndex + usbVideoTxCount;
+  const usbVideoControlsIndex = vescTrampaTxIndex + vescTrampaTxCount;
+  const videoQueuesIndex = usbVideoControlsIndex + usbVideoControls.length;
   const hikmicroThermalIndex = videoQueuesIndex + videoQueueCount;
   const mirroringIndex = hikmicroThermalIndex + hikmicroThermalCount;
   const sysinfoIndex = mirroringIndex + mirroringCount;
@@ -87,7 +89,9 @@ function HistoryPage() {
   const yahboomDogzillaLiteIndex = dmesgIndex + dmesgCount;
   const normvlaIndex = yahboomDogzillaLiteIndex + yahboomDogzillaLiteCount;
   const st3215TxIndex = normvlaIndex + normvlaCount;
-  const otherEntriesIndex = st3215TxIndex + st3215TxCount;
+  const wifiLampRxIndex = st3215TxIndex + st3215TxCount;
+  const wifiLampTxIndex = wifiLampRxIndex + wifiLampRxCount;
+  const otherEntriesIndex = wifiLampTxIndex + wifiLampTxCount;
 
   return (
     <div className="w-full h-full flex flex-col">
@@ -238,6 +242,17 @@ function HistoryPage() {
                             </div>
                           </div>
                         )}
+                        {usbVideoControls.map(entry => (
+                          <div key={entry.queueId} className="flex items-center justify-between">
+                            <div className="flex items-center gap-3">
+                              <span className="text-accent-warning font-mono">{entry.queueId}</span>
+                              <span className="text-accent-data text-xs px-1 py-0.5 bg-accent-data/10 rounded">
+                                {entry === parsedFrame.usbVideoRx ? 'USB VIDEO RX' : 'USB VIDEO TX'}
+                              </span>
+                            </div>
+                            <div className="text-text-label font-mono">{formatPtrBytes(entry.ptr)}</div>
+                          </div>
+                        ))}
                         {parsedFrame.videoQueues?.map((video) => (
                           <div key={video.queueId} className="flex items-center justify-between">
                             <div className="flex items-center gap-3">
@@ -348,6 +363,28 @@ function HistoryPage() {
                             </div>
                           </div>
                         )}
+                        {parsedFrame.wifiLampRx?.map((entry) => (
+                          <div key={entry.queueId} className="flex items-center justify-between">
+                            <div className="flex items-center gap-3">
+                              <span className="text-accent-warning font-mono">{entry.queueId}</span>
+                              <span className="text-accent-warning text-xs px-1 py-0.5 bg-accent-warning/10 rounded">LAMP</span>
+                            </div>
+                            <div className="text-text-label font-mono">
+                              {formatPtrBytes(entry.ptr)}
+                            </div>
+                          </div>
+                        ))}
+                        {parsedFrame.wifiLampTx && (
+                          <div className="flex items-center justify-between">
+                            <div className="flex items-center gap-3">
+                              <span className="text-accent-warning font-mono">{parsedFrame.wifiLampTx.queueId}</span>
+                              <span className="text-accent-warning text-xs px-1 py-0.5 bg-accent-warning/10 rounded">LAMP</span>
+                            </div>
+                            <div className="text-text-label font-mono">
+                              {formatPtrBytes(parsedFrame.wifiLampTx.ptr)}
+                            </div>
+                          </div>
+                        )}
                         {parsedFrame.otherEntries && Object.entries(parsedFrame.otherEntries).map(([queueId, entry]) => (
                           <div key={queueId} className="flex items-center justify-between">
                             <div className="flex items-center gap-3">
@@ -436,21 +473,18 @@ function HistoryPage() {
                       dataQueueId={parsedFrame.vescTrampaTx.queueId}
                     />
                   )}
-                  {parsedFrame.usbVideoTx && (
-                    <HistoryElement
-                      element={{
-                        queueId: parsedFrame.usbVideoTx.queueId,
-                        entryId: parsedFrame.usbVideoTx.ptr,
-                        data: parsedFrame.usbVideoTx.data,
-                        rawData: parsedFrame.usbVideoTx.rawData ?? null,
-                        type: getQueueType(parsedFrame.usbVideoTx.queueType),
-                        queueType: parsedFrame.usbVideoTx.queueType,
-                      }}
-                      index={usbVideoTxIndex}
-                      dataQueueType="usbvideo-tx"
-                      dataQueueId={parsedFrame.usbVideoTx.queueId}
-                    />
-                  )}
+                  {usbVideoControls.map((entry, idx) => {
+                    const type = getQueueType(entry.queueType);
+                    return (
+                      <HistoryElement
+                        key={entry.queueId}
+                        element={{ ...entry, entryId: entry.ptr, type }}
+                        index={usbVideoControlsIndex + idx}
+                        dataQueueType={type}
+                        dataQueueId={entry.queueId}
+                      />
+                    );
+                  })}
                   {parsedFrame.videoQueues?.map((video, idx) => (
                     <HistoryElement
                       key={video.queueId}
@@ -650,6 +684,37 @@ function HistoryPage() {
                       index={st3215TxIndex}
                       dataQueueType="st3215tx"
                       dataQueueId={parsedFrame.st3215Tx.queueId}
+                    />
+                  )}
+                  {parsedFrame.wifiLampRx?.map((entry, idx) => (
+                    <HistoryElement
+                      key={entry.queueId}
+                      element={{
+                        queueId: entry.queueId,
+                        entryId: entry.ptr,
+                        data: entry.data,
+                        rawData: entry.rawData ?? null,
+                        type: getQueueType(entry.queueType),
+                        queueType: entry.queueType,
+                      }}
+                      index={wifiLampRxIndex + idx}
+                      dataQueueType="wifi-lamp"
+                      dataQueueId={entry.queueId}
+                    />
+                  ))}
+                  {parsedFrame.wifiLampTx && (
+                    <HistoryElement
+                      element={{
+                        queueId: parsedFrame.wifiLampTx.queueId,
+                        entryId: parsedFrame.wifiLampTx.ptr,
+                        data: parsedFrame.wifiLampTx.data,
+                        rawData: parsedFrame.wifiLampTx.rawData ?? null,
+                        type: getQueueType(parsedFrame.wifiLampTx.queueType),
+                        queueType: parsedFrame.wifiLampTx.queueType,
+                      }}
+                      index={wifiLampTxIndex}
+                      dataQueueType="wifi-lamp-tx"
+                      dataQueueId={parsedFrame.wifiLampTx.queueId}
                     />
                   )}
                   {parsedFrame.otherEntries && Object.entries(parsedFrame.otherEntries).map(([queueId, entry], idx) => (

@@ -162,7 +162,9 @@ impl<T: StationEngine> VictronPort<T> {
         device: &VictronDevice,
     ) -> Result<QueueId, Box<dyn std::error::Error + Send + Sync>> {
         let rx_queue_id = self.normfs.resolve(&device_rx_queue_path(device));
-        self.normfs.ensure_queue_exists_for_write(&rx_queue_id).await?;
+        self.normfs
+            .ensure_queue_exists_for_write(&rx_queue_id)
+            .await?;
         self.station_engine.register_queue(
             &rx_queue_id,
             QueueDataType::QdtVictronSmartsolarMpptRx,
@@ -190,12 +192,16 @@ impl<T: StationEngine> VictronPort<T> {
 
         loop {
             let wait = match deadline {
-                Some(deadline) => deadline.checked_duration_since(Instant::now()).ok_or_else(|| {
-                    probe_err(
-                        ProbeErrorKind::Silent,
-                        "no valid VE.Direct block within probe timeout",
-                    )
-                })?,
+                Some(deadline) => {
+                    deadline
+                        .checked_duration_since(Instant::now())
+                        .ok_or_else(|| {
+                            probe_err(
+                                ProbeErrorKind::Silent,
+                                "no valid VE.Direct block within probe timeout",
+                            )
+                        })?
+                }
                 None => POLL_SLICE,
             };
 
@@ -415,7 +421,10 @@ async fn run_hex_poller(mut writer: Writer) {
 
     loop {
         poll.tick().await;
-        if send_group(&mut writer, registers::CURRENT_GROUP).await.is_err() {
+        if send_group(&mut writer, registers::CURRENT_GROUP)
+            .await
+            .is_err()
+        {
             return;
         }
     }
