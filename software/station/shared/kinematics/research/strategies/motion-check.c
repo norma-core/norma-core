@@ -41,7 +41,8 @@
 */
 /*@ proof motion_ready: pair_ready; */
 /* Alt-Ergo needs 3-12 s for each of these, too close to motion_default's limits under load. */
-/*@ strategy motion_long: \prover("alt-ergo","z3","cvc5",180); */
+/* Z3 closes some of these in a second where Alt-Ergo takes minutes, and Alt-Ergo the others. */
+/*@ strategy motion_long: \prover("z3","cvc5",15), \prover("alt-ergo",180); */
 /*@ proof motion_long: trace_next, local_frame, world_frame, placed_world, placed_pose, placed_offset,
     origin_bounds, reach_next, step_rounding, coordinate_rounded; */
 /*@ strategy motion_root:
