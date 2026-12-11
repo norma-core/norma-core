@@ -1,0 +1,269 @@
+theory Mesh_Relay
+begin
+
+/*
+  Symbolic model of Layer-2 untrusted UDP relay binding, reflexive endpoint
+  discovery, and relay-to-direct post-handshake path upgrade ("MRY\0").
+
+  Scope: endpoints with pre-configured long-term signing identities (pk(sk))
+  communicating through an untrusted UDP relay and over direct UDP routes
+  (public IP/port values $P). The network attacker globally observes all public
+  traffic, injects datagrams with arbitrary spoofed source routes, squats
+  arbitrary node_ids on the relay, acts as a malicious/compromised discovery
+  directory returning forged circuits and off-path victim addresses in PEERS
+  responses, and may reveal long-term signing keys or session roots.
+
+  Return-routability challenges (relay CHALLENGE and session PATH_CHALLENGE)
+  record ObservePath($P) when intercepted at destination route $P,
+  distinguishing off-path victim routes $V from attacker-observed routes.
+*/
+
+builtins: signing, hashing
+functions: kem_pk/1, kem_ct/2, kem_dec/2, kdf/3, mac/2
+equations: kem_dec(kem_ct(kem_pk(sk), ss), sk) = ss
+
+restriction Equality:
+  "All x y #i. Eq(x, y) @i ==> x = y"
+
+restriction Distinct:
+  "All x #i. Neq(x, x) @i ==> F"
+
+// --------------------------------------------------------- network & routes
+
+rule Register_Identity:
+  let id = h(<'mesh_user_id_v1', pk(~sk)>) in
+  [ Fr(~sk) ]
+  -->
+  [ !Ltk(id, ~sk), !Pin(id, pk(~sk)), Out(<id, pk(~sk)>) ]
+
+rule Reveal_Identity:
+  [ !Ltk(id, sk) ]
+  --[ RevealLtk(id) ]->
+  [ Out(sk) ]
+
+rule Bind_Socket:
+  [ !Pin(id, vk) ]
+  --[ PeerBound(id, $p) ]->
+  [ !At(id, $p) ]
+
+rule Setup_Honest_Relay:
+  [ Fr(~ckey), Fr(~rboot) ]
+  --[ RelayAt($p_r) ]->
+  [ !HonestRelay(~ckey, ~rboot, $p_r), Out(~rboot) ]
+
+// Intercepting a return-routability challenge delivered to $P requires
+// observing route $P (distinguishing off-path victim routes $V).
+rule Observe_Relay_Challenge:
+  let tag = mac(~ckey, <'mesh_relay_cookie_v1', ~rboot, $p_cli, idX, rn>) in
+  [ TapRChal($p_r, $p_cli, idX, rn, ~ckey, ~rboot) ]
+  --[ ObservePath($p_cli) ]->
+  [ Out(<$p_r, $p_cli, <'mry_challenge', idX, rn, tag>>) ]
+
+rule Observe_Path_Challenge:
+  let kAB = kdf(root, 'mesh_key_a_to_b', sid)
+      ch  = <<'path_challenge', '0', sid>, ~tok,
+             mac(<<'path_challenge', '0', sid>, ~tok>, kAB)>
+  in
+  [ TapPChal($p_a, $p_adv, sid, ~tok, root) ]
+  --[ ObservePath($p_adv) ]->
+  [ Out(<$p_a, $p_adv, ch>) ]
+
+// ----------------------------------------- Layer-2 relay binding & discovery
+
+rule Client_Send_Hello:
+  [ !At(idX, $p_x), Fr(~rn) ]
+  -->
+  [ PendingBind(idX, $p_x, $p_r, ~rn)
+  , Out(<$p_x, $p_r, <'mry_hello', idX, ~rn>>) ]
+
+rule Relay_Answer_Hello:
+  [ !HonestRelay(~ckey, ~rboot, $p_r)
+  , In(<$p_cli, $p_r, <'mry_hello', idX, rn>>) ]
+  --[ RelayChallengeIssued($p_r, $p_cli, idX, rn) ]->
+  [ WireRChal($p_r, $p_cli, idX, rn, ~ckey, ~rboot)
+  , TapRChal($p_r, $p_cli, idX, rn, ~ckey, ~rboot) ]
+
+rule Client_Send_Bind:
+  let tag = mac(~ckey, <'mesh_relay_cookie_v1', ~rboot, $p_x, idX, ~rn>) in
+  [ PendingBind(idX, $p_x, $p_r, ~rn)
+  , !Pin(idPeer, vkPeer)
+  , WireRChal($p_r, $p_x, idX, ~rn, ~ckey, ~rboot) ]
+  -->
+  [ Out(<$p_x, $p_r, <'mry_bind', idX, ~rn, tag, idPeer>>) ]
+
+rule Relay_Accept_Bind:
+  let expected = mac(~ckey, <'mesh_relay_cookie_v1', ~rboot, $p_cli, idX, rn>) in
+  [ !HonestRelay(~ckey, ~rboot, $p_r)
+  , In(<$p_cli, $p_r, <'mry_bind', idX, rn, expected, idPeer>>)
+  , Fr(~cid) ]
+  --[ RelayCircuitBound($p_r, $p_cli, idX, ~cid) ]->
+  [ !RelaySlot($p_r, idX, $p_cli, ~cid)
+  , RelayBindReply($p_r, $p_cli, rn, ~cid, idPeer)
+  , Out(<$p_r, $p_cli, <'mry_peers_empty', rn, ~cid, $p_cli, idPeer>>) ]
+
+rule Relay_Reply_Candidate:
+  [ RelayBindReply($p_r, $p_cli, rn, ~cid, idPeer)
+  , !RelaySlot($p_r, idPeer, $p_peer, ~cidPeer) ]
+  --[ Neq($p_cli, $p_peer)
+    , RelayDiscovered($p_r, $p_cli, idPeer, ~cidPeer, $p_peer) ]->
+  [ Out(<$p_r, $p_cli, <'mry_peers_one', idPeer, ~cidPeer, $p_peer>>) ]
+
+// ------------------------------------ R1 authenticated session over a relay
+
+// An initiator accepts an untrusted PEERS candidate (circuit cidB, advertised
+// direct route $p_adv) from any relay $p_r — honest or compromised — and runs
+// the R1 authenticated handshake through the relay.
+rule Initiator_Start_Over_Relay:
+  let ek     = kem_pk(~esk)
+      header = <'mesh_session_r1', idA, idB, ~na, ek>
+      sig0   = sign(<'initiation', h(header)>, skA)
+      m1     = <header, sig0>
+  in
+  [ !Ltk(idA, skA)
+  , !Pin(idB, vkB)
+  , !At(idA, $p_a)
+  , In(<$p_r, $p_a, <'mry_peers_one', idB, cidB, $p_adv>>)
+  , Fr(~na), Fr(~esk) ]
+  --[ Neq(idA, idB) ]->
+  [ InitWaitM2(idA, idB, vkB, $p_a, $p_r, cidB, $p_adv, ~na, ~esk, m1)
+  , Out(<$p_a, $p_r, <'mry_fwd', cidB, m1>>) ]
+
+// Forwarding through the untrusted relay is strictly subsumed by the
+// Dolev-Yao network (Out -> In): every relayed M1/M2 header and payload is
+// public to the relay and network attacker, who may forward honestly, drop,
+// reorder, rewrite circuit ids, or inject arbitrary forged frames.
+
+rule Responder_Answer_Over_Relay:
+  let header = <'mesh_session_r1', idA, idB, na, ek>
+      m1     = <header, sig0>
+      ct     = kem_ct(ek, ~ss)
+      t0     = <m1, ~nb, ct>
+      sid    = h(t0)
+      sigB   = sign(<'responder', sid>, skB)
+      finB   = mac(h(<t0, sigB>), kdf(~ss, 'finished_B', sid))
+      root   = kdf(~ss, 'session_root', sid)
+  in
+  [ !Ltk(idB, skB)
+  , !Pin(idA, vkA)
+  , !At(idB, $p_b)
+  , In(<$p_r, $p_b, <'mry_fwd', src_cid, m1>>)
+  , Fr(~nb), Fr(~ss) ]
+  --[ Neq(idA, idB)
+    , Eq(verify(sig0, <'initiation', h(header)>, vkA), true)
+    , ResponderRunning(idB, idA, na, ~nb, sid, root) ]->
+  [ !RespEndpoint(idB, idA, sid, root)
+  , !SessionRoot(sid, root)
+  , Out(<$p_b, $p_r, <'mry_fwd', src_cid, <na, ~nb, ct, sigB, finB>>>) ]
+
+rule Initiator_Complete_Over_Relay:
+  let t0   = <m1, nb, ct>
+      sid  = h(t0)
+      ss   = kem_dec(ct, ~esk)
+      root = kdf(ss, 'session_root', sid)
+  in
+  [ InitWaitM2(idA, idB, vkB, $p_a, $p_r, cidB, $p_adv, ~na, ~esk, m1)
+  , In(<$p_r, $p_a, <'mry_fwd', cidB, <~na, nb, ct, sigB, finB>>>) ]
+  --[ Eq(verify(sigB, <'responder', sid>, vkB), true)
+    , Eq(finB, mac(h(<t0, sigB>), kdf(ss, 'finished_B', sid)))
+    , InitiatorCommit(idA, idB, ~na, nb, sid, root)
+    , RelayedSessionEstablished(idA, idB, sid, $p_r, cidB) ]->
+  [ RelayedSession(idA, idB, $p_a, sid, root, $p_adv) ]
+
+rule Initiator_Probe_Direct:
+  [ RelayedSession(idA, idB, $p_a, sid, root, $p_adv)
+  , Fr(~tok) ]
+  --[ DirectProbeStarted(idA, idB, sid, $p_adv, ~tok) ]->
+  [ PendingDirectUpgrade(idA, idB, $p_a, sid, root, $p_adv, ~tok)
+  , WirePChal($p_a, $p_adv, sid, ~tok, root)
+  , TapPChal($p_a, $p_adv, sid, ~tok, root) ]
+
+rule Reveal_Session:
+  [ !SessionRoot(sid, root) ]
+  --[ RevealSession(sid) ]->
+  [ Out(root) ]
+
+rule Responder_Answer_Direct_Probe_Honest:
+  let kBA  = kdf(root, 'mesh_key_b_to_a', sid)
+      resp = <<'path_response', '1', sid>, ~tok,
+              mac(<<'path_response', '1', sid>, ~tok>, kBA)>
+  in
+  [ !RespEndpoint(idB, idA, sid, root)
+  , !At(idB, $p_b)
+  , WirePChal($p_src, $p_b, sid, ~tok, root) ]
+  --[ DirectChallengeAnswered(idB, idA, sid, $p_b, ~tok) ]->
+  [ Out(<$p_b, $p_src, resp>) ]
+
+rule Responder_Answer_Direct_Probe_Net:
+  let kAB     = kdf(root, 'mesh_key_a_to_b', sid)
+      kBA     = kdf(root, 'mesh_key_b_to_a', sid)
+      req_tag = mac(<<'path_challenge', '0', sid>, tok>, kAB)
+      resp    = <<'path_response', '1', sid>, tok,
+                 mac(<<'path_response', '1', sid>, tok>, kBA)>
+  in
+  [ !RespEndpoint(idB, idA, sid, root)
+  , !At(idB, $p_b)
+  , In(<$p_src, $p_b, <<'path_challenge', '0', sid>, tok, req_tag>>) ]
+  --[ DirectChallengeAnswered(idB, idA, sid, $p_b, tok) ]->
+  [ Out(<$p_b, $p_src, resp>) ]
+
+rule Initiator_Promote_Direct_Route:
+  let kBA      = kdf(root, 'mesh_key_b_to_a', sid)
+      resp_tag = mac(<<'path_response', '1', sid>, ~tok>, kBA)
+  in
+  [ PendingDirectUpgrade(idA, idB, $p_a, sid, root, $p_adv, ~tok)
+  , In(<$p_adv, $p_a, <<'path_response', '1', sid>, ~tok, resp_tag>>) ]
+  --[ DirectRouteActivated(idA, idB, sid, $p_adv, ~tok) ]->
+  [ ]
+
+// ------------------------------------------------------------------ lemmas
+
+lemma honest_relay_bootstrap_and_direct_upgrade_exists:
+  exists-trace
+  "Ex idA idB sid P_A P_R cidB P_B tok #h #i #j.
+      RelayDiscovered(P_R, P_A, idB, cidB, P_B) @h
+    & RelayedSessionEstablished(idA, idB, sid, P_R, cidB) @i
+    & DirectRouteActivated(idA, idB, sid, P_B, tok) @j
+    & h < i & i < j
+    & not (P_B = P_R)
+    & not (Ex id #r. RevealLtk(id) @r)
+    & not (Ex s #r. RevealSession(s) @r)
+    & not (Ex P #r. ObservePath(P) @r)"
+
+lemma relay_bind_requires_return_routability:
+  "All P_R V idX cid #i.
+      RelayCircuitBound(P_R, V, idX, cid) @i ==>
+      (Ex idPeer #j. PeerBound(idPeer, V) @j & j < i)
+    | (Ex #r. ObservePath(V) @r & r < i)"
+
+lemma relay_squatting_cannot_break_auth:
+  "All idA idB na nb sid rk #i.
+      InitiatorCommit(idA, idB, na, nb, sid, rk) @i ==>
+      (Ex #j. ResponderRunning(idB, idA, na, nb, sid, rk) @j & j < i)
+    | (Ex #r. RevealLtk(idB) @r & r < i)"
+
+lemma relay_squatting_cannot_break_secrecy:
+  "All idA idB na nb sid rk #i #k.
+      InitiatorCommit(idA, idB, na, nb, sid, rk) @i & K(rk) @k ==>
+      (Ex #r. RevealLtk(idB) @r & r < i)
+    | (Ex #r. RevealSession(sid) @r)"
+
+lemma poisoned_discovery_never_activates_off_path_victim:
+  "All idA idB sid V tok #i.
+      DirectRouteActivated(idA, idB, sid, V, tok) @i ==>
+      (Ex #j. PeerBound(idB, V) @j & j < i)
+    | (Ex #r. ObservePath(V) @r & r < i)"
+
+lemma control_spoofed_hello_stops_at_challenge:
+  exists-trace
+  "Ex P_R V idX rn #i.
+      RelayChallengeIssued(P_R, V, idX, rn) @i
+    & not (Ex idPeer #b. PeerBound(idPeer, V) @b)
+    & not (Ex #o. ObservePath(V) @o)"
+
+lemma control_ltk_reveal_impersonates_over_relay:
+  exists-trace
+  "Ex idA idB na nb sid rk #i.
+      InitiatorCommit(idA, idB, na, nb, sid, rk) @i
+    & not (Ex #j. ResponderRunning(idB, idA, na, nb, sid, rk) @j)"
+
+end

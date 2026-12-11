@@ -11,7 +11,7 @@
 
 BUILD := build
 # SRC is proved. BACKEND is the trusted glue to libcrypto and is not.
-SRC := src/bytes.c src/tuple.c src/wire.c src/flight.c src/keys.c src/handshake.c src/state.c src/session.c src/admission.c src/link.c src/hub.c
+SRC := src/bytes.c src/tuple.c src/wire.c src/flight.c src/keys.c src/handshake.c src/state.c src/session.c src/admission.c src/link.c src/hub.c src/relay.c
 BACKEND := src/backend_awslc.c
 HDR := include/mesh/mesh.h include/mesh/crypto.h src/internal.h
 
@@ -71,11 +71,16 @@ test: $(SRC) $(BACKEND) $(HDR) tests/test_mesh.c $(AWSLC)/crypto/libcrypto.a | $
 		tests/test_mesh.c $(SRC) $(BACKEND) $(CRYPTO_LIBS)
 	$(BUILD)/test_mesh
 
-# Three processes on the loopback interface connect all three pairs on one
-# socket each, migrate one peer's UDP port mid-session, and exchange messages.
+# First: three processes on loopback connect all three pairs on one socket
+# each, migrate one peer's UDP port mid-session, and exchange messages.
+# Second: two processes with no initial peer address discover each other and
+# bootstrap through an untrusted UDP relay, then upgrade to direct UDP.
 DEMO_PORT_A ?= 47611
 DEMO_PORT_B ?= 47612
 DEMO_PORT_C ?= 47613
+DEMO_PORT_RELAY ?= 47614
+DEMO_PORT_D ?= 47615
+DEMO_PORT_E ?= 47616
 
 $(BUILD)/mesh-demo: $(SRC) $(BACKEND) $(HDR) tools/mesh-demo.c $(AWSLC)/crypto/libcrypto.a | $(BUILD)/tmp
 	$(CC) $(CFLAGS) $(CRYPTO_CFLAGS) -o $@ tools/mesh-demo.c $(SRC) $(BACKEND) $(CRYPTO_LIBS)
@@ -87,6 +92,12 @@ demo: $(BUILD)/mesh-demo
 		../mesh-demo run --wait-roam two $(DEMO_PORT_B) one.pub@127.0.0.1:$(DEMO_PORT_A) three.pub@127.0.0.1:$(DEMO_PORT_C) & p2=$$!; \
 		../mesh-demo run --wait-roam three $(DEMO_PORT_C) one.pub@127.0.0.1:$(DEMO_PORT_A) two.pub@127.0.0.1:$(DEMO_PORT_B); s3=$$?; \
 		wait $$p1; s1=$$?; wait $$p2; s2=$$?; [ $$s1 -eq 0 ] && [ $$s2 -eq 0 ] && [ $$s3 -eq 0 ]; }
+	cd $(BUILD)/demo && ../mesh-demo keygen alpha && ../mesh-demo keygen beta
+	cd $(BUILD)/demo && { ../mesh-demo relay $(DEMO_PORT_RELAY) 15 & pr=$$!; \
+		../mesh-demo run --relay 127.0.0.1:$(DEMO_PORT_RELAY) alpha $(DEMO_PORT_D) beta.pub & pa=$$!; \
+		../mesh-demo run --relay 127.0.0.1:$(DEMO_PORT_RELAY) beta $(DEMO_PORT_E) alpha.pub; sb=$$?; \
+		wait $$pa; sa=$$?; kill $$pr 2>/dev/null || true; wait $$pr 2>/dev/null || true; \
+		[ $$sa -eq 0 ] && [ $$sb -eq 0 ]; }
 
 prove: | $(BUILD)/tmp
 	frama-c -cpp-extra-args="-Iinclude" $(SRC) \
@@ -107,11 +118,12 @@ smoke:
 # or left unfinished fails the build.
 TAMARIN ?= tamarin-prover
 TAMARIN_RTS ?= -N8 -M16G
+TAMARIN_DERIV_TIMEOUT ?= 30
 
 symbolic: | $(BUILD)/tmp
 	@: > $(BUILD)/symbolic.log
-	for m in handshake path; do \
-		$(TAMARIN) --prove proofs/$$m.spthy \
+	for m in handshake path relay; do \
+		$(TAMARIN) --derivcheck-timeout=$(TAMARIN_DERIV_TIMEOUT) --prove proofs/$$m.spthy \
 			--output=$(BUILD)/$$m.proof.spthy +RTS $(TAMARIN_RTS) -RTS \
 			> $(BUILD)/$$m.symbolic.log 2>&1 || { cat $(BUILD)/$$m.symbolic.log; exit 1; }; \
 		cat $(BUILD)/$$m.symbolic.log >> $(BUILD)/symbolic.log; \

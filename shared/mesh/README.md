@@ -1,20 +1,20 @@
 # mesh
 
-NormaCore's secure peer-to-peer link. Its first layer, the only one started,
-is an authenticated, encrypted session between two endpoints that already know each other's public signing
-key. It is meant for every endpoint that talks to a station directly: another
-station, the cockpit, or the cloud. Finding peers, exchanging keys and relaying
-packets are a second layer of this library, not written yet; the session
-layer never learns a key from the network.
+NormaCore's secure peer-to-peer link. Its first layer (`"MR1\0"`) is an
+authenticated, encrypted session between two endpoints that already know each
+other's public signing key. It is meant for every endpoint that talks to a
+station directly: another station, the cockpit, or the cloud. Its second layer
+(`"MRY\0"`) adds untrusted UDP relay forwarding and reflexive endpoint
+discovery; the session layer never learns a signing key from the network.
 
 The protocol is the R1 signed-KEM session profile: a four-flight handshake
 (ML-KEM-768, ML-DSA-65), ChaCha20-Poly1305 records, and rekeying by replacing
 the whole session with a freshly authenticated one.
 
 **Status: early.** Several processes can connect on one UDP socket each,
-validate route changes (`PATH_CHALLENGE` / `PATH_RESPONSE`), rekey and exchange
-sealed records (`make demo`). Not there yet: finding a peer's address, relays,
-and a binding for Station.
+discover peers and bootstrap through an untrusted UDP relay, upgrade to direct
+peer-to-peer UDP (`PATH_CHALLENGE` / `PATH_RESPONSE`), rekey and exchange
+sealed records (`make demo`). Not there yet: a Rust binding for Station.
 
 ## Using it
 
@@ -86,6 +86,7 @@ Nothing depends on NormFS for signing.
 | Sealed records | Seal and open with ChaCha20-Poly1305 over the record header |
 | Link | One peer end to end: the pending attempt, one reassembly, the timers, active/probed routes (`PATH_CHALLENGE` / `PATH_RESPONSE`) and the sessions, driven by `mesh_link_receive` and `mesh_link_poll` / `mesh_link_poll_to` |
 | Hub | Several peers on one socket: dispatch by session id, route and association, and a per-route pool of M1 reassemblies (`mesh_hub_receive`) |
+| Relay & discovery | Untrusted `"MRY\0"` UDP relay and reflexive endpoint discovery (`mesh_relay_receive`): cookie-gated circuit bindings capped per client IP, candidate circuit and reflexive address discovery, and `24`-byte packet forwarding within `1,200` bytes |
 | Session | Current, candidate and previous sessions; READY activation; rekey with a grace period; deadlines and budgets |
 | Replay window | Accept each record number at most once within the last 1,024 |
 | Counters | Send-number allocation, failed-verification budgets |
@@ -157,12 +158,15 @@ packet anti-rollback watermarks, previous-session isolation, spoofed-source
 `READY` resistance, proactive `mesh_link_probe_path` migration, and rekeying
 over a migrated route.
 
-**Demo (`make demo`).** Three processes on the loopback interface generate
-keys, connect all three pairs over unconnected UDP sockets via
+**Demo (`make demo`).** First, three processes on the loopback interface
+generate keys, connect all three pairs over unconnected UDP sockets via
 `mesh_hub_receive`, exchange messages, rebind one peer's UDP socket to a fresh
 ephemeral port mid-session, validate the new route with `PATH_CHALLENGE` /
-`PATH_RESPONSE`, and exchange post-migration messages. They run against AWS-LC
-0.47.
+`PATH_RESPONSE`, and exchange post-migration messages. Second, two processes
+with no initial peer addresses discover each other and bootstrap an R1 session
+through an untrusted `"MRY\0"` relay process, then probe the discovered direct
+UDP route and migrate off the relay onto direct peer-to-peer UDP. They run
+against AWS-LC 0.47.
 
 **Symbolic models (`make symbolic`).** `proofs/handshake.spthy` models the
 four-flight handshake in Tamarin for any number of endpoints and concurrent
@@ -174,9 +178,12 @@ session root stays secret even if both signing keys leak later.
 against source spoofing, route eavesdropping, wormhole relays and session-key
 compromise, proving challenge-token secrecy, peer challenge-response
 authentication, and that an off-path third-party victim route is never
-activated even if session keys leak. Both models include negative controls
-showing the attacker wins when excluded secrets or wormhole observations are
-granted.
+activated even if session keys leak. `proofs/relay.spthy` models `"MRY\0"`
+cookie-gated relay binding, `node_id` squatting, poisoned discovery responses
+and relay-to-direct path upgrades, proving relay return-routability, session
+authentication and secrecy over an untrusted relay, and off-path victim safety
+under poisoned discovery. All three models include negative controls showing
+the attacker wins when excluded secrets or wormhole observations are granted.
 
 ## Running the checks
 
@@ -209,11 +216,11 @@ PATH=$PWD/build/tools/tamarin:$PWD/build/tools/maude:$PATH make symbolic
 | Command | What it does | Time on 24 cores |
 |---|---|---|
 | `make test` | Builds AWS-LC on first use, then runs the C tests | seconds |
-| `make demo` | Three processes connect over loopback UDP, migrate a port mid-session, and exchange messages | a second |
+| `make demo` | Runs the 3-peer roaming UDP mesh and the 3-process relay-to-direct UDP demo | 2 seconds |
 | `make prove` | Proves every contract and the absence of runtime errors | about 40 minutes |
 | `make smoke` | The same plus the vacuity checks; this is the one to run before a push | 40 to 60 minutes |
 | `make prove WP_FCT=mesh_slot_open,mesh_session_open` | Proves only the named functions, for work in progress | a minute or two |
-| `make symbolic` | Checks the Tamarin lemmas; needs about 16 GB of memory | about 2.5 minutes |
+| `make symbolic` | Checks all Tamarin models (`handshake`, `path`, `relay`); needs about 16 GB of memory | about 4 minutes |
 
 The run succeeds only if it ends with `Proved goals: N / N` and exit status
 0. Settings, all overridable on the command line:

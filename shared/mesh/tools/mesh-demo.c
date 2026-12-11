@@ -2,11 +2,14 @@
 
      mesh-demo keygen NAME
          writes NAME.seed (secret) and NAME.pub
-     mesh-demo run [--roam] NAME LOCAL_PORT PEER.pub[@HOST:PORT] ...
+     mesh-demo relay LOCAL_PORT [SECONDS]
+         runs an untrusted "MRY\0" UDP relay and discovery daemon
+     mesh-demo run [--roam|--wait-roam|--relay HOST:PORT] NAME LOCAL_PORT PEER.pub[@HOST:PORT] ...
          connects to every listed peer on one socket via mesh_hub_receive,
-         exchanges a message each way with each peer, optionally rebinds its
-         UDP socket to a fresh ephemeral port mid-session and validates the
-         new route (--roam), and exits 0 once all exchanges complete.
+         exchanges a message each way with each peer, and:
+           --roam       rebinds its UDP socket mid-session and migrates routes
+           --relay H:P  discovers peers and bootstraps via the untrusted relay,
+                        then upgrades active sessions to direct peer-to-peer UDP
      mesh-demo run NAME PEER.pub LOCAL_PORT PEER_HOST PEER_PORT [SECONDS]
          legacy two-peer form.
 
@@ -30,14 +33,23 @@
 
 #define MAX_PEERS 8u
 #define POOL_SIZE 16u
+#define RELAY_SLOTS 32u
 
 typedef struct {
     char label[64];
     char seq_file[512];
     char floor_file[512];
     uint8_t pk[MESH_PK_SIZE];
+    uint8_t peer_id[MESH_ID_SIZE];
     int have_addr;
     struct sockaddr_in initial;
+    int has_relay_cand;
+    uint8_t relay_circuit[MESH_RELAY_CIRCUIT_SIZE];
+    int has_direct;
+    struct sockaddr_in direct_addr;
+    uint8_t bind_nonce[MESH_RELAY_NONCE_SIZE];
+    uint64_t last_hello;
+    int probed_direct;
     int said;
     int heard;
     int migrated;
@@ -50,6 +62,7 @@ static mesh_link links[MAX_PEERS];
 static mesh_entry pool[POOL_SIZE];
 static peer_slot peers[MAX_PEERS];
 static uint8_t own_pk[MESH_PK_SIZE];
+static uint8_t own_id[MESH_ID_SIZE];
 
 static void die(const char *what)
 {
@@ -146,10 +159,33 @@ static int bind_udp(uint16_t port, struct sockaddr_in *local_out)
     return fd;
 }
 
-static void encode_v4_path(uint8_t *out, uint32_t *out_len,
-                           const uint8_t *socket_id,
-                           const struct sockaddr_in *local,
-                           const struct sockaddr_in *remote)
+static void parse_host_port(const char *spec, struct sockaddr_in *out)
+{
+    char copy[256];
+    char *colon;
+
+    if (strlen(spec) >= sizeof copy) {
+        die("HOST:PORT too long");
+    }
+    strcpy(copy, spec);
+    colon = strchr(copy, ':');
+    if (!colon) {
+        die("expected HOST:PORT");
+    }
+    *colon++ = '\0';
+    memset(out, 0, sizeof *out);
+    out->sin_family = AF_INET;
+    out->sin_port = htons((uint16_t)atoi(colon));
+    if (inet_pton(AF_INET, copy, &out->sin_addr) != 1 || out->sin_port == 0) {
+        die("invalid IPv4 HOST:PORT");
+    }
+}
+
+static void encode_v4_path_label(uint8_t *out, uint32_t *out_len,
+                                 const uint8_t *socket_id,
+                                 const struct sockaddr_in *local,
+                                 const struct sockaddr_in *remote,
+                                 const uint8_t *label, uint32_t label_len)
 {
     uint8_t laddr[16] = {0}, raddr[16] = {0};
 
@@ -157,9 +193,18 @@ static void encode_v4_path(uint8_t *out, uint32_t *out_len,
     memcpy(raddr, &remote->sin_addr, 4);
     if (mesh_path_encode(out, out_len, socket_id, 1, 4, laddr,
                          ntohs(local->sin_port), raddr,
-                         ntohs(remote->sin_port), NULL, 0) != MESH_OK) {
+                         ntohs(remote->sin_port), label,
+                         label_len) != MESH_OK) {
         die("cannot encode route");
     }
+}
+
+static void encode_v4_path(uint8_t *out, uint32_t *out_len,
+                           const uint8_t *socket_id,
+                           const struct sockaddr_in *local,
+                           const struct sockaddr_in *remote)
+{
+    encode_v4_path_label(out, out_len, socket_id, local, remote, NULL, 0);
 }
 
 static void send_on_path(int fd, const uint8_t *d, uint32_t len,
@@ -167,6 +212,8 @@ static void send_on_path(int fd, const uint8_t *d, uint32_t len,
 {
     mesh_path p;
     struct sockaddr_in to = {0};
+    uint8_t wire[MESH_UDP_CAP];
+    uint32_t wire_len = 0;
 
     if (mesh_path_decode(path, path_len, &p) != MESH_OK || p.family != 4) {
         die("cannot decode outgoing route");
@@ -174,14 +221,23 @@ static void send_on_path(int fd, const uint8_t *d, uint32_t len,
     to.sin_family = AF_INET;
     memcpy(&to.sin_addr, p.remote, 4);
     to.sin_port = htons(p.remote_port);
-    (void)sendto(fd, d, len, 0, (const struct sockaddr *)&to, sizeof to);
+    if (p.label_len == MESH_RELAY_CIRCUIT_SIZE) {
+        if (mesh_relay_forward_wrap(wire, sizeof wire, &wire_len, p.label, d,
+                                    len) != MESH_OK) {
+            die("cannot wrap relayed datagram");
+        }
+        (void)sendto(fd, wire, wire_len, 0, (const struct sockaddr *)&to,
+                     sizeof to);
+    } else {
+        (void)sendto(fd, d, len, 0, (const struct sockaddr *)&to, sizeof to);
+    }
 }
 
 /* Parses "PEER.pub" or "PEER.pub@HOST:PORT". */
 static void parse_peer(peer_slot *slot, const char *own_name, const char *spec)
 {
     char copy[512];
-    char *at, *colon;
+    char *at;
     const char *base, *dot;
     size_t n;
 
@@ -192,20 +248,11 @@ static void parse_peer(peer_slot *slot, const char *own_name, const char *spec)
     at = strchr(copy, '@');
     if (at) {
         *at++ = '\0';
-        colon = strchr(at, ':');
-        if (!colon) {
-            die("expected HOST:PORT after @");
-        }
-        *colon++ = '\0';
-        slot->initial.sin_family = AF_INET;
-        slot->initial.sin_port = htons((uint16_t)atoi(colon));
-        if (inet_pton(AF_INET, at, &slot->initial.sin_addr) != 1 ||
-            slot->initial.sin_port == 0) {
-            die("invalid IPv4 HOST:PORT");
-        }
+        parse_host_port(at, &slot->initial);
         slot->have_addr = 1;
     }
     read_exact(copy, slot->pk, sizeof slot->pk);
+    mesh_identity(slot->peer_id, slot->pk);
     base = strrchr(copy, '/');
     base = base ? base + 1 : copy;
     dot = strrchr(base, '.');
@@ -221,7 +268,53 @@ static void parse_peer(peer_slot *slot, const char *own_name, const char *spec)
              slot->label);
 }
 
-static int all_done(uint32_t count, int roam, int wait_roam, int roamed)
+static int run_relay(uint16_t port, uint64_t seconds)
+{
+    static mesh_relay relay;
+    static mesh_relay_slot slots[RELAY_SLOTS];
+    uint8_t boot[MESH_BOOT_ID_SIZE], socket_id[16];
+    uint8_t in[2048], out[MESH_UDP_CAP];
+    uint8_t path[MESH_PATH_MAX_SIZE], dst_path[MESH_PATH_MAX_SIZE];
+    uint32_t path_len = 0, out_len = 0, dst_len = 0;
+    struct sockaddr_in local = {0};
+    int fd = bind_udp(port, &local);
+    uint64_t now = clock_ms(), end = now + seconds * 1000u;
+
+    if (mesh_crypto_random(boot, sizeof boot) != MESH_OK ||
+        mesh_crypto_random(socket_id, sizeof socket_id) != MESH_OK) {
+        die("crypto backend failed");
+    }
+    mesh_relay_init(&relay, boot, 256, 5, now);
+    mesh_relay_slots_init(slots, RELAY_SLOTS);
+    printf("relay: listening on port %u\n", (unsigned)ntohs(local.sin_port));
+
+    while (now < end) {
+        struct pollfd pfd = {fd, POLLIN, 0};
+        if (poll(&pfd, 1, 25) > 0) {
+            struct sockaddr_in src = {0};
+            socklen_t src_len = sizeof src;
+            ssize_t got = recvfrom(fd, in, sizeof in, 0,
+                                   (struct sockaddr *)&src, &src_len);
+            now = clock_ms();
+            if (got > 0 && src.sin_family == AF_INET && src.sin_port != 0) {
+                encode_v4_path(path, &path_len, socket_id, &local, &src);
+                if (mesh_relay_receive(&relay, slots, RELAY_SLOTS, 8, in,
+                                       (uint32_t)got, path, path_len, out,
+                                       &out_len, dst_path, &dst_len,
+                                       now) == MESH_OK &&
+                    out_len > 0) {
+                    send_on_path(fd, out, out_len, dst_path, dst_len);
+                }
+            }
+        }
+        now = clock_ms();
+    }
+    close(fd);
+    return 0;
+}
+
+static int all_done(uint32_t count, int roam, int wait_roam, int use_relay,
+                    int roamed)
 {
     int saw_roamer = 0;
 
@@ -232,8 +325,9 @@ static int all_done(uint32_t count, int roam, int wait_roam, int roamed)
         if (!peers[i].said || !peers[i].heard) {
             return 0;
         }
-        if (roam && (!peers[i].migrated || !peers[i].post_said ||
-                     !peers[i].post_heard)) {
+        if ((roam || use_relay) &&
+            (!peers[i].migrated || !peers[i].post_said ||
+             !peers[i].post_heard)) {
             return 0;
         }
         if (peers[i].migrated && peers[i].post_heard && peers[i].post_said) {
@@ -256,8 +350,19 @@ static int first_round_done(uint32_t count)
     return 1;
 }
 
+static int route_is_direct(const mesh_link *l)
+{
+    uint8_t p[MESH_PATH_MAX_SIZE];
+    uint32_t plen = 0;
+    mesh_path dec;
+
+    return mesh_link_route(l, p, &plen) == MESH_OK &&
+           mesh_path_decode(p, plen, &dec) == MESH_OK && dec.label_len == 0;
+}
+
 static int run_hub(const char *name, uint16_t port, uint32_t count, int roam,
-                   int wait_roam, uint64_t seconds)
+                   int wait_roam, int use_relay,
+                   const struct sockaddr_in *relay_addr, uint64_t seconds)
 {
     uint8_t seed[MESH_SEED_SIZE], boot[MESH_BOOT_ID_SIZE], socket_id[16];
     uint8_t path[MESH_PATH_MAX_SIZE], in[2048], out[MESH_UDP_CAP];
@@ -275,6 +380,7 @@ static int run_hub(const char *name, uint16_t port, uint32_t count, int roam,
         mesh_crypto_random(socket_id, sizeof socket_id) != MESH_OK) {
         die("crypto backend failed");
     }
+    mesh_identity(own_id, own_pk);
     fd = bind_udp(port, &local);
     mesh_node_init(&node, own_pk, boot, 128, 10, 1u << 20, now);
     mesh_pool_init(pool, POOL_SIZE);
@@ -284,8 +390,8 @@ static int run_hub(const char *name, uint16_t port, uint32_t count, int roam,
             MESH_OK) {
             die("invalid peer public key");
         }
-        if (links[i].local_is_a && !peers[i].have_addr) {
-            die("side A needs HOST:PORT for its peer");
+        if (links[i].local_is_a && !peers[i].have_addr && !use_relay) {
+            die("side A needs HOST:PORT or --relay for its peer");
         }
         printf("%s -> %s: side %s, port %u\n", name, peers[i].label,
                links[i].local_is_a ? "A (starts)" : "B (answers)",
@@ -293,12 +399,30 @@ static int run_hub(const char *name, uint16_t port, uint32_t count, int roam,
     }
     mesh_crypto_wipe(seed, sizeof seed);
 
-    while (now < end && !all_done(count, roam, wait_roam, roamed)) {
+    while (now < end &&
+           !all_done(count, roam, wait_roam, use_relay, roamed)) {
         struct pollfd pfd = {fd, POLLIN, 0};
 
+        if (use_relay) {
+            for (uint32_t i = 0; i < count; i++) {
+                if ((!peers[i].has_relay_cand || !peers[i].has_direct) &&
+                    (peers[i].last_hello == 0 ||
+                     now - peers[i].last_hello >= 150u)) {
+                    uint8_t hello[MESH_RELAY_HELLO_SIZE];
+                    if (mesh_crypto_random(peers[i].bind_nonce,
+                                           MESH_RELAY_NONCE_SIZE) != MESH_OK) {
+                        die("crypto backend failed");
+                    }
+                    mesh_relay_hello_encode(hello, own_id, peers[i].bind_nonce);
+                    (void)sendto(fd, hello, sizeof hello, 0,
+                                 (const struct sockaddr *)relay_addr,
+                                 sizeof *relay_addr);
+                    peers[i].last_hello = now;
+                }
+            }
+        }
+
         if (roam && !roamed && first_round_done(count)) {
-            /* Close the socket, bind a new ephemeral UDP port, and probe the
-               new route on every active link before sending post-roam data. */
             close(fd);
             fd = bind_udp(0, &local);
             if (mesh_crypto_random(socket_id, sizeof socket_id) != MESH_OK) {
@@ -326,17 +450,42 @@ static int run_hub(const char *name, uint16_t port, uint32_t count, int roam,
             pfd.fd = fd;
         }
 
+        if (use_relay) {
+            for (uint32_t i = 0; i < count; i++) {
+                if (peers[i].said && peers[i].heard && peers[i].has_direct &&
+                    !peers[i].probed_direct) {
+                    encode_v4_path(path, &path_len, socket_id, &local,
+                                   &peers[i].direct_addr);
+                    if (mesh_link_probe_path(&links[i], path, path_len, now) ==
+                        MESH_OK) {
+                        peers[i].probed_direct = 1;
+                    }
+                }
+            }
+        }
+
         for (uint32_t i = 0; i < count; i++) {
             if (mesh_link_connect_due(&links[i], now)) {
-                uint64_t seq = read_counter(peers[i].seq_file, 1);
-                write_counter(peers[i].seq_file, seq + 1);
-                if (mesh_link_route(&links[i], path, &path_len) != MESH_OK) {
+                int have_connect_route = 0;
+                if (mesh_link_route(&links[i], path, &path_len) == MESH_OK) {
+                    have_connect_route = 1;
+                } else if (peers[i].have_addr) {
                     encode_v4_path(path, &path_len, socket_id, &local,
                                    &peers[i].initial);
+                    have_connect_route = 1;
+                } else if (use_relay && peers[i].has_relay_cand) {
+                    encode_v4_path_label(path, &path_len, socket_id, &local,
+                                         relay_addr, peers[i].relay_circuit,
+                                         MESH_RELAY_CIRCUIT_SIZE);
+                    have_connect_route = 1;
                 }
-                if (mesh_link_connect(&links[i], seq, path, path_len, now) !=
-                    MESH_OK) {
-                    die("cannot start a handshake");
+                if (have_connect_route) {
+                    uint64_t seq = read_counter(peers[i].seq_file, 1);
+                    write_counter(peers[i].seq_file, seq + 1);
+                    if (mesh_link_connect(&links[i], seq, path, path_len,
+                                          now) != MESH_OK) {
+                        die("cannot start a handshake");
+                    }
                 }
             }
             while (mesh_link_poll_to(&links[i], out, &n, path, &path_len,
@@ -352,34 +501,94 @@ static int run_hub(const char *name, uint16_t port, uint32_t count, int roam,
                                    (struct sockaddr *)&src, &src_len);
             now = clock_ms();
             if (got > 0 && src.sin_family == AF_INET && src.sin_port != 0) {
-                encode_v4_path(path, &path_len, socket_id, &local, &src);
-                (void)mesh_hub_receive(&node, links, count, pool, POOL_SIZE, 4,
-                                       in, (uint32_t)got, path, path_len, pt,
-                                       sizeof pt, &pt_len, reply, &reply_len,
-                                       &event, &which, now);
-                if (reply_len) {
-                    (void)sendto(fd, reply, reply_len, 0,
-                                 (const struct sockaddr *)&src, sizeof src);
-                }
-                if (which < count) {
-                    if (event == MESH_LINK_FLOOR) {
-                        write_counter(peers[which].floor_file,
-                                      links[which].floor);
-                    } else if (event == MESH_LINK_CONNECTED) {
-                        printf("%s: connected with %s\n", name,
-                               peers[which].label);
-                    } else if (event == MESH_LINK_MIGRATED) {
-                        printf("%s: migrated route with %s\n", name,
-                               peers[which].label);
-                        peers[which].migrated = 1;
-                    } else if (event == MESH_LINK_DATA) {
-                        printf("%s: received from %s: \"%.*s\"\n", name,
-                               peers[which].label, (int)pt_len,
-                               (const char *)pt);
-                        if (!peers[which].heard) {
-                            peers[which].heard = 1;
+                uint8_t rkind = mesh_relay_datagram_kind(in, (uint32_t)got);
+                if (use_relay && rkind == MESH_RELAY_KIND_CHALLENGE) {
+                    for (uint32_t i = 0; i < count; i++) {
+                        uint8_t bind_pkt[MESH_RELAY_BIND_SIZE];
+                        if (mesh_relay_bind_encode(bind_pkt, in, (uint32_t)got,
+                                                   own_id, peers[i].bind_nonce,
+                                                   peers[i].peer_id) ==
+                            MESH_OK) {
+                            (void)sendto(fd, bind_pkt, sizeof bind_pkt, 0,
+                                         (const struct sockaddr *)relay_addr,
+                                         sizeof *relay_addr);
+                        }
+                    }
+                } else if (use_relay && rkind == MESH_RELAY_KIND_PEERS) {
+                    for (uint32_t i = 0; i < count; i++) {
+                        mesh_relay_peers rp;
+                        if (mesh_relay_peers_decode(in, (uint32_t)got,
+                                                    peers[i].bind_nonce,
+                                                    &rp) == MESH_OK &&
+                            rp.count > 0 &&
+                            rp.candidates[0].family == 4) {
+                            memcpy(peers[i].relay_circuit,
+                                   rp.candidates[0].circuit_id,
+                                   MESH_RELAY_CIRCUIT_SIZE);
+                            peers[i].has_relay_cand = 1;
+                            peers[i].direct_addr.sin_family = AF_INET;
+                            memcpy(&peers[i].direct_addr.sin_addr,
+                                   rp.candidates[0].ip, 4);
+                            peers[i].direct_addr.sin_port =
+                                htons(rp.candidates[0].port);
+                            peers[i].has_direct = 1;
+                        }
+                    }
+                } else {
+                    const uint8_t *payload = in;
+                    uint32_t pay_len = (uint32_t)got;
+                    uint8_t cid[MESH_RELAY_CIRCUIT_SIZE];
+                    uint32_t ioff = 0, ilen = 0;
+                    int from_relay = 0;
+
+                    if (use_relay && rkind == MESH_RELAY_KIND_FORWARD) {
+                        if (mesh_relay_forward_unwrap(in, (uint32_t)got, cid,
+                                                      &ioff,
+                                                      &ilen) != MESH_OK) {
+                            pay_len = 0;
                         } else {
-                            peers[which].post_heard = 1;
+                            payload = in + ioff;
+                            pay_len = ilen;
+                            from_relay = 1;
+                        }
+                    }
+                    if (pay_len > 0) {
+                        encode_v4_path_label(
+                            path, &path_len, socket_id, &local, &src,
+                            from_relay ? cid : NULL,
+                            from_relay ? MESH_RELAY_CIRCUIT_SIZE : 0);
+                        (void)mesh_hub_receive(
+                            &node, links, count, pool, POOL_SIZE, 4, payload,
+                            pay_len, path, path_len, pt, sizeof pt, &pt_len,
+                            reply, &reply_len, &event, &which, now);
+                        if (reply_len) {
+                            send_on_path(fd, reply, reply_len, path, path_len);
+                        }
+                        if (which < count) {
+                            if (event == MESH_LINK_FLOOR) {
+                                write_counter(peers[which].floor_file,
+                                              links[which].floor);
+                            } else if (event == MESH_LINK_CONNECTED) {
+                                printf("%s: connected with %s%s\n", name,
+                                       peers[which].label,
+                                       from_relay ? " (via relay)" : "");
+                            } else if (event == MESH_LINK_MIGRATED) {
+                                printf("%s: migrated route with %s%s\n", name,
+                                       peers[which].label,
+                                       route_is_direct(&links[which])
+                                           ? " (direct UDP)"
+                                           : "");
+                                peers[which].migrated = 1;
+                            } else if (event == MESH_LINK_DATA) {
+                                printf("%s: received from %s: \"%.*s\"\n", name,
+                                       peers[which].label, (int)pt_len,
+                                       (const char *)pt);
+                                if (!peers[which].heard) {
+                                    peers[which].heard = 1;
+                                } else {
+                                    peers[which].post_heard = 1;
+                                }
+                            }
                         }
                     }
                 }
@@ -398,6 +607,17 @@ static int run_hub(const char *name, uint16_t port, uint32_t count, int roam,
                                    (uint32_t)strlen(message), now) == MESH_OK) {
                     send_on_path(fd, out, n, path, path_len);
                     peers[i].said = 1;
+                }
+            } else if (use_relay && peers[i].migrated && !peers[i].post_said &&
+                       route_is_direct(&links[i]) &&
+                       mesh_link_route(&links[i], path, &path_len) == MESH_OK) {
+                snprintf(message, sizeof message, "direct from %s, off relay",
+                         name);
+                if (mesh_link_send(&links[i], out, sizeof out, &n,
+                                   (const uint8_t *)message,
+                                   (uint32_t)strlen(message), now) == MESH_OK) {
+                    send_on_path(fd, out, n, path, path_len);
+                    peers[i].post_said = 1;
                 }
             } else if (roam && roamed && peers[i].migrated &&
                        !peers[i].post_said &&
@@ -426,7 +646,7 @@ static int run_hub(const char *name, uint16_t port, uint32_t count, int roam,
     }
 
     /* Let any queued READY_ACK or PATH_RESPONSE drain briefly before exit. */
-    for (int tail = 0; tail < 3; tail++) {
+    for (int tail = 0; tail < 4; tail++) {
         struct pollfd pfd = {fd, POLLIN, 0};
         if (poll(&pfd, 1, 15) > 0) {
             struct sockaddr_in src = {0};
@@ -435,14 +655,34 @@ static int run_hub(const char *name, uint16_t port, uint32_t count, int roam,
                                    (struct sockaddr *)&src, &src_len);
             now = clock_ms();
             if (got > 0 && src.sin_family == AF_INET && src.sin_port != 0) {
-                encode_v4_path(path, &path_len, socket_id, &local, &src);
-                (void)mesh_hub_receive(&node, links, count, pool, POOL_SIZE, 4,
-                                       in, (uint32_t)got, path, path_len, pt,
-                                       sizeof pt, &pt_len, reply, &reply_len,
-                                       &event, &which, now);
-                if (reply_len) {
-                    (void)sendto(fd, reply, reply_len, 0,
-                                 (const struct sockaddr *)&src, sizeof src);
+                uint8_t rkind = mesh_relay_datagram_kind(in, (uint32_t)got);
+                const uint8_t *payload = in;
+                uint32_t pay_len = (uint32_t)got;
+                uint8_t cid[MESH_RELAY_CIRCUIT_SIZE];
+                uint32_t ioff = 0, ilen = 0;
+                int from_relay = 0;
+
+                if (use_relay && rkind == MESH_RELAY_KIND_FORWARD &&
+                    mesh_relay_forward_unwrap(in, (uint32_t)got, cid, &ioff,
+                                              &ilen) == MESH_OK) {
+                    payload = in + ioff;
+                    pay_len = ilen;
+                    from_relay = 1;
+                } else if (rkind != 0) {
+                    pay_len = 0;
+                }
+                if (pay_len > 0) {
+                    encode_v4_path_label(
+                        path, &path_len, socket_id, &local, &src,
+                        from_relay ? cid : NULL,
+                        from_relay ? MESH_RELAY_CIRCUIT_SIZE : 0);
+                    (void)mesh_hub_receive(
+                        &node, links, count, pool, POOL_SIZE, 4, payload,
+                        pay_len, path, path_len, pt, sizeof pt, &pt_len, reply,
+                        &reply_len, &event, &which, now);
+                    if (reply_len) {
+                        send_on_path(fd, reply, reply_len, path, path_len);
+                    }
                 }
             }
         }
@@ -458,7 +698,7 @@ static int run_hub(const char *name, uint16_t port, uint32_t count, int roam,
         mesh_link_wipe(&links[i]);
     }
     close(fd);
-    if (!all_done(count, roam, wait_roam, roamed)) {
+    if (!all_done(count, roam, wait_roam, use_relay, roamed)) {
         fprintf(stderr, "%s: incomplete exchange within %llu s\n", name,
                 (unsigned long long)seconds);
         return 1;
@@ -472,6 +712,10 @@ int main(int argc, char **argv)
     if (argc == 3 && strcmp(argv[1], "keygen") == 0) {
         return keygen(argv[2]);
     }
+    if ((argc == 3 || argc == 4) && strcmp(argv[1], "relay") == 0) {
+        return run_relay((uint16_t)atoi(argv[2]),
+                         argc == 4 ? (uint64_t)atoi(argv[3]) : 15);
+    }
     /* Legacy 2-peer form: run NAME PEER.pub LOCAL_PORT HOST PORT [SECONDS] */
     if ((argc == 7 || argc == 8) && strcmp(argv[1], "run") == 0 &&
         strchr(argv[3], '.') != NULL && strchr(argv[3], '@') == NULL &&
@@ -480,22 +724,31 @@ int main(int argc, char **argv)
         snprintf(spec, sizeof spec, "%s@%s:%s", argv[3], argv[5], argv[6]);
         memset(peers, 0, sizeof peers);
         parse_peer(&peers[0], argv[2], spec);
-        return run_hub(argv[2], (uint16_t)atoi(argv[4]), 1, 0, 0,
+        return run_hub(argv[2], (uint16_t)atoi(argv[4]), 1, 0, 0, 0, NULL,
                        argc == 8 ? (uint64_t)atoi(argv[7]) : 15);
     }
-    /* Multi-peer form: run [--roam|--wait-roam] NAME LOCAL_PORT PEER.pub[@HOST:PORT] ... */
+    /* Multi-peer form: run [--roam|--wait-roam|--relay H:P] NAME LOCAL_PORT PEER.pub[@H:P] ... */
     if (argc >= 5 && strcmp(argv[1], "run") == 0) {
-        int argi = 2, roam = 0, wait_roam = 0;
+        int argi = 2, roam = 0, wait_roam = 0, use_relay = 0;
+        struct sockaddr_in relay_addr = {0};
         const char *name;
         uint16_t port;
         uint32_t count = 0;
 
-        if (strcmp(argv[argi], "--roam") == 0) {
-            roam = 1;
-            argi++;
-        } else if (strcmp(argv[argi], "--wait-roam") == 0) {
-            wait_roam = 1;
-            argi++;
+        while (argi < argc && strncmp(argv[argi], "--", 2) == 0) {
+            if (strcmp(argv[argi], "--roam") == 0) {
+                roam = 1;
+                argi++;
+            } else if (strcmp(argv[argi], "--wait-roam") == 0) {
+                wait_roam = 1;
+                argi++;
+            } else if (strcmp(argv[argi], "--relay") == 0 && argi + 1 < argc) {
+                use_relay = 1;
+                parse_host_port(argv[argi + 1], &relay_addr);
+                argi += 2;
+            } else {
+                die("unknown option");
+            }
         }
         if (argc - argi < 3) {
             die("expected NAME LOCAL_PORT PEER.pub[@HOST:PORT] ...");
@@ -509,10 +762,12 @@ int main(int argc, char **argv)
             }
             parse_peer(&peers[count++], name, argv[argi++]);
         }
-        return run_hub(name, port, count, roam, wait_roam, 15);
+        return run_hub(name, port, count, roam, wait_roam, use_relay,
+                       use_relay ? &relay_addr : NULL, 15);
     }
     fprintf(stderr,
             "usage: mesh-demo keygen NAME\n"
-            "       mesh-demo run [--roam] NAME LOCAL_PORT PEER.pub[@HOST:PORT] ...\n");
+            "       mesh-demo relay LOCAL_PORT [SECONDS]\n"
+            "       mesh-demo run [--roam|--relay H:P] NAME LOCAL_PORT PEER.pub[@H:P] ...\n");
     return 2;
 }

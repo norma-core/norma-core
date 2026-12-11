@@ -2005,6 +2005,350 @@ static void test_path_validation(void)
     CHECK(mesh_link_route(&la, tx, &tx_len) == MESH_REJECT);
 }
 
+static void relay_client_bind(mesh_relay *r, mesh_relay_slot *slots,
+                              uint32_t slot_count, uint32_t per_ip,
+                              const uint8_t *client_path, uint32_t client_len,
+                              const uint8_t *node_id, const uint8_t *peer_id,
+                              mesh_relay_peers *peers_out, uint64_t now)
+{
+    uint8_t hello[MESH_RELAY_HELLO_SIZE], chal[MESH_UDP_CAP];
+    uint8_t bind_pkt[MESH_RELAY_BIND_SIZE], peers_pkt[MESH_UDP_CAP];
+    uint8_t dst[MESH_PATH_MAX_SIZE], nonce[MESH_RELAY_NONCE_SIZE];
+    uint32_t chal_len = 0, peers_len = 0, dst_len = 0;
+
+    CHECK(mesh_crypto_random(nonce, sizeof nonce) == MESH_OK);
+    mesh_relay_hello_encode(hello, node_id, nonce);
+    CHECK(mesh_relay_hello_check(hello, sizeof hello) == MESH_OK);
+    CHECK(mesh_relay_receive(r, slots, slot_count, per_ip, hello, sizeof hello,
+                             client_path, client_len, chal, &chal_len, dst,
+                             &dst_len, now) == MESH_OK);
+    CHECK(chal_len == MESH_RELAY_HELLO_SIZE && dst_len == client_len &&
+          memcmp(dst, client_path, client_len) == 0);
+    CHECK(mesh_relay_bind_encode(bind_pkt, chal, chal_len, node_id, nonce,
+                                 peer_id) == MESH_OK);
+    CHECK(mesh_relay_receive(r, slots, slot_count, per_ip, bind_pkt,
+                             sizeof bind_pkt, client_path, client_len,
+                             peers_pkt, &peers_len, dst, &dst_len,
+                             now) == MESH_OK);
+    CHECK(dst_len == client_len && memcmp(dst, client_path, client_len) == 0);
+    CHECK(mesh_relay_peers_decode(peers_pkt, peers_len, nonce, peers_out) ==
+          MESH_OK);
+}
+
+static void test_relay(void)
+{
+    uint8_t seed_a[32], seed_b[32], pk_a[MESH_PK_SIZE], pk_b[MESH_PK_SIZE];
+    uint8_t id_a[48], id_b[48], zero_id[48] = {0};
+    uint8_t boot_a[32], boot_b[32], boot_r[32];
+    uint8_t sock_a[16] = {1}, sock_b[16] = {2}, sock_r[16] = {9};
+    uint8_t ip_a[16] = {10, 0, 0, 1}, ip_b[16] = {10, 0, 0, 2};
+    uint8_t ip_e[16] = {10, 0, 0, 66}, ip_r[16] = {198, 51, 100, 1};
+    uint8_t p_ra[MESH_PATH_MAX_SIZE], p_rb[MESH_PATH_MAX_SIZE];
+    uint8_t p_re1[MESH_PATH_MAX_SIZE], p_re2[MESH_PATH_MAX_SIZE],
+        p_re3[MESH_PATH_MAX_SIZE], p_nested[MESH_PATH_MAX_SIZE];
+    uint32_t l_ra = 0, l_rb = 0, l_re1 = 0, l_re2 = 0, l_re3 = 0, l_nested = 0;
+    mesh_relay relay;
+    mesh_relay_slot slots[8];
+    mesh_relay_peers pa, pb, pe;
+    uint64_t now = 50000;
+
+    for (uint32_t i = 0; i < 32; i++) {
+        seed_a[i] = (uint8_t)(0x21u + i);
+        seed_b[i] = (uint8_t)(0x61u + i);
+        boot_a[i] = (uint8_t)(0xa1u + i);
+        boot_b[i] = (uint8_t)(0xb1u + i);
+        boot_r[i] = (uint8_t)(0xc1u + i);
+    }
+    CHECK(mesh_crypto_sign_public_key(pk_a, seed_a) == MESH_OK);
+    CHECK(mesh_crypto_sign_public_key(pk_b, seed_b) == MESH_OK);
+    mesh_identity(id_a, pk_a);
+    mesh_identity(id_b, pk_b);
+
+    /* Relay's view of client UDP paths (local = relay, remote = client). */
+    CHECK(mesh_path_encode(p_ra, &l_ra, sock_r, 1, 4, ip_r, 3478, ip_a, 41001,
+                           NULL, 0) == MESH_OK);
+    CHECK(mesh_path_encode(p_rb, &l_rb, sock_r, 1, 4, ip_r, 3478, ip_b, 41002,
+                           NULL, 0) == MESH_OK);
+    CHECK(mesh_path_encode(p_re1, &l_re1, sock_r, 1, 4, ip_r, 3478, ip_e,
+                           50001, NULL, 0) == MESH_OK);
+    CHECK(mesh_path_encode(p_re2, &l_re2, sock_r, 1, 4, ip_r, 3478, ip_e,
+                           50002, NULL, 0) == MESH_OK);
+    CHECK(mesh_path_encode(p_re3, &l_re3, sock_r, 1, 4, ip_r, 3478, ip_e,
+                           50003, NULL, 0) == MESH_OK);
+    CHECK(mesh_path_encode(p_nested, &l_nested, sock_r, 1, 4, ip_r, 3478, ip_a,
+                           41001, (const uint8_t *)"lbl", 3) == MESH_OK);
+
+    mesh_relay_init(&relay, boot_r, 32, 10, now);
+    mesh_relay_slots_init(slots, 8);
+
+    /* 1. Wire codecs, 1,196-byte max fragment wrap, and tamper refusal. */
+    {
+        uint8_t hello[MESH_RELAY_HELLO_SIZE], nonce[16] = {7, 8, 9};
+        uint8_t frag[MESH_UDP_CAP] = {0x4d, 0x52, 0x31, 0x00,
+                                      MESH_KIND_FRAGMENT};
+        uint8_t wrapped[MESH_UDP_CAP], cid[16] = {0xaa, 1}, cid_out[16];
+        uint32_t wlen = 0, ioff = 0, ilen = 0;
+
+        mesh_relay_hello_encode(hello, id_a, nonce);
+        CHECK(mesh_relay_datagram_kind(hello, sizeof hello) ==
+              MESH_RELAY_KIND_HELLO);
+        hello[90] ^= 1;
+        CHECK(mesh_relay_hello_check(hello, sizeof hello) == MESH_REJECT);
+        hello[90] ^= 1;
+        CHECK(mesh_relay_hello_check(hello, sizeof hello) == MESH_OK);
+
+        /* Full 1,172-byte handshake fragment fits inside 1,200-byte MESH_UDP_CAP
+           when wrapped (24 + 1172 = 1196 <= 1200). */
+        CHECK(mesh_relay_forward_wrap(wrapped, sizeof wrapped, &wlen, cid, frag,
+                                      1172) == MESH_OK);
+        CHECK(wlen == 1196);
+        CHECK(mesh_relay_forward_unwrap(wrapped, wlen, cid_out, &ioff, &ilen) ==
+              MESH_OK);
+        CHECK(ioff == 24 && ilen == 1172 && memcmp(cid, cid_out, 16) == 0);
+
+        /* Nested "MRY\0" inside FORWARD and all-zero circuit ids are refused. */
+        CHECK(mesh_relay_forward_wrap(wrapped, sizeof wrapped, &wlen, cid,
+                                      hello, sizeof hello) == MESH_REJECT);
+        memset(cid_out, 0, sizeof cid_out);
+        CHECK(mesh_relay_forward_wrap(wrapped, sizeof wrapped, &wlen, cid_out,
+                                      frag, 160) == MESH_REJECT);
+    }
+
+    /* 2. Spoofed BIND, nested relay routes, unbound FORWARD, and per-IP caps. */
+    {
+        uint8_t hello[MESH_RELAY_HELLO_SIZE], chal[MESH_UDP_CAP];
+        uint8_t bind_pkt[MESH_RELAY_BIND_SIZE], out[MESH_UDP_CAP];
+        uint8_t dst[MESH_PATH_MAX_SIZE], nonce[16] = {1, 2, 3, 4};
+        uint8_t fake_fwd[MESH_UDP_CAP], probe_pkt[160] = {0x4d, 0x52, 0x31, 0, 1};
+        uint8_t dummy_cid[16] = {5};
+        uint32_t out_len = 99, dst_len = 99, fw_len = 0;
+
+        mesh_relay_hello_encode(hello, id_b, nonce);
+        /* Nested relay path cannot bind. */
+        CHECK(mesh_relay_receive(&relay, slots, 8, 2, hello, sizeof hello,
+                                 p_nested, l_nested, out, &out_len, dst,
+                                 &dst_len, now) == MESH_REJECT);
+        CHECK(out_len == 0 && dst_len == 0);
+
+        /* Cookie issued to p_rb is rejected if replayed from p_re1 (spoofed). */
+        CHECK(mesh_relay_receive(&relay, slots, 8, 2, hello, sizeof hello, p_rb,
+                                 l_rb, chal, &out_len, dst, &dst_len,
+                                 now) == MESH_OK);
+        CHECK(mesh_relay_bind_encode(bind_pkt, chal, out_len, id_b, nonce,
+                                     zero_id) == MESH_OK);
+        CHECK(mesh_relay_receive(&relay, slots, 8, 2, bind_pkt, sizeof bind_pkt,
+                                 p_re1, l_re1, out, &out_len, dst, &dst_len,
+                                 now) == MESH_REJECT);
+
+        /* Unbound sender cannot forward packets through the relay. */
+        CHECK(mesh_relay_forward_wrap(fake_fwd, sizeof fake_fwd, &fw_len,
+                                      dummy_cid, probe_pkt, 160) == MESH_OK);
+        CHECK(mesh_relay_receive(&relay, slots, 8, 2, fake_fwd, fw_len, p_re1,
+                                 l_re1, out, &out_len, dst, &dst_len,
+                                 now) == MESH_REJECT);
+
+        /* Attacker at ip_e squats id_b across rotating ports: capped at per_ip=2
+           without blocking honest B at ip_b. */
+        relay_client_bind(&relay, slots, 8, 2, p_re1, l_re1, id_b, zero_id, &pe,
+                          now);
+        relay_client_bind(&relay, slots, 8, 2, p_re2, l_re2, id_b, zero_id, &pe,
+                          now);
+        mesh_relay_hello_encode(hello, id_b, nonce);
+        CHECK(mesh_relay_receive(&relay, slots, 8, 2, hello, sizeof hello,
+                                 p_re3, l_re3, chal, &out_len, dst, &dst_len,
+                                 now) == MESH_OK);
+        CHECK(mesh_relay_bind_encode(bind_pkt, chal, out_len, id_b, nonce,
+                                     zero_id) == MESH_OK);
+        CHECK(mesh_relay_receive(&relay, slots, 8, 2, bind_pkt, sizeof bind_pkt,
+                                 p_re3, l_re3, out, &out_len, dst, &dst_len,
+                                 now) == MESH_REJECT);
+    }
+
+    /* 3. Honest B binds; honest A binds and discovers candidates (2 squatted +
+       1 honest B), connects over the relay to honest B, exchanges DATA, then
+       validates B's discovered direct UDP route and migrates off the relay. */
+    relay_client_bind(&relay, slots, 8, 2, p_rb, l_rb, id_b, id_a, &pb, now);
+    CHECK(pb.self_family == 4 && pb.self_port == 41002 &&
+          memcmp(pb.self_ip, ip_b, 4) == 0);
+    relay_client_bind(&relay, slots, 8, 2, p_ra, l_ra, id_a, id_b, &pa, now);
+    CHECK(pa.self_family == 4 && pa.self_port == 41001 && pa.count == 3);
+
+    {
+        mesh_node na, nb;
+        mesh_link la, lb;
+        mesh_entry pool_a[4], pool_b[4];
+        uint8_t *first_pk = pk_a, *second_pk = pk_b;
+        uint8_t *first_seed = seed_a, *second_seed = seed_b;
+        /* Pick which of (a, b) is side A so side A initiates over the relay. */
+        mesh_pair pair;
+        uint8_t rel_ab[MESH_PATH_MAX_SIZE], rel_ba[MESH_PATH_MAX_SIZE];
+        uint8_t dir_ab[MESH_PATH_MAX_SIZE], dir_ba[MESH_PATH_MAX_SIZE];
+        uint32_t l_rel_ab = 0, l_rel_ba = 0, l_dir_ab = 0, l_dir_ba = 0;
+        uint8_t out[MESH_UDP_CAP], wire[MESH_UDP_CAP], r_out[MESH_UDP_CAP];
+        uint8_t tx[MESH_PATH_MAX_SIZE], r_dst[MESH_PATH_MAX_SIZE];
+        uint8_t pt[MESH_RECORD_MAX_PLAINTEXT], reply[160], cid[16];
+        uint8_t msg[32] = {0}, event = 0;
+        uint32_t n = 0, wlen = 0, r_len = 0, tx_len = 0, r_dst_len = 0;
+        uint32_t pt_len = 0, reply_len = 0, which = 0, ioff = 0, ilen = 0;
+
+        CHECK(mesh_pair_init(&pair, pk_a, pk_b) == MESH_OK);
+        if (!pair.local_is_a) {
+            /* Swap so la is always side A at ip_a:41001 and lb is side B at
+               ip_b:41002. Re-bind with the swapped keys cleanly. */
+            first_pk = pk_b;
+            first_seed = seed_b;
+            second_pk = pk_a;
+            second_seed = seed_a;
+            mesh_identity(id_a, first_pk);
+            mesh_identity(id_b, second_pk);
+            mesh_relay_slots_init(slots, 8);
+            relay_client_bind(&relay, slots, 8, 2, p_rb, l_rb, id_b, id_a, &pb,
+                              now);
+            relay_client_bind(&relay, slots, 8, 2, p_ra, l_ra, id_a, id_b, &pa,
+                              now);
+            CHECK(pa.count == 1);
+        }
+
+        mesh_node_init(&na, first_pk, boot_a, 64, 10, 1u << 20, now);
+        mesh_node_init(&nb, second_pk, boot_b, 64, 10, 1u << 20, now);
+        mesh_pool_init(pool_a, 4);
+        mesh_pool_init(pool_b, 4);
+        CHECK(mesh_link_init(&la, first_seed, first_pk, second_pk, 1) ==
+              MESH_OK);
+        CHECK(mesh_link_init(&lb, second_seed, second_pk, first_pk, 1) ==
+              MESH_OK);
+        CHECK(la.local_is_a == 1 && lb.local_is_a == 0);
+
+        /* Find honest B's candidate in pa (the one whose reflexive IP is ip_b)
+           and build A's relayed mesh_path with label = B's 16-byte circuit_id. */
+        {
+            const mesh_relay_candidate *cand_b = NULL;
+            for (uint8_t i = 0; i < pa.count; i++) {
+                if (memcmp(pa.candidates[i].ip, ip_b, 4) == 0 &&
+                    pa.candidates[i].port == 41002) {
+                    cand_b = &pa.candidates[i];
+                }
+            }
+            CHECK(cand_b != NULL);
+            CHECK(mesh_path_encode(rel_ab, &l_rel_ab, sock_a, 1, 4, ip_a, 41001,
+                                   ip_r, 3478, cand_b->circuit_id,
+                                   MESH_RELAY_CIRCUIT_SIZE) == MESH_OK);
+            /* Direct route discovered from cand_b's reflexive IP:port! */
+            CHECK(mesh_path_encode(dir_ab, &l_dir_ab, sock_a, 1, 4, ip_a, 41001,
+                                   cand_b->ip, cand_b->port, NULL,
+                                   0) == MESH_OK);
+        }
+        CHECK(mesh_path_encode(dir_ba, &l_dir_ba, sock_b, 1, 4, ip_b, 41002,
+                               ip_a, 41001, NULL, 0) == MESH_OK);
+
+        /* Bootstrap full R1 handshake exclusively through mesh_relay_receive! */
+        CHECK(mesh_link_connect(&la, 1, rel_ab, l_rel_ab, now) == MESH_OK);
+        for (int round = 0; round < 12; round++) {
+            while (mesh_link_poll_to(&la, out, &n, tx, &tx_len, now) ==
+                   MESH_OK) {
+                mesh_path dec;
+                CHECK(mesh_path_decode(tx, tx_len, &dec) == MESH_OK &&
+                      dec.label_len == MESH_RELAY_CIRCUIT_SIZE);
+                CHECK(mesh_relay_forward_wrap(wire, sizeof wire, &wlen,
+                                              dec.label, out, n) == MESH_OK);
+                CHECK(mesh_relay_receive(&relay, slots, 8, 2, wire, wlen, p_ra,
+                                         l_ra, r_out, &r_len, r_dst, &r_dst_len,
+                                         now) == MESH_OK);
+                CHECK(r_dst_len == l_rb && memcmp(r_dst, p_rb, l_rb) == 0);
+                CHECK(mesh_relay_forward_unwrap(r_out, r_len, cid, &ioff,
+                                                &ilen) == MESH_OK);
+                CHECK(memcmp(cid, pa.self_circuit, 16) == 0);
+                CHECK(mesh_path_encode(rel_ba, &l_rel_ba, sock_b, 1, 4, ip_b,
+                                       41002, ip_r, 3478, cid, 16) == MESH_OK);
+                (void)mesh_hub_receive(&nb, &lb, 1, pool_b, 4, 2, r_out + ioff,
+                                       ilen, rel_ba, l_rel_ba, pt, sizeof pt,
+                                       &pt_len, reply, &reply_len, &event,
+                                       &which, now);
+                if (reply_len) {
+                    CHECK(mesh_relay_forward_wrap(wire, sizeof wire, &wlen, cid,
+                                                  reply, reply_len) == MESH_OK);
+                    CHECK(mesh_relay_receive(&relay, slots, 8, 2, wire, wlen,
+                                             p_rb, l_rb, r_out, &r_len, r_dst,
+                                             &r_dst_len, now) == MESH_OK);
+                    CHECK(mesh_relay_forward_unwrap(r_out, r_len, cid, &ioff,
+                                                    &ilen) == MESH_OK);
+                    (void)mesh_hub_receive(&na, &la, 1, pool_a, 4, 2,
+                                           r_out + ioff, ilen, rel_ab, l_rel_ab,
+                                           pt, sizeof pt, &pt_len, reply,
+                                           &reply_len, &event, &which, now);
+                }
+            }
+            while (mesh_link_poll_to(&lb, out, &n, tx, &tx_len, now) ==
+                   MESH_OK) {
+                mesh_path dec;
+                CHECK(mesh_path_decode(tx, tx_len, &dec) == MESH_OK &&
+                      dec.label_len == MESH_RELAY_CIRCUIT_SIZE);
+                CHECK(mesh_relay_forward_wrap(wire, sizeof wire, &wlen,
+                                              dec.label, out, n) == MESH_OK);
+                CHECK(mesh_relay_receive(&relay, slots, 8, 2, wire, wlen, p_rb,
+                                         l_rb, r_out, &r_len, r_dst, &r_dst_len,
+                                         now) == MESH_OK);
+                CHECK(r_dst_len == l_ra && memcmp(r_dst, p_ra, l_ra) == 0);
+                CHECK(mesh_relay_forward_unwrap(r_out, r_len, cid, &ioff,
+                                                &ilen) == MESH_OK);
+                (void)mesh_hub_receive(&na, &la, 1, pool_a, 4, 2, r_out + ioff,
+                                       ilen, rel_ab, l_rel_ab, pt, sizeof pt,
+                                       &pt_len, reply, &reply_len, &event,
+                                       &which, now);
+            }
+        }
+        CHECK(la.session.current < MESH_NO_SLOT && la.session.confirmed == 1);
+        CHECK(lb.session.current < MESH_NO_SLOT);
+
+        /* Exchange DATA over the relay first. */
+        memcpy(msg, "relayed payload A->B", 20);
+        CHECK(mesh_link_send(&la, out, sizeof out, &n, msg, 20, now) ==
+              MESH_OK);
+        CHECK(mesh_relay_forward_wrap(wire, sizeof wire, &wlen, pb.self_circuit,
+                                      out, n) == MESH_OK);
+        CHECK(mesh_relay_receive(&relay, slots, 8, 2, wire, wlen, p_ra, l_ra,
+                                 r_out, &r_len, r_dst, &r_dst_len,
+                                 now) == MESH_OK);
+        CHECK(mesh_relay_forward_unwrap(r_out, r_len, cid, &ioff, &ilen) ==
+              MESH_OK);
+        CHECK(mesh_hub_receive(&nb, &lb, 1, pool_b, 4, 2, r_out + ioff, ilen,
+                               rel_ba, l_rel_ba, pt, sizeof pt, &pt_len, reply,
+                               &reply_len, &event, &which, now) == MESH_OK);
+        CHECK(event == MESH_LINK_DATA && pt_len == 20 &&
+              memcmp(pt, "relayed payload A->B", 20) == 0);
+
+        /* Upgrade from the relayed route to the discovered direct UDP route via
+           PATH_CHALLENGE / PATH_RESPONSE! */
+        CHECK(mesh_link_probe_path(&la, dir_ab, l_dir_ab, now) == MESH_OK);
+        for (int round = 0; round < 4; round++) {
+            while (mesh_link_poll_to(&la, out, &n, tx, &tx_len, now) ==
+                   MESH_OK) {
+                CHECK(tx_len == l_dir_ab && memcmp(tx, dir_ab, l_dir_ab) == 0);
+                CHECK(mesh_hub_receive(&nb, &lb, 1, pool_b, 4, 2, out, n,
+                                       dir_ba, l_dir_ba, pt, sizeof pt, &pt_len,
+                                       reply, &reply_len, &event, &which,
+                                       now) == MESH_OK);
+            }
+            while (mesh_link_poll_to(&lb, out, &n, tx, &tx_len, now) ==
+                   MESH_OK) {
+                CHECK(tx_len == l_dir_ba && memcmp(tx, dir_ba, l_dir_ba) == 0);
+                CHECK(mesh_hub_receive(&na, &la, 1, pool_a, 4, 2, out, n,
+                                       dir_ab, l_dir_ab, pt, sizeof pt, &pt_len,
+                                       reply, &reply_len, &event, &which,
+                                       now) == MESH_OK);
+            }
+        }
+        /* Both endpoints have migrated off the relay onto direct UDP! */
+        CHECK(mesh_link_route(&la, tx, &tx_len) == MESH_OK &&
+              tx_len == l_dir_ab && memcmp(tx, dir_ab, l_dir_ab) == 0);
+        CHECK(mesh_link_route(&lb, tx, &tx_len) == MESH_OK &&
+              tx_len == l_dir_ba && memcmp(tx, dir_ba, l_dir_ba) == 0);
+
+        mesh_link_wipe(&la);
+        mesh_link_wipe(&lb);
+    }
+}
+
 int main(void)
 {
     test_derive();
@@ -2018,6 +2362,7 @@ int main(void)
     test_link();
     test_hub();
     test_path_validation();
+    test_relay();
     printf("%u checks passed\n", checks);
     return 0;
 }

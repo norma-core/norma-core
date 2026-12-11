@@ -2259,6 +2259,257 @@ mesh_status mesh_hub_receive(mesh_node *n, mesh_link *links, uint32_t count,
                              uint8_t *reply, uint32_t *reply_len,
                              uint8_t *event, uint32_t *which, uint64_t now);
 
+/* ------------------------------------------------ untrusted relay & peers */
+
+/* Layer-2 UDP relay and reflexive endpoint discovery ("MRY\0"). The relay
+   holds no signing or session keys: it checks return-routability with cookies,
+   assigns 16-byte circuit ids in a non-evicting table capped per client IP,
+   reports live candidate circuits and reflexive UDP addresses, and forwards
+   opaque "MR1\0" datagrams inside a 24-byte header that keeps every fragment
+   within MESH_UDP_CAP (24 + 1172 = 1196 <= 1200). */
+
+#define MESH_RELAY_KIND_HELLO 1u
+#define MESH_RELAY_KIND_CHALLENGE 2u
+#define MESH_RELAY_KIND_BIND 3u
+#define MESH_RELAY_KIND_PEERS 4u
+#define MESH_RELAY_KIND_FORWARD 5u
+
+#define MESH_RELAY_CIRCUIT_SIZE 16u
+#define MESH_RELAY_NONCE_SIZE 16u
+#define MESH_RELAY_HELLO_SIZE 128u
+#define MESH_RELAY_BIND_SIZE 176u
+#define MESH_RELAY_PEERS_HEADER_SIZE 112u
+#define MESH_RELAY_CANDIDATE_SIZE 40u
+#define MESH_RELAY_MAX_CANDIDATES 4u
+#define MESH_RELAY_PEERS_MAX_SIZE 272u
+#define MESH_RELAY_FORWARD_HEADER_SIZE 24u
+#define MESH_RELAY_MAX_INNER 1176u
+#define MESH_RELAY_TTL_MS 30000u
+#define MESH_RELAY_MAX_SLOTS 65536u
+#define MESH_RELAY_NO_SLOT 0xffffffffu
+
+typedef struct {
+    uint8_t circuit_id[MESH_RELAY_CIRCUIT_SIZE];
+    uint8_t family;
+    uint8_t ip[16];
+    uint16_t port;
+} mesh_relay_candidate;
+
+typedef struct {
+    uint8_t nonce[MESH_RELAY_NONCE_SIZE];
+    uint8_t self_circuit[MESH_RELAY_CIRCUIT_SIZE];
+    uint8_t self_family;
+    uint8_t self_ip[16];
+    uint16_t self_port;
+    uint8_t peer_id[MESH_ID_SIZE];
+    uint8_t count;
+    mesh_relay_candidate candidates[MESH_RELAY_MAX_CANDIDATES];
+} mesh_relay_peers;
+
+typedef struct {
+    uint8_t active;
+    uint8_t family;
+    uint16_t port;
+    uint32_t path_len;
+    uint64_t expires;
+    uint8_t ip[16];
+    uint8_t circuit_id[MESH_RELAY_CIRCUIT_SIZE];
+    uint8_t node_id[MESH_ID_SIZE];
+    uint8_t path[MESH_PATH_MAX_SIZE];
+} mesh_relay_slot;
+
+typedef struct {
+    uint8_t boot_id[MESH_BOOT_ID_SIZE];
+    mesh_cookie_keys cookies;
+    mesh_bucket work;
+} mesh_relay;
+
+/*@ predicate mesh_relay_valid{L}(mesh_relay *r) =
+      \valid(r) && mesh_cookie_keys_valid(&r->cookies) &&
+      mesh_bucket_valid(&r->work);
+    predicate mesh_relay_slots_valid{L}(mesh_relay_slot *slots,
+                                        integer count) =
+      \valid(slots + (0 .. count - 1)); */
+
+/* Relay datagram kind (1..5) after checking size and "MRY\0" magic; 0 if not. */
+/*@ requires \valid_read(d + (0 .. len - 1));
+    assigns \nothing;
+    ensures \result == 0 ||
+      (1 <= \result <= 5 && 5 <= len <= MESH_UDP_CAP &&
+       d[0] == 0x4d && d[1] == 0x52 && d[2] == 0x59 && d[3] == 0 &&
+       \result == d[4]); */
+uint8_t mesh_relay_datagram_kind(const uint8_t *d, uint32_t len);
+
+/* Encodes a 128-byte HELLO request (same size as CHALLENGE: zero amplification). */
+/*@ requires \valid(out + (0 .. MESH_RELAY_HELLO_SIZE - 1));
+    requires \valid_read(node_id + (0 .. MESH_ID_SIZE - 1));
+    requires \valid_read(nonce + (0 .. MESH_RELAY_NONCE_SIZE - 1));
+    requires \separated(out + (0 .. MESH_RELAY_HELLO_SIZE - 1),
+                        node_id + (0 .. MESH_ID_SIZE - 1),
+                        nonce + (0 .. MESH_RELAY_NONCE_SIZE - 1));
+    assigns out[0 .. MESH_RELAY_HELLO_SIZE - 1];
+    ensures out[0] == 0x4d && out[1] == 0x52 && out[2] == 0x59 && out[3] == 0 &&
+      out[4] == MESH_RELAY_KIND_HELLO; */
+void mesh_relay_hello_encode(uint8_t *out, const uint8_t *node_id,
+                             const uint8_t *nonce);
+
+/*@ requires \valid_read(d + (0 .. len - 1));
+    assigns \nothing;
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures \result == MESH_OK ==> len == MESH_RELAY_HELLO_SIZE &&
+      d[4] == MESH_RELAY_KIND_HELLO; */
+mesh_status mesh_relay_hello_check(const uint8_t *d, uint32_t len);
+
+/* Checks a 128-byte CHALLENGE against the caller's node_id and bind nonce. */
+/*@ requires \valid_read(d + (0 .. len - 1));
+    requires \valid_read(node_id + (0 .. MESH_ID_SIZE - 1));
+    requires \valid_read(nonce + (0 .. MESH_RELAY_NONCE_SIZE - 1));
+    assigns \nothing;
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures \result == MESH_OK ==> len == MESH_RELAY_HELLO_SIZE &&
+      d[4] == MESH_RELAY_KIND_CHALLENGE; */
+mesh_status mesh_relay_challenge_check(const uint8_t *d, uint32_t len,
+                                       const uint8_t *node_id,
+                                       const uint8_t *nonce);
+
+/* Builds a 176-byte BIND from a verified CHALLENGE, requesting live circuits
+   and reflexive direct endpoints for `peer_id` (or all-zero to bind only). */
+/*@ requires \valid(out + (0 .. MESH_RELAY_BIND_SIZE - 1));
+    requires \valid_read(challenge + (0 .. challenge_len - 1));
+    requires \valid_read(node_id + (0 .. MESH_ID_SIZE - 1));
+    requires \valid_read(nonce + (0 .. MESH_RELAY_NONCE_SIZE - 1));
+    requires \valid_read(peer_id + (0 .. MESH_ID_SIZE - 1));
+    requires \separated(out + (0 .. MESH_RELAY_BIND_SIZE - 1),
+                        challenge + (0 .. challenge_len - 1),
+                        node_id + (0 .. MESH_ID_SIZE - 1),
+                        nonce + (0 .. MESH_RELAY_NONCE_SIZE - 1),
+                        peer_id + (0 .. MESH_ID_SIZE - 1));
+    assigns out[0 .. MESH_RELAY_BIND_SIZE - 1];
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures \result == MESH_OK ==> out[4] == MESH_RELAY_KIND_BIND; */
+mesh_status mesh_relay_bind_encode(uint8_t *out, const uint8_t *challenge,
+                                   uint32_t challenge_len,
+                                   const uint8_t *node_id,
+                                   const uint8_t *nonce,
+                                   const uint8_t *peer_id);
+
+/* Decodes a PEERS reply matching `expected_nonce`. */
+/*@ requires \valid_read(d + (0 .. len - 1));
+    requires \valid_read(expected_nonce + (0 .. MESH_RELAY_NONCE_SIZE - 1));
+    requires \valid(out);
+    requires \separated(out, d + (0 .. len - 1),
+                        expected_nonce + (0 .. MESH_RELAY_NONCE_SIZE - 1));
+    assigns *out;
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures \result == MESH_OK ==>
+      out->count <= MESH_RELAY_MAX_CANDIDATES &&
+      (out->self_family == 4 || out->self_family == 6) &&
+      out->self_port > 0 &&
+      len == MESH_RELAY_PEERS_HEADER_SIZE +
+             out->count * MESH_RELAY_CANDIDATE_SIZE; */
+mesh_status mesh_relay_peers_decode(const uint8_t *d, uint32_t len,
+                                    const uint8_t *expected_nonce,
+                                    mesh_relay_peers *out);
+
+/* Wraps an opaque "MR1\0" datagram in a 24-byte FORWARD header for `circuit_id`. */
+/*@ requires \valid(out + (0 .. cap - 1));
+    requires \valid(written);
+    requires \valid_read(circuit_id + (0 .. MESH_RELAY_CIRCUIT_SIZE - 1));
+    requires \valid_read(inner + (0 .. inner_len - 1));
+    requires \separated(out + (0 .. cap - 1), written,
+                        circuit_id + (0 .. MESH_RELAY_CIRCUIT_SIZE - 1),
+                        inner + (0 .. inner_len - 1));
+    assigns out[0 .. cap - 1], *written;
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures \result == MESH_OK ==>
+      5 <= inner_len <= MESH_RELAY_MAX_INNER &&
+      *written == MESH_RELAY_FORWARD_HEADER_SIZE + inner_len &&
+      *written <= cap && *written <= MESH_UDP_CAP;
+    ensures \result == MESH_REJECT ==> *written == \old(*written); */
+mesh_status mesh_relay_forward_wrap(uint8_t *out, uint32_t cap,
+                                    uint32_t *written,
+                                    const uint8_t *circuit_id,
+                                    const uint8_t *inner, uint32_t inner_len);
+
+/* Unwraps a FORWARD datagram, validating the inner "MR1\0" header and copying
+   the 16-byte circuit_id. The inner bytes sit at d[*inner_off .. *inner_off + *inner_len). */
+/*@ requires \valid_read(d + (0 .. len - 1));
+    requires \valid(circuit_id + (0 .. MESH_RELAY_CIRCUIT_SIZE - 1));
+    requires \valid(inner_off);
+    requires \valid(inner_len);
+    requires \separated(d + (0 .. len - 1),
+                        circuit_id + (0 .. MESH_RELAY_CIRCUIT_SIZE - 1),
+                        inner_off, inner_len);
+    assigns circuit_id[0 .. MESH_RELAY_CIRCUIT_SIZE - 1], *inner_off,
+            *inner_len;
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures \result == MESH_OK ==>
+      *inner_off == MESH_RELAY_FORWARD_HEADER_SIZE &&
+      5 <= *inner_len <= MESH_RELAY_MAX_INNER &&
+      *inner_off + *inner_len == len && len <= MESH_UDP_CAP; */
+mesh_status mesh_relay_forward_unwrap(const uint8_t *d, uint32_t len,
+                                      uint8_t *circuit_id, uint32_t *inner_off,
+                                      uint32_t *inner_len);
+
+/*@ requires \valid(r);
+    requires \valid_read(boot_id + (0 .. MESH_BOOT_ID_SIZE - 1));
+    requires \separated(r, boot_id + (0 .. MESH_BOOT_ID_SIZE - 1));
+    requires work_cap >= 1 && work_interval_ms >= 1;
+    assigns *r;
+    ensures mesh_relay_valid(r); */
+void mesh_relay_init(mesh_relay *r, const uint8_t *boot_id, uint32_t work_cap,
+                     uint64_t work_interval_ms, uint64_t now);
+
+/*@ requires slot_count <= MESH_RELAY_MAX_SLOTS;
+    requires \valid(slots + (0 .. slot_count - 1));
+    assigns slots[0 .. slot_count - 1];
+    ensures mesh_relay_slots_valid(slots, slot_count);
+    ensures \forall integer i; 0 <= i < slot_count ==>
+      slots[i].active == 0 && slots[i].path_len == 0; */
+void mesh_relay_slots_init(mesh_relay_slot *slots, uint32_t slot_count);
+
+/* Handles one "MRY\0" datagram arriving at the relay on `path`. On MESH_OK,
+   `out` holds `*out_len` bytes to send on `dst_path` (`*dst_path_len` bytes). */
+/*@ requires mesh_relay_valid(r);
+    requires slot_count <= MESH_RELAY_MAX_SLOTS;
+    requires mesh_relay_slots_valid(slots, slot_count);
+    requires 1 <= path_len <= MESH_PATH_MAX_SIZE;
+    requires \valid_read(d + (0 .. len - 1));
+    requires \valid_read(path + (0 .. path_len - 1));
+    requires \valid(out + (0 .. MESH_UDP_CAP - 1));
+    requires \valid(out_len);
+    requires \valid(dst_path + (0 .. MESH_PATH_MAX_SIZE - 1));
+    requires \valid(dst_path_len);
+    requires \separated(r, slots + (0 .. slot_count - 1),
+                        out + (0 .. MESH_UDP_CAP - 1), out_len,
+                        dst_path + (0 .. MESH_PATH_MAX_SIZE - 1),
+                        dst_path_len);
+    requires \separated(d + (0 .. len - 1), r, slots + (0 .. slot_count - 1),
+                        out + (0 .. MESH_UDP_CAP - 1), out_len,
+                        dst_path + (0 .. MESH_PATH_MAX_SIZE - 1),
+                        dst_path_len);
+    requires \separated(path + (0 .. path_len - 1), r,
+                        slots + (0 .. slot_count - 1),
+                        out + (0 .. MESH_UDP_CAP - 1), out_len,
+                        dst_path + (0 .. MESH_PATH_MAX_SIZE - 1),
+                        dst_path_len);
+    assigns *r, slots[0 .. slot_count - 1], out[0 .. MESH_UDP_CAP - 1],
+            *out_len, dst_path[0 .. MESH_PATH_MAX_SIZE - 1], *dst_path_len;
+    ensures mesh_relay_valid(r) && mesh_relay_slots_valid(slots, slot_count);
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures \result == MESH_OK ==>
+      1 <= *out_len <= MESH_UDP_CAP &&
+      1 <= *dst_path_len <= MESH_PATH_MAX_SIZE;
+    ensures \result == MESH_REJECT ==>
+      *out_len == 0 && *dst_path_len == 0; */
+mesh_status mesh_relay_receive(mesh_relay *r, mesh_relay_slot *slots,
+                               uint32_t slot_count, uint32_t per_ip,
+                               const uint8_t *d, uint32_t len,
+                               const uint8_t *path, uint32_t path_len,
+                               uint8_t *out, uint32_t *out_len,
+                               uint8_t *dst_path, uint32_t *dst_path_len,
+                               uint64_t now);
+
 #ifdef __cplusplus
 }
 #endif
