@@ -21,12 +21,14 @@ describe('a format command', () => {
     return { command, body: usbvideo.Command.decode(command.body!) };
   };
 
-  it('goes as the usbvideo driver takes one, a manual format with every field it was offered with', () => {
-    const { command, body } = sent(captureCommandPack('cam-1', { mode: 'manual', format: format() }, Uint8Array.of(9, 8)));
+  it('goes as the usbvideo driver takes one, a manual format with every field it was offered with and optional frameSkip/resizeTarget', () => {
+    const { command, body } = sent(captureCommandPack('cam-1', { mode: 'manual', format: format(), frameSkip: 2, resizeTarget: 480 }, Uint8Array.of(9, 8)));
     expect(command.type).toBe(drivers.StationCommandType.STC_USB_VIDEO_COMMAND);
     expect([...command.commandId!]).toEqual([9, 8]);
     expect(body.targetCameraUniqueId).toBe('cam-1');
     expect(body.setFormat!.mode).toBe(usbvideo.SetFormatMode.SET_FORMAT_MODE_MANUAL);
+    expect(body.setFormat!.frameSkip).toBe(2);
+    expect(body.setFormat!.resizeTarget).toBe(480);
     expect(sameCaptureFormat(captureFormatOf(body.setFormat!.format!), format())).toBe(true);
   });
 
@@ -42,7 +44,15 @@ describe('a format command', () => {
       targetCameraUniqueId: 'cam-1',
       command: { targetCameraUniqueId: 'cam-1', setFormat: { mode: usbvideo.SetFormatMode.SET_FORMAT_MODE_NONE } },
     })).finish();
-    expect(readCaptureCommand(copy)).toEqual({ commandId: 'ab01', camera: 'cam-1', mode: 'none', format: null, appStartId: 77n });
+    expect(readCaptureCommand(copy)).toEqual({ commandId: 'ab01', camera: 'cam-1', mode: 'none', format: null, frameSkip: null, resizeTarget: null, appStartId: 77n });
+
+    const manualCopy = usbvideo.TxEnvelope.encode(usbvideo.TxEnvelope.fromObject({
+      appStartId: 77,
+      commandId: Uint8Array.of(0xab, 0x02),
+      targetCameraUniqueId: 'cam-1',
+      command: { targetCameraUniqueId: 'cam-1', setFormat: { mode: usbvideo.SetFormatMode.SET_FORMAT_MODE_MANUAL, format: format(), frameSkip: 1, resizeTarget: 224 } },
+    })).finish();
+    expect(readCaptureCommand(manualCopy)).toMatchObject({ commandId: 'ab02', camera: 'cam-1', mode: 'manual', frameSkip: 1, resizeTarget: 224, appStartId: 77n });
   });
 });
 

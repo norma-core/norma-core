@@ -634,7 +634,9 @@ function schemaOf(method: string, methods: Methods): Schema {
         properties: {
           site: SITE,
           camera: { ...CAPTURE_CAMERA, description: `${CAPTURE_CAMERA.description as string}; may be left out where the site has one camera` },
-          format: { type: 'string', description: 'one of the camera\'s formats by its name, as `cameras_list` gives them ("MJPG 1280x720 30 fps"); "automatic" leaves the choice to the station; "none" stops the camera\'s capture until it is set again' },
+          format: { type: 'string', description: 'one of the camera\'s formats by its name, as `cameras_list` gives them ("MJPG 1280x720 30 fps"); "automatic" restores the station\'s configured format, resize target and frame skip; "none" stops the camera\'s capture until it is set again' },
+          frameSkip: { type: 'integer', minimum: 0, maximum: 0xffff_ffff, description: 'manual format only: frames to skip between kept frames (0 keeps every frame, default 0, overriding the station config)' },
+          resizeTarget: { type: 'integer', minimum: 0, maximum: 0xffff_ffff, description: 'manual format only: short-edge resize target in pixels (0 disables resizing, default 0, overriding the station config)' },
         },
         required: ['format'],
         additionalProperties: false,

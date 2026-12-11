@@ -16503,6 +16503,8 @@ export const usbvideo = $root.usbvideo = (() => {
          * @interface ISetFormatCommand
          * @property {usbvideo.SetFormatMode|null} [mode] SetFormatCommand mode
          * @property {usbvideo.ICameraFormat|null} [format] SetFormatCommand format
+         * @property {number|null} [frameSkip] SetFormatCommand frameSkip
+         * @property {number|null} [resizeTarget] SetFormatCommand resizeTarget
          */
 
         /**
@@ -16537,6 +16539,22 @@ export const usbvideo = $root.usbvideo = (() => {
         SetFormatCommand.prototype.format = null;
 
         /**
+         * SetFormatCommand frameSkip.
+         * @member {number} frameSkip
+         * @memberof usbvideo.SetFormatCommand
+         * @instance
+         */
+        SetFormatCommand.prototype.frameSkip = 0;
+
+        /**
+         * SetFormatCommand resizeTarget.
+         * @member {number} resizeTarget
+         * @memberof usbvideo.SetFormatCommand
+         * @instance
+         */
+        SetFormatCommand.prototype.resizeTarget = 0;
+
+        /**
          * Creates a new SetFormatCommand instance using the specified properties.
          * @function create
          * @memberof usbvideo.SetFormatCommand
@@ -16568,6 +16586,10 @@ export const usbvideo = $root.usbvideo = (() => {
                 writer.uint32(/* id 1, wireType 0 =*/8).int32(message.mode);
             if (message.format != null && Object.hasOwnProperty.call(message, "format"))
                 $root.usbvideo.CameraFormat.encode(message.format, writer.uint32(/* id 2, wireType 2 =*/18).fork(), q + 1).ldelim();
+            if (message.frameSkip != null && Object.hasOwnProperty.call(message, "frameSkip"))
+                writer.uint32(/* id 3, wireType 0 =*/24).uint32(message.frameSkip);
+            if (message.resizeTarget != null && Object.hasOwnProperty.call(message, "resizeTarget"))
+                writer.uint32(/* id 4, wireType 0 =*/32).uint32(message.resizeTarget);
             return writer;
         };
 
@@ -16624,6 +16646,14 @@ export const usbvideo = $root.usbvideo = (() => {
                     }
                 case 2: {
                         message.format = $root.usbvideo.CameraFormat.decode(reader, reader.uint32(), undefined, long + 1);
+                        break;
+                    }
+                case 3: {
+                        message.frameSkip = reader.uint32();
+                        break;
+                    }
+                case 4: {
+                        message.resizeTarget = reader.uint32();
                         break;
                     }
                 default:
@@ -16684,6 +16714,12 @@ export const usbvideo = $root.usbvideo = (() => {
                 if (error)
                     return "format." + error;
             }
+            if (message.frameSkip != null && Object.hasOwnProperty.call(message, "frameSkip"))
+                if (!$util.isInteger(message.frameSkip))
+                    return "frameSkip: integer expected";
+            if (message.resizeTarget != null && Object.hasOwnProperty.call(message, "resizeTarget"))
+                if (!$util.isInteger(message.resizeTarget))
+                    return "resizeTarget: integer expected";
             return null;
         };
 
@@ -16730,6 +16766,10 @@ export const usbvideo = $root.usbvideo = (() => {
                     throw TypeError(".usbvideo.SetFormatCommand.format: object expected");
                 message.format = $root.usbvideo.CameraFormat.fromObject(object.format, long + 1);
             }
+            if (object.frameSkip != null)
+                message.frameSkip = object.frameSkip >>> 0;
+            if (object.resizeTarget != null)
+                message.resizeTarget = object.resizeTarget >>> 0;
             return message;
         };
 
@@ -16753,11 +16793,17 @@ export const usbvideo = $root.usbvideo = (() => {
             if (options.defaults) {
                 object.mode = options.enums === String ? "SET_FORMAT_MODE_AUTO" : 0;
                 object.format = null;
+                object.frameSkip = 0;
+                object.resizeTarget = 0;
             }
             if (message.mode != null && Object.hasOwnProperty.call(message, "mode"))
                 object.mode = options.enums === String ? $root.usbvideo.SetFormatMode[message.mode] === undefined ? message.mode : $root.usbvideo.SetFormatMode[message.mode] : message.mode;
             if (message.format != null && Object.hasOwnProperty.call(message, "format"))
                 object.format = $root.usbvideo.CameraFormat.toObject(message.format, options, q + 1);
+            if (message.frameSkip != null && Object.hasOwnProperty.call(message, "frameSkip"))
+                object.frameSkip = message.frameSkip;
+            if (message.resizeTarget != null && Object.hasOwnProperty.call(message, "resizeTarget"))
+                object.resizeTarget = message.resizeTarget;
             return object;
         };
 

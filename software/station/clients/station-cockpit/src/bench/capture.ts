@@ -76,6 +76,8 @@ export type CommandOutcome = 'success' | 'rejected' | 'failed';
 export interface LastFormatCommand {
   mode: CaptureMode;
   format: string | null;
+  frameSkip: number | null;
+  resizeTarget: number | null;
   outcome: CommandOutcome;
   error: string | null;
 }
@@ -263,6 +265,8 @@ export function foldCaptureEvents(events: readonly CaptureEntry[], run: string |
           cam.asked = {
             mode,
             format: event.command?.format ? formatNamed(cam.offered, event.command.format) : null,
+            frameSkip: event.command?.frameSkip ?? null,
+            resizeTarget: event.command?.resizeTarget ?? null,
             outcome: 'success',
             error: null,
           };
@@ -290,6 +294,8 @@ export function foldCaptureEvents(events: readonly CaptureEntry[], run: string |
           cam.asked = {
             mode,
             format: event.command?.format ? formatNamed(cam.offered, event.command.format) : null,
+            frameSkip: event.command?.frameSkip ?? null,
+            resizeTarget: event.command?.resizeTarget ?? null,
             outcome: event.kind === 'command_rejected' ? 'rejected' : 'failed',
             error: event.error || null,
           };
@@ -434,8 +440,8 @@ export async function readStationCaptures(station: Pick<CaptureStation, 'facts' 
   return { rxQueue: hasControl ? rxQueue : null, hasControl, cameras: captures };
 }
 
-/** What a camera is asked to capture with: the station's own choice, one format it offers, or nothing. */
-export type CaptureWanted = { mode: 'automatic' | 'none' } | { mode: 'manual'; format: OfferedFormat };
+/** What a camera is asked to capture with: the station's own choice, one format it offers (with optional manual frameSkip/resizeTarget), or nothing. */
+export type CaptureWanted = { mode: 'automatic' | 'none' } | { mode: 'manual'; format: OfferedFormat; frameSkip?: number; resizeTarget?: number };
 
 export interface CaptureSet {
   /** The camera's unique id, as the command named it. */
@@ -523,7 +529,15 @@ export async function setCapture(
   try {
     await station.enqueue(
       besideCamera(rxQueue, 'commands'),
-      [captureCommandPack(uniqueId, wanted.mode === 'manual' ? { mode: 'manual', format: wanted.format.format } : { mode: wanted.mode }, commandId)],
+      [
+        captureCommandPack(
+          uniqueId,
+          wanted.mode === 'manual'
+            ? { mode: 'manual', format: wanted.format.format, ...(wanted.frameSkip !== undefined ? { frameSkip: wanted.frameSkip } : {}), ...(wanted.resizeTarget !== undefined ? { resizeTarget: wanted.resizeTarget } : {}) }
+            : { mode: wanted.mode },
+          commandId,
+        ),
+      ],
     );
   } catch (error) {
     return refused(`the station did not take the command: ${said(error)}`);

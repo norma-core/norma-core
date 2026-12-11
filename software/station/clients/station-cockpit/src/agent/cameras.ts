@@ -118,9 +118,17 @@ function stateSaid(camera: CameraCapture): string {
 function askedSaid(camera: CameraCapture): string {
   const asked = camera.asked;
   if (!asked) {
-    return 'none in the station\'s present run: it chooses the format itself';
+    return "none in the station's present run: it chooses the format itself";
   }
-  const target = asked.mode === 'manual' ? `${asked.format ?? 'a format'}` : asked.mode === 'automatic' ? "automatic, the station's own choice" : 'none, which stops its capture';
+  const extras =
+    asked.mode === 'manual'
+      ? [
+          ...(asked.frameSkip ? [`frameSkip ${asked.frameSkip}`] : []),
+          ...(asked.resizeTarget ? [`resizeTarget ${asked.resizeTarget}`] : []),
+        ]
+      : [];
+  const suffix = extras.length > 0 ? ` (${extras.join(', ')})` : '';
+  const target = asked.mode === 'manual' ? `${asked.format ?? 'a format'}${suffix}` : asked.mode === 'automatic' ? "automatic, the station's own choice" : 'none, which stops its capture';
   if (asked.outcome === 'success') {
     return target;
   }
@@ -221,13 +229,23 @@ async function listCameras(world: World, params: unknown, site?: string): Promis
   return ok({ words: [...said, troubles].join('\n'), wrong });
 }
 
-const FORMAT_FIELDS = ['camera', 'format'] as const;
-const FORMAT_FORM = '"format" is "automatic" (the station\'s own choice), "none" (no capture), or one of the camera\'s formats by its name, as cameras.list gives them';
+const FORMAT_FIELDS = ['camera', 'format', 'frameSkip', 'resizeTarget'] as const;
+const FORMAT_FORM = '"format" is "automatic" (the station\'s own choice and config), "none" (no capture), or one of the camera\'s formats by its name, as cameras.list gives them';
+
+function nonNegativeUint32(name: string, value: unknown): number | string | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 0xffff_ffff) {
+    return `"${name}" must be a non-negative integer`;
+  }
+  return value;
+}
 
 /** What a call asks, from its parameters; or what is wrong with them, in words. */
-function formatAsked(params: unknown): { camera?: unknown; format: string } | string {
+function formatAsked(params: unknown): { camera?: unknown; format: string; frameSkip?: number; resizeTarget?: number } | string {
   if (typeof params !== 'object' || params === null || Array.isArray(params)) {
-    return `cameras.format takes { "camera"?, "format" }: ${FORMAT_FORM}`;
+    return `cameras.format takes { "camera"?, "format", "frameSkip"?, "resizeTarget"? }: ${FORMAT_FORM}`;
   }
   const asked = params as Record<string, unknown>;
   const unknown = Object.keys(asked).filter((field) => !(FORMAT_FIELDS as readonly string[]).includes(field));
@@ -239,11 +257,28 @@ function formatAsked(params: unknown): { camera?: unknown; format: string } | st
   if (typeof asked.format !== 'string' || asked.format.trim() === '') {
     return FORMAT_FORM;
   }
-  return { camera: asked.camera, format: asked.format.trim() };
+  const frameSkip = nonNegativeUint32('frameSkip', asked.frameSkip);
+  if (typeof frameSkip === 'string') {
+    return frameSkip;
+  }
+  const resizeTarget = nonNegativeUint32('resizeTarget', asked.resizeTarget);
+  if (typeof resizeTarget === 'string') {
+    return resizeTarget;
+  }
+  const format = asked.format.trim();
+  if ((format === 'automatic' || format === 'none') && (frameSkip !== undefined || resizeTarget !== undefined)) {
+    return `"frameSkip" and "resizeTarget" apply only to a manual format; "${format}" ${format === 'automatic' ? 'restores the station\'s configured settings' : 'stops capture'}`;
+  }
+  return {
+    camera: asked.camera,
+    format,
+    ...(frameSkip !== undefined ? { frameSkip } : {}),
+    ...(resizeTarget !== undefined ? { resizeTarget } : {}),
+  };
 }
 
 /** What a format's name asks of a camera: one of the two words, or one of the formats it offers, exactly or failing that without regard to case. */
-function wantedOf(camera: Listed, name: string, called: string): CaptureWanted | string {
+function wantedOf(camera: Listed, name: string, called: string, frameSkip?: number, resizeTarget?: number): CaptureWanted | string {
   if (name === 'automatic' || name === 'none') {
     return { mode: name };
   }
@@ -251,7 +286,12 @@ function wantedOf(camera: Listed, name: string, called: string): CaptureWanted |
   const lower = name.toLowerCase();
   const found = offered.find((one) => one.name === name) ?? offered.find((one) => one.name.toLowerCase() === lower);
   if (found) {
-    return { mode: 'manual', format: found };
+    return {
+      mode: 'manual',
+      format: found,
+      ...(frameSkip !== undefined ? { frameSkip } : {}),
+      ...(resizeTarget !== undefined ? { resizeTarget } : {}),
+    };
   }
   const hint = lower === 'auto' ? '; the station\'s own choice is "automatic"' : lower === 'off' || lower === 'disabled' ? '; no capture is "none"' : '';
   return offered.length === 0
@@ -282,7 +322,7 @@ async function setFormat(world: World, params: unknown, site?: string, timing?: 
   }
   const camera = found.camera;
   const called = nameOf(camera, cameras);
-  const wanted = wantedOf(camera, asked.format, called);
+  const wanted = wantedOf(camera, asked.format, called, asked.frameSkip, asked.resizeTarget);
   if (typeof wanted === 'string') {
     return fail(wanted);
   }
@@ -330,6 +370,7 @@ async function setFormat(world: World, params: unknown, site?: string, timing?: 
       camera: called,
       uniqueId: set.camera,
       asked: wanted.mode === 'manual' ? wanted.format.name : wanted.mode,
+      ...(wanted.mode === 'manual' ? { frameSkip: wanted.frameSkip ?? 0, resizeTarget: wanted.resizeTarget ?? 0 } : {}),
       capturing: set.capturing,
       format,
       frame: set.frame,

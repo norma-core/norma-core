@@ -34,7 +34,7 @@ export interface CaptureFormat {
 /** Which format a camera is to capture with: the station's own choice, one said, or none, which stops its capture. */
 export type CaptureMode = 'automatic' | 'manual' | 'none';
 
-export type CaptureAsked = { mode: 'automatic' | 'none' } | { mode: 'manual'; format: CaptureFormat };
+export type CaptureAsked = { mode: 'automatic' | 'none' } | { mode: 'manual'; format: CaptureFormat; frameSkip?: number; resizeTarget?: number };
 
 /** The station's `FPS_EPSILON`: two rates this close are one to it. */
 const SAME_RATE = 0.05;
@@ -80,7 +80,16 @@ const MODES: Record<CaptureMode, usbvideo.SetFormatMode> = {
 export function captureCommandPack(cameraUniqueId: string, asked: CaptureAsked, commandId: Uint8Array): Uint8Array {
   const body = usbvideo.Command.encode({
     targetCameraUniqueId: cameraUniqueId,
-    setFormat: { mode: MODES[asked.mode], ...(asked.mode === 'manual' ? { format: asked.format } : {}) },
+    setFormat: {
+      mode: MODES[asked.mode],
+      ...(asked.mode === 'manual'
+        ? {
+            format: asked.format,
+            ...(asked.frameSkip !== undefined ? { frameSkip: asked.frameSkip } : {}),
+            ...(asked.resizeTarget !== undefined ? { resizeTarget: asked.resizeTarget } : {}),
+          }
+        : {}),
+    },
   }).finish();
   const pack = commands.StationCommandsPack.encode({
     commands: [{ commandId, type: drivers.StationCommandType.STC_USB_VIDEO_COMMAND, body }],
@@ -99,6 +108,10 @@ export interface CaptureCommandTaken {
   /** What it asks; null for a command that sets no format. */
   mode: CaptureMode | null;
   format: CaptureFormat | null;
+  /** Manual frame-skip override (0 keeps every frame); null for non-manual modes. */
+  frameSkip: number | null;
+  /** Manual resize-target override (0 disables resizing); null for non-manual modes. */
+  resizeTarget: number | null;
   /** The run of the station that took it. */
   appStartId: bigint | null;
 }
@@ -111,6 +124,8 @@ function captureCommandOf(envelope: usbvideo.ITxEnvelope): CaptureCommandTaken {
     camera: (envelope.targetCameraUniqueId || envelope.command?.targetCameraUniqueId || '').trim(),
     mode,
     format: mode === 'manual' && set?.format ? captureFormatOf(set.format) : null,
+    frameSkip: mode === 'manual' ? (set?.frameSkip ?? 0) : null,
+    resizeTarget: mode === 'manual' ? (set?.resizeTarget ?? 0) : null,
     appStartId: longToBigint(envelope.appStartId),
   };
 }

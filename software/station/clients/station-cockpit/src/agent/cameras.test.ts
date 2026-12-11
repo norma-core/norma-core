@@ -310,8 +310,32 @@ describe('cameras.format', () => {
     expect(refusal(await cameraCall('cameras.format', { format: 'MJPG 1920x1080 30 fps' }, world, undefined, QUICK))).toBe(
       'Camera 1 offers no format "MJPG 1920x1080 30 fps"; it offers MJPG 1280x720 30 fps, MJPG 640x480 30 fps, and takes "automatic" and "none"',
     );
-    expect(refusal(await cameraCall('cameras.format', { width: 640, height: 480 }, world, undefined, QUICK))).toContain('cameras.format takes "camera", "format"; not "width", "height"');
+    expect(refusal(await cameraCall('cameras.format', { width: 640, height: 480 }, world, undefined, QUICK))).toContain('cameras.format takes "camera", "format", "frameSkip", "resizeTarget"; not "width", "height"');
     expect(station.sent).toEqual([]);
+  });
+
+  it('encodes manual frameSkip and resizeTarget on SetFormatCommand, defaults them to 0, and validates them', async () => {
+    const station = stationOf([HD, VGA], true);
+    const world = worldOf([siteOf('bench-a', station)]);
+    expect(refusal(await cameraCall('cameras.format', { format: 'MJPG 640x480 30 fps', frameSkip: -1 }, world, undefined, QUICK))).toContain('"frameSkip" must be a non-negative integer');
+    expect(refusal(await cameraCall('cameras.format', { format: 'MJPG 640x480 30 fps', resizeTarget: 1.5 }, world, undefined, QUICK))).toContain('"resizeTarget" must be a non-negative integer');
+    expect(refusal(await cameraCall('cameras.format', { format: 'automatic', frameSkip: 1 }, world, undefined, QUICK))).toContain('"frameSkip" and "resizeTarget" apply only to a manual format');
+    expect(refusal(await cameraCall('cameras.format', { format: 'none', resizeTarget: 480 }, world, undefined, QUICK))).toContain('"frameSkip" and "resizeTarget" apply only to a manual format');
+    expect(station.sent).toEqual([]);
+
+    const set = result(await cameraCall('cameras.format', { format: 'MJPG 640x480 30 fps', frameSkip: 2, resizeTarget: 480 }, world, undefined, QUICK));
+    expect(station.sent[0]!.setFormat).toMatchObject({ mode: usbvideo.SetFormatMode.SET_FORMAT_MODE_MANUAL, frameSkip: 2, resizeTarget: 480 });
+    expect(set).toMatchObject({ asked: 'MJPG 640x480 30 fps', frameSkip: 2, resizeTarget: 480, capturing: true });
+    const listed = result(await cameraCall('cameras.list', { detail: 'full' }, world));
+    expect(listed.sites[0].cameras[0].lastCommand).toEqual({
+      mode: 'manual',
+      format: 'MJPG 640x480 30 fps',
+      frameSkip: 2,
+      resizeTarget: 480,
+      outcome: 'success',
+      error: null,
+    });
+    expect(listed.words).toContain('MJPG 640x480 30 fps (frameSkip 2, resizeTarget 480)');
   });
 
   it('sends the format with every field offered, waits on usbvideo/rx without reading video frames, and reports the station\'s answer', async () => {
@@ -326,7 +350,7 @@ describe('cameras.format', () => {
     expect(station.sent[0]!.setFormat!.mode).toBe(usbvideo.SetFormatMode.SET_FORMAT_MODE_MANUAL);
     expect(station.sent[0]!.setFormat!.format).toMatchObject({ fourcc: MJPG, index: 1, width: 640, height: 480, framesPerSecond: 30, frameIndex: 1 });
     expect([...station.sent[0]!.setFormat!.format!.guid!]).toEqual([7, 7]);
-    expect(set).toMatchObject({ site: 'bench-a', camera: 'Camera 1', uniqueId: UNIQUE, asked: 'MJPG 640x480 30 fps', capturing: true, format: 'MJPG 640x480 30 fps', frame: { width: 640, height: 480 }, asAsked: true });
+    expect(set).toMatchObject({ site: 'bench-a', camera: 'Camera 1', uniqueId: UNIQUE, asked: 'MJPG 640x480 30 fps', frameSkip: 0, resizeTarget: 0, capturing: true, format: 'MJPG 640x480 30 fps', frame: { width: 640, height: 480 }, asAsked: true });
     expect(set.words).toBe('Camera 1 captures with MJPG 640x480 30 fps.');
     expect(set.receipt.changed).toEqual([{ site: 'bench-a', camera: 'Camera 1', said: 'the station started its capture again with MJPG 640x480 30 fps' }]);
     expect(set.waited.entries).toBeGreaterThan(0);
@@ -370,7 +394,7 @@ describe('cameras.format', () => {
       recorded: false,
       state: 'stopped',
       disabled: true,
-      lastCommand: { mode: 'none', format: null, outcome: 'success', error: null },
+      lastCommand: { mode: 'none', format: null, frameSkip: null, resizeTarget: null, outcome: 'success', error: null },
     });
     expect(listed.words).toContain('disabled by a format command');
 
