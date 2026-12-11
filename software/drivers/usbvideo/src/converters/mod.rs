@@ -63,6 +63,7 @@ pub fn convert_frame_to_rgb(
             FourCCFormat::Yuv2 => yuv2::convert_yuv2_to_rgb(width, height, data),
             FourCCFormat::Yuv420 => yuv420::convert_yuv420_to_rgb(width, height, data),
             FourCCFormat::Yuv420v => yuv420v::convert_420v_to_rgb(width, height, data),
+            FourCCFormat::Nv21 => yuv420v::convert_nv21_to_rgb(width, height, data),
             FourCCFormat::Rgb => rgb::convert_rgb_to_rgb(width, height, format, data),
             FourCCFormat::Bgr => rgb::convert_rgb_to_rgb(width, height, format, data),
             FourCCFormat::Rgba => rgb::convert_rgb_to_rgb(width, height, format, data),
@@ -122,6 +123,11 @@ mod tests {
             FourCCFormat::from_fourcc(b"420v"),
             Some(FourCCFormat::Yuv420v)
         );
+        assert_eq!(
+            FourCCFormat::from_fourcc(b"NV12"),
+            Some(FourCCFormat::Yuv420v)
+        );
+        assert_eq!(FourCCFormat::from_fourcc(b"NV21"), Some(FourCCFormat::Nv21));
         assert_eq!(
             FourCCFormat::from_fourcc(b"I420"),
             Some(FourCCFormat::Yuv420)

@@ -167,15 +167,15 @@ impl CaptureSession {
 
             match self.map_frame(&completed) {
                 Ok(frame) => {
-                    self.requeue_request(completed.request_ptr).await?;
+                    self.requeue_request(completed.request_ptr)?;
                     return Ok(frame);
                 }
                 Err(Ov5647Error::FrameInvalid(_)) => {
-                    self.requeue_request(completed.request_ptr).await?;
+                    self.requeue_request(completed.request_ptr)?;
                     continue;
                 }
                 Err(err) => {
-                    self.requeue_request(completed.request_ptr).await?;
+                    self.requeue_request(completed.request_ptr)?;
                     return Err(err);
                 }
             }
@@ -368,7 +368,7 @@ impl CaptureSession {
         Ok(())
     }
 
-    async fn requeue_request(&self, request_ptr: *mut ffi::lc_request_t) -> Result<()> {
+    fn requeue_request(&self, request_ptr: *mut ffi::lc_request_t) -> Result<()> {
         if !self.inner.running.load(Ordering::SeqCst) {
             return Ok(());
         }

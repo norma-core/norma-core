@@ -44,12 +44,21 @@ struct ActiveCamera {
     formats: Vec<CameraFormat>,
 }
 
+struct CapturingGuard(Arc<AtomicBool>);
+
+impl Drop for CapturingGuard {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Release);
+    }
+}
+
 struct Ov5647Driver {
     queue_id: String,
     config_width: u32,
     config_height: u32,
     config_fps: u32,
     stopped: Arc<AtomicBool>,
+    capturing: Arc<AtomicBool>,
     active: Mutex<Option<ActiveCamera>>,
 }
 
@@ -61,6 +70,7 @@ impl Ov5647Driver {
             config_height,
             config_fps: config_fps.max(1),
             stopped: Arc::new(AtomicBool::new(false)),
+            capturing: Arc::new(AtomicBool::new(false)),
             active: Mutex::new(None),
         }
     }
@@ -100,8 +110,35 @@ impl USBCameraDriver for Ov5647Driver {
         if self.stopped.load(Ordering::Acquire) {
             return Vec::new();
         }
-        if let Some(info) = self.active.lock().as_ref().map(|a| a.info.clone()) {
-            return vec![info];
+
+        let cached = self
+            .active
+            .lock()
+            .as_ref()
+            .map(|a| (a.camera.clone(), a.info.clone()));
+        if let Some((cam, info)) = cached {
+            if self.capturing.load(Ordering::Acquire) || cam.is_connected().await {
+                return vec![info];
+            }
+            log::info!(
+                "OV5647 camera no longer connected during discovery (id={})",
+                info.unique_id
+            );
+            let removed = {
+                let mut guard = self.active.lock();
+                if guard
+                    .as_ref()
+                    .is_some_and(|a| a.info.unique_id == info.unique_id)
+                {
+                    guard.take()
+                } else {
+                    None
+                }
+            };
+            if let Some(active) = removed {
+                tokio::task::spawn_blocking(move || drop(active));
+            }
+            return Vec::new();
         }
 
         let camera = match Ov5647Camera::open().await {
@@ -206,6 +243,12 @@ impl USBCameraDriver for Ov5647Driver {
                 .then_with(|| a.index.cmp(&b.index))
         });
 
+        // AUTO mode paces capture at the configured frames-per-second rather than
+        // libcamera's per-resolution sensor estimate.
+        for candidate in &mut candidates {
+            candidate.frames_per_second = self.config_fps as f32;
+        }
+
         FormatSelection {
             formats: candidates,
             requested_formats_unavailable: false,
@@ -249,7 +292,9 @@ impl USBCameraDriver for Ov5647Driver {
             };
         };
 
-        let pacing_fps = match tracker.format_control_mode(&camera.unique_id) {
+        let mode = tracker.format_control_mode(&camera.unique_id);
+        let is_manual = matches!(mode, FormatControlMode::Manual { .. });
+        let pacing_fps = match mode {
             FormatControlMode::Auto => self.config_fps as f64,
             FormatControlMode::Manual { .. } => {
                 if format.frames_per_second > 0.0 {
@@ -265,6 +310,9 @@ impl USBCameraDriver for Ov5647Driver {
                 };
             }
         };
+
+        self.capturing.store(true, Ordering::Release);
+        let _capturing_guard = CapturingGuard(self.capturing.clone());
 
         let config = CaptureConfig {
             width: format.width,
@@ -285,13 +333,65 @@ impl USBCameraDriver for Ov5647Driver {
             }
         };
 
+        let negotiated_width = session.width();
+        let negotiated_height = session.height();
+        let negotiated_pixel_format = session.pixel_format();
+        let format_changed = negotiated_width != format.width
+            || negotiated_height != format.height
+            || negotiated_pixel_format != pixel_format;
+
+        if format_changed {
+            if is_manual {
+                let msg = format!(
+                    "camera negotiated {}x{} {:?} instead of requested {}x{} {:?}",
+                    negotiated_width,
+                    negotiated_height,
+                    negotiated_pixel_format,
+                    format.width,
+                    format.height,
+                    pixel_format
+                );
+                log::warn!("OV5647 rejecting manual format adjustment: {}", msg);
+                let _ = session.stop().await;
+                return CaptureResult {
+                    has_frames: false,
+                    error_message: Some(msg),
+                };
+            }
+
+            if pixel_format_to_fourcc_format(negotiated_pixel_format).is_none() {
+                let msg = format!(
+                    "camera negotiated unsupported pixel format {:?}",
+                    negotiated_pixel_format
+                );
+                log::warn!("OV5647 {}", msg);
+                let _ = session.stop().await;
+                return CaptureResult {
+                    has_frames: false,
+                    error_message: Some(msg),
+                };
+            }
+
+            let negotiated = CameraFormat {
+                fourcc: fourcc_to_u32(pixel_format_to_fourcc(negotiated_pixel_format)),
+                index: format.index,
+                width: negotiated_width,
+                height: negotiated_height,
+                frames_per_second: pacing_fps as f32,
+                ..Default::default()
+            };
+            tracker
+                .update_active_format(queue_id, camera, format_revision, negotiated)
+                .await;
+        }
+
         log::info!(
             "OV5647 capture session started (id={}, width={}, height={}, pacing_fps={:.1}, format={:?})",
             camera.unique_id,
-            session.width(),
-            session.height(),
+            negotiated_width,
+            negotiated_height,
             pacing_fps,
-            session.pixel_format()
+            negotiated_pixel_format
         );
 
         let frame_interval = Duration::from_secs_f64(1.0 / pacing_fps);
@@ -366,6 +466,15 @@ impl USBCameraDriver for Ov5647Driver {
                 }
                 Err(Ov5647Error::CaptureTimeout(_)) => {
                     if last_frame_at.elapsed() >= FRAME_TIMEOUT {
+                        if !has_frames {
+                            let msg = format!(
+                                "timed out waiting for first frame after {}s",
+                                FRAME_TIMEOUT.as_secs()
+                            );
+                            log::error!("OV5647 {}", msg);
+                            error_message = Some(msg);
+                            break;
+                        }
                         log::warn!("OV5647 capture timeout");
                         last_frame_at = Instant::now();
                     }
@@ -468,6 +577,9 @@ fn pack_raw_frame(image: &CapturedImage) -> Option<(FourCCFormat, Bytes)> {
     let fourcc = pixel_format_to_fourcc_format(image.format)?;
     let packed = match image.format {
         PixelFormat::Yuv420 => packed_i420(&image.data, image.width, image.height, image.stride),
+        PixelFormat::Nv12 | PixelFormat::Nv21 => {
+            packed_semi_planar(&image.data, image.width, image.height, image.stride)
+        }
         PixelFormat::Yuyv => packed_rows(&image.data, image.width, image.height, image.stride, 2),
         PixelFormat::Rgb888 | PixelFormat::Bgr888 => {
             packed_rows(&image.data, image.width, image.height, image.stride, 3)
@@ -478,20 +590,43 @@ fn pack_raw_frame(image: &CapturedImage) -> Option<(FourCCFormat, Bytes)> {
     Some((fourcc, packed))
 }
 
+/// Maps libcamera's pixel format to the memory-order `FourCCFormat` expected by
+/// `usbvideo::converters`. Note that libcamera follows DRM little-endian naming,
+/// so `formats::RGB888` stores `[B, G, R]` bytes in memory and `formats::BGR888`
+/// stores `[R, G, B]` bytes in memory.
 fn pixel_format_to_fourcc_format(format: PixelFormat) -> Option<FourCCFormat> {
     match format {
         PixelFormat::Yuv420 => Some(FourCCFormat::Yuv420),
+        PixelFormat::Nv12 => Some(FourCCFormat::Yuv420v),
+        PixelFormat::Nv21 => Some(FourCCFormat::Nv21),
         PixelFormat::Yuyv => Some(FourCCFormat::Yuv2),
-        PixelFormat::Rgb888 => Some(FourCCFormat::Rgb),
-        PixelFormat::Bgr888 => Some(FourCCFormat::Bgr),
+        PixelFormat::Rgb888 => Some(FourCCFormat::Bgr),
+        PixelFormat::Bgr888 => Some(FourCCFormat::Rgb),
         PixelFormat::Mjpeg => Some(FourCCFormat::Mjpeg),
         _ => None,
+    }
+}
+
+fn pixel_format_to_fourcc(format: PixelFormat) -> &'static str {
+    match format {
+        PixelFormat::Rgb888 => "RGB3",
+        PixelFormat::Bgr888 => "BGR3",
+        PixelFormat::Yuyv => "YUYV",
+        PixelFormat::Yvyu => "YVYU",
+        PixelFormat::Uyvy => "UYVY",
+        PixelFormat::Nv12 => "NV12",
+        PixelFormat::Nv21 => "NV21",
+        PixelFormat::Yuv420 => "I420",
+        PixelFormat::Mjpeg => "MJPG",
+        PixelFormat::Unknown => "????",
     }
 }
 
 fn fourcc_to_pixel_format(fourcc: u32) -> Option<PixelFormat> {
     match &fourcc.to_be_bytes() {
         b"I420" => Some(PixelFormat::Yuv420),
+        b"NV12" => Some(PixelFormat::Nv12),
+        b"NV21" => Some(PixelFormat::Nv21),
         b"YUYV" | b"YUY2" => Some(PixelFormat::Yuyv),
         b"RGB3" | b"RGB " => Some(PixelFormat::Rgb888),
         b"BGR3" | b"BGR " => Some(PixelFormat::Bgr888),
@@ -511,6 +646,27 @@ fn packed_rows(data: &[u8], width: u32, height: u32, stride: u32, bpp: usize) ->
     let mut out = Vec::with_capacity(row_bytes * h);
     for row in 0..h {
         out.extend_from_slice(&data[row * stride..][..row_bytes]);
+    }
+    Bytes::from(out)
+}
+
+/// Semi-planar NV12/NV21 without the row padding libcamera adds.
+fn packed_semi_planar(data: &[u8], width: u32, height: u32, stride: u32) -> Bytes {
+    let (w, h, stride) = (width as usize, height as usize, stride as usize);
+    let uv_h = h.div_ceil(2);
+    let uv_row_bytes = w.div_ceil(2) * 2;
+    let packed_size = w * h + uv_row_bytes * uv_h;
+    let y_plane_size = stride * h;
+    let total_size = y_plane_size + stride * uv_h;
+    if stride <= w || data.len() < total_size {
+        return Bytes::copy_from_slice(&data[..data.len().min(packed_size)]);
+    }
+    let mut out = Vec::with_capacity(packed_size);
+    for row in 0..h {
+        out.extend_from_slice(&data[row * stride..][..w]);
+    }
+    for row in 0..uv_h {
+        out.extend_from_slice(&data[y_plane_size + row * stride..][..uv_row_bytes]);
     }
     Bytes::from(out)
 }
@@ -542,4 +698,107 @@ fn fourcc_to_u32(value: &str) -> u32 {
     }
 
     u32::from_be_bytes([bytes[0], bytes[1], bytes[2], bytes[3]])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rgb888_and_bgr888_preserve_red_pixel() {
+        // libcamera formats::RGB888 stores [B, G, R] bytes in memory (red = [0, 0, 255]).
+        let lc_rgb888 = CapturedImage {
+            data: vec![0, 0, 255, 0, 0, 255, 0, 0, 255, 0, 0, 255],
+            width: 2,
+            height: 2,
+            format: PixelFormat::Rgb888,
+            stride: 6,
+            timestamp_ns: 0,
+            sequence: 0,
+        };
+        let (fmt, bytes) = pack_raw_frame(&lc_rgb888).expect("RGB888 supported");
+        let converted = usbvideo::convert_frame_to_rgb(2, 2, fmt, bytes, 0).unwrap();
+        assert_eq!(&converted.rgb[..3], &[255, 0, 0]);
+
+        // libcamera formats::BGR888 stores [R, G, B] bytes in memory (red = [255, 0, 0]).
+        let lc_bgr888 = CapturedImage {
+            data: vec![255, 0, 0, 255, 0, 0, 255, 0, 0, 255, 0, 0],
+            width: 2,
+            height: 2,
+            format: PixelFormat::Bgr888,
+            stride: 6,
+            timestamp_ns: 0,
+            sequence: 0,
+        };
+        let (fmt, bytes) = pack_raw_frame(&lc_bgr888).expect("BGR888 supported");
+        let converted = usbvideo::convert_frame_to_rgb(2, 2, fmt, bytes, 0).unwrap();
+        assert_eq!(&converted.rgb[..3], &[255, 0, 0]);
+    }
+
+    #[test]
+    fn nv12_and_nv21_pack_with_stride_and_preserve_red() {
+        // 4x2 frame with stride 8 (4 bytes padding per row), pure red (Y=81, U=90, V=240).
+        let mut nv12_data = Vec::new();
+        for _ in 0..2 {
+            nv12_data.extend_from_slice(&[81, 81, 81, 81, 0, 0, 0, 0]);
+        }
+        nv12_data.extend_from_slice(&[90, 240, 90, 240, 0, 0, 0, 0]);
+        let nv12 = CapturedImage {
+            data: nv12_data,
+            width: 4,
+            height: 2,
+            format: PixelFormat::Nv12,
+            stride: 8,
+            timestamp_ns: 0,
+            sequence: 0,
+        };
+        let (fmt, bytes) = pack_raw_frame(&nv12).expect("NV12 supported");
+        let rgb = usbvideo::convert_frame_to_rgb(4, 2, fmt, bytes, 0).unwrap();
+        assert!(rgb.rgb[0] > 200 && rgb.rgb[2] < 50);
+
+        let mut nv21_data = Vec::new();
+        for _ in 0..2 {
+            nv21_data.extend_from_slice(&[81, 81, 81, 81, 0, 0, 0, 0]);
+        }
+        nv21_data.extend_from_slice(&[240, 90, 240, 90, 0, 0, 0, 0]);
+        let nv21 = CapturedImage {
+            data: nv21_data,
+            width: 4,
+            height: 2,
+            format: PixelFormat::Nv21,
+            stride: 8,
+            timestamp_ns: 0,
+            sequence: 0,
+        };
+        let (fmt, bytes) = pack_raw_frame(&nv21).expect("NV21 supported");
+        let rgb = usbvideo::convert_frame_to_rgb(4, 2, fmt, bytes, 0).unwrap();
+        assert!(rgb.rgb[0] > 200 && rgb.rgb[2] < 50);
+    }
+
+    #[test]
+    fn auto_selection_uses_configured_fps() {
+        let driver = Ov5647Driver::new("video/ov5647".to_string(), 320, 240, 30);
+        let offered = Ov5647Driver::build_offered_formats(&[
+            crate::format::CameraFormat {
+                pixel_format: PixelFormat::Yuv420,
+                width: 320,
+                height: 240,
+                estimated_fps: 90,
+                fourcc: "I420".to_string(),
+            },
+            crate::format::CameraFormat {
+                pixel_format: PixelFormat::Nv12,
+                width: 640,
+                height: 480,
+                estimated_fps: 90,
+                fourcc: "NV12".to_string(),
+            },
+        ]);
+        assert_eq!(offered.len(), 2);
+        let selected = driver.select_auto_formats(&Camera::default(), &offered, &[]);
+        assert_eq!(selected.formats.len(), 1);
+        assert_eq!(selected.formats[0].width, 320);
+        assert_eq!(selected.formats[0].height, 240);
+        assert_eq!(selected.formats[0].frames_per_second, 30.0);
+    }
 }

@@ -2614,4 +2614,108 @@ mod tests {
         normfs.close().await.unwrap();
         std::fs::remove_dir_all(dir).unwrap();
     }
+
+    struct NegotiatingDriver {
+        inner: FakeDriver,
+        negotiated: usbvideo::CameraFormat,
+    }
+
+    impl USBCameraDriver for NegotiatingDriver {
+        async fn get_available_cameras(&self) -> Vec<usbvideo::Camera> {
+            self.inner.get_available_cameras().await
+        }
+
+        async fn get_camera_formats(
+            &self,
+            camera: &usbvideo::Camera,
+        ) -> Vec<usbvideo::CameraFormat> {
+            self.inner.get_camera_formats(camera).await
+        }
+
+        async fn run_capture<T: StationEngine + Send + Sync>(
+            &self,
+            tracker: Arc<StateTracker<T>>,
+            camera: &usbvideo::Camera,
+            format: &usbvideo::CameraFormat,
+            format_revision: u64,
+            queue_id: &normfs::QueueId,
+        ) -> CaptureResult {
+            tracker
+                .update_active_format(queue_id, camera, format_revision, self.negotiated.clone())
+                .await;
+            self.inner
+                .run_capture(tracker, camera, format, format_revision, queue_id)
+                .await
+        }
+
+        async fn stop(&self) {
+            self.inner.stop().await;
+        }
+    }
+
+    #[tokio::test]
+    async fn update_active_format_publishes_negotiated_format_on_rx_and_command_success() {
+        static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
+        let dir = std::env::temp_dir().join(format!(
+            "usbvideo-negotiated-{}-{}-{}",
+            std::process::id(),
+            normfs_time::local_stamp_ns(),
+            NEXT_ID.fetch_add(1, Ordering::Relaxed),
+        ));
+        let normfs = Arc::new(
+            NormFS::new(dir.clone(), normfs::NormFsSettings::default())
+                .await
+                .unwrap(),
+        );
+        let commands_queue = normfs.resolve(station_iface::COMMANDS_QUEUE_ID);
+        normfs
+            .ensure_queue_exists_for_write(&commands_queue)
+            .await
+            .unwrap();
+        let registry = Arc::new(QueueRegistry::default());
+        let (inner, _polled, mut sessions) = FakeDriver::new(&["cam-neg"]);
+        let negotiated = usbvideo::CameraFormat {
+            fourcc: u32::from_be_bytes(*b"I420"),
+            index: 0,
+            width: 800,
+            height: 600,
+            frames_per_second: 15.0,
+            ..Default::default()
+        };
+        let manager = USBVideoManager::new(
+            NegotiatingDriver {
+                inner,
+                negotiated: negotiated.clone(),
+            },
+            normfs.clone(),
+            registry,
+            dir.clone(),
+            crate::USBVideoConfig::default(),
+        )
+        .await;
+
+        let _ = tokio::time::timeout(Duration::from_secs(5), sessions.recv())
+            .await
+            .unwrap()
+            .unwrap();
+
+        send_format_command_with_id(
+            &normfs,
+            Bytes::from_static(b"auto-neg"),
+            "cam-neg",
+            SetFormatMode::Auto,
+            None,
+        )
+        .await;
+        let reply = wait_for_rx_command(&normfs, b"auto-neg").await;
+        assert_eq!(reply.r#type(), RxEnvelopeType::EtCommandSuccess);
+        assert_eq!(reply.formats.len(), 1);
+        assert_eq!(reply.formats[0].width, 800);
+        assert_eq!(reply.formats[0].height, 600);
+        assert_eq!(reply.formats[0].frames_per_second, 15.0);
+
+        manager.stop().await;
+        normfs.close().await.unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 }

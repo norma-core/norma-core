@@ -605,6 +605,55 @@ impl<T: StationEngine> StateTracker<T> {
         }
     }
 
+    /// Publishes the negotiated capture format when a backend (such as libcamera)
+    /// adjusts the requested format during configuration validation in AUTO mode.
+    pub async fn update_active_format(
+        &self,
+        queue_id: &normfs::QueueId,
+        camera: &Camera,
+        format_revision: u64,
+        negotiated: CameraFormat,
+    ) {
+        self.set_pending_command_format(&camera.unique_id, format_revision, negotiated.clone());
+        let stamp = FrameStamp {
+            monotonic_stamp_ns: normfs_time::monotonic_stamp_ns(),
+            local_stamp_ns: normfs_time::local_stamp_ns(),
+            app_start_id: normfs_time::app_start_id(),
+            index: 0,
+        };
+        let inference_ptr = self.get_last_inference_id_bytes();
+        let _ = self
+            .send_envelope(
+                queue_id,
+                RxEnvelope {
+                    r#type: RxEnvelopeType::EtDeviceRecordingStart as i32,
+                    camera: Some(camera.clone()),
+                    formats: vec![negotiated.clone()],
+                    error: String::new(),
+                    frames: None,
+                    last_inference_queue_ptr: inference_ptr.clone(),
+                    command: None,
+                    session_ptr: Bytes::new(),
+                    queue_id: String::new(),
+                    stamp: Some(stamp.clone()),
+                },
+            )
+            .await;
+        self.send_rx(RxEnvelope {
+            r#type: RxEnvelopeType::EtDeviceRecordingStart as i32,
+            camera: Some(camera.clone()),
+            formats: vec![negotiated],
+            error: String::new(),
+            frames: None,
+            last_inference_queue_ptr: inference_ptr,
+            command: None,
+            session_ptr: Bytes::new(),
+            queue_id: queue_id.to_string(),
+            stamp: Some(stamp),
+        })
+        .await;
+    }
+
     pub fn take_pending_command(
         &self,
         camera_unique_id: &str,

@@ -57,6 +57,30 @@ impl Ov5647Camera {
             .map_err(|_| Ov5647Error::ConfigurationFailed("task join failed".into()))?
     }
 
+    /// Probes libcamera to check whether this camera is still present and bound.
+    /// Returns `false` if the device was disconnected or unbound.
+    pub async fn is_connected(&self) -> bool {
+        let inner = self.inner.clone();
+        tokio::task::spawn_blocking(move || Self::is_connected_sync(inner))
+            .await
+            .unwrap_or(false)
+    }
+
+    fn is_connected_sync(camera_inner: Arc<Mutex<CameraInner>>) -> bool {
+        let Ok(camera_guard) = camera_inner.lock() else {
+            return false;
+        };
+        let role = ffi::lc_stream_role_t_LC_STREAM_ROLE_STILL_CAPTURE;
+        let config_ptr = unsafe {
+            ffi::lc_camera_generate_configuration(camera_guard.camera.as_ptr(), &role, 1)
+        };
+        let Some(config_ptr) = NonNull::new(config_ptr) else {
+            return false;
+        };
+        unsafe { ffi::lc_camera_configuration_destroy(config_ptr.as_ptr()) };
+        true
+    }
+
     fn enumerate_formats_sync(
         camera_inner: Arc<Mutex<CameraInner>>,
     ) -> Result<Vec<crate::format::CameraFormat>> {

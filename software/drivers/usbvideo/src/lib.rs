@@ -23,7 +23,8 @@ pub mod pipeline;
 // Re-export resize and jpeg conversion functions
 pub use converters::mjpeg::{convert_mjpeg_to_rgb, convert_rgb_to_jpeg};
 pub use converters::{
-    FormatSelection, FourCCFormat, calculate_resize_dimensions, resize_rgb_bilinear,
+    FormatSelection, FourCCFormat, RgbFrame, calculate_resize_dimensions, convert_frame_to_rgb,
+    resize_rgb_bilinear,
 };
 
 #[cfg(target_os = "macos")]
@@ -129,7 +130,8 @@ fn parse_camera_format(value: &str) -> Result<FourCCFormat, String> {
 
     match normalized.as_str() {
         "yuy2" | "yuyv" => Ok(FourCCFormat::Yuv2),
-        "420v" => Ok(FourCCFormat::Yuv420v),
+        "420v" | "nv12" => Ok(FourCCFormat::Yuv420v),
+        "nv21" => Ok(FourCCFormat::Nv21),
         "i420" | "yv12" => Ok(FourCCFormat::Yuv420),
         "rgb" | "rgb3" => Ok(FourCCFormat::Rgb),
         "bgr" | "bgr3" => Ok(FourCCFormat::Bgr),
