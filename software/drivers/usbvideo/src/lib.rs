@@ -15,13 +15,17 @@ pub mod codec;
 mod converters;
 mod state;
 
-pub use state::StateTracker;
+pub use pipeline::VideoControlHub;
+pub use state::{FormatControlMode, StateTracker};
 
 pub mod pipeline;
 
 // Re-export resize and jpeg conversion functions
 pub use converters::mjpeg::{convert_mjpeg_to_rgb, convert_rgb_to_jpeg};
-pub use converters::{FourCCFormat, calculate_resize_dimensions, resize_rgb_bilinear};
+pub use converters::{
+    FormatSelection, FourCCFormat, RgbFrame, calculate_resize_dimensions, convert_frame_to_rgb,
+    resize_rgb_bilinear,
+};
 
 #[cfg(target_os = "macos")]
 pub mod osx;
@@ -126,7 +130,8 @@ fn parse_camera_format(value: &str) -> Result<FourCCFormat, String> {
 
     match normalized.as_str() {
         "yuy2" | "yuyv" => Ok(FourCCFormat::Yuv2),
-        "420v" => Ok(FourCCFormat::Yuv420v),
+        "420v" | "nv12" => Ok(FourCCFormat::Yuv420v),
+        "nv21" => Ok(FourCCFormat::Nv21),
         "i420" | "yv12" => Ok(FourCCFormat::Yuv420),
         "rgb" | "rgb3" => Ok(FourCCFormat::Rgb),
         "bgr" | "bgr3" => Ok(FourCCFormat::Bgr),
@@ -228,16 +233,21 @@ impl Default for USBVideoConfig {
     }
 }
 
+#[cfg(target_os = "linux")]
+use linux::CameraLinuxDriver as PlatformCameraDriver;
 #[cfg(target_os = "macos")]
+use osx::CameraMacDriver as PlatformCameraDriver;
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub async fn start_usbvideo<T: StationEngine>(
     normfs: Arc<NormFS>,
     station_engine: Arc<T>,
     base_path: PathBuf,
     config: USBVideoConfig,
-) -> Arc<pipeline::USBVideoManager<osx::CameraMacDriver>> {
+) -> Arc<pipeline::USBVideoManager<PlatformCameraDriver>> {
     Arc::new(
         pipeline::USBVideoManager::new(
-            osx::CameraMacDriver::new(),
+            PlatformCameraDriver::new(),
             normfs,
             station_engine,
             base_path,
@@ -247,20 +257,22 @@ pub async fn start_usbvideo<T: StationEngine>(
     )
 }
 
-#[cfg(target_os = "linux")]
-pub async fn start_usbvideo<T: StationEngine>(
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+pub async fn start_usbvideo_with_hub<T: StationEngine>(
     normfs: Arc<NormFS>,
     station_engine: Arc<T>,
     base_path: PathBuf,
     config: USBVideoConfig,
-) -> Arc<pipeline::USBVideoManager<linux::CameraLinuxDriver>> {
+    hub: Arc<VideoControlHub>,
+) -> Arc<pipeline::USBVideoManager<PlatformCameraDriver>> {
     Arc::new(
-        pipeline::USBVideoManager::new(
-            linux::CameraLinuxDriver::new(),
+        pipeline::USBVideoManager::new_with_hub(
+            PlatformCameraDriver::new(),
             normfs,
             station_engine,
-            base_path,
+            Some(base_path),
             config,
+            Some(hub),
         )
         .await,
     )

@@ -118,6 +118,11 @@ export class StationSession {
   readonly robots = new Map<string, RobotSample>();
   /** Increases when a robot appears. */
   robotVersion = $state(0);
+  /**
+   * Whether the station has read its arms' servos off a bus. From then on a queue of joints is what a model infers,
+   * not an arm, and is not drawn: a frame that happens to carry no reading does not bring it back.
+   */
+  private armsOnBuses = false;
 
   /**
    * The bench: what the station has on it and what each thing is taken to be,
@@ -380,6 +385,7 @@ export class StationSession {
     this.lanesAutomatic = true;
     this.robots.clear();
     this.robotVersion += 1;
+    this.armsOnBuses = false;
     this.bench.forgetStation();
     this.benchVersion += 1;
     this.cameraSaid.clear();
@@ -462,6 +468,7 @@ export class StationSession {
     // Every frame, not only one that changed the bench: what a robot is may become known after it was first seen,
     // and what was said about the bench may change on its own.
     this.followBench();
+    this.armsOnBuses ||= this.bench.facts.servoDevices.some((device) => device.buses.some((bus) => bus.motors.some((motor) => motor.live !== null)));
 
     const failed: QueueSaid[] = [];
     const undecodable: QueueSaid[] = [];
@@ -476,7 +483,13 @@ export class StationSession {
       if (!entry.data) {
         continue;
       }
-      if (isNormvlaQueue(entry.queueId)) {
+      if (isNormvlaQueue(entry.queueId) && this.armsOnBuses) {
+        // A station that reads its servos off a bus reports its arms through it: a queue of joints beside it is what a
+        // model infers. Only the sample station reports its arm as such a queue, with a bus that gives ranges alone.
+        if (this.robots.delete(entry.queueId)) {
+          this.robotVersion += 1;
+        }
+      } else if (isNormvlaQueue(entry.queueId)) {
         const joints = (entry.data as normvla.Frame).joints;
         if (!this.robots.has(entry.queueId) && joints.length > 0) {
           this.robotVersion += 1;

@@ -303,7 +303,7 @@ export function agentGuide({ url, key, server }: GuideInput): string {
     '',
     '## Camera formats',
     '',
-    'A station\'s USB cameras (the ones its `usbvideo` driver records) each capture with one of the formats they offer: a pixel format, a size and a rate. A station camera is named here by its label on the screen, its key (`camera:…`) or its unique id, as its station knows it.',
+    'A station\'s USB cameras (`usbvideo`) and Raspberry Pi CSI cameras (`ov5647`) each capture with one of the formats they offer: a pixel format, a size and a rate. A station camera is named here by its label on the screen, its key (`camera:…`) or its unique id, as its station knows it.',
     '',
     '- `cameras_list` says, for each camera of a site or of every site, what it does now (capturing with its active format from `usbvideo/rx` and frame size; starting; disabled; or not capturing), the newest answered format command for it, and the names of the formats it offers.',
     '- `cameras_format` sets it: `{ "camera": "Camera 1", "format": "MJPG 1280x720 30 fps" }` is one of its formats by name (manual mode overrides the station config and accepts optional `"frameSkip"` and `"resizeTarget"`, both defaulting to `0`: keep every frame, no resizing), `{ "format": "automatic" }` restores the station\'s configured format selection, resize target and frame skip, and `{ "format": "none" }` stops its capture. `"camera"` may be left out where the site has one.',
