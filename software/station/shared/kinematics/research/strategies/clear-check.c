@@ -1,6 +1,12 @@
 #include "scene-check.c"
 /*@ strategy clear_smt: \prover("alt-ergo","z3","cvc5",10); */
-/*@ strategy clear_default: scene_default; */
+/* The whole context first, and for longer than scene_default: the clear goals
+ * carry large contexts and fail at 5 seconds on a loaded machine. */
+/*@ strategy clear_default:
+      \prover("alt-ergo","z3","cvc5",15),
+      \tactic("Wp.filter", \children(scene_smt)),
+      scene_smt;
+*/
 /* Unfold one step of a ranking value. */
 /*@ strategy clear_step:
       \tactic("Wp.unfold", \ingoal(e:L_clear_margin((..))), \select(e), \children(clear_step_least)),
@@ -143,6 +149,13 @@
       clear_default;
 */
 /*@ proof clear_kept_cells: clear_frame_pose_ready, clear_frame_joint_ready; */
+/* The seed rows are cells outside the workspace like the poses above. */
+/*@ strategy clear_kept_rows:
+      \tactic("Wp.unfold", \goal(g:P_clear_seeds_ready((..))), \select(g), \children(clear_kept_rows)),
+      \tactic("Wp.unfold", \incontext(h:P_clear_seeds_ready((..))), \select(h), \children(clear_kept_rows)),
+      clear_kept_cells;
+*/
+/*@ proof clear_kept_rows: clear_frame_seeds; */
 /*@ strategy clear_kept_operand:
       \tactic("Wp.unfold", \incontext(h:P_clear_outside_kept((..))), \select(h), \children(clear_kept_operand)),
       \tactic("Wp.unfold", \incontext(h:P_clear_shape_apart((..))), \select(h), \children(clear_kept_operand)),
@@ -190,6 +203,7 @@
       \tactic("Wp.unfold", \goal(P_clear_configuration((..))), \incontext(h:P_clear_model_layout((..))),
         \select(h), \children(clear_default)),
       \tactic("Wp.unfold", \incontext(h:P_clear_results_kept((..))), \select(h), \children(clear_kept_result)),
+      \tactic("Wp.unfold", \incontext(h:P_clear_prefix_kept((..))), \select(h), \children(clear_kept_result)),
       clear_default;
 */
 /*@ strategy clear_kept_solution:
@@ -200,11 +214,12 @@
       clear_default;
 */
 /*@ proof clear_kept_values: clear_frame_limits; */
+/*@ proof clear_kept_values: seeds_now_limits, seeds_now_options; */
 /*@ proof clear_kept_solution: clear_frame_solution; */
 /*@ proof clear_kept_model: clear_frame_inputs; */
 /*@ proof clear_kept_origin: clear_frame_origin; */
 /*@ proof clear_kept_seed: clear_frame_seed; */
-/*@ proof clear_kept_results: clear_frame_results; */
+/*@ proof clear_kept_results: clear_frame_results, clear_prefix_results; */
 /*@ proof clear_kept_joint: clear_frame_joint; */
 /*@ proof clear_kept_model: clear_frame_quality, clear_frame_model; */
 /*@ proof clear_kept_operand: clear_frame_operand; */
@@ -284,11 +299,14 @@
 /*@ strategy clear_state:
       \tactic("Wp.unfold", \goal(g:P_clear_outside_kept((..))), \select(g), \children(clear_state)),
       \tactic("Wp.unfold", \goal(g:P_clear_results_kept((..))), \select(g), \children(clear_state)),
+      \tactic("Wp.unfold", \goal(g:P_clear_prefix_kept((..))), \select(g), \children(clear_state)),
       \tactic("Wp.unfold", \goal(g:P_clear_doubles_kept((..))), \select(g), \children(clear_state)),
       \tactic("Wp.unfold", \goal(g:P_clear_model_layout((..))), \select(g), \children(clear_state)),
       \tactic("Wp.unfold", \goal(g:P_clear_scene_layout((..))), \select(g), \children(clear_state_scene)),
       \tactic("Wp.unfold", \goal(g:P_clear_shape_layout((..))), \select(g), \children(clear_state)),
-      \prover("alt-ergo","cvc5","z3",3),
+      \tactic("Wp.unfold", \goal(g:IsInit_S103((..))), \select(g), \children(clear_state)),
+      \tactic("Wp.unfold", \incontext(h:IsInit_S103((..))), \select(h), \children(clear_state)),
+      \prover("alt-ergo","cvc5","z3",10),
       \tactic("Wp.split", \goal(g), \children(clear_state)),
       clear_default;
 */
@@ -321,6 +339,7 @@
     goal_total_kept, goal_more, goal_more_counted, goal_room, all_counted, all_none, next_results; */
 /*@ proof clear_state_kept: goal_kept; */
 /*@ proof clear_state: start_outside; */
+/*@ proof clear_state: seeds_step_outside, seeds_step_prefix, seeds_step_layout, count_kept; */
 /*@ proof clear_state_scene: start_scene_kept, record_scene, step_scene_kept; */
 /*@ proof clear_state_apart: goal_layout, goal_apart; */
 /*@ proof clear_state_inputs: goal_inputs; */
@@ -342,3 +361,141 @@
 */
 /*@ proof clear_state_exhausted: clear_exhausted_left, clear_exhausted_count; */
 /*@ proof clear_state_kept: clear_frame_total; */
+/* A solve's own result: the callee's guarantees, restated at the new state,
+ * need the whole context, so no filtering before the provers. */
+/*@ strategy seeds_plain:
+      \prover("alt-ergo","z3","cvc5",20),
+      \tactic("Wp.unfold", \goal(g:P_clear_configuration((..))), \select(g), \children(seeds_plain)),
+      \tactic("Wp.unfold", \goal(g:P_clear_solved((..))), \select(g), \children(seeds_plain)),
+      \tactic("Wp.split", \goal(g), \children(seeds_plain)),
+      clear_default;
+*/
+/*@ proof seeds_plain: seeds_now_current, seeds_now_results; */
+/* The count over one more result is its definition, unfolded once. */
+/*@ strategy clear_count_next:
+      \prover("alt-ergo","z3","cvc5",10),
+      \tactic("Wp.unfold", \pattern(L_clear_converged(m,r,1+n)), \children(clear_count_last));
+*/
+/*@ strategy clear_count_last:
+      \prover("alt-ergo","z3","cvc5",10);
+*/
+/*@ proof clear_count_next: clear_converged_step; */
+/* The entry of nc_ik_solve_clear: the input facts restated past the stores to
+ * the result, each over a context the provers can take whole. */
+/*@ strategy clear_entry:
+      \prover("alt-ergo","z3","cvc5",5),
+      \tactic("Wp.unfold", \pattern(IsInit_S2((..))), \children(clear_entry)),
+      \tactic("Wp.unfold", \pattern(IsInit_S1((..))), \children(clear_entry)),
+      \tactic("Wp.unfold", \goal(g:IsInitArray_float64((..))), \select(g), \children(clear_entry)),
+      \tactic("Wp.unfold", \incontext(h:IsInitArray_float64((..))), \select(h), \children(clear_entry)),
+      \tactic("Wp.unfold", \goal(g:P_control_model_init((..))), \select(g), \children(clear_entry)),
+      \tactic("Wp.unfold", \incontext(h:P_control_model_init((..))), \select(h), \children(clear_entry)),
+      \tactic("Wp.unfold", \goal(g:P_control_options_init((..))), \select(g), \children(clear_entry)),
+      \tactic("Wp.unfold", \incontext(h:P_control_options_init((..))), \select(h), \children(clear_entry)),
+      \tactic("Wp.unfold", \goal(g:P_clear_seeds_ready((..))), \select(g), \children(clear_entry)),
+      \tactic("Wp.unfold", \incontext(h:P_clear_seeds_ready((..))), \select(h), \children(clear_entry)),
+      \tactic("Wp.unfold", \goal(g:P_clear_scene((..))), \select(g), \children(clear_entry)),
+      \tactic("Wp.unfold", \incontext(h:P_clear_scene((..))), \select(h), \children(clear_entry)),
+      \tactic("Wp.split", \goal(g), \children(clear_entry)),
+      clear_default;
+*/
+/*@ proof clear_entry: entry_count, entry_model_given, entry_scene_given, entry_scene_off, entry_options, entry_seeds, entry_first,
+    clear_first_apart; */
+/* The reset writes only the result; the scene's cells lie outside it. */
+/*@ strategy clear_reset_state:
+      \tactic("Wp.unfold", \goal(g:P_clear_result_kept((..))), \select(g), \children(clear_state)),
+      clear_state;
+*/
+/*@ strategy clear_reset_operand:
+      \tactic("Wp.unfold", \incontext(h:P_clear_result_kept((..))), \select(h), \children(clear_reset_operand)),
+      \tactic("Wp.unfold", \incontext(h:P_clear_shape_off((..))), \select(h), \children(clear_reset_operand)),
+      \tactic("Wp.unfold", \incontext(h:P_clear_shape_layout((..))), \select(h), \children(clear_reset_operand)),
+      scene_untouched;
+*/
+/*@ strategy clear_reset_scene:
+      \tactic("Wp.unfold", \goal(g:P_clear_scene((..))), \select(g), \children(clear_reset_scene)),
+      \tactic("Wp.unfold", \incontext(h:P_clear_scene((..))), \select(h), \children(clear_reset_scene)),
+      \tactic("Wp.unfold", \incontext(h:P_clear_scene_layout((..))), \select(h), \children(clear_reset_scene)),
+      \tactic("Wp.unfold", \incontext(h:P_clear_scene_off((..))), \select(h), \children(clear_reset_scene)),
+      \tactic("Wp.unfold", \pattern(P_scene_sizes((..))), \children(clear_reset_scene)),
+      \tactic("Wp.unfold", \goal(g:P_scene_layout((..))), \select(g), \children(clear_reset_scene)),
+      \tactic("Wp.unfold", \incontext(h:P_scene_layout((..))), \select(h), \children(clear_reset_scene)),
+      \tactic("Wp.unfold", \goal(g:P_scene_apart((..))), \select(g), \children(clear_reset_scene)),
+      \tactic("Wp.unfold", \incontext(h:P_scene_apart((..))), \select(h), \children(clear_reset_scene)),
+      \tactic("Wp.split", \goal(g), \children(clear_reset_scene)),
+      \prover("alt-ergo","cvc5","z3",4),
+      \tactic("Wp.unfold", \incontext(h:P_clear_result_kept((..))), \select(h), \children(clear_reset_scene)),
+      clear_default;
+*/
+/*@ proof clear_reset_state: entry_reset_kept; */
+/*@ proof clear_state_scene: entry_scene_layout; */
+/*@ proof clear_reset_operand: clear_reset_operand; */
+/*@ proof clear_reset_scene: clear_reset_scene; */
+/*@ strategy clear_reset_cells:
+      \tactic("Wp.unfold", \incontext(h:P_clear_result_kept((..))), \select(h), \children(clear_reset_cells)),
+      \tactic("Wp.unfold", \pattern(IsInit_S2((..))), \children(clear_reset_cells)),
+      \tactic("Wp.unfold", \pattern(IsInit_S1((..))), \children(clear_reset_cells)),
+      \tactic("Wp.split", \goal(g), \children(clear_reset_cells)),
+      \tactic("Wp.unfold", \goal(g:IsInitArray_float64((..))), \select(g), \children(clear_reset_cells)),
+      \tactic("Wp.unfold", \incontext(h:IsInitArray_float64((..))), \select(h), \children(clear_reset_cells)),
+      clear_default;
+*/
+/*@ strategy clear_reset_ready:
+      \tactic("Wp.unfold", \goal(g:P_control_model_init((..))), \select(g), \children(clear_reset_ready)),
+      \tactic("Wp.unfold", \incontext(h:P_control_model_init((..))), \select(h), \children(clear_reset_ready)),
+      \tactic("Wp.unfold", \incontext(h:P_clear_model_layout((..))), \select(h), \children(clear_reset_ready)),
+      \tactic("Wp.split", \goal(g), \children(clear_reset_ready)),
+      clear_default;
+*/
+/*@ proof clear_reset_cells: clear_reset_pose_ready, clear_reset_joint_ready; */
+/*@ proof clear_reset_ready: clear_reset_inputs; */
+/*@ strategy clear_state_long:
+      \prover("alt-ergo","cvc5","z3",15),
+      \tactic("Wp.unfold", \goal(g:P_clear_results_kept((..))), \select(g), \children(clear_state_long)),
+      \tactic("Wp.unfold", \goal(g:P_clear_prefix_kept((..))), \select(g), \children(clear_state_long)),
+      \tactic("Wp.unfold", \goal(g:P_clear_model_layout((..))), \select(g), \children(clear_state_long)),
+      \tactic("Wp.split", \goal(g), \children(clear_state_long)),
+      clear_default;
+*/
+/*@ strategy clear_reset_values:
+      \tactic("Wp.unfold", \pattern(P_clear_result_kept((..))), \children(clear_reset_values)),
+      clear_kept_values;
+*/
+/*@ proof clear_reset_values: entry_limits, entry_tolerances; */
+/*@ proof clear_kept_values: solved_limits, solved_tolerances; */
+/*@ strategy clear_chosen_prefix:
+      \tactic("Wp.unfold", \incontext(h:P_clear_best((..))), \select(h), \children(clear_chosen_prefix)),
+      \tactic("Wp.unfold", \incontext(h:P_clear_candidate((..))), \select(h), \children(clear_chosen_prefix)),
+      \tactic("Wp.unfold", \incontext(h:P_clear_prefix_kept((..))), \select(h), \children(clear_chosen_prefix)),
+      clear_default;
+*/
+/*@ proof clear_chosen_prefix: kept_best, chosen_solved; */
+/*@ strategy clear_found:
+      \prover("alt-ergo","z3","cvc5",20),
+      \tactic("Wp.unfold", \incontext(h:P_clear_solved((..))), \select(h), \children(clear_found)),
+      \tactic("Wp.unfold", \incontext(h:P_clear_prefix_kept((..))), \select(h), \children(clear_found)),
+      \tactic("Wp.split", \goal(g), \children(clear_found)),
+      clear_default;
+*/
+/*@ proof clear_found: goal_found_configuration, goal_found_errors; */
+/*@ proof clear_found: kept_chosen; */
+/*@ proof clear_count_next: seeds_step_count; */
+/*@ proof clear_state_long: entry_model_layout, kept_prefix, rejected_layout; */
+/* solved_scene_layout spans the solves, whose context the provers need longer for. */
+/*@ strategy clear_slow:
+      \tactic("Wp.unfold", \goal(g:P_clear_scene_layout((..))), \select(g), \children(clear_slow)),
+      \tactic("Wp.unfold", \goal(g:P_clear_shape_layout((..))), \select(g), \children(clear_slow)),
+      \tactic("Wp.unfold", \incontext(h:P_clear_scene((..))), \select(h), \children(clear_slow)),
+      \tactic("Wp.unfold", \pattern(P_scene_sizes((..))), \children(clear_slow)),
+      \prover("alt-ergo","cvc5","z3",15),
+      \tactic("Wp.split", \goal(g), \children(clear_slow)),
+      clear_default;
+*/
+/*@ proof clear_slow: seeds_step_scene_layout, count_scene_layout; */
+/*@ proof clear_state: count_layout, seeds_result, rejected_result, count_result; */
+/*@ strategy clear_long:
+      \prover("alt-ergo","z3","cvc5",30),
+      clear_default;
+*/
+/*@ proof clear_long: seeds_call_options, seeds_call_seed, seeds_shapes_apart; */
+/*@ proof clear_state: rejected_outside; */
