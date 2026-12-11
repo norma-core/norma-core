@@ -1,4 +1,6 @@
-/*@ strategy motion_smt: \prover("alt-ergo","z3","cvc5",15); */
+/* Budgets are about three times the slowest proof seen at load 15 to 20: 45 s for a goal
+ * after the filter, 180 s for motion_long, 20 s for a leaf of a frame strategy. */
+/*@ strategy motion_smt: \prover("alt-ergo","z3","cvc5",45); */
 /*@ strategy motion_default:
       \prover("alt-ergo","z3","cvc5",5),
       \tactic("Wp.filter", \children(motion_smt)),
@@ -39,7 +41,7 @@
 */
 /*@ proof motion_ready: pair_ready; */
 /* Alt-Ergo needs 3-12 s for each of these, too close to motion_default's limits under load. */
-/*@ strategy motion_long: \prover("alt-ergo","z3","cvc5",60); */
+/*@ strategy motion_long: \prover("alt-ergo","z3","cvc5",180); */
 /*@ proof motion_long: trace_next, local_frame, world_frame, placed_world, placed_pose, placed_offset,
     origin_bounds, reach_next, step_rounding, coordinate_rounded; */
 /*@ strategy motion_root:
@@ -105,7 +107,7 @@
 /*@ strategy motion_post:
       \tactic("Wp.unfold", \pattern(P_motion_direction((..))), \children(motion_post)),
       \tactic("Wp.split", \goal(g), \children(motion_post)),
-      \prover("alt-ergo","z3","cvc5",10);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 /*@ proof motion_post: moved_vector, point_cells, moved_cells, difference_cells; */
 /*@ strategy motion_abs:
@@ -135,7 +137,7 @@
       \tactic("Wp.unfold", \goal(g:IsInitArray_float64((..))), \select(g), \children(motion_store_open)),
       \tactic("Wp.array", \ingoal(e:memory[index[value]][other]), \select(e), \children(motion_store_open)),
       \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,n)[q]), \select(e), \children(motion_store_open)),
-      \prover("alt-ergo","z3","cvc5",10);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 /*@ proof motion_store_kept: scaled_first, scaled_second, search_first, search_second,
     best_first, best_second, point_first, point_second, difference_first, difference_second,
@@ -161,7 +163,7 @@
       \tactic("Wp.split", \goal(g), \children(motion_gap_open)),
       \tactic("Wp.unfold", \goal(g:IsInitArray_float64((..))), \select(g), \children(motion_gap_open)),
       \tactic("Wp.array", \ingoal(e:memory[index[value]][other]), \select(e), \children(motion_gap_open)),
-      \prover("alt-ergo","z3","cvc5",10);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 /*@ proof motion_gap_kept: pair_gap_first, pair_gap_second, axis_first, axis_second, turn_first,
     turn_second, aim_first, aim_second; */
@@ -171,7 +173,7 @@
       \tactic("Wp.unfold", \goal(g:P_motion_apart((..))), \select(g), \children(motion_local_apart)),
       \tactic("Wp.unfold", \goal(g:P_search_outside((..))), \select(g), \children(motion_local_apart)),
       \tactic("Wp.unfold", \goal(g:P_motion_slot((..))), \select(g), \children(motion_local_apart)),
-      \prover("alt-ergo","z3","cvc5",10);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 /*@ proof motion_local_apart: find_locals_first, find_locals_second, find_state_apart,
     overlap_locals_low, overlap_locals_high, overlap_state_apart; */
@@ -186,7 +188,7 @@
       \tactic("Wp.split", \goal(g), \children(motion_keep_open)),
       \tactic("Wp.unfold", \goal(g:IsInitArray_float64((..))), \select(g), \children(motion_keep_open)),
       \tactic("Wp.array", \ingoal(e:memory[index[value]][other]), \select(e), \children(motion_keep_open)),
-      \prover("alt-ergo","z3","cvc5",10);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 /*@ proof motion_keep: scaled_vector, scaled_kept, search_start, search_vector, search_kept,
     best_range, best_start, best_vector, best_point, point_range, point_kept, difference_value,
@@ -203,7 +205,7 @@
       \tactic("Wp.unfold", \goal(g:P_fk_pose_numeric_equal((..))), \select(g), \children(motion_world)),
       \tactic("Wp.unfold", \goal(g:IsInitArray_float64((..))), \select(g), \children(motion_world)),
       \tactic("Wp.array", \ingoal(e:memory[index[value]][other]), \select(e), \children(motion_world)),
-      \prover("alt-ergo","z3","cvc5",10);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 /*@ proof motion_world: pair_gap_world, axis_world, turn_world, aim_world; */
 /* The pose facts read only cells that fk_pose_numeric_equal equates; the Gram entries go
@@ -225,13 +227,13 @@
       \tactic("Wp.unfold", \pattern(P_pose_bounded((..))), \children(motion_ready_cells)),
       \tactic("Wp.unfold", \pattern(L_pose_determinant((..))), \children(motion_ready_cells)),
       \tactic("Wp.split", \goal(g), \children(motion_ready_cells)),
-      \prover("alt-ergo","z3","cvc5",10);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 /*@ proof motion_ready_lemma: motion_ready_transfer; */
 /*@ strategy motion_row_lemma:
       \tactic("Wp.unfold", \incontext(h:P_fk_pose_numeric_equal((..))), \select(h), \children(motion_row_lemma)),
       \tactic("Wp.unfold", \pattern(L_pose_row_inner((..))), \children(motion_row_lemma)),
-      \prover("alt-ergo","z3","cvc5",10);
+      \prover("alt-ergo","z3","cvc5",20);
 */
 /*@ proof motion_row_lemma: motion_row_transfer; */
 /* The axis of each of the 27 codes, with its cells as constants. */
