@@ -1181,19 +1181,26 @@ mod tests {
                 new_format.clone(),
             ],
         };
-        tracker.set_manual_format(old_id.into(), old_format.clone());
+        tracker.set_manual_format_with_options(old_id.into(), old_format.clone(), 2, 480);
         fallback.transfer_control(&tracker, old_id);
         let (mode, revision) = tracker.format_control_snapshot(new_id);
-        let crate::state::FormatControlMode::Manual(manual) = mode else {
+        let crate::state::FormatControlMode::Manual {
+            format: manual,
+            frame_skip,
+            resize_target,
+        } = mode
+        else {
             panic!("lost manual selection");
         };
         assert_eq!(manual, new_format);
+        assert_eq!(frame_skip, 2);
+        assert_eq!(resize_target, 480);
         assert_eq!(
             crate::converters::select_manual_camera_format(&fallback.formats, &manual).formats,
             vec![new_format]
         );
         assert!(matches!(tracker.format_control_snapshot(old_id).0,
-            crate::state::FormatControlMode::Manual(format) if format == old_format));
+            crate::state::FormatControlMode::Manual { format, frame_skip: 2, resize_target: 480 } if format == old_format));
         tracker.set_none_format(old_id.into());
         fallback.transfer_control(&tracker, old_id);
         assert!(matches!(
