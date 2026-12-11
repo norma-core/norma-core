@@ -21,6 +21,11 @@ With --functions NAME... every lemma stage runs but only the named functions,
 and no negative control: report.json passes when all of those pass, and each
 <NAME>/goals.json is evidence for proof/check.py. The full gate is the run
 without either option.
+
+--open NAME... leaves out functions that are NOT proved yet, and the controls
+aimed at them. The report names them under "not_proved" and passes on the
+rest; the callers of an open function are then proved under a contract nobody
+has proved, so a run with --open is not a proof of nc_ik_solve.
 """
 
 import argparse
@@ -367,9 +372,7 @@ def solver_plan():
             ("solve_objective_hessian", "solve_objective_redamp", "solve_redamp"), phase
         )
     )
-    plan.update(
-        dict.fromkeys(("solve_decide",), replace(phase, active=inputs))
-    )
+    plan.update(dict.fromkeys(("solve_decide",), replace(phase, active=inputs)))
     plan.update(
         dict.fromkeys(
             (
@@ -506,6 +509,12 @@ def main():
         action="store_true",
         help="run only the lemma stages, as evidence for proof/check_lemmas.py",
     )
+    parser.add_argument(
+        "--open",
+        nargs="+",
+        default=[],
+        help="functions NOT proved yet: left out of the run and named in the report, which then passes on the rest",
+    )
     args = parser.parse_args()
     args.why3_config = args.why3_config.resolve(strict=True)
     build = args.build.resolve()
@@ -537,6 +546,11 @@ def main():
         functions = {name: functions[name] for name in args.functions}
     if args.lemmas:
         functions = {}
+    unknown = set(args.open) - set(functions)
+    if unknown and not (args.only or args.functions or args.lemmas):
+        raise ValueError(f"--open names no function of the run: {sorted(unknown)}")
+    plan = functions
+    functions = {name: recipe for name, recipe in plan.items() if name not in args.open}
 
     results, proved_lemmas = {}, set()
     needed = set().union(*(recipe.active for recipe in functions.values()))
@@ -564,6 +578,8 @@ def main():
     for name, (function, prop, *mutation) in CONTROLS.items():
         if args.only or args.lemmas or args.functions:
             break
+        if function in args.open:
+            continue
         recipe = replace(functions[function])
         result = fk.run(args, build / name, recipe, function, (prop,), mutation)
         result["rejected"] = (
@@ -592,6 +608,7 @@ def main():
         "passed": passed,
         "lemmas_only": args.lemmas,
         "functions_only": sorted(args.functions or ()),
+        "not_proved": sorted(args.open),
         "scope": __doc__,
         "source_unchanged": unchanged,
         "external_functions": sorted(EXTERNAL),
@@ -604,6 +621,10 @@ def main():
     goals = sum(result["goals"] for result in results.values())
     proved = sum(result["proved"] for result in results.values())
     print(f"nc_ik_solve proofs: {proved} of {goals} goals; passed={passed}")
+    if args.open:
+        print(
+            f"NOT proved and left out, so nc_ik_solve is NOT proved end to end: {sorted(args.open)}"
+        )
     return 0 if passed else 1
 
 
