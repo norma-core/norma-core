@@ -146,6 +146,7 @@ asyncio.run(main())
 - **[SO101/ElRobot Remote Teleop (Python)](../../examples/st3215-remote-teleop-py/)** - Mirror motor positions from leader arm to follower arm across stations
 - **[SmolVLA Fine-tune (Python)](../../../ai/smolvla_py/)** - Train and deploy vision-language-action policy on SO101 arm
 - **[Dataset Export Guide](../../../../docs/datasets/export-parquet/)** - Export Parquet datasets from station history for ML training
+- **[LeRobot export (Python)](../../examples/lerobot-export-py/)** - Export tagged normvla episodes, optionally using original camera frames, and convert them to LeRobot datasets
 
 ## ✨ Features
 
