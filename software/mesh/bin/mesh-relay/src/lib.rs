@@ -10,8 +10,8 @@ use anyhow::{Context, Result, bail};
 use log::{debug, info, warn};
 use mesh::{
     EncodedPath, MonotonicClock, RELAY_MAX_SLOTS, RELAY_TCP_IDLE_TIMEOUT, RelayDatagramKind,
-    RelayState, UDP_CAP, canonicalize_socket_addr, random_bytes, read_relay_tcp_frame,
-    write_relay_tcp_frame,
+    RelayRateLimits, RelayState, UDP_CAP, canonicalize_socket_addr, random_bytes,
+    read_relay_tcp_frame, write_relay_tcp_frame,
 };
 use tokio::net::{TcpListener, TcpStream, UdpSocket};
 use tokio::sync::{Semaphore, mpsc};
@@ -30,6 +30,7 @@ pub struct RelayConfig {
     pub per_ip: u32,
     pub work_capacity: u32,
     pub work_interval_ms: u64,
+    pub rate_limits: RelayRateLimits,
     pub stats_interval: Duration,
 }
 
@@ -42,6 +43,7 @@ impl Default for RelayConfig {
             per_ip: 8,
             work_capacity: 256,
             work_interval_ms: 5,
+            rate_limits: RelayRateLimits::default(),
             stats_interval: Duration::from_secs(60),
         }
     }
@@ -301,14 +303,18 @@ impl RelayServer {
     pub async fn bind(config: RelayConfig) -> Result<Self> {
         config.validate()?;
         let clock = Arc::new(MonotonicClock::new());
-        let state = RelayState::new(
+        let now_ms = clock.now_ms();
+        let mut state = RelayState::new(
             config.slots,
             config.per_ip,
             config.work_capacity,
             config.work_interval_ms,
-            clock.now_ms(),
+            now_ms,
         )
         .context("failed to initialize mesh relay state")?;
+        state
+            .set_limits(config.rate_limits, now_ms)
+            .context("failed to configure open-relay FORWARD rate limits")?;
 
         let mut used_ids: Vec<[u8; 16]> =
             Vec::with_capacity(config.listen_addrs.len() + config.tcp_listen_addrs.len());

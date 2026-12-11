@@ -21,6 +21,9 @@ static const uint8_t MESH_K_IV_A_TO_B[9] = {
     0x69, 0x76, 0x2d, 0x41, 0x2d, 0x74, 0x6f, 0x2d, 0x42};
 static const uint8_t MESH_K_IV_B_TO_A[9] = {
     0x69, 0x76, 0x2d, 0x42, 0x2d, 0x74, 0x6f, 0x2d, 0x41};
+static const uint8_t MESH_K_SUBKEY[23] = {
+    'm', 'e', 's', 'h', '.', 's', 'i', 'g', 'n', 'i', 'n', 'g',
+    '.', 'm', 'l', 'd', 's', 'a', '6', '5', '.', 'v', '1'};
 
 mesh_status mesh_derive(uint8_t *out, uint32_t out_len, const uint8_t *secret,
                         uint32_t secret_len, uint8_t label,
@@ -97,6 +100,33 @@ void mesh_traffic_derive(mesh_traffic *out, const uint8_t *root,
                       MESH_LABEL_IV_A_TO_B, sid);
     (void)mesh_derive(out->iv[1], MESH_AEAD_NONCE_SIZE, root, MESH_ROOT_SIZE,
                       MESH_LABEL_IV_B_TO_A, sid);
+}
+
+void mesh_seed_derive(uint8_t *out_seed, const uint8_t *root_seed)
+{
+    uint8_t salt_input[48];
+    uint8_t info[48];
+    uint8_t salt[48];
+    uint8_t prk[48];
+    uint8_t okm[48];
+
+    salt_input[0] = 0;
+    salt_input[1] = 2;
+    mesh_put_field(salt_input, 2, MESH_K_EXTRACT, 15);
+    mesh_put_field(salt_input, 21, MESH_K_SUBKEY, 23);
+    mesh_crypto_sha384(salt, salt_input, 48);
+
+    info[0] = 0;
+    info[1] = 2;
+    mesh_put_field(info, 2, MESH_K_EXPAND, 14);
+    mesh_put_field(info, 20, MESH_K_SUBKEY, 23);
+    info[47] = 1;
+
+    mesh_crypto_hmac_sha384(prk, salt, 48, root_seed, MESH_SEED_SIZE);
+    mesh_crypto_hmac_sha384(okm, prk, 48, info, 48);
+    mesh_copy(out_seed, okm, MESH_SEED_SIZE);
+    mesh_crypto_wipe(prk, 48);
+    mesh_crypto_wipe(okm, 48);
 }
 
 mesh_status mesh_record_seal(uint8_t *out, uint32_t cap, uint32_t *written,

@@ -4,12 +4,12 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use clap::{Parser, Subcommand};
 use log::{info, warn};
 use mesh::service::{MeshEvent, MeshService, MeshServiceConfig, PeerConfig};
 use mesh::store::DurableStore;
-use mesh::{NodeId, PublicKey};
+use mesh::{MeshAddress, NodeId, PublicKey};
 
 /// Standalone NormaCore mesh peer node binary (R1 post-quantum secure channel).
 #[derive(Debug, Parser)]
@@ -21,38 +21,105 @@ struct Cli {
 
 #[derive(Debug, Subcommand)]
 enum Commands {
-    /// Generate (or load existing) durable ML-DSA-65 identity in `--state-dir`.
+    /// Generate (or load existing) durable ML-DSA-65 identity derived from `.crypto_seed`.
     Keygen {
-        /// Directory holding `identity.seed`, `identity.pub`, and `peers/` sequence state.
+        /// Directory holding `.crypto_seed`, `identity.pub`, and `peers/` sequence state.
         #[arg(long)]
         state_dir: PathBuf,
+
+        /// Optional external directory containing `.crypto_seed` (e.g. Station data directory).
+        #[arg(long)]
+        seed_dir: Option<PathBuf>,
 
         /// Optional path to also write a copy of the 1,952-byte public key.
         #[arg(long)]
         out_pub: Option<PathBuf>,
     },
 
-    /// Run the async multi-peer mesh endpoint.
-    Run {
-        /// Directory holding `identity.seed`, `identity.pub`, and `peers/` sequence state.
+    /// Print this node's shareable `mesh://` address (with optional relay / LAN hints).
+    Address {
+        /// Directory holding `.crypto_seed` (or `--seed-dir`) and `identity.pub`.
         #[arg(long)]
         state_dir: PathBuf,
+
+        /// Optional external directory containing `.crypto_seed` (e.g. Station data directory).
+        #[arg(long)]
+        seed_dir: Option<PathBuf>,
+
+        /// Optional human label appended as `#<name>` to the `mesh://` URI.
+        #[arg(long)]
+        name: Option<String>,
+
+        /// Optional Tier-2 UDP relay(s) to embed in the `mesh://` URI (omitting uses default/known relays).
+        #[arg(short = 'r', long = "relay")]
+        relays: Vec<SocketAddr>,
+
+        /// Optional Tier-3 TCP relay(s) to embed in the `mesh://` URI.
+        #[arg(short = 't', long = "tcp-relay")]
+        tcp_relays: Vec<SocketAddr>,
+
+        /// Optional direct UDP hint(s) (`?direct=HOST:PORT`) to embed in the `mesh://` URI.
+        #[arg(long = "direct")]
+        direct_addrs: Vec<SocketAddr>,
+    },
+
+    /// Run the async multi-peer mesh endpoint.
+    Run {
+        /// Directory holding `.crypto_seed`, `identity.pub`, and `peers/` sequence state.
+        #[arg(long)]
+        state_dir: PathBuf,
+
+        /// Optional external directory containing `.crypto_seed` (e.g. Station data directory).
+        #[arg(long)]
+        seed_dir: Option<PathBuf>,
+
+        /// Optional human label included as `#<name>` in shareable `mesh://` addresses.
+        #[arg(long)]
+        name: Option<String>,
 
         /// Local UDP socket address to bind.
         #[arg(short = 'l', long, default_value = "0.0.0.0:0")]
         listen: SocketAddr,
 
-        /// Tier-2 untrusted `mesh-relay` UDP server address(es) for discovery & NAT traversal.
+        /// Tier-2 open `mesh-relay` UDP server address(es) for ID broadcast & NAT traversal.
         #[arg(short = 'r', long = "relay")]
         relays: Vec<SocketAddr>,
 
-        /// Tier-3 untrusted `mesh-relay` TCP fallback address(es) when outbound UDP is blocked.
+        /// Tier-3 open `mesh-relay` TCP fallback address(es) when outbound UDP is blocked.
         #[arg(short = 't', long = "tcp-relay")]
         tcp_relays: Vec<SocketAddr>,
+
+        /// Disable resolving default public relays when no `--relay` / `--tcp-relay` is passed.
+        #[arg(long)]
+        no_default_relays: bool,
 
         /// Pinned peer public-key file with optional direct UDP address: `<PUB_PATH>[@HOST:PORT]`.
         #[arg(short = 'p', long = "peer")]
         peers: Vec<String>,
+
+        /// Shareable `mesh://...` peer address or invite URI to resolve & exchange keys dynamically.
+        #[arg(short = 'c', long = "connect")]
+        connect_addrs: Vec<String>,
+
+        /// Pre-approved self-certifying `NodeId` (64-char base64url or 96-char hex) allowed to enroll without invite.
+        #[arg(long = "allow-id")]
+        allow_ids: Vec<String>,
+
+        /// Accept dynamic key exchange from any valid self-certifying `NodeId` up to `--max-peers`.
+        #[arg(long)]
+        open_peers: bool,
+
+        /// Maximum number of peers when `--open-peers` or invite enrollment is enabled.
+        #[arg(long, default_value_t = 128)]
+        max_peers: usize,
+
+        /// Mint and print a single-use `mesh://...?invite=...` pairing URI on stdout at startup.
+        #[arg(long)]
+        print_invite: bool,
+
+        /// Validity window in seconds for `--print-invite`.
+        #[arg(long, default_value_t = 3600)]
+        invite_ttl_secs: u64,
 
         /// Optional UTF-8 payload (`1..=8192` B) to send periodically to connected peers.
         #[arg(long)]
@@ -62,10 +129,24 @@ enum Commands {
         #[arg(long, default_value_t = 500)]
         send_interval_ms: u64,
 
-        /// Optional: exit cleanly (sending CLOSE) once at least N messages have arrived from every configured peer.
+        /// Optional: exit cleanly (sending CLOSE) once at least N messages have arrived from every expected peer.
         #[arg(long)]
         exit_after_messages: Option<usize>,
     },
+}
+
+fn open_store(state_dir: &Path, seed_dir: Option<&Path>) -> Result<DurableStore> {
+    match seed_dir {
+        Some(sd) => DurableStore::open_with_seed_dir(state_dir, sd).with_context(|| {
+            format!(
+                "failed to open state dir {} with seed dir {}",
+                state_dir.display(),
+                sd.display()
+            )
+        }),
+        None => DurableStore::open(state_dir)
+            .with_context(|| format!("failed to open state dir {}", state_dir.display())),
+    }
 }
 
 fn parse_peer_spec(spec: &str) -> Result<PeerConfig> {
@@ -119,9 +200,12 @@ async fn main() -> Result<()> {
     let cli = Cli::parse();
 
     match cli.command {
-        Commands::Keygen { state_dir, out_pub } => {
-            let store = DurableStore::open(&state_dir)
-                .with_context(|| format!("failed to open state dir {}", state_dir.display()))?;
+        Commands::Keygen {
+            state_dir,
+            seed_dir,
+            out_pub,
+        } => {
+            let store = open_store(&state_dir, seed_dir.as_deref())?;
             let (_seed, pk) = store
                 .load_or_generate_identity()
                 .context("failed to load or generate ML-DSA-65 identity")?;
@@ -137,44 +221,143 @@ async fn main() -> Result<()> {
             println!("{}", pk.node_id());
             Ok(())
         }
+        Commands::Address {
+            state_dir,
+            seed_dir,
+            name,
+            relays,
+            tcp_relays,
+            direct_addrs,
+        } => {
+            let store = open_store(&state_dir, seed_dir.as_deref())?;
+            let (_seed, pk) = store
+                .load_or_generate_identity()
+                .context("failed to load or generate ML-DSA-65 identity")?;
+            let id = pk.node_id();
+            let mut addr = MeshAddress::new(id)
+                .with_relays(relays)
+                .with_tcp_relays(tcp_relays)
+                .with_direct_addrs(direct_addrs);
+            if let Some(n) = name {
+                addr = addr.with_name(n);
+            }
+            info!(
+                "node_id={} short={} overlay_ipv6={}",
+                id,
+                addr.qualified_name(),
+                id.overlay_ipv6()
+            );
+            println!("{}", addr.to_uri());
+            Ok(())
+        }
         Commands::Run {
             state_dir,
+            seed_dir,
+            name,
             listen,
             relays,
             tcp_relays,
+            no_default_relays,
             peers,
+            connect_addrs,
+            allow_ids,
+            open_peers,
+            max_peers,
+            print_invite,
+            invite_ttl_secs,
             send_message,
             send_interval_ms,
             exit_after_messages,
         } => {
-            if let Some(target) = exit_after_messages
-                && (target == 0 || peers.is_empty())
-            {
-                bail!("--exit-after-messages requires >= 1 and at least one --peer");
+            if let Some(target) = exit_after_messages {
+                if target == 0 {
+                    bail!("--exit-after-messages requires >= 1");
+                }
+                if peers.is_empty()
+                    && connect_addrs.is_empty()
+                    && allow_ids.is_empty()
+                    && !open_peers
+                    && !print_invite
+                {
+                    bail!(
+                        "--exit-after-messages requires at least one --peer, --connect, --allow-id, --open-peers, or --print-invite"
+                    );
+                }
             }
+
             let mut parsed_peers = Vec::with_capacity(peers.len());
             for spec in &peers {
                 parsed_peers.push(parse_peer_spec(spec)?);
             }
 
+            let mut parsed_addresses = Vec::with_capacity(connect_addrs.len());
+            for uri in &connect_addrs {
+                let addr = MeshAddress::parse(uri)
+                    .map_err(|e| anyhow!("invalid --connect address {uri:?}: {e}"))?;
+                parsed_addresses.push(addr);
+            }
+
+            let mut parsed_allow_ids = Vec::with_capacity(allow_ids.len());
+            for raw_id in &allow_ids {
+                let id = NodeId::from_b64url_or_hex(raw_id)
+                    .map_err(|e| anyhow!("invalid --allow-id {raw_id:?}: {e}"))?;
+                parsed_allow_ids.push(id);
+            }
+
+            let has_explicit_relays = !relays.is_empty() || !tcp_relays.is_empty();
             let mut cfg = MeshServiceConfig::new(state_dir, listen);
+            cfg.root_seed_dir = seed_dir;
+            cfg.node_name = name;
             cfg.relays = relays;
             cfg.tcp_relays = tcp_relays;
+            cfg.use_default_relays = !has_explicit_relays && !no_default_relays;
             cfg.peers = parsed_peers;
+            cfg.peer_addresses = parsed_addresses;
+            cfg.allowed_peer_ids = parsed_allow_ids;
+            cfg.open_peers = open_peers;
+            cfg.max_peers = max_peers.max(1);
 
-            let expected_peers: Vec<NodeId> =
+            let mut expected_peers: Vec<NodeId> =
                 cfg.peers.iter().map(|p| p.public_key.node_id()).collect();
+            for addr in &cfg.peer_addresses {
+                if !expected_peers.contains(&addr.node_id) {
+                    expected_peers.push(addr.node_id);
+                }
+            }
+            for &id in &cfg.allowed_peer_ids {
+                if !expected_peers.contains(&id) {
+                    expected_peers.push(id);
+                }
+            }
             let mut recv_counts: HashMap<NodeId, usize> =
                 expected_peers.iter().map(|&id| (id, 0usize)).collect();
 
             let (handle, mut events, join) = MeshService::start(cfg)
                 .await
                 .context("failed to start mesh-node service")?;
+            let public_addr = handle
+                .shareable_address(has_explicit_relays)
+                .await
+                .map_err(|e| anyhow!("failed to build shareable address: {e}"))?;
             info!(
-                "mesh-node {} listening on {}",
+                "mesh-node {} ({}) listening on {} shareable={}",
                 handle.local_node_id(),
-                handle.local_addr()
+                handle.local_node_id().overlay_ipv6(),
+                handle.local_addr(),
+                public_addr.to_uri()
             );
+
+            if print_invite {
+                let invite = handle
+                    .create_invite(
+                        Duration::from_secs(invite_ttl_secs.max(1)),
+                        true,
+                        has_explicit_relays,
+                    )
+                    .await
+                    .map_err(|e| anyhow!("failed to create invite: {e}"))?;
+                println!("INVITE {}", invite.to_uri());
+            }
 
             let shutdown_sig = wait_for_shutdown_signal();
             tokio::pin!(shutdown_sig);
@@ -196,6 +379,7 @@ async fn main() -> Result<()> {
                         match ev {
                             MeshEvent::PeerConnected { peer_id, transport } => {
                                 println!("CONNECTED peer={peer_id} transport={transport:?}");
+                                recv_counts.entry(peer_id).or_insert(0);
                                 if let Some(msg) = &send_message {
                                     let _ = handle.send_message(peer_id, msg.as_bytes().to_vec()).await;
                                 }
@@ -206,16 +390,15 @@ async fn main() -> Result<()> {
                             MeshEvent::MessageReceived { peer_id, payload } => {
                                 let text = String::from_utf8_lossy(&payload);
                                 println!("MESSAGE peer={peer_id} len={} text={text:?}", payload.len());
-                                if let Some(c) = recv_counts.get_mut(&peer_id) {
-                                    *c += 1;
-                                }
+                                *recv_counts.entry(peer_id).or_insert(0) += 1;
                                 if let Some(goal) = exit_after_messages
+                                    && !recv_counts.is_empty()
                                     && recv_counts.values().all(|&c| c >= goal)
                                     && goal_met_at.is_none()
                                 {
                                     // Send one final round so our peer also reaches its receive goal before we close.
                                     if let Some(msg) = &send_message {
-                                        for &pid in &expected_peers {
+                                        for &pid in recv_counts.keys() {
                                             let _ = handle.send_message(pid, msg.as_bytes().to_vec()).await;
                                         }
                                     }

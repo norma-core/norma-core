@@ -11,7 +11,7 @@
 
 BUILD := build
 # SRC is proved. BACKEND is the trusted glue to libcrypto and is not.
-SRC := src/bytes.c src/tuple.c src/wire.c src/flight.c src/keys.c src/handshake.c src/state.c src/session.c src/admission.c src/link.c src/hub.c src/relay.c
+SRC := src/bytes.c src/tuple.c src/wire.c src/flight.c src/keys.c src/handshake.c src/state.c src/session.c src/admission.c src/link.c src/hub.c src/relay.c src/enroll.c
 BACKEND := src/backend_awslc.c
 HDR := include/mesh/mesh.h include/mesh/crypto.h src/internal.h
 
@@ -122,7 +122,7 @@ TAMARIN_DERIV_TIMEOUT ?= 30
 
 symbolic: | $(BUILD)/tmp
 	@: > $(BUILD)/symbolic.log
-	for m in handshake path relay lifecycle; do \
+	for m in handshake path relay lifecycle enroll; do \
 		$(TAMARIN) --derivcheck-timeout=$(TAMARIN_DERIV_TIMEOUT) --prove proofs/$$m.spthy \
 			--output=$(BUILD)/$$m.proof.spthy +RTS $(TAMARIN_RTS) -RTS \
 			> $(BUILD)/$$m.symbolic.log 2>&1 || { cat $(BUILD)/$$m.symbolic.log; exit 1; }; \

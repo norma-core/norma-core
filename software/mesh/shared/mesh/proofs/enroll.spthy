@@ -1,0 +1,348 @@
+theory Mesh_Enroll
+begin
+
+/*
+  Symbolic model of:
+  1. Root `.crypto_seed` subkey isolation (`mesh.signing.mldsa65.v1` vs
+     `normfs.signing.mldsa65.v1`),
+  2. Cookie-gated decentralized public-key exchange ("MRP\0": PROBE -> COOKIE ->
+     PUSH -> REPLY) over an untrusted/malicious relay using self-certifying IDs
+     `id = SHA-384(E("mesh-user-id-v1", "ML-DSA-65", pk))`,
+  3. Shareable `mesh://<id>[?invite=<token>]` admission modes (open decentralized
+     address vs. single-use invite token), with provisional peer installation
+     promoted to durable pin (and single-use invite burned) ONLY after the
+     ML-DSA-65-authenticated R1 handshake proves private-key possession, and
+  4. Negative control reproducing `/home/ab/Work/mesh` review finding R2 when
+     `H(pk) == expected_id` verification is omitted.
+*/
+
+builtins: signing, hashing
+functions: kem_pk/1, kem_ct/2, kem_dec/2, kdf/3, mac/2
+equations: kem_dec(kem_ct(kem_pk(sk), ss), sk) = ss
+
+restriction Equality:
+  "All x y #i. Eq(x, y) @i ==> x = y"
+
+restriction Distinct:
+  "All x #i. Neq(x, x) @i ==> F"
+
+restriction RejectBurnedInvitePush:
+  "All idB inv #i #j.
+     InviteCheckedActive(idB, inv) @i
+   & InviteBurnedAny(idB, inv) @j
+     ==> #i < #j"
+
+// ---------------------- Root `.crypto_seed` & isolated subkey derivation
+
+rule Provision_Node_From_Root_Seed:
+  let sk_mesh   = kdf(~root, 'mesh_signing_mldsa65_v1', 'subkey')
+      sk_normfs = kdf(~root, 'normfs_signing_mldsa65_v1', 'subkey')
+      vk_mesh   = pk(sk_mesh)
+      id        = h(<'mesh_user_id_v1', vk_mesh>)
+  in
+  [ Fr(~root), Fr(~ckey), Fr(~boot) ]
+  --[ NodeCreated(id, vk_mesh, ~root)
+    , BoundAt(id, $p) ]->
+  [ !NodeMeshKey(id, ~root, sk_mesh, vk_mesh)
+  , !NodeNormfsKey(id, sk_normfs)
+  , !NodeCookie(id, $p, ~ckey, ~boot)
+  , Out(<id, vk_mesh, pk(sk_normfs), ~boot>) ]
+
+rule Reveal_Mesh_Subkey:
+  [ !NodeMeshKey(id, root, sk_mesh, vk_mesh) ]
+  --[ RevealMeshKey(id) ]->
+  [ Out(sk_mesh) ]
+
+// Exposes the sibling NormFS signing subkey derived from the same `.crypto_seed`
+// (without leaking `~root` itself, which is wiped immediately after HKDF).
+rule Reveal_Sibling_Normfs_Subkey:
+  [ !NodeNormfsKey(id, sk_normfs) ]
+  --[ RevealNormfsKey(id) ]->
+  [ Out(sk_normfs) ]
+
+// ---------------------- Shareable `mesh://` addresses & single-use invites
+
+rule Issue_Station_Invite:
+  [ !NodeMeshKey(idB, rootB, skB, vkB), Fr(~inv), Fr(~slot_id) ]
+  --[ InviteIssued(idB, ~inv) ]->
+  [ !IssuedInvite(~slot_id, idB, ~inv)
+  , InviteUnburned(~slot_id)
+  , InviteTokenForCaller(idB, ~inv) ]
+
+rule Share_Invite_With_Honest_Caller:
+  [ InviteTokenForCaller(idB, ~inv)
+  , !NodeMeshKey(idA, rootA, skA, vkA) ]
+  --[ Neq(idA, idB)
+    , InviteSharedWith(idB, idA, ~inv) ]->
+  [ CallerHasInvite(idA, idB, ~inv) ]
+
+rule Leak_Invite_URI:
+  [ InviteTokenForCaller(idB, ~inv) ]
+  --[ RevealInvite(idB, ~inv) ]->
+  [ Out(~inv) ]
+
+rule Enable_Open_Decentralized_Admission:
+  [ !NodeMeshKey(idB, rootB, skB, vkB) ]
+  --[ OpenPeersEnabled(idB) ]->
+  [ !OpenPolicy(idB) ]
+
+// ---------------------- "MRP\0" cookie-gated 2-way public-key exchange
+
+// Intercepting COOKIE sent to $p_cli requires observing route $p_cli.
+rule Observe_Enroll_Cookie:
+  let ctag = mac(~ckey, <'mesh_enroll_cookie_r1', ~boot, $p_cli, idS, idB, en>) in
+  [ TapECookie($p_b, $p_cli, idS, idB, en, ~ckey, ~boot) ]
+  --[ ObservePath($p_cli) ]->
+  [ Out(<$p_b, $p_cli, <'mrp_cookie', en, idS, idB, ctag>>) ]
+
+rule Caller_Send_Enroll_Probe_With_Invite:
+  [ !NodeCookie(idA, $p_a, ckeyA, bootA)
+  , CallerHasInvite(idA, idB, ~inv)
+  , Fr(~en) ]
+  --[ CallerStartedInviteEnroll(idA, idB, ~inv, ~en) ]->
+  [ PendingCallerInvite(idA, $p_a, idB, ~inv, ~en)
+  , Out(<$p_a, $p_b, <'mrp_probe', ~en, idA, idB>>) ]
+
+rule Caller_Send_Enroll_Probe_Open:
+  [ !NodeCookie(idA, $p_a, ckeyA, bootA)
+  , In(idB)
+  , Fr(~en) ]
+  --[ Neq(idA, idB)
+    , CallerStartedOpenEnroll(idA, idB, ~en) ]->
+  [ PendingCallerOpen(idA, $p_a, idB, ~en)
+  , Out(<$p_a, $p_b, <'mrp_probe', ~en, idA, idB>>) ]
+
+rule Target_Answer_Enroll_Probe:
+  [ !NodeCookie(idB, $p_b, ~ckey, ~boot)
+  , In(<$p_cli, $p_b, <'mrp_probe', en, idS, idB>>) ]
+  --[ Neq(idS, idB)
+    , EnrollCookieIssued(idB, $p_cli, idS, en) ]->
+  [ WireECookie($p_b, $p_cli, idS, idB, en, ~ckey, ~boot)
+  , TapECookie($p_b, $p_cli, idS, idB, en, ~ckey, ~boot) ]
+
+rule Caller_Send_Push_Invite:
+  let ctag = mac(~ckey, <'mesh_enroll_cookie_r1', ~boot, $p_a, idA, idB, ~en>)
+      itag = mac(~inv, <'mesh_invite_r1', ~en, idA, idB>)
+  in
+  [ PendingCallerInvite(idA, $p_a, idB, ~inv, ~en)
+  , !NodeMeshKey(idA, rootA, skA, vkA)
+  , WireECookie($p_b, $p_a, idA, idB, ~en, ~ckey, ~boot) ]
+  -->
+  [ AwaitReply(idA, idB, ~en, 'invite')
+  , Out(<$p_a, $p_b, <'mrp_push_inv', ~en, idA, ctag, itag, vkA>>) ]
+
+rule Caller_Send_Push_Open:
+  let ctag = mac(~ckey, <'mesh_enroll_cookie_r1', ~boot, $p_a, idA, idB, ~en>) in
+  [ PendingCallerOpen(idA, $p_a, idB, ~en)
+  , !NodeMeshKey(idA, rootA, skA, vkA)
+  , WireECookie($p_b, $p_a, idA, idB, ~en, ~ckey, ~boot) ]
+  -->
+  [ AwaitReply(idA, idB, ~en, 'open')
+  , Out(<$p_a, $p_b, <'mrp_push_open', ~en, idA, ctag, vkA>>) ]
+
+// Target verifies cookie, invite HMAC, AND self-certifying SHA-384 ID == H(vkS),
+// installing a provisional peer record (invite is NOT burned yet until R1 proves skS!).
+rule Target_Accept_Push_Invite:
+  let ctag = mac(~ckey, <'mesh_enroll_cookie_r1', ~boot, $p_cli, idS, idB, en>)
+      itag = mac(~inv, <'mesh_invite_r1', en, idS, idB>)
+  in
+  [ !NodeCookie(idB, $p_b, ~ckey, ~boot)
+  , !NodeMeshKey(idB, rootB, skB, vkB)
+  , !IssuedInvite(~slot_id, idB, ~inv)
+  , In(<$p_cli, $p_b, <'mrp_push_inv', en, idS, ctag, itag, vkS>>) ]
+  --[ Eq(h(<'mesh_user_id_v1', vkS>), idS)
+    , Neq(idS, idB)
+    , InviteCheckedActive(idB, ~inv)
+    , TargetAcceptedPush(idB, $p_cli, idS, vkS, en) ]->
+  [ ProvisionalInvitePeer(idB, idS, vkS, ~slot_id, ~inv)
+  , Out(<$p_b, $p_cli, <'mrp_reply', en, idB, idS, vkB>>) ]
+
+rule Target_Accept_Push_Open:
+  let ctag = mac(~ckey, <'mesh_enroll_cookie_r1', ~boot, $p_cli, idS, idB, en>) in
+  [ !NodeCookie(idB, $p_b, ~ckey, ~boot)
+  , !NodeMeshKey(idB, rootB, skB, vkB)
+  , !OpenPolicy(idB)
+  , In(<$p_cli, $p_b, <'mrp_push_open', en, idS, ctag, vkS>>) ]
+  --[ Eq(h(<'mesh_user_id_v1', vkS>), idS)
+    , Neq(idS, idB)
+    , TargetAcceptedPush(idB, $p_cli, idS, vkS, en) ]->
+  [ ProvisionalOpenPeer(idB, idS, vkS)
+  , Out(<$p_b, $p_cli, <'mrp_reply', en, idB, idS, vkB>>) ]
+
+// Caller verifies self-certifying SHA-384 ID: h(<'mesh_user_id_v1', vkB>) == idB!
+rule Caller_Accept_Reply:
+  [ AwaitReply(idA, idB, ~en, mode)
+  , In(<$p_b, $p_a, <'mrp_reply', ~en, idB, idA, vkB>>) ]
+  --[ Eq(h(<'mesh_user_id_v1', vkB>), idB)
+    , Neq(idA, idB)
+    , CallerResolvedKey(idA, idB, vkB) ]->
+  [ CallerReadyForR1(idA, idB, vkB) ]
+
+// ---------------------- 4-flight R1 handshake & durable pin commit
+
+rule Caller_Start_R1_M1:
+  let ek  = kem_pk(~esk)
+      m1  = <'m1_r1', idA, idB, ~na, ek>
+      sig1 = sign(<'init_r1', m1>, skA)
+  in
+  [ CallerReadyForR1(idA, idB, vkB)
+  , !NodeMeshKey(idA, rootA, skA, vkA)
+  , Fr(~na), Fr(~esk) ]
+  -->
+  [ CallerWaitM2(idA, idB, vkB, ~na, ~esk, ek)
+  , Out(<m1, sig1>) ]
+
+rule Target_R1_M2_From_Invite_Provisional:
+  let m1   = <'m1_r1', idS, idB, na, ek>
+      ct   = kem_ct(ek, ~ss)
+      sid  = h(<'sid_r1', idS, idB, na, ~nb, ek, ct>)
+      root = kdf(~ss, 'root_r1', sid)
+      sig2 = sign(<'resp_r1', sid, ct>, skB)
+      finB = mac(<'finB_r1', sid>, root)
+  in
+  [ ProvisionalInvitePeer(idB, idS, vkS, ~slot_id, ~inv)
+  , !NodeMeshKey(idB, rootB, skB, vkB)
+  , In(<m1, sig1>)
+  , Fr(~nb), Fr(~ss) ]
+  --[ Eq(verify(sig1, <'init_r1', m1>, vkS), true) ]->
+  [ TargetWaitM3Invite(idB, idS, vkS, ~slot_id, ~inv, sid, root)
+  , Out(<<'m2_r1', ~nb, ct>, sig2, finB>) ]
+
+rule Target_R1_M2_From_Open_Provisional:
+  let m1   = <'m1_r1', idS, idB, na, ek>
+      ct   = kem_ct(ek, ~ss)
+      sid  = h(<'sid_r1', idS, idB, na, ~nb, ek, ct>)
+      root = kdf(~ss, 'root_r1', sid)
+      sig2 = sign(<'resp_r1', sid, ct>, skB)
+      finB = mac(<'finB_r1', sid>, root)
+  in
+  [ ProvisionalOpenPeer(idB, idS, vkS)
+  , !NodeMeshKey(idB, rootB, skB, vkB)
+  , In(<m1, sig1>)
+  , Fr(~nb), Fr(~ss) ]
+  --[ Eq(verify(sig1, <'init_r1', m1>, vkS), true) ]->
+  [ TargetWaitM3Open(idB, idS, vkS, sid, root)
+  , Out(<<'m2_r1', ~nb, ct>, sig2, finB>) ]
+
+rule Caller_R1_M3_And_Commit_Pin:
+  let ss   = kem_dec(ct, ~esk)
+      sid  = h(<'sid_r1', idA, idB, ~na, nb, ek, ct>)
+      root = kdf(ss, 'root_r1', sid)
+      sig3 = sign(<'init_confirm_r1', sid>, skA)
+      finA = mac(<'finA_r1', sid>, root)
+  in
+  [ CallerWaitM2(idA, idB, vkB, ~na, ~esk, ek)
+  , !NodeMeshKey(idA, rootA, skA, vkA)
+  , In(<<'m2_r1', nb, ct>, sig2, finB>) ]
+  --[ Eq(verify(sig2, <'resp_r1', sid, ct>, vkB), true)
+    , Eq(finB, mac(<'finB_r1', sid>, root))
+    , CallerCommittedPin(idA, idB, vkB, sid, root) ]->
+  [ Out(<sig3, finA>) ]
+
+// Single-use invite is consumed (`InviteActive` destroyed, `InviteBurned` emitted)
+// ONLY here after full ML-DSA-65 + KEM Finished verification!
+rule Target_R1_M3_Commit_Invite_And_Burn:
+  [ TargetWaitM3Invite(idB, idS, vkS, ~slot_id, ~inv, sid, root)
+  , InviteUnburned(~slot_id)
+  , In(<sig3, finA>) ]
+  --[ Eq(verify(sig3, <'init_confirm_r1', sid>, vkS), true)
+    , Eq(finA, mac(<'finA_r1', sid>, root))
+    , TargetCommittedInvitePin(idB, idS, vkS, ~inv, sid, root)
+    , InviteBurnedAny(idB, ~inv)
+    , InviteBurned(idB, ~inv, idS) ]->
+  [ !DurablePin(idB, idS, vkS) ]
+
+rule Target_R1_M3_Commit_Open:
+  [ TargetWaitM3Open(idB, idS, vkS, sid, root)
+  , In(<sig3, finA>) ]
+  --[ Eq(verify(sig3, <'init_confirm_r1', sid>, vkS), true)
+    , Eq(finA, mac(<'finA_r1', sid>, root))
+    , TargetCommittedOpenPin(idB, idS, vkS, sid, root) ]->
+  [ !DurablePin(idB, idS, vkS) ]
+
+// ---------------------- Negative control model (review.md R2: missing H(pk)==id)
+
+rule Buggy_Caller_Accept_Reply_Without_Hash_Check:
+  let ek   = kem_pk(~esk)
+      m1   = <'m1_r1', idA, idB, ~na, ek>
+      sig1 = sign(<'init_r1', m1>, skA)
+  in
+  [ !NodeMeshKey(idA, rootA, skA, vkA)
+  , In(<'buggy_directory_reply', idB, vkUnchecked>)
+  , Fr(~na), Fr(~esk) ]
+  --[ Neq(idA, idB) ]->
+  [ BuggyCallerWaitM2(idA, idB, vkUnchecked, ~na, ~esk, ek)
+  , Out(<m1, sig1>) ]
+
+rule Buggy_Caller_Complete_To_Substituted_Key:
+  let ss   = kem_dec(ct, ~esk)
+      sid  = h(<'sid_r1', idA, idB, ~na, nb, ek, ct>)
+      root = kdf(ss, 'root_r1', sid)
+  in
+  [ BuggyCallerWaitM2(idA, idB, vkUnchecked, ~na, ~esk, ek)
+  , In(<<'m2_r1', nb, ct>, sig2, finB>) ]
+  --[ Eq(verify(sig2, <'resp_r1', sid, ct>, vkUnchecked), true)
+    , Eq(finB, mac(<'finB_r1', sid>, root))
+    , BuggyCallerSession(idA, idB, vkUnchecked, root) ]->
+  [ ]
+
+// ===================================================================== Lemmas
+
+lemma honest_invite_enrollment_and_session:
+  exists-trace
+  "Ex idA idB vkA vkB inv sid root #i #j.
+     CallerCommittedPin(idA, idB, vkB, sid, root) @i
+   & TargetCommittedInvitePin(idB, idA, vkA, inv, sid, root) @j
+   & not (Ex id #r. RevealMeshKey(id) @r)
+   & not (Ex b v #r. RevealInvite(b, v) @r)"
+
+lemma honest_open_id_enrollment_and_session:
+  exists-trace
+  "Ex idA idB vkA vkB sid root #i #j.
+     CallerCommittedPin(idA, idB, vkB, sid, root) @i
+   & TargetCommittedOpenPin(idB, idA, vkA, sid, root) @j
+   & not (Ex id #r. RevealMeshKey(id) @r)"
+
+lemma enroll_cookie_proves_return_routability:
+  "All idB p_cli idS vkS en #i.
+     TargetAcceptedPush(idB, p_cli, idS, vkS, en) @i
+     ==> (Ex #j. BoundAt(idS, p_cli) @j & j < i)
+       | (Ex #k. ObservePath(p_cli) @k & k < i)"
+
+lemma self_certifying_id_prevents_key_substitution:
+  "All idA idB vkB rootB vkB_real #i #j.
+     CallerResolvedKey(idA, idB, vkB) @i
+   & NodeCreated(idB, vkB_real, rootB) @j
+     ==> vkB = vkB_real"
+
+lemma invite_enrollment_authenticates_authorized_caller:
+  "All idB idS vkS inv sid root #i.
+     TargetCommittedInvitePin(idB, idS, vkS, inv, sid, root) @i
+     ==> (Ex #j. InviteSharedWith(idB, idS, inv) @j & j < i)
+       | (Ex #r. RevealInvite(idB, inv) @r & r < i)"
+
+lemma single_use_invite_consumed_at_most_once:
+  "All idB inv idS1 idS2 #i #j.
+     InviteBurned(idB, inv, idS1) @i
+   & InviteBurned(idB, inv, idS2) @j
+     ==> #i = #j"
+
+lemma subkey_isolation_from_normfs_signature_leak:
+  "All idA idB vkB rootB sid root #i #j #k.
+     CallerCommittedPin(idA, idB, vkB, sid, root) @i
+   & NodeCreated(idB, vkB, rootB) @j
+   & K(root) @k
+     ==> (Ex #r. RevealMeshKey(idB) @r & r < i)"
+
+// Negative control (review.md R2): omitting H(pk) == expected_id lets a
+// malicious relay substitute an attacker key for honest target idB and read root!
+lemma loophole_unchecked_id_hash_allows_r2_key_substitution:
+  exists-trace
+  "Ex idA idB vkB_real rootB vkEvil root #i #j #k.
+     NodeCreated(idB, vkB_real, rootB) @i
+   & BuggyCallerSession(idA, idB, vkEvil, root) @j
+   & K(root) @k
+   & not (vkEvil = vkB_real)
+   & not (Ex id #r. RevealMeshKey(id) @r)"
+
+end

@@ -13,6 +13,7 @@ const C_SOURCES: &[&str] = &[
     "src/link.c",
     "src/hub.c",
     "src/relay.c",
+    "src/enroll.c",
     "src/backend_awslc.c",
     "rust/ffi_check.c",
 ];

@@ -29,3 +29,10 @@ async fn security_regressions_scenario() {
 async fn tier3_tcp_fallback_scenario() {
     run_scenario(Scenario::Tier3TcpFallback).await.unwrap();
 }
+
+#[tokio::test]
+async fn decentralized_discovery_scenario() {
+    run_scenario(Scenario::DecentralizedDiscovery)
+        .await
+        .unwrap();
+}

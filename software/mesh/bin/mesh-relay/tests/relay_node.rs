@@ -89,6 +89,7 @@ async fn live_udp_relay_discovery_handshake_direct_upgrade_and_close() {
         work_capacity: 64,
         work_interval_ms: 1,
         stats_interval: Duration::ZERO,
+        ..RelayConfig::default()
     })
     .await
     .unwrap();
@@ -376,6 +377,7 @@ async fn multi_listener_ipv4_and_ipv6_relay_bridge() {
         work_capacity: 64,
         work_interval_ms: 1,
         stats_interval: Duration::ZERO,
+        ..RelayConfig::default()
     })
     .await
     .unwrap();

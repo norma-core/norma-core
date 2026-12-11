@@ -67,6 +67,19 @@ pub const MESH_RELAY_MAX_INNER: usize = 1176;
 pub const MESH_RELAY_TTL_MS: u64 = 30_000;
 pub const MESH_RELAY_MAX_SLOTS: u32 = 65_536;
 
+pub const MESH_ENROLL_KIND_PROBE: u8 = 1;
+pub const MESH_ENROLL_KIND_COOKIE: u8 = 2;
+pub const MESH_ENROLL_KIND_PUSH: u8 = 3;
+pub const MESH_ENROLL_KIND_REPLY: u8 = 4;
+pub const MESH_ENROLL_NONCE_SIZE: usize = 16;
+pub const MESH_ENROLL_HELLO_SIZE: usize = 176;
+pub const MESH_ENROLL_PUSH_HEADER_SIZE: usize = 176;
+pub const MESH_ENROLL_REPLY_HEADER_SIZE: usize = 128;
+pub const MESH_ENROLL_PART_SIZE: usize = 976;
+pub const MESH_ENROLL_PUSH_SIZE: usize = 1152;
+pub const MESH_ENROLL_REPLY_SIZE: usize = 1104;
+pub const MESH_INVITE_SECRET_SIZE: usize = 32;
+
 pub type mesh_status = i32;
 
 #[repr(C)]
@@ -330,6 +343,15 @@ pub struct mesh_relay_peers {
 
 #[repr(C)]
 #[derive(Clone, Copy)]
+pub struct mesh_rate_bucket {
+    pub capacity: u32,
+    pub tokens: u32,
+    pub refill_per_ms: u32,
+    pub last: u64,
+}
+
+#[repr(C)]
+#[derive(Clone, Copy)]
 pub struct mesh_relay_slot {
     pub active: u8,
     pub family: u8,
@@ -340,6 +362,8 @@ pub struct mesh_relay_slot {
     pub circuit_id: [u8; MESH_RELAY_CIRCUIT_SIZE],
     pub node_id: [u8; MESH_ID_SIZE],
     pub path: [u8; MESH_PATH_MAX_SIZE],
+    pub fwd_pkts: mesh_rate_bucket,
+    pub fwd_bytes: mesh_rate_bucket,
 }
 
 #[repr(C)]
@@ -348,11 +372,21 @@ pub struct mesh_relay {
     pub boot_id: [u8; MESH_BOOT_ID_SIZE],
     pub cookies: mesh_cookie_keys,
     pub work: mesh_bucket,
+    pub total_pkts: mesh_rate_bucket,
+    pub total_bytes: mesh_rate_bucket,
+    pub slot_pkt_cap: u32,
+    pub slot_pkt_per_ms: u32,
+    pub slot_byte_cap: u32,
+    pub slot_byte_per_ms: u32,
 }
 
 unsafe extern "C" {
     pub fn mesh_crypto_wipe(p: *mut u8, n: u32);
     pub fn mesh_crypto_random(out: *mut u8, n: u32) -> mesh_status;
+    pub fn mesh_crypto_sha384(out: *mut u8, data: *const u8, len: u32);
+    pub fn mesh_seed_derive(out_seed: *mut u8, root_seed: *const u8);
+    pub fn mesh_cookie_keys_init(k: *mut mesh_cookie_keys);
+    pub fn mesh_cookie_keys_refresh(k: *mut mesh_cookie_keys, now: u64) -> mesh_status;
     pub fn mesh_crypto_sign_public_key(pk: *mut u8, seed: *const u8) -> mesh_status;
 
     pub fn mesh_datagram_kind(d: *const u8, len: u32) -> u8;
@@ -559,6 +593,19 @@ unsafe extern "C" {
         now: u64,
     );
 
+    pub fn mesh_relay_set_limits(
+        r: *mut mesh_relay,
+        slot_pkt_cap: u32,
+        slot_pkt_per_ms: u32,
+        slot_byte_cap: u32,
+        slot_byte_per_ms: u32,
+        total_pkt_cap: u32,
+        total_pkt_per_ms: u32,
+        total_byte_cap: u32,
+        total_byte_per_ms: u32,
+        now: u64,
+    );
+
     pub fn mesh_relay_slots_init(slots: *mut mesh_relay_slot, slot_count: u32);
 
     pub fn mesh_relay_receive(
@@ -575,6 +622,90 @@ unsafe extern "C" {
         dst_path: *mut u8,
         dst_path_len: *mut u32,
         now: u64,
+    ) -> mesh_status;
+
+    pub fn mesh_enroll_datagram_kind(d: *const u8, len: u32) -> u8;
+
+    pub fn mesh_enroll_probe_encode(
+        out: *mut u8,
+        nonce: *const u8,
+        sender_id: *const u8,
+        target_id: *const u8,
+    );
+
+    pub fn mesh_enroll_cookie_issue(
+        k: *const mesh_cookie_keys,
+        out: *mut u8,
+        probe: *const u8,
+        len: u32,
+        local_id: *const u8,
+        boot_id: *const u8,
+        path: *const u8,
+        path_len: u32,
+        now: u64,
+    ) -> mesh_status;
+
+    pub fn mesh_enroll_push_encode(
+        out: *mut u8,
+        part: u8,
+        cookie_pkt: *const u8,
+        cookie_len: u32,
+        sender_id: *const u8,
+        target_id: *const u8,
+        nonce: *const u8,
+        sender_pk: *const u8,
+        has_invite: u8,
+        invite_secret: *const u8,
+    ) -> mesh_status;
+
+    pub fn mesh_enroll_push_verify(
+        k: *const mesh_cookie_keys,
+        d: *const u8,
+        len: u32,
+        local_id: *const u8,
+        boot_id: *const u8,
+        path: *const u8,
+        path_len: u32,
+        now: u64,
+        part_out: *mut u8,
+        has_invite_out: *mut u8,
+        nonce_out: *mut u8,
+        sender_id_out: *mut u8,
+        invite_tag_out: *mut u8,
+        pk_part_out: *mut u8,
+    ) -> mesh_status;
+
+    pub fn mesh_enroll_invite_check(
+        invite_secret: *const u8,
+        nonce: *const u8,
+        sender_id: *const u8,
+        local_id: *const u8,
+        invite_tag: *const u8,
+    ) -> mesh_status;
+
+    pub fn mesh_enroll_reply_encode(
+        out: *mut u8,
+        part: u8,
+        nonce: *const u8,
+        local_id: *const u8,
+        recipient_id: *const u8,
+        local_pk: *const u8,
+    ) -> mesh_status;
+
+    pub fn mesh_enroll_reply_decode(
+        d: *const u8,
+        len: u32,
+        expected_nonce: *const u8,
+        expected_sender_id: *const u8,
+        local_id: *const u8,
+        part_out: *mut u8,
+        pk_part_out: *mut u8,
+    ) -> mesh_status;
+
+    pub fn mesh_enroll_key_check(
+        pk: *const u8,
+        expected_id: *const u8,
+        local_id: *const u8,
     ) -> mesh_status;
 
     pub fn mesh_ffi_sizeof_path() -> usize;

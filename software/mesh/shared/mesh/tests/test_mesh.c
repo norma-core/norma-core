@@ -2706,6 +2706,215 @@ static void test_security_hardening(void)
     }
 }
 
+static void fill_pattern(uint8_t *buf, size_t n, uint8_t base)
+{
+    for (size_t i = 0; i < n; i++) {
+        buf[i] = (uint8_t)(base + (uint8_t)i);
+    }
+}
+
+static void test_enroll_and_relay_limits(void)
+{
+    /* 1. Deterministic subkey derivation from root .crypto_seed */
+    {
+        uint8_t root1[32];
+        uint8_t root2[32];
+        uint8_t sub1a[32];
+        uint8_t sub1b[32];
+        uint8_t sub2[32];
+        uint8_t pk[MESH_PK_SIZE];
+
+        fill_pattern(root1, sizeof root1, 0x31);
+        fill_pattern(root2, sizeof root2, 0x32);
+        mesh_seed_derive(sub1a, root1);
+        mesh_seed_derive(sub1b, root1);
+        mesh_seed_derive(sub2, root2);
+        CHECK(memcmp(sub1a, sub1b, 32) == 0);
+        CHECK(memcmp(sub1a, root1, 32) != 0);
+        CHECK(memcmp(sub1a, sub2, 32) != 0);
+        CHECK(mesh_crypto_sign_public_key(pk, sub1a) == MESH_OK);
+    }
+
+    /* 2. Open-relay FORWARD per-circuit and global rate/byte token buckets */
+    {
+        mesh_relay relay;
+        mesh_relay_slot slots[4];
+        mesh_relay_peers pa, pb;
+        uint8_t boot[32];
+        uint8_t rsock[16];
+        uint8_t ip_r[16] = {198, 51, 100, 1};
+        uint8_t ip_a[16] = {203, 0, 113, 10};
+        uint8_t ip_b[16] = {203, 0, 113, 20};
+        uint8_t path_a[MESH_PATH_MAX_SIZE];
+        uint8_t path_b[MESH_PATH_MAX_SIZE];
+        uint32_t plen_a = 0, plen_b = 0;
+        uint8_t id_a[48], id_b[48];
+        uint8_t probe[MESH_ENROLL_HELLO_SIZE];
+        uint8_t nonce[16];
+        uint8_t fwd[MESH_UDP_CAP];
+        uint8_t out[MESH_UDP_CAP];
+        uint8_t dst[MESH_PATH_MAX_SIZE];
+        uint32_t fwd_len = 0, out_len = 0, dst_len = 0;
+        uint64_t now = 10000;
+
+        fill_pattern(boot, sizeof boot, 0x91);
+        fill_pattern(rsock, sizeof rsock, 0x92);
+        fill_pattern(id_a, sizeof id_a, 0xa1);
+        fill_pattern(id_b, sizeof id_b, 0xb2);
+        fill_pattern(nonce, sizeof nonce, 0x77);
+
+        mesh_relay_init(&relay, boot, 64, 1, now);
+        /* Cap each circuit to burst=2 packets (1 pkt/ms) and burst=500 bytes (200 B/ms) */
+        mesh_relay_set_limits(&relay, 2, 1, 500, 200, 10, 5, 4000, 1000, now);
+        mesh_relay_slots_init(slots, 4);
+
+        CHECK(mesh_path_encode(path_a, &plen_a, rsock, 1, 4, ip_r, 3478, ip_a,
+                               50001, NULL, 0) == MESH_OK);
+        CHECK(mesh_path_encode(path_b, &plen_b, rsock, 1, 4, ip_r, 3478, ip_b,
+                               50002, NULL, 0) == MESH_OK);
+        relay_client_bind(&relay, slots, 4, 4, path_b, plen_b, id_b, id_a, &pb,
+                          now);
+        relay_client_bind(&relay, slots, 4, 4, path_a, plen_a, id_a, id_b, &pa,
+                          now);
+
+        /* Wrap an MRP PROBE (176 B -> 200 B FORWARD frame) */
+        mesh_enroll_probe_encode(probe, nonce, id_a, id_b);
+        CHECK(mesh_relay_forward_wrap(fwd, sizeof fwd, &fwd_len,
+                                      pb.self_circuit, probe,
+                                      sizeof probe) == MESH_OK);
+        CHECK(fwd_len == 200);
+
+        /* Packet 1 (200 B) and Packet 2 (200 B -> 400 B spent <= 500 B, 2 pkts spent) pass */
+        CHECK(mesh_relay_receive(&relay, slots, 4, 4, fwd, fwd_len, path_a,
+                                 plen_a, out, &out_len, dst, &dst_len,
+                                 now) == MESH_OK);
+        CHECK(mesh_relay_receive(&relay, slots, 4, 4, fwd, fwd_len, path_a,
+                                 plen_a, out, &out_len, dst, &dst_len,
+                                 now) == MESH_OK);
+        /* Packet 3 at same millisecond exceeds both 2-pkt and 500-B burst -> REJECT */
+        CHECK(mesh_relay_receive(&relay, slots, 4, 4, fwd, fwd_len, path_a,
+                                 plen_a, out, &out_len, dst, &dst_len,
+                                 now) == MESH_REJECT);
+        /* Re-binding keepalive on an existing slot must NOT reset its spent traffic quota! */
+        relay_client_bind(&relay, slots, 4, 4, path_a, plen_a, id_a, id_b, &pa,
+                          now);
+        CHECK(mesh_relay_receive(&relay, slots, 4, 4, fwd, fwd_len, path_a,
+                                 plen_a, out, &out_len, dst, &dst_len,
+                                 now) == MESH_REJECT);
+        /* Advancing 1 ms refills 1 pkt and 200 B (100 + 200 = 300 >= 200) -> PASS */
+        CHECK(mesh_relay_receive(&relay, slots, 4, 4, fwd, fwd_len, path_a,
+                                 plen_a, out, &out_len, dst, &dst_len,
+                                 now + 1) == MESH_OK);
+    }
+
+    /* 3. Decentralized 2-part ML-DSA-65 public-key exchange ("MRP\0") + R2 negative control */
+    {
+        uint8_t seed_a[32], seed_b[32], seed_evil[32];
+        uint8_t pk_a[MESH_PK_SIZE], pk_b[MESH_PK_SIZE], pk_evil[MESH_PK_SIZE];
+        uint8_t id_a[48], id_b[48];
+        uint8_t boot_b[32];
+        uint8_t invite_secret[32], wrong_secret[32];
+        mesh_cookie_keys cookies_b;
+        uint8_t sock[16];
+        uint8_t ip_a[16] = {127, 0, 0, 1};
+        uint8_t ip_b[16] = {127, 0, 0, 1};
+        uint8_t path_ba[MESH_PATH_MAX_SIZE];
+        uint8_t path_other[MESH_PATH_MAX_SIZE];
+        uint32_t plen_ba = 0, plen_other = 0;
+        uint8_t nonce[16];
+        uint8_t probe[MESH_ENROLL_HELLO_SIZE];
+        uint8_t cookie[MESH_ENROLL_HELLO_SIZE];
+        uint8_t push0[MESH_ENROLL_PUSH_SIZE], push1[MESH_ENROLL_PUSH_SIZE];
+        uint8_t rep0[MESH_ENROLL_REPLY_SIZE], rep1[MESH_ENROLL_REPLY_SIZE];
+        uint8_t rx_pk_a[MESH_PK_SIZE], rx_pk_b[MESH_PK_SIZE];
+        uint8_t part = 0, has_inv = 0;
+        uint8_t rx_nonce[16], rx_sender[48], rx_inv_tag[48];
+        uint64_t now = 50000;
+
+        fill_pattern(seed_a, sizeof seed_a, 0x11);
+        fill_pattern(seed_b, sizeof seed_b, 0x22);
+        fill_pattern(seed_evil, sizeof seed_evil, 0x33);
+        fill_pattern(boot_b, sizeof boot_b, 0x44);
+        fill_pattern(invite_secret, sizeof invite_secret, 0x55);
+        fill_pattern(wrong_secret, sizeof wrong_secret, 0x66);
+        fill_pattern(sock, sizeof sock, 0x77);
+        fill_pattern(nonce, sizeof nonce, 0x88);
+
+        CHECK(mesh_crypto_sign_public_key(pk_a, seed_a) == MESH_OK);
+        CHECK(mesh_crypto_sign_public_key(pk_b, seed_b) == MESH_OK);
+        CHECK(mesh_crypto_sign_public_key(pk_evil, seed_evil) == MESH_OK);
+        mesh_identity(id_a, pk_a);
+        mesh_identity(id_b, pk_b);
+
+        mesh_cookie_keys_init(&cookies_b);
+        CHECK(mesh_cookie_keys_refresh(&cookies_b, now) == MESH_OK);
+        CHECK(mesh_path_encode(path_ba, &plen_ba, sock, 1, 4, ip_b, 47002, ip_a,
+                               47001, NULL, 0) == MESH_OK);
+        CHECK(mesh_path_encode(path_other, &plen_other, sock, 1, 4, ip_b, 47002,
+                               ip_a, 47999, NULL, 0) == MESH_OK);
+
+        mesh_enroll_probe_encode(probe, nonce, id_a, id_b);
+        CHECK(mesh_enroll_cookie_issue(&cookies_b, cookie, probe, sizeof probe,
+                                       id_b, boot_b, path_ba, plen_ba,
+                                       now) == MESH_OK);
+        /* Wrong target_id in probe is refused */
+        CHECK(mesh_enroll_cookie_issue(&cookies_b, cookie, probe, sizeof probe,
+                                       id_a, boot_b, path_ba, plen_ba,
+                                       now) == MESH_REJECT);
+
+        CHECK(mesh_enroll_push_encode(push0, 0, cookie, sizeof cookie, id_a,
+                                      id_b, nonce, pk_a, 1,
+                                      invite_secret) == MESH_OK);
+        CHECK(mesh_enroll_push_encode(push1, 1, cookie, sizeof cookie, id_a,
+                                      id_b, nonce, pk_a, 1,
+                                      invite_secret) == MESH_OK);
+
+        /* PUSH from a different route fails stateless cookie check */
+        CHECK(mesh_enroll_push_verify(
+                  &cookies_b, push0, sizeof push0, id_b, boot_b, path_other,
+                  plen_other, now, &part, &has_inv, rx_nonce, rx_sender,
+                  rx_inv_tag, rx_pk_a) == MESH_REJECT);
+
+        /* Valid route verifies both halves + invite HMAC + self-certifying SHA-384 NodeId */
+        CHECK(mesh_enroll_push_verify(&cookies_b, push0, sizeof push0, id_b,
+                                      boot_b, path_ba, plen_ba, now, &part,
+                                      &has_inv, rx_nonce, rx_sender,
+                                      rx_inv_tag, rx_pk_a) == MESH_OK);
+        CHECK(part == 0 && has_inv == 1);
+        CHECK(mesh_enroll_invite_check(invite_secret, rx_nonce, rx_sender, id_b,
+                                       rx_inv_tag) == MESH_OK);
+        CHECK(mesh_enroll_invite_check(wrong_secret, rx_nonce, rx_sender, id_b,
+                                       rx_inv_tag) == MESH_REJECT);
+
+        CHECK(mesh_enroll_push_verify(
+                  &cookies_b, push1, sizeof push1, id_b, boot_b, path_ba,
+                  plen_ba, now, &part, &has_inv, rx_nonce, rx_sender,
+                  rx_inv_tag, rx_pk_a + MESH_ENROLL_PART_SIZE) == MESH_OK);
+        CHECK(part == 1);
+        CHECK(mesh_enroll_key_check(rx_pk_a, rx_sender, id_b) == MESH_OK);
+        CHECK(memcmp(rx_pk_a, pk_a, MESH_PK_SIZE) == 0);
+        /* R2 negative control: substituting pk_evil for id_a is rejected! */
+        CHECK(mesh_enroll_key_check(pk_evil, rx_sender, id_b) == MESH_REJECT);
+        /* Self-peering is rejected */
+        CHECK(mesh_enroll_key_check(pk_b, id_b, id_b) == MESH_REJECT);
+
+        /* Responder replies with 2 halves of pk_b */
+        CHECK(mesh_enroll_reply_encode(rep0, 0, rx_nonce, id_b, rx_sender,
+                                       pk_b) == MESH_OK);
+        CHECK(mesh_enroll_reply_encode(rep1, 1, rx_nonce, id_b, rx_sender,
+                                       pk_b) == MESH_OK);
+        CHECK(mesh_enroll_reply_decode(rep0, sizeof rep0, nonce, id_b, id_a,
+                                       &part, rx_pk_b) == MESH_OK);
+        CHECK(part == 0);
+        CHECK(mesh_enroll_reply_decode(
+                  rep1, sizeof rep1, nonce, id_b, id_a, &part,
+                  rx_pk_b + MESH_ENROLL_PART_SIZE) == MESH_OK);
+        CHECK(part == 1);
+        CHECK(mesh_enroll_key_check(rx_pk_b, id_b, id_a) == MESH_OK);
+        CHECK(memcmp(rx_pk_b, pk_b, MESH_PK_SIZE) == 0);
+    }
+}
+
 int main(void)
 {
     test_derive();
@@ -2722,6 +2931,7 @@ int main(void)
     test_relay();
     test_link_controls();
     test_security_hardening();
+    test_enroll_and_relay_limits();
     printf("%u checks passed\n", checks);
     return 0;
 }

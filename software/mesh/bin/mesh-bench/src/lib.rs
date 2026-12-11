@@ -798,6 +798,7 @@ async fn bench_mesh_udp_live(
             work_capacity: 256,
             work_interval_ms: 1,
             stats_interval: Duration::ZERO,
+            ..RelayConfig::default()
         })
         .await?;
         relay_addr_opt = Some(server.local_addrs()[0]);
@@ -1132,6 +1133,7 @@ async fn bench_mesh_tcp_relay_live(
         work_capacity: 256,
         work_interval_ms: 1,
         stats_interval: Duration::ZERO,
+        ..RelayConfig::default()
     })
     .await?;
     let r_udp_addr = server.local_addrs()[0];

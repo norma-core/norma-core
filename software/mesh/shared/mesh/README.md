@@ -1,29 +1,40 @@
 # mesh
 
-NormaCore's secure peer-to-peer link. Its first layer (`"MR1\0"`) is an
-authenticated, encrypted session between two endpoints that already know each
-other's public signing key. It is meant for every endpoint that talks to a
-station directly: another station, the cockpit, or the cloud. Its second layer
-(`"MRY\0"`) adds untrusted UDP relay forwarding and reflexive endpoint
-discovery; the session layer never learns a signing key from the network.
+NormaCore's post-quantum peer-to-peer secure channel. Its first layer
+(`"MR1\0"`) is an authenticated, encrypted session between two endpoints using
+self-certifying `48`-byte identities (`SHA-384(E("mesh-user-id-v1", "ML-DSA-65", pk))`).
+It is meant for every endpoint that talks to a station directly: another
+station, the cockpit, or the cloud. Its second layer (`"MRY\0"`, over Tier-2 UDP
+or Tier-3 TCP `[u16_be len]` framing) adds open untrusted relay forwarding,
+token-bucket bandwidth/packet rate limits, and reflexive endpoint discovery.
+Its enrollment layer (`"MRP\0"`) adds cookie-gated, zero-amplification
+decentralized `1,952`-byte `ML-DSA-65` public-key exchange from shareable
+`mesh://<id>[@relay][?relay=...&tcp=...&direct=...&invite=...][#<name>]`
+addresses.
 
 The protocol is the R1 signed-KEM session profile: a four-flight handshake
 (ML-KEM-768, ML-DSA-65), ChaCha20-Poly1305 records, and rekeying by replacing
 the whole session with a freshly authenticated one.
 
-**Status: standalone stack ready.** Several processes can connect on one UDP
-socket each, discover peers and bootstrap through an untrusted UDP relay,
-upgrade to direct peer-to-peer UDP (`PATH_CHALLENGE` / `PATH_RESPONSE`), rekey,
-close cleanly, and exchange `1..=8,192`-byte multi-chunk messages (`make demo`,
-`cargo test -p mesh -p mesh-relay -p mesh-node -p mesh-test`, and
-`mesh-test --scenario all`). `rust/` wraps this library as the safe Rust `mesh`
-crate (linking workspace `aws-lc-sys 0.47` directly) with atomic durable
-`identity.seed` / `seq` / `floor` storage (`rust/store.rs`), multi-chunk `DATA`
-reassembly (`rust/chunk.rs`), and an async multi-peer `MeshService`
-(`rust/service.rs`). Four separated standalone binaries live under `../../bin/`: `mesh-relay`
-(server relay & discovery daemon), `mesh-node` (peer daemon), `mesh-test`
-(end-to-end verification runner), and `mesh-bench` (WireGuard & raw-UDP
-head-to-head benchmark suite).
+**Status: standalone stack ready.** Endpoints derive a domain-isolated
+`"mesh.signing.mldsa65.v1"` ML-DSA-65 subkey from `<seed_dir>/.crypto_seed`
+(`0600`, `O_CREAT | O_EXCL` compatible with NormFS), broadcast their `NodeId`
+presence on known/default open relays, dynamically exchange and verify
+`1,952`-byte public keys without central registries, continuously search across
+4 connection tiers (Tier 0 LAN UDP > Tier 1 WAN hole-punched UDP > Tier 2
+lowest-RTT UDP relay > Tier 3 lowest-RTT TCP relay) with dead-direct-path
+fallback back to relay, rekey, close cleanly, and exchange `1..=8,192`-byte
+multi-chunk messages (`make demo`, `cargo test -p mesh -p mesh-relay -p mesh-node -p mesh-test`,
+and `mesh-test --scenario all`). `rust/` wraps this library as the safe Rust
+`mesh` crate (linking workspace `aws-lc-sys 0.47` directly) with `.crypto_seed`
+subkey derivation & peer persistence (`rust/store.rs`), `mesh://` URI & invite
+encoding (`rust/address.rs`), multi-chunk `DATA` reassembly (`rust/chunk.rs`),
+and an async multi-peer `MeshService` (`rust/service.rs`). Four separated
+standalone binaries live under `../../bin/`: `mesh-relay` (open UDP/TCP relay &
+discovery daemon with per-circuit and global Mbps/pps ceilings), `mesh-node`
+(peer daemon with `keygen`, `address`, and `run`), `mesh-test` (`8`-scenario
+end-to-end verification runner), and `mesh-bench` (WireGuard, Tier-2 UDP, &
+Tier-3 TCP benchmark suite).
 
 ## Using it
 
@@ -91,11 +102,12 @@ Nothing depends on NormFS for signing.
 | DATA envelope | The 14-byte fragment header of an application message |
 | Handshake | Identities and roles, and the four steps of each side up to a shared session id and root |
 | Retransmission | Cached answer for an exact copy of an answered flight, at most three times; a send timer with doubling waits under a fixed deadline; wiping an attempt |
-| Keys | `K(secret,label,context)` on HKDF-SHA-384, per-direction record keys and IVs |
+| Keys | `K(secret,label,context)` on HKDF-SHA-384, root `.crypto_seed` subkey derivation (`mesh_seed_derive` under `"mesh.signing.mldsa65.v1"`), per-direction record keys and IVs |
 | Sealed records | Seal and open with ChaCha20-Poly1305 over the record header |
 | Link | One peer end to end: the pending attempt, one reassembly, the timers, active/probed routes (`PATH_CHALLENGE` / `PATH_RESPONSE`), side-B `REKEY_REQUEST` signalling, authenticated `CLOSE` teardown (`mesh_link_close` / `MESH_LINK_CLOSED`), and the sessions, driven by `mesh_link_receive` and `mesh_link_poll` / `mesh_link_poll_to` |
 | Hub | Several peers on one socket: dispatch by session id, route and association, and a per-route pool of M1 reassemblies (`mesh_hub_receive`) |
-| Relay & discovery | Untrusted `"MRY\0"` UDP relay and reflexive endpoint discovery (`mesh_relay_receive`): cookie-gated circuit bindings capped per client IP, candidate circuit and reflexive address discovery, and `24`-byte packet forwarding within `1,200` bytes |
+| Relay & discovery | Open untrusted `"MRY\0"` relay and reflexive endpoint discovery (`mesh_relay_receive`): cookie-gated circuit bindings capped per client IP and `(IP, node_id)`, per-circuit and global `FORWARD` packet/byte token-bucket ceilings (`mesh_rate_bucket`, `mesh_relay_set_limits`), candidate circuit and reflexive address discovery, and `24`-byte packet forwarding within `1,200` bytes |
+| Decentralized enrollment | Cookie-gated, zero-amplification `"MRP\0"` 2-part `1,952`-byte `ML-DSA-65` public-key exchange (`mesh_enroll_*`): `176`-byte `PROBE` / `COOKIE`, `1,152`-byte `PUSH[0..1]` with optional single-use invite HMAC, `1,104`-byte `REPLY[0..1]`, and strict self-certifying `SHA-384` `NodeId == H(pk)` verification (`mesh_enroll_key_check`) |
 | Session | Current, candidate and previous sessions; READY activation; rekey with a grace period; deadlines and budgets |
 | Replay window | Accept each record number at most once within the last 1,024 |
 | Counters | Send-number allocation, failed-verification budgets |
@@ -195,8 +207,14 @@ activated even if session keys leak. `proofs/relay.spthy` models `"MRY\0"`
 cookie-gated relay binding, `node_id` squatting, poisoned discovery responses
 and relay-to-direct path upgrades, proving relay return-routability, session
 authentication and secrecy over an untrusted relay, and off-path victim safety
-under poisoned discovery. All three models include negative controls showing
-the attacker wins when excluded secrets or wormhole observations are granted.
+under poisoned discovery. `proofs/lifecycle.spthy` models sequence-floor
+anti-rollback, node-wide multi-key AEAD verification horizons, and suspend-aware
+session expiry. `proofs/enroll.spthy` models `.crypto_seed` subkey isolation
+against sibling `"normfs.signing.mldsa65.v1"` key compromise, `"MRP\0"` cookie
+return-routability, self-certifying `NodeId == H(pk)` key-substitution
+resistance (plus the `R2` negative-control witness when the hash check is
+omitted), and single-use invite authentication and burn-after-R1 (`41 / 41`
+lemmas verified across all 5 theories).
 
 ## Running the checks
 
@@ -233,7 +251,7 @@ PATH=$PWD/build/tools/tamarin:$PWD/build/tools/maude:$PATH make symbolic
 | `make prove` | Proves every contract and the absence of runtime errors | about 40 minutes |
 | `make smoke` | The same plus the vacuity checks; this is the one to run before a push | 40 to 60 minutes |
 | `make prove WP_FCT=mesh_slot_open,mesh_session_open` | Proves only the named functions, for work in progress | a minute or two |
-| `make symbolic` | Checks all Tamarin models (`handshake`, `path`, `relay`); needs about 16 GB of memory | about 4 minutes |
+| `make symbolic` | Checks all 5 Tamarin models (`handshake`, `path`, `relay`, `lifecycle`, `enroll`); needs about 16 GB of memory | about 6 minutes |
 
 The run succeeds only if it ends with `Proved goals: N / N` and exit status
 0. Settings, all overridable on the command line:

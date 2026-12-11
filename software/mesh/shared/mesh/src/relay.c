@@ -249,7 +249,8 @@ mesh_status mesh_relay_forward_wrap(uint8_t *out, uint32_t cap,
     if (inner_len < 5 || inner_len > MESH_RELAY_MAX_INNER ||
         cap < MESH_RELAY_FORWARD_HEADER_SIZE + inner_len ||
         mesh_is_zero(circuit_id, MESH_RELAY_CIRCUIT_SIZE) ||
-        mesh_datagram_kind(inner, inner_len) == 0) {
+        (mesh_datagram_kind(inner, inner_len) == 0 &&
+         mesh_enroll_datagram_kind(inner, inner_len) == 0)) {
         return MESH_REJECT;
     }
     mesh_relay_write_forward(out, circuit_id, inner, inner_len);
@@ -277,7 +278,9 @@ mesh_status mesh_relay_forward_unwrap(const uint8_t *d, uint32_t len,
     pay_len = mesh_get_u16(d + 6);
     if (len != MESH_RELAY_FORWARD_HEADER_SIZE + pay_len ||
         mesh_is_zero(d + 8, MESH_RELAY_CIRCUIT_SIZE) ||
-        mesh_datagram_kind(d + MESH_RELAY_FORWARD_HEADER_SIZE, pay_len) == 0) {
+        (mesh_datagram_kind(d + MESH_RELAY_FORWARD_HEADER_SIZE, pay_len) == 0 &&
+         mesh_enroll_datagram_kind(d + MESH_RELAY_FORWARD_HEADER_SIZE,
+                                   pay_len) == 0)) {
         return MESH_REJECT;
     }
     mesh_copy(circuit_id, d + 8, MESH_RELAY_CIRCUIT_SIZE);
@@ -288,17 +291,85 @@ mesh_status mesh_relay_forward_unwrap(const uint8_t *d, uint32_t len,
 
 /* ----------------------------------------------------- relay server state */
 
+void mesh_rate_bucket_init(mesh_rate_bucket *b, uint32_t capacity,
+                           uint32_t refill_per_ms, uint64_t now)
+{
+    if (refill_per_ms == 0) {
+        b->capacity = 0;
+        b->tokens = 0;
+        b->refill_per_ms = 0;
+        b->last = now;
+    } else {
+        b->capacity = capacity;
+        b->tokens = capacity;
+        b->refill_per_ms = refill_per_ms;
+        b->last = now;
+    }
+}
+
+mesh_status mesh_rate_bucket_take(mesh_rate_bucket *b, uint32_t cost,
+                                  uint64_t now)
+{
+    if (b->refill_per_ms == 0) {
+        return MESH_OK;
+    }
+    if (cost > b->capacity) {
+        return MESH_REJECT;
+    }
+    if (now > b->last) {
+        uint64_t elapsed = now - b->last;
+        uint32_t deficit = b->capacity - b->tokens;
+        if (elapsed >= (uint64_t)deficit) {
+            b->tokens = b->capacity;
+        } else {
+            uint64_t earned = elapsed * (uint64_t)b->refill_per_ms;
+            if (earned >= (uint64_t)deficit) {
+                b->tokens = b->capacity;
+            } else {
+                b->tokens += (uint32_t)earned;
+            }
+        }
+        b->last = now;
+    }
+    if (b->tokens < cost) {
+        return MESH_REJECT;
+    }
+    b->tokens -= cost;
+    return MESH_OK;
+}
+
 void mesh_relay_init(mesh_relay *r, const uint8_t *boot_id, uint32_t work_cap,
                      uint64_t work_interval_ms, uint64_t now)
 {
     mesh_copy(r->boot_id, boot_id, MESH_BOOT_ID_SIZE);
     mesh_cookie_keys_init(&r->cookies);
     mesh_bucket_init(&r->work, work_cap, work_interval_ms, now);
+    mesh_rate_bucket_init(&r->total_pkts, 0, 0, now);
+    mesh_rate_bucket_init(&r->total_bytes, 0, 0, now);
+    r->slot_pkt_cap = 0;
+    r->slot_pkt_per_ms = 0;
+    r->slot_byte_cap = 0;
+    r->slot_byte_per_ms = 0;
+}
+
+void mesh_relay_set_limits(mesh_relay *r, uint32_t slot_pkt_cap,
+                           uint32_t slot_pkt_per_ms, uint32_t slot_byte_cap,
+                           uint32_t slot_byte_per_ms, uint32_t total_pkt_cap,
+                           uint32_t total_pkt_per_ms, uint32_t total_byte_cap,
+                           uint32_t total_byte_per_ms, uint64_t now)
+{
+    mesh_rate_bucket_init(&r->total_pkts, total_pkt_cap, total_pkt_per_ms, now);
+    mesh_rate_bucket_init(&r->total_bytes, total_byte_cap, total_byte_per_ms,
+                          now);
+    r->slot_pkt_cap = slot_pkt_per_ms == 0 ? 0 : slot_pkt_cap;
+    r->slot_pkt_per_ms = slot_pkt_per_ms;
+    r->slot_byte_cap = slot_byte_per_ms == 0 ? 0 : slot_byte_cap;
+    r->slot_byte_per_ms = slot_byte_per_ms;
 }
 
 /*@ requires \valid(s);
     assigns *s;
-    ensures s->active == 0 && s->path_len == 0; */
+    ensures s->active == 0 && s->path_len == 0 && mesh_relay_slot_ok(s); */
 static void mesh_relay_slot_clear(mesh_relay_slot *s)
 {
     s->active = 0;
@@ -310,13 +381,16 @@ static void mesh_relay_slot_clear(mesh_relay_slot *s)
     mesh_ry_zero_range(s->circuit_id, 0, MESH_RELAY_CIRCUIT_SIZE);
     mesh_ry_zero_range(s->node_id, 0, MESH_ID_SIZE);
     mesh_ry_zero_range(s->path, 0, MESH_PATH_MAX_SIZE);
+    mesh_rate_bucket_init(&s->fwd_pkts, 0, 0, 0);
+    mesh_rate_bucket_init(&s->fwd_bytes, 0, 0, 0);
 }
 
 void mesh_relay_slots_init(mesh_relay_slot *slots, uint32_t slot_count)
 {
     /*@ loop invariant 0 <= i <= slot_count;
         loop invariant \forall integer j; 0 <= j < i ==>
-          slots[j].active == 0 && slots[j].path_len == 0;
+          slots[j].active == 0 && slots[j].path_len == 0 &&
+          mesh_relay_slot_ok(&slots[j]);
         loop assigns i, slots[0 .. slot_count - 1];
         loop variant slot_count - i; */
     for (uint32_t i = 0; i < slot_count; i++) {
@@ -706,6 +780,98 @@ static mesh_status mesh_relay_on_hello(mesh_relay *r, const uint8_t *d,
 /*@ requires mesh_relay_valid(r);
     requires slot_count <= MESH_RELAY_MAX_SLOTS;
     requires mesh_relay_slots_valid(slots, slot_count);
+    requires \valid(dst);
+    requires \separated(dst, r, slots + (0 .. slot_count - 1));
+    assigns *dst;
+    ensures *dst == val;
+    ensures mesh_relay_valid(r) && mesh_relay_slots_valid(slots, slot_count);
+    ensures \forall integer k; 0 <= k < slot_count ==>
+              slots[k].path_len == \old(slots[k].path_len); */
+static void mesh_relay_put32(const mesh_relay *r, const mesh_relay_slot *slots,
+                             uint32_t slot_count, uint32_t *dst, uint32_t val)
+{
+    (void)r;
+    (void)slots;
+    (void)slot_count;
+    *dst = val;
+}
+
+/*@ requires mesh_relay_valid(r);
+    requires slot_count <= MESH_RELAY_MAX_SLOTS && idx < slot_count;
+    requires \valid(slots + (0 .. slot_count - 1));
+    requires \separated(r, slots + (0 .. slot_count - 1));
+    requires \forall integer k; 0 <= k < slot_count && k != idx ==>
+               mesh_relay_slot_ok(&slots[k]);
+    assigns slots[idx].fwd_pkts, slots[idx].fwd_bytes;
+    ensures mesh_relay_valid(r) && mesh_relay_slots_valid(slots, slot_count); */
+static void mesh_relay_slot_init_limits(const mesh_relay *r,
+                                        mesh_relay_slot *slots,
+                                        uint32_t slot_count, uint32_t idx,
+                                        uint64_t now)
+{
+    (void)slot_count;
+    mesh_rate_bucket_init(&slots[idx].fwd_pkts, r->slot_pkt_cap,
+                          r->slot_pkt_per_ms, now);
+    /*@ assert mesh_rate_bucket_ok(&slots[idx].fwd_pkts); */
+    /*@ assert \forall integer k; 0 <= k < slot_count && k != idx ==>
+                 mesh_relay_slot_ok(&slots[k]); */
+    mesh_rate_bucket_init(&slots[idx].fwd_bytes, r->slot_byte_cap,
+                          r->slot_byte_per_ms, now);
+    /*@ assert mesh_relay_slot_ok(&slots[idx]); */
+    /*@ assert \forall integer k; 0 <= k < slot_count && k != idx ==>
+                 mesh_relay_slot_ok(&slots[k]); */
+}
+
+/*@ requires mesh_relay_valid(r);
+    requires slot_count <= MESH_RELAY_MAX_SLOTS && src_idx < slot_count;
+    requires mesh_relay_slots_valid(slots, slot_count);
+    requires \separated(r, slots + (0 .. slot_count - 1));
+    assigns r->total_pkts.tokens, r->total_pkts.last,
+            r->total_bytes.tokens, r->total_bytes.last,
+            slots[src_idx].fwd_pkts.tokens, slots[src_idx].fwd_pkts.last,
+            slots[src_idx].fwd_bytes.tokens, slots[src_idx].fwd_bytes.last;
+    ensures mesh_relay_valid(r) && mesh_relay_slots_valid(slots, slot_count);
+    ensures \forall integer k; 0 <= k < slot_count ==>
+              slots[k].expires == \old(slots[k].expires) &&
+              slots[k].path_len == \old(slots[k].path_len) &&
+              slots[k].active == \old(slots[k].active);
+    ensures \result == MESH_OK || \result == MESH_REJECT; */
+static mesh_status mesh_relay_take_limits(mesh_relay *r,
+                                          mesh_relay_slot *slots,
+                                          uint32_t slot_count,
+                                          uint32_t src_idx, uint32_t bytes,
+                                          uint64_t now)
+{
+    (void)slot_count;
+    if (mesh_rate_bucket_take(&slots[src_idx].fwd_pkts, 1u, now) != MESH_OK) {
+        /*@ assert mesh_relay_slot_ok(&slots[src_idx]); */
+        /*@ assert mesh_relay_slots_valid(slots, slot_count); */
+        return MESH_REJECT;
+    }
+    /*@ assert mesh_relay_slots_valid(slots, slot_count) && mesh_relay_valid(r); */
+    if (mesh_rate_bucket_take(&slots[src_idx].fwd_bytes, bytes, now) !=
+        MESH_OK) {
+        /*@ assert mesh_relay_slot_ok(&slots[src_idx]); */
+        /*@ assert mesh_relay_slots_valid(slots, slot_count); */
+        return MESH_REJECT;
+    }
+    /*@ assert mesh_relay_slots_valid(slots, slot_count) && mesh_relay_valid(r); */
+    if (mesh_rate_bucket_take(&r->total_pkts, 1u, now) != MESH_OK) {
+        /*@ assert mesh_relay_valid(r) && mesh_relay_slots_valid(slots, slot_count); */
+        return MESH_REJECT;
+    }
+    /*@ assert mesh_relay_slots_valid(slots, slot_count) && mesh_relay_valid(r); */
+    if (mesh_rate_bucket_take(&r->total_bytes, bytes, now) != MESH_OK) {
+        /*@ assert mesh_relay_valid(r) && mesh_relay_slots_valid(slots, slot_count); */
+        return MESH_REJECT;
+    }
+    /*@ assert mesh_relay_valid(r) && mesh_relay_slots_valid(slots, slot_count); */
+    return MESH_OK;
+}
+
+/*@ requires mesh_relay_valid(r);
+    requires slot_count <= MESH_RELAY_MAX_SLOTS;
+    requires mesh_relay_slots_valid(slots, slot_count);
     requires 1 <= path_len <= MESH_PATH_MAX_SIZE;
     requires \valid_read(d + (0 .. len - 1));
     requires \valid_read(path + (0 .. path_len - 1));
@@ -792,15 +958,25 @@ static mesh_status mesh_relay_on_bind(const mesh_relay *r,
         mesh_copy(slots[idx].circuit_id, cid, MESH_RELAY_CIRCUIT_SIZE);
         mesh_copy(slots[idx].node_id, d + 8, MESH_ID_SIZE);
         mesh_copy(slots[idx].path, path, path_len);
+        /*@ assert \forall integer k; 0 <= k < slot_count && k != idx ==>
+                     mesh_relay_slot_ok(&slots[k]); */
+        mesh_relay_slot_init_limits(r, slots, slot_count, idx, now);
     }
-    *out_len = mesh_relay_write_peers(out, slots, slot_count, idx, &client,
-                                      d + 56, d + 128, now);
+    /*@ assert mesh_relay_valid(r) && mesh_relay_slots_valid(slots, slot_count); */
+    {
+        uint32_t peers_len = mesh_relay_write_peers(
+            out, slots, slot_count, idx, &client, d + 56, d + 128, now);
+        /*@ assert mesh_relay_valid(r) && mesh_relay_slots_valid(slots, slot_count); */
+        mesh_relay_put32(r, slots, slot_count, out_len, peers_len);
+    }
     mesh_copy(dst_path, path, path_len);
-    *dst_path_len = path_len;
+    /*@ assert mesh_relay_valid(r) && mesh_relay_slots_valid(slots, slot_count); */
+    mesh_relay_put32(r, slots, slot_count, dst_path_len, path_len);
     return MESH_OK;
 }
 
-/*@ requires slot_count <= MESH_RELAY_MAX_SLOTS;
+/*@ requires mesh_relay_valid(r);
+    requires slot_count <= MESH_RELAY_MAX_SLOTS;
     requires mesh_relay_slots_valid(slots, slot_count);
     requires 1 <= path_len <= MESH_PATH_MAX_SIZE;
     requires \valid_read(d + (0 .. len - 1));
@@ -809,22 +985,23 @@ static mesh_status mesh_relay_on_bind(const mesh_relay *r,
     requires \valid(out_len);
     requires \valid(dst_path + (0 .. MESH_PATH_MAX_SIZE - 1));
     requires \valid(dst_path_len);
-    requires \separated(slots + (0 .. slot_count - 1),
+    requires \separated(r, slots + (0 .. slot_count - 1),
                         out + (0 .. MESH_UDP_CAP - 1), out_len,
                         dst_path + (0 .. MESH_PATH_MAX_SIZE - 1),
                         dst_path_len);
-    requires \separated(d + (0 .. len - 1), slots + (0 .. slot_count - 1),
+    requires \separated(d + (0 .. len - 1), r, slots + (0 .. slot_count - 1),
                         out + (0 .. MESH_UDP_CAP - 1), out_len,
                         dst_path + (0 .. MESH_PATH_MAX_SIZE - 1),
                         dst_path_len);
-    requires \separated(path + (0 .. path_len - 1),
+    requires \separated(path + (0 .. path_len - 1), r,
                         slots + (0 .. slot_count - 1),
                         out + (0 .. MESH_UDP_CAP - 1), out_len,
                         dst_path + (0 .. MESH_PATH_MAX_SIZE - 1),
                         dst_path_len);
-    assigns out[0 .. MESH_UDP_CAP - 1], *out_len,
+    assigns *r, slots[0 .. slot_count - 1],
+            out[0 .. MESH_UDP_CAP - 1], *out_len,
             dst_path[0 .. MESH_PATH_MAX_SIZE - 1], *dst_path_len;
-    ensures mesh_relay_slots_valid(slots, slot_count);
+    ensures mesh_relay_valid(r) && mesh_relay_slots_valid(slots, slot_count);
     ensures \result == MESH_OK || \result == MESH_REJECT;
     ensures \result == MESH_OK ==>
       1 <= *out_len <= MESH_UDP_CAP &&
@@ -845,7 +1022,7 @@ static mesh_status mesh_relay_on_bind(const mesh_relay *r,
             dst_path[i] == slots[t].path[i]));
     ensures \result == MESH_REJECT ==>
       *out_len == \old(*out_len) && *dst_path_len == \old(*dst_path_len); */
-static mesh_status mesh_relay_on_forward(const mesh_relay_slot *slots,
+static mesh_status mesh_relay_on_forward(mesh_relay *r, mesh_relay_slot *slots,
                                          uint32_t slot_count, const uint8_t *d,
                                          uint32_t len, const uint8_t *path,
                                          uint32_t path_len, uint8_t *out,
@@ -858,6 +1035,7 @@ static mesh_status mesh_relay_on_forward(const mesh_relay_slot *slots,
     uint32_t src_idx;
     uint32_t dst_idx;
     uint32_t dlen;
+    uint32_t fwd_len;
 
     if (mesh_relay_forward_unwrap(d, len, dst_cid, &inner_off, &inner_len) !=
         MESH_OK) {
@@ -876,19 +1054,32 @@ static mesh_status mesh_relay_on_forward(const mesh_relay_slot *slots,
     if (dlen < 1 || dlen > MESH_PATH_MAX_SIZE) {
         return MESH_REJECT;
     }
+    fwd_len = MESH_RELAY_FORWARD_HEADER_SIZE + inner_len;
+    if (mesh_relay_take_limits(r, slots, slot_count, src_idx, fwd_len, now) !=
+        MESH_OK) {
+        return MESH_REJECT;
+    }
     mesh_relay_write_forward(out, slots[src_idx].circuit_id, d + inner_off,
                              inner_len);
-    *out_len = MESH_RELAY_FORWARD_HEADER_SIZE + inner_len;
+    /*@ assert mesh_relay_valid(r) && mesh_relay_slots_valid(slots, slot_count); */
+    mesh_relay_put32(r, slots, slot_count, out_len, fwd_len);
     mesh_copy(dst_path, slots[dst_idx].path, dlen);
-    *dst_path_len = dlen;
+    /*@ assert mesh_relay_valid(r) && mesh_relay_slots_valid(slots, slot_count); */
+    mesh_relay_put32(r, slots, slot_count, dst_path_len, dlen);
     /*@ assert 0 <= src_idx < slot_count && 0 <= dst_idx < slot_count &&
-          src_idx != dst_idx &&
-          (\forall integer i; 0 <= i < MESH_RELAY_CIRCUIT_SIZE ==>
-             slots[dst_idx].circuit_id[i] == d[8 + i]) &&
-          (\forall integer i; 0 <= i < MESH_RELAY_CIRCUIT_SIZE ==>
-             out[8 + i] == slots[src_idx].circuit_id[i]) &&
-          (\forall integer i; 0 <= i < *dst_path_len ==>
-             dst_path[i] == slots[dst_idx].path[i]); */
+               src_idx != dst_idx; */
+    /*@ assert slots[src_idx].active != 0 && now < slots[src_idx].expires &&
+               slots[src_idx].path_len == path_len; */
+    /*@ assert slots[dst_idx].active != 0 && now < slots[dst_idx].expires &&
+               *dst_path_len == slots[dst_idx].path_len; */
+    /*@ assert \forall integer i; 0 <= i < path_len ==>
+               slots[src_idx].path[i] == path[i]; */
+    /*@ assert \forall integer i; 0 <= i < MESH_RELAY_CIRCUIT_SIZE ==>
+               slots[dst_idx].circuit_id[i] == d[8 + i]; */
+    /*@ assert \forall integer i; 0 <= i < MESH_RELAY_CIRCUIT_SIZE ==>
+               out[8 + i] == slots[src_idx].circuit_id[i]; */
+    /*@ assert \forall integer i; 0 <= i < *dst_path_len ==>
+               dst_path[i] == slots[dst_idx].path[i]; */
     return MESH_OK;
 }
 
@@ -914,9 +1105,9 @@ mesh_status mesh_relay_receive(mesh_relay *r, mesh_relay_slot *slots,
                                   dst_path_len, now);
     }
     if (kind == MESH_RELAY_KIND_FORWARD) {
-        return mesh_relay_on_forward(slots, slot_count, d, len, path, path_len,
-                                     out, out_len, dst_path, dst_path_len,
-                                     now);
+        return mesh_relay_on_forward(r, slots, slot_count, d, len, path,
+                                     path_len, out, out_len, dst_path,
+                                     dst_path_len, now);
     }
     return MESH_REJECT;
 }

@@ -1,9 +1,15 @@
 use aws_lc_sys as _;
 
+pub mod address;
 pub mod chunk;
 pub mod service;
 pub mod store;
 pub mod sys;
+
+pub use address::{
+    DEFAULT_RELAY_HOSTS, DEFAULT_TCP_RELAY_HOSTS, InviteSecret, MeshAddress, decode_b64url,
+    encode_b64url,
+};
 
 use std::fmt;
 use std::mem::MaybeUninit;
@@ -21,6 +27,10 @@ pub const RELAY_FORWARD_HEADER_SIZE: usize = sys::MESH_RELAY_FORWARD_HEADER_SIZE
 pub const RELAY_MAX_INNER: usize = sys::MESH_RELAY_MAX_INNER;
 pub const RELAY_TTL_MS: u64 = sys::MESH_RELAY_TTL_MS;
 pub const RELAY_MAX_SLOTS: u32 = sys::MESH_RELAY_MAX_SLOTS;
+pub const ENROLL_HELLO_SIZE: usize = sys::MESH_ENROLL_HELLO_SIZE;
+pub const ENROLL_PUSH_SIZE: usize = sys::MESH_ENROLL_PUSH_SIZE;
+pub const ENROLL_REPLY_SIZE: usize = sys::MESH_ENROLL_REPLY_SIZE;
+pub const ENROLL_PART_SIZE: usize = sys::MESH_ENROLL_PART_SIZE;
 
 /// Default node-wide multi-key AEAD verification attempt horizon (`2^50` attempts).
 ///
@@ -155,6 +165,16 @@ impl SigningSeed {
 
     pub fn from_bytes(bytes: [u8; sys::MESH_SEED_SIZE]) -> Self {
         Self(bytes)
+    }
+
+    /// Derives an isolated 32-byte ML-DSA-65 mesh signing seed from a 32-byte root
+    /// `.crypto_seed` using HKDF-SHA-384 with domain `"mesh.signing.mldsa65.v1"`.
+    pub fn derive_from_root(root_seed: &[u8; sys::MESH_SEED_SIZE]) -> Self {
+        let mut derived = Self([0u8; sys::MESH_SEED_SIZE]);
+        unsafe {
+            sys::mesh_seed_derive(derived.0.as_mut_ptr(), root_seed.as_ptr());
+        }
+        derived
     }
 
     pub fn as_bytes(&self) -> &[u8; sys::MESH_SEED_SIZE] {
@@ -805,6 +825,35 @@ impl RelayState {
             .count()
     }
 
+    /// Configures open-relay per-circuit and global `FORWARD` packet and byte rate limits.
+    /// Any `*_per_ms == 0` disables that specific cap.
+    pub fn set_limits(&mut self, limits: RelayRateLimits, now_ms: u64) -> Result<(), MeshError> {
+        if (limits.slot_pkt_per_ms != 0 && limits.slot_pkt_cap == 0)
+            || (limits.slot_byte_per_ms != 0 && limits.slot_byte_cap == 0)
+            || (limits.total_pkt_per_ms != 0 && limits.total_pkt_cap == 0)
+            || (limits.total_byte_per_ms != 0 && limits.total_byte_cap == 0)
+        {
+            return Err(MeshError::InvalidArgument(
+                "non-zero rate limit requires capacity >= 1",
+            ));
+        }
+        unsafe {
+            sys::mesh_relay_set_limits(
+                &mut *self.relay,
+                limits.slot_pkt_cap,
+                limits.slot_pkt_per_ms,
+                limits.slot_byte_cap,
+                limits.slot_byte_per_ms,
+                limits.total_pkt_cap,
+                limits.total_pkt_per_ms,
+                limits.total_byte_cap,
+                limits.total_byte_per_ms,
+                now_ms,
+            );
+        }
+        Ok(())
+    }
+
     /// Processes one `"MRY\0"` datagram arriving on `client_path`.
     /// On `Ok`, `out[..written]` holds the response/forwarded packet to send to the returned `EncodedPath`.
     pub fn receive(
@@ -860,6 +909,351 @@ impl Drop for RelayState {
                 self.slots.len() as u32,
             );
         }
+    }
+}
+
+/// Configurable open-relay `FORWARD` packet and byte token-bucket limits (`0` = unlimited).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct RelayRateLimits {
+    pub slot_pkt_cap: u32,
+    pub slot_pkt_per_ms: u32,
+    pub slot_byte_cap: u32,
+    pub slot_byte_per_ms: u32,
+    pub total_pkt_cap: u32,
+    pub total_pkt_per_ms: u32,
+    pub total_byte_cap: u32,
+    pub total_byte_per_ms: u32,
+}
+
+impl RelayRateLimits {
+    /// Converts human-friendly per-circuit and total `Mbps` / `pps` limits into millisecond
+    /// token buckets with a `100 ms` burst window (`0` = unlimited).
+    pub fn from_mbps_and_pps(
+        circuit_mbps: u32,
+        circuit_pps: u32,
+        total_mbps: u32,
+        total_pps: u32,
+    ) -> Self {
+        let to_pkt = |pps: u32| -> (u32, u32) {
+            if pps == 0 {
+                (0, 0)
+            } else {
+                let per_ms = pps.div_ceil(1_000).max(1);
+                let cap = per_ms.saturating_mul(100).max(64);
+                (cap, per_ms)
+            }
+        };
+        let to_bytes = |mbps: u32| -> (u32, u32) {
+            if mbps == 0 {
+                (0, 0)
+            } else {
+                // 1 Mbps = 125,000 bytes/sec = 125 bytes/ms
+                let per_ms = mbps.saturating_mul(125).max(1);
+                let cap = per_ms.saturating_mul(100).max(64 * 1024);
+                (cap, per_ms)
+            }
+        };
+        let (slot_pkt_cap, slot_pkt_per_ms) = to_pkt(circuit_pps);
+        let (slot_byte_cap, slot_byte_per_ms) = to_bytes(circuit_mbps);
+        let (total_pkt_cap, total_pkt_per_ms) = to_pkt(total_pps);
+        let (total_byte_cap, total_byte_per_ms) = to_bytes(total_mbps);
+        Self {
+            slot_pkt_cap,
+            slot_pkt_per_ms,
+            slot_byte_cap,
+            slot_byte_per_ms,
+            total_pkt_cap,
+            total_pkt_per_ms,
+            total_byte_cap,
+            total_byte_per_ms,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum EnrollDatagramKind {
+    Probe,
+    Cookie,
+    Push,
+    Reply,
+}
+
+impl EnrollDatagramKind {
+    pub fn classify(datagram: &[u8]) -> Option<Self> {
+        let len = u32::try_from(datagram.len()).ok()?;
+        match unsafe { sys::mesh_enroll_datagram_kind(datagram.as_ptr(), len) } {
+            sys::MESH_ENROLL_KIND_PROBE => Some(Self::Probe),
+            sys::MESH_ENROLL_KIND_COOKIE => Some(Self::Cookie),
+            sys::MESH_ENROLL_KIND_PUSH => Some(Self::Push),
+            sys::MESH_ENROLL_KIND_REPLY => Some(Self::Reply),
+            _ => None,
+        }
+    }
+}
+
+pub struct VerifiedEnrollPush {
+    pub part: u8,
+    pub has_invite: bool,
+    pub nonce: [u8; sys::MESH_ENROLL_NONCE_SIZE],
+    pub sender_id: NodeId,
+    pub invite_tag: [u8; sys::MESH_HASH_SIZE],
+    pub pk_part: [u8; ENROLL_PART_SIZE],
+}
+
+/// Stateless rotating cookie issuer/verifier for `"MRP\0"` decentralized key exchange.
+pub struct EnrollCookieBox {
+    boot_id: [u8; sys::MESH_BOOT_ID_SIZE],
+    cookies: sys::mesh_cookie_keys,
+}
+
+impl Drop for EnrollCookieBox {
+    fn drop(&mut self) {
+        unsafe {
+            sys::mesh_crypto_wipe(self.boot_id.as_mut_ptr(), sys::MESH_BOOT_ID_SIZE as u32);
+            sys::mesh_crypto_wipe(
+                (&raw mut self.cookies).cast::<u8>(),
+                std::mem::size_of::<sys::mesh_cookie_keys>() as u32,
+            );
+        }
+    }
+}
+
+impl EnrollCookieBox {
+    pub fn new() -> Result<Self, MeshError> {
+        let mut boot_id = [0u8; sys::MESH_BOOT_ID_SIZE];
+        random_bytes(&mut boot_id)?;
+        let mut cookies = MaybeUninit::<sys::mesh_cookie_keys>::zeroed();
+        unsafe {
+            sys::mesh_cookie_keys_init(cookies.as_mut_ptr());
+        }
+        Ok(Self {
+            boot_id,
+            cookies: unsafe { cookies.assume_init() },
+        })
+    }
+
+    pub fn issue_cookie(
+        &mut self,
+        probe: &[u8],
+        local_id: &NodeId,
+        path: &EncodedPath,
+        now_ms: u64,
+        out: &mut [u8; ENROLL_HELLO_SIZE],
+    ) -> Result<(), MeshError> {
+        let rc_ref = unsafe { sys::mesh_cookie_keys_refresh(&mut self.cookies, now_ms) };
+        if rc_ref != sys::MESH_OK {
+            return Err(MeshError::Rejected);
+        }
+        let plen = u32::try_from(probe.len()).map_err(|_| MeshError::Rejected)?;
+        let rc = unsafe {
+            sys::mesh_enroll_cookie_issue(
+                &self.cookies,
+                out.as_mut_ptr(),
+                probe.as_ptr(),
+                plen,
+                local_id.as_bytes().as_ptr(),
+                self.boot_id.as_ptr(),
+                path.as_bytes().as_ptr(),
+                path.as_bytes().len() as u32,
+                now_ms,
+            )
+        };
+        if rc == sys::MESH_OK {
+            Ok(())
+        } else {
+            Err(MeshError::Rejected)
+        }
+    }
+
+    pub fn verify_push(
+        &mut self,
+        datagram: &[u8],
+        local_id: &NodeId,
+        path: &EncodedPath,
+        now_ms: u64,
+    ) -> Result<VerifiedEnrollPush, MeshError> {
+        let _ = unsafe { sys::mesh_cookie_keys_refresh(&mut self.cookies, now_ms) };
+        let dlen = u32::try_from(datagram.len()).map_err(|_| MeshError::Rejected)?;
+        let mut part = 0u8;
+        let mut has_invite = 0u8;
+        let mut nonce = [0u8; sys::MESH_ENROLL_NONCE_SIZE];
+        let mut sender = [0u8; sys::MESH_ID_SIZE];
+        let mut invite_tag = [0u8; sys::MESH_HASH_SIZE];
+        let mut pk_part = [0u8; ENROLL_PART_SIZE];
+        let rc = unsafe {
+            sys::mesh_enroll_push_verify(
+                &self.cookies,
+                datagram.as_ptr(),
+                dlen,
+                local_id.as_bytes().as_ptr(),
+                self.boot_id.as_ptr(),
+                path.as_bytes().as_ptr(),
+                path.as_bytes().len() as u32,
+                now_ms,
+                &mut part,
+                &mut has_invite,
+                nonce.as_mut_ptr(),
+                sender.as_mut_ptr(),
+                invite_tag.as_mut_ptr(),
+                pk_part.as_mut_ptr(),
+            )
+        };
+        if rc == sys::MESH_OK {
+            Ok(VerifiedEnrollPush {
+                part,
+                has_invite: has_invite != 0,
+                nonce,
+                sender_id: NodeId(sender),
+                invite_tag,
+                pk_part,
+            })
+        } else {
+            Err(MeshError::Rejected)
+        }
+    }
+}
+
+pub fn enroll_probe_encode(
+    nonce: &[u8; sys::MESH_ENROLL_NONCE_SIZE],
+    sender_id: &NodeId,
+    target_id: &NodeId,
+    out: &mut [u8; ENROLL_HELLO_SIZE],
+) {
+    unsafe {
+        sys::mesh_enroll_probe_encode(
+            out.as_mut_ptr(),
+            nonce.as_ptr(),
+            sender_id.as_bytes().as_ptr(),
+            target_id.as_bytes().as_ptr(),
+        );
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn enroll_push_encode(
+    part: u8,
+    cookie_pkt: &[u8],
+    sender_id: &NodeId,
+    target_id: &NodeId,
+    nonce: &[u8; sys::MESH_ENROLL_NONCE_SIZE],
+    sender_pk: &PublicKey,
+    invite: Option<&InviteSecret>,
+    out: &mut [u8; ENROLL_PUSH_SIZE],
+) -> Result<(), MeshError> {
+    let clen = u32::try_from(cookie_pkt.len()).map_err(|_| MeshError::Rejected)?;
+    let zero_sec = [0u8; sys::MESH_INVITE_SECRET_SIZE];
+    let (has_inv, sec_ptr) = match invite {
+        Some(sec) => (1u8, sec.as_bytes().as_ptr()),
+        None => (0u8, zero_sec.as_ptr()),
+    };
+    let rc = unsafe {
+        sys::mesh_enroll_push_encode(
+            out.as_mut_ptr(),
+            part,
+            cookie_pkt.as_ptr(),
+            clen,
+            sender_id.as_bytes().as_ptr(),
+            target_id.as_bytes().as_ptr(),
+            nonce.as_ptr(),
+            sender_pk.as_bytes().as_ptr(),
+            has_inv,
+            sec_ptr,
+        )
+    };
+    if rc == sys::MESH_OK {
+        Ok(())
+    } else {
+        Err(MeshError::Rejected)
+    }
+}
+
+pub fn enroll_invite_check(
+    invite: &InviteSecret,
+    nonce: &[u8; sys::MESH_ENROLL_NONCE_SIZE],
+    sender_id: &NodeId,
+    local_id: &NodeId,
+    invite_tag: &[u8; sys::MESH_HASH_SIZE],
+) -> bool {
+    let rc = unsafe {
+        sys::mesh_enroll_invite_check(
+            invite.as_bytes().as_ptr(),
+            nonce.as_ptr(),
+            sender_id.as_bytes().as_ptr(),
+            local_id.as_bytes().as_ptr(),
+            invite_tag.as_ptr(),
+        )
+    };
+    rc == sys::MESH_OK
+}
+
+pub fn enroll_reply_encode(
+    part: u8,
+    nonce: &[u8; sys::MESH_ENROLL_NONCE_SIZE],
+    local_id: &NodeId,
+    recipient_id: &NodeId,
+    local_pk: &PublicKey,
+    out: &mut [u8; ENROLL_REPLY_SIZE],
+) -> Result<(), MeshError> {
+    let rc = unsafe {
+        sys::mesh_enroll_reply_encode(
+            out.as_mut_ptr(),
+            part,
+            nonce.as_ptr(),
+            local_id.as_bytes().as_ptr(),
+            recipient_id.as_bytes().as_ptr(),
+            local_pk.as_bytes().as_ptr(),
+        )
+    };
+    if rc == sys::MESH_OK {
+        Ok(())
+    } else {
+        Err(MeshError::Rejected)
+    }
+}
+
+pub fn enroll_reply_decode(
+    datagram: &[u8],
+    expected_nonce: &[u8; sys::MESH_ENROLL_NONCE_SIZE],
+    expected_sender_id: &NodeId,
+    local_id: &NodeId,
+) -> Result<(u8, [u8; ENROLL_PART_SIZE]), MeshError> {
+    let dlen = u32::try_from(datagram.len()).map_err(|_| MeshError::Rejected)?;
+    let mut part = 0u8;
+    let mut pk_part = [0u8; ENROLL_PART_SIZE];
+    let rc = unsafe {
+        sys::mesh_enroll_reply_decode(
+            datagram.as_ptr(),
+            dlen,
+            expected_nonce.as_ptr(),
+            expected_sender_id.as_bytes().as_ptr(),
+            local_id.as_bytes().as_ptr(),
+            &mut part,
+            pk_part.as_mut_ptr(),
+        )
+    };
+    if rc == sys::MESH_OK {
+        Ok((part, pk_part))
+    } else {
+        Err(MeshError::Rejected)
+    }
+}
+
+pub fn enroll_key_check(
+    raw_pk: &[u8; sys::MESH_PK_SIZE],
+    expected_id: &NodeId,
+    local_id: &NodeId,
+) -> Result<PublicKey, MeshError> {
+    let rc = unsafe {
+        sys::mesh_enroll_key_check(
+            raw_pk.as_ptr(),
+            expected_id.as_bytes().as_ptr(),
+            local_id.as_bytes().as_ptr(),
+        )
+    };
+    if rc == sys::MESH_OK {
+        Ok(PublicKey::from_bytes(*raw_pk))
+    } else {
+        Err(MeshError::Rejected)
     }
 }
 

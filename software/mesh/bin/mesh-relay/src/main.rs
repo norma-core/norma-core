@@ -3,6 +3,7 @@ use std::time::Duration;
 
 use anyhow::Result;
 use clap::Parser;
+use mesh::RelayRateLimits;
 use mesh_relay::{RelayConfig, RelayServer};
 
 /// Standalone NormaCore `"MRY\0"` untrusted UDP relay and reflexive endpoint discovery node.
@@ -32,6 +33,22 @@ struct Cli {
     /// Milliseconds between work-bucket token refills.
     #[arg(long, default_value_t = 5)]
     work_interval_ms: u64,
+
+    /// Per-circuit FORWARD bandwidth limit in Mbps on this open relay (0 = unlimited).
+    #[arg(long, default_value_t = 32)]
+    max_circuit_mbps: u32,
+
+    /// Per-circuit FORWARD packet-rate limit in packets/sec (0 = unlimited).
+    #[arg(long, default_value_t = 4000)]
+    max_circuit_pps: u32,
+
+    /// Total global FORWARD bandwidth limit across all circuits in Mbps (0 = unlimited).
+    #[arg(long, default_value_t = 500)]
+    max_total_mbps: u32,
+
+    /// Total global FORWARD packet-rate limit across all circuits in packets/sec (0 = unlimited).
+    #[arg(long, default_value_t = 80000)]
+    max_total_pps: u32,
 
     /// Interval in seconds between periodic stats log lines (0 to disable).
     #[arg(long, default_value_t = 60)]
@@ -72,6 +89,12 @@ async fn main() -> Result<()> {
         per_ip: cli.per_ip,
         work_capacity: cli.work_capacity,
         work_interval_ms: cli.work_interval_ms,
+        rate_limits: RelayRateLimits::from_mbps_and_pps(
+            cli.max_circuit_mbps,
+            cli.max_circuit_pps,
+            cli.max_total_mbps,
+            cli.max_total_pps,
+        ),
         stats_interval: Duration::from_secs(cli.stats_interval_secs),
     };
 

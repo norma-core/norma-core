@@ -20,6 +20,7 @@ enum ScenarioFilter {
     ThreeNodeRestart,
     SecurityRegressions,
     Tier3TcpFallback,
+    DecentralizedDiscovery,
     SubprocessE2e,
 }
 
@@ -33,6 +34,7 @@ impl ScenarioFilter {
             Self::ThreeNodeRestart => &[Scenario::ThreeNodeRestart],
             Self::SecurityRegressions => &[Scenario::SecurityRegressions],
             Self::Tier3TcpFallback => &[Scenario::Tier3TcpFallback],
+            Self::DecentralizedDiscovery => &[Scenario::DecentralizedDiscovery],
             Self::SubprocessE2e => &[Scenario::SubprocessE2e],
         }
     }
