@@ -1341,9 +1341,19 @@ static int rotation_error(const nc_pose *target, const nc_pose *actual, double e
             return 0;
         /*@ assert search_scale: \is_finite(s) && 1e-15 < s <= 1e16; */
         v[i] = 0.25 * s;
-        v[j] = (r[3 * i + j] + r[3 * j + i]) / s;
-        v[k] = (r[3 * i + k] + r[3 * k + i]) / s;
-        qw = (r[3 * k + j] - r[3 * j + k]) / s;
+        /* Named sums give the quotient's range a bounded numerator; with the
+         * indices symbolic the provers do not find that bound themselves. */
+        {
+            const double pair_j = r[3 * i + j] + r[3 * j + i];
+            const double pair_k = r[3 * i + k] + r[3 * k + i];
+            const double pair_w = r[3 * k + j] - r[3 * j + k];
+            /*@ assert search_pair_j: \is_finite(pair_j) && -1.3e31 <= pair_j <= 1.3e31; */
+            /*@ assert search_pair_k: \is_finite(pair_k) && -1.3e31 <= pair_k <= 1.3e31; */
+            /*@ assert search_pair_w: \is_finite(pair_w) && -1.3e31 <= pair_w <= 1.3e31; */
+            v[j] = pair_j / s;
+            v[k] = pair_k / s;
+            qw = pair_w / s;
+        }
         /*@ assert search_vector_i: \is_finite(v[i]) && -1e47 <= v[i] <= 1e47; */
         /*@ assert search_vector_j: \is_finite(v[j]) && -1e47 <= v[j] <= 1e47; */
         /*@ assert search_vector_k: \is_finite(v[k]) && -1e47 <= v[k] <= 1e47; */

@@ -17,7 +17,19 @@ from pathlib import Path
 
 # Only sin and cos have an accuracy assumption. The solver search relies on range,
 # value, and frame assumptions for the others. Keep trusted-base.json in step.
-LIBRARY = {"cos", "sin", "atan2", "fmax", "fmod", "ceil", "round"}
+# The trusted external functions: each has a contract in src/nc_libm.h and an
+# entry in proof/trusted-base.json. tan is declared as nc_libm_tan there.
+LIBRARY = {
+    "cos",
+    "sin",
+    "atan2",
+    "fmax",
+    "fmin",
+    "fmod",
+    "ceil",
+    "round",
+    "nc_libm_tan",
+}
 PARAMETERS = """/*@ axiomatic NcIdealTrigParameters {
     logic real nc_ideal_cos(real x);
     logic real nc_ideal_sin(real x);

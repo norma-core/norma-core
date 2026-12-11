@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { BULK_QUEUE_TYPES } from './frame.js';
 import { decodeQueueData } from './decoders.js';
-import { drivers, normvla, st3215, sysinfo, wifi_lamp, yahboom_dogzilla_lite } from './proto/proto.js';
+import { drivers, normvla, st3215, sysinfo, usbvideo, wifi_lamp, yahboom_dogzilla_lite } from './proto/proto.js';
 import { extractSignals } from './signals.js';
 
 describe('decodeQueueData', () => {
@@ -71,6 +71,24 @@ describe('decodeQueueData', () => {
 
     const tx = Uint8Array.from(wifi_lamp.TxEnvelope.encode(wifi_lamp.TxEnvelope.fromObject({ target: '192.0.2.10' })).finish());
     expect(decodeQueueData('/7f3a/wifi-lamp/tx', drivers.QueueDataType.QDT_WIFI_LAMP_TX, tx)).toMatchObject({ target: '192.0.2.10' });
+  });
+
+  it("reads usbvideo/rx control and command-result entries", () => {
+    const rx = Uint8Array.from(
+      usbvideo.RxEnvelope.encode(
+        usbvideo.RxEnvelope.fromObject({
+          type: usbvideo.RxEnvelopeType.ET_COMMAND_SUCCESS,
+          queueId: '/7f3a/usbvideo/0123456789abcdef0123456789abcdef',
+          camera: { uniqueId: 'cam-1', product: 'WebCam' },
+          command: { commandId: Uint8Array.of(0xab, 0xcd), targetCameraUniqueId: 'cam-1' },
+        }),
+      ).finish(),
+    );
+    expect(decodeQueueData('/7f3a/usbvideo/rx', drivers.QueueDataType.QDT_USB_VIDEO_RX, rx)).toMatchObject({
+      type: usbvideo.RxEnvelopeType.ET_COMMAND_SUCCESS,
+      queueId: '/7f3a/usbvideo/0123456789abcdef0123456789abcdef',
+      camera: { uniqueId: 'cam-1', product: 'WebCam' },
+    });
   });
 
   it("reads a servo bus's raw receive traffic when it is asked for, and leaves it alone otherwise", () => {

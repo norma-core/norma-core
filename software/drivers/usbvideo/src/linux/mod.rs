@@ -492,6 +492,14 @@ impl CameraLinuxDriver {
         });
 
         let result = tokio::task::spawn_blocking(move || {
+            if stop_flag.load(Ordering::Acquire)
+                || tracker_clone.format_revision(&camera_clone.unique_id) != format_revision_clone
+            {
+                return CaptureResult {
+                    has_frames: false,
+                    error_message: None,
+                };
+            }
             log::info!("Starting capture for camera {} with format {}x{}@{:.1}fps",
                       camera_clone.unique_id, format_clone.width, format_clone.height, format_clone.frames_per_second);
 
@@ -539,6 +547,12 @@ impl CameraLinuxDriver {
             loop {
                 if stop_flag.load(Ordering::Acquire) {
                     log::info!("Stop signal received for camera {}", camera_clone.unique_id);
+                    break;
+                }
+                // A format command is for this camera alone, and no one stops
+                // the driver for it: the capture ends itself.
+                if tracker_clone.format_revision(&camera_clone.unique_id) != format_revision_clone {
+                    log::info!("Format command received for camera {}", camera_clone.unique_id);
                     break;
                 }
 

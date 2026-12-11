@@ -76,9 +76,8 @@ FRAME_BASE = (
 )
 
 
-# The frame lemmas nc_pose_error_bound may use. acceptance_pose_domain_frame
-# and acceptance_rotation_l1_frame, which the earlier candidate also had
-# active, have no proof here and stay out.
+# The frame lemmas nc_pose_error_bound and its phase helpers may use; the
+# domain and rotation L1 frames are added in its recipe, after their stages.
 ACCEPT_BASE = (
     "acceptance_actual_domain_frame",
     "acceptance_pose_frame_transitive",
@@ -143,6 +142,30 @@ def solver_stages():
         "accept-row": (
             ("geometry_row_inner_equivalence",),
             fk.Recipe(("acceptance-domain.c", "accept_domain_row_definition")),
+        ),
+        # The nine-term rotation L1 frame, through its three blocks.
+        "rotation-l1-sum": (("acceptance_rotation_l1_block_sum",), LEMMA),
+        "rotation-l1-block": (
+            ("acceptance_rotation_l1_block_frame",),
+            replace(LEMMA, active=("acceptance_rotation_rounded_frame",)),
+        ),
+        "rotation-l1-blocked": (
+            ("acceptance_rotation_l1_blocks",),
+            replace(LEMMA, active=("acceptance_rotation_l1_block_sum",)),
+        ),
+        "rotation-l1-blocked-frame": (
+            ("acceptance_rotation_l1_blocked_frame",),
+            replace(LEMMA, active=("acceptance_rotation_l1_block_frame",)),
+        ),
+        "rotation-l1-frame": (
+            ("acceptance_rotation_l1_frame",),
+            replace(
+                LEMMA,
+                active=(
+                    "acceptance_rotation_l1_blocked_frame",
+                    "acceptance_rotation_l1_blocks",
+                ),
+            ),
         ),
         # The rest of the lemmas nc_ik_solve's sources state and no other stage
         # proves, so that every lemma has a proof in one place.
@@ -403,8 +426,24 @@ def solver_plan():
     )
     plan.update(dict.fromkeys(CLOSURE, helper))
     plan["nc_upper_norm"] = replace(helper, timeout=30)
-    plan["nc_pose_error_bound"] = replace(
-        helper, provers="alt-ergo,z3,cvc5", active=ACCEPT
+    # The strategy's own prover calls need "tip"; they never use Gappa.
+    caller = replace(
+        helper,
+        provers="qed,tip",
+        active=(
+            *ACCEPT,
+            "acceptance_pose_domain_frame",
+            "acceptance_rotation_l1_frame",
+        ),
+    )
+    plan.update(
+        dict.fromkeys(
+            ("acceptance_position", "acceptance_rotation", "nc_pose_error_bound"),
+            caller,
+        )
+    )
+    plan["acceptance_budget"] = fk.Recipe(
+        ("budget-trace.c", "budget_geometry_numeric"), depth=128, active=fk.GEOMETRY
     )
     plan["rotation_error"] = fk.Recipe(
         ("rotation-search.c", "search_complete"), provers=fk.SMT, timeout=20

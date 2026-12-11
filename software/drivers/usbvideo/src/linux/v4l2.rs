@@ -99,8 +99,7 @@ impl CameraV4l2Driver {
 
 impl USBCameraDriver for CameraV4l2Driver {
     async fn stop(&self) {
-        // Snapshot only the current generation: format changes may start new
-        // captures after this call has signalled the old workers.
+        // Snapshot the active workers without holding the lock while waiting.
         let captures: Vec<_> = self
             .captures
             .lock()
@@ -166,7 +165,9 @@ impl USBCameraDriver for CameraV4l2Driver {
             let _worker = worker;
             let mut has_frames = false;
             let result = (|| -> Result<(), String> {
-                if state.stop.load(Ordering::Acquire) {
+                if state.stop.load(Ordering::Acquire)
+                    || tracker.format_revision(&camera.unique_id) != format_revision
+                {
                     return Ok(());
                 }
                 let fd = open_camera(&camera)?;
@@ -180,33 +181,18 @@ impl USBCameraDriver for CameraV4l2Driver {
                     format.height,
                     format.frames_per_second
                 );
-                let mut last_frame = Instant::now();
-                while !state.stop.load(Ordering::Acquire)
-                    && tracker.format_revision(&camera.unique_id) == format_revision
-                {
-                    let timeout = Duration::from_secs(if has_frames { 300 } else { 5 });
-                    if last_frame.elapsed() > timeout {
-                        return Err(format!(
-                            "No V4L2 frames received for {} seconds",
-                            timeout.as_secs()
-                        ));
-                    }
-                    if let Some(frame) = stream.next()? {
-                        last_frame = Instant::now();
-                        has_frames = true;
-                        tracker.enqueue_frame(
-                            &queue_id,
-                            stream.format,
-                            &camera,
-                            frame.stamp,
-                            format_revision,
-                            format.width,
-                            format.height,
-                            frame.data,
-                        );
-                    }
-                }
-                Ok(())
+                let stream_format = stream.format;
+                run_capture_loop(
+                    &state,
+                    &tracker,
+                    &camera,
+                    stream_format,
+                    &format,
+                    format_revision,
+                    &queue_id,
+                    &mut has_frames,
+                    || stream.next(),
+                )
             })();
             CaptureResult {
                 has_frames,
@@ -219,6 +205,49 @@ impl USBCameraDriver for CameraV4l2Driver {
             error_message: Some(format!("V4L2 capture task failed: {e}")),
         })
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn run_capture_loop<K: StationEngine>(
+    state: &CaptureState,
+    tracker: &StateTracker<K>,
+    camera: &Camera,
+    stream_format: FourCCFormat,
+    format: &CameraFormat,
+    format_revision: u64,
+    queue_id: &normfs::QueueId,
+    has_frames: &mut bool,
+    mut next_frame: impl FnMut() -> Result<Option<CapturedFrame>, String>,
+) -> Result<(), String> {
+    let mut last_frame = Instant::now();
+    while !state.stop.load(Ordering::Acquire) {
+        if tracker.format_revision(&camera.unique_id) != format_revision {
+            log::info!("Format command received for camera {}", camera.unique_id);
+            break;
+        }
+        let timeout = Duration::from_secs(if *has_frames { 300 } else { 5 });
+        if last_frame.elapsed() > timeout {
+            return Err(format!(
+                "No V4L2 frames received for {} seconds",
+                timeout.as_secs()
+            ));
+        }
+        if let Some(frame) = next_frame()? {
+            last_frame = Instant::now();
+            *has_frames = true;
+            tracker.enqueue_frame(
+                queue_id,
+                stream_format,
+                camera,
+                frame.stamp,
+                format_revision,
+                format.width,
+                format.height,
+                frame.data,
+            );
+        }
+    }
+    Ok(())
 }
 
 #[derive(Clone)]
@@ -1152,19 +1181,26 @@ mod tests {
                 new_format.clone(),
             ],
         };
-        tracker.set_manual_format(old_id.into(), old_format.clone());
+        tracker.set_manual_format_with_options(old_id.into(), old_format.clone(), 2, 480);
         fallback.transfer_control(&tracker, old_id);
         let (mode, revision) = tracker.format_control_snapshot(new_id);
-        let crate::state::FormatControlMode::Manual(manual) = mode else {
+        let crate::state::FormatControlMode::Manual {
+            format: manual,
+            frame_skip,
+            resize_target,
+        } = mode
+        else {
             panic!("lost manual selection");
         };
         assert_eq!(manual, new_format);
+        assert_eq!(frame_skip, 2);
+        assert_eq!(resize_target, 480);
         assert_eq!(
             crate::converters::select_manual_camera_format(&fallback.formats, &manual).formats,
             vec![new_format]
         );
         assert!(matches!(tracker.format_control_snapshot(old_id).0,
-            crate::state::FormatControlMode::Manual(format) if format == old_format));
+            crate::state::FormatControlMode::Manual { format, frame_skip: 2, resize_target: 480 } if format == old_format));
         tracker.set_none_format(old_id.into());
         fallback.transfer_control(&tracker, old_id);
         assert!(matches!(
@@ -1395,6 +1431,200 @@ mod tests {
         assert!(!state.done.load(Ordering::Acquire));
         drop(worker);
         assert!(state.done.load(Ordering::Acquire));
+    }
+
+    #[tokio::test]
+    async fn format_command_ends_only_the_target_v4l2_capture_promptly() {
+        struct Engine;
+        impl StationEngine for Engine {
+            fn register_queue(
+                &self,
+                _: &normfs::QueueId,
+                _: station_iface::iface_proto::drivers::QueueDataType,
+                _: Vec<station_iface::iface_proto::envelope::QueueOpt>,
+            ) {
+            }
+        }
+        let dir = std::env::temp_dir().join(format!(
+            "usbvideo-v4l2-per-camera-{}-{}",
+            std::process::id(),
+            normfs_time::local_stamp_ns()
+        ));
+        let normfs = Arc::new(
+            normfs::NormFS::new(
+                dir.clone(),
+                normfs::NormFsSettings {
+                    queue_settings: normfs::QueueSettings::default()
+                        .with_default_persist(normfs::Persist::MEMORY),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap(),
+        );
+        let tracker = Arc::new(StateTracker::new(
+            normfs.clone(),
+            Arc::new(Engine),
+            crate::USBVideoConfig {
+                resize_target: 0,
+                ..Default::default()
+            },
+        ));
+        let driver = Arc::new(CameraV4l2Driver::new());
+        let format = CameraFormat {
+            fourcc: u32::from_be_bytes(*b"RGB3"),
+            width: 16,
+            height: 16,
+            frames_per_second: 30.0,
+            ..Default::default()
+        };
+
+        let spawn_worker = |id: &str| {
+            let state = driver.register_capture();
+            let worker = WorkerGuard(state.clone());
+            let tracker = tracker.clone();
+            let normfs = normfs.clone();
+            let camera = Camera {
+                unique_id: id.into(),
+                ..Default::default()
+            };
+            let format = format.clone();
+            let queue = normfs.resolve(&format!("usbvideo/{}", id.trim_start_matches("/dev/")));
+            let delivered = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+            let delivered_out = delivered.clone();
+            let state_out = state.clone();
+            let handle = tokio::spawn(async move {
+                normfs.ensure_queue_exists_for_write(&queue).await.unwrap();
+                let revision = tracker.format_revision(&camera.unique_id);
+                tokio::task::spawn_blocking(move || {
+                    let _worker = worker;
+                    let mut has_frames = false;
+                    let mut seq = 0u64;
+                    let res = run_capture_loop(
+                        &state,
+                        &tracker,
+                        &camera,
+                        FourCCFormat::Rgb,
+                        &format,
+                        revision,
+                        &queue,
+                        &mut has_frames,
+                        || {
+                            std::thread::sleep(Duration::from_millis(10));
+                            // Deliver one initial frame, then stay idle as a
+                            // poll timeout would so stopping cannot rely on a
+                            // frame arrival or error.
+                            if seq == 0 {
+                                seq += 1;
+                                delivered.fetch_add(1, Ordering::Release);
+                                Ok(Some(CapturedFrame {
+                                    data: Bytes::from_static(&[64u8; 16 * 16 * 3]),
+                                    stamp: FrameStamp {
+                                        monotonic_stamp_ns: 1_000,
+                                        local_stamp_ns: 1_000,
+                                        app_start_id: 1,
+                                        index: 0,
+                                    },
+                                }))
+                            } else {
+                                Ok(None)
+                            }
+                        },
+                    );
+                    (has_frames, res)
+                })
+                .await
+                .unwrap()
+            });
+            (state_out, delivered_out, handle)
+        };
+
+        let (_state_a, delivered_a, worker_a) = spawn_worker("/dev/video0");
+        let (state_b, delivered_b, worker_b) = spawn_worker("/dev/video2");
+
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while delivered_a.load(Ordering::Acquire) == 0
+                || delivered_b.load(Ordering::Acquire) == 0
+            {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .unwrap();
+
+        // A format command for video0 stops video0 promptly without an error,
+        // even while no further frames arrive, and leaves video2 untouched.
+        tracker.set_manual_format("/dev/video0".into(), format.clone());
+        let (has_frames_a, res_a) = tokio::time::timeout(Duration::from_secs(1), worker_a)
+            .await
+            .expect("target V4L2 capture did not stop promptly on format revision change")
+            .unwrap();
+        assert!(has_frames_a);
+        assert_eq!(res_a, Ok(()));
+        assert!(!state_b.stop.load(Ordering::Acquire));
+        assert!(!worker_b.is_finished());
+
+        // Shutdown still stops all remaining V4L2 captures.
+        driver.stop().await;
+        let (has_frames_b, res_b) = tokio::time::timeout(Duration::from_secs(1), worker_b)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(has_frames_b);
+        assert_eq!(res_b, Ok(()));
+
+        normfs.close().await.unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn stale_format_revision_skips_v4l2_device_open() {
+        struct Engine;
+        impl StationEngine for Engine {
+            fn register_queue(
+                &self,
+                _: &normfs::QueueId,
+                _: station_iface::iface_proto::drivers::QueueDataType,
+                _: Vec<station_iface::iface_proto::envelope::QueueOpt>,
+            ) {
+            }
+        }
+        let dir = std::env::temp_dir().join(format!(
+            "usbvideo-v4l2-stale-rev-{}-{}",
+            std::process::id(),
+            normfs_time::local_stamp_ns()
+        ));
+        let normfs = Arc::new(
+            normfs::NormFS::new(dir.clone(), normfs::NormFsSettings::default())
+                .await
+                .unwrap(),
+        );
+        let tracker = Arc::new(StateTracker::new(
+            normfs.clone(),
+            Arc::new(Engine),
+            Default::default(),
+        ));
+        let driver = CameraV4l2Driver::new();
+        let camera = Camera {
+            unique_id: "/dev/video-nonexistent".into(),
+            ..Default::default()
+        };
+        let format = CameraFormat {
+            fourcc: u32::from_be_bytes(*b"MJPG"),
+            width: 640,
+            height: 480,
+            frames_per_second: 30.0,
+            ..Default::default()
+        };
+        let queue = normfs.resolve("usbvideo/nonexistent");
+        tracker.set_none_format(camera.unique_id.clone());
+        let result = driver
+            .run_capture(tracker, &camera, &format, 0, &queue)
+            .await;
+        assert!(!result.has_frames);
+        assert!(result.error_message.is_none());
+        normfs.close().await.unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

@@ -18,6 +18,7 @@ import { MAX_LANES, type StationSession } from '../session/station.svelte.ts';
 import type { SignalTarget } from '../session/catalogue.ts';
 import { loadWindow } from '../timeline/history.ts';
 import { callAgent, consoleWait, servosOf, stamped, type AgentAnswer, type ServoWorld, type SignalWorld, type SiteWorld, type StationForAgent, type ViewWorld, type World } from './methods.ts';
+import { cameraCall } from './cameras.ts';
 import { dogzillaCall } from './dogzilla.ts';
 import { kinematicsCall } from './kinematics.ts';
 import { lampCall } from './lamps.ts';
@@ -183,6 +184,8 @@ export function agentWorld(model: ConsoleModel): World {
     robots: () => session.bench.resolved.robots.map((robot) => ({ ...robot, joints: site.describedJoints(robot.key) })),
     enqueue: (queueId, packets) => session.client.enqueue(queueId, packets),
     entriesAfter: (queueId, after) => session.client.history.entriesAfter(queueId, after),
+    tail: (queueId, most) => session.client.history.tail(queueId, most),
+    entry: (queueId, id) => session.client.history.entry(queueId, id),
     note: (text) => site.noteMotion(text),
   };
   // The site's named view cameras, and the bench views the tree gives it: the cameras are the console's, the views the tree's.
@@ -387,7 +390,7 @@ export function attachAgentLink(world: World, screen: Screen): () => void {
   }
   const answerOf = async (method: string, params: unknown, site?: string): Promise<AgentAnswer> => {
     try {
-      // A move talks to a station and waits for the joint; a lamp's light, for the lamp's answer; a read of history
+      // A move talks to a station and waits for the joint; a lamp's light, for the lamp's answer; a camera's format, for its queue to change; a read of history
       // waits for the station; a view camera is read or set here. The rest answer at once.
       if (method === 'console.wait') {
         return await consoleWait(params, world);
@@ -402,15 +405,17 @@ export function attachAgentLink(world: World, screen: Screen): () => void {
         ? await servoCall(method, params, world, site)
         : method.startsWith('lamps.')
           ? await lampCall(method, params, world, site)
-          : method.startsWith('dogzilla.')
-            ? await dogzillaCall(method, params, world, site)
-            : method.startsWith('kinematics.')
-              ? await kinematicsCall(method, params, world, site)
-              : method.startsWith('views.')
-                ? await viewsCall(method, params, world, site)
-                : method.startsWith('signals.')
-                  ? await signalsCall(method, params, world, site)
-                  : callAgent(method, params, world, site);
+          : method.startsWith('cameras.')
+            ? await cameraCall(method, params, world, site)
+            : method.startsWith('dogzilla.')
+              ? await dogzillaCall(method, params, world, site)
+              : method.startsWith('kinematics.')
+                ? await kinematicsCall(method, params, world, site)
+                : method.startsWith('views.')
+                  ? await viewsCall(method, params, world, site)
+                  : method.startsWith('signals.')
+                    ? await signalsCall(method, params, world, site)
+                    : callAgent(method, params, world, site);
     } catch (error) {
       return { ok: false, error: { message: `the console could not answer ${method}: ${error instanceof Error ? error.message : String(error)}` } };
     }

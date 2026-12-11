@@ -134,10 +134,14 @@ def audit(csource, lean, raw_inductive):
     if not actual or compact(actual[0]) != compact(LEAN_CONSTRUCTORS):
         raise ValueError("Lean inductive constructors differ")
     # check_budget_trace.py audits travel_trace; only the budget chain has a Lean twin.
-    entries = raw_inductive["declarations"]
-    if [entry["name"] for entry in entries] != ["budget_trace_chain", "travel_trace"]:
+    # The order Frama-C lists them in follows their first use, so take them by name.
+    entries = {entry["name"]: entry for entry in raw_inductive["declarations"]}
+    if len(entries) != len(raw_inductive["declarations"]) or sorted(entries) != [
+        "budget_trace_chain",
+        "travel_trace",
+    ]:
         raise ValueError("Unexpected parsed C inductive definitions")
-    empty, append = entries[0]["cases"]
+    empty, append = entries["budget_trace_chain"]["cases"]
     if (
         empty["premise_conjuncts"]
         != ["last.rotation ≡ 0", "last.position ≡ 0", "last.travel ≡ 0"]
@@ -231,9 +235,12 @@ def negative_controls(csource, lean, raw):
         else:
             raise ValueError("Interface accepted mutation " + name)
     changed = copy.deepcopy(raw)
-    changed["declarations"][0]["cases"][1]["conclusion"] = (
-        "budget_trace_chain{L}(model, q, n + 2, after)"
+    chain = next(
+        entry
+        for entry in changed["declarations"]
+        if entry["name"] == "budget_trace_chain"
     )
+    chain["cases"][1]["conclusion"] = "budget_trace_chain{L}(model, q, n + 2, after)"
     try:
         audit(csource, lean, changed)
     except (ValueError, AssertionError):
