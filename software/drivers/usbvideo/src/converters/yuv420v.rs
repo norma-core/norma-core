@@ -1,8 +1,13 @@
 use super::yuv_tables::get_yuv_to_rgb_tables;
 use bytes::{Bytes, BytesMut};
 
-/// Fallback YUV420v to RGB converter for non-aligned dimensions
-fn convert_420v_to_rgb_fallback(width: u16, height: u16, data: Bytes) -> Result<BytesMut, String> {
+/// Fallback YUV420v/NV12/NV21 to RGB converter for non-aligned dimensions
+fn convert_semi_planar_to_rgb_fallback(
+    width: u16,
+    height: u16,
+    data: Bytes,
+    vu_order: bool,
+) -> Result<BytesMut, String> {
     let width = width as usize;
     let height = height as usize;
 
@@ -58,8 +63,17 @@ fn convert_420v_to_rgb_fallback(width: u16, height: u16, data: Bytes) -> Result<
 
                 // Get UV values for this 2x2 block
                 let uv_offset = block_x * 2;
-                let u = *uv_row.add(uv_offset) as usize;
-                let v = *uv_row.add(uv_offset + 1) as usize;
+                let (u, v) = if vu_order {
+                    (
+                        *uv_row.add(uv_offset + 1) as usize,
+                        *uv_row.add(uv_offset) as usize,
+                    )
+                } else {
+                    (
+                        *uv_row.add(uv_offset) as usize,
+                        *uv_row.add(uv_offset + 1) as usize,
+                    )
+                };
 
                 // Get pre-computed UV contributions from lookup tables
                 let r_uv = tables.rv_table[v];
@@ -101,9 +115,22 @@ fn convert_420v_to_rgb_fallback(width: u16, height: u16, data: Bytes) -> Result<
     Ok(BytesMut::from(output.as_slice()))
 }
 
-/// Fast YUV420v to RGB converter using lookup tables and unrolled loops
-/// Processes 8 pixels at once for maximum performance
+/// Fast YUV420v / NV12 (interleaved UV) to RGB converter.
 pub fn convert_420v_to_rgb(width: u16, height: u16, data: Bytes) -> Result<BytesMut, String> {
+    convert_semi_planar_to_rgb(width, height, data, false)
+}
+
+/// Fast NV21 (interleaved VU) to RGB converter.
+pub fn convert_nv21_to_rgb(width: u16, height: u16, data: Bytes) -> Result<BytesMut, String> {
+    convert_semi_planar_to_rgb(width, height, data, true)
+}
+
+fn convert_semi_planar_to_rgb(
+    width: u16,
+    height: u16,
+    data: Bytes,
+    vu_order: bool,
+) -> Result<BytesMut, String> {
     let width = width as usize;
     let height = height as usize;
 
@@ -122,7 +149,7 @@ pub fn convert_420v_to_rgb(width: u16, height: u16, data: Bytes) -> Result<Bytes
 
     if !width.is_multiple_of(8) || !height.is_multiple_of(2) {
         // Fall back to regular version for non-aligned widths
-        return convert_420v_to_rgb_fallback(width as u16, height as u16, data);
+        return convert_semi_planar_to_rgb_fallback(width as u16, height as u16, data, vu_order);
     }
 
     // Get shared lookup tables
@@ -156,8 +183,17 @@ pub fn convert_420v_to_rgb(width: u16, height: u16, data: Bytes) -> Result<Bytes
                     let x_base = (block_x + i) * 2;
                     let uv_offset = (block_x + i) * 2;
 
-                    let u = *uv_row.add(uv_offset) as usize;
-                    let v = *uv_row.add(uv_offset + 1) as usize;
+                    let (u, v) = if vu_order {
+                        (
+                            *uv_row.add(uv_offset + 1) as usize,
+                            *uv_row.add(uv_offset) as usize,
+                        )
+                    } else {
+                        (
+                            *uv_row.add(uv_offset) as usize,
+                            *uv_row.add(uv_offset + 1) as usize,
+                        )
+                    };
 
                     let r_uv = tables.rv_table[v];
                     let g_uv = tables.gu_table[u] + tables.gv_table[v];
@@ -251,5 +287,35 @@ mod tests {
 
         // Should produce correct output size
         assert_eq!(result.len(), width * height * 3);
+    }
+
+    #[test]
+    fn nv12_and_nv21_distinguish_red_and_blue() {
+        // Pure red in BT.601 YUV is approximately Y=81, U=90, V=240.
+        let (width, height) = (8usize, 2usize);
+        let y_plane = vec![81u8; width * height];
+        let mut nv12 = y_plane.clone();
+        let mut nv21 = y_plane;
+        for _ in 0..(width * height / 4) {
+            nv12.extend_from_slice(&[90, 240]); // U, V
+            nv21.extend_from_slice(&[240, 90]); // V, U
+        }
+
+        let rgb_from_nv12 =
+            convert_420v_to_rgb(width as u16, height as u16, Bytes::from(nv12)).unwrap();
+        let rgb_from_nv21 =
+            convert_nv21_to_rgb(width as u16, height as u16, Bytes::from(nv21)).unwrap();
+
+        assert!(
+            rgb_from_nv12[0] > 200 && rgb_from_nv12[2] < 50,
+            "NV12 red pixel: {:?}",
+            &rgb_from_nv12[..3]
+        );
+        assert!(
+            rgb_from_nv21[0] > 200 && rgb_from_nv21[2] < 50,
+            "NV21 red pixel: {:?}",
+            &rgb_from_nv21[..3]
+        );
+        assert_eq!(&rgb_from_nv12[..3], &rgb_from_nv21[..3]);
     }
 }

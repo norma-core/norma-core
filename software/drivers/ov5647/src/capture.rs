@@ -16,6 +16,15 @@ const DEFAULT_TIMEOUT_MS: u64 = 5000;
 
 const BUFFER_COUNT: usize = 4;
 
+// The C wrapper allocates a handle for each lookup. Libcamera owns the actual buffer.
+struct FrameBufferHandle(NonNull<ffi::lc_framebuffer_t>);
+
+impl Drop for FrameBufferHandle {
+    fn drop(&mut self) {
+        unsafe { ffi::lc_framebuffer_destroy(self.0.as_ptr()) };
+    }
+}
+
 fn estimate_frame_size(width: u32, height: u32, stride: u32, format: PixelFormat) -> usize {
     let w = width as usize;
     let h = height as usize;
@@ -57,7 +66,6 @@ struct SessionInner {
     config_ptr: NonNull<ffi::lc_camera_configuration_t>,
     stream: NonNull<ffi::lc_stream_t>,
     allocator: NonNull<ffi::lc_framebuffer_allocator_t>,
-    available_formats: Vec<format_utils::CameraFormat>,
     requests: Mutex<Vec<NonNull<ffi::lc_request_t>>>,
     running: AtomicBool,
     width: u32,
@@ -159,23 +167,28 @@ impl CaptureSession {
     async fn next_frame(&mut self, timeout: Duration) -> Result<FrameData> {
         self.ensure_started().await?;
 
+        let deadline = tokio::time::Instant::now() + timeout;
         loop {
-            let completed = tokio::time::timeout(timeout, self.request_rx.recv())
+            let remaining = deadline
+                .checked_duration_since(tokio::time::Instant::now())
+                .filter(|d| !d.is_zero())
+                .ok_or(Ov5647Error::CaptureTimeout(timeout.as_millis() as u64))?;
+            let completed = tokio::time::timeout(remaining, self.request_rx.recv())
                 .await
                 .map_err(|_| Ov5647Error::CaptureTimeout(timeout.as_millis() as u64))?
                 .ok_or(Ov5647Error::SessionClosed)?;
 
             match self.map_frame(&completed) {
                 Ok(frame) => {
-                    self.requeue_request(completed.request_ptr).await?;
+                    self.requeue_request(completed.request_ptr)?;
                     return Ok(frame);
                 }
                 Err(Ov5647Error::FrameInvalid(_)) => {
-                    self.requeue_request(completed.request_ptr).await?;
+                    self.requeue_request(completed.request_ptr)?;
                     continue;
                 }
                 Err(err) => {
-                    self.requeue_request(completed.request_ptr).await?;
+                    self.requeue_request(completed.request_ptr)?;
                     return Err(err);
                 }
             }
@@ -245,10 +258,6 @@ impl CaptureSession {
         self.inner.stride
     }
 
-    pub(crate) fn available_formats(&self) -> &[format_utils::CameraFormat] {
-        &self.inner.available_formats
-    }
-
     async fn ensure_started(&self) -> Result<()> {
         if !self.inner.running.load(Ordering::SeqCst) {
             tokio::task::spawn_blocking({
@@ -262,7 +271,13 @@ impl CaptureSession {
     }
 
     fn map_frame(&mut self, completed: &CompletedRequest) -> Result<FrameData> {
-        let buffer_ptr = self.request_buffer_ptr(completed)?;
+        let buffer = unsafe {
+            ffi::lc_request_get_buffer(completed.request_ptr, self.inner.stream.as_ptr())
+        };
+        let buffer = NonNull::new(buffer)
+            .map(FrameBufferHandle)
+            .ok_or_else(|| Ov5647Error::BufferMapFailed("failed to get buffer".into()))?;
+        let buffer_ptr = buffer.0.as_ptr();
 
         let plane_count = self.plane_count_or_error(buffer_ptr)?;
         self.validate_frame(buffer_ptr, plane_count)?;
@@ -314,20 +329,6 @@ impl CaptureSession {
         })
     }
 
-    fn request_buffer_ptr(
-        &self,
-        completed: &CompletedRequest,
-    ) -> Result<*mut ffi::lc_framebuffer_t> {
-        let buffer_ptr = unsafe {
-            ffi::lc_request_get_buffer(completed.request_ptr, self.inner.stream.as_ptr())
-        };
-
-        if buffer_ptr.is_null() {
-            return Err(Ov5647Error::BufferMapFailed("failed to get buffer".into()));
-        }
-        Ok(buffer_ptr)
-    }
-
     fn plane_count_or_error(&self, buffer_ptr: *mut ffi::lc_framebuffer_t) -> Result<usize> {
         let plane_count = unsafe { ffi::lc_framebuffer_plane_count(buffer_ptr) };
         if plane_count == 0 {
@@ -367,7 +368,7 @@ impl CaptureSession {
         Ok(())
     }
 
-    async fn requeue_request(&self, request_ptr: *mut ffi::lc_request_t) -> Result<()> {
+    fn requeue_request(&self, request_ptr: *mut ffi::lc_request_t) -> Result<()> {
         if !self.inner.running.load(Ordering::SeqCst) {
             return Ok(());
         }
@@ -437,68 +438,88 @@ impl CaptureSession {
             );
         }
 
-        let mut candidate_formats: Vec<&format_utils::CameraFormat> = available_formats
-            .iter()
-            .filter(|fmt| fmt.pixel_format == PixelFormat::Yuv420)
-            .collect();
-        if candidate_formats.is_empty() {
-            log::warn!("OV5647 I420 format not available, falling back to any format");
-            candidate_formats = available_formats.iter().collect();
-        }
-
-        let compare_formats = |a: &format_utils::CameraFormat, b: &format_utils::CameraFormat| {
-            a.estimated_fps.cmp(&b.estimated_fps).then_with(|| {
-                let a_pixels = a.width.saturating_mul(a.height);
-                let b_pixels = b.width.saturating_mul(b.height);
-                a_pixels.cmp(&b_pixels)
-            })
-        };
-
-        let mut selected = None;
-        let mut used_preferred = false;
-        if config.width > 0 && config.height > 0 {
-            selected = candidate_formats
-                .iter()
-                .filter(|fmt| fmt.width == config.width && fmt.height == config.height)
-                .max_by(|a, b| compare_formats(*a, *b))
-                .copied();
-            if selected.is_none() {
-                log::warn!(
-                    "OV5647 preferred resolution {}x{} not available, falling back to auto selection",
-                    config.width,
-                    config.height
-                );
-            } else {
-                used_preferred = true;
+        let (selected, selection_reason) = if let Some(requested_pixel_format) = config.pixel_format
+        {
+            match available_formats.iter().find(|fmt| {
+                fmt.pixel_format == requested_pixel_format
+                    && fmt.width == config.width
+                    && fmt.height == config.height
+            }) {
+                Some(format) => (format, "requested format"),
+                None => {
+                    unsafe { ffi::lc_camera_configuration_destroy(config_ptr.as_ptr()) };
+                    return Err(Ov5647Error::InvalidConfiguration(format!(
+                        "requested format {}x{} {:?} not available",
+                        config.width, config.height, requested_pixel_format
+                    )));
+                }
             }
-        }
-
-        let selected = match selected.or_else(|| {
-            candidate_formats
-                .iter()
-                .min_by(|a, b| {
-                    let a_pixels = a.width.saturating_mul(a.height);
-                    let b_pixels = b.width.saturating_mul(b.height);
-                    a_pixels
-                        .cmp(&b_pixels)
-                        .then_with(|| a.width.cmp(&b.width))
-                        .then_with(|| a.height.cmp(&b.height))
-                })
-                .copied()
-        }) {
-            Some(format) => format,
-            None => {
-                unsafe { ffi::lc_camera_configuration_destroy(config_ptr.as_ptr()) };
-                return Err(Ov5647Error::ConfigurationFailed(
-                    "no supported formats found".into(),
-                ));
-            }
-        };
-
-        let selection_reason = if used_preferred {
-            "preferred resolution"
         } else {
-            "lowest resolution"
+            let mut candidate_formats: Vec<&format_utils::CameraFormat> = available_formats
+                .iter()
+                .filter(|fmt| fmt.pixel_format == PixelFormat::Yuv420)
+                .collect();
+            if candidate_formats.is_empty() {
+                log::warn!("OV5647 I420 format not available, falling back to any format");
+                candidate_formats = available_formats.iter().collect();
+            }
+
+            let compare_formats =
+                |a: &format_utils::CameraFormat, b: &format_utils::CameraFormat| {
+                    a.estimated_fps.cmp(&b.estimated_fps).then_with(|| {
+                        let a_pixels = a.width.saturating_mul(a.height);
+                        let b_pixels = b.width.saturating_mul(b.height);
+                        a_pixels.cmp(&b_pixels)
+                    })
+                };
+
+            let mut selected = None;
+            let mut used_preferred = false;
+            if config.width > 0 && config.height > 0 {
+                selected = candidate_formats
+                    .iter()
+                    .filter(|fmt| fmt.width == config.width && fmt.height == config.height)
+                    .max_by(|a, b| compare_formats(a, b))
+                    .copied();
+                if selected.is_none() {
+                    log::warn!(
+                        "OV5647 preferred resolution {}x{} not available, falling back to auto selection",
+                        config.width,
+                        config.height
+                    );
+                } else {
+                    used_preferred = true;
+                }
+            }
+
+            let selected = match selected.or_else(|| {
+                candidate_formats
+                    .iter()
+                    .min_by(|a, b| {
+                        let a_pixels = a.width.saturating_mul(a.height);
+                        let b_pixels = b.width.saturating_mul(b.height);
+                        a_pixels
+                            .cmp(&b_pixels)
+                            .then_with(|| a.width.cmp(&b.width))
+                            .then_with(|| a.height.cmp(&b.height))
+                    })
+                    .copied()
+            }) {
+                Some(format) => format,
+                None => {
+                    unsafe { ffi::lc_camera_configuration_destroy(config_ptr.as_ptr()) };
+                    return Err(Ov5647Error::ConfigurationFailed(
+                        "no supported formats found".into(),
+                    ));
+                }
+            };
+
+            let reason = if used_preferred {
+                "preferred resolution"
+            } else {
+                "lowest resolution"
+            };
+            (selected, reason)
         };
         log::info!(
             "OV5647 selected format: {}x{} @ ~{}fps [{}] ({})",
@@ -574,7 +595,7 @@ impl CaptureSession {
                 ffi::lc_framebuffer_allocator_get_buffer(allocator.as_ptr(), stream.as_ptr(), i)
             };
             if let Some(buffer) = NonNull::new(buffer_ptr) {
-                buffers.push(buffer);
+                buffers.push(FrameBufferHandle(buffer));
             }
         }
 
@@ -588,7 +609,7 @@ impl CaptureSession {
             let request = NonNull::new(request_ptr).ok_or(Ov5647Error::BufferAllocationFailed)?;
 
             let status = unsafe {
-                ffi::lc_request_add_buffer(request.as_ptr(), stream.as_ptr(), buffer.as_ptr())
+                ffi::lc_request_add_buffer(request.as_ptr(), stream.as_ptr(), buffer.0.as_ptr())
             };
 
             if status != ffi::lc_status_t_LC_STATUS_OK {
@@ -612,7 +633,6 @@ impl CaptureSession {
             config_ptr,
             stream,
             allocator,
-            available_formats,
             requests: Mutex::new(requests),
             running: AtomicBool::new(false),
             width,
@@ -789,9 +809,9 @@ extern "C" fn request_completed_callback(
         sequence,
     };
 
-    if callback.sender.try_send(completed).is_err() {
-        if let Some(inner) = callback.inner.upgrade() {
-            inner.requeue_request_sync(request);
-        }
+    if callback.sender.try_send(completed).is_err()
+        && let Some(inner) = callback.inner.upgrade()
+    {
+        inner.requeue_request_sync(request);
     }
 }

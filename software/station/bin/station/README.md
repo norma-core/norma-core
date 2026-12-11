@@ -395,7 +395,10 @@ manual format via `STC_USB_VIDEO_COMMAND` (`SET_FORMAT_MODE_MANUAL`), the
 command's own `frame_skip` and `resize_target` fields override station config
 (`0` keeps every frame / disables resizing); switching back to
 `SET_FORMAT_MODE_AUTO` restores the station's configured `formats`,
-`resize_target`, and `frame-skip`.
+`resize_target`, and `frame-skip`. The Raspberry Pi `ov5647` driver shares the
+same `usbvideo/tx` and `usbvideo/rx` control queues and supports the same
+`STC_USB_VIDEO_COMMAND` format, `frame_skip`, `resize_target`, `none`, and
+`automatic` controls (and optional `resize_target` / `frame-skip` config keys).
 
 `codec` picks how each kept frame is stored. `vp8` (the default) writes one
 VP8 frame per entry with a keyframe every `keyframe-interval` (default `1s`);

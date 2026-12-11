@@ -54,6 +54,97 @@ struct RxWriteOp {
     ack: Option<oneshot::Sender<()>>,
 }
 
+#[derive(Clone, Default)]
+pub struct RxSender(Arc<Mutex<Option<mpsc::UnboundedSender<RxWriteOp>>>>);
+
+impl RxSender {
+    pub fn empty() -> Self {
+        Self(Arc::new(Mutex::new(None)))
+    }
+
+    /// Publishes an event on `usbvideo/rx` and waits until the single writer
+    /// task has enqueued it (along with any triggered refreshes).
+    pub async fn send(&self, envelope: RxEnvelope) {
+        let Some(tx) = self.0.lock().clone() else {
+            return;
+        };
+        let (ack_tx, ack_rx) = oneshot::channel();
+        if tx
+            .send(RxWriteOp {
+                envelope,
+                ack: Some(ack_tx),
+            })
+            .is_ok()
+        {
+            let _ = ack_rx.await;
+        }
+    }
+
+    /// Non-blocking enqueue to the single `usbvideo/rx` writer task, safe from
+    /// subscriber callbacks and capture threads.
+    pub fn send_nonblocking(&self, envelope: RxEnvelope) {
+        let Some(tx) = self.0.lock().clone() else {
+            return;
+        };
+        let _ = tx.send(RxWriteOp {
+            envelope,
+            ack: None,
+        });
+    }
+}
+
+/// Starts the single serialized writer task for `usbvideo/rx`, shared across
+/// every video driver attached to the same `VideoControlHub`.
+pub fn start_rx_writer(
+    normfs: Arc<NormFS>,
+    queue_id: normfs::QueueId,
+) -> (RxSender, RxWriterHandle) {
+    let (tx, mut rx) = mpsc::unbounded_channel::<RxWriteOp>();
+    let sender_slot = Arc::new(Mutex::new(Some(tx)));
+    let inference_states_queue_id = normfs.resolve("inference-states");
+    let join = tokio::spawn(async move {
+        let mut mirror = RxMirrorState::default();
+        while let Some(op) = rx.recv().await {
+            let inference_ptr = match normfs.get_last_id(&inference_states_queue_id) {
+                Ok(id) => id.value_to_bytes(),
+                Err(_) => Bytes::new(),
+            };
+            let refreshes = mirror.record_and_collect_refreshes(&op.envelope, &inference_ptr);
+            if let Err(e) = enqueue_rx_envelope(&normfs, &queue_id, op.envelope).await {
+                error!("Failed to publish USB video RX event: {}", e);
+            }
+            for refresh in refreshes {
+                if let Err(e) = enqueue_rx_envelope(&normfs, &queue_id, refresh).await {
+                    error!("Failed to publish USB video RX refresh event: {}", e);
+                }
+            }
+            if let Some(ack) = op.ack {
+                let _ = ack.send(());
+            }
+        }
+    });
+    let close_slot = Arc::clone(&sender_slot);
+    let handle = RxWriterHandle {
+        close: Box::new(move || {
+            *close_slot.lock() = None;
+        }),
+        join,
+    };
+    (RxSender(sender_slot), handle)
+}
+
+async fn enqueue_rx_envelope(
+    normfs: &NormFS,
+    queue_id: &normfs::QueueId,
+    envelope: RxEnvelope,
+) -> Result<(), String> {
+    let mut buf = BytesMut::new();
+    envelope.encode(&mut buf).map_err(|e| e.to_string())?;
+    enqueue_with(normfs, queue_id, buf.freeze(), Backpressure::Keep)
+        .await
+        .map_err(|e| e.to_string())
+}
+
 pub struct StateTracker<T: StationEngine> {
     normfs: Arc<NormFS>,
     station_engine: Arc<T>,
@@ -61,7 +152,7 @@ pub struct StateTracker<T: StationEngine> {
     inference_states_queue_id: normfs::QueueId,
     /// Single-writer channel for `usbvideo/rx`, serializing lifecycle, command
     /// outcomes, and periodic refreshes in one FIFO task.
-    rx_sender: Arc<Mutex<Option<mpsc::UnboundedSender<RxWriteOp>>>>,
+    rx_sender: RxSender,
     /// Cameras currently discovered and managed by a task, keyed by `Camera::unique_id`.
     known_cameras: Mutex<HashSet<String>>,
     /// Per-camera frame counters, keyed by `Camera::unique_id`.
@@ -69,6 +160,8 @@ pub struct StateTracker<T: StationEngine> {
     /// global counter would let cameras thin each other unevenly.
     frame_counters: Mutex<HashMap<String, u64>>,
     format_control: Mutex<FormatControlState>,
+    /// Active negotiated recording format announced for each camera (`(format_revision, format)`).
+    active_formats: Mutex<HashMap<String, (u64, CameraFormat)>>,
     camera_formats: Mutex<HashMap<String, Vec<CameraFormat>>>,
     /// Per camera, so cameras encode in parallel; the inner lock also keeps
     /// each camera's encode and enqueue order the same.
@@ -97,6 +190,7 @@ struct RxMirrorState {
 struct RxCameraMirror {
     camera: Camera,
     queue_id: String,
+    offered: Vec<CameraFormat>,
     kind: RxCameraMirrorKind,
     /// Sequence number of the last presence event (`CONNECTED`,
     /// `RECORDING_START`, or `DISABLED`) emitted for this camera.
@@ -112,10 +206,10 @@ enum RxCameraMirrorKind {
 }
 
 impl RxMirrorState {
-    fn record_and_collect_refreshes<T: StationEngine>(
+    fn record_and_collect_refreshes(
         &mut self,
         envelope: &RxEnvelope,
-        tracker: &StateTracker<T>,
+        inference_ptr: &Bytes,
     ) -> Vec<RxEnvelope> {
         self.seq = self.seq.wrapping_add(1);
         let seq = self.seq;
@@ -124,16 +218,27 @@ impl RxMirrorState {
             && !camera.unique_id.is_empty()
         {
             let uid = camera.unique_id.as_str();
+            let prev_offered = self
+                .cameras
+                .get(uid)
+                .map(|entry| entry.offered.clone())
+                .unwrap_or_default();
             match envelope.r#type() {
                 RxEnvelopeType::EtDeviceDisconnected => {
                     self.cameras.remove(uid);
                 }
                 RxEnvelopeType::EtDeviceConnected => {
+                    let offered = if !envelope.formats.is_empty() {
+                        envelope.formats.clone()
+                    } else {
+                        prev_offered
+                    };
                     self.cameras.insert(
                         uid.to_string(),
                         RxCameraMirror {
                             camera: camera.clone(),
                             queue_id: envelope.queue_id.clone(),
+                            offered,
                             kind: RxCameraMirrorKind::Connected,
                             last_presence_seq: seq,
                         },
@@ -146,6 +251,7 @@ impl RxMirrorState {
                             RxCameraMirror {
                                 camera: camera.clone(),
                                 queue_id: envelope.queue_id.clone(),
+                                offered: prev_offered,
                                 kind: RxCameraMirrorKind::Recording(format),
                                 last_presence_seq: seq,
                             },
@@ -153,11 +259,17 @@ impl RxMirrorState {
                     }
                 }
                 RxEnvelopeType::EtDeviceDisabled => {
+                    let offered = if !envelope.formats.is_empty() {
+                        envelope.formats.clone()
+                    } else {
+                        prev_offered
+                    };
                     self.cameras.insert(
                         uid.to_string(),
                         RxCameraMirror {
                             camera: camera.clone(),
                             queue_id: envelope.queue_id.clone(),
+                            offered,
                             kind: RxCameraMirrorKind::Disabled,
                             last_presence_seq: seq,
                         },
@@ -176,7 +288,7 @@ impl RxMirrorState {
             }
         }
 
-        let due: Vec<(Camera, String, RxCameraMirrorKind)> = self
+        let due: Vec<(Camera, String, Vec<CameraFormat>, RxCameraMirrorKind)> = self
             .cameras
             .values()
             .filter(|entry| {
@@ -186,6 +298,7 @@ impl RxMirrorState {
                 (
                     entry.camera.clone(),
                     entry.queue_id.clone(),
+                    entry.offered.clone(),
                     entry.kind.clone(),
                 )
             })
@@ -195,7 +308,6 @@ impl RxMirrorState {
             return Vec::new();
         }
 
-        let inference_ptr = tracker.get_last_inference_id_bytes();
         let make = |kind: RxEnvelopeType,
                     camera: &Camera,
                     queue_id: &str,
@@ -218,8 +330,7 @@ impl RxMirrorState {
         };
 
         let mut out = Vec::with_capacity(due.len() * 2);
-        for (camera, queue_id, kind) in due {
-            let offered = tracker.camera_formats(&camera.unique_id);
+        for (camera, queue_id, offered, kind) in due {
             let presence_seq = match kind {
                 RxCameraMirrorKind::Disabled => {
                     self.seq = self.seq.wrapping_add(1);
@@ -315,53 +426,29 @@ pub enum FormatControlMode {
 
 impl<T: StationEngine> StateTracker<T> {
     pub fn new(normfs: Arc<NormFS>, station_engine: Arc<T>, config: crate::USBVideoConfig) -> Self {
+        Self::new_with_rx_sender(normfs, station_engine, config, RxSender::empty())
+    }
+
+    pub fn new_with_rx_sender(
+        normfs: Arc<NormFS>,
+        station_engine: Arc<T>,
+        config: crate::USBVideoConfig,
+        rx_sender: RxSender,
+    ) -> Self {
         let inference_states_queue_id = normfs.resolve("inference-states");
         Self {
             normfs,
             station_engine,
             config,
             inference_states_queue_id,
-            rx_sender: Arc::new(Mutex::new(None)),
+            rx_sender,
             known_cameras: Mutex::new(HashSet::new()),
             frame_counters: Mutex::new(HashMap::new()),
             format_control: Mutex::new(FormatControlState::default()),
+            active_formats: Mutex::new(HashMap::new()),
             camera_formats: Mutex::new(HashMap::new()),
             encoders: Mutex::new(HashMap::new()),
             h1_failures: Mutex::new(HashMap::new()),
-        }
-    }
-
-    /// Starts the single serialized writer task for `usbvideo/rx`.
-    pub fn start_rx_writer(self: &Arc<Self>, queue_id: normfs::QueueId) -> RxWriterHandle
-    where
-        T: Send + Sync + 'static,
-    {
-        let (tx, mut rx) = mpsc::unbounded_channel::<RxWriteOp>();
-        *self.rx_sender.lock() = Some(tx);
-        let tracker = Arc::clone(self);
-        let join = tokio::spawn(async move {
-            let mut mirror = RxMirrorState::default();
-            while let Some(op) = rx.recv().await {
-                let refreshes = mirror.record_and_collect_refreshes(&op.envelope, &tracker);
-                if let Err(e) = tracker.send_envelope(&queue_id, op.envelope).await {
-                    error!("Failed to publish USB video RX event: {}", e);
-                }
-                for refresh in refreshes {
-                    if let Err(e) = tracker.send_envelope(&queue_id, refresh).await {
-                        error!("Failed to publish USB video RX refresh event: {}", e);
-                    }
-                }
-                if let Some(ack) = op.ack {
-                    let _ = ack.send(());
-                }
-            }
-        });
-        let sender_slot = Arc::clone(&self.rx_sender);
-        RxWriterHandle {
-            close: Box::new(move || {
-                *sender_slot.lock() = None;
-            }),
-            join,
         }
     }
 
@@ -382,31 +469,13 @@ impl<T: StationEngine> StateTracker<T> {
     /// Publishes an event on `usbvideo/rx` and waits until the single writer
     /// task has enqueued it (along with any triggered refreshes).
     pub async fn send_rx(&self, envelope: RxEnvelope) {
-        let Some(tx) = self.rx_sender.lock().clone() else {
-            return;
-        };
-        let (ack_tx, ack_rx) = oneshot::channel();
-        if tx
-            .send(RxWriteOp {
-                envelope,
-                ack: Some(ack_tx),
-            })
-            .is_ok()
-        {
-            let _ = ack_rx.await;
-        }
+        self.rx_sender.send(envelope).await;
     }
 
     /// Non-blocking enqueue to the single `usbvideo/rx` writer task, safe from
     /// subscriber callbacks and capture threads.
     pub fn send_rx_nonblocking(&self, envelope: RxEnvelope) {
-        let Some(tx) = self.rx_sender.lock().clone() else {
-            return;
-        };
-        let _ = tx.send(RxWriteOp {
-            envelope,
-            ack: None,
-        });
+        self.rx_sender.send_nonblocking(envelope);
     }
 
     pub fn resolve_queue_id(&self, queue_id: &str) -> normfs::QueueId {
@@ -415,6 +484,15 @@ impl<T: StationEngine> StateTracker<T> {
 
     pub fn formats(&self) -> &[crate::CameraFormatPreference] {
         &self.config.formats
+    }
+
+    pub fn format_control_mode(&self, camera_unique_id: &str) -> FormatControlMode {
+        self.format_control
+            .lock()
+            .modes
+            .get(camera_unique_id)
+            .cloned()
+            .unwrap_or(FormatControlMode::Auto)
     }
 
     pub fn format_control_snapshot(&self, camera_unique_id: &str) -> (FormatControlMode, u64) {
@@ -468,18 +546,15 @@ impl<T: StationEngine> StateTracker<T> {
         resize_target: u32,
         command: Option<TxEnvelope>,
     ) -> (u64, Option<TxEnvelope>) {
-        let mut state = self.format_control.lock();
-        state.modes.insert(
-            camera_unique_id.clone(),
+        self.set_format_mode(
+            camera_unique_id,
             FormatControlMode::Manual {
                 format,
                 frame_skip,
                 resize_target,
             },
-        );
-        let revision = bump_format_revision(&mut state, &camera_unique_id);
-        let superseded = replace_pending_command(&mut state, &camera_unique_id, revision, command);
-        (revision, superseded)
+            command,
+        )
     }
 
     pub fn set_auto_format(&self, camera_unique_id: &str) -> u64 {
@@ -491,11 +566,11 @@ impl<T: StationEngine> StateTracker<T> {
         camera_unique_id: &str,
         command: Option<TxEnvelope>,
     ) -> (u64, Option<TxEnvelope>) {
-        let mut state = self.format_control.lock();
-        state.modes.remove(camera_unique_id);
-        let revision = bump_format_revision(&mut state, camera_unique_id);
-        let superseded = replace_pending_command(&mut state, camera_unique_id, revision, command);
-        (revision, superseded)
+        self.set_format_mode(
+            camera_unique_id.to_owned(),
+            FormatControlMode::Auto,
+            command,
+        )
     }
 
     pub fn set_none_format(&self, camera_unique_id: String) -> u64 {
@@ -507,10 +582,21 @@ impl<T: StationEngine> StateTracker<T> {
         camera_unique_id: String,
         command: Option<TxEnvelope>,
     ) -> (u64, Option<TxEnvelope>) {
+        self.set_format_mode(camera_unique_id, FormatControlMode::None, command)
+    }
+
+    pub(crate) fn set_format_mode(
+        &self,
+        camera_unique_id: String,
+        mode: FormatControlMode,
+        command: Option<TxEnvelope>,
+    ) -> (u64, Option<TxEnvelope>) {
         let mut state = self.format_control.lock();
-        state
-            .modes
-            .insert(camera_unique_id.clone(), FormatControlMode::None);
+        if matches!(mode, FormatControlMode::Auto) {
+            state.modes.remove(&camera_unique_id);
+        } else {
+            state.modes.insert(camera_unique_id.clone(), mode);
+        }
         let revision = bump_format_revision(&mut state, &camera_unique_id);
         let superseded = replace_pending_command(&mut state, &camera_unique_id, revision, command);
         (revision, superseded)
@@ -528,6 +614,74 @@ impl<T: StationEngine> StateTracker<T> {
         {
             pending.active_format = Some(format);
         }
+    }
+
+    /// Publishes the mode selected by the backend before its first frame can complete a command.
+    pub async fn announce_recording_start(
+        &self,
+        queue_id: &normfs::QueueId,
+        camera: &Camera,
+        revision: u64,
+        format: CameraFormat,
+    ) {
+        self.active_formats
+            .lock()
+            .insert(camera.unique_id.clone(), (revision, format.clone()));
+        self.set_pending_command_format(&camera.unique_id, revision, format.clone());
+        self.publish_recording_event(
+            queue_id,
+            camera,
+            RxEnvelopeType::EtDeviceRecordingStart,
+            vec![format],
+            "",
+        )
+        .await;
+    }
+
+    pub(crate) async fn finish_recording(
+        &self,
+        queue_id: &normfs::QueueId,
+        camera: &Camera,
+        revision: u64,
+        error: Option<&str>,
+    ) {
+        let active = self.active_formats.lock().remove(&camera.unique_id);
+        let (kind, formats) = match active {
+            Some((started_revision, format)) if started_revision == revision => {
+                (RxEnvelopeType::EtDeviceRecordingEnd, vec![format])
+            }
+            _ if error.is_some() => (RxEnvelopeType::EtError, Vec::new()),
+            _ => return,
+        };
+        self.publish_recording_event(queue_id, camera, kind, formats, error.unwrap_or_default())
+            .await;
+    }
+
+    async fn publish_recording_event(
+        &self,
+        queue_id: &normfs::QueueId,
+        camera: &Camera,
+        kind: RxEnvelopeType,
+        formats: Vec<CameraFormat>,
+        error: &str,
+    ) {
+        let mut event = RxEnvelope {
+            r#type: kind as i32,
+            camera: Some(camera.clone()),
+            formats,
+            error: error.to_owned(),
+            last_inference_queue_ptr: self.get_last_inference_id_bytes(),
+            stamp: Some(FrameStamp {
+                monotonic_stamp_ns: normfs_time::monotonic_stamp_ns(),
+                local_stamp_ns: normfs_time::local_stamp_ns(),
+                app_start_id: normfs_time::app_start_id(),
+                index: 0,
+            }),
+            ..Default::default()
+        };
+        let _ = self.send_envelope(queue_id, event.clone()).await;
+        event.queue_id = queue_id.to_string();
+        self.send_rx(event).await;
     }
 
     pub fn take_pending_command(

@@ -117,10 +117,20 @@ export function isUsbCameraQueue(queueId: string): boolean {
   return /(?:^|\/)usbvideo\/[0-9a-f]{32}$/.test(queueId);
 }
 
-/** A queue of the camera's station, beside `usbvideo/*`: e.g. `commands` or `usbvideo/rx`. */
+/** Whether a queue is one the Raspberry Pi `ov5647` driver names for its CSI camera: `video/ov5647`. */
+export function isOv5647Queue(queueId: string): boolean {
+  return /(?:^|\/)video\/ov5647(?:\/.*)?$/.test(queueId);
+}
+
+/** A queue of the camera's station, beside `usbvideo/*` or `video/*`: e.g. `commands` or `usbvideo/rx`. */
 export function besideCamera(queue: string, name: string): string {
-  const at = queue.lastIndexOf('usbvideo/');
-  return `${at <= 0 ? '' : queue.slice(0, at)}${name}`;
+  for (const marker of ['usbvideo/', 'video/']) {
+    const at = queue.lastIndexOf(marker);
+    if (at >= 0) {
+      return `${at === 0 ? '' : queue.slice(0, at)}${name}`;
+    }
+  }
+  return name;
 }
 
 /** The formats a camera offers, each once, by name: two that read alike are told apart by their place among those that do ("… #2"). */
@@ -152,14 +162,15 @@ export function formatsOfSize(offered: readonly OfferedFormat[], frame: { width:
   return offered.filter((one) => stored(one.format.width) === stored(frame.width) && stored(one.format.height) === stored(frame.height));
 }
 
-/** Finds the station's `usbvideo/rx` queue id from its latest facts or beside a known USB camera queue. */
+/** Finds the station's `usbvideo/rx` queue id from its latest facts or beside a known camera queue. */
 export function findCaptureEventsQueue(facts: StationFacts, cameraQueues: readonly string[] = []): string | null {
   const indexed = facts.queues.find((queue) => queue.type === 'QDT_USB_VIDEO_RX' || queue.id === CAPTURE_EVENTS_QUEUE || queue.id.endsWith(`/${CAPTURE_EVENTS_QUEUE}`));
   if (indexed) {
     return indexed.id;
   }
-  const usbCamera = cameraQueues.find(isUsbCameraQueue) ?? facts.cameras.map((camera) => camera.id).find(isUsbCameraQueue);
-  return usbCamera ? besideCamera(usbCamera, CAPTURE_EVENTS_QUEUE) : null;
+  const known = (queue: string): boolean => isUsbCameraQueue(queue) || isOv5647Queue(queue);
+  const camera = cameraQueues.find(known) ?? facts.cameras.map((one) => one.id).find(known);
+  return camera ? besideCamera(camera, CAPTURE_EVENTS_QUEUE) : null;
 }
 
 /** Reads the newest entries of `usbvideo/rx`; null where the station has no such queue. */
@@ -395,7 +406,7 @@ export async function readStationCaptures(station: Pick<CaptureStation, 'facts' 
     captures.push({
       queue,
       recorded: true,
-      commandable: usb && hasControl,
+      commandable: (usb || matchedRx !== null) && hasControl,
       connected: matchedRx ? matchedRx.connected : true,
       uniqueId,
       product: matchedRx?.product ?? entry?.product ?? null,

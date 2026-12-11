@@ -482,6 +482,15 @@ pub struct Ov5647Config {
     #[serde(default = "default_ov5647_fps", rename = "frames-per-second")]
     pub frames_per_second: u16,
 
+    /// Target size for resizing frames (shortest dimension). Default: 0 (no resize).
+    #[serde(default, alias = "resize-target")]
+    pub resize_target: u32,
+
+    /// Drop this many frames after each frame that is kept, so 1 of every
+    /// `frame_skip + 1` frames is recorded. Default 0 keeps every frame.
+    #[serde(rename = "frame-skip", default)]
+    pub frame_skip: u32,
+
     /// Same as `usb-video`: `vp8` (default) or `jpeg`.
     #[serde(default)]
     pub codec: UsbVideoCodec,

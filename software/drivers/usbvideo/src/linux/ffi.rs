@@ -347,7 +347,7 @@ pub fn get_camera_formats(
             let format_desc_ref = &*current_format;
             let fourcc = get_format_fourcc(current_format);
 
-            if fourcc != 0 {
+            if fourcc != 0 && fourcc_to_uvc_frame_format(fourcc).is_some() {
                 let format_index = format_desc_ref.bFormatIndex as u32;
                 let guid = if format_desc_ref.bDescriptorSubtype
                     == uvc_vs_desc_subtype_UVC_VS_FORMAT_UNCOMPRESSED
@@ -423,6 +423,21 @@ impl Drop for StreamHandle {
     }
 }
 
+/// Map a big-endian FourCC to the libuvc frame format constant.
+/// Returns `None` for formats libuvc cannot stream so we never silently
+/// substitute MJPEG for an unsupported format such as NV12 or NV21.
+#[allow(non_upper_case_globals)]
+pub(super) fn fourcc_to_uvc_frame_format(fourcc: u32) -> Option<uvc_frame_format> {
+    match &fourcc.to_be_bytes() {
+        b"MJPG" | b"JPEG" => Some(uvc_frame_format_UVC_FRAME_FORMAT_MJPEG),
+        b"UYVY" => Some(uvc_frame_format_UVC_FRAME_FORMAT_UYVY),
+        b"YUY2" | b"YUYV" => Some(uvc_frame_format_UVC_FRAME_FORMAT_YUYV),
+        b"RGB3" | b"RGB " => Some(uvc_frame_format_UVC_FRAME_FORMAT_RGB),
+        b"BGR3" | b"BGR " => Some(uvc_frame_format_UVC_FRAME_FORMAT_BGR),
+        _ => None,
+    }
+}
+
 pub fn get_stream_handle(
     context: *mut uvc_context,
     camera: &usbvideo::Camera,
@@ -431,6 +446,18 @@ pub fn get_stream_handle(
     if context.is_null() {
         return Err(uvc_error_UVC_ERROR_INVALID_PARAM);
     }
+
+    let Some(uvc_format) = fourcc_to_uvc_frame_format(format.fourcc) else {
+        let fourcc_bytes = format.fourcc.to_be_bytes();
+        let fourcc_str = String::from_utf8_lossy(&fourcc_bytes);
+        log::warn!(
+            "Camera {}: libuvc does not support fourcc 0x{:08X} ('{}')",
+            camera.unique_id,
+            format.fourcc,
+            fourcc_str
+        );
+        return Err(uvc_error_UVC_ERROR_INVALID_MODE);
+    };
 
     unsafe {
         let device_ptr = find_device_by_camera(context, camera);
@@ -450,24 +477,6 @@ pub fn get_stream_handle(
             uvc_unref_device(device_ptr);
             return Err(open_err);
         }
-
-        let uvc_format = match format.fourcc {
-            0x4D4A5047 => uvc_frame_format_UVC_FRAME_FORMAT_MJPEG, // 'MJPG' (big-endian)
-            0x4A504547 => uvc_frame_format_UVC_FRAME_FORMAT_MJPEG, // 'JPEG' (big-endian)
-            0x55595659 => uvc_frame_format_UVC_FRAME_FORMAT_UYVY,  // 'UYVY' (big-endian)
-            0x59555932 => uvc_frame_format_UVC_FRAME_FORMAT_YUYV,  // 'YUY2' (big-endian)
-            0x59555956 => uvc_frame_format_UVC_FRAME_FORMAT_YUYV,  // 'YUYV' (big-endian)
-            _ => {
-                let fourcc_bytes = format.fourcc.to_be_bytes();
-                let fourcc_str = String::from_utf8_lossy(&fourcc_bytes);
-                log::warn!(
-                    "Unknown fourcc format 0x{:08X} ('{}'), trying MJPEG as fallback",
-                    format.fourcc,
-                    fourcc_str
-                );
-                uvc_frame_format_UVC_FRAME_FORMAT_MJPEG
-            }
-        };
 
         let mut stream_ctrl = std::mem::zeroed::<uvc_stream_ctrl_t>();
 
@@ -619,4 +628,41 @@ pub fn get_last_frame(
     }
 
     Ok(latest_frame_info)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn libuvc_rejects_unsupported_fourccs_instead_of_falling_back_to_mjpeg() {
+        assert_eq!(
+            fourcc_to_uvc_frame_format(u32::from_be_bytes(*b"MJPG")),
+            Some(uvc_frame_format_UVC_FRAME_FORMAT_MJPEG)
+        );
+        assert_eq!(
+            fourcc_to_uvc_frame_format(u32::from_be_bytes(*b"YUYV")),
+            Some(uvc_frame_format_UVC_FRAME_FORMAT_YUYV)
+        );
+        assert_eq!(
+            fourcc_to_uvc_frame_format(u32::from_be_bytes(*b"RGB3")),
+            Some(uvc_frame_format_UVC_FRAME_FORMAT_RGB)
+        );
+        assert_eq!(
+            fourcc_to_uvc_frame_format(u32::from_be_bytes(*b"BGR3")),
+            Some(uvc_frame_format_UVC_FRAME_FORMAT_BGR)
+        );
+        assert_eq!(
+            fourcc_to_uvc_frame_format(u32::from_be_bytes(*b"NV12")),
+            None
+        );
+        assert_eq!(
+            fourcc_to_uvc_frame_format(u32::from_be_bytes(*b"NV21")),
+            None
+        );
+        assert_eq!(
+            fourcc_to_uvc_frame_format(u32::from_be_bytes(*b"I420")),
+            None
+        );
+    }
 }

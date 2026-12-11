@@ -1098,11 +1098,12 @@ the station's configuration writes it.
 
 ### Camera formats
 
-A USB camera captures with one of the formats it offers, and the station's
-`usbvideo` driver takes `STC_USB_VIDEO_COMMAND` on `commands`, copies it to
-`usbvideo/tx`, and publishes camera lifecycle events and per-command results on
-`usbvideo/rx` (`QDT_USB_VIDEO_RX`, Passive pool in `station`). `cameras.list`
-reads it and `cameras.format` sets it.
+A USB (`usbvideo`) or Raspberry Pi CSI (`ov5647`) camera captures with one of
+the formats it offers, and the station's shared `VideoControlHub` takes
+`STC_USB_VIDEO_COMMAND` on `commands`, copies it to `usbvideo/tx`, and publishes
+camera lifecycle events and per-command results on `usbvideo/rx`
+(`QDT_USB_VIDEO_RX`, Passive pool in `station`). `cameras.list` reads it and
+`cameras.format` sets it.
 
 - **No `usbvideo/rx` queue, no live format control.** Stations without
   `usbvideo/rx` still list their video cameras in `cameras.list` (`settable:
