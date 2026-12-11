@@ -1447,6 +1447,275 @@ static double certified_end(const pair_motion *pair, double sum, double norm, do
     return s;
 }
 
+/* The evidence for one certified interval, by value: later FK calls overwrite the workspace
+ * that a sample came from. These definitions are copied from
+ * research/strategies/motion-sample-experiment.c, which is checked in the same Frama-C
+ * project: identical definitions are merged, and a difference is rejected. */
+typedef struct motion_sample {
+    double q[NC_IK_MAX_DOF];
+    nc_pose links[NC_IK_MAX_DOF], origins[NC_IK_MAX_DOF];
+    double axes[NC_IK_MAX_DOF][3];
+} motion_sample;
+
+/*@ predicate sample_joint{L}(nc_model *m, motion_sample v, integer j) =
+      j == 0 ? fk_trace_initial_step(v.origins[j],m->joints[j].kind,
+          (real)v.axes[j][0],(real)v.axes[j][1],(real)v.axes[j][2],(real)v.q[j],v.links[j]) :
+        fk_trace_step(v.links[j-1],v.origins[j],m->joints[j].kind,
+          (real)v.axes[j][0],(real)v.axes[j][1],(real)v.axes[j][2],(real)v.q[j],v.links[j]);
+    predicate sample_trace{L}(nc_model *m, motion_sample v) =
+      \forall integer j; 0 <= j < m->count ==> sample_joint(m,v,j);
+    predicate sample_model{L}(nc_model *m, motion_sample v) =
+      \forall integer j; 0 <= j < m->count ==> fk_trace_equal(v.origins[j],m->joints[j].origin) &&
+        (\forall integer i; 0 <= i < 3 ==> (real)v.axes[j][i] == (real)m->joints[j].axis[i]);
+*/
+
+/*@ inductive budget_value_chain{L}(nc_model *model, motion_sample v, integer n, pose_budget last) {
+      case budget_value_empty{L}: \forall nc_model *model, motion_sample v, pose_budget last;
+        last.rotation == 0 && last.position == 0 && last.travel == 0 ==>
+        budget_value_chain(model,v,0,last);
+      case budget_value_append{L}:
+        \forall nc_model *model, motion_sample v, integer n, pose_budget before,middle,after;
+        0 <= n < model->count && n < 16 &&
+        budget_value_chain(model,v,n,before) &&
+        budget_trace_origin(&model->joints[n].origin,before,middle) &&
+        budget_trace_motion(model->joints[n].kind,(real)v.q[n],middle,after) ==>
+        budget_value_chain(model,v,n+1,after);
+    }
+    predicate budget_value_complete{L}(nc_model *model, motion_sample v, integer n,
+                                       nc_pose *local, real rotation, real position) =
+      \exists pose_budget prefix,finished;
+        budget_value_chain(model,v,n,prefix) &&
+        budget_trace_origin(local,prefix,finished) &&
+        rotation == (real)finished.rotation && position == (real)finished.position;
+*/
+
+/*@ predicate sample_placement{L}(nc_model *m, motion_sample v, nc_shape *s, nc_pose t,
+                                 real rotation, real position) =
+      pose_quality(&s->local) &&
+      (s->link == -1 || 0 <= s->link < m->count) &&
+      (s->link == -1 ==> fk_trace_equal(s->local,t) && rotation == 0 && position == 0) &&
+      (s->link != -1 ==> fk_trace_compose(v.links[s->link],s->local,t) &&
+        budget_value_complete(m,v,s->link+1,&s->local,rotation,position));
+*/
+
+/*@ predicate motion_anchor_bound{L}(double *start, double *goal, motion_sample v, real anchor,
+                                     integer j) =
+      \abs(path_point(start[j],goal[j],anchor)-v.q[j]) <= path_slack(start[j],goal[j]);
+    predicate motion_interval_at{L}(nc_model *m, double *start, double *goal, nc_shape *low,
+        nc_shape *high, real depth, real left, real right, motion_sample v, real anchor,
+        nc_pose tl, nc_pose th, real rl, real pl, real rh, real ph, real dx, real dy, real dz,
+        real ul, real ral, real uh, real rah, real seed, real n, real reach, real rate,
+        real drift, real dn, real dl) =
+      sample_trace(m,v) && sample_model(m,v) &&
+      left <= anchor <= right &&
+      (\forall integer j; 0 <= j < m->count ==> motion_anchor_bound(start,goal,v,anchor,j)) &&
+      sample_placement(m,v,low,tl,rl,pl) && sample_placement(m,v,high,th,rh,ph) &&
+      projection_value_certificate(low,tl,dx,dy,dz,rl,pl,ul,ral) &&
+      projection_value_certificate(high,th,-dx,-dy,-dz,rh,ph,uh,rah) &&
+      travel_norm(high->local.p[0],high->local.p[1],high->local.p[2],n) && rah+n <= seed &&
+      travel_trace(m,start,goal,high->link+1,seed,low->link+1,reach,rate,drift) &&
+      0 <= dn && dx*dx+dy*dy+dz*dz <= dn*dn && 0 <= dl && dl*dl <= dx*dx+dy*dy+dz*dz &&
+      ul+uh+((right-left)*rate+drift)*dn < depth*dl;
+    predicate motion_interval{L}(nc_model *m, double *start, double *goal, nc_shape *low,
+                                 nc_shape *high, real depth, real left, real right) =
+      \exists motion_sample v, real anchor, nc_pose tl, th, real rl, pl, rh, ph, dx, dy, dz,
+          ul, ral, uh, rah, seed, n, reach, rate, drift, dn, dl;
+        motion_interval_at(m,start,goal,low,high,depth,left,right,v,anchor,tl,th,rl,pl,rh,ph,
+          dx,dy,dz,ul,ral,uh,rah,seed,n,reach,rate,drift,dn,dl);
+*/
+
+/* What check_pair and nc_motion_check claim. A cover of [left, right] puts every point of it in
+ * a certified interval that lies inside it. MotionCertificate.lean states the same with a
+ * chain of adjacent intervals; this form carries over to a later memory state with one lemma
+ * per interval, which a chain of unknown length does not. */
+/*@ predicate motion_point{L}(nc_model *m, double *start, double *goal, nc_shape *low,
+        nc_shape *high, real depth, real left, real right, real t) =
+      \exists real a, b;
+        left <= a <= t <= b <= right && motion_interval(m,start,goal,low,high,depth,a,b);
+    predicate motion_cover{L}(nc_model *m, double *start, double *goal, nc_shape *low,
+        nc_shape *high, real depth, real left, real right) =
+      left <= right && \forall real t; left <= t <= right ==>
+        motion_point(m,start,goal,low,high,depth,left,right,t);
+    predicate motion_still{L}(nc_shape *low, nc_shape *high, double *start, double *goal) =
+      \forall integer j; low->link < j <= high->link ==> (real)start[j] == goal[j];
+    predicate motion_pair_certified{L}(nc_model *m, double *start, double *goal,
+        nc_shape *low, nc_shape *high, real depth, real release) =
+      low->link <= high->link &&
+      (motion_still(low,high,start,goal) ||
+       \exists real r; 0 <= r <= release &&
+         (r == 0 || motion_cover(m,start,goal,low,high,depth,0,r)) &&
+         (r == 1 || motion_cover(m,start,goal,low,high,0,r,1)));
+*/
+
+/* The inputs of the evidence, unchanged from A to B. The motion check writes only the
+ * workspaces and the result, so it keeps them, and the evidence carries over. The lemmas are
+ * in a block so that only proofs that use these predicates receive them. It contains no
+ * axioms. */
+/*@ axiomatic MotionKept {
+    predicate motion_value_kept{A,B}(double *p) =
+      (\at(\is_finite(*p),A) <==> \at(\is_finite(*p),B)) && \at((real)*p,A) == \at((real)*p,B);
+    predicate motion_model_kept{A,B}(nc_model *m) =
+      \at(m->count,A) == \at(m->count,B) && \at(m->count,A) <= 16 &&
+      \forall integer j; 0 <= j < 16 ==> \at(m->joints[j].kind,A) == \at(m->joints[j].kind,B) &&
+        fk_pose_numeric_equal{A,B}(\at(&m->joints[j].origin,A)) &&
+        (\forall integer i; 0 <= i < 3 ==> motion_value_kept{A,B}(\at(&m->joints[j].axis[i],A)));
+    predicate motion_shape_kept{A,B}(nc_shape *s) =
+      \at(s->link,A) == \at(s->link,B) && \at(s->kind,A) == \at(s->kind,B) &&
+      \at(s->mesh.vertex_count,A) == \at(s->mesh.vertex_count,B) &&
+      \at(s->mesh.vertices,A) == \at(s->mesh.vertices,B) &&
+      fk_pose_numeric_equal{A,B}(\at(&s->local,A)) && motion_value_kept{A,B}(\at(&s->radius,A)) &&
+      motion_value_kept{A,B}(\at(&s->a[0],A)) && motion_value_kept{A,B}(\at(&s->a[1],A)) &&
+      motion_value_kept{A,B}(\at(&s->a[2],A)) && motion_value_kept{A,B}(\at(&s->b[0],A)) &&
+      motion_value_kept{A,B}(\at(&s->b[1],A)) && motion_value_kept{A,B}(\at(&s->b[2],A)) &&
+      motion_value_kept{A,B}(\at(&s->half_extents[0],A)) &&
+      motion_value_kept{A,B}(\at(&s->half_extents[1],A)) &&
+      motion_value_kept{A,B}(\at(&s->half_extents[2],A)) &&
+      (\forall integer j, i; 0 <= j < \at(s->mesh.vertex_count,A) && 0 <= i < 3 ==>
+        motion_value_kept{A,B}(\at((double*)s->mesh.vertices[j]+i,A)));
+    predicate motion_path_kept{A,B}(double *start, double *goal) =
+      \forall integer j; 0 <= j < 16 ==>
+        motion_value_kept{A,B}(start+j) && motion_value_kept{A,B}(goal+j);
+    predicate motion_inputs_kept{A,B}(nc_model *m, double *start, double *goal, nc_shape *low,
+                                      nc_shape *high) =
+      motion_model_kept{A,B}(m) && motion_shape_kept{A,B}(low) && motion_shape_kept{A,B}(high) &&
+      motion_path_kept{A,B}(start,goal);
+    predicate motion_budget_matches{A,B}(nc_model *m, motion_sample v, integer n) =
+      \forall pose_budget last;
+        budget_value_chain{A}(m,v,n,last) ==> budget_value_chain{B}(m,v,n,last);
+    predicate motion_travel_matches{A,B}(nc_model *m, double *start, double *goal,
+                                         integer far, real seed, integer j) =
+      \forall real reach, rate, drift;
+        travel_trace{A}(m,start,goal,far,seed,j,reach,rate,drift) ==>
+        travel_trace{B}(m,start,goal,far,seed,j,reach,rate,drift);
+    predicate motion_travel_down{A,B}(nc_model *m, double *start, double *goal, integer far,
+                                      real seed, integer k) =
+      motion_travel_matches{A,B}(m,start,goal,far,seed,far-k);
+    lemma motion_joint_kept{A,B}: \forall nc_model *m, motion_sample v, integer j;
+      \at(m->joints[j].kind,A) == \at(m->joints[j].kind,B) && sample_joint{A}(m,v,j) ==>
+      sample_joint{B}(m,v,j);
+    lemma motion_sample_kept{A,B}: \forall nc_model *m, motion_sample v;
+      motion_model_kept{A,B}(m) && sample_trace{A}(m,v) && sample_model{A}(m,v) ==>
+      sample_trace{B}(m,v) && sample_model{B}(m,v);
+    lemma motion_origin_kept{A,B}: \forall nc_pose *p, pose_budget before, after;
+      fk_pose_numeric_equal{A,B}(p) && budget_trace_origin{A}(p,before,after) ==>
+      budget_trace_origin{B}(p,before,after);
+    lemma motion_budget_kept{A,B}: \forall nc_model *m, motion_sample v, integer n;
+      motion_model_kept{A,B}(m) && 0 <= n <= 16 ==> motion_budget_matches{A,B}(m,v,n);
+    lemma motion_quality_kept{A,B}: \forall nc_pose *p;
+      fk_pose_numeric_equal{A,B}(p) && pose_quality{A}(p) ==> pose_quality{B}(p);
+    lemma motion_complete_kept{A,B}: \forall nc_model *m, motion_sample v, integer n,
+        nc_pose *local, pose_budget prefix, finished, real rotation, position;
+      motion_model_kept{A,B}(m) && fk_pose_numeric_equal{A,B}(local) && 0 <= n <= 16 &&
+      budget_value_chain{A}(m,v,n,prefix) && budget_trace_origin{A}(local,prefix,finished) &&
+      rotation == (real)finished.rotation && position == (real)finished.position ==>
+      budget_value_complete{B}(m,v,n,local,rotation,position);
+    lemma motion_completed_kept{A,B}: \forall nc_model *m, motion_sample v, integer n,
+        nc_pose *local, real rotation, position;
+      motion_model_kept{A,B}(m) && fk_pose_numeric_equal{A,B}(local) && 0 <= n <= 16 &&
+      budget_value_complete{A}(m,v,n,local,rotation,position) ==>
+      budget_value_complete{B}(m,v,n,local,rotation,position);
+    lemma motion_pose_value{A,B}: \forall nc_pose *p;
+      fk_pose_numeric_equal{A,B}(p) ==> fk_trace_equal(\at(*p,A),\at(*p,B));
+    lemma motion_compose_kept{A,B}: \forall nc_pose *p, nc_pose x, t;
+      fk_pose_numeric_equal{A,B}(p) && fk_trace_compose(x,\at(*p,A),t) ==>
+      fk_trace_compose(x,\at(*p,B),t);
+    lemma motion_placement_kept{A,B}: \forall nc_model *m, motion_sample v, nc_shape *s,
+        nc_pose t, real rotation, position;
+      motion_model_kept{A,B}(m) && motion_shape_kept{A,B}(s) &&
+      sample_placement{A}(m,v,s,t,rotation,position) ==>
+      sample_placement{B}(m,v,s,t,rotation,position);
+    lemma motion_shape_cells{A,B}: \forall nc_shape *s;
+      motion_shape_kept{A,B}(s) ==>
+      \at((real)s->radius,A) == \at((real)s->radius,B) &&
+      \at((real)s->a[0],A) == \at((real)s->a[0],B) && \at((real)s->a[1],A) == \at((real)s->a[1],B) &&
+      \at((real)s->a[2],A) == \at((real)s->a[2],B) && \at((real)s->b[0],A) == \at((real)s->b[0],B) &&
+      \at((real)s->b[1],A) == \at((real)s->b[1],B) && \at((real)s->b[2],A) == \at((real)s->b[2],B) &&
+      \at((real)s->half_extents[0],A) == \at((real)s->half_extents[0],B) &&
+      \at((real)s->half_extents[1],A) == \at((real)s->half_extents[1],B) &&
+      \at((real)s->half_extents[2],A) == \at((real)s->half_extents[2],B);
+    lemma motion_radius_kept{A,B}: \forall nc_shape *s, real radius;
+      motion_shape_kept{A,B}(s) && shape_radius_covers{A}(s,radius) ==>
+      shape_radius_covers{B}(s,radius);
+    lemma motion_nominal_kept{A,B}: \forall nc_shape *s, real x, y, z, upper;
+      motion_shape_kept{A,B}(s) && nominal_projection_covers{A}(s,x,y,z,upper) ==>
+      nominal_projection_covers{B}(s,x,y,z,upper);
+    lemma motion_terms_kept{A,B}: \forall nc_shape *s, nc_pose t,
+        real ux, uy, uz, rotation, position, upper, radius,
+        real x, y, z, u_norm, dot_error, polar_error, nominal, translation;
+      motion_shape_kept{A,B}(s) &&
+      projection_value_terms{A}(s,t,ux,uy,uz,rotation,position,upper,radius,
+        x,y,z,u_norm,dot_error,polar_error,nominal,translation) ==>
+      projection_value_terms{B}(s,t,ux,uy,uz,rotation,position,upper,radius,
+        x,y,z,u_norm,dot_error,polar_error,nominal,translation);
+    lemma motion_certificate_kept{A,B}: \forall nc_shape *s, nc_pose t,
+        real ux, uy, uz, rotation, position, upper, radius;
+      motion_shape_kept{A,B}(s) &&
+      projection_value_certificate{A}(s,t,ux,uy,uz,rotation,position,upper,radius) ==>
+      projection_value_certificate{B}(s,t,ux,uy,uz,rotation,position,upper,radius);
+    lemma motion_joint_cells{A,B}: \forall nc_model *m, double *start, *goal, integer j;
+      motion_model_kept{A,B}(m) && motion_path_kept{A,B}(start,goal) && 0 <= j < 16 ==>
+      \at(m->joints[j].kind,A) == \at(m->joints[j].kind,B) &&
+      \at((real)m->joints[j].origin.p[0],A) == \at((real)m->joints[j].origin.p[0],B) &&
+      \at((real)m->joints[j].origin.p[1],A) == \at((real)m->joints[j].origin.p[1],B) &&
+      \at((real)m->joints[j].origin.p[2],A) == \at((real)m->joints[j].origin.p[2],B) &&
+      \at((real)start[j],A) == \at((real)start[j],B) &&
+      \at((real)goal[j],A) == \at((real)goal[j],B);
+    lemma motion_travel_kept{A,B}: \forall nc_model *m, double *start, *goal, integer far, k,
+        real seed;
+      motion_model_kept{A,B}(m) && motion_path_kept{A,B}(start,goal) && 0 <= k <= far <= 16 ==>
+      motion_travel_down{A,B}(m,start,goal,far,seed,k);
+    lemma motion_trace_kept{A,B}: \forall nc_model *m, double *start, *goal, integer far, j,
+        real seed, reach, rate, drift;
+      motion_model_kept{A,B}(m) && motion_path_kept{A,B}(start,goal) && 0 <= j <= far <= 16 &&
+      travel_trace{A}(m,start,goal,far,seed,j,reach,rate,drift) ==>
+      travel_trace{B}(m,start,goal,far,seed,j,reach,rate,drift);
+    lemma motion_path_cells{A,B}: \forall double *start, *goal, integer j;
+      motion_path_kept{A,B}(start,goal) && 0 <= j < 16 ==>
+      \at((real)start[j],A) == \at((real)start[j],B) && \at((real)goal[j],A) == \at((real)goal[j],B);
+    lemma motion_anchor_kept{A,B}: \forall double *start, *goal, motion_sample v, real anchor,
+        integer j;
+      motion_path_kept{A,B}(start,goal) && 0 <= j < 16 &&
+      motion_anchor_bound{A}(start,goal,v,anchor,j) ==> motion_anchor_bound{B}(start,goal,v,anchor,j);
+    lemma motion_interval_at_kept{A,B}: \forall nc_model *m, double *start, *goal,
+        nc_shape *low, *high, real depth, left, right, motion_sample v, real anchor,
+        nc_pose tl, th, real rl, pl, rh, ph, dx, dy, dz, ul, ral, uh, rah, seed, n, reach, rate,
+        drift, dn, dl;
+      motion_inputs_kept{A,B}(m,start,goal,low,high) &&
+      -1 <= \at(low->link,A) <= \at(high->link,A) < 16 &&
+      motion_interval_at{A}(m,start,goal,low,high,depth,left,right,v,anchor,tl,th,rl,pl,rh,ph,
+        dx,dy,dz,ul,ral,uh,rah,seed,n,reach,rate,drift,dn,dl) ==>
+      motion_interval_at{B}(m,start,goal,low,high,depth,left,right,v,anchor,tl,th,rl,pl,rh,ph,
+        dx,dy,dz,ul,ral,uh,rah,seed,n,reach,rate,drift,dn,dl);
+    lemma motion_interval_kept{A,B}: \forall nc_model *m, double *start, *goal,
+        nc_shape *low, *high, real depth, left, right;
+      motion_inputs_kept{A,B}(m,start,goal,low,high) &&
+      -1 <= \at(low->link,A) <= \at(high->link,A) < 16 &&
+      motion_interval{A}(m,start,goal,low,high,depth,left,right) ==>
+      motion_interval{B}(m,start,goal,low,high,depth,left,right);
+    lemma motion_cover_use{L}: \forall nc_model *m, double *start, *goal, nc_shape *low,
+        *high, real depth, left, right, t;
+      motion_cover(m,start,goal,low,high,depth,left,right) && left <= t <= right ==>
+      motion_point(m,start,goal,low,high,depth,left,right,t);
+    lemma motion_point_use{L}: \forall nc_model *m, double *start, *goal, nc_shape *low,
+        *high, real depth, left, right, t;
+      motion_point(m,start,goal,low,high,depth,left,right,t) ==>
+      \exists real a, b; left <= a <= t <= b <= right &&
+        motion_interval(m,start,goal,low,high,depth,a,b);
+    lemma motion_point_kept{A,B}: \forall nc_model *m, double *start, *goal,
+        nc_shape *low, *high, real depth, left, right, t;
+      motion_inputs_kept{A,B}(m,start,goal,low,high) &&
+      -1 <= \at(low->link,A) <= \at(high->link,A) < 16 &&
+      motion_point{A}(m,start,goal,low,high,depth,left,right,t) ==>
+      motion_point{B}(m,start,goal,low,high,depth,left,right,t);
+    lemma motion_cover_kept{A,B}: \forall nc_model *m, double *start, *goal,
+        nc_shape *low, *high, real depth, left, right;
+      motion_inputs_kept{A,B}(m,start,goal,low,high) &&
+      -1 <= \at(low->link,A) <= \at(high->link,A) < 16 &&
+      motion_cover{A}(m,start,goal,low,high,depth,left,right) ==>
+      motion_cover{B}(m,start,goal,low,high,depth,left,right);
+    }
+*/
+
 /* CLEAR and BLOCKED only. The goal check has validated the model and both shapes. */
 static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const nc_shape *b,
                                    const double *start, const double *goal, nc_ik_workspace *w,
@@ -1466,7 +1735,7 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
     low.shape = pair.low;
     high.shape = pair.high;
     for (int first = 1; s < 1.0; first = 0) {
-        double q[NC_IK_MAX_DOF], d[3], sum, radius, again, norm, step, end;
+        double q[NC_IK_MAX_DOF], d[3], sum, radius, norm, step, end;
         const double *base;
         out->fraction = s;
         if (out->samples == NC_MOTION_MAX_SAMPLES)
@@ -1503,10 +1772,11 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
             bound_travel(m, start, goal, &pair);
             if (!(sum < -NC_MOTION_CLEARANCE)) {
                 least_overlap(&low, &high, d, &sum);
-                /* Measured again along the d it chose, so that the value used is the one that
-                 * pair_gap certifies. The inputs are those of the call that gave least_overlap
-                 * its value, so the result is the same. `radius` keeps the first measurement. */
-                if (!pair_gap(&low, &high, d, &sum, &again))
+                /* Measured again along the d it chose, so that the values used are the ones
+                 * that pair_gap certifies. The inputs are those of the call that gave
+                 * least_overlap its value, so the result is the same. The radius depends only
+                 * on the shape, so it equals the first measurement. */
+                if (!pair_gap(&low, &high, d, &sum, &radius))
                     return NC_MOTION_BLOCKED;
                 if (!(sum <= NC_MOTION_START_OVERLAP))
                     return NC_MOTION_BLOCKED;

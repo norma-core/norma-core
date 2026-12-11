@@ -152,6 +152,22 @@ CONTROLS = {
         "      rah <= radius &&\n",
         "",
     ),
+    "cover_without_interval_bounds": (
+        MOTION_SOURCE,
+        MOTION,
+        None,
+        "motion_point_use",
+        "        left <= a <= t <= b <= right && motion_interval(m,start,goal,low,high,depth,a,b);\n",
+        "        motion_interval(m,start,goal,low,high,depth,a,b);\n",
+    ),
+    "cover_single_point": (
+        MOTION_SOURCE,
+        MOTION,
+        None,
+        "motion_cover_use",
+        "      left <= right && \\forall real t; left <= t <= right ==>\n",
+        "      left <= right && \\forall real t; t == left ==>\n",
+    ),
     "moving_joint_ignored": (
         MOTION_SOURCE,
         MOTION,
