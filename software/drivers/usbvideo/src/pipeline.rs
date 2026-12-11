@@ -2,7 +2,7 @@ use std::{
     collections::HashSet,
     path::PathBuf,
     sync::{
-        Arc,
+        Arc, Weak,
         atomic::{AtomicBool, Ordering},
     },
 };
@@ -95,59 +95,26 @@ pub trait USBCameraDriver: Send + Sync + 'static {
 
 trait CameraCommandTarget: Send + Sync {
     fn is_camera_known(&self, camera_unique_id: &str) -> bool;
-    fn apply_auto(&self, camera_unique_id: &str, envelope: TxEnvelope)
-    -> (u64, Option<TxEnvelope>);
-    fn apply_manual(
+    fn apply_mode(
         &self,
-        camera_unique_id: String,
-        format: usbvideo::CameraFormat,
-        frame_skip: u32,
-        resize_target: u32,
-        envelope: TxEnvelope,
-    ) -> (u64, Option<TxEnvelope>);
-    fn apply_none(
-        &self,
-        camera_unique_id: String,
-        envelope: TxEnvelope,
+        camera_id: String,
+        mode: FormatControlMode,
+        command: TxEnvelope,
     ) -> (u64, Option<TxEnvelope>);
 }
 
-impl<T: StationEngine + Send + Sync> CameraCommandTarget for StateTracker<T> {
-    fn is_camera_known(&self, camera_unique_id: &str) -> bool {
-        StateTracker::is_camera_known(self, camera_unique_id)
+impl<T: StationEngine> CameraCommandTarget for StateTracker<T> {
+    fn is_camera_known(&self, camera_id: &str) -> bool {
+        StateTracker::is_camera_known(self, camera_id)
     }
 
-    fn apply_auto(
+    fn apply_mode(
         &self,
-        camera_unique_id: &str,
-        envelope: TxEnvelope,
+        camera_id: String,
+        mode: FormatControlMode,
+        command: TxEnvelope,
     ) -> (u64, Option<TxEnvelope>) {
-        self.set_auto_format_with_command(camera_unique_id, Some(envelope))
-    }
-
-    fn apply_manual(
-        &self,
-        camera_unique_id: String,
-        format: usbvideo::CameraFormat,
-        frame_skip: u32,
-        resize_target: u32,
-        envelope: TxEnvelope,
-    ) -> (u64, Option<TxEnvelope>) {
-        self.set_manual_format_with_command(
-            camera_unique_id,
-            format,
-            frame_skip,
-            resize_target,
-            Some(envelope),
-        )
-    }
-
-    fn apply_none(
-        &self,
-        camera_unique_id: String,
-        envelope: TxEnvelope,
-    ) -> (u64, Option<TxEnvelope>) {
-        self.set_none_format_with_command(camera_unique_id, Some(envelope))
+        self.set_format_mode(camera_id, mode, Some(command))
     }
 }
 
@@ -161,7 +128,7 @@ pub struct VideoControlHub {
     normfs: Arc<NormFS>,
     rx_sender: RxSender,
     rx_writer: Mutex<Option<RxWriterHandle>>,
-    trackers: Arc<Mutex<Vec<Arc<dyn CameraCommandTarget>>>>,
+    trackers: Arc<Mutex<Vec<Weak<dyn CameraCommandTarget>>>>,
     command_subscription: Mutex<Option<(normfs::QueueId, usize)>>,
 }
 
@@ -204,7 +171,7 @@ impl VideoControlHub {
             }
         };
 
-        let trackers: Arc<Mutex<Vec<Arc<dyn CameraCommandTarget>>>> =
+        let trackers: Arc<Mutex<Vec<Weak<dyn CameraCommandTarget>>>> =
             Arc::new(Mutex::new(Vec::new()));
         let inference_states_queue_id = normfs.resolve("inference-states");
 
@@ -235,11 +202,10 @@ impl VideoControlHub {
         self.rx_sender.clone()
     }
 
-    pub(crate) fn register_tracker<T: StationEngine + Send + Sync + 'static>(
-        &self,
-        tracker: Arc<StateTracker<T>>,
-    ) {
-        self.trackers.lock().push(tracker);
+    fn register_tracker(&self, tracker: Arc<dyn CameraCommandTarget>) {
+        let mut trackers = self.trackers.lock();
+        trackers.retain(|entry| entry.strong_count() > 0);
+        trackers.push(Arc::downgrade(&tracker));
     }
 
     /// Unsubscribes from `commands` and drains the single `usbvideo/rx` writer
@@ -259,7 +225,7 @@ impl VideoControlHub {
         inference_states_queue_id: normfs::QueueId,
         tx_queue_id: Option<normfs::QueueId>,
         rx_sender: RxSender,
-        trackers: Arc<Mutex<Vec<Arc<dyn CameraCommandTarget>>>>,
+        trackers: Arc<Mutex<Vec<Weak<dyn CameraCommandTarget>>>>,
     ) -> Result<(normfs::QueueId, usize), normfs::Error> {
         let commands_queue_id = normfs.resolve(station_iface::COMMANDS_QUEUE_ID);
         let callback_normfs = normfs.clone();
@@ -375,7 +341,7 @@ impl VideoControlHub {
     /// sees its revision move and ends its capture or its wait; stopping the
     /// driver here would end every other camera's capture too.
     fn process_command(
-        trackers: &Mutex<Vec<Arc<dyn CameraCommandTarget>>>,
+        trackers: &Mutex<Vec<Weak<dyn CameraCommandTarget>>>,
         rx_sender: &RxSender,
         inference_ptr: Bytes,
         envelope: TxEnvelope,
@@ -411,9 +377,7 @@ impl VideoControlHub {
         };
 
         let mode = set_format.mode();
-        let manual_frame_skip = set_format.frame_skip;
-        let manual_resize_target = set_format.resize_target;
-        let manual_format = match mode {
+        let control = match mode {
             SetFormatMode::Manual => {
                 let Some(format) = set_format.format.clone() else {
                     warn!(
@@ -438,17 +402,22 @@ impl VideoControlHub {
                     Self::reject_command(rx_sender, inference_ptr, envelope, msg);
                     return;
                 }
-                Some(format)
+                FormatControlMode::Manual {
+                    format,
+                    frame_skip: set_format.frame_skip,
+                    resize_target: set_format.resize_target,
+                }
             }
-            SetFormatMode::Auto | SetFormatMode::None => None,
+            SetFormatMode::Auto => FormatControlMode::Auto,
+            SetFormatMode::None => FormatControlMode::None,
         };
 
         let target = {
             let guard = trackers.lock();
             guard
                 .iter()
+                .filter_map(Weak::upgrade)
                 .find(|tracker| tracker.is_camera_known(&target_camera_unique_id))
-                .cloned()
         };
 
         let Some(target) = target else {
@@ -458,47 +427,12 @@ impl VideoControlHub {
             return;
         };
 
-        match mode {
-            SetFormatMode::Auto => {
-                let (revision, superseded) = target.apply_auto(&target_camera_unique_id, envelope);
-                Self::fail_superseded(rx_sender, inference_ptr, superseded);
-                info!(
-                    "USB video camera {} set_format auto applied, revision {}",
-                    target_camera_unique_id, revision
-                );
-            }
-            SetFormatMode::Manual => {
-                let format = manual_format.unwrap();
-                let (revision, superseded) = target.apply_manual(
-                    target_camera_unique_id.clone(),
-                    format.clone(),
-                    manual_frame_skip,
-                    manual_resize_target,
-                    envelope,
-                );
-                Self::fail_superseded(rx_sender, inference_ptr, superseded);
-                info!(
-                    "USB video camera {} set_format manual applied: {} ({}x{}, {:.2} FPS, frame_skip={}, resize_target={}), revision {}",
-                    target_camera_unique_id,
-                    converters::fourcc_to_string(&converters::fourcc_from_u32(format.fourcc)),
-                    format.width,
-                    format.height,
-                    format.frames_per_second,
-                    manual_frame_skip,
-                    manual_resize_target,
-                    revision
-                );
-            }
-            SetFormatMode::None => {
-                let (revision, superseded) =
-                    target.apply_none(target_camera_unique_id.clone(), envelope);
-                Self::fail_superseded(rx_sender, inference_ptr, superseded);
-                info!(
-                    "USB video camera {} set_format none applied, capture disabled, revision {}",
-                    target_camera_unique_id, revision
-                );
-            }
-        }
+        let (revision, superseded) =
+            target.apply_mode(target_camera_unique_id.clone(), control, envelope);
+        Self::fail_superseded(rx_sender, inference_ptr, superseded);
+        info!(
+            "USB video camera {target_camera_unique_id} set_format {mode:?} applied, revision {revision}"
+        );
     }
 }
 
@@ -520,28 +454,31 @@ impl<K: USBCameraDriver> USBVideoManager<K> {
         base_path: PathBuf,
         config: crate::USBVideoConfig,
     ) -> Self {
-        let hub = VideoControlHub::new(normfs.clone(), station_engine.clone()).await;
-        let mut manager = Self::new_with_hub(
+        Self::new_with_hub(
             driver,
             normfs,
             station_engine,
             Some(base_path),
             config,
-            hub.clone(),
+            None,
         )
-        .await;
-        *manager.owned_hub.get_mut() = Some(hub);
-        manager
+        .await
     }
 
-    pub async fn new_with_hub<T: StationEngine + Send + Sync>(
+    /// Starts a camera manager. With no shared hub, it owns and shuts down its own hub.
+    pub async fn new_with_hub<T: StationEngine>(
         driver: K,
         normfs: Arc<NormFS>,
         station_engine: Arc<T>,
         base_path: Option<PathBuf>,
         config: crate::USBVideoConfig,
-        hub: Arc<VideoControlHub>,
+        hub: Option<Arc<VideoControlHub>>,
     ) -> Self {
+        let owns_hub = hub.is_none();
+        let hub = match hub {
+            Some(hub) => hub,
+            None => VideoControlHub::new(normfs.clone(), station_engine.clone()).await,
+        };
         let state_tracker = Arc::new(StateTracker::new_with_rx_sender(
             normfs.clone(),
             station_engine.clone(),
@@ -550,9 +487,8 @@ impl<K: USBCameraDriver> USBVideoManager<K> {
         ));
         hub.register_tracker(state_tracker.clone());
 
-        let state4run = state_tracker.clone();
-        let driver_arc = Arc::new(driver);
-        let intance_arc = driver_arc.clone();
+        let driver = Arc::new(driver);
+        let worker_driver = driver.clone();
         let stopped = Arc::new(AtomicBool::new(false));
         let worker_stopped = stopped.clone();
 
@@ -565,14 +501,14 @@ impl<K: USBCameraDriver> USBVideoManager<K> {
         let cameras = Arc::new(Mutex::new(JoinSet::new()));
         let watch_cameras = cameras.clone();
         tokio::spawn(async move {
-            Self::watch_cameras(worker_stopped, driver_arc, state4run, watch_cameras).await;
+            Self::watch_cameras(worker_stopped, worker_driver, state_tracker, watch_cameras).await;
         });
 
         Self {
-            driver: intance_arc,
+            driver,
             stopped,
             cameras,
-            owned_hub: Mutex::new(None),
+            owned_hub: Mutex::new(owns_hub.then_some(hub)),
         }
     }
 
@@ -695,94 +631,22 @@ impl<K: USBCameraDriver> USBVideoManager<K> {
         }
     }
 
-    async fn send_device_connected<T: StationEngine>(
+    async fn send_video_presence<T: StationEngine>(
         queue_id: &normfs::QueueId,
-        tracker: &Arc<StateTracker<T>>,
+        tracker: &StateTracker<T>,
         camera: &usbvideo::Camera,
-        formats: &[usbvideo::CameraFormat],
+        kind: RxEnvelopeType,
     ) {
-        let _ = tracker
-            .send_envelope(
-                queue_id,
-                RxEnvelope {
-                    r#type: RxEnvelopeType::EtDeviceConnected as i32,
-                    camera: Some(camera.clone()),
-                    formats: formats.to_vec(),
-                    error: "".to_string(),
-                    frames: None,
-                    last_inference_queue_ptr: tracker.get_last_inference_id_bytes(),
-                    command: None,
-                    session_ptr: Bytes::new(),
-                    queue_id: String::new(),
-                    stamp: Some(FrameStamp {
-                        monotonic_stamp_ns: normfs_time::monotonic_stamp_ns(),
-                        local_stamp_ns: normfs_time::local_stamp_ns(),
-                        app_start_id: normfs_time::app_start_id(),
-                        index: 0,
-                    }),
-                },
-            )
-            .await;
-    }
-
-    async fn send_device_disconnected<T: StationEngine>(
-        queue_id: &normfs::QueueId,
-        tracker: &Arc<StateTracker<T>>,
-        camera: &usbvideo::Camera,
-    ) {
-        let _ = tracker
-            .send_envelope(
-                queue_id,
-                RxEnvelope {
-                    r#type: RxEnvelopeType::EtDeviceDisconnected as i32,
-                    camera: Some(camera.clone()),
-                    formats: tracker.camera_formats(&camera.unique_id),
-                    error: "".to_string(),
-                    frames: None,
-                    last_inference_queue_ptr: tracker.get_last_inference_id_bytes(),
-                    command: None,
-                    session_ptr: Bytes::new(),
-                    queue_id: String::new(),
-                    stamp: Some(FrameStamp {
-                        monotonic_stamp_ns: normfs_time::monotonic_stamp_ns(),
-                        local_stamp_ns: normfs_time::local_stamp_ns(),
-                        app_start_id: normfs_time::app_start_id(),
-                        index: 0,
-                    }),
-                },
-            )
-            .await;
-    }
-
-    async fn send_session_ended<T: StationEngine>(
-        queue_id: &normfs::QueueId,
-        tracker: &Arc<StateTracker<T>>,
-        camera: &usbvideo::Camera,
-        format: &usbvideo::CameraFormat,
-        error: String,
-    ) {
-        let _ = tracker
-            .send_envelope(
-                queue_id,
-                RxEnvelope {
-                    r#type: RxEnvelopeType::EtDeviceRecordingEnd as i32,
-                    camera: Some(camera.clone()),
-                    formats: vec![format.clone()],
-                    error,
-                    frames: None,
-                    last_inference_queue_ptr: tracker.get_last_inference_id_bytes(),
-                    command: None,
-                    session_ptr: Bytes::new(),
-                    queue_id: String::new(),
-                    stamp: Some(FrameStamp {
-                        monotonic_stamp_ns: normfs_time::monotonic_stamp_ns(),
-                        local_stamp_ns: normfs_time::local_stamp_ns(),
-                        app_start_id: normfs_time::app_start_id(),
-                        index: 0,
-                    }),
-                },
-            )
-            .await;
+        let event = Self::rx_event(
+            tracker,
+            kind,
+            Some(camera.clone()),
+            String::new(),
+            tracker.camera_formats(&camera.unique_id),
+            String::new(),
+            None,
+        );
+        let _ = tracker.send_envelope(queue_id, event).await;
     }
 
     async fn watch_cameras<T: StationEngine + Send + Sync>(
@@ -1028,7 +892,7 @@ impl<K: USBCameraDriver> USBVideoManager<K> {
                         cam_tracker.handle_queue_start(&queue_id).await;
                         queue_started = true;
 
-                        Self::send_device_connected(&queue_id, &cam_tracker, &camera, &src_formats)
+                        Self::send_video_presence(&queue_id, &cam_tracker, &camera, RxEnvelopeType::EtDeviceConnected)
                             .await;
 
                         let mut last_error: Option<String> = None;
@@ -1063,7 +927,6 @@ impl<K: USBCameraDriver> USBVideoManager<K> {
                             );
 
                             cam_tracker.reset_encoder(&camera.unique_id);
-                            cam_tracker.clear_active_format(&camera.unique_id);
                             if !cam_driver.defers_recording_start() {
                                 cam_tracker
                                     .announce_recording_start(
@@ -1085,82 +948,15 @@ impl<K: USBCameraDriver> USBVideoManager<K> {
                                 )
                                 .await;
 
-                            let announced_format =
-                                cam_tracker.take_active_format(&camera.unique_id, format_revision);
-
-                            if cam_tracker.format_revision(&camera.unique_id) != format_revision {
-                                info!(
-                                    "Camera {} format command changed during capture, restarting selection",
-                                    camera.unique_id,
-                                );
-                                if let Some(ended_format) = announced_format {
-                                    cam_tracker
-                                        .send_rx(Self::rx_event(
-                                            &cam_tracker,
-                                            RxEnvelopeType::EtDeviceRecordingEnd,
-                                            Some(camera.clone()),
-                                            queue_id.to_string(),
-                                            vec![ended_format],
-                                            String::new(),
-                                            None,
-                                        ))
-                                        .await;
-                                }
+                            let superseded = cam_tracker.format_revision(&camera.unique_id) != format_revision;
+                            let error = if superseded { None } else { result.error_message.as_deref() };
+                            cam_tracker.finish_recording(&queue_id, &camera, format_revision, error).await;
+                            if superseded {
                                 break;
                             }
-
-                            if let Some(error_message) = result.error_message {
-                                error!(
-                                    "Error capturing from camera {} with format {}: {}",
-                                    camera.unique_id,
-                                    converters::fourcc_to_string(&converters::fourcc_from_u32(
-                                        format.fourcc
-                                    )),
-                                    error_message,
-                                );
-                                last_error = Some(error_message.clone());
-
-                                if let Some(ended_format) = announced_format {
-                                    Self::send_session_ended(
-                                        &queue_id,
-                                        &cam_tracker,
-                                        &camera,
-                                        &ended_format,
-                                        error_message.clone(),
-                                    )
-                                    .await;
-                                    cam_tracker
-                                        .send_rx(Self::rx_event(
-                                            &cam_tracker,
-                                            RxEnvelopeType::EtDeviceRecordingEnd,
-                                            Some(camera.clone()),
-                                            queue_id.to_string(),
-                                            vec![ended_format],
-                                            error_message,
-                                            None,
-                                        ))
-                                        .await;
-                                }
-                            } else if let Some(ended_format) = announced_format {
-                                Self::send_session_ended(
-                                    &queue_id,
-                                    &cam_tracker,
-                                    &camera,
-                                    &ended_format,
-                                    "".to_string(),
-                                )
-                                .await;
-                                cam_tracker
-                                    .send_rx(Self::rx_event(
-                                        &cam_tracker,
-                                        RxEnvelopeType::EtDeviceRecordingEnd,
-                                        Some(camera.clone()),
-                                        queue_id.to_string(),
-                                        vec![ended_format],
-                                        String::new(),
-                                        None,
-                                    ))
-                                    .await;
+                            if let Some(error) = result.error_message {
+                                error!("Camera {} failed to capture {}x{}: {}", camera.unique_id, format.width, format.height, error);
+                                last_error = Some(error);
                             }
 
                             if result.has_frames || cam_driver.needs_rediscovery(&camera) {
@@ -1173,7 +969,7 @@ impl<K: USBCameraDriver> USBVideoManager<K> {
                             && cam_tracker.format_revision(&camera.unique_id) != format_revision
                         {
                             if queue_started {
-                                Self::send_device_disconnected(&queue_id, &cam_tracker, &camera)
+                                Self::send_video_presence(&queue_id, &cam_tracker, &camera, RxEnvelopeType::EtDeviceDisconnected)
                                     .await;
                                 cam_tracker.handle_queue_end(&queue_id).await;
                                 queue_started = false;
@@ -1211,7 +1007,7 @@ impl<K: USBCameraDriver> USBVideoManager<K> {
                     info!("Capture session for {} ended.", camera.unique_id);
 
                     if queue_started {
-                        Self::send_device_disconnected(&queue_id, &cam_tracker, &camera).await;
+                        Self::send_video_presence(&queue_id, &cam_tracker, &camera, RxEnvelopeType::EtDeviceDisconnected).await;
                         cam_tracker.handle_queue_end(&queue_id).await;
                     }
                     if announced_connected {
@@ -1583,15 +1379,10 @@ mod tests {
         }
     }
 
-    async fn test_manager(
+    async fn test_manager<D: USBCameraDriver>(
         tag: &str,
-        driver: FakeDriver,
-    ) -> (
-        PathBuf,
-        Arc<NormFS>,
-        Arc<QueueRegistry>,
-        USBVideoManager<FakeDriver>,
-    ) {
+        driver: D,
+    ) -> (PathBuf, Arc<NormFS>, Arc<QueueRegistry>, USBVideoManager<D>) {
         static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
         let dir = std::env::temp_dir().join(format!(
             "usbvideo-{tag}-{}-{}-{}",
@@ -2474,7 +2265,7 @@ mod tests {
             registry.clone(),
             Some(dir.clone()),
             crate::USBVideoConfig::default(),
-            hub.clone(),
+            Some(hub.clone()),
         )
         .await;
         let ov_manager = USBVideoManager::new_with_hub(
@@ -2486,7 +2277,7 @@ mod tests {
                 resize_target: 0,
                 ..Default::default()
             },
-            hub.clone(),
+            Some(hub.clone()),
         )
         .await;
 
@@ -2622,6 +2413,12 @@ mod tests {
             format_revision: u64,
             queue_id: &normfs::QueueId,
         ) -> CaptureResult {
+            if format.width == 640 {
+                return CaptureResult {
+                    has_frames: false,
+                    error_message: Some("configuration failed".into()),
+                };
+            }
             tracker
                 .announce_recording_start(
                     queue_id,
@@ -2641,25 +2438,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn update_active_format_publishes_negotiated_format_on_rx_and_command_success() {
-        static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
-        let dir = std::env::temp_dir().join(format!(
-            "usbvideo-negotiated-{}-{}-{}",
-            std::process::id(),
-            normfs_time::local_stamp_ns(),
-            NEXT_ID.fetch_add(1, Ordering::Relaxed),
-        ));
-        let normfs = Arc::new(
-            NormFS::new(dir.clone(), normfs::NormFsSettings::default())
-                .await
-                .unwrap(),
-        );
-        let commands_queue = normfs.resolve(station_iface::COMMANDS_QUEUE_ID);
-        normfs
-            .ensure_queue_exists_for_write(&commands_queue)
-            .await
-            .unwrap();
-        let registry = Arc::new(QueueRegistry::default());
+    async fn recording_history_matches_on_both_queues_across_format_changes() {
         let (inner, _polled, mut sessions) = FakeDriver::new(&["cam-neg"]);
         let negotiated = usbvideo::CameraFormat {
             fourcc: u32::from_be_bytes(*b"I420"),
@@ -2669,17 +2448,11 @@ mod tests {
             frames_per_second: 15.0,
             ..Default::default()
         };
-        let manager = USBVideoManager::new(
-            NegotiatingDriver {
-                inner,
-                negotiated: negotiated.clone(),
-            },
-            normfs.clone(),
-            registry,
-            dir.clone(),
-            crate::USBVideoConfig::default(),
-        )
-        .await;
+        let driver = NegotiatingDriver {
+            inner,
+            negotiated: negotiated.clone(),
+        };
+        let (dir, normfs, _registry, manager) = test_manager("negotiated", driver).await;
 
         let _ = tokio::time::timeout(Duration::from_secs(5), sessions.recv())
             .await
@@ -2704,24 +2477,44 @@ mod tests {
         manager.stop().await;
 
         let rx_queue = normfs.resolve(RX_QUEUE_ID);
-        let all = read_envelopes(&normfs, &rx_queue).await;
-        let starts: Vec<_> = all
-            .iter()
-            .filter(|e| e.r#type() == RxEnvelopeType::EtDeviceRecordingStart)
-            .collect();
-        let ends: Vec<_> = all
-            .iter()
-            .filter(|e| e.r#type() == RxEnvelopeType::EtDeviceRecordingEnd)
-            .collect();
-        // Initial session + post-AUTO session: each has exactly one start and one matching end,
-        // all carrying the negotiated 800x600@15 format.
-        assert_eq!(starts.len(), 2);
-        assert_eq!(ends.len(), 2);
-        for ev in starts.into_iter().chain(ends.into_iter()) {
-            assert_eq!(ev.formats.len(), 1);
-            assert_eq!(ev.formats[0].width, 800);
-            assert_eq!(ev.formats[0].height, 600);
-            assert_eq!(ev.formats[0].frames_per_second, 15.0);
+        let video_queue = normfs.resolve(&default_queue_id("cam-neg"));
+        normfs
+            .ensure_queue_exists_for_read(&video_queue)
+            .await
+            .unwrap();
+        for queue in [&rx_queue, &video_queue] {
+            let events = read_envelopes(&normfs, queue).await;
+            let errors: Vec<_> = events
+                .iter()
+                .filter(|event| event.r#type() == RxEnvelopeType::EtError)
+                .map(|event| event.error.as_str())
+                .collect();
+            assert_eq!(errors, ["configuration failed"; 2], "{queue}");
+            let lifecycle: Vec<_> = events
+                .iter()
+                .filter_map(|event| {
+                    let kind = event.r#type();
+                    matches!(
+                        kind,
+                        RxEnvelopeType::EtDeviceRecordingStart
+                            | RxEnvelopeType::EtDeviceRecordingEnd
+                    )
+                    .then_some((kind, &event.formats))
+                })
+                .collect();
+            let start = RxEnvelopeType::EtDeviceRecordingStart;
+            let end = RxEnvelopeType::EtDeviceRecordingEnd;
+            let formats = vec![negotiated.clone()];
+            assert_eq!(
+                lifecycle,
+                [
+                    (start, &formats),
+                    (end, &formats),
+                    (start, &formats),
+                    (end, &formats)
+                ],
+                "{queue}"
+            );
         }
 
         normfs.close().await.unwrap();

@@ -9,7 +9,6 @@ use station_iface::StationEngine;
 use usbvideo::{
     CameraFormatPreference, FormatControlMode, FormatSelection, FourCCFormat, StateTracker,
     USBVideoConfig, VideoControlHub,
-    codec::VideoCodec,
     pipeline::{CaptureResult, USBCameraDriver, USBVideoManager},
     usbvideo_proto::{
         frame::FrameStamp,
@@ -23,18 +22,11 @@ use crate::capture::CapturedImage;
 use crate::config::{CaptureConfig, Quality};
 use crate::error::Ov5647Error;
 
-pub struct Ov5647Handle {
-    manager: Arc<USBVideoManager<Ov5647Driver>>,
-    owned_hub: Mutex<Option<Arc<VideoControlHub>>>,
-}
+pub struct Ov5647Handle(USBVideoManager<Ov5647Driver>);
 
 impl Ov5647Handle {
     pub async fn stop(&self) {
-        self.manager.stop().await;
-        let hub = self.owned_hub.lock().take();
-        if let Some(hub) = hub {
-            hub.stop().await;
-        }
+        self.0.stop().await;
     }
 }
 
@@ -44,9 +36,9 @@ struct ActiveCamera {
     formats: Vec<CameraFormat>,
 }
 
-struct CapturingGuard(Arc<AtomicBool>);
+struct CapturingGuard<'a>(&'a AtomicBool);
 
-impl Drop for CapturingGuard {
+impl Drop for CapturingGuard<'_> {
     fn drop(&mut self) {
         self.0.store(false, Ordering::Release);
     }
@@ -57,8 +49,8 @@ struct Ov5647Driver {
     config_width: u32,
     config_height: u32,
     config_fps: u32,
-    stopped: Arc<AtomicBool>,
-    capturing: Arc<AtomicBool>,
+    stopped: AtomicBool,
+    capturing: AtomicBool,
     active: Mutex<Option<ActiveCamera>>,
 }
 
@@ -69,9 +61,20 @@ impl Ov5647Driver {
             config_width,
             config_height,
             config_fps: config_fps.max(1),
-            stopped: Arc::new(AtomicBool::new(false)),
-            capturing: Arc::new(AtomicBool::new(false)),
+            stopped: AtomicBool::new(false),
+            capturing: AtomicBool::new(false),
             active: Mutex::new(None),
+        }
+    }
+
+    fn release_camera(&self, unique_id: &str) {
+        let removed = self
+            .active
+            .lock()
+            .take_if(|active| active.info.unique_id == unique_id);
+        if let Some(active) = removed {
+            // CameraInner::drop sleeps briefly while stopping libcamera; keep it off async workers.
+            tokio::task::spawn_blocking(move || drop(active));
         }
     }
 
@@ -124,20 +127,8 @@ impl USBCameraDriver for Ov5647Driver {
                 "OV5647 camera no longer connected during discovery (id={})",
                 info.unique_id
             );
-            let removed = {
-                let mut guard = self.active.lock();
-                if guard
-                    .as_ref()
-                    .is_some_and(|a| a.info.unique_id == info.unique_id)
-                {
-                    guard.take()
-                } else {
-                    None
-                }
-            };
-            if let Some(active) = removed {
-                tokio::task::spawn_blocking(move || drop(active));
-            }
+            drop(cam);
+            self.release_camera(&info.unique_id);
             return Vec::new();
         }
 
@@ -203,44 +194,23 @@ impl USBCameraDriver for Ov5647Driver {
         src_formats: &[CameraFormat],
         _configured: &[CameraFormatPreference],
     ) -> FormatSelection {
-        let convertible: Vec<CameraFormat> = src_formats
+        // Discovery has already filtered out formats we cannot encode. Prefer planar capture
+        // whenever offered, then the configured size, then the smallest available size.
+        let i420 = u32::from_be_bytes(*b"I420");
+        let has_i420 = src_formats.iter().any(|fmt| fmt.fourcc == i420);
+        let mut candidates: Vec<_> = src_formats
             .iter()
-            .filter(|fmt| FourCCFormat::from_fourcc_u32(fmt.fourcc).is_some())
+            .filter(|fmt| !has_i420 || fmt.fourcc == i420)
             .cloned()
             .collect();
-        let mut candidates: Vec<CameraFormat> = convertible
-            .iter()
-            .filter(|fmt| FourCCFormat::from_fourcc_u32(fmt.fourcc) == Some(FourCCFormat::Yuv420))
-            .cloned()
-            .collect();
-        if candidates.is_empty() {
-            candidates = convertible;
-        }
-
-        let target_w = self.config_width;
-        let target_h = self.config_height;
-        candidates.sort_by(|a, b| {
-            let a_pref =
-                target_w > 0 && target_h > 0 && a.width == target_w && a.height == target_h;
-            let b_pref =
-                target_w > 0 && target_h > 0 && b.width == target_w && b.height == target_h;
-            b_pref
-                .cmp(&a_pref)
-                .then_with(|| {
-                    if a_pref && b_pref {
-                        b.frames_per_second
-                            .partial_cmp(&a.frames_per_second)
-                            .unwrap_or(std::cmp::Ordering::Equal)
-                    } else {
-                        let a_pixels = u64::from(a.width).saturating_mul(u64::from(a.height));
-                        let b_pixels = u64::from(b.width).saturating_mul(u64::from(b.height));
-                        a_pixels
-                            .cmp(&b_pixels)
-                            .then_with(|| a.width.cmp(&b.width))
-                            .then_with(|| a.height.cmp(&b.height))
-                    }
-                })
-                .then_with(|| a.index.cmp(&b.index))
+        candidates.sort_by_key(|fmt| {
+            (
+                (fmt.width, fmt.height) != (self.config_width, self.config_height),
+                u64::from(fmt.width) * u64::from(fmt.height),
+                fmt.width,
+                fmt.height,
+                fmt.index,
+            )
         });
 
         // AUTO mode paces capture at the configured frames-per-second rather than
@@ -267,8 +237,10 @@ impl USBCameraDriver for Ov5647Driver {
         format_revision: u64,
         queue_id: &normfs::QueueId,
     ) -> CaptureResult {
+        let (mode, revision) = tracker.format_control_snapshot(&camera.unique_id);
         if self.stopped.load(Ordering::Acquire)
-            || tracker.format_revision(&camera.unique_id) != format_revision
+            || revision != format_revision
+            || matches!(mode, FormatControlMode::None)
         {
             return CaptureResult {
                 has_frames: false,
@@ -296,27 +268,10 @@ impl USBCameraDriver for Ov5647Driver {
             };
         };
 
-        let mode = tracker.format_control_mode(&camera.unique_id);
-        let is_manual = matches!(mode, FormatControlMode::Manual { .. });
-        let pacing_fps = match mode {
-            FormatControlMode::Auto => self.config_fps as f64,
-            FormatControlMode::Manual { .. } => {
-                if format.frames_per_second > 0.0 {
-                    format.frames_per_second as f64
-                } else {
-                    self.config_fps as f64
-                }
-            }
-            FormatControlMode::None => {
-                return CaptureResult {
-                    has_frames: false,
-                    error_message: None,
-                };
-            }
-        };
+        let pacing_fps = f64::from(format.frames_per_second);
 
         self.capturing.store(true, Ordering::Release);
-        let _capturing_guard = CapturingGuard(self.capturing.clone());
+        let _capturing_guard = CapturingGuard(&self.capturing);
 
         let config = CaptureConfig {
             width: format.width,
@@ -345,7 +300,7 @@ impl USBCameraDriver for Ov5647Driver {
             || negotiated_pixel_format != pixel_format;
 
         if format_changed {
-            if is_manual {
+            if matches!(mode, FormatControlMode::Manual { .. }) {
                 let msg = format!(
                     "camera negotiated {}x{} {:?} instead of requested {}x{} {:?}",
                     negotiated_width,
@@ -379,7 +334,9 @@ impl USBCameraDriver for Ov5647Driver {
 
         let active_format = if format_changed {
             CameraFormat {
-                fourcc: fourcc_to_u32(pixel_format_to_fourcc(negotiated_pixel_format)),
+                fourcc: fourcc_to_u32(crate::format::pixel_format_to_fourcc(
+                    negotiated_pixel_format.to_ffi() as _,
+                )),
                 index: format.index,
                 width: negotiated_width,
                 height: negotiated_height,
@@ -522,21 +479,7 @@ impl USBCameraDriver for Ov5647Driver {
     }
 
     fn finish_camera<T: StationEngine>(&self, camera: &Camera, _tracker: &StateTracker<T>) {
-        let removed = {
-            let mut guard = self.active.lock();
-            if guard
-                .as_ref()
-                .is_some_and(|a| a.info.unique_id == camera.unique_id)
-            {
-                guard.take()
-            } else {
-                None
-            }
-        };
-        if let Some(active) = removed {
-            // CameraInner::drop sleeps briefly while stopping libcamera; keep it off async workers.
-            tokio::task::spawn_blocking(move || drop(active));
-        }
+        self.release_camera(&camera.unique_id);
     }
 
     async fn stop(&self) {
@@ -544,50 +487,23 @@ impl USBCameraDriver for Ov5647Driver {
     }
 }
 
-pub(crate) struct Ov5647Manager<K: StationEngine + Send + Sync + 'static>(
-    std::marker::PhantomData<K>,
-);
-
-impl<K: StationEngine + Send + Sync + 'static> Ov5647Manager<K> {
-    #[allow(clippy::too_many_arguments)]
-    pub async fn new(
-        normfs: Arc<NormFS>,
-        engine: Arc<K>,
-        width: u32,
-        height: u32,
-        fps: u32,
-        resize_target: u32,
-        frame_skip: u32,
-        queue_id: String,
-        codec: VideoCodec,
-        keyframe_interval: Duration,
-        control_hub: Option<Arc<VideoControlHub>>,
-    ) -> Result<Ov5647Handle, Ov5647Error> {
-        let (hub, owned_hub) = match control_hub {
-            Some(hub) => (hub, None),
-            None => {
-                let hub = VideoControlHub::new(normfs.clone(), engine.clone()).await;
-                (hub.clone(), Some(hub))
-            }
-        };
-
-        let driver = Ov5647Driver::new(queue_id, width, height, fps);
-        let config = USBVideoConfig {
-            resize_target,
-            formats: Vec::new(),
-            frame_skip,
-            codec,
-            keyframe_interval,
-        };
-        let manager = Arc::new(
-            USBVideoManager::new_with_hub(driver, normfs, engine, None, config, hub).await,
-        );
-
-        Ok(Ov5647Handle {
-            manager,
-            owned_hub: Mutex::new(owned_hub),
-        })
-    }
+pub(super) async fn start<K: StationEngine>(
+    normfs: Arc<NormFS>,
+    engine: Arc<K>,
+    size: (u32, u32),
+    fps: u32,
+    queue_id: &str,
+    config: USBVideoConfig,
+    hub: Option<Arc<VideoControlHub>>,
+) -> crate::Result<Ov5647Handle> {
+    log::info!(
+        "Starting OV5647 on {queue_id} at {}x{} and {fps} fps with {config:?}",
+        size.0,
+        size.1
+    );
+    let driver = Ov5647Driver::new(queue_id.to_owned(), size.0, size.1, fps);
+    let manager = USBVideoManager::new_with_hub(driver, normfs, engine, None, config, hub).await;
+    Ok(Ov5647Handle(manager))
 }
 
 fn pack_raw_frame(image: &CapturedImage) -> Option<(FourCCFormat, Bytes)> {
@@ -621,21 +537,6 @@ fn pixel_format_to_fourcc_format(format: PixelFormat) -> Option<FourCCFormat> {
         PixelFormat::Bgr888 => Some(FourCCFormat::Rgb),
         PixelFormat::Mjpeg => Some(FourCCFormat::Mjpeg),
         _ => None,
-    }
-}
-
-fn pixel_format_to_fourcc(format: PixelFormat) -> &'static str {
-    match format {
-        PixelFormat::Rgb888 => "RGB3",
-        PixelFormat::Bgr888 => "BGR3",
-        PixelFormat::Yuyv => "YUYV",
-        PixelFormat::Yvyu => "YVYU",
-        PixelFormat::Uyvy => "UYVY",
-        PixelFormat::Nv12 => "NV12",
-        PixelFormat::Nv21 => "NV21",
-        PixelFormat::Yuv420 => "I420",
-        PixelFormat::Mjpeg => "MJPG",
-        PixelFormat::Unknown => "????",
     }
 }
 

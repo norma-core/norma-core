@@ -233,16 +233,21 @@ impl Default for USBVideoConfig {
     }
 }
 
+#[cfg(target_os = "linux")]
+use linux::CameraLinuxDriver as PlatformCameraDriver;
 #[cfg(target_os = "macos")]
+use osx::CameraMacDriver as PlatformCameraDriver;
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub async fn start_usbvideo<T: StationEngine>(
     normfs: Arc<NormFS>,
     station_engine: Arc<T>,
     base_path: PathBuf,
     config: USBVideoConfig,
-) -> Arc<pipeline::USBVideoManager<osx::CameraMacDriver>> {
+) -> Arc<pipeline::USBVideoManager<PlatformCameraDriver>> {
     Arc::new(
         pipeline::USBVideoManager::new(
-            osx::CameraMacDriver::new(),
+            PlatformCameraDriver::new(),
             normfs,
             station_engine,
             base_path,
@@ -252,62 +257,22 @@ pub async fn start_usbvideo<T: StationEngine>(
     )
 }
 
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "linux", target_os = "macos"))]
 pub async fn start_usbvideo_with_hub<T: StationEngine>(
     normfs: Arc<NormFS>,
     station_engine: Arc<T>,
     base_path: PathBuf,
     config: USBVideoConfig,
     hub: Arc<VideoControlHub>,
-) -> Arc<pipeline::USBVideoManager<osx::CameraMacDriver>> {
+) -> Arc<pipeline::USBVideoManager<PlatformCameraDriver>> {
     Arc::new(
         pipeline::USBVideoManager::new_with_hub(
-            osx::CameraMacDriver::new(),
+            PlatformCameraDriver::new(),
             normfs,
             station_engine,
             Some(base_path),
             config,
-            hub,
-        )
-        .await,
-    )
-}
-
-#[cfg(target_os = "linux")]
-pub async fn start_usbvideo<T: StationEngine>(
-    normfs: Arc<NormFS>,
-    station_engine: Arc<T>,
-    base_path: PathBuf,
-    config: USBVideoConfig,
-) -> Arc<pipeline::USBVideoManager<linux::CameraLinuxDriver>> {
-    Arc::new(
-        pipeline::USBVideoManager::new(
-            linux::CameraLinuxDriver::new(),
-            normfs,
-            station_engine,
-            base_path,
-            config,
-        )
-        .await,
-    )
-}
-
-#[cfg(target_os = "linux")]
-pub async fn start_usbvideo_with_hub<T: StationEngine>(
-    normfs: Arc<NormFS>,
-    station_engine: Arc<T>,
-    base_path: PathBuf,
-    config: USBVideoConfig,
-    hub: Arc<VideoControlHub>,
-) -> Arc<pipeline::USBVideoManager<linux::CameraLinuxDriver>> {
-    Arc::new(
-        pipeline::USBVideoManager::new_with_hub(
-            linux::CameraLinuxDriver::new(),
-            normfs,
-            station_engine,
-            Some(base_path),
-            config,
-            hub,
+            Some(hub),
         )
         .await,
     )

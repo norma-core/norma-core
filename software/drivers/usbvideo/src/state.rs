@@ -546,18 +546,15 @@ impl<T: StationEngine> StateTracker<T> {
         resize_target: u32,
         command: Option<TxEnvelope>,
     ) -> (u64, Option<TxEnvelope>) {
-        let mut state = self.format_control.lock();
-        state.modes.insert(
-            camera_unique_id.clone(),
+        self.set_format_mode(
+            camera_unique_id,
             FormatControlMode::Manual {
                 format,
                 frame_skip,
                 resize_target,
             },
-        );
-        let revision = bump_format_revision(&mut state, &camera_unique_id);
-        let superseded = replace_pending_command(&mut state, &camera_unique_id, revision, command);
-        (revision, superseded)
+            command,
+        )
     }
 
     pub fn set_auto_format(&self, camera_unique_id: &str) -> u64 {
@@ -569,11 +566,11 @@ impl<T: StationEngine> StateTracker<T> {
         camera_unique_id: &str,
         command: Option<TxEnvelope>,
     ) -> (u64, Option<TxEnvelope>) {
-        let mut state = self.format_control.lock();
-        state.modes.remove(camera_unique_id);
-        let revision = bump_format_revision(&mut state, camera_unique_id);
-        let superseded = replace_pending_command(&mut state, camera_unique_id, revision, command);
-        (revision, superseded)
+        self.set_format_mode(
+            camera_unique_id.to_owned(),
+            FormatControlMode::Auto,
+            command,
+        )
     }
 
     pub fn set_none_format(&self, camera_unique_id: String) -> u64 {
@@ -585,10 +582,21 @@ impl<T: StationEngine> StateTracker<T> {
         camera_unique_id: String,
         command: Option<TxEnvelope>,
     ) -> (u64, Option<TxEnvelope>) {
+        self.set_format_mode(camera_unique_id, FormatControlMode::None, command)
+    }
+
+    pub(crate) fn set_format_mode(
+        &self,
+        camera_unique_id: String,
+        mode: FormatControlMode,
+        command: Option<TxEnvelope>,
+    ) -> (u64, Option<TxEnvelope>) {
         let mut state = self.format_control.lock();
-        state
-            .modes
-            .insert(camera_unique_id.clone(), FormatControlMode::None);
+        if matches!(mode, FormatControlMode::Auto) {
+            state.modes.remove(&camera_unique_id);
+        } else {
+            state.modes.insert(camera_unique_id.clone(), mode);
+        }
         let revision = bump_format_revision(&mut state, &camera_unique_id);
         let superseded = replace_pending_command(&mut state, &camera_unique_id, revision, command);
         (revision, superseded)
@@ -608,77 +616,72 @@ impl<T: StationEngine> StateTracker<T> {
         }
     }
 
-    pub fn clear_active_format(&self, camera_unique_id: &str) {
-        self.active_formats.lock().remove(camera_unique_id);
-    }
-
-    pub fn take_active_format(
-        &self,
-        camera_unique_id: &str,
-        format_revision: u64,
-    ) -> Option<CameraFormat> {
-        let mut active = self.active_formats.lock();
-        if active
-            .get(camera_unique_id)
-            .is_some_and(|(rev, _)| *rev == format_revision)
-        {
-            active.remove(camera_unique_id).map(|(_, fmt)| fmt)
-        } else {
-            None
-        }
-    }
-
-    /// Announces `ET_DEVICE_RECORDING_START` on both the camera's video queue
-    /// and `usbvideo/rx`, recording the exact negotiated format so
-    /// `ET_COMMAND_SUCCESS` and `ET_DEVICE_RECORDING_END` match it.
+    /// Publishes the mode selected by the backend before its first frame can complete a command.
     pub async fn announce_recording_start(
         &self,
         queue_id: &normfs::QueueId,
         camera: &Camera,
-        format_revision: u64,
+        revision: u64,
         format: CameraFormat,
     ) {
         self.active_formats
             .lock()
-            .insert(camera.unique_id.clone(), (format_revision, format.clone()));
-        self.set_pending_command_format(&camera.unique_id, format_revision, format.clone());
-        let stamp = FrameStamp {
-            monotonic_stamp_ns: normfs_time::monotonic_stamp_ns(),
-            local_stamp_ns: normfs_time::local_stamp_ns(),
-            app_start_id: normfs_time::app_start_id(),
-            index: 0,
-        };
-        let inference_ptr = self.get_last_inference_id_bytes();
-        let _ = self
-            .send_envelope(
-                queue_id,
-                RxEnvelope {
-                    r#type: RxEnvelopeType::EtDeviceRecordingStart as i32,
-                    camera: Some(camera.clone()),
-                    formats: vec![format.clone()],
-                    error: String::new(),
-                    frames: None,
-                    last_inference_queue_ptr: inference_ptr.clone(),
-                    command: None,
-                    session_ptr: Bytes::new(),
-                    queue_id: String::new(),
-                    stamp: Some(stamp.clone()),
-                },
-            )
-            .await;
-        self.send_rx(RxEnvelope {
-            r#type: RxEnvelopeType::EtDeviceRecordingStart as i32,
-            camera: Some(camera.clone()),
-            formats: vec![format],
-            error: String::new(),
-            frames: None,
-            last_inference_queue_ptr: inference_ptr,
-            command: None,
-            session_ptr: Bytes::new(),
-            queue_id: queue_id.to_string(),
-            stamp: Some(stamp),
-        })
+            .insert(camera.unique_id.clone(), (revision, format.clone()));
+        self.set_pending_command_format(&camera.unique_id, revision, format.clone());
+        self.publish_recording_event(
+            queue_id,
+            camera,
+            RxEnvelopeType::EtDeviceRecordingStart,
+            vec![format],
+            "",
+        )
         .await;
+    }
+
+    pub(crate) async fn finish_recording(
+        &self,
+        queue_id: &normfs::QueueId,
+        camera: &Camera,
+        revision: u64,
+        error: Option<&str>,
+    ) {
+        let active = self.active_formats.lock().remove(&camera.unique_id);
+        let (kind, formats) = match active {
+            Some((started_revision, format)) if started_revision == revision => {
+                (RxEnvelopeType::EtDeviceRecordingEnd, vec![format])
+            }
+            _ if error.is_some() => (RxEnvelopeType::EtError, Vec::new()),
+            _ => return,
+        };
+        self.publish_recording_event(queue_id, camera, kind, formats, error.unwrap_or_default())
+            .await;
+    }
+
+    async fn publish_recording_event(
+        &self,
+        queue_id: &normfs::QueueId,
+        camera: &Camera,
+        kind: RxEnvelopeType,
+        formats: Vec<CameraFormat>,
+        error: &str,
+    ) {
+        let mut event = RxEnvelope {
+            r#type: kind as i32,
+            camera: Some(camera.clone()),
+            formats,
+            error: error.to_owned(),
+            last_inference_queue_ptr: self.get_last_inference_id_bytes(),
+            stamp: Some(FrameStamp {
+                monotonic_stamp_ns: normfs_time::monotonic_stamp_ns(),
+                local_stamp_ns: normfs_time::local_stamp_ns(),
+                app_start_id: normfs_time::app_start_id(),
+                index: 0,
+            }),
+            ..Default::default()
+        };
+        let _ = self.send_envelope(queue_id, event.clone()).await;
+        event.queue_id = queue_id.to_string();
+        self.send_rx(event).await;
     }
 
     pub fn take_pending_command(
