@@ -2,6 +2,7 @@
    it is the trusted glue between the proved code and the library. */
 #include <limits.h>
 
+#include <openssl/aead.h>
 #include <openssl/crypto.h>
 #include <openssl/evp.h>
 #include <openssl/hmac.h>
@@ -55,23 +56,19 @@ mesh_status mesh_crypto_aead_seal(uint8_t *out, const uint8_t *key,
                                   uint32_t len)
 {
     mesh_status status = MESH_REJECT;
-    int n = 0;
-    EVP_CIPHER_CTX *ctx;
+    size_t out_len = 0;
+    EVP_AEAD_CTX ctx;
 
-    if (aad_len > INT_MAX || len > INT_MAX) {
-        return MESH_REJECT;
-    }
-    ctx = EVP_CIPHER_CTX_new();
-    if (ctx != NULL &&
-        EVP_EncryptInit_ex(ctx, EVP_chacha20_poly1305(), NULL, key, nonce) == 1 &&
-        EVP_EncryptUpdate(ctx, NULL, &n, aad_len ? aad : mesh_empty,
-                          (int)aad_len) == 1 &&
-        (len == 0 || EVP_EncryptUpdate(ctx, out, &n, pt, (int)len) == 1) &&
-        EVP_EncryptFinal_ex(ctx, out + len, &n) == 1 &&
-        EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_AEAD_GET_TAG, 16, out + len) == 1) {
+    EVP_AEAD_CTX_zero(&ctx);
+    if (EVP_AEAD_CTX_init(&ctx, EVP_aead_chacha20_poly1305(), key, 32, 16,
+                          NULL) == 1 &&
+        EVP_AEAD_CTX_seal(&ctx, out, &out_len, (size_t)len + 16, nonce, 12,
+                          len ? pt : mesh_empty, len,
+                          aad_len ? aad : mesh_empty, aad_len) == 1 &&
+        out_len == (size_t)len + 16) {
         status = MESH_OK;
     }
-    EVP_CIPHER_CTX_free(ctx);
+    EVP_AEAD_CTX_cleanup(&ctx);
     if (status != MESH_OK) {
         OPENSSL_cleanse(out, (size_t)len + 16);
     }
@@ -84,28 +81,18 @@ mesh_status mesh_crypto_aead_open(uint8_t *out, const uint8_t *key,
                                   uint32_t len)
 {
     mesh_status status = MESH_REJECT;
-    int n = 0;
-    uint8_t tag[16];
-    uint8_t last[16];
-    EVP_CIPHER_CTX *ctx;
+    uint8_t dummy[1] = {0};
+    EVP_AEAD_CTX ctx;
 
-    if (aad_len > INT_MAX || len > INT_MAX) {
-        return MESH_REJECT;
-    }
-    for (int i = 0; i < 16; i++) {
-        tag[i] = ct[len + (uint32_t)i];
-    }
-    ctx = EVP_CIPHER_CTX_new();
-    if (ctx != NULL &&
-        EVP_DecryptInit_ex(ctx, EVP_chacha20_poly1305(), NULL, key, nonce) == 1 &&
-        EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_AEAD_SET_TAG, 16, tag) == 1 &&
-        EVP_DecryptUpdate(ctx, NULL, &n, aad_len ? aad : mesh_empty,
-                          (int)aad_len) == 1 &&
-        (len == 0 || EVP_DecryptUpdate(ctx, out, &n, ct, (int)len) == 1) &&
-        EVP_DecryptFinal_ex(ctx, last, &n) == 1) {
+    EVP_AEAD_CTX_zero(&ctx);
+    if (EVP_AEAD_CTX_init(&ctx, EVP_aead_chacha20_poly1305(), key, 32, 16,
+                          NULL) == 1 &&
+        EVP_AEAD_CTX_open_gather(&ctx, len ? out : dummy, nonce, 12,
+                                 len ? ct : mesh_empty, len, ct + len, 16,
+                                 aad_len ? aad : mesh_empty, aad_len) == 1) {
         status = MESH_OK;
     }
-    EVP_CIPHER_CTX_free(ctx);
+    EVP_AEAD_CTX_cleanup(&ctx);
     if (status != MESH_OK && len != 0) {
         OPENSSL_cleanse(out, len);
     }

@@ -20,9 +20,10 @@ close cleanly, and exchange `1..=8,192`-byte multi-chunk messages (`make demo`,
 crate (linking workspace `aws-lc-sys 0.47` directly) with atomic durable
 `identity.seed` / `seq` / `floor` storage (`rust/store.rs`), multi-chunk `DATA`
 reassembly (`rust/chunk.rs`), and an async multi-peer `MeshService`
-(`rust/service.rs`). Three separated standalone binaries live under
-`../../bin/`: `mesh-relay` (server relay & discovery daemon), `mesh-node`
-(peer daemon), and `mesh-test` (end-to-end verification runner).
+(`rust/service.rs`). Four separated standalone binaries live under `../../bin/`: `mesh-relay`
+(server relay & discovery daemon), `mesh-node` (peer daemon), `mesh-test`
+(end-to-end verification runner), and `mesh-bench` (WireGuard & raw-UDP
+head-to-head benchmark suite).
 
 ## Using it
 
@@ -259,8 +260,10 @@ including the AWS-LC build.
 - The backend is trusted, not proved. The proofs assume it writes only what
   `crypto.h` states; whether it computes the right function rests on the
   library and the known-answer tests.
-- The backend allocates per call, and rebuilds the ML-DSA key from the seed
-  for every signature.
+- Record AEAD (`mesh_crypto_aead_seal` / `mesh_crypto_aead_open`) runs on a
+  stack `EVP_AEAD_CTX` with zero heap allocations; handshake signing and KEM
+  primitives allocate per call and rebuild the ML-DSA key from the seed for
+  each signature.
 - Handshake objects are large (about 20 KiB each). The caller must call
   `mesh_initiator_wipe` or `mesh_responder_wipe` when an attempt ends;
   nothing is wiped automatically.

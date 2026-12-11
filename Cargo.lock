@@ -1751,6 +1751,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "mesh-bench"
+version = "0.1.0-beta.12"
+dependencies = [
+ "anyhow",
+ "aws-lc-sys",
+ "clap",
+ "env_logger",
+ "log",
+ "mesh",
+ "mesh-relay",
+ "tokio",
+]
+
+[[package]]
 name = "mesh-node"
 version = "0.1.0-beta.12"
 dependencies = [
