@@ -1,5 +1,8 @@
 use aws_lc_sys as _;
 
+pub mod chunk;
+pub mod service;
+pub mod store;
 pub mod sys;
 
 use std::fmt;
@@ -1097,6 +1100,47 @@ impl Hub {
         let total_len = DATA_HEADER_SIZE + message.len();
         framed[DATA_HEADER_SIZE..total_len].copy_from_slice(message);
         self.send_raw_data(peer_idx, &framed[..total_len], out, now_ms)
+    }
+
+    /// Fragments and seals a `1..=8192`-byte application message into `1..=8` R1 `DATA`
+    /// records starting at the current session's next packet number (`base + index`).
+    pub fn seal_multi_chunk_message(
+        &mut self,
+        peer_idx: usize,
+        message: &[u8],
+        now_ms: u64,
+    ) -> Result<Vec<Vec<u8>>, MeshError> {
+        if message.is_empty() || message.len() > chunk::MAX_MESSAGE_SIZE {
+            return Err(MeshError::InvalidArgument(
+                "message length must be in 1..=8192 bytes",
+            ));
+        }
+        let count = message.len().div_ceil(CHUNK_CAP);
+        let link = self
+            .links
+            .get(peer_idx)
+            .ok_or(MeshError::InvalidArgument("peer index out of range"))?;
+        let cur = usize::from(link.session.current);
+        if cur >= usize::from(sys::MESH_NO_SLOT) {
+            return Err(MeshError::Rejected);
+        }
+        if link.local_is_a == 1 && link.session.ready_sent == 0 {
+            return Err(MeshError::Rejected);
+        }
+        let base = link.session.slot[cur].send.next;
+        if base >= sys::MESH_SESSION_RECORDS || (count as u64) > sys::MESH_SESSION_RECORDS - base {
+            return Err(MeshError::Rejected);
+        }
+
+        let mut packets = Vec::with_capacity(count);
+        let mut framed = [0u8; DATA_HEADER_SIZE + CHUNK_CAP];
+        let mut pkt = [0u8; UDP_CAP];
+        for idx in 0..count {
+            let flen = chunk::encode_message_chunk(base, message, idx, &mut framed)?;
+            let plen = self.send_raw_data(peer_idx, &framed[..flen], &mut pkt, now_ms)?;
+            packets.push(pkt[..plen].to_vec());
+        }
+        Ok(packets)
     }
 
     pub fn close(

@@ -11,14 +11,18 @@ The protocol is the R1 signed-KEM session profile: a four-flight handshake
 (ML-KEM-768, ML-DSA-65), ChaCha20-Poly1305 records, and rekeying by replacing
 the whole session with a freshly authenticated one.
 
-**Status: early.** Several processes can connect on one UDP socket each,
-discover peers and bootstrap through an untrusted UDP relay, upgrade to direct
-peer-to-peer UDP (`PATH_CHALLENGE` / `PATH_RESPONSE`), rekey, close cleanly,
-and exchange sealed records (`make demo`, `cargo test -p mesh -p mesh-relay`).
-`rust/lib.rs` wraps this library as the safe Rust `mesh` crate (linking
-workspace `aws-lc-sys 0.47` directly), and `../../bin/mesh-relay` packages the
-standalone `"MRY\0"` UDP relay and discovery daemon for server deployment.
-Next: wiring the async peer driver into Station.
+**Status: standalone stack ready.** Several processes can connect on one UDP
+socket each, discover peers and bootstrap through an untrusted UDP relay,
+upgrade to direct peer-to-peer UDP (`PATH_CHALLENGE` / `PATH_RESPONSE`), rekey,
+close cleanly, and exchange `1..=8,192`-byte multi-chunk messages (`make demo`,
+`cargo test -p mesh -p mesh-relay -p mesh-node -p mesh-test`, and
+`mesh-test --scenario all`). `rust/` wraps this library as the safe Rust `mesh`
+crate (linking workspace `aws-lc-sys 0.47` directly) with atomic durable
+`identity.seed` / `seq` / `floor` storage (`rust/store.rs`), multi-chunk `DATA`
+reassembly (`rust/chunk.rs`), and an async multi-peer `MeshService`
+(`rust/service.rs`). Three separated standalone binaries live under
+`../../bin/`: `mesh-relay` (server relay & discovery daemon), `mesh-node`
+(peer daemon), and `mesh-test` (end-to-end verification runner).
 
 ## Using it
 

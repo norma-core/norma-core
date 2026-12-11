@@ -9,9 +9,8 @@ path = "rust/lib.rs"
 
 [dependencies]
 aws-lc-sys = "0.47.0"
+log = { workspace = true }
+tokio = { workspace = true }
 
 [build-dependencies]
 cc = "1.13"
-
-[dev-dependencies]
-tokio = { workspace = true }

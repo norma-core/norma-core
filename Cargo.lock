@@ -1746,6 +1746,19 @@ version = "0.1.0-beta.12"
 dependencies = [
  "aws-lc-sys",
  "cc",
+ "log",
+ "tokio",
+]
+
+[[package]]
+name = "mesh-node"
+version = "0.1.0-beta.12"
+dependencies = [
+ "anyhow",
+ "clap",
+ "env_logger",
+ "log",
+ "mesh",
  "tokio",
 ]
 
@@ -1758,6 +1771,20 @@ dependencies = [
  "env_logger",
  "log",
  "mesh",
+ "tokio",
+]
+
+[[package]]
+name = "mesh-test"
+version = "0.1.0-beta.12"
+dependencies = [
+ "anyhow",
+ "clap",
+ "env_logger",
+ "log",
+ "mesh",
+ "mesh-relay",
+ "tempfile",
  "tokio",
 ]
 
