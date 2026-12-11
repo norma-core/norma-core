@@ -94,8 +94,10 @@ nc_mf_thread_done(void)
 	CoUninitialize();
 }
 
-/* The fourcc as its four bytes read big-endian, as usbvideo stores it; 0 for
- * a subtype that is not FOURCC-based (RGB24, RGB32 and the like). */
+/* The fourcc as its four bytes read big-endian, as usbvideo stores it. A
+ * subtype that is not FOURCC-based (RGB24, RGB32 and the like) gives its
+ * D3DFORMAT number, below any FOURCC, so a log can still name it; any other
+ * subtype gives 0. */
 static uint32_t
 nc_mf_fourcc(const GUID *subtype)
 {
@@ -103,8 +105,10 @@ nc_mf_fourcc(const GUID *subtype)
 	uint32_t d1 = (uint32_t)g.Data1;
 
 	g.Data1 = 0;
-	if (!IsEqualGUID(&g, &nc_mf_base) || d1 < 0x20202020u)
+	if (!IsEqualGUID(&g, &nc_mf_base))
 		return 0;
+	if (d1 < 0x20202020u)
+		return d1;
 	return (d1 & 0xffu) << 24 | ((d1 >> 8) & 0xffu) << 16 | ((d1 >> 16) & 0xffu) << 8 |
 	    (d1 >> 24);
 }
@@ -174,10 +178,6 @@ nc_mf_list(struct nc_mf_device *out, int cap)
 	return n;
 }
 
-/* Whether the camera behind a symbolic link is part of this computer, as a
- * laptop's built-in camera is: 1 yes, 0 no, or a negative CONFIGRET when it
- * cannot be told. Windows puts a device in the local machine container when
- * it is fixed to the computer; a camera plugged into a port gets its own. */
 /* The device node behind a camera's symbolic link. */
 static CONFIGRET
 nc_mf_devnode(const char *id, DEVINST *dev)
@@ -231,6 +231,10 @@ nc_mf_location(const char *id, char *out, int cap)
 	return 0;
 }
 
+/* Whether the camera behind a symbolic link is part of this computer, as a
+ * laptop's built-in camera is: 1 yes, 0 no, or a negative CONFIGRET when it
+ * cannot be told. Windows puts a device in the local machine container when
+ * it is fixed to the computer; a camera plugged into a port gets its own. */
 int
 nc_mf_in_pc(const char *id)
 {

@@ -74,7 +74,10 @@ fn skip_reason(link: &str, in_pc: impl FnOnce() -> i32) -> Option<&'static str> 
         // Unknown keeps the camera, as on Linux.
         code => {
             if code < 0 {
-                log::debug!("Cannot tell whether {link} is built in: CONFIGRET {}", -code);
+                log::debug!(
+                    "Cannot tell whether {link} is built in: CONFIGRET {}",
+                    -code
+                );
             }
             None
         }
@@ -131,7 +134,7 @@ fn list_cameras() -> Vec<usbvideo::Camera> {
             let link = c_str(&d.id);
             let (vendor_id, product_id) = usb_ids(&link);
             let unique_id = match port_id(&link, &location(&link), vendor_id, product_id) {
-                // Two interfaces of one device would share it; keep the link then.
+                // Should two cameras ever get one id, the later keeps its link.
                 Some(id) if !links.iter().any(|(known, _)| *known == id) => id,
                 _ => link.clone(),
             };
@@ -211,7 +214,10 @@ fn port_id(link: &str, locations: &str, vendor_id: u32, product_id: u32) -> Opti
             }
         } else if path.starts_with("ACPI(") {
             // The controller is the ACPI device that holds the root hub.
-            if let Some(at) = segments.iter().position(|&(n, v)| n == "ACPI" && v == "RHUB") {
+            if let Some(at) = segments
+                .iter()
+                .position(|&(n, v)| n == "ACPI" && v == "RHUB")
+            {
                 firmware_name = at.checked_sub(1).map(|i| segments[i].1);
             }
         }
@@ -225,7 +231,11 @@ fn port_id(link: &str, locations: &str, vendor_id: u32, product_id: u32) -> Opti
         .map(|n| n.trim_end_matches('_').to_ascii_lowercase())
         .filter(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric()));
     let controller = name.unwrap_or_else(|| pci.join(".").replace(":.", ":"));
-    let mi = if interface > 0 { format!("-mi{interface}") } else { String::new() };
+    let mi = if interface > 0 {
+        format!("-mi{interface}")
+    } else {
+        String::new()
+    };
     Some(format!(
         "c{controller}-{}-{vendor_id:04x}:{product_id:04x}{mi}",
         ports.join(".")
@@ -301,9 +311,18 @@ fn station_fourcc(fourcc: u32) -> u32 {
     }
 }
 
-/// A FOURCC as its four letters, or in hex when it is not printable (MF
-/// subtypes such as RGB32 are not FOURCC-based).
+/// A FOURCC as its four letters. Media Foundation's RGB subtypes are not
+/// FOURCC-based: the shim gives their D3DFORMAT number, named here.
 fn fourcc_name(fourcc: u32) -> String {
+    match fourcc {
+        0 => return "an unknown format".to_string(),
+        20 => return "RGB24".to_string(),
+        21 => return "ARGB32".to_string(),
+        22 => return "RGB32".to_string(),
+        23 => return "RGB565".to_string(),
+        24 => return "RGB555".to_string(),
+        _ => {}
+    }
     let b = fourcc.to_be_bytes();
     if b.iter().all(|c| c.is_ascii_graphic() || *c == b' ') {
         String::from_utf8_lossy(&b).trim_end().to_string()
@@ -510,7 +529,9 @@ fn capture<K: StationEngine + Send + Sync>(
         }
         last_frame = Instant::now();
         let Some(fourcc) = FourCCFormat::from_fourcc_u32(station_fourcc(frame.fourcc)) else {
-            error_message = Some(format!("Unsupported FourCC 0x{:08X}", frame.fourcc));
+            let message = format!("Unsupported FourCC {}", fourcc_name(frame.fourcc));
+            log::warn!("Capture for camera {} ended: {message}", camera.unique_id);
+            error_message = Some(message);
             break;
         };
         // SAFETY: the shim holds len bytes at data until the next read.
@@ -565,14 +586,22 @@ mod port_id_tests {
     fn another_port_is_another_camera() {
         // Two cameras of one model must not share an id, or their queues mix.
         let other = CAMERA.replacen("USB(3)#USBMI", "USB(2)#USBMI", 1);
-        assert_ne!(port_id("link", CAMERA, 0x328f, 0x73), port_id("link", &other, 0x328f, 0x73));
+        assert_ne!(
+            port_id("link", CAMERA, 0x328f, 0x73),
+            port_id("link", &other, 0x328f, 0x73)
+        );
     }
 
     #[test]
     fn the_same_port_on_another_controller_is_another_camera() {
         // Every controller numbers its ports from 1.
-        let other = CAMERA.replace("XHC3", "XHC1").replace("PCI(0803)#PCI(0003)", "PCI(0801)#PCI(0004)");
-        assert_ne!(port_id("link", CAMERA, 0x328f, 0x73), port_id("link", &other, 0x328f, 0x73));
+        let other = CAMERA
+            .replace("XHC3", "XHC1")
+            .replace("PCI(0803)#PCI(0003)", "PCI(0801)#PCI(0004)");
+        assert_ne!(
+            port_id("link", CAMERA, 0x328f, 0x73),
+            port_id("link", &other, 0x328f, 0x73)
+        );
     }
 
     #[test]
@@ -584,7 +613,10 @@ mod port_id_tests {
             port_id("link", &ehci, 0x328f, 0x73).as_deref(),
             Some("cehc1-1.4.3-328f:0073")
         );
-        assert_ne!(port_id("link", &ehci, 0x328f, 0x73), port_id("link", &xhci, 0x328f, 0x73));
+        assert_ne!(
+            port_id("link", &ehci, 0x328f, 0x73),
+            port_id("link", &xhci, 0x328f, 0x73)
+        );
     }
 
     #[test]
@@ -610,7 +642,10 @@ mod port_id_tests {
     fn no_id_without_a_usb_location() {
         // The caller keeps the symbolic link then, so the camera still opens.
         assert_eq!(port_id("link", "", 0x328f, 0x73), None);
-        assert_eq!(port_id("link", "ACPI(_SB_)#ACPI(PCI0)#ACPI(XHC1)", 0x328f, 0x73), None);
+        assert_eq!(
+            port_id("link", "ACPI(_SB_)#ACPI(PCI0)#ACPI(XHC1)", 0x328f, 0x73),
+            None
+        );
     }
 }
 
@@ -620,19 +655,28 @@ mod tests {
     use crate::converters::FourCCFormat;
 
     #[test]
+    fn names_formats_station_cannot_read() {
+        // The warning for a camera with no readable format must say what it offers.
+        assert_eq!(super::fourcc_name(22), "RGB32");
+        assert_eq!(super::fourcc_name(u32::from_be_bytes(*b"H264")), "H264");
+        assert_eq!(super::fourcc_name(0), "an unknown format");
+    }
+
+    #[test]
     fn reads_nv12_as_420v() {
         // A webcam that offers only NV12 must still record on Windows.
         let nv12 = u32::from_be_bytes(*b"NV12");
-        assert_eq!(FourCCFormat::from_fourcc_u32(station_fourcc(nv12)), Some(FourCCFormat::Yuv420v));
+        assert_eq!(
+            FourCCFormat::from_fourcc_u32(station_fourcc(nv12)),
+            Some(FourCCFormat::Yuv420v)
+        );
         let mjpg = u32::from_be_bytes(*b"MJPG");
         assert_eq!(station_fourcc(mjpg), mjpg);
     }
 
     // Symbolic links as Media Foundation reported them on an ASUS laptop.
-    const BUILT_IN: &str =
-        r"\\?\usb#vid_3277&pid_0059&mi_00#7&17e4d989&0&0000#{e5323777-f976-4f5b-9b55-b94699c46e44}\global";
-    const PLUGGED_IN: &str =
-        r"\\?\usb#vid_328f&pid_0073&mi_00#7&4bc4be7&0&0000#{e5323777-f976-4f5b-9b55-b94699c46e44}\global";
+    const BUILT_IN: &str = r"\\?\usb#vid_3277&pid_0059&mi_00#7&17e4d989&0&0000#{e5323777-f976-4f5b-9b55-b94699c46e44}\global";
+    const PLUGGED_IN: &str = r"\\?\usb#vid_328f&pid_0073&mi_00#7&4bc4be7&0&0000#{e5323777-f976-4f5b-9b55-b94699c46e44}\global";
     const PHONE: &str = r"\\?\swd#vcamdevapi#b9f1253c9ea63b30#{e5323777-f976-4f5b-9b55-b94699c46e44}\{fcebba03-9d13-4c13-9940-cc84fcd132d1}";
 
     #[test]
