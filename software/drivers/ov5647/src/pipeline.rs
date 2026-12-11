@@ -255,6 +255,10 @@ impl USBCameraDriver for Ov5647Driver {
         }
     }
 
+    fn defers_recording_start(&self) -> bool {
+        true
+    }
+
     async fn run_capture<K: StationEngine + Send + Sync>(
         &self,
         tracker: Arc<StateTracker<K>>,
@@ -371,19 +375,23 @@ impl USBCameraDriver for Ov5647Driver {
                     error_message: Some(msg),
                 };
             }
+        }
 
-            let negotiated = CameraFormat {
+        let active_format = if format_changed {
+            CameraFormat {
                 fourcc: fourcc_to_u32(pixel_format_to_fourcc(negotiated_pixel_format)),
                 index: format.index,
                 width: negotiated_width,
                 height: negotiated_height,
                 frames_per_second: pacing_fps as f32,
                 ..Default::default()
-            };
-            tracker
-                .update_active_format(queue_id, camera, format_revision, negotiated)
-                .await;
-        }
+            }
+        } else {
+            format.clone()
+        };
+        tracker
+            .announce_recording_start(queue_id, camera, format_revision, active_format)
+            .await;
 
         log::info!(
             "OV5647 capture session started (id={}, width={}, height={}, pacing_fps={:.1}, format={:?})",
@@ -397,6 +405,7 @@ impl USBCameraDriver for Ov5647Driver {
         let frame_interval = Duration::from_secs_f64(1.0 / pacing_fps);
         const POLL_TIMEOUT: Duration = Duration::from_millis(200);
         const FRAME_TIMEOUT: Duration = Duration::from_secs(5);
+        let stall_timeout = FRAME_TIMEOUT.max(frame_interval.saturating_mul(3));
         let mut last_frame_at = Instant::now();
         let mut frame_index: u64 = 0;
         let mut has_frames = false;
@@ -465,18 +474,26 @@ impl USBCameraDriver for Ov5647Driver {
                     }
                 }
                 Err(Ov5647Error::CaptureTimeout(_)) => {
-                    if last_frame_at.elapsed() >= FRAME_TIMEOUT {
-                        if !has_frames {
-                            let msg = format!(
+                    let limit = if has_frames {
+                        stall_timeout
+                    } else {
+                        FRAME_TIMEOUT
+                    };
+                    if last_frame_at.elapsed() >= limit {
+                        let msg = if has_frames {
+                            format!(
+                                "capture stalled: no frames received for {}s",
+                                limit.as_secs()
+                            )
+                        } else {
+                            format!(
                                 "timed out waiting for first frame after {}s",
-                                FRAME_TIMEOUT.as_secs()
-                            );
-                            log::error!("OV5647 {}", msg);
-                            error_message = Some(msg);
-                            break;
-                        }
-                        log::warn!("OV5647 capture timeout");
-                        last_frame_at = Instant::now();
+                                limit.as_secs()
+                            )
+                        };
+                        log::error!("OV5647 {}", msg);
+                        error_message = Some(msg);
+                        break;
                     }
                 }
                 Err(e) => {

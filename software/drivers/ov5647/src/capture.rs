@@ -159,8 +159,13 @@ impl CaptureSession {
     async fn next_frame(&mut self, timeout: Duration) -> Result<FrameData> {
         self.ensure_started().await?;
 
+        let deadline = tokio::time::Instant::now() + timeout;
         loop {
-            let completed = tokio::time::timeout(timeout, self.request_rx.recv())
+            let remaining = deadline
+                .checked_duration_since(tokio::time::Instant::now())
+                .filter(|d| !d.is_zero())
+                .ok_or_else(|| Ov5647Error::CaptureTimeout(timeout.as_millis() as u64))?;
+            let completed = tokio::time::timeout(remaining, self.request_rx.recv())
                 .await
                 .map_err(|_| Ov5647Error::CaptureTimeout(timeout.as_millis() as u64))?
                 .ok_or(Ov5647Error::SessionClosed)?;

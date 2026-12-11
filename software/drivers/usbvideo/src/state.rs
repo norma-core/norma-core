@@ -160,6 +160,8 @@ pub struct StateTracker<T: StationEngine> {
     /// global counter would let cameras thin each other unevenly.
     frame_counters: Mutex<HashMap<String, u64>>,
     format_control: Mutex<FormatControlState>,
+    /// Active negotiated recording format announced for each camera (`(format_revision, format)`).
+    active_formats: Mutex<HashMap<String, (u64, CameraFormat)>>,
     camera_formats: Mutex<HashMap<String, Vec<CameraFormat>>>,
     /// Per camera, so cameras encode in parallel; the inner lock also keeps
     /// each camera's encode and enqueue order the same.
@@ -443,6 +445,7 @@ impl<T: StationEngine> StateTracker<T> {
             known_cameras: Mutex::new(HashSet::new()),
             frame_counters: Mutex::new(HashMap::new()),
             format_control: Mutex::new(FormatControlState::default()),
+            active_formats: Mutex::new(HashMap::new()),
             camera_formats: Mutex::new(HashMap::new()),
             encoders: Mutex::new(HashMap::new()),
             h1_failures: Mutex::new(HashMap::new()),
@@ -605,16 +608,40 @@ impl<T: StationEngine> StateTracker<T> {
         }
     }
 
-    /// Publishes the negotiated capture format when a backend (such as libcamera)
-    /// adjusts the requested format during configuration validation in AUTO mode.
-    pub async fn update_active_format(
+    pub fn clear_active_format(&self, camera_unique_id: &str) {
+        self.active_formats.lock().remove(camera_unique_id);
+    }
+
+    pub fn take_active_format(
+        &self,
+        camera_unique_id: &str,
+        format_revision: u64,
+    ) -> Option<CameraFormat> {
+        let mut active = self.active_formats.lock();
+        if active
+            .get(camera_unique_id)
+            .is_some_and(|(rev, _)| *rev == format_revision)
+        {
+            active.remove(camera_unique_id).map(|(_, fmt)| fmt)
+        } else {
+            None
+        }
+    }
+
+    /// Announces `ET_DEVICE_RECORDING_START` on both the camera's video queue
+    /// and `usbvideo/rx`, recording the exact negotiated format so
+    /// `ET_COMMAND_SUCCESS` and `ET_DEVICE_RECORDING_END` match it.
+    pub async fn announce_recording_start(
         &self,
         queue_id: &normfs::QueueId,
         camera: &Camera,
         format_revision: u64,
-        negotiated: CameraFormat,
+        format: CameraFormat,
     ) {
-        self.set_pending_command_format(&camera.unique_id, format_revision, negotiated.clone());
+        self.active_formats
+            .lock()
+            .insert(camera.unique_id.clone(), (format_revision, format.clone()));
+        self.set_pending_command_format(&camera.unique_id, format_revision, format.clone());
         let stamp = FrameStamp {
             monotonic_stamp_ns: normfs_time::monotonic_stamp_ns(),
             local_stamp_ns: normfs_time::local_stamp_ns(),
@@ -628,7 +655,7 @@ impl<T: StationEngine> StateTracker<T> {
                 RxEnvelope {
                     r#type: RxEnvelopeType::EtDeviceRecordingStart as i32,
                     camera: Some(camera.clone()),
-                    formats: vec![negotiated.clone()],
+                    formats: vec![format.clone()],
                     error: String::new(),
                     frames: None,
                     last_inference_queue_ptr: inference_ptr.clone(),
@@ -642,7 +669,7 @@ impl<T: StationEngine> StateTracker<T> {
         self.send_rx(RxEnvelope {
             r#type: RxEnvelopeType::EtDeviceRecordingStart as i32,
             camera: Some(camera.clone()),
-            formats: vec![negotiated],
+            formats: vec![format],
             error: String::new(),
             frames: None,
             last_inference_queue_ptr: inference_ptr,
