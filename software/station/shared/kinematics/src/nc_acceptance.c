@@ -477,6 +477,12 @@ int nc_geometry_pose_budget(const nc_model *model, const double q[NC_IK_MAX_DOF]
       fk_pose_numeric_equal{A,B}(p) ==>
       (acceptance_actual_domain{A}(p) <==> acceptance_actual_domain{B}(p));
 */
+/* One direction at a time: WP's tactics cannot reach the predicates under the
+ * equivalence of acceptance_pose_domain_frame. */
+/*@ check lemma acceptance_pose_domain_transport{A,B}: \forall nc_pose *p;
+      fk_pose_numeric_equal{A,B}(p) && acceptance_pose_domain{A}(p) ==>
+      acceptance_pose_domain{B}(p);
+*/
 /*@ lemma acceptance_pose_domain_frame{A,B}: \forall nc_pose *p;
       fk_pose_numeric_equal{A,B}(p) ==>
       (acceptance_pose_domain{A}(p) <==> acceptance_pose_domain{B}(p));

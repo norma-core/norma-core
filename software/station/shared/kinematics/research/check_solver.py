@@ -10,6 +10,17 @@ Trusted: Frama-C and WP, the provers, the binary64 model, and the contracts of
 the external functions in EXTERNAL. tan, called nc_libm_tan in the proof, is
 trusted only to terminate and change no memory for a finite argument within 1e6;
 linearize checks its value.
+
+With --lemmas only the lemma stages run, and the build directory is evidence
+for proof/check_lemmas.py: report.json says passed and hashes the sources, and
+each lemmas-<stage>/goals.json holds only that stage's lemma goals. The report
+also lists, as unstaged_lemmas, every lemma in src/ and include/ that no stage
+proves; check_lemmas.py must find those elsewhere.
+
+With --functions NAME... every lemma stage runs but only the named functions,
+and no negative control: report.json passes when all of those pass, and each
+<NAME>/goals.json is evidence for proof/check.py. The full gate is the run
+without either option.
 """
 
 import argparse
@@ -128,6 +139,44 @@ def solver_stages():
             ("geometry_row_inner_equivalence",),
             fk.Recipe(("acceptance-domain.c", "accept_domain_row_definition")),
         ),
+        # The rest of the lemmas nc_ik_solve's sources state and no other stage
+        # proves, so that every lemma has a proof in one place.
+        "accept-symmetric": (("acceptance_pose_numeric_symmetric",), LEMMA),
+        "accept-domain-transport": (
+            ("acceptance_pose_domain_transport",),
+            fk.Recipe(
+                ("acceptance-target-frame.c", "acceptance_domain_frame"),
+                active=("acceptance_row_inner_frame",),
+            ),
+        ),
+        "accept-domain": (
+            ("acceptance_pose_domain_frame",),
+            replace(
+                LEMMA,
+                active=(
+                    "acceptance_pose_domain_transport",
+                    "acceptance_pose_numeric_symmetric",
+                ),
+            ),
+        ),
+        "jacobian-frames": (("jacobian_budget_frame", "jacobian_cross_frame"), LEMMA),
+        "geometric-column": (
+            (
+                "geometric_column_transport",
+                "geometric_values_frame",
+                "geometric_values_to_column",
+            ),
+            replace(LEMMA, active=("jacobian_budget_frame", "jacobian_cross_frame")),
+        ),
+        "geometric-columns": (
+            ("geometric_columns_transport",),
+            replace(LEMMA, active=("geometric_column_transport",)),
+        ),
+        "trace-model-quality": (
+            ("trace_model_quality_transport",),
+            replace(LEMMA, active=("fk_joint_equal_quality", "fk_pose_equal_quality")),
+        ),
+        "exact-product": (("exact_product_monotonic",), LEMMA),
         "frame-base": (FRAME_BASE, LEMMA),
         "frame-kept-limits": (
             ("solve_kept_limits",),
@@ -274,7 +323,6 @@ def solver_plan():
                 "linearize_rotation_entry",
                 "linearize_store",
                 "search_cross_component",
-                "solve_pose_domain",
                 "solve_trial_entry",
                 "solve_copy",
                 "solve_converged",
@@ -286,6 +334,9 @@ def solver_plan():
         )
     )
     plan["solve_model_domain"] = replace(frame, active=fk.GEOMETRY)
+    # The bridge's row condition needs the equivalence lemma to name both inner
+    # products as one term; the frame strategy's unfolding does not get there.
+    plan["solve_pose_domain"] = replace(SMT, active=fk.GEOMETRY)
     plan["solve_converged"] = replace(frame, active=CONVERGED)
     # nc_ik_solve's phases and the wrappers that give them block footprints.
     inputs = ("solve_frame_inputs",)
@@ -317,7 +368,7 @@ def solver_plan():
         )
     )
     plan.update(
-        dict.fromkeys(("solve_decide", "solve_model"), replace(phase, active=inputs))
+        dict.fromkeys(("solve_decide",), replace(phase, active=inputs))
     )
     plan.update(
         dict.fromkeys(
@@ -326,6 +377,7 @@ def solver_plan():
                 "solve_check",
                 "solve_finish",
                 "solve_measure",
+                "solve_model",
                 "solve_record",
             ),
             replace(phase, depth=60, active=phase_lemmas),
@@ -357,11 +409,13 @@ def solver_plan():
     return plan
 
 
-# Each mutation must leave the named property unproved.
+# Each mutation must leave the named property unproved. The property is the
+# first assertion the mutation falsifies: WP assumes earlier assertions when it
+# proves later ones, so a later one would still prove.
 CONTROLS = {
     "tangent_unchecked": (
         "linearize_coefficient",
-        "search_coefficient",
+        "coefficient_real",
         "nc_solver.c",
         "if (isfinite(tangent) && fabs(tangent) >= 0.25 * theta)",
         "if (isfinite(tangent))",
@@ -375,14 +429,14 @@ CONTROLS = {
     ),
     "loose_entry_guard": (
         "scale_entry",
-        "entry_quotient",
+        "entry_guard",
         "nc_box.c",
         "if (!(fabs(value) <= BOX_L * pivot))",
         "if (!(fabs(value) <= 4.0 * BOX_L * pivot))",
     ),
     "unchecked_back_solution": (
         "back_start",
-        "start_value",
+        "start_guard",
         "nc_box.c",
         "if (!(fabs(numerator) <= BOX_V * diagonal))",
         "if (!(fabs(numerator) <= 4.0 * BOX_V * diagonal))",
@@ -442,6 +496,16 @@ def main():
     parser.add_argument(
         "--only", nargs="*", help="development: run only these functions"
     )
+    parser.add_argument(
+        "--functions",
+        nargs="+",
+        help="run all lemma stages and only these functions, as evidence for proof/check.py",
+    )
+    parser.add_argument(
+        "--lemmas",
+        action="store_true",
+        help="run only the lemma stages, as evidence for proof/check_lemmas.py",
+    )
     args = parser.parse_args()
     args.why3_config = args.why3_config.resolve(strict=True)
     build = args.build.resolve()
@@ -469,6 +533,10 @@ def main():
         raise ValueError(f"No recipe for {sorted(missing)}")
     if args.only:
         functions = {name: functions[name] for name in args.only}
+    if args.functions:
+        functions = {name: functions[name] for name in args.functions}
+    if args.lemmas:
+        functions = {}
 
     results, proved_lemmas = {}, set()
     needed = set().union(*(recipe.active for recipe in functions.values()))
@@ -494,7 +562,7 @@ def main():
 
     controls = {}
     for name, (function, prop, *mutation) in CONTROLS.items():
-        if args.only:
+        if args.only or args.lemmas or args.functions:
             break
         recipe = replace(functions[function])
         result = fk.run(args, build / name, recipe, function, (prop,), mutation)
@@ -506,18 +574,28 @@ def main():
         controls[name] = result
         print(name, "rejected" if result["rejected"] else "ACCEPTED", flush=True)
 
+    stated = {
+        name
+        for path in [*(CORE / "src").glob("*.[ch]"), *(CORE / "include").glob("*.h")]
+        for _, name in fk.LEMMA.findall(path.read_text())
+    }
+    staged = set().union(*(lemmas for lemmas, _ in stages.values()))
     unchanged = before == {str(path): fk.sha256(path) for path in inputs}
     passed = (
         not args.only
         and unchanged
+        and bool(results)
         and all(result["passed"] for result in results.values())
         and all(result["rejected"] for result in controls.values())
     )
     report = {
         "passed": passed,
+        "lemmas_only": args.lemmas,
+        "functions_only": sorted(args.functions or ()),
         "scope": __doc__,
         "source_unchanged": unchanged,
         "external_functions": sorted(EXTERNAL),
+        "unstaged_lemmas": sorted(stated - staged),
         "results": results,
         "negative_controls": controls,
         "input_sha256": before,
