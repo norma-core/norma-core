@@ -59,6 +59,38 @@ fn usb_ids(link: &str) -> (u32, u32) {
     (hex("vid_"), hex("pid_"))
 }
 
+/// Why a camera is left out, as the macOS and Linux drivers leave out built-in
+/// and phone cameras, or None to record it. `in_pc` asks Windows whether the
+/// device is part of this computer (1 yes, 0 no, negative unknown); it is only
+/// asked for USB cameras.
+fn skip_reason(link: &str, in_pc: impl FnOnce() -> i32) -> Option<&'static str> {
+    // Media Foundation also lists software cameras: Phone Link and other virtual
+    // cameras (\\?\swd#...), network cameras, and built-in MIPI sensors.
+    if !link.to_ascii_lowercase().starts_with(r"\\?\usb#") {
+        return Some("not a USB camera (virtual, network or built-in sensor)");
+    }
+    match in_pc() {
+        1 => Some("built into this computer"),
+        // Unknown keeps the camera, as on Linux.
+        code => {
+            if code < 0 {
+                log::debug!("Cannot tell whether {link} is built in: CONFIGRET {}", -code);
+            }
+            None
+        }
+    }
+}
+
+/// Logs a skipped camera the first time it is seen, rather than on every scan.
+fn log_skip_once(name: &str, link: &str, reason: &str) {
+    static LOGGED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    let mut logged = LOGGED.lock().unwrap_or_else(PoisonError::into_inner);
+    if !logged.iter().any(|l| l == link) {
+        log::info!("Skipping camera {name} ({link}): {reason}");
+        logged.push(link.to_string());
+    }
+}
+
 fn list_cameras() -> Vec<usbvideo::Camera> {
     let _mf = match MfThread::new() {
         Ok(mf) => mf,
@@ -74,12 +106,36 @@ fn list_cameras() -> Vec<usbvideo::Camera> {
         log::warn!("Failed to list cameras: 0x{:08X}", n as u32);
         return vec![];
     }
-    devices
+    let mut links = Vec::new();
+    let cameras = devices
         .iter()
         .take(n as usize)
+        .filter(|d| {
+            let link = c_str(&d.id);
+            let in_pc = || {
+                let Ok(id) = CString::new(link.as_str()) else {
+                    return -1;
+                };
+                // SAFETY: id is NUL-terminated.
+                unsafe { ffi::nc_mf_in_pc(id.as_ptr()) }
+            };
+            match skip_reason(&link, in_pc) {
+                Some(reason) => {
+                    log_skip_once(&c_str(&d.name), &link, reason);
+                    false
+                }
+                None => true,
+            }
+        })
         .map(|d| {
-            let unique_id = c_str(&d.id);
-            let (vendor_id, product_id) = usb_ids(&unique_id);
+            let link = c_str(&d.id);
+            let (vendor_id, product_id) = usb_ids(&link);
+            let unique_id = match port_id(&link, &location(&link), vendor_id, product_id) {
+                // Two interfaces of one device would share it; keep the link then.
+                Some(id) if !links.iter().any(|(known, _)| *known == id) => id,
+                _ => link.clone(),
+            };
+            links.push((unique_id.clone(), link));
             usbvideo::Camera {
                 vendor_id,
                 product_id,
@@ -88,11 +144,98 @@ fn list_cameras() -> Vec<usbvideo::Camera> {
                 ..Default::default()
             }
         })
-        .collect()
+        .collect();
+    *LINKS.lock().unwrap_or_else(PoisonError::into_inner) = links;
+    cameras
+}
+
+/// Each listed camera's id with the symbolic link Media Foundation opens it by.
+static LINKS: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+/// The symbolic link behind a camera id from the last listing; an id that is
+/// itself a link (when no port id could be made) is returned as it is.
+fn link_for(unique_id: &str) -> String {
+    LINKS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .find(|(id, _)| id == unique_id)
+        .map_or_else(|| unique_id.to_string(), |(_, link)| link.clone())
+}
+
+/// The camera's location paths from Windows, joined by '|', or "" when it has none.
+fn location(link: &str) -> String {
+    let Ok(id) = CString::new(link) else {
+        return String::new();
+    };
+    let mut out = [0 as std::os::raw::c_char; 4096];
+    // SAFETY: id is NUL-terminated and out holds out.len() bytes.
+    let r = unsafe { ffi::nc_mf_location(id.as_ptr(), out.as_mut_ptr(), out.len() as i32) };
+    if r < 0 {
+        log::debug!("No location for {link}: CONFIGRET {}", -r);
+        return String::new();
+    }
+    c_str(&out)
+}
+
+/// A camera id that stays the same while the camera stays in its USB port, as
+/// macOS builds one, read from controller to camera: `c3-1.4.3-328f:0073` for a
+/// 328f:0073 camera on ports 1, 4, 3 of the controller the firmware calls XHC3.
+/// `locations` is Windows' location paths joined by '|':
+/// `PCIROOT(0)#PCI(0803)#PCI(0003)#USBROOT(0)#USB(1)#USB(4)#USB(3)#USBMI(0)` gives
+/// the ports, `ACPI(_SB_)#...#ACPI(XHC3)#ACPI(RHUB)#...` the controller number.
+/// A controller the firmware does not name, or names without a number, is
+/// written by its PCI path instead (`c0803.0003`). A device's second video
+/// interface gets `-mi2`. None when no path is a USB one.
+fn port_id(link: &str, locations: &str, vendor_id: u32, product_id: u32) -> Option<String> {
+    let mut pci = Vec::new();
+    let mut ports = Vec::new();
+    let mut interface = 0u32;
+    let mut firmware_name = None;
+    for path in locations.split('|') {
+        let segments: Vec<(&str, &str)> = path
+            .split('#')
+            .filter_map(|s| s.strip_suffix(')')?.split_once('('))
+            .collect();
+        if path.starts_with("PCIROOT(") && ports.is_empty() {
+            let mut in_usb = false;
+            for &(name, value) in &segments {
+                match name {
+                    "PCIROOT" if value != "0" => pci.push(format!("{value}:")),
+                    "PCI" if !in_usb => pci.push(value.to_ascii_lowercase()),
+                    "USBROOT" => in_usb = true,
+                    "USB" if in_usb => ports.push(value.to_string()),
+                    "USBMI" if in_usb => interface = value.parse().unwrap_or(0),
+                    _ => {}
+                }
+            }
+        } else if path.starts_with("ACPI(") {
+            // The controller is the ACPI device that holds the root hub.
+            if let Some(at) = segments.iter().position(|&(n, v)| n == "ACPI" && v == "RHUB") {
+                firmware_name = at.checked_sub(1).map(|i| segments[i].1);
+            }
+        }
+    }
+    if pci.is_empty() || ports.is_empty() || vendor_id == 0 {
+        log::debug!("No port id for {link} from locations {locations:?}");
+        return None;
+    }
+    let number = firmware_name
+        .map(|n| n.trim_start_matches(|c: char| !c.is_ascii_digit()))
+        .filter(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
+    let controller = match number {
+        Some(n) => n.to_string(),
+        None => pci.join(".").replace(":.", ":"),
+    };
+    let mi = if interface > 0 { format!("-mi{interface}") } else { String::new() };
+    Some(format!(
+        "c{controller}-{}-{vendor_id:04x}:{product_id:04x}{mi}",
+        ports.join(".")
+    ))
 }
 
 fn list_formats(camera: &usbvideo::Camera) -> Vec<usbvideo::CameraFormat> {
-    let Ok(id) = CString::new(camera.unique_id.clone()) else {
+    let Ok(id) = CString::new(link_for(&camera.unique_id)) else {
         return vec![];
     };
     let _mf = match MfThread::new() {
@@ -110,16 +253,29 @@ fn list_formats(camera: &usbvideo::Camera) -> Vec<usbvideo::CameraFormat> {
         );
         return vec![];
     }
-    formats
+    let offered = &formats[..n as usize];
+    let usable: Vec<_> = offered
         .iter()
-        .take(n as usize)
         // Only what the converters take, and not YV12, which they would read as I420 with U
-        // and V swapped; H264 and NV12 are offered by some cameras too.
+        // and V swapped. NV12 is read as 420v, the same layout.
         .filter(|f| {
             f.fourcc != u32::from_be_bytes(*b"YV12")
                 && FourCCFormat::from_fourcc_u32(f.fourcc).is_some()
                 && f.width > 0
         })
+        .collect();
+    if usable.is_empty() && !offered.is_empty() {
+        let mut names: Vec<String> = offered.iter().map(|f| fourcc_name(f.fourcc)).collect();
+        names.sort();
+        names.dedup();
+        log::warn!(
+            "Camera {} offers only formats station cannot read: {}",
+            camera.unique_id,
+            names.join(", ")
+        );
+    }
+    usable
+        .into_iter()
         .map(|f| usbvideo::CameraFormat {
             fourcc: f.fourcc,
             index: f.index,
@@ -133,6 +289,17 @@ fn list_formats(camera: &usbvideo::Camera) -> Vec<usbvideo::CameraFormat> {
             ..Default::default()
         })
         .collect()
+}
+
+/// A FOURCC as its four letters, or in hex when it is not printable (MF
+/// subtypes such as RGB32 are not FOURCC-based).
+fn fourcc_name(fourcc: u32) -> String {
+    let b = fourcc.to_be_bytes();
+    if b.iter().all(|c| c.is_ascii_graphic() || *c == b' ') {
+        String::from_utf8_lossy(&b).trim_end().to_string()
+    } else {
+        format!("0x{fourcc:08X}")
+    }
 }
 
 /// An open capture; the pointer is taken out before it is closed so the
@@ -306,7 +473,7 @@ fn capture<K: StationEngine + Send + Sync>(
             ));
         }
     };
-    let Ok(id) = CString::new(camera.unique_id.clone()) else {
+    let Ok(id) = CString::new(link_for(&camera.unique_id)) else {
         return failed(format!("Camera id has a NUL: {}", camera.unique_id));
     };
     let mut err = 0;
@@ -424,5 +591,96 @@ fn capture<K: StationEngine + Send + Sync>(
     CaptureResult {
         has_frames: frame_index > 0,
         error_message,
+    }
+}
+
+#[cfg(test)]
+mod port_id_tests {
+    use super::port_id;
+
+    // Location paths as Windows reported them for a camera behind a hub on an
+    // ASUS laptop, joined by '|' as nc_mf_location returns them.
+    const CAMERA: &str = "PCIROOT(0)#PCI(0803)#PCI(0003)#USBROOT(0)#USB(1)#USB(4)#USB(3)#USBMI(0)|\
+        ACPI(_SB_)#ACPI(PCI0)#ACPI(GPPC)#ACPI(XHC3)#ACPI(RHUB)#ACPI(PRT1)#USB(4)#USB(3)#USBMI(0)";
+
+    #[test]
+    fn reads_from_controller_to_camera() {
+        assert_eq!(
+            port_id("link", CAMERA, 0x328f, 0x0073).as_deref(),
+            Some("c3-1.4.3-328f:0073")
+        );
+    }
+
+    #[test]
+    fn another_port_is_another_camera() {
+        // Two cameras of one model must not share an id, or their queues mix.
+        let other = CAMERA.replacen("USB(3)#USBMI", "USB(2)#USBMI", 1);
+        assert_ne!(port_id("link", CAMERA, 0x328f, 0x73), port_id("link", &other, 0x328f, 0x73));
+    }
+
+    #[test]
+    fn the_same_port_on_another_controller_is_another_camera() {
+        // Every controller numbers its ports from 1.
+        let other = CAMERA.replace("XHC3", "XHC1").replace("PCI(0803)#PCI(0003)", "PCI(0801)#PCI(0004)");
+        assert_ne!(port_id("link", CAMERA, 0x328f, 0x73), port_id("link", &other, 0x328f, 0x73));
+    }
+
+    #[test]
+    fn an_unnamed_controller_is_written_by_its_pci_path() {
+        // An add-in USB card has no firmware name; its PCI path is still stable.
+        let pci_only = CAMERA.split('|').next().unwrap();
+        assert_eq!(
+            port_id("link", pci_only, 0x328f, 0x73).as_deref(),
+            Some("c0803.0003-1.4.3-328f:0073")
+        );
+    }
+
+    #[test]
+    fn a_second_video_interface_gets_its_own_id() {
+        let second = CAMERA.replace("USBMI(0)", "USBMI(2)");
+        assert_eq!(
+            port_id("link", &second, 0x328f, 0x73).as_deref(),
+            Some("c3-1.4.3-328f:0073-mi2")
+        );
+    }
+
+    #[test]
+    fn no_id_without_a_usb_location() {
+        // The caller keeps the symbolic link then, so the camera still opens.
+        assert_eq!(port_id("link", "", 0x328f, 0x73), None);
+        assert_eq!(port_id("link", "ACPI(_SB_)#ACPI(PCI0)#ACPI(XHC1)", 0x328f, 0x73), None);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::skip_reason;
+
+    // Symbolic links as Media Foundation reported them on an ASUS laptop.
+    const BUILT_IN: &str =
+        r"\\?\usb#vid_3277&pid_0059&mi_00#7&17e4d989&0&0000#{e5323777-f976-4f5b-9b55-b94699c46e44}\global";
+    const PLUGGED_IN: &str =
+        r"\\?\usb#vid_328f&pid_0073&mi_00#7&4bc4be7&0&0000#{e5323777-f976-4f5b-9b55-b94699c46e44}\global";
+    const PHONE: &str = r"\\?\swd#vcamdevapi#b9f1253c9ea63b30#{e5323777-f976-4f5b-9b55-b94699c46e44}\{fcebba03-9d13-4c13-9940-cc84fcd132d1}";
+
+    #[test]
+    fn records_a_plugged_in_usb_camera() {
+        assert_eq!(skip_reason(PLUGGED_IN, || 0), None);
+    }
+
+    #[test]
+    fn skips_a_camera_built_into_the_computer() {
+        assert!(skip_reason(BUILT_IN, || 1).is_some());
+    }
+
+    #[test]
+    fn skips_a_virtual_camera_without_asking_windows() {
+        assert!(skip_reason(PHONE, || panic!("only USB cameras are looked up")).is_some());
+    }
+
+    #[test]
+    fn keeps_a_usb_camera_windows_cannot_place() {
+        // CR_NO_SUCH_VALUE: dropping a camera on a failed lookup would lose a real one.
+        assert_eq!(skip_reason(BUILT_IN, || -0x25), None);
     }
 }

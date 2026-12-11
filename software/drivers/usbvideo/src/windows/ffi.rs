@@ -59,6 +59,8 @@ unsafe extern "C" {
     pub fn nc_mf_thread_init() -> c_int;
     pub fn nc_mf_thread_done();
     pub fn nc_mf_list(out: *mut Device, cap: c_int) -> c_int;
+    pub fn nc_mf_in_pc(id: *const c_char) -> c_int;
+    pub fn nc_mf_location(id: *const c_char, out: *mut c_char, cap: c_int) -> c_int;
     pub fn nc_mf_formats(id: *const c_char, out: *mut Format, cap: c_int) -> c_int;
     pub fn nc_mf_open(id: *const c_char, index: u32, err: *mut c_int) -> *mut Capture;
     pub fn nc_mf_interrupt(c: *mut Capture) -> c_int;

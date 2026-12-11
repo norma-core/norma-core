@@ -7,8 +7,12 @@
 #include <mfidl.h>
 #include <mferror.h>
 #include <mfreadwrite.h>
+#include <cfgmgr32.h>
 #include <stdint.h>
 #include <string.h>
+/* After every other header: defines the DEVPKEYs here rather than linking them. */
+#include <initguid.h>
+#include <devpkey.h>
 
 #define NC_MF_ID_MAX 512
 #define NC_MF_NAME_MAX 256
@@ -151,6 +155,83 @@ nc_mf_list(struct nc_mf_device *out, int cap)
 	}
 	nc_mf_release_all(devices, count);
 	return n;
+}
+
+/* Whether the camera behind a symbolic link is part of this computer, as a
+ * laptop's built-in camera is: 1 yes, 0 no, or a negative CONFIGRET when it
+ * cannot be told. Windows puts a device in the local machine container when
+ * it is fixed to the computer; a camera plugged into a port gets its own. */
+/* The device node behind a camera's symbolic link. */
+static CONFIGRET
+nc_mf_devnode(const char *id, DEVINST *dev)
+{
+	WCHAR link[NC_MF_ID_MAX], instance[MAX_DEVICE_ID_LEN];
+	DEVPROPTYPE type;
+	ULONG size = sizeof(instance);
+	CONFIGRET cr;
+
+	if (MultiByteToWideChar(CP_UTF8, 0, id, -1, link, NC_MF_ID_MAX) == 0)
+		return CR_INVALID_DATA;
+	cr = CM_Get_Device_Interface_PropertyW(link, &DEVPKEY_Device_InstanceId, &type,
+	    (PBYTE)instance, &size, 0);
+	if (cr == CR_SUCCESS && type != DEVPROP_TYPE_STRING)
+		cr = CR_INVALID_DATA;
+	if (cr == CR_SUCCESS)
+		cr = CM_Locate_DevNodeW(dev, instance, CM_LOCATE_DEVNODE_NORMAL);
+	return cr;
+}
+
+/* The camera's location paths, joined by '|', such as
+ * PCIROOT(0)#PCI(0803)#PCI(0003)#USBROOT(0)#USB(1)#USB(4)#USB(3)#USBMI(0)|
+ * ACPI(_SB_)#ACPI(PCI0)#ACPI(GPPC)#ACPI(XHC3)#ACPI(RHUB)#ACPI(PRT1)#USB(4)#...:
+ * the USB controller and the ports up to it, which stay the same while the
+ * camera stays in its port. 0, or a negative CONFIGRET. */
+int
+nc_mf_location(const char *id, char *out, int cap)
+{
+	WCHAR paths[2048];
+	DEVPROPTYPE type;
+	ULONG size = sizeof(paths) - 2 * sizeof(WCHAR);
+	DEVINST dev;
+	CONFIGRET cr = nc_mf_devnode(id, &dev);
+	size_t i;
+
+	out[0] = '\0';
+	memset(paths, 0, sizeof(paths));
+	if (cr == CR_SUCCESS)
+		cr = CM_Get_DevNode_PropertyW(dev, &DEVPKEY_Device_LocationPaths, &type,
+		    (PBYTE)paths, &size, 0);
+	if (cr == CR_SUCCESS && type != DEVPROP_TYPE_STRING_LIST)
+		cr = CR_INVALID_DATA;
+	if (cr != CR_SUCCESS)
+		return -(int)cr;
+	/* A string list ends with two NULs, within paths as it was zeroed and
+	 * size kept two short; each NUL before another string becomes '|'. */
+	for (i = 0; !(paths[i] == L'\0' && paths[i + 1] == L'\0'); i++)
+		if (paths[i] == L'\0')
+			paths[i] = L'|';
+	nc_mf_utf8(paths, out, cap);
+	return 0;
+}
+
+int
+nc_mf_in_pc(const char *id)
+{
+	DEVPROPTYPE type;
+	DEVPROP_BOOLEAN in_pc = DEVPROP_FALSE;
+	ULONG size;
+	DEVINST dev;
+	CONFIGRET cr = nc_mf_devnode(id, &dev);
+
+	size = sizeof(in_pc);
+	if (cr == CR_SUCCESS)
+		cr = CM_Get_DevNode_PropertyW(dev, &DEVPKEY_Device_InLocalMachineContainer, &type,
+		    (PBYTE)&in_pc, &size, 0);
+	if (cr == CR_SUCCESS && type != DEVPROP_TYPE_BOOLEAN)
+		cr = CR_INVALID_DATA;
+	if (cr != CR_SUCCESS)
+		return -(int)cr;
+	return in_pc != DEVPROP_FALSE;
 }
 
 static HRESULT

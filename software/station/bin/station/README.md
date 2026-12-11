@@ -364,7 +364,8 @@ drivers:
 written `<resolution>@<fps>,<format>`, for example `1024x768@20fps,mjpeg` or
 `max@minfps,jpeg`. The resolution is `max` or an exact `<width>x<height>`; the
 frame rate is `minfps`, `maxfps` or an exact `<fps>fps`; the format is a pixel
-format such as `mjpeg`, `yuyv`, `i420`, `420v`, `rgb`, `bgr`, `rgba` or `bgra`.
+format such as `mjpeg`, `yuyv`, `i420`, `420v` (also `nv12`), `rgb`, `bgr`,
+`rgba` or `bgra`.
 
 ```yaml
 drivers:

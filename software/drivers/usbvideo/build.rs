@@ -39,7 +39,7 @@ fn main() -> Result<()> {
             .warnings(true)
             .compile("nc_mf");
         println!("cargo:rerun-if-changed=src/windows/mf_shim.c");
-        for lib in ["mf", "mfplat", "mfreadwrite", "mfuuid", "ole32"] {
+        for lib in ["mf", "mfplat", "mfreadwrite", "mfuuid", "ole32", "cfgmgr32"] {
             println!("cargo:rustc-link-lib={lib}");
         }
     }

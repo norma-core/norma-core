@@ -123,6 +123,10 @@ mod tests {
             Some(FourCCFormat::Yuv420v)
         );
         assert_eq!(
+            FourCCFormat::from_fourcc(b"NV12"),
+            Some(FourCCFormat::Yuv420v)
+        );
+        assert_eq!(
             FourCCFormat::from_fourcc(b"I420"),
             Some(FourCCFormat::Yuv420)
         );
