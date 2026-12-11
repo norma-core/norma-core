@@ -16,7 +16,7 @@
     "build:libav": "node scripts/copy-libav.mjs",
     "lint": "oxlint",
     "preview": "vite preview",
-    "build:proto": "cross-env sh scripts/protobuf.sh",
+    "build:proto": "node scripts/protobuf.mjs",
     "test": "vitest run",
     "test:watch": "vitest",
     "type-check": "tsc -b"

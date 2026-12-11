@@ -1,6 +1,6 @@
 import { createHash } from 'crypto';
 import { readFile, readdir, writeFile } from 'fs/promises';
-import { join } from 'path';
+import { join, relative, sep } from 'path';
 
 async function computeHash(filePath) {
   const content = await readFile(filePath);
@@ -28,11 +28,15 @@ async function main() {
   
   const files = await findFiles(publicDir, extensions);
   const entries = await Promise.all(files.map(async (file) => {
-    const relativePath = file.replace(publicDir + '/', '');
+    // Keys are URL paths: '/'-separated on every OS, Windows included.
+    const relativePath = relative(publicDir, file).split(sep).join('/');
     const hash = await computeHash(file);
     console.log(`Hashed: ${relativePath} -> ${hash}`);
     return [relativePath, hash];
   }));
+  // readdir order differs by OS (Windows ignores case), so sort by code
+  // unit to get the same file everywhere.
+  entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
   const manifest = Object.fromEntries(entries);
   
   const manifestPath = join(process.cwd(), 'src', 'assets-manifest.json');
