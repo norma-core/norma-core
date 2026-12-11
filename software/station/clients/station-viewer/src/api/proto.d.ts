@@ -5978,6 +5978,12 @@ export namespace usbvideo {
 
         /** SetFormatCommand format */
         format?: (usbvideo.ICameraFormat|null);
+
+        /** SetFormatCommand frameSkip */
+        frameSkip?: (number|null);
+
+        /** SetFormatCommand resizeTarget */
+        resizeTarget?: (number|null);
     }
 
     /** Represents a SetFormatCommand. */
@@ -5994,6 +6000,12 @@ export namespace usbvideo {
 
         /** SetFormatCommand format. */
         public format?: (usbvideo.ICameraFormat|null);
+
+        /** SetFormatCommand frameSkip. */
+        public frameSkip: number;
+
+        /** SetFormatCommand resizeTarget. */
+        public resizeTarget: number;
 
         /**
          * Creates a new SetFormatCommand instance using the specified properties.

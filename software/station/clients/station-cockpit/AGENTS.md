@@ -1148,7 +1148,10 @@ reads it and `cameras.format` sets it.
   matches a manual format on every field (`sameCaptureFormat` in
   `station-client` mirrors `same_camera_format`). `cameras.format` accepts a
   format only by the name `cameras.list` gave it and sends the exact offered
-  `CameraFormat`.
+  `CameraFormat`, with optional `frameSkip` and `resizeTarget` (both defaulting
+  to `0`: keep every frame, no resizing, overriding station config). Switching
+  back to `"automatic"` restores the station's configured format selection,
+  `resize_target`, and `frame_skip`.
 - **Per-camera restart.** A format command bumps only the targeted camera's
   `format_revision`, ending only its capture loop without touching other cameras
   or their queues. One command is in flight per site at a time.

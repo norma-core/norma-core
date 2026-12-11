@@ -384,6 +384,8 @@ impl<K: USBCameraDriver> USBVideoManager<K> {
         };
 
         let mode = set_format.mode();
+        let manual_frame_skip = set_format.frame_skip;
+        let manual_resize_target = set_format.resize_target;
         let manual_format = match mode {
             SetFormatMode::Manual => {
                 let Some(format) = set_format.format.clone() else {
@@ -431,16 +433,20 @@ impl<K: USBCameraDriver> USBVideoManager<K> {
                 let (revision, superseded) = tracker.set_manual_format_with_command(
                     target_camera_unique_id.clone(),
                     format.clone(),
+                    manual_frame_skip,
+                    manual_resize_target,
                     Some(envelope),
                 );
                 Self::fail_superseded(tracker, superseded);
                 info!(
-                    "USB video camera {} set_format manual applied: {} ({}x{}, {:.2} FPS), revision {}",
+                    "USB video camera {} set_format manual applied: {} ({}x{}, {:.2} FPS, frame_skip={}, resize_target={}), revision {}",
                     target_camera_unique_id,
                     converters::fourcc_to_string(&converters::fourcc_from_u32(format.fourcc)),
                     format.width,
                     format.height,
                     format.frames_per_second,
+                    manual_frame_skip,
+                    manual_resize_target,
                     revision
                 );
             }
@@ -702,9 +708,13 @@ impl<K: USBCameraDriver> USBVideoManager<K> {
                                 &src_formats,
                                 cam_tracker.formats(),
                             ),
-                            FormatControlMode::Manual(format) => {
+                            FormatControlMode::Manual {
+                                format,
+                                frame_skip,
+                                resize_target,
+                            } => {
                                 info!(
-                                    "Camera {} using manual format: {} ({}x{}, {:.2} FPS)",
+                                    "Camera {} using manual format: {} ({}x{}, {:.2} FPS, frame_skip={}, resize_target={})",
                                     camera.unique_id,
                                     converters::fourcc_to_string(&converters::fourcc_from_u32(
                                         format.fourcc
@@ -712,6 +722,8 @@ impl<K: USBCameraDriver> USBVideoManager<K> {
                                     format.width,
                                     format.height,
                                     format.frames_per_second,
+                                    frame_skip,
+                                    resize_target,
                                 );
                                 converters::select_manual_camera_format(&src_formats, format)
                             }
@@ -762,7 +774,7 @@ impl<K: USBCameraDriver> USBVideoManager<K> {
                         };
 
                         if selection.requested_formats_unavailable {
-                            let reason = if matches!(format_control, FormatControlMode::Manual(_)) {
+                            let reason = if matches!(format_control, FormatControlMode::Manual { .. }) {
                                 warn!(
                                     "Camera {}: manually selected format is not available, ignoring camera until set_format auto or another manual format is sent",
                                     camera.unique_id,
@@ -1461,6 +1473,8 @@ mod tests {
             set_format: Some(usbvideo::SetFormatCommand {
                 mode: mode as i32,
                 format,
+                frame_skip: 0,
+                resize_target: 0,
             }),
         };
         let pack = commands::StationCommandsPack {

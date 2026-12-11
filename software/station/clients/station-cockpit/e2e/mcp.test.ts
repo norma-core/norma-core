@@ -236,7 +236,18 @@ describe('the console as an MCP server', () => {
     // A camera's format is one name, and the one thing a call must say; no read, and no moment.
     const formatTool = said.result.tools.find((tool) => tool.name === 'cameras_format')!;
     expect(formatTool).toMatchObject({
-      inputSchema: { type: 'object', properties: { site, camera: { type: 'string' }, format: { type: 'string' } }, required: ['format'], additionalProperties: false },
+      inputSchema: {
+        type: 'object',
+        properties: {
+          site,
+          camera: { type: 'string' },
+          format: { type: 'string' },
+          frameSkip: { type: 'integer', minimum: 0 },
+          resizeTarget: { type: 'integer', minimum: 0 },
+        },
+        required: ['format'],
+        additionalProperties: false,
+      },
       annotations: { readOnlyHint: false },
     });
     expect(formatTool.inputSchema.properties).not.toHaveProperty('atMs');

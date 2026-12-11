@@ -261,6 +261,8 @@ class SetFormatCommand:
     # fields
     mode: SetFormatMode = SetFormatMode(0)
     format: typing.Optional[CameraFormat] = None
+    frame_skip: int = 0
+    resize_target: int = 0
 
     def calc_protobuf_size(self) -> int:
         res = 0
@@ -270,6 +272,10 @@ class SetFormatCommand:
             size = self.format.calc_protobuf_size()
             if size > 0:
                 res += 1 + (((size | 1).bit_length() + 6) // 7) + size
+        if self.frame_skip != 0:
+            res += 1 + gremlin.sizes.size_varint(self.frame_skip)
+        if self.resize_target != 0:
+            res += 1 + gremlin.sizes.size_varint(self.resize_target)
         return res
 
     def encode(self) -> bytes:
@@ -289,12 +295,18 @@ class SetFormatCommand:
             if size > 0:
                 target.append_bytes_size_with_tag(b'\x12', size)
                 self.format.encode_to(target)
+        if self.frame_skip != 0:
+            target.append_uint32(b'\x18', self.frame_skip)
+        if self.resize_target != 0:
+            target.append_uint32(b' ', self.resize_target)
 
 
 class SetFormatCommandReader:
     def __init__(self, src: memoryview):
         self._mode: SetFormatMode = SetFormatMode(0)
         self._format_buf: typing.Optional[memoryview] = None
+        self._frame_skip: int = 0
+        self._resize_target: int = 0
 
         if not src:
             return
@@ -312,6 +324,14 @@ class SetFormatCommandReader:
                     result = self._buf.read_bytes_view(offset)
                     offset += result.size
                     self._format_buf = result.value
+                case 3:
+                    result = self._buf.read_uint32(offset)
+                    offset += result.size
+                    self._frame_skip = result.value
+                case 4:
+                    result = self._buf.read_uint32(offset)
+                    offset += result.size
+                    self._resize_target = result.value
                 case _:
                     offset = self._buf.skip_data(offset, tag.wire)
 
@@ -322,6 +342,12 @@ class SetFormatCommandReader:
         if self._format_buf is not None:
             return CameraFormatReader(self._format_buf)
         return CameraFormatReader(b'')
+
+    def get_frame_skip(self) -> int:
+        return self._frame_skip
+
+    def get_resize_target(self) -> int:
+        return self._resize_target
 
 
 @dataclasses.dataclass

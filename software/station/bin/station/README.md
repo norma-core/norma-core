@@ -515,7 +515,12 @@ empty list prefers MJPEG, then higher frame rates, then lower resolutions.
 each frame it keeps, recording one of every three. Skipped frames are discarded
 before any image conversion, so this reduces CPU load. Note that the live camera
 view in `station-viewer` reads the same queue as the recorder, so `frame-skip`
-also thins the live preview by the same factor.
+also thins the live preview by the same factor. When a camera is switched to a
+manual format via `STC_USB_VIDEO_COMMAND` (`SET_FORMAT_MODE_MANUAL`), the
+command's own `frame_skip` and `resize_target` fields override station config
+(`0` keeps every frame / disables resizing); switching back to
+`SET_FORMAT_MODE_AUTO` restores the station's configured `formats`,
+`resize_target`, and `frame-skip`.
 
 `codec` picks how each kept frame is stored. `vp8` (the default) writes one
 VP8 frame per entry with a keyframe every `keyframe-interval` (default `1s`);
