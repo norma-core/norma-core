@@ -1095,10 +1095,59 @@ static void find_direction(const placed_shape *a, const placed_shape *b, double 
 
 /* Upper bound on max(d.x) over low plus max(-d.x) over high. Below zero, the shapes are
  * disjoint. Also returns an upper bound on the size of `high`. */
+/*@ predicate motion_ready{L}(placed_shape *s) =
+      pose_quality(&s->world) && \valid_read(s->allowance+(0..1)) &&
+      \initialized(s->allowance+(0..1));
+    lemma motion_row_transfer{A,B}: \forall nc_pose *p, integer i,j;
+      fk_pose_numeric_equal{A,B}(p) && 0 <= i < 3 && 0 <= j < 3 ==>
+      pose_row_inner{A}(p,i,j) == pose_row_inner{B}(p,i,j);
+    lemma motion_ready_transfer{A,B}: \forall placed_shape *s;
+      motion_ready{A}(s) && fk_pose_numeric_equal{A,B}(\at(&s->world,A)) &&
+      \at(\valid_read(&s->allowance[0]+(0..1)),B) &&
+      \at(\initialized(&s->allowance[0]+(0..1)),B) ==> motion_ready{B}(s);
+    predicate motion_slot{L}(placed_shape *s, double *p) =
+      \separated(p,s) && \separated(p,s->shape) && \separated(p,&__fc_errno) &&
+      (s->shape->kind == NC_CONVEX ==> \forall integer j; 0 <= j < s->shape->mesh.vertex_count ==>
+        \separated(p,s->shape->mesh.vertices[j]+(0..2)));
+*/
+
+/*@ requires motion_placed((placed_shape*)low);
+    requires motion_placed((placed_shape*)high);
+    requires motion_ready((placed_shape*)low);
+    requires motion_ready((placed_shape*)high);
+    requires \valid_read(d+(0..2)) && \initialized(d+(0..2)) && \separated(d+(0..2),&__fc_errno);
+    requires \is_finite(d[0]) && \is_finite(d[1]) && \is_finite(d[2]);
+    requires \valid(sum) && \valid(radius) && \separated(sum,radius);
+    requires \separated(sum,d+(0..2)) && \separated(radius,d+(0..2));
+    requires motion_slot((placed_shape*)low,sum) && motion_slot((placed_shape*)high,sum);
+    requires motion_slot((placed_shape*)low,radius) && motion_slot((placed_shape*)high,radius);
+    terminates \true; exits \false;
+    assigns *sum, *radius;
+    ensures pair_gap_status: \result == 0 || \result == 1;
+    ensures pair_gap_ready: \result == 1 ==> \initialized(sum) && \initialized(radius) &&
+      \is_finite(*sum) && -1.4e10 <= *sum && \is_finite(*radius) && 0 <= *radius <= 5e6;
+    ensures pair_gap_cover: \result == 1 ==> \exists real ul, ral, uh;
+      projection_value_certificate{Pre}((nc_shape*)low->shape,\at(low->world,Pre),
+        \at((real)d[0],Pre),\at((real)d[1],Pre),\at((real)d[2],Pre),
+        \at((real)low->allowance[0],Pre),\at((real)low->allowance[1],Pre),ul,ral) &&
+      projection_value_certificate{Pre}((nc_shape*)high->shape,\at(high->world,Pre),
+        -\at((real)d[0],Pre),-\at((real)d[1],Pre),-\at((real)d[2],Pre),
+        \at((real)high->allowance[0],Pre),\at((real)high->allowance[1],Pre),uh,*radius) &&
+      ul+uh <= *sum;
+    ensures pair_gap_first: motion_placed((placed_shape*)low);
+    ensures pair_gap_second: motion_placed((placed_shape*)high);
+    ensures pair_gap_ready_low: motion_ready((placed_shape*)low);
+    ensures pair_gap_ready_high: motion_ready((placed_shape*)high);
+*/
 static int pair_gap(const placed_shape *low, const placed_shape *high, const double d[3],
                     double *sum, double *radius) {
-    return nc_pair_projection(low->shape, &low->world, low->allowance, high->shape, &high->world,
-                              high->allowance, d, sum, radius);
+    int measured = 0;
+    measured = nc_pair_projection(low->shape, &low->world, low->allowance, high->shape,
+                                  &high->world, high->allowance, d, sum, radius);
+    /*@ assert pair_gap_world: fk_pose_numeric_equal{Pre,Here}((nc_pose*)&low->world) &&
+          fk_pose_numeric_equal{Pre,Here}((nc_pose*)&high->world) &&
+          \initialized(low->allowance+(0..1)) && \initialized(high->allowance+(0..1)); */
+    return measured;
 }
 
 /*@ requires \valid_read(pair) && \initialized(&pair->rate) && \initialized(&pair->drift);
@@ -1123,26 +1172,241 @@ static int interval_certified(const pair_motion *pair, double sum, double norm, 
     return nc_signed_upper_add(sum, reach) < limit;
 }
 
+/* One candidate of least_overlap: its axis l, the direction t that l gives in world, and
+ * the projection of the pair on t. */
+typedef struct {
+    double l[3], t[3], value, radius;
+} overlap_state;
+
+/*@ predicate overlap_axis_cells{L}(double *l) =
+      \initialized(l+(0..2)) && \is_finite(l[0]) && \is_finite(l[1]) && \is_finite(l[2]) &&
+      -1 <= l[0] <= 1 && -1 <= l[1] <= 1 && -1 <= l[2] <= 1 &&
+      1 <= (real)l[0]*l[0]+(real)l[1]*l[1]+(real)l[2]*l[2] <= 3;
+    lemma overlap_root_lower: \forall real x; 0 <= x && 0.9801 <= x*x ==> 0.99 <= x;
+    lemma overlap_product: \forall real x, y;
+      \abs(x) <= 1.01 && \abs(y) <= 1.01 ==> \abs(x*y) <= 1.0201;
+*/
+
+/*@ requires \valid(s) && 0 <= code < 27 && code != 13;
+    requires motion_placed((placed_shape*)low);
+    requires motion_placed((placed_shape*)high);
+    requires motion_ready((placed_shape*)low);
+    requires motion_ready((placed_shape*)high);
+    requires motion_apart((placed_shape*)low,&s->l[0]);
+    requires motion_apart((placed_shape*)high,&s->l[0]);
+    requires axis_keep_apart: \separated(&s->l[0]+(0..2),d+(0..2));
+    requires motion_direction(d,4);
+    terminates \true; exits \false;
+    assigns s->l[0..2];
+    ensures axis_cells: overlap_axis_cells(&s->l[0]);
+    ensures axis_first: motion_placed((placed_shape*)low);
+    ensures axis_second: motion_placed((placed_shape*)high);
+    ensures axis_ready_low: motion_ready((placed_shape*)low);
+    ensures axis_ready_high: motion_ready((placed_shape*)high);
+    ensures axis_kept: motion_direction(d,4);
+*/
+static void overlap_axis(overlap_state *s, int code)
+/*@ ghost (placed_shape *low, placed_shape *high, double *d) */ {
+    s->l[0] = code % 3 - 1;
+    s->l[1] = code / 3 % 3 - 1;
+    s->l[2] = code / 9 - 1;
+    /*@ assert axis_world: fk_pose_numeric_equal{Pre,Here}(&low->world) &&
+          fk_pose_numeric_equal{Pre,Here}(&high->world) &&
+          \initialized(&low->allowance[0]+(0..1)) && \initialized(&high->allowance[0]+(0..1)); */
+}
+
+/*@ requires \valid_read(l+(0..2)) && overlap_axis_cells((double*)l);
+    requires \separated(l+(0..2),&__fc_errno);
+    terminates \true; exits \false;
+    assigns \nothing;
+    ensures length_range: \is_finite(\result) && 0.99 <= \result <= 1.8;
+*/
+static double overlap_length(const double l[3]) {
+    double length = 0.0;
+    /*@ assert length_cells: \initialized(l+(0..2)) && \is_finite(l[0]) && \is_finite(l[1]) &&
+          \is_finite(l[2]) && -1 <= l[0] <= 1 && -1 <= l[1] <= 1 && -1 <= l[2] <= 1 &&
+          1 <= (real)l[0]*l[0]+(real)l[1]*l[1]+(real)l[2]*l[2] <= 3; */
+    length = nc_norm(l);
+    /*@ assert length_square: 0.99 <= (real)length*length <= 3.01; */
+    /*@ assert length_lower: 0.99 <= length; */
+    /*@ assert length_upper: \abs((real)length) <= 1.8; */
+    return length;
+}
+
+/*@ requires \is_finite(c) && \abs((real)c) <= 3.1;
+    requires \is_finite(length) && 0.99 <= length <= 1.8;
+    terminates \true; exits \false;
+    assigns \nothing;
+    ensures quotient_range: \is_finite(\result) && \abs((real)\result) <= 4;
+*/
+static double turn_quotient(double c, double length) {
+    /*@ assert turn_upper: (real)c/(real)length <= 3.2; */
+    /*@ assert turn_lower: -3.2 <= (real)c/(real)length; */
+    return c / length;
+}
+
+/*@ requires \valid_read(row+(0..2)) && \initialized(row+(0..2));
+    requires \forall integer i; 0 <= i < 3 ==> \is_finite(row[i]) && \abs((real)row[i]) <= 1.01;
+    requires \valid_read(l+(0..2)) && overlap_axis_cells((double*)l);
+    requires \is_finite(length) && 0.99 <= length <= 1.8;
+    terminates \true; exits \false;
+    assigns \nothing;
+    ensures turn_range: \is_finite(\result) && \abs((real)\result) <= 4;
+*/
+static double turn_component(const double *row, const double l[3], double length) {
+    double c = 0.0;
+    /*@ assert turn_cells: \initialized(l+(0..2)) && \is_finite(l[0]) && \is_finite(l[1]) &&
+          \is_finite(l[2]) && -1 <= l[0] <= 1 && -1 <= l[1] <= 1 && -1 <= l[2] <= 1 &&
+          1 <= (real)l[0]*l[0]+(real)l[1]*l[1]+(real)l[2]*l[2] <= 3; */
+    /*@ assert turn_rows: \abs((real)row[0]) <= 1.01 && \abs((real)row[1]) <= 1.01 &&
+          \abs((real)row[2]) <= 1.01; */
+    c = nc_dot(row, l);
+    /*@ assert turn_products: \abs((real)row[0]*l[0]) <= 1.0201 &&
+          \abs((real)row[1]*l[1]) <= 1.0201 && \abs((real)row[2]*l[2]) <= 1.0201; */
+    /*@ assert turn_dot: \abs((real)c) <= 3.1; */
+    return turn_quotient(c, length);
+}
+
+/*@ requires \valid(s) && overlap_axis_cells(&s->l[0]);
+    requires \is_finite(length) && 0.99 <= length <= 1.8;
+    requires from == low || from == high;
+    requires motion_placed((placed_shape*)low);
+    requires motion_placed((placed_shape*)high);
+    requires motion_ready((placed_shape*)low);
+    requires motion_ready((placed_shape*)high);
+    requires motion_apart((placed_shape*)low,&s->t[0]);
+    requires motion_apart((placed_shape*)high,&s->t[0]);
+    requires \separated(&s->t[0]+(0..2),&s->l[0]+(0..2));
+    requires turn_keep_apart: \separated(&s->t[0]+(0..2),d+(0..2));
+    requires motion_direction(d,4);
+    terminates \true; exits \false;
+    assigns s->t[0..2];
+    ensures turn_result: motion_direction(&s->t[0],4);
+    ensures turn_first: motion_placed((placed_shape*)low);
+    ensures turn_second: motion_placed((placed_shape*)high);
+    ensures turn_ready_low: motion_ready((placed_shape*)low);
+    ensures turn_ready_high: motion_ready((placed_shape*)high);
+    ensures turn_kept: motion_direction(d,4);
+*/
+static void overlap_turn(overlap_state *s, const placed_shape *from, double length)
+/*@ ghost (placed_shape *low, placed_shape *high, double *d) */ {
+    const double *r = from->world.r;
+    double c = 0.0;
+    c = turn_component(r, s->l, length);
+    s->t[0] = c;
+    c = turn_component(r + 3, s->l, length);
+    s->t[1] = c;
+    c = turn_component(r + 6, s->l, length);
+    s->t[2] = c;
+    /*@ assert turn_world: fk_pose_numeric_equal{Pre,Here}(&low->world) &&
+          fk_pose_numeric_equal{Pre,Here}(&high->world) &&
+          \initialized(&low->allowance[0]+(0..1)) && \initialized(&high->allowance[0]+(0..1)); */
+}
+
+/*@ requires motion_placed((placed_shape*)low);
+    requires motion_placed((placed_shape*)high);
+    requires motion_ready((placed_shape*)low);
+    requires motion_ready((placed_shape*)high);
+    requires \valid(s) && motion_direction(&s->t[0],4) && \separated(&s->t[0]+(0..2),&__fc_errno);
+    requires motion_slot((placed_shape*)low,&s->value) && motion_slot((placed_shape*)high,&s->value);
+    requires motion_slot((placed_shape*)low,&s->radius) && motion_slot((placed_shape*)high,&s->radius);
+    requires try_keep_apart: \separated(s,d+(0..2));
+    requires motion_direction(d,4);
+    terminates \true; exits \false;
+    assigns s->value, s->radius;
+    ensures try_status: \result == 0 || \result == 1;
+    ensures try_value: \result == 1 ==> \initialized(&s->value) && \is_finite(s->value) &&
+      -1.4e10 <= s->value;
+    ensures try_turn: motion_direction(&s->t[0],4);
+    ensures try_first: motion_placed((placed_shape*)low);
+    ensures try_second: motion_placed((placed_shape*)high);
+    ensures try_ready_low: motion_ready((placed_shape*)low);
+    ensures try_ready_high: motion_ready((placed_shape*)high);
+    ensures try_kept: motion_direction(d,4);
+*/
+static int overlap_try(const placed_shape *low, const placed_shape *high, overlap_state *s)
+/*@ ghost (double *d) */ {
+    return pair_gap(low, high, s->t, &s->value, &s->radius);
+}
+
+/*@ requires \valid_read(s) && motion_direction((double*)&s->t[0],4);
+    requires \valid(d+(0..2)) && \separated(s,d+(0..2));
+    requires motion_placed(low);
+    requires motion_placed(high);
+    requires motion_ready(low);
+    requires motion_ready(high);
+    requires motion_output(low,d) && motion_output(high,d);
+    terminates \true; exits \false;
+    assigns d[0..2];
+    ensures aim_result: motion_direction(d,4);
+    ensures aim_first: motion_placed(low);
+    ensures aim_second: motion_placed(high);
+    ensures aim_ready_low: motion_ready(low);
+    ensures aim_ready_high: motion_ready(high);
+*/
+static void overlap_aim(double d[3], const overlap_state *s)
+/*@ ghost (placed_shape *low, placed_shape *high) */ {
+    d[0] = s->t[0];
+    d[1] = s->t[1];
+    d[2] = s->t[2];
+    /*@ assert aim_world: fk_pose_numeric_equal{Pre,Here}(&low->world) &&
+          fk_pose_numeric_equal{Pre,Here}(&high->world) &&
+          \initialized(&low->allowance[0]+(0..1)) && \initialized(&high->allowance[0]+(0..1)); */
+}
+
 /* Replace d by the direction of least overlap among 54 fixed to the shapes, if that is better.
  * They include the face normals of boxes, so the depth below a table is accurate. */
+/*@ requires motion_placed((placed_shape*)low);
+    requires motion_placed((placed_shape*)high);
+    requires motion_ready((placed_shape*)low);
+    requires motion_ready((placed_shape*)high);
+    requires \valid(d+(0..2)) && motion_direction(d,4);
+    requires motion_output((placed_shape*)low,d) && motion_output((placed_shape*)high,d);
+    requires \valid(sum) && \initialized(sum) && \is_finite(*sum) && -1.4e10 <= *sum;
+    requires \separated(sum,d+(0..2));
+    terminates \true; exits \false;
+    assigns d[0..2], *sum;
+    ensures overlap_range: motion_direction(d,4) && \initialized(sum) && \is_finite(*sum) &&
+      -1.4e10 <= *sum <= \old(*sum);
+*/
 static void least_overlap(const placed_shape *low, const placed_shape *high, double d[3],
                           double *sum) {
+    overlap_state s = {{0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}, 0.0, 0.0};
+    double best = *sum;
+    /*@ ghost placed_shape *a = (placed_shape*)low, *b = (placed_shape*)high; */
+    /*@ assert overlap_entry_first: motion_placed((placed_shape*)low); */
+    /*@ assert overlap_entry_second: motion_placed((placed_shape*)high); */
+    /*@ assert overlap_locals_low: motion_apart((placed_shape*)low,&s.l[0]) &&
+          motion_apart((placed_shape*)low,&s.t[0]) && motion_slot((placed_shape*)low,&s.value) &&
+          motion_slot((placed_shape*)low,&s.radius); */
+    /*@ assert overlap_locals_high: motion_apart((placed_shape*)high,&s.l[0]) &&
+          motion_apart((placed_shape*)high,&s.t[0]) && motion_slot((placed_shape*)high,&s.value) &&
+          motion_slot((placed_shape*)high,&s.radius); */
+    /*@ assert overlap_state_apart: \separated(&s,d+(0..2)); */
+    /*@ loop invariant 0 <= k <= 54;
+        loop invariant overlap_first: motion_placed((placed_shape*)low);
+        loop invariant overlap_second: motion_placed((placed_shape*)high);
+        loop invariant overlap_ready: motion_ready((placed_shape*)low) &&
+          motion_ready((placed_shape*)high);
+        loop invariant overlap_result: motion_direction(d,4) && \is_finite(best) &&
+          -1.4e10 <= best <= \at(*sum,Pre);
+        loop assigns k, s, d[0..2], best;
+        loop variant 54-k;
+    */
     for (int k = 0; k < 54; k++) {
         const int code = k % 27;
-        const double *r = k < 27 ? low->world.r : high->world.r;
-        const double l[3] = {code % 3 - 1, code / 3 % 3 - 1, code / 9 - 1};
-        const double length = nc_norm(l);
-        double t[3], value, radius;
+        double length = 0.0;
         if (code == 13)
             continue;
-        for (int i = 0; i < 3; i++)
-            t[i] = nc_dot(r + 3 * i, l) / length;
-        if (pair_gap(low, high, t, &value, &radius) && value < *sum) {
-            *sum = value;
-            for (int i = 0; i < 3; i++)
-                d[i] = t[i];
+        overlap_axis(&s, code) /*@ ghost (a, b, d) */;
+        length = overlap_length(s.l);
+        overlap_turn(&s, k < 27 ? low : high, length) /*@ ghost (a, b, d) */;
+        if (overlap_try(low, high, &s) /*@ ghost (d) */ && s.value < best) {
+            best = s.value;
+            overlap_aim(d, &s) /*@ ghost (a, b) */;
         }
     }
+    *sum = best;
 }
 
 /*@ requires \valid_read(pair) && \initialized(&pair->rate) && \initialized(&pair->drift);
@@ -1198,7 +1462,7 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
     low.shape = pair.low;
     high.shape = pair.high;
     for (int first = 1; s < 1.0; first = 0) {
-        double q[NC_IK_MAX_DOF], d[3], sum, radius, norm, step, end;
+        double q[NC_IK_MAX_DOF], d[3], sum, radius, again, norm, step, end;
         const double *base;
         out->fraction = s;
         if (out->samples == NC_MOTION_MAX_SAMPLES)
@@ -1235,6 +1499,11 @@ static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const n
             bound_travel(m, start, goal, &pair);
             if (!(sum < -NC_MOTION_CLEARANCE)) {
                 least_overlap(&low, &high, d, &sum);
+                /* Measured again along the d it chose, so that the value used is the one that
+                 * pair_gap certifies. The inputs are those of the call that gave least_overlap
+                 * its value, so the result is the same. `radius` keeps the first measurement. */
+                if (!pair_gap(&low, &high, d, &sum, &again))
+                    return NC_MOTION_BLOCKED;
                 if (!(sum <= NC_MOTION_START_OVERLAP))
                     return NC_MOTION_BLOCKED;
                 contact = !(sum < -NC_MOTION_CLEARANCE);
