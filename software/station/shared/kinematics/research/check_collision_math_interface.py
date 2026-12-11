@@ -210,6 +210,27 @@ CLEAR_THEOREM = """theorem clear_shapes_disjoint (a b : LocalShape) (ta tb : CPo
     Disjoint (posePoint (idealOrigin ta) '' {p | a.Contains p})
       (posePoint (idealOrigin tb) '' {p | b.Contains p}) := by"""
 
+# The motion cover of nc_motion.c against PointwiseCovered of MotionCertificate.lean.
+C_MOTION = {
+    "motion_point": r"""
+        \exists real a, b;
+          left <= a <= t <= b <= right && motion_interval(m,start,goal,low,high,depth,a,b)""",
+    "motion_cover": r"""
+        left <= right && \forall real t; left <= t <= right ==>
+          motion_point(m,start,goal,low,high,depth,left,right,t)""",
+}
+LEAN_MOTION = {
+    "PointwiseCovered": """
+        left ≤ right ∧ ∀ t, left ≤ t → t ≤ right →
+          ∃ a b, left ≤ a ∧ a ≤ t ∧ t ≤ b ∧ b ≤ right ∧ certified a b""",
+}
+MOTION_THEOREM = """theorem pointwise_motion_holds (certified : ℝ → ℝ → Prop) (property : ℝ → Prop)
+    (lower upper : ℝ)
+    (hInterval : ∀ left right, certified left right → lower ≤ left → right ≤ upper →
+      ∀ t, left ≤ t → t ≤ right → property t)
+    (left right : ℝ) (h : PointwiseCovered certified left right) (hl : lower ≤ left)
+    (hr : right ≤ upper) : left ≤ right ∧ ∀ t, left ≤ t → t ≤ right → property t := by"""
+
 
 def require(condition, message):
     if not condition:
@@ -294,6 +315,51 @@ def audit(c, layout, pair, scene):
     require(compact(CLEAR_THEOREM) in compact(pair), "Missing separation theorem")
 
 
+def audit_motion(motion_c, motion):
+    for name, expected in C_MOTION.items():
+        require(
+            compact(c_body(motion_c, name)) == compact(expected), "C differs: " + name
+        )
+    for name, expected in LEAN_MOTION.items():
+        require(
+            compact(lean_body(motion, name)) == compact(expected),
+            "Lean differs: " + name,
+        )
+    require(compact(MOTION_THEOREM) in compact(motion), "Missing cover theorem")
+
+
+def motion_negative_controls(motion_c, motion):
+    mutations = {
+        "cover_interval_unbounded": (
+            "motion_c",
+            "left <= a <= t <= b <= right && motion_interval(",
+            "motion_interval(",
+        ),
+        "cover_single_point": (
+            "motion_c",
+            "left <= right && \\forall real t; left <= t <= right ==>",
+            "left <= right && \\forall real t; t == left ==>",
+        ),
+        "lean_cover_unbounded": (
+            "motion",
+            "left ≤ a ∧ a ≤ t ∧ t ≤ b ∧ b ≤ right ∧",
+            "",
+        ),
+    }
+    controls = {}
+    for name, (target, old, new) in mutations.items():
+        texts = {"motion_c": motion_c, "motion": motion}
+        require(texts[target].count(old) >= 1, "Missing mutation site: " + name)
+        texts[target] = texts[target].replace(old, new)
+        try:
+            audit_motion(**texts)
+        except ValueError:
+            controls[name] = True
+        else:
+            raise ValueError("Interface accepted mutation " + name)
+    return controls
+
+
 def negative_controls(c, layout, pair, scene):
     mutations = {
         "touching_gap": ("c", "upper_a+upper_b < 0", "upper_a+upper_b <= 0"),
@@ -369,6 +435,8 @@ def main():
     )
     args = parser.parse_args()
     header = args.core / "src/nc_scene.h"
+    motion_source = args.core / "src/nc_motion.c"
+    motion_path = args.math / "MotionCertificate.lean"
     paths = {
         "c": args.core / "src/nc_collision.c",
         "layout": args.math / "ProjectionLayout.lean",
@@ -379,12 +447,24 @@ def main():
     texts["c"] = header.read_text() + texts["c"]
     audit(**texts)
     controls = negative_controls(**texts)
+    motion_texts = {
+        "motion_c": motion_source.read_text(),
+        "motion": motion_path.read_text(),
+    }
+    audit_motion(**motion_texts)
+    controls |= motion_negative_controls(**motion_texts)
     report = {
         "passed": True,
         "negative_controls": controls,
         "input_sha256": {
             str(path): hashlib.sha256(path.read_bytes()).hexdigest()
-            for path in (Path(__file__), header, *paths.values())
+            for path in (
+                Path(__file__),
+                header,
+                *paths.values(),
+                motion_source,
+                motion_path,
+            )
         },
         "scope": __doc__,
         "proves_c_execution": False,

@@ -430,6 +430,23 @@ theorem covered_motion_holds (certified : ℝ → ℝ → Prop) (property : ℝ 
     · exact hBefore t ht h
     · exact hInterval _ _ interval (hl.trans hPrevious) hr t h ht'
 
+/-- The cover that the C contracts state: every point of [left, right] lies in a certified
+interval inside it. It carries over between memory states one interval at a time. -/
+def PointwiseCovered (certified : ℝ → ℝ → Prop) (left right : ℝ) : Prop :=
+  left ≤ right ∧ ∀ t, left ≤ t → t ≤ right →
+    ∃ a b, left ≤ a ∧ a ≤ t ∧ t ≤ b ∧ b ≤ right ∧ certified a b
+
+/-- A pointwise cover gives what `covered_motion_holds` gives for a chain. -/
+theorem pointwise_motion_holds (certified : ℝ → ℝ → Prop) (property : ℝ → Prop)
+    (lower upper : ℝ)
+    (hInterval : ∀ left right, certified left right → lower ≤ left → right ≤ upper →
+      ∀ t, left ≤ t → t ≤ right → property t)
+    (left right : ℝ) (h : PointwiseCovered certified left right) (hl : lower ≤ left)
+    (hr : right ≤ upper) : left ≤ right ∧ ∀ t, left ≤ t → t ≤ right → property t := by
+  refine ⟨h.1, fun t ht ht' => ?_⟩
+  obtain ⟨a, b, ha, hat, htb, hb, hc⟩ := h.2 t ht ht'
+  exact hInterval a b hc (hl.trans ha) (hb.trans hr) t hat htb
+
 /-- The evidence for one listed pair. A pair that is clear at the start has `release = 0`.
 A pair that starts in contact first has intervals that bound the overlap. -/
 def PairMotionCertified (reduced libmS libmC : ℝ → ℝ) (model : SceneChain) (start goal : ℕ → ℝ)
