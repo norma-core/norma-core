@@ -179,14 +179,14 @@ fn location(link: &str) -> String {
 }
 
 /// A camera id that stays the same while the camera stays in its USB port, as
-/// macOS builds one, read from controller to camera: `c3-1.4.3-328f:0073` for a
-/// 328f:0073 camera on ports 1, 4, 3 of the controller the firmware calls XHC3.
+/// macOS builds one, read from controller to camera: `cxhc3-1.4.3-328f:0073` for
+/// a 328f:0073 camera on ports 1, 4, 3 of the controller the firmware calls XHC3.
 /// `locations` is Windows' location paths joined by '|':
 /// `PCIROOT(0)#PCI(0803)#PCI(0003)#USBROOT(0)#USB(1)#USB(4)#USB(3)#USBMI(0)` gives
-/// the ports, `ACPI(_SB_)#...#ACPI(XHC3)#ACPI(RHUB)#...` the controller number.
-/// A controller the firmware does not name, or names without a number, is
-/// written by its PCI path instead (`c0803.0003`). A device's second video
-/// interface gets `-mi2`. None when no path is a USB one.
+/// the ports, `ACPI(_SB_)#...#ACPI(XHC3)#ACPI(RHUB)#...` the controller name,
+/// kept whole, as XHC1 and EHC1 are two controllers. A controller the firmware
+/// does not name is written by its PCI path instead (`c0803.0003`). A device's
+/// second video interface gets `-mi2`. None when no path is a USB one.
 fn port_id(link: &str, locations: &str, vendor_id: u32, product_id: u32) -> Option<String> {
     let mut pci = Vec::new();
     let mut ports = Vec::new();
@@ -220,13 +220,11 @@ fn port_id(link: &str, locations: &str, vendor_id: u32, product_id: u32) -> Opti
         log::debug!("No port id for {link} from locations {locations:?}");
         return None;
     }
-    let number = firmware_name
-        .map(|n| n.trim_start_matches(|c: char| !c.is_ascii_digit()))
-        .filter(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()));
-    let controller = match number {
-        Some(n) => n.to_string(),
-        None => pci.join(".").replace(":.", ":"),
-    };
+    // ACPI names are four characters, padded with '_'.
+    let name = firmware_name
+        .map(|n| n.trim_end_matches('_').to_ascii_lowercase())
+        .filter(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric()));
+    let controller = name.unwrap_or_else(|| pci.join(".").replace(":.", ":"));
     let mi = if interface > 0 { format!("-mi{interface}") } else { String::new() };
     Some(format!(
         "c{controller}-{}-{vendor_id:04x}:{product_id:04x}{mi}",
@@ -257,10 +255,10 @@ fn list_formats(camera: &usbvideo::Camera) -> Vec<usbvideo::CameraFormat> {
     let usable: Vec<_> = offered
         .iter()
         // Only what the converters take, and not YV12, which they would read as I420 with U
-        // and V swapped. NV12 is read as 420v, the same layout.
+        // and V swapped.
         .filter(|f| {
             f.fourcc != u32::from_be_bytes(*b"YV12")
-                && FourCCFormat::from_fourcc_u32(f.fourcc).is_some()
+                && FourCCFormat::from_fourcc_u32(station_fourcc(f.fourcc)).is_some()
                 && f.width > 0
         })
         .collect();
@@ -277,7 +275,7 @@ fn list_formats(camera: &usbvideo::Camera) -> Vec<usbvideo::CameraFormat> {
     usable
         .into_iter()
         .map(|f| usbvideo::CameraFormat {
-            fourcc: f.fourcc,
+            fourcc: station_fourcc(f.fourcc),
             index: f.index,
             width: f.width,
             height: f.height,
@@ -289,6 +287,18 @@ fn list_formats(camera: &usbvideo::Camera) -> Vec<usbvideo::CameraFormat> {
             ..Default::default()
         })
         .collect()
+}
+
+/// The FOURCC station knows a Media Foundation format by. NV12, which many
+/// Windows webcams offer alone, has the layout of Apple's 420v (Y, then
+/// interleaved U and V), so it is reported and read as 420v. Done here, not in
+/// the shared converters, as libuvc on Linux cannot capture NV12.
+fn station_fourcc(fourcc: u32) -> u32 {
+    if fourcc == u32::from_be_bytes(*b"NV12") {
+        u32::from_be_bytes(*b"420v")
+    } else {
+        fourcc
+    }
 }
 
 /// A FOURCC as its four letters, or in hex when it is not printable (MF
@@ -499,7 +509,7 @@ fn capture<K: StationEngine + Send + Sync>(
             break;
         }
         last_frame = Instant::now();
-        let Some(fourcc) = FourCCFormat::from_fourcc_u32(frame.fourcc) else {
+        let Some(fourcc) = FourCCFormat::from_fourcc_u32(station_fourcc(frame.fourcc)) else {
             error_message = Some(format!("Unsupported FourCC 0x{:08X}", frame.fourcc));
             break;
         };
@@ -547,7 +557,7 @@ mod port_id_tests {
     fn reads_from_controller_to_camera() {
         assert_eq!(
             port_id("link", CAMERA, 0x328f, 0x0073).as_deref(),
-            Some("c3-1.4.3-328f:0073")
+            Some("cxhc3-1.4.3-328f:0073")
         );
     }
 
@@ -566,6 +576,18 @@ mod port_id_tests {
     }
 
     #[test]
+    fn controllers_that_share_a_number_are_two_controllers() {
+        // An xHCI and an EHCI controller can both end in 1.
+        let ehci = CAMERA.replace("XHC3", "EHC1");
+        let xhci = CAMERA.replace("XHC3", "XHC1");
+        assert_eq!(
+            port_id("link", &ehci, 0x328f, 0x73).as_deref(),
+            Some("cehc1-1.4.3-328f:0073")
+        );
+        assert_ne!(port_id("link", &ehci, 0x328f, 0x73), port_id("link", &xhci, 0x328f, 0x73));
+    }
+
+    #[test]
     fn an_unnamed_controller_is_written_by_its_pci_path() {
         // An add-in USB card has no firmware name; its PCI path is still stable.
         let pci_only = CAMERA.split('|').next().unwrap();
@@ -580,7 +602,7 @@ mod port_id_tests {
         let second = CAMERA.replace("USBMI(0)", "USBMI(2)");
         assert_eq!(
             port_id("link", &second, 0x328f, 0x73).as_deref(),
-            Some("c3-1.4.3-328f:0073-mi2")
+            Some("cxhc3-1.4.3-328f:0073-mi2")
         );
     }
 
@@ -594,7 +616,17 @@ mod port_id_tests {
 
 #[cfg(test)]
 mod tests {
-    use super::skip_reason;
+    use super::{skip_reason, station_fourcc};
+    use crate::converters::FourCCFormat;
+
+    #[test]
+    fn reads_nv12_as_420v() {
+        // A webcam that offers only NV12 must still record on Windows.
+        let nv12 = u32::from_be_bytes(*b"NV12");
+        assert_eq!(FourCCFormat::from_fourcc_u32(station_fourcc(nv12)), Some(FourCCFormat::Yuv420v));
+        let mjpg = u32::from_be_bytes(*b"MJPG");
+        assert_eq!(station_fourcc(mjpg), mjpg);
+    }
 
     // Symbolic links as Media Foundation reported them on an ASUS laptop.
     const BUILT_IN: &str =

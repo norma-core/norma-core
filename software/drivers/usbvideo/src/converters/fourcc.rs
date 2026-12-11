@@ -203,8 +203,7 @@ pub enum FourCCFormat {
     Yuv2,
     /// YUV 4:2:0 format (three-plane: I420, YV12)
     Yuv420,
-    /// YUV 4:2:0, two planes: Y, then interleaved U and V, video range.
-    /// Apple's 420v and NV12 (most Windows webcams) share this layout.
+    /// Apple's YUV 4:2:0 format (two-plane: 420v)
     Yuv420v,
 
     /// RGB - Red, Green, Blue (3 bytes per pixel)
@@ -229,7 +228,7 @@ impl FourCCFormat {
     pub fn from_fourcc(fourcc: &[u8; 4]) -> Option<Self> {
         match fourcc {
             b"YUY2" | b"YUYV" => Some(FourCCFormat::Yuv2),
-            b"420v" | b"NV12" => Some(FourCCFormat::Yuv420v),
+            b"420v" => Some(FourCCFormat::Yuv420v),
             b"I420" | b"YV12" => Some(FourCCFormat::Yuv420),
             b"RGB3" | b"RGB " => Some(FourCCFormat::Rgb),
             b"BGR3" | b"BGR " => Some(FourCCFormat::Bgr),
