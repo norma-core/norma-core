@@ -325,7 +325,7 @@ impl<K: USBCameraDriver> USBVideoManager<K> {
             error,
             Some(envelope),
         );
-        tracker.send_rx_nonblocking(&rx);
+        let _ = tracker.send_rx_nonblocking(&rx);
     }
 
     fn fail_superseded<T: StationEngine>(
@@ -344,7 +344,7 @@ impl<K: USBCameraDriver> USBVideoManager<K> {
             "superseded by a newer command".to_string(),
             Some(envelope),
         );
-        tracker.send_rx_nonblocking(&rx);
+        let _ = tracker.send_rx_nonblocking(&rx);
     }
 
     /// Only records what the camera is to capture with. The camera's own task
@@ -452,17 +452,29 @@ impl<K: USBCameraDriver> USBVideoManager<K> {
         }
     }
 
-    /// Returns once a format command for the camera has arrived or the driver
-    /// is stopping.
+    /// Waits until a format command arrives (`true`), or until the camera is no
+    /// longer present in discovery or the driver is stopping (`false`).
     async fn wait_for_format_command<T: StationEngine>(
         stopped: &AtomicBool,
         tracker: &StateTracker<T>,
+        present_cameras: &Mutex<HashSet<String>>,
         camera_unique_id: &str,
         format_revision: u64,
-    ) {
-        while !stopped.load(Ordering::Acquire)
-            && tracker.format_revision(camera_unique_id) == format_revision
-        {
+    ) -> bool {
+        loop {
+            if stopped.load(Ordering::Acquire) {
+                return false;
+            }
+            if tracker.format_revision(camera_unique_id) != format_revision {
+                return true;
+            }
+            if !present_cameras.lock().contains(camera_unique_id) {
+                info!(
+                    "Camera {} disconnected while waiting for format command",
+                    camera_unique_id
+                );
+                return false;
+            }
             tokio::time::sleep(tokio::time::Duration::from_millis(50)).await;
         }
     }
@@ -594,6 +606,7 @@ impl<K: USBCameraDriver> USBVideoManager<K> {
         tasks: Arc<Mutex<JoinSet<()>>>,
     ) {
         let known_cameras = Arc::new(RwLock::new(HashSet::<String>::new()));
+        let present_cameras = Arc::new(Mutex::new(HashSet::<String>::new()));
 
         loop {
             // Check if stopped before continuing
@@ -603,6 +616,11 @@ impl<K: USBCameraDriver> USBVideoManager<K> {
             }
 
             let cameras = driver.get_available_cameras().await;
+            {
+                let mut present = present_cameras.lock();
+                present.clear();
+                present.extend(cameras.iter().map(|c| c.unique_id.clone()));
+            }
             for camera in cameras {
                 if known_cameras.read().await.contains(&camera.unique_id) {
                     continue;
@@ -620,6 +638,7 @@ impl<K: USBCameraDriver> USBVideoManager<K> {
                 let cam_driver = driver.clone();
                 let cam_tracker = tracker.clone();
                 let cam_known = known_cameras.clone();
+                let cam_present = present_cameras.clone();
                 let cam_stopped = stopped.clone();
 
                 // Reconnects spawn again, so reap the tasks of cameras that left.
@@ -723,14 +742,18 @@ impl<K: USBCameraDriver> USBVideoManager<K> {
                                         ))
                                         .await;
                                 }
-                                Self::wait_for_format_command(
+                                if Self::wait_for_format_command(
                                     &cam_stopped,
                                     &cam_tracker,
+                                    &cam_present,
                                     &camera.unique_id,
                                     format_revision,
                                 )
-                                .await;
-                                continue;
+                                .await
+                                {
+                                    continue;
+                                }
+                                break;
                             }
                         };
 
@@ -766,14 +789,18 @@ impl<K: USBCameraDriver> USBVideoManager<K> {
                             // Returning here left the camera in `known_cameras` with no
                             // task: no later command could reach it. Nothing is
                             // registered while it waits, as for set_format none.
-                            Self::wait_for_format_command(
+                            if Self::wait_for_format_command(
                                 &cam_stopped,
                                 &cam_tracker,
+                                &cam_present,
                                 &camera.unique_id,
                                 format_revision,
                             )
-                            .await;
-                            continue;
+                            .await
+                            {
+                                continue;
+                            }
+                            break;
                         }
 
                         let formats = selection.formats;
@@ -1243,7 +1270,7 @@ mod tests {
     }
 
     struct FakeDriverState {
-        cameras: Vec<String>,
+        cameras: Mutex<Vec<String>>,
         formats: Vec<usbvideo::CameraFormat>,
         stop_generation: AtomicU64,
         stop_calls: AtomicUsize,
@@ -1264,7 +1291,7 @@ mod tests {
             let (sessions_tx, sessions_rx) = tokio::sync::mpsc::unbounded_channel();
             let driver = Self {
                 inner: Arc::new(FakeDriverState {
-                    cameras: cameras.iter().map(|&id| id.to_owned()).collect(),
+                    cameras: Mutex::new(cameras.iter().map(|&id| id.to_owned()).collect()),
                     formats: vec![mjpg_format(640, 480, 0), mjpg_format(1280, 720, 1)],
                     stop_generation: AtomicU64::new(0),
                     stop_calls: AtomicUsize::new(0),
@@ -1275,12 +1302,17 @@ mod tests {
             };
             (driver, formats_polled_rx, sessions_rx)
         }
+
+        fn set_cameras(&self, cameras: &[&str]) {
+            *self.inner.cameras.lock() = cameras.iter().map(|&id| id.to_owned()).collect();
+        }
     }
 
     impl USBCameraDriver for FakeDriver {
         async fn get_available_cameras(&self) -> Vec<usbvideo::Camera> {
             self.inner
                 .cameras
+                .lock()
                 .iter()
                 .map(|id| usbvideo::Camera {
                     unique_id: id.clone(),
@@ -1793,6 +1825,210 @@ mod tests {
             Some(RxEnvelopeType::EtDeviceDisconnected)
         );
 
+        normfs.close().await.unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    async fn wait_for_rx_count<F>(normfs: &NormFS, predicate: F, want: usize) -> Vec<RxEnvelope>
+    where
+        F: Fn(&RxEnvelope) -> bool,
+    {
+        let rx_queue = normfs.resolve(RX_QUEUE_ID);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
+        loop {
+            let entries = read_envelopes(normfs, &rx_queue).await;
+            if entries.iter().filter(|e| predicate(e)).count() >= want {
+                return entries;
+            }
+            assert!(
+                tokio::time::Instant::now() < deadline,
+                "timed out waiting for {want} matching usbvideo/rx events"
+            );
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+    }
+
+    #[tokio::test]
+    async fn unplugging_disabled_or_unmatched_camera_emits_disconnect_and_allows_replug() {
+        let (driver, _formats_polled_rx, mut sessions_rx) = FakeDriver::new(&["cam-a"]);
+        let (dir, normfs, _registry, manager) =
+            test_manager("unplug-waiting", driver.clone()).await;
+
+        let initial = tokio::time::timeout(Duration::from_secs(5), sessions_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(initial.0, "cam-a");
+
+        // 1. Disable cam-a, then unplug it: must emit ET_DEVICE_DISCONNECTED and reject commands.
+        send_format_command_with_id(
+            &normfs,
+            Bytes::from_static(b"disable-1"),
+            "cam-a",
+            SetFormatMode::None,
+            None,
+        )
+        .await;
+        assert_eq!(
+            wait_for_rx_command(&normfs, b"disable-1").await.r#type(),
+            RxEnvelopeType::EtCommandSuccess
+        );
+
+        driver.set_cameras(&[]);
+        wait_for_rx_count(
+            &normfs,
+            |e| {
+                e.r#type() == RxEnvelopeType::EtDeviceDisconnected
+                    && e.camera.as_ref().is_some_and(|c| c.unique_id == "cam-a")
+            },
+            1,
+        )
+        .await;
+
+        send_format_command_with_id(
+            &normfs,
+            Bytes::from_static(b"while-unplugged"),
+            "cam-a",
+            SetFormatMode::Auto,
+            None,
+        )
+        .await;
+        assert_eq!(
+            wait_for_rx_command(&normfs, b"while-unplugged")
+                .await
+                .r#type(),
+            RxEnvelopeType::EtCommandRejected
+        );
+
+        // Replugging cam-a starts a fresh worker (emits a 2nd ET_DEVICE_CONNECTED).
+        driver.set_cameras(&["cam-a"]);
+        wait_for_rx_count(
+            &normfs,
+            |e| {
+                e.r#type() == RxEnvelopeType::EtDeviceConnected
+                    && e.camera.as_ref().is_some_and(|c| c.unique_id == "cam-a")
+            },
+            2,
+        )
+        .await;
+
+        // 2. Same for a camera waiting after an unmatched manual format.
+        send_format_command_with_id(
+            &normfs,
+            Bytes::from_static(b"unmatched-1"),
+            "cam-a",
+            SetFormatMode::Manual,
+            Some(mjpg_format(1920, 1080, 9)),
+        )
+        .await;
+        assert_eq!(
+            wait_for_rx_command(&normfs, b"unmatched-1").await.r#type(),
+            RxEnvelopeType::EtCommandRejected
+        );
+
+        driver.set_cameras(&[]);
+        wait_for_rx_count(
+            &normfs,
+            |e| {
+                e.r#type() == RxEnvelopeType::EtDeviceDisconnected
+                    && e.camera.as_ref().is_some_and(|c| c.unique_id == "cam-a")
+            },
+            2,
+        )
+        .await;
+
+        // Replug and re-enable with Auto -> captures again.
+        driver.set_cameras(&["cam-a"]);
+        wait_for_rx_count(
+            &normfs,
+            |e| {
+                e.r#type() == RxEnvelopeType::EtDeviceConnected
+                    && e.camera.as_ref().is_some_and(|c| c.unique_id == "cam-a")
+            },
+            3,
+        )
+        .await;
+        send_format_command_with_id(
+            &normfs,
+            Bytes::from_static(b"recover-auto"),
+            "cam-a",
+            SetFormatMode::Auto,
+            None,
+        )
+        .await;
+        assert_eq!(
+            wait_for_rx_command(&normfs, b"recover-auto").await.r#type(),
+            RxEnvelopeType::EtCommandSuccess
+        );
+
+        manager.stop().await;
+        normfs.close().await.unwrap();
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[tokio::test]
+    async fn disabled_camera_is_refreshed_on_usbvideo_rx_past_tail_window() {
+        let (driver, _formats_polled_rx, mut sessions_rx) = FakeDriver::new(&["cam-a", "cam-b"]);
+        let (dir, normfs, _registry, manager) = test_manager("rx-refresh", driver).await;
+
+        let _ = tokio::time::timeout(Duration::from_secs(5), sessions_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+        let _ = tokio::time::timeout(Duration::from_secs(5), sessions_rx.recv())
+            .await
+            .unwrap()
+            .unwrap();
+
+        // Disable cam-a.
+        send_format_command_with_id(
+            &normfs,
+            Bytes::from_static(b"disable-a"),
+            "cam-a",
+            SetFormatMode::None,
+            None,
+        )
+        .await;
+        assert_eq!(
+            wait_for_rx_command(&normfs, b"disable-a").await.r#type(),
+            RxEnvelopeType::EtCommandSuccess
+        );
+
+        // Generate 300 unrelated events on usbvideo/rx (past cockpit's 256-entry tail).
+        for i in 0..300u32 {
+            let id = format!("noise-{i}");
+            send_format_command_with_id(
+                &normfs,
+                Bytes::from(id.into_bytes()),
+                "unknown-cam",
+                SetFormatMode::Auto,
+                None,
+            )
+            .await;
+        }
+        assert_eq!(
+            wait_for_rx_command(&normfs, b"noise-299").await.r#type(),
+            RxEnvelopeType::EtCommandRejected
+        );
+
+        let rx_queue = normfs.resolve(RX_QUEUE_ID);
+        let all = read_envelopes(&normfs, &rx_queue).await;
+        assert!(all.len() > 300);
+        let tail = &all[all.len() - 256..];
+        let expected_queue_a = normfs
+            .resolve(&USBVideoManager::<FakeDriver>::generate_queue_id("cam-a"))
+            .to_string();
+        assert!(
+            tail.iter().any(|e| {
+                e.r#type() == RxEnvelopeType::EtDeviceDisabled
+                    && e.camera.as_ref().is_some_and(|c| c.unique_id == "cam-a")
+                    && e.queue_id == expected_queue_a
+                    && e.formats.len() == 2
+            }),
+            "disabled cam-a must remain present in the newest 256 entries of usbvideo/rx"
+        );
+
+        manager.stop().await;
         normfs.close().await.unwrap();
         std::fs::remove_dir_all(dir).unwrap();
     }

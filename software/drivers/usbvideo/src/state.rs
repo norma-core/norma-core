@@ -24,6 +24,12 @@ fn should_keep(count: u64, frame_skip: u32) -> bool {
     count.is_multiple_of(frame_skip as u64 + 1)
 }
 
+/// Re-emit a connected or disabled camera's state on `usbvideo/rx` once this
+/// many events have been published since that camera's last `usbvideo/rx`
+/// event. Keeps silent (e.g. disabled) cameras within a client's tail window
+/// (`EVENTS_READ = 256`) and on recent pages without generating idle traffic.
+pub(crate) const RX_STATE_REFRESH_INTERVAL: u64 = 64;
+
 pub struct StateTracker<T: StationEngine> {
     normfs: Arc<NormFS>,
     station_engine: Arc<T>,
@@ -31,6 +37,8 @@ pub struct StateTracker<T: StationEngine> {
     inference_states_queue_id: normfs::QueueId,
     /// Shared control/results queue (`usbvideo/rx`), when opened by the manager.
     rx_queue_id: Mutex<Option<normfs::QueueId>>,
+    /// Latest known `usbvideo/rx` state per camera for periodic refresh.
+    rx_mirror: Mutex<RxMirrorState>,
     /// Cameras currently discovered and managed by a task, keyed by `Camera::unique_id`.
     known_cameras: Mutex<HashSet<String>>,
     /// Per-camera frame counters, keyed by `Camera::unique_id`.
@@ -55,6 +63,27 @@ struct CameraEncoder {
     session: Option<(u64, normfs::FileRoom)>,
     // The file the chain's keyframe is in, which its deltas have to join.
     chain_file: Option<normfs::FileRoom>,
+}
+
+#[derive(Default)]
+struct RxMirrorState {
+    seq: u64,
+    cameras: HashMap<String, RxCameraMirror>,
+}
+
+struct RxCameraMirror {
+    camera: Camera,
+    queue_id: String,
+    kind: RxCameraMirrorKind,
+    last_seq: u64,
+}
+
+#[derive(Clone)]
+enum RxCameraMirrorKind {
+    Connected,
+    Recording(CameraFormat),
+    Disabled,
+    Stopped,
 }
 
 #[derive(Clone)]
@@ -87,6 +116,7 @@ impl<T: StationEngine> StateTracker<T> {
             config,
             inference_states_queue_id,
             rx_queue_id: Mutex::new(None),
+            rx_mirror: Mutex::new(RxMirrorState::default()),
             known_cameras: Mutex::new(HashSet::new()),
             frame_counters: Mutex::new(HashMap::new()),
             format_control: Mutex::new(FormatControlState::default()),
@@ -108,32 +138,230 @@ impl<T: StationEngine> StateTracker<T> {
 
     pub fn mark_camera_gone(&self, camera_unique_id: &str) {
         self.known_cameras.lock().remove(camera_unique_id);
+        self.rx_mirror.lock().cameras.remove(camera_unique_id);
     }
 
     pub fn is_camera_known(&self, camera_unique_id: &str) -> bool {
         self.known_cameras.lock().contains(camera_unique_id)
     }
 
+    fn record_rx_and_collect_refreshes(&self, envelope: &RxEnvelope) -> Vec<RxEnvelope> {
+        let stale: Vec<(Camera, String, RxCameraMirrorKind)> = {
+            let mut mirror = self.rx_mirror.lock();
+            mirror.seq = mirror.seq.wrapping_add(1);
+            let seq = mirror.seq;
+
+            if let Some(camera) = envelope.camera.as_ref()
+                && !camera.unique_id.is_empty()
+            {
+                let uid = camera.unique_id.as_str();
+                match envelope.r#type() {
+                    RxEnvelopeType::EtDeviceDisconnected => {
+                        mirror.cameras.remove(uid);
+                    }
+                    RxEnvelopeType::EtDeviceConnected => {
+                        mirror.cameras.insert(
+                            uid.to_string(),
+                            RxCameraMirror {
+                                camera: camera.clone(),
+                                queue_id: envelope.queue_id.clone(),
+                                kind: RxCameraMirrorKind::Connected,
+                                last_seq: seq,
+                            },
+                        );
+                    }
+                    RxEnvelopeType::EtDeviceRecordingStart => {
+                        if let Some(format) = envelope.formats.first().cloned() {
+                            mirror.cameras.insert(
+                                uid.to_string(),
+                                RxCameraMirror {
+                                    camera: camera.clone(),
+                                    queue_id: envelope.queue_id.clone(),
+                                    kind: RxCameraMirrorKind::Recording(format),
+                                    last_seq: seq,
+                                },
+                            );
+                        }
+                    }
+                    RxEnvelopeType::EtDeviceRecordingEnd => {
+                        mirror.cameras.insert(
+                            uid.to_string(),
+                            RxCameraMirror {
+                                camera: camera.clone(),
+                                queue_id: envelope.queue_id.clone(),
+                                kind: RxCameraMirrorKind::Stopped,
+                                last_seq: seq,
+                            },
+                        );
+                    }
+                    RxEnvelopeType::EtDeviceDisabled => {
+                        mirror.cameras.insert(
+                            uid.to_string(),
+                            RxCameraMirror {
+                                camera: camera.clone(),
+                                queue_id: envelope.queue_id.clone(),
+                                kind: RxCameraMirrorKind::Disabled,
+                                last_seq: seq,
+                            },
+                        );
+                    }
+                    RxEnvelopeType::EtCommandSuccess
+                    | RxEnvelopeType::EtCommandRejected
+                    | RxEnvelopeType::EtCommandFailed => {
+                        if let Some(entry) = mirror.cameras.get_mut(uid) {
+                            entry.last_seq = seq;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+
+            let mut due = Vec::new();
+            for entry in mirror.cameras.values_mut() {
+                if seq.saturating_sub(entry.last_seq) >= RX_STATE_REFRESH_INTERVAL {
+                    due.push((
+                        entry.camera.clone(),
+                        entry.queue_id.clone(),
+                        entry.kind.clone(),
+                    ));
+                    entry.last_seq = seq;
+                }
+            }
+            if !due.is_empty() {
+                let extra: u64 = due
+                    .iter()
+                    .map(|(_, _, kind)| match kind {
+                        RxCameraMirrorKind::Recording(_) | RxCameraMirrorKind::Stopped => 2,
+                        RxCameraMirrorKind::Connected | RxCameraMirrorKind::Disabled => 1,
+                    })
+                    .sum();
+                mirror.seq = mirror.seq.wrapping_add(extra);
+                let after = mirror.seq;
+                for (cam, _, _) in &due {
+                    if let Some(entry) = mirror.cameras.get_mut(&cam.unique_id) {
+                        entry.last_seq = after;
+                    }
+                }
+            }
+            due
+        };
+
+        if stale.is_empty() {
+            return Vec::new();
+        }
+
+        let inference_ptr = self.get_last_inference_id_bytes();
+        let make = |kind: RxEnvelopeType,
+                    camera: &Camera,
+                    queue_id: &str,
+                    formats: Vec<CameraFormat>| RxEnvelope {
+            r#type: kind as i32,
+            camera: Some(camera.clone()),
+            formats,
+            error: String::new(),
+            frames: None,
+            last_inference_queue_ptr: inference_ptr.clone(),
+            command: None,
+            session_ptr: Bytes::new(),
+            queue_id: queue_id.to_string(),
+            stamp: Some(FrameStamp {
+                monotonic_stamp_ns: normfs_time::monotonic_stamp_ns(),
+                local_stamp_ns: normfs_time::local_stamp_ns(),
+                app_start_id: normfs_time::app_start_id(),
+                index: 0,
+            }),
+        };
+
+        let mut out = Vec::with_capacity(stale.len() * 2);
+        for (camera, queue_id, kind) in stale {
+            let offered = self.camera_formats(&camera.unique_id);
+            match kind {
+                RxCameraMirrorKind::Disabled => {
+                    out.push(make(
+                        RxEnvelopeType::EtDeviceDisabled,
+                        &camera,
+                        &queue_id,
+                        offered,
+                    ));
+                }
+                RxCameraMirrorKind::Connected => {
+                    out.push(make(
+                        RxEnvelopeType::EtDeviceConnected,
+                        &camera,
+                        &queue_id,
+                        offered,
+                    ));
+                }
+                RxCameraMirrorKind::Stopped => {
+                    out.push(make(
+                        RxEnvelopeType::EtDeviceConnected,
+                        &camera,
+                        &queue_id,
+                        offered,
+                    ));
+                    out.push(make(
+                        RxEnvelopeType::EtDeviceRecordingEnd,
+                        &camera,
+                        &queue_id,
+                        Vec::new(),
+                    ));
+                }
+                RxCameraMirrorKind::Recording(format) => {
+                    out.push(make(
+                        RxEnvelopeType::EtDeviceConnected,
+                        &camera,
+                        &queue_id,
+                        offered,
+                    ));
+                    out.push(make(
+                        RxEnvelopeType::EtDeviceRecordingStart,
+                        &camera,
+                        &queue_id,
+                        vec![format],
+                    ));
+                }
+            }
+        }
+        out
+    }
+
     pub async fn send_rx(&self, envelope: RxEnvelope) {
         let Some(queue_id) = self.rx_queue_id.lock().clone() else {
             return;
         };
+        let refreshes = self.record_rx_and_collect_refreshes(&envelope);
         if let Err(e) = self.send_envelope(&queue_id, envelope).await {
             error!("Failed to publish USB video RX event: {}", e);
+        }
+        for refresh in refreshes {
+            if let Err(e) = self.send_envelope(&queue_id, refresh).await {
+                error!("Failed to publish USB video RX refresh event: {}", e);
+            }
         }
     }
 
     /// Non-blocking publish to `usbvideo/rx`, safe from callbacks and capture threads.
-    pub fn send_rx_nonblocking(&self, envelope: &RxEnvelope) {
+    pub fn send_rx_nonblocking(&self, envelope: &RxEnvelope) -> Result<(), normfs::Error> {
         let Some(queue_id) = self.rx_queue_id.lock().clone() else {
-            return;
+            return Ok(());
         };
         let mut buf = BytesMut::new();
         envelope.encode(&mut buf).unwrap();
-        if let Err(e) = try_enqueue_with(&self.normfs, &queue_id, buf.freeze(), Backpressure::Keep)
-        {
+        let result = try_enqueue_with(&self.normfs, &queue_id, buf.freeze(), Backpressure::Keep);
+        if let Err(ref e) = result {
             error!("Failed to publish USB video RX event: {}", e);
+            return result;
         }
+        for refresh in self.record_rx_and_collect_refreshes(envelope) {
+            let mut rbuf = BytesMut::new();
+            refresh.encode(&mut rbuf).unwrap();
+            if let Err(e) =
+                try_enqueue_with(&self.normfs, &queue_id, rbuf.freeze(), Backpressure::Keep)
+            {
+                error!("Failed to publish USB video RX refresh event: {}", e);
+            }
+        }
+        Ok(())
     }
 
     pub fn resolve_queue_id(&self, queue_id: &str) -> normfs::QueueId {
@@ -262,11 +490,11 @@ impl<T: StationEngine> StateTracker<T> {
         let envelope = RxEnvelope {
             r#type: RxEnvelopeType::EtCommandSuccess as i32,
             camera: Some(camera.clone()),
-            formats: pending.active_format.into_iter().collect(),
+            formats: pending.active_format.clone().into_iter().collect(),
             error: String::new(),
             frames: None,
             last_inference_queue_ptr: self.get_last_inference_id_bytes(),
-            command: Some(pending.envelope),
+            command: Some(pending.envelope.clone()),
             session_ptr: Bytes::new(),
             queue_id: queue_id.to_string(),
             stamp: Some(FrameStamp {
@@ -276,7 +504,18 @@ impl<T: StationEngine> StateTracker<T> {
                 index: 0,
             }),
         };
-        self.send_rx_nonblocking(&envelope);
+        if matches!(
+            self.send_rx_nonblocking(&envelope),
+            Err(normfs::Error::WouldBlock)
+        ) {
+            let mut state = self.format_control.lock();
+            if state.revisions.get(&camera.unique_id).copied().unwrap_or(0) == format_revision {
+                state
+                    .pending_commands
+                    .entry(camera.unique_id.clone())
+                    .or_insert(pending);
+            }
+        }
     }
 
     #[cfg(all(target_os = "linux", feature = "libuvc", feature = "v4l2"))]
