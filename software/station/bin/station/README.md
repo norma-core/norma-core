@@ -167,7 +167,7 @@ asyncio.run(main())
 |----------|-------------|--------|
 | **Operating Systems** | macOS | ✅ Supported |
 |  | Linux | ✅ Supported |
-|  | Windows | 📋 Planned |
+|  | Windows | ✅ Supported |
 |  | FreeBSD | 📋 Planned |
 | **Robots & Actuators** | [SO-101 arm / ST3215 arms](../../../drivers/st3215) | ✅ Supported |
 |  | [ElRobot](../../../../hardware/elrobot/) | ✅ Supported |
