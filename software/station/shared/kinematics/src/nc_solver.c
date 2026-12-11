@@ -2416,9 +2416,15 @@ static double solve_trial_entry(double q, double step, double lower, double uppe
 */
 static void solve_trial(const nc_model *m, nc_ik_workspace *w) {
     uint32_t i;
+    /* The operand ranges are proved once, before any store; the loop carries
+     * only that q and step are unchanged, which keeps each check small. */
+    /*@ assert trial_entry_ranges: \forall integer j; 0 <= j < m->count ==>
+            -1e6 <= w->q[j] <= 1e6 && -1e6 <= w->step[j] <= 1e6; */
     /*@ loop invariant 0 <= i <= m->count;
         loop invariant trial_prefix: \initialized(w->trial+(0..i-1)) &&
             control_q_limits(m,w->trial+0,i);
+        loop invariant trial_inputs_kept: \forall integer j; 0 <= j < m->count ==>
+            w->q[j] == \at(w->q[j],Pre) && w->step[j] == \at(w->step[j],Pre);
         loop assigns i,w->trial[0..m->count-1];
         loop variant m->count-i; */
     for (i = 0; i < m->count; i++) {
