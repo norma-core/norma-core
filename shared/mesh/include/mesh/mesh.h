@@ -1697,6 +1697,16 @@ mesh_status mesh_session_install(mesh_session *s, const uint8_t *sid,
     ensures s->activated == \old(s->activated); */
 void mesh_session_tick(mesh_session *s, uint64_t now);
 
+/* Wipes every current, candidate and previous session slot while preserving
+   the highest activated sequence number so old handshakes cannot replay. */
+/*@ requires mesh_session_valid(s);
+    assigns *s;
+    ensures mesh_session_valid(s);
+    ensures s->current == 3 && s->candidate == 3 && s->previous == 3 &&
+      s->local_is_a == \old(s->local_is_a) &&
+      s->activated == \old(s->activated); */
+void mesh_session_close(mesh_session *s);
+
 /* Side A: 1 when a new handshake should be started: there is no current
    session, or it has reached its soft age or record count. */
 /*@ requires mesh_session_valid(s);
@@ -1790,6 +1800,7 @@ mesh_status mesh_session_open(mesh_session *s, mesh_aggregate *aggregate,
 #define MESH_READY_WAIT_MS 250u
 #define MESH_PATH_MS 3000u        /* validation of a post-handshake route */
 #define MESH_PATH_WAIT_MS 250u    /* first wait before PATH_CHALLENGE resend */
+#define MESH_REKEY_WAIT_MS 1000u  /* first wait before REKEY_REQUEST resend */
 
 typedef struct {
     uint8_t node_id[MESH_ID_SIZE];
@@ -1829,9 +1840,11 @@ typedef struct {
     uint8_t out_index;  /* next fragment of it; out_count when all are sent */
     uint8_t out_count;
     uint8_t ack_due;
-    uint8_t probing;      /* 1 while a PATH_CHALLENGE is live on probe_path */
-    uint8_t response_due; /* 1 when a PATH_RESPONSE is owed on response_path */
-    uint8_t tx_route;     /* route selected by the last mesh_link_poll */
+    uint8_t probing;          /* 1 while a PATH_CHALLENGE is live on probe_path */
+    uint8_t response_due;     /* 1 when a PATH_RESPONSE is owed on response_path */
+    uint8_t tx_route;         /* route selected by the last mesh_link_poll */
+    uint8_t rekey_requested;  /* side A: peer sent REKEY_REQUEST on current */
+    uint8_t rekey_req_active; /* side B: bounded REKEY_REQUEST schedule active */
     uint8_t seed[MESH_SEED_SIZE];
     uint8_t peer_pk[MESH_PK_SIZE];
     uint8_t out_commitment[MESH_HASH_SIZE];
@@ -1857,6 +1870,7 @@ typedef struct {
     mesh_retry timer;
     mesh_retry ready;
     mesh_retry probe;
+    mesh_retry rekey_req;
     mesh_assembly in;
     mesh_session session;
     mesh_initiator init;
@@ -1869,7 +1883,7 @@ typedef struct {
       l->out_index <= l->out_count <= 8 && l->ack_due <= 1 &&
       l->path_len <= MESH_PATH_MAX_SIZE &&
       mesh_retry_valid(&l->timer) && mesh_retry_valid(&l->ready) &&
-      mesh_retry_valid(&l->probe) &&
+      mesh_retry_valid(&l->probe) && mesh_retry_valid(&l->rekey_req) &&
       mesh_assembly_valid(&l->in) && mesh_session_valid(&l->session); */
 
 /* The link keeps its own copy of the signing seed. `floor` is side B's
@@ -1984,6 +1998,7 @@ mesh_status mesh_link_probe_path(mesh_link *l, const uint8_t *path,
 #define MESH_LINK_CONNECTED 2u /* a new session is in use */
 #define MESH_LINK_FLOOR 3u     /* side B: store l->floor durably before the next poll */
 #define MESH_LINK_MIGRATED 4u  /* active_path changed after PATH_RESPONSE */
+#define MESH_LINK_CLOSED 5u    /* peer closed the current session; pt[0] holds reason */
 
 /* Handles one datagram that arrived on `path` (see mesh_path_encode).
    `reply` receives at most one datagram to send straight back to the
@@ -2035,7 +2050,7 @@ mesh_status mesh_link_probe_path(mesh_link *l, const uint8_t *path,
     ensures mesh_node_valid(n) && mesh_link_valid(l);
     ensures \result == MESH_OK || \result == MESH_REJECT;
     ensures *reply_len == 0 || *reply_len == 160;
-    ensures *event <= 4 && *pt_len <= cap; */
+    ensures *event <= 5 && *pt_len <= cap; */
 mesh_status mesh_link_receive(mesh_node *n, mesh_link *l, const uint8_t *d,
                               uint32_t len, const uint8_t *path,
                               uint32_t path_len, uint8_t *pt, uint32_t cap,
@@ -2061,6 +2076,25 @@ mesh_status mesh_link_receive(mesh_node *n, mesh_link *l, const uint8_t *d,
 mesh_status mesh_link_send(mesh_link *l, uint8_t *out, uint32_t cap,
                            uint32_t *written, const uint8_t *pt,
                            uint32_t pt_len, uint64_t now);
+
+/* Seals a 1-byte CLOSE record on the current session and tears down every
+   session slot, pending attempt and path state on this link (preserving
+   the highest activated sequence and side B's sequence floor). Send the
+   resulting datagram on the route read beforehand via mesh_link_route. */
+/*@ requires mesh_link_valid(l);
+    requires \valid(out + (0 .. cap - 1));
+    requires \valid(written);
+    requires \separated(l, out + (0 .. cap - 1));
+    requires \separated(l, written);
+    requires \separated(out + (0 .. cap - 1), written);
+    assigns *l, out[0 .. cap - 1], *written;
+    ensures mesh_link_valid(l);
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures \result == MESH_OK ==>
+      *written == MESH_RECORD_OVERHEAD + 1 && *written <= cap &&
+      l->phase == 0 && l->session.current == 3; */
+mesh_status mesh_link_close(mesh_link *l, uint8_t reason, uint8_t *out,
+                            uint32_t cap, uint32_t *written, uint64_t now);
 
 /* ------------------------------------------------------------ many peers */
 
@@ -2249,7 +2283,7 @@ mesh_status mesh_link_accept_m1(mesh_node *n, mesh_link *l, const uint8_t *m1,
     ensures \result == MESH_OK || \result == MESH_REJECT;
     ensures *which == MESH_NO_LINK || *which < count;
     ensures *reply_len == 0 || *reply_len == 160;
-    ensures *event <= 4 && *pt_len <= cap;
+    ensures *event <= 5 && *pt_len <= cap;
     ensures *event != MESH_LINK_NONE ==> *which < count; */
 mesh_status mesh_hub_receive(mesh_node *n, mesh_link *links, uint32_t count,
                              mesh_entry *pool, uint32_t pool_count,

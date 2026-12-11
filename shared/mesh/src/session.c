@@ -444,6 +444,19 @@ void mesh_session_tick(mesh_session *s, uint64_t now)
     }
 }
 
+void mesh_session_close(mesh_session *s)
+{
+    mesh_slot_reset(&s->slot[0]);
+    mesh_slot_reset(&s->slot[1]);
+    mesh_slot_reset(&s->slot[2]);
+    s->current = MESH_NO_SLOT;
+    s->candidate = MESH_NO_SLOT;
+    s->previous = MESH_NO_SLOT;
+    s->ready_left = 0;
+    s->ready_sent = 0;
+    s->confirmed = 0;
+}
+
 int mesh_session_rekey_due(const mesh_session *s, uint64_t now)
 {
     const mesh_slot *t;

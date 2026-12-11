@@ -84,7 +84,7 @@ Nothing depends on NormFS for signing.
 | Retransmission | Cached answer for an exact copy of an answered flight, at most three times; a send timer with doubling waits under a fixed deadline; wiping an attempt |
 | Keys | `K(secret,label,context)` on HKDF-SHA-384, per-direction record keys and IVs |
 | Sealed records | Seal and open with ChaCha20-Poly1305 over the record header |
-| Link | One peer end to end: the pending attempt, one reassembly, the timers, active/probed routes (`PATH_CHALLENGE` / `PATH_RESPONSE`) and the sessions, driven by `mesh_link_receive` and `mesh_link_poll` / `mesh_link_poll_to` |
+| Link | One peer end to end: the pending attempt, one reassembly, the timers, active/probed routes (`PATH_CHALLENGE` / `PATH_RESPONSE`), side-B `REKEY_REQUEST` signalling, authenticated `CLOSE` teardown (`mesh_link_close` / `MESH_LINK_CLOSED`), and the sessions, driven by `mesh_link_receive` and `mesh_link_poll` / `mesh_link_poll_to` |
 | Hub | Several peers on one socket: dispatch by session id, route and association, and a per-route pool of M1 reassemblies (`mesh_hub_receive`) |
 | Relay & discovery | Untrusted `"MRY\0"` UDP relay and reflexive endpoint discovery (`mesh_relay_receive`): cookie-gated circuit bindings capped per client IP, candidate circuit and reflexive address discovery, and `24`-byte packet forwarding within `1,200` bytes |
 | Session | Current, candidate and previous sessions; READY activation; rekey with a grace period; deadlines and budgets |
@@ -156,7 +156,11 @@ validation: canonical route decode round-trips and tamper checks, off-path
 reflection resistance, live-probe non-eviction under spoofed floods, delayed
 packet anti-rollback watermarks, previous-session isolation, spoofed-source
 `READY` resistance, proactive `mesh_link_probe_path` migration, and rekeying
-over a migrated route.
+over a migrated route. For link controls: side-B soft-limit `REKEY_REQUEST`
+triggering side-A `mesh_link_connect_due` with a four-send retry cap,
+previous-session isolation for `REKEY_REQUEST` and `CLOSE`, and authenticated
+bidirectional `CLOSE` teardown preserving `activated` and side-B's sequence
+floor.
 
 **Demo (`make demo`).** First, three processes on the loopback interface
 generate keys, connect all three pairs over unconnected UDP sockets via

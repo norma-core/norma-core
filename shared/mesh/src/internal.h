@@ -53,7 +53,8 @@ mesh_status mesh_link_step(mesh_node *n, mesh_link *l, const uint8_t *d,
     ensures mesh_node_valid(n) && mesh_link_valid(l);
     ensures \result == MESH_OK || \result == MESH_REJECT;
     ensures *event == \old(*event) || *event == MESH_LINK_DATA ||
-      *event == MESH_LINK_CONNECTED || *event == MESH_LINK_MIGRATED;
+      *event == MESH_LINK_CONNECTED || *event == MESH_LINK_MIGRATED ||
+      *event == MESH_LINK_CLOSED;
     ensures *pt_len == \old(*pt_len) || *pt_len <= cap; */
 mesh_status mesh_link_record(mesh_node *n, mesh_link *l, const uint8_t *d,
                              uint32_t len, const uint8_t *path,

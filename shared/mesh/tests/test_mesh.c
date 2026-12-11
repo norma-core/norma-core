@@ -2349,6 +2349,248 @@ static void test_relay(void)
     }
 }
 
+/* R1 link control records: side B soft-limit REKEY_REQUEST triggering side A
+   mesh_link_connect_due, bounded resends, previous-session isolation for
+   REKEY_REQUEST and CLOSE, and authenticated CLOSE teardown both ways with
+   replay and sequence-rollback protection. */
+static void test_link_controls(void)
+{
+    static mesh_link la, lb;
+    static mesh_entry pool_a[2], pool_b[2];
+    static uint8_t pk1[MESH_PK_SIZE], pk2[MESH_PK_SIZE];
+    mesh_node na, nb;
+    mesh_pair one;
+    const uint8_t *seed_a, *seed_b, *pk_a, *pk_b;
+    uint8_t seed1[32], seed2[32], boot_a[32], boot_b[32], sid_a[16], sid_b[16];
+    uint8_t addr_a[4] = {10, 4, 0, 1}, addr_b[4] = {10, 4, 0, 2};
+    uint8_t pab[MESH_PATH_MAX_SIZE], pba[MESH_PATH_MAX_SIZE], tx[MESH_PATH_MAX_SIZE];
+    uint8_t out[MESH_UDP_CAP], rekey_pkt[MESH_UDP_CAP], old_close[MESH_UDP_CAP];
+    uint8_t old_rekey[MESH_UDP_CAP], close_pkt[MESH_UDP_CAP];
+    uint8_t pt[MESH_RECORD_MAX_PLAINTEXT], reply[160];
+    uint8_t data[20] = {1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 6, 0, 1, 'a', 'l', 'i', 'v', 'e', '!'};
+    uint8_t event = 0;
+    uint32_t lab = 0, lba = 0, tx_len = 0, n = 0, rekey_len = 0;
+    uint32_t old_close_len = 0, old_rekey_len = 0, close_len = 0;
+    uint32_t pt_len = 0, reply_len = 0, which = 0;
+    uint64_t now = 10000;
+
+    fill(seed1, 32, 91); fill(seed2, 32, 92);
+    fill(boot_a, 32, 93); fill(boot_b, 32, 94);
+    fill(sid_a, 16, 95); fill(sid_b, 16, 96);
+    CHECK(mesh_crypto_sign_public_key(pk1, seed1) == MESH_OK);
+    CHECK(mesh_crypto_sign_public_key(pk2, seed2) == MESH_OK);
+    CHECK(mesh_pair_init(&one, pk1, pk2) == MESH_OK);
+    if (one.local_is_a) {
+        seed_a = seed1; pk_a = pk1; seed_b = seed2; pk_b = pk2;
+    } else {
+        seed_a = seed2; pk_a = pk2; seed_b = seed1; pk_b = pk1;
+    }
+    mesh_node_init(&na, pk_a, boot_a, 64, 1, 1000, now);
+    mesh_node_init(&nb, pk_b, boot_b, 64, 1, 1000, now);
+    CHECK(mesh_link_init(&la, seed_a, pk_a, pk_b, 1) == MESH_OK);
+    CHECK(mesh_link_init(&lb, seed_b, pk_b, pk_a, 1) == MESH_OK);
+    mesh_pool_init(pool_a, 2);
+    mesh_pool_init(pool_b, 2);
+    CHECK(mesh_path_encode(pab, &lab, sid_a, 1, 4, addr_a, 50001, addr_b, 50002,
+                           NULL, 0) == MESH_OK);
+    CHECK(mesh_path_encode(pba, &lba, sid_b, 1, 4, addr_b, 50002, addr_a, 50001,
+                           NULL, 0) == MESH_OK);
+
+    /* Close fails when no current session exists. */
+    CHECK(mesh_link_close(&la, 1, close_pkt, sizeof close_pkt, &close_len, now) == MESH_REJECT);
+
+    /* Establish session seq=1 and settle READY / READY_ACK. */
+    CHECK(mesh_link_connect(&la, 1, pab, lab, now) == MESH_OK);
+    for (int step = 0; step < 32; step++) {
+        int moved = 0;
+        while (mesh_link_poll_to(&la, out, &n, tx, &tx_len, now) == MESH_OK) {
+            moved = 1;
+            if (mesh_hub_receive(&nb, &lb, 1, pool_b, 2, 2, out, n, pba, lba,
+                                 pt, sizeof pt, &pt_len, reply, &reply_len,
+                                 &event, &which, now) == MESH_OK && reply_len) {
+                (void)mesh_hub_receive(&na, &la, 1, pool_a, 2, 2, reply, reply_len,
+                                       pab, lab, pt, sizeof pt, &pt_len, reply,
+                                       &reply_len, &event, &which, now);
+            }
+        }
+        while (mesh_link_poll_to(&lb, out, &n, tx, &tx_len, now) == MESH_OK) {
+            moved = 1;
+            (void)mesh_hub_receive(&na, &la, 1, pool_a, 2, 2, out, n, pab, lab,
+                                   pt, sizeof pt, &pt_len, reply, &reply_len,
+                                   &event, &which, now);
+        }
+        if (!moved) break;
+    }
+    CHECK(la.session.current < MESH_NO_SLOT && lb.session.current < MESH_NO_SLOT);
+    CHECK(la.session.confirmed == 1);
+    CHECK(mesh_link_connect_due(&la, now) == 0);
+    /* Neither side polls anything before soft limits. */
+    CHECK(mesh_link_poll_to(&lb, out, &n, tx, &tx_len, now + 100) == MESH_REJECT);
+
+    /* Trigger side B's soft record threshold while side A is still fresh. */
+    lb.session.slot[lb.session.current].send.next = MESH_SESSION_SOFT_RECORDS;
+    {
+        int sent_rekeys = 0;
+        uint64_t t = now + 200;
+        for (int i = 0; i < 20; i++, t += 1000) {
+            if (mesh_link_poll_to(&lb, out, &n, tx, &tx_len, t) == MESH_OK) {
+                CHECK(n == MESH_RECORD_OVERHEAD);
+                CHECK(out[4] == MESH_KIND_RECORD &&
+                      out[5] == MESH_RECORD_REKEY_REQUEST && out[6] == 1);
+                CHECK(tx_len == lba && memcmp(tx, pba, lba) == 0);
+                if (sent_rekeys == 0) {
+                    memcpy(rekey_pkt, out, n);
+                    rekey_len = n;
+                }
+                sent_rekeys++;
+            }
+        }
+        /* Bounded resend schedule: exactly MESH_RETRY_MAX (4) sends. */
+        CHECK(sent_rekeys == 4);
+    }
+
+    /* Pre-seal CLOSE and REKEY_REQUEST on session 1 (fresh record numbers
+       above rekey_pkt) so we can verify they are ignored once session 1
+       retires to previous after rekey. */
+    {
+        uint8_t reason = 99;
+        uint8_t none[1] = {0};
+        CHECK(mesh_session_seal(&lb.session, old_close, sizeof old_close,
+                                &old_close_len, MESH_RECORD_CLOSE, &reason, 1,
+                                now + 220) == MESH_OK);
+        CHECK(mesh_session_seal(&lb.session, old_rekey, sizeof old_rekey,
+                                &old_rekey_len, MESH_RECORD_REKEY_REQUEST, none, 0,
+                                now + 220) == MESH_OK);
+    }
+
+    /* Wrong direction REKEY_REQUEST (on side B) is refused. */
+    CHECK(mesh_link_receive(&nb, &lb, rekey_pkt, rekey_len, pba, lba, pt,
+                            sizeof pt, &pt_len, reply, &reply_len, &event,
+                            now + 250) == MESH_REJECT);
+
+    /* Delivering side B's REKEY_REQUEST to side A sets mesh_link_connect_due! */
+    CHECK(mesh_link_connect_due(&la, now + 250) == 0);
+    CHECK(mesh_hub_receive(&na, &la, 1, pool_a, 2, 2, rekey_pkt, rekey_len,
+                           pab, lab, pt, sizeof pt, &pt_len, reply, &reply_len,
+                           &event, &which, now + 250) == MESH_OK);
+    CHECK(which == 0 && event == MESH_LINK_NONE && pt_len == 0);
+    CHECK(mesh_link_connect_due(&la, now + 250) == 1);
+    /* Replay of the same REKEY_REQUEST is refused by the replay window. */
+    CHECK(mesh_hub_receive(&na, &la, 1, pool_a, 2, 2, rekey_pkt, rekey_len,
+                           pab, lab, pt, sizeof pt, &pt_len, reply, &reply_len,
+                           &event, &which, now + 260) == MESH_REJECT);
+
+    /* Side A starts rekey seq=2; rekey_requested clears immediately and new
+       session activates on both sides, clearing side B's rekey_req_active. */
+    now += 300;
+    CHECK(mesh_link_connect(&la, 2, pab, lab, now) == MESH_OK);
+    CHECK(la.rekey_requested == 0);
+    CHECK(mesh_link_connect_due(&la, now) == 0);
+    for (int step = 0; step < 32; step++) {
+        int moved = 0;
+        while (mesh_link_poll_to(&la, out, &n, tx, &tx_len, now) == MESH_OK) {
+            moved = 1;
+            if (mesh_hub_receive(&nb, &lb, 1, pool_b, 2, 2, out, n, pba, lba,
+                                 pt, sizeof pt, &pt_len, reply, &reply_len,
+                                 &event, &which, now) == MESH_OK && reply_len) {
+                (void)mesh_hub_receive(&na, &la, 1, pool_a, 2, 2, reply, reply_len,
+                                       pab, lab, pt, sizeof pt, &pt_len, reply,
+                                       &reply_len, &event, &which, now);
+            }
+        }
+        while (mesh_link_poll_to(&lb, out, &n, tx, &tx_len, now) == MESH_OK) {
+            moved = 1;
+            (void)mesh_hub_receive(&na, &la, 1, pool_a, 2, 2, out, n, pab, lab,
+                                   pt, sizeof pt, &pt_len, reply, &reply_len,
+                                   &event, &which, now);
+        }
+        if (!moved) break;
+    }
+    CHECK(la.session.activated == 2 && lb.session.activated == 2);
+    CHECK(la.session.previous < MESH_NO_SLOT);
+    CHECK(la.rekey_requested == 0 && lb.rekey_req_active == 0);
+    CHECK(mesh_link_connect_due(&la, now) == 0);
+
+    /* Stale CLOSE and REKEY_REQUEST from session 1 (now in previous) MUST NOT
+       close session 2 or request a rekey, and their plaintext is wiped. */
+    pt[0] = 0x55;
+    CHECK(mesh_hub_receive(&na, &la, 1, pool_a, 2, 2, old_close, old_close_len,
+                           pab, lab, pt, sizeof pt, &pt_len, reply, &reply_len,
+                           &event, &which, now + 10) == MESH_OK);
+    CHECK(event == MESH_LINK_NONE && pt_len == 0 && pt[0] == 0);
+    CHECK(la.session.current < MESH_NO_SLOT);
+    CHECK(mesh_hub_receive(&na, &la, 1, pool_a, 2, 2, old_rekey, old_rekey_len,
+                           pab, lab, pt, sizeof pt, &pt_len, reply, &reply_len,
+                           &event, &which, now + 20) == MESH_OK);
+    CHECK(event == MESH_LINK_NONE && mesh_link_connect_due(&la, now + 20) == 0);
+
+    /* Session 2 still exchanges DATA cleanly. */
+    CHECK(mesh_link_send(&la, out, sizeof out, &n, data, sizeof data, now + 30) == MESH_OK);
+    CHECK(mesh_hub_receive(&nb, &lb, 1, pool_b, 2, 2, out, n, pba, lba,
+                           pt, sizeof pt, &pt_len, reply, &reply_len,
+                           &event, &which, now + 30) == MESH_OK);
+    CHECK(event == MESH_LINK_DATA && pt_len == sizeof data &&
+          memcmp(pt, data, sizeof data) == 0);
+
+    /* Side A sends authenticated CLOSE (reason=42): wipes local session slots,
+       keeps activated==2, and side B tears down with MESH_LINK_CLOSED + reason. */
+    CHECK(mesh_link_close(&la, 42, close_pkt, sizeof close_pkt, &close_len,
+                          now + 40) == MESH_OK);
+    CHECK(close_len == MESH_RECORD_OVERHEAD + 1);
+    CHECK(la.session.current == MESH_NO_SLOT && la.session.previous == MESH_NO_SLOT);
+    CHECK(la.session.activated == 2);
+    CHECK(mesh_link_send(&la, out, sizeof out, &n, data, sizeof data, now + 40) == MESH_REJECT);
+    CHECK(mesh_link_route(&la, tx, &tx_len) == MESH_REJECT);
+
+    CHECK(mesh_hub_receive(&nb, &lb, 1, pool_b, 2, 2, close_pkt, close_len,
+                           pba, lba, pt, sizeof pt, &pt_len, reply, &reply_len,
+                           &event, &which, now + 45) == MESH_OK);
+    CHECK(which == 0 && event == MESH_LINK_CLOSED && pt_len == 1 && pt[0] == 42);
+    CHECK(lb.session.current == MESH_NO_SLOT && lb.session.previous == MESH_NO_SLOT);
+    CHECK(lb.session.activated == 2 && lb.floor >= 2);
+    CHECK(mesh_link_send(&lb, out, sizeof out, &n, data, sizeof data, now + 45) == MESH_REJECT);
+    /* Replaying CLOSE is refused. */
+    CHECK(mesh_hub_receive(&nb, &lb, 1, pool_b, 2, 2, close_pkt, close_len,
+                           pba, lba, pt, sizeof pt, &pt_len, reply, &reply_len,
+                           &event, &which, now + 46) == MESH_REJECT);
+
+    /* Reconnect with seq=3 succeeds and side B can also CLOSE -> side A. */
+    now += 100;
+    CHECK(mesh_link_connect(&la, 3, pab, lab, now) == MESH_OK);
+    for (int step = 0; step < 32; step++) {
+        int moved = 0;
+        while (mesh_link_poll_to(&la, out, &n, tx, &tx_len, now) == MESH_OK) {
+            moved = 1;
+            if (mesh_hub_receive(&nb, &lb, 1, pool_b, 2, 2, out, n, pba, lba,
+                                 pt, sizeof pt, &pt_len, reply, &reply_len,
+                                 &event, &which, now) == MESH_OK && reply_len) {
+                (void)mesh_hub_receive(&na, &la, 1, pool_a, 2, 2, reply, reply_len,
+                                       pab, lab, pt, sizeof pt, &pt_len, reply,
+                                       &reply_len, &event, &which, now);
+            }
+        }
+        while (mesh_link_poll_to(&lb, out, &n, tx, &tx_len, now) == MESH_OK) {
+            moved = 1;
+            (void)mesh_hub_receive(&na, &la, 1, pool_a, 2, 2, out, n, pab, lab,
+                                   pt, sizeof pt, &pt_len, reply, &reply_len,
+                                   &event, &which, now);
+        }
+        if (!moved) break;
+    }
+    CHECK(la.session.activated == 3 && lb.session.activated == 3);
+    CHECK(mesh_link_close(&lb, 7, close_pkt, sizeof close_pkt, &close_len,
+                          now + 20) == MESH_OK);
+    CHECK(lb.session.current == MESH_NO_SLOT && lb.session.activated == 3);
+    CHECK(mesh_link_receive(&na, &la, close_pkt, close_len, pab, lab, pt,
+                            sizeof pt, &pt_len, reply, &reply_len, &event,
+                            now + 25) == MESH_OK);
+    CHECK(event == MESH_LINK_CLOSED && pt_len == 1 && pt[0] == 7);
+    CHECK(la.session.current == MESH_NO_SLOT && la.session.activated == 3);
+
+    mesh_link_wipe(&la);
+    mesh_link_wipe(&lb);
+}
+
 int main(void)
 {
     test_derive();
@@ -2363,6 +2605,7 @@ int main(void)
     test_hub();
     test_path_validation();
     test_relay();
+    test_link_controls();
     printf("%u checks passed\n", checks);
     return 0;
 }

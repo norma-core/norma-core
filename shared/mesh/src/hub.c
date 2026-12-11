@@ -482,7 +482,8 @@ static mesh_status mesh_hub_step(mesh_node *n, mesh_link *links, uint32_t count,
     ensures mesh_hub_valid(n, links, count, pool, pool_count);
     ensures \result == MESH_OK || \result == MESH_REJECT;
     ensures *event == \old(*event) || *event == MESH_LINK_DATA ||
-      *event == MESH_LINK_CONNECTED || *event == MESH_LINK_MIGRATED;
+      *event == MESH_LINK_CONNECTED || *event == MESH_LINK_MIGRATED ||
+      *event == MESH_LINK_CLOSED;
     ensures *pt_len == \old(*pt_len) || *pt_len <= cap; */
 static mesh_status mesh_hub_record(mesh_node *n, mesh_link *links,
         uint32_t count, mesh_entry *pool, uint32_t pool_count, uint32_t k,

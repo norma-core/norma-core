@@ -107,6 +107,15 @@ static mesh_status mesh_link_probe_due(mesh_link *l, uint64_t now)
     return mesh_retry_due(&l->probe, now);
 }
 
+/*@ requires mesh_link_valid(l);
+    assigns l->rekey_req;
+    ensures mesh_link_valid(l);
+    ensures \result == MESH_OK || \result == MESH_REJECT; */
+static mesh_status mesh_link_rekey_due(mesh_link *l, uint64_t now)
+{
+    return mesh_retry_due(&l->rekey_req, now);
+}
+
 /*@ requires mesh_link_valid(l) && v <= 1;
     assigns l->ack_due;
     ensures mesh_link_valid(l) && l->ack_due == v; */
@@ -121,6 +130,14 @@ static void mesh_link_owe_ack(mesh_link *l, uint8_t v)
 static void mesh_link_owe_response(mesh_link *l, uint8_t v)
 {
     l->response_due = v;
+}
+
+/*@ requires mesh_link_valid(l);
+    assigns l->rekey_requested;
+    ensures mesh_link_valid(l) && l->rekey_requested == 0; */
+static void mesh_link_clear_rekey(mesh_link *l)
+{
+    l->rekey_requested = 0;
 }
 
 /*@ requires mesh_link_valid(l) && route <= 4;
@@ -280,6 +297,8 @@ mesh_status mesh_link_init(mesh_link *l, const uint8_t *seed,
     mesh_copy(l->seed, seed, MESH_SEED_SIZE);
     mesh_copy(l->peer_pk, peer_pk, MESH_PK_SIZE);
     l->ack_due = 0;
+    l->rekey_requested = 0;
+    l->rekey_req_active = 0;
     l->path_len = 0;
     l->seq = 0;
     l->floor = floor;
@@ -290,6 +309,7 @@ mesh_status mesh_link_init(mesh_link *l, const uint8_t *seed,
     mesh_retry_start(&l->timer, 0, 1, 0);
     mesh_retry_start(&l->ready, 0, 1, 0);
     mesh_retry_start(&l->probe, 0, 1, 0);
+    mesh_retry_start(&l->rekey_req, 0, 1, 0);
     mesh_assembly_reset(&l->in);
     mesh_session_init(&l->session, l->local_is_a);
     l->phase = MESH_LINK_IDLE;
@@ -306,12 +326,45 @@ void mesh_link_wipe(mesh_link *l)
     mesh_crypto_wipe(l->seed, MESH_SEED_SIZE);
     mesh_session_init(&l->session, l->local_is_a);
     l->ack_due = 0;
+    l->rekey_requested = 0;
+    l->rekey_req_active = 0;
     l->path_len = 0;
     /*@ assert mesh_assembly_valid(&l->in) && mesh_link_valid(l); */
     mesh_crypto_wipe(l->probe_token, MESH_NONCE_SIZE);
     /*@ assert mesh_session_valid(&l->session) && mesh_assembly_valid(&l->in); */
     mesh_link_wipe_response_token(l);
     mesh_link_reset_paths(l);
+}
+
+/* Tears down every active/candidate/previous session, pending attempt and
+   path state while keeping identity keys, side B's sequence floor and
+   session.activated intact. */
+/*@ requires mesh_link_valid(l);
+    assigns *l;
+    ensures mesh_link_valid(l) && l->phase == 0 && l->session.current == 3; */
+static void mesh_link_teardown(mesh_link *l)
+{
+    mesh_link_abandon(l);
+    mesh_session_close(&l->session);
+    l->ack_due = 0;
+    l->rekey_requested = 0;
+    l->rekey_req_active = 0;
+    /*@ assert mesh_assembly_valid(&l->in) && mesh_link_valid(l); */
+    mesh_crypto_wipe(l->probe_token, MESH_NONCE_SIZE);
+    /*@ assert mesh_session_valid(&l->session) && mesh_assembly_valid(&l->in); */
+    mesh_link_wipe_response_token(l);
+    mesh_link_reset_paths(l);
+}
+
+/*@ requires mesh_node_valid(n) && mesh_link_valid(l) && \separated(n, l);
+    assigns *l;
+    ensures mesh_node_valid(n) && mesh_link_valid(l) &&
+      l->phase == 0 && l->session.current == 3; */
+static void mesh_link_teardown_beside(const mesh_node *n, mesh_link *l)
+{
+    mesh_link_teardown(l);
+    /*@ assert mesh_bucket_valid(&n->work) && mesh_aggregate_valid(&n->failures); */
+    (void)n;
 }
 
 /* Remembers the route of the pending attempt. */
@@ -513,6 +566,7 @@ mesh_status mesh_link_connect(mesh_link *l, uint64_t seq, const uint8_t *path,
     /*@ assert mesh_link_valid(l); */
     mesh_link_set_path(l, path, path_len);
     mesh_link_begin(l, seq, l->floor, MESH_LINK_PROBING, now);
+    mesh_link_clear_rekey(l);
     mesh_flight_commitment(l->out_commitment, 1, l->init.m1, MESH_M1_SIZE);
     mesh_retry_start(&l->timer, now, MESH_FLIGHT_WAIT_MS, l->deadline);
     /*@ assert mesh_session_valid(&l->session); */
@@ -525,6 +579,9 @@ int mesh_link_connect_due(const mesh_link *l, uint64_t now)
 {
     if (l->local_is_a != 1 || l->phase != MESH_LINK_IDLE) {
         return 0;
+    }
+    if (l->rekey_requested) {
+        return 1;
     }
     return mesh_session_rekey_due(&l->session, now);
 }
@@ -692,16 +749,54 @@ static mesh_status mesh_link_ctrl_challenge(mesh_link *l, uint8_t *out,
     return MESH_OK;
 }
 
-/* Control records on the current session: READY_ACK, READY, PATH_RESPONSE,
-   PATH_CHALLENGE. READY comes before PATH_* so side A never tries to seal
-   another record before its first READY. */
 /*@ requires mesh_link_valid(l);
     requires \valid(out + (0 .. MESH_UDP_CAP - 1));
     requires \valid(written);
     requires \separated(l, out + (0 .. MESH_UDP_CAP - 1));
     requires \separated(l, written);
     requires \separated(written, out + (0 .. MESH_UDP_CAP - 1));
-    assigns l->ack_due, l->ready, l->response_due, l->probe, l->tx_route,
+    assigns l->rekey_req_active, l->rekey_req, l->tx_route, l->session,
+            out[0 .. MESH_UDP_CAP - 1], *written;
+    ensures mesh_link_valid(l);
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures \result == MESH_OK ==> 1 <= *written <= MESH_UDP_CAP &&
+      l->tx_route == 2 && 1 <= l->active_path_len <= MESH_PATH_MAX_SIZE; */
+static mesh_status mesh_link_ctrl_rekey(mesh_link *l, uint8_t *out,
+                                        uint32_t *written, uint64_t now)
+{
+    uint32_t alen = l->active_path_len;
+
+    if (l->local_is_a != 0 || l->session.current >= MESH_NO_SLOT ||
+        l->session.candidate < MESH_NO_SLOT || alen == 0 ||
+        alen > MESH_PATH_MAX_SIZE || !mesh_session_rekey_due(&l->session, now)) {
+        return MESH_REJECT;
+    }
+    if (!l->rekey_req_active) {
+        mesh_retry_start(&l->rekey_req, now, MESH_REKEY_WAIT_MS,
+                         l->session.slot[l->session.current].deadline);
+        l->rekey_req_active = 1;
+    }
+    if (mesh_link_rekey_due(l, now) != MESH_OK ||
+        mesh_link_seal(l, out, written, MESH_RECORD_REKEY_REQUEST, now) !=
+            MESH_OK) {
+        return MESH_REJECT;
+    }
+    /*@ assert l->active_path_len == alen; */
+    mesh_link_set_tx(l, 2);
+    return MESH_OK;
+}
+
+/* Control records on the current session: READY_ACK, READY, PATH_RESPONSE,
+   PATH_CHALLENGE, REKEY_REQUEST. READY comes before PATH_* so side A never
+   tries to seal another record before its first READY. */
+/*@ requires mesh_link_valid(l);
+    requires \valid(out + (0 .. MESH_UDP_CAP - 1));
+    requires \valid(written);
+    requires \separated(l, out + (0 .. MESH_UDP_CAP - 1));
+    requires \separated(l, written);
+    requires \separated(written, out + (0 .. MESH_UDP_CAP - 1));
+    assigns l->ack_due, l->ready, l->response_due, l->probe,
+            l->rekey_req_active, l->rekey_req, l->tx_route,
             l->session, out[0 .. MESH_UDP_CAP - 1], *written;
     ensures mesh_link_valid(l);
     ensures \result == MESH_OK || \result == MESH_REJECT;
@@ -721,7 +816,10 @@ static mesh_status mesh_link_control(mesh_link *l, uint8_t *out,
     if (mesh_link_ctrl_response(l, out, written, now) == MESH_OK) {
         return MESH_OK;
     }
-    return mesh_link_ctrl_challenge(l, out, written, now);
+    if (mesh_link_ctrl_challenge(l, out, written, now) == MESH_OK) {
+        return MESH_OK;
+    }
+    return mesh_link_ctrl_rekey(l, out, written, now);
 }
 
 /*@ requires mesh_link_valid(l);
@@ -736,7 +834,8 @@ static void mesh_link_tick_session(mesh_link *l, uint64_t now)
 /*@ requires mesh_link_valid(l);
     assigns l->cand_path_len, l->active_path_len, l->active_num,
             l->response_due, l->response_path_len, l->probing,
-            l->probe_path_len, l->probe_token[0 .. 31];
+            l->probe_path_len, l->probe_token[0 .. 31],
+            l->rekey_requested, l->rekey_req_active;
     ensures mesh_link_valid(l); */
 static void mesh_link_expire_paths(mesh_link *l, uint64_t now)
 {
@@ -748,6 +847,8 @@ static void mesh_link_expire_paths(mesh_link *l, uint64_t now)
         l->active_num = 0;
         l->response_due = 0;
         l->response_path_len = 0;
+        l->rekey_requested = 0;
+        l->rekey_req_active = 0;
         mesh_link_stop_probe(l);
     } else if (l->probing && mesh_retry_expired(&l->probe, now)) {
         mesh_link_stop_probe(l);
@@ -868,6 +969,21 @@ mesh_status mesh_link_send(mesh_link *l, uint8_t *out, uint32_t cap,
 {
     return mesh_session_seal(&l->session, out, cap, written, MESH_RECORD_DATA,
                              pt, pt_len, now);
+}
+
+mesh_status mesh_link_close(mesh_link *l, uint8_t reason, uint8_t *out,
+                            uint32_t cap, uint32_t *written, uint64_t now)
+{
+    uint8_t body[1];
+
+    body[0] = reason;
+    if (mesh_session_seal(&l->session, out, cap, written, MESH_RECORD_CLOSE,
+                          body, 1, now) != MESH_OK) {
+        return MESH_REJECT;
+    }
+    /*@ assert mesh_assembly_valid(&l->in) && mesh_link_valid(l); */
+    mesh_link_teardown(l);
+    return MESH_OK;
 }
 
 /* Rotates the cookie secrets if due and writes the cookie for a probe. */
@@ -1173,6 +1289,7 @@ static mesh_status mesh_link_m4(mesh_link *l, uint64_t now)
                                   l->seq, l->started, now);
     /*@ assert mesh_link_valid(l); */
     if (status == MESH_OK) {
+        mesh_link_clear_rekey(l);
         mesh_link_activate_handshake_path(l);
         mesh_link_arm_ready(l, now);
     }
@@ -1652,6 +1769,7 @@ static void mesh_link_accepted(const mesh_node *n, mesh_link *l, uint8_t what,
            newer one. */
         mesh_link_put8(n, l, event, MESH_LINK_CONNECTED);
         mesh_link_owe_ack(l, 1);
+        l->rekey_req_active = 0;
         if (l->phase != MESH_LINK_IDLE && l->seq <= l->session.activated) {
             mesh_link_abandon_beside(n, l);
         }
@@ -1674,6 +1792,18 @@ static int mesh_link_has_sid(const mesh_link *l, uint8_t k, const uint8_t *sid)
         return 0;
     }
     return mesh_equal(l->session.slot[k].sid, sid, MESH_SID_SIZE) ? 1 : 0;
+}
+
+/*@ requires mesh_node_valid(n) && mesh_link_valid(l) && \separated(n, l);
+    assigns l->rekey_requested;
+    ensures mesh_node_valid(n) && mesh_link_valid(l); */
+static void mesh_link_mark_rekey_beside(const mesh_node *n, mesh_link *l)
+{
+    if (l->local_is_a == 1) {
+        l->rekey_requested = 1;
+    }
+    /*@ assert mesh_bucket_valid(&n->work) && mesh_aggregate_valid(&n->failures); */
+    (void)n;
 }
 
 /*@ requires mesh_node_valid(n);
@@ -1703,7 +1833,8 @@ static int mesh_link_has_sid(const mesh_link *l, uint8_t k, const uint8_t *sid)
     ensures mesh_link_valid(l);
     ensures \result == MESH_OK || \result == MESH_REJECT;
     ensures *event == \old(*event) || *event == MESH_LINK_DATA ||
-      *event == MESH_LINK_CONNECTED || *event == MESH_LINK_MIGRATED;
+      *event == MESH_LINK_CONNECTED || *event == MESH_LINK_MIGRATED ||
+      *event == MESH_LINK_CLOSED;
     ensures *pt_len == \old(*pt_len) || *pt_len <= cap; */
 static mesh_status mesh_link_on_record(mesh_node *n, mesh_link *l,
                                        const uint8_t *d, uint32_t len,
@@ -1732,7 +1863,16 @@ static mesh_status mesh_link_on_record(mesh_node *n, mesh_link *l,
     on_current = (what == MESH_EVENT_ACTIVATED) ||
                  mesh_link_has_sid(l, l->session.current,
                                    d + MESH_RECORD_SID_OFFSET);
+    if (on_current && rec.type == MESH_RECORD_CLOSE) {
+        mesh_link_teardown_beside(n, l);
+        mesh_link_put32(n, l, pt_len, rec.plaintext_len);
+        mesh_link_put8(n, l, event, MESH_LINK_CLOSED);
+        return MESH_OK;
+    }
     if (on_current) {
+        if (rec.type == MESH_RECORD_REKEY_REQUEST) {
+            mesh_link_mark_rekey_beside(n, l);
+        }
         migrated = mesh_link_observe_beside(n, l, what, rec.type, rec.number,
                                             path, path_len, pt,
                                             rec.plaintext_len, cap, now);
