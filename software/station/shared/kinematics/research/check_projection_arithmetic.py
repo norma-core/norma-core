@@ -393,7 +393,23 @@ def main():
     args = parser.parse_args()
     build = args.build.resolve()
     build.mkdir(parents=True, exist_ok=True)
-    sources = sorted((CORE / "src").glob("*.c"))
+    # nc_motion.c's lemmas are proved by check_motion.py and the lemma gates, and
+    # no function here needs them. As hypotheses they reach every goal: the real
+    # product bound overlap_product pushed confirm_projection_gram's
+    # projection_gram_ready past its budget, so here they are only checked.
+    motion = CORE / "src/nc_motion.c"
+    scoped_motion = build / "nc_motion.c"
+    scoped_motion.write_text(
+        re.sub(
+            r"(?m)^([ \t]*(?:/\*@\s*)?)(?:check\s+)?lemma\s+(\w+)",
+            r"\1check lemma \2",
+            motion.read_text(),
+        )
+    )
+    sources = [
+        scoped_motion if path == motion else path
+        for path in sorted((CORE / "src").glob("*.c"))
+    ]
     collision = CORE / "src/nc_collision.c"
     checked_source = build / "projection-lemmas.c"
     text = collision.read_text()
@@ -545,6 +561,7 @@ def main():
         mutants[name].write_text(text.replace(original_text, mutated_text, 1))
     inputs = [
         *sources,
+        motion,
         SUPPORT_STRATEGY,
         RADIAL_COMPONENT_STRATEGY,
         SUPPORT_WRAPPER_STRATEGY,
