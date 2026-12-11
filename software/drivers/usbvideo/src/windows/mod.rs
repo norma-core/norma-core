@@ -473,6 +473,14 @@ fn capture<K: StationEngine + Send + Sync>(
             ));
         }
     };
+    // A format command is for this camera alone, and no one stops the driver
+    // for it: the capture ends itself, as on macOS and Linux.
+    if tracker.format_revision(&camera.unique_id) != format_revision {
+        return CaptureResult {
+            has_frames: false,
+            error_message: None,
+        };
+    }
     let Ok(id) = CString::new(link_for(&camera.unique_id)) else {
         return failed(format!("Camera id has a NUL: {}", camera.unique_id));
     };
@@ -487,7 +495,8 @@ fn capture<K: StationEngine + Send + Sync>(
     }
     let open = Arc::new(Open(Mutex::new(Some(c))));
 
-    // ReadSample blocks, so stop and a camera that sends nothing are noticed here.
+    // ReadSample blocks, so stop, a format command and a camera that sends
+    // nothing are noticed here.
     let start = Instant::now();
     let last_frame_ms = Arc::new(AtomicU64::new(0));
     let has_frames = Arc::new(AtomicBool::new(false));
@@ -502,6 +511,7 @@ fn capture<K: StationEngine + Send + Sync>(
             done.clone(),
             stop.clone(),
         );
+        let (tracker, camera_id) = (tracker.clone(), camera.unique_id.clone());
         std::thread::spawn(move || {
             // The interrupt is a COM call too.
             let _mf = MfThread::new();
@@ -514,7 +524,8 @@ fn capture<K: StationEngine + Send + Sync>(
                     5_000
                 };
                 let late = idle > limit;
-                if stop.load(Ordering::Acquire) || late {
+                let format_changed = tracker.format_revision(&camera_id) != format_revision;
+                if stop.load(Ordering::Acquire) || late || format_changed {
                     timed_out.store(late, Ordering::Release);
                     open.interrupt();
                     return;
@@ -537,6 +548,10 @@ fn capture<K: StationEngine + Send + Sync>(
         let rc = unsafe { ffi::nc_mf_read(c, &mut frame) };
         if stop.load(Ordering::Acquire) {
             log::info!("Stop signal received for camera {}", camera.unique_id);
+            break;
+        }
+        if tracker.format_revision(&camera.unique_id) != format_revision {
+            log::info!("Format command received for camera {}", camera.unique_id);
             break;
         }
         if rc == 1 {
