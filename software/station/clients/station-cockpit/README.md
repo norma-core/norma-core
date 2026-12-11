@@ -73,9 +73,18 @@ arrange the screen, say what is on the bench, and see the result.
 - **Moves a servo, when a person allows it.** On a site where a person has
   switched Motion on, an agent can move servos a few degrees at a time, slowly
   and under watch. See [Servo motion](#servo-motion).
+- **Runs a DOGZILLA's built-in actions, when a person allows it.** A Yahboom
+  DOGZILLA Lite is drawn on the bench posed from its 15 servos and tilted by its
+  IMU, its numbers are signals named by joint, and behind the Motion switch an
+  agent can run built-in actions (`dogzilla.action`) and stop a walk
+  (`dogzilla.stop`). See [DOGZILLA](#dogzilla).
 - **Sets a Wi-Fi lamp's light, when a person allows it.** Behind the same Motion
   switch, an agent can turn a lamp's light off or on and give it a colour and a
   brightness. See [Wi-Fi lamps](#wi-fi-lamps).
+- **Sets a camera's capture format, when a person allows it.** Behind the same
+  Motion switch, an agent can have a USB camera capture with another of the
+  formats it offers, or stop its capture and start it again. See [Camera
+  formats](#camera-formats).
 - **Tells you when it cannot.** A station of another protocol version, an
   address that is not one, a station that is unreachable: each is said in words,
   and nothing is retried that cannot succeed.
@@ -98,11 +107,17 @@ platform and offline.
 - Let a person correct what the bench is taken to be on the screen. For now that
   goes through the agent link.
 - Let what one station reports make another act, or link sites in any other way.
-- Send a station anything but the guarded servo move and a Wi-Fi lamp's light.
+- Send a station anything but guarded servo moves, DOGZILLA built-in actions and
+  neutral stop, a Wi-Fi lamp's light, and a USB camera's capture format (which
+  may be none).
+- Let a person set a camera's format on the screen: that is over the agent link
+  only.
 - Show a Wi-Fi lamp on the screen, or move one. Its light is read and set over
   the agent link; its numbers are signals like any other.
-- Change a robot's description; it uses what the station serves. There is no
-  description of the Dogzilla in the repository, so it is not drawn.
+- Change a robot's description; it uses what the station serves. DOGZILLA Lite
+  is drawn from `devices/yahboom-dogzilla-lite/lite3.urdf`; DOGZILLA Mini, Pro
+  and Rider have no description in the repository, so they are listed and read
+  but not drawn.
 - Find stations on the network; you type an address.
 - Authenticate or pair with a station. It tries `ws://` and `wss://` alike, and
   has no credentials of its own.
@@ -192,7 +207,8 @@ agent on this machine reads it from there. The page answers only a request made
 to `127.0.0.1` or `localhost` with no `Origin`, so a web page cannot read it.
 
 The key is the token. Anyone who holds it can arrange the screen and, on sites
-where Motion is allowed, move servos and set the light of a Wi-Fi lamp. For an
+where Motion is allowed, move servos, set the light of a Wi-Fi lamp and set or
+stop a camera's capture. For an
 agent that cannot read the file,
 **Show MCP info** under the URL gives the guide URL with the key in it,
 `http://127.0.0.1:<port>/agent/<token>`, which is reachable only from this
@@ -296,7 +312,7 @@ each agent with what it is calling, and says what moves the servos. It turns
 Motion off, everywhere or on one site; it never allows it.
 **Allow motion in the console…** opens the Motion panel, where a person does.
 **Show console** brings the window back, as do the Dock icon and starting the
-app again.
+app again. **Copy version** above it says which build is running.
 
 On Windows and Linux the tray is the app's square icon, with a dot in its
 corner: red and pulsing while servos move, yellow while Motion is allowed,
@@ -327,6 +343,23 @@ from being moved. A move is refused on a site where motion is not allowed.
 
 The console is not a safety system: a person must watch.
 
+## DOGZILLA
+
+A station with the `yahboom-dogzilla-lite` driver reports each DOGZILLA on its
+`yahboom-dogzilla-lite/inference` queue. A DOGZILLA Lite is drawn on the bench
+from `devices/yahboom-dogzilla-lite/lite3.urdf`, posed by its 15 servos, lifted
+onto its feet and tilted by its IMU roll and pitch (yaw is not drawn). Its
+readings are signals named by robot and joint (`DOGZILLA Lite FL thigh · angle`,
+`DOGZILLA Lite · battery`). DOGZILLA Mini, Pro and Rider are listed and read,
+not drawn.
+
+`dogzilla.list` reads each DOGZILLA's state and angles. Behind the site's
+**Motion** switch, `dogzilla.action` runs a built-in action (`stand_up`,
+`lie_down`, `wave`, `restore_default`, …) and follows the servos to rest, and
+`dogzilla.stop` sends a neutral stop command. The console never starts a walk;
+an action already taken runs to its end on the robot and cannot be cut short by
+turning Motion off or losing the station.
+
 ## Wi-Fi lamps
 
 A station with the `wifi-lamp` driver has lamps with a controller of their own,
@@ -338,6 +371,31 @@ Setting a light is a command to the station, so it stands behind the same
 **Motion** switch as a move, and is refused where that is off. The console waits
 for the lamp's answer and says what the light is now and what it was. Only the
 light is set: nothing here moves a Wi-Fi lamp.
+
+## Camera formats
+
+A station's USB cameras each capture with one of the formats they offer.
+`cameras.list` says what each offers and what it does now, and `cameras.format`
+sets it: `{ "camera": "Camera 1", "format": "MJPG 1280x720 30 fps" }` is one of
+its formats by name (with optional `frameSkip` and `resizeTarget`, both
+defaulting to `0` and overriding the station config), `"automatic"` restores the
+station's configured format selection, resize target and frame skip, and `"none"`
+stops the camera's capture until it is set again.
+
+It is a command to the station, behind the same **Motion** switch as a move,
+backed by the `usbvideo` driver's `usbvideo/rx` control queue:
+
+- **Explicit answers on `usbvideo/rx`.** The driver answers each command by
+  `command_id` (`ET_COMMAND_SUCCESS`, `ET_COMMAND_REJECTED`, or
+  `ET_COMMAND_FAILED`), so the console waits on `usbvideo/rx` without reading
+  video frames. Stations without a `usbvideo/rx` queue list cameras for reading
+  only and refuse `cameras.format` before sending anything.
+- **Per-camera restart.** A format change restarts only the targeted camera for
+  a moment without interrupting other cameras on the station.
+- **Explicit disabled state.** Setting `"none"` stops the camera's capture and
+  publishes `ET_DEVICE_DISABLED` with its offered formats on `usbvideo/rx`, so
+  `cameras.list` keeps showing it as disabled (even after reconnecting) until it
+  is started again or the station restarts.
 
 ## Develop
 
@@ -355,6 +413,10 @@ address it prints:
 ```bash
 npm run build:e2e
 node test-support/mock-server.mjs     # prints MOCK_STATION_URL=ws://127.0.0.1:<port>/api
+MOCK_PROFILE=rich MOCK_ARM=lamp MOCK_ARM_SOURCE=bus MOCK_ARM_OBEYS=1 MOCK_DEVICES_DIR="$PWD/../station-viewer/public" \
+  node test-support/mock-server.mjs   # the fuller sample station with the Lamp for its arm (so101 and elrobot are the
+                                      # others), read off its servo bus and drawn from hardware/lamp/simulation; with
+                                      # MOCK_ARM_OBEYS=1 the arm rests free and does what its servos are told
 ```
 
 After a robot's meshes change, `npm run make:ghosts` makes the low-poly ghosts
@@ -393,6 +455,16 @@ The boards compare three visual directions on the same station at the same
 moment: `carbon` (the default), `daylight` and `cockpit`, and draw every known
 robot in the same poses. A direction can be used on its own with
 `?theme=daylight` in the renderer's address.
+
+### Which build is running
+
+Every build is stamped with the commit it was made from
+(`scripts/build-stamp.mjs`, run by `npm run build`): the tray's menu says it
+(**Copy version — 0.1.0-beta.12 · a8cc5ae**), as do the About panel, the
+first line the app prints, the version its MCP server gives
+(`0.1.0-beta.12+a8cc5ae`) and the line at the foot of the Signals drawer. A
+build from a checkout with uncommitted changes says so (`with uncommitted
+changes`, `.dirty`): its commit alone does not say what was built.
 
 ### Package
 

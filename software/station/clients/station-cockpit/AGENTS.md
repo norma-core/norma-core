@@ -34,8 +34,16 @@ forty minutes of history and an arm moving, and only then are the rest read:
 `MOCK_ARM_SOURCE=bus` reports the arm through its servo bus as a real station
 does (`MOCK_DEVICES_DIR` serves the robot's files); `MOCK_THERMAL=1` adds a
 thermal camera; `MOCK_LAMP=1` adds a Wi-Fi lamp that answers light commands;
+`MOCK_USB_CAMERA=1` adds a USB camera that takes format commands;
+`MOCK_DOGZILLA=1` adds a DOGZILLA Lite that answers built-in actions (with
+scripted servo motion) and neutral stop commands;
+`MOCK_ARM=lamp` makes the arm the Lamp, read off its bus alone (so with
+`MOCK_ARM_SOURCE=bus`) and standing straight up at home; `MOCK_ARM_OBEYS=1`
+has the arm rest free and do what its servos are told through the commands
+queue, which is what a move is tried on;
 `MOCK_STATION_ID` makes a second station differ from the first;
-`BOARD_ARM=elrobot npm run board` reports the ElRobot instead of the SO-101.
+`BOARD_ARM=elrobot npm run board` reports the ElRobot instead of the SO-101,
+and `BOARD_DOGZILLA=1 npm run board` includes the DOGZILLA Lite.
 
 `node scripts/look-station.mjs <station URL> <out dir>` opens the built app
 against a real station, read-only, and saves a picture and a report per
@@ -58,9 +66,9 @@ it.
 
 ## What this is
 
-A desktop console for remote stations. It observes, and commands only a small,
-guarded servo move that a person allows per site. It is built from parts that
-must stay apart.
+A desktop console for remote stations. It observes, and commands only what a
+person allows per site: a small, guarded servo move, a Wi-Fi lamp's light and
+a USB camera's capture format. It is built from parts that must stay apart.
 
 - **`station-client`** owns the protocol. This package imports it from source as
   `@normacore/station-client`, and its test doubles as
@@ -117,20 +125,22 @@ electron/
   preload.ts         the bridge to the page; requires nothing but Electron at run time
 shared/
   bridge.ts          what the preload exposes
+  build.ts           what a console was built from (the stamp), and how it is said
   callers.ts         an agent that called, as the page is told of it
   tray.ts            the tray's picture and menu, and the actions it hands back
   agent-methods.ts   every method an agent may call and what it takes, read by the page and the main process
   console-stamp.ts   when an answer is, and which change the screen has drawn
   materials.ts       what a material says, and what each style shows of it
   window-frame.ts    where the window's buttons stand in the page (macOS), and the room they take
-scripts/             agent.mjs (the link from a terminal), dev, the boards and their capture, look-station,
-                     make-ghosts, profile-hud, tray-mark.py (the tray's pictures, cut from the app's icon)
+scripts/             agent.mjs (the link from a terminal), build-stamp.mjs (the commit a build is made from), dev,
+                     the boards and their capture, look-station, make-ghosts, profile-hud, tray-mark.py (the
+                     tray's pictures, cut from the app's icon)
 public/tray/         the app's mark for the tray, in a band and square, at 1x and 2x; made by tray-mark.py
 src/
   agent/             the link's half in the page: methods.ts answers calls from a World and link.ts binds it to
                      the console; names.ts (the bench's words), reads.ts (narrowing), problems.ts, bench.ts,
-                     layout.ts, views.ts, servos.ts, plan.ts, lamps.ts, signals.ts, held.ts (changes asked
-                     ahead), picture.ts (a panel's picture)
+                     layout.ts, views.ts, servos.ts, plan.ts, lamps.ts, cameras.ts, dogzilla.ts, signals.ts, held.ts
+                     (changes asked ahead), picture.ts (a panel's picture)
   console/           ConsoleModel and its sites; the log of changes (changes.ts, changed.ts); the arrangement
                      kept after each (arrangement.ts); the panels as a call names them (panels.ts); a lane
                      resampled for the GPU (trace.ts); how often to draw while nobody looks (pace.ts)
@@ -141,8 +151,9 @@ src/
   session/           StationSession: connecting (probe.ts), the catalogue of signals, live buffers, readings
   bench/             what is on a station, read (facts.ts, models.ts, defaults.ts) and said (document.ts,
                      place.ts, materials.ts); the bench as frames come (bench.ts); degrees, link frames, the
-                     planner (reach.ts), a camera's field, the guarded servo motion (motion.ts), and a Wi-Fi
-                     lamp's light (lamp.ts)
+                     planner (reach.ts), a camera's field, the guarded servo motion (motion.ts), a Wi-Fi
+                     lamp's light (lamp.ts), a USB camera's capture format (capture.ts), and DOGZILLA
+                     actions/stop (dogzilla.ts)
   timeline/          the time axis, windows, history reads, the Timeline store; recordings on one clock (merge.ts)
   robot/             URDF and STL readers, which robot a frame is from (identify.ts), posing, following the
                      readings, loading from a station, the ghosts (ghosts/ is generated)
@@ -208,6 +219,16 @@ design/out/          captured boards; generated and not kept
   click is `no-drag`, or a click on it moves the window instead. A screen
   without the bar has a strip along the top for it (`body::before` in
   `app.css`). Elsewhere the system draws the frame and none of this is set.
+- **A console says which commit it is.** `scripts/build-stamp.mjs` writes the
+  package's version, the commit, whether the checkout held changes not
+  committed, and when, to `dist-electron/build.json`: `build:electron` runs it,
+  and `vite.config.mts` runs it again and takes it in as `__COCKPIT_BUILD__`, so
+  the page and the process say one commit. The main process reads it as it
+  starts (`BUILD`) for the first line it prints, the About panel, the tray's
+  menu (`withVersion`, before **Show console**, in the painted menu and the
+  plain one) and the MCP server's version, which the guide repeats. It is said
+  one way, from `shared/build.ts`: `0.1.0-beta.12+a8cc5ae`, with `.dirty` where
+  the checkout held changes. Do not read the version from anywhere else.
 - **Robots' files pass CORS by exception.** A station's web interface sends no
   CORS headers, so `electron/main.ts` lets responses under `/devices/` through
   to the renderer, and nothing else.
@@ -524,15 +545,22 @@ design/out/          captured boards; generated and not kept
   `robot/identify.ts` keeps the arms' descriptions from the viewer's device
   configurations (`devices.mjs`, typed by hand in `devices.d.mts`: keep the two
   in step); the lamp's is in `bench/models.ts`.
-- **Robots come from the station's buses.** A station groups its servos by
-  serial port (`st3215/inference`: `buses[]`, each with `motors[]`). A joint is
-  bound to a motor by its id and a bus known by its adapter and port, never by a
-  place in a list. A motor's `state` is its register table from address 0
+- **Robots come from the station's buses, or from a dedicated robot driver.** A
+  station groups ST3215 servos by serial port (`st3215/inference`: `buses[]`,
+  each with `motors[]`), keyed `bus:<adapter>|<port>`. A DOGZILLA comes from
+  `yahboom-dogzilla-lite/inference`, keyed `dogzilla:<port>`, with `bus: null`
+  and `dogzilla: DogzillaFacts` on `ResolvedRobot`; its model comes from the
+  driver and is never guessed by servo count. A joint on a bus is bound to a
+  motor by its id and a bus known by its adapter and port, never by a place in
+  a list. A motor's `state` is its register table from address 0
   (`bench/servo.ts`). The mechanical reading is the web viewer's: six servos is
   an SO-101, eight an ElRobot, five the lamp; under 9 V a leader, over it a
   follower. It says how sure it is: it is a starting point, not an
   identification. A queue of joints (`inference/normvla`) is the sample
-  station's shape only, kept working for `e2e/` and the boards.
+  station's shape only, kept working for `e2e/` and the boards, whose bus gives
+  ranges and no registers. Once a station has read a servo off a bus, a queue
+  of joints is what a model infers, not an arm, and the scene leaves it out
+  (`StationSession.armsOnBuses`).
 - **The console assumes nothing about a bench beyond that reading.** Which arms,
   how many, where each stands, what it is called and which camera is on which
   arm are an agent's to say, through the verbs of the bench, and the defaults
@@ -932,9 +960,10 @@ design/out/          captured boards; generated and not kept
 
 ### Servo motion
 
-The console observes; the commands it sends are a guarded servo move and a
-Wi-Fi lamp's light (below), each on a site where a person has allowed it. It
-is not a safety system: a person must watch.
+The console observes; the commands it sends are a guarded servo move, a
+Wi-Fi lamp's light and a USB camera's capture format, which may be none
+(both below), each on a site where a person has allowed it. It is not a
+safety system: a person must watch.
 
 - **Motion is a person's to allow, per site.** The Motion panel sets
   `SiteModel.motionAllowed`; it is off at every start and off again whenever the
@@ -990,6 +1019,43 @@ is not a safety system: a person must watch.
   from the freshness of its readings (`readings`, `frameAgeMs`), and reports
   `goal: null` while torque is off, since the goal register is stale then.
 
+### DOGZILLA
+
+A Yahboom DOGZILLA is reported by the station's `yahboom-dogzilla-lite` driver
+on `yahboom-dogzilla-lite/inference` (and its `rx`/`tx` queues), not on an
+ST3215 servo bus. It is a robot on the bench keyed `dogzilla:<port>`, never
+guessed by servo count.
+
+- **One servo-to-joint table.** `station-viewer/src/devices/yahboom-dogzilla-lite/config.ts`
+  holds the 15-servo table, foot geometry (`FOOT_CENTER_X`, `FOOT_CENTER_Y`,
+  `FOOT_RADIUS`, `BODY_BELLY_HEIGHT`) and default pose. Both the viewer's
+  `robot-model.ts` and the cockpit's `src/robot/devices.mjs` read it.
+- **Drawing, lift and tilt.** `DOGZILLA_LITE` (`src/bench/models.ts`) draws from
+  `devices/yahboom-dogzilla-lite/lite3.urdf` with its low-poly ghost in
+  `src/robot/ghosts/yahboom-dogzilla-lite.json`. `src/robot/dogzilla.ts` turns
+  the 15 angles into a clamped 0..1 pose (reporting `outOfLimits`), computes
+  `liftM` from the lowest foot, and builds `bodyTurn(rollDeg, pitchDeg)` (yaw is
+  never drawn). `RobotModel.setBody` eases lift and tilt between the robot's own
+  frame and its root link; `bench/frames.ts` applies the same transform for link
+  frames. Mini, Pro and Rider have no description: listed and read, not drawn.
+- **Signals and problems.** `session/readings.ts` keys DOGZILLA signals by port
+  (`devices[<port>].servos[<id>].angle|position`, `gripper`, `battery`, `roll`,
+  `pitch`, `yaw`), excluded from auto-pinned lanes for individual servos and
+  labelled by robot and joint (`names.ts`). `problems.ts` reports disconnected,
+  stale readings, missing model description (from `resolveBench` notes) and
+  out-of-limits joints, with no battery threshold.
+- **Actions and neutral stop behind Motion.** `dogzilla.action` and
+  `dogzilla.stop` are in `MOTION` and `SITED`, never take `atMs`, wait up to
+  45 s (`answerMsOf`), refuse ambiguous/shared serials (empty included), and
+  pulse the tray's **M** red while awaiting confirmation or rest. Non-neutral
+  walking commands are never built or sent. Confirmation and motion following
+  read `rx`, `tx` and `inference` in order via `entriesAfter` (`src/bench/dogzilla.ts`),
+  never from live frames. An action already taken runs to its end on the robot
+  and cannot be cut short by turning Motion off or losing the station.
+- **The sample station has one with `MOCK_DOGZILLA=1`** (`e2e/rich-station.ts`),
+  answering actions with `tx`, `COMMAND_SUCCESS` and scripted servo motion, and
+  answering neutral stop with `tx` only.
+
 ### Wi-Fi lamps
 
 A Wi-Fi lamp is a lamp with a controller of its own, which the station's
@@ -1032,6 +1098,50 @@ the station's configuration writes it.
 - **The sample station has one with `MOCK_LAMP=1`** (`e2e/rich-station.ts`): it
   reads the commands queue each frame and answers a light command an entry a
   frame, as the driver does.
+
+### Camera formats
+
+A USB (`usbvideo`) or Raspberry Pi CSI (`ov5647`) camera captures with one of
+the formats it offers, and the station's shared `VideoControlHub` takes
+`STC_USB_VIDEO_COMMAND` on `commands`, copies it to `usbvideo/tx`, and publishes
+camera lifecycle events and per-command results on `usbvideo/rx`
+(`QDT_USB_VIDEO_RX`, Passive pool in `station`). `cameras.list` reads it and
+`cameras.format` sets it.
+
+- **No `usbvideo/rx` queue, no live format control.** Stations without
+  `usbvideo/rx` still list their video cameras in `cameras.list` (`settable:
+  false`), and `cameras.format` refuses before sending anything.
+- **Per-command answers on `usbvideo/rx`.** The driver publishes
+  `ET_COMMAND_SUCCESS` (once a frame lands for `auto`/`manual`, or once capture
+  stops for `none`), `ET_COMMAND_REJECTED` (malformed command, unknown camera,
+  unsupported fourcc, or unmatched manual format), or `ET_COMMAND_FAILED`
+  (capture error, superseded, or driver stop), keyed by `command_id`.
+  `setCapture` (`src/bench/capture.ts`) polls only `usbvideo/rx` (up to
+  `replyMs`, 12 s) and never reads video frames while waiting.
+- **A manual format is one the camera offers, or it is not sent.** The driver
+  matches a manual format on every field (`sameCaptureFormat` in
+  `station-client` mirrors `same_camera_format`). `cameras.format` accepts a
+  format only by the name `cameras.list` gave it and sends the exact offered
+  `CameraFormat`, with optional `frameSkip` and `resizeTarget` (both defaulting
+  to `0`: keep every frame, no resizing, overriding station config). Switching
+  back to `"automatic"` restores the station's configured format selection,
+  `resize_target`, and `frame_skip`.
+- **Per-camera restart.** A format command bumps only the targeted camera's
+  `format_revision`, ending only its capture loop without touching other cameras
+  or their queues. One command is in flight per site at a time.
+- **Explicit disabled state and active format.** `usbvideo/rx` publishes
+  `ET_DEVICE_CONNECTED`, `ET_DEVICE_RECORDING_START` (with the exact active
+  format), `ET_DEVICE_RECORDING_END`, `ET_DEVICE_DISABLED` (with all offered
+  formats and `queue_id`), and `ET_DEVICE_DISCONNECTED`. Disabled cameras are
+  discovered directly from `usbvideo/rx` even if disabled before this console
+  connected — no in-memory camera cache is needed.
+- **Behind Motion, as a lamp's light is** (`MOTION`): made by a person's
+  leave and at once, never held. What is asked is judged first, so a format
+  not offered is refused whether or not motion is allowed.
+- **The sample station has one with `MOCK_USB_CAMERA=1`**
+  (`e2e/rich-station.ts`), mirroring `usbvideo/tx` and `usbvideo/rx`.
+  `e2e/rich-station.test.ts` reads it through `readStationCaptures`.
+- **No control on the screen sets a format**: the agent link only.
 
 ### History reads
 
@@ -1124,7 +1234,8 @@ needs the protocol uses `MockStation` from the client's `testing` entry.
   `agent/servos.test.ts` (a servo that obeys, `paced` as a real one is).
   `e2e/mcp.test.ts` holds each tool's schema and what is lifted out of its
   arguments. The tray's words in `tray/view.test.ts`, which holds the boards'
-  scenarios; its menu as Electron builds it in `e2e/tray.test.ts`; who calls
+  scenarios; its menu as Electron builds it, the version row too, in `e2e/tray.test.ts`;
+  the build stamp in `e2e/build.test.ts`; who calls
   the link in `e2e/callers.test.ts`; the pace in `console/pace.test.ts`, and a
   call waking it in `agent/link.test.ts`.
 
@@ -1154,6 +1265,14 @@ the viewer's device configuration and URDF. The direction board compares the
 three directions on one station at one moment; the robots board draws every
 registered robot from its files in one pose, so a change to the drawing of
 robots is judged on all of them.
+
+`MOCK_ARM=lamp` makes the sample station's arm the Lamp, from the repository's
+own description under `hardware/lamp/simulation`, which the station serves at
+`devices/lamp/` wherever it serves the viewer's files. The boards do not start
+one: a Lamp is read off its bus, so it needs `MOCK_ARM_SOURCE=bus`. Its home is
+standing straight up, where nothing leans, and not the description's default
+pose; a take begins there and the Lamp comes back to it afterwards, so with
+`MOCK_ARM_OBEYS=1` it rests free at home.
 
 ## Measurements to keep honest
 

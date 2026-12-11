@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { fallbackRows, isPicture, templateOf } from '../electron/tray-menu.ts';
+import { fallbackRows, isPicture, templateOf, withVersion } from '../electron/tray-menu.ts';
 import type { TrayRow } from '../shared/tray.ts';
 
 const png = { x1: new Uint8Array([1]), x2: new Uint8Array([2]) };
@@ -33,6 +33,36 @@ describe("the tray's menu as Electron builds it", () => {
       'Show console',
       'Quit NormaCore Cockpit',
     ]);
+  });
+
+  it('says which build is running in every menu, before the way back to the window, and copies it', () => {
+    // Catches a menu that lost the version, painted by the page or the plain one: which build runs could then be told
+    // only from a terminal.
+    const version = { label: '0.1.0-beta.12 · a8cc5ae', text: '0.1.0-beta.12+a8cc5ae' };
+    const slot = { x1: new Uint8Array([9]), x2: new Uint8Array([9]) };
+    const painted: TrayRow[] = [
+      { kind: 'item', label: 'Copy agent URL — x', action: { do: 'copy', text: 'x' } },
+      { kind: 'separator' },
+      { kind: 'item', label: 'Show console', icon: slot, action: { do: 'show' } },
+      { kind: 'item', label: 'Quit NormaCore Cockpit', icon: slot, action: { do: 'quit' } },
+    ];
+    const rows = withVersion(painted, version);
+    expect(rows.map((row) => (row.kind === 'item' ? row.label : '---'))).toEqual([
+      'Copy agent URL — x',
+      '---',
+      'Copy version — 0.1.0-beta.12 · a8cc5ae',
+      'Show console',
+      'Quit NormaCore Cockpit',
+    ]);
+    // In line with the rows round it, and a click copies the version string.
+    expect(rows[2]).toMatchObject({ icon: slot, action: { do: 'copy', text: '0.1.0-beta.12+a8cc5ae' } });
+    expect(withVersion(fallbackRows(undefined), version).map((row) => (row.kind === 'item' ? row.label : '---'))).toEqual([
+      'Copy version — 0.1.0-beta.12 · a8cc5ae',
+      'Show console',
+      'Quit NormaCore Cockpit',
+    ]);
+    // A menu with no way to the window still says it, last.
+    expect(withVersion([{ kind: 'item', label: 'a' }], version).at(-1)).toMatchObject({ label: 'Copy version — 0.1.0-beta.12 · a8cc5ae' });
   });
 
   it('shows only what is a picture', () => {

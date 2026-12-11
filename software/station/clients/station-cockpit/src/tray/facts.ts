@@ -20,12 +20,14 @@ export function siteFacts(site: SiteModel, running: ReadonlySet<string>): SiteFa
   const word = site.statusInput().word;
   const connected = word === 'live' || word === 'paused' || word === 'waiting';
   const facts = site.session.bench.facts;
+  const dogzillas = site.session.bench.resolved.robots.filter((robot) => robot.dogzilla !== null).map((robot) => robot.label);
   return {
     id: site.id,
     label: site.label || site.id,
     connected,
     word,
     buses: busesOf(facts).map((bus) => bus.motors.length),
+    ...(dogzillas.length > 0 ? { dogzillas } : {}),
     allowed: site.motionAllowed,
     moving: running.has(site.id) ? 'console' : connected && turningOf(facts) ? 'station' : null,
   };

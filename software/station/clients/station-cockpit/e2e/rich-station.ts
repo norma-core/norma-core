@@ -1,11 +1,15 @@
 import { once } from 'node:events';
+import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
 import { createServer, type RequestListener } from 'node:http';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
-import { commands, drivers, hikmicro, idToUintN, ina226, normvla, st3215, startups, sysinfo, wifi_lamp } from '@normacore/station-client';
+import { commands, drivers, frame as video, hikmicro, idToUintN, ina226, normfs, normvla, st3215, startups, sysinfo, usbvideo, wifi_lamp, yahboom_dogzilla_lite } from '@normacore/station-client';
 import { MockStation, indexFrame } from '@normacore/station-client/testing';
-import { ARMS, ArmMotion, type Arm, type ArmId, type ServoState } from './robot-arm.js';
+import { DEFAULT_SERVO_ANGLES, DEFAULT_SERVO_POSITIONS } from '../src/robot/devices.mjs';
+import { ARMS, ArmMotion, ObedientArm, type Arm, type ArmId, type ServoState } from './robot-arm.js';
 
 /** Encodes a message from plain values: 64-bit fields may be strings, bytes may be byte arrays. */
 function pack<M extends { fromObject(object: Record<string, unknown>): T; encode(message: T): { finish(): Uint8Array } }, T>(
@@ -23,9 +27,15 @@ function pack<M extends { fromObject(object: Record<string, unknown>): T; encode
  * `robot-arm.ts`). The history is the same on every run, so two captures of it
  * can be compared.
  *
- * Selected with `MOCK_PROFILE=rich`, and `MOCK_ARM=so101` (the default) or
- * `elrobot`. Queue ids and payload shapes are the ones the station writes (see
- * `protobufs/`); the values are invented.
+ * Selected with `MOCK_PROFILE=rich`, and `MOCK_ARM=so101` (the default),
+ * `elrobot` or `lamp`. Queue ids and payload shapes are the ones the station
+ * writes (see `protobufs/`); the values are invented.
+ *
+ * With `MOCK_ARM=lamp` the arm is the repository's Lamp: five servos on one
+ * bus, standing straight up at home and, in a take, looking about. A console
+ * knows a Lamp by its bus alone, so it needs `MOCK_ARM_SOURCE=bus`; and where
+ * the station serves the viewer's files it serves the Lamp's description and
+ * meshes beside the arms', from `hardware/lamp/simulation`.
  *
  * With `MOCK_THERMAL=1` a HikMicro thermal camera records too, as a real
  * station with one does: one raw frame, stored with its runtime block, every
@@ -39,6 +49,15 @@ function pack<M extends { fromObject(object: Record<string, unknown>): T; encode
  * the lamp's queue, where a client must read it. A light is all it takes:
  * this lamp has no joints.
  *
+ * With `MOCK_USB_CAMERA=1` a USB camera records too, and takes format
+ * commands. It mirrors the `usbvideo` driver
+ * (`software/drivers/usbvideo/src/pipeline.rs`): each command is copied to
+ * `usbvideo/tx` and answered on `usbvideo/rx` (`ET_COMMAND_SUCCESS`,
+ * `ET_COMMAND_REJECTED`, `ET_COMMAND_FAILED`) alongside camera lifecycle
+ * events (`ET_DEVICE_CONNECTED`, `ET_DEVICE_RECORDING_START`,
+ * `ET_DEVICE_RECORDING_END`, `ET_DEVICE_DISABLED`). Its frames carry no
+ * picture.
+ *
  * With `MOCK_STATION_ID=<name>` the station has an instance id, as a real one
  * does: its device queues are named `/<name>/…`, and its bus adapter and its
  * host are called by it too. Two sample stations started with different ids
@@ -49,6 +68,13 @@ function pack<M extends { fromObject(object: Record<string, unknown>): T; encode
  * reports one: through its servo bus, every motor with its register table,
  * and not as a queue of joints. The console then reads it off the bench, and
  * poses it from its servos, as it does a real one's.
+ *
+ * With `MOCK_ARM_OBEYS=1` the arm stops moving by itself once the station is
+ * live and does what its servos are told: it rests free where the history
+ * left it, a goal written to the station's commands queue arms a servo and
+ * turns it there, and torque written off frees it (see `ObedientArm`). This is
+ * what moving an arm from the console is tried against, there being no gravity
+ * and no load to go wrong.
  */
 const Q = drivers.QueueDataType;
 
@@ -78,6 +104,27 @@ const THERMAL_RUNTIME_BYTES = 2048;
 /** A live thermal frame goes in every so many live frames. */
 const THERMAL_EVERY = 5;
 const POWER = inStation('ina226');
+/** A USB camera, as the `usbvideo` driver names its queue: by the MD5 of the camera's unique id. */
+const USB_CAMERA_ID = 'usb-0c45:6366-SN0001';
+const USB_CAMERA = inStation(`usbvideo/${createHash('md5').update(USB_CAMERA_ID).digest('hex')}`);
+/** Where the `usbvideo` driver copies each command it takes. */
+const USB_CAMERA_TX = inStation('usbvideo/tx');
+/** Where the `usbvideo` driver publishes camera lifecycle and command results. */
+const USB_CAMERA_RX = inStation('usbvideo/rx');
+const MJPG = 0x4d4a5047;
+const YUYV = 0x59555956;
+/** What the sample camera offers, in the station's own order of preference: its first is its automatic choice. */
+const USB_CAMERA_FORMATS = [
+  { fourcc: MJPG, index: 1, width: 1280, height: 720, framesPerSecond: 30, guid: [1], frameIndex: 2 },
+  { fourcc: MJPG, index: 1, width: 640, height: 480, framesPerSecond: 30, guid: [1], frameIndex: 1 },
+  { fourcc: YUYV, index: 2, width: 640, height: 480, framesPerSecond: 30, guid: [2], frameIndex: 1 },
+];
+/** The fourccs the driver captures; a manual format in another is refused without a word. */
+const USB_CAMERA_CAPTURED = [MJPG, YUYV];
+/** How many frames a camera is away while the driver restarts it: the driver looks for cameras once a second. */
+const USB_CAMERA_AWAY = 8;
+/** The run every index entry of the sample station says it is of (`indexFrame`). */
+const INDEX_RUN = '1';
 /** A Wi-Fi lamp, as the station names its queue: by the address its configuration writes. The address is one kept for examples. */
 const LAMP_ADDRESS = '192.0.2.10';
 const LAMP = inStation(`wifi-lamp/${LAMP_ADDRESS}/rx`);
@@ -87,6 +134,13 @@ const COMMANDS = inStation('commands');
 const LAMP_MODES = ['off', 'solid', 'breathe', 'rainbow'];
 /** A reading of the lamp goes in every so many frames: every two seconds while live. */
 const LAMP_EVERY = 50;
+/** A DOGZILLA Lite, as the `yahboom-dogzilla-lite` driver names its queues. */
+const DOGZILLA_INFERENCE = inStation('yahboom-dogzilla-lite/inference');
+const DOGZILLA_RX = inStation('yahboom-dogzilla-lite/rx');
+const DOGZILLA_TX = inStation('yahboom-dogzilla-lite/tx');
+const DOGZILLA_PORT = '/dev/ttyAMA0';
+const DOGZILLA_SERIAL = process.env.MOCK_DOGZILLA_SERIAL ?? (STATION_ID === '' ? 'dogzilla-sim-01' : `dogzilla-sim-${STATION_ID}`);
+const DOGZILLA_FIRMWARE = 'L3.1.9';
 const INDEX = 'inference-states';
 const STARTUPS = 'startups';
 
@@ -112,13 +166,13 @@ const REGISTER = { torque: 0x28, goal: 0x2a, moving: 0x42, position: 0x38, veloc
 const TABLE_BYTES = 0x47;
 
 /** One servo's register table, as a station reads it off the servo: where it is, where it was told to go, and what it runs on. */
-function registers(servo: ServoState): Uint8Array {
+function registers(servo: ServoState & { torque?: boolean }): Uint8Array {
   const table = new Uint8Array(TABLE_BYTES);
   const word = (address: number, value: number): void => {
     table[address] = value & 0xff;
     table[address + 1] = (value >> 8) & 0xff;
   };
-  table[REGISTER.torque] = 1;
+  table[REGISTER.torque] = servo.torque === false ? 0 : 1;
   table[REGISTER.moving] = servo.velocity === 0 ? 0 : 1;
   // A follower's servos run from 12 V; the console reads an arm's role from that.
   table[REGISTER.voltage] = 120;
@@ -179,8 +233,63 @@ export class RichStation {
     readonly thermal = false,
     /** Whether a Wi-Fi lamp records too, and takes light commands. */
     readonly lamp = false,
+    /** Whether the arm, once live, does what its servos are told and no longer moves by itself. */
+    readonly obeys = false,
+    /** Whether a DOGZILLA Lite records too, and answers built-in action and stop commands. */
+    readonly dogzilla = false,
+    /** When true, the mock DOGZILLA logs commands on `tx` and never writes `rx` (for timeout tests). */
+    readonly dogzillaSilent = false,
+    /** Whether a USB camera records too, and takes format commands. */
+    readonly usbCamera = false,
   ) {
+    // A queue of joints is told by how many servos report in it, and a console knows no robot of five that way.
+    if (arm === ARMS.lamp && !armOnBus) {
+      throw new Error('The Lamp is reported through its servo bus only: set MOCK_ARM_SOURCE=bus with MOCK_ARM=lamp. A queue of five joints is no robot a console knows.');
+    }
     this.motion = new ArmMotion(arm);
+    if (usbCamera) {
+      // The driver makes both queues as it starts, before any command.
+      this.station.ensureQueue(USB_CAMERA_TX);
+      this.station.ensureQueue(USB_CAMERA_RX);
+    }
+  }
+
+  /** The arm that does as it is told, from where the one that moves by itself now stands. */
+  private obedient: ObedientArm | null = null;
+
+  private obedientArm(): ObedientArm {
+    this.obedient ??= new ObedientArm(
+      this.arm,
+      this.motion.servos(null, 1 / LIVE_FPS, () => 0).map((servo) => servo.position),
+    );
+    return this.obedient;
+  }
+
+  /**
+   * Takes a client's message as the station's servo driver would: the register writes of a pack written to the
+   * commands queue, for this station's bus, go to the arm. Anything else is left alone, as is every message where the
+   * arm does not obey.
+   */
+  command(message: Uint8Array): void {
+    if (!this.obeys) {
+      return;
+    }
+    const write = normfs.ClientRequest.decode(message).write;
+    // A client names the queue in full, or by its name within the station.
+    if (!write || (write.queueId !== COMMANDS && write.queueId !== 'commands')) {
+      return;
+    }
+    for (const packet of write.packets ?? []) {
+      for (const command of commands.StationCommandsPack.decode(packet).commands ?? []) {
+        if (command.type !== drivers.StationCommandType.STC_ST3215_COMMAND || !command.body) {
+          continue;
+        }
+        const servo = st3215.Command.decode(command.body);
+        if (servo.targetBusSerial === BUS_INFO.serialNumber && servo.write) {
+          this.obedientArm().write(servo.write.motorId ?? 0, servo.write.address ?? 0, servo.write.value ?? new Uint8Array(0));
+        }
+      }
+    }
   }
 
   /** Whether frames are being recorded live, as against the history recorded before. */
@@ -225,6 +334,150 @@ export class RichStation {
       }),
     );
     return this.thermalNewest;
+  }
+
+  /** What the USB camera was last told to capture with: the station's choice, one format, or nothing. */
+  private cameraAsked: 'automatic' | 'none' | (typeof USB_CAMERA_FORMATS)[number] = 'automatic';
+  /** What the camera does: captures, is away for so many frames more while the driver restarts it, is disabled, or waits after an unmatched manual format for another command. */
+  private cameraState: 'capturing' | 'disabled' | 'unmatched' | number = 0;
+  private cameraNewest: bigint | null = null;
+  private cameraSession: bigint | null = null;
+  private cameraCopied: bigint | null = null;
+  private cameraRxNewest: bigint | null = null;
+  private cameraAnnounced = false;
+  private cameraPendingCommand: Record<string, unknown> | null = null;
+  /** The newest entry of the commands queue the camera's driver has taken. */
+  private cameraTaken: bigint | null = null;
+
+  private cameraEntry(stamp: string, type: usbvideo.RxEnvelopeType, more: Record<string, unknown> = {}): bigint {
+    this.cameraNewest = this.station.append(
+      USB_CAMERA,
+      pack(usbvideo.RxEnvelope, { type, camera: { uniqueId: USB_CAMERA_ID, product: 'Sample USB camera', vendorId: 0x0c45, productId: 0x6366 }, stamp: { localStampNs: stamp, monotonicStampNs: stamp, appStartId: INDEX_RUN }, ...more }),
+    );
+    return this.cameraNewest;
+  }
+
+  private cameraRxEntry(stamp: string, type: usbvideo.RxEnvelopeType, more: Record<string, unknown> = {}): bigint {
+    this.cameraRxNewest = this.station.append(
+      USB_CAMERA_RX,
+      pack(usbvideo.RxEnvelope, {
+        type,
+        queueId: USB_CAMERA,
+        camera: { uniqueId: USB_CAMERA_ID, product: 'Sample USB camera', vendorId: 0x0c45, productId: 0x6366 },
+        stamp: { localStampNs: stamp, monotonicStampNs: stamp, appStartId: INDEX_RUN },
+        ...more,
+      }),
+    );
+    return this.cameraRxNewest;
+  }
+
+  /**
+   * The format commands written to the commands queue since the last frame,
+   * taken as the `usbvideo` driver takes one: copied to `usbvideo/tx` and
+   * answered on `usbvideo/rx`.
+   */
+  private takeCameraCommands(stamp: string): void {
+    const station = this.station;
+    const last = station.lastId(COMMANDS);
+    if (last === null) {
+      return;
+    }
+    for (let id = (this.cameraTaken ?? -1n) + 1n; id <= last; id += 1n) {
+      const data = station.entry(COMMANDS, id);
+      if (!data) {
+        continue;
+      }
+      for (const command of commands.StationCommandsPack.decode(data).commands) {
+        if (command.type !== drivers.StationCommandType.STC_USB_VIDEO_COMMAND || !command.body) {
+          continue;
+        }
+        const asked = usbvideo.Command.decode(command.body);
+        const txObject = { localStampNs: stamp, monotonicStampNs: stamp, appStartId: INDEX_RUN, commandId: command.commandId, targetCameraUniqueId: asked.targetCameraUniqueId, command: asked.toJSON() };
+        this.cameraCopied = station.append(USB_CAMERA_TX, pack(usbvideo.TxEnvelope, txObject));
+        const set = asked.setFormat;
+        const manual = set?.mode === usbvideo.SetFormatMode.SET_FORMAT_MODE_MANUAL;
+        if (asked.targetCameraUniqueId.trim() !== USB_CAMERA_ID) {
+          this.cameraRxEntry(stamp, usbvideo.RxEnvelopeType.ET_COMMAND_REJECTED, { camera: null, queueId: '', error: `camera ${asked.targetCameraUniqueId.trim()} is not connected`, command: txObject });
+          continue;
+        }
+        if (!set || (manual && (!set.format || !USB_CAMERA_CAPTURED.includes(set.format.fourcc ?? 0)))) {
+          this.cameraRxEntry(stamp, usbvideo.RxEnvelopeType.ET_COMMAND_REJECTED, { error: 'unsupported format command', command: txObject });
+          continue;
+        }
+        if (this.cameraPendingCommand !== null) {
+          this.cameraRxEntry(stamp, usbvideo.RxEnvelopeType.ET_COMMAND_FAILED, { error: 'superseded by a newer command', command: this.cameraPendingCommand });
+        }
+        this.cameraPendingCommand = txObject;
+        if (manual) {
+          const wanted = set.format!;
+          const offered = USB_CAMERA_FORMATS.find(
+            (one) =>
+              one.fourcc === wanted.fourcc && one.index === wanted.index && one.width === wanted.width && one.height === wanted.height && Math.abs(one.framesPerSecond - (wanted.framesPerSecond ?? 0)) <= 0.05 && one.frameIndex === wanted.frameIndex && one.guid.join() === [...(wanted.guid ?? [])].join(),
+          );
+          this.cameraAsked = offered ?? { ...USB_CAMERA_FORMATS[0]!, width: 0 };
+        } else {
+          this.cameraAsked = set.mode === usbvideo.SetFormatMode.SET_FORMAT_MODE_NONE ? 'none' : 'automatic';
+        }
+        if (this.cameraState === 'capturing') {
+          this.cameraEntry(stamp, usbvideo.RxEnvelopeType.ET_DEVICE_DISCONNECTED, { formats: USB_CAMERA_FORMATS });
+          this.cameraRxEntry(stamp, usbvideo.RxEnvelopeType.ET_DEVICE_RECORDING_END, { formats: [this.cameraAsked === 'automatic' || this.cameraAsked === 'none' ? USB_CAMERA_FORMATS[0]! : this.cameraAsked] });
+        }
+        this.cameraState = USB_CAMERA_AWAY;
+      }
+    }
+    this.cameraTaken = last;
+  }
+
+  /** The camera's entries for one frame; whether the station's frame points at its queue. */
+  private recordCamera(stamp: string): boolean {
+    if (!this.cameraAnnounced) {
+      this.cameraRxEntry(stamp, usbvideo.RxEnvelopeType.ET_DEVICE_CONNECTED, { formats: USB_CAMERA_FORMATS });
+      this.cameraAnnounced = true;
+    }
+    this.takeCameraCommands(stamp);
+    if (typeof this.cameraState === 'number') {
+      if (this.cameraState > 0) {
+        this.cameraState -= 1;
+        return false;
+      }
+      if (this.cameraAsked === 'none') {
+        this.cameraState = 'disabled';
+        this.cameraRxEntry(stamp, usbvideo.RxEnvelopeType.ET_DEVICE_DISABLED, { formats: USB_CAMERA_FORMATS });
+        if (this.cameraPendingCommand !== null) {
+          this.cameraRxEntry(stamp, usbvideo.RxEnvelopeType.ET_COMMAND_SUCCESS, { formats: [], command: this.cameraPendingCommand });
+          this.cameraPendingCommand = null;
+        }
+        return false;
+      }
+      const format = this.cameraAsked === 'automatic' ? USB_CAMERA_FORMATS[0]! : this.cameraAsked;
+      if (!USB_CAMERA_FORMATS.includes(format)) {
+        this.cameraState = 'unmatched';
+        if (this.cameraPendingCommand !== null) {
+          this.cameraRxEntry(stamp, usbvideo.RxEnvelopeType.ET_COMMAND_REJECTED, { formats: USB_CAMERA_FORMATS, error: 'requested format is not available for this camera', command: this.cameraPendingCommand });
+          this.cameraPendingCommand = null;
+        }
+        return false;
+      }
+      this.cameraEntry(stamp, usbvideo.RxEnvelopeType.ET_DEVICE_CONNECTED, { formats: USB_CAMERA_FORMATS });
+      this.cameraEntry(stamp, usbvideo.RxEnvelopeType.ET_DEVICE_RECORDING_START, { formats: [format] });
+      this.cameraRxEntry(stamp, usbvideo.RxEnvelopeType.ET_DEVICE_RECORDING_START, { formats: [format] });
+      this.cameraSession = this.cameraEntry(stamp, usbvideo.RxEnvelopeType.ET_CAPTURE_SESSION, { formats: USB_CAMERA_FORMATS });
+      this.cameraState = 'capturing';
+    }
+    if (this.cameraState !== 'capturing') {
+      return false;
+    }
+    const format = this.cameraAsked === 'automatic' || this.cameraAsked === 'none' ? USB_CAMERA_FORMATS[0]! : this.cameraAsked;
+    // No picture: a console's stream takes such a frame as a still it has nothing to show of.
+    this.cameraEntry(stamp, usbvideo.RxEnvelopeType.ET_FRAMES, {
+      sessionPtr: idToUintN(this.cameraSession!),
+      frames: { format: { width: format.width, height: format.height, kind: video.FrameFormatKind.FF_JPEG }, stamps: [{ localStampNs: stamp, monotonicStampNs: stamp, appStartId: INDEX_RUN }] },
+    });
+    if (this.cameraPendingCommand !== null) {
+      this.cameraRxEntry(stamp, usbvideo.RxEnvelopeType.ET_COMMAND_SUCCESS, { formats: [format], command: this.cameraPendingCommand });
+      this.cameraPendingCommand = null;
+    }
+    return true;
   }
 
   /** The sample lamp's light, as the lamp would say it. */
@@ -297,6 +550,132 @@ export class RichStation {
     this.lampTaken = last;
   }
 
+  /** The newest entries of the DOGZILLA queues and the command cursor. */
+  private dogzillaRxNewest: bigint | null = null;
+  private dogzillaTxNewest: bigint | null = null;
+  private dogzillaTaken: bigint | null = null;
+  /** Active scripted motion for a DOGZILLA action: elapsed seconds, total duration, and peak deltas per servo. */
+  private dogzillaScript: { elapsed: number; duration: number; from: number[]; peak: number[]; to: number[] } | null = null;
+  /** Current resting servo angles for the mock DOGZILLA. */
+  private dogzillaBaseAngles: number[] = [...DEFAULT_SERVO_ANGLES];
+
+  private dogzillaDeviceInfo(): Record<string, unknown> {
+    return {
+      portName: DOGZILLA_PORT,
+      baudRate: 115200,
+      serialNumber: DOGZILLA_SERIAL,
+      firmwareVersion: DOGZILLA_FIRMWARE,
+      model: yahboom_dogzilla_lite.YahboomDogzillaLiteModel.YAHBOOM_DOGZILLA_LITE,
+    };
+  }
+
+  private dogzillaAnglesNow(seconds: number, dt: number): { angles: number[]; positions: number[]; roll: number; pitch: number; yaw: number } {
+    let angles: number[];
+    let roll = 0.6 * Math.sin(seconds / 4);
+    let pitch = 0.4 * Math.cos(seconds / 5);
+    if (this.dogzillaScript) {
+      this.dogzillaScript.elapsed += dt;
+      const t = Math.min(1, this.dogzillaScript.elapsed / this.dogzillaScript.duration);
+      const bump = Math.sin(Math.PI * t);
+      angles = this.dogzillaScript.from.map((start, index) => {
+        const end = this.dogzillaScript!.to[index]!;
+        const peak = this.dogzillaScript!.peak[index]!;
+        return start + (end - start) * t + peak * bump;
+      });
+      pitch += 2.5 * bump;
+      if (t >= 1) {
+        this.dogzillaBaseAngles = [...this.dogzillaScript.to];
+        this.dogzillaScript = null;
+      }
+    } else {
+      // Subtle weight shift that stays under the 1° motion threshold while still visibly alive.
+      const shift = 0.5 * Math.sin(seconds / 3);
+      angles = this.dogzillaBaseAngles.map((base, index) => (index < 12 && index % 3 === 1 ? base + shift : base));
+    }
+    const positions = angles.map((angle, index) => {
+      if (index === 12) {
+        return DEFAULT_SERVO_POSITIONS[12]!;
+      }
+      const delta = angle - DEFAULT_SERVO_ANGLES[index]!;
+      return Math.max(0, Math.min(255, Math.round(DEFAULT_SERVO_POSITIONS[index]! + delta * 1.4)));
+    });
+    return { angles, positions, roll, pitch, yaw: 0 };
+  }
+
+  /** Reads DOGZILLA commands from `commands`, writes `tx` for every command, and `rx` + scripted motion for matching actions. */
+  private takeDogzillaCommands(stamp: string): void {
+    const station = this.station;
+    const last = station.lastId(COMMANDS);
+    if (last === null) {
+      return;
+    }
+    for (let id = (this.dogzillaTaken ?? -1n) + 1n; id <= last; id += 1n) {
+      const data = station.entry(COMMANDS, id);
+      if (!data) {
+        continue;
+      }
+      for (const command of commands.StationCommandsPack.decode(data).commands) {
+        if (command.type !== drivers.StationCommandType.STC_YAHBOOM_DOGZILLA_LITE_COMMAND || !command.body) {
+          continue;
+        }
+        const asked = yahboom_dogzilla_lite.Command.decode(command.body);
+        const txPayload = {
+          monotonicStampNs: stamp,
+          localStampNs: stamp,
+          appStartId: '2',
+          commandId: command.commandId,
+          targetDeviceSerial: asked.targetDeviceSerial,
+          command: asked.toJSON(),
+        };
+        // The driver writes every command it takes to `tx`, whatever its target serial.
+        this.dogzillaTxNewest = station.append(DOGZILLA_TX, pack(yahboom_dogzilla_lite.TxEnvelope, txPayload));
+        const target = asked.targetDeviceSerial ?? '';
+        if (target !== '' && target !== DOGZILLA_SERIAL) {
+          continue;
+        }
+        if (this.dogzillaSilent) {
+          continue;
+        }
+        if (asked.action) {
+          this.dogzillaRxNewest = station.append(
+            DOGZILLA_RX,
+            pack(yahboom_dogzilla_lite.RxEnvelope, {
+              monotonicStampNs: stamp,
+              localStampNs: stamp,
+              appStartId: '2',
+              signalType: yahboom_dogzilla_lite.YahboomDogzillaLiteSignalType.YAHBOOM_DOGZILLA_LITE_COMMAND_SUCCESS,
+              device: this.dogzillaDeviceInfo(),
+              command: txPayload,
+            }),
+          );
+          const from = [...this.dogzillaBaseAngles];
+          const to = [...DEFAULT_SERVO_ANGLES];
+          const peak = Array.from({ length: DEFAULT_SERVO_ANGLES.length }, () => 0);
+          if (asked.action.action === yahboom_dogzilla_lite.ActionType.ACTION_LIE_DOWN) {
+            for (const leg of [0, 3, 6, 9]) {
+              to[leg] = -60;
+              to[leg + 1] = 40;
+            }
+          } else {
+            for (const leg of [0, 3, 6, 9]) {
+              peak[leg] = -14;
+              peak[leg + 1] = 16;
+            }
+            if (asked.action.action === yahboom_dogzilla_lite.ActionType.ACTION_WAVE || asked.action.action === yahboom_dogzilla_lite.ActionType.ACTION_ARM_DEMO) {
+              peak[13] = 25;
+              peak[14] = -20;
+            }
+          }
+          this.dogzillaScript = { elapsed: 0, duration: 0.6, from, peak, to };
+        } else if (asked.movement) {
+          // Neutral stop gets no COMMAND_SUCCESS on `rx`, matching the real driver; stop any scripted motion.
+          this.dogzillaScript = null;
+        }
+      }
+    }
+    this.dogzillaTaken = last;
+  }
+
   private noise(): number {
     return this.random() * 2 - 1;
   }
@@ -353,7 +732,8 @@ export class RichStation {
     );
     pointers.push({ queueId: SYSTEM, queueType: Q.QDT_SYSTEM, ptr: system });
 
-    const servos = this.motion.servos(moving ? phase.since : null, dt, () => this.noise());
+    const servos: Array<ServoState & { torque?: boolean }> =
+      this.obeys && this.live ? this.obedientArm().servos(dt, () => this.noise()) : this.motion.servos(moving ? phase.since : null, dt, () => this.noise());
 
     // The arm as a queue of joints: one servo per joint of its description, with position, goal, current and speed.
     if (!this.armOnBus) {
@@ -448,6 +828,64 @@ export class RichStation {
       }
     }
 
+    if (this.usbCamera) {
+      if (this.recordCamera(stamp)) {
+        pointers.push({ queueId: USB_CAMERA, queueType: Q.QDT_USB_VIDEO_FRAMES, ptr: this.cameraNewest! });
+      }
+      if (this.cameraCopied !== null) {
+        pointers.push({ queueId: USB_CAMERA_TX, queueType: Q.QDT_USB_VIDEO_TX, ptr: this.cameraCopied });
+      }
+      if (this.cameraRxNewest !== null) {
+        pointers.push({ queueId: USB_CAMERA_RX, queueType: Q.QDT_USB_VIDEO_RX, ptr: this.cameraRxNewest });
+      }
+    }
+
+    if (this.dogzilla) {
+      this.takeDogzillaCommands(stamp);
+      const state = this.dogzillaAnglesNow(seconds, dt);
+      const device = this.dogzillaDeviceInfo();
+      const status = {
+        batteryLevel: 84,
+        model: yahboom_dogzilla_lite.YahboomDogzillaLiteModel.YAHBOOM_DOGZILLA_LITE,
+        firmwareVersion: DOGZILLA_FIRMWARE,
+        servoPositions: state.positions,
+        servoAngles: state.angles,
+        orientation: { roll: state.roll, pitch: state.pitch, yaw: state.yaw },
+      };
+      const inference = station.append(
+        DOGZILLA_INFERENCE,
+        pack(yahboom_dogzilla_lite.InferenceState, {
+          devices: [
+            {
+              device,
+              status,
+              monotonicStampNs: stamp,
+              systemStampNs: stamp,
+              isConnected: true,
+            },
+          ],
+        }),
+      );
+      pointers.push({ queueId: DOGZILLA_INFERENCE, queueType: Q.QDT_YAHBOOM_DOGZILLA_LITE_INFERENCE, ptr: inference });
+      if (this.dogzillaRxNewest === null || this.frames % 50 === 0) {
+        this.dogzillaRxNewest = station.append(
+          DOGZILLA_RX,
+          pack(yahboom_dogzilla_lite.RxEnvelope, {
+            monotonicStampNs: stamp,
+            localStampNs: stamp,
+            appStartId: '2',
+            signalType: yahboom_dogzilla_lite.YahboomDogzillaLiteSignalType.YAHBOOM_DOGZILLA_LITE_STATUS_UPDATE,
+            device,
+            status,
+          }),
+        );
+      }
+      pointers.push({ queueId: DOGZILLA_RX, queueType: Q.QDT_YAHBOOM_DOGZILLA_LITE_SERIAL_RX, ptr: this.dogzillaRxNewest });
+      if (this.dogzillaTxNewest !== null) {
+        pointers.push({ queueId: DOGZILLA_TX, queueType: Q.QDT_YAHBOOM_DOGZILLA_LITE_SERIAL_TX, ptr: this.dogzillaTxNewest });
+      }
+    }
+
     const index = station.append(INDEX, indexFrame(pointers, stampNs));
     this.frames += 1;
 
@@ -482,12 +920,19 @@ export class RichStation {
     }
   }
 
-  /** Keeps recording one long take, so a capture at any moment shows the arm moving. Returns what stops it. */
+  /** Keeps recording: one long take, so a capture at any moment shows the arm moving, or, where the arm obeys, what it is told to do. Returns what stops it. */
   follow(nowMs = Date.now()): () => void {
     this.live = true;
+    let before = Date.now();
     const timer = setInterval(() => {
-      const seconds = HISTORY_SECONDS + (Date.now() - nowMs) / 1000;
-      this.frame(seconds, 1 / LIVE_FPS, { kind: 'take', since: seconds - HISTORY_SECONDS }, BigInt(Date.now()) * 1_000_000n);
+      const now = Date.now();
+      const seconds = HISTORY_SECONDS + (now - nowMs) / 1000;
+      // An arm that obeys rests until it is told to move, and the station with it. Its servos turn by the clock, not
+      // by the frame, so that a late frame does not make a move take longer than its speed says.
+      const phase: Phase = this.obeys ? { kind: 'idle' } : { kind: 'take', since: seconds - HISTORY_SECONDS };
+      const dt = this.obeys ? Math.min(0.5, Math.max(0.001, (now - before) / 1000)) : 1 / LIVE_FPS;
+      before = now;
+      this.frame(seconds, dt, phase, BigInt(now) * 1_000_000n);
     }, 1000 / LIVE_FPS);
     return () => {
       this.live = false;
@@ -504,16 +949,41 @@ const FILE_TYPES: Record<string, string> = {
   '.json': 'application/json',
 };
 
+/** Where a station serves the Lamp's description and meshes: beside the arms'. */
+const LAMP_SERVED = '/devices/lamp';
+
+/**
+ * The folder the repository keeps the Lamp's description and meshes in, which
+ * is not among the viewer's files; null where there is none. It is looked for
+ * upwards from this file, because the bundle made of this file lies deeper in
+ * the package than the file does.
+ */
+function lampFiles(): string | null {
+  for (let folder = path.dirname(fileURLToPath(import.meta.url)); ; folder = path.dirname(folder)) {
+    const files = path.join(folder, 'hardware', 'lamp', 'simulation');
+    if (existsSync(path.join(files, 'nc_lamp.urdf'))) {
+      return files;
+    }
+    if (path.dirname(folder) === folder) {
+      return null;
+    }
+  }
+}
+
 /**
  * Serves the web viewer's files, as a station does: the robots' descriptions
- * and their meshes are among them. Only files under `root` are reachable.
+ * and their meshes are among them, and the Lamp's are served with them from
+ * their own folder. Only files under `root` and under that folder are
+ * reachable.
  */
-function serveViewerFiles(root: string): RequestListener {
+export function serveViewerFiles(root: string): RequestListener {
+  const lamp = lampFiles();
   return async (request, response) => {
     try {
       const pathname = decodeURIComponent(new URL(request.url ?? '/', 'http://station').pathname);
-      const file = path.resolve(root, `.${pathname}`);
-      if (file !== root && !file.startsWith(`${root}${path.sep}`)) {
+      const [folder, within] = lamp !== null && pathname.startsWith(`${LAMP_SERVED}/`) ? [lamp, pathname.slice(LAMP_SERVED.length)] : [root, pathname];
+      const file = path.resolve(folder, `.${within}`);
+      if (file !== folder && !file.startsWith(`${folder}${path.sep}`)) {
         response.writeHead(403).end();
         return;
       }
@@ -540,9 +1010,18 @@ function serveViewerFiles(root: string): RequestListener {
 export async function serveRichStation(port = 0): Promise<() => Promise<void>> {
   const requested = (process.env.MOCK_ARM ?? 'so101') as ArmId;
   if (!(requested in ARMS)) {
-    throw new Error(`MOCK_ARM=${process.env.MOCK_ARM} is not a robot the viewer describes; one of: ${Object.keys(ARMS).join(', ')}`);
+    throw new Error(`MOCK_ARM=${process.env.MOCK_ARM} is not a robot the sample station has; one of: ${Object.keys(ARMS).join(', ')}`);
   }
-  const rich = new RichStation(ARMS[requested], process.env.MOCK_ARM_SOURCE === 'bus', process.env.MOCK_THERMAL === '1', process.env.MOCK_LAMP === '1');
+  const rich = new RichStation(
+    ARMS[requested],
+    process.env.MOCK_ARM_SOURCE === 'bus',
+    process.env.MOCK_THERMAL === '1',
+    process.env.MOCK_LAMP === '1',
+    process.env.MOCK_ARM_OBEYS === '1',
+    process.env.MOCK_DOGZILLA === '1',
+    process.env.MOCK_DOGZILLA_SILENT === '1',
+    process.env.MOCK_USB_CAMERA === '1',
+  );
   rich.recordHistory();
 
   const files = process.env.MOCK_DEVICES_DIR ? createServer(serveViewerFiles(path.resolve(process.env.MOCK_DEVICES_DIR))) : undefined;
@@ -551,7 +1030,9 @@ export async function serveRichStation(port = 0): Promise<() => Promise<void>> {
     socket.binaryType = 'arraybuffer';
     socket.on('message', (data) => {
       // A follow is answered as its entries are written, to the connection that asked: as a station answers one.
-      for (const reply of rich.station.handle(new Uint8Array(data as ArrayBuffer), (bytes) => socket.send(bytes), socket)) {
+      const message = new Uint8Array(data as ArrayBuffer);
+      rich.command(message);
+      for (const reply of rich.station.handle(message, (bytes) => socket.send(bytes), socket)) {
         socket.send(reply);
       }
     });

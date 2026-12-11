@@ -22,6 +22,7 @@
  * tuples.
  */
 
+import { bodyTurn, type RobotBody } from '../robot/dogzilla.ts';
 import type { DrivenJoint, Drives, RobotPoint, Stand } from '../robot/identify.ts';
 import { across, after, cross, frameTurn, fromRollPitchYaw, send, undo, unit, type Vec3 } from '../robot/kinematics.ts';
 import { driveOf, localFrame, type Drive, type Frame } from '../robot/pose.ts';
@@ -40,6 +41,8 @@ export interface PosedRobot {
   joints: readonly Joint[] | null;
   /** Where each servo is along its range, 0 at the bottom and 1 at the top, in the order of the description; a servo it leaves out is taken at the middle, as the view takes it. */
   pose: readonly number[];
+  /** Body lift and IMU tilt in the robot's own frame, where the robot stands on legs (DOGZILLA). */
+  body?: RobotBody;
 }
 
 /** One link's frame on the bench: its origin, and where each of its axes points, as unit vectors in the bench's frame and in a few words. */
@@ -206,10 +209,11 @@ function standings(robots: readonly PosedRobot[]): Map<string, Standing> {
         frame = link;
       }
       const own = within(frame, { position: vec(place.at), rotation: frameTurn(vec(place.up), vec(place.front)) });
+      const lifted = robot.body ? within(own, { position: [0, robot.body.liftM, 0], rotation: bodyTurn(robot.body.rollDeg, robot.body.pitchDeg) }) : own;
       // The stand is the robot's own frame said in the description's; the description's frame in the robot's is the stand undone.
       const turn = undo(frameTurn(robot.device.stand.up, robot.device.stand.front));
       const base = send(turn, robot.device.stand.at);
-      const described = within(own, { position: [-base[0], -base[1], -base[2]], rotation: turn });
+      const described = within(lifted, { position: [-base[0], -base[1], -base[2]], rotation: turn });
       const links = new Map<string, Frame>();
       for (const [link, at] of describedFrames(robot.joints, robot.device.motors, robot.pose)) {
         links.set(link, within(described, at));

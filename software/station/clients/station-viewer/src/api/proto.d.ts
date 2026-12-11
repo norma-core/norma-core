@@ -249,6 +249,7 @@ export namespace drivers {
         QDT_INFERENCE_FRAMES = 22,
         QDT_HIKMICRO_THERMAL = 23,
         QDT_USB_VIDEO_TX = 24,
+        QDT_USB_VIDEO_RX = 25,
         QDT_MOTOR_MIRRORING_MODES = 30,
         QDT_MOTOR_MIRRORING_RX = 32,
         QDT_YAHBOOM_DOGZILLA_LITE_SERIAL_TX = 40,
@@ -5060,7 +5061,8 @@ export namespace usbvideo {
         ET_COMMAND_SUCCESS = 8,
         ET_COMMAND_REJECTED = 9,
         ET_COMMAND_FAILED = 10,
-        ET_CAPTURE_SESSION = 11
+        ET_CAPTURE_SESSION = 11,
+        ET_DEVICE_DISABLED = 12
     }
 
     /** Properties of a RxEnvelope. */
@@ -5089,6 +5091,9 @@ export namespace usbvideo {
 
         /** RxEnvelope frames */
         frames?: (frame.IFramesPack|null);
+
+        /** RxEnvelope queueId */
+        queueId?: (string|null);
 
         /** RxEnvelope command */
         command?: (usbvideo.ITxEnvelope|null);
@@ -5126,6 +5131,9 @@ export namespace usbvideo {
 
         /** RxEnvelope frames. */
         public frames?: (frame.IFramesPack|null);
+
+        /** RxEnvelope queueId. */
+        public queueId: string;
 
         /** RxEnvelope command. */
         public command?: (usbvideo.ITxEnvelope|null);
@@ -5223,6 +5231,12 @@ export namespace usbvideo {
 
         /** SetFormatCommand format */
         format?: (usbvideo.ICameraFormat|null);
+
+        /** SetFormatCommand frameSkip */
+        frameSkip?: (number|null);
+
+        /** SetFormatCommand resizeTarget */
+        resizeTarget?: (number|null);
     }
 
     /** Represents a SetFormatCommand. */
@@ -5239,6 +5253,12 @@ export namespace usbvideo {
 
         /** SetFormatCommand format. */
         public format?: (usbvideo.ICameraFormat|null);
+
+        /** SetFormatCommand frameSkip. */
+        public frameSkip: number;
+
+        /** SetFormatCommand resizeTarget. */
+        public resizeTarget: number;
 
         /**
          * Creates a new SetFormatCommand instance using the specified properties.

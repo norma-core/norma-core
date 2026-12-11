@@ -77,7 +77,9 @@ function fakeBench(drawn: DrawnStyle | null = null, note: Note = () => undefined
           const was = things[robot.key];
           return {
             key: robot.key,
+            source: { kind: 'bus' as const, bus: { motors: [] } as never },
             bus: { motors: [] } as never,
+            dogzilla: null,
             model: 'so101' as const,
             role: robot.role as 'follower' | 'leader',
             confidence: 'low' as const,
@@ -164,10 +166,12 @@ const fakeServos = (): ServoWorld => ({
   station: () => 'connected',
   frameAgeMs: () => 0,
   fresh: () => true,
-  facts: () => ({ frameId: null, timeMs: null, servoDevices: [], jointQueues: [], mirroring: [], cameras: [], lamps: [], queues: [] }),
+  facts: () => ({ frameId: null, timeMs: null, run: null, servoDevices: [], dogzillas: [], jointQueues: [], mirroring: [], cameras: [], lamps: [], queues: [] }),
   robots: () => station.robots.map((robot) => ({ key: robot.key, label: robot.label, jointMotors: [], device: LINKS.has(robot.key) ? { links: LINKS.get(robot.key)!, motors: [] } : null })),
   enqueue: async () => [],
   entriesAfter: async () => [],
+  tail: async () => [],
+  entry: async () => Promise.reject(new Error('not in this test')),
   note: () => undefined,
 });
 
@@ -904,6 +908,11 @@ const METHOD_NAMES = [
   'servos.release',
   'lamps.list',
   'lamps.light',
+  'cameras.list',
+  'cameras.format',
+  'dogzilla.list',
+  'dogzilla.action',
+  'dogzilla.stop',
   'views.list',
   'views.camera',
   'views.view',
@@ -1976,7 +1985,7 @@ describe('an agent saying what the bench is', () => {
     });
     expect(call('bench.set', null, at)).toEqual({
       ok: false,
-      error: { message: '"thing": undefined is no thing on the bench: a thing on the bench is a robot or a station camera, by its label on the screen ("Lamp", "Camera 1") or its key ("bus:…", "camera:…")' },
+      error: { message: '"thing": undefined is no thing on the bench: a thing on the bench is a robot or a station camera, by its label on the screen ("Lamp", "Camera 1") or its key ("bus:…", "dogzilla:…", "camera:…")' },
     });
     // One robot does not drive itself, whichever way it is named.
     expect(call('bench.link', { from: 'bus:A|0', to: 'SO-101 follower' }, at)).toEqual({ ok: false, error: { message: 'a link goes from one robot to another: "from" and "to" both name bus:A|0' } });

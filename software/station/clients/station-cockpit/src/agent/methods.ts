@@ -21,7 +21,7 @@
  */
 
 import type { CameraStream, StationFacts } from '../bench/facts.ts';
-import type { Place } from '../bench/place.ts';
+import { isRobotKey, type Place } from '../bench/place.ts';
 import { componentsOf, describeComponent, duplicatesOf, parseTree, treeToJson, type LayoutNode } from '../layout/tree.ts';
 import { applyEdit } from '../layout/edits.ts';
 import { kindSaid } from '../layout/custom.ts';
@@ -173,6 +173,10 @@ export interface ServoWorld {
    * it.
    */
   entriesAfter(queueId: string, after: bigint | null): Promise<{ id: bigint; data: Uint8Array }[]>;
+  /** The newest `most` entries of a queue of the station, oldest first. */
+  tail(queueId: string, most: number): Promise<{ id: bigint; data: Uint8Array }[]>;
+  /** One entry of a queue of the station, by its id. */
+  entry(queueId: string, id: bigint): Promise<{ id: bigint; data: Uint8Array }>;
   /** Leaves a line for the person watching, of what an agent just did. */
   note(text: string): void;
 }
@@ -885,7 +889,7 @@ function componentsNamed(said: unknown, world: World, unnamed: string[]): unknow
   }
   const station = at.station();
   const things = keyed === 'robot' ? station.robots : station.cameras;
-  if (things.some((thing) => thing.key === record.key) || record.key.startsWith(keyed === 'robot' ? 'bus:' : 'camera:')) {
+  if (things.some((thing) => thing.key === record.key) || (keyed === 'robot' ? isRobotKey(record.key) : record.key.startsWith('camera:'))) {
     return record;
   }
   const found = keyed === 'robot' ? robotNamed(record.key, station.robots, at.id) : stationCameraNamed(record.key, station.cameras, at.id);

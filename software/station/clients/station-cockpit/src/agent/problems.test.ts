@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { BusFacts, LampFacts, MotorFacts } from '../bench/facts.ts';
+import type { BusFacts, DogzillaFacts, LampFacts, MotorFacts } from '../bench/facts.ts';
+import { DEFAULT_SERVO_ANGLES, DEFAULT_SERVO_POSITIONS } from '../robot/devices.mjs';
 import { MOTION } from '../bench/motion.ts';
 import type { Panel } from '../console/panels.ts';
 import { component, row } from '../layout/tree.ts';
@@ -228,6 +229,59 @@ describe('what is wrong with a site\'s Wi-Fi lamps', () => {
     expect(narrowed(problems, { site: 'bench-a', camera: 'Camera 1' })).toEqual([]);
     expect(narrowed(problems, { site: 'bench-a' })).toHaveLength(2);
     expect(narrowed(problems, { site: 'bench-a' }, ['lamp'])).toHaveLength(2);
+  });
+});
+
+describe('what is wrong with a site\'s DOGZILLA robots', () => {
+  const dog = (change: Partial<DogzillaFacts> = {}): DogzillaFacts => ({
+    id: '/st/yahboom-dogzilla-lite/inference',
+    device: 'st',
+    port: '/dev/ttyAMA0',
+    serial: 'dog-1',
+    model: 'dogzilla-lite',
+    firmware: 'L3.1.9',
+    connected: true,
+    battery: 80,
+    roll: 0,
+    pitch: 0,
+    yaw: 0,
+    positions: [...DEFAULT_SERVO_POSITIONS],
+    angles: [...DEFAULT_SERVO_ANGLES],
+    stampMs: 1000,
+    ageMs: 20,
+    ...change,
+  });
+
+  const dogRobot = {
+    key: 'dogzilla:/dev/ttyAMA0',
+    label: 'DOGZILLA Lite',
+    jointMotors: [],
+    joints: [
+      { name: 'FL_thigh_joint', type: 'revolute' as const, parent: 'FL_hip', child: 'FL_thigh', origin: { xyz: [0, 0, 0] as [number, number, number], rpy: [0, 0, 0] as [number, number, number] }, axis: [0, 1, 0] as [number, number, number], lower: -1.1, upper: 1.1 },
+    ],
+  };
+
+  it('reports disconnected, stale, and out-of-limits joints, and judges no battery threshold', () => {
+    // Low battery produces NO problem: the driver judges none.
+    expect(siteProblems(site({ robots: [dogRobot], drawn: [], dogzillas: [dog({ battery: 2 })] }))).toEqual([]);
+
+    // Disconnected
+    expect(siteProblems(site({ robots: [dogRobot], drawn: [], dogzillas: [dog({ connected: false })] }))).toEqual([
+      { site: 'bench-a', robot: 'DOGZILLA Lite', said: 'DOGZILLA Lite: its driver reports it disconnected; what is told of it is as it was last read' },
+    ]);
+
+    // Stale readings
+    expect(siteProblems(site({ robots: [dogRobot], drawn: [], dogzillas: [dog({ ageMs: MOTION.oldestReadingMs + 200 })] }))).toEqual([
+      { site: 'bench-a', robot: 'DOGZILLA Lite', said: `DOGZILLA Lite: its readings are ${MOTION.oldestReadingMs + 200} ms old, gone stale` },
+    ]);
+
+    // Out-of-limits joint
+    const extreme = [...DEFAULT_SERVO_ANGLES];
+    extreme[1] = 150;
+    const problems = siteProblems(site({ robots: [dogRobot], drawn: [], dogzillas: [dog({ angles: extreme })] }));
+    expect(problems).toHaveLength(1);
+    expect(problems[0]).toMatchObject({ site: 'bench-a', robot: 'DOGZILLA Lite', joint: 'FL_thigh_joint' });
+    expect(problems[0]!.said).toContain('outside the description\'s limits');
   });
 });
 

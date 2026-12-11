@@ -2,12 +2,16 @@ import { COLOUR_WORDS, MATERIAL_FIELDS, ROBOT_PARTS, fieldsWords, stylesWords } 
 
 /** How a call names a robot and a joint of it: said once, for every method that takes them. */
 const ROBOT_WORDS =
-  'A robot is its label on the screen ("Lamp") or its key ("bus:…"), and a joint its name in the robot\'s description ("shoulder") or its number counted from 1 at the base, as servos.list gives all four; a label two robots of a site share is refused with their keys';
+  'A robot is its label on the screen ("Lamp", "DOGZILLA Lite") or its key ("bus:…", "dogzilla:…"), and a joint its name in the robot\'s description ("shoulder") or its number counted from 1 at the base, as servos.list gives all four; a label two robots of a site share is refused with their keys';
 
 /** How a call names a signal: said once, for every method that takes one. */
 const SIGNAL_WORDS =
   'A signal is its id as console.describe gives it (a servo\'s reading is `<queueId>#buses[<bus>].motors[<id>].<field>`), or the name its lane shows it by ("Lamp shoulder", "Lamp shoulder · current"), or a servo\'s reading as { "robot": "Lamp", "joint": "shoulder", "field"? }, or as { "bus", "motor", "field"? }, "bus" as servos.list shows it (its adapter serial, its key or its port) and "motor" the servo\'s id on it. ' +
   `${ROBOT_WORDS}. "field" is position, place, goal, speed, current, voltage or temperature; position where none is said`;
+
+/** Which cameras have a format to set, and how a call names one: said once, for both methods that tell of it. */
+const CAPTURE_WORDS =
+  'A station camera is its label on the screen ("Camera 1"), its key ("camera:…") or its unique id, as its station knows it. Only a USB camera has a format to set: one the station\'s usbvideo driver records';
 
 /** What a Wi-Fi lamp is, and how a call names one: said once, for every method that tells of one. */
 const LAMP_WORDS =
@@ -22,7 +26,7 @@ const SIDE_WORDS = '"side": "left" | "right" | "above" | "below"';
 
 /** How a call names a thing on a site's bench: said once, for every verb of the bench that takes one. */
 const THING_WORDS =
-  'A thing is a robot or a station camera of the site\'s bench, by its label on the screen ("Lamp", "Camera 1") or its key ("bus:…", "camera:…"), as bench.describe lists them; a label two things of a site share is refused with their keys';
+  'A thing is a robot or a station camera of the site\'s bench, by its label on the screen ("Lamp", "DOGZILLA Lite", "Camera 1") or its key ("bus:…", "dogzilla:…", "camera:…"), as bench.describe lists them; a label two things of a site share is refused with their keys';
 
 /** How much a read answers: said once, for every read that takes it. */
 const DETAIL_WORDS =
@@ -72,7 +76,7 @@ export const MOST_AHEAD_MS = 10 * 60_000;
 export const METHODS = {
   'agent.describe': {
     params: 'nothing',
-    what: `the methods there are, with what each takes and does. A site is a station with its own bench and recording; the site a call about one is for travels beside its parameters as "site" (an id from console.describe), and where none is named it is the first site's. A call that changes what the console shows answers with the change's receipt, and with nothing of the state after: { "receipt": { "change": its number, "by": "agent", "atMs": when it was made, "doneAtMs": when the screen shows it at rest, "changed": [each thing it altered, named as a read names it, with what became of it] }, "words": the same in a sentence }, and what it could not do in "problems" or "warnings"; what the console is now is read with a read. A call that changed nothing answers no receipt, and says so. A call that changes what the console shows may say when its change is to be made, as "atMs" beside its parameters where "site" is, never among them: a moment on the console's clock in milliseconds since the epoch, as "console.nowMs" gives it, ${MOST_AHEAD_MS / 60_000} minutes ahead at most. It is then held, and answered at once with no receipt: { "waiting": { "atMs", "method", "site"? }, "words" }. At its moment it is made as a call made then would be, checked then and not before, and gets its number then: console.changes lists what is held and says what became of each, console.wait with no change named waits for them, and console.restore drops them. At most ${MOST_HELD} are held, and none outlives the console reloading or restarting. A moment already past is made at once, with a warning of how long ago it was. A read takes no "atMs", and a command to a station never does: servos.move, servos.pose, servos.release and lamps.light are made at once or not at all. Every answer, a refusal too, says beside its result when it is and what state the screen shows: "console": { "nowMs": the console's clock, "change": the number of the latest change, "drawn": the number of the change the screen has drawn, "waiting"?: how many changes are held, where any is }`,
+    what: `the methods there are, with what each takes and does. A site is a station with its own bench and recording; the site a call about one is for travels beside its parameters as "site" (an id from console.describe), and where none is named it is the first site's. A call that changes what the console shows answers with the change's receipt, and with nothing of the state after: { "receipt": { "change": its number, "by": "agent", "atMs": when it was made, "doneAtMs": when the screen shows it at rest, "changed": [each thing it altered, named as a read names it, with what became of it] }, "words": the same in a sentence }, and what it could not do in "problems" or "warnings"; what the console is now is read with a read. A call that changed nothing answers no receipt, and says so. A call that changes what the console shows may say when its change is to be made, as "atMs" beside its parameters where "site" is, never among them: a moment on the console's clock in milliseconds since the epoch, as "console.nowMs" gives it, ${MOST_AHEAD_MS / 60_000} minutes ahead at most. It is then held, and answered at once with no receipt: { "waiting": { "atMs", "method", "site"? }, "words" }. At its moment it is made as a call made then would be, checked then and not before, and gets its number then: console.changes lists what is held and says what became of each, console.wait with no change named waits for them, and console.restore drops them. At most ${MOST_HELD} are held, and none outlives the console reloading or restarting. A moment already past is made at once, with a warning of how long ago it was. A read takes no "atMs", and a command to a station never does: servos.move, servos.pose, servos.release, lamps.light, dogzilla.action and dogzilla.stop are made at once or not at all. Every answer, a refusal too, says beside its result when it is and what state the screen shows: "console": { "nowMs": the console's clock, "change": the number of the latest change, "drawn": the number of the change the screen has drawn, "waiting"?: how many changes are held, where any is }`,
   },
   'console.describe': {
     params: `{ "robot"?: one of the site's robots, by its label or its key, "camera"?: in place of a robot, one of the site's station cameras, by its label (its panel's title) or its key, ${DETAIL_WORDS} }; the site travels beside the call, and every site is told of where none is named`,
@@ -289,6 +293,52 @@ export const METHODS = {
       'The console waits for what became of it, 8 s at most. The answer says what the light is now and what it was (`light`, `was`: `mode`, `color`, `brightness`) as the lamp itself answered the command, and anything the lamp took otherwise than asked. A light that changed has a receipt; one that was so already has none, and says so. ' +
       'Refused, with why, where the station cannot reach the lamp, the lamp has no such mode, the station rejected the command, the lamp did not take it, or the station recorded no answer to it in that time. Only the light is set: nothing here moves a lamp',
   },
+  'cameras.list': {
+    params: `{ "camera"?: one of the site's station cameras, by its label on the screen, its key ("camera:…") or its unique id, ${DETAIL_WORDS} }; the site travels beside the call, and every site is listed where none is named`,
+    what:
+      `the format each station camera captures with, and the formats it offers: the cameras of the site, or of every site where none is named, whose frames are video; with a camera named, that camera alone. ${CAPTURE_WORDS}. ` +
+      'In "summary": a line a site (whether Motion is allowed, its station\'s connection, how old its readings are, how many cameras), and for each camera its name and unique id and what it does now: capturing (with the exact active format reported on `usbvideo/rx` and its frame size); starting; disabled; or not capturing. Then the newest answered format command for it in the station\'s present run, and the names of its formats, which are what cameras.format takes as "format"; and what is wrong with the cameras. ' +
+      'A camera disabled with "none" is reported explicitly on `usbvideo/rx` with its offered formats, so it stays listed even if it was disabled before this console connected. Stations without a `usbvideo/rx` queue list their cameras for reading only (`settable: false`). ' +
+      `${WRONG_WORDS}. "problems" is only that. ` +
+      '"full" has beside the words each site with its cameras: `camera` (its name), `key`, `label`, `queue`, `uniqueId`, `product`, `settable` (whether the station has `usbvideo/rx` and this camera reports format control on it, covering both `usbvideo` and Raspberry Pi `ov5647` cameras), `recorded` (whether the station\'s latest frame has its video queue), `state` ("capturing", "starting", "stopped" or "unread"), `disabled`, `activeFormat`, `frame` (`width`, `height`), `lastCommand` (`mode`, `format`, `frameSkip`, `resizeTarget`, `outcome`, `error`), `formats` (each with `name`, `width`, `height`, `framesPerSecond`) and `formatsOfFrameSize`',
+  },
+  'cameras.format': {
+    params:
+      '{ "camera"?: "Camera 1", "format": "MJPG 1280x720 30 fps", "frameSkip"?: 0, "resizeTarget"?: 0 }: the camera by its label on the screen, its key or its unique id, as cameras.list gives them, which may be left out where the site has one camera; and what it is to capture with. ' +
+      '"format" is one of the camera\'s formats by its name, as cameras.list gives them; or "automatic", which restores the station\'s configured format selection, resize target and frame skip; or "none", which stops its capture. ' +
+      'For a manual format, optional "frameSkip" (frames skipped between kept frames, default 0) and "resizeTarget" (short-edge pixels, 0 disables resizing, default 0) override the station config on the fly',
+    what:
+      `sets the format a station camera captures with: one of the formats it offers, the station's own choice, or none. ${CAPTURE_WORDS}. ` +
+      'It is a command to the camera\'s station, made by a person\'s leave as a move is: refused where a person has not allowed motion for the site. It is made at once, and takes no "atMs". ' +
+      'A manual format ignores the station\'s configured resize target and frame skip unless "frameSkip" or "resizeTarget" is passed in the call (both default to 0: keep every frame, no resize); "automatic" restores the station\'s original config. ' +
+      'A format change restarts only that camera for a moment without interrupting other cameras on the station. ' +
+      '"none" disables the camera: the station stops its capture and publishes disabled state on `usbvideo/rx`. Undo it with "automatic" or one of its formats, naming the camera by its unique id or label. The station keeps format control in memory only, and captures every camera by its own choice after it restarts. ' +
+      'The driver answers every command by `command_id` on `usbvideo/rx` (`ET_COMMAND_SUCCESS`, `ET_COMMAND_REJECTED`, or `ET_COMMAND_FAILED`). The console waits up to 12 s on `usbvideo/rx` without reading video frames and returns the station\'s answer (`capturing`, `format`, `asAsked`, `frame`, `waited`, and a receipt), or reports the station\'s rejection/failure reason. ' +
+      'Refused, with nothing sent, where the station has no `usbvideo/rx` queue, the camera offers no such format, the camera is not one the station\'s usbvideo driver records, it is disconnected, or it is disabled already and "none" is asked',
+  },
+  'dogzilla.list': {
+    params: `{ "dogzilla"?: one of the site's DOGZILLAs, by its label on the screen ("DOGZILLA Lite") or its key ("dogzilla:…"), ${DETAIL_WORDS} }; the site travels beside the call, and every site is listed where none is named`,
+    what:
+      'the Yahboom DOGZILLA robots of the site, or of every site where none is named; with one named, that DOGZILLA alone. ' +
+      'In "summary": a line a site (whether Motion is allowed, its station\'s connection, how old its readings are, how many DOGZILLAs it has), and for each DOGZILLA its label, key, model, port, serial, firmware, connected state, reading age, battery, roll/pitch/yaw, and its leg and arm servo angles (with a note where the model has no description and is not drawn); then what is wrong with them: ' +
+      `${WRONG_WORDS}. "problems" is only that. ` +
+      '"full" adds the list of built-in actions (`actions`), each joint\'s angle and raw position (`positions`, 0..255), gripper position, and any joint reading outside its description\'s limits. A DOGZILLA\'s servos are not ST3215 servos on a bus: servos.list and servos.move refuse it and point here',
+  },
+  'dogzilla.action': {
+    params:
+      '{ "dogzilla"?: label or key of one DOGZILLA (may be left out where the site has one), "action": name of a built-in action ("stand_up", "lie_down", "wave", "restore_default", …; an unknown name is refused with the full list) }',
+    what:
+      'asks a DOGZILLA to perform one of its built-in actions. It commands the station and stands behind Motion: refused unless a person has allowed motion for the site, made at once, and takes no "atMs". ' +
+      'Refused where the robot is disconnected, readings are missing or stale, another action to the same DOGZILLA is running, or another DOGZILLA on the site shares the same serial (empty serial included), since the driver sends a command to every device with that serial. ' +
+      'Confirmed by the driver\'s `COMMAND_SUCCESS` entry on `yahboom-dogzilla-lite/rx` within 8 s (or refused on `COMMAND_FAILED` with its error message; on timeout says whether the command reached the station\'s queue and whether the driver took it on `tx`), then followed on `yahboom-dogzilla-lite/inference` entries in order until any servo moves more than 1° and settles within 1° over 0.5 s of entries (reports moved nothing after 3 s, or still moving after 30 s). ' +
+      'An action already taken runs to its end on the robot and cannot be cut short by turning Motion off or losing the station. Where another client has put the robot in cycle mode (`PERFORMANCE_CYCLE_ACTION`), an action repeats without end; this console can neither read nor set that mode. Recorded as an agent change; console.restore moves nothing',
+  },
+  'dogzilla.stop': {
+    params: '{ "dogzilla"?: label or key of one DOGZILLA (may be left out where the site has one) }',
+    what:
+      'sends a neutral movement command (128, 128, 128) to stop a DOGZILLA that is walking. This console never starts a walk (it sends no non-neutral walking command). ' +
+      'Stands behind Motion, is made at once, takes no "atMs", and is not blocked by an action still running on the same robot. Confirmed by the driver recording the command on `yahboom-dogzilla-lite/tx` with no `COMMAND_FAILED` on `rx` within 8 s: a stop cannot be confirmed by the driver except by the servos coming to rest, which is then followed on `yahboom-dogzilla-lite/inference` entries in order (at most 30 s). Recorded as an agent change; console.restore moves nothing',
+  },
   'views.list': {
     params: 'nothing; the site travels beside the call, and every site is listed where none is named',
     what:
@@ -326,10 +376,11 @@ export const METHODS = {
 /**
  * The methods that command a station, each made by a person's leave (Motion,
  * allowed a site at a time): the ones that move servos, under the motion
- * guard, and the one that sets a lamp's light. Each is made at once: it is
- * never set for a later moment.
+ * guard, the one that sets a lamp's light, and the one that sets the format a
+ * camera captures with. Each is made at once: it is never set for a later
+ * moment.
  */
-export const MOTION: readonly (keyof typeof METHODS)[] = ['servos.move', 'servos.pose', 'servos.release', 'lamps.light'];
+export const MOTION: readonly (keyof typeof METHODS)[] = ['servos.move', 'servos.pose', 'servos.release', 'lamps.light', 'cameras.format', 'dogzilla.action', 'dogzilla.stop'];
 
 /**
  * The methods that change what the console shows, each answering a receipt:
@@ -431,7 +482,7 @@ export const ANSWER_MS = 15_000;
  * agent told the console was late while the joints still moved would not know how the move ended, so the console
  * waits for these as long as the guard may take.
  */
-const LONGER_ANSWER_MS: Partial<Record<keyof typeof METHODS, number>> = { 'servos.move': 30_000, 'servos.pose': 150_000 };
+const LONGER_ANSWER_MS: Partial<Record<keyof typeof METHODS, number>> = { 'servos.move': 30_000, 'servos.pose': 150_000, 'cameras.format': 25_000, 'dogzilla.action': 45_000, 'dogzilla.stop': 45_000 };
 
 /**
  * How long `console.wait` waits where nothing is said, and the least and the most it may be asked to, in seconds.
