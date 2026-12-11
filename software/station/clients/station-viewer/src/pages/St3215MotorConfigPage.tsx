@@ -445,8 +445,8 @@ const St3215MotorConfigPage: React.FC = () => {
                     <div className="mt-4 bg-surface-base rounded-lg p-4 font-mono text-sm max-h-64 overflow-y-auto">
                       <div className="text-accent-data font-bold mb-2">Command Log:</div>
                       {commandLog.map((log, index) => (
-                        <div
-                          key={index}
+                        // eslint-disable-next-line react/no-array-index-key -- This log only appends or clears; repeated messages need distinct positions.
+                        <div key={index}
                           className={`${
                             log.startsWith('✓') ? 'text-accent-success' :
                             log.startsWith('✗') ? 'text-accent-critical' :

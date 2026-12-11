@@ -2627,11 +2627,15 @@ static inline int repeats_simplex_point(double (*simplex)[3], uint32_t count, co
         double distance = 0.0;
         distance = simplex_point_distance(point, simplex[i]);
         if (distance <= epsilon) {
+            /*@ assert prior_point_close_square:
+            (real)distance*distance <= (real)epsilon*epsilon; */
             /*@ assert prior_point_close_bound:
             (1-1e-15)*repeated_point_squared_distance((double*)point,simplex[i]+0) <=
               (real)epsilon*epsilon + 1e-321; */
             return 1;
         }
+        /*@ assert prior_point_far_square:
+          (real)epsilon*epsilon < (real)distance*distance; */
         /*@ assert prior_point_far_bound:
           (real)epsilon*epsilon <
             (1+1e-15)*repeated_point_squared_distance((double*)point,simplex[i]+0) + 1e-321; */

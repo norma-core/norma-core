@@ -159,3 +159,28 @@ still unproved, and whether the next milestone is still the right one.
   zero. Outward rounding never returns zero, so that test never succeeded.
 - Two tests that protect each other hide mutations: shortening the step and checking the
   interval each block an unsafe motion alone. Remove both to test either.
+
+### 2026-12-09: FK replay, goal choice, memory
+
+- `check_fk_budget.py` replays `nc_fk`, `nc_geometry_pose_budget` and the 41 functions
+  they reach: 4,183 goals and 155 lemmas. Several goals need 20 to 25 seconds, so its
+  limits are 60 seconds.
+- `Wp.lemma` can cite a `check lemma` proved in the same run, even in a circle. The
+  gate reads the saved proof scripts and fails on such a citation.
+- `check_clear.py` proves the choice among solved poses in `nc_ik_solve_clear`. The
+  function needs contracts for `nc_ik_solve` and `nc_motion_check` before it can be
+  proved. `solver-proof-plan.md` holds the plan for the solver.
+- One prover run without a memory limit grew to 19 GB and the kernel killed the whole
+  session. Every run now has a 6 GB limit. A run that reaches it needs a narrower goal.
+- A queue in front of the prover made gate scripts fail, because their time limits
+  include the wait. Limit memory per run instead of queueing.
+- `check_motion.py` replays the helpers of `nc_motion_check`: 955 goals. A control that
+  selected a postcondition was wrongly accepted, because WP derives the postcondition
+  from the loop invariant even when the loop body is wrong. Aim such a control at the
+  invariant.
+- Gappa exceeds the 6 GB limit on the rounding goals of `bound_travel`; Alt-Ergo proves
+  the same steps.
+- `proof/check.py --scope foundation` fails locally on the source from before this work
+  (`8d8e7ab`) and after it: the lemma `acceptance_pose_domain_frame` times out in
+  Alt-Ergo 2.6.3, Z3 4.16.0 and CVC5 1.3.4 at 150 seconds, and the lemma run then
+  exceeds 16 GB. CI installs another Z3. Whether CI proves the lemma is not known.

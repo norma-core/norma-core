@@ -228,6 +228,13 @@ double nc_norm(const double a[3]) {
     /*@ assert \sqrt((real)squared)*\sqrt((real)squared) == (real)squared; */
     /*@ assert \abs((real)result - \sqrt((real)squared)) <=
         1.12e-16 * \sqrt((real)squared) + 1e-323; */
+    /*@ assert norm_margin: \forall real x; 0 <= x ==>
+        (1.12e-16*x+1e-323) * (2.1*x+1e-323) <= 3e-16*x*x+1e-323; */
+    /*@ assert norm_factors: \abs((real)result * result - \sqrt((real)squared)*\sqrt((real)squared)) ==
+        \abs((real)result - \sqrt((real)squared)) * ((real)result + \sqrt((real)squared)); */
+    /*@ assert norm_sum: 0 <= (real)result + \sqrt((real)squared) <= 2.1*\sqrt((real)squared) + 1e-323; */
+    /*@ assert norm_product: \abs((real)result - \sqrt((real)squared)) * ((real)result + \sqrt((real)squared)) <=
+        (1.12e-16*\sqrt((real)squared)+1e-323) * (2.1*\sqrt((real)squared)+1e-323); */
     /*@ assert \abs((real)result * result - \sqrt((real)squared)*\sqrt((real)squared)) <=
         3e-16 * squared + 1e-323; */
     /*@ assert \abs((real)result * result - squared) <= 3e-16 * squared + 1e-323; */
@@ -381,12 +388,18 @@ static inline void vector3_store(double out[3], double x, double y, double z) {
 void nc_rotate(const nc_pose *pose, const double v[3], double out[3]) {
     const double values[3] = {v[0], v[1], v[2]};
     double x = 0.0, y = 0.0, z = 0.0;
+    /*@ assert rotate_operands: -1e30 <= pose->r[0] <= 1e30 && -1e30 <= pose->r[1] <= 1e30 && -1e30 <= pose->r[2] <= 1e30 &&
+        -1e30 <= pose->r[3] <= 1e30 && -1e30 <= pose->r[4] <= 1e30 && -1e30 <= pose->r[5] <= 1e30 &&
+        -1e30 <= pose->r[6] <= 1e30 && -1e30 <= pose->r[7] <= 1e30 && -1e30 <= pose->r[8] <= 1e30; */
     x = nc_dot(pose->r, values);
     fk_dot_range(pose->r[0], pose->r[1], pose->r[2], values[0], values[1], values[2], x);
     y = nc_dot(pose->r + 3, values);
     fk_dot_range(pose->r[3], pose->r[4], pose->r[5], values[0], values[1], values[2], y);
     z = nc_dot(pose->r + 6, values);
     fk_dot_range(pose->r[6], pose->r[7], pose->r[8], values[0], values[1], values[2], z);
+    /*@ assert rotate_range_0: -3.1e60 <= x <= 3.1e60; */
+    /*@ assert rotate_range_1: -3.1e60 <= y <= 3.1e60; */
+    /*@ assert rotate_range_2: -3.1e60 <= z <= 3.1e60; */
     vector3_store(out, x, y, z);
 }
 

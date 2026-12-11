@@ -63,6 +63,16 @@ extern double atan2(double y, double x);
     ensures x <= \result && y <= \result;
 */
 extern double fmax(double x, double y);
+/* Finite-input minimum, the same external assumption as fmax.
+ * Reference: https://man7.org/linux/man-pages/man3/fmin.3.html */
+/*@ requires \is_finite(x) && \is_finite(y);
+    terminates \true; exits \false;
+    assigns \result \from x,y;
+    ensures \is_finite(\result);
+    ensures \result == x || \result == y;
+    ensures \result <= x && \result <= y;
+*/
+extern double fmin(double x, double y);
 #endif
 
 #include <math.h>
@@ -95,4 +105,15 @@ extern double ceil(double x);
     ensures \abs((real)\result-(real)x) <= 0.5;
 */
 extern double round(double x);
+/* Only the effects of tan are assumed: termination and no write to errno or
+ * other memory. The result may be any value, so callers check its finiteness
+ * and range at run time. The proof calls it under another name because
+ * Frama-C merges a contract on tan with its libc one, whose errno behavior
+ * and finite-result clause would then enter the proof as well. */
+/*@ requires \is_finite(x) && -1e6 <= x <= 1e6;
+    terminates \true; exits \false;
+    assigns \result \from x;
+*/
+extern double nc_libm_tan(double x);
+#define tan nc_libm_tan
 #endif

@@ -5,6 +5,7 @@ export type Status =
   | { state: "ready" | "recover" | "no_workspaces" }
   | { state: "saved" | "configured"; station_url?: string; relay?: "connecting" | "online" | "retrying" | "stopped" }
   | { state: "expired"; station_name: string }
+  | { state: "pairing"; code: string; verification_url: string; expires_at_ms: number }
   | { state: "select"; flow_id: string; workspaces: Workspace[] };
 export async function setup<T>(command?: Record<string, unknown>): Promise<T> {
   const response = await fetch("/api/cloud-setup", {
@@ -23,6 +24,7 @@ export function useCloudSetup(local: boolean) {
   const [loadError, setLoadError] = useState("");
   const [revision, setRevision] = useState(0);
   const configured = status?.state === "configured" || status?.state === "saved";
+  const pairing = status?.state === "pairing";
   useEffect(() => {
     if (!local) return;
     let active = true;
@@ -37,12 +39,12 @@ export function useCloudSetup(local: boolean) {
       } catch {
         if (active) setLoadError("Station could not report its Cloud status.");
       } finally {
-        if (active && configured) timer = setTimeout(read, 10000);
+        if (active && (configured || pairing)) timer = setTimeout(read, pairing ? 3000 : 10000);
       }
     }
     void read();
     return () => { active = false; clearTimeout(timer); };
-  }, [local, configured, revision]);
+  }, [local, configured, pairing, revision]);
   return {status, setStatus, loadError, retry: () => setRevision(value => value + 1)};
 }
 export type CloudSetup = ReturnType<typeof useCloudSetup>;

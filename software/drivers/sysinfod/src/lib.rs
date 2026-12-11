@@ -61,7 +61,7 @@ struct CpuInfo {
     name: String,
     vendor_id: String,
     brand: String,
-    frequency: u64,
+    frequency_mhz: u64,
 }
 
 impl SystemMonitor {
@@ -212,7 +212,7 @@ impl SystemMonitor {
                     name: static_info.name.clone(),
                     vendor_id: static_info.vendor_id.clone(),
                     brand: static_info.brand.clone(),
-                    frequency: static_info.frequency,
+                    frequency_mhz: static_info.frequency_mhz,
                     usage: cpu.cpu_usage(),
                 }
             })
@@ -421,7 +421,7 @@ impl StaticSystemData {
                 name: cpu.name().to_string(),
                 vendor_id: cpu.vendor_id().to_string(),
                 brand: cpu.brand().to_string(),
-                frequency: cpu.frequency(),
+                frequency_mhz: cpu.frequency(),
             })
             .collect();
 
