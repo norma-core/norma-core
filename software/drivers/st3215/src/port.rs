@@ -25,6 +25,44 @@ pub const ST3215_COMMAND_TIMEOUT_MS: u64 = 20;
 pub const ST3215_EEPROM_TIMEOUT_MS: u64 = 60;
 pub const ST3215_SLOW_READ_WARN_MS: u128 = 10;
 
+/// Makes a read on Windows return as soon as any bytes have arrived. mio-serial
+/// sets a 1 ms read-interval timeout, which Windows serial drivers count in
+/// about 15 ms steps: every ST3215 reply, about 0.3 ms on the wire, took 15 ms,
+/// near ST3215_TIMEOUT_MS. With both interval and multiplier at MAXDWORD a read
+/// returns the bytes it has at once and otherwise waits for the first one; the
+/// constant is MAXDWORD - 1, practically forever, so a read never returns 0
+/// bytes, which mio would take for the end of the stream. Replies are read with
+/// read_exact, and the protocol's own timeouts still apply.
+#[cfg(windows)]
+fn return_reads_on_first_bytes(port: &tokio_serial::SerialStream) -> std::io::Result<()> {
+    use std::os::windows::io::AsRawHandle;
+
+    #[repr(C)]
+    struct CommTimeouts {
+        read_interval: u32,
+        read_total_multiplier: u32,
+        read_total_constant: u32,
+        write_total_multiplier: u32,
+        write_total_constant: u32,
+    }
+    #[link(name = "kernel32")]
+    unsafe extern "system" {
+        fn SetCommTimeouts(handle: *mut std::ffi::c_void, timeouts: *const CommTimeouts) -> i32;
+    }
+    let timeouts = CommTimeouts {
+        read_interval: u32::MAX,
+        read_total_multiplier: u32::MAX,
+        read_total_constant: u32::MAX - 1,
+        write_total_multiplier: 0,
+        write_total_constant: 0,
+    };
+    // SAFETY: the handle is the open port's, and timeouts lives for the call.
+    if unsafe { SetCommTimeouts(port.as_raw_handle(), &timeouts) } == 0 {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 const NO_COMMAND_SEARCH_DELAY_MS: u64 = 500;
 const MIN_TIME_BETWEEN_SEARCHES_MS: u64 = 100;
 pub const MAX_MOTORS_CNT: u8 = 8;
@@ -70,6 +108,10 @@ impl St3215Port {
             }
         };
         info!("Successfully opened ST3215 port: {}", port_name);
+        #[cfg(windows)]
+        if let Err(e) = return_reads_on_first_bytes(&port) {
+            warn!("ST3215 port {port_name}: reads stay slow, timeouts not set: {e}");
+        }
 
         let (done_tx, mut done_rx) = mpsc::channel::<Result<(), String>>(1);
         let (cmd_tx, cmd_rx) = mpsc::unbounded_channel::<TxEnvelope>();
