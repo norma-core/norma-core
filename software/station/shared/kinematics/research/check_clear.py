@@ -1,14 +1,21 @@
-"""Replay the proof that a chosen goal is a converged solution with a clear scene check.
+"""Replay the proof of nc_ik_solve_clear without a start configuration.
 
-The proof covers choose_clear_goal, the part of nc_ik_solve_clear that runs
-after the last solver call when there is no start configuration, and every
-helper and lemma of nc_clear.c that it uses.
+The proof covers nc_ik_solve_clear's goal_only and mismatched behaviors (start
+and motion_model both NULL, or exactly one of them NULL), its default behavior,
+the solves from every seed (clear_solve_all), choose_clear_goal, and every
+helper and lemma of nc_clear.c that they use. FOUND carries nc_ik_solve's
+CONVERGED guarantees for the chosen result and a CLEAR scene check of it.
 
 Not covered:
-- nc_ik_solve_clear itself. choose_clear_goal requires facts about the solver
-  results, and nc_ik_solve has no contract that provides them.
-- choose_clear_motion, and nc_motion_check, which has no contract.
-- The callee contracts. check_scene.py replays nc_scene_check.
+- The start != NULL path: the with_motion behavior claims nothing.
+  choose_clear_motion is not proved, and nc_motion_check has no contract.
+  Two goals of nc_ik_solve_clear lie on that path and stay open, listed in
+  OPEN: the assigns clause and the initialization of the returned status,
+  both of which need a contract for choose_clear_motion.
+- The ranking of the reported seed among the blocked solutions: BLOCKED says
+  only that the seed converged and was checked.
+- The callee contracts. check_solver.py replays nc_ik_solve and
+  check_scene.py replays nc_scene_check.
 - Lemmas of the other source files.
 - Overflow of the distance to the first seed. squared_change and seed_distance
   may return infinity, so only NaN is an alarm there.
@@ -35,6 +42,18 @@ FUNCTIONS = {
     "record_check": "non-finite",
     "check_solution": "non-finite",
     "choose_clear_goal": "non-finite",
+    "clear_count_store": "non-finite",
+    "choose_goal_kept": "non-finite",
+    "clear_solve_all": "non-finite",
+    "nc_ik_solve_clear": "non-finite",
+}
+# Goals of the start != NULL branch, which calls choose_clear_motion without a
+# contract. They are reported, by exact name, and nothing else may stay open.
+OPEN = {
+    "nc_ik_solve_clear": (
+        "typed_nc_ik_solve_clear_assert_rte_initialization_10_part12",
+        "typed_nc_ik_solve_clear_assigns_normal_part30",
+    ),
 }
 # Each mutation must leave the named property unproved.
 CONTROLS = {
@@ -61,6 +80,34 @@ CONTROLS = {
         "scan_eligible",
         "if (results[s].status != NC_IK_CONVERGED ||",
         "if (results[s].status == NC_IK_INVALID ||",
+    ),
+    "blocked_is_found": (
+        "nc_ik_solve_clear",
+        "goal_found",
+        "NC_IK_NUMERIC; */\n    return status;\n}",
+        "NC_IK_NUMERIC; */\n"
+        "    if (status == NC_CLEAR_BLOCKED)\n"
+        "        out->status = NC_CLEAR_FOUND;\n"
+        "    return out->status;\n}",
+    ),
+    "unconverged_found": (
+        "nc_ik_solve_clear",
+        "goal_found_errors",
+        "    if (start)\n",
+        "    if (w->results[0].status != NC_IK_CONVERGED) {\n"
+        "        out->status = NC_CLEAR_FOUND;\n"
+        "        out->seed = 0;\n"
+        "        out->collision = NC_COLLISION_CLEAR;\n"
+        "        out->checked = 1;\n"
+        "        return NC_CLEAR_FOUND;\n"
+        "    }\n"
+        "    if (start)\n",
+    ),
+    "first_result_overwritten": (
+        "clear_solve_all",
+        "seeds_step_prefix",
+        "&w->kinematics, &w->results[s]);",
+        "&w->kinematics, &w->results[0]);",
     ),
 }
 
@@ -125,7 +172,7 @@ def run(args, build, sources, function=None, properties=(), alarm="non-finite"):
                 check=False,
                 stdout=stream,
                 stderr=subprocess.STDOUT,
-                timeout=1200,
+                timeout=7200,
             ).returncode
         except subprocess.TimeoutExpired:
             code = None
@@ -184,6 +231,17 @@ def main():
     for name, alarm in FUNCTIONS.items():
         results[name] = run(args, build / name, sources, name, alarm=alarm)
         print(name, results[name]["proved"], "of", results[name]["goals"], flush=True)
+    # A function with open goals passes only its own row's other goals; the
+    # open goals stay listed and its row stays failed.
+    open_goals = {}
+    for name, expected in OPEN.items():
+        result = results[name]
+        open_goals[name] = sorted(result["unproved"])
+        result["only_expected_open"] = (
+            result["exit_code"] == 0
+            and result["selected"]
+            and set(result["unproved"]) == set(expected)
+        )
 
     controls = {}
     for name, (function, prop, original, replacement) in CONTROLS.items():
@@ -209,7 +267,10 @@ def main():
     unchanged = before == {str(path): sha256(path) for path in inputs}
     passed = (
         unchanged
-        and all(result["passed"] for result in results.values())
+        and all(
+            result["passed"] or result.get("only_expected_open", False)
+            for result in results.values()
+        )
         and all(result["rejected"] for result in controls.values())
     )
     report = {
@@ -217,6 +278,7 @@ def main():
         "scope": __doc__,
         "whole_core_proof": False,
         "source_unchanged": unchanged,
+        "open_goals": open_goals,
         "results": results,
         "negative_controls": controls,
         "input_sha256": before,
