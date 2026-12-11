@@ -34,7 +34,6 @@ from pathlib import Path
 import check
 
 SECONDS = 1800
-MARKER = "/kinematics/"
 
 
 def sha256(path):
@@ -60,18 +59,7 @@ def evidence_names(lemmas):
     }
 
 
-def hashed_inputs(report):
-    """Core-relative path to hash, from whichever record the script wrote."""
-    found = {}
-    for key in ("input_sha256", "core_sha256"):
-        record = report.get(key)
-        if not isinstance(record, dict):
-            continue
-        for name, digest in record.items():
-            relative = name.rsplit(MARKER, 1)[-1] if MARKER in name else name
-            if relative.startswith(("src/", "include/")):
-                found[relative] = digest
-    return found
+hashed_inputs = check.hashed_inputs
 
 
 def collect(directory, core, properties, lemmas):

@@ -217,5 +217,104 @@ class ProofGateTests(unittest.TestCase):
         self.assertIn("untracked logic sources", result.stderr)
 
 
+EVIDENCE_SOURCES = {"src/a.c": "1" * 64, "include/a.h": "2" * 64}
+
+
+class FunctionEvidenceTests(unittest.TestCase):
+    """The foundation scope's reading of replay evidence, on explicitly fake reports."""
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(dir=Path(__file__).parent))
+        self.addCleanup(lambda: shutil.rmtree(self.root))
+        self.report = {
+            "passed": True,
+            "input_sha256": self.hashed(),
+            "results": {"f": {"passed": True}},
+        }
+        self.goals = [
+            {"function": "f", "passed": True, "verdict": "valid"},
+            {"function": "f", "passed": True, "verdict": "valid"},
+        ]
+
+    @staticmethod
+    def hashed():
+        return {
+            f"/elsewhere/kinematics/{name}": digest
+            for name, digest in EVIDENCE_SOURCES.items()
+        }
+
+    def read(self, required=("f", "g")):
+        (self.root / "f").mkdir(exist_ok=True)
+        (self.root / "report.json").write_text(json.dumps(self.report))
+        (self.root / "f/goals.json").write_text(json.dumps(self.goals))
+        return check.function_evidence(self.root, EVIDENCE_SOURCES, set(required))
+
+    def test_a_passed_function_is_taken_and_an_absent_one_is_not(self):
+        self.assertEqual(
+            self.read(),
+            {"f": {"goals_file": str(self.root / "f/goals.json"), "goals": 2}},
+        )
+
+    def test_rows_under_either_report_key_are_read(self):
+        self.report["functions"] = self.report.pop("results")
+        self.assertEqual(set(self.read()), {"f"})
+
+    def test_a_report_that_did_not_pass_is_refused(self):
+        self.report["passed"] = False
+        with self.assertRaisesRegex(SystemExit, "did not pass"):
+            self.read()
+
+    def test_other_sources_are_refused(self):
+        for change in (
+            lambda record: record.update({"/elsewhere/kinematics/src/a.c": "3" * 64}),
+            lambda record: record.pop("/elsewhere/kinematics/include/a.h"),
+            lambda record: record.update({"/elsewhere/kinematics/src/b.c": "4" * 64}),
+        ):
+            with self.subTest(change=change):
+                self.report["input_sha256"] = self.hashed()
+                change(self.report["input_sha256"])
+                with self.assertRaisesRegex(SystemExit, "other sources"):
+                    self.read()
+
+    def test_a_function_the_script_failed_is_refused(self):
+        self.report["results"]["f"]["passed"] = False
+        with self.assertRaisesRegex(SystemExit, "failed f"):
+            self.read()
+
+    def test_goals_that_are_not_a_proof_of_the_function_are_refused(self):
+        for goals in (
+            [],
+            [{"function": "g", "passed": True, "verdict": "valid"}],
+            [{"function": "f", "passed": True, "verdict": "unknown"}],
+            [{"function": "f", "passed": False, "verdict": "valid"}],
+        ):
+            with self.subTest(goals=goals):
+                self.goals = goals
+                with self.assertRaisesRegex(SystemExit, "not a proof of f"):
+                    self.read()
+
+    def test_a_function_without_a_result_row_is_not_taken(self):
+        self.report["results"] = {}
+        self.assertEqual(self.read(), {})
+
+    def test_evidence_is_refused_outside_the_foundation_scope(self):
+        result = subprocess.run(
+            [
+                sys.executable,
+                str(Path(check.__file__)),
+                "--build",
+                str(self.root / "build"),
+                "--evidence",
+                str(self.root),
+            ],
+            text=True,
+            capture_output=True,
+            check=False,
+            timeout=30,
+        )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("foundation only", result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

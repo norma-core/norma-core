@@ -442,7 +442,15 @@ python3 software/station/shared/kinematics/proof/check_lemmas.py --build target/
 Name the build directory of every replay script that has run. Evidence binds a
 lemma by name and source hash; a script that proves a lemma in its own
 snapshot of the sources is trusted to state it unchanged. In CI this is the
-`proof (lemmas)` job, which runs on the evidence of the three proof suites.
+`proof (lemmas, strict subset)` job, which runs on the evidence of the three
+proof suites.
+
+The same job runs the strict subset, `proof/check.py --scope foundation
+--lemmas separate --evidence DIR ...`. One run over the whole subset exhausts
+the runner's memory, so a function that a replay script proved, for the
+current sources, is taken from that script's evidence and not rerun; the gate
+trusts the script's snapshot to keep the function's contract and code. Every
+other function of the subset is proved there, one process each.
 
 Replay the scene collision proof with:
 

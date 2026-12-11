@@ -11,6 +11,15 @@ solver, collision algorithm, arithmetic range/rounding or numerical accuracy.
 
 --scope foundation verifies a growing, explicitly selected subset with the same
 runtime alarms as full scope. It is not a full-library acceptance result.
+One run over the whole subset schedules thousands of goals and exhausts a CI
+runner's memory. With --evidence DIR, the build directory of a replay script
+under research/, a function is taken as proved when DIR/report.json says passed
+for the current sources and for that function, and DIR/<function>/goals.json
+holds only valid goals of that function. Only the remaining functions are run
+here. LIMIT: the replay script proves the function in a snapshot of the sources
+it builds itself, with its own strategies and the same alarm options; that the
+snapshot keeps the contracts and code, and that its run generated every goal of
+the function, is the script's responsibility and is NOT checked here.
 
 Both scopes use Typed+float (IEEE), never Typed+real. Full scope includes all
 implementation functions and initialization/non-finite/unsigned-overflow guards.
@@ -238,6 +247,63 @@ def logic_inventory(frama, sources, core, build, stem, tracked_sources):
     }
 
 
+EVIDENCE_MARKER = "/kinematics/"
+
+
+def hashed_inputs(report):
+    """Core-relative path to hash, from whichever record a replay script wrote."""
+    found = {}
+    for key in ("input_sha256", "core_sha256"):
+        record = report.get(key)
+        if not isinstance(record, dict):
+            continue
+        for name, digest in record.items():
+            relative = (
+                name.rsplit(EVIDENCE_MARKER, 1)[-1] if EVIDENCE_MARKER in name else name
+            )
+            if relative.startswith(("src/", "include/")):
+                found[relative] = digest
+    return found
+
+
+def function_evidence(directory, sources_sha256, required):
+    """Functions of `required` that one replay build proves, with the goals file.
+
+    Raises SystemExit on evidence that did not pass or is for other sources.
+    """
+    report_file = directory / "report.json"
+    if not report_file.is_file():
+        raise SystemExit(f"Function evidence has no report: {report_file}")
+    report = json.loads(report_file.read_text())
+    if report.get("passed") is not True:
+        raise SystemExit(f"Function evidence did not pass: {report_file}")
+    if hashed_inputs(report) != sources_sha256:
+        raise SystemExit(f"Function evidence is for other sources: {report_file}")
+    # check_fk_budget.py keeps its per-function rows under "results",
+    # check_projection_arithmetic.py under "functions".
+    results = report.get("results", report.get("functions"))
+    proved = {}
+    for name in sorted(required):
+        goals_file = directory / name / "goals.json"
+        row = results.get(name) if isinstance(results, dict) else None
+        if not goals_file.is_file() or not isinstance(row, dict):
+            continue
+        if row.get("passed") is not True:
+            raise SystemExit(f"Function evidence failed {name}: {report_file}")
+        goals = json.loads(goals_file.read_text())
+        if not goals or any(
+            goal.get("function") != name
+            or not goal.get("passed")
+            or goal.get("verdict") != "valid"
+            for goal in goals
+        ):
+            raise SystemExit(
+                f"Function evidence is not a proof of {name}: {goals_file}"
+            )
+        proved[name] = {"goals_file": str(goals_file), "goals": len(goals)}
+    return proved
+
+
 def validate_lemma_report(goals, expected):
     properties = [goal.get("property") for goal in goals]
     wanted = {
@@ -270,7 +336,16 @@ def main():
         default="here",
         help="separate: leave every lemma to proof/check_lemmas.py; this run then proves functions under lemmas it has not itself proved",
     )
+    parser.add_argument(
+        "--evidence",
+        type=Path,
+        action="append",
+        default=[],
+        help="foundation scope: build directory of a replay script whose function proofs are taken instead of rerun",
+    )
     args = parser.parse_args()
+    if args.evidence and args.scope != "foundation":
+        raise SystemExit("--evidence is for --scope foundation only")
     build = args.build.resolve()
     build.mkdir(parents=True, exist_ok=True)
     core = Path(__file__).resolve().parents[1]
@@ -340,6 +415,18 @@ def main():
         raise SystemExit(
             f"{args.scope} proof incomplete: {len(missing_contracts)} functions lack complete contracts: {missing_contracts}. Use --audit for a diagnostic report."
         )
+    evidenced = {}
+    for directory in args.evidence:
+        for name, entry in function_evidence(
+            directory.resolve(), source_hashes, required
+        ).items():
+            evidenced.setdefault(name, entry)
+    direct = required - set(evidenced)
+    metadata["functions_by_evidence"] = evidenced
+    if evidenced:
+        metadata["evidence_limit"] = (
+            "Taken from replay scripts, NOT rerun here: each proves the function in its own snapshot of the sources; that the snapshot keeps contracts and code and that every goal was generated is not checked here."
+        )
     frama = os.environ.get("FRAMA_C", "frama-c")
     logic = logic_inventory(frama, sources, core, build, stem, source_hashes)
     metadata["logic_inventory"] = logic
@@ -400,24 +487,42 @@ def main():
         validate_lemma_report(json.loads(lemma_report.read_text()), logic["lemmas"])
     else:
         lemma_report.write_text("[]\n")
-    if strict:
-        command.extend(["-rte-initialized", ",".join(sorted(required))])
-    if not full:
-        command.extend(["-wp-fct", ",".join(sorted(required))])
-    metadata["command"] = command
-    metadata["tool_ran"] = True
+    # One process per function outside full scope: a run over the whole subset
+    # schedules every goal at once and exhausts memory before it proves any.
+    groups = [sorted(direct)] if full else [[name] for name in sorted(direct)]
+    commands = []
+    for group in groups:
+        one = command.copy()
+        part = report if full else build / f"{stem}.{group[0]}.json"
+        one[one.index("-wp-report-json") + 1] = str(part)
+        if strict:
+            one.extend(["-rte-initialized", ",".join(group)])
+        if not full:
+            one.extend(["-wp-fct", ",".join(group)])
+        commands.append((group, part, one))
+    metadata["commands"] = [one for _, _, one in commands]
     metadata_file.write_text(json.dumps(metadata, indent=2) + "\n")
+    merged = []
     with log.open("w") as output:
-        result = subprocess.run(
-            command,
-            cwd=core,
-            stdout=output,
-            stderr=subprocess.STDOUT,
-            check=False,
-            preexec_fn=limit_memory,
-        )
-    if result.returncode or not report.exists():
-        raise SystemExit(f"Frama-C failed; inspect {log}")
+        for group, part, one in commands:
+            metadata["tool_ran"] = True
+            metadata_file.write_text(json.dumps(metadata, indent=2) + "\n")
+            part.unlink(missing_ok=True)
+            output.write(f"== {' '.join(group)}\n")
+            output.flush()
+            result = subprocess.run(
+                one,
+                cwd=core,
+                stdout=output,
+                stderr=subprocess.STDOUT,
+                check=False,
+                preexec_fn=limit_memory,
+            )
+            if result.returncode or not part.exists():
+                raise SystemExit(f"Frama-C failed on {group}; inspect {log}")
+            merged.extend(json.loads(part.read_text()))
+    if not full:
+        report.write_text(json.dumps(merged) + "\n")
     if source_hashes != fingerprint() or proof_hashes != proof_fingerprint():
         raise SystemExit(
             "Source or proof inputs changed during proof generation; this report cannot pass the current-source gate"
@@ -430,15 +535,20 @@ def main():
         g["goal"] for g in goals if not g.get("passed") or g.get("verdict") != "valid"
     ]
     covered = {g.get("function") for g in goals}
-    if not goals or required - covered or unproved or missing_contracts:
+    if (direct and not goals) or direct - covered or unproved or missing_contracts:
         raise SystemExit(
-            f"WP {args.scope} incomplete: {len(unproved)}/{len(goals)} unproved goals; missing functions: {required - covered}; missing contracts: {len(missing_contracts)}; see {log}"
+            f"WP {args.scope} incomplete: {len(unproved)}/{len(goals)} unproved goals; missing functions: {direct - covered}; missing contracts: {len(missing_contracts)}; see {log}"
         )
     metadata["status"] = "proved_within_scope"
     metadata["goals"] = len(goals)
     metadata_file.write_text(json.dumps(metadata, indent=2) + "\n")
     print(
         f"WP {args.scope}: {len(goals)}/{len(goals)} goals proved"
+        + (
+            f" for {len(direct)} functions; {len(evidenced)} more functions taken from replay evidence, not rerun"
+            if evidenced
+            else ""
+        )
         + (
             ", under lemmas left to proof/check_lemmas.py"
             if args.lemmas == "separate"
