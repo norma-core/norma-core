@@ -384,8 +384,9 @@ fn queue_rules() -> &'static [QueueRule] {
     // First match wins on the full queue ID, including the instance prefix.
     &[
         // (pattern, pool, compression, fsync, frames)
-        // Before `*video/*`, which would match it.
+        // Before `*video/*`, which would match them.
         ("*/usbvideo/tx", Passive, Zstd, true, false),
+        ("*/usbvideo/rx", Passive, Zstd, true, false),
         // Before `*/hikmicro-thermal/*`. Frames refer to these per-session records, so they
         // keep their own pages and are still uploaded when the frames rule is excluded.
         (
@@ -1595,6 +1596,7 @@ mod tests {
         }
         for queue in [
             "/inst123/usbvideo/tx",
+            "/inst123/usbvideo/rx",
             "/inst123/hikmicro-thermal/device-info/E12345",
             "/inst123/st3215/rx",
             "/inst123/new-driver/rx",
@@ -1737,6 +1739,7 @@ mod tests {
             "/inst123/wifi-lamp/192.168.0.56/rx",
             "/inst123/wifi-lamp/tx",
             "/inst123/usbvideo/tx",
+            "/inst123/usbvideo/rx",
             "/inst123/hikmicro-thermal/device-info/E12345",
         ] {
             assert_eq!(pool_for(queue), PoolKind::Passive, "{queue}");
@@ -1748,6 +1751,7 @@ mod tests {
         let filter = upload_filter(&["*video/*".into(), "*/hikmicro-thermal/*".into()]).unwrap();
         let position = |pattern: &str| filter.iter().position(|rule| rule == pattern).unwrap();
         assert!(position("!*/usbvideo/tx") < position("*video/*"));
+        assert!(position("!*/usbvideo/rx") < position("*video/*"));
         assert!(position("!*/hikmicro-thermal/device-info/*") < position("*/hikmicro-thermal/*"));
         assert!(upload_filter(&[]).unwrap().is_empty());
     }

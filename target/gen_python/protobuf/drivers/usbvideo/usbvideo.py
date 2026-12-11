@@ -23,6 +23,7 @@ class RxEnvelopeType(enum.IntEnum):
     ET_COMMAND_REJECTED = 9
     ET_COMMAND_FAILED = 10
     ET_CAPTURE_SESSION = 11
+    ET_DEVICE_DISABLED = 12
 
 class SetFormatMode(enum.IntEnum):
     SET_FORMAT_MODE_AUTO = 0
@@ -42,6 +43,7 @@ class RxEnvelope:
     last_inference_queue_ptr: typing.Optional[bytes] = None
     session_ptr: typing.Optional[bytes] = None
     frames: typing.Optional[frame.FramesPack] = None
+    queue_id: typing.Optional[bytes] = None
     command: typing.Optional[TxEnvelope] = None
 
     def calc_protobuf_size(self) -> int:
@@ -81,6 +83,10 @@ class RxEnvelope:
             size = self.frames.calc_protobuf_size()
             if size > 0:
                 res += 1 + (((size | 1).bit_length() + 6) // 7) + size
+        if self.queue_id is not None and len(self.queue_id) > 0:
+            bytes_len = len(self.queue_id)
+            bytes_len_size = ((bytes_len | 1).bit_length() + 6) // 7
+            res += 1 + bytes_len_size + bytes_len
         if self.command is not None:
             size = self.command.calc_protobuf_size()
             if size > 0:
@@ -129,6 +135,8 @@ class RxEnvelope:
             if size > 0:
                 target.append_bytes_size_with_tag(b'R', size)
                 self.frames.encode_to(target)
+        if self.queue_id is not None and len(self.queue_id) > 0:
+            target.append_bytes(b'Z', self.queue_id.encode('utf-8'))
         if self.command is not None:
             size = self.command.calc_protobuf_size()
             if size > 0:
@@ -146,6 +154,7 @@ class RxEnvelopeReader:
         self._last_inference_queue_ptr: typing.Optional[memoryview] = None
         self._session_ptr: typing.Optional[memoryview] = None
         self._frames_buf: typing.Optional[memoryview] = None
+        self._queue_id: typing.Optional[str] = None
         self._command_buf: typing.Optional[memoryview] = None
 
         if not src:
@@ -191,6 +200,10 @@ class RxEnvelopeReader:
                     result = self._buf.read_bytes_view(offset)
                     offset += result.size
                     self._frames_buf = result.value
+                case 11:
+                    result = self._buf.read_bytes_view(offset)
+                    offset += result.size
+                    self._queue_id = result.value.tobytes().decode('utf-8')
                 case 20:
                     result = self._buf.read_bytes_view(offset)
                     offset += result.size
@@ -233,6 +246,9 @@ class RxEnvelopeReader:
         if self._frames_buf is not None:
             return frame.FramesPackReader(self._frames_buf)
         return frame.FramesPackReader(b'')
+
+    def get_queue_id(self) -> str:
+        return self._queue_id if self._queue_id is not None else ''
 
     def get_command(self) -> TxEnvelopeReader:
         if self._command_buf is not None:
