@@ -557,7 +557,10 @@ design/out/          captured boards; generated and not kept
   an SO-101, eight an ElRobot, five the lamp; under 9 V a leader, over it a
   follower. It says how sure it is: it is a starting point, not an
   identification. A queue of joints (`inference/normvla`) is the sample
-  station's shape only, kept working for `e2e/` and the boards.
+  station's shape only, kept working for `e2e/` and the boards, whose bus gives
+  ranges and no registers. Once a station has read a servo off a bus, a queue
+  of joints is what a model infers, not an arm, and the scene leaves it out
+  (`StationSession.armsOnBuses`).
 - **The console assumes nothing about a bench beyond that reading.** Which arms,
   how many, where each stands, what it is called and which camera is on which
   arm are an agent's to say, through the verbs of the bench, and the defaults
