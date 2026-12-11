@@ -207,6 +207,8 @@ struct Station {
     flush_to_cloud: bool,
     cloud_flush: parking_lot::Mutex<Option<tokio::task::JoinHandle<()>>>,
 
+    video_control_hub: parking_lot::Mutex<Option<Arc<usbvideo::VideoControlHub>>>,
+
     #[cfg(target_os = "macos")]
     usbvideo_instances: parking_lot::Mutex<
         Vec<Arc<usbvideo::pipeline::USBVideoManager<usbvideo::osx::CameraMacDriver>>>,
@@ -559,6 +561,7 @@ impl Station {
             }),
             flush_to_cloud,
             cloud_flush: parking_lot::Mutex::new(None),
+            video_control_hub: parking_lot::Mutex::new(None),
             usbvideo_instances: parking_lot::Mutex::new(Vec::new()),
             #[cfg(target_os = "linux")]
             hikmicro_thermal_handle: Mutex::new(None),
@@ -938,7 +941,8 @@ impl Station {
                                 usbvideo::codec::KEYFRAME_INTERVAL_MAX
                             );
                         }
-                        let usb_instance = usbvideo::start_usbvideo(
+                        let hub = self.ensure_video_control_hub().await;
+                        let usb_instance = usbvideo::start_usbvideo_with_hub(
                             self.normfs.clone(),
                             self.engine.clone(),
                             self.base_path.clone(),
@@ -956,6 +960,7 @@ impl Station {
                                 },
                                 keyframe_interval: usb_video.keyframe_interval,
                             },
+                            hub,
                         )
                         .await;
                         self.usbvideo_instances.lock().push(usb_instance);
@@ -1076,12 +1081,15 @@ impl Station {
                         }
                     };
 
+                let hub = self.ensure_video_control_hub().await;
                 match ov5647::start_ov5647(
                     self.normfs.clone(),
                     self.engine.clone(),
                     width,
                     height,
                     ov5647_config.frames_per_second as u32,
+                    ov5647_config.resize_target,
+                    ov5647_config.frame_skip,
                     "video/ov5647",
                     match ov5647_config.codec {
                         station_iface::config::UsbVideoCodec::Jpeg => {
@@ -1092,6 +1100,7 @@ impl Station {
                         }
                     },
                     ov5647_config.keyframe_interval,
+                    Some(hub),
                 )
                 .await
                 {
@@ -1163,6 +1172,15 @@ impl Station {
         }))
     }
 
+    async fn ensure_video_control_hub(&self) -> Arc<usbvideo::VideoControlHub> {
+        if let Some(hub) = self.video_control_hub.lock().clone() {
+            return hub;
+        }
+        let hub = usbvideo::VideoControlHub::new(self.normfs.clone(), self.engine.clone()).await;
+        *self.video_control_hub.lock() = Some(hub.clone());
+        hub
+    }
+
     async fn shutdown(&self) -> Result<(), Box<dyn std::error::Error>> {
         log::info!("Stopping USB video instances...");
         let instances_to_stop = {
@@ -1186,6 +1204,11 @@ impl Station {
             log::info!("Stopping OV5647 driver...");
             handle.stop().await;
             log::info!("OV5647 driver stopped");
+        }
+
+        let hub = self.video_control_hub.lock().take();
+        if let Some(hub) = hub {
+            hub.stop().await;
         }
 
         if let Some(flush) = self.cloud_flush.lock().take() {

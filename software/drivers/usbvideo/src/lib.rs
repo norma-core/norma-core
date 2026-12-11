@@ -15,13 +15,16 @@ pub mod codec;
 mod converters;
 mod state;
 
-pub use state::StateTracker;
+pub use pipeline::VideoControlHub;
+pub use state::{FormatControlMode, StateTracker};
 
 pub mod pipeline;
 
 // Re-export resize and jpeg conversion functions
 pub use converters::mjpeg::{convert_mjpeg_to_rgb, convert_rgb_to_jpeg};
-pub use converters::{FourCCFormat, calculate_resize_dimensions, resize_rgb_bilinear};
+pub use converters::{
+    FormatSelection, FourCCFormat, calculate_resize_dimensions, resize_rgb_bilinear,
+};
 
 #[cfg(target_os = "macos")]
 pub mod osx;
@@ -247,6 +250,27 @@ pub async fn start_usbvideo<T: StationEngine>(
     )
 }
 
+#[cfg(target_os = "macos")]
+pub async fn start_usbvideo_with_hub<T: StationEngine>(
+    normfs: Arc<NormFS>,
+    station_engine: Arc<T>,
+    base_path: PathBuf,
+    config: USBVideoConfig,
+    hub: Arc<VideoControlHub>,
+) -> Arc<pipeline::USBVideoManager<osx::CameraMacDriver>> {
+    Arc::new(
+        pipeline::USBVideoManager::new_with_hub(
+            osx::CameraMacDriver::new(),
+            normfs,
+            station_engine,
+            Some(base_path),
+            config,
+            hub,
+        )
+        .await,
+    )
+}
+
 #[cfg(target_os = "linux")]
 pub async fn start_usbvideo<T: StationEngine>(
     normfs: Arc<NormFS>,
@@ -261,6 +285,27 @@ pub async fn start_usbvideo<T: StationEngine>(
             station_engine,
             base_path,
             config,
+        )
+        .await,
+    )
+}
+
+#[cfg(target_os = "linux")]
+pub async fn start_usbvideo_with_hub<T: StationEngine>(
+    normfs: Arc<NormFS>,
+    station_engine: Arc<T>,
+    base_path: PathBuf,
+    config: USBVideoConfig,
+    hub: Arc<VideoControlHub>,
+) -> Arc<pipeline::USBVideoManager<linux::CameraLinuxDriver>> {
+    Arc::new(
+        pipeline::USBVideoManager::new_with_hub(
+            linux::CameraLinuxDriver::new(),
+            normfs,
+            station_engine,
+            Some(base_path),
+            config,
+            hub,
         )
         .await,
     )

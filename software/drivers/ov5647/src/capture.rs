@@ -245,6 +245,7 @@ impl CaptureSession {
         self.inner.stride
     }
 
+    #[allow(dead_code)]
     pub(crate) fn available_formats(&self) -> &[format_utils::CameraFormat] {
         &self.inner.available_formats
     }
@@ -437,68 +438,88 @@ impl CaptureSession {
             );
         }
 
-        let mut candidate_formats: Vec<&format_utils::CameraFormat> = available_formats
-            .iter()
-            .filter(|fmt| fmt.pixel_format == PixelFormat::Yuv420)
-            .collect();
-        if candidate_formats.is_empty() {
-            log::warn!("OV5647 I420 format not available, falling back to any format");
-            candidate_formats = available_formats.iter().collect();
-        }
-
-        let compare_formats = |a: &format_utils::CameraFormat, b: &format_utils::CameraFormat| {
-            a.estimated_fps.cmp(&b.estimated_fps).then_with(|| {
-                let a_pixels = a.width.saturating_mul(a.height);
-                let b_pixels = b.width.saturating_mul(b.height);
-                a_pixels.cmp(&b_pixels)
-            })
-        };
-
-        let mut selected = None;
-        let mut used_preferred = false;
-        if config.width > 0 && config.height > 0 {
-            selected = candidate_formats
-                .iter()
-                .filter(|fmt| fmt.width == config.width && fmt.height == config.height)
-                .max_by(|a, b| compare_formats(*a, *b))
-                .copied();
-            if selected.is_none() {
-                log::warn!(
-                    "OV5647 preferred resolution {}x{} not available, falling back to auto selection",
-                    config.width,
-                    config.height
-                );
-            } else {
-                used_preferred = true;
+        let (selected, selection_reason) = if let Some(requested_pixel_format) = config.pixel_format
+        {
+            match available_formats.iter().find(|fmt| {
+                fmt.pixel_format == requested_pixel_format
+                    && fmt.width == config.width
+                    && fmt.height == config.height
+            }) {
+                Some(format) => (format, "requested format"),
+                None => {
+                    unsafe { ffi::lc_camera_configuration_destroy(config_ptr.as_ptr()) };
+                    return Err(Ov5647Error::InvalidConfiguration(format!(
+                        "requested format {}x{} {:?} not available",
+                        config.width, config.height, requested_pixel_format
+                    )));
+                }
             }
-        }
-
-        let selected = match selected.or_else(|| {
-            candidate_formats
-                .iter()
-                .min_by(|a, b| {
-                    let a_pixels = a.width.saturating_mul(a.height);
-                    let b_pixels = b.width.saturating_mul(b.height);
-                    a_pixels
-                        .cmp(&b_pixels)
-                        .then_with(|| a.width.cmp(&b.width))
-                        .then_with(|| a.height.cmp(&b.height))
-                })
-                .copied()
-        }) {
-            Some(format) => format,
-            None => {
-                unsafe { ffi::lc_camera_configuration_destroy(config_ptr.as_ptr()) };
-                return Err(Ov5647Error::ConfigurationFailed(
-                    "no supported formats found".into(),
-                ));
-            }
-        };
-
-        let selection_reason = if used_preferred {
-            "preferred resolution"
         } else {
-            "lowest resolution"
+            let mut candidate_formats: Vec<&format_utils::CameraFormat> = available_formats
+                .iter()
+                .filter(|fmt| fmt.pixel_format == PixelFormat::Yuv420)
+                .collect();
+            if candidate_formats.is_empty() {
+                log::warn!("OV5647 I420 format not available, falling back to any format");
+                candidate_formats = available_formats.iter().collect();
+            }
+
+            let compare_formats =
+                |a: &format_utils::CameraFormat, b: &format_utils::CameraFormat| {
+                    a.estimated_fps.cmp(&b.estimated_fps).then_with(|| {
+                        let a_pixels = a.width.saturating_mul(a.height);
+                        let b_pixels = b.width.saturating_mul(b.height);
+                        a_pixels.cmp(&b_pixels)
+                    })
+                };
+
+            let mut selected = None;
+            let mut used_preferred = false;
+            if config.width > 0 && config.height > 0 {
+                selected = candidate_formats
+                    .iter()
+                    .filter(|fmt| fmt.width == config.width && fmt.height == config.height)
+                    .max_by(|a, b| compare_formats(*a, *b))
+                    .copied();
+                if selected.is_none() {
+                    log::warn!(
+                        "OV5647 preferred resolution {}x{} not available, falling back to auto selection",
+                        config.width,
+                        config.height
+                    );
+                } else {
+                    used_preferred = true;
+                }
+            }
+
+            let selected = match selected.or_else(|| {
+                candidate_formats
+                    .iter()
+                    .min_by(|a, b| {
+                        let a_pixels = a.width.saturating_mul(a.height);
+                        let b_pixels = b.width.saturating_mul(b.height);
+                        a_pixels
+                            .cmp(&b_pixels)
+                            .then_with(|| a.width.cmp(&b.width))
+                            .then_with(|| a.height.cmp(&b.height))
+                    })
+                    .copied()
+            }) {
+                Some(format) => format,
+                None => {
+                    unsafe { ffi::lc_camera_configuration_destroy(config_ptr.as_ptr()) };
+                    return Err(Ov5647Error::ConfigurationFailed(
+                        "no supported formats found".into(),
+                    ));
+                }
+            };
+
+            let reason = if used_preferred {
+                "preferred resolution"
+            } else {
+                "lowest resolution"
+            };
+            (selected, reason)
         };
         log::info!(
             "OV5647 selected format: {}x{} @ ~{}fps [{}] ({})",

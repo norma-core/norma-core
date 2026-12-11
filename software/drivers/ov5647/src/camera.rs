@@ -50,6 +50,36 @@ impl Ov5647Camera {
         CaptureSession::new(self.inner.clone(), config).await
     }
 
+    pub async fn enumerate_formats(&self) -> Result<Vec<crate::format::CameraFormat>> {
+        let inner = self.inner.clone();
+        tokio::task::spawn_blocking(move || Self::enumerate_formats_sync(inner))
+            .await
+            .map_err(|_| Ov5647Error::ConfigurationFailed("task join failed".into()))?
+    }
+
+    fn enumerate_formats_sync(
+        camera_inner: Arc<Mutex<CameraInner>>,
+    ) -> Result<Vec<crate::format::CameraFormat>> {
+        let camera_guard = camera_inner
+            .lock()
+            .map_err(|_| Ov5647Error::ConfigurationFailed("camera mutex poisoned".into()))?;
+        let role = ffi::lc_stream_role_t_LC_STREAM_ROLE_STILL_CAPTURE;
+        let config_ptr = unsafe {
+            ffi::lc_camera_generate_configuration(camera_guard.camera.as_ptr(), &role, 1)
+        };
+        let config_ptr = NonNull::new(config_ptr).ok_or(Ov5647Error::ConfigurationFailed(
+            "failed to generate config".into(),
+        ))?;
+        let stream_cfg_ptr = unsafe { ffi::lc_camera_configuration_at(config_ptr.as_ptr(), 0) };
+        let formats = if stream_cfg_ptr.is_null() {
+            Vec::new()
+        } else {
+            crate::format::enumerate_formats(stream_cfg_ptr)
+        };
+        unsafe { ffi::lc_camera_configuration_destroy(config_ptr.as_ptr()) };
+        Ok(formats)
+    }
+
     fn open_sync() -> Result<Self> {
         let manager = Self::create_manager()?;
 
