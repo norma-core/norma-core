@@ -30,6 +30,7 @@ typedef struct {
     terminates \true; exits \false; assigns \nothing;
     ensures \is_finite(\result) && 0 <= \result <= 2.0000001e6;
     ensures gap_covers: \abs((real)a-b) <= \result;
+    ensures gap_tight: \result <= \abs((real)a-b)*(1+1e-14)+1e-299;
 */
 static double upper_gap(double a, double b) {
     double size = 0.0;
@@ -1154,7 +1155,7 @@ static int pair_gap(const placed_shape *low, const placed_shape *high, const dou
     requires \is_finite(pair->rate) && 0 <= pair->rate <= 4e15;
     requires \is_finite(pair->drift) && 0 <= pair->drift <= 2;
     requires \is_finite(sum) && -1e11 <= sum <= 1e11;
-    requires \is_finite(norm) && 0 <= norm <= 1e3;
+    requires \is_finite(norm) && 0 <= norm <= 1e4;
     requires \is_finite(from) && \is_finite(to) && 0 <= from <= to <= 1;
     requires \is_finite(limit);
     terminates \true; exits \false; assigns \nothing;
@@ -1167,8 +1168,11 @@ static int interval_certified(const pair_motion *pair, double sum, double norm, 
                               double to, double limit) {
     double width = 0.0, travel = 0.0, reach = 0.0;
     width = upper_gap(to, from);
+    /*@ assert width_small: width <= 1.0001; */
     travel = nc_upper_add(nc_upper_mul(width, pair->rate), pair->drift);
+    /*@ assert travel_small: travel <= 4.001e15; */
     reach = nc_upper_mul(travel, norm);
+    /*@ assert reach_small: reach <= 4.002e19; */
     return nc_signed_upper_add(sum, reach) < limit;
 }
 
@@ -1413,7 +1417,7 @@ static void least_overlap(const placed_shape *low, const placed_shape *high, dou
     requires \is_finite(pair->rate) && 0 <= pair->rate <= 4e15;
     requires \is_finite(pair->drift) && 0 <= pair->drift <= 2;
     requires \is_finite(sum) && -1e11 <= sum <= 1e11;
-    requires \is_finite(norm) && 0 <= norm <= 1e3;
+    requires \is_finite(norm) && 0 <= norm <= 1e4;
     requires \is_finite(s) && 0 <= s <= 1;
     requires \is_finite(step) && -1e300 <= step <= 1e300;
     requires \is_finite(limit);
