@@ -85,23 +85,27 @@ CONTROLS = {
         "nc_ik_solve_clear",
         "goal_found",
         "NC_IK_NUMERIC; */\n    return status;\n}",
-        "NC_IK_NUMERIC; */\n"
-        "    if (status == NC_CLEAR_BLOCKED)\n"
-        "        out->status = NC_CLEAR_FOUND;\n"
-        "    return out->status;\n}",
+        (
+            "NC_IK_NUMERIC; */\n"
+            "    if (status == NC_CLEAR_BLOCKED)\n"
+            "        out->status = NC_CLEAR_FOUND;\n"
+            "    return out->status;\n}"
+        ),
     ),
     "unconverged_found": (
         "nc_ik_solve_clear",
         "goal_found_errors",
         "    if (start)\n",
-        "    if (w->results[0].status != NC_IK_CONVERGED) {\n"
-        "        out->status = NC_CLEAR_FOUND;\n"
-        "        out->seed = 0;\n"
-        "        out->collision = NC_COLLISION_CLEAR;\n"
-        "        out->checked = 1;\n"
-        "        return NC_CLEAR_FOUND;\n"
-        "    }\n"
-        "    if (start)\n",
+        (
+            "    if (w->results[0].status != NC_IK_CONVERGED) {\n"
+            "        out->status = NC_CLEAR_FOUND;\n"
+            "        out->seed = 0;\n"
+            "        out->collision = NC_COLLISION_CLEAR;\n"
+            "        out->checked = 1;\n"
+            "        return NC_CLEAR_FOUND;\n"
+            "    }\n"
+            "    if (start)\n"
+        ),
     ),
     "first_result_overwritten": (
         "clear_solve_all",

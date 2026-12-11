@@ -862,7 +862,7 @@ static void clear_count_store(nc_clear_result *out, uint32_t converged) {
 static int clear_solve_all(const nc_model *m, const nc_pose *target,
                            const double seeds[][NC_IK_MAX_DOF], uint32_t count,
                            const nc_ik_options *o, nc_clear_workspace *w, nc_clear_result *out)
-    /*@ ghost (const nc_scene *scene) */ {
+/*@ ghost (const nc_scene *scene) */ {
     uint32_t converged = 0;
     /*@ loop invariant seeds_index: 0 <= s <= count;
         loop invariant seeds_outside: clear_outside_kept{Pre,Here}(w);
