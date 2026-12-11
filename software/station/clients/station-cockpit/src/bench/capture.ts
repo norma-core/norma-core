@@ -201,7 +201,18 @@ export function foldCaptureEvents(events: readonly CaptureEntry[], run: string |
     if (!uniqueId) {
       continue;
     }
-    const cam = ensure(uniqueId);
+    // Only device presence events (or a command_success carrying a real camera)
+    // may create an entry; rejections/failures/disconnects must never conjure
+    // a phantom camera from an unknown target ID.
+    const mayCreate =
+      event.kind === 'connected' ||
+      event.kind === 'started' ||
+      event.kind === 'disabled' ||
+      (event.kind === 'command_success' && event.uniqueId !== null);
+    const cam = mayCreate ? ensure(uniqueId) : byId.get(uniqueId);
+    if (!cam) {
+      continue;
+    }
     if (event.queueId) {
       cam.queue = event.queueId;
     }
@@ -413,7 +424,7 @@ export async function readStationCaptures(station: Pick<CaptureStation, 'facts' 
       offered: rx.offered,
       state: rx.state,
       activeFormat: rx.activeFormat,
-      frame: null,
+      frame: rx.activeFormat && rx.state === 'capturing' ? { width: rx.activeFormat.width, height: rx.activeFormat.height } : null,
       asked: rx.asked,
       disabled: rx.disabled,
       problem: null,
@@ -500,6 +511,14 @@ export async function setCapture(
     rxAfter = (await station.tail(rxQueue, 1)).at(-1)?.id ?? null;
   } catch (error) {
     return refused(`this station has no readable ${CAPTURE_EVENTS_QUEUE} queue (${said(error)}); live USB camera format control is not supported`);
+  }
+  // Re-check live/motion right before enqueueing in case the person turned
+  // Motion off or the station dropped while `tail` was in flight.
+  if (!station.live()) {
+    return refused('the station is not connected, or its readings have stopped');
+  }
+  if (!station.allowed()) {
+    return refused('motion is not allowed for this site; a person must turn it on in the console');
   }
   try {
     await station.enqueue(

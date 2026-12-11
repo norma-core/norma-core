@@ -29,6 +29,7 @@ interface StationOptions {
   driver?: Driver;
   startsIn?: CaptureFormat | null;
   initiallyDisabled?: boolean;
+  onTail?: (queue: string, most: number) => void;
 }
 
 /**
@@ -36,7 +37,8 @@ interface StationOptions {
  * outcomes on `usbvideo/rx` as the `usbvideo` driver does.
  */
 function stationOf(offered: CaptureFormat[], allowed: boolean, options: StationOptions = {}) {
-  const { driver = 'obeys', startsIn = null, initiallyDisabled = false } = options;
+  const { driver = 'obeys', startsIn = null, initiallyDisabled = false, onTail } = options;
+  let motionAllowed = allowed;
   const camera: CameraFacts = { id: QUEUE, device: '7f3a', type: 'QDT_USB_VIDEO_FRAMES', pointer: null };
   const rxQueueFact: QueueFacts = { id: RX, type: 'QDT_USB_VIDEO_RX', state: 'read', error: null };
   const facts: StationFacts = {
@@ -90,13 +92,19 @@ function stationOf(offered: CaptureFormat[], allowed: boolean, options: StationO
     resetVideoReads: () => {
       videoReads = 0;
     },
+    setAllowed: (value: boolean) => {
+      motionAllowed = value;
+    },
+    injectRx: (type: usbvideo.RxEnvelopeType, more: Record<string, unknown> = {}) => {
+      queues.get(RX)?.push(usbvideo.RxEnvelope.encode(usbvideo.RxEnvelope.fromObject({ type, stamp: { appStartId: RUN }, ...more })).finish());
+    },
     /** The camera pulled out: disconnected on both queues, and gone from the station's frames. */
     unplug: () => {
       writeVideo(TYPE.ET_DEVICE_DISCONNECTED, { formats: offered });
       writeRx(TYPE.ET_DEVICE_DISCONNECTED, { formats: offered });
       facts.cameras = [];
     },
-    allowed: () => allowed,
+    allowed: () => motionAllowed,
     station: () => 'connected' as const,
     frameAgeMs: () => 120,
     fresh: () => true,
@@ -146,6 +154,7 @@ function stationOf(offered: CaptureFormat[], allowed: boolean, options: StationO
       return after === null ? all.slice(-1) : all.filter((one) => one.id > after);
     },
     tail: async (queue: string, most: number) => {
+      onTail?.(queue, most);
       if (queue === QUEUE) {
         videoReads += 1;
       }
@@ -258,6 +267,25 @@ describe('cameras.list', () => {
       }),
     ]);
     expect(said.words).toContain('disabled by a format command');
+  });
+
+  it('does not create phantom cameras from rejections or failures for unknown IDs', async () => {
+    const station = stationOf([HD, VGA], true);
+    station.injectRx(TYPE.ET_COMMAND_REJECTED, {
+      camera: null,
+      queueId: '',
+      error: 'camera phantom-cam is not connected',
+      command: { appStartId: RUN, commandId: Uint8Array.of(1, 2), targetCameraUniqueId: 'phantom-cam', command: { targetCameraUniqueId: 'phantom-cam', setFormat: { mode: usbvideo.SetFormatMode.SET_FORMAT_MODE_AUTO } } },
+    });
+    station.injectRx(TYPE.ET_COMMAND_FAILED, {
+      camera: null,
+      queueId: '',
+      error: 'superseded by a newer command',
+      command: { appStartId: RUN, commandId: Uint8Array.of(3, 4), targetCameraUniqueId: 'phantom-cam-2', command: { targetCameraUniqueId: 'phantom-cam-2', setFormat: { mode: usbvideo.SetFormatMode.SET_FORMAT_MODE_NONE } } },
+    });
+    const world = worldOf([siteOf('bench-a', station)]);
+    const said = result(await cameraCall('cameras.list', { detail: 'full' }, world));
+    expect(said.sites[0].cameras.map((cam: { uniqueId: string }) => cam.uniqueId)).toEqual([UNIQUE]);
   });
 
   it('refuses a camera that is not there with those there are', async () => {
@@ -396,6 +424,20 @@ describe('cameras.format', () => {
     const listed = result(await cameraCall('cameras.list', { detail: 'full' }, world));
     expect(listed.sites[0].cameras).toEqual([]);
     expect(refusal(await cameraCall('cameras.format', { camera: UNIQUE, format: 'automatic' }, world, undefined, QUICK))).toContain('there is no station camera');
+    expect(station.sent).toEqual([]);
+  });
+
+  it('refuses without enqueueing if Motion is turned off while reading usbvideo/rx', async () => {
+    let station!: ReturnType<typeof stationOf>;
+    station = stationOf([HD, VGA], true, {
+      onTail: (queue, most) => {
+        if (queue === RX && most === 1) {
+          station.setAllowed(false);
+        }
+      },
+    });
+    const world = worldOf([siteOf('bench-a', station)]);
+    expect(refusal(await cameraCall('cameras.format', { format: 'MJPG 640x480 30 fps' }, world, undefined, QUICK))).toContain('motion is not allowed');
     expect(station.sent).toEqual([]);
   });
 
