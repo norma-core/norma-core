@@ -1,7 +1,12 @@
 """Replay the proofs of nc_ik_solve and of every function it reaches.
 
-The function list comes from the Frama-C call graph rooted at nc_ik_solve,
-ghost calls included, and must equal the plan below exactly. The forward
+The function list comes from the Frama-C call graph rooted at nc_ik_solve and
+at the helpers in HELPERS, ghost calls included, and must equal the plan below
+exactly. HELPERS are leaves of the fast batch path and small public wrappers.
+The rest of the fast path (chan_step, chan_system, chan_factorization,
+chan_jacobian, chan_jacobian_column, jacobian_write_column,
+jacobian_store_column, nc_ik_solve_fast) and the batch entries are NOT proved
+here. The forward
 kinematics part reuses the stages and recipes of check_fk_budget.py, with the
 same lemma discipline: a lemma is a hypothesis only after its own proof passed,
 and a saved proof script that cites any other lemma fails the run.
@@ -40,8 +45,33 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import check_fk_budget as fk
 
 HERE, CORE = fk.HERE, fk.CORE
-ROOTS = ("nc_ik_solve",)
-EXTERNAL = {*fk.EXTERNAL, "atan2", "fmax", "fmin", "nc_libm_tan"}
+# Functions outside nc_ik_solve's reach that are proved here as well. The
+# helpers of the fast batch path are listed one by one because its upper
+# functions (chan_step, nc_ik_solve_fast and the batch entries) are not proved.
+HELPERS = (
+    "chan_normalize",
+    "jacobian_axis_product",
+    "jacobian_difference_of_products",
+    "jacobian_error_join",
+    "jacobian_velocity",
+    "ldl_divide",
+    "ldl_multiply",
+    "ldl_subtract",
+    "nc_box_step",
+    "nc_ik_options_default",
+    "nc_pose_rotation_bound",
+)
+ROOTS = ("nc_ik_solve", *HELPERS)
+EXTERNAL = {
+    *fk.EXTERNAL,
+    "atan2",
+    "ceil",
+    "fmax",
+    "fmin",
+    "fmod",
+    "nc_libm_tan",
+    "round",
+}
 SOLVER = ("solver.c", "solver_frame")
 SMT = fk.Recipe(provers="alt-ergo,z3,cvc5", timeout=20)
 CONVERGED = (
@@ -448,6 +478,9 @@ def solver_plan():
     plan["rotation_error"] = fk.Recipe(
         ("rotation-search.c", "search_complete"), provers=fk.SMT, timeout=20
     )
+    # Every one of these closes without a strategy or a lemma; the slowest
+    # goal took 11 s, so 60 s leaves room for a loaded machine.
+    plan.update(dict.fromkeys(HELPERS, fk.Recipe(provers=fk.SMT, timeout=60)))
     return plan
 
 
@@ -489,6 +522,20 @@ CONTROLS = {
         "nc_solver.c",
         "&position_bound, &angle_bound) &&\n          position_bound <= o->position_tolerance &&\n",
         "&position_bound, &angle_bound) &&\n",
+    ),
+    "divide_unguarded": (
+        "ldl_divide",
+        "strict_guard",
+        "nc_solver.c",
+        "        if (magnitude >= bound)\n            return 0;\n",
+        "",
+    ),
+    "velocity_operands_swapped": (
+        "jacobian_velocity",
+        "u_error",
+        "nc_solver.c",
+        "    u = p - q;",
+        "    u = q - p;",
     ),
 }
 
