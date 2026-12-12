@@ -2449,14 +2449,30 @@ static void solve_trial(const nc_model *m, nc_ik_workspace *w) {
 */
 static void solve_take(const nc_model *m, nc_ik_workspace *w) {
     uint32_t i;
+    /* The trial values are restated against Pre so that each step only has to
+     * see past one store to q, not the loop's havoc of all of q. */
     /*@ loop invariant 0 <= i <= m->count;
+        loop invariant take_trial_kept: \forall integer j; 0 <= j < m->count ==>
+            w->trial[j] == \at(w->trial[j],Pre);
         loop invariant take_prefix: \initialized(w->q+(0..i-1)) &&
             (\forall integer j; 0 <= j < i ==> w->q[j] == w->trial[j]) &&
             control_q_limits(m,w->q+0,i);
         loop assigns i,w->q[0..m->count-1];
         loop variant m->count-i; */
-    for (i = 0; i < m->count; i++)
+    for (i = 0; i < m->count; i++) {
+        /*@ assert take_prefix_ranges: \forall integer j; 0 <= j < i ==>
+              \is_finite(w->q[j]) && m->joints[j].lower <= w->q[j] <= m->joints[j].upper; */
+        /*@ assert take_trial_limit: \is_finite(w->trial[i]) &&
+              m->joints[i].lower <= w->trial[i] <= m->joints[i].upper; */
         w->q[i] = w->trial[i];
+        /*@ assert take_stored: \initialized(&w->q[i]) && w->q[i] == w->trial[i]; */
+        /*@ assert take_prefix_kept: \forall integer j; 0 <= j < i ==>
+              w->q[j] == \at(w->q[j],LoopCurrent) && w->trial[j] == \at(w->trial[j],LoopCurrent); */
+        /*@ assert take_prefix_ranges_kept: \forall integer j; 0 <= j < i ==>
+              \is_finite(w->q[j]) && m->joints[j].lower <= w->q[j] <= m->joints[j].upper; */
+        /*@ assert take_prefix_values: \forall integer j; 0 <= j <= i ==> w->q[j] == w->trial[j]; */
+        /*@ assert take_prefix_limits: control_q_limits(m,w->q+0,i+1); */
+    }
 }
 
 /* nc_ik_solve rewrites *w and *out on every iteration while its callees read
