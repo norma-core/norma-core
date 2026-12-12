@@ -9,3 +9,25 @@
       \tactic("Wp.split", \goal(g), \children(jacobian_column_default)),
       \prover("alt-ergo","z3","cvc5",20);
 */
+
+/* In the LDL loops each initialization fact of the result only needs the
+ * separation of the result from the workspace; the loop invariants around it
+ * drown the provers, so each part is filtered first. Rounding range goals need
+ * Gappa. */
+/*@ strategy chan_init_filtered:
+      \prover("alt-ergo","z3","cvc5",20);
+*/
+/*@ strategy chan_init_leaf:
+      \tactic("Wp.filter", \children(chan_init_filtered)),
+      \prover("alt-ergo","z3","cvc5",20);
+*/
+/*@ strategy chan_init_split:
+      \tactic("Wp.unfold", \incontext(P_control_out_init((..))), \children(chan_init_split)),
+      \tactic("Wp.split", \goal(g), \children(chan_init_leaf)),
+      \prover("alt-ergo","z3","cvc5",20);
+*/
+/*@ strategy chan_default:
+      \prover("gappa",5),
+      \prover("alt-ergo","z3","cvc5",30),
+      \tactic("Wp.unfold", \ingoal(P_control_out_init((..))), \children(chan_init_split));
+*/

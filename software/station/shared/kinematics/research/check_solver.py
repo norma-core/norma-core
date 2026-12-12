@@ -2,13 +2,13 @@
 
 The function list comes from the Frama-C call graph rooted at nc_ik_solve and
 at the helpers in HELPERS, ghost calls included, and must equal the plan below
-exactly. HELPERS are the Jacobian and normalization parts of the fast batch
-path and small public wrappers. The rest of the fast path (chan_step,
-chan_system, chan_factorization and nc_ik_solve_fast) and the batch entries
-are NOT proved here. The forward kinematics part reuses the stages and
-recipes of check_fk_budget.py, with the same lemma discipline: a lemma is a
-hypothesis only after its own proof passed, and a saved proof script that
-cites any other lemma fails the run.
+exactly. HELPERS are the Jacobian, normal-equation and normalization parts of
+the fast batch path and small public wrappers. The rest of the fast path
+(chan_step, chan_factorization and nc_ik_solve_fast) and the batch entries are
+NOT proved here. The forward kinematics part reuses the stages and recipes of
+check_fk_budget.py, with the same lemma discipline: a lemma is a hypothesis
+only after its own proof passed, and a saved proof script that cites any
+other lemma fails the run.
 
 Trusted: Frama-C and WP, the provers, the binary64 model, and the contracts of
 the external functions in EXTERNAL. tan, called nc_libm_tan in the proof, is
@@ -51,6 +51,7 @@ HELPERS = (
     "chan_jacobian",
     "chan_jacobian_column",
     "chan_normalize",
+    "chan_system",
     "jacobian_axis_product",
     "jacobian_difference_of_products",
     "jacobian_error_join",
@@ -511,6 +512,10 @@ def solver_plan():
             ("chan_jacobian", "chan_jacobian_column"), plan["jacobian_write_column"]
         )
     )
+    # Slowest goal: rhs_equation preserved, 9.2 s under the 30 s prover.
+    plan["chan_system"] = fk.Recipe(
+        ("jacobian-column.c", "chan_default"), provers="qed,tip", timeout=30
+    )
     return plan
 
 
@@ -587,6 +592,13 @@ CONTROLS = {
         "nc_solver.c",
         "        linear1 = jacobian_velocity(axis2, axis0,",
         "        linear1 = jacobian_velocity(axis0, axis2,",
+    ),
+    "rhs_scale_swapped": (
+        "chan_system",
+        "rhs_equation",
+        "nc_solver.c",
+        "w->rhs[i] += w->jacobian[k][i] * w->error[k] * (k < 3 ? 1.0 : scale);",
+        "w->rhs[i] += w->jacobian[k][i] * w->error[k] * (k < 3 ? scale : 1.0);",
     ),
 }
 
