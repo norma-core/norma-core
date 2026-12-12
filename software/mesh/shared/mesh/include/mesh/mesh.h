@@ -2830,6 +2830,182 @@ mesh_status mesh_enroll_reply_decode(const uint8_t *d, uint32_t len,
 mesh_status mesh_enroll_key_check(const uint8_t *pk, const uint8_t *expected_id,
                                   const uint8_t *local_id);
 
+/* ------------------------------- multiplexed reliable stream codec (MST1) */
+
+/* Single-chunk ("MST1") multiplexed reliable stream header & window guards.
+   Every segment is `36 + payload_len <= 1,024 == MESH_CHUNK` bytes so each
+   segment occupies at most one R1 AEAD record chunk. Sequence numbers are
+   strictly bounded below `MESH_STREAM_MAX_SEGS` (2^30, ~1 TiB per stream) so
+   32-bit sequence and 64-bit SACK arithmetic never wraps or overflows. */
+
+#define MESH_STREAM_HEADER_SIZE 36u
+#define MESH_STREAM_MAX_PAYLOAD 988u /* 36 + 988 == 1024 == MESH_CHUNK */
+#define MESH_STREAM_MAX_WINDOW 64u   /* 1:1 coverage by 64-bit SACK bitmap */
+#define MESH_STREAM_MAX_SEGS 1073741824u /* 2^30 segments */
+
+#define MESH_STREAM_FLAG_SYN 0x01u
+#define MESH_STREAM_FLAG_SYN_ACK 0x02u
+#define MESH_STREAM_FLAG_DATA 0x04u
+#define MESH_STREAM_FLAG_ACK 0x08u
+#define MESH_STREAM_FLAG_FIN 0x10u
+#define MESH_STREAM_FLAG_RST 0x20u
+#define MESH_STREAM_FLAG_WIN_PROBE 0x40u
+
+typedef struct {
+    uint8_t flags;
+    uint16_t port;
+    uint64_t stream_id;
+    uint32_t seq;
+    uint32_t ack_next;
+    uint64_t sack_bits;
+    uint32_t rwnd_segs;
+    uint32_t payload_len;
+} mesh_stream_header;
+
+/*@
+  predicate mesh_stream_fields_valid(integer flags, integer port, integer seq,
+                                     integer ack_next, integer sack_bits,
+                                     integer rwnd_segs, integer payload_len) =
+    (flags == MESH_STREAM_FLAG_RST &&
+     port == 0 && seq == 0 && ack_next == 0 && sack_bits == 0 &&
+     rwnd_segs == 0 && payload_len == 0) ||
+    (flags == MESH_STREAM_FLAG_SYN &&
+     1 <= port <= 65535 && seq == 0 && ack_next == 0 && sack_bits == 0 &&
+     0 <= rwnd_segs <= MESH_STREAM_MAX_WINDOW && payload_len == 0) ||
+    (flags == (MESH_STREAM_FLAG_SYN_ACK | MESH_STREAM_FLAG_ACK) &&
+     1 <= port <= 65535 && seq == 0 && ack_next == 1 && sack_bits == 0 &&
+     0 <= rwnd_segs <= MESH_STREAM_MAX_WINDOW && payload_len == 0) ||
+    (flags == MESH_STREAM_FLAG_ACK &&
+     port == 0 && 0 <= seq <= MESH_STREAM_MAX_SEGS &&
+     0 <= ack_next <= MESH_STREAM_MAX_SEGS &&
+     0 <= rwnd_segs <= MESH_STREAM_MAX_WINDOW && payload_len == 0) ||
+    (flags == (MESH_STREAM_FLAG_ACK | MESH_STREAM_FLAG_WIN_PROBE) &&
+     port == 0 && 0 <= seq <= MESH_STREAM_MAX_SEGS &&
+     0 <= ack_next <= MESH_STREAM_MAX_SEGS &&
+     0 <= rwnd_segs <= MESH_STREAM_MAX_WINDOW && payload_len == 0) ||
+    (flags == (MESH_STREAM_FLAG_FIN | MESH_STREAM_FLAG_ACK) &&
+     port == 0 && 1 <= seq < MESH_STREAM_MAX_SEGS &&
+     0 <= ack_next <= MESH_STREAM_MAX_SEGS &&
+     0 <= rwnd_segs <= MESH_STREAM_MAX_WINDOW && payload_len == 0) ||
+    (flags == (MESH_STREAM_FLAG_DATA | MESH_STREAM_FLAG_ACK) &&
+     port == 0 && 1 <= seq < MESH_STREAM_MAX_SEGS &&
+     0 <= ack_next <= MESH_STREAM_MAX_SEGS &&
+     0 <= rwnd_segs <= MESH_STREAM_MAX_WINDOW &&
+     1 <= payload_len <= MESH_STREAM_MAX_PAYLOAD);
+
+  predicate mesh_stream_header_valid(mesh_stream_header *h) =
+    \valid_read(h) && h->stream_id != 0 &&
+    mesh_stream_fields_valid(h->flags, h->port, h->seq, h->ack_next,
+                             h->sack_bits, h->rwnd_segs, h->payload_len);
+*/
+
+/* Returns 1 iff `d[0..len)` starts with the 4-byte "MST1" discriminator and
+   holds at least the 36-byte fixed header. */
+/*@ requires \valid_read(d + (0 .. len - 1));
+    assigns \nothing;
+    ensures \result == 0 || \result == 1;
+    ensures \result == 1 <==>
+      (len >= MESH_STREAM_HEADER_SIZE &&
+       d[0] == 0x4d && d[1] == 0x53 && d[2] == 0x54 && d[3] == 0x31); */
+int mesh_stream_has_magic(const uint8_t *d, uint32_t len);
+
+/* Validates all header invariants (non-zero stream_id, exact flag grammar,
+   bounded non-wrapping sequence numbers, and single-chunk payload bound). */
+/*@ requires \valid_read(h);
+    assigns \nothing;
+    ensures \result == 0 || \result == 1;
+    ensures \result == 1 <==> mesh_stream_header_valid(h); */
+int mesh_stream_header_check(const mesh_stream_header *h);
+
+/* Encodes the 36-byte canonical "MST1" header into `out[0..35]`. */
+/*@ requires \valid(out + (0 .. MESH_STREAM_HEADER_SIZE - 1));
+    requires \valid_read(h);
+    requires \separated(out + (0 .. MESH_STREAM_HEADER_SIZE - 1), h);
+    assigns out[0 .. MESH_STREAM_HEADER_SIZE - 1];
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures \result == MESH_OK <==> mesh_stream_header_valid(h);
+    ensures \result == MESH_OK ==>
+      out[0] == 0x4d && out[1] == 0x53 && out[2] == 0x54 && out[3] == 0x31 &&
+      out[4] == h->flags && out[5] == 0 &&
+      mesh_be16(out + 6) == h->port &&
+      mesh_be64(out + 8) == h->stream_id &&
+      mesh_be32(out + 16) == h->seq &&
+      mesh_be32(out + 20) == h->ack_next &&
+      mesh_be64(out + 24) == h->sack_bits &&
+      mesh_be32(out + 32) == h->rwnd_segs; */
+mesh_status mesh_stream_header_encode(uint8_t *out,
+                                      const mesh_stream_header *h);
+
+/* Decodes and strictly validates a complete "MST1" segment `d[0..len)`. */
+/*@ requires \valid_read(d + (0 .. len - 1));
+    requires \valid(h);
+    requires \separated(d + (0 .. len - 1), h);
+    assigns *h;
+    ensures \result == MESH_OK || \result == MESH_REJECT;
+    ensures \result == MESH_OK <==>
+      (MESH_STREAM_HEADER_SIZE <= len <= MESH_CHUNK &&
+       d[0] == 0x4d && d[1] == 0x53 && d[2] == 0x54 && d[3] == 0x31 &&
+       d[5] == 0 && mesh_be64((uint8_t *)d + 8) != 0 &&
+       mesh_stream_fields_valid(d[4], mesh_be16((uint8_t *)d + 6),
+                                mesh_be32((uint8_t *)d + 16),
+                                mesh_be32((uint8_t *)d + 20),
+                                mesh_be64((uint8_t *)d + 24),
+                                mesh_be32((uint8_t *)d + 32),
+                                len - MESH_STREAM_HEADER_SIZE));
+    ensures \result == MESH_OK ==>
+      mesh_stream_header_valid(h) &&
+      h->flags == d[4] &&
+      h->port == mesh_be16((uint8_t *)d + 6) &&
+      h->stream_id == mesh_be64((uint8_t *)d + 8) &&
+      h->seq == mesh_be32((uint8_t *)d + 16) &&
+      h->ack_next == mesh_be32((uint8_t *)d + 20) &&
+      h->sack_bits == mesh_be64((uint8_t *)d + 24) &&
+      h->rwnd_segs == mesh_be32((uint8_t *)d + 32) &&
+      h->payload_len == len - MESH_STREAM_HEADER_SIZE &&
+      MESH_STREAM_HEADER_SIZE + h->payload_len == len &&
+      len <= MESH_CHUNK; */
+mesh_status mesh_stream_header_decode(const uint8_t *d, uint32_t len,
+                                      mesh_stream_header *h);
+
+/* Verifies that a remote-initiated `stream_id` has the parity assigned to
+   `peer_id` under canonical R1 role ordering (`local_id < peer_id` => local
+   owns odd IDs and remote must use even IDs; `local_id > peer_id` => remote
+   must use odd IDs; `local_id == peer_id` or `stream_id == 0` => rejected). */
+/*@ requires \valid_read(local_id + (0 .. MESH_ID_SIZE - 1));
+    requires \valid_read(peer_id + (0 .. MESH_ID_SIZE - 1));
+    assigns \nothing;
+    ensures \result == 0 || \result == 1;
+    ensures stream_id == 0 ==> \result == 0; */
+int mesh_stream_id_remote_ok(const uint8_t *local_id, const uint8_t *peer_id,
+                             uint64_t stream_id);
+
+/* Overflow-free receive-window membership check for post-handshake DATA/FIN
+   segments (`1 <= seq < MESH_STREAM_MAX_SEGS`). */
+/*@ assigns \nothing;
+    ensures \result == 0 || \result == 1;
+    ensures \result == 1 <==>
+      (1 <= rcv_nxt <= MESH_STREAM_MAX_SEGS &&
+       1 <= seq < MESH_STREAM_MAX_SEGS &&
+       rcv_nxt <= seq &&
+       seq - rcv_nxt < MESH_STREAM_MAX_WINDOW); */
+int mesh_stream_rx_in_window(uint32_t rcv_nxt, uint32_t seq);
+
+/* Overflow-free 64-bit SACK bit-index to sequence translator. Returns the
+   SACKed sequence number in `[ack_next + 1, snd_nxt)` when valid, else 0. */
+/*@ assigns \nothing;
+    ensures \result == 0 ||
+      (ack_next < \result && \result < snd_nxt &&
+       \result <= MESH_STREAM_MAX_SEGS &&
+       \result == ack_next + 1 + bit_index);
+    ensures (ack_next <= MESH_STREAM_MAX_SEGS &&
+             snd_nxt <= MESH_STREAM_MAX_SEGS &&
+             bit_index < 64 &&
+             ack_next + 1 + bit_index < snd_nxt) <==>
+            (\result != 0 && ack_next <= MESH_STREAM_MAX_SEGS &&
+             snd_nxt <= MESH_STREAM_MAX_SEGS && bit_index < 64); */
+uint32_t mesh_stream_sack_seq(uint32_t ack_next, uint32_t bit_index,
+                              uint32_t snd_nxt);
+
 #ifdef __cplusplus
 }
 #endif

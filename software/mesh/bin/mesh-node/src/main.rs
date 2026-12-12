@@ -10,6 +10,7 @@ use clap::{Parser, Subcommand};
 use log::{info, warn};
 use mesh::service::{MeshEvent, MeshService, MeshServiceConfig, PeerConfig};
 use mesh::store::DurableStore;
+use mesh::stream::{MeshStreamMux, PORT_NORMFS, PORT_WEB, proxy_tcp_listener};
 use mesh::{MeshAddress, NodeId, PublicKey};
 
 /// Standalone NormaCore mesh peer node binary (R1 post-quantum secure channel).
@@ -153,6 +154,60 @@ enum Commands {
         /// Optional: exit cleanly (sending CLOSE) once at least N messages have arrived from every expected peer.
         #[arg(long)]
         exit_after_messages: Option<usize>,
+    },
+
+    /// Expose a remote Station's NormFS TCP server (`:8888`) and/or Web UI + WebSocket (`:8889`)
+    /// on local `127.0.0.1` ports over an end-to-end encrypted post-quantum `mesh` session.
+    Proxy {
+        /// Directory holding `.crypto_seed`, `identity.pub`, and `peers/` sequence state.
+        #[arg(long)]
+        state_dir: PathBuf,
+
+        /// Optional external directory containing `.crypto_seed`.
+        #[arg(long)]
+        seed_dir: Option<PathBuf>,
+
+        /// Optional human label for this client node.
+        #[arg(long)]
+        name: Option<String>,
+
+        /// Local UDP socket address to bind for mesh transport.
+        #[arg(short = 'l', long, default_value = "0.0.0.0:0")]
+        listen: SocketAddr,
+
+        /// Tier-2 open `mesh-relay` UDP server address(es).
+        #[arg(short = 'r', long = "relay")]
+        relays: Vec<SocketAddr>,
+
+        /// Tier-3 open `mesh-relay` TCP fallback address(es).
+        #[arg(short = 't', long = "tcp-relay")]
+        tcp_relays: Vec<SocketAddr>,
+
+        /// Opt in to resolving `DEFAULT_RELAY_HOSTS` (`relay*.mesh.normacore.dev`).
+        #[arg(long)]
+        use_default_relays: bool,
+
+        /// Target Station `mesh://...` address or single-use invite URI (mutually exclusive with `--peer`).
+        #[arg(short = 'c', long = "connect")]
+        connect: Option<String>,
+
+        /// Target Station pinned `.pub` file (`<PUB_PATH>[@HOST:PORT]`, alternative to `--connect`).
+        #[arg(short = 'p', long = "peer")]
+        peer: Option<String>,
+
+        /// Local TCP address to expose remote NormFS TCP server (`PORT_NORMFS = 1`).
+        /// Defaults to `127.0.0.1:8888` when neither `--normfs-listen` nor `--web-listen` is specified.
+        #[arg(long)]
+        normfs_listen: Option<SocketAddr>,
+
+        /// Local TCP address to expose remote Station Web UI + WebSocket (`PORT_WEB = 2`).
+        /// Defaults to `127.0.0.1:8889` when neither `--normfs-listen` nor `--web-listen` is specified.
+        #[arg(long)]
+        web_listen: Option<SocketAddr>,
+
+        /// Maximum concurrent local TCP connections per proxied listener.
+        #[arg(long, default_value_t = 32)]
+        max_connections: usize,
     },
 }
 
@@ -510,6 +565,154 @@ async fn main() -> Result<()> {
                 }
             }
 
+            handle.shutdown().await;
+            let _ = join.await;
+            Ok(())
+        }
+        Commands::Proxy {
+            state_dir,
+            seed_dir,
+            name,
+            listen,
+            relays,
+            tcp_relays,
+            use_default_relays,
+            connect,
+            peer,
+            normfs_listen,
+            web_listen,
+            max_connections,
+        } => {
+            let (parsed_peers, parsed_addresses, target_id) = match (connect, peer) {
+                (Some(uri), None) => {
+                    let addr = MeshAddress::parse(&uri).map_err(|e| {
+                        anyhow!(
+                            "invalid --connect address {:?}: {e}",
+                            redact_uri_for_diag(&uri)
+                        )
+                    })?;
+                    let tid = addr.node_id;
+                    (Vec::new(), vec![addr], tid)
+                }
+                (None, Some(spec)) => {
+                    let p = parse_peer_spec(&spec)?;
+                    let tid = p.public_key.node_id();
+                    (vec![p], Vec::new(), tid)
+                }
+                _ => {
+                    bail!(
+                        "`mesh-node proxy` requires exactly one target: `--connect <mesh://...>` or `--peer <pub>`"
+                    );
+                }
+            };
+
+            let (bind_normfs, bind_web) = if normfs_listen.is_none() && web_listen.is_none() {
+                (
+                    Some("127.0.0.1:8888".parse::<SocketAddr>().unwrap()),
+                    Some("127.0.0.1:8889".parse::<SocketAddr>().unwrap()),
+                )
+            } else {
+                (normfs_listen, web_listen)
+            };
+
+            let normfs_listener = match bind_normfs {
+                Some(addr) => Some(
+                    tokio::net::TcpListener::bind(addr)
+                        .await
+                        .with_context(|| format!("failed to bind --normfs-listen {addr}"))?,
+                ),
+                None => None,
+            };
+            let web_listener = match bind_web {
+                Some(addr) => Some(
+                    tokio::net::TcpListener::bind(addr)
+                        .await
+                        .with_context(|| format!("failed to bind --web-listen {addr}"))?,
+                ),
+                None => None,
+            };
+
+            let mut cfg = MeshServiceConfig::new(state_dir, listen);
+            cfg.root_seed_dir = seed_dir;
+            cfg.node_name = name;
+            cfg.relays = relays;
+            cfg.tcp_relays = tcp_relays;
+            cfg.use_default_relays = use_default_relays;
+            cfg.peers = parsed_peers;
+            cfg.peer_addresses = parsed_addresses;
+
+            let (handle, events, join) = MeshService::start(cfg)
+                .await
+                .context("failed to start mesh-node proxy service")?;
+            let (mux, mut pass_events) = MeshStreamMux::new(handle.clone(), events);
+
+            let mut proxy_tasks = Vec::new();
+            if let Some(listener) = normfs_listener {
+                let local = listener.local_addr()?;
+                info!(
+                    "NormFS TCP proxy listening on {local} -> mesh://{target_id} (port {PORT_NORMFS})"
+                );
+                println!("PROXY_NORMFS {local}");
+                let mux_c = mux.clone();
+                proxy_tasks.push(tokio::spawn(async move {
+                    if let Err(err) =
+                        proxy_tcp_listener(listener, mux_c, target_id, PORT_NORMFS, max_connections)
+                            .await
+                    {
+                        warn!("NormFS TCP proxy stopped: {err}");
+                    }
+                }));
+            }
+            if let Some(listener) = web_listener {
+                let local = listener.local_addr()?;
+                info!(
+                    "Station Web/WS proxy listening on http://{local} -> mesh://{target_id} (port {PORT_WEB})"
+                );
+                println!("PROXY_WEB http://{local}");
+                let mux_c = mux.clone();
+                proxy_tasks.push(tokio::spawn(async move {
+                    if let Err(err) =
+                        proxy_tcp_listener(listener, mux_c, target_id, PORT_WEB, max_connections)
+                            .await
+                    {
+                        warn!("Station Web/WS proxy stopped: {err}");
+                    }
+                }));
+            }
+            let _ = io::stdout().flush();
+
+            let shutdown_sig = wait_for_shutdown_signal();
+            tokio::pin!(shutdown_sig);
+
+            loop {
+                tokio::select! {
+                    biased;
+                    _ = &mut shutdown_sig => {
+                        info!("shutdown signal received; closing mesh proxy");
+                        break;
+                    }
+                    maybe_ev = pass_events.recv() => {
+                        let Some(ev) = maybe_ev else { break; };
+                        match ev {
+                            MeshEvent::PeerConnected { peer_id, transport } => {
+                                info!("target station {peer_id} connected ({transport:?})");
+                            }
+                            MeshEvent::PeerMigrated { peer_id, transport } => {
+                                info!("target station {peer_id} migrated route ({transport:?})");
+                            }
+                            MeshEvent::PeerClosed { peer_id, reason } => {
+                                warn!("target station {peer_id} closed session (reason={reason})");
+                            }
+                            MeshEvent::MessageReceived { .. } => {}
+                        }
+                    }
+                }
+            }
+
+            for t in proxy_tasks {
+                t.abort();
+            }
+            mux.shutdown().await;
             handle.shutdown().await;
             let _ = join.await;
             Ok(())

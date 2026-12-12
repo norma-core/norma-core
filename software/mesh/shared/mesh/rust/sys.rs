@@ -83,6 +83,32 @@ pub const MESH_ENROLL_PUSH_SIZE: usize = 1152;
 pub const MESH_ENROLL_REPLY_SIZE: usize = 1104;
 pub const MESH_INVITE_SECRET_SIZE: usize = 32;
 
+pub const MESH_STREAM_HEADER_SIZE: usize = 36;
+pub const MESH_STREAM_MAX_PAYLOAD: usize = 988;
+pub const MESH_STREAM_MAX_WINDOW: u32 = 64;
+pub const MESH_STREAM_MAX_SEGS: u32 = 1_073_741_824;
+
+pub const MESH_STREAM_FLAG_SYN: u8 = 0x01;
+pub const MESH_STREAM_FLAG_SYN_ACK: u8 = 0x02;
+pub const MESH_STREAM_FLAG_DATA: u8 = 0x04;
+pub const MESH_STREAM_FLAG_ACK: u8 = 0x08;
+pub const MESH_STREAM_FLAG_FIN: u8 = 0x10;
+pub const MESH_STREAM_FLAG_RST: u8 = 0x20;
+pub const MESH_STREAM_FLAG_WIN_PROBE: u8 = 0x40;
+
+#[repr(C)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct mesh_stream_header {
+    pub flags: u8,
+    pub port: u16,
+    pub stream_id: u64,
+    pub seq: u32,
+    pub ack_next: u32,
+    pub sack_bits: u64,
+    pub rwnd_segs: u32,
+    pub payload_len: u32,
+}
+
 pub type mesh_status = i32;
 
 #[repr(C)]
@@ -711,6 +737,23 @@ unsafe extern "C" {
         expected_id: *const u8,
         local_id: *const u8,
     ) -> mesh_status;
+
+    pub fn mesh_stream_has_magic(d: *const u8, len: u32) -> i32;
+    pub fn mesh_stream_header_check(h: *const mesh_stream_header) -> i32;
+    pub fn mesh_stream_header_encode(out: *mut u8, h: *const mesh_stream_header) -> mesh_status;
+    pub fn mesh_stream_header_decode(
+        d: *const u8,
+        len: u32,
+        h: *mut mesh_stream_header,
+    ) -> mesh_status;
+    pub fn mesh_stream_id_remote_ok(local_id: *const u8, peer_id: *const u8, stream_id: u64)
+    -> i32;
+    pub fn mesh_stream_rx_in_window(rcv_nxt: u32, seq: u32) -> i32;
+    pub fn mesh_stream_sack_seq(ack_next: u32, bit_index: u32, snd_nxt: u32) -> u32;
+
+    pub fn mesh_ffi_sizeof_stream_header() -> usize;
+    pub fn mesh_ffi_alignof_stream_header() -> usize;
+    pub fn mesh_ffi_stream_header_offsets(out: *mut usize);
 
     pub fn mesh_ffi_sizeof_path() -> usize;
     pub fn mesh_ffi_alignof_path() -> usize;

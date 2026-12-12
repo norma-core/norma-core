@@ -4,6 +4,7 @@ pub mod address;
 pub mod chunk;
 pub mod service;
 pub mod store;
+pub mod stream;
 pub mod sys;
 
 pub use address::{
@@ -99,6 +100,8 @@ impl Default for MonotonicClock {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum MeshError {
     Rejected,
+    Busy,
+    Timeout,
     InvalidArgument(&'static str),
 }
 
@@ -106,6 +109,8 @@ impl fmt::Display for MeshError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Rejected => write!(f, "mesh operation rejected"),
+            Self::Busy => write!(f, "mesh resource busy"),
+            Self::Timeout => write!(f, "mesh operation timed out"),
             Self::InvalidArgument(msg) => write!(f, "invalid mesh argument: {msg}"),
         }
     }
@@ -2000,6 +2005,30 @@ mod tests {
                     std::mem::offset_of!(sys::mesh_relay_slot, node_id),
                     std::mem::offset_of!(sys::mesh_relay_slot, fwd_pkts),
                     std::mem::offset_of!(sys::mesh_relay_slot, fwd_bytes),
+                ]
+            );
+
+            assert_eq!(
+                size_of::<sys::mesh_stream_header>(),
+                sys::mesh_ffi_sizeof_stream_header()
+            );
+            assert_eq!(
+                align_of::<sys::mesh_stream_header>(),
+                sys::mesh_ffi_alignof_stream_header()
+            );
+            let mut sh_offs = [0usize; 8];
+            sys::mesh_ffi_stream_header_offsets(sh_offs.as_mut_ptr());
+            assert_eq!(
+                sh_offs,
+                [
+                    std::mem::offset_of!(sys::mesh_stream_header, flags),
+                    std::mem::offset_of!(sys::mesh_stream_header, port),
+                    std::mem::offset_of!(sys::mesh_stream_header, stream_id),
+                    std::mem::offset_of!(sys::mesh_stream_header, seq),
+                    std::mem::offset_of!(sys::mesh_stream_header, ack_next),
+                    std::mem::offset_of!(sys::mesh_stream_header, sack_bits),
+                    std::mem::offset_of!(sys::mesh_stream_header, rwnd_segs),
+                    std::mem::offset_of!(sys::mesh_stream_header, payload_len),
                 ]
             );
         }

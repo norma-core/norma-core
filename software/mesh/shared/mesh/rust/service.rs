@@ -193,6 +193,10 @@ enum Command {
         payload: Vec<u8>,
         resp: oneshot::Sender<Result<(), MeshError>>,
     },
+    SendBatch {
+        peer_id: NodeId,
+        payloads: Vec<Vec<u8>>,
+    },
     RekeyPeer {
         peer_id: NodeId,
         resp: oneshot::Sender<Result<(), MeshError>>,
@@ -340,6 +344,25 @@ impl MeshHandle {
             .await
             .map_err(|_| MeshError::Rejected)?;
         rx.await.map_err(|_| MeshError::Rejected)?
+    }
+
+    /// Non-blocking pipelined batch send for multiplexed stream segments (`1..=8192` bytes each).
+    /// Uses `try_send` so callers draining `MeshEvent`s can never deadlock against `emit_event`.
+    pub fn try_send_batch(&self, peer_id: NodeId, payloads: Vec<Vec<u8>>) -> Result<(), MeshError> {
+        if payloads.is_empty() {
+            return Ok(());
+        }
+        if payloads
+            .iter()
+            .any(|p| p.is_empty() || p.len() > MAX_MESSAGE_SIZE)
+        {
+            return Err(MeshError::InvalidArgument(
+                "batch message length must be in 1..=8192 bytes",
+            ));
+        }
+        self.cmd_tx
+            .try_send(Command::SendBatch { peer_id, payloads })
+            .map_err(|_| MeshError::Busy)
     }
 
     pub async fn rekey_peer(&self, peer_id: NodeId) -> Result<(), MeshError> {
@@ -3069,6 +3092,21 @@ impl MeshService {
                 }
                 .await;
                 let _ = resp.send(res);
+                false
+            }
+            Command::SendBatch { peer_id, payloads } => {
+                self.poll_all_peers(now).await;
+                if let Some(&idx) = self.peer_by_id.get(&peer_id)
+                    && let Ok(Some(route)) = self.hub.route(idx)
+                {
+                    for payload in &payloads {
+                        if let Ok(packets) = self.hub.seal_multi_chunk_message(idx, payload, now) {
+                            for pkt in &packets {
+                                self.send_on_path(pkt, &route).await;
+                            }
+                        }
+                    }
+                }
                 false
             }
             Command::RekeyPeer { peer_id, resp } => {

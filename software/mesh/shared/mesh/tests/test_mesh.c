@@ -2991,6 +2991,130 @@ static void test_enroll_and_relay_limits(void)
     }
 }
 
+static void test_stream(void)
+{
+    uint8_t buf[MESH_CHUNK + 8];
+    mesh_stream_header h, out_h;
+    uint8_t id_a[MESH_ID_SIZE], id_b[MESH_ID_SIZE];
+
+    memset(buf, 0, sizeof buf);
+    memset(id_a, 0x11, sizeof id_a);
+    memset(id_b, 0x22, sizeof id_b);
+
+    /* 1. All 7 canonical flag states round-trip bijectively. */
+    /* RST */
+    h = (mesh_stream_header){MESH_STREAM_FLAG_RST, 0, 5, 0, 0, 0, 0, 0};
+    CHECK(mesh_stream_header_encode(buf, &h) == MESH_OK);
+    CHECK(mesh_stream_has_magic(buf, MESH_STREAM_HEADER_SIZE) == 1);
+    CHECK(mesh_stream_has_magic(buf, MESH_STREAM_HEADER_SIZE - 1) == 0);
+    CHECK(mesh_stream_header_decode(buf, MESH_STREAM_HEADER_SIZE, &out_h) == MESH_OK);
+    CHECK(out_h.flags == h.flags && out_h.stream_id == 5 && out_h.payload_len == 0);
+
+    /* SYN */
+    h = (mesh_stream_header){MESH_STREAM_FLAG_SYN, 1, 7, 0, 0, 0, 64, 0};
+    CHECK(mesh_stream_header_encode(buf, &h) == MESH_OK);
+    CHECK(mesh_stream_header_decode(buf, MESH_STREAM_HEADER_SIZE, &out_h) == MESH_OK);
+    CHECK(out_h.port == 1 && out_h.rwnd_segs == 64);
+
+    /* SYN_ACK | ACK */
+    h = (mesh_stream_header){
+        MESH_STREAM_FLAG_SYN_ACK | MESH_STREAM_FLAG_ACK, 2, 7, 0, 1, 0, 64, 0};
+    CHECK(mesh_stream_header_encode(buf, &h) == MESH_OK);
+    CHECK(mesh_stream_header_decode(buf, MESH_STREAM_HEADER_SIZE, &out_h) == MESH_OK);
+    CHECK(out_h.port == 2 && out_h.ack_next == 1);
+
+    /* ACK & WIN_PROBE */
+    h = (mesh_stream_header){MESH_STREAM_FLAG_ACK, 0, 7, 10, 9, UINT64_C(0x55aa), 32, 0};
+    CHECK(mesh_stream_header_encode(buf, &h) == MESH_OK);
+    CHECK(mesh_stream_header_decode(buf, MESH_STREAM_HEADER_SIZE, &out_h) == MESH_OK);
+    CHECK(out_h.seq == 10 && out_h.ack_next == 9 && out_h.sack_bits == UINT64_C(0x55aa));
+
+    h.flags = MESH_STREAM_FLAG_ACK | MESH_STREAM_FLAG_WIN_PROBE;
+    CHECK(mesh_stream_header_encode(buf, &h) == MESH_OK);
+    CHECK(mesh_stream_header_decode(buf, MESH_STREAM_HEADER_SIZE, &out_h) == MESH_OK);
+    CHECK(out_h.flags == (MESH_STREAM_FLAG_ACK | MESH_STREAM_FLAG_WIN_PROBE));
+
+    /* DATA | ACK (max single-chunk payload 988 B => 1,024 B wire chunk) */
+    h = (mesh_stream_header){
+        MESH_STREAM_FLAG_DATA | MESH_STREAM_FLAG_ACK, 0, 9,
+        MESH_STREAM_MAX_SEGS - 1u, MESH_STREAM_MAX_SEGS, UINT64_MAX,
+        MESH_STREAM_MAX_WINDOW, MESH_STREAM_MAX_PAYLOAD};
+    CHECK(mesh_stream_header_encode(buf, &h) == MESH_OK);
+    CHECK(mesh_stream_header_decode(buf, MESH_CHUNK, &out_h) == MESH_OK);
+    CHECK(out_h.payload_len == MESH_STREAM_MAX_PAYLOAD &&
+          out_h.seq == MESH_STREAM_MAX_SEGS - 1u);
+
+    /* FIN | ACK */
+    h = (mesh_stream_header){
+        MESH_STREAM_FLAG_FIN | MESH_STREAM_FLAG_ACK, 0, 9,
+        MESH_STREAM_MAX_SEGS - 1u, 1, 0, 16, 0};
+    CHECK(mesh_stream_header_encode(buf, &h) == MESH_OK);
+    CHECK(mesh_stream_header_decode(buf, MESH_STREAM_HEADER_SIZE, &out_h) == MESH_OK);
+
+    /* 2. Rejections: reserved byte, bad flags, stream_id==0, seq>=2^30, oversize chunk. */
+    buf[5] = 1;
+    CHECK(mesh_stream_header_decode(buf, MESH_STREAM_HEADER_SIZE, &out_h) == MESH_REJECT);
+    buf[5] = 0;
+    CHECK(mesh_stream_header_decode(buf, MESH_CHUNK + 1u, &out_h) == MESH_REJECT);
+
+    /* Exhaustively check that out of all 256 flag values, ONLY the 7 canonical values
+       can ever pass `mesh_stream_header_check`. */
+    {
+        uint32_t accepted_flags = 0;
+        for (uint32_t f = 0; f < 256u; f++) {
+            mesh_stream_header probe = {
+                (uint8_t)f,
+                (f == MESH_STREAM_FLAG_SYN ||
+                 f == (MESH_STREAM_FLAG_SYN_ACK | MESH_STREAM_FLAG_ACK))
+                    ? (uint16_t)1
+                    : (uint16_t)0,
+                1u,
+                (f == (MESH_STREAM_FLAG_DATA | MESH_STREAM_FLAG_ACK) ||
+                 f == (MESH_STREAM_FLAG_FIN | MESH_STREAM_FLAG_ACK))
+                    ? 1u
+                    : 0u,
+                (f == (MESH_STREAM_FLAG_SYN_ACK | MESH_STREAM_FLAG_ACK)) ? 1u : 0u,
+                0u,
+                0u,
+                (f == (MESH_STREAM_FLAG_DATA | MESH_STREAM_FLAG_ACK)) ? 1u : 0u};
+            if (mesh_stream_header_check(&probe)) {
+                accepted_flags++;
+            }
+        }
+        CHECK(accepted_flags == 7u);
+    }
+
+    h = (mesh_stream_header){
+        MESH_STREAM_FLAG_DATA | MESH_STREAM_FLAG_ACK, 0, 9,
+        MESH_STREAM_MAX_SEGS, 1, 0, 16, 1};
+    CHECK(mesh_stream_header_check(&h) == 0);
+    h.seq = 1;
+    h.stream_id = 0;
+    CHECK(mesh_stream_header_check(&h) == 0);
+
+    /* 3. Role-parity stream ID ownership (`id_a < id_b`: A owns odd, B owns even). */
+    CHECK(mesh_stream_id_remote_ok(id_a, id_b, 2) == 1);
+    CHECK(mesh_stream_id_remote_ok(id_a, id_b, 1) == 0);
+    CHECK(mesh_stream_id_remote_ok(id_b, id_a, 1) == 1);
+    CHECK(mesh_stream_id_remote_ok(id_b, id_a, 2) == 0);
+    CHECK(mesh_stream_id_remote_ok(id_a, id_a, 1) == 0);
+    CHECK(mesh_stream_id_remote_ok(id_a, id_b, 0) == 0);
+
+    /* 4. Overflow-free receive window & 64-bit SACK bit translation. */
+    CHECK(mesh_stream_rx_in_window(1, 1) == 1);
+    CHECK(mesh_stream_rx_in_window(1, 64) == 1);
+    CHECK(mesh_stream_rx_in_window(1, 65) == 0);
+    CHECK(mesh_stream_rx_in_window(0, 1) == 0);
+    CHECK(mesh_stream_rx_in_window(10, 9) == 0);
+    CHECK(mesh_stream_rx_in_window(MESH_STREAM_MAX_SEGS, MESH_STREAM_MAX_SEGS) == 0);
+
+    CHECK(mesh_stream_sack_seq(10, 0, 20) == 11);
+    CHECK(mesh_stream_sack_seq(10, 8, 20) == 19);
+    CHECK(mesh_stream_sack_seq(10, 9, 20) == 0);
+    CHECK(mesh_stream_sack_seq(10, 64, 200) == 0);
+    CHECK(mesh_stream_sack_seq(UINT32_MAX, 0, UINT32_MAX) == 0);
+}
+
 int main(void)
 {
     test_derive();
@@ -3008,6 +3132,7 @@ int main(void)
     test_link_controls();
     test_security_hardening();
     test_enroll_and_relay_limits();
+    test_stream();
     printf("%u checks passed\n", checks);
     return 0;
 }

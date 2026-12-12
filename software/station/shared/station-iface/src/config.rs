@@ -18,6 +18,9 @@ pub struct Config {
 
     #[serde(rename = "cloud-offload", skip_serializing_if = "Option::is_none")]
     pub cloud_offload: Option<CloudOffloadConfig>,
+
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mesh: Option<MeshConfig>,
 }
 
 fn deserialize_inference_configs<'de, D>(
@@ -37,7 +40,169 @@ impl Default for Config {
             inference: Some(vec![Inference::default_normvla()]),
             cloud_offload: None,
             cloud: None,
+            mesh: None,
         }
+    }
+}
+
+fn default_mesh_true() -> bool {
+    true
+}
+
+fn default_mesh_listen() -> String {
+    "0.0.0.0:0".to_string()
+}
+
+fn default_mesh_max_peers() -> usize {
+    64
+}
+
+/// Post-quantum encrypted `mesh` remote access configuration for Station NormFS (`:8888`)
+/// and Web UI + WebSocket (`:8889`).
+#[derive(Debug, Serialize, Deserialize, Clone, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct MeshConfig {
+    /// Enable the `mesh` service when this block is present (default `true`).
+    #[serde(default = "default_mesh_true")]
+    pub enabled: bool,
+
+    /// Optional human label appended as `#<name>` to this Station's shareable `mesh://` URI.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub name: Option<String>,
+
+    /// Local UDP socket address to bind for mesh transport (default `"0.0.0.0:0"`).
+    #[serde(default = "default_mesh_listen")]
+    pub listen: String,
+
+    ///Relay server list (`"HOST:PORT"` or `"udp://HOST:PORT"` for Tier-2 UDP relays,
+    /// and `"tcp://HOST:PORT"` for Tier-3 TCP fallback relays).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub relays: Vec<String>,
+
+    /// Tier-3 open `mesh-relay` TCP fallback address(es) when outbound UDP is blocked.
+    #[serde(
+        default,
+        rename = "tcp-relays",
+        alias = "tcp_relays",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub tcp_relays: Vec<String>,
+
+    /// Opt in to resolving `DEFAULT_RELAY_HOSTS` (`relay*.mesh.normacore.dev`) once provisioned.
+    #[serde(default, rename = "use-default-relays", alias = "use_default_relays")]
+    pub use_default_relays: bool,
+
+    /// Pre-approved self-certifying `NodeId`s (64-char base64url or 96-char hex) allowed to connect
+    /// without a pairing invite.
+    #[serde(
+        default,
+        rename = "allow-ids",
+        alias = "allow_ids",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub allow_ids: Vec<String>,
+
+    /// Optional `mesh://...` peer addresses or invite URIs to initiate outbound connections to.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub connect: Vec<String>,
+
+    /// Optional pinned peer public-key files (`<PUB_PATH>[@HOST:PORT]`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub peers: Vec<String>,
+
+    /// Admit dynamic key exchange from any valid self-certifying `NodeId` up to `max-peers`
+    /// (closed / `false` by default).
+    #[serde(default, rename = "open-peers", alias = "open_peers")]
+    pub open_peers: bool,
+
+    /// Maximum concurrent enrolled mesh peers (default `64`).
+    #[serde(
+        default = "default_mesh_max_peers",
+        rename = "max-peers",
+        alias = "max_peers"
+    )]
+    pub max_peers: usize,
+
+    /// Expose Station's NormFS binary protocol (`PORT_NORMFS = 1`) over `mesh` (default `true`).
+    #[serde(
+        default = "default_mesh_true",
+        rename = "serve-normfs",
+        alias = "serve_normfs"
+    )]
+    pub serve_normfs: bool,
+
+    /// Expose Station's HTTP + WebSocket UI (`PORT_WEB = 2`) over `mesh` (default `true`).
+    #[serde(
+        default = "default_mesh_true",
+        rename = "serve-web",
+        alias = "serve_web"
+    )]
+    pub serve_web: bool,
+}
+
+impl Default for MeshConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            name: None,
+            listen: default_mesh_listen(),
+            relays: Vec::new(),
+            tcp_relays: Vec::new(),
+            use_default_relays: false,
+            allow_ids: Vec::new(),
+            connect: Vec::new(),
+            peers: Vec::new(),
+            open_peers: false,
+            max_peers: default_mesh_max_peers(),
+            serve_normfs: true,
+            serve_web: true,
+        }
+    }
+}
+
+impl MeshConfig {
+    /// Resolves `relays` (`"ip:port"`, `"udp://ip:port"`, `"tcp://ip:port"`) and `tcp_relays`
+    /// into deduplicated `(udp_relays, tcp_relays)` socket lists.
+    pub fn resolve_relay_endpoints(
+        &self,
+    ) -> Result<(Vec<std::net::SocketAddr>, Vec<std::net::SocketAddr>), String> {
+        let mut udp_out = Vec::new();
+        let mut tcp_out = Vec::new();
+
+        for raw in &self.relays {
+            let trimmed = raw.trim();
+            let (is_tcp, addr_str) = if let Some(rest) = trimmed.strip_prefix("tcp://") {
+                (true, rest)
+            } else if let Some(rest) = trimmed.strip_prefix("udp://") {
+                (false, rest)
+            } else if trimmed.contains("://") {
+                return Err(format!(
+                    "unsupported scheme in mesh.relays entry {trimmed:?} (expected ip:port, udp://ip:port, or tcp://ip:port)"
+                ));
+            } else {
+                (false, trimmed)
+            };
+            let sock: std::net::SocketAddr = addr_str
+                .parse()
+                .map_err(|e| format!("invalid SocketAddr in mesh.relays entry {trimmed:?}: {e}"))?;
+            let target = if is_tcp { &mut tcp_out } else { &mut udp_out };
+            if !target.contains(&sock) {
+                target.push(sock);
+            }
+        }
+
+        for raw in &self.tcp_relays {
+            let trimmed = raw.trim();
+            let addr_str = trimmed.strip_prefix("tcp://").unwrap_or(trimmed);
+            let sock: std::net::SocketAddr = addr_str.parse().map_err(|e| {
+                format!("invalid SocketAddr in mesh.tcp-relays entry {trimmed:?}: {e}")
+            })?;
+            if !tcp_out.contains(&sock) {
+                tcp_out.push(sock);
+            }
+        }
+
+        Ok((udp_out, tcp_out))
     }
 }
 
@@ -1055,5 +1220,70 @@ arduino-nicla-sense-me: {}
             drivers.arduino_nicla_sense_me,
             Some(ArduinoNiclaSenseMeConfig { enabled: false })
         );
+    }
+}
+
+#[cfg(test)]
+mod mesh_config_tests {
+    use super::MeshConfig;
+
+    #[test]
+    fn mesh_config_defaults_to_closed_admission_and_serves_normfs_and_web() {
+        let yaml = r#"
+relays:
+  - 192.168.1.10:47610
+allow-ids:
+  - k7vX2mN9pQ4rS8tU1vW5xY0zA3bC6dE9fG2hJ5kL8mN1pQ4rS7tU0vW3xY6zA9bC
+"#;
+        let cfg: MeshConfig = serde_saphyr::from_str(yaml).expect("mesh block parses");
+        assert!(cfg.enabled);
+        assert_eq!(cfg.listen, "0.0.0.0:0");
+        assert_eq!(cfg.relays, vec!["192.168.1.10:47610"]);
+        assert!(!cfg.open_peers);
+        assert!(!cfg.use_default_relays);
+        assert_eq!(cfg.max_peers, 64);
+        assert!(cfg.serve_normfs);
+        assert!(cfg.serve_web);
+    }
+
+    #[test]
+    fn mesh_config_accepts_snake_and_kebab_aliases() {
+        let yaml = r#"
+enabled: true
+name: dogzilla
+tcp_relays:
+  - 127.0.0.1:47611
+open_peers: false
+serve_normfs: true
+serve_web: false
+"#;
+        let cfg: MeshConfig = serde_saphyr::from_str(yaml).expect("snake_case aliases parse");
+        assert_eq!(cfg.name.as_deref(), Some("dogzilla"));
+        assert_eq!(cfg.tcp_relays, vec!["127.0.0.1:47611"]);
+        assert!(cfg.serve_normfs);
+        assert!(!cfg.serve_web);
+    }
+
+    #[test]
+    fn mesh_relays_list_supports_udp_and_tcp_schemes() {
+        let yaml = r#"
+relays:
+  - 192.168.1.10:47610
+  - udp://192.168.1.11:47610
+  - tcp://192.168.1.10:47611
+"#;
+        let cfg: MeshConfig = serde_saphyr::from_str(yaml).expect("relays list parses");
+        let (udp, tcp) = cfg.resolve_relay_endpoints().expect("endpoints resolve");
+        assert_eq!(
+            udp,
+            vec![
+                "192.168.1.10:47610".parse().unwrap(),
+                "192.168.1.11:47610".parse().unwrap(),
+            ]
+        );
+        assert_eq!(tcp, vec!["192.168.1.10:47611".parse().unwrap()]);
+
+        let bad: MeshConfig = serde_saphyr::from_str("relays:\n  - http://127.0.0.1:80\n").unwrap();
+        assert!(bad.resolve_relay_endpoints().is_err());
     }
 }
