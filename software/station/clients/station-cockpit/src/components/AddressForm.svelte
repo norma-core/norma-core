@@ -1,5 +1,10 @@
 <script lang="ts">
-  import { InvalidStationAddress, parseStationAddress } from '@normacore/station-client';
+  import {
+    InvalidStationAddress,
+    isMeshStationAddress,
+    parseMeshStationAddress,
+    parseStationAddress,
+  } from '@normacore/station-client';
   import { forgetStation, loadRecents, rememberStation, type RecentStation } from '../lib/recents.ts';
 
   /**
@@ -38,15 +43,22 @@
   function connect(value: string): void {
     // Say what is wrong with the address before any connection is attempted.
     let said: string;
+    let remembered = value;
     try {
-      said = parseStationAddress(value).label;
+      if (isMeshStationAddress(value)) {
+        const parsedMesh = parseMeshStationAddress(value);
+        said = parsedMesh.label;
+        remembered = parsedMesh.cleanUri;
+      } else {
+        said = parseStationAddress(value).label;
+      }
     } catch (cause) {
       error = cause instanceof InvalidStationAddress ? cause.message : String(cause);
       return;
     }
     error = onConnect(value);
     if (error === null) {
-      shown = rememberStation(value, said);
+      shown = rememberStation(remembered, said);
     }
   }
 
@@ -67,7 +79,7 @@
   <input
     bind:value={address}
     aria-label={label}
-    placeholder="robot.local, 10.0.0.5, or the web interface address"
+    placeholder="robot.local, 10.0.0.5, mesh://…, or the web interface address"
     spellcheck="false"
     autocomplete="off"
   />

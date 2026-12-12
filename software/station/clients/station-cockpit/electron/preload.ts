@@ -1,7 +1,15 @@
 import { contextBridge, ipcRenderer } from 'electron';
 // Type only: a sandboxed preload cannot load other files, so nothing may be
 // imported here at run time. Keep the shape in step with shared/bridge.ts.
-import type { AgentAnswer, AgentCall, AgentLinkInfo, CockpitAgent, CockpitBridge, CockpitTray } from '../shared/bridge';
+import type {
+  AgentAnswer,
+  AgentCall,
+  AgentLinkInfo,
+  CockpitAgent,
+  CockpitBridge,
+  CockpitTray,
+  MeshStationTunnel,
+} from '../shared/bridge';
 import type { AgentCaller } from '../shared/callers';
 import type { TrayAction, TrayPicture } from '../shared/tray';
 
@@ -9,10 +17,14 @@ import type { TrayAction, TrayPicture } from '../shared/tray';
 const AGENT_FLAG = '--cockpit-agent';
 
 const bridge: CockpitBridge = {
-  version: 6,
+  version: 7,
   platform: process.platform,
   chrome: process.versions.chrome ?? '',
   electron: process.versions.electron ?? '',
+  openMeshStation: (uri: string): Promise<MeshStationTunnel> => ipcRenderer.invoke('cockpit:mesh-open', uri),
+  closeMeshStation: (nodeIdOrUri: string): void => {
+    ipcRenderer.send('cockpit:mesh-close', nodeIdOrUri);
+  },
 };
 
 // Stations the app is asked to open while it runs (launched again with `--station`): told to the page, which makes each a site.

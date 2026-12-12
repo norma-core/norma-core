@@ -84,8 +84,11 @@ export {
 } from './history.js';
 export {
   InvalidStationAddress,
+  isMeshStationAddress,
+  parseMeshStationAddress,
   parseStationAddress,
   toWebUrl,
+  type MeshStationAddress,
   type StationEndpoint,
 } from './url.js';
 export {

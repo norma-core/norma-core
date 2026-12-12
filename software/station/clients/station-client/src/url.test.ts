@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { InvalidStationAddress, parseStationAddress, toWebUrl } from './url.js';
+import {
+  InvalidStationAddress,
+  isMeshStationAddress,
+  parseMeshStationAddress,
+  parseStationAddress,
+  toWebUrl,
+} from './url.js';
 
 describe('station address', () => {
   it('fills in the station default port and the NormFS path', () => {
@@ -56,5 +62,35 @@ describe('station address', () => {
   it('derives the web interface address', () => {
     expect(toWebUrl(parseStationAddress('robot.local:9000'))).toBe('http://robot.local:9000/');
     expect(toWebUrl(parseStationAddress('wss://robot.example/api?token=1'))).toBe('https://robot.example/');
+  });
+
+  it('parses mesh:// station addresses, strips invite tokens in cleanUri, and redacts errors', () => {
+    const nodeIdHex = '0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f30';
+    const inviteB64 = 'U2VjcmV0SW52aXRlVG9rZW5Gb3JQYWlyaW5nVGVzdDE';
+    const raw = `mesh://${nodeIdHex}@203.0.113.10:47610?tcp=203.0.113.10:443&direct=192.168.1.50:47610&invite=${inviteB64}#dogzilla`;
+    expect(isMeshStationAddress(raw)).toBe(true);
+    expect(isMeshStationAddress('robot.local:8889')).toBe(false);
+
+    const parsed = parseMeshStationAddress(raw);
+    expect(parsed.nodeId).toHaveLength(64);
+    expect(parsed.label).toBe(`dogzilla#${parsed.shortPrefix}`);
+    expect(parsed.relays).toEqual(['203.0.113.10:47610']);
+    expect(parsed.tcpRelays).toEqual(['203.0.113.10:443']);
+    expect(parsed.directAddrs).toEqual(['192.168.1.50:47610']);
+    expect(parsed.hasInvite).toBe(true);
+    expect(parsed.cleanUri).not.toContain('invite=');
+    expect(parsed.uri).toContain(`invite=${inviteB64}`);
+
+    // Malformed relay alongside a valid invite token must redact the query in diagnostics.
+    expect(() =>
+      parseMeshStationAddress(`mesh://${parsed.nodeId}?invite=${inviteB64}&relay=bad_endpoint#rover`),
+    ).toThrowError(InvalidStationAddress);
+    try {
+      parseMeshStationAddress(`mesh://${parsed.nodeId}?invite=${inviteB64}&relay=bad_endpoint#rover`);
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : String(error);
+      expect(msg).not.toContain(inviteB64);
+      expect(msg).toContain('?<redacted>#rover');
+    }
   });
 });

@@ -1,4 +1,13 @@
-import { parseStationAddress, THERMAL_PALETTES, type CameraInfo, type CameraStatus, type ThermalPalette, type ThermalStatus } from '@normacore/station-client';
+import {
+  isMeshStationAddress,
+  parseMeshStationAddress,
+  parseStationAddress,
+  THERMAL_PALETTES,
+  type CameraInfo,
+  type CameraStatus,
+  type ThermalPalette,
+  type ThermalStatus,
+} from '@normacore/station-client';
 import { parseDefinition, titleOf } from '../layout/custom.ts';
 import { addKind, kindOf, library, removeKind, type Kind } from '../layout/kinds.ts';
 import { namedAs, partsOf, selectorOf, signalsOf } from '../layout/parts.ts';
@@ -312,8 +321,15 @@ export class ConsoleModel {
    */
   connectSite(address: string): { site: SiteModel } | { problem: string } {
     let label: string;
+    let storedAddress = address;
     try {
-      label = parseStationAddress(address).label;
+      if (isMeshStationAddress(address)) {
+        const parsedMesh = parseMeshStationAddress(address);
+        label = parsedMesh.label;
+        storedAddress = parsedMesh.cleanUri;
+      } else {
+        label = parseStationAddress(address).label;
+      }
     } catch (error) {
       return { problem: error instanceof Error ? error.message : String(error) };
     }
@@ -323,9 +339,9 @@ export class ConsoleModel {
     if (refused !== null) {
       return { problem: refused };
     }
-    const site = new SiteModel(id, label, address, session, new Timeline());
+    const site = new SiteModel(id, label, storedAddress, session, new Timeline());
     this.add(site, true);
-    this.changes.record({ site: id, said: `attached, at ${address}` });
+    this.changes.record({ site: id, said: `attached, at ${storedAddress}` });
     return { site };
   }
 

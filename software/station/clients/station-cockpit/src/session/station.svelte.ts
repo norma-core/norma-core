@@ -1,7 +1,10 @@
 import {
   InvalidStationAddress,
   StationClient,
+  isMeshStationAddress,
   isNormvlaQueue,
+  parseMeshStationAddress,
+  parseStationAddress,
   type normvla,
   type CameraInfo,
   type CameraStatus,
@@ -181,6 +184,7 @@ export class StationSession {
   /** The addresses being tried for the station, and the count that says whether an answer is still wanted. */
   private probeRun: ProbeRun | null = null;
   private probeGeneration = 0;
+  private meshNodeId: string | null = null;
   private readonly buffers = new Map<string, SeriesBuffer>();
   private pinnedByQueue = new Map<string, Array<{ id: string; path: string }>>();
 
@@ -204,6 +208,75 @@ export class StationSession {
 
   /** Connects to a station. Returns why it could not, or null once its addresses are being tried. */
   connect(address: string): string | null {
+    if (isMeshStationAddress(address)) {
+      let parsedMesh;
+      try {
+        parsedMesh = parseMeshStationAddress(address);
+      } catch (error) {
+        if (error instanceof InvalidStationAddress) {
+          this.problem = { kind: 'invalid-address', message: error.message, fatal: true };
+          return error.message;
+        }
+        throw error;
+      }
+      const openMesh = typeof window === 'undefined' ? undefined : window.cockpit?.openMeshStation;
+      if (!openMesh) {
+        const message = 'mesh:// station addresses require the NormaCore Cockpit desktop app (or mesh-node proxy).';
+        this.problem = { kind: 'invalid-address', message, fatal: true };
+        return message;
+      }
+
+      this.probeGeneration += 1;
+      const generation = this.probeGeneration;
+      this.probeRun?.stop();
+      this.probeRun = null;
+      if (this.meshNodeId !== null && this.meshNodeId !== parsedMesh.nodeId) {
+        window.cockpit?.closeMeshStation?.(this.meshNodeId);
+      }
+      this.meshNodeId = parsedMesh.nodeId;
+      this.client.disconnect();
+      this.reset();
+      this.endpoint = null;
+      this.stats = null;
+      this.problem = null;
+      this.status = 'connecting';
+
+      void openMesh(parsedMesh.uri).then(
+        (tunnel) => {
+          if (generation !== this.probeGeneration) {
+            return;
+          }
+          try {
+            const endpoint: StationEndpoint = {
+              ...parseStationAddress(tunnel.wsUrl),
+              label: tunnel.label || parsedMesh.label,
+            };
+            this.endpoint = endpoint;
+            this.client.connect(endpoint.url);
+          } catch (error) {
+            this.problem = {
+              kind: 'invalid-address',
+              message: error instanceof Error ? error.message : String(error),
+              fatal: true,
+            };
+            this.status = 'disconnected';
+          }
+        },
+        (error: unknown) => {
+          if (generation !== this.probeGeneration) {
+            return;
+          }
+          this.problem = {
+            kind: 'invalid-address',
+            message: error instanceof Error ? error.message : String(error),
+            fatal: true,
+          };
+          this.status = 'disconnected';
+        },
+      );
+      return null;
+    }
+
     let candidates: StationEndpoint[];
     try {
       candidates = stationCandidates(address);
@@ -219,6 +292,13 @@ export class StationSession {
     const generation = this.probeGeneration;
     this.probeRun?.stop();
     this.probeRun = null;
+    if (this.meshNodeId !== null) {
+      const oldMeshId = this.meshNodeId;
+      this.meshNodeId = null;
+      if (typeof window !== 'undefined') {
+        window.cockpit?.closeMeshStation?.(oldMeshId);
+      }
+    }
     this.client.disconnect();
     this.reset();
     this.endpoint = primary;
@@ -251,6 +331,13 @@ export class StationSession {
     this.probeGeneration += 1;
     this.probeRun?.stop();
     this.probeRun = null;
+    if (this.meshNodeId !== null) {
+      const oldMeshId = this.meshNodeId;
+      this.meshNodeId = null;
+      if (typeof window !== 'undefined') {
+        window.cockpit?.closeMeshStation?.(oldMeshId);
+      }
+    }
     this.client.disconnect();
     this.endpoint = null;
   }

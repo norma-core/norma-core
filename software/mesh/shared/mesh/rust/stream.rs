@@ -736,14 +736,20 @@ impl MuxWorker {
         ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
 
         loop {
-            tokio::select! {
+            let continue_flush = tokio::select! {
                 maybe_ev = self.event_rx.recv() => {
                     let Some(ev) = maybe_ev else {
                         self.abort_all_streams(io::ErrorKind::ConnectionAborted);
                         break;
                     };
                     self.on_mesh_event(ev);
-                    self.flush_all();
+                    for _ in 0..63 {
+                        match self.event_rx.try_recv() {
+                            Ok(next_ev) => self.on_mesh_event(next_ev),
+                            Err(_) => break,
+                        }
+                    }
+                    self.flush_all()
                 }
                 maybe_cmd = self.cmd_rx.recv() => {
                     let Some(cmd) = maybe_cmd else {
@@ -754,15 +760,19 @@ impl MuxWorker {
                         self.abort_all_streams(io::ErrorKind::ConnectionAborted);
                         break;
                     }
-                    self.flush_all();
+                    self.flush_all()
                 }
                 () = self.mux_notify.notified() => {
-                    self.flush_all();
+                    self.flush_all()
                 }
                 _ = ticker.tick() => {
                     self.on_tick();
-                    self.flush_all();
+                    self.flush_all()
                 }
+            };
+            if continue_flush {
+                tokio::task::yield_now().await;
+                self.mux_notify.notify_one();
             }
         }
     }
@@ -1355,9 +1365,10 @@ impl MuxWorker {
         }
     }
 
-    fn flush_all(&mut self) {
+    fn flush_all(&mut self) -> bool {
         let now = self.now_ms();
         let mut by_peer: HashMap<NodeId, Vec<Vec<u8>>> = HashMap::new();
+        let mut just_queued: HashMap<NodeId, Vec<(u64, u32, bool)>> = HashMap::new();
 
         for (pid, seg) in self.immediate_ctrl.drain(..) {
             if let Some(enc) = seg.try_encode() {
@@ -1367,7 +1378,10 @@ impl MuxWorker {
 
         let mut completed_keys = Vec::new();
         let mut ceiling_exceeded_keys = Vec::new();
+        let mut active_tx_streams_by_peer: HashMap<NodeId, usize> = HashMap::new();
 
+        // Phase 1: drain stream write buffers into `tx_inflight` up to each stream's window
+        // and count active transmitting streams per peer for fair burst slicing.
         for (&key, st) in &mut self.streams {
             let handshake_ready = st.connect_waiter.is_none() && st.rcv_nxt >= 1;
             let eff_win = st.cwnd_segs.min(st.peer_rwnd_segs) as usize;
@@ -1445,6 +1459,15 @@ impl MuxWorker {
                 }
             }
 
+            if st.tx_inflight.values().any(|inf| inf.needs_send) {
+                *active_tx_streams_by_peer.entry(st.peer_id).or_insert(0) += 1;
+            }
+        }
+
+        // Phase 2: emit fair per-stream slices up to `MAX_BURST_PER_FLUSH` data segments per peer,
+        // and never starve pure ACKs behind data bursts.
+        let mut more_needs_send = false;
+        for (&key, st) in &mut self.streams {
             let rwnd_segs = {
                 let mut guard = st.shared.lock().unwrap();
                 let r = guard.current_rwnd_segs(st.ooo_bytes);
@@ -1456,13 +1479,22 @@ impl MuxWorker {
             let sack_bits = st.sack_bitmap();
             let ack_next = st.rcv_nxt;
 
+            let active_n = active_tx_streams_by_peer
+                .get(&st.peer_id)
+                .copied()
+                .unwrap_or(1)
+                .max(1);
+            let stream_quota = (MAX_BURST_PER_FLUSH / active_n).max(1);
+
             let peer_queue = by_peer.entry(st.peer_id).or_default();
+            let peer_queued_meta = just_queued.entry(st.peer_id).or_default();
             let mut sent_for_stream = 0usize;
             for (&seq, inf) in &mut st.tx_inflight {
                 if !inf.needs_send {
                     continue;
                 }
-                if peer_queue.len() >= MAX_BURST_PER_FLUSH {
+                if sent_for_stream >= stream_quota || peer_queue.len() >= MAX_BURST_PER_FLUSH {
+                    more_needs_send = true;
                     break;
                 }
                 let wire = if inf.flags == FLAG_SYN {
@@ -1500,9 +1532,11 @@ impl MuxWorker {
                     }
                 };
                 if let Some(enc) = wire.try_encode() {
+                    let was_first_send = inf.last_sent_ms == 0;
                     peer_queue.push(enc);
+                    peer_queued_meta.push((st.stream_id, seq, was_first_send));
                     inf.needs_send = false;
-                    if inf.last_sent_ms == 0 {
+                    if was_first_send {
                         inf.first_sent_ms = now;
                     }
                     inf.last_sent_ms = now;
@@ -1516,7 +1550,7 @@ impl MuxWorker {
 
             if (st.ack_dirty || st.force_win_probe_reply)
                 && sent_for_stream == 0
-                && peer_queue.len() < MAX_BURST_PER_FLUSH
+                && peer_queue.len() < MAX_BURST_PER_FLUSH + MAX_STREAMS_PER_PEER
             {
                 let wire = WireSegment {
                     flags: FLAG_ACK,
@@ -1567,11 +1601,14 @@ impl MuxWorker {
             }
             if self.handle.try_send_batch(pid, batch).is_err() {
                 all_flushed = false;
-                for ((spid, _), st) in &mut self.streams {
-                    if *spid == pid {
-                        for inf in st.tx_inflight.values_mut() {
-                            if inf.last_sent_ms == now {
-                                inf.needs_send = true;
+                if let Some(rolled_back) = just_queued.remove(&pid) {
+                    for (sid, seq, was_first_send) in rolled_back {
+                        if let Some(st) = self.streams.get_mut(&(pid, sid))
+                            && let Some(inf) = st.tx_inflight.get_mut(&seq)
+                        {
+                            inf.needs_send = true;
+                            if was_first_send {
+                                inf.last_sent_ms = 0;
                             }
                         }
                     }
@@ -1593,6 +1630,8 @@ impl MuxWorker {
                 );
             }
         }
+
+        more_needs_send && all_flushed
     }
 }
 

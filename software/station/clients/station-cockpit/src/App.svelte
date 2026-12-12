@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { parseStationAddress } from '@normacore/station-client';
+  import { isMeshStationAddress, parseMeshStationAddress, parseStationAddress } from '@normacore/station-client';
   import { untrack } from 'svelte';
   import Console from './components/Console.svelte';
   import Connect from './components/Connect.svelte';
@@ -59,7 +59,11 @@
   const asked = params.getAll('station');
   for (const address of asked.length > 0 ? asked : loadSites()) {
     try {
-      parseStationAddress(address);
+      if (isMeshStationAddress(address)) {
+        parseMeshStationAddress(address);
+      } else {
+        parseStationAddress(address);
+      }
     } catch {
       // Not an address: the form is shown with the first of them filled in, and says what is wrong.
       continue;

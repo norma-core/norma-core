@@ -64,7 +64,7 @@ jobs:
 
       # --check exits 1 when a file would change; anything else is a real error.
       - name: Enforce rustfmt on mesh crates
-        run: cargo fmt -p mesh -p mesh-relay -p mesh-node -p mesh-test -p mesh-bench -- --check
+        run: cargo fmt -p mesh -p mesh-relay -p mesh-node -p mesh-test -p mesh-bench -p mesh-napi -- --check
 
       - name: Check formatting
         run: cargo fmt --all --check > rustfmt.log 2>&1 || [ "$?" -eq 1 ]
@@ -128,7 +128,7 @@ jobs:
 
       # Enforce zero Clippy warnings on all mesh crates as a blocking check.
       - name: Enforce clippy on mesh crates
-        run: cargo clippy --locked -p mesh -p mesh-relay -p mesh-node -p mesh-test -p mesh-bench --all-targets -- -D warnings
+        run: cargo clippy --locked -p mesh -p mesh-relay -p mesh-node -p mesh-test -p mesh-bench -p mesh-napi --all-targets -- -D warnings
 
       # These need libcamera; the dogzilla-arm64 job covers them.
       - name: Clippy
@@ -209,6 +209,13 @@ jobs:
             CC=clang \
             CRYPTO_CFLAGS="-I$GITHUB_WORKSPACE/$awslc_out/include" \
             CRYPTO_LIBS="$GITHUB_WORKSPACE/$awslc_lib -lpthread"
+
+      # Build the ABI-stable Node-API native addon and exercise its Node.js
+      # direct + relayed tunnel test suite.
+      - name: Test Node-API addon (mesh-napi)
+        run: |
+          cargo build -p mesh-napi --locked
+          node --test software/mesh/bindings/node/test.mjs
 
       # Each feature alone, and none, so the cfg branches off the default set compile.
       - name: Check feature combinations
@@ -297,6 +304,11 @@ jobs:
           --exclude ov5647 --exclude libcamera-sys-static
           --exclude i2c-async --exclude ina226 --exclude arduino-nicla-sense-env
           --exclude hikmicro-thermal
+
+      - name: Test Node-API addon (mesh-napi)
+        run: |
+          cargo build -p mesh-napi --locked
+          node --test software/mesh/bindings/node/test.mjs
 
   build-libcamera:
     name: Build libcamera (bookworm)

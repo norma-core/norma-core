@@ -6,9 +6,12 @@ edition = "2024"
 [dependencies]
 anyhow = "1.0.105"
 aws-lc-sys = "0.47.0"
+bytes = { workspace = true }
 clap = { version = "4.5", features = ["derive"] }
 env_logger = "0.11.12"
 log = { workspace = true }
 mesh = { path = "../../shared/mesh" }
 mesh-relay = { path = "../mesh-relay" }
+normfs = { workspace = true }
+tempfile = "3"
 tokio = { workspace = true }

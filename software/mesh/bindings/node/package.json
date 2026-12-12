@@ -1,0 +1,22 @@
+{
+  "name": "@normacore/mesh-node",
+  "version": "0.1.0-beta.12",
+  "description": "ABI-stable Node-API (Node.js & Electron) bindings for NormaCore post-quantum Mesh streams",
+  "license": "MIT",
+  "private": true,
+  "main": "./index.cjs",
+  "types": "./index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./index.d.ts",
+      "import": "./index.mjs",
+      "require": "./index.cjs"
+    }
+  },
+  "scripts": {
+    "test": "node --test test.mjs"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  }
+}

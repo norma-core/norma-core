@@ -37,6 +37,7 @@ pub mod station_proto {
 
 mod cloud;
 mod inference;
+mod mesh_server;
 mod queues;
 mod size;
 mod tags;
@@ -129,6 +130,74 @@ struct Args {
     /// (URDFs, meshes, ...) without rebuilding station-viewer and station.
     #[arg(long, value_parser = parse_existing_dir)]
     static_path: Option<PathBuf>,
+
+    /// Enable post-quantum `mesh` server (NormFS + Web UI over encrypted UDP/TCP relays)
+    /// even when `station.yaml` has no `mesh:` section.
+    #[arg(long)]
+    mesh: bool,
+
+    /// Disable `mesh` server even when enabled in `station.yaml`.
+    #[arg(long, conflicts_with = "mesh")]
+    no_mesh: bool,
+
+    /// Local UDP socket address to bind for `mesh` transport (overrides `mesh.listen`).
+    #[arg(long)]
+    mesh_listen: Option<String>,
+
+    /// Human display label (`#<name>`) advertised in this Station's `mesh://` address.
+    #[arg(long)]
+    mesh_name: Option<String>,
+
+    /// Open `mesh-relay` endpoint (`host:port`, `udp://host:port`, or `tcp://host:port`);
+    /// may be repeated and appends to `mesh.relays` from `station.yaml`.
+    #[arg(long = "mesh-relay")]
+    mesh_relays: Vec<String>,
+
+    /// Tier-3 `mesh-relay` TCP fallback endpoint (`host:port`); appends to `mesh.tcp-relays`.
+    #[arg(long = "mesh-tcp-relay")]
+    mesh_tcp_relays: Vec<String>,
+
+    /// Pre-approved client `NodeId` (64-char base64url or 96-char hex) allowed to connect.
+    #[arg(long = "mesh-allow-id")]
+    mesh_allow_ids: Vec<String>,
+
+    /// Outbound `mesh://...` peer/invite URI to connect to at startup.
+    #[arg(long = "mesh-connect")]
+    mesh_connect: Vec<String>,
+
+    /// Pinned peer ML-DSA-65 `.pub` key file (`<PUB_PATH>[@HOST:PORT]`).
+    #[arg(long = "mesh-peer")]
+    mesh_peers: Vec<String>,
+
+    /// Admit dynamic key exchange from any valid self-certifying `NodeId` up to `mesh.max-peers`.
+    #[arg(long)]
+    mesh_open_peers: bool,
+
+    /// Mint and print a single-use `mesh://...?invite=...` pairing URI at startup.
+    #[arg(long)]
+    mesh_print_invite: bool,
+
+    /// Validity window in seconds for `--mesh-print-invite` (default `3600`).
+    #[arg(long, default_value_t = 3600)]
+    mesh_invite_ttl_secs: u64,
+}
+
+impl Args {
+    fn mesh_overrides(&self) -> mesh_server::MeshCliOverrides {
+        mesh_server::MeshCliOverrides {
+            enable: self.mesh,
+            disable: self.no_mesh,
+            listen: self.mesh_listen.clone(),
+            name: self.mesh_name.clone(),
+            relays: self.mesh_relays.clone(),
+            tcp_relays: self.mesh_tcp_relays.clone(),
+            allow_ids: self.mesh_allow_ids.clone(),
+            connect: self.mesh_connect.clone(),
+            peers: self.mesh_peers.clone(),
+            open_peers: self.mesh_open_peers,
+            print_invite: self.mesh_print_invite,
+        }
+    }
 }
 
 fn validate_normfs_file_size(args: &Args) -> Result<(), io::Error> {
@@ -1350,7 +1419,9 @@ struct Services {
     cloud_configuration: tokio::task::JoinHandle<()>,
     server: Option<tokio::task::JoinHandle<()>>,
     web: Option<tokio::task::JoinHandle<()>>,
+    web_pairing: Option<tokio::task::JoinHandle<()>>,
     web_shutdown: Arc<AtomicBool>,
+    mesh: Option<mesh_server::StationMeshServer>,
 }
 
 /// Everything after NormFS is open, so a failure still goes through shutdown_station.
@@ -1403,7 +1474,43 @@ async fn start_services(
         cloud_updates,
         &station.config,
     )?);
+    let fallback_mesh_name = station
+        .config
+        .cloud
+        .as_ref()
+        .map(|c| c.name.clone())
+        .unwrap_or_else(|| {
+            let inst = station.normfs.get_instance_id();
+            inst.chars().take(12).collect()
+        });
+    let effective_mesh = mesh_server::resolve_effective_mesh_config(
+        station.config.mesh.as_ref(),
+        &args.mesh_overrides(),
+        Some(&fallback_mesh_name),
+    )?;
+
+    let need_web_instance =
+        args.web.is_some() || effective_mesh.as_ref().is_some_and(|m| m.serve_web);
+
     let web_shutdown = Arc::new(AtomicBool::new(false));
+    let mut web_instance: Option<Arc<web::server::WebServer>> = None;
+    let mut web_pairing: Option<tokio::task::JoinHandle<()>> = None;
+    if need_web_instance {
+        let enrollment = cloud::enrollment::Enrollment::new(
+            args.config.clone(),
+            &args.cloud_origin,
+            &station.normfs,
+        )?
+        .with_configuration(configuration.clone());
+        let srv = web::server::WebServer::new(
+            station.normfs.clone(),
+            args.static_path.clone(),
+            enrollment,
+        );
+        web_pairing = Some(srv.spawn_pairing_worker(web_shutdown.clone()));
+        web_instance = Some(srv);
+    }
+
     let mut web_server_handle: Option<tokio::task::JoinHandle<()>> = None;
     if let Some(web_addr_str) = args.web.as_deref() {
         let web_addr: SocketAddr = web_addr_str
@@ -1416,29 +1523,31 @@ async fn start_services(
         })
         .await?;
 
-        let normfs_clone = station.normfs.clone();
+        let srv = web_instance
+            .clone()
+            .expect("web_instance created when args.web is Some");
         let web_shutdown_clone = web_shutdown.clone();
-        let static_path = args.static_path.clone();
-        let enrollment = cloud::enrollment::Enrollment::new(
-            args.config.clone(),
-            &args.cloud_origin,
-            &station.normfs,
-        )?
-        .with_configuration(configuration.clone());
         web_server_handle = Some(tokio::spawn(async move {
-            if let Err(e) = web::server::start_server(
-                listener,
-                normfs_clone,
-                web_shutdown_clone,
-                static_path,
-                enrollment,
-            )
-            .await
-            {
+            if let Err(e) = web::server::run_tcp_listener(listener, srv, web_shutdown_clone).await {
                 log::error!("Web server error: {}", e);
             }
         }));
     }
+
+    let mesh_service = match &effective_mesh {
+        Some(mesh_cfg) => Some(
+            mesh_server::StationMeshServer::start(
+                &station.base_path,
+                mesh_cfg,
+                args.mesh_print_invite,
+                args.mesh_invite_ttl_secs,
+                station.normfs.clone(),
+                web_instance,
+            )
+            .await?,
+        ),
+        None => None,
+    };
 
     let normfs_for_cloud = station.normfs.clone();
     let cloud = tokio::spawn(async move {
@@ -1450,7 +1559,9 @@ async fn start_services(
         cloud_configuration,
         server: server_handle,
         web: web_server_handle,
+        web_pairing,
         web_shutdown,
+        mesh: mesh_service,
     })
 }
 
@@ -1460,6 +1571,9 @@ async fn shutdown_station(
     services: Option<Services>,
 ) -> Result<(), Box<dyn std::error::Error>> {
     if let Some(services) = services {
+        if let Some(mesh_srv) = services.mesh {
+            mesh_srv.shutdown().await;
+        }
         services.cloud_configuration.abort();
         let _ = services.cloud_configuration.await;
         if let Some(handle) = services.cloud {
@@ -1470,9 +1584,12 @@ async fn shutdown_station(
                 }
             }
         }
+        services.web_shutdown.store(true, Ordering::Relaxed);
+        if let Some(pairing) = services.web_pairing {
+            pairing.abort();
+        }
         if let Some(handle) = services.web {
             log::info!("Shutting down web server...");
-            services.web_shutdown.store(true, Ordering::Relaxed);
             if let Err(e) = handle.await {
                 log::error!("Web server shutdown error: {}", e);
             } else {

@@ -8,6 +8,7 @@ import { buildLabel, buildVersion, commitOf, stampOf, type BuildStamp } from '..
 import type { AgentCaller } from '../shared/callers';
 import { BUTTONS_AT, buttonsInPage } from '../shared/window-frame';
 import type { Capture } from './mcp';
+import { CockpitMeshManager, MESH_DEFAULT_RELAYS_ENV, meshRelaysIn } from './mesh';
 import { stationsIn } from './stations';
 import { CockpitTray } from './tray';
 import type { TrayAction, TrayOwnAction } from '../shared/tray';
@@ -138,6 +139,25 @@ ipcMain.on('cockpit:agent-reply', (_event, reply: { id: number; answer: AgentAns
 
 ipcMain.on('cockpit:agent-event', (_event, said: { name: string; detail: unknown }) => {
   agentLink?.event(said.name, said.detail);
+});
+
+const meshManager = new CockpitMeshManager({
+  getStateDir: () => path.join(app.getPath('userData'), 'mesh'),
+  relays: meshRelaysIn(process.argv),
+  useDefaultRelays: process.env[MESH_DEFAULT_RELAYS_ENV] === '1',
+});
+
+ipcMain.handle('cockpit:mesh-open', (_event, uri: unknown) => {
+  if (typeof uri !== 'string') {
+    throw new Error('mesh station URI must be a string');
+  }
+  return meshManager.openStation(uri);
+});
+
+ipcMain.on('cockpit:mesh-close', (_event, target: unknown) => {
+  if (typeof target === 'string') {
+    void meshManager.releaseStation(target);
+  }
 });
 
 /** A console that cannot answer, because its window is gone, says so rather than leaving an agent waiting. */
@@ -577,6 +597,7 @@ if (gotLock) {
     tray = null;
     agentLink?.close();
     agentLink = null;
+    void meshManager.closeAll();
   });
 } else {
   app.quit();

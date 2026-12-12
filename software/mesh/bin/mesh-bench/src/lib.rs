@@ -1,3 +1,4 @@
+pub mod stream_normfs_bench;
 pub mod wg_baseline;
 
 use std::net::SocketAddr;
@@ -17,6 +18,9 @@ use tokio::io::{AsyncWriteExt, BufReader, BufWriter};
 use tokio::net::{TcpStream, UdpSocket};
 use tokio::sync::oneshot;
 
+use crate::stream_normfs_bench::{
+    NormFsBenchRow, StreamMuxRow, bench_normfs_transports, bench_stream_mux,
+};
 use crate::wg_baseline::{
     WG_HANDSHAKE_TOTAL_BYTES, WG_OVERHEAD, WgPeer, WgStaticIdentity,
     run_wireguard_noise_ik_handshake,
@@ -91,6 +95,8 @@ pub struct BenchReport {
     pub handshakes: Vec<HandshakeRow>,
     pub data_plane: Vec<DataPlaneRow>,
     pub live_udp: Vec<LiveUdpRow>,
+    pub stream_mux: Vec<StreamMuxRow>,
+    pub normfs: Vec<NormFsBenchRow>,
 }
 
 struct InMemoryHubPair {
@@ -1367,10 +1373,15 @@ pub async fn run_benchmarks(cfg: BenchConfig) -> Result<BenchReport> {
         bench_mesh_tcp_relay_live(false, cfg.udp_rtt_iters, cfg.udp_stream_packets).await?,
         bench_mesh_tcp_relay_live(true, cfg.udp_rtt_iters, cfg.udp_stream_packets).await?,
     ];
+    let is_quick = cfg.handshake_iters <= 20;
+    let stream_mux = bench_stream_mux(is_quick).await?;
+    let normfs = bench_normfs_transports(is_quick).await?;
     Ok(BenchReport {
         handshakes,
         data_plane,
         live_udp,
+        stream_mux,
+        normfs,
     })
 }
 
@@ -1446,6 +1457,59 @@ pub fn format_markdown_report(report: &BenchReport) -> String {
             r.stream_kpps,
             r.stream_mib_s,
             r.stream_mbps
+        )
+        .unwrap();
+    }
+
+    writeln!(
+        out,
+        "\n### 4. `\"MST1\"` Multiplexed Reliable Stream Layer (`MeshStreamMux`: SACK + AIMD)\n"
+    )
+    .unwrap();
+    writeln!(
+        out,
+        "| Profile | Streams | Stream Open | 64 B Echo p50 | p95 | p99 | Goodput (MiB/s) | Goodput (Mbps) |"
+    )
+    .unwrap();
+    writeln!(out, "|---|---:|---:|---:|---:|---:|---:|---:|").unwrap();
+    for r in &report.stream_mux {
+        writeln!(
+            out,
+            "| {} | {} | {:.1} µs | {:.1} µs | {:.1} µs | {:.1} µs | {:.1} MiB/s | {:.1} Mbps |",
+            r.profile,
+            r.streams,
+            r.open_us,
+            r.rtt_p50_us,
+            r.rtt_p95_us,
+            r.rtt_p99_us,
+            r.mib_per_sec,
+            r.mbps
+        )
+        .unwrap();
+    }
+
+    writeln!(
+        out,
+        "\n### 5. Station `NormFS` Server (`PORT_NORMFS = 1`) vs. Native Local TCP `NormFS`\n"
+    )
+    .unwrap();
+    writeln!(
+        out,
+        "| Transport | Ping RTT p50 | p95 | p99 | 128 B Teleop Writes | 64 KiB Frame Write | 64 KiB Frame Read |"
+    )
+    .unwrap();
+    writeln!(out, "|---|---:|---:|---:|---:|---:|---:|").unwrap();
+    for r in &report.normfs {
+        writeln!(
+            out,
+            "| {} | {:.1} µs | {:.1} µs | {:.1} µs | {:.0} ops/s | {:.1} MiB/s | {:.1} MiB/s |",
+            r.transport,
+            r.ping_p50_us,
+            r.ping_p95_us,
+            r.ping_p99_us,
+            r.small_write_ops_s,
+            r.frame_write_mib_s,
+            r.frame_read_mib_s
         )
         .unwrap();
     }

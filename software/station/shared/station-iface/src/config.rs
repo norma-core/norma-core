@@ -161,11 +161,29 @@ impl Default for MeshConfig {
 }
 
 impl MeshConfig {
-    /// Resolves `relays` (`"ip:port"`, `"udp://ip:port"`, `"tcp://ip:port"`) and `tcp_relays`
-    /// into deduplicated `(udp_relays, tcp_relays)` socket lists.
+    /// Resolves `relays` (`"ip:port"`, `"host:port"`, `"udp://host:port"`, `"tcp://host:port"`)
+    /// and `tcp_relays` into deduplicated `(udp_relays, tcp_relays)` socket lists.
     pub fn resolve_relay_endpoints(
         &self,
     ) -> Result<(Vec<std::net::SocketAddr>, Vec<std::net::SocketAddr>), String> {
+        use std::net::ToSocketAddrs;
+
+        fn resolve_one(
+            addr_str: &str,
+            field: &str,
+            raw: &str,
+        ) -> Result<std::net::SocketAddr, String> {
+            if let Ok(sock) = addr_str.parse::<std::net::SocketAddr>() {
+                return Ok(sock);
+            }
+            let mut iter = addr_str
+                .to_socket_addrs()
+                .map_err(|e| format!("invalid endpoint in {field} entry {raw:?}: {e}"))?;
+            iter.next().ok_or_else(|| {
+                format!("endpoint in {field} entry {raw:?} resolved to no addresses")
+            })
+        }
+
         let mut udp_out = Vec::new();
         let mut tcp_out = Vec::new();
 
@@ -177,14 +195,12 @@ impl MeshConfig {
                 (false, rest)
             } else if trimmed.contains("://") {
                 return Err(format!(
-                    "unsupported scheme in mesh.relays entry {trimmed:?} (expected ip:port, udp://ip:port, or tcp://ip:port)"
+                    "unsupported scheme in mesh.relays entry {trimmed:?} (expected host:port, udp://host:port, or tcp://host:port)"
                 ));
             } else {
                 (false, trimmed)
             };
-            let sock: std::net::SocketAddr = addr_str
-                .parse()
-                .map_err(|e| format!("invalid SocketAddr in mesh.relays entry {trimmed:?}: {e}"))?;
+            let sock = resolve_one(addr_str, "mesh.relays", trimmed)?;
             let target = if is_tcp { &mut tcp_out } else { &mut udp_out };
             if !target.contains(&sock) {
                 target.push(sock);
@@ -194,9 +210,7 @@ impl MeshConfig {
         for raw in &self.tcp_relays {
             let trimmed = raw.trim();
             let addr_str = trimmed.strip_prefix("tcp://").unwrap_or(trimmed);
-            let sock: std::net::SocketAddr = addr_str.parse().map_err(|e| {
-                format!("invalid SocketAddr in mesh.tcp-relays entry {trimmed:?}: {e}")
-            })?;
+            let sock = resolve_one(addr_str, "mesh.tcp-relays", trimmed)?;
             if !tcp_out.contains(&sock) {
                 tcp_out.push(sock);
             }

@@ -84,7 +84,7 @@ pub(super) fn full<T: Into<Bytes>>(chunk: T) -> BoxBody<Bytes, hyper::Error> {
         .boxed()
 }
 
-struct WebServer {
+pub(crate) struct WebServer {
     normfs: Arc<NormFS>,
     static_path_override: Option<PathBuf>,
     enrollment: Enrollment,
@@ -300,36 +300,60 @@ impl WebServer {
         *response.status_mut() = hyper::StatusCode::NOT_FOUND;
         Ok(response)
     }
+
+    pub(crate) fn new(
+        normfs: Arc<NormFS>,
+        static_path_override: Option<PathBuf>,
+        enrollment: Enrollment,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            normfs,
+            static_path_override,
+            enrollment,
+        })
+    }
+
+    pub(crate) fn spawn_pairing_worker(
+        self: &Arc<Self>,
+        stopping: Arc<AtomicBool>,
+    ) -> tokio::task::JoinHandle<()> {
+        let worker = self.clone();
+        tokio::spawn(async move {
+            while !stopping.load(Ordering::Relaxed) {
+                let delay = match worker.enrollment.advance_pairing().await {
+                    Ok(()) => 5,
+                    Err(error) => {
+                        log::warn!("Station pairing could not finish: {error}");
+                        30
+                    }
+                };
+                tokio::time::sleep(std::time::Duration::from_secs(delay)).await;
+            }
+        })
+    }
+
+    pub(crate) async fn serve_stream<S>(self: Arc<Self>, stream: S)
+    where
+        S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+    {
+        let hyper_service = hyper::service::service_fn(move |req: Request<Incoming>| {
+            self.clone().handle_client(req)
+        });
+        if let Err(e) = auto::Builder::new(TokioExecutor::new())
+            .serve_connection_with_upgrades(TokioIo::new(stream), hyper_service)
+            .await
+        {
+            log::debug!("HTTP/WebSocket stream closed: {e:#}");
+        }
+    }
 }
 
-pub async fn start_server(
+pub(crate) async fn run_tcp_listener(
     listener: TcpListener,
-    normfs: Arc<NormFS>,
+    server: Arc<WebServer>,
     shutdown: Arc<AtomicBool>,
-    static_path_override: Option<PathBuf>,
-    enrollment: Enrollment,
 ) -> Result<(), Box<dyn Error + Send + Sync>> {
     log::info!("WebSocket server listening on {}", listener.local_addr()?);
-    let server = Arc::new(WebServer {
-        normfs,
-        static_path_override,
-        enrollment,
-    });
-
-    let worker = server.clone();
-    let stopping = shutdown.clone();
-    let pairing = tokio::spawn(async move {
-        while !stopping.load(Ordering::Relaxed) {
-            let delay = match worker.enrollment.advance_pairing().await {
-                Ok(()) => 5,
-                Err(error) => {
-                    log::warn!("Station pairing could not finish: {error}");
-                    30
-                }
-            };
-            tokio::time::sleep(std::time::Duration::from_secs(delay)).await;
-        }
-    });
 
     loop {
         tokio::select! {
@@ -350,24 +374,30 @@ pub async fn start_server(
                         log::warn!("failed to set TCP_NODELAY: {e}");
                     }
                     let server = server.clone();
-                    let hyper_service =
-                        hyper::service::service_fn(move |req: Request<Incoming>| server.clone().handle_client(req));
-
                     tokio::spawn(async move {
-                        if let Err(e) = auto::Builder::new(TokioExecutor::new())
-                            .serve_connection_with_upgrades(TokioIo::new(stream), hyper_service)
-                            .await
-                        {
-                            log::error!("failed to serve connection: {e:#}");
-                        }
+                        server.serve_stream(stream).await;
                     });
                 }
             }
         }
     }
 
-    pairing.abort();
     Ok(())
+}
+
+#[allow(dead_code)]
+pub async fn start_server(
+    listener: TcpListener,
+    normfs: Arc<NormFS>,
+    shutdown: Arc<AtomicBool>,
+    static_path_override: Option<PathBuf>,
+    enrollment: Enrollment,
+) -> Result<(), Box<dyn Error + Send + Sync>> {
+    let server = WebServer::new(normfs, static_path_override, enrollment);
+    let pairing = server.spawn_pairing_worker(shutdown.clone());
+    let res = run_tcp_listener(listener, server, shutdown).await;
+    pairing.abort();
+    res
 }
 
 #[cfg(test)]

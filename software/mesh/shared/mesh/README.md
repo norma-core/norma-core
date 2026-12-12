@@ -16,25 +16,31 @@ The protocol is the R1 signed-KEM session profile: a four-flight handshake
 (ML-KEM-768, ML-DSA-65), ChaCha20-Poly1305 records, and rekeying by replacing
 the whole session with a freshly authenticated one.
 
-**Status: standalone stack ready.** Endpoints derive a domain-isolated
+**Status: integrated into Station and Cockpit (100% user-space, zero OS `tun`/`tap`).** Endpoints derive a domain-isolated
 `"mesh.signing.mldsa65.v1"` ML-DSA-65 subkey from `<seed_dir>/.crypto_seed`
-(`0600`, `O_CREAT | O_EXCL` compatible with NormFS), broadcast their `NodeId`
+(`0600`, `O_CREAT | O_EXCL` shared with NormFS), broadcast their `NodeId`
 presence on known/default open relays, dynamically exchange and verify
 `1,952`-byte public keys without central registries, continuously search across
 4 connection tiers (Tier 0 LAN UDP > Tier 1 WAN hole-punched UDP > Tier 2
 lowest-RTT UDP relay > Tier 3 lowest-RTT TCP relay) with dead-direct-path
-fallback back to relay, rekey, close cleanly, and exchange `1..=8,192`-byte
-multi-chunk messages (`make demo`, `cargo test -p mesh -p mesh-relay -p mesh-node -p mesh-test`,
+fallback back to relay, rekey, close cleanly, and multiplex reliable ordered
+byte streams (`"MST1"`, `PORT_NORMFS = 1`, `PORT_WEB = 2`) over `1..=8,192`-byte
+messages (`make demo`, `cargo test -p mesh -p mesh-relay -p mesh-node -p mesh-test -p station`,
 and `mesh-test --scenario all`). `rust/` wraps this library as the safe Rust
 `mesh` crate (linking workspace `aws-lc-sys 0.47` directly) with `.crypto_seed`
 subkey derivation & peer persistence (`rust/store.rs`), `mesh://` URI & invite
 encoding (`rust/address.rs`), multi-chunk `DATA` reassembly (`rust/chunk.rs`),
-and an async multi-peer `MeshService` (`rust/service.rs`). Four separated
+user-space `"MST1"` stream multiplexing (`rust/stream.rs`), and an async
+multi-peer `MeshService` (`rust/service.rs`). Station embeds `MeshStreamMux`
+directly in-process (`software/station/bin/station/src/mesh_server.rs`) to serve
+NormFS and HTTP/WebSocket with zero open inbound TCP/UDP ports, while
+`../../bindings/mesh-napi` + `../../bindings/node` provide an ABI-stable
+Node-API native addon used by `station-cockpit` (Electron). Four separated
 standalone binaries live under `../../bin/`: `mesh-relay` (open UDP/TCP relay &
 discovery daemon with per-circuit and global Mbps/pps ceilings), `mesh-node`
-(peer daemon with `keygen`, `address`, and `run`), `mesh-test` (`8`-scenario
-end-to-end verification runner), and `mesh-bench` (WireGuard, Tier-2 UDP, &
-Tier-3 TCP benchmark suite).
+(peer daemon with `keygen`, `address`, `run`, and `proxy`), `mesh-test` (`8`-scenario
+end-to-end verification runner), and `mesh-bench` (WireGuard, Tier-2 UDP,
+Tier-3 TCP, `"MST1"` stream, and `NormFS`-over-`mesh` benchmark suite).
 
 ## Using it
 
@@ -108,6 +114,7 @@ Nothing depends on NormFS for signing.
 | Hub | Several peers on one socket: dispatch by session id, route and association, and a per-route pool of M1 reassemblies (`mesh_hub_receive`) |
 | Relay & discovery | Open untrusted `"MRY\0"` relay and reflexive endpoint discovery (`mesh_relay_receive`): cookie-gated circuit bindings capped per client IP and `(IP, node_id)`, per-circuit and global `FORWARD` packet/byte token-bucket ceilings (`mesh_rate_bucket`, `mesh_relay_set_limits`), candidate circuit and reflexive address discovery, and `24`-byte packet forwarding within `1,200` bytes |
 | Decentralized enrollment | Cookie-gated, zero-amplification `"MRP\0"` 2-part `1,952`-byte `ML-DSA-65` public-key exchange (`mesh_enroll_*`): `176`-byte `PROBE` / `COOKIE`, `1,152`-byte `PUSH[0..1]` with optional single-use invite HMAC, `1,104`-byte `REPLY[0..1]`, and strict self-certifying `SHA-384` `NodeId == H(pk)` verification (`mesh_enroll_key_check`) |
+| Stream multiplex (`"MST1"`) | User-space reliable stream header (`36` bytes), role-parity stream IDs (`stream_id & 1 == role_is_b`), `64`-slot sliding SACK bitmask, non-wrapping sequence & window membership checks (`mesh_stream_*` in `src/stream.c`, `MeshStreamMux` in `rust/stream.rs`) |
 | Session | Current, candidate and previous sessions; READY activation; rekey with a grace period; deadlines and budgets |
 | Replay window | Accept each record number at most once within the last 1,024 |
 | Counters | Send-number allocation, failed-verification budgets |
@@ -213,8 +220,12 @@ session expiry. `proofs/enroll.spthy` models `.crypto_seed` subkey isolation
 against sibling `"normfs.signing.mldsa65.v1"` key compromise, `"MRP\0"` cookie
 return-routability, self-certifying `NodeId == H(pk)` key-substitution
 resistance (plus the `R2` negative-control witness when the hash check is
-omitted), and single-use invite authentication and burn-after-R1 (`41 / 41`
-lemmas verified across all 5 theories).
+omitted), and single-use invite authentication and burn-after-R1.
+`proofs/stream.spthy` models `"MST1"` stream multiplexing (`PORT_NORMFS = 1`,
+`PORT_WEB = 2`), proving per-stream and per-port data/reply authenticity and
+isolation, role-parity collision freedom, tombstone duplicate-SYN rejection
+(plus the negative-control witness when tombstones are omitted), and
+post-close delivery blocking (`48 / 48` lemmas verified across all 6 theories).
 
 ## Running the checks
 
@@ -251,7 +262,7 @@ PATH=$PWD/build/tools/tamarin:$PWD/build/tools/maude:$PATH make symbolic
 | `make prove` | Proves every contract and the absence of runtime errors | about 40 minutes |
 | `make smoke` | The same plus the vacuity checks; this is the one to run before a push | 40 to 60 minutes |
 | `make prove WP_FCT=mesh_slot_open,mesh_session_open` | Proves only the named functions, for work in progress | a minute or two |
-| `make symbolic` | Checks all 5 Tamarin models (`handshake`, `path`, `relay`, `lifecycle`, `enroll`); needs about 16 GB of memory | about 6 minutes |
+| `make symbolic` | Checks all 6 Tamarin models (`handshake`, `path`, `relay`, `lifecycle`, `enroll`, `stream`); needs about 16 GB of memory | about 7 minutes |
 
 The run succeeds only if it ends with `Proved goals: N / N` and exit status
 0. Settings, all overridable on the command line:

@@ -28,3 +28,16 @@ inference:
   format: normvla
   st3215-bus: auto
   update-interval: 100ms
+
+# Post-quantum peer-to-peer / relayed Mesh server (NormFS + Web UI without open ports):
+# mesh:
+#   enabled: true
+#   name: rover-01
+#   listen: "0.0.0.0:0"
+#   relays:
+#     - "203.0.113.10:47610"
+#     - "tcp://203.0.113.10:443"
+#   allow-ids: []
+#   open-peers: false
+#   serve-normfs: true
+#   serve-web: true

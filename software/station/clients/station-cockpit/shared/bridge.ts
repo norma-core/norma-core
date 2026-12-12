@@ -84,9 +84,17 @@ export interface AgentLinkInfo {
   problem?: string;
 }
 
+export interface MeshStationTunnel {
+  wsUrl: string;
+  webUrl: string;
+  label: string;
+  cleanUri: string;
+  nodeId: string;
+}
+
 export interface CockpitBridge {
   /** Changes when a field is added, removed or changes meaning. */
-  version: 6;
+  version: 7;
   /** `darwin`, `win32` or `linux`. */
   platform: string;
   /** Chromium version the renderer runs on. */
@@ -98,6 +106,10 @@ export interface CockpitBridge {
   onAgentLink?(handler: (info: AgentLinkInfo) => void): () => void;
   /** Tells the page whether the window is full screen, at once and when it changes; returns what stops listening. */
   onFullScreen?(handler: (full: boolean) => void): () => void;
+  /** Opens or reuses an encrypted local loopback tunnel to a `mesh://` station. */
+  openMeshStation?(uri: string): Promise<MeshStationTunnel>;
+  /** Releases a `mesh://` station tunnel when its site disconnects. */
+  closeMeshStation?(nodeIdOrUri: string): void;
   /** Present only where the link was started. */
   agent?: CockpitAgent;
   /** Present only where the link was started: the tray comes with it. */

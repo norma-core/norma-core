@@ -1,0 +1,13 @@
+[package]
+name = "mesh-napi"
+version.workspace = true
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+mesh = { path = "../../shared/mesh" }
+tokio = { workspace = true }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
