@@ -2,9 +2,9 @@
 
 The function list comes from the Frama-C call graph rooted at nc_ik_solve and
 at the helpers in HELPERS, ghost calls included, and must equal the plan below
-exactly. HELPERS are leaves of the fast batch path and small public wrappers.
-The rest of the fast path (chan_step, chan_system, chan_factorization,
-chan_jacobian, chan_jacobian_column, nc_ik_solve_fast) and the batch entries
+exactly. HELPERS are the Jacobian and normalization parts of the fast batch
+path and small public wrappers. The rest of the fast path (chan_step,
+chan_system, chan_factorization and nc_ik_solve_fast) and the batch entries
 are NOT proved here. The forward kinematics part reuses the stages and
 recipes of check_fk_budget.py, with the same lemma discipline: a lemma is a
 hypothesis only after its own proof passed, and a saved proof script that
@@ -45,9 +45,11 @@ import check_fk_budget as fk
 
 HERE, CORE = fk.HERE, fk.CORE
 # Functions outside nc_ik_solve's reach that are proved here as well. The
-# helpers of the fast batch path are listed one by one because its upper
+# parts of the fast batch path are listed one by one because its upper
 # functions (chan_step, nc_ik_solve_fast and the batch entries) are not proved.
 HELPERS = (
+    "chan_jacobian",
+    "chan_jacobian_column",
     "chan_normalize",
     "jacobian_axis_product",
     "jacobian_difference_of_products",
@@ -504,6 +506,11 @@ def solver_plan():
             "jacobian_cross_frame",
         ),
     )
+    plan.update(
+        dict.fromkeys(
+            ("chan_jacobian", "chan_jacobian_column"), plan["jacobian_write_column"]
+        )
+    )
     return plan
 
 
@@ -573,6 +580,13 @@ CONTROLS = {
         "nc_solver.c",
         "    jacobian_store_column(w, i, linear0, angular0, linear1, angular1, linear2, angular2);",
         "    jacobian_store_column(w, i, linear0, angular0, linear2, angular1, linear1, angular2);",
+    ),
+    "velocity_axes_swapped": (
+        "chan_jacobian_column",
+        "computed_component_1",
+        "nc_solver.c",
+        "        linear1 = jacobian_velocity(axis2, axis0,",
+        "        linear1 = jacobian_velocity(axis0, axis2,",
     ),
 }
 
