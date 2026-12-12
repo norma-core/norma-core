@@ -666,7 +666,7 @@ static void difference_point(double point[3], const double p[3], const double q[
     terminates \true; exits \false;
     assigns point[0..2];
     ensures gap_point: motion_direction(point,7e7);
-    ensures gap_value: \is_finite(\result);
+    ensures gap_value: \is_finite(\result) && -5e8 <= \result <= 5e8;
 */
 static double projected_gap(const placed_shape *a, const placed_shape *b, const double d[3],
                             double point[3]) {
@@ -683,6 +683,14 @@ static double projected_gap(const placed_shape *a, const placed_shape *b, const 
     /*@ assert gap_inputs: motion_direction(&p[0],3.5e7) && motion_direction(&q[0],3.5e7); */
     difference_point(point, p, q) /*@ ghost ((double*)d) */;
     /*@ assert gap_after: motion_direction((double*)d,2) && motion_direction(point,7e7); */
+    /*@ assert gap_cells: \abs((real)d[0]) <= 2 && \abs((real)d[1]) <= 2 && \abs((real)d[2]) <= 2 &&
+          \abs((real)point[0]) <= 7e7 && \abs((real)point[1]) <= 7e7 &&
+          \abs((real)point[2]) <= 7e7; */
+    /*@ assert gap_term_x: \abs((real)d[0]*point[0]) <= 1.4e8; */
+    /*@ assert gap_term_y: \abs((real)d[1]*point[1]) <= 1.4e8; */
+    /*@ assert gap_term_z: \abs((real)d[2]*point[2]) <= 1.4e8; */
+    /*@ assert gap_term_sum: \abs((real)d[0]*point[0])+\abs((real)d[1]*point[1])+
+          \abs((real)d[2]*point[2]) <= 4.2e8; */
     return nc_dot(d, point);
 }
 
@@ -772,9 +780,10 @@ typedef struct {
  * stores, where the separation is a hypothesis, the shape facts of both operands (ghost a and
  * b), the range of direction (ghost keep) and the ranges of the fields that are still read,
  * so that the loop never moves a fact across a write. */
-/*@ requires \valid(s) && \separated(s,&__fc_errno);
+/*@ requires kb == 2 || kb == 64;
+    requires \valid(s) && \separated(s,&__fc_errno);
     requires scaled_keep_apart: search_outside(s,keep);
-    requires motion_direction(keep,2);
+    requires motion_direction(keep,kb);
     requires 0 <= step < SEARCH_STEPS && motion_direction(&s->v[0],7e7+step);
     requires \is_finite(length) && 1e-9 < length <= 2e50;
     requires \initialized(&s->d[0]+(0..2));
@@ -788,12 +797,12 @@ typedef struct {
     assigns s->d[0..2];
     ensures scaled_range: motion_direction(&s->d[0],1.02);
     ensures scaled_vector: motion_direction(&s->v[0],7e7+step);
-    ensures scaled_kept: motion_direction(keep,2);
+    ensures scaled_kept: motion_direction(keep,kb);
     ensures scaled_first: motion_placed(a);
     ensures scaled_second: motion_placed(b);
 */
 static void scale_direction(search_state *s, double length)
-/*@ ghost (double *keep, int step, placed_shape *a, placed_shape *b) */ {
+/*@ ghost (double *keep, int kb, int step, placed_shape *a, placed_shape *b) */ {
     double unit = 0.0;
     unit = unit_component(s->d[0], length);
     s->d[0] = unit;
@@ -805,9 +814,10 @@ static void scale_direction(search_state *s, double length)
 
 /* projected_gap of the state's d into its w. projected_gap's locals do not reach this
  * function's memory, so the kept facts cross only the write of w. */
-/*@ requires \valid(s) && \separated(s,&__fc_errno);
+/*@ requires kb == 2 || kb == 64;
+    requires \valid(s) && \separated(s,&__fc_errno);
     requires search_keep_apart: search_outside(s,keep);
-    requires search_keep_range: motion_direction(keep,2);
+    requires search_keep_range: motion_direction(keep,kb);
     requires 0 <= step < SEARCH_STEPS && motion_direction(&s->v[0],7e7+step);
     requires motion_direction(&s->d[0],1.02);
     requires motion_placed((placed_shape*)a);
@@ -817,15 +827,15 @@ static void scale_direction(search_state *s, double length)
     terminates \true; exits \false;
     assigns s->w[0..2];
     ensures search_point: motion_direction(&s->w[0],7e7);
-    ensures search_value: \is_finite(\result);
+    ensures search_value: \is_finite(\result) && -5e8 <= \result <= 5e8;
     ensures search_start: motion_direction(&s->d[0],1.02);
     ensures search_vector: motion_direction(&s->v[0],7e7+step);
-    ensures search_kept: motion_direction(keep,2);
+    ensures search_kept: motion_direction(keep,kb);
     ensures search_first: motion_placed((placed_shape*)a);
     ensures search_second: motion_placed((placed_shape*)b);
 */
 static double search_gap(const placed_shape *a, const placed_shape *b, search_state *s)
-/*@ ghost (double *keep, int step) */ {
+/*@ ghost (double *keep, int kb, int step) */ {
     double gap = 0.0;
     gap = projected_gap(a, b, s->d, s->w);
     return gap;
@@ -856,9 +866,10 @@ static void copy_best(double direction[3], const search_state *s)
     direction[2] = s->d[2];
 }
 
-/*@ requires \valid(s);
+/*@ requires kb == 2 || kb == 64;
+    requires \valid(s);
     requires point_keep_apart: search_outside(s,keep);
-    requires motion_direction(keep,2);
+    requires motion_direction(keep,kb);
     requires 0 <= step < SEARCH_STEPS && motion_direction(&s->w[0],7e7);
     requires motion_placed(a);
     requires motion_placed(b);
@@ -870,12 +881,12 @@ static void copy_best(double direction[3], const search_state *s)
     ensures point_cells: \initialized(&s->v[0]+(0..2)) && \is_finite(s->v[0]) && \is_finite(s->v[1]) &&
       \is_finite(s->v[2]) && -7.1e7 <= s->v[0] <= 7.1e7 && -7.1e7 <= s->v[1] <= 7.1e7 &&
       -7.1e7 <= s->v[2] <= 7.1e7;
-    ensures point_kept: motion_direction(keep,2);
+    ensures point_kept: motion_direction(keep,kb);
     ensures point_first: motion_placed(a);
     ensures point_second: motion_placed(b);
 */
 static void set_vector(search_state *s)
-/*@ ghost (double *keep, int step, placed_shape *a, placed_shape *b) */ {
+/*@ ghost (double *keep, int kb, int step, placed_shape *a, placed_shape *b) */ {
     s->v[0] = s->w[0];
     s->v[1] = s->w[1];
     s->v[2] = s->w[2];
@@ -885,9 +896,10 @@ static void set_vector(search_state *s)
       \is_finite((double)e) && \abs(e) <= 1.43e8 && \abs(e-(w-v)) <= 1.12e-16*\abs(w-v)+5e-324;
 */
 
-/*@ requires \valid(s);
+/*@ requires kb == 2 || kb == 64;
+    requires \valid(s);
     requires difference_keep_apart: search_outside(s,keep);
-    requires motion_direction(keep,2);
+    requires motion_direction(keep,kb);
     requires difference_start: 0 <= step < SEARCH_STEPS && motion_direction(&s->v[0],7e7+step);
     requires motion_direction(&s->w[0],7e7);
     requires motion_placed(a);
@@ -907,12 +919,12 @@ static void set_vector(search_state *s)
       \is_finite(s->v[2]) && -7.1e7 <= s->v[0] <= 7.1e7 && -7.1e7 <= s->v[1] <= 7.1e7 &&
       -7.1e7 <= s->v[2] <= 7.1e7;
     ensures difference_point: motion_direction(&s->w[0],7e7);
-    ensures difference_kept: motion_direction(keep,2);
+    ensures difference_kept: motion_direction(keep,kb);
     ensures difference_first: motion_placed(a);
     ensures difference_second: motion_placed(b);
 */
 static void difference_vector(search_state *s)
-/*@ ghost (double *keep, int step, placed_shape *a, placed_shape *b) */ {
+/*@ ghost (double *keep, int kb, int step, placed_shape *a, placed_shape *b) */ {
     double difference = 0.0;
     difference = search_difference(s->w[0], s->v[0]);
     s->e[0] = difference;
@@ -922,9 +934,10 @@ static void difference_vector(search_state *s)
     s->e[2] = difference;
 }
 
-/*@ requires \valid(s);
+/*@ requires kb == 2 || kb == 64;
+    requires \valid(s);
     requires moved_keep_apart: search_outside(s,keep);
-    requires motion_direction(keep,2);
+    requires motion_direction(keep,kb);
     requires 0 <= step < SEARCH_STEPS && motion_direction(&s->v[0],7e7+step);
     requires motion_direction(&s->e[0],1.43e8) && motion_direction(&s->w[0],7e7);
     requires \is_finite(t) && 0 <= t <= 1;
@@ -940,12 +953,12 @@ static void difference_vector(search_state *s)
     ensures moved_cells: \initialized(&s->v[0]+(0..2)) && \is_finite(s->v[0]) && \is_finite(s->v[1]) &&
       \is_finite(s->v[2]) && -7.1e7 <= s->v[0] <= 7.1e7 && -7.1e7 <= s->v[1] <= 7.1e7 &&
       -7.1e7 <= s->v[2] <= 7.1e7;
-    ensures moved_kept: motion_direction(keep,2);
+    ensures moved_kept: motion_direction(keep,kb);
     ensures moved_first: motion_placed(a);
     ensures moved_second: motion_placed(b);
 */
 static void move_vector(search_state *s, double t)
-/*@ ghost (double *keep, int step, placed_shape *a, placed_shape *b) */ {
+/*@ ghost (double *keep, int kb, int step, placed_shape *a, placed_shape *b) */ {
     double moved = 0.0;
     moved = search_moved(s->v[0], s->e[0], t) /*@ ghost (s->w[0]) */;
     s->v[0] = moved;
@@ -1000,9 +1013,10 @@ static int search_done(double best, const search_state *s) {
     return best > 0.0 && best > 0.6 * nc_norm(s->v);
 }
 
-/*@ requires \valid(s);
+/*@ requires kb == 2 || kb == 64;
+    requires \valid(s);
     requires start_keep_apart: search_outside(s,keep);
-    requires motion_direction(keep,2);
+    requires motion_direction(keep,kb);
     requires 0 <= step < SEARCH_STEPS && motion_direction(&s->v[0],7e7+step+1);
     requires motion_placed(a);
     requires motion_placed(b);
@@ -1012,12 +1026,12 @@ static int search_done(double best, const search_state *s) {
     assigns s->d[0..2];
     ensures start_range: motion_direction(&s->d[0],7e7+step+1);
     ensures start_vector: motion_direction(&s->v[0],7e7+step+1);
-    ensures start_kept: motion_direction(keep,2);
+    ensures start_kept: motion_direction(keep,kb);
     ensures start_first: motion_placed(a);
     ensures start_second: motion_placed(b);
 */
 static void copy_start(search_state *s)
-/*@ ghost (double *keep, int step, placed_shape *a, placed_shape *b) */ {
+/*@ ghost (double *keep, int kb, int step, placed_shape *a, placed_shape *b) */ {
     s->d[0] = s->v[0];
     s->d[1] = s->v[1];
     s->d[2] = s->v[2];
@@ -1027,7 +1041,7 @@ static void copy_start(search_state *s)
  * time or blocks the motion, but cannot make it clear: pair_gap measures the gap again. */
 /*@ requires motion_placed((placed_shape*)a);
     requires motion_placed((placed_shape*)b);
-    requires \valid(direction+(0..2)) && motion_direction(direction,2) &&
+    requires \valid(direction+(0..2)) && motion_direction(direction,64) &&
       motion_output((placed_shape*)a,direction) && motion_output((placed_shape*)b,direction);
     terminates \true; exits \false;
     assigns direction[0..2];
@@ -1054,7 +1068,10 @@ static void find_direction(const placed_shape *a, const placed_shape *b, double 
         loop invariant find_vector: motion_direction(&s.v[0],7e7+step);
         loop invariant find_start: motion_direction(&s.d[0],7e7+step);
         loop invariant find_best: \is_finite(best);
-        loop invariant find_result: motion_direction(direction,2);
+        loop invariant find_unset: step == 0 ==> best <= -1e308;
+        loop invariant find_result: (step == 0 ==> motion_direction(direction,64) &&
+          (\forall integer i; 0 <= i < 3 ==> s.d[i] == direction[i])) &&
+          (step > 0 ==> motion_direction(direction,2));
         loop invariant find_first: motion_placed((placed_shape*)a);
         loop invariant find_second: motion_placed((placed_shape*)b);
         loop assigns step, s, best, direction[0..2];
@@ -1063,34 +1080,56 @@ static void find_direction(const placed_shape *a, const placed_shape *b, double 
     for (int step = 0; step < SEARCH_STEPS; step++) {
         double length = 0.0;
         length = nc_norm(s.d);
+        /*@ assert find_tiny: length <= 1.0000001e-9 ==>
+              (real)s.d[0]*s.d[0]+(real)s.d[1]*s.d[1]+(real)s.d[2]*s.d[2] <= 4; */
+        /*@ assert find_tiny_cells: length <= 1.0000001e-9 ==>
+              \abs((real)s.d[0])*\abs((real)s.d[0]) <= 2*2 &&
+              \abs((real)s.d[1])*\abs((real)s.d[1]) <= 2*2 &&
+              \abs((real)s.d[2])*\abs((real)s.d[2]) <= 2*2; */
+        /*@ assert find_small: length <= 1.0000001e-9 ==> \abs((real)s.d[0]) <= 2 &&
+              \abs((real)s.d[1]) <= 2 && \abs((real)s.d[2]) <= 2; */
+        /*@ assert find_small_cells: length <= 1.0000001e-9 && step == 0 ==>
+              \abs((real)direction[0]) <= 2 && \abs((real)direction[1]) <= 2 &&
+              \abs((real)direction[2]) <= 2; */
+        /*@ assert find_small_result: length <= 1.0000001e-9 ==> motion_direction(direction,2); */
         if (!(length > 1e-9))
             break;
         /*@ assert find_square: \forall integer i; 0 <= i < 3 ==>
               \abs((real)s.d[i])*\abs((real)s.d[i]) <= (1.01*(real)length)*(1.01*(real)length); */
-        scale_direction(&s,
-                        length) /*@ ghost (direction, step, (placed_shape*)a, (placed_shape*)b) */;
+        /*@ ghost int kb = step == 0 ? 64 : 2; */
+        scale_direction(
+            &s, length) /*@ ghost (direction, kb, step, (placed_shape*)a, (placed_shape*)b) */;
+        /*@ assert find_scaled_kept: (step == 0 ==> motion_direction(direction,64)) &&
+              (step > 0 ==> motion_direction(direction,2)); */
         double gap = 0.0;
-        gap = search_gap(a, b, &s) /*@ ghost (direction, step) */;
+        gap = search_gap(a, b, &s) /*@ ghost (direction, kb, step) */;
+        /*@ assert find_gap_kept: (step == 0 ==> motion_direction(direction,64)) &&
+              (step > 0 ==> motion_direction(direction,2)); */
+        /*@ assert find_first_copy: step == 0 ==> gap > best; */
         if (gap > best) {
             best = gap;
             copy_best(direction, &s) /*@ ghost (step, (placed_shape*)a, (placed_shape*)b) */;
         }
+        /*@ assert find_copied: motion_direction(direction,2); */
         if (step == 0) {
-            set_vector(&s) /*@ ghost (direction, step, (placed_shape*)a, (placed_shape*)b) */;
+            set_vector(&s) /*@ ghost (direction, 2, step, (placed_shape*)a, (placed_shape*)b) */;
         } else {
             /* Move v to the point closest to the origin on the segment from v to the new point. */
             double squared = 0.0, t = 0.0;
             difference_vector(
-                &s) /*@ ghost (direction, step, (placed_shape*)a, (placed_shape*)b) */;
+                &s) /*@ ghost (direction, 2, step, (placed_shape*)a, (placed_shape*)b) */;
             squared = nc_dot(s.e, s.e);
             if (!(squared > 1e-18))
                 break;
             t = step_fraction(&s, squared);
-            move_vector(&s, t) /*@ ghost (direction, step, (placed_shape*)a, (placed_shape*)b) */;
+            move_vector(&s,
+                        t) /*@ ghost (direction, 2, step, (placed_shape*)a, (placed_shape*)b) */;
         }
+        /*@ assert find_moved: motion_direction(direction,2); */
         if (search_done(best, &s))
             break;
-        copy_start(&s) /*@ ghost (direction, step, (placed_shape*)a, (placed_shape*)b) */;
+        copy_start(&s) /*@ ghost (direction, 2, step, (placed_shape*)a, (placed_shape*)b) */;
+        /*@ assert find_started: motion_direction(direction,2); */
     }
 }
 
