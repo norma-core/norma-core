@@ -3992,8 +3992,8 @@ static inline double jacobian_axis_product(double scale, double axis) {
       \children(writer_finish));
 */
 
-/*@ proof writer_values_frame: frame_column_2_values; */
-/*@ proof writer_values_expand: stored_column_2; */
+/*@ proof writer_values_frame: frame_column_1_values,frame_column_2_values; */
+/*@ proof writer_values_expand: stored_column_1,stored_column_2; */
 /*@ proof writer_inputs_expand: frame_geometry_summary; */
 
 /*@ strategy jacobian_closure:
@@ -4348,6 +4348,11 @@ static inline void jacobian_write_column(const nc_model *m, const nc_ik_options 
       (real)o->orientation_scale == \at((real)o->orientation_scale,Pre); */
     /*@ assert frame_previous_columns: jacobian_prefix_storage_frame{Pre,Here}(w,i); */
     /*@ assert stored_column_0: geometric_column(m,o,w,i,0); */
+    /*@ assert frame_column_1_inputs: jacobian_inputs_equal{Pre,Here}(w,i); */
+    /*@ assert frame_column_1_kind: m->joints[i].kind == \at(m->joints[i].kind,Pre); */
+    /*@ assert frame_column_1_position_only: o->position_only == \at(o->position_only,Pre); */
+    /*@ assert frame_column_1_axis_finite: \is_finite(w->axes[i][1]); */
+    /*@ assert frame_column_1_values: geometric_values(m,o,w,i,1,linear1,angular1); */
     /*@ assert stored_column_1: geometric_column(m,o,w,i,1); */
     /*@ assert frame_column_2_inputs: jacobian_inputs_equal{Pre,Here}(w,i); */
     /*@ assert frame_column_2_kind: m->joints[i].kind == \at(m->joints[i].kind,Pre); */

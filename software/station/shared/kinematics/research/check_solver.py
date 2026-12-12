@@ -4,11 +4,11 @@ The function list comes from the Frama-C call graph rooted at nc_ik_solve and
 at the helpers in HELPERS, ghost calls included, and must equal the plan below
 exactly. HELPERS are leaves of the fast batch path and small public wrappers.
 The rest of the fast path (chan_step, chan_system, chan_factorization,
-chan_jacobian, chan_jacobian_column, jacobian_write_column, nc_ik_solve_fast)
-and the batch entries are NOT proved here. The forward kinematics part reuses
-the stages and recipes of check_fk_budget.py, with the same lemma discipline:
-a lemma is a hypothesis only after its own proof passed, and a saved proof
-script that cites any other lemma fails the run.
+chan_jacobian, chan_jacobian_column, nc_ik_solve_fast) and the batch entries
+are NOT proved here. The forward kinematics part reuses the stages and
+recipes of check_fk_budget.py, with the same lemma discipline: a lemma is a
+hypothesis only after its own proof passed, and a saved proof script that
+cites any other lemma fails the run.
 
 Trusted: Frama-C and WP, the provers, the binary64 model, and the contracts of
 the external functions in EXTERNAL. tan, called nc_libm_tan in the proof, is
@@ -54,6 +54,7 @@ HELPERS = (
     "jacobian_error_join",
     "jacobian_store_column",
     "jacobian_velocity",
+    "jacobian_write_column",
     "ldl_divide",
     "ldl_multiply",
     "ldl_subtract",
@@ -226,6 +227,7 @@ def solver_stages():
             ),
             replace(LEMMA, active=("jacobian_budget_frame", "jacobian_cross_frame")),
         ),
+        "geometric-prefix": (("geometric_prefix_transport",), LEMMA),
         "geometric-columns": (
             ("geometric_columns_transport",),
             replace(LEMMA, active=("geometric_column_transport",)),
@@ -489,6 +491,19 @@ def solver_plan():
         timeout=20,
         active=("jacobian_budget_frame", "jacobian_cross_frame"),
     )
+    # Slowest goal: frame_column_1_values, 11.6 s under writer_finish's 20 s.
+    plan["jacobian_write_column"] = replace(
+        plan["jacobian_store_column"],
+        active=(
+            "geometric_column_transport",
+            "geometric_columns_transport",
+            "geometric_prefix_transport",
+            "geometric_values_frame",
+            "geometric_values_to_column",
+            "jacobian_budget_frame",
+            "jacobian_cross_frame",
+        ),
+    )
     return plan
 
 
@@ -551,6 +566,13 @@ CONTROLS = {
         "nc_solver.c",
         "    w->jacobian[5][i] = angular2;",
         "    w->jacobian[5][i] = angular1;",
+    ),
+    "column_rows_swapped": (
+        "jacobian_write_column",
+        "stored_column_1",
+        "nc_solver.c",
+        "    jacobian_store_column(w, i, linear0, angular0, linear1, angular1, linear2, angular2);",
+        "    jacobian_store_column(w, i, linear0, angular0, linear2, angular1, linear1, angular2);",
     ),
 }
 
