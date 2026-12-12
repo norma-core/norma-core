@@ -237,15 +237,17 @@ int placement_value_experiment(const nc_model *m, const nc_shape *s, const doubl
  * squared: 0 <= dn && |d|^2 <= dn^2 is norm d <= dn, and 0 <= dl && dl^2 <= |d|^2 is
  * dl <= norm d. travel_norm(p,n) only bounds the norm of high->local.p from above, so the
  * seed clause implies the Lean one. */
-/*@ predicate motion_interval_at{L}(nc_model *m, double *start, double *goal, nc_shape *low,
+/*@ predicate motion_anchor_bound{L}(double *start, double *goal, motion_sample v, real anchor,
+                                     integer j) =
+      \abs(path_point(start[j],goal[j],anchor)-v.q[j]) <= path_slack(start[j],goal[j]);
+    predicate motion_interval_at{L}(nc_model *m, double *start, double *goal, nc_shape *low,
         nc_shape *high, real depth, real left, real right, motion_sample v, real anchor,
         nc_pose tl, nc_pose th, real rl, real pl, real rh, real ph, real dx, real dy, real dz,
         real ul, real ral, real uh, real rah, real seed, real n, real reach, real rate,
         real drift, real dn, real dl) =
       sample_trace(m,v) && sample_model(m,v) &&
       left <= anchor <= right &&
-      (\forall integer j; 0 <= j < m->count ==>
-        \abs(path_point(start[j],goal[j],anchor)-v.q[j]) <= path_slack(start[j],goal[j])) &&
+      (\forall integer j; 0 <= j < m->count ==> motion_anchor_bound(start,goal,v,anchor,j)) &&
       sample_placement(m,v,low,tl,rl,pl) && sample_placement(m,v,high,th,rh,ph) &&
       projection_value_certificate(low,tl,dx,dy,dz,rl,pl,ul,ral) &&
       projection_value_certificate(high,th,-dx,-dy,-dz,rh,ph,uh,rah) &&

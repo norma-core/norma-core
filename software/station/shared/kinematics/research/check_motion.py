@@ -92,9 +92,25 @@ CONTROLS = {
         MOTION_SOURCE,
         MOTION,
         "find_direction",
-        "search_keep_range",
-        "    ensures scaled_kept: motion_direction(keep,2);\n",
-        "    ensures scaled_kept: motion_direction(keep,3);\n",
+        "find_scaled_kept",
+        "    ensures scaled_kept: motion_direction(keep,kb);\n",
+        "    ensures scaled_kept: motion_direction(keep,kb+1);\n",
+    ),
+    "gap_bound_too_tight": (
+        MOTION_SOURCE,
+        MOTION,
+        "projected_gap",
+        "gap_value",
+        "    ensures gap_value: \\is_finite(\\result) && -5e8 <= \\result <= 5e8;\n",
+        "    ensures gap_value: \\is_finite(\\result) && -1e8 <= \\result <= 1e8;\n",
+    ),
+    "first_copy_unguaranteed": (
+        MOTION_SOURCE,
+        MOTION,
+        "find_direction",
+        "find_first_copy",
+        "    ensures search_value: \\is_finite(\\result) && -5e8 <= \\result <= 5e8;\n",
+        "    ensures search_value: \\is_finite(\\result);\n",
     ),
     "aim_separation_dropped": (
         MOTION_SOURCE,
@@ -151,6 +167,22 @@ CONTROLS = {
         "motion_interval_parts",
         "      rah <= radius &&\n",
         "",
+    ),
+    "cover_without_interval_bounds": (
+        MOTION_SOURCE,
+        MOTION,
+        None,
+        "motion_point_use",
+        "        left <= a <= t <= b <= right && motion_interval(m,start,goal,low,high,depth,a,b);\n",
+        "        motion_interval(m,start,goal,low,high,depth,a,b);\n",
+    ),
+    "cover_single_point": (
+        MOTION_SOURCE,
+        MOTION,
+        None,
+        "motion_cover_use",
+        "      left <= right && \\forall real t; left <= t <= right ==>\n",
+        "      left <= right && \\forall real t; t == left ==>\n",
     ),
     "moving_joint_ignored": (
         MOTION_SOURCE,
@@ -482,16 +514,21 @@ def main():
         original,
         replacement,
     ) in CONTROLS.items():
-        original_text = source.read_text()
-        if original_text.count(original) != 1:
+        if source.read_text().count(original) != 1:
             raise ValueError("Expected one mutation site: " + name)
-        mutant = build / name / source.name
-        mutant.parent.mkdir(parents=True)
-        mutant.write_text(original_text.replace(original, replacement))
+        # nc_motion.c carries copies of the experiment's definitions, which Frama-C merges
+        # only if they are identical: a mutation applies to every source that has the text.
+        mutants = {}
+        for path in sources:
+            text = path.read_text()
+            if text.count(original) == 1:
+                mutants[path] = build / name / path.name
+                mutants[path].parent.mkdir(parents=True, exist_ok=True)
+                mutants[path].write_text(text.replace(original, replacement))
         result = run(
             args,
             build / name / "run",
-            [mutant if path == source else path for path in sources],
+            [mutants.get(path, path) for path in sources],
             strategy,
             function,
             [prop],

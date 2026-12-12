@@ -1,5 +1,5 @@
 /*@ strategy sample_ctx: \prover("alt-ergo","z3","cvc5",30); */
-/*@ strategy sample_long: \prover("alt-ergo","z3","cvc5",60); */
+/*@ strategy sample_long: \prover("alt-ergo","z3","cvc5",120); */
 /*@ strategy sample_smt: \prover("alt-ergo","z3","cvc5",15); */
 /*@ strategy sample_default:
       \prover("alt-ergo","z3","cvc5",5),
