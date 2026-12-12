@@ -51,7 +51,7 @@ describe('the console as an MCP server', () => {
     // Fifty in all. There is one way back, `console_restore`: no tool takes a tree's or a bench's last change back, under any name.
     // And one picture, `screenshot`: a view's picture is that with the view's panel, and no tool of its own.
     // A tool is one verb: none takes a list of edits or of operations, and a camera's orbit has the one tool, `views_camera`.
-    expect(said.result.tools).toHaveLength(50);
+    expect(said.result.tools).toHaveLength(52);
     for (const gone of ['layout_undo', 'layout_redo', 'bench_undo', 'bench_redo', 'view_snapshot', 'layout_apply', 'bench_apply', 'bench_orbit']) {
       expect(said.result.tools.map((tool) => tool.name), gone).not.toContain(gone);
     }

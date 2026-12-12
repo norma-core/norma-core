@@ -222,6 +222,7 @@ export const commands = $root.commands = (() => {
                 case 6:
                 case 7:
                 case 8:
+                case 9:
                     break;
                 }
             if (message.body != null && Object.hasOwnProperty.call(message, "body"))
@@ -295,6 +296,10 @@ export const commands = $root.commands = (() => {
             case "STC_WIFI_LAMP_COMMAND":
             case 8:
                 message.type = 8;
+                break;
+            case "STC_KINEMATICS_COMMAND":
+            case 9:
+                message.type = 9;
                 break;
             }
             if (object.body != null)
@@ -795,6 +800,8 @@ export const drivers = $root.drivers = (() => {
      * @property {number} QDT_ARDUINO_NICLA_SENSE_ME_RX=59 QDT_ARDUINO_NICLA_SENSE_ME_RX value
      * @property {number} QDT_WIFI_LAMP_TX=60 QDT_WIFI_LAMP_TX value
      * @property {number} QDT_WIFI_LAMP_RX=61 QDT_WIFI_LAMP_RX value
+     * @property {number} QDT_KINEMATICS_RESULTS=62 QDT_KINEMATICS_RESULTS value
+     * @property {number} QDT_KINEMATICS_MODELS=63 QDT_KINEMATICS_MODELS value
      */
     drivers.QueueDataType = (function() {
         const valuesById = {}, values = Object.create(valuesById);
@@ -831,6 +838,8 @@ export const drivers = $root.drivers = (() => {
         values[valuesById[59] = "QDT_ARDUINO_NICLA_SENSE_ME_RX"] = 59;
         values[valuesById[60] = "QDT_WIFI_LAMP_TX"] = 60;
         values[valuesById[61] = "QDT_WIFI_LAMP_RX"] = 61;
+        values[valuesById[62] = "QDT_KINEMATICS_RESULTS"] = 62;
+        values[valuesById[63] = "QDT_KINEMATICS_MODELS"] = 63;
         return values;
     })();
 
@@ -847,6 +856,7 @@ export const drivers = $root.drivers = (() => {
      * @property {number} STC_PWM_OUTPUT_COMMAND=6 STC_PWM_OUTPUT_COMMAND value
      * @property {number} STC_USB_VIDEO_COMMAND=7 STC_USB_VIDEO_COMMAND value
      * @property {number} STC_WIFI_LAMP_COMMAND=8 STC_WIFI_LAMP_COMMAND value
+     * @property {number} STC_KINEMATICS_COMMAND=9 STC_KINEMATICS_COMMAND value
      */
     drivers.StationCommandType = (function() {
         const valuesById = {}, values = Object.create(valuesById);
@@ -859,6 +869,7 @@ export const drivers = $root.drivers = (() => {
         values[valuesById[6] = "STC_PWM_OUTPUT_COMMAND"] = 6;
         values[valuesById[7] = "STC_USB_VIDEO_COMMAND"] = 7;
         values[valuesById[8] = "STC_WIFI_LAMP_COMMAND"] = 8;
+        values[valuesById[9] = "STC_KINEMATICS_COMMAND"] = 9;
         return values;
     })();
 
@@ -1486,6 +1497,8 @@ export const inference = $root.inference = (() => {
                     case 59:
                     case 60:
                     case 61:
+                    case 62:
+                    case 63:
                         break;
                     }
                 return null;
@@ -1654,6 +1667,14 @@ export const inference = $root.inference = (() => {
                 case "QDT_WIFI_LAMP_RX":
                 case 61:
                     message.type = 61;
+                    break;
+                case "QDT_KINEMATICS_RESULTS":
+                case 62:
+                    message.type = 62;
+                    break;
+                case "QDT_KINEMATICS_MODELS":
+                case 63:
+                    message.type = 63;
                     break;
                 }
                 return message;
@@ -2965,6 +2986,2676 @@ export const inference_tags = $root.inference_tags = (() => {
     })();
 
     return inference_tags;
+})();
+
+export const kinematics = $root.kinematics = (() => {
+
+    /**
+     * Namespace kinematics.
+     * @exports kinematics
+     * @namespace
+     */
+    const kinematics = {};
+
+    /**
+     * Avoid enum.
+     * @name kinematics.Avoid
+     * @enum {number}
+     * @property {number} A_DEFAULT=0 A_DEFAULT value
+     * @property {number} A_NONE=1 A_NONE value
+     * @property {number} A_SELF=2 A_SELF value
+     * @property {number} A_SELF_AND_TABLE=3 A_SELF_AND_TABLE value
+     */
+    kinematics.Avoid = (function() {
+        const valuesById = {}, values = Object.create(valuesById);
+        values[valuesById[0] = "A_DEFAULT"] = 0;
+        values[valuesById[1] = "A_NONE"] = 1;
+        values[valuesById[2] = "A_SELF"] = 2;
+        values[valuesById[3] = "A_SELF_AND_TABLE"] = 3;
+        return values;
+    })();
+
+    /**
+     * Status enum.
+     * @name kinematics.Status
+     * @enum {number}
+     * @property {number} S_UNKNOWN=0 S_UNKNOWN value
+     * @property {number} S_CONVERGED=1 S_CONVERGED value
+     * @property {number} S_COLLISION=2 S_COLLISION value
+     * @property {number} S_NO_CONVERGENCE=3 S_NO_CONVERGENCE value
+     * @property {number} S_NUMERIC_FAILURE=4 S_NUMERIC_FAILURE value
+     * @property {number} S_REJECTED=5 S_REJECTED value
+     * @property {number} S_BUSY=6 S_BUSY value
+     */
+    kinematics.Status = (function() {
+        const valuesById = {}, values = Object.create(valuesById);
+        values[valuesById[0] = "S_UNKNOWN"] = 0;
+        values[valuesById[1] = "S_CONVERGED"] = 1;
+        values[valuesById[2] = "S_COLLISION"] = 2;
+        values[valuesById[3] = "S_NO_CONVERGENCE"] = 3;
+        values[valuesById[4] = "S_NUMERIC_FAILURE"] = 4;
+        values[valuesById[5] = "S_REJECTED"] = 5;
+        values[valuesById[6] = "S_BUSY"] = 6;
+        return values;
+    })();
+
+    /**
+     * JointKind enum.
+     * @name kinematics.JointKind
+     * @enum {number}
+     * @property {number} JK_UNSUPPORTED=0 JK_UNSUPPORTED value
+     * @property {number} JK_FIXED=1 JK_FIXED value
+     * @property {number} JK_REVOLUTE=2 JK_REVOLUTE value
+     * @property {number} JK_PRISMATIC=3 JK_PRISMATIC value
+     */
+    kinematics.JointKind = (function() {
+        const valuesById = {}, values = Object.create(valuesById);
+        values[valuesById[0] = "JK_UNSUPPORTED"] = 0;
+        values[valuesById[1] = "JK_FIXED"] = 1;
+        values[valuesById[2] = "JK_REVOLUTE"] = 2;
+        values[valuesById[3] = "JK_PRISMATIC"] = 3;
+        return values;
+    })();
+
+    kinematics.Command = (function() {
+
+        /**
+         * Properties of a Command.
+         * @memberof kinematics
+         * @interface ICommand
+         * @property {string|null} [modelId] Command modelId
+         * @property {Array.<number>|null} [positionM] Command positionM
+         * @property {Array.<number>|null} [quaternionXyzw] Command quaternionXyzw
+         * @property {Array.<number>|null} [seed] Command seed
+         * @property {Array.<number>|null} [start] Command start
+         * @property {kinematics.Avoid|null} [avoid] Command avoid
+         * @property {Array.<number>|null} [toolOffsetM] Command toolOffsetM
+         */
+
+        /**
+         * Constructs a new Command.
+         * @memberof kinematics
+         * @classdesc Represents a Command.
+         * @implements ICommand
+         * @constructor
+         * @param {kinematics.ICommand=} [properties] Properties to set
+         */
+        function Command(properties) {
+            this.positionM = [];
+            this.quaternionXyzw = [];
+            this.seed = [];
+            this.start = [];
+            this.toolOffsetM = [];
+            if (properties)
+                for (let keys = Object.keys(properties), i = 0; i < keys.length; ++i)
+                    if (properties[keys[i]] != null && keys[i] !== "__proto__")
+                        this[keys[i]] = properties[keys[i]];
+        }
+
+        /**
+         * Command modelId.
+         * @member {string} modelId
+         * @memberof kinematics.Command
+         * @instance
+         */
+        Command.prototype.modelId = "";
+
+        /**
+         * Command positionM.
+         * @member {Array.<number>} positionM
+         * @memberof kinematics.Command
+         * @instance
+         */
+        Command.prototype.positionM = $util.emptyArray;
+
+        /**
+         * Command quaternionXyzw.
+         * @member {Array.<number>} quaternionXyzw
+         * @memberof kinematics.Command
+         * @instance
+         */
+        Command.prototype.quaternionXyzw = $util.emptyArray;
+
+        /**
+         * Command seed.
+         * @member {Array.<number>} seed
+         * @memberof kinematics.Command
+         * @instance
+         */
+        Command.prototype.seed = $util.emptyArray;
+
+        /**
+         * Command start.
+         * @member {Array.<number>} start
+         * @memberof kinematics.Command
+         * @instance
+         */
+        Command.prototype.start = $util.emptyArray;
+
+        /**
+         * Command avoid.
+         * @member {kinematics.Avoid} avoid
+         * @memberof kinematics.Command
+         * @instance
+         */
+        Command.prototype.avoid = 0;
+
+        /**
+         * Command toolOffsetM.
+         * @member {Array.<number>} toolOffsetM
+         * @memberof kinematics.Command
+         * @instance
+         */
+        Command.prototype.toolOffsetM = $util.emptyArray;
+
+        /**
+         * Creates a new Command instance using the specified properties.
+         * @function create
+         * @memberof kinematics.Command
+         * @static
+         * @param {kinematics.ICommand=} [properties] Properties to set
+         * @returns {kinematics.Command} Command instance
+         */
+        Command.create = function create(properties) {
+            return new Command(properties);
+        };
+
+        /**
+         * Encodes the specified Command message. Does not implicitly {@link kinematics.Command.verify|verify} messages.
+         * @function encode
+         * @memberof kinematics.Command
+         * @static
+         * @param {kinematics.ICommand} message Command message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        Command.encode = function encode(message, writer, q) {
+            if (!writer)
+                writer = $Writer.create();
+            if (q === undefined)
+                q = 0;
+            if (q > $util.recursionLimit)
+                throw Error("max depth exceeded");
+            if (message.modelId != null && Object.hasOwnProperty.call(message, "modelId"))
+                writer.uint32(/* id 1, wireType 2 =*/10).string(message.modelId);
+            if (message.positionM != null && message.positionM.length) {
+                writer.uint32(/* id 2, wireType 2 =*/18).fork();
+                for (let i = 0; i < message.positionM.length; ++i)
+                    writer.double(message.positionM[i]);
+                writer.ldelim();
+            }
+            if (message.quaternionXyzw != null && message.quaternionXyzw.length) {
+                writer.uint32(/* id 3, wireType 2 =*/26).fork();
+                for (let i = 0; i < message.quaternionXyzw.length; ++i)
+                    writer.double(message.quaternionXyzw[i]);
+                writer.ldelim();
+            }
+            if (message.seed != null && message.seed.length) {
+                writer.uint32(/* id 4, wireType 2 =*/34).fork();
+                for (let i = 0; i < message.seed.length; ++i)
+                    writer.double(message.seed[i]);
+                writer.ldelim();
+            }
+            if (message.start != null && message.start.length) {
+                writer.uint32(/* id 5, wireType 2 =*/42).fork();
+                for (let i = 0; i < message.start.length; ++i)
+                    writer.double(message.start[i]);
+                writer.ldelim();
+            }
+            if (message.avoid != null && Object.hasOwnProperty.call(message, "avoid"))
+                writer.uint32(/* id 6, wireType 0 =*/48).int32(message.avoid);
+            if (message.toolOffsetM != null && message.toolOffsetM.length) {
+                writer.uint32(/* id 7, wireType 2 =*/58).fork();
+                for (let i = 0; i < message.toolOffsetM.length; ++i)
+                    writer.double(message.toolOffsetM[i]);
+                writer.ldelim();
+            }
+            return writer;
+        };
+
+        /**
+         * Encodes the specified Command message, length delimited. Does not implicitly {@link kinematics.Command.verify|verify} messages.
+         * @function encodeDelimited
+         * @memberof kinematics.Command
+         * @static
+         * @param {kinematics.ICommand} message Command message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        Command.encodeDelimited = function encodeDelimited(message, writer) {
+            return this.encode(message, writer && writer.len ? writer.fork() : writer).ldelim();
+        };
+
+        /**
+         * Decodes a Command message from the specified reader or buffer.
+         * @function decode
+         * @memberof kinematics.Command
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @param {number} [length] Message length if known beforehand
+         * @returns {kinematics.Command} Command
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        Command.decode = function decode(reader, length, error, long) {
+            if (!(reader instanceof $Reader))
+                reader = $Reader.create(reader);
+            if (long === undefined)
+                long = 0;
+            if (long > $Reader.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            let end, message;
+            if (length === undefined)
+                end = reader.len;
+            else {
+                end = reader.pos + length;
+                if (end > reader.len)
+                    throw RangeError("index out of range");
+                length = reader.len;
+                reader.len = end;
+            }
+            message = new $root.kinematics.Command();
+            while (reader.pos < end) {
+                let tag = reader.uint32();
+                if (tag === error)
+                    break;
+                switch (tag >>> 3) {
+                case 1: {
+                        message.modelId = reader.string();
+                        break;
+                    }
+                case 2: {
+                        if (!(message.positionM && message.positionM.length))
+                            message.positionM = [];
+                        if ((tag & 7) === 2) {
+                            let end2 = reader.uint32() + reader.pos;
+                            if (end2 > reader.len)
+                                throw RangeError("index out of range");
+                            reader.len = end2;
+                            while (reader.pos < end2)
+                                message.positionM.push(reader.double());
+                            if (reader.pos !== end2)
+                                throw RangeError("index out of range");
+                            reader.len = end;
+                        } else
+                            message.positionM.push(reader.double());
+                        break;
+                    }
+                case 3: {
+                        if (!(message.quaternionXyzw && message.quaternionXyzw.length))
+                            message.quaternionXyzw = [];
+                        if ((tag & 7) === 2) {
+                            let end2 = reader.uint32() + reader.pos;
+                            if (end2 > reader.len)
+                                throw RangeError("index out of range");
+                            reader.len = end2;
+                            while (reader.pos < end2)
+                                message.quaternionXyzw.push(reader.double());
+                            if (reader.pos !== end2)
+                                throw RangeError("index out of range");
+                            reader.len = end;
+                        } else
+                            message.quaternionXyzw.push(reader.double());
+                        break;
+                    }
+                case 4: {
+                        if (!(message.seed && message.seed.length))
+                            message.seed = [];
+                        if ((tag & 7) === 2) {
+                            let end2 = reader.uint32() + reader.pos;
+                            if (end2 > reader.len)
+                                throw RangeError("index out of range");
+                            reader.len = end2;
+                            while (reader.pos < end2)
+                                message.seed.push(reader.double());
+                            if (reader.pos !== end2)
+                                throw RangeError("index out of range");
+                            reader.len = end;
+                        } else
+                            message.seed.push(reader.double());
+                        break;
+                    }
+                case 5: {
+                        if (!(message.start && message.start.length))
+                            message.start = [];
+                        if ((tag & 7) === 2) {
+                            let end2 = reader.uint32() + reader.pos;
+                            if (end2 > reader.len)
+                                throw RangeError("index out of range");
+                            reader.len = end2;
+                            while (reader.pos < end2)
+                                message.start.push(reader.double());
+                            if (reader.pos !== end2)
+                                throw RangeError("index out of range");
+                            reader.len = end;
+                        } else
+                            message.start.push(reader.double());
+                        break;
+                    }
+                case 6: {
+                        message.avoid = reader.int32();
+                        break;
+                    }
+                case 7: {
+                        if (!(message.toolOffsetM && message.toolOffsetM.length))
+                            message.toolOffsetM = [];
+                        if ((tag & 7) === 2) {
+                            let end2 = reader.uint32() + reader.pos;
+                            if (end2 > reader.len)
+                                throw RangeError("index out of range");
+                            reader.len = end2;
+                            while (reader.pos < end2)
+                                message.toolOffsetM.push(reader.double());
+                            if (reader.pos !== end2)
+                                throw RangeError("index out of range");
+                            reader.len = end;
+                        } else
+                            message.toolOffsetM.push(reader.double());
+                        break;
+                    }
+                default:
+                    reader.skipType(tag & 7, long);
+                    break;
+                }
+            }
+            if (length !== undefined) {
+                if (reader.pos !== end)
+                    throw RangeError("index out of range");
+                reader.len = length;
+            }
+            return message;
+        };
+
+        /**
+         * Decodes a Command message from the specified reader or buffer, length delimited.
+         * @function decodeDelimited
+         * @memberof kinematics.Command
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @returns {kinematics.Command} Command
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        Command.decodeDelimited = function decodeDelimited(reader) {
+            if (!(reader instanceof $Reader))
+                reader = new $Reader(reader);
+            return this.decode(reader, reader.uint32());
+        };
+
+        /**
+         * Verifies a Command message.
+         * @function verify
+         * @memberof kinematics.Command
+         * @static
+         * @param {Object.<string,*>} message Plain object to verify
+         * @returns {string|null} `null` if valid, otherwise the reason why it is not
+         */
+        Command.verify = function verify(message, long) {
+            if (typeof message !== "object" || message === null)
+                return "object expected";
+            if (long === undefined)
+                long = 0;
+            if (long > $util.recursionLimit)
+                return "maximum nesting depth exceeded";
+            if (message.modelId != null && Object.hasOwnProperty.call(message, "modelId"))
+                if (!$util.isString(message.modelId))
+                    return "modelId: string expected";
+            if (message.positionM != null && Object.hasOwnProperty.call(message, "positionM")) {
+                if (!Array.isArray(message.positionM))
+                    return "positionM: array expected";
+                for (let i = 0; i < message.positionM.length; ++i)
+                    if (typeof message.positionM[i] !== "number")
+                        return "positionM: number[] expected";
+            }
+            if (message.quaternionXyzw != null && Object.hasOwnProperty.call(message, "quaternionXyzw")) {
+                if (!Array.isArray(message.quaternionXyzw))
+                    return "quaternionXyzw: array expected";
+                for (let i = 0; i < message.quaternionXyzw.length; ++i)
+                    if (typeof message.quaternionXyzw[i] !== "number")
+                        return "quaternionXyzw: number[] expected";
+            }
+            if (message.seed != null && Object.hasOwnProperty.call(message, "seed")) {
+                if (!Array.isArray(message.seed))
+                    return "seed: array expected";
+                for (let i = 0; i < message.seed.length; ++i)
+                    if (typeof message.seed[i] !== "number")
+                        return "seed: number[] expected";
+            }
+            if (message.start != null && Object.hasOwnProperty.call(message, "start")) {
+                if (!Array.isArray(message.start))
+                    return "start: array expected";
+                for (let i = 0; i < message.start.length; ++i)
+                    if (typeof message.start[i] !== "number")
+                        return "start: number[] expected";
+            }
+            if (message.avoid != null && Object.hasOwnProperty.call(message, "avoid"))
+                switch (message.avoid) {
+                default:
+                    return "avoid: enum value expected";
+                case 0:
+                case 1:
+                case 2:
+                case 3:
+                    break;
+                }
+            if (message.toolOffsetM != null && Object.hasOwnProperty.call(message, "toolOffsetM")) {
+                if (!Array.isArray(message.toolOffsetM))
+                    return "toolOffsetM: array expected";
+                for (let i = 0; i < message.toolOffsetM.length; ++i)
+                    if (typeof message.toolOffsetM[i] !== "number")
+                        return "toolOffsetM: number[] expected";
+            }
+            return null;
+        };
+
+        /**
+         * Creates a Command message from a plain object. Also converts values to their respective internal types.
+         * @function fromObject
+         * @memberof kinematics.Command
+         * @static
+         * @param {Object.<string,*>} object Plain object
+         * @returns {kinematics.Command} Command
+         */
+        Command.fromObject = function fromObject(object, long) {
+            if (object instanceof $root.kinematics.Command)
+                return object;
+            if (!$util.isObject(object))
+                throw TypeError(".kinematics.Command: object expected");
+            if (long === undefined)
+                long = 0;
+            if (long > $util.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            let message = new $root.kinematics.Command();
+            if (object.modelId != null)
+                message.modelId = String(object.modelId);
+            if (object.positionM) {
+                if (!Array.isArray(object.positionM))
+                    throw TypeError(".kinematics.Command.positionM: array expected");
+                message.positionM = [];
+                for (let i = 0; i < object.positionM.length; ++i)
+                    message.positionM[i] = Number(object.positionM[i]);
+            }
+            if (object.quaternionXyzw) {
+                if (!Array.isArray(object.quaternionXyzw))
+                    throw TypeError(".kinematics.Command.quaternionXyzw: array expected");
+                message.quaternionXyzw = [];
+                for (let i = 0; i < object.quaternionXyzw.length; ++i)
+                    message.quaternionXyzw[i] = Number(object.quaternionXyzw[i]);
+            }
+            if (object.seed) {
+                if (!Array.isArray(object.seed))
+                    throw TypeError(".kinematics.Command.seed: array expected");
+                message.seed = [];
+                for (let i = 0; i < object.seed.length; ++i)
+                    message.seed[i] = Number(object.seed[i]);
+            }
+            if (object.start) {
+                if (!Array.isArray(object.start))
+                    throw TypeError(".kinematics.Command.start: array expected");
+                message.start = [];
+                for (let i = 0; i < object.start.length; ++i)
+                    message.start[i] = Number(object.start[i]);
+            }
+            switch (object.avoid) {
+            default:
+                if (typeof object.avoid === "number") {
+                    message.avoid = object.avoid;
+                    break;
+                }
+                break;
+            case "A_DEFAULT":
+            case 0:
+                message.avoid = 0;
+                break;
+            case "A_NONE":
+            case 1:
+                message.avoid = 1;
+                break;
+            case "A_SELF":
+            case 2:
+                message.avoid = 2;
+                break;
+            case "A_SELF_AND_TABLE":
+            case 3:
+                message.avoid = 3;
+                break;
+            }
+            if (object.toolOffsetM) {
+                if (!Array.isArray(object.toolOffsetM))
+                    throw TypeError(".kinematics.Command.toolOffsetM: array expected");
+                message.toolOffsetM = [];
+                for (let i = 0; i < object.toolOffsetM.length; ++i)
+                    message.toolOffsetM[i] = Number(object.toolOffsetM[i]);
+            }
+            return message;
+        };
+
+        /**
+         * Creates a plain object from a Command message. Also converts values to other types if specified.
+         * @function toObject
+         * @memberof kinematics.Command
+         * @static
+         * @param {kinematics.Command} message Command
+         * @param {$protobuf.IConversionOptions} [options] Conversion options
+         * @returns {Object.<string,*>} Plain object
+         */
+        Command.toObject = function toObject(message, options, q) {
+            if (!options)
+                options = {};
+            if (q === undefined)
+                q = 0;
+            if (q > $util.recursionLimit)
+                throw Error("max depth exceeded");
+            let object = {};
+            if (options.arrays || options.defaults) {
+                object.positionM = [];
+                object.quaternionXyzw = [];
+                object.seed = [];
+                object.start = [];
+                object.toolOffsetM = [];
+            }
+            if (options.defaults) {
+                object.modelId = "";
+                object.avoid = options.enums === String ? "A_DEFAULT" : 0;
+            }
+            if (message.modelId != null && Object.hasOwnProperty.call(message, "modelId"))
+                object.modelId = message.modelId;
+            if (message.positionM && message.positionM.length) {
+                object.positionM = [];
+                for (let j = 0; j < message.positionM.length; ++j)
+                    object.positionM[j] = options.json && !isFinite(message.positionM[j]) ? String(message.positionM[j]) : message.positionM[j];
+            }
+            if (message.quaternionXyzw && message.quaternionXyzw.length) {
+                object.quaternionXyzw = [];
+                for (let j = 0; j < message.quaternionXyzw.length; ++j)
+                    object.quaternionXyzw[j] = options.json && !isFinite(message.quaternionXyzw[j]) ? String(message.quaternionXyzw[j]) : message.quaternionXyzw[j];
+            }
+            if (message.seed && message.seed.length) {
+                object.seed = [];
+                for (let j = 0; j < message.seed.length; ++j)
+                    object.seed[j] = options.json && !isFinite(message.seed[j]) ? String(message.seed[j]) : message.seed[j];
+            }
+            if (message.start && message.start.length) {
+                object.start = [];
+                for (let j = 0; j < message.start.length; ++j)
+                    object.start[j] = options.json && !isFinite(message.start[j]) ? String(message.start[j]) : message.start[j];
+            }
+            if (message.avoid != null && Object.hasOwnProperty.call(message, "avoid"))
+                object.avoid = options.enums === String ? $root.kinematics.Avoid[message.avoid] === undefined ? message.avoid : $root.kinematics.Avoid[message.avoid] : message.avoid;
+            if (message.toolOffsetM && message.toolOffsetM.length) {
+                object.toolOffsetM = [];
+                for (let j = 0; j < message.toolOffsetM.length; ++j)
+                    object.toolOffsetM[j] = options.json && !isFinite(message.toolOffsetM[j]) ? String(message.toolOffsetM[j]) : message.toolOffsetM[j];
+            }
+            return object;
+        };
+
+        /**
+         * Converts this Command to JSON.
+         * @function toJSON
+         * @memberof kinematics.Command
+         * @instance
+         * @returns {Object.<string,*>} JSON object
+         */
+        Command.prototype.toJSON = function toJSON() {
+            return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+        };
+
+        /**
+         * Gets the default type url for Command
+         * @function getTypeUrl
+         * @memberof kinematics.Command
+         * @static
+         * @param {string} [typeUrlPrefix] your custom typeUrlPrefix(default "type.googleapis.com")
+         * @returns {string} The default type url
+         */
+        Command.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+            if (typeUrlPrefix === undefined) {
+                typeUrlPrefix = "type.googleapis.com";
+            }
+            return typeUrlPrefix + "/kinematics.Command";
+        };
+
+        return Command;
+    })();
+
+    kinematics.Result = (function() {
+
+        /**
+         * Properties of a Result.
+         * @memberof kinematics
+         * @interface IResult
+         * @property {Long|null} [monotonicStampNs] Result monotonicStampNs
+         * @property {Long|null} [localStampNs] Result localStampNs
+         * @property {Long|null} [appStartId] Result appStartId
+         * @property {Uint8Array|null} [commandId] Result commandId
+         * @property {string|null} [modelId] Result modelId
+         * @property {kinematics.Status|null} [status] Result status
+         * @property {string|null} [error] Result error
+         * @property {Array.<number>|null} [joints] Result joints
+         * @property {number|null} [positionErrorM] Result positionErrorM
+         * @property {number|null} [angleErrorRad] Result angleErrorRad
+         * @property {number|null} [iterations] Result iterations
+         * @property {boolean|null} [collisionChecked] Result collisionChecked
+         * @property {boolean|null} [pathChecked] Result pathChecked
+         * @property {Array.<string>|null} [collision] Result collision
+         * @property {number|null} [collisionAt] Result collisionAt
+         */
+
+        /**
+         * Constructs a new Result.
+         * @memberof kinematics
+         * @classdesc Represents a Result.
+         * @implements IResult
+         * @constructor
+         * @param {kinematics.IResult=} [properties] Properties to set
+         */
+        function Result(properties) {
+            this.joints = [];
+            this.collision = [];
+            if (properties)
+                for (let keys = Object.keys(properties), i = 0; i < keys.length; ++i)
+                    if (properties[keys[i]] != null && keys[i] !== "__proto__")
+                        this[keys[i]] = properties[keys[i]];
+        }
+
+        /**
+         * Result monotonicStampNs.
+         * @member {Long} monotonicStampNs
+         * @memberof kinematics.Result
+         * @instance
+         */
+        Result.prototype.monotonicStampNs = $util.Long ? $util.Long.fromBits(0,0,true) : 0;
+
+        /**
+         * Result localStampNs.
+         * @member {Long} localStampNs
+         * @memberof kinematics.Result
+         * @instance
+         */
+        Result.prototype.localStampNs = $util.Long ? $util.Long.fromBits(0,0,true) : 0;
+
+        /**
+         * Result appStartId.
+         * @member {Long} appStartId
+         * @memberof kinematics.Result
+         * @instance
+         */
+        Result.prototype.appStartId = $util.Long ? $util.Long.fromBits(0,0,true) : 0;
+
+        /**
+         * Result commandId.
+         * @member {Uint8Array} commandId
+         * @memberof kinematics.Result
+         * @instance
+         */
+        Result.prototype.commandId = $util.newBuffer([]);
+
+        /**
+         * Result modelId.
+         * @member {string} modelId
+         * @memberof kinematics.Result
+         * @instance
+         */
+        Result.prototype.modelId = "";
+
+        /**
+         * Result status.
+         * @member {kinematics.Status} status
+         * @memberof kinematics.Result
+         * @instance
+         */
+        Result.prototype.status = 0;
+
+        /**
+         * Result error.
+         * @member {string} error
+         * @memberof kinematics.Result
+         * @instance
+         */
+        Result.prototype.error = "";
+
+        /**
+         * Result joints.
+         * @member {Array.<number>} joints
+         * @memberof kinematics.Result
+         * @instance
+         */
+        Result.prototype.joints = $util.emptyArray;
+
+        /**
+         * Result positionErrorM.
+         * @member {number|null|undefined} positionErrorM
+         * @memberof kinematics.Result
+         * @instance
+         */
+        Result.prototype.positionErrorM = null;
+
+        /**
+         * Result angleErrorRad.
+         * @member {number|null|undefined} angleErrorRad
+         * @memberof kinematics.Result
+         * @instance
+         */
+        Result.prototype.angleErrorRad = null;
+
+        /**
+         * Result iterations.
+         * @member {number} iterations
+         * @memberof kinematics.Result
+         * @instance
+         */
+        Result.prototype.iterations = 0;
+
+        /**
+         * Result collisionChecked.
+         * @member {boolean} collisionChecked
+         * @memberof kinematics.Result
+         * @instance
+         */
+        Result.prototype.collisionChecked = false;
+
+        /**
+         * Result pathChecked.
+         * @member {boolean} pathChecked
+         * @memberof kinematics.Result
+         * @instance
+         */
+        Result.prototype.pathChecked = false;
+
+        /**
+         * Result collision.
+         * @member {Array.<string>} collision
+         * @memberof kinematics.Result
+         * @instance
+         */
+        Result.prototype.collision = $util.emptyArray;
+
+        /**
+         * Result collisionAt.
+         * @member {number|null|undefined} collisionAt
+         * @memberof kinematics.Result
+         * @instance
+         */
+        Result.prototype.collisionAt = null;
+
+        // OneOf field names bound to virtual getters and setters
+        let $oneOfFields;
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(Result.prototype, "_positionErrorM", {
+            get: $util.oneOfGetter($oneOfFields = ["positionErrorM"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(Result.prototype, "_angleErrorRad", {
+            get: $util.oneOfGetter($oneOfFields = ["angleErrorRad"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        // Virtual OneOf for proto3 optional field
+        Object.defineProperty(Result.prototype, "_collisionAt", {
+            get: $util.oneOfGetter($oneOfFields = ["collisionAt"]),
+            set: $util.oneOfSetter($oneOfFields)
+        });
+
+        /**
+         * Creates a new Result instance using the specified properties.
+         * @function create
+         * @memberof kinematics.Result
+         * @static
+         * @param {kinematics.IResult=} [properties] Properties to set
+         * @returns {kinematics.Result} Result instance
+         */
+        Result.create = function create(properties) {
+            return new Result(properties);
+        };
+
+        /**
+         * Encodes the specified Result message. Does not implicitly {@link kinematics.Result.verify|verify} messages.
+         * @function encode
+         * @memberof kinematics.Result
+         * @static
+         * @param {kinematics.IResult} message Result message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        Result.encode = function encode(message, writer, q) {
+            if (!writer)
+                writer = $Writer.create();
+            if (q === undefined)
+                q = 0;
+            if (q > $util.recursionLimit)
+                throw Error("max depth exceeded");
+            if (message.monotonicStampNs != null && Object.hasOwnProperty.call(message, "monotonicStampNs"))
+                writer.uint32(/* id 1, wireType 0 =*/8).uint64(message.monotonicStampNs);
+            if (message.localStampNs != null && Object.hasOwnProperty.call(message, "localStampNs"))
+                writer.uint32(/* id 2, wireType 0 =*/16).uint64(message.localStampNs);
+            if (message.appStartId != null && Object.hasOwnProperty.call(message, "appStartId"))
+                writer.uint32(/* id 3, wireType 0 =*/24).uint64(message.appStartId);
+            if (message.commandId != null && Object.hasOwnProperty.call(message, "commandId"))
+                writer.uint32(/* id 10, wireType 2 =*/82).bytes(message.commandId);
+            if (message.modelId != null && Object.hasOwnProperty.call(message, "modelId"))
+                writer.uint32(/* id 11, wireType 2 =*/90).string(message.modelId);
+            if (message.status != null && Object.hasOwnProperty.call(message, "status"))
+                writer.uint32(/* id 12, wireType 0 =*/96).int32(message.status);
+            if (message.error != null && Object.hasOwnProperty.call(message, "error"))
+                writer.uint32(/* id 13, wireType 2 =*/106).string(message.error);
+            if (message.joints != null && message.joints.length) {
+                writer.uint32(/* id 14, wireType 2 =*/114).fork();
+                for (let i = 0; i < message.joints.length; ++i)
+                    writer.double(message.joints[i]);
+                writer.ldelim();
+            }
+            if (message.positionErrorM != null && Object.hasOwnProperty.call(message, "positionErrorM"))
+                writer.uint32(/* id 15, wireType 1 =*/121).double(message.positionErrorM);
+            if (message.angleErrorRad != null && Object.hasOwnProperty.call(message, "angleErrorRad"))
+                writer.uint32(/* id 16, wireType 1 =*/129).double(message.angleErrorRad);
+            if (message.iterations != null && Object.hasOwnProperty.call(message, "iterations"))
+                writer.uint32(/* id 17, wireType 0 =*/136).uint32(message.iterations);
+            if (message.collisionChecked != null && Object.hasOwnProperty.call(message, "collisionChecked"))
+                writer.uint32(/* id 18, wireType 0 =*/144).bool(message.collisionChecked);
+            if (message.pathChecked != null && Object.hasOwnProperty.call(message, "pathChecked"))
+                writer.uint32(/* id 19, wireType 0 =*/152).bool(message.pathChecked);
+            if (message.collision != null && message.collision.length)
+                for (let i = 0; i < message.collision.length; ++i)
+                    writer.uint32(/* id 20, wireType 2 =*/162).string(message.collision[i]);
+            if (message.collisionAt != null && Object.hasOwnProperty.call(message, "collisionAt"))
+                writer.uint32(/* id 21, wireType 1 =*/169).double(message.collisionAt);
+            return writer;
+        };
+
+        /**
+         * Encodes the specified Result message, length delimited. Does not implicitly {@link kinematics.Result.verify|verify} messages.
+         * @function encodeDelimited
+         * @memberof kinematics.Result
+         * @static
+         * @param {kinematics.IResult} message Result message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        Result.encodeDelimited = function encodeDelimited(message, writer) {
+            return this.encode(message, writer && writer.len ? writer.fork() : writer).ldelim();
+        };
+
+        /**
+         * Decodes a Result message from the specified reader or buffer.
+         * @function decode
+         * @memberof kinematics.Result
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @param {number} [length] Message length if known beforehand
+         * @returns {kinematics.Result} Result
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        Result.decode = function decode(reader, length, error, long) {
+            if (!(reader instanceof $Reader))
+                reader = $Reader.create(reader);
+            if (long === undefined)
+                long = 0;
+            if (long > $Reader.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            let end, message;
+            if (length === undefined)
+                end = reader.len;
+            else {
+                end = reader.pos + length;
+                if (end > reader.len)
+                    throw RangeError("index out of range");
+                length = reader.len;
+                reader.len = end;
+            }
+            message = new $root.kinematics.Result();
+            while (reader.pos < end) {
+                let tag = reader.uint32();
+                if (tag === error)
+                    break;
+                switch (tag >>> 3) {
+                case 1: {
+                        message.monotonicStampNs = reader.uint64();
+                        break;
+                    }
+                case 2: {
+                        message.localStampNs = reader.uint64();
+                        break;
+                    }
+                case 3: {
+                        message.appStartId = reader.uint64();
+                        break;
+                    }
+                case 10: {
+                        message.commandId = reader.bytes();
+                        break;
+                    }
+                case 11: {
+                        message.modelId = reader.string();
+                        break;
+                    }
+                case 12: {
+                        message.status = reader.int32();
+                        break;
+                    }
+                case 13: {
+                        message.error = reader.string();
+                        break;
+                    }
+                case 14: {
+                        if (!(message.joints && message.joints.length))
+                            message.joints = [];
+                        if ((tag & 7) === 2) {
+                            let end2 = reader.uint32() + reader.pos;
+                            if (end2 > reader.len)
+                                throw RangeError("index out of range");
+                            reader.len = end2;
+                            while (reader.pos < end2)
+                                message.joints.push(reader.double());
+                            if (reader.pos !== end2)
+                                throw RangeError("index out of range");
+                            reader.len = end;
+                        } else
+                            message.joints.push(reader.double());
+                        break;
+                    }
+                case 15: {
+                        message.positionErrorM = reader.double();
+                        break;
+                    }
+                case 16: {
+                        message.angleErrorRad = reader.double();
+                        break;
+                    }
+                case 17: {
+                        message.iterations = reader.uint32();
+                        break;
+                    }
+                case 18: {
+                        message.collisionChecked = reader.bool();
+                        break;
+                    }
+                case 19: {
+                        message.pathChecked = reader.bool();
+                        break;
+                    }
+                case 20: {
+                        if (!(message.collision && message.collision.length))
+                            message.collision = [];
+                        message.collision.push(reader.string());
+                        break;
+                    }
+                case 21: {
+                        message.collisionAt = reader.double();
+                        break;
+                    }
+                default:
+                    reader.skipType(tag & 7, long);
+                    break;
+                }
+            }
+            if (length !== undefined) {
+                if (reader.pos !== end)
+                    throw RangeError("index out of range");
+                reader.len = length;
+            }
+            return message;
+        };
+
+        /**
+         * Decodes a Result message from the specified reader or buffer, length delimited.
+         * @function decodeDelimited
+         * @memberof kinematics.Result
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @returns {kinematics.Result} Result
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        Result.decodeDelimited = function decodeDelimited(reader) {
+            if (!(reader instanceof $Reader))
+                reader = new $Reader(reader);
+            return this.decode(reader, reader.uint32());
+        };
+
+        /**
+         * Verifies a Result message.
+         * @function verify
+         * @memberof kinematics.Result
+         * @static
+         * @param {Object.<string,*>} message Plain object to verify
+         * @returns {string|null} `null` if valid, otherwise the reason why it is not
+         */
+        Result.verify = function verify(message, long) {
+            if (typeof message !== "object" || message === null)
+                return "object expected";
+            if (long === undefined)
+                long = 0;
+            if (long > $util.recursionLimit)
+                return "maximum nesting depth exceeded";
+            let properties = {};
+            if (message.monotonicStampNs != null && Object.hasOwnProperty.call(message, "monotonicStampNs"))
+                if (!$util.isInteger(message.monotonicStampNs) && !(message.monotonicStampNs && $util.isInteger(message.monotonicStampNs.low) && $util.isInteger(message.monotonicStampNs.high)))
+                    return "monotonicStampNs: integer|Long expected";
+            if (message.localStampNs != null && Object.hasOwnProperty.call(message, "localStampNs"))
+                if (!$util.isInteger(message.localStampNs) && !(message.localStampNs && $util.isInteger(message.localStampNs.low) && $util.isInteger(message.localStampNs.high)))
+                    return "localStampNs: integer|Long expected";
+            if (message.appStartId != null && Object.hasOwnProperty.call(message, "appStartId"))
+                if (!$util.isInteger(message.appStartId) && !(message.appStartId && $util.isInteger(message.appStartId.low) && $util.isInteger(message.appStartId.high)))
+                    return "appStartId: integer|Long expected";
+            if (message.commandId != null && Object.hasOwnProperty.call(message, "commandId"))
+                if (!(message.commandId && typeof message.commandId.length === "number" || $util.isString(message.commandId)))
+                    return "commandId: buffer expected";
+            if (message.modelId != null && Object.hasOwnProperty.call(message, "modelId"))
+                if (!$util.isString(message.modelId))
+                    return "modelId: string expected";
+            if (message.status != null && Object.hasOwnProperty.call(message, "status"))
+                switch (message.status) {
+                default:
+                    return "status: enum value expected";
+                case 0:
+                case 1:
+                case 2:
+                case 3:
+                case 4:
+                case 5:
+                case 6:
+                    break;
+                }
+            if (message.error != null && Object.hasOwnProperty.call(message, "error"))
+                if (!$util.isString(message.error))
+                    return "error: string expected";
+            if (message.joints != null && Object.hasOwnProperty.call(message, "joints")) {
+                if (!Array.isArray(message.joints))
+                    return "joints: array expected";
+                for (let i = 0; i < message.joints.length; ++i)
+                    if (typeof message.joints[i] !== "number")
+                        return "joints: number[] expected";
+            }
+            if (message.positionErrorM != null && Object.hasOwnProperty.call(message, "positionErrorM")) {
+                properties._positionErrorM = 1;
+                if (typeof message.positionErrorM !== "number")
+                    return "positionErrorM: number expected";
+            }
+            if (message.angleErrorRad != null && Object.hasOwnProperty.call(message, "angleErrorRad")) {
+                properties._angleErrorRad = 1;
+                if (typeof message.angleErrorRad !== "number")
+                    return "angleErrorRad: number expected";
+            }
+            if (message.iterations != null && Object.hasOwnProperty.call(message, "iterations"))
+                if (!$util.isInteger(message.iterations))
+                    return "iterations: integer expected";
+            if (message.collisionChecked != null && Object.hasOwnProperty.call(message, "collisionChecked"))
+                if (typeof message.collisionChecked !== "boolean")
+                    return "collisionChecked: boolean expected";
+            if (message.pathChecked != null && Object.hasOwnProperty.call(message, "pathChecked"))
+                if (typeof message.pathChecked !== "boolean")
+                    return "pathChecked: boolean expected";
+            if (message.collision != null && Object.hasOwnProperty.call(message, "collision")) {
+                if (!Array.isArray(message.collision))
+                    return "collision: array expected";
+                for (let i = 0; i < message.collision.length; ++i)
+                    if (!$util.isString(message.collision[i]))
+                        return "collision: string[] expected";
+            }
+            if (message.collisionAt != null && Object.hasOwnProperty.call(message, "collisionAt")) {
+                properties._collisionAt = 1;
+                if (typeof message.collisionAt !== "number")
+                    return "collisionAt: number expected";
+            }
+            return null;
+        };
+
+        /**
+         * Creates a Result message from a plain object. Also converts values to their respective internal types.
+         * @function fromObject
+         * @memberof kinematics.Result
+         * @static
+         * @param {Object.<string,*>} object Plain object
+         * @returns {kinematics.Result} Result
+         */
+        Result.fromObject = function fromObject(object, long) {
+            if (object instanceof $root.kinematics.Result)
+                return object;
+            if (!$util.isObject(object))
+                throw TypeError(".kinematics.Result: object expected");
+            if (long === undefined)
+                long = 0;
+            if (long > $util.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            let message = new $root.kinematics.Result();
+            if (object.monotonicStampNs != null)
+                if ($util.Long)
+                    message.monotonicStampNs = $util.Long.fromValue(object.monotonicStampNs, true);
+                else if (typeof object.monotonicStampNs === "string")
+                    message.monotonicStampNs = parseInt(object.monotonicStampNs, 10);
+                else if (typeof object.monotonicStampNs === "number")
+                    message.monotonicStampNs = object.monotonicStampNs;
+                else if (typeof object.monotonicStampNs === "object")
+                    message.monotonicStampNs = new $util.LongBits(object.monotonicStampNs.low >>> 0, object.monotonicStampNs.high >>> 0).toNumber(true);
+            if (object.localStampNs != null)
+                if ($util.Long)
+                    message.localStampNs = $util.Long.fromValue(object.localStampNs, true);
+                else if (typeof object.localStampNs === "string")
+                    message.localStampNs = parseInt(object.localStampNs, 10);
+                else if (typeof object.localStampNs === "number")
+                    message.localStampNs = object.localStampNs;
+                else if (typeof object.localStampNs === "object")
+                    message.localStampNs = new $util.LongBits(object.localStampNs.low >>> 0, object.localStampNs.high >>> 0).toNumber(true);
+            if (object.appStartId != null)
+                if ($util.Long)
+                    message.appStartId = $util.Long.fromValue(object.appStartId, true);
+                else if (typeof object.appStartId === "string")
+                    message.appStartId = parseInt(object.appStartId, 10);
+                else if (typeof object.appStartId === "number")
+                    message.appStartId = object.appStartId;
+                else if (typeof object.appStartId === "object")
+                    message.appStartId = new $util.LongBits(object.appStartId.low >>> 0, object.appStartId.high >>> 0).toNumber(true);
+            if (object.commandId != null)
+                if (typeof object.commandId === "string")
+                    $util.base64.decode(object.commandId, message.commandId = $util.newBuffer($util.base64.length(object.commandId)), 0);
+                else if (object.commandId.length >= 0)
+                    message.commandId = object.commandId;
+            if (object.modelId != null)
+                message.modelId = String(object.modelId);
+            switch (object.status) {
+            default:
+                if (typeof object.status === "number") {
+                    message.status = object.status;
+                    break;
+                }
+                break;
+            case "S_UNKNOWN":
+            case 0:
+                message.status = 0;
+                break;
+            case "S_CONVERGED":
+            case 1:
+                message.status = 1;
+                break;
+            case "S_COLLISION":
+            case 2:
+                message.status = 2;
+                break;
+            case "S_NO_CONVERGENCE":
+            case 3:
+                message.status = 3;
+                break;
+            case "S_NUMERIC_FAILURE":
+            case 4:
+                message.status = 4;
+                break;
+            case "S_REJECTED":
+            case 5:
+                message.status = 5;
+                break;
+            case "S_BUSY":
+            case 6:
+                message.status = 6;
+                break;
+            }
+            if (object.error != null)
+                message.error = String(object.error);
+            if (object.joints) {
+                if (!Array.isArray(object.joints))
+                    throw TypeError(".kinematics.Result.joints: array expected");
+                message.joints = [];
+                for (let i = 0; i < object.joints.length; ++i)
+                    message.joints[i] = Number(object.joints[i]);
+            }
+            if (object.positionErrorM != null)
+                message.positionErrorM = Number(object.positionErrorM);
+            if (object.angleErrorRad != null)
+                message.angleErrorRad = Number(object.angleErrorRad);
+            if (object.iterations != null)
+                message.iterations = object.iterations >>> 0;
+            if (object.collisionChecked != null)
+                message.collisionChecked = Boolean(object.collisionChecked);
+            if (object.pathChecked != null)
+                message.pathChecked = Boolean(object.pathChecked);
+            if (object.collision) {
+                if (!Array.isArray(object.collision))
+                    throw TypeError(".kinematics.Result.collision: array expected");
+                message.collision = [];
+                for (let i = 0; i < object.collision.length; ++i)
+                    message.collision[i] = String(object.collision[i]);
+            }
+            if (object.collisionAt != null)
+                message.collisionAt = Number(object.collisionAt);
+            return message;
+        };
+
+        /**
+         * Creates a plain object from a Result message. Also converts values to other types if specified.
+         * @function toObject
+         * @memberof kinematics.Result
+         * @static
+         * @param {kinematics.Result} message Result
+         * @param {$protobuf.IConversionOptions} [options] Conversion options
+         * @returns {Object.<string,*>} Plain object
+         */
+        Result.toObject = function toObject(message, options, q) {
+            if (!options)
+                options = {};
+            if (q === undefined)
+                q = 0;
+            if (q > $util.recursionLimit)
+                throw Error("max depth exceeded");
+            let object = {};
+            if (options.arrays || options.defaults) {
+                object.joints = [];
+                object.collision = [];
+            }
+            if (options.defaults) {
+                if ($util.Long) {
+                    let long = new $util.Long(0, 0, true);
+                    object.monotonicStampNs = options.longs === String ? long.toString() : options.longs === Number ? long.toNumber() : typeof BigInt !== "undefined" && options.longs === BigInt ? long.toBigInt() : long;
+                } else
+                    object.monotonicStampNs = options.longs === String ? "0" : typeof BigInt !== "undefined" && options.longs === BigInt ? BigInt("0") : 0;
+                if ($util.Long) {
+                    let long = new $util.Long(0, 0, true);
+                    object.localStampNs = options.longs === String ? long.toString() : options.longs === Number ? long.toNumber() : typeof BigInt !== "undefined" && options.longs === BigInt ? long.toBigInt() : long;
+                } else
+                    object.localStampNs = options.longs === String ? "0" : typeof BigInt !== "undefined" && options.longs === BigInt ? BigInt("0") : 0;
+                if ($util.Long) {
+                    let long = new $util.Long(0, 0, true);
+                    object.appStartId = options.longs === String ? long.toString() : options.longs === Number ? long.toNumber() : typeof BigInt !== "undefined" && options.longs === BigInt ? long.toBigInt() : long;
+                } else
+                    object.appStartId = options.longs === String ? "0" : typeof BigInt !== "undefined" && options.longs === BigInt ? BigInt("0") : 0;
+                if (options.bytes === String)
+                    object.commandId = "";
+                else {
+                    object.commandId = [];
+                    if (options.bytes !== Array)
+                        object.commandId = $util.newBuffer(object.commandId);
+                }
+                object.modelId = "";
+                object.status = options.enums === String ? "S_UNKNOWN" : 0;
+                object.error = "";
+                object.iterations = 0;
+                object.collisionChecked = false;
+                object.pathChecked = false;
+            }
+            if (message.monotonicStampNs != null && Object.hasOwnProperty.call(message, "monotonicStampNs"))
+                if (typeof BigInt !== "undefined" && options.longs === BigInt)
+                    object.monotonicStampNs = typeof message.monotonicStampNs === "number" ? BigInt(message.monotonicStampNs) : $util.Long.fromBits(message.monotonicStampNs.low >>> 0, message.monotonicStampNs.high >>> 0, true).toBigInt();
+                else if (typeof message.monotonicStampNs === "number")
+                    object.monotonicStampNs = options.longs === String ? String(message.monotonicStampNs) : message.monotonicStampNs;
+                else
+                    object.monotonicStampNs = options.longs === String ? $util.Long.prototype.toString.call(message.monotonicStampNs) : options.longs === Number ? new $util.LongBits(message.monotonicStampNs.low >>> 0, message.monotonicStampNs.high >>> 0).toNumber(true) : message.monotonicStampNs;
+            if (message.localStampNs != null && Object.hasOwnProperty.call(message, "localStampNs"))
+                if (typeof BigInt !== "undefined" && options.longs === BigInt)
+                    object.localStampNs = typeof message.localStampNs === "number" ? BigInt(message.localStampNs) : $util.Long.fromBits(message.localStampNs.low >>> 0, message.localStampNs.high >>> 0, true).toBigInt();
+                else if (typeof message.localStampNs === "number")
+                    object.localStampNs = options.longs === String ? String(message.localStampNs) : message.localStampNs;
+                else
+                    object.localStampNs = options.longs === String ? $util.Long.prototype.toString.call(message.localStampNs) : options.longs === Number ? new $util.LongBits(message.localStampNs.low >>> 0, message.localStampNs.high >>> 0).toNumber(true) : message.localStampNs;
+            if (message.appStartId != null && Object.hasOwnProperty.call(message, "appStartId"))
+                if (typeof BigInt !== "undefined" && options.longs === BigInt)
+                    object.appStartId = typeof message.appStartId === "number" ? BigInt(message.appStartId) : $util.Long.fromBits(message.appStartId.low >>> 0, message.appStartId.high >>> 0, true).toBigInt();
+                else if (typeof message.appStartId === "number")
+                    object.appStartId = options.longs === String ? String(message.appStartId) : message.appStartId;
+                else
+                    object.appStartId = options.longs === String ? $util.Long.prototype.toString.call(message.appStartId) : options.longs === Number ? new $util.LongBits(message.appStartId.low >>> 0, message.appStartId.high >>> 0).toNumber(true) : message.appStartId;
+            if (message.commandId != null && Object.hasOwnProperty.call(message, "commandId"))
+                object.commandId = options.bytes === String ? $util.base64.encode(message.commandId, 0, message.commandId.length) : options.bytes === Array ? Array.prototype.slice.call(message.commandId) : message.commandId;
+            if (message.modelId != null && Object.hasOwnProperty.call(message, "modelId"))
+                object.modelId = message.modelId;
+            if (message.status != null && Object.hasOwnProperty.call(message, "status"))
+                object.status = options.enums === String ? $root.kinematics.Status[message.status] === undefined ? message.status : $root.kinematics.Status[message.status] : message.status;
+            if (message.error != null && Object.hasOwnProperty.call(message, "error"))
+                object.error = message.error;
+            if (message.joints && message.joints.length) {
+                object.joints = [];
+                for (let j = 0; j < message.joints.length; ++j)
+                    object.joints[j] = options.json && !isFinite(message.joints[j]) ? String(message.joints[j]) : message.joints[j];
+            }
+            if (message.positionErrorM != null && Object.hasOwnProperty.call(message, "positionErrorM")) {
+                object.positionErrorM = options.json && !isFinite(message.positionErrorM) ? String(message.positionErrorM) : message.positionErrorM;
+                if (options.oneofs)
+                    object._positionErrorM = "positionErrorM";
+            }
+            if (message.angleErrorRad != null && Object.hasOwnProperty.call(message, "angleErrorRad")) {
+                object.angleErrorRad = options.json && !isFinite(message.angleErrorRad) ? String(message.angleErrorRad) : message.angleErrorRad;
+                if (options.oneofs)
+                    object._angleErrorRad = "angleErrorRad";
+            }
+            if (message.iterations != null && Object.hasOwnProperty.call(message, "iterations"))
+                object.iterations = message.iterations;
+            if (message.collisionChecked != null && Object.hasOwnProperty.call(message, "collisionChecked"))
+                object.collisionChecked = message.collisionChecked;
+            if (message.pathChecked != null && Object.hasOwnProperty.call(message, "pathChecked"))
+                object.pathChecked = message.pathChecked;
+            if (message.collision && message.collision.length) {
+                object.collision = [];
+                for (let j = 0; j < message.collision.length; ++j)
+                    object.collision[j] = message.collision[j];
+            }
+            if (message.collisionAt != null && Object.hasOwnProperty.call(message, "collisionAt")) {
+                object.collisionAt = options.json && !isFinite(message.collisionAt) ? String(message.collisionAt) : message.collisionAt;
+                if (options.oneofs)
+                    object._collisionAt = "collisionAt";
+            }
+            return object;
+        };
+
+        /**
+         * Converts this Result to JSON.
+         * @function toJSON
+         * @memberof kinematics.Result
+         * @instance
+         * @returns {Object.<string,*>} JSON object
+         */
+        Result.prototype.toJSON = function toJSON() {
+            return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+        };
+
+        /**
+         * Gets the default type url for Result
+         * @function getTypeUrl
+         * @memberof kinematics.Result
+         * @static
+         * @param {string} [typeUrlPrefix] your custom typeUrlPrefix(default "type.googleapis.com")
+         * @returns {string} The default type url
+         */
+        Result.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+            if (typeUrlPrefix === undefined) {
+                typeUrlPrefix = "type.googleapis.com";
+            }
+            return typeUrlPrefix + "/kinematics.Result";
+        };
+
+        return Result;
+    })();
+
+    kinematics.Joint = (function() {
+
+        /**
+         * Properties of a Joint.
+         * @memberof kinematics
+         * @interface IJoint
+         * @property {string|null} [name] Joint name
+         * @property {kinematics.JointKind|null} [kind] Joint kind
+         * @property {number|null} [lower] Joint lower
+         * @property {number|null} [upper] Joint upper
+         */
+
+        /**
+         * Constructs a new Joint.
+         * @memberof kinematics
+         * @classdesc Represents a Joint.
+         * @implements IJoint
+         * @constructor
+         * @param {kinematics.IJoint=} [properties] Properties to set
+         */
+        function Joint(properties) {
+            if (properties)
+                for (let keys = Object.keys(properties), i = 0; i < keys.length; ++i)
+                    if (properties[keys[i]] != null && keys[i] !== "__proto__")
+                        this[keys[i]] = properties[keys[i]];
+        }
+
+        /**
+         * Joint name.
+         * @member {string} name
+         * @memberof kinematics.Joint
+         * @instance
+         */
+        Joint.prototype.name = "";
+
+        /**
+         * Joint kind.
+         * @member {kinematics.JointKind} kind
+         * @memberof kinematics.Joint
+         * @instance
+         */
+        Joint.prototype.kind = 0;
+
+        /**
+         * Joint lower.
+         * @member {number} lower
+         * @memberof kinematics.Joint
+         * @instance
+         */
+        Joint.prototype.lower = 0;
+
+        /**
+         * Joint upper.
+         * @member {number} upper
+         * @memberof kinematics.Joint
+         * @instance
+         */
+        Joint.prototype.upper = 0;
+
+        /**
+         * Creates a new Joint instance using the specified properties.
+         * @function create
+         * @memberof kinematics.Joint
+         * @static
+         * @param {kinematics.IJoint=} [properties] Properties to set
+         * @returns {kinematics.Joint} Joint instance
+         */
+        Joint.create = function create(properties) {
+            return new Joint(properties);
+        };
+
+        /**
+         * Encodes the specified Joint message. Does not implicitly {@link kinematics.Joint.verify|verify} messages.
+         * @function encode
+         * @memberof kinematics.Joint
+         * @static
+         * @param {kinematics.IJoint} message Joint message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        Joint.encode = function encode(message, writer, q) {
+            if (!writer)
+                writer = $Writer.create();
+            if (q === undefined)
+                q = 0;
+            if (q > $util.recursionLimit)
+                throw Error("max depth exceeded");
+            if (message.name != null && Object.hasOwnProperty.call(message, "name"))
+                writer.uint32(/* id 1, wireType 2 =*/10).string(message.name);
+            if (message.kind != null && Object.hasOwnProperty.call(message, "kind"))
+                writer.uint32(/* id 2, wireType 0 =*/16).int32(message.kind);
+            if (message.lower != null && Object.hasOwnProperty.call(message, "lower"))
+                writer.uint32(/* id 3, wireType 1 =*/25).double(message.lower);
+            if (message.upper != null && Object.hasOwnProperty.call(message, "upper"))
+                writer.uint32(/* id 4, wireType 1 =*/33).double(message.upper);
+            return writer;
+        };
+
+        /**
+         * Encodes the specified Joint message, length delimited. Does not implicitly {@link kinematics.Joint.verify|verify} messages.
+         * @function encodeDelimited
+         * @memberof kinematics.Joint
+         * @static
+         * @param {kinematics.IJoint} message Joint message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        Joint.encodeDelimited = function encodeDelimited(message, writer) {
+            return this.encode(message, writer && writer.len ? writer.fork() : writer).ldelim();
+        };
+
+        /**
+         * Decodes a Joint message from the specified reader or buffer.
+         * @function decode
+         * @memberof kinematics.Joint
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @param {number} [length] Message length if known beforehand
+         * @returns {kinematics.Joint} Joint
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        Joint.decode = function decode(reader, length, error, long) {
+            if (!(reader instanceof $Reader))
+                reader = $Reader.create(reader);
+            if (long === undefined)
+                long = 0;
+            if (long > $Reader.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            let end, message;
+            if (length === undefined)
+                end = reader.len;
+            else {
+                end = reader.pos + length;
+                if (end > reader.len)
+                    throw RangeError("index out of range");
+                length = reader.len;
+                reader.len = end;
+            }
+            message = new $root.kinematics.Joint();
+            while (reader.pos < end) {
+                let tag = reader.uint32();
+                if (tag === error)
+                    break;
+                switch (tag >>> 3) {
+                case 1: {
+                        message.name = reader.string();
+                        break;
+                    }
+                case 2: {
+                        message.kind = reader.int32();
+                        break;
+                    }
+                case 3: {
+                        message.lower = reader.double();
+                        break;
+                    }
+                case 4: {
+                        message.upper = reader.double();
+                        break;
+                    }
+                default:
+                    reader.skipType(tag & 7, long);
+                    break;
+                }
+            }
+            if (length !== undefined) {
+                if (reader.pos !== end)
+                    throw RangeError("index out of range");
+                reader.len = length;
+            }
+            return message;
+        };
+
+        /**
+         * Decodes a Joint message from the specified reader or buffer, length delimited.
+         * @function decodeDelimited
+         * @memberof kinematics.Joint
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @returns {kinematics.Joint} Joint
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        Joint.decodeDelimited = function decodeDelimited(reader) {
+            if (!(reader instanceof $Reader))
+                reader = new $Reader(reader);
+            return this.decode(reader, reader.uint32());
+        };
+
+        /**
+         * Verifies a Joint message.
+         * @function verify
+         * @memberof kinematics.Joint
+         * @static
+         * @param {Object.<string,*>} message Plain object to verify
+         * @returns {string|null} `null` if valid, otherwise the reason why it is not
+         */
+        Joint.verify = function verify(message, long) {
+            if (typeof message !== "object" || message === null)
+                return "object expected";
+            if (long === undefined)
+                long = 0;
+            if (long > $util.recursionLimit)
+                return "maximum nesting depth exceeded";
+            if (message.name != null && Object.hasOwnProperty.call(message, "name"))
+                if (!$util.isString(message.name))
+                    return "name: string expected";
+            if (message.kind != null && Object.hasOwnProperty.call(message, "kind"))
+                switch (message.kind) {
+                default:
+                    return "kind: enum value expected";
+                case 0:
+                case 1:
+                case 2:
+                case 3:
+                    break;
+                }
+            if (message.lower != null && Object.hasOwnProperty.call(message, "lower"))
+                if (typeof message.lower !== "number")
+                    return "lower: number expected";
+            if (message.upper != null && Object.hasOwnProperty.call(message, "upper"))
+                if (typeof message.upper !== "number")
+                    return "upper: number expected";
+            return null;
+        };
+
+        /**
+         * Creates a Joint message from a plain object. Also converts values to their respective internal types.
+         * @function fromObject
+         * @memberof kinematics.Joint
+         * @static
+         * @param {Object.<string,*>} object Plain object
+         * @returns {kinematics.Joint} Joint
+         */
+        Joint.fromObject = function fromObject(object, long) {
+            if (object instanceof $root.kinematics.Joint)
+                return object;
+            if (!$util.isObject(object))
+                throw TypeError(".kinematics.Joint: object expected");
+            if (long === undefined)
+                long = 0;
+            if (long > $util.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            let message = new $root.kinematics.Joint();
+            if (object.name != null)
+                message.name = String(object.name);
+            switch (object.kind) {
+            default:
+                if (typeof object.kind === "number") {
+                    message.kind = object.kind;
+                    break;
+                }
+                break;
+            case "JK_UNSUPPORTED":
+            case 0:
+                message.kind = 0;
+                break;
+            case "JK_FIXED":
+            case 1:
+                message.kind = 1;
+                break;
+            case "JK_REVOLUTE":
+            case 2:
+                message.kind = 2;
+                break;
+            case "JK_PRISMATIC":
+            case 3:
+                message.kind = 3;
+                break;
+            }
+            if (object.lower != null)
+                message.lower = Number(object.lower);
+            if (object.upper != null)
+                message.upper = Number(object.upper);
+            return message;
+        };
+
+        /**
+         * Creates a plain object from a Joint message. Also converts values to other types if specified.
+         * @function toObject
+         * @memberof kinematics.Joint
+         * @static
+         * @param {kinematics.Joint} message Joint
+         * @param {$protobuf.IConversionOptions} [options] Conversion options
+         * @returns {Object.<string,*>} Plain object
+         */
+        Joint.toObject = function toObject(message, options, q) {
+            if (!options)
+                options = {};
+            if (q === undefined)
+                q = 0;
+            if (q > $util.recursionLimit)
+                throw Error("max depth exceeded");
+            let object = {};
+            if (options.defaults) {
+                object.name = "";
+                object.kind = options.enums === String ? "JK_UNSUPPORTED" : 0;
+                object.lower = 0;
+                object.upper = 0;
+            }
+            if (message.name != null && Object.hasOwnProperty.call(message, "name"))
+                object.name = message.name;
+            if (message.kind != null && Object.hasOwnProperty.call(message, "kind"))
+                object.kind = options.enums === String ? $root.kinematics.JointKind[message.kind] === undefined ? message.kind : $root.kinematics.JointKind[message.kind] : message.kind;
+            if (message.lower != null && Object.hasOwnProperty.call(message, "lower"))
+                object.lower = options.json && !isFinite(message.lower) ? String(message.lower) : message.lower;
+            if (message.upper != null && Object.hasOwnProperty.call(message, "upper"))
+                object.upper = options.json && !isFinite(message.upper) ? String(message.upper) : message.upper;
+            return object;
+        };
+
+        /**
+         * Converts this Joint to JSON.
+         * @function toJSON
+         * @memberof kinematics.Joint
+         * @instance
+         * @returns {Object.<string,*>} JSON object
+         */
+        Joint.prototype.toJSON = function toJSON() {
+            return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+        };
+
+        /**
+         * Gets the default type url for Joint
+         * @function getTypeUrl
+         * @memberof kinematics.Joint
+         * @static
+         * @param {string} [typeUrlPrefix] your custom typeUrlPrefix(default "type.googleapis.com")
+         * @returns {string} The default type url
+         */
+        Joint.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+            if (typeUrlPrefix === undefined) {
+                typeUrlPrefix = "type.googleapis.com";
+            }
+            return typeUrlPrefix + "/kinematics.Joint";
+        };
+
+        return Joint;
+    })();
+
+    kinematics.Model = (function() {
+
+        /**
+         * Properties of a Model.
+         * @memberof kinematics
+         * @interface IModel
+         * @property {string|null} [id] Model id
+         * @property {string|null} [name] Model name
+         * @property {string|null} [baseLink] Model baseLink
+         * @property {string|null} [tipLink] Model tipLink
+         * @property {boolean|null} [collisionChecked] Model collisionChecked
+         * @property {Array.<kinematics.IJoint>|null} [joints] Model joints
+         * @property {string|null} [urdf] Model urdf
+         * @property {Array.<number>|null} [tipPointM] Model tipPointM
+         * @property {string|null} [comment] Model comment
+         * @property {string|null} [webPath] Model webPath
+         * @property {string|null} [collisionWebPath] Model collisionWebPath
+         */
+
+        /**
+         * Constructs a new Model.
+         * @memberof kinematics
+         * @classdesc Represents a Model.
+         * @implements IModel
+         * @constructor
+         * @param {kinematics.IModel=} [properties] Properties to set
+         */
+        function Model(properties) {
+            this.joints = [];
+            this.tipPointM = [];
+            if (properties)
+                for (let keys = Object.keys(properties), i = 0; i < keys.length; ++i)
+                    if (properties[keys[i]] != null && keys[i] !== "__proto__")
+                        this[keys[i]] = properties[keys[i]];
+        }
+
+        /**
+         * Model id.
+         * @member {string} id
+         * @memberof kinematics.Model
+         * @instance
+         */
+        Model.prototype.id = "";
+
+        /**
+         * Model name.
+         * @member {string} name
+         * @memberof kinematics.Model
+         * @instance
+         */
+        Model.prototype.name = "";
+
+        /**
+         * Model baseLink.
+         * @member {string} baseLink
+         * @memberof kinematics.Model
+         * @instance
+         */
+        Model.prototype.baseLink = "";
+
+        /**
+         * Model tipLink.
+         * @member {string} tipLink
+         * @memberof kinematics.Model
+         * @instance
+         */
+        Model.prototype.tipLink = "";
+
+        /**
+         * Model collisionChecked.
+         * @member {boolean} collisionChecked
+         * @memberof kinematics.Model
+         * @instance
+         */
+        Model.prototype.collisionChecked = false;
+
+        /**
+         * Model joints.
+         * @member {Array.<kinematics.IJoint>} joints
+         * @memberof kinematics.Model
+         * @instance
+         */
+        Model.prototype.joints = $util.emptyArray;
+
+        /**
+         * Model urdf.
+         * @member {string} urdf
+         * @memberof kinematics.Model
+         * @instance
+         */
+        Model.prototype.urdf = "";
+
+        /**
+         * Model tipPointM.
+         * @member {Array.<number>} tipPointM
+         * @memberof kinematics.Model
+         * @instance
+         */
+        Model.prototype.tipPointM = $util.emptyArray;
+
+        /**
+         * Model comment.
+         * @member {string} comment
+         * @memberof kinematics.Model
+         * @instance
+         */
+        Model.prototype.comment = "";
+
+        /**
+         * Model webPath.
+         * @member {string} webPath
+         * @memberof kinematics.Model
+         * @instance
+         */
+        Model.prototype.webPath = "";
+
+        /**
+         * Model collisionWebPath.
+         * @member {string} collisionWebPath
+         * @memberof kinematics.Model
+         * @instance
+         */
+        Model.prototype.collisionWebPath = "";
+
+        /**
+         * Creates a new Model instance using the specified properties.
+         * @function create
+         * @memberof kinematics.Model
+         * @static
+         * @param {kinematics.IModel=} [properties] Properties to set
+         * @returns {kinematics.Model} Model instance
+         */
+        Model.create = function create(properties) {
+            return new Model(properties);
+        };
+
+        /**
+         * Encodes the specified Model message. Does not implicitly {@link kinematics.Model.verify|verify} messages.
+         * @function encode
+         * @memberof kinematics.Model
+         * @static
+         * @param {kinematics.IModel} message Model message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        Model.encode = function encode(message, writer, q) {
+            if (!writer)
+                writer = $Writer.create();
+            if (q === undefined)
+                q = 0;
+            if (q > $util.recursionLimit)
+                throw Error("max depth exceeded");
+            if (message.id != null && Object.hasOwnProperty.call(message, "id"))
+                writer.uint32(/* id 1, wireType 2 =*/10).string(message.id);
+            if (message.name != null && Object.hasOwnProperty.call(message, "name"))
+                writer.uint32(/* id 2, wireType 2 =*/18).string(message.name);
+            if (message.baseLink != null && Object.hasOwnProperty.call(message, "baseLink"))
+                writer.uint32(/* id 3, wireType 2 =*/26).string(message.baseLink);
+            if (message.tipLink != null && Object.hasOwnProperty.call(message, "tipLink"))
+                writer.uint32(/* id 4, wireType 2 =*/34).string(message.tipLink);
+            if (message.collisionChecked != null && Object.hasOwnProperty.call(message, "collisionChecked"))
+                writer.uint32(/* id 5, wireType 0 =*/40).bool(message.collisionChecked);
+            if (message.joints != null && message.joints.length)
+                for (let i = 0; i < message.joints.length; ++i)
+                    $root.kinematics.Joint.encode(message.joints[i], writer.uint32(/* id 6, wireType 2 =*/50).fork(), q + 1).ldelim();
+            if (message.urdf != null && Object.hasOwnProperty.call(message, "urdf"))
+                writer.uint32(/* id 7, wireType 2 =*/58).string(message.urdf);
+            if (message.tipPointM != null && message.tipPointM.length) {
+                writer.uint32(/* id 8, wireType 2 =*/66).fork();
+                for (let i = 0; i < message.tipPointM.length; ++i)
+                    writer.double(message.tipPointM[i]);
+                writer.ldelim();
+            }
+            if (message.comment != null && Object.hasOwnProperty.call(message, "comment"))
+                writer.uint32(/* id 9, wireType 2 =*/74).string(message.comment);
+            if (message.webPath != null && Object.hasOwnProperty.call(message, "webPath"))
+                writer.uint32(/* id 10, wireType 2 =*/82).string(message.webPath);
+            if (message.collisionWebPath != null && Object.hasOwnProperty.call(message, "collisionWebPath"))
+                writer.uint32(/* id 11, wireType 2 =*/90).string(message.collisionWebPath);
+            return writer;
+        };
+
+        /**
+         * Encodes the specified Model message, length delimited. Does not implicitly {@link kinematics.Model.verify|verify} messages.
+         * @function encodeDelimited
+         * @memberof kinematics.Model
+         * @static
+         * @param {kinematics.IModel} message Model message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        Model.encodeDelimited = function encodeDelimited(message, writer) {
+            return this.encode(message, writer && writer.len ? writer.fork() : writer).ldelim();
+        };
+
+        /**
+         * Decodes a Model message from the specified reader or buffer.
+         * @function decode
+         * @memberof kinematics.Model
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @param {number} [length] Message length if known beforehand
+         * @returns {kinematics.Model} Model
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        Model.decode = function decode(reader, length, error, long) {
+            if (!(reader instanceof $Reader))
+                reader = $Reader.create(reader);
+            if (long === undefined)
+                long = 0;
+            if (long > $Reader.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            let end, message;
+            if (length === undefined)
+                end = reader.len;
+            else {
+                end = reader.pos + length;
+                if (end > reader.len)
+                    throw RangeError("index out of range");
+                length = reader.len;
+                reader.len = end;
+            }
+            message = new $root.kinematics.Model();
+            while (reader.pos < end) {
+                let tag = reader.uint32();
+                if (tag === error)
+                    break;
+                switch (tag >>> 3) {
+                case 1: {
+                        message.id = reader.string();
+                        break;
+                    }
+                case 2: {
+                        message.name = reader.string();
+                        break;
+                    }
+                case 3: {
+                        message.baseLink = reader.string();
+                        break;
+                    }
+                case 4: {
+                        message.tipLink = reader.string();
+                        break;
+                    }
+                case 5: {
+                        message.collisionChecked = reader.bool();
+                        break;
+                    }
+                case 6: {
+                        if (!(message.joints && message.joints.length))
+                            message.joints = [];
+                        message.joints.push($root.kinematics.Joint.decode(reader, reader.uint32(), undefined, long + 1));
+                        break;
+                    }
+                case 7: {
+                        message.urdf = reader.string();
+                        break;
+                    }
+                case 8: {
+                        if (!(message.tipPointM && message.tipPointM.length))
+                            message.tipPointM = [];
+                        if ((tag & 7) === 2) {
+                            let end2 = reader.uint32() + reader.pos;
+                            if (end2 > reader.len)
+                                throw RangeError("index out of range");
+                            reader.len = end2;
+                            while (reader.pos < end2)
+                                message.tipPointM.push(reader.double());
+                            if (reader.pos !== end2)
+                                throw RangeError("index out of range");
+                            reader.len = end;
+                        } else
+                            message.tipPointM.push(reader.double());
+                        break;
+                    }
+                case 9: {
+                        message.comment = reader.string();
+                        break;
+                    }
+                case 10: {
+                        message.webPath = reader.string();
+                        break;
+                    }
+                case 11: {
+                        message.collisionWebPath = reader.string();
+                        break;
+                    }
+                default:
+                    reader.skipType(tag & 7, long);
+                    break;
+                }
+            }
+            if (length !== undefined) {
+                if (reader.pos !== end)
+                    throw RangeError("index out of range");
+                reader.len = length;
+            }
+            return message;
+        };
+
+        /**
+         * Decodes a Model message from the specified reader or buffer, length delimited.
+         * @function decodeDelimited
+         * @memberof kinematics.Model
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @returns {kinematics.Model} Model
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        Model.decodeDelimited = function decodeDelimited(reader) {
+            if (!(reader instanceof $Reader))
+                reader = new $Reader(reader);
+            return this.decode(reader, reader.uint32());
+        };
+
+        /**
+         * Verifies a Model message.
+         * @function verify
+         * @memberof kinematics.Model
+         * @static
+         * @param {Object.<string,*>} message Plain object to verify
+         * @returns {string|null} `null` if valid, otherwise the reason why it is not
+         */
+        Model.verify = function verify(message, long) {
+            if (typeof message !== "object" || message === null)
+                return "object expected";
+            if (long === undefined)
+                long = 0;
+            if (long > $util.recursionLimit)
+                return "maximum nesting depth exceeded";
+            if (message.id != null && Object.hasOwnProperty.call(message, "id"))
+                if (!$util.isString(message.id))
+                    return "id: string expected";
+            if (message.name != null && Object.hasOwnProperty.call(message, "name"))
+                if (!$util.isString(message.name))
+                    return "name: string expected";
+            if (message.baseLink != null && Object.hasOwnProperty.call(message, "baseLink"))
+                if (!$util.isString(message.baseLink))
+                    return "baseLink: string expected";
+            if (message.tipLink != null && Object.hasOwnProperty.call(message, "tipLink"))
+                if (!$util.isString(message.tipLink))
+                    return "tipLink: string expected";
+            if (message.collisionChecked != null && Object.hasOwnProperty.call(message, "collisionChecked"))
+                if (typeof message.collisionChecked !== "boolean")
+                    return "collisionChecked: boolean expected";
+            if (message.joints != null && Object.hasOwnProperty.call(message, "joints")) {
+                if (!Array.isArray(message.joints))
+                    return "joints: array expected";
+                for (let i = 0; i < message.joints.length; ++i) {
+                    let error = $root.kinematics.Joint.verify(message.joints[i], long + 1);
+                    if (error)
+                        return "joints." + error;
+                }
+            }
+            if (message.urdf != null && Object.hasOwnProperty.call(message, "urdf"))
+                if (!$util.isString(message.urdf))
+                    return "urdf: string expected";
+            if (message.tipPointM != null && Object.hasOwnProperty.call(message, "tipPointM")) {
+                if (!Array.isArray(message.tipPointM))
+                    return "tipPointM: array expected";
+                for (let i = 0; i < message.tipPointM.length; ++i)
+                    if (typeof message.tipPointM[i] !== "number")
+                        return "tipPointM: number[] expected";
+            }
+            if (message.comment != null && Object.hasOwnProperty.call(message, "comment"))
+                if (!$util.isString(message.comment))
+                    return "comment: string expected";
+            if (message.webPath != null && Object.hasOwnProperty.call(message, "webPath"))
+                if (!$util.isString(message.webPath))
+                    return "webPath: string expected";
+            if (message.collisionWebPath != null && Object.hasOwnProperty.call(message, "collisionWebPath"))
+                if (!$util.isString(message.collisionWebPath))
+                    return "collisionWebPath: string expected";
+            return null;
+        };
+
+        /**
+         * Creates a Model message from a plain object. Also converts values to their respective internal types.
+         * @function fromObject
+         * @memberof kinematics.Model
+         * @static
+         * @param {Object.<string,*>} object Plain object
+         * @returns {kinematics.Model} Model
+         */
+        Model.fromObject = function fromObject(object, long) {
+            if (object instanceof $root.kinematics.Model)
+                return object;
+            if (!$util.isObject(object))
+                throw TypeError(".kinematics.Model: object expected");
+            if (long === undefined)
+                long = 0;
+            if (long > $util.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            let message = new $root.kinematics.Model();
+            if (object.id != null)
+                message.id = String(object.id);
+            if (object.name != null)
+                message.name = String(object.name);
+            if (object.baseLink != null)
+                message.baseLink = String(object.baseLink);
+            if (object.tipLink != null)
+                message.tipLink = String(object.tipLink);
+            if (object.collisionChecked != null)
+                message.collisionChecked = Boolean(object.collisionChecked);
+            if (object.joints) {
+                if (!Array.isArray(object.joints))
+                    throw TypeError(".kinematics.Model.joints: array expected");
+                message.joints = [];
+                for (let i = 0; i < object.joints.length; ++i) {
+                    if (!$util.isObject(object.joints[i]))
+                        throw TypeError(".kinematics.Model.joints: object expected");
+                    message.joints[i] = $root.kinematics.Joint.fromObject(object.joints[i], long + 1);
+                }
+            }
+            if (object.urdf != null)
+                message.urdf = String(object.urdf);
+            if (object.tipPointM) {
+                if (!Array.isArray(object.tipPointM))
+                    throw TypeError(".kinematics.Model.tipPointM: array expected");
+                message.tipPointM = [];
+                for (let i = 0; i < object.tipPointM.length; ++i)
+                    message.tipPointM[i] = Number(object.tipPointM[i]);
+            }
+            if (object.comment != null)
+                message.comment = String(object.comment);
+            if (object.webPath != null)
+                message.webPath = String(object.webPath);
+            if (object.collisionWebPath != null)
+                message.collisionWebPath = String(object.collisionWebPath);
+            return message;
+        };
+
+        /**
+         * Creates a plain object from a Model message. Also converts values to other types if specified.
+         * @function toObject
+         * @memberof kinematics.Model
+         * @static
+         * @param {kinematics.Model} message Model
+         * @param {$protobuf.IConversionOptions} [options] Conversion options
+         * @returns {Object.<string,*>} Plain object
+         */
+        Model.toObject = function toObject(message, options, q) {
+            if (!options)
+                options = {};
+            if (q === undefined)
+                q = 0;
+            if (q > $util.recursionLimit)
+                throw Error("max depth exceeded");
+            let object = {};
+            if (options.arrays || options.defaults) {
+                object.joints = [];
+                object.tipPointM = [];
+            }
+            if (options.defaults) {
+                object.id = "";
+                object.name = "";
+                object.baseLink = "";
+                object.tipLink = "";
+                object.collisionChecked = false;
+                object.urdf = "";
+                object.comment = "";
+                object.webPath = "";
+                object.collisionWebPath = "";
+            }
+            if (message.id != null && Object.hasOwnProperty.call(message, "id"))
+                object.id = message.id;
+            if (message.name != null && Object.hasOwnProperty.call(message, "name"))
+                object.name = message.name;
+            if (message.baseLink != null && Object.hasOwnProperty.call(message, "baseLink"))
+                object.baseLink = message.baseLink;
+            if (message.tipLink != null && Object.hasOwnProperty.call(message, "tipLink"))
+                object.tipLink = message.tipLink;
+            if (message.collisionChecked != null && Object.hasOwnProperty.call(message, "collisionChecked"))
+                object.collisionChecked = message.collisionChecked;
+            if (message.joints && message.joints.length) {
+                object.joints = [];
+                for (let j = 0; j < message.joints.length; ++j)
+                    object.joints[j] = $root.kinematics.Joint.toObject(message.joints[j], options, q + 1);
+            }
+            if (message.urdf != null && Object.hasOwnProperty.call(message, "urdf"))
+                object.urdf = message.urdf;
+            if (message.tipPointM && message.tipPointM.length) {
+                object.tipPointM = [];
+                for (let j = 0; j < message.tipPointM.length; ++j)
+                    object.tipPointM[j] = options.json && !isFinite(message.tipPointM[j]) ? String(message.tipPointM[j]) : message.tipPointM[j];
+            }
+            if (message.comment != null && Object.hasOwnProperty.call(message, "comment"))
+                object.comment = message.comment;
+            if (message.webPath != null && Object.hasOwnProperty.call(message, "webPath"))
+                object.webPath = message.webPath;
+            if (message.collisionWebPath != null && Object.hasOwnProperty.call(message, "collisionWebPath"))
+                object.collisionWebPath = message.collisionWebPath;
+            return object;
+        };
+
+        /**
+         * Converts this Model to JSON.
+         * @function toJSON
+         * @memberof kinematics.Model
+         * @instance
+         * @returns {Object.<string,*>} JSON object
+         */
+        Model.prototype.toJSON = function toJSON() {
+            return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+        };
+
+        /**
+         * Gets the default type url for Model
+         * @function getTypeUrl
+         * @memberof kinematics.Model
+         * @static
+         * @param {string} [typeUrlPrefix] your custom typeUrlPrefix(default "type.googleapis.com")
+         * @returns {string} The default type url
+         */
+        Model.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+            if (typeUrlPrefix === undefined) {
+                typeUrlPrefix = "type.googleapis.com";
+            }
+            return typeUrlPrefix + "/kinematics.Model";
+        };
+
+        return Model;
+    })();
+
+    /**
+     * ModelEventType enum.
+     * @name kinematics.ModelEventType
+     * @enum {number}
+     * @property {number} MET_ADD=0 MET_ADD value
+     * @property {number} MET_REMOVE=1 MET_REMOVE value
+     */
+    kinematics.ModelEventType = (function() {
+        const valuesById = {}, values = Object.create(valuesById);
+        values[valuesById[0] = "MET_ADD"] = 0;
+        values[valuesById[1] = "MET_REMOVE"] = 1;
+        return values;
+    })();
+
+    kinematics.ModelEvent = (function() {
+
+        /**
+         * Properties of a ModelEvent.
+         * @memberof kinematics
+         * @interface IModelEvent
+         * @property {Long|null} [monotonicStampNs] ModelEvent monotonicStampNs
+         * @property {Long|null} [localStampNs] ModelEvent localStampNs
+         * @property {Long|null} [appStartId] ModelEvent appStartId
+         * @property {kinematics.ModelEventType|null} [type] ModelEvent type
+         * @property {kinematics.IModel|null} [model] ModelEvent model
+         */
+
+        /**
+         * Constructs a new ModelEvent.
+         * @memberof kinematics
+         * @classdesc Represents a ModelEvent.
+         * @implements IModelEvent
+         * @constructor
+         * @param {kinematics.IModelEvent=} [properties] Properties to set
+         */
+        function ModelEvent(properties) {
+            if (properties)
+                for (let keys = Object.keys(properties), i = 0; i < keys.length; ++i)
+                    if (properties[keys[i]] != null && keys[i] !== "__proto__")
+                        this[keys[i]] = properties[keys[i]];
+        }
+
+        /**
+         * ModelEvent monotonicStampNs.
+         * @member {Long} monotonicStampNs
+         * @memberof kinematics.ModelEvent
+         * @instance
+         */
+        ModelEvent.prototype.monotonicStampNs = $util.Long ? $util.Long.fromBits(0,0,true) : 0;
+
+        /**
+         * ModelEvent localStampNs.
+         * @member {Long} localStampNs
+         * @memberof kinematics.ModelEvent
+         * @instance
+         */
+        ModelEvent.prototype.localStampNs = $util.Long ? $util.Long.fromBits(0,0,true) : 0;
+
+        /**
+         * ModelEvent appStartId.
+         * @member {Long} appStartId
+         * @memberof kinematics.ModelEvent
+         * @instance
+         */
+        ModelEvent.prototype.appStartId = $util.Long ? $util.Long.fromBits(0,0,true) : 0;
+
+        /**
+         * ModelEvent type.
+         * @member {kinematics.ModelEventType} type
+         * @memberof kinematics.ModelEvent
+         * @instance
+         */
+        ModelEvent.prototype.type = 0;
+
+        /**
+         * ModelEvent model.
+         * @member {kinematics.IModel|null|undefined} model
+         * @memberof kinematics.ModelEvent
+         * @instance
+         */
+        ModelEvent.prototype.model = null;
+
+        /**
+         * Creates a new ModelEvent instance using the specified properties.
+         * @function create
+         * @memberof kinematics.ModelEvent
+         * @static
+         * @param {kinematics.IModelEvent=} [properties] Properties to set
+         * @returns {kinematics.ModelEvent} ModelEvent instance
+         */
+        ModelEvent.create = function create(properties) {
+            return new ModelEvent(properties);
+        };
+
+        /**
+         * Encodes the specified ModelEvent message. Does not implicitly {@link kinematics.ModelEvent.verify|verify} messages.
+         * @function encode
+         * @memberof kinematics.ModelEvent
+         * @static
+         * @param {kinematics.IModelEvent} message ModelEvent message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        ModelEvent.encode = function encode(message, writer, q) {
+            if (!writer)
+                writer = $Writer.create();
+            if (q === undefined)
+                q = 0;
+            if (q > $util.recursionLimit)
+                throw Error("max depth exceeded");
+            if (message.monotonicStampNs != null && Object.hasOwnProperty.call(message, "monotonicStampNs"))
+                writer.uint32(/* id 1, wireType 0 =*/8).uint64(message.monotonicStampNs);
+            if (message.localStampNs != null && Object.hasOwnProperty.call(message, "localStampNs"))
+                writer.uint32(/* id 2, wireType 0 =*/16).uint64(message.localStampNs);
+            if (message.appStartId != null && Object.hasOwnProperty.call(message, "appStartId"))
+                writer.uint32(/* id 3, wireType 0 =*/24).uint64(message.appStartId);
+            if (message.type != null && Object.hasOwnProperty.call(message, "type"))
+                writer.uint32(/* id 10, wireType 0 =*/80).int32(message.type);
+            if (message.model != null && Object.hasOwnProperty.call(message, "model"))
+                $root.kinematics.Model.encode(message.model, writer.uint32(/* id 11, wireType 2 =*/90).fork(), q + 1).ldelim();
+            return writer;
+        };
+
+        /**
+         * Encodes the specified ModelEvent message, length delimited. Does not implicitly {@link kinematics.ModelEvent.verify|verify} messages.
+         * @function encodeDelimited
+         * @memberof kinematics.ModelEvent
+         * @static
+         * @param {kinematics.IModelEvent} message ModelEvent message or plain object to encode
+         * @param {$protobuf.Writer} [writer] Writer to encode to
+         * @returns {$protobuf.Writer} Writer
+         */
+        ModelEvent.encodeDelimited = function encodeDelimited(message, writer) {
+            return this.encode(message, writer && writer.len ? writer.fork() : writer).ldelim();
+        };
+
+        /**
+         * Decodes a ModelEvent message from the specified reader or buffer.
+         * @function decode
+         * @memberof kinematics.ModelEvent
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @param {number} [length] Message length if known beforehand
+         * @returns {kinematics.ModelEvent} ModelEvent
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        ModelEvent.decode = function decode(reader, length, error, long) {
+            if (!(reader instanceof $Reader))
+                reader = $Reader.create(reader);
+            if (long === undefined)
+                long = 0;
+            if (long > $Reader.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            let end, message;
+            if (length === undefined)
+                end = reader.len;
+            else {
+                end = reader.pos + length;
+                if (end > reader.len)
+                    throw RangeError("index out of range");
+                length = reader.len;
+                reader.len = end;
+            }
+            message = new $root.kinematics.ModelEvent();
+            while (reader.pos < end) {
+                let tag = reader.uint32();
+                if (tag === error)
+                    break;
+                switch (tag >>> 3) {
+                case 1: {
+                        message.monotonicStampNs = reader.uint64();
+                        break;
+                    }
+                case 2: {
+                        message.localStampNs = reader.uint64();
+                        break;
+                    }
+                case 3: {
+                        message.appStartId = reader.uint64();
+                        break;
+                    }
+                case 10: {
+                        message.type = reader.int32();
+                        break;
+                    }
+                case 11: {
+                        message.model = $root.kinematics.Model.decode(reader, reader.uint32(), undefined, long + 1);
+                        break;
+                    }
+                default:
+                    reader.skipType(tag & 7, long);
+                    break;
+                }
+            }
+            if (length !== undefined) {
+                if (reader.pos !== end)
+                    throw RangeError("index out of range");
+                reader.len = length;
+            }
+            return message;
+        };
+
+        /**
+         * Decodes a ModelEvent message from the specified reader or buffer, length delimited.
+         * @function decodeDelimited
+         * @memberof kinematics.ModelEvent
+         * @static
+         * @param {$protobuf.Reader|Uint8Array} reader Reader or buffer to decode from
+         * @returns {kinematics.ModelEvent} ModelEvent
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        ModelEvent.decodeDelimited = function decodeDelimited(reader) {
+            if (!(reader instanceof $Reader))
+                reader = new $Reader(reader);
+            return this.decode(reader, reader.uint32());
+        };
+
+        /**
+         * Verifies a ModelEvent message.
+         * @function verify
+         * @memberof kinematics.ModelEvent
+         * @static
+         * @param {Object.<string,*>} message Plain object to verify
+         * @returns {string|null} `null` if valid, otherwise the reason why it is not
+         */
+        ModelEvent.verify = function verify(message, long) {
+            if (typeof message !== "object" || message === null)
+                return "object expected";
+            if (long === undefined)
+                long = 0;
+            if (long > $util.recursionLimit)
+                return "maximum nesting depth exceeded";
+            if (message.monotonicStampNs != null && Object.hasOwnProperty.call(message, "monotonicStampNs"))
+                if (!$util.isInteger(message.monotonicStampNs) && !(message.monotonicStampNs && $util.isInteger(message.monotonicStampNs.low) && $util.isInteger(message.monotonicStampNs.high)))
+                    return "monotonicStampNs: integer|Long expected";
+            if (message.localStampNs != null && Object.hasOwnProperty.call(message, "localStampNs"))
+                if (!$util.isInteger(message.localStampNs) && !(message.localStampNs && $util.isInteger(message.localStampNs.low) && $util.isInteger(message.localStampNs.high)))
+                    return "localStampNs: integer|Long expected";
+            if (message.appStartId != null && Object.hasOwnProperty.call(message, "appStartId"))
+                if (!$util.isInteger(message.appStartId) && !(message.appStartId && $util.isInteger(message.appStartId.low) && $util.isInteger(message.appStartId.high)))
+                    return "appStartId: integer|Long expected";
+            if (message.type != null && Object.hasOwnProperty.call(message, "type"))
+                switch (message.type) {
+                default:
+                    return "type: enum value expected";
+                case 0:
+                case 1:
+                    break;
+                }
+            if (message.model != null && Object.hasOwnProperty.call(message, "model")) {
+                let error = $root.kinematics.Model.verify(message.model, long + 1);
+                if (error)
+                    return "model." + error;
+            }
+            return null;
+        };
+
+        /**
+         * Creates a ModelEvent message from a plain object. Also converts values to their respective internal types.
+         * @function fromObject
+         * @memberof kinematics.ModelEvent
+         * @static
+         * @param {Object.<string,*>} object Plain object
+         * @returns {kinematics.ModelEvent} ModelEvent
+         */
+        ModelEvent.fromObject = function fromObject(object, long) {
+            if (object instanceof $root.kinematics.ModelEvent)
+                return object;
+            if (!$util.isObject(object))
+                throw TypeError(".kinematics.ModelEvent: object expected");
+            if (long === undefined)
+                long = 0;
+            if (long > $util.recursionLimit)
+                throw Error("maximum nesting depth exceeded");
+            let message = new $root.kinematics.ModelEvent();
+            if (object.monotonicStampNs != null)
+                if ($util.Long)
+                    message.monotonicStampNs = $util.Long.fromValue(object.monotonicStampNs, true);
+                else if (typeof object.monotonicStampNs === "string")
+                    message.monotonicStampNs = parseInt(object.monotonicStampNs, 10);
+                else if (typeof object.monotonicStampNs === "number")
+                    message.monotonicStampNs = object.monotonicStampNs;
+                else if (typeof object.monotonicStampNs === "object")
+                    message.monotonicStampNs = new $util.LongBits(object.monotonicStampNs.low >>> 0, object.monotonicStampNs.high >>> 0).toNumber(true);
+            if (object.localStampNs != null)
+                if ($util.Long)
+                    message.localStampNs = $util.Long.fromValue(object.localStampNs, true);
+                else if (typeof object.localStampNs === "string")
+                    message.localStampNs = parseInt(object.localStampNs, 10);
+                else if (typeof object.localStampNs === "number")
+                    message.localStampNs = object.localStampNs;
+                else if (typeof object.localStampNs === "object")
+                    message.localStampNs = new $util.LongBits(object.localStampNs.low >>> 0, object.localStampNs.high >>> 0).toNumber(true);
+            if (object.appStartId != null)
+                if ($util.Long)
+                    message.appStartId = $util.Long.fromValue(object.appStartId, true);
+                else if (typeof object.appStartId === "string")
+                    message.appStartId = parseInt(object.appStartId, 10);
+                else if (typeof object.appStartId === "number")
+                    message.appStartId = object.appStartId;
+                else if (typeof object.appStartId === "object")
+                    message.appStartId = new $util.LongBits(object.appStartId.low >>> 0, object.appStartId.high >>> 0).toNumber(true);
+            switch (object.type) {
+            default:
+                if (typeof object.type === "number") {
+                    message.type = object.type;
+                    break;
+                }
+                break;
+            case "MET_ADD":
+            case 0:
+                message.type = 0;
+                break;
+            case "MET_REMOVE":
+            case 1:
+                message.type = 1;
+                break;
+            }
+            if (object.model != null) {
+                if (!$util.isObject(object.model))
+                    throw TypeError(".kinematics.ModelEvent.model: object expected");
+                message.model = $root.kinematics.Model.fromObject(object.model, long + 1);
+            }
+            return message;
+        };
+
+        /**
+         * Creates a plain object from a ModelEvent message. Also converts values to other types if specified.
+         * @function toObject
+         * @memberof kinematics.ModelEvent
+         * @static
+         * @param {kinematics.ModelEvent} message ModelEvent
+         * @param {$protobuf.IConversionOptions} [options] Conversion options
+         * @returns {Object.<string,*>} Plain object
+         */
+        ModelEvent.toObject = function toObject(message, options, q) {
+            if (!options)
+                options = {};
+            if (q === undefined)
+                q = 0;
+            if (q > $util.recursionLimit)
+                throw Error("max depth exceeded");
+            let object = {};
+            if (options.defaults) {
+                if ($util.Long) {
+                    let long = new $util.Long(0, 0, true);
+                    object.monotonicStampNs = options.longs === String ? long.toString() : options.longs === Number ? long.toNumber() : typeof BigInt !== "undefined" && options.longs === BigInt ? long.toBigInt() : long;
+                } else
+                    object.monotonicStampNs = options.longs === String ? "0" : typeof BigInt !== "undefined" && options.longs === BigInt ? BigInt("0") : 0;
+                if ($util.Long) {
+                    let long = new $util.Long(0, 0, true);
+                    object.localStampNs = options.longs === String ? long.toString() : options.longs === Number ? long.toNumber() : typeof BigInt !== "undefined" && options.longs === BigInt ? long.toBigInt() : long;
+                } else
+                    object.localStampNs = options.longs === String ? "0" : typeof BigInt !== "undefined" && options.longs === BigInt ? BigInt("0") : 0;
+                if ($util.Long) {
+                    let long = new $util.Long(0, 0, true);
+                    object.appStartId = options.longs === String ? long.toString() : options.longs === Number ? long.toNumber() : typeof BigInt !== "undefined" && options.longs === BigInt ? long.toBigInt() : long;
+                } else
+                    object.appStartId = options.longs === String ? "0" : typeof BigInt !== "undefined" && options.longs === BigInt ? BigInt("0") : 0;
+                object.type = options.enums === String ? "MET_ADD" : 0;
+                object.model = null;
+            }
+            if (message.monotonicStampNs != null && Object.hasOwnProperty.call(message, "monotonicStampNs"))
+                if (typeof BigInt !== "undefined" && options.longs === BigInt)
+                    object.monotonicStampNs = typeof message.monotonicStampNs === "number" ? BigInt(message.monotonicStampNs) : $util.Long.fromBits(message.monotonicStampNs.low >>> 0, message.monotonicStampNs.high >>> 0, true).toBigInt();
+                else if (typeof message.monotonicStampNs === "number")
+                    object.monotonicStampNs = options.longs === String ? String(message.monotonicStampNs) : message.monotonicStampNs;
+                else
+                    object.monotonicStampNs = options.longs === String ? $util.Long.prototype.toString.call(message.monotonicStampNs) : options.longs === Number ? new $util.LongBits(message.monotonicStampNs.low >>> 0, message.monotonicStampNs.high >>> 0).toNumber(true) : message.monotonicStampNs;
+            if (message.localStampNs != null && Object.hasOwnProperty.call(message, "localStampNs"))
+                if (typeof BigInt !== "undefined" && options.longs === BigInt)
+                    object.localStampNs = typeof message.localStampNs === "number" ? BigInt(message.localStampNs) : $util.Long.fromBits(message.localStampNs.low >>> 0, message.localStampNs.high >>> 0, true).toBigInt();
+                else if (typeof message.localStampNs === "number")
+                    object.localStampNs = options.longs === String ? String(message.localStampNs) : message.localStampNs;
+                else
+                    object.localStampNs = options.longs === String ? $util.Long.prototype.toString.call(message.localStampNs) : options.longs === Number ? new $util.LongBits(message.localStampNs.low >>> 0, message.localStampNs.high >>> 0).toNumber(true) : message.localStampNs;
+            if (message.appStartId != null && Object.hasOwnProperty.call(message, "appStartId"))
+                if (typeof BigInt !== "undefined" && options.longs === BigInt)
+                    object.appStartId = typeof message.appStartId === "number" ? BigInt(message.appStartId) : $util.Long.fromBits(message.appStartId.low >>> 0, message.appStartId.high >>> 0, true).toBigInt();
+                else if (typeof message.appStartId === "number")
+                    object.appStartId = options.longs === String ? String(message.appStartId) : message.appStartId;
+                else
+                    object.appStartId = options.longs === String ? $util.Long.prototype.toString.call(message.appStartId) : options.longs === Number ? new $util.LongBits(message.appStartId.low >>> 0, message.appStartId.high >>> 0).toNumber(true) : message.appStartId;
+            if (message.type != null && Object.hasOwnProperty.call(message, "type"))
+                object.type = options.enums === String ? $root.kinematics.ModelEventType[message.type] === undefined ? message.type : $root.kinematics.ModelEventType[message.type] : message.type;
+            if (message.model != null && Object.hasOwnProperty.call(message, "model"))
+                object.model = $root.kinematics.Model.toObject(message.model, options, q + 1);
+            return object;
+        };
+
+        /**
+         * Converts this ModelEvent to JSON.
+         * @function toJSON
+         * @memberof kinematics.ModelEvent
+         * @instance
+         * @returns {Object.<string,*>} JSON object
+         */
+        ModelEvent.prototype.toJSON = function toJSON() {
+            return this.constructor.toObject(this, $protobuf.util.toJSONOptions);
+        };
+
+        /**
+         * Gets the default type url for ModelEvent
+         * @function getTypeUrl
+         * @memberof kinematics.ModelEvent
+         * @static
+         * @param {string} [typeUrlPrefix] your custom typeUrlPrefix(default "type.googleapis.com")
+         * @returns {string} The default type url
+         */
+        ModelEvent.getTypeUrl = function getTypeUrl(typeUrlPrefix) {
+            if (typeUrlPrefix === undefined) {
+                typeUrlPrefix = "type.googleapis.com";
+            }
+            return typeUrlPrefix + "/kinematics.ModelEvent";
+        };
+
+        return ModelEvent;
+    })();
+
+    return kinematics;
 })();
 
 export const st3215 = $root.st3215 = (() => {

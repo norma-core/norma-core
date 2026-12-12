@@ -265,7 +265,9 @@ export namespace drivers {
         QDT_DMESG_RX = 57,
         QDT_ARDUINO_NICLA_SENSE_ME_RX = 59,
         QDT_WIFI_LAMP_TX = 60,
-        QDT_WIFI_LAMP_RX = 61
+        QDT_WIFI_LAMP_RX = 61,
+        QDT_KINEMATICS_RESULTS = 62,
+        QDT_KINEMATICS_MODELS = 63
     }
 
     /** StationCommandType enum. */
@@ -278,7 +280,8 @@ export namespace drivers {
         STC_ARDUINO_NICLA_SENSE_ENV_COMMAND = 5,
         STC_PWM_OUTPUT_COMMAND = 6,
         STC_USB_VIDEO_COMMAND = 7,
-        STC_WIFI_LAMP_COMMAND = 8
+        STC_WIFI_LAMP_COMMAND = 8,
+        STC_KINEMATICS_COMMAND = 9
     }
 }
 
@@ -889,6 +892,750 @@ export namespace inference_tags {
 
         /**
          * Gets the default type url for Command
+         * @param [typeUrlPrefix] your custom typeUrlPrefix(default "type.googleapis.com")
+         * @returns The default type url
+         */
+        public static getTypeUrl(typeUrlPrefix?: string): string;
+    }
+}
+
+/** Namespace kinematics. */
+export namespace kinematics {
+
+    /** Avoid enum. */
+    enum Avoid {
+        A_DEFAULT = 0,
+        A_NONE = 1,
+        A_SELF = 2,
+        A_SELF_AND_TABLE = 3
+    }
+
+    /** Status enum. */
+    enum Status {
+        S_UNKNOWN = 0,
+        S_CONVERGED = 1,
+        S_COLLISION = 2,
+        S_NO_CONVERGENCE = 3,
+        S_NUMERIC_FAILURE = 4,
+        S_REJECTED = 5,
+        S_BUSY = 6
+    }
+
+    /** JointKind enum. */
+    enum JointKind {
+        JK_UNSUPPORTED = 0,
+        JK_FIXED = 1,
+        JK_REVOLUTE = 2,
+        JK_PRISMATIC = 3
+    }
+
+    /** Properties of a Command. */
+    interface ICommand {
+
+        /** Command modelId */
+        modelId?: (string|null);
+
+        /** Command positionM */
+        positionM?: (number[]|null);
+
+        /** Command quaternionXyzw */
+        quaternionXyzw?: (number[]|null);
+
+        /** Command seed */
+        seed?: (number[]|null);
+
+        /** Command start */
+        start?: (number[]|null);
+
+        /** Command avoid */
+        avoid?: (kinematics.Avoid|null);
+
+        /** Command toolOffsetM */
+        toolOffsetM?: (number[]|null);
+    }
+
+    /** Represents a Command. */
+    class Command implements ICommand {
+
+        /**
+         * Constructs a new Command.
+         * @param [properties] Properties to set
+         */
+        constructor(properties?: kinematics.ICommand);
+
+        /** Command modelId. */
+        public modelId: string;
+
+        /** Command positionM. */
+        public positionM: number[];
+
+        /** Command quaternionXyzw. */
+        public quaternionXyzw: number[];
+
+        /** Command seed. */
+        public seed: number[];
+
+        /** Command start. */
+        public start: number[];
+
+        /** Command avoid. */
+        public avoid: kinematics.Avoid;
+
+        /** Command toolOffsetM. */
+        public toolOffsetM: number[];
+
+        /**
+         * Creates a new Command instance using the specified properties.
+         * @param [properties] Properties to set
+         * @returns Command instance
+         */
+        public static create(properties?: kinematics.ICommand): kinematics.Command;
+
+        /**
+         * Encodes the specified Command message. Does not implicitly {@link kinematics.Command.verify|verify} messages.
+         * @param message Command message or plain object to encode
+         * @param [writer] Writer to encode to
+         * @returns Writer
+         */
+        public static encode(message: kinematics.ICommand, writer?: $protobuf.Writer): $protobuf.Writer;
+
+        /**
+         * Encodes the specified Command message, length delimited. Does not implicitly {@link kinematics.Command.verify|verify} messages.
+         * @param message Command message or plain object to encode
+         * @param [writer] Writer to encode to
+         * @returns Writer
+         */
+        public static encodeDelimited(message: kinematics.ICommand, writer?: $protobuf.Writer): $protobuf.Writer;
+
+        /**
+         * Decodes a Command message from the specified reader or buffer.
+         * @param reader Reader or buffer to decode from
+         * @param [length] Message length if known beforehand
+         * @returns Command
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        public static decode(reader: ($protobuf.Reader|Uint8Array), length?: number): kinematics.Command;
+
+        /**
+         * Decodes a Command message from the specified reader or buffer, length delimited.
+         * @param reader Reader or buffer to decode from
+         * @returns Command
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        public static decodeDelimited(reader: ($protobuf.Reader|Uint8Array)): kinematics.Command;
+
+        /**
+         * Verifies a Command message.
+         * @param message Plain object to verify
+         * @returns `null` if valid, otherwise the reason why it is not
+         */
+        public static verify(message: { [k: string]: any }): (string|null);
+
+        /**
+         * Creates a Command message from a plain object. Also converts values to their respective internal types.
+         * @param object Plain object
+         * @returns Command
+         */
+        public static fromObject(object: { [k: string]: any }): kinematics.Command;
+
+        /**
+         * Creates a plain object from a Command message. Also converts values to other types if specified.
+         * @param message Command
+         * @param [options] Conversion options
+         * @returns Plain object
+         */
+        public static toObject(message: kinematics.Command, options?: $protobuf.IConversionOptions): { [k: string]: any };
+
+        /**
+         * Converts this Command to JSON.
+         * @returns JSON object
+         */
+        public toJSON(): { [k: string]: any };
+
+        /**
+         * Gets the default type url for Command
+         * @param [typeUrlPrefix] your custom typeUrlPrefix(default "type.googleapis.com")
+         * @returns The default type url
+         */
+        public static getTypeUrl(typeUrlPrefix?: string): string;
+    }
+
+    /** Properties of a Result. */
+    interface IResult {
+
+        /** Result monotonicStampNs */
+        monotonicStampNs?: (Long|null);
+
+        /** Result localStampNs */
+        localStampNs?: (Long|null);
+
+        /** Result appStartId */
+        appStartId?: (Long|null);
+
+        /** Result commandId */
+        commandId?: (Uint8Array|null);
+
+        /** Result modelId */
+        modelId?: (string|null);
+
+        /** Result status */
+        status?: (kinematics.Status|null);
+
+        /** Result error */
+        error?: (string|null);
+
+        /** Result joints */
+        joints?: (number[]|null);
+
+        /** Result positionErrorM */
+        positionErrorM?: (number|null);
+
+        /** Result angleErrorRad */
+        angleErrorRad?: (number|null);
+
+        /** Result iterations */
+        iterations?: (number|null);
+
+        /** Result collisionChecked */
+        collisionChecked?: (boolean|null);
+
+        /** Result pathChecked */
+        pathChecked?: (boolean|null);
+
+        /** Result collision */
+        collision?: (string[]|null);
+
+        /** Result collisionAt */
+        collisionAt?: (number|null);
+    }
+
+    /** Represents a Result. */
+    class Result implements IResult {
+
+        /**
+         * Constructs a new Result.
+         * @param [properties] Properties to set
+         */
+        constructor(properties?: kinematics.IResult);
+
+        /** Result monotonicStampNs. */
+        public monotonicStampNs: Long;
+
+        /** Result localStampNs. */
+        public localStampNs: Long;
+
+        /** Result appStartId. */
+        public appStartId: Long;
+
+        /** Result commandId. */
+        public commandId: Uint8Array;
+
+        /** Result modelId. */
+        public modelId: string;
+
+        /** Result status. */
+        public status: kinematics.Status;
+
+        /** Result error. */
+        public error: string;
+
+        /** Result joints. */
+        public joints: number[];
+
+        /** Result positionErrorM. */
+        public positionErrorM?: (number|null);
+
+        /** Result angleErrorRad. */
+        public angleErrorRad?: (number|null);
+
+        /** Result iterations. */
+        public iterations: number;
+
+        /** Result collisionChecked. */
+        public collisionChecked: boolean;
+
+        /** Result pathChecked. */
+        public pathChecked: boolean;
+
+        /** Result collision. */
+        public collision: string[];
+
+        /** Result collisionAt. */
+        public collisionAt?: (number|null);
+
+        /**
+         * Creates a new Result instance using the specified properties.
+         * @param [properties] Properties to set
+         * @returns Result instance
+         */
+        public static create(properties?: kinematics.IResult): kinematics.Result;
+
+        /**
+         * Encodes the specified Result message. Does not implicitly {@link kinematics.Result.verify|verify} messages.
+         * @param message Result message or plain object to encode
+         * @param [writer] Writer to encode to
+         * @returns Writer
+         */
+        public static encode(message: kinematics.IResult, writer?: $protobuf.Writer): $protobuf.Writer;
+
+        /**
+         * Encodes the specified Result message, length delimited. Does not implicitly {@link kinematics.Result.verify|verify} messages.
+         * @param message Result message or plain object to encode
+         * @param [writer] Writer to encode to
+         * @returns Writer
+         */
+        public static encodeDelimited(message: kinematics.IResult, writer?: $protobuf.Writer): $protobuf.Writer;
+
+        /**
+         * Decodes a Result message from the specified reader or buffer.
+         * @param reader Reader or buffer to decode from
+         * @param [length] Message length if known beforehand
+         * @returns Result
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        public static decode(reader: ($protobuf.Reader|Uint8Array), length?: number): kinematics.Result;
+
+        /**
+         * Decodes a Result message from the specified reader or buffer, length delimited.
+         * @param reader Reader or buffer to decode from
+         * @returns Result
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        public static decodeDelimited(reader: ($protobuf.Reader|Uint8Array)): kinematics.Result;
+
+        /**
+         * Verifies a Result message.
+         * @param message Plain object to verify
+         * @returns `null` if valid, otherwise the reason why it is not
+         */
+        public static verify(message: { [k: string]: any }): (string|null);
+
+        /**
+         * Creates a Result message from a plain object. Also converts values to their respective internal types.
+         * @param object Plain object
+         * @returns Result
+         */
+        public static fromObject(object: { [k: string]: any }): kinematics.Result;
+
+        /**
+         * Creates a plain object from a Result message. Also converts values to other types if specified.
+         * @param message Result
+         * @param [options] Conversion options
+         * @returns Plain object
+         */
+        public static toObject(message: kinematics.Result, options?: $protobuf.IConversionOptions): { [k: string]: any };
+
+        /**
+         * Converts this Result to JSON.
+         * @returns JSON object
+         */
+        public toJSON(): { [k: string]: any };
+
+        /**
+         * Gets the default type url for Result
+         * @param [typeUrlPrefix] your custom typeUrlPrefix(default "type.googleapis.com")
+         * @returns The default type url
+         */
+        public static getTypeUrl(typeUrlPrefix?: string): string;
+    }
+
+    /** Properties of a Joint. */
+    interface IJoint {
+
+        /** Joint name */
+        name?: (string|null);
+
+        /** Joint kind */
+        kind?: (kinematics.JointKind|null);
+
+        /** Joint lower */
+        lower?: (number|null);
+
+        /** Joint upper */
+        upper?: (number|null);
+    }
+
+    /** Represents a Joint. */
+    class Joint implements IJoint {
+
+        /**
+         * Constructs a new Joint.
+         * @param [properties] Properties to set
+         */
+        constructor(properties?: kinematics.IJoint);
+
+        /** Joint name. */
+        public name: string;
+
+        /** Joint kind. */
+        public kind: kinematics.JointKind;
+
+        /** Joint lower. */
+        public lower: number;
+
+        /** Joint upper. */
+        public upper: number;
+
+        /**
+         * Creates a new Joint instance using the specified properties.
+         * @param [properties] Properties to set
+         * @returns Joint instance
+         */
+        public static create(properties?: kinematics.IJoint): kinematics.Joint;
+
+        /**
+         * Encodes the specified Joint message. Does not implicitly {@link kinematics.Joint.verify|verify} messages.
+         * @param message Joint message or plain object to encode
+         * @param [writer] Writer to encode to
+         * @returns Writer
+         */
+        public static encode(message: kinematics.IJoint, writer?: $protobuf.Writer): $protobuf.Writer;
+
+        /**
+         * Encodes the specified Joint message, length delimited. Does not implicitly {@link kinematics.Joint.verify|verify} messages.
+         * @param message Joint message or plain object to encode
+         * @param [writer] Writer to encode to
+         * @returns Writer
+         */
+        public static encodeDelimited(message: kinematics.IJoint, writer?: $protobuf.Writer): $protobuf.Writer;
+
+        /**
+         * Decodes a Joint message from the specified reader or buffer.
+         * @param reader Reader or buffer to decode from
+         * @param [length] Message length if known beforehand
+         * @returns Joint
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        public static decode(reader: ($protobuf.Reader|Uint8Array), length?: number): kinematics.Joint;
+
+        /**
+         * Decodes a Joint message from the specified reader or buffer, length delimited.
+         * @param reader Reader or buffer to decode from
+         * @returns Joint
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        public static decodeDelimited(reader: ($protobuf.Reader|Uint8Array)): kinematics.Joint;
+
+        /**
+         * Verifies a Joint message.
+         * @param message Plain object to verify
+         * @returns `null` if valid, otherwise the reason why it is not
+         */
+        public static verify(message: { [k: string]: any }): (string|null);
+
+        /**
+         * Creates a Joint message from a plain object. Also converts values to their respective internal types.
+         * @param object Plain object
+         * @returns Joint
+         */
+        public static fromObject(object: { [k: string]: any }): kinematics.Joint;
+
+        /**
+         * Creates a plain object from a Joint message. Also converts values to other types if specified.
+         * @param message Joint
+         * @param [options] Conversion options
+         * @returns Plain object
+         */
+        public static toObject(message: kinematics.Joint, options?: $protobuf.IConversionOptions): { [k: string]: any };
+
+        /**
+         * Converts this Joint to JSON.
+         * @returns JSON object
+         */
+        public toJSON(): { [k: string]: any };
+
+        /**
+         * Gets the default type url for Joint
+         * @param [typeUrlPrefix] your custom typeUrlPrefix(default "type.googleapis.com")
+         * @returns The default type url
+         */
+        public static getTypeUrl(typeUrlPrefix?: string): string;
+    }
+
+    /** Properties of a Model. */
+    interface IModel {
+
+        /** Model id */
+        id?: (string|null);
+
+        /** Model name */
+        name?: (string|null);
+
+        /** Model baseLink */
+        baseLink?: (string|null);
+
+        /** Model tipLink */
+        tipLink?: (string|null);
+
+        /** Model collisionChecked */
+        collisionChecked?: (boolean|null);
+
+        /** Model joints */
+        joints?: (kinematics.IJoint[]|null);
+
+        /** Model urdf */
+        urdf?: (string|null);
+
+        /** Model tipPointM */
+        tipPointM?: (number[]|null);
+
+        /** Model comment */
+        comment?: (string|null);
+
+        /** Model webPath */
+        webPath?: (string|null);
+
+        /** Model collisionWebPath */
+        collisionWebPath?: (string|null);
+    }
+
+    /** Represents a Model. */
+    class Model implements IModel {
+
+        /**
+         * Constructs a new Model.
+         * @param [properties] Properties to set
+         */
+        constructor(properties?: kinematics.IModel);
+
+        /** Model id. */
+        public id: string;
+
+        /** Model name. */
+        public name: string;
+
+        /** Model baseLink. */
+        public baseLink: string;
+
+        /** Model tipLink. */
+        public tipLink: string;
+
+        /** Model collisionChecked. */
+        public collisionChecked: boolean;
+
+        /** Model joints. */
+        public joints: kinematics.IJoint[];
+
+        /** Model urdf. */
+        public urdf: string;
+
+        /** Model tipPointM. */
+        public tipPointM: number[];
+
+        /** Model comment. */
+        public comment: string;
+
+        /** Model webPath. */
+        public webPath: string;
+
+        /** Model collisionWebPath. */
+        public collisionWebPath: string;
+
+        /**
+         * Creates a new Model instance using the specified properties.
+         * @param [properties] Properties to set
+         * @returns Model instance
+         */
+        public static create(properties?: kinematics.IModel): kinematics.Model;
+
+        /**
+         * Encodes the specified Model message. Does not implicitly {@link kinematics.Model.verify|verify} messages.
+         * @param message Model message or plain object to encode
+         * @param [writer] Writer to encode to
+         * @returns Writer
+         */
+        public static encode(message: kinematics.IModel, writer?: $protobuf.Writer): $protobuf.Writer;
+
+        /**
+         * Encodes the specified Model message, length delimited. Does not implicitly {@link kinematics.Model.verify|verify} messages.
+         * @param message Model message or plain object to encode
+         * @param [writer] Writer to encode to
+         * @returns Writer
+         */
+        public static encodeDelimited(message: kinematics.IModel, writer?: $protobuf.Writer): $protobuf.Writer;
+
+        /**
+         * Decodes a Model message from the specified reader or buffer.
+         * @param reader Reader or buffer to decode from
+         * @param [length] Message length if known beforehand
+         * @returns Model
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        public static decode(reader: ($protobuf.Reader|Uint8Array), length?: number): kinematics.Model;
+
+        /**
+         * Decodes a Model message from the specified reader or buffer, length delimited.
+         * @param reader Reader or buffer to decode from
+         * @returns Model
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        public static decodeDelimited(reader: ($protobuf.Reader|Uint8Array)): kinematics.Model;
+
+        /**
+         * Verifies a Model message.
+         * @param message Plain object to verify
+         * @returns `null` if valid, otherwise the reason why it is not
+         */
+        public static verify(message: { [k: string]: any }): (string|null);
+
+        /**
+         * Creates a Model message from a plain object. Also converts values to their respective internal types.
+         * @param object Plain object
+         * @returns Model
+         */
+        public static fromObject(object: { [k: string]: any }): kinematics.Model;
+
+        /**
+         * Creates a plain object from a Model message. Also converts values to other types if specified.
+         * @param message Model
+         * @param [options] Conversion options
+         * @returns Plain object
+         */
+        public static toObject(message: kinematics.Model, options?: $protobuf.IConversionOptions): { [k: string]: any };
+
+        /**
+         * Converts this Model to JSON.
+         * @returns JSON object
+         */
+        public toJSON(): { [k: string]: any };
+
+        /**
+         * Gets the default type url for Model
+         * @param [typeUrlPrefix] your custom typeUrlPrefix(default "type.googleapis.com")
+         * @returns The default type url
+         */
+        public static getTypeUrl(typeUrlPrefix?: string): string;
+    }
+
+    /** ModelEventType enum. */
+    enum ModelEventType {
+        MET_ADD = 0,
+        MET_REMOVE = 1
+    }
+
+    /** Properties of a ModelEvent. */
+    interface IModelEvent {
+
+        /** ModelEvent monotonicStampNs */
+        monotonicStampNs?: (Long|null);
+
+        /** ModelEvent localStampNs */
+        localStampNs?: (Long|null);
+
+        /** ModelEvent appStartId */
+        appStartId?: (Long|null);
+
+        /** ModelEvent type */
+        type?: (kinematics.ModelEventType|null);
+
+        /** ModelEvent model */
+        model?: (kinematics.IModel|null);
+    }
+
+    /** Represents a ModelEvent. */
+    class ModelEvent implements IModelEvent {
+
+        /**
+         * Constructs a new ModelEvent.
+         * @param [properties] Properties to set
+         */
+        constructor(properties?: kinematics.IModelEvent);
+
+        /** ModelEvent monotonicStampNs. */
+        public monotonicStampNs: Long;
+
+        /** ModelEvent localStampNs. */
+        public localStampNs: Long;
+
+        /** ModelEvent appStartId. */
+        public appStartId: Long;
+
+        /** ModelEvent type. */
+        public type: kinematics.ModelEventType;
+
+        /** ModelEvent model. */
+        public model?: (kinematics.IModel|null);
+
+        /**
+         * Creates a new ModelEvent instance using the specified properties.
+         * @param [properties] Properties to set
+         * @returns ModelEvent instance
+         */
+        public static create(properties?: kinematics.IModelEvent): kinematics.ModelEvent;
+
+        /**
+         * Encodes the specified ModelEvent message. Does not implicitly {@link kinematics.ModelEvent.verify|verify} messages.
+         * @param message ModelEvent message or plain object to encode
+         * @param [writer] Writer to encode to
+         * @returns Writer
+         */
+        public static encode(message: kinematics.IModelEvent, writer?: $protobuf.Writer): $protobuf.Writer;
+
+        /**
+         * Encodes the specified ModelEvent message, length delimited. Does not implicitly {@link kinematics.ModelEvent.verify|verify} messages.
+         * @param message ModelEvent message or plain object to encode
+         * @param [writer] Writer to encode to
+         * @returns Writer
+         */
+        public static encodeDelimited(message: kinematics.IModelEvent, writer?: $protobuf.Writer): $protobuf.Writer;
+
+        /**
+         * Decodes a ModelEvent message from the specified reader or buffer.
+         * @param reader Reader or buffer to decode from
+         * @param [length] Message length if known beforehand
+         * @returns ModelEvent
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        public static decode(reader: ($protobuf.Reader|Uint8Array), length?: number): kinematics.ModelEvent;
+
+        /**
+         * Decodes a ModelEvent message from the specified reader or buffer, length delimited.
+         * @param reader Reader or buffer to decode from
+         * @returns ModelEvent
+         * @throws {Error} If the payload is not a reader or valid buffer
+         * @throws {$protobuf.util.ProtocolError} If required fields are missing
+         */
+        public static decodeDelimited(reader: ($protobuf.Reader|Uint8Array)): kinematics.ModelEvent;
+
+        /**
+         * Verifies a ModelEvent message.
+         * @param message Plain object to verify
+         * @returns `null` if valid, otherwise the reason why it is not
+         */
+        public static verify(message: { [k: string]: any }): (string|null);
+
+        /**
+         * Creates a ModelEvent message from a plain object. Also converts values to their respective internal types.
+         * @param object Plain object
+         * @returns ModelEvent
+         */
+        public static fromObject(object: { [k: string]: any }): kinematics.ModelEvent;
+
+        /**
+         * Creates a plain object from a ModelEvent message. Also converts values to other types if specified.
+         * @param message ModelEvent
+         * @param [options] Conversion options
+         * @returns Plain object
+         */
+        public static toObject(message: kinematics.ModelEvent, options?: $protobuf.IConversionOptions): { [k: string]: any };
+
+        /**
+         * Converts this ModelEvent to JSON.
+         * @returns JSON object
+         */
+        public toJSON(): { [k: string]: any };
+
+        /**
+         * Gets the default type url for ModelEvent
          * @param [typeUrlPrefix] your custom typeUrlPrefix(default "type.googleapis.com")
          * @returns The default type url
          */

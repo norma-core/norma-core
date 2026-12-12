@@ -316,6 +316,26 @@ export const METHODS = {
       'The driver answers every command by `command_id` on `usbvideo/rx` (`ET_COMMAND_SUCCESS`, `ET_COMMAND_REJECTED`, or `ET_COMMAND_FAILED`). The console waits up to 12 s on `usbvideo/rx` without reading video frames and returns the station\'s answer (`capturing`, `format`, `asAsked`, `frame`, `waited`, and a receipt), or reports the station\'s rejection/failure reason. ' +
       'Refused, with nothing sent, where the station has no `usbvideo/rx` queue, the camera offers no such format, the camera is not one the station\'s usbvideo driver records, it is disconnected, or it is disabled already and "none" is asked',
   },
+  'kinematics.models': {
+    params: 'nothing; the site travels beside the call',
+    what:
+      'the models the site\'s station solves inverse kinematics for: each by its id, with its joints by name in the order of its description and the range of each (degrees for one that turns, metres for one that slides), the link that is its tip, the point of that link a place is for (`tipPoint`, with the station\'s words on what it is and how the link\'s axes lie, `comment`: a lamp\'s is the centre of its light), where the station\'s web interface serves its description (`webPath`), and whether the station has shapes to check it against itself and its table (`collisionChecked`). ' +
+      'A model is a robot\'s description as the station holds it, not a robot of the bench: the one that is a robot there has its joints\' names. A station without the solver has none',
+  },
+  'kinematics.solve': {
+    params:
+      '{ "model": "elrobot-follower", "x": 0.05, "y": 0.2, "z": 0.1, "robot"?: "Arm" } or { "model", "x", "y", "z", "quaternion"?: [x, y, z, w], "fromDeg"?: { every joint by name: degrees }, "avoid"?: "none" | "self" | "self-and-table", "toolX"?, "toolY"?, "toolZ"? }. ' +
+      '"x", "y", "z": where the model\'s point goes (kinematics.models says what it is), in metres in the frame of the model\'s base link as its description has it, which is the robot\'s own frame and not the bench\'s. "quaternion": how the tip link is turned there; left out, the place alone is solved for, which reaches more. ' +
+      '"toolX", "toolY", "toolZ": a step from the model\'s point, in the tip link\'s frame, to a point that goes to the place in its stead, as the tips of a gripper\'s jaws. ' +
+      'The pose it starts from, said once: "robot", one of the site\'s robots as it stands now, its joints taken by the model\'s names; or "fromDeg". "avoid": left out, everything the station has shapes for',
+    what:
+      'asks the site\'s station for the joints that put a model\'s tip at a place, and moves nothing. The station solves, with its own solver; the console only asks and says what it answered. ' +
+      'It is a question, written to the station\'s command queue for its solver alone, so it does not stand behind Motion; it is not a change, and has no receipt. ' +
+      'For a model the station has shapes for, it answers only joints at which the robot touches neither itself nor its table; with a pose to start from, the whole motion from that pose is checked too (`pathChecked`), as the one where all joints move in proportion, each the same part of its way at every moment. Without a pose only the joints at the end are checked, and not the way there. For a model without shapes no collision is checked, and a pose given is only where the search starts. ' +
+      'The check knows the robot and its table, and nothing else on the bench: not what stands there, what is held, or a cable. ' +
+      'The answer says its `status`: "converged", with the joints in the model\'s order (`joints`) and by name in degrees (`toDeg`, which servos.plan takes as a pose), how near the tip comes (`positionErrorM`, within 3 mm; `angleErrorRad`, within 2 degrees) and what was checked; "collision", with the two parts that would touch (`collision`) and how far along the motion (`collisionAt`, 0 to 1); or "no-convergence", which does not show the place is out of reach. ' +
+      'Refused, with why, where the station has no solver or no such model, what is asked is malformed or outside a joint\'s range, the robot named has not the model\'s joints, the station rejected the command or had too many waiting, or it recorded no result in 10 s',
+  },
   'dogzilla.list': {
     params: `{ "dogzilla"?: one of the site's DOGZILLAs, by its label on the screen ("DOGZILLA Lite") or its key ("dogzilla:…"), ${DETAIL_WORDS} }; the site travels beside the call, and every site is listed where none is named`,
     what:

@@ -33,10 +33,14 @@ pub mod station_proto {
     pub mod inference_tags {
         include!("proto/inference_tags.rs");
     }
+    pub mod kinematics {
+        include!("proto/kinematics.rs");
+    }
 }
 
 mod cloud;
 mod inference;
+mod kinematics;
 mod queues;
 mod size;
 mod tags;
@@ -407,6 +411,8 @@ fn queue_rules() -> &'static [QueueRule] {
         ("*/*/inference", Active, Raw, false, false),
         ("*/system/rx", Active, Zstd, true, false),
         ("*/st3215/meta", Active, Zstd, true, false),
+        // One record holds every built-in URDF.
+        ("*/kinematics/models", Active, Zstd, true, false),
         // Streams.
         ("*/st3215/rx", Active, Zstd, true, false),
         ("*/st3215/tx", Active, Zstd, true, false),
@@ -417,6 +423,7 @@ fn queue_rules() -> &'static [QueueRule] {
         ("*/pwm-output/rx", Active, Zstd, true, false),
         ("*/pwm-output/tx", Active, Zstd, true, false),
         ("*/commands", Active, Zstd, true, false),
+        ("*/kinematics/results", Active, Zstd, true, false),
         // 1 Hz sensors.
         ("*/arduino-nicla-sense-env/rx", Active, Zstd, true, false),
         ("*/ina226/*/rx", Active, Zstd, true, false),
@@ -1368,6 +1375,9 @@ async fn start_station(
 
     tags::start(station.normfs.clone()).await?;
 
+    kinematics::start(&station.normfs, station.engine.as_ref()).await?;
+    log::info!("Kinematics queues started");
+
     let inference =
         inference::Inference::start(station.normfs.clone(), station.engine.snapshot_gate.clone())
             .await;
@@ -1695,6 +1705,7 @@ mod tests {
             "/inst123/dmesg/rx",
             "/inst123/system/rx",
             "/inst123/st3215/meta",
+            "/inst123/kinematics/models",
             "/inst123/inference-states",
             "/inst123/inference/normvla",
             "/inst123/inference/mirroring",
@@ -1710,6 +1721,7 @@ mod tests {
             "/inst123/pwm-output/rx",
             "/inst123/pwm-output/tx",
             "/inst123/commands",
+            "/inst123/kinematics/results",
             "/inst123/arduino-nicla-sense-env/rx",
             "/inst123/ina226/i2c-1-0x40/rx",
             "/inst123/airgradient-open-air-o-1pst/usb-1-2/rx",

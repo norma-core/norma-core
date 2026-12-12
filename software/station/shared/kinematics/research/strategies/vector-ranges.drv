@@ -1,0 +1,7 @@
+(* Instantiate existing IEEE representability and square-root rules.
+   No axioms or goal/hypothesis changes. *)
+import "gappa.drv"
+theory ieee_float.GenericFloat
+  meta "instantiate:auto" prop sqrt_finite
+  meta "instantiate:auto" prop Round_to_real
+end

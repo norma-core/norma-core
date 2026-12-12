@@ -38,6 +38,7 @@ src/
   camera.ts       a video camera's frames followed live and decoded
   live.ts         follows the newest inference state
   history.ts      samples recorded frames, finds the oldest still stored
+  kinematics.ts   a station's inverse kinematics: its models, and one solve asked over its queues
   client.ts       StationClient: owns all of the above and reconnects
   url.ts          what people type for a station → WebSocket URL
   ids.ts          entry ids: bigint, bytes, the two wire forms
@@ -135,6 +136,16 @@ test/
   of two stamps is signed (`toSigned()` before subtracting): a station's
   clock may stand behind the client's, and `Long` subtracts unsigned counts
   unsigned.
+
+- A station's inverse kinematics is asked over three queues
+  (`kinematics.ts`): a command with an id on `commands`, its one result with
+  that id on `kinematics/results`, and the models as a log of additions and
+  removals on `kinematics/models`, read from its first entry. A result of any
+  status is an answer; only a station that could not be asked, or wrote
+  nothing in time, is a failure. An empty results queue is where a station
+  that has solved nothing stands, not an error. `kinematics.live.test.ts`,
+  with `COCKPIT_LIVE_STATION`, is where the queue names and the station's own
+  answers are seen; it writes solve commands, which move nothing.
 
 ## Testing
 

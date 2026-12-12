@@ -1,0 +1,62 @@
+{
+  "scope": "Conservative projection arithmetic and convex support vertex selection for the experimental C candidate.",
+  "proof_check": "check_projection_arithmetic.py",
+  "wp": {
+    "version": "32.1",
+    "model": "Typed+float",
+    "wp_rte": true,
+    "memory_model_checked": true,
+    "initialization_checks": true,
+    "unsigned_overflow_checks": true,
+    "nonfinite_checks": true,
+    "function_property_filter": null
+  },
+  "proved_lemmas": [
+    "projection_dot_size",
+    "projection_magnitude_scale",
+    "projection_signed_sum_size"
+  ],
+  "function_obligations": {
+    "nc_upper_add": 12,
+    "nc_upper_mul": 13,
+    "nc_dot": 34,
+    "projection_add_upper": 39,
+    "projection_dot_error": 68,
+    "projection_dot_upper": 29,
+    "extend_support_prefix": 2,
+    "convex_support_index": 89
+  },
+  "source_sha256": {
+    "candidate/src/nc_collision.c": "e748da981b002472d4e7bdd2ea1fe0d847a4bfcb92144e9b4a195ce0fa8ae4c7",
+    "candidate/src/nc_math.c": "81b415d88895a0bca535a2c211c47c9d3986fb2f5f422b00abb64d36c40b92f0",
+    "candidate/src/nc_internal.h": "578de8d9c12f23c61de27c197ffb0d9e09e6990db59470a132394af573aa97f9",
+    "candidate/src/nc_acceptance.c": "e40b6c85610abbfa18983f93a596f0c3097e09281f8927af44bacf308e5222cb",
+    "candidate/src/nc_libm.h": "c61d0396ab2a1b243e516dbbaa8c53efbfc8e049c462a0c9ecad8ca89d8ee04f",
+    "check_projection_arithmetic.py": "e0e1ed39ab14203e4ae940663a5d1b15801cb4fa2356ade984c2d64c1af0e317",
+    "strategies/convex-support.c": "a8c3452de36a521cc151d47479a7bbecc8603cbe7e8359deb9435d05ff2bd747"
+  },
+  "external_assumptions": [
+    "Stock Frama-C binary64 and fabs models",
+    "Round-to-nearest ties-to-even and contraction disabled",
+    "Callers establish the initialization, memory and operand bounds"
+  ],
+  "benchmark_binary_sha256": "8e74298cdb2eb98a5a3940cdba642160dec033142b47c0ce2f07b895e0139788",
+  "native_tests_passed": true,
+  "asan_ubsan_tests_passed": true,
+  "shape_projection_caller_proof_complete": false,
+  "full_core_proof_complete": false,
+  "dot_execution_contract": {
+    "rounding": "binary64 round to nearest, ties to even",
+    "association": "sum the first two rounded products, then add the third rounded product",
+    "wrong_component_negative_control_rejected": true,
+    "runtime_binary_identical": true
+  },
+  "convex_support_contract": {
+    "requires_validated_vertices": true,
+    "proves_maximum_rounded_dot_score": true,
+    "minimum_score_negative_control_rejected": true,
+    "arm64_emulated_tests_passed": true,
+    "measured_build_binary_identical": true,
+    "non_lto_o3_binary_identical": false
+  }
+}

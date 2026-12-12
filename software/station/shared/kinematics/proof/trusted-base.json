@@ -1,0 +1,611 @@
+{
+  "status": "incomplete_audit",
+  "proof_model": "Frama-C/WP Typed+float with IEEE finite-value rounding/range obligations, not Typed+real. This does not establish complete IEEE bit-pattern/signed-zero semantics; see signed_zero_model_limitation.",
+  "supported_verification_environment": {
+    "frama_c": "32.1 Germanium",
+    "why3": "1.8.2",
+    "alt_ergo": "2.6.3",
+    "z3": "4.16.0",
+    "gappa": "1.8.3",
+    "lean": "4.36.0",
+    "mathlib": "fc4f59e577feb1a4956671bc04ac18aaaf8cd842"
+  },
+  "caller_obligations": [
+    "Input objects have the declared readable extents, valid lifetimes and initialized active fields.",
+    "Public solver/scene/path mutable workspace/result objects do not overlap each other or any input. Internal vector/composition helpers permit only the aliases specified in their individual contracts.",
+    "No concurrent mutation of models, targets, geometry, pair lists or caller workspaces during a query.",
+    "IEEE binary64 arithmetic, round-to-nearest ties-to-even, gradual underflow, no FTZ/DAZ, no fast-math or reassociation; floating contraction disabled.",
+    "The scene pair list is complete for the caller's intended collision restrictions; an empty list explicitly requests no restrictions.",
+    "nc_norm input storage is disjoint from the thread-local errno object, made explicit as a WP libc memory-model precondition.",
+    "nc_pose_error_bound model, q, target, actual and output storage is disjoint from thread-local errno, matching all generated WP memory hypotheses. Its two outputs are disjoint from each other and all inputs; read-only inputs may alias each other. Only count, active origin/kind/q fields, tip, target and actual fields need initialization for this routine.",
+    "Default non-trapping floating-point exception handling. Arithmetic/libm may change sticky floating-point status flags; no preservation of those flags is claimed by the C memory-frame proofs."
+  ],
+  "external_assumptions": [
+    {
+      "component": "Frama-C front end, WP memory/IEEE models, Why3 translation, Qed and external provers",
+      "role": "Trusted proof toolchain",
+      "audit": "Model selection and generated obligation verdicts checked; no independent proof-kernel replay yet."
+    },
+    {
+      "component": "isfinite and fabs",
+      "role": "Exact IEEE classification and absolute value used in the strict foundation proof",
+      "audit": "Frama-C libc contracts used. Generated default termination clauses are external assumptions, not proofs of libc implementations."
+    },
+    {
+      "component": "sin, cos/sincos, atan2, tan, fmin, fmax, fmod, ceil, round",
+      "role": "System libm numerical primitives",
+      "audit": "Pose-bound acceptance conditionally assumes absolute sin/cos/sincos error <=1e-14 for |q|<=1e6; this is not a universal C/libm guarantee. Native glibc 2.43 sampling covers 22024 outputs, but exhaustive platform qualification and ARM64/musl source/error audit remain open. atan2/tan influence search but are excluded from final pose certification.",
+      "sources": [
+        "https://sourceware.org/glibc/manual/latest/html_node/Errors-in-Math-Functions.html",
+        "https://sourceware.org/pipermail/libc-alpha/2026-November/182212.html"
+      ],
+      "modern_work_note": "The November 2026 CORE-MATH sincos mailing-list patch is a proposal, not evidence that the tested runtime contains it or that a universal libm guarantee exists.",
+      "explicit_model": "src/nc_libm.h explicitly assumes deterministic outputs for a fixed qualified runtime/RNE environment, finite range [-1,1], absolute sin/cos error <=1e-14 for |q|<=1e6, termination/no-exit and a pure qualified-domain frame. Compiler-combined sincos must satisfy the same applicable model. Sampling and dependency controls do not establish exhaustive/platform qualification.",
+      "controls": "target/ik-c/libm-model-proof.json verifies that the two 1e-14 claims prove only with their external premise; removing it or demanding 1e-16 does not prove. Four uninterpreted real parameters, no logic axioms and no replacement of our implementation. These controls do not qualify libm.",
+      "sincos_note": "Compiler-combined sincos is included in the applicable target-output/accuracy qualification; no universal bitwise equality with separate sin/cos implementations is assumed."
+    },
+    {
+      "component": "C compiler, linker and target ABI",
+      "role": "Preserve the verified execution model",
+      "audit": "Native GCC/Clang regression tests and 64-bit ABI assertions; source-to-binary compiler correctness is trusted. Zig 0.16.0 ARM64/musl static binary passed tests/ABI under QEMU 10.2.2, with separately hashed object stack reports. Native ARM64/glibc CI remains unexecuted."
+    },
+    {
+      "component": "libc/libm/loader resource use",
+      "role": "Outside the compiled C core's stack/allocation symbol audit",
+      "audit": "Core stack bound excludes external-library and loader stack; no whole-process allocation-free claim."
+    },
+    {
+      "component": "sqrt",
+      "role": "Correctly rounded IEEE binary64 square root under RNE, finite nonnegative input; external library termination is trusted.",
+      "audit": "The norm proof uses Frama-C libc sqrt and Why3 ieee_float.GenericFloat.sqrt_finite, instantiated by gappa_ieee.drv. This is the existing IEEE library model, not a new axiom for our implementation. Glibc documents sqrt among the IEEE-specified exceptions to its approximate accuracy policy. Target runtime/rounding behavior remains part of the platform assumption.",
+      "source": "https://sourceware.org/glibc/manual/latest/html_node/Errors-in-Math-Functions.html",
+      "platform_note": "ARM64 QEMU tests use Zig-bundled musl. Correctly rounded sqrt remains an explicit external-runtime assumption; these tests are not a proof of musl/libm."
+    },
+    {
+      "component": "Lean kernel and foundational axioms; pinned Lean/mathlib proof-time toolchain",
+      "role": "Check exact mathematical rotation lemmas, separately from executed IEEE C arithmetic.",
+      "audit": "All 70 theorem dependencies audited: only propext, Classical.choice and Quot.sound; the gate rejects changes to that allowed set. --trust=0 checks imported constants, and negative controls reject false arithmetic, unfinished proofs and extra axioms. Official compiler binaries and mathlib cache/source correspondence remain trusted toolchain inputs.",
+      "provenance": "proof/math/toolchain.json pins Lean source/version and Linux archive SHA256 plus mathlib commit. The gate checks clean tracked dependency sources and every lake-manifest commit before and after the proof.",
+      "runtime_scope": "Proof-time only; no Station runtime dependencies or binary changes.",
+      "limitation": "Formal composition into complete WP solver/FK acceptance remains incomplete."
+    },
+    {
+      "component": "fmin",
+      "role": "Finite-input minimum used by the solver's step box and damping update",
+      "contract": "src/nc_libm.h: for finite x and y, terminates, assigns only its result, returns a finite value equal to x or y and no greater than either. Either sign of an equal zero is allowed.",
+      "audit": "The same assumption as the existing fmax contract. Not a proof of any libm implementation."
+    },
+    {
+      "component": "tan",
+      "role": "Coefficient of the rotation-error Jacobian in linearize",
+      "contract": "src/nc_libm.h: for finite x with |x| <= 1e6, terminates and assigns only its result. No value, range or accuracy is assumed. Under Frama-C the call is renamed nc_libm_tan by a macro, so that this contract is not merged with the libc one, which allows errno to change and promises a finite result.",
+      "audit": "linearize checks at run time that the result is finite and at least theta/4 in magnitude, and otherwise uses the small-angle coefficient, so no tan accuracy fact enters the proof. Not a proof of any libm implementation."
+    }
+  ],
+  "numerical_error_bounds": {
+    "solver_acceptance": "CANDIDATE, NOT FULLY PROVED: local joint motion and one rigid-composition step are now covered conditionally, in addition to earlier input-rotation/chord/budget components. Full FK/solver integration and platform libm qualification remain open.",
+    "support_and_separation": "Not yet proved; current GJK epsilon is heuristic",
+    "continuous_path": "No certificate yet; sampled clearance with nonempty collision pairs returns INDETERMINATE",
+    "dot": {
+      "domain": "Each initialized input component is finite and has absolute value <= 1e30.",
+      "bound": "abs(result - sum(a[i]*b[i])) <= 4e-16 * sum(abs(a[i]*b[i])) + 1e-322",
+      "arithmetic": "The expression on the right and exact reference on the left are real arithmetic on the represented input values; executed products/additions remain IEEE RNE including gradual underflow.",
+      "evidence": "target/ik-c/foundation-proof.json and source-matched foundation-proof.meta.json"
+    },
+    "cross": {
+      "domain": "Finite initialized input components bounded by 1e30; output may alias either input.",
+      "bound": "For each component ab-cd: abs(result - (ab-cd)) <= 3e-16*(abs(ab)+abs(cd)) + 1e-322, using the pre-call inputs.",
+      "evidence": "difference_of_products and nc_cross obligations in the strict foundation proof"
+    },
+    "norm": {
+      "domain": "Finite initialized vector components bounded by 1e30, RNE, gradual underflow, correctly rounded sqrt.",
+      "bound": "abs(result^2 - sum(a[i]^2)) <= 1e-15 * sum(a[i]^2) + 1e-321; 0 <= result <= 2e30 and result is finite.",
+      "evidence": "nc_norm obligations in the strict foundation proof; numerical tests use exact rational squared values"
+    },
+    "rotation": {
+      "domain": "Initialized finite rotation-matrix and vector components bounded in magnitude by 1e30. Output may overlap the input vector, including partially, but must be disjoint from the pose object.",
+      "bound": "Each component has abs(result - exact row dot input) <= 4e-16 * sum(abs(row[i]*input[i])) + 1e-322; result is finite and bounded by 3.1e60. Inputs are referenced at function entry.",
+      "evidence": "nc_rotate in strict foundation proof; exact-rational rotation and overlap tests in numeric-check.json"
+    },
+    "pose_validation": {
+      "accepted_guarantees": "All rotation entries finite and within [-2,2]; translation finite and within [-1e6,1e6]; every exact row inner product differs from its identity-matrix entry by <=1.00000001e-6; exact determinant strictly positive.",
+      "determinant_bound": "For entries bounded by 2, the executed IEEE determinant differs from the exact represented-matrix determinant by at most 1e-13. Acceptance requires the computed determinant to exceed 1e-12.",
+      "classification_scope": "The contract proves guarantees of a successful validation. It is not a converse claiming every matrix satisfying the widened real error bound must be accepted. Differential and required-positive tests guard against over-rejection.",
+      "evidence": "row_pair_valid, rotation_determinant and nc_pose_valid strict obligations; 12000 exact-rational pose fixtures"
+    },
+    "model_validation": {
+      "accepted_guarantees": "Count is in 1..16; tip and all active origins meet pose-quality guarantees; active axes are finite, bounded by 2, and their exact squared norm differs from one by <=1.00000001e-6; active limits are finite, ordered and within [-1e6,1e6]; kinds are revolute or prismatic.",
+      "caller_initialization": "Count must be initialized; for a supported count the tip and active joints including axis-array elements must be initialized. Inactive capacity is not inspected.",
+      "evidence": "joint_valid and nc_model_valid strict obligations; 3000 model-classification fixtures with poisoned inactive capacity"
+    },
+    "composition": {
+      "domain": "Each initialized input rotation/translation component is finite and has absolute value <= 1e30. Output may alias either or both poses; every operand/result is captured before writes.",
+      "rotation_bound": "For each rotation entry: abs(result - exact row/column product) <= 4e-16*sum(abs(products))+1e-322.",
+      "translation_bound": "For each translation entry: abs(result - (offset + exact row dot position)) <= 5e-16*(abs(offset)+sum(abs(products)))+1e-322. Offset-first IEEE evaluation order is preserved.",
+      "definedness": "Every output field is initialized, finite and bounded in magnitude by 3.1e60. compose_entry and nc_compose are both included in the strict gate.",
+      "evidence": "Source-matched foundation-proof.json/.meta.json; 30072 exact-rational components and 5373 alias cases, including extreme finite values, subnormals and signed zeros."
+    },
+    "axis_normalization": {
+      "domain": "Initialized finite near-unit axis: each component in [-2,2], exact squared length in [0.999998,1.000002]. Separate initialized input/readable storage and writable output; neither aliases errno.",
+      "bound": "Each computed normalized component differs from axis[i]/sqrt(exact sum of squares) by at most 4e-15. All outputs are initialized and finite; input direction error no longer scales joint travel.",
+      "proof": "nc_normalize_axis included in the strict source-matched WP gate, with IEEE operations, sqrt model and all RTE/initialization obligations.",
+      "limits": "This is a local component bound, not a proof of FK or solver acceptance. Accumulated transform and libm errors are not yet certified."
+    },
+    "upward_arithmetic": {
+      "domain": "Nonnegative finite add/multiply inputs <=1e30; initialized norm components in [-1e12,1e12], separate from errno; RNE and gradual underflow.",
+      "add_mul": "Executed result is >= the exact real sum/product and <= exact*(1+1e-14)+1e-299. Multiplication additionally proves result>=exact product+1e-301, exposing an absolute underflow allowance. All operations remain finite within declared result ranges.",
+      "norm": "Result >=0 and result^2 >= exact sum of component squares; nc_norm rounding allowance is expanded with an explicitly proved positive margin. Also result <= sum(abs(input components))*(1+1e-12)+2e-150; this upper bound supports bounded composition of norm calls.",
+      "translation": "L1 bound >= sum(abs(represented translation components)), finite <=3.1e6 for validated translation components.",
+      "proof": "nc_upper_add, nc_upper_mul, upper_norm_margin, nc_upper_norm and translation_bound included in current strict subset gate with IEEE operations, memory model, RTE and initialization."
+    },
+    "candidate_pose_propagation": {
+      "status": "Gram-entry/scalar recurrence and budget execution contracts proved by WP; input-rotation geometry and chord-to-principal-angle bounds proved in Lean, with the executed angle polynomial/branches checked by WP. Ideal rigid-FK propagation and full solver acceptance remain pending.",
+      "rotation_input": "Proved: if delta>=0 bounds all entries of A*A^T-I and determinant(A)>0, every closest proper rotation has Frobenius distance <=3*delta. Such a closest rotation exists. The C implementation budgets >=4*delta, with row-dot/subtraction rounding covered independently by its WP contract; no small-delta condition is required for the exact geometric theorem.",
+      "composition": "E_R_new <= E_R+(1+E_R)*E_local_R+round_R; E_p_new <= E_p+E_R*local_travel+(1+E_R)*E_local_p+round_p. Upward helpers execute all budget arithmetic.",
+      "motion": "Revolute local Frobenius allowance 2^-40 includes normalized-axis, conditional sin/cos accuracy and Rodrigues operation errors. Prismatic local position allowance is 2^-46*abs(q). Derivations remain to be formally proved.",
+      "final_angle": "PROVED COMPONENT: for proper rotations and a nonnegative chord covering their Frobenius distance, d<=2 implies theta<=d/sqrt(2)*(1+d^2/24); otherwise theta<=pi. Exact represented C constants conservatively cover 1/sqrt(2), 1/24 and pi. The IEEE helper output covers that polynomial/branch. The caller/FK chord premise remains unproved.",
+      "independent_validation": "320 mixed chains, 1..16 joints, lengths to 1e6, revolute angles to 1e6, near-rigid matrices and zero/tiny/near-pi target offsets; 80-digit polar/FK oracle reports no underestimated bound.",
+      "limitations": "Sampling does not prove propagation, platform libm accuracy, geometric separation or solver status logic.",
+      "arithmetic_contract": {
+        "row_residual": "Each exact row-inner-product residual is bounded above by row_error_bound; rotation_uncertainty covers four times every exact Gram-entry residual and is finite <=4.1e-6 for validated row products.",
+        "recurrence": "With R in [0,1e-3], P in [0,1e6], T in [0,1e9], r,p in [0,1e-5], t in [0,3.1e6], K=2^-46: Rnew >= R+(1+R)r+K(1+R)(1+r); Pnew >= P+R*t+(1+R)p+K*(1+T+P+(1+R)*(t+p)); Tnew >= T+t.",
+        "growth": "All updated fields are initialized and finite. Rnew<=R+0.0000101, Pnew<=P+3101, Tnew<=T+3100001.",
+        "proof": "row_error_bound, rotation_uncertainty and extend_budget included in the strict source-matched WP gate; Typed+float, all runtime/initialization alarms, no new axioms or relaxed floating-point flags.",
+        "limitation": "The scalar recurrence alone does not establish an ideal rigid-FK bound. Motion/transform propagation and full caller/status integration remain required; input-rotation and chord/angle components are separately proved."
+      }
+    },
+    "pose_budget_execution": {
+      "function": "nc_pose_error_bound",
+      "input_scope": "Count 1..16; finite active q in [-1e6,1e6]; origins/tip/target satisfy finite represented-matrix/translation and Gram-entry domains. Actual pose fields are initialized but may be nonfinite. No relation between actual and FK is assumed in this execution contract.",
+      "return_contract": "Return one iff every actual translation component is finite and in [-1e9,1e9], and every actual rotation component is finite and in [-2,2].",
+      "outputs": "On return one, initialized finite position budget in [0,3.4e9] and angle budget in [0,3.141593]. On return zero for an out-of-domain actual pose, no caller memory is modified.",
+      "coverage": "All loop bounds/variants/frames, array initialization/accesses, integer operations, helper preconditions and finite arithmetic checked in the strict Typed+float WP gate. Initialization and numeric predicates use separate clauses; both are explicit obligations.",
+      "test_evidence": "48 accepted endpoint/nextafter-inside probes, 84 rejected NaN/infinity/extreme/nextafter-outside probes, and aliased read-only inputs with poisoned inactive q; native GCC/Clang and ARM64/QEMU.",
+      "limitation": "Return one means budgets were calculated, not IK convergence or a completed certificate against ideal rigid FK. The geometric propagation relation and solver acceptance still need proofs."
+    },
+    "input_rotation_geometry": {
+      "status": "proved_within_scope",
+      "source": "software/station/shared/kinematics/proof/math/PolarBound.lean",
+      "gate": "software/station/shared/kinematics/proof/math/check.py",
+      "evidence": "target/ik-c/geometry-math-proof.json",
+      "theorems": 19,
+      "result": "Positive determinant guarantees a closest proper rotation. Every such rotation has Frobenius distance <=3*delta when all nine exact Gram residual entries are <=delta; no small-delta premise is needed. The C budget covers 4*delta and therefore covers that distance.",
+      "c_bridge": "rowMajor_det and rowMajor_gram identify the exact C row-major determinant and row-dot polynomials. c_rotation_budget_sound composes those mathematical premises; the existing WP nc_pose_valid and rotation_uncertainty contracts establish them on represented binary64 values.",
+      "proof_model": "Lean 4.36.0, mathlib fc4f59e577feb1a4956671bc04ac18aaaf8cd842, --trust=0, warnings as errors, complete per-theorem axiom inventory.",
+      "axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "negative_controls": {
+        "false_arithmetic": "rejected",
+        "unfinished_proof": "rejected",
+        "untrusted_axiom": "rejected"
+      },
+      "runtime_change": false,
+      "runtime_dependency_change": false,
+      "full_c_proof_complete": false,
+      "limitation": "This component proves the input-rotation bound with exact positive determinant supplied by the validators. The chord/angle component is proved separately. Complete rigid-FK propagation and WP caller integration remain required.",
+      "inputs_sha256": {
+        "include/nc_ik.h": "ba44810d0153c18bc103689a2b0a916f20c7df203fe177ec30dafc98b189d3b3",
+        "proof/math/PolarBound.lean": "c4404bc33de65c3a7cee56348a095033190169ef897262befa231daa1645adfa",
+        "proof/math/check.py": "af0ca10b58b14fc7854431795c80e23d7c95c029e3870a20af0f02ef5188d284",
+        "proof/math/toolchain.json": "5ec1e4d22869848c2bc1cbed934ea54cbc247ef625545aa76f4c95d06e617d77",
+        "src/nc_acceptance.c": "4666f9f397eed9bcd803461146216cde313a8cb2270eca0170687b8bebeb86fe",
+        "src/nc_box.c": "54e480c0bd92d9f8d6a17edaeed96ba810e45d7d122f8b23b011b8c1501f49fa",
+        "src/nc_collision.c": "3b80ec5a52efe262ff3de30266c7f4d796a59f2004871e3254a93a73c9800e0c",
+        "src/nc_internal.h": "05979ae0f89e7952e6d24cdd48623b6a7e60186ae90add1b28c466ad5eb307ed",
+        "src/nc_libm.h": "d73f19fd91aefc1951f1e390172299ab6e1a689be2ec80c454345b5809366e99",
+        "src/nc_math.c": "efce5449c66cc69ddc27ac7d3a7e39e1e8d044e265a91c28a12c3b152820e623",
+        "src/nc_solver.c": "9685c699e6014027147c43d318eedf3e68da8aa03e7dc05d4dcb2d096ade8849"
+      },
+      "math_gate_theorem_count": 70
+    },
+    "chord_angle_geometry": {
+      "status": "proved_within_scope",
+      "c_function": "nc_chord_angle_bound",
+      "c_function_goals": 41,
+      "new_geometric_lemmas": 10,
+      "total_geometric_lemmas": 70,
+      "mathematical_contract": "For proper rotations A,B, d>=0 and Frobenius(A-B)^2<=d^2: if d<=2, principal trace angle<=d/sqrt(2)*(1+d^2/24); otherwise angle<=pi.",
+      "ieee_contract": "The finite nonnegative chord helper returns a finite value <=3.141593. The small branch covers the exact polynomial formed from its represented binary64 literals; the large branch returns the exact represented upper-pi constant.",
+      "binary64_constants": {
+        "scale": "6369051672525773/9007199254740992",
+        "cubic": "3002399751580331/72057594037927936",
+        "pi_upper": "3537118876014221/1125899906842624"
+      },
+      "proof_evidence": [
+        "target/ik-c/foundation-proof.json",
+        "target/ik-c/geometry-math-proof.json"
+      ],
+      "trusted_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "test_evidence": {
+        "cases": 5512,
+        "small_chord_polynomial_cases": 4791,
+        "underestimated_angle_bounds": 0,
+        "monotonicity_violations": 0,
+        "constants": {
+          "scale": "6369051672525773/9007199254740992",
+          "cubic": "3002399751580331/72057594037927936",
+          "pi_upper": "3537118876014221/1125899906842624"
+        }
+      },
+      "equivalence_evidence": "target/ik-c/angle-refactor-equivalence.json",
+      "candidate_sha256": "aed3c9ff29cd40a95967a0ba1780240323460e4195eb388c5a304c31ec4f1fd8",
+      "search_change": false,
+      "runtime_dependency_change": false,
+      "caller_workspace_change": false,
+      "binary_sizes": {
+        "baseline": {
+          "file_bytes": 34072,
+          "elf_text_bytes": 24417,
+          "elf_data_bytes": 784,
+          "elf_bss_bytes": 8
+        },
+        "candidate": {
+          "file_bytes": 34128,
+          "elf_text_bytes": 24527,
+          "elf_data_bytes": 792,
+          "elf_bss_bytes": 8
+        }
+      },
+      "limitation": "Local joint-motion execution and geometry, and one rigid-composition rotation/translation/travel recurrence are proved within their declared scopes. Full FK loop/caller integration, solver/status, collision/path proofs and platform libm qualification remain incomplete. The complete goal is not achieved.",
+      "inputs_sha256": {
+        "include/nc_ik.h": "ba44810d0153c18bc103689a2b0a916f20c7df203fe177ec30dafc98b189d3b3",
+        "proof/math/PolarBound.lean": "c4404bc33de65c3a7cee56348a095033190169ef897262befa231daa1645adfa",
+        "proof/math/check.py": "af0ca10b58b14fc7854431795c80e23d7c95c029e3870a20af0f02ef5188d284",
+        "proof/math/toolchain.json": "5ec1e4d22869848c2bc1cbed934ea54cbc247ef625545aa76f4c95d06e617d77",
+        "src/nc_acceptance.c": "4666f9f397eed9bcd803461146216cde313a8cb2270eca0170687b8bebeb86fe",
+        "src/nc_box.c": "54e480c0bd92d9f8d6a17edaeed96ba810e45d7d122f8b23b011b8c1501f49fa",
+        "src/nc_collision.c": "3b80ec5a52efe262ff3de30266c7f4d796a59f2004871e3254a93a73c9800e0c",
+        "src/nc_internal.h": "05979ae0f89e7952e6d24cdd48623b6a7e60186ae90add1b28c466ad5eb307ed",
+        "src/nc_libm.h": "d73f19fd91aefc1951f1e390172299ab6e1a689be2ec80c454345b5809366e99",
+        "src/nc_math.c": "efce5449c66cc69ddc27ac7d3a7e39e1e8d044e265a91c28a12c3b152820e623",
+        "src/nc_solver.c": "9685c699e6014027147c43d318eedf3e68da8aa03e7dc05d4dcb2d096ade8849"
+      }
+    },
+    "local_rodrigues_geometry": {
+      "status": "proved_within_scope",
+      "c_function": "nc_rodrigues",
+      "c_function_goals": 163,
+      "new_geometric_lemmas": 11,
+      "total_geometric_lemmas": 70,
+      "ieee_contract": "Initialized axis components in [-2.01,2.01], finite c,s in [-1,1], and separate valid output. Each row-major rotation entry differs from its exact represented-axis/c/s Rodrigues polynomial by <=8e-15; all entries finite in [-11,11], all translation components zero. Memory, initialization, frames, range and termination obligations included.",
+      "mathematical_contract": "Exactly normalized ideal axes have unit norm; the ideal Rodrigues matrix is proper. With axis component error <=4e-15 and explicit sin/cos absolute error <=1e-14, each represented-polynomial entry differs from ideal by <=6e-14. Together with the IEEE 8e-15 entry bound, Frobenius rotation error is <=2^-40.",
+      "storage_bridge": "c_rodrigues_entry_contract proves that the nine explicit C postconditions equal the matrix premise used by c_rodrigues_budget_sound.",
+      "external_accuracy_premise": "The sin/cos/sincos absolute <=1e-14 premise is conditional and remains unqualified for the supported platform/domain. No new libc accuracy axiom or own-algorithm axiom was introduced.",
+      "upper_mul_floor": "IEEE output >= exact product+1e-301; this existing runtime padding now participates in the checked local prismatic underflow proof.",
+      "proof_evidence": [
+        "target/ik-c/foundation-proof.json",
+        "target/ik-c/foundation-proof.meta.json",
+        "target/ik-c/geometry-math-proof.json"
+      ],
+      "inputs_sha256": {
+        "include/nc_ik.h": "ba44810d0153c18bc103689a2b0a916f20c7df203fe177ec30dafc98b189d3b3",
+        "proof/math/PolarBound.lean": "c4404bc33de65c3a7cee56348a095033190169ef897262befa231daa1645adfa",
+        "proof/math/check.py": "af0ca10b58b14fc7854431795c80e23d7c95c029e3870a20af0f02ef5188d284",
+        "proof/math/toolchain.json": "5ec1e4d22869848c2bc1cbed934ea54cbc247ef625545aa76f4c95d06e617d77",
+        "src/nc_acceptance.c": "4666f9f397eed9bcd803461146216cde313a8cb2270eca0170687b8bebeb86fe",
+        "src/nc_box.c": "54e480c0bd92d9f8d6a17edaeed96ba810e45d7d122f8b23b011b8c1501f49fa",
+        "src/nc_collision.c": "3b80ec5a52efe262ff3de30266c7f4d796a59f2004871e3254a93a73c9800e0c",
+        "src/nc_internal.h": "05979ae0f89e7952e6d24cdd48623b6a7e60186ae90add1b28c466ad5eb307ed",
+        "src/nc_libm.h": "d73f19fd91aefc1951f1e390172299ab6e1a689be2ec80c454345b5809366e99",
+        "src/nc_math.c": "efce5449c66cc69ddc27ac7d3a7e39e1e8d044e265a91c28a12c3b152820e623",
+        "src/nc_solver.c": "9685c699e6014027147c43d318eedf3e68da8aa03e7dc05d4dcb2d096ade8849"
+      },
+      "trusted_axioms": [
+        "propext",
+        "Classical.choice",
+        "Quot.sound"
+      ],
+      "test_evidence": {
+        "exact_polynomial_cases": 2518,
+        "ideal_rotation_cases": 2007,
+        "max_entry_rounding_error": "1.1246524318688874e-15",
+        "max_rotation_frobenius_error": "0.0000000000000010557477897584088433974829362294943806960331950508774769723215882168173489944086",
+        "rotation_budget": "2^-40",
+        "scope": "Independent samples; platform libm qualification remains incomplete."
+      },
+      "native_motion_boundary_cases": 27,
+      "native_subnormal_prismatic_cases": 7,
+      "equivalence_evidence": "target/ik-c/motion-refactor-equivalence.json",
+      "baseline_sha256": "aed3c9ff29cd40a95967a0ba1780240323460e4195eb388c5a304c31ec4f1fd8",
+      "candidate_sha256": "40a870ee4f435903c1a3bd543a1706f06e10cbc6f12f0e83ea44509ee4e7ecb1",
+      "search_change": false,
+      "runtime_dependency_change": false,
+      "caller_workspace_change": false,
+      "binary_sizes": {
+        "baseline": {
+          "file_bytes": 34128,
+          "elf_text_bytes": 24527,
+          "elf_data_bytes": 792,
+          "elf_bss_bytes": 8
+        },
+        "candidate": {
+          "file_bytes": 34168,
+          "elf_text_bytes": 24578,
+          "elf_data_bytes": 800,
+          "elf_bss_bytes": 8
+        }
+      },
+      "core_stack_upper_bound_bytes": {
+        "gcc": 5512,
+        "clang": 5456,
+        "arm64": 5696
+      },
+      "limitation": "Local joint-motion execution and geometry, and one rigid-composition rotation/translation/travel recurrence are proved within their declared scopes. Full FK loop/caller integration, solver/status, collision/path proofs and platform libm qualification remain incomplete. The complete goal is not achieved.",
+      "certificate_provenance": "Rodrigues proper-rotation polynomial certificates generated with isolated SymPy 1.14.0, then checked by the Lean kernel via ring certificates. SymPy is neither a runtime/CI dependency nor a proof assumption."
+    },
+    "joint_motion": {
+      "status": "proved_within_scope",
+      "c_function": "motion",
+      "c_function_goals": 74,
+      "strict_functions": 35,
+      "strict_goals": 2349,
+      "total_geometric_lemmas": 70,
+      "ieee_contract": "Both supported joint kinds: initialized finite output, frame/termination/range checks. Prismatic rotation is identity and each translation component error is <=3e-16*abs(q)+1e-323. Revolute translation is zero and each Rodrigues entry error against actual modeled libm outputs is <=8e-15. Axis components are finite in [-1.01,1.01] (the proved normalized-axis output domain), |q|<=1e6.",
+      "prismatic_geometry": "Exactly normalized ideal axis; component normalization error <=4e-15. The actual multiplication and normalization errors fit the Euclidean budget >=2^-46*abs(q)+1e-301, including subnormal products and q=0. Ideal travel is abs(q).",
+      "revolute_geometry": "Under the explicit target-libm assumptions, actual motion is within 2^-40 Frobenius distance of the proper ideal Rodrigues rotation.",
+      "external_model": {
+        "path": "src/nc_libm.h",
+        "logic_parameters": [
+          "nc_ideal_cos",
+          "nc_ideal_sin",
+          "nc_libm_cos",
+          "nc_libm_sin"
+        ],
+        "logic_axioms": [],
+        "implementation_replacements": [],
+        "platform_qualified": false,
+        "dependency_controls": "target/ik-c/libm-model-proof.json"
+      },
+      "proof_evidence": [
+        "target/ik-c/foundation-proof.json",
+        "target/ik-c/foundation-proof.meta.json",
+        "target/ik-c/geometry-math-proof.json",
+        "target/ik-c/libm-model-proof.json"
+      ],
+      "inputs_sha256": {
+        "include/nc_ik.h": "ba44810d0153c18bc103689a2b0a916f20c7df203fe177ec30dafc98b189d3b3",
+        "proof/math/PolarBound.lean": "c4404bc33de65c3a7cee56348a095033190169ef897262befa231daa1645adfa",
+        "proof/math/check.py": "af0ca10b58b14fc7854431795c80e23d7c95c029e3870a20af0f02ef5188d284",
+        "proof/math/toolchain.json": "5ec1e4d22869848c2bc1cbed934ea54cbc247ef625545aa76f4c95d06e617d77",
+        "src/nc_acceptance.c": "4666f9f397eed9bcd803461146216cde313a8cb2270eca0170687b8bebeb86fe",
+        "src/nc_box.c": "54e480c0bd92d9f8d6a17edaeed96ba810e45d7d122f8b23b011b8c1501f49fa",
+        "src/nc_collision.c": "3b80ec5a52efe262ff3de30266c7f4d796a59f2004871e3254a93a73c9800e0c",
+        "src/nc_internal.h": "05979ae0f89e7952e6d24cdd48623b6a7e60186ae90add1b28c466ad5eb307ed",
+        "src/nc_libm.h": "d73f19fd91aefc1951f1e390172299ab6e1a689be2ec80c454345b5809366e99",
+        "src/nc_math.c": "efce5449c66cc69ddc27ac7d3a7e39e1e8d044e265a91c28a12c3b152820e623",
+        "src/nc_solver.c": "9685c699e6014027147c43d318eedf3e68da8aa03e7dc05d4dcb2d096ade8849"
+      },
+      "test_evidence": {
+        "prismatic_cases": 2009,
+        "revolute_cases": 1008,
+        "max_revolute_entry_error": "0.00000000000000025599327141393411349028968312541625313272639751453139131654365594794430105740156",
+        "max_prismatic_error_to_budget_ratio": "0.020653234026199628702016987179110892174492804194517548662704426834924788112933401",
+        "scope": "Independent native samples of complete motion contracts; no exhaustive libm qualification."
+      },
+      "library_sha256": "40a870ee4f435903c1a3bd543a1706f06e10cbc6f12f0e83ea44509ee4e7ecb1",
+      "binary_identical_to_previous_checkpoint": true,
+      "binary_identity_evidence": "target/ik-c/fk-range-binary-identity.json",
+      "runtime_dependency_change": false,
+      "search_change": false,
+      "caller_workspace_change": false,
+      "limitation": "Local joint-motion execution and geometry, and one rigid-composition rotation/translation/travel recurrence are proved within their declared scopes. Full FK loop/caller integration, solver/status, collision/path proofs and platform libm qualification remain incomplete. The complete goal is not achieved."
+    },
+    "rotation_composition": {
+      "status": "proved_within_scope",
+      "theorems_added": 10,
+      "main_theorem": "NormaKinematics.c_rotation_composition_budget",
+      "storage_bridge": "NormaKinematics.c_rotation_composition_entry_contract",
+      "result": "Given input Frobenius error budgets a,b about orthogonal ideal rotations and the nine IEEE nc_compose entry postconditions, the composed rotation error is <=a+(1+a)*b+2^-46*(1+a)*(1+b). Entry magnitude bounds follow from the orthogonal matrices and input errors; the absolute 1e-322 underflow allowance is included.",
+      "rounding_bound": "Each entry error <=4e-16*sum(abs(a_ik*b_kj))+1e-322 implies a Frobenius rounding bound <=2^-46*(1+a)*(1+b).",
+      "evidence": "target/ik-c/geometry-math-proof.json",
+      "inputs_sha256": {
+        "include/nc_ik.h": "ba44810d0153c18bc103689a2b0a916f20c7df203fe177ec30dafc98b189d3b3",
+        "proof/math/PolarBound.lean": "c4404bc33de65c3a7cee56348a095033190169ef897262befa231daa1645adfa",
+        "proof/math/check.py": "af0ca10b58b14fc7854431795c80e23d7c95c029e3870a20af0f02ef5188d284",
+        "proof/math/toolchain.json": "5ec1e4d22869848c2bc1cbed934ea54cbc247ef625545aa76f4c95d06e617d77",
+        "src/nc_acceptance.c": "4666f9f397eed9bcd803461146216cde313a8cb2270eca0170687b8bebeb86fe",
+        "src/nc_box.c": "54e480c0bd92d9f8d6a17edaeed96ba810e45d7d122f8b23b011b8c1501f49fa",
+        "src/nc_collision.c": "3b80ec5a52efe262ff3de30266c7f4d796a59f2004871e3254a93a73c9800e0c",
+        "src/nc_internal.h": "05979ae0f89e7952e6d24cdd48623b6a7e60186ae90add1b28c466ad5eb307ed",
+        "src/nc_libm.h": "d73f19fd91aefc1951f1e390172299ab6e1a689be2ec80c454345b5809366e99",
+        "src/nc_math.c": "efce5449c66cc69ddc27ac7d3a7e39e1e8d044e265a91c28a12c3b152820e623",
+        "src/nc_solver.c": "9685c699e6014027147c43d318eedf3e68da8aa03e7dc05d4dcb2d096ade8849"
+      },
+      "limitation": "One mathematical rotation step; the separate translation/travel component is also proved. Induction/caller integration with the C FK loop remains missing."
+    },
+    "translation_composition": {
+      "status": "proved_within_scope",
+      "theorems_added": 14,
+      "main_theorem": "NormaKinematics.c_translation_composition_budget",
+      "storage_bridge": "NormaKinematics.c_translation_composition_entry_contract",
+      "norm_bridge": "Exact column-matrix embedding preserves the existing Euclidean vector norm; no Frobenius/Euclidean mismatch.",
+      "result": "Given input rotation error a, translation errors p,b and ideal translation bounds T,t, the output translation error is <=p+a*t+(1+a)*b+2^-46*(1+T+p+(1+a)*(t+b)). The three IEEE nc_compose translation posts supply the rounding premise, including absolute 1e-322 underflow. The entry bounds follow from the input errors and ideal travel bounds.",
+      "travel": "The composed ideal translation norm is <=T+t; composition also preserves proper ideal rotations.",
+      "evidence": "target/ik-c/geometry-math-proof.json",
+      "inputs_sha256": {
+        "include/nc_ik.h": "ba44810d0153c18bc103689a2b0a916f20c7df203fe177ec30dafc98b189d3b3",
+        "proof/math/PolarBound.lean": "c4404bc33de65c3a7cee56348a095033190169ef897262befa231daa1645adfa",
+        "proof/math/check.py": "af0ca10b58b14fc7854431795c80e23d7c95c029e3870a20af0f02ef5188d284",
+        "proof/math/toolchain.json": "5ec1e4d22869848c2bc1cbed934ea54cbc247ef625545aa76f4c95d06e617d77",
+        "src/nc_acceptance.c": "4666f9f397eed9bcd803461146216cde313a8cb2270eca0170687b8bebeb86fe",
+        "src/nc_box.c": "54e480c0bd92d9f8d6a17edaeed96ba810e45d7d122f8b23b011b8c1501f49fa",
+        "src/nc_collision.c": "3b80ec5a52efe262ff3de30266c7f4d796a59f2004871e3254a93a73c9800e0c",
+        "src/nc_internal.h": "05979ae0f89e7952e6d24cdd48623b6a7e60186ae90add1b28c466ad5eb307ed",
+        "src/nc_libm.h": "d73f19fd91aefc1951f1e390172299ab6e1a689be2ec80c454345b5809366e99",
+        "src/nc_math.c": "efce5449c66cc69ddc27ac7d3a7e39e1e8d044e265a91c28a12c3b152820e623",
+        "src/nc_solver.c": "9685c699e6014027147c43d318eedf3e68da8aa03e7dc05d4dcb2d096ade8849"
+      },
+      "limitation": "Single rigid composition only. Full C FK induction, range preservation and caller/cache integration remain missing."
+    },
+    "fk_range_preparation": {
+      "status": "proved_within_scope",
+      "strict_goals": 2349,
+      "strict_functions": 35,
+      "implementation_functions": 59,
+      "new_proof_bridges": {
+        "fk_dot_range": 3,
+        "fk_translation_range": 3,
+        "pose_initialized": 2
+      },
+      "verified_changes": [
+        "Model/pose validation and axis normalization expose component bounds of 1.01 while retaining their previous geometric/rounding contracts.",
+        "The private motion function requires the proved normalized-axis domain [-1.01,1.01] and establishes rotation components bounded by 3.1 and prismatic components bounded by 1.1e6. Public input domains are unchanged; nc_rodrigues still covers [-2.01,2.01].",
+        "A structural initialization lemma proves complete nc_pose initialization from its rotation/translation arrays.",
+        "Scalar IEEE-error corollaries and per-entry nc_rotate/nc_compose magnitude bounds are proved, including the retained absolute underflow allowance. No axioms or real-for-IEEE replacement are introduced.",
+        "Configuration validation requires initialization only for the active limit fields it actually reads."
+      ],
+      "fk_draft": "forward and nc_fk have candidate contracts. A separate modular nc_fk proof passes assuming the still-unproved forward contract. Neither function is counted in the strict selected subset; full FK acceptance is not established.",
+      "representation_note": "Named initialization/range predicates package equivalent facts. Replacing the three-element origin copy loop with three explicit stores preserves the measured GCC library byte-for-byte.",
+      "evidence": [
+        "target/ik-c/foundation-proof.json",
+        "target/ik-c/foundation-proof.meta.json",
+        "target/ik-c/geometry-math-proof.json",
+        "target/ik-c/fk-range-binary-identity.json"
+      ],
+      "source_sha256": {
+        "software/station/shared/kinematics/src/nc_acceptance.c": "4666f9f397eed9bcd803461146216cde313a8cb2270eca0170687b8bebeb86fe",
+        "software/station/shared/kinematics/src/nc_box.c": "54e480c0bd92d9f8d6a17edaeed96ba810e45d7d122f8b23b011b8c1501f49fa",
+        "software/station/shared/kinematics/src/nc_collision.c": "3b80ec5a52efe262ff3de30266c7f4d796a59f2004871e3254a93a73c9800e0c",
+        "software/station/shared/kinematics/src/nc_internal.h": "05979ae0f89e7952e6d24cdd48623b6a7e60186ae90add1b28c466ad5eb307ed",
+        "software/station/shared/kinematics/src/nc_libm.h": "d73f19fd91aefc1951f1e390172299ab6e1a689be2ec80c454345b5809366e99",
+        "software/station/shared/kinematics/src/nc_math.c": "efce5449c66cc69ddc27ac7d3a7e39e1e8d044e265a91c28a12c3b152820e623",
+        "software/station/shared/kinematics/src/nc_solver.c": "9685c699e6014027147c43d318eedf3e68da8aa03e7dc05d4dcb2d096ade8849",
+        "software/station/shared/kinematics/include/nc_ik.h": "ba44810d0153c18bc103689a2b0a916f20c7df203fe177ec30dafc98b189d3b3"
+      },
+      "library_sha256": "40a870ee4f435903c1a3bd543a1706f06e10cbc6f12f0e83ea44509ee4e7ecb1",
+      "full_proof_complete": false,
+      "limitation": "Full FK-loop execution and physical error induction, solver/status, geometry/path proofs, platform libm qualification remain incomplete. The three newly selected functions are checked proof bridges with empty inline bodies, not newly verified solver or collision algorithms."
+    }
+  },
+  "gappa_provenance": {
+    "url": "https://gappa.gitlabpages.inria.fr/releases/gappa-1.8.3.tar.gz",
+    "sha256": "9b3e14e95a5b6aa0ee909b1d1e5c1fac04042024f29b66377cfb9e1923b25f5c",
+    "install_scope": "/tmp/norma-ik-gappa; no Station runtime dependency or global Why3 configuration change"
+  },
+  "gappa_adapter_audit": {
+    "files": [
+      "proof/gappa.py",
+      "proof/gappa_ieee.drv",
+      "proof/test_gappa.py"
+    ],
+    "transformation": "Preserve the complete original Why3 goal and append checked real-algebra identities. Round and sqrt expressions remain opaque. Quotient-difference identities have explicit nonzero guards for every parsed denominator in both expressions; Gappa must discharge the guards before applying a hint.",
+    "failure_policy": "Reject every Gappa warning and all warning-suppression/unconstrained-engine options. A raw successful exit alone is insufficient.",
+    "known_tool_behavior": "Gappa 1.8.3 can exit 0 on an invalid hint after emitting a warning. A negative-control test reproduces this and verifies rejection.",
+    "driver": "Import the stock Why3 Gappa driver and instantiate its existing sqrt_finite rule; no new numerical axiom.",
+    "trust": "Gappa and the upstream Why3 IEEE translation remain trusted. Source/driver/config hashes are recorded and rechecked across proof runs.",
+    "quotient_guards": "Gappa warns that unguarded rational rewrites assume nonzero denominators. The adapter rejects those warnings, generates all required guards, and tests false bounds, zero denominators and opaque rounded divisions. No warning suppression was added.",
+    "source_reference": "Gappa 1.8.3 manual: formalizing.rst, hints/rewriting; errors.rst, null-denominator warning; examples.rst, conditional division rules. Version/source archive pinned in gappa_provenance."
+  },
+  "global_logic_inventory_audit": {
+    "status": "proved_within_scope",
+    "change": "Inventory parsed global logic before function selection. Prove every own global lemma in a separate unfiltered lemma run; reject own axioms, admitted annotations, untracked declarations and incomplete/duplicate/unexpected lemma reports.",
+    "files": [
+      "proof/check.py",
+      "proof/logic_inventory.ml",
+      "proof/check_logic_gate.py",
+      "proof/test_check.py"
+    ],
+    "function_proof": {
+      "goals": 2349,
+      "functions": 35,
+      "implementation_functions": 59,
+      "report": {
+        "path": "target/ik-c/foundation-proof.json",
+        "sha256": "10a436cf35ebd48bbad3a4b943886bcddb6e7c98e74346929eea91f90c0e3413"
+      },
+      "metadata": {
+        "path": "target/ik-c/foundation-proof.meta.json",
+        "sha256": "878a35acb55ec3be4a89c4e6febf9ea79db1a8a9f6a8e1815afd605374bf9552"
+      },
+      "own_lemmas": 0,
+      "external_declarations": 34,
+      "inputs_match": true
+    },
+    "unit_controls": {
+      "passed": 27,
+      "log": "/tmp/ik-logic-controls-final.log",
+      "scope": "Synthetic gate and real Gappa-adapter controls, not C implementation proofs."
+    },
+    "parsed_controls": {
+      "passed": 7,
+      "report": {
+        "path": "target/ik-c/logic-gate-controls/report.json",
+        "sha256": "81677e2c328d407de23158e67d8cef60b15ff6a222cc0addac3926b3f0e95e9b"
+      },
+      "cases": [
+        "true_lemma",
+        "check_lemma",
+        "false_lemma",
+        "macro_false_lemma",
+        "own_axiom",
+        "admitted_assertion",
+        "filtered_false_lemma"
+      ],
+      "scope": "Real Frama-C parser/WP on deliberate positive/negative tiny programs, including macro-expanded and function-filtered false lemmas."
+    },
+    "external_model_sources_sha256": {
+      "/home/ab/.opam/frama-c/share/frama-c/share/libc/__fc_string_axiomatic.h": "ad9c99cb6b868d51f45314bb901a1bd1b9483e50c0fb78e67bae1ccb0a01eb08"
+    },
+    "external_model_scope": "34 axioms from the installed Frama-C libc string model are inventoried and hashed as external tool/library theory, not own implementation axioms or proved library facts.",
+    "tooling": "The OCaml AST inventory module is read-only and emits no proof status. It is compiled against the selected Frama-C kernel; module/source hashes and compile/parser commands are retained. The module, checker, Frama-C, WP and upstream prover translations remain in the trusted verification base. No Station runtime dependency is added.",
+    "ci": "Run parsed-logic controls before the selected subset and full proof gate; retain logs and JSON in CI artifacts.",
+    "full_gate": {
+      "status": "incomplete",
+      "missing_contracts": 20,
+      "report": {
+        "path": "target/ik-c/full-proof.meta.json",
+        "sha256": "7d3a478ae518b170ec8164b9aa235b21749b24727bc775bf6f47ac37685a1be8"
+      },
+      "log": "/tmp/ik-full-logic-preflight.log"
+    },
+    "production_c_changed": false
+  },
+  "signed_zero_model_limitation": {
+    "status": "unresolved; no complete signed-zero proof claim",
+    "tool": "Frama-C/WP 32.1 Typed+float; Why3 1.8.2",
+    "observation": "The printed WP postconditions for return -0.0 and return -0.0+0.0 both use sign_f64(to_f64(0)) == Negative. The intended positive and negative literal controls both remain unproved. Upstream Cfloat literals use real-valued to_f64; its zero axioms specify is_zero without fixing a sign.",
+    "model_sources_sha256": {
+      "/home/ab/.opam/frama-c/lib/frama-c-wp/core/Cfloat.ml": "fe077203e3ba53a06c8cc620c133f610cb391c0966e928a9bee766db0143ad38",
+      "/home/ab/.opam/frama-c/share/frama-c/share/wp/why3/frama_c_wp/cfloat.mlw": "c885fef3fda7754a95f44d5ef8480cf278dc8fe35c6797866713c820697654de"
+    },
+    "literal_control": {
+      "path": "target/ik-c/fk-range-candidate/frame-experiments/copy-frame/signed-zero-model/literal-control/report.json",
+      "sha256": "8cec8e04879097a1433e6c63622a1797960fb3e350bdb8d2f29913025149368a"
+    },
+    "printed_goals": {
+      "path": "target/ik-c/fk-range-candidate/frame-experiments/copy-frame/signed-zero-model/literal-control/print.log",
+      "sha256": "dd9f1138e78b754d198d3e2d5b0f86dcc765b85c72bf78dc9a0c6e0a8371f6f0"
+    },
+    "abstract_sign_relation_experiment": {
+      "implementation_obligations": 80,
+      "own_lemmas": 9,
+      "reports": [
+        {
+          "path": "target/ik-c/fk-range-candidate/frame-experiments/copy-frame/signed-zero-model/implementation.json",
+          "sha256": "ce14aa531b3a781fe3de70af6bd083c56cf5796acea6d26237bddbccf53d5a8a"
+        },
+        {
+          "path": "target/ik-c/fk-range-candidate/frame-experiments/copy-frame/signed-zero-model/lemmas.json",
+          "sha256": "b9d29130df37fad5cc0a818b68d89a2dfef140571d8fba4e10b26641bce9e5d4"
+        }
+      ],
+      "interpretation": "All obligations pass in the selected abstraction, but this is not accepted as complete concrete signed-zero/literal coverage. It supersedes neither the model qualification requirement nor native bitwise testing."
+    },
+    "add_zero_mutation": {
+      "report": {
+        "path": "target/ik-c/fk-range-candidate/frame-experiments/copy-frame/signed-zero-model/add-zero-control.json",
+        "sha256": "6dc266573ce79d62e1a2c151212ad11f22dbe86e0dcf1f7234558dc29a49cde8"
+      },
+      "observation": "Replacing the store value with value+0.0 leaves sign preservation unproved; a model-frame assertion also times out. This is diagnostic, not an isolated all-other-goals-pass control."
+    },
+    "retained_scope": "The 70-obligation store/copy proof establishes initialized finite numeric-value preservation, termination and frames; it makes no full bit-pattern or signed-zero qualification claim. Existing native bitwise equivalence remains sampled runtime evidence.",
+    "required_followup": "Audit sign-sensitive operations and literal/arithmetic translation. Obtain adequate sign-preserving semantics or prove the required algorithmic properties independent of zero sign. Do not repair this with unproved implementation axioms or assert full IEEE coverage from passing abstract contracts."
+  }
+}

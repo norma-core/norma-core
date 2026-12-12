@@ -11,10 +11,14 @@ on:
       - "software/drivers/**"
       - "software/station/bin/**"
       - "software/station/shared/**"
+      - "hardware/**/*.urdf"
+      - "hardware/**/*.urdf.xml"
+      - "hardware/**/*.collision.json"
+      - "software/station/clients/station-viewer/public/devices/**/*.urdf"
       - "protobufs/**"
-  # Pushes to the base branches seed the caches that fork PRs can read.
+  # Base branches seed caches for fork PRs. The research branch also runs its integration tests.
   push:
-    branches: [dev, main]
+    branches: [dev, main, research/station-urdf-ik-core]
     paths:
       - ".github/workflows/station-rust-pr-check.yml"
       - "Cargo.toml"
@@ -24,6 +28,10 @@ on:
       - "software/drivers/**"
       - "software/station/bin/**"
       - "software/station/shared/**"
+      - "hardware/**/*.urdf"
+      - "hardware/**/*.urdf.xml"
+      - "hardware/**/*.collision.json"
+      - "software/station/clients/station-viewer/public/devices/**/*.urdf"
       - "protobufs/**"
   workflow_dispatch:
 
@@ -188,6 +196,13 @@ jobs:
       # hardware are #[ignore]d and stay skipped.
       - name: Test
         run: cargo test --workspace $CARGO_EXCLUDE_LIBCAMERA --locked --no-fail-fast
+
+      - name: Check Station IK against every tracked URDF
+        run: |
+          cargo build -p station --locked
+          # The cargo cache replaces target/, which also holds the tracked Python bindings.
+          git checkout -- target/gen_python
+          python3 software/station/bin/station/tests/check_ik_urdfs.py
 
       # Each feature alone, and none, so the cfg branches off the default set compile.
       - name: Check feature combinations

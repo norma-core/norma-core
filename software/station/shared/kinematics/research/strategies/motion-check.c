@@ -1,0 +1,571 @@
+/* Budgets are about three times the slowest proof seen at load 15 to 20: 45 s for a goal
+ * after the filter, 180 s for motion_long, 20 s for a leaf of a frame strategy. */
+/*@ strategy motion_smt: \prover("alt-ergo","z3","cvc5",45); */
+/*@ strategy motion_default:
+      \prover("alt-ergo","z3","cvc5",5),
+      \tactic("Wp.filter", \children(motion_smt)),
+      motion_smt;
+*/
+/*@ strategy motion_part:
+      \tactic("Wp.split", \goal(a && b), \children(motion_part)),
+      \tactic("Wp.lemma", \goal(-1*z*y <= x*z), \param("lemma","path_monotonic"),
+        \param("P1",-y), \param("P2",x), \param("P3",z), \children(motion_default)),
+      \tactic("Wp.lemma", \goal(x*z <= y*z), \param("lemma","path_monotonic"),
+        \param("P1",x), \param("P2",y), \param("P3",z), \children(motion_default)),
+      motion_default;
+*/
+/*@ proof motion_part: start_part, goal_part, rate_term, drift_term, slack_term, gap_term,
+    coordinate_up, coordinate_lo, coordinate_cap, moved_up, moved_lo,
+    moved_scaled_up, moved_scaled_lo, product_up, product_lo; */
+/*@ strategy motion_product:
+      \tactic("Wp.lemma", \goal(0 <= x*y), \param("lemma","path_product"),
+        \param("P1",x), \param("P2",y), \children(motion_default)),
+      motion_default;
+*/
+/*@ proof motion_product: goal_low, change_upper, change_lower, change_rest, span_low,
+    span_high; */
+/*@ strategy motion_size:
+      \tactic("Wp.unfold", \pattern(L_path_size((..))), \children(motion_default)),
+      motion_default;
+*/
+/*@ proof motion_size: size_bounds, change_abs; */
+/*@ strategy motion_norm:
+      \tactic("Wp.split", \goal(a && b), \children(motion_norm)),
+      \tactic("Wp.unfold", \goal(P_travel_norm((..))), \children(motion_default)),
+      motion_default;
+*/
+/*@ proof motion_norm: offset_norm; */
+/*@ strategy motion_ready:
+      \tactic("Wp.split", \goal(a && b), \children(motion_ready)),
+      \prover("alt-ergo","z3","cvc5",30);
+*/
+/*@ proof motion_ready: pair_ready; */
+/* Alt-Ergo needs 3-12 s for each of these, too close to motion_default's limits under load. */
+/* Z3 closes some of these in a second where Alt-Ergo takes minutes, and Alt-Ergo the others. */
+/*@ strategy motion_long: \prover("z3","cvc5",15), \prover("alt-ergo",180); */
+/*@ proof motion_long: trace_next, local_frame, world_frame, placed_world, placed_pose, placed_offset,
+    origin_bounds, reach_next, step_rounding, coordinate_rounded; */
+/*@ strategy motion_root:
+      \tactic("Wp.lemma", \goal(a <= \sqrt(s)), \param("lemma","motion_root_lower"),
+        \param("P1",a), \param("P2",s), \children(motion_default)),
+      motion_default;
+*/
+/*@ proof motion_root: cylinder_x_root, cylinder_y_root; */
+/* x/r <= k from x <= k*r, scaled by 1/r: a global quotient lemma slows bound_travel. */
+/*@ strategy motion_divide:
+      \tactic("Wp.lemma", \goal(x/r <= k), \param("lemma","path_monotonic"), \param("P1",x),
+        \param("P2",k*r), \param("P3",1/r), \children(motion_default)),
+      \tactic("Wp.lemma", \goal(k <= x/r), \param("lemma","path_monotonic"), \param("P1",k*r),
+        \param("P2",x), \param("P3",1/r), \children(motion_default)),
+      motion_default;
+*/
+/*@ proof motion_divide: coordinate_upper, coordinate_lower, unit_upper, unit_lower,
+    fraction_upper, fraction_lower, turn_upper, turn_lower; */
+/* Local arrays change the allocation table and local_direction havocs l, so the shape facts
+ * are moved over cell by cell. */
+/*@ strategy motion_kept:
+      \prover("alt-ergo","z3","cvc5",3),
+      \tactic("Wp.unfold", \incontext(h:P_motion_placed((..))), \select(h), \children(motion_kept)),
+      \tactic("Wp.unfold", \goal(g:P_motion_placed((..))), \select(g), \children(motion_kept)),
+      \tactic("Wp.unfold", \pattern(P_motion_output((..))), \children(motion_kept)),
+      \tactic("Wp.unfold", \incontext(h:P_shape_parameters_valid((..))), \select(h),
+        \children(motion_kept)),
+      \tactic("Wp.unfold", \goal(g:P_shape_parameters_valid((..))), \select(g), \children(motion_kept)),
+      \tactic("Wp.unfold", \pattern(P_motion_shape_cases((..))), \children(motion_kept)),
+      \tactic("Wp.unfold", \pattern(P_shape_parameters_numeric((..))), \children(motion_kept)),
+      \tactic("Wp.unfold", \pattern(P_readable_convex_vertices((..))), \children(motion_kept)),
+      \tactic("Wp.unfold", \pattern(P_shape_coordinate_vector((..))), \children(motion_kept)),
+      \tactic("Wp.unfold", \pattern(P_shape_extent((..))), \children(motion_kept)),
+      \tactic("Wp.unfold", \pattern(IsInit_S8((..))), \children(motion_kept)),
+      \tactic("Wp.unfold", \pattern(IsInit_S1((..))), \children(motion_kept)),
+      \tactic("Wp.unfold", \pattern(IsInit_S7((..))), \children(motion_kept)),
+      \tactic("Wp.split", \goal(g), \children(motion_kept)),
+      \tactic("Wp.unfold", \goal(g:IsInitArray_float64((..))), \select(g), \children(motion_kept)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,n)[q]), \select(e), \children(motion_kept)),
+      \tactic("Wp.filter", \children(motion_smt)),
+      motion_smt;
+*/
+/*@ proof motion_kept: placed_init, placed_kind, placed_round, placed_box, placed_cylinder,
+    placed_convex, placed_storage, placed_shape, gap_first, gap_second, gap_second_output,
+    find_entry_first, find_entry_second, round_init, overlap_entry_first, overlap_entry_second; */
+/* Locals that a loop leaves alone, carried past the havoc of what it writes. */
+/*@ strategy motion_frame:
+      \prover("alt-ergo","z3","cvc5",3),
+      \tactic("Wp.unfold", \pattern(P_motion_direction((..))), \children(motion_frame_open)),
+      \tactic("Wp.split", \goal(g), \children(motion_frame_open)),
+      motion_smt;
+*/
+/*@ strategy motion_frame_open:
+      \tactic("Wp.unfold", \pattern(P_motion_direction((..))), \children(motion_frame_open)),
+      \tactic("Wp.split", \goal(g), \children(motion_frame_open)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,n)[q]), \select(e), \children(motion_frame_open)),
+      \tactic("Wp.filter", \children(motion_smt)),
+      motion_smt;
+*/
+/*@ proof motion_frame: gap_frame, gap_kept, gap_built, gap_terms, gap_point, gap_inputs, gap_after,
+    difference_vector, find_result, find_vector, find_start, find_range; */
+/* What a helper has just written, read off its ensures without peeling the store. */
+/*@ strategy motion_post:
+      \tactic("Wp.unfold", \pattern(P_motion_direction((..))), \children(motion_post)),
+      \tactic("Wp.split", \goal(g), \children(motion_post)),
+      \prover("alt-ergo","z3","cvc5",20);
+*/
+/*@ proof motion_post: moved_vector, point_cells, moved_cells, difference_cells; */
+/*@ strategy motion_abs:
+      \tactic("Wp.lemma", \goal(x <= c), \param("lemma","motion_abs_from_square"),
+        \param("P1",x), \param("P2",c), \children(motion_smt)),
+      motion_default;
+*/
+/*@ proof motion_abs: unit_abs; */
+
+/* The shape facts of one operand across the stores of a search helper: the separation is a
+ * hypothesis of the helper, so each read of the goal is peeled off the stores by Wp.array. */
+/*@ strategy motion_store_kept:
+      \tactic("Wp.unfold", \goal(g:P_motion_placed((..))), \select(g), \children(motion_store_open));
+*/
+/*@ strategy motion_store_open:
+      \tactic("Wp.unfold", \incontext(h:P_motion_placed((..))), \select(h), \children(motion_store_open)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_apart((..))), \select(h), \children(motion_store_open)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_slot((..))), \select(h), \children(motion_store_open)),
+      \tactic("Wp.unfold", \pattern(P_motion_shape_cases((..))), \children(motion_store_open)),
+      \tactic("Wp.unfold", \pattern(P_readable_convex_vertices((..))), \children(motion_store_open)),
+      \tactic("Wp.unfold", \pattern(P_shape_coordinate_vector((..))), \children(motion_store_open)),
+      \tactic("Wp.unfold", \pattern(P_shape_extent((..))), \children(motion_store_open)),
+      \tactic("Wp.unfold", \pattern(IsInit_S8((..))), \children(motion_store_open)),
+      \tactic("Wp.unfold", \pattern(IsInit_S1((..))), \children(motion_store_open)),
+      \tactic("Wp.unfold", \pattern(IsInit_S7((..))), \children(motion_store_open)),
+      \tactic("Wp.split", \goal(g), \children(motion_store_open)),
+      \tactic("Wp.unfold", \goal(g:IsInitArray_float64((..))), \select(g), \children(motion_store_open)),
+      \tactic("Wp.array", \ingoal(e:memory[index[value]][other]), \select(e), \children(motion_store_open)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,n)[q]), \select(e), \children(motion_store_open)),
+      \prover("alt-ergo","z3","cvc5",20);
+*/
+/*@ proof motion_store_kept: scaled_first, scaled_second, search_first, search_second,
+    best_first, best_second, point_first, point_second, difference_first, difference_second,
+    moved_first, moved_second, start_first, start_second; */
+/* As motion_store_kept for pair_gap and the least_overlap helpers, whose contexts also hold
+ * the pose facts and the slots.
+ * shape_extent reads a value, so the store is peeled off its argument instead of unfolding
+ * it: the instances would exceed the depth. */
+/*@ strategy motion_gap_kept:
+      \tactic("Wp.unfold", \goal(g:P_motion_placed((..))), \select(g), \children(motion_gap_open));
+*/
+/*@ strategy motion_gap_open:
+      \tactic("Wp.unfold", \incontext(h:P_motion_placed((..))), \select(h), \children(motion_gap_open)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_slot((..))), \select(h), \children(motion_gap_open)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_apart((..))), \select(h), \children(motion_gap_open)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_output((..))), \select(h), \children(motion_gap_open)),
+      \tactic("Wp.unfold", \pattern(P_motion_shape_cases((..))), \children(motion_gap_open)),
+      \tactic("Wp.unfold", \pattern(P_readable_convex_vertices((..))), \children(motion_gap_open)),
+      \tactic("Wp.unfold", \pattern(P_shape_coordinate_vector((..))), \children(motion_gap_open)),
+      \tactic("Wp.unfold", \pattern(IsInit_S8((..))), \children(motion_gap_open)),
+      \tactic("Wp.unfold", \pattern(IsInit_S1((..))), \children(motion_gap_open)),
+      \tactic("Wp.unfold", \pattern(IsInit_S7((..))), \children(motion_gap_open)),
+      \tactic("Wp.split", \goal(g), \children(motion_gap_open)),
+      \tactic("Wp.unfold", \goal(g:IsInitArray_float64((..))), \select(g), \children(motion_gap_open)),
+      \tactic("Wp.array", \ingoal(e:memory[index[value]][other]), \select(e), \children(motion_gap_open)),
+      \prover("alt-ergo","z3","cvc5",20);
+*/
+/*@ proof motion_gap_kept: pair_gap_first, pair_gap_second, axis_first, axis_second, turn_first,
+    turn_second, aim_first, aim_second; */
+/* A local against a formal: the regions differ, so only the definition is needed. */
+/*@ strategy motion_local_apart:
+      \tactic("Wp.split", \goal(g), \children(motion_local_apart)),
+      \tactic("Wp.unfold", \goal(g:P_motion_apart((..))), \select(g), \children(motion_local_apart)),
+      \tactic("Wp.unfold", \goal(g:P_search_outside((..))), \select(g), \children(motion_local_apart)),
+      \tactic("Wp.unfold", \goal(g:P_motion_slot((..))), \select(g), \children(motion_local_apart)),
+      \prover("alt-ergo","z3","cvc5",20);
+*/
+/*@ proof motion_local_apart: find_locals_first, find_locals_second, find_state_apart,
+    overlap_locals_low, overlap_locals_high, overlap_state_apart; */
+/* A range kept across a helper's stores: the separation is a hypothesis between formals, so
+ * each read of the goal is peeled off the stores by Wp.array. */
+/*@ strategy motion_keep:
+      \tactic("Wp.unfold", \goal(g:P_motion_direction((..))), \select(g), \children(motion_keep_open));
+*/
+/*@ strategy motion_keep_open:
+      \tactic("Wp.unfold", \incontext(h:P_motion_direction((..))), \select(h), \children(motion_keep_open)),
+      \tactic("Wp.unfold", \incontext(h:P_search_outside((..))), \select(h), \children(motion_keep_open)),
+      \tactic("Wp.split", \goal(g), \children(motion_keep_open)),
+      \tactic("Wp.unfold", \goal(g:IsInitArray_float64((..))), \select(g), \children(motion_keep_open)),
+      \tactic("Wp.array", \ingoal(e:memory[index[value]][other]), \select(e), \children(motion_keep_open)),
+      \prover("alt-ergo","z3","cvc5",20);
+*/
+/*@ proof motion_keep: scaled_vector, scaled_kept, search_start, search_vector, search_kept,
+    best_range, best_start, best_vector, best_point, point_range, point_kept, difference_value,
+    difference_point, difference_kept, moved_kept, start_range, start_vector, start_kept,
+    difference_point_kept, turn_result, axis_kept, turn_kept; */
+/* The pose cells of both operands across the stores of nc_pair_projection or a least_overlap
+ * helper, which the slots keep apart from the operands. motion_ready_transfer then carries
+ * the pose facts. */
+/*@ strategy motion_world:
+      \tactic("Wp.unfold", \incontext(h:P_motion_slot((..))), \select(h), \children(motion_world)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_apart((..))), \select(h), \children(motion_world)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_output((..))), \select(h), \children(motion_world)),
+      \tactic("Wp.split", \goal(g), \children(motion_world)),
+      \tactic("Wp.unfold", \goal(g:P_fk_pose_numeric_equal((..))), \select(g), \children(motion_world)),
+      \tactic("Wp.unfold", \goal(g:IsInitArray_float64((..))), \select(g), \children(motion_world)),
+      \tactic("Wp.array", \ingoal(e:memory[index[value]][other]), \select(e), \children(motion_world)),
+      \prover("alt-ergo","z3","cvc5",20);
+*/
+/*@ proof motion_world: pair_gap_world, axis_world, turn_world, aim_world; */
+/* The pose facts read only cells that fk_pose_numeric_equal equates; the Gram entries go
+ * through motion_row_transfer. */
+/*@ strategy motion_ready_lemma:
+      \tactic("Wp.unfold", \goal(g:P_motion_ready((..))), \select(g), \children(motion_ready_lemma)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_ready((..))), \select(h), \children(motion_ready_lemma)),
+      \tactic("Wp.unfold", \pattern(P_pose_quality((..))), \children(motion_ready_lemma)),
+      \tactic("Wp.split", \goal(g), \children(motion_ready_parts));
+*/
+/*@ strategy motion_ready_parts:
+      \prover("alt-ergo","z3","cvc5",5),
+      \tactic("Wp.lemma", \ingoal(L_pose_row_inner(after,p,i,j)), \when(P_fk_pose_numeric_equal(before,after,p)),
+        \param("lemma","motion_row_transfer"), \param("P1",before), \param("P2",after),
+        \param("P3",p), \param("P4",i), \param("P5",j), \children(motion_smt)),
+      \tactic("Wp.unfold", \incontext(h:P_fk_pose_numeric_equal((..))), \select(h), \children(motion_ready_cells));
+*/
+/*@ strategy motion_ready_cells:
+      \tactic("Wp.unfold", \pattern(P_pose_bounded((..))), \children(motion_ready_cells)),
+      \tactic("Wp.unfold", \pattern(L_pose_determinant((..))), \children(motion_ready_cells)),
+      \tactic("Wp.split", \goal(g), \children(motion_ready_cells)),
+      \prover("alt-ergo","z3","cvc5",20);
+*/
+/*@ proof motion_ready_lemma: motion_ready_transfer; */
+/*@ strategy motion_row_lemma:
+      \tactic("Wp.unfold", \incontext(h:P_fk_pose_numeric_equal((..))), \select(h), \children(motion_row_lemma)),
+      \tactic("Wp.unfold", \pattern(L_pose_row_inner((..))), \children(motion_row_lemma)),
+      \prover("alt-ergo","z3","cvc5",20);
+*/
+/*@ proof motion_row_lemma: motion_row_transfer; */
+/* The axis of each of the 27 codes, with its cells as constants. */
+/*@ strategy motion_axis:
+      \tactic("Wp.unfold", \goal(g:P_overlap_axis_cells((..))), \select(g), \children(motion_axis)),
+      \tactic("Wp.range", \ingoal(x % 3), \select(x), \param("inf",0), \param("sup",26),
+        \children(motion_smt)),
+      motion_default;
+*/
+/*@ proof motion_axis: axis_cells; */
+/* The cells of an axis, opened for the bounds that nc_norm and nc_dot need. */
+/*@ strategy motion_axis_open:
+      \tactic("Wp.unfold", \incontext(h:P_overlap_axis_cells((..))), \select(h), \children(motion_axis_open)),
+      motion_default;
+*/
+/*@ proof motion_axis_open: length_cells, turn_cells; */
+/* |row[i]*l[i]| from the bounds of each factor. */
+/*@ strategy motion_products:
+      \tactic("Wp.split", \goal(g), \children(motion_products)),
+      \tactic("Wp.lemma", \goal(\abs(x*y) <= k), \param("lemma","overlap_product"), \param("P1",x),
+        \param("P2",y), \children(motion_default)),
+      motion_default;
+*/
+/*@ proof motion_products: turn_products; */
+/* The kept lemmas: open the kept inputs and the predicates that read them, then split. */
+/*@ strategy kept_leaf: \prover("alt-ergo","z3","cvc5",20); */
+/*@ strategy kept_open:
+      \tactic("Wp.unfold", \incontext(h:P_motion_inputs_kept((..))), \select(h), \children(kept_open)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_model_kept((..))), \select(h), \children(kept_open)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_shape_kept((..))), \select(h), \children(kept_open)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_path_kept((..))), \select(h), \children(kept_open)),
+      \tactic("Wp.unfold", \incontext(h:P_sample_trace((..))), \select(h), \children(kept_open)),
+      \tactic("Wp.unfold", \incontext(h:P_sample_model((..))), \select(h), \children(kept_open)),
+      \tactic("Wp.unfold", \goal(g:P_sample_trace((..))), \select(g), \children(kept_open)),
+      \tactic("Wp.unfold", \goal(g:P_sample_model((..))), \select(g), \children(kept_open)),
+      \tactic("Wp.split", \goal(g), \children(kept_open)),
+      \tactic("Wp.unfold", \pattern(P_fk_trace_equal((..))), \children(kept_open)),
+      \tactic("Wp.unfold", \pattern(P_fk_pose_numeric_equal((..))), \children(kept_open)),
+      \tactic("Wp.unfold", \pattern(P_motion_value_kept((..))), \children(kept_open)),
+      kept_leaf;
+*/
+/*@ strategy kept_joint:
+      \tactic("Wp.unfold", \goal(g:P_sample_joint((..))), \select(g), \children(kept_joint)),
+      \tactic("Wp.unfold", \incontext(h:P_sample_joint((..))), \select(h), \children(kept_joint)),
+      kept_leaf;
+*/
+/*@ proof kept_joint: motion_joint_kept; */
+/*@ strategy kept_sample:
+      \tactic("Wp.split", \goal(g), \children(kept_sample)),
+      \tactic("Wp.unfold", \goal(g:P_sample_trace((..))), \select(g), \children(kept_trace)),
+      kept_open;
+*/
+/*@ strategy kept_trace:
+      \tactic("Wp.lemma", \goal(P_sample_joint(ib,m,v,j)), \incontext(P_sample_trace(ia,m,v)),
+        \param("lemma","motion_joint_kept"), \param("P1",ib), \param("P2",ia), \param("P3",m),
+        \param("P4",v), \param("P5",j), \children(kept_open)),
+      kept_open;
+*/
+/*@ proof kept_sample: motion_sample_kept; */
+/*@ strategy kept_origin:
+      \tactic("Wp.lemma", \goal(P_budget_trace_origin(fb,p,before,after)),
+        \incontext(P_fk_pose_numeric_equal(fa,fb,p)), \param("lemma","scene_budget_origin"),
+        \param("P1",fa), \param("P2",fb), \param("P3",p), \param("P4",before), \param("P5",after),
+        \children(kept_leaf)),
+      \tactic("Wp.lemma", \goal(P_budget_trace_origin(fb,p,before,after)),
+        \incontext(P_fk_pose_numeric_equal(fa,fb,p)), \param("lemma","scene_budget_origin"),
+        \param("P1",fb), \param("P2",fa), \param("P3",p), \param("P4",before), \param("P5",after),
+        \children(kept_leaf)),
+      kept_leaf;
+*/
+/*@ proof kept_origin: motion_origin_kept; */
+/* The chain over n joints, by induction from the chain over n-1. */
+/*@ strategy kept_budget:
+      \tactic("Wp.induction", \goal(P_motion_budget_matches(fa,ia,fb,ib,m,v,n)), \select(n),
+        \param("base",0), \child("Induction (sup)",kept_budget_step), \children(kept_budget_open)),
+      kept_leaf;
+*/
+/*@ strategy kept_budget_step:
+      \tactic("Wp.cut", \goal(P_motion_budget_matches(fa,ia,fb,ib,m,v,n)), \select(n),
+        \param("clause",P_motion_budget_matches(fa,ia,fb,ib,m,v,n-1)),
+        \child("Clause",kept_leaf), \child("Assume",kept_budget_open)),
+      kept_budget_open;
+*/
+/*@ strategy kept_budget_open:
+      \tactic("Wp.unfold", \goal(g:P_motion_budget_matches((..))), \select(g), \children(kept_budget_open)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_budget_matches((..))), \select(h), \children(kept_budget_open)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_model_kept((..))), \select(h), \children(kept_budget_open)),
+      \tactic("Wp.filter", \children(kept_leaf)),
+      kept_leaf;
+*/
+/*@ proof kept_budget: motion_budget_kept; */
+/*@ strategy kept_quality:
+      \tactic("Wp.lemma", \goal(P_pose_quality(fb,p)), \incontext(P_fk_pose_numeric_equal(fa,fb,p)),
+        \param("lemma","scene_local_quality"), \param("P1",fa), \param("P2",fb), \param("P3",p),
+        \children(kept_leaf)),
+      \tactic("Wp.lemma", \goal(P_pose_quality(fb,p)), \incontext(P_fk_pose_numeric_equal(fa,fb,p)),
+        \param("lemma","scene_local_quality"), \param("P1",fb), \param("P2",fa), \param("P3",p),
+        \children(kept_leaf)),
+      kept_leaf;
+*/
+/*@ proof kept_quality: motion_quality_kept; */
+/*@ strategy kept_complete:
+      \tactic("Wp.unfold", \goal(g:P_budget_value_complete((..))), \select(g), \children(kept_complete)),
+      \tactic("Wp.instance", \goal(g), \when(P_budget_trace_origin(f,local,prefix,finished)),
+        \select(g), \param("P1",prefix), \param("P2",finished), \children(kept_complete_parts)),
+      kept_leaf;
+*/
+/*@ strategy kept_complete_parts:
+      \tactic("Wp.split", \goal(g), \children(kept_complete_parts)),
+      \tactic("Wp.lemma", \goal(P_budget_value_chain(fb,ib,m,v,n,last)),
+        \incontext(P_motion_model_kept(fa,ia,fb,ib,m)), \param("lemma","motion_budget_kept"),
+        \param("P1",fa), \param("P2",ia), \param("P3",fb), \param("P4",ib), \param("P5",m),
+        \param("P6",v), \param("P7",n), \children(kept_complete_chain)),
+      kept_leaf;
+*/
+/*@ strategy kept_complete_chain:
+      \tactic("Wp.unfold", \incontext(h:P_motion_budget_matches((..))), \select(h), \children(kept_leaf)),
+      kept_leaf;
+*/
+/*@ proof kept_complete: motion_complete_kept; */
+/*@ strategy kept_completed:
+      \tactic("Wp.unfold", \incontext(h:P_budget_value_complete((..))), \select(h), \children(kept_completed)),
+      \tactic("Wp.filter", \children(kept_leaf)),
+      kept_leaf;
+*/
+/*@ proof kept_completed: motion_completed_kept; */
+/*@ strategy kept_placement:
+      \tactic("Wp.unfold", \goal(g:P_sample_placement((..))), \select(g), \children(kept_placement)),
+      \tactic("Wp.unfold", \incontext(h:P_sample_placement((..))), \select(h), \children(kept_placement)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_shape_kept((..))), \select(h), \children(kept_placement)),
+      \tactic("Wp.split", \goal(g), \children(kept_placement_part)),
+      kept_leaf;
+*/
+/*@ strategy kept_placement_part:
+      \tactic("Wp.split", \goal(g), \children(kept_placement_part)),
+      \tactic("Wp.lemma", \goal(P_fk_trace_compose(x,y,c)), \when(P_fk_trace_compose(a,b,c)),
+        \param("lemma","scene_compose_values"), \param("P1",a), \param("P2",b), \param("P3",c),
+        \param("P4",x), \param("P5",y), \children(kept_leaf)),
+      \tactic("Wp.lemma", \goal(P_fk_trace_equal(b,c)), \when(P_fk_trace_equal(a,c)),
+        \param("lemma","scene_equal_values"), \param("P1",a), \param("P2",b), \param("P3",c),
+        \children(kept_leaf)),
+      kept_leaf;
+*/
+/*@ strategy kept_pose_value:
+      \tactic("Wp.unfold", \goal(g:P_fk_trace_equal((..))), \select(g), \children(kept_pose_value)),
+      \tactic("Wp.unfold", \incontext(h:P_fk_pose_numeric_equal((..))), \select(h), \children(kept_pose_value)),
+      \tactic("Wp.split", \goal(g), \children(kept_leaf)),
+      kept_leaf;
+*/
+/*@ proof kept_pose_value: motion_pose_value; */
+/*@ proof kept_placement: motion_placement_kept; */
+/*@ strategy kept_cells:
+      \tactic("Wp.unfold", \incontext(h:P_motion_shape_kept((..))), \select(h), \children(kept_cells)),
+      \tactic("Wp.split", \goal(g), \children(kept_cells)),
+      \tactic("Wp.unfold", \pattern(P_motion_value_kept((..))), \children(kept_cells)),
+      kept_leaf;
+*/
+/*@ proof kept_cells: motion_shape_cells; */
+/*@ strategy kept_shape:
+      \tactic("Wp.lemma", \goal(g), \incontext(P_motion_shape_kept(pa,fa,ia,ja,pb,fb,ib,jb,s)),
+        \param("lemma","motion_shape_cells"), \param("P1",pa), \param("P2",fa), \param("P3",ia),
+        \param("P4",ja), \param("P5",pb), \param("P6",fb), \param("P7",ib), \param("P8",jb),
+        \param("P9",s), \children(kept_shape_open)),
+      kept_shape_open;
+*/
+/*@ strategy kept_shape_open:
+      \tactic("Wp.unfold", \goal(g:P_shape_radius_covers((..))), \select(g), \children(kept_shape_open)),
+      \tactic("Wp.unfold", \incontext(h:P_shape_radius_covers((..))), \select(h), \children(kept_shape_open)),
+      \tactic("Wp.unfold", \goal(g:P_nominal_projection_covers((..))), \select(g), \children(kept_shape_open)),
+      \tactic("Wp.unfold", \incontext(h:P_nominal_projection_covers((..))), \select(h), \children(kept_shape_open)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_shape_kept((..))), \select(h), \children(kept_shape_open)),
+      \tactic("Wp.split", \goal(g), \children(kept_shape_open)),
+      \tactic("Wp.unfold", \pattern(P_motion_value_kept((..))), \children(kept_shape_open)),
+      \tactic("Wp.unfold", \pattern(L_represented_norm((..))), \children(kept_shape_open)),
+      \tactic("Wp.unfold", \pattern(L_represented_dot((..))), \children(kept_shape_open)),
+      \tactic("Wp.unfold", \pattern(L_project_components((..))), \children(kept_shape_open)),
+      kept_leaf;
+*/
+/*@ proof kept_shape: motion_radius_kept, motion_nominal_kept; */
+/*@ strategy kept_terms:
+      \tactic("Wp.unfold", \goal(g:P_projection_value_terms((..))), \select(g), \children(kept_terms)),
+      \tactic("Wp.unfold", \incontext(h:P_projection_value_terms((..))), \select(h), \children(kept_terms)),
+      \tactic("Wp.split", \goal(g), \children(kept_leaf)),
+      kept_leaf;
+*/
+/*@ proof kept_terms: motion_terms_kept; */
+/*@ strategy kept_certificate:
+      \tactic("Wp.unfold", \goal(g:P_projection_value_certificate((..))), \select(g), \children(kept_certificate)),
+      \tactic("Wp.unfold", \incontext(h:P_projection_value_certificate((..))), \select(h), \children(kept_certificate)),
+      \tactic("Wp.filter", \children(kept_leaf)),
+      kept_leaf;
+*/
+/*@ proof kept_certificate: motion_certificate_kept; */
+/*@ strategy kept_compose:
+      \tactic("Wp.lemma", \goal(P_fk_trace_compose(x,y,c)), \when(P_fk_trace_compose(x,b,c)),
+        \param("lemma","scene_compose_values"), \param("P1",x), \param("P2",b), \param("P3",c),
+        \param("P4",x), \param("P5",y), \children(kept_compose_equal)),
+      kept_leaf;
+*/
+/*@ strategy kept_compose_equal:
+      \tactic("Wp.split", \goal(g), \children(kept_compose_equal)),
+      \tactic("Wp.unfold", \goal(g:P_fk_trace_equal(x,x)), \select(g), \children(kept_leaf)),
+      kept_leaf;
+*/
+/*@ proof kept_compose: motion_compose_kept; */
+/* The trace from far down to far-k, by induction on k. */
+/*@ strategy kept_travel:
+      \tactic("Wp.induction", \goal(P_motion_travel_down(fa,ia,fb,ib,m,s,g,far,seed,k)),
+        \select(k), \param("base",0), \child("Induction (sup)",kept_travel_step),
+        \children(kept_travel_open)),
+      kept_leaf;
+*/
+/*@ strategy kept_travel_step:
+      \tactic("Wp.cut", \goal(P_motion_travel_down(fa,ia,fb,ib,m,s,g,far,seed,k)), \select(k),
+        \param("clause",P_motion_travel_down(fa,ia,fb,ib,m,s,g,far,seed,k-1)),
+        \child("Clause",kept_leaf), \child("Assume",kept_travel_cells)),
+      kept_travel_open;
+*/
+/*@ strategy kept_travel_cells:
+      \tactic("Wp.lemma", \goal(P_motion_travel_down(fa,ia,fb,ib,m,s,g,far,seed,k)),
+        \param("lemma","motion_joint_cells"), \param("P1",fa), \param("P2",ia), \param("P3",fb),
+        \param("P4",ib), \param("P5",m), \param("P6",s), \param("P7",g), \param("P8",far-k),
+        \children(kept_travel_open)),
+      kept_travel_open;
+*/
+/*@ strategy kept_joint_cells:
+      \tactic("Wp.unfold", \incontext(h:P_motion_model_kept((..))), \select(h), \children(kept_joint_cells)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_path_kept((..))), \select(h), \children(kept_joint_cells)),
+      \tactic("Wp.split", \goal(g), \children(kept_joint_cells)),
+      \tactic("Wp.unfold", \pattern(P_fk_pose_numeric_equal((..))), \children(kept_joint_cells)),
+      \tactic("Wp.unfold", \pattern(P_motion_value_kept((..))), \children(kept_joint_cells)),
+      kept_leaf;
+*/
+/*@ proof kept_joint_cells: motion_joint_cells; */
+/*@ strategy kept_travel_open:
+      \tactic("Wp.unfold", \goal(g:P_motion_travel_down((..))), \select(g), \children(kept_travel_open)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_travel_down((..))), \select(h), \children(kept_travel_open)),
+      \tactic("Wp.unfold", \goal(g:P_motion_travel_matches((..))), \select(g), \children(kept_travel_open)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_travel_matches((..))), \select(h), \children(kept_travel_open)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_model_kept((..))), \select(h), \children(kept_travel_open)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_path_kept((..))), \select(h), \children(kept_travel_open)),
+      \tactic("Wp.filter", \children(kept_leaf)),
+      kept_leaf;
+*/
+/*@ proof kept_travel: motion_travel_kept; */
+/*@ strategy kept_trace_direct:
+      \tactic("Wp.lemma", \goal(P_travel_trace(fb,ib,m,s,g,far,seed,j,reach,rate,drift)),
+        \incontext(P_motion_model_kept(fa,ia,fb,ib,m)),
+        \param("lemma","motion_travel_kept"), \param("P1",fa), \param("P2",ia), \param("P3",fb),
+        \param("P4",ib), \param("P5",m), \param("P6",s), \param("P7",g), \param("P8",far),
+        \param("P9",far-j), \param("P10",seed), \children(kept_travel_open)),
+      kept_leaf;
+*/
+/*@ proof kept_trace_direct: motion_trace_kept; */
+/*@ strategy kept_interval:
+      \tactic("Wp.unfold", \goal(g:P_motion_interval_at((..))), \select(g), \children(kept_interval)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_interval_at((..))), \select(h), \children(kept_interval)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_inputs_kept((..))), \select(h), \children(kept_interval)),
+      \tactic("Wp.split", \goal(g), \children(kept_interval_part)),
+      kept_leaf;
+*/
+/*@ strategy kept_path_cells:
+      \tactic("Wp.unfold", \incontext(h:P_motion_path_kept((..))), \select(h), \children(kept_path_cells)),
+      \tactic("Wp.split", \goal(g), \children(kept_path_cells)),
+      \tactic("Wp.unfold", \pattern(P_motion_value_kept((..))), \children(kept_path_cells)),
+      kept_leaf;
+*/
+/*@ proof kept_path_cells: motion_path_cells; */
+/*@ strategy kept_anchor:
+      \tactic("Wp.lemma", \goal(P_motion_anchor_bound(f,s,g,v,a,j)), \incontext(P_motion_path_kept(x,y,s,g)),
+        \param("lemma","motion_path_cells"), \param("P1",x), \param("P2",y), \param("P3",s),
+        \param("P4",g), \param("P5",j), \children(kept_anchor_open)),
+      kept_leaf;
+*/
+/*@ strategy kept_anchor_open:
+      \tactic("Wp.unfold", \goal(g:P_motion_anchor_bound((..))), \select(g), \children(kept_anchor_open)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_anchor_bound((..))), \select(h), \children(kept_anchor_open)),
+      \tactic("Wp.filter", \children(kept_leaf)),
+      kept_leaf;
+*/
+/*@ proof kept_anchor: motion_anchor_kept; */
+/*@ strategy kept_interval_part:
+      \prover("alt-ergo","z3","cvc5",20),
+      \tactic("Wp.lemma", \goal(P_travel_trace(fb,ib,m,s,g,far,seed,j,reach,rate,drift)),
+        \incontext(P_motion_model_kept(fa,ia,fb,ib,m)), \param("lemma","motion_trace_kept"),
+        \param("P1",fa), \param("P2",ia), \param("P3",fb), \param("P4",ib), \param("P5",m),
+        \param("P6",s), \param("P7",g), \param("P8",far), \param("P9",j), \param("P10",seed),
+        \children(kept_interval_leaf)),
+      \tactic("Wp.lemma", \goal(P_motion_anchor_bound(f,s,g,v,a,j)), \incontext(P_motion_path_kept(x,y,s,g)),
+        \param("lemma","motion_anchor_kept"), \param("P1",x), \param("P2",y), \param("P3",s),
+        \param("P4",g), \param("P5",v), \param("P6",a), \param("P7",j),
+        \children(kept_interval_leaf)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_path_kept((..))), \select(h), \children(kept_interval_part)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_shape_kept((..))), \select(h), \children(kept_interval_part)),
+      \tactic("Wp.unfold", \incontext(h:P_fk_pose_numeric_equal((..))), \select(h), \children(kept_interval_part)),
+      \tactic("Wp.unfold", \pattern(P_motion_value_kept((..))), \children(kept_interval_part)),
+      \tactic("Wp.unfold", \pattern(P_travel_norm((..))), \children(kept_interval_part)),
+      \tactic("Wp.filter", \children(kept_leaf)),
+      kept_leaf;
+*/
+/*@ strategy kept_interval_leaf:
+      kept_leaf,
+      \tactic("Wp.filter", \children(kept_leaf));
+*/
+/*@ proof kept_interval: motion_interval_at_kept; */
+/*@ strategy kept_cover:
+      \tactic("Wp.unfold", \goal(g:P_motion_cover((..))), \select(g), \children(kept_cover)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_cover((..))), \select(h), \children(kept_cover)),
+      \tactic("Wp.unfold", \goal(g:P_motion_interval((..))), \select(g), \children(kept_cover)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_interval((..))), \select(h), \children(kept_cover)),
+      kept_leaf;
+*/
+/*@ strategy kept_point:
+      \tactic("Wp.unfold", \goal(g:P_motion_point((..))), \select(g), \children(kept_point)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_point((..))), \select(h), \children(kept_point)),
+      kept_leaf;
+*/
+/*@ proof kept_point: motion_point_kept; */
+/*@ strategy kept_use:
+      \tactic("Wp.unfold", \incontext(h:P_motion_cover((..))), \select(h), \children(kept_leaf)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_point((..))), \select(h), \children(kept_leaf)),
+      kept_leaf;
+*/
+/*@ proof kept_use: motion_cover_use, motion_point_use; */
+/*@ proof kept_cover: motion_interval_kept, motion_cover_kept; */
+/* A direction below the search's length threshold already has every component within 2. */
+/*@ strategy find_small_open:
+      \tactic("Wp.unfold", \goal(g:P_motion_direction((..))), \select(g), \children(find_small_open)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_direction((..))), \select(h),
+        \children(find_small_open)),
+      \tactic("Wp.split", \goal(g), \children(kept_leaf)),
+      kept_leaf;
+*/
+/*@ proof find_small_open: find_small_result; */

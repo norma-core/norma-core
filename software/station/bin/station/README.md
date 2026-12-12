@@ -75,6 +75,131 @@ Open your browser at **http://localhost:8889** to see the web interface.
 
 ![Station Web Interface](images/screenshot.png)
 
+## Inverse kinematics queues
+
+Station solves inverse kinematics for its built-in URDFs through NormFS queues, the
+same way drivers receive commands. No flag is needed, and the Cloud relay carries
+these queues like any others.
+
+| Queue | Contents |
+| --- | --- |
+| `commands` | A `DriverCommand` of type `STC_KINEMATICS_COMMAND` whose body is a `kinematics.Command` |
+| `kinematics/results` | One `kinematics.Result` per command, with the command's `command_id` |
+| `kinematics/models` | `kinematics.ModelEvent` entries that add or remove a model |
+
+The messages are defined in
+[kinematics.proto](../../../../protobufs/station/kinematics.proto). The catalogue
+includes each distinct tracked robot URDF. The ElRobot Viewer assets duplicate the
+hardware URDFs.
+
+| Model ID | Base link | IK tip link |
+| --- | --- | --- |
+| `elrobot-follower` | `base_link` | `Gripper_Base_v1_1` |
+| `elrobot-leader` | `base_link` | `Wrist_Roll_SO101_1` |
+| `nc-lamp` | `base_link` | `head` |
+| `so101-follower` | `base` | `gripperframe` |
+| `so101-leader` | `base` | `gripperframe` |
+| `so101-pgripper-follower` | `base` | `gripperframe` |
+
+- **Models:** replay `kinematics/models` from its first entry to get the current
+  catalogue. `MET_ADD` adds a model or replaces the one with the same `id`;
+  `MET_REMOVE` removes it. A `Model` holds the selected frames, the ordered joint
+  names, types and limits, and the URDF used to prepare it. At start, Station adds
+  entries only for models that changed, appeared or disappeared since the last run.
+- **Commands:** a `Command` names a `model_id` and gives `position_m` as three metres
+  for the selected tip in the model's base frame. Add a unit `quaternion_xyzw` for
+  orientation, or leave it empty for position-only IK. An optional `seed` has one value
+  per joint in catalogue order, in radians for revolute joints and metres for prismatic
+  joints. The default seed uses zero clamped to each joint's limits.
+- **Tool point:** `tool_offset_m` moves the target from the tip link's origin to a
+  point given in that link's frame, such as a gripper's jaw tips. For the ElRobot
+  follower's jaw tips use `[0.0018, 0.104, 0.0003]`. The orientation stays that of the
+  link. Collision checks are unaffected.
+- **Results:** set a unique `command_id` on the `DriverCommand` and follow
+  `kinematics/results` before sending. Every command gets exactly one result.
+  `S_REJECTED` carries the reason in `error`, for example an unknown model or a seed of
+  the wrong length. `S_BUSY` means more than 32 commands were waiting; send it again.
+
+The Python client has helpers for both queues:
+
+```python
+from station_py import new_kinematics, new_station_client, read_models
+
+client = await new_station_client("localhost", logger)
+models = await read_models(client)          # {"nc-lamp": Model, ...}
+ik = await new_kinematics(client)
+result = await ik.solve("nc-lamp", [0.29909, 0.0, 0.23013])
+if result.get_status() == kinematics.Status.S_CONVERGED:
+    print(result.get_joints())
+```
+
+`solve` also takes `quaternion_xyzw`, `seed`, `start`, `avoid` and `tool_offset_m`.
+See [example_kinematics.py](../../shared/station_py/example_kinematics.py), and the
+[station_py guide](../../shared/station_py/README.md) for frames, statuses and the rules
+an agent should follow before moving an arm.
+
+An `S_CONVERGED` result includes `joints` in catalogue order, with a default
+position tolerance of 3 mm and an orientation tolerance of 2° when requested.
+`S_NO_CONVERGENCE` means the solver exhausted its search without an accepted
+solution. `joints` is empty for every status except `S_CONVERGED`.
+
+For a model with collision shapes, which every built-in one has, the solver tries up
+to 11 starting configurations, ranks
+the solutions by distance from the joint limits and then by closeness to the
+seed, and returns the first one without a collision. The optional `avoid` field
+selects the check:
+
+| `avoid` | Checks |
+| --- | --- |
+| `A_DEFAULT` | `A_SELF_AND_TABLE` for a model with collision shapes, `A_NONE` for one without |
+| `A_SELF_AND_TABLE` | The robot against itself and against a table at `z = 0` |
+| `A_SELF` | The robot against itself |
+| `A_NONE` | Nothing. A model without shapes supports only this value and the default. |
+
+`S_COLLISION` means that solutions exist but every one found was rejected. The
+result then names the two parts that blocked the best one in `collision`. `collision_checked`
+reports whether the check ran. It does not cover other objects or a held load.
+
+**Pass the current joint positions as `start` to check the motion too.** A
+solution is then returned only if the straight joint-space motion towards it is
+clear, and `path_checked` is true. `start` also replaces the default seed. When
+the motion is blocked, `collision_at` says where, from 0 at the start to 1 at the
+solution. The check covers the whole motion, not only samples of it.
+
+An arm may start in contact, for example resting on the table, if the overlap is at
+most 5 mm. Until those parts have separated, an overlap of up to 6.6 mm between them
+is accepted. They must separate on the side where they started.
+
+- The joints must move in proportion to each other. Sending every motor its final
+  goal with the same speed does not follow the checked motion.
+- Motions that pass within 0.1 mm of contact may be refused.
+- Without `start`, only the returned configuration is checked.
+
+Every built-in model has shapes: one convex hull for each link's collision meshes,
+covering every gripper opening. A hull with more than 256 corners is replaced by a
+polytope around it that stands at most 2 mm off. Where servo housings are links of
+their own, as on the ElRobot arms, they are checked against the table only. Cables
+and contact inside a gripper are not checked, and the ElRobot leader's handle has no
+collision mesh to build from.
+Neighbouring parts are kept apart by reduced joint ranges where needed. After
+changing a URDF or its meshes, rebuild the shapes; `--check` compares without writing:
+
+```sh
+uv run hardware/build_collision_hulls.py
+```
+
+The web interface serves each file beside its URDF, at the model's
+`collision_web_path`. The ElRobot and lamp files there are copies of the ones under
+`hardware/`; copy them again after a rebuild, and a Station test fails until you do.
+
+Run the same live regression used in x86-64 CI after building Station
+from the repository root:
+
+```sh
+cargo build -p station --locked
+python3 software/station/bin/station/tests/check_ik_urdfs.py
+```
+
 ## 🐍 Python Examples
 
 Control your robots with just a few lines of Python - **no dependencies needed!**

@@ -120,6 +120,7 @@ electron/
   callers.ts         who calls the link, by name, and what each is calling
   tray.ts            the tray: shows what the page painted, pulses, and turns a choice into an action
   tray-menu.ts       the tray's menu as Electron builds it, pure
+  tray-host.ts       whether the desktop's panel shows tray icons, on Linux
   stations.ts        the stations asked for with --station and COCKPIT_STATION
   window-state.ts    where the window was and how big, kept between runs
   preload.ts         the bridge to the page; requires nothing but Electron at run time
@@ -139,8 +140,8 @@ public/tray/         the app's mark for the tray, in a band and square, at 1x an
 src/
   agent/             the link's half in the page: methods.ts answers calls from a World and link.ts binds it to
                      the console; names.ts (the bench's words), reads.ts (narrowing), problems.ts, bench.ts,
-                     layout.ts, views.ts, servos.ts, plan.ts, lamps.ts, cameras.ts, dogzilla.ts, signals.ts, held.ts
-                     (changes asked ahead), picture.ts (a panel's picture)
+                     layout.ts, views.ts, servos.ts, plan.ts, lamps.ts, cameras.ts, kinematics.ts, dogzilla.ts,
+                     signals.ts, held.ts (changes asked ahead), picture.ts (a panel's picture)
   console/           ConsoleModel and its sites; the log of changes (changes.ts, changed.ts); the arrangement
                      kept after each (arrangement.ts); the panels as a call names them (panels.ts); a lane
                      resampled for the GPU (trace.ts); how often to draw while nobody looks (pace.ts)
@@ -193,9 +194,13 @@ design/out/          captured boards; generated and not kept
   and destroyed the tray between two lines of a paint, ending in a dialog.
 - **Closing the window hides it while the link is on** (`hidesOnClose`): the
   page is what answers the link, so a closed window answered nothing. Only
-  quitting (`before-quit` sets `quitting`) closes it. Not on Linux, where an
-  app cannot tell whether its tray is shown and the window could be lost; and
-  not with `COCKPIT_AGENT=0`, which has no tray. Hiding changes nothing about
+  quitting (`before-quit` sets `quitting`) closes it. On Linux only while a
+  panel is known to show tray icons: Electron's tray there is a
+  StatusNotifierItem, drawn only where a panel hosts such items, and
+  `electron/tray-host.ts` asks the session bus every few seconds whether one
+  does (KDE's always, GNOME's with the AppIndicator extension). With none,
+  closing quits; a window hidden when the host goes is shown again. Not with
+  `COCKPIT_AGENT=0`, which has no tray. Hiding changes nothing about
   Motion. The tray allows no motion: it turns it off (`withdrawMotion`, as the
   Motion panel does) and opens the panel where a person allows it.
 - **The content security policy has no `unsafe-eval`; do not loosen it.**
@@ -1018,6 +1023,31 @@ safety system: a person must watch.
 - **`servos.list` in full** keeps the station's own connection (`station`) apart
   from the freshness of its readings (`readings`, `frameAgeMs`), and reports
   `goal: null` while torque is off, since the goal register is stale then.
+
+### Inverse kinematics
+
+- **The station solves; the console asks.** `kinematics.models` and
+  `kinematics.solve` (`src/agent/kinematics.ts`) go through `station-client`'s
+  `readKinematicsModels` and `solveKinematics`. No solver is built here, and
+  `servos.plan` stays the console's own arithmetic (`bench/reach.ts`): do not
+  make one call the other. They meet in a pose: a solve answers `toDeg`, joints
+  by name in degrees by the description, which `servos.plan` takes.
+- **A solve is a read, not in `MOTION`.** It writes a command to the station's
+  queue, but only the station's solver takes it, and it answers with numbers:
+  nothing moves and no driver acts. A method that would send a solved pose to
+  servos is a motion feature, behind the guard, and not a field more here.
+- **A place is in the model's base link frame**, the robot's own, and every
+  word that takes or gives one says so. The solver knows nothing of the bench;
+  putting a bench place into a robot's frame is not done here.
+- **A pose given is a checked start only where there are shapes.** For a model
+  the station has collision shapes for, the pose goes as `start` and the whole
+  motion is checked; for one without, the station refuses `start`, so the pose
+  goes as `seed`, brought inside the joints' ranges. A robot's pose is taken by
+  the model's joint names, and a robot that has not all of them is refused:
+  nothing guesses which model a robot is.
+- **The queues are found beside the results queue** the station's latest frame
+  shows (`queuesOf`), under its prefix; under none where the frame shows no
+  such queue.
 
 ### DOGZILLA
 
