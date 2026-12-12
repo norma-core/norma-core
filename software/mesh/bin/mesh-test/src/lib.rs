@@ -1609,6 +1609,112 @@ async fn scenario_security_regressions() -> Result<()> {
         );
     }
 
+    // --- Review #5′: Rapid 8-address EndpointHints rotation caps TCP connector spawns & churn ---
+    {
+        let svc_dir = TempDir::new()?;
+        let svc_pk = {
+            let svc_store = DurableStore::open(svc_dir.path())?;
+            let (_svc_seed, svc_pk) = svc_store.load_or_generate_identity()?;
+            svc_pk
+        };
+
+        let (raw_seed, raw_pk) = loop {
+            let s = SigningSeed::generate()?;
+            let pk = s.public_key()?;
+            if pk.node_id().as_bytes() < svc_pk.node_id().as_bytes() {
+                break (s, pk);
+            }
+        };
+
+        let mut cfg_svc = MeshServiceConfig::new(svc_dir.path(), "127.0.0.1:0".parse().unwrap());
+        cfg_svc.auto_connect = false;
+        cfg_svc.tick_interval = Duration::from_millis(20);
+        cfg_svc.peers = vec![PeerConfig {
+            public_key: raw_pk,
+            direct_addr: None,
+            name: Some("churn-peer".into()),
+        }];
+        let (h_svc, _ev_svc, j_svc) = MeshService::start(cfg_svc).await?;
+        let svc_addr = h_svc.local_addr();
+
+        let raw_sock = tokio::net::UdpSocket::bind("127.0.0.1:0").await?;
+        let mut hub_a = drive_raw_hub_handshake(&raw_sock, svc_addr, &raw_seed, raw_pk, &svc_pk, 1)
+            .await?
+            .ok_or_else(|| anyhow!("Review #5′: initial raw Hub R1 handshake failed"))?;
+        let _ = wait_for_connected(&h_svc, raw_pk.node_id(), Duration::from_secs(3)).await?;
+
+        // Bind 10 dummy TCP listeners: L0..L7 go in Frame #1 (8 wire hints, only L6 & L7 survive
+        // the `MAX_PEER_EXTRA_TCP_RELAYS = 2` ring cap), and L8..L9 go in Frames #2..#20 (burst churn).
+        let mut listeners = Vec::with_capacity(10);
+        let mut addrs = Vec::with_capacity(10);
+        for _ in 0..10 {
+            let l = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+            addrs.push(l.local_addr()?);
+            listeners.push(l);
+        }
+
+        let encode_tcp_hints = |slice: &[SocketAddr]| -> Vec<u8> {
+            let mut frame = vec![0u8; 16 + slice.len() * 19];
+            frame[0] = 1; // CHANNEL_CTRL_VERSION
+            frame[1] = 2; // CHANNEL_ENDPOINT_HINTS
+            frame[2] = 0; // lan count
+            frame[3] = 0; // udp_relays count
+            frame[4] = u8::try_from(slice.len()).unwrap();
+            frame[5] = 1; // ping = true
+            for (k, a) in slice.iter().enumerate() {
+                let off = 16 + k * 19;
+                frame[off] = 4;
+                frame[off + 1..off + 3].copy_from_slice(&a.port().to_be_bytes());
+                if let std::net::IpAddr::V4(v4) = a.ip() {
+                    frame[off + 3..off + 7].copy_from_slice(&v4.octets());
+                }
+            }
+            frame
+        };
+
+        // Frame #1: 8 TCP relay hints `[L0..L7]`.
+        let frame1 = encode_tcp_hints(&addrs[0..8]);
+        let mut pkt = [0u8; UDP_CAP];
+        let n1 = hub_a
+            .send_raw_data(0, &frame1, &mut pkt, 60)
+            .map_err(|e| anyhow!("seal frame1 failed: {e}"))?;
+        raw_sock.send_to(&pkt[..n1], svc_addr).await?;
+
+        // Frames #2..#20: rapid burst attempting to rotate in `L8`, `L9`, and `L0..L5`.
+        let rotate_slice = [
+            addrs[2], addrs[3], addrs[4], addrs[5], addrs[0], addrs[1], addrs[8], addrs[9],
+        ];
+        for step in 0..19u64 {
+            let frame_n = encode_tcp_hints(&rotate_slice);
+            let nn = hub_a
+                .send_raw_data(0, &frame_n, &mut pkt, 61 + step)
+                .map_err(|e| anyhow!("seal churn frame failed: {e}"))?;
+            raw_sock.send_to(&pkt[..nn], svc_addr).await?;
+        }
+
+        tokio::time::sleep(Duration::from_millis(200)).await;
+
+        for (idx, listener) in listeners.iter().enumerate() {
+            let accepted = tokio::time::timeout(Duration::from_millis(20), listener.accept())
+                .await
+                .is_ok();
+            if idx == 6 || idx == 7 {
+                ensure!(
+                    accepted,
+                    "Review #5′: expected surviving capped TCP hint L{idx} to connect"
+                );
+            } else {
+                ensure!(
+                    !accepted,
+                    "Review #5′: evicted or cooldown-throttled TCP hint L{idx} unexpectedly spawned an outbound TCP connection!"
+                );
+            }
+        }
+
+        h_svc.shutdown().await;
+        let _ = j_svc.await;
+    }
+
     Ok(())
 }
 
