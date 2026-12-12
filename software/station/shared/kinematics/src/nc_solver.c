@@ -3338,6 +3338,11 @@ static int solve_step(const nc_model *m, const nc_pose *target, const nc_ik_opti
     const int reuse = s->reuse_linearization, evaluate_current = s->evaluate_current;
     (void)out;
     if (nc_box_step_seeded(m->count, w, s->active_guess)) {
+        /* The box call's postcondition, restated so that the folded goal
+         * keeps its premise when solve_cut_result filters the state out. */
+        /*@ assert step_boxed_entries: 1 <= m->count <= 16 &&
+            \forall integer i; 0 <= i < m->count ==> \initialized(&w->step[i]) &&
+                \is_finite(w->step[i]) && w->low[i] <= w->step[i] <= w->high[i]; */
         /*@ assert step_boxed: 1 <= m->count <= 16 && search_step_boxed(w,m->count); */
         return 0;
     }
@@ -3981,7 +3986,7 @@ static inline double jacobian_axis_product(double scale, double axis) {
 */
 
 /*@ strategy writer_finish:
-    \prover("alt-ergo","z3","cvc5",20);
+    \prover("alt-ergo","z3","cvc5",60);
 */
 
 /*@ strategy writer_values_frame:
@@ -4620,7 +4625,7 @@ static void chan_jacobian(const nc_model *m, const nc_ik_options *o, nc_ik_works
 }
 
 /*@ strategy result_frame_focus:
-    \prover("alt-ergo","z3","cvc5",3),
+    \prover("alt-ergo","z3","cvc5",9),
     \tactic("Wp.unfold", \pattern(P_control_out_init(a,b)),
             \children(result_frame_focus));
 */

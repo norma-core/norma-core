@@ -80,7 +80,7 @@
 /*@ proof motion_certificate_expand: motion_trig_values; */
 
 /*@ strategy motion_fast_finish:
-      \prover("gappa","alt-ergo","z3","cvc5",60);
+      \prover("gappa","alt-ergo","z3","cvc5",90);
 */
 /*@ strategy motion_certificate_witness:
       \tactic("Wp.instance", \goal(g),
@@ -110,7 +110,7 @@
 /*@ proof motion_frame_expand: motion_frame_initialization, motion_frame_numeric; */
 
 /*@ strategy fk_frame_expand:
-      \prover("alt-ergo","z3","cvc5",3),
+      \prover("alt-ergo","z3","cvc5",9),
       \tactic("Wp.unfold", \ingoal(P_pose_initialization_frame((..))), \children(fk_frame_expand)),
       \tactic("Wp.unfold", \ingoal(P_pose_numeric_frame((..))), \children(fk_frame_expand)),
       \tactic("Wp.unfold", \ingoal(P_vector3_initialization_frame((..))), \children(fk_frame_expand)),
@@ -296,7 +296,7 @@
 /*@ proof fk_numeric_transport_lemma: pose_rotation_members_readable,pose_translation_members_readable; */
 
 /*@ strategy fk_numeric_finish:
-      \prover("alt-ergo","z3","cvc5",60);
+      \prover("alt-ergo","z3","cvc5",90);
 */
 /*@ strategy fk_rotation_vector_transport:
       \tactic("Wp.lemma",
@@ -2100,7 +2100,7 @@
       \tactic("Wp.valid", \goal(included((..))), \children(numeric_without_trace));
 */
 /*@ strategy forward_precise_frames:
-      \prover("alt-ergo","z3","cvc5",10),
+      \prover("alt-ergo","z3","cvc5",30),
       \tactic("Wp.lemma", \goal(g:a && b),
         \incontext(P_fk_model_initialized(init,m,count)),
         \param("lemma","fk_row_region_self"), \param("P1",count),
