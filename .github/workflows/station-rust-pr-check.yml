@@ -9,6 +9,7 @@ on:
       - ".cargo/**"
       - "shared/**"
       - "software/drivers/**"
+      - "software/mesh/**"
       - "software/station/bin/**"
       - "software/station/shared/**"
       - "protobufs/**"
@@ -22,6 +23,7 @@ on:
       - ".cargo/**"
       - "shared/**"
       - "software/drivers/**"
+      - "software/mesh/**"
       - "software/station/bin/**"
       - "software/station/shared/**"
       - "protobufs/**"
@@ -61,6 +63,9 @@ jobs:
           components: rustfmt
 
       # --check exits 1 when a file would change; anything else is a real error.
+      - name: Enforce rustfmt on mesh crates
+        run: cargo fmt -p mesh -p mesh-relay -p mesh-node -p mesh-test -p mesh-bench -- --check
+
       - name: Check formatting
         run: cargo fmt --all --check > rustfmt.log 2>&1 || [ "$?" -eq 1 ]
 
@@ -120,6 +125,10 @@ jobs:
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           key: linux-amd64-clippy
+
+      # Enforce zero Clippy warnings on all mesh crates as a blocking check.
+      - name: Enforce clippy on mesh crates
+        run: cargo clippy --locked -p mesh -p mesh-relay -p mesh-node -p mesh-test -p mesh-bench --all-targets -- -D warnings
 
       # These need libcamera; the dogzilla-arm64 job covers them.
       - name: Clippy
@@ -188,6 +197,18 @@ jobs:
       # hardware are #[ignore]d and stay skipped.
       - name: Test
         run: cargo test --workspace $CARGO_EXCLUDE_LIBCAMERA --locked --no-fail-fast
+
+      # Compile and run the C11 mesh core suite under AddressSanitizer +
+      # UndefinedBehaviorSanitizer + LeakSanitizer against the aws-lc-sys archive.
+      - name: Test C11 mesh core (ASan + UBSan)
+        run: |
+          awslc_lib=$(find target/debug/build -maxdepth 3 -name 'libaws_lc_*_crypto.a' | head -n 1)
+          test -n "$awslc_lib"
+          awslc_out=$(dirname "$awslc_lib")
+          make -C software/mesh/shared/mesh test-asan \
+            CC=clang \
+            CRYPTO_CFLAGS="-I$GITHUB_WORKSPACE/$awslc_out/include" \
+            CRYPTO_LIBS="$GITHUB_WORKSPACE/$awslc_lib -lpthread"
 
       # Each feature alone, and none, so the cfg branches off the default set compile.
       - name: Check feature combinations

@@ -1,0 +1,16 @@
+[package]
+name = "mesh"
+version.workspace = true
+edition = "2024"
+
+[lib]
+name = "mesh"
+path = "rust/lib.rs"
+
+[dependencies]
+aws-lc-sys = "0.47.0"
+log = { workspace = true }
+tokio = { workspace = true }
+
+[build-dependencies]
+cc = "1.13"

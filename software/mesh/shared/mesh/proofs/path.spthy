@@ -1,0 +1,293 @@
+theory Mesh_Path
+begin
+
+/*
+  Symbolic model of post-handshake path validation (R1 session profile).
+
+  Scope: an established session (root, sid) between initiator A (direction 0)
+  and responder B (direction 1) communicating over explicit network routes.
+  The network attacker may eavesdrop any route it observes, inject datagrams
+  onto any route with arbitrary spoofed source routes, relay packets across
+  observed routes (wormhole), and reveal session roots.
+
+  Modelled: directional AEAD traffic keys ('mesh-traffic-key-a-to-b' and
+  'mesh-traffic-key-b-to-a'), AEAD associated-data binding of record type
+  ('data', 'path_challenge', 'path_response'), direction and session id,
+  32-byte fresh random challenge tokens encrypted inside PATH_CHALLENGE,
+  echoed PATH_RESPONSE on the observed source route, and promotion of a
+  probed route to a validated active route only upon a matching PATH_RESPONSE
+  arriving on that probed route.
+
+  Not modelled: replay-window arithmetic, resend timers, rekeying.
+*/
+
+builtins: symmetric-encryption
+functions: kdf/3, rootkey/1
+
+restriction Distinct:
+  "All x #i. Neq(x, x) @i ==> F"
+
+// --------------------------------------------------------- network & paths
+
+rule Register_Peer:
+  [ Fr(~id) ] --> [ !Peer(~id), Out(~id) ]
+
+// Public route encodings (canonical IP/port tuples).
+rule Register_Route:
+  [ Fr(~p) ] --> [ !Route(~p), Out(~p) ]
+
+// An honest endpoint attaches a socket to route P.
+rule Bind_Endpoint:
+  [ !Peer(X), !Route(P) ]
+  --[ PeerBound(X, P) ]->
+  [ !At(X, P) ]
+
+// Normal delivery of datagrams sent by honest endpoints, split by record
+// flight so Tamarin's static fact graph stays acyclic without loop breakers,
+// while the network attacker still observes all flights via Out(...) and
+// injects arbitrary cross-flight / forged terms via In(...).
+rule Deliver_Data:
+  [ !WireData(src, dst, pkt) ] --> [ RecvData(src, dst, pkt) ]
+
+rule Deliver_Challenge:
+  [ !WireChal(src, dst, pkt) ] --> [ RecvChal(src, dst, pkt) ]
+
+rule Deliver_Response:
+  [ !WireResp(src, dst, pkt) ] --> [ RecvResp(src, dst, pkt) ]
+
+// The attacker may inject any datagram onto dst with any spoofed source route
+// fake_src (off-path source spoofing, replay, cross-type confusion, forgery).
+rule Attacker_Spoof_Data:
+  [ In(<fake_src, dst, pkt>), !Route(fake_src), !Route(dst) ]
+  -->
+  [ RecvData(fake_src, dst, pkt) ]
+
+rule Attacker_Spoof_Challenge:
+  [ In(<fake_src, dst, pkt>), !Route(fake_src), !Route(dst) ]
+  -->
+  [ RecvChal(fake_src, dst, pkt) ]
+
+rule Attacker_Spoof_Response:
+  [ In(<fake_src, dst, pkt>), !Route(fake_src), !Route(dst) ]
+  -->
+  [ RecvResp(fake_src, dst, pkt) ]
+
+// Eavesdropping a route P gives the attacker every datagram sent to P.
+// Keeping ObservePath(P) explicit distinguishes an attacker on A's or B's
+// routes from an attacker who can also intercept traffic delivered to a
+// third-party victim route V.
+rule Attacker_Observe_Data:
+  [ !WireData(src, P, pkt) ]
+  --[ ObservePath(P) ]->
+  [ Out(<src, P, pkt>) ]
+
+rule Attacker_Observe_Challenge:
+  [ !WireChal(src, P, pkt) ]
+  --[ ObservePath(P) ]->
+  [ Out(<src, P, pkt>) ]
+
+rule Attacker_Observe_Response:
+  [ !WireResp(src, P, pkt) ]
+  --[ ObservePath(P) ]->
+  [ Out(<src, P, pkt>) ]
+
+// ------------------------------------------------------- established session
+
+rule Establish_Session:
+  let rk = rootkey(~root)
+      kAB = kdf(rk, 'mesh-traffic-key-a-to-b', ~sid)
+      kBA = kdf(rk, 'mesh-traffic-key-b-to-a', ~sid)
+  in
+  [ Fr(~sid), Fr(~root), !At(A, P_A), !At(B, P_B) ]
+  --[ Neq(A, B)
+    , Established(A, B, ~sid, P_A, P_B)
+    , ActiveRoute(A, B, ~sid, P_B)
+    , ActiveRoute(B, A, ~sid, P_A) ]->
+  [ !Endpoint(A, B, ~sid, '0', kAB, kBA, P_B)
+  , !Endpoint(B, A, ~sid, '1', kBA, kAB, P_A)
+  , !ValidatedRoute(A, B, ~sid, P_B)
+  , !ValidatedRoute(B, A, ~sid, P_A)
+  , !Session(~sid, rk)
+  , Out(~sid) ]
+
+rule Reveal_Session:
+  [ !Session(sid, root) ]
+  --[ RevealSession(sid) ]->
+  [ Out(root) ]
+
+// -------------------------------------------------- data & path validation
+
+// An endpoint sends DATA from any route P_self it is bound to (including
+// after NAT rebinding or moving to a new interface). Any route in
+// !ValidatedRoute is eligible to carry outgoing session traffic (ActiveRoute).
+rule Send_Data:
+  let pkt = senc(<<'data', send_dir, sid>, ~msg>, k_send)
+  in
+  [ !Endpoint(Me, Peer, sid, send_dir, k_send, k_recv, P_init)
+  , !At(Me, P_self)
+  , Fr(~msg) ]
+  --[ ActiveRoute(Me, Peer, sid, P_init) ]->
+  [ !WireData(P_self, P_init, pkt) ]
+
+rule Use_Validated_Route:
+  [ !ValidatedRoute(Me, Peer, sid, P_peer) ]
+  --[ ActiveRoute(Me, Peer, sid, P_peer) ]->
+  [ ]
+
+// Receiving an authentic DATA record from a new route P_new does NOT validate
+// P_new; it starts a fresh PATH_CHALLENGE to P_new.
+rule Recv_Data_New_Path_A:
+  let ch = senc(<<'path_challenge', '0', sid>, ~tok>, k_send)
+  in
+  [ !Endpoint(Me, Peer, sid, '0', k_send, k_recv, P_init)
+  , !At(Me, P_self)
+  , RecvData(P_new, P_self, senc(<<'data', '1', sid>, msg>, k_recv))
+  , Fr(~tok) ]
+  --[ Neq(P_new, P_init)
+    , ChallengeIssued(Me, Peer, sid, P_new, ~tok) ]->
+  [ PendingProbe(Me, sid, P_new, ~tok)
+  , !WireChal(P_self, P_new, ch) ]
+
+rule Recv_Data_New_Path_B:
+  let ch = senc(<<'path_challenge', '1', sid>, ~tok>, k_send)
+  in
+  [ !Endpoint(Me, Peer, sid, '1', k_send, k_recv, P_init)
+  , !At(Me, P_self)
+  , RecvData(P_new, P_self, senc(<<'data', '0', sid>, msg>, k_recv))
+  , Fr(~tok) ]
+  --[ Neq(P_new, P_init)
+    , ChallengeIssued(Me, Peer, sid, P_new, ~tok) ]->
+  [ PendingProbe(Me, sid, P_new, ~tok)
+  , !WireChal(P_self, P_new, ch) ]
+
+// Proactive probing (mesh_link_probe_path): start PATH_CHALLENGE to P_cand
+// without validating P_cand until PATH_RESPONSE arrives.
+rule Proactive_Probe_Path:
+  let ch = senc(<<'path_challenge', send_dir, sid>, ~tok>, k_send)
+  in
+  [ !Endpoint(Me, Peer, sid, send_dir, k_send, k_recv, P_init)
+  , !At(Me, P_self)
+  , !Route(P_cand)
+  , Fr(~tok) ]
+  --[ Neq(P_cand, P_init)
+    , ChallengeIssued(Me, Peer, sid, P_cand, ~tok) ]->
+  [ PendingProbe(Me, sid, P_cand, ~tok)
+  , !WireChal(P_self, P_cand, ch) ]
+
+// Receiving an authentic PATH_CHALLENGE echoes the decrypted 32-byte token in
+// a PATH_RESPONSE sent back to the observed source route P_src.
+rule Answer_Path_Challenge_A:
+  [ !Endpoint(Me, Peer, sid, '0', k_send, k_recv, P_init)
+  , !At(Me, P_self)
+  , RecvChal(P_src, P_self, senc(<<'path_challenge', '1', sid>, ~tok>, k_recv)) ]
+  --[ ChallengeAnswered(Me, Peer, sid, P_self, ~tok) ]->
+  [ !WireResp(P_self, P_src, senc(<<'path_response', '0', sid>, ~tok>, k_send)) ]
+
+rule Answer_Path_Challenge_B:
+  [ !Endpoint(Me, Peer, sid, '1', k_send, k_recv, P_init)
+  , !At(Me, P_self)
+  , RecvChal(P_src, P_self, senc(<<'path_challenge', '0', sid>, ~tok>, k_recv)) ]
+  --[ ChallengeAnswered(Me, Peer, sid, P_self, ~tok) ]->
+  [ !WireResp(P_self, P_src, senc(<<'path_response', '1', sid>, ~tok>, k_send)) ]
+
+// Receiving an authentic PATH_RESPONSE on P_cand matching ~tok promotes P_cand
+// to a validated active route.
+rule Accept_Path_Response_A:
+  [ !Endpoint(Me, Peer, sid, '0', k_send, k_recv, P_init)
+  , PendingProbe(Me, sid, P_cand, ~tok)
+  , !At(Me, P_self)
+  , RecvResp(P_cand, P_self, senc(<<'path_response', '1', sid>, ~tok>, k_recv)) ]
+  --[ PathMigrated(Me, Peer, sid, P_cand, ~tok)
+    , ActiveRoute(Me, Peer, sid, P_cand) ]->
+  [ !ValidatedRoute(Me, Peer, sid, P_cand) ]
+
+rule Accept_Path_Response_B:
+  [ !Endpoint(Me, Peer, sid, '1', k_send, k_recv, P_init)
+  , PendingProbe(Me, sid, P_cand, ~tok)
+  , !At(Me, P_self)
+  , RecvResp(P_cand, P_self, senc(<<'path_response', '0', sid>, ~tok>, k_recv)) ]
+  --[ PathMigrated(Me, Peer, sid, P_cand, ~tok)
+    , ActiveRoute(Me, Peer, sid, P_cand) ]->
+  [ !ValidatedRoute(Me, Peer, sid, P_cand) ]
+
+// ------------------------------------------------------------------ lemmas
+
+// An honest endpoint that roams to a new route P_new can validate and promote
+// P_new with no compromise or attacker assistance.
+lemma honest_migration_exists:
+  exists-trace
+  "Ex A B sid P_A P_B P_new tok #i #j.
+      Established(A, B, sid, P_A, P_B) @i
+    & PathMigrated(B, A, sid, P_new, tok) @j
+    & not (P_new = P_A)
+    & not (Ex s #r. RevealSession(s) @r)
+    & not (Ex P #r. ObservePath(P) @r)"
+
+// The 32-byte random token inside PATH_CHALLENGE stays secret even if every
+// route is observed, unless the session root is revealed.
+lemma challenge_token_secrecy:
+  "All Me Peer sid P tok #i #j.
+      ChallengeIssued(Me, Peer, sid, P, tok) @i & K(tok) @j ==>
+      (Ex #r. RevealSession(sid) @r)"
+
+// Promoting a candidate route P on token tok proves the peer holding sid
+// decrypted that fresh challenge after it was issued and sealed the response
+// (ruling out self-reflection and forged responses even when every route is
+// observed).
+lemma migration_requires_peer_response:
+  "All Me Peer sid P tok #i.
+      PathMigrated(Me, Peer, sid, P, tok) @i ==>
+      (Ex P_peer #j #k.
+          ChallengeIssued(Me, Peer, sid, P, tok) @j
+        & ChallengeAnswered(Peer, Me, sid, P_peer, tok) @k
+        & j < k & k < i)
+    | (Ex #r. RevealSession(sid) @r & r < i)"
+
+// Unconditional off-path reflection resistance: because PATH_CHALLENGE carries
+// a fresh 256-bit random token sent only to V, neither endpoint ever activates
+// a third-party victim route V unless the peer actually bound to V or the
+// attacker can intercept traffic delivered to V — even if the session root key
+// itself is revealed.
+lemma off_path_victim_never_activated:
+  "All Me Peer sid V #i.
+      ActiveRoute(Me, Peer, sid, V) @i ==>
+      (Ex #j. PeerBound(Peer, V) @j & j < i)
+    | (Ex #r. ObservePath(V) @r & r < i)"
+
+// Negative controls: each shows an exclusion above is tight and necessary.
+
+// Spoofing a valid ciphertext's source as an off-path victim V while observing
+// B's route triggers a bounded challenge to V (without activating V).
+lemma control_spoofed_source_triggers_challenge_only:
+  exists-trace
+  "Ex A B sid P_A P_B V tok #i #j.
+      Established(A, B, sid, P_A, P_B) @i
+    & ChallengeIssued(B, A, sid, V, tok) @j
+    & not (Ex #b. PeerBound(A, V) @b)
+    & not (Ex #b. PeerBound(B, V) @b)
+    & not (Ex #o. ObservePath(V) @o)
+    & not (Ex s #r. RevealSession(s) @r)"
+
+// If the attacker CAN observe traffic delivered to V (wormhole relay),
+// redirection through V becomes possible without revealing the session root.
+lemma control_wormhole_relay_when_victim_observed:
+  exists-trace
+  "Ex A B sid P_A P_B V tok #i #j.
+      Established(A, B, sid, P_A, P_B) @i
+    & PathMigrated(B, A, sid, V, tok) @j
+    & not (Ex #b. PeerBound(A, V) @b)
+    & not (Ex #b. PeerBound(B, V) @b)
+    & not (Ex s #r. RevealSession(s) @r)"
+
+// If the session root leaks (and the attacker intercepts the challenge sent to
+// V), migration to V can be forged without the peer ever answering (showing
+// RevealSession in migration_requires_peer_response is necessary).
+lemma control_session_reveal_forges_migration:
+  exists-trace
+  "Ex A B sid P_A P_B V tok #i #j.
+      Established(A, B, sid, P_A, P_B) @i
+    & PathMigrated(B, A, sid, V, tok) @j
+    & not (Ex #b. PeerBound(A, V) @b)
+    & not (Ex P #k. ChallengeAnswered(A, B, sid, P, tok) @k)"
+
+end
