@@ -18,7 +18,7 @@ HDR := include/mesh/mesh.h include/mesh/crypto.h src/internal.h
 # The backend needs AWS-LC, the libcrypto Station ships. `make awslc` builds it
 # from the source that cargo already downloaded for aws-lc-sys; or point
 # CRYPTO_CFLAGS and CRYPTO_LIBS at another build.
-AWSLC_SRC ?= $(lastword $(sort $(wildcard $(HOME)/.cargo/registry/src/*/aws-lc-sys-*/aws-lc)))
+AWSLC_SRC ?= $(lastword $(sort $(wildcard $(or $(CARGO_HOME),$(HOME)/.cargo)/registry/src/*/aws-lc-sys-*/aws-lc)))
 AWSLC := $(BUILD)/awslc
 CRYPTO_CFLAGS ?= -I$(AWSLC_SRC)/include
 CRYPTO_LIBS ?= $(AWSLC)/crypto/libcrypto.a -lpthread
@@ -36,7 +36,7 @@ WP_PAR ?= 6
 WP_FCT ?=
 WP_EXTRA ?=
 
-.PHONY: all lib awslc test demo prove smoke symbolic clean
+.PHONY: all lib awslc test test-asan demo prove smoke symbolic clean
 
 all: lib
 
@@ -65,11 +65,19 @@ $(BUILD)/libmesh.a: $(SRC) $(BACKEND) $(HDR) $(AWSLC)/crypto/libcrypto.a | $(BUI
 	ar rcs $@ $(BUILD)/obj/*.o
 
 # Undefined behaviour traps instead of continuing.
-test: $(SRC) $(BACKEND) $(HDR) tests/test_mesh.c $(AWSLC)/crypto/libcrypto.a | $(BUILD)/tmp
+test: $(SRC) $(BACKEND) $(HDR) tests/test_mesh.c $(if $(findstring $(AWSLC)/crypto/libcrypto.a,$(CRYPTO_LIBS)),$(AWSLC)/crypto/libcrypto.a) | $(BUILD)/tmp
 	$(CC) $(CFLAGS) $(CRYPTO_CFLAGS) -O1 -g -fsanitize=undefined \
 		-fsanitize-undefined-trap-on-error -o $(BUILD)/test_mesh \
 		tests/test_mesh.c $(SRC) $(BACKEND) $(CRYPTO_LIBS)
 	$(BUILD)/test_mesh
+
+# AddressSanitizer + UndefinedBehaviorSanitizer suite (used in CI).
+test-asan: $(SRC) $(BACKEND) $(HDR) tests/test_mesh.c $(if $(findstring $(AWSLC)/crypto/libcrypto.a,$(CRYPTO_LIBS)),$(AWSLC)/crypto/libcrypto.a) | $(BUILD)/tmp
+	$(CC) $(CFLAGS) $(CRYPTO_CFLAGS) -O1 -g -fno-omit-frame-pointer \
+		-fsanitize=address,undefined -fno-sanitize-recover=all \
+		-o $(BUILD)/test_mesh_asan \
+		tests/test_mesh.c $(SRC) $(BACKEND) $(CRYPTO_LIBS)
+	ASAN_OPTIONS=detect_leaks=1 $(BUILD)/test_mesh_asan
 
 # First: three processes on loopback connect all three pairs on one socket
 # each, migrate one peer's UDP port mid-session, and exchange messages.

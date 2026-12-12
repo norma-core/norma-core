@@ -26,7 +26,7 @@ void mesh_put_field(uint8_t *out, uint32_t off, const uint8_t *src, uint32_t n);
     requires \separated(l, path + (0 .. path_len - 1));
     requires \separated(event, d + (0 .. len - 1));
     requires \separated(event, path + (0 .. path_len - 1));
-    assigns n->work, *l, *event;
+    assigns n->work, n->cookie_work.tokens, n->cookie_work.last, *l, *event;
     ensures mesh_node_valid(n) && mesh_link_valid(l);
     ensures \result == MESH_OK || \result == MESH_REJECT;
     ensures *event == \old(*event) || *event == MESH_LINK_FLOOR ||

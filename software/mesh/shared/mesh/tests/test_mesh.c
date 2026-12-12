@@ -780,7 +780,7 @@ static void test_admission(void)
     CHECK(mesh_cookie_verify(&keys, datagram[0], size[0], node, boot, path, n, 1000) == MESH_OK);
     CHECK(mesh_cookie_verify(&keys, datagram[4], size[4], node, boot, path, n, 1000) == MESH_OK);
     CHECK(mesh_cookie_verify(&keys, datagram[0], size[0], node, boot, other_path, other_len, 1000) == MESH_REJECT);
-    CHECK(mesh_cookie_verify(&keys, datagram[0], size[0], boot, boot, path, n, 1000) == MESH_REJECT);
+    CHECK(mesh_cookie_verify(&keys, datagram[0], size[0], com, boot, path, n, 1000) == MESH_REJECT);
     CHECK(mesh_cookie_verify(&keys, datagram[0], size[0], node, node, path, n, 1000) == MESH_REJECT);
     for (uint32_t i = MESH_FRAGMENT_NA_OFFSET; i < MESH_FRAGMENT_HEADER_SIZE; i += 3) {
         memcpy(copy, datagram[0], size[0]);
@@ -1303,12 +1303,48 @@ static void test_link(void)
         CHECK(reply_len == 0);
     }
 
-    /* The work budget: a B with one unit answers one probe and no more. */
+    /* The PQ work budget (`n->work`) is separate from cookie HMACs (`n->cookie_work`):
+       a B with 1 PQ work unit answers PROBE via `cookie_work` and M1 (1st PQ flight),
+       then refuses M3 (2nd PQ flight) when 0 PQ work units remain. */
     mesh_node_init(&w.node[1], pk_b, boot_b, 1, 100000, 1000, now);
     CHECK(mesh_link_connect(&la, seq + 2, w.path[0], w.path_len[0], now) == MESH_OK);
     w.sent = 0;
     run(&w, &now, 1000);
-    CHECK(la.phase == MESH_LINK_HANDSHAKE && lb.phase == MESH_LINK_IDLE && w.connected[1] == 2);
+    CHECK(la.phase == MESH_LINK_HANDSHAKE && lb.phase == MESH_LINK_HANDSHAKE && w.connected[1] == 2);
+
+    /* Spoofed PROBE & forged-cookie M1 flood cannot drain `n->work`: even with
+       only 2 PQ work units (`interval_ms = 100000`), 500 spoofed PROBEs and 500
+       forged-cookie M1 fragments leave `w.node[1].work.tokens == 2`, allowing a
+       legitimate rekey to complete uninterrupted. */
+    mesh_node_init(&w.node[1], pk_b, boot_b, 2, 100000, 1000, now);
+    {
+        uint8_t spoof_probe[MESH_PROBE_SIZE], forged_m1[MESH_FRAGMENT_HEADER_SIZE + MESH_CHUNK];
+        uint8_t zero_gen[MESH_GENERATION_SIZE] = {0}, zero_tag[MESH_HASH_SIZE] = {0};
+        uint8_t fake_na[32] = {9}, fake_comm[48] = {8};
+        uint8_t pt[MESH_RECORD_MAX_PLAINTEXT], reply[160];
+        mesh_fragment finfo;
+        uint32_t pt_len = 0, reply_len = 0;
+        uint8_t event = 0;
+
+        mesh_probe_encode(spoof_probe, fake_na, fake_comm);
+        memset(forged_m1, 0, sizeof forged_m1);
+        CHECK(mesh_fragment_header_encode(forged_m1, 1, 0, fake_na, fake_comm,
+                                          zero_gen, zero_tag, &finfo) == MESH_OK);
+        for (int k = 0; k < 500; k++) {
+            (void)mesh_link_receive(&w.node[1], &lb, spoof_probe, MESH_PROBE_SIZE,
+                                    w.path[1], w.path_len[1], pt, sizeof pt,
+                                    &pt_len, reply, &reply_len, &event, now);
+            (void)mesh_link_receive(&w.node[1], &lb, forged_m1,
+                                    MESH_FRAGMENT_HEADER_SIZE + finfo.payload_len,
+                                    w.path[1], w.path_len[1], pt, sizeof pt,
+                                    &pt_len, reply, &reply_len, &event, now);
+        }
+        CHECK(w.node[1].work.tokens == 2);
+    }
+    CHECK(mesh_link_connect(&la, seq + 3, w.path[0], w.path_len[0], now) == MESH_OK);
+    w.sent = 0;
+    run(&w, &now, 1000);
+    CHECK(w.connected[1] == 3);
 
     mesh_link_wipe(&la);
     mesh_link_wipe(&lb);
@@ -2162,6 +2198,41 @@ static void test_relay(void)
         CHECK(mesh_relay_receive(&relay, slots, 8, 2, bind_pkt, sizeof bind_pkt,
                                  p_re3, l_re3, out, &out_len, dst, &dst_len,
                                  now) == MESH_REJECT);
+
+        /* IPv6 /64 prefix cap: distinct /128 hosts inside the same /64 share
+           the `per_ip=2` quota, while a host in a different /64 is admitted. */
+        {
+            mesh_relay r6;
+            mesh_relay_slot s6[8];
+            mesh_relay_peers p6;
+            uint8_t ip6_r[16] = {0x20, 0x01, 0x0d, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 9};
+            uint8_t ip6_h1[16] = {0x20, 0x01, 0x0d, 0xb8, 0x11, 0x11, 0x22, 0x22, 0, 0, 0, 0, 0, 0, 0, 1};
+            uint8_t ip6_h2[16] = {0x20, 0x01, 0x0d, 0xb8, 0x11, 0x11, 0x22, 0x22, 0, 0, 0, 0, 0, 0, 0, 2};
+            uint8_t ip6_h3[16] = {0x20, 0x01, 0x0d, 0xb8, 0x11, 0x11, 0x22, 0x22, 0, 0, 0, 0, 0, 0, 0, 3};
+            uint8_t ip6_other64[16] = {0x20, 0x01, 0x0d, 0xb8, 0x11, 0x11, 0x22, 0x23, 0, 0, 0, 0, 0, 0, 0, 1};
+            uint8_t ph1[MESH_PATH_MAX_SIZE], ph2[MESH_PATH_MAX_SIZE],
+                ph3[MESH_PATH_MAX_SIZE], ph4[MESH_PATH_MAX_SIZE];
+            uint32_t lh1 = 0, lh2 = 0, lh3 = 0, lh4 = 0;
+
+            mesh_relay_init(&r6, boot_r, 32, 1, now);
+            mesh_relay_slots_init(s6, 8);
+            CHECK(mesh_path_encode(ph1, &lh1, sock_r, 1, 6, ip6_r, 3478, ip6_h1, 51001, NULL, 0) == MESH_OK);
+            CHECK(mesh_path_encode(ph2, &lh2, sock_r, 1, 6, ip6_r, 3478, ip6_h2, 51002, NULL, 0) == MESH_OK);
+            CHECK(mesh_path_encode(ph3, &lh3, sock_r, 1, 6, ip6_r, 3478, ip6_h3, 51003, NULL, 0) == MESH_OK);
+            CHECK(mesh_path_encode(ph4, &lh4, sock_r, 1, 6, ip6_r, 3478, ip6_other64, 51004, NULL, 0) == MESH_OK);
+
+            relay_client_bind(&r6, s6, 8, 2, ph1, lh1, id_a, zero_id, &p6, now);
+            relay_client_bind(&r6, s6, 8, 2, ph2, lh2, id_b, zero_id, &p6, now);
+
+            mesh_relay_hello_encode(hello, id_a, nonce);
+            CHECK(mesh_relay_receive(&r6, s6, 8, 2, hello, sizeof hello, ph3, lh3,
+                                     chal, &out_len, dst, &dst_len, now) == MESH_OK);
+            CHECK(mesh_relay_bind_encode(bind_pkt, chal, out_len, id_a, nonce, zero_id) == MESH_OK);
+            CHECK(mesh_relay_receive(&r6, s6, 8, 2, bind_pkt, sizeof bind_pkt, ph3, lh3,
+                                     out, &out_len, dst, &dst_len, now) == MESH_REJECT);
+
+            relay_client_bind(&r6, s6, 8, 2, ph4, lh4, id_b, zero_id, &p6, now);
+        }
     }
 
     /* 3. Honest B binds; honest A binds and discovers candidates (2 squatted +

@@ -17,7 +17,15 @@ void mesh_node_init(mesh_node *n, const uint8_t *local_pk,
     mesh_copy(n->boot_id, boot_id, MESH_BOOT_ID_SIZE);
     mesh_cookie_keys_init(&n->cookies);
     mesh_bucket_init(&n->work, work_capacity, work_interval_ms, now);
+    mesh_rate_bucket_init(&n->cookie_work, MESH_DEFAULT_COOKIE_CAP,
+                          MESH_DEFAULT_COOKIE_PER_MS, now);
     mesh_aggregate_init(&n->failures, failure_limit);
+}
+
+void mesh_node_set_cookie_limits(mesh_node *n, uint32_t capacity,
+                                 uint32_t refill_per_ms, uint64_t now)
+{
+    mesh_rate_bucket_init(&n->cookie_work, capacity, refill_per_ms, now);
 }
 
 /* The helpers below each do one thing to a link that is well-formed and
@@ -69,7 +77,7 @@ static void mesh_link_written(const mesh_link *l, uint32_t *p, uint32_t v)
     *p = v;
 }
 
-/* Takes one unit of work. */
+/* Takes one unit of post-quantum handshake work. */
 /*@ requires mesh_node_valid(n) && mesh_link_valid(l) && \separated(n, l);
     assigns n->work;
     ensures mesh_node_valid(n) && mesh_link_valid(l);
@@ -78,6 +86,18 @@ static mesh_status mesh_link_pay(mesh_node *n, const mesh_link *l, uint64_t now)
 {
     (void)l;
     return mesh_bucket_take(&n->work, now);
+}
+
+/* Takes one unit from the dedicated cookie HMAC bucket, leaving n->work intact. */
+/*@ requires mesh_node_valid(n) && mesh_link_valid(l) && \separated(n, l);
+    assigns n->cookie_work.tokens, n->cookie_work.last;
+    ensures mesh_node_valid(n) && mesh_link_valid(l);
+    ensures \result == MESH_OK || \result == MESH_REJECT; */
+static mesh_status mesh_link_pay_cookie(mesh_node *n, const mesh_link *l,
+                                        uint64_t now)
+{
+    (void)l;
+    return mesh_rate_bucket_take(&n->cookie_work, 1u, now);
 }
 
 /*@ requires mesh_link_valid(l);
@@ -363,7 +383,7 @@ static void mesh_link_teardown(mesh_link *l)
 static void mesh_link_teardown_beside(const mesh_node *n, mesh_link *l)
 {
     mesh_link_teardown(l);
-    /*@ assert mesh_bucket_valid(&n->work) && mesh_aggregate_valid(&n->failures); */
+    /*@ assert mesh_bucket_valid(&n->work) && mesh_rate_bucket_valid(&n->cookie_work) && mesh_aggregate_valid(&n->failures); */
     (void)n;
 }
 
@@ -1031,7 +1051,8 @@ static mesh_status mesh_link_cookie(mesh_node *n, const mesh_link *l,
     requires \separated(n, l);
     requires \separated(l, reply + (0 .. 159));
     requires \separated(l, reply_len);
-    assigns n->work, n->cookies, reply[0 .. 159], *reply_len;
+    assigns n->cookie_work.tokens, n->cookie_work.last, n->cookies,
+            reply[0 .. 159], *reply_len;
     ensures mesh_node_valid(n) && mesh_link_valid(l);
     ensures \result == MESH_OK || \result == MESH_REJECT;
     ensures *reply_len == \old(*reply_len) || *reply_len == 160; */
@@ -1042,7 +1063,7 @@ static mesh_status mesh_link_on_probe(mesh_node *n, const mesh_link *l,
                                       uint64_t now)
 {
     if (l->local_is_a != 0 || mesh_probe_check(d, len) != MESH_OK ||
-        mesh_link_pay(n, l, now) != MESH_OK ||
+        mesh_link_pay_cookie(n, l, now) != MESH_OK ||
         mesh_link_cookie(n, l, d, len, path, path_len, reply, now) != MESH_OK) {
         return MESH_REJECT;
     }
@@ -1194,6 +1215,7 @@ static mesh_status mesh_link_m2(mesh_node *n, mesh_link *l, uint64_t now)
         /*@ assert mesh_assembly_valid(&l->in); */
         /*@ assert mesh_retry_valid(&l->timer) && mesh_retry_valid(&l->ready); */
         /*@ assert mesh_bucket_valid(&n->work); */
+        /*@ assert mesh_rate_bucket_valid(&n->cookie_work); */
         /*@ assert mesh_aggregate_valid(&n->failures); */
         return MESH_REJECT;
     }
@@ -1206,6 +1228,7 @@ static mesh_status mesh_link_m2(mesh_node *n, mesh_link *l, uint64_t now)
     /*@ assert mesh_assembly_valid(&l->in); */
     /*@ assert mesh_retry_valid(&l->timer) && mesh_retry_valid(&l->ready); */
     /*@ assert mesh_bucket_valid(&n->work); */
+    /*@ assert mesh_rate_bucket_valid(&n->cookie_work); */
     /*@ assert mesh_aggregate_valid(&n->failures); */
     return MESH_OK;
 }
@@ -1225,6 +1248,7 @@ static mesh_status mesh_link_m3(mesh_node *n, mesh_link *l, uint64_t now)
         mesh_responder_repeat(&l->resp, l->in.data, MESH_M3_SIZE, &reply) ==
             MESH_OK) {
         mesh_link_rewind(l);
+        /*@ assert mesh_bucket_valid(&n->work) && mesh_rate_bucket_valid(&n->cookie_work) && mesh_aggregate_valid(&n->failures); */
         return MESH_OK;
     }
     if (l->resp.state != MESH_HS_WAIT_M3 || mesh_link_pay(n, l, now) != MESH_OK ||
@@ -1234,6 +1258,7 @@ static mesh_status mesh_link_m3(mesh_node *n, mesh_link *l, uint64_t now)
         /*@ assert mesh_assembly_valid(&l->in); */
         /*@ assert mesh_retry_valid(&l->timer) && mesh_retry_valid(&l->ready); */
         /*@ assert mesh_bucket_valid(&n->work); */
+        /*@ assert mesh_rate_bucket_valid(&n->cookie_work); */
         /*@ assert mesh_aggregate_valid(&n->failures); */
         return MESH_REJECT;
     }
@@ -1246,17 +1271,19 @@ static mesh_status mesh_link_m3(mesh_node *n, mesh_link *l, uint64_t now)
         /*@ assert mesh_assembly_valid(&l->in); */
         /*@ assert mesh_retry_valid(&l->timer) && mesh_retry_valid(&l->ready); */
         /*@ assert mesh_bucket_valid(&n->work); */
+        /*@ assert mesh_rate_bucket_valid(&n->cookie_work); */
         /*@ assert mesh_aggregate_valid(&n->failures); */
         return MESH_REJECT;
     }
     /*@ assert mesh_link_valid(l); */
     mesh_link_save_cand_path(l);
-    /*@ assert mesh_bucket_valid(&n->work) && mesh_aggregate_valid(&n->failures); */
+    /*@ assert mesh_bucket_valid(&n->work) && mesh_rate_bucket_valid(&n->cookie_work) && mesh_aggregate_valid(&n->failures); */
     mesh_link_out(l, 4);
     /*@ assert mesh_session_valid(&l->session); */
     /*@ assert mesh_assembly_valid(&l->in); */
     /*@ assert mesh_retry_valid(&l->timer) && mesh_retry_valid(&l->ready); */
     /*@ assert mesh_bucket_valid(&n->work); */
+    /*@ assert mesh_rate_bucket_valid(&n->cookie_work); */
     /*@ assert mesh_aggregate_valid(&n->failures); */
     return MESH_OK;
 }
@@ -1440,7 +1467,7 @@ static int mesh_link_m1_fragment(const uint8_t *d, uint32_t len)
     requires \separated(l, flight);
     requires \separated(l, deadline);
     requires \separated(flight, deadline);
-    assigns n->work, *flight, *deadline;
+    assigns n->cookie_work.tokens, n->cookie_work.last, *flight, *deadline;
     ensures mesh_node_valid(n);
     ensures mesh_link_valid(l);
     ensures \result == MESH_OK || \result == MESH_REJECT;
@@ -1462,10 +1489,11 @@ static mesh_status mesh_link_gate(mesh_node *n, const mesh_link *l,
     number = d[5];
     mesh_link_put8(n, l, flight, number);
     if (number == 1) {
-        /* The cookie check itself is paid for, after cheap syntax validation. */
+        /* The cookie HMAC check uses cookie_work, keeping n->work reserved for
+           post-quantum flights after a valid cookie reassembles. */
         mesh_link_put64(n, l, deadline, mesh_after(now, MESH_ASSEMBLY_MS));
         if (l->local_is_a != 0 || !mesh_link_m1_fragment(d, len) ||
-            mesh_link_pay(n, l, now) != MESH_OK) {
+            mesh_link_pay_cookie(n, l, now) != MESH_OK) {
             return MESH_REJECT;
         }
         return mesh_cookie_verify(&n->cookies, d, len, n->node_id, n->boot_id,
@@ -1490,7 +1518,7 @@ static mesh_status mesh_link_gate(mesh_node *n, const mesh_link *l,
     requires \separated(n, flight);
     requires \separated(l, flight);
     requires \separated(l, d + (0 .. len - 1));
-    assigns n->work, l->in, *flight;
+    assigns n->cookie_work.tokens, n->cookie_work.last, l->in, *flight;
     ensures mesh_node_valid(n);
     ensures mesh_link_valid(l);
     ensures \result == MESH_OK || \result == MESH_REJECT;
@@ -1520,7 +1548,7 @@ static mesh_status mesh_link_take(mesh_node *n, mesh_link *l, const uint8_t *d,
     requires \separated(l, d + (0 .. len - 1));
     requires \separated(l, path + (0 .. path_len - 1));
     requires \separated(l, event);
-    assigns n->work, *l, *event;
+    assigns n->work, n->cookie_work.tokens, n->cookie_work.last, *l, *event;
     ensures mesh_node_valid(n);
     ensures mesh_link_valid(l);
     ensures \result == MESH_OK || \result == MESH_REJECT;
@@ -1715,7 +1743,7 @@ static int mesh_link_observe_beside(const mesh_node *n, mesh_link *l,
 {
     int r = mesh_link_observe_path(l, what, type, number, path, path_len, pt,
                                    plaintext_len, cap, now);
-    /*@ assert mesh_bucket_valid(&n->work) && mesh_aggregate_valid(&n->failures); */
+    /*@ assert mesh_bucket_valid(&n->work) && mesh_rate_bucket_valid(&n->cookie_work) && mesh_aggregate_valid(&n->failures); */
     (void)n;
     return r;
 }
@@ -1802,7 +1830,7 @@ static void mesh_link_mark_rekey_beside(const mesh_node *n, mesh_link *l)
     if (l->local_is_a == 1) {
         l->rekey_requested = 1;
     }
-    /*@ assert mesh_bucket_valid(&n->work) && mesh_aggregate_valid(&n->failures); */
+    /*@ assert mesh_bucket_valid(&n->work) && mesh_rate_bucket_valid(&n->cookie_work) && mesh_aggregate_valid(&n->failures); */
     (void)n;
 }
 
@@ -1855,6 +1883,7 @@ static mesh_status mesh_link_on_record(mesh_node *n, mesh_link *l,
     /*@ assert mesh_assembly_valid(&l->in); */
     /*@ assert mesh_link_valid(l); */
     /*@ assert mesh_bucket_valid(&n->work); */
+    /*@ assert mesh_rate_bucket_valid(&n->cookie_work); */
     /*@ assert mesh_node_valid(n); */
     /*@ assert *event == prev_event && *pt_len == prev_pt_len; */
     if (status != MESH_OK) {

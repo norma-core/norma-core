@@ -40,6 +40,10 @@ pub const ENROLL_PART_SIZE: usize = sys::MESH_ENROLL_PART_SIZE;
 /// `1.15 Exabytes` of traffic without process restart.
 pub const DEFAULT_VERIFY_HORIZON: u64 = 1u64 << 50;
 
+/// Minimum `verify_horizon` accepted by `MeshService` so a misconfigured small ceiling
+/// cannot self-DoS normal encrypted traffic (since `mesh_aggregate` counts every AEAD open).
+pub const MIN_VERIFY_HORIZON: u64 = 65_536;
+
 /// Suspend-aware monotonic millisecond clock (`>= 1`) satisfying `mesh.h`'s contract
 /// that elapsed session time includes time spent while the host OS is suspended
 /// (`CLOCK_BOOTTIME` on Linux, `mach_continuous_time`-backed `CLOCK_MONOTONIC` on macOS,
@@ -1467,6 +1471,21 @@ impl Hub {
         self.node.failures.limit
     }
 
+    /// Configures the dedicated unauthenticated `PROBE` / `M1`-cookie `HMAC-SHA-384` rate
+    /// bucket on `mesh_node`, leaving the post-quantum `n->work` handshake budget untouched.
+    pub fn set_cookie_limits(&mut self, capacity: u32, refill_per_ms: u32, now_ms: u64) {
+        if refill_per_ms > 0 && capacity == 0 {
+            return;
+        }
+        unsafe {
+            sys::mesh_node_set_cookie_limits(&mut *self.node, capacity, refill_per_ms, now_ms);
+        }
+    }
+
+    pub fn node_work_tokens(&self) -> u32 {
+        self.node.work.tokens
+    }
+
     pub fn current_verify_failures(&self, peer_idx: usize) -> Result<u64, MeshError> {
         let link = self
             .links
@@ -1923,6 +1942,66 @@ mod tests {
 
             assert_eq!(size_of::<sys::mesh_relay>(), sys::mesh_ffi_sizeof_relay());
             assert_eq!(align_of::<sys::mesh_relay>(), sys::mesh_ffi_alignof_relay());
+
+            let mut node_offs = [0usize; 6];
+            sys::mesh_ffi_node_offsets(node_offs.as_mut_ptr());
+            assert_eq!(
+                node_offs,
+                [
+                    std::mem::offset_of!(sys::mesh_node, node_id),
+                    std::mem::offset_of!(sys::mesh_node, boot_id),
+                    std::mem::offset_of!(sys::mesh_node, cookies),
+                    std::mem::offset_of!(sys::mesh_node, work),
+                    std::mem::offset_of!(sys::mesh_node, cookie_work),
+                    std::mem::offset_of!(sys::mesh_node, failures),
+                ]
+            );
+
+            let mut link_offs = [0usize; 9];
+            sys::mesh_ffi_link_offsets(link_offs.as_mut_ptr());
+            assert_eq!(
+                link_offs,
+                [
+                    std::mem::offset_of!(sys::mesh_link, pair),
+                    std::mem::offset_of!(sys::mesh_link, local_is_a),
+                    std::mem::offset_of!(sys::mesh_link, seed),
+                    std::mem::offset_of!(sys::mesh_link, peer_pk),
+                    std::mem::offset_of!(sys::mesh_link, path),
+                    std::mem::offset_of!(sys::mesh_link, active_path),
+                    std::mem::offset_of!(sys::mesh_link, floor),
+                    std::mem::offset_of!(sys::mesh_link, session),
+                    std::mem::offset_of!(sys::mesh_link, resp),
+                ]
+            );
+
+            let mut relay_offs = [0usize; 6];
+            sys::mesh_ffi_relay_offsets(relay_offs.as_mut_ptr());
+            assert_eq!(
+                relay_offs,
+                [
+                    std::mem::offset_of!(sys::mesh_relay, boot_id),
+                    std::mem::offset_of!(sys::mesh_relay, cookies),
+                    std::mem::offset_of!(sys::mesh_relay, work),
+                    std::mem::offset_of!(sys::mesh_relay, total_pkts),
+                    std::mem::offset_of!(sys::mesh_relay, total_bytes),
+                    std::mem::offset_of!(sys::mesh_relay, slot_pkt_cap),
+                ]
+            );
+
+            let mut slot_offs = [0usize; 7];
+            sys::mesh_ffi_relay_slot_offsets(slot_offs.as_mut_ptr());
+            assert_eq!(
+                slot_offs,
+                [
+                    std::mem::offset_of!(sys::mesh_relay_slot, active),
+                    std::mem::offset_of!(sys::mesh_relay_slot, expires),
+                    std::mem::offset_of!(sys::mesh_relay_slot, ip),
+                    std::mem::offset_of!(sys::mesh_relay_slot, circuit_id),
+                    std::mem::offset_of!(sys::mesh_relay_slot, node_id),
+                    std::mem::offset_of!(sys::mesh_relay_slot, fwd_pkts),
+                    std::mem::offset_of!(sys::mesh_relay_slot, fwd_bytes),
+                ]
+            );
         }
     }
 

@@ -1423,6 +1423,192 @@ async fn scenario_security_regressions() -> Result<()> {
         let _ = j_cap.await;
     }
 
+    // --- Review #1 + #11c: Live spoofed PROBE + forged-M1 flood cannot starve responder rekey,
+    //     and misconfigured low `verify_horizon = 1` is clamped to `MIN_VERIFY_HORIZON` ---
+    {
+        let mut dir_a = TempDir::new()?;
+        let mut dir_b = TempDir::new()?;
+        let sa = DurableStore::open(dir_a.path())?;
+        let (_, mut pk_a) = sa.load_or_generate_identity()?;
+        drop(sa);
+        let sb = DurableStore::open(dir_b.path())?;
+        let (_, mut pk_b) = sb.load_or_generate_identity()?;
+        drop(sb);
+        // Ensure `a` is Side A (initiator) and `b` is Side B (responder under spoofed flood!).
+        if pk_a.node_id().as_bytes() > pk_b.node_id().as_bytes() {
+            std::mem::swap(&mut dir_a, &mut dir_b);
+            std::mem::swap(&mut pk_a, &mut pk_b);
+        }
+
+        let mut cfg_b = MeshServiceConfig::new(dir_b.path(), "127.0.0.1:0".parse().unwrap());
+        cfg_b.verify_horizon = 1; // #11c: must be clamped >= MIN_VERIFY_HORIZON, never self-DoS!
+        cfg_b.tick_interval = Duration::from_millis(15);
+        cfg_b.peers = vec![PeerConfig {
+            public_key: pk_a,
+            direct_addr: None,
+            name: Some("init-a".into()),
+        }];
+        let (h_b, mut ev_b, j_b) = MeshService::start(cfg_b).await?;
+        let addr_b = h_b.local_addr();
+
+        let mut cfg_a = MeshServiceConfig::new(dir_a.path(), "127.0.0.1:0".parse().unwrap());
+        cfg_a.verify_horizon = 1;
+        cfg_a.tick_interval = Duration::from_millis(15);
+        cfg_a.peers = vec![PeerConfig {
+            public_key: pk_b,
+            direct_addr: Some(addr_b),
+            name: Some("resp-b".into()),
+        }];
+        let (h_a, _ev_a, j_a) = MeshService::start(cfg_a).await?;
+
+        let _ = wait_for_connected(&h_a, pk_b.node_id(), Duration::from_secs(5)).await?;
+        let floor_before = h_b
+            .peer_status(pk_a.node_id())
+            .await
+            .ok_or_else(|| anyhow!("missing status"))?
+            .floor;
+
+        // Launch a background spoofed MR1 PROBE + forged-cookie M1 flood (~2,000 pps!) at `h_b`!
+        let flood_stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let flood_stop_bg = std::sync::Arc::clone(&flood_stop);
+        let flood_task = tokio::spawn(async move {
+            let fsock = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
+            let mut spoof_probe = [0u8; 160];
+            spoof_probe[..5].copy_from_slice(&[b'M', b'R', b'1', 0, 1]);
+            spoof_probe[8..40].fill(0x5a);
+            spoof_probe[40..88].fill(0xa5);
+
+            // Syntactically valid M1 fragment 0/5 (`total=4749`, `len=1024`) with forged cookie tag!
+            let mut forged_m1 = [0u8; 148 + 1024];
+            forged_m1[..8].copy_from_slice(&[b'M', b'R', b'1', 0, 3, 1, 0, 5]);
+            forged_m1[8..10].copy_from_slice(&4749u16.to_be_bytes());
+            forged_m1[10..12].copy_from_slice(&1024u16.to_be_bytes());
+            forged_m1[12..44].fill(0x33);
+            forged_m1[44..92].fill(0x44);
+
+            while !flood_stop_bg.load(std::sync::atomic::Ordering::Relaxed) {
+                for _ in 0..20 {
+                    let _ = fsock.send_to(&spoof_probe, addr_b).await;
+                    let _ = fsock.send_to(&forged_m1, addr_b).await;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        });
+
+        // Let the flood saturate `h_b` for 60ms, then cross the 120s soft-rekey threshold!
+        tokio::time::sleep(Duration::from_millis(60)).await;
+        h_a.clock().advance_by_ms(125_000);
+        h_b.clock().advance_by_ms(125_000);
+
+        // Wait for live rekey to complete RIGHT THROUGH the continuous spoofed flood!
+        let rekey_deadline = Instant::now() + Duration::from_secs(4);
+        loop {
+            let cur_floor = h_b
+                .peer_status(pk_a.node_id())
+                .await
+                .map(|s| s.floor)
+                .unwrap_or(0);
+            if cur_floor > floor_before {
+                break;
+            }
+            if Instant::now() >= rekey_deadline {
+                flood_stop.store(true, std::sync::atomic::Ordering::Relaxed);
+                bail!(
+                    "Review #1: responder rekey starved under spoofed PROBE/M1 flood (floor stuck at {cur_floor})"
+                );
+            }
+            tokio::time::sleep(Duration::from_millis(25)).await;
+        }
+
+        // Advance past the 180s hard deadline of the original session: because rekey succeeded,
+        // the session MUST remain live and carry messages!
+        h_a.clock().advance_by_ms(65_000);
+        h_b.clock().advance_by_ms(65_000);
+        flood_stop.store(true, std::sync::atomic::Ordering::Relaxed);
+        let _ = flood_task.await;
+
+        for seq_i in 0..8u8 {
+            let msg = vec![b'A' + seq_i; 32];
+            h_a.send_message(pk_b.node_id(), msg.clone()).await?;
+            ensure!(
+                recv_message_from(&mut ev_b, pk_a.node_id(), Duration::from_secs(3)).await? == msg
+            );
+        }
+
+        h_a.shutdown().await;
+        h_b.shutdown().await;
+        let _ = j_a.await;
+        let _ = j_b.await;
+    }
+
+    // --- Review #2: Tier-3 TCP relay enforces per-IP / per-prefix connection cap ---
+    {
+        use tokio::io::AsyncReadExt;
+
+        let tcp_relay = RelayServer::bind(RelayConfig {
+            listen_addrs: Vec::new(),
+            tcp_listen_addrs: vec!["127.0.0.1:0".parse().unwrap()],
+            per_ip: 2,
+            stats_interval: Duration::ZERO,
+            ..RelayConfig::default()
+        })
+        .await?;
+        let tcp_addr = tcp_relay.tcp_local_addrs()[0];
+        let stats = tcp_relay.stats();
+        let (stop_tx, stop_rx) = oneshot::channel::<()>();
+        let srv_task = tokio::spawn(async move {
+            tcp_relay
+                .run(async move {
+                    let _ = stop_rx.await;
+                })
+                .await
+        });
+
+        let c1 = tokio::net::TcpStream::connect(tcp_addr).await?;
+        let c2 = tokio::net::TcpStream::connect(tcp_addr).await?;
+        tokio::time::sleep(Duration::from_millis(40)).await;
+
+        // 3rd concurrent TCP connection from the same IP (`per_ip = 2`) must be dropped immediately!
+        let mut c3 = tokio::net::TcpStream::connect(tcp_addr).await?;
+        let mut probe_byte = [0u8; 1];
+        let c3_res =
+            tokio::time::timeout(Duration::from_millis(500), c3.read(&mut probe_byte)).await?;
+        ensure!(
+            matches!(c3_res, Ok(0) | Err(_)) && stats.snapshot().rejected >= 1,
+            "Review #2: expected 3rd TCP connection from same IP to be dropped (res={c3_res:?}, rejected={})",
+            stats.snapshot().rejected
+        );
+
+        // Dropping `c1` frees 1 per-IP slot so a fresh connection stays open.
+        drop(c1);
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        let _c4 = tokio::net::TcpStream::connect(tcp_addr).await?;
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        ensure!(
+            stats.snapshot().active_tcp_conns == 2,
+            "Review #2: expected 2 active TCP conns after slot release, got {}",
+            stats.snapshot().active_tcp_conns
+        );
+        drop(c2);
+
+        let _ = stop_tx.send(());
+        let _ = srv_task.await??;
+    }
+
+    // --- Review #8: `.crypto_seed` refuses symlinks (`O_NOFOLLOW`) ---
+    #[cfg(unix)]
+    {
+        let sym_state = TempDir::new()?;
+        let target_file = sym_state.path().join("target_seed");
+        std::fs::write(&target_file, [0x77u8; 32])?;
+        std::os::unix::fs::symlink(&target_file, sym_state.path().join(".crypto_seed"))?;
+        let store = DurableStore::open(sym_state.path())?;
+        ensure!(
+            store.load_or_generate_identity().is_err(),
+            "Review #8: DurableStore unexpectedly followed a symlinked .crypto_seed!"
+        );
+    }
+
     Ok(())
 }
 

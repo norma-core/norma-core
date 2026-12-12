@@ -547,18 +547,61 @@ fn open_and_try_lock(lock_path: &Path) -> io::Result<File> {
     Ok(f)
 }
 
-fn derive_from_root_file(path: &Path) -> io::Result<SigningSeed> {
-    let mut raw = fs::read(path)?;
-    if raw.len() != sys::MESH_SEED_SIZE {
-        wipe_vec(&mut raw);
+fn read_exact_seed_file(path: &Path, label: &str) -> io::Result<[u8; sys::MESH_SEED_SIZE]> {
+    use std::io::Read;
+
+    let mut opts = OpenOptions::new();
+    opts.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        let nofollow = unsafe { sys::mesh_ffi_o_nofollow() };
+        if nofollow != 0 {
+            opts.custom_flags(nofollow);
+        }
+    }
+    let mut f = opts.open(path)?;
+    if !f.metadata()?.file_type().is_file() {
         return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            ".crypto_seed must be exactly 32 bytes",
+            io::ErrorKind::InvalidInput,
+            format!("{label} must be a regular file"),
         ));
     }
-    let mut root_arr = [0u8; sys::MESH_SEED_SIZE];
-    root_arr.copy_from_slice(&raw);
-    wipe_vec(&mut raw);
+
+    let mut scratch = [0u8; sys::MESH_SEED_SIZE + 1];
+    let mut filled = 0usize;
+    while filled < scratch.len() {
+        match f.read(&mut scratch[filled..]) {
+            Ok(0) => break,
+            Ok(n) => filled += n,
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(err) => {
+                unsafe {
+                    sys::mesh_crypto_wipe(scratch.as_mut_ptr(), scratch.len() as u32);
+                }
+                return Err(err);
+            }
+        }
+    }
+    if filled != sys::MESH_SEED_SIZE {
+        unsafe {
+            sys::mesh_crypto_wipe(scratch.as_mut_ptr(), scratch.len() as u32);
+        }
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            format!("{label} must be exactly 32 bytes"),
+        ));
+    }
+    let mut out = [0u8; sys::MESH_SEED_SIZE];
+    out.copy_from_slice(&scratch[..sys::MESH_SEED_SIZE]);
+    unsafe {
+        sys::mesh_crypto_wipe(scratch.as_mut_ptr(), scratch.len() as u32);
+    }
+    Ok(out)
+}
+
+fn derive_from_root_file(path: &Path) -> io::Result<SigningSeed> {
+    let mut root_arr = read_exact_seed_file(path, ".crypto_seed")?;
     let seed = SigningSeed::derive_from_root(&root_arr);
     unsafe {
         sys::mesh_crypto_wipe(root_arr.as_mut_ptr(), sys::MESH_SEED_SIZE as u32);
@@ -567,17 +610,7 @@ fn derive_from_root_file(path: &Path) -> io::Result<SigningSeed> {
 }
 
 fn load_legacy_seed_file(path: &Path) -> io::Result<SigningSeed> {
-    let mut raw = fs::read(path)?;
-    if raw.len() != sys::MESH_SEED_SIZE {
-        wipe_vec(&mut raw);
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidData,
-            "identity.seed must be exactly 32 bytes",
-        ));
-    }
-    let mut arr = [0u8; sys::MESH_SEED_SIZE];
-    arr.copy_from_slice(&raw);
-    wipe_vec(&mut raw);
+    let mut arr = read_exact_seed_file(path, "identity.seed")?;
     let seed = SigningSeed::from_bytes(arr);
     unsafe {
         sys::mesh_crypto_wipe(arr.as_mut_ptr(), sys::MESH_SEED_SIZE as u32);
@@ -729,13 +762,4 @@ fn atomic_write(path: &Path, data: &[u8], secret_perms: bool) -> io::Result<()> 
         let _ = fs::remove_file(&tmp_path);
     }
     write_res
-}
-
-fn wipe_vec(v: &mut Vec<u8>) {
-    if !v.is_empty() {
-        unsafe {
-            sys::mesh_crypto_wipe(v.as_mut_ptr(), v.len() as u32);
-        }
-    }
-    v.clear();
 }

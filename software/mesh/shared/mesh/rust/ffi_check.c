@@ -8,6 +8,7 @@
 #if defined(_WIN32)
 #include <windows.h>
 #else
+#include <fcntl.h>
 #include <sys/file.h>
 #include <time.h>
 #endif
@@ -41,6 +42,50 @@ size_t mesh_ffi_alignof_relay_slot(void) { return _Alignof(mesh_relay_slot); }
 
 size_t mesh_ffi_sizeof_relay(void) { return sizeof(mesh_relay); }
 size_t mesh_ffi_alignof_relay(void) { return _Alignof(mesh_relay); }
+
+void mesh_ffi_node_offsets(size_t out[6])
+{
+    out[0] = offsetof(mesh_node, node_id);
+    out[1] = offsetof(mesh_node, boot_id);
+    out[2] = offsetof(mesh_node, cookies);
+    out[3] = offsetof(mesh_node, work);
+    out[4] = offsetof(mesh_node, cookie_work);
+    out[5] = offsetof(mesh_node, failures);
+}
+
+void mesh_ffi_link_offsets(size_t out[9])
+{
+    out[0] = offsetof(mesh_link, pair);
+    out[1] = offsetof(mesh_link, local_is_a);
+    out[2] = offsetof(mesh_link, seed);
+    out[3] = offsetof(mesh_link, peer_pk);
+    out[4] = offsetof(mesh_link, path);
+    out[5] = offsetof(mesh_link, active_path);
+    out[6] = offsetof(mesh_link, floor);
+    out[7] = offsetof(mesh_link, session);
+    out[8] = offsetof(mesh_link, resp);
+}
+
+void mesh_ffi_relay_offsets(size_t out[6])
+{
+    out[0] = offsetof(mesh_relay, boot_id);
+    out[1] = offsetof(mesh_relay, cookies);
+    out[2] = offsetof(mesh_relay, work);
+    out[3] = offsetof(mesh_relay, total_pkts);
+    out[4] = offsetof(mesh_relay, total_bytes);
+    out[5] = offsetof(mesh_relay, slot_pkt_cap);
+}
+
+void mesh_ffi_relay_slot_offsets(size_t out[7])
+{
+    out[0] = offsetof(mesh_relay_slot, active);
+    out[1] = offsetof(mesh_relay_slot, expires);
+    out[2] = offsetof(mesh_relay_slot, ip);
+    out[3] = offsetof(mesh_relay_slot, circuit_id);
+    out[4] = offsetof(mesh_relay_slot, node_id);
+    out[5] = offsetof(mesh_relay_slot, fwd_pkts);
+    out[6] = offsetof(mesh_relay_slot, fwd_bytes);
+}
 
 void mesh_ffi_node_wipe(mesh_node *n)
 {
@@ -121,5 +166,14 @@ int mesh_ffi_try_lock_fd(int fd)
         return -1;
     }
     return flock(fd, LOCK_EX | LOCK_NB) == 0 ? 0 : -1;
+}
+
+int mesh_ffi_o_nofollow(void)
+{
+#if defined(O_NOFOLLOW)
+    return (int)O_NOFOLLOW;
+#else
+    return 0;
+#endif
 }
 #endif

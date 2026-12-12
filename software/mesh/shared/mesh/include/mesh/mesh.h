@@ -1606,6 +1606,35 @@ void mesh_bucket_init(mesh_bucket *b, uint32_t capacity, uint64_t interval_ms,
     ensures b->capacity == \old(b->capacity); */
 mesh_status mesh_bucket_take(mesh_bucket *b, uint64_t now);
 
+/* High-rate millisecond token bucket (`refill_per_ms == 0` disables limiting),
+   used for cheap stateless HMAC cookie admission and open-relay FORWARD caps. */
+typedef struct {
+    uint32_t capacity;
+    uint32_t tokens;
+    uint32_t refill_per_ms; /* 0 disables limiting */
+    uint64_t last;
+} mesh_rate_bucket;
+
+/*@ predicate mesh_rate_bucket_ok{L}(mesh_rate_bucket *b) =
+      b->refill_per_ms == 0 ||
+      (b->capacity >= 1 && b->tokens <= b->capacity);
+    predicate mesh_rate_bucket_valid{L}(mesh_rate_bucket *b) =
+      \valid(b) && mesh_rate_bucket_ok(b); */
+
+/*@ requires \valid(b);
+    requires refill_per_ms == 0 || capacity >= 1;
+    assigns *b;
+    ensures mesh_rate_bucket_valid(b); */
+void mesh_rate_bucket_init(mesh_rate_bucket *b, uint32_t capacity,
+                           uint32_t refill_per_ms, uint64_t now);
+
+/*@ requires mesh_rate_bucket_valid(b);
+    assigns b->tokens, b->last;
+    ensures mesh_rate_bucket_valid(b);
+    ensures \result == MESH_OK || \result == MESH_REJECT; */
+mesh_status mesh_rate_bucket_take(mesh_rate_bucket *b, uint32_t cost,
+                                  uint64_t now);
+
 /* ---------------------------------------------------------------- session */
 
 /* The sessions of one association on this boot: at most one current session
@@ -1810,18 +1839,23 @@ mesh_status mesh_session_open(mesh_session *s, mesh_aggregate *aggregate,
 #define MESH_PATH_MS 3000u        /* validation of a post-handshake route */
 #define MESH_PATH_WAIT_MS 250u    /* first wait before PATH_CHALLENGE resend */
 #define MESH_REKEY_WAIT_MS 1000u  /* first wait before REKEY_REQUEST resend */
+#define MESH_DEFAULT_COOKIE_CAP 4096u
+#define MESH_DEFAULT_COOKIE_PER_MS 50u /* 50,000 cookie HMACs/sec (~1.5% of 1 core) */
 
 typedef struct {
     uint8_t node_id[MESH_ID_SIZE];
     uint8_t boot_id[MESH_BOOT_ID_SIZE];
     mesh_cookie_keys cookies;
-    mesh_bucket work;        /* cookie, signature and KEM operations */
-    mesh_aggregate failures; /* node-wide AEAD verification-attempt horizon */
+    mesh_bucket work;             /* signature and KEM handshake operations */
+    mesh_rate_bucket cookie_work; /* unauthenticated PROBE / M1-cookie HMAC checks */
+    mesh_aggregate failures;      /* node-wide AEAD verification-attempt horizon */
 } mesh_node;
 
 /*@ predicate mesh_node_valid{L}(mesh_node *n) =
       \valid(n) && mesh_cookie_keys_valid(&n->cookies) &&
-      mesh_bucket_valid(&n->work) && mesh_aggregate_valid(&n->failures); */
+      mesh_bucket_valid(&n->work) &&
+      mesh_rate_bucket_valid(&n->cookie_work) &&
+      mesh_aggregate_valid(&n->failures); */
 
 /* boot_id must be fresh random bytes on every start of the process. */
 /*@ requires \valid(n);
@@ -1836,6 +1870,15 @@ void mesh_node_init(mesh_node *n, const uint8_t *local_pk,
                     const uint8_t *boot_id, uint32_t work_capacity,
                     uint64_t work_interval_ms, uint64_t failure_limit,
                     uint64_t now);
+
+/* Overrides the default unauthenticated PROBE / M1-cookie HMAC rate bucket on
+   `n` (`refill_per_ms == 0` disables limiting) without touching `n->work`. */
+/*@ requires mesh_node_valid(n);
+    requires refill_per_ms == 0 || capacity >= 1;
+    assigns n->cookie_work;
+    ensures mesh_node_valid(n); */
+void mesh_node_set_cookie_limits(mesh_node *n, uint32_t capacity,
+                                 uint32_t refill_per_ms, uint64_t now);
 
 #define MESH_LINK_IDLE 0u
 #define MESH_LINK_PROBING 1u
@@ -2157,7 +2200,8 @@ uint32_t mesh_route_m1(const mesh_link *links, uint32_t count,
                        const uint8_t *m1);
 
 /* Answers a probe with a cookie for the route it came on. Syntax is checked
-   before taking one unit of work; keeps no state. */
+   before taking one unit of cookie_work; keeps no state and leaves n->work
+   untouched. */
 /*@ requires mesh_node_valid(n);
     requires 1 <= path_len <= MESH_PATH_MAX_SIZE;
     requires \valid_read(d + (0 .. len - 1));
@@ -2168,7 +2212,8 @@ uint32_t mesh_route_m1(const mesh_link *links, uint32_t count,
     requires \separated(d + (0 .. len - 1), n, reply + (0 .. 159), reply_len);
     requires \separated(path + (0 .. path_len - 1), n, reply + (0 .. 159),
                         reply_len);
-    assigns n->work, n->cookies, reply[0 .. 159], *reply_len;
+    assigns n->cookie_work.tokens, n->cookie_work.last, n->cookies,
+            reply[0 .. 159], *reply_len;
     ensures mesh_node_valid(n);
     ensures \result == MESH_OK || \result == MESH_REJECT;
     ensures \result == MESH_OK ==> *reply_len == 160;
@@ -2350,33 +2395,6 @@ typedef struct {
 } mesh_relay_peers;
 
 #define MESH_RELAY_PKT_COST 1000u
-
-typedef struct {
-    uint32_t capacity;
-    uint32_t tokens;
-    uint32_t refill_per_ms; /* 0 disables limiting */
-    uint64_t last;
-} mesh_rate_bucket;
-
-/*@ predicate mesh_rate_bucket_ok{L}(mesh_rate_bucket *b) =
-      b->refill_per_ms == 0 ||
-      (b->capacity >= 1 && b->tokens <= b->capacity);
-    predicate mesh_rate_bucket_valid{L}(mesh_rate_bucket *b) =
-      \valid(b) && mesh_rate_bucket_ok(b); */
-
-/*@ requires \valid(b);
-    requires refill_per_ms == 0 || capacity >= 1;
-    assigns *b;
-    ensures mesh_rate_bucket_valid(b); */
-void mesh_rate_bucket_init(mesh_rate_bucket *b, uint32_t capacity,
-                           uint32_t refill_per_ms, uint64_t now);
-
-/*@ requires mesh_rate_bucket_valid(b);
-    assigns b->tokens, b->last;
-    ensures mesh_rate_bucket_valid(b);
-    ensures \result == MESH_OK || \result == MESH_REJECT; */
-mesh_status mesh_rate_bucket_take(mesh_rate_bucket *b, uint32_t cost,
-                                  uint64_t now);
 
 typedef struct {
     uint8_t active;

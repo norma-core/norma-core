@@ -47,6 +47,8 @@ pub const MESH_LINK_CLOSED: u8 = 5;
 
 pub const MESH_LINK_PHASE_IDLE: u8 = 0;
 pub const MESH_LINK_PHASE_PROBING: u8 = 1;
+pub const MESH_DEFAULT_COOKIE_CAP: u32 = 4096;
+pub const MESH_DEFAULT_COOKIE_PER_MS: u32 = 50;
 
 pub const MESH_RELAY_KIND_HELLO: u8 = 1;
 pub const MESH_RELAY_KIND_CHALLENGE: u8 = 2;
@@ -262,6 +264,7 @@ pub struct mesh_node {
     pub boot_id: [u8; MESH_BOOT_ID_SIZE],
     pub cookies: mesh_cookie_keys,
     pub work: mesh_bucket,
+    pub cookie_work: mesh_rate_bucket,
     pub failures: mesh_aggregate,
 }
 
@@ -727,6 +730,16 @@ unsafe extern "C" {
     pub fn mesh_ffi_alignof_relay_slot() -> usize;
     pub fn mesh_ffi_sizeof_relay() -> usize;
     pub fn mesh_ffi_alignof_relay() -> usize;
+    pub fn mesh_ffi_node_offsets(out: *mut usize);
+    pub fn mesh_ffi_link_offsets(out: *mut usize);
+    pub fn mesh_ffi_relay_offsets(out: *mut usize);
+    pub fn mesh_ffi_relay_slot_offsets(out: *mut usize);
+    pub fn mesh_node_set_cookie_limits(
+        n: *mut mesh_node,
+        capacity: u32,
+        refill_per_ms: u32,
+        now: u64,
+    );
     pub fn mesh_ffi_node_wipe(n: *mut mesh_node);
     pub fn mesh_ffi_relay_wipe(r: *mut mesh_relay, slots: *mut mesh_relay_slot, slot_count: u32);
     pub fn mesh_ffi_link_abort_attempt(l: *mut mesh_link, restore_floor: u64);
@@ -735,4 +748,6 @@ unsafe extern "C" {
     pub fn mesh_ffi_try_lock_handle(handle: *mut core::ffi::c_void) -> i32;
     #[cfg(not(windows))]
     pub fn mesh_ffi_try_lock_fd(fd: i32) -> i32;
+    #[cfg(not(windows))]
+    pub fn mesh_ffi_o_nofollow() -> i32;
 }

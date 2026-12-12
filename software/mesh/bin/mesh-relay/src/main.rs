@@ -22,24 +22,24 @@ struct Cli {
     #[arg(long, default_value_t = 4096)]
     slots: u32,
 
-    /// Maximum concurrent live circuits permitted per client IP address.
+    /// Maximum concurrent live circuits and Tier-3 TCP connections permitted per client IPv4 /32 or IPv6 /64.
     #[arg(long, default_value_t = 8)]
     per_ip: u32,
 
     /// Token-bucket burst capacity for HELLO/CHALLENGE cookie issuance.
-    #[arg(long, default_value_t = 256)]
+    #[arg(long, default_value_t = 1024)]
     work_capacity: u32,
 
     /// Milliseconds between work-bucket token refills.
-    #[arg(long, default_value_t = 5)]
+    #[arg(long, default_value_t = 1)]
     work_interval_ms: u64,
 
     /// Per-circuit FORWARD bandwidth limit in Mbps on this open relay (0 = unlimited).
-    #[arg(long, default_value_t = 32)]
+    #[arg(long, default_value_t = 16)]
     max_circuit_mbps: u32,
 
     /// Per-circuit FORWARD packet-rate limit in packets/sec (0 = unlimited).
-    #[arg(long, default_value_t = 4000)]
+    #[arg(long, default_value_t = 1250)]
     max_circuit_pps: u32,
 
     /// Total global FORWARD bandwidth limit across all circuits in Mbps (0 = unlimited).

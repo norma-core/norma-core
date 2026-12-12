@@ -55,7 +55,7 @@ mesh_status mesh_node_probe(mesh_node *n, const uint8_t *d, uint32_t len,
                             uint8_t *reply, uint32_t *reply_len, uint64_t now)
 {
     if (mesh_probe_check(d, len) != MESH_OK ||
-        mesh_bucket_take(&n->work, now) != MESH_OK ||
+        mesh_rate_bucket_take(&n->cookie_work, 1u, now) != MESH_OK ||
         mesh_cookie_keys_refresh(&n->cookies, now) != MESH_OK ||
         mesh_cookie_issue(&n->cookies, reply, d, len, n->node_id, n->boot_id,
                           path, path_len, now) != MESH_OK) {
@@ -206,12 +206,12 @@ uint32_t mesh_pool_add(mesh_entry *pool, uint32_t count, uint32_t per_path,
 /*@
   predicate mesh_sep64(uint64_t *p, mesh_link *target, mesh_node *n) =
     \separated(p, target) && \separated(p, n) && \separated(p, &n->work) &&
-    \separated(p, &n->failures);
+    \separated(p, &n->cookie_work) && \separated(p, &n->failures);
 
   predicate mesh_sep32(uint32_t *p, mesh_link *target, mesh_node *n,
                        uint32_t *p1) =
     \separated(p, target) && \separated(p, n) && \separated(p, &n->work) &&
-    \separated(p, p1);
+    \separated(p, &n->cookie_work) && \separated(p, p1);
 
   predicate mesh_sep8(uint8_t *p, mesh_link *target, uint8_t *pt, integer cap,
                       uint8_t *event) =
@@ -347,7 +347,8 @@ static void mesh_hub_put8(const mesh_node *n, const mesh_link *links,
     requires \separated(d + (0 .. len - 1), links + (0 .. count - 1), event);
     requires \separated(path + (0 .. path_len - 1), links + (0 .. count - 1),
                         event);
-    assigns n->work, links[k], *event;
+    assigns n->work, n->cookie_work.tokens, n->cookie_work.last, links[k],
+            *event;
     ensures mesh_hub_valid(n, links, count, pool, pool_count);
     ensures \result == MESH_OK || \result == MESH_REJECT;
     ensures *event == \old(*event) || *event == MESH_LINK_FLOOR ||
@@ -618,7 +619,8 @@ static mesh_status mesh_hub_record(mesh_node *n, mesh_link *links,
     requires \separated(d + (0 .. len - 1), n, reply + (0 .. 159), reply_len);
     requires \separated(path + (0 .. path_len - 1), n, reply + (0 .. 159),
                         reply_len);
-    assigns n->work, n->cookies, reply[0 .. 159], *reply_len;
+    assigns n->cookie_work.tokens, n->cookie_work.last, n->cookies,
+            reply[0 .. 159], *reply_len;
     ensures mesh_hub_valid(n, links, count, pool, pool_count);
     ensures \result == MESH_OK || \result == MESH_REJECT;
     ensures \result == MESH_OK ==> *reply_len == 160;
@@ -700,13 +702,13 @@ static int mesh_is_m1_fragment(const uint8_t *d, uint32_t len)
     return mesh_fragment_decode(d, len, &f) == MESH_OK && f.flight == 1 ? 1 : 0;
 }
 
-/* Pays for and runs the cookie check of an M1 fragment, after cheap syntax
-   validation. */
+/* Pays for and runs the cookie check of an M1 fragment using cookie_work,
+   after cheap syntax validation, leaving n->work untouched. */
 /*@ requires mesh_hub_valid(n, links, count, pool, pool_count);
     requires 1 <= path_len <= MESH_PATH_MAX_SIZE;
     requires \valid_read(d + (0 .. len - 1));
     requires \valid_read(path + (0 .. path_len - 1));
-    assigns n->work;
+    assigns n->cookie_work.tokens, n->cookie_work.last;
     ensures mesh_hub_valid(n, links, count, pool, pool_count);
     ensures \result == MESH_OK || \result == MESH_REJECT; */
 static mesh_status mesh_hub_cookie(mesh_node *n, mesh_link *links, uint32_t count,
@@ -718,9 +720,9 @@ static mesh_status mesh_hub_cookie(mesh_node *n, mesh_link *links, uint32_t coun
     (void)pool;
     (void)pool_count;
     if (!mesh_is_m1_fragment(d, len) ||
-        mesh_bucket_take(&n->work, now) != MESH_OK) {
+        mesh_rate_bucket_take(&n->cookie_work, 1u, now) != MESH_OK) {
         /*@ assert \forall integer i; 0 <= i < count ==>
-              \separated(links + i, &n->work); */
+              \separated(links + i, &n->cookie_work); */
         /*@ assert \forall integer i; 0 <= i < count ==>
               mesh_slot_valid{Pre}(&links[i].session.slot[0]) &&
               mesh_slot_valid{Pre}(&links[i].session.slot[1]) &&
@@ -777,7 +779,7 @@ static mesh_status mesh_hub_cookie(mesh_node *n, mesh_link *links, uint32_t coun
     mesh_status result = mesh_cookie_verify(&n->cookies, d, len, n->node_id,
                                             n->boot_id, path, path_len, now);
     /*@ assert \forall integer i; 0 <= i < count ==>
-          \separated(links + i, &n->work); */
+          \separated(links + i, &n->cookie_work); */
     /*@ assert \forall integer i; 0 <= i < count ==>
           mesh_slot_valid{Pre}(&links[i].session.slot[0]) &&
           mesh_slot_valid{Pre}(&links[i].session.slot[1]) &&
@@ -918,7 +920,8 @@ static uint32_t mesh_hub_pool(mesh_node *n, mesh_link *links, uint32_t count,
                         pool + (0 .. pool_count - 1));
     requires \separated(path + (0 .. path_len - 1), links + (0 .. count - 1),
                         event);
-    assigns n->work, links[k], *event;
+    assigns n->work, n->cookie_work.tokens, n->cookie_work.last, links[k],
+            *event;
     ensures mesh_hub_valid(n, links, count, pool, pool_count);
     ensures \result == MESH_OK || \result == MESH_REJECT;
     ensures *event == \old(*event) || *event == MESH_LINK_FLOOR; */

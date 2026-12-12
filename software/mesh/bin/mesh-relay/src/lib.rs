@@ -2,8 +2,8 @@ use std::collections::HashMap;
 use std::future::Future;
 use std::io;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV6};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
@@ -41,8 +41,8 @@ impl Default for RelayConfig {
             tcp_listen_addrs: Vec::new(),
             slots: 4096,
             per_ip: 8,
-            work_capacity: 256,
-            work_interval_ms: 5,
+            work_capacity: 1024,
+            work_interval_ms: 1,
             rate_limits: RelayRateLimits::default(),
             stats_interval: Duration::from_secs(60),
         }
@@ -214,11 +214,80 @@ fn generate_unique_socket_id(used: &[[u8; 16]]) -> Result<[u8; 16]> {
     Ok(id)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum TcpSourceBucket {
+    Ipv4([u8; 4]),
+    Ipv6Prefix64([u8; 8]),
+}
+
+impl TcpSourceBucket {
+    fn from_socket_addr(addr: SocketAddr) -> Self {
+        match canonicalize_socket_addr(addr).ip() {
+            IpAddr::V4(v4) => Self::Ipv4(v4.octets()),
+            IpAddr::V6(v6) => {
+                let oct = v6.octets();
+                let mut prefix = [0u8; 8];
+                prefix.copy_from_slice(&oct[..8]);
+                Self::Ipv6Prefix64(prefix)
+            }
+        }
+    }
+}
+
+struct TcpPerIpLimiter {
+    limit: u32,
+    counts: Mutex<HashMap<TcpSourceBucket, u32>>,
+}
+
+struct TcpIpPermit {
+    limiter: Arc<TcpPerIpLimiter>,
+    bucket: TcpSourceBucket,
+}
+
+impl Drop for TcpIpPermit {
+    fn drop(&mut self) {
+        if let Ok(mut map) = self.limiter.counts.lock()
+            && let Some(entry) = map.get_mut(&self.bucket)
+        {
+            if *entry <= 1 {
+                map.remove(&self.bucket);
+            } else {
+                *entry -= 1;
+            }
+        }
+    }
+}
+
+impl TcpPerIpLimiter {
+    fn new(limit: u32) -> Arc<Self> {
+        Arc::new(Self {
+            limit: limit.max(1),
+            counts: Mutex::new(HashMap::new()),
+        })
+    }
+
+    fn try_acquire(self: &Arc<Self>, peer_addr: SocketAddr) -> Option<TcpIpPermit> {
+        let bucket = TcpSourceBucket::from_socket_addr(peer_addr);
+        let mut map = self.counts.lock().ok()?;
+        let cur = map.get(&bucket).copied().unwrap_or(0);
+        if cur >= self.limit {
+            return None;
+        }
+        map.insert(bucket, cur + 1);
+        drop(map);
+        Some(TcpIpPermit {
+            limiter: Arc::clone(self),
+            bucket,
+        })
+    }
+}
+
 fn spawn_tcp_client_worker(
     tcp_idx: usize,
     stream: TcpStream,
     peer_addr: SocketAddr,
     conn_id: u64,
+    ip_permit: TcpIpPermit,
     permit: tokio::sync::OwnedSemaphorePermit,
     ev_tx: mpsc::Sender<InboundEvent>,
 ) {
@@ -232,6 +301,7 @@ fn spawn_tcp_client_worker(
     let (out_tx, mut out_rx) = mpsc::channel::<Box<[u8]>>(TCP_CLIENT_TX_QUEUE);
 
     tokio::spawn(async move {
+        let _ip_permit = ip_permit;
         let _permit = permit;
         if ev_tx
             .send(InboundEvent::TcpConnected {
@@ -599,18 +669,28 @@ impl RelayServer {
                 }));
             }
 
-            // Spawn Tier-3 TCP accept loops.
+            // Spawn Tier-3 TCP accept loops (capped per IPv4 /32 & IPv6 /64 BEFORE global semaphore).
             let tcp_sem = Arc::new(Semaphore::new(MAX_TCP_RELAY_CONNECTIONS));
+            let tcp_ip_limiter = TcpPerIpLimiter::new(self.config.per_ip);
             let next_conn_id = Arc::new(AtomicU64::new(1));
             for (tcp_idx, bound_tcp) in self.tcp_listeners.iter_mut().enumerate() {
                 if let Some(listener) = bound_tcp.listener.take() {
                     let sender = ev_tx.clone();
                     let sem = Arc::clone(&tcp_sem);
+                    let ip_lim = Arc::clone(&tcp_ip_limiter);
                     let id_gen = Arc::clone(&next_conn_id);
+                    let stats_ref = Arc::clone(&self.stats);
                     tasks.push(tokio::spawn(async move {
                         loop {
                             match listener.accept().await {
                                 Ok((stream, peer_addr)) => {
+                                    let Some(ip_permit) = ip_lim.try_acquire(peer_addr) else {
+                                        stats_ref.rejected.fetch_add(1, Ordering::Relaxed);
+                                        debug!(
+                                            "dropping Tier-3 TCP client {peer_addr}: per-IP/prefix cap reached"
+                                        );
+                                        continue;
+                                    };
                                     match Arc::clone(&sem).try_acquire_owned() {
                                         Ok(permit) => {
                                             let conn_id = id_gen.fetch_add(1, Ordering::Relaxed);
@@ -619,11 +699,13 @@ impl RelayServer {
                                                 stream,
                                                 peer_addr,
                                                 conn_id,
+                                                ip_permit,
                                                 permit,
                                                 sender.clone(),
                                             );
                                         }
                                         Err(_) => {
+                                            stats_ref.rejected.fetch_add(1, Ordering::Relaxed);
                                             debug!(
                                                 "dropping Tier-3 TCP client {peer_addr}: max connections reached"
                                             );

@@ -16,13 +16,13 @@ use crate::chunk::{
 use crate::store::DurableStore;
 use crate::{
     CircuitId, DEFAULT_VERIFY_HORIZON, ENROLL_HELLO_SIZE, ENROLL_PART_SIZE, ENROLL_PUSH_SIZE,
-    ENROLL_REPLY_SIZE, EncodedPath, EnrollCookieBox, EnrollDatagramKind, Hub, LinkEvent, MeshError,
-    MonotonicClock, NodeId, PublicKey, RECORD_MAX_PLAINTEXT, RELAY_BIND_SIZE, RELAY_HELLO_SIZE,
-    RELAY_TCP_IDLE_TIMEOUT, RelayDatagramKind, SigningSeed, UDP_CAP, canonicalize_socket_addr,
-    enroll_invite_check, enroll_key_check, enroll_probe_encode, enroll_push_encode,
-    enroll_reply_decode, enroll_reply_encode, random_bytes, read_relay_tcp_frame,
-    relay_bind_encode, relay_challenge_check, relay_forward_unwrap, relay_forward_wrap,
-    relay_hello_encode, relay_peers_decode, sys, write_relay_tcp_frame,
+    ENROLL_REPLY_SIZE, EncodedPath, EnrollCookieBox, EnrollDatagramKind, Hub, LinkEvent,
+    MIN_VERIFY_HORIZON, MeshError, MonotonicClock, NodeId, PublicKey, RECORD_MAX_PLAINTEXT,
+    RELAY_BIND_SIZE, RELAY_HELLO_SIZE, RELAY_TCP_IDLE_TIMEOUT, RelayDatagramKind, SigningSeed,
+    UDP_CAP, canonicalize_socket_addr, enroll_invite_check, enroll_key_check, enroll_probe_encode,
+    enroll_push_encode, enroll_reply_decode, enroll_reply_encode, random_bytes,
+    read_relay_tcp_frame, relay_bind_encode, relay_challenge_check, relay_forward_unwrap,
+    relay_forward_wrap, relay_hello_encode, relay_peers_decode, sys, write_relay_tcp_frame,
 };
 
 const MAX_DISCOVERED_CANDIDATES: usize = 16;
@@ -933,31 +933,83 @@ fn push_capped_sock(list: &mut Vec<SocketAddr>, addr: SocketAddr, cap: usize) ->
     true
 }
 
+fn is_non_routable_special_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            v4.is_unspecified()
+                || v4.is_multicast()
+                || v4.is_broadcast()
+                || v4.is_link_local()
+                || o[0] == 0
+        }
+        IpAddr::V6(v6) => {
+            v6.is_unspecified() || v6.is_multicast() || (v6.segments()[0] & 0xffc0) == 0xfe80
+        }
+    }
+}
+
+fn is_private_or_cgnat_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            let o = v4.octets();
+            v4.is_private() || (o[0] == 100 && (o[1] & 0xc0) == 64)
+        }
+        IpAddr::V6(v6) => (v6.segments()[0] & 0xfe00) == 0xfc00,
+    }
+}
+
+fn is_global_wan_ip(ip: IpAddr) -> bool {
+    !ip.is_loopback() && !is_non_routable_special_ip(ip) && !is_private_or_cgnat_ip(ip)
+}
+
 fn is_valid_hint_addr(addr: SocketAddr, allow_loopback: bool) -> bool {
     let canon = canonicalize_socket_addr(addr);
-    if canon.port() == 0 {
+    if canon.port() == 0 || is_non_routable_special_ip(canon.ip()) {
         return false;
     }
-    match canon.ip() {
-        IpAddr::V4(ip) => {
-            if ip.is_unspecified() || ip.is_multicast() || ip.is_broadcast() {
-                return false;
-            }
-            if !allow_loopback && ip.is_loopback() {
-                return false;
-            }
-            true
-        }
-        IpAddr::V6(ip) => {
-            if ip.is_unspecified() || ip.is_multicast() {
-                return false;
-            }
-            if !allow_loopback && ip.is_loopback() {
-                return false;
-            }
-            true
-        }
+    if !allow_loopback && canon.ip().is_loopback() {
+        return false;
     }
+    true
+}
+
+fn is_valid_relay_hint_addr(addr: SocketAddr, route_ip: Option<IpAddr>) -> bool {
+    let allow_loopback = route_ip.is_some_and(|ip| ip.is_loopback());
+    if !is_valid_hint_addr(addr, allow_loopback) {
+        return false;
+    }
+    let canon = canonicalize_socket_addr(addr);
+    if route_ip.is_some_and(is_global_wan_ip) && !is_global_wan_ip(canon.ip()) {
+        return false;
+    }
+    true
+}
+
+/// Sanitizes a reflexive `direct_addr` reported in `PEERS` by an untrusted relay.
+/// If the relay reports a bogus loopback, link-local, or (from a global WAN relay)
+/// private RFC1918/ULA address, strips `direct_addr` to `UNSPECIFIED:0` so the
+/// relay circuit remains usable while preventing internal UDP probe reflection.
+fn sanitize_relay_reported_direct_addr(
+    direct_addr: SocketAddr,
+    relay_addr: SocketAddr,
+) -> SocketAddr {
+    let canon = canonicalize_socket_addr(direct_addr);
+    let relay_ip = canonicalize_socket_addr(relay_addr).ip();
+    let unspec = match canon {
+        SocketAddr::V4(_) => SocketAddr::new(IpAddr::V4(Ipv4Addr::UNSPECIFIED), 0),
+        SocketAddr::V6(_) => SocketAddr::new(IpAddr::V6(Ipv6Addr::UNSPECIFIED), 0),
+    };
+    if canon.port() == 0 || is_non_routable_special_ip(canon.ip()) {
+        return unspec;
+    }
+    if canon.ip().is_loopback() && !relay_ip.is_loopback() {
+        return unspec;
+    }
+    if is_global_wan_ip(relay_ip) && !is_global_wan_ip(canon.ip()) {
+        return unspec;
+    }
+    canon
 }
 
 async fn resolve_default_relay_hosts(hosts: &[&str]) -> Vec<SocketAddr> {
@@ -1070,7 +1122,7 @@ impl MeshService {
         let clock = Arc::new(MonotonicClock::new());
         let now_init = clock.now_ms();
         let pool_cap = ((config.peers.len() + saved_peers.len() + 8) as u32 * 4).clamp(16, 256);
-        let verify_horizon = config.verify_horizon.max(1);
+        let verify_horizon = config.verify_horizon.max(MIN_VERIFY_HORIZON);
         let mut hub = Hub::new(local_pk, pool_cap, 2, 128, 5, verify_horizon, now_init)
             .map_err(|e| io::Error::other(e.to_string()))?;
 
@@ -2601,7 +2653,10 @@ impl MeshService {
                             let p = &mut self.peers[peer_idx];
                             let mut changed = false;
                             for cand in &peers_msg.candidates {
-                                let direct_canon = canonicalize_socket_addr(cand.direct_addr);
+                                let direct_canon = sanitize_relay_reported_direct_addr(
+                                    cand.direct_addr,
+                                    relay_ep.addr,
+                                );
                                 if p.upsert_candidate(relay_ep, cand.circuit_id, direct_canon, now)
                                 {
                                     changed = true;
@@ -2616,11 +2671,18 @@ impl MeshService {
                             self.outbound_enrolls.get_mut(&peers_msg.peer_id)
                         {
                             for cand in &peers_msg.candidates {
-                                let direct_canon = canonicalize_socket_addr(cand.direct_addr);
+                                let direct_canon = sanitize_relay_reported_direct_addr(
+                                    cand.direct_addr,
+                                    relay_ep.addr,
+                                );
                                 if let Some(existing) = out_e.candidates.iter_mut().find(|c| {
                                     c.relay == relay_ep && c.circuit_id == cand.circuit_id
                                 }) {
-                                    existing.direct_addr = direct_canon;
+                                    if !direct_canon.ip().is_unspecified()
+                                        && direct_canon.port() != 0
+                                    {
+                                        existing.direct_addr = direct_canon;
+                                    }
                                     existing.last_seen_ms = now;
                                 } else if out_e.candidates.len() < MAX_DISCOVERED_CANDIDATES {
                                     out_e.candidates.push(DiscoveredCandidate {
@@ -2839,13 +2901,14 @@ impl MeshService {
                             if is_ping {
                                 let _ = self.send_endpoint_hints_with_ping(idx, false, now).await;
                             }
-                            let allow_loopback = self
+                            let route_ip = self
                                 .hub
                                 .route(idx)
                                 .ok()
                                 .flatten()
                                 .and_then(|r| r.decode().ok())
-                                .is_some_and(|d| d.remote.ip().is_loopback());
+                                .map(|d| canonicalize_socket_addr(d.remote).ip());
+                            let allow_loopback = route_ip.is_some_and(|ip| ip.is_loopback());
                             let mut changed = false;
                             let mut new_relay = false;
                             for a in lan {
@@ -2860,7 +2923,7 @@ impl MeshService {
                                 }
                             }
                             for r in udp_r {
-                                if is_valid_hint_addr(r, allow_loopback)
+                                if is_valid_relay_hint_addr(r, route_ip)
                                     && push_capped_sock(
                                         &mut self.peers[idx].extra_relays,
                                         r,
@@ -2872,7 +2935,7 @@ impl MeshService {
                             }
                             let mut tcp_to_open = Vec::new();
                             for tr in tcp_r {
-                                if is_valid_hint_addr(tr, allow_loopback)
+                                if is_valid_relay_hint_addr(tr, route_ip)
                                     && push_capped_sock(
                                         &mut self.peers[idx].extra_tcp_relays,
                                         tr,
@@ -3184,5 +3247,86 @@ impl MeshService {
         for (_, conn) in self.tcp_connectors {
             conn.task.abort();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn relay_reported_direct_addr_blocks_loopback_link_local_and_private_from_wan() {
+        let wan_relay: SocketAddr = "203.0.113.10:47620".parse().unwrap();
+        let lan_relay: SocketAddr = "172.28.0.10:47620".parse().unwrap();
+        let lo_relay: SocketAddr = "127.0.0.1:47620".parse().unwrap();
+
+        // Global WAN relay reporting a global WAN peer IP -> kept.
+        let global_peer: SocketAddr = "198.51.100.77:51820".parse().unwrap();
+        assert_eq!(
+            sanitize_relay_reported_direct_addr(global_peer, wan_relay),
+            global_peer
+        );
+
+        // Global WAN relay reporting loopback, link-local (IMDS), or RFC1918 -> stripped to 0.0.0.0:0.
+        for bogus in [
+            "127.0.0.1:9000",
+            "169.254.169.254:80",
+            "10.0.0.5:51820",
+            "192.168.1.20:51820",
+            "100.64.0.9:51820",
+        ] {
+            let sanitized = sanitize_relay_reported_direct_addr(bogus.parse().unwrap(), wan_relay);
+            assert!(
+                sanitized.ip().is_unspecified() && sanitized.port() == 0,
+                "expected {bogus} from WAN relay to be stripped, got {sanitized}"
+            );
+        }
+
+        // Private/sim relay (`172.28.0.10`) allows private WAN NAT gateway (`172.28.0.2`),
+        // but STILL rejects loopback and link-local!
+        let sim_nat: SocketAddr = "172.28.0.2:41234".parse().unwrap();
+        assert_eq!(
+            sanitize_relay_reported_direct_addr(sim_nat, lan_relay),
+            sim_nat
+        );
+        assert!(
+            sanitize_relay_reported_direct_addr("127.0.0.1:8080".parse().unwrap(), lan_relay)
+                .ip()
+                .is_unspecified()
+        );
+        assert!(
+            sanitize_relay_reported_direct_addr("169.254.169.254:80".parse().unwrap(), lo_relay)
+                .ip()
+                .is_unspecified()
+        );
+        assert!(
+            sanitize_relay_reported_direct_addr("[fe80::1]:51820".parse().unwrap(), lo_relay)
+                .ip()
+                .is_unspecified()
+        );
+
+        // WAN peer EndpointHints: LAN field allows RFC1918 for Tier-0 same-LAN upgrade,
+        // while Relay field rejects RFC1918/loopback/link-local when peer route is global WAN!
+        let wan_route = Some("198.51.100.77".parse::<IpAddr>().unwrap());
+        assert!(is_valid_hint_addr(
+            "192.168.1.50:51820".parse().unwrap(),
+            false
+        ));
+        assert!(!is_valid_hint_addr(
+            "127.0.0.1:51820".parse().unwrap(),
+            false
+        ));
+        assert!(!is_valid_hint_addr(
+            "169.254.1.1:51820".parse().unwrap(),
+            true
+        ));
+        assert!(!is_valid_relay_hint_addr(
+            "10.0.0.99:47620".parse().unwrap(),
+            wan_route
+        ));
+        assert!(is_valid_relay_hint_addr(
+            "203.0.113.55:47620".parse().unwrap(),
+            wan_route
+        ));
     }
 }

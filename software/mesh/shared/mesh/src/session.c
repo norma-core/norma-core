@@ -120,8 +120,9 @@ static mesh_status mesh_slot_seal(mesh_slot *t, uint8_t *out, uint32_t cap,
     requires \separated(pt + (0 .. cap - 1), d + (0 .. len - 1));
     requires \separated(pt + (0 .. cap - 1), rec);
     requires \separated(rec, d + (0 .. len - 1));
-    assigns *t, *aggregate, pt[0 .. cap - 1], *rec;
-    ensures mesh_slot_valid(t) && mesh_aggregate_valid(aggregate);
+    assigns t->verify, t->replay, *aggregate, pt[0 .. cap - 1], *rec;
+    ensures mesh_slot_valid(t);
+    ensures mesh_aggregate_valid(aggregate);
     ensures \result == MESH_OK || \result == MESH_REJECT;
     ensures \result == MESH_OK ==> rec->plaintext_len <= cap &&
       len == MESH_RECORD_OVERHEAD + rec->plaintext_len &&
@@ -143,20 +144,24 @@ static mesh_status mesh_slot_open(mesh_slot *t, mesh_aggregate *aggregate,
         return MESH_REJECT;
     }
     if (mesh_verify_begin(&t->verify, aggregate) != MESH_OK) {
+        /*@ assert mesh_send_valid(&t->send) && mesh_replay_valid(&t->replay); */
+        /*@ assert mesh_slot_valid(t) && mesh_aggregate_valid(aggregate); */
         return MESH_REJECT;
     }
     /*@ assert mesh_send_valid(&t->send); */
     /*@ assert mesh_replay_valid(&t->replay); */
+    /*@ assert mesh_aggregate_valid(aggregate); */
     status = mesh_record_open(pt, cap, rec, d, len, t->keys.key[direction],
                               t->keys.iv[direction], t->sid, direction,
                               MESH_SESSION_RECORDS);
     /*@ assert mesh_send_valid(&t->send); */
     /*@ assert mesh_replay_valid(&t->replay); */
     /*@ assert mesh_verify_valid(&t->verify) && t->verify.pending == 1; */
+    /*@ assert mesh_aggregate_valid(aggregate); */
     mesh_verify_end(&t->verify, status == MESH_OK);
     /*@ assert mesh_send_valid(&t->send); */
     /*@ assert mesh_replay_valid(&t->replay); */
-    /*@ assert mesh_slot_valid(t); */
+    /*@ assert mesh_slot_valid(t) && mesh_aggregate_valid(aggregate); */
     if (status != MESH_OK) {
         return MESH_REJECT;
     }
@@ -166,18 +171,22 @@ static mesh_status mesh_slot_open(mesh_slot *t, mesh_aggregate *aggregate,
                (rec->type == MESH_RECORD_READY ||
                 rec->type == MESH_RECORD_READY_ACK))) {
         mesh_crypto_wipe(pt, rec->plaintext_len);
+        /*@ assert mesh_send_valid(&t->send) && mesh_replay_valid(&t->replay); */
+        /*@ assert mesh_slot_valid(t) && mesh_aggregate_valid(aggregate); */
         return MESH_REJECT;
     }
-    /*@ assert mesh_slot_valid(t); */
+    /*@ assert mesh_slot_valid(t) && mesh_aggregate_valid(aggregate); */
     if (mesh_replay_commit(&t->replay, rec->number, MESH_SESSION_RECORDS) !=
         MESH_OK) {
-        /*@ assert mesh_slot_valid(t); */
+        /*@ assert mesh_slot_valid(t) && mesh_aggregate_valid(aggregate); */
         mesh_crypto_wipe(pt, rec->plaintext_len);
+        /*@ assert mesh_send_valid(&t->send) && mesh_replay_valid(&t->replay); */
+        /*@ assert mesh_slot_valid(t) && mesh_aggregate_valid(aggregate); */
         return MESH_REJECT;
     }
     /*@ assert mesh_send_valid(&t->send); */
     /*@ assert mesh_verify_valid(&t->verify) && t->verify.pending == 0; */
-    /*@ assert mesh_slot_valid(t); */
+    /*@ assert mesh_slot_valid(t) && mesh_aggregate_valid(aggregate); */
     return MESH_OK;
 }
 

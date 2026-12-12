@@ -90,7 +90,11 @@ enum Commands {
         #[arg(short = 't', long = "tcp-relay")]
         tcp_relays: Vec<SocketAddr>,
 
-        /// Disable resolving default public relays when no `--relay` / `--tcp-relay` is passed.
+        /// Opt in to resolving `DEFAULT_RELAY_HOSTS` (`relay*.mesh.normacore.dev`) once provisioned.
+        #[arg(long)]
+        use_default_relays: bool,
+
+        /// Explicit opt-out for default public relays (retained for CLI compatibility).
         #[arg(long)]
         no_default_relays: bool,
 
@@ -299,6 +303,7 @@ async fn main() -> Result<()> {
             listen,
             relays,
             tcp_relays,
+            use_default_relays,
             no_default_relays,
             peers,
             connect_addrs,
@@ -354,13 +359,15 @@ async fn main() -> Result<()> {
                 parsed_allow_ids.push(id);
             }
 
-            let has_explicit_relays = !relays.is_empty() || !tcp_relays.is_empty();
+            let has_explicit_relays = !relays.is_empty()
+                || !tcp_relays.is_empty()
+                || (use_default_relays && !no_default_relays);
             let mut cfg = MeshServiceConfig::new(state_dir, listen);
             cfg.root_seed_dir = seed_dir;
             cfg.node_name = name;
             cfg.relays = relays;
             cfg.tcp_relays = tcp_relays;
-            cfg.use_default_relays = !has_explicit_relays && !no_default_relays;
+            cfg.use_default_relays = use_default_relays && !no_default_relays;
             cfg.peers = parsed_peers;
             cfg.peer_addresses = parsed_addresses;
             cfg.allowed_peer_ids = parsed_allow_ids;

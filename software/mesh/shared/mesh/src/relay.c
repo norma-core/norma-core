@@ -577,6 +577,15 @@ static uint32_t mesh_relay_find_by_circuit(const mesh_relay_slot *slots,
     return MESH_RELAY_NO_SLOT;
 }
 
+/* IPv4 circuits are capped per /32; IPv6 circuits are capped per /64 prefix
+   (first 8 octets) so a single host's /64 allocation cannot bypass `per_ip`. */
+/*@ assigns \nothing;
+    ensures \result == 8u || \result == 16u; */
+static uint32_t mesh_relay_ip_key_len(uint8_t family)
+{
+    return (family == 6u) ? 8u : 16u;
+}
+
 /*@ requires slot_count <= MESH_RELAY_MAX_SLOTS;
     requires mesh_relay_slots_valid(slots, slot_count);
     requires \valid_read(ip + (0 .. 15));
@@ -587,6 +596,7 @@ static uint32_t mesh_relay_count_ip(const mesh_relay_slot *slots,
                                     const uint8_t *ip, uint64_t now)
 {
     uint32_t n = 0;
+    uint32_t key_len = mesh_relay_ip_key_len(family);
 
     /*@ loop invariant 0 <= i <= slot_count;
         loop invariant n <= i;
@@ -594,7 +604,7 @@ static uint32_t mesh_relay_count_ip(const mesh_relay_slot *slots,
         loop variant slot_count - i; */
     for (uint32_t i = 0; i < slot_count; i++) {
         if (mesh_relay_slot_live(&slots[i], now) && slots[i].family == family &&
-            mesh_equal(slots[i].ip, ip, 16)) {
+            mesh_equal(slots[i].ip, ip, key_len)) {
             n += 1;
         }
     }
@@ -613,6 +623,7 @@ static uint32_t mesh_relay_count_ip_node(const mesh_relay_slot *slots,
                                          const uint8_t *node_id, uint64_t now)
 {
     uint32_t n = 0;
+    uint32_t key_len = mesh_relay_ip_key_len(family);
 
     /*@ loop invariant 0 <= i <= slot_count;
         loop invariant n <= i;
@@ -620,7 +631,7 @@ static uint32_t mesh_relay_count_ip_node(const mesh_relay_slot *slots,
         loop variant slot_count - i; */
     for (uint32_t i = 0; i < slot_count; i++) {
         if (mesh_relay_slot_live(&slots[i], now) && slots[i].family == family &&
-            mesh_equal(slots[i].ip, ip, 16) &&
+            mesh_equal(slots[i].ip, ip, key_len) &&
             mesh_equal(slots[i].node_id, node_id, MESH_ID_SIZE)) {
             n += 1;
         }
