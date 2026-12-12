@@ -498,16 +498,21 @@ def main():
         original,
         replacement,
     ) in CONTROLS.items():
-        original_text = source.read_text()
-        if original_text.count(original) != 1:
+        if source.read_text().count(original) != 1:
             raise ValueError("Expected one mutation site: " + name)
-        mutant = build / name / source.name
-        mutant.parent.mkdir(parents=True)
-        mutant.write_text(original_text.replace(original, replacement))
+        # nc_motion.c carries copies of the experiment's definitions, which Frama-C merges
+        # only if they are identical: a mutation applies to every source that has the text.
+        mutants = {}
+        for path in sources:
+            text = path.read_text()
+            if text.count(original) == 1:
+                mutants[path] = build / name / path.name
+                mutants[path].parent.mkdir(parents=True, exist_ok=True)
+                mutants[path].write_text(text.replace(original, replacement))
         result = run(
             args,
             build / name / "run",
-            [mutant if path == source else path for path in sources],
+            [mutants.get(path, path) for path in sources],
             strategy,
             function,
             [prop],
