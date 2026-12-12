@@ -4,12 +4,11 @@ The function list comes from the Frama-C call graph rooted at nc_ik_solve and
 at the helpers in HELPERS, ghost calls included, and must equal the plan below
 exactly. HELPERS are leaves of the fast batch path and small public wrappers.
 The rest of the fast path (chan_step, chan_system, chan_factorization,
-chan_jacobian, chan_jacobian_column, jacobian_write_column,
-jacobian_store_column, nc_ik_solve_fast) and the batch entries are NOT proved
-here. The forward
-kinematics part reuses the stages and recipes of check_fk_budget.py, with the
-same lemma discipline: a lemma is a hypothesis only after its own proof passed,
-and a saved proof script that cites any other lemma fails the run.
+chan_jacobian, chan_jacobian_column, jacobian_write_column, nc_ik_solve_fast)
+and the batch entries are NOT proved here. The forward kinematics part reuses
+the stages and recipes of check_fk_budget.py, with the same lemma discipline:
+a lemma is a hypothesis only after its own proof passed, and a saved proof
+script that cites any other lemma fails the run.
 
 Trusted: Frama-C and WP, the provers, the binary64 model, and the contracts of
 the external functions in EXTERNAL. tan, called nc_libm_tan in the proof, is
@@ -53,6 +52,7 @@ HELPERS = (
     "jacobian_axis_product",
     "jacobian_difference_of_products",
     "jacobian_error_join",
+    "jacobian_store_column",
     "jacobian_velocity",
     "ldl_divide",
     "ldl_multiply",
@@ -481,6 +481,14 @@ def solver_plan():
     # Every one of these closes without a strategy or a lemma; the slowest
     # goal took 11 s, so 60 s leaves room for a loaded machine.
     plan.update(dict.fromkeys(HELPERS, fk.Recipe(provers=fk.SMT, timeout=60)))
+    # Its cross-product frames follow from the staged jacobian-frames lemmas;
+    # the slowest goal took 11 s under the strategy's 20 s prover.
+    plan["jacobian_store_column"] = fk.Recipe(
+        ("jacobian-column.c", "jacobian_column_default"),
+        provers="qed,tip",
+        timeout=20,
+        active=("jacobian_budget_frame", "jacobian_cross_frame"),
+    )
     return plan
 
 
@@ -536,6 +544,13 @@ CONTROLS = {
         "nc_solver.c",
         "    u = p - q;",
         "    u = q - p;",
+    ),
+    "column_store_shifted": (
+        "jacobian_store_column",
+        "value_5",
+        "nc_solver.c",
+        "    w->jacobian[5][i] = angular2;",
+        "    w->jacobian[5][i] = angular1;",
     ),
 }
 
