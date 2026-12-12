@@ -560,3 +560,12 @@
 */
 /*@ proof kept_use: motion_cover_use, motion_point_use; */
 /*@ proof kept_cover: motion_interval_kept, motion_cover_kept; */
+/* A direction below the search's length threshold already has every component within 2. */
+/*@ strategy find_small_open:
+      \tactic("Wp.unfold", \goal(g:P_motion_direction((..))), \select(g), \children(find_small_open)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_direction((..))), \select(h),
+        \children(find_small_open)),
+      \tactic("Wp.split", \goal(g), \children(kept_leaf)),
+      kept_leaf;
+*/
+/*@ proof find_small_open: find_small_result; */
