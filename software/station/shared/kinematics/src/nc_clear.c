@@ -697,6 +697,13 @@ static nc_clear_status choose_clear_motion(const nc_model *m, const double first
         \separated(s->mesh.vertices[j]+(0..2),out)));
     predicate clear_scene_off{L}(nc_scene *scene,nc_clear_result *out) =
       \forall integer j; 0 <= j < scene->shape_count ==> clear_shape_off(&scene->shapes[j],out);
+    predicate clear_out_ready{L}(nc_clear_result *out) =
+      \initialized(&out->status) && \initialized(&out->seed) &&
+      \initialized(&out->collision) && \initialized(&out->pair) &&
+      \initialized(&out->fraction) && \initialized(&out->converged) &&
+      \initialized(&out->checked);
+    lemma clear_out_cells{L}: \forall nc_clear_result *out;
+      \initialized(out) <==> clear_out_ready(out);
     predicate clear_result_kept{A,B}(nc_clear_result *out) =
       (\forall double *p; \separated(p,out) ==> (\at(\is_finite(*p),A) <==> \at(\is_finite(*p),B)) &&
         \at((real)*p,A) == \at((real)*p,B)) &&
@@ -894,6 +901,7 @@ static int clear_solve_all(const nc_model *m, const nc_pose *target,
               \initialized(&seeds[s][0]+(0..m->count-1)); */
         /*@ assert seeds_shapes_apart: scene_sizes((nc_scene*)scene) ==>
               \forall integer j; 0 <= j < scene->shape_count ==> \separated(&scene->shapes[j],w); */
+        /*@ assert seeds_before_out: clear_out_ready(out); */
         /*@ ghost SeedBefore: ; */
         const nc_ik_status status =
             nc_ik_solve(m, target, seeds[s], o, &w->kinematics, &w->results[s]);
@@ -903,6 +911,7 @@ static int clear_solve_all(const nc_model *m, const nc_pose *target,
         /*@ assert seeds_step_flag: o != \null ==> o->position_only == \at(o->position_only,SeedBefore); */
         /*@ assert seeds_step_scene_layout: clear_scene_layout{SeedBefore,Here}((nc_scene*)scene); */
         /*@ assert seeds_step_scene: clear_scene((nc_scene*)scene,w,out); */
+        /*@ assert seeds_step_out: clear_out_ready(out); */
         if (status == NC_IK_INVALID) {
             /*@ ghost Rejected: ; */
             clear_count_store(out, converged);
