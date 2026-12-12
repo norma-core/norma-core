@@ -66,6 +66,7 @@ pub const MESH_RELAY_FORWARD_HEADER_SIZE: usize = 24;
 pub const MESH_RELAY_MAX_INNER: usize = 1176;
 pub const MESH_RELAY_TTL_MS: u64 = 30_000;
 pub const MESH_RELAY_MAX_SLOTS: u32 = 65_536;
+pub const MESH_RELAY_PKT_COST: u32 = 1_000;
 
 pub const MESH_ENROLL_KIND_PROBE: u8 = 1;
 pub const MESH_ENROLL_KIND_COOKIE: u8 = 2;
@@ -730,4 +731,8 @@ unsafe extern "C" {
     pub fn mesh_ffi_relay_wipe(r: *mut mesh_relay, slots: *mut mesh_relay_slot, slot_count: u32);
     pub fn mesh_ffi_link_abort_attempt(l: *mut mesh_link, restore_floor: u64);
     pub fn mesh_ffi_continuous_ms(out_ms: *mut u64) -> i32;
+    #[cfg(windows)]
+    pub fn mesh_ffi_try_lock_handle(handle: *mut core::ffi::c_void) -> i32;
+    #[cfg(not(windows))]
+    pub fn mesh_ffi_try_lock_fd(fd: i32) -> i32;
 }

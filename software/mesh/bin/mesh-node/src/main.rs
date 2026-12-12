@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::fs;
+use std::io::{self, Write};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -121,6 +122,22 @@ enum Commands {
         #[arg(long, default_value_t = 3600)]
         invite_ttl_secs: u64,
 
+        /// Optional direct-UDP NAT keepalive interval override in milliseconds (default: 15000).
+        #[arg(long)]
+        direct_keepalive_ms: Option<u64>,
+
+        /// Optional direct-UDP dead-path fallback window override in milliseconds (default: 4500).
+        #[arg(long)]
+        direct_dead_ms: Option<u64>,
+
+        /// Optional relay presence keepalive interval override in milliseconds (default: 10000).
+        #[arg(long)]
+        discovery_keepalive_ms: Option<u64>,
+
+        /// Disable automatic relay -> direct UDP hole-punch probing (keep traffic relayed).
+        #[arg(long)]
+        no_direct_upgrade: bool,
+
         /// Optional UTF-8 payload (`1..=8192` B) to send periodically to connected peers.
         #[arg(long)]
         send_message: Option<String>,
@@ -146,6 +163,23 @@ fn open_store(state_dir: &Path, seed_dir: Option<&Path>) -> Result<DurableStore>
         }),
         None => DurableStore::open(state_dir)
             .with_context(|| format!("failed to open state dir {}", state_dir.display())),
+    }
+}
+
+/// Redacts query parameters (such as `?invite=<secret>`) before formatting a
+/// `mesh://` URI into any CLI error or log diagnostic.
+fn redact_uri_for_diag(raw: &str) -> String {
+    let trimmed = raw.trim();
+    match trimmed.split_once('?') {
+        Some((before_q, after_q)) => {
+            let frag_suffix = match after_q.split_once('#') {
+                Some((_, frag)) if !frag.is_empty() => format!("#{frag}"),
+                _ => String::new(),
+            };
+            let prefix: String = before_q.chars().take(128).collect();
+            format!("{prefix}?[REDACTED]{frag_suffix}")
+        }
+        None => trimmed.chars().take(128).collect(),
     }
 }
 
@@ -229,10 +263,18 @@ async fn main() -> Result<()> {
             tcp_relays,
             direct_addrs,
         } => {
-            let store = open_store(&state_dir, seed_dir.as_deref())?;
-            let (_seed, pk) = store
-                .load_or_generate_identity()
-                .context("failed to load or generate ML-DSA-65 identity")?;
+            let pk = match DurableStore::read_only_identity(&state_dir, seed_dir.as_deref())
+                .context("failed to inspect existing ML-DSA-65 identity")?
+            {
+                Some(existing_pk) => existing_pk,
+                None => {
+                    let store = open_store(&state_dir, seed_dir.as_deref())?;
+                    let (_seed, generated_pk) = store
+                        .load_or_generate_identity()
+                        .context("failed to load or generate ML-DSA-65 identity")?;
+                    generated_pk
+                }
+            };
             let id = pk.node_id();
             let mut addr = MeshAddress::new(id)
                 .with_relays(relays)
@@ -265,6 +307,10 @@ async fn main() -> Result<()> {
             max_peers,
             print_invite,
             invite_ttl_secs,
+            direct_keepalive_ms,
+            direct_dead_ms,
+            discovery_keepalive_ms,
+            no_direct_upgrade,
             send_message,
             send_interval_ms,
             exit_after_messages,
@@ -292,8 +338,12 @@ async fn main() -> Result<()> {
 
             let mut parsed_addresses = Vec::with_capacity(connect_addrs.len());
             for uri in &connect_addrs {
-                let addr = MeshAddress::parse(uri)
-                    .map_err(|e| anyhow!("invalid --connect address {uri:?}: {e}"))?;
+                let addr = MeshAddress::parse(uri).map_err(|e| {
+                    anyhow!(
+                        "invalid --connect address {:?}: {e}",
+                        redact_uri_for_diag(uri)
+                    )
+                })?;
                 parsed_addresses.push(addr);
             }
 
@@ -316,6 +366,18 @@ async fn main() -> Result<()> {
             cfg.allowed_peer_ids = parsed_allow_ids;
             cfg.open_peers = open_peers;
             cfg.max_peers = max_peers.max(1);
+            if no_direct_upgrade {
+                cfg.auto_upgrade_direct = false;
+            }
+            if let Some(ms) = direct_keepalive_ms {
+                cfg.direct_keepalive_interval = Duration::from_millis(ms.max(100));
+            }
+            if let Some(ms) = direct_dead_ms {
+                cfg.direct_dead_timeout = Duration::from_millis(ms.max(200));
+            }
+            if let Some(ms) = discovery_keepalive_ms {
+                cfg.discovery_keepalive_interval = Duration::from_millis(ms.max(200));
+            }
 
             let mut expected_peers: Vec<NodeId> =
                 cfg.peers.iter().map(|p| p.public_key.node_id()).collect();
@@ -357,6 +419,7 @@ async fn main() -> Result<()> {
                     .await
                     .map_err(|e| anyhow!("failed to create invite: {e}"))?;
                 println!("INVITE {}", invite.to_uri());
+                let _ = io::stdout().flush();
             }
 
             let shutdown_sig = wait_for_shutdown_signal();
@@ -379,6 +442,7 @@ async fn main() -> Result<()> {
                         match ev {
                             MeshEvent::PeerConnected { peer_id, transport } => {
                                 println!("CONNECTED peer={peer_id} transport={transport:?}");
+                                let _ = io::stdout().flush();
                                 recv_counts.entry(peer_id).or_insert(0);
                                 if let Some(msg) = &send_message {
                                     let _ = handle.send_message(peer_id, msg.as_bytes().to_vec()).await;
@@ -386,10 +450,12 @@ async fn main() -> Result<()> {
                             }
                             MeshEvent::PeerMigrated { peer_id, transport } => {
                                 println!("MIGRATED peer={peer_id} transport={transport:?}");
+                                let _ = io::stdout().flush();
                             }
                             MeshEvent::MessageReceived { peer_id, payload } => {
                                 let text = String::from_utf8_lossy(&payload);
                                 println!("MESSAGE peer={peer_id} len={} text={text:?}", payload.len());
+                                let _ = io::stdout().flush();
                                 *recv_counts.entry(peer_id).or_insert(0) += 1;
                                 if let Some(goal) = exit_after_messages
                                     && !recv_counts.is_empty()
@@ -407,6 +473,7 @@ async fn main() -> Result<()> {
                             }
                             MeshEvent::PeerClosed { peer_id, reason } => {
                                 println!("CLOSED peer={peer_id} reason={reason}");
+                                let _ = io::stdout().flush();
                             }
                         }
                     }

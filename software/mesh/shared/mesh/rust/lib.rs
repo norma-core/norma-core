@@ -938,8 +938,12 @@ impl RelayRateLimits {
             if pps == 0 {
                 (0, 0)
             } else {
-                let per_ms = pps.div_ceil(1_000).max(1);
-                let cap = per_ms.saturating_mul(100).max(64);
+                // Packet buckets account in milli-packets (`1` packet = `MESH_RELAY_PKT_COST`
+                // = `1,000` tokens), so `per_ms == pps` gives exact `1 pps` resolution without
+                // rounding `< 1,000 pps` ceilings up to `1,000 pps`.
+                let per_ms = pps.min(4_000_000);
+                let min_burst = (8u32).saturating_mul(sys::MESH_RELAY_PKT_COST);
+                let cap = per_ms.saturating_mul(100).max(min_burst);
                 (cap, per_ms)
             }
         };
@@ -1279,6 +1283,10 @@ pub struct HubOutcome {
     pub peer_index: Option<usize>,
     pub event: LinkEvent,
     pub reply_len: usize,
+    /// `true` iff this outcome authenticated under `session.current` (or activated/migrated/closed it),
+    /// `false` for delayed records accepted under `session.previous` during the rekey grace window
+    /// or non-record handshake packets.
+    pub on_current_session: bool,
 }
 
 /// Multi-peer R1 secure channel hub (`mesh_node` + `mesh_link` array + M1 reassembly pool).
@@ -1395,6 +1403,24 @@ impl Hub {
 
     pub fn peer_count(&self) -> usize {
         self.links.len()
+    }
+
+    /// Wipes and reclaims `peer_idx` via `swap_remove`, returning the index previously occupied
+    /// by the swapped tail link (if `peer_idx` was not already the last slot).
+    pub fn remove_peer(&mut self, peer_idx: usize) -> Result<(), MeshError> {
+        if peer_idx >= self.links.len() {
+            return Err(MeshError::InvalidArgument("peer index out of range"));
+        }
+        unsafe {
+            sys::mesh_link_wipe(&mut self.links[peer_idx]);
+        }
+        let _ = self.links.swap_remove(peer_idx);
+        let new_len = self.links.len();
+        unsafe {
+            let tail_ptr = self.links.as_mut_ptr().add(new_len).cast::<u8>();
+            sys::mesh_crypto_wipe(tail_ptr, std::mem::size_of::<sys::mesh_link>() as u32);
+        }
+        Ok(())
     }
 
     pub fn link_is_a(&self, peer_idx: usize) -> Result<bool, MeshError> {
@@ -1792,10 +1818,28 @@ impl Hub {
             }
             _ => return Err(MeshError::Rejected),
         };
+        let on_current_session = match peer_index {
+            Some(idx) => {
+                if matches!(
+                    event,
+                    LinkEvent::Connected | LinkEvent::Migrated | LinkEvent::Closed(_)
+                ) {
+                    true
+                } else if datagram.len() >= 66 && datagram[..5] == [b'M', b'R', b'1', 0, 4] {
+                    let cur = usize::from(self.links[idx].session.current);
+                    cur < usize::from(sys::MESH_NO_SLOT)
+                        && self.links[idx].session.slot[cur].sid == datagram[8..56]
+                } else {
+                    false
+                }
+            }
+            None => false,
+        };
         Ok(HubOutcome {
             peer_index,
             event,
             reply_len: reply_len as usize,
+            on_current_session,
         })
     }
 }

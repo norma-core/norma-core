@@ -11,8 +11,10 @@ use mesh::service::{
 };
 use mesh::store::{DurableStore, SEQ_LEASE_BATCH};
 use mesh::{
-    CircuitId, DEFAULT_VERIFY_HORIZON, ENROLL_HELLO_SIZE, MeshAddress, NodeId, RELAY_BIND_SIZE,
-    RELAY_HELLO_SIZE, RelayRateLimits, SigningSeed, UDP_CAP, enroll_probe_encode,
+    CircuitId, DEFAULT_VERIFY_HORIZON, ENROLL_HELLO_SIZE, ENROLL_PUSH_SIZE, ENROLL_REPLY_SIZE,
+    EncodedPath, Hub, InviteSecret, LinkEvent, MeshAddress, NodeId, PublicKey,
+    RECORD_MAX_PLAINTEXT, RELAY_BIND_SIZE, RELAY_HELLO_SIZE, RelayRateLimits, RelayState,
+    SigningSeed, UDP_CAP, enroll_probe_encode, enroll_push_encode, enroll_reply_decode,
     relay_bind_encode, relay_challenge_check, relay_forward_wrap, relay_hello_encode,
     relay_peers_decode,
 };
@@ -783,6 +785,34 @@ async fn scenario_subprocess_e2e() -> Result<()> {
         saw_direct.contains(&true),
         "expected at least one subprocess to upgrade to Direct UDP:\nA:\n{stdout_a}\nB:\n{stdout_b}"
     );
+
+    // Other-4: Malformed `--connect` URI diagnostics must redact `?invite=<secret>` query parameters.
+    let dir_redact = tmp.path().join("node-redact");
+    let secret_marker = "SUPER_SECRET_INVITE_TOKEN_DO_NOT_LEAK";
+    let bad_out = Command::new(&node_bin)
+        .args([
+            "run",
+            "--state-dir",
+            dir_redact.to_str().unwrap(),
+            "--listen",
+            "127.0.0.1:0",
+            "--connect",
+            &format!("mesh://invalid_short_id@999.999.999.999:9999?invite={secret_marker}"),
+        ])
+        .output()
+        .await?;
+    let combined_diag = format!(
+        "{}\n{}",
+        String::from_utf8_lossy(&bad_out.stdout),
+        String::from_utf8_lossy(&bad_out.stderr)
+    );
+    ensure!(
+        !bad_out.status.success()
+            && !combined_diag.contains(secret_marker)
+            && combined_diag.contains("?[REDACTED]"),
+        "Other-4: CLI leaked invite token on parse error:\n{combined_diag}"
+    );
+
     Ok(())
 }
 
@@ -940,7 +970,623 @@ async fn scenario_security_regressions() -> Result<()> {
     let _ = j_resp.await;
     let _ = relay_stop_tx.send(());
     let _ = relay_task.await??;
+
+    // --- P1-5 & Other-5: Single-writer DurableStore lock + preserve external --seed-dir mode ---
+    {
+        let state_dir = TempDir::new()?;
+        let ext_seed_dir = TempDir::new()?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(ext_seed_dir.path(), std::fs::Permissions::from_mode(0o750))?;
+        }
+        std::fs::write(ext_seed_dir.path().join(".crypto_seed"), [0x42u8; 32])?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(
+                ext_seed_dir.path().join(".crypto_seed"),
+                std::fs::Permissions::from_mode(0o600),
+            )?;
+        }
+
+        let store1 = DurableStore::open_with_seed_dir(state_dir.path(), ext_seed_dir.path())?;
+        let _ = store1.load_or_generate_identity()?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let ext_mode = std::fs::metadata(ext_seed_dir.path())?.permissions().mode() & 0o777;
+            let own_mode = std::fs::metadata(state_dir.path())?.permissions().mode() & 0o777;
+            ensure!(
+                ext_mode == 0o750 && own_mode == 0o700,
+                "Other-5: expected ext_seed_dir=0750 & state_dir=0700, got {:o} & {:o}",
+                ext_mode,
+                own_mode
+            );
+        }
+
+        let second = DurableStore::open_with_seed_dir(state_dir.path(), ext_seed_dir.path());
+        ensure!(
+            matches!(second, Err(ref e) if e.kind() == std::io::ErrorKind::WouldBlock),
+            "P1-5: second concurrent DurableStore writer on same state_dir must fail with WouldBlock"
+        );
+        // Non-mutating read-only inspection must still work while locked!
+        let ro_pk = DurableStore::read_only_identity(state_dir.path(), Some(ext_seed_dir.path()))?
+            .ok_or_else(|| anyhow!("expected read_only_identity to find identity"))?;
+        ensure!(ro_pk.node_id() != NodeId::ZERO);
+
+        drop(store1);
+        let reopened = DurableStore::open_with_seed_dir(state_dir.path(), ext_seed_dir.path())?;
+        drop(reopened);
+    }
+
+    // --- P1-1: Overlapping single-use invite enrollment race admits at most ONE peer ---
+    {
+        let inviter_dir = TempDir::new()?;
+        let mut cfg_inv =
+            MeshServiceConfig::new(inviter_dir.path(), "127.0.0.1:0".parse().unwrap());
+        cfg_inv.tick_interval = Duration::from_millis(20);
+        let (h_inv, _ev_inv, j_inv) = MeshService::start(cfg_inv).await?;
+        let inv_id = h_inv.local_node_id();
+        let inv_pk = *h_inv.local_public_key();
+        let inv_addr_sock = h_inv.local_addr();
+
+        let single_inv = h_inv
+            .create_invite(Duration::from_secs(60), true, false)
+            .await?;
+        let inv_secret = single_inv
+            .invite
+            .clone()
+            .ok_or_else(|| anyhow!("missing invite secret"))?;
+
+        let seed_r1 = SigningSeed::generate()?;
+        let pk_r1 = seed_r1.public_key()?;
+        let seed_r2 = SigningSeed::generate()?;
+        let pk_r2 = seed_r2.public_key()?;
+        let sock_r1 = tokio::net::UdpSocket::bind("127.0.0.1:0").await?;
+        let sock_r2 = tokio::net::UdpSocket::bind("127.0.0.1:0").await?;
+
+        // Deterministically complete `"MRP\0"` Push/Reply for BOTH racers BEFORE either
+        // finishes R1 so both hold live provisional slots referencing the same invite ID!
+        ensure!(
+            raw_enroll_push_over_udp(
+                &sock_r1,
+                inv_addr_sock,
+                &inv_id,
+                &pk_r1,
+                Some(&inv_secret),
+                0xa1
+            )
+            .await?,
+            "P1-1: racer 1 initial MRP push failed"
+        );
+        ensure!(
+            raw_enroll_push_over_udp(
+                &sock_r2,
+                inv_addr_sock,
+                &inv_id,
+                &pk_r2,
+                Some(&inv_secret),
+                0xa2
+            )
+            .await?,
+            "P1-1: racer 2 overlapping MRP push should reach provisional state before burn"
+        );
+
+        // Drive racer 1 through 4-flight R1 -> succeeds and burns the single-use invite!
+        let r1_ok = drive_raw_hub_handshake(&sock_r1, inv_addr_sock, &seed_r1, pk_r1, &inv_pk, 1)
+            .await?
+            .is_some();
+        ensure!(r1_ok, "P1-1: racer 1 R1 handshake should succeed");
+
+        // Now drive racer 2 (already enrolled provisionally!) through R1 -> must be rejected/closed!
+        let _ = drive_raw_hub_handshake(&sock_r2, inv_addr_sock, &seed_r2, pk_r2, &inv_pk, 1).await;
+        tokio::time::sleep(Duration::from_millis(80)).await;
+
+        let st1 = h_inv.peer_status(pk_r1.node_id()).await;
+        let st2 = h_inv.peer_status(pk_r2.node_id()).await;
+        let saved = DurableStore::inspect_saved_peers(inviter_dir.path())?;
+        ensure!(
+            st1.as_ref().is_some_and(|s| s.connected)
+                && st2.is_none()
+                && saved
+                    .iter()
+                    .any(|p| p.public_key.node_id() == pk_r1.node_id())
+                && !saved
+                    .iter()
+                    .any(|p| p.public_key.node_id() == pk_r2.node_id()),
+            "P1-1: overlapping single-use invite admitted second peer! st1={st1:?}, st2={st2:?}, saved_len={}",
+            saved.len()
+        );
+
+        h_inv.shutdown().await;
+        let _ = j_inv.await;
+    }
+
+    // --- P1-2: Unauthenticated `"MRP\0"` Push spoofing a known peer's ID/key cannot hijack route ---
+    {
+        let mut dir_honest_a = TempDir::new()?;
+        let mut dir_victim_b = TempDir::new()?;
+        let store_a = DurableStore::open(dir_honest_a.path())?;
+        let (_, mut pk_a) = store_a.load_or_generate_identity()?;
+        drop(store_a);
+        let store_b = DurableStore::open(dir_victim_b.path())?;
+        let (_, mut pk_b) = store_b.load_or_generate_identity()?;
+        drop(store_b);
+        if pk_b.node_id().as_bytes() > pk_a.node_id().as_bytes() {
+            std::mem::swap(&mut dir_honest_a, &mut dir_victim_b);
+            std::mem::swap(&mut pk_a, &mut pk_b);
+        }
+
+        // Bind honest A's port ahead of time, then rebind MeshService to it after the spoof attempt.
+        let reserved_a = std::net::UdpSocket::bind("127.0.0.1:0")?;
+        let honest_addr_a = reserved_a.local_addr()?;
+
+        let mut cfg_b = MeshServiceConfig::new(dir_victim_b.path(), "127.0.0.1:0".parse().unwrap());
+        cfg_b.auto_connect = true;
+        cfg_b.tick_interval = Duration::from_millis(20);
+        cfg_b.peers = vec![PeerConfig {
+            public_key: pk_a,
+            direct_addr: Some(honest_addr_a),
+            name: Some("honest-a".into()),
+        }];
+        let (h_b, mut ev_b, j_b) = MeshService::start(cfg_b).await?;
+
+        // Attacker knows `pk_a` (public!) and completes `"MRP\0"` Push from `attacker_sock`!
+        let attacker_sock = tokio::net::UdpSocket::bind("127.0.0.1:0").await?;
+        let _ = raw_enroll_push_over_udp(
+            &attacker_sock,
+            h_b.local_addr(),
+            &pk_b.node_id(),
+            &pk_a,
+            None,
+            0xb4,
+        )
+        .await?;
+
+        // Start honest A on `honest_addr_a` and verify direct connection uses `honest_addr_a`,
+        // while `attacker_sock` never hijacked B's route!
+        drop(reserved_a);
+        let mut cfg_a = MeshServiceConfig::new(dir_honest_a.path(), honest_addr_a);
+        cfg_a.tick_interval = Duration::from_millis(20);
+        cfg_a.peers = vec![PeerConfig {
+            public_key: pk_b,
+            direct_addr: Some(h_b.local_addr()),
+            name: Some("victim-b".into()),
+        }];
+        let (h_a, _ev_a, j_a) = MeshService::start(cfg_a).await?;
+
+        let b_direct = wait_for_direct(&h_b, pk_a.node_id(), Duration::from_secs(5)).await?;
+        ensure!(
+            b_direct == honest_addr_a,
+            "P1-2: route hijacked to {b_direct} instead of honest {honest_addr_a}"
+        );
+        h_a.send_message(pk_b.node_id(), b"route-intact".to_vec())
+            .await?;
+        ensure!(
+            recv_message_from(&mut ev_b, pk_a.node_id(), Duration::from_secs(3)).await?
+                == b"route-intact"
+        );
+
+        h_a.shutdown().await;
+        h_b.shutdown().await;
+        let _ = j_a.await;
+        let _ = j_b.await;
+    }
+
+    // --- P1-3: Peer-scoped EndpointHints relays never receive queries for unrelated peers ---
+    {
+        use std::sync::{Arc, Mutex};
+
+        let queried_targets: Arc<Mutex<Vec<NodeId>>> = Arc::new(Mutex::new(Vec::new()));
+        let queried_clone = Arc::clone(&queried_targets);
+        let spy_sock = tokio::net::UdpSocket::bind("127.0.0.1:0").await?;
+        let spy_relay_addr = spy_sock.local_addr()?;
+        let (spy_stop_tx, mut spy_stop_rx) = oneshot::channel::<()>();
+        let spy_task = tokio::spawn(async move {
+            let mut rstate = RelayState::new(64, 8, 512, 100, 1).unwrap();
+            let mut buf = [0u8; UDP_CAP];
+            let mut out = [0u8; UDP_CAP];
+            let start = Instant::now();
+            loop {
+                tokio::select! {
+                    _ = &mut spy_stop_rx => break,
+                    res = spy_sock.recv_from(&mut buf) => {
+                        let Ok((n, from)) = res else { break; };
+                        // Record `peer_id` at offset 128..176 of every MRY BIND packet!
+                        if n == RELAY_BIND_SIZE && &buf[..4] == b"MRY\0" && buf[4] == 3 {
+                            let mut tid = [0u8; 48];
+                            tid.copy_from_slice(&buf[128..176]);
+                            queried_clone.lock().unwrap().push(NodeId(tid));
+                        }
+                        let now_ms = u64::try_from(start.elapsed().as_millis()).unwrap_or(1).max(1);
+                        if let Ok(cpath) = EncodedPath::from_sockets(
+                            &[0x77; 16],
+                            1,
+                            spy_relay_addr,
+                            from,
+                            &[],
+                        )
+                            && let Ok((len, dst_path)) =
+                                rstate.receive(&buf[..n], &cpath, &mut out, now_ms)
+                            && let Ok(dec) = dst_path.decode()
+                        {
+                            let _ = spy_sock.send_to(&out[..len], dec.remote).await;
+                        }
+                    }
+                }
+            }
+        });
+
+        let hub_dir = TempDir::new()?;
+        let victim_dir = TempDir::new()?;
+        let adv_dir = TempDir::new()?;
+
+        let mut cfg_hub = MeshServiceConfig::new(hub_dir.path(), "127.0.0.1:0".parse().unwrap());
+        cfg_hub.open_peers = true;
+        cfg_hub.tick_interval = Duration::from_millis(20);
+        cfg_hub.discovery_fast_interval = Duration::from_millis(100);
+        cfg_hub.discovery_keepalive_interval = Duration::from_millis(150);
+        let (h_hub, _ev_hub, j_hub) = MeshService::start(cfg_hub).await?;
+        let hub_direct_uri = MeshAddress::new(h_hub.local_node_id())
+            .with_direct_addrs([h_hub.local_addr()])
+            .to_uri();
+
+        let mut cfg_victim =
+            MeshServiceConfig::new(victim_dir.path(), "127.0.0.1:0".parse().unwrap());
+        cfg_victim.peer_addresses = vec![MeshAddress::parse(&hub_direct_uri)?];
+        cfg_victim.tick_interval = Duration::from_millis(20);
+        let (h_victim, _ev_victim, j_victim) = MeshService::start(cfg_victim).await?;
+        let victim_id = h_victim.local_node_id();
+        let _ =
+            wait_for_connected(&h_victim, h_hub.local_node_id(), Duration::from_secs(5)).await?;
+
+        // Peer X (`advertiser`) configures `spy_relay_addr` and connects to `hub`, sending
+        // `EndpointHints` that advertise `spy_relay_addr` to `hub`.
+        let mut cfg_adv = MeshServiceConfig::new(adv_dir.path(), "127.0.0.1:0".parse().unwrap());
+        cfg_adv.relays = vec![spy_relay_addr];
+        cfg_adv.peer_addresses = vec![MeshAddress::parse(&hub_direct_uri)?];
+        cfg_adv.tick_interval = Duration::from_millis(20);
+        cfg_adv.discovery_fast_interval = Duration::from_millis(100);
+        let (h_adv, _ev_adv, j_adv) = MeshService::start(cfg_adv).await?;
+        let adv_id = h_adv.local_node_id();
+        let _ = wait_for_connected(&h_adv, h_hub.local_node_id(), Duration::from_secs(5)).await?;
+
+        // Let several discovery cycles run so `hub` queries `spy_relay_addr`.
+        tokio::time::sleep(Duration::from_millis(450)).await;
+
+        let hub_shared = h_hub.shareable_address(true).await?;
+        ensure!(
+            !hub_shared.relays.contains(&spy_relay_addr),
+            "P1-3: peer-advertised relay leaked into global shareable_address!"
+        );
+        let seen_targets = queried_targets.lock().unwrap().clone();
+        ensure!(
+            seen_targets.contains(&adv_id),
+            "P1-3: expected hub to query spy_relay for advertising peer {adv_id}"
+        );
+        ensure!(
+            !seen_targets.contains(&victim_id),
+            "P1-3: spy_relay received BIND query for unrelated victim peer {victim_id}!"
+        );
+
+        h_adv.shutdown().await;
+        h_victim.shutdown().await;
+        h_hub.shutdown().await;
+        let _ = j_adv.await;
+        let _ = j_victim.await;
+        let _ = j_hub.await;
+        let _ = spy_stop_tx.send(());
+        let _ = spy_task.await;
+    }
+
+    // --- P1-4: Retired session keys retain zero routing authority during rekey grace period ---
+    {
+        // Generate two keypairs such that `raw_pk.node_id() < svc_pk.node_id()` so raw Hub is
+        // Side A (able to initiate R1 rekeys directly!).
+        let svc_dir = TempDir::new()?;
+        let store_svc = DurableStore::open(svc_dir.path())?;
+        let (_, svc_pk) = store_svc.load_or_generate_identity()?;
+        drop(store_svc);
+
+        let (raw_seed, raw_pk) = loop {
+            let s = SigningSeed::generate()?;
+            let pk = s.public_key()?;
+            if pk.node_id().as_bytes() < svc_pk.node_id().as_bytes() {
+                break (s, pk);
+            }
+        };
+
+        let mut cfg_svc = MeshServiceConfig::new(svc_dir.path(), "127.0.0.1:0".parse().unwrap());
+        cfg_svc.auto_connect = false;
+        cfg_svc.tick_interval = Duration::from_millis(20);
+        cfg_svc.peers = vec![PeerConfig {
+            public_key: raw_pk,
+            direct_addr: None,
+            name: Some("raw-side-a".into()),
+        }];
+        let (h_svc, _ev_svc, j_svc) = MeshService::start(cfg_svc).await?;
+        let svc_addr = h_svc.local_addr();
+
+        let raw_sock = tokio::net::UdpSocket::bind("127.0.0.1:0").await?;
+        let mut hub_a = drive_raw_hub_handshake(&raw_sock, svc_addr, &raw_seed, raw_pk, &svc_pk, 1)
+            .await?
+            .ok_or_else(|| anyhow!("P1-4: initial raw Hub R1 handshake failed"))?;
+        let _ = wait_for_connected(&h_svc, raw_pk.node_id(), Duration::from_secs(3)).await?;
+
+        // Bind a dummy UDP listener representing an attacker relay injected under Session #1.
+        let retired_relay_sock = tokio::net::UdpSocket::bind("127.0.0.1:0").await?;
+        let retired_relay_addr = retired_relay_sock.local_addr()?;
+
+        // Craft an `EndpointHints` control frame advertising `retired_relay_addr` and seal it
+        // under Session #1 BEFORE rekeying (holding the ciphertext until after rekey!).
+        let mut hints_frame = vec![0u8; 16 + 19];
+        hints_frame[0] = 1; // CHANNEL_CTRL_VERSION
+        hints_frame[1] = 2; // CHANNEL_ENDPOINT_HINTS
+        hints_frame[2] = 0; // lan count
+        hints_frame[3] = 1; // udp_relays count = 1
+        hints_frame[4] = 0; // tcp_relays count
+        hints_frame[5] = 0; // ping = false
+        hints_frame[16] = 4; // IPv4
+        hints_frame[17..19].copy_from_slice(&retired_relay_addr.port().to_be_bytes());
+        if let std::net::IpAddr::V4(v4) = retired_relay_addr.ip() {
+            hints_frame[19..23].copy_from_slice(&v4.octets());
+        }
+        let mut delayed_old_pkt = [0u8; UDP_CAP];
+        let delayed_len = hub_a
+            .send_raw_data(0, &hints_frame, &mut delayed_old_pkt, 50)
+            .map_err(|e| anyhow!("seal old hints failed: {e}"))?;
+
+        // Rekey to Session #2 (`seq = 2`), retiring Session #1 into `session.previous`!
+        rekey_raw_hub(&mut hub_a, &raw_sock, svc_addr, 2, 200).await?;
+
+        // Now deliver the delayed Session #1 `EndpointHints` packet during the grace window!
+        raw_sock
+            .send_to(&delayed_old_pkt[..delayed_len], svc_addr)
+            .await?;
+
+        let mut probe_rx = [0u8; UDP_CAP];
+        let got_evil_query = tokio::time::timeout(
+            Duration::from_millis(250),
+            retired_relay_sock.recv_from(&mut probe_rx),
+        )
+        .await
+        .is_ok();
+        ensure!(
+            !got_evil_query,
+            "P1-4: retired previous session EndpointHints triggered relay query after rekey!"
+        );
+
+        h_svc.shutdown().await;
+        let _ = j_svc.await;
+    }
+
+    // --- P1-6: Expired provisional peers release C & Rust capacity so new peers can enroll ---
+    {
+        let cap_dir = TempDir::new()?;
+        let mut cfg_cap = MeshServiceConfig::new(cap_dir.path(), "127.0.0.1:0".parse().unwrap());
+        cfg_cap.open_peers = true;
+        cfg_cap.max_peers = 2;
+        cfg_cap.tick_interval = Duration::from_millis(20);
+        let (h_cap, mut ev_cap, j_cap) = MeshService::start(cfg_cap).await?;
+        let cap_id = h_cap.local_node_id();
+        let cap_addr = h_cap.local_addr();
+
+        // Fill 2/2 slots with interrupted provisional `"MRP\0"` enrollments (never send R1).
+        for byte in [0xc1u8, 0xc2u8] {
+            let stale_seed = SigningSeed::generate()?;
+            let stale_pk = stale_seed.public_key()?;
+            let stale_sock = tokio::net::UdpSocket::bind("127.0.0.1:0").await?;
+            ensure!(
+                raw_enroll_push_over_udp(&stale_sock, cap_addr, &cap_id, &stale_pk, None, byte)
+                    .await?,
+                "P1-6: expected provisional enrollment {byte:#x} to allocate slot"
+            );
+        }
+        // While < 15s, capacity 2/2 is full so a 3rd raw enrollment is refused.
+        {
+            let blocked_seed = SigningSeed::generate()?;
+            let blocked_pk = blocked_seed.public_key()?;
+            let blocked_sock = tokio::net::UdpSocket::bind("127.0.0.1:0").await?;
+            let admitted_early =
+                raw_enroll_push_over_udp(&blocked_sock, cap_addr, &cap_id, &blocked_pk, None, 0xc3)
+                    .await?;
+            ensure!(
+                !admitted_early,
+                "P1-6: expected 3rd peer to be blocked before 15s provisional expiry"
+            );
+        }
+
+        // Advance clock past 15s (`PROVISIONAL_PEER_TTL_MS`): both stale slots must be reclaimed!
+        h_cap.clock().advance_by_ms(16_000);
+
+        let honest_dir = TempDir::new()?;
+        let mut cfg_honest =
+            MeshServiceConfig::new(honest_dir.path(), "127.0.0.1:0".parse().unwrap());
+        cfg_honest.tick_interval = Duration::from_millis(20);
+        cfg_honest.peer_addresses = vec![MeshAddress::new(cap_id).with_direct_addrs([cap_addr])];
+        let (h_honest, _ev_honest, j_honest) = MeshService::start(cfg_honest).await?;
+        let honest_id = h_honest.local_node_id();
+
+        let _ = wait_for_connected(&h_honest, cap_id, Duration::from_secs(5)).await?;
+        h_honest
+            .send_message(cap_id, b"enrolled-after-provisional-reap".to_vec())
+            .await?;
+        ensure!(
+            recv_message_from(&mut ev_cap, honest_id, Duration::from_secs(3)).await?
+                == b"enrolled-after-provisional-reap"
+        );
+
+        h_honest.shutdown().await;
+        h_cap.shutdown().await;
+        let _ = j_honest.await;
+        let _ = j_cap.await;
+    }
+
     Ok(())
+}
+
+async fn raw_enroll_push_over_udp(
+    sock: &tokio::net::UdpSocket,
+    target_addr: SocketAddr,
+    target_id: &NodeId,
+    sender_pk: &PublicKey,
+    invite: Option<&InviteSecret>,
+    nonce_byte: u8,
+) -> Result<bool> {
+    let sender_id = sender_pk.node_id();
+    let nonce = [nonce_byte; 16];
+    let mut probe = [0u8; ENROLL_HELLO_SIZE];
+    enroll_probe_encode(&nonce, &sender_id, target_id, &mut probe);
+    sock.send_to(&probe, target_addr).await?;
+
+    let mut cookie = [0u8; UDP_CAP];
+    let (clen, _) = tokio::time::timeout(Duration::from_secs(2), sock.recv_from(&mut cookie))
+        .await
+        .context("raw_enroll cookie timeout")??;
+    if clen != ENROLL_HELLO_SIZE {
+        return Ok(false);
+    }
+
+    let mut push0 = [0u8; ENROLL_PUSH_SIZE];
+    let mut push1 = [0u8; ENROLL_PUSH_SIZE];
+    enroll_push_encode(
+        0,
+        &cookie[..clen],
+        &sender_id,
+        target_id,
+        &nonce,
+        sender_pk,
+        invite,
+        &mut push0,
+    )
+    .map_err(|e| anyhow!("push0 encode: {e}"))?;
+    enroll_push_encode(
+        1,
+        &cookie[..clen],
+        &sender_id,
+        target_id,
+        &nonce,
+        sender_pk,
+        invite,
+        &mut push1,
+    )
+    .map_err(|e| anyhow!("push1 encode: {e}"))?;
+    sock.send_to(&push0, target_addr).await?;
+    sock.send_to(&push1, target_addr).await?;
+
+    let mut got = [false, false];
+    let mut rbuf = [0u8; UDP_CAP];
+    let deadline = Instant::now() + Duration::from_millis(250);
+    while !(got[0] && got[1]) && Instant::now() < deadline {
+        match tokio::time::timeout(Duration::from_millis(120), sock.recv_from(&mut rbuf)).await {
+            Ok(Ok((rlen, _))) if rlen == ENROLL_REPLY_SIZE => {
+                if let Ok((part, _)) =
+                    enroll_reply_decode(&rbuf[..rlen], &nonce, target_id, &sender_id)
+                {
+                    got[usize::from(part)] = true;
+                }
+            }
+            Ok(Ok(_)) => continue,
+            _ => break,
+        }
+    }
+    Ok(got[0] && got[1])
+}
+
+async fn drive_raw_hub_handshake(
+    sock: &tokio::net::UdpSocket,
+    peer_addr: SocketAddr,
+    local_seed: &SigningSeed,
+    local_pk: PublicKey,
+    peer_pk: &PublicKey,
+    seq: u64,
+) -> Result<Option<Hub>> {
+    let mut hub = Hub::new(local_pk, 16, 2, 128, 5, DEFAULT_VERIFY_HORIZON, 1)
+        .map_err(|e| anyhow!("Hub::new: {e}"))?;
+    let _ = hub
+        .add_peer(local_seed, peer_pk, 1)
+        .map_err(|e| anyhow!("add_peer: {e}"))?;
+    let path = EncodedPath::from_sockets(&[0x55; 16], 1, sock.local_addr()?, peer_addr, &[])
+        .map_err(|e| anyhow!("EncodedPath: {e}"))?;
+    if hub.link_is_a(0).unwrap_or(false) {
+        hub.connect(0, seq, &path, 1)
+            .map_err(|e| anyhow!("connect: {e}"))?;
+    }
+
+    let mut tx = [0u8; UDP_CAP];
+    let mut rx = [0u8; UDP_CAP];
+    let mut pt = [0u8; RECORD_MAX_PLAINTEXT];
+    let mut rep = [0u8; 160];
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_millis(800) {
+        let now_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(1) + 1;
+        while let Ok(Some((n, _))) = hub.poll_to(0, &mut tx, now_ms) {
+            sock.send_to(&tx[..n], peer_addr).await?;
+        }
+        if let Ok(Ok((n, _))) =
+            tokio::time::timeout(Duration::from_millis(40), sock.recv_from(&mut rx)).await
+            && let Ok(out) = hub.receive(&rx[..n], &path, &mut pt, &mut rep, now_ms)
+        {
+            if out.reply_len > 0 {
+                sock.send_to(&rep[..out.reply_len], peer_addr).await?;
+            }
+            if matches!(out.event, LinkEvent::Closed(_)) {
+                return Ok(None);
+            }
+        }
+        while let Ok(Some((n, _))) = hub.poll_to(0, &mut tx, now_ms) {
+            sock.send_to(&tx[..n], peer_addr).await?;
+        }
+        if hub.link_is_connected(0).unwrap_or(false) {
+            return Ok(Some(hub));
+        }
+    }
+    Ok(None)
+}
+
+async fn rekey_raw_hub(
+    hub: &mut Hub,
+    sock: &tokio::net::UdpSocket,
+    peer_addr: SocketAddr,
+    seq: u64,
+    base_ms: u64,
+) -> Result<()> {
+    let path = EncodedPath::from_sockets(&[0x55; 16], 1, sock.local_addr()?, peer_addr, &[])
+        .map_err(|e| anyhow!("EncodedPath: {e}"))?;
+    hub.connect(0, seq, &path, base_ms)
+        .map_err(|e| anyhow!("rekey connect: {e}"))?;
+
+    let mut tx = [0u8; UDP_CAP];
+    let mut rx = [0u8; UDP_CAP];
+    let mut pt = [0u8; RECORD_MAX_PLAINTEXT];
+    let mut rep = [0u8; 160];
+    let started = Instant::now();
+    let mut saw_rekey_connected = false;
+    while started.elapsed() < Duration::from_secs(2) {
+        let now_ms = base_ms + u64::try_from(started.elapsed().as_millis()).unwrap_or(1) + 1;
+        while let Ok(Some((n, _))) = hub.poll_to(0, &mut tx, now_ms) {
+            sock.send_to(&tx[..n], peer_addr).await?;
+        }
+        if let Ok(Ok((n, _))) =
+            tokio::time::timeout(Duration::from_millis(40), sock.recv_from(&mut rx)).await
+            && let Ok(out) = hub.receive(&rx[..n], &path, &mut pt, &mut rep, now_ms)
+        {
+            if out.reply_len > 0 {
+                sock.send_to(&rep[..out.reply_len], peer_addr).await?;
+            }
+            if matches!(out.event, LinkEvent::Connected) {
+                saw_rekey_connected = true;
+            }
+        }
+        while let Ok(Some((n, _))) = hub.poll_to(0, &mut tx, now_ms) {
+            sock.send_to(&tx[..n], peer_addr).await?;
+        }
+        if saw_rekey_connected {
+            return Ok(());
+        }
+    }
+    bail!("timed out waiting for raw Hub rekey seq={seq}")
 }
 
 async fn squat_node_id(
@@ -1393,10 +2039,8 @@ async fn scenario_decentralized_discovery() -> Result<()> {
     ensure!(got_on_cockpit == b"enrolled-without-pub-files");
 
     // Both stores must have durably persisted each other's verified 1,952 B public key!
-    let saved_on_station =
-        DurableStore::open_with_seed_dir(station_dir.path(), ext_seed_dir.path())?
-            .load_saved_peers()?;
-    let saved_on_cockpit = DurableStore::open(cockpit_dir.path())?.load_saved_peers()?;
+    let saved_on_station = DurableStore::inspect_saved_peers(station_dir.path())?;
+    let saved_on_cockpit = DurableStore::inspect_saved_peers(cockpit_dir.path())?;
     ensure!(
         saved_on_station
             .iter()
@@ -1588,16 +2232,10 @@ async fn scenario_decentralized_discovery() -> Result<()> {
     let _ = fast_relay_task.await??;
     let _ = slow_relay_task.await??;
 
-    // --- Part D: Open-relay `FORWARD` packet/byte token-bucket enforcement ---
+    // --- Part D: Open-relay `FORWARD` sub-1000 pps (`10 pps`) token-bucket enforcement ---
     let limited_relay = RelayServer::bind(RelayConfig {
         listen_addrs: vec!["127.0.0.1:0".parse().unwrap()],
-        rate_limits: RelayRateLimits {
-            slot_pkt_cap: 3,
-            slot_pkt_per_ms: 1,
-            slot_byte_cap: 800,
-            slot_byte_per_ms: 1,
-            ..RelayRateLimits::default()
-        },
+        rate_limits: RelayRateLimits::from_mbps_and_pps(0, 10, 0, 0),
         stats_interval: Duration::ZERO,
         ..RelayConfig::default()
     })
@@ -1625,14 +2263,14 @@ async fn scenario_decentralized_discovery() -> Result<()> {
     let mut fwd_pkt = [0u8; UDP_CAP];
     let fwd_len = relay_forward_wrap(&cid_b, &inner_probe, &mut fwd_pkt)?;
 
-    // Send 12 x 192 B = 2,304 B in a tight burst against an 800 B / 3-pkt bucket!
-    for _ in 0..12 {
+    // Send 24 packets in a tight burst against a 10 pps (8-packet initial burst) bucket!
+    for _ in 0..24 {
         sock_a.send_to(&fwd_pkt[..fwd_len], limited_addr).await?;
     }
     tokio::time::sleep(Duration::from_millis(80)).await;
     let snap = limited_stats.snapshot();
     ensure!(
-        snap.forwards_sent >= 1 && snap.forwards_sent <= 5 && snap.rejected >= 7,
+        snap.forwards_sent >= 1 && snap.forwards_sent <= 10 && snap.rejected >= 14,
         "expected open-relay token bucket to throttle burst (forwards_sent={}, rejected={})",
         snap.forwards_sent,
         snap.rejected

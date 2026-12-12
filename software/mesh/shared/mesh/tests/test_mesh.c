@@ -2764,8 +2764,9 @@ static void test_enroll_and_relay_limits(void)
         fill_pattern(nonce, sizeof nonce, 0x77);
 
         mesh_relay_init(&relay, boot, 64, 1, now);
-        /* Cap each circuit to burst=2 packets (1 pkt/ms) and burst=500 bytes (200 B/ms) */
-        mesh_relay_set_limits(&relay, 2, 1, 500, 200, 10, 5, 4000, 1000, now);
+        /* Cap each circuit to burst=2 packets (10 pps = 10 milli-pkts/ms) and burst=500 bytes (200 B/ms) */
+        mesh_relay_set_limits(&relay, 2 * MESH_RELAY_PKT_COST, 10, 500, 200,
+                              10 * MESH_RELAY_PKT_COST, 5000, 4000, 1000, now);
         mesh_relay_slots_init(slots, 4);
 
         CHECK(mesh_path_encode(path_a, &plen_a, rsock, 1, 4, ip_r, 3478, ip_a,
@@ -2801,10 +2802,14 @@ static void test_enroll_and_relay_limits(void)
         CHECK(mesh_relay_receive(&relay, slots, 4, 4, fwd, fwd_len, path_a,
                                  plen_a, out, &out_len, dst, &dst_len,
                                  now) == MESH_REJECT);
-        /* Advancing 1 ms refills 1 pkt and 200 B (100 + 200 = 300 >= 200) -> PASS */
+        /* At +50 ms, 10 pps only refilled 500 milli-pkts (< 1000 needed for 1 packet) -> REJECT */
         CHECK(mesh_relay_receive(&relay, slots, 4, 4, fwd, fwd_len, path_a,
                                  plen_a, out, &out_len, dst, &dst_len,
-                                 now + 1) == MESH_OK);
+                                 now + 50) == MESH_REJECT);
+        /* At +100 ms, 10 pps refilled 1000 milli-pkts (= 1 packet) -> PASS */
+        CHECK(mesh_relay_receive(&relay, slots, 4, 4, fwd, fwd_len, path_a,
+                                 plen_a, out, &out_len, dst, &dst_len,
+                                 now + 100) == MESH_OK);
     }
 
     /* 3. Decentralized 2-part ML-DSA-65 public-key exchange ("MRP\0") + R2 negative control */

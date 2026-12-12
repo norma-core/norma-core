@@ -8,6 +8,7 @@
 #if defined(_WIN32)
 #include <windows.h>
 #else
+#include <sys/file.h>
 #include <time.h>
 #endif
 
@@ -98,3 +99,27 @@ int mesh_ffi_continuous_ms(uint64_t *out_ms)
     return -1;
 #endif
 }
+
+#if defined(_WIN32)
+int mesh_ffi_try_lock_handle(void *handle)
+{
+    OVERLAPPED ov;
+    if (handle == NULL || handle == INVALID_HANDLE_VALUE) {
+        return -1;
+    }
+    ZeroMemory(&ov, sizeof(ov));
+    return LockFileEx((HANDLE)handle,
+                      LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY, 0, 1,
+                      0, &ov)
+               ? 0
+               : -1;
+}
+#else
+int mesh_ffi_try_lock_fd(int fd)
+{
+    if (fd < 0) {
+        return -1;
+    }
+    return flock(fd, LOCK_EX | LOCK_NB) == 0 ? 0 : -1;
+}
+#endif

@@ -1,6 +1,7 @@
 /* The primitives of mesh/crypto.h on AWS-LC. This file is outside the proofs:
    it is the trusted glue between the proved code and the library. */
 #include <limits.h>
+#include <stdlib.h>
 
 #include <openssl/aead.h>
 #include <openssl/crypto.h>
@@ -18,7 +19,10 @@ static const uint8_t mesh_empty[1] = {0};
 
 void mesh_crypto_sha384(uint8_t *out, const uint8_t *data, uint32_t len)
 {
-    SHA384(len ? data : mesh_empty, len, out);
+    if (SHA384(len ? data : mesh_empty, len, out) == NULL) {
+        OPENSSL_cleanse(out, 48);
+        abort();
+    }
 }
 
 void mesh_crypto_sha384_2(uint8_t *out, const uint8_t *a, uint32_t a_len,
@@ -29,8 +33,10 @@ void mesh_crypto_sha384_2(uint8_t *out, const uint8_t *a, uint32_t a_len,
         SHA384_Update(&ctx, a_len ? a : mesh_empty, a_len) != 1 ||
         SHA384_Update(&ctx, b_len ? b : mesh_empty, b_len) != 1 ||
         SHA384_Final(out, &ctx) != 1) {
-        /* An output that is not a digest must not look like one. */
+        /* Fail closed rather than exposing zeroed digest/key material. */
+        OPENSSL_cleanse(&ctx, sizeof ctx);
         OPENSSL_cleanse(out, 48);
+        abort();
     }
     OPENSSL_cleanse(&ctx, sizeof ctx);
 }
@@ -39,14 +45,13 @@ void mesh_crypto_hmac_sha384(uint8_t *out, const uint8_t *key, uint32_t key_len,
                              const uint8_t *data, uint32_t len)
 {
     unsigned int n = 0;
-    if (key_len > INT_MAX) {
+    if (key_len > INT_MAX ||
+        HMAC(EVP_sha384(), key_len ? key : mesh_empty, key_len,
+             len ? data : mesh_empty, len, out, &n) == NULL ||
+        n != 48) {
+        /* Fail closed rather than exposing zeroed PRK/OKM/MAC material. */
         OPENSSL_cleanse(out, 48);
-        return;
-    }
-    if (HMAC(EVP_sha384(), key_len ? key : mesh_empty, key_len,
-             len ? data : mesh_empty, len, out, &n) == NULL || n != 48) {
-        /* An output that is not a MAC must not look like one. */
-        OPENSSL_cleanse(out, 48);
+        abort();
     }
 }
 

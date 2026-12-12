@@ -2349,6 +2349,8 @@ typedef struct {
     mesh_relay_candidate candidates[MESH_RELAY_MAX_CANDIDATES];
 } mesh_relay_peers;
 
+#define MESH_RELAY_PKT_COST 1000u
+
 typedef struct {
     uint32_t capacity;
     uint32_t tokens;

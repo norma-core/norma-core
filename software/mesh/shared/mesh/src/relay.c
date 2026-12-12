@@ -843,7 +843,8 @@ static mesh_status mesh_relay_take_limits(mesh_relay *r,
                                           uint64_t now)
 {
     (void)slot_count;
-    if (mesh_rate_bucket_take(&slots[src_idx].fwd_pkts, 1u, now) != MESH_OK) {
+    if (mesh_rate_bucket_take(&slots[src_idx].fwd_pkts, MESH_RELAY_PKT_COST,
+                              now) != MESH_OK) {
         /*@ assert mesh_relay_slot_ok(&slots[src_idx]); */
         /*@ assert mesh_relay_slots_valid(slots, slot_count); */
         return MESH_REJECT;
@@ -856,7 +857,8 @@ static mesh_status mesh_relay_take_limits(mesh_relay *r,
         return MESH_REJECT;
     }
     /*@ assert mesh_relay_slots_valid(slots, slot_count) && mesh_relay_valid(r); */
-    if (mesh_rate_bucket_take(&r->total_pkts, 1u, now) != MESH_OK) {
+    if (mesh_rate_bucket_take(&r->total_pkts, MESH_RELAY_PKT_COST, now) !=
+        MESH_OK) {
         /*@ assert mesh_relay_valid(r) && mesh_relay_slots_valid(slots, slot_count); */
         return MESH_REJECT;
     }
