@@ -94,7 +94,9 @@ FUNCTIONS = {
 LEMMA_BLOCK = "/*@ axiomatic SampleValue {"
 # The sampling group of check_pair: the asserts and invariants that build one sample and
 # its placed shapes. check_pair is not proved as a whole; these three runs, each on its own
-# property list, are the evidence for this group. One run of all three ran out of memory.
+# property list, are the evidence for this group. One run of all three ran out of memory,
+# and so did the first split once the walk helpers had grown the context; the three slowest
+# goals of split 1 (sample_path_pre, sample_init_iter, seg_out_shapes) now run in 2 and 3.
 CHECK_PAIR_SAMPLING = {
     "check_pair_sampling_1": (
         "pair_order",
@@ -112,10 +114,8 @@ CHECK_PAIR_SAMPLING = {
         "iter_apart",
         "iter_out_apart",
         "iter_count",
-        "sample_init_iter",
         "iter_layout",
         "seg_out_model",
-        "seg_out_shapes",
         "out_layout",
         "sample_count",
         "sample_fk_cells",
@@ -126,7 +126,6 @@ CHECK_PAIR_SAMPLING = {
         "fk_apart_goal",
         "fk_apart_q",
         "fk_apart_s",
-        "sample_path_pre",
         "sample_layout",
         "seg_q_model",
         "seg_q_shape_fields",
@@ -155,6 +154,7 @@ CHECK_PAIR_SAMPLING = {
         "sample_path_here",
         "sample_anchor",
         "sample_anchor_cells",
+        "sample_path_pre",
     ),
     "check_pair_sampling_3": (
         "low_layout",
@@ -184,6 +184,8 @@ CHECK_PAIR_SAMPLING = {
         "sample_high",
         "sample_low_world",
         "sample_low_kept",
+        "sample_init_iter",
+        "seg_out_shapes",
     ),
 }
 # Each mutation must leave the named property unproved. Properties are proved from the
