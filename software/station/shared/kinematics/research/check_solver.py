@@ -330,6 +330,30 @@ def solver_stages():
         ),
         # The converged pose fact: the FK trace and the acceptance certificate
         # carried by value across the solver's frames.
+        "budget-chain-retarget": (
+            ("budget_trace_chain_retarget",),
+            fk.Recipe(("budget-trace-transport.c", "budget_transport"), depth=24),
+        ),
+        "budget-origin-frame": (
+            ("budget_trace_origin_frame",),
+            fk.Recipe(
+                ("budget-trace-transport.c", "budget_origin_witness"),
+                depth=24,
+                active=("acceptance_row_inner_frame",),
+            ),
+        ),
+        "budget-complete-retarget": (
+            ("budget_trace_complete_retarget",),
+            fk.Recipe(
+                ("budget-trace-complete.c", "complete_budget"),
+                depth=24,
+                active=(
+                    "acceptance_row_inner_frame",
+                    "budget_trace_chain_retarget",
+                    "budget_trace_origin_frame",
+                ),
+            ),
+        ),
         "trace-values": (
             ("fk_trace_inputs_parts", "trace_compose_right_equal"),
             fk.Recipe(("fk-lemmas.c", "lemma_values")),
@@ -434,22 +458,15 @@ def solver_stages():
 
 # Each mutation must leave the named lemma of the named stage unproved.
 LEMMA_CONTROLS = {
-    # The by-value position check must keep the chain's position budget.
+    # The checked certificate without the chain's position budget no longer
+    # gives the by-value position check.
     "position_without_chain": (
         "accept-result-bridge",
         "acceptance_result_bridge",
-        "nc_internal.h",
-        "(model,q,model->count,&model->tip,chain_rotation,chain_position) &&\n"
-        "      0 <= chain_rotation && 0 <= chain_position && 0 <= target_rotation &&\n"
-        "      acceptance_target_value(target,target_rotation) &&\n"
-        "      0 <= position-chain_position &&\n"
-        "      acceptance_position_value(actual,target) <=\n"
+        "nc_acceptance.c",
+        "      acceptance_position_square(actual,target) <=\n"
         "        (position-chain_position)*(position-chain_position) &&",
-        "(model,q,model->count,&model->tip,chain_rotation,chain_position) &&\n"
-        "      0 <= chain_rotation && 0 <= chain_position && 0 <= target_rotation &&\n"
-        "      acceptance_target_value(target,target_rotation) &&\n"
-        "      0 <= position-chain_position &&\n"
-        "      acceptance_position_value(actual,target) <= position*position &&",
+        "      acceptance_position_square(actual,target) <= position*position &&",
     ),
 }
 
@@ -786,7 +803,7 @@ CONTROLS = {
     # The converged pose needs the forward pass's trace of w->end.
     "converged_untraced": (
         "solve_converged",
-        "converged_current",
+        "converged_bound_traced",
         "nc_solver.c",
         "    requires converged_traced: fk_endpoint_trace(m,w->q+0,&w->end);\n",
         "",
