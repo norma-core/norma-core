@@ -4629,7 +4629,10 @@ static void chan_jacobian(const nc_model *m, const nc_ik_options *o, nc_ik_works
     \tactic("Wp.unfold", \pattern(P_control_out_init(a,b)),
             \children(result_frame_focus));
 */
-/*@ proof result_frame_focus: result_initialization; */
+/* A frame after a store to a cell that was already initialized: unfolded,
+ * the provers see the store cell by cell instead of as a whole map. */
+/*@ proof result_frame_focus: result_initialization, column_divided_frame,
+      column_multiplied_frame, column_subtracted_frame; */
 /*@ strategy system_after_unfold:
     \prover("alt-ergo","z3","cvc5",10);
 */
@@ -4854,12 +4857,21 @@ static inline int chan_factorization(nc_ik_workspace *w, uint32_t n) {
       loop variant n-i;
   */
         for (uint32_t i = k + 1; i < n; i++) {
+            /* Each call writes one cell of w; the result frame is restated
+             * after each so that no goal crosses more than one write. */
             if (!isfinite(w->h[i][k]) || !ldl_divide(w->h[i][k], pivot, &w->h[i][k]))
                 return 0;
+            /*@ assert column_divided_frame: \forall nc_ik_result *r; \valid_read{Pre}(r) &&
+                  \separated(r,w) && control_out_init{Pre}(r) ==> control_out_init(r); */
             double product = 0.0;
-            if (!isfinite(w->rhs[i]) || !ldl_multiply(w->h[i][k], w->rhs[k], &product) ||
-                !ldl_subtract(w->rhs[i], product, &w->rhs[i]))
+            if (!isfinite(w->rhs[i]) || !ldl_multiply(w->h[i][k], w->rhs[k], &product))
                 return 0;
+            /*@ assert column_multiplied_frame: \forall nc_ik_result *r; \valid_read{Pre}(r) &&
+                  \separated(r,w) && control_out_init{Pre}(r) ==> control_out_init(r); */
+            if (!ldl_subtract(w->rhs[i], product, &w->rhs[i]))
+                return 0;
+            /*@ assert column_subtracted_frame: \forall nc_ik_result *r; \valid_read{Pre}(r) &&
+                  \separated(r,w) && control_out_init{Pre}(r) ==> control_out_init(r); */
         }
         /*@
       loop invariant row_index: k+1 <= i <= n;
@@ -5005,7 +5017,7 @@ void jacobian_numeric_rows(const nc_model *m, const nc_ik_options *o,
     assigns w->jacobian[0..5][0..m->count-1],w->h[0..m->count-1][0..m->count-1],
         w->rhs[0..m->count-1],w->step[0..m->count-1];
     ensures \result == 0 || \result == 1;
-    ensures \result == 1 ==> \initialized(w->step+(0..m->count-1));
+    ensures chan_step_initialized: \result == 1 ==> \initialized(w->step+(0..m->count-1));
     ensures \result == 1 ==> (\forall integer j; 0 <= j < m->count ==> \is_finite(w->step[j]));
 
     ensures \forall nc_ik_result *r; \valid_read{Pre}(r) &&

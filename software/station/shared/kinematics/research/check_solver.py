@@ -3,9 +3,8 @@
 The function list comes from the Frama-C call graph rooted at nc_ik_solve and
 at the helpers in HELPERS, ghost calls included, and must equal the plan below
 exactly. HELPERS are the Jacobian, normal-equation and normalization parts of
-the fast batch path and small public wrappers. The rest of the fast path
-(chan_step, chan_factorization and nc_ik_solve_fast) and the batch entries are
-NOT proved here. The forward kinematics part reuses the stages and recipes of
+the fast batch path and small public wrappers. nc_ik_solve_fast and the batch
+entries are NOT proved here. The forward kinematics part reuses the stages and recipes of
 check_fk_budget.py, with the same lemma discipline: a lemma is a hypothesis
 only after its own proof passed, and a saved proof script that cites any
 other lemma fails the run.
@@ -46,11 +45,12 @@ import check_fk_budget as fk
 HERE, CORE = fk.HERE, fk.CORE
 # Functions outside nc_ik_solve's reach that are proved here as well. The
 # parts of the fast batch path are listed one by one because its upper
-# functions (chan_step, nc_ik_solve_fast and the batch entries) are not proved.
+# functions (nc_ik_solve_fast and the batch entries) are not proved.
 HELPERS = (
     "chan_jacobian",
     "chan_jacobian_column",
     "chan_normalize",
+    "chan_step",
     "chan_system",
     "jacobian_axis_product",
     "jacobian_difference_of_products",
@@ -519,6 +519,17 @@ def solver_plan():
     plan["chan_system"] = fk.Recipe(
         ("jacobian-column.c", "chan_default"), provers="qed,tip", timeout=30
     )
+    # The provers try every goal first (slowest: 19.7 s, the row loop's result
+    # frame); the strategy then unfolds the result frames that follow a store
+    # to an already initialized cell, which no prover closes folded.
+    factor = fk.Recipe(
+        ("jacobian-column.c", "chan_default"),
+        provers="qed,alt-ergo,z3,cvc5,tip",
+        timeout=60,
+    )
+    plan.update(
+        dict.fromkeys(("chan_factorization", "chan_step", "jacobian_numeric_rows"), factor)
+    )
     return plan
 
 
@@ -609,6 +620,27 @@ CONTROLS = {
         "nc_solver.c",
         "if (nc_box_step_seeded(m->count, w, s->active_guess)) {",
         "if (nc_box_step_seeded(m->count, w, s->active_guess) || damping < 1e-6) {",
+    ),
+    "pivot_unchecked": (
+        "chan_factorization",
+        "column_pivot",
+        "nc_solver.c",
+        "if (!(pivot > 0.0) || !isfinite(pivot) || !isfinite(w->rhs[k]))",
+        "if (!isfinite(pivot) || !isfinite(w->rhs[k]))",
+    ),
+    "factorization_skipped": (
+        "chan_step",
+        "chan_step_initialized",
+        "nc_solver.c",
+        "    return chan_factorization(w, n);",
+        "    (void)chan_factorization(w, n);\n    return 1;",
+    ),
+    "rows_beyond_linear": (
+        "jacobian_numeric_rows",
+        "linear_column",
+        "nc_solver.c",
+        "      if (k < 3) {",
+        "      if (k < 4) {",
     ),
     "motion_witness_halved": (
         "acceptance_budget",
