@@ -2318,6 +2318,9 @@ static void walk_direction(pair_walk *walk, const double *base, int first, doubl
 /*@ axiomatic MotionQuotient {
     predicate motion_quotient_below(real a, real b, real c) = 0 < b && a <= c*b;
     predicate motion_quotient_above(real a, real b, real c) = 0 < b && c*b <= a;
+    lemma motion_quotient_product: \forall real a, b; 0 < b ==> (a/b)*b == a;
+    lemma motion_quotient_sign: \forall real x, b; 0 < b ==> x*b <= 0 ==> x <= 0;
+    lemma motion_quotient_gap: \forall real a, b, c; 0 < b ==> (a/b-c)*b == a-c*b;
     lemma motion_quotient_upper: \forall real a, b, c;
       motion_quotient_below(a,b,c) ==> a/b <= c;
     lemma motion_quotient_lower: \forall real a, b, c;

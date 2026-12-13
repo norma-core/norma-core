@@ -654,3 +654,142 @@
 */
 /*@ proof walk_chain: motion_path_chain, motion_path_sampled_kept; */
 
+/* The walk helpers: their goals are small but sit under the whole axiom set, so the provers
+ * get a longer first try before the filter. */
+/*@ strategy helper_default:
+      \prover("alt-ergo","cvc5",30),
+      motion_default;
+*/
+/* walk_phase after the stores to least and s: both sides unfolded, so each field is read
+ * through the stores on its own. */
+/*@ strategy walk_phase_kept:
+      \tactic("Wp.unfold", \goal(g:P_walk_phase((..))), \select(g), \children(walk_phase_kept)),
+      \tactic("Wp.unfold", \incontext(h:P_walk_phase((..))), \select(h),
+        \children(walk_phase_kept)),
+      \tactic("Wp.split", \goal(a && b), \children(walk_phase_kept)),
+      helper_default;
+*/
+/*@ proof walk_phase_kept: advance_phase; */
+/* walk_side and walk_direction: the shape facts across the local arrays and the stores go
+ * through motion_kept, the locals apart through motion_local_apart; the direction cells are read
+ * through the stores and havocs cell by cell. */
+/*@ proof motion_kept: walk_gap_low, walk_gap_high; */
+/* As motion_kept, but every definition is opened before any prover runs: the context holds
+ * the shape facts of both operands at three states, and a prover try at each level costs
+ * more than the whole proof. What is left goes to motion_kept. */
+/*@ strategy walk_kept:
+      \tactic("Wp.split", \goal(a && b), \children(walk_kept)),
+      \tactic("Wp.unfold", \goal(g:P_motion_placed((..))), \select(g), \children(walk_kept_open));
+*/
+/*@ strategy walk_kept_open:
+      \tactic("Wp.unfold", \incontext(h:P_motion_placed((..))), \select(h), \children(walk_kept_open)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_output((..))), \select(h), \children(walk_kept_open)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_apart((..))), \select(h), \children(walk_kept_open)),
+      \tactic("Wp.unfold", \pattern(P_motion_shape_cases((..))), \children(walk_kept_open)),
+      \tactic("Wp.unfold", \pattern(P_readable_convex_vertices((..))), \children(walk_kept_open)),
+      \tactic("Wp.unfold", \pattern(P_shape_coordinate_vector((..))), \children(walk_kept_open)),
+      \tactic("Wp.unfold", \pattern(P_shape_extent((..))), \children(walk_kept_open)),
+      \tactic("Wp.split", \goal(g), \children(walk_kept_open)),
+      \tactic("Wp.unfold", \goal(g:IsInitArray_float64((..))), \select(g), \children(walk_kept_open)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,n)[q]), \select(e), \children(walk_kept_open)),
+      \tactic("Wp.array", \ingoal(e:memory[index[value]][other]), \select(e), \children(walk_kept_open)),
+      \prover("alt-ergo","cvc5",10),
+      motion_kept;
+*/
+/*@ proof walk_kept: walk_gap_second, find_first, find_second; */
+/* The shape facts at the end of walk_direction, past a store and two havocs. Only the shape
+ * hypothesis of the operand in the goal is opened and the others are cleared: opening them
+ * all exceeds the depth. The requires list high before low, and \incontext takes the first. */
+/*@ strategy walk_end_first:
+      \tactic("Wp.unfold", \goal(g:P_motion_placed((..))), \select(g), \children(walk_end_drop));
+*/
+/*@ strategy walk_end_drop:
+      \tactic("Wp.clear", \incontext(h:P_motion_placed((..))), \select(h), \children(walk_end_hyp));
+*/
+/*@ strategy walk_end_hyp:
+      \tactic("Wp.unfold", \incontext(h:P_motion_placed((..))), \select(h), \children(walk_end_strip));
+*/
+/*@ strategy walk_end_second:
+      \tactic("Wp.unfold", \goal(g:P_motion_placed((..))), \select(g), \children(walk_end_keep));
+*/
+/*@ strategy walk_end_keep:
+      \tactic("Wp.unfold", \incontext(h:P_motion_placed((..))), \select(h), \children(walk_end_strip));
+*/
+/* The other shape facts that are left, including the preconditions of the calls, are cleared,
+ * so that motion_kept at the leaves opens nothing more than the cells. */
+/*@ strategy walk_end_strip:
+      \tactic("Wp.clear", \incontext(h:P_motion_placed((..))), \select(h), \children(walk_end_strip)),
+      walk_end_open;
+*/
+/*@ strategy walk_end_open:
+      \tactic("Wp.unfold", \incontext(h:P_motion_output((..))), \select(h), \children(walk_end_open)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_apart((..))), \select(h), \children(walk_end_open)),
+      \tactic("Wp.unfold", \pattern(P_motion_shape_cases((..))), \children(walk_end_open)),
+      \tactic("Wp.unfold", \pattern(P_readable_convex_vertices((..))), \children(walk_end_open)),
+      \tactic("Wp.unfold", \pattern(P_shape_coordinate_vector((..))), \children(walk_end_open)),
+      \tactic("Wp.unfold", \pattern(P_shape_extent((..))), \children(walk_end_open)),
+      \tactic("Wp.split", \goal(g), \children(walk_end_open)),
+      \tactic("Wp.unfold", \goal(g:IsInitArray_float64((..))), \select(g), \children(walk_end_open)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,n)[q]), \select(e), \children(walk_end_open)),
+      \tactic("Wp.array", \ingoal(e:memory[index[value]][other]), \select(e), \children(walk_end_open)),
+      \prover("alt-ergo","cvc5",10),
+      motion_kept;
+*/
+/*@ proof walk_end_first: direction_first; */
+/*@ proof walk_end_second: direction_second; */
+/*@ proof motion_local_apart: walk_gap_point; */
+/*@ strategy walk_cells:
+      \tactic("Wp.unfold", \goal(g:P_motion_direction((..))), \select(g), \children(walk_cells)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_direction((..))), \select(h), \children(walk_cells)),
+      \tactic("Wp.split", \goal(g), \children(walk_cells)),
+      \tactic("Wp.unfold", \goal(g:IsInitArray_float64((..))), \select(g), \children(walk_cells)),
+      \tactic("Wp.array", \ingoal(e:memory[index[value]][other]), \select(e), \children(walk_cells)),
+      helper_default;
+*/
+/*@ proof walk_cells: direction_cells, direction_copied, direction_result; */
+/* The direction cells across a call or the loop, which havoc other cells. */
+/*@ strategy walk_kept_cells:
+      \tactic("Wp.unfold", \goal(g:P_motion_direction((..))), \select(g), \children(walk_kept_cells)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_direction((..))), \select(h),
+        \children(walk_kept_cells)),
+      \tactic("Wp.split", \goal(g), \children(walk_kept_cells)),
+      \tactic("Wp.unfold", \goal(g:IsInitArray_float64((..))), \select(g), \children(walk_kept_cells)),
+      \tactic("Wp.array", \ingoal(e:memory[index[value]][other]), \select(e),
+        \children(walk_kept_cells)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,n)[q]), \select(e), \children(walk_kept_cells)),
+      helper_default;
+*/
+/*@ proof walk_kept_cells: direction_kept, find_buffer; */
+/* The base rows and the fixed direction across the loop's havoc of d. */
+/*@ strategy walk_products:
+      \tactic("Wp.unfold", \incontext(h:P_walk_base((..))), \select(h), \children(walk_products)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_direction((..))), \select(h),
+        \children(walk_products)),
+      \tactic("Wp.split", \goal(g), \children(walk_products)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,n)[q]), \select(e), \children(walk_products)),
+      \tactic("Wp.array", \ingoal(e:memory[index[value]][other]), \select(e),
+        \children(walk_products)),
+      helper_default;
+*/
+/*@ proof walk_products: direction_products; */
+/* The quotient lemmas: a/b-c has the sign of (a/b-c)*b = a-c*b once b > 0. */
+/*@ strategy motion_quotient:
+      \tactic("Wp.unfold", \pattern(P_motion_quotient_below((..))), \children(motion_quotient)),
+      \tactic("Wp.unfold", \pattern(P_motion_quotient_above((..))), \children(motion_quotient)),
+      \tactic("Wp.lemma", \goal(x/y <= z), \param("lemma","motion_quotient_sign"),
+        \param("P1",x/y-z), \param("P2",y), \children(motion_quotient_gap)),
+      \tactic("Wp.lemma", \goal(z <= x/y), \param("lemma","motion_quotient_sign"),
+        \param("P1",z-x/y), \param("P2",y), \children(motion_quotient_gap)),
+      \prover("alt-ergo","cvc5",20);
+*/
+/*@ strategy motion_quotient_gap:
+      \tactic("Wp.lemma", \goal(x/y <= z), \param("lemma","motion_quotient_gap"),
+        \param("P1",x), \param("P2",y), \param("P3",z), \children(motion_quotient_leaf)),
+      \tactic("Wp.lemma", \goal(z <= x/y), \param("lemma","motion_quotient_gap"),
+        \param("P1",x), \param("P2",y), \param("P3",z), \children(motion_quotient_leaf)),
+      motion_quotient_leaf;
+*/
+/*@ strategy motion_quotient_leaf:
+      \prover("alt-ergo","cvc5",20);
+*/
+/*@ proof motion_quotient: motion_quotient_upper, motion_quotient_lower; */
