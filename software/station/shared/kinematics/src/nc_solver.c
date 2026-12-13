@@ -656,6 +656,247 @@ static void fk_trace_join(nc_pose before,nc_pose origin,nc_pose middle,nc_pose d
       fk_trace_model_equal{A,B}(m,q,count) && fk_trace_cache_equal{A,B}(w,n) ==>
       fk_trace_prefix{B}(m,q,w,n);
 */
+/*@ check lemma trace_step_origin_equal: \forall nc_pose before,origin,after,new_origin;
+      \forall nc_joint_kind kind; \forall real a,b,c,q;
+      fk_trace_step(before,origin,kind,a,b,c,q,after) && fk_trace_equal(origin,new_origin) ==>
+      fk_trace_step(before,new_origin,kind,a,b,c,q,after);
+*/
+/*@ predicate fk_trace_inputs_match{A,B}(nc_model *m, double *src, double *dst) =
+      1 <= \at(m->count,A) <= 16 && \at(m->count,A) == \at(m->count,B) &&
+      fk_trace_equal(\at(m->tip,A),\at(m->tip,B)) &&
+      (\forall integer j; 0 <= j < \at(m->count,A) ==>
+        fk_trace_equal(\at(m->joints[j].origin,A),\at(m->joints[j].origin,B)) &&
+        \at((real)m->joints[j].axis[0],A) == \at((real)m->joints[j].axis[0],B) &&
+        \at((real)m->joints[j].axis[1],A) == \at((real)m->joints[j].axis[1],B) &&
+        \at((real)m->joints[j].axis[2],A) == \at((real)m->joints[j].axis[2],B) &&
+        \at(m->joints[j].kind,A) == \at(m->joints[j].kind,B) &&
+        \at((real)src[j],A) == \at((real)dst[j],B));
+*/
+/* The inputs of both traces, kept: what a frame step shows from the solver's
+ * frame lemmas and copied joint values. */
+/*@ predicate solve_trace_inputs{A,B}(nc_model *m, double *src, double *dst) =
+      fk_trace_inputs_match{A,B}(m,src,dst) && budget_trace_inputs_match{A,B}(m,src,dst) &&
+      fk_pose_numeric_equal{A,B}(\at(&m->tip,A));
+*/
+/* A pose's entries kept as reals: all the FK trace reads of it. */
+/*@ predicate pose_real_equal{A,B}(nc_pose *p) =
+      (\forall integer k; 0 <= k < 9 ==> \at((real)p->r[k],A) == \at((real)p->r[k],B)) &&
+      (\forall integer k; 0 <= k < 3 ==> \at((real)p->p[k],A) == \at((real)p->p[k],B));
+*/
+/*@ check lemma pose_real_value{A,B}: \forall nc_pose *p;
+      pose_real_equal{A,B}(p) ==> fk_trace_equal(\at(*p,A),\at(*p,B));
+*/
+/*@ check lemma solve_pose_value{A,B}: \forall nc_pose *p;
+      fk_pose_numeric_equal{A,B}(p) ==> fk_trace_equal(\at(*p,A),\at(*p,B));
+*/
+/*@ check lemma fk_trace_inputs_parts{A,B}: \forall nc_model *m,double *src,*dst;
+      fk_trace_inputs_match{A,B}(m,src,dst) ==>
+      1 <= \at(m->count,A) <= 16 && \at(m->count,A) == \at(m->count,B) &&
+      fk_trace_equal(\at(m->tip,A),\at(m->tip,B));
+*/
+/*@ check lemma fk_links_prefix_retarget{A,B}: \forall nc_model *m,double *src,*dst,
+        nc_ik_workspace l,integer n;
+      0 <= n <= \at(m->count,A) && fk_trace_inputs_match{A,B}(m,src,dst) &&
+      fk_links_prefix{A}(m,src,l,n) ==> fk_links_prefix{B}(m,dst,l,n);
+*/
+/*@ check lemma fk_links_full_retarget{A,B}: \forall nc_model *m,double *src,*dst,
+        nc_ik_workspace l;
+      fk_trace_inputs_match{A,B}(m,src,dst) &&
+      fk_links_prefix{A}(m,src,l,\at(m->count,A)) ==> fk_links_prefix{B}(m,dst,l,\at(m->count,B));
+*/
+/*@ check lemma fk_endpoint_trace_retarget{A,B}: \forall nc_model *m,double *src,*dst,nc_pose *e;
+      fk_trace_inputs_match{A,B}(m,src,dst) && fk_trace_equal(\at(*e,A),\at(*e,B)) &&
+      fk_endpoint_trace{A}(m,src,e) ==> fk_endpoint_trace{B}(m,dst,e);
+*/
+/*@ check lemma solve_converged_trace_retarget{A,B}: \forall nc_model *m,double *src,*dst,
+        nc_pose *t,real position,angle;
+      solve_trace_inputs{A,B}(m,src,dst) &&
+      fk_pose_numeric_equal{A,B}(t) && fk_pose_numeric_equal{B,A}(t) &&
+      solve_converged_trace{A}(m,src,t,position,angle) ==>
+      solve_converged_trace{B}(m,dst,t,position,angle);
+*/
+/*@ predicate solve_model_frame{A,B}(nc_model *m) =
+      \forall double *p; !\separated(p,m) ==>
+        (\at(\is_finite(*p),B) <==> \at(\is_finite(*p),A)) &&
+        \at((real)*p,B) == \at((real)*p,A);
+    predicate solve_pose_frame{A,B}(nc_pose *t) =
+      \forall double *p; !\separated(p,t) ==>
+        (\at(\is_finite(*p),B) <==> \at(\is_finite(*p),A)) &&
+        \at((real)*p,B) == \at((real)*p,A);
+    predicate solve_options_frame{A,B}(nc_ik_options *o) =
+      \forall double *p; !\separated(p,o) ==>
+        (\at(\is_finite(*p),B) <==> \at(\is_finite(*p),A)) &&
+        \at((real)*p,B) == \at((real)*p,A);
+    predicate solve_model_init_frame{A,B}(nc_model *m) =
+      \forall char *p; !\separated(p,m) ==> (\initialized{A}(p) ==> \initialized{B}(p));
+    predicate solve_pose_init_frame{A,B}(nc_pose *t) =
+      \forall char *p; !\separated(p,t) ==> (\initialized{A}(p) ==> \initialized{B}(p));
+    predicate solve_options_init_frame{A,B}(nc_ik_options *o) =
+      \forall char *p; !\separated(p,o) ==> (\initialized{A}(p) ==> \initialized{B}(p));
+    predicate solve_int_frame{A,B}(nc_model *m, nc_ik_options *o) =
+      \at(m->count,A) == \at(m->count,B) &&
+      (\forall integer j; 0 <= j < 16 ==> \at(m->joints[j].kind,A) == \at(m->joints[j].kind,B)) &&
+      \at(o->max_iterations,A) == \at(o->max_iterations,B) &&
+      \at(o->position_only,A) == \at(o->position_only,B);
+    predicate solve_kept{A,B}(nc_model *m, nc_pose *target, nc_ik_options *o) =
+      solve_model_frame{A,B}(m) && solve_pose_frame{A,B}(target) &&
+      solve_options_frame{A,B}(o) && solve_model_init_frame{A,B}(m) &&
+      solve_pose_init_frame{A,B}(target) && solve_options_init_frame{A,B}(o) &&
+      solve_int_frame{A,B}(m,o);
+*/
+/*@ check lemma solve_limits_domain{L}: \forall nc_model *m, double *q;
+      model_quality(m) && control_q_limits(m,q,m->count) ==> control_q_domain(q,m->count);
+*/
+/*@ check lemma solve_kept_limits{A,B}: \forall nc_model *m, nc_pose *t, nc_ik_options *o, double *q;
+      \at(m->count,A) <= 16 && solve_kept{A,B}(m,t,o) &&
+      control_q_limits{B}(m,q,\at(m->count,B)) ==>
+      \forall integer j; 0 <= j < \at(m->count,A) ==> \at(\is_finite(q[j]),B) &&
+        \at(m->joints[j].lower,A) <= \at(q[j],B) <= \at(m->joints[j].upper,A);
+*/
+/*@ check lemma solve_kept_trans{A,B,C}: \forall nc_model *m, nc_pose *t, nc_ik_options *o;
+      solve_kept{A,B}(m,t,o) && solve_kept{B,C}(m,t,o) ==> solve_kept{A,C}(m,t,o);
+*/
+/*@ check lemma solve_frame_pose_equal{A,B}: \forall nc_pose *t;
+      solve_pose_frame{A,B}(t) ==> fk_pose_numeric_equal{A,B}(t);
+*/
+/*@ check lemma solve_frame_tip_equal{A,B}: \forall nc_model *m;
+      solve_model_frame{A,B}(m) ==> fk_pose_numeric_equal{A,B}(\at(&m->tip,A));
+*/
+/*@ check lemma solve_frame_pose_quality{A,B}: \forall nc_pose *t;
+      solve_pose_frame{A,B}(t) && pose_quality{A}(t) ==> pose_quality{B}(t);
+*/
+/*@ check lemma solve_frame_tip_quality{A,B}: \forall nc_model *m;
+      solve_model_frame{A,B}(m) && pose_quality{A}(\at(&m->tip,A)) ==>
+      pose_quality{B}(\at(&m->tip,A));
+*/
+/*@ check lemma solve_frame_origin_equal{A,B}: \forall nc_model *m, integer j;
+      0 <= j < 16 && solve_model_frame{A,B}(m) ==>
+      fk_pose_numeric_equal{A,B}(\at(&m->joints[j].origin,A));
+*/
+/*@ check lemma solve_frame_origin_quality{A,B}: \forall nc_model *m, integer j;
+      0 <= j < 16 && solve_model_frame{A,B}(m) &&
+      pose_quality{A}(\at(&m->joints[j].origin,A)) ==>
+      pose_quality{B}(\at(&m->joints[j].origin,A));
+*/
+/*@ check lemma solve_frame_joint_fields_equal{A,B}: \forall nc_model *m, integer j;
+      0 <= j < 16 && solve_model_frame{A,B}(m) ==>
+      (\forall integer k; 0 <= k < 3 ==>
+        (\at(\is_finite(m->joints[j].axis[k]),A) <==> \at(\is_finite(m->joints[j].axis[k]),B)) &&
+        \at((real)m->joints[j].axis[k],A) == \at((real)m->joints[j].axis[k],B)) &&
+      (\at(\is_finite(m->joints[j].lower),A) <==> \at(\is_finite(m->joints[j].lower),B)) &&
+      (\at(\is_finite(m->joints[j].upper),A) <==> \at(\is_finite(m->joints[j].upper),B)) &&
+      \at((real)m->joints[j].lower,A) == \at((real)m->joints[j].lower,B) &&
+      \at((real)m->joints[j].upper,A) == \at((real)m->joints[j].upper,B);
+*/
+/*@ check lemma solve_frame_joint_quality{A,B}: \forall nc_model *m, integer j;
+      0 <= j < 16 && solve_model_frame{A,B}(m) &&
+      \at(m->joints[j].kind,A) == \at(m->joints[j].kind,B) &&
+      joint_quality{A}(\at(&m->joints[j],A)) ==> joint_quality{B}(\at(&m->joints[j],A));
+*/
+/*@ check lemma solve_frame_model_quality{A,B}: \forall nc_model *m, nc_ik_options *o;
+      solve_model_frame{A,B}(m) && solve_int_frame{A,B}(m,o) && model_quality{A}(m) ==>
+      model_quality{B}(m);
+*/
+/*@ check lemma solve_frame_count_init{A,B}: \forall nc_model *m;
+      solve_model_init_frame{A,B}(m) && \initialized{A}(\at(&m->count,A)) ==>
+      \initialized{B}(\at(&m->count,A));
+*/
+/*@ check lemma solve_frame_tip_init{A,B}: \forall nc_model *m;
+      solve_model_init_frame{A,B}(m) && \initialized{A}(\at(&m->tip,A)) ==>
+      \initialized{B}(\at(&m->tip,A));
+*/
+/*@ check lemma solve_frame_joint_init{A,B}: \forall nc_model *m, integer j;
+      0 <= j < 16 && solve_model_init_frame{A,B}(m) &&
+      \initialized{A}(\at(&m->joints[j],A)) ==> \initialized{B}(\at(&m->joints[j],A));
+*/
+/*@ check lemma solve_frame_axis_init{A,B}: \forall nc_model *m, integer j;
+      0 <= j < 16 && solve_model_init_frame{A,B}(m) &&
+      \initialized{A}(\at(&m->joints[j].axis[0],A)+(0..2)) ==>
+      \initialized{B}(\at(&m->joints[j].axis[0],A)+(0..2));
+*/
+/*@ check lemma solve_frame_model_init{A,B}: \forall nc_model *m, nc_ik_options *o;
+      solve_model_init_frame{A,B}(m) && solve_int_frame{A,B}(m,o) &&
+      control_model_init{A}(m) ==> control_model_init{B}(m);
+*/
+/*@ check lemma solve_frame_pose_init{A,B}: \forall nc_pose *t;
+      solve_pose_init_frame{A,B}(t) && \initialized{A}(t) ==> \initialized{B}(t);
+*/
+/*@ check lemma solve_frame_option_fields_init{A,B}: \forall nc_ik_options *o;
+      solve_options_init_frame{A,B}(o) &&
+      \initialized{A}(\at(&o->max_iterations,A)) &&
+      \initialized{A}(\at(&o->position_tolerance,A)) &&
+      \initialized{A}(\at(&o->angle_tolerance,A)) &&
+      \initialized{A}(\at(&o->orientation_scale,A)) &&
+      \initialized{A}(\at(&o->damping,A)) && \initialized{A}(\at(&o->position_only,A)) ==>
+      \initialized{B}(\at(&o->max_iterations,A)) &&
+      \initialized{B}(\at(&o->position_tolerance,A)) &&
+      \initialized{B}(\at(&o->angle_tolerance,A)) &&
+      \initialized{B}(\at(&o->orientation_scale,A)) &&
+      \initialized{B}(\at(&o->damping,A)) && \initialized{B}(\at(&o->position_only,A));
+*/
+/*@ check lemma solve_frame_step_init{A,B}: \forall nc_ik_options *o, integer j;
+      0 <= j < 16 && solve_options_init_frame{A,B}(o) &&
+      \initialized{A}(\at(&o->max_step[j],A)) ==> \initialized{B}(\at(&o->max_step[j],A));
+*/
+/*@ check lemma solve_frame_options_init{A,B}: \forall nc_ik_options *o, integer n;
+      n <= 16 && solve_options_init_frame{A,B}(o) && control_options_init{A}(o,n) ==>
+      control_options_init{B}(o,n);
+*/
+/*@ check lemma solve_frame_option_fields_equal{A,B}: \forall nc_ik_options *o;
+      solve_options_frame{A,B}(o) ==>
+      (\at(\is_finite(o->position_tolerance),A) <==> \at(\is_finite(o->position_tolerance),B)) &&
+      \at((real)o->position_tolerance,A) == \at((real)o->position_tolerance,B) &&
+      (\at(\is_finite(o->angle_tolerance),A) <==> \at(\is_finite(o->angle_tolerance),B)) &&
+      \at((real)o->angle_tolerance,A) == \at((real)o->angle_tolerance,B) &&
+      (\at(\is_finite(o->orientation_scale),A) <==> \at(\is_finite(o->orientation_scale),B)) &&
+      \at((real)o->orientation_scale,A) == \at((real)o->orientation_scale,B) &&
+      (\at(\is_finite(o->damping),A) <==> \at(\is_finite(o->damping),B)) &&
+      \at((real)o->damping,A) == \at((real)o->damping,B);
+*/
+/*@ check lemma solve_frame_step_equal{A,B}: \forall nc_ik_options *o, integer j;
+      0 <= j < 16 && solve_options_frame{A,B}(o) ==>
+      (\at(\is_finite(o->max_step[j]),A) <==> \at(\is_finite(o->max_step[j]),B)) &&
+      \at((real)o->max_step[j],A) == \at((real)o->max_step[j],B);
+*/
+/*@ check lemma solve_frame_options_quality{A,B}:
+      \forall nc_model *m, nc_ik_options *o, integer n;
+      n <= 16 && solve_options_frame{A,B}(o) && solve_int_frame{A,B}(m,o) &&
+      control_options_quality{A}(o,n) ==> control_options_quality{B}(o,n);
+*/
+/*@ check lemma solve_frame_inputs{A,B}:
+      \forall nc_model *m, nc_pose *target, nc_ik_options *o;
+      solve_kept{A,B}(m,target,o) &&
+      control_model_init{A}(m) && model_quality{A}(m) && \initialized{A}(target) &&
+      pose_quality{A}(target) && control_options_init{A}(o,\at(m->count,A)) &&
+      control_options_quality{A}(o,\at(m->count,A)) ==>
+      control_model_init{B}(m) && model_quality{B}(m) && \initialized{B}(target) &&
+      pose_quality{B}(target) && control_options_init{B}(o,\at(m->count,B)) &&
+      control_options_quality{B}(o,\at(m->count,B));
+*/
+/*@ check lemma solve_frame_origin_value{A,B}: \forall nc_model *m, integer j;
+      0 <= j < 16 && solve_model_frame{A,B}(m) ==>
+      fk_trace_equal(\at(m->joints[j].origin,A),\at(m->joints[j].origin,B));
+*/
+/*@ check lemma solve_frame_tip_value{A,B}: \forall nc_model *m;
+      solve_model_frame{A,B}(m) ==> fk_trace_equal(\at(m->tip,A),\at(m->tip,B));
+*/
+/*@ check lemma solve_frame_origin_budget{A,B}: \forall nc_model *m, integer j,
+        pose_budget before,after;
+      0 <= j < 16 && solve_model_frame{A,B}(m) &&
+      budget_trace_origin{A}(\at(&m->joints[j].origin,A),before,after) ==>
+      budget_trace_origin{B}(\at(&m->joints[j].origin,B),before,after);
+*/
+/* Stated over the model frame and the integer fields only, so that a
+ * strategy can name every operand: the whole solve_kept has too many. */
+/*@ check lemma solve_model_trace_inputs{A,B}: \forall nc_model *m, double *src, double *dst;
+      1 <= \at(m->count,A) <= 16 && solve_model_frame{A,B}(m) &&
+      \at(m->count,A) == \at(m->count,B) &&
+      (\forall integer j; 0 <= j < 16 ==> \at(m->joints[j].kind,A) == \at(m->joints[j].kind,B)) &&
+      (\forall integer j; 0 <= j < \at(m->count,A) ==>
+        \at((real)src[j],A) == \at((real)dst[j],B)) ==>
+      solve_trace_inputs{A,B}(m,src,dst);
+*/
+
 /*@ ghost
 /@ requires fk_trace_identity(before);
    requires fk_trace_step(before,origin,kind,(real)a,(real)b,(real)c,(real)q,after);
@@ -1508,6 +1749,21 @@ static void evaluate_vectors(nc_ik_workspace *w, uint32_t n) {}
 static void evaluate_members(nc_ik_workspace *w, uint32_t n) {}
 */
 
+/* The stored workspace, as a value, witnesses the trace of the endpoint
+ * without the workspace's memory. */
+/*@ ghost
+/@ requires \valid_read(m) && \valid_read(w) && \valid_read(q+(0..15));
+   requires 1 <= m->count <= 16;
+   requires capture_links: fk_trace_prefix(m,q,w,m->count);
+   requires capture_end: fk_trace_compose(w->links[m->count-1],m->tip,w->end);
+   terminates \true; exits \false; assigns \nothing;
+   ensures capture_traced: fk_endpoint_trace(m,q,&w->end);
+@/
+static void fk_endpoint_capture(const nc_model *m, const double *q, const nc_ik_workspace *w) {
+    /@ assert capture_prefix: fk_links_prefix(m,q,*w,m->count); @/
+}
+*/
+
 /*@ requires \valid_read(m) && \valid_read(q+(0..15)) && \valid(w);
     requires \initialized(&m->count) && 1 <= m->count <= 16;
     requires \initialized(&m->tip) && \initialized(m->joints+(0..m->count-1));
@@ -1533,9 +1789,11 @@ static void evaluate_members(nc_ik_workspace *w, uint32_t n) {}
         \is_finite(w->links[j].p[k]) && -1e30 <= w->links[j].p[k] <= 1e30 &&
         \is_finite(w->axes[j][k]) && -1e30 <= w->axes[j][k] <= 1e30 &&
         \is_finite(w->origins[j][k]) && -1e30 <= w->origins[j][k] <= 1e30;
+    ensures forward_traced: fk_endpoint_trace(m,q,&w->end);
 */
 static void evaluate_forward(const nc_model *m, const double *q, nc_ik_workspace *w) {
     forward(m, q, w);
+    /*@ ghost fk_endpoint_capture(m, q, w); */
 }
 
 /* Writes only: every value was read before the call. */
@@ -1545,12 +1803,14 @@ static void evaluate_forward(const nc_model *m, const double *q, nc_ik_workspace
     requires \is_finite(e2) && -1.0000001e30 <= e2 <= 1.0000001e30;
     requires \is_finite(e3) && -1e6 <= e3 <= 1e6 && \is_finite(e4) && -1e6 <= e4 <= 1e6;
     requires \is_finite(e5) && -1e6 <= e5 <= 1e6;
+    requires \valid_read(m) && \separated(w,m);
     terminates \true; exits \false;
     assigns w->error[0..5];
     ensures errors_stored: evaluate_cache(w,n) && search_linear_inputs(w,n);
+    ensures errors_model: solve_model_frame{Pre,Post}((nc_model *)m);
 */
 static void evaluate_errors(nc_ik_workspace *w, double e0, double e1, double e2, double e3,
-                            double e4, double e5) /*@ ghost (uint32_t n) */ {
+                            double e4, double e5) /*@ ghost (uint32_t n, const nc_model *m) */ {
     w->error[0] = e0;
     w->error[1] = e1;
     w->error[2] = e2;
@@ -1626,7 +1886,7 @@ static int evaluate_cost(const nc_ik_workspace *w, double r0, double r1, double 
     ensures \result == 1 ==> \is_finite(*position) && 0 <= *position;
     ensures \result == 1 ==> \is_finite(*angle) && 0 <= *angle;
     ensures evaluate_linear_inputs: \result == 1 ==> search_linear_inputs(w,m->count);
-
+    ensures evaluate_traced: \result == 1 ==> fk_endpoint_trace(m,q,&w->end);
 */
 static int evaluate(const nc_model *m, const nc_pose *target, const double *q,
                     const nc_ik_options *o, nc_ik_workspace *w, double *position, double *angle,
@@ -1638,20 +1898,36 @@ static int evaluate(const nc_model *m, const nc_pose *target, const double *q,
     double rot[3], e0 = 0.0, e1 = 0.0, e2 = 0.0, r0 = 0.0, r1 = 0.0, r2 = 0.0;
     int valid = 0;
     evaluate_forward(m, q, w);
+    /*@ ghost Forwarded: ; */
     /*@ ghost evaluate_members_end(w); */
     /*@ ghost evaluate_members_cache(w, n); */
     /*@ ghost evaluate_vectors(w, n); */
     /*@ ghost evaluate_members(w, n); */
     if (!rotation_error(&goal, &w->end, rot))
         return 0;
+    /*@ assert evaluate_rotated_model: solve_model_frame{Forwarded,Here}((nc_model *)m); */
     r0 = rot[0];
     r1 = rot[1];
     r2 = rot[2];
     e0 = tx - w->end.p[0];
     e1 = ty - w->end.p[1];
     e2 = tz - w->end.p[2];
-    evaluate_errors(w, e0, e1, e2, r0, r1, r2) /*@ ghost (n) */;
+    /*@ ghost Stored: ; */
+    evaluate_errors(w, e0, e1, e2, r0, r1, r2) /*@ ghost (n, m) */;
+    /*@ assert evaluate_errors_call: solve_model_frame{Stored,Here}((nc_model *)m); */
+    /*@ assert evaluate_errors_model: solve_model_frame{Forwarded,Here}((nc_model *)m); */
     valid = evaluate_cost(w, r0, r1, r2, weight, position, angle, cost) /*@ ghost (n) */;
+    /* The trace reads only the model, q and w->end, which nothing after the
+     * forward pass writes; these restate that for the retarget lemma. */
+    /*@ assert evaluate_traced_model: solve_model_frame{Forwarded,Here}((nc_model *)m); */
+    /*@ assert evaluate_traced_ints: m->count == \at(m->count,Forwarded) &&
+            (\forall integer j; 0 <= j < 16 ==>
+              m->joints[j].kind == \at(m->joints[j].kind,Forwarded)); */
+    /*@ assert evaluate_traced_q: \forall integer j; 0 <= j < \at(m->count,Forwarded) ==>
+            \at((real)q[j],Forwarded) == (real)q[j]; */
+    /*@ assert evaluate_traced_inputs:
+            solve_trace_inputs{Forwarded,Here}((nc_model *)m,(double *)q,(double *)q); */
+    /*@ assert evaluate_traced_end: pose_real_equal{Forwarded,Here}(&w->end); */
     return valid;
 }
 
@@ -2331,6 +2607,7 @@ static void solve_model_domain(const nc_model *m) {
     requires \separated(w+(..),&__fc_errno) && \separated(out+(..),&__fc_errno);
     requires \initialized(w->q+(0..m->count-1)) && control_q_limits(m,w->q+0,m->count);
     requires \initialized(w->end.r+(0..8)) && \initialized(w->end.p+(0..2));
+    requires converged_traced: fk_endpoint_trace(m,w->q+0,&w->end);
     requires control_out_init(out);
     terminates \true; exits \false;
     assigns out->q[0..m->count-1],(&out->position_error)[0..0],(&out->angle_error)[0..0],
@@ -2344,6 +2621,8 @@ static void solve_model_domain(const nc_model *m) {
         \is_finite(out->position_error) && 0 <= out->position_error <= o->position_tolerance &&
         \is_finite(out->angle_error) && 0 <= out->angle_error &&
         (o->position_only == 0 ==> out->angle_error <= o->angle_tolerance);
+    ensures converged_pose: \result == 1 ==>
+        solve_converged_trace(m,out->q+0,target,out->position_error,out->angle_error);
 */
 static int solve_converged(const nc_model *m, const nc_pose *target, const nc_ik_options *o,
                            const nc_ik_workspace *w, double position, double angle,
@@ -2357,16 +2636,40 @@ static int solve_converged(const nc_model *m, const nc_pose *target, const nc_ik
     /*@ ghost solve_model_domain(m); */
     /*@ assert converged_q: \forall integer k; 0 <= k < m->count ==>
             \is_finite(w->q[k]) && -1e6 <= w->q[k] <= 1e6; */
+    /* The trace was stated at entry; the bound locals have been written since. */
+    /*@ assert converged_bound_kept:
+            solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
+    /*@ assert converged_bound_inputs:
+            solve_trace_inputs{Pre,Here}((nc_model *)m,&w->q[0],&w->q[0]); */
+    /*@ assert converged_bound_end: pose_real_equal{Pre,Here}(&w->end); */
+    /*@ assert converged_bound_traced: fk_endpoint_trace(m,w->q+0,&w->end); */
+    /*@ ghost ConvergedBound: ; */
     if (!(nc_pose_error_bound(m, w->q, target, &w->end, &position_bound, &angle_bound) &&
           position_bound <= o->position_tolerance &&
           (o->position_only || angle_bound <= o->angle_tolerance)))
         return 0;
+    /*@ assert converged_current: solve_converged_trace{ConvergedBound}(m,&w->q[0],target,
+            position_bound,angle_bound); */
     solve_copy(m, w->q, out);
     /*@ assert converged_copied: control_q_limits(m,out->q+0,m->count) &&
             (\forall integer j; 0 <= j < m->count ==> out->q[j] == w->q[j]); */
+    /*@ assert converged_copy_source: \forall integer j; 0 <= j < \at(m->count,ConvergedBound) ==>
+            \at((real)w->q[j],ConvergedBound) == (real)w->q[j]; */
+    /*@ assert converged_copied_q: \forall integer j; 0 <= j < \at(m->count,ConvergedBound) ==>
+            \at((real)w->q[j],ConvergedBound) == (real)out->q[j]; */
     out->position_error = position_bound;
     out->angle_error = angle_bound;
     out->status = NC_IK_CONVERGED;
+    /*@ assert converged_out_kept: solve_kept{ConvergedBound,Here}((nc_model *)m,
+            (nc_pose *)target,(nc_ik_options *)o); */
+    /*@ assert converged_out_q: \forall integer j; 0 <= j < \at(m->count,ConvergedBound) ==>
+            \at((real)w->q[j],ConvergedBound) == (real)out->q[j]; */
+    /*@ assert converged_out_inputs:
+            solve_trace_inputs{ConvergedBound,Here}((nc_model *)m,&w->q[0],&out->q[0]); */
+    /*@ assert converged_out_target: fk_pose_numeric_equal{ConvergedBound,Here}(target) &&
+            fk_pose_numeric_equal{Here,ConvergedBound}(target); */
+    /*@ assert converged_out_trace:
+            solve_converged_trace(m,out->q+0,target,out->position_error,out->angle_error); */
     return 1;
 }
 
@@ -2446,6 +2749,8 @@ static void solve_trial(const nc_model *m, nc_ik_workspace *w) {
     ensures take_values: \forall integer j; 0 <= j < m->count ==> w->q[j] == w->trial[j];
     ensures take_limits: \initialized(w->q+(0..m->count-1)) &&
         control_q_limits(m,w->q+0,m->count);
+    ensures take_traced: fk_endpoint_trace{Pre}(m,w->trial+0,&w->end) ==>
+        fk_endpoint_trace(m,w->q+0,&w->end);
 */
 static void solve_take(const nc_model *m, nc_ik_workspace *w) {
     uint32_t i;
@@ -2457,6 +2762,9 @@ static void solve_take(const nc_model *m, nc_ik_workspace *w) {
         loop invariant take_prefix: \initialized(w->q+(0..i-1)) &&
             (\forall integer j; 0 <= j < i ==> w->q[j] == w->trial[j]) &&
             control_q_limits(m,w->q+0,i);
+        loop invariant take_model_kept: pose_real_equal{Pre,Here}(&m->tip) &&
+            (\forall integer j; 0 <= j < m->count ==>
+              pose_real_equal{Pre,Here}(&m->joints[j].origin));
         loop assigns i,w->q[0..m->count-1];
         loop variant m->count-i; */
     for (i = 0; i < m->count; i++) {
@@ -2472,171 +2780,23 @@ static void solve_take(const nc_model *m, nc_ik_workspace *w) {
               \is_finite(w->q[j]) && m->joints[j].lower <= w->q[j] <= m->joints[j].upper; */
         /*@ assert take_prefix_values: \forall integer j; 0 <= j <= i ==> w->q[j] == w->trial[j]; */
         /*@ assert take_prefix_limits: control_q_limits(m,w->q+0,i+1); */
+        /*@ assert take_model_step: pose_real_equal{LoopCurrent,Here}(&m->tip) &&
+              (\forall integer j; 0 <= j < m->count ==>
+                pose_real_equal{LoopCurrent,Here}(&m->joints[j].origin)); */
     }
+    /* The trial's trace is the new q's: the model and the endpoint are not
+     * written here, and q now holds the trial's values. */
+    /*@ assert take_trace_model: pose_real_equal{Pre,Here}(&m->tip) &&
+            (\forall integer j; 0 <= j < m->count ==>
+              pose_real_equal{Pre,Here}(&m->joints[j].origin)); */
+    /*@ assert take_trace_inputs: fk_trace_inputs_match{Pre,Here}(m,&w->trial[0],&w->q[0]); */
+    /*@ assert take_trace_end: pose_real_equal{Pre,Here}(&w->end); */
 }
 
 /* nc_ik_solve rewrites *w and *out on every iteration while its callees read
  * the inputs. The frames state that the inputs' own bytes are unchanged; they
  * are stated over each input's footprint because provers do not instantiate a
  * frame stated as "everything outside *w and *out". */
-/*@ predicate solve_model_frame{A,B}(nc_model *m) =
-      \forall double *p; !\separated(p,m) ==>
-        (\at(\is_finite(*p),B) <==> \at(\is_finite(*p),A)) &&
-        \at((real)*p,B) == \at((real)*p,A);
-    predicate solve_pose_frame{A,B}(nc_pose *t) =
-      \forall double *p; !\separated(p,t) ==>
-        (\at(\is_finite(*p),B) <==> \at(\is_finite(*p),A)) &&
-        \at((real)*p,B) == \at((real)*p,A);
-    predicate solve_options_frame{A,B}(nc_ik_options *o) =
-      \forall double *p; !\separated(p,o) ==>
-        (\at(\is_finite(*p),B) <==> \at(\is_finite(*p),A)) &&
-        \at((real)*p,B) == \at((real)*p,A);
-    predicate solve_model_init_frame{A,B}(nc_model *m) =
-      \forall char *p; !\separated(p,m) ==> (\initialized{A}(p) ==> \initialized{B}(p));
-    predicate solve_pose_init_frame{A,B}(nc_pose *t) =
-      \forall char *p; !\separated(p,t) ==> (\initialized{A}(p) ==> \initialized{B}(p));
-    predicate solve_options_init_frame{A,B}(nc_ik_options *o) =
-      \forall char *p; !\separated(p,o) ==> (\initialized{A}(p) ==> \initialized{B}(p));
-    predicate solve_int_frame{A,B}(nc_model *m, nc_ik_options *o) =
-      \at(m->count,A) == \at(m->count,B) &&
-      (\forall integer j; 0 <= j < 16 ==> \at(m->joints[j].kind,A) == \at(m->joints[j].kind,B)) &&
-      \at(o->max_iterations,A) == \at(o->max_iterations,B) &&
-      \at(o->position_only,A) == \at(o->position_only,B);
-    predicate solve_kept{A,B}(nc_model *m, nc_pose *target, nc_ik_options *o) =
-      solve_model_frame{A,B}(m) && solve_pose_frame{A,B}(target) &&
-      solve_options_frame{A,B}(o) && solve_model_init_frame{A,B}(m) &&
-      solve_pose_init_frame{A,B}(target) && solve_options_init_frame{A,B}(o) &&
-      solve_int_frame{A,B}(m,o);
-*/
-/*@ check lemma solve_limits_domain{L}: \forall nc_model *m, double *q;
-      model_quality(m) && control_q_limits(m,q,m->count) ==> control_q_domain(q,m->count);
-*/
-/*@ check lemma solve_kept_limits{A,B}: \forall nc_model *m, nc_pose *t, nc_ik_options *o, double *q;
-      \at(m->count,A) <= 16 && solve_kept{A,B}(m,t,o) &&
-      control_q_limits{B}(m,q,\at(m->count,B)) ==>
-      \forall integer j; 0 <= j < \at(m->count,A) ==> \at(\is_finite(q[j]),B) &&
-        \at(m->joints[j].lower,A) <= \at(q[j],B) <= \at(m->joints[j].upper,A);
-*/
-/*@ check lemma solve_kept_trans{A,B,C}: \forall nc_model *m, nc_pose *t, nc_ik_options *o;
-      solve_kept{A,B}(m,t,o) && solve_kept{B,C}(m,t,o) ==> solve_kept{A,C}(m,t,o);
-*/
-/*@ check lemma solve_frame_pose_equal{A,B}: \forall nc_pose *t;
-      solve_pose_frame{A,B}(t) ==> fk_pose_numeric_equal{A,B}(t);
-*/
-/*@ check lemma solve_frame_tip_equal{A,B}: \forall nc_model *m;
-      solve_model_frame{A,B}(m) ==> fk_pose_numeric_equal{A,B}(\at(&m->tip,A));
-*/
-/*@ check lemma solve_frame_pose_quality{A,B}: \forall nc_pose *t;
-      solve_pose_frame{A,B}(t) && pose_quality{A}(t) ==> pose_quality{B}(t);
-*/
-/*@ check lemma solve_frame_tip_quality{A,B}: \forall nc_model *m;
-      solve_model_frame{A,B}(m) && pose_quality{A}(\at(&m->tip,A)) ==>
-      pose_quality{B}(\at(&m->tip,A));
-*/
-/*@ check lemma solve_frame_origin_equal{A,B}: \forall nc_model *m, integer j;
-      0 <= j < 16 && solve_model_frame{A,B}(m) ==>
-      fk_pose_numeric_equal{A,B}(\at(&m->joints[j].origin,A));
-*/
-/*@ check lemma solve_frame_origin_quality{A,B}: \forall nc_model *m, integer j;
-      0 <= j < 16 && solve_model_frame{A,B}(m) &&
-      pose_quality{A}(\at(&m->joints[j].origin,A)) ==>
-      pose_quality{B}(\at(&m->joints[j].origin,A));
-*/
-/*@ check lemma solve_frame_joint_fields_equal{A,B}: \forall nc_model *m, integer j;
-      0 <= j < 16 && solve_model_frame{A,B}(m) ==>
-      (\forall integer k; 0 <= k < 3 ==>
-        (\at(\is_finite(m->joints[j].axis[k]),A) <==> \at(\is_finite(m->joints[j].axis[k]),B)) &&
-        \at((real)m->joints[j].axis[k],A) == \at((real)m->joints[j].axis[k],B)) &&
-      (\at(\is_finite(m->joints[j].lower),A) <==> \at(\is_finite(m->joints[j].lower),B)) &&
-      (\at(\is_finite(m->joints[j].upper),A) <==> \at(\is_finite(m->joints[j].upper),B)) &&
-      \at((real)m->joints[j].lower,A) == \at((real)m->joints[j].lower,B) &&
-      \at((real)m->joints[j].upper,A) == \at((real)m->joints[j].upper,B);
-*/
-/*@ check lemma solve_frame_joint_quality{A,B}: \forall nc_model *m, integer j;
-      0 <= j < 16 && solve_model_frame{A,B}(m) &&
-      \at(m->joints[j].kind,A) == \at(m->joints[j].kind,B) &&
-      joint_quality{A}(\at(&m->joints[j],A)) ==> joint_quality{B}(\at(&m->joints[j],A));
-*/
-/*@ check lemma solve_frame_model_quality{A,B}: \forall nc_model *m, nc_ik_options *o;
-      solve_model_frame{A,B}(m) && solve_int_frame{A,B}(m,o) && model_quality{A}(m) ==>
-      model_quality{B}(m);
-*/
-/*@ check lemma solve_frame_count_init{A,B}: \forall nc_model *m;
-      solve_model_init_frame{A,B}(m) && \initialized{A}(\at(&m->count,A)) ==>
-      \initialized{B}(\at(&m->count,A));
-*/
-/*@ check lemma solve_frame_tip_init{A,B}: \forall nc_model *m;
-      solve_model_init_frame{A,B}(m) && \initialized{A}(\at(&m->tip,A)) ==>
-      \initialized{B}(\at(&m->tip,A));
-*/
-/*@ check lemma solve_frame_joint_init{A,B}: \forall nc_model *m, integer j;
-      0 <= j < 16 && solve_model_init_frame{A,B}(m) &&
-      \initialized{A}(\at(&m->joints[j],A)) ==> \initialized{B}(\at(&m->joints[j],A));
-*/
-/*@ check lemma solve_frame_axis_init{A,B}: \forall nc_model *m, integer j;
-      0 <= j < 16 && solve_model_init_frame{A,B}(m) &&
-      \initialized{A}(\at(&m->joints[j].axis[0],A)+(0..2)) ==>
-      \initialized{B}(\at(&m->joints[j].axis[0],A)+(0..2));
-*/
-/*@ check lemma solve_frame_model_init{A,B}: \forall nc_model *m, nc_ik_options *o;
-      solve_model_init_frame{A,B}(m) && solve_int_frame{A,B}(m,o) &&
-      control_model_init{A}(m) ==> control_model_init{B}(m);
-*/
-/*@ check lemma solve_frame_pose_init{A,B}: \forall nc_pose *t;
-      solve_pose_init_frame{A,B}(t) && \initialized{A}(t) ==> \initialized{B}(t);
-*/
-/*@ check lemma solve_frame_option_fields_init{A,B}: \forall nc_ik_options *o;
-      solve_options_init_frame{A,B}(o) &&
-      \initialized{A}(\at(&o->max_iterations,A)) &&
-      \initialized{A}(\at(&o->position_tolerance,A)) &&
-      \initialized{A}(\at(&o->angle_tolerance,A)) &&
-      \initialized{A}(\at(&o->orientation_scale,A)) &&
-      \initialized{A}(\at(&o->damping,A)) && \initialized{A}(\at(&o->position_only,A)) ==>
-      \initialized{B}(\at(&o->max_iterations,A)) &&
-      \initialized{B}(\at(&o->position_tolerance,A)) &&
-      \initialized{B}(\at(&o->angle_tolerance,A)) &&
-      \initialized{B}(\at(&o->orientation_scale,A)) &&
-      \initialized{B}(\at(&o->damping,A)) && \initialized{B}(\at(&o->position_only,A));
-*/
-/*@ check lemma solve_frame_step_init{A,B}: \forall nc_ik_options *o, integer j;
-      0 <= j < 16 && solve_options_init_frame{A,B}(o) &&
-      \initialized{A}(\at(&o->max_step[j],A)) ==> \initialized{B}(\at(&o->max_step[j],A));
-*/
-/*@ check lemma solve_frame_options_init{A,B}: \forall nc_ik_options *o, integer n;
-      n <= 16 && solve_options_init_frame{A,B}(o) && control_options_init{A}(o,n) ==>
-      control_options_init{B}(o,n);
-*/
-/*@ check lemma solve_frame_option_fields_equal{A,B}: \forall nc_ik_options *o;
-      solve_options_frame{A,B}(o) ==>
-      (\at(\is_finite(o->position_tolerance),A) <==> \at(\is_finite(o->position_tolerance),B)) &&
-      \at((real)o->position_tolerance,A) == \at((real)o->position_tolerance,B) &&
-      (\at(\is_finite(o->angle_tolerance),A) <==> \at(\is_finite(o->angle_tolerance),B)) &&
-      \at((real)o->angle_tolerance,A) == \at((real)o->angle_tolerance,B) &&
-      (\at(\is_finite(o->orientation_scale),A) <==> \at(\is_finite(o->orientation_scale),B)) &&
-      \at((real)o->orientation_scale,A) == \at((real)o->orientation_scale,B) &&
-      (\at(\is_finite(o->damping),A) <==> \at(\is_finite(o->damping),B)) &&
-      \at((real)o->damping,A) == \at((real)o->damping,B);
-*/
-/*@ check lemma solve_frame_step_equal{A,B}: \forall nc_ik_options *o, integer j;
-      0 <= j < 16 && solve_options_frame{A,B}(o) ==>
-      (\at(\is_finite(o->max_step[j]),A) <==> \at(\is_finite(o->max_step[j]),B)) &&
-      \at((real)o->max_step[j],A) == \at((real)o->max_step[j],B);
-*/
-/*@ check lemma solve_frame_options_quality{A,B}:
-      \forall nc_model *m, nc_ik_options *o, integer n;
-      n <= 16 && solve_options_frame{A,B}(o) && solve_int_frame{A,B}(m,o) &&
-      control_options_quality{A}(o,n) ==> control_options_quality{B}(o,n);
-*/
-/*@ check lemma solve_frame_inputs{A,B}:
-      \forall nc_model *m, nc_pose *target, nc_ik_options *o;
-      solve_kept{A,B}(m,target,o) &&
-      control_model_init{A}(m) && model_quality{A}(m) && \initialized{A}(target) &&
-      pose_quality{A}(target) && control_options_init{A}(o,\at(m->count,A)) &&
-      control_options_quality{A}(o,\at(m->count,A)) ==>
-      control_model_init{B}(m) && model_quality{B}(m) && \initialized{B}(target) &&
-      pose_quality{B}(target) && control_options_init{B}(o,\at(m->count,B)) &&
-      control_options_quality{B}(o,\at(m->count,B));
-*/
 /*@ requires \valid(out);
     terminates \true; exits \false;
     assigns *out;
@@ -2658,6 +2818,23 @@ static void solve_reset(nc_ik_result *out) {
         \initialized(w->end.r+(0..8)) && \initialized(w->end.p+(0..2)) &&
         \is_finite(position) && 0 <= position && \is_finite(angle) && 0 <= angle &&
         \is_finite(cost) && 0 <= cost;
+*/
+/* The FK trace of the current configuration, and of the trial, with the
+ * endpoint that the last evaluation left in w->end. */
+/*@ predicate search_traced{L}(nc_model *m, nc_ik_workspace *w) =
+        fk_endpoint_trace(m,w->q+0,&w->end);
+    predicate search_trial_traced{L}(nc_model *m, nc_ik_workspace *w) =
+        fk_endpoint_trace(m,w->trial+0,&w->end);
+*/
+/*@ check lemma search_traced_kept{A,B}: \forall nc_model *m, nc_ik_workspace *w;
+      solve_trace_inputs{A,B}(m,\at(&w->q[0],A),\at(&w->q[0],A)) &&
+      pose_real_equal{A,B}(\at(&w->end,A)) && search_traced{A}(m,w) ==>
+      search_traced{B}(m,w);
+*/
+/*@ check lemma search_trial_traced_kept{A,B}: \forall nc_model *m, nc_ik_workspace *w;
+      solve_trace_inputs{A,B}(m,\at(&w->trial[0],A),\at(&w->trial[0],A)) &&
+      pose_real_equal{A,B}(\at(&w->end,A)) && search_trial_traced{A}(m,w) ==>
+      search_trial_traced{B}(m,w);
 */
 /* The callees of solve_model assign partial rows of 2-D arrays, which WP
  * states as a nested quantifier that provers do not instantiate when they
@@ -2698,6 +2875,7 @@ typedef struct {
     ensures evaluate_linear_inputs: \result == 1 ==> search_linear_inputs(w,m->count);
     ensures evaluate_q_kept: \initialized(q+(0..m->count-1)) && control_q_limits(m,q,m->count);
     ensures evaluate_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
+    ensures evaluate_traced: \result == 1 ==> fk_endpoint_trace(m,q,&w->end);
 */
 static int solve_evaluate(const nc_model *m, const nc_pose *target, const double *q,
                           const nc_ik_options *o, nc_ik_workspace *w, solve_errors *e) {
@@ -2839,6 +3017,7 @@ typedef struct {
     requires measure_diagonal: s->reuse_linearization == 1 && s->use_objective == 1 ==>
         search_diagonal_bounded(s->diagonal+0,m->count);
     requires measure_best: \is_finite(s->best);
+    requires measure_traced: s->evaluate_current == 0 ==> search_traced(m,w);
     terminates \true; exits \false;
     assigns w->links[0..15],w->end,((double *)w->axes)[0..47],((double *)w->origins)[0..47],
         w->error[0..5],s->current;
@@ -2863,6 +3042,7 @@ typedef struct {
         search_diagonal_bounded(s->diagonal+0,m->count));
     ensures measure_best: \result == 0 ==> (\is_finite(s->best));
     ensures measure_evaluated_state: \result == 0 ==> search_evaluated(w,m->count,s->current.position,s->current.angle,s->current.cost);
+    ensures measure_traced_state: \result == 0 ==> search_traced(m,w);
 */
 static int solve_measure(const nc_model *m, const nc_pose *target, const nc_ik_options *o,
                          nc_ik_workspace *w, nc_ik_result *out, solve_state *s) {
@@ -2885,6 +3065,7 @@ static int solve_measure(const nc_model *m, const nc_pose *target, const nc_ik_o
     requires \separated(w+(..),&__fc_errno) && \separated(out+(..),&__fc_errno);
     requires \initialized(w->q+(0..m->count-1)) && control_q_limits(m,w->q+0,m->count);
     requires \initialized(w->end.r+(0..8)) && \initialized(w->end.p+(0..2));
+    requires conclude_traced: search_traced(m,(nc_ik_workspace *)w);
     requires control_out_init(out);
     terminates \true; exits \false;
     assigns out->q[0..m->count-1],(&out->position_error)[0..0],(&out->angle_error)[0..0],
@@ -2898,6 +3079,8 @@ static int solve_measure(const nc_model *m, const nc_pose *target, const nc_ik_o
         \is_finite(out->position_error) && 0 <= out->position_error <= o->position_tolerance &&
         \is_finite(out->angle_error) && 0 <= out->angle_error &&
         (o->position_only == 0 ==> out->angle_error <= o->angle_tolerance);
+    ensures converged_pose: \result == 1 ==>
+        solve_converged_trace(m,out->q+0,target,out->position_error,out->angle_error);
     ensures conclude_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
 */
 static int solve_conclude(const nc_model *m, const nc_pose *target, const nc_ik_options *o,
@@ -2993,6 +3176,7 @@ static void solve_mark(nc_ik_result *out, uint32_t iteration)
         search_diagonal_bounded(s->diagonal+0,m->count);
     requires record_best: \is_finite(s->best);
     requires record_evaluated_state: search_evaluated(w,m->count,s->current.position,s->current.angle,s->current.cost);
+    requires record_traced: search_traced(m,w);
     terminates \true; exits \false;
     assigns (&s->best)[0..0],(&out->position_error)[0..0],(&out->angle_error)[0..0],
         out->q[0..15];
@@ -3016,6 +3200,7 @@ static void solve_mark(nc_ik_result *out, uint32_t iteration)
         search_diagonal_bounded(s->diagonal+0,m->count);
     ensures record_best: \is_finite(s->best);
     ensures record_evaluated_state: search_evaluated(w,m->count,s->current.position,s->current.angle,s->current.cost);
+    ensures record_traced: search_traced(m,w);
 */
 static void solve_record(const nc_model *m, const nc_pose *target, const nc_ik_options *o,
                          nc_ik_workspace *w, nc_ik_result *out, solve_state *s) {
@@ -3024,6 +3209,14 @@ static void solve_record(const nc_model *m, const nc_pose *target, const nc_ik_o
     if (s->current.cost < s->best) {
         solve_copy_kept(m, w->q, out) /*@ ghost (target, o) */;
         solve_keep(s, out) /*@ ghost (m, target, o) */;
+        /* The copies write only out and s; the trace is the entry's. */
+        /*@ assert record_trace_kept: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,
+                (nc_ik_options *)o); */
+        /*@ assert record_trace_q: \forall integer j; 0 <= j < \at(m->count,Pre) ==>
+                \at((real)w->q[j],Pre) == (real)w->q[j]; */
+        /*@ assert record_trace_inputs:
+                solve_trace_inputs{Pre,Here}((nc_model *)m,&w->q[0],&w->q[0]); */
+        /*@ assert record_trace_end: pose_real_equal{Pre,Here}(&w->end); */
     }
 }
 
@@ -3058,6 +3251,7 @@ static void solve_record(const nc_model *m, const nc_pose *target, const nc_ik_o
         search_diagonal_bounded(s->diagonal+0,m->count);
     requires finish_best: \is_finite(s->best);
     requires finish_evaluated_state: search_evaluated(w,m->count,s->current.position,s->current.angle,s->current.cost);
+    requires finish_traced: search_traced(m,w);
     terminates \true; exits \false;
     assigns out->q[0..15],(&out->position_error)[0..0],(&out->angle_error)[0..0],
         (&out->status)[0..0];
@@ -3083,17 +3277,26 @@ static void solve_record(const nc_model *m, const nc_pose *target, const nc_ik_o
     ensures finish_best: \result == 0 ==> (\is_finite(s->best));
     ensures finish_evaluated_state: \result == 0 ==>
         search_evaluated(w,m->count,s->current.position,s->current.angle,s->current.cost);
+    ensures finish_traced: \result == 0 ==> search_traced(m,w);
     ensures finish_return: \result == 1 ==> control_out_init(out) &&
         (out->status == NC_IK_NUMERIC ||
          (out->status == NC_IK_CONVERGED && control_q_limits(m,out->q+0,m->count) &&
           \is_finite(out->position_error) && 0 <= out->position_error <= o->position_tolerance &&
           \is_finite(out->angle_error) && 0 <= out->angle_error &&
-          (o->position_only == 0 ==> out->angle_error <= o->angle_tolerance)));
+          (o->position_only == 0 ==> out->angle_error <= o->angle_tolerance) &&
+          solve_converged_trace(m,out->q+0,target,out->position_error,out->angle_error)));
 */
 static int solve_finish(const nc_model *m, const nc_pose *target, const nc_ik_options *o,
                         nc_ik_workspace *w, nc_ik_result *out, solve_state *s) {
     int converged = 0;
     converged = solve_conclude(m, target, o, w, s->current.position, s->current.angle, out);
+    /* The conclusion writes only out; the trace is the entry's. */
+    /*@ assert finish_trace_kept: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,
+            (nc_ik_options *)o); */
+    /*@ assert finish_trace_q: \forall integer j; 0 <= j < \at(m->count,Pre) ==>
+            \at((real)w->q[j],Pre) == (real)w->q[j]; */
+    /*@ assert finish_trace_inputs: solve_trace_inputs{Pre,Here}((nc_model *)m,&w->q[0],&w->q[0]); */
+    /*@ assert finish_trace_end: pose_real_equal{Pre,Here}(&w->end); */
     return converged;
 }
 
@@ -3127,6 +3330,7 @@ static int solve_finish(const nc_model *m, const nc_pose *target, const nc_ik_op
     requires check_diagonal: s->reuse_linearization == 1 && s->use_objective == 1 ==>
         search_diagonal_bounded(s->diagonal+0,m->count);
     requires check_best: \is_finite(s->best);
+    requires check_traced: s->evaluate_current == 0 ==> search_traced(m,w);
     terminates \true; exits \false;
     assigns *w,*out,*s;
     ensures check_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
@@ -3151,12 +3355,14 @@ static int solve_finish(const nc_model *m, const nc_pose *target, const nc_ik_op
     ensures check_best: \result == 0 ==> (\is_finite(s->best));
     ensures check_evaluated_state: \result == 0 ==>
         search_evaluated(w,m->count,s->current.position,s->current.angle,s->current.cost);
+    ensures check_traced: \result == 0 ==> search_traced(m,w);
     ensures check_return: \result == 1 ==> control_out_init(out) &&
         (out->status == NC_IK_NUMERIC ||
          (out->status == NC_IK_CONVERGED && control_q_limits(m,out->q+0,m->count) &&
           \is_finite(out->position_error) && 0 <= out->position_error <= o->position_tolerance &&
           \is_finite(out->angle_error) && 0 <= out->angle_error &&
-          (o->position_only == 0 ==> out->angle_error <= o->angle_tolerance)));
+          (o->position_only == 0 ==> out->angle_error <= o->angle_tolerance) &&
+          solve_converged_trace(m,out->q+0,target,out->position_error,out->angle_error)));
 */
 static int solve_check(const nc_model *m, const nc_pose *target, const nc_ik_options *o,
                        nc_ik_workspace *w, nc_ik_result *out, solve_state *s) {
@@ -3200,6 +3406,7 @@ static int solve_check(const nc_model *m, const nc_pose *target, const nc_ik_opt
     requires model_diagonal: s->reuse_linearization == 1 && s->use_objective == 1 ==>
         search_diagonal_bounded(s->diagonal+0,m->count);
     requires model_best: \is_finite(s->best);
+    requires model_traced: s->evaluate_current == 0 ==> search_traced(m,w);
     requires model_ready: s->reuse_linearization == 1 ||
         search_evaluated(w,m->count,s->current.position,s->current.angle,s->current.cost);
     terminates \true; exits \false;
@@ -3223,6 +3430,7 @@ static int solve_check(const nc_model *m, const nc_pose *target, const nc_ik_opt
     ensures model_diagonal: s->reuse_linearization == 1 && s->use_objective == 1 ==>
         search_diagonal_bounded(s->diagonal+0,m->count);
     ensures model_best: \is_finite(s->best);
+    ensures model_traced: s->evaluate_current == 0 ==> search_traced(m,w);
     ensures model_cost: \is_finite(s->current.position) && 0 <= s->current.position && \is_finite(s->current.angle) &&
         0 <= s->current.angle && \is_finite(s->current.cost) && 0 <= s->current.cost;
     ensures model_system: search_reused(w,m->count);
@@ -3249,6 +3457,13 @@ static void solve_model(const nc_model *m, const nc_pose *target, const nc_ik_op
         if (objective)
             solve_objective_hessian(m, o, w, damping, s->diagonal);
     }
+    /* The linear model writes neither q nor the endpoint. */
+    /*@ assert model_trace_kept: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,
+            (nc_ik_options *)o); */
+    /*@ assert model_trace_q: \forall integer j; 0 <= j < \at(m->count,Pre) ==>
+            \at((real)w->q[j],Pre) == (real)w->q[j]; */
+    /*@ assert model_trace_inputs: solve_trace_inputs{Pre,Here}((nc_model *)m,&w->q[0],&w->q[0]); */
+    /*@ assert model_trace_end: pose_real_equal{Pre,Here}(&w->end); */
 }
 
 /*@ requires \valid_read(m) && \valid_read(target) && \valid_read(o);
@@ -3281,6 +3496,7 @@ static void solve_model(const nc_model *m, const nc_pose *target, const nc_ik_op
     requires step_diagonal: s->reuse_linearization == 1 && s->use_objective == 1 ==>
         search_diagonal_bounded(s->diagonal+0,m->count);
     requires step_best: \is_finite(s->best);
+    requires step_traced: s->evaluate_current == 0 ==> search_traced(m,w);
     requires step_cost: \is_finite(s->current.position) && 0 <= s->current.position && \is_finite(s->current.angle) &&
         0 <= s->current.angle && \is_finite(s->current.cost) && 0 <= s->current.cost;
     requires step_system: search_reused(w,m->count);
@@ -3307,6 +3523,7 @@ static void solve_model(const nc_model *m, const nc_pose *target, const nc_ik_op
     ensures step_diagonal: \result == 0 ==> (s->reuse_linearization == 1 && s->use_objective == 1 ==>
         search_diagonal_bounded(s->diagonal+0,m->count));
     ensures step_best: \result == 0 ==> (\is_finite(s->best));
+    ensures step_traced: \result == 0 ==> (s->evaluate_current == 0 ==> search_traced(m,w));
     ensures step_cost: \result == 0 ==> (\is_finite(s->current.position) && 0 <= s->current.position && \is_finite(s->current.angle) &&
         0 <= s->current.angle && \is_finite(s->current.cost) && 0 <= s->current.cost);
     ensures step_system: \result == 0 ==> (search_reused(w,m->count));
@@ -3330,6 +3547,7 @@ static void solve_model(const nc_model *m, const nc_pose *target, const nc_ik_op
     ensures retry_diagonal: \result == 1 ==> (s->reuse_linearization == 1 && s->use_objective == 1 ==>
         search_diagonal_bounded(s->diagonal+0,m->count));
     ensures retry_best: \result == 1 ==> (\is_finite(s->best));
+    ensures retry_traced: \result == 1 ==> (s->evaluate_current == 0 ==> search_traced(m,w));
     ensures step_failed: \result == 2 ==> control_out_init(out);
 */
 static int solve_step(const nc_model *m, const nc_pose *target, const nc_ik_options *o,
@@ -3344,6 +3562,13 @@ static int solve_step(const nc_model *m, const nc_pose *target, const nc_ik_opti
             \forall integer i; 0 <= i < m->count ==> \initialized(&w->step[i]) &&
                 \is_finite(w->step[i]) && w->low[i] <= w->step[i] <= w->high[i]; */
         /*@ assert step_boxed: 1 <= m->count <= 16 && search_step_boxed(w,m->count); */
+        /* The box writes only its own members; the trace is the entry's. */
+        /*@ assert step_boxed_trace_kept: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,
+                (nc_ik_options *)o); */
+        /*@ assert step_boxed_trace_q: \forall integer j; 0 <= j < \at(m->count,Pre) ==>
+                \at((real)w->q[j],Pre) == (real)w->q[j]; */
+        /*@ assert step_boxed_trace_inputs: solve_trace_inputs{Pre,Here}((nc_model *)m,&w->q[0],&w->q[0]); */
+        /*@ assert step_boxed_trace_end: pose_real_equal{Pre,Here}(&w->end); */
         return 0;
     }
     /*@ assert step_boxed_frame: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
@@ -3359,6 +3584,12 @@ static int solve_step(const nc_model *m, const nc_pose *target, const nc_ik_opti
         next = fmin(1e12, damping * 4.0);
         s->damping = next;
         s->reuse_linearization = 1;
+        /*@ assert step_retry_trace_kept: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,
+                (nc_ik_options *)o); */
+        /*@ assert step_retry_trace_q: \forall integer j; 0 <= j < \at(m->count,Pre) ==>
+                \at((real)w->q[j],Pre) == (real)w->q[j]; */
+        /*@ assert step_retry_trace_inputs: solve_trace_inputs{Pre,Here}((nc_model *)m,&w->q[0],&w->q[0]); */
+        /*@ assert step_retry_trace_end: pose_real_equal{Pre,Here}(&w->end); */
         return 1;
     }
     if (reuse && evaluate_current)
@@ -3413,6 +3644,7 @@ static int solve_step(const nc_model *m, const nc_pose *target, const nc_ik_opti
         (\initialized(&s->trial.position) && \initialized(&s->trial.angle) &&
         \initialized(&s->trial.cost) &&
         search_evaluated(w,m->count,s->trial.position,s->trial.angle,s->trial.cost));
+    ensures try_traced: \result == 1 ==> search_trial_traced(m,w);
 */
 static int solve_try(const nc_model *m, const nc_pose *target, const nc_ik_options *o,
                      nc_ik_workspace *w, nc_ik_result *out, solve_state *s) {
@@ -3504,6 +3736,7 @@ static int solve_switches(const solve_state *s, int trial_valid) {
     requires decide_trial: \initialized(w->trial+(0..m->count-1)) &&
         control_q_limits(m,w->trial+0,m->count);
     requires decide_valid: trial_valid == 0 || trial_valid == 1;
+    requires decide_trial_traced: trial_valid == 1 ==> search_trial_traced(m,w);
     requires decide_evaluated_trial: trial_valid == 1 ==>
         (\initialized(&s->trial.position) && \initialized(&s->trial.angle) &&
         \initialized(&s->trial.cost) &&
@@ -3530,6 +3763,7 @@ static int solve_switches(const solve_state *s, int trial_valid) {
     ensures attempt_diagonal: s->reuse_linearization == 1 && s->use_objective == 1 ==>
         search_diagonal_bounded(s->diagonal+0,m->count);
     ensures attempt_best: \is_finite(s->best);
+    ensures decide_traced: s->evaluate_current == 0 ==> search_traced(m,w);
 */
 static int solve_decide(const nc_model *m, const nc_pose *target, const nc_ik_options *o,
                         nc_ik_workspace *w, nc_ik_result *out, solve_state *s, int trial_valid) {
@@ -3544,6 +3778,7 @@ static int solve_decide(const nc_model *m, const nc_pose *target, const nc_ik_op
     switch_model = solve_switches(s, trial_valid);
     if (solve_accepts(s, trial_valid)) {
         solve_take(m, w);
+        /*@ ghost Taken: ; */
         s->current.position = s->trial.position;
         s->current.angle = s->trial.angle;
         s->current.cost = s->trial.cost;
@@ -3551,6 +3786,14 @@ static int solve_decide(const nc_model *m, const nc_pose *target, const nc_ik_op
         s->reuse_linearization = 0;
         next = fmax(1e-12, damping * 0.5);
         s->damping = next;
+        /* The taken trial's trace, past the state stores. */
+        /*@ assert decide_taken_kept: solve_kept{Taken,Here}((nc_model *)m,(nc_pose *)target,
+                (nc_ik_options *)o); */
+        /*@ assert decide_taken_q: \forall integer j; 0 <= j < \at(m->count,Taken) ==>
+                \at((real)w->q[j],Taken) == (real)w->q[j]; */
+        /*@ assert decide_taken_inputs: solve_trace_inputs{Taken,Here}((nc_model *)m,&w->q[0],&w->q[0]); */
+        /*@ assert decide_taken_end: pose_real_equal{Taken,Here}(&w->end); */
+        /*@ assert decide_taken_traced: search_traced(m,w); */
     } else {
         s->reuse_linearization = 1;
         s->evaluate_current = 1;
@@ -3559,10 +3802,18 @@ static int solve_decide(const nc_model *m, const nc_pose *target, const nc_ik_op
         if (s->damping >= 1e12)
             return 1;
     }
+    /*@ assert decide_merged: s->evaluate_current == 0 ==> search_traced(m,w); */
+    /*@ ghost Decided: ; */
     if (switch_model) {
         s->use_objective = 1;
         s->reuse_linearization = 0;
     }
+    /*@ assert decide_switched_kept: solve_kept{Decided,Here}((nc_model *)m,(nc_pose *)target,
+            (nc_ik_options *)o); */
+    /*@ assert decide_switched_q: \forall integer j; 0 <= j < \at(m->count,Decided) ==>
+            \at((real)w->q[j],Decided) == (real)w->q[j]; */
+    /*@ assert decide_switched_inputs: solve_trace_inputs{Decided,Here}((nc_model *)m,&w->q[0],&w->q[0]); */
+    /*@ assert decide_switched_end: pose_real_equal{Decided,Here}(&w->end); */
     return 0;
 }
 /*@ requires \valid_read(m) && \valid_read(target) && \valid_read(o);
@@ -3600,6 +3851,7 @@ static int solve_decide(const nc_model *m, const nc_pose *target, const nc_ik_op
     requires attempt_system: search_reused(w,m->count);
     requires attempt_objective: s->use_objective == 1 ==> search_diagonal_bounded(s->diagonal+0,m->count);
     requires attempt_step: search_step_boxed(w,m->count);
+    requires attempt_traced: s->evaluate_current == 0 ==> search_traced(m,w);
     terminates \true; exits \false;
     assigns *w,*s;
     ensures attempt_kept: solve_kept{Pre,Post}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o);
@@ -3622,6 +3874,7 @@ static int solve_decide(const nc_model *m, const nc_pose *target, const nc_ik_op
     ensures attempt_diagonal: s->reuse_linearization == 1 && s->use_objective == 1 ==>
         search_diagonal_bounded(s->diagonal+0,m->count);
     ensures attempt_best: \is_finite(s->best);
+    ensures attempt_traced: s->evaluate_current == 0 ==> search_traced(m,w);
 */
 static int solve_attempt(const nc_model *m, const nc_pose *target, const nc_ik_options *o,
                          nc_ik_workspace *w, nc_ik_result *out, solve_state *s) {
@@ -3676,6 +3929,7 @@ static void solve_fail(nc_ik_result *out)
         search_diagonal_bounded(s->diagonal+0,m->count);
     requires iterate_best: \is_finite(s->best);
     requires iterate_last: last == 0 || last == 1;
+    requires iterate_traced: s->evaluate_current == 0 ==> search_traced(m,w);
     terminates \true; exits \false;
     assigns *w,*out,*s;
     ensures iterate_status: \result == 0 || \result == 1;
@@ -3699,12 +3953,14 @@ static void solve_fail(nc_ik_result *out)
         search_diagonal_bounded(s->diagonal+0,m->count));
     ensures iterate_best: \result == 0 ==> (\is_finite(s->best));
     ensures iterate_continue: \result == 0 ==> last == 0;
+    ensures iterate_traced: \result == 0 ==> (s->evaluate_current == 0 ==> search_traced(m,w));
     ensures iterate_stop: \result == 1 ==> control_out_init(out) &&
         (out->status == NC_IK_NO_CONVERGENCE || out->status == NC_IK_NUMERIC ||
          (out->status == NC_IK_CONVERGED && control_q_limits(m,out->q+0,m->count) &&
           \is_finite(out->position_error) && 0 <= out->position_error <= o->position_tolerance &&
           \is_finite(out->angle_error) && 0 <= out->angle_error &&
-          (o->position_only == 0 ==> out->angle_error <= o->angle_tolerance)));
+          (o->position_only == 0 ==> out->angle_error <= o->angle_tolerance) &&
+          solve_converged_trace(m,out->q+0,target,out->position_error,out->angle_error)));
 */
 static int solve_iterate(const nc_model *m, const nc_pose *target, const nc_ik_options *o,
                          nc_ik_workspace *w, nc_ik_result *out, solve_state *s, int last) {
@@ -3785,6 +4041,26 @@ static void solve_begin(solve_state *s, nc_ik_result *out, double damping)
     out->status = NC_IK_NO_CONVERGENCE;
 }
 
+/* What a CONVERGED result guarantees, and where each part is proved.
+ *
+ * Proved here in C: the returned joints are within their limits, and
+ * solve_converged_pose holds. That is, the binary64 forward kinematics of
+ * the returned joints, as this code computes it with every rounding
+ * accounted for, places the tip within position_error of the target's
+ * position and its rotation within the chord bound that angle_error
+ * covers. The error budget of that chain is the exact one that the
+ * acceptance check executed.
+ *
+ * Proved in Lean, not here: acceptance_converged_bounds in
+ * research/math/AcceptanceTrace.lean takes the same witness and concludes
+ * that the ideal, real-number forward kinematics of the returned joints is
+ * within position_error of the target position and within angle_error of
+ * the target's nearest rotation.
+ *
+ * The link between the two is a checked syntactic correspondence between
+ * solve_converged_trace and ConvergedTrace
+ * (research/check_acceptance_math_interface.py), listed in
+ * proof/trusted-base.json; it is not a proof. */
 /*@ requires m == \null || (\valid_read(m) && control_model_init(m));
     requires target == \null || (\valid_read(target) && \initialized(target));
     requires o == \null || \valid_read(o);
@@ -3831,6 +4107,8 @@ static void solve_begin(solve_state *s, nc_ik_result *out, double damping)
         0 <= out->position_error <= \old(o->position_tolerance) &&
         \is_finite(out->angle_error) && 0 <= out->angle_error &&
         (\old(o->position_only) == 0 ==> out->angle_error <= \old(o->angle_tolerance));
+    ensures solve_converged_pose: \result == NC_IK_CONVERGED ==>
+        solve_converged_trace(m,out->q+0,target,out->position_error,out->angle_error);
 */
 nc_ik_status nc_ik_solve(const nc_model *m, const nc_pose *target, const double seed[NC_IK_MAX_DOF],
                          const nc_ik_options *o, nc_ik_workspace *w, nc_ik_result *out) {
@@ -3880,6 +4158,7 @@ nc_ik_status nc_ik_solve(const nc_model *m, const nc_pose *target, const double 
         loop invariant solve_diagonal: s.reuse_linearization == 1 && s.use_objective == 1 ==>
             search_diagonal_bounded(s.diagonal+0,m->count);
         loop invariant solve_best: \is_finite(s.best);
+        loop invariant solve_traced: s.evaluate_current == 0 ==> search_traced(m,w);
         loop assigns iteration,s,*out,*w;
         loop variant o->max_iterations-iteration; */
     for (iteration = 0; iteration <= o->max_iterations; iteration++) {
@@ -3892,7 +4171,24 @@ nc_ik_status nc_ik_solve(const nc_model *m, const nc_pose *target, const double 
     }
     /* solve_iterate returns 1 on the last pass, so the loop only ends by the
      * break and iteration is the pass that ended it. */
+    /*@ assert solve_stop_pose: out->status == NC_IK_CONVERGED ==>
+            solve_converged_trace(m,out->q+0,target,out->position_error,out->angle_error); */
+    /*@ ghost Stopped: ; */
     solve_mark(out, iteration) /*@ ghost (m, target, o) */;
+    /* The mark writes only the iteration count; the pose fact is the stop's. */
+    /*@ assert solve_mark_kept: solve_kept{Stopped,Here}((nc_model *)m,(nc_pose *)target,
+            (nc_ik_options *)o); */
+    /*@ assert solve_mark_q: \forall integer j; 0 <= j < \at(m->count,Stopped) ==>
+            \at((real)out->q[j],Stopped) == (real)out->q[j]; */
+    /*@ assert solve_mark_inputs:
+            solve_trace_inputs{Stopped,Here}((nc_model *)m,&out->q[0],&out->q[0]); */
+    /*@ assert solve_mark_target: fk_pose_numeric_equal{Stopped,Here}(target) &&
+            fk_pose_numeric_equal{Here,Stopped}(target); */
+    /*@ assert solve_mark_errors: out->status == \at(out->status,Stopped) &&
+            out->position_error == \at(out->position_error,Stopped) &&
+            out->angle_error == \at(out->angle_error,Stopped); */
+    /*@ assert solve_mark_pose: out->status == NC_IK_CONVERGED ==>
+            solve_converged_trace(m,out->q+0,target,out->position_error,out->angle_error); */
     /*@ assert solve_end_frame: solve_kept{Pre,Here}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o); */
     /*@ assert solve_end_q: out->status == NC_IK_CONVERGED ==> control_q_limits(m,out->q+0,m->count); */
     /*@ assert solve_end_count: 1 <= \at(m->count,Pre) <= 16; */

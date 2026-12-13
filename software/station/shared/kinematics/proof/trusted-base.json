@@ -80,6 +80,12 @@
       "role": "Coefficient of the rotation-error Jacobian in linearize",
       "contract": "src/nc_libm.h: for finite x with |x| <= 1e6, terminates and assigns only its result. No value, range or accuracy is assumed. Under Frama-C the call is renamed nc_libm_tan by a macro, so that this contract is not merged with the libc one, which allows errno to change and promises a finite result.",
       "audit": "linearize checks at run time that the result is finite and at least theta/4 in magnitude, and otherwise uses the small-angle coefficient, so no tan accuracy fact enters the proof. Not a proof of any libm implementation."
+    },
+    {
+      "component": "C/Lean correspondence of the converged-result pose fact",
+      "role": "nc_ik_solve's solve_converged_pose (C, WP) states solve_converged_trace over the returned joints; acceptance_converged_bounds (Lean) concludes ideal-FK position and angle bounds from ConvergedTrace. The two statements are linked only by this correspondence.",
+      "audit": "research/check_acceptance_math_interface.py compares, as exact text: solve_converged_trace with ConvergedTrace, fk_links_prefix with TracePrefix, acceptance_result_value with acceptance_result_trace (and through it ResultTrace), the value squares with their pointer forms, the joint_quality axis clause with AxisQuality, and pose_determinant with CPoseDeterminant; and the theorem's hypotheses with the validators' predicates. Mutation controls on the C and the Lean side must each be rejected.",
+      "limitation": "A syntactic comparison, not a proof that WP's interpretation of the C predicates equals the Lean definitions; the CPose/ℕ-indexed encoding of C arrays and enum kinds is assumed to be faithful."
     }
   ],
   "numerical_error_bounds": {

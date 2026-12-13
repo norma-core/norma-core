@@ -98,4 +98,63 @@ theorem acceptance_endpoint_bounds (reduced libmS libmC : ℝ → ℝ)
     · intro h
       simpa [cAnglePi] using hlarge h
 
+/-- Direct translation of solve_converged_trace: the stored links and the
+endpoint are by-value witnesses, not the solver's workspace. -/
+def ConvergedTrace (reduced libmS libmC : ℝ → ℝ) (count : ℕ)
+    (origins : ℕ → CPose) (kinds : ℕ → ℤ) (axes : ℕ → Fin 3 → ℝ) (q : ℕ → ℝ)
+    (tip target : CPose) (position angle : ℝ) : Prop :=
+  ∃ (links : ℕ → CPose) (actual : CPose) (cr cp tr chord : ℝ),
+    TracePrefix reduced libmS libmC count origins links kinds axes q ∧
+    TraceCompose (links (count-1)) tip actual ∧
+    ResultTrace count origins kinds q tip target actual cr cp tr chord position angle
+
+/-- The unit-axis condition of joint_quality. -/
+def AxisQuality (a : Fin 3 → ℝ) : Prop :=
+  |a 0*a 0+a 1*a 1+a 2*a 2-1| ≤ 100000001/100000000000000
+
+lemma axis_quality_positive (a : Fin 3 → ℝ) (h : AxisQuality a) : 0 < vectorSq a := by
+  have hs : vectorSq a = a 0*a 0+a 1*a 1+a 2*a 2 := by
+    simp [vectorSq, Fin.sum_univ_succ, pow_two]
+    ring
+  rw [hs]
+  have := (abs_le.mp h).1
+  linarith
+
+/-- pose_determinant of nc_internal.h, term by term. -/
+def CPoseDeterminant (r : Fin 9 → ℝ) : ℝ :=
+  r 0*(r 4*r 8-r 5*r 7) + r 1*(r 5*r 6-r 3*r 8) + r 2*(r 3*r 7-r 4*r 6)
+
+lemma c_pose_determinant_equivalence (r : Fin 9 → ℝ) :
+    CPoseDeterminant r = determinantPolynomial r := by
+  unfold CPoseDeterminant determinantPolynomial
+  ring
+
+/-- solve_converged_result's pose fact, under the hypotheses that the C
+validators state (model_quality on the joints and tip, pose_quality on the
+target): the ideal endpoint is within the returned errors of the target. -/
+theorem acceptance_converged_bounds (reduced libmS libmC : ℝ → ℝ)
+    (count : ℕ) (origins : ℕ → CPose) (kinds : ℕ → ℤ)
+    (axes : ℕ → Fin 3 → ℝ) (q : ℕ → ℝ)
+    (tip target : CPose) (position angle : ℝ)
+    (hcount : 1 ≤ count)
+    (haxis : ∀ j < count, AxisQuality (axes j))
+    (horigin : ∀ j < count, 0 < CPoseDeterminant (origins j).r)
+    (htip : 0 < CPoseDeterminant tip.r)
+    (htarget : 0 < CPoseDeterminant target.r)
+    (h : ConvergedTrace reduced libmS libmC count origins kinds axes q tip target
+      position angle) :
+    let ideal := chainCompose
+      (serialChainPrefix (fun k => idealOrigin (origins k))
+        (fun k => idealMotion (kinds k) (axes k) (q k)) count) (idealOrigin tip)
+    Real.sqrt (vectorSq (ideal.position-target.p)) ≤ position ∧
+      rotationAngle ideal.rotation (polarRotation target) ≤ angle := by
+  obtain ⟨links,actual,cr,cp,tr,chord,htrace,hcompose,hresult⟩ := h
+  exact acceptance_endpoint_bounds reduced libmS libmC count origins links kinds axes q
+    tip target actual cr cp tr chord position angle (by omega) htrace
+    (fun j hj => axis_quality_positive (axes j) (haxis j hj))
+    (fun j hj => by rw [← c_pose_determinant_equivalence]; exact horigin j hj)
+    (by rw [← c_pose_determinant_equivalence]; exact htip)
+    (by rw [← c_pose_determinant_equivalence]; exact htarget)
+    hcompose hresult
+
 end NormaAcceptanceTrace

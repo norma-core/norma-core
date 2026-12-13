@@ -7,9 +7,35 @@
 /*@ strategy solver_leaf:
       \prover("alt-ergo","z3","cvc5",20);
 */
+/* The converged-pose trace facts quantify over memory and the FK chain; goals
+ * that do not use them time out with them in context. They are dropped only
+ * after the filtered context has failed, so no goal that closes with them
+ * loses them. */
+/*@ strategy solver_untraced:
+      \tactic("Wp.clear", \incontext(h:P_fk_endpoint_trace((..))), \select(h), \children(solver_untraced)),
+      \tactic("Wp.clear", \incontext(h:P_solve_converged_trace((..))), \select(h), \children(solver_untraced)),
+      \tactic("Wp.clear", \incontext(h:P_search_traced((..))), \select(h), \children(solver_untraced)),
+      \tactic("Wp.clear", \incontext(h:P_search_trial_traced((..))), \select(h), \children(solver_untraced)),
+      \tactic("Wp.clear", \incontext(h:P_solve_trace_inputs((..))), \select(h), \children(solver_untraced)),
+      \tactic("Wp.clear", \incontext(h:P_fk_trace_inputs_match((..))), \select(h), \children(solver_untraced)),
+      \tactic("Wp.clear", \incontext(h:P_solve_model_frame((..))), \select(h), \children(solver_untraced)),
+      \tactic("Wp.clear", \incontext(h:P_pose_real_equal((..))), \select(h), \children(solver_untraced)),
+      \prover("alt-ergo","z3","cvc5",20);
+*/
+/*@ strategy solver_filtered:
+      \prover("alt-ergo","z3","cvc5",20),
+      \tactic("Wp.clear", \incontext(h:P_fk_endpoint_trace((..))), \select(h), \children(solver_untraced)),
+      \tactic("Wp.clear", \incontext(h:P_solve_converged_trace((..))), \select(h), \children(solver_untraced)),
+      \tactic("Wp.clear", \incontext(h:P_search_traced((..))), \select(h), \children(solver_untraced)),
+      \tactic("Wp.clear", \incontext(h:P_search_trial_traced((..))), \select(h), \children(solver_untraced)),
+      \tactic("Wp.clear", \incontext(h:P_solve_trace_inputs((..))), \select(h), \children(solver_untraced)),
+      \tactic("Wp.clear", \incontext(h:P_fk_trace_inputs_match((..))), \select(h), \children(solver_untraced)),
+      \tactic("Wp.clear", \incontext(h:P_solve_model_frame((..))), \select(h), \children(solver_untraced)),
+      \tactic("Wp.clear", \incontext(h:P_pose_real_equal((..))), \select(h), \children(solver_untraced));
+*/
 /*@ strategy solver_part:
       \prover("alt-ergo","z3","cvc5",3),
-      \tactic("Wp.filter", \goal(g), \children(solver_leaf)),
+      \tactic("Wp.filter", \goal(g), \children(solver_filtered)),
       solver_leaf;
 */
 /*@ strategy solver_frame:
@@ -136,6 +162,29 @@
  * so that both sides of an input frame's equivalence see the same memory; in the
  * phases that order multiplies the branches past the memory cap. */
 /*@ strategy solve_phase_finish: \prover("alt-ergo","z3","cvc5",60); */
+/* As solver_filtered, for the phases. */
+/*@ strategy solve_phase_untraced:
+      \tactic("Wp.clear", \incontext(h:P_fk_endpoint_trace((..))), \select(h), \children(solve_phase_untraced)),
+      \tactic("Wp.clear", \incontext(h:P_solve_converged_trace((..))), \select(h), \children(solve_phase_untraced)),
+      \tactic("Wp.clear", \incontext(h:P_search_traced((..))), \select(h), \children(solve_phase_untraced)),
+      \tactic("Wp.clear", \incontext(h:P_search_trial_traced((..))), \select(h), \children(solve_phase_untraced)),
+      \tactic("Wp.clear", \incontext(h:P_solve_trace_inputs((..))), \select(h), \children(solve_phase_untraced)),
+      \tactic("Wp.clear", \incontext(h:P_fk_trace_inputs_match((..))), \select(h), \children(solve_phase_untraced)),
+      \tactic("Wp.clear", \incontext(h:P_solve_model_frame((..))), \select(h), \children(solve_phase_untraced)),
+      \tactic("Wp.clear", \incontext(h:P_pose_real_equal((..))), \select(h), \children(solve_phase_untraced)),
+      \prover("alt-ergo","z3","cvc5",60);
+*/
+/*@ strategy solve_phase_filtered:
+      \prover("alt-ergo","z3","cvc5",60),
+      \tactic("Wp.clear", \incontext(h:P_fk_endpoint_trace((..))), \select(h), \children(solve_phase_untraced)),
+      \tactic("Wp.clear", \incontext(h:P_solve_converged_trace((..))), \select(h), \children(solve_phase_untraced)),
+      \tactic("Wp.clear", \incontext(h:P_search_traced((..))), \select(h), \children(solve_phase_untraced)),
+      \tactic("Wp.clear", \incontext(h:P_search_trial_traced((..))), \select(h), \children(solve_phase_untraced)),
+      \tactic("Wp.clear", \incontext(h:P_solve_trace_inputs((..))), \select(h), \children(solve_phase_untraced)),
+      \tactic("Wp.clear", \incontext(h:P_fk_trace_inputs_match((..))), \select(h), \children(solve_phase_untraced)),
+      \tactic("Wp.clear", \incontext(h:P_solve_model_frame((..))), \select(h), \children(solve_phase_untraced)),
+      \tactic("Wp.clear", \incontext(h:P_pose_real_equal((..))), \select(h), \children(solve_phase_untraced));
+*/
 /*@ strategy solve_phase_context:
       \tactic("Wp.unfold", \incontext(h:P_solve_kept((..))), \select(h), \children(solve_phase_context)),
       \tactic("Wp.unfold", \incontext(h:P_control_out_init((..))), \select(h), \children(solve_phase_context)),
@@ -161,7 +210,7 @@
       \tactic("Wp.unfold", \incontext(h:P_solve_options_init_frame((..))), \select(h), \children(solve_phase_context)),
       \tactic("Wp.unfold", \incontext(h:P_solve_int_frame((..))), \select(h), \children(solve_phase_context)),
       \prover("alt-ergo","z3","cvc5",30),
-      \tactic("Wp.filter", \children(solve_phase_finish)),
+      \tactic("Wp.filter", \children(solve_phase_filtered)),
       solve_phase_finish;
 */
 /*@ strategy solve_phase_goal:
@@ -281,7 +330,60 @@
       \prover("alt-ergo","z3","cvc5",15),
       \tactic("Wp.filter", \children(solver_leaf));
 */
-/*@ proof solve_cut_result: step_boxed; */
+/*@ proof solve_cut_result: step_boxed, evaluate_traced_q, evaluate_traced_end, evaluate_traced,
+      converged_copied_q, converged_out_q; */
+/* solve_converged's frame from the bound call to its stores is a phase
+ * frame: the callees write only the result and the bound locals. */
+/*@ proof solve_phase: converged_out_kept, evaluate_rotated_model, evaluate_errors_call, evaluate_errors_model,
+      evaluate_traced_model, evaluate_traced_ints; */
+/* A trace's inputs kept across a phase step: the model frame lemma with its
+ * operands named from the goal, its premises from the unfolded solve_kept. */
+/*@ strategy trace_inputs_apply:
+      \tactic("Wp.lemma", \goal(P_solve_trace_inputs(fb,ib,fa,ia,m,s,d)),
+        \param("lemma","solve_model_trace_inputs"), \param("P1",fb), \param("P2",ib),
+        \param("P3",fa), \param("P4",ia), \param("P5",m), \param("P6",s), \param("P7",d),
+        \children(trace_inputs_premises)),
+      solver_leaf;
+*/
+/*@ strategy trace_inputs_premises:
+      \tactic("Wp.unfold", \incontext(h:P_solve_kept((..))), \select(h),
+        \children(trace_inputs_premises)),
+      \tactic("Wp.unfold", \incontext(h:P_solve_int_frame((..))), \select(h),
+        \children(trace_inputs_premises)),
+      \tactic("Wp.split", \goal(g), \children(trace_inputs_premises)),
+      \prover("alt-ergo","z3","cvc5",20),
+      \tactic("Wp.filter", \children(solver_leaf)),
+      solver_leaf;
+*/
+/*@ proof trace_inputs_apply: converged_bound_inputs, converged_out_inputs,
+      evaluate_traced_inputs, record_trace_inputs, finish_trace_inputs, model_trace_inputs,
+      decide_taken_inputs, decide_switched_inputs, step_boxed_trace_inputs,
+      step_retry_trace_inputs, solve_mark_inputs; */
+/* A pose kept as reals across calls that write elsewhere: entrywise, with
+ * only the frame facts for that entry. */
+/*@ strategy end_frame:
+      \tactic("Wp.unfold", \ingoal(P_pose_real_equal((..))), \children(end_frame)),
+      \tactic("Wp.split", \goal(g), \children(end_frame)),
+      \prover("alt-ergo","z3","cvc5",10),
+      \tactic("Wp.filter", \children(end_frame_leaf)),
+      end_frame_leaf;
+*/
+/*@ strategy end_frame_leaf:
+      \prover("alt-ergo","z3","cvc5",30);
+*/
+/*@ proof end_frame: evaluate_traced_end, record_trace_end, finish_trace_end,
+      model_trace_end, decide_taken_end, decide_switched_end, step_boxed_trace_end,
+      step_retry_trace_end, take_model_kept, take_model_step, take_trace_end; */
+/* A read past one block copy: step the read through the copy, then the
+ * separation of the two blocks decides it. */
+/*@ strategy copy_frame:
+      \tactic("Wp.split", \goal(g), \children(copy_frame)),
+      \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,n)[q]), \select(e), \children(copy_frame)),
+      \prover("alt-ergo","z3","cvc5",10),
+      \tactic("Wp.filter", \children(end_frame_leaf)),
+      end_frame_leaf;
+*/
+/*@ proof copy_frame: converged_copy_source; */
 /*@ strategy solve_cut_long:
       \prover("alt-ergo","z3","cvc5",60),
       solve_cut_goal;
