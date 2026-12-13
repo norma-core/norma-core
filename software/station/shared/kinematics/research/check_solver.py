@@ -528,7 +528,9 @@ def solver_plan():
         timeout=60,
     )
     plan.update(
-        dict.fromkeys(("chan_factorization", "chan_step", "jacobian_numeric_rows"), factor)
+        dict.fromkeys(
+            ("chan_factorization", "chan_step", "jacobian_numeric_rows"), factor
+        )
     )
     return plan
 
