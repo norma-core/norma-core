@@ -2416,9 +2416,15 @@ static double solve_trial_entry(double q, double step, double lower, double uppe
 */
 static void solve_trial(const nc_model *m, nc_ik_workspace *w) {
     uint32_t i;
+    /* The operand ranges are proved once, before any store; the loop carries
+     * only that q and step are unchanged, which keeps each check small. */
+    /*@ assert trial_entry_ranges: \forall integer j; 0 <= j < m->count ==>
+            -1e6 <= w->q[j] <= 1e6 && -1e6 <= w->step[j] <= 1e6; */
     /*@ loop invariant 0 <= i <= m->count;
         loop invariant trial_prefix: \initialized(w->trial+(0..i-1)) &&
             control_q_limits(m,w->trial+0,i);
+        loop invariant trial_inputs_kept: \forall integer j; 0 <= j < m->count ==>
+            w->q[j] == \at(w->q[j],Pre) && w->step[j] == \at(w->step[j],Pre);
         loop assigns i,w->trial[0..m->count-1];
         loop variant m->count-i; */
     for (i = 0; i < m->count; i++) {
@@ -2443,14 +2449,30 @@ static void solve_trial(const nc_model *m, nc_ik_workspace *w) {
 */
 static void solve_take(const nc_model *m, nc_ik_workspace *w) {
     uint32_t i;
+    /* The trial values are restated against Pre so that each step only has to
+     * see past one store to q, not the loop's havoc of all of q. */
     /*@ loop invariant 0 <= i <= m->count;
+        loop invariant take_trial_kept: \forall integer j; 0 <= j < m->count ==>
+            w->trial[j] == \at(w->trial[j],Pre);
         loop invariant take_prefix: \initialized(w->q+(0..i-1)) &&
             (\forall integer j; 0 <= j < i ==> w->q[j] == w->trial[j]) &&
             control_q_limits(m,w->q+0,i);
         loop assigns i,w->q[0..m->count-1];
         loop variant m->count-i; */
-    for (i = 0; i < m->count; i++)
+    for (i = 0; i < m->count; i++) {
+        /*@ assert take_prefix_ranges: \forall integer j; 0 <= j < i ==>
+              \is_finite(w->q[j]) && m->joints[j].lower <= w->q[j] <= m->joints[j].upper; */
+        /*@ assert take_trial_limit: \is_finite(w->trial[i]) &&
+              m->joints[i].lower <= w->trial[i] <= m->joints[i].upper; */
         w->q[i] = w->trial[i];
+        /*@ assert take_stored: \initialized(&w->q[i]) && w->q[i] == w->trial[i]; */
+        /*@ assert take_prefix_kept: \forall integer j; 0 <= j < i ==>
+              w->q[j] == \at(w->q[j],LoopCurrent) && w->trial[j] == \at(w->trial[j],LoopCurrent); */
+        /*@ assert take_prefix_ranges_kept: \forall integer j; 0 <= j < i ==>
+              \is_finite(w->q[j]) && m->joints[j].lower <= w->q[j] <= m->joints[j].upper; */
+        /*@ assert take_prefix_values: \forall integer j; 0 <= j <= i ==> w->q[j] == w->trial[j]; */
+        /*@ assert take_prefix_limits: control_q_limits(m,w->q+0,i+1); */
+    }
 }
 
 /* nc_ik_solve rewrites *w and *out on every iteration while its callees read
@@ -3316,6 +3338,11 @@ static int solve_step(const nc_model *m, const nc_pose *target, const nc_ik_opti
     const int reuse = s->reuse_linearization, evaluate_current = s->evaluate_current;
     (void)out;
     if (nc_box_step_seeded(m->count, w, s->active_guess)) {
+        /* The box call's postcondition, restated so that the folded goal
+         * keeps its premise when solve_cut_result filters the state out. */
+        /*@ assert step_boxed_entries: 1 <= m->count <= 16 &&
+            \forall integer i; 0 <= i < m->count ==> \initialized(&w->step[i]) &&
+                \is_finite(w->step[i]) && w->low[i] <= w->step[i] <= w->high[i]; */
         /*@ assert step_boxed: 1 <= m->count <= 16 && search_step_boxed(w,m->count); */
         return 0;
     }
@@ -3959,7 +3986,7 @@ static inline double jacobian_axis_product(double scale, double axis) {
 */
 
 /*@ strategy writer_finish:
-    \prover("alt-ergo","z3","cvc5",20);
+    \prover("alt-ergo","z3","cvc5",60);
 */
 
 /*@ strategy writer_values_frame:
@@ -3986,8 +4013,8 @@ static inline double jacobian_axis_product(double scale, double axis) {
       \children(writer_finish));
 */
 
-/*@ proof writer_values_frame: frame_column_2_values; */
-/*@ proof writer_values_expand: stored_column_2; */
+/*@ proof writer_values_frame: frame_column_1_values,frame_column_2_values; */
+/*@ proof writer_values_expand: stored_column_1,stored_column_2; */
 /*@ proof writer_inputs_expand: frame_geometry_summary; */
 
 /*@ strategy jacobian_closure:
@@ -4342,6 +4369,11 @@ static inline void jacobian_write_column(const nc_model *m, const nc_ik_options 
       (real)o->orientation_scale == \at((real)o->orientation_scale,Pre); */
     /*@ assert frame_previous_columns: jacobian_prefix_storage_frame{Pre,Here}(w,i); */
     /*@ assert stored_column_0: geometric_column(m,o,w,i,0); */
+    /*@ assert frame_column_1_inputs: jacobian_inputs_equal{Pre,Here}(w,i); */
+    /*@ assert frame_column_1_kind: m->joints[i].kind == \at(m->joints[i].kind,Pre); */
+    /*@ assert frame_column_1_position_only: o->position_only == \at(o->position_only,Pre); */
+    /*@ assert frame_column_1_axis_finite: \is_finite(w->axes[i][1]); */
+    /*@ assert frame_column_1_values: geometric_values(m,o,w,i,1,linear1,angular1); */
     /*@ assert stored_column_1: geometric_column(m,o,w,i,1); */
     /*@ assert frame_column_2_inputs: jacobian_inputs_equal{Pre,Here}(w,i); */
     /*@ assert frame_column_2_kind: m->joints[i].kind == \at(m->joints[i].kind,Pre); */
@@ -4593,11 +4625,14 @@ static void chan_jacobian(const nc_model *m, const nc_ik_options *o, nc_ik_works
 }
 
 /*@ strategy result_frame_focus:
-    \prover("alt-ergo","z3","cvc5",3),
+    \prover("alt-ergo","z3","cvc5",9),
     \tactic("Wp.unfold", \pattern(P_control_out_init(a,b)),
             \children(result_frame_focus));
 */
-/*@ proof result_frame_focus: result_initialization; */
+/* A frame after a store to a cell that was already initialized: unfolded,
+ * the provers see the store cell by cell instead of as a whole map. */
+/*@ proof result_frame_focus: result_initialization, column_divided_frame,
+      column_multiplied_frame, column_subtracted_frame; */
 /*@ strategy system_after_unfold:
     \prover("alt-ergo","z3","cvc5",10);
 */
@@ -4822,12 +4857,21 @@ static inline int chan_factorization(nc_ik_workspace *w, uint32_t n) {
       loop variant n-i;
   */
         for (uint32_t i = k + 1; i < n; i++) {
+            /* Each call writes one cell of w; the result frame is restated
+             * after each so that no goal crosses more than one write. */
             if (!isfinite(w->h[i][k]) || !ldl_divide(w->h[i][k], pivot, &w->h[i][k]))
                 return 0;
+            /*@ assert column_divided_frame: \forall nc_ik_result *r; \valid_read{Pre}(r) &&
+                  \separated(r,w) && control_out_init{Pre}(r) ==> control_out_init(r); */
             double product = 0.0;
-            if (!isfinite(w->rhs[i]) || !ldl_multiply(w->h[i][k], w->rhs[k], &product) ||
-                !ldl_subtract(w->rhs[i], product, &w->rhs[i]))
+            if (!isfinite(w->rhs[i]) || !ldl_multiply(w->h[i][k], w->rhs[k], &product))
                 return 0;
+            /*@ assert column_multiplied_frame: \forall nc_ik_result *r; \valid_read{Pre}(r) &&
+                  \separated(r,w) && control_out_init{Pre}(r) ==> control_out_init(r); */
+            if (!ldl_subtract(w->rhs[i], product, &w->rhs[i]))
+                return 0;
+            /*@ assert column_subtracted_frame: \forall nc_ik_result *r; \valid_read{Pre}(r) &&
+                  \separated(r,w) && control_out_init{Pre}(r) ==> control_out_init(r); */
         }
         /*@
       loop invariant row_index: k+1 <= i <= n;
@@ -4973,7 +5017,7 @@ void jacobian_numeric_rows(const nc_model *m, const nc_ik_options *o,
     assigns w->jacobian[0..5][0..m->count-1],w->h[0..m->count-1][0..m->count-1],
         w->rhs[0..m->count-1],w->step[0..m->count-1];
     ensures \result == 0 || \result == 1;
-    ensures \result == 1 ==> \initialized(w->step+(0..m->count-1));
+    ensures chan_step_initialized: \result == 1 ==> \initialized(w->step+(0..m->count-1));
     ensures \result == 1 ==> (\forall integer j; 0 <= j < m->count ==> \is_finite(w->step[j]));
 
     ensures \forall nc_ik_result *r; \valid_read{Pre}(r) &&

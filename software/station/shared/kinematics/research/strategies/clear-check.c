@@ -326,8 +326,8 @@
       \tactic("Wp.unfold", \goal(g:P_clear_model_layout((..))), \select(g), \children(clear_state)),
       \tactic("Wp.unfold", \goal(g:P_clear_scene_layout((..))), \select(g), \children(clear_state_scene)),
       \tactic("Wp.unfold", \goal(g:P_clear_shape_layout((..))), \select(g), \children(clear_state)),
-      \tactic("Wp.unfold", \goal(g:IsInit_S103((..))), \select(g), \children(clear_state)),
-      \tactic("Wp.unfold", \incontext(h:IsInit_S103((..))), \select(h), \children(clear_state)),
+      \tactic("Wp.unfold", \goal(g:P_clear_out_ready((..))), \select(g), \children(clear_state)),
+      \tactic("Wp.unfold", \incontext(h:P_clear_out_ready((..))), \select(h), \children(clear_state)),
       \prover("alt-ergo","cvc5","z3",20),
       \tactic("Wp.split", \goal(g), \children(clear_state)),
       clear_default;
@@ -513,6 +513,15 @@
       clear_default;
 */
 /*@ proof clear_slow: seeds_step_scene_layout, count_scene_layout; */
+/* Each cell of the result is kept on its own; as one conjunction behind the
+ * solver's havoc the provers took 12 s. */
+/*@ strategy clear_out_fields:
+      \tactic("Wp.unfold", \goal(g:P_clear_out_ready((..))), \select(g), \children(clear_out_fields)),
+      \tactic("Wp.unfold", \incontext(h:P_clear_out_ready((..))), \select(h), \children(clear_out_fields)),
+      \tactic("Wp.split", \goal(g), \children(clear_out_fields)),
+      \prover("alt-ergo","cvc5","z3",20);
+*/
+/*@ proof clear_out_fields: seeds_before_out, seeds_step_out; */
 /*@ proof clear_state: count_layout, seeds_result, rejected_result, count_result; */
 /*@ strategy clear_long:
       \prover("alt-ergo","z3","cvc5",30),

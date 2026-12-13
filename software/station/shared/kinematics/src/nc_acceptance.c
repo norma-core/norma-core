@@ -1093,13 +1093,23 @@ static void acceptance_budget(const nc_model *model, const double q[NC_IK_MAX_DO
                                        \at(chain,LoopCurrent),chain); */
         /*@ ghost AcceptanceAfterOrigin: ; */
         if (model->joints[i].kind == NC_PRISMATIC) {
-            /* Normalized axis component error <= 4e-15, plus rounded q*axis. */
-            extend_budget(&chain, 0.0,
-                          nc_upper_mul(1.42108547152020037174224853515625e-14, fabs(q[i])),
-                          fabs(q[i]));
+            /* Normalized axis component error <= 4e-15, plus rounded q*axis.
+             * The named product is the witness of the motion trace below. */
+            const double moved = nc_upper_mul(1.42108547152020037174224853515625e-14, fabs(q[i]));
+            /*@ assert acceptance_motion_witness:
+                  (1/70368744177664.0)*\abs((real)q[i])+1e-301 <= moved; */
+            extend_budget(&chain, 0.0, moved, fabs(q[i]));
+            /*@ assert acceptance_motion_step:
+                  budget_trace_step(\at(chain,AcceptanceAfterOrigin),0,moved,\abs((real)q[i]),chain); */
+            /*@ assert acceptance_motion_prismatic:
+                  budget_trace_motion(model->joints[i].kind,(real)q[i],
+                                      \at(chain,AcceptanceAfterOrigin),chain); */
         } else {
             /* Rodrigues, normalized axis, libm and IEEE operation errors. */
             extend_budget(&chain, 9.094947017729282379150390625e-13, 0.0, 0.0);
+            /*@ assert acceptance_motion_revolute:
+                  budget_trace_motion(model->joints[i].kind,(real)q[i],
+                                      \at(chain,AcceptanceAfterOrigin),chain); */
         }
         /*@ assert acceptance_motion_trace:
               budget_trace_motion(model->joints[i].kind,(real)q[i],

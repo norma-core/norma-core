@@ -67,14 +67,15 @@
 /* Trace properties retain their witnesses; numerical goals discard the
  * unrelated inductive relation before invoking arithmetic provers. */
 /*@ proof budget_trace_focus: geometry_chain_trace,geometry_motion_trace,geometry_chain_extended,geometry_complete_trace,geometry_budget_trace,
-      budget_chain_trace,acceptance_motion_trace,acceptance_chain_extended,acceptance_complete_trace,budget_complete_trace; */
+      budget_chain_trace,acceptance_motion_trace,acceptance_chain_extended,acceptance_complete_trace,budget_complete_trace,
+      acceptance_motion_step,acceptance_motion_prismatic,acceptance_motion_revolute; */
 /*@ strategy budget_geometry_numeric:
       \tactic("Wp.clear", \incontext(P_budget_trace_step((..))), \children(budget_geometry_numeric)),
       \tactic("Wp.clear", \incontext(P_budget_trace_chain((..))), \children(budget_geometry_numeric)),
       \tactic("Wp.clear", \incontext(P_budget_trace_origin((..))), \children(budget_geometry_numeric)),
       \tactic("Wp.clear", \incontext(P_budget_trace_motion((..))), \children(budget_geometry_numeric)),
       \tactic("Wp.clear", \incontext(P_budget_trace_complete((..))), \children(budget_geometry_numeric)),
-      \prover("alt-ergo","z3","cvc5",5),
+      \prover("alt-ergo","z3","cvc5",15),
       \tactic("Wp.unfold", \incontext(P_acceptance_pose_domain((..))), \children(budget_geometry_numeric)),
       \tactic("Wp.filter", \children(geometry_provers)),
       \prover("alt-ergo","z3","cvc5",8);

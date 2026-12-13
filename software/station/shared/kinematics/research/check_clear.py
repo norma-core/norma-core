@@ -209,8 +209,24 @@ def main():
     build = args.build.resolve()
     build.mkdir(parents=True)
     clear = CORE / "src/nc_clear.c"
+    # nc_motion.c's lemmas are proved by check_motion.py and the lemma gates,
+    # and nothing here needs them. As hypotheses they reach every goal, and
+    # their real-arithmetic bounds slowed unrelated projection goals past
+    # their budget, so here they are only checked.
+    motion = CORE / "src/nc_motion.c"
+    scoped_motion = build / "nc_motion.c"
+    scoped_motion.write_text(
+        re.sub(
+            r"(?m)^([ \t]*(?:/\*@\s*)?)(?:check\s+)?lemma\s+(\w+)",
+            r"\1check lemma \2",
+            motion.read_text(),
+        )
+    )
     # A lemma sees only earlier lemmas, and nc_clear.c uses those of nc_collision.c.
-    sources = [*sorted(set((CORE / "src").glob("*.c")) - {clear}), clear]
+    sources = [
+        scoped_motion if path == motion else path
+        for path in [*sorted(set((CORE / "src").glob("*.c")) - {clear}), clear]
+    ]
     text = clear.read_text()
     if re.search(r"\b(axiom|admit)\b", text):
         raise ValueError("Unexpected assumption in nc_clear.c")
@@ -218,6 +234,7 @@ def main():
     inputs = [
         Path(__file__).resolve(),
         *sources,
+        motion,
         *sorted((CORE / "src").glob("*.h")),
         *sorted((CORE / "include").glob("*.h")),
         *sorted((HERE / "strategies").glob("*.c")),
