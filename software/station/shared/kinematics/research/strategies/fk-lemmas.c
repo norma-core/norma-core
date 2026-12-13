@@ -21,7 +21,7 @@
 /*@ strategy lemma_motion_values:
       \tactic("Wp.unfold", \incontext(P_fk_trace_equal((..))), \children(lemma_motion_values)),
       \tactic("Wp.split", \goal(g), \children(lemma_motion_values)),
-      lemma_smt;
+      \prover("alt-ergo","z3","cvc5","gappa",150);
 */
 /*@ proof lemma_values: trace_composition_projection, trace_pose_numeric_frame,
       trace_axis_pose_frame, trace_motion_projection, trace_revolute_projection; */

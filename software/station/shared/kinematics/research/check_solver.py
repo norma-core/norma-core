@@ -77,7 +77,8 @@ EXTERNAL = {
     "round",
 }
 SOLVER = ("solver.c", "solver_frame")
-SMT = fk.Recipe(provers="alt-ergo,z3,cvc5", timeout=20)
+# The slowest goal took 13.6 s on a loaded machine; 45 s keeps 3x headroom.
+SMT = fk.Recipe(provers="alt-ergo,z3,cvc5", timeout=45)
 CONVERGED = (
     "fk_model_kind_initialized",
     "fk_model_origin_initialized",
@@ -455,9 +456,9 @@ def solver_plan():
     # nc_pose_error_bound and its helpers; acceptance-trace.c routes named
     # properties to their own strategies with proof bindings. Gappa exceeds
     # the memory cap once any acceptance lemma is a hypothesis, so only the
-    # helpers, which need none, get it.
+    # helpers, which need none, get it. Slowest helper goal: 5.7 s.
     helper = fk.Recipe(
-        ("acceptance-trace.c", "acceptance_caller"), provers=fk.SMT, timeout=10
+        ("acceptance-trace.c", "acceptance_caller"), provers=fk.SMT, timeout=20
     )
     plan.update(dict.fromkeys(CLOSURE, helper))
     plan["nc_upper_norm"] = replace(helper, timeout=30)
@@ -480,21 +481,23 @@ def solver_plan():
     plan["acceptance_budget"] = fk.Recipe(
         ("budget-trace.c", "budget_geometry_numeric"), depth=128, active=fk.GEOMETRY
     )
+    # Slowest goal: 12.5 s on a loaded machine.
     plan["rotation_error"] = fk.Recipe(
-        ("rotation-search.c", "search_complete"), provers=fk.SMT, timeout=20
+        ("rotation-search.c", "search_complete"), provers=fk.SMT, timeout=45
     )
     # Every one of these closes without a strategy or a lemma; the slowest
     # goal took 11 s, so 60 s leaves room for a loaded machine.
     plan.update(dict.fromkeys(HELPERS, fk.Recipe(provers=fk.SMT, timeout=60)))
     # Its cross-product frames follow from the staged jacobian-frames lemmas;
-    # the slowest goal took 11 s under the strategy's 20 s prover.
+    # the slowest goal took 16.2 s on a loaded machine under the strategy's
+    # 60 s prover.
     plan["jacobian_store_column"] = fk.Recipe(
         ("jacobian-column.c", "jacobian_column_default"),
         provers="qed,tip",
         timeout=20,
         active=("jacobian_budget_frame", "jacobian_cross_frame"),
     )
-    # Slowest goal: frame_column_1_values, 11.6 s under writer_finish's 20 s.
+    # Slowest goal: frame_column_1_values, 11.6 s under writer_finish's 60 s.
     plan["jacobian_write_column"] = replace(
         plan["jacobian_store_column"],
         active=(
@@ -599,6 +602,20 @@ CONTROLS = {
         "nc_solver.c",
         "w->rhs[i] += w->jacobian[k][i] * w->error[k] * (k < 3 ? 1.0 : scale);",
         "w->rhs[i] += w->jacobian[k][i] * w->error[k] * (k < 3 ? scale : 1.0);",
+    ),
+    "step_box_unchecked": (
+        "solve_step",
+        "step_boxed_entries",
+        "nc_solver.c",
+        "if (nc_box_step_seeded(m->count, w, s->active_guess)) {",
+        "if (nc_box_step_seeded(m->count, w, s->active_guess) || damping < 1e-6) {",
+    ),
+    "motion_witness_halved": (
+        "acceptance_budget",
+        "acceptance_motion_witness",
+        "nc_acceptance.c",
+        "                nc_upper_mul(1.42108547152020037174224853515625e-14, fabs(q[i]));",
+        "                nc_upper_mul(7.105427357601001858711242675781250e-15, fabs(q[i]));",
     ),
 }
 

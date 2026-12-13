@@ -1,3 +1,7 @@
+/* Prover budgets in this file keep about three times the slowest closing time
+ * seen while the machine was loaded; goals that sat near a smaller budget
+ * missed under load. */
+
 /* Solver frames: unfold the LDL, box, search, limit and pose predicates in the goal and hypotheses, split the
  * conjunction, split reads over writes, and give each part to the solvers without unrelated hypotheses. */
 /*@ strategy solver_leaf:
@@ -9,7 +13,7 @@
       solver_leaf;
 */
 /*@ strategy solver_frame:
-      \prover("alt-ergo","z3","cvc5",3),
+      \prover("alt-ergo","z3","cvc5",9),
       \tactic("Wp.unfold", \ingoal(P_solve_state_ok((..))), \children(solver_frame)),
       \tactic("Wp.unfold", \ingoal(P_solve_modelled((..))), \children(solver_frame)),
       \tactic("Wp.unfold", \ingoal(P_solve_cost_valid((..))), \children(solver_frame)),
@@ -81,7 +85,7 @@
       \tactic("Wp.unfold", \incontext(h:P_search_hessian_bounded((..))), \select(h), \children(solver_frame)),
       \tactic("Wp.unfold", \incontext(h:P_search_diagonal_bounded((..))), \select(h), \children(solver_frame)),
       \tactic("Wp.split", \goal(g), \children(solver_frame)),
-      \prover("alt-ergo","z3","cvc5",15),
+      \prover("alt-ergo","z3","cvc5",45),
       \tactic("Wp.array", \ingoal(e:memory[index[value]][other]), \select(e), \children(solver_frame)),
       \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,n)[q]), \select(e), \children(solver_frame)),
       solver_part;
@@ -131,7 +135,7 @@
  * the context before the provers. The wrappers step the read before the split,
  * so that both sides of an input frame's equivalence see the same memory; in the
  * phases that order multiplies the branches past the memory cap. */
-/*@ strategy solve_phase_finish: \prover("alt-ergo","z3","cvc5",20); */
+/*@ strategy solve_phase_finish: \prover("alt-ergo","z3","cvc5",60); */
 /*@ strategy solve_phase_context:
       \tactic("Wp.unfold", \incontext(h:P_solve_kept((..))), \select(h), \children(solve_phase_context)),
       \tactic("Wp.unfold", \incontext(h:P_control_out_init((..))), \select(h), \children(solve_phase_context)),
@@ -156,7 +160,7 @@
       \tactic("Wp.unfold", \incontext(h:P_solve_pose_init_frame((..))), \select(h), \children(solve_phase_context)),
       \tactic("Wp.unfold", \incontext(h:P_solve_options_init_frame((..))), \select(h), \children(solve_phase_context)),
       \tactic("Wp.unfold", \incontext(h:P_solve_int_frame((..))), \select(h), \children(solve_phase_context)),
-      \prover("alt-ergo","z3","cvc5",10),
+      \prover("alt-ergo","z3","cvc5",30),
       \tactic("Wp.filter", \children(solve_phase_finish)),
       solve_phase_finish;
 */
@@ -186,7 +190,7 @@
       \tactic("Wp.unfold", \ingoal(P_solve_int_frame((..))), \children(solve_phase_goal)),
       \tactic("Wp.split", \goal(g), \children(solve_phase_goal)),
       \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,n)[q]), \select(e), \children(solve_phase_goal)),
-      \prover("alt-ergo","z3","cvc5",5),
+      \prover("alt-ergo","z3","cvc5",15),
       solve_phase_context;
 */
 /*@ strategy solve_wrap_goal:
@@ -215,15 +219,15 @@
       \tactic("Wp.unfold", \ingoal(P_solve_int_frame((..))), \children(solve_wrap_goal)),
       \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,n)[q]), \select(e), \children(solve_wrap_goal)),
       \tactic("Wp.split", \goal(g), \children(solve_wrap_goal)),
-      \prover("alt-ergo","z3","cvc5",5),
+      \prover("alt-ergo","z3","cvc5",15),
       solve_phase_context;
 */
 /*@ strategy solve_phase:
-      \prover("alt-ergo","z3","cvc5",5),
+      \prover("alt-ergo","z3","cvc5",15),
       solve_phase_goal;
 */
 /*@ strategy solve_wrap:
-      \prover("alt-ergo","z3","cvc5",5),
+      \prover("alt-ergo","z3","cvc5",15),
       solve_wrap_goal;
 */
 
@@ -231,7 +235,7 @@
  * that read first would orphan it from the callee's postcondition, so the
  * filtered context gets a try before the step. */
 /*@ strategy solve_cut_try:
-      \prover("alt-ergo","z3","cvc5",10),
+      \prover("alt-ergo","z3","cvc5",30),
       \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,n)[q]), \select(e), \children(solve_cut_goal)),
       solve_phase_context;
 */
@@ -262,13 +266,22 @@
       \tactic("Wp.split", \goal(g), \children(solve_cut_goal)),
       \tactic("Wp.filter", \children(solve_cut_try)),
       \tactic("Wp.havoc", \ingoal(e:memcpy(m,a,u,a,n)[q]), \select(e), \children(solve_cut_goal)),
-      \prover("alt-ergo","z3","cvc5",5),
+      \prover("alt-ergo","z3","cvc5",15),
       solve_phase_context;
 */
 /*@ strategy solve_cut:
-      \prover("alt-ergo","z3","cvc5",5),
+      \prover("alt-ergo","z3","cvc5",15),
       solve_cut_goal;
 */
+/* The boxed step is the box call's postcondition, restated in the source
+ * before it is folded. With the phase's whole state in context Alt-Ergo
+ * needs about 2 s and has once given up; without the unrelated hypotheses
+ * Z3 closes it at once. */
+/*@ strategy solve_cut_result:
+      \prover("alt-ergo","z3","cvc5",15),
+      \tactic("Wp.filter", \children(solver_leaf));
+*/
+/*@ proof solve_cut_result: step_boxed; */
 /*@ strategy solve_cut_long:
       \prover("alt-ergo","z3","cvc5",60),
       solve_cut_goal;

@@ -6,7 +6,7 @@
 /*@ strategy acceptance_frame_filtered:
       \tactic("Wp.unfold", \ingoal(P_fk_pose_numeric_equal((..))), \children(acceptance_frame_filtered)),
       \tactic("Wp.split", \goal(g), \children(acceptance_frame_provers)),
-      \prover("alt-ergo","z3","cvc5",5);
+      \prover("alt-ergo","z3","cvc5",15);
 */
 /*@ strategy acceptance_frame_finish:
       \prover("alt-ergo","z3",2),
@@ -20,7 +20,7 @@
       \prover("alt-ergo","z3","cvc5",5);
 */
 /*@ strategy acceptance_caller:
-      \prover("alt-ergo","z3","cvc5",5),
+      \prover("alt-ergo","z3","cvc5",15),
       \tactic("Wp.unfold", \ingoal(P_fk_pose_numeric_equal((..))), \children(acceptance_frame_finish)),
       \tactic("Wp.unfold", \ingoal(L_acceptance_position_l1((..))), \children(acceptance_frame_provers)),
       \tactic("Wp.unfold", \ingoal(L_acceptance_position_square((..))), \children(acceptance_frame_provers)),
@@ -77,7 +77,7 @@
 
 /*@ strategy acceptance_scalar:
       \tactic("Wp.filter", \children(acceptance_plain_filtered)),
-      \prover("alt-ergo","z3","cvc5",5);
+      \prover("alt-ergo","z3","cvc5",15);
 */
 /*@ proof acceptance_scalar: position_subtraction_bound,row_subtraction_bound,rotation_subtraction_bound; */
 
