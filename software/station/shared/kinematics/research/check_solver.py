@@ -614,8 +614,8 @@ CONTROLS = {
         "acceptance_budget",
         "acceptance_motion_witness",
         "nc_acceptance.c",
-        "                nc_upper_mul(1.42108547152020037174224853515625e-14, fabs(q[i]));",
-        "                nc_upper_mul(7.105427357601001858711242675781250e-15, fabs(q[i]));",
+        "moved = nc_upper_mul(1.42108547152020037174224853515625e-14, fabs(q[i]));",
+        "moved = nc_upper_mul(7.105427357601001858711242675781250e-15, fabs(q[i]));",
     ),
 }
 
