@@ -1095,8 +1095,7 @@ static void acceptance_budget(const nc_model *model, const double q[NC_IK_MAX_DO
         if (model->joints[i].kind == NC_PRISMATIC) {
             /* Normalized axis component error <= 4e-15, plus rounded q*axis.
              * The named product is the witness of the motion trace below. */
-            const double moved =
-                nc_upper_mul(1.42108547152020037174224853515625e-14, fabs(q[i]));
+            const double moved = nc_upper_mul(1.42108547152020037174224853515625e-14, fabs(q[i]));
             /*@ assert acceptance_motion_witness:
                   (1/70368744177664.0)*\abs((real)q[i])+1e-301 <= moved; */
             extend_budget(&chain, 0.0, moved, fabs(q[i]));
