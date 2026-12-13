@@ -139,6 +139,7 @@ static void sample_path(uint32_t count, const double *start, const double *goal,
     terminates \true; exits \false; assigns \nothing;
     ensures still: \result == 0 ==> \forall integer j; pair->low->link < j <= pair->high->link ==>
       (real)start[j] == goal[j];
+    ensures moved: \result != 0 ==> pair->low->link < pair->high->link;
 */
 /* Only the joints between the two links move the shapes relative to each other. */
 static int moves(const pair_motion *pair, const double *start, const double *goal) {
@@ -175,7 +176,7 @@ static int moves(const pair_motion *pair, const double *start, const double *goa
       \separated(&pair->high->local, &__fc_errno);
     terminates \true; exits \false;
     assigns pair->rate, pair->drift;
-    ensures travel_bounds: \is_finite(pair->rate) && 0 <= pair->rate <= 4e15 &&
+    ensures travel_bounds: \is_finite(pair->rate) && 1e-301 <= pair->rate <= 4e15 &&
       \is_finite(pair->drift) && 0 <= pair->drift <= 2;
     ensures travel_traced: \exists real seed, n, reach;
       travel_norm(pair->high->local.p[0],pair->high->local.p[1],pair->high->local.p[2],n) &&
@@ -196,6 +197,7 @@ static void bound_travel(const nc_model *m, const double *start, const double *g
           0 <= reach <= 1e7+5e6*(pair->high->link-j) &&
           \is_finite(rate) && 0 <= rate <= 2e14*(pair->high->link-j) &&
           \is_finite(drift) && 0 <= drift <= 0.1*(pair->high->link-j);
+        loop invariant travel_moving: j < pair->high->link ==> 1e-301 <= rate;
         loop invariant travel_loop: travel_trace{Pre}((nc_model*)m,(double*)start,(double*)goal,
           pair->high->link+1,seed,j+1,reach,rate,drift);
         loop assigns j, reach, rate, drift;
@@ -1039,9 +1041,9 @@ static void copy_start(search_state *s)
 
 /* Search for a direction with a large gap, starting from the given one. A poor result costs
  * time or blocks the motion, but cannot make it clear: pair_gap measures the gap again. */
-/*@ requires motion_placed((placed_shape*)a);
-    requires motion_placed((placed_shape*)b);
-    requires \valid(direction+(0..2)) && motion_direction(direction,64) &&
+/*@ requires find_first: motion_placed((placed_shape*)a);
+    requires find_second: motion_placed((placed_shape*)b);
+    requires find_buffer: \valid(direction+(0..2)) && motion_direction(direction,64) &&
       motion_output((placed_shape*)a,direction) && motion_output((placed_shape*)b,direction);
     terminates \true; exits \false;
     assigns direction[0..2];
@@ -1458,7 +1460,7 @@ static void least_overlap(const placed_shape *low, const placed_shape *high, dou
     requires \is_finite(sum) && -1e11 <= sum <= 1e11;
     requires \is_finite(norm) && 0 <= norm <= 1e4;
     requires \is_finite(s) && 0 <= s <= 1;
-    requires \is_finite(step) && -1e300 <= step <= 1e300;
+    requires \is_finite(step) && -1e305 <= step <= 1e305;
     requires \is_finite(limit);
     terminates \true; exits \false; assigns \nothing;
     ensures \is_finite(\result) && s <= \result <= 1;
@@ -1470,7 +1472,7 @@ static void least_overlap(const placed_shape *low, const placed_shape *high, dou
 static double certified_end(const pair_motion *pair, double sum, double norm, double s, double step,
                             double limit) {
     /*@ loop invariant 0 <= i <= MAX_HALVINGS+1;
-        loop invariant \is_finite(step) && -1e300 <= step <= 1e300;
+        loop invariant \is_finite(step) && -1e305 <= step <= 1e305;
         loop assigns i, step;
         loop variant MAX_HALVINGS+1-i;
     */
@@ -1537,9 +1539,65 @@ typedef struct motion_sample {
         budget_value_complete(m,v,s->link+1,&s->local,rotation,position));
 */
 
+/* Copied from research/strategies/motion-sample-experiment.c with the definitions above: the
+ * value of a sample read from the workspace and the q array that nc_fk was given. */
+/*@
+    predicate sample_model_kept{A,B}(nc_model *m) =
+      \forall integer j; 0 <= j < \at(m->count,B) ==>
+        fk_trace_equal(\at(m->joints[j].origin,A),\at(m->joints[j].origin,B)) &&
+        (\forall integer i; 0 <= i < 3 ==>
+          \at((real)m->joints[j].axis[i],B) == \at((real)m->joints[j].axis[i],A));
+    predicate motion_fk_kept{A,B}(nc_ik_workspace *w) =
+      (\forall double *p; \separated(p,w) ==> (\at(\is_finite(*p),A) <==> \at(\is_finite(*p),B)) &&
+        \at((real)*p,A) == \at((real)*p,B)) &&
+      (\forall char *p; \separated(p,w) ==> (\initialized{A}(p) <==> \initialized{B}(p)));
+*/
+
+/*@ axiomatic SampleValue {
+    lemma sample_origin_kept{A,B}: \forall nc_model *m, nc_ik_workspace *w, integer j;
+      \separated(m,w) && motion_fk_kept{A,B}(w) && 0 <= j < 16 ==>
+      fk_trace_equal(\at(m->joints[j].origin,A),\at(m->joints[j].origin,B));
+    lemma sample_axis_kept{A,B}: \forall nc_model *m, nc_ik_workspace *w, integer j,i;
+      \separated(m,w) && motion_fk_kept{A,B}(w) && 0 <= j < 16 && 0 <= i < 3 ==>
+      \at((real)m->joints[j].axis[i],A) == \at((real)m->joints[j].axis[i],B);
+    }
+*/
+
+/*@
+    predicate budget_value_inputs{A,B}(nc_model *model, double *q, motion_sample v) =
+      \at(model->count,A) == \at(model->count,B) &&
+      (\forall integer k; 0 <= k < \at(model->count,A) && k < 16 ==>
+         \at(model->joints[k].kind,A) == \at(model->joints[k].kind,B) &&
+         \at((real)q[k],A) == (real)v.q[k]) &&
+      (\forall integer k; 0 <= k < \at(model->count,A) && k < 16 ==>
+         \forall pose_budget before,after;
+           budget_trace_origin{A}(\at(&model->joints[k].origin,A),before,after) ==>
+           budget_trace_origin{B}(\at(&model->joints[k].origin,B),before,after));
+    predicate budget_value_matches{A,B}(nc_model *model, double *q, motion_sample v, integer n) =
+      \forall pose_budget last;
+        budget_trace_chain{A}(model,q,n,last) ==> budget_value_chain{B}(model,v,n,last);
+*/
+
+/*@ axiomatic SampleBudget {
+    lemma budget_value_capture{A,B}: \forall nc_model *model, double *q, motion_sample v,
+        integer n;
+      0 <= n <= 16 && budget_value_inputs{A,B}(model,q,v) ==>
+      budget_value_matches{A,B}(model,q,v,n);
+    lemma budget_value_complete_capture{A,B}: \forall nc_model *model, double *q,
+        motion_sample v, integer n, nc_pose *local, real rotation,position;
+      0 <= n <= 16 && budget_value_inputs{A,B}(model,q,v) &&
+      fk_pose_numeric_equal{A,B}(local) &&
+      budget_trace_complete{A}(model,q,n,local,rotation,position) ==>
+      budget_value_complete{B}(model,v,n,local,rotation,position);
+    }
+*/
+
 /*@ predicate motion_anchor_bound{L}(double *start, double *goal, motion_sample v, real anchor,
                                      integer j) =
       \abs(path_point(start[j],goal[j],anchor)-v.q[j]) <= path_slack(start[j],goal[j]);
+    predicate motion_anchors{L}(double *start, double *goal, motion_sample v, real anchor,
+                                integer n) =
+      \forall integer j; 0 <= j < n ==> motion_anchor_bound(start,goal,v,anchor,j);
     predicate motion_interval_at{L}(nc_model *m, double *start, double *goal, nc_shape *low,
         nc_shape *high, real depth, real left, real right, motion_sample v, real anchor,
         nc_pose tl, nc_pose th, real rl, real pl, real rh, real ph, real dx, real dy, real dz,
@@ -1609,8 +1667,9 @@ typedef struct motion_sample {
       motion_value_kept{A,B}(\at(&s->half_extents[0],A)) &&
       motion_value_kept{A,B}(\at(&s->half_extents[1],A)) &&
       motion_value_kept{A,B}(\at(&s->half_extents[2],A)) &&
-      (\forall integer j, i; 0 <= j < \at(s->mesh.vertex_count,A) && 0 <= i < 3 ==>
-        motion_value_kept{A,B}(\at((double*)s->mesh.vertices[j]+i,A)));
+      (\at(s->kind,A) == NC_CONVEX ==>
+        \forall integer j, i; 0 <= j < \at(s->mesh.vertex_count,A) && 0 <= i < 3 ==>
+          motion_value_kept{A,B}(\at((double*)s->mesh.vertices[j]+i,A)));
     predicate motion_path_kept{A,B}(double *start, double *goal) =
       \forall integer j; 0 <= j < 16 ==>
         motion_value_kept{A,B}(start+j) && motion_value_kept{A,B}(goal+j);
@@ -1658,6 +1717,197 @@ typedef struct motion_sample {
     lemma motion_compose_kept{A,B}: \forall nc_pose *p, nc_pose x, t;
       fk_pose_numeric_equal{A,B}(p) && fk_trace_compose(x,\at(*p,A),t) ==>
       fk_trace_compose(x,\at(*p,B),t);
+    predicate motion_path_sampled{L}(double *start, double *goal, double *q, real s, integer n) =
+      \forall integer j; 0 <= j < n ==>
+        \abs(path_point(start[j],goal[j],s)-q[j]) <= path_slack(start[j],goal[j]);
+    predicate motion_sample_ends_kept{A,B}(double *start, double *goal, double *q, integer n) =
+      \forall integer j; 0 <= j < n ==>
+        \at((real)start[j],A) == \at((real)start[j],B) &&
+        \at((real)goal[j],A) == \at((real)goal[j],B) && \at((real)q[j],A) == \at((real)q[j],B);
+    lemma motion_path_sampled_kept{A,B}: \forall double *start, *goal, *q, real s, t, integer n;
+      motion_path_sampled{A}(start,goal,q,s,n) && motion_sample_ends_kept{A,B}(start,goal,q,n) &&
+      s == t ==> motion_path_sampled{B}(start,goal,q,t,n);
+    predicate motion_fk_apart(nc_ik_workspace *w, double *p) =
+      \forall integer j; 0 <= j < 16 ==>
+        \separated(w->links+(0..15),p+j) &&
+        \separated(&w->end,p+j) &&
+        \separated(((double *)w->axes)+(0..47),p+j) &&
+        \separated(((double *)w->origins)+(0..47),p+j);
+    lemma motion_fk_apart_cells: \forall nc_ik_workspace *w, double *p;
+      \separated(p+(0..15),w) ==> motion_fk_apart(w,p);
+    predicate motion_out_apart(nc_motion_result *out, double *p) =
+      \forall integer j; 0 <= j < 16 ==> \separated(&out->fraction,p+j) &&
+        \separated(&out->release,p+j);
+    lemma motion_out_apart_cells: \forall nc_motion_result *out, double *p;
+      \separated(out,p+(0..15)) ==> motion_out_apart(out,p);
+    predicate motion_model_ready{L}(nc_model *m) =
+      \initialized(&m->tip) && \forall integer i; 0 <= i < m->count ==> \initialized(&m->joints[i]);
+    predicate motion_pose_cells{L}(nc_pose *p) =
+      (\forall integer k; 0 <= k < 9 ==> \initialized(&p->r[k])) &&
+      (\forall integer k; 0 <= k < 3 ==> \initialized(&p->p[k]));
+    predicate motion_joint_cells{L}(nc_joint *j) =
+      motion_pose_cells(&j->origin) &&
+      (\forall integer k; 0 <= k < 3 ==> \initialized(&j->axis[k])) &&
+      \initialized(&j->lower) && \initialized(&j->upper) && \initialized(&j->kind);
+    predicate motion_model_cells{L}(nc_model *m) =
+      motion_pose_cells(&m->tip) &&
+      (\forall integer i, k; 0 <= i < m->count && 0 <= k < 9 ==>
+        \initialized(&m->joints[i].origin.r[k])) &&
+      (\forall integer i, k; 0 <= i < m->count && 0 <= k < 3 ==>
+        \initialized(&m->joints[i].origin.p[k])) &&
+      (\forall integer i, k; 0 <= i < m->count && 0 <= k < 3 ==>
+        \initialized(&m->joints[i].axis[k])) &&
+      (\forall integer i; 0 <= i < m->count ==> \initialized(&m->joints[i].lower)) &&
+      (\forall integer i; 0 <= i < m->count ==> \initialized(&m->joints[i].upper)) &&
+      (\forall integer i; 0 <= i < m->count ==> \initialized(&m->joints[i].kind));
+    lemma motion_pose_cells_init{L}: \forall nc_pose *p;
+      \initialized(p) <==> motion_pose_cells(p);
+    lemma motion_joint_cells_init{L}: \forall nc_joint *j;
+      \initialized(j) <==> motion_joint_cells(j);
+    lemma motion_model_ready_joint{L}: \forall nc_model *m, integer i;
+      motion_model_ready(m) && 0 <= i < m->count ==> motion_joint_cells(&m->joints[i]);
+    lemma motion_model_ready_cells{L}: \forall nc_model *m;
+      motion_model_ready(m) ==> motion_model_cells(m);
+    lemma motion_model_cells_joint{L}: \forall nc_model *m, integer i;
+      motion_model_cells(m) && 0 <= i < m->count ==> motion_joint_cells(&m->joints[i]);
+    lemma motion_model_cells_ready{L}: \forall nc_model *m;
+      motion_model_cells(m) ==> motion_model_ready(m);
+    predicate motion_model_apart(nc_model *m, nc_ik_workspace *w, nc_motion_result *out) =
+      (\forall integer i; 0 <= i < 16 ==> \separated(&m->joints[i],w) &&
+        \separated(&m->joints[i],w->links+(0..15)) && \separated(&m->joints[i],&w->end) &&
+        \separated(&m->joints[i],((double *)w->axes)+(0..47)) &&
+        \separated(&m->joints[i],((double *)w->origins)+(0..47)) &&
+        \separated(&m->joints[i],&out->fraction) && \separated(&m->joints[i],&out->samples) &&
+        \separated(&m->joints[i],&out->contacts) && \separated(&m->joints[i],&out->release)) &&
+      \separated(&m->tip,w) && \separated(&m->tip,w->links+(0..15)) &&
+      \separated(&m->tip,&w->end) && \separated(&m->tip,((double *)w->axes)+(0..47)) &&
+      \separated(&m->tip,((double *)w->origins)+(0..47)) &&
+      \separated(&m->tip,&out->fraction) && \separated(&m->tip,&out->samples) &&
+      \separated(&m->tip,&out->contacts) && \separated(&m->tip,&out->release) &&
+      \separated(&m->count,w) && \separated(&m->count,&out->fraction) &&
+      \separated(&m->count,&out->samples) && \separated(&m->count,&out->contacts) &&
+      \separated(&m->count,&out->release);
+    predicate motion_model_fk_apart(nc_model *m, nc_ik_workspace *w) =
+      (\forall integer j, k; 0 <= j < 16 && 0 <= k < 9 ==>
+        \separated(w->links+(0..15),&m->joints[j].origin.r[k]) && \separated(&w->end,&m->joints[j].origin.r[k]) &&
+          \separated(((double *)w->axes)+(0..47),&m->joints[j].origin.r[k]) &&
+          \separated(((double *)w->origins)+(0..47),&m->joints[j].origin.r[k])) &&
+      (\forall integer j, k; 0 <= j < 16 && 0 <= k < 3 ==>
+        \separated(w->links+(0..15),&m->joints[j].origin.p[k]) && \separated(&w->end,&m->joints[j].origin.p[k]) &&
+          \separated(((double *)w->axes)+(0..47),&m->joints[j].origin.p[k]) &&
+          \separated(((double *)w->origins)+(0..47),&m->joints[j].origin.p[k])) &&
+      (\forall integer j, k; 0 <= j < 16 && 0 <= k < 3 ==>
+        \separated(w->links+(0..15),&m->joints[j].axis[k]) && \separated(&w->end,&m->joints[j].axis[k]) &&
+          \separated(((double *)w->axes)+(0..47),&m->joints[j].axis[k]) &&
+          \separated(((double *)w->origins)+(0..47),&m->joints[j].axis[k]));
+    lemma motion_model_fk_apart_cells: \forall nc_model *m, nc_ik_workspace *w;
+      (\forall integer i; 0 <= i < 16 ==> \separated(&m->joints[i],w)) ==>
+      motion_model_fk_apart(m,w);
+    predicate motion_shape_fields_fk_apart(nc_shape *s, nc_ik_workspace *w) =
+      (\forall integer k; 0 <= k < 9 ==>
+        \separated(w->links+(0..15),&s->local.r[k]) && \separated(&w->end,&s->local.r[k]) &&
+          \separated(((double *)w->axes)+(0..47),&s->local.r[k]) &&
+          \separated(((double *)w->origins)+(0..47),&s->local.r[k])) &&
+      (\forall integer k; 0 <= k < 3 ==>
+        \separated(w->links+(0..15),&s->local.p[k]) && \separated(&w->end,&s->local.p[k]) &&
+          \separated(((double *)w->axes)+(0..47),&s->local.p[k]) &&
+          \separated(((double *)w->origins)+(0..47),&s->local.p[k]) &&
+        \separated(w->links+(0..15),&s->a[k]) && \separated(&w->end,&s->a[k]) &&
+          \separated(((double *)w->axes)+(0..47),&s->a[k]) &&
+          \separated(((double *)w->origins)+(0..47),&s->a[k]) &&
+        \separated(w->links+(0..15),&s->b[k]) && \separated(&w->end,&s->b[k]) &&
+          \separated(((double *)w->axes)+(0..47),&s->b[k]) &&
+          \separated(((double *)w->origins)+(0..47),&s->b[k]) &&
+        \separated(w->links+(0..15),&s->half_extents[k]) && \separated(&w->end,&s->half_extents[k]) &&
+          \separated(((double *)w->axes)+(0..47),&s->half_extents[k]) &&
+          \separated(((double *)w->origins)+(0..47),&s->half_extents[k])) &&
+      \separated(w->links+(0..15),&s->radius) && \separated(&w->end,&s->radius) &&
+        \separated(((double *)w->axes)+(0..47),&s->radius) &&
+        \separated(((double *)w->origins)+(0..47),&s->radius);
+    predicate motion_shape_vertices_fk_apart{L}(nc_shape *s, nc_ik_workspace *w) =
+      s->kind == NC_CONVEX ==> \forall integer j, k; 0 <= j < s->mesh.vertex_count && 0 <= k < 3 ==>
+        \separated(w->links+(0..15),(double*)s->mesh.vertices[j]+k) &&
+        \separated(&w->end,(double*)s->mesh.vertices[j]+k) &&
+        \separated(((double *)w->axes)+(0..47),(double*)s->mesh.vertices[j]+k) &&
+        \separated(((double *)w->origins)+(0..47),(double*)s->mesh.vertices[j]+k);
+    predicate motion_shape_fk_apart{L}(nc_shape *s, nc_ik_workspace *w) =
+      motion_shape_fields_fk_apart(s,w) && motion_shape_vertices_fk_apart(s,w);
+    lemma motion_shape_fields_fk_apart_cells: \forall nc_shape *s, nc_ik_workspace *w;
+      \separated(s,w) ==> motion_shape_fields_fk_apart(s,w);
+    predicate motion_shape_fields_out_apart(nc_shape *s, nc_motion_result *out) =
+      \separated(&s->link,&out->fraction) && \separated(&s->link,&out->samples) &&
+      \separated(&s->kind,&out->fraction) && \separated(&s->kind,&out->samples) &&
+      \separated(&s->mesh.vertex_count,&out->fraction) &&
+      \separated(&s->mesh.vertex_count,&out->samples) &&
+      \separated(&s->mesh.vertices,&out->fraction) &&
+      \separated(&s->mesh.vertices,&out->samples) &&
+      (\forall integer k; 0 <= k < 9 ==>
+        \separated(&s->local.r[k],&out->fraction) && \separated(&s->local.r[k],&out->samples)) &&
+      (\forall integer k; 0 <= k < 3 ==>
+        \separated(&s->local.p[k],&out->fraction) && \separated(&s->local.p[k],&out->samples) &&
+        \separated(&s->a[k],&out->fraction) && \separated(&s->a[k],&out->samples) &&
+        \separated(&s->b[k],&out->fraction) && \separated(&s->b[k],&out->samples) &&
+        \separated(&s->half_extents[k],&out->fraction) &&
+        \separated(&s->half_extents[k],&out->samples)) &&
+      \separated(&s->radius,&out->fraction) && \separated(&s->radius,&out->samples);
+    predicate motion_shape_vertices_out_apart{L}(nc_shape *s, nc_motion_result *out) =
+      s->kind == NC_CONVEX ==> \forall integer j, k; 0 <= j < s->mesh.vertex_count && 0 <= k < 3 ==>
+        \separated((double*)s->mesh.vertices[j]+k,&out->fraction) &&
+        \separated((double*)s->mesh.vertices[j]+k,&out->samples);
+    predicate motion_shape_out_apart{L}(nc_shape *s, nc_motion_result *out) =
+      motion_shape_fields_out_apart(s,out) && motion_shape_vertices_out_apart(s,out);
+    lemma motion_shape_fields_out_apart_cells: \forall nc_shape *s, nc_motion_result *out;
+      \separated(s,out) ==> motion_shape_fields_out_apart(s,out);
+    lemma motion_model_apart_cells: \forall nc_model *m, nc_ik_workspace *w,
+      nc_motion_result *out;
+      \separated(m->joints+(0..15),w) && \separated(&m->tip,w) &&
+      \separated(m->joints+(0..15),out) && \separated(&m->tip,out) &&
+      \separated(&m->count,w) && \separated(&m->count,out) ==>
+      motion_model_apart(m,w,out);
+    predicate motion_model_scalars_kept{A,B}(nc_model *m) =
+      \at(m->count,A) == \at(m->count,B) && \at(m->count,A) <= 16 &&
+      \forall integer j; 0 <= j < 16 ==> \at(m->joints[j].kind,A) == \at(m->joints[j].kind,B);
+    predicate motion_model_origins_kept{A,B}(nc_model *m) =
+      \forall integer j; 0 <= j < 16 ==> fk_pose_numeric_equal{A,B}(\at(&m->joints[j].origin,A));
+    predicate motion_model_axes_kept{A,B}(nc_model *m) =
+      \forall integer j, i; 0 <= j < 16 && 0 <= i < 3 ==>
+        motion_value_kept{A,B}(\at(&m->joints[j].axis[i],A));
+    lemma motion_model_parts{A,B}: \forall nc_model *m;
+      motion_model_scalars_kept{A,B}(m) && motion_model_origins_kept{A,B}(m) &&
+      motion_model_axes_kept{A,B}(m) ==> motion_model_kept{A,B}(m);
+    lemma motion_model_chain{A,B,C}: \forall nc_model *m;
+      motion_model_kept{A,B}(m) && motion_model_kept{B,C}(m) ==> motion_model_kept{A,C}(m);
+    predicate motion_shape_fields_kept{A,B}(nc_shape *s) =
+      \at(s->link,A) == \at(s->link,B) && \at(s->kind,A) == \at(s->kind,B) &&
+      \at(s->mesh.vertex_count,A) == \at(s->mesh.vertex_count,B) &&
+      \at(s->mesh.vertices,A) == \at(s->mesh.vertices,B) &&
+      fk_pose_numeric_equal{A,B}(\at(&s->local,A)) && motion_value_kept{A,B}(\at(&s->radius,A)) &&
+      motion_value_kept{A,B}(\at(&s->a[0],A)) && motion_value_kept{A,B}(\at(&s->a[1],A)) &&
+      motion_value_kept{A,B}(\at(&s->a[2],A)) && motion_value_kept{A,B}(\at(&s->b[0],A)) &&
+      motion_value_kept{A,B}(\at(&s->b[1],A)) && motion_value_kept{A,B}(\at(&s->b[2],A)) &&
+      motion_value_kept{A,B}(\at(&s->half_extents[0],A)) &&
+      motion_value_kept{A,B}(\at(&s->half_extents[1],A)) &&
+      motion_value_kept{A,B}(\at(&s->half_extents[2],A));
+    predicate motion_shape_layout_kept{A,B}(nc_shape *s) =
+      \at(s->link,A) == \at(s->link,B) && \at(s->kind,A) == \at(s->kind,B) &&
+      \at(s->mesh.vertex_count,A) == \at(s->mesh.vertex_count,B) &&
+      \at(s->mesh.vertices,A) == \at(s->mesh.vertices,B);
+    predicate motion_shape_vertices_kept_at{A,B,P}(nc_shape *s) =
+      \at(s->kind,P) == NC_CONVEX ==>
+        \forall integer j, i; 0 <= j < \at(s->mesh.vertex_count,P) && 0 <= i < 3 ==>
+          motion_value_kept{A,B}(\at((double*)s->mesh.vertices[j]+i,P));
+    lemma motion_shape_rebase{A,B,P}: \forall nc_shape *s;
+      motion_shape_fields_kept{A,B}(s) && motion_shape_layout_kept{B,P}(s) &&
+      motion_shape_vertices_kept_at{A,B,P}(s) ==> motion_shape_kept{A,B}(s);
+    lemma motion_shape_chain{A,B,C}: \forall nc_shape *s;
+      motion_shape_kept{A,B}(s) && motion_shape_kept{B,C}(s) ==> motion_shape_kept{A,C}(s);
+    lemma motion_path_chain{A,B,C}: \forall double *start, *goal;
+      motion_path_kept{A,B}(start,goal) && motion_path_kept{B,C}(start,goal) ==>
+      motion_path_kept{A,C}(start,goal);
+    lemma motion_placement_world{L}: \forall nc_model *m, motion_sample v, nc_shape *s,
+        nc_pose t, u, real rotation, position;
+      sample_placement(m,v,s,t,rotation,position) && fk_trace_equal(t,u) ==>
+      sample_placement(m,v,s,u,rotation,position);
     lemma motion_placement_kept{A,B}: \forall nc_model *m, motion_sample v, nc_shape *s,
         nc_pose t, real rotation, position;
       motion_model_kept{A,B}(m) && motion_shape_kept{A,B}(s) &&
@@ -1715,6 +1965,10 @@ typedef struct motion_sample {
         integer j;
       motion_path_kept{A,B}(start,goal) && 0 <= j < 16 &&
       motion_anchor_bound{A}(start,goal,v,anchor,j) ==> motion_anchor_bound{B}(start,goal,v,anchor,j);
+    lemma motion_anchors_kept{A,B}: \forall double *start, *goal, motion_sample v, real anchor,
+        integer n;
+      motion_path_kept{A,B}(start,goal) && n <= 16 && motion_anchors{A}(start,goal,v,anchor,n) ==>
+      motion_anchors{B}(start,goal,v,anchor,n);
     lemma motion_interval_at_kept{A,B}: \forall nc_model *m, double *start, *goal,
         nc_shape *low, *high, real depth, left, right, motion_sample v, real anchor,
         nc_pose tl, th, real rl, pl, rh, ph, dx, dy, dz, ul, ral, uh, rah, seed, n, reach, rate,
@@ -1731,8 +1985,8 @@ typedef struct motion_sample {
       -1 <= \at(low->link,A) <= \at(high->link,A) < 16 &&
       motion_interval{A}(m,start,goal,low,high,depth,left,right) ==>
       motion_interval{B}(m,start,goal,low,high,depth,left,right);
-    lemma motion_cover_use{L}: \forall nc_model *m, double *start, *goal, nc_shape *low,
-        *high, real depth, left, right, t;
+    lemma motion_cover_use{L}: \forall real t, left, right, nc_model *m, double *start, *goal,
+        nc_shape *low, *high, real depth;
       motion_cover(m,start,goal,low,high,depth,left,right) && left <= t <= right ==>
       motion_point(m,start,goal,low,high,depth,left,right,t);
     lemma motion_point_use{L}: \forall nc_model *m, double *start, *goal, nc_shape *low,
@@ -1746,6 +2000,55 @@ typedef struct motion_sample {
       -1 <= \at(low->link,A) <= \at(high->link,A) < 16 &&
       motion_point{A}(m,start,goal,low,high,depth,left,right,t) ==>
       motion_point{B}(m,start,goal,low,high,depth,left,right,t);
+    lemma motion_interval_assembled{L}: \forall nc_model *m, double *start, *goal,
+        nc_shape *low, *high, motion_sample v, nc_pose tl, th,
+        real depth, left, right, rl, pl, rh, ph, dx, dy, dz, ul, ral, uh, rah, sum, radius,
+          seed, n, reach, rate, drift, norm, limit, dl;
+      sample_trace(m,v) && sample_model(m,v) && left <= right &&
+      (\forall integer j; 0 <= j < m->count ==> motion_anchor_bound(start,goal,v,left,j)) &&
+      sample_placement(m,v,low,tl,rl,pl) && sample_placement(m,v,high,th,rh,ph) &&
+      projection_value_certificate(low,tl,dx,dy,dz,rl,pl,ul,ral) &&
+      projection_value_certificate(high,th,-dx,-dy,-dz,rh,ph,uh,rah) && ul+uh <= sum &&
+      rah <= radius &&
+      travel_norm(high->local.p[0],high->local.p[1],high->local.p[2],n) && radius+n <= seed &&
+      travel_trace(m,start,goal,high->link+1,seed,low->link+1,reach,rate,drift) &&
+      0 <= norm && dx*dx+dy*dy+dz*dz <= norm*norm &&
+      sum+((right-left)*rate+drift)*norm < limit &&
+      0 <= dl && dl*dl <= dx*dx+dy*dy+dz*dz && limit <= depth*dl ==>
+      motion_interval_at(m,start,goal,low,high,depth,left,right,v,left,tl,th,rl,pl,rh,ph,
+        dx,dy,dz,ul,ral,uh,rah,seed,n,reach,rate,drift,norm,dl);
+    lemma motion_interval_from_at{L}: \forall nc_model *m, double *start, *goal,
+        nc_shape *low, *high, motion_sample v, nc_pose tl, th, real depth, left, right, anchor,
+        rl, pl, rh, ph, dx, dy, dz, ul, ral, uh, rah, seed, n, reach, rate, drift, dn, dl;
+      motion_interval_at(m,start,goal,low,high,depth,left,right,v,anchor,tl,th,rl,pl,rh,ph,
+        dx,dy,dz,ul,ral,uh,rah,seed,n,reach,rate,drift,dn,dl) ==>
+      motion_interval(m,start,goal,low,high,depth,left,right);
+    lemma motion_point_widen{L}: \forall nc_model *m, double *start, *goal, nc_shape *low,
+        *high, real depth, left, middle, right, t;
+      middle <= right && motion_point(m,start,goal,low,high,depth,left,middle,t) ==>
+      motion_point(m,start,goal,low,high,depth,left,right,t);
+    lemma motion_point_interval{L}: \forall nc_model *m, double *start, *goal, nc_shape *low,
+        *high, real depth, left, right, a, b, t;
+      left <= a <= t <= b <= right && motion_interval(m,start,goal,low,high,depth,a,b) ==>
+      motion_point(m,start,goal,low,high,depth,left,right,t);
+    lemma motion_point_before{L}: \forall nc_model *m, double *start, *goal, nc_shape *low,
+        *high, real depth, left, middle, right, t;
+      left <= t <= middle <= right && motion_cover(m,start,goal,low,high,depth,left,middle) ==>
+      motion_point(m,start,goal,low,high,depth,left,right,t);
+    lemma motion_point_after{L}: \forall nc_model *m, double *start, *goal, nc_shape *low,
+        *high, real depth, left, middle, right, t;
+      middle <= t <= right && motion_cover(m,start,goal,low,high,depth,left,middle) &&
+      motion_interval(m,start,goal,low,high,depth,middle,right) ==>
+      motion_point(m,start,goal,low,high,depth,left,right,t);
+    lemma motion_cover_single{L}: \forall nc_model *m, double *start, *goal, nc_shape *low,
+        *high, real depth, left, right;
+      left <= right && motion_interval(m,start,goal,low,high,depth,left,right) ==>
+      motion_cover(m,start,goal,low,high,depth,left,right);
+    lemma motion_cover_extend{L}: \forall nc_model *m, double *start, *goal, nc_shape *low,
+        *high, real depth, left, middle, right;
+      middle <= right && motion_cover(m,start,goal,low,high,depth,left,middle) &&
+      motion_interval(m,start,goal,low,high,depth,middle,right) ==>
+      motion_cover(m,start,goal,low,high,depth,left,right);
     lemma motion_cover_kept{A,B}: \forall nc_model *m, double *start, *goal,
         nc_shape *low, *high, real depth, left, right;
       motion_inputs_kept{A,B}(m,start,goal,low,high) &&
@@ -1755,111 +2058,770 @@ typedef struct motion_sample {
     }
 */
 
-/* CLEAR and BLOCKED only. The goal check has validated the model and both shapes. */
+/* The state of check_pair between samples. `fixed` is the separating direction in the frame
+ * of the lower link during contact. */
+typedef struct {
+    pair_motion pair;
+    placed_shape low, high;
+    double direction[3], fixed[3];
+    double s, least;
+    int contact;
+} pair_walk;
+
+/* The model and shape cells apart from the walk, one cell each, for the placement calls that
+ * write into it. */
+/*@
+    predicate motion_model_walk_apart(nc_model *m, pair_walk *k) =
+      \forall integer j; 0 <= j < 16 ==>
+        (\forall integer i; 0 <= i < 9 ==>
+          \separated(&m->joints[j].origin.r[i],&k->low.world) &&
+          \separated(&m->joints[j].origin.r[i],&k->low.allowance[0]+(0..1)) &&
+          \separated(&m->joints[j].origin.r[i],&k->high.world) &&
+          \separated(&m->joints[j].origin.r[i],&k->high.allowance[0]+(0..1))) &&
+        (\forall integer i; 0 <= i < 3 ==>
+          \separated(&m->joints[j].origin.p[i],&k->low.world) &&
+          \separated(&m->joints[j].origin.p[i],&k->low.allowance[0]+(0..1)) &&
+          \separated(&m->joints[j].origin.p[i],&k->high.world) &&
+          \separated(&m->joints[j].origin.p[i],&k->high.allowance[0]+(0..1))) &&
+        (\forall integer i; 0 <= i < 3 ==>
+          \separated(&m->joints[j].axis[i],&k->low.world) &&
+          \separated(&m->joints[j].axis[i],&k->low.allowance[0]+(0..1)) &&
+          \separated(&m->joints[j].axis[i],&k->high.world) &&
+          \separated(&m->joints[j].axis[i],&k->high.allowance[0]+(0..1)));
+    lemma motion_model_walk_apart_cells: \forall nc_model *m, pair_walk *k;
+      (\forall integer j; 0 <= j < 16 ==> \separated(&m->joints[j],k)) ==>
+      motion_model_walk_apart(m,k);
+    predicate motion_links_walk_apart(nc_ik_workspace *w, pair_walk *k) =
+      \forall integer j; 0 <= j < 16 ==>
+        (\forall integer i; 0 <= i < 9 ==>
+          \separated(&w->links[j].r[i],&k->low.world) &&
+          \separated(&w->links[j].r[i],&k->low.allowance[0]+(0..1)) &&
+          \separated(&w->links[j].r[i],&k->high.world) &&
+          \separated(&w->links[j].r[i],&k->high.allowance[0]+(0..1))) &&
+        (\forall integer i; 0 <= i < 3 ==>
+          \separated(&w->links[j].p[i],&k->low.world) &&
+          \separated(&w->links[j].p[i],&k->low.allowance[0]+(0..1)) &&
+          \separated(&w->links[j].p[i],&k->high.world) &&
+          \separated(&w->links[j].p[i],&k->high.allowance[0]+(0..1)));
+    lemma motion_links_walk_apart_cells: \forall nc_ik_workspace *w, pair_walk *k;
+      \separated(w->links+(0..15),k) ==> motion_links_walk_apart(w,k);
+    predicate motion_shape_fields_walk_apart(nc_shape *s, pair_walk *k) =
+      (\separated(&s->radius,&k->low.world) && \separated(&s->radius,&k->low.allowance[0]+(0..1)) &&
+        \separated(&s->radius,&k->high.world) && \separated(&s->radius,&k->high.allowance[0]+(0..1))) &&
+      (\forall integer i; 0 <= i < 9 ==>
+        \separated(&s->local.r[i],&k->low.world) && \separated(&s->local.r[i],&k->low.allowance[0]+(0..1)) &&
+        \separated(&s->local.r[i],&k->high.world) && \separated(&s->local.r[i],&k->high.allowance[0]+(0..1))) &&
+      (\forall integer i; 0 <= i < 3 ==>
+        \separated(&s->local.p[i],&k->low.world) && \separated(&s->local.p[i],&k->low.allowance[0]+(0..1)) &&
+        \separated(&s->local.p[i],&k->high.world) && \separated(&s->local.p[i],&k->high.allowance[0]+(0..1))) &&
+      (\forall integer i; 0 <= i < 3 ==>
+        \separated(&s->a[i],&k->low.world) && \separated(&s->a[i],&k->low.allowance[0]+(0..1)) &&
+        \separated(&s->a[i],&k->high.world) && \separated(&s->a[i],&k->high.allowance[0]+(0..1))) &&
+      (\forall integer i; 0 <= i < 3 ==>
+        \separated(&s->b[i],&k->low.world) && \separated(&s->b[i],&k->low.allowance[0]+(0..1)) &&
+        \separated(&s->b[i],&k->high.world) && \separated(&s->b[i],&k->high.allowance[0]+(0..1))) &&
+      (\forall integer i; 0 <= i < 3 ==>
+        \separated(&s->half_extents[i],&k->low.world) && \separated(&s->half_extents[i],&k->low.allowance[0]+(0..1)) &&
+        \separated(&s->half_extents[i],&k->high.world) && \separated(&s->half_extents[i],&k->high.allowance[0]+(0..1)));
+    lemma motion_shape_fields_walk_apart_cells: \forall nc_shape *s, pair_walk *k;
+      \separated(s,k) ==> motion_shape_fields_walk_apart(s,k);
+    predicate motion_shape_vertices_walk_apart{L}(nc_shape *s, pair_walk *k) =
+      s->kind == NC_CONVEX ==> \forall integer j, i; 0 <= j < s->mesh.vertex_count && 0 <= i < 3 ==>
+        \separated((double*)s->mesh.vertices[j]+i,&k->low.world) &&
+        \separated((double*)s->mesh.vertices[j]+i,&k->low.allowance[0]+(0..1)) &&
+        \separated((double*)s->mesh.vertices[j]+i,&k->high.world) &&
+        \separated((double*)s->mesh.vertices[j]+i,&k->high.allowance[0]+(0..1));
+*/
+
+/*@ predicate walk_pair{L}(pair_walk *walk) =
+      \initialized(&walk->pair.radius) && \initialized(&walk->pair.rate) &&
+      \initialized(&walk->pair.drift) &&
+      \is_finite(walk->pair.radius) && 0 <= walk->pair.radius <= 5e6 &&
+      \is_finite(walk->pair.rate) && 1e-301 <= walk->pair.rate <= 4e15 &&
+      \is_finite(walk->pair.drift) && 0 <= walk->pair.drift <= 2;
+    predicate walk_base{L}(double *base) =
+      base == \null || (\valid_read(base+(0..8)) && \initialized(base+(0..8)) &&
+        \separated(base+(0..8),&__fc_errno) &&
+        \forall integer k; 0 <= k < 9 ==> \is_finite(base[k]) && \abs((real)base[k]) <= 1.01);
+    predicate walk_phase{L}(pair_walk *walk) =
+      \initialized(&walk->s) && \is_finite(walk->s) && 0 <= walk->s <= 1 &&
+      \initialized(&walk->contact) && (walk->contact == 0 || walk->contact == 1) &&
+      \initialized(&walk->least) && \is_finite(walk->least) &&
+      -1.4e10 <= walk->least <= (double)NC_MOTION_START_OVERLAP;
+    predicate walk_shape{L}(nc_shape *s, nc_model *m, nc_ik_workspace *w, pair_walk *walk) =
+      scene_local_pose(s) && motion_shape_cases(s) && -1 <= s->link < m->count &&
+      \separated(s,&__fc_errno) && \separated(s,w) && \separated(s,walk) &&
+      (s->kind == NC_CONVEX ==> \forall integer j; 0 <= j < s->mesh.vertex_count ==>
+        \separated(s->mesh.vertices[j]+(0..2),&__fc_errno) &&
+        \separated(s->mesh.vertices[j]+(0..2),w) &&
+        \separated(s->mesh.vertices[j]+(0..2),walk));
+    predicate walk_path{L}(nc_model *m, double *start, double *goal) =
+      \valid_read(start+(0..15)) && \valid_read(goal+(0..15)) &&
+      \initialized(start+(0..m->count-1)) && \initialized(goal+(0..m->count-1)) &&
+      \separated(start+(..),&__fc_errno) && \separated(goal+(..),&__fc_errno) &&
+      \forall integer j; 0 <= j < m->count ==> \is_finite(start[j]) && \is_finite(goal[j]) &&
+        -1e6 <= start[j] <= 1e6 && -1e6 <= goal[j] <= 1e6;
+*/
+
+/* The FK evidence of one sample by value, so that it outlives the workspace. Ghost: absent
+ * from the object. */
+/*@ ghost
+  /@ requires \valid_read(m) && \initialized(&m->count) && 1 <= m->count <= 16;
+     requires capture_ready: (\forall integer j; 0 <= j < m->count ==>
+         \initialized(m->joints[j].origin.r+(0..8)) && \initialized(m->joints[j].origin.p+(0..2)) &&
+         \initialized(m->joints[j].axis+(0..2)) && \initialized(&m->joints[j].kind));
+     requires \valid_read(q+(0..15)) && \initialized(q+(0..m->count-1));
+     requires \valid_read(w) && (\forall integer k; 0 <= k < m->count ==>
+       \initialized(w->links[k].r+(0..8)) && \initialized(w->links[k].p+(0..2)));
+     requires \separated(m+(..),&__fc_errno) && \separated(q+(..),&__fc_errno) &&
+       \separated(w+(..),&__fc_errno);
+     requires capture_trace: fk_trace_prefix((nc_model*)m,(double*)q,(nc_ik_workspace*)w,m->count);
+     requires \valid_read(start+(0..m->count-1)) && \valid_read(goal+(0..m->count-1));
+     requires capture_path: motion_path_sampled((double*)start,(double*)goal,(double*)q,s,m->count);
+     terminates \true; exits \false;
+     assigns \nothing;
+     ensures capture_sample: sample_trace((nc_model*)m,\result) &&
+       sample_model((nc_model*)m,\result);
+     ensures capture_q: \forall integer k; 0 <= k < m->count ==> \result.q[k] == q[k];
+     ensures capture_anchor: motion_anchors((double*)start,(double*)goal,\result,s,m->count);
+     ensures capture_links: \forall integer k; 0 <= k < m->count ==>
+       fk_trace_equal(w->links[k],\result.links[k]);
+  @/
+  static motion_sample capture_sample(const nc_model *m, const double *q,
+                                      const nc_ik_workspace *w, const double *start,
+                                      const double *goal, double s) {
+    motion_sample v;
+    v.q[0] = q[0];
+    v.links[0] = w->links[0];
+    v.origins[0] = m->joints[0].origin;
+    v.axes[0][0] = m->joints[0].axis[0];
+    v.axes[0][1] = m->joints[0].axis[1];
+    v.axes[0][2] = m->joints[0].axis[2];
+    /@ assert first_joint: sample_joint((nc_model*)m,v,0); @/
+    /@ loop invariant 1 <= j <= m->count;
+       loop invariant first_kept: sample_joint((nc_model*)m,v,0);
+       loop invariant copied_q: \forall integer k; 0 <= k < j ==> v.q[k] == q[k];
+       loop invariant copied: \forall integer k; 0 <= k < j ==> v.links[k] == w->links[k];
+       loop invariant copied_origin: \forall integer k; 0 <= k < j ==>
+         v.origins[k] == m->joints[k].origin;
+       loop invariant copied_axis: \forall integer k,i; 0 <= k < j && 0 <= i < 3 ==>
+         v.axes[k][i] == m->joints[k].axis[i];
+       loop invariant traced: \forall integer k; 1 <= k < j ==> sample_joint((nc_model*)m,v,k);
+       loop invariant modeled: \forall integer k; 0 <= k < j ==>
+         fk_trace_equal(v.origins[k],\at(m->joints[k].origin,Pre)) &&
+         (\forall integer i; 0 <= i < 3 ==> (real)v.axes[k][i] == \at((real)m->joints[k].axis[i],Pre));
+       loop assigns j, v;
+       loop variant m->count - j; @/
+    for (int j = 1; j < m->count; j++) {
+      v.q[j] = q[j];
+      v.links[j] = w->links[j];
+      v.origins[j] = m->joints[j].origin;
+      v.axes[j][0] = m->joints[j].axis[0];
+      v.axes[j][1] = m->joints[j].axis[1];
+      v.axes[j][2] = m->joints[j].axis[2];
+    }
+    /@ assert first_sample: sample_trace((nc_model*)m,v); @/
+    /@ assert first_model: sample_model((nc_model*)m,v); @/
+    /@ assert capture_anchors: \forall integer j; 0 <= j < m->count ==>
+         motion_anchor_bound((double*)start,(double*)goal,v,s,j); @/
+    /@ assert capture_equal: \forall integer k; 0 <= k < m->count ==>
+         fk_trace_equal(w->links[k],v.links[k]); @/
+    return v;
+  }
+*/
+
+/* Start on the side with the larger gap. The search is slow to leave the wrong side of a
+ * large shape such as a table. */
+/*@ requires motion_placed((placed_shape*)low) && motion_placed((placed_shape*)high);
+    requires \valid(side+(0..2)) &&
+      motion_output((placed_shape*)low,side) && motion_output((placed_shape*)high,side);
+    terminates \true; exits \false;
+    assigns side[2];
+    ensures side_value: \initialized(&side[2]) && \is_finite(side[2]) &&
+      (side[2] == 1.0 || side[2] == -1.0);
+*/
+static void walk_side(const placed_shape *low, const placed_shape *high, double side[3]) {
+    const double up[3] = {0.0, 0.0, 1.0}, down[3] = {0.0, 0.0, -1.0};
+    double point[3], above = 0.0;
+    /*@ assert walk_gap_point: motion_apart((placed_shape*)low,&point[0]) &&
+          motion_apart((placed_shape*)high,&point[0]); */
+    /*@ assert walk_gap_low: motion_placed((placed_shape*)low); */
+    /*@ assert walk_gap_high: motion_placed((placed_shape*)high); */
+    /* The two gaps in sequence, so that the shape facts can be restated between them.
+     * projected_gap overwrites point and reads only its operands, so the order does not
+     * change either value. */
+    above = projected_gap(low, high, up, point);
+    /*@ assert walk_gap_second: motion_placed((placed_shape*)low) &&
+          motion_placed((placed_shape*)high); */
+    side[2] = above > projected_gap(low, high, down, point) ? 1.0 : -1.0;
+}
+
+/* The direction along which the pair is measured at this sample. Only its size is claimed:
+ * the certificate of pair_gap holds for any direction. */
+/*@ requires \valid(walk);
+    requires direction_high: motion_placed(&walk->high);
+    requires direction_low: motion_placed(&walk->low);
+    requires \initialized(&walk->contact) && (walk->contact == 0 || walk->contact == 1);
+    requires motion_direction(&walk->direction[0],64) && motion_direction(&walk->fixed[0],12.2);
+    requires walk_base((double*)base) && \separated(base+(0..8),walk);
+    requires \valid(d+(0..2)) && \separated(d+(0..2),walk) && \separated(d+(0..2),base+(0..8)) &&
+      \separated(d+(0..2),&__fc_errno);
+    requires motion_output(&walk->low,&walk->direction[0]) &&
+      motion_output(&walk->high,&walk->direction[0]);
+    requires motion_apart(&walk->low,d) && motion_apart(&walk->high,d);
+    terminates \true; exits \false;
+    assigns walk->direction[0..2], d[0..2];
+    ensures direction_kept: motion_direction(&walk->direction[0],64);
+    ensures direction_result: motion_direction(d,64);
+    ensures direction_free: walk->contact == 0 ==> \forall integer i; 0 <= i < 3 ==>
+      d[i] == -walk->direction[i];
+    ensures direction_first: motion_placed(&walk->low);
+    ensures direction_second: motion_placed(&walk->high);
+*/
+static void walk_direction(pair_walk *walk, const double *base, int first, double d[3]) {
+    if (first)
+        walk_side(&walk->low, &walk->high, walk->direction);
+    if (!walk->contact)
+        find_direction(&walk->low, &walk->high, walk->direction);
+    /*@ loop invariant 0 <= i <= 3;
+        loop invariant direction_cells: \forall integer k; 0 <= k < i ==>
+          \initialized(&d[k]) && \is_finite(d[k]) && \abs((real)d[k]) <= 64;
+        loop invariant direction_copied: walk->contact == 0 ==> \forall integer k; 0 <= k < i ==>
+          d[k] == -walk->direction[k];
+        loop assigns i, d[0..2];
+        loop variant 3 - i;
+    */
+    for (int i = 0; i < 3; i++) {
+        /* Through a local, as in walk_advance: a call result stored straight to memory counts
+         * as possibly uninitialized. */
+        double value = 0.0;
+        /*@ assert direction_products: walk->contact != 0 && base != \null ==>
+              (\forall integer k; 0 <= k < 3 ==> \initialized(&base[3*i+k]) &&
+                \is_finite(base[3*i+k]) && -1.01 <= base[3*i+k] <= 1.01 &&
+                \initialized(&walk->fixed[k]) && \is_finite(walk->fixed[k]) &&
+                -12.2 <= walk->fixed[k] <= 12.2) &&
+              \abs((real)base[3*i]*walk->fixed[0]) <= 12.33 &&
+              \abs((real)base[3*i+1]*walk->fixed[1]) <= 12.33 &&
+              \abs((real)base[3*i+2]*walk->fixed[2]) <= 12.33; */
+        if (!walk->contact)
+            value = -walk->direction[i];
+        else if (base)
+            value = nc_dot(base + 3 * i, walk->fixed);
+        else
+            value = walk->fixed[i];
+        d[i] = value;
+    }
+}
+
+/* Quotient bounds from products, for walk_advance. In a block so that only goals that
+ * name these predicates receive the lemmas. */
+/*@ axiomatic MotionQuotient {
+    predicate motion_quotient_below(real a, real b, real c) = 0 < b && a <= c*b;
+    predicate motion_quotient_above(real a, real b, real c) = 0 < b && c*b <= a;
+    lemma motion_quotient_upper: \forall real a, b, c;
+      motion_quotient_below(a,b,c) ==> a/b <= c;
+    lemma motion_quotient_lower: \forall real a, b, c;
+      motion_quotient_above(a,b,c) ==> c <= a/b;
+    }
+*/
+
+/*@ requires \valid(walk) && \valid(out) && \separated(walk,out);
+    requires walk_base((double*)base) && \separated(base+(0..8),walk) &&
+      \separated(base+(0..8),out);
+    requires \valid_read(d+(0..2)) && motion_direction((double*)d,4) &&
+      \separated(d+(0..2),walk) && \separated(d+(0..2),out) &&
+      \separated(d+(0..2),&__fc_errno);
+    requires \separated(walk,&__fc_errno) && \separated(out,&__fc_errno);
+    requires \is_finite(sum) && -1.4e10 <= sum;
+    requires \initialized(&out->contacts) && out->contacts < 4294967295u;
+    terminates \true; exits \false;
+    assigns walk->contact, walk->least, walk->direction[0..2], walk->fixed[0..2], out->contacts;
+    ensures contact_status: \result == 0 || \result == 1;
+    ensures contact_blocked: \result == 0 ==> out->contacts == \old(out->contacts);
+    ensures contact_phase: \result == 1 ==> sum <= (double)NC_MOTION_START_OVERLAP &&
+      walk->least == sum && walk->contact == (sum < (double)-NC_MOTION_CLEARANCE ? 0 : 1) &&
+      out->contacts == \old(out->contacts) + walk->contact;
+    ensures contact_directions: \result == 1 ==> motion_direction(&walk->direction[0],4) &&
+      motion_direction(&walk->fixed[0],12.2);
+*/
+/* The start of a pair measured along d: blocked if it overlaps too much, in contact if it is
+ * closer than NC_MOTION_CLEARANCE. In contact, d stays fixed to the lower link. */
+static int walk_contact(pair_walk *walk, const double *base, const double d[3], double sum,
+                        nc_motion_result *out) {
+    if (!(sum <= NC_MOTION_START_OVERLAP))
+        return 0;
+    walk->contact = !(sum < -NC_MOTION_CLEARANCE);
+    out->contacts += walk->contact ? 1u : 0u;
+    walk->least = sum;
+    /*@ loop invariant 0 <= i <= 3;
+        loop invariant contact_cells: \forall integer k; 0 <= k < i ==>
+          \initialized(&walk->direction[k]) && \initialized(&walk->fixed[k]) &&
+          \is_finite(walk->direction[k]) && \abs((real)walk->direction[k]) <= 4 &&
+          \is_finite(walk->fixed[k]) && \abs((real)walk->fixed[k]) <= 12.2;
+        loop invariant contact_frame: -4 <= d[0] <= 4 && -4 <= d[1] <= 4 && -4 <= d[2] <= 4 &&
+          (base != \null ==> \forall integer k; 0 <= k < 9 ==> -1.01 <= base[k] <= 1.01);
+        loop assigns i, walk->direction[0..2], walk->fixed[0..2];
+        loop variant 3 - i;
+    */
+    for (int i = 0; i < 3; i++) {
+        walk->direction[i] = -d[i];
+        /*@ assert contact_inputs: -4 <= d[0] <= 4 && -4 <= d[1] <= 4 && -4 <= d[2] <= 4 &&
+              (base != \null ==> -1.01 <= base[i] <= 1.01 && -1.01 <= base[3+i] <= 1.01 &&
+                -1.01 <= base[6+i] <= 1.01); */
+        walk->fixed[i] = base ? base[i] * d[0] + base[3 + i] * d[1] + base[6 + i] * d[2] : d[i];
+    }
+    return 1;
+}
+
+/* Accept the interval from walk->s that the gap along d certifies, and move past it. With
+ * contact, the interval may overlap by CONTACT_LIMIT and |d| is at least 0.999; otherwise
+ * it is apart. rate is at least 1e-301, so both steps are finite. */
+/*@ requires \valid(walk) && walk_pair(walk) && walk_phase(walk) && walk->s < 1;
+    requires \valid_read(d+(0..2)) && motion_direction((double*)d,64);
+    requires \separated(walk,d+(0..2)) && \separated(walk,&__fc_errno) &&
+      \separated(d+(0..2),&__fc_errno);
+    requires \is_finite(sum) && -1.4e10 <= sum;
+    requires \is_finite(radius);
+    terminates \true; exits \false;
+    assigns walk->s, walk->least;
+    ensures advance_status: \result == 0 || \result == 1;
+    ensures advance_phase: walk_phase(walk);
+    ensures advance_moved: \result == 1 ==> \old(walk->s) < walk->s;
+    ensures advance_radius: \result == 1 ==> radius <= walk->pair.radius;
+    ensures advance_free: \result == 1 && walk->contact == 0 ==> \exists real dn;
+      0 <= dn && (real)d[0]*d[0]+(real)d[1]*d[1]+(real)d[2]*d[2] <= dn*dn &&
+      (real)sum+(((real)walk->s-\old(walk->s))*walk->pair.rate+walk->pair.drift)*dn < 0;
+    ensures advance_contact: \result == 1 && walk->contact == 1 ==> \exists real dn;
+      0 <= dn && (real)d[0]*d[0]+(real)d[1]*d[1]+(real)d[2]*d[2] <= dn*dn &&
+      0.998001 <= (real)d[0]*d[0]+(real)d[1]*d[1]+(real)d[2]*d[2] &&
+      (real)sum+(((real)walk->s-\old(walk->s))*walk->pair.rate+walk->pair.drift)*dn <
+        0.0066*0.999;
+*/
+static int walk_advance(pair_walk *walk, const double d[3], double sum, double radius) {
+    double norm = 0.0, step = 0.0, end = 0.0, least = 0.0;
+    norm = nc_upper_norm(d);
+    /*@ assert advance_norm: 0 <= norm <= 200 &&
+          (real)d[0]*d[0]+(real)d[1]*d[1]+(real)d[2]*d[2] <= (real)norm*norm; */
+    if (!(radius <= walk->pair.radius))
+        return 0;
+    if (walk->contact) {
+        if (!(sum <= walk->least + CONTACT_GROWTH) || !(nc_dot(d, d) >= 0.9995))
+            return 0;
+        /*@ assert advance_long: 0.998001 <= (real)d[0]*d[0]+(real)d[1]*d[1]+(real)d[2]*d[2]; */
+        /*@ assert advance_overlap: sum <= 0.0056; */
+        /* Through a local: WP takes a call result stored straight to memory as possibly
+         * uninitialized, and walk_phase needs least initialized. */
+        least = fmin(walk->least, sum);
+        walk->least = least;
+        /*@ assert advance_least: \is_finite(walk->least) &&
+              -1.4e10 <= walk->least <= (double)NC_MOTION_START_OVERLAP; */
+        step = CONTACT_STEP / walk->pair.rate;
+        /*@ assert advance_contact_step: 0 <= step <= 1e299; */
+    } else {
+        if (!(sum < -NC_MOTION_CLEARANCE))
+            return 0;
+        /* certified_end halves at most 4 times, so a step of 16 or more ends every attempt
+         * at 1. Past twice this bound the quotient below is at least 62, so 32 gives the
+         * same ends; below it the quotient is finite. */
+        const double far = (walk->pair.rate * 64.0 + walk->pair.drift * 2.0) * norm;
+        /* Named because Frama-C 32.1 WP types the RTE check of -sum / norm wrongly (a float
+         * negation of a real), which makes every later goal fail in Why3. Same value. */
+        const double reach = -sum;
+        /*@ ghost const double speed = walk->pair.rate * 64.0 + walk->pair.drift * 2.0; */
+        /*@ assert advance_speed: \is_finite(speed) && 0 <= speed &&
+              speed <= ((real)walk->pair.rate*64+(real)walk->pair.drift*2)*(1+3e-16); */
+        /*@ assert advance_far: \is_finite(far) && far <= (real)speed*norm*(1+3e-16)+5e-324; */
+        /*@ ghost
+          if (!(reach > far)) {
+            /@ assert advance_reach: 1e-4 <= (real)speed*norm*(1+3e-16)+5e-324; @/
+            /@ assert advance_wide: 3e-22 <= norm; @/
+            /@ assert advance_ratio_range:
+                 motion_quotient_below(reach,norm,(real)speed*(1+3e-16)+2e-302) &&
+                 motion_quotient_above(reach,norm,0); @/
+            /@ assert advance_ratio: 0 <= (real)reach/norm <= (real)speed*(1+3e-16)+2e-302; @/
+            const double quotient = reach / norm;
+            /@ assert advance_quotient: 0 <= quotient <= (real)speed*(1+5e-16)+3e-302; @/
+            const double gap = quotient - walk->pair.drift;
+            /@ assert advance_gap: -2 <= gap <= (real)walk->pair.rate*64.001+2.001; @/
+            /@ assert advance_division_range:
+                 motion_quotient_below(gap,walk->pair.rate,2.002e301) &&
+                 motion_quotient_above(gap,walk->pair.rate,-2.0001e301); @/
+            /@ assert advance_division:
+                 -2.0001e301 <= (real)gap/walk->pair.rate <= 2.002e301; @/
+            const double scaled = gap / walk->pair.rate;
+            /@ assert advance_scaled: -2.1e301 <= scaled <= 2.1e301; @/
+          }
+        */
+        step =
+            reach > far ? 32.0 : (reach / norm - walk->pair.drift) / walk->pair.rate * (1.0 - 1e-9);
+        /*@ assert advance_free_step: -3e301 <= step <= 3e301; */
+    }
+    end = certified_end(&walk->pair, sum, norm, walk->s, step, walk->contact ? CONTACT_LIMIT : 0.0);
+    /*@ assert advance_limit: CONTACT_LIMIT <= 0.0066*0.999; */
+    if (!(end > walk->s))
+        return 0;
+    walk->s = end;
+    /*@ assert advance_frame: d[0] == \at(d[0],Pre) && d[1] == \at(d[1],Pre) &&
+          d[2] == \at(d[2],Pre); */
+    /*@ assert advance_end: walk->contact == 1 ==> 0 <= norm &&
+          (real)d[0]*d[0]+(real)d[1]*d[1]+(real)d[2]*d[2] <= (real)norm*norm &&
+          0.998001 <= (real)d[0]*d[0]+(real)d[1]*d[1]+(real)d[2]*d[2] &&
+          (real)sum+(((real)walk->s-\at(walk->s,Pre))*walk->pair.rate+walk->pair.drift)*norm <
+            0.0066*0.999; */
+    return 1;
+}
+
+/*@ logic nc_shape *motion_low{L}(nc_shape *a, nc_shape *b) = a->link > b->link ? b : a;
+    logic nc_shape *motion_high{L}(nc_shape *a, nc_shape *b) = a->link > b->link ? a : b;
+    predicate walk_cover{L}(nc_model *m, double *start, double *goal, nc_shape *low,
+        nc_shape *high, integer contact, real r, real s) =
+      0 <= r <= s &&
+      (contact != 0 ==> r == s && (s == 0 || motion_cover(m,start,goal,low,high,0.0066,0,s))) &&
+      (contact == 0 ==> (r == 0 || motion_cover(m,start,goal,low,high,0.0066,0,r)) &&
+        (r == s || motion_cover(m,start,goal,low,high,0,r,s)));
+*/
+
+/* CLEAR and BLOCKED only. The goal check has validated the model and both shapes.
+ * CLEAR: the pair is certified over the path as motion_pair_certified states, with a release
+ * at most out->release. BLOCKED: out->fraction is the path fraction of the last sample. */
+/*@ requires pair_model: \valid_read(m) && \initialized(&m->count) && 1 <= m->count <= 16 &&
+      model_quality((nc_model*)m) && \initialized(&m->tip) &&
+      \initialized(m->joints+(0..m->count-1)) &&
+      (\forall integer j; 0 <= j < m->count ==> \initialized(m->joints[j].axis+(0..2)));
+    requires pair_path: walk_path((nc_model*)m,(double*)start,(double*)goal);
+    requires pair_apart: motion_fk_apart(w,(double*)start) && motion_fk_apart(w,(double*)goal) &&
+      motion_out_apart(out,(double*)start) && motion_out_apart(out,(double*)goal);
+    requires pair_model_apart: motion_model_apart((nc_model*)m,w,out);
+    requires pair_shapes: shape_parameters_valid((nc_shape*)a) &&
+      shape_parameters_valid((nc_shape*)b);
+    requires pair_operands: \valid(w) && \valid(out) &&
+      \separated(m,w) && \separated(m+(..),&__fc_errno) && \separated(w+(..),&__fc_errno) &&
+      \separated(start+(0..15),w) && \separated(goal+(0..15),w) &&
+      \separated(out,w) && \separated(out,m) && \separated(out,start+(0..15)) &&
+      \separated(out,goal+(0..15)) && \separated(out,&__fc_errno);
+    requires pair_low: scene_local_pose((nc_shape*)a) && -1 <= a->link < m->count &&
+      \separated(a,&__fc_errno) && \separated(a,w) && \separated(a,out) &&
+      (a->kind == NC_CONVEX ==> \forall integer j; 0 <= j < a->mesh.vertex_count ==>
+        \separated(a->mesh.vertices[j]+(0..2),&__fc_errno) &&
+        \separated(a->mesh.vertices[j]+(0..2),w) && \separated(a->mesh.vertices[j]+(0..2),out));
+    requires pair_high: scene_local_pose((nc_shape*)b) && -1 <= b->link < m->count &&
+      \separated(b,&__fc_errno) && \separated(b,w) && \separated(b,out) &&
+      (b->kind == NC_CONVEX ==> \forall integer j; 0 <= j < b->mesh.vertex_count ==>
+        \separated(b->mesh.vertices[j]+(0..2),&__fc_errno) &&
+        \separated(b->mesh.vertices[j]+(0..2),w) && \separated(b->mesh.vertices[j]+(0..2),out));
+    requires pair_result: \initialized(&out->fraction) && \is_finite(out->fraction) &&
+      0 <= out->fraction <= 1 && \initialized(&out->samples) &&
+      out->samples <= NC_MOTION_MAX_SAMPLES && \initialized(&out->contacts) &&
+      out->contacts < 4294967295u && \initialized(&out->release) &&
+      \is_finite(out->release) && 0 <= out->release <= 1;
+    terminates \true; exits \false;
+    assigns *w, out->fraction, out->samples, out->contacts, out->release;
+    ensures pair_status: \result == NC_MOTION_CLEAR || \result == NC_MOTION_BLOCKED;
+    ensures pair_counts: \old(out->samples) <= out->samples <= NC_MOTION_MAX_SAMPLES &&
+      \old(out->contacts) <= out->contacts <= \old(out->contacts) + 1;
+    ensures pair_fraction: \is_finite(out->fraction) && 0 <= out->fraction <= 1;
+    ensures pair_release: \is_finite(out->release) && \old(out->release) <= out->release <= 1;
+    ensures pair_clear: \result == NC_MOTION_CLEAR ==>
+      motion_pair_certified{Pre}((nc_model*)m,(double*)start,(double*)goal,
+        motion_low{Pre}((nc_shape*)a,(nc_shape*)b),motion_high{Pre}((nc_shape*)a,(nc_shape*)b),
+        0.0066,out->release);
+*/
 static nc_motion_status check_pair(const nc_model *m, const nc_shape *a, const nc_shape *b,
                                    const double *start, const double *goal, nc_ik_workspace *w,
                                    nc_motion_result *out) {
-    pair_motion pair = {a, b, 0.0, 0.0, 0.0};
-    placed_shape low, high;
-    /* `fixed` is the separating direction in the frame of the lower link during contact. */
-    double direction[3] = {0.0, 0.0, 1.0}, fixed[3] = {0.0, 0.0, 0.0};
-    double s = 0.0, least = 0.0;
-    int contact = 0;
+    pair_walk walk = {.pair = {a, b, 0.0, 0.0, 0.0}, .direction = {0.0, 0.0, 1.0}};
+    /*@ ghost double r = 0.0; */
     if (a->link > b->link) {
-        pair.low = b;
-        pair.high = a;
+        walk.pair.low = b;
+        walk.pair.high = a;
     }
-    if (!moves(&pair, start, goal))
+    /*@ assert pair_order: walk.pair.low == motion_low((nc_shape*)a,(nc_shape*)b) &&
+          walk.pair.high == motion_high((nc_shape*)a,(nc_shape*)b) &&
+          walk.pair.low->link <= walk.pair.high->link; */
+    if (!moves(&walk.pair, start, goal)) {
+        /*@ assert pair_still: motion_still((nc_shape*)walk.pair.low,(nc_shape*)walk.pair.high,
+              (double*)start,(double*)goal); */
         return NC_MOTION_CLEAR;
-    low.shape = pair.low;
-    high.shape = pair.high;
-    for (int first = 1; s < 1.0; first = 0) {
-        double q[NC_IK_MAX_DOF], d[3], sum, radius, norm, step, end;
+    }
+    walk.low.shape = walk.pair.low;
+    walk.high.shape = walk.pair.high;
+    /*@ assert pair_ready: motion_model_ready{Pre}((nc_model*)m); */
+    /*@ assert pair_cells: motion_model_cells{Pre}((nc_model*)m); */
+    /*@ assert pair_fk_apart: motion_model_fk_apart((nc_model*)m,w); */
+    /*@ assert pair_shape_fk_apart: motion_shape_fk_apart{Pre}((nc_shape*)a,w) &&
+          motion_shape_fk_apart{Pre}((nc_shape*)b,w); */
+    /*@ assert pair_model_walk_apart: motion_model_walk_apart((nc_model*)m,&walk); */
+    /*@ assert pair_links_walk_apart: motion_links_walk_apart(w,&walk); */
+    /*@ assert pair_shape_walk_apart: motion_shape_fields_walk_apart((nc_shape*)a,&walk) &&
+          motion_shape_fields_walk_apart((nc_shape*)b,&walk) &&
+          motion_shape_vertices_walk_apart{Pre}((nc_shape*)a,&walk) &&
+          motion_shape_vertices_walk_apart{Pre}((nc_shape*)b,&walk); */
+    /*@ assert pair_shape_out_apart: motion_shape_out_apart{Pre}((nc_shape*)a,out) &&
+          motion_shape_out_apart{Pre}((nc_shape*)b,out); */
+    /*@ loop invariant walk_shapes: walk.low.shape == motion_low{Pre}((nc_shape*)a,(nc_shape*)b) &&
+          walk.high.shape == motion_high{Pre}((nc_shape*)a,(nc_shape*)b) &&
+          walk.pair.low == walk.low.shape && walk.pair.high == walk.high.shape &&
+          walk.low.shape->link < walk.high.shape->link;
+        loop invariant walk_first: first == 0 || first == 1;
+        loop invariant walk_start: first == 1 ==> walk.s == 0 && walk.contact == 0 &&
+          out->contacts == \at(out->contacts,Pre);
+        loop invariant walk_state: walk_phase(&walk);
+        loop invariant walk_vectors: motion_direction(&walk.direction[0],64) &&
+          motion_direction(&walk.fixed[0],12.2);
+        loop invariant walk_travel: first == 0 ==> walk_pair(&walk) &&
+          \exists real seed, n, reach;
+            travel_norm(\at(motion_high((nc_shape*)a,(nc_shape*)b)->local.p[0],Pre),\at(motion_high((nc_shape*)a,(nc_shape*)b)->local.p[1],Pre),
+              \at(motion_high((nc_shape*)a,(nc_shape*)b)->local.p[2],Pre),n) && walk.pair.radius+n <= seed &&
+            travel_trace{Pre}((nc_model*)m,(double*)start,(double*)goal,
+              \at(motion_high((nc_shape*)a,(nc_shape*)b)->link,Pre)+1,seed,\at(motion_low((nc_shape*)a,(nc_shape*)b)->link,Pre)+1,reach,
+              walk.pair.rate,walk.pair.drift);
+        loop invariant walk_kept: motion_inputs_kept{Here,Pre}((nc_model*)m,(double*)start,
+          (double*)goal,(nc_shape*)walk.low.shape,(nc_shape*)walk.high.shape);
+        loop invariant walk_counts: \at(out->samples,Pre) <= out->samples <= NC_MOTION_MAX_SAMPLES &&
+          \at(out->contacts,Pre) <= out->contacts <= \at(out->contacts,Pre) + 1;
+        loop invariant walk_out: \is_finite(out->fraction) && 0 <= out->fraction <= 1 &&
+          \is_finite(out->release) && \at(out->release,Pre) <= out->release <= 1;
+        loop invariant walk_release: r <= out->release;
+        loop invariant walk_certified: walk_cover{Pre}((nc_model*)m,(double*)start,(double*)goal,
+          (nc_shape*)walk.low.shape,(nc_shape*)walk.high.shape,walk.contact,r,walk.s);
+        loop assigns walk, first, r, *w, out->fraction, out->samples, out->contacts,
+          out->release;
+        loop variant NC_MOTION_MAX_SAMPLES - out->samples;
+    */
+    for (int first = 1; walk.s < 1.0; first = 0) {
+        double q[NC_IK_MAX_DOF], d[3], sum = 0.0, radius = 0.0;
         const double *base;
-        out->fraction = s;
+        /*@ ghost Iter: ; */
+        /*@ assert sample_path_iter: motion_path_kept{Here,Pre}((double*)start,(double*)goal); */
+        /*@ assert iter_inputs: motion_model_kept{Here,Pre}((nc_model*)m) &&
+              motion_shape_kept{Here,Pre}((nc_shape*)walk.low.shape) &&
+              motion_shape_kept{Here,Pre}((nc_shape*)walk.high.shape); */
+        /*@ assert iter_apart: \separated(&walk,m) && \separated(&walk,&m->tip) &&
+              (\forall integer i; 0 <= i < 16 ==> \separated(&walk,&m->joints[i])); */
+        /*@ assert iter_out_apart: \separated(&out->fraction,&m->tip) &&
+              \separated(&out->samples,&m->tip) && \separated(&out->contacts,&m->tip) &&
+              \separated(&out->release,&m->tip) &&
+              (\forall integer i; 0 <= i < 16 ==> \separated(&out->fraction,&m->joints[i]) &&
+                \separated(&out->samples,&m->joints[i]) && \separated(&out->contacts,&m->joints[i]) &&
+                \separated(&out->release,&m->joints[i])); */
+        /*@ assert iter_count: m->count == \at(m->count,Pre); */
+        /*@ assert sample_init_iter: motion_model_cells((nc_model*)m); */
+        /*@ assert iter_layout: motion_shape_layout_kept{Here,Pre}((nc_shape*)a) &&
+              motion_shape_layout_kept{Here,Pre}((nc_shape*)b); */
+        out->fraction = walk.s;
         if (out->samples == NC_MOTION_MAX_SAMPLES)
             return NC_MOTION_BLOCKED;
         out->samples++;
-        sample_path(m->count, start, goal, s, q);
-        if (!nc_fk(m, q, w) || !nc_place_shape(m, low.shape, q, w, &low.world, low.allowance) ||
-            !nc_place_shape(m, high.shape, q, w, &high.world, high.allowance))
+        /*@ ghost Sample: ; */
+        /*@ assert seg_out_model: motion_model_kept{Here,Iter}((nc_model*)m); */
+        /*@ assert seg_out_shapes: motion_shape_kept{Here,Iter}((nc_shape*)a) &&
+              motion_shape_kept{Here,Iter}((nc_shape*)b); */
+        /*@ assert out_layout: motion_shape_layout_kept{Here,Pre}((nc_shape*)a) &&
+              motion_shape_layout_kept{Here,Pre}((nc_shape*)b); */
+        sample_path(m->count, start, goal, walk.s, q);
+        /*@ assert sample_count: m->count == \at(m->count,Iter); */
+        /*@ assert sample_fk_cells: motion_model_cells((nc_model*)m); */
+        /*@ assert sample_fk_ready: motion_model_ready((nc_model*)m); */
+        /*@ assert sample_path_at:
+              motion_path_sampled((double*)start,(double*)goal,&q[0],walk.s,m->count); */
+        /*@ assert fk_apart_walk: \separated(w->links+(0..15),&walk) &&
+              \separated(&w->end,&walk) &&
+              \separated(((double *)w->axes)+(0..47),&walk) &&
+              \separated(((double *)w->origins)+(0..47),&walk); */
+        /*@ assert fk_apart_start: \separated(w->links+(0..15),start+(0..15)) &&
+              \separated(&w->end,start+(0..15)) &&
+              \separated(((double *)w->axes)+(0..47),start+(0..15)) &&
+              \separated(((double *)w->origins)+(0..47),start+(0..15)); */
+        /*@ assert fk_apart_goal: \separated(w->links+(0..15),goal+(0..15)) &&
+              \separated(&w->end,goal+(0..15)) &&
+              \separated(((double *)w->axes)+(0..47),goal+(0..15)) &&
+              \separated(((double *)w->origins)+(0..47),goal+(0..15)); */
+        /*@ assert fk_apart_q: \separated(w->links+(0..15),q+(0..15)) &&
+              \separated(&w->end,q+(0..15)) &&
+              \separated(((double *)w->axes)+(0..47),q+(0..15)) &&
+              \separated(((double *)w->origins)+(0..47),q+(0..15)); */
+        /*@ assert fk_apart_s: \separated(w->links+(0..15),&walk.s) &&
+              \separated(&w->end,&walk.s) &&
+              \separated(((double *)w->axes)+(0..47),&walk.s) &&
+              \separated(((double *)w->origins)+(0..47),&walk.s); */
+        /*@ assert sample_path_pre: motion_path_kept{Here,Iter}((double*)start,(double*)goal); */
+        /*@ assert sample_layout: motion_shape_layout_kept{Here,Pre}((nc_shape*)a) &&
+              motion_shape_layout_kept{Here,Pre}((nc_shape*)b); */
+        /*@ ghost Sampled: ; */
+        /*@ assert seg_q_model: motion_model_kept{Here,Sample}((nc_model*)m); */
+        /*@ assert seg_q_shape_fields: motion_shape_fields_kept{Here,Sample}((nc_shape*)a) &&
+              motion_shape_fields_kept{Here,Sample}((nc_shape*)b); */
+        /*@ assert seg_q_shape_vertices: motion_shape_vertices_kept_at{Here,Sample,Pre}((nc_shape*)a) &&
+              motion_shape_vertices_kept_at{Here,Sample,Pre}((nc_shape*)b); */
+        /*@ assert seg_q_shapes: motion_shape_kept{Here,Sample}((nc_shape*)a) &&
+              motion_shape_kept{Here,Sample}((nc_shape*)b); */
+        if (!nc_fk(m, q, w))
             return NC_MOTION_BLOCKED;
+        /*@ assert seg_fk_scalars: motion_model_scalars_kept{Here,Sampled}((nc_model*)m); */
+        /*@ assert seg_fk_origins: motion_model_origins_kept{Here,Sampled}((nc_model*)m); */
+        /*@ assert seg_fk_axes: motion_model_axes_kept{Here,Sampled}((nc_model*)m); */
+        /*@ assert seg_fk_model: motion_model_kept{Here,Sampled}((nc_model*)m); */
+        /*@ assert seg_fk_shape_fields: motion_shape_fields_kept{Here,Sampled}((nc_shape*)a) &&
+              motion_shape_fields_kept{Here,Sampled}((nc_shape*)b); */
+        /*@ assert seg_fk_shape_vertices: motion_shape_vertices_kept_at{Here,Sampled,Pre}((nc_shape*)a) &&
+              motion_shape_vertices_kept_at{Here,Sampled,Pre}((nc_shape*)b); */
+        /*@ assert seg_fk_shapes: motion_shape_kept{Here,Sampled}((nc_shape*)a) &&
+              motion_shape_kept{Here,Sampled}((nc_shape*)b); */
+        /*@ assert sample_q_kept: \forall integer j; 0 <= j < m->count ==>
+              \is_finite(q[j]) && q[j] == \at(q[j],Sampled); */
+        /*@ assert sample_ends_kept: walk.s == \at(walk.s,Sampled) &&
+              motion_sample_ends_kept{Sampled,Here}((double*)start,(double*)goal,&q[0],m->count); */
+        /*@ assert sample_path_fk_kept: motion_path_kept{Here,Sampled}((double*)start,(double*)goal); */
+        /*@ assert sample_path_fk:
+              motion_path_sampled((double*)start,(double*)goal,&q[0],walk.s,m->count); */
+        /*@ ghost motion_sample v = capture_sample(m, q, w, start, goal, walk.s); */
+        /*@ assert step_model: motion_model_kept{Here,Iter}((nc_model*)m); */
+        /*@ assert step_pair_shapes: motion_shape_kept{Here,Iter}((nc_shape*)a) &&
+              motion_shape_kept{Here,Iter}((nc_shape*)b); */
+        /*@ assert step_shapes: walk.low.shape == \at(walk.low.shape,Iter) &&
+              walk.high.shape == \at(walk.high.shape,Iter) &&
+              motion_shape_kept{Here,Iter}((nc_shape*)walk.low.shape) &&
+              motion_shape_kept{Here,Iter}((nc_shape*)walk.high.shape); */
+        /*@ assert sample_kept: motion_model_kept{Here,Pre}((nc_model*)m); */
+        /*@ assert sample_shapes_kept: motion_shape_kept{Here,Pre}((nc_shape*)walk.low.shape) &&
+              motion_shape_kept{Here,Pre}((nc_shape*)walk.high.shape); */
+        /*@ assert sample_traced: sample_trace{Pre}((nc_model*)m,v) &&
+              sample_model{Pre}((nc_model*)m,v); */
+        /*@ assert sample_path_frame: motion_path_kept{Here,Iter}((double*)start,(double*)goal); */
+        /*@ assert sample_path_here: motion_path_kept{Here,Pre}((double*)start,(double*)goal); */
+        /*@ assert sample_anchor: motion_anchors{Pre}((double*)start,(double*)goal,v,walk.s,m->count); */
+        /*@ assert sample_anchor_cells: \forall integer j; 0 <= j < m->count ==>
+              motion_anchor_bound{Pre}((double*)start,(double*)goal,v,walk.s,j); */
+        /*@ assert low_layout: motion_shape_layout_kept{Here,Pre}((nc_shape*)a) &&
+              motion_shape_layout_kept{Here,Pre}((nc_shape*)b); */
+        /*@ ghost LowCall: ; */
+        /*@ assert placed_apart: \separated(w->links+(0..15),&walk); */
+        /*@ assert placed_high_range: -1 <= walk.high.shape->link < m->count; */
+        /*@ ghost int hl = walk.high.shape->link < 0 ? 0 : walk.high.shape->link; */
+        /*@ assert placed_copy_next: 0 <= hl < m->count &&
+              fk_trace_equal(w->links[hl],v.links[hl]); */
+        /*@ assert placed_inputs: budget_value_inputs{Here,Here}((nc_model*)m,&q[0],v); */
+        /*@ assert placed_local: fk_pose_numeric_equal{Here,Here}((nc_pose*)&walk.low.shape->local); */
+        /*@ assert placed_copy: 0 <= walk.low.shape->link < m->count ==>
+              fk_trace_equal(w->links[walk.low.shape->link],v.links[walk.low.shape->link]); */
+        if (!nc_place_shape(m, walk.low.shape, q, w, &walk.low.world, walk.low.allowance))
+            return NC_MOTION_BLOCKED;
+        /*@ assert placed_traced: scene_placement{LowCall}((nc_model*)m,&q[0],w,
+              (nc_shape*)walk.low.shape,walk.low.world,walk.low.allowance[0],
+              walk.low.allowance[1]); */
+        /*@ assert placed_world: \at(walk.low.shape->link,LowCall) == -1 ==>
+              fk_trace_equal(\at(walk.low.shape->local,LowCall),walk.low.world) &&
+              walk.low.allowance[0] == 0 && walk.low.allowance[1] == 0; */
+        /*@ assert placed_compose: \at(walk.low.shape->link,LowCall) != -1 ==>
+              fk_trace_compose(v.links[\at(walk.low.shape->link,LowCall)],
+                \at(walk.low.shape->local,LowCall),walk.low.world); */
+        /*@ assert placed_budget: \at(walk.low.shape->link,LowCall) != -1 ==>
+              budget_value_complete{LowCall}((nc_model*)m,v,\at(walk.low.shape->link,LowCall)+1,
+                (nc_pose*)&walk.low.shape->local,walk.low.allowance[0],walk.low.allowance[1]); */
+        /*@ assert placed_value: sample_placement{LowCall}((nc_model*)m,v,(nc_shape*)walk.low.shape,
+              walk.low.world,walk.low.allowance[0],walk.low.allowance[1]); */
+        /*@ assert sample_low_inputs: motion_model_kept{LowCall,Pre}((nc_model*)m) &&
+              motion_shape_kept{LowCall,Pre}((nc_shape*)walk.low.shape); */
+        /*@ assert sample_low: sample_placement{Pre}((nc_model*)m,v,(nc_shape*)walk.low.shape,
+              walk.low.world,walk.low.allowance[0],walk.low.allowance[1]); */
+        /*@ assert step_high_model: motion_model_kept{Here,LowCall}((nc_model*)m); */
+        /*@ assert step_high_fields: motion_shape_fields_kept{Here,LowCall}((nc_shape*)a) &&
+              motion_shape_fields_kept{Here,LowCall}((nc_shape*)b); */
+        /*@ assert step_high_vertices: motion_shape_vertices_kept_at{Here,LowCall,Pre}((nc_shape*)a) &&
+              motion_shape_vertices_kept_at{Here,LowCall,Pre}((nc_shape*)b); */
+        /*@ assert step_high_pair: motion_shape_kept{Here,LowCall}((nc_shape*)a) &&
+              motion_shape_kept{Here,LowCall}((nc_shape*)b); */
+        /*@ assert step_high: motion_model_kept{Here,LowCall}((nc_model*)m) &&
+              walk.high.shape == \at(walk.high.shape,LowCall) &&
+              motion_shape_kept{Here,LowCall}((nc_shape*)walk.high.shape); */
+        /*@ ghost HighCall: ; */
+        /*@ assert placed_inputs: budget_value_inputs{Here,Here}((nc_model*)m,&q[0],v); */
+        /*@ assert placed_local: fk_pose_numeric_equal{Here,Here}((nc_pose*)&walk.high.shape->local); */
+        /*@ assert placed_links: \forall integer k; 0 <= k < 16 ==>
+              fk_pose_numeric_equal{LowCall,Here}(&w->links[k]); */
+        /*@ assert placed_link_hl: fk_pose_numeric_equal{LowCall,Here}(&w->links[hl]); */
+        /*@ assert placed_copy_link: fk_trace_equal(w->links[hl],v.links[hl]); */
+        /*@ assert placed_index: walk.high.shape->link < 0 || hl == walk.high.shape->link; */
+        /*@ assert placed_copy: 0 <= walk.high.shape->link < m->count ==>
+              fk_trace_equal(w->links[walk.high.shape->link],v.links[walk.high.shape->link]); */
+        if (!nc_place_shape(m, walk.high.shape, q, w, &walk.high.world, walk.high.allowance))
+            return NC_MOTION_BLOCKED;
+        /*@ assert placed_traced: scene_placement{HighCall}((nc_model*)m,&q[0],w,
+              (nc_shape*)walk.high.shape,walk.high.world,walk.high.allowance[0],
+              walk.high.allowance[1]); */
+        /*@ assert placed_world: \at(walk.high.shape->link,HighCall) == -1 ==>
+              fk_trace_equal(\at(walk.high.shape->local,HighCall),walk.high.world) &&
+              walk.high.allowance[0] == 0 && walk.high.allowance[1] == 0; */
+        /*@ assert placed_compose: \at(walk.high.shape->link,HighCall) != -1 ==>
+              fk_trace_compose(v.links[\at(walk.high.shape->link,HighCall)],
+                \at(walk.high.shape->local,HighCall),walk.high.world); */
+        /*@ assert placed_budget: \at(walk.high.shape->link,HighCall) != -1 ==>
+              budget_value_complete{HighCall}((nc_model*)m,v,\at(walk.high.shape->link,HighCall)+1,
+                (nc_pose*)&walk.high.shape->local,walk.high.allowance[0],walk.high.allowance[1]); */
+        /*@ assert placed_value: sample_placement{HighCall}((nc_model*)m,v,(nc_shape*)walk.high.shape,
+              walk.high.world,walk.high.allowance[0],walk.high.allowance[1]); */
+        /*@ assert sample_high_inputs: motion_model_kept{HighCall,Pre}((nc_model*)m) &&
+              motion_shape_kept{HighCall,Pre}((nc_shape*)walk.high.shape); */
+        /*@ assert sample_high: sample_placement{Pre}((nc_model*)m,v,(nc_shape*)walk.high.shape,
+              walk.high.world,walk.high.allowance[0],walk.high.allowance[1]); */
+        /*@ assert sample_low_world: fk_pose_numeric_equal{HighCall,Here}(&walk.low.world) &&
+              \at((real)walk.low.allowance[0],HighCall) == walk.low.allowance[0] &&
+              \at((real)walk.low.allowance[1],HighCall) == walk.low.allowance[1]; */
+        /*@ assert sample_low_kept: sample_placement{Pre}((nc_model*)m,v,(nc_shape*)walk.low.shape,
+              walk.low.world,walk.low.allowance[0],walk.low.allowance[1]); */
         /* nc_pair_projection needs pose quality, which placement does not prove: checked as
          * nc_scene_check does. A world-fixed shape has no link pose to check. */
-        if (!nc_pose_valid(&low.world) || !nc_pose_valid(&high.world) ||
-            (low.shape->link >= 0 && !nc_pose_valid(&w->links[low.shape->link])))
+        if (!nc_pose_valid(&walk.low.world) || !nc_pose_valid(&walk.high.world) ||
+            (walk.low.shape->link >= 0 && !nc_pose_valid(&w->links[walk.low.shape->link])))
             return NC_MOTION_BLOCKED;
-        base = low.shape->link < 0 ? NULL : w->links[low.shape->link].r;
-        if (first) {
-            /* Start on the side with the larger gap. The search is slow to leave the wrong side
-             * of a large shape such as a table. */
-            const double up[3] = {0.0, 0.0, 1.0}, down[3] = {0.0, 0.0, -1.0};
-            double point[3];
-            direction[2] =
-                projected_gap(&low, &high, up, point) > projected_gap(&low, &high, down, point)
-                    ? 1.0
-                    : -1.0;
-        }
-        if (!contact)
-            find_direction(&low, &high, direction);
-        for (int i = 0; i < 3; i++)
-            d[i] = !contact ? -direction[i] : base ? nc_dot(base + 3 * i, fixed) : fixed[i];
-        if (!pair_gap(&low, &high, d, &sum, &radius))
+        base = walk.low.shape->link < 0 ? NULL : w->links[walk.low.shape->link].r;
+        walk_direction(&walk, base, first, d);
+        if (!pair_gap(&walk.low, &walk.high, d, &sum, &radius))
             return NC_MOTION_BLOCKED;
         if (first) {
-            pair.radius = radius;
-            bound_travel(m, start, goal, &pair);
+            walk.pair.radius = radius;
+            bound_travel(m, start, goal, &walk.pair);
             if (!(sum < -NC_MOTION_CLEARANCE)) {
-                least_overlap(&low, &high, d, &sum);
+                least_overlap(&walk.low, &walk.high, d, &sum);
                 /* Measured again along the d it chose, so that the values used are the ones
                  * that pair_gap certifies. The inputs are those of the call that gave
-                 * least_overlap its value, so the result is the same. The radius depends only
-                 * on the shape, so it equals the first measurement. */
-                if (!pair_gap(&low, &high, d, &sum, &radius))
+                 * least_overlap its value, so the result is the same. The radius depends
+                 * only on the shape, so it equals the first measurement. */
+                if (!pair_gap(&walk.low, &walk.high, d, &sum, &radius) ||
+                    !walk_contact(&walk, base, d, sum, out))
                     return NC_MOTION_BLOCKED;
-                if (!(sum <= NC_MOTION_START_OVERLAP))
-                    return NC_MOTION_BLOCKED;
-                contact = !(sum < -NC_MOTION_CLEARANCE);
-                out->contacts += contact ? 1u : 0u;
-                least = sum;
-                for (int i = 0; i < 3; i++) {
-                    direction[i] = -d[i];
-                    fixed[i] =
-                        base ? base[i] * d[0] + base[3 + i] * d[1] + base[6 + i] * d[2] : d[i];
-                }
             }
         }
-        if (contact && sum < -NC_MOTION_CLEARANCE) {
-            contact = 0;
-            out->release = fmax(out->release, s);
+        /*@ assert walk_gap: \exists real ul, ral, uh;
+              projection_value_certificate((nc_shape*)walk.low.shape,walk.low.world,
+                (real)d[0],(real)d[1],(real)d[2],walk.low.allowance[0],walk.low.allowance[1],
+                ul,ral) &&
+              projection_value_certificate((nc_shape*)walk.high.shape,walk.high.world,
+                -(real)d[0],-(real)d[1],-(real)d[2],walk.high.allowance[0],
+                walk.high.allowance[1],uh,radius) &&
+              ul+uh <= sum; */
+        if (walk.contact && sum < -NC_MOTION_CLEARANCE) {
+            walk.contact = 0;
+            out->release = fmax(out->release, walk.s);
+            /*@ ghost r = walk.s; */
             for (int i = 0; i < 3; i++)
-                direction[i] = -d[i];
+                walk.direction[i] = -d[i];
         }
-        norm = nc_upper_norm(d);
-        if (!(radius <= pair.radius))
+        /*@ ghost Measured: ; */
+        if (!walk_advance(&walk, d, sum, radius))
             return NC_MOTION_BLOCKED;
-        if (contact) {
-            if (!(sum <= least + CONTACT_GROWTH) || !(nc_dot(d, d) >= 0.9995))
-                return NC_MOTION_BLOCKED;
-            least = fmin(least, sum);
-            step = CONTACT_STEP / pair.rate;
-        } else {
-            if (!(sum < -NC_MOTION_CLEARANCE))
-                return NC_MOTION_BLOCKED;
-            /* certified_end halves at most 4 times, so a step of 16 or more ends every attempt
-             * at 1. Past twice this bound the quotient below is at least 62, so 32 gives the
-             * same ends; below it the quotient is finite. */
-            const double far = (pair.rate * 64.0 + pair.drift * 2.0) * norm;
-            step = -sum > far ? 32.0 : (-sum / norm - pair.drift) / pair.rate * (1.0 - 1e-9);
-        }
-        end = certified_end(&pair, sum, norm, s, step, contact ? CONTACT_LIMIT : 0.0);
-        if (!(end > s))
-            return NC_MOTION_BLOCKED;
-        s = end;
+        /*@ assert walk_interval: motion_interval{Pre}((nc_model*)m,(double*)start,(double*)goal,
+              (nc_shape*)walk.low.shape,(nc_shape*)walk.high.shape,
+              walk.contact ? 0.0066 : 0.0,\at(walk.s,Measured),walk.s); */
     }
     /* A pair still in its contact phase is only known to be apart at the goal. */
-    if (contact)
+    if (walk.contact) {
         out->release = 1.0;
+        /*@ ghost r = 1.0; */
+    }
+    /*@ assert pair_end: walk.s == 1 && r <= out->release &&
+          walk_cover{Pre}((nc_model*)m,(double*)start,(double*)goal,(nc_shape*)walk.low.shape,
+            (nc_shape*)walk.high.shape,0,r,1); */
     return NC_MOTION_CLEAR;
 }
 

@@ -22,6 +22,17 @@ CORE = HERE.parent
 EXPERIMENT = HERE / "strategies/motion-sample-experiment.c"
 SAMPLE = (HERE / "strategies/motion-sample.c", "sample_default")
 MOTION = (HERE / "strategies/motion-check.c", "motion_default")
+# check_pair and the MotionKept lemmas also use the sampling strategies.
+PAIR = (
+    (
+        HERE / "strategies/motion-check.c",
+        HERE / "strategies/motion-sample.c",
+        EXPERIMENT,
+    ),
+    "motion_default",
+)
+# The walk helpers of check_pair give the provers a longer first try.
+WALK = (PAIR[0], "helper_default")
 MOTION_SOURCE = CORE / "src/nc_motion.c"
 COLLISION_SOURCE = CORE / "src/nc_collision.c"
 FUNCTIONS = {
@@ -72,11 +83,109 @@ FUNCTIONS = {
     "overlap_aim": MOTION,
     "least_overlap": MOTION,
     "interval_certified": MOTION,
+    "walk_side": WALK,
+    "walk_direction": WALK,
+    "walk_contact": WALK,
+    "walk_advance": WALK,
     "nc_signed_upper_add": MOTION,
     "nc_place_shape": MOTION,
     "nc_pair_projection": MOTION,
 }
 LEMMA_BLOCK = "/*@ axiomatic SampleValue {"
+# The sampling group of check_pair: the asserts and invariants that build one sample and
+# its placed shapes. check_pair is not proved as a whole; these three runs, each on its own
+# property list, are the evidence for this group. One run of all three ran out of memory.
+CHECK_PAIR_SAMPLING = {
+    "check_pair_sampling_1": (
+        "pair_order",
+        "pair_still",
+        "pair_ready",
+        "pair_cells",
+        "pair_fk_apart",
+        "pair_shape_fk_apart",
+        "pair_model_walk_apart",
+        "pair_links_walk_apart",
+        "pair_shape_walk_apart",
+        "pair_shape_out_apart",
+        "sample_path_iter",
+        "iter_inputs",
+        "iter_apart",
+        "iter_out_apart",
+        "iter_count",
+        "sample_init_iter",
+        "iter_layout",
+        "seg_out_model",
+        "seg_out_shapes",
+        "out_layout",
+        "sample_count",
+        "sample_fk_cells",
+        "sample_fk_ready",
+        "sample_path_at",
+        "fk_apart_walk",
+        "fk_apart_start",
+        "fk_apart_goal",
+        "fk_apart_q",
+        "fk_apart_s",
+        "sample_path_pre",
+        "sample_layout",
+        "seg_q_model",
+        "seg_q_shape_fields",
+        "seg_q_shape_vertices",
+        "seg_q_shapes",
+    ),
+    "check_pair_sampling_2": (
+        "seg_fk_scalars",
+        "seg_fk_origins",
+        "seg_fk_axes",
+        "seg_fk_model",
+        "seg_fk_shape_fields",
+        "seg_fk_shape_vertices",
+        "seg_fk_shapes",
+        "sample_q_kept",
+        "sample_ends_kept",
+        "sample_path_fk_kept",
+        "sample_path_fk",
+        "step_model",
+        "step_pair_shapes",
+        "step_shapes",
+        "sample_kept",
+        "sample_shapes_kept",
+        "sample_traced",
+        "sample_path_frame",
+        "sample_path_here",
+        "sample_anchor",
+        "sample_anchor_cells",
+    ),
+    "check_pair_sampling_3": (
+        "low_layout",
+        "placed_apart",
+        "placed_high_range",
+        "placed_copy_next",
+        "placed_inputs",
+        "placed_local",
+        "placed_copy",
+        "placed_traced",
+        "placed_world",
+        "placed_compose",
+        "placed_budget",
+        "placed_value",
+        "sample_low_inputs",
+        "sample_low",
+        "step_high_model",
+        "step_high_fields",
+        "step_high_vertices",
+        "step_high_pair",
+        "step_high",
+        "placed_links",
+        "placed_link_hl",
+        "placed_copy_link",
+        "placed_index",
+        "sample_high_inputs",
+        "sample_high",
+        "sample_low_world",
+        "sample_low_kept",
+    ),
+}
 # Each mutation must leave the named property unproved. Properties are proved from the
 # others, so each control names the first one its mutation breaks.
 CONTROLS = {
@@ -183,6 +292,36 @@ CONTROLS = {
         "motion_cover_use",
         "      left <= right && \\forall real t; left <= t <= right ==>\n",
         "      left <= right && \\forall real t; t == left ==>\n",
+    ),
+    # walk_contact compares sum with the double values of these constants, one ulp from the
+    # real ones: stated with the real constant, contact_phase is false.
+    "contact_real_clearance": (
+        MOTION_SOURCE,
+        WALK,
+        "walk_contact",
+        "contact_phase",
+        "walk->contact == (sum < (double)-NC_MOTION_CLEARANCE ? 0 : 1)",
+        "walk->contact == (sum < -NC_MOTION_CLEARANCE ? 0 : 1)",
+    ),
+    "contact_real_start_overlap": (
+        MOTION_SOURCE,
+        WALK,
+        "walk_contact",
+        "contact_phase",
+        "sum <= (double)NC_MOTION_START_OVERLAP &&",
+        "sum <= NC_MOTION_START_OVERLAP &&",
+    ),
+    "convex_vertices_not_kept": (
+        MOTION_SOURCE,
+        MOTION,
+        None,
+        "motion_radius_kept",
+        (
+            "      (\\at(s->kind,A) == NC_CONVEX ==>\n"
+            "        \\forall integer j, i; 0 <= j < \\at(s->mesh.vertex_count,A) && 0 <= i < 3 ==>\n"
+            "          motion_value_kept{A,B}(\\at((double*)s->mesh.vertices[j]+i,A)));\n"
+        ),
+        "      \\true;\n",
     ),
     "moving_joint_ignored": (
         MOTION_SOURCE,
@@ -383,11 +522,77 @@ def sha256(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def run(args, build, sources, strategy, function=None, properties=()):
+# motion-check.c unfolds the initialization predicates that WP numbers by struct: IsInit_S8
+# (nc_shape), IsInit_S1 (its local nc_pose) and IsInit_S7 (its mesh). A new struct declared
+# before them renumbers them, and those strategies then stop applying without an error.
+# placed_init asserts \initialized(shape), so its goal must be IsInit_S8 and the definition
+# of IsInit_S8 must call IsInit_S1 and IsInit_S7.
+STRUCT_INIT = {"shape": "IsInit_S8", "pose": "IsInit_S1", "mesh": "IsInit_S7"}
+
+
+def check_struct_names(args, build, sources):
+    build.mkdir()
+    command = [
+        args.frama_c,
+        f"-cpp-extra-args=-I{CORE / 'include'} -I{CORE / 'src'}",
+        *map(str, sources),
+        "-generated-spec-mode",
+        "safe",
+        "-wp",
+        "-wp-model",
+        "Typed+float",
+        "-wp-check-memory-model",
+        "-wp-no-filter-init",
+        "-wp-rte",
+        "-warn-special-float",
+        "non-finite",
+        "-warn-unsigned-overflow",
+        "-wp-split",
+        "-wp-prover",
+        "alt-ergo",
+        "-wp-timeout",
+        "1",
+        "-wp-out",
+        str(build / "out"),
+        "-wp-fct",
+        "lowest_point",
+        "-rte-initialized",
+        "lowest_point",
+        "-wp-prop",
+        "placed_init",
+    ]
+    with (build / "run.log").open("w") as stream:
+        subprocess.run(command, check=False, stdout=stream, stderr=subprocess.STDOUT)
+    goals = sorted((build / "out").glob("typed/lowest_point_assert_placed_init_*.why"))
+    text = goals[0].read_text() if goals else ""
+    shape, pose, mesh = STRUCT_INIT["shape"], STRUCT_INIT["pose"], STRUCT_INIT["mesh"]
+    definition = re.search(r"\(define-fun " + shape + r" .*?\n\n", text, re.DOTALL)
+    goal = text[text.rfind("(not") :]
+    named = set(
+        re.findall(r"IsInit_S\d+", (HERE / "strategies/motion-check.c").read_text())
+    )
+    if not (
+        definition
+        and re.search(r"\(" + pose + r" \(shift p \d+\) Init\)", definition.group(0))
+        and re.search(r"\(" + mesh + r" \(shift p \d+\) Init\)", definition.group(0))
+        and re.search(r"\(" + shape + r"\s", goal)
+        and named <= set(STRUCT_INIT.values())
+    ):
+        raise SystemExit(
+            "WP no longer numbers the initialization of nc_shape, nc_pose and nc_mesh as "
+            + ", ".join(f"{k} {v}" for k, v in STRUCT_INIT.items())
+            + "; update the IsInit_S<n> names in strategies/motion-check.c (see "
+            + str(build / "run.log")
+            + ")"
+        )
+
+
+def run(args, build, sources, strategy, function=None, properties=(), timeout=1800):
     build.mkdir()
     raw = build / "goals.json"
     log = build / "run.log"
     path, entry = strategy
+    paths = [str(item) for item in path] if isinstance(path, tuple) else [str(path)]
     command = [
         args.frama_c,
         f"-cpp-extra-args=-I{CORE / 'include'} -I{CORE / 'src'}",
@@ -416,7 +621,7 @@ def run(args, build, sources, strategy, function=None, properties=()):
         str(build / "session"),
         "-wp-report-json",
         str(raw),
-        str(path),
+        *paths,
         "-wp-script",
         "init",
         "-wp-strategy",
@@ -439,7 +644,7 @@ def run(args, build, sources, strategy, function=None, properties=()):
                 check=False,
                 stdout=stream,
                 stderr=subprocess.STDOUT,
-                timeout=1800,
+                timeout=timeout,
             ).returncode
         except subprocess.TimeoutExpired:
             code = None
@@ -465,11 +670,50 @@ def run(args, build, sources, strategy, function=None, properties=()):
     }
 
 
+def check_pair_sampling(args, build, sources, inputs, before):
+    names = (
+        list(CHECK_PAIR_SAMPLING)
+        if args.check_pair_sampling == "all"
+        else [args.check_pair_sampling]
+    )
+    results = {}
+    for name in names:
+        # The first split took 40 minutes; a whole-function run is allowed an hour.
+        results[name] = run(
+            args,
+            build / name,
+            sources,
+            PAIR,
+            "check_pair",
+            CHECK_PAIR_SAMPLING[name],
+            timeout=3600,
+        )
+        print(name, results[name]["proved"], "of", results[name]["goals"], flush=True)
+    unchanged = before == {str(path): sha256(path) for path in inputs}
+    passed = unchanged and all(result["passed"] for result in results.values())
+    report = {
+        "passed": passed,
+        "scope": "check_pair sampling group only; check_pair is not proved as a whole",
+        "whole_motion_proof": False,
+        "source_unchanged": unchanged,
+        "results": results,
+        "input_sha256": before,
+    }
+    (build / "report.json").write_text(json.dumps(report, indent=2) + "\n")
+    print(f"check_pair sampling: passed={passed}")
+    return 0 if passed else 1
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--frama-c", default="frama-c")
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--build", type=Path, default=Path("target/ik-c/motion-check"))
+    parser.add_argument(
+        "--check-pair-sampling",
+        choices=["all", *CHECK_PAIR_SAMPLING],
+        help="run only the check_pair sampling splits (about 70 minutes for all three)",
+    )
     args = parser.parse_args()
     build = args.build.resolve()
     build.mkdir(parents=True)
@@ -492,11 +736,14 @@ def main():
         *sorted((HERE / "strategies").glob("*.c")),
     ]
     before = {str(path): sha256(path) for path in inputs}
+    check_struct_names(args, build / "struct_names", sources)
+    if args.check_pair_sampling:
+        return check_pair_sampling(args, build, sources, inputs, before)
 
     results = {
         "lemmas": run(args, build / "lemmas", sources, SAMPLE, properties=lemmas),
         "motion_lemmas": run(
-            args, build / "motion_lemmas", sources, MOTION, properties=motion_lemmas
+            args, build / "motion_lemmas", sources, PAIR, properties=motion_lemmas
         ),
     }
     for name in ("lemmas", "motion_lemmas"):

@@ -516,6 +516,17 @@
       kept_leaf;
 */
 /*@ proof kept_anchor: motion_anchor_kept; */
+/*@ strategy kept_anchors:
+      \tactic("Wp.unfold", \goal(g:P_motion_anchors((..))), \select(g), \children(kept_anchors)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_anchors((..))), \select(h), \children(kept_anchors)),
+      \tactic("Wp.lemma", \goal(P_motion_anchor_bound(fg,s,g,v,a,j)),
+        \when(P_motion_path_kept(fg,fb,s,g)),
+        \param("lemma","motion_anchor_kept"), \param("P1",fg), \param("P2",fb), \param("P3",s),
+        \param("P4",g), \param("P5",v), \param("P6",a), \param("P7",j),
+        \children(motion_default)),
+      motion_default;
+*/
+/*@ proof kept_anchors: motion_anchors_kept; */
 /*@ strategy kept_interval_part:
       \prover("alt-ergo","z3","cvc5",20),
       \tactic("Wp.lemma", \goal(P_travel_trace(fb,ib,m,s,g,far,seed,j,reach,rate,drift)),
@@ -569,3 +580,77 @@
       kept_leaf;
 */
 /*@ proof find_small_open: find_small_result; */
+/*@ strategy walk_assembled:
+      \tactic("Wp.unfold", \goal(g:P_motion_interval_at((..))), \select(g),
+        \children(walk_assembled)),
+      \tactic("Wp.split", \goal(g), \children(kept_leaf)),
+      kept_leaf;
+*/
+/*@ proof walk_assembled: motion_interval_assembled; */
+/*@ strategy walk_from_at:
+      \tactic("Wp.unfold", \goal(g:P_motion_interval((..))), \select(g), \children(kept_leaf)),
+      kept_leaf;
+*/
+/*@ proof walk_from_at: motion_interval_from_at; */
+/*@ strategy walk_point:
+      \tactic("Wp.unfold", \incontext(h:P_motion_point((..))), \select(h),
+        \children(walk_point)),
+      \tactic("Wp.unfold", \goal(g:P_motion_point((..))), \select(g), \children(kept_leaf)),
+      kept_leaf;
+*/
+/*@ proof walk_point: motion_point_widen, motion_point_interval; */
+/*@ strategy walk_cover:
+      \tactic("Wp.unfold", \goal(g:P_motion_cover((..))), \select(g), \children(walk_cover)),
+      \tactic("Wp.split", \goal(g), \children(walk_cover)),
+      kept_leaf;
+*/
+/*@ proof walk_cover: motion_cover_single, motion_cover_extend; */
+/*@ strategy walk_point_side:
+      \tactic("Wp.unfold", \incontext(h:P_motion_cover((..))), \select(h), \children(kept_leaf)),
+      kept_leaf;
+*/
+/*@ proof walk_point_side: motion_point_after; */
+/* The cover at t, with the lemma's memory and first binders named: P1-P4 are the memory. */
+/*@ strategy walk_before:
+      \tactic("Wp.lemma", \goal(P_motion_point(p,f,i,j,mm,s,gg,lo,hi,d,l,r,t)),
+        \incontext(P_motion_cover(p,f,i,j,mm,s,gg,lo,hi,d,l,mid)),
+        \param("lemma","motion_cover_use"), \param("P1",p), \param("P2",f), \param("P3",i),
+        \param("P4",j), \param("P5",t), \param("P6",l), \param("P7",mid), \param("P8",mm),
+        \param("P9",s), \param("P10",gg), \children(kept_leaf)),
+      kept_leaf;
+*/
+/*@ proof walk_before: motion_point_before; */
+/* A placement read at an equal world pose: the compose clause by scene_compose_result, the
+ * others cell by cell. */
+/*@ strategy walk_world:
+      \tactic("Wp.unfold", \goal(g:P_sample_placement((..))), \select(g), \children(walk_world)),
+      \tactic("Wp.unfold", \incontext(h:P_sample_placement((..))), \select(h), \children(walk_world)),
+      \tactic("Wp.split", \goal(g), \children(walk_world_leaf)),
+      walk_world_leaf;
+*/
+/*@ strategy walk_world_leaf:
+      \tactic("Wp.lemma", \goal(P_fk_trace_compose(a,b,d)), \when(P_fk_trace_compose(a,b,c)),
+        \param("lemma","scene_compose_result"), \param("P1",a), \param("P2",b), \param("P3",c),
+        \param("P4",d), \children(walk_world_equal)),
+      walk_world_equal;
+*/
+/*@ strategy walk_world_equal:
+      \tactic("Wp.split", \goal(g), \children(walk_world_equal)),
+      \tactic("Wp.unfold", \pattern(P_fk_trace_equal((..))), \children(walk_world_equal)),
+      motion_default;
+*/
+/*@ proof walk_world: motion_placement_world; */
+/* Path values kept over two steps: cell by cell. */
+/*@ strategy walk_chain:
+      \tactic("Wp.unfold", \goal(g:P_motion_path_kept((..))), \select(g), \children(walk_chain)),
+      \tactic("Wp.unfold", \incontext(h:P_motion_path_kept((..))), \select(h), \children(walk_chain)),
+      \tactic("Wp.split", \goal(g), \children(walk_chain)),
+      \tactic("Wp.unfold", \goal(g:P_motion_value_kept((..))), \select(g), \children(walk_chain)),
+      walk_chain_leaf;
+*/
+/*@ strategy walk_chain_leaf:
+      \tactic("Wp.unfold", \pattern(P_motion_value_kept((..))), \children(walk_chain_leaf)),
+      \prover("alt-ergo","z3","cvc5",10);
+*/
+/*@ proof walk_chain: motion_path_chain, motion_path_sampled_kept; */
+
