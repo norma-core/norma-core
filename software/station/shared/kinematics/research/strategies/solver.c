@@ -384,6 +384,15 @@
       end_frame_leaf;
 */
 /*@ proof copy_frame: converged_copy_source; */
+/* The by-value result: each clause is one of the asserts just before it. */
+/*@ strategy result_open:
+      \tactic("Wp.unfold", \ingoal(P_solve_converged_result((..))), \children(result_open)),
+      \tactic("Wp.split", \goal(g), \children(result_open)),
+      \prover("alt-ergo","z3","cvc5",15),
+      \tactic("Wp.filter", \children(end_frame_leaf)),
+      end_frame_leaf;
+*/
+/*@ proof result_open: solve_end_result; */
 /*@ strategy solve_cut_long:
       \prover("alt-ergo","z3","cvc5",60),
       solve_cut_goal;

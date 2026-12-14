@@ -446,6 +446,79 @@ def solver_stages():
                 ),
             ),
         ),
+        # The same fact held by value in a result: the chain read from the
+        # result's joints, carried from the workspace and across labels.
+        "model-frame-reverse": (("solve_model_frame_reverse",), LEMMA),
+        "model-inputs": (
+            ("solve_frame_model_inputs",),
+            fk.Recipe(
+                ("converged-value.c", "model_inputs_direct"),
+                timeout=15,
+                active=(
+                    "solve_frame_joint_fields_equal",
+                    "solve_frame_origin_budget",
+                    "solve_frame_origin_value",
+                    "solve_frame_tip_equal",
+                    "solve_frame_tip_value",
+                ),
+            ),
+        ),
+        "result-chain-bridge": (
+            ("budget_result_bridge",),
+            fk.Recipe(("converged-value.c", "value_bridge"), timeout=15),
+        ),
+        "result-chain-retarget": (
+            ("budget_result_retarget",),
+            fk.Recipe(("converged-value.c", "value_kept"), timeout=15),
+        ),
+        "result-complete-bridge": (
+            ("budget_result_complete_bridge",),
+            fk.Recipe(
+                ("converged-value.c", "value_complete_bridge"),
+                timeout=15,
+                active=("budget_result_bridge",),
+            ),
+        ),
+        "result-complete-retarget": (
+            ("budget_result_complete_retarget",),
+            fk.Recipe(
+                ("converged-value.c", "value_complete"),
+                timeout=15,
+                active=("budget_result_retarget", "budget_trace_origin_frame"),
+            ),
+        ),
+        "result-links-retarget": (
+            ("fk_links_result_retarget",),
+            fk.Recipe(
+                ("converged-value.c", "value_links"),
+                timeout=15,
+                active=("trace_initial_congruence", "trace_step_origin_equal"),
+            ),
+        ),
+        "held-retarget": (
+            ("solve_converged_held_retarget",),
+            fk.Recipe(
+                ("converged-value.c", "held_retarget"),
+                timeout=15,
+                active=(
+                    "acceptance_position_value_frame",
+                    "acceptance_rotation_value_frame",
+                    "acceptance_target_bound_frame",
+                    "acceptance_target_value_bound",
+                    "budget_result_complete_retarget",
+                    "fk_links_result_retarget",
+                    "trace_compose_right_equal",
+                ),
+            ),
+        ),
+        "held-bridge": (
+            ("solve_converged_held_bridge",),
+            fk.Recipe(
+                ("converged-value.c", "held_bridge"),
+                timeout=15,
+                active=("budget_result_complete_bridge",),
+            ),
+        ),
         "converged-intro": (
             ("solve_converged_trace_intro",),
             fk.Recipe(
@@ -460,6 +533,14 @@ def solver_stages():
 LEMMA_CONTROLS = {
     # The checked certificate without the chain's position budget no longer
     # gives the by-value position check.
+    # The by-value result must keep the errors in their places.
+    "held_errors_swapped": (
+        "held-bridge",
+        "solve_converged_held_bridge",
+        "nc_internal.h",
+        "chord,\n          r.position_error,r.angle_error);",
+        "chord,\n          r.angle_error,r.position_error);",
+    ),
     "position_without_chain": (
         "accept-result-bridge",
         "acceptance_result_bridge",
@@ -638,10 +719,14 @@ def solver_plan():
         active=(
             *phase_lemmas,
             "acceptance_pose_numeric_symmetric",
+            "solve_converged_held_bridge",
+            "solve_converged_held_retarget",
             "solve_converged_trace_retarget",
+            "solve_frame_model_inputs",
             "solve_frame_option_fields_equal",
             "solve_frame_pose_equal",
             "solve_kept_limits",
+            "solve_model_frame_reverse",
             "solve_model_trace_inputs",
         ),
     )

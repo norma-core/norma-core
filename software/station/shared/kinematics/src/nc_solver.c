@@ -897,6 +897,83 @@ static void fk_trace_join(nc_pose before,nc_pose origin,nc_pose middle,nc_pose d
       solve_trace_inputs{A,B}(m,src,dst);
 */
 
+/* A result held by value: the trace's model inputs kept across labels, and
+ * the chain read from the result's own joints. */
+/*@ predicate fk_model_match{A,B}(nc_model *m) =
+      1 <= \at(m->count,A) <= 16 && \at(m->count,A) == \at(m->count,B) &&
+      fk_trace_equal(\at(m->tip,A),\at(m->tip,B)) &&
+      (\forall integer j; 0 <= j < \at(m->count,A) ==>
+        fk_trace_equal(\at(m->joints[j].origin,A),\at(m->joints[j].origin,B)) &&
+        \at((real)m->joints[j].axis[0],A) == \at((real)m->joints[j].axis[0],B) &&
+        \at((real)m->joints[j].axis[1],A) == \at((real)m->joints[j].axis[1],B) &&
+        \at((real)m->joints[j].axis[2],A) == \at((real)m->joints[j].axis[2],B) &&
+        \at(m->joints[j].kind,A) == \at(m->joints[j].kind,B));
+    predicate budget_model_match{A,B}(nc_model *model) =
+      \at(model->count,A) == \at(model->count,B) &&
+      (\forall integer k; 0 <= k < \at(model->count,A) && k < 16 ==>
+         \at(model->joints[k].kind,A) == \at(model->joints[k].kind,B)) &&
+      (\forall integer k; 0 <= k < \at(model->count,A) && k < 16 ==>
+         \forall pose_budget before,after;
+           budget_trace_origin{A}(\at(&model->joints[k].origin,A),before,after) ==>
+           budget_trace_origin{B}(\at(&model->joints[k].origin,B),before,after));
+    predicate solve_model_inputs{A,B}(nc_model *m) =
+      fk_model_match{A,B}(m) && budget_model_match{A,B}(m) &&
+      fk_pose_numeric_equal{A,B}(\at(&m->tip,A));
+    predicate budget_result_kept{A,B}(nc_model *model, nc_ik_result r, integer n) =
+      \forall pose_budget last;
+        budget_result_chain{A}(model,r,n,last) ==> budget_result_chain{B}(model,r,n,last);
+    predicate budget_result_bridged{L}(nc_model *model, double *q, nc_ik_result r, integer n) =
+      \forall pose_budget last;
+        budget_trace_chain(model,q,n,last) ==> budget_result_chain(model,r,n,last);
+*/
+/*@ check lemma solve_model_frame_reverse{A,B}: \forall nc_model *m;
+      solve_model_frame{A,B}(m) ==> solve_model_frame{B,A}(m);
+*/
+/*@ check lemma solve_frame_model_inputs{A,B}: \forall nc_model *m;
+      1 <= \at(m->count,A) <= 16 && solve_model_frame{A,B}(m) &&
+      \at(m->count,A) == \at(m->count,B) &&
+      (\forall integer j; 0 <= j < 16 ==> \at(m->joints[j].kind,A) == \at(m->joints[j].kind,B)) ==>
+      solve_model_inputs{A,B}(m);
+*/
+/*@ check lemma budget_result_bridge{L}: \forall nc_model *model, double *q, nc_ik_result r,
+        integer n;
+      0 <= n <= 16 && (\forall integer j; 0 <= j < 16 ==> (real)q[j] == (real)r.q[j]) ==>
+      budget_result_bridged(model,q,r,n);
+*/
+/*@ check lemma budget_result_complete_bridge{L}:
+      \forall nc_model *model, double *q, nc_ik_result r, integer n, nc_pose *local,
+        real rotation,position;
+        0 <= n <= 16 && (\forall integer j; 0 <= j < 16 ==> (real)q[j] == (real)r.q[j]) &&
+        budget_trace_complete(model,q,n,local,rotation,position) ==>
+        budget_result_complete(model,r,n,local,rotation,position);
+*/
+/*@ check lemma budget_result_retarget{A,B}: \forall nc_model *model, nc_ik_result r, integer n;
+      0 <= n <= 16 && budget_model_match{A,B}(model) ==> budget_result_kept{A,B}(model,r,n);
+*/
+/*@ check lemma budget_result_complete_retarget{A,B}:
+      \forall nc_model *model, nc_ik_result r, integer n, nc_pose *local, real rotation,position;
+        0 <= n <= 16 && budget_model_match{A,B}(model) &&
+        fk_pose_numeric_equal{A,B}(local) &&
+        budget_result_complete{A}(model,r,n,local,rotation,position) ==>
+        budget_result_complete{B}(model,r,n,local,rotation,position);
+*/
+/*@ check lemma fk_links_result_retarget{A,B}: \forall nc_model *m, nc_ik_result r,
+        nc_ik_workspace l;
+      fk_model_match{A,B}(m) && fk_links_result{A}(m,r,l,\at(m->count,A)) ==>
+      fk_links_result{B}(m,r,l,\at(m->count,B));
+*/
+/*@ check lemma solve_converged_held_retarget{A,B}: \forall nc_model *m, nc_ik_result r,
+        nc_pose *t;
+      solve_model_inputs{A,B}(m) &&
+      fk_pose_numeric_equal{A,B}(t) && fk_pose_numeric_equal{B,A}(t) &&
+      solve_converged_held{A}(m,r,t) ==> solve_converged_held{B}(m,r,t);
+*/
+/*@ check lemma solve_converged_held_bridge{L}: \forall nc_model *m, nc_ik_result *r,
+        nc_pose *t;
+      1 <= m->count <= 16 &&
+      solve_converged_trace(m,&r->q[0],t,r->position_error,r->angle_error) ==>
+      solve_converged_held(m,*r,t);
+*/
 /*@ ghost
 /@ requires fk_trace_identity(before);
    requires fk_trace_step(before,origin,kind,(real)a,(real)b,(real)c,(real)q,after);
@@ -4049,7 +4126,9 @@ static void solve_begin(solve_state *s, nc_ik_result *out, double damping)
  * accounted for, places the tip within position_error of the target's
  * position and its rotation within the chord bound that angle_error
  * covers. The error budget of that chain is the exact one that the
- * acceptance check executed.
+ * acceptance check executed. solve_converged_result states all of this
+ * by value: *out as returned, against m, target and o as they were at
+ * entry, so a caller that keeps a copy of the result keeps the fact.
  *
  * Proved in Lean, not here: acceptance_converged_bounds in
  * research/math/AcceptanceTrace.lean takes the same witness and concludes
@@ -4108,7 +4187,8 @@ static void solve_begin(solve_state *s, nc_ik_result *out, double damping)
         \is_finite(out->angle_error) && 0 <= out->angle_error &&
         (\old(o->position_only) == 0 ==> out->angle_error <= \old(o->angle_tolerance));
     ensures solve_converged_pose: \result == NC_IK_CONVERGED ==>
-        solve_converged_trace(m,out->q+0,target,out->position_error,out->angle_error);
+        solve_converged_trace(m,out->q+0,target,out->position_error,out->angle_error);    ensures solve_converged_result: \result == NC_IK_CONVERGED ==>
+        solve_converged_result{Pre}(m,target,o,*out);
 */
 nc_ik_status nc_ik_solve(const nc_model *m, const nc_pose *target, const double seed[NC_IK_MAX_DOF],
                          const nc_ik_options *o, nc_ik_workspace *w, nc_ik_result *out) {
@@ -4195,6 +4275,22 @@ nc_ik_status nc_ik_solve(const nc_model *m, const nc_pose *target, const double 
     /*@ assert solve_end_limits: out->status == NC_IK_CONVERGED ==>
             \forall integer j; 0 <= j < \at(m->count,Pre) ==> \is_finite(out->q[j]) &&
             \at(m->joints[j].lower,Pre) <= out->q[j] <= \at(m->joints[j].upper,Pre); */
+    /* The pose fact read as a value of *out, then moved to the inputs at entry. */
+    /*@ assert solve_end_held: out->status == NC_IK_CONVERGED ==>
+            solve_converged_held((nc_model *)m,*out,(nc_pose *)target); */
+    /*@ assert solve_end_reverse: solve_model_frame{Here,Pre}((nc_model *)m); */
+    /*@ assert solve_end_inputs: solve_model_inputs{Here,Pre}((nc_model *)m); */
+    /*@ assert solve_end_target: fk_pose_numeric_equal{Here,Pre}(target) &&
+            fk_pose_numeric_equal{Pre,Here}(target); */
+    /*@ assert solve_end_held_pre: out->status == NC_IK_CONVERGED ==>
+            solve_converged_held{Pre}((nc_model *)m,*out,(nc_pose *)target); */
+    /*@ assert solve_end_errors: out->status == NC_IK_CONVERGED ==>
+            \is_finite(out->position_error) &&
+            0 <= out->position_error <= \at(o->position_tolerance,Pre) &&
+            \is_finite(out->angle_error) && 0 <= out->angle_error &&
+            (\at(o->position_only,Pre) == 0 ==> out->angle_error <= \at(o->angle_tolerance,Pre)); */
+    /*@ assert solve_end_result: out->status == NC_IK_CONVERGED ==>
+            solve_converged_result{Pre}((nc_model *)m,(nc_pose *)target,(nc_ik_options *)o,*out); */
     return out->status;
 }
 
