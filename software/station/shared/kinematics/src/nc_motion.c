@@ -2232,7 +2232,8 @@ typedef struct {
 
 /* Start on the side with the larger gap. The search is slow to leave the wrong side of a
  * large shape such as a table. */
-/*@ requires motion_placed((placed_shape*)low) && motion_placed((placed_shape*)high);
+/*@ requires side_high: motion_placed((placed_shape*)high);
+    requires side_low: motion_placed((placed_shape*)low);
     requires \valid(side+(0..2)) &&
       motion_output((placed_shape*)low,side) && motion_output((placed_shape*)high,side);
     terminates \true; exits \false;
@@ -2245,14 +2246,14 @@ static void walk_side(const placed_shape *low, const placed_shape *high, double 
     double point[3], above = 0.0;
     /*@ assert walk_gap_point: motion_apart((placed_shape*)low,&point[0]) &&
           motion_apart((placed_shape*)high,&point[0]); */
-    /*@ assert walk_gap_low: motion_placed((placed_shape*)low); */
     /*@ assert walk_gap_high: motion_placed((placed_shape*)high); */
+    /*@ assert walk_gap_low: motion_placed((placed_shape*)low); */
     /* The two gaps in sequence, so that the shape facts can be restated between them.
      * projected_gap overwrites point and reads only its operands, so the order does not
      * change either value. */
     above = projected_gap(low, high, up, point);
-    /*@ assert walk_gap_second: motion_placed((placed_shape*)low) &&
-          motion_placed((placed_shape*)high); */
+    /*@ assert walk_gap_second_high: motion_placed((placed_shape*)high); */
+    /*@ assert walk_gap_second_low: motion_placed((placed_shape*)low); */
     side[2] = above > projected_gap(low, high, down, point) ? 1.0 : -1.0;
 }
 
